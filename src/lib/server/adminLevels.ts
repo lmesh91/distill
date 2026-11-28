@@ -1,4 +1,4 @@
-import type { Collection, ObjectId } from 'mongodb';
+import { ObjectId, type Collection } from 'mongodb';
 import type { Level, LevelType } from '$lib/types/level';
 
 /** Serializable summary of a level for the administrator dashboard (#39). */
@@ -71,4 +71,45 @@ export async function listAdminLevels(
 		.toArray()) as AdminLevelDoc[];
 
 	return summarizeAdminLevels(docs);
+}
+
+/** Result of enabling or disabling a level without deleting it (#45). */
+export type SetLevelPublishedResult =
+	| { ok: true; id: string; slug: string; title: string; published: boolean }
+	| { ok: false; reason: 'invalid_id' | 'not_found' };
+
+/**
+ * Enables (`published = true`) or disables (`published = false`) an existing level
+ * without deleting it, updating `updatedAt`.
+ */
+export async function setLevelPublished(
+	levels: Pick<Collection<Level>, 'findOneAndUpdate'>,
+	id: string,
+	published: boolean,
+	now = new Date()
+): Promise<SetLevelPublishedResult> {
+	if (!ObjectId.isValid(id)) {
+		return { ok: false, reason: 'invalid_id' };
+	}
+
+	const updated = await levels.findOneAndUpdate(
+		{ _id: new ObjectId(id) },
+		{ $set: { published, updatedAt: now } },
+		{
+			returnDocument: 'after',
+			projection: { _id: 1, slug: 1, title: 1, published: 1 }
+		}
+	);
+
+	if (!updated?._id) {
+		return { ok: false, reason: 'not_found' };
+	}
+
+	return {
+		ok: true,
+		id: updated._id.toHexString(),
+		slug: updated.slug,
+		title: updated.title,
+		published: updated.published
+	};
 }
