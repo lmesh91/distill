@@ -1,7 +1,8 @@
 # Design system
 
 Distill's colors, type, spacing and component styles (#20). Open `/design` in the running app to
-see everything below rendered live.
+see everything below rendered live. It's admin-only, so sign in with an account whose Clerk public
+metadata has `role: "admin"`.
 
 | File                             | What's in it                                                   |
 | -------------------------------- | -------------------------------------------------------------- |
