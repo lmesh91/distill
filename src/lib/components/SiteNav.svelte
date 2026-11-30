@@ -12,7 +12,7 @@
 	// <Show> renders nothing until Clerk's script loads, which made the nav jump after hydration
 	// it also updates on its own when the user signs out
 	const signedIn = $derived(Boolean(clerk.auth.userId));
-	const links = $derived(visibleLinks(primaryLinks, signedIn));
+	const links = $derived(visibleLinks(primaryLinks, signedIn, page.data.isAdmin));
 	const authLinks = $derived(visibleLinks(accountLinks, signedIn));
 	// the music plays on the home page and the game pages, so its controls only show there
 	const hasMusic = $derived(
@@ -27,6 +27,7 @@
 		'/': resolve('/'),
 		'/app': resolve('/app'),
 		'/app/lean': resolve('/app/lean'),
+		'/admin': resolve('/admin'),
 		'/sign-in': resolve('/(auth)/sign-in/[...sign_in]', { sign_in: '' }),
 		'/sign-up': resolve('/(auth)/sign-up/[...sign_up]', { sign_up: '' })
 	} satisfies Record<NavLink['href'], string>;

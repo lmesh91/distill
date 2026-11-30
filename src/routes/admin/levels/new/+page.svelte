@@ -59,6 +59,7 @@
 	{#if data.created}
 		<p class="notice success" role="status">
 			Level <strong>{data.created}</strong> created.
+			<a href={resolve('/admin/levels')}>View all levels</a> or
 			<a href={resolve('/app/levels/[slug]', { slug: data.created })}>Open it</a>
 			(published levels only).
 		</p>
@@ -322,6 +323,7 @@
 		</fieldset>
 
 		<div class="actions">
+			<a class="button" href={resolve('/admin/levels')}>Back to levels</a>
 			<button class="button primary" type="submit" disabled={saving}>
 				{saving ? 'Saving…' : 'Create level'}
 			</button>

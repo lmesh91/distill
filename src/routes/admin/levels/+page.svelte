@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import AdminLevelsTable from '$lib/components/AdminLevelsTable.svelte';
 	import type { PageProps } from './$types';
 
@@ -15,6 +16,7 @@
 			<p class="eyebrow muted">Administrator dashboard</p>
 			<h1 class="display">Levels</h1>
 		</div>
+		<a class="button primary" href={resolve('/admin/levels/new')}>New level</a>
 	</header>
 
 	<section class="summary" aria-label="Level counts">
