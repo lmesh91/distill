@@ -48,6 +48,11 @@
 </script>
 
 {#if playback.phase !== 'done' && line}
+	<div
+		class="dialogue-backdrop"
+		class:fading={playback.phase === 'fading'}
+		aria-hidden="true"
+	></div>
 	<section
 		class="dialogue"
 		class:fading={playback.phase === 'fading'}
@@ -56,6 +61,7 @@
 		aria-label="Level introduction"
 		data-presenting={presenting}
 	>
+		<span class="rune-crest" aria-hidden="true">◇ ✧ ◇</span>
 		<div class="dialogue-header">
 			<p class="speaker"><span aria-hidden="true">✦</span> {line.label}</p>
 			<span class="position" aria-hidden="true">{playback.index + 1} / {lines.length}</span>
@@ -97,7 +103,21 @@
 {/if}
 
 <style>
+	.dialogue-backdrop {
+		position: fixed;
+		inset: 0;
+		z-index: 29;
+		pointer-events: none;
+		background: rgb(8 6 18 / 0.22);
+		/* The translucent shade remains useful when backdrop blur is unsupported. */
+		backdrop-filter: blur(1.5px);
+		-webkit-backdrop-filter: blur(1.5px);
+	}
 	.dialogue {
+		/* This speech box keeps its own night palette in both page themes. */
+		--color-text: #f4efff;
+		--color-surface-sunken: #211b30;
+		--color-focus: #dec8ff;
 		position: fixed;
 		z-index: 30;
 		inset-inline: var(--page-gutter);
@@ -106,10 +126,33 @@
 		max-width: 50rem;
 		margin-inline: auto;
 		padding: var(--space-3) var(--space-4);
-		border: var(--border-width) solid var(--color-border);
-		background: var(--color-surface);
+		border: 3px solid #eee6ff;
+		background: #11101d;
 		color: var(--color-text);
-		box-shadow: var(--shadow-pixel);
+		box-shadow:
+			0 0 0 2px #08060e,
+			4px 4px 0 #08060e,
+			0 0 24px rgb(170 130 255 / 0.2);
+	}
+	.dialogue::before {
+		content: '';
+		position: absolute;
+		inset: 5px;
+		border: 1px solid #65537e;
+		pointer-events: none;
+	}
+	.rune-crest {
+		position: absolute;
+		top: -13px;
+		left: 50%;
+		transform: translateX(-50%);
+		padding-inline: var(--space-3);
+		background: #11101d;
+		color: #e6c98b;
+		font-family: var(--font-mono);
+		font-size: var(--text-sm);
+		line-height: 1;
+		pointer-events: none;
 	}
 	.dialogue-header,
 	.dialogue-footer,
@@ -126,15 +169,20 @@
 	}
 	.speaker {
 		margin: 0;
-		font-weight: var(--weight-bold);
+		font-family: var(--font-mono);
+		font-size: var(--text-xs);
+		font-weight: var(--weight-regular);
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+		color: #d5c1f5;
 	}
 	.speaker span {
-		color: var(--color-brand);
+		color: #f3d99a;
 		margin-right: var(--space-2);
 	}
 	.position {
 		font-size: var(--text-xs);
-		color: var(--color-text-muted);
+		color: #b9adcb;
 	}
 	.dialogue-text {
 		min-height: 3rem;
@@ -153,8 +201,30 @@
 	.controls :global(.button) {
 		padding: var(--space-1) var(--space-2);
 		font-size: var(--text-xs);
+		font-family: var(--font-mono);
+		border: 1px solid #73618f;
+		border-radius: 0;
+		background: #1b1728;
+		color: #e5dbfa;
+		box-shadow: 2px 2px 0 #08060e;
+	}
+	.controls :global(.button:hover) {
+		border-color: #d4baff;
+		background: #332945;
+		color: #fff;
+	}
+	/* RichCode follows the page theme; this permanently dark box needs its dark syntax palette. */
+	.dialogue-text :global(.inline-code span),
+	.dialogue-text :global(.code-block span) {
+		color: var(--shiki-dark) !important;
 	}
 	@media (prefers-reduced-motion: no-preference) {
+		.dialogue-backdrop {
+			animation: backdrop-appear 160ms ease-out both;
+		}
+		.dialogue-backdrop.fading {
+			animation: backdrop-away 260ms ease-out both;
+		}
 		.spoken-line {
 			animation: dialogue-breathe 2.8s ease-in-out infinite;
 		}
@@ -167,8 +237,24 @@
 		.paused .reveal {
 			animation-play-state: paused;
 		}
-		.fading {
+		.dialogue.fading {
 			animation: dialogue-away 260ms ease-out both;
+		}
+	}
+	@keyframes backdrop-appear {
+		from {
+			opacity: 0;
+		}
+		to {
+			opacity: 1;
+		}
+	}
+	@keyframes backdrop-away {
+		from {
+			opacity: 1;
+		}
+		to {
+			opacity: 0;
 		}
 	}
 	/* A tiny, slow tremble in the words; the box and controls stay still. */
