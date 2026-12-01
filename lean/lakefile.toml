@@ -13,6 +13,8 @@ root = "Main"
 [[lean_exe]]
 name = "distill-verifier"
 root = "Verifier"
+# `check` imports the submission's modules to parse it, which runs their initializers
+supportInterpreter = true
 
 [[lean_lib]]
 name = "Tests"

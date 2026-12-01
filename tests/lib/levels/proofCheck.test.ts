@@ -299,6 +299,10 @@ test('describeProofCheck shows elapsed time while busy and explains rejections',
 		}
 	);
 	assert.equal(
+		titleFor(rejected({ reason: 'disallowed_command' })),
+		'Not yet: your file uses a command that isn’t allowed'
+	);
+	assert.equal(
 		titleFor(rejected({ reason: 'circular_proof' })),
 		'Not yet: your proof uses the theorem it’s proving'
 	);

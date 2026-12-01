@@ -25,6 +25,7 @@ export interface VerificationResult {
 		| 'introduced_axioms'
 		| 'unproved_theorems'
 		| 'circular_proof'
+		| 'disallowed_command'
 		| 'verification_failed';
 	verification: {
 		theoremName: string;

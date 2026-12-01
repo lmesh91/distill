@@ -96,6 +96,17 @@ level theorems' proofs) is rejected as `circular_proof`, even after the level is
 The demo levels live in `scripts/levels/demo.ts`. `node --env-file=.env scripts/levels/seed-demo.ts`
 writes them to the database (matching by slug, so existing levels keep their ids).
 
+### What a submission may contain
+
+After a submission compiles cleanly, the verifier parses it (without running it) and rejects it
+as `disallowed_command` if it contains anything that runs code or reads files while Lean
+elaborates it: commands other than `theorem`, `example`, `def`, `abbrev`, `axiom`, `open`,
+`variable`, `namespace`, `section`, `end`, `set_option`, `#check`, `#print` and `#reduce` (so
+no `run_cmd`, `#eval`, `elab`, `macro`, `syntax`, `instance`, …), attributes, `meta` and `unsafe`,
+the `by_elab` term, the `run_tac` tactic, `include_str`, and any name starting with `unsafe`. Such
+code could copy a level theorem's proof under a new name, so that the citation check above never
+sees the theorem. The rejection adds an error diagnostic at the offending construct.
+
 ### Results
 
 HTTP 200 returns a verification result for both accepted and rejected submissions:
@@ -150,7 +161,7 @@ successfully. Acceptance requires all of the following:
   `sorry` warning therefore cannot make a proof using `sorryAx` acceptable.
 
 Rejection reasons are `diagnostics`, `missing_theorem`, `introduced_axioms`,
-`unproved_theorems`, `circular_proof`, or `verification_failed`. Verification details are `null` when
+`unproved_theorems`, `circular_proof`, `disallowed_command`, or `verification_failed`. Verification details are `null` when
 compilation or export prevents inspection. Otherwise they include transitive proof
 dependencies, used axioms, newly introduced axioms, and the cited level theorems
 (`citedLevelTheorems`). A comparator rejection also has a `message`; an

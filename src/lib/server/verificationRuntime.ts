@@ -4,7 +4,11 @@ import { join, delimiter } from 'node:path';
 import { runLeanProcess } from './leanRuntime.ts';
 import { parseLeanDiagnostics } from './leanDiagnostics.ts';
 import { resolveLeanEnvironment, sandboxArgs, type LeanEnvironment } from './leanSandbox.ts';
-import type { VerificationResult, VerificationTarget } from '../types/submission.ts';
+import type {
+	LeanDiagnostic,
+	VerificationResult,
+	VerificationTarget
+} from '../types/submission.ts';
 
 const permittedAxioms = ['propext', 'Quot.sound', 'Classical.choice'];
 const maxExportBytes = 32 * 1024 * 1024;
@@ -97,6 +101,45 @@ async function compileAndExport(
 	return { compilation, diagnostics, exportPath };
 }
 
+/**
+ * The first construct the submission may not use (`check` in Verifier.lean): anything that runs
+ * code while Lean elaborates the file, such as `run_cmd`, `#eval`, attributes or `by_elab`.
+ * Returned as an error diagnostic at its position, or `null` if the submission is allowed.
+ */
+async function checkCommands(
+	environment: LeanEnvironment,
+	directory: string,
+	source: string
+): Promise<LeanDiagnostic | null> {
+	const input = join(directory, 'Check-input');
+	await mkdir(input);
+	await writeFile(join(input, 'Solution.lean'), source);
+	const checked = await runLeanProcess(
+		'bwrap',
+		sandboxArgs(environment, {
+			command: ['/verifier', 'check', '/submission/Solution.lean'],
+			readOnly: [
+				[environment.verifier, '/verifier'],
+				[input, '/submission']
+			]
+		})
+	);
+	let result: { allowed: boolean; construct?: string | null; line?: number; column?: number };
+	try {
+		result = JSON.parse(checked.stdout);
+	} catch {
+		result = { allowed: false };
+	}
+	if (checked.exitCode === 0 && result.allowed) return null;
+	return {
+		severity: 'error',
+		message: result.construct
+			? `\`${result.construct}\` isn't allowed in a submission. Use only \`theorem\`, \`example\`, \`def\` and \`abbrev\` declarations (without attributes), with \`open\`, \`variable\`, \`namespace\`, \`section\` and \`set_option\`.`
+			: "This file could not be checked for commands that aren't allowed in a submission.",
+		position: { line: result.line ?? 1, column: result.column ?? 0 }
+	};
+}
+
 /** Verify one submission against a server-selected, trusted level challenge. */
 /**
  * `levelTheorems` are the theorems levels ask users to prove (`Level.libraryTheorem`). The result
@@ -105,7 +148,9 @@ async function compileAndExport(
 export async function verifyLean(
 	source: string,
 	target: VerificationTarget,
-	levelTheorems: string[] = []
+	levelTheorems: string[] = [],
+	/** tests only: skip the command check, to exercise the defenses behind it */
+	{ skipCommandCheck = false }: { skipCommandCheck?: boolean } = {}
 ): Promise<VerificationResult> {
 	if (!isVerificationTarget(target)) throw new Error('Level has no verification target');
 	const environment = await resolveLeanEnvironment();
@@ -134,6 +179,18 @@ export async function verifyLean(
 		};
 		if (!base.compiled || base.diagnostics.some((d) => d.severity !== 'information')) {
 			return { ...base, accepted: false, reason: 'diagnostics', verification: null };
+		}
+		const disallowed = skipCommandCheck
+			? null
+			: await checkCommands(environment, directory, source);
+		if (disallowed) {
+			return {
+				...base,
+				diagnostics: [...base.diagnostics, disallowed],
+				accepted: false,
+				reason: 'disallowed_command',
+				verification: null
+			};
 		}
 		if (!solution.exportPath) {
 			return { ...base, accepted: false, reason: 'verification_failed', verification: null };

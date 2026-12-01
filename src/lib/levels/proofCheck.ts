@@ -264,6 +264,13 @@ export function describeProofCheck(state: ProofCheckState, now: number): ProofCh
 							: 'Complete the levels for the theorems you cite first, or prove this without them.'
 					};
 				}
+				case 'disallowed_command':
+					return {
+						tone: 'error',
+						title: 'Not yet: your file uses a command that isn’t allowed',
+						detail:
+							'Submissions can only use theorem, example, def and abbrev declarations, with open, variable, namespace, section and set_option. See the Lean output.'
+					};
 				case 'circular_proof':
 					return {
 						tone: 'error',
