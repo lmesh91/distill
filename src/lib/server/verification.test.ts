@@ -7,6 +7,7 @@ import { ObjectId } from 'mongodb';
 import { verifyLean } from './verification.ts';
 import { createSubmissionHandler } from './submissions.ts';
 import { parseLeanDiagnostics } from './leanDiagnostics.ts';
+import { demoLevels } from '../../../scripts/levels/demo.ts';
 
 const target = { theoremName: 'target', challengeSource: 'theorem target : True := by sorry' };
 
@@ -293,4 +294,78 @@ test('API rejects unknown levels and levels without a trusted verification confi
 		503
 	);
 	assert.equal((await submit({ source: 'theorem target : True := True.intro' })).status, 400);
+});
+
+const levelTheorems = demoLevels.map(({ level }) => level.libraryTheorem!);
+const demo = (slug: string) => demoLevels.find(({ level }) => level.slug === slug)!;
+const qualified = (...names: string[]) => names.map((name) => `Distill.Levels.Demo.${name}`);
+
+test('each demo level accepts its solution, rejects its starter, and reports what it cites', async () => {
+	const cites: Record<string, string[]> = {
+		'inter-subset-inter-comm': qualified('inter_subset_left', 'inter_subset_right', 'subset_inter'),
+		// only what the proof cites itself, not what inter_subset_inter_comm's own proof cites
+		'inter-comm': qualified('inter_subset_inter_comm')
+	};
+	for (const { level, solution } of demoLevels) {
+		const result = await verifyLean(solution, level.verification!, undefined, levelTheorems);
+		assert.equal(result.accepted, true, `${level.slug}: ${JSON.stringify(result)}`);
+		assert.deepEqual(
+			[...(result.verification?.citedLevelTheorems ?? [])].sort(),
+			cites[level.slug] ?? [],
+			level.slug
+		);
+		const starter = await verifyLean(
+			level.starterCode,
+			level.verification!,
+			undefined,
+			levelTheorems
+		);
+		assert.equal(starter.accepted, false, level.slug);
+	}
+});
+
+test('citing a level theorem through a helper still counts as citing it', async () => {
+	const { level } = demo('subset-rfl');
+	const source = level.starterCode
+		.replace(
+			'theorem subset_rfl',
+			'theorem helper (A : Set α) : A ⊆ A := Distill.Levels.Demo.subset_rfl A\n\ntheorem subset_rfl'
+		)
+		.replace('  sorry\n', '  exact helper A\n');
+	const result = await verifyLean(source, level.verification!, undefined, levelTheorems);
+	assert.equal(result.accepted, true, JSON.stringify(result));
+	assert.deepEqual(result.verification?.citedLevelTheorems, qualified('subset_rfl'));
+});
+
+test('the API rejects a proof citing a theorem whose level the user has not completed', async () => {
+	const { level, solution } = demo('inter-subset-inter-comm');
+	const check = async (proved: string[]) => {
+		const handler = createSubmissionHandler(
+			async () => ({ _id: new ObjectId(), verification: level.verification }),
+			async ({ result }) => ({
+				status: result.accepted ? 'completed' : 'in_progress',
+				attemptCount: 1
+			}),
+			async () => ({ all: levelTheorems, proved })
+		);
+		const response = await handler({
+			request: new Request('http://localhost/api/submissions', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ levelSlug: level.slug, source: solution })
+			}),
+			locals: { auth: () => ({ userId: 'test-user' }) }
+		} as Parameters<typeof handler>[0]);
+		assert.equal(response.status, 200);
+		return response.json();
+	};
+
+	const missing = await check(qualified('inter_subset_left', 'inter_subset_right'));
+	assert.equal(missing.accepted, false);
+	assert.equal(missing.reason, 'unproved_theorems');
+	assert.deepEqual(missing.verification.unprovedTheorems, qualified('subset_inter'));
+	assert.equal(missing.progress.status, 'in_progress');
+
+	const proved = await check(qualified('inter_subset_left', 'inter_subset_right', 'subset_inter'));
+	assert.equal(proved.accepted, true, JSON.stringify(proved));
 });

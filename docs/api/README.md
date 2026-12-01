@@ -29,6 +29,7 @@ or throws HTTP 401/403 errors without redirecting. A layout check or hidden link
 protect page actions and endpoints.
 
 Run `npm run test:admin` to check the access rules without Clerk or MongoDB.
+
 ## Route protection
 
 The server hook checks Clerk sessions before database access or route execution.
@@ -79,6 +80,20 @@ define that name as a theorem. Its proof may contain `sorry`; challenge warnings
 not reject a submission. Do not derive this configuration from submitted code or
 editable starter code. The level page loader does not send this field to the browser.
 `statement` and `expectedGoal` remain display fields, not verification specifications.
+
+### Citing earlier levels
+
+`import Distill` brings every level's theorem into every level (for example
+`Distill.Levels.Demo.subset_rfl` from `lean/Distill/Levels/Demo.lean`), so a level can build on
+earlier ones without repeating their proofs. A level that has a library version stores its name
+in `libraryTheorem`. A proof may cite a level theorem only once the user has completed that
+level: the verifier reports the level theorems a proof cites (directly or through its own helper
+lemmas, but not through another level theorem's proof), and an otherwise accepted proof that
+cites one whose level the user hasn't completed is rejected as `unproved_theorems`. A level's own
+library theorem is therefore never citable until the level is done.
+
+The demo levels live in `scripts/levels/demo.ts`. `node --env-file=.env scripts/levels/seed-demo.ts`
+writes them to the database (matching by slug, so existing levels keep their ids).
 
 ### Results
 
@@ -133,11 +148,14 @@ successfully. Acceptance requires all of the following:
   the proof: comparator still enforces the three-axiom allowlist. Suppressing a
   `sorry` warning therefore cannot make a proof using `sorryAx` acceptable.
 
-Rejection reasons are `diagnostics`, `missing_theorem`, `introduced_axioms`, or
-`verification_failed`. Verification details are `null` when compilation or export
-prevents inspection. Otherwise they include transitive proof dependencies, used
-axioms, and newly introduced axioms. A comparator rejection also has a `message`.
-These details are explanatory; they never override `accepted`.
+Rejection reasons are `diagnostics`, `missing_theorem`, `introduced_axioms`,
+`unproved_theorems`, or `verification_failed`. Verification details are `null` when
+compilation or export prevents inspection. Otherwise they include transitive proof
+dependencies, used axioms, newly introduced axioms, and the cited level theorems
+(`citedLevelTheorems`). A comparator rejection also has a `message`; an
+`unproved_theorems` rejection has one too, and lists the theorems in `unprovedTheorems`.
+Apart from the level-theorem check above, these details are explanatory; they never override
+`accepted`.
 
 Diagnostics use Lean's JSON output, with severity `error`, `warning`, or
 `information`, a `message`, and optional `fileName`, `position`, and `endPosition`:

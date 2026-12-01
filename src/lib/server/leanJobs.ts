@@ -10,7 +10,7 @@ const execFileAsync = promisify(execFile);
 
 export type LeanJob =
 	| { kind: 'compile'; source: string }
-	| { kind: 'verify'; source: string; target: VerificationTarget };
+	| { kind: 'verify'; source: string; target: VerificationTarget; levelTheorems?: string[] };
 type JobResult<T extends LeanJob> = T extends { kind: 'compile' }
 	? CompilationResult
 	: VerificationResult;

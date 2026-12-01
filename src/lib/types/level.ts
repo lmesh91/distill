@@ -17,6 +17,10 @@ export interface Level {
     expectedGoal?: string;
     targetProof?: string; // guided levels: the English proof the translation should match
     verification?: VerificationTarget;
+    // the theorem in the Lean library that this level proves, e.g. `Distill.Levels.Demo.subset_rfl`.
+    // `import Distill` makes it available everywhere, but a submission may only cite it once the
+    // user has completed this level
+    libraryTheorem?: string;
     hints?: string[];
     published: boolean;
     createdAt: Date;

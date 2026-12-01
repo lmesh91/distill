@@ -19,12 +19,21 @@ export interface VerificationResult {
 	compiled: boolean;
 	diagnostics: LeanDiagnostic[];
 	reason:
-		'accepted' | 'diagnostics' | 'missing_theorem' | 'introduced_axioms' | 'verification_failed';
+		| 'accepted'
+		| 'diagnostics'
+		| 'missing_theorem'
+		| 'introduced_axioms'
+		| 'unproved_theorems'
+		| 'verification_failed';
 	verification: {
 		theoremName: string;
 		dependencies: string[];
 		axioms: string[];
 		introducedAxioms: string[];
+		/** level theorems (`Level.libraryTheorem`) the proof cites, directly or through helpers */
+		citedLevelTheorems?: string[];
+		/** the cited level theorems whose levels the user hasn't completed (`unproved_theorems`) */
+		unprovedTheorems?: string[];
 		message?: string;
 	} | null;
 }

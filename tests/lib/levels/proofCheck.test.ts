@@ -278,6 +278,26 @@ test('describeProofCheck shows elapsed time while busy and explains rejections',
 		titleFor(rejected({ reason: 'introduced_axioms' })),
 		'Not yet: your proof adds an axiom'
 	);
+	assert.deepEqual(
+		describeProofCheck(
+			{
+				kind: 'rejected',
+				result: rejected({
+					reason: 'unproved_theorems',
+					verification: {
+						...accepted.verification!,
+						unprovedTheorems: ['Distill.Levels.Demo.subset_inter']
+					}
+				})
+			},
+			0
+		),
+		{
+			tone: 'error',
+			title: 'Not yet: your proof uses a theorem you haven’t proved',
+			detail: 'Complete the level for subset_inter first, or prove this without it.'
+		}
+	);
 	assert.equal(
 		titleFor(rejected({ reason: 'verification_failed' })),
 		'Not yet: this doesn’t prove the goal'

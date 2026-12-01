@@ -37,7 +37,31 @@ private def exportModule (mod target : String) : IO Unit := do
 private def readExport (path : String) : IO ExportedEnv := do
   parseStream (.ofHandle (← IO.FS.Handle.mk path .read))
 
-private def inspect (challengePath solutionPath target : String) : IO Unit := do
+/-- The constants `start` uses, transitively, in the order they are first reached (`start` first).
+Only the constants `follow` accepts have their own references followed. -/
+private def reachable (env : ExportedEnv) (start : Name) (follow : Name → Bool := fun _ => true) :
+    Array Name := Id.run do
+  let mut pending := #[start]
+  let mut seen : Std.HashSet Name := {}
+  let mut found := #[]
+  repeat
+    if pending.isEmpty then break
+    let name := pending.back!
+    pending := pending.pop
+    if seen.contains name then continue
+    seen := seen.insert name
+    let some info := env.constMap[name]? | continue
+    found := found.push name
+    unless follow name do continue
+    let (_, refs) := (runForUsedConsts info fun ref => modify (·.push ref) : StateM (Array Name) Unit).run #[]
+    pending := pending ++ refs
+  return found
+
+/-- `levelTheorems` are the theorems that levels ask users to prove (trusted, from the server).
+`citedLevelTheorems` lists those the target uses directly or through other constants, but not
+through another level theorem's own proof: citing a theorem doesn't count what its proof cites. -/
+private def inspect (challengePath solutionPath target : String) (levelTheorems : List String) :
+    IO Unit := do
   let challenge ← readExport challengePath
   let solution ← readExport solutionPath
   let mut introduced : Array String := #[]
@@ -45,28 +69,22 @@ private def inspect (challengePath solutionPath target : String) : IO Unit := do
     if let some (.axiomInfo info) := solution.constMap[name]? then
       if challenge.constMap[name]? != some (.axiomInfo info) then
         introduced := introduced.push name.toString
-  let mut pending := #[target.toName]
-  let mut seen : Std.HashSet Name := {}
-  let mut dependencies : Array String := #[]
-  let mut axioms : Array String := #[]
-  repeat
-    if pending.isEmpty then break
-    let name := pending.back!
-    pending := pending.pop
-    if seen.contains name then continue
-    seen := seen.insert name
-    let some info := solution.constMap[name]? | continue
-    if name != target.toName then dependencies := dependencies.push name.toString
-    if info matches .axiomInfo _ then axioms := axioms.push name.toString
-    let (_, refs) := (runForUsedConsts info fun ref => modify (·.push ref) : StateM (Array Name) Unit).run #[]
-    pending := pending ++ refs
+  let target := target.toName
+  let used := (reachable solution target).filter (· != target)
+  let axioms := used.filter fun name => solution.constMap[name]? matches some (.axiomInfo _)
+  let gated : Std.HashSet Name := .ofList (levelTheorems.map String.toName)
+  let cited := (reachable solution target (fun name => name == target || !gated.contains name))
+    |>.filter fun name => name != target && gated.contains name
+  let names (names : Array Name) := toJson (names.map Name.toString)
   IO.println <| Json.compress <| Json.mkObj [
-    ("theoremExists", toJson (solution.constMap.contains target.toName)),
-    ("dependencies", toJson dependencies), ("axioms", toJson axioms),
-    ("introducedAxioms", toJson introduced)]
+    ("theoremExists", toJson (solution.constMap.contains target)),
+    ("dependencies", names used), ("axioms", names axioms),
+    ("introducedAxioms", toJson introduced), ("citedLevelTheorems", names cited)]
 
 public def main (args : List String) : IO Unit := do
   match args with
   | ["export", mod, target] => exportModule mod target
-  | ["inspect", challenge, solution, target] => inspect challenge solution target
-  | _ => throw <| IO.userError "expected: export MODULE THEOREM | inspect CHALLENGE SOLUTION THEOREM"
+  | "inspect" :: challenge :: solution :: target :: levelTheorems =>
+    inspect challenge solution target levelTheorems
+  | _ => throw (IO.userError
+      "expected: export MODULE THEOREM | inspect CHALLENGE SOLUTION THEOREM [LEVEL_THEOREM...]")

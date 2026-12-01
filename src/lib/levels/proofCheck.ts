@@ -252,6 +252,18 @@ export function describeProofCheck(state: ProofCheckState, now: number): ProofCh
 						title: 'Not yet: your proof adds an axiom',
 						detail: 'Prove the goal without declaring new axioms.'
 					};
+				case 'unproved_theorems': {
+					const names = (result.verification?.unprovedTheorems ?? []).map(
+						(name) => name.split('.').pop() ?? name
+					);
+					return {
+						tone: 'error',
+						title: 'Not yet: your proof uses a theorem you haven’t proved',
+						detail: names.length
+							? `Complete the level for ${names.join(', ')} first, or prove this without it.`
+							: 'Complete the levels for the theorems you cite first, or prove this without them.'
+					};
+				}
 				case 'verification_failed':
 					return {
 						tone: 'error',

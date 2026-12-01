@@ -25,6 +25,7 @@ interface Inspection {
 	dependencies: string[];
 	axioms: string[];
 	introducedAxioms: string[];
+	citedLevelTheorems: string[];
 }
 
 async function removeArtifacts(directory: string): Promise<void> {
@@ -97,9 +98,14 @@ async function compileAndExport(
 }
 
 /** Verify one submission against a server-selected, trusted level challenge. */
+/**
+ * `levelTheorems` are the theorems levels ask users to prove (`Level.libraryTheorem`). The result
+ * reports which of them the proof cites; deciding whether the user may cite them is the caller's job.
+ */
 export async function verifyLean(
 	source: string,
-	target: VerificationTarget
+	target: VerificationTarget,
+	levelTheorems: string[] = []
 ): Promise<VerificationResult> {
 	if (!isVerificationTarget(target)) throw new Error('Level has no verification target');
 	const environment = await resolveLeanEnvironment();
@@ -140,7 +146,8 @@ export async function verifyLean(
 					'inspect',
 					'/exports/Challenge.ndjson',
 					'/exports/Solution.ndjson',
-					target.theoremName
+					target.theoremName,
+					...levelTheorems
 				],
 				readOnly: [
 					[environment.verifier, '/verifier'],
@@ -156,7 +163,8 @@ export async function verifyLean(
 			theoremName: target.theoremName,
 			dependencies: details.dependencies,
 			axioms: details.axioms,
-			introducedAxioms: details.introducedAxioms
+			introducedAxioms: details.introducedAxioms,
+			citedLevelTheorems: details.citedLevelTheorems
 		};
 		if (!details.theoremExists) {
 			return { ...base, accepted: false, reason: 'missing_theorem', verification };
