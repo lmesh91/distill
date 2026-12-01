@@ -146,3 +146,21 @@ To check manually, visit `/app` and open a level. Run a rejected proof and then 
 check the completion dialog and Escape/Retry, and repeat in light and dark mode with reduced
 motion enabled in the browser or operating system. No animation should delay a proof check or
 prevent reading or activating a control.
+
+### Level dialogue
+
+Level goals (including guided target proofs) and descriptions use `LevelDialogue.svelte`.
+Text appears one grapheme at a time, with short punctuation pauses, inside a bordered dialogue
+box. Math and highlighted code appear as complete fragments. The complete layout is reserved
+before the reveal, so typing does not move the surrounding editor or text. Each reveal finishes
+within 4.2 seconds, including long descriptions.
+
+Use **Show all** to skip immediately (mouse, touch, Enter, or Space). The control keeps focus
+when the reveal finishes. Reduced-motion users get the full text immediately, and screen
+readers get one complete, unanimated rich-text copy. There are no typing sounds or endless
+blinking indicators. Changing levels remounts the dialogue and restarts its reveal; editing or
+checking a proof does not restart it.
+
+Manual check: open any level and watch both text boxes; skip a reveal with the keyboard;
+visit another level; then enable reduced motion and revisit it. Check inline math and code,
+light/dark themes, and a long description in the scrollable goal panel.

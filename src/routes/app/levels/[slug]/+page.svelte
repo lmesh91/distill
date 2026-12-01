@@ -7,6 +7,7 @@
 	import LevelComplete from '$lib/components/LevelComplete.svelte';
 	import { resolve } from '$app/paths';
 	import RichText from '$lib/components/RichText.svelte';
+	import LevelDialogue from '$lib/components/LevelDialogue.svelte';
 	import SaveStatus from '$lib/components/SaveStatus.svelte';
 	import ProofCheckStatus from '$lib/components/ProofCheckStatus.svelte';
 	import { createProofChecker, type ProofCheckState } from '$lib/levels/proofCheck';
@@ -166,12 +167,14 @@
 	{/snippet}
 
 	{#snippet goal()}
-		{#if data.level.type === 'guided' && data.level.targetProof}
-			<p>Write Lean whose translation matches this proof:</p>
-			<blockquote class="target-proof"><RichText text={data.level.targetProof} /></blockquote>
-		{:else}
-			<div class="statement"><RichText text={data.level.statement} /></div>
-		{/if}
+		{#key data.level.id}
+			{#if data.level.type === 'guided' && data.level.targetProof}
+				<p>Write Lean whose translation matches this proof:</p>
+				<LevelDialogue text={data.level.targetProof} label="goal" />
+			{:else}
+				<LevelDialogue text={data.level.statement} label="goal" />
+			{/if}
+		{/key}
 	{/snippet}
 
 	{#snippet brief()}
@@ -187,7 +190,9 @@
 		{/if}
 
 		<h2>Description</h2>
-		<div class="description"><RichText text={data.level.description} /></div>
+		{#key data.level.id}
+			<LevelDialogue text={data.level.description} label="description" />
+		{/key}
 	{/snippet}
 
 	{#snippet editor()}
@@ -274,13 +279,6 @@
 		outline-offset: 2px;
 	}
 
-	.statement,
-	.description {
-		margin: 1em 0;
-		white-space: pre-wrap;
-		overflow-wrap: anywhere;
-	}
-
 	.completed {
 		display: flex;
 		flex-wrap: wrap;
@@ -304,13 +302,6 @@
 	.completed a {
 		color: inherit;
 		font-weight: var(--weight-bold);
-	}
-
-	.target-proof {
-		margin: 0 0 var(--space-4);
-		padding-left: var(--space-3);
-		border-left: 3px solid var(--color-border);
-		white-space: pre-wrap;
 	}
 
 	.translation {

@@ -3,16 +3,20 @@
 	import 'katex/dist/katex.min.css';
 	import RichCode from '$lib/components/RichCode.svelte';
 	import type { TextPart } from '$lib/lean/client';
-	import { parseRichText, segmentsFromParts } from '$lib/richText/parse';
+	import { parseRichText, segmentsFromParts, type Segment } from '$lib/richText/parse';
 
 	/**
 	 * Either level text with `$…$` / `$$…$$` LaTeX and Markdown-style code (see
 	 * `parseRichText`), or the parts of a Lean translation.
 	 */
-	let props: { text: string } | { parts: TextPart[] } = $props();
+	let props: { text: string } | { parts: TextPart[] } | { segments: Segment[] } = $props();
 
 	const segments = $derived(
-		'parts' in props ? segmentsFromParts(props.parts) : parseRichText(props.text)
+		'segments' in props
+			? props.segments
+			: 'parts' in props
+				? segmentsFromParts(props.parts)
+				: parseRichText(props.text)
 	);
 
 	function renderMath(tex: string, displayMode: boolean) {
