@@ -89,8 +89,9 @@ earlier ones without repeating their proofs. A level that has a library version 
 in `libraryTheorem`. A proof may cite a level theorem only once the user has completed that
 level: the verifier reports the level theorems a proof cites (directly or through its own helper
 lemmas, but not through another level theorem's proof), and an otherwise accepted proof that
-cites one whose level the user hasn't completed is rejected as `unproved_theorems`. A level's own
-library theorem is therefore never citable until the level is done.
+cites one whose level the user hasn't completed is rejected as `unproved_theorems`. A proof that
+depends on its own level's library theorem in any way (directly, through helpers, or through other
+level theorems' proofs) is rejected as `circular_proof`, even after the level is completed.
 
 The demo levels live in `scripts/levels/demo.ts`. `node --env-file=.env scripts/levels/seed-demo.ts`
 writes them to the database (matching by slug, so existing levels keep their ids).
@@ -149,11 +150,12 @@ successfully. Acceptance requires all of the following:
   `sorry` warning therefore cannot make a proof using `sorryAx` acceptable.
 
 Rejection reasons are `diagnostics`, `missing_theorem`, `introduced_axioms`,
-`unproved_theorems`, or `verification_failed`. Verification details are `null` when
+`unproved_theorems`, `circular_proof`, or `verification_failed`. Verification details are `null` when
 compilation or export prevents inspection. Otherwise they include transitive proof
 dependencies, used axioms, newly introduced axioms, and the cited level theorems
 (`citedLevelTheorems`). A comparator rejection also has a `message`; an
-`unproved_theorems` rejection has one too, and lists the theorems in `unprovedTheorems`.
+`unproved_theorems` or `circular_proof` rejection has one too, and an `unproved_theorems`
+rejection lists the theorems in `unprovedTheorems`.
 Apart from the level-theorem check above, these details are explanatory; they never override
 `accepted`.
 

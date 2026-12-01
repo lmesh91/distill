@@ -264,6 +264,13 @@ export function describeProofCheck(state: ProofCheckState, now: number): ProofCh
 							: 'Complete the levels for the theorems you cite first, or prove this without them.'
 					};
 				}
+				case 'circular_proof':
+					return {
+						tone: 'error',
+						title: 'Not yet: your proof uses the theorem it’s proving',
+						detail:
+							'Citing this level’s own theorem doesn’t count, even after you’ve completed it. Prove it another way.'
+					};
 				case 'verification_failed':
 					return {
 						tone: 'error',

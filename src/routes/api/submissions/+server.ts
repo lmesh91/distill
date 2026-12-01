@@ -5,7 +5,7 @@ export const POST = createSubmissionHandler(
 		const { getLevels } = await import('../../../lib/server/collections');
 		return getLevels().findOne(
 			{ slug, published: true },
-			{ projection: { _id: 1, verification: 1 } }
+			{ projection: { _id: 1, verification: 1, libraryTheorem: 1 } }
 		);
 	},
 	async (input) => {

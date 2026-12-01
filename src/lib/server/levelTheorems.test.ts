@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ObjectId } from 'mongodb';
-import { loadLevelTheorems, rejectUnprovedCitations } from './levelTheorems.ts';
+import { loadLevelTheorems, checkLevelCitations } from './levelTheorems.ts';
 import type { VerificationResult } from '../types/submission.ts';
 
 type Levels = Parameters<typeof loadLevelTheorems>[0];
@@ -50,7 +50,7 @@ const accepted = (cited: string[]): VerificationResult => ({
 });
 
 test('a proof citing a level theorem the user has not proved is rejected', () => {
-	const result = rejectUnprovedCitations(accepted([first.libraryTheorem, second.libraryTheorem]), [
+	const result = checkLevelCitations(accepted([first.libraryTheorem, second.libraryTheorem]), [
 		second.libraryTheorem
 	]);
 	assert.equal(result.accepted, false);
@@ -61,13 +61,33 @@ test('a proof citing a level theorem the user has not proved is rejected', () =>
 
 test('citing only proved level theorems, or none, keeps the verdict', () => {
 	const proved = accepted([second.libraryTheorem]);
-	assert.equal(rejectUnprovedCitations(proved, [second.libraryTheorem]), proved);
+	assert.equal(checkLevelCitations(proved, [second.libraryTheorem]), proved);
 	const none = accepted([]);
-	assert.equal(rejectUnprovedCitations(none, []), none);
+	assert.equal(checkLevelCitations(none, []), none);
 	const rejected = {
 		...accepted([first.libraryTheorem]),
 		accepted: false,
 		reason: 'diagnostics' as const
 	};
-	assert.equal(rejectUnprovedCitations(rejected, []), rejected);
+	assert.equal(checkLevelCitations(rejected, []), rejected);
+});
+
+test('a proof that depends on its own level theorem is rejected even after completing the level', () => {
+	const own = first.libraryTheorem;
+	// directly, or through anything else whose proof uses it
+	for (const dependencies of [[own], [second.libraryTheorem, own]]) {
+		const result = checkLevelCitations(
+			{
+				...accepted([dependencies[0]]),
+				verification: { ...accepted([]).verification!, dependencies }
+			},
+			[first.libraryTheorem, second.libraryTheorem],
+			own
+		);
+		assert.equal(result.accepted, false);
+		assert.equal(result.reason, 'circular_proof');
+		assert.match(result.verification?.message ?? '', /subset_rfl/);
+	}
+	const other = accepted([second.libraryTheorem]);
+	assert.equal(checkLevelCitations(other, [second.libraryTheorem], own), other);
 });

@@ -38,14 +38,31 @@ export async function loadLevelTheorems(
 }
 
 /**
- * turns an accepted result into an `unproved_theorems` rejection if the proof cites a level
- * theorem the user hasn't proved. Other results are returned unchanged
+ * rejects an accepted result whose proof leans on level theorems it may not use:
+ * - `circular_proof` if it depends on `ownTheorem`, the library version of the theorem being
+ *   proved, in any way (directly, through helpers or through other level theorems), even once the
+ *   user has completed the level: a level can never be proved by citing its own answer
+ * - `unproved_theorems` if it cites a level theorem whose level the user hasn't completed
+ *
+ * other results are returned unchanged
  */
-export function rejectUnprovedCitations(
+export function checkLevelCitations(
 	result: VerificationResult,
-	proved: string[]
+	proved: string[],
+	ownTheorem?: string
 ): VerificationResult {
 	if (!result.accepted || !result.verification) return result;
+	if (ownTheorem && result.verification.dependencies.includes(ownTheorem)) {
+		return {
+			...result,
+			accepted: false,
+			reason: 'circular_proof',
+			verification: {
+				...result.verification,
+				message: `Uses ${ownTheorem}, the theorem this level asks you to prove`
+			}
+		};
+	}
 	const unproved = (result.verification.citedLevelTheorems ?? []).filter(
 		(name) => !proved.includes(name)
 	);

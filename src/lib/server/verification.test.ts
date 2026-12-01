@@ -369,3 +369,34 @@ test('the API rejects a proof citing a theorem whose level the user has not comp
 	const proved = await check(qualified('inter_subset_left', 'inter_subset_right', 'subset_inter'));
 	assert.equal(proved.accepted, true, JSON.stringify(proved));
 });
+
+test("the API never accepts a level's own library theorem, even after the level is completed", async () => {
+	const { level } = demo('subset-rfl');
+	const source = level.starterCode.replace(
+		'  sorry\n',
+		'  exact Distill.Levels.Demo.subset_rfl A\n'
+	);
+	const handler = createSubmissionHandler(
+		async () => ({
+			_id: new ObjectId(),
+			verification: level.verification,
+			libraryTheorem: level.libraryTheorem
+		}),
+		async ({ result }) => ({
+			status: result.accepted ? 'completed' : 'in_progress',
+			attemptCount: 1
+		}),
+		async () => ({ all: levelTheorems, proved: levelTheorems })
+	);
+	const response = await handler({
+		request: new Request('http://localhost/api/submissions', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ levelSlug: level.slug, source })
+		}),
+		locals: { auth: () => ({ userId: 'test-user' }) }
+	} as Parameters<typeof handler>[0]);
+	const body = await response.json();
+	assert.equal(body.accepted, false);
+	assert.equal(body.reason, 'circular_proof');
+});

@@ -24,6 +24,7 @@ export interface VerificationResult {
 		| 'missing_theorem'
 		| 'introduced_axioms'
 		| 'unproved_theorems'
+		| 'circular_proof'
 		| 'verification_failed';
 	verification: {
 		theoremName: string;

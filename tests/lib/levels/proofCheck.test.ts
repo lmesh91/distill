@@ -299,6 +299,10 @@ test('describeProofCheck shows elapsed time while busy and explains rejections',
 		}
 	);
 	assert.equal(
+		titleFor(rejected({ reason: 'circular_proof' })),
+		'Not yet: your proof uses the theorem it’s proving'
+	);
+	assert.equal(
 		titleFor(rejected({ reason: 'verification_failed' })),
 		'Not yet: this doesn’t prove the goal'
 	);
