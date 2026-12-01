@@ -151,8 +151,75 @@ test('an accepted attempt completes the level once and clears the error', async 
 	assert.deepEqual(set.currentCode, { $literal: '$status' });
 	// the score keeps the attempt count from the first solve
 	assert.deepEqual(set.solveAttemptCount, {
-		$ifNull: ['$solveAttemptCount', { $add: [{ $ifNull: ['$attemptCount', 0] }, 1] }]
+		$cond: [
+			{ $eq: ['$status', 'completed'] },
+			'$solveAttemptCount',
+			{ $add: [{ $ifNull: ['$attemptCount', 0] }, 1] }
+		]
 	});
+});
+
+// runs the expressions recordAttempt uses the way MongoDB's $set stage does: every field reads
+// the document as it was before the stage, and a field that comes out missing isn't written
+function applySet(doc: Record<string, unknown>, set: Record<string, unknown>) {
+	const missing = Symbol('missing');
+	const evaluate = (expr: unknown): unknown => {
+		if (expr === '$$REMOVE') return missing;
+		if (typeof expr === 'string' && expr.startsWith('$')) {
+			const field = expr.slice(1);
+			return field in doc ? doc[field] : missing;
+		}
+		if (!expr || typeof expr !== 'object' || expr instanceof Date) return expr;
+		const [op, args] = Object.entries(expr)[0] as [string, unknown[]];
+		if (op === '$literal') return args;
+		const values = () => args.map(evaluate);
+		if (op === '$ifNull') {
+			const [value, fallback] = values();
+			return value === missing || value === null ? fallback : value;
+		}
+		if (op === '$add') return (values() as number[]).reduce((a, b) => a + b, 0);
+		if (op === '$eq') {
+			const [a, b] = values();
+			return a === b;
+		}
+		if (op === '$cond') return evaluate(evaluate(args[0]) ? args[1] : args[2]);
+		throw new Error(`the test evaluator doesn't know ${op}`);
+	};
+	const next = { ...doc };
+	for (const [field, expr] of Object.entries(set)) {
+		const value = evaluate(expr);
+		if (value === missing) delete next[field];
+		else next[field] = value;
+	}
+	return next;
+}
+
+test('only the first completion sets the solve attempt count', async () => {
+	const after = async (doc: Record<string, unknown>) => {
+		const { client, attempts, progress, updates } = fakes();
+		await recordAttempt(client, attempts, progress, input(accepted));
+		return applySet(doc, setOf(updates[0].update));
+	};
+
+	// a first solve on the third check
+	const first = await after({ status: 'in_progress', attemptCount: 2 });
+	assert.equal(first.solveAttemptCount, 3);
+	// solving on the very first check, before any progress record exists
+	assert.equal((await after({})).solveAttemptCount, 1);
+	// rechecking a solved level keeps the first-solve count
+	const recheck = await after({ status: 'completed', attemptCount: 3, solveAttemptCount: 3 });
+	assert.equal(recheck.solveAttemptCount, 3);
+	assert.equal(recheck.attemptCount, 4);
+});
+
+test('a level completed before solve counts existed stays unknown when rechecked', async () => {
+	const { client, attempts, progress, updates } = fakes();
+	await recordAttempt(client, attempts, progress, input(accepted));
+	const legacy = { status: 'completed', attemptCount: 7, completedAt: new Date(0) };
+	const next = applySet(legacy, setOf(updates[0].update));
+	assert.equal('solveAttemptCount' in next, false);
+	assert.equal(next.attemptCount, 8);
+	assert.deepEqual(next.completedAt, new Date(0));
 });
 
 test('a rejected attempt never completes or downgrades the level', async () => {

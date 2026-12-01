@@ -57,8 +57,12 @@ export async function recordAttempt(
 	if (result.accepted) {
 		set.status = 'completed';
 		set.completedAt = { $ifNull: ['$completedAt', { $literal: now }] };
-		// the score counts attempts up to the first solve, so later checks don't change it
-		set.solveAttemptCount = { $ifNull: ['$solveAttemptCount', newAttemptCount] };
+		// the score counts attempts up to the first solve, so it's only set when the level becomes
+		// completed. a recheck keeps the stored count, and a record completed before this field
+		// existed keeps it missing (shown as unknown) instead of getting today's attempt total
+		set.solveAttemptCount = {
+			$cond: [{ $eq: ['$status', 'completed'] }, '$solveAttemptCount', newAttemptCount]
+		};
 		set.currentError = '$$REMOVE';
 	} else {
 		set.status = { $cond: [{ $eq: ['$status', 'completed'] }, 'completed', 'in_progress'] };
