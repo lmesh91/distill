@@ -1,23 +1,30 @@
 <script lang="ts">
 	import { UserProfile } from 'svelte-clerk';
 	import { resolve } from '$app/paths';
+
+	// only on this page, on top of the shared theme
+	const appearance = {
+		elements: {
+			// the line under each of Clerk's page titles, like "Manage your account info"
+			headerSubtitle: { display: 'none' },
+			// active devices lists every session's IP address and location, which is more than a
+			// learner needs to see here. changing the password can still sign out other devices
+			profileSection__activeDevices: { display: 'none' }
+		}
+	};
 </script>
 
 <svelte:head><title>Account settings · Distill</title></svelte:head>
 
 <!-- account settings (#28) use Clerk's built-in profile: email addresses (#29), password (#30),
-connected accounts and sessions. the catch-all route lets Clerk use paths for its own tabs, like
+connected accounts. the catch-all route lets Clerk use paths for its own tabs, like
 /app/account/security -->
 <main class="account">
 	<header>
 		<h1 class="display">Account settings</h1>
-		<p class="muted">
-			Manage your email addresses, password and connected accounts. Your progress is kept no matter
-			which one you sign in with.
-		</p>
 	</header>
 
-	<UserProfile path={resolve('/app/account/[...rest]', { rest: '' })} routing="path" />
+	<UserProfile path={resolve('/app/account/[...rest]', { rest: '' })} routing="path" {appearance} />
 </main>
 
 <style>
@@ -36,12 +43,8 @@ connected accounts and sessions. the catch-all route lets Clerk use paths for it
 	}
 
 	h1 {
-		margin: 0 0 var(--space-2);
-		font-size: var(--text-3xl);
-	}
-
-	p {
 		margin: 0;
+		font-size: var(--text-3xl);
 	}
 
 	/* Clerk's profile card is wide; let it shrink on phones instead of scrolling the page */
