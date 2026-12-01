@@ -8,6 +8,9 @@
 	import { resolve } from '$app/paths';
 	import RichText from '$lib/components/RichText.svelte';
 	import LevelDialogue from '$lib/components/LevelDialogue.svelte';
+	import NumberedLevelText from '$lib/components/NumberedLevelText.svelte';
+	import { dialogueLines } from '$lib/richText/dialogue';
+	import { parseRichText } from '$lib/richText/parse';
 	import SaveStatus from '$lib/components/SaveStatus.svelte';
 	import ProofCheckStatus from '$lib/components/ProofCheckStatus.svelte';
 	import { createProofChecker, type ProofCheckState } from '$lib/levels/proofCheck';
@@ -22,6 +25,14 @@
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
+	const goalText = $derived(
+		data.level.type === 'guided' && data.level.targetProof
+			? `Write Lean whose translation matches this proof:\n\n${data.level.targetProof}`
+			: data.level.statement
+	);
+	const introductionLines = $derived(
+		dialogueLines(parseRichText(goalText), parseRichText(data.level.description))
+	);
 	let presenting = $state(false);
 	let goalCopy: HTMLDivElement | undefined;
 	let code = $state(untrack(() => data.initialCode));
@@ -163,10 +174,7 @@
 
 {#key data.level.id}
 	<LevelDialogue
-		goal={data.level.type === 'guided' && data.level.targetProof
-			? `Write Lean whose translation matches this proof:\n\n${data.level.targetProof}`
-			: data.level.statement}
-		description={data.level.description}
+		lines={introductionLines}
 		bind:presenting
 		onfinish={() => goalCopy?.focus({ preventScroll: true })}
 	/>
@@ -181,12 +189,7 @@
 
 	{#snippet goal()}
 		<div class="level-copy" class:intro-pending={presenting} bind:this={goalCopy} tabindex="-1">
-			{#if data.level.type === 'guided' && data.level.targetProof}
-				<p>Write Lean whose translation matches this proof:</p>
-				<RichText text={data.level.targetProof} />
-			{:else}
-				<RichText text={data.level.statement} />
-			{/if}
+			<NumberedLevelText lines={introductionLines.filter((line) => line.label === 'Goal')} />
 		</div>
 	{/snippet}
 
@@ -204,7 +207,7 @@
 
 		<div class="level-copy" class:intro-pending={presenting}>
 			<h2>Description</h2>
-			<RichText text={data.level.description} />
+			<NumberedLevelText lines={introductionLines.filter((line) => line.label === 'Description')} />
 		</div>
 	{/snippet}
 

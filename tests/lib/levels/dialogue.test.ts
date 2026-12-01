@@ -76,3 +76,26 @@ test('long prose breaks at word boundaries and empty paragraphs add no empty lin
 	assert.ok(lines.every((line) => line.units.length > 0 && line.duration <= 4200));
 	assert.equal(dialogueLines([], []).length, 0);
 });
+
+test('shared lines have consecutive numbers across both sections and retain their rich text', async () => {
+	const { dialogueLines } = await import('../../../src/lib/richText/dialogue.ts');
+	const lines = dialogueLines(
+		parseRichText('First goal.\nProve $A \\subseteq A$.'),
+		parseRichText('Use `exact hx`.')
+	);
+	assert.deepEqual(
+		lines.map((line) => line.number),
+		[1, 2, 3]
+	);
+	assert.deepEqual(
+		lines.map((line) => line.label),
+		['Goal', 'Goal', 'Description']
+	);
+	for (const line of lines)
+		assert.deepEqual(dialogueTimeline(line.segments), {
+			units: line.units,
+			duration: line.duration
+		});
+	assert.ok(lines[1].segments.some((segment) => segment.kind === 'math'));
+	assert.ok(lines[2].segments.some((segment) => segment.kind === 'code'));
+});

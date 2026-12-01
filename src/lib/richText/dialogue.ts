@@ -30,6 +30,8 @@ export function dialogueTimeline(segments: Segment[]) {
 }
 
 export interface DialogueLine {
+	number: number;
+	segments: Segment[];
 	label: 'Goal' | 'Description';
 	units: DialogueUnit[];
 	duration: number;
@@ -45,7 +47,13 @@ export function dialogueLines(goal: Segment[], description: Segment[]): Dialogue
 		let current: Segment[] = [];
 		let length = 0;
 		const flush = () => {
-			if (current.length) lines.push({ label, ...dialogueTimeline(current) });
+			if (current.length)
+				lines.push({
+					number: lines.length + 1,
+					label,
+					segments: current,
+					...dialogueTimeline(current)
+				});
 			current = [];
 			length = 0;
 		};

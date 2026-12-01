@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { UserProfile } from 'svelte-clerk';
 	import { resolve } from '$app/paths';
+	import AnimationsControl from '$lib/components/AnimationsControl.svelte';
 </script>
 
 <svelte:head><title>Account settings · Distill</title></svelte:head>
@@ -17,6 +18,11 @@ connected accounts and sessions. the catch-all route lets Clerk use paths for it
 		</p>
 	</header>
 
+	<section class="game-preferences" aria-labelledby="game-preferences-title">
+		<h2 id="game-preferences-title">Game preferences</h2>
+		<AnimationsControl />
+	</section>
+
 	<UserProfile path={resolve('/app/account/[...rest]', { rest: '' })} routing="path" />
 </main>
 
@@ -28,6 +34,20 @@ connected accounts and sessions. the catch-all route lets Clerk use paths for it
 		max-width: var(--page-width);
 		margin: 0 auto;
 		padding: var(--space-7) var(--page-gutter) var(--space-8);
+	}
+
+	.game-preferences {
+		width: 100%;
+		max-width: 55rem;
+		padding: var(--space-5);
+		border: var(--border-width) solid var(--color-border);
+		border-radius: var(--radius);
+		background: var(--color-surface);
+		box-shadow: var(--shadow-pixel-sm);
+	}
+	.game-preferences h2 {
+		margin: 0 0 var(--space-2);
+		font-size: var(--text-xl);
 	}
 
 	header {

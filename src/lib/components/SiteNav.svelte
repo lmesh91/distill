@@ -5,7 +5,6 @@
 	import { accountLinks, primaryLinks, visibleLinks, type NavLink } from '$lib/navigation/links';
 	import logo from '$lib/assets/distill-logo.png';
 	import ThemeToggle from './ThemeToggle.svelte';
-	import AnimationsControl from './AnimationsControl.svelte';
 	import MusicControl from './MusicControl.svelte';
 
 	const clerk = useClerkContext();
@@ -58,7 +57,6 @@
 			{#if hasMusic}
 				<MusicControl />
 			{/if}
-			<AnimationsControl />
 			<ThemeToggle />
 			{#if signedIn}
 				<!-- Clerk's account menu: manage account opens the settings page (#28), and sign out

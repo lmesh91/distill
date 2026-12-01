@@ -161,11 +161,18 @@ intact. Pause/Resume stops both typing and advancement; Show line/Next advances 
 Skip intro goes straight to the final fade. After the last line, the bottom box fades out while
 the complete text fades into its usual left panel. The editor remains available throughout.
 
+Dialogue lines start with `1.`, `2.`, `3.`, and so on across goal and description. The left
+panel uses the same shared line data and numbers, including formatted math/code, so each
+spoken line has an exact numbered counterpart after the fade.
+
 The left text reserves its full layout and stays available to screen readers, so the visual
 copy never announces letters. Keyboard focus returns to the goal text when a focused dialogue
 control disappears. Leaving a level cancels its timers; editing/checking does not replay it.
 
-**Animations on/off** in the site navigation saves a browser preference (`distill-animations`).
+**Animations** is in **Account settings → Game preferences** (`/app/account`). This branch
+includes the account-settings implementation from PR #203 as a dependency. Open the avatar
+menu and choose Manage account to reach it. The preference is saved in this browser
+(`distill-animations`); it does not sync between devices.
 Turning it off immediately ends an introduction, shows the left text, and disables game
 animations (including list entrances, proof verdicts, completion effects and busy indicators).
 Color/focus feedback remains. The saved choice applies before paint on future visits, and

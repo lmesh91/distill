@@ -1,23 +1,19 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import RichText from '$lib/components/RichText.svelte';
-	import { parseRichText } from '$lib/richText/parse';
-	import { dialogueLines } from '$lib/richText/dialogue';
+	import type { DialogueLine } from '$lib/richText/dialogue';
 	import { createDialogueSequence, type DialogueState } from '$lib/levels/dialogueSequence';
 	import { initializeMotion, motion } from '$lib/motion';
 
 	let {
-		goal,
-		description,
+		lines,
 		presenting = $bindable(false),
 		onfinish
 	}: {
-		goal: string;
-		description: string;
+		lines: DialogueLine[];
 		presenting?: boolean;
 		onfinish?: () => void;
 	} = $props();
-	const lines = $derived(dialogueLines(parseRichText(goal), parseRichText(description)));
 	let playback = $state<DialogueState>({ index: 0, phase: 'done', paused: false });
 	const line = $derived(lines[playback.index]);
 	let panel = $state<HTMLElement>();
@@ -70,8 +66,11 @@
 		<div class="dialogue-text" aria-hidden="true">
 			{#key playback.index}
 				<div class="spoken-line" class:typing={playback.phase === 'typing'}>
-					<!-- prettier-ignore -->
-					{#each line.units as unit, index (index)}{#if unit.kind === 'character'}<span class="reveal" style:--reveal-delay={`${unit.delay}ms`}>{unit.text}</span>{:else if (unit.segment.kind === 'code' && unit.segment.block) || (unit.segment.kind === 'math' && unit.segment.display)}<div class="reveal" style:--reveal-delay={`${unit.delay}ms`}><RichText segments={[unit.segment]} /></div>{:else}<span class="reveal" style:--reveal-delay={`${unit.delay}ms`}><RichText segments={[unit.segment]} /></span>{/if}{/each}
+					<span class="line-number">{line.number}.</span>
+					<div>
+						<!-- prettier-ignore -->
+						{#each line.units as unit, index (index)}{#if unit.kind === 'character'}<span class="reveal" style:--reveal-delay={`${unit.delay}ms`}>{unit.text}</span>{:else if (unit.segment.kind === 'code' && unit.segment.block) || (unit.segment.kind === 'math' && unit.segment.display)}<div class="reveal" style:--reveal-delay={`${unit.delay}ms`}><RichText segments={[unit.segment]} /></div>{:else}<span class="reveal" style:--reveal-delay={`${unit.delay}ms`}><RichText segments={[unit.segment]} /></span>{/if}{/each}
+					</div>
 				</div>
 			{/key}
 		</div>
@@ -153,6 +152,15 @@
 		font-size: var(--text-sm);
 		line-height: 1;
 		pointer-events: none;
+	}
+	.spoken-line {
+		display: grid;
+		grid-template-columns: max-content minmax(0, 1fr);
+		gap: var(--space-3);
+	}
+	.line-number {
+		color: #f3d99a;
+		font-variant-numeric: tabular-nums;
 	}
 	.dialogue-header,
 	.dialogue-footer,
