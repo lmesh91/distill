@@ -161,9 +161,10 @@ intact. Pause/Resume stops both typing and advancement; Show line/Next advances 
 Skip intro goes straight to the final fade. After the last line, the bottom box fades out while
 the complete text fades into its usual left panel. The editor remains available throughout.
 
-Dialogue lines start with `1.`, `2.`, `3.`, and so on across goal and description. The left
-panel uses the same shared line data and numbers, including formatted math/code, so each
-spoken line has an exact numbered counterpart after the fade.
+Only the provided example proof is numbered `1.`, `2.`, `3.`, and so on. The instruction,
+goal statement, and description remain plain text. Example-proof numbering restarts at one
+and follows the provided line breaks, so wrapping a long step does not create extra numbers.
+The dialogue and left panel share the same proof lines, including formatted math/code.
 
 The left text reserves its full layout and stays available to screen readers, so the visual
 copy never announces letters. Keyboard focus returns to the goal text when a focused dialogue

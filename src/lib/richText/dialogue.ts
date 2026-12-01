@@ -30,18 +30,24 @@ export function dialogueTimeline(segments: Segment[]) {
 }
 
 export interface DialogueLine {
-	number: number;
+	number?: number;
 	segments: Segment[];
-	label: 'Goal' | 'Description';
+	label: 'Goal' | 'Example proof' | 'Description';
 	units: DialogueUnit[];
 	duration: number;
 }
 
-/** Split prose at word/paragraph boundaries; math and code always stay intact. */
-export function dialogueLines(goal: Segment[], description: Segment[]): DialogueLine[] {
+/** Number only provided example-proof lines; prose may wrap into unnumbered dialogue chunks. */
+export function dialogueLines(
+	goal: Segment[],
+	description: Segment[],
+	exampleProof: Segment[] = []
+): DialogueLine[] {
 	const lines: DialogueLine[] = [];
+	let proofNumber = 0;
 	for (const [label, segments] of [
 		['Goal', goal],
+		['Example proof', exampleProof],
 		['Description', description]
 	] as const) {
 		let current: Segment[] = [];
@@ -49,7 +55,7 @@ export function dialogueLines(goal: Segment[], description: Segment[]): Dialogue
 		const flush = () => {
 			if (current.length)
 				lines.push({
-					number: lines.length + 1,
+					number: label === 'Example proof' ? ++proofNumber : undefined,
 					label,
 					segments: current,
 					...dialogueTimeline(current)
@@ -72,7 +78,7 @@ export function dialogueLines(goal: Segment[], description: Segment[]): Dialogue
 					continue;
 				}
 				if (!current.length && /^\s+$/u.test(word)) continue;
-				if (length >= 86 && !/^\s+$/u.test(word)) flush();
+				if (label !== 'Example proof' && length >= 86 && !/^\s+$/u.test(word)) flush();
 				const last = current.at(-1);
 				if (last?.kind === 'text') last.text += word;
 				else current.push({ kind: 'text', text: word });

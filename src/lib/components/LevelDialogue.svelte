@@ -65,8 +65,12 @@
 		<!-- Full accessible rich text stays in the left panel. This copy is visual only. -->
 		<div class="dialogue-text" aria-hidden="true">
 			{#key playback.index}
-				<div class="spoken-line" class:typing={playback.phase === 'typing'}>
-					<span class="line-number">{line.number}.</span>
+				<div
+					class="spoken-line"
+					class:numbered={line.number !== undefined}
+					class:typing={playback.phase === 'typing'}
+				>
+					{#if line.number !== undefined}<span class="line-number">{line.number}.</span>{/if}
 					<div>
 						<!-- prettier-ignore -->
 						{#each line.units as unit, index (index)}{#if unit.kind === 'character'}<span class="reveal" style:--reveal-delay={`${unit.delay}ms`}>{unit.text}</span>{:else if (unit.segment.kind === 'code' && unit.segment.block) || (unit.segment.kind === 'math' && unit.segment.display)}<div class="reveal" style:--reveal-delay={`${unit.delay}ms`}><RichText segments={[unit.segment]} /></div>{:else}<span class="reveal" style:--reveal-delay={`${unit.delay}ms`}><RichText segments={[unit.segment]} /></span>{/if}{/each}
@@ -153,7 +157,7 @@
 		line-height: 1;
 		pointer-events: none;
 	}
-	.spoken-line {
+	.spoken-line.numbered {
 		display: grid;
 		grid-template-columns: max-content minmax(0, 1fr);
 		gap: var(--space-3);

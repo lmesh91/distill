@@ -77,19 +77,20 @@ test('long prose breaks at word boundaries and empty paragraphs add no empty lin
 	assert.equal(dialogueLines([], []).length, 0);
 });
 
-test('shared lines have consecutive numbers across both sections and retain their rich text', async () => {
+test('only example-proof lines are numbered, starting at one after the instruction', async () => {
 	const { dialogueLines } = await import('../../../src/lib/richText/dialogue.ts');
 	const lines = dialogueLines(
-		parseRichText('First goal.\nProve $A \\subseteq A$.'),
-		parseRichText('Use `exact hx`.')
+		parseRichText('Write Lean whose translation matches this proof:'),
+		parseRichText('Use `exact hx`.'),
+		parseRichText('Take an element of $A$.\nTherefore $A \\subseteq A$.')
 	);
 	assert.deepEqual(
 		lines.map((line) => line.number),
-		[1, 2, 3]
+		[undefined, 1, 2, undefined]
 	);
 	assert.deepEqual(
 		lines.map((line) => line.label),
-		['Goal', 'Goal', 'Description']
+		['Goal', 'Example proof', 'Example proof', 'Description']
 	);
 	for (const line of lines)
 		assert.deepEqual(dialogueTimeline(line.segments), {
@@ -97,5 +98,27 @@ test('shared lines have consecutive numbers across both sections and retain thei
 			duration: line.duration
 		});
 	assert.ok(lines[1].segments.some((segment) => segment.kind === 'math'));
-	assert.ok(lines[2].segments.some((segment) => segment.kind === 'code'));
+	assert.ok(lines[3].segments.some((segment) => segment.kind === 'code'));
+});
+
+test('levels without an example proof never number the goal or description', async () => {
+	const { dialogueLines } = await import('../../../src/lib/richText/dialogue.ts');
+	const lines = dialogueLines(
+		parseRichText('First goal.\nSecond goal.'),
+		parseRichText('A description.\nMore description.')
+	);
+	assert.equal(lines.length, 4);
+	assert.ok(lines.every((line) => line.number === undefined));
+});
+
+test('a wrapped example-proof line keeps its original single number', async () => {
+	const { dialogueLines } = await import('../../../src/lib/richText/dialogue.ts');
+	const proof = 'A long proof sentence with several words. '.repeat(5);
+	const lines = dialogueLines([], [], parseRichText(proof + '\nNext proof step.'));
+	assert.equal(lines.length, 2);
+	assert.deepEqual(
+		lines.map((line) => line.number),
+		[1, 2]
+	);
+	assert.deepEqual(lines[0].segments, parseRichText(proof));
 });

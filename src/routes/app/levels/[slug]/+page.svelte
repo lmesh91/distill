@@ -27,11 +27,17 @@
 	let { data }: PageProps = $props();
 	const goalText = $derived(
 		data.level.type === 'guided' && data.level.targetProof
-			? `Write Lean whose translation matches this proof:\n\n${data.level.targetProof}`
+			? 'Write Lean whose translation matches this proof:'
 			: data.level.statement
 	);
 	const introductionLines = $derived(
-		dialogueLines(parseRichText(goalText), parseRichText(data.level.description))
+		dialogueLines(
+			parseRichText(goalText),
+			parseRichText(data.level.description),
+			data.level.type === 'guided' && data.level.targetProof
+				? parseRichText(data.level.targetProof)
+				: []
+		)
 	);
 	let presenting = $state(false);
 	let goalCopy: HTMLDivElement | undefined;
@@ -189,7 +195,14 @@
 
 	{#snippet goal()}
 		<div class="level-copy" class:intro-pending={presenting} bind:this={goalCopy} tabindex="-1">
-			<NumberedLevelText lines={introductionLines.filter((line) => line.label === 'Goal')} />
+			{#if data.level.type === 'guided' && data.level.targetProof}
+				<p>Write Lean whose translation matches this proof:</p>
+				<NumberedLevelText
+					lines={introductionLines.filter((line) => line.label === 'Example proof')}
+				/>
+			{:else}
+				<RichText text={data.level.statement} />
+			{/if}
 		</div>
 	{/snippet}
 
@@ -207,7 +220,7 @@
 
 		<div class="level-copy" class:intro-pending={presenting}>
 			<h2>Description</h2>
-			<NumberedLevelText lines={introductionLines.filter((line) => line.label === 'Description')} />
+			<RichText text={data.level.description} />
 		</div>
 	{/snippet}
 

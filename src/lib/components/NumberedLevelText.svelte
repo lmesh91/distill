@@ -5,7 +5,7 @@
 </script>
 
 {#if lines.length}
-	<ol start={lines[0].number}>
+	<ol start={lines[0].number ?? 1}>
 		{#each lines as line (line.number)}
 			<li value={line.number}><RichText segments={line.segments} /></li>
 		{/each}
