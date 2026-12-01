@@ -48,7 +48,9 @@ try {
 	}
 	const job = JSON.parse(Buffer.concat(chunks).toString('utf8'));
 	const outcome = await (
-		job.kind === 'compile' ? compileLean(job.source) : verifyLean(job.source, job.target)
+		job.kind === 'compile'
+			? compileLean(job.source)
+			: verifyLean(job.source, job.target, job.levelTheorems)
 	).then(
 		(result) => ({ result }),
 		(error: unknown) => ({ error })

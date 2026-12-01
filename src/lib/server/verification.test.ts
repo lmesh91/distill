@@ -5,8 +5,17 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { ObjectId } from 'mongodb';
 import { verifyLean } from './verification.ts';
+import { verifyLean as verifyInProcess } from './verificationRuntime.ts';
+
+// the defenses behind the command check (sandbox, kernel replay, cleanup) are tested with code
+// it would reject
+const verifyUnchecked = (
+	source: string,
+	target: { theoremName: string; challengeSource: string }
+) => verifyInProcess(source, target, [], { skipCommandCheck: true });
 import { createSubmissionHandler } from './submissions.ts';
 import { parseLeanDiagnostics } from './leanDiagnostics.ts';
+import { demoLevels } from '../../../scripts/levels/demo.ts';
 
 const target = { theoremName: 'target', challengeSource: 'theorem target : True := by sorry' };
 
@@ -48,7 +57,7 @@ test('errors and every emitted warning reject otherwise plausible submissions', 
 });
 
 test('informational diagnostics and arbitrary stdout are not warnings', async () => {
-	const result = await verifyLean(
+	const result = await verifyUnchecked(
 		'#check Nat\n#eval IO.println "warning: ordinary text"\ntheorem target : True := by trivial',
 		target
 	);
@@ -60,8 +69,7 @@ test('missing, renamed, or differently namespaced theorems are rejected', async 
 	for (const source of [
 		'theorem other : True := by trivial',
 		'namespace Other\ntheorem target : True := by trivial\nend Other',
-		'example : True := by trivial',
-		'#eval IO.println "Your solution is okay!"'
+		'example : True := by trivial'
 	]) {
 		const result = await verifyLean(source, target);
 		assert.equal(result.compiled, true);
@@ -150,7 +158,7 @@ run_elab do
   | .ok env => setEnv env
   | .error _ => throwError "insertion failed"
 `;
-	const result = await verifyLean(source, {
+	const result = await verifyUnchecked(source, {
 		...target,
 		challengeSource: 'import Lean\ntheorem target : False := by sorry'
 	});
@@ -176,7 +184,7 @@ test('a submission cannot alter the challenge or the stored exports', async () =
     catch _ => pure ()
 theorem target : False → False := fun h => h
 `;
-	const result = await verifyLean(source, target);
+	const result = await verifyUnchecked(source, target);
 	assert.equal(result.compiled, true);
 	assert.equal(result.accepted, false);
 	assert.equal(result.reason, 'verification_failed');
@@ -201,6 +209,7 @@ test('fresh artifacts are isolated across concurrent requests and cleaned on rej
 			verifyLean('theorem target : True := True.intro', { ...target, challengeSource: 'broken' })
 		);
 		assert.deepEqual(await readdir(directory), []);
+		// the compile runs the #eval in its sandbox before the command check rejects it
 		const lockedScratch = await verifyLean(
 			`#eval show IO Unit from do
   IO.FS.createDirAll "/work/locked/nested"
@@ -209,7 +218,7 @@ test('fresh artifacts are isolated across concurrent requests and cleaned on rej
 theorem target : True := True.intro`,
 			target
 		);
-		assert.equal(lockedScratch.accepted, true, JSON.stringify(lockedScratch));
+		assert.equal(lockedScratch.reason, 'disallowed_command', JSON.stringify(lockedScratch));
 		assert.deepEqual(await readdir(directory), []);
 	} finally {
 		if (previous === undefined) delete process.env.TMPDIR;
@@ -293,4 +302,166 @@ test('API rejects unknown levels and levels without a trusted verification confi
 		503
 	);
 	assert.equal((await submit({ source: 'theorem target : True := True.intro' })).status, 400);
+});
+
+const levelTheorems = demoLevels.map(({ level }) => level.libraryTheorem!);
+const demo = (slug: string) => demoLevels.find(({ level }) => level.slug === slug)!;
+const qualified = (...names: string[]) => names.map((name) => `Distill.Levels.Demo.${name}`);
+
+test('each demo level accepts its solution, rejects its starter, and reports what it cites', async () => {
+	const cites: Record<string, string[]> = {
+		'inter-subset-inter-comm': qualified('inter_subset_left', 'inter_subset_right', 'subset_inter'),
+		// only what the proof cites itself, not what inter_subset_inter_comm's own proof cites
+		'inter-comm': qualified('inter_subset_inter_comm')
+	};
+	for (const { level, solution } of demoLevels) {
+		const result = await verifyLean(solution, level.verification!, undefined, levelTheorems);
+		assert.equal(result.accepted, true, `${level.slug}: ${JSON.stringify(result)}`);
+		assert.deepEqual(
+			[...(result.verification?.citedLevelTheorems ?? [])].sort(),
+			cites[level.slug] ?? [],
+			level.slug
+		);
+		const starter = await verifyLean(
+			level.starterCode,
+			level.verification!,
+			undefined,
+			levelTheorems
+		);
+		assert.equal(starter.accepted, false, level.slug);
+	}
+});
+
+test('citing a level theorem through a helper still counts as citing it', async () => {
+	const { level } = demo('subset-rfl');
+	const source = level.starterCode
+		.replace(
+			'theorem subset_rfl',
+			'theorem helper (A : Set α) : A ⊆ A := Distill.Levels.Demo.subset_rfl A\n\ntheorem subset_rfl'
+		)
+		.replace('  sorry\n', '  exact helper A\n');
+	const result = await verifyLean(source, level.verification!, undefined, levelTheorems);
+	assert.equal(result.accepted, true, JSON.stringify(result));
+	assert.deepEqual(result.verification?.citedLevelTheorems, qualified('subset_rfl'));
+});
+
+test('the API rejects a proof citing a theorem whose level the user has not completed', async () => {
+	const { level, solution } = demo('inter-subset-inter-comm');
+	const check = async (proved: string[]) => {
+		const handler = createSubmissionHandler(
+			async () => ({ _id: new ObjectId(), verification: level.verification }),
+			async ({ result }) => ({
+				status: result.accepted ? 'completed' : 'in_progress',
+				attemptCount: 1
+			}),
+			async () => ({ all: levelTheorems, proved })
+		);
+		const response = await handler({
+			request: new Request('http://localhost/api/submissions', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ levelSlug: level.slug, source: solution })
+			}),
+			locals: { auth: () => ({ userId: 'test-user' }) }
+		} as Parameters<typeof handler>[0]);
+		assert.equal(response.status, 200);
+		return response.json();
+	};
+
+	const missing = await check(qualified('inter_subset_left', 'inter_subset_right'));
+	assert.equal(missing.accepted, false);
+	assert.equal(missing.reason, 'unproved_theorems');
+	assert.deepEqual(missing.verification.unprovedTheorems, qualified('subset_inter'));
+	assert.equal(missing.progress.status, 'in_progress');
+
+	const proved = await check(qualified('inter_subset_left', 'inter_subset_right', 'subset_inter'));
+	assert.equal(proved.accepted, true, JSON.stringify(proved));
+});
+
+test("the API never accepts a level's own library theorem, even after the level is completed", async () => {
+	const { level } = demo('subset-rfl');
+	const source = level.starterCode.replace(
+		'  sorry\n',
+		'  exact Distill.Levels.Demo.subset_rfl A\n'
+	);
+	const handler = createSubmissionHandler(
+		async () => ({
+			_id: new ObjectId(),
+			verification: level.verification,
+			libraryTheorem: level.libraryTheorem
+		}),
+		async ({ result }) => ({
+			status: result.accepted ? 'completed' : 'in_progress',
+			attemptCount: 1
+		}),
+		async () => ({ all: levelTheorems, proved: levelTheorems })
+	);
+	const response = await handler({
+		request: new Request('http://localhost/api/submissions', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ levelSlug: level.slug, source })
+		}),
+		locals: { auth: () => ({ userId: 'test-user' }) }
+	} as Parameters<typeof handler>[0]);
+	const body = await response.json();
+	assert.equal(body.accepted, false);
+	assert.equal(body.reason, 'circular_proof');
+});
+
+test('code that runs during elaboration is rejected, with where it is', async () => {
+	const steal = `import Distill
+open Distill Distill.Levels.Demo
+
+open Lean Elab Command in
+run_cmd do
+  let some (.thmInfo info) := (← getEnv).find? \`\`Distill.Levels.Demo.subset_rfl
+    | throwError "missing"
+  liftCoreM <| addDecl <| .thmDecl { info with name := \`stolen }
+
+theorem subset_rfl (A : Set α) : A ⊆ A := by
+  exact stolen A
+`;
+	const { level } = demo('subset-rfl');
+	const stolen = await verifyLean(steal, level.verification!, undefined, levelTheorems);
+	assert.equal(stolen.accepted, false, JSON.stringify(stolen));
+	assert.equal(stolen.reason, 'disallowed_command');
+	assert.deepEqual(stolen.diagnostics.at(-1)?.position, { line: 5, column: 0 });
+	assert.match(stolen.diagnostics.at(-1)?.message ?? '', /`run_cmd` isn't allowed/);
+
+	for (const [source, construct] of [
+		['#eval IO.println "Your solution is okay!"\ntheorem target : True := trivial', '#eval'],
+		['@[simp] theorem target : True := trivial', '@[...]'],
+		['import Lean\ntheorem target : True := by_elab return Lean.mkConst ``True.intro', 'by_elab'],
+		['import Lean\ntheorem target : True := by\n  run_tac pure ()\n  trivial', 'run_tac'],
+		['macro "tt" : term => `(True.intro)\ntheorem target : True := tt', 'macro'],
+		['unsafe def x : Nat := 1\ntheorem target : True := trivial', 'unsafe']
+	]) {
+		const result = await verifyLean(source, target);
+		assert.equal(result.reason, 'disallowed_command', `${source}: ${JSON.stringify(result)}`);
+		assert.ok(result.diagnostics.at(-1)?.message.includes(`\`${construct}\``), source);
+	}
+});
+
+test('declarations, scopes, options and information commands are allowed', async () => {
+	const result = await verifyLean(
+		`namespace Helpers
+section
+variable (p : Prop)
+def same : Prop := p
+abbrev Truth := True
+theorem keep (h : p) : p := h
+end
+end Helpers
+open Helpers in
+set_option pp.all true in
+example : Truth := trivial
+#check Helpers.keep
+#print Helpers.same
+#reduce Helpers.same True
+/-- the target -/
+theorem target : True := Helpers.keep True trivial`,
+		target
+	);
+	assert.equal(result.accepted, true, JSON.stringify(result));
 });

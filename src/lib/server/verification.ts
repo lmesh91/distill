@@ -12,8 +12,14 @@ export function isVerificationTarget(value: unknown): value is VerificationTarge
 	);
 }
 
-export function verifyLean(source: string, target: VerificationTarget, signal?: AbortSignal) {
+/** `levelTheorems`: see `verifyLean` in verificationRuntime.ts */
+export function verifyLean(
+	source: string,
+	target: VerificationTarget,
+	signal?: AbortSignal,
+	levelTheorems: string[] = []
+) {
 	if (!isVerificationTarget(target))
 		return Promise.reject(new Error('Level has no verification target'));
-	return runLeanJob({ kind: 'verify', source, target }, { signal });
+	return runLeanJob({ kind: 'verify', source, target, levelTheorems }, { signal });
 }
