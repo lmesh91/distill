@@ -128,3 +128,21 @@ Buttons press into their shadow on click. Disabled buttons lose the shadow and f
 - Lean syntax highlighting colors (#69) should be added here as `--syntax-*` tokens, with values
   for both themes.
 - Clerk's components in dark mode.
+
+## Game motion (#5)
+
+Game feedback uses the existing pixel heading and monospace fonts. Motion adds a short entrance
+for level-list rows, a checkmark stamp for accepted proofs, a fade for errors, and a pixel-star
+celebration when the completion dialog opens. Motion tokens live in `tokens.css`; animations use
+opacity and transforms, with the small SVG checkmark drawing its stroke.
+
+New animations only run under `prefers-reduced-motion: no-preference`. Reduced motion keeps the
+final content visible, including a static busy icon, and removes the level-card hover movement.
+The completion dialog animates on entry only: Escape, Retry, and navigation retain their native
+immediate close and focus behavior. Decorative stars are hidden from assistive technology; the
+existing proof-status live region still announces each stage once.
+
+To check manually, visit `/app` and open a level. Run a rejected proof and then an accepted proof,
+check the completion dialog and Escape/Retry, and repeat in light and dark mode with reduced
+motion enabled in the browser or operating system. No animation should delay a proof check or
+prevent reading or activating a control.

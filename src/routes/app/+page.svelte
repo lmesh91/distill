@@ -50,9 +50,9 @@
 		{/if}
 
 		<ol class="level-list">
-			{#each data.levels as level (level.slug)}
+			{#each data.levels as level, index (level.slug)}
 				{@const mode = modes[level.type]}
-				<li>
+				<li style:--entry-delay={`${Math.min(index, 5) * 35}ms`}>
 					<a
 						class="level"
 						class:completed={level.status === 'completed'}
@@ -147,6 +147,30 @@
 		margin: 0;
 		padding: 0;
 		list-style: none;
+	}
+
+	/* Animate the list item so the link's hover transform stays independent. */
+	@media (prefers-reduced-motion: no-preference) {
+		.level-list > li {
+			animation: level-enter var(--duration-enter) var(--ease-out) var(--entry-delay) backwards;
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.level:hover {
+			transform: none;
+		}
+	}
+
+	@keyframes level-enter {
+		from {
+			opacity: 0;
+			transform: translateY(6px);
+		}
+		to {
+			opacity: 1;
+			transform: none;
+		}
 	}
 
 	.level {
