@@ -150,7 +150,9 @@ prevent reading or activating a control.
 ### Level dialogue and animation preference
 
 Goals (including guided target proofs) and descriptions share one `LevelDialogue.svelte`
-introduction across the bottom of the screen. A single sequence reveals every goal line before
+introduction in a compact, centered box at the bottom of the screen. Dialogue uses the editor's
+code font and a subtle text-only breathing tremble, which pauses with playback and obeys the
+animation preference. A single sequence reveals every goal line before
 starting the description, with short pauses to read each line. Math and highlighted code stay
 intact. Pause/Resume stops both typing and advancement; Show line/Next advances manually;
 Skip intro goes straight to the final fade. After the last line, the bottom box fades out while

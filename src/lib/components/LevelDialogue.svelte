@@ -63,14 +63,13 @@
 		<!-- Full accessible rich text stays in the left panel. This copy is visual only. -->
 		<div class="dialogue-text" aria-hidden="true">
 			{#key playback.index}
-				<div class:typing={playback.phase === 'typing'}>
+				<div class="spoken-line" class:typing={playback.phase === 'typing'}>
 					<!-- prettier-ignore -->
 					{#each line.units as unit, index (index)}{#if unit.kind === 'character'}<span class="reveal" style:--reveal-delay={`${unit.delay}ms`}>{unit.text}</span>{:else if (unit.segment.kind === 'code' && unit.segment.block) || (unit.segment.kind === 'math' && unit.segment.display)}<div class="reveal" style:--reveal-delay={`${unit.delay}ms`}><RichText segments={[unit.segment]} /></div>{:else}<span class="reveal" style:--reveal-delay={`${unit.delay}ms`}><RichText segments={[unit.segment]} /></span>{/if}{/each}
 				</div>
 			{/key}
 		</div>
 		<div class="dialogue-footer">
-			<p class="hint">{playback.paused ? 'Paused' : 'Goal first. Description next.'}</p>
 			<div class="controls">
 				<button
 					class="button small ghost"
@@ -104,9 +103,9 @@
 		inset-inline: var(--page-gutter);
 		bottom: max(var(--space-4), env(safe-area-inset-bottom));
 		width: auto;
-		max-width: calc(var(--page-width) - 2 * var(--page-gutter));
+		max-width: 50rem;
 		margin-inline: auto;
-		padding: var(--space-4) var(--space-5);
+		padding: var(--space-3) var(--space-4);
 		border: var(--border-width) solid var(--color-border);
 		background: var(--color-surface);
 		color: var(--color-text);
@@ -119,9 +118,11 @@
 		align-items: center;
 		gap: var(--space-2);
 	}
-	.dialogue-header,
-	.dialogue-footer {
+	.dialogue-header {
 		justify-content: space-between;
+	}
+	.dialogue-footer {
+		justify-content: flex-end;
 	}
 	.speaker {
 		margin: 0;
@@ -131,28 +132,35 @@
 		color: var(--color-brand);
 		margin-right: var(--space-2);
 	}
-	.position,
-	.hint {
+	.position {
 		font-size: var(--text-xs);
 		color: var(--color-text-muted);
 	}
-	.hint {
-		margin: 0;
-	}
 	.dialogue-text {
-		min-height: 4.5rem;
-		max-height: 30dvh;
+		min-height: 3rem;
+		max-height: 24dvh;
 		overflow: auto;
-		margin-block: var(--space-3);
+		margin-block: var(--space-2);
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
-		font-family: var(--font-reading);
-		font-size: var(--text-lg);
+		font-family: var(--font-mono);
+		font-size: var(--text-code);
+		line-height: var(--leading-code);
 	}
 	.controls {
 		flex-wrap: wrap;
 	}
+	.controls :global(.button) {
+		padding: var(--space-1) var(--space-2);
+		font-size: var(--text-xs);
+	}
 	@media (prefers-reduced-motion: no-preference) {
+		.spoken-line {
+			animation: dialogue-breathe 2.8s ease-in-out infinite;
+		}
+		.paused .spoken-line {
+			animation-play-state: paused;
+		}
 		.typing .reveal {
 			animation: dialogue-letter 1ms step-end var(--reveal-delay) both;
 		}
@@ -161,6 +169,25 @@
 		}
 		.fading {
 			animation: dialogue-away 260ms ease-out both;
+		}
+	}
+	/* A tiny, slow tremble in the words; the box and controls stay still. */
+	@keyframes dialogue-breathe {
+		0%,
+		100% {
+			transform: translate(0, 0);
+		}
+		20% {
+			transform: translate(-0.4px, -0.7px);
+		}
+		42% {
+			transform: translate(0.4px, -1px);
+		}
+		62% {
+			transform: translate(-0.3px, -0.4px);
+		}
+		80% {
+			transform: translate(0.35px, 0.2px);
 		}
 	}
 	@keyframes dialogue-letter {
@@ -185,9 +212,8 @@
 		.dialogue {
 			padding: var(--space-3);
 		}
-		.dialogue-footer {
-			align-items: flex-start;
-			flex-direction: column;
+		.controls {
+			justify-content: flex-end;
 		}
 	}
 </style>
