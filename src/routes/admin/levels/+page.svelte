@@ -2,7 +2,7 @@
 	import AdminLevelsTable from '$lib/components/AdminLevelsTable.svelte';
 	import type { PageProps } from './$types';
 
-	let { data }: PageProps = $props();
+	let { data, form }: PageProps = $props();
 </script>
 
 <svelte:head>
@@ -34,9 +34,21 @@
 		</dl>
 	</section>
 
+	{#if form?.error}
+		<p class="banner error" role="alert">{form.error}</p>
+	{:else if form?.toggled}
+		<p class="banner success" role="status">
+			{form.toggled.title} is now {form.toggled.published ? 'enabled' : 'disabled'}.
+		</p>
+	{/if}
+
 	<section aria-labelledby="levels-heading">
 		<h2 id="levels-heading" class="section-heading">Existing levels</h2>
-		<AdminLevelsTable levels={data.levels} labelledBy="levels-heading" />
+		<AdminLevelsTable
+			levels={data.levels}
+			labelledBy="levels-heading"
+			toggleAction="?/togglePublished"
+		/>
 	</section>
 </main>
 
@@ -105,5 +117,24 @@
 		font-weight: var(--weight-bold);
 		letter-spacing: 0.06em;
 		text-transform: uppercase;
+	}
+
+	.banner {
+		margin: 0;
+		padding: var(--space-3) var(--space-4);
+		border: var(--border-width) solid var(--color-border);
+		border-radius: var(--radius);
+		font-size: var(--text-sm);
+		font-weight: var(--weight-medium);
+	}
+
+	.banner.success {
+		background: var(--color-success-soft);
+		color: var(--color-success);
+	}
+
+	.banner.error {
+		background: var(--color-error-soft);
+		color: var(--color-error);
 	}
 </style>

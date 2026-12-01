@@ -1,14 +1,17 @@
 <script lang="ts">
+	import { enhance } from '$app/forms';
 	import type { AdminLevelSummary } from '$lib/server/adminLevels';
 	import type { LevelType } from '$lib/types/level';
 
 	interface Props {
 		levels: AdminLevelSummary[];
 		labelledBy?: string;
+		toggleAction?: string;
 	}
 
-	let { levels, labelledBy }: Props = $props();
+	let { levels, labelledBy, toggleAction }: Props = $props();
 	const fallbackCaptionId = 'admin-levels-caption';
+	let pendingIds = $state<Record<string, boolean>>({});
 
 	const typeLabels: Record<LevelType, string> = {
 		guided: 'Guided',
@@ -49,6 +52,9 @@
 					<th scope="col">Order</th>
 					<th scope="col">Status</th>
 					<th scope="col">Updated</th>
+					{#if toggleAction}
+						<th scope="col">Actions</th>
+					{/if}
 				</tr>
 			</thead>
 			<tbody>
@@ -73,6 +79,43 @@
 						<td>
 							<time datetime={level.updatedAt}>{formatDate(level.updatedAt)}</time>
 						</td>
+						{#if toggleAction}
+							<td>
+								<form
+									method="POST"
+									action={toggleAction}
+									use:enhance={() => {
+										pendingIds = { ...pendingIds, [level.id]: true };
+										return async ({ update }) => {
+											try {
+												await update();
+											} finally {
+												const next = { ...pendingIds };
+												delete next[level.id];
+												pendingIds = next;
+											}
+										};
+									}}
+								>
+									<input type="hidden" name="id" value={level.id} />
+									<input type="hidden" name="published" value={String(!level.published)} />
+									<button
+										type="submit"
+										class="button small"
+										disabled={Boolean(pendingIds[level.id])}
+										aria-label="{level.published ? 'Disable' : 'Enable'} {level.title}"
+									>
+										{#if pendingIds[level.id]}
+											Saving…
+										{:else if level.published}
+											Disable
+										{:else}
+											Enable
+										{/if}
+									</button>
+								</form>
+							</td>
+						{/if}
 					</tr>
 				{/each}
 			</tbody>
@@ -102,6 +145,7 @@
 		--label-3: 'Order';
 		--label-4: 'Status';
 		--label-5: 'Updated';
+		--label-6: 'Actions';
 	}
 
 	thead {
@@ -238,6 +282,10 @@
 
 		td:nth-child(5)::before {
 			content: var(--label-5) ': ';
+		}
+
+		td:nth-child(6)::before {
+			content: var(--label-6) ': ';
 		}
 	}
 </style>

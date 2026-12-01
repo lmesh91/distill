@@ -1,9 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ObjectId } from 'mongodb';
-import { listAdminLevels, summarizeAdminLevels, type AdminLevelDoc } from './adminLevels.ts';
+import {
+	listAdminLevels,
+	setLevelPublished,
+	summarizeAdminLevels,
+	type AdminLevelDoc
+} from './adminLevels.ts';
 
 type Levels = Parameters<typeof listAdminLevels>[0];
+type MutableLevels = Parameters<typeof setLevelPublished>[0];
 
 function makeLevel(overrides: Partial<AdminLevelDoc> = {}): AdminLevelDoc {
 	return {
@@ -96,4 +102,81 @@ test('listAdminLevels queries all levels without filtering by published', async 
 			{ slug: 'level-2', published: false }
 		]
 	);
+});
+
+function fakeMutableLevels(updated: unknown) {
+	const calls: { filter: unknown; update: unknown; options: unknown }[] = [];
+	const levels = {
+		findOneAndUpdate: async (filter: unknown, update: unknown, options: unknown) => {
+			calls.push({ filter, update, options });
+			return updated;
+		}
+	} as unknown as MutableLevels;
+	return { levels, calls };
+}
+
+test('setLevelPublished disables an enabled level and updates updatedAt', async () => {
+	const id = new ObjectId();
+	const now = new Date('2026-11-28T03:00:00Z');
+	const { levels, calls } = fakeMutableLevels({
+		_id: id,
+		slug: 'subset-rfl',
+		title: 'Subset is reflexive',
+		published: false
+	});
+
+	const result = await setLevelPublished(levels, id.toHexString(), false, now);
+
+	assert.equal(calls.length, 1);
+	assert.deepEqual(calls[0].filter, { _id: id });
+	assert.deepEqual(calls[0].update, { $set: { published: false, updatedAt: now } });
+	assert.deepEqual(result, {
+		ok: true,
+		id: id.toHexString(),
+		slug: 'subset-rfl',
+		title: 'Subset is reflexive',
+		published: false
+	});
+});
+
+test('setLevelPublished enables a disabled level without deleting it', async () => {
+	const id = new ObjectId();
+	const now = new Date('2026-11-28T03:05:00Z');
+	const { levels, calls } = fakeMutableLevels({
+		_id: id,
+		slug: 'draft-level',
+		title: 'Draft Level',
+		published: true
+	});
+
+	const result = await setLevelPublished(levels, id.toHexString(), true, now);
+
+	assert.equal(calls.length, 1);
+	assert.deepEqual(calls[0].update, { $set: { published: true, updatedAt: now } });
+	assert.deepEqual(result, {
+		ok: true,
+		id: id.toHexString(),
+		slug: 'draft-level',
+		title: 'Draft Level',
+		published: true
+	});
+});
+
+test('setLevelPublished rejects invalid ids without hitting the database', async () => {
+	const { levels, calls } = fakeMutableLevels(null);
+
+	const result = await setLevelPublished(levels, 'not-an-object-id', false);
+
+	assert.equal(calls.length, 0);
+	assert.deepEqual(result, { ok: false, reason: 'invalid_id' });
+});
+
+test('setLevelPublished returns not_found when the level does not exist', async () => {
+	const id = new ObjectId();
+	const { levels, calls } = fakeMutableLevels(null);
+
+	const result = await setLevelPublished(levels, id.toHexString(), true);
+
+	assert.equal(calls.length, 1);
+	assert.deepEqual(result, { ok: false, reason: 'not_found' });
 });
