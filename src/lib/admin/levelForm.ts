@@ -68,8 +68,12 @@ export function slugify(title: string): string {
 		.replace(/-+$/, '');
 }
 
+// a character Lean allows inside a name, like the ' in demo' or the α in α_comm. regex \b only
+// knows ASCII letters, so name boundaries are checked against this instead
+const leanNameChar = String.raw`[\p{L}\p{N}_'!?]`;
+const leanNamePart = String.raw`[\p{L}_]${leanNameChar}*`;
 // fully qualified Lean names like `Exercise.hello_world`
-const theoremNamePattern = /^[\p{L}_][\p{L}\p{N}_'!?]*(?:\.[\p{L}_][\p{L}\p{N}_'!?]*)*$/u;
+const theoremNamePattern = new RegExp(String.raw`^${leanNamePart}(?:\.${leanNamePart})*$`, 'u');
 
 const text = (form: FormData, key: string) => {
 	const value = form.get(key);
@@ -126,7 +130,7 @@ export function parseLevelForm(form: FormData): LevelFormResult {
 		// the last part is enough: the challenge may open a namespace around the theorem
 		const short = values.theoremName.split('.').at(-1)!;
 		const declares = new RegExp(
-			String.raw`\b(?:theorem|lemma)\s+(?:\S*\.)?${escape(short)}\b`,
+			String.raw`(?<!${leanNameChar})(?:theorem|lemma)\s+(?:${leanNamePart}\.)*${escape(short)}(?!${leanNameChar})`,
 			'u'
 		);
 		if (!declares.test(values.challengeSource))

@@ -104,6 +104,37 @@ test('the challenge has to declare the theorem that submissions are checked agai
 	assert.equal(parseLevelForm(form({ theoremName: 'not a name' })).ok, false);
 });
 
+test('theorem names can use any character Lean allows, like primes and Greek letters', () => {
+	for (const name of ["demo'", 'α', 'Exercise.α_comm', 'subset_rfl₂']) {
+		const short = name.split('.').at(-1);
+		const result = parseLevelForm(
+			form({
+				theoremName: name,
+				challengeSource: `import Distill\ntheorem ${short} : True := trivial\n`
+			})
+		);
+		assert.ok(result.ok, name);
+	}
+});
+
+test('a name only matches the whole declared name, not one that starts or ends with it', () => {
+	const declaresPrimed = form({
+		theoremName: 'demo',
+		challengeSource: "theorem demo' : True := trivial"
+	});
+	assert.equal(parseLevelForm(declaresPrimed).ok, false);
+	const declaresLonger = form({
+		theoremName: 'α',
+		challengeSource: 'theorem αβ : True := trivial'
+	});
+	assert.equal(parseLevelForm(declaresLonger).ok, false);
+	const declaresPrefixed = form({
+		theoremName: 'demo',
+		challengeSource: 'theorem x_demo : True := trivial'
+	});
+	assert.equal(parseLevelForm(declaresPrefixed).ok, false);
+});
+
 test('locked lines must be real lines of the starter code', () => {
 	const tooFar = parseLevelForm(form({ lockedLines: '1, 9' }));
 	assert.equal(tooFar.ok, false);
