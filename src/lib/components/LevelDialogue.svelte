@@ -111,16 +111,12 @@
 		inset: 0;
 		z-index: 29;
 		pointer-events: none;
-		background: rgb(8 6 18 / 0.22);
+		background: var(--color-dialogue-backdrop);
 		/* The translucent shade remains useful when backdrop blur is unsupported. */
 		backdrop-filter: blur(1.5px);
 		-webkit-backdrop-filter: blur(1.5px);
 	}
 	.dialogue {
-		/* This speech box keeps its own night palette in both page themes. */
-		--color-text: #f4efff;
-		--color-surface-sunken: #211b30;
-		--color-focus: #dec8ff;
 		position: fixed;
 		z-index: 30;
 		inset-inline: var(--page-gutter);
@@ -129,19 +125,19 @@
 		max-width: 50rem;
 		margin-inline: auto;
 		padding: var(--space-3) var(--space-4);
-		border: 3px solid #eee6ff;
-		background: #11101d;
+		border: 3px solid var(--color-border);
+		background: var(--color-dialogue-surface);
 		color: var(--color-text);
 		box-shadow:
-			0 0 0 2px #08060e,
-			4px 4px 0 #08060e,
-			0 0 24px rgb(170 130 255 / 0.2);
+			0 0 0 2px var(--color-dialogue-surface),
+			4px 4px 0 var(--color-shadow),
+			0 0 24px var(--color-dialogue-glow);
 	}
 	.dialogue::before {
 		content: '';
 		position: absolute;
 		inset: 5px;
-		border: 1px solid #65537e;
+		border: 1px solid var(--color-code-keyword);
 		pointer-events: none;
 	}
 	.rune-crest {
@@ -150,12 +146,18 @@
 		left: 50%;
 		transform: translateX(-50%);
 		padding-inline: var(--space-3);
-		background: #11101d;
-		color: #e6c98b;
+		background: var(--color-dialogue-surface);
+		color: var(--color-code-number);
 		font-family: var(--font-mono);
 		font-size: var(--text-sm);
 		line-height: 1;
 		pointer-events: none;
+	}
+	.spoken-line {
+		white-space: normal;
+	}
+	.spoken-line > div {
+		white-space: pre-wrap;
 	}
 	.spoken-line.numbered {
 		display: grid;
@@ -163,7 +165,7 @@
 		gap: var(--space-3);
 	}
 	.line-number {
-		color: #f3d99a;
+		color: var(--color-code-number);
 		font-variant-numeric: tabular-nums;
 	}
 	.dialogue-header,
@@ -186,15 +188,15 @@
 		font-weight: var(--weight-regular);
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
-		color: #d5c1f5;
+		color: var(--color-code-keyword);
 	}
 	.speaker span {
-		color: #f3d99a;
+		color: var(--color-code-number);
 		margin-right: var(--space-2);
 	}
 	.position {
 		font-size: var(--text-xs);
-		color: #b9adcb;
+		color: var(--color-text-muted);
 	}
 	.dialogue-text {
 		min-height: 3rem;
@@ -214,21 +216,16 @@
 		padding: var(--space-1) var(--space-2);
 		font-size: var(--text-xs);
 		font-family: var(--font-mono);
-		border: 1px solid #73618f;
+		border: 1px solid var(--color-code-keyword);
 		border-radius: 0;
-		background: #1b1728;
-		color: #e5dbfa;
-		box-shadow: 2px 2px 0 #08060e;
+		background: var(--color-surface-sunken);
+		color: var(--color-text);
+		box-shadow: var(--shadow-pixel-sm);
 	}
 	.controls :global(.button:hover) {
-		border-color: #d4baff;
-		background: #332945;
-		color: #fff;
-	}
-	/* RichCode follows the page theme; this permanently dark box needs its dark syntax palette. */
-	.dialogue-text :global(.inline-code span),
-	.dialogue-text :global(.code-block span) {
-		color: var(--shiki-dark) !important;
+		border-color: var(--color-border);
+		background: var(--color-brand-soft);
+		color: var(--color-text);
 	}
 	@media (prefers-reduced-motion: no-preference) {
 		.dialogue-backdrop {

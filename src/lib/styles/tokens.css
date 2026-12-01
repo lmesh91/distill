@@ -24,6 +24,9 @@
 	--color-page: #faf8f3; /* page background, like notebook paper */
 	--color-surface: #ffffff; /* panels, cards, the editor */
 	--color-surface-sunken: #f1eee6; /* title bars, gutters, code blocks */
+	--color-dialogue-surface: #fbf9ff;
+	--color-dialogue-backdrop: rgb(8 6 18 / 0.16);
+	--color-dialogue-glow: rgb(116 56 201 / 0.12);
 
 	/* lean syntax colors for the code editor (#69); each passes 4.5:1 on surface and sunken */
 	--color-code-keyword: #7438c9;
@@ -133,6 +136,9 @@
 	--color-page: #141518;
 	--color-surface: #1c1e23;
 	--color-surface-sunken: #25272d;
+	--color-dialogue-surface: #11101d;
+	--color-dialogue-backdrop: rgb(8 6 18 / 0.26);
+	--color-dialogue-glow: rgb(170 130 255 / 0.2);
 	--color-border-subtle: #3a3c43;
 	--color-shadow: #000000;
 	--color-success: #4cc38a;
@@ -170,6 +176,9 @@
 		--color-page: #141518;
 		--color-surface: #1c1e23;
 		--color-surface-sunken: #25272d;
+		--color-dialogue-surface: #11101d;
+		--color-dialogue-backdrop: rgb(8 6 18 / 0.26);
+		--color-dialogue-glow: rgb(170 130 255 / 0.2);
 		--color-border-subtle: #3a3c43;
 		--color-shadow: #000000;
 		--color-success: #4cc38a;

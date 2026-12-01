@@ -153,8 +153,10 @@ Goals (including guided target proofs) and descriptions share one `LevelDialogue
 introduction in a compact, centered box at the bottom of the screen. Dialogue uses the editor's
 code font and a subtle text-only breathing tremble, which pauses with playback and obeys the
 animation preference. A light, non-blocking dim/blur backdrop separates the dialogue from the
-page and fades away with it. The box uses a fixed night palette, a double pixel frame, and
-small gold rune accents; inline code uses its dark syntax palette even on light pages.
+page and fades away with it. The box follows the app theme: a pale surface in light mode and a night surface in dark mode,
+with a double pixel frame and contrasting purple/gold accents. Inline code follows the same
+light/dark syntax palette as the rest of the app. Theme changes apply immediately, including
+the system preference when no explicit theme was selected.
 A single sequence reveals every goal line before
 starting the description, with short pauses to read each line. Math and highlighted code stay
 intact. Pause/Resume stops both typing and advancement; Show line/Next advances manually;
