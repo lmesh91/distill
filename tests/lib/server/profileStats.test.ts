@@ -88,3 +88,133 @@ test('only published levels and this user’s progress are read', async () => {
 	await getProfileStats(collection as never, collection as never, 'user_1');
 	assert.deepEqual(calls, [{ published: true }, { userId: 'user_1' }]);
 });
+
+test('legacy scores recover from first-solve history and ignore later rechecks', () => {
+	const a = level('a');
+	const progress = {
+		levelId: a._id,
+		status: 'completed' as const,
+		attemptCount: 4,
+		completedAt: at('10:02:00')
+	};
+	const attempt = (time: string, accepted: boolean) => ({
+		levelId: a._id,
+		accepted,
+		submittedAt: at(time)
+	});
+	const stats = summarizeProgress(
+		[a],
+		[progress],
+		[
+			attempt('10:03:00', true),
+			attempt('10:02:00', true),
+			attempt('10:00:00', false),
+			attempt('10:04:00', false)
+		]
+	);
+	assert.equal(stats.solves[0].attempts, 2);
+	assert.equal(stats.solves[0].seconds, 120);
+	assert.equal(stats.checks, 4);
+	assert.equal(stats.averageAttempts, 2);
+	assert.equal(
+		'solveAttemptCount' in progress,
+		false,
+		'reading statistics never rewrites progress'
+	);
+});
+
+test('stored first-solve stats take precedence over a partial history', () => {
+	const a = level('a');
+	const stats = summarizeProgress(
+		[a],
+		[
+			{
+				levelId: a._id,
+				status: 'completed',
+				attemptCount: 8,
+				solveAttemptCount: 3,
+				startedAt: at('09:59:00'),
+				completedAt: at('10:02:00')
+			}
+		],
+		[{ levelId: a._id, accepted: true, submittedAt: at('10:02:00') }]
+	);
+	assert.equal(stats.solves[0].attempts, 3);
+	assert.equal(stats.solves[0].seconds, 180);
+});
+
+test('a later acceptance cannot be mistaken for a missing historical solve', () => {
+	const a = level('a');
+	const stats = summarizeProgress(
+		[a],
+		[
+			{
+				levelId: a._id,
+				status: 'completed',
+				attemptCount: 8,
+				completedAt: at('10:00:00')
+			}
+		],
+		[{ levelId: a._id, accepted: true, submittedAt: at('11:00:00') }]
+	);
+	assert.equal(stats.solves[0].attempts, null);
+	assert.equal(stats.solves[0].seconds, null);
+});
+
+test('history lookup is scoped to this user and only published legacy completions', async () => {
+	const [legacy, known, unpublished] = [level('legacy'), level('known'), level('hidden')];
+	const calls: { filter: unknown; options: unknown }[] = [];
+	const levels = { find: () => ({ toArray: async () => [legacy, known] }) };
+	const progress = {
+		find: () => ({
+			toArray: async () => [
+				{ levelId: legacy._id, status: 'completed', completedAt: at('10:00:00') },
+				{
+					levelId: known._id,
+					status: 'completed',
+					solveAttemptCount: 1,
+					startedAt: at('09:59:00'),
+					completedAt: at('10:00:00')
+				},
+				{ levelId: unpublished._id, status: 'completed', completedAt: at('10:00:00') }
+			]
+		})
+	};
+	const attempts = {
+		find: (filter: unknown, options: unknown) => {
+			calls.push({ filter, options });
+			return { toArray: async () => [] };
+		}
+	};
+	await getProfileStats(levels as never, progress as never, 'user_1', attempts as never);
+	assert.deepEqual(calls, [
+		{
+			filter: { userId: 'user_1', levelId: { $in: [legacy._id] } },
+			options: { projection: { _id: 0, levelId: 1, accepted: 1, submittedAt: 1 } }
+		}
+	]);
+});
+
+test('profiles with complete score fields do not fetch attempt histories', async () => {
+	const a = level('a');
+	const levels = { find: () => ({ toArray: async () => [a] }) };
+	const progress = {
+		find: () => ({
+			toArray: async () => [
+				{
+					levelId: a._id,
+					status: 'completed',
+					solveAttemptCount: 2,
+					startedAt: at('09:59:00'),
+					completedAt: at('10:00:00')
+				}
+			]
+		})
+	};
+	const attempts = {
+		find: () => {
+			throw new Error('History should not be loaded');
+		}
+	};
+	await getProfileStats(levels as never, progress as never, 'user_1', attempts as never);
+});

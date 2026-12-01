@@ -1,5 +1,5 @@
 import { error } from '@sveltejs/kit';
-import { getLevels, getUserLevelProgresses, getUsers } from '$lib/server/collections';
+import { getAttempts, getLevels, getUserLevelProgresses, getUsers } from '$lib/server/collections';
 import { getProfileStats, type ProfileStats } from '$lib/server/profileStats';
 import type { PageServerLoad } from './$types';
 
@@ -13,7 +13,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 	let user: { displayName?: string; createdAt?: Date } | null;
 	try {
 		[stats, user] = await Promise.all([
-			getProfileStats(getLevels(), getUserLevelProgresses(), userId),
+			getProfileStats(getLevels(), getUserLevelProgresses(), userId, getAttempts()),
 			// only public details: the email address stays off the profile
 			getUsers().findOne({ _id: userId }, { projection: { _id: 0, displayName: 1, createdAt: 1 } })
 		]);
