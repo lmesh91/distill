@@ -2,6 +2,7 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { SignOutButton, useClerkContext } from 'svelte-clerk';
+	import { isAdmin } from '$lib/auth/roles';
 	import { accountLinks, primaryLinks, visibleLinks, type NavLink } from '$lib/navigation/links';
 	import logo from '$lib/assets/distill-logo.png';
 	import ThemeToggle from './ThemeToggle.svelte';
@@ -10,9 +11,9 @@
 	const clerk = useClerkContext();
 	// the server passes Clerk's auth state in the page data, so this is right on the first render;
 	// <Show> renders nothing until Clerk's script loads, which made the nav jump after hydration
-	// it also updates on its own when the user signs out
+	// both identity and role then follow Clerk's live session, including sign-in and sign-out
 	const signedIn = $derived(Boolean(clerk.auth.userId));
-	const links = $derived(visibleLinks(primaryLinks, signedIn, page.data.isAdmin));
+	const links = $derived(visibleLinks(primaryLinks, signedIn, isAdmin(clerk.auth.sessionClaims)));
 	const authLinks = $derived(visibleLinks(accountLinks, signedIn));
 	// the music plays on the home page and the game pages, so its controls only show there
 	const hasMusic = $derived(

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { isHttpError, isRedirect, type RequestEvent } from '@sveltejs/kit';
 import { handleAdmin } from './admin.ts';
-import { isAdmin, requireAdmin } from './roles.ts';
+import { isAdmin } from '../auth/roles.ts';
+import { requireAdmin } from './roles.ts';
 
 function locals(userId: string | null, sessionClaims: unknown = null): App.Locals {
 	return { auth: () => ({ userId, sessionClaims }) } as App.Locals;
