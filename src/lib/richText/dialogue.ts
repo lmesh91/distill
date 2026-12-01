@@ -28,3 +28,50 @@ export function dialogueTimeline(segments: Segment[]) {
 		duration: Math.round(elapsed * scale)
 	};
 }
+
+export interface DialogueLine {
+	label: 'Goal' | 'Description';
+	units: DialogueUnit[];
+	duration: number;
+}
+
+/** Split prose at word/paragraph boundaries; math and code always stay intact. */
+export function dialogueLines(goal: Segment[], description: Segment[]): DialogueLine[] {
+	const lines: DialogueLine[] = [];
+	for (const [label, segments] of [
+		['Goal', goal],
+		['Description', description]
+	] as const) {
+		let current: Segment[] = [];
+		let length = 0;
+		const flush = () => {
+			if (current.length) lines.push({ label, ...dialogueTimeline(current) });
+			current = [];
+			length = 0;
+		};
+		for (const segment of segments) {
+			if (segment.kind !== 'text') {
+				const block = segment.kind === 'math' ? segment.display : segment.block;
+				if (block) flush();
+				current.push(segment);
+				length += 24;
+				if (block) flush();
+				continue;
+			}
+			for (const word of segment.text.match(/\n|[^\S\n]+|[^\s]+/gu) ?? []) {
+				if (word === '\n') {
+					flush();
+					continue;
+				}
+				if (!current.length && /^\s+$/u.test(word)) continue;
+				if (length >= 86 && !/^\s+$/u.test(word)) flush();
+				const last = current.at(-1);
+				if (last?.kind === 'text') last.text += word;
+				else current.push({ kind: 'text', text: word });
+				length += Array.from(word).length;
+			}
+		}
+		flush();
+	}
+	return lines;
+}

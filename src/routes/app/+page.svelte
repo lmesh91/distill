@@ -162,6 +162,10 @@
 		}
 	}
 
+	:global(:root[data-animations='off']) .level:hover {
+		transform: none;
+	}
+
 	@keyframes level-enter {
 		from {
 			opacity: 0;

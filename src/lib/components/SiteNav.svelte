@@ -5,6 +5,7 @@
 	import { accountLinks, primaryLinks, visibleLinks, type NavLink } from '$lib/navigation/links';
 	import logo from '$lib/assets/distill-logo.png';
 	import ThemeToggle from './ThemeToggle.svelte';
+	import AnimationsControl from './AnimationsControl.svelte';
 	import MusicControl from './MusicControl.svelte';
 
 	const clerk = useClerkContext();
@@ -55,6 +56,7 @@
 			{#if hasMusic}
 				<MusicControl />
 			{/if}
+			<AnimationsControl />
 			<ThemeToggle />
 			{#if signedIn}
 				<!-- ends the Clerk session, then returns to the signed-out home page -->
@@ -152,6 +154,8 @@
 
 	.account {
 		display: flex;
+		flex-wrap: wrap;
+		justify-content: flex-end;
 		align-items: center;
 		gap: var(--space-2);
 		margin-left: auto;

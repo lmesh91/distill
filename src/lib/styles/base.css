@@ -93,3 +93,12 @@ svg {
 		scroll-behavior: auto !important;
 	}
 }
+
+/* Explicit user opt-out: stop motion without removing color/focus feedback or final content. */
+:root[data-animations='off'] *,
+:root[data-animations='off'] *::before,
+:root[data-animations='off'] *::after {
+	animation: none !important;
+	transition-property: color, background-color, border-color !important;
+	scroll-behavior: auto !important;
+}

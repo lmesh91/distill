@@ -22,6 +22,8 @@
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
+	let presenting = $state(false);
+	let goalCopy: HTMLDivElement | undefined;
 	let code = $state(untrack(() => data.initialCode));
 	let status = $state('Connecting…');
 	let diagnostics = $state<Diagnostic[]>([]);
@@ -159,6 +161,17 @@
 	<p>When you’re ready, select Check proof to verify that your proof solves the level’s goal.</p>
 {/snippet}
 
+{#key data.level.id}
+	<LevelDialogue
+		goal={data.level.type === 'guided' && data.level.targetProof
+			? `Write Lean whose translation matches this proof:\n\n${data.level.targetProof}`
+			: data.level.statement}
+		description={data.level.description}
+		bind:presenting
+		onfinish={() => goalCopy?.focus({ preventScroll: true })}
+	/>
+{/key}
+
 <LevelLayout title={data.level.title} help={proofHelp}>
 	{#snippet toolbar()}
 		{#if data.level.type !== 'from-scratch' && data.level.hints.length > 0}
@@ -167,14 +180,14 @@
 	{/snippet}
 
 	{#snippet goal()}
-		{#key data.level.id}
+		<div class="level-copy" class:intro-pending={presenting} bind:this={goalCopy} tabindex="-1">
 			{#if data.level.type === 'guided' && data.level.targetProof}
 				<p>Write Lean whose translation matches this proof:</p>
-				<LevelDialogue text={data.level.targetProof} label="goal" />
+				<RichText text={data.level.targetProof} />
 			{:else}
-				<LevelDialogue text={data.level.statement} label="goal" />
+				<RichText text={data.level.statement} />
 			{/if}
-		{/key}
+		</div>
 	{/snippet}
 
 	{#snippet brief()}
@@ -189,10 +202,10 @@
 			</div>
 		{/if}
 
-		<h2>Description</h2>
-		{#key data.level.id}
-			<LevelDialogue text={data.level.description} label="description" />
-		{/key}
+		<div class="level-copy" class:intro-pending={presenting}>
+			<h2>Description</h2>
+			<RichText text={data.level.description} />
+		</div>
 	{/snippet}
 
 	{#snippet editor()}
@@ -254,6 +267,20 @@
 />
 
 <style>
+	.level-copy {
+		margin: var(--space-3) 0 var(--space-5);
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	@media (prefers-reduced-motion: no-preference) {
+		.level-copy {
+			transition: opacity 260ms ease-out;
+		}
+		:global(:root:not([data-animations='off'])) .intro-pending {
+			opacity: 0;
+		}
+	}
+
 	.check-proof {
 		padding: 0.5rem 1rem;
 		border: 2px solid var(--color-border, #1b1b1f);

@@ -147,20 +147,27 @@ check the completion dialog and Escape/Retry, and repeat in light and dark mode 
 motion enabled in the browser or operating system. No animation should delay a proof check or
 prevent reading or activating a control.
 
-### Level dialogue
+### Level dialogue and animation preference
 
-Level goals (including guided target proofs) and descriptions use `LevelDialogue.svelte`.
-Text appears one grapheme at a time, with short punctuation pauses, inside a bordered dialogue
-box. Math and highlighted code appear as complete fragments. The complete layout is reserved
-before the reveal, so typing does not move the surrounding editor or text. Each reveal finishes
-within 4.2 seconds, including long descriptions.
+Goals (including guided target proofs) and descriptions share one `LevelDialogue.svelte`
+introduction across the bottom of the screen. A single sequence reveals every goal line before
+starting the description, with short pauses to read each line. Math and highlighted code stay
+intact. Pause/Resume stops both typing and advancement; Show line/Next advances manually;
+Skip intro goes straight to the final fade. After the last line, the bottom box fades out while
+the complete text fades into its usual left panel. The editor remains available throughout.
 
-Use **Show all** to skip immediately (mouse, touch, Enter, or Space). The control keeps focus
-when the reveal finishes. Reduced-motion users get the full text immediately, and screen
-readers get one complete, unanimated rich-text copy. There are no typing sounds or endless
-blinking indicators. Changing levels remounts the dialogue and restarts its reveal; editing or
-checking a proof does not restart it.
+The left text reserves its full layout and stays available to screen readers, so the visual
+copy never announces letters. Keyboard focus returns to the goal text when a focused dialogue
+control disappears. Leaving a level cancels its timers; editing/checking does not replay it.
 
-Manual check: open any level and watch both text boxes; skip a reveal with the keyboard;
-visit another level; then enable reduced motion and revisit it. Check inline math and code,
-light/dark themes, and a long description in the scrollable goal panel.
+**Animations on/off** in the site navigation saves a browser preference (`distill-animations`).
+Turning it off immediately ends an introduction, shows the left text, and disables game
+animations (including list entrances, proof verdicts, completion effects and busy indicators).
+Color/focus feedback remains. The saved choice applies before paint on future visits, and
+system reduced motion always disables animations. Re-enabling motion applies to future levels
+rather than interrupting the current one with a new introduction.
+
+Manual check: visit a level, pause on a line, step through goal then description, and let the
+last line finish. Check the fade and keyboard focus, then turn animations off mid-introduction.
+Reload and visit another level: text should appear immediately in the left panel. Turn motion
+back on and visit another level to replay. Check formatted math/code and light/dark themes.

@@ -40,3 +40,39 @@ test('long dialogue finishes within 4.2 seconds without losing text', () => {
 test('empty dialogue needs no reveal', () => {
 	assert.deepEqual(dialogueTimeline([]), { units: [], duration: 0 });
 });
+
+test('dialogue lines finish all goal lines before any description lines', async () => {
+	const { dialogueLines } = await import('../../../src/lib/richText/dialogue.ts');
+	const lines = dialogueLines(
+		parseRichText('First goal line.\nSecond goal line.'),
+		parseRichText('First description.\nSecond description.')
+	);
+	assert.deepEqual(
+		lines.map((line) => line.label),
+		['Goal', 'Goal', 'Description', 'Description']
+	);
+	assert.ok(lines.every((line) => line.units[0].delay === 0));
+});
+
+test('line splitting preserves complete math and block code fragments', async () => {
+	const { dialogueLines } = await import('../../../src/lib/richText/dialogue.ts');
+	const source = parseRichText(
+		'Prove $A \\subseteq A$.\n```lean4\nintro x hx\nexact hx\n```\nDone.'
+	);
+	const lines = dialogueLines(source, []);
+	assert.equal(lines.length, 3);
+	assert.deepEqual(
+		lines.flatMap((line) =>
+			line.units.filter((unit) => unit.kind === 'formatted').map((unit) => unit.segment)
+		),
+		source.filter((segment) => segment.kind !== 'text')
+	);
+});
+
+test('long prose breaks at word boundaries and empty paragraphs add no empty lines', async () => {
+	const { dialogueLines } = await import('../../../src/lib/richText/dialogue.ts');
+	const lines = dialogueLines(parseRichText('\n\n' + 'A short word. '.repeat(30)), []);
+	assert.ok(lines.length > 1);
+	assert.ok(lines.every((line) => line.units.length > 0 && line.duration <= 4200));
+	assert.equal(dialogueLines([], []).length, 0);
+});
