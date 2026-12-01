@@ -31,6 +31,17 @@ In the Clerk dashboard (development instance), add a webhook endpoint at `https:
 
 Use `npm run check` for Svelte and TypeScript checks, and `npm run build` for a production build.
 
+### Administrator tools
+
+Administrators can open `/admin` from the Admin link in the navigation. The dashboard shows
+total, enabled, and disabled level counts and links to the existing level list and creation form.
+Use `/admin/levels` to enable or disable levels without deleting them, and `/admin/levels/new`
+to create a published level or save a draft. All three pages share administrator navigation.
+
+Access uses the verified Clerk session's `metadata.role = "admin"` claim; see the administrator
+setup in [the API documentation](docs/api/README.md#administrator-access). Signed-out visitors
+are sent to sign in, and signed-in users without that role receive 403.
+
 ## Lean
 
 Proofs are checked with the Lake project in `lean/`, which pins the Lean version in `lean/lean-toolchain`. Install [elan](https://github.com/leanprover/elan) so that `lake` is on your PATH, and use Node 24.

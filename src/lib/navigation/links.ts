@@ -1,9 +1,9 @@
-/** who a link is shown to: everyone, or only visitors who are signed in or signed out */
-export type Audience = 'everyone' | 'signed-in' | 'signed-out';
+/** Who a link is shown to, including links limited to signed-in administrators. */
+export type Audience = 'everyone' | 'signed-in' | 'signed-out' | 'admin';
 
 export interface NavLink {
 	label: string;
-	href: '/' | '/app' | '/app/lean' | '/sign-in' | '/sign-up';
+	href: '/' | '/app' | '/app/lean' | '/admin' | '/sign-in' | '/sign-up';
 	audience: Audience;
 	/** true when this link should be highlighted for the current path */
 	isActive: (pathname: string) => boolean;
@@ -27,7 +27,8 @@ export const primaryLinks: NavLink[] = [
 		href: '/app/lean',
 		audience: 'signed-in',
 		isActive: (path) => within(path, '/app/lean')
-	}
+	},
+	{ label: 'Admin', href: '/admin', audience: 'admin', isActive: (path) => within(path, '/admin') }
 ];
 
 /** the account links on the right of the navigation bar; signing out is a button, not a link */
@@ -46,10 +47,12 @@ export const accountLinks: NavLink[] = [
 	}
 ];
 
-/** the links someone should see, given whether they are signed in */
-export function visibleLinks(links: NavLink[], signedIn: boolean): NavLink[] {
+/** Navigation visibility only; server hooks enforce access to protected routes. */
+export function visibleLinks(links: NavLink[], signedIn: boolean, admin = false): NavLink[] {
 	return links.filter(
 		(link) =>
-			link.audience === 'everyone' || link.audience === (signedIn ? 'signed-in' : 'signed-out')
+			link.audience === 'everyone' ||
+			link.audience === (signedIn ? 'signed-in' : 'signed-out') ||
+			(link.audience === 'admin' && signedIn && admin)
 	);
 }

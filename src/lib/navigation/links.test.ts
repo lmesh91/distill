@@ -38,3 +38,22 @@ test('signed-in users see the game links and no sign-in links', () => {
 	assert.deepEqual(labels(visibleLinks(primaryLinks, true)), ['Home', 'Play', 'Sandbox']);
 	assert.deepEqual(labels(visibleLinks(accountLinks, true)), []);
 });
+
+test('only signed-in administrators see the admin link, including after sign-out', () => {
+	assert.deepEqual(labels(visibleLinks(primaryLinks, true, true)), [
+		'Home',
+		'Play',
+		'Sandbox',
+		'Admin'
+	]);
+	assert.deepEqual(labels(visibleLinks(primaryLinks, true, false)), ['Home', 'Play', 'Sandbox']);
+	assert.deepEqual(labels(visibleLinks(primaryLinks, false, true)), ['Home']);
+});
+
+test('the admin link stays active throughout the admin tools but not similarly named routes', () => {
+	const links = visibleLinks(primaryLinks, true, true);
+	for (const path of ['/admin', '/admin/', '/admin/levels', '/admin/levels/new']) {
+		assert.deepEqual(labels(links.filter((link) => link.isActive(path))), ['Admin']);
+	}
+	assert.deepEqual(labels(links.filter((link) => link.isActive('/administrator'))), []);
+});
