@@ -67,7 +67,10 @@ const protectedPages: [path: string, routeId: string | null][] = [
 	['/management', '/admin'],
 	['/admin/not-found', null],
 	['/admin/levels?search=a%26b&page=2&redirect_url=https://evil.example', '/admin/levels'],
-	['/admin/levels/123/__data.json?page=2', '/admin/levels/[id]']
+	['/admin/levels/123/__data.json?page=2', '/admin/levels/[id]'],
+	['/design', '/design'],
+	['/design/__data.json', '/design'],
+	['/%64esign', '/design']
 ];
 const protectedApis: [path: string, routeId: string | null][] = [
 	['/api/admin', '/api/admin'],
@@ -166,6 +169,8 @@ test('public, authentication, webhook, and learner routes retain their own acces
 		'/api/webhooks/clerk',
 		'/administrator',
 		'/api/administer',
+		'/designs',
+		'/app/design',
 		'/app?redirect_url=/admin'
 	]) {
 		const response = new Response('Handled by the route');
