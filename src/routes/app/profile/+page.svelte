@@ -65,9 +65,6 @@
 
 	<section aria-labelledby="solves-title">
 		<h2 id="solves-title">Completed levels</h2>
-		<p class="score-help muted">
-			Attempts and time describe your first solve. Unknown scores show —.
-		</p>
 		{#if stats.solves.length === 0}
 			<p class="card empty">
 				Nothing completed yet. <a href={resolve('/app')}>Pick a level</a> to get started.
@@ -78,8 +75,10 @@
 					<thead>
 						<tr>
 							<th scope="col">Level</th>
-							<th scope="col">Attempts</th>
-							<th scope="col">Time</th>
+							<th scope="col" title="Attempts through your first solve; — means unknown"
+								>Attempts</th
+							>
+							<th scope="col" title="Time to your first solve; — means unknown">Time</th>
 							<th scope="col">Completed</th>
 						</tr>
 					</thead>
@@ -202,11 +201,6 @@
 	.table-wrap {
 		padding: 0;
 		overflow-x: auto;
-	}
-
-	.score-help {
-		margin-bottom: var(--space-3);
-		font-size: var(--text-sm);
 	}
 
 	table {
