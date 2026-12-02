@@ -128,3 +128,61 @@ Buttons press into their shadow on click. Disabled buttons lose the shadow and f
 - Lean syntax highlighting colors (#69) should be added here as `--syntax-*` tokens, with values
   for both themes.
 - Clerk's components in dark mode.
+
+## Game motion (#5)
+
+Game feedback uses the existing pixel heading and monospace fonts. Motion adds a short entrance
+for level-list rows, a checkmark stamp for accepted proofs, a fade for errors, and a pixel-star
+celebration when the completion dialog opens. Motion tokens live in `tokens.css`; animations use
+opacity and transforms, with the small SVG checkmark drawing its stroke.
+
+New animations only run under `prefers-reduced-motion: no-preference`. Reduced motion keeps the
+final content visible, including a static busy icon, and removes the level-card hover movement.
+The completion dialog animates on entry only: Escape, Retry, and navigation retain their native
+immediate close and focus behavior. Decorative stars are hidden from assistive technology; the
+existing proof-status live region still announces each stage once.
+
+To check manually, visit `/app` and open a level. Run a rejected proof and then an accepted proof,
+check the completion dialog and Escape/Retry, and repeat in light and dark mode with reduced
+motion enabled in the browser or operating system. No animation should delay a proof check or
+prevent reading or activating a control.
+
+### Level dialogue and animation preference
+
+Goals (including guided target proofs) and descriptions share one `LevelDialogue.svelte`
+introduction in a compact, centered box at the bottom of the screen. Dialogue uses the editor's
+code font and a subtle text-only breathing tremble, which pauses with playback and obeys the
+animation preference. A light, non-blocking dim/blur backdrop separates the dialogue from the
+page and fades away with it. The box follows the app theme: a pale surface in light mode and a night surface in dark mode,
+with a double pixel frame and contrasting purple/gold accents. Inline code follows the same
+light/dark syntax palette as the rest of the app. Theme changes apply immediately, including
+the system preference when no explicit theme was selected.
+A single sequence reveals every goal line before
+starting the description, with short pauses to read each line. Math and highlighted code stay
+intact. Pause/Resume stops both typing and advancement; Show line/Next advances manually;
+Skip intro goes straight to the final fade. After the last line, the bottom box fades out while
+the complete text fades into its usual left panel. The editor remains available throughout.
+
+Only the provided example proof is numbered `1.`, `2.`, `3.`, and so on. The instruction,
+goal statement, and description remain plain text. Example-proof numbering restarts at one
+and follows the provided line breaks, so wrapping a long step does not create extra numbers.
+The dialogue and left panel share the same proof lines, including formatted math/code.
+
+The left text reserves its full layout and stays available to screen readers, so the visual
+copy never announces letters. Keyboard focus returns to the goal text when a focused dialogue
+control disappears. Leaving a level cancels its timers; editing/checking does not replay it.
+
+**Animations** is in **Account settings → Game preferences** (`/app/account`). This branch
+includes the account-settings implementation from PR #203 as a dependency. Open the avatar
+menu and choose Manage account to reach it. The preference is saved in this browser
+(`distill-animations`); it does not sync between devices.
+Turning it off immediately ends an introduction, shows the left text, and disables game
+animations (including list entrances, proof verdicts, completion effects and busy indicators).
+Color/focus feedback remains. The saved choice applies before paint on future visits, and
+system reduced motion always disables animations. Re-enabling motion applies to future levels
+rather than interrupting the current one with a new introduction.
+
+Manual check: visit a level, pause on a line, step through goal then description, and let the
+last line finish. Check the fade and keyboard focus, then turn animations off mid-introduction.
+Reload and visit another level: text should appear immediately in the left panel. Turn motion
+back on and visit another level to replay. Check formatted math/code and light/dark themes.

@@ -3,6 +3,7 @@
 	<head>
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="color-scheme" content="light dark" />
 		<meta name="text-scale" content="scale" />
 		<script>
 			// apply the saved theme before the page paints, so it never flashes the wrong one
@@ -13,6 +14,16 @@
 			} catch {
 				// storage can be blocked; the system setting still applies
 			}
+		</script>
+		<script>
+			// Apply motion preferences before paint, including before client hydration.
+			let animations = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+			try {
+				animations = animations && localStorage.getItem('distill-animations') !== 'off';
+			} catch {
+				/* use system preference */
+			}
+			document.documentElement.dataset.animations = animations ? 'on' : 'off';
 		</script>
 		%sveltekit.head%
 	</head>

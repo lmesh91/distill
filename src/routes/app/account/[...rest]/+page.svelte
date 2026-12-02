@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { UserProfile } from 'svelte-clerk';
 	import { resolve } from '$app/paths';
+	import AnimationsControl from '$lib/components/AnimationsControl.svelte';
 
 	// only on this page, on top of the shared theme
 	const appearance = {
@@ -24,6 +25,11 @@ connected accounts. the catch-all route lets Clerk use paths for its own tabs, l
 		<h1 class="display">Account settings</h1>
 	</header>
 
+	<section class="game-preferences" aria-labelledby="game-preferences-title">
+		<h2 id="game-preferences-title">Game preferences</h2>
+		<AnimationsControl />
+	</section>
+
 	<UserProfile path={resolve('/app/account/[...rest]', { rest: '' })} routing="path" {appearance} />
 </main>
 
@@ -35,6 +41,20 @@ connected accounts. the catch-all route lets Clerk use paths for its own tabs, l
 		max-width: var(--page-width);
 		margin: 0 auto;
 		padding: var(--space-7) var(--page-gutter) var(--space-8);
+	}
+
+	.game-preferences {
+		width: 100%;
+		max-width: 55rem;
+		padding: var(--space-5);
+		border: var(--border-width) solid var(--color-border);
+		border-radius: var(--radius);
+		background: var(--color-surface);
+		box-shadow: var(--shadow-pixel-sm);
+	}
+	.game-preferences h2 {
+		margin: 0 0 var(--space-2);
+		font-size: var(--text-xl);
 	}
 
 	header {

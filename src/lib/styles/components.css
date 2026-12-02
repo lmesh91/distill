@@ -44,6 +44,10 @@
 	transform: translate(2px, 2px);
 }
 
+:root[data-animations='off'] .button:active:not(:disabled) {
+	transform: none;
+}
+
 .button:disabled,
 .button[aria-disabled='true'] {
 	box-shadow: none;

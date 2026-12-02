@@ -1,5 +1,6 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { onMount, type Snippet } from 'svelte';
+	import { initializeMotion } from '$lib/motion';
 	import { ClerkProvider } from 'svelte-clerk';
 	import '@fontsource/jersey-10';
 	import '@fontsource-variable/space-grotesk';
@@ -9,6 +10,7 @@
 	import { clerkAppearance } from '$lib/styles/clerk';
 
 	let { children }: { children: Snippet } = $props();
+	onMount(initializeMotion);
 </script>
 
 <!-- signing out from the account menu returns to the signed-out home page -->

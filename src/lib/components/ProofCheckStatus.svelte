@@ -52,7 +52,7 @@ stage is read once instead of every tick -->
 				<circle class="dot" cx="16" cy="10" r="2" />
 			{:else if check.kind === 'accepted'}
 				<circle class="disc" cx="10" cy="10" r="9" />
-				<path class="mark" d="M5.5 10.5 8.5 13.5 14.5 6.5" />
+				<path class="mark" pathLength="1" d="M5.5 10.5 8.5 13.5 14.5 6.5" />
 			{:else if check.kind === 'rejected'}
 				<circle class="disc" cx="10" cy="10" r="9" />
 				<path class="mark" d="M6.5 6.5l7 7m0-7-7 7" />
@@ -135,32 +135,76 @@ stage is read once instead of every tick -->
 	}
 
 	.mark {
-		stroke: #fff;
+		stroke: var(--color-on-status, #fff);
 	}
 
 	.mark-dot {
-		fill: #fff;
+		fill: var(--color-on-status, #fff);
 	}
 
 	.track {
 		opacity: 0.25;
 	}
 
-	.running .icon {
-		animation: spin 0.8s linear infinite;
-	}
-
 	.dot {
-		animation: blink 1.2s ease-in-out infinite;
-		opacity: 0.25;
+		opacity: 0.65;
 	}
 
-	.dot:nth-child(2) {
-		animation-delay: 0.2s;
+	/* Busy and verdict motion opt in; every state is fully visible without animation. */
+	@media (prefers-reduced-motion: no-preference) {
+		.running .icon {
+			animation: spin 0.8s linear infinite;
+		}
+		.dot {
+			animation: blink 1.2s ease-in-out infinite;
+			opacity: 0.25;
+		}
+		.dot:nth-child(2) {
+			animation-delay: 0.2s;
+		}
+		.dot:nth-child(3) {
+			animation-delay: 0.4s;
+		}
+		.accepted .icon {
+			animation: verdict-stamp var(--duration-enter) var(--ease-pop);
+		}
+		.accepted .mark {
+			stroke-dasharray: 1;
+			animation: draw-check var(--duration-enter) ease-out both;
+		}
+		.rejected .icon,
+		.error .icon {
+			animation: verdict-appear var(--duration-enter) ease-out;
+		}
 	}
 
-	.dot:nth-child(3) {
-		animation-delay: 0.4s;
+	@keyframes verdict-stamp {
+		from {
+			opacity: 0;
+			transform: scale(0.75);
+		}
+		to {
+			opacity: 1;
+			transform: scale(1);
+		}
+	}
+
+	@keyframes draw-check {
+		from {
+			stroke-dashoffset: 1;
+		}
+		to {
+			stroke-dashoffset: 0;
+		}
+	}
+
+	@keyframes verdict-appear {
+		from {
+			opacity: 0;
+		}
+		to {
+			opacity: 1;
+		}
 	}
 
 	.text {
@@ -206,20 +250,6 @@ stage is read once instead of every tick -->
 	@keyframes blink {
 		40% {
 			opacity: 1;
-		}
-	}
-
-	/* no spinning for people who turn off animations; a slow pulse still shows it's busy */
-	@media (prefers-reduced-motion: reduce) {
-		.running .icon,
-		.dot {
-			animation: pulse 1.6s ease-in-out infinite;
-		}
-
-		@keyframes pulse {
-			50% {
-				opacity: 0.4;
-			}
 		}
 	}
 </style>

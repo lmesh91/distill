@@ -44,6 +44,13 @@
 	aria-labelledby={`${id}-title`}
 	onclose={() => (open = false)}
 >
+	<div class="completion-emblem" aria-hidden="true">
+		<svg viewBox="0 0 64 40" width="64" height="40">
+			<path class="star" d="M28 4h8v8h8v8h-8v8h-8v-8h-8v-8h8z" />
+			<path class="spark left" d="M8 8h4v4h4v4h-4v4H8v-4H4v-4h4z" />
+			<path class="spark right" d="M52 20h4v4h4v4h-4v4h-4v-4h-4v-4h4z" />
+		</svg>
+	</div>
 	<h2 id={`${id}-title`}>Level complete!</h2>
 	<p class="subtitle">You proved <strong>{title}</strong>.</p>
 
@@ -95,6 +102,68 @@
 		font-size: var(--text-3xl);
 		font-weight: 400;
 		line-height: 1;
+	}
+
+	.completion-emblem {
+		margin-bottom: var(--space-2);
+		color: var(--color-brand);
+	}
+
+	.completion-emblem svg {
+		display: block;
+		margin-inline: auto;
+		fill: currentColor;
+	}
+
+	.star {
+		fill: var(--color-highlight);
+		stroke: var(--color-border);
+		stroke-width: 2;
+	}
+	.spark {
+		transform-box: fill-box;
+		transform-origin: center;
+	}
+
+	/* Only the entrance moves; close/Escape retain the native dialog's immediate behavior. */
+	@media (prefers-reduced-motion: no-preference) {
+		.level-complete[open] {
+			animation: completion-enter var(--duration-enter) var(--ease-pop) both;
+		}
+
+		.level-complete[open] .spark {
+			animation: sparkle var(--duration-celebrate) ease-out both;
+		}
+
+		.level-complete[open] .right {
+			animation-delay: 60ms;
+		}
+	}
+
+	@keyframes completion-enter {
+		from {
+			opacity: 0;
+			transform: translateY(8px) scale(0.97);
+		}
+		to {
+			opacity: 1;
+			transform: none;
+		}
+	}
+
+	@keyframes sparkle {
+		0% {
+			opacity: 0;
+			transform: scale(0.4);
+		}
+		65% {
+			opacity: 1;
+			transform: scale(1.15);
+		}
+		100% {
+			opacity: 1;
+			transform: scale(1);
+		}
 	}
 
 	.subtitle,
