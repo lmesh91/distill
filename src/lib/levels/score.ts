@@ -6,7 +6,7 @@
 export interface LevelScore {
 	/** proof checks up to and including the first accepted one; null for older records */
 	attempts: number | null;
-	/** seconds from first opening the level to the first solve; null when unknown */
+	/** seconds from the first edit/check to the first solve; null when unknown */
 	seconds: number | null;
 }
 

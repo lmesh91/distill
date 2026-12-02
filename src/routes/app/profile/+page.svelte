@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import { formatDuration } from '$lib/levels/score';
 	import { UserAvatar, useClerkContext } from 'svelte-clerk';
 	import type { PageProps } from './$types';
 
@@ -19,17 +20,6 @@
 	);
 	const stats = $derived(data.stats);
 	const percent = $derived(stats.total > 0 ? (stats.completed / stats.total) * 100 : 0);
-
-	// a short duration like "45s", "3m 05s" or "1h 02m"
-	function duration(seconds: number): string {
-		const h = Math.floor(seconds / 3600);
-		const m = Math.floor((seconds % 3600) / 60);
-		const s = seconds % 60;
-		const pad = (n: number) => String(n).padStart(2, '0');
-		if (h > 0) return `${h}h ${pad(m)}m`;
-		if (m > 0) return `${m}m ${pad(s)}s`;
-		return `${s}s`;
-	}
 
 	const dateFormat = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
 </script>
@@ -67,7 +57,7 @@
 				<dd>{stats.checks}</dd>
 			</div>
 			<div class="card">
-				<dt>Attempts per level</dt>
+				<dt>Attempts per solved level</dt>
 				<dd>{stats.averageAttempts ?? '—'}</dd>
 			</div>
 		</dl>
@@ -85,8 +75,10 @@
 					<thead>
 						<tr>
 							<th scope="col">Level</th>
-							<th scope="col">Attempts</th>
-							<th scope="col">Time</th>
+							<th scope="col" title="Attempts through your first solve; — means unknown"
+								>Attempts</th
+							>
+							<th scope="col" title="Time to your first solve; — means unknown">Time</th>
 							<th scope="col">Completed</th>
 						</tr>
 					</thead>
@@ -97,7 +89,7 @@
 									<a href={resolve('/app/levels/[slug]', { slug: solve.slug })}>{solve.title}</a>
 								</th>
 								<td>{solve.attempts ?? '—'}</td>
-								<td>{solve.seconds === null ? '—' : duration(solve.seconds)}</td>
+								<td>{solve.seconds === null ? '—' : formatDuration(solve.seconds)}</td>
 								<td>{dateFormat.format(new Date(solve.completedAt))}</td>
 							</tr>
 						{/each}
