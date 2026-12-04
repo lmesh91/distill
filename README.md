@@ -51,7 +51,7 @@ The browser talks to Lean's language server through a WebSocket relay, which sta
 npm run relay
 ```
 
-Then open `/app/lean` to try it.
+Then open `/#playground` and choose **Edit this proof** to try live English translation without signing in. The homepage examples are previews until activated; editing opens a real Lean session. `/app/lean` also keeps a dedicated view of the same playground.
 
 Run `npm run test` to run all tests. This requires Node 24 and `lake` on your PATH. The individual tests are as follows:
 

@@ -25,6 +25,7 @@
 	.app {
 		display: grid;
 		grid-template-rows: auto minmax(0, 1fr);
+		grid-template-columns: minmax(0, 1fr);
 		min-height: 100dvh;
 	}
 </style>

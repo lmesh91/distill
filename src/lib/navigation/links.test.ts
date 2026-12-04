@@ -30,7 +30,7 @@ test('the sign-in and sign-up links are highlighted on their pages, including Cl
 });
 
 test('signed-out visitors see the home page and the sign-in links, not the game', () => {
-	assert.deepEqual(labels(visibleLinks(primaryLinks, false)), ['Home']);
+	assert.deepEqual(labels(visibleLinks(primaryLinks, false)), ['Home', 'Sandbox']);
 	assert.deepEqual(labels(visibleLinks(accountLinks, false)), ['Sign in', 'Sign up']);
 });
 

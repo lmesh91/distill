@@ -25,6 +25,7 @@
 	// needs their route ids; an empty rest parameter gives the plain /sign-in path
 	const hrefs = {
 		'/': resolve('/'),
+		'/#playground': `${resolve('/')}#playground`,
 		'/app': resolve('/app'),
 		'/app/lean': resolve('/app/lean'),
 		'/sign-in': resolve('/(auth)/sign-in/[...sign_in]', { sign_in: '' }),
@@ -34,6 +35,8 @@
 	const accountHref = resolve('/app/account/[...rest]', { rest: '' });
 	const profileHref = resolve('/app/profile');
 </script>
+
+<!-- eslint-disable svelte/no-navigation-without-resolve -- Every entry in hrefs is resolved above; the dynamic lookup is not recognized by the rule. -->
 
 {#snippet personIcon()}
 	<!-- a pixel person, sized like Clerk's own menu icons -->
@@ -179,6 +182,7 @@
 	}
 
 	.account {
+		min-inline-size: 0;
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);

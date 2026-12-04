@@ -3,7 +3,7 @@ export type Audience = 'everyone' | 'signed-in' | 'signed-out';
 
 export interface NavLink {
 	label: string;
-	href: '/' | '/app' | '/app/lean' | '/sign-in' | '/sign-up';
+	href: '/' | '/#playground' | '/app' | '/app/lean' | '/sign-in' | '/sign-up';
 	audience: Audience;
 	/** true when this link should be highlighted for the current path */
 	isActive: (pathname: string) => boolean;
@@ -20,12 +20,12 @@ function within(path: string, root: string): boolean {
 export const primaryLinks: NavLink[] = [
 	{ label: 'Home', href: '/', audience: 'everyone', isActive: (path) => path === '/' },
 	// /app is the game's home; /app/lean is the sandbox, so don't highlight play there
-	// the game needs an account, so signed-out visitors get the sign-in links instead
+	// The game needs an account; the homepage playground is available to everyone.
 	{ label: 'Play', href: '/app', audience: 'signed-in', isActive: (path) => path === '/app' },
 	{
 		label: 'Sandbox',
-		href: '/app/lean',
-		audience: 'signed-in',
+		href: '/#playground',
+		audience: 'everyone',
 		isActive: (path) => within(path, '/app/lean')
 	}
 ];
