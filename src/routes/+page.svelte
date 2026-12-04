@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import PixelIcon from '$lib/components/PixelIcon.svelte';
 	import { resolve } from '$app/paths';
 	import { getMusicPlayer } from '$lib/audio/player';
 	import TranslatorPlayground from '$lib/components/TranslatorPlayground.svelte';
@@ -21,16 +22,16 @@
 
 <main class="home">
 	<section class="hero" aria-labelledby="hero-title">
-		<p class="eyebrow"><span aria-hidden="true">✦</span> A LITTLE LEAN. A LOT OF CLARITY.</p>
 		<h1 id="hero-title">Formal proofs.<br /><span>Human understanding.</span></h1>
 		<p class="lead">
 			You already think in proofs.<br class="desktop-break" /> Distill helps you speak Lean—with English
 			beside every step.
 		</p>
 		<div class="ctas">
-			<a class="start" href={resolve('/app')}>Start learning <span aria-hidden="true">↗</span></a><a
-				class="try"
-				href="#playground">Try a proof below <span aria-hidden="true">↓</span></a
+			<a class="start" href={resolve('/app')}
+				>Start learning <PixelIcon name="arrow-up-right" size={16} /></a
+			><a class="try" href="#playground"
+				>Try a proof below <PixelIcon name="arrow-down" size={16} /></a
 			>
 		</div>
 		<p class="hero-note">A theorem prover, a translator, and a place to learn.</p>
@@ -39,8 +40,6 @@
 	<section id="playground" class="playground-section" aria-labelledby="playground-title">
 		<div class="workspace-intro">
 			<h2 id="playground-title">Don’t just read about it. <span>Try it.</span></h2>
-			<span class="sandbox-tag"><span aria-hidden="true">✧</span> YOUR FIRST PROOF STARTS HERE</span
-			>
 		</div>
 		<TranslatorPlayground />
 		<p class="workspace-caption">
@@ -50,48 +49,43 @@
 
 	<section class="learning" aria-labelledby="learning-title">
 		<div class="learning-heading">
-			<p class="eyebrow">FROM “I GET IT” TO “I PROVED IT”</p>
 			<h2 id="learning-title">Keep your intuition.<br /><span>Build your precision.</span></h2>
 			<p>Start with the math you know. Discover how each idea becomes a proof Lean can check.</p>
 		</div>
 		<div class="steps">
 			<article>
-				<span class="step-number">01 / READ</span>
 				<h3>A familiar starting point.</h3>
 				<p>
 					Begin with a theorem and an explanation. Connect the mathematical idea to the proof you’re
 					about to write.
 				</p>
 				<div class="proof-note">
-					<span>THE IDEA</span>
 					<p>If p and q both hold,<br />then q and p both hold.</p>
 					<span class="math" aria-label="p and q implies q and p">p ∧ q → q ∧ p</span>
 				</div>
 			</article>
 			<article>
-				<span class="step-number">02 / WRITE</span>
 				<h3>One line. One insight.</h3>
 				<p>
 					Write Lean and read its English translation alongside it. See how your tactics move the
 					argument forward.
 				</p>
 				<div class="mini-editor">
-					<span class="mini-title">YOUR NEXT STEP</span><code><span>intro</span> h</code>
+					<code><span>intro</span> h</code>
 					<div class="mini-translation">
-						<span aria-hidden="true">↳</span> Suppose the premise holds.<br />Call this assumption
-						h.
+						<span class="step-arrow"><PixelIcon name="arrow-right" size={16} /></span> Suppose the
+						premise holds.<br />Call this assumption h.
 					</div>
 				</div>
 			</article>
 			<article>
-				<span class="step-number">03 / UNDERSTAND</span>
 				<h3>Make the reasoning yours.</h3>
 				<p>
 					Check your proof, learn from Lean’s feedback, and move from guided translation to proving
 					from scratch.
 				</p>
 				<div class="proof-done">
-					<span class="check" aria-hidden="true">✓</span>
+					<span class="check"><PixelIcon name="check" size={16} /></span>
 					<div>
 						<strong>Every step accounted for.</strong><span
 							>That satisfying moment when it clicks.</span
@@ -104,18 +98,17 @@
 	</section>
 
 	<section class="closing" aria-labelledby="closing-title">
-		<span class="closing-mark" aria-hidden="true">∴</span>
 		<div>
 			<h2 id="closing-title">Your next “aha” is a proof away.</h2>
 			<p>Bring your curiosity. We’ll start with the first step.</p>
 		</div>
 		<a class="start" href={resolve('/app')}
-			>Find your first level <span aria-hidden="true">↗</span></a
+			>Find your first level <PixelIcon name="arrow-up-right" size={16} /></a
 		>
 	</section>
 	<footer>
-		<span>Distill <span aria-hidden="true">✦</span> A little more clarity.</span><a
-			href="#playground">Back to the playground ↑</a
+		<span>Distill · A little more clarity.</span><a href="#playground"
+			>Back to the playground <PixelIcon name="arrow-up" size={14} /></a
 		>
 	</footer>
 </main>
@@ -129,20 +122,6 @@
 	.hero {
 		text-align: center;
 		padding-block: clamp(2.5rem, 1rem + 3vw, 4rem) 1.5rem;
-	}
-	.eyebrow {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		gap: 0.6rem;
-		font-size: 0.65rem;
-		font-weight: 650;
-		letter-spacing: 0.14em;
-		color: var(--color-text-muted);
-	}
-	.eyebrow > span {
-		color: var(--color-brand);
-		font-size: 1.1rem;
 	}
 	h1 {
 		margin: 1.4rem 0;
@@ -170,7 +149,7 @@
 		flex-wrap: wrap;
 		justify-content: center;
 		align-items: center;
-		gap: 1.75rem;
+		gap: 1rem;
 		margin-block: 1.75rem 1rem;
 	}
 	.start {
@@ -194,12 +173,26 @@
 		color: var(--color-text-on-brand);
 	}
 	.try {
+		display: inline-flex;
+		justify-content: center;
+		align-items: center;
+		gap: 1rem;
+		min-block-size: 48px;
+		padding: 0.9rem 1.25rem;
+		border: 1px solid var(--color-border-subtle);
+		border-radius: 7px;
+		background: var(--color-surface);
 		color: var(--color-text);
 		text-decoration: none;
 		font-size: 0.85rem;
+		font-weight: 650;
+		transition:
+			background var(--duration-fast),
+			border-color var(--duration-fast);
 	}
-	.try > span {
-		margin-inline-start: 0.6rem;
+	.try:hover {
+		background: var(--color-surface-sunken);
+		border-color: var(--color-text-muted);
 	}
 	.hero-note {
 		color: var(--color-text-muted);
@@ -239,11 +232,6 @@
 	.workspace-intro h2 span {
 		color: var(--color-text-muted);
 	}
-	.sandbox-tag {
-		color: var(--color-text-muted);
-		font-size: 0.6rem;
-		letter-spacing: 0.1em;
-	}
 	.workspace-caption {
 		margin: 1.3rem 0 0;
 		text-align: center;
@@ -276,19 +264,20 @@
 	.steps {
 		display: grid;
 		grid-template-columns: repeat(3, minmax(0, 1fr));
-		gap: 2rem;
+		column-gap: 2rem;
+		row-gap: 0;
 		margin-block-start: 3rem;
 	}
 	article {
+		display: grid;
+		grid-row: span 3;
+		grid-template-rows: auto 1fr auto;
+		grid-template-rows: subgrid;
 		min-inline-size: 0;
-	}
-	.step-number {
-		font: 0.65rem var(--font-mono);
-		color: var(--color-brand);
 	}
 	article h3 {
 		font-size: 1.1rem;
-		margin-block: 1rem 0.7rem;
+		margin-block: 0 0.75rem;
 		letter-spacing: -0.025em;
 	}
 	article > p {
@@ -302,7 +291,8 @@
 	.proof-done {
 		margin-block-start: 1.5rem;
 		padding: 1.4rem;
-		min-block-size: 175px;
+		min-block-size: 190px;
+		align-self: stretch;
 		border: 1px solid var(--color-border-subtle);
 		border-radius: 10px;
 		background: var(--color-surface);
@@ -310,15 +300,8 @@
 	.proof-note {
 		background: color-mix(in srgb, var(--color-highlight) 10%, var(--color-surface));
 	}
-	.proof-note > span:first-child,
-	.mini-title {
-		display: block;
-		color: var(--color-text-muted);
-		font-size: 0.6rem;
-		letter-spacing: 0.08em;
-	}
 	.proof-note p {
-		margin-block: 0.8rem;
+		margin-block: 0 1rem;
 		font-family: var(--font-reading);
 		font-size: 1.15rem;
 	}
@@ -329,7 +312,7 @@
 	}
 	.mini-editor code {
 		display: block;
-		padding: 0.7rem 0;
+		padding: 0 0 0.85rem;
 		background: none;
 		font-size: 1rem;
 	}
@@ -342,6 +325,11 @@
 		color: var(--color-text-muted);
 		font-family: var(--font-reading);
 		font-size: 0.9rem;
+	}
+	.step-arrow {
+		display: inline-flex;
+		vertical-align: middle;
+		margin-inline-end: 0.25rem;
 	}
 	.mini-translation > span {
 		color: var(--color-brand);
@@ -387,11 +375,6 @@
 		border-radius: 12px;
 		background: var(--color-surface);
 	}
-	.closing-mark {
-		color: var(--color-brand);
-		font-family: var(--font-reading);
-		font-size: 3rem;
-	}
 	.closing div {
 		flex: 1 1 20rem;
 	}
@@ -415,26 +398,27 @@
 		font-size: 0.7rem;
 	}
 	footer a {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
 		color: inherit;
 		text-decoration: none;
 	}
 	@media (max-width: 48rem) {
 		.steps {
 			grid-template-columns: minmax(0, 1fr);
-			gap: 2rem;
+			row-gap: 2rem;
 		}
 		.learning {
 			padding-block: 2.5rem;
 		}
 		article {
-			display: grid;
-			grid-template-columns: minmax(0, 1fr);
+			grid-row: auto;
+			grid-template-rows: auto auto auto;
+			gap: 0;
 		}
 		.closing {
 			padding: 1.5rem;
-		}
-		.closing-mark {
-			display: none;
 		}
 		.desktop-break {
 			display: none;
