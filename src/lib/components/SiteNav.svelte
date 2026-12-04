@@ -25,7 +25,6 @@
 	// needs their route ids; an empty rest parameter gives the plain /sign-in path
 	const hrefs = {
 		'/': resolve('/'),
-		'/#playground': `${resolve('/')}#playground`,
 		'/app': resolve('/app'),
 		'/app/lean': resolve('/app/lean'),
 		'/sign-in': resolve('/(auth)/sign-in/[...sign_in]', { sign_in: '' }),

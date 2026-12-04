@@ -55,7 +55,7 @@
 
 <main class="home">
 	<section class="hero" aria-labelledby="hero-title">
-		<h1 id="hero-title">Lean proofs,<br /><span>explained in English.</span></h1>
+		<h1 id="hero-title">Lean proofs,<br /><span>translated into English.</span></h1>
 		<p class="lead">Write formal proofs in Lean and read the reasoning in English as you type.</p>
 		<div class="ctas">
 			<a class="start" href={resolve('/app')}
@@ -73,7 +73,6 @@
 	<section class="learning" aria-labelledby="learning-title">
 		<div class="learning-heading">
 			<h2 id="learning-title">Learn to write Lean proofs</h2>
-			<p>Translate a familiar argument, write the Lean proof, and check each step.</p>
 		</div>
 		<div class="steps">
 			<article>
@@ -118,6 +117,15 @@
 		</div>
 	</section>
 </main>
+
+<footer class="site-footer">
+	<a class="footer-brand" href={resolve('/')} aria-label="Distill home">Distill</a>
+	<nav aria-label="Footer">
+		<a href="#playground">Playground</a>
+		<a href={resolve('/app')}>Levels</a>
+		<a href="https://github.com/lmesh91/distill">GitHub <PixelIcon name="arrow-up-right" size={14} /></a>
+	</nav>
+</footer>
 
 <style>
 	.home {
@@ -232,11 +240,7 @@
 		font-weight: 500;
 		letter-spacing: -0.045em;
 	}
-	.learning-heading > p:last-child {
-		max-inline-size: 29rem;
-		margin-inline: auto;
-		color: var(--color-text-muted);
-	}
+
 	.steps {
 		display: grid;
 		grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -339,6 +343,46 @@
 	.qed {
 		margin-inline-start: auto;
 		color: var(--color-success);
+	}
+	.site-footer {
+		max-inline-size: 74rem;
+		margin-inline: auto;
+		padding: 1.5rem 0 2rem;
+		border-top: 1px solid var(--color-border-subtle);
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		flex-wrap: wrap;
+		gap: 1rem 2rem;
+		font-size: 0.85rem;
+	}
+	.site-footer a {
+		color: var(--color-text-muted);
+		text-decoration: none;
+	}
+	.site-footer a:hover {
+		color: var(--color-brand);
+		text-decoration: underline;
+		text-underline-offset: 0.2em;
+	}
+	.site-footer .footer-brand {
+		color: var(--color-text);
+		font-weight: 650;
+	}
+	.site-footer nav {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 1.5rem;
+	}
+	.site-footer nav a {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.35rem;
+	}
+	@media (max-width: 80rem) {
+		.site-footer {
+			margin-inline: clamp(1rem, 0.5rem + 2vw, 3rem);
+		}
 	}
 	@media (max-width: 48rem) {
 		.steps {

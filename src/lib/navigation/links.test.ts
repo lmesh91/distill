@@ -15,7 +15,7 @@ function active(pathname: string, signedIn = true) {
 test('exactly one link is highlighted on each primary page', () => {
 	assert.deepEqual(active('/'), ['Home']);
 	assert.deepEqual(active('/app'), ['Play']);
-	assert.deepEqual(active('/app/lean'), ['Sandbox']);
+	assert.deepEqual(active('/app/lean'), []);
 });
 
 test('no link is highlighted on pages outside the navigation', () => {
@@ -30,11 +30,11 @@ test('the sign-in and sign-up links are highlighted on their pages, including Cl
 });
 
 test('signed-out visitors see the home page and the sign-in links, not the game', () => {
-	assert.deepEqual(labels(visibleLinks(primaryLinks, false)), ['Home', 'Sandbox']);
+	assert.deepEqual(labels(visibleLinks(primaryLinks, false)), ['Home']);
 	assert.deepEqual(labels(visibleLinks(accountLinks, false)), ['Sign in', 'Sign up']);
 });
 
 test('signed-in users see the game links and no sign-in links', () => {
-	assert.deepEqual(labels(visibleLinks(primaryLinks, true)), ['Home', 'Play', 'Sandbox']);
+	assert.deepEqual(labels(visibleLinks(primaryLinks, true)), ['Home', 'Play']);
 	assert.deepEqual(labels(visibleLinks(accountLinks, true)), []);
 });
