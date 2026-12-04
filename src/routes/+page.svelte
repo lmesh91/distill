@@ -1,269 +1,401 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import type { PageData } from './$types';
+	import logo from '$lib/assets/distill-logo.png?no-inline';
+	import { homeTitle, homeDescription, softwareSchema } from '$lib/seo';
+	import PixelIcon from '$lib/components/PixelIcon.svelte';
 	import { resolve } from '$app/paths';
 	import { getMusicPlayer } from '$lib/audio/player';
+	import TranslatorPlayground from '$lib/components/TranslatorPlayground.svelte';
 
-	// the home page plays the calm loop, quieter than the game's music (#175)
+	let { data }: { data: PageData } = $props();
+	const shareImage = $derived(data.siteOrigin ? new URL(logo, data.siteOrigin).href : logo);
+	const structuredData = $derived(
+		JSON.stringify(softwareSchema(data.siteOrigin)).replace(/</g, '\\u003c')
+	);
+	const schemaScript = $derived(
+		'<script type="application/ld+json">' + structuredData + '</scr' + 'ipt>'
+	);
+
 	onMount(() => {
 		const music = getMusicPlayer();
 		music.enter('calm');
 		return () => music.leave('calm');
 	});
-
-	// A short proof using only tactics Distill supports, with the English a learner would see.
-	const leanExample = [
-		'theorem and_swap (p q : Prop) :',
-		'    p ∧ q → q ∧ p := by',
-		'  intro h',
-		'  cases h with',
-		'  | intro hp hq =>',
-		'    constructor',
-		'    · assumption',
-		'    · assumption'
-	];
-
-	const englishExample = [
-		'Let p and q be propositions. We show that if p and q both hold, then q and p both hold.',
-		'Suppose p ∧ q, and call this assumption h.',
-		'Split h into its two parts: hp, a proof of p, and hq, a proof of q.',
-		'To prove q ∧ p, we prove q and p separately.',
-		'q holds by hq, and p holds by hp. ∎'
-	];
-
-	// accent is the color strip on top of each card, from the design system's accents
-	const modes = [
-		{
-			accent: 'mint',
-			title: 'Guided translation',
-			body: 'Start from a proof written in English and rewrite it in Lean, one step at a time.'
-		},
-		{
-			accent: 'pink',
-			title: 'Prove from scratch',
-			body: 'Get a theorem with no proof attached and write your own, using the tactics you have unlocked.'
-		},
-		{
-			accent: 'highlight',
-			title: 'Live English',
-			body: 'As you type, Distill turns your Lean into plain English so you can check that it says what you mean.'
-		}
-	];
 </script>
 
 <svelte:head>
-	<title>Distill · Learn Lean by translating proofs</title>
+	<title>{homeTitle}</title>
+	<meta name="description" content={homeDescription} />
+	<meta property="og:title" content={homeTitle} />
+	<meta property="og:description" content={homeDescription} />
+	<meta property="og:type" content="website" />
+	<meta property="og:site_name" content="Distill" />
+	<meta property="og:locale" content="en_US" />
+	<meta property="og:image" content={shareImage} />
+	<meta property="og:image:width" content="656" />
+	<meta property="og:image:height" content="228" />
 	<meta
-		name="description"
-		content="Distill teaches you to write proofs in the Lean theorem prover by translating proofs you already know, with live English translations of your code."
+		property="og:image:alt"
+		content="Distill: Lean proof translator and guided proof practice"
 	/>
+	<meta name="twitter:card" content="summary" />
+	<meta name="twitter:title" content={homeTitle} />
+	<meta name="twitter:description" content={homeDescription} />
+	<meta name="twitter:image" content={shareImage} />
+	<meta name="twitter:image:alt" content="Distill logo" />
+	<link rel="icon" type="image/png" href={logo} />
+	{#if data.siteOrigin}<link rel="canonical" href={`${data.siteOrigin}/`} /><meta
+			property="og:url"
+			content={`${data.siteOrigin}/`}
+		/>{/if}
+	<!-- eslint-disable-next-line svelte/no-at-html-tags -- JSON is serialized and HTML-significant characters are escaped. -->
+	{@html schemaScript}
 </svelte:head>
 
 <main class="home">
 	<section class="hero" aria-labelledby="hero-title">
-		<div class="pitch">
-			<h1 id="hero-title" class="display">
-				Learn Lean by translating <span class="highlight">proofs you already know.</span>
-			</h1>
-			<p class="lead">
-				Distill is a game for people who already write math proofs. Each level asks you to prove
-				something in the Lean theorem prover, and every line you write is translated back into
-				English so you can see exactly what Lean thinks you said.
-			</p>
-			<div class="ctas">
-				<a class="button primary" href={resolve('/app')}>Start learning</a>
-				<a class="button" href={resolve('/app/lean')}>Try the sandbox</a>
-			</div>
+		<h1 id="hero-title">Lean proofs,<br /><span>translated into English.</span></h1>
+		<p class="lead">Write formal proofs in Lean and read the reasoning in English as you type.</p>
+		<div class="ctas">
+			<a class="start" href={resolve('/app')}
+				>Start learning <PixelIcon name="arrow-up-right" size={16} /></a
+			><a class="try" href="#playground"
+				>Try a proof below <PixelIcon name="arrow-down" size={16} /></a
+			>
 		</div>
-
-		<figure class="example">
-			<div class="pane">
-				<p class="pane-title">Lean</p>
-				<pre><code>{leanExample.join('\n')}</code></pre>
-			</div>
-			<span class="arrow" aria-hidden="true">→</span>
-			<div class="pane">
-				<p class="pane-title">English</p>
-				<ol>
-					{#each englishExample as line, index (index)}
-						<li>{line}</li>
-					{/each}
-				</ol>
-			</div>
-			<figcaption>A Lean proof and the English translation Distill shows next to it.</figcaption>
-		</figure>
 	</section>
 
-	<section class="how" aria-labelledby="how-title">
-		<h2 id="how-title" class="display">How Distill works</h2>
-		<ul class="modes">
-			{#each modes as mode (mode.title)}
-				<li class="mode card" style:--accent={`var(--color-${mode.accent})`}>
-					<h3>{mode.title}</h3>
-					<p>{mode.body}</p>
-				</li>
-			{/each}
-		</ul>
+	<section id="playground" class="playground-section" aria-label="Live Lean proof translator">
+		<TranslatorPlayground />
+	</section>
+
+	<section class="learning" aria-labelledby="learning-title">
+		<div class="learning-heading">
+			<h2 id="learning-title">Learn to write Lean proofs</h2>
+		</div>
+		<div class="steps">
+			<article>
+				<h3>Read the theorem</h3>
+				<p>
+					Begin with a theorem and an explanation. Connect the mathematical idea to the proof you’re
+					about to write.
+				</p>
+				<div class="proof-note">
+					<p>If p and q both hold,<br />then q and p both hold.</p>
+					<span class="math" aria-label="p and q implies q and p">p ∧ q → q ∧ p</span>
+				</div>
+			</article>
+			<article>
+				<h3>Write a Lean proof</h3>
+				<p>
+					Write Lean and read its English translation alongside it. See how your tactics move the
+					argument forward.
+				</p>
+				<div class="mini-editor">
+					<code><span>intro</span> h</code>
+					<div class="mini-translation">
+						<span class="step-arrow"><PixelIcon name="arrow-right" size={16} /></span> Suppose the
+						premise holds.<br />Call this assumption h.
+					</div>
+				</div>
+			</article>
+			<article>
+				<h3>Check the reasoning</h3>
+				<p>
+					Check your proof, learn from Lean’s feedback, and move from guided translation to proving
+					from scratch.
+				</p>
+				<div class="proof-done">
+					<span class="check"><PixelIcon name="check" size={16} /></span>
+					<div>
+						<strong>Proof checked.</strong><span>Each step follows from the last.</span>
+					</div>
+					<span class="qed" aria-hidden="true">∎</span>
+				</div>
+			</article>
+		</div>
 	</section>
 </main>
 
+<footer class="site-footer">
+	<a class="footer-brand" href={resolve('/')} aria-label="Distill home">Distill</a>
+	<nav aria-label="Footer">
+		<a href="#playground">Playground</a>
+		<a href={resolve('/app')}>Levels</a>
+		<a href="https://github.com/lmesh91/distill">GitHub <PixelIcon name="arrow-up-right" size={14} /></a>
+	</nav>
+</footer>
+
 <style>
 	.home {
-		max-width: var(--page-width);
-		margin: 0 auto;
-		padding: var(--space-7) var(--page-gutter) var(--space-8);
+		max-inline-size: 80rem;
+		margin-inline: auto;
+		padding-inline: clamp(1rem, 0.5rem + 2vw, 3rem);
 	}
-
 	.hero {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
-		align-items: center;
-		gap: var(--space-7);
+		text-align: center;
+		padding-block: clamp(2.5rem, 1rem + 3vw, 4rem) 1.5rem;
 	}
-
 	h1 {
-		margin: 0 0 var(--space-4);
-		font-size: var(--text-3xl);
+		margin: 1.4rem 0;
+		font-family: var(--font-body);
+		font-size: clamp(2.3rem, 1rem + 4.5vw, 5.5rem);
+		font-weight: 500;
+		line-height: 1.03;
+		letter-spacing: -0.065em;
 	}
-
+	h1 > span {
+		font-family: var(--font-body);
+		font-weight: 500;
+		font-style: normal;
+		color: var(--color-brand);
+		letter-spacing: -0.055em;
+	}
 	.lead {
-		margin: 0 0 var(--space-5);
-		font-size: var(--text-lg);
-		line-height: 1.6;
+		margin-inline: auto;
 		color: var(--color-text-muted);
+		font-size: clamp(1rem, 0.8rem + 0.5vw, 1.2rem);
+		line-height: 1.7;
 	}
-
 	.ctas {
 		display: flex;
 		flex-wrap: wrap;
-		gap: var(--space-3);
+		justify-content: center;
+		align-items: center;
+		gap: 1rem;
+		margin-block: 1.75rem 1rem;
 	}
-
-	.ctas .button {
-		min-height: 3rem;
-		padding-inline: var(--space-5);
+	.start {
+		display: inline-flex;
+		justify-content: center;
+		align-items: center;
+		gap: 1.7rem;
+		padding: 0.9rem 1.25rem;
+		border: 1px solid var(--color-ink);
+		border-radius: 7px;
+		background: var(--color-ink);
+		color: var(--color-page);
+		font-size: 0.85rem;
+		font-weight: 650;
+		text-decoration: none;
+		transition: background var(--duration-fast);
 	}
-
-	.example {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-		align-items: stretch;
-		gap: var(--space-3);
-		margin: 0;
+	.start:hover {
+		background: var(--color-brand-strong);
+		border-color: var(--color-brand-strong);
+		color: var(--color-text-on-brand);
 	}
-
-	.pane {
-		padding: var(--space-3) var(--space-4);
-		border: var(--border-width) solid var(--color-border);
-		border-radius: var(--radius-lg);
+	.try {
+		display: inline-flex;
+		justify-content: center;
+		align-items: center;
+		gap: 1rem;
+		min-block-size: 48px;
+		padding: 0.9rem 1.25rem;
+		border: 1px solid var(--color-border-subtle);
+		border-radius: 7px;
 		background: var(--color-surface);
-		box-shadow: var(--shadow-pixel);
+		color: var(--color-text);
+		text-decoration: none;
+		font-size: 0.85rem;
+		font-weight: 650;
+		transition:
+			background var(--duration-fast),
+			border-color var(--duration-fast);
 	}
-
-	.pane:first-child {
+	.try:hover {
 		background: var(--color-surface-sunken);
+		border-color: var(--color-text-muted);
+	}
+	.playground-section {
+		position: relative;
+		scroll-margin-block-start: 1.5rem;
+		padding-block: 1rem 3rem;
+	}
+	.playground-section::before {
+		content: '';
+		position: absolute;
+		z-index: -1;
+		inset: -3rem -1rem 0;
+		background: radial-gradient(
+			ellipse at center,
+			color-mix(in srgb, var(--color-brand) 10%, transparent),
+			transparent 65%
+		);
+		pointer-events: none;
+	}
+	.learning {
+		padding-block: 4rem 5rem;
+		border-top: 1px solid var(--color-border-subtle);
+	}
+	.learning-heading {
+		max-inline-size: 37rem;
+		margin-inline: auto;
+		text-align: center;
+	}
+	.learning-heading h2 {
+		margin-block: 1.1rem;
+		font-size: clamp(2rem, 1.3rem + 2vw, 3.6rem);
+		font-weight: 500;
+		letter-spacing: -0.045em;
 	}
 
-	.pane-title {
-		margin: 0 0 var(--space-2);
-		font-size: var(--text-xs);
-		font-weight: var(--weight-bold);
-		letter-spacing: 0.06em;
-		text-transform: uppercase;
-		color: var(--color-text-muted);
-	}
-
-	pre {
-		margin: 0;
-		overflow-x: auto;
-		font-size: var(--text-code-sm);
-		line-height: var(--leading-code);
-	}
-
-	ol {
-		margin: 0;
-		padding-left: 1.25rem;
-		font-family: var(--font-reading);
-		font-size: var(--text-md);
-		line-height: var(--leading-normal);
-	}
-
-	ol li + li {
-		margin-top: var(--space-2);
-	}
-
-	.arrow {
-		align-self: center;
-		font-size: var(--text-xl);
-		color: var(--color-brand);
-	}
-
-	figcaption {
-		grid-column: 1 / -1;
-		margin-top: var(--space-2);
-		font-size: var(--text-sm);
-		color: var(--color-text-muted);
-	}
-
-	.how {
-		margin-top: var(--space-8);
-	}
-
-	h2 {
-		margin: 0 0 var(--space-5);
-		font-size: var(--text-2xl);
-	}
-
-	.modes {
+	.steps {
 		display: grid;
 		grid-template-columns: repeat(3, minmax(0, 1fr));
-		gap: var(--space-5);
-		margin: 0;
-		padding: 0;
-		list-style: none;
+		column-gap: 2rem;
+		row-gap: 0;
+		margin-block-start: 3rem;
 	}
-
-	/* a colored strip on top of each mode card */
-	.mode {
-		border-top-width: 10px;
-		border-top-color: var(--accent);
-		box-shadow:
-			0 -2px 0 var(--color-border),
-			var(--shadow-pixel);
+	article {
+		display: grid;
+		grid-row: span 3;
+		grid-template-rows: auto 1fr auto;
+		grid-template-rows: subgrid;
+		min-inline-size: 0;
 	}
-
-	h3 {
-		margin: 0 0 var(--space-2);
-		font-size: var(--text-lg);
+	article h3 {
+		font-size: 1.1rem;
+		margin-block: 0 0.75rem;
+		letter-spacing: -0.025em;
 	}
-
-	.mode p {
+	article > p {
 		margin: 0;
 		color: var(--color-text-muted);
+		font-size: 1rem;
+		line-height: 1.6;
 	}
-
-	@media (max-width: 60rem) {
-		.hero,
-		.modes {
-			grid-template-columns: minmax(0, 1fr);
-		}
-
-		.hero {
-			gap: var(--space-6);
+	.proof-note,
+	.mini-editor,
+	.proof-done {
+		margin-block-start: 1.5rem;
+		padding: 1.4rem;
+		min-block-size: 190px;
+		align-self: stretch;
+		border: 1px solid var(--color-border-subtle);
+		border-radius: 10px;
+		background: var(--color-surface);
+	}
+	.proof-note {
+		background: color-mix(in srgb, var(--color-highlight) 10%, var(--color-surface));
+	}
+	.proof-note p {
+		margin-block: 0 1rem;
+		font-family: var(--font-reading);
+		font-size: 1.15rem;
+	}
+	.math {
+		font-family: var(--font-reading);
+		font-style: normal;
+		color: var(--color-text-muted);
+	}
+	.mini-editor code {
+		display: block;
+		padding: 0 0 0.85rem;
+		background: none;
+		font-size: 1rem;
+	}
+	.mini-editor code span {
+		color: var(--color-code-tactic);
+	}
+	.mini-translation {
+		padding-block-start: 0.7rem;
+		border-top: 1px solid var(--color-border-subtle);
+		color: var(--color-text-muted);
+		font-family: var(--font-reading);
+		font-size: 0.9rem;
+	}
+	.step-arrow {
+		display: inline-flex;
+		vertical-align: middle;
+		margin-inline-end: 0.25rem;
+	}
+	.mini-translation > span {
+		color: var(--color-brand);
+	}
+	.proof-done {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+		background: color-mix(in srgb, var(--color-mint) 10%, var(--color-surface));
+	}
+	.check {
+		display: grid;
+		place-items: center;
+		inline-size: 1.6rem;
+		block-size: 1.6rem;
+		flex: none;
+		border-radius: 50%;
+		color: var(--color-success);
+		background: var(--color-success-soft);
+	}
+	.proof-done strong {
+		display: block;
+		font-size: 0.8rem;
+	}
+	.proof-done div > span {
+		display: block;
+		margin-block-start: 0.4rem;
+		color: var(--color-text-muted);
+		font-size: 0.7rem;
+	}
+	.qed {
+		margin-inline-start: auto;
+		color: var(--color-success);
+	}
+	.site-footer {
+		max-inline-size: 74rem;
+		margin-inline: auto;
+		padding: 1.5rem 0 2rem;
+		border-top: 1px solid var(--color-border-subtle);
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		flex-wrap: wrap;
+		gap: 1rem 2rem;
+		font-size: 0.85rem;
+	}
+	.site-footer a {
+		color: var(--color-text-muted);
+		text-decoration: none;
+	}
+	.site-footer a:hover {
+		color: var(--color-brand);
+		text-decoration: underline;
+		text-underline-offset: 0.2em;
+	}
+	.site-footer .footer-brand {
+		color: var(--color-text);
+		font-weight: 650;
+	}
+	.site-footer nav {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 1.5rem;
+	}
+	.site-footer nav a {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.35rem;
+	}
+	@media (max-width: 80rem) {
+		.site-footer {
+			margin-inline: clamp(1rem, 0.5rem + 2vw, 3rem);
 		}
 	}
-
-	@media (max-width: 36rem) {
-		.home {
-			padding-top: var(--space-6);
-		}
-
-		.example {
+	@media (max-width: 48rem) {
+		.steps {
 			grid-template-columns: minmax(0, 1fr);
+			row-gap: 2rem;
 		}
-
-		.arrow {
-			justify-self: center;
-			transform: rotate(90deg);
+		.learning {
+			padding-block: 2.5rem;
+		}
+		article {
+			grid-row: auto;
+			grid-template-rows: auto auto auto;
+			gap: 0;
 		}
 	}
 </style>

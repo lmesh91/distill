@@ -19,15 +19,7 @@ function within(path: string, root: string): boolean {
  */
 export const primaryLinks: NavLink[] = [
 	{ label: 'Home', href: '/', audience: 'everyone', isActive: (path) => path === '/' },
-	// /app is the game's home; /app/lean is the sandbox, so don't highlight play there
-	// the game needs an account, so signed-out visitors get the sign-in links instead
-	{ label: 'Play', href: '/app', audience: 'signed-in', isActive: (path) => path === '/app' },
-	{
-		label: 'Sandbox',
-		href: '/app/lean',
-		audience: 'signed-in',
-		isActive: (path) => within(path, '/app/lean')
-	}
+	{ label: 'Play', href: '/app', audience: 'signed-in', isActive: (path) => path === '/app' }
 ];
 
 /** the account links on the right of the navigation bar; signing out is a button, not a link */

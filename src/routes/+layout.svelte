@@ -15,7 +15,7 @@
 <ClerkProvider appearance={clerkAppearance} afterSignOutUrl="/">
 	<div class="app">
 		<SiteNav />
-		<div class="page">
+		<div class="page" id="main-content" tabindex="-1">
 			{@render children()}
 		</div>
 	</div>
@@ -25,6 +25,7 @@
 	.app {
 		display: grid;
 		grid-template-rows: auto minmax(0, 1fr);
+		grid-template-columns: minmax(0, 1fr);
 		min-height: 100dvh;
 	}
 </style>

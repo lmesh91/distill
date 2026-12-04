@@ -35,12 +35,16 @@
 	const profileHref = resolve('/app/profile');
 </script>
 
+<!-- eslint-disable svelte/no-navigation-without-resolve -- Every entry in hrefs is resolved above; the dynamic lookup is not recognized by the rule. -->
+
 {#snippet personIcon()}
 	<!-- a pixel person, sized like Clerk's own menu icons -->
 	<svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true">
 		<path d="M6 2h4v1H6zM5 3h6v4H5zM6 7h4v1H6zM4 9h8v1H4zM3 10h10v4H3z" />
 	</svg>
 {/snippet}
+
+<a class="skip-link" href="#main-content">Skip to content</a>
 
 <header class="site-header">
 	<nav class="site-nav" aria-label="Primary">
@@ -95,6 +99,21 @@
 </header>
 
 <style>
+	.skip-link {
+		position: absolute;
+		z-index: 20;
+		inset-block-start: 8px;
+		inset-inline-start: 8px;
+		padding: 0.75rem 1rem;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius);
+		background: var(--color-surface);
+		color: var(--color-text);
+		transform: translateY(-150%);
+	}
+	.skip-link:focus {
+		transform: translateY(0);
+	}
 	.site-header {
 		border-bottom: var(--border-width) solid var(--color-border);
 		background: var(--color-surface);
@@ -179,6 +198,7 @@
 	}
 
 	.account {
+		min-inline-size: 0;
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);

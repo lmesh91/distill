@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import PixelIcon from './PixelIcon.svelte';
 	import { getMusicPlayer, getSoundEffects } from '$lib/audio/player';
 	import type { SoundEffects } from '$lib/audio/sfx';
 	import { defaultMusicSettings, type MusicPlayer, type MusicState } from '$lib/audio/music';
@@ -50,19 +51,7 @@
 		title={music?.waitingForGesture ? 'Music starts when you click or press a key' : label}
 		disabled={!player}
 	>
-		<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-			<!-- a pixel speaker -->
-			<path d="M1 6h3v4H1zM4 5h1v6H4zM5 4h1v8H5zM6 3h1v10H6zM7 2h1v12H7z" />
-			{#if silent}
-				<!-- an x for muted -->
-				<path
-					d="M10 5h1v1h-1zM11 6h1v1h-1zM12 7h1v2h-1zM11 9h1v1h-1zM10 10h1v1h-1zM13 6h1v1h-1zM14 5h1v1h-1zM13 9h1v1h-1zM14 10h1v1h-1z"
-				/>
-			{:else}
-				<!-- sound waves -->
-				<path d="M10 6h1v4h-1zM12 4h1v1h-1zM13 5h1v6h-1zM12 11h1v1h-1z" />
-			{/if}
-		</svg>
+		<PixelIcon name={silent ? 'volume-off' : 'volume'} />
 	</button>
 	<input
 		class="volume"
@@ -78,7 +67,6 @@
 	/>
 	<button
 		class="button ghost small"
-		class:off={!effectsOn}
 		type="button"
 		onclick={toggleEffects}
 		aria-label="Sound effects"
@@ -86,19 +74,7 @@
 		title={effectsOn ? 'Turn sound effects off' : 'Turn sound effects on'}
 		disabled={!effects}
 	>
-		<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-			<!-- a pixel bell -->
-			<path
-				class="bell"
-				d="M7 2h2v1H7zM6 3h4v1H6zM5 4h6v6H5zM4 10h8v1H4zM3 11h10v1H3zM7 12h2v2H7z"
-			/>
-			{#if !effectsOn}
-				<!-- a slash for off -->
-				<path
-					d="M1 1h2v1H1zM2 2h2v1H2zM3 3h2v1H3zM4 4h2v1H4zM5 5h2v1H5zM6 6h2v1H6zM7 7h2v1H7zM8 8h2v1H8zM9 9h2v1H9zM10 10h2v1h-2zM11 11h2v1h-2zM12 12h2v1h-2zM13 13h2v1h-2z"
-				/>
-			{/if}
-		</svg>
+		<PixelIcon name={effectsOn ? 'bell' : 'bell-off'} />
 	</button>
 </div>
 
@@ -110,17 +86,9 @@
 	}
 
 	.button {
-		min-width: 2rem;
-		padding-inline: var(--space-2);
-	}
-
-	svg {
-		fill: currentColor;
-	}
-
-	/* the bell fades behind the slash when effects are off */
-	.off .bell {
-		opacity: 0.4;
+		min-inline-size: 40px;
+		min-block-size: 40px;
+		padding: 8px;
 	}
 
 	.volume {
