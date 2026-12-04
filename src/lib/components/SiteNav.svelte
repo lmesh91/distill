@@ -45,6 +45,8 @@
 	</svg>
 {/snippet}
 
+<a class="skip-link" href="#main-content">Skip to content</a>
+
 <header class="site-header">
 	<nav class="site-nav" aria-label="Primary">
 		<a class="brand" href={resolve('/')}>
@@ -98,6 +100,21 @@
 </header>
 
 <style>
+	.skip-link {
+		position: absolute;
+		z-index: 20;
+		inset-block-start: 8px;
+		inset-inline-start: 8px;
+		padding: 0.75rem 1rem;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius);
+		background: var(--color-surface);
+		color: var(--color-text);
+		transform: translateY(-150%);
+	}
+	.skip-link:focus {
+		transform: translateY(0);
+	}
 	.site-header {
 		border-bottom: var(--border-width) solid var(--color-border);
 		background: var(--color-surface);

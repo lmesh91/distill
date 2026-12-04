@@ -51,7 +51,7 @@ The browser talks to Lean's language server through a WebSocket relay, which sta
 npm run relay
 ```
 
-Then open `/#playground` and choose **Edit this proof** to try live English translation without signing in. The homepage examples are previews until activated; editing opens a real Lean session. `/app/lean` also keeps a dedicated view of the same playground.
+Then open `/#playground` to try the live Lean editor and English translation without signing in. The editor connects automatically. `/app/lean` also keeps a dedicated view of the same playground.
 
 Run `npm run test` to run all tests. This requires Node 24 and `lake` on your PATH. The individual tests are as follows:
 
@@ -70,3 +70,7 @@ The Lean side has its own tests: run `lake test` in `lean/`.
 
 Submissions use Lean 4.36.0’s `lake comparator` to check the required theorem against a trusted level challenge. Level authors must configure the `verification` field described in the API documentation; existing levels without it return 503 when submitted. Code submissions use a separate HTTP API. See the [API documentation](docs/api/README.md)
 for setup, request and response formats, limits, and testing.
+
+### Homepage SEO
+
+Set `PUBLIC_SITE_URL` to the production origin when deploying. The homepage uses it for its canonical URL, social image URL, and `/sitemap.xml`; unset, canonical tags and sitemap links are omitted. `/robots.txt` allows the homepage and excludes authenticated app routes, APIs, and the design showcase. Titles, descriptions, social metadata, and application structured data render on the server.

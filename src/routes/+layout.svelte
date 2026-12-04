@@ -15,7 +15,7 @@
 <ClerkProvider appearance={clerkAppearance} afterSignOutUrl="/">
 	<div class="app">
 		<SiteNav />
-		<div class="page">
+		<div class="page" id="main-content" tabindex="-1">
 			{@render children()}
 		</div>
 	</div>

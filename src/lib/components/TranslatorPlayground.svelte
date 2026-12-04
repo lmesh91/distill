@@ -1,9 +1,7 @@
 <script lang="ts">
-	import { tick } from 'svelte';
 	import PixelIcon from './PixelIcon.svelte';
 	import LeanEditor from './LeanEditor.svelte';
 	import LeanResults from './LeanResults.svelte';
-	import RichCode from './RichCode.svelte';
 	import RichText from './RichText.svelte';
 	import type { Diagnostic, LineTranslation } from '$lib/lean/client';
 
@@ -11,35 +9,22 @@
 		{
 			name: 'A simple implication',
 			file: 'implication.lean',
-			code: 'import Distill\n\nexample (p : Prop) : p → p := by\n  intro hp\n  exact hp\n',
-			english: ['Suppose p holds, and call this assumption hp.', 'The result follows from hp.']
+			code: 'import Distill\n\nexample (p : Prop) : p → p := by\n  intro hp\n  exact hp\n'
 		},
 		{
 			name: 'Build a conjunction',
 			file: 'conjunction.lean',
-			code: 'import Distill\n\nexample (p q : Prop) (hp : p) (hq : q) : p ∧ q := by\n  constructor\n  · exact hp\n  · exact hq\n',
-			english: [
-				'To prove p ∧ q, prove each part separately.',
-				'The first part follows from hp.',
-				'The second part follows from hq.'
-			]
+			code: 'import Distill\n\nexample (p q : Prop) (hp : p) (hq : q) : p ∧ q := by\n  constructor\n  · exact hp\n  · exact hq\n'
 		},
 		{
 			name: 'Swap the order',
 			file: 'and_swap.lean',
-			code: 'import Distill\n\nexample (p q : Prop) : p ∧ q → q ∧ p := by\n  intro h\n  cases h with\n  | intro hp hq =>\n    constructor\n    · exact hq\n    · exact hp\n',
-			english: [
-				'Suppose p ∧ q holds, and call this assumption h.',
-				'Split h into a proof hp of p and a proof hq of q.',
-				'To prove q ∧ p, prove each part separately.',
-				'Use hq for q, then hp for p.'
-			]
+			code: 'import Distill\n\nexample (p q : Prop) : p ∧ q → q ∧ p := by\n  intro h\n  cases h with\n  | intro hp hq =>\n    constructor\n    · exact hq\n    · exact hp\n'
 		}
 	];
 	const id = $props.id();
 	let selected = $state(0);
 	let code = $state(examples[0].code);
-	let active = $state(false);
 	let session = $state(0);
 	let editor = $state<LeanEditor>();
 	let status = $state('Connecting…');
@@ -54,14 +39,11 @@
 		lines = [];
 		diagnostics = [];
 	}
-	async function start() {
+	function reconnect() {
 		status = 'Connecting…';
 		lines = [];
 		diagnostics = [];
-		active = true;
 		session += 1;
-		await tick();
-		editor?.goTo(3);
 	}
 </script>
 
@@ -103,51 +85,30 @@
 	</div>
 	<div class="panes">
 		<div class="code-pane">
-			{#if active}
-				{#key session}
-					<LeanEditor
-						bind:this={editor}
-						bind:value={code}
-						onstatus={(next) => {
-							status = next;
-							if (next === 'Checking…') lines = [];
-						}}
-						ondiagnostics={(next) => (diagnostics = next)}
-						ontranslation={(next) => (lines = next)}
-					>
-						{#snippet titleBar()}<span class="file-name">{examples[selected].file}</span>{/snippet}
-					</LeanEditor>
-				{/key}
-			{:else}
-				<div class="pane-heading">
-					<span>Lean proof</span><span class="file-name">{examples[selected].file}</span>
-				</div>
-				<div class="code-preview"><RichCode {code} lang="lean" block={true} /></div>
-				<div class="activate">
-					<button type="button" onclick={start}
-						>Edit this proof <PixelIcon name="arrow-up-right" size={16} /></button
-					><span>Make a change. See what it means.</span>
-				</div>
-			{/if}
+			{#key session}
+				<LeanEditor
+					bind:this={editor}
+					bind:value={code}
+					onstatus={(next) => {
+						status = next;
+						if (next === 'Checking…') lines = [];
+					}}
+					ondiagnostics={(next) => (diagnostics = next)}
+					ontranslation={(next) => (lines = next)}
+				>
+					{#snippet titleBar()}<span class="file-name">{examples[selected].file}</span>{/snippet}
+				</LeanEditor>
+			{/key}
 		</div>
 		<section class="english-pane" aria-labelledby={`${id}-english`}>
-			<div class="pane-heading">
-				<h3 id={`${id}-english`}>In plain English</h3>
-				<span class="output-kind">{active ? 'Live translation' : 'Example translation'}</span>
-			</div>
-			<div class="english-content" aria-busy={active && status !== 'Done' && !offline}>
-				{#if !active}
-					<ol>
-						{#each examples[selected].english as line (line)}<li>{line}</li>{/each}
-					</ol>
-				{:else if offline}
+			<div class="pane-heading"><h2 id={`${id}-english`}>English translation</h2></div>
+			<div class="english-content" aria-busy={status !== 'Done' && !offline}>
+				{#if offline}
 					<p class="empty">The live translator couldn’t connect. Your proof is still here.</p>
-					<button type="button" class="retry" onclick={start}>Reconnect</button>
+					<button type="button" class="retry" onclick={reconnect}>Reconnect</button>
 				{:else if lines === null}
 					<p class="empty">
-						We couldn’t translate this proof yet. Check the Lean feedback below and keep <code
-							>import Distill</code
-						> at the top.
+						Check the Lean feedback below and keep <code>import Distill</code> at the top of your proof.
 					</p>
 				{:else if lines.length}
 					<ol>
@@ -157,31 +118,27 @@
 									type="button"
 									onclick={() => editor?.goTo(line)}
 									aria-label={`Go to Lean line ${line + 1}`}>{line + 1}</button
-								><span><RichText parts={english} /></span>
+								>
+								<span><RichText parts={english} /></span>
 							</li>{/each}
 					</ol>
 				{:else}
 					<p class="empty">
 						{status === 'Done'
-							? 'Write a proof to see its English translation here.'
+							? 'Write a proof to see its English translation.'
 							: 'Reading your proof…'}
 					</p>
 				{/if}
 			</div>
-			<div class="feedback">
-				{#if active && !offline}<LeanResults
-						{status}
-						{diagnostics}
-						onselect={(line, character) => editor?.goTo(line, character)}
-					/>{:else}<span class="preview-note"
-						>{offline ? 'Live connection unavailable' : 'A little logic goes a long way.'}</span
-					>{/if}
-			</div>
 		</section>
 	</div>
-	<div class="workspace-footer">
-		<span><span aria-hidden="true">↔</span> Lean on the left. Understanding on the right.</span
-		><span>Free to explore · Nothing saved or scored</span>
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard access to the scrollable diagnostics panel.) -->
+	<div class="feedback" role="region" aria-label="Lean feedback" tabindex="0">
+		{#if !offline}<LeanResults
+				{status}
+				{diagnostics}
+				onselect={(line, character) => editor?.goTo(line, character)}
+			/>{:else}<p class="empty">Live connection unavailable.</p>{/if}
 	</div>
 </div>
 
@@ -194,8 +151,7 @@
 		box-shadow: 0 24px 70px color-mix(in srgb, var(--color-ink) 9%, transparent);
 	}
 	.example-bar,
-	.pane-heading,
-	.workspace-footer {
+	.pane-heading {
 		display: flex;
 		align-items: center;
 		flex-wrap: wrap;
@@ -267,7 +223,6 @@
 		font: 0.7rem var(--font-mono);
 		color: var(--color-text-muted);
 	}
-	.output-kind,
 	.file-name {
 		font-size: 0.7rem;
 		color: var(--color-text-muted);
@@ -305,14 +260,21 @@
 		display: grid;
 		grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
 	}
-	.code-pane {
+	.code-pane,
+	.english-pane {
 		min-inline-size: 0;
-		--lean-editor-height: 280px;
+		block-size: 25rem;
+	}
+	.code-pane {
+		display: flex;
+		flex-direction: column;
+		--lean-editor-height: 0px;
 	}
 	.code-pane :global(.lean-editor) {
 		border: 0;
 		border-radius: 0;
-		min-block-size: 330px;
+		block-size: 100%;
+		min-block-size: 0;
 	}
 	.code-pane :global(.title-bar) {
 		min-block-size: 49px;
@@ -321,36 +283,20 @@
 		padding-inline: 1.25rem;
 	}
 	.code-pane :global(.cm-scroller) {
-		font-size: 0.82rem !important;
+		font-size: 0.875rem !important;
+		overscroll-behavior: contain;
 	}
 	.pane-heading {
 		min-block-size: 49px;
 		padding: 0.85rem 1.25rem;
 		border-bottom: 1px solid var(--color-border-subtle);
-		font-size: 0.8rem;
+		font-size: 0.875rem;
 		font-weight: 650;
 	}
-	.file-name,
-	.output-kind {
+	.file-name {
 		margin-inline-start: auto;
 		font-weight: 400;
 	}
-	.code-preview {
-		min-block-size: 208px;
-		padding: 1rem 0.5rem;
-		font-size: 0.82rem;
-	}
-	.code-preview :global(pre) {
-		background: transparent;
-	}
-	.activate {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 0.75rem;
-		padding: 0.75rem 1.25rem 1.25rem;
-	}
-	.activate button,
 	.retry {
 		padding: 0.6rem 0.9rem;
 		background: var(--color-ink);
@@ -358,76 +304,66 @@
 		border: 1px solid var(--color-ink);
 		border-radius: 6px;
 		cursor: pointer;
-		font-size: 0.8rem;
-	}
-	.activate > span {
-		color: var(--color-text-muted);
-		font-size: 0.7rem;
+		font-size: 0.875rem;
 	}
 	.english-pane {
-		min-inline-size: 0;
 		display: flex;
 		flex-direction: column;
 		border-inline-start: 1px solid var(--color-border-subtle);
 	}
-	h3 {
+	h2 {
 		margin: 0;
 		font: inherit;
 	}
 	.english-content {
 		flex: 1;
+		min-block-size: 0;
 		padding: 1.5rem;
-		min-block-size: 235px;
+		overflow: auto;
+		overscroll-behavior: contain;
+		scrollbar-gutter: stable;
 	}
 	ol {
 		display: grid;
 		gap: 1rem;
 		margin: 0;
-		padding-inline-start: 1.2rem;
+		padding: 0;
+		list-style: none;
 		font-family: var(--font-reading);
 		font-size: 1.12rem;
 		line-height: 1.6;
 	}
 	li {
-		padding-inline-start: 0.25rem;
-	}
-	li::marker {
-		color: var(--color-brand);
-		font: 0.75rem var(--font-mono);
-	}
-	li:has(.line-link) {
 		display: flex;
 		gap: 0.75rem;
 		align-items: baseline;
-		margin-inline-start: -1.2rem;
 	}
 	.line-link {
 		flex: none;
-		padding: 0;
+		min-inline-size: 1.5rem;
+		padding: 0.25rem;
 		border: 0;
 		color: var(--color-brand);
 		background: transparent;
-		font: 0.7rem var(--font-mono);
+		font: 0.75rem var(--font-mono);
 		cursor: pointer;
 	}
 	.empty {
+		margin: 0 0 1rem;
 		color: var(--color-text-muted);
 		font-family: var(--font-reading);
 	}
 	.feedback {
-		padding: 1rem 1.5rem;
+		max-block-size: 12rem;
+		padding: 1rem 1.25rem;
 		border-top: 1px solid var(--color-border-subtle);
+		overflow: auto;
+		overscroll-behavior: contain;
+		scrollbar-gutter: stable;
+		border-radius: 0 0 16px 16px;
 	}
-	.preview-note {
-		font-size: 0.75rem;
-		color: var(--color-text-muted);
-	}
-	.workspace-footer {
-		justify-content: space-between;
-		padding: 0.85rem 1.25rem;
-		border-top: 1px solid var(--color-border-subtle);
-		color: var(--color-text-muted);
-		font-size: 0.65rem;
+	.feedback > .empty {
+		margin: 0;
 	}
 	@container playground (max-width: 42rem) {
 		.panes {
@@ -436,6 +372,7 @@
 		.english-pane {
 			border-inline-start: 0;
 			border-top: 1px solid var(--color-border-subtle);
+			block-size: 22rem;
 		}
 		.browser-arrows {
 			gap: 0.65rem;
@@ -444,9 +381,6 @@
 			gap: 0.75rem;
 		}
 		.reset {
-			display: inline-flex;
-			align-items: center;
-			gap: 0.5rem;
 			margin-inline-start: 0;
 		}
 	}

@@ -1,9 +1,21 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import type { PageData } from './$types';
+	import logo from '$lib/assets/distill-logo.png?no-inline';
+	import { homeTitle, homeDescription, softwareSchema } from '$lib/seo';
 	import PixelIcon from '$lib/components/PixelIcon.svelte';
 	import { resolve } from '$app/paths';
 	import { getMusicPlayer } from '$lib/audio/player';
 	import TranslatorPlayground from '$lib/components/TranslatorPlayground.svelte';
+
+	let { data }: { data: PageData } = $props();
+	const shareImage = $derived(data.siteOrigin ? new URL(logo, data.siteOrigin).href : logo);
+	const structuredData = $derived(
+		JSON.stringify(softwareSchema(data.siteOrigin)).replace(/</g, '\\u003c')
+	);
+	const schemaScript = $derived(
+		'<script type="application/ld+json">' + structuredData + '</scr' + 'ipt>'
+	);
 
 	onMount(() => {
 		const music = getMusicPlayer();
@@ -13,20 +25,38 @@
 </script>
 
 <svelte:head>
-	<title>Distill · Make sense of every proof</title>
+	<title>{homeTitle}</title>
+	<meta name="description" content={homeDescription} />
+	<meta property="og:title" content={homeTitle} />
+	<meta property="og:description" content={homeDescription} />
+	<meta property="og:type" content="website" />
+	<meta property="og:site_name" content="Distill" />
+	<meta property="og:locale" content="en_US" />
+	<meta property="og:image" content={shareImage} />
+	<meta property="og:image:width" content="656" />
+	<meta property="og:image:height" content="228" />
 	<meta
-		name="description"
-		content="Turn Lean proofs into plain English. Try Distill’s interactive translator right here, then learn to write your own proofs through guided challenges."
+		property="og:image:alt"
+		content="Distill: Lean proof translator and guided proof practice"
 	/>
+	<meta name="twitter:card" content="summary" />
+	<meta name="twitter:title" content={homeTitle} />
+	<meta name="twitter:description" content={homeDescription} />
+	<meta name="twitter:image" content={shareImage} />
+	<meta name="twitter:image:alt" content="Distill logo" />
+	<link rel="icon" type="image/png" href={logo} />
+	{#if data.siteOrigin}<link rel="canonical" href={`${data.siteOrigin}/`} /><meta
+			property="og:url"
+			content={`${data.siteOrigin}/`}
+		/>{/if}
+	<!-- eslint-disable-next-line svelte/no-at-html-tags -- JSON is serialized and HTML-significant characters are escaped. -->
+	{@html schemaScript}
 </svelte:head>
 
 <main class="home">
 	<section class="hero" aria-labelledby="hero-title">
-		<h1 id="hero-title">Formal proofs.<br /><span>Human understanding.</span></h1>
-		<p class="lead">
-			You already think in proofs.<br class="desktop-break" /> Distill helps you speak Lean—with English
-			beside every step.
-		</p>
+		<h1 id="hero-title">Lean proofs,<br /><span>explained in English.</span></h1>
+		<p class="lead">Write formal proofs in Lean and read the reasoning in English as you type.</p>
 		<div class="ctas">
 			<a class="start" href={resolve('/app')}
 				>Start learning <PixelIcon name="arrow-up-right" size={16} /></a
@@ -34,27 +64,20 @@
 				>Try a proof below <PixelIcon name="arrow-down" size={16} /></a
 			>
 		</div>
-		<p class="hero-note">A theorem prover, a translator, and a place to learn.</p>
 	</section>
 
-	<section id="playground" class="playground-section" aria-labelledby="playground-title">
-		<div class="workspace-intro">
-			<h2 id="playground-title">Don’t just read about it. <span>Try it.</span></h2>
-		</div>
+	<section id="playground" class="playground-section" aria-label="Live Lean proof translator">
 		<TranslatorPlayground />
-		<p class="workspace-caption">
-			Small steps. Clear reasoning. That’s how a proof comes together.
-		</p>
 	</section>
 
 	<section class="learning" aria-labelledby="learning-title">
 		<div class="learning-heading">
-			<h2 id="learning-title">Keep your intuition.<br /><span>Build your precision.</span></h2>
-			<p>Start with the math you know. Discover how each idea becomes a proof Lean can check.</p>
+			<h2 id="learning-title">Learn to write Lean proofs</h2>
+			<p>Translate a familiar argument, write the Lean proof, and check each step.</p>
 		</div>
 		<div class="steps">
 			<article>
-				<h3>A familiar starting point.</h3>
+				<h3>Read the theorem</h3>
 				<p>
 					Begin with a theorem and an explanation. Connect the mathematical idea to the proof you’re
 					about to write.
@@ -65,7 +88,7 @@
 				</div>
 			</article>
 			<article>
-				<h3>One line. One insight.</h3>
+				<h3>Write a Lean proof</h3>
 				<p>
 					Write Lean and read its English translation alongside it. See how your tactics move the
 					argument forward.
@@ -79,7 +102,7 @@
 				</div>
 			</article>
 			<article>
-				<h3>Make the reasoning yours.</h3>
+				<h3>Check the reasoning</h3>
 				<p>
 					Check your proof, learn from Lean’s feedback, and move from guided translation to proving
 					from scratch.
@@ -87,30 +110,13 @@
 				<div class="proof-done">
 					<span class="check"><PixelIcon name="check" size={16} /></span>
 					<div>
-						<strong>Every step accounted for.</strong><span
-							>That satisfying moment when it clicks.</span
-						>
+						<strong>Proof checked.</strong><span>Each step follows from the last.</span>
 					</div>
 					<span class="qed" aria-hidden="true">∎</span>
 				</div>
 			</article>
 		</div>
 	</section>
-
-	<section class="closing" aria-labelledby="closing-title">
-		<div>
-			<h2 id="closing-title">Your next “aha” is a proof away.</h2>
-			<p>Bring your curiosity. We’ll start with the first step.</p>
-		</div>
-		<a class="start" href={resolve('/app')}
-			>Find your first level <PixelIcon name="arrow-up-right" size={16} /></a
-		>
-	</section>
-	<footer>
-		<span>Distill · A little more clarity.</span><a href="#playground"
-			>Back to the playground <PixelIcon name="arrow-up" size={14} /></a
-		>
-	</footer>
 </main>
 
 <style>
@@ -132,9 +138,9 @@
 		letter-spacing: -0.065em;
 	}
 	h1 > span {
-		font-family: var(--font-reading);
-		font-weight: 450;
-		font-style: italic;
+		font-family: var(--font-body);
+		font-weight: 500;
+		font-style: normal;
 		color: var(--color-brand);
 		letter-spacing: -0.055em;
 	}
@@ -194,14 +200,10 @@
 		background: var(--color-surface-sunken);
 		border-color: var(--color-text-muted);
 	}
-	.hero-note {
-		color: var(--color-text-muted);
-		font-size: 0.7rem;
-	}
 	.playground-section {
 		position: relative;
 		scroll-margin-block-start: 1.5rem;
-		padding-block: 1rem 3.5rem;
+		padding-block: 1rem 3rem;
 	}
 	.playground-section::before {
 		content: '';
@@ -214,29 +216,6 @@
 			transparent 65%
 		);
 		pointer-events: none;
-	}
-	.workspace-intro {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		justify-content: space-between;
-		gap: 1rem;
-		margin-block-end: 1rem;
-		padding-inline: 0.25rem;
-	}
-	.workspace-intro h2 {
-		margin: 0;
-		font-size: 0.9rem;
-		font-weight: 500;
-	}
-	.workspace-intro h2 span {
-		color: var(--color-text-muted);
-	}
-	.workspace-caption {
-		margin: 1.3rem 0 0;
-		text-align: center;
-		color: var(--color-text-muted);
-		font-size: 0.75rem;
 	}
 	.learning {
 		padding-block: 4rem 5rem;
@@ -252,9 +231,6 @@
 		font-size: clamp(2rem, 1.3rem + 2vw, 3.6rem);
 		font-weight: 500;
 		letter-spacing: -0.045em;
-	}
-	.learning-heading h2 span {
-		color: var(--color-text-muted);
 	}
 	.learning-heading > p:last-child {
 		max-inline-size: 29rem;
@@ -283,8 +259,8 @@
 	article > p {
 		margin: 0;
 		color: var(--color-text-muted);
-		font-size: 0.85rem;
-		line-height: 1.75;
+		font-size: 1rem;
+		line-height: 1.6;
 	}
 	.proof-note,
 	.mini-editor,
@@ -307,7 +283,7 @@
 	}
 	.math {
 		font-family: var(--font-reading);
-		font-style: italic;
+		font-style: normal;
 		color: var(--color-text-muted);
 	}
 	.mini-editor code {
@@ -364,46 +340,6 @@
 		margin-inline-start: auto;
 		color: var(--color-success);
 	}
-	.closing {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		justify-content: space-between;
-		gap: 1.5rem;
-		padding: 2.5rem;
-		border: 1px solid var(--color-border-subtle);
-		border-radius: 12px;
-		background: var(--color-surface);
-	}
-	.closing div {
-		flex: 1 1 20rem;
-	}
-	.closing h2 {
-		margin: 0 0 0.5rem;
-		font-size: 1.45rem;
-		letter-spacing: -0.03em;
-	}
-	.closing p {
-		margin: 0;
-		color: var(--color-text-muted);
-		font-size: 0.85rem;
-	}
-	footer {
-		display: flex;
-		justify-content: space-between;
-		flex-wrap: wrap;
-		gap: 1rem;
-		padding-block: 2rem;
-		color: var(--color-text-muted);
-		font-size: 0.7rem;
-	}
-	footer a {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.5rem;
-		color: inherit;
-		text-decoration: none;
-	}
 	@media (max-width: 48rem) {
 		.steps {
 			grid-template-columns: minmax(0, 1fr);
@@ -416,12 +352,6 @@
 			grid-row: auto;
 			grid-template-rows: auto auto auto;
 			gap: 0;
-		}
-		.closing {
-			padding: 1.5rem;
-		}
-		.desktop-break {
-			display: none;
 		}
 	}
 </style>
