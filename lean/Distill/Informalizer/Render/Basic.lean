@@ -42,6 +42,42 @@ def exprCode (e : Expr) : MetaM Text := do
   let s := (← ppExpr e).pretty (width := 10000)
   return .code (" ".intercalate ((s.splitOn "\n").map (·.trimAscii.toString)))
 
+/-- `e` as a single-line Lean string (without wrapping in `Text.code`). -/
+def exprLeanString (e : Expr) : MetaM String := do
+  let s := (← ppExpr e).pretty (width := 10000)
+  return " ".intercalate ((s.splitOn "\n").map (·.trimAscii.toString))
+
+/-- Looks up environment metadata (module, source line, type signature, docstring) for a Lean
+constant `decl`, for interactive hover atoms. -/
+def constAtomInfo (kind : AtomKind) (title : String) (decl : Name)
+    (summary? : Option String := none) : MetaM AtomInfo := do
+  let env ← getEnv
+  let module? := (env.getModuleIdxFor? decl).bind fun idx =>
+    env.header.moduleNames[idx.toNat]?.map toString
+  let sourceLine? ← do
+    match ← Lean.findDeclarationRanges? decl with
+    | some ranges => pure (some ranges.selectionRange.pos.line)
+    | none => pure none
+  let leanSignature? ← do
+    match env.find? decl with
+    | some info =>
+      try
+        let ty ← exprLeanString info.type
+        pure (some ty)
+      catch _ => pure none
+    | none => pure none
+  let doc? ← Lean.findDocString? env decl
+  return {
+    kind
+    title
+    leanName? := some (toString decl)
+    summary?
+    leanSignature?
+    module?
+    sourceLine?
+    doc? := doc?.map (·.trimAscii.toString)
+  }
+
 private def greek : List (Char × String) := [
   ('α', "alpha"), ('β', "beta"), ('γ', "gamma"), ('δ', "delta"), ('ε', "varepsilon"),
   ('ζ', "zeta"), ('η', "eta"), ('θ', "theta"), ('ι', "iota"), ('κ', "kappa"), ('μ', "mu"),
@@ -170,6 +206,9 @@ structure RenderContext where
   adjectives or accessories has to return `none` unless the proposition is about this object:
   `Injective f` makes `f` "injective", and nothing else. -/
   subject? : Option FVarId := none
+  /-- When true, render interactive `Text.atom` spans so definitions, theorems, hypotheses and
+  tactics expose their details on hover instead of inlining parenthetical explanations. -/
+  interactive : Bool := false
 
 structure RenderState where
   /-- The local variables the text written so far names. -/

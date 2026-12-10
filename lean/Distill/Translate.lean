@@ -1,25 +1,40 @@
 import Distill.Informalizer.Pipeline
+import Distill.Informalizer.Invariants
 import Lean.Server.Rpc.RequestHandling
 
 /-!
-# The translation the web app shows
+# The structured, versioned RPC interface for Distill
 
-`Distill.translate` is the RPC method the level page calls through the editor's language server
-connection. It runs the informalization pipeline (`Distill.Informalizer.Pipeline`) on the
-document and returns its English line by line: a theorem's statement at the line of its name, and
-every proof step at the line its tactic starts on.
+This module exposes both the legacy line-oriented `Distill.translate` method (preserved for
+compatibility) and the structured, versioned document interface (schema v1) that powers
+interactivity and establishes the foundation for bidirectional Distill:
+
+* `Distill.inspect`: returns `DocumentInspection` (`schemaVersion := 1`) with persistent
+  declaration/step IDs, hierarchical proof steps, many-to-many source spans, IR-originating
+  semantic atoms, `VerificationSummary`, InfoTree-derived `semanticTokens`, and compatibility
+  `lines`.
+* `Distill.goalAt`: on-demand proof context inspection at a 0-based `{ line, character }`
+  position, returning before/after goals in both Lean and English across nested proof blocks
+  and multiple goals.
+* `Distill.resolveAtom`: on-demand hover metadata resolution (English definition/theorem
+  statement, Lean type signature, defining module, source line, docstring) from Lean's
+  `Environment` and registered translators.
+* `Distill.expandStep`: on-demand rendering of a step's `expansion?` detail block by persistent
+  step ID.
 -/
 
-open Lean Server Elab
+open Lean Server Elab Meta
 
 namespace Distill
 
 open Distill.Informalizer Distill.Informalizer.IR
 
+/-! ## Legacy line-oriented interface (compatibility) -/
+
 structure LineTranslation where
   /-- zero-based line in the document -/
   line : Nat
-  /-- As JSON, a list of `{"kind": "text" | "math" | "code", "text": …}`. -/
+  /-- As JSON, a list of rich text nodes (`text`, `math`, `code`, or `atom`). -/
   english : Text
   deriving FromJson, ToJson, Repr, BEq
 
@@ -56,11 +71,382 @@ def translateTrees (trees : Array InfoTree) : IO (Array LineTranslation) := do
   -- Stable, so a line's statement stays before its steps.
   return (lines.toList.mergeSort (·.line ≤ ·.line)).toArray
 
-/-- Called by the level page through the editor's language server connection. -/
+/-- Legacy RPC method preserved for compatibility. -/
 @[server_rpc_method]
 def translate (_ : TranslateParams) : RequestM (RequestTask (Array LineTranslation)) := do
   let doc ← RequestM.readDoc
   RequestM.mapTaskCostly doc.cmdSnaps.waitAll fun (snaps, _) =>
     translateTrees (snaps.toArray.map (·.infoTree))
+
+/-! ## Structured, versioned document interface (schema v1) -/
+
+/-- A single InfoTree-derived semantic syntax highlight token (0-based line and character). -/
+structure SemanticToken where
+  line : Nat
+  startChar : Nat
+  length : Nat
+  /-- `"theorem" | "definition" | "type" | "tactic" | "variable" | "hypothesis" | "constructor" | "sorry"` -/
+  tokenType : String
+  leanName? : Option String := none
+  deriving Inhabited, Repr, BEq, FromJson, ToJson
+
+/-- One declaration in the structured document inspection payload. -/
+structure InteractiveDecl where
+  /-- Persistent structural document ID (`decl:<name>`). -/
+  id : String
+  declName : String
+  role : String
+  span : RpcSpan
+  statement? : Option Text := none
+  verification : VerificationSummary
+  steps : Array InteractiveStep
+  deriving Inhabited, Repr, FromJson, ToJson
+
+/-- Top-level structured document payload returned by `Distill.inspect`. -/
+structure DocumentInspection where
+  schemaVersion : Nat := 1
+  declarations : Array InteractiveDecl
+  semanticTokens : Array SemanticToken
+  lines : Array LineTranslation
+  deriving Inhabited, Repr, FromJson, ToJson
+
+structure InspectParams where
+  deriving FromJson, ToJson
+
+/-- Detects whether a `Block` contains any `gap` or `sorry` step. -/
+private partial def blockHasGapsAndSorry (b : Block) : Bool × Bool :=
+  b.steps.foldl (init := (false, false)) fun (hasGap, hasSorry) s =>
+    match s.kind with
+    | .gap _ .sorry => (true, true)
+    | .gap _ _ => (true, hasSorry)
+    | .claim _ proof =>
+      let (g, sr) := blockHasGapsAndSorry proof
+      (hasGap || g, hasSorry || sr)
+    | .split _ branches =>
+      branches.foldl (init := (hasGap, hasSorry)) fun (g, sr) br =>
+        let (bg, bsr) := blockHasGapsAndSorry br.body
+        (g || bg, sr || bsr)
+    | _ => (hasGap, hasSorry)
+
+/-- Checks whether a declaration's `ProofIR` or `PresentedDecl` contains `sorry` or open goals. -/
+private def proofGapsAndSorry (ir : ProofIR) (d : PresentedDecl) : Bool × Bool :=
+  let (bGap, bSorry) := blockHasGapsAndSorry d.proof
+  let irHasSorry := ir.goals.toList.any fun (_, gi) =>
+    match gi.assignment? with
+    | some a => a.proof.hasSorry
+    | none => false
+  let irHasOpen := ir.goals.toList.any fun (_, gi) => gi.assignment?.isNone
+  (bGap || irHasOpen, bSorry || irHasSorry)
+
+/-- Computes the 0-based `RpcSpan` of a declaration from `declRangeExt` or its `ProofIR` nodes. -/
+private def declSpan (env : Environment) (ir : ProofIR) : RpcSpan :=
+  match declRangeExt.find? (asyncMode := .local) env ir.decl with
+  | some r =>
+    { startLine := r.range.pos.line - 1
+      startChar := r.range.pos.column
+      endLine := r.range.endPos.line - 1
+      endChar := r.range.endPos.column }
+  | none =>
+    let spans := nodeRpcSpans ir (ir.nodes.map (·.id))
+    match spans[0]? with
+    | some first =>
+      let last := spans.back?.getD first
+      { startLine := first.startLine
+        startChar := first.startChar
+        endLine := last.endLine
+        endChar := last.endChar }
+    | none => { startLine := 0, startChar := 0, endLine := 0, endChar := 0 }
+
+/-- Builds a `VerificationSummary` using the formally verified `VerificationSummary.fromCheck`. -/
+private def buildVerificationSummary (p : Informalized) : VerificationSummary :=
+  let (hasGaps, hasSorry) := proofGapsAndSorry p.ir p.presented
+  let skipped := p.skipped.map (fun s => toString s.pass)
+  match p.verification? with
+  | some v =>
+    let stmtOk := match v.statement with | .failed _ => false | _ => true
+    let proofOk := match v.proof with | .failed _ => false | _ => true
+    VerificationSummary.fromCheck stmtOk proofOk hasSorry hasGaps skipped
+  | none =>
+    VerificationSummary.fromCheck false false hasSorry hasGaps skipped
+
+/-- Classifies a Lean constant for InfoTree-driven semantic syntax highlighting. -/
+private def classifyConst (env : Environment) (decl : Name) : String :=
+  if decl == ``sorryAx then "sorry"
+  else match env.find? decl with
+  | some (.thmInfo _) => "theorem"
+  | some (.ctorInfo _) => "constructor"
+  | some (.inductInfo _) => "type"
+  | some (.defnInfo info) =>
+    if info.type.isSort then "type" else "definition"
+  | some (.axiomInfo info) =>
+    if info.type.isProp then "theorem" else "definition"
+  | _ => "definition"
+
+/-- Extracts InfoTree-derived semantic tokens (0-based line, startChar, length) for one command. -/
+def extractSemanticTokens (tree : InfoTree) : IO (Array SemanticToken) := do
+  let some ctx := commandContext? tree | return #[]
+  let fileMap := ctx.fileMap
+  let env := ctx.env
+  let mut tokens : Array SemanticToken := #[]
+  let mut seen : Std.HashSet (Nat × Nat × Nat) := {}
+  let addTok (pos endPos : String.Pos.Raw) (tokType : String) (leanName? : Option String)
+      (tokens : Array SemanticToken) (seen : Std.HashSet (Nat × Nat × Nat)) :
+      Array SemanticToken × Std.HashSet (Nat × Nat × Nat) :=
+    let start := fileMap.toPosition pos
+    let stop := fileMap.toPosition endPos
+    if start.line != stop.line || stop.column ≤ start.column then
+      (tokens, seen)
+    else
+      let line := start.line - 1
+      let col := start.column
+      let len := stop.column - start.column
+      let key := (line, col, len)
+      if seen.contains key then (tokens, seen)
+      else (tokens.push { line, startChar := col, length := len, tokenType := tokType, leanName? },
+            seen.insert key)
+  let infos := tree.deepestNodes fun _ info _ =>
+    match info with
+    | .ofTermInfo ti =>
+      if ti.stx.isIdent then some (Sum.inl ti) else none
+    | .ofTacticInfo ti =>
+      if ti.stx.getPos? (canonicalOnly := true) |>.isSome then some (Sum.inr ti) else none
+    | _ => none
+  for item in infos do
+    match item with
+    | .inl ti =>
+      if let (some pos, some endPos) :=
+          (ti.stx.getPos? (canonicalOnly := true), ti.stx.getTailPos? (canonicalOnly := true)) then
+        let e := ti.expr.consumeMData
+        match e with
+        | .const c _ =>
+          let (t', s') := addTok pos endPos (classifyConst env c) (some (toString c)) tokens seen
+          tokens := t'; seen := s'
+        | .fvar fv =>
+          let isPropVar := match ti.lctx.find? fv with
+            | some ldecl => ldecl.type.isProp || (toString ldecl.userName).startsWith "h"
+            | none => false
+          let tokType := if isPropVar then "hypothesis" else "variable"
+          let name? := (ti.lctx.find? fv).map (fun d => toString d.userName.eraseMacroScopes)
+          let (t', s') := addTok pos endPos tokType name? tokens seen
+          tokens := t'; seen := s'
+        | _ => pure ()
+    | .inr ti =>
+      -- Highlight the tactic head token if it is a single-line identifier or keyword atom
+      if let some head := ti.stx.getHead? then
+        if let (some pos, some endPos) :=
+            (head.getPos? (canonicalOnly := true), head.getTailPos? (canonicalOnly := true)) then
+          let raw := (head.reprint.getD "").trimAscii.toString
+          if raw == "sorry" || raw == "admit" then
+            let (t', s') := addTok pos endPos "sorry" (some raw) tokens seen
+            tokens := t'; seen := s'
+  return tokens
+
+/-- Inspects a single command's `InfoTree`, returning its interactive declarations, semantic
+tokens, and compatibility line translations. -/
+def inspectTree (tree : InfoTree) :
+    IO (Array InteractiveDecl × Array SemanticToken × Array LineTranslation) := do
+  let some ctx := commandContext? tree | return (#[], #[], #[])
+  let tokens ← try extractSemanticTokens tree catch _ => pure #[]
+  let proofs ← informalizeTree tree (config := { verify := true, interactive := true })
+  let mut decls : Array InteractiveDecl := #[]
+  let mut lines : Array LineTranslation := #[]
+  for p in proofs do
+    lines := lines ++ lineTranslations ctx.env p
+    let summary := buildVerificationSummary p
+    let steps ←
+      if summary.proofVerified then
+        try
+          ctx.runMetaM {} (p.ir.withContext (renderInteractiveTree p.ir p.presented))
+        catch _ =>
+          pure (renderQuotedInteractiveTree p.ir p.presented)
+      else
+        pure (renderQuotedInteractiveTree p.ir p.presented)
+    let declName := toString p.ir.decl
+    decls := decls.push {
+      id := makeDocumentId declName []
+      declName
+      role := roleLabel p.presented.role
+      span := declSpan ctx.env p.ir
+      statement? := p.english.statement?
+      verification := summary
+      steps
+    }
+  return (decls, tokens, lines)
+
+/-- Inspects all commands in a document. -/
+def inspectTrees (trees : Array InfoTree) : IO DocumentInspection := do
+  let mut decls : Array InteractiveDecl := #[]
+  let mut tokens : Array SemanticToken := #[]
+  let mut lines : Array LineTranslation := #[]
+  for tree in trees do
+    let (d, t, l) ← inspectTree tree
+    decls := decls ++ d
+    tokens := tokens ++ t
+    lines := lines ++ l
+  let sortedLines := (lines.toList.mergeSort (·.line ≤ ·.line)).toArray
+  let sortedDecls := (decls.toList.mergeSort (·.span.startLine ≤ ·.span.startLine)).toArray
+  return {
+    schemaVersion := 1
+    declarations := sortedDecls
+    semanticTokens := tokens
+    lines := sortedLines
+  }
+
+/-- Structured, versioned document inspection RPC method (`schemaVersion := 1`). -/
+@[server_rpc_method]
+def inspect (_ : InspectParams) : RequestM (RequestTask DocumentInspection) := do
+  let doc ← RequestM.readDoc
+  RequestM.mapTaskCostly doc.cmdSnaps.waitAll fun (snaps, _) =>
+    inspectTrees (snaps.toArray.map (·.infoTree))
+
+/-! ## On-demand Proof Context Inspection (`Distill.goalAt`) -/
+
+structure GoalAtParams where
+  /-- 0-based line number. -/
+  line : Nat
+  /-- 0-based character column. -/
+  character : Nat
+  deriving FromJson, ToJson, Repr
+
+structure GoalAtResult where
+  found : Bool
+  line : Nat
+  character : Nat
+  tactic? : Option String := none
+  goalsBefore : Array GoalContext := #[]
+  goalsAfter : Array GoalContext := #[]
+  deriving Inhabited, Repr, FromJson, ToJson
+
+/-- Renders an array of `MVarId`s in a given `ContextInfo` + `MetavarContext` into structured
+Lean + English `GoalContext`s. -/
+private def renderGoalsAt (ci : ContextInfo) (mctx : MetavarContext) (goals : List MVarId) :
+    IO (Array GoalContext) := do
+  let ci := { ci with mctx }
+  let mut out : Array GoalContext := #[]
+  for g in goals do
+    if let some mdecl := mctx.findDecl? g then
+      try
+        let gc ← ci.runMetaM mdecl.lctx do
+          let decls := mdecl.lctx.decls.toList.filterMap id |>.toArray
+          renderGoalContextInLCtx decls mdecl.type mdecl.userName
+        out := out.push gc
+      catch _ => pure ()
+  return out
+
+/-- Finds the innermost tactic goal state at 0-based `(line, character)` across `trees` (handling
+nested proof blocks, multiple goals, and before/after contexts). -/
+def goalAtTrees (trees : Array InfoTree) (line character : Nat) : IO GoalAtResult := do
+  let targetPos : Position := { line := line + 1, column := character }
+  -- Collect all tactic info nodes whose span covers `(line, character)`, or on the same line.
+  let mut exactMatches : Array (Nat × ContextInfo × TacticInfo) := #[]
+  let mut lineMatches : Array (Nat × ContextInfo × TacticInfo) := #[]
+  for tree in trees do
+    let some rootCtx := commandContext? tree | continue
+    let fm := rootCtx.fileMap
+    let nodes := tree.collectNodesBottomUp fun ci info _ acc =>
+      match info with
+      | .ofTacticInfo ti =>
+        match ti.stx.getPos? (canonicalOnly := true), ti.stx.getTailPos? (canonicalOnly := true) with
+        | some s, some e =>
+          let sp := fm.toPosition s
+          let ep := fm.toPosition e
+          let spanLen := e.byteIdx - s.byteIdx
+          if (sp.line < targetPos.line || (sp.line == targetPos.line && sp.column ≤ targetPos.column)) &&
+             (targetPos.line < ep.line || (targetPos.line == ep.line && targetPos.column ≤ ep.column + 1)) then
+            (true, spanLen, ci, ti) :: acc
+          else if sp.line == targetPos.line then
+            (false, spanLen, ci, ti) :: acc
+          else acc
+        | _, _ => acc
+      | _ => acc
+    for (isExact, spanLen, ci, ti) in nodes do
+      if isExact then exactMatches := exactMatches.push (spanLen, ci, ti)
+      else lineMatches := lineMatches.push (spanLen, ci, ti)
+  let candidates := if !exactMatches.isEmpty then exactMatches else lineMatches
+  -- Pick the innermost (smallest span) tactic node.
+  let sorted := (candidates.toList.mergeSort (·.1 ≤ ·.1)).toArray
+  let some (_, ci, ti) := sorted[0]? |
+    return { found := false, line, character }
+  let goalsBefore ← renderGoalsAt ci ti.mctxBefore ti.goalsBefore
+  let goalsAfter ← renderGoalsAt ci ti.mctxAfter ti.goalsAfter
+  let tactic? := some (syntaxFirstLine ti.stx)
+  return { found := true, line, character, tactic?, goalsBefore, goalsAfter }
+
+/-- On-demand RPC method for Lean + English InfoView context at the cursor or selected step. -/
+@[server_rpc_method]
+def goalAt (params : GoalAtParams) : RequestM (RequestTask GoalAtResult) := do
+  let doc ← RequestM.readDoc
+  RequestM.mapTaskCostly doc.cmdSnaps.waitAll fun (snaps, _) =>
+    goalAtTrees (snaps.toArray.map (·.infoTree)) params.line params.character
+
+/-! ## On-demand Atom Hover Resolution (`Distill.resolveAtom`) -/
+
+structure ResolveAtomParams where
+  kind : AtomKind
+  leanName : String
+  title : String
+  deriving FromJson, ToJson, Repr
+
+/-- Resolves full hover metadata (English definition/theorem statement, Lean type signature,
+defining module, source line, docstring) for a Lean constant or atom on demand. -/
+def resolveAtomInTrees (trees : Array InfoTree) (params : ResolveAtomParams) : IO AtomInfo := do
+  -- Use the latest command's environment so user-defined declarations in the same file are visible.
+  let ctx? := trees.reverse.findSome? (commandContext? ·)
+  let some ctx := ctx? |
+    return { kind := params.kind, title := params.title, leanName? := some params.leanName }
+  let declName := params.leanName.toName
+  try
+    ctx.runMetaM {} do
+      let base ← constAtomInfo params.kind params.title declName
+      let summary? ← match params.kind with
+        | .definition =>
+          match ← (Render.renderer.phrase? Concept (mkConst declName)).run {} |>.run' {} with
+          | some c => pure (some c.definition.toMarkup)
+          | none => pure base.doc?
+        | .theorem =>
+          match ← (renderTheoremStatement declName #[]).run { interactive := false } |>.run' {} with
+          | some stmt => pure (some stmt.toMarkup)
+          | none => pure base.doc?
+        | _ => pure base.doc?
+      return { base with summary? := summary? <|> base.summary? }
+  catch _ =>
+    return { kind := params.kind, title := params.title, leanName? := some params.leanName }
+
+/-- On-demand RPC method for resolving full atom hover metadata (definitions, theorems, tactics). -/
+@[server_rpc_method]
+def resolveAtom (params : ResolveAtomParams) : RequestM (RequestTask AtomInfo) := do
+  let doc ← RequestM.readDoc
+  RequestM.mapTaskCostly doc.cmdSnaps.waitAll fun (snaps, _) =>
+    resolveAtomInTrees (snaps.toArray.map (·.infoTree)) params
+
+/-! ## On-demand Proof Step Expansion (`Distill.expandStep`) -/
+
+structure ExpandStepParams where
+  decl : String
+  stepId : String
+  deriving FromJson, ToJson, Repr
+
+/-- Resolves a step's `expansion?` detail sub-steps on demand by declaration name and persistent
+`stepId`. -/
+def expandStepInTrees (trees : Array InfoTree) (params : ExpandStepParams) :
+    IO (Array InteractiveStep) := do
+  for tree in trees do
+    let some ctx := commandContext? tree | continue
+    let proofs ← informalizeTree tree (config := { verify := true, interactive := true })
+    for p in proofs do
+      if toString p.ir.decl == params.decl then
+        try
+          let expanded? ← ctx.runMetaM {} (p.ir.withContext (renderStepExpansion p.ir p.presented params.stepId))
+          if let some steps := expanded? then
+            return steps
+        catch _ => pure ()
+  return #[]
+
+/-- On-demand RPC method for expanding hidden proof step details (`ProofStep.expansion?`). -/
+@[server_rpc_method]
+def expandStep (params : ExpandStepParams) : RequestM (RequestTask (Array InteractiveStep)) := do
+  let doc ← RequestM.readDoc
+  RequestM.mapTaskCostly doc.cmdSnaps.waitAll fun (snaps, _) =>
+    expandStepInTrees (snaps.toArray.map (·.infoTree)) params
 
 end Distill
