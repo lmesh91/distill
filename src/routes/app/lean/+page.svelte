@@ -22,6 +22,7 @@
 			id: 'set-union',
 			label: 'Set theory: union & subset',
 			code: `import Distill
+open Distill
 
 theorem subset_union_left {α : Type} (A B : Set α) : A ⊆ A ∪ B := by
   intro x hx
@@ -29,13 +30,12 @@ theorem subset_union_left {α : Type} (A B : Set α) : A ⊆ A ∪ B := by
   exact hx
 
 theorem union_comm {α : Type} (A B : Set α) : A ∪ B = B ∪ A := by
-  ext x
-  constructor
-  · intro h
+  apply Set.ext
+  · intro x h
     cases h with
     | inl ha => right; exact ha
     | inr hb => left; exact hb
-  · intro h
+  · intro x h
     cases h with
     | inl hb => right; exact hb
     | inr ha => left; exact ha
@@ -57,6 +57,7 @@ theorem nested_claims (P Q R : Prop) (hpq : P → Q) (hqr : Q → R) : P → R :
 			id: 'incomplete-sorry',
 			label: 'Incomplete proof (sorry)',
 			code: `import Distill
+open Distill
 
 theorem inter_subset_union {α : Type} (A B : Set α) : A ∩ B ⊆ A ∪ B := by
   intro x hx
