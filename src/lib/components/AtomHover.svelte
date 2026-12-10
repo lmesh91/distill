@@ -203,7 +203,7 @@
 
 	.atom:has(:global(.katex)) {
 		padding: 0 0.2em;
-		border-bottom-width: 1px;
+		border-bottom: none;
 	}
 
 	.atom:hover,

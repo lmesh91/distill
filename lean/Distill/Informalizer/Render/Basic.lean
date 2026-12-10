@@ -58,12 +58,43 @@ def constAtomInfo (kind : AtomKind) (title : String) (decl : Name)
     match ← Lean.findDeclarationRanges? decl with
     | some ranges => pure (some ranges.selectionRange.pos.line)
     | none => pure none
+  let formatDefBody (info : ConstantInfo) : MetaM String := do
+    match info.value? with
+    | some val =>
+      lambdaTelescope val fun xs body => do
+        let mut groups : Array (BinderInfo × String × Array String) := #[]
+        for x in xs do
+          let ldecl ← x.fvarId!.getDecl
+          if ldecl.binderInfo.isInstImplicit then continue
+          let nm := toString ldecl.userName.eraseMacroScopes
+          let tyStr ← exprLeanString ldecl.type
+          if let some (bi, prevTy, nms) := groups.back? then
+            if bi == ldecl.binderInfo && prevTy == tyStr then
+              groups := groups.set! (groups.size - 1) (bi, prevTy, nms.push nm)
+              continue
+          groups := groups.push (ldecl.binderInfo, tyStr, #[nm])
+        let binderParts := groups.toList.map fun (bi, tyStr, nms) =>
+          let joined := " ".intercalate nms.toList
+          match bi with
+          | .implicit => s!"\{{joined} : {tyStr}}"
+          | .strictImplicit => s!"⦃{joined} : {tyStr}⦄"
+          | _ => s!"({joined} : {tyStr})"
+        let bodyStr ← exprLeanString body
+        let shortName := toString decl
+        if binderParts.isEmpty then
+          return s!"def {shortName} := {bodyStr}"
+        else
+          return s!"def {shortName} {" ".intercalate binderParts} := {bodyStr}"
+    | none =>
+      exprLeanString info.type
   let leanSignature? ← do
     match env.find? decl with
     | some info =>
       try
-        let ty ← exprLeanString info.type
-        pure (some ty)
+        if kind == .definition then
+          some <$> formatDefBody info
+        else
+          some <$> exprLeanString info.type
       catch _ => pure none
     | none => pure none
   let doc? ← Lean.findDocString? env decl

@@ -133,6 +133,7 @@ private unsafe def runInteractivityTests : IO Unit := do
     kind := .definition, leanName := "Distill.Set.Subset", title := "subset"
   }
   assert! defAtom.summary?.isSome
+  assert! ((defAtom.leanSignature?.getD "").splitOn ":=").length > 1
   assert! defAtom.module? == some "Distill.Definitions.Sets"
 
   let thmAtom ← Distill.resolveAtomInTrees trees {

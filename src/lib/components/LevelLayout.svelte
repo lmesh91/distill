@@ -43,9 +43,15 @@
 
 	let start = { left: 0, right: 0, workspace: 0 };
 
+	const goalCollapsed = $derived(
+		leftWidth !== undefined ? leftWidth === 0 : langMode === 'both'
+	);
+
 	const columns = $derived(
 		[
-			`minmax(${minSideRem}rem, ${leftWidth ? `${leftWidth}px` : '0.85fr'})`,
+			goalCollapsed
+				? '0px'
+				: `minmax(${minSideRem}rem, ${leftWidth ? `${leftWidth}px` : '0.85fr'})`,
 			'auto',
 			`minmax(${minWorkspaceRem}rem, 1.85fr)`,
 			'auto',
@@ -77,7 +83,12 @@
 
 	function resizeLeft(delta: number) {
 		const max = start.left + start.workspace - rem(minWorkspaceRem);
-		leftWidth = clamp(start.left + delta, rem(minSideRem), max);
+		const next = start.left + delta;
+		if (next < rem(4)) {
+			leftWidth = 0;
+		} else {
+			leftWidth = clamp(next, rem(minSideRem), max);
+		}
 	}
 
 	function resizeRight(delta: number) {
@@ -105,7 +116,13 @@
 	</header>
 
 	<div class="columns" style:--columns={columns} bind:clientWidth={columnsWidth}>
-		<div class="panel goal-panel" id={`${id}-goal`} bind:offsetWidth={leftSize}>
+		<div
+			class="panel goal-panel"
+			class:collapsed={goalCollapsed}
+			aria-hidden={goalCollapsed}
+			id={`${id}-goal`}
+			bind:offsetWidth={leftSize}
+		>
 			<h2>Your goal</h2>
 			{@render goal()}
 			{@render brief?.()}
@@ -309,6 +326,17 @@
 	.workspace:hover + :global(.resize-handle) :global(.grip),
 	:global(.resize-handle):has(+ .inspector:hover) :global(.grip) {
 		opacity: 1;
+	}
+
+	.goal-panel.collapsed {
+		padding: 0;
+		border-width: 0;
+		overflow: hidden;
+		visibility: hidden;
+	}
+
+	.goal-panel.collapsed + :global(.resize-handle) :global(.grip) {
+		opacity: 0.45;
 	}
 
 	.panel {
