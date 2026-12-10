@@ -353,7 +353,7 @@
 			bind:this={proofView}
 			bind:syncScroll
 			showSyncScroll={langMode === 'both'}
-			heading="Interactive English proof"
+			heading="English proof"
 			{inspection}
 			fallbackLines={translatedLines}
 			{translationError}

@@ -1233,31 +1233,47 @@ private partial def renderInteractiveBlock (declName : String) (pc : ProofContex
           | nodes => nodes
         let mut header? ← branchText kind bi branch sameGoals
         let mut inferredAssumptions := false
+        let mut bodyToRender := branch.body
         if sameGoals && branch.assumptions.isEmpty then
-          -- Inspect new Prop hypotheses introduced in this branch's initial goal.
-          let mut newProps : Array Text := #[]
-          if let some bn0 := bNodes[0]? then
-            if let some bNode := pc.ir.node? bn0 then
-              if let some bg0 := bNode.goalsBefore[0]? then
-                if let some bgi := pc.ir.goal? bg0 then
-                  let lctx ← getLCtx
-                  for h in bgi.context do
-                    if !parentHyps.contains h then
-                      if let some d := lctx.find? h then
-                        if !d.isAuxDecl && (← try isProp d.type catch _ => pure false) then
-                          let pt := (← Render.prose (← instantiateMVars d.type)).text
-                          newProps := newProps.push ("that " ++ pt)
-          if !newProps.isEmpty then
-            inferredAssumptions := true
-            let lead : Text := if bi == 0 then "First, suppose " else "Now suppose instead "
-            header? := some (lead ++ Text.joinAnd newProps.toList ++ ".")
-          else if let some goal := branch.body.goal? then
-            let goalText := (← Render.prose (← instantiateMVars goal.prop.expr)).text
-            header? := some (s!"Case {bi + 1}: we show that " ++ goalText ++ ".")
+          -- First check if the branch starts with a leading `.assume` step (e.g. `cases h with | inl ha => ...`)
+          if let some s0 := branch.body.steps[0]? then
+            let leadingClaims? : Option (Array Claim) := match s0.kind with
+              | .assume claims _ => some claims
+              | .derive claims => some claims
+              | _ => none
+            if let some claims := leadingClaims? then
+              let cs ← claims.toList.mapM fun c => do
+                return "that " ++ (← Render.prose (← instantiateMVars c.prop.expr)).text
+              unless cs.isEmpty do
+                inferredAssumptions := true
+                let lead : Text := if bi == 0 then "First, suppose " else "Now suppose instead "
+                header? := some (lead ++ Text.joinAnd cs ++ ".")
+                bodyToRender := { branch.body with steps := branch.body.steps.extract 1 branch.body.steps.size }
+          if !inferredAssumptions then
+            -- Fallback: inspect new Prop hypotheses introduced in this branch's initial goal.
+            let mut newProps : Array Text := #[]
+            if let some bn0 := bNodes[0]? then
+              if let some bNode := pc.ir.node? bn0 then
+                if let some bg0 := bNode.goalsBefore[0]? then
+                  if let some bgi := pc.ir.goal? bg0 then
+                    let lctx ← getLCtx
+                    for h in bgi.context do
+                      if !parentHyps.contains h then
+                        if let some d := lctx.find? h then
+                          if !d.isAuxDecl && (← try isProp d.type catch _ => pure false) then
+                            let pt := (← Render.prose (← instantiateMVars d.type)).text
+                            newProps := newProps.push ("that " ++ pt)
+            if !newProps.isEmpty then
+              inferredAssumptions := true
+              let lead : Text := if bi == 0 then "First, suppose " else "Now suppose instead "
+              header? := some (lead ++ Text.joinAnd newProps.toList ++ ".")
+            else if let some goal := branch.body.goal? then
+              let goalText := (← Render.prose (← instantiateMVars goal.prop.expr)).text
+              header? := some (s!"Case {bi + 1}: we show that " ++ goalText ++ ".")
         let headerText := header?.getD (s!"Case {bi + 1}.")
         let bAnnounced? := if header?.isSome && branch.assumptions.isEmpty && !sameGoals && !inferredAssumptions
-          then branch.body.goal?.map (·.prop.expr) else none
-        let (children, g) ← renderInteractiveBlock declName pc branch.body bPath bAnnounced?
+          then bodyToRender.goal?.map (·.prop.expr) else none
+        let (children, g) ← renderInteractiveBlock declName pc bodyToRender bPath bAnnounced?
         out := out.push {
           id := makeDocumentId declName bPath
           kind := "branch"

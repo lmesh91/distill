@@ -21,7 +21,7 @@
 		selectedStepId = null,
 		syncScroll = $bindable(true),
 		showSyncScroll = true,
-		heading = 'Interactive English proof',
+		heading = 'English proof',
 		headingId,
 		onhoverSpans,
 		onselectStep,
@@ -179,7 +179,7 @@
 				{#if showSyncScroll}
 					<label class="sync-toggle">
 						<input type="checkbox" bind:checked={syncScroll} />
-						<span>Sync scroll</span>
+						<span>Sync</span>
 					</label>
 				{/if}
 			</div>
@@ -301,7 +301,7 @@
 	}
 
 	.mini-btn {
-		padding: 2px 8px;
+		padding: 2px 6px;
 		border: 1px solid var(--color-border-subtle);
 		border-radius: calc(var(--radius) - 2px);
 		background: var(--color-surface);

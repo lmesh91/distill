@@ -165,7 +165,7 @@
 	.level {
 		display: flex;
 		flex-direction: column;
-		height: 100%;
+		height: calc(100vh - 4rem);
 		max-width: var(--page-width);
 		margin: 0 auto;
 		padding: var(--space-4) var(--page-gutter);
@@ -216,6 +216,7 @@
 
 	.workspace {
 		display: grid;
+		grid-template-rows: minmax(0, 1fr);
 		gap: var(--space-3);
 		min-width: 0;
 		min-height: 0;

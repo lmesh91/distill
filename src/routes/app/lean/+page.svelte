@@ -265,7 +265,7 @@ theorem two_plus_two : 2 + 2 = 4 := by
 						bind:this={proofView}
 						bind:syncScroll
 						showSyncScroll={langMode === 'both'}
-						heading="Interactive English proof"
+						heading="English proof"
 						headingId="sandbox-proof"
 						{inspection}
 						fallbackLines={translatedLines}
@@ -415,6 +415,7 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		min-width: 0;
 		min-height: 0;
 		display: grid;
+		grid-template-rows: minmax(0, 1fr);
 		gap: var(--space-3);
 	}
 

@@ -138,9 +138,7 @@
 		toggle();
 	}}
 	{onkeydown}
->{@render children()}</span>
-
-{#if open}
+>{@render children()}</span>{#if open}
 	<div
 		class="atom-popover"
 		class:above={pos.above}
