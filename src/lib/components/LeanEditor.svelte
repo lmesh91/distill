@@ -459,6 +459,122 @@
 		background-color: var(--color-brand-soft);
 	}
 
+	/* VS Code-style wavy squiggles for inline Lean diagnostics */
+	.lean-editor :global(.cm-lean-squiggle) {
+		text-decoration-line: underline;
+		text-decoration-style: wavy;
+		text-underline-offset: 2px;
+		text-decoration-thickness: 1.5px;
+	}
+
+	.lean-editor :global(.cm-lean-squiggle-error) {
+		text-decoration-color: var(--color-error);
+	}
+
+	.lean-editor :global(.cm-lean-squiggle-warning) {
+		text-decoration-color: var(--color-warning);
+	}
+
+	.lean-editor :global(.cm-lean-squiggle-info) {
+		text-decoration-color: var(--color-brand);
+	}
+
+	/* Bidirectional span highlights & non-tactic semantic tokens */
+	.lean-editor :global(.cm-linked-span) {
+		background-color: var(--color-brand-soft);
+		border-radius: 2px;
+	}
+
+	.lean-editor :global(.cm-linked-line) {
+		background-color: var(--color-brand-soft);
+	}
+
+	.lean-editor :global(.cm-sem-sorry) {
+		color: var(--color-warning);
+		font-weight: var(--weight-bold);
+	}
+
+	/* Diagnostic hover tooltip (mounted on document.body via fixed tooltips) */
+	:global(.cm-tooltip.cm-tooltip-hover) {
+		z-index: 120;
+		border: var(--border-width) solid var(--color-border);
+		border-radius: var(--radius);
+		background: var(--color-surface);
+		color: var(--color-text);
+		box-shadow: var(--shadow-popover, 0 8px 24px rgba(0, 0, 0, 0.18));
+		max-width: min(460px, calc(100vw - 24px));
+		overflow: hidden;
+	}
+
+	:global(.cm-lean-diag-tooltip) {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+		padding: var(--space-2) var(--space-3);
+		font-family: var(--font-body);
+		font-size: var(--text-xs);
+	}
+
+	:global(.cm-lean-diag-row) {
+		border-left: 3px solid var(--color-neutral);
+		padding-left: var(--space-2);
+	}
+
+	:global(.cm-lean-diag-row.cm-lean-diag-error) {
+		border-left-color: var(--color-error);
+	}
+
+	:global(.cm-lean-diag-row.cm-lean-diag-warning) {
+		border-left-color: var(--color-warning);
+	}
+
+	:global(.cm-lean-diag-row.cm-lean-diag-info) {
+		border-left-color: var(--color-brand);
+	}
+
+	:global(.cm-lean-diag-header) {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		margin-bottom: 4px;
+		font-weight: var(--weight-bold);
+	}
+
+	:global(.cm-lean-diag-badge) {
+		padding: 1px 6px;
+		border-radius: 999px;
+		font-size: 0.68rem;
+		text-transform: uppercase;
+		letter-spacing: 0.04em;
+		background: var(--color-surface-sunken);
+	}
+
+	:global(.cm-lean-diag-error .cm-lean-diag-badge) {
+		background: var(--color-error-soft);
+		color: var(--color-error);
+	}
+
+	:global(.cm-lean-diag-warning .cm-lean-diag-badge) {
+		background: var(--color-warning-soft);
+		color: var(--color-warning);
+	}
+
+	:global(.cm-lean-diag-loc) {
+		color: var(--color-text-muted);
+		font-weight: normal;
+	}
+
+	:global(.cm-lean-diag-msg) {
+		margin: 0;
+		font-family: var(--font-mono);
+		font-size: var(--text-xs);
+		line-height: 1.45;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+		max-height: 14rem;
+		overflow-y: auto;
+	}
+
 	.editor-container {
 		flex: 1 1 var(--lean-editor-height, 400px);
 		min-height: 0;

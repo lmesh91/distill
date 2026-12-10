@@ -1,9 +1,11 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import LeanEditor from '$lib/components/LeanEditor.svelte';
+	import LeanResults from '$lib/components/LeanResults.svelte';
 	import ProofContext from '$lib/components/ProofContext.svelte';
 	import ProofView from '$lib/components/ProofView.svelte';
 	import type {
+		Diagnostic,
 		DocumentInspection,
 		GoalAtResult,
 		InteractiveStep,
@@ -80,8 +82,9 @@ theorem two_plus_two : 2 + 2 = 4 := by
 
 	let selectedSample = $state(SAMPLES[0].id);
 	let code = $state(SAMPLES[0].code);
-	let viewMode = $state<'split' | 'reading' | 'editor'>('split');
+	let langMode = $state<'both' | 'english' | 'lean'>('both');
 	let status = $state('Connecting…');
+	let diagnostics = $state<Diagnostic[]>([]);
 	let inspection = $state<DocumentInspection | null>(null);
 	let translatedLines = $state<LineTranslation[]>([]);
 	let translationError = $state(false);
@@ -130,7 +133,7 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		const span = step.leanSpans[0];
 		if (span) {
 			cursorPos = { line: span.startLine, character: span.startChar };
-			if (viewMode !== 'reading') {
+			if (langMode !== 'english') {
 				leanEditor?.goTo(span.startLine, span.startChar);
 			}
 			refreshGoalAt(span.startLine, span.startChar, true);
@@ -199,27 +202,27 @@ theorem two_plus_two : 2 + 2 = 4 := by
 				onchange={handleFileUpload}
 			/>
 
-			<div class="mode-switch" role="group" aria-label="Layout mode">
+			<div class="mode-switch" role="group" aria-label="Language view">
 				<button
 					type="button"
-					class:active={viewMode === 'split'}
-					onclick={() => (viewMode = 'split')}
+					class:active={langMode === 'both'}
+					onclick={() => (langMode = 'both')}
 				>
-					Split
+					Both
 				</button>
 				<button
 					type="button"
-					class:active={viewMode === 'reading'}
-					onclick={() => (viewMode = 'reading')}
+					class:active={langMode === 'english'}
+					onclick={() => (langMode = 'english')}
 				>
-					Reading
+					English
 				</button>
 				<button
 					type="button"
-					class:active={viewMode === 'editor'}
-					onclick={() => (viewMode = 'editor')}
+					class:active={langMode === 'lean'}
+					onclick={() => (langMode = 'lean')}
 				>
-					Editor
+					Lean
 				</button>
 			</div>
 		</div>
@@ -231,15 +234,16 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		</div>
 	{/if}
 
-	<div class="workspace mode-{viewMode}">
-		<!-- Keep LeanEditor mounted in Reading mode (visually hidden) so the Lean RPC session stays live -->
-		<div class="editor-column" class:hidden={viewMode === 'reading'}>
-			<div class="editor-pane">
+	<div class="workspace">
+		<div class="main-area mode-{langMode}">
+			<!-- Keep LeanEditor mounted in English-only mode (hidden) so the Lean RPC session stays live -->
+			<div class="editor-pane" class:hidden={langMode === 'english'}>
 				<LeanEditor
 					bind:this={leanEditor}
 					bind:value={code}
 					{highlightedSpans}
 					onstatus={(nextStatus) => (status = nextStatus)}
+					ondiagnostics={(nextDiags) => (diagnostics = nextDiags)}
 					oninspection={(nextInspection) => {
 						inspection = nextInspection;
 						translationError = nextInspection === null;
@@ -250,34 +254,19 @@ theorem two_plus_two : 2 + 2 = 4 := by
 					}}
 					oncursor={handleCursor}
 					onscrollline={(line) => {
-						if (syncScroll && viewMode === 'split') proofView?.scrollToLeanLine(line);
+						if (syncScroll && langMode === 'both') proofView?.scrollToLeanLine(line);
 					}}
 				/>
 			</div>
 
-			{#if viewMode !== 'reading'}
-				<section class="panel context-pane" aria-labelledby="sandbox-context">
-					<h2 id="sandbox-context">Proof context</h2>
-					<div class="panel-body">
-						<ProofContext
-							{goalAt}
-							loading={goalLoading}
-							{status}
-							resolveAtom={(kind, leanName, title) =>
-								leanEditor?.resolveAtom(kind, leanName, title) ?? Promise.resolve(null)}
-						/>
-					</div>
-				</section>
-			{/if}
-		</div>
-
-		{#if viewMode !== 'editor'}
-			<section class="panel proof-pane" aria-labelledby="sandbox-proof">
-				<h2 id="sandbox-proof">Interactive English proof</h2>
-				<div class="panel-body">
+			{#if langMode !== 'lean'}
+				<section class="panel proof-pane" aria-labelledby="sandbox-proof">
 					<ProofView
 						bind:this={proofView}
 						bind:syncScroll
+						showSyncScroll={langMode === 'both'}
+						heading="Interactive English proof"
+						headingId="sandbox-proof"
 						{inspection}
 						fallbackLines={translatedLines}
 						{translationError}
@@ -286,31 +275,47 @@ theorem two_plus_two : 2 + 2 = 4 := by
 						onhoverSpans={(spans) => (hoveredSpans = spans)}
 						onselectStep={handleSelectStep}
 						onscrollLine={(line) => {
-							if (syncScroll && viewMode === 'split') leanEditor?.scrollToLine(line);
+							if (syncScroll && langMode === 'both') leanEditor?.scrollToLine(line);
 						}}
 						resolveAtom={(kind, leanName, title) =>
 							leanEditor?.resolveAtom(kind, leanName, title) ?? Promise.resolve(null)}
 						expandStep={(decl, stepId) =>
 							leanEditor?.expandStep(decl, stepId) ?? Promise.resolve([])}
 					/>
-				</div>
-			</section>
-		{/if}
+				</section>
+			{/if}
+		</div>
 
-		{#if viewMode === 'reading'}
-			<section class="panel reading-context-pane" aria-labelledby="reading-context">
-				<h2 id="reading-context">Proof context</h2>
-				<div class="panel-body">
-					<ProofContext
-						{goalAt}
-						loading={goalLoading}
+		<aside class="inspector-column" aria-label="Proof context and diagnostics">
+			<section class="panel context-pane" aria-labelledby="sandbox-context">
+				<ProofContext
+					{goalAt}
+					loading={goalLoading}
+					{status}
+					{langMode}
+					heading="Proof context"
+					headingId="sandbox-context"
+					resolveAtom={(kind, leanName, title) =>
+						leanEditor?.resolveAtom(kind, leanName, title) ?? Promise.resolve(null)}
+				/>
+			</section>
+
+			<section class="panel diagnostics-pane" aria-labelledby="sandbox-diagnostics">
+				<div class="panel-header">
+					<h2 id="sandbox-diagnostics">Diagnostics</h2>
+				</div>
+				<div class="diagnostics-body">
+					<LeanResults
 						{status}
-						resolveAtom={(kind, leanName, title) =>
-							leanEditor?.resolveAtom(kind, leanName, title) ?? Promise.resolve(null)}
+						{diagnostics}
+						onselect={(line, character) => {
+							if (langMode === 'english') langMode = 'both';
+							leanEditor?.goTo(line, character);
+						}}
 					/>
 				</div>
 			</section>
-		{/if}
+		</aside>
 	</div>
 </main>
 
@@ -397,36 +402,38 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		color: var(--color-text-muted);
 	}
 
+	/* VS Code-style workspace: Lean/English on left, full-height Proof Context + Diagnostics on right */
 	.workspace {
-		display: grid;
-		flex: 1 1 0;
+		flex: 1 1 auto;
 		min-height: 0;
-		gap: var(--space-4);
-	}
-
-	.workspace.mode-split {
-		grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-	}
-
-	.workspace.mode-reading {
-		grid-template-columns: minmax(0, 1.4fr) minmax(18rem, 0.85fr);
-	}
-
-	.workspace.mode-editor {
-		grid-template-columns: minmax(0, 1fr);
-	}
-
-	.editor-column {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr);
-		grid-template-rows: minmax(0, 1.8fr) minmax(10rem, 1fr);
+		grid-template-columns: minmax(0, 1.55fr) minmax(20rem, 1fr);
 		gap: var(--space-3);
+	}
+
+	.main-area {
 		min-width: 0;
 		min-height: 0;
-		overflow: hidden;
+		display: grid;
+		gap: var(--space-3);
 	}
 
-	.editor-column.hidden {
+	.main-area.mode-both {
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+	}
+
+	.main-area.mode-english,
+	.main-area.mode-lean {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.editor-pane {
+		display: flex;
+		min-width: 0;
+		min-height: 0;
+	}
+
+	.editor-pane.hidden {
 		position: absolute;
 		width: 1px;
 		height: 1px;
@@ -435,12 +442,12 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		pointer-events: none;
 	}
 
-	.editor-pane {
+	.inspector-column {
 		display: flex;
 		flex-direction: column;
+		gap: var(--space-3);
 		min-width: 0;
 		min-height: 0;
-		overflow: hidden;
 	}
 
 	.panel {
@@ -448,31 +455,40 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		flex-direction: column;
 		min-width: 0;
 		min-height: 0;
-		overflow: hidden;
-		padding: var(--space-3) var(--space-4);
 		border: var(--border-width) solid var(--color-border);
 		border-radius: var(--radius);
 		background: var(--color-surface);
-		color: var(--color-text);
-		font-family: var(--font-reading);
-		font-size: var(--text-md);
+		overflow: hidden;
 	}
 
-	.panel h2 {
+	.context-pane {
+		flex: 1 1 68%;
+	}
+
+	.diagnostics-pane {
+		flex: 0 1 32%;
+		min-height: 6rem;
+	}
+
+	.panel-header {
 		flex: none;
-		margin: 0 0 var(--space-2);
-		font-family: var(--font-body);
-		font-size: var(--text-xs);
-		font-weight: var(--weight-bold);
-		letter-spacing: 0.06em;
-		text-transform: uppercase;
-		color: var(--color-text-muted);
+		padding: var(--space-2) var(--space-3);
+		border-bottom: 1px solid var(--color-border-subtle);
+		background: var(--color-surface-sunken);
 	}
 
-	.panel-body {
+	.panel-header h2 {
+		margin: 0;
+		font-size: var(--text-sm);
+		font-weight: var(--weight-bold);
+		line-height: 1.4;
+	}
+
+	.diagnostics-body {
 		flex: 1 1 auto;
 		min-height: 0;
 		overflow-y: auto;
+		padding: var(--space-3);
 	}
 
 	.sr-only {
@@ -480,30 +496,29 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		width: 1px;
 		height: 1px;
 		padding: 0;
-		margin: -1px;
 		overflow: hidden;
-		clip: rect(0, 0, 0, 0);
+		clip-path: inset(50%);
 		white-space: nowrap;
-		border: 0;
 	}
 
-	@media (max-width: 56rem) {
+	@media (max-width: 1024px) {
 		.reader-page {
 			height: auto;
 		}
-
-		.workspace.mode-split,
-		.workspace.mode-reading {
-			grid-template-columns: minmax(0, 1fr);
+		.workspace {
+			grid-template-columns: 1fr;
 		}
-
-		.editor-column {
-			display: flex;
-			flex-direction: column;
+		.main-area.mode-both {
+			grid-template-columns: 1fr;
 		}
-
-		.panel {
-			max-height: 28rem;
+		.editor-pane {
+			min-height: 22rem;
+		}
+		.proof-pane {
+			min-height: 20rem;
+		}
+		.context-pane {
+			min-height: 16rem;
 		}
 	}
 </style>

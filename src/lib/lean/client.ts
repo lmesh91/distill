@@ -90,9 +90,17 @@ export type HypContext = {
 	value?: string | null;
 };
 
+export type EnglishContextItem = {
+	id: string;
+	text: TextPart[];
+	isProp: boolean;
+	leanNames: string[];
+};
+
 export type GoalContext = {
 	tag: string;
 	hypotheses: HypContext[];
+	englishItems: EnglishContextItem[];
 	targetLean: string;
 	targetEnglish: TextPart[];
 	englishSummary: TextPart[];
@@ -228,9 +236,21 @@ function normalizeGoalContext(raw: Record<string, unknown>): GoalContext {
 				};
 			})
 		: [];
+	const englishItems: EnglishContextItem[] = Array.isArray(raw.englishItems)
+		? raw.englishItems.map((item, idx) => {
+				const obj = item as Record<string, unknown>;
+				return {
+					id: String(obj.id ?? `item-${idx}`),
+					text: normalizeTextParts(obj.text),
+					isProp: Boolean(obj.isProp),
+					leanNames: Array.isArray(obj.leanNames) ? obj.leanNames.map(String) : []
+				};
+			})
+		: [];
 	return {
 		tag: String(raw.tag ?? ''),
 		hypotheses,
+		englishItems,
 		targetLean: String(raw.targetLean ?? ''),
 		targetEnglish: normalizeTextParts(raw.targetEnglish),
 		englishSummary: normalizeTextParts(raw.englishSummary)

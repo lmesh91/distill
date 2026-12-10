@@ -4,6 +4,7 @@
 	import { resolve } from '$app/paths';
 	import { playSound } from '$lib/audio/player';
 	import LeanEditor from '$lib/components/LeanEditor.svelte';
+	import LeanResults from '$lib/components/LeanResults.svelte';
 	import LevelLayout from '$lib/components/LevelLayout.svelte';
 	import LevelComplete from '$lib/components/LevelComplete.svelte';
 	import ProofContext from '$lib/components/ProofContext.svelte';
@@ -14,6 +15,7 @@
 	import { createProofChecker, type ProofCheckState } from '$lib/levels/proofCheck';
 	import { formatDuration, levelScore, type LevelScore } from '$lib/levels/score';
 	import type {
+		Diagnostic,
 		DocumentInspection,
 		GoalAtResult,
 		InteractiveStep,
@@ -31,7 +33,9 @@
 
 	let { data }: PageProps = $props();
 	let code = $state(untrack(() => data.initialCode));
+	let langMode = $state<'both' | 'english' | 'lean'>('both');
 	let status = $state('Connecting…');
+	let leanDiagnostics = $state<Diagnostic[]>([]);
 	let inspection = $state<DocumentInspection | null>(null);
 	let translatedLines = $state<LineTranslation[]>([]);
 	let translationError = $state(false);
@@ -105,7 +109,9 @@
 		const span = step.leanSpans[0];
 		if (span) {
 			cursorPos = { line: span.startLine, character: span.startChar };
-			leanEditor?.goTo(span.startLine, span.startChar);
+			if (langMode !== 'english') {
+				leanEditor?.goTo(span.startLine, span.startChar);
+			}
 			refreshGoalAt(span.startLine, span.startChar, true);
 		}
 	}
@@ -139,6 +145,7 @@
 		lastSeenCode = data.initialCode;
 		saveState = loadedSaveState(data.lastSavedAt);
 		status = 'Connecting…';
+		leanDiagnostics = [];
 		inspection = null;
 		goalAt = null;
 		selectedStep = null;
@@ -229,8 +236,31 @@
 	<p>When you’re ready, select Check proof in the top right to verify your solution.</p>
 {/snippet}
 
-<LevelLayout title={data.level.title} outputTitle="Proof context" help={proofHelp}>
+<LevelLayout title={data.level.title} {langMode} help={proofHelp}>
 	{#snippet toolbar()}
+		<div class="mode-switch" role="group" aria-label="Language view">
+			<button
+				type="button"
+				class:active={langMode === 'both'}
+				onclick={() => (langMode = 'both')}
+			>
+				Both
+			</button>
+			<button
+				type="button"
+				class:active={langMode === 'english'}
+				onclick={() => (langMode = 'english')}
+			>
+				English
+			</button>
+			<button
+				type="button"
+				class:active={langMode === 'lean'}
+				onclick={() => (langMode = 'lean')}
+			>
+				Lean
+			</button>
+		</div>
 		<ProofCheckStatus {check} />
 		{#if data.level.type !== 'from-scratch' && data.level.hints.length > 0}
 			<button class="button small" type="button">Hints</button>
@@ -273,6 +303,7 @@
 				lockedLines={data.lockedLines}
 				{highlightedSpans}
 				onstatus={(nextStatus) => (status = nextStatus)}
+				ondiagnostics={(nextDiags) => (leanDiagnostics = nextDiags)}
 				oninspection={(nextInspection) => {
 					inspection = nextInspection;
 					translationError = nextInspection === null;
@@ -283,7 +314,7 @@
 				}}
 				oncursor={handleCursor}
 				onscrollline={(line) => {
-					if (syncScroll) proofView?.scrollToLeanLine(line);
+					if (syncScroll && langMode === 'both') proofView?.scrollToLeanLine(line);
 				}}
 			>
 				{#snippet titleBar()}
@@ -298,9 +329,22 @@
 			{goalAt}
 			loading={goalLoading}
 			{status}
+			{langMode}
+			heading="Proof context"
 			resolveAtom={(kind, leanName, title) =>
 				leanEditor?.resolveAtom(kind, leanName, title) ?? Promise.resolve(null)}
 			theoremLevels={data.theoremLevels}
+		/>
+	{/snippet}
+
+	{#snippet diagnostics()}
+		<LeanResults
+			{status}
+			diagnostics={leanDiagnostics}
+			onselect={(line, character) => {
+				if (langMode === 'english') langMode = 'both';
+				leanEditor?.goTo(line, character);
+			}}
 		/>
 	{/snippet}
 
@@ -308,6 +352,8 @@
 		<ProofView
 			bind:this={proofView}
 			bind:syncScroll
+			showSyncScroll={langMode === 'both'}
+			heading="Interactive English proof"
 			{inspection}
 			fallbackLines={translatedLines}
 			{translationError}
@@ -316,7 +362,7 @@
 			onhoverSpans={(spans) => (hoveredSpans = spans)}
 			onselectStep={handleSelectStep}
 			onscrollLine={(line) => {
-				if (syncScroll) leanEditor?.scrollToLine(line);
+				if (syncScroll && langMode === 'both') leanEditor?.scrollToLine(line);
 			}}
 			resolveAtom={(kind, leanName, title) =>
 				leanEditor?.resolveAtom(kind, leanName, title) ?? Promise.resolve(null)}
@@ -353,6 +399,35 @@
 </LevelComplete>
 
 <style>
+	.mode-switch {
+		display: inline-flex;
+		border: var(--border-width) solid var(--color-border);
+		border-radius: var(--radius);
+		overflow: hidden;
+		background: var(--color-surface-sunken);
+	}
+
+	.mode-switch button {
+		padding: 5px 10px;
+		border: none;
+		background: transparent;
+		color: var(--color-text-muted);
+		font-family: var(--font-body);
+		font-size: var(--text-xs);
+		font-weight: var(--weight-medium, 500);
+		cursor: pointer;
+	}
+
+	.mode-switch button + button {
+		border-left: 1px solid var(--color-border-subtle);
+	}
+
+	.mode-switch button.active {
+		background: var(--color-surface);
+		color: var(--color-text);
+		font-weight: var(--weight-bold);
+	}
+
 	.check-proof {
 		padding: 0.42rem 0.9rem;
 		border: 2px solid var(--color-border, #1b1b1f);

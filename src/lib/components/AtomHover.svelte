@@ -122,6 +122,7 @@
 	}
 </script>
 
+<!-- prettier-ignore -->
 <span
 	bind:this={trigger}
 	class="atom atom-{atom.kind}"
@@ -137,9 +138,7 @@
 		toggle();
 	}}
 	{onkeydown}
->
-	{@render children()}
-</span>
+>{@render children()}</span>
 
 {#if open}
 	<div
@@ -167,7 +166,9 @@
 		{/if}
 
 		{#if info.doc}
-			<p class="atom-doc">{info.doc}</p>
+			<div class="atom-doc">
+				<RichText text={info.doc} />
+			</div>
 		{/if}
 
 		{#if loading}
@@ -196,10 +197,15 @@
 		cursor: help;
 		border-bottom: 1.5px dotted var(--color-border);
 		border-radius: 2px;
-		padding: 0 1px;
+		padding: 0;
 		transition:
 			background-color 120ms ease,
 			border-color 120ms ease;
+	}
+
+	.atom:has(:global(.katex)) {
+		padding: 0 0.2em;
+		border-bottom-width: 1px;
 	}
 
 	.atom:hover,
@@ -274,7 +280,7 @@
 
 	.atom-badge-definition {
 		background: var(--color-highlight, var(--color-brand-soft));
-		color: var(--color-text);
+		color: var(--color-on-highlight, #1b1b1f);
 		border-color: transparent;
 	}
 

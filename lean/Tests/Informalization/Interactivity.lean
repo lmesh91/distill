@@ -80,19 +80,26 @@ private unsafe def runInteractivityTests : IO Unit := do
     | throw (IO.userError "missing term_proof")
   assert! termP.verification.status == .verified
 
-  -- 3. Multi-goal (`ext` + theorem citations): verified, has split branches, emits theorem atoms
+  -- 3. Multi-goal (`ext` + theorem citations): verified, flattened branch steps, emits theorem & operator atoms
   let some multi := insp.declarations.find? (·.declName == "multi_goal")
     | throw (IO.userError "missing multi_goal")
   assert! multi.verification.status == .verified
-  assert! multi.steps.any (fun s => s.kind == "split" && s.children.size == 2)
+  assert! !multi.steps.any (·.kind == "split")
+  assert! (multi.steps.filter (·.kind == "branch")).size == 2
   let multiAtoms := multi.steps.toList.flatMap collectStepAtoms
   assert! multiAtoms.contains .theorem
+  -- Hoverable math operators (`∩`, `⊆`) emit definition atoms in statements and steps
+  let nestedStmtAtoms := (nested.statement?.map collectAtomKinds).getD []
+  assert! nestedStmtAtoms.contains .definition
+  -- Tactic hover atoms are not emitted
+  let allAtoms := insp.declarations.toList.flatMap fun d => d.steps.toList.flatMap collectStepAtoms
+  assert! !allAtoms.contains .tactic
 
-  -- 4. `cases` proof: verified with split branches
+  -- 4. `cases` proof: verified with flattened branch steps
   let some casesP := insp.declarations.find? (·.declName == "with_cases")
     | throw (IO.userError "missing with_cases")
   assert! casesP.verification.status == .verified
-  assert! casesP.steps.any (fun s => s.kind == "split" && s.children.size == 2)
+  assert! (casesP.steps.filter (·.kind == "branch")).size == 2
 
   -- 5. Automation (`simp`): verified
   let some simpP := insp.declarations.find? (·.declName == "with_simp")
@@ -111,6 +118,10 @@ private unsafe def runInteractivityTests : IO Unit := do
   assert! gNested.found == true
   assert! !gNested.goalsBefore.isEmpty
   assert! gNested.goalsAfter.isEmpty
+  -- Statement-style binder merging in proof context: `A, B` merged and `x, hx` merged
+  let g0 := gNested.goalsBefore[0]!
+  assert! g0.englishItems.any (fun item => item.leanNames == #["A", "B"])
+  assert! g0.englishItems.any (fun item => item.leanNames == #["x", "hx"])
 
   -- 8. On-demand `goalAt` at `ext` (line 14, col 2) shows 2 goals after `ext`
   let gExt ← Distill.goalAtTrees trees 14 2

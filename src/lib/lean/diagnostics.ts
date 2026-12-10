@@ -3,6 +3,7 @@ import {
 	Decoration,
 	EditorView,
 	hoverTooltip,
+	tooltips,
 	type DecorationSet,
 	type Tooltip
 } from '@codemirror/view';
@@ -99,7 +100,8 @@ const diagnosticField = StateField.define<{
 	provide: (field) => EditorView.decorations.from(field, (s) => s.decorations)
 });
 
-const diagnosticHover = hoverTooltip((view, pos): Tooltip | null => {
+const diagnosticHover = hoverTooltip(
+	(view, pos): Tooltip | null => {
 	const items = view.state.field(diagnosticField).resolved.filter((d) => {
 		if (d.to > d.from) return pos >= d.from && pos <= d.to;
 		return Math.abs(pos - d.from) <= 1;
@@ -134,9 +136,15 @@ const diagnosticHover = hoverTooltip((view, pos): Tooltip | null => {
 			return { dom };
 		}
 	};
-});
+	},
+	{ hoverTime: 160 }
+);
 
 /** CodeMirror 6 extension rendering VS Code-style wavy squiggles + hover tooltips for Lean diagnostics. */
 export function leanDiagnostics(): Extension {
-	return [diagnosticField, diagnosticHover];
+	const tooltipLayer =
+		typeof document !== 'undefined'
+			? tooltips({ position: 'fixed', parent: document.body })
+			: [];
+	return [tooltipLayer, diagnosticField, diagnosticHover];
 }

@@ -1,24 +1,37 @@
 <script lang="ts">
 	import RichText from '$lib/components/RichText.svelte';
-	import type { AtomInfo, AtomKind, GoalAtResult, GoalContext } from '$lib/lean/client';
+	import type {
+		AtomInfo,
+		AtomKind,
+		EnglishContextItem,
+		GoalAtResult,
+		GoalContext,
+		HypContext
+	} from '$lib/lean/client';
 	import type { TheoremLevelRef } from '$lib/server/levelTheorems';
 
 	let {
 		goalAt = null,
 		loading = false,
 		status = '',
+		langMode = 'both',
+		heading = 'Proof context',
+		headingId,
 		resolveAtom,
 		theoremLevels
 	}: {
 		goalAt?: GoalAtResult | null;
 		loading?: boolean;
 		status?: string;
+		langMode?: 'both' | 'english' | 'lean';
+		heading?: string;
+		headingId?: string;
 		resolveAtom?: (kind: AtomKind, leanName: string, title: string) => Promise<AtomInfo | null>;
 		theoremLevels?: Record<string, TheoremLevelRef>;
 	} = $props();
 
-	let langMode = $state<'both' | 'english' | 'lean'>('both');
 	let phase = $state<'after' | 'before'>('after');
+	let syncedLeanNames = $state<string[]>([]);
 
 	const hasBefore = $derived((goalAt?.goalsBefore.length ?? 0) > 0);
 	const hasAfter = $derived((goalAt?.goalsAfter.length ?? 0) > 0);
@@ -30,13 +43,49 @@
 		}
 		return goalAt.goalsAfter;
 	});
+
+	function getEnglishItems(goal: GoalContext): EnglishContextItem[] {
+		if (goal.englishItems && goal.englishItems.length > 0) return goal.englishItems;
+		return goal.hypotheses
+			.filter((h) => h.english.length > 0)
+			.map((h, i) => ({
+				id: `fallback-${i}-${h.name}`,
+				text: h.english,
+				isProp: h.isProp,
+				leanNames: [h.name]
+			}));
+	}
+
+	function isLeanSynced(hyp: HypContext): boolean {
+		return syncedLeanNames.includes(hyp.name);
+	}
+
+	function isEnglishSynced(item: EnglishContextItem): boolean {
+		if (syncedLeanNames.length === 0) return false;
+		return item.leanNames.some((n) => syncedLeanNames.includes(n));
+	}
+
+	function highlightLean(name: string) {
+		syncedLeanNames = [name];
+	}
+
+	function highlightEnglish(names: string[]) {
+		syncedLeanNames = names;
+	}
+
+	function clearHighlight() {
+		syncedLeanNames = [];
+	}
 </script>
 
 <div class="proof-context">
 	<div class="context-bar">
-		<div class="context-meta">
+		<div class="bar-left">
+			{#if heading}
+				<h2 id={headingId} class="panel-heading">{heading}</h2>
+			{/if}
 			{#if goalAt?.found}
-				<span class="pos-pill">Line {goalAt.line + 1}, col {goalAt.character + 1}</span>
+				<span class="pos-pill">L{goalAt.line + 1}:{goalAt.character + 1}</span>
 				{#if goalAt.tactic}
 					<code class="tactic-pill">{goalAt.tactic}</code>
 				{/if}
@@ -48,8 +97,8 @@
 			{/if}
 		</div>
 
-		<div class="context-controls">
-			{#if goalAt?.found && (hasBefore || hasAfter)}
+		{#if goalAt?.found && (hasBefore || hasAfter)}
+			<div class="context-controls">
 				<div class="segmented" role="group" aria-label="Step state">
 					<button
 						type="button"
@@ -62,171 +111,203 @@
 						After
 					</button>
 				</div>
-			{/if}
-
-			<div class="segmented" role="group" aria-label="Context language">
-				<button
-					type="button"
-					class:active={langMode === 'both'}
-					onclick={() => (langMode = 'both')}
-				>
-					Both
-				</button>
-				<button
-					type="button"
-					class:active={langMode === 'english'}
-					onclick={() => (langMode = 'english')}
-				>
-					English
-				</button>
-				<button
-					type="button"
-					class:active={langMode === 'lean'}
-					onclick={() => (langMode = 'lean')}
-				>
-					Lean
-				</button>
 			</div>
-		</div>
+		{/if}
 	</div>
 
-	{#if !goalAt || !goalAt.found}
-		<p class="empty">
-			Place the cursor inside a proof or select an English step to inspect the proof context.
-		</p>
-	{:else if activeGoals.length === 0}
-		<div class="accomplished" role="status">
-			<span aria-hidden="true">✓</span> Goals accomplished
-		</div>
-	{:else}
-		<div class="goals-list">
-			{#each activeGoals as goal, index (index)}
-				{@const objects = goal.hypotheses.filter((h) => !h.isProp)}
-				{@const assumptions = goal.hypotheses.filter((h) => h.isProp)}
-				<article class="goal-card">
-					{#if activeGoals.length > 1 || goal.tag}
-						<header class="goal-header">
-							<span class="goal-index">
-								Goal {index + 1}{activeGoals.length > 1 ? ` of ${activeGoals.length}` : ''}
-							</span>
-							{#if goal.tag}
-								<code class="case-tag">case {goal.tag}</code>
-							{/if}
-						</header>
-					{/if}
-
-					{#if objects.length > 0}
-						<div class="ctx-section">
-							<div class="ctx-label">Objects</div>
-							<ul class="hyp-list">
-								{#each objects as hyp, i (`obj-${i}-${hyp.name}`)}
-									<li>
-										{#if langMode !== 'english'}
-											<code class="lean-line">
-												<span class="hyp-name">{hyp.name}</span> : {hyp.leanType}{#if hyp.value}
-													:= {hyp.value}{/if}
-											</code>
-										{/if}
-										{#if langMode !== 'lean' && hyp.english.length > 0}
-											<span class="english-line">
-												<RichText parts={hyp.english} {resolveAtom} {theoremLevels} />
-											</span>
-										{/if}
-									</li>
-								{/each}
-							</ul>
-						</div>
-					{/if}
-
-					{#if assumptions.length > 0}
-						<div class="ctx-section">
-							<div class="ctx-label">Assumptions</div>
-							<ul class="hyp-list">
-								{#each assumptions as hyp, i (`hyp-${i}-${hyp.name}`)}
-									<li>
-										{#if langMode !== 'english'}
-											<code class="lean-line">
-												<span class="hyp-name">{hyp.name}</span> : {hyp.leanType}
-											</code>
-										{/if}
-										{#if langMode !== 'lean' && hyp.english.length > 0}
-											<span class="english-line">
-												<RichText parts={hyp.english} {resolveAtom} {theoremLevels} />
-											</span>
-										{/if}
-									</li>
-								{/each}
-							</ul>
-						</div>
-					{/if}
-
-					<div class="ctx-section target-section">
-						<div class="ctx-label">Goal</div>
-						{#if langMode !== 'english'}
-							<code class="lean-target">⊢ {goal.targetLean}</code>
+	<div class="context-body">
+		{#if !goalAt || !goalAt.found}
+			<p class="empty">
+				Place the cursor inside a proof or select an English step to inspect the proof context.
+			</p>
+		{:else if activeGoals.length === 0}
+			<div class="accomplished" role="status">
+				<span aria-hidden="true">✓</span> Goals accomplished
+			</div>
+		{:else}
+			<div class="goals-list">
+				{#each activeGoals as goal, index (index)}
+					{@const englishItems = getEnglishItems(goal)}
+					{@const hasContext = goal.hypotheses.length > 0 || englishItems.length > 0}
+					<article class="goal-card">
+						{#if activeGoals.length > 1 || goal.tag}
+							<header class="goal-header">
+								<span class="goal-index">
+									Goal {index + 1}{activeGoals.length > 1 ? ` of ${activeGoals.length}` : ''}
+								</span>
+								{#if goal.tag}
+									<code class="case-tag">case {goal.tag}</code>
+								{/if}
+							</header>
 						{/if}
-						{#if langMode !== 'lean' && goal.targetEnglish.length > 0}
-							<div class="english-target">
-								<RichText parts={goal.targetEnglish} {resolveAtom} {theoremLevels} />
+
+						{#if hasContext}
+							<div class="ctx-section">
+								<div class="ctx-label">Context</div>
+								{#if langMode === 'both'}
+									<div class="dual-columns">
+										<div class="dual-col">
+											<div class="col-subhead">Lean</div>
+											<ul class="hyp-list">
+												{#each goal.hypotheses as hyp, i (`lean-${i}-${hyp.name}`)}
+													<li
+														class="sync-row"
+														class:synced={isLeanSynced(hyp)}
+														onmouseenter={() => highlightLean(hyp.name)}
+														onmouseleave={clearHighlight}
+													>
+														<code class="lean-line">
+															<span class="hyp-name">{hyp.name}</span> : {hyp.leanType}{#if hyp.value}
+																:= {hyp.value}{/if}
+														</code>
+													</li>
+												{/each}
+											</ul>
+										</div>
+										<div class="dual-col">
+											<div class="col-subhead">English</div>
+											<ul class="hyp-list">
+												{#each englishItems as item (item.id)}
+													<li
+														class="sync-row"
+														class:synced={isEnglishSynced(item)}
+														onmouseenter={() => highlightEnglish(item.leanNames)}
+														onmouseleave={clearHighlight}
+													>
+														<span class="english-line">
+															<RichText parts={item.text} {resolveAtom} {theoremLevels} />
+														</span>
+													</li>
+												{/each}
+											</ul>
+										</div>
+									</div>
+								{:else if langMode === 'lean'}
+									<ul class="hyp-list">
+										{#each goal.hypotheses as hyp, i (`lean-only-${i}-${hyp.name}`)}
+											<li>
+												<code class="lean-line">
+													<span class="hyp-name">{hyp.name}</span> : {hyp.leanType}{#if hyp.value}
+														:= {hyp.value}{/if}
+												</code>
+											</li>
+										{/each}
+									</ul>
+								{:else}
+									<ul class="hyp-list">
+										{#each englishItems as item (item.id)}
+											<li>
+												<span class="english-line">
+													<RichText parts={item.text} {resolveAtom} {theoremLevels} />
+												</span>
+											</li>
+										{/each}
+									</ul>
+								{/if}
 							</div>
 						{/if}
-					</div>
-				</article>
-			{/each}
-		</div>
-	{/if}
+
+						<div class="ctx-section target-section">
+							<div class="ctx-label">Goal</div>
+							{#if langMode === 'both'}
+								<div class="dual-columns">
+									<div class="dual-col">
+										<code class="lean-target">⊢ {goal.targetLean}</code>
+									</div>
+									<div class="dual-col">
+										{#if goal.targetEnglish.length > 0}
+											<div class="english-target">
+												<RichText parts={goal.targetEnglish} {resolveAtom} {theoremLevels} />
+											</div>
+										{/if}
+									</div>
+								</div>
+							{:else if langMode === 'lean'}
+								<code class="lean-target">⊢ {goal.targetLean}</code>
+							{:else if goal.targetEnglish.length > 0}
+								<div class="english-target">
+									<RichText parts={goal.targetEnglish} {resolveAtom} {theoremLevels} />
+								</div>
+							{/if}
+						</div>
+					</article>
+				{/each}
+			</div>
+		{/if}
+	</div>
 </div>
 
 <style>
 	.proof-context {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
+		height: 100%;
+		min-height: 0;
 		font-family: var(--font-body);
 		font-size: var(--text-sm);
 	}
 
 	.context-bar {
+		flex: none;
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
 		justify-content: space-between;
 		gap: var(--space-2);
-		padding-bottom: var(--space-2);
+		padding: var(--space-2) var(--space-3);
 		border-bottom: 1px solid var(--color-border-subtle);
+		background: var(--color-surface-sunken);
 	}
 
-	.context-meta {
+	.bar-left {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--space-2);
-		font-size: var(--text-xs);
-		color: var(--color-text-muted);
+		min-width: 0;
+	}
+
+	.panel-heading {
+		margin: 0;
+		font-size: var(--text-sm);
+		font-weight: var(--weight-bold);
+		line-height: 1.4;
+		white-space: nowrap;
 	}
 
 	.pos-pill {
+		font-size: var(--text-xs);
+		color: var(--color-text-muted);
 		font-variant-numeric: tabular-nums;
+	}
+
+	.status-text {
+		font-size: var(--text-xs);
+		color: var(--color-text-muted);
 	}
 
 	.tactic-pill {
 		padding: 1px 6px;
 		border-radius: 4px;
-		background: var(--color-surface-sunken);
+		background: var(--color-surface);
 		border: 1px solid var(--color-border-subtle);
 		font-family: var(--font-mono);
 		font-size: 0.72rem;
 		color: var(--color-text);
+		max-width: 14rem;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 
 	.loading-dot {
+		font-size: var(--text-xs);
 		font-style: italic;
 		color: var(--color-text-subtle);
 	}
 
 	.context-controls {
 		display: flex;
-		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--space-2);
 	}
@@ -236,7 +317,7 @@
 		border: 1px solid var(--color-border-subtle);
 		border-radius: calc(var(--radius) - 2px);
 		overflow: hidden;
-		background: var(--color-surface-sunken);
+		background: var(--color-surface);
 	}
 
 	.segmented button {
@@ -255,13 +336,20 @@
 	}
 
 	.segmented button.active {
-		background: var(--color-surface);
-		color: var(--color-text);
+		background: var(--color-brand-soft);
+		color: var(--color-brand);
 		font-weight: var(--weight-bold);
 	}
 
+	.context-body {
+		flex: 1 1 auto;
+		min-height: 0;
+		overflow-y: auto;
+		padding: var(--space-3);
+	}
+
 	.empty {
-		margin: var(--space-2) 0;
+		margin: var(--space-1) 0;
 		color: var(--color-text-subtle);
 		font-size: var(--text-sm);
 	}
@@ -288,7 +376,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-2);
-		padding: var(--space-2) var(--space-3);
+		padding: var(--space-3);
 		border: 1px solid var(--color-border-subtle);
 		border-radius: var(--radius);
 		background: var(--color-surface-sunken);
@@ -298,72 +386,106 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: var(--space-2);
+		gap: var(--space-3);
 		padding-bottom: var(--space-1);
 		border-bottom: 1px solid var(--color-border-subtle);
 	}
 
 	.goal-index {
-		font-size: var(--text-xs);
+		font-size: 0.72rem;
 		font-weight: var(--weight-bold);
 		text-transform: uppercase;
-		letter-spacing: 0.05em;
+		letter-spacing: 0.04em;
 		color: var(--color-text-muted);
 	}
 
 	.case-tag {
 		font-family: var(--font-mono);
-		font-size: var(--text-xs);
+		font-size: 0.72rem;
 		color: var(--color-brand);
 	}
 
 	.ctx-section {
 		display: flex;
 		flex-direction: column;
-		gap: 4px;
+		gap: 6px;
 	}
 
 	.ctx-label {
 		font-size: 0.68rem;
 		font-weight: var(--weight-bold);
 		text-transform: uppercase;
-		letter-spacing: 0.06em;
+		letter-spacing: 0.05em;
+		color: var(--color-text-subtle);
+	}
+
+	.dual-columns {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+		gap: var(--space-3);
+		align-items: start;
+	}
+
+	.dual-col {
+		min-width: 0;
+	}
+
+	.dual-col + .dual-col {
+		padding-left: var(--space-3);
+		border-left: 1px solid var(--color-border-subtle);
+	}
+
+	.col-subhead {
+		margin-bottom: 4px;
+		font-size: 0.66rem;
+		font-weight: var(--weight-bold);
+		text-transform: uppercase;
+		letter-spacing: 0.04em;
 		color: var(--color-text-subtle);
 	}
 
 	.hyp-list {
-		list-style: none;
 		margin: 0;
 		padding: 0;
+		list-style: none;
 		display: flex;
 		flex-direction: column;
 		gap: 4px;
 	}
 
-	.hyp-list li {
-		display: flex;
-		flex-direction: column;
-		gap: 1px;
+	.sync-row {
+		padding: 2px 5px;
+		margin: 0 -5px;
+		border-radius: 4px;
+		transition: background-color 120ms ease;
+	}
+
+	.sync-row:hover,
+	.sync-row.synced {
+		background: var(--color-brand-soft);
 	}
 
 	.lean-line,
 	.lean-target {
+		display: block;
 		font-family: var(--font-mono);
 		font-size: var(--text-xs);
-		white-space: pre-wrap;
-		overflow-wrap: anywhere;
+		line-height: 1.45;
 		color: var(--color-text);
+		overflow-wrap: anywhere;
 	}
 
 	.hyp-name {
+		color: var(--color-code-type, var(--color-brand));
 		font-weight: var(--weight-bold);
-		color: var(--color-brand);
 	}
 
 	.english-line,
 	.english-target {
+		display: block;
 		font-family: var(--font-reading);
 		font-size: var(--text-sm);
+		line-height: 1.45;
 		color: var(--color-text);
 		overflow-wrap: anywhere;
 	}
@@ -375,5 +497,17 @@
 
 	.lean-target {
 		font-weight: var(--weight-bold);
+	}
+
+	@media (max-width: 640px) {
+		.dual-columns {
+			grid-template-columns: 1fr;
+		}
+		.dual-col + .dual-col {
+			padding-left: 0;
+			padding-top: var(--space-2);
+			border-left: none;
+			border-top: 1px solid var(--color-border-subtle);
+		}
 	}
 </style>

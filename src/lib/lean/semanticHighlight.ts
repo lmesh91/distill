@@ -20,7 +20,7 @@ const semanticField = StateField.define<DecorationSet>({
 				const doc = tr.newDoc;
 				const marks = [];
 				for (const tok of effect.value) {
-					if (tok.length <= 0) continue;
+					if (tok.length <= 0 || tok.tokenType === 'tactic') continue;
 					const from = posOffset(doc, tok.line, tok.startChar);
 					const to = posOffset(doc, tok.line, tok.startChar + tok.length);
 					if (to > from) {

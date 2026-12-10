@@ -20,6 +20,9 @@
 		activeLine = null,
 		selectedStepId = null,
 		syncScroll = $bindable(true),
+		showSyncScroll = true,
+		heading = 'Interactive English proof',
+		headingId,
 		onhoverSpans,
 		onselectStep,
 		onscrollLine,
@@ -33,6 +36,9 @@
 		activeLine?: number | null;
 		selectedStepId?: string | null;
 		syncScroll?: boolean;
+		showSyncScroll?: boolean;
+		heading?: string;
+		headingId?: string;
 		onhoverSpans?: (spans: RpcSpan[]) => void;
 		onselectStep?: (step: InteractiveStep, declName: string) => void;
 		onscrollLine?: (line: number) => void;
@@ -160,18 +166,25 @@
 </script>
 
 <div class="proof-view">
-	{#if inspection && inspection.declarations.length > 0}
-		<div class="proof-toolbar">
-			<div class="toolbar-buttons">
-				<button type="button" class="mini-btn" onclick={expandAll}>Expand all</button>
-				<button type="button" class="mini-btn" onclick={collapseAll}>Collapse</button>
+	<div class="proof-toolbar">
+		{#if heading}
+			<h2 id={headingId} class="panel-heading">{heading}</h2>
+		{/if}
+		{#if inspection && inspection.declarations.length > 0}
+			<div class="toolbar-right">
+				<div class="toolbar-buttons">
+					<button type="button" class="mini-btn" onclick={expandAll}>Expand all</button>
+					<button type="button" class="mini-btn" onclick={collapseAll}>Collapse</button>
+				</div>
+				{#if showSyncScroll}
+					<label class="sync-toggle">
+						<input type="checkbox" bind:checked={syncScroll} />
+						<span>Sync scroll</span>
+					</label>
+				{/if}
 			</div>
-			<label class="sync-toggle">
-				<input type="checkbox" bind:checked={syncScroll} />
-				<span>Sync scroll</span>
-			</label>
-		</div>
-	{/if}
+		{/if}
+	</div>
 
 	<div class="proof-scroll" bind:this={scrollContainer} onscroll={handleScroll}>
 		{#if translationError}
@@ -256,14 +269,30 @@
 	.proof-toolbar {
 		display: flex;
 		flex: none;
+		flex-wrap: wrap;
 		align-items: center;
 		justify-content: space-between;
 		gap: var(--space-2);
-		padding-bottom: var(--space-2);
-		margin-bottom: var(--space-2);
+		padding: var(--space-2) var(--space-3);
 		border-bottom: 1px solid var(--color-border-subtle);
+		background: var(--color-surface-sunken);
 		font-family: var(--font-body);
 		font-size: var(--text-xs);
+	}
+
+	.panel-heading {
+		margin: 0;
+		font-size: var(--text-sm);
+		font-weight: var(--weight-bold);
+		line-height: 1.4;
+		white-space: nowrap;
+	}
+
+	.toolbar-right {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2);
 	}
 
 	.toolbar-buttons {
@@ -275,7 +304,7 @@
 		padding: 2px 8px;
 		border: 1px solid var(--color-border-subtle);
 		border-radius: calc(var(--radius) - 2px);
-		background: var(--color-surface-sunken);
+		background: var(--color-surface);
 		color: var(--color-text-muted);
 		font-family: var(--font-body);
 		font-size: 0.72rem;
@@ -300,6 +329,7 @@
 		flex: 1 1 auto;
 		min-height: 0;
 		overflow-y: auto;
+		padding: var(--space-3);
 	}
 
 	.decl-block {

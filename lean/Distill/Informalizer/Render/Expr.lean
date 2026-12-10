@@ -150,6 +150,10 @@ private partial def premises (e : Expr) (acc : Array Expr := #[]) : MetaM (Array
     if !b.hasLooseBVars && (← isProp a) then premises b (acc.push a) else return (acc, e)
   | _ => return (acc, e)
 
+/-- Wraps `t` in math parentheses if its outer precedence `prec` is lower than `needed`. -/
+def wrapMathPrec (t : Text) (prec needed : Nat) : Text :=
+  if prec < needed then Text.math "(" ++ t ++ Text.math ")" else t
+
 mutual
 
 /-- `e` as a phrase of the kind named `kind`, from the first translator of that kind for its head
@@ -208,6 +212,83 @@ partial def noun (t : Expr) : RenderM Noun := do
     mention t
     return { singular := "term", plural := "terms", qualifier := " of type " ++ (← exprCode t) }
 
+/-- Looks up concept definition + Lean metadata for a hoverable mathematical operator. -/
+partial def operatorAtom (conceptDecl : Name) (title : String) : RenderM AtomInfo := do
+  let summary? := (← (mkRenderer ()).phrase? Concept (mkConst conceptDecl)).map (·.definition.toMarkup)
+  constAtomInfo .definition title conceptDecl summary?
+
+/-- Binary operator in interactive mode, with optional hover atom on the operator symbol. -/
+private partial def interactiveInfix (opTex : String) (atom? : Option (Name × String))
+    (prec lhs rhs : Nat) (a b : Expr) : RenderM (Option (Text × Nat)) := do
+  let some (ta, pa) ← interactiveMath a | return none
+  let some (tb, pb) ← interactiveMath b | return none
+  let opText ← match atom? with
+    | some (decl, title) =>
+      let info ← operatorAtom decl title
+      pure (Text.atom info (Text.math opTex))
+    | none => pure (Text.math opTex)
+  return some (wrapMathPrec ta pa lhs ++ opText ++ wrapMathPrec tb pb rhs, prec)
+
+/-- Renders `e` as interactive rich math `Text` where mathematical operators (`∈`, `∉`, `⊆`, `∩`, `∪`)
+carry IR-originating `Text.atom` metadata for hover definitions. Returns `(text, outerPrec)`. -/
+partial def interactiveMath (e : Expr) : RenderM (Option (Text × Nat)) := do
+  let e := e.consumeMData
+  if e.isAppOfArity ``Membership.mem 5 then
+    return ← interactiveInfix "\\in" (some (``Distill.Set.mem, "set membership")) 50 51 51
+      (e.getArg! 4) (e.getArg! 3)
+  if e.isAppOfArity ``Not 1 then
+    if let some (set, x) := membership? e.appArg! then
+      return ← interactiveInfix "\\notin" (some (``Distill.Set.mem, "set membership")) 50 51 51
+        x set
+    let some (tp, pp) ← interactiveMath e.appArg! | return none
+    return some (Text.math "\\neg " ++ wrapMathPrec tp pp 40, 40)
+  if e.isAppOfArity ``HasSubset.Subset 4 then
+    return ← interactiveInfix "\\subseteq" (some (``Distill.Set.Subset, "subset")) 50 51 51
+      (e.getArg! 2) (e.getArg! 3)
+  if e.isAppOfArity ``Inter.inter 4 then
+    let a := e.getArg! 2
+    let lhs := if a.consumeMData.isAppOf ``Inter.inter then 70 else 71
+    return ← interactiveInfix "\\cap" (some (``Distill.Set.Intersection, "intersection")) 70 lhs 71
+      a (e.getArg! 3)
+  if e.isAppOfArity ``Union.union 4 then
+    let a := e.getArg! 2
+    let lhs := if a.consumeMData.isAppOf ``Union.union then 65 else 71
+    return ← interactiveInfix "\\cup" (some (``Distill.Set.Union, "union")) 65 lhs 71
+      a (e.getArg! 3)
+  if e.isAppOfArity ``Eq 3 then
+    return ← interactiveInfix "=" none 50 51 51 (e.getArg! 1) (e.getArg! 2)
+  if e.isAppOfArity ``And 2 then
+    return ← interactiveInfix "\\land" none 35 36 35 (e.getArg! 0) (e.getArg! 1)
+  if e.isAppOfArity ``Or 2 then
+    return ← interactiveInfix "\\lor" none 30 31 30 (e.getArg! 0) (e.getArg! 1)
+  match e with
+  | .forallE n a b bi =>
+    if !b.hasLooseBVars && (← isProp a) then
+      return ← interactiveInfix "\\to" none 25 26 25 a b
+    if (← isProp a) || !(← isProp e) then return none
+    withLocalDecl n bi a fun x => do
+      let body := b.instantiate1 x
+      let name := nameTex n
+      if let .forallE _ p q _ := body.consumeMData then
+        if let some (set, elem) := membership? p then
+          if elem == x && !q.hasLooseBVars && !set.containsFVar x.fvarId! then
+            let some (ts, ps) ← interactiveMath set | return none
+            let some (tq, _) ← interactiveMath q | return none
+            let opInfo ← operatorAtom ``Distill.Set.mem "set membership"
+            return some (Text.math s!"\\forall {name}" ++ Text.atom opInfo (Text.math "\\in") ++
+              wrapMathPrec ts ps 51 ++ Text.math ",\\ " ++ tq, 0)
+      let some (tb, _) ← interactiveMath body | return none
+      return some (Text.math s!"\\forall {name},\\ " ++ tb, 0)
+  | _ =>
+    return (← math e).map fun m => (m.text, m.prec)
+
+/-- Renders `e` as interactive math `Text` when `(← read).interactive` is true, else plain `Math.text`. -/
+partial def mathText? (e : Expr) : RenderM (Option Text) := do
+  if (← read).interactive then
+    return (← interactiveMath e).map (·.1)
+  else
+    return (← math e).map (·.text)
+
 /-- The proposition `e` as a clause: in words if a translator has them, else as a formula, else
 as Lean code. -/
 partial def prose (e : Expr) : RenderM Prose := do
@@ -215,8 +296,8 @@ partial def prose (e : Expr) : RenderM Prose := do
   if let some p ← (mkRenderer ()).phrase? Prose e then return p
   if e.isForall then
     if let some p ← proseForall e then return p
-  match ← math e with
-  | some m => return { text := m.text }
+  match ← mathText? e with
+  | some t => return { text := t }
   | none =>
     mention e
     return { text := ← exprCode e }
@@ -246,8 +327,15 @@ private partial def quantified (a : Expr) (xs : Array Expr) (body : Expr) : Rend
   if let (#[x], .forallE _ p q _) := (xs, body.consumeMData) then
     if let some (set, elem) := membership? p then
       if elem == x && !q.hasLooseBVars && !set.containsFVar x.fvarId! then
-        if let some m ← math set then
-          let name := nameTex (← x.fvarId!.getUserName)
+        let name := nameTex (← x.fvarId!.getUserName)
+        if (← read).interactive then
+          if let some (ts, ps) ← interactiveMath set then
+            let opInfo ← operatorAtom ``Distill.Set.mem "set membership"
+            return {
+              text := "for every " ++ Text.math name ++ Text.atom opInfo (Text.math "\\in") ++
+                wrapMathPrec ts ps 51 ++ ", " ++ (← prose q).text
+              simple := false }
+        else if let some m ← math set then
           return {
             text := "for every " ++ Text.math s!"{name} \\in {m.at 51}" ++ ", " ++ (← prose q).text
             simple := false }

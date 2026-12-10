@@ -129,9 +129,16 @@ private def groupClause (g : ObjectGroup) : RenderM (Option Text) := do
   if let #[property] := first.properties then
     if let some (set, .fvar x) := membership? (← instantiateMVars property.prop.expr) then
       if x == first.fvar && !set.containsFVar x then
-        if let some m ← Render.math set then
+        let lhsTex := ", ".intercalate (objects.toList.map name)
+        if (← read).interactive then
+          if let some (ts, ps) ← Render.interactiveMath set then
+            let opInfo ← Render.operatorAtom ``Distill.Set.mem "set membership"
+            return some <|
+              "let " ++ Text.math lhsTex ++ Text.atom opInfo (Text.math "\\in") ++
+                Render.wrapMathPrec ts ps 51
+        else if let some m ← Render.math set then
           return some <|
-            "let " ++ Text.math s!"{", ".intercalate (objects.toList.map name)} \\in {m.at 51}"
+            "let " ++ Text.math s!"{lhsTex} \\in {m.at 51}"
   let noun ← Render.noun type
   let names := objects.toList.map fun o => Text.math (name o)
   -- One noun phrase describes the whole group, so its words have to fit every object in it.
@@ -218,10 +225,20 @@ structure HypContext where
   value? : Option String := none
   deriving Inhabited, Repr, FromJson, ToJson
 
+/-- A merged English context item (statement-style binder merging) linked many-to-many to the
+Lean hypothesis names it represents. -/
+structure EnglishContextItem where
+  id : String
+  text : Text
+  isProp : Bool
+  leanNames : Array String
+  deriving Inhabited, Repr, FromJson, ToJson
+
 /-- A structured proof goal in both Lean and English (for the dual-language InfoView). -/
 structure GoalContext where
   tag : String
   hypotheses : Array HypContext
+  englishItems : Array EnglishContextItem := #[]
   targetLean : String
   targetEnglish : Text
   englishSummary : Text
@@ -330,10 +347,97 @@ def renderGoalContextInLCtx (decls : Array LocalDecl) (target : Expr) (tag : Nam
       isProp := isP
       value? := val?
     }
+  -- Build statement-style merged English context items with many-to-many Lean name links.
+  let findDeclName (fvar : FVarId) : Option String :=
+    (visible.find? (·.fvarId == fvar)).map fun d => toString d.userName.eraseMacroScopes
+  let renderGroupContext (g : ObjectGroup) : RenderM (Option Text) := do
+    let om := (← read).omitted
+    let objects := g.objects.filter (!om.contains ·.fvar)
+    let some first := objects[0]? | return none
+    let type ← instantiateMVars first.type.expr
+    if first.binderInfo.isInstImplicit then
+      mention type
+      return some ("instance of " ++ (← exprCode type))
+    let name (o : MathObject) := nameTex o.name
+    if let .fvar t := type.consumeMData then
+      if (← read).plainElements && om.contains t && first.properties.isEmpty &&
+          first.value?.isNone then
+        let names := objects.toList.map fun o => Text.math (name o)
+        return some (match names with
+          | [n] => n ++ " is arbitrary"
+          | _ => Text.joinAnd names ++ " are arbitrary")
+    if let some value := first.value? then
+      let value ← instantiateMVars value.expr
+      match ← Render.mathText? value with
+      | some mt => return some (Text.math s!"{name first} =" ++ mt)
+      | none =>
+        mention value
+        return some (Text.math (name first) ++ " = " ++ (← exprCode value))
+    -- "$x, y \in A$": the set says what the objects are, so their type is omitted.
+    if let #[property] := first.properties then
+      if let some (set, .fvar x) := membership? (← instantiateMVars property.prop.expr) then
+        if x == first.fvar && !set.containsFVar x then
+          let lhsTex := ", ".intercalate (objects.toList.map name)
+          if let some (ts, ps) ← Render.interactiveMath set then
+            let opInfo ← Render.operatorAtom ``Distill.Set.mem "set membership"
+            return some (Text.math lhsTex ++ Text.atom opInfo (Text.math "\\in") ++
+              Render.wrapMathPrec ts ps 51)
+    let noun ← Render.noun type
+    let names := objects.toList.map fun o => Text.math (name o)
+    let mut described ← objects.mapM (describe · (words := true))
+    let shared := described[0]!
+    unless described.all fun d =>
+        d.adjectives == shared.adjectives && d.accessories == shared.accessories do
+      described ← objects.mapM (describe · (words := false))
+    let { adjectives, accessories, .. } := described[0]!
+    let article := (adjectives[0]?.map (·.article)).getD noun.article
+    let adjectives := String.join (adjectives.toList.map (s!"{·.text} "))
+    let mut clause := match names with
+      | [n] => n ++ s!" is {article} {adjectives}{noun.singular}" ++ noun.qualifier
+      | _ => Text.joinAnd names ++ s!" are {adjectives}{noun.plural}" ++ noun.qualifier
+    unless accessories.isEmpty do
+      clause := clause ++ " with " ++ Text.joinAnd (accessories.toList.map (·.text))
+    let clauses := described.flatMap (·.clauses)
+    unless clauses.isEmpty do
+      clause := clause ++ " such that " ++ Text.joinAnd clauses.toList
+    return some clause
+  let mut englishItems : Array EnglishContextItem := #[]
+  for (g, gi) in groups.zipIdx do
+    let text? ← (renderGroupContext g).run
+      { omitted, plainElements := true, interactive := true } |>.run' {}
+    if let some text := text? then
+      let mut leanNames : Array String := #[]
+      for o in g.objects do
+        if !omitted.contains o.fvar then
+          let nm := toString o.name.eraseMacroScopes
+          unless leanNames.contains nm do leanNames := leanNames.push nm
+          for prop in o.properties do
+            if let some hFvar := prop.hyp? then
+              if let some hNm := findDeclName hFvar then
+                unless leanNames.contains hNm do leanNames := leanNames.push hNm
+      englishItems := englishItems.push {
+        id := s!"obj-{gi}"
+        text
+        isProp := false
+        leanNames
+      }
+  for (h, hi) in hypotheses.zipIdx do
+    let text ← (do return (← Render.prose (← instantiateMVars h.prop.expr)).text).run
+      { omitted, plainElements := true, interactive := true } |>.run' {}
+    let leanNames := match h.hyp?.bind findDeclName with
+      | some nm => #[nm]
+      | none => #[]
+    englishItems := englishItems.push {
+      id := s!"hyp-{hi}"
+      text
+      isProp := true
+      leanNames
+    }
   let tagStr := if tag.isAnonymous || tag.hasMacroScopes then "" else toString tag
   return {
     tag := tagStr
     hypotheses := hypContexts
+    englishItems
     targetLean
     targetEnglish
     englishSummary := summary
@@ -637,20 +741,9 @@ private def because (pc : ProofContext) (reasons : Array Reason) (conclusion : A
 
 /-- An untranslated Lean step: what it is, and what it proves or leaves to prove. -/
 private def untranslatedText (ir : ProofIR) (n : Nat) : RenderM Text := do
-  let interactive := (← read).interactive
   let some node := ir.node? n | return renderUntranslated ir #[]
   let rawSource := syntaxFirstLine node.stx
-  let source : Text :=
-    if interactive then
-      let info : AtomInfo := {
-        kind := .tactic
-        title := rawSource
-        leanName? := some (toString node.elaborator)
-        leanSignature? := some rawSource
-      }
-      Text.atom info (Text.code rawSource)
-    else
-      Text.code rawSource
+  let source : Text := Text.code rawSource
   let target (g : MVarId) : RenderM (Option Text) := do
     let some gi := ir.goal? g | return none
     let t ← instantiateMVars gi.target
@@ -1122,18 +1215,50 @@ private partial def renderInteractiveBlock (declName : String) (pc : ProofContex
     | .split kind branches =>
       let goals := branches.filterMap (·.body.goal?.map (·.prop.expr))
       let sameGoals := goals.size > 1 && goals.all (· == goals[0]!)
-      let mut branchSteps : Array InteractiveStep := #[]
+      -- Collect parent goal hypotheses so untranslated `cases` branches can name their new assumptions.
+      let parentHyps : FVarIdSet := Id.run do
+        let mut set : FVarIdSet := {}
+        if let some n0 := s.origin.nodes[0]? then
+          if let some node := pc.ir.node? n0 then
+            if let some g0 := node.goalsBefore[0]? then
+              if let some gi := pc.ir.goal? g0 then
+                for h in gi.context do set := set.insert h
+        return set
+      -- Flatten split branches directly into the parent list (like Rudin's expandable proofs) so
+      -- collapsed proofs always read as self-contained statements without dangling wrappers.
       for branch in branches, bi in [0:branches.size] do
         let bPath := segPath ++ [.branch bi]
         let bNodes := match firstNodes branch.body.steps with
           | #[] => s.origin.nodes
           | nodes => nodes
-        let header? ← branchText kind bi branch sameGoals
-        let headerText := header?.getD (if bi == 0 then "First case." else "Next case.")
-        let bAnnounced? := if header?.isSome && branch.assumptions.isEmpty && !sameGoals
+        let mut header? ← branchText kind bi branch sameGoals
+        let mut inferredAssumptions := false
+        if sameGoals && branch.assumptions.isEmpty then
+          -- Inspect new Prop hypotheses introduced in this branch's initial goal.
+          let mut newProps : Array Text := #[]
+          if let some bn0 := bNodes[0]? then
+            if let some bNode := pc.ir.node? bn0 then
+              if let some bg0 := bNode.goalsBefore[0]? then
+                if let some bgi := pc.ir.goal? bg0 then
+                  let lctx ← getLCtx
+                  for h in bgi.context do
+                    if !parentHyps.contains h then
+                      if let some d := lctx.find? h then
+                        if !d.isAuxDecl && (← try isProp d.type catch _ => pure false) then
+                          let pt := (← Render.prose (← instantiateMVars d.type)).text
+                          newProps := newProps.push ("that " ++ pt)
+          if !newProps.isEmpty then
+            inferredAssumptions := true
+            let lead : Text := if bi == 0 then "First, suppose " else "Now suppose instead "
+            header? := some (lead ++ Text.joinAnd newProps.toList ++ ".")
+          else if let some goal := branch.body.goal? then
+            let goalText := (← Render.prose (← instantiateMVars goal.prop.expr)).text
+            header? := some (s!"Case {bi + 1}: we show that " ++ goalText ++ ".")
+        let headerText := header?.getD (s!"Case {bi + 1}.")
+        let bAnnounced? := if header?.isSome && branch.assumptions.isEmpty && !sameGoals && !inferredAssumptions
           then branch.body.goal?.map (·.prop.expr) else none
         let (children, g) ← renderInteractiveBlock declName pc branch.body bPath bAnnounced?
-        branchSteps := branchSteps.push {
+        out := out.push {
           id := makeDocumentId declName bPath
           kind := "branch"
           text := headerText
@@ -1145,22 +1270,6 @@ private partial def renderInteractiveBlock (declName : String) (pc : ProofContex
           hasExpansion := false
         }
         gapped := gapped || g
-      let splitSummary : Text := match kind with
-        | .iff => "We prove both directions."
-        | .conjunction => "We prove each part separately."
-        | .cases _ => "We consider each case."
-        | .induction _ => "We proceed by induction."
-      out := out.push {
-        id := stepId
-        kind := "split"
-        text := splitSummary
-        leanSpans := spans
-        originRelation := rel
-        nodeIds := s.origin.nodes
-        tactic?
-        children := branchSteps
-        hasExpansion := exp
-      }
       place := {}
       continue
     | .gap .. =>
