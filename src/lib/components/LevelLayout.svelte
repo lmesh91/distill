@@ -6,6 +6,7 @@
 
 	let {
 		title,
+		outputTitle = 'Proof context',
 		toolbar,
 		help,
 		goal,
@@ -16,6 +17,7 @@
 		translation
 	}: {
 		title: string;
+		outputTitle?: string;
 		toolbar?: Snippet;
 		help?: Snippet;
 		goal: Snippet;
@@ -61,7 +63,7 @@
 	);
 	const rows = $derived(
 		[
-			`minmax(${editorMin}px, ${editorHeight ? `${editorHeight}px` : '3fr'})`,
+			`minmax(${editorMin}px, ${editorHeight ? `${editorHeight}px` : '2.2fr'})`,
 			'auto',
 			'auto',
 			`minmax(${outputMin}px, 1fr)`
@@ -189,7 +191,7 @@
 				bind:this={outputPane}
 				bind:offsetHeight={outputSize}
 			>
-				<h2 id={`${id}-output`}>Lean output</h2>
+				<h2 id={`${id}-output`}>{outputTitle}</h2>
 				<div class="panel-body">{@render output()}</div>
 			</section>
 		</div>
@@ -253,6 +255,7 @@
 
 	.toolbar {
 		display: flex;
+		flex-wrap: wrap;
 		grid-column: 2;
 		justify-self: end;
 		align-items: center;

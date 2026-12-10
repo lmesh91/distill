@@ -1,18 +1,25 @@
 <script lang="ts">
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import { navigating } from '$app/state';
+	import { resolve } from '$app/paths';
 	import { playSound } from '$lib/audio/player';
 	import LeanEditor from '$lib/components/LeanEditor.svelte';
 	import LevelLayout from '$lib/components/LevelLayout.svelte';
-	import LeanResults from '$lib/components/LeanResults.svelte';
 	import LevelComplete from '$lib/components/LevelComplete.svelte';
-	import { resolve } from '$app/paths';
+	import ProofContext from '$lib/components/ProofContext.svelte';
+	import ProofView from '$lib/components/ProofView.svelte';
 	import RichText from '$lib/components/RichText.svelte';
 	import SaveStatus from '$lib/components/SaveStatus.svelte';
 	import ProofCheckStatus from '$lib/components/ProofCheckStatus.svelte';
 	import { createProofChecker, type ProofCheckState } from '$lib/levels/proofCheck';
 	import { formatDuration, levelScore, type LevelScore } from '$lib/levels/score';
-	import type { Diagnostic, LineTranslation } from '$lib/lean/client';
+	import type {
+		DocumentInspection,
+		GoalAtResult,
+		InteractiveStep,
+		LineTranslation,
+		RpcSpan
+	} from '$lib/lean/client';
 	import {
 		createAutosaver,
 		saveLevelCode,
@@ -25,10 +32,19 @@
 	let { data }: PageProps = $props();
 	let code = $state(untrack(() => data.initialCode));
 	let status = $state('Connecting…');
-	let diagnostics = $state<Diagnostic[]>([]);
+	let inspection = $state<DocumentInspection | null>(null);
 	let translatedLines = $state<LineTranslation[]>([]);
 	let translationError = $state(false);
+	let goalAt = $state<GoalAtResult | null>(null);
+	let goalLoading = $state(false);
+	let cursorPos = $state<{ line: number; character: number }>({ line: 0, character: 0 });
+	let hoveredSpans = $state<RpcSpan[]>([]);
+	let selectedStep = $state<InteractiveStep | null>(null);
+	let syncScroll = $state(true);
+
 	let leanEditor = $state<LeanEditor>();
+	let proofView = $state<ProofView>();
+
 	// the post-completion dialog, opened when a proof check is accepted
 	let showCompletion = $state(false);
 	// set once a check is accepted here, so the completed note shows without reloading the page
@@ -53,13 +69,57 @@
 	const checking = $derived(check.kind === 'waiting' || check.kind === 'running');
 	const canCheck = $derived(!loadingLevel && !checking && code.trim().length > 0);
 
+	const highlightedSpans = $derived(
+		hoveredSpans.length > 0 ? hoveredSpans : (selectedStep?.leanSpans ?? [])
+	);
+
+	let goalTimer: ReturnType<typeof setTimeout> | undefined;
+	let goalReqSeq = 0;
+
+	function refreshGoalAt(line: number, character: number, immediate = false) {
+		clearTimeout(goalTimer);
+		const run = async () => {
+			if (!leanEditor) return;
+			const seq = ++goalReqSeq;
+			goalLoading = true;
+			const res = await leanEditor.goalAt(line, character);
+			if (seq !== goalReqSeq) return;
+			goalLoading = false;
+			if (res) goalAt = res;
+		};
+		if (immediate) {
+			void run();
+		} else {
+			goalTimer = setTimeout(() => void run(), 120);
+		}
+	}
+
+	function handleCursor(pos: { line: number; character: number }) {
+		cursorPos = pos;
+		selectedStep = null;
+		refreshGoalAt(pos.line, pos.character);
+	}
+
+	function handleSelectStep(step: InteractiveStep) {
+		selectedStep = step;
+		const span = step.leanSpans[0];
+		if (span) {
+			cursorPos = { line: span.startLine, character: span.startChar };
+			leanEditor?.goTo(span.startLine, span.startChar);
+			refreshGoalAt(span.startLine, span.startChar, true);
+		}
+	}
+
 	function checkProof() {
 		if (!canCheck || checker.checking) return;
 		playSound('click');
 		void checker.check(data.level.slug, code);
 	}
 
-	onDestroy(() => checker.cancel());
+	onDestroy(() => {
+		clearTimeout(goalTimer);
+		checker.cancel();
+	});
 
 	// the code the autosaver last saw, so loading a level's code isn't saved back as an edit
 	let lastSeenCode = untrack(() => data.initialCode);
@@ -79,7 +139,10 @@
 		lastSeenCode = data.initialCode;
 		saveState = loadedSaveState(data.lastSavedAt);
 		status = 'Connecting…';
-		diagnostics = [];
+		inspection = null;
+		goalAt = null;
+		selectedStep = null;
+		hoveredSpans = [];
 		checker.cancel();
 		translatedLines = [];
 		translationError = false;
@@ -159,17 +222,22 @@
 	<h2>Build your proof</h2>
 	<p>
 		Write a Lean proof of the target statement in the editor. Replace any
-		<code>sorry</code> placeholders with your own proof steps. Lean checks your code as you type; use
-		the Lean output to work through errors and unfinished goals.
+		<code>sorry</code> placeholders with your own proof steps. Type backslash abbreviations like
+		<code>\in</code> or <code>\sub</code> for Unicode symbols, hover wavy underlines for errors, and use
+		the Proof context panel to inspect goals in both English and Lean.
 	</p>
-	<p>When you’re ready, select Check proof to verify that your proof solves the level’s goal.</p>
+	<p>When you’re ready, select Check proof in the top right to verify your solution.</p>
 {/snippet}
 
-<LevelLayout title={data.level.title} help={proofHelp}>
+<LevelLayout title={data.level.title} outputTitle="Proof context" help={proofHelp}>
 	{#snippet toolbar()}
+		<ProofCheckStatus {check} />
 		{#if data.level.type !== 'from-scratch' && data.level.hints.length > 0}
 			<button class="button small" type="button">Hints</button>
 		{/if}
+		<button class="check-proof" type="button" disabled={!canCheck} onclick={checkProof}>
+			Check proof
+		</button>
 	{/snippet}
 
 	{#snippet goal()}
@@ -203,11 +271,19 @@
 				bind:this={leanEditor}
 				bind:value={code}
 				lockedLines={data.lockedLines}
+				{highlightedSpans}
 				onstatus={(nextStatus) => (status = nextStatus)}
-				ondiagnostics={(nextDiagnostics) => (diagnostics = nextDiagnostics)}
-				ontranslation={(lines) => {
-					translationError = lines === null;
-					translatedLines = lines ?? [];
+				oninspection={(nextInspection) => {
+					inspection = nextInspection;
+					translationError = nextInspection === null;
+					translatedLines = nextInspection?.lines ?? [];
+					if (nextInspection) {
+						refreshGoalAt(cursorPos.line, cursorPos.character, true);
+					}
+				}}
+				oncursor={handleCursor}
+				onscrollline={(line) => {
+					if (syncScroll) proofView?.scrollToLeanLine(line);
 				}}
 			>
 				{#snippet titleBar()}
@@ -217,34 +293,36 @@
 		{/key}
 	{/snippet}
 
-	{#snippet actions()}
-		<button class="check-proof" type="button" disabled={!canCheck} onclick={checkProof}>
-			Check proof
-		</button>
-		<ProofCheckStatus {check} />
-	{/snippet}
-
 	{#snippet output()}
-		<LeanResults
+		<ProofContext
+			{goalAt}
+			loading={goalLoading}
 			{status}
-			{diagnostics}
-			onselect={(line, character) => leanEditor?.goTo(line, character)}
+			resolveAtom={(kind, leanName, title) =>
+				leanEditor?.resolveAtom(kind, leanName, title) ?? Promise.resolve(null)}
+			theoremLevels={data.theoremLevels}
 		/>
 	{/snippet}
 
 	{#snippet translation()}
-		{#if translationError}
-			<p role="status">Translation unavailable. Ensure you import Distill as your first line.</p>
-		{/if}
-		<ol class="translation">
-			{#each translatedLines as { line, english }, index (index)}
-				<li>
-					<span class="line-number">{line + 1}</span><span class="english"
-						><RichText parts={english} /></span
-					>
-				</li>
-			{/each}
-		</ol>
+		<ProofView
+			bind:this={proofView}
+			bind:syncScroll
+			{inspection}
+			fallbackLines={translatedLines}
+			{translationError}
+			activeLine={cursorPos.line}
+			selectedStepId={selectedStep?.id ?? null}
+			onhoverSpans={(spans) => (hoveredSpans = spans)}
+			onselectStep={handleSelectStep}
+			onscrollLine={(line) => {
+				if (syncScroll) leanEditor?.scrollToLine(line);
+			}}
+			resolveAtom={(kind, leanName, title) =>
+				leanEditor?.resolveAtom(kind, leanName, title) ?? Promise.resolve(null)}
+			expandStep={(decl, stepId) => leanEditor?.expandStep(decl, stepId) ?? Promise.resolve([])}
+			theoremLevels={data.theoremLevels}
+		/>
 	{/snippet}
 </LevelLayout>
 
@@ -276,18 +354,20 @@
 
 <style>
 	.check-proof {
-		padding: 0.5rem 1rem;
+		padding: 0.42rem 0.9rem;
 		border: 2px solid var(--color-border, #1b1b1f);
 		border-radius: var(--radius, 6px);
 		background: var(--color-brand, #1a6db8);
 		color: #fff;
 		font: inherit;
+		font-size: var(--text-sm);
 		font-weight: var(--weight-bold, 650);
 		cursor: pointer;
+		white-space: nowrap;
 	}
 
 	.check-proof:not(:disabled):hover {
-		filter: brightness(0.9);
+		filter: brightness(0.92);
 	}
 
 	.check-proof:disabled {
@@ -368,31 +448,5 @@
 		padding-left: var(--space-3);
 		border-left: 3px solid var(--color-border);
 		white-space: pre-wrap;
-	}
-
-	.translation {
-		margin: 0;
-		padding: 0;
-		list-style: none;
-	}
-
-	.translation li {
-		display: flex;
-		gap: var(--space-3);
-		margin-bottom: var(--space-2);
-	}
-
-	.line-number {
-		flex: none;
-		min-width: 1.5rem;
-		color: var(--color-text-subtle);
-		font-family: var(--font-body);
-		font-variant-numeric: tabular-nums;
-		text-align: right;
-	}
-
-	.english {
-		min-width: 0;
-		overflow-wrap: anywhere;
 	}
 </style>
