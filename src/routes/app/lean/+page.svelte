@@ -418,10 +418,12 @@ theorem two_plus_two : 2 + 2 = 4 := by
 
 	.editor-column {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		grid-template-rows: minmax(0, 1.8fr) minmax(10rem, 1fr);
 		gap: var(--space-3);
 		min-width: 0;
 		min-height: 0;
+		overflow: hidden;
 	}
 
 	.editor-column.hidden {
@@ -436,7 +438,9 @@ theorem two_plus_two : 2 + 2 = 4 := by
 	.editor-pane {
 		display: flex;
 		flex-direction: column;
+		min-width: 0;
 		min-height: 0;
+		overflow: hidden;
 	}
 
 	.panel {

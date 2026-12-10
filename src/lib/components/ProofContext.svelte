@@ -107,8 +107,7 @@
 					{#if activeGoals.length > 1 || goal.tag}
 						<header class="goal-header">
 							<span class="goal-index">
-								Goal {index + 1}{#if activeGoals.length > 1}
-									of {activeGoals.length}{/if}
+								Goal {index + 1}{activeGoals.length > 1 ? ` of ${activeGoals.length}` : ''}
 							</span>
 							{#if goal.tag}
 								<code class="case-tag">case {goal.tag}</code>
