@@ -226,7 +226,13 @@ private partial def interactiveInfix (opTex : String) (atom? : Option (Name × S
     | some (decl, title) =>
       let info ← operatorAtom decl title
       pure (Text.atom info (Text.math opTex))
-    | none => pure (Text.math opTex)
+    | none =>
+      -- Preserve standard TeX spacing (`\;` for relations, `\:` for binary connectives) when an
+      -- operator is rendered as its own KaTeX segment beside interactive operator atoms.
+      let spaced :=
+        if opTex == "=" || opTex == "\\to" then s!"\\;{opTex}\\;"
+        else s!"\\:{opTex}\\:"
+      pure (Text.math spaced)
   return some (wrapMathPrec ta pa lhs ++ opText ++ wrapMathPrec tb pb rhs, prec)
 
 /-- Renders `e` as interactive rich math `Text` where mathematical operators (`∈`, `∉`, `⊆`, `∩`, `∪`)
