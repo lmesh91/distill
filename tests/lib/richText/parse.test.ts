@@ -70,3 +70,32 @@ test('translated parts keep their math and code without reparsing', () => {
 		]
 	);
 });
+
+test('segmentsFromParts preserves nested semantic atoms and their children', () => {
+	assert.deepEqual(
+		segmentsFromParts([
+			{ kind: 'text', text: 'By ' },
+			{
+				kind: 'atom',
+				atom: { kind: 'theorem', title: 'subset_rfl', leanName: 'Distill.subset_rfl' },
+				children: [
+					{ kind: 'text', text: 'reflexivity of ' },
+					{ kind: 'math', text: '\\subseteq' }
+				]
+			},
+			{ kind: 'text', text: '.' }
+		]),
+		[
+			{ kind: 'text', text: 'By ' },
+			{
+				kind: 'atom',
+				atom: { kind: 'theorem', title: 'subset_rfl', leanName: 'Distill.subset_rfl' },
+				children: [
+					{ kind: 'text', text: 'reflexivity of ' },
+					{ kind: 'math', tex: '\\subseteq', display: false }
+				]
+			},
+			{ kind: 'text', text: '.' }
+		]
+	);
+});

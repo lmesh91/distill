@@ -32,6 +32,9 @@ structure Config where
   /-- Whether to verify the presentation before rendering it. Only for measuring and debugging
   the other stages: without it nothing checks that the English says what the Lean says. -/
   verify : Bool := true
+  /-- Whether to emit interactive `Text.atom` spans (for hover cards) instead of inline
+  parenthetical definitions and theorem statements. -/
+  interactive : Bool := false
 
 /-- A proof at every stage of the pipeline. -/
 structure Informalized where
@@ -72,23 +75,25 @@ def informalize (ir : ProofIR) (config : Config := {}) : MetaM Informalized := i
 where k (direct : PresentedDecl) : MetaM Informalized := do
   unless config.verify do
     let (presented, skipped) ← normalize ir direct
-    return { ir, presented, verification? := none, skipped, english := ← render ir presented }
+    return { ir, presented, verification? := none, skipped,
+             english := ← render ir presented config.interactive }
   -- The usual case: every pass is right, and one check of the result shows it.
   let (presented, skipped) ← normalize ir direct
   let verification ← verify ir presented
   if verification.ok then
-    return { ir, presented, verification? := verification, skipped, english := ← render ir presented }
+    return { ir, presented, verification? := verification, skipped,
+             english := ← render ir presented config.interactive }
   let verification ← verify ir direct
   unless verification.ok do
     let english ← match verification.statement with
       | .failed _ => renderQuoted ir direct
-      | _ => renderStatementOnly ir direct
+      | _ => renderStatementOnly ir direct config.interactive
     return { ir, presented := direct, verification? := verification, skipped := #[], english }
   -- Some pass is wrong: run them again, checking after each one.
   let (presented, skipped) ← normalize ir direct fun d => return (← verify ir d).failure?
   return {
     ir, presented, verification? := ← verify ir presented, skipped
-    english := ← render ir presented }
+    english := ← render ir presented config.interactive }
 
 /-- The context to run the pipeline's `MetaM` stages in for the proofs of a command's InfoTree:
 the environment after the command (or `env?`), and the command's namespace, open declarations
@@ -108,11 +113,11 @@ def untranslated (ir : ProofIR) : Informalized :=
 /-- Informalizes every proof in the InfoTree of an elaborated command. Like extraction, it does
 not fail because of the proofs it is given: a proof the pipeline fails on is shown as
 `untranslated`. -/
-def informalizeTree (tree : InfoTree) (env? : Option Environment := none) :
+def informalizeTree (tree : InfoTree) (env? : Option Environment := none) (config : Config := {}) :
     IO (Array Informalized) := do
   let some ctx := commandContext? tree env? | return #[]
   let proofs ← try extractProofs tree catch _ => pure #[]
   proofs.mapM fun ir => do
-    try ctx.runMetaM {} (informalize ir) catch _ => return untranslated ir
+    try ctx.runMetaM {} (informalize ir config) catch _ => return untranslated ir
 
 end Distill.Informalizer

@@ -50,6 +50,25 @@ def roleLabel : DeclRole → String
   | .lemma => "Lemma"
   | .example => "Example"
 
+/-- Splits a trailing parenthetical explanation from a citation label, e.g.
+`"extensionality for sets (two sets are equal ...)"` → `("extensionality for sets", some "two sets are equal ...")`. -/
+private def splitParenthetical (s : String) : String × Option String :=
+  match s.splitOn " (" with
+  | [head, tail] =>
+    if tail.endsWith ")" then
+      (head.trimAscii.toString, some (tail.dropEnd 1 |>.trimAscii.toString))
+    else (s, none)
+  | _ => (s, none)
+
+/-- Short display name for a Lean constant, keeping up to the last two components if deeply nested. -/
+def shortConstName (decl : Name) : String :=
+  let s := toString decl
+  let parts := s.splitOn "."
+  if parts.length ≤ 2 then s
+  else
+    let tail := parts.drop (parts.length - 2)
+    ".".intercalate tail
+
 /-! ## Statements -/
 
 /-- How the properties of one object are said where it is introduced. -/
@@ -110,9 +129,16 @@ private def groupClause (g : ObjectGroup) : RenderM (Option Text) := do
   if let #[property] := first.properties then
     if let some (set, .fvar x) := membership? (← instantiateMVars property.prop.expr) then
       if x == first.fvar && !set.containsFVar x then
-        if let some m ← Render.math set then
+        let lhsTex := ", ".intercalate (objects.toList.map name)
+        if (← read).interactive then
+          if let some (ts, ps) ← Render.interactiveMath set then
+            let opInfo ← Render.operatorAtom ``Distill.Set.mem "set membership"
+            return some <|
+              "let " ++ Text.math lhsTex ++ Text.atom opInfo (Text.math "\\in") ++
+                Render.wrapMathPrec ts ps 51
+        else if let some m ← Render.math set then
           return some <|
-            "let " ++ Text.math s!"{", ".intercalate (objects.toList.map name)} \\in {m.at 51}"
+            "let " ++ Text.math s!"{lhsTex} \\in {m.at 51}"
   let noun ← Render.noun type
   let names := objects.toList.map fun o => Text.math (name o)
   -- One noun phrase describes the whole group, so its words have to fit every object in it.
@@ -175,20 +201,48 @@ has properties, which are stated where it is introduced. Which
 objects that leaves out is not known before the text is written, so the text is written again
 until none of the objects it leaves out is named.
 -/
-def renderStatement (d : PresentedDecl) : MetaM Text := do
+def renderStatement (d : PresentedDecl) (interactive : Bool := false) : MetaM Text := do
   let implicit := d.objects.flatMap fun g => g.objects.filterMap fun o =>
     if (o.binderInfo == .implicit || o.binderInfo == .strictImplicit) && o.properties.isEmpty
     then some o.fvar else none
   let mut omitted : FVarIdSet := implicit.foldl (·.insert ·) {}
   -- Every round but the last introduces an object more.
   for _ in [0:implicit.size] do
-    let (text, state) ← (statementText d).run { omitted } |>.run {}
+    let (text, state) ← (statementText d).run { omitted, interactive } |>.run {}
     let named := omitted.toList.filter state.mentioned.contains
     if named.isEmpty then return text
     omitted := named.foldl (·.erase ·) omitted
-  (statementText d).run { omitted } |>.run' {}
+  (statementText d).run { omitted, interactive } |>.run' {}
 
 /-! ## Goal states -/
+
+/-- One hypothesis or variable in a structured proof context (both Lean and English). -/
+structure HypContext where
+  name : String
+  leanType : String
+  english : Text
+  isProp : Bool
+  value? : Option String := none
+  deriving Inhabited, Repr, FromJson, ToJson
+
+/-- A merged English context item (statement-style binder merging) linked many-to-many to the
+Lean hypothesis names it represents. -/
+structure EnglishContextItem where
+  id : String
+  text : Text
+  isProp : Bool
+  leanNames : Array String
+  deriving Inhabited, Repr, FromJson, ToJson
+
+/-- A structured proof goal in both Lean and English (for the dual-language InfoView). -/
+structure GoalContext where
+  tag : String
+  hypotheses : Array HypContext
+  englishItems : Array EnglishContextItem := #[]
+  targetLean : String
+  targetEnglish : Text
+  englishSummary : Text
+  deriving Inhabited, Repr, FromJson, ToJson
 
 /-- The objects and hypotheses of a local context, grouped the way a statement's are: objects
 of the same type with nothing said about them share a group, and a hypothesis right after an
@@ -241,6 +295,154 @@ private def goalStateText (groups : Array ObjectGroup) (hypotheses : Array Claim
   sentences := sentences ++ [sentence ("we need to show that " ++ target.text)]
   return Text.intercalate " " sentences
 
+/-- Renders a structured `GoalContext` (Lean + English) from the current `MetaM` local context
+and a goal target expression. Works both for `ProofIR` goals and raw `InfoTree` metavariables. -/
+def renderGoalContextInLCtx (decls : Array LocalDecl) (target : Expr) (tag : Name) :
+    MetaM GoalContext := do
+  let target ← instantiateMVars target
+  let visible := decls.filter fun d => !d.isAuxDecl && !d.binderInfo.isInstImplicit
+  let (groups, hypotheses) ← contextObjects visible
+  let implicit := groups.flatMap fun g => g.objects.filterMap fun o =>
+    if (o.binderInfo == .implicit || o.binderInfo == .strictImplicit) && o.properties.isEmpty
+    then some o.fvar else none
+  let text := goalStateText groups hypotheses target
+  let mut omitted : FVarIdSet := implicit.foldl (·.insert ·) {}
+  let mut summary : Text := .empty
+  let mut done := false
+  for _ in [0:implicit.size] do
+    let (out, state) ← text.run { omitted, plainElements := true, interactive := true } |>.run {}
+    let named := omitted.toList.filter state.mentioned.contains
+    if named.isEmpty then
+      summary := out
+      done := true
+      break
+    omitted := named.foldl (·.erase ·) omitted
+  if !done then
+    summary ← text.run { omitted, plainElements := true, interactive := true } |>.run' {}
+  let targetLean ← exprLeanString target
+  let targetEnglish ←
+    (do return (← Render.prose target).text).run
+      { omitted, plainElements := true, interactive := true } |>.run' {}
+  let mut hypContexts : Array HypContext := #[]
+  for d in visible do
+    let ty ← instantiateMVars d.type
+    let isP ← try isProp ty catch _ => pure false
+    let leanType ← exprLeanString ty
+    let val? ← match d.value? with
+      | some v => some <$> exprLeanString (← instantiateMVars v)
+      | none => pure none
+    let english : Text ←
+      if isP then
+        (do return (← Render.prose ty).text).run
+          { omitted, plainElements := true, interactive := true } |>.run' {}
+      else
+        (do
+          let n ← Render.noun ty
+          return Text.math (nameTex d.userName) ++ s!" is {n.article} {n.singular}" ++ n.qualifier
+        ).run { omitted, plainElements := true, interactive := true } |>.run' {}
+    hypContexts := hypContexts.push {
+      name := toString d.userName.eraseMacroScopes
+      leanType
+      english
+      isProp := isP
+      value? := val?
+    }
+  -- Build statement-style merged English context items with many-to-many Lean name links.
+  let findDeclName (fvar : FVarId) : Option String :=
+    (visible.find? (·.fvarId == fvar)).map fun d => toString d.userName.eraseMacroScopes
+  let renderGroupContext (g : ObjectGroup) : RenderM (Option Text) := do
+    let om := (← read).omitted
+    let objects := g.objects.filter (!om.contains ·.fvar)
+    let some first := objects[0]? | return none
+    let type ← instantiateMVars first.type.expr
+    if first.binderInfo.isInstImplicit then
+      mention type
+      return some ("instance of " ++ (← exprCode type))
+    let name (o : MathObject) := nameTex o.name
+    if let .fvar t := type.consumeMData then
+      if (← read).plainElements && om.contains t && first.properties.isEmpty &&
+          first.value?.isNone then
+        let names := objects.toList.map fun o => Text.math (name o)
+        return some (match names with
+          | [n] => n ++ " is arbitrary"
+          | _ => Text.joinAnd names ++ " are arbitrary")
+    if let some value := first.value? then
+      let value ← instantiateMVars value.expr
+      match ← Render.mathText? value with
+      | some mt => return some (Text.math s!"{name first} =" ++ mt)
+      | none =>
+        mention value
+        return some (Text.math (name first) ++ " = " ++ (← exprCode value))
+    -- "$x, y \in A$": the set says what the objects are, so their type is omitted.
+    if let #[property] := first.properties then
+      if let some (set, .fvar x) := membership? (← instantiateMVars property.prop.expr) then
+        if x == first.fvar && !set.containsFVar x then
+          let lhsTex := ", ".intercalate (objects.toList.map name)
+          if let some (ts, ps) ← Render.interactiveMath set then
+            let opInfo ← Render.operatorAtom ``Distill.Set.mem "set membership"
+            return some (Text.math lhsTex ++ Text.atom opInfo (Text.math "\\in") ++
+              Render.wrapMathPrec ts ps 51)
+    let noun ← Render.noun type
+    let names := objects.toList.map fun o => Text.math (name o)
+    let mut described ← objects.mapM (describe · (words := true))
+    let shared := described[0]!
+    unless described.all fun d =>
+        d.adjectives == shared.adjectives && d.accessories == shared.accessories do
+      described ← objects.mapM (describe · (words := false))
+    let { adjectives, accessories, .. } := described[0]!
+    let article := (adjectives[0]?.map (·.article)).getD noun.article
+    let adjectives := String.join (adjectives.toList.map (s!"{·.text} "))
+    let mut clause := match names with
+      | [n] => n ++ s!" is {article} {adjectives}{noun.singular}" ++ noun.qualifier
+      | _ => Text.joinAnd names ++ s!" are {adjectives}{noun.plural}" ++ noun.qualifier
+    unless accessories.isEmpty do
+      clause := clause ++ " with " ++ Text.joinAnd (accessories.toList.map (·.text))
+    let clauses := described.flatMap (·.clauses)
+    unless clauses.isEmpty do
+      clause := clause ++ " such that " ++ Text.joinAnd clauses.toList
+    return some clause
+  let mut englishItems : Array EnglishContextItem := #[]
+  for (g, gi) in groups.zipIdx do
+    let text? ← (renderGroupContext g).run
+      { omitted, plainElements := true, interactive := true } |>.run' {}
+    if let some text := text? then
+      let mut leanNames : Array String := #[]
+      for o in g.objects do
+        if !omitted.contains o.fvar then
+          let nm := toString o.name.eraseMacroScopes
+          unless leanNames.contains nm do leanNames := leanNames.push nm
+          for prop in o.properties do
+            if let some hFvar := prop.hyp? then
+              if let some hNm := findDeclName hFvar then
+                unless leanNames.contains hNm do leanNames := leanNames.push hNm
+      englishItems := englishItems.push {
+        id := s!"obj-{gi}"
+        text
+        isProp := false
+        leanNames
+      }
+  for (h, hi) in hypotheses.zipIdx do
+    let text ← (do return (← Render.prose (← instantiateMVars h.prop.expr)).text).run
+      { omitted, plainElements := true, interactive := true } |>.run' {}
+    let leanNames := match h.hyp?.bind findDeclName with
+      | some nm => #[nm]
+      | none => #[]
+    englishItems := englishItems.push {
+      id := s!"hyp-{hi}"
+      text
+      isProp := true
+      leanNames
+    }
+  let tagStr := if tag.isAnonymous || tag.hasMacroScopes then "" else toString tag
+  return {
+    tag := tagStr
+    hypotheses := hypContexts
+    englishItems
+    targetLean
+    targetEnglish
+    englishSummary := summary
+  }
+
 /--
 A goal state in English (#91): its objects, its hypotheses and its target. "Let $A$ and $B$ be
 sets and let $x \in A \cap B$. We need to show that $x \in A$." Objects of an implicit type
@@ -264,6 +466,13 @@ def renderGoalState (ir : ProofIR) (g : MVarId) : MetaM Text := ir.withGoalConte
     if named.isEmpty then return out
     omitted := named.foldl (·.erase ·) omitted
   text.run { omitted, plainElements := true } |>.run' {}
+
+/-- Renders a structured `GoalContext` (Lean + English) for a `ProofIR` goal. -/
+def renderGoalContext (ir : ProofIR) (g : MVarId) : MetaM (Option GoalContext) := ir.withGoalContext g do
+  let some gi := ir.goal? g | return none
+  let lctx ← getLCtx
+  let decls := gi.context.filterMap (lctx.find? ·)
+  some <$> renderGoalContextInLCtx decls gi.target gi.tag
 
 /-! ## Proof steps -/
 
@@ -324,14 +533,10 @@ private def listed (e : Expr) : RenderM Prose := do
   | some m => return { text := m.text }
   | none => return p
 
-/-- The theorem `decl` as a proof cites it: what its `Citation` says, or else its statement,
-"the previously proved theorem that for all sets $A$ and $B$, $A \cap B \subseteq A$", followed by what it is
-applied to (`args`: its arguments that are not proofs) when those are not its own variables.
-`none` for a rule that is not named. -/
-def citation (decl : Name) (args : Array Expr) : RenderM (Option Text) := do
-  if let some c ← Render.renderer.phrase? Citation (mkConst decl) then
-    return if c.text.isEmpty then none else some c.text
-  let info ← getConstInfo decl
+/-- Full English statement of a cited theorem/axiom `decl` (used both in plain rendering and
+on-demand hover resolution in `Distill.resolveAtom`). -/
+def renderTheoremStatement (decl : Name) (args : Array Expr := #[]) : RenderM (Option Text) := do
+  let some info := (← getEnv).find? decl | return none
   forallTelescope info.type fun xs conclusion => do
     let mut objects : Array Expr := #[]
     let mut hypotheses : Array Expr := #[]
@@ -389,18 +594,65 @@ def citation (decl : Name) (args : Array Expr) : RenderM (Option Text) := do
           " in place of " ++ Text.joinAnd names.toList
       return some text
 
+/-- The theorem `decl` as a proof cites it: what its `Citation` says, or else its statement,
+"the previously proved theorem that for all sets $A$ and $B$, $A \cap B \subseteq A$", followed by what it is
+applied to (`args`: its arguments that are not proofs) when those are not its own variables.
+`none` for a rule that is not named.
+
+In interactive mode, emits an `.atom` carrying the theorem's canonical Lean name so full
+statement, Lean signature, source file/module, and level links are displayed on hover rather than
+inlined in the prose. -/
+def citation (decl : Name) (args : Array Expr) : RenderM (Option Text) := do
+  let interactive := (← read).interactive
+  if let some c ← Render.renderer.phrase? Citation (mkConst decl) then
+    if c.text.isEmpty then return none
+    if interactive then
+      let raw := c.text.toMarkup
+      let (label, parenSummary?) := splitParenthetical raw
+      let info : AtomInfo := {
+        kind := .theorem
+        title := label
+        leanName? := some (toString decl)
+        summary? := parenSummary?
+      }
+      return some (Text.atom info (if parenSummary?.isSome then Text.plain label else c.text))
+    return some c.text
+  if interactive then
+    let shortName := shortConstName decl
+    let info : AtomInfo := {
+      kind := .theorem
+      title := shortName
+      leanName? := some (toString decl)
+    }
+    return some (Text.atom info ("the theorem " ++ Text.code shortName))
+  renderTheoremStatement decl args
+
 /-- "the definition of subset", "the definitions of subset and intersection"; just "definition"
-(as in "by definition") if none of the definitions has a name. -/
+(as in "by definition") if none of the definitions has a name.
+
+In interactive mode, wraps each concept name in a `.definition` atom so its meaning appears on
+hover instead of in parentheses inline. -/
 def definitionsText (decls : Array Name) : RenderM (Option Text) := do
   if decls.isEmpty then return none
-  let concepts ← decls.filterMapM fun d => Render.renderer.phrase? Concept (mkConst d)
-  let named := if concepts.any (!·.background) then concepts.filter (!·.background) else concepts
-  let named := named.foldl (init := #[]) fun acc c =>
-    if acc.any (·.name == c.name) then acc else acc.push c
-  -- The first time a definition is used, the text says what it is.
+  let interactive := (← read).interactive
+  let concepts ← decls.filterMapM fun d => do
+    return (← Render.renderer.phrase? Concept (mkConst d)).map (d, ·)
+  let named := if concepts.any (!·.2.background) then concepts.filter (!·.2.background) else concepts
+  let named := named.foldl (init := #[]) fun acc (d, c) =>
+    if acc.any (·.2.name == c.name) then acc else acc.push (d, c)
+  -- The first time a definition is used, the text says what it is (or attaches it to hover in
+  -- interactive mode).
   let mut parts : List Text := []
-  for c in named do
-    if (← get).defined.contains c.name then
+  for (d, c) in named do
+    if interactive then
+      let info : AtomInfo := {
+        kind := .definition
+        title := c.name
+        leanName? := some (toString d)
+        summary? := some c.definition.toMarkup
+      }
+      parts := parts ++ [Text.atom info (Text.plain c.name)]
+    else if (← get).defined.contains c.name then
       parts := parts ++ [Text.plain c.name]
     else
       modify fun s => { s with defined := s.defined.insert c.name }
@@ -433,6 +685,7 @@ private def isSoleConstructor (decl : Name) : RenderM Bool := do
 
 private def because (pc : ProofContext) (reasons : Array Reason) (conclusion : Array Claim)
     (previous : Array Nat := #[]) : RenderM Because := do
+  let interactive := (← read).interactive
   -- An implication the step before just stated, applied to other facts here, is not listed
   -- again: "… we have that if $x \in C$, then $x \in A$. Since $x \in C$, we have $x \in A$."
   let otherFacts := reasons.filter fun | .fact id _ => !previous.contains id | _ => false
@@ -456,7 +709,23 @@ private def because (pc : ProofContext) (reasons : Array Reason) (conclusion : A
       if facts.contains id || conclusion.any (·.prop.expr == c.prop.expr) then continue
       facts := facts.push id
       unless isJustStatedImplication id do
-        premises := premises.push (← listed (← instantiateMVars c.prop.expr))
+        let p ← listed (← instantiateMVars c.prop.expr)
+        if interactive then
+          let hypName? := c.hyp?.bind fun fv =>
+            (pc.ir.hyp? fv).map (fun h => toString h.userName.eraseMacroScopes)
+          let leanSig? ← try
+            some <$> exprLeanString (← instantiateMVars c.prop.expr)
+          catch _ => pure none
+          let title := hypName?.getD "hypothesis"
+          let info : AtomInfo := {
+            kind := .hypothesis
+            title
+            leanName? := hypName?
+            leanSignature? := leanSig?
+          }
+          premises := premises.push { p with text := Text.atom info p.text }
+        else
+          premises := premises.push p
     | .lemma decl args =>
       unless ← isSoleConstructor decl do lemma := true
       if let some t ← citation decl (args.map (·.expr)) then cited := cited.push t
@@ -473,7 +742,8 @@ private def because (pc : ProofContext) (reasons : Array Reason) (conclusion : A
 /-- An untranslated Lean step: what it is, and what it proves or leaves to prove. -/
 private def untranslatedText (ir : ProofIR) (n : Nat) : RenderM Text := do
   let some node := ir.node? n | return renderUntranslated ir #[]
-  let source := Text.code (syntaxFirstLine node.stx)
+  let rawSource := syntaxFirstLine node.stx
+  let source : Text := Text.code rawSource
   let target (g : MVarId) : RenderM (Option Text) := do
     let some gi := ir.goal? g | return none
     let t ← instantiateMVars gi.target
@@ -739,9 +1009,10 @@ def renderQuoted (ir : ProofIR) (d : PresentedDecl) : MetaM Rendered := do
 
 /-- The English of `d`, the presentation of `ir`, when only its statement verifies: the
 statement in English, and the steps as their source. Runs inside `ir.withContext`. -/
-def renderStatementOnly (ir : ProofIR) (d : PresentedDecl) : MetaM Rendered := do
+def renderStatementOnly (ir : ProofIR) (d : PresentedDecl) (interactive : Bool := false) :
+    MetaM Rendered := do
   let statement? ← ir.withGoalContext ir.rootGoal do
-    if ir.isDeclBody && (← isProp d.conclusion.prop.expr) then some <$> renderStatement d
+    if ir.isDeclBody && (← isProp d.conclusion.prop.expr) then some <$> renderStatement d interactive
     else pure none
   return { (← renderQuoted ir d) with statement? }
 
@@ -753,16 +1024,363 @@ private def implicitObjects (d : PresentedDecl) : FVarIdSet :=
     then acc.insert o.fvar else acc
 
 /-- The English of the steps of `d`. Runs inside `ir.withContext`. -/
-def renderProof (ir : ProofIR) (d : PresentedDecl) : MetaM (Array RenderedStep) :=
+def renderProof (ir : ProofIR) (d : PresentedDecl) (interactive : Bool := false) :
+    MetaM (Array RenderedStep) :=
   d.withLocals do
     let pc : ProofContext := { ir, claims := declClaims d }
-    (Prod.fst <$> renderBlock pc d.proof).run { omitted := implicitObjects d, plainElements := true } |>.run' {}
+    (Prod.fst <$> renderBlock pc d.proof).run
+      { omitted := implicitObjects d, plainElements := true, interactive } |>.run' {}
 
 /-- The English of `d`, the presentation of `ir`. Runs inside `ir.withContext`. -/
-def render (ir : ProofIR) (d : PresentedDecl) : MetaM Rendered := do
+def render (ir : ProofIR) (d : PresentedDecl) (interactive : Bool := false) : MetaM Rendered := do
   let statement? ← ir.withGoalContext ir.rootGoal do
-    if ir.isDeclBody && (← isProp d.conclusion.prop.expr) then some <$> renderStatement d
+    if ir.isDeclBody && (← isProp d.conclusion.prop.expr) then some <$> renderStatement d interactive
     else pure none
-  return { statement?, steps := ← renderProof ir d }
+  return { statement?, steps := ← renderProof ir d interactive }
+
+/-! ## Hierarchical interactive proof tree rendering -/
+
+/-- A 0-based source span for the web editor and semantic scroll alignment. -/
+structure RpcSpan where
+  startLine : Nat
+  startChar : Nat
+  endLine : Nat
+  endChar : Nat
+  deriving Inhabited, Repr, BEq, FromJson, ToJson
+
+/-- Converts a 1-based Lean `SourceSpan` into a 0-based `RpcSpan`. -/
+def sourceSpanToRpc (s : SourceSpan) : RpcSpan where
+  startLine := s.start.line - 1
+  startChar := s.start.column
+  endLine := s.stop.line - 1
+  endChar := s.stop.column
+
+/-- Extracts deduplicated 0-based `RpcSpan`s for a list of `ProofIR` node IDs. -/
+def nodeRpcSpans (ir : ProofIR) (nodes : Array Nat) : Array RpcSpan := Id.run do
+  let mut out : Array RpcSpan := #[]
+  for n in nodes do
+    match (ir.node? n).map (·.origin) with
+    | some (IR.SyntaxOrigin.original span) | some (IR.SyntaxOrigin.synthetic span) =>
+      let r := sourceSpanToRpc span
+      unless out.contains r do out := out.push r
+    | _ => pure ()
+  return out
+
+/-- A step in the hierarchical interactive proof tree. -/
+structure InteractiveStep where
+  /-- Persistent structural document ID (independent of transient Lean `MVarId`/`FVarId`s). -/
+  id : String
+  /-- Mathematical step kind (`"fix"`, `"assume"`, `"derive"`, `"claim"`, `"split"`, `"branch"`,
+  `"calc"`, `"conclude"`, `"suffices"`, `"gap"`, `"untranslated"`, ...). -/
+  kind : String
+  /-- Rich interactive English text with IR-originating `.atom` references. -/
+  text : Text
+  /-- Many-to-many 0-based Lean source spans corresponding to this step. -/
+  leanSpans : Array RpcSpan
+  /-- Provenance relation (`"direct"`, `"partOf"`, `"consolidated"`, `"inferred"`, `"synthesized"`). -/
+  originRelation : String
+  /-- Ephemeral `ProofIR` node IDs for the current elaboration snapshot. -/
+  nodeIds : Array Nat
+  /-- First-line Lean tactic snippet if originating from tactic nodes. -/
+  tactic? : Option String := none
+  /-- Nested child steps (`claim` subproof, `split` branches, `calc` links). -/
+  children : Array InteractiveStep := #[]
+  /-- Whether on-demand detail expansion (`Distill.expandStep`) is available for this step. -/
+  hasExpansion : Bool := false
+  deriving Inhabited, Repr
+
+private partial def interactiveStepToJson (s : InteractiveStep) : Json :=
+  let children := s.children.map interactiveStepToJson
+  json% {
+    id: $(s.id),
+    kind: $(s.kind),
+    text: $(s.text),
+    leanSpans: $(s.leanSpans),
+    originRelation: $(s.originRelation),
+    nodeIds: $(s.nodeIds),
+    tactic?: $(s.tactic?),
+    children: $children,
+    hasExpansion: $(s.hasExpansion)
+  }
+
+instance : ToJson InteractiveStep where
+  toJson := interactiveStepToJson
+
+private partial def interactiveStepFromJson? (j : Json) : Except String InteractiveStep := do
+  let id ← j.getObjValAs? String "id"
+  let kind ← j.getObjValAs? String "kind"
+  let text ← j.getObjValAs? Text "text"
+  let leanSpans ← j.getObjValAs? (Array RpcSpan) "leanSpans"
+  let originRelation ← j.getObjValAs? String "originRelation"
+  let nodeIds ← j.getObjValAs? (Array Nat) "nodeIds"
+  let tactic? := (j.getObjValAs? (Option String) "tactic?").toOption.join
+  let children ← (← (← j.getObjVal? "children").getArr?).mapM interactiveStepFromJson?
+  let hasExpansion ← j.getObjValAs? Bool "hasExpansion"
+  pure { id, kind, text, leanSpans, originRelation, nodeIds, tactic?, children, hasExpansion }
+
+instance : FromJson InteractiveStep where
+  fromJson? := interactiveStepFromJson?
+
+/-- Path segment for building deterministic, injective persistent `DocumentId`s. -/
+inductive StepPathSeg where
+  | step (idx : Nat)
+  | branch (idx : Nat)
+  | expand (idx : Nat)
+  deriving Inhabited, Repr, BEq
+
+/-- Deterministic, injective encoding of a persistent document ID from a declaration name and
+structural tree path (formally verified injective in `Distill.Informalizer.Invariants`). -/
+def makeDocumentId (decl : String) (path : List StepPathSeg) : String :=
+  let encodeSeg : StepPathSeg → String
+    | .step i => s!"s:{i}"
+    | .branch i => s!"b:{i}"
+    | .expand i => s!"e:{i}"
+  match path with
+  | [] => s!"decl:{decl}"
+  | segs => s!"decl:{decl}/{"/".intercalate (segs.map encodeSeg)}"
+
+private def originRelationStr : OriginRelation → String
+  | .direct => "direct"
+  | .partOf => "partOf"
+  | .consolidated => "consolidated"
+  | .inferred => "inferred"
+  | .synthesized => "synthesized"
+
+private def stepKindStr : StepKind → String
+  | .fix _ => "fix"
+  | .assume .. => "assume"
+  | .derive _ => "derive"
+  | .obtain .. => "obtain"
+  | .claim .. => "claim"
+  | .suffices _ => "suffices"
+  | .witness .. => "witness"
+  | .calc .. => "calc"
+  | .split .. => "split"
+  | .contradiction => "contradiction"
+  | .conclude _ => "conclude"
+  | .untranslated _ => "untranslated"
+  | .gap .. => "gap"
+
+private def tacticSnippet? (ir : ProofIR) (nodes : Array Nat) : Option String :=
+  let parts := nodes.toList.filterMap fun n => (ir.node? n).map (syntaxFirstLine ·.stx)
+  if parts.isEmpty then none else some ("; ".intercalate parts)
+
+private def hasExpandableDetail (s : ProofStep) : Bool :=
+  s.expansion?.isSome
+
+/-- Renders a `Block` into a hierarchical `Array InteractiveStep` tree, preserving nested
+`claim` subproofs and `split` branches while marking expandable steps (`hasExpansion := true`)
+for on-demand loading via `Distill.expandStep`. -/
+private partial def renderInteractiveBlock (declName : String) (pc : ProofContext) (b : Block)
+    (pathPrefix : List StepPathSeg) (announced? : Option Expr := none) :
+    RenderM (Array InteractiveStep × Bool) := do
+  let mut out : Array InteractiveStep := #[]
+  let mut place : StepPlace := { announced? }
+  let mut gapped := false
+  for s in b.steps, i in [0:b.steps.size] do
+    let segPath := pathPrefix ++ [.step i]
+    let stepId := makeDocumentId declName segPath
+    let free := s.reasons.isEmpty && match s.kind with | .conclude _ => true | _ => false
+    let spans := nodeRpcSpans pc.ir s.origin.nodes
+    let tactic? := tacticSnippet? pc.ir s.origin.nodes
+    let rel := originRelationStr s.origin.relation
+    let exp := hasExpandableDetail s
+    match s.kind with
+    | .claim fact proof =>
+      let headerText := (← stepText pc place s).getD ("We claim that " ++ (← Render.prose (← instantiateMVars fact.prop.expr)).text ++ ".")
+      let (children, g) ← renderInteractiveBlock declName pc proof segPath (some fact.prop.expr)
+      let children :=
+        if g && i + 1 < b.steps.size then
+          children.push {
+            id := makeDocumentId declName (segPath ++ [.step children.size])
+            kind := "note"
+            text := "We go on as if this were proved."
+            leanSpans := spans
+            originRelation := "synthesized"
+            nodeIds := s.origin.nodes
+          }
+        else children
+      out := out.push {
+        id := stepId
+        kind := "claim"
+        text := headerText
+        leanSpans := spans
+        originRelation := rel
+        nodeIds := s.origin.nodes
+        tactic?
+        children
+        hasExpansion := exp
+      }
+      gapped := gapped || g
+    | .split kind branches =>
+      let goals := branches.filterMap (·.body.goal?.map (·.prop.expr))
+      let sameGoals := goals.size > 1 && goals.all (· == goals[0]!)
+      -- Collect parent goal hypotheses so untranslated `cases` branches can name their new assumptions.
+      let parentHyps : FVarIdSet := Id.run do
+        let mut set : FVarIdSet := {}
+        if let some n0 := s.origin.nodes[0]? then
+          if let some node := pc.ir.node? n0 then
+            if let some g0 := node.goalsBefore[0]? then
+              if let some gi := pc.ir.goal? g0 then
+                for h in gi.context do set := set.insert h
+        return set
+      -- Flatten split branches directly into the parent list (like Rudin's expandable proofs) so
+      -- collapsed proofs always read as self-contained statements without dangling wrappers.
+      for branch in branches, bi in [0:branches.size] do
+        let bPath := segPath ++ [.branch bi]
+        let bNodes := match firstNodes branch.body.steps with
+          | #[] => s.origin.nodes
+          | nodes => nodes
+        let mut header? ← branchText kind bi branch sameGoals
+        let mut inferredAssumptions := false
+        let mut bodyToRender := branch.body
+        if sameGoals && branch.assumptions.isEmpty then
+          -- First check if the branch starts with a leading `.assume` step (e.g. `cases h with | inl ha => ...`)
+          if let some s0 := branch.body.steps[0]? then
+            let leadingClaims? : Option (Array Claim) := match s0.kind with
+              | .assume claims _ => some claims
+              | .derive claims => some claims
+              | _ => none
+            if let some claims := leadingClaims? then
+              let cs ← claims.toList.mapM fun c => do
+                return "that " ++ (← Render.prose (← instantiateMVars c.prop.expr)).text
+              unless cs.isEmpty do
+                inferredAssumptions := true
+                let lead : Text := if bi == 0 then "First, suppose " else "Now suppose instead "
+                header? := some (lead ++ Text.joinAnd cs ++ ".")
+                bodyToRender := { branch.body with steps := branch.body.steps.extract 1 branch.body.steps.size }
+          if !inferredAssumptions then
+            -- Fallback: inspect new Prop hypotheses introduced in this branch's initial goal.
+            let mut newProps : Array Text := #[]
+            if let some bn0 := bNodes[0]? then
+              if let some bNode := pc.ir.node? bn0 then
+                if let some bg0 := bNode.goalsBefore[0]? then
+                  if let some bgi := pc.ir.goal? bg0 then
+                    let lctx ← getLCtx
+                    for h in bgi.context do
+                      if !parentHyps.contains h then
+                        if let some d := lctx.find? h then
+                          if !d.isAuxDecl && (← try isProp d.type catch _ => pure false) then
+                            let pt := (← Render.prose (← instantiateMVars d.type)).text
+                            newProps := newProps.push ("that " ++ pt)
+            if !newProps.isEmpty then
+              inferredAssumptions := true
+              let lead : Text := if bi == 0 then "First, suppose " else "Now suppose instead "
+              header? := some (lead ++ Text.joinAnd newProps.toList ++ ".")
+            else if let some goal := branch.body.goal? then
+              let goalText := (← Render.prose (← instantiateMVars goal.prop.expr)).text
+              header? := some (s!"Case {bi + 1}: we show that " ++ goalText ++ ".")
+        let headerText := header?.getD (s!"Case {bi + 1}.")
+        let bAnnounced? := if header?.isSome && branch.assumptions.isEmpty && !sameGoals && !inferredAssumptions
+          then bodyToRender.goal?.map (·.prop.expr) else none
+        let (children, g) ← renderInteractiveBlock declName pc bodyToRender bPath bAnnounced?
+        out := out.push {
+          id := makeDocumentId declName bPath
+          kind := "branch"
+          text := headerText
+          leanSpans := nodeRpcSpans pc.ir bNodes
+          originRelation := rel
+          nodeIds := bNodes
+          tactic? := tacticSnippet? pc.ir bNodes
+          children
+          hasExpansion := false
+        }
+        gapped := gapped || g
+      place := {}
+      continue
+    | .gap .. =>
+      gapped := true
+      if let some text ← stepText pc place s then
+        out := out.push {
+          id := stepId
+          kind := "gap"
+          text
+          leanSpans := spans
+          originRelation := rel
+          nodeIds := s.origin.nodes
+          tactic?
+          hasExpansion := exp
+        }
+    | _ =>
+      unless gapped && free do
+        if let some text ← stepText pc place s then
+          out := out.push {
+            id := stepId
+            kind := stepKindStr s.kind
+            text
+            leanSpans := spans
+            originRelation := rel
+            nodeIds := s.origin.nodes
+            tactic?
+            hasExpansion := exp
+          }
+    let restated? := match s.kind, s.goal? with
+      | .suffices c, some g => if c.prop.expr != g && !s.reasons.isEmpty &&
+          s.reasons.all (fun | .definition _ => true | _ => false)
+          then some (c.prop.expr, g) else place.restated?
+      | _, _ => place.restated?
+    place := { previous := established s.kind, restated?
+               afterIntro := match s.kind with | .fix _ | .assume .. => true | _ => false }
+  return (out, gapped)
+
+/-- Renders the hierarchical interactive proof tree for a verified `PresentedDecl`. -/
+def renderInteractiveTree (ir : ProofIR) (d : PresentedDecl) : MetaM (Array InteractiveStep) :=
+  d.withLocals do
+    let pc : ProofContext := { ir, claims := declClaims d }
+    let declName := toString ir.decl
+    (Prod.fst <$> renderInteractiveBlock declName pc d.proof []).run
+      { omitted := implicitObjects d, plainElements := true, interactive := true } |>.run' {}
+
+/-- Renders a fallback interactive tree from quoted steps when verification did not accept the
+presentation (honest partiality). -/
+def renderQuotedInteractiveTree (ir : ProofIR) (d : PresentedDecl) : Array InteractiveStep :=
+  let declName := toString ir.decl
+  let raw := quotedBlock ir d.proof
+  let dedup := raw.foldl (init := (#[], ({} : Std.HashSet (Array Nat))))
+    (fun (acc, seen) s => if seen.contains s.nodes then (acc, seen) else (acc.push s, seen.insert s.nodes))
+    |>.1
+  let steps := if dedup.isEmpty then
+      #[{ step := 0, nodes := #[], text := renderUntranslated ir #[] }]
+    else dedup
+  steps.zipIdx.map fun (s, i) => {
+    id := makeDocumentId declName [.step i]
+    kind := "untranslated"
+    text := s.text
+    leanSpans := nodeRpcSpans ir s.nodes
+    originRelation := "direct"
+    nodeIds := s.nodes
+    tactic? := tacticSnippet? ir s.nodes
+  }
+
+/-- Finds the `expansion?` block for a persistent `stepId` within `b`, if present. -/
+private partial def findExpansionBlock (declName : String) (b : Block)
+    (pathPrefix : List StepPathSeg) (targetId : String) : Option (Block × List StepPathSeg) := Id.run do
+  for s in b.steps, i in [0:b.steps.size] do
+    let segPath := pathPrefix ++ [.step i]
+    if makeDocumentId declName segPath == targetId then
+      if let some exp := s.expansion? then
+        return some (exp, segPath ++ [.expand 0])
+      return none
+    match s.kind with
+    | .claim _ proof =>
+      if let some found := findExpansionBlock declName proof segPath targetId then
+        return some found
+    | .split _ branches =>
+      for branch in branches, bi in [0:branches.size] do
+        if let some found := findExpansionBlock declName branch.body (segPath ++ [.branch bi]) targetId then
+          return some found
+    | _ => pure ()
+  return none
+
+/-- On-demand rendering of a step's `expansion?` block (`Distill.expandStep`). -/
+def renderStepExpansion (ir : ProofIR) (d : PresentedDecl) (targetId : String) :
+    MetaM (Option (Array InteractiveStep)) :=
+  d.withLocals do
+    let declName := toString ir.decl
+    let some (expBlock, expPath) := findExpansionBlock declName d.proof [] targetId | return none
+    let pc : ProofContext := { ir, claims := declClaims d }
+    let (steps, _) ← (renderInteractiveBlock declName pc expBlock expPath).run
+      { omitted := implicitObjects d, plainElements := true, interactive := true } |>.run' {}
+    return some steps
 
 end Distill.Informalizer

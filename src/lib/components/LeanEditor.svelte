@@ -4,8 +4,25 @@
 	import { Decoration, EditorView, drawSelection, keymap, lineNumbers } from '@codemirror/view';
 	import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 	import { indentUnit } from '@codemirror/language';
-	import { connectLean, type Diagnostic, type LineTranslation } from '$lib/lean/client';
+	import {
+		connectLean,
+		type AtomInfo,
+		type AtomKind,
+		type Diagnostic,
+		type DocumentInspection,
+		type GoalAtResult,
+		type InteractiveStep,
+		type LineTranslation,
+		type RpcSpan
+	} from '$lib/lean/client';
+	import { leanDiagnostics, setDiagnostics } from '$lib/lean/diagnostics';
 	import { lean } from '$lib/lean/language';
+	import {
+		leanSemanticHighlight,
+		setHighlightedSpans,
+		setSemanticTokens
+	} from '$lib/lean/semanticHighlight';
+	import { leanUnicode } from '$lib/lean/unicode';
 	import { changeKeepsLines, nearestFreeLine } from '$lib/levels/lockedLines';
 
 	let {
@@ -13,22 +30,39 @@
 		onstatus,
 		ondiagnostics,
 		ontranslation,
+		oninspection,
+		oncursor,
+		onscrollline,
+		highlightedSpans = [],
 		lockedLines = [],
 		titleBar
 	}: {
 		value?: string;
 		/** 1-based lines of `value` the user can't edit, tracked as lines are added around them */
 		lockedLines?: number[];
+		/** Spans highlighted from the English proof view (hover/selection). */
+		highlightedSpans?: RpcSpan[];
 		// shown on the right of the editor's title bar, e.g. the save status
 		titleBar?: Snippet;
 		onstatus?: (status: string) => void;
 		ondiagnostics?: (diagnostics: Diagnostic[]) => void;
 		ontranslation?: (lines: LineTranslation[] | null) => void;
+		oninspection?: (inspection: DocumentInspection | null, version: number) => void;
+		oncursor?: (pos: { line: number; character: number }) => void;
+		onscrollline?: (line: number) => void;
 	} = $props();
 
 	const id = $props.id();
 	let container: HTMLDivElement;
 	let editor: EditorView | undefined;
+	let runtime: ReturnType<typeof connectLean> | undefined;
+	let localStatus = $state('Connecting…');
+	let localDiagnostics = $state<Diagnostic[]>([]);
+	let diagJumpIndex = 0;
+	let suppressScrollEmitUntil = 0;
+
+	const errorCount = $derived(localDiagnostics.filter((d) => d.severity === 1).length);
+	const warningCount = $derived(localDiagnostics.filter((d) => d.severity === 2).length);
 
 	function lineStarts(doc: Text, lines: number[]) {
 		return lines.filter((line) => line <= doc.lines).map((line) => doc.line(line).from);
@@ -91,16 +125,53 @@
 		];
 	});
 
+	function emitCursor(state: EditorState) {
+		if (!oncursor) return;
+		const head = state.selection.main.head;
+		const lineObj = state.doc.lineAt(head);
+		oncursor({ line: lineObj.number - 1, character: head - lineObj.from });
+	}
+
+	function jumpToNextDiagnostic() {
+		const sorted = [...localDiagnostics].sort(
+			(a, b) => a.severity - b.severity || a.range.start.line - b.range.start.line
+		);
+		if (sorted.length === 0) return;
+		const diag = sorted[diagJumpIndex % sorted.length];
+		diagJumpIndex = (diagJumpIndex + 1) % sorted.length;
+		goTo(diag.range.start.line, diag.range.start.character);
+	}
+
 	onMount(() => {
-		const runtime = connectLean(
+		const client = connectLean(
 			new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/lean`),
 			value,
 			{
-				onstatus: (status) => onstatus?.(status),
-				ondiagnostics: (diagnostics) => ondiagnostics?.(diagnostics),
-				ontranslation: ontranslation && ((lines) => ontranslation?.(lines))
+				onstatus: (status) => {
+					localStatus = status;
+					onstatus?.(status);
+				},
+				ondiagnostics: (diagnostics) => {
+					localDiagnostics = diagnostics;
+					ondiagnostics?.(diagnostics);
+					if (editor) {
+						editor.dispatch({ effects: setDiagnostics.of(diagnostics) });
+					}
+				},
+				ontranslation: ontranslation && ((lines) => ontranslation?.(lines)),
+				oninspection:
+					oninspection &&
+					((inspection, version) => {
+						oninspection?.(inspection, version);
+						if (editor) {
+							editor.dispatch({
+								effects: setSemanticTokens.of(inspection?.semanticTokens ?? [])
+							});
+						}
+					})
 			}
 		);
+		runtime = client;
 
 		const doc = Text.of(value.split('\n'));
 		const start = nearestFreeLine(1, 1, doc.lines, new Set(lockedLines));
@@ -112,6 +183,9 @@
 				lineNumbers(),
 				// syntax colors (#69), from the --color-code-* tokens so they follow the theme
 				lean(),
+				leanUnicode(),
+				leanDiagnostics(),
+				leanSemanticHighlight(),
 				locked,
 				keepLocked,
 				skipLocked,
@@ -129,9 +203,13 @@
 					autocorrect: 'off'
 				}),
 				EditorView.updateListener.of((update) => {
-					if (!update.docChanged) return;
-					value = update.state.doc.toString();
-					runtime.update(value);
+					if (update.docChanged) {
+						value = update.state.doc.toString();
+						client.update(value);
+					}
+					if (update.selectionSet || update.docChanged) {
+						emitCursor(update.state);
+					}
 				}),
 				EditorView.theme({
 					// colors and fonts come from the design system (src/lib/styles/tokens.css)
@@ -170,24 +248,64 @@
 			]
 		});
 
+		const scroller = editor.scrollDOM;
+		const onScroll = () => {
+			if (!editor || !onscrollline || Date.now() < suppressScrollEmitUntil) return;
+			const block = editor.lineBlockAtHeight(scroller.scrollTop + 12);
+			const lineNum = editor.state.doc.lineAt(block.from).number - 1;
+			onscrollline(lineNum);
+		};
+		scroller.addEventListener('scroll', onScroll, { passive: true });
+		emitCursor(editor.state);
+
 		return () => {
+			scroller.removeEventListener('scroll', onScroll);
 			editor?.destroy();
 			editor = undefined;
-			runtime.dispose();
+			runtime = undefined;
+			client.dispose();
 		};
 	});
 
 	/**
 	 * moves the cursor to a 0-based Lean position, scrolls it into view and focuses the editor
-	 * used by the results panel to jump to an error
 	 */
 	export function goTo(line: number, character = 0) {
 		if (!editor) return;
 		const doc = editor.state.doc;
 		const target = doc.line(Math.min(Math.max(line + 1, 1), doc.lines));
 		const pos = target.from + Math.min(Math.max(character, 0), target.length);
+		suppressScrollEmitUntil = Date.now() + 260;
 		editor.dispatch({ selection: { anchor: pos }, scrollIntoView: true });
 		editor.focus();
+	}
+
+	/** Scrolls the editor viewport to a 0-based Lean line without stealing focus or echoing scroll. */
+	export function scrollToLine(line: number) {
+		if (!editor) return;
+		const doc = editor.state.doc;
+		const clamped = Math.min(Math.max(line + 1, 1), doc.lines);
+		const pos = doc.line(clamped).from;
+		suppressScrollEmitUntil = Date.now() + 260;
+		editor.dispatch({
+			effects: EditorView.scrollIntoView(pos, { y: 'start', yMargin: 24 })
+		});
+	}
+
+	export function goalAt(line: number, character: number): Promise<GoalAtResult | null> {
+		return runtime ? runtime.goalAt(line, character) : Promise.resolve(null);
+	}
+
+	export function resolveAtom(
+		kind: AtomKind,
+		leanName: string,
+		title: string
+	): Promise<AtomInfo | null> {
+		return runtime ? runtime.resolveAtom(kind, leanName, title) : Promise.resolve(null);
+	}
+
+	export function expandStep(decl: string, stepId: string): Promise<InteractiveStep[]> {
+		return runtime ? runtime.expandStep(decl, stepId) : Promise.resolve([]);
 	}
 
 	// parent-driven updates use the same Lean session
@@ -202,16 +320,50 @@
 			});
 		}
 	});
+
+	// sync bidirectional highlighted spans from ProofView into CodeMirror
+	$effect(() => {
+		const spans = highlightedSpans;
+		if (editor) {
+			editor.dispatch({ effects: setHighlightedSpans.of(spans) });
+		}
+	});
 </script>
 
 <section class="lean-editor" aria-labelledby={`${id}-title`}>
 	<div class="title-bar">
-		<h2 id={`${id}-title`}>Lean editor</h2>
-		{@render titleBar?.()}
+		<div class="title-left">
+			<h2 id={`${id}-title`}>Lean editor</h2>
+			{#if errorCount > 0 || warningCount > 0}
+				<button
+					type="button"
+					class="diag-pill"
+					class:has-error={errorCount > 0}
+					title="Click to jump to next diagnostic (hover squiggles for details)"
+					onclick={jumpToNextDiagnostic}
+				>
+					{#if errorCount > 0}
+						{errorCount} {errorCount === 1 ? 'error' : 'errors'}
+					{/if}
+					{#if errorCount > 0 && warningCount > 0}·{/if}
+					{#if warningCount > 0}
+						{warningCount} {warningCount === 1 ? 'warning' : 'warnings'}
+					{/if}
+				</button>
+			{:else if localStatus === 'Done'}
+				<span class="status-pill ok" title="Lean checked with no errors">✓ Ready</span>
+			{:else}
+				<span class="status-pill">{localStatus}</span>
+			{/if}
+		</div>
+		<div class="title-right">
+			{@render titleBar?.()}
+		</div>
 	</div>
 	<div class="editor-container" bind:this={container}></div>
 	<p class="keyboard-help" id={`${id}-help`}>
-		Tab indents; Shift+Tab outdents. Press Escape then Tab to move focus out of the editor.
+		Tab indents; Shift+Tab outdents. Type backslash abbreviations like \alpha or \in for Unicode
+		symbols. Hover wavy underlines for Lean diagnostics. Press Escape then Tab to leave the editor.
 	</p>
 </section>
 
@@ -246,11 +398,51 @@
 		background: var(--color-surface-sunken);
 	}
 
+	.title-left,
+	.title-right {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		min-width: 0;
+	}
+
 	h2 {
 		flex: none;
 		margin: 0;
 		white-space: nowrap;
 		font: var(--weight-bold) var(--text-sm) / 1.4 var(--font-body);
+	}
+
+	.diag-pill,
+	.status-pill {
+		flex: none;
+		padding: 1px 7px;
+		border-radius: 999px;
+		font-family: var(--font-body);
+		font-size: 0.72rem;
+		font-weight: var(--weight-bold);
+		white-space: nowrap;
+	}
+
+	.diag-pill {
+		border: 1px solid var(--color-warning);
+		background: var(--color-warning-soft);
+		color: var(--color-warning);
+		cursor: pointer;
+	}
+
+	.diag-pill.has-error {
+		border-color: var(--color-error);
+		background: var(--color-error-soft);
+		color: var(--color-error);
+	}
+
+	.status-pill {
+		color: var(--color-text-muted);
+	}
+
+	.status-pill.ok {
+		color: var(--color-success);
 	}
 
 	/* cursor and selection colors from the design system; these win over the CodeMirror theme */
@@ -265,6 +457,122 @@
 	.lean-editor :global(.cm-focused .cm-selectionBackground),
 	.lean-editor :global(.cm-selectionBackground) {
 		background-color: var(--color-brand-soft);
+	}
+
+	/* VS Code-style wavy squiggles for inline Lean diagnostics */
+	.lean-editor :global(.cm-lean-squiggle) {
+		text-decoration-line: underline;
+		text-decoration-style: wavy;
+		text-underline-offset: 2px;
+		text-decoration-thickness: 1.5px;
+	}
+
+	.lean-editor :global(.cm-lean-squiggle-error) {
+		text-decoration-color: var(--color-error);
+	}
+
+	.lean-editor :global(.cm-lean-squiggle-warning) {
+		text-decoration-color: var(--color-warning);
+	}
+
+	.lean-editor :global(.cm-lean-squiggle-info) {
+		text-decoration-color: var(--color-brand);
+	}
+
+	/* Bidirectional span highlights & non-tactic semantic tokens */
+	.lean-editor :global(.cm-linked-span) {
+		background-color: var(--color-brand-soft);
+		border-radius: 2px;
+	}
+
+	.lean-editor :global(.cm-linked-line) {
+		background-color: var(--color-brand-soft);
+	}
+
+	.lean-editor :global(.cm-sem-sorry) {
+		color: var(--color-warning);
+		font-weight: var(--weight-bold);
+	}
+
+	/* Diagnostic hover tooltip (mounted on document.body via fixed tooltips) */
+	:global(.cm-tooltip.cm-tooltip-hover) {
+		z-index: 120;
+		border: var(--border-width) solid var(--color-border);
+		border-radius: var(--radius);
+		background: var(--color-surface);
+		color: var(--color-text);
+		box-shadow: var(--shadow-popover, 0 8px 24px rgba(0, 0, 0, 0.18));
+		max-width: min(460px, calc(100vw - 24px));
+		overflow: hidden;
+	}
+
+	:global(.cm-lean-diag-tooltip) {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+		padding: var(--space-2) var(--space-3);
+		font-family: var(--font-body);
+		font-size: var(--text-xs);
+	}
+
+	:global(.cm-lean-diag-row) {
+		border-left: 3px solid var(--color-neutral);
+		padding-left: var(--space-2);
+	}
+
+	:global(.cm-lean-diag-row.cm-lean-diag-error) {
+		border-left-color: var(--color-error);
+	}
+
+	:global(.cm-lean-diag-row.cm-lean-diag-warning) {
+		border-left-color: var(--color-warning);
+	}
+
+	:global(.cm-lean-diag-row.cm-lean-diag-info) {
+		border-left-color: var(--color-brand);
+	}
+
+	:global(.cm-lean-diag-header) {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		margin-bottom: 4px;
+		font-weight: var(--weight-bold);
+	}
+
+	:global(.cm-lean-diag-badge) {
+		padding: 1px 6px;
+		border-radius: 999px;
+		font-size: 0.68rem;
+		text-transform: uppercase;
+		letter-spacing: 0.04em;
+		background: var(--color-surface-sunken);
+	}
+
+	:global(.cm-lean-diag-error .cm-lean-diag-badge) {
+		background: var(--color-error-soft);
+		color: var(--color-error);
+	}
+
+	:global(.cm-lean-diag-warning .cm-lean-diag-badge) {
+		background: var(--color-warning-soft);
+		color: var(--color-warning);
+	}
+
+	:global(.cm-lean-diag-loc) {
+		color: var(--color-text-muted);
+		font-weight: normal;
+	}
+
+	:global(.cm-lean-diag-msg) {
+		margin: 0;
+		font-family: var(--font-mono);
+		font-size: var(--text-xs);
+		line-height: 1.45;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+		max-height: 14rem;
+		overflow-y: auto;
 	}
 
 	.editor-container {
