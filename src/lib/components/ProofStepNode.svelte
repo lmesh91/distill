@@ -1,6 +1,7 @@
 <script lang="ts">
 	import RichText from '$lib/components/RichText.svelte';
 	import ProofStepNode from '$lib/components/ProofStepNode.svelte';
+	import type { ContextHoverRequest } from '$lib/components/ProofContextPopover.svelte';
 	import type { AtomInfo, AtomKind, InteractiveStep, RpcSpan } from '$lib/lean/client';
 	import type { TheoremLevelRef } from '$lib/server/levelTheorems';
 
@@ -13,10 +14,13 @@
 		loadingDetails,
 		selectedStepId = null,
 		activeLine = null,
+		showContextHover = false,
 		ontoggleTree,
 		ontoggleDetail,
 		onhoverSpans,
 		onselectStep,
+		onhoverContext,
+		onleaveContext,
 		resolveAtom,
 		theoremLevels
 	}: {
@@ -28,10 +32,13 @@
 		loadingDetails: Set<string>;
 		selectedStepId?: string | null;
 		activeLine?: number | null;
+		showContextHover?: boolean;
 		ontoggleTree: (stepId: string) => void;
 		ontoggleDetail: (declName: string, stepId: string) => void;
 		onhoverSpans?: (spans: RpcSpan[]) => void;
 		onselectStep?: (step: InteractiveStep, declName: string) => void;
+		onhoverContext?: (req: ContextHoverRequest) => void;
+		onleaveContext?: () => void;
 		resolveAtom?: (kind: AtomKind, leanName: string, title: string) => Promise<AtomInfo | null>;
 		theoremLevels?: Record<string, TheoremLevelRef>;
 	} = $props();
@@ -43,6 +50,9 @@
 	const isDetailLoading = $derived(loadingDetails.has(step.id));
 
 	const primarySpan = $derived(step.leanSpans[0] ?? null);
+	const endSpan = $derived(
+		step.leanSpans.length > 0 ? step.leanSpans[step.leanSpans.length - 1] : null
+	);
 	const isSelected = $derived(selectedStepId === step.id);
 	const isLineActive = $derived.by(() => {
 		if (activeLine === null || step.leanSpans.length === 0) return false;
@@ -50,13 +60,24 @@
 			(span) => activeLine >= span.startLine && activeLine <= span.endLine
 		);
 	});
+
+	function emitAfterContext(event: MouseEvent | FocusEvent) {
+		if (!showContextHover || !onhoverContext || !endSpan) return;
+		const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+		onhoverContext({
+			line: endSpan.endLine,
+			character: endSpan.endChar,
+			phase: 'after',
+			anchorRect: { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right }
+		});
+	}
 </script>
 
 <li
 	class="step-item"
 	class:kind-branch={step.kind === 'branch'}
 	class:kind-claim={step.kind === 'claim'}
-	class:kind-sorry={step.kind === 'sorry'}
+	class:kind-gap={step.kind === 'gap'}
 	data-step-id={step.id}
 	data-lean-start-line={primarySpan?.startLine}
 	data-lean-end-line={primarySpan?.endLine}
@@ -140,10 +161,13 @@
 					{loadingDetails}
 					{selectedStepId}
 					{activeLine}
+					{showContextHover}
 					{ontoggleTree}
 					{ontoggleDetail}
 					{onhoverSpans}
 					{onselectStep}
+					{onhoverContext}
+					{onleaveContext}
 					{resolveAtom}
 					{theoremLevels}
 				/>
@@ -163,15 +187,34 @@
 					{loadingDetails}
 					{selectedStepId}
 					{activeLine}
+					{showContextHover}
 					{ontoggleTree}
 					{ontoggleDetail}
 					{onhoverSpans}
 					{onselectStep}
+					{onhoverContext}
+					{onleaveContext}
 					{resolveAtom}
 					{theoremLevels}
 				/>
 			{/each}
 		</ol>
+	{/if}
+
+	{#if showContextHover && endSpan}
+		<button
+			type="button"
+			class="context-divider"
+			aria-label={`Inspect proof context after line ${endSpan.endLine + 1}`}
+			onmouseenter={emitAfterContext}
+			onmouseleave={() => onleaveContext?.()}
+			onfocus={emitAfterContext}
+			onblur={() => onleaveContext?.()}
+		>
+			<span class="divider-line" aria-hidden="true"></span>
+			<span class="divider-pill" aria-hidden="true">⊢</span>
+			<span class="divider-line" aria-hidden="true"></span>
+		</button>
 	{/if}
 </li>
 
@@ -205,7 +248,7 @@
 		box-shadow: inset 3px 0 0 var(--color-brand);
 	}
 
-	.kind-sorry > .step-row {
+	.kind-gap > .step-row {
 		background: var(--color-warning-soft);
 	}
 
@@ -278,5 +321,45 @@
 		border-radius: 0 calc(var(--radius) - 2px) calc(var(--radius) - 2px) 0;
 		padding-top: 2px;
 		padding-bottom: 2px;
+	}
+
+	.context-divider {
+		display: flex;
+		width: calc(100% - 1.4rem - 6px);
+		padding: 0;
+		border: none;
+		background: transparent;
+		align-items: center;
+		gap: 6px;
+		height: 8px;
+		margin: 0 6px 0 1.4rem;
+		opacity: 0;
+		cursor: help;
+		transition: opacity 140ms ease;
+	}
+
+	.context-divider:hover,
+	.context-divider:focus-visible {
+		opacity: 1;
+		outline: none;
+	}
+
+	.divider-line {
+		flex: 1 1 auto;
+		height: 1px;
+		background: var(--color-brand);
+		opacity: 0.55;
+	}
+
+	.divider-pill {
+		flex: none;
+		padding: 0 5px;
+		border-radius: 999px;
+		background: var(--color-brand-soft);
+		color: var(--color-brand);
+		font-family: var(--font-mono);
+		font-size: 0.65rem;
+		line-height: 1.3;
+		font-weight: var(--weight-bold);
 	}
 </style>

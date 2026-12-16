@@ -15,6 +15,8 @@
 		loading = false,
 		status = '',
 		langMode = 'both',
+		initialPhase = 'after',
+		compact = false,
 		heading = 'Proof context',
 		headingId,
 		resolveAtom,
@@ -24,6 +26,8 @@
 		loading?: boolean;
 		status?: string;
 		langMode?: 'both' | 'english' | 'lean';
+		initialPhase?: 'after' | 'before';
+		compact?: boolean;
 		heading?: string;
 		headingId?: string;
 		resolveAtom?: (kind: AtomKind, leanName: string, title: string) => Promise<AtomInfo | null>;
@@ -32,6 +36,10 @@
 
 	let phase = $state<'after' | 'before'>('after');
 	let syncedLeanNames = $state<string[]>([]);
+
+	$effect(() => {
+		phase = initialPhase;
+	});
 
 	const hasBefore = $derived((goalAt?.goalsBefore.length ?? 0) > 0);
 	const hasAfter = $derived((goalAt?.goalsAfter.length ?? 0) > 0);
@@ -78,7 +86,7 @@
 	}
 </script>
 
-<div class="proof-context">
+<div class="proof-context" class:compact>
 	<div class="context-bar">
 		<div class="bar-left">
 			{#if heading}
@@ -118,7 +126,11 @@
 	<div class="context-body">
 		{#if !goalAt || !goalAt.found}
 			<p class="empty">
-				Place the cursor inside a proof or select an English step to inspect the proof context.
+				{#if loading}
+					Loading proof context…
+				{:else}
+					Place the cursor inside a proof or select an English step to inspect the proof context.
+				{/if}
 			</p>
 		{:else if activeGoals.length === 0}
 			<div class="accomplished" role="status">
@@ -247,6 +259,10 @@
 		font-size: var(--text-sm);
 	}
 
+	.proof-context.compact {
+		height: auto;
+	}
+
 	.context-bar {
 		flex: none;
 		display: flex;
@@ -257,6 +273,10 @@
 		padding: var(--space-2) var(--space-3);
 		border-bottom: 1px solid var(--color-border-subtle);
 		background: var(--color-surface-sunken);
+	}
+
+	.compact .context-bar {
+		padding: 6px 10px;
 	}
 
 	.bar-left {
@@ -273,6 +293,10 @@
 		font-weight: var(--weight-bold);
 		line-height: 1.4;
 		white-space: nowrap;
+	}
+
+	.compact .panel-heading {
+		font-size: var(--text-xs);
 	}
 
 	.pos-pill {
@@ -348,6 +372,10 @@
 		padding: var(--space-3);
 	}
 
+	.compact .context-body {
+		padding: 8px 10px;
+	}
+
 	.empty {
 		margin: var(--space-1) 0;
 		color: var(--color-text-subtle);
@@ -380,6 +408,10 @@
 		border: 1px solid var(--color-border-subtle);
 		border-radius: var(--radius);
 		background: var(--color-surface-sunken);
+	}
+
+	.compact .goal-card {
+		padding: 8px 10px;
 	}
 
 	.goal-header {

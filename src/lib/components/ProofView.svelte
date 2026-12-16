@@ -2,6 +2,7 @@
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import RichText from '$lib/components/RichText.svelte';
 	import ProofStepNode from '$lib/components/ProofStepNode.svelte';
+	import type { ContextHoverRequest } from '$lib/components/ProofContextPopover.svelte';
 	import type {
 		AtomInfo,
 		AtomKind,
@@ -21,11 +22,14 @@
 		selectedStepId = null,
 		syncScroll = $bindable(true),
 		showSyncScroll = true,
+		showContextHover = false,
 		heading = 'English proof',
 		headingId,
 		onhoverSpans,
 		onselectStep,
 		onscrollLine,
+		onhoverContext,
+		onleaveContext,
 		resolveAtom,
 		expandStep,
 		theoremLevels
@@ -37,11 +41,14 @@
 		selectedStepId?: string | null;
 		syncScroll?: boolean;
 		showSyncScroll?: boolean;
+		showContextHover?: boolean;
 		heading?: string;
 		headingId?: string;
 		onhoverSpans?: (spans: RpcSpan[]) => void;
 		onselectStep?: (step: InteractiveStep, declName: string) => void;
 		onscrollLine?: (line: number) => void;
+		onhoverContext?: (req: ContextHoverRequest) => void;
+		onleaveContext?: () => void;
 		resolveAtom?: (kind: AtomKind, leanName: string, title: string) => Promise<AtomInfo | null>;
 		expandStep?: (declName: string, stepId: string) => Promise<InteractiveStep[]>;
 		theoremLevels?: Record<string, TheoremLevelRef>;
@@ -113,6 +120,17 @@
 		if (v.hasGaps || v.status === 'partial') return { label: 'Partial', kind: 'partial' };
 		if (v.status === 'error') return { label: 'Error', kind: 'error' };
 		return { label: 'Unverified', kind: 'unverified' };
+	}
+
+	function emitBeforeFirstStep(span: RpcSpan, event: MouseEvent | FocusEvent) {
+		if (!showContextHover || !onhoverContext) return;
+		const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+		onhoverContext({
+			line: span.startLine,
+			character: span.startChar,
+			phase: 'before',
+			anchorRect: { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right }
+		});
 	}
 
 	/** Scroll the proof view to align semantically with a 0-based Lean line number. */
@@ -196,6 +214,7 @@
 		{#if inspection && inspection.declarations.length > 0}
 			{#each inspection.declarations as decl (decl.id)}
 				{@const badge = verificationBadge(decl.verification)}
+				{@const firstSpan = decl.steps[0]?.leanSpans[0] ?? null}
 				<article
 					class="decl-block"
 					data-lean-start-line={decl.span.startLine}
@@ -219,6 +238,21 @@
 
 					{#if decl.steps.length > 0}
 						<div class="proof-heading">Proof.</div>
+						{#if showContextHover && firstSpan}
+							<button
+								type="button"
+								class="context-divider"
+								aria-label={`Inspect initial proof context before line ${firstSpan.startLine + 1}`}
+								onmouseenter={(e) => emitBeforeFirstStep(firstSpan, e)}
+								onmouseleave={() => onleaveContext?.()}
+								onfocus={(e) => emitBeforeFirstStep(firstSpan, e)}
+								onblur={() => onleaveContext?.()}
+							>
+								<span class="divider-line" aria-hidden="true"></span>
+								<span class="divider-pill" aria-hidden="true">⊢</span>
+								<span class="divider-line" aria-hidden="true"></span>
+							</button>
+						{/if}
 						<ol class="step-root">
 							{#each decl.steps as step (step.id)}
 								<ProofStepNode
@@ -229,10 +263,13 @@
 									{loadingDetails}
 									{selectedStepId}
 									{activeLine}
+									{showContextHover}
 									ontoggleTree={toggleTree}
 									ontoggleDetail={toggleDetail}
 									{onhoverSpans}
 									{onselectStep}
+									{onhoverContext}
+									{onleaveContext}
 									{resolveAtom}
 									{theoremLevels}
 								/>
@@ -408,6 +445,46 @@
 		color: var(--color-text-muted);
 		margin: var(--space-2) 0 var(--space-1);
 		font-size: var(--text-sm);
+	}
+
+	.context-divider {
+		display: flex;
+		width: calc(100% - 1.4rem - 6px);
+		padding: 0;
+		border: none;
+		background: transparent;
+		align-items: center;
+		gap: 6px;
+		height: 8px;
+		margin: 0 6px 2px 1.4rem;
+		opacity: 0;
+		cursor: help;
+		transition: opacity 140ms ease;
+	}
+
+	.context-divider:hover,
+	.context-divider:focus-visible {
+		opacity: 1;
+		outline: none;
+	}
+
+	.divider-line {
+		flex: 1 1 auto;
+		height: 1px;
+		background: var(--color-brand);
+		opacity: 0.55;
+	}
+
+	.divider-pill {
+		flex: none;
+		padding: 0 5px;
+		border-radius: 999px;
+		background: var(--color-brand-soft);
+		color: var(--color-brand);
+		font-family: var(--font-mono);
+		font-size: 0.65rem;
+		line-height: 1.3;
+		font-weight: var(--weight-bold);
 	}
 
 	.step-root {
