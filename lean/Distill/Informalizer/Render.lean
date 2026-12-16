@@ -1121,23 +1121,25 @@ private partial def interactiveStepFromJson? (j : Json) : Except String Interact
 instance : FromJson InteractiveStep where
   fromJson? := interactiveStepFromJson?
 
-/-- Path segment for building deterministic, injective persistent `DocumentId`s. -/
+/-- Path segment for building deterministic structural paths (`StructuralPath`). -/
 inductive StepPathSeg where
   | step (idx : Nat)
   | branch (idx : Nat)
   | expand (idx : Nat)
-  deriving Inhabited, Repr, BEq
+  deriving Inhabited, Repr, BEq, DecidableEq
 
-/-- Deterministic, injective encoding of a persistent document ID from a declaration name and
-structural tree path (formally verified injective in `Distill.Informalizer.Invariants`). -/
+/-- Canonical string encoding of a single `StepPathSeg` (never contains `'/'`). -/
+def StepPathSeg.encode : StepPathSeg → String
+  | .step i => s!"s:{i}"
+  | .branch i => s!"b:{i}"
+  | .expand i => s!"e:{i}"
+
+/-- Deterministic, injective encoding of a structural document path from a declaration name and
+tree path (formally verified injective in `Distill.Informalizer.Invariants.makeDocumentId_injective`). -/
 def makeDocumentId (decl : String) (path : List StepPathSeg) : String :=
-  let encodeSeg : StepPathSeg → String
-    | .step i => s!"s:{i}"
-    | .branch i => s!"b:{i}"
-    | .expand i => s!"e:{i}"
   match path with
   | [] => s!"decl:{decl}"
-  | segs => s!"decl:{decl}/{"/".intercalate (segs.map encodeSeg)}"
+  | segs => s!"decl:{decl}/{"/".intercalate (segs.map StepPathSeg.encode)}"
 
 private def originRelationStr : OriginRelation → String
   | .direct => "direct"

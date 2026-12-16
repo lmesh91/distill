@@ -88,19 +88,19 @@ def empty : Text := .seq #[]
 
 /-- The leaves in reading order, with neighbouring words merged and empty leaves dropped.
 Atom wrappers are unwrapped so plain-text consumers see the underlying leaves. -/
-partial def leaves (t : Text) : Array Text :=
-  go t #[]
-where
-  go (t : Text) (acc : Array Text) : Array Text :=
-    match t with
-    | .seq parts => parts.foldl (fun acc p => go p acc) acc
-    | .atom _ body => go body acc
-    | .plain "" => acc
-    | .plain s =>
-      match acc.back? with
-      | some (.plain s') => acc.pop.push (.plain (s' ++ s))
-      | _ => acc.push t
-    | t => acc.push t
+def leaves.go (t : Text) (acc : Array Text) : Array Text :=
+  match t with
+  | .seq parts => parts.attach.foldl (fun acc ⟨p, _⟩ => leaves.go p acc) acc
+  | .atom _ body => leaves.go body acc
+  | .plain "" => acc
+  | .plain s =>
+    match acc.back? with
+    | some (.plain s') => acc.pop.push (.plain (s' ++ s))
+    | _ => acc.push (.plain s)
+  | t => acc.push t
+
+def leaves (t : Text) : Array Text :=
+  leaves.go t #[]
 
 /-- Normalized tree segments for rich serialization: flattens `.seq`, merges adjacent `.plain`
 nodes, drops empty leaves, and preserves `.atom` wrappers recursively. -/
