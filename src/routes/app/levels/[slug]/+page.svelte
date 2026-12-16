@@ -8,6 +8,9 @@
 	import LevelLayout from '$lib/components/LevelLayout.svelte';
 	import LevelComplete from '$lib/components/LevelComplete.svelte';
 	import ProofContext from '$lib/components/ProofContext.svelte';
+	import ProofContextPopover, {
+		type ContextHoverRequest
+	} from '$lib/components/ProofContextPopover.svelte';
 	import ProofView from '$lib/components/ProofView.svelte';
 	import RichText from '$lib/components/RichText.svelte';
 	import SaveStatus from '$lib/components/SaveStatus.svelte';
@@ -33,7 +36,6 @@
 
 	let { data }: PageProps = $props();
 	let code = $state(untrack(() => data.initialCode));
-	let langMode = $state<'both' | 'english' | 'lean'>('both');
 	let status = $state('Connecting…');
 	let leanDiagnostics = $state<Diagnostic[]>([]);
 	let inspection = $state<DocumentInspection | null>(null);
@@ -45,6 +47,17 @@
 	let hoveredSpans = $state<RpcSpan[]>([]);
 	let selectedStep = $state<InteractiveStep | null>(null);
 	let syncScroll = $state(true);
+	let inspectorCollapsed = $state(true);
+	let bothWorkspaceVisible = $state(true);
+
+	// Hover proof-context/diagnostics popover state (active only when inspector panel is collapsed)
+	let hoverOpen = $state(false);
+	let hoverReq = $state<ContextHoverRequest | null>(null);
+	let hoverGoalAt = $state<GoalAtResult | null>(null);
+	let hoverLoading = $state(false);
+	let hoverOpenTimer: ReturnType<typeof setTimeout> | undefined;
+	let hoverCloseTimer: ReturnType<typeof setTimeout> | undefined;
+	let hoverReqSeq = 0;
 
 	let leanEditor = $state<LeanEditor>();
 	let proofView = $state<ProofView>();
@@ -77,6 +90,14 @@
 		hoveredSpans.length > 0 ? hoveredSpans : (selectedStep?.leanSpans ?? [])
 	);
 
+	const hoverDiagnostics = $derived.by(() => {
+		if (!hoverReq) return [];
+		const line = hoverReq.line;
+		return leanDiagnostics.filter(
+			(d) => d.range.start.line <= line && (d.range.end?.line ?? d.range.start.line) >= line
+		);
+	});
+
 	let goalTimer: ReturnType<typeof setTimeout> | undefined;
 	let goalReqSeq = 0;
 
@@ -98,10 +119,53 @@
 		}
 	}
 
+	function closeHoverContext() {
+		clearTimeout(hoverOpenTimer);
+		clearTimeout(hoverCloseTimer);
+		hoverOpen = false;
+		hoverReq = null;
+	}
+
+	function cancelHoverClose() {
+		clearTimeout(hoverCloseTimer);
+	}
+
+	function scheduleHoverClose() {
+		clearTimeout(hoverOpenTimer);
+		clearTimeout(hoverCloseTimer);
+		hoverCloseTimer = setTimeout(() => {
+			hoverOpen = false;
+			hoverReq = null;
+		}, 220);
+	}
+
+	function handleHoverContext(req: ContextHoverRequest) {
+		if (!inspectorCollapsed) return;
+		clearTimeout(hoverCloseTimer);
+		clearTimeout(hoverOpenTimer);
+		hoverOpenTimer = setTimeout(async () => {
+			if (!inspectorCollapsed || !leanEditor) return;
+			hoverReq = req;
+			hoverOpen = true;
+			const seq = ++hoverReqSeq;
+			hoverLoading = true;
+			const res = await leanEditor.goalAt(req.line, req.character);
+			if (seq !== hoverReqSeq) return;
+			hoverLoading = false;
+			hoverGoalAt = res;
+		}, 150);
+	}
+
+	$effect(() => {
+		if (!inspectorCollapsed) closeHoverContext();
+	});
+
 	function handleCursor(pos: { line: number; character: number }) {
 		cursorPos = pos;
 		selectedStep = null;
-		refreshGoalAt(pos.line, pos.character);
+		if (!inspectorCollapsed) {
+			refreshGoalAt(pos.line, pos.character);
+		}
 	}
 
 	function handleSelectStep(step: InteractiveStep) {
@@ -109,10 +173,10 @@
 		const span = step.leanSpans[0];
 		if (span) {
 			cursorPos = { line: span.startLine, character: span.startChar };
-			if (langMode !== 'english') {
-				leanEditor?.goTo(span.startLine, span.startChar);
+			leanEditor?.goTo(span.startLine, span.startChar);
+			if (!inspectorCollapsed) {
+				refreshGoalAt(span.startLine, span.startChar, true);
 			}
-			refreshGoalAt(span.startLine, span.startChar, true);
 		}
 	}
 
@@ -124,6 +188,8 @@
 
 	onDestroy(() => {
 		clearTimeout(goalTimer);
+		clearTimeout(hoverOpenTimer);
+		clearTimeout(hoverCloseTimer);
 		checker.cancel();
 	});
 
@@ -148,6 +214,8 @@
 		leanDiagnostics = [];
 		inspection = null;
 		goalAt = null;
+		hoverGoalAt = null;
+		closeHoverContext();
 		selectedStep = null;
 		hoveredSpans = [];
 		checker.cancel();
@@ -230,37 +298,23 @@
 	<p>
 		Write a Lean proof of the target statement in the editor. Replace any
 		<code>sorry</code> placeholders with your own proof steps. Type backslash abbreviations like
-		<code>\in</code> or <code>\sub</code> for Unicode symbols, hover wavy underlines for errors, and use
-		the Proof context panel to inspect goals in both English and Lean.
+		<code>\in</code> or <code>\sub</code> for Unicode symbols, hover wavy underlines for errors, hover
+		between Lean lines or English proof steps to inspect the proof context, or drag the right edge handle
+		to dock the Proof context &amp; diagnostics panel.
 	</p>
 	<p>When you’re ready, select Check proof in the top right to verify your solution.</p>
 {/snippet}
 
-<LevelLayout title={data.level.title} {langMode} help={proofHelp}>
+<LevelLayout
+	title={data.level.title}
+	help={proofHelp}
+	oninspectorcollapsed={(collapsed) => {
+		inspectorCollapsed = collapsed;
+		if (!collapsed) refreshGoalAt(cursorPos.line, cursorPos.character, true);
+	}}
+	onbothvisible={(both) => (bothWorkspaceVisible = both)}
+>
 	{#snippet toolbar()}
-		<div class="mode-switch" role="group" aria-label="Language view">
-			<button
-				type="button"
-				class:active={langMode === 'both'}
-				onclick={() => (langMode = 'both')}
-			>
-				Both
-			</button>
-			<button
-				type="button"
-				class:active={langMode === 'english'}
-				onclick={() => (langMode = 'english')}
-			>
-				English
-			</button>
-			<button
-				type="button"
-				class:active={langMode === 'lean'}
-				onclick={() => (langMode = 'lean')}
-			>
-				Lean
-			</button>
-		</div>
 		<ProofCheckStatus {check} />
 		{#if data.level.type !== 'from-scratch' && data.level.hints.length > 0}
 			<button class="button small" type="button">Hints</button>
@@ -302,19 +356,22 @@
 				bind:value={code}
 				lockedLines={data.lockedLines}
 				{highlightedSpans}
+				showContextHover={inspectorCollapsed}
+				onhoverContext={handleHoverContext}
+				onleaveContext={scheduleHoverClose}
 				onstatus={(nextStatus) => (status = nextStatus)}
 				ondiagnostics={(nextDiags) => (leanDiagnostics = nextDiags)}
 				oninspection={(nextInspection) => {
 					inspection = nextInspection;
 					translationError = nextInspection === null;
 					translatedLines = nextInspection?.lines ?? [];
-					if (nextInspection) {
+					if (nextInspection && !inspectorCollapsed) {
 						refreshGoalAt(cursorPos.line, cursorPos.character, true);
 					}
 				}}
 				oncursor={handleCursor}
 				onscrollline={(line) => {
-					if (syncScroll && langMode === 'both') proofView?.scrollToLeanLine(line);
+					if (syncScroll && bothWorkspaceVisible) proofView?.scrollToLeanLine(line);
 				}}
 			>
 				{#snippet titleBar()}
@@ -329,7 +386,6 @@
 			{goalAt}
 			loading={goalLoading}
 			{status}
-			{langMode}
 			heading="Proof context"
 			resolveAtom={(kind, leanName, title) =>
 				leanEditor?.resolveAtom(kind, leanName, title) ?? Promise.resolve(null)}
@@ -342,7 +398,6 @@
 			{status}
 			diagnostics={leanDiagnostics}
 			onselect={(line, character) => {
-				if (langMode === 'english') langMode = 'both';
 				leanEditor?.goTo(line, character);
 			}}
 		/>
@@ -352,7 +407,8 @@
 		<ProofView
 			bind:this={proofView}
 			bind:syncScroll
-			showSyncScroll={langMode === 'both'}
+			showSyncScroll={bothWorkspaceVisible}
+			showContextHover={inspectorCollapsed}
 			heading="English proof"
 			{inspection}
 			fallbackLines={translatedLines}
@@ -361,8 +417,10 @@
 			selectedStepId={selectedStep?.id ?? null}
 			onhoverSpans={(spans) => (hoveredSpans = spans)}
 			onselectStep={handleSelectStep}
+			onhoverContext={handleHoverContext}
+			onleaveContext={scheduleHoverClose}
 			onscrollLine={(line) => {
-				if (syncScroll && langMode === 'both') leanEditor?.scrollToLine(line);
+				if (syncScroll && bothWorkspaceVisible) leanEditor?.scrollToLine(line);
 			}}
 			resolveAtom={(kind, leanName, title) =>
 				leanEditor?.resolveAtom(kind, leanName, title) ?? Promise.resolve(null)}
@@ -371,6 +429,21 @@
 		/>
 	{/snippet}
 </LevelLayout>
+
+<ProofContextPopover
+	open={inspectorCollapsed && hoverOpen}
+	anchorRect={hoverReq?.anchorRect ?? null}
+	goalAt={hoverGoalAt}
+	loading={hoverLoading}
+	initialPhase={hoverReq?.phase ?? 'after'}
+	diagnostics={hoverDiagnostics}
+	onenter={cancelHoverClose}
+	onleave={scheduleHoverClose}
+	onclose={closeHoverContext}
+	resolveAtom={(kind, leanName, title) =>
+		leanEditor?.resolveAtom(kind, leanName, title) ?? Promise.resolve(null)}
+	theoremLevels={data.theoremLevels}
+/>
 
 <LevelComplete
 	bind:open={showCompletion}
@@ -399,35 +472,6 @@
 </LevelComplete>
 
 <style>
-	.mode-switch {
-		display: inline-flex;
-		border: var(--border-width) solid var(--color-border);
-		border-radius: var(--radius);
-		overflow: hidden;
-		background: var(--color-surface-sunken);
-	}
-
-	.mode-switch button {
-		padding: 5px 10px;
-		border: none;
-		background: transparent;
-		color: var(--color-text-muted);
-		font-family: var(--font-body);
-		font-size: var(--text-xs);
-		font-weight: var(--weight-medium, 500);
-		cursor: pointer;
-	}
-
-	.mode-switch button + button {
-		border-left: 1px solid var(--color-border-subtle);
-	}
-
-	.mode-switch button.active {
-		background: var(--color-surface);
-		color: var(--color-text);
-		font-weight: var(--weight-bold);
-	}
-
 	.check-proof {
 		padding: 0.42rem 0.9rem;
 		border: 2px solid var(--color-border, #1b1b1f);

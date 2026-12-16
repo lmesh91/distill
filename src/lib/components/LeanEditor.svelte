@@ -23,6 +23,7 @@
 		setSemanticTokens
 	} from '$lib/lean/semanticHighlight';
 	import { leanUnicode } from '$lib/lean/unicode';
+	import type { ContextHoverRequest } from '$lib/components/ProofContextPopover.svelte';
 	import { changeKeepsLines, nearestFreeLine } from '$lib/levels/lockedLines';
 
 	let {
@@ -33,6 +34,9 @@
 		oninspection,
 		oncursor,
 		onscrollline,
+		onhoverContext,
+		onleaveContext,
+		showContextHover = false,
 		highlightedSpans = [],
 		lockedLines = [],
 		titleBar
@@ -50,6 +54,9 @@
 		oninspection?: (inspection: DocumentInspection | null, version: number) => void;
 		oncursor?: (pos: { line: number; character: number }) => void;
 		onscrollline?: (line: number) => void;
+		onhoverContext?: (req: ContextHoverRequest) => void;
+		onleaveContext?: () => void;
+		showContextHover?: boolean;
 	} = $props();
 
 	const id = $props.id();
@@ -60,6 +67,16 @@
 	let localDiagnostics = $state<Diagnostic[]>([]);
 	let diagJumpIndex = 0;
 	let suppressScrollEmitUntil = 0;
+	let hoverBoundary = $state<{ top: number; line: number } | null>(null);
+	let lastHoveredLine = -1;
+
+	function clearHoverBoundary(notify = true) {
+		if (hoverBoundary !== null || lastHoveredLine !== -1) {
+			hoverBoundary = null;
+			lastHoveredLine = -1;
+			if (notify) onleaveContext?.();
+		}
+	}
 
 	const errorCount = $derived(localDiagnostics.filter((d) => d.severity === 1).length);
 	const warningCount = $derived(localDiagnostics.filter((d) => d.severity === 2).length);
@@ -204,11 +221,83 @@
 				}),
 				EditorView.updateListener.of((update) => {
 					if (update.docChanged) {
+						clearHoverBoundary();
 						value = update.state.doc.toString();
 						client.update(value);
 					}
 					if (update.selectionSet || update.docChanged) {
 						emitCursor(update.state);
+					}
+				}),
+				EditorView.domEventHandlers({
+					keydown() {
+						clearHoverBoundary();
+						return false;
+					},
+					mouseleave() {
+						clearHoverBoundary();
+						return false;
+					},
+					mousemove(event, view) {
+						if (!showContextHover || !onhoverContext || event.buttons !== 0) {
+							clearHoverBoundary();
+							return false;
+						}
+						const target = event.target as HTMLElement | null;
+						if (target?.closest('.cm-gutters') || target?.closest('.cm-tooltip')) {
+							clearHoverBoundary();
+							return false;
+						}
+						const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+						if (pos === null) {
+							clearHoverBoundary();
+							return false;
+						}
+						const block = view.lineBlockAt(pos);
+						const scrollerRect = view.scrollDOM.getBoundingClientRect();
+						const containerRect = container.getBoundingClientRect();
+						const relY = event.clientY - scrollerRect.top + view.scrollDOM.scrollTop;
+						const distTop = Math.abs(relY - block.top);
+						const distBottom = Math.abs(block.bottom - relY);
+						const BAND = 6;
+						if (distBottom > BAND && distTop > BAND) {
+							clearHoverBoundary();
+							return false;
+						}
+						const curLine = view.state.doc.lineAt(block.from);
+						let targetLine = curLine;
+						let boundaryViewportY = scrollerRect.top + block.bottom - view.scrollDOM.scrollTop;
+						if (distTop < distBottom && curLine.number > 1) {
+							targetLine = view.state.doc.line(curLine.number - 1);
+							boundaryViewportY = scrollerRect.top + block.top - view.scrollDOM.scrollTop;
+						}
+						const trimmed = targetLine.text.trim();
+						if (
+							trimmed.length === 0 ||
+							trimmed.startsWith('import ') ||
+							trimmed.startsWith('open ') ||
+							trimmed.startsWith('--')
+						) {
+							clearHoverBoundary();
+							return false;
+						}
+						const topInContainer = boundaryViewportY - containerRect.top;
+						hoverBoundary = { top: topInContainer, line: targetLine.number - 1 };
+						if (lastHoveredLine !== targetLine.number - 1) {
+							lastHoveredLine = targetLine.number - 1;
+							onhoverContext({
+								line: targetLine.number - 1,
+								character: targetLine.length,
+								phase: 'after',
+								anchorRect: {
+									top: boundaryViewportY - 2,
+									bottom: boundaryViewportY + 2,
+									left: scrollerRect.left + 44,
+									right: scrollerRect.right - 12
+								}
+							});
+						}
+						return false;
 					}
 				}),
 				EditorView.theme({
@@ -250,6 +339,7 @@
 
 		const scroller = editor.scrollDOM;
 		const onScroll = () => {
+			clearHoverBoundary();
 			if (!editor || !onscrollline || Date.now() < suppressScrollEmitUntil) return;
 			const block = editor.lineBlockAtHeight(scroller.scrollTop + 12);
 			const lineNum = editor.state.doc.lineAt(block.from).number - 1;
@@ -321,6 +411,10 @@
 		}
 	});
 
+	$effect(() => {
+		if (!showContextHover) clearHoverBoundary(false);
+	});
+
 	// sync bidirectional highlighted spans from ProofView into CodeMirror
 	$effect(() => {
 		const spans = highlightedSpans;
@@ -360,7 +454,14 @@
 			{@render titleBar?.()}
 		</div>
 	</div>
-	<div class="editor-container" bind:this={container}></div>
+	<div class="editor-container" bind:this={container}>
+		{#if showContextHover && hoverBoundary}
+			<div class="line-context-hairline" style:top={`${hoverBoundary.top}px`} aria-hidden="true">
+				<span class="hairline-bar"></span>
+				<span class="hairline-pill">⊢</span>
+			</div>
+		{/if}
+	</div>
 	<p class="keyboard-help" id={`${id}-help`}>
 		Tab indents; Shift+Tab outdents. Type backslash abbreviations like \alpha or \in for Unicode
 		symbols. Hover wavy underlines for Lean diagnostics. Press Escape then Tab to leave the editor.
@@ -575,9 +676,101 @@
 		overflow-y: auto;
 	}
 
+	/* Backslash Unicode completion tooltip (mounted on document.body via fixed tooltips) */
+	:global(.cm-tooltip:has(> .cm-lean-unicode-tooltip)) {
+		z-index: 125;
+		border: var(--border-width) solid var(--color-border);
+		border-radius: var(--radius);
+		background: var(--color-surface);
+		color: var(--color-text);
+		box-shadow: var(--shadow-popover, 0 8px 24px rgba(0, 0, 0, 0.18));
+		overflow: hidden;
+	}
+
+	:global(.cm-lean-unicode-tooltip) {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px;
+		padding: 4px;
+		font-family: var(--font-mono);
+		font-size: var(--text-xs);
+	}
+
+	:global(.cm-lean-unicode-item) {
+		display: inline-flex;
+		align-items: baseline;
+		gap: 0.45ch;
+		padding: 3px 8px;
+		border: 1px solid transparent;
+		border-radius: calc(var(--radius) - 2px);
+		background: transparent;
+		color: var(--color-text);
+		font-family: var(--font-mono);
+		font-size: var(--text-xs);
+		line-height: 1.4;
+		cursor: pointer;
+		white-space: pre;
+	}
+
+	:global(.cm-lean-unicode-item:hover),
+	:global(.cm-lean-unicode-item:focus-visible) {
+		background: var(--color-surface-sunken);
+		border-color: var(--color-border-subtle);
+		outline: none;
+	}
+
+	:global(.cm-lean-unicode-item.exact) {
+		background: var(--color-brand-soft);
+		border-color: var(--color-brand);
+	}
+
+	:global(.cm-lean-unicode-sym) {
+		font-family: var(--font-mono);
+		font-size: var(--text-code);
+		line-height: 1.1;
+		color: var(--color-text);
+	}
+
+	:global(.cm-lean-unicode-key) {
+		font-family: var(--font-mono);
+		color: var(--color-text-muted);
+	}
+
 	.editor-container {
+		position: relative;
 		flex: 1 1 var(--lean-editor-height, 400px);
 		min-height: 0;
+	}
+
+	.line-context-hairline {
+		position: absolute;
+		left: 44px;
+		right: 10px;
+		transform: translateY(-50%);
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		pointer-events: none;
+		z-index: 10;
+	}
+
+	.hairline-bar {
+		flex: 1 1 auto;
+		height: 1.5px;
+		background: var(--color-brand);
+		opacity: 0.65;
+	}
+
+	.hairline-pill {
+		flex: none;
+		padding: 0 5px;
+		border-radius: 999px;
+		background: var(--color-brand-soft);
+		color: var(--color-brand);
+		font-family: var(--font-mono);
+		font-size: 0.65rem;
+		line-height: 1.3;
+		font-weight: var(--weight-bold);
 	}
 
 	.keyboard-help {

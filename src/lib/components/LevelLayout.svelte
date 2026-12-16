@@ -6,7 +6,6 @@
 
 	let {
 		title,
-		langMode = 'both',
 		toolbar,
 		help,
 		goal,
@@ -14,10 +13,11 @@
 		editor,
 		translation,
 		output,
-		diagnostics
+		diagnostics,
+		oninspectorcollapsed,
+		onbothvisible
 	}: {
 		title: string;
-		langMode?: 'both' | 'english' | 'lean';
 		toolbar?: Snippet;
 		help?: Snippet;
 		goal: Snippet;
@@ -26,26 +26,46 @@
 		translation?: Snippet;
 		output: Snippet;
 		diagnostics?: Snippet;
+		oninspectorcollapsed?: (collapsed: boolean) => void;
+		onbothvisible?: (both: boolean) => void;
 	} = $props();
 
 	const id = $props.id();
 	const minSideRem = 10;
 	const minWorkspaceRem = 16;
+	const minPaneRem = 12;
 
 	let columnsWidth = $state(0);
 	let leftSize = $state(0);
 	let workspaceSize = $state(0);
 	let rightSize = $state(0);
+	let editorSize = $state(0);
+	let translationSize = $state(0);
 
-	// undefined until the user resizes, so the default proportions apply
+	// Goal panel is open by default; Proof context/diagnostics inspector is collapsed by default.
 	let leftWidth = $state<number>();
-	let rightWidth = $state<number>();
+	let rightWidth = $state<number>(0);
+	// Inside the workspace, Lean and English start 50/50 and either side can be collapsed by dragging.
+	let editorWidth = $state<number>();
+	let translationCollapsed = $state(false);
 
 	let start = { left: 0, right: 0, workspace: 0 };
+	let splitStart = { editor: 0, translation: 0, total: 0 };
 
-	const goalCollapsed = $derived(
-		leftWidth !== undefined ? leftWidth === 0 : langMode === 'both'
+	const goalCollapsed = $derived(leftWidth === 0);
+	const inspectorCollapsed = $derived(rightWidth === 0);
+	const editorCollapsed = $derived(editorWidth === 0);
+	const bothWorkspaceVisible = $derived(
+		Boolean(translation) && !editorCollapsed && !translationCollapsed
 	);
+
+	$effect(() => {
+		oninspectorcollapsed?.(inspectorCollapsed);
+	});
+
+	$effect(() => {
+		onbothvisible?.(bothWorkspaceVisible);
+	});
 
 	const columns = $derived(
 		[
@@ -55,9 +75,19 @@
 			'auto',
 			`minmax(${minWorkspaceRem}rem, 1.85fr)`,
 			'auto',
-			`minmax(16rem, ${rightWidth ? `${rightWidth}px` : '1.1fr'})`
+			inspectorCollapsed
+				? '0px'
+				: `minmax(14rem, ${rightWidth ? `${rightWidth}px` : '1.05fr'})`
 		].join(' ')
 	);
+
+	const workspaceColumns = $derived.by(() => {
+		if (!translation) return 'minmax(0, 1fr)';
+		if (editorCollapsed) return '0px auto minmax(0, 1fr)';
+		if (translationCollapsed) return 'minmax(0, 1fr) auto 0px';
+		if (editorWidth !== undefined) return `${editorWidth}px auto minmax(0, 1fr)`;
+		return 'minmax(0, 1fr) auto minmax(0, 1fr)';
+	});
 
 	function rem(value: number) {
 		return value * parseFloat(getComputedStyle(document.documentElement).fontSize);
@@ -93,7 +123,37 @@
 
 	function resizeRight(delta: number) {
 		const max = start.right + start.workspace - rem(minWorkspaceRem);
-		rightWidth = clamp(start.right - delta, rem(14), max);
+		const next = start.right - delta;
+		if (next < rem(4)) {
+			rightWidth = 0;
+		} else {
+			rightWidth = clamp(next, rem(14), max);
+		}
+	}
+
+	function startWorkspaceSplit() {
+		splitStart = {
+			editor: editorCollapsed ? 0 : editorSize,
+			translation: translationCollapsed ? 0 : translationSize,
+			total: (editorCollapsed ? 0 : editorSize) + (translationCollapsed ? 0 : translationSize)
+		};
+	}
+
+	function resizeWorkspaceSplit(delta: number) {
+		const total = splitStart.total || workspaceSize;
+		const nextEditor = splitStart.editor + delta;
+		const collapseThreshold = rem(4);
+		if (nextEditor < collapseThreshold) {
+			editorWidth = 0;
+			translationCollapsed = false;
+		} else if (total - nextEditor < collapseThreshold) {
+			editorWidth = undefined;
+			translationCollapsed = true;
+		} else {
+			translationCollapsed = false;
+			const minPx = Math.min(rem(minPaneRem), total / 3);
+			editorWidth = clamp(nextEditor, minPx, total - minPx);
+		}
 	}
 </script>
 
@@ -137,14 +197,39 @@
 			onmove={resizeLeft}
 		/>
 
-		<div class="workspace mode-{langMode}" bind:offsetWidth={workspaceSize}>
-			<!-- Keep LeanEditor mounted in English-only mode so the Lean RPC session stays live -->
-			<div class="editor-slot" class:hidden={langMode === 'english'}>
+		<div
+			class="workspace"
+			style:--workspace-columns={workspaceColumns}
+			bind:offsetWidth={workspaceSize}
+		>
+			<!-- Keep LeanEditor mounted even when collapsed so the Lean RPC session stays live -->
+			<div
+				class="editor-slot"
+				class:collapsed={editorCollapsed}
+				aria-hidden={editorCollapsed}
+				id={`${id}-editor`}
+				bind:offsetWidth={editorSize}
+			>
 				{@render editor()}
 			</div>
 
-			{#if langMode !== 'lean' && translation}
-				<section class="panel-chrome translation-slot" aria-label="Interactive English proof">
+			{#if translation}
+				<ResizeHandle
+					orientation="vertical"
+					label="Resize Lean and English panels"
+					controls={`${id}-editor`}
+					value={percent(editorSize, workspaceSize)}
+					onstart={startWorkspaceSplit}
+					onmove={resizeWorkspaceSplit}
+				/>
+
+				<section
+					class="panel-chrome translation-slot"
+					class:collapsed={translationCollapsed}
+					aria-hidden={translationCollapsed}
+					aria-label="Interactive English proof"
+					bind:offsetWidth={translationSize}
+				>
 					{@render translation()}
 				</section>
 			{/if}
@@ -159,7 +244,13 @@
 			onmove={resizeRight}
 		/>
 
-		<aside class="inspector" id={`${id}-inspector`} bind:offsetWidth={rightSize}>
+		<aside
+			class="inspector"
+			class:collapsed={inspectorCollapsed}
+			aria-hidden={inspectorCollapsed}
+			id={`${id}-inspector`}
+			bind:offsetWidth={rightSize}
+		>
 			<section class="panel-chrome context-slot" aria-label="Proof context">
 				{@render output()}
 			</section>
@@ -233,19 +324,10 @@
 
 	.workspace {
 		display: grid;
+		grid-template-columns: var(--workspace-columns);
 		grid-template-rows: minmax(0, 1fr);
-		gap: var(--space-3);
 		min-width: 0;
 		min-height: 0;
-	}
-
-	.workspace.mode-both {
-		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-	}
-
-	.workspace.mode-english,
-	.workspace.mode-lean {
-		grid-template-columns: minmax(0, 1fr);
 	}
 
 	.editor-slot {
@@ -256,12 +338,8 @@
 		overflow: hidden;
 	}
 
-	.editor-slot.hidden {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		overflow: hidden;
-		opacity: 0;
+	.editor-slot.collapsed {
+		visibility: hidden;
 		pointer-events: none;
 	}
 
@@ -271,6 +349,16 @@
 		gap: var(--space-3);
 		min-width: 0;
 		min-height: 0;
+		overflow: hidden;
+	}
+
+	.inspector.collapsed,
+	.translation-slot.collapsed {
+		padding: 0;
+		border-width: 0;
+		overflow: hidden;
+		visibility: hidden;
+		pointer-events: none;
 	}
 
 	.panel-chrome {
@@ -324,7 +412,9 @@
 	.panel:hover + :global(.resize-handle) :global(.grip),
 	:global(.resize-handle):has(+ .workspace:hover) :global(.grip),
 	.workspace:hover + :global(.resize-handle) :global(.grip),
-	:global(.resize-handle):has(+ .inspector:hover) :global(.grip) {
+	:global(.resize-handle):has(+ .inspector:hover) :global(.grip),
+	.editor-slot:hover + :global(.resize-handle) :global(.grip),
+	:global(.resize-handle):has(+ .translation-slot:hover) :global(.grip) {
 		opacity: 1;
 	}
 
@@ -335,7 +425,11 @@
 		visibility: hidden;
 	}
 
-	.goal-panel.collapsed + :global(.resize-handle) :global(.grip) {
+	/* Keep a subtle grip visible whenever an adjacent panel is collapsed so users can drag it open */
+	.goal-panel.collapsed + :global(.resize-handle) :global(.grip),
+	.editor-slot.collapsed + :global(.resize-handle) :global(.grip),
+	:global(.resize-handle):has(+ .translation-slot.collapsed) :global(.grip),
+	:global(.resize-handle):has(+ .inspector.collapsed) :global(.grip) {
 		opacity: 0.45;
 	}
 
@@ -381,8 +475,13 @@
 			gap: var(--space-4);
 		}
 
-		.workspace.mode-both {
+		.workspace {
 			grid-template-columns: minmax(0, 1fr);
+			gap: var(--space-4);
+		}
+
+		.inspector.collapsed {
+			display: none;
 		}
 
 		.editor-slot {
