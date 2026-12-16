@@ -2,7 +2,8 @@ import { Prec, type Extension } from '@codemirror/state';
 import { EditorView, keymap, showTooltip, type Tooltip } from '@codemirror/view';
 
 /**
- * Standard Lean 4 Unicode backslash abbreviations (modeled on vscode-lean4's abbreviations.json).
+ * Standard Lean 4 Unicode backslash abbreviations — a strict subset of vscode-lean4's
+ * `lean4-unicode-input/src/abbreviations.json`.
  * Typing `\` followed by an abbreviation and pressing Space, Tab, Enter, or a delimiter character
  * replaces the sequence with the corresponding Unicode symbol.
  */
@@ -38,7 +39,9 @@ export const LEAN_ABBREVIATIONS: Record<string, string> = {
 	bot: '⊥',
 	vdash: '⊢',
 	'|-': '⊢',
-	models: '⊨',
+	vDash: '⊨',
+	'|=': '⊨',
+	models: '⊧',
 	fun: 'λ',
 	lambda: 'λ',
 	la: 'λ',
@@ -48,10 +51,11 @@ export const LEAN_ABBREVIATIONS: Record<string, string> = {
 	mem: '∈',
 	notin: '∉',
 	sub: '⊆',
+	subset: '⊆',
 	subseteq: '⊆',
 	ssub: '⊂',
-	subset: '⊂',
-	sup: '⊇',
+	ssubset: '⊂',
+	supset: '⊇',
 	supseteq: '⊇',
 	cap: '∩',
 	inter: '∩',
@@ -59,9 +63,11 @@ export const LEAN_ABBREVIATIONS: Record<string, string> = {
 	cup: '∪',
 	union: '∪',
 	un: '∪',
+	sup: '⊔',
+	inf: '⊓',
 	empty: '∅',
 	emptyset: '∅',
-	setminus: '∖',
+	smallsetminus: '∖',
 	compl: 'ᶜ',
 	ne: '≠',
 	neq: '≠',
@@ -70,7 +76,8 @@ export const LEAN_ABBREVIATIONS: Record<string, string> = {
 	ge: '≥',
 	geq: '≥',
 	approx: '≈',
-	equiv: '≡',
+	'==': '≡',
+	equiv: '≃',
 	sim: '∼',
 	simeq: '≃',
 	cong: '≅',
@@ -83,21 +90,23 @@ export const LEAN_ABBREVIATIONS: Record<string, string> = {
 	circ: '∘',
 	comp: '∘',
 	o: '∘',
-	bullet: '•',
+	smul: '•',
+	bu: '•',
 	oplus: '⊕',
 	otimes: '⊗',
 	pm: '±',
 	mp: '∓',
 	infty: '∞',
-	inf: '∞',
 
 	// Delimiters & brackets
 	'<': '⟨',
 	langle: '⟨',
 	'>': '⟩',
 	rangle: '⟩',
-	'<<': '«',
-	'>>': '»',
+	'<<': '⟪',
+	'>>': '⟫',
+	'f<<': '«',
+	'f>>': '»',
 	'[[': '⟦',
 	']]': '⟧',
 
@@ -111,9 +120,9 @@ export const LEAN_ABBREVIATIONS: Record<string, string> = {
 	R: 'ℝ',
 	real: 'ℝ',
 	C: 'ℂ',
-	complex: 'ℂ',
+	bbC: 'ℂ',
 	F: '𝔽',
-	P: 'ℙ',
+	bbP: 'ℙ',
 
 	// Lowercase Greek
 	alpha: 'α',
@@ -123,37 +132,35 @@ export const LEAN_ABBREVIATIONS: Record<string, string> = {
 	gamma: 'γ',
 	g: 'γ',
 	delta: 'δ',
-	d: 'δ',
+	de: 'δ',
 	epsilon: 'ε',
 	eps: 'ε',
 	e: 'ε',
 	zeta: 'ζ',
-	z: 'ζ',
+	ze: 'ζ',
 	eta: 'η',
 	theta: 'θ',
 	th: 'θ',
 	iota: 'ι',
 	kappa: 'κ',
-	k: 'κ',
+	ka: 'κ',
 	mu: 'μ',
 	m: 'μ',
 	nu: 'ν',
-	n: 'ν',
 	xi: 'ξ',
 	pi: 'π',
-	p: 'π',
 	rho: 'ρ',
 	sigma: 'σ',
-	s: 'σ',
+	si: 'σ',
 	tau: 'τ',
-	t: 'τ',
+	ta: 'τ',
 	upsilon: 'υ',
 	phi: 'φ',
-	varphi: 'φ',
+	varphi: 'ϕ',
 	chi: 'χ',
 	psi: 'ψ',
 	omega: 'ω',
-	w: 'ω',
+	om: 'ω',
 
 	// Uppercase Greek
 	Gamma: 'Γ',
@@ -206,7 +213,7 @@ export const LEAN_ABBREVIATIONS: Record<string, string> = {
 	partial: '∂',
 	nabla: '∇',
 	sqrt: '√',
-	deg: '°'
+	degree: '°'
 };
 
 export interface AbbreviationMatch {
@@ -220,7 +227,7 @@ export interface AbbreviationMatch {
 	exact: string | null;
 }
 
-const ABBREV_CHARS = /^[A-Za-z0-9_^<>|-]+$/;
+const ABBREV_CHARS = /^[A-Za-z0-9_^<>|=[\].-]+$/;
 const TRIGGER_CHARS = new Set([' ', '\t', '(', ')', '[', ']', '{', '}', ',', ';', ':']);
 
 /**
@@ -244,7 +251,7 @@ export function findAbbreviationAt(
 	// Ignore escaped backslash `\\`
 	if (idx > 0 && lineText[idx - 1] === '\\') return null;
 	const query = lineText.slice(idx + 1, rel);
-	if (query.length > 0 && !ABBREV_CHARS.test(query) && query !== '.') return null;
+	if (query.length > 0 && !ABBREV_CHARS.test(query)) return null;
 	return {
 		from: lineFrom + idx,
 		to: pos,
@@ -320,7 +327,7 @@ const unicodeTooltip = showTooltip.compute(['doc', 'selection'], (state): Toolti
 				const key = document.createElement('span');
 				key.className = 'cm-lean-unicode-key';
 				key.textContent = `\\${item.key}`;
-				btn.append(sym, key);
+				btn.append(sym, document.createTextNode(' '), key);
 				btn.onmousedown = (e) => {
 					e.preventDefault();
 					view.dispatch({

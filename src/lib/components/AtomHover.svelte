@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { onDestroy, type Snippet } from 'svelte';
 	import { resolve } from '$app/paths';
 	import RichText from '$lib/components/RichText.svelte';
 	import type { AtomInfo, AtomKind } from '$lib/lean/client';
@@ -27,6 +27,14 @@
 		left: 0,
 		above: false
 	});
+
+	$effect(() => {
+		void atom;
+		resolved = null;
+		loading = false;
+	});
+
+	onDestroy(() => clearTimeout(closeTimer));
 
 	const info = $derived(resolved ?? atom);
 

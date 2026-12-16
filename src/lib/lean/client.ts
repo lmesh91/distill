@@ -282,6 +282,7 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 	let nextId = 1;
 	// Lean sends session ids as strings because they don't fit in a JavaScript number.
 	let sessionId: string | undefined;
+	let connectingRpc = false;
 	let keepAlive: ReturnType<typeof setInterval> | undefined;
 	let checkedVersion = 0;
 	const pending = new Map<
@@ -309,6 +310,7 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 		clearInterval(keepAlive);
 		keepAlive = undefined;
 		sessionId = undefined;
+		connectingRpc = false;
 	}
 
 	function rpcCall<T>(method: string, params: unknown): Promise<T | null> {
@@ -347,7 +349,10 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 	}
 
 	function connectRpc() {
+		if (connectingRpc) return;
+		connectingRpc = true;
 		request('$/lean/rpc/connect', { uri }, ({ result, error }) => {
+			connectingRpc = false;
 			if (disposed) return;
 			if (error) {
 				callbacks.ontranslation?.(null);
