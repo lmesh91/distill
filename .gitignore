@@ -7,6 +7,7 @@ build/
 .wrangler/
 .svelte-kit/
 .lake/
+.claude/
 
 .env
 .env.*

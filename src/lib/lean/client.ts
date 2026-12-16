@@ -1,23 +1,276 @@
 export type Diagnostic = {
 	severity: number;
 	message: string;
-	range: { start: { line: number; character: number } };
+	range: {
+		start: { line: number; character: number };
+		end?: { line: number; character: number };
+	};
 };
 
-/** A piece of translated text: words, a LaTeX formula (without delimiters) or Lean code. */
-export type TextPart = { kind: 'text' | 'math' | 'code'; text: string };
+export type AtomKind = 'definition' | 'theorem' | 'tactic' | 'hypothesis' | 'variable';
+
+export type AtomInfo = {
+	kind: AtomKind;
+	title: string;
+	leanName?: string | null;
+	summary?: string | null;
+	leanSignature?: string | null;
+	module?: string | null;
+	sourceLine?: number | null;
+	doc?: string | null;
+};
+
+/** A piece of translated text: words, a LaTeX formula, Lean code, or an interactive atom. */
+export type TextPart =
+	| { kind: 'text' | 'math' | 'code'; text: string }
+	| { kind: 'atom'; atom: AtomInfo; children: TextPart[] };
+
 export type LineTranslation = { line: number; english: TextPart[] };
+
+export type RpcSpan = {
+	startLine: number;
+	startChar: number;
+	endLine: number;
+	endChar: number;
+};
+
+export type VerificationStatus = 'verified' | 'partial' | 'unverified' | 'error';
+
+export type VerificationSummary = {
+	status: VerificationStatus;
+	statementVerified: boolean;
+	proofVerified: boolean;
+	hasSorry: boolean;
+	hasGaps: boolean;
+	skippedPasses: string[];
+};
+
+export type InteractiveStep = {
+	id: string;
+	kind: string;
+	text: TextPart[];
+	leanSpans: RpcSpan[];
+	originRelation: string;
+	nodeIds: number[];
+	tactic?: string | null;
+	children: InteractiveStep[];
+	hasExpansion: boolean;
+};
+
+export type InteractiveDecl = {
+	id: string;
+	declName: string;
+	role: string;
+	span: RpcSpan;
+	statement?: TextPart[] | null;
+	verification: VerificationSummary;
+	steps: InteractiveStep[];
+};
+
+export type SemanticToken = {
+	line: number;
+	startChar: number;
+	length: number;
+	tokenType: string;
+	leanName?: string | null;
+};
+
+export type DocumentInspection = {
+	schemaVersion: number;
+	declarations: InteractiveDecl[];
+	semanticTokens: SemanticToken[];
+	lines: LineTranslation[];
+};
+
+export type HypContext = {
+	name: string;
+	leanType: string;
+	english: TextPart[];
+	isProp: boolean;
+	value?: string | null;
+};
+
+export type EnglishContextItem = {
+	id: string;
+	text: TextPart[];
+	isProp: boolean;
+	leanNames: string[];
+};
+
+export type GoalContext = {
+	tag: string;
+	hypotheses: HypContext[];
+	englishItems: EnglishContextItem[];
+	targetLean: string;
+	targetEnglish: TextPart[];
+	englishSummary: TextPart[];
+};
+
+export type GoalAtResult = {
+	found: boolean;
+	line: number;
+	character: number;
+	tactic?: string | null;
+	goalsBefore: GoalContext[];
+	goalsAfter: GoalContext[];
+};
 
 type Callbacks = {
 	onstatus: (status: string) => void;
 	ondiagnostics: (diagnostics: Diagnostic[]) => void;
-	/** `null` when Lean could not translate, e.g. the document doesn't `import Distill` */
+	/** Legacy flat line translation (`null` when Lean could not translate). */
 	ontranslation?: (lines: LineTranslation[] | null) => void;
+	/** Structured, versioned document inspection (`Distill.inspect`). */
+	oninspection?: (inspection: DocumentInspection | null, version: number) => void;
 };
 
 // Lean drops RPC sessions that receive no keep-alive for 30 seconds.
 const keepAliveMs = 10_000;
 const rpcNeedsReconnect = -32900;
+
+/** Normalize Lean's `?`-suffixed JSON fields (`leanName?`, `statement?`, `tactic?`, etc.). */
+function normalizeAtom(raw: Record<string, unknown>): AtomInfo {
+	return {
+		kind: raw.kind as AtomKind,
+		title: String(raw.title ?? ''),
+		leanName: (raw['leanName?'] ?? raw.leanName ?? null) as string | null,
+		summary: (raw['summary?'] ?? raw.summary ?? null) as string | null,
+		leanSignature: (raw['leanSignature?'] ?? raw.leanSignature ?? null) as string | null,
+		module: (raw['module?'] ?? raw.module ?? null) as string | null,
+		sourceLine: (raw['sourceLine?'] ?? raw.sourceLine ?? null) as number | null,
+		doc: (raw['doc?'] ?? raw.doc ?? null) as string | null
+	};
+}
+
+function normalizeTextParts(parts: unknown): TextPart[] {
+	if (!Array.isArray(parts)) return [];
+	return parts.map((p) => {
+		const obj = p as Record<string, unknown>;
+		if (obj.kind === 'atom') {
+			return {
+				kind: 'atom',
+				atom: normalizeAtom((obj.atom ?? {}) as Record<string, unknown>),
+				children: normalizeTextParts(obj.children)
+			};
+		}
+		return {
+			kind: obj.kind as 'text' | 'math' | 'code',
+			text: String(obj.text ?? '')
+		};
+	});
+}
+
+function normalizeStep(raw: Record<string, unknown>): InteractiveStep {
+	return {
+		id: String(raw.id ?? ''),
+		kind: String(raw.kind ?? ''),
+		text: normalizeTextParts(raw.text),
+		leanSpans: Array.isArray(raw.leanSpans) ? (raw.leanSpans as RpcSpan[]) : [],
+		originRelation: String(raw.originRelation ?? 'direct'),
+		nodeIds: Array.isArray(raw.nodeIds) ? (raw.nodeIds as number[]) : [],
+		tactic: (raw['tactic?'] ?? raw.tactic ?? null) as string | null,
+		children: Array.isArray(raw.children)
+			? raw.children.map((c) => normalizeStep(c as Record<string, unknown>))
+			: [],
+		hasExpansion: Boolean(raw.hasExpansion)
+	};
+}
+
+function normalizeInspection(raw: Record<string, unknown>): DocumentInspection {
+	const declarations = Array.isArray(raw.declarations)
+		? raw.declarations.map((d) => {
+				const obj = d as Record<string, unknown>;
+				const rawStmt = obj['statement?'] ?? obj.statement ?? null;
+				return {
+					id: String(obj.id ?? ''),
+					declName: String(obj.declName ?? ''),
+					role: String(obj.role ?? 'Theorem'),
+					span: obj.span as RpcSpan,
+					statement: rawStmt ? normalizeTextParts(rawStmt) : null,
+					verification: obj.verification as VerificationSummary,
+					steps: Array.isArray(obj.steps)
+						? obj.steps.map((s) => normalizeStep(s as Record<string, unknown>))
+						: []
+				};
+			})
+		: [];
+	const semanticTokens = Array.isArray(raw.semanticTokens)
+		? raw.semanticTokens.map((t) => {
+				const obj = t as Record<string, unknown>;
+				return {
+					line: Number(obj.line ?? 0),
+					startChar: Number(obj.startChar ?? 0),
+					length: Number(obj.length ?? 0),
+					tokenType: String(obj.tokenType ?? ''),
+					leanName: (obj['leanName?'] ?? obj.leanName ?? null) as string | null
+				};
+			})
+		: [];
+	const lines = Array.isArray(raw.lines)
+		? raw.lines.map((l) => {
+				const obj = l as Record<string, unknown>;
+				return {
+					line: Number(obj.line ?? 0),
+					english: normalizeTextParts(obj.english)
+				};
+			})
+		: [];
+	return {
+		schemaVersion: Number(raw.schemaVersion ?? 1),
+		declarations,
+		semanticTokens,
+		lines
+	};
+}
+
+function normalizeGoalContext(raw: Record<string, unknown>): GoalContext {
+	const hypotheses = Array.isArray(raw.hypotheses)
+		? raw.hypotheses.map((h) => {
+				const obj = h as Record<string, unknown>;
+				return {
+					name: String(obj.name ?? ''),
+					leanType: String(obj.leanType ?? ''),
+					english: normalizeTextParts(obj.english),
+					isProp: Boolean(obj.isProp),
+					value: (obj['value?'] ?? obj.value ?? null) as string | null
+				};
+			})
+		: [];
+	const englishItems: EnglishContextItem[] = Array.isArray(raw.englishItems)
+		? raw.englishItems.map((item, idx) => {
+				const obj = item as Record<string, unknown>;
+				return {
+					id: String(obj.id ?? `item-${idx}`),
+					text: normalizeTextParts(obj.text),
+					isProp: Boolean(obj.isProp),
+					leanNames: Array.isArray(obj.leanNames) ? obj.leanNames.map(String) : []
+				};
+			})
+		: [];
+	return {
+		tag: String(raw.tag ?? ''),
+		hypotheses,
+		englishItems,
+		targetLean: String(raw.targetLean ?? ''),
+		targetEnglish: normalizeTextParts(raw.targetEnglish),
+		englishSummary: normalizeTextParts(raw.englishSummary)
+	};
+}
+
+function normalizeGoalAt(raw: Record<string, unknown>): GoalAtResult {
+	return {
+		found: Boolean(raw.found),
+		line: Number(raw.line ?? 0),
+		character: Number(raw.character ?? 0),
+		tactic: (raw['tactic?'] ?? raw.tactic ?? null) as string | null,
+		goalsBefore: Array.isArray(raw.goalsBefore)
+			? raw.goalsBefore.map((g) => normalizeGoalContext(g as Record<string, unknown>))
+			: [],
+		goalsAfter: Array.isArray(raw.goalsAfter)
+			? raw.goalsAfter.map((g) => normalizeGoalContext(g as Record<string, unknown>))
+			: []
+	};
+}
 
 // Each editor has its own relay connection and therefore its own Lean document.
 export function connectLean(socket: WebSocket, initialCode: string, callbacks: Callbacks) {
@@ -29,9 +282,17 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 	let nextId = 1;
 	// Lean sends session ids as strings because they don't fit in a JavaScript number.
 	let sessionId: string | undefined;
+	let connectingRpc = false;
 	let keepAlive: ReturnType<typeof setInterval> | undefined;
 	let checkedVersion = 0;
-	const pending = new Map<number, (message: { result?: unknown; error?: { code: number; message: string } }) => void>();
+	const pending = new Map<
+		number,
+		(message: { result?: unknown; error?: { code: number; message: string } }) => void
+	>();
+	const atomCache = new Map<string, AtomInfo>();
+	const expansionCache = new Map<string, InteractiveStep[]>();
+
+	const needsRpc = Boolean(callbacks.ontranslation || callbacks.oninspection);
 
 	function send(method: string, params: unknown, id?: number) {
 		if (socket.readyState === WebSocket.OPEN) {
@@ -49,46 +310,112 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 		clearInterval(keepAlive);
 		keepAlive = undefined;
 		sessionId = undefined;
+		connectingRpc = false;
+	}
+
+	function rpcCall<T>(method: string, params: unknown): Promise<T | null> {
+		return new Promise((resolve) => {
+			if (disposed || !sessionId || socket.readyState !== WebSocket.OPEN) {
+				resolve(null);
+				return;
+			}
+			const requestedVersion = version;
+			request(
+				'$/lean/rpc/call',
+				{
+					textDocument: { uri },
+					position: { line: 0, character: 0 },
+					sessionId,
+					method,
+					params
+				},
+				({ result, error }) => {
+					if (disposed || requestedVersion !== version) {
+						resolve(null);
+						return;
+					}
+					if (error?.code === rpcNeedsReconnect) {
+						stopKeepAlive();
+						connectRpc();
+						resolve(null);
+					} else if (error) {
+						resolve(null);
+					} else {
+						resolve(result as T);
+					}
+				}
+			);
+		});
 	}
 
 	function connectRpc() {
+		if (connectingRpc) return;
+		connectingRpc = true;
 		request('$/lean/rpc/connect', { uri }, ({ result, error }) => {
+			connectingRpc = false;
 			if (disposed) return;
 			if (error) {
 				callbacks.ontranslation?.(null);
+				callbacks.oninspection?.(null, version);
 				return;
 			}
 			sessionId = (result as { sessionId: string }).sessionId;
 			clearInterval(keepAlive);
 			keepAlive = setInterval(() => send('$/lean/rpc/keepAlive', { uri, sessionId }), keepAliveMs);
-			translate();
+			syncAfterCheck();
 		});
 	}
 
-	// Translate once Lean has finished checking the current version, so a real translator can use
-	// the elaborated proof.
-	function translate() {
-		if (!callbacks.ontranslation || !sessionId || checkedVersion !== version) return;
+	// Translate/inspect once Lean has finished checking the current version.
+	function syncAfterCheck() {
+		if (!sessionId || checkedVersion !== version) return;
 		const requestedVersion = version;
-		request(
-			'$/lean/rpc/call',
-			{
-				textDocument: { uri },
-				position: { line: 0, character: 0 },
-				sessionId,
-				method: 'Distill.translate',
-				params: {}
-			},
-			({ result, error }) => {
-				if (disposed || requestedVersion !== version) return;
-				if (error?.code === rpcNeedsReconnect) {
-					stopKeepAlive();
-					connectRpc();
-				} else {
-					callbacks.ontranslation?.(error ? null : (result as LineTranslation[]));
+		if (callbacks.oninspection) {
+			request(
+				'$/lean/rpc/call',
+				{
+					textDocument: { uri },
+					position: { line: 0, character: 0 },
+					sessionId,
+					method: 'Distill.inspect',
+					params: {}
+				},
+				({ result, error }) => {
+					if (disposed || requestedVersion !== version) return;
+					if (error?.code === rpcNeedsReconnect) {
+						stopKeepAlive();
+						connectRpc();
+					} else if (error || !result) {
+						callbacks.oninspection?.(null, requestedVersion);
+						callbacks.ontranslation?.(null);
+					} else {
+						const inspection = normalizeInspection(result as Record<string, unknown>);
+						callbacks.oninspection?.(inspection, requestedVersion);
+						callbacks.ontranslation?.(inspection.lines);
+					}
 				}
-			}
-		);
+			);
+		} else if (callbacks.ontranslation) {
+			request(
+				'$/lean/rpc/call',
+				{
+					textDocument: { uri },
+					position: { line: 0, character: 0 },
+					sessionId,
+					method: 'Distill.translate',
+					params: {}
+				},
+				({ result, error }) => {
+					if (disposed || requestedVersion !== version) return;
+					if (error?.code === rpcNeedsReconnect) {
+						stopKeepAlive();
+						connectRpc();
+					} else {
+						callbacks.ontranslation?.(error ? null : (result as LineTranslation[]));
+					}
+				}
+			);
+		}
 	}
 
 	callbacks.onstatus('Connecting…');
@@ -115,7 +442,7 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 			});
 			opened = true;
 			callbacks.onstatus('Checking…');
-			if (callbacks.ontranslation) connectRpc();
+			if (needsRpc) connectRpc();
 		} else if (!message.method && pending.has(message.id)) {
 			const onresponse = pending.get(message.id)!;
 			pending.delete(message.id);
@@ -134,7 +461,7 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 				callbacks.onstatus(done ? 'Done' : 'Checking…');
 				if (done && checkedVersion !== version) {
 					checkedVersion = version;
-					translate();
+					syncAfterCheck();
 				}
 			}
 		}
@@ -144,6 +471,8 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 		update(nextCode: string) {
 			if (disposed || nextCode === code) return;
 			code = nextCode;
+			atomCache.clear();
+			expansionCache.clear();
 			callbacks.ondiagnostics([]);
 			if (!opened || socket.readyState !== WebSocket.OPEN) return;
 			callbacks.onstatus('Checking…');
@@ -152,11 +481,48 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 				contentChanges: [{ text: code }]
 			});
 		},
+		/** On-demand Lean + English proof context at 0-based `(line, character)`. */
+		async goalAt(line: number, character: number): Promise<GoalAtResult | null> {
+			if (!sessionId && opened && socket.readyState === WebSocket.OPEN) {
+				connectRpc();
+				return null;
+			}
+			const raw = await rpcCall<Record<string, unknown>>('Distill.goalAt', { line, character });
+			return raw ? normalizeGoalAt(raw) : null;
+		},
+		/** On-demand hover resolution for a definition, theorem, or tactic atom (cached per version). */
+		async resolveAtom(kind: AtomKind, leanName: string, title: string): Promise<AtomInfo | null> {
+			const key = `${version}:${kind}:${leanName}`;
+			const cached = atomCache.get(key);
+			if (cached) return cached;
+			const raw = await rpcCall<Record<string, unknown>>('Distill.resolveAtom', {
+				kind,
+				leanName,
+				title
+			});
+			if (!raw) return null;
+			const resolved = normalizeAtom(raw);
+			atomCache.set(key, resolved);
+			return resolved;
+		},
+		/** On-demand proof step expansion for steps with `hasExpansion = true` (cached per version). */
+		async expandStep(decl: string, stepId: string): Promise<InteractiveStep[]> {
+			const key = `${version}:${decl}:${stepId}`;
+			const cached = expansionCache.get(key);
+			if (cached) return cached;
+			const raw = await rpcCall<unknown[]>('Distill.expandStep', { decl, stepId });
+			if (!Array.isArray(raw)) return [];
+			const steps = raw.map((s) => normalizeStep(s as Record<string, unknown>));
+			expansionCache.set(key, steps);
+			return steps;
+		},
 		dispose() {
 			if (disposed) return;
 			disposed = true;
 			stopKeepAlive();
 			pending.clear();
+			atomCache.clear();
+			expansionCache.clear();
 			if (opened) send('textDocument/didClose', { textDocument: { uri } });
 			socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null;
 			socket.close();

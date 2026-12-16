@@ -4,19 +4,61 @@ import Lean.Data.Json
 # The text the pipeline writes
 
 English is not a string but a `Text`: a tree whose leaves say what they are (words, a LaTeX
-formula, Lean code). Whoever shows it decides how: the web app typesets the formulas, a LaTeX
-document would write them out, and `Text.toMarkup` flattens the tree to a string for tests and
-debugging.
-
-It is a tree, not a list, so that a part of a sentence can later carry data about what it stands
-for (the hypothesis a formula restates, the theorem a phrase cites, the detail a step hides) as
-a node around that part. There is no such node yet, and the JSON below is still a flat list of
-leaves: the first kind of node that wraps others has to extend it (and its readers) to nest.
+formula, Lean code) and whose `.atom` nodes annotate spans with interactive metadata (definitions,
+theorems, tactics, hypotheses, variables). Whoever shows it decides how: the web app typesets the
+formulas and renders interactive hover cards for atoms, a LaTeX document would write them out, and
+`Text.toMarkup` flattens the tree to a string for tests and debugging.
 -/
 
 namespace Distill.Informalizer
 
 open Lean
+
+/-- The semantic role of an interactive atom in rendered English/LaTeX. -/
+inductive AtomKind where
+  | definition
+  | theorem
+  | tactic
+  | hypothesis
+  | variable
+  deriving Inhabited, Repr, BEq
+
+instance : ToJson AtomKind where
+  toJson
+    | .definition => "definition"
+    | .theorem => "theorem"
+    | .tactic => "tactic"
+    | .hypothesis => "hypothesis"
+    | .variable => "variable"
+
+instance : FromJson AtomKind where
+  fromJson? j := do
+    match ← j.getStr? with
+    | "definition" => pure .definition
+    | "theorem" => pure .theorem
+    | "tactic" => pure .tactic
+    | "hypothesis" => pure .hypothesis
+    | "variable" => pure .variable
+    | other => throw s!"unknown atom kind: {other}"
+
+/-- Metadata attached to an interactive span in rendered English/LaTeX. -/
+structure AtomInfo where
+  kind : AtomKind
+  /-- Short title for the hover header, e.g. `"subset"`, `"Distill.Set.ext"`, `"intro"`. -/
+  title : String
+  /-- Canonical Lean constant or identifier name when available. -/
+  leanName? : Option String := none
+  /-- English meaning or theorem statement in markup (`$...$` / `` `...` ``). -/
+  summary? : Option String := none
+  /-- Lean type signature or tactic snippet. -/
+  leanSignature? : Option String := none
+  /-- Lean module where the declaration is defined, e.g. `"Distill.Definitions.Sets"`. -/
+  module? : Option String := none
+  /-- One-based line number in the defining module if known. -/
+  sourceLine? : Option Nat := none
+  /-- Docstring from the Lean environment if available. -/
+  doc? : Option String := none
+  deriving Inhabited, Repr, BEq, FromJson, ToJson
 
 inductive Text where
   /-- Words and punctuation. -/
@@ -27,6 +69,8 @@ inductive Text where
   | code (lean : String)
   /-- The parts one after the other, with nothing in between. -/
   | seq (parts : Array Text)
+  /-- An interactive span carrying hover/navigation metadata around `body`. -/
+  | atom (info : AtomInfo) (body : Text)
   deriving Inhabited, Repr, BEq
 
 namespace Text
@@ -42,8 +86,25 @@ instance : Append Text where
 
 def empty : Text := .seq #[]
 
-/-- The leaves in reading order, with neighbouring words merged and empty leaves dropped. -/
-partial def leaves (t : Text) : Array Text :=
+/-- The leaves in reading order, with neighbouring words merged and empty leaves dropped.
+Atom wrappers are unwrapped so plain-text consumers see the underlying leaves. -/
+def leaves.go (t : Text) (acc : Array Text) : Array Text :=
+  match t with
+  | .seq parts => parts.attach.foldl (fun acc ⟨p, _⟩ => leaves.go p acc) acc
+  | .atom _ body => leaves.go body acc
+  | .plain "" => acc
+  | .plain s =>
+    match acc.back? with
+    | some (.plain s') => acc.pop.push (.plain (s' ++ s))
+    | _ => acc.push (.plain s)
+  | t => acc.push t
+
+def leaves (t : Text) : Array Text :=
+  leaves.go t #[]
+
+/-- Normalized tree segments for rich serialization: flattens `.seq`, merges adjacent `.plain`
+nodes, drops empty leaves, and preserves `.atom` wrappers recursively. -/
+partial def normalizeNodes (t : Text) : Array Text :=
   go t #[]
 where
   go (t : Text) (acc : Array Text) : Array Text :=
@@ -54,6 +115,9 @@ where
       match acc.back? with
       | some (.plain s') => acc.pop.push (.plain (s' ++ s))
       | _ => acc.push t
+    | .atom info body =>
+      let inner := normalizeNodes body
+      if inner.isEmpty then acc else acc.push (.atom info (.seq inner))
     | t => acc.push t
 
 def isEmpty (t : Text) : Bool := t.leaves.isEmpty
@@ -76,6 +140,7 @@ where
     | .seq parts => do
       let i ← parts.findIdx? (!·.isEmpty)
       return .seq (parts.set! i (← go parts[i]!))
+    | .atom info body => return .atom info (← go body)
     | t => some t
 
 /-- The parts with `separator` between them. -/
@@ -107,25 +172,36 @@ def toMarkup (t : Text) : String :=
     | .plain s => s
     | .math tex => s!"${tex}$"
     | .code lean => fenced lean
-    | .seq _ => ""
+    | .seq _ | .atom .. => ""
 
-/-- A list of leaves, each `{"kind": "text" | "math" | "code", "text": …}`. -/
+private partial def nodeToJson : Text → Json
+  | .plain s => json% { kind: "text", text: $s }
+  | .math tex => json% { kind: "math", text: $tex }
+  | .code lean => json% { kind: "code", text: $lean }
+  | .atom info body =>
+    let children := (normalizeNodes body).map nodeToJson
+    json% { kind: "atom", atom: $info, children: $children }
+  | .seq _ => .null
+
+private partial def nodeFromJson? (j : Json) : Except String Text := do
+  match ← j.getObjValAs? String "kind" with
+  | "text" => pure (.plain (← j.getObjValAs? String "text"))
+  | "math" => pure (.math (← j.getObjValAs? String "text"))
+  | "code" => pure (.code (← j.getObjValAs? String "text"))
+  | "atom" =>
+    let info ← j.getObjValAs? AtomInfo "atom"
+    let children ← (← (← j.getObjVal? "children").getArr?).mapM nodeFromJson?
+    pure (.atom info (.seq children))
+  | kind => throw s!"unknown kind of text: {kind}"
+
+/-- A list of rich nodes: `{"kind": "text" | "math" | "code", "text": …}` or
+`{"kind": "atom", "atom": {…}, "children": […]}`. -/
 instance : ToJson Text where
-  toJson t := .arr <| t.leaves.map fun
-    | .plain s => json% { kind: "text", text: $s }
-    | .math tex => json% { kind: "math", text: $tex }
-    | .code lean => json% { kind: "code", text: $lean }
-    | .seq _ => .null
+  toJson t := .arr <| (normalizeNodes t).map nodeToJson
 
 instance : FromJson Text where
   fromJson? j := do
-    let parts ← (← j.getArr?).mapM fun leaf => do
-      let text ← leaf.getObjValAs? String "text"
-      match ← leaf.getObjValAs? String "kind" with
-      | "text" => pure (Text.plain text)
-      | "math" => pure (.math text)
-      | "code" => pure (.code text)
-      | kind => throw s!"unknown kind of text: {kind}"
+    let parts ← (← j.getArr?).mapM nodeFromJson?
     return .seq parts
 
 end Text

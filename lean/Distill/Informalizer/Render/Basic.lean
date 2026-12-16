@@ -42,6 +42,73 @@ def exprCode (e : Expr) : MetaM Text := do
   let s := (← ppExpr e).pretty (width := 10000)
   return .code (" ".intercalate ((s.splitOn "\n").map (·.trimAscii.toString)))
 
+/-- `e` as a single-line Lean string (without wrapping in `Text.code`). -/
+def exprLeanString (e : Expr) : MetaM String := do
+  let s := (← ppExpr e).pretty (width := 10000)
+  return " ".intercalate ((s.splitOn "\n").map (·.trimAscii.toString))
+
+/-- Looks up environment metadata (module, source line, type signature, docstring) for a Lean
+constant `decl`, for interactive hover atoms. -/
+def constAtomInfo (kind : AtomKind) (title : String) (decl : Name)
+    (summary? : Option String := none) : MetaM AtomInfo := do
+  let env ← getEnv
+  let module? := (env.getModuleIdxFor? decl).bind fun idx =>
+    env.header.moduleNames[idx.toNat]?.map toString
+  let sourceLine? ← do
+    match ← Lean.findDeclarationRanges? decl with
+    | some ranges => pure (some ranges.selectionRange.pos.line)
+    | none => pure none
+  let formatDefBody (info : ConstantInfo) : MetaM String := do
+    match info.value? with
+    | some val =>
+      lambdaTelescope val fun xs body => do
+        let mut groups : Array (BinderInfo × String × Array String) := #[]
+        for x in xs do
+          let ldecl ← x.fvarId!.getDecl
+          if ldecl.binderInfo.isInstImplicit then continue
+          let nm := toString ldecl.userName.eraseMacroScopes
+          let tyStr ← exprLeanString ldecl.type
+          if let some (bi, prevTy, nms) := groups.back? then
+            if bi == ldecl.binderInfo && prevTy == tyStr then
+              groups := groups.set! (groups.size - 1) (bi, prevTy, nms.push nm)
+              continue
+          groups := groups.push (ldecl.binderInfo, tyStr, #[nm])
+        let binderParts := groups.toList.map fun (bi, tyStr, nms) =>
+          let joined := " ".intercalate nms.toList
+          match bi with
+          | .implicit => s!"\{{joined} : {tyStr}}"
+          | .strictImplicit => s!"⦃{joined} : {tyStr}⦄"
+          | _ => s!"({joined} : {tyStr})"
+        let bodyStr ← exprLeanString body
+        let shortName := toString decl
+        if binderParts.isEmpty then
+          return s!"def {shortName} := {bodyStr}"
+        else
+          return s!"def {shortName} {" ".intercalate binderParts} := {bodyStr}"
+    | none =>
+      exprLeanString info.type
+  let leanSignature? ← do
+    match env.find? decl with
+    | some info =>
+      try
+        if kind == .definition then
+          some <$> formatDefBody info
+        else
+          some <$> exprLeanString info.type
+      catch _ => pure none
+    | none => pure none
+  let doc? ← Lean.findDocString? env decl
+  return {
+    kind
+    title
+    leanName? := some (toString decl)
+    summary?
+    leanSignature?
+    module?
+    sourceLine?
+    doc? := doc?.map (·.trimAscii.toString)
+  }
+
 private def greek : List (Char × String) := [
   ('α', "alpha"), ('β', "beta"), ('γ', "gamma"), ('δ', "delta"), ('ε', "varepsilon"),
   ('ζ', "zeta"), ('η', "eta"), ('θ', "theta"), ('ι', "iota"), ('κ', "kappa"), ('μ', "mu"),
@@ -170,6 +237,9 @@ structure RenderContext where
   adjectives or accessories has to return `none` unless the proposition is about this object:
   `Injective f` makes `f` "injective", and nothing else. -/
   subject? : Option FVarId := none
+  /-- When true, render interactive `Text.atom` spans so definitions, theorems, hypotheses and
+  tactics expose their details on hover instead of inlining parenthetical explanations. -/
+  interactive : Bool := false
 
 structure RenderState where
   /-- The local variables the text written so far names. -/
