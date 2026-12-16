@@ -50,7 +50,7 @@
 	let inspectorCollapsed = $state(true);
 	let bothWorkspaceVisible = $state(true);
 
-	// Hover proof-context/diagnostics popover state (active only when inspector panel is collapsed)
+	// Hover proof-context popover state (active only when inspector panel is collapsed)
 	let hoverOpen = $state(false);
 	let hoverReq = $state<ContextHoverRequest | null>(null);
 	let hoverGoalAt = $state<GoalAtResult | null>(null);
@@ -89,14 +89,6 @@
 	const highlightedSpans = $derived(
 		hoveredSpans.length > 0 ? hoveredSpans : (selectedStep?.leanSpans ?? [])
 	);
-
-	const hoverDiagnostics = $derived.by(() => {
-		if (!hoverReq) return [];
-		const line = hoverReq.line;
-		return leanDiagnostics.filter(
-			(d) => d.range.start.line <= line && (d.range.end?.line ?? d.range.start.line) >= line
-		);
-	});
 
 	let goalTimer: ReturnType<typeof setTimeout> | undefined;
 	let goalReqSeq = 0;
@@ -436,7 +428,6 @@
 	goalAt={hoverGoalAt}
 	loading={hoverLoading}
 	initialPhase={hoverReq?.phase ?? 'after'}
-	diagnostics={hoverDiagnostics}
 	onenter={cancelHoverClose}
 	onleave={scheduleHoverClose}
 	onclose={closeHoverContext}
