@@ -96,7 +96,7 @@ test('opening a game page plays the looping track at the saved volume', async ()
 	player.enter();
 	await settle();
 	assert.equal(audios.length, 1);
-	assert.equal(audios[0].src, backgroundMusic.concentration);
+	assert.equal(audios[0].src, backgroundMusic.distill);
 	assert.equal(audios[0].loop, true);
 	assert.equal(audios[0].volume, 0.5);
 	assert.equal(state().playing, true);
@@ -104,17 +104,17 @@ test('opening a game page plays the looping track at the saved volume', async ()
 
 test('each page plays its own track, and going back resumes the old one', async () => {
 	const { player, audios } = setup();
-	player.enter('calm');
+	player.enter('menu');
 	await settle();
-	assert.equal(audios[0].src, backgroundMusic.calm);
+	assert.equal(audios[0].src, backgroundMusic.menu);
 
-	player.enter('concentration');
+	player.enter('distill');
 	await settle();
 	assert.equal(audios[0].paused, true, 'the home track stops when a game page opens');
-	assert.equal(audios[1].src, backgroundMusic.concentration);
+	assert.equal(audios[1].src, backgroundMusic.distill);
 	assert.equal(audios[1].paused, false);
 
-	player.enter('calm');
+	player.enter('menu');
 	await settle();
 	assert.equal(audios.length, 2, 'the home track resumes instead of a new one starting');
 	assert.equal(audios[0].paused, false);
@@ -123,10 +123,10 @@ test('each page plays its own track, and going back resumes the old one', async 
 
 test('when the next page enters before the old one leaves, the new track keeps playing', async () => {
 	const { player, audios, state } = setup();
-	player.enter('calm');
+	player.enter('menu');
 	await settle();
-	player.enter('concentration');
-	player.leave('calm');
+	player.enter('distill');
+	player.leave('menu');
 	await settle();
 	assert.equal(audios[1].paused, false);
 	assert.equal(state().playing, true);

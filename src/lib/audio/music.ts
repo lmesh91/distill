@@ -67,9 +67,9 @@ export interface MusicPlayerOptions {
 const gestureEvents = ['pointerdown', 'pointerup', 'touchend', 'keydown'] as const;
 
 /**
- * background music (#175). a page picks its track with `enter` and stops it with `leave`: the
- * calm loop on the home page, the concentration loop in the game. the music follows the user's
- * mute and volume and remembers both between visits
+ * background music (#175). a page picks its track with `enter` and stops it with `leave`: "Menu"
+ * on the home page, "Distill" for levels. the music follows the user's mute and volume and
+ * remembers both between visits
  *
  * browsers block audio until the user interacts with the page, so if `play()` is refused the
  * player waits for the first click or key press and tries again
@@ -78,7 +78,7 @@ export class MusicPlayer {
 	#options: MusicPlayerOptions;
 	/** one element per track, so going back to a page resumes its track where it left off */
 	#audios = new Map<MusicTrack, MusicAudio>();
-	#track: MusicTrack = 'concentration';
+	#track: MusicTrack = 'distill';
 	#settings: MusicSettings;
 	#active = false;
 	#playing = false;
@@ -110,7 +110,7 @@ export class MusicPlayer {
 	}
 
 	/** a page with music opened: play its track unless the user muted the music */
-	enter(track: MusicTrack = 'concentration') {
+	enter(track: MusicTrack = 'distill') {
 		if (track !== this.#track) {
 			// the old track keeps its place in case the user comes back
 			this.#audios.get(this.#track)?.pause();
@@ -125,7 +125,7 @@ export class MusicPlayer {
 	 * a page with music closed. when moving between pages the next page can enter before the old
 	 * one leaves, so leaving a track that is no longer playing does nothing
 	 */
-	leave(track: MusicTrack = 'concentration') {
+	leave(track: MusicTrack = 'distill') {
 		if (track !== this.#track) return;
 		this.#active = false;
 		this.#sync();
