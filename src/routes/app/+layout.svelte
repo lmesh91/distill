@@ -4,11 +4,11 @@
 
 	let { children }: { children: Snippet } = $props();
 
-	// the concentration loop (#175) plays on every game page and stops when the user leaves them
+	// the original "Distill" track (#175) plays on game/level pages and stops when the user leaves
 	onMount(() => {
 		const music = getMusicPlayer();
-		music.enter('concentration');
-		return () => music.leave('concentration');
+		music.enter('distill');
+		return () => music.leave('distill');
 	});
 </script>
 
