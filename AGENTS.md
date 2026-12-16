@@ -14,10 +14,10 @@ The Constitution takes precedence over implementation plans, architectural prefe
 
 ## Core invariants (non-negotiable)
 
-- **Lean is the authority on formal correctness.** Never mark a proof verified if it contains `sorry`, unresolved goals/gaps, errors, or disallowed axioms (including transitive dependencies).
-- **Do not weaken verification or tests.** Never relax `#guard_msgs`, formal proofs in `Distill.Informalizer.Invariants`, submission checks, or evaluation benchmarks merely to make an implementation pass.
-- **Semantic references come from Lean's IR, not string heuristics.** Hover metadata, definition links, theorem citations, and source spans must originate from `InfoTree`, `ProofIR`, and `Presentation IR`.
-- **Distinguish persistent document IDs from ephemeral Lean IDs.** Never expose raw `MVarId`/`FVarId` elaboration identifiers as stable document keys across edits.
+- **Lean's kernel is the authority on formal correctness.** Never mark a proof verified if it contains `sorry`, unresolved goals/gaps, errors, or disallowed axioms (including transitive dependencies). Keep kernel verification, authorial confirmation (`interpretation`), provenance (`origin`), and source `correspondence` as independent dimensions that never substitute for one another.
+- **Do not weaken verification or tests.** Never relax `#guard_msgs`, formal proofs in `Distill.Informalizer.Invariants`, submission checks, or evaluation benchmarks merely to make an implementation pass. Keep `Invariants.lean` constraining production functions directly.
+- **Semantic references come from Lean's IR, not string heuristics.** Hover metadata, definition links, theorem citations, semantic tokens, and source spans must originate from `InfoTree`, `ProofIR`, `Presentation IR`, and Lean's `Environment` / `MetaM`.
+- **Separate `NodeId`, `StructuralPath`, and `ElaborationId`.** Never expose ephemeral Lean `MVarId`/`FVarId` elaboration identifiers as stable document keys, and do not treat Phase 1 `StructuralPath` IDs (`makeDocumentId`) as long-term persistent identities across structural edits.
 - **Preserve honest partiality.** Incomplete proofs, errors, and unsupported constructs must still produce useful partial output without fabricating steps or showing stale revision data as current.
 - **Deterministic core first.** Core representation, translation, verification, and interactive inspection must work without an LLM.
 
