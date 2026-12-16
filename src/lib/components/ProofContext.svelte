@@ -17,6 +17,7 @@
 		langMode = 'both',
 		initialPhase = 'after',
 		compact = false,
+		showHeader = true,
 		heading = 'Proof context',
 		headingId,
 		resolveAtom,
@@ -28,6 +29,7 @@
 		langMode?: 'both' | 'english' | 'lean';
 		initialPhase?: 'after' | 'before';
 		compact?: boolean;
+		showHeader?: boolean;
 		heading?: string;
 		headingId?: string;
 		resolveAtom?: (kind: AtomKind, leanName: string, title: string) => Promise<AtomInfo | null>;
@@ -35,10 +37,17 @@
 	} = $props();
 
 	let phase = $state<'after' | 'before'>('after');
+	let selectedGoalIndex = $state(0);
 	let syncedLeanNames = $state<string[]>([]);
 
 	$effect(() => {
 		phase = initialPhase;
+	});
+
+	$effect(() => {
+		void goalAt;
+		void phase;
+		selectedGoalIndex = 0;
 	});
 
 	const hasBefore = $derived((goalAt?.goalsBefore.length ?? 0) > 0);
@@ -51,6 +60,11 @@
 		}
 		return goalAt.goalsAfter;
 	});
+
+	const safeGoalIndex = $derived(
+		activeGoals.length > 0 ? Math.min(selectedGoalIndex, activeGoals.length - 1) : 0
+	);
+	const currentGoal = $derived(activeGoals[safeGoalIndex] ?? null);
 
 	function getEnglishItems(goal: GoalContext): EnglishContextItem[] {
 		if (goal.englishItems && goal.englishItems.length > 0) return goal.englishItems;
@@ -86,118 +100,106 @@
 	}
 </script>
 
-<div class="proof-context" class:compact>
-	<div class="context-bar">
-		<div class="bar-left">
-			{#if heading}
-				<h2 id={headingId} class="panel-heading">{heading}</h2>
-			{/if}
-			{#if goalAt?.found}
-				<span class="pos-pill">L{goalAt.line + 1}:{goalAt.character + 1}</span>
-				{#if goalAt.tactic}
-					<code class="tactic-pill">{goalAt.tactic}</code>
+<div class="proof-context" class:compact class:no-header={!showHeader}>
+	{#if showHeader}
+		<div class="context-bar">
+			<div class="bar-left">
+				{#if heading}
+					<h2 id={headingId} class="panel-heading">{heading}</h2>
 				{/if}
-			{:else if status && status !== 'Done'}
-				<span class="status-text">{status}</span>
-			{/if}
-			{#if loading}
-				<span class="loading-dot" aria-live="polite">Updating…</span>
+				{#if goalAt?.found}
+					<span class="pos-pill">L{goalAt.line + 1}:{goalAt.character + 1}</span>
+					{#if goalAt.tactic}
+						<code class="tactic-pill">{goalAt.tactic}</code>
+					{/if}
+				{:else if status && status !== 'Done'}
+					<span class="status-text">{status}</span>
+				{/if}
+				{#if loading}
+					<span class="loading-dot" aria-live="polite">Updating…</span>
+				{/if}
+			</div>
+
+			{#if goalAt?.found && (hasBefore || hasAfter)}
+				<div class="context-controls">
+					<div class="segmented" role="group" aria-label="Step state">
+						<button
+							type="button"
+							class:active={phase === 'before'}
+							onclick={() => (phase = 'before')}
+						>
+							Before
+						</button>
+						<button
+							type="button"
+							class:active={phase === 'after'}
+							onclick={() => (phase = 'after')}
+						>
+							After
+						</button>
+					</div>
+				</div>
 			{/if}
 		</div>
-
-		{#if goalAt?.found && (hasBefore || hasAfter)}
-			<div class="context-controls">
-				<div class="segmented" role="group" aria-label="Step state">
-					<button
-						type="button"
-						class:active={phase === 'before'}
-						onclick={() => (phase = 'before')}
-					>
-						Before
-					</button>
-					<button type="button" class:active={phase === 'after'} onclick={() => (phase = 'after')}>
-						After
-					</button>
-				</div>
-			</div>
-		{/if}
-	</div>
+	{/if}
 
 	<div class="context-body">
 		{#if !goalAt || !goalAt.found}
 			<p class="empty">
 				{#if loading}
 					Loading proof context…
+				{:else if !showHeader}
+					No proof state at this position.
 				{:else}
 					Place the cursor inside a proof or select an English step to inspect the proof context.
 				{/if}
 			</p>
-		{:else if activeGoals.length === 0}
+		{:else if !currentGoal}
 			<div class="accomplished" role="status">
 				<span aria-hidden="true">✓</span> Goals accomplished
 			</div>
 		{:else}
-			<div class="goals-list">
-				{#each activeGoals as goal, index (index)}
-					{@const englishItems = getEnglishItems(goal)}
-					{@const hasContext = goal.hypotheses.length > 0 || englishItems.length > 0}
-					<article class="goal-card">
-						{#if activeGoals.length > 1 || goal.tag}
-							<header class="goal-header">
-								<span class="goal-index">
-									Goal {index + 1}{activeGoals.length > 1 ? ` of ${activeGoals.length}` : ''}
-								</span>
-								{#if goal.tag}
-									<code class="case-tag">case {goal.tag}</code>
-								{/if}
-							</header>
+			{@const englishItems = getEnglishItems(currentGoal)}
+			{@const hasContext = currentGoal.hypotheses.length > 0 || englishItems.length > 0}
+			<article class="goal-card">
+				{#if activeGoals.length > 1 || currentGoal.tag}
+					<header class="goal-header">
+						{#if activeGoals.length > 1}
+							<div class="goal-tabs" role="tablist" aria-label="Active goals">
+								{#each activeGoals as g, i (i)}
+									<button
+										type="button"
+										role="tab"
+										class="goal-tab"
+										class:active={i === safeGoalIndex}
+										aria-selected={i === safeGoalIndex}
+										onclick={() => (selectedGoalIndex = i)}
+									>
+										Goal {i + 1}{#if g.tag}&nbsp;<code class="tab-tag">{g.tag}</code>{/if}
+									</button>
+								{/each}
+							</div>
+						{:else if currentGoal.tag}
+							<code class="case-tag">case {currentGoal.tag}</code>
 						{/if}
+					</header>
+				{/if}
 
-						{#if hasContext}
-							<div class="ctx-section">
-								<div class="ctx-label">Context</div>
-								{#if langMode === 'both'}
-									<div class="dual-columns">
-										<div class="dual-col">
-											<div class="col-subhead">Lean</div>
-											<ul class="hyp-list">
-												{#each goal.hypotheses as hyp, i (`lean-${i}-${hyp.name}`)}
-													<li
-														class="sync-row"
-														class:synced={isLeanSynced(hyp)}
-														onmouseenter={() => highlightLean(hyp.name)}
-														onmouseleave={clearHighlight}
-													>
-														<code class="lean-line">
-															<span class="hyp-name">{hyp.name}</span> : {hyp.leanType}{#if hyp.value}
-																:= {hyp.value}{/if}
-														</code>
-													</li>
-												{/each}
-											</ul>
-										</div>
-										<div class="dual-col">
-											<div class="col-subhead">English</div>
-											<ul class="hyp-list">
-												{#each englishItems as item (item.id)}
-													<li
-														class="sync-row"
-														class:synced={isEnglishSynced(item)}
-														onmouseenter={() => highlightEnglish(item.leanNames)}
-														onmouseleave={clearHighlight}
-													>
-														<span class="english-line">
-															<RichText parts={item.text} {resolveAtom} {theoremLevels} />
-														</span>
-													</li>
-												{/each}
-											</ul>
-										</div>
-									</div>
-								{:else if langMode === 'lean'}
+				{#if hasContext}
+					<div class="ctx-section">
+						<div class="ctx-label">Context</div>
+						{#if langMode === 'both'}
+							<div class="dual-columns">
+								<div class="dual-col">
+									<div class="col-subhead">Lean</div>
 									<ul class="hyp-list">
-										{#each goal.hypotheses as hyp, i (`lean-only-${i}-${hyp.name}`)}
-											<li>
+										{#each currentGoal.hypotheses as hyp, i (`lean-${i}-${hyp.name}`)}
+											<li
+												class="sync-row"
+												class:synced={isLeanSynced(hyp)}
+												onmouseenter={() => highlightLean(hyp.name)}
+												onmouseleave={clearHighlight}
+											>
 												<code class="lean-line">
 													<span class="hyp-name">{hyp.name}</span> : {hyp.leanType}{#if hyp.value}
 														:= {hyp.value}{/if}
@@ -205,46 +207,74 @@
 											</li>
 										{/each}
 									</ul>
-								{:else}
+								</div>
+								<div class="dual-col">
+									<div class="col-subhead">English</div>
 									<ul class="hyp-list">
 										{#each englishItems as item (item.id)}
-											<li>
+											<li
+												class="sync-row"
+												class:synced={isEnglishSynced(item)}
+												onmouseenter={() => highlightEnglish(item.leanNames)}
+												onmouseleave={clearHighlight}
+											>
 												<span class="english-line">
 													<RichText parts={item.text} {resolveAtom} {theoremLevels} />
 												</span>
 											</li>
 										{/each}
 									</ul>
+								</div>
+							</div>
+						{:else if langMode === 'lean'}
+							<ul class="hyp-list">
+								{#each currentGoal.hypotheses as hyp, i (`lean-only-${i}-${hyp.name}`)}
+									<li>
+										<code class="lean-line">
+											<span class="hyp-name">{hyp.name}</span> : {hyp.leanType}{#if hyp.value}
+												:= {hyp.value}{/if}
+										</code>
+									</li>
+								{/each}
+							</ul>
+						{:else}
+							<ul class="hyp-list">
+								{#each englishItems as item (item.id)}
+									<li>
+										<span class="english-line">
+											<RichText parts={item.text} {resolveAtom} {theoremLevels} />
+										</span>
+									</li>
+								{/each}
+							</ul>
+						{/if}
+					</div>
+				{/if}
+
+				<div class="ctx-section target-section">
+					<div class="ctx-label">Goal</div>
+					{#if langMode === 'both'}
+						<div class="dual-columns">
+							<div class="dual-col">
+								<code class="lean-target">⊢ {currentGoal.targetLean}</code>
+							</div>
+							<div class="dual-col">
+								{#if currentGoal.targetEnglish.length > 0}
+									<div class="english-target">
+										<RichText parts={currentGoal.targetEnglish} {resolveAtom} {theoremLevels} />
+									</div>
 								{/if}
 							</div>
-						{/if}
-
-						<div class="ctx-section target-section">
-							<div class="ctx-label">Goal</div>
-							{#if langMode === 'both'}
-								<div class="dual-columns">
-									<div class="dual-col">
-										<code class="lean-target">⊢ {goal.targetLean}</code>
-									</div>
-									<div class="dual-col">
-										{#if goal.targetEnglish.length > 0}
-											<div class="english-target">
-												<RichText parts={goal.targetEnglish} {resolveAtom} {theoremLevels} />
-											</div>
-										{/if}
-									</div>
-								</div>
-							{:else if langMode === 'lean'}
-								<code class="lean-target">⊢ {goal.targetLean}</code>
-							{:else if goal.targetEnglish.length > 0}
-								<div class="english-target">
-									<RichText parts={goal.targetEnglish} {resolveAtom} {theoremLevels} />
-								</div>
-							{/if}
 						</div>
-					</article>
-				{/each}
-			</div>
+					{:else if langMode === 'lean'}
+						<code class="lean-target">⊢ {currentGoal.targetLean}</code>
+					{:else if currentGoal.targetEnglish.length > 0}
+						<div class="english-target">
+							<RichText parts={currentGoal.targetEnglish} {resolveAtom} {theoremLevels} />
+						</div>
+					{/if}
+				</div>
+			</article>
 		{/if}
 	</div>
 </div>
@@ -376,10 +406,20 @@
 		padding: 8px 10px;
 	}
 
+	.compact.no-header .context-body {
+		padding: 0;
+	}
+
 	.empty {
 		margin: var(--space-1) 0;
 		color: var(--color-text-subtle);
 		font-size: var(--text-sm);
+	}
+
+	.compact.no-header .empty {
+		margin: 0;
+		padding: 10px 12px;
+		font-size: var(--text-xs);
 	}
 
 	.accomplished {
@@ -394,10 +434,11 @@
 		font-size: var(--text-sm);
 	}
 
-	.goals-list {
+	.compact.no-header .accomplished {
 		display: flex;
-		flex-direction: column;
-		gap: var(--space-3);
+		border-radius: 0;
+		padding: 10px 12px;
+		font-size: var(--text-xs);
 	}
 
 	.goal-card {
@@ -414,21 +455,59 @@
 		padding: 8px 10px;
 	}
 
+	.compact.no-header .goal-card {
+		border: none;
+		border-radius: 0;
+		background: var(--color-surface);
+		padding: 10px 12px;
+	}
+
 	.goal-header {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: var(--space-3);
-		padding-bottom: var(--space-1);
+		gap: var(--space-2);
+		padding-bottom: var(--space-2);
 		border-bottom: 1px solid var(--color-border-subtle);
 	}
 
-	.goal-index {
-		font-size: 0.72rem;
-		font-weight: var(--weight-bold);
-		text-transform: uppercase;
-		letter-spacing: 0.04em;
+	.goal-tabs {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px;
+	}
+
+	.goal-tab {
+		display: inline-flex;
+		align-items: baseline;
+		gap: 4px;
+		padding: 2px 8px;
+		border: 1px solid var(--color-border-subtle);
+		border-radius: calc(var(--radius) - 2px);
+		background: var(--color-surface);
 		color: var(--color-text-muted);
+		font-family: var(--font-body);
+		font-size: 0.72rem;
+		font-weight: var(--weight-medium, 500);
+		cursor: pointer;
+	}
+
+	.goal-tab:hover {
+		color: var(--color-text);
+		border-color: var(--color-border);
+	}
+
+	.goal-tab.active {
+		background: var(--color-brand-soft);
+		border-color: var(--color-brand);
+		color: var(--color-brand);
+		font-weight: var(--weight-bold);
+	}
+
+	.tab-tag {
+		font-family: var(--font-mono);
+		font-size: 0.68rem;
+		opacity: 0.85;
 	}
 
 	.case-tag {

@@ -253,12 +253,16 @@
 							clearHoverBoundary();
 							return false;
 						}
+						// Use view.documentTop so block.top/bottom match actual viewport seams between lines
+						// (accounting for .cm-content padding and scroll offset).
 						const block = view.lineBlockAt(pos);
+						const docTop = view.documentTop;
+						const blockTop = docTop + block.top;
+						const blockBottom = docTop + block.bottom;
 						const scrollerRect = view.scrollDOM.getBoundingClientRect();
 						const containerRect = container.getBoundingClientRect();
-						const relY = event.clientY - scrollerRect.top + view.scrollDOM.scrollTop;
-						const distTop = Math.abs(relY - block.top);
-						const distBottom = Math.abs(block.bottom - relY);
+						const distTop = Math.abs(event.clientY - blockTop);
+						const distBottom = Math.abs(blockBottom - event.clientY);
 						const BAND = 6;
 						if (distBottom > BAND && distTop > BAND) {
 							clearHoverBoundary();
@@ -266,10 +270,18 @@
 						}
 						const curLine = view.state.doc.lineAt(block.from);
 						let targetLine = curLine;
-						let boundaryViewportY = scrollerRect.top + block.bottom - view.scrollDOM.scrollTop;
-						if (distTop < distBottom && curLine.number > 1) {
+						let boundaryViewportY = blockBottom;
+						if (distTop < distBottom) {
+							if (curLine.number <= 1) {
+								clearHoverBoundary();
+								return false;
+							}
 							targetLine = view.state.doc.line(curLine.number - 1);
-							boundaryViewportY = scrollerRect.top + block.top - view.scrollDOM.scrollTop;
+							boundaryViewportY = blockTop;
+						}
+						if (boundaryViewportY < scrollerRect.top || boundaryViewportY > scrollerRect.bottom) {
+							clearHoverBoundary();
+							return false;
 						}
 						const trimmed = targetLine.text.trim();
 						if (

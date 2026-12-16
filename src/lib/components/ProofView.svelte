@@ -254,10 +254,11 @@
 							</button>
 						{/if}
 						<ol class="step-root">
-							{#each decl.steps as step (step.id)}
+							{#each decl.steps as step, i (step.id)}
 								<ProofStepNode
 									declName={decl.declName}
 									{step}
+									nextStep={decl.steps[i + 1] ?? null}
 									{collapsedIds}
 									{expandedDetails}
 									{loadingDetails}

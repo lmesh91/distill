@@ -1,13 +1,48 @@
+<script module lang="ts">
+	import type { InteractiveStep, RpcSpan } from '$lib/lean/client';
+
+	function sameSpan(a: RpcSpan, b: RpcSpan): boolean {
+		return (
+			a.startLine === b.startLine &&
+			a.startChar === b.startChar &&
+			a.endLine === b.endLine &&
+			a.endChar === b.endChar
+		);
+	}
+
+	function sameEndPos(a: RpcSpan, b: RpcSpan): boolean {
+		return a.endLine === b.endLine && a.endChar === b.endChar;
+	}
+
+	/**
+	 * True when two adjacent English steps represent the same underlying Lean tactic,
+	 * so no inter-tactic proof-context divider should appear between them.
+	 */
+	export function stepsShareTactic(prev: InteractiveStep, next: InteractiveStep): boolean {
+		const prevEnd = prev.leanSpans[prev.leanSpans.length - 1];
+		const nextStart = next.leanSpans[0];
+		if (prevEnd && nextStart) {
+			if (sameSpan(prevEnd, nextStart) || sameEndPos(prevEnd, nextStart)) return true;
+		}
+		if (prev.nodeIds.length > 0 && next.nodeIds.length > 0) {
+			const prevLastId = prev.nodeIds[prev.nodeIds.length - 1];
+			if (next.nodeIds.includes(prevLastId)) return true;
+		}
+		return false;
+	}
+</script>
+
 <script lang="ts">
 	import RichText from '$lib/components/RichText.svelte';
 	import ProofStepNode from '$lib/components/ProofStepNode.svelte';
 	import type { ContextHoverRequest } from '$lib/components/ProofContextPopover.svelte';
-	import type { AtomInfo, AtomKind, InteractiveStep, RpcSpan } from '$lib/lean/client';
+	import type { AtomInfo, AtomKind } from '$lib/lean/client';
 	import type { TheoremLevelRef } from '$lib/server/levelTheorems';
 
 	let {
 		declName,
 		step,
+		nextStep = null,
 		depth = 0,
 		collapsedIds,
 		expandedDetails,
@@ -26,6 +61,7 @@
 	}: {
 		declName: string;
 		step: InteractiveStep;
+		nextStep?: InteractiveStep | null;
 		depth?: number;
 		collapsedIds: Set<string>;
 		expandedDetails: Map<string, InteractiveStep[]>;
@@ -59,6 +95,25 @@
 		return step.leanSpans.some(
 			(span) => activeLine >= span.startLine && activeLine <= span.endLine
 		);
+	});
+
+	const showAfterDivider = $derived.by(() => {
+		if (!showContextHover || !endSpan) return false;
+		// Do not show a divider between English lines that map to the same Lean tactic.
+		if (nextStep && stepsShareTactic(step, nextStep)) return false;
+		// When nested children or expanded details are visible, their last step renders the trailing divider.
+		if (hasChildren && !isTreeCollapsed && step.children.some((c) => c.leanSpans.length > 0)) {
+			return false;
+		}
+		if (
+			isDetailOpen &&
+			detailSteps &&
+			detailSteps.length > 0 &&
+			detailSteps.some((c) => c.leanSpans.length > 0)
+		) {
+			return false;
+		}
+		return true;
 	});
 
 	function emitAfterContext(event: MouseEvent | FocusEvent) {
@@ -151,10 +206,11 @@
 
 	{#if isDetailOpen && detailSteps && detailSteps.length > 0}
 		<ol class="step-children detail-expansion">
-			{#each detailSteps as child (child.id)}
+			{#each detailSteps as child, i (child.id)}
 				<ProofStepNode
 					{declName}
 					step={child}
+					nextStep={detailSteps[i + 1] ?? null}
 					depth={depth + 1}
 					{collapsedIds}
 					{expandedDetails}
@@ -177,10 +233,11 @@
 
 	{#if hasChildren && !isTreeCollapsed}
 		<ol class="step-children">
-			{#each step.children as child (child.id)}
+			{#each step.children as child, i (child.id)}
 				<ProofStepNode
 					{declName}
 					step={child}
+					nextStep={step.children[i + 1] ?? null}
 					depth={depth + 1}
 					{collapsedIds}
 					{expandedDetails}
@@ -201,7 +258,7 @@
 		</ol>
 	{/if}
 
-	{#if showContextHover && endSpan}
+	{#if showAfterDivider && endSpan}
 		<button
 			type="button"
 			class="context-divider"

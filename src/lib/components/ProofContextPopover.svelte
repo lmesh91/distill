@@ -43,7 +43,7 @@
 			return { top: 0, left: 0 };
 		}
 		const popWidth = Math.min(520, window.innerWidth - 24);
-		const estimatedHeight = 280;
+		const estimatedHeight = 240;
 		const spaceBelow = window.innerHeight - anchorRect.bottom - 12;
 		const top =
 			spaceBelow >= estimatedHeight || spaceBelow >= anchorRect.top
@@ -94,7 +94,7 @@
 			{loading}
 			{initialPhase}
 			compact={true}
-			heading="Proof context"
+			showHeader={false}
 			{resolveAtom}
 			{theoremLevels}
 		/>
