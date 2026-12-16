@@ -156,3 +156,19 @@ private unsafe def runInteractivityTests : IO Unit := do
 /-- info: 'Distill.Informalizer.AtomKind.json_roundtrip' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Distill.Informalizer.AtomKind.json_roundtrip
+
+/-- info: 'Distill.Informalizer.VerificationSummary.fromCheck_verified_iff' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Distill.Informalizer.VerificationSummary.fromCheck_verified_iff
+
+/-- info: 'Distill.Informalizer.fromCheck_block_with_gap_never_verified' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Distill.Informalizer.fromCheck_block_with_gap_never_verified
+
+/-- info: 'Distill.Informalizer.Text.toMarkup_atom' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Distill.Informalizer.Text.toMarkup_atom
+
+/-- info: 'Distill.Informalizer.makeDocumentId_injective' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Distill.Informalizer.makeDocumentId_injective

@@ -92,7 +92,7 @@ structure SemanticToken where
 
 /-- One declaration in the structured document inspection payload. -/
 structure InteractiveDecl where
-  /-- Persistent structural document ID (`decl:<name>`). -/
+  /-- Structural document path ID (`decl:<name>`). -/
   id : String
   declName : String
   role : String
@@ -113,24 +113,10 @@ structure DocumentInspection where
 structure InspectParams where
   deriving FromJson, ToJson
 
-/-- Detects whether a `Block` contains any `gap` or `sorry` step. -/
-private partial def blockHasGapsAndSorry (b : Block) : Bool × Bool :=
-  b.steps.foldl (init := (false, false)) fun (hasGap, hasSorry) s =>
-    match s.kind with
-    | .gap _ .sorry => (true, true)
-    | .gap _ _ => (true, hasSorry)
-    | .claim _ proof =>
-      let (g, sr) := blockHasGapsAndSorry proof
-      (hasGap || g, hasSorry || sr)
-    | .split _ branches =>
-      branches.foldl (init := (hasGap, hasSorry)) fun (g, sr) br =>
-        let (bg, bsr) := blockHasGapsAndSorry br.body
-        (g || bg, sr || bsr)
-    | _ => (hasGap, hasSorry)
-
-/-- Checks whether a declaration's `ProofIR` or `PresentedDecl` contains `sorry` or open goals. -/
+/-- Checks whether a declaration's `ProofIR` or `PresentedDecl` contains `sorry` or open goals.
+Uses the formally verified `Distill.Informalizer.blockHasGapsAndSorry` from `Invariants.lean`. -/
 private def proofGapsAndSorry (ir : ProofIR) (d : PresentedDecl) : Bool × Bool :=
-  let (bGap, bSorry) := blockHasGapsAndSorry d.proof
+  let (bGap, bSorry) := Distill.Informalizer.blockHasGapsAndSorry d.proof
   let irHasSorry := ir.goals.toList.any fun (_, gi) =>
     match gi.assignment? with
     | some a => a.proof.hasSorry
@@ -222,9 +208,11 @@ def extractSemanticTokens (tree : InfoTree) : IO (Array SemanticToken) := do
           let (t', s') := addTok pos endPos (classifyConst env c) (some (toString c)) tokens seen
           tokens := t'; seen := s'
         | .fvar fv =>
-          let isPropVar := match ti.lctx.find? fv with
-            | some ldecl => ldecl.type.isProp || (toString ldecl.userName).startsWith "h"
-            | none => false
+          let isPropVar ← match ti.lctx.find? fv with
+            | some ldecl =>
+              try ctx.runMetaM ti.lctx (Meta.isProp ldecl.type)
+              catch _ => pure false
+            | none => pure false
           let tokType := if isPropVar then "hypothesis" else "variable"
           let name? := (ti.lctx.find? fv).map (fun d => toString d.userName.eraseMacroScopes)
           let (t', s') := addTok pos endPos tokType name? tokens seen
