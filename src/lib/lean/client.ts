@@ -115,6 +115,102 @@ export type GoalAtResult = {
 	goalsAfter: GoalContext[];
 };
 
+export type NodeId = { id: number };
+
+export type DocumentRevision = {
+	revisionId: number;
+	authoredEnglishRevision: number;
+	authoredLeanRevision: number;
+	semanticRevision: number;
+	elaborationRevision: number;
+};
+
+export type Origin = 'userAuthored' | 'imported' | 'synthesized';
+export type InterpretationStatus = 'confirmed' | 'unconfirmed' | 'disputed';
+export type CorrespondenceStatus = 'verified' | 'unknown' | 'disputed';
+
+export type ClaimStatus = {
+	origin: Origin;
+	interpretation: InterpretationStatus;
+	verification: VerificationStatus;
+	correspondence: CorrespondenceStatus;
+};
+
+export type SemanticInterpretation = {
+	id: string;
+	label: string;
+	leanCode: string;
+	explanation: string;
+};
+
+export type ElaborationState =
+	| { kind: 'unresolved'; hint: string }
+	| { kind: 'ambiguous' }
+	| { kind: 'elaborated'; leanCode: string }
+	| { kind: 'rejected'; diagnostics: string[] };
+
+export type MathIntent = {
+	nodeId: NodeId;
+	surface: string;
+	candidates: SemanticInterpretation[];
+	selected?: SemanticInterpretation | null;
+	elaboration: ElaborationState;
+	status: ClaimStatus;
+};
+
+export type ConflictKind = 'semantic' | 'interpretation' | 'synchronization' | 'verification';
+
+export type Conflict = {
+	kind: ConflictKind;
+	nodeId?: NodeId | null;
+	message: string;
+	resolutions: string[];
+};
+
+export type ApplyEnglishStepParams = {
+	english: string;
+	line: number;
+	endLine?: number;
+	character?: number;
+	mode?: 'insert' | 'replace' | 'delete';
+	selectedCandidateId?: string;
+	nodeId?: number;
+};
+
+export type ApplyEnglishStepResult = {
+	intent: MathIntent;
+	leanSnippet: string | null;
+	updatedLean: string | null;
+	conflicts: Conflict[];
+};
+
+export type EnglishSuggestion = {
+	id: string;
+	label: string;
+	english: string;
+	leanPreview: string;
+	category: 'introduce' | 'derive' | 'structure' | 'conclude' | 'gap' | string;
+	detail: string;
+};
+
+export type SuggestEnglishResult = {
+	goal: GoalContext | null;
+	suggestions: EnglishSuggestion[];
+};
+
+export type ComposedDeclKind = 'theorem' | 'lemma' | 'definition' | 'concept' | 'note';
+
+export type ComposeDeclParams = {
+	kind: ComposedDeclKind;
+	name: string;
+	statement: string;
+	extra?: string;
+};
+
+export type ComposeDeclResult = {
+	leanCode: string;
+};
+
 type Callbacks = {
 	onstatus: (status: string) => void;
 	ondiagnostics: (diagnostics: Diagnostic[]) => void;
@@ -273,6 +369,42 @@ function normalizeGoalAt(raw: Record<string, unknown>): GoalAtResult {
 }
 
 // Each editor has its own relay connection and therefore its own Lean document.
+
+function normalizeApplyEnglishResult(raw: Record<string, unknown>): ApplyEnglishStepResult {
+	const rawIntent = (raw.intent ?? {}) as Record<string, unknown>;
+	const intent: MathIntent = {
+		nodeId: (rawIntent.nodeId ?? { id: 0 }) as NodeId,
+		surface: String(rawIntent.surface ?? ''),
+		candidates: Array.isArray(rawIntent.candidates)
+			? (rawIntent.candidates as SemanticInterpretation[])
+			: [],
+		selected: (rawIntent['selected?'] ??
+			rawIntent.selected ??
+			null) as SemanticInterpretation | null,
+		elaboration: (rawIntent.elaboration ?? { kind: 'unresolved', hint: '' }) as ElaborationState,
+		status: (rawIntent.status ?? {
+			origin: 'userAuthored',
+			interpretation: 'unconfirmed',
+			verification: 'unverified',
+			correspondence: 'unknown'
+		}) as ClaimStatus
+	};
+	return {
+		intent,
+		leanSnippet: (raw['leanSnippet?'] ?? raw.leanSnippet ?? null) as string | null,
+		updatedLean: (raw['updatedLean?'] ?? raw.updatedLean ?? null) as string | null,
+		conflicts: Array.isArray(raw.conflicts) ? (raw.conflicts as Conflict[]) : []
+	};
+}
+
+function normalizeSuggestEnglishResult(raw: Record<string, unknown>): SuggestEnglishResult {
+	const rawGoal = (raw['goal?'] ?? raw.goal ?? null) as Record<string, unknown> | null;
+	return {
+		goal: rawGoal ? normalizeGoalContext(rawGoal) : null,
+		suggestions: Array.isArray(raw.suggestions) ? (raw.suggestions as EnglishSuggestion[]) : []
+	};
+}
+
 export function connectLean(socket: WebSocket, initialCode: string, callbacks: Callbacks) {
 	const uri = 'file:///Scratch.lean';
 	let code = initialCode;
@@ -515,6 +647,45 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 			const steps = raw.map((s) => normalizeStep(s as Record<string, unknown>));
 			expansionCache.set(key, steps);
 			return steps;
+		},
+		/** Formalizes a single English proof step in the live goal context and returns a localized Lean patch. */
+		async applyEnglishStep(params: ApplyEnglishStepParams): Promise<ApplyEnglishStepResult | null> {
+			const payload: Record<string, unknown> = {
+				english: params.english,
+				line: params.line,
+				character: params.character ?? 0,
+				mode: params.mode ?? 'insert',
+				nodeId: params.nodeId ?? 0
+			};
+			if (params.endLine !== undefined) payload['endLine?'] = params.endLine;
+			if (params.selectedCandidateId !== undefined) {
+				payload['selectedCandidateId?'] = params.selectedCandidateId;
+			}
+			const raw = await rpcCall<Record<string, unknown>>('Distill.applyEnglishStep', payload);
+			return raw ? normalizeApplyEnglishResult(raw) : null;
+		},
+		/** Fetches context-aware English step suggestions for the live goal at `(line, character)`. */
+		async suggestEnglishSteps(
+			line: number,
+			character = 0,
+			prefixFilter = ''
+		): Promise<SuggestEnglishResult | null> {
+			const raw = await rpcCall<Record<string, unknown>>('Distill.suggestEnglishStepsRpc', {
+				line,
+				character,
+				prefixFilter
+			});
+			return raw ? normalizeSuggestEnglishResult(raw) : null;
+		},
+		/** Generates idiomatic Lean 4 code for a top-level English declaration or concept. */
+		async composeEnglishDecl(params: ComposeDeclParams): Promise<ComposeDeclResult | null> {
+			const raw = await rpcCall<Record<string, unknown>>('Distill.composeEnglishDecl', {
+				kind: params.kind,
+				name: params.name,
+				statement: params.statement,
+				extra: params.extra ?? ''
+			});
+			return raw ? { leanCode: String(raw.leanCode ?? '') } : null;
 		},
 		dispose() {
 			if (disposed) return;
