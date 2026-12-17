@@ -9,31 +9,32 @@ Extends Distill's document inspection beyond theorems/lemmas/examples so that an
 Lean file reads like a mathematical textbook passage without assuming Lean syntax knowledge:
 
 * **Definitions** (`def`, `abbrev`): rendered in natural English (including set-comprehension
-  constructors like `Set.mk (fun x => P)` and grouped binders like "For sets $A$ and $B$").
-* **Structures** (`structure`): rendered in natural English describing their components/fields
-  via `Render.noun` (without Lean `: Type` field syntax), while filtering out field projection
-  helpers (e.g. `Set.mem`) from appearing as separate definitions.
-* **Inductive types** (`inductive`): enumerations render as "$T$ is one of $a$ or $b$";
-  data types render their cases in plain English without Lean arrow syntax.
+  constructors like `Set.mk (fun x => P)` and grouped binders like "For sets $A$ and $B$"),
+  omitting implicit type binders unless necessary.
+* **Unified Concepts** (`distill_concept`, `distill_citation`, `distill_noun`): folded directly
+  into the definition/structure/inductive they describe so a concept and its definition appear as
+  one cohesive mathematical object (e.g. "Two sets $A$ and $B$ are disjoint when ... In this case
+  we write $A \perp B$.").
+* **Structures** (`structure`) & **Inductive types** (`inductive`): rendered in natural English
+  without Lean `: Type` / field / constructor jargon, filtering out projection helpers (`Set.mem`).
 * **Notation instances** (`Membership`, `HasSubset`, `Union`, `Inter`, etc.): detected and folded
-  directly into the definition they provide notation for (or shown concisely as a Notation block
-  when the target is imported).
-* **Axioms** (`axiom`) and **Distill Concepts** (`distill_concept`, `distill_citation`, `distill_noun`).
-* **Comments** (`/-! ... -/`, `/- ... -/`, top-level `-- ...`): extracted in source order.
+  directly into the definition they provide notation for.
+* **Comments** (`/-! ... -/`, `/- ... -/`, top-level `-- ...`): extracted in source order with
+  rich-text `$...$`, `$$...$$`, and `` `...` `` support.
 -/
 
 namespace Distill.Informalizer
 
 open Lean Meta Elab
 
-/-- A non-proof top-level document item (definition, structure, inductive, axiom, concept,
-notation, or comment) ready to be merged into `DocumentInspection.declarations`. -/
+/-- A non-proof top-level document item (definition, axiom, concept, notation, or comment)
+ready to be merged into `DocumentInspection.declarations`. -/
 structure DocDeclItem where
   id : String
   declName : String
-  /-- Full Lean constant name (used internally to fold notation instances into their targets). -/
+  /-- Full Lean constant name (used internally to fold notation instances & concepts). -/
   fullName? : Option Name := none
-  /-- `"Definition" | "Structure" | "Inductive" | "Axiom" | "Concept" | "Notation" | "Passage" | "Note"` -/
+  /-- `"Definition" | "Axiom" | "Concept" | "Notation" | "Passage" | "Note"` -/
   role : String
   span : RpcSpan
   statement? : Option Text := none
@@ -49,6 +50,13 @@ structure NotationInstanceInfo where
   notationTex : String
   description : String
   targetDecl? : Option Name := none
+  span : RpcSpan
+  deriving Inhabited, Repr
+
+/-- A `distill_concept` / `distill_citation` / `distill_noun` command extracted from an InfoTree,
+ready to be folded into its target declaration (if local) or shown standalone (if imported). -/
+structure ExtractedConceptCmd where
+  spec : ConceptSpec
   span : RpcSpan
   deriving Inhabited, Repr
 
@@ -128,7 +136,108 @@ private def stxRpcSpan (fileMap : FileMap) (stx : Syntax) : RpcSpan :=
       endChar := ep.column }
   | _, _ => { startLine := 0, startChar := 0, endLine := 0, endChar := 0 }
 
+/-! ## Rich-Text Parsing for Comments (`$...$`, `$$...$$`, `` `...` ``) -/
+
+/-- Parses inline math (`$...$`, `$$...$$`) and inline code (`` `...` ``) in comment/docstring
+prose into structured `Text` nodes so comments render with KaTeX and code formatting. -/
+def parseCommentRichText (src : String) : Text := Id.run do
+  let chars := src.toList.toArray
+  let n := chars.size
+  let mut i : Nat := 0
+  let mut buf : String := ""
+  let mut out : Text := .empty
+  let flushBuf (b : String) (acc : Text) : Text :=
+    if b.isEmpty then acc else acc ++ .plain b
+  while i < n do
+    let c := chars[i]!
+    -- Escaped dollar `\$`
+    if c == '\\' && i + 1 < n && chars[i + 1]! == '$' then
+      buf := buf.push '$'
+      i := i + 2
+    -- Display math `$$...$$`
+    else if c == '$' && i + 1 < n && chars[i + 1]! == '$' then
+      let mut j := i + 2
+      let mut found := false
+      while j + 1 < n do
+        if chars[j]! == '$' && chars[j + 1]! == '$' then
+          found := true
+          break
+        j := j + 1
+      if found && j > i + 2 then
+        out := flushBuf buf out
+        buf := ""
+        let inner := String.ofList (chars.extract (i + 2) j).toList |>.trimAscii.toString
+        out := out ++ .math inner
+        i := j + 2
+      else
+        buf := buf.push c
+        i := i + 1
+    -- Inline math `$...$` (single line)
+    else if c == '$' then
+      let mut j := i + 1
+      let mut found := false
+      while j < n do
+        let cj := chars[j]!
+        if cj == '\n' then break
+        if cj == '\\' && j + 1 < n then
+          j := j + 2
+          continue
+        if cj == '$' then
+          found := true
+          break
+        j := j + 1
+      if found && j > i + 1 then
+        out := flushBuf buf out
+        buf := ""
+        let inner := String.ofList (chars.extract (i + 1) j).toList |>.trimAscii.toString
+        out := out ++ .math inner
+        i := j + 1
+      else
+        buf := buf.push c
+        i := i + 1
+    -- Inline code `` `...` `` or ```` ``...`` ```` (match opening backtick run length)
+    else if c == '`' then
+      let mut tickCount : Nat := 0
+      while i + tickCount < n && chars[i + tickCount]! == '`' do
+        tickCount := tickCount + 1
+      let searchStart := i + tickCount
+      let mut j := searchStart
+      let mut found := false
+      while j + tickCount ≤ n do
+        if chars[j]! == '\n' then break
+        let mut allTicks := true
+        for t in [0:tickCount] do
+          if chars[j + t]! != '`' then allTicks := false
+        if allTicks && (j + tickCount == n || chars[j + tickCount]! != '`') then
+          found := true
+          break
+        j := j + 1
+      if found && j > searchStart then
+        out := flushBuf buf out
+        buf := ""
+        let inner := String.ofList (chars.extract searchStart j).toList |>.trimAscii.toString
+        out := out ++ .code inner
+        i := j + tickCount
+      else
+        buf := buf.push c
+        i := i + 1
+    else
+      buf := buf.push c
+      i := i + 1
+  return flushBuf buf out
+
 /-! ## Natural English Helpers for Definitions, Structures, Inductives & Notation Instances -/
+
+/-- Collects implicit type-parameter `FVarId`s from `xs` so `Render.noun` omits unnecessary
+implicit type qualifiers (e.g. renders `Set α` as "set" when `{α : Type}` is implicit, while
+keeping "of elements of $\alpha$" when `(α : Type)` is explicit). -/
+private def collectOmittedImplicitTypes (xs : Array Expr) : MetaM FVarIdSet := do
+  let mut omitted : FVarIdSet := {}
+  for x in xs do
+    let ldecl ← x.fvarId!.getDecl
+    if (ldecl.binderInfo.isImplicit || ldecl.binderInfo.isStrictImplicit) && ldecl.type.isSort then
+      omitted := omitted.insert x.fvarId!
+  return omitted
 
 /-- Maps well-known Lean notation typeclasses to their textbook LaTeX notation and description. -/
 private def notationClassInfo? (cls : Name) : Option (String × String) :=
@@ -168,8 +277,6 @@ private def detectNotationInstance? (env : Environment) (name : Name) (info : De
   let cls? ← forallTelescope info.type fun _ ret => pure ret.getAppFn.constName?
   let some cls := cls? | return none
   let some (notationTex, description) := notationClassInfo? cls | return none
-  -- Find the target user declaration referenced in the instance body (preferring a local `def`,
-  -- then a local structure/inductive via projection or direct reference).
   let bodyConsts := info.value.getUsedConstants
   let mut defTarget? : Option Name := none
   let mut typeTarget? : Option Name := none
@@ -182,7 +289,6 @@ private def detectNotationInstance? (env : Environment) (name : Name) (info : De
       | some (.defnInfo _) => if defTarget?.isNone then defTarget? := some c
       | some (.inductInfo _) => if typeTarget?.isNone then typeTarget? := some c
       | _ => pure ()
-  -- Also check the typeclass arguments (e.g. `Membership α (Set α)`) for a local structure/inductive
   if defTarget?.isNone && typeTarget?.isNone then
     for c in info.type.getUsedConstants do
       if c != cls && env.constants.map₂.contains c && isUserTopLevelDecl env c then
@@ -200,30 +306,34 @@ private def detectNotationInstance? (env : Environment) (name : Name) (info : De
 def renderNotationFoldText (n : NotationInstanceInfo) : Text :=
   "Notation: we write " ++ Text.math n.notationTex ++ "."
 
-/-- Formats explicit/non-instance parameters as natural English introduction text, grouping
-consecutive parameters that share the same noun (e.g. `"For sets $A$ and $B$, "`). -/
-private def renderBinderIntro (xs : Array Expr) : RenderM (Option Text) := do
-  -- Collect `(nameText, noun)` pairs for explicit non-type parameters
-  let mut items : Array (Text × Noun) := #[]
+/-- Collects explicit non-type parameters as `(mathName, rawTex, noun)` tuples. -/
+private def collectExplicitBinders (xs : Array Expr) : RenderM (Array (Text × String × Noun)) := do
+  let mut items : Array (Text × String × Noun) := #[]
   for x in xs do
     let ldecl ← x.fvarId!.getDecl
     if ldecl.binderInfo.isInstImplicit || ldecl.binderInfo.isImplicit || ldecl.binderInfo.isStrictImplicit then
       continue
     if ldecl.type.isSort then
       continue
-    let nm := Text.math (nameTex ldecl.userName)
+    let rawTex := nameTex ldecl.userName
+    let nm := Text.math rawTex
     let noun ← Render.noun ldecl.type
-    items := items.push (nm, noun)
+    items := items.push (nm, rawTex, noun)
+  return items
+
+/-- Formats explicit/non-instance parameters as natural English introduction text, grouping
+consecutive parameters that share the same noun (e.g. `"For sets $A$ and $B$, "`). -/
+private def renderBinderIntro (xs : Array Expr) : RenderM (Option Text) := do
+  let items ← collectExplicitBinders xs
   if items.isEmpty then return none
-  -- Group consecutive binders with identical singular/plural/qualifier
   let mut groups : List Text := []
   let mut i : Nat := 0
   while i < items.size do
-    let (nm0, noun0) := items[i]!
+    let (nm0, _, noun0) := items[i]!
     let mut names : List Text := [nm0]
     let mut j := i + 1
     while j < items.size do
-      let (nmj, nounj) := items[j]!
+      let (nmj, _, nounj) := items[j]!
       if nounj.singular == noun0.singular && nounj.plural == noun0.plural &&
          nounj.qualifier == noun0.qualifier then
         names := names ++ [nmj]
@@ -240,15 +350,15 @@ private def renderBinderIntro (xs : Array Expr) : RenderM (Option Text) := do
   return some ("For " ++ Text.joinAnd groups ++ ", ")
 
 /-- Describes a type `ty` (optionally named `fieldName?`) as natural mathematical English
-without Lean `: Type` or `→` syntax. -/
+without Lean `: Type` or `→` syntax, respecting `RenderContext.omitted`. -/
 private def describeTypeInEnglish (ty : Expr) (fieldName? : Option Name := none) :
     RenderM Text := do
+  let ctx ← read
   let label? := fieldName?.map fun fn => Text.math (nameTex fn)
   if ← isProp ty then
     return match label? with
       | some nm => "a condition " ++ nm
       | none => Text.plain "a proposition"
-  -- Check for unary predicate `α → Prop` or binary relation `α → β → Prop`
   let predicateText? ← forallTelescope ty fun args ret => do
     if args.isEmpty then return none
     let retWhnf ← whnf ret
@@ -264,8 +374,8 @@ private def describeTypeInEnglish (ty : Expr) (fieldName? : Option Name := none)
       let onDom : Text ←
         match d0.type with
         | .fvar fv =>
-          -- e.g. `α → Prop` → "on elements of $\alpha$"
-          pure (" on elements of " ++ Text.math (nameTex (← fv.getUserName)))
+          if ctx.omitted.contains fv then pure .empty
+          else pure (" on elements of " ++ Text.math (nameTex (← fv.getUserName)))
         | _ => pure (" on " ++ Text.plain noun0.plural ++ noun0.qualifier)
       return some (match label? with
         | some nm => Text.plain kindWord ++ " " ++ nm ++ onDom
@@ -274,7 +384,9 @@ private def describeTypeInEnglish (ty : Expr) (fieldName? : Option Name := none)
       let d0 ← explicitArgs[0]!.fvarId!.getDecl
       let onDom : Text ←
         match d0.type with
-        | .fvar fv => pure (" on " ++ Text.math (nameTex (← fv.getUserName)))
+        | .fvar fv =>
+          if ctx.omitted.contains fv then pure .empty
+          else pure (" on " ++ Text.math (nameTex (← fv.getUserName)))
         | _ => do
           let n0 ← Render.noun d0.type
           pure (" on " ++ Text.plain n0.plural ++ n0.qualifier)
@@ -285,7 +397,6 @@ private def describeTypeInEnglish (ty : Expr) (fieldName? : Option Name := none)
       return none
   if let some pt := predicateText? then
     return pt
-  -- General type: use `Render.noun`
   let n ← Render.noun ty
   return match label? with
     | some nm => s!"{n.article} {n.singular} " ++ nm ++ n.qualifier
@@ -303,7 +414,7 @@ private def joinOr : List Text → Text
 
 /-- Checks whether `body` is a single-field predicate structure constructor like
 `Set.mk (fun x => x ∈ A ∨ x ∈ B)` and renders it as `"the set of all $x$ such that ..."`. -/
-private def renderSetComprehension? (body : Expr) : MetaM (Option Text) := do
+private def renderSetComprehension? (body : Expr) (rctx : RenderContext) : MetaM (Option Text) := do
   let fn := body.getAppFn
   let some ctorName := fn.constName? | return none
   let env ← getEnv
@@ -316,60 +427,106 @@ private def renderSetComprehension? (body : Expr) : MetaM (Option Text) := do
     if !(← isProp predBody) then return none
     let xDecl ← xs[0]!.fvarId!.getDecl
     let xName := Text.math (nameTex xDecl.userName)
-    let prose ← (Render.prose predBody).run { interactive := true } |>.run' {}
-    let noun ← (Render.noun (← inferType body)).run { interactive := true } |>.run' {}
+    let prose ← (Render.prose predBody).run rctx |>.run' {}
+    let noun ← (Render.noun (← inferType body)).run rctx |>.run' {}
     let nounWord := if noun.singular == "term" && ci.induct.getString! == "Set" then "set" else noun.singular
     return some ("the " ++ Text.plain nounWord ++ " of all " ++ xName ++ " such that " ++ prose.text)
 
-/-- Renders a `def` / `abbrev` declaration into natural textbook English. -/
-private def renderDefItem (decl : Name) (info : DefinitionVal) (span : RpcSpan) :
-    MetaM DocDeclItem := do
+/-- Renders a `def` / `abbrev` declaration (merged with any `ConceptSpec` targeting it)
+into one cohesive natural textbook English object. -/
+private def renderDefItem (decl : Name) (info : DefinitionVal) (span : RpcSpan)
+    (conceptSpec? : Option ConceptSpec := none) : MetaM DocDeclItem := do
   let env ← getEnv
   let shortName := shortConstName decl
   let doc? ← Lean.findDocString? env decl
-  let conceptSpec? := findConceptSpec? env decl
-  let atomInfo ← constAtomInfo .definition shortName decl (doc?.map (·.trimAscii.toString))
+  let spec? := conceptSpec? <|> findConceptSpec? env decl
+  let atomInfo ← constAtomInfo .definition shortName decl
+    ((spec?.bind fun s => if s.definition.isEmpty then none else some s.definition) <|>
+      doc?.map (·.trimAscii.toString))
   let nameAtom := Text.atom atomInfo (.code shortName)
-  let bodyEnglish ← lambdaTelescope info.value fun xs body => do
-    let intro? ← (renderBinderIntro xs).run { interactive := true } |>.run' {}
+  let (statement, steps) ← lambdaTelescope info.value fun xs body => do
+    let omitted ← collectOmittedImplicitTypes xs
+    let rctx : RenderContext := { interactive := true, omitted, plainElements := true }
+    let binders ← (collectExplicitBinders xs).run rctx |>.run' {}
+    let intro? ← (renderBinderIntro xs).run rctx |>.run' {}
     let prefix_ := intro?.getD .empty
-    if ← isProp body then
-      let p ← (Render.prose body).run { interactive := true } |>.run' {}
-      return prefix_ ++ nameAtom ++ " holds when " ++ p.text ++ "."
-    else if let some setDesc ← renderSetComprehension? body then
-      return prefix_ ++ nameAtom ++ " is " ++ setDesc ++ "."
-    else
-      let renderedBody ← match ← (Render.mathText? body).run { interactive := true } |>.run' {} with
-        | some t => pure t
-        | none => exprCode body
-      return prefix_ ++ nameAtom ++ " is defined as " ++ renderedBody ++ "."
-  let hasDocOrConcept := doc?.isSome || (conceptSpec?.any (!·.definition.isEmpty))
-  let statement : Text :=
-    match conceptSpec? with
-    | some spec =>
-      if !spec.definition.isEmpty then
-        Text.plain (spec.definition.capitalize ++ ".")
-      else if let some d := doc? then
-        Text.plain (d.trimAscii.toString)
-      else bodyEnglish
+    let isPropBody ← isProp body
+    -- Unified concept + definition rendering: one cohesive textbook sentence!
+    if let some spec := spec? then
+      let notationTail : Text :=
+        match spec.notationTex? with
+        | some tex =>
+          if binders.size == 2 then
+            " In this case we write " ++ Text.math s!"{binders[0]!.2.1} {tex} {binders[1]!.2.1}" ++ "."
+          else if binders.size == 1 then
+            " In this case we write " ++ Text.math s!"{tex} {binders[0]!.2.1}" ++ "."
+          else
+            " Notation: " ++ Text.math tex ++ "."
+        | none => .empty
+      if isPropBody then
+        let p ← (Render.prose body).run rctx |>.run' {}
+        let conceptAtom := Text.atom atomInfo (.plain spec.name)
+        let unified : Text :=
+          if !spec.definition.isEmpty then
+            let defTrim := spec.definition.trimAscii.toString
+            let defWithDot := if defTrim.endsWith "." then defTrim else defTrim ++ "."
+            parseCommentRichText defWithDot.capitalize ++ notationTail
+          else if binders.size == 2 &&
+             binders[0]!.2.2.plural == binders[1]!.2.2.plural &&
+             binders[0]!.2.2.qualifier == binders[1]!.2.2.qualifier then
+            let n0 := binders[0]!.2.2
+            s!"Two {n0.plural} " ++ binders[0]!.1 ++ " and " ++ binders[1]!.1 ++ n0.qualifier ++
+              " are " ++ conceptAtom ++ " when " ++ p.text ++ "." ++ notationTail
+          else if binders.size == 1 then
+            let n0 := binders[0]!.2.2
+            let subj := (s!"{n0.article} {n0.singular} ").capitalize
+            Text.plain subj ++ binders[0]!.1 ++ n0.qualifier ++
+              " is " ++ conceptAtom ++ " when " ++ p.text ++ "." ++ notationTail
+          else
+            prefix_ ++ nameAtom ++ " holds when " ++ p.text ++ "." ++ notationTail
+        return (unified, #[])
+      else
+        let bodyCore ←
+          if let some setDesc ← renderSetComprehension? body rctx then
+            pure (prefix_ ++ nameAtom ++ " is " ++ setDesc ++ ".")
+          else if !spec.definition.isEmpty then
+            pure (parseCommentRichText (spec.definition.capitalize ++ "."))
+          else
+            let renderedBody ← match ← (Render.mathText? body).run rctx |>.run' {} with
+              | some t => pure t
+              | none => exprCode body
+            pure (prefix_ ++ nameAtom ++ " is defined as " ++ renderedBody ++ ".")
+        return (bodyCore ++ notationTail, #[])
+    -- Plain definition (no `distill_concept`)
+    let bodyEnglish ←
+      if isPropBody then
+        let p ← (Render.prose body).run rctx |>.run' {}
+        pure (prefix_ ++ nameAtom ++ " holds when " ++ p.text ++ ".")
+      else if let some setDesc ← renderSetComprehension? body rctx then
+        pure (prefix_ ++ nameAtom ++ " is " ++ setDesc ++ ".")
+      else
+        let renderedBody ← match ← (Render.mathText? body).run rctx |>.run' {} with
+          | some t => pure t
+          | none => exprCode body
+        pure (prefix_ ++ nameAtom ++ " is defined as " ++ renderedBody ++ ".")
+    match doc? with
+    | some d =>
+      let docText := parseCommentRichText d.trimAscii.toString
+      let formalStep : InteractiveStep := {
+        id := makeDocumentId (toString decl) [.step 0]
+        kind := "definition"
+        text := "Formally: " ++ bodyEnglish
+        leanSpans := #[span]
+        originRelation := "direct"
+        nodeIds := #[]
+      }
+      return (docText, #[formalStep])
     | none =>
-      if let some d := doc? then
-        Text.plain (d.trimAscii.toString)
-      else bodyEnglish
-  let mut steps : Array InteractiveStep := #[]
-  if hasDocOrConcept then
-    steps := steps.push {
-      id := makeDocumentId (toString decl) [.step 0]
-      kind := "definition"
-      text := "Formally: " ++ bodyEnglish
-      leanSpans := #[span]
-      originRelation := "direct"
-      nodeIds := #[]
-    }
+      return (bodyEnglish, #[])
   let hasSorry := info.value.hasSorry || info.type.hasSorry
   return {
     id := makeDocumentId (toString decl) []
-    declName := shortName
+    declName := match spec? with | some s => if s.name.isEmpty then shortName else s.name | none => shortName
     fullName? := some decl
     role := "Definition"
     span
@@ -378,26 +535,40 @@ private def renderDefItem (decl : Name) (info : DefinitionVal) (span : RpcSpan) 
     steps
   }
 
-/-- Renders a `structure` declaration into natural textbook English without Lean field syntax. -/
-private def renderStructureItem (decl : Name) (span : RpcSpan) : MetaM DocDeclItem := do
+/-- Renders a `structure` declaration into natural textbook English without Lean field syntax,
+omitting implicit type parameters while preserving explicit ones (e.g. `SetPair (α : Type)`). -/
+private def renderStructureItem (decl : Name) (span : RpcSpan)
+    (conceptSpec? : Option ConceptSpec := none) : MetaM DocDeclItem := do
   let env ← getEnv
   let shortName := shortConstName decl
   let doc? ← Lean.findDocString? env decl
-  let conceptSpec? := findConceptSpec? env decl
+  let spec? := conceptSpec? <|> findConceptSpec? env decl
   let fields := getStructureFieldsFlattened env decl (includeSubobjectFields := false)
   let atomInfo ← constAtomInfo .definition shortName decl (doc?.map (·.trimAscii.toString))
   let nameAtom := Text.atom atomInfo (.code shortName)
-  let numParams := match env.find? decl with
-    | some (.inductInfo ind) => ind.numParams
-    | _ => 0
-  -- Render each field as a natural English phrase
+  let (numParams, implicitParamIndices) ← match env.find? decl with
+    | some (.inductInfo ind) =>
+      let idxs ← forallBoundedTelescope ind.type (some ind.numParams) fun pxs _ => do
+        let mut s : Std.HashSet Nat := {}
+        for (px, i) in pxs.zipIdx do
+          let d ← px.fvarId!.getDecl
+          if (d.binderInfo.isImplicit || d.binderInfo.isStrictImplicit) && d.type.isSort then
+            s := s.insert i
+        return s
+      pure (ind.numParams, idxs)
+    | _ => pure (0, {})
   let mut fieldPhrases : Array Text := #[]
   for fn in fields do
     let projName := decl ++ fn
     let phrase ← match env.find? projName with
       | some pinfo =>
-        forallBoundedTelescope pinfo.type (some (numParams + 1)) fun _ fieldTy =>
-          (describeTypeInEnglish fieldTy (some fn)).run { interactive := true } |>.run' {}
+        forallBoundedTelescope pinfo.type (some (numParams + 1)) fun xs fieldTy => do
+          let mut omitted : FVarIdSet := {}
+          for (x, i) in xs.zipIdx do
+            if implicitParamIndices.contains i then
+              omitted := omitted.insert x.fvarId!
+          let rctx : RenderContext := { interactive := true, omitted, plainElements := !omitted.isEmpty }
+          (describeTypeInEnglish fieldTy (some fn)).run rctx |>.run' {}
       | none =>
         pure (Text.code (toString fn))
     fieldPhrases := fieldPhrases.push phrase
@@ -405,9 +576,9 @@ private def renderStructureItem (decl : Name) (span : RpcSpan) : MetaM DocDeclIt
   let mut steps : Array InteractiveStep := #[]
   let header : Text :=
     if let some d := doc? then
-      Text.plain (d.trimAscii.toString)
-    else if let some spec := conceptSpec? then
-      if !spec.definition.isEmpty then Text.plain (spec.definition.capitalize ++ ".")
+      parseCommentRichText d.trimAscii.toString
+    else if let some spec := spec? then
+      if !spec.definition.isEmpty then parseCommentRichText (spec.definition.capitalize ++ ".")
       else if fieldPhrases.size == 1 then
         "A " ++ nameAtom ++ " is determined by " ++ fieldPhrases[0]! ++ "."
       else
@@ -417,13 +588,23 @@ private def renderStructureItem (decl : Name) (span : RpcSpan) : MetaM DocDeclIt
     else
       "A " ++ nameAtom ++ " consists of:"
 
-  -- Include field breakdown as steps when there are multiple fields, or when a docstring is used
-  if fieldPhrases.size > 1 || (fieldPhrases.size == 1 && (doc?.isSome || conceptSpec?.isSome)) then
+  if fieldPhrases.size > 1 || (fieldPhrases.size == 1 && (doc?.isSome || spec?.isSome)) then
     for phrase in fieldPhrases, i in [0:fieldPhrases.size] do
       steps := steps.push {
         id := makeDocumentId (toString decl) [.step i]
         kind := "field"
         text := phrase.capitalize ++ "."
+        leanSpans := #[span]
+        originRelation := "direct"
+        nodeIds := #[]
+      }
+  if let some spec := spec? then
+    if let some sing := spec.nounSingular? then
+      let plur := spec.nounPlural?.getD (sing ++ "s")
+      steps := steps.push {
+        id := makeDocumentId (toString decl) [.step steps.size]
+        kind := "notation"
+        text := Text.plain s!"Elements are called “{sing}” (plural: “{plur}”)."
         leanSpans := #[span]
         originRelation := "direct"
         nodeIds := #[]
@@ -447,19 +628,30 @@ private def renderInductiveItem (decl : Name) (ind : InductiveVal) (span : RpcSp
   let doc? ← Lean.findDocString? env decl
   let atomInfo ← constAtomInfo .definition shortName decl (doc?.map (·.trimAscii.toString))
   let nameAtom := Text.atom atomInfo (.code shortName)
-  -- Inspect each constructor's non-parameter explicit arguments
+  let implicitParamIndices ← forallBoundedTelescope ind.type (some ind.numParams) fun pxs _ => do
+    let mut s : Std.HashSet Nat := {}
+    for (px, i) in pxs.zipIdx do
+      let d ← px.fvarId!.getDecl
+      if (d.binderInfo.isImplicit || d.binderInfo.isStrictImplicit) && d.type.isSort then
+        s := s.insert i
+    return s
   let mut ctorSummaries : Array (String × Array Text) := #[]
   for cn in ind.ctors do
     let shortCtor := cn.getString!
     let argPhrases ← match env.find? cn with
       | some cinfo =>
         forallTelescope cinfo.type fun xs _ => do
+          let mut omitted : FVarIdSet := {}
+          for (x, i) in xs.zipIdx do
+            if implicitParamIndices.contains i then
+              omitted := omitted.insert x.fvarId!
+          let rctx : RenderContext := { interactive := true, omitted, plainElements := !omitted.isEmpty }
           let mut ps : Array Text := #[]
           for x in xs.extract ind.numParams xs.size do
             let ldecl ← x.fvarId!.getDecl
             if ldecl.binderInfo.isImplicit || ldecl.binderInfo.isInstImplicit then
               continue
-            let p ← (describeTypeInEnglish ldecl.type (some ldecl.userName)).run { interactive := true } |>.run' {}
+            let p ← (describeTypeInEnglish ldecl.type (some ldecl.userName)).run rctx |>.run' {}
             ps := ps.push p
           pure ps
       | none => pure #[]
@@ -470,7 +662,7 @@ private def renderInductiveItem (decl : Name) (ind : InductiveVal) (span : RpcSp
     let valueList := joinOr (ctorSummaries.toList.map fun (nm, _) => Text.code nm)
     let (header, steps) : Text × Array InteractiveStep :=
       if let some d := doc? then
-        (Text.plain (d.trimAscii.toString), #[{
+        (parseCommentRichText d.trimAscii.toString, #[{
           id := makeDocumentId (toString decl) [.step 0]
           kind := "constructor"
           text := "Its possible values are " ++ valueList ++ "."
@@ -493,7 +685,7 @@ private def renderInductiveItem (decl : Name) (ind : InductiveVal) (span : RpcSp
   else
     let header : Text :=
       if let some d := doc? then
-        Text.plain (d.trimAscii.toString)
+        parseCommentRichText d.trimAscii.toString
       else
         "A " ++ nameAtom ++ " is constructed in one of the following ways:"
     let mut steps : Array InteractiveStep := #[]
@@ -535,7 +727,7 @@ private def renderAxiomItem (decl : Name) (info : AxiomVal) (span : RpcSpan) :
     else
       exprCode info.type
   let statement := match doc? with
-    | some d => Text.plain (d.trimAscii.toString ++ " ") ++ propText
+    | some d => parseCommentRichText (d.trimAscii.toString ++ " ") ++ propText
     | none => propText
   return {
     id := makeDocumentId (toString decl) []
@@ -548,25 +740,22 @@ private def renderAxiomItem (decl : Name) (info : AxiomVal) (span : RpcSpan) :
     steps := #[]
   }
 
-/-- Renders a `distill_concept` / `distill_citation` / `distill_noun` command in the English section. -/
-private def renderConceptCommandItem (info : ConceptCommandInfo) (fileMap : FileMap) :
-    MetaM DocDeclItem := do
-  let spec := info.spec
-  let span := stxRpcSpan fileMap info.stx
+/-- Renders a standalone `distill_concept` / `distill_citation` / `distill_noun` command when its
+target declaration is imported rather than defined in the current file. -/
+def renderStandaloneConceptItem (cmd : ExtractedConceptCmd) : MetaM DocDeclItem := do
+  let spec := cmd.spec
+  let span := cmd.span
   let atomInfo ← constAtomInfo .definition spec.name spec.decl
     (if spec.definition.isEmpty then none else some spec.definition)
   let targetAtom := Text.atom atomInfo (.code (shortConstName spec.decl))
   let mut parts : List Text := []
   if !spec.definition.isEmpty then
-    parts := parts ++ [Text.plain (spec.definition.capitalize ++ ".")]
+    parts := parts ++ [parseCommentRichText (spec.definition.capitalize ++ ".")]
   if let some sing := spec.nounSingular? then
     let plur := spec.nounPlural?.getD (sing ++ "s")
     parts := parts ++ [Text.plain s!"Elements are called “{sing}” (plural: “{plur}”)."]
   if let some tex := spec.notationTex? then
     parts := parts ++ ["Notation: " ++ Text.math tex ++ "."]
-  if !spec.phrases.isEmpty then
-    let quoted := ", ".intercalate (spec.phrases.toList.map fun p => s!"“{p}”")
-    parts := parts ++ [Text.plain s!"English phrases: {quoted}."]
   if let some cit := spec.citation? then
     parts := parts ++ [Text.plain s!"Cited as “by {cit}”."]
   let summary : Text :=
@@ -598,18 +787,23 @@ def renderStandaloneNotationItem (n : NotationInstanceInfo) : DocDeclItem :=
     steps := #[]
   }
 
-/-- Extracts non-proof top-level declarations (`def`, `structure`, `inductive`, `axiom`,
-`distill_concept`) AND detected notation instances from a single command `InfoTree`. -/
-def extractDocDeclItems (tree : InfoTree) (seenDecls : Std.HashSet Name) :
-    IO (Array DocDeclItem × Array NotationInstanceInfo × Std.HashSet Name) := do
-  let .context (.commandCtx ci) _ := tree | return (#[], #[], seenDecls)
+/-- Extracts non-proof top-level declarations (`def`, `structure`, `inductive`, `axiom`),
+detected notation instances, and `distill_concept` commands from a single command `InfoTree`.
+Pass `finalEnv?` (the document's final environment) so definitions automatically incorporate
+concepts declared later in the same file. -/
+def extractDocDeclItems (tree : InfoTree) (seenDecls : Std.HashSet Name)
+    (finalEnv? : Option Environment := none) :
+    IO (Array DocDeclItem × Array NotationInstanceInfo × Array ExtractedConceptCmd × Std.HashSet Name) := do
+  let .context (.commandCtx ci) _ := tree | return (#[], #[], #[], seenDecls)
   let afterEnv := ci.cmdEnv?.getD ci.env
-  let ctx : ContextInfo := { ci with env := afterEnv, mctx := {} }
+  let lookupEnv := finalEnv?.getD afterEnv
+  let ctx : ContextInfo := { ci with env := lookupEnv, mctx := {} }
   let mut items : Array DocDeclItem := #[]
   let mut notations : Array NotationInstanceInfo := #[]
+  let mut concepts : Array ExtractedConceptCmd := #[]
   let mut seen := seenDecls
 
-  -- 1. Extract `distill_concept` / `distill_citation` / `distill_noun` commands from CustomInfo
+  -- 1. Extract `distill_concept` / `distill_citation` / `distill_noun` commands
   let conceptInfos := tree.collectNodesBottomUp fun _ info _ acc =>
     match info with
     | .ofCustomInfo cust =>
@@ -618,12 +812,12 @@ def extractDocDeclItems (tree : InfoTree) (seenDecls : Std.HashSet Name) :
       | none => acc
     | _ => acc
   for cinfo in conceptInfos do
-    try
-      let item ← ctx.runMetaM {} (renderConceptCommandItem cinfo ci.fileMap)
-      items := items.push item
-    catch _ => pure ()
+    concepts := concepts.push {
+      spec := cinfo.spec
+      span := stxRpcSpan ci.fileMap cinfo.stx
+    }
 
-  -- 2. Diff local constants added by this command to capture def / structure / inductive / axiom / notation instances
+  -- 2. Diff local constants added by this command
   let mut addedUserNames : Array Name := #[]
   let mut addedInstNames : Array Name := #[]
   for (nm, _) in afterEnv.constants.map₂.toList do
@@ -638,17 +832,18 @@ def extractDocDeclItems (tree : InfoTree) (seenDecls : Std.HashSet Name) :
   for nm in addedUserNames do
     seen := seen.insert nm
     let span := envDeclSpan afterEnv nm
+    let spec? := findConceptSpec? lookupEnv nm
     match afterEnv.find? nm with
     | some (.defnInfo info) =>
       try
-        let item ← ctx.runMetaM {} (renderDefItem nm info span)
+        let item ← ctx.runMetaM {} (renderDefItem nm info span spec?)
         items := items.push item
       catch _ => pure ()
     | some (.inductInfo ind) =>
       try
         let item ← ctx.runMetaM {} do
           if isStructure afterEnv nm then
-            renderStructureItem nm span
+            renderStructureItem nm span spec?
           else
             renderInductiveItem nm ind span
         items := items.push item
@@ -669,18 +864,16 @@ def extractDocDeclItems (tree : InfoTree) (seenDecls : Std.HashSet Name) :
           notations := notations.push nInfo
       catch _ => pure ()
 
-  return (items, notations, seen)
+  return (items, notations, concepts, seen)
 
-/-! ## Top-Level Comment / Textbook Passage Extraction -/
+/-! ## Top-Level Comment / Textbook Passage Extraction (with Rich-Text Math & Code) -/
 
 /-- Returns true if 0-based `line` falls inside any occupied declaration span. -/
 private def lineInsideAnySpan (line : Nat) (spans : Array RpcSpan) : Bool :=
   spans.any fun sp => line ≥ sp.startLine && line ≤ sp.endLine
 
 /-- Extracts top-level module docstrings (`/-! ... -/`), block comments (`/- ... -/`), and
-standalone `-- ...` comment groups from Lean source text so the English view reads like a
-textbook passage. Excludes `/-- ... -/` docstrings (which attach to their declarations) and
-comments nested inside proof/declaration spans. -/
+standalone `-- ...` comment groups from Lean source text with rich-text math/code parsing. -/
 def extractCommentItems (source : String) (occupiedSpans : Array RpcSpan) : Array DocDeclItem := Id.run do
   let lines := (source.splitOn "\n").toArray
   let mut out : Array DocDeclItem := #[]
@@ -691,7 +884,6 @@ def extractCommentItems (source : String) (occupiedSpans : Array RpcSpan) : Arra
     if lineInsideAnySpan i occupiedSpans then
       i := i + 1
       continue
-    -- Module docstring `/-! ... -/` or block comment `/- ... -/` (skip `/-- ... -/`)
     if (trimmed.startsWith "/-!" || (trimmed.startsWith "/-" && !trimmed.startsWith "/--")) then
       let isPassage := trimmed.startsWith "/-!"
       let startLine := i
@@ -730,12 +922,11 @@ def extractCommentItems (source : String) (occupiedSpans : Array RpcSpan) : Arra
           declName := ""
           role := if isPassage then "Passage" else "Note"
           span := { startLine, startChar := 0, endLine, endChar := (lines[endLine]!).length }
-          statement? := some (.plain content)
+          statement? := some (parseCommentRichText content)
           verification := VerificationSummary.fromCheck true true false false #[]
           steps := #[]
         }
     else if trimmed.startsWith "--" then
-      -- Group consecutive top-level `--` comment lines into a single textbook note
       let startLine := i
       let mut bodyLines : Array String := #[]
       while i < lines.size do
@@ -753,7 +944,7 @@ def extractCommentItems (source : String) (occupiedSpans : Array RpcSpan) : Arra
           declName := ""
           role := "Note"
           span := { startLine, startChar := 0, endLine, endChar := (lines[endLine]!).length }
-          statement? := some (.plain content)
+          statement? := some (parseCommentRichText content)
           verification := VerificationSummary.fromCheck true true false false #[]
           steps := #[]
         }
