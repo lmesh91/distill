@@ -34,6 +34,18 @@ unsafe def elabSource (input : String) (fileName : String := "<input>") (async :
   let infoState ← IO.wait s.commandState.infoState.substituteLazy
   return (infoState.trees.toArray, s.commandState.messages, s.commandState.env)
 
+/-- Elaborates `body` (Lean commands without an `import` header) starting from an already-loaded
+`baseEnv`, returning the InfoTrees, MessageLog, and final Environment. Reuses the imported
+environment across test cases so pure-Lean CI suites stay fast and low-memory. -/
+def elabBodyWithEnv (baseEnv : Environment) (body : String) (fileName : String := "<input>")
+    (async := false) : IO (Array InfoTree × MessageLog × Environment) := do
+  let inputCtx := Parser.mkInputContext body fileName
+  let opts := Elab.async.set {} async
+  let cmdState := { Command.mkState baseEnv {} opts with infoState := { enabled := true } }
+  let s ← IO.processCommands inputCtx {} cmdState
+  let infoState ← IO.wait s.commandState.infoState.substituteLazy
+  return (infoState.trees.toArray, s.commandState.messages, s.commandState.env)
+
 /-- Elaborates `input` as a Lean file (see `elabSource`) and returns the Proof IR of every
 proof. -/
 unsafe def extractSource (input : String) (fileName : String := "<input>") (async := false) :

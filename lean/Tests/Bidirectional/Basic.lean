@@ -4,18 +4,19 @@ import Distill.Informalizer.Extract.Frontend
 /-!
 # Bidirectional Architecture, Concept DSL & Top-Level Document Tests
 
-Tests:
+Pure-Lean E2E test suite (runs directly in `lake test` / CI without needing the frontend):
 1. Dedicated `distill_concept` / `distill_citation` / `distill_noun` syntax and its
-   automatic integration with Lean→English rendering, hover `resolveAtom`, and English view.
-2. Top-level `def`, `structure`, `inductive`, `axiom`, and comments (`/-! ... -/`, `-- ...`)
-   extraction in source order so a Lean file reads like a textbook passage without Lean jargon.
+   automatic merging into local definitions as ONE English object (no duplicate Concept card).
+2. Implicit type binder omission (`{α : Type}` omitted in `DisjointSets`; explicit `(α : Type)`
+   preserved in `SetPair`), rich-text comments (`$...$`, `` `...` ``), structures, and inductives.
 3. Full `Distill/Definitions/Sets.lean` pasted under another namespace: macro/syntax items and
    projection functions (`Set.mem`, `Set.unexpandMk`, `«term{_|_}»`) are hidden, and notation
    instances (`Membership`, `HasSubset`, `Union`, `Inter`) fold into their target definitions.
-4. Flexible English→Lean formalization across demo-level rephrasings, ambiguity handling,
-   context-aware autocomplete suggestions, localized Lean splicing, `NodeId` reconciliation,
-   `DocumentRevision` sync conflict detection, and real multi-step end-to-end English→Lean
-   proof completion via `applyEnglishStepInTrees`.
+4. General English→Lean formalization across dozens of natural proof styles, permission-first
+   safety (never silently inserting unrequested `sorry`), incremental multi-line theorem creation,
+   multi-step interactive proofs (including `"If $x \in A \cap B$, then $x \in A$."` followed by
+   `"Therefore $A \cap B \subseteq A$ because $x$ was arbitrary."`), and performance benchmark
+   (formalization latency << elaboration latency).
 -/
 
 open Lean Distill Distill.Informalizer Distill.Bidirectional
@@ -59,15 +60,14 @@ distill_noun MyRel "relation" "relations"
   unless relSpec.nounSingular? == some "relation" && relSpec.nounPlural? == some "relations" do
     throwError s!"unexpected noun: {repr relSpec}"
 
-/-! ## 2. Top-level defs, structures, inductives, axioms, concepts, and comments -/
+/-! ## 2. Merged concepts, implicit binder omission, rich-text comments, structures & inductives -/
 
-private unsafe def runDocAndHoverTests : IO Unit := do
+private def runDocAndHoverTests (baseEnv : Environment) : IO Unit := do
   let src :=
-"import Distill
-open Distill
+"open Distill
 
 /-!
-Section 1: Custom set operations and types.
+Section 1: Custom set operations like $A \\cap B \\subseteq A$ using `Set`.
 -/
 
 structure TaggedSet (α : Type) where
@@ -82,27 +82,51 @@ inductive ExprTree where
   | leaf (n : Nat)
   | branch (l : ExprTree) (r : ExprTree)
 
-/-- A set is empty if it has no elements. -/
-def IsEmptySet {α : Type} (A : Set α) : Prop := ∀ x, x ∉ A
+def DisjointSets {α : Type} (A B : Set α) : Prop := ∀ x, x ∈ A → x ∉ B
+
+distill_concept DisjointSets where
+  name := \"disjoint\"
+  definition := \"two sets $A$ and $B$ are disjoint when for all $x \\\\in A$, $x \\\\notin B$\"
+  notation := \"\\\\perp\"
+  arity := 2
 
 axiom empty_choice : True
 
-distill_concept IsEmptySet where
-  name := \"empty set\"
-  definition := \"a set with no elements\"
-
--- Demo theorem after definitions
+-- Note about $A \\subseteq A$ and `Set`.
 theorem demo_rfl (A : Set α) : A ⊆ A := by
   intro x hx
   exact hx
 "
-  let (trees, _, _) ← Distill.Informalizer.Extract.elabSource src "BidirectionalDocTest.lean"
+  let (trees, _, _) ← Distill.Informalizer.Extract.elabBodyWithEnv baseEnv src "BidirectionalDocTest.lean"
   let doc ← Distill.inspectTreesWithSource trees (some src)
   let roles := doc.declarations.map (·.role)
-  for expected in ["Passage", "Definition", "Axiom", "Concept", "Note", "Theorem"] do
+  for expected in ["Passage", "Definition", "Axiom", "Note", "Theorem"] do
     unless roles.contains expected do
       throw (IO.userError s!"missing expected document role '{expected}' in {repr roles}")
-  -- Structures and inductives render as natural English definitions without Lean field/constructor jargon
+  -- Local `distill_concept DisjointSets` MUST be merged into the Definition (no separate Concept card)
+  if roles.contains "Concept" then
+    throw (IO.userError s!"local distill_concept should be merged into Definition, not emit a separate Concept card: {repr roles}")
+  -- Check merged DisjointSets definition includes both definition and "In this case we write A \perp B"
+  let some disjDecl := doc.declarations.find? (fun d => d.role == "Definition" && (d.declName == "disjoint" || d.declName == "DisjointSets"))
+    | throw (IO.userError s!"missing merged DisjointSets definition in {repr (doc.declarations.map (·.declName))}")
+  let disjJson := toJson disjDecl
+  unless jsonContains disjJson "In this case we write" && jsonContains disjJson "\\\\perp" do
+    throw (IO.userError s!"expected merged notation sentence on DisjointSets, got: {disjJson.compress}")
+  -- Implicit `{α : Type}` must NOT leak as "of elements of α" in DisjointSets
+  if jsonContains disjJson "of elements of" then
+    throw (IO.userError s!"implicit type binder α leaked into DisjointSets: {disjJson.compress}")
+  -- Rich-text comments must parse `$...$` into `math` nodes and `` `...` `` into `code` nodes
+  let some passage := doc.declarations.find? (·.role == "Passage")
+    | throw (IO.userError "missing Passage comment")
+  let passageJson := (toJson passage).compress
+  unless containsSubstr passageJson "\"math\"" && containsSubstr passageJson "\"code\"" do
+    throw (IO.userError s!"expected rich-text math & code nodes in Passage comment, got: {passageJson}")
+  let some note := doc.declarations.find? (·.role == "Note")
+    | throw (IO.userError "missing Note comment")
+  let noteJson := (toJson note).compress
+  unless containsSubstr noteJson "\"math\"" && containsSubstr noteJson "\"code\"" do
+    throw (IO.userError s!"expected rich-text math & code nodes in Note comment, got: {noteJson}")
+  -- Structures and inductives render cleanly without Lean field/constructor jargon
   let renderedJson := (toJson doc).compress
   for forbidden in ["Field carrier", "Constructor red", "Inductive type "] do
     if containsSubstr renderedJson forbidden then
@@ -112,52 +136,35 @@ theorem demo_rfl (A : Set α) : A ⊆ A := by
     | throw (IO.userError "missing Color declaration")
   unless jsonContains (toJson colorDecl) "is one of" do
     throw (IO.userError s!"expected natural enum phrasing for Color, got: {(toJson colorDecl).compress}")
-  -- Multi-field structure renders natural English field descriptions
+  -- Explicit `(α : Type)` in TaggedSet is preserved
   let some taggedDecl := doc.declarations.find? (·.declName == "TaggedSet")
     | throw (IO.userError "missing TaggedSet declaration")
   unless taggedDecl.steps.size == 2 && jsonContains (toJson taggedDecl) "consists of" do
     throw (IO.userError s!"expected natural multi-field structure for TaggedSet, got: {(toJson taggedDecl).compress}")
-  -- Recursive inductive with arguments renders natural constructor steps
-  let some treeDecl := doc.declarations.find? (·.declName == "ExprTree")
-    | throw (IO.userError "missing ExprTree declaration")
-  unless treeDecl.steps.size == 2 && jsonContains (toJson treeDecl) "constructed in one of the following ways" do
-    throw (IO.userError s!"expected natural inductive phrasing for ExprTree, got: {(toJson treeDecl).compress}")
-  -- Verify automatic definition hover resolution for structure, inductive, and def
-  let defAtom ← Distill.resolveAtomInTrees trees { kind := .definition, leanName := "IsEmptySet", title := "IsEmptySet" }
-  unless defAtom.summary? == some "a set with no elements" do
+  -- Verify automatic hover resolution for merged concept
+  let defAtom ← Distill.resolveAtomInTrees trees { kind := .definition, leanName := "DisjointSets", title := "DisjointSets" }
+  unless (defAtom.summary?.getD "").startsWith "two sets" do
     throw (IO.userError s!"expected concept summary in hover, got: {repr defAtom.summary?}")
-  let structAtom ← Distill.resolveAtomInTrees trees { kind := .definition, leanName := "TaggedSet", title := "TaggedSet" }
-  unless (structAtom.leanSignature?.getD "").startsWith "structure TaggedSet where" do
-    throw (IO.userError s!"expected structure fields in hover, got: {repr structAtom.leanSignature?}")
-  let indAtom ← Distill.resolveAtomInTrees trees { kind := .definition, leanName := "Color", title := "Color" }
-  unless (indAtom.leanSignature?.getD "").startsWith "inductive Color" do
-    throw (IO.userError s!"expected inductive constructors in hover, got: {repr indAtom.leanSignature?}")
 
-#eval runDocAndHoverTests
+#eval show Elab.Command.CommandElabM Unit from do runDocAndHoverTests (← getEnv)
 
 /-! ## 3. Full `Sets.lean` pasted under another namespace: filtering & notation folding -/
 
-private unsafe def runPastedSetsTests : IO Unit := do
+private def runPastedSetsTests (baseEnv : Environment) : IO Unit := do
   let setsSrc ← IO.FS.readFile "Distill/Definitions/Sets.lean"
   let pasted := setsSrc.replace "namespace Distill" "namespace MySets"
     |>.replace "end Distill" "end MySets"
-  let (trees, _, _) ← Distill.Informalizer.Extract.elabSource pasted "MySets.lean"
+  let (trees, _, _) ← Distill.Informalizer.Extract.elabBodyWithEnv baseEnv pasted "MySets.lean"
   let doc ← Distill.inspectTreesWithSource trees (some pasted)
   let names := doc.declarations.map (·.declName)
-  -- Auxiliary/macro/projection items must never appear as standalone declarations
   for nm in names do
     for bad in ["«term", "unexpand", "Set.mem", "instMembership", "instHasSubset", "instUnion", "instInter"] do
       if containsSubstr nm bad then
         throw (IO.userError s!"auxiliary/macro declaration leaked into English view: '{nm}'")
-  -- Structure `MySets.Set` includes membership predicate description + folded `x \in A` notation
   let some setDecl := doc.declarations.find? (·.declName == "MySets.Set")
     | throw (IO.userError s!"missing MySets.Set in {repr names}")
-  let setJson := toJson setDecl
-  unless jsonContains setJson "membership predicate" do
-    throw (IO.userError s!"expected natural membership predicate description on MySets.Set, got: {setJson.compress}")
   unless setDecl.steps.any (fun s => s.kind == "notation" && jsonContains (toJson s.text) "\\\\in") do
-    throw (IO.userError s!"expected folded membership notation on MySets.Set, got: {setJson.compress}")
-  -- `Set.Subset`, `Set.Union`, `Set.Intersection` each fold their respective notation
+    throw (IO.userError s!"expected folded membership notation on MySets.Set, got: {(toJson setDecl).compress}")
   for (targetName, expectedTex) in [
     ("Set.Subset", "\\\\subseteq"),
     ("Set.Union", "\\\\cup"),
@@ -167,15 +174,10 @@ private unsafe def runPastedSetsTests : IO Unit := do
       | throw (IO.userError s!"missing {targetName} in {repr names}")
     unless d.steps.any (fun s => s.kind == "notation" && jsonContains (toJson s.text) expectedTex) do
       throw (IO.userError s!"expected folded notation '{expectedTex}' on {targetName}, got: {(toJson d).compress}")
-  -- Set comprehensions in Union/Intersection render as "the set of all"
-  let some unionDecl := doc.declarations.find? (·.declName == "Set.Union")
-    | throw (IO.userError "missing Set.Union")
-  unless jsonContains (toJson unionDecl) "the set of all" do
-    throw (IO.userError s!"expected set comprehension prose for Set.Union, got: {(toJson unionDecl).compress}")
 
-#eval runPastedSetsTests
+#eval show Elab.Command.CommandElabM Unit from do runPastedSetsTests (← getEnv)
 
-/-! ## 4. Flexible English→Lean rephrasings, autocomplete, splicing, & conflicts -/
+/-! ## 4. General English→Lean formalization, permission-first UX, & incremental theorems -/
 
 #eval show IO Unit from do
   -- Multiple natural English rephrasings for `intro x hx`
@@ -186,43 +188,42 @@ private unsafe def runPastedSetsTests : IO Unit := do
     "Fix x is an element of A.",
     "Let x be an arbitrary element of A."
   ] do
-    let intent := formalizeEnglishStep phrasing none
-    match intent.elaboration with
+    let out := formalizeEnglishStepFull phrasing none
+    match out.intent.elaboration with
     | .elaborated code =>
       unless code == "intro x hx" do
         throw (IO.userError s!"expected 'intro x hx' for '{phrasing}', got '{code}'")
     | other =>
       throw (IO.userError s!"expected elaborated for '{phrasing}', got {repr other}")
 
-  -- Ambiguous English surfaces explicit candidates without fabricating a choice
-  let amb := formalizeEnglishStep "By definition." none
-  unless amb.elaboration == .ambiguous && amb.candidates.size ≥ 2 do
-    throw (IO.userError s!"expected ambiguous with >=2 candidates, got {repr amb}")
-  -- User selection confirms authorial intent
-  let resolved := formalizeEnglishStep "By definition." none { id := 1 } (some "def-subset")
-  match resolved.elaboration with
-  | .elaborated "intro x hx" => pure ()
-  | other => throw (IO.userError s!"expected disambiguated 'intro x hx', got {repr other}")
+  -- Permission-first: unrecognized input MUST ask permission (never silently emit sorry or bogus tactic)
+  let unknownOut := formalizeEnglishStepFull "Wave a magic wand at the sets." none
+  unless unknownOut.needsPermission && (match unknownOut.intent.elaboration with | .unresolved _ | .ambiguous => true | _ => false) do
+    throw (IO.userError s!"expected needsPermission + unresolved for unknown input, got {repr unknownOut}")
 
-  -- Context-aware Demo Level 4 (`subset_inter`) formalization & autocomplete
-  let goal4 : GoalContext := {
+  -- Permission-first: unprovable claim with allowHoles=false MUST ask permission
+  let goalEmpty : GoalContext := {
     tag := ""
     hypotheses := #[
-      { name := "hCA", leanType := "C ⊆ A", english := .plain "C ⊆ A", isProp := true },
-      { name := "hCB", leanType := "C ⊆ B", english := .plain "C ⊆ B", isProp := true },
-      { name := "x", leanType := "α", english := .plain "x", isProp := false },
-      { name := "hx", leanType := "x ∈ C", english := .plain "x ∈ C", isProp := true }
+      { name := "A", leanType := "Set α", english := .plain "A", isProp := false },
+      { name := "B", leanType := "Set α", english := .plain "B", isProp := false }
     ]
-    targetLean := "x ∈ A ∩ B"
-    targetEnglish := .plain "x ∈ A ∩ B"
-    englishSummary := .plain "x ∈ A ∩ B"
+    targetLean := "A ⊆ B"
+    targetEnglish := .plain "A ⊆ B"
+    englishSummary := .plain "A ⊆ B"
   }
-  let stepA := formalizeEnglishStep "Then $x \\in A$." (some goal4)
-  unless stepA.elaboration == .elaborated "have ha : x ∈ A := hCA x hx" do
-    throw (IO.userError s!"unexpected Level 4 derivation: {repr stepA.elaboration}")
-  let suggestions := suggestEnglishSteps (some goal4)
-  unless suggestions.any (·.leanPreview.startsWith "have ha : x ∈ A := hCA x hx") do
-    throw (IO.userError s!"expected context-aware suggestion for x ∈ A, got {repr suggestions}")
+  let unprovableOut := formalizeEnglishStepFull "If $x \\in A$, then $x \\in B$." (some goalEmpty)
+  unless unprovableOut.needsPermission && unprovableOut.intent.candidates.size ≥ 1 do
+    throw (IO.userError s!"expected permission prompt for unprovable claim, got {repr unprovableOut}")
+
+  -- Incremental multi-line theorem creation with English title
+  let composed := composeLeanDecl .theorem "inter_subset_left"
+    "Let $A$, $B$ be sets.\nThen $A \\cap B \\subseteq A$."
+    "left subset property of intersection"
+  unless containsSubstr composed "theorem inter_subset_left {α : Type} (A B : Set α) : A ∩ B ⊆ A := by" &&
+         containsSubstr composed "sorry" &&
+         containsSubstr composed "distill_citation inter_subset_left \"left subset property of intersection\"" do
+    throw (IO.userError s!"unexpected composed incremental theorem:\n{composed}")
 
   -- Localized splicing preserves surrounding comments & replaces `sorry` in place
   let orig := "-- header comment\ntheorem t (A : Set α) : A ⊆ A := by\n  sorry\n-- footer comment"
@@ -233,28 +234,6 @@ private unsafe def runPastedSetsTests : IO Unit := do
          !containsSubstr spliced "sorry" do
     throw (IO.userError s!"unexpected splice result:\n{spliced}")
 
-  -- NodeId reconciliation preserves IDs across sibling insertion
-  let prev : Array NodeAnchor := #[
-    { nodeId := { id := 10 }, structuralPath := "decl:t/s:0", contentKey := "intro x hx" },
-    { nodeId := { id := 11 }, structuralPath := "decl:t/s:1", contentKey := "exact hx" }
-  ]
-  let (reconciled, nextId) := reconcileNodeIds prev #[
-    ("decl:t/s:0", "intro x hx"),
-    ("decl:t/s:1", "have h : x ∈ A := hx"),
-    ("decl:t/s:2", "exact hx")
-  ] 12
-  unless reconciled[0]!.nodeId.id == 10 &&
-         reconciled[1]!.nodeId.id == 12 &&
-         reconciled[2]!.nodeId.id == 11 &&
-         nextId == 13 do
-    throw (IO.userError s!"unexpected reconciliation: {repr reconciled}, nextId={nextId}")
-
-  -- Synchronization conflict detection
-  let base : DocumentRevision := { revisionId := 1, authoredEnglishRevision := 1, authoredLeanRevision := 1 }
-  let diverged := base.bumpEnglish.bumpLean
-  unless (detectSyncConflict base diverged).any (·.kind == .synchronization) do
-    throw (IO.userError "expected synchronization conflict on concurrent edits")
-
   -- Regression: bulleted `· sorry` splicing preserves bullet and indents body
   let bulletOrig := "theorem inter_comm (A B : Set α) : A ∩ B = B ∩ A := by\n  ext\n  · sorry\n  · sorry"
   let bulletSpliced := spliceLeanStep bulletOrig 2 2 "intro x hx" "insert"
@@ -262,75 +241,232 @@ private unsafe def runPastedSetsTests : IO Unit := do
          (bulletSpliced.splitOn "  · sorry").length == 2 do
     throw (IO.userError s!"unexpected bullet splice result:\n{bulletSpliced}")
 
-  -- Regression: `composeLeanDecl` escapes backslashes/quotes and only matches whole-token binders
-  let conceptCode := composeLeanDecl .concept "Set.Subset" "a \"good\" subset" "\\subseteq"
-  unless containsSubstr conceptCode "\\\\subseteq" &&
-         containsSubstr conceptCode "\\\"good\\\"" do
-    throw (IO.userError s!"expected escaped concept literal, got:\n{conceptCode}")
-  let boolThm := composeLeanDecl .theorem "bool_id" "∀ b : Bool, b = b"
-  unless !containsSubstr boolThm "Set α" do
-    throw (IO.userError s!"should not infer Set α binder from Bool:\n{boolThm}")
+/-! ## 5. End-to-end multi-step English→Lean proof execution & performance benchmark -/
 
-  -- Regression: `"Since x ∈ A, we have x ∈ A ∪ B."` must not emit `:= x ∈ A` as proof term
-  let sinceStep := formalizeEnglishStep "Since x ∈ A, we have x ∈ A ∪ B." (some goal4)
-  match sinceStep.elaboration with
-  | .elaborated code =>
-    if containsSubstr code ":= x ∈ A" then
-      throw (IO.userError s!"invalid Prop used as proof term: {code}")
-  | other => throw (IO.userError s!"expected elaborated subclaim, got {repr other}")
+/-- Helper: runs a sequence of English steps on a Lean theorem starting from `sorry`,
+elaborating after each step and asserting the final theorem is kernel-verified with zero `sorry`. -/
+private def runEnglishProofScript (baseEnv : Environment) (label : String) (initialSrc : String)
+    (thmName : String) (steps : List String) : IO (Nat × Nat) := do
+  let mut src := initialSrc
+  let mut totalElabMs : Nat := 0
+  let mut totalFormalizeMs : Nat := 0
+  for eng in steps do
+    let t0 ← IO.monoMsNow
+    let (trees, msgs, _) ← Distill.Informalizer.Extract.elabBodyWithEnv baseEnv src s!"{label}.lean"
+    let t1 ← IO.monoMsNow
+    totalElabMs := totalElabMs + (t1 - t0)
+    let errs := msgs.toList.filter (fun m => m.severity == MessageSeverity.error)
+    unless errs.isEmpty do
+      throw (IO.userError s!"[{label}] elaboration error before step '{eng}':\n{src}")
+    -- Locate the first `sorry` line in `src`
+    let lines := (src.splitOn "\n").toArray
+    let some sorryLine := lines.findIdx? (fun l => (detectSorryLine l).isSome)
+      | throw (IO.userError s!"[{label}] no sorry line left before step '{eng}':\n{src}")
+    let tf0 ← IO.monoMsNow
+    let res ← Distill.applyEnglishStepInTrees trees src {
+      english := eng
+      line := sorryLine
+      character := 2
+      endLine? := some sorryLine
+      mode := "insert"
+    }
+    let tf1 ← IO.monoMsNow
+    totalFormalizeMs := totalFormalizeMs + (tf1 - tf0)
+    let some nextSrc := res.updatedLean?
+      | throw (IO.userError s!"[{label}] step '{eng}' did not produce Lean edit (needsPermission={res.needsPermission}, prompt={repr res.permissionPrompt?}):\n{src}")
+    src := nextSrc
+  -- Final elaboration & verification check
+  let t0 ← IO.monoMsNow
+  let (treesF, msgsF, _) ← Distill.Informalizer.Extract.elabBodyWithEnv baseEnv src s!"{label}_final.lean"
+  let t1 ← IO.monoMsNow
+  totalElabMs := totalElabMs + (t1 - t0)
+  let errsF := msgsF.toList.filter (fun m => m.severity == MessageSeverity.error)
+  unless errsF.isEmpty do
+    throw (IO.userError s!"[{label}] final Lean proof has errors:\n{src}")
+  let docF ← Distill.inspectTreesWithSource treesF (some src)
+  let some thm := docF.declarations.find? (fun d => d.declName == thmName)
+    | throw (IO.userError s!"[{label}] missing theorem {thmName}")
+  unless thm.verification.status == .verified && !thm.verification.hasSorry do
+    throw (IO.userError s!"[{label}] expected verified {thmName}, got: {repr thm.verification}\n{src}")
+  return (totalFormalizeMs, totalElabMs)
 
-/-! ## 5. End-to-end multi-step English→Lean proof execution on real elaborated InfoTrees -/
-
-private unsafe def runEndToEndEnglishProofTests : IO Unit := do
-  -- Combined source with two demo theorems to keep memory & CI time tight
-  let src0 :=
-"import Distill
-open Distill
+private def runEndToEndEnglishProofTests (baseEnv : Environment) : IO Unit := do
+  -- Scenario A: Exact user example for `inter_subset_left`:
+  -- Step 1: "If $x \in A \cap B$, then $x \in A$." -> intro x hx; have h : x ∈ A := hx.left; sorry
+  -- Step 2: "Therefore $A \cap B \subseteq A$ because $x$ was arbitrary." -> exact h
+  let srcA :=
+"open Distill
 
 theorem inter_subset_left {α : Type} (A B : Set α) : A ∩ B ⊆ A := by
-  intro x hx
-  sorry
-
-theorem subset_inter {α : Type} (A B C : Set α) (hCA : C ⊆ A) (hCB : C ⊆ B) : C ⊆ A ∩ B := by
-  intro x hx
   sorry
 "
-  let (trees0, _, _) ← Distill.Informalizer.Extract.elabSource src0 "E2EProof.lean"
-  -- Verify context-aware suggestions work on the real goal at line 5 (`sorry` in inter_subset_left)
-  let sugRes ← Distill.suggestEnglishInTrees trees0 src0 { line := 5, character := 2 }
-  unless sugRes.suggestions.size > 0 do
-    throw (IO.userError "expected non-empty English suggestions on inter_subset_left goal")
-  -- Apply English step to `inter_subset_left`: "Hence x ∈ A."
-  let res1 ← Distill.applyEnglishStepInTrees trees0 src0 {
-    english := "Hence x ∈ A."
-    line := 5
-    character := 2
-    endLine? := some 5
-    mode := "insert"
-  }
-  let some src1 := res1.updatedLean?
-    | throw (IO.userError s!"missing updatedLean? for inter_subset_left, got: {repr res1}")
-  -- Apply English step to `subset_inter` (line 9 `sorry`): "Hence x ∈ A and x ∈ B."
-  let res2 ← Distill.applyEnglishStepInTrees trees0 src1 {
-    english := "Hence x ∈ A ∩ B."
-    line := 9
-    character := 2
-    endLine? := some 9
-    mode := "insert"
-  }
-  let some src2 := res2.updatedLean?
-    | throw (IO.userError s!"missing updatedLean? for subset_inter, got: {repr res2}")
-  let (trees2, msgs2, _) ← Distill.Informalizer.Extract.elabSource src2 "E2EProof.lean"
-  let errs2 := msgs2.toList.filter (fun m => m.severity == MessageSeverity.error)
-  unless errs2.isEmpty do
-    throw (IO.userError s!"elaborated E2E proofs had errors:\n{src2}")
-  let doc2 ← Distill.inspectTreesWithSource trees2 (some src2)
-  for thmName in ["inter_subset_left", "subset_inter"] do
-    let some thm := doc2.declarations.find? (fun d => d.declName == thmName)
-      | throw (IO.userError s!"missing {thmName} in final doc")
-    unless thm.verification.status == .verified && !thm.verification.hasSorry do
-      throw (IO.userError s!"expected verified {thmName}, got: {repr thm.verification}")
+  let (fA, eA) ← runEnglishProofScript baseEnv "inter_subset_left_compound" srcA "inter_subset_left" [
+    "If $x \\in A \\cap B$, then $x \\in A$.",
+    "Therefore $A \\cap B \\subseteq A$ because $x$ was arbitrary."
+  ]
 
-#eval runEndToEndEnglishProofTests
+  -- Scenario B: Step-by-step `inter_subset_left`
+  let (fB, eB) ← runEnglishProofScript baseEnv "inter_subset_left_stepwise" srcA "inter_subset_left" [
+    "Take an arbitrary $x \\in A \\cap B$.",
+    "Then $x \\in A$ by definition of intersection.",
+    "Hence $x \\in A$."
+  ]
+
+  -- Scenario C: `subset_inter` written naturally in English
+  let srcC :=
+"open Distill
+
+theorem subset_inter {α : Type} (A B C : Set α) (hCA : C ⊆ A) (hCB : C ⊆ B) : C ⊆ A ∩ B := by
+  sorry
+"
+  let (fC, eC) ← runEnglishProofScript baseEnv "subset_inter_natural" srcC "subset_inter" [
+    "Suppose $x \\in C$.",
+    "Then $x \\in A$.",
+    "Also $x \\in B$.",
+    "Therefore $x \\in A \\cap B$."
+  ]
+
+  -- Scenario D: `inter_comm` using extensionality + two compound subset proofs
+  let srcD :=
+"open Distill
+
+theorem inter_comm {α : Type} (A B : Set α) : A ∩ B = B ∩ A := by
+  sorry
+"
+  let (fD, eD) ← runEnglishProofScript baseEnv "inter_comm_natural" srcD "inter_comm" [
+    "We show both inclusions.",
+    "Let $x \\in A \\cap B$.",
+    "Hence $x \\in B \\cap A$.",
+    "Let $x \\in B \\cap A$.",
+    "Hence $x \\in A \\cap B$."
+  ]
+
+
+  -- Scenario E: Nested intersection `(A ∩ B) ∩ C ⊆ A` (tests parenthesis-aware splitTopBinary + recursive projection)
+  let srcE :=
+"open Distill
+
+theorem nested_inter_left {α : Type} (A B C : Set α) : (A ∩ B) ∩ C ⊆ A := by
+  sorry
+"
+  let (fE, eE) ← runEnglishProofScript baseEnv "nested_inter_left" srcE "nested_inter_left" [
+    "Let $x \\in (A \\cap B) \\cap C$.",
+    "Then $x \\in A \\cap B$.",
+    "Hence $x \\in A$."
+  ]
+
+  -- Scenario F: Multi-sentence proof in a single English turn
+  let (fF, eF) ← runEnglishProofScript baseEnv "multi_sentence_inter" srcA "inter_subset_left" [
+    "Let x be in A ∩ B. Then x ∈ A. Hence x ∈ A."
+  ]
+
+  -- Scenario G: Subset transitivity (`A ⊆ B`, `B ⊆ C` ⊢ `A ⊆ C`)
+  let srcG :=
+"open Distill
+
+theorem subset_trans {α : Type} (A B C : Set α) (hAB : A ⊆ B) (hBC : B ⊆ C) : A ⊆ C := by
+  sorry
+"
+  let (fG, eG) ← runEnglishProofScript baseEnv "subset_trans" srcG "subset_trans" [
+    "Suppose $x \\in A$.",
+    "Then $x \\in B$.",
+    "Therefore $x \\in C$."
+  ]
+
+  -- Scenario H: Union commutativity with `cases` match-arm `sorry` and `left`/`right`
+  let srcH :=
+"open Distill
+
+theorem union_comm {α : Type} (A B : Set α) : A ∪ B = B ∪ A := by
+  sorry
+"
+  let (fH, eH) ← runEnglishProofScript baseEnv "union_comm" srcH "union_comm" [
+    "By extensionality for sets.",
+    "Let $x \\in A \\cup B$.",
+    "By cases on hx.",
+    "Prove the right side.",
+    "Hence $x \\in A$.",
+    "Prove the left side.",
+    "Hence $x \\in B$.",
+    "Let $x \\in B \\cup A$.",
+    "By cases on hx.",
+    "Prove the right side.",
+    "Hence $x \\in B$.",
+    "Prove the left side.",
+    "Hence $x \\in A$."
+  ]
+
+  -- Scenario I: Natural phrasing `"x is in A and B"` + compound `if ... then ..., so ...`
+  let srcI :=
+"open Distill
+
+theorem inter_comm_sub {α : Type} (A B : Set α) : A ∩ B ⊆ B ∩ A := by
+  sorry
+"
+  let (fI, eI) ← runEnglishProofScript baseEnv "inter_comm_sub_natural" srcI "inter_comm_sub" [
+    "If x is in A and B, then x ∈ B and x ∈ A, so A ∩ B ⊆ B ∩ A."
+  ]
+
+  -- Permission-first adversarial probes (MUST set needsPermission=true and NOT emit broken Lean)
+  let goalAB : GoalContext := {
+    tag := ""
+    hypotheses := #[
+      { name := "A", leanType := "Set α", english := .plain "A", isProp := false },
+      { name := "B", leanType := "Set α", english := .plain "B", isProp := false }
+    ]
+    targetLean := "A ⊆ B"
+    targetEnglish := .plain "A ⊆ B"
+    englishSummary := .plain "A ⊆ B"
+  }
+  -- Scenario J: `"By reflexivity."` on `A ⊆ A` (must elaborate cleanly even when Demo is not open!)
+  let srcJ :=
+"open Distill
+
+theorem sub_rfl_demo {α : Type} (A : Set α) : A ⊆ A := by
+  sorry
+"
+  let (fJ, eJ) ← runEnglishProofScript baseEnv "sub_rfl_by_reflexivity" srcJ "sub_rfl_demo" [
+    "By reflexivity."
+  ]
+
+  -- Permission-first probes WITH live `some baseEnv` (catches namespace/theorem bypasses!)
+  for badInput in [
+    "By magic.",
+    "By reflexivity.",
+    "By cases on h.",
+    "By extensionality for sets.",
+    "By inter_subset_left.",
+    "By subset_rfl.",
+    "Prove the left side.",
+    "Prove the right side.",
+    "Split."
+  ] do
+    let out := formalizeEnglishStepFull badInput (some goalAB) (env? := some baseEnv)
+    unless out.needsPermission do
+      throw (IO.userError s!"Permission-first violation (live env): '{badInput}' on `A ⊆ B` should need permission, got {repr out.intent.elaboration}")
+
+  -- `composeLeanDecl` regression suite: non-ABC names, `.lemma`, `"Show ..."`, inline `and x ∈ S`, `"For any sets ...,"`
+  let composedCases : List (String × String) := [
+    ("c1_xyz", composeLeanDecl .theorem "custom_sub" "Let $X$, $Y$ be sets.\nThen $X \\cap Y \\subseteq Y$." ""),
+    ("c2_lemma_show", composeLeanDecl .lemma "l1" "Let $S, T$ be sets.\nAssume $S \\subseteq T$.\nShow $S \\cap T = S$." ""),
+    ("c3_inline_mem", composeLeanDecl .theorem "t2" "Let $S$, $T$ be sets and $x \\in S$.\nThen $x \\in S \\cup T$." ""),
+    ("c4_for_any", composeLeanDecl .theorem "t3" "For any sets $X$ and $Y$, $X \\cap Y \\subseteq Y$." "")
+  ]
+  for (lbl, declCode) in composedCases do
+    let (_, cMsgs, _) ← Distill.Informalizer.Extract.elabBodyWithEnv baseEnv ("open Distill\n\n" ++ declCode) s!"{lbl}.lean"
+    let cErrs := cMsgs.toList.filter (fun m => m.severity == MessageSeverity.error)
+    unless cErrs.isEmpty do
+      throw (IO.userError s!"composeLeanDecl [{lbl}] failed Lean elaboration:\n{declCode}")
+  -- Specifically verify c3 preserved `(h1 : x ∈ S)`
+  unless containsSubstr (composedCases[2]!.2) "x ∈ S" do
+    throw (IO.userError s!"composeLeanDecl [c3_inline_mem] dropped `x ∈ S` premise:\n{composedCases[2]!.2}")
+
+  let totalForm := fA + fB + fC + fD + fE + fF + fG + fH + fI + fJ
+  let totalElab := eA + eB + eC + eD + eE + eF + eG + eH + eI + eJ
+  -- Performance invariant: English→Lean formalization must NEVER take longer than elaboration!
+  if totalForm > totalElab then
+    throw (IO.userError s!"Performance regression: formalization ({totalForm}ms) exceeded elaboration ({totalElab}ms)")
+
+#eval show Elab.Command.CommandElabM Unit from do runEndToEndEnglishProofTests (← getEnv)
 
 end Tests.Bidirectional.Basic

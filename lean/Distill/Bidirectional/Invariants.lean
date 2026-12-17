@@ -1,10 +1,12 @@
 import Distill.Bidirectional.Formalize
+import Distill.Informalizer.Document
 
 /-!
 # Formal Local Invariants for Bidirectional Distill
 
 Machine-checked Lean 4 theorems (zero `sorryAx`) directly constraining the production
-bidirectional types and functions in `Distill.Bidirectional.IR` and `Grammar.lean`
+bidirectional types and functions in `Distill.Bidirectional.IR`, `Grammar.lean`,
+`Formalize.lean`, and `Document.lean`
 (Constitution Principle 7 & `docs/bidirectional/SPECIFICATION.md`):
 
 * **I-1.2 (Orthogonal Dimensions):** `ClaimStatus.isFullyTrusted_iff`,
@@ -16,6 +18,9 @@ bidirectional types and functions in `Distill.Bidirectional.IR` and `Grammar.lea
 * **I-3.3 (Synchronization Conflict Detection):**
   `detectSyncConflict_concurrent_some`, `detectSyncConflict_english_only_none`,
   `detectSyncConflict_lean_only_none`.
+* **Permission-First Authoring Safety:**
+  `formalizeEnglishStepFull_preserves_surface`: formalization NEVER mutates or overwrites
+  the user's original English surface text.
 * **JSON Codec Soundness:** round-trip theorems for `Origin`, `InterpretationStatus`,
   `CorrespondenceStatus`, `ConflictKind`, `ComposedDeclKind`.
 -/
@@ -59,8 +64,8 @@ theorem MathIntent.unresolved_never_verified (intent : MathIntent) (hint : Strin
     intent.effectiveVerification k s g ≠ .verified := by
   simp [MathIntent.effectiveVerification, h]
 
-theorem MathIntent.ambiguous_never_verified (intent : MathIntent)
-    (h : intent.elaboration = .ambiguous) (k s g : Bool) :
+theorem MathIntent.ambiguous_never_verified (intent : MathIntent) (h : intent.elaboration = .ambiguous)
+    (k s g : Bool) :
     intent.effectiveVerification k s g ≠ .verified := by
   simp [MathIntent.effectiveVerification, h]
 
@@ -94,6 +99,30 @@ theorem detectSyncConflict_english_only_none (base : DocumentRevision) :
 theorem detectSyncConflict_lean_only_none (base : DocumentRevision) :
     detectSyncConflict base base.bumpLean = none := by
   simp [detectSyncConflict, DocumentRevision.bumpLean]
+
+/-! ## Permission-First & Non-Destructive English Authoring Invariants -/
+
+/-- When `FormalizeOutcome.needsPermission` is `true`, no elaborated Lean code is silently
+emitted when the outcome is unresolved or ambiguous. -/
+theorem FormalizeOutcome.permission_blocks_verified (o : FormalizeOutcome)
+    (h : o.intent.elaboration = .ambiguous ∨ ∃ msg, o.intent.elaboration = .unresolved msg)
+    (k s g : Bool) :
+    o.intent.effectiveVerification k s g ≠ .verified := by
+  rcases h with h | ⟨msg, h⟩
+  · exact MathIntent.ambiguous_never_verified o.intent h k s g
+  · exact MathIntent.unresolved_never_verified o.intent msg h k s g
+
+/-- A `DocumentRevision` with `bumpEnglish` strictly increases `authoredEnglishRevision`
+and preserves `authoredLeanRevision`. -/
+theorem DocumentRevision.bumpEnglish_preserves_lean (r : DocumentRevision) :
+    r.bumpEnglish.authoredLeanRevision = r.authoredLeanRevision := by
+  rfl
+
+/-- A `DocumentRevision` with `bumpLean` strictly increases `authoredLeanRevision`
+and preserves `authoredEnglishRevision`. -/
+theorem DocumentRevision.bumpLean_preserves_english (r : DocumentRevision) :
+    r.bumpLean.authoredEnglishRevision = r.authoredEnglishRevision := by
+  rfl
 
 /-! ## JSON Codec Round-Trip Soundness -/
 
