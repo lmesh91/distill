@@ -1,18 +1,19 @@
 <script lang="ts">
 	import { onDestroy, untrack } from 'svelte';
+	import { SvelteMap } from 'svelte/reactivity';
+	import { subtreeLineRange } from '$lib/components/ProofStepNode.svelte';
 	import LeanEditor from '$lib/components/LeanEditor.svelte';
 	import LeanResults from '$lib/components/LeanResults.svelte';
 	import ProjectExplorer from '$lib/components/ProjectExplorer.svelte';
 	import ProofContext from '$lib/components/ProofContext.svelte';
 	import ProofView from '$lib/components/ProofView.svelte';
+	import ResizeHandle from '$lib/components/ResizeHandle.svelte';
 	import type {
 		ApplyEnglishStepResult,
 		ComposedDeclKind,
 		Diagnostic,
 		DocumentInspection,
-		EnglishSuggestion,
 		GoalAtResult,
-		GoalContext,
 		InteractiveDecl,
 		InteractiveStep,
 		LineTranslation,
@@ -28,19 +29,18 @@
 	const SAMPLES: Sample[] = [
 		{
 			id: 'demo-english-authoring',
-			label: 'Demo levels (try English typewriter)',
+			label: 'Demo levels (inline English editing)',
 			code: `import Distill
 open Distill
 
 /-!
 Set Intersection and Subsets.
 
-Click into any theorem below and use the English proof typewriter to write steps in plain English,
-pick a quick move, or edit Lean directly on the left.
+Type a proof step in plain English (with $LaTeX$ math like $x \\in A \\cap B$) right below any proof,
+or edit Lean directly on the left.
 -/
 
 theorem inter_subset_left {α : Type} (A B : Set α) : A ∩ B ⊆ A := by
-  intro x hx
   sorry
 
 theorem subset_inter {α : Type} (A B C : Set α) (hCA : C ⊆ A) (hCB : C ⊆ B) : C ⊆ A ∩ B := by
@@ -158,10 +158,46 @@ theorem two_plus_two : 2 + 2 = 4 := by
 	let loadedFileName = $state<string | null>(null);
 
 	// Bidirectional English authoring state (sandbox-only)
-	let suggestions = $state<EnglishSuggestion[]>([]);
-	let typewriterGoal = $state<GoalContext | null>(null);
 	let typewriterBusy = $state(false);
 	let lastEnglishResult = $state<ApplyEnglishStepResult | null>(null);
+	let permissionDeclId = $state<string | null>(null);
+
+	/** Shifts line-keyed entries (`declName:line`) in `userEnglishMap` and `userDetailsMap` after
+	 * replacing `startLine..endLine` with `newLineCount` lines. */
+	function shiftUserMaps(startLine: number, endLine: number, newLineCount: number) {
+		const removed = Math.max(0, endLine - startLine + 1);
+		const delta = newLineCount - removed;
+		if (delta === 0) return;
+		const shiftMap = <T,>(map: SvelteMap<string, T>) => {
+			const entries = [...map.entries()];
+			map.clear();
+			for (const [k, v] of entries) {
+				const sep = k.lastIndexOf(':');
+				if (sep > 0) {
+					const ln = Number(k.slice(sep + 1));
+					if (Number.isInteger(ln)) {
+						if (ln >= startLine && ln <= endLine) continue;
+						if (ln > endLine) {
+							map.set(`${k.slice(0, sep)}:${ln + delta}`, v);
+							continue;
+						}
+					}
+				}
+				map.set(k, v);
+			}
+		};
+		shiftMap(userEnglishMap);
+		shiftMap(userDetailsMap);
+	}
+
+	function findDeclForLine(line: number): InteractiveDecl | null {
+		return (
+			inspection?.declarations.find((d) => line >= d.span.startLine && line <= d.span.endLine) ??
+			null
+		);
+	}
+	let userEnglishMap = new SvelteMap<string, string>();
+	let userDetailsMap = new SvelteMap<string, string[]>();
 	let syncConflictNotice = $state<string | null>(null);
 	// Plain non-reactive revision counters (never trigger $effect loops)
 	let leanRevision = 0;
@@ -177,17 +213,120 @@ theorem two_plus_two : 2 + 2 = 4 := by
 	let proofView = $state<ProofView>();
 	let fileInput = $state<HTMLInputElement>();
 
+	// Resizable panels (matching LevelLayout.svelte)
+	const minExplorerRem = 11;
+	const minMainRem = 20;
+	const minPaneRem = 12;
+	const minInspectorRem = 14;
+	let workspaceElWidth = $state(0);
+	let explorerSize = $state(0);
+	let mainAreaSize = $state(0);
+	let inspectorSize = $state(0);
+	let editorPaneSize = $state(0);
+	let proofPaneSize = $state(0);
+	let inspectorElHeight = $state(0);
+	let contextPaneHeight = $state(0);
+
+	let explorerWidth = $state<number>();
+	let inspectorWidth = $state<number>();
+	let editorSplitWidth = $state<number>();
+	let contextHeight = $state<number>();
+
+	let colStart = { explorer: 0, main: 0, inspector: 0 };
+	let splitStart = { editor: 0, total: 0 };
+	let vertStart = { context: 0, total: 0 };
+
+	const inspectorCollapsed = $derived(inspectorWidth === 0);
+
+	function remPx(value: number) {
+		return value * parseFloat(getComputedStyle(document.documentElement).fontSize);
+	}
+	function clampVal(v: number, min: number, max: number) {
+		return Math.max(min, Math.min(v, max));
+	}
+	function pct(part: number, whole: number) {
+		return whole ? (part / whole) * 100 : 0;
+	}
+
+	const workspaceColumns = $derived.by(() => {
+		const cols: string[] = [];
+		if (explorerOpen) {
+			cols.push(`minmax(${minExplorerRem}rem, ${explorerWidth ? `${explorerWidth}px` : '15rem'})`);
+			cols.push('auto');
+		}
+		cols.push(`minmax(${minMainRem}rem, 1.6fr)`);
+		cols.push('auto');
+		cols.push(
+			inspectorCollapsed
+				? '0px'
+				: `minmax(${minInspectorRem}rem, ${inspectorWidth ? `${inspectorWidth}px` : '0.95fr'})`
+		);
+		return cols.join(' ');
+	});
+
+	const mainAreaColumns = $derived.by(() => {
+		if (langMode !== 'both') return 'minmax(0, 1fr)';
+		if (editorSplitWidth !== undefined) return `${editorSplitWidth}px auto minmax(0, 1fr)`;
+		return 'minmax(0, 1fr) auto minmax(0, 1fr)';
+	});
+
+	const inspectorRows = $derived.by(() => {
+		if (contextHeight !== undefined) return `${contextHeight}px auto minmax(5rem, 1fr)`;
+		return 'minmax(0, 1.8fr) auto minmax(6rem, 1fr)';
+	});
+
+	function startColResize() {
+		colStart = { explorer: explorerSize, main: mainAreaSize, inspector: inspectorSize };
+		if (explorerOpen) explorerWidth = explorerSize;
+		inspectorWidth = inspectorSize;
+	}
+	function resizeExplorer(delta: number) {
+		const max = colStart.explorer + colStart.main - remPx(minMainRem);
+		explorerWidth = clampVal(
+			colStart.explorer + delta,
+			remPx(minExplorerRem),
+			Math.max(remPx(minExplorerRem), max)
+		);
+	}
+	function resizeInspector(delta: number) {
+		const max = colStart.inspector + colStart.main - remPx(minMainRem);
+		const next = colStart.inspector - delta;
+		if (next < remPx(4)) {
+			inspectorWidth = 0;
+		} else {
+			inspectorWidth = clampVal(
+				next,
+				remPx(minInspectorRem),
+				Math.max(remPx(minInspectorRem), max)
+			);
+		}
+	}
+	function startSplitResize() {
+		splitStart = { editor: editorPaneSize, total: editorPaneSize + proofPaneSize };
+	}
+	function resizeSplit(delta: number) {
+		const total = splitStart.total || mainAreaSize;
+		const minPx = Math.min(remPx(minPaneRem), total / 3);
+		editorSplitWidth = clampVal(splitStart.editor + delta, minPx, total - minPx);
+	}
+	function startVertResize() {
+		vertStart = { context: contextPaneHeight, total: inspectorElHeight };
+	}
+	function resizeVert(delta: number) {
+		const total = vertStart.total || inspectorElHeight;
+		contextHeight = clampVal(
+			vertStart.context + delta,
+			remPx(8),
+			Math.max(remPx(8), total - remPx(6))
+		);
+	}
+
 	const highlightedSpans = $derived(
 		hoveredSpans.length > 0 ? hoveredSpans : (selectedStep?.leanSpans ?? [])
 	);
 
-	const activeGoal = $derived(
-		typewriterGoal ?? goalAt?.goalsAfter[0] ?? goalAt?.goalsBefore[0] ?? null
-	);
-
 	let goalTimer: ReturnType<typeof setTimeout> | undefined;
 	let goalReqSeq = 0;
-	let suggestSeq = 0;
 
 	/** Find the best 0-based line & column to target inside a proof declaration (preferring `sorry`). */
 	function targetLineForDecl(decl: InteractiveDecl): {
@@ -210,25 +349,13 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		return { line: end, character: 2, isSorry: false };
 	}
 
-	async function refreshSuggestionsAt(line: number, character = 0) {
-		if (!leanEditor) return;
-		const seq = ++suggestSeq;
-		const res = await leanEditor.suggestEnglishSteps(line, character, '');
-		if (seq !== suggestSeq || !res) return;
-		suggestions = res.suggestions;
-		typewriterGoal = res.goal;
-	}
-
 	function refreshGoalAt(line: number, character: number, immediate = false) {
 		clearTimeout(goalTimer);
 		const run = async () => {
 			if (!leanEditor) return;
 			const seq = ++goalReqSeq;
 			goalLoading = true;
-			const [res] = await Promise.all([
-				leanEditor.goalAt(line, character),
-				refreshSuggestionsAt(line, character)
-			]);
+			const res = await leanEditor.goalAt(line, character);
 			if (seq !== goalReqSeq) return;
 			goalLoading = false;
 			if (res) goalAt = res;
@@ -269,11 +396,13 @@ theorem two_plus_two : 2 + 2 = 4 := by
 	async function handleSubmitEnglishStep(
 		decl: InteractiveDecl,
 		english: string,
-		chosenCandidateId?: string
+		chosenCandidateId?: string,
+		allowHoles = false
 	): Promise<boolean> {
 		if (!leanEditor || typewriterBusy) return false;
 		const fallbackTarget = targetLineForDecl(decl);
-		const useEditTarget = chosenCandidateId !== undefined && pendingEditTarget !== null;
+		const useEditTarget =
+			(chosenCandidateId !== undefined || allowHoles) && pendingEditTarget !== null;
 		const targetLine = useEditTarget ? pendingEditTarget!.line : fallbackTarget.line;
 		const targetEndLine = useEditTarget ? pendingEditTarget!.endLine : undefined;
 		const targetChar = useEditTarget ? pendingEditTarget!.character : fallbackTarget.character;
@@ -288,7 +417,8 @@ theorem two_plus_two : 2 + 2 = 4 := by
 				endLine: targetEndLine,
 				character: targetChar,
 				mode: targetMode,
-				selectedCandidateId: chosenCandidateId
+				selectedCandidateId: chosenCandidateId,
+				allowHoles
 			});
 			if (!res) return false;
 			if (leanRevision !== startRev) {
@@ -297,20 +427,40 @@ theorem two_plus_two : 2 + 2 = 4 := by
 				return false;
 			}
 			lastEnglishResult = res;
-			if (res.intent.elaboration.kind === 'ambiguous') {
+			if (res.needsPermission || res.intent.elaboration.kind === 'ambiguous') {
 				pendingEnglishRevision = leanRevision;
+				permissionDeclId = decl.id;
 				if (!useEditTarget) pendingEditTarget = null;
 				return false;
 			}
 			pendingEnglishRevision = null;
 			pendingEditTarget = null;
+			permissionDeclId = null;
 			if (res.updatedLean !== null) {
-				code = res.updatedLean;
+				const oldLineCount = code.split('\n').length;
 				const totalLines = res.updatedLean.split('\n').length;
-				const nextLine =
-					fallbackTarget.isSorry || targetMode === 'replace'
-						? Math.min(targetLine, totalLines - 1)
-						: Math.min(targetLine + 1, totalLines - 1);
+				const insertedAt =
+					fallbackTarget.isSorry || targetMode === 'replace' ? targetLine : targetLine + 1;
+				const replacedEnd =
+					targetEndLine ??
+					(fallbackTarget.isSorry || targetMode === 'replace' ? targetLine : targetLine);
+				const addedLines =
+					totalLines -
+					oldLineCount +
+					(fallbackTarget.isSorry || targetMode === 'replace' ? replacedEnd - targetLine + 1 : 0);
+				if (fallbackTarget.isSorry || targetMode === 'replace') {
+					shiftUserMaps(targetLine, replacedEnd, Math.max(1, addedLines));
+				} else if (totalLines !== oldLineCount) {
+					shiftUserMaps(targetLine + 1, targetLine, totalLines - oldLineCount);
+				}
+				// Preserve the user's exact authored English text & formal detail steps at the inserted line
+				const lineKey = `${decl.declName}:${insertedAt}`;
+				userEnglishMap.set(lineKey, english);
+				if (res.detailSteps.length > 0) {
+					userDetailsMap.set(lineKey, res.detailSteps);
+				}
+				code = res.updatedLean;
+				const nextLine = Math.min(insertedAt, totalLines - 1);
 				cursorPos = { line: nextLine, character: 2 };
 				if (res.intent.elaboration.kind === 'elaborated') {
 					lastEnglishResult = null;
@@ -323,8 +473,22 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		}
 	}
 
+	async function handleAllowHole(decl: InteractiveDecl, english: string) {
+		await handleSubmitEnglishStep(decl, english, undefined, true);
+	}
+
+	function handleRewordStep(step: InteractiveStep, declName: string, newEnglish: string) {
+		const sp = step.leanSpans[0];
+		if (sp) {
+			userEnglishMap.delete(step.id);
+			userEnglishMap.set(`${declName}:${sp.startLine}`, newEnglish);
+		} else {
+			userEnglishMap.set(step.id, newEnglish);
+		}
+	}
+
 	async function handleInsertGap(decl: InteractiveDecl) {
-		await handleSubmitEnglishStep(decl, 'TODO');
+		await handleSubmitEnglishStep(decl, 'TODO', undefined, true);
 	}
 
 	async function handleEditStep(step: InteractiveStep, newEnglish: string) {
@@ -332,6 +496,9 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		const span = step.leanSpans[0];
 		if (!span) return;
 		typewriterBusy = true;
+		syncConflictNotice = null;
+		const startRev = leanRevision;
+		const ownerDecl = findDeclForLine(span.startLine);
 		try {
 			const res = await leanEditor.applyEnglishStep({
 				english: newEnglish,
@@ -341,9 +508,15 @@ theorem two_plus_two : 2 + 2 = 4 := by
 				mode: 'replace'
 			});
 			if (!res) return;
+			if (leanRevision !== startRev) {
+				syncConflictNotice =
+					'Lean source changed while translating your edited step. Review and re-apply if needed.';
+				return;
+			}
 			lastEnglishResult = res;
-			if (res.intent.elaboration.kind === 'ambiguous') {
+			if (res.needsPermission || res.intent.elaboration.kind === 'ambiguous') {
 				pendingEnglishRevision = leanRevision;
+				permissionDeclId = ownerDecl?.id ?? null;
 				pendingEditTarget = {
 					mode: 'replace',
 					line: span.startLine,
@@ -353,6 +526,24 @@ theorem two_plus_two : 2 + 2 = 4 := by
 			} else if (res.updatedLean !== null) {
 				pendingEnglishRevision = null;
 				pendingEditTarget = null;
+				permissionDeclId = null;
+				const oldLineCount = code.split('\n').length;
+				const newLineCount = res.updatedLean.split('\n').length;
+				const replacedSpan = span.endLine - span.startLine + 1;
+				shiftUserMaps(
+					span.startLine,
+					span.endLine,
+					Math.max(1, newLineCount - oldLineCount + replacedSpan)
+				);
+				if (ownerDecl) {
+					const lineKey = `${ownerDecl.declName}:${span.startLine}`;
+					userEnglishMap.set(lineKey, newEnglish);
+					if (res.detailSteps.length > 0) {
+						userDetailsMap.set(lineKey, res.detailSteps);
+					} else {
+						userDetailsMap.delete(lineKey);
+					}
+				}
 				code = res.updatedLean;
 				cursorPos = { line: span.startLine, character: span.startChar };
 				if (res.intent.elaboration.kind === 'elaborated') {
@@ -365,23 +556,43 @@ theorem two_plus_two : 2 + 2 = 4 := by
 	}
 
 	function handleDeleteStep(step: InteractiveStep) {
-		const span = step.leanSpans[0];
-		if (!span) return;
+		const range = subtreeLineRange(step);
+		if (!range) return;
 		const lines = code.split('\n');
-		const start = Math.max(0, span.startLine);
-		const end = Math.min(lines.length - 1, span.endLine);
+		const start = Math.max(0, range.startLine);
+		const end = Math.min(lines.length - 1, range.endLine);
 		const curLine = lines[start] ?? '';
 		const prevLine = lines[start - 1] ?? '';
 		const nextLine = lines[end + 1] ?? '';
-		const bulletMatch = curLine.match(/^(\s*)([·.])\s+/);
-		const wouldEmptyBy = /:=\s*by\s*$/.test(prevLine) && nextLine.trim() === '';
+		const curIndent = (curLine.match(/^(\s*)/)?.[1] ?? '').length;
+		const prevIndent = (prevLine.match(/^(\s*)/)?.[1] ?? '').length;
+		const nextIndent = nextLine.trim() === '' ? -1 : (nextLine.match(/^(\s*)/)?.[1] ?? '').length;
+		const bulletMatch = curLine.match(/^(\s*)([·.])\s*/);
+		const armMatch = curLine.match(/^(\s*\|[^=]+=>)/);
+		const wouldEmptyBy =
+			/\bby\s*$/.test(prevLine.trimEnd()) && (nextLine.trim() === '' || nextIndent <= prevIndent);
+		let replacementCount: number;
 		if (bulletMatch) {
 			lines.splice(start, end - start + 1, `${bulletMatch[1]}${bulletMatch[2]} sorry`);
+			replacementCount = 1;
+		} else if (armMatch) {
+			lines.splice(start, end - start + 1, `${armMatch[1]} sorry`);
+			replacementCount = 1;
 		} else if (wouldEmptyBy) {
-			lines.splice(start, end - start + 1, '  sorry');
+			const pad = ' '.repeat(Math.max(2, curIndent));
+			lines.splice(start, end - start + 1, `${pad}sorry`);
+			replacementCount = 1;
 		} else {
 			lines.splice(start, end - start + 1);
+			replacementCount = 0;
 		}
+		const purgeStepIds = (s: InteractiveStep) => {
+			userEnglishMap.delete(s.id);
+			userDetailsMap.delete(s.id);
+			for (const child of s.children) purgeStepIds(child);
+		};
+		purgeStepIds(step);
+		shiftUserMaps(start, end, replacementCount);
 		code = lines.join('\n');
 		selectedStep = null;
 	}
@@ -391,10 +602,10 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		name: string,
 		statement: string,
 		extra: string
-	) {
-		if (!leanEditor) return;
+	): Promise<boolean> {
+		if (!leanEditor) return false;
 		const res = await leanEditor.composeEnglishDecl({ kind, name, statement, extra });
-		if (!res || !res.leanCode) return;
+		if (!res || !res.leanCode) return false;
 		const trimmed = code.trimEnd();
 		const nextCode = `${trimmed}\n\n${res.leanCode}\n`;
 		code = nextCode;
@@ -403,6 +614,7 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		if (langMode !== 'english') {
 			leanEditor.goTo(Math.max(0, lastLine), 2);
 		}
+		return true;
 	}
 
 	function applySample(id: string) {
@@ -414,7 +626,12 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		selectedStep = null;
 		hoveredSpans = [];
 		lastEnglishResult = null;
+		permissionDeclId = null;
+		pendingEditTarget = null;
+		pendingEnglishRevision = null;
 		syncConflictNotice = null;
+		userEnglishMap.clear();
+		userDetailsMap.clear();
 		code = sample.code;
 	}
 
@@ -424,7 +641,12 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		selectedStep = null;
 		hoveredSpans = [];
 		lastEnglishResult = null;
+		permissionDeclId = null;
+		pendingEditTarget = null;
+		pendingEnglishRevision = null;
 		syncConflictNotice = null;
+		userEnglishMap.clear();
+		userDetailsMap.clear();
 		code = content;
 	}
 
@@ -438,7 +660,12 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		selectedStep = null;
 		hoveredSpans = [];
 		lastEnglishResult = null;
+		permissionDeclId = null;
+		pendingEditTarget = null;
+		pendingEnglishRevision = null;
 		syncConflictNotice = null;
+		userEnglishMap.clear();
+		userDetailsMap.clear();
 		code = text;
 		input.value = '';
 	}
@@ -450,6 +677,7 @@ theorem two_plus_two : 2 + 2 = 4 := by
 			leanRevision += 1;
 			if (pendingEnglishRevision !== null && leanRevision !== pendingEnglishRevision) {
 				lastEnglishResult = null;
+				permissionDeclId = null;
 				pendingEnglishRevision = null;
 				pendingEditTarget = null;
 				syncConflictNotice = 'Lean source updated; cleared pending English disambiguation.';
@@ -549,16 +777,42 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		</div>
 	{/if}
 
-	<div class="workspace" class:has-explorer={explorerOpen}>
+	<div
+		class="workspace"
+		style:--workspace-columns={workspaceColumns}
+		bind:clientWidth={workspaceElWidth}
+	>
 		{#if explorerOpen}
-			<aside class="panel explorer-pane" aria-label="Lean project explorer">
+			<aside
+				class="panel explorer-pane"
+				id="sandbox-explorer"
+				aria-label="Lean project explorer"
+				bind:offsetWidth={explorerSize}
+			>
 				<ProjectExplorer activePath={activeProjectPath} onselectFile={handleSelectProjectFile} />
 			</aside>
+			<ResizeHandle
+				orientation="vertical"
+				label="Resize project explorer"
+				controls="sandbox-explorer"
+				value={pct(explorerSize, workspaceElWidth)}
+				onstart={startColResize}
+				onmove={resizeExplorer}
+			/>
 		{/if}
 
-		<div class="main-area mode-{langMode}">
+		<div
+			class="main-area mode-{langMode}"
+			style:--main-columns={mainAreaColumns}
+			bind:offsetWidth={mainAreaSize}
+		>
 			<!-- Keep LeanEditor mounted in English-only mode (hidden) so the Lean RPC session stays live -->
-			<div class="editor-pane" class:hidden={langMode === 'english'}>
+			<div
+				class="editor-pane"
+				id="sandbox-editor"
+				class:hidden={langMode === 'english'}
+				bind:offsetWidth={editorPaneSize}
+			>
 				<LeanEditor
 					bind:this={leanEditor}
 					bind:value={code}
@@ -604,18 +858,31 @@ theorem two_plus_two : 2 + 2 = 4 := by
 				/>
 			</div>
 
+			{#if langMode === 'both'}
+				<ResizeHandle
+					orientation="vertical"
+					label="Resize Lean and English panels"
+					controls="sandbox-editor"
+					value={pct(editorPaneSize, mainAreaSize)}
+					onstart={startSplitResize}
+					onmove={resizeSplit}
+				/>
+			{/if}
+
 			{#if langMode !== 'lean'}
-				<section class="panel proof-pane" aria-labelledby="sandbox-proof">
+				<section
+					class="panel proof-pane"
+					aria-labelledby="sandbox-proof"
+					bind:offsetWidth={proofPaneSize}
+				>
 					<ProofView
 						bind:this={proofView}
 						bind:syncScroll
 						showSyncScroll={langMode === 'both'}
 						editableEnglish={true}
-						showLeanPreview={langMode !== 'english'}
-						{activeGoal}
-						{suggestions}
 						{typewriterBusy}
 						{lastEnglishResult}
+						{permissionDeclId}
 						heading="English textbook & proof"
 						headingId="sandbox-proof"
 						{inspection}
@@ -631,8 +898,18 @@ theorem two_plus_two : 2 + 2 = 4 := by
 						onsubmitEnglishStep={(decl, english) => handleSubmitEnglishStep(decl, english)}
 						onselectCandidate={(decl, english, cid) => handleSubmitEnglishStep(decl, english, cid)}
 						oninsertGap={handleInsertGap}
+						{userEnglishMap}
+						{userDetailsMap}
 						oneditStep={handleEditStep}
+						onrewordStep={handleRewordStep}
 						ondeleteStep={handleDeleteStep}
+						onallowHole={handleAllowHole}
+						ondismissPermission={() => {
+							lastEnglishResult = null;
+							permissionDeclId = null;
+							pendingEditTarget = null;
+							pendingEnglishRevision = null;
+						}}
 						oncomposeDecl={handleComposeDecl}
 						onfocusDecl={handleFocusDecl}
 						resolveAtom={(kind, leanName, title) =>
@@ -644,8 +921,31 @@ theorem two_plus_two : 2 + 2 = 4 := by
 			{/if}
 		</div>
 
-		<aside class="inspector-column" aria-label="Proof context and diagnostics">
-			<section class="panel context-pane" aria-labelledby="sandbox-context">
+		<ResizeHandle
+			orientation="vertical"
+			label="Resize proof context panel"
+			controls="sandbox-inspector"
+			value={pct(inspectorSize, workspaceElWidth)}
+			onstart={startColResize}
+			onmove={resizeInspector}
+		/>
+
+		<aside
+			class="inspector-column"
+			class:collapsed={inspectorCollapsed}
+			aria-hidden={inspectorCollapsed}
+			id="sandbox-inspector"
+			aria-label="Proof context and diagnostics"
+			style:--inspector-rows={inspectorRows}
+			bind:offsetWidth={inspectorSize}
+			bind:clientHeight={inspectorElHeight}
+		>
+			<section
+				class="panel context-pane"
+				id="sandbox-context-pane"
+				aria-labelledby="sandbox-context"
+				bind:offsetHeight={contextPaneHeight}
+			>
 				<ProofContext
 					{goalAt}
 					loading={goalLoading}
@@ -657,6 +957,15 @@ theorem two_plus_two : 2 + 2 = 4 := by
 						leanEditor?.resolveAtom(kind, leanName, title) ?? Promise.resolve(null)}
 				/>
 			</section>
+
+			<ResizeHandle
+				orientation="horizontal"
+				label="Resize proof context and diagnostics"
+				controls="sandbox-context-pane"
+				value={pct(contextPaneHeight, inspectorElHeight)}
+				onstart={startVertResize}
+				onmove={resizeVert}
+			/>
 
 			<section class="panel diagnostics-pane" aria-labelledby="sandbox-diagnostics">
 				<div class="panel-header">
@@ -793,17 +1102,13 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		line-height: 1;
 	}
 
-	/* VS Code-style workspace: optional Project Explorer + Lean/English + Proof Context/Diagnostics */
+	/* Resizable workspace matching LevelLayout: optional Explorer | Lean / English | Context / Diagnostics */
 	.workspace {
 		flex: 1 1 auto;
 		min-height: 0;
 		display: grid;
-		grid-template-columns: minmax(0, 1.55fr) minmax(20rem, 1fr);
-		gap: var(--space-3);
-	}
-
-	.workspace.has-explorer {
-		grid-template-columns: minmax(13rem, 16rem) minmax(0, 1.55fr) minmax(18rem, 0.95fr);
+		grid-template-columns: var(--workspace-columns);
+		gap: 0;
 	}
 
 	.explorer-pane {
@@ -816,16 +1121,8 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		min-height: 0;
 		display: grid;
 		grid-template-rows: minmax(0, 1fr);
-		gap: var(--space-3);
-	}
-
-	.main-area.mode-both {
-		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-	}
-
-	.main-area.mode-english,
-	.main-area.mode-lean {
-		grid-template-columns: minmax(0, 1fr);
+		grid-template-columns: var(--main-columns);
+		gap: 0;
 	}
 
 	.editor-pane {
@@ -844,11 +1141,17 @@ theorem two_plus_two : 2 + 2 = 4 := by
 	}
 
 	.inspector-column {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-3);
+		display: grid;
+		grid-template-rows: var(--inspector-rows);
+		gap: 0;
 		min-width: 0;
 		min-height: 0;
+	}
+
+	.inspector-column.collapsed {
+		overflow: hidden;
+		visibility: hidden;
+		pointer-events: none;
 	}
 
 	.panel {
@@ -906,8 +1209,7 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		.reader-page {
 			height: auto;
 		}
-		.workspace,
-		.workspace.has-explorer {
+		.workspace {
 			grid-template-columns: 1fr;
 		}
 		.main-area.mode-both {

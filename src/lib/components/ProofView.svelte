@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import EnglishComposer from '$lib/components/EnglishComposer.svelte';
-	import EnglishTypewriter from '$lib/components/EnglishTypewriter.svelte';
+	import MathTextInput from '$lib/components/MathTextInput.svelte';
 	import RichText from '$lib/components/RichText.svelte';
 	import ProofStepNode from '$lib/components/ProofStepNode.svelte';
 	import type { ContextHoverRequest } from '$lib/components/ProofContextPopover.svelte';
@@ -11,8 +11,6 @@
 		AtomKind,
 		ComposedDeclKind,
 		DocumentInspection,
-		EnglishSuggestion,
-		GoalContext,
 		InteractiveDecl,
 		InteractiveStep,
 		LineTranslation,
@@ -31,11 +29,9 @@
 		showSyncScroll = true,
 		showContextHover = false,
 		editableEnglish = false,
-		showLeanPreview = true,
-		activeGoal = null,
-		suggestions = [],
 		typewriterBusy = false,
 		lastEnglishResult = null,
+		permissionDeclId = null,
 		heading = 'English proof',
 		headingId,
 		onhoverSpans,
@@ -46,8 +42,13 @@
 		onsubmitEnglishStep,
 		onselectCandidate,
 		oninsertGap,
+		userEnglishMap,
+		userDetailsMap,
 		oneditStep,
+		onrewordStep,
 		ondeleteStep,
+		onallowHole,
+		ondismissPermission,
 		oncomposeDecl,
 		onfocusDecl,
 		resolveAtom,
@@ -63,11 +64,9 @@
 		showSyncScroll?: boolean;
 		showContextHover?: boolean;
 		editableEnglish?: boolean;
-		showLeanPreview?: boolean;
-		activeGoal?: GoalContext | null;
-		suggestions?: EnglishSuggestion[];
 		typewriterBusy?: boolean;
 		lastEnglishResult?: ApplyEnglishStepResult | null;
+		permissionDeclId?: string | null;
 		heading?: string;
 		headingId?: string;
 		onhoverSpans?: (spans: RpcSpan[]) => void;
@@ -78,14 +77,19 @@
 		onsubmitEnglishStep?: (decl: InteractiveDecl, english: string) => void | Promise<boolean>;
 		onselectCandidate?: (decl: InteractiveDecl, english: string, candidateId: string) => void;
 		oninsertGap?: (decl: InteractiveDecl) => void;
+		userEnglishMap?: Map<string, string>;
+		userDetailsMap?: Map<string, string[]>;
 		oneditStep?: (step: InteractiveStep, newEnglish: string) => void;
+		onrewordStep?: (step: InteractiveStep, declName: string, newEnglish: string) => void;
 		ondeleteStep?: (step: InteractiveStep) => void;
+		onallowHole?: (decl: InteractiveDecl, english: string) => void;
+		ondismissPermission?: () => void;
 		oncomposeDecl?: (
 			kind: ComposedDeclKind,
 			name: string,
 			statement: string,
 			extra: string
-		) => void;
+		) => Promise<boolean> | boolean;
 		onfocusDecl?: (decl: InteractiveDecl) => void;
 		resolveAtom?: (kind: AtomKind, leanName: string, title: string) => Promise<AtomInfo | null>;
 		expandStep?: (declName: string, stepId: string) => Promise<InteractiveStep[]>;
@@ -98,6 +102,16 @@
 	let loadingDetails = new SvelteSet<string>();
 	let composerOpen = $state(false);
 	let pinnedDeclId = $state<string | null>(null);
+	let prevDeclCount = 0;
+	let inlineDraftByDecl = new SvelteMap<string, string>();
+
+	$effect(() => {
+		const count = inspection?.declarations.length ?? 0;
+		if (count > prevDeclCount && prevDeclCount > 0) {
+			pinnedDeclId = null;
+		}
+		prevDeclCount = count;
+	});
 	let suppressScrollEmitUntil = 0;
 
 	const PROSE_ROLES = new Set(['Passage', 'Note']);
@@ -434,7 +448,10 @@
 										{onselectStep}
 										{onhoverContext}
 										{onleaveContext}
+										{userEnglishMap}
+										{userDetailsMap}
 										{oneditStep}
+										{onrewordStep}
 										{ondeleteStep}
 										{resolveAtom}
 										{theoremLevels}
@@ -444,16 +461,69 @@
 						{/if}
 
 						{#if editableEnglish && isActiveProof && onsubmitEnglishStep}
-							<EnglishTypewriter
-								goal={activeGoal}
-								{suggestions}
-								{showLeanPreview}
-								busy={typewriterBusy}
-								lastResult={lastEnglishResult}
-								onsubmit={(english) => onsubmitEnglishStep(decl, english)}
-								onselectCandidate={(english, cid) => onselectCandidate?.(decl, english, cid)}
-								oninsertGap={() => oninsertGap?.(decl)}
-							/>
+							<div class="inline-leaf-author">
+								<MathTextInput
+									bind:value={
+										() => inlineDraftByDecl.get(decl.id) ?? '',
+										(v) => inlineDraftByDecl.set(decl.id, v)
+									}
+									disabled={typewriterBusy}
+									placeholder="Write the next proof step in English…"
+									ariaLabel={`Write next proof step for ${decl.declName}`}
+									onsubmit={async (english) => {
+										inlineDraftByDecl.set(decl.id, english);
+										const ok = await onsubmitEnglishStep(decl, english);
+										if (ok) inlineDraftByDecl.set(decl.id, '');
+									}}
+								/>
+							</div>
+						{/if}
+						{#if editableEnglish && lastEnglishResult?.needsPermission && (permissionDeclId ? permissionDeclId === decl.id : isActiveProof)}
+							<div class="permission-bar" role="status">
+								<p class="permission-msg">
+									{lastEnglishResult.permissionPrompt ??
+										'Distill needs your permission before modifying Lean.'}
+								</p>
+								<div class="permission-actions">
+									{#each lastEnglishResult.intent.candidates as cand (cand.id)}
+										<button
+											type="button"
+											class="perm-btn"
+											disabled={typewriterBusy}
+											onclick={() => {
+												if (cand.id === 'allow-hole' && onallowHole) {
+													onallowHole(decl, lastEnglishResult.intent.surface);
+												} else {
+													onselectCandidate?.(decl, lastEnglishResult.intent.surface, cand.id);
+												}
+												inlineDraftByDecl.set(decl.id, '');
+											}}
+										>
+											{cand.label}
+										</button>
+									{/each}
+									{#if lastEnglishResult.intent.candidates.length === 0 && oninsertGap}
+										<button
+											type="button"
+											class="perm-btn"
+											disabled={typewriterBusy}
+											onclick={() => {
+												oninsertGap(decl);
+												inlineDraftByDecl.set(decl.id, '');
+											}}
+										>
+											Add proof hole (sorry)
+										</button>
+									{/if}
+									<button
+										type="button"
+										class="perm-dismiss"
+										onclick={() => ondismissPermission?.()}
+									>
+										Dismiss
+									</button>
+								</div>
+							</div>
 						{/if}
 					</article>
 				{/if}
@@ -791,5 +861,56 @@
 		color: var(--color-text-subtle);
 		font-family: var(--font-body);
 		font-size: var(--text-sm);
+	}
+
+	.inline-leaf-author {
+		margin-top: 4px;
+		padding: 2px 6px 2px 26px;
+	}
+
+	.permission-bar {
+		margin: 6px 6px 2px 26px;
+		padding: 8px 10px;
+		border-radius: var(--radius-sm);
+		border: 1px solid var(--color-border);
+		background: var(--color-surface-sunken);
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		font-size: 0.84rem;
+	}
+
+	.permission-msg {
+		margin: 0;
+		color: var(--color-text);
+	}
+
+	.permission-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+
+	.perm-btn {
+		padding: 3px 9px;
+		font-size: 0.8rem;
+		border: 1px solid var(--color-accent);
+		border-radius: var(--radius-sm);
+		background: var(--color-surface);
+		color: var(--color-accent);
+		cursor: pointer;
+	}
+
+	.perm-btn:hover {
+		background: color-mix(in srgb, var(--color-accent) 10%, var(--color-surface));
+	}
+
+	.perm-dismiss {
+		padding: 3px 8px;
+		font-size: 0.78rem;
+		border: 1px solid transparent;
+		background: transparent;
+		color: var(--color-text-muted);
+		cursor: pointer;
 	}
 </style>
