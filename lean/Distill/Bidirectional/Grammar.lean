@@ -40,12 +40,13 @@ def stripMathDelims (s : String) : String :=
 Also applies any custom `ConceptSpec` phrases registered in the environment. -/
 def normalizeMathExpr (raw : String) (concepts : Array ConceptSpec := #[]) : String := Id.run do
   let mut s := stripMathDelims raw
-  -- Apply custom concept phrases first (longest first)
+  -- Apply custom concept phrases only when their notation maps cleanly to Lean syntax
   for c in concepts do
     if let some tex := c.notationTex? then
-      for ph in c.phrases do
-        if !ph.isEmpty then
-          s := replaceAll s s!" {ph} " s!" {tex} "
+      if !(tex.contains '\\') then
+        for ph in c.phrases do
+          if !ph.isEmpty then
+            s := replaceAll s s!" {ph} " s!" {tex} "
   -- LaTeX commands → Unicode Lean operators
   let latexSubs : List (String × String) := [
     ("\\subseteq", "⊆"), ("\\subset", "⊆"),
@@ -373,6 +374,29 @@ instance : FromJson ComposedDeclKind where
 
 /-- Generates clean, idiomatic Lean 4 code for a top-level English declaration (theorem, lemma,
 definition, distill concept, or textbook passage note). -/
+private def escapeLeanString (s : String) : String :=
+  s.foldl (init := "") fun acc c =>
+    match c with
+    | '\\' => acc ++ "\\\\"
+    | '"'  => acc ++ "\\\""
+    | '\n' => acc ++ "\\n"
+    | '\r' => acc
+    | '\t' => acc ++ "\\t"
+    | _    => acc.push c
+
+private def hasWholeIdentToken (s : String) (tok : String) : Bool :=
+  let isIdentChar (c : Char) : Bool := c.isAlphanum || c == '_' || c == '\''
+  let parts := s.splitOn tok
+  if parts.length ≤ 1 then false
+  else
+    let rec check : List String → Bool
+      | [] | [_] => false
+      | a :: b :: rest =>
+        let leftOk := match a.toList.getLast? with | some c => !isIdentChar c | none => true
+        let rightOk := match b.toList.head? with | some c => !isIdentChar c | none => true
+        if leftOk && rightOk then true else check (b :: rest)
+    check parts
+
 def composeLeanDecl (kind : ComposedDeclKind) (name : String) (statement : String)
     (extra : String := "") (concepts : Array ConceptSpec := #[]) : String :=
   let cleanName := (name.trimAscii.toString).replace " " "_"
@@ -381,28 +405,29 @@ def composeLeanDecl (kind : ComposedDeclKind) (name : String) (statement : Strin
   | .note =>
     s!"/-!\n{statement.trimAscii.toString}\n-/"
   | .concept =>
-    let defText := statement.trimAscii.toString
+    let defText := escapeLeanString statement.trimAscii.toString
+    let notationTrim := extra.trimAscii.toString
     let notationLine :=
-      if extra.trimAscii.toString.isEmpty then ""
-      else s!"\n  notation := \"{extra.trimAscii.toString}\""
-    s!"distill_concept {declName} where\n  name := \"{declName}\"\n  definition := \"{defText}\"{notationLine}"
+      if notationTrim.isEmpty then ""
+      else s!"\n  notation := \"{escapeLeanString notationTrim}\""
+    s!"distill_concept {declName} where\n  name := \"{escapeLeanString declName}\"\n  definition := \"{defText}\"{notationLine}"
   | .definition =>
     let body := normalizeMathExpr statement concepts
-    let params := if extra.trimAscii.toString.isEmpty then "(A B : Set α)" else extra.trimAscii.toString
+    let params := if extra.trimAscii.toString.isEmpty then "{α : Type} (A B : Set α)" else extra.trimAscii.toString
     s!"def {declName} {params} : Prop :=\n  {body}"
   | .theorem | .lemma => Id.run do
     let kw := if kind == .lemma then "lemma" else "theorem"
     let rawStmt := statement.trimAscii.toString
-    -- Auto-infer set binders from capital letters A, B, C appearing in the normalized statement
+    -- Auto-infer set binders from standalone capital letters A, B, C appearing in the statement
     let norm := normalizeMathExpr rawStmt concepts
     let mut binders : Array String := #[]
     for v in ["A", "B", "C"] do
-      if hasSubstr norm v then
+      if hasWholeIdentToken norm v then
         binders := binders.push v
     let binderStr :=
       if !extra.trimAscii.toString.isEmpty then extra.trimAscii.toString
       else if binders.isEmpty then ""
-      else s!"({" ".intercalate binders.toList} : Set α)"
+      else s!"\{α : Type} ({" ".intercalate binders.toList} : Set α)"
     let spacer := if binderStr.isEmpty then "" else s!" {binderStr}"
     return s!"{kw} {declName}{spacer} : {norm} := by\n  sorry"
 

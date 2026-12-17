@@ -45,10 +45,12 @@ private def isUserTopLevelDecl (env : Environment) (name : Name) : Bool :=
     let last := name.getString!
     let auxSuffixes := [
       "rec", "recOn", "casesOn", "noConfusion", "noConfusionType", "below", "ibelow",
-      "brecOn", "binductionOn", "ctorIdx", "toCtorIdx", "elim", "sizeOf_spec",
-      "inj", "injEq", "mk", "unexpandMk"
+      "brecOn", "binductionOn", "ctorIdx", "toCtorIdx", "ctorElim", "ctorElimType",
+      "elim", "sizeOf_spec", "inj", "injEq", "mk", "unexpandMk"
     ]
     if auxSuffixes.contains last then false
+    else if env.isProjectionFn name then false
+    else if (declRangeExt.find? (asyncMode := .local) env name).isNone then false
     else if last.startsWith "inst" || last.startsWith "_private" || last.startsWith "match_" then false
     else if (s.splitOn "._").length > 1 || (s.splitOn ".eq_").length > 1 then false
     else match env.find? name with
@@ -140,13 +142,14 @@ private def renderDefItem (decl : Name) (info : DefinitionVal) (span : RpcSpan) 
       originRelation := "direct"
       nodeIds := #[]
     }
+  let hasSorry := info.value.hasSorry || info.type.hasSorry
   return {
     id := makeDocumentId (toString decl) []
     declName := shortName
     role := "Definition"
     span
     statement? := some statement
-    verification := VerificationSummary.fromCheck true true false false #[]
+    verification := VerificationSummary.fromCheck true (!hasSorry) hasSorry false #[]
     steps
   }
 
@@ -389,16 +392,21 @@ def extractCommentItems (source : String) (occupiedSpans : Array RpcSpan) : Arra
         if !firstRest.trimAscii.toString.isEmpty then
           bodyLines := bodyLines.push firstRest.trimAscii.toString
         i := i + 1
-        while i < lines.size do
+        let mut depth : Nat := 1
+        while i < lines.size && depth > 0 do
           let cur := lines[i]!
           let curTrim := cur.trimAscii.toString
-          if curTrim.endsWith "-/" then
+          let opens := ((curTrim.splitOn "/-").length - 1)
+          let closes := ((curTrim.splitOn "-/").length - 1)
+          let nextDepth := depth + opens - closes
+          if nextDepth == 0 && curTrim.endsWith "-/" then
             let before := (curTrim.dropEnd 2).trimAscii.toString
             if !before.isEmpty then bodyLines := bodyLines.push before
+            depth := 0
             i := i + 1
-            break
           else
             bodyLines := bodyLines.push cur.trimAscii.toString
+            depth := nextDepth
             i := i + 1
       let endLine := if i > startLine then i - 1 else startLine
       let content := "\n".intercalate bodyLines.toList |>.trimAscii.toString

@@ -8,15 +8,14 @@ bidirectional types and functions in `Distill.Bidirectional.IR` and `Grammar.lea
 (Constitution Principle 7 & `docs/bidirectional/SPECIFICATION.md`):
 
 * **I-1.2 (Orthogonal Dimensions):** `ClaimStatus.isFullyTrusted_iff`,
-  `ClaimStatus.verified_alone_not_trusted`, `ClaimStatus.unconfirmed_never_trusted`.
+  `ClaimStatus.verified_alone_not_trusted`, `ClaimStatus.unconfirmed_never_trusted`,
+  `ClaimStatus.disputed_correspondence_never_trusted`.
 * **I-1.1 / I-4.1 (`MathIntent` Honest Partiality):**
   `MathIntent.unresolved_never_verified`, `MathIntent.ambiguous_never_verified`,
   `MathIntent.rejected_never_verified`, `MathIntent.elaborated_sorry_never_verified`.
 * **I-3.3 (Synchronization Conflict Detection):**
   `detectSyncConflict_concurrent_some`, `detectSyncConflict_english_only_none`,
   `detectSyncConflict_lean_only_none`.
-* **I-2.1 (`NodeId` Reconciliation Monotonicity):**
-  `reconcileNodeIds_preserves_count`.
 * **JSON Codec Soundness:** round-trip theorems for `Origin`, `InterpretationStatus`,
   `CorrespondenceStatus`, `ConflictKind`, `ComposedDeclKind`.
 -/
@@ -34,6 +33,12 @@ theorem ClaimStatus.isFullyTrusted_iff (s : ClaimStatus) :
   cases s with
   | mk o i v c =>
     cases o <;> cases i <;> cases v <;> cases c <;> decide
+
+/-- Kernel verification alone (without confirmed interpretation and verified correspondence)
+is NEVER sufficient for full trust (Spec I-1.2). -/
+theorem ClaimStatus.verified_alone_not_trusted (o : Origin) :
+    (ClaimStatus.mk o .unconfirmed .verified .unknown).isFullyTrusted = false := by
+  rfl
 
 /-- Kernel verification alone NEVER establishes confirmed authorial intent (Spec I-1.2). -/
 theorem ClaimStatus.unconfirmed_never_trusted (o : Origin) (v : VerificationStatus)

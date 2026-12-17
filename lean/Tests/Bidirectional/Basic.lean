@@ -180,4 +180,28 @@ theorem demo_rfl (A : Set α) : A ⊆ A := by
   unless (detectSyncConflict base diverged).any (·.kind == .synchronization) do
     throw (IO.userError "expected synchronization conflict on concurrent edits")
 
+  -- Regression: bulleted `· sorry` splicing preserves bullet and indents body
+  let bulletOrig := "theorem inter_comm (A B : Set α) : A ∩ B = B ∩ A := by\n  ext\n  · sorry\n  · sorry"
+  let bulletSpliced := spliceLeanStep bulletOrig 2 2 "intro x hx" "insert"
+  unless (bulletSpliced.splitOn "  · intro x hx").length > 1 &&
+         (bulletSpliced.splitOn "  · sorry").length == 2 do
+    throw (IO.userError s!"unexpected bullet splice result:\n{bulletSpliced}")
+
+  -- Regression: `composeLeanDecl` escapes backslashes/quotes and only matches whole-token binders
+  let conceptCode := composeLeanDecl .concept "Set.Subset" "a \"good\" subset" "\\subseteq"
+  unless (conceptCode.splitOn "\\\\subseteq").length > 1 &&
+         (conceptCode.splitOn "\\\"good\\\"").length > 1 do
+    throw (IO.userError s!"expected escaped concept literal, got:\n{conceptCode}")
+  let boolThm := composeLeanDecl .theorem "bool_id" "∀ b : Bool, b = b"
+  unless (boolThm.splitOn "Set α").length == 1 do
+    throw (IO.userError s!"should not infer Set α binder from Bool:\n{boolThm}")
+
+  -- Regression: `"Since x ∈ A, we have x ∈ A ∪ B."` must not emit `:= x ∈ A` as proof term
+  let sinceStep := formalizeEnglishStep "Since x ∈ A, we have x ∈ A ∪ B." (some goal4)
+  match sinceStep.elaboration with
+  | .elaborated code =>
+    if (code.splitOn ":= x ∈ A").length > 1 then
+      throw (IO.userError s!"invalid Prop used as proof term: {code}")
+  | other => throw (IO.userError s!"expected elaborated subclaim, got {repr other}")
+
 end Tests.Bidirectional.Basic

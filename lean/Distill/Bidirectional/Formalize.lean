@@ -110,9 +110,25 @@ private def findSubsetInterPair (hyps : Array HypContext) (targetLean : String) 
 /-- Formalizes a single natural English proof sentence into a `MathIntent` (with concrete Lean
 tactic code when unambiguous, candidate interpretations when ambiguous, or actionable guidance
 when unresolved) using the live `GoalContext`. -/
+private def isValidLeanIdent (s : String) : Bool :=
+  let t := s.trimAscii.toString
+  match t.toList with
+  | [] => false
+  | c :: cs =>
+    (c.isAlpha || c == '_') &&
+    cs.all (fun ch => ch.isAlphanum || ch == '_' || ch == '.' || ch == '\'')
+
+private def hasTheoremInEnv (env? : Option Environment) (shortName : Name) : Bool :=
+  match env? with
+  | some env =>
+    env.contains shortName ||
+    env.contains (`Distill ++ shortName) ||
+    env.contains (`Distill.Levels.Demo ++ shortName)
+  | none => true
+
 def formalizeEnglishStep (surface : String) (goal? : Option GoalContext)
     (nodeId : NodeId := { id := 0 }) (selectedCandidateId? : Option String := none)
-    (concepts : Array ConceptSpec := #[]) : MathIntent := Id.run do
+    (concepts : Array ConceptSpec := #[]) (env? : Option Environment := none) : MathIntent := Id.run do
   let parsed := parseEnglishStep surface concepts
   let hyps := goal?.map (·.hypotheses) |>.getD #[]
   let target := goal?.map (fun g => normFormula g.targetLean) |>.getD ""
@@ -258,8 +274,20 @@ def formalizeEnglishStep (surface : String) (goal? : Option GoalContext)
             let hNew := name?.getD (freshHypName "hB" hyps)
             return mkElaborated s!"have {hNew} : {normProp} := inter_subset_right {a} {b}"
               s!"Apply inter_subset_right to {a} and {b}" "Applies the demo theorem inter_subset_right"
+      if hasSubstr rLow "inter_subset_inter_comm" then
+        if let some (lhs, _) := splitTopBinary normProp "⊆" then
+          if let some (a, b) := splitTopBinary lhs "∩" then
+            if normProp == target && name?.isNone then
+              return mkElaborated s!"exact inter_subset_inter_comm {a} {b}"
+                s!"Conclude by inter_subset_inter_comm {a} {b}" "Closes the goal directly"
+            let hNew := name?.getD (freshHypName "h" hyps)
+            return mkElaborated s!"have {hNew} : {normProp} := inter_subset_inter_comm {a} {b}"
+              s!"Apply inter_subset_inter_comm to {a} and {b}" "Applies inter_subset_inter_comm"
       if hasSubstr rLow "subset_inter" then
         if let some (h1, h2) := findSubsetInterPair hyps normProp then
+          if normProp == target && name?.isNone then
+            return mkElaborated s!"exact subset_inter {h1.name} {h2.name}"
+              s!"Conclude by subset_inter {h1.name} {h2.name}" "Combines both subset hypotheses to close the goal"
           let hNew := name?.getD (freshHypName "h" hyps)
           return mkElaborated s!"have {hNew} : {normProp} := subset_inter {h1.name} {h2.name}"
             "Apply subset_inter" "Combines both subset hypotheses"
@@ -289,11 +317,11 @@ def formalizeEnglishStep (surface : String) (goal? : Option GoalContext)
     -- 4. Check if `normProp` is `A ∩ B ⊆ A` or `A ∩ B ⊆ B` without explicit theorem name
     if let some (lhs, rhs) := splitTopBinary normProp "⊆" then
       if let some (a, b) := splitTopBinary lhs "∩" then
-        if normFormula rhs == normFormula a then
+        if normFormula rhs == normFormula a && hasTheoremInEnv env? `inter_subset_left then
           let hNew := name?.getD (freshHypName "hA" hyps)
           return mkElaborated s!"have {hNew} : {normProp} := inter_subset_left {a} {b}"
             "Apply inter_subset_left" "Intersection is a subset of its left operand"
-        if normFormula rhs == normFormula b then
+        if normFormula rhs == normFormula b && hasTheoremInEnv env? `inter_subset_right then
           let hNew := name?.getD (freshHypName "hB" hyps)
           return mkElaborated s!"have {hNew} : {normProp} := inter_subset_right {a} {b}"
             "Apply inter_subset_right" "Intersection is a subset of its right operand"
@@ -305,9 +333,15 @@ def formalizeEnglishStep (surface : String) (goal? : Option GoalContext)
         s!"Record {normProp} from {h.name}" "Directly from an existing hypothesis"
 
     if let some r := reason? then
+      let rTrim := r.trimAscii.toString
       let hNew := name?.getD (freshHypName "h" hyps)
-      return mkElaborated s!"have {hNew} : {normProp} := {r}"
-        s!"Derive {normProp} using {r}" "Uses the cited justification"
+      if isValidLeanIdent rTrim then
+        return mkElaborated s!"have {hNew} : {normProp} := {rTrim}"
+          s!"Derive {normProp} using {rTrim}" "Uses the cited justification"
+      else if let some h := findHypByType hyps (normFormula rTrim) then
+        return mkElaborated s!"have {hNew} : {normProp} := by\n    sorry"
+          s!"Introduce intermediate claim {normProp} from {h.name}"
+          "Opens a subgoal to justify this step" (isSorry := true)
 
     -- 6. Honest sub-claim with `sorry` if no deterministic proof term was matched
     let hNew := name?.getD (freshHypName "h" hyps)
@@ -407,7 +441,8 @@ def formalizeEnglishStep (surface : String) (goal? : Option GoalContext)
 
 /-- Generates ranked, context-aware English proof step suggestions tailored to the live
 `GoalContext` (powers the NNG-inspired English typewriter autocomplete). -/
-def suggestEnglishSteps (goal? : Option GoalContext) (prefixFilter : String := "") :
+def suggestEnglishSteps (goal? : Option GoalContext) (prefixFilter : String := "")
+    (env? : Option Environment := none) :
     Array EnglishSuggestion := Id.run do
   let mut out : Array EnglishSuggestion := #[]
   let some g := goal? | return #[
@@ -447,42 +482,46 @@ def suggestEnglishSteps (goal? : Option GoalContext) (prefixFilter : String := "
       detail := s!"To prove {lhs} ⊆ {rhs}, show every element of {lhs} belongs to {rhs}."
     }
     -- If target is `C ⊆ A ∩ B` and we already have `C ⊆ A` and `C ⊆ B`
-    if let some (h1, h2) := findSubsetInterPair hyps target then
-      out := out.push {
-        id := "apply-subset-inter"
-        label := "Combine both inclusions (subset_inter)"
-        english := s!"By `subset_inter`, {formatCanonicalMath target}."
-        leanPreview := s!"exact subset_inter {h1.name} {h2.name}"
-        category := "conclude"
-        detail := s!"Uses {h1.name} and {h2.name} to conclude {target}."
-      }
-    -- If target is `A ∩ B ⊆ B ∩ A` → suggest inter_subset_left / inter_subset_right / inter_subset_inter_comm
+    if hasTheoremInEnv env? `subset_inter then
+      if let some (h1, h2) := findSubsetInterPair hyps target then
+        out := out.push {
+          id := "apply-subset-inter"
+          label := "Combine both inclusions (subset_inter)"
+          english := s!"Hence {formatCanonicalMath target} by `subset_inter`."
+          leanPreview := s!"exact subset_inter {h1.name} {h2.name}"
+          category := "conclude"
+          detail := s!"Uses {h1.name} and {h2.name} to conclude {target}."
+        }
+    -- If target is `A ∩ B ⊆ B ∩ A` → suggest in-scope intersection lemmas only
     if let (some (a1, b1), some (b2, a2)) := (splitTopBinary lhs "∩", splitTopBinary rhs "∩") then
       if normFormula a1 == normFormula a2 && normFormula b1 == normFormula b2 then
-        out := out.push {
-          id := "derive-inter-left"
-          label := s!"Note {a1} ∩ {b1} ⊆ {a1}"
-          english := s!"By `inter_subset_left`, {formatCanonicalMath s!"{a1} ∩ {b1} ⊆ {a1}"}."
-          leanPreview := s!"have {freshHypName "hA" hyps} : {a1} ∩ {b1} ⊆ {a1} := inter_subset_left {a1} {b1}"
-          category := "derive"
-          detail := "Use the left-intersection inclusion lemma."
-        }
-        out := out.push {
-          id := "derive-inter-right"
-          label := s!"Note {a1} ∩ {b1} ⊆ {b1}"
-          english := s!"By `inter_subset_right`, {formatCanonicalMath s!"{a1} ∩ {b1} ⊆ {b1}"}."
-          leanPreview := s!"have {freshHypName "hB" hyps} : {a1} ∩ {b1} ⊆ {b1} := inter_subset_right {a1} {b1}"
-          category := "derive"
-          detail := "Use the right-intersection inclusion lemma."
-        }
-        out := out.push {
-          id := "conclude-inter-comm-sub"
-          label := "Apply inter_subset_inter_comm"
-          english := s!"By `inter_subset_inter_comm`, {formatCanonicalMath target}."
-          leanPreview := s!"exact inter_subset_inter_comm {a1} {b1}"
-          category := "conclude"
-          detail := "Closes the inclusion directly using inter_subset_inter_comm."
-        }
+        if hasTheoremInEnv env? `inter_subset_left then
+          out := out.push {
+            id := "derive-inter-left"
+            label := s!"Note {a1} ∩ {b1} ⊆ {a1}"
+            english := s!"By `inter_subset_left`, {formatCanonicalMath s!"{a1} ∩ {b1} ⊆ {a1}"}."
+            leanPreview := s!"have {freshHypName "hA" hyps} : {a1} ∩ {b1} ⊆ {a1} := inter_subset_left {a1} {b1}"
+            category := "derive"
+            detail := "Use the left-intersection inclusion lemma."
+          }
+        if hasTheoremInEnv env? `inter_subset_right then
+          out := out.push {
+            id := "derive-inter-right"
+            label := s!"Note {a1} ∩ {b1} ⊆ {b1}"
+            english := s!"By `inter_subset_right`, {formatCanonicalMath s!"{a1} ∩ {b1} ⊆ {b1}"}."
+            leanPreview := s!"have {freshHypName "hB" hyps} : {a1} ∩ {b1} ⊆ {b1} := inter_subset_right {a1} {b1}"
+            category := "derive"
+            detail := "Use the right-intersection inclusion lemma."
+          }
+        if hasTheoremInEnv env? `inter_subset_inter_comm then
+          out := out.push {
+            id := "conclude-inter-comm-sub"
+            label := "Apply inter_subset_inter_comm"
+            english := s!"Hence {formatCanonicalMath target} by `inter_subset_inter_comm`."
+            leanPreview := s!"exact inter_subset_inter_comm {a1} {b1}"
+            category := "conclude"
+            detail := "Closes the inclusion directly using inter_subset_inter_comm."
+          }
 
   -- 3. If target is `A = B` → suggest extensionality or reflexivity
   if let some (lhs, rhs) := splitTopBinary target "=" then
@@ -606,12 +645,33 @@ def suggestEnglishSteps (goal? : Option GoalContext) (prefixFilter : String := "
 private def leadingIndent (line : String) : String :=
   String.ofList (line.toList.takeWhile (fun c => c == ' ' || c == '\t'))
 
+/-- Strips a trailing `-- ...` line comment from a single Lean line. -/
+private def stripLineComment (line : String) : String :=
+  match line.splitOn "--" with
+  | head :: _ => head.trimAscii.toString
+  | [] => ""
+
+/-- Detects whether `line` is a `sorry` placeholder, returning `(bulletPrefix?, bodyIndent)` when so.
+For example, `"  · sorry"` returns `some (some "  · ", "    ")` and `"  sorry"` returns `some (none, "  ")`. -/
+def detectSorryLine (line : String) : Option (Option String × String) :=
+  let ind := leadingIndent line
+  let code := stripLineComment line
+  if code == "sorry" then
+    some (none, if ind.isEmpty then "  " else ind)
+  else if code.startsWith "·" then
+    let rest := (code.drop 1).trimAscii.toString
+    if rest == "sorry" then
+      some (some (ind ++ "· "), ind ++ "  ")
+    else none
+  else if code.startsWith "." then
+    let rest := (code.drop 1).trimAscii.toString
+    if rest == "sorry" then
+      some (some (ind ++ ". "), ind ++ "  ")
+    else none
+  else none
+
 /-- Splices `tacticCode` into `leanSource` at 0-based `targetLine`, preserving all surrounding
-lines, comments, and formatting:
-* If `mode == "replace"`, replaces lines `[targetLine .. endLine]` with indented `tacticCode`.
-* If `mode == "delete"`, deletes lines `[targetLine .. endLine]`.
-* Otherwise (`"insert"`): if `targetLine` is a `sorry` line, replaces that `sorry` in place;
-  else inserts `tacticCode` right after `targetLine` with matching indentation. -/
+lines, comments, bullet prefixes (`·`), and formatting. -/
 def spliceLeanStep (leanSource : String) (targetLine : Nat) (endLine : Nat)
     (tacticCode : String) (mode : String := "insert") : String := Id.run do
   let lines := (leanSource.splitOn "\n").toArray
@@ -619,28 +679,41 @@ def spliceLeanStep (leanSource : String) (targetLine : Nat) (endLine : Nat)
   let idx := min targetLine (lines.size - 1)
   let endIdx := max idx (min endLine (lines.size - 1))
   let curLine := lines[idx]!
-  let baseIndent :=
-    let ind := leadingIndent curLine
-    if ind.isEmpty && (curLine.trimAscii.toString.endsWith ":= by" || curLine.trimAscii.toString.endsWith "by") then
-      "  "
+  let ind := leadingIndent curLine
+  let trimmed := stripLineComment curLine
+  let bulletIndent :=
+    if trimmed.startsWith "·" || trimmed.startsWith "." then ind ++ "  "
     else if ind.isEmpty then "  "
     else ind
-  let indentedNew : Array String :=
-    (tacticCode.splitOn "\n").toArray.map fun l =>
-      if l.trimAscii.toString.isEmpty then "" else baseIndent ++ l
+  let indentWith (firstPrefix : String) (contIndent : String) : Array String :=
+    let rawLines := (tacticCode.splitOn "\n").toArray
+    rawLines.mapIdx fun i l =>
+      if l.trimAscii.toString.isEmpty then ""
+      else if i == 0 then firstPrefix ++ l
+      else contIndent ++ l
   let before := lines.extract 0 idx
   let after := lines.extract (endIdx + 1) lines.size
   if mode == "delete" then
     return "\n".intercalate (before ++ after).toList
   else if mode == "replace" then
-    return "\n".intercalate (before ++ indentedNew ++ after).toList
+    let replacement :=
+      if trimmed.startsWith "·" then indentWith (ind ++ "· ") (ind ++ "  ")
+      else if trimmed.startsWith "." then indentWith (ind ++ ". ") (ind ++ "  ")
+      else indentWith bulletIndent bulletIndent
+    return "\n".intercalate (before ++ replacement ++ after).toList
   else
-    -- Insert mode: if the target line is a lone `sorry`, replace it cleanly!
-    if curLine.trimAscii.toString == "sorry" then
-      return "\n".intercalate (before ++ indentedNew ++ after).toList
-    else
+    -- Insert mode: if the target line is a `sorry` or `· sorry` line, replace `sorry` in place!
+    match detectSorryLine curLine with
+    | some (some bPrefix, bodyInd) =>
+      let replacement := indentWith bPrefix bodyInd
+      return "\n".intercalate (before ++ replacement ++ after).toList
+    | some (none, bodyInd) =>
+      let replacement := indentWith bodyInd bodyInd
+      return "\n".intercalate (before ++ replacement ++ after).toList
+    | none =>
+      let inserted := indentWith bulletIndent bulletIndent
       let upto := lines.extract 0 (idx + 1)
       let rest := lines.extract (idx + 1) lines.size
-      return "\n".intercalate (upto ++ indentedNew ++ rest).toList
+      return "\n".intercalate (upto ++ inserted ++ rest).toList
 
 end Distill.Bidirectional

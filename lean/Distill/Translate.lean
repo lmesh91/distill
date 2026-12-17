@@ -499,16 +499,25 @@ structure ApplyEnglishStepResult where
 
 /-- Formalizes a single English proof step in the live goal context at `(line, character)` and
 produces a localized, source-preserving Lean edit. -/
+private def sourceLineIsSorry (source : String) (line : Nat) : Bool :=
+  let lines := (source.splitOn "\n").toArray
+  match lines[line]? with
+  | some l => (detectSorryLine l).isSome
+  | none => false
+
 def applyEnglishStepInTrees (trees : Array InfoTree) (source : String)
     (params : ApplyEnglishStepParams) : IO ApplyEnglishStepResult := do
   let goalRes ← goalAtTrees trees params.line params.character
-  -- Prefer the active goal after the current line (or before if replacing/on `sorry`)
+  -- Prefer `goalsBefore` when replacing or targeting a `sorry` / `· sorry` line
+  let preferBefore := params.mode == "replace" || sourceLineIsSorry source params.line
   let activeGoal? :=
-    if params.mode == "replace" then goalRes.goalsBefore[0]? <|> goalRes.goalsAfter[0]?
+    if preferBefore then goalRes.goalsBefore[0]? <|> goalRes.goalsAfter[0]?
     else goalRes.goalsAfter[0]? <|> goalRes.goalsBefore[0]?
+  let env? : Option Environment :=
+    (trees.reverse.findSome? (commandContext? ·)).map (·.env)
   let concepts : Array ConceptSpec :=
-    match trees.reverse.findSome? (commandContext? ·) with
-    | some ctx => allConceptSpecs ctx.env
+    match env? with
+    | some env => allConceptSpecs env
     | none => #[]
   if params.mode == "delete" then
     let updated := spliceLeanStep source params.line (params.endLine?.getD params.line) "" "delete"
@@ -520,7 +529,7 @@ def applyEnglishStepInTrees (trees : Array InfoTree) (source : String)
     }
     return { intent, leanSnippet? := some "", updatedLean? := some updated, conflicts := #[] }
   let intent := formalizeEnglishStep params.english activeGoal? { id := params.nodeId }
-    params.selectedCandidateId? concepts
+    params.selectedCandidateId? concepts env?
   match intent.elaboration with
   | .elaborated code =>
     let updated := spliceLeanStep source params.line (params.endLine?.getD params.line) code params.mode
@@ -572,11 +581,16 @@ structure SuggestEnglishResult where
   deriving Inhabited, Repr, FromJson, ToJson
 
 /-- Computes context-aware English proof step suggestions for the live goal at `(line, character)`. -/
-def suggestEnglishInTrees (trees : Array InfoTree) (params : SuggestEnglishParams) :
+def suggestEnglishInTrees (trees : Array InfoTree) (source : String) (params : SuggestEnglishParams) :
     IO SuggestEnglishResult := do
   let goalRes ← goalAtTrees trees params.line params.character
-  let activeGoal? := goalRes.goalsAfter[0]? <|> goalRes.goalsBefore[0]?
-  let suggestions := suggestEnglishSteps activeGoal? params.prefixFilter
+  let preferBefore := sourceLineIsSorry source params.line
+  let activeGoal? :=
+    if preferBefore then goalRes.goalsBefore[0]? <|> goalRes.goalsAfter[0]?
+    else goalRes.goalsAfter[0]? <|> goalRes.goalsBefore[0]?
+  let env? : Option Environment :=
+    (trees.reverse.findSome? (commandContext? ·)).map (·.env)
+  let suggestions := suggestEnglishSteps activeGoal? params.prefixFilter env?
   return { goal? := activeGoal?, suggestions }
 
 /-- RPC method powering context-aware autocomplete in the English proof typewriter. -/
@@ -584,8 +598,9 @@ def suggestEnglishInTrees (trees : Array InfoTree) (params : SuggestEnglishParam
 def suggestEnglishStepsRpc (params : SuggestEnglishParams) :
     RequestM (RequestTask SuggestEnglishResult) := do
   let doc ← RequestM.readDoc
+  let source := doc.meta.text.source
   RequestM.mapTaskCostly doc.cmdSnaps.waitAll fun (snaps, _) =>
-    suggestEnglishInTrees (snaps.toArray.map (·.infoTree)) params
+    suggestEnglishInTrees (snaps.toArray.map (·.infoTree)) source params
 
 structure ComposeDeclParams where
   kind : ComposedDeclKind
