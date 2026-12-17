@@ -1,6 +1,6 @@
 import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 export type ProjectFileNode = {
@@ -12,6 +12,7 @@ export type ProjectFileNode = {
 
 const LEAN_ROOT = path.resolve(process.cwd(), 'lean');
 const IGNORED_DIRS = new Set(['.lake', '.git', 'node_modules', 'build']);
+const MAX_FILE_BYTES = 1_048_576; // 1 MiB
 
 async function walkLeanDir(absDir: string, relDir: string): Promise<ProjectFileNode[]> {
 	const entries = await readdir(absDir, { withFileTypes: true });
@@ -36,6 +37,14 @@ async function walkLeanDir(absDir: string, relDir: string): Promise<ProjectFileN
 	return nodes;
 }
 
+function hasForbiddenSegment(relPath: string): boolean {
+	const segments = relPath.split(/[\\/]+/);
+	return segments.some(
+		(seg) =>
+			seg === '' || seg === '.' || seg === '..' || seg.startsWith('.') || IGNORED_DIRS.has(seg)
+	);
+}
+
 export const GET: RequestHandler = async ({ url }) => {
 	const requested = url.searchParams.get('path');
 	if (!requested) {
@@ -47,8 +56,8 @@ export const GET: RequestHandler = async ({ url }) => {
 		}
 	}
 
-	// Strictly prevent path traversal and restrict to `.lean` files inside `lean/`
-	if (!requested.endsWith('.lean') || requested.includes('\0')) {
+	// Strictly prevent path traversal, hidden/ignored directories, and symlink escapes
+	if (!requested.endsWith('.lean') || requested.includes('\0') || hasForbiddenSegment(requested)) {
 		throw error(400, 'Invalid Lean file path');
 	}
 	const resolved = path.resolve(LEAN_ROOT, requested);
@@ -56,9 +65,14 @@ export const GET: RequestHandler = async ({ url }) => {
 		throw error(403, 'Path outside Lean project root');
 	}
 	try {
-		const info = await stat(resolved);
+		const [realRoot, realTarget] = await Promise.all([realpath(LEAN_ROOT), realpath(resolved)]);
+		if (realTarget !== realRoot && !realTarget.startsWith(realRoot + path.sep)) {
+			throw error(403, 'Symlink target outside Lean project root');
+		}
+		const info = await stat(realTarget);
 		if (!info.isFile()) throw error(404, 'Not a file');
-		const content = await readFile(resolved, 'utf8');
+		if (info.size > MAX_FILE_BYTES) throw error(413, 'Lean file exceeds maximum allowed size');
+		const content = await readFile(realTarget, 'utf8');
 		return json({ path: requested, content });
 	} catch (err) {
 		if (err && typeof err === 'object' && 'status' in err) throw err;

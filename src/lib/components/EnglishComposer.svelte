@@ -113,7 +113,7 @@
 		margin: 8px 12px 12px;
 		padding: 12px;
 		border: 1px solid var(--color-border);
-		border-radius: var(--radius-md);
+		border-radius: var(--radius);
 		background: var(--color-surface);
 		display: flex;
 		flex-direction: column;
@@ -153,9 +153,9 @@
 	}
 
 	.kind-tab.active {
-		background: var(--color-accent, #2563eb);
-		border-color: var(--color-accent, #2563eb);
-		color: #fff;
+		background: var(--color-brand);
+		border-color: var(--color-brand);
+		color: var(--color-text-on-brand);
 	}
 
 	.field {
@@ -198,8 +198,8 @@
 		font-size: 0.8rem;
 		border: none;
 		border-radius: var(--radius-sm);
-		background: var(--color-accent, #2563eb);
-		color: #fff;
+		background: var(--color-brand);
+		color: var(--color-text-on-brand);
 		font-weight: 600;
 		cursor: pointer;
 	}

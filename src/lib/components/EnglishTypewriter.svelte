@@ -25,7 +25,7 @@
 		busy?: boolean;
 		lastResult?: ApplyEnglishStepResult | null;
 		placeholder?: string;
-		onsubmit: (english: string) => void;
+		onsubmit: (english: string) => void | Promise<boolean>;
 		onselectCandidate?: (english: string, candidateId: string) => void;
 		oninsertGap?: () => void;
 		onqueryChange?: (query: string) => void;
@@ -58,13 +58,15 @@
 		lastResult?.intent.elaboration.kind === 'unresolved' ? lastResult.intent.elaboration.hint : null
 	);
 
-	function submitCurrent() {
+	async function submitCurrent() {
 		const trimmed = inputText.trim();
 		if (!trimmed || busy) return;
-		onsubmit(trimmed);
-		inputText = '';
 		dropdownOpen = false;
 		activeIdx = 0;
+		const ok = await onsubmit(trimmed);
+		if (ok !== false) {
+			inputText = '';
+		}
 	}
 
 	function applySuggestion(s: EnglishSuggestion) {
@@ -268,7 +270,7 @@
 		margin-top: 10px;
 		padding: 10px 12px;
 		border: 1px solid var(--color-border-subtle);
-		border-radius: var(--radius-md);
+		border-radius: var(--radius);
 		background: var(--color-surface-sunken);
 		display: flex;
 		flex-direction: column;
@@ -288,7 +290,7 @@
 		font-weight: 700;
 		text-transform: uppercase;
 		letter-spacing: 0.06em;
-		color: var(--color-accent, #2563eb);
+		color: var(--color-brand);
 	}
 
 	.goal-expr {
@@ -334,7 +336,7 @@
 		width: 100%;
 		padding: 8px 10px;
 		font-size: 0.9rem;
-		font-family: var(--font-serif, inherit);
+		font-family: var(--font-reading);
 		border: 1px solid var(--color-border);
 		border-radius: var(--radius-sm);
 		background: var(--color-surface);
@@ -342,16 +344,16 @@
 	}
 
 	.step-input:focus {
-		outline: 2px solid color-mix(in srgb, var(--color-accent, #2563eb) 35%, transparent);
-		border-color: var(--color-accent, #2563eb);
+		outline: 2px solid color-mix(in srgb, var(--color-brand) 35%, transparent);
+		border-color: var(--color-brand);
 	}
 
 	.run-btn {
 		padding: 0 14px;
 		border: none;
 		border-radius: var(--radius-sm);
-		background: var(--color-accent, #2563eb);
-		color: #fff;
+		background: var(--color-brand);
+		color: var(--color-text-on-brand);
 		font-size: 0.84rem;
 		font-weight: 600;
 		cursor: pointer;
@@ -374,7 +376,7 @@
 		padding: 4px;
 		background: var(--color-surface);
 		border: 1px solid var(--color-border);
-		border-radius: var(--radius-md);
+		border-radius: var(--radius);
 		box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
 		max-height: 240px;
 		overflow-y: auto;
@@ -397,7 +399,7 @@
 
 	.ac-item:hover,
 	.ac-item.selected {
-		background: color-mix(in srgb, var(--color-accent, #2563eb) 12%, transparent);
+		background: color-mix(in srgb, var(--color-brand) 12%, transparent);
 	}
 
 	.ac-main {
@@ -450,7 +452,7 @@
 	}
 
 	.sym-btn:hover {
-		border-color: var(--color-accent, #2563eb);
+		border-color: var(--color-brand);
 	}
 
 	.hint-key {
@@ -478,8 +480,8 @@
 	}
 
 	.chip-btn:hover {
-		border-color: var(--color-accent, #2563eb);
-		background: color-mix(in srgb, var(--color-accent, #2563eb) 8%, var(--color-surface));
+		border-color: var(--color-brand);
+		background: color-mix(in srgb, var(--color-brand) 8%, var(--color-surface));
 	}
 
 	.chip-lean {
@@ -494,13 +496,13 @@
 	}
 
 	.intent-card.ambiguous {
-		background: color-mix(in srgb, #d97706 10%, var(--color-surface));
-		border: 1px solid color-mix(in srgb, #d97706 35%, transparent);
+		background: var(--color-warning-soft);
+		border: 1px solid var(--color-warning);
 	}
 
 	.intent-card.unresolved {
-		background: color-mix(in srgb, #dc2626 8%, var(--color-surface));
-		border: 1px solid color-mix(in srgb, #dc2626 30%, transparent);
+		background: var(--color-error-soft);
+		border: 1px solid var(--color-error);
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
@@ -535,7 +537,7 @@
 	}
 
 	.cand-btn:hover {
-		border-color: var(--color-accent, #2563eb);
+		border-color: var(--color-brand);
 	}
 
 	.cand-expl {

@@ -245,7 +245,7 @@
 		min-height: 0;
 		background: var(--color-surface);
 		border: 1px solid var(--color-border-subtle);
-		border-radius: var(--radius-md);
+		border-radius: var(--radius);
 		overflow: hidden;
 	}
 
@@ -346,8 +346,8 @@
 	}
 
 	.file-row.active {
-		background: color-mix(in srgb, var(--color-accent, #2563eb) 14%, transparent);
-		color: var(--color-accent, #2563eb);
+		background: color-mix(in srgb, var(--color-brand) 14%, transparent);
+		color: var(--color-brand);
 		font-weight: 600;
 	}
 
@@ -388,8 +388,8 @@
 		padding: 6px 8px;
 		font-size: 0.78rem;
 		border-radius: var(--radius-sm);
-		background: color-mix(in srgb, #dc2626 10%, transparent);
-		color: #b91c1c;
+		background: var(--color-error-soft);
+		color: var(--color-error);
 	}
 
 	.sr-only {

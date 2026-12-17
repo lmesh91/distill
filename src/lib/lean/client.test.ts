@@ -289,3 +289,71 @@ test('Distill.inspect normalizes structured declarations, atoms, and rejects sta
 
 	client.dispose();
 });
+
+test('applyEnglishStep sends non-?-suffixed Option keys and normalizes responses', async () => {
+	const sent: { id?: number; method: string; params: Record<string, unknown> }[] = [];
+	const socket = {
+		readyState: WebSocket.OPEN,
+		onopen: null,
+		onmessage: null,
+		onclose: null,
+		onerror: null,
+		send: (data: string) => sent.push(JSON.parse(data)),
+		close: () => {}
+	} as unknown as WebSocket;
+	const receive = (message: unknown) =>
+		socket.onmessage?.call(socket, new MessageEvent('message', { data: JSON.stringify(message) }));
+	const client = connectLean(socket, 'theorem t : True := by\n  sorry', {
+		onstatus: () => {},
+		ondiagnostics: () => {},
+		oninspection: () => {}
+	});
+	socket.onopen?.call(socket, new Event('open'));
+	receive({ id: 0, result: {} });
+	const rpcConnect = sent.find((m) => m.method === '$/lean/rpc/connect');
+	assert.ok(rpcConnect?.id);
+	receive({ id: rpcConnect.id, result: { sessionId: '42' } });
+
+	const applyPromise = client.applyEnglishStep({
+		english: 'By definition.',
+		line: 1,
+		endLine: 3,
+		character: 2,
+		mode: 'replace',
+		selectedCandidateId: 'def-subset'
+	});
+	const rpcCall = sent.find(
+		(m) => m.method === '$/lean/rpc/call' && m.params.method === 'Distill.applyEnglishStep'
+	);
+	assert.ok(rpcCall?.id);
+	const rpcParams = rpcCall.params.params as Record<string, unknown>;
+	assert.equal(rpcParams.endLine, 3);
+	assert.equal(rpcParams.selectedCandidateId, 'def-subset');
+	assert.equal('endLine?' in rpcParams, false);
+	assert.equal('selectedCandidateId?' in rpcParams, false);
+
+	receive({
+		id: rpcCall.id,
+		result: {
+			intent: {
+				nodeId: { id: 0 },
+				surface: 'By definition.',
+				candidates: [],
+				elaboration: { kind: 'elaborated', leanCode: 'intro x hx' },
+				status: {
+					origin: 'userAuthored',
+					interpretation: 'confirmed',
+					verification: 'unverified',
+					correspondence: 'verified'
+				}
+			},
+			leanSnippet: 'intro x hx',
+			updatedLean: 'theorem t : True := by\n  intro x hx',
+			conflicts: []
+		}
+	});
+	const res = await applyPromise;
+	assert.equal(res?.updatedLean, 'theorem t : True := by\n  intro x hx');
+	assert.equal(res?.intent.elaboration.kind, 'elaborated');
+	client.dispose();
+});

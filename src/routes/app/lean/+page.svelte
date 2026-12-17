@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import LeanEditor from '$lib/components/LeanEditor.svelte';
 	import LeanResults from '$lib/components/LeanResults.svelte';
 	import ProjectExplorer from '$lib/components/ProjectExplorer.svelte';
@@ -12,6 +12,7 @@
 		DocumentInspection,
 		EnglishSuggestion,
 		GoalAtResult,
+		GoalContext,
 		InteractiveDecl,
 		InteractiveStep,
 		LineTranslation,
@@ -80,7 +81,7 @@ def DisjointSets {α : Type} (A B : Set α) : Prop :=
 
 distill_concept DisjointSets where
   name := "disjoint"
-  notation := "A \\perp B"
+  notation := "\\perp"
   definition := "two sets are disjoint when no element belongs to both"
   phrases := ["are disjoint", "disjoint"]
 
@@ -158,11 +159,19 @@ theorem two_plus_two : 2 + 2 = 4 := by
 
 	// Bidirectional English authoring state (sandbox-only)
 	let suggestions = $state<EnglishSuggestion[]>([]);
+	let typewriterGoal = $state<GoalContext | null>(null);
 	let typewriterBusy = $state(false);
 	let lastEnglishResult = $state<ApplyEnglishStepResult | null>(null);
-	let leanRevision = $state(0);
 	let syncConflictNotice = $state<string | null>(null);
-	let pendingEnglishRevision = $state<number | null>(null);
+	// Plain non-reactive revision counters (never trigger $effect loops)
+	let leanRevision = 0;
+	let pendingEnglishRevision: number | null = null;
+	let pendingEditTarget: {
+		mode: 'insert' | 'replace';
+		line: number;
+		endLine?: number;
+		character: number;
+	} | null = null;
 
 	let leanEditor = $state<LeanEditor>();
 	let proofView = $state<ProofView>();
@@ -172,26 +181,33 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		hoveredSpans.length > 0 ? hoveredSpans : (selectedStep?.leanSpans ?? [])
 	);
 
-	const activeGoal = $derived(goalAt?.goalsBefore[0] ?? goalAt?.goalsAfter[0] ?? null);
+	const activeGoal = $derived(
+		typewriterGoal ?? goalAt?.goalsAfter[0] ?? goalAt?.goalsBefore[0] ?? null
+	);
 
 	let goalTimer: ReturnType<typeof setTimeout> | undefined;
 	let goalReqSeq = 0;
 	let suggestSeq = 0;
 
-	/** Find the best 0-based line to target inside a proof declaration (preferring `sorry`, else last line). */
-	function targetLineForDecl(decl: InteractiveDecl): { line: number; replaceLine: boolean } {
+	/** Find the best 0-based line & column to target inside a proof declaration (preferring `sorry`). */
+	function targetLineForDecl(decl: InteractiveDecl): {
+		line: number;
+		character: number;
+		isSorry: boolean;
+	} {
 		const lines = code.split('\n');
 		const start = Math.max(0, decl.span.startLine);
 		const end = Math.min(lines.length - 1, decl.span.endLine);
 		for (let i = start; i <= end; i++) {
-			if (/\bsorry\b/.test(lines[i])) {
-				return { line: i, replaceLine: false };
+			const col = lines[i].search(/\bsorry\b/);
+			if (col >= 0) {
+				return { line: i, character: col, isSorry: true };
 			}
 		}
 		if (cursorPos.line >= start && cursorPos.line <= end) {
-			return { line: cursorPos.line, replaceLine: false };
+			return { line: cursorPos.line, character: cursorPos.character, isSorry: false };
 		}
-		return { line: end, replaceLine: false };
+		return { line: end, character: 2, isSorry: false };
 	}
 
 	async function refreshSuggestionsAt(line: number, character = 0) {
@@ -200,6 +216,7 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		const res = await leanEditor.suggestEnglishSteps(line, character, '');
 		if (seq !== suggestSeq || !res) return;
 		suggestions = res.suggestions;
+		typewriterGoal = res.goal;
 	}
 
 	function refreshGoalAt(line: number, character: number, immediate = false) {
@@ -240,52 +257,67 @@ theorem two_plus_two : 2 + 2 = 4 := by
 
 	function handleFocusDecl(decl: InteractiveDecl) {
 		const target = targetLineForDecl(decl);
-		cursorPos = { line: target.line, character: 2 };
+		cursorPos = { line: target.line, character: target.character };
 		lastEnglishResult = null;
+		pendingEditTarget = null;
 		if (langMode !== 'english') {
-			leanEditor?.goTo(target.line, 2);
+			leanEditor?.goTo(target.line, target.character);
 		}
-		refreshGoalAt(target.line, 2, true);
+		refreshGoalAt(target.line, target.character, true);
 	}
 
 	async function handleSubmitEnglishStep(
 		decl: InteractiveDecl,
 		english: string,
 		chosenCandidateId?: string
-	) {
-		if (!leanEditor || typewriterBusy) return;
-		const target = targetLineForDecl(decl);
+	): Promise<boolean> {
+		if (!leanEditor || typewriterBusy) return false;
+		const fallbackTarget = targetLineForDecl(decl);
+		const useEditTarget = chosenCandidateId !== undefined && pendingEditTarget !== null;
+		const targetLine = useEditTarget ? pendingEditTarget!.line : fallbackTarget.line;
+		const targetEndLine = useEditTarget ? pendingEditTarget!.endLine : undefined;
+		const targetChar = useEditTarget ? pendingEditTarget!.character : fallbackTarget.character;
+		const targetMode = useEditTarget ? pendingEditTarget!.mode : 'insert';
 		typewriterBusy = true;
 		syncConflictNotice = null;
 		const startRev = leanRevision;
 		try {
 			const res = await leanEditor.applyEnglishStep({
 				english,
-				line: target.line,
-				character: 2,
-				mode: target.replaceLine ? 'replace' : 'insert',
+				line: targetLine,
+				endLine: targetEndLine,
+				character: targetChar,
+				mode: targetMode,
 				selectedCandidateId: chosenCandidateId
 			});
-			if (!res) return;
+			if (!res) return false;
 			if (leanRevision !== startRev) {
 				syncConflictNotice =
 					'Lean source changed while translating your English step. Review and re-apply if needed.';
-				return;
+				return false;
 			}
 			lastEnglishResult = res;
 			if (res.intent.elaboration.kind === 'ambiguous') {
 				pendingEnglishRevision = leanRevision;
-			} else {
-				pendingEnglishRevision = null;
+				if (!useEditTarget) pendingEditTarget = null;
+				return false;
 			}
+			pendingEnglishRevision = null;
+			pendingEditTarget = null;
 			if (res.updatedLean !== null) {
 				code = res.updatedLean;
-				const nextLine = Math.min(target.line + 1, res.updatedLean.split('\n').length - 1);
+				const totalLines = res.updatedLean.split('\n').length;
+				const nextLine =
+					fallbackTarget.isSorry || targetMode === 'replace'
+						? Math.min(targetLine, totalLines - 1)
+						: Math.min(targetLine + 1, totalLines - 1);
 				cursorPos = { line: nextLine, character: 2 };
 				if (res.intent.elaboration.kind === 'elaborated') {
 					lastEnglishResult = null;
+					return true;
 				}
 			}
+			return false;
 		} finally {
 			typewriterBusy = false;
 		}
@@ -310,7 +342,17 @@ theorem two_plus_two : 2 + 2 = 4 := by
 			});
 			if (!res) return;
 			lastEnglishResult = res;
-			if (res.updatedLean !== null) {
+			if (res.intent.elaboration.kind === 'ambiguous') {
+				pendingEnglishRevision = leanRevision;
+				pendingEditTarget = {
+					mode: 'replace',
+					line: span.startLine,
+					endLine: span.endLine,
+					character: span.startChar
+				};
+			} else if (res.updatedLean !== null) {
+				pendingEnglishRevision = null;
+				pendingEditTarget = null;
 				code = res.updatedLean;
 				cursorPos = { line: span.startLine, character: span.startChar };
 				if (res.intent.elaboration.kind === 'elaborated') {
@@ -328,11 +370,14 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		const lines = code.split('\n');
 		const start = Math.max(0, span.startLine);
 		const end = Math.min(lines.length - 1, span.endLine);
+		const curLine = lines[start] ?? '';
 		const prevLine = lines[start - 1] ?? '';
 		const nextLine = lines[end + 1] ?? '';
-		// If removing this line would leave a `:= by` block empty, leave a `sorry` placeholder.
+		const bulletMatch = curLine.match(/^(\s*)([·.])\s+/);
 		const wouldEmptyBy = /:=\s*by\s*$/.test(prevLine) && nextLine.trim() === '';
-		if (wouldEmptyBy) {
+		if (bulletMatch) {
+			lines.splice(start, end - start + 1, `${bulletMatch[1]}${bulletMatch[2]} sorry`);
+		} else if (wouldEmptyBy) {
 			lines.splice(start, end - start + 1, '  sorry');
 		} else {
 			lines.splice(start, end - start + 1);
@@ -398,15 +443,18 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		input.value = '';
 	}
 
-	// Track Lean document revisions to detect concurrent edits while disambiguating English.
+	// Track Lean document revisions without reactive self-dependency loops.
 	$effect(() => {
 		void code;
-		leanRevision += 1;
-		if (pendingEnglishRevision !== null && leanRevision !== pendingEnglishRevision) {
-			lastEnglishResult = null;
-			pendingEnglishRevision = null;
-			syncConflictNotice = 'Lean source updated; cleared pending English disambiguation.';
-		}
+		untrack(() => {
+			leanRevision += 1;
+			if (pendingEnglishRevision !== null && leanRevision !== pendingEnglishRevision) {
+				lastEnglishResult = null;
+				pendingEnglishRevision = null;
+				pendingEditTarget = null;
+				syncConflictNotice = 'Lean source updated; cleared pending English disambiguation.';
+			}
+		});
 	});
 
 	onDestroy(() => clearTimeout(goalTimer));
@@ -542,7 +590,7 @@ theorem two_plus_two : 2 + 2 = 4 := by
 								proofDecls[0];
 							if (focusDecl) {
 								const target = targetLineForDecl(focusDecl);
-								refreshGoalAt(target.line, 2, true);
+								refreshGoalAt(target.line, target.character, true);
 							} else {
 								refreshGoalAt(cursorPos.line, cursorPos.character, true);
 							}

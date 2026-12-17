@@ -657,9 +657,9 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 				mode: params.mode ?? 'insert',
 				nodeId: params.nodeId ?? 0
 			};
-			if (params.endLine !== undefined) payload['endLine?'] = params.endLine;
+			if (params.endLine !== undefined) payload.endLine = params.endLine;
 			if (params.selectedCandidateId !== undefined) {
-				payload['selectedCandidateId?'] = params.selectedCandidateId;
+				payload.selectedCandidateId = params.selectedCandidateId;
 			}
 			const raw = await rpcCall<Record<string, unknown>>('Distill.applyEnglishStep', payload);
 			return raw ? normalizeApplyEnglishResult(raw) : null;

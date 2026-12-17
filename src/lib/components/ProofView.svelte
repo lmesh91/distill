@@ -75,7 +75,7 @@
 		onscrollLine?: (line: number) => void;
 		onhoverContext?: (req: ContextHoverRequest) => void;
 		onleaveContext?: () => void;
-		onsubmitEnglishStep?: (decl: InteractiveDecl, english: string) => void;
+		onsubmitEnglishStep?: (decl: InteractiveDecl, english: string) => void | Promise<boolean>;
 		onselectCandidate?: (decl: InteractiveDecl, english: string, candidateId: string) => void;
 		oninsertGap?: (decl: InteractiveDecl) => void;
 		oneditStep?: (step: InteractiveStep, newEnglish: string) => void;
@@ -137,7 +137,7 @@
 			(d) =>
 				d.verification.hasSorry || d.verification.hasGaps || d.verification.status !== 'verified'
 		);
-		return (firstPartial ?? proofDecls[proofDecls.length - 1]).id;
+		return (firstPartial ?? proofDecls[0]).id;
 	});
 
 	// Clear cached expansions when the inspection document changes
