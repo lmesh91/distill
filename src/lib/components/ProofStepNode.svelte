@@ -30,13 +30,36 @@
 		}
 		return false;
 	}
+
+	/**
+	 * Computes the full 0-based `[startLine, endLine]` span covering `step` and all of its
+	 * descendants, so deleting a non-leaf step removes its entire subtree in Lean.
+	 */
+	export function subtreeLineRange(
+		step: InteractiveStep
+	): { startLine: number; endLine: number } | null {
+		let minStart = Infinity;
+		let maxEnd = -1;
+		const visit = (node: InteractiveStep) => {
+			for (const sp of node.leanSpans) {
+				if (sp.startLine < minStart) minStart = sp.startLine;
+				if (sp.endLine > maxEnd) maxEnd = sp.endLine;
+			}
+			for (const child of node.children) visit(child);
+		};
+		visit(step);
+		if (maxEnd < 0 || minStart === Infinity) return null;
+		return { startLine: minStart, endLine: maxEnd };
+	}
 </script>
 
 <script lang="ts">
+	import MathTextInput from '$lib/components/MathTextInput.svelte';
 	import RichText from '$lib/components/RichText.svelte';
 	import ProofStepNode from '$lib/components/ProofStepNode.svelte';
 	import type { ContextHoverRequest } from '$lib/components/ProofContextPopover.svelte';
-	import type { AtomInfo, AtomKind } from '$lib/lean/client';
+	import type { AtomInfo, AtomKind, TextPart } from '$lib/lean/client';
+	import { parseRichTextParts } from '$lib/richText/parse';
 	import type { TheoremLevelRef } from '$lib/server/levelTheorems';
 
 	let {
@@ -51,6 +74,8 @@
 		activeLine = null,
 		showContextHover = false,
 		editableEnglish = false,
+		userEnglishMap,
+		userDetailsMap,
 		ontoggleTree,
 		ontoggleDetail,
 		onhoverSpans,
@@ -58,6 +83,7 @@
 		onhoverContext,
 		onleaveContext,
 		oneditStep,
+		onrewordStep,
 		ondeleteStep,
 		resolveAtom,
 		theoremLevels
@@ -73,6 +99,8 @@
 		activeLine?: number | null;
 		showContextHover?: boolean;
 		editableEnglish?: boolean;
+		userEnglishMap?: Map<string, string>;
+		userDetailsMap?: Map<string, string[]>;
 		ontoggleTree: (stepId: string) => void;
 		ontoggleDetail: (declName: string, stepId: string) => void;
 		onhoverSpans?: (spans: RpcSpan[]) => void;
@@ -80,6 +108,7 @@
 		onhoverContext?: (req: ContextHoverRequest) => void;
 		onleaveContext?: () => void;
 		oneditStep?: (step: InteractiveStep, newEnglish: string) => void;
+		onrewordStep?: (step: InteractiveStep, declName: string, newEnglish: string) => void;
 		ondeleteStep?: (step: InteractiveStep) => void;
 		resolveAtom?: (kind: AtomKind, leanName: string, title: string) => Promise<AtomInfo | null>;
 		theoremLevels?: Record<string, TheoremLevelRef>;
@@ -87,8 +116,10 @@
 
 	let editing = $state(false);
 	let editDraft = $state('');
+	let localDetailOpen = $state(false);
 
 	const hasChildren = $derived(step.children.length > 0);
+	const isLeaf = $derived(!hasChildren && !step.hasExpansion);
 	const isTreeCollapsed = $derived(collapsedIds.has(step.id));
 	const detailSteps = $derived(expandedDetails.get(step.id));
 	const isDetailOpen = $derived(detailSteps !== undefined);
@@ -98,6 +129,17 @@
 	const endSpan = $derived(
 		step.leanSpans.length > 0 ? step.leanSpans[step.leanSpans.length - 1] : null
 	);
+	const lineKey = $derived(primarySpan ? `${declName}:${primarySpan.startLine}` : step.id);
+	const customEnglish = $derived(
+		userEnglishMap?.get(step.id) ?? (primarySpan ? userEnglishMap?.get(lineKey) : undefined)
+	);
+	const customDetails = $derived(
+		userDetailsMap?.get(step.id) ?? (primarySpan ? userDetailsMap?.get(lineKey) : undefined) ?? []
+	);
+	const displayParts: TextPart[] = $derived(
+		customEnglish ? parseRichTextParts(customEnglish) : step.text
+	);
+	const hasAnyDetails = $derived(step.hasExpansion || customDetails.length > 0);
 	const isSelected = $derived(selectedStepId === step.id);
 	const isLineActive = $derived.by(() => {
 		if (activeLine === null || step.leanSpans.length === 0) return false;
@@ -108,9 +150,7 @@
 
 	const showAfterDivider = $derived.by(() => {
 		if (!showContextHover || !endSpan) return false;
-		// Do not show a divider between English lines that map to the same Lean tactic.
 		if (nextStep && stepsShareTactic(step, nextStep)) return false;
-		// When nested children or expanded details are visible, their last step renders the trailing divider.
 		if (hasChildren && !isTreeCollapsed && step.children.some((c) => c.leanSpans.length > 0)) {
 			return false;
 		}
@@ -125,6 +165,17 @@
 		return true;
 	});
 
+	function partsToPlainSource(parts: TextPart[]): string {
+		return parts
+			.map((p) => {
+				if (p.kind === 'math') return `$${p.text}$`;
+				if (p.kind === 'code') return `\`${p.text}\``;
+				if (p.kind === 'atom') return partsToPlainSource(p.children);
+				return p.text;
+			})
+			.join('');
+	}
+
 	function emitAfterContext(event: MouseEvent | FocusEvent) {
 		if (!showContextHover || !onhoverContext || !endSpan) return;
 		const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
@@ -138,15 +189,27 @@
 
 	function startInlineEdit(event: MouseEvent) {
 		event.stopPropagation();
-		editDraft = '';
+		editDraft = customEnglish ?? partsToPlainSource(step.text);
 		editing = true;
 	}
 
-	function submitInlineEdit(event: SubmitEvent) {
-		event.preventDefault();
-		const text = editDraft.trim();
-		if (!text) return;
-		oneditStep?.(step, text);
+	function handleEditSubmit(text: string) {
+		const trimmed = text.trim();
+		if (!trimmed) return;
+		if (isLeaf && oneditStep) {
+			oneditStep(step, trimmed);
+		} else {
+			onrewordStep?.(step, declName, trimmed);
+		}
+		editing = false;
+		editDraft = '';
+	}
+
+	function handleRewordOnly(event: MouseEvent) {
+		event.stopPropagation();
+		const trimmed = editDraft.trim();
+		if (!trimmed) return;
+		onrewordStep?.(step, declName, trimmed);
 		editing = false;
 		editDraft = '';
 	}
@@ -169,6 +232,7 @@
 		onmouseleave={() => onhoverSpans?.([])}
 		onclick={() => onselectStep?.(step, declName)}
 		onkeydown={(event) => {
+			if (event.target !== event.currentTarget) return;
 			if (event.key === 'Enter' || event.key === ' ') {
 				event.preventDefault();
 				onselectStep?.(step, declName);
@@ -196,21 +260,37 @@
 
 		<div class="step-content">
 			{#if editing}
-				<form class="inline-edit-form" onsubmit={submitInlineEdit}>
-					<input
-						type="text"
-						class="inline-edit-input"
+				<div class="inline-edit-form">
+					<MathTextInput
 						bind:value={editDraft}
-						placeholder="Replace step in English…"
-						onclick={(e) => e.stopPropagation()}
-						onkeydown={(e) => {
-							e.stopPropagation();
-							if (e.key === 'Escape') editing = false;
-						}}
+						autofocus={true}
+						placeholder={isLeaf
+							? 'Edit this leaf step in English…'
+							: 'Reword this step in English…'}
+						ariaLabel={isLeaf ? 'Edit leaf step' : 'Reword non-leaf step'}
+						onsubmit={handleEditSubmit}
+						oncancel={() => (editing = false)}
 					/>
-					<button type="submit" class="inline-edit-btn" onclick={(e) => e.stopPropagation()}>
-						Replace
+					<button
+						type="button"
+						class="inline-edit-btn"
+						onclick={(e) => {
+							e.stopPropagation();
+							handleEditSubmit(editDraft);
+						}}
+					>
+						{isLeaf ? 'Apply' : 'Reword'}
 					</button>
+					{#if isLeaf && onrewordStep}
+						<button
+							type="button"
+							class="inline-edit-cancel"
+							title="Update English wording only without changing Lean"
+							onclick={handleRewordOnly}
+						>
+							Reword only
+						</button>
+					{/if}
 					<button
 						type="button"
 						class="inline-edit-cancel"
@@ -221,26 +301,28 @@
 					>
 						Cancel
 					</button>
-				</form>
+				</div>
 			{:else}
 				<span class="step-text">
-					<RichText parts={step.text} {resolveAtom} {theoremLevels} />
+					<RichText parts={displayParts} {resolveAtom} {theoremLevels} />
 				</span>
 
-				{#if step.hasExpansion}
+				{#if hasAnyDetails}
 					<button
 						type="button"
 						class="detail-toggle"
-						aria-expanded={isDetailOpen}
+						aria-expanded={isDetailOpen || localDetailOpen}
 						disabled={isDetailLoading}
 						onclick={(event) => {
 							event.stopPropagation();
-							ontoggleDetail(declName, step.id);
+							const nextOpen = !(isDetailOpen || localDetailOpen);
+							if (step.hasExpansion && isDetailOpen !== nextOpen) ontoggleDetail(declName, step.id);
+							if (customDetails.length > 0) localDetailOpen = nextOpen;
 						}}
 					>
 						{#if isDetailLoading}
 							Loading…
-						{:else if isDetailOpen}
+						{:else if isDetailOpen || localDetailOpen}
 							− Hide details
 						{:else}
 							+ Details
@@ -252,12 +334,14 @@
 
 		{#if editableEnglish && primarySpan && !editing}
 			<span class="step-actions">
-				{#if oneditStep}
+				{#if isLeaf ? oneditStep : onrewordStep}
 					<button
 						type="button"
 						class="step-action-btn"
-						title="Edit this step in English"
-						aria-label="Edit this step in English"
+						title={isLeaf
+							? 'Edit this leaf step in English'
+							: 'Reword this step (non-leaf steps can only be reworded)'}
+						aria-label={isLeaf ? 'Edit leaf step' : 'Reword step'}
 						onclick={startInlineEdit}
 					>
 						✎
@@ -267,8 +351,8 @@
 					<button
 						type="button"
 						class="step-action-btn danger"
-						title="Remove this step"
-						aria-label="Remove this step"
+						title={hasChildren ? 'Delete this step and all of its children' : 'Delete this step'}
+						aria-label={hasChildren ? 'Delete step and children' : 'Delete step'}
 						onclick={(e) => {
 							e.stopPropagation();
 							ondeleteStep?.(step);
@@ -287,6 +371,16 @@
 		{/if}
 	</div>
 
+	{#if localDetailOpen && customDetails.length > 0}
+		<ul class="step-children detail-expansion formal-details-list">
+			{#each customDetails as detail, idx (idx)}
+				<li class="formal-detail-item">
+					<RichText parts={parseRichTextParts(detail)} {resolveAtom} {theoremLevels} />
+				</li>
+			{/each}
+		</ul>
+	{/if}
+
 	{#if isDetailOpen && detailSteps && detailSteps.length > 0}
 		<ol class="step-children detail-expansion">
 			{#each detailSteps as child, i (child.id)}
@@ -302,6 +396,8 @@
 					{activeLine}
 					{showContextHover}
 					{editableEnglish}
+					{userEnglishMap}
+					{userDetailsMap}
 					{ontoggleTree}
 					{ontoggleDetail}
 					{onhoverSpans}
@@ -309,6 +405,7 @@
 					{onhoverContext}
 					{onleaveContext}
 					{oneditStep}
+					{onrewordStep}
 					{ondeleteStep}
 					{resolveAtom}
 					{theoremLevels}
@@ -332,6 +429,8 @@
 					{activeLine}
 					{showContextHover}
 					{editableEnglish}
+					{userEnglishMap}
+					{userDetailsMap}
 					{ontoggleTree}
 					{ontoggleDetail}
 					{onhoverSpans}
@@ -339,6 +438,7 @@
 					{onhoverContext}
 					{onleaveContext}
 					{oneditStep}
+					{onrewordStep}
 					{ondeleteStep}
 					{resolveAtom}
 					{theoremLevels}
@@ -434,18 +534,6 @@
 		display: flex;
 		align-items: center;
 		gap: 4px;
-	}
-
-	.inline-edit-input {
-		flex: 1 1 auto;
-		min-width: 0;
-		padding: 3px 6px;
-		border: 1px solid var(--color-brand);
-		border-radius: calc(var(--radius) - 2px);
-		background: var(--color-surface);
-		color: var(--color-text);
-		font-family: var(--font-body);
-		font-size: var(--text-xs);
 	}
 
 	.inline-edit-btn {
@@ -584,5 +672,18 @@
 		font-size: 0.65rem;
 		line-height: 1.3;
 		font-weight: var(--weight-bold);
+	}
+
+	.formal-details-list {
+		list-style: disc;
+		padding-left: 1.5rem;
+		margin: 0.2rem 0 0.3rem 1.1rem;
+		color: var(--color-text-muted);
+		font-size: 0.9rem;
+	}
+
+	.formal-detail-item {
+		padding: 2px 0;
+		line-height: 1.45;
 	}
 </style>

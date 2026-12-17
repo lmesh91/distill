@@ -74,6 +74,39 @@
 	let suppressScrollEmitUntil = 0;
 	let hoverBoundary = $state<{ top: number; line: number } | null>(null);
 	let lastHoveredLine = -1;
+	const NON_PROOF_ROLES = new Set([
+		'Passage',
+		'Note',
+		'Definition',
+		'Structure',
+		'Inductive',
+		'Axiom',
+		'Concept',
+		'Notation'
+	]);
+	let proofStateLines = new Set<number>();
+
+	function collectStepLines(steps: InteractiveStep[], out: Set<number>) {
+		for (const step of steps) {
+			for (const sp of step.leanSpans) {
+				for (let ln = sp.startLine; ln <= sp.endLine; ln++) {
+					out.add(ln);
+				}
+			}
+			if (step.children.length > 0) collectStepLines(step.children, out);
+		}
+	}
+
+	function updateProofStateLines(insp: DocumentInspection | null) {
+		const next = new Set<number>();
+		if (insp) {
+			for (const decl of insp.declarations) {
+				if (NON_PROOF_ROLES.has(decl.role)) continue;
+				collectStepLines(decl.steps, next);
+			}
+		}
+		proofStateLines = next;
+	}
 
 	function clearHoverBoundary(notify = true) {
 		if (hoverBoundary !== null || lastHoveredLine !== -1) {
@@ -182,15 +215,17 @@
 				},
 				ontranslation: ontranslation && ((lines) => ontranslation?.(lines)),
 				oninspection:
-					oninspection &&
-					((inspection, version) => {
-						oninspection?.(inspection, version);
-						if (editor) {
-							editor.dispatch({
-								effects: setSemanticTokens.of(inspection?.semanticTokens ?? [])
-							});
-						}
-					})
+					oninspection || showContextHover
+						? (inspection, version) => {
+								updateProofStateLines(inspection);
+								oninspection?.(inspection, version);
+								if (editor) {
+									editor.dispatch({
+										effects: setSemanticTokens.of(inspection?.semanticTokens ?? [])
+									});
+								}
+							}
+						: undefined
 			}
 		);
 		runtime = client;
@@ -227,6 +262,7 @@
 				EditorView.updateListener.of((update) => {
 					if (update.docChanged) {
 						clearHoverBoundary();
+						proofStateLines = new Set();
 						value = update.state.doc.toString();
 						client.update(value);
 					}
@@ -288,12 +324,17 @@
 							clearHoverBoundary();
 							return false;
 						}
+						const targetZeroLine = targetLine.number - 1;
 						const trimmed = targetLine.text.trim();
 						if (
 							trimmed.length === 0 ||
 							trimmed.startsWith('import ') ||
 							trimmed.startsWith('open ') ||
-							trimmed.startsWith('--')
+							trimmed.startsWith('--') ||
+							trimmed.startsWith('/-') ||
+							trimmed.endsWith('-/') ||
+							(/^(theorem|lemma|example)\b/.test(trimmed) && !/:=\s*by\b/.test(trimmed)) ||
+							!proofStateLines.has(targetZeroLine)
 						) {
 							clearHoverBoundary();
 							return false;
@@ -440,6 +481,8 @@
 		const nextValue = value;
 		const nextLocked = lockedLines;
 		if (editor && nextValue !== editor.state.doc.toString()) {
+			proofStateLines = new Set();
+			clearHoverBoundary(false);
 			editor.dispatch({
 				changes: { from: 0, to: editor.state.doc.length, insert: nextValue },
 				effects: setLocked.of(lineStarts(Text.of(nextValue.split('\n')), nextLocked)),
