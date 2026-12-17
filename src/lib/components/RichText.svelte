@@ -31,7 +31,8 @@
 	);
 
 	function renderMath(tex: string, displayMode: boolean) {
-		return katex.renderToString(tex, { displayMode, throwOnError: false });
+		const normalized = tex.replace(/⊥/g, '\\perp ').replace(/∅/g, '\\emptyset ');
+		return katex.renderToString(normalized, { displayMode, throwOnError: false });
 	}
 </script>
 

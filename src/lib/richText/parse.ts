@@ -84,3 +84,15 @@ export function segmentsFromParts(parts: TextPart[]): Segment[] {
 		}
 	});
 }
+
+/** Converts parsed `Segment[]` into `RichText` `TextPart[]` (for inline math/code rendering). */
+export function parseRichTextParts(
+	text: string
+): Array<{ kind: 'text' | 'math' | 'code'; text: string }> {
+	return parseRichText(text).map((seg) => {
+		if (seg.kind === 'math') return { kind: 'math', text: seg.tex };
+		if (seg.kind === 'code') return { kind: 'code', text: seg.code };
+		if (seg.kind === 'text') return { kind: 'text', text: seg.text };
+		return { kind: 'text', text: seg.atom.title };
+	});
+}

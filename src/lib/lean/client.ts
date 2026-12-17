@@ -175,6 +175,7 @@ export type ApplyEnglishStepParams = {
 	mode?: 'insert' | 'replace' | 'delete';
 	selectedCandidateId?: string;
 	nodeId?: number;
+	allowHoles?: boolean;
 };
 
 export type ApplyEnglishStepResult = {
@@ -182,6 +183,9 @@ export type ApplyEnglishStepResult = {
 	leanSnippet: string | null;
 	updatedLean: string | null;
 	conflicts: Conflict[];
+	detailSteps: string[];
+	needsPermission: boolean;
+	permissionPrompt: string | null;
 };
 
 export type EnglishSuggestion = {
@@ -393,7 +397,10 @@ function normalizeApplyEnglishResult(raw: Record<string, unknown>): ApplyEnglish
 		intent,
 		leanSnippet: (raw['leanSnippet?'] ?? raw.leanSnippet ?? null) as string | null,
 		updatedLean: (raw['updatedLean?'] ?? raw.updatedLean ?? null) as string | null,
-		conflicts: Array.isArray(raw.conflicts) ? (raw.conflicts as Conflict[]) : []
+		conflicts: Array.isArray(raw.conflicts) ? (raw.conflicts as Conflict[]) : [],
+		detailSteps: Array.isArray(raw.detailSteps) ? (raw.detailSteps as string[]) : [],
+		needsPermission: Boolean(raw.needsPermission),
+		permissionPrompt: (raw['permissionPrompt?'] ?? raw.permissionPrompt ?? null) as string | null
 	};
 }
 
@@ -552,10 +559,17 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 
 	callbacks.onstatus('Connecting…');
 	socket.onopen = () => send('initialize', { processId: null, rootUri: null, capabilities: {} }, 0);
+	function rejectPending(reason: string) {
+		const callbacksToSettle = [...pending.values()];
+		pending.clear();
+		for (const cb of callbacksToSettle) {
+			cb({ error: { code: -32000, message: reason } });
+		}
+	}
 	socket.onclose = (event) => {
 		opened = false;
 		stopKeepAlive();
-		pending.clear();
+		rejectPending(event.reason || 'Connection closed');
 		callbacks.onstatus(
 			event.reason ? `Disconnected: ${event.reason}` : 'Disconnected. Is the relay running?'
 		);
@@ -655,11 +669,12 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 				line: params.line,
 				character: params.character ?? 0,
 				mode: params.mode ?? 'insert',
-				nodeId: params.nodeId ?? 0
+				nodeId: params.nodeId ?? 0,
+				allowHoles: params.allowHoles ?? false
 			};
-			if (params.endLine !== undefined) payload.endLine = params.endLine;
+			if (params.endLine !== undefined) payload['endLine?'] = params.endLine;
 			if (params.selectedCandidateId !== undefined) {
-				payload.selectedCandidateId = params.selectedCandidateId;
+				payload['selectedCandidateId?'] = params.selectedCandidateId;
 			}
 			const raw = await rpcCall<Record<string, unknown>>('Distill.applyEnglishStep', payload);
 			return raw ? normalizeApplyEnglishResult(raw) : null;
@@ -691,7 +706,7 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 			if (disposed) return;
 			disposed = true;
 			stopKeepAlive();
-			pending.clear();
+			rejectPending('Client disposed');
 			atomCache.clear();
 			expansionCache.clear();
 			if (opened) send('textDocument/didClose', { textDocument: { uri } });

@@ -1,4 +1,7 @@
 <script lang="ts">
+	import MathTextInput from '$lib/components/MathTextInput.svelte';
+	import RichText from '$lib/components/RichText.svelte';
+	import { parseRichTextParts } from '$lib/richText/parse';
 	import type { ComposedDeclKind } from '$lib/lean/client';
 
 	let {
@@ -6,57 +9,110 @@
 		oninsert
 	}: {
 		open?: boolean;
-		oninsert: (kind: ComposedDeclKind, name: string, statement: string, extra: string) => void;
+		oninsert: (
+			kind: ComposedDeclKind,
+			name: string,
+			statement: string,
+			extra: string
+		) => Promise<boolean> | boolean;
 	} = $props();
 
 	let kind = $state<ComposedDeclKind>('theorem');
 	let name = $state('');
-	let statement = $state('');
 	let extra = $state('');
+	let draftLine = $state('');
+	let statementLines = $state<string[]>([]);
 
 	const PLACEHOLDERS: Record<ComposedDeclKind, { name: string; stmt: string; extra: string }> = {
 		theorem: {
-			name: 'inter_subset_self',
-			stmt: 'A ∩ B ⊆ A',
-			extra: 'Optional binders, e.g. (A B : Set α)'
+			name: 'inter_subset_left',
+			stmt: 'Let $A$, $B$ be sets. (Enter) — then: Then $A \\cap B \\subseteq A$.',
+			extra: 'English title (optional), e.g. left subset property of intersection'
 		},
 		lemma: {
 			name: 'subset_trans',
-			stmt: 'A ⊆ B → B ⊆ C → A ⊆ C',
-			extra: 'Optional binders, e.g. (A B C : Set α)'
+			stmt: 'Let $A$, $B$, $C$ be sets. Suppose $A \\subseteq B$ and $B \\subseteq C$. Then $A \\subseteq C$.',
+			extra: 'English title (optional)'
 		},
 		definition: {
-			name: 'Disjoint',
+			name: 'DisjointSets',
 			stmt: '∀ x, x ∈ A → x ∉ B',
-			extra: 'Parameters, e.g. (A B : Set α)'
+			extra: 'Parameters (optional), e.g. (A B : Set α)'
 		},
 		concept: {
-			name: 'Set.Subset',
-			stmt: 'one set is a subset of another if every element of the first belongs to the second',
-			extra: 'Optional LaTeX notation, e.g. \\subseteq'
+			name: 'DisjointSets',
+			stmt: 'two sets $A$ and $B$ are disjoint when for all $x \\in A$, $x \\notin B$',
+			extra: 'Notation (optional), e.g. \\perp'
 		},
 		note: {
 			name: '',
-			stmt: 'In this section we establish the basic properties of set intersection.',
+			stmt: 'In this section we establish properties of $A \\cap B$.',
 			extra: ''
 		}
 	};
 
-	function handleSubmit(e: SubmitEvent) {
+	let submitting = $state(false);
+
+	function isPremiseLine(line: string): boolean {
+		const low = line.trim().toLowerCase();
+		// If the line already contains a conclusion clause, submit the full declaration now
+		if (/\b(then|show that|prove that|therefore|hence)\b/.test(low)) return false;
+		return (
+			low.startsWith('let ') ||
+			low.startsWith('suppose ') ||
+			low.startsWith('assume ') ||
+			low.startsWith('given ') ||
+			low.startsWith('for any ') ||
+			low.startsWith('for all ') ||
+			low.startsWith('if ') ||
+			low.startsWith('with ')
+		);
+	}
+
+	async function finalizeInsert(allLines: string[]) {
+		if (submitting) return;
+		const fullStatement = allLines
+			.map((l) => l.trim())
+			.filter(Boolean)
+			.join('\n');
+		if (!fullStatement) return;
+		submitting = true;
+		try {
+			const ok = await oninsert(kind, name.trim(), fullStatement, extra.trim());
+			if (ok) {
+				name = '';
+				extra = '';
+				draftLine = '';
+				statementLines = [];
+				open = false;
+			}
+		} finally {
+			submitting = false;
+		}
+	}
+
+	function handleLineSubmit(line: string) {
+		const trimmed = line.trim();
+		if (!trimmed || submitting) return;
+		if ((kind === 'theorem' || kind === 'lemma') && isPremiseLine(trimmed)) {
+			statementLines = [...statementLines, trimmed];
+			draftLine = '';
+			return;
+		}
+		void finalizeInsert([...statementLines, trimmed]);
+	}
+
+	function handleFormSubmit(e: SubmitEvent) {
 		e.preventDefault();
-		if (!statement.trim()) return;
-		oninsert(kind, name.trim(), statement.trim(), extra.trim());
-		name = '';
-		statement = '';
-		extra = '';
-		open = false;
+		const lines = draftLine.trim() ? [...statementLines, draftLine.trim()] : statementLines;
+		void finalizeInsert(lines);
 	}
 </script>
 
 {#if open}
-	<form class="composer-card" onsubmit={handleSubmit}>
+	<form class="composer-card" onsubmit={handleFormSubmit}>
 		<div class="composer-head">
-			<strong>Add to document (English → Lean)</strong>
+			<strong>New {kind === 'note' ? 'passage' : kind}</strong>
 			<button type="button" class="close-btn" onclick={() => (open = false)}>×</button>
 		</div>
 
@@ -66,44 +122,89 @@
 					type="button"
 					class="kind-tab"
 					class:active={kind === k}
-					onclick={() => (kind = k as ComposedDeclKind)}
+					onclick={() => {
+						kind = k as ComposedDeclKind;
+						statementLines = [];
+						draftLine = '';
+					}}
 				>
-					{k === 'note' ? 'Textbook note' : k[0].toUpperCase() + k.slice(1)}
+					{k === 'note' ? 'Passage' : k[0].toUpperCase() + k.slice(1)}
 				</button>
 			{/each}
 		</div>
 
 		{#if kind !== 'note'}
-			<label class="field">
-				<span>{kind === 'concept' ? 'Lean declaration name' : 'Name'}</span>
-				<input type="text" bind:value={name} placeholder={PLACEHOLDERS[kind].name} />
-			</label>
+			<div class="name-row">
+				<label class="field">
+					<span>{kind === 'concept' ? 'Lean declaration' : 'Lean name'}</span>
+					<input type="text" bind:value={name} placeholder={PLACEHOLDERS[kind].name} />
+				</label>
+				<label class="field">
+					<span>
+						{#if kind === 'theorem' || kind === 'lemma'}
+							English name (optional)
+						{:else if kind === 'concept'}
+							Notation (optional)
+						{:else}
+							Parameters (optional)
+						{/if}
+					</span>
+					<input type="text" bind:value={extra} placeholder={PLACEHOLDERS[kind].extra} />
+				</label>
+			</div>
 		{/if}
 
-		<label class="field">
+		{#if statementLines.length > 0}
+			<ul class="premise-lines">
+				{#each statementLines as line, idx (idx)}
+					<li class="premise-line">
+						<span class="premise-text"><RichText parts={parseRichTextParts(line)} /></span>
+						<button
+							type="button"
+							class="premise-remove"
+							aria-label="Remove line"
+							onclick={() => (statementLines = statementLines.filter((_, i) => i !== idx))}
+						>
+							×
+						</button>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+
+		<div class="field">
 			<span>
 				{#if kind === 'note'}
-					Textbook passage text
+					Passage text (supports $LaTeX$ and `code`)
 				{:else if kind === 'concept'}
 					English definition
+				{:else if statementLines.length > 0}
+					Next assumption or conclusion (Enter to create)
 				{:else}
-					Statement (plain English, Unicode, or LaTeX)
+					Statement (start with “Let $A$, $B$ be sets.” + Enter, or write the statement directly)
 				{/if}
 			</span>
-			<textarea rows="2" bind:value={statement} placeholder={PLACEHOLDERS[kind].stmt} required
-			></textarea>
-		</label>
-
-		{#if kind !== 'note'}
-			<label class="field">
-				<span>{kind === 'concept' ? 'Notation (optional)' : 'Parameters (optional)'}</span>
-				<input type="text" bind:value={extra} placeholder={PLACEHOLDERS[kind].extra} />
-			</label>
-		{/if}
+			<MathTextInput
+				bind:value={draftLine}
+				autofocus={true}
+				placeholder={statementLines.length > 0
+					? 'Then $A \\cap B \\subseteq A$.'
+					: PLACEHOLDERS[kind].stmt}
+				ariaLabel="Declaration statement"
+				onsubmit={handleLineSubmit}
+				oncancel={() => (open = false)}
+			/>
+		</div>
 
 		<div class="composer-actions">
 			<button type="button" class="btn-secondary" onclick={() => (open = false)}>Cancel</button>
-			<button type="submit" class="btn-primary">Insert into document</button>
+			<button
+				type="submit"
+				class="btn-primary"
+				disabled={statementLines.length === 0 && !draftLine.trim()}
+			>
+				Create
+			</button>
 		</div>
 	</form>
 {/if}
@@ -118,7 +219,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: 8px;
-		box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
+		box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
 	}
 
 	.composer-head {
@@ -158,6 +259,12 @@
 		color: var(--color-text-on-brand);
 	}
 
+	.name-row {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 8px;
+	}
+
 	.field {
 		display: flex;
 		flex-direction: column;
@@ -166,8 +273,7 @@
 		color: var(--color-text-muted);
 	}
 
-	.field input,
-	.field textarea {
+	.field input {
 		padding: 6px 8px;
 		font-size: 0.85rem;
 		border: 1px solid var(--color-border-subtle);
@@ -175,6 +281,35 @@
 		background: var(--color-surface);
 		color: var(--color-text);
 		font-family: inherit;
+	}
+
+	.premise-lines {
+		list-style: none;
+		margin: 0;
+		padding: 6px 8px;
+		background: var(--color-surface-sunken);
+		border-radius: var(--radius-sm);
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+	}
+
+	.premise-line {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		font-family: var(--font-prose);
+		font-size: 0.94rem;
+		color: var(--color-text);
+	}
+
+	.premise-remove {
+		border: none;
+		background: transparent;
+		color: var(--color-text-subtle);
+		cursor: pointer;
+		font-size: 0.95rem;
 	}
 
 	.composer-actions {
@@ -200,7 +335,11 @@
 		border-radius: var(--radius-sm);
 		background: var(--color-brand);
 		color: var(--color-text-on-brand);
-		font-weight: 600;
 		cursor: pointer;
+	}
+
+	.btn-primary:disabled {
+		opacity: 0.5;
+		cursor: not-allowed;
 	}
 </style>
