@@ -33,9 +33,9 @@
 open Distill
 
 /-!
-## Set Intersection & Subsets
+Set Intersection and Subsets.
 
-Click into any theorem below and use the **English proof typewriter** to write steps in plain English,
+Click into any theorem below and use the English proof typewriter to write steps in plain English,
 pick a quick move, or edit Lean directly on the left.
 -/
 
@@ -59,7 +59,7 @@ theorem inter_comm {α : Type} (A B : Set α) : A ∩ B = B ∩ A := by
 open Distill
 
 /-!
-## Sets, Structures, and Distill Concepts
+Sets, Structures, and Distill Concepts.
 
 Top-level comments, definitions, structures, inductive types, axioms, and \`distill_concept\`
 declarations render together as a cohesive mathematical textbook passage.
@@ -81,7 +81,7 @@ def DisjointSets {α : Type} (A B : Set α) : Prop :=
 
 distill_concept DisjointSets where
   name := "disjoint"
-  notation := "\\perp"
+  notation := "\\\\perp"
   definition := "two sets are disjoint when no element belongs to both"
   phrases := ["are disjoint", "disjoint"]
 
@@ -579,7 +579,8 @@ theorem two_plus_two : 2 + 2 = 4 := by
 										'Structure',
 										'Inductive',
 										'Axiom',
-										'Concept'
+										'Concept',
+										'Notation'
 									].includes(d.role)
 							);
 							const focusDecl =

@@ -279,6 +279,8 @@ private def docDeclItemToInteractive (item : DocDeclItem) : InteractiveDecl :=
 def inspectTreesWithSource (trees : Array InfoTree) (source? : Option String := none) :
     IO DocumentInspection := do
   let mut decls : Array InteractiveDecl := #[]
+  let mut docItemsAll : Array DocDeclItem := #[]
+  let mut notationsAll : Array NotationInstanceInfo := #[]
   let mut tokens : Array SemanticToken := #[]
   let mut lines : Array LineTranslation := #[]
   let mut seenDecls : Std.HashSet Name := {}
@@ -289,12 +291,35 @@ def inspectTreesWithSource (trees : Array InfoTree) (source? : Option String := 
     decls := decls ++ d
     tokens := tokens ++ t
     lines := lines ++ l
-    let (docItems, seen') ← extractDocDeclItems tree seenDecls
+    let (docItems, notations, seen') ← extractDocDeclItems tree seenDecls
     seenDecls := seen'
-    for di in docItems do
-      decls := decls.push (docDeclItemToInteractive di)
+    docItemsAll := docItemsAll ++ docItems
+    notationsAll := notationsAll ++ notations
+  -- Fold notation instances into their target definitions when defined in the same file;
+  -- emit standalone Notation blocks only when the target is imported.
+  for n in notationsAll do
+    let foldedIdx? :=
+      match n.targetDecl? with
+      | some target => docItemsAll.findIdx? (fun (di : DocDeclItem) => di.fullName? == some target)
+      | none => none
+    match foldedIdx? with
+    | some idx =>
+      let cur := docItemsAll[idx]!
+      let noteStep : InteractiveStep := {
+        id := s!"{cur.id}/notation:{n.span.startLine}"
+        kind := "notation"
+        text := renderNotationFoldText n
+        leanSpans := #[n.span]
+        originRelation := "direct"
+        nodeIds := #[]
+      }
+      docItemsAll := docItemsAll.set! idx { cur with steps := cur.steps.push noteStep }
+    | none =>
+      docItemsAll := docItemsAll.push (renderStandaloneNotationItem n)
+  for di in docItemsAll do
+    decls := decls.push (docDeclItemToInteractive di)
   if let some src := source? then
-    let occupied := decls.map (·.span)
+    let occupied := (decls.map (·.span)) ++ (notationsAll.map (·.span))
     let comments := extractCommentItems src occupied
     for c in comments do
       decls := decls.push (docDeclItemToInteractive c)

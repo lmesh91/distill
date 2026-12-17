@@ -403,6 +403,9 @@ def formalizeEnglishStep (surface : String) (goal? : Option GoalContext)
         if let (some ha, some hb) := (findHypByType hyps s!"{x} ∈ {a}", findHypByType hyps s!"{x} ∈ {b}") then
           return mkElaborated s!"exact ⟨{ha.name}, {hb.name}⟩"
             s!"Combine {ha.name} and {hb.name}" "Constructs intersection membership from both memberships"
+        if let (some (hSubA, hMemA), some (hSubB, hMemB)) := (findSubsetApp hyps x a, findSubsetApp hyps x b) then
+          return mkElaborated s!"exact ⟨{hSubA.name} {x} {hMemA.name}, {hSubB.name} {x} {hMemB.name}⟩"
+            s!"Apply {hSubA.name} and {hSubB.name}" "Constructs intersection membership from both subset hypotheses"
     if let some (p, q) := splitTopBinary wantProp "∧" then
       if let (some hp, some hq) := (findHypByType hyps p, findHypByType hyps q) then
         return mkElaborated s!"exact ⟨{hp.name}, {hq.name}⟩"

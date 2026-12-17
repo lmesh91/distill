@@ -312,8 +312,7 @@
 	}
 
 	.fact-pill {
-		display: inline-flex;
-		align-items: center;
+		display: inline-block;
 		padding: 1px 7px;
 		font-size: 0.78rem;
 		border-radius: 999px;
@@ -368,8 +367,9 @@
 	.ac-menu {
 		position: absolute;
 		left: 0;
-		right: 0;
-		top: calc(100% + 4px);
+		min-width: 290px;
+		right: -80px;
+		bottom: calc(100% + 4px);
 		z-index: 30;
 		list-style: none;
 		margin: 0;
@@ -385,9 +385,9 @@
 	.ac-item {
 		width: 100%;
 		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 10px;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 4px;
 		padding: 6px 8px;
 		border: none;
 		border-radius: var(--radius-sm);

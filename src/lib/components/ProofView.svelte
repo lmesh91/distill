@@ -108,7 +108,8 @@
 		'Structure',
 		'Inductive',
 		'Axiom',
-		'Concept'
+		'Concept',
+		'Notation'
 	]);
 
 	function isProseRole(role: string): boolean {
@@ -596,7 +597,8 @@
 
 	.decl-block.role-definition,
 	.decl-block.role-structure,
-	.decl-block.role-inductive {
+	.decl-block.role-inductive,
+	.decl-block.role-notation {
 		border-left: 3px solid var(--color-border);
 	}
 
@@ -608,9 +610,10 @@
 
 	.decl-header {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		justify-content: space-between;
-		gap: var(--space-2);
+		gap: var(--space-1) var(--space-2);
 		margin-bottom: var(--space-2);
 	}
 
@@ -638,7 +641,7 @@
 		font-family: var(--font-mono);
 		font-size: var(--text-xs);
 		color: var(--color-text-muted);
-		overflow-wrap: anywhere;
+		white-space: nowrap;
 	}
 
 	.verify-badge {
