@@ -281,9 +281,21 @@ def inspectTreesWithSource (trees : Array InfoTree) (source? : Option String := 
   let mut decls : Array InteractiveDecl := #[]
   let mut docItemsAll : Array DocDeclItem := #[]
   let mut notationsAll : Array NotationInstanceInfo := #[]
+  let mut conceptsAll : Array ExtractedConceptCmd := #[]
   let mut tokens : Array SemanticToken := #[]
   let mut lines : Array LineTranslation := #[]
   let mut seenDecls : Std.HashSet Name := {}
+  let finalEnv? : Option Environment :=
+    trees.reverse.findSome? fun t =>
+      match t with
+      | .context (.commandCtx ci) _ => some (ci.cmdEnv?.getD ci.env)
+      | _ => none
+  let lastCtx? : Option ContextInfo :=
+    trees.reverse.findSome? fun t =>
+      match t with
+      | .context (.commandCtx ci) _ =>
+        some { ci with env := finalEnv?.getD (ci.cmdEnv?.getD ci.env), mctx := {} }
+      | _ => none
   for tree in trees do
     let (d, t, l) ← inspectTree tree
     for item in d do
@@ -291,10 +303,11 @@ def inspectTreesWithSource (trees : Array InfoTree) (source? : Option String := 
     decls := decls ++ d
     tokens := tokens ++ t
     lines := lines ++ l
-    let (docItems, notations, seen') ← extractDocDeclItems tree seenDecls
+    let (docItems, notations, concepts, seen') ← extractDocDeclItems tree seenDecls finalEnv?
     seenDecls := seen'
     docItemsAll := docItemsAll ++ docItems
     notationsAll := notationsAll ++ notations
+    conceptsAll := conceptsAll ++ concepts
   -- Fold notation instances into their target definitions when defined in the same file;
   -- emit standalone Notation blocks only when the target is imported.
   for n in notationsAll do
@@ -316,10 +329,22 @@ def inspectTreesWithSource (trees : Array InfoTree) (source? : Option String := 
       docItemsAll := docItemsAll.set! idx { cur with steps := cur.steps.push noteStep }
     | none =>
       docItemsAll := docItemsAll.push (renderStandaloneNotationItem n)
+  -- Emit standalone Concept cards ONLY when the target declaration is NOT defined in this file;
+  -- otherwise `distill_concept` is already merged into that definition as ONE English object.
+  for c in conceptsAll do
+    let targetDefinedLocally :=
+      docItemsAll.any (fun (di : DocDeclItem) => di.fullName? == some c.spec.decl) ||
+      decls.any (fun (d : InteractiveDecl) => d.declName.toName == c.spec.decl)
+    if !targetDefinedLocally then
+      if let some ctx := lastCtx? then
+        try
+          let item ← ctx.runMetaM {} (renderStandaloneConceptItem c)
+          docItemsAll := docItemsAll.push item
+        catch _ => pure ()
   for di in docItemsAll do
     decls := decls.push (docDeclItemToInteractive di)
   if let some src := source? then
-    let occupied := (decls.map (·.span)) ++ (notationsAll.map (·.span))
+    let occupied := (decls.map (·.span)) ++ (notationsAll.map (·.span)) ++ (conceptsAll.map (·.span))
     let comments := extractCommentItems src occupied
     for c in comments do
       decls := decls.push (docDeclItemToInteractive c)
@@ -513,6 +538,9 @@ structure ApplyEnglishStepParams where
   mode : String := "insert"
   selectedCandidateId? : Option String := none
   nodeId : Nat := 0
+  /-- When `false` (default), Distill never silently inserts unrequested `sorry` holes;
+  instead it returns `needsPermission := true` with candidate actions for the user to approve. -/
+  allowHoles : Bool := false
   deriving FromJson, ToJson, Repr
 
 structure ApplyEnglishStepResult where
@@ -520,6 +548,11 @@ structure ApplyEnglishStepResult where
   leanSnippet? : Option String := none
   updatedLean? : Option String := none
   conflicts : Array Conflict := #[]
+  /-- Detailed formal steps explaining what Distill unfolded/derived (for `+ Details` expansion). -/
+  detailSteps : Array String := #[]
+  /-- True when Distill is asking permission to insert a proof hole (`sorry`) or a suggested phrasing. -/
+  needsPermission : Bool := false
+  permissionPrompt? : Option String := none
   deriving Inhabited, Repr, FromJson, ToJson
 
 /-- Formalizes a single English proof step in the live goal context at `(line, character)` and
@@ -530,14 +563,124 @@ private def sourceLineIsSorry (source : String) (line : Nat) : Bool :=
   | some l => (detectSorryLine l).isSome
   | none => false
 
+/-- If `character` falls in the leading whitespace of `line`, advance it to the first non-whitespace
+column on that line so `goalAtTrees` resolves the innermost tactic on `line` rather than an
+enclosing multi-line `·` bullet block. -/
+private def effectiveLineColumn (source : String) (line character : Nat) : Nat :=
+  let lines := (source.splitOn "\n").toArray
+  match lines[line]? with
+  | none => character
+  | some l =>
+    let indent := (l.toList.takeWhile (fun c => c == ' ' || c == '\t')).length
+    -- Skip leading `· ` / `. ` bullets or `| pat => ` match-arm prefixes so we land on the tactic/sorry
+    let trimmed := (l.drop indent).toString
+    let prefixShift :=
+      if trimmed.startsWith "· " then 2
+      else if trimmed.startsWith "·" then 1
+      else if trimmed.startsWith ". " then 2
+      else if trimmed.startsWith "|" then
+        match trimmed.splitOn "=>" with
+        | lhs :: rhs :: _ =>
+          let rhsLead := (rhs.toList.takeWhile (fun c => c == ' ' || c == '\t')).length
+          lhs.length + 2 + rhsLead
+        | _ => 0
+      else 0
+    let firstCodeCol := indent + prefixShift
+    if character < firstCodeCol then firstCodeCol else character
+
+private def keepOpenGoalIfNonClosing (code : String) : String :=
+  let lines := (code.splitOn "\n").filter (fun l => !l.trimAscii.toString.isEmpty)
+  let last := (lines.getLast?.getD "").trimAscii.toString
+  let isGoalCloser (l : String) : Bool :=
+    l == "sorry" || l.endsWith "sorry" ||
+    l == "rfl" || l == "assumption" || l == "trivial" || l == "contradiction" ||
+    l.startsWith "exact " || l.startsWith "apply " || l.startsWith "refine " ||
+    l.startsWith "decide" || l.startsWith "omega" || l.startsWith "simp"
+  if isGoalCloser last || (code.splitOn "· sorry").length > 1 || (code.splitOn "=> sorry").length > 1 then
+    code
+  else
+    code ++ "\nsorry"
+
+/-- Fast lightweight goal extraction for English→Lean formalization: only pretty-prints
+Lean types (`leanType`, `targetLean`) for the single active goal without running the full
+English renderer on every hypothesis and both before/after states. -/
+private def renderActiveGoalLite (ci : ContextInfo) (mctx : MetavarContext) (goals : List MVarId) :
+    IO (Option GoalContext) := do
+  let some g := goals.head? | return none
+  let some mdecl := mctx.findDecl? g | return none
+  let ci := { ci with mctx }
+  try
+    let gc ← ci.runMetaM mdecl.lctx do
+      let mut hyps : Array HypContext := #[]
+      for ldecl? in mdecl.lctx.decls do
+        if let some ldecl := ldecl? then
+          if !ldecl.isImplementationDetail then
+            let tyFmt ← Meta.ppExpr ldecl.type
+            let isProp ← try Meta.isProp ldecl.type catch _ => pure false
+            let nm := toString ldecl.userName.eraseMacroScopes
+            let tyStr := tyFmt.pretty
+            hyps := hyps.push { name := nm, leanType := tyStr, english := .plain tyStr, isProp }
+      let tgtFmt ← Meta.ppExpr mdecl.type
+      let tgtStr := tgtFmt.pretty
+      return {
+        tag := toString mdecl.userName.eraseMacroScopes
+        hypotheses := hyps
+        targetLean := tgtStr
+        targetEnglish := .plain tgtStr
+        englishSummary := .plain tgtStr
+      }
+    return some gc
+  catch _ => return none
+
+private def activeGoalAtTreesLite (trees : Array InfoTree) (line character : Nat)
+    (preferBefore : Bool) : IO (Option GoalContext) := do
+  let targetPos : Position := { line := line + 1, column := character }
+  let mut bestExact? : Option (Nat × ContextInfo × TacticInfo) := none
+  let mut bestLine? : Option (Nat × ContextInfo × TacticInfo) := none
+  for tree in trees do
+    let some rootCtx := commandContext? tree | continue
+    let fm := rootCtx.fileMap
+    let nodes := tree.collectNodesBottomUp fun ci info _ acc =>
+      match info with
+      | .ofTacticInfo ti =>
+        match ti.stx.getPos? (canonicalOnly := true), ti.stx.getTailPos? (canonicalOnly := true) with
+        | some s, some e =>
+          let sp := fm.toPosition s
+          let ep := fm.toPosition e
+          let spanLen := e.byteIdx - s.byteIdx
+          if (sp.line < targetPos.line || (sp.line == targetPos.line && sp.column ≤ targetPos.column)) &&
+             (targetPos.line < ep.line || (targetPos.line == ep.line && targetPos.column ≤ ep.column + 1)) then
+            (true, spanLen, ci, ti) :: acc
+          else if sp.line == targetPos.line then
+            (false, spanLen, ci, ti) :: acc
+          else acc
+        | _, _ => acc
+      | _ => acc
+    for (isExact, spanLen, ci, ti) in nodes do
+      if isExact then
+        match bestExact? with
+        | none => bestExact? := some (spanLen, ci, ti)
+        | some (curLen, _, _) => if spanLen < curLen then bestExact? := some (spanLen, ci, ti)
+      else
+        match bestLine? with
+        | none => bestLine? := some (spanLen, ci, ti)
+        | some (curLen, _, _) => if spanLen < curLen then bestLine? := some (spanLen, ci, ti)
+  let some (_, ci, ti) := bestExact? <|> bestLine? | return none
+  if preferBefore then
+    match ← renderActiveGoalLite ci ti.mctxBefore ti.goalsBefore with
+    | some g => return some g
+    | none => renderActiveGoalLite ci ti.mctxAfter ti.goalsAfter
+  else
+    match ← renderActiveGoalLite ci ti.mctxAfter ti.goalsAfter with
+    | some g => return some g
+    | none => renderActiveGoalLite ci ti.mctxBefore ti.goalsBefore
+
 def applyEnglishStepInTrees (trees : Array InfoTree) (source : String)
     (params : ApplyEnglishStepParams) : IO ApplyEnglishStepResult := do
-  let goalRes ← goalAtTrees trees params.line params.character
+  let effCol := effectiveLineColumn source params.line params.character
   -- Prefer `goalsBefore` when replacing or targeting a `sorry` / `· sorry` line
   let preferBefore := params.mode == "replace" || sourceLineIsSorry source params.line
-  let activeGoal? :=
-    if preferBefore then goalRes.goalsBefore[0]? <|> goalRes.goalsAfter[0]?
-    else goalRes.goalsAfter[0]? <|> goalRes.goalsBefore[0]?
+  let activeGoal? ← activeGoalAtTreesLite trees params.line effCol preferBefore
   let env? : Option Environment :=
     (trees.reverse.findSome? (commandContext? ·)).map (·.env)
   let concepts : Array ConceptSpec :=
@@ -553,28 +696,55 @@ def applyEnglishStepInTrees (trees : Array InfoTree) (source : String)
       status := { origin := .userAuthored, interpretation := .confirmed, verification := .unverified, correspondence := .verified }
     }
     return { intent, leanSnippet? := some "", updatedLean? := some updated, conflicts := #[] }
-  let intent := formalizeEnglishStep params.english activeGoal? { id := params.nodeId }
-    params.selectedCandidateId? concepts env?
+  let outcome := formalizeEnglishStepFull params.english activeGoal? { id := params.nodeId }
+    params.selectedCandidateId? concepts env? params.allowHoles
+  let intent := outcome.intent
   match intent.elaboration with
   | .elaborated code =>
-    let updated := spliceLeanStep source params.line (params.endLine?.getD params.line) code params.mode
-    return { intent, leanSnippet? := some code, updatedLean? := some updated, conflicts := #[] }
+    let code' :=
+      if params.mode == "insert" && sourceLineIsSorry source params.line then
+        keepOpenGoalIfNonClosing code
+      else code
+    let updated := spliceLeanStep source params.line (params.endLine?.getD params.line) code' params.mode
+    return {
+      intent
+      leanSnippet? := some code
+      updatedLean? := some updated
+      conflicts := #[]
+      detailSteps := outcome.detailSteps
+      needsPermission := false
+    }
   | .ambiguous =>
     let conflict : Conflict := {
       kind := .interpretation
       nodeId? := some intent.nodeId
-      message := "This English step has multiple valid interpretations. Choose the one you meant."
+      message := outcome.permissionPrompt?.getD
+        "This English step has multiple valid interpretations. Choose the one you meant."
       resolutions := intent.candidates.map (·.label)
     }
-    return { intent, conflicts := #[conflict] }
+    return {
+      intent
+      conflicts := #[conflict]
+      detailSteps := outcome.detailSteps
+      needsPermission := outcome.needsPermission
+      permissionPrompt? := outcome.permissionPrompt?
+    }
   | .unresolved hint =>
     let conflict : Conflict := {
       kind := .interpretation
       nodeId? := some intent.nodeId
-      message := hint
-      resolutions := #["Insert as proof gap (sorry)"]
+      message := outcome.permissionPrompt?.getD hint
+      resolutions :=
+        if intent.candidates.isEmpty then #["Insert as proof gap (sorry)"]
+        else intent.candidates.map (·.label)
     }
-    return { intent, conflicts := #[conflict] }
+    return {
+      intent
+      conflicts := #[conflict]
+      detailSteps := outcome.detailSteps
+      needsPermission := outcome.needsPermission
+      permissionPrompt? := outcome.permissionPrompt? <|> some hint
+    }
   | .rejected diags =>
     let conflict : Conflict := {
       kind := .verification
@@ -582,7 +752,7 @@ def applyEnglishStepInTrees (trees : Array InfoTree) (source : String)
       message := "; ".intercalate diags.toList
       resolutions := #[]
     }
-    return { intent, conflicts := #[conflict] }
+    return { intent, conflicts := #[conflict], detailSteps := outcome.detailSteps }
 
 /-- RPC method for the NNG-inspired English typewriter: formalizes an English proof step in live
 goal context and returns a localized source-preserving Lean patch. -/
@@ -608,11 +778,9 @@ structure SuggestEnglishResult where
 /-- Computes context-aware English proof step suggestions for the live goal at `(line, character)`. -/
 def suggestEnglishInTrees (trees : Array InfoTree) (source : String) (params : SuggestEnglishParams) :
     IO SuggestEnglishResult := do
-  let goalRes ← goalAtTrees trees params.line params.character
+  let effCol := effectiveLineColumn source params.line params.character
   let preferBefore := sourceLineIsSorry source params.line
-  let activeGoal? :=
-    if preferBefore then goalRes.goalsBefore[0]? <|> goalRes.goalsAfter[0]?
-    else goalRes.goalsAfter[0]? <|> goalRes.goalsBefore[0]?
+  let activeGoal? ← activeGoalAtTreesLite trees params.line effCol preferBefore
   let env? : Option Environment :=
     (trees.reverse.findSome? (commandContext? ·)).map (·.env)
   let suggestions := suggestEnglishSteps activeGoal? params.prefixFilter env?
