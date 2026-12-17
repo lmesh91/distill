@@ -1,5 +1,6 @@
 import Distill.Definitions.Sets
 import Distill.Informalizer.Render.Basic
+import Distill.Informalizer.Concept
 
 /-!
 # Rendering expressions
@@ -141,7 +142,9 @@ private def translatorsFor : Std.HashMap Name (List Translator) :=
 
 /-- Whether some translator, built in or registered, writes the constant `c` in English. -/
 def hasTranslator (c : Name) : CoreM Bool := do
-  return !(translatorAttribute.getValues (← getEnv) c).isEmpty || translatorsFor.contains c
+  let env ← getEnv
+  return !(translatorAttribute.getValues env c).isEmpty ||
+    (findConceptSpec? env c).isSome || translatorsFor.contains c
 
 /-- `p₁ → … → pₙ → q` as `(#[p₁, …, pₙ], q)`, for as long as the `pᵢ` are propositions. -/
 private partial def premises (e : Expr) (acc : Array Expr := #[]) : MetaM (Array Expr × Expr) := do
@@ -154,13 +157,43 @@ private partial def premises (e : Expr) (acc : Array Expr := #[]) : MetaM (Array
 def wrapMathPrec (t : Text) (prec needed : Nat) : Text :=
   if prec < needed then Text.math "(" ++ t ++ Text.math ")" else t
 
+/-- Translates an expression using a registered `distill_concept` (`ConceptSpec`), if any. -/
+private def conceptTranslate? (r : Renderer) (kind : Name) (spec : ConceptSpec) (e : Expr) :
+    RenderM (Option Dynamic) := do
+  if kind == TypeName.typeName Concept then
+    return spec.toConcept?.map Dynamic.mk
+  if kind == TypeName.typeName Noun then
+    return spec.toNoun?.map Dynamic.mk
+  if kind == TypeName.typeName Citation then
+    return spec.toCitation?.map Dynamic.mk
+  if kind == TypeName.typeName Math then
+    if let some tex := spec.notationTex? then
+      let args := e.getAppArgs
+      if spec.notationArity == 2 && args.size ≥ 2 then
+        let a := args[args.size - 2]!
+        let b := args[args.size - 1]!
+        return (← infixMath r tex spec.notationPrec (spec.notationPrec + 1) (spec.notationPrec + 1) a b).map Dynamic.mk
+      else if spec.notationArity == 0 && args.isEmpty then
+        return some (Dynamic.mk ({ tex, prec := 1024 } : Math))
+  return none
+
 mutual
 
 /-- `e` as a phrase of the kind named `kind`, from the first translator of that kind for its head
 constant that handles it: the registered ones, most recent first, then the built-in ones. -/
+
 partial def translate? (kind : Name) (e : Expr) : RenderM (Option Dynamic) := do
   let .const c _ := e.consumeMData.getAppFn | return none
-  for t in translatorAttribute.getValues (← getEnv) c ++ translatorsFor.getD c [] do
+  let env ← getEnv
+  for t in translatorAttribute.getValues env c do
+    if t.kind == kind then
+      try
+        if let some phrase ← t.run (mkRenderer ()) e then return some phrase
+      catch _ => pure ()
+  if let some spec := findConceptSpec? env c then
+    if let some phrase ← conceptTranslate? (mkRenderer ()) kind spec e then
+      return some phrase
+  for t in translatorsFor.getD c [] do
     if t.kind == kind then
       try
         if let some phrase ← t.run (mkRenderer ()) e then return some phrase
@@ -286,6 +319,14 @@ partial def interactiveMath (e : Expr) : RenderM (Option (Text × Nat)) := do
       let some (tb, _) ← interactiveMath body | return none
       return some (Text.math s!"\\forall {name},\\ " ++ tb, 0)
   | _ =>
+    if let .const c _ := e.getAppFn then
+      if let some spec := findConceptSpec? (← getEnv) c then
+        if let some tex := spec.notationTex? then
+          let args := e.getAppArgs
+          if spec.notationArity == 2 && args.size ≥ 2 then
+            return ← interactiveInfix tex (some (c, spec.name))
+              spec.notationPrec (spec.notationPrec + 1) (spec.notationPrec + 1)
+              args[args.size - 2]! args[args.size - 1]!
     return (← math e).map fun m => (m.text, m.prec)
 
 /-- Renders `e` as interactive math `Text` when `(← read).interactive` is true, else plain `Math.text`. -/

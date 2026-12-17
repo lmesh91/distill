@@ -85,8 +85,38 @@ def constAtomInfo (kind : AtomKind) (title : String) (decl : Name)
           return s!"def {shortName} := {bodyStr}"
         else
           return s!"def {shortName} {" ".intercalate binderParts} := {bodyStr}"
-    | none =>
-      exprLeanString info.type
+    | none => do
+      let env ← getEnv
+      match info with
+      | .inductInfo ind =>
+        if isStructure env decl then
+          let fields := getStructureFieldsFlattened env decl (includeSubobjectFields := false)
+          let fieldStrs ← fields.toList.mapM fun fn => do
+            let projName := decl ++ fn
+            match env.find? projName with
+            | some pinfo =>
+              let tyStr ← forallTelescope pinfo.type fun _ ret => exprLeanString ret
+              pure s!"{fn} : {tyStr}"
+            | none => pure (toString fn)
+          if fieldStrs.isEmpty then
+            exprLeanString info.type
+          else
+            pure s!"structure {decl} where {", ".intercalate fieldStrs}"
+        else
+          let ctorStrs ← ind.ctors.mapM fun cn => do
+            match env.find? cn with
+            | some cinfo =>
+              let tyStr ← exprLeanString cinfo.type
+              pure s!"| {cn.getString!} : {tyStr}"
+            | none => pure s!"| {cn.getString!}"
+          if ctorStrs.isEmpty then
+            exprLeanString info.type
+          else
+            pure s!"inductive {decl} {" ".intercalate ctorStrs}"
+      | .axiomInfo _ =>
+        pure s!"axiom {decl} : {← exprLeanString info.type}"
+      | _ =>
+        exprLeanString info.type
   let leanSignature? ← do
     match env.find? decl with
     | some info =>

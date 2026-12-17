@@ -11,3 +11,6 @@ import Distill.Informalizer.Pipeline
 import Distill.Informalizer.Constants
 import Distill.Informalizer.Coverage
 import Distill.Informalizer.Frontend
+import Distill.Informalizer.Concept
+import Distill.Informalizer.Document
+import Distill.Bidirectional
