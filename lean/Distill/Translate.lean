@@ -1,5 +1,7 @@
 import Distill.Informalizer.Pipeline
 import Distill.Informalizer.Invariants
+import Distill.Informalizer.Document
+import Distill.Bidirectional.Invariants
 import Lean.Server.Rpc.RequestHandling
 
 /-!
@@ -261,16 +263,41 @@ def inspectTree (tree : InfoTree) :
     }
   return (decls, tokens, lines)
 
-/-- Inspects all commands in a document. -/
-def inspectTrees (trees : Array InfoTree) : IO DocumentInspection := do
+/-- Converts a `DocDeclItem` into an `InteractiveDecl` for unified document inspection. -/
+private def docDeclItemToInteractive (item : DocDeclItem) : InteractiveDecl :=
+  {
+    id := item.id
+    declName := item.declName
+    role := item.role
+    span := item.span
+    statement? := item.statement?
+    verification := item.verification
+    steps := item.steps
+  }
+
+/-- Inspects all commands in a document, optionally interleaving top-level comments from `source?`. -/
+def inspectTreesWithSource (trees : Array InfoTree) (source? : Option String := none) :
+    IO DocumentInspection := do
   let mut decls : Array InteractiveDecl := #[]
   let mut tokens : Array SemanticToken := #[]
   let mut lines : Array LineTranslation := #[]
+  let mut seenDecls : Std.HashSet Name := {}
   for tree in trees do
     let (d, t, l) ← inspectTree tree
+    for item in d do
+      seenDecls := seenDecls.insert item.declName.toName
     decls := decls ++ d
     tokens := tokens ++ t
     lines := lines ++ l
+    let (docItems, seen') ← extractDocDeclItems tree seenDecls
+    seenDecls := seen'
+    for di in docItems do
+      decls := decls.push (docDeclItemToInteractive di)
+  if let some src := source? then
+    let occupied := decls.map (·.span)
+    let comments := extractCommentItems src occupied
+    for c in comments do
+      decls := decls.push (docDeclItemToInteractive c)
   let sortedLines := (lines.toList.mergeSort (·.line ≤ ·.line)).toArray
   let sortedDecls := (decls.toList.mergeSort (·.span.startLine ≤ ·.span.startLine)).toArray
   return {
@@ -280,12 +307,17 @@ def inspectTrees (trees : Array InfoTree) : IO DocumentInspection := do
     lines := sortedLines
   }
 
+/-- Inspects all commands in a document (compatibility entry point without source comments). -/
+def inspectTrees (trees : Array InfoTree) : IO DocumentInspection :=
+  inspectTreesWithSource trees none
+
 /-- Structured, versioned document inspection RPC method (`schemaVersion := 1`). -/
 @[server_rpc_method]
 def inspect (_ : InspectParams) : RequestM (RequestTask DocumentInspection) := do
   let doc ← RequestM.readDoc
+  let source := doc.meta.text.source
   RequestM.mapTaskCostly doc.cmdSnaps.waitAll fun (snaps, _) =>
-    inspectTrees (snaps.toArray.map (·.infoTree))
+    inspectTreesWithSource (snaps.toArray.map (·.infoTree)) (some source)
 
 /-! ## On-demand Proof Context Inspection (`Distill.goalAt`) -/
 
@@ -388,9 +420,14 @@ def resolveAtomInTrees (trees : Array InfoTree) (params : ResolveAtomParams) : I
       let base ← constAtomInfo params.kind params.title declName
       let summary? ← match params.kind with
         | .definition =>
-          match ← (Render.renderer.phrase? Concept (mkConst declName)).run {} |>.run' {} with
-          | some c => pure (some c.definition.toMarkup)
-          | none => pure base.doc?
+          match findConceptSpec? (← getEnv) declName with
+          | some spec =>
+            if !spec.definition.isEmpty then pure (some spec.definition)
+            else pure base.doc?
+          | none =>
+            match ← (Render.renderer.phrase? Concept (mkConst declName)).run {} |>.run' {} with
+            | some c => pure (some c.definition.toMarkup)
+            | none => pure base.doc?
         | .theorem =>
           match ← (renderTheoremStatement declName #[]).run { interactive := false } |>.run' {} with
           | some stmt => pure (some stmt.toMarkup)
@@ -436,5 +473,143 @@ def expandStep (params : ExpandStepParams) : RequestM (RequestTask (Array Intera
   let doc ← RequestM.readDoc
   RequestM.mapTaskCostly doc.cmdSnaps.waitAll fun (snaps, _) =>
     expandStepInTrees (snaps.toArray.map (·.infoTree)) params
+
+
+/-! ## Bidirectional English Authoring RPCs (`applyEnglishStep`, `suggestEnglishSteps`, `composeEnglishDecl`) -/
+
+open Distill.Bidirectional
+
+structure ApplyEnglishStepParams where
+  english : String
+  line : Nat
+  endLine? : Option Nat := none
+  character : Nat := 0
+  /-- `"insert" | "replace" | "delete"` -/
+  mode : String := "insert"
+  selectedCandidateId? : Option String := none
+  nodeId : Nat := 0
+  deriving FromJson, ToJson, Repr
+
+structure ApplyEnglishStepResult where
+  intent : MathIntent
+  leanSnippet? : Option String := none
+  updatedLean? : Option String := none
+  conflicts : Array Conflict := #[]
+  deriving Inhabited, Repr, FromJson, ToJson
+
+/-- Formalizes a single English proof step in the live goal context at `(line, character)` and
+produces a localized, source-preserving Lean edit. -/
+def applyEnglishStepInTrees (trees : Array InfoTree) (source : String)
+    (params : ApplyEnglishStepParams) : IO ApplyEnglishStepResult := do
+  let goalRes ← goalAtTrees trees params.line params.character
+  -- Prefer the active goal after the current line (or before if replacing/on `sorry`)
+  let activeGoal? :=
+    if params.mode == "replace" then goalRes.goalsBefore[0]? <|> goalRes.goalsAfter[0]?
+    else goalRes.goalsAfter[0]? <|> goalRes.goalsBefore[0]?
+  let concepts : Array ConceptSpec :=
+    match trees.reverse.findSome? (commandContext? ·) with
+    | some ctx => allConceptSpecs ctx.env
+    | none => #[]
+  if params.mode == "delete" then
+    let updated := spliceLeanStep source params.line (params.endLine?.getD params.line) "" "delete"
+    let intent : MathIntent := {
+      nodeId := { id := params.nodeId }
+      surface := params.english
+      elaboration := .elaborated ""
+      status := { origin := .userAuthored, interpretation := .confirmed, verification := .unverified, correspondence := .verified }
+    }
+    return { intent, leanSnippet? := some "", updatedLean? := some updated, conflicts := #[] }
+  let intent := formalizeEnglishStep params.english activeGoal? { id := params.nodeId }
+    params.selectedCandidateId? concepts
+  match intent.elaboration with
+  | .elaborated code =>
+    let updated := spliceLeanStep source params.line (params.endLine?.getD params.line) code params.mode
+    return { intent, leanSnippet? := some code, updatedLean? := some updated, conflicts := #[] }
+  | .ambiguous =>
+    let conflict : Conflict := {
+      kind := .interpretation
+      nodeId? := some intent.nodeId
+      message := "This English step has multiple valid interpretations. Choose the one you meant."
+      resolutions := intent.candidates.map (·.label)
+    }
+    return { intent, conflicts := #[conflict] }
+  | .unresolved hint =>
+    let conflict : Conflict := {
+      kind := .interpretation
+      nodeId? := some intent.nodeId
+      message := hint
+      resolutions := #["Insert as proof gap (sorry)"]
+    }
+    return { intent, conflicts := #[conflict] }
+  | .rejected diags =>
+    let conflict : Conflict := {
+      kind := .verification
+      nodeId? := some intent.nodeId
+      message := "; ".intercalate diags.toList
+      resolutions := #[]
+    }
+    return { intent, conflicts := #[conflict] }
+
+/-- RPC method for the NNG-inspired English typewriter: formalizes an English proof step in live
+goal context and returns a localized source-preserving Lean patch. -/
+@[server_rpc_method]
+def applyEnglishStep (params : ApplyEnglishStepParams) :
+    RequestM (RequestTask ApplyEnglishStepResult) := do
+  let doc ← RequestM.readDoc
+  let source := doc.meta.text.source
+  RequestM.mapTaskCostly doc.cmdSnaps.waitAll fun (snaps, _) =>
+    applyEnglishStepInTrees (snaps.toArray.map (·.infoTree)) source params
+
+structure SuggestEnglishParams where
+  line : Nat
+  character : Nat := 0
+  prefixFilter : String := ""
+  deriving FromJson, ToJson, Repr
+
+structure SuggestEnglishResult where
+  goal? : Option GoalContext := none
+  suggestions : Array EnglishSuggestion := #[]
+  deriving Inhabited, Repr, FromJson, ToJson
+
+/-- Computes context-aware English proof step suggestions for the live goal at `(line, character)`. -/
+def suggestEnglishInTrees (trees : Array InfoTree) (params : SuggestEnglishParams) :
+    IO SuggestEnglishResult := do
+  let goalRes ← goalAtTrees trees params.line params.character
+  let activeGoal? := goalRes.goalsAfter[0]? <|> goalRes.goalsBefore[0]?
+  let suggestions := suggestEnglishSteps activeGoal? params.prefixFilter
+  return { goal? := activeGoal?, suggestions }
+
+/-- RPC method powering context-aware autocomplete in the English proof typewriter. -/
+@[server_rpc_method]
+def suggestEnglishStepsRpc (params : SuggestEnglishParams) :
+    RequestM (RequestTask SuggestEnglishResult) := do
+  let doc ← RequestM.readDoc
+  RequestM.mapTaskCostly doc.cmdSnaps.waitAll fun (snaps, _) =>
+    suggestEnglishInTrees (snaps.toArray.map (·.infoTree)) params
+
+structure ComposeDeclParams where
+  kind : ComposedDeclKind
+  name : String
+  statement : String
+  extra : String := ""
+  deriving FromJson, ToJson, Repr
+
+structure ComposeDeclResult where
+  leanCode : String
+  deriving Inhabited, Repr, FromJson, ToJson
+
+/-- RPC method generating idiomatic Lean 4 code for a top-level English theorem, lemma,
+definition, distill concept, or textbook passage note. -/
+@[server_rpc_method]
+def composeEnglishDecl (params : ComposeDeclParams) :
+    RequestM (RequestTask ComposeDeclResult) := do
+  let doc ← RequestM.readDoc
+  RequestM.mapTaskCostly doc.cmdSnaps.waitAll fun (snaps, _) => do
+    let concepts : Array ConceptSpec :=
+      match (snaps.toArray.map (·.infoTree)).reverse.findSome? (commandContext? ·) with
+      | some ctx => allConceptSpecs ctx.env
+      | none => #[]
+    let leanCode := composeLeanDecl params.kind params.name params.statement params.extra concepts
+    return { leanCode }
 
 end Distill
