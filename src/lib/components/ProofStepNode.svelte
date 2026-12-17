@@ -50,12 +50,15 @@
 		selectedStepId = null,
 		activeLine = null,
 		showContextHover = false,
+		editableEnglish = false,
 		ontoggleTree,
 		ontoggleDetail,
 		onhoverSpans,
 		onselectStep,
 		onhoverContext,
 		onleaveContext,
+		oneditStep,
+		ondeleteStep,
 		resolveAtom,
 		theoremLevels
 	}: {
@@ -69,15 +72,21 @@
 		selectedStepId?: string | null;
 		activeLine?: number | null;
 		showContextHover?: boolean;
+		editableEnglish?: boolean;
 		ontoggleTree: (stepId: string) => void;
 		ontoggleDetail: (declName: string, stepId: string) => void;
 		onhoverSpans?: (spans: RpcSpan[]) => void;
 		onselectStep?: (step: InteractiveStep, declName: string) => void;
 		onhoverContext?: (req: ContextHoverRequest) => void;
 		onleaveContext?: () => void;
+		oneditStep?: (step: InteractiveStep, newEnglish: string) => void;
+		ondeleteStep?: (step: InteractiveStep) => void;
 		resolveAtom?: (kind: AtomKind, leanName: string, title: string) => Promise<AtomInfo | null>;
 		theoremLevels?: Record<string, TheoremLevelRef>;
 	} = $props();
+
+	let editing = $state(false);
+	let editDraft = $state('');
 
 	const hasChildren = $derived(step.children.length > 0);
 	const isTreeCollapsed = $derived(collapsedIds.has(step.id));
@@ -126,6 +135,21 @@
 			anchorRect: { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right }
 		});
 	}
+
+	function startInlineEdit(event: MouseEvent) {
+		event.stopPropagation();
+		editDraft = '';
+		editing = true;
+	}
+
+	function submitInlineEdit(event: SubmitEvent) {
+		event.preventDefault();
+		const text = editDraft.trim();
+		if (!text) return;
+		oneditStep?.(step, text);
+		editing = false;
+		editDraft = '';
+	}
 </script>
 
 <li
@@ -171,31 +195,90 @@
 		{/if}
 
 		<div class="step-content">
-			<span class="step-text">
-				<RichText parts={step.text} {resolveAtom} {theoremLevels} />
-			</span>
+			{#if editing}
+				<form class="inline-edit-form" onsubmit={submitInlineEdit}>
+					<input
+						type="text"
+						class="inline-edit-input"
+						bind:value={editDraft}
+						placeholder="Replace step in English…"
+						onclick={(e) => e.stopPropagation()}
+						onkeydown={(e) => {
+							e.stopPropagation();
+							if (e.key === 'Escape') editing = false;
+						}}
+					/>
+					<button type="submit" class="inline-edit-btn" onclick={(e) => e.stopPropagation()}>
+						Replace
+					</button>
+					<button
+						type="button"
+						class="inline-edit-cancel"
+						onclick={(e) => {
+							e.stopPropagation();
+							editing = false;
+						}}
+					>
+						Cancel
+					</button>
+				</form>
+			{:else}
+				<span class="step-text">
+					<RichText parts={step.text} {resolveAtom} {theoremLevels} />
+				</span>
 
-			{#if step.hasExpansion}
-				<button
-					type="button"
-					class="detail-toggle"
-					aria-expanded={isDetailOpen}
-					disabled={isDetailLoading}
-					onclick={(event) => {
-						event.stopPropagation();
-						ontoggleDetail(declName, step.id);
-					}}
-				>
-					{#if isDetailLoading}
-						Loading…
-					{:else if isDetailOpen}
-						− Hide details
-					{:else}
-						+ Details
-					{/if}
-				</button>
+				{#if step.hasExpansion}
+					<button
+						type="button"
+						class="detail-toggle"
+						aria-expanded={isDetailOpen}
+						disabled={isDetailLoading}
+						onclick={(event) => {
+							event.stopPropagation();
+							ontoggleDetail(declName, step.id);
+						}}
+					>
+						{#if isDetailLoading}
+							Loading…
+						{:else if isDetailOpen}
+							− Hide details
+						{:else}
+							+ Details
+						{/if}
+					</button>
+				{/if}
 			{/if}
 		</div>
+
+		{#if editableEnglish && primarySpan && !editing}
+			<span class="step-actions">
+				{#if oneditStep}
+					<button
+						type="button"
+						class="step-action-btn"
+						title="Edit this step in English"
+						aria-label="Edit this step in English"
+						onclick={startInlineEdit}
+					>
+						✎
+					</button>
+				{/if}
+				{#if ondeleteStep}
+					<button
+						type="button"
+						class="step-action-btn danger"
+						title="Remove this step"
+						aria-label="Remove this step"
+						onclick={(e) => {
+							e.stopPropagation();
+							ondeleteStep?.(step);
+						}}
+					>
+						×
+					</button>
+				{/if}
+			</span>
+		{/if}
 
 		{#if primarySpan}
 			<span class="line-ref" title={`Lean line ${primarySpan.startLine + 1}`}>
@@ -218,12 +301,15 @@
 					{selectedStepId}
 					{activeLine}
 					{showContextHover}
+					{editableEnglish}
 					{ontoggleTree}
 					{ontoggleDetail}
 					{onhoverSpans}
 					{onselectStep}
 					{onhoverContext}
 					{onleaveContext}
+					{oneditStep}
+					{ondeleteStep}
 					{resolveAtom}
 					{theoremLevels}
 				/>
@@ -245,12 +331,15 @@
 					{selectedStepId}
 					{activeLine}
 					{showContextHover}
+					{editableEnglish}
 					{ontoggleTree}
 					{ontoggleDetail}
 					{onhoverSpans}
 					{onselectStep}
 					{onhoverContext}
 					{onleaveContext}
+					{oneditStep}
+					{ondeleteStep}
 					{resolveAtom}
 					{theoremLevels}
 				/>
@@ -289,7 +378,7 @@
 		padding: 3px 6px;
 		border-radius: calc(var(--radius) - 2px);
 		cursor: pointer;
-		transition: background-color 100ms ease;
+		transition: background 120ms ease;
 	}
 
 	.step-row:hover {
@@ -302,24 +391,28 @@
 
 	.step-row.selected {
 		background: var(--color-brand-soft);
-		box-shadow: inset 3px 0 0 var(--color-brand);
+		outline: 1px solid var(--color-brand);
 	}
 
 	.kind-gap > .step-row {
+		border-left: 3px solid var(--color-warning);
 		background: var(--color-warning-soft);
+	}
+
+	.kind-branch > .step-row {
+		font-weight: var(--weight-medium, 500);
 	}
 
 	.tree-toggle {
 		flex: none;
 		width: 1.1rem;
-		height: 1.1rem;
 		padding: 0;
 		border: none;
 		background: transparent;
 		color: var(--color-text-muted);
 		font-size: 0.75rem;
-		line-height: 1;
 		cursor: pointer;
+		line-height: 1;
 	}
 
 	.tree-toggle:hover {
@@ -335,6 +428,79 @@
 		flex: 1 1 auto;
 		min-width: 0;
 		overflow-wrap: anywhere;
+	}
+
+	.inline-edit-form {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+	}
+
+	.inline-edit-input {
+		flex: 1 1 auto;
+		min-width: 0;
+		padding: 3px 6px;
+		border: 1px solid var(--color-brand);
+		border-radius: calc(var(--radius) - 2px);
+		background: var(--color-surface);
+		color: var(--color-text);
+		font-family: var(--font-body);
+		font-size: var(--text-xs);
+	}
+
+	.inline-edit-btn {
+		padding: 3px 7px;
+		border: none;
+		border-radius: calc(var(--radius) - 2px);
+		background: var(--color-brand);
+		color: white;
+		font-size: 0.7rem;
+		font-weight: var(--weight-bold);
+		cursor: pointer;
+	}
+
+	.inline-edit-cancel {
+		padding: 3px 6px;
+		border: 1px solid var(--color-border-subtle);
+		border-radius: calc(var(--radius) - 2px);
+		background: transparent;
+		color: var(--color-text-muted);
+		font-size: 0.7rem;
+		cursor: pointer;
+	}
+
+	.step-actions {
+		display: inline-flex;
+		gap: 2px;
+		opacity: 0;
+		transition: opacity 120ms ease;
+	}
+
+	.step-row:hover .step-actions,
+	.step-row:focus-within .step-actions {
+		opacity: 1;
+	}
+
+	.step-action-btn {
+		padding: 0 4px;
+		border: 1px solid transparent;
+		border-radius: 3px;
+		background: transparent;
+		color: var(--color-text-muted);
+		font-size: 0.72rem;
+		line-height: 1.3;
+		cursor: pointer;
+	}
+
+	.step-action-btn:hover {
+		border-color: var(--color-border-subtle);
+		background: var(--color-surface);
+		color: var(--color-text);
+	}
+
+	.step-action-btn.danger:hover {
+		color: var(--color-error);
+		border-color: var(--color-error);
 	}
 
 	.detail-toggle {

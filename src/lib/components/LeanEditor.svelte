@@ -6,7 +6,12 @@
 	import { indentUnit } from '@codemirror/language';
 	import {
 		connectLean,
+		type ApplyEnglishStepParams,
+		type ApplyEnglishStepResult,
 		type AtomInfo,
+		type ComposeDeclParams,
+		type ComposeDeclResult,
+		type SuggestEnglishResult,
 		type AtomKind,
 		type Diagnostic,
 		type DocumentInspection,
@@ -408,6 +413,26 @@
 
 	export function expandStep(decl: string, stepId: string): Promise<InteractiveStep[]> {
 		return runtime ? runtime.expandStep(decl, stepId) : Promise.resolve([]);
+	}
+
+	export function applyEnglishStep(
+		params: ApplyEnglishStepParams
+	): Promise<ApplyEnglishStepResult | null> {
+		return runtime ? runtime.applyEnglishStep(params) : Promise.resolve(null);
+	}
+
+	export function suggestEnglishSteps(
+		line: number,
+		character = 0,
+		prefixFilter = ''
+	): Promise<SuggestEnglishResult | null> {
+		return runtime
+			? runtime.suggestEnglishSteps(line, character, prefixFilter)
+			: Promise.resolve(null);
+	}
+
+	export function composeEnglishDecl(params: ComposeDeclParams): Promise<ComposeDeclResult | null> {
+		return runtime ? runtime.composeEnglishDecl(params) : Promise.resolve(null);
 	}
 
 	// parent-driven updates use the same Lean session

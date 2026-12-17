@@ -1,12 +1,19 @@
 <script lang="ts">
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+	import EnglishComposer from '$lib/components/EnglishComposer.svelte';
+	import EnglishTypewriter from '$lib/components/EnglishTypewriter.svelte';
 	import RichText from '$lib/components/RichText.svelte';
 	import ProofStepNode from '$lib/components/ProofStepNode.svelte';
 	import type { ContextHoverRequest } from '$lib/components/ProofContextPopover.svelte';
 	import type {
+		ApplyEnglishStepResult,
 		AtomInfo,
 		AtomKind,
+		ComposedDeclKind,
 		DocumentInspection,
+		EnglishSuggestion,
+		GoalContext,
+		InteractiveDecl,
 		InteractiveStep,
 		LineTranslation,
 		RpcSpan,
@@ -23,6 +30,12 @@
 		syncScroll = $bindable(true),
 		showSyncScroll = true,
 		showContextHover = false,
+		editableEnglish = false,
+		showLeanPreview = true,
+		activeGoal = null,
+		suggestions = [],
+		typewriterBusy = false,
+		lastEnglishResult = null,
 		heading = 'English proof',
 		headingId,
 		onhoverSpans,
@@ -30,6 +43,13 @@
 		onscrollLine,
 		onhoverContext,
 		onleaveContext,
+		onsubmitEnglishStep,
+		onselectCandidate,
+		oninsertGap,
+		oneditStep,
+		ondeleteStep,
+		oncomposeDecl,
+		onfocusDecl,
 		resolveAtom,
 		expandStep,
 		theoremLevels
@@ -42,6 +62,12 @@
 		syncScroll?: boolean;
 		showSyncScroll?: boolean;
 		showContextHover?: boolean;
+		editableEnglish?: boolean;
+		showLeanPreview?: boolean;
+		activeGoal?: GoalContext | null;
+		suggestions?: EnglishSuggestion[];
+		typewriterBusy?: boolean;
+		lastEnglishResult?: ApplyEnglishStepResult | null;
 		heading?: string;
 		headingId?: string;
 		onhoverSpans?: (spans: RpcSpan[]) => void;
@@ -49,6 +75,18 @@
 		onscrollLine?: (line: number) => void;
 		onhoverContext?: (req: ContextHoverRequest) => void;
 		onleaveContext?: () => void;
+		onsubmitEnglishStep?: (decl: InteractiveDecl, english: string) => void;
+		onselectCandidate?: (decl: InteractiveDecl, english: string, candidateId: string) => void;
+		oninsertGap?: (decl: InteractiveDecl) => void;
+		oneditStep?: (step: InteractiveStep, newEnglish: string) => void;
+		ondeleteStep?: (step: InteractiveStep) => void;
+		oncomposeDecl?: (
+			kind: ComposedDeclKind,
+			name: string,
+			statement: string,
+			extra: string
+		) => void;
+		onfocusDecl?: (decl: InteractiveDecl) => void;
 		resolveAtom?: (kind: AtomKind, leanName: string, title: string) => Promise<AtomInfo | null>;
 		expandStep?: (declName: string, stepId: string) => Promise<InteractiveStep[]>;
 		theoremLevels?: Record<string, TheoremLevelRef>;
@@ -58,7 +96,49 @@
 	let collapsedIds = new SvelteSet<string>();
 	let expandedDetails = new SvelteMap<string, InteractiveStep[]>();
 	let loadingDetails = new SvelteSet<string>();
+	let composerOpen = $state(false);
+	let pinnedDeclId = $state<string | null>(null);
 	let suppressScrollEmitUntil = 0;
+
+	const PROSE_ROLES = new Set(['Passage', 'Note']);
+	const NON_PROOF_ROLES = new Set([
+		'Passage',
+		'Note',
+		'Definition',
+		'Structure',
+		'Inductive',
+		'Axiom',
+		'Concept'
+	]);
+
+	function isProseRole(role: string): boolean {
+		return PROSE_ROLES.has(role);
+	}
+
+	function isProofRole(role: string): boolean {
+		return !NON_PROOF_ROLES.has(role);
+	}
+
+	/** Which proof declaration currently hosts the English typewriter. */
+	const activeProofDeclId = $derived.by(() => {
+		if (!editableEnglish || !inspection) return null;
+		const proofDecls = inspection.declarations.filter((d) => isProofRole(d.role));
+		if (proofDecls.length === 0) return null;
+		if (pinnedDeclId && proofDecls.some((d) => d.id === pinnedDeclId)) {
+			return pinnedDeclId;
+		}
+		if (activeLine !== null) {
+			const atCursor = proofDecls.find(
+				(d) => activeLine >= d.span.startLine && activeLine <= d.span.endLine
+			);
+			if (atCursor) return atCursor.id;
+		}
+		const firstPartial = proofDecls.find(
+			(d) =>
+				d.verification.hasSorry || d.verification.hasGaps || d.verification.status !== 'verified'
+		);
+		return (firstPartial ?? proofDecls[proofDecls.length - 1]).id;
+	});
 
 	// Clear cached expansions when the inspection document changes
 	$effect(() => {
@@ -188,8 +268,18 @@
 		{#if heading}
 			<h2 id={headingId} class="panel-heading">{heading}</h2>
 		{/if}
-		{#if inspection && inspection.declarations.length > 0}
-			<div class="toolbar-right">
+		<div class="toolbar-right">
+			{#if editableEnglish && oncomposeDecl}
+				<button
+					type="button"
+					class="mini-btn accent"
+					aria-expanded={composerOpen}
+					onclick={() => (composerOpen = !composerOpen)}
+				>
+					{composerOpen ? 'Close composer' : '+ Add to document'}
+				</button>
+			{/if}
+			{#if inspection && inspection.declarations.length > 0}
 				<div class="toolbar-buttons">
 					<button type="button" class="mini-btn" onclick={expandAll}>Expand all</button>
 					<button type="button" class="mini-btn" onclick={collapseAll}>Collapse</button>
@@ -200,11 +290,15 @@
 						<span>Sync</span>
 					</label>
 				{/if}
-			</div>
-		{/if}
+			{/if}
+		</div>
 	</div>
 
 	<div class="proof-scroll" bind:this={scrollContainer} onscroll={handleScroll}>
+		{#if editableEnglish && oncomposeDecl}
+			<EnglishComposer bind:open={composerOpen} oninsert={oncomposeDecl} />
+		{/if}
+
 		{#if translationError}
 			<p class="notice" role="status">
 				Translation unavailable. Ensure you import Distill as your first line.
@@ -213,71 +307,155 @@
 
 		{#if inspection && inspection.declarations.length > 0}
 			{#each inspection.declarations as decl (decl.id)}
-				{@const badge = verificationBadge(decl.verification)}
-				{@const firstSpan = decl.steps[0]?.leanSpans[0] ?? null}
-				<article
-					class="decl-block"
-					data-lean-start-line={decl.span.startLine}
-					data-lean-end-line={decl.span.endLine}
-				>
-					<header class="decl-header">
-						<div class="decl-title">
-							<span class="decl-role">{decl.role}</span>
-							{#if decl.declName && !decl.declName.startsWith('_example')}
-								<code class="decl-name">{decl.declName}</code>
-							{/if}
-						</div>
-						<span class="verify-badge verify-{badge.kind}">{badge.label}</span>
-					</header>
-
-					{#if decl.statement && decl.statement.length > 0}
-						<div class="decl-statement">
-							<RichText parts={decl.statement} {resolveAtom} {theoremLevels} />
-						</div>
-					{/if}
-
-					{#if decl.steps.length > 0}
-						<div class="proof-heading">Proof.</div>
-						{#if showContextHover && firstSpan}
-							<button
-								type="button"
-								class="context-divider"
-								aria-label={`Inspect initial proof context before line ${firstSpan.startLine + 1}`}
-								onmouseenter={(e) => emitBeforeFirstStep(firstSpan, e)}
-								onmouseleave={() => onleaveContext?.()}
-								onfocus={(e) => emitBeforeFirstStep(firstSpan, e)}
-								onblur={() => onleaveContext?.()}
-							>
-								<span class="divider-line" aria-hidden="true"></span>
-								<span class="divider-pill" aria-hidden="true">⊢</span>
-								<span class="divider-line" aria-hidden="true"></span>
-							</button>
+				{#if isProseRole(decl.role)}
+					<div
+						class="prose-block"
+						class:is-note={decl.role === 'Note'}
+						data-lean-start-line={decl.span.startLine}
+						data-lean-end-line={decl.span.endLine}
+					>
+						{#if decl.role === 'Note'}
+							<span class="note-label">Note.</span>
 						{/if}
-						<ol class="step-root">
-							{#each decl.steps as step, i (step.id)}
-								<ProofStepNode
-									declName={decl.declName}
-									{step}
-									nextStep={decl.steps[i + 1] ?? null}
-									{collapsedIds}
-									{expandedDetails}
-									{loadingDetails}
-									{selectedStepId}
-									{activeLine}
-									{showContextHover}
-									ontoggleTree={toggleTree}
-									ontoggleDetail={toggleDetail}
-									{onhoverSpans}
-									{onselectStep}
-									{onhoverContext}
-									{onleaveContext}
-									{resolveAtom}
-									{theoremLevels}
-								/>
-							{/each}
-						</ol>
-					{/if}
-				</article>
+						{#if decl.statement && decl.statement.length > 0}
+							<RichText parts={decl.statement} {resolveAtom} {theoremLevels} />
+						{/if}
+					</div>
+				{:else if !isProofRole(decl.role)}
+					<article
+						class="decl-block textbook-box role-{decl.role.toLowerCase()}"
+						data-lean-start-line={decl.span.startLine}
+						data-lean-end-line={decl.span.endLine}
+					>
+						<header class="decl-header">
+							<div class="decl-title">
+								<span class="decl-role">{decl.role}</span>
+								{#if decl.declName && !decl.declName.startsWith('_')}
+									<code class="decl-name">{decl.declName}</code>
+								{/if}
+							</div>
+							{#if decl.role === 'Concept'}
+								<span class="verify-badge verify-concept">Distill concept</span>
+							{:else if decl.role === 'Axiom'}
+								<span class="verify-badge verify-axiom">Axiom</span>
+							{/if}
+						</header>
+
+						{#if decl.statement && decl.statement.length > 0}
+							<div class="decl-statement textbook-statement">
+								<RichText parts={decl.statement} {resolveAtom} {theoremLevels} />
+							</div>
+						{/if}
+
+						{#if decl.steps.length > 0}
+							<ul class="decl-members">
+								{#each decl.steps as member (member.id)}
+									<li>
+										<RichText parts={member.text} {resolveAtom} {theoremLevels} />
+									</li>
+								{/each}
+							</ul>
+						{/if}
+					</article>
+				{:else}
+					{@const badge = verificationBadge(decl.verification)}
+					{@const firstSpan = decl.steps[0]?.leanSpans[0] ?? null}
+					{@const isActiveProof = activeProofDeclId === decl.id}
+					<article
+						class="decl-block"
+						class:active-proof={editableEnglish && isActiveProof}
+						data-lean-start-line={decl.span.startLine}
+						data-lean-end-line={decl.span.endLine}
+					>
+						<header class="decl-header">
+							<div class="decl-title">
+								<span class="decl-role">{decl.role}</span>
+								{#if decl.declName && !decl.declName.startsWith('_example')}
+									<code class="decl-name">{decl.declName}</code>
+								{/if}
+							</div>
+							<div class="decl-header-right">
+								{#if editableEnglish && !isActiveProof}
+									<button
+										type="button"
+										class="mini-btn"
+										onclick={() => {
+											pinnedDeclId = decl.id;
+											onfocusDecl?.(decl);
+										}}
+									>
+										Edit proof
+									</button>
+								{/if}
+								<span class="verify-badge verify-{badge.kind}">{badge.label}</span>
+							</div>
+						</header>
+
+						{#if decl.statement && decl.statement.length > 0}
+							<div class="decl-statement">
+								<RichText parts={decl.statement} {resolveAtom} {theoremLevels} />
+							</div>
+						{/if}
+
+						{#if decl.steps.length > 0}
+							<div class="proof-heading">Proof.</div>
+							{#if showContextHover && firstSpan}
+								<button
+									type="button"
+									class="context-divider"
+									aria-label={`Inspect initial proof context before line ${firstSpan.startLine + 1}`}
+									onmouseenter={(e) => emitBeforeFirstStep(firstSpan, e)}
+									onmouseleave={() => onleaveContext?.()}
+									onfocus={(e) => emitBeforeFirstStep(firstSpan, e)}
+									onblur={() => onleaveContext?.()}
+								>
+									<span class="divider-line" aria-hidden="true"></span>
+									<span class="divider-pill" aria-hidden="true">⊢</span>
+									<span class="divider-line" aria-hidden="true"></span>
+								</button>
+							{/if}
+							<ol class="step-root">
+								{#each decl.steps as step, i (step.id)}
+									<ProofStepNode
+										declName={decl.declName}
+										{step}
+										nextStep={decl.steps[i + 1] ?? null}
+										{collapsedIds}
+										{expandedDetails}
+										{loadingDetails}
+										{selectedStepId}
+										{activeLine}
+										{showContextHover}
+										{editableEnglish}
+										ontoggleTree={toggleTree}
+										ontoggleDetail={toggleDetail}
+										{onhoverSpans}
+										{onselectStep}
+										{onhoverContext}
+										{onleaveContext}
+										{oneditStep}
+										{ondeleteStep}
+										{resolveAtom}
+										{theoremLevels}
+									/>
+								{/each}
+							</ol>
+						{/if}
+
+						{#if editableEnglish && isActiveProof && onsubmitEnglishStep}
+							<EnglishTypewriter
+								goal={activeGoal}
+								{suggestions}
+								{showLeanPreview}
+								busy={typewriterBusy}
+								lastResult={lastEnglishResult}
+								onsubmit={(english) => onsubmitEnglishStep(decl, english)}
+								onselectCandidate={(english, cid) => onselectCandidate?.(decl, english, cid)}
+								oninsertGap={() => oninsertGap?.(decl)}
+							/>
+						{/if}
+					</article>
+				{/if}
 			{/each}
 		{:else if fallbackLines.length > 0}
 			<ol class="fallback-lines">
@@ -354,6 +532,13 @@
 		border-color: var(--color-border);
 	}
 
+	.mini-btn.accent {
+		border-color: var(--color-brand);
+		background: var(--color-brand-soft);
+		color: var(--color-brand);
+		font-weight: var(--weight-bold);
+	}
+
 	.sync-toggle {
 		display: inline-flex;
 		align-items: center;
@@ -370,8 +555,55 @@
 		padding: var(--space-3);
 	}
 
+	/* Textbook narrative passages & notes */
+	.prose-block {
+		margin: 0 0 var(--space-3);
+		line-height: 1.6;
+		color: var(--color-text);
+		font-size: var(--text-sm);
+	}
+
+	.prose-block.is-note {
+		padding: var(--space-2) var(--space-3);
+		border-left: 2px solid var(--color-border);
+		color: var(--color-text-muted);
+		font-size: 0.85rem;
+		background: var(--color-surface-sunken);
+		border-radius: 0 calc(var(--radius) - 2px) calc(var(--radius) - 2px) 0;
+	}
+
+	.note-label {
+		font-style: italic;
+		font-weight: var(--weight-bold);
+		margin-right: 4px;
+	}
+
 	.decl-block {
 		margin-bottom: var(--space-4);
+	}
+
+	.decl-block.textbook-box {
+		padding: var(--space-2) var(--space-3);
+		border: 1px solid var(--color-border-subtle);
+		border-radius: var(--radius);
+		background: var(--color-surface);
+	}
+
+	.decl-block.role-concept {
+		border-left: 3px solid var(--color-brand);
+		background: color-mix(in srgb, var(--color-brand-soft) 35%, var(--color-surface));
+	}
+
+	.decl-block.role-definition,
+	.decl-block.role-structure,
+	.decl-block.role-inductive {
+		border-left: 3px solid var(--color-border);
+	}
+
+	.decl-block.active-proof {
+		padding: var(--space-2);
+		border: 1px solid var(--color-border-subtle);
+		border-radius: var(--radius);
 	}
 
 	.decl-header {
@@ -380,6 +612,12 @@
 		justify-content: space-between;
 		gap: var(--space-2);
 		margin-bottom: var(--space-2);
+	}
+
+	.decl-header-right {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
 	}
 
 	.decl-title {
@@ -427,9 +665,15 @@
 		color: var(--color-error);
 	}
 
-	.verify-unverified {
+	.verify-unverified,
+	.verify-axiom {
 		background: var(--color-surface-sunken);
 		color: var(--color-text-muted);
+	}
+
+	.verify-concept {
+		background: var(--color-brand-soft);
+		color: var(--color-brand);
 	}
 
 	.decl-statement {
@@ -438,6 +682,24 @@
 		border-left: 3px solid var(--color-brand);
 		background: var(--color-surface-sunken);
 		border-radius: 0 calc(var(--radius) - 2px) calc(var(--radius) - 2px) 0;
+	}
+
+	.decl-statement.textbook-statement {
+		border-left: none;
+		background: transparent;
+		padding: 0;
+		margin-bottom: var(--space-1);
+	}
+
+	.decl-members {
+		margin: var(--space-1) 0 0;
+		padding-left: 1.25rem;
+		font-size: var(--text-sm);
+		color: var(--color-text);
+	}
+
+	.decl-members li {
+		margin-bottom: 3px;
 	}
 
 	.proof-heading {

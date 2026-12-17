@@ -2,12 +2,17 @@
 	import { onDestroy } from 'svelte';
 	import LeanEditor from '$lib/components/LeanEditor.svelte';
 	import LeanResults from '$lib/components/LeanResults.svelte';
+	import ProjectExplorer from '$lib/components/ProjectExplorer.svelte';
 	import ProofContext from '$lib/components/ProofContext.svelte';
 	import ProofView from '$lib/components/ProofView.svelte';
 	import type {
+		ApplyEnglishStepResult,
+		ComposedDeclKind,
 		Diagnostic,
 		DocumentInspection,
+		EnglishSuggestion,
 		GoalAtResult,
+		InteractiveDecl,
 		InteractiveStep,
 		LineTranslation,
 		RpcSpan
@@ -20,6 +25,71 @@
 	};
 
 	const SAMPLES: Sample[] = [
+		{
+			id: 'demo-english-authoring',
+			label: 'Demo levels (try English typewriter)',
+			code: `import Distill
+open Distill
+
+/-!
+## Set Intersection & Subsets
+
+Click into any theorem below and use the **English proof typewriter** to write steps in plain English,
+pick a quick move, or edit Lean directly on the left.
+-/
+
+theorem inter_subset_left {α : Type} (A B : Set α) : A ∩ B ⊆ A := by
+  intro x hx
+  sorry
+
+theorem subset_inter {α : Type} (A B C : Set α) (hCA : C ⊆ A) (hCB : C ⊆ B) : C ⊆ A ∩ B := by
+  sorry
+
+theorem inter_comm {α : Type} (A B : Set α) : A ∩ B = B ∩ A := by
+  ext
+  · sorry
+  · sorry
+`
+		},
+		{
+			id: 'textbook-concepts',
+			label: 'Textbook & Concepts showcase',
+			code: `import Distill
+open Distill
+
+/-!
+## Sets, Structures, and Distill Concepts
+
+Top-level comments, definitions, structures, inductive types, axioms, and \`distill_concept\`
+declarations render together as a cohesive mathematical textbook passage.
+-/
+
+/-- A pair of subsets of a common ambient type. -/
+structure SetPair (α : Type) where
+  left : Set α
+  right : Set α
+
+/-- A two-sided branch tag for set membership arguments. -/
+inductive Side where
+  | left
+  | right
+
+/-- Two sets are disjoint if no element belongs to both. -/
+def DisjointSets {α : Type} (A B : Set α) : Prop :=
+  ∀ x, x ∈ A → x ∉ B
+
+distill_concept DisjointSets where
+  name := "disjoint"
+  notation := "A \\perp B"
+  definition := "two sets are disjoint when no element belongs to both"
+  phrases := ["are disjoint", "disjoint"]
+
+-- Hovering over DisjointSets or SetPair automatically shows its definition or fields.
+theorem subset_rfl {α : Type} (A : Set α) : A ⊆ A := by
+  intro x hx
+  exact hx
+`
+		},
 		{
 			id: 'set-union',
 			label: 'Set theory: union & subset',
@@ -56,18 +126,6 @@ theorem nested_claims (P Q R : Prop) (hpq : P → Q) (hqr : Q → R) : P → R :
 `
 		},
 		{
-			id: 'incomplete-sorry',
-			label: 'Incomplete proof (sorry)',
-			code: `import Distill
-open Distill
-
-theorem inter_subset_union {α : Type} (A B : Set α) : A ∩ B ⊆ A ∪ B := by
-  intro x hx
-  have ha : x ∈ A := hx.1
-  sorry
-`
-		},
-		{
 			id: 'arithmetic',
 			label: 'Arithmetic & term proof',
 			code: `import Distill
@@ -83,6 +141,8 @@ theorem two_plus_two : 2 + 2 = 4 := by
 	let selectedSample = $state(SAMPLES[0].id);
 	let code = $state(SAMPLES[0].code);
 	let langMode = $state<'both' | 'english' | 'lean'>('both');
+	let explorerOpen = $state(false);
+	let activeProjectPath = $state<string | null>(null);
 	let status = $state('Connecting…');
 	let diagnostics = $state<Diagnostic[]>([]);
 	let inspection = $state<DocumentInspection | null>(null);
@@ -96,6 +156,14 @@ theorem two_plus_two : 2 + 2 = 4 := by
 	let syncScroll = $state(true);
 	let loadedFileName = $state<string | null>(null);
 
+	// Bidirectional English authoring state (sandbox-only)
+	let suggestions = $state<EnglishSuggestion[]>([]);
+	let typewriterBusy = $state(false);
+	let lastEnglishResult = $state<ApplyEnglishStepResult | null>(null);
+	let leanRevision = $state(0);
+	let syncConflictNotice = $state<string | null>(null);
+	let pendingEnglishRevision = $state<number | null>(null);
+
 	let leanEditor = $state<LeanEditor>();
 	let proofView = $state<ProofView>();
 	let fileInput = $state<HTMLInputElement>();
@@ -104,8 +172,35 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		hoveredSpans.length > 0 ? hoveredSpans : (selectedStep?.leanSpans ?? [])
 	);
 
+	const activeGoal = $derived(goalAt?.goalsBefore[0] ?? goalAt?.goalsAfter[0] ?? null);
+
 	let goalTimer: ReturnType<typeof setTimeout> | undefined;
 	let goalReqSeq = 0;
+	let suggestSeq = 0;
+
+	/** Find the best 0-based line to target inside a proof declaration (preferring `sorry`, else last line). */
+	function targetLineForDecl(decl: InteractiveDecl): { line: number; replaceLine: boolean } {
+		const lines = code.split('\n');
+		const start = Math.max(0, decl.span.startLine);
+		const end = Math.min(lines.length - 1, decl.span.endLine);
+		for (let i = start; i <= end; i++) {
+			if (/\bsorry\b/.test(lines[i])) {
+				return { line: i, replaceLine: false };
+			}
+		}
+		if (cursorPos.line >= start && cursorPos.line <= end) {
+			return { line: cursorPos.line, replaceLine: false };
+		}
+		return { line: end, replaceLine: false };
+	}
+
+	async function refreshSuggestionsAt(line: number, character = 0) {
+		if (!leanEditor) return;
+		const seq = ++suggestSeq;
+		const res = await leanEditor.suggestEnglishSteps(line, character, '');
+		if (seq !== suggestSeq || !res) return;
+		suggestions = res.suggestions;
+	}
 
 	function refreshGoalAt(line: number, character: number, immediate = false) {
 		clearTimeout(goalTimer);
@@ -113,7 +208,10 @@ theorem two_plus_two : 2 + 2 = 4 := by
 			if (!leanEditor) return;
 			const seq = ++goalReqSeq;
 			goalLoading = true;
-			const res = await leanEditor.goalAt(line, character);
+			const [res] = await Promise.all([
+				leanEditor.goalAt(line, character),
+				refreshSuggestionsAt(line, character)
+			]);
 			if (seq !== goalReqSeq) return;
 			goalLoading = false;
 			if (res) goalAt = res;
@@ -140,14 +238,149 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		}
 	}
 
+	function handleFocusDecl(decl: InteractiveDecl) {
+		const target = targetLineForDecl(decl);
+		cursorPos = { line: target.line, character: 2 };
+		lastEnglishResult = null;
+		if (langMode !== 'english') {
+			leanEditor?.goTo(target.line, 2);
+		}
+		refreshGoalAt(target.line, 2, true);
+	}
+
+	async function handleSubmitEnglishStep(
+		decl: InteractiveDecl,
+		english: string,
+		chosenCandidateId?: string
+	) {
+		if (!leanEditor || typewriterBusy) return;
+		const target = targetLineForDecl(decl);
+		typewriterBusy = true;
+		syncConflictNotice = null;
+		const startRev = leanRevision;
+		try {
+			const res = await leanEditor.applyEnglishStep({
+				english,
+				line: target.line,
+				character: 2,
+				mode: target.replaceLine ? 'replace' : 'insert',
+				selectedCandidateId: chosenCandidateId
+			});
+			if (!res) return;
+			if (leanRevision !== startRev) {
+				syncConflictNotice =
+					'Lean source changed while translating your English step. Review and re-apply if needed.';
+				return;
+			}
+			lastEnglishResult = res;
+			if (res.intent.elaboration.kind === 'ambiguous') {
+				pendingEnglishRevision = leanRevision;
+			} else {
+				pendingEnglishRevision = null;
+			}
+			if (res.updatedLean !== null) {
+				code = res.updatedLean;
+				const nextLine = Math.min(target.line + 1, res.updatedLean.split('\n').length - 1);
+				cursorPos = { line: nextLine, character: 2 };
+				if (res.intent.elaboration.kind === 'elaborated') {
+					lastEnglishResult = null;
+				}
+			}
+		} finally {
+			typewriterBusy = false;
+		}
+	}
+
+	async function handleInsertGap(decl: InteractiveDecl) {
+		await handleSubmitEnglishStep(decl, 'TODO');
+	}
+
+	async function handleEditStep(step: InteractiveStep, newEnglish: string) {
+		if (!leanEditor || typewriterBusy) return;
+		const span = step.leanSpans[0];
+		if (!span) return;
+		typewriterBusy = true;
+		try {
+			const res = await leanEditor.applyEnglishStep({
+				english: newEnglish,
+				line: span.startLine,
+				endLine: span.endLine,
+				character: span.startChar,
+				mode: 'replace'
+			});
+			if (!res) return;
+			lastEnglishResult = res;
+			if (res.updatedLean !== null) {
+				code = res.updatedLean;
+				cursorPos = { line: span.startLine, character: span.startChar };
+				if (res.intent.elaboration.kind === 'elaborated') {
+					lastEnglishResult = null;
+				}
+			}
+		} finally {
+			typewriterBusy = false;
+		}
+	}
+
+	function handleDeleteStep(step: InteractiveStep) {
+		const span = step.leanSpans[0];
+		if (!span) return;
+		const lines = code.split('\n');
+		const start = Math.max(0, span.startLine);
+		const end = Math.min(lines.length - 1, span.endLine);
+		const prevLine = lines[start - 1] ?? '';
+		const nextLine = lines[end + 1] ?? '';
+		// If removing this line would leave a `:= by` block empty, leave a `sorry` placeholder.
+		const wouldEmptyBy = /:=\s*by\s*$/.test(prevLine) && nextLine.trim() === '';
+		if (wouldEmptyBy) {
+			lines.splice(start, end - start + 1, '  sorry');
+		} else {
+			lines.splice(start, end - start + 1);
+		}
+		code = lines.join('\n');
+		selectedStep = null;
+	}
+
+	async function handleComposeDecl(
+		kind: ComposedDeclKind,
+		name: string,
+		statement: string,
+		extra: string
+	) {
+		if (!leanEditor) return;
+		const res = await leanEditor.composeEnglishDecl({ kind, name, statement, extra });
+		if (!res || !res.leanCode) return;
+		const trimmed = code.trimEnd();
+		const nextCode = `${trimmed}\n\n${res.leanCode}\n`;
+		code = nextCode;
+		const lastLine = nextCode.split('\n').length - 2;
+		cursorPos = { line: Math.max(0, lastLine), character: 2 };
+		if (langMode !== 'english') {
+			leanEditor.goTo(Math.max(0, lastLine), 2);
+		}
+	}
+
 	function applySample(id: string) {
 		selectedSample = id;
 		const sample = SAMPLES.find((s) => s.id === id);
 		if (!sample) return;
 		loadedFileName = null;
+		activeProjectPath = null;
 		selectedStep = null;
 		hoveredSpans = [];
+		lastEnglishResult = null;
+		syncConflictNotice = null;
 		code = sample.code;
+	}
+
+	function handleSelectProjectFile(path: string, content: string) {
+		activeProjectPath = path;
+		loadedFileName = path;
+		selectedStep = null;
+		hoveredSpans = [];
+		lastEnglishResult = null;
+		syncConflictNotice = null;
+		code = content;
 	}
 
 	async function handleFileUpload(event: Event) {
@@ -156,11 +389,25 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		if (!file) return;
 		const text = await file.text();
 		loadedFileName = file.name;
+		activeProjectPath = null;
 		selectedStep = null;
 		hoveredSpans = [];
+		lastEnglishResult = null;
+		syncConflictNotice = null;
 		code = text;
 		input.value = '';
 	}
+
+	// Track Lean document revisions to detect concurrent edits while disambiguating English.
+	$effect(() => {
+		void code;
+		leanRevision += 1;
+		if (pendingEnglishRevision !== null && leanRevision !== pendingEnglishRevision) {
+			lastEnglishResult = null;
+			pendingEnglishRevision = null;
+			syncConflictNotice = 'Lean source updated; cleared pending English disambiguation.';
+		}
+	});
 
 	onDestroy(() => clearTimeout(goalTimer));
 </script>
@@ -172,12 +419,22 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		<div class="title-group">
 			<h1 class="display">Lean reader &amp; sandbox</h1>
 			<p class="muted">
-				Read, edit, and inspect Lean proofs with live English exposition, hover definitions, and
-				dual-language proof context.
+				Read, edit, and write proofs in Lean or plain English with live verification, hover
+				definitions, and full Lean project exploration.
 			</p>
 		</div>
 
 		<div class="controls">
+			<button
+				type="button"
+				class="button small"
+				class:active-toggle={explorerOpen}
+				aria-expanded={explorerOpen}
+				onclick={() => (explorerOpen = !explorerOpen)}
+			>
+				{explorerOpen ? 'Hide project' : 'Project files'}
+			</button>
+
 			<label class="sample-picker">
 				<span class="sr-only">Sample proof</span>
 				<select
@@ -228,13 +485,29 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		</div>
 	</header>
 
-	{#if loadedFileName}
-		<div class="file-banner">
-			Viewing <code>{loadedFileName}</code>
+	{#if loadedFileName || syncConflictNotice}
+		<div class="status-strip">
+			{#if loadedFileName}
+				<span class="file-banner">Viewing <code>{loadedFileName}</code></span>
+			{/if}
+			{#if syncConflictNotice}
+				<span class="conflict-banner" role="status">
+					{syncConflictNotice}
+					<button type="button" class="dismiss-btn" onclick={() => (syncConflictNotice = null)}>
+						×
+					</button>
+				</span>
+			{/if}
 		</div>
 	{/if}
 
-	<div class="workspace">
+	<div class="workspace" class:has-explorer={explorerOpen}>
+		{#if explorerOpen}
+			<aside class="panel explorer-pane" aria-label="Lean project explorer">
+				<ProjectExplorer activePath={activeProjectPath} onselectFile={handleSelectProjectFile} />
+			</aside>
+		{/if}
+
 		<div class="main-area mode-{langMode}">
 			<!-- Keep LeanEditor mounted in English-only mode (hidden) so the Lean RPC session stays live -->
 			<div class="editor-pane" class:hidden={langMode === 'english'}>
@@ -249,7 +522,30 @@ theorem two_plus_two : 2 + 2 = 4 := by
 						translationError = nextInspection === null;
 						translatedLines = nextInspection?.lines ?? [];
 						if (nextInspection) {
-							refreshGoalAt(cursorPos.line, cursorPos.character, true);
+							const proofDecls = nextInspection.declarations.filter(
+								(d) =>
+									![
+										'Passage',
+										'Note',
+										'Definition',
+										'Structure',
+										'Inductive',
+										'Axiom',
+										'Concept'
+									].includes(d.role)
+							);
+							const focusDecl =
+								proofDecls.find(
+									(d) => cursorPos.line >= d.span.startLine && cursorPos.line <= d.span.endLine
+								) ??
+								proofDecls.find((d) => d.verification.hasSorry || d.verification.hasGaps) ??
+								proofDecls[0];
+							if (focusDecl) {
+								const target = targetLineForDecl(focusDecl);
+								refreshGoalAt(target.line, 2, true);
+							} else {
+								refreshGoalAt(cursorPos.line, cursorPos.character, true);
+							}
 						}
 					}}
 					oncursor={handleCursor}
@@ -265,7 +561,13 @@ theorem two_plus_two : 2 + 2 = 4 := by
 						bind:this={proofView}
 						bind:syncScroll
 						showSyncScroll={langMode === 'both'}
-						heading="English proof"
+						editableEnglish={true}
+						showLeanPreview={langMode !== 'english'}
+						{activeGoal}
+						{suggestions}
+						{typewriterBusy}
+						{lastEnglishResult}
+						heading="English textbook & proof"
 						headingId="sandbox-proof"
 						{inspection}
 						fallbackLines={translatedLines}
@@ -277,6 +579,13 @@ theorem two_plus_two : 2 + 2 = 4 := by
 						onscrollLine={(line) => {
 							if (syncScroll && langMode === 'both') leanEditor?.scrollToLine(line);
 						}}
+						onsubmitEnglishStep={(decl, english) => handleSubmitEnglishStep(decl, english)}
+						onselectCandidate={(decl, english, cid) => handleSubmitEnglishStep(decl, english, cid)}
+						oninsertGap={handleInsertGap}
+						oneditStep={handleEditStep}
+						ondeleteStep={handleDeleteStep}
+						oncomposeDecl={handleComposeDecl}
+						onfocusDecl={handleFocusDecl}
 						resolveAtom={(kind, leanName, title) =>
 							leanEditor?.resolveAtom(kind, leanName, title) ?? Promise.resolve(null)}
 						expandStep={(decl, stepId) =>
@@ -357,6 +666,12 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		gap: var(--space-2);
 	}
 
+	.active-toggle {
+		border-color: var(--color-brand);
+		background: var(--color-brand-soft);
+		color: var(--color-brand);
+	}
+
 	.sample-picker select {
 		padding: 5px 10px;
 		border: var(--border-width) solid var(--color-border);
@@ -396,19 +711,55 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		font-weight: var(--weight-bold);
 	}
 
-	.file-banner {
+	.status-strip {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-2);
 		margin-bottom: var(--space-2);
 		font-size: var(--text-xs);
+	}
+
+	.file-banner {
 		color: var(--color-text-muted);
 	}
 
-	/* VS Code-style workspace: Lean/English on left, full-height Proof Context + Diagnostics on right */
+	.conflict-banner {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-2);
+		padding: 2px 8px;
+		border-radius: var(--radius);
+		background: var(--color-warning-soft);
+		color: var(--color-warning);
+	}
+
+	.dismiss-btn {
+		border: none;
+		background: transparent;
+		color: inherit;
+		cursor: pointer;
+		font-size: 0.9rem;
+		line-height: 1;
+	}
+
+	/* VS Code-style workspace: optional Project Explorer + Lean/English + Proof Context/Diagnostics */
 	.workspace {
 		flex: 1 1 auto;
 		min-height: 0;
 		display: grid;
 		grid-template-columns: minmax(0, 1.55fr) minmax(20rem, 1fr);
 		gap: var(--space-3);
+	}
+
+	.workspace.has-explorer {
+		grid-template-columns: minmax(13rem, 16rem) minmax(0, 1.55fr) minmax(18rem, 0.95fr);
+	}
+
+	.explorer-pane {
+		min-width: 0;
+		min-height: 0;
 	}
 
 	.main-area {
@@ -506,7 +857,8 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		.reader-page {
 			height: auto;
 		}
-		.workspace {
+		.workspace,
+		.workspace.has-explorer {
 			grid-template-columns: 1fr;
 		}
 		.main-area.mode-both {
