@@ -207,17 +207,27 @@ private def renderEnglishStepRichText (raw : String) : MetaM RichText := do
       return #[.text raw]
   | _ => return #[.text raw]
 
-/-- Render a single `ExtractedStep` into an `InteractiveStep` with:
-- rich UI `RichText` (with hoverable atoms)
-- canonical `englishSource?` (formalizable `Distill.English` tactic)
-- canonical `leanSource?` (formalizable Lean tactic)
-- deterministic `anchorHash` (Condition 5). -/
+/-- Render recorded `ImplicitDetail` automation steps as expandable `InteractiveStep`s. -/
+def renderImplicitDetails (parentId : String) (span : RpcSpan) (details : Array ImplicitDetail) :
+    Array InteractiveStep :=
+  details.mapIdx fun i d => {
+    id := s!"{parentId}:detail:{i}"
+    anchorHash := computeAnchorHash d.kind d.summary d.leanTactic
+    kind := d.kind
+    text := #[.text d.summary, .text " (", .code d.leanTactic, .text ")"]
+    leanSpans := #[span]
+    tactic? := some d.leanTactic
+    sourceMode := .lean
+    leanSource? := some d.leanTactic
+    hasExpansion := false
+  }
+
 partial def renderStep (declName : Name) (step : ExtractedStep) (pathPrefix : List Nat := []) : IO InteractiveStep := do
   let env := step.ctx.env
   let path := pathPrefix ++ [step.idx]
   let stepId := makeDocumentId (toString declName) path
   let renderedChildren ← step.children.mapM fun c => renderStep declName c path
-  let hasExp := !renderedChildren.isEmpty
+  let hasExp := !renderedChildren.isEmpty || !step.implicitDetails.isEmpty
   let goalBeforeMVar? := step.goalsBefore.head?
   let goalBeforeDecl? := goalBeforeMVar?.bind step.mctxBefore.findDecl?
   let goalAfterDecl? := step.goalsAfter.head?.bind step.mctxAfter.findDecl?
@@ -257,54 +267,76 @@ partial def renderStep (declName : Name) (step : ExtractedStep) (pathPrefix : Li
       hasExpansion := hasExp
     }
 
-  -- Handle English-authored steps directly (preserving user prose + hoverable atoms + Lean equivalent)
+  -- Handle English-authored steps directly (preserving user prose + hoverable atoms + regular Lean tactic)
   if step.sourceMode == .english then
-    let isIntroKind :=
-      step.stxKind == `Distill.English.dtLetMem ||
-      step.stxKind == `Distill.English.dtLetVar ||
-      step.stxKind == `Distill.English.dtLetArbOf ||
-      step.stxKind == `Distill.English.dtTakeMem ||
-      step.stxKind == `Distill.English.dtLetArbSuchThat ||
-      step.stxKind == `Distill.English.dtLetArbAndAssume ||
-      step.stxKind == `Distill.English.dtAssume
-    let leanEquiv? ←
-      if isIntroKind then
-        let introduced := newlyIntroducedDecls lctxBefore lctxAfter
-        let names := introduced.map (fun d => toString d.userName.eraseMacroScopes)
-        if names.isEmpty then pure none
-        else pure (some s!"intro {String.intercalate " " names.toList}")
-      else if step.stxKind == `Distill.English.dtBySuffices || step.stxKind == `Distill.English.dtSuffices then
-        match goalAfterDecl? with
-        | some md =>
-          try
-            let targetAfter ← ciAfter.runMetaM md.lctx (ppExprClean md.type)
-            pure (some s!"change {targetAfter}")
-          catch _ => pure none
-        | none => pure none
-      else if step.stxKind == `Distill.English.dtShowBothInclusions then
-        pure (some "apply Distill.Set.ext")
-      else if step.stxKind == `Distill.English.dtCaseSuppose then
-        pure none
+    let introduced := newlyIntroducedDecls lctxBefore lctxAfter
+    let introOnly := introduced.filter (·.value?.isNone)
+    let haveDecls := introduced.filter (·.value?.isSome)
+    let isCleanExpr (s : String) : Bool :=
+      s.length ≤ 72 &&
+      (s.splitOn "Lean.Grind").length == 1 &&
+      (s.splitOn "_distill_cite").length == 1 &&
+      (s.splitOn "Classical.").length == 1
+    let unfoldPrefix : String :=
+      match (step.implicitDetails.filter (·.kind == "unfold"))[0]? with
+      | some u => s!"{u.leanTactic}; "
+      | none => ""
+    let mut leanParts : Array String := #[]
+    for d in step.implicitDetails do
+      if d.kind == "ext" || d.kind == "split" then
+        leanParts := leanParts.push d.leanTactic
+    let coreLean ←
+      if step.stxKind == `Distill.English.dtShowBothInclusions then
+        pure "apply Distill.Set.ext"
       else if step.goalsAfter.isEmpty then
         match step.assignedExpr? with
         | some e =>
           try
             let eStr ← ciAfter.runMetaM lctxBefore (ppExprClean e)
-            pure (some s!"exact {eStr}")
-          catch _ => pure (some "grind")
-        | none => pure (some "grind")
-      else
-        let introduced := newlyIntroducedDecls lctxBefore lctxAfter
-        match introduced.back? with
-        | some d =>
+            if isCleanExpr eStr then pure s!"exact {eStr}"
+            else pure s!"{unfoldPrefix}grind"
+          catch _ => pure s!"{unfoldPrefix}grind"
+        | none => pure s!"{unfoldPrefix}grind"
+      else if !haveDecls.isEmpty then
+        let d := haveDecls.back!
+        try
+          let tyStr ← ciAfter.runMetaM lctxAfter (ppExprClean d.type)
+          let nm := d.userName.eraseMacroScopes
+          let rhs ← match d.value? with
+            | some v =>
+              let vStr ← ciAfter.runMetaM lctxBefore (ppExprClean v)
+              if isCleanExpr vStr then pure vStr else pure s!"by {unfoldPrefix}grind"
+            | none => pure s!"by {unfoldPrefix}grind"
+          pure s!"have {nm} : {tyStr} := {rhs}"
+        catch _ => pure s!"{unfoldPrefix}grind"
+      else if !introOnly.isEmpty then
+        let names := introOnly.map (fun d => toString d.userName.eraseMacroScopes)
+        pure s!"intro {String.intercalate " " names.toList}"
+      else if let some mdAfter := goalAfterDecl? then
+        let changed ← match goalBeforeDecl? with
+          | some mdBefore =>
+            try
+              let bStr ← ciBefore.runMetaM mdBefore.lctx (ppExprClean mdBefore.type)
+              let aStr ← ciAfter.runMetaM mdAfter.lctx (ppExprClean mdAfter.type)
+              pure (bStr != aStr)
+            catch _ => pure true
+          | none => pure true
+        if changed then
           try
-            let tyStr ← ciAfter.runMetaM lctxAfter (ppExprClean d.type)
-            pure (some s!"have {d.userName.eraseMacroScopes} : {tyStr} := by grind")
-          catch _ => pure none
-        | none => pure none
+            let targetAfter ← ciAfter.runMetaM mdAfter.lctx (ppExprClean mdAfter.type)
+            pure s!"change {targetAfter}"
+          catch _ => pure "skip"
+        else if !leanParts.isEmpty then pure ""
+        else pure "skip"
+      else if !leanParts.isEmpty then pure ""
+      else pure "skip"
+    if !coreLean.isEmpty && !leanParts.contains coreLean then
+      leanParts := leanParts.push coreLean
+    let leanEquiv := String.intercalate "; " leanParts.toList
+    let isIntroStep := !introOnly.isEmpty && haveDecls.isEmpty && !step.goalsAfter.isEmpty
     let uiText ← try ciBefore.runMetaM lctxBefore (renderEnglishStepRichText step.rawSource)
                  catch _ => pure #[.text step.rawSource]
-    let kind := if step.goalsAfter.isEmpty then "close" else if isIntroKind then "intro" else "step"
+    let kind := if step.goalsAfter.isEmpty then "close" else if isIntroStep then "intro" else if !haveDecls.isEmpty then "have" else "step"
     let anchor := computeAnchorHash kind step.rawSource goalFingerprint
     return {
       id := stepId
@@ -317,9 +349,9 @@ partial def renderStep (declName : Name) (step : ExtractedStep) (pathPrefix : Li
       tactic? := some step.rawSource
       sourceMode := .english
       englishSource? := some step.rawSource
-      leanSource? := leanEquiv?
+      leanSource? := if leanEquiv.isEmpty then none else some leanEquiv
       children := #[]
-      hasExpansion := false
+      hasExpansion := !step.implicitDetails.isEmpty
     }
 
   -- Lean-authored step: inspect semantic effect (intro, have, exact, ext, sorry, etc.)

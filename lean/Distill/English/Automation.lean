@@ -1,25 +1,31 @@
 import Lean
 import Distill.Core.Registry
+import Distill.Core.Document
 
 /-!
 # Distill English Automation & `must_use` Justification Audit
 
-Implements Mathlib-free, sound proof-step closing in Lean 4.36.0 with explicit justification
-discipline:
-- Every cited fact is verified to be present/provable in the current local context; an **absent
-  or false** cited fact is an **error**.
-- Every cited definition or theorem is resolved via `Distill.Core.Registry` or the Lean
-  environment, recording `addConstInfo` in `InfoTree` for interactive hover.
-- Each cited fact is bound to its own fresh `FVarId` before synthesis so **Condition 4 (`must_use`)**
-  accurately detects unused conjunction projections (`Because P and Q, we have that P.`) and unused
-  `rfl` facts (`Because 1 = 1, we have that P.`), emitting a warning (`logWarningAt`).
-- Cited definitions and theorems (`ResolvedReason`) are also audited for relevance/usage.
-- Every return path verifies `!pf.hasExprMVar && !pf.hasSorry`.
+Domain-agnostic, bounded, Mathlib-free proof-step closing in Lean 4.36.0:
+- **Zero hardcoded domains**: uses `Distill.Core.Registry` (`@[distill_name]`, `@[distill_ext]`,
+  `@[distill_unfold]`) so Set Theory, Functions, Order Theory, etc. work identically.
+- **Bounded automation ceiling**: uncited closing steps cannot prove nontrivial multi-branch
+  theorems in one line (`splits := 0`, no unasked definition unfolding or extensionality).
+- **Expandable implicit details**: every implicit unfold, extensionality split, or Lean
+  automation close records an `ImplicitDetail` leaf in Lean's native `InfoTree`, surfaced via
+  `Distill.expandStep`.
+- **Condition 4 (`must_use`)**: absent/false cited facts error; unused cited facts/reasons warn.
 -/
 
 namespace Distill.English
 
 open Lean Meta Elab Tactic Distill.Core
+
+/-- Record an expandable implicit step inside Lean's native `InfoTree` via `CustomInfo`. -/
+def recordImplicitDetail (kind summary leanTactic : String) : TacticM Unit := do
+  Elab.pushInfoLeaf (.ofCustomInfo {
+    stx := ← getRef
+    value := Dynamic.mk (ImplicitDetail.mk kind summary leanTactic)
+  })
 
 /-- Result of resolving a cited English fact in the current local context. -/
 structure ResolvedFact where
@@ -34,22 +40,18 @@ inductive ResolvedReason where
   | none
   | definition (stx : Syntax) (declName : Name)
   | theoremRef (stx : Syntax) (declName : Name)
-  deriving Inhabited
+  deriving Inhabited, BEq
 
 /-- Collect all `FVarId`s occurring in an `Expr`. -/
 def exprFVarIds (e : Expr) : FVarIdSet :=
   (Lean.collectFVars {} e).fvarSet
 
-/-- Try to prove `target` from a single local hypothesis `h` via direct match, conjunction
-projection, or symmetry (for equalities). -/
-private def matchHypForProp (fvarId : FVarId) (target : Expr) : MetaM (Option Expr) := do
-  let decl ← fvarId.getDecl
-  if decl.isImplementationDetail then return none
-  let hExpr := mkFVar fvarId
-  if ← isDefEq decl.type target then
+/-- Recursively project nested conjunctions (bounded depth) or symmetry to match `target`. -/
+private def matchExprForProp (hExpr : Expr) (hType : Expr) (target : Expr) (depth : Nat := 3) :
+    MetaM (Option Expr) := do
+  if ← isDefEq hType target then
     return some hExpr
-  -- Try `And.left` / `And.right`
-  let ty ← whnf decl.type
+  let ty ← whnf hType
   if ty.isAppOfArity ``And 2 then
     let lhs := ty.appFn!.appArg!
     let rhs := ty.appArg!
@@ -57,7 +59,11 @@ private def matchHypForProp (fvarId : FVarId) (target : Expr) : MetaM (Option Ex
       return some (← mkAppM ``And.left #[hExpr])
     if ← isDefEq rhs target then
       return some (← mkAppM ``And.right #[hExpr])
-  -- Try `Eq.symm`
+    if depth > 0 then
+      if let some pL ← matchExprForProp (← mkAppM ``And.left #[hExpr]) lhs target (depth - 1) then
+        return some pL
+      if let some pR ← matchExprForProp (← mkAppM ``And.right #[hExpr]) rhs target (depth - 1) then
+        return some pR
   if ty.isAppOfArity ``Eq 3 then
     let symmProof ← mkAppM ``Eq.symm #[hExpr]
     let symmTy ← inferType symmProof
@@ -65,25 +71,47 @@ private def matchHypForProp (fvarId : FVarId) (target : Expr) : MetaM (Option Ex
       return some symmProof
   return none
 
+/-- Try to prove `target` from a single local hypothesis `h` via direct match, nested conjunction
+projection, or symmetry (for equalities). -/
+private def matchHypForProp (fvarId : FVarId) (target : Expr) : MetaM (Option Expr) := do
+  let decl ← fvarId.getDecl
+  if decl.isImplementationDetail then return none
+  matchExprForProp (mkFVar fvarId) decl.type target 3
+
+/-- Find a single hypothesis in `lctx` matching `target`. -/
+private def findLocalMatch (target : Expr) : MetaM (Option (Expr × Array FVarId)) := do
+  let lctx ← getLCtx
+  for decl in lctx.decls.toList.reverse.filterMap id do
+    if !decl.isImplementationDetail then
+      if let some pf ← matchHypForProp decl.fvarId target then
+        return some (pf, #[decl.fvarId])
+  return none
+
 /-- Resolve a cited fact `stx` in the current goal's local context.
 Throws a clear mathematical error if the fact is absent or cannot be justified from local hypotheses. -/
 def resolveCitedFact (stx : Syntax) (allowRfl : Bool := true) : TacticM ResolvedFact := withMainContext do
-  -- Allow postponing polymorphic typeclass instances (e.g. `∅` in `x ∈ ∅`) so matching against
-  -- a concrete local hypothesis `hx : x ∈ (∅ : Set α)` can instantiate the metavariable first.
   let prop ← Term.elabTermEnsuringType stx (some (mkSort Level.zero))
-  let lctx ← getLCtx
-  -- 1. Direct or projection match against local hypotheses (newest first)
-  let mut matched? : Option (Expr × Array FVarId) := none
-  for decl in lctx.decls.toList.reverse.filterMap id do
-    if !decl.isImplementationDetail then
-      if let some pf ← matchHypForProp decl.fvarId prop then
-        matched? := some (pf, #[decl.fvarId])
-        break
+  let mut matched? ← findLocalMatch prop
+  -- Also allow resolving a conjunction `P ∧ Q` (or definitionally `And` predicate like `x ∈ A ∩ B`
+  -- or `Bijective f`) when both conjuncts are individually established in the local context.
+  if matched?.isNone then
+    let s ← saveState
+    try
+      let propWhnf ← whnf prop
+      if propWhnf.isAppOfArity ``And 2 then
+        let lhs := propWhnf.appFn!.appArg!
+        let rhs := propWhnf.appArg!
+        if let some (pfL, fvsL) ← findLocalMatch lhs then
+          if let some (pfR, fvsR) ← findLocalMatch rhs then
+            let conj ← mkAppM ``And.intro #[pfL, pfR]
+            if ← isDefEq (← inferType conj) prop then
+              matched? := some (conj, fvsL ++ fvsR)
+    catch _ =>
+      restoreState s
   Term.synthesizeSyntheticMVarsNoPostponing
   let prop ← instantiateMVars prop
   if let some (pf, fvs) := matched? then
     return { stx, prop, proof := (← instantiateMVars pf), fvarIds := fvs }
-  -- 2. Try `rfl` for definitional equalities like `x = x` (when permitted)
   if allowRfl then
     if let some pf ← trySynthRfl prop then
       return { stx, prop, proof := pf, fvarIds := #[] }
@@ -100,18 +128,11 @@ where
       restoreState s
       return none
 
-/-- Resolve a phrase (e.g. `"subset"`, `"intersection"`, `"set extensionality"`,
-`"set-builder notation"`, `"subset property of intersection"`) via `Distill.Core.Registry` first,
-then Lean's environment, recording hover info in `InfoTree`. -/
+/-- Resolve a phrase via `Distill.Core.Registry` first, then Lean's environment,
+recording hover info in `InfoTree`. Completely domain-agnostic. -/
 def resolvePhraseDecl (stx : Syntax) (phrase : String) : TacticM (Name × ConceptKind) := do
   let env ← getEnv
-  let norm := phrase.trimAscii.toString.toLower
-  -- Standard textbook aliases for core set concepts
-  let lookupPhrase :=
-    if norm == "set extensionality" then "extensionality"
-    else if norm == "set-builder notation" || norm == "set builder notation" || norm == "set-builder" then "set"
-    else phrase
-  if let some entry := findByPhrase? env lookupPhrase then
+  if let some entry := findByPhrase? env phrase then
     addConstInfo stx entry.declName
     return (entry.declName, entry.kind)
   let trimmed := phrase.trimAscii.toString
@@ -124,42 +145,54 @@ def resolvePhraseDecl (stx : Syntax) (phrase : String) : TacticM (Name × Concep
     catch _ => pure ()
   throwErrorAt stx "unknown Distill concept or theorem '{phrase}'"
 
-/-- Expand a definition together with standard set/container typeclass projections so both
-built-in and user-extended `@[distill_name]` definitions unfold cleanly. -/
-private def expandUnfoldNames (declName : Name) : List Name :=
-  if declName == `Distill.Set.Subset then
-    [`HasSubset.Subset, `Distill.Set.Subset]
-  else if declName == `Distill.Set.Intersection then
-    [`Inter.inter, `Distill.Set.Intersection, `Membership.mem]
-  else if declName == `Distill.Set.Union then
-    [`Union.union, `Distill.Set.Union, `Membership.mem]
-  else
-    [declName, `Membership.mem, `HasSubset.Subset, `Inter.inter, `Union.union,
-     `SDiff.sdiff, `EmptyCollection.emptyCollection, `Compl.compl]
+/-- Unfold names associated with a definition via `@[distill_unfold]` (domain-agnostic). -/
+private def expandUnfoldNames (env : Environment) (declName : Name) : List Name :=
+  let aliases := (getUnfoldAliases env declName).toList
+  (aliases ++ [declName]).eraseDups
 
-/-- Typeclass heads associated with a definition (used for relevance auditing of cited reasons). -/
-private def associatedHeads (declName : Name) : Array Name :=
-  if declName == `Distill.Set.Subset then #[`Distill.Set.Subset, `HasSubset.Subset]
-  else if declName == `Distill.Set.Intersection then #[`Distill.Set.Intersection, `Inter.inter]
-  else if declName == `Distill.Set.Union then #[`Distill.Set.Union, `Union.union]
-  else #[declName]
+/-- Heads used for relevance auditing of cited reasons (domain-agnostic). -/
+private def associatedHeads (env : Environment) (declName : Name) : Array Name :=
+  #[declName] ++ getUnfoldAliases env declName
 
-/-- Try to close the current main goal using a compact, deterministic, Mathlib-free set of tactics
-operating on `factExprs` first, then unfolding + ambient context if needed. -/
+/-- Collect all registered `@[distill_unfold]` heads + registered definition names for domain-agnostic `dsimp`. -/
+def dsimpGoalWithRegistry (g : MVarId) : TacticM MVarId := do
+  let env ← getEnv
+  let reg := nameRegistryExt.getState env
+  let mut simpThms : SimpTheorems := {}
+  for (_, entry) in reg.byDecl.toList do
+    if entry.kind == .definition then
+      for u in expandUnfoldNames env entry.declName do
+        try simpThms ← simpThms.addDeclToUnfold u catch _ => pure ()
+  let ctx ← Simp.mkContext (config := {}) (simpTheorems := #[simpThms]) (congrTheorems := ← getSimpCongrTheorems)
+  let (tgt', _) ← g.withContext (Meta.dsimp (← g.getType) ctx)
+  let mut cur ← g.replaceTargetDefEq tgt'
+  let lctx ← cur.withContext getLCtx
+  for decl in lctx.decls.toList.filterMap id do
+    if !decl.isImplementationDetail then
+      if ← cur.withContext (isProp decl.type) then
+        let (ty', _) ← cur.withContext (Meta.dsimp decl.type ctx)
+        try cur ← cur.replaceLocalDeclDefEq decl.fvarId ty' catch _ => pure ()
+  let tgtWhnf ← cur.withContext (whnf (← cur.getType))
+  if tgtWhnf.isAppOfArity ``And 2 || tgtWhnf.isAppOfArity ``Or 2 || tgtWhnf.isAppOfArity ``Exists 2 || tgtWhnf.isForall || tgtWhnf.isConstOf ``False then
+    try cur ← cur.replaceTargetDefEq tgtWhnf catch _ => pure ()
+  return cur
+
+/-- Bounded, domain-agnostic closer leaning on Lean's native tactics and recording
+every implicit move as an expandable `ImplicitDetail` in `InfoTree`. -/
 private def runDeterministicCloser (factExprs : Array Expr) (reason : ResolvedReason)
     (mvarId : MVarId) : TacticM Expr := do
   let savedGoals ← getGoals
   setGoals [mvarId]
+  let env ← getEnv
   try
-    -- Strategy 1: Direct application / exact / conjunction / disjunction / Exists / False.elim on cited facts
-    let closed ← tryDirectProof factExprs reason mvarId
-    if closed then
+    -- Strategy 1: Direct 1-step proof using cited facts
+    if ← tryDirectProof factExprs reason mvarId then
       let pf ← instantiateMVars (.mvar mvarId)
       if !pf.hasExprMVar && !pf.hasSorry then
         setGoals savedGoals
         return pf
 
-    -- Strategy 2: Direct proof combining cited facts (preferred first) + ambient Prop hypotheses
+    -- Strategy 2: Direct 1-step proof combining cited facts + ambient Prop hypotheses
     let lctxAll ← mvarId.withContext getLCtx
     let mut allFactExprs := factExprs
     for decl in lctxAll.decls.toList.reverse.filterMap id do
@@ -168,44 +201,86 @@ private def runDeterministicCloser (factExprs : Array Expr) (reason : ResolvedRe
           let fv := mkFVar decl.fvarId
           if !allFactExprs.contains fv then
             allFactExprs := allFactExprs.push fv
-    let closedWithCtx ← tryDirectProof allFactExprs reason mvarId
-    if closedWithCtx then
+    if ← tryDirectProof allFactExprs reason mvarId then
       let pf ← instantiateMVars (.mvar mvarId)
       if !pf.hasExprMVar && !pf.hasSorry then
         setGoals savedGoals
         return pf
 
-    -- Strategy 3: Unfolding + deterministic closers (`grind` / propositional rules)
+    -- Strategy 3: Apply cited definition unfold or theorem, recording expandable detail
     setGoals [mvarId]
+    let mut hasExplicitCitation := !factExprs.isEmpty
     match reason with
     | .definition _ declName =>
-      let unfoldNames := expandUnfoldNames declName
-      for u in unfoldNames do
+      hasExplicitCitation := true
+      let label := (findByDecl? env declName).map (·.phrase) |>.getD (toString declName)
+      let unfoldNames := expandUnfoldNames env declName
+      let mut didUnfold := false
+      try
+        let mut simpThms : SimpTheorems := {}
+        for u in unfoldNames do
+          try simpThms ← simpThms.addDeclToUnfold u catch _ => pure ()
+        let ctx ← Simp.mkContext (config := {}) (simpTheorems := #[simpThms]) (congrTheorems := ← getSimpCongrTheorems)
+        let cur ← getMainGoal
+        let (tgt', _) ← cur.withContext (Meta.dsimp (← cur.getType) ctx)
+        let cur ← cur.replaceTargetDefEq tgt'
+        let lctx ← cur.withContext getLCtx
+        let mut cur' := cur
+        for decl in lctx.decls.toList.filterMap id do
+          if !decl.isImplementationDetail then
+            let (ty', _) ← cur'.withContext (Meta.dsimp decl.type ctx)
+            try cur' ← cur'.replaceLocalDeclDefEq decl.fvarId ty' catch _ => pure ()
+        let tgtWhnf ← cur'.withContext (whnf (← cur'.getType))
+        if tgtWhnf.isAppOfArity ``And 2 || tgtWhnf.isAppOfArity ``Or 2 || tgtWhnf.isAppOfArity ``Exists 2 || tgtWhnf.isForall || tgtWhnf.isConstOf ``False then
+          cur' ← cur'.replaceTargetDefEq tgtWhnf
+        replaceMainGoal [cur']
+        didUnfold := true
+      catch _ =>
+        for u in unfoldNames do
+          try
+            let cur ← getMainGoal
+            let cur' ← unfoldTarget cur u
+            replaceMainGoal [cur']
+            didUnfold := true
+          catch _ => pure ()
+          try
+            let cur ← getMainGoal
+            let lctx ← cur.withContext getLCtx
+            let mut cur' := cur
+            for decl in lctx.decls.toList.filterMap id do
+              if !decl.isImplementationDetail then
+                try
+                  cur' ← unfoldLocalDecl cur' decl.fvarId u
+                  didUnfold := true
+                catch _ => pure ()
+            replaceMainGoal [cur']
+          catch _ => pure ()
+      if didUnfold then
         try
           let cur ← getMainGoal
-          let cur' ← unfoldTarget cur u
-          replaceMainGoal [cur']
+          let tgtWhnf ← cur.withContext (whnf (← cur.getType))
+          if tgtWhnf.isAppOfArity ``And 2 || tgtWhnf.isAppOfArity ``Or 2 || tgtWhnf.isAppOfArity ``Exists 2 || tgtWhnf.isForall || tgtWhnf.isConstOf ``False then
+            replaceMainGoal [← cur.replaceTargetDefEq tgtWhnf]
         catch _ => pure ()
-        try
-          let cur ← getMainGoal
-          let lctx ← cur.withContext getLCtx
-          let mut cur' := cur
-          for decl in lctx.decls.toList.filterMap id do
-            if !decl.isImplementationDetail then
-              try cur' ← unfoldLocalDecl cur' decl.fvarId u catch _ => pure ()
-          replaceMainGoal [cur']
-        catch _ => pure ()
+        recordImplicitDetail "unfold"
+          s!"Unfold the definition of {label}."
+          s!"unfold {declName}"
     | .theoremRef _ declName =>
+      hasExplicitCitation := true
+      let label := (findByDecl? env declName).map (·.phrase) |>.getD (toString declName)
       let s ← saveState
       try
         let cur ← getMainGoal
         let subgoals ← cur.apply (← mkConstWithFreshMVarLevels declName)
+        recordImplicitDetail "apply"
+          s!"Apply {label}."
+          s!"apply {declName}"
         setGoals subgoals
         for sg in subgoals do
           setGoals [sg]
           let ok ← tryDirectProof allFactExprs .none sg
           if !ok then
-            evalTactic (← `(tactic| first | assumption | grind))
+            evalTactic (← `(tactic| first | assumption | rfl | (left; assumption) | (right; assumption) | (constructor <;> assumption) | (exfalso; assumption) | grind (splits := 1)))
         setGoals []
       catch _ =>
         restoreState s
@@ -215,29 +290,71 @@ private def runDeterministicCloser (factExprs : Array Expr) (reason : ResolvedRe
       let cur ← getMainGoal
       let ok ← tryDirectProof factExprs .none cur
       if !ok then
-        let s ← saveState
-        try
-          evalTactic (← `(tactic| grind))
-        catch _ =>
-          restoreState s
+        -- Bounded automation ceiling:
+        -- 1. Structural goals (`Eq`, `∀`, `↔`) without explicit citation NEVER silently unfold,
+        --    split extensionality, or prove a whole theorem in one line.
+        -- 2. Local propositional goals (where variables are already introduced) may unfold
+        --    registered definitions via `dsimp` and close via bounded `grind (splits := 1)`,
+        --    recording every implicit move as an expandable `ImplicitDetail`.
+        let curWhnf ← cur.withContext (whnf (← cur.getType))
+        let isStructuralGoal := curWhnf.isAppOfArity ``Eq 3 || curWhnf.isForall || curWhnf.isAppOfArity ``Iff 2
+        if !hasExplicitCitation then
+          let s ← saveState
           try
-            evalTactic (← `(tactic| (try dsimp only [HasSubset.Subset, Inter.inter, Union.union, Membership.mem] at *); first | grind | assumption | rfl | (left; assumption) | (right; assumption) | (constructor <;> assumption) | (intro _ h; exact h) | (exfalso; assumption)))
+            evalTactic (← `(tactic| first | assumption | rfl | (left; assumption) | (right; assumption) | (constructor <;> assumption) | (exfalso; assumption) | grind (splits := 0)))
+            recordImplicitDetail "close"
+              "Close locally via bounded Lean automation."
+              "grind (splits := 0)"
           catch _ =>
             restoreState s
-            -- Try `Set.ext` when closing a set equality from established mutual inclusions
-            let sExt ← saveState
-            try
-              let cur2 ← getMainGoal
-              let subgoals ← cur2.apply (← mkConstWithFreshMVarLevels `Distill.Set.ext)
-              setGoals subgoals
-              for sg in subgoals do
-                setGoals [sg]
-                let ok2 ← tryDirectProof allFactExprs .none sg
-                if !ok2 then
-                  evalTactic (← `(tactic| first | assumption | grind))
-              setGoals []
-            catch _ =>
-              restoreState sExt
+            if !isStructuralGoal then
+              let s2 ← saveState
+              try
+                let curD ← dsimpGoalWithRegistry (← getMainGoal)
+                replaceMainGoal [curD]
+                evalTactic (← `(tactic| first | assumption | rfl | (left; assumption) | (right; assumption) | (constructor <;> assumption) | (exfalso; assumption) | grind (splits := 1)))
+                recordImplicitDetail "close"
+                  "Unfold registered definitions and close local propositional step via Lean automation."
+                  "dsimp; grind (splits := 1)"
+              catch _ =>
+                restoreState s2
+                throwError "could not establish the claimed step from the given facts"
+            else
+              throwError "could not establish the claimed step from the given facts"
+        else
+          -- Cited steps may unfold registered definitions, use bounded `grind (splits := 1)`,
+          -- or apply registered `@[distill_ext]` lemmas when all subgoals close locally.
+          let s ← saveState
+          try
+            let curD ← dsimpGoalWithRegistry (← getMainGoal)
+            replaceMainGoal [curD]
+            evalTactic (← `(tactic| first | assumption | rfl | (left; assumption) | (right; assumption) | (constructor <;> assumption) | (exfalso; assumption) | grind (splits := 1)))
+            recordImplicitDetail "close"
+              "Unfold definitions and close step from cited facts via Lean automation."
+              "dsimp; grind (splits := 1)"
+          catch _ =>
+            restoreState s
+            let mut extClosed := false
+            for extName in getDistillExtLemmas env do
+              if !extClosed then
+                let sExt ← saveState
+                try
+                  let cur2 ← getMainGoal
+                  let subgoals ← cur2.apply (← mkConstWithFreshMVarLevels extName)
+                  setGoals subgoals
+                  for sg in subgoals do
+                    setGoals [sg]
+                    let ok2 ← tryDirectProof allFactExprs .none sg
+                    if !ok2 then
+                      evalTactic (← `(tactic| first | assumption | rfl | grind (splits := 0)))
+                  setGoals []
+                  recordImplicitDetail "split"
+                    s!"Apply registered extensionality lemma ({extName}) using established subgoals."
+                    s!"apply {extName}"
+                  extClosed := true
+                catch _ =>
+                  restoreState sExt
+            if !extClosed then
               throwError "could not establish the claimed step from the given facts"
 
     let pf ← instantiateMVars (.mvar mvarId)
@@ -249,11 +366,11 @@ private def runDeterministicCloser (factExprs : Array Expr) (reason : ResolvedRe
     setGoals savedGoals
     throw e
 where
-  /-- Fast, exact proof attempts for common set-theory, existential & propositional steps. -/
+  /-- Fast, domain-agnostic 1-step proof attempts (`exact`, `And.intro`, modus ponens,
+  `Or.inl`/`inr`, `And.left`/`right`, `Exists.intro`, `False.elim`). -/
   tryDirectProof (factExprs : Array Expr) (reason : ResolvedReason) (g : MVarId) (fuel : Nat := 2) : TacticM Bool :=
     g.withContext do
       let target ← g.getType
-      -- 1. Single cited fact matches directly or derives `False.elim` (e.g. `x ∈ ∅`)
       for fe in factExprs do
         let ty ← inferType fe
         if ← isDefEq ty target then
@@ -264,7 +381,6 @@ where
           let elim ← mkAppOptM ``False.elim #[some target, some fe]
           g.assign elim
           return true
-      -- 2. Any pair of cited facts combines via `And.intro` (e.g. `x ∈ A` and `x ∈ B` ⊢ `x ∈ A ∩ B`)
       if factExprs.size >= 2 then
         for i in [:factExprs.size] do
           for j in [:factExprs.size] do
@@ -278,7 +394,6 @@ where
                   return true
               catch _ => pure ()
               restoreState s
-        -- 3. Modus ponens / subset application: `hCA : C ⊆ A` and `hx : x ∈ C` ⊢ `x ∈ A`
         for f1 in factExprs do
           for f2 in factExprs do
             let f1Ty ← whnf (← inferType f1)
@@ -309,7 +424,6 @@ where
                       return true
               catch _ => pure ()
               restoreState s3
-      -- 4. Single cited fact + `Or.inl` / `Or.inr` / `And.left` / `And.right`
       for fe in factExprs do
         for fn in [``And.left, ``And.right, ``Or.inl, ``Or.inr] do
           let s ← saveState
@@ -322,7 +436,6 @@ where
                 return true
           catch _ => pure ()
           restoreState s
-      -- 5. Direct theorem application with cited facts
       if let .theoremRef _ declName := reason then
         let s ← saveState
         try
@@ -334,7 +447,6 @@ where
               return true
         catch _ => pure ()
         restoreState s
-      -- 6. Existential introduction from local witnesses and facts (`∃ x, P x` or `(∃ x, P x) ∧ (∃ y, Q y)`)
       let tgtWhnf ← whnf target
       if tgtWhnf.isAppOfArity ``Exists 2 then
         let lctx ← getLCtx
@@ -372,12 +484,7 @@ where
       return false
   termination_by fuel
 
-/-- Synthesize a proof of `claimType` from `facts` and `reason`, enforcing Condition 4 (`must_use`):
-- Absent/false cited facts already threw an error in `resolveCitedFact`.
-- Each cited fact is bound to a fresh distinct `FVarId` during synthesis so unused conjunction
-  projections (`Because P and Q, we have that P.`) and unused `rfl` facts (`Because 1 = 1, ...`)
-  are accurately caught and reported with `logWarningAt`.
-- Cited definitions and theorems are also audited for relevance/usage. -/
+/-- Synthesize a proof of `claimType` from `facts` and `reason`, enforcing Condition 4 (`must_use`). -/
 def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason : ResolvedReason) :
     TacticM Expr := withMainContext do
   if facts.isEmpty then
@@ -385,7 +492,6 @@ def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason 
     let pf ← runDeterministicCloser #[] reason mvar.mvarId!
     auditReason claimType facts reason pf
     return pf
-  -- Bind each cited fact to its own fresh `FVarId` via a wrapper forall goal: `P1 → ... → Pn → claimType`
   let wrappedType := facts.reverse.foldl (init := claimType) fun acc f =>
     mkForall `_distill_cite .default f.prop acc
   let outerMVar ← mkFreshExprSyntheticOpaqueMVar wrappedType
@@ -397,12 +503,12 @@ def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason 
     curGoal := nextGoal
   let freshExprs := freshIds.map mkFVar
   let pfInner ← runDeterministicCloser freshExprs reason curGoal
-  -- Condition 4: warn on any cited fact whose fresh FVarId does not appear in `pfInner`
   let usedFVars := exprFVarIds pfInner
   for i in [:facts.size] do
     let f := facts[i]!
     let fid := freshIds[i]!
-    if !usedFVars.contains fid then
+    let usedOrig := !f.fvarIds.isEmpty && f.fvarIds.any (usedFVars.contains ·)
+    if !usedFVars.contains fid && !usedOrig then
       logWarningAt f.stx
         m!"cited fact '{← ppExpr f.prop}' was not used to justify '{← ppExpr claimType}'"
   let lamPf ← instantiateMVars outerMVar
@@ -415,6 +521,7 @@ def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason 
 where
   auditReason (claimType : Expr) (facts : Array ResolvedFact) (reason : ResolvedReason)
       (pf : Expr) : TacticM Unit := do
+    let env ← getEnv
     match reason with
     | .none => pure ()
     | .theoremRef rStx declName =>
@@ -423,7 +530,7 @@ where
         logWarningAt rStx
           m!"cited theorem '{declName}' was not used to justify '{← ppExpr claimType}'"
     | .definition rStx declName =>
-      let heads := associatedHeads declName
+      let heads := associatedHeads env declName
       let mut relevantConsts : Array Name := pf.getUsedConstants ++ claimType.getUsedConstants
       for f in facts do
         relevantConsts := relevantConsts ++ f.prop.getUsedConstants

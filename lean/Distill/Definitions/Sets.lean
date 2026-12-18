@@ -9,7 +9,7 @@ Membership is defined by a predicate that takes an element of type `α` and
 returns a proposition indicating whether the element belongs to the set, i.e.
 a proposition that `x ∈ A`.
 -/
-@[distill_name set]
+@[distill_name set, distill_name set builder notation]
 structure Set (α : Type u) where
   mem : α → Prop
 
@@ -35,7 +35,7 @@ instance : Membership α (Set α) where
 /-- We say that a set `A` is a subset of a set `B` (written `A ⊆ B`) if
 every element of `A` is also an element of `B`.
 -/
-@[distill_name subset]
+@[distill_name subset, distill_unfold HasSubset.Subset]
 def Set.Subset (A B : Set α) : Prop :=
   ∀ x, x ∈ A → x ∈ B
 
@@ -47,7 +47,7 @@ instance : HasSubset (Set α) where
 -- `=` is Lean's built-in equality and can't be redefined, so instead we prove
 -- that it agrees with the classical definition of set equality.
 -- The `ext` tactic then turns a goal `A = B` into `A ⊆ B` and `B ⊆ A`.
-@[ext (iff := false), distill_name extensionality, distill_lemma]
+@[ext (iff := false), distill_name extensionality, distill_name set extensionality, distill_ext, distill_lemma]
 theorem Set.ext {A B : Set α} (h₁ : A ⊆ B) (h₂ : B ⊆ A) : A = B := by
   cases A; cases B
   congr
@@ -57,7 +57,7 @@ theorem Set.ext {A B : Set α} (h₁ : A ⊆ B) (h₂ : B ⊆ A) : A = B := by
 /-- We define the union of two sets `A` and `B` (written `A ∪ B`) to be
 the set of all elements that belong to either `A` or `B`.
 -/
-@[distill_name union]
+@[distill_name union, distill_unfold Union.union Membership.mem]
 def Set.Union (A B : Set α) : Set α where
   mem x := x ∈ A ∨ x ∈ B
 
@@ -68,7 +68,7 @@ instance : Union (Set α) where
 /-- We define the intersection of two sets `A` and `B` (written `A ∩ B`) to be
 the set of all elements that belong to both `A` and `B`.
 -/
-@[distill_name intersection]
+@[distill_name intersection, distill_unfold Inter.inter Membership.mem]
 def Set.Intersection (A B : Set α) : Set α where
   mem x := x ∈ A ∧ x ∈ B
 

@@ -73,6 +73,10 @@ set_option Elab.async false in
     "theorem bad2 {α : Type} {A : Set α} : A ⊆ A := by\n  Let x ∈ A.\n  Since x ∈ A, x ∈ A.\n  Then 1 = 2."
   mustFail "var_mismatch"
     "theorem bad3 {α : Type} {A : Set α} (y : α) : A ⊆ A := by\n  Let x be an arbitrary element such that y ∈ A.\n  exact hx"
+  -- 4e. Bounded automation ceiling: one-line nontrivial theorem without proof steps MUST be rejected
+  mustFail "one-line nontrivial theorem"
+    "import Distill\nopen Distill Distill.English\ntheorem bad_one_liner {α : Type} (A B : Set α) : A ∪ B = B ∪ A := by\n  Therefore A ∪ B = B ∪ A.\n"
+
   IO.println "ADVERSARIAL SOUNDNESS REGRESSION PASSED: all false claims rejected and parser non-collisions verified!"
 
 end Distill.Tests.AdversarialRegression

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import RichText from '$lib/components/RichText.svelte';
 	import ProofStepNode from '$lib/components/ProofStepNode.svelte';
-	import type { AtomInfo, AtomKind, InteractiveStep, RpcSpan } from '$lib/lean/client';
+	import type { AtomInfo, AtomKind, InteractiveStep, RpcSpan, TextPart } from '$lib/lean/client';
 	import type { TheoremLevelRef } from '$lib/server/levelTheorems';
 
 	let {
@@ -15,11 +15,13 @@
 		loadingDetails,
 		selectedStepId = null,
 		activeLine = null,
+		showPairedLean = false,
 		ontoggleTree,
 		ontoggleDetail,
 		onhoverSpans,
 		onselectStep,
 		onconvertStep,
+		oneditStep,
 		resolveAtom,
 		theoremLevels
 	}: {
@@ -33,6 +35,7 @@
 		loadingDetails: Set<string>;
 		selectedStepId?: string | null;
 		activeLine?: number | null;
+		showPairedLean?: boolean;
 		ontoggleTree: (stableStepId: string) => void;
 		ontoggleDetail: (declName: string, serverStepId: string, stableStepId: string) => void;
 		onhoverSpans?: (spans: RpcSpan[]) => void;
@@ -42,9 +45,24 @@
 			serverStepId: string,
 			targetMode: 'english' | 'lean'
 		) => void;
+		oneditStep?: (
+			declName: string,
+			step: InteractiveStep,
+			newEnglish: string,
+			translateToLean: boolean
+		) => void;
 		resolveAtom?: (kind: AtomKind, leanName: string, title: string) => Promise<AtomInfo | null>;
 		theoremLevels?: Record<string, TheoremLevelRef>;
 	} = $props();
+
+	function flattenRichText(parts: TextPart[]): string {
+		let out = '';
+		for (const p of parts) {
+			if (p.kind === 'atom') out += flattenRichText(p.children);
+			else out += p.text;
+		}
+		return out;
+	}
 
 	const keyId = $derived(stableId ?? stableIdMap?.get(step.id) ?? step.id);
 	const hasChildren = $derived(step.children.length > 0);
@@ -62,6 +80,7 @@
 	);
 
 	const primarySpan = $derived(step.leanSpans[0] ?? null);
+	const isEditable = $derived(Boolean(oneditStep && primarySpan && step.kind !== 'branch'));
 	const isSelected = $derived(selectedStepId === keyId || selectedStepId === step.id);
 	const isLineActive = $derived.by(() => {
 		if (activeLine === null || step.leanSpans.length === 0) return false;
@@ -69,6 +88,32 @@
 			(span) => activeLine >= span.startLine && activeLine <= span.endLine
 		);
 	});
+
+	let isEditing = $state(false);
+	let draftEnglish = $state('');
+
+	function startEdit(event?: Event) {
+		event?.stopPropagation();
+		if (!isEditable) return;
+		draftEnglish = step.englishSource ?? flattenRichText(step.text);
+		isEditing = true;
+	}
+
+	function cancelEdit(event?: Event) {
+		event?.stopPropagation();
+		isEditing = false;
+	}
+
+	function submitEdit(translateToLean: boolean, event?: Event) {
+		event?.stopPropagation();
+		const trimmed = draftEnglish.trim();
+		if (!trimmed || !oneditStep) {
+			isEditing = false;
+			return;
+		}
+		isEditing = false;
+		oneditStep(declName, step, trimmed, translateToLean);
+	}
 </script>
 
 <li
@@ -85,10 +130,17 @@
 		class="step-row"
 		class:selected={isSelected}
 		class:active={isLineActive && !isSelected}
+		class:editing={isEditing}
 		onmouseenter={() => onhoverSpans?.(step.leanSpans)}
 		onmouseleave={() => onhoverSpans?.([])}
-		onclick={() => onselectStep?.(step, declName, keyId)}
+		onclick={() => {
+			if (!isEditing) onselectStep?.(step, declName, keyId);
+		}}
+		ondblclick={(event) => {
+			if (!isEditing && isEditable) startEdit(event);
+		}}
 		onkeydown={(event) => {
+			if (isEditing) return;
 			if (event.key === 'Enter' || event.key === ' ') {
 				event.preventDefault();
 				onselectStep?.(step, declName, keyId);
@@ -115,45 +167,116 @@
 		{/if}
 
 		<div class="step-content">
-			<span class="step-text">
-				<RichText parts={step.text} {resolveAtom} {theoremLevels} />
-			</span>
-
-			{#if step.hasExpansion && !hasChildren}
-				<button
-					type="button"
-					class="detail-toggle"
-					aria-expanded={isDetailOpen}
-					disabled={isDetailLoading}
-					onclick={(event) => {
-						event.stopPropagation();
-						ontoggleDetail(declName, step.id, keyId);
-					}}
+			{#if isEditing}
+				<div
+					class="inline-edit-box"
+					onclick={(event) => event.stopPropagation()}
+					onkeydown={(event) => event.stopPropagation()}
+					role="presentation"
 				>
-					{#if isDetailLoading}
-						Loading…
-					{:else if isDetailOpen}
-						− Hide details
-					{:else}
-						+ Details
-					{/if}
-				</button>
-			{/if}
-
-			{#if onconvertStep && convertTarget}
-				<button
-					type="button"
-					class="convert-btn"
-					title={convertTarget === 'english'
-						? 'Convert this step to English'
-						: 'Convert this step to Lean'}
-					onclick={(event) => {
-						event.stopPropagation();
-						onconvertStep(declName, step.id, convertTarget);
-					}}
+					<input
+						type="text"
+						class="inline-edit-input"
+						aria-label="Edit English proof step"
+						bind:value={draftEnglish}
+						onkeydown={(event) => {
+							if (event.key === 'Enter') {
+								event.preventDefault();
+								submitEdit(!event.shiftKey);
+							} else if (event.key === 'Escape') {
+								event.preventDefault();
+								cancelEdit();
+							}
+						}}
+					/>
+					<div class="inline-edit-actions">
+						<button
+							type="button"
+							class="edit-action-btn primary"
+							title="Save English edit and translate directly into regular Lean tactic (Enter)"
+							onclick={(event) => submitEdit(true, event)}
+						>
+							Save → Lean
+						</button>
+						<button
+							type="button"
+							class="edit-action-btn"
+							title="Save as English tactic (Shift+Enter)"
+							onclick={(event) => submitEdit(false, event)}
+						>
+							Keep Eng
+						</button>
+						<button
+							type="button"
+							class="edit-action-btn"
+							onclick={(event) => cancelEdit(event)}
+						>
+							Cancel
+						</button>
+					</div>
+				</div>
+			{:else}
+				<span
+					class="step-text"
+					title={isEditable ? 'Double-click to edit in English' : undefined}
 				>
-					{convertTarget === 'english' ? '→ Eng' : '→ Lean'}
-				</button>
+					<RichText parts={step.text} {resolveAtom} {theoremLevels} />
+				</span>
+
+				{#if step.hasExpansion && !hasChildren}
+					<button
+						type="button"
+						class="detail-toggle"
+						aria-expanded={isDetailOpen}
+						disabled={isDetailLoading}
+						onclick={(event) => {
+							event.stopPropagation();
+							ontoggleDetail(declName, step.id, keyId);
+						}}
+					>
+						{#if isDetailLoading}
+							Loading…
+						{:else if isDetailOpen}
+							− Hide details
+						{:else}
+							+ Details
+						{/if}
+					</button>
+				{/if}
+
+				{#if isEditable}
+					<button
+						type="button"
+						class="edit-btn"
+						title="Edit this step in English (translates to Lean)"
+						onclick={startEdit}
+					>
+						✎ Edit
+					</button>
+				{/if}
+
+				{#if onconvertStep && convertTarget}
+					<button
+						type="button"
+						class="convert-btn"
+						title={convertTarget === 'english'
+							? 'Convert this step to English'
+							: 'Convert this step to Lean'}
+						onclick={(event) => {
+							event.stopPropagation();
+							onconvertStep(declName, step.id, convertTarget);
+						}}
+					>
+						{convertTarget === 'english' ? '→ Eng' : '→ Lean'}
+					</button>
+				{/if}
+
+				{#if showPairedLean && step.leanSource}
+					<div class="paired-lean" title="Paired Lean tactic for this step">
+						<span class="paired-label">Lean:</span>
+						<code>{step.leanSource}</code>
+					</div>
+				{/if}
 			{/if}
 		</div>
 
@@ -178,11 +301,13 @@
 					{loadingDetails}
 					{selectedStepId}
 					{activeLine}
+					{showPairedLean}
 					{ontoggleTree}
 					{ontoggleDetail}
 					{onhoverSpans}
 					{onselectStep}
 					{onconvertStep}
+					{oneditStep}
 					{resolveAtom}
 					{theoremLevels}
 				/>
@@ -204,11 +329,13 @@
 					{loadingDetails}
 					{selectedStepId}
 					{activeLine}
+					{showPairedLean}
 					{ontoggleTree}
 					{ontoggleDetail}
 					{onhoverSpans}
 					{onselectStep}
 					{onconvertStep}
+					{oneditStep}
 					{resolveAtom}
 					{theoremLevels}
 				/>
@@ -247,6 +374,11 @@
 		box-shadow: inset 3px 0 0 var(--color-brand);
 	}
 
+	.step-row.editing {
+		background: var(--color-surface-sunken);
+		cursor: default;
+	}
+
 	.kind-sorry > .step-row {
 		background: var(--color-warning-soft);
 	}
@@ -280,7 +412,8 @@
 	}
 
 	.detail-toggle,
-	.convert-btn {
+	.convert-btn,
+	.edit-btn {
 		margin-left: var(--space-2);
 		padding: 1px 6px;
 		border: 1px solid var(--color-border-subtle);
@@ -293,21 +426,102 @@
 		vertical-align: baseline;
 	}
 
-	.convert-btn {
+	.convert-btn,
+	.edit-btn {
 		opacity: 0;
 		transition: opacity 120ms ease;
 	}
 
 	.step-row:hover .convert-btn,
 	.step-row.selected .convert-btn,
-	.convert-btn:focus-visible {
+	.convert-btn:focus-visible,
+	.step-row:hover .edit-btn,
+	.step-row.selected .edit-btn,
+	.edit-btn:focus-visible {
 		opacity: 1;
 	}
 
 	.detail-toggle:hover:not(:disabled),
-	.convert-btn:hover {
+	.convert-btn:hover,
+	.edit-btn:hover {
 		border-color: var(--color-brand);
 		color: var(--color-brand);
+	}
+
+	.inline-edit-box {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		width: 100%;
+	}
+
+	.inline-edit-input {
+		width: 100%;
+		padding: 4px 8px;
+		border: 1px solid var(--color-brand);
+		border-radius: calc(var(--radius) - 2px);
+		background: var(--color-surface);
+		color: var(--color-text);
+		font-family: var(--font-body);
+		font-size: var(--text-sm);
+		outline: none;
+	}
+
+	.inline-edit-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px;
+	}
+
+	.edit-action-btn {
+		padding: 2px 8px;
+		border: 1px solid var(--color-border-subtle);
+		border-radius: calc(var(--radius) - 2px);
+		background: var(--color-surface);
+		color: var(--color-text-muted);
+		font-family: var(--font-body);
+		font-size: 0.72rem;
+		cursor: pointer;
+	}
+
+	.edit-action-btn.primary {
+		border-color: var(--color-brand);
+		background: var(--color-brand);
+		color: #fff;
+	}
+
+	.edit-action-btn:hover {
+		border-color: var(--color-brand);
+		color: var(--color-brand);
+	}
+
+	.edit-action-btn.primary:hover {
+		color: #fff;
+		filter: brightness(1.06);
+	}
+
+	.paired-lean {
+		margin-top: 2px;
+		font-size: 0.75rem;
+		color: var(--color-text-muted);
+	}
+
+	.paired-label {
+		font-family: var(--font-body);
+		font-size: 0.68rem;
+		text-transform: uppercase;
+		letter-spacing: 0.03em;
+		margin-right: 4px;
+		opacity: 0.8;
+	}
+
+	.paired-lean code {
+		font-family: var(--font-mono);
+		font-size: 0.74rem;
+		padding: 0 4px;
+		border-radius: 3px;
+		background: var(--color-surface-sunken);
+		color: var(--color-text);
 	}
 
 	.line-ref {

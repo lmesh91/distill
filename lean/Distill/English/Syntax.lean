@@ -198,23 +198,32 @@ scoped syntax (name := dpBelongsSimul) (priority := high)
 scoped syntax (name := dpBelongsTo) (priority := high)
   atomic(ident &" belongs " "to ") term : distill_prop
 scoped syntax (name := dpImplies) (priority := high)
-  atomic(term &" implies ") distill_prop : distill_prop
+  atomic(term " implies ") distill_prop : distill_prop
+scoped syntax (name := dpWhenever) (priority := high)
+  atomic(term " whenever ") distill_prop : distill_prop
 scoped syntax (name := dpBothHold) (priority := high)
-  atomic(term " and " term &" both " &"hold") : distill_prop
+  atomic(term " and " term " both " &"hold") : distill_prop
 scoped syntax (name := dpTripleAnd) (priority := high)
-  atomic(term ", " term ", " "and ") distill_prop : distill_prop
-scoped syntax (name := dpAnd) atomic(term " and ") distill_prop : distill_prop
+  atomic(term ", " notFollowedBy(&"so" <|> &"hence" <|> &"thus" <|> &"whence" <|> &"which" <|> &"giving" <|> &"yielding" <|> &"proving" <|> &"showing") term ", " "and "
+    notFollowedBy(&"therefore" <|> &"thus" <|> &"hence" <|> &"let" <|> &"pick" <|> &"take" <|> &"choose" <|> &"fix" <|> &"suppose" <|> &"assume" <|> &"together"))
+  distill_prop : distill_prop
+scoped syntax (name := dpBelongsWhenever) (priority := high + 1)
+  atomic(ident &" belongs " "to " term " whenever ") distill_prop : distill_prop
+scoped syntax (name := dpAnd)
+  atomic(term (" holds")? " and " notFollowedBy(&"therefore" <|> &"thus" <|> &"hence"))
+  distill_prop : distill_prop
 scoped syntax (name := dpOr) (&"either ")? atomic(term " or ") distill_prop : distill_prop
-scoped syntax (name := dpTermHolds) (priority := high) atomic(term &" holds") : distill_prop
+scoped syntax (name := dpTermHolds) (priority := high) atomic(term " holds") : distill_prop
 scoped syntax (name := dpTerm) term : distill_prop
 
 /-! ## Fact Lists (`C ⊆ A and x ∈ C`, `P, Q, and R`) -/
 
-scoped syntax (name := dftAnd) " and " term : distill_fact_tail
-scoped syntax (name := dftCommaAnd) atomic(", " "and " term) : distill_fact_tail
+scoped syntax (name := dftAnd) " and " term (distill_fact_tail)? : distill_fact_tail
+scoped syntax (name := dftCommaAnd)
+  atomic(", " "and " notFollowedBy(&"therefore" <|> &"thus" <|> &"hence" <|> &"let" <|> &"pick" <|> &"take" <|> &"choose" <|> &"fix" <|> &"suppose" <|> &"assume" <|> &"together") term) : distill_fact_tail
 scoped syntax (name := dftComma) atomic(", " term distill_fact_tail) : distill_fact_tail
 
-scoped syntax (name := dflList) term (distill_fact_tail)? : distill_fact_list
+scoped syntax (name := dflList) term (" holds")? (distill_fact_tail)? : distill_fact_list
 
 /-! ## Reasons (`by the definition of subset`, `by extensionality`, `by <name>`) -/
 
@@ -363,24 +372,24 @@ scoped syntax (name := dcOtherwise)
 /-- `Either P, in which case <clause>, or Q, in which case <clause>` -/
 scoped syntax (name := dcEitherInCase) (priority := high)
   &"Either " term ", " "in " &"which " &"case " distill_subclause ", "
-  "or " term ", " "in " &"which " &"case " distill_subclause : distill_clause
+  "or " term ", " "in " &"which " &"case " distill_subclause (distill_link distill_subclause)* : distill_clause
 
 /-- `Since x was arbitrary, [we conclude [that]] P` -/
 scoped syntax (name := dcSinceArb) (priority := high)
   &"Since " ident &"was " &"arbitrary" ", "
-  (&"we " (&"conclude " <|> &"have ") (&"that ")?)? distill_prop : distill_clause
+  ("we " (&"conclude " <|> &"have ") (&"that ")?)? distill_prop : distill_clause
 
 /-- Causal forward step: `Because/Since/From/Together with/Combining <facts>[,] [verb] <prop> [<reason>]` -/
 scoped syntax (name := dcCausal)
   (&"Because " <|> &"because " <|> &"Since " <|> &"since "
    <|> &"From " <|> &"from " <|> (&"Together " "with ") <|> (&"together " "with ")
-   <|> &"Combining " <|> &"combining ")
+   <|> atomic((&"Combining " <|> &"combining ") notFollowedBy(&"the" <|> &"both")))
   distill_fact_list (", ")?
-  ((&"we " (&"also " <|> &"immediately " <|> &"certainly " <|> &"must ")?
+  (("we " (&"also " <|> &"immediately " <|> &"certainly " <|> &"must ")?
       (&"have " <|> &"get " <|> &"obtain " <|> &"conclude " <|> &"deduce " <|> &"form ") (&"that ")?)
    <|> (&"it " &"follows " (&"immediately ")? (&"that ")?)
    <|> (&"this " (&"gives " <|> &"yields "))
-   <|> (&"gives " <|> &"yields "))?
+   <|> ("gives " <|> "yields "))?
   distill_prop (distill_reason)? : distill_clause
 
 /-- `Using this element x, <prop>` -/
@@ -392,12 +401,12 @@ scoped syntax (name := dcApplyingAssumption)
   &"Applying " (&"our " <|> &"the ")? &"assumption " (&"gives " <|> &"yields ") distill_prop : distill_clause
 
 /-- `Combining the two/both inclusions yields/gives <prop>` -/
-scoped syntax (name := dcCombiningIncl)
-  &"Combining " ((&"the " &"two ") <|> &"both ") &"inclusions "
+scoped syntax (name := dcCombiningIncl) (priority := high)
+  (&"Combining " <|> &"combining ") ((&"the " &"two ") <|> &"both ") (&"inclusions ")?
   (&"yields " <|> &"gives ") distill_prop : distill_clause
 
 /-- `Therefore/Thus/Hence the two sets are equal` -/
-scoped syntax (name := dcSetsEqual)
+scoped syntax (name := dcSetsEqual) (priority := high)
   (&"Therefore" <|> &"Thus" <|> &"Hence") (", ")? &"the " &"two " &"sets " &"are " &"equal" : distill_clause
 
 /-- `we are done` -/
@@ -413,9 +422,10 @@ scoped syntax (name := dcLeadClaim) (priority := low)
     <|> ((&"In " <|> "in ") ((&"either " &"case") <|> (&"both " &"cases")) ((&" we " (&"have " <|> &"get ")))?)
     <|> (&"We " (&"also " <|> &"immediately " <|> &"certainly ")?
           (&"have " <|> &"conclude " <|> &"obtain " <|> &"get " <|> &"know ") (&"that ")?)
-    <|> (&"we " (&"also " <|> &"immediately " <|> &"certainly ")?
+    <|> ("we " (&"also " <|> &"immediately " <|> &"certainly ")?
           (&"have " <|> &"conclude " <|> &"obtain " <|> &"get ") (&"that ")?)) (", ")?)
   (&"clearly " <|> &"certainly " <|> &"immediately " <|> &"again " <|> (&"in " &"particular "))?
+  notFollowedBy(&"the" &"two")
   distill_prop (distill_reason)? : distill_clause
 
 /-- Clause allowed after a discourse prefix, `If P, [then]`, `Otherwise`, or a compound-sentence link:
@@ -430,6 +440,7 @@ scoped syntax (name := dscBareClaim) (priority := low)
 
 scoped syntax (name := dlSemi) "; " : distill_link
 scoped syntax (name := dlSo) atomic(", " (&"so " <|> &"hence " <|> &"thus " <|> &"whence ")) : distill_link
+scoped syntax (name := dlBareSo) " so " : distill_link
 scoped syntax (name := dlAndAdv)
   atomic(", " "and " (&"therefore " <|> &"thus " <|> &"hence ")) : distill_link
 scoped syntax (name := dlAndClause) atomic(", " "and ") : distill_link
@@ -467,13 +478,13 @@ scoped syntax (name := dtBecauseHave) (priority := high)
   (atomic(&"Similarly" ", "))? (&"Because " <|> &"because " <|> &"Since " <|> &"since ")
   notFollowedBy(ident &"was ")
   distill_fact_list ", "
-  &"we " (&"have " <|> &"get " <|> &"obtain " <|> &"conclude ") (&"that ")?
+  "we " (&"have " <|> &"get " <|> &"obtain " <|> &"conclude ") (&"that ")?
   distill_prop (distill_reason)? distillPeriod : tactic
 
 /-- `Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection.` -/
 scoped syntax (name := dtSinceArb) (priority := high + 1)
   &"Since " ident &"was " &"arbitrary" ", "
-  (&"we " (&"conclude " <|> &"have ") (&"that ")?)? distill_prop distillPeriod : tactic
+  ("we " (&"conclude " <|> &"have ") (&"that ")?)? distill_prop distillPeriod : tactic
 
 scoped syntax (name := dtSinceDirect) (priority := high)
   (atomic(&"Similarly" ", "))? (&"Since " <|> &"since " <|> &"Because " <|> &"because ")
@@ -489,6 +500,7 @@ scoped syntax (name := dtWeHave) (priority := high)
 /-- `Therefore[,] P [by ...].` / `Hence[,] P [by ...].` -/
 scoped syntax (name := dtTherefore) (priority := high)
   (&"Therefore" <|> &"Hence") (", ")?
+  notFollowedBy(&"the")
   distill_prop (distill_reason)? distillPeriod : tactic
 
 /-! ## Unified Compositional English Proof Sentence Tactic -/

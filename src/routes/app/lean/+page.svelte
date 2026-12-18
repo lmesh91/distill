@@ -177,6 +177,17 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		}
 	}
 
+	let pendingLeanTranslate = $state<{ declName: string; startLine: number } | null>(null);
+
+	function findStepAtLine(steps: InteractiveStep[], line: number): InteractiveStep | null {
+		for (const s of steps) {
+			if (s.leanSpans.some((sp) => sp.startLine === line)) return s;
+			const child = findStepAtLine(s.children, line);
+			if (child) return child;
+		}
+		return null;
+	}
+
 	async function handleConvertStep(
 		declName: string,
 		serverStepId: string,
@@ -188,6 +199,24 @@ theorem two_plus_two : 2 + 2 = 4 := by
 			leanEditor?.replaceSpan(res.span, res.replacement);
 		} else if (res?.reason) {
 			convertError = res.reason;
+		}
+	}
+
+	function handleEditStep(
+		declName: string,
+		step: InteractiveStep,
+		newEnglish: string,
+		translateToLean: boolean
+	) {
+		convertError = null;
+		const span = step.leanSpans[0];
+		if (!span) return;
+		const ok = leanEditor?.replaceSpan(span, newEnglish);
+		if (!ok) return;
+		if (translateToLean) {
+			pendingLeanTranslate = { declName, startLine: span.startLine };
+		} else {
+			pendingLeanTranslate = null;
 		}
 	}
 
@@ -320,6 +349,20 @@ theorem two_plus_two : 2 + 2 = 4 := by
 						translatedLines = nextInspection?.lines ?? [];
 						if (nextInspection) {
 							refreshGoalAt(cursorPos.line, cursorPos.character, true);
+							if (pendingLeanTranslate) {
+								const pending = pendingLeanTranslate;
+								const hasLineErr = diagnostics.some(
+									(d) => d.severity === 1 && d.range.start.line === pending.startLine
+								);
+								const decl = nextInspection.declarations.find((d) => d.declName === pending.declName);
+								const editedStep = decl ? findStepAtLine(decl.steps, pending.startLine) : null;
+								pendingLeanTranslate = null;
+								if (hasLineErr) {
+									convertError = 'Edited English step has a Lean error (see Diagnostics); kept as English.';
+								} else if (editedStep && editedStep.sourceMode === 'english' && editedStep.leanSource) {
+									void handleConvertStep(pending.declName, editedStep.id, 'lean');
+								}
+							}
 						}
 					}}
 					oncursor={handleCursor}
@@ -345,6 +388,7 @@ theorem two_plus_two : 2 + 2 = 4 := by
 						onhoverSpans={(spans) => (hoveredSpans = spans)}
 						onselectStep={handleSelectStep}
 						onconvertStep={handleConvertStep}
+						oneditStep={handleEditStep}
 						onscrollLine={(line) => {
 							if (syncScroll && langMode === 'both') leanEditor?.scrollToLine(line);
 						}}

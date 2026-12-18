@@ -38,6 +38,8 @@ structure ExtractedStep where
   hasSorry : Bool := false
   /-- Nested child steps for branching (`·`, `case`) or sub-proof (`have ... := by`) blocks. -/
   children : Array ExtractedStep := #[]
+  /-- Implicit automation steps recorded via `CustomInfo` inside this step's `InfoTree` subtree. -/
+  implicitDetails : Array ImplicitDetail := #[]
 
 /-- A single theorem/lemma/example extracted from a command's `InfoTree`. -/
 structure ExtractedDecl where
@@ -107,6 +109,25 @@ def isContainerTacticKind (k : Name) : Bool :=
   k == ``Lean.Parser.Tactic.cases ||
   k == ``Lean.Parser.Tactic.induction ||
   k == ``Lean.Parser.Tactic.match
+
+/-- Collect all `ImplicitDetail` `CustomInfo` leaves recorded inside an `InfoTree` subtree. -/
+private partial def collectImplicitDetails (trees : PersistentArray InfoTree) : Array ImplicitDetail := Id.run do
+  let mut acc : Array ImplicitDetail := #[]
+  let rec go (t : InfoTree) (out : Array ImplicitDetail) : Array ImplicitDetail :=
+    match t with
+    | .context _ inner => go inner out
+    | .node info cs =>
+      let out := match info with
+        | .ofCustomInfo ci =>
+          match ci.value.get? ImplicitDetail with
+          | some d => if out.contains d then out else out.push d
+          | none => out
+        | _ => out
+      cs.foldl (init := out) fun a c => go c a
+    | .hole _ => out
+  for c in trees do
+    acc := go c acc
+  return acc
 
 /-- Inspect `mctxAfter` for any assignment (direct `eAssignment` or `DelayedMetavarAssignment`)
 to `mvarId` and return `(assignedExpr?, usedConstants, hasSorry)`. -/
@@ -239,6 +260,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
                 usedConstants := consts
                 hasSorry
                 children := nestedChildren
+                implicitDetails := collectImplicitDetails children
               })
             pure ()
         else

@@ -31,6 +31,7 @@
 		onhoverSpans,
 		onselectStep,
 		onconvertStep,
+		oneditStep,
 		onscrollLine,
 		resolveAtom,
 		expandStep,
@@ -52,6 +53,12 @@
 			serverStepId: string,
 			targetMode: 'english' | 'lean'
 		) => void;
+		oneditStep?: (
+			declName: string,
+			step: InteractiveStep,
+			newEnglish: string,
+			translateToLean: boolean
+		) => void;
 		onscrollLine?: (line: number) => void;
 		resolveAtom?: (kind: AtomKind, leanName: string, title: string) => Promise<AtomInfo | null>;
 		expandStep?: (declName: string, stepId: string) => Promise<InteractiveStep[]>;
@@ -59,6 +66,7 @@
 	} = $props();
 
 	let scrollContainer = $state<HTMLDivElement>();
+	let showPairedLean = $state(false);
 	let collapsedIds = new SvelteSet<string>();
 	let expandedDetails = new SvelteMap<string, InteractiveStep[]>();
 	let loadingDetails = new SvelteSet<string>();
@@ -249,6 +257,10 @@
 					<button type="button" class="mini-btn" onclick={expandAll}>Expand all</button>
 					<button type="button" class="mini-btn" onclick={collapseAll}>Collapse</button>
 				</div>
+				<label class="sync-toggle" title="Show each step's paired Lean tactic">
+					<input type="checkbox" bind:checked={showPairedLean} />
+					<span>Lean</span>
+				</label>
 				{#if showSyncScroll}
 					<label class="sync-toggle">
 						<input type="checkbox" bind:checked={syncScroll} />
@@ -304,11 +316,13 @@
 									{loadingDetails}
 									{selectedStepId}
 									{activeLine}
+									{showPairedLean}
 									ontoggleTree={toggleTree}
 									ontoggleDetail={toggleDetail}
 									{onhoverSpans}
 									{onselectStep}
 									{onconvertStep}
+									{oneditStep}
 									{resolveAtom}
 									{theoremLevels}
 								/>

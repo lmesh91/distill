@@ -273,4 +273,14 @@ structure DocumentInspection where
   lines : Array LineTranslation
   deriving Inhabited, Repr, FromJson, ToJson
 
+
+/-- Expandable implicit detail recorded inside Lean's `InfoTree` via `CustomInfo`
+whenever Distill automation performs an implicit step (unfolding a definition,
+introducing an implicit binder, applying extensionality, or closing via Lean tactics). -/
+structure ImplicitDetail where
+  kind : String
+  summary : String
+  leanTactic : String
+  deriving Inhabited, Repr, BEq, TypeName
+
 end Distill.Core

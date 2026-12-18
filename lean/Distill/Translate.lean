@@ -240,13 +240,32 @@ private partial def findStepById (steps : Array InteractiveStep) (stepId : Strin
     if let some hit := findStepById s.children stepId then return some hit
   return none
 
+private partial def findExtractedStepById (declName : String) (steps : Array ExtractedStep)
+    (targetId : String) (pathPrefix : List Nat := []) : Option ExtractedStep := Id.run do
+  for s in steps do
+    let path := pathPrefix ++ [s.idx]
+    let sid := makeDocumentId declName path
+    if sid == targetId then return some s
+    if let some hit := findExtractedStepById declName s.children targetId path then
+      return some hit
+  return none
+
 def expandStepInTrees (trees : Array InfoTree) (params : ExpandStepParams) :
     IO (Array InteractiveStep) := do
   let insp ← inspectTrees trees
   for d in insp.declarations do
     if d.declName == params.decl then
       if let some step := findStepById d.steps params.stepId then
-        return step.children
+        if !step.children.isEmpty then
+          return step.children
+  -- Otherwise look up recorded `ImplicitDetail` automation leaves for this step
+  for tree in trees do
+    let decls ← extractTree tree
+    for decl in decls do
+      if toString decl.declName == params.decl then
+        if let some ex := findExtractedStepById (toString decl.declName) decl.steps params.stepId then
+          if !ex.implicitDetails.isEmpty then
+            return renderImplicitDetails params.stepId ex.span ex.implicitDetails
   return #[]
 
 @[server_rpc_method]

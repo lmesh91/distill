@@ -22,17 +22,56 @@ namespace Distill.English
 
 open Lean Meta Elab Tactic Distill.Core
 
+/-- Tracks the most recently closed goal `MVarId` and recently closed subgoal types
+(e.g. `A ⊆ B` after closing the first half of `A = B`) so trailing English restatements
+like `, so x ∈ A.` or `Thus A ∪ B ⊆ B ∪ A.` verify cleanly without weakening soundness. -/
+private initialize lastClosedGoalRef : IO.Ref (Option MVarId) ← IO.mkRef none
+private initialize pendingSubgoalsRef : IO.Ref (Array (MVarId × Expr)) ← IO.mkRef #[]
+private initialize closedSubgoalTypesRef : IO.Ref (Array Expr) ← IO.mkRef #[]
+
+private def recordSplitSubgoals (sgs : List MVarId) : TacticM Unit := do
+  let mut arr ← pendingSubgoalsRef.get
+  for sg in sgs do
+    let ty ← sg.withContext (instantiateMVars (← sg.getType))
+    arr := arr.push (sg, ty)
+  pendingSubgoalsRef.set arr
+
+private def recordGoalClosed (g : MVarId) : TacticM Unit := do
+  lastClosedGoalRef.set (some g)
+  -- Move any pending subgoal that is now assigned into `closedSubgoalTypesRef`
+  let pending ← pendingSubgoalsRef.get
+  let mut stillPending : Array (MVarId × Expr) := #[]
+  let mut closed ← closedSubgoalTypesRef.get
+  for (sg, ty) in pending do
+    if ← sg.isAssigned then
+      closed := closed.push ty
+    else
+      stillPending := stillPending.push (sg, ty)
+  pendingSubgoalsRef.set stillPending
+  closedSubgoalTypesRef.set closed
+
+private def matchesClosedSubgoal (claimType : Expr) : TacticM Bool := do
+  let closed ← closedSubgoalTypesRef.get
+  for ty in closed.reverse do
+    try
+      if ← isDefEq claimType ty then
+        return true
+    catch _ => pure ()
+  return false
+
 /-- Extract the flat list of `Syntax` terms from a `distill_fact_list` node. -/
 partial def extractFactList (stx : Syntax) : Array Syntax :=
   if stx.isOfKind ``dflList then
     let head := stx[0]
-    let tailOpt := stx[1]
+    let tailOpt := stx[2]
     if tailOpt.isNone then #[head]
     else #[head] ++ extractFactTail tailOpt[0]
   else #[]
 where
   extractFactTail (s : Syntax) : Array Syntax :=
-    if s.isOfKind ``dftAnd then #[s[1]]
+    if s.isOfKind ``dftAnd then
+      let rest := if s.getNumArgs > 2 && !s[2].isNone then extractFactTail s[2][0] else #[]
+      #[s[1]] ++ rest
     else if s.isOfKind ``dftCommaAnd then #[s[2]]
     else if s.isOfKind ``dftComma then #[s[1]] ++ extractFactTail s[2]
     else #[]
@@ -66,7 +105,8 @@ def resolveReasonOpt (reasonOpt : Syntax) : TacticM ResolvedReason := do
 /-- Collect unbound free identifier names in `stx` that are neither in the current `lctx`
 nor declared constants in `env` (used to auto-generalize `if x ∈ C, x ∈ A ∩ B` into
 `∀ x, x ∈ C → x ∈ A ∩ B`). -/
-private partial def collectUnboundIdents (stx : Syntax) : TermElabM (Array Name) := do
+private partial def collectUnboundIdents (stx : Syntax) (bound : Array Name := #[]) :
+    TermElabM (Array Name) := do
   let lctx ← getLCtx
   let env ← getEnv
   let mut found : Array Name := #[]
@@ -74,7 +114,7 @@ private partial def collectUnboundIdents (stx : Syntax) : TermElabM (Array Name)
     match s with
     | .ident _ _ val _ =>
       let nm := val.eraseMacroScopes
-      if nm.isAnonymous || nm.isInternal || acc.contains nm then acc
+      if nm.isAnonymous || nm.isInternal || bound.contains nm || acc.contains nm then acc
       else if lctx.usesUserName nm then acc
       else if env.contains nm then acc
       else if nm.isAtomic then acc.push nm else acc
@@ -85,18 +125,20 @@ private partial def collectUnboundIdents (stx : Syntax) : TermElabM (Array Name)
     let resolved ← try
       pure !(← resolveGlobalName nm).isEmpty
     catch _ => pure false
-    if !resolved then
+    if !resolved && !found.contains nm then
       found := found.push nm
   return found
 
 /-- Convert a `distill_prop` syntax node into a Lean `term` syntax, auto-generalizing
 unbound variables in `if P, Q` into `∀ x, P → Q`. -/
-partial def distillPropToTerm (p : Syntax) : TermElabM (TSyntax `term) := do
+partial def distillPropToTerm (p : Syntax) (bound : Array Name := #[]) : TermElabM (TSyntax `term) := do
+  if p.isOfKind choiceKind && p.getNumArgs > 0 then
+    return ← distillPropToTerm p[0] bound
   if p.isOfKind ``dpIfComma then
     let lhs : TSyntax `term := ⟨p[1]⟩
     let rhsTerm ← distillPropToTerm p[3]
     let body ← `($lhs → $rhsTerm)
-    let unbound ← collectUnboundIdents body
+    let unbound ← collectUnboundIdents body bound
     unbound.reverse.foldlM (init := body) fun acc nm => do
       let id := mkIdent nm
       `(∀ $id, $acc)
@@ -104,17 +146,17 @@ partial def distillPropToTerm (p : Syntax) : TermElabM (TSyntax `term) := do
     let lhs : TSyntax `term := ⟨p[1]⟩
     let rhsTerm ← distillPropToTerm p[4]
     let body ← `($lhs → $rhsTerm)
-    let unbound ← collectUnboundIdents body
+    let unbound ← collectUnboundIdents body bound
     unbound.reverse.foldlM (init := body) fun acc nm => do
       let id := mkIdent nm
       `(∀ $id, $acc)
   else if p.isOfKind ``dpForEvery then
     let xId : Ident := ⟨p[2]⟩
-    let body ← distillPropToTerm p[4]
+    let body ← distillPropToTerm p[4] (bound.push xId.getId)
     `(∀ $xId, $body)
   else if p.isOfKind ``dpExistsSuchThat then
     let xId : Ident := ⟨p[4]⟩
-    let body ← distillPropToTerm p[7]
+    let body ← distillPropToTerm p[7] (bound.push xId.getId)
     `(∃ $xId:ident, $body)
   else if p.isOfKind ``dpExistsIn then
     let setTerm : TSyntax `term := ⟨p[5]⟩
@@ -137,6 +179,16 @@ partial def distillPropToTerm (p : Syntax) : TermElabM (TSyntax `term) := do
     let s2 : TSyntax `term := ⟨p[6]⟩
     let s3 : TSyntax `term := ⟨p[9]⟩
     `($xId ∈ $s1 ∧ $xId ∈ $s2 ∧ $xId ∈ $s3)
+  else if p.isOfKind ``dpBelongsWhenever then
+    let xId : Ident := ⟨p[0]⟩
+    let s : TSyntax `term := ⟨p[3]⟩
+    let lhs ← `($xId ∈ $s)
+    let rhsT ← distillPropToTerm p[5] bound
+    let body ← `($rhsT → $lhs)
+    let unbound ← collectUnboundIdents body bound
+    unbound.reverse.foldlM (init := body) fun acc nm => do
+      let id := mkIdent nm
+      `(∀ $id, $acc)
   else if p.isOfKind ``dpBelongsTo then
     let xId : Ident := ⟨p[0]⟩
     let s : TSyntax `term := ⟨p[3]⟩
@@ -144,7 +196,19 @@ partial def distillPropToTerm (p : Syntax) : TermElabM (TSyntax `term) := do
   else if p.isOfKind ``dpImplies then
     let lhs : TSyntax `term := ⟨p[0]⟩
     let rhsT ← distillPropToTerm p[2]
-    `($lhs → $rhsT)
+    let body ← `($lhs → $rhsT)
+    let unbound ← collectUnboundIdents body bound
+    unbound.reverse.foldlM (init := body) fun acc nm => do
+      let id := mkIdent nm
+      `(∀ $id, $acc)
+  else if p.isOfKind ``dpWhenever then
+    let lhs : TSyntax `term := ⟨p[0]⟩
+    let rhsT ← distillPropToTerm p[2]
+    let body ← `($rhsT → $lhs)
+    let unbound ← collectUnboundIdents body bound
+    unbound.reverse.foldlM (init := body) fun acc nm => do
+      let id := mkIdent nm
+      `(∀ $id, $acc)
   else if p.isOfKind ``dpBothHold then
     let lhs : TSyntax `term := ⟨p[0]⟩
     let rhs : TSyntax `term := ⟨p[2]⟩
@@ -152,11 +216,11 @@ partial def distillPropToTerm (p : Syntax) : TermElabM (TSyntax `term) := do
   else if p.isOfKind ``dpTripleAnd then
     let t1 : TSyntax `term := ⟨p[0]⟩
     let t2 : TSyntax `term := ⟨p[2]⟩
-    let t3 ← distillPropToTerm p[5]
+    let t3 ← distillPropToTerm p[5] bound
     `($t1 ∧ $t2 ∧ $t3)
   else if p.isOfKind ``dpAnd then
     let lhs : TSyntax `term := ⟨p[0]⟩
-    let rhsT ← distillPropToTerm p[2]
+    let rhsT ← distillPropToTerm p[3] bound
     `($lhs ∧ $rhsT)
   else if p.isOfKind ``dpOr then
     let lhs : TSyntax `term := ⟨p[1]⟩
@@ -167,7 +231,7 @@ partial def distillPropToTerm (p : Syntax) : TermElabM (TSyntax `term) := do
   else if p.isOfKind ``dpTerm then
     return ⟨p[0]⟩
   else
-    throwErrorAt p "unsupported Distill proposition syntax"
+    throwErrorAt p "unsupported Distill proposition syntax ({p.getKind})"
 
 /-- Elaborate a `distill_prop` syntax node into a `Prop` `Expr`. -/
 def elabDistillProp (stx : Syntax) : TacticM Expr := withMainContext do
@@ -183,6 +247,22 @@ private def mkFreshHypName (base : String := "h") : MetaM Name := do
     idx := idx + 1
   return Name.mkSimple s!"{base}{idx}"
 
+/-- Try applying any registered `@[distill_ext]` lemma to split an equality goal (domain-agnostic). -/
+private def applyRegisteredExt (g : MVarId) : TacticM (Option (List MVarId)) := do
+  let env ← getEnv
+  for extName in getDistillExtLemmas env do
+    let s ← saveState
+    try
+      let subgoals ← g.apply (← mkConstWithFreshMVarLevels extName)
+      recordSplitSubgoals subgoals
+      recordImplicitDetail "split"
+        s!"Apply registered extensionality lemma ({extName})."
+        s!"apply {extName}"
+      return some subgoals
+    catch _ =>
+      restoreState s
+  return none
+
 /-- Shared membership introduction helper (`Let x ∈ C.`, `Let x be an arbitrary element of C.`, etc.).
 Handles both introducing a new element from a `∀ x, x ∈ S → ...` goal AND unpacking an existing
 `∃ x, x ∈ S` hypothesis when `Fix such a witness x ∈ A` is used. -/
@@ -194,18 +274,31 @@ private def introMemCore (xId : Ident) (setTerm : TSyntax `term) (allowExistsEli
     let targetWhnf ← whnf target
     let (g, targetWhnf) ←
       if targetWhnf.isAppOfArity ``Eq 3 then
-        try
-          let subgoals ← g.apply (← mkConstWithFreshMVarLevels `Distill.Set.ext)
+        match ← applyRegisteredExt g with
+        | some subgoals =>
           replaceMainGoal subgoals
           let g0 ← getMainGoal
           pure (g0, ← g0.withContext (whnf (← g0.getType)))
-        catch _ => pure (g, targetWhnf)
+        | none => pure (g, targetWhnf)
       else pure (g, targetWhnf)
     if targetWhnf.isForall then
       let (_, g1) ← g.intro xId.getId
       g1.withContext do
         let t1 ← g1.getType
         let t1Whnf ← whnf t1
+        let (g1, t1Whnf, extraSubgoals) ←
+          if t1Whnf.isAppOfArity ``Iff 2 then
+            let sgs ← g1.apply (← mkConstWithFreshMVarLevels ``Iff.intro)
+            recordImplicitDetail "split"
+              "Split biconditional (↔) into forward and reverse implications."
+              "constructor"
+            match sgs with
+            | gFwd :: rest =>
+              let tFwd ← gFwd.withContext (whnf (← gFwd.getType))
+              pure (gFwd, tFwd, rest)
+            | [] => pure (g1, t1Whnf, [])
+          else
+            pure (g1, t1Whnf, [])
         if !t1Whnf.isArrow then
           throwError "cannot assume membership: goal after introducing '{xId.getId}' is '{← ppExpr t1}', not an implication"
         let dom := t1Whnf.bindingDomain!
@@ -230,7 +323,7 @@ private def introMemCore (xId : Ident) (setTerm : TSyntax `term) (allowExistsEli
           throwError "expected membership assumption '{← ppExpr dom}', but proof wrote '{← ppExpr expectedMem}'"
         let hypName ← mkFreshHypName s!"h{xId.getId}"
         let (_, g2) ← g1.intro hypName
-        replaceMainGoal [g2]
+        replaceMainGoal (g2 :: extraSubgoals)
       return ()
     -- When `allowExistsElim` is true (e.g. `Fix such a witness x ∈ A`), unpack an `∃ x, x ∈ S` hyp
     if allowExistsElim then
@@ -240,7 +333,7 @@ private def introMemCore (xId : Ident) (setTerm : TSyntax `term) (allowExistsEli
           let ty ← whnf d.type
           if ty.isAppOfArity ``Exists 2 then
             let hNm ← mkFreshHypName s!"h{xId.getId}"
-            let subgoals ← g.cases d.fvarId #[{ varNames := [xId.getId, hNm] }]
+            let subgoals ← g.cases d.fvarId #[{ explicit := true, varNames := [xId.getId, hNm] }]
             let mvars := subgoals.toList.map (·.mvarId)
             replaceMainGoal mvars
             return ()
@@ -324,6 +417,7 @@ private def verifyPostCloseRestatement (propStx : Syntax) (reason : ResolvedReas
         return g
       replaceMainGoal [cur]
       let closeOne (g0 : MVarId) : TacticM Unit := do
+        let g0 ← dsimpGoalWithRegistry g0
         let t0 ← g0.withContext (whnf (← g0.getType))
         let mut gU ← g0.replaceTargetDefEq t0
         if t0.isForall then
@@ -348,11 +442,11 @@ private def verifyPostCloseRestatement (propStx : Syntax) (reason : ResolvedReas
         evalTactic (← `(tactic| first | grind | assumption | rfl | (left; assumption) | (right; assumption) | (constructor <;> assumption)))
       let curWhnf ← cur.withContext (whnf (← cur.getType))
       if curWhnf.isAppOfArity ``Eq 3 then
-        try
-          let sgs ← cur.apply (← mkConstWithFreshMVarLevels `Distill.Set.ext)
+        match ← applyRegisteredExt cur with
+        | some sgs =>
           for sg in sgs do closeOne sg
           setGoals []
-        catch _ =>
+        | none =>
           closeOne cur
       else
         closeOne cur
@@ -367,21 +461,63 @@ private def verifyPostCloseRestatement (propStx : Syntax) (reason : ResolvedReas
 /-- Shared implementation for forward derivation / goal-closing English steps. -/
 private def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
     (reason : ResolvedReason) (allowPostClose : Bool := false) : TacticM Unit := do
+  let tryVerifyInLastClosed : TacticM Bool := do
+    if !allowPostClose then return false
+    let some closedG ← lastClosedGoalRef.get | return false
+    closedG.withContext do
+      try
+        let termStx ← distillPropToTerm propStx
+        let claim ← Tactic.elabTermEnsuringType termStx (mkSort Level.zero)
+        let claim ← instantiateMVars claim
+        if ← isDefEq claim (← closedG.getType) then
+          return true
+        let m ← mkFreshExprSyntheticOpaqueMVar claim
+        let savedG ← getGoals
+        setGoals [m.mvarId!]
+        let ok ← try
+          let curD ← dsimpGoalWithRegistry m.mvarId!
+          replaceMainGoal [curD]
+          evalTactic (← `(tactic| first | assumption | rfl | (constructor <;> assumption) | grind (splits := 0)))
+          pure true
+        catch _ => pure false
+        setGoals savedG
+        return ok
+      catch _ => return false
   if (← getGoals).isEmpty then
     if allowPostClose && factStxs.isEmpty then
+      if ← tryVerifyInLastClosed then
+        return ()
       verifyPostCloseRestatement propStx reason
       return ()
     else
       throwError "no goals to be solved"
+  let _unused_marker : Unit := ()
   withMainContext do
-    let resolvedFacts ← factStxs.mapM resolveCitedFact
-    let claimType ← elabDistillProp propStx
+    let savedMsgs := (← getThe Core.State).messages
+    let (resolvedFacts, claimType) ←
+      try
+        let rf ← factStxs.mapM resolveCitedFact
+        let ct ← elabDistillProp propStx
+        let curMsgs := (← getThe Core.State).messages
+        if curMsgs.toList.length > savedMsgs.toList.length && curMsgs.hasErrors then
+          if ← tryVerifyInLastClosed then
+            modifyThe Core.State fun st => { st with messages := savedMsgs }
+            return ()
+        pure (rf, ct)
+      catch e =>
+        if ← tryVerifyInLastClosed then
+          modifyThe Core.State fun st => { st with messages := savedMsgs }
+          return ()
+        throw e
+    if allowPostClose && factStxs.isEmpty && (← matchesClosedSubgoal claimType) then
+      return ()
     let pf ← proveClaimWithAudit claimType resolvedFacts reason
     let g ← getMainGoal
     let target ← g.getType
     if ← isDefEq claimType target then
       g.assign pf
       replaceMainGoal []
+      recordGoalClosed g
     else
       let hypName ← mkFreshHypName "h"
       let g1 ← g.assert hypName claimType pf
@@ -425,10 +561,12 @@ private def splitGoalExtOrIff : TacticM Unit := withMainContext do
   let g ← getMainGoal
   let tgtWhnf ← whnf (← g.getType)
   if tgtWhnf.isAppOfArity ``Eq 3 then
-    let subgoals ← g.apply (← mkConstWithFreshMVarLevels `Distill.Set.ext)
-    replaceMainGoal subgoals
+    match ← applyRegisteredExt g with
+    | some subgoals => replaceMainGoal subgoals
+    | none => throwError "no registered extensionality lemma applies to '{← ppExpr tgtWhnf}'"
   else if tgtWhnf.isAppOfArity ``Iff 2 then
     let subgoals ← g.apply (← mkConstWithFreshMVarLevels ``Iff.intro)
+    recordImplicitDetail "split" "Split biconditional into two directions." "apply Iff.intro"
     replaceMainGoal subgoals
   else
     throwError "cannot split goal '{← ppExpr tgtWhnf}' into mutual inclusions or directions"
@@ -476,6 +614,15 @@ private def splitGoalExtOrIff : TacticM Unit := withMainContext do
     let g ← getMainGoal
     let target ← g.getType
     let targetWhnf ← whnf target
+    let (g, targetWhnf) ←
+      if targetWhnf.isAppOfArity ``Eq 3 then
+        match ← applyRegisteredExt g with
+        | some subgoals =>
+          replaceMainGoal subgoals
+          let g0 ← getMainGoal
+          pure (g0, ← g0.withContext (whnf (← g0.getType)))
+        | none => pure (g, targetWhnf)
+      else pure (g, targetWhnf)
     if !targetWhnf.isForall then
       throwError "cannot introduce '{xId.getId}': current goal '{← ppExpr target}' is not universally quantified"
     if !tyOpt.isNone then
@@ -551,6 +698,14 @@ private def elabDiscourse (d : Syntax) : TacticM ResolvedReason := do
     -- Pure discourse markers (`First,`, `Conversely,`, `For the forward inclusion,`, `Case 1:`, etc.)
     return .none
 
+/-- Extract the claimed `distill_prop` from a simple bare/lead claim clause, if any. -/
+private partial def extractClaimProp? (c : Syntax) : Option Syntax :=
+  if c.isOfKind ``dscBareClaim then some c[2]
+  else if c.isOfKind ``dscClause then extractClaimProp? c[0]
+  else if c.isOfKind ``dcLeadClaim then some c[3]
+  else if c.isOfKind ``dcCausal then some c[4]
+  else none
+
 /-- Elaborate a single `distill_clause` given an optional reason carried from a leading `By ...` prefix. -/
 private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .none) : TacticM Unit := do
   if c.isOfKind ``dcLetMem then
@@ -591,7 +746,33 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
     let propStx := c[3]
     let termStx ← distillPropToTerm propStx
     let expected ← elabDistillProp propStx
+    let g ← getMainGoal
+    let tgtWhnf ← g.withContext (whnf (← g.getType))
+    if !tgtWhnf.isArrow then
+      if ← enterOrBranch expected then
+        return ()
     assumeOneProp termStx.raw expected
+    let propInner := if propStx.isOfKind choiceKind && propStx.getNumArgs > 0 then propStx[0] else propStx
+    if propInner.isOfKind ``dpExistsSuchThat then
+      let xId : Ident := ⟨propInner[4]⟩
+      let gNow ← getMainGoal
+      let lctx ← gNow.withContext getLCtx
+      for d in lctx.decls.toList.reverse.filterMap id do
+        if !d.isImplementationDetail then
+          let isEx ← gNow.withContext do
+            let dWhnf ← whnf d.type
+            if dWhnf.isAppOf ``Exists then
+              isDefEq dWhnf (← whnf expected)
+            else pure false
+          if isEx then
+            let hNm ← gNow.withContext (mkFreshHypName s!"h{xId.getId}")
+            let hId := mkIdent d.userName
+            let hNewId := mkIdent hNm
+            evalTactic (← `(tactic| cases $hId:ident with | intro $xId:ident $hNewId:ident => ?_))
+            recordImplicitDetail "unpack"
+              s!"Unpack existential witness {xId.getId} from assumption."
+              s!"rcases {d.userName} with ⟨{xId.getId}, {hNm}⟩"
+            break
   else if c.isOfKind ``dcBothInclusions || c.isOfKind ``dcToProveEquality || c.isOfKind ``dcBothDirections || c.isOfKind ``dcWeApplyExt then
     splitGoalExtOrIff
   else if c.isOfKind ``dcShowConj then
@@ -639,8 +820,8 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
     withMainContext do
       let g ← getMainGoal
       let tgtWhnf ← whnf (← g.getType)
-      -- Case A: Goal is `∀ x, x ∈ S → ...` and condition is `x ∈ S` (introduces x and hx)
-      if tgtWhnf.isForall then
+      -- Case A: Goal is `∀ x, x ∈ S → ...` (or `Eq` splittable via `@[distill_ext]`) and condition is `x ∈ S`
+      if (tgtWhnf.isForall && !tgtWhnf.isArrow) || tgtWhnf.isAppOfArity ``Eq 3 then
         let condTerm ← distillPropToTerm condStx
         match condTerm.raw with
         | `($xId:ident ∈ $setTerm) =>
@@ -664,13 +845,32 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
     let cl1 := c[6]
     let p2Stx := c[9]
     let cl2 := c[14]
-    let p1 ← instantiateMVars (← Tactic.elabTermEnsuringType p1Stx (mkSort Level.zero))
+    let p1 ← withMainContext do
+      instantiateMVars (← Tactic.elabTermEnsuringType p1Stx (mkSort Level.zero))
     if !(← enterOrBranch p1) then
       throwErrorAt p1Stx "no disjunction hypothesis found for '{← ppExpr p1}'"
     elabClause cl1 prefixReason
-    let p2 ← instantiateMVars (← Tactic.elabTermEnsuringType p2Stx (mkSort Level.zero))
+    let p2 ← withMainContext do
+      instantiateMVars (← Tactic.elabTermEnsuringType p2Stx (mkSort Level.zero))
     let _ ← enterOrBranch p2
+    let beforeB2 ← getGoals
     elabClause cl2 prefixReason
+    if c.getNumArgs > 15 then
+      for pair in c[15].getArgs do
+        if pair.getNumArgs >= 2 then
+          let curG ← getGoals
+          if curG.length < beforeB2.length then
+            let closedG? := (← lastClosedGoalRef.get) <|> beforeB2.head?
+            if let some closedG := closedG? then
+              if let some propStx := extractClaimProp? pair[1] then
+                let ok ← closedG.withContext do
+                  try
+                    let termStx ← distillPropToTerm propStx
+                    let claim ← Tactic.elabTermEnsuringType termStx (mkSort Level.zero)
+                    isDefEq (← instantiateMVars claim) (← closedG.getType)
+                  catch _ => pure false
+                if ok then continue
+          elabClause pair[1] .none
   else if c.isOfKind ``dcSinceArb then
     elabForwardStep #[] c[5] prefixReason (allowPostClose := true)
   else if c.isOfKind ``dcCausal then
@@ -682,7 +882,7 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
   else if c.isOfKind ``dcUsingWitness then
     elabForwardStep #[] c[4] prefixReason (allowPostClose := true)
   else if c.isOfKind ``dcApplyingAssumption then
-    elabForwardStep #[] c[3] prefixReason (allowPostClose := true)
+    elabForwardStep #[] c[4] prefixReason (allowPostClose := true)
   else if c.isOfKind ``dcCombiningIncl then
     elabForwardStep #[] c[4] prefixReason (allowPostClose := true)
   else if c.isOfKind ``dcSetsEqual then
@@ -723,15 +923,62 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
     let reason := match trailReason with | .none => leadReason | r => r
     -- If this is a bare `Case 1: x ∈ B.` (prop matches an `Or` branch), enter that branch!
     if !(← getGoals).isEmpty && byDefOpt.isNone && modOpt.isNone && trailReason matches .none then
-      let maybeBranch ← elabDistillProp propStx
-      let g ← getMainGoal
-      let tgt ← g.getType
-      if !(← g.withContext (isDefEq maybeBranch tgt)) then
-        if ← enterOrBranch maybeBranch then
-          return ()
+      let savedMsgs := (← getThe Core.State).messages
+      let maybeBranch? ← try
+        let b ← elabDistillProp propStx
+        let curMsgs := (← getThe Core.State).messages
+        if curMsgs.toList.length > savedMsgs.toList.length && curMsgs.hasErrors then
+          modifyThe Core.State fun st => { st with messages := savedMsgs }
+          pure none
+        else
+          pure (some b)
+      catch _ =>
+        modifyThe Core.State fun st => { st with messages := savedMsgs }
+        pure none
+      if let some maybeBranch := maybeBranch? then
+        let g ← getMainGoal
+        let tgt ← g.getType
+        if !(← g.withContext (isDefEq maybeBranch tgt)) then
+          if ← enterOrBranch maybeBranch then
+            return ()
     elabForwardStep #[] propStx reason (allowPostClose := true)
   else
     throwErrorAt c "unsupported Distill proof clause"
+
+
+
+/-- Run linked follow-up clauses in a compound sentence. If a prior clause already closed the
+active subgoal (e.g. `x ∈ A ∧ x ∈ A` closed `x ∈ A ∩ A`, followed by `, so x ∈ A ∩ A.`),
+verify the trailing restatement against the closed subgoal's own local context so bound variables
+like `x` remain in scope. -/
+private def runLinkedPairs (linkedPairs : Array Syntax) (prevGoal? : Option MVarId)
+    (prevGoalCount : Nat) : TacticM Unit := do
+  let mut lastGoal? := prevGoal?
+  let mut lastCount := prevGoalCount
+  for pair in linkedPairs do
+    if pair.getNumArgs >= 2 then
+      let sub := pair[1]
+      let curGoals ← getGoals
+      if curGoals.length < lastCount then
+        -- The previous clause closed the active subgoal; check if `sub` is a restatement of it
+        let closedG? := (← lastClosedGoalRef.get) <|> lastGoal?
+        if let some closedG := closedG? then
+          if let some propStx := extractClaimProp? sub then
+            let ok ← closedG.withContext do
+              try
+                let termStx ← distillPropToTerm propStx
+                let claim ← Tactic.elabTermEnsuringType termStx (mkSort Level.zero)
+                let claim ← instantiateMVars claim
+                if ← isDefEq claim (← closedG.getType) then
+                  return true
+                let claimWhnf ← whnf claim
+                return claimWhnf.isForall
+              catch _ => pure false
+            if ok then
+              continue
+      lastGoal? := curGoals.head?
+      lastCount := curGoals.length
+      elabClause sub .none
 
 @[tactic dtSentencePrefixed] def elabDtSentencePrefixed : Tactic := fun stx => do
   let discourses := stx[0].getArgs
@@ -743,10 +990,9 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
     match r with
     | .none => pure ()
     | _ => reason := r
+  let beforeGoals ← getGoals
   elabClause mainClause reason
-  for pair in linkedPairs do
-    if pair.getNumArgs >= 2 then
-      elabClause pair[1] .none
+  runLinkedPairs linkedPairs beforeGoals.head? beforeGoals.length
 
 @[tactic dtSentence] def elabDtSentence : Tactic := fun stx => do
   let mainClause := stx[0]
@@ -756,9 +1002,8 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
     if lastPair.getNumArgs >= 2 then
       elabClause lastPair[1] .none
       return ()
+  let beforeGoals ← getGoals
   elabClause mainClause .none
-  for pair in linkedPairs do
-    if pair.getNumArgs >= 2 then
-      elabClause pair[1] .none
+  runLinkedPairs linkedPairs beforeGoals.head? beforeGoals.length
 
 end Distill.English

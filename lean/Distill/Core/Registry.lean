@@ -35,7 +35,8 @@ structure RegistryState where
 
 /-- Normalize an English phrase for case-insensitive, whitespace-collapsed lookup. -/
 def normalizePhrase (s : String) : String :=
-  let words := s.trimAscii.toString.splitOn " " |>.filter (fun w => !w.isEmpty)
+  let cleaned := s.replace "-" " "
+  let words := cleaned.trimAscii.toString.splitOn " " |>.filter (fun w => !w.isEmpty)
   String.intercalate " " (words.map (·.toLower))
 
 /-- Lightweight singularization for English mathematical type nouns (e.g. "sets" → "set"). -/
@@ -55,8 +56,11 @@ initialize nameRegistryExt : SimpleScopedEnvExtension NameEntry RegistryState �
     initial := {}
     addEntry := fun st entry =>
       let key := normalizePhrase entry.phrase
+      -- Preserve the first registered phrase as the primary display phrase for `byDecl`,
+      -- while indexing every alias in `byPhrase`.
+      let byDecl := if st.byDecl.contains entry.declName then st.byDecl else st.byDecl.insert entry.declName entry
       let st := {
-        byDecl := st.byDecl.insert entry.declName entry
+        byDecl
         byPhrase := st.byPhrase.insert key entry
       }
       match entry.plural? with
@@ -68,6 +72,21 @@ initialize lemmaRegistryExt : SimpleScopedEnvExtension Name (Array Name) ←
   registerSimpleScopedEnvExtension {
     initial := #[]
     addEntry := fun arr n => arr.push n
+  }
+
+initialize extRegistryExt : SimpleScopedEnvExtension Name (Array Name) ←
+  registerSimpleScopedEnvExtension {
+    initial := #[]
+    addEntry := fun arr n => if arr.contains n then arr else arr.push n
+  }
+
+initialize unfoldAliasExt : SimpleScopedEnvExtension (Name × Array Name) (Std.HashMap Name (Array Name)) ←
+  registerSimpleScopedEnvExtension {
+    initial := {}
+    addEntry := fun m (decl, heads) =>
+      let prev := m.getD decl #[]
+      let merged := heads.foldl (fun acc h => if acc.contains h then acc else acc.push h) prev
+      m.insert decl merged
   }
 
 /-- Look up a registered entry by normalized English phrase (trying singularization as fallback). -/
@@ -83,6 +102,14 @@ def findByDecl? (env : Environment) (declName : Name) : Option NameEntry :=
 /-- Return all lemmas registered with `@[distill_lemma]`. -/
 def getDistillLemmas (env : Environment) : Array Name :=
   lemmaRegistryExt.getState env
+
+/-- Return all domain extensionality/splitting lemmas registered with `@[distill_ext]`. -/
+def getDistillExtLemmas (env : Environment) : Array Name :=
+  extRegistryExt.getState env
+
+/-- Return all notation/typeclass heads registered to unfold alongside `declName`. -/
+def getUnfoldAliases (env : Environment) (declName : Name) : Array Name :=
+  (unfoldAliasExt.getState env).getD declName #[]
 
 /-- Classify a Lean declaration into `ConceptKind` using `Meta.isProp` for axioms. -/
 def classifyDeclKindM (declName : Name) : CoreM ConceptKind := do
@@ -141,9 +168,12 @@ syntax "if" : distill_attr_word
 syntax "then" : distill_attr_word
 syntax "where" : distill_attr_word
 syntax "do" : distill_attr_word
+syntax "notation" : distill_attr_word
 
 syntax (name := distillNameAttr) "distill_name " distill_attr_word+ : attr
 syntax (name := distillLemmaAttr) "distill_lemma" : attr
+syntax (name := distillExtAttr) "distill_ext" : attr
+syntax (name := distillUnfoldAttr) "distill_unfold " ident+ : attr
 
 private def attrWordToString (stx : Syntax) : String :=
   let raw := stx.reprint.getD ""
@@ -166,6 +196,27 @@ initialize registerBuiltinAttribute {
   descr := "Register a domain lemma for Distill's controlled proof automation."
   add := fun declName _stx _kind => do
     lemmaRegistryExt.add declName
+}
+
+initialize registerBuiltinAttribute {
+  name := `distillExtAttr
+  descr := "Register a domain extensionality/splitting lemma for Distill."
+  add := fun declName _stx _kind => do
+    extRegistryExt.add declName
+}
+
+initialize registerBuiltinAttribute {
+  name := `distillUnfoldAttr
+  descr := "Register notation/typeclass projection heads to unfold with a Distill definition."
+  add := fun declName stx _kind => do
+    match stx with
+    | `(attr| distill_unfold $ids*) =>
+      let mut resolved : Array Name := #[]
+      for id in ids do
+        let nm ← try resolveGlobalConstNoOverload id catch _ => pure id.getId
+        resolved := resolved.push nm
+      unfoldAliasExt.add (declName, resolved)
+    | _ => throwError "invalid @[distill_unfold] attribute syntax"
 }
 
 end Distill.Core

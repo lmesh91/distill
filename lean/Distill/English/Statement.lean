@@ -42,22 +42,34 @@ def titleToDeclName (title : String) : Name :=
 
 /-- Convert a `distill_prop` syntax node into a Lean `term` syntax node (for theorem conclusions). -/
 partial def stmtPropToTerm (p : Syntax) : CommandElabM (TSyntax `term) := do
+  if p.isOfKind choiceKind && p.getNumArgs > 0 then
+    return ← stmtPropToTerm p[0]
   if p.isOfKind ``dpIfComma then
     let lhs : TSyntax `term := ⟨p[1]⟩
     let rhsT ← stmtPropToTerm p[3]
     `($lhs → $rhsT)
   else if p.isOfKind ``dpIfCommaThen then
     let lhs : TSyntax `term := ⟨p[1]⟩
-    let rhsT ← stmtPropToTerm p[4]
+    let rhsT ← stmtPropToTerm p[3]
+    `($lhs → $rhsT)
+  else if p.isOfKind ``dpForEvery then
+    let xId : Ident := ⟨p[2]⟩
+    let body ← stmtPropToTerm p[3]
+    `(∀ $xId, $body)
+  else if p.isOfKind ``dpImplies then
+    let lhs : TSyntax `term := ⟨p[0]⟩
+    let rhsT ← stmtPropToTerm p[2]
     `($lhs → $rhsT)
   else if p.isOfKind ``dpAnd then
     let lhs : TSyntax `term := ⟨p[0]⟩
-    let rhsT ← stmtPropToTerm p[2]
+    let rhsT ← stmtPropToTerm p[3]
     `($lhs ∧ $rhsT)
   else if p.isOfKind ``dpOr then
     let lhs : TSyntax `term := ⟨p[1]⟩
     let rhsT ← stmtPropToTerm p[3]
     `($lhs ∨ $rhsT)
+  else if p.isOfKind ``dpTermHolds then
+    return ⟨p[0]⟩
   else if p.isOfKind ``dpTerm then
     return ⟨p[0]⟩
   else
