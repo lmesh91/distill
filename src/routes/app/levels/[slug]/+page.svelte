@@ -3,23 +3,35 @@
 	import { navigating } from '$app/state';
 	import { resolve } from '$app/paths';
 	import { playSound } from '$lib/audio/player';
+	import EnglishEditor from '$lib/components/EnglishEditor.svelte';
 	import LeanEditor from '$lib/components/LeanEditor.svelte';
 	import LeanResults from '$lib/components/LeanResults.svelte';
 	import LevelLayout from '$lib/components/LevelLayout.svelte';
 	import LevelComplete from '$lib/components/LevelComplete.svelte';
 	import ProofContext from '$lib/components/ProofContext.svelte';
-	import ProofView from '$lib/components/ProofView.svelte';
 	import RichText from '$lib/components/RichText.svelte';
 	import SaveStatus from '$lib/components/SaveStatus.svelte';
 	import ProofCheckStatus from '$lib/components/ProofCheckStatus.svelte';
+	import {
+		applyViewEdit,
+		parseHybridDocument,
+		projectView,
+		reconcileInspection,
+		toggleStepExpanded,
+		type HybridDocument
+	} from '$lib/document/hybridDocument';
+	import {
+		extractAtomsFromRichText,
+		type LivePreviewMeta,
+		type StepMeta
+	} from '$lib/editor/livePreview';
 	import { createProofChecker, type ProofCheckState } from '$lib/levels/proofCheck';
 	import { formatDuration, levelScore, type LevelScore } from '$lib/levels/score';
 	import type {
+		AtomInfo,
 		Diagnostic,
 		DocumentInspection,
 		GoalAtResult,
-		InteractiveStep,
-		LineTranslation,
 		RpcSpan
 	} from '$lib/lean/client';
 	import {
@@ -33,21 +45,100 @@
 
 	let { data }: PageProps = $props();
 	let code = $state(untrack(() => data.initialCode));
+	let hybrid = $state<HybridDocument>(untrack(() => parseHybridDocument(data.initialCode)));
 	let langMode = $state<'both' | 'english' | 'lean'>('both');
 	let status = $state('Connecting…');
 	let leanDiagnostics = $state<Diagnostic[]>([]);
 	let inspection = $state<DocumentInspection | null>(null);
-	let translatedLines = $state<LineTranslation[]>([]);
-	let translationError = $state(false);
 	let goalAt = $state<GoalAtResult | null>(null);
 	let goalLoading = $state(false);
 	let cursorPos = $state<{ line: number; character: number }>({ line: 0, character: 0 });
-	let hoveredSpans = $state<RpcSpan[]>([]);
-	let selectedStep = $state<InteractiveStep | null>(null);
-	let syncScroll = $state(true);
+	let hoveredHybridLine = $state<number | null>(null);
 
 	let leanEditor = $state<LeanEditor>();
-	let proofView = $state<ProofView>();
+
+	const englishProj = $derived(projectView(hybrid, 'english'));
+	const leanProj = $derived(projectView(hybrid, 'lean'));
+
+	const errorCount = $derived(leanDiagnostics.filter((d) => d.severity === 1).length);
+	const hasErrors = $derived(errorCount > 0);
+	const docStatus = $derived(
+		hasErrors ? 'Needs fix' : (status === 'Done' || status === 'Ready') ? 'Verified' : status
+	);
+
+	function handleToggleExpand(stepId: string) {
+		hybrid = toggleStepExpanded(hybrid, stepId);
+	}
+
+	const previewMeta = $derived.by((): LivePreviewMeta => {
+		const lineSteps = new Map<number, StepMeta>();
+		const statementAtoms = new Map<number, AtomInfo[]>();
+
+		for (let vl = 0; vl < englishProj.owners.length; vl++) {
+			const owner = englishProj.owners[vl];
+			if (owner.declIdx === undefined) continue;
+			const decl = hybrid.declarations[owner.declIdx];
+			if (!decl) continue;
+
+			if (owner.kind === 'header' && decl.statementRichText) {
+				statementAtoms.set(vl, extractAtomsFromRichText(decl.statementRichText));
+			} else if (owner.kind === 'step' && owner.stepIdx !== undefined) {
+				const st = decl.steps[owner.stepIdx];
+				if (!st) continue;
+				const isFirstLine = vl === 0 || englishProj.owners[vl - 1].stepId !== st.id;
+				lineSteps.set(vl, {
+					stepId: st.id,
+					hasDetails: isFirstLine && st.details.length > 0,
+					detailCount: st.details.length,
+					expanded: st.expanded,
+					unresolved: st.unresolved,
+					errorMessage: st.errorMessage,
+					atoms: extractAtomsFromRichText(st.richText)
+				});
+			}
+		}
+
+		return {
+			lineSteps,
+			statementAtoms,
+			onToggleExpand: handleToggleExpand
+		};
+	});
+
+	const leanHoverAtomsByLine = $derived.by((): Map<number, AtomInfo[]> => {
+		const map = new Map<number, AtomInfo[]>();
+		for (let vl = 0; vl < leanProj.owners.length; vl++) {
+			const owner = leanProj.owners[vl];
+			if (owner.declIdx === undefined) continue;
+			const decl = hybrid.declarations[owner.declIdx];
+			if (!decl) continue;
+			if (owner.kind === 'header' && decl.statementRichText) {
+				map.set(vl, extractAtomsFromRichText(decl.statementRichText));
+			} else if (owner.kind === 'step' && owner.stepIdx !== undefined) {
+				const st = decl.steps[owner.stepIdx];
+				if (st?.richText) {
+					map.set(vl, extractAtomsFromRichText(st.richText));
+				}
+			}
+		}
+		return map;
+	});
+
+	const highlightedEnglishLines = $derived(
+		hoveredHybridLine !== null ? (englishProj.hybridToViewLines.get(hoveredHybridLine) ?? []) : []
+	);
+
+	const highlightedLeanSpans = $derived.by((): RpcSpan[] => {
+		if (hoveredHybridLine === null) return [];
+		const vLines = leanProj.hybridToViewLines.get(hoveredHybridLine) ?? [];
+		const lines = code.split('\n');
+		return vLines.map((ln) => ({
+			startLine: ln,
+			startChar: 0,
+			endLine: ln,
+			endChar: (lines[ln] ?? '').length
+		}));
+	});
 
 	// the post-completion dialog, opened when a proof check is accepted
 	let showCompletion = $state(false);
@@ -73,10 +164,6 @@
 	const checking = $derived(check.kind === 'waiting' || check.kind === 'running');
 	const canCheck = $derived(!loadingLevel && !checking && code.trim().length > 0);
 
-	const highlightedSpans = $derived(
-		hoveredSpans.length > 0 ? hoveredSpans : (selectedStep?.leanSpans ?? [])
-	);
-
 	let goalTimer: ReturnType<typeof setTimeout> | undefined;
 	let goalReqSeq = 0;
 
@@ -100,20 +187,30 @@
 
 	function handleCursor(pos: { line: number; character: number }) {
 		cursorPos = pos;
-		selectedStep = null;
 		refreshGoalAt(pos.line, pos.character);
 	}
 
-	function handleSelectStep(step: InteractiveStep) {
-		selectedStep = step;
-		const span = step.leanSpans[0];
-		if (span) {
-			cursorPos = { line: span.startLine, character: span.startChar };
-			if (langMode !== 'english') {
-				leanEditor?.goTo(span.startLine, span.startChar);
-			}
-			refreshGoalAt(span.startLine, span.startChar, true);
+	function handleEnglishCursor(pos: { line: number; character: number }) {
+		const owner = englishProj.owners[pos.line];
+		const targetLine = owner?.hybridLine ?? pos.line;
+		cursorPos = { line: targetLine, character: 0 };
+		refreshGoalAt(targetLine, 0, true);
+	}
+
+	function handleHoverEnglishLine(viewLine: number | null) {
+		if (viewLine === null) {
+			hoveredHybridLine = null;
+			return;
 		}
+		hoveredHybridLine = englishProj.owners[viewLine]?.hybridLine ?? null;
+	}
+
+	function handleHoverLeanLine(viewLine: number | null) {
+		if (viewLine === null) {
+			hoveredHybridLine = null;
+			return;
+		}
+		hoveredHybridLine = leanProj.owners[viewLine]?.hybridLine ?? viewLine;
 	}
 
 	function checkProof() {
@@ -142,17 +239,15 @@
 	$effect.pre(() => {
 		syncClock(data.serverNow);
 		code = data.initialCode;
+		hybrid = parseHybridDocument(data.initialCode);
 		lastSeenCode = data.initialCode;
 		saveState = loadedSaveState(data.lastSavedAt);
 		status = 'Connecting…';
 		leanDiagnostics = [];
 		inspection = null;
 		goalAt = null;
-		selectedStep = null;
-		hoveredSpans = [];
+		hoveredHybridLine = null;
 		checker.cancel();
-		translatedLines = [];
-		translationError = false;
 		showCompletion = false;
 		solvedNow = false;
 		score = null;
@@ -161,6 +256,7 @@
 	// starts the level over from its starter code
 	function retry() {
 		code = data.level.starterCode;
+		hybrid = parseHybridDocument(data.level.starterCode);
 		leanEditor?.goTo(0, 0);
 	}
 
@@ -210,12 +306,14 @@
 		};
 	});
 
-	// every edit restarts the 500 ms autosave timer
+	// every edit updates the hybrid projection and restarts the 500 ms autosave timer
 	$effect(() => {
 		const current = code;
 		untrack(() => {
 			if (current === lastSeenCode) return;
 			lastSeenCode = current;
+			const leanProj = projectView(hybrid, 'lean');
+			hybrid = applyViewEdit(hybrid, 'lean', leanProj, current);
 			// A verdict applies only to the submitted text, including while waiting for Lean.
 			checker.cancel();
 			autosaver?.schedule(current);
@@ -301,21 +399,24 @@
 				bind:this={leanEditor}
 				bind:value={code}
 				lockedLines={data.lockedLines}
-				{highlightedSpans}
+				highlightedSpans={highlightedLeanSpans}
+				hoverAtomsByLine={leanHoverAtomsByLine}
 				onstatus={(nextStatus) => (status = nextStatus)}
-				ondiagnostics={(nextDiags) => (leanDiagnostics = nextDiags)}
+				ondiagnostics={(nextDiags) => {
+					leanDiagnostics = nextDiags;
+					if (inspection) {
+						hybrid = reconcileInspection(hybrid, inspection, nextDiags);
+					}
+				}}
 				oninspection={(nextInspection) => {
 					inspection = nextInspection;
-					translationError = nextInspection === null;
-					translatedLines = nextInspection?.lines ?? [];
 					if (nextInspection) {
+						hybrid = reconcileInspection(hybrid, nextInspection, leanDiagnostics);
 						refreshGoalAt(cursorPos.line, cursorPos.character, true);
 					}
 				}}
 				oncursor={handleCursor}
-				onscrollline={(line) => {
-					if (syncScroll && langMode === 'both') proofView?.scrollToLeanLine(line);
-				}}
+				onhoverline={handleHoverLeanLine}
 			>
 				{#snippet titleBar()}
 					<SaveStatus {saveState} loading={loadingLevel} />
@@ -349,25 +450,16 @@
 	{/snippet}
 
 	{#snippet translation()}
-		<ProofView
-			bind:this={proofView}
-			bind:syncScroll
-			showSyncScroll={langMode === 'both'}
-			heading="English proof"
-			{inspection}
-			fallbackLines={translatedLines}
-			{translationError}
-			activeLine={cursorPos.line}
-			selectedStepId={selectedStep?.id ?? null}
-			onhoverSpans={(spans) => (hoveredSpans = spans)}
-			onselectStep={handleSelectStep}
-			onscrollLine={(line) => {
-				if (syncScroll && langMode === 'both') leanEditor?.scrollToLine(line);
-			}}
-			resolveAtom={(kind, leanName, title) =>
-				leanEditor?.resolveAtom(kind, leanName, title) ?? Promise.resolve(null)}
-			expandStep={(decl, stepId) => leanEditor?.expandStep(decl, stepId) ?? Promise.resolve([])}
-			theoremLevels={data.theoremLevels}
+		<EnglishEditor
+			code={englishProj.text}
+			status={docStatus}
+			{hasErrors}
+			readonly={true}
+			{previewMeta}
+			highlightedLines={highlightedEnglishLines}
+			placeholderText="Your proof will appear here in English as you write Lean."
+			oncursor={handleEnglishCursor}
+			onhoverline={handleHoverEnglishLine}
 		/>
 	{/snippet}
 </LevelLayout>

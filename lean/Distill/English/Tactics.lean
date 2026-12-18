@@ -25,11 +25,24 @@ open Lean Meta Elab Tactic Distill.Core
 /-- Tracks the most recently closed goal `MVarId` and recently closed subgoal types
 (e.g. `A ⊆ B` after closing the first half of `A = B`) so trailing English restatements
 like `, so x ∈ A.` or `Thus A ∪ B ⊆ B ∪ A.` verify cleanly without weakening soundness. -/
+private initialize lastDeclNameRef : IO.Ref (Option Name) ← IO.mkRef none
 private initialize lastClosedGoalRef : IO.Ref (Option MVarId) ← IO.mkRef none
 private initialize pendingSubgoalsRef : IO.Ref (Array (MVarId × Expr)) ← IO.mkRef #[]
-private initialize closedSubgoalTypesRef : IO.Ref (Array Expr) ← IO.mkRef #[]
+private initialize closedSubgoalTypesRef : IO.Ref (Array (MVarId × Expr)) ← IO.mkRef #[]
+
+/-- Reset per-theorem transient goal-tracking refs whenever we enter a different declaration,
+preventing state leakage across theorems or LSP files. -/
+private def syncGoalTrackingDecl : TacticM Unit := do
+  let curDecl? ← Term.getDeclName?
+  let prevDecl? ← lastDeclNameRef.get
+  if curDecl? != prevDecl? then
+    lastDeclNameRef.set curDecl?
+    lastClosedGoalRef.set none
+    pendingSubgoalsRef.set #[]
+    closedSubgoalTypesRef.set #[]
 
 private def recordSplitSubgoals (sgs : List MVarId) : TacticM Unit := do
+  syncGoalTrackingDecl
   let mut arr ← pendingSubgoalsRef.get
   for sg in sgs do
     let ty ← sg.withContext (instantiateMVars (← sg.getType))
@@ -37,6 +50,7 @@ private def recordSplitSubgoals (sgs : List MVarId) : TacticM Unit := do
   pendingSubgoalsRef.set arr
 
 private def recordGoalClosed (g : MVarId) : TacticM Unit := do
+  syncGoalTrackingDecl
   lastClosedGoalRef.set (some g)
   -- Move any pending subgoal that is now assigned into `closedSubgoalTypesRef`
   let pending ← pendingSubgoalsRef.get
@@ -44,19 +58,24 @@ private def recordGoalClosed (g : MVarId) : TacticM Unit := do
   let mut closed ← closedSubgoalTypesRef.get
   for (sg, ty) in pending do
     if ← sg.isAssigned then
-      closed := closed.push ty
+      closed := closed.push (sg, ty)
     else
       stillPending := stillPending.push (sg, ty)
   pendingSubgoalsRef.set stillPending
   closedSubgoalTypesRef.set closed
 
 private def matchesClosedSubgoal (claimType : Expr) : TacticM Bool := do
+  syncGoalTrackingDecl
+  let mctx ← getMCtx
   let closed ← closedSubgoalTypesRef.get
-  for ty in closed.reverse do
-    try
-      if ← isDefEq claimType ty then
-        return true
-    catch _ => pure ()
+  for (sg, ty) in closed.reverse do
+    -- Only accept a closed subgoal that actually exists and is assigned in THIS MetavarContext
+    if mctx.findDecl? sg |>.isSome then
+      if (← sg.isAssigned) then
+        try
+          if ← isDefEq claimType ty then
+            return true
+        catch _ => pure ()
   return false
 
 /-- Extract the flat list of `Syntax` terms from a `distill_fact_list` node. -/
@@ -773,10 +792,7 @@ private def runLinkedPairs (linkedPairs : Array Syntax) (prevGoal? : Option MVar
                 let termStx ← distillPropToTerm propStx
                 let claim ← Tactic.elabTermEnsuringType termStx (mkSort Level.zero)
                 let claim ← instantiateMVars claim
-                if ← isDefEq claim (← closedG.getType) then
-                  return true
-                let claimWhnf ← whnf claim
-                return claimWhnf.isForall
+                return (← isDefEq claim (← closedG.getType))
               catch _ => pure false
             if ok then
               continue
@@ -785,6 +801,7 @@ private def runLinkedPairs (linkedPairs : Array Syntax) (prevGoal? : Option MVar
       elabClause sub .none
 
 @[tactic dtSentencePrefixed] def elabDtSentencePrefixed : Tactic := fun stx => do
+  syncGoalTrackingDecl
   let discourses := stx[0].getArgs
   let mainClause := stx[1]
   let linkedPairs := stx[2].getArgs
@@ -799,13 +816,9 @@ private def runLinkedPairs (linkedPairs : Array Syntax) (prevGoal? : Option MVar
   runLinkedPairs linkedPairs beforeGoals.head? beforeGoals.length
 
 @[tactic dtSentence] def elabDtSentence : Tactic := fun stx => do
+  syncGoalTrackingDecl
   let mainClause := stx[0]
   let linkedPairs := stx[1].getArgs
-  if (← getGoals).isEmpty && !linkedPairs.isEmpty then
-    let lastPair := linkedPairs.back!
-    if lastPair.getNumArgs >= 2 then
-      elabClause lastPair[1] .none
-      return ()
   let beforeGoals ← getGoals
   elabClause mainClause .none
   runLinkedPairs linkedPairs beforeGoals.head? beforeGoals.length

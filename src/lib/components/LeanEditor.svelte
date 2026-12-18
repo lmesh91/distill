@@ -1,7 +1,8 @@
 <script lang="ts">
+	import { renderRichTooltipContent } from '$lib/editor/livePreview';
 	import { onMount, type Snippet } from 'svelte';
-	import { EditorSelection, EditorState, StateEffect, StateField, Text } from '@codemirror/state';
-	import { Decoration, EditorView, drawSelection, keymap, lineNumbers } from '@codemirror/view';
+	import { EditorSelection, EditorState, Prec, StateEffect, StateField, Text } from '@codemirror/state';
+	import { Decoration, EditorView, drawSelection, hoverTooltip, keymap, lineNumbers, type Tooltip } from '@codemirror/view';
 	import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 	import { indentUnit } from '@codemirror/language';
 	import {
@@ -36,6 +37,10 @@
 		oncursor,
 		onscrollline,
 		onuseredit,
+		onhoverline,
+		onundo,
+		onredo,
+		hoverAtomsByLine = new Map<number, AtomInfo[]>(),
 		initialLspSource,
 		highlightedSpans = [],
 		lockedLines = [],
@@ -58,6 +63,10 @@
 		oncursor?: (pos: { line: number; character: number }) => void;
 		onscrollline?: (line: number) => void;
 		onuseredit?: (nextText: string) => void;
+		onhoverline?: (line: number | null) => void;
+		onundo?: () => void;
+		onredo?: () => void;
+		hoverAtomsByLine?: Map<number, AtomInfo[]>;
 		/** Optional initial document sent to Lean LSP (defaults to `value`). */
 		initialLspSource?: string;
 	} = $props();
@@ -202,11 +211,110 @@
 				locked,
 				keepLocked,
 				skipLocked,
-				history(),
+				Prec.highest(
+					keymap.of([
+						{
+							key: 'Mod-z',
+							run: () => {
+								if (onundo) {
+									onundo();
+									return true;
+								}
+								return false;
+							}
+						},
+						{
+							key: 'Mod-Shift-z',
+							run: () => {
+								if (onredo) {
+									onredo();
+									return true;
+								}
+								return false;
+							}
+						},
+						{
+							key: 'Mod-y',
+							run: () => {
+								if (onredo) {
+									onredo();
+									return true;
+								}
+								return false;
+							}
+						}
+					])
+				),
+				EditorView.domEventHandlers({
+					mousemove(event, edView) {
+						if (!onhoverline) return;
+						const pos = edView.posAtCoords({ x: event.clientX, y: event.clientY });
+						if (pos === null) {
+							onhoverline(null);
+							return;
+						}
+						onhoverline(edView.state.doc.lineAt(pos).number - 1);
+					},
+					mouseleave() {
+						onhoverline?.(null);
+					}
+				}),
+				hoverTooltip(
+					(edView, pos): Tooltip | null => {
+						const line = edView.state.doc.lineAt(pos);
+						const atoms = hoverAtomsByLine.get(line.number - 1) ?? [];
+						if (atoms.length === 0) return null;
+						const lineText = line.text;
+						const offset = pos - line.from;
+						let ws = offset;
+						let we = offset;
+						while (ws > 0 && /[A-Za-z0-9_'∈⊆∩∪∅\\]/.test(lineText[ws - 1])) ws--;
+						while (we < lineText.length && /[A-Za-z0-9_'∈⊆∩∪∅\\]/.test(lineText[we])) we++;
+						const word = lineText.slice(ws, we).trim().toLowerCase();
+						const matched =
+							atoms.find((a) => word && (a.title.toLowerCase().includes(word) || (a.leanName ?? '').toLowerCase().includes(word))) ??
+							atoms.find((a) => word && (a.leanSignature ?? '').toLowerCase().includes(word)) ??
+							atoms[0];
+						if (!matched) return null;
+						return {
+							pos: line.from + ws,
+							end: line.from + Math.max(we, ws + 1),
+							above: true,
+							create() {
+								const dom = document.createElement('div');
+								dom.className = 'cm-distill-hover-card';
+								const hdr = document.createElement('div');
+								hdr.className = 'cm-distill-hover-header';
+								const badge = document.createElement('span');
+								badge.className = 'cm-distill-hover-kind';
+								badge.textContent = matched.kind;
+								const title = document.createElement('strong');
+								title.textContent = matched.title;
+								hdr.append(badge, title);
+								dom.appendChild(hdr);
+								if (matched.leanSignature) {
+									const sig = document.createElement('pre');
+									sig.className = 'cm-distill-hover-sig';
+									sig.textContent = matched.leanSignature;
+									dom.appendChild(sig);
+								}
+								if (matched.summary) {
+									const sum = document.createElement('div');
+									sum.className = 'cm-distill-hover-summary';
+									sum.appendChild(renderRichTooltipContent(matched.summary));
+									dom.appendChild(sum);
+								}
+								return { dom };
+							}
+						};
+					},
+					{ hoverTime: 180 }
+				),
+				...(onundo ? [] : [history()]),
 				drawSelection(),
 				EditorState.tabSize.of(2),
 				indentUnit.of('  '),
-				keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
+				keymap.of([...defaultKeymap, ...(onundo ? [] : historyKeymap), indentWithTab]),
 				EditorView.contentAttributes.of({
 					'aria-labelledby': `${id}-title`,
 					'aria-describedby': `${id}-help`,
@@ -217,9 +325,13 @@
 				}),
 				EditorView.updateListener.of((update) => {
 					if (update.docChanged && !suppressLspEmit) {
-						value = update.state.doc.toString();
-						client.update(value);
-						onuseredit?.(value);
+						const nextText = update.state.doc.toString();
+						if (onuseredit) {
+							onuseredit(nextText);
+						} else {
+							value = nextText;
+							client.update(nextText);
+						}
 					}
 					if (update.selectionSet || update.docChanged) {
 						emitCursor(update.state);
@@ -372,11 +484,16 @@
 		const nextValue = value;
 		const nextLocked = lockedLines;
 		if (editor && nextValue !== editor.state.doc.toString()) {
-			editor.dispatch({
-				changes: { from: 0, to: editor.state.doc.length, insert: nextValue },
-				effects: setLocked.of(lineStarts(Text.of(nextValue.split('\n')), nextLocked)),
-				filter: false
-			});
+			suppressLspEmit = true;
+			try {
+				editor.dispatch({
+					changes: { from: 0, to: editor.state.doc.length, insert: nextValue },
+					effects: setLocked.of(lineStarts(Text.of(nextValue.split('\n')), nextLocked)),
+					filter: false
+				});
+			} finally {
+				suppressLspEmit = false;
+			}
 		}
 	});
 

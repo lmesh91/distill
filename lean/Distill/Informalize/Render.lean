@@ -74,6 +74,26 @@ def thmAtomText (declName : Name) (label : String) : MetaM RichText := do
   let info ← constHoverInfo .theorem label declName
   return #[.atom info #[.text label]]
 
+/-- Build a hoverable variable/symbol atom `RichText`. -/
+def varAtomText (varName : String) (tyStr : String) : RichText :=
+  let info : AtomInfo := {
+    kind := .variable
+    title := varName
+    summary? := some s!"Symbol `{varName}` of type `${tyStr}$`"
+    leanSignature? := some s!"{varName} : {tyStr}"
+  }
+  #[.atom info #[.math varName]]
+
+/-- Build a hoverable hypothesis atom `RichText`. -/
+def hypAtomText (propStr : String) (hypName? : Option String := none) : RichText :=
+  let info : AtomInfo := {
+    kind := .hypothesis
+    title := hypName?.getD "hypothesis"
+    summary? := some s!"Hypothesis: `${propStr}$`"
+    leanSignature? := some (match hypName? with | some h => s!"{h} : {propStr}" | none => propStr)
+  }
+  #[.atom info #[.math propStr]]
+
 /-- Format a list of variable names in natural English (`A`, `A and B`, `A, B, and C`). -/
 private def formatEnglishList (items : List String) : String :=
   match items with
@@ -129,7 +149,7 @@ def renderStatement (declName : Name) (declType : Expr) : MetaM (RichText × Str
     let mut engLines : Array String := #[]
     if !setVars.isEmpty then
       let noun := if setVars.size == 1 then "a set" else "sets"
-      let varsMath := joinRichTextAnd (setVars.toList.map fun v => #[.math v])
+      let varsMath := joinRichTextAnd (setVars.toList.map fun v => varAtomText v "Set")
       let setAtom ← defAtomText `Distill.Set noun
       uiParts := uiParts ++ #[.text "Let "] ++ varsMath ++ #[.text " be "] ++ setAtom ++ #[.text "."]
       engLines := engLines.push s!"  Let {formatEnglishList setVars.toList} be {noun}."
@@ -139,7 +159,7 @@ def renderStatement (declName : Name) (declType : Expr) : MetaM (RichText × Str
       engLines := engLines.push s!"  Let {nm} : {tyStr}."
     if !hyps.isEmpty then
       if !uiParts.isEmpty then uiParts := uiParts ++ #[.text " "]
-      let hypsMath := joinRichTextAnd (hyps.toList.map fun h => #[.math h])
+      let hypsMath := joinRichTextAnd (hyps.toList.map fun h => hypAtomText h)
       uiParts := uiParts ++ #[.text "Suppose that "] ++ hypsMath ++ #[.text "."]
       engLines := engLines.push s!"  Suppose that {formatEnglishList hyps.toList}."
     if !uiParts.isEmpty then uiParts := uiParts ++ #[.text " "]
@@ -275,20 +295,11 @@ private def inferConceptDecl? (env : Environment) (e : Expr) (usedConsts : Array
     if let some entry := findByDecl? env c then
       if entry.kind == .definition && c != `Distill.Set then
         return some (c, entry.phrase)
-  -- 2. Check typeclass projections (mapping `SDiff.sdiff`, `EmptyCollection.emptyCollection`,
-  --    `HasSubset.Subset`, `Inter.inter`, `Union.union` via registered definitions or fallback)
-  let findRegisteredByPhrase (ph : String) : Option (Name × String) :=
-    (findByPhrase? env ph).map fun entry => (entry.declName, entry.phrase)
-  if allConsts.contains `SDiff.sdiff then
-    if let some r := findRegisteredByPhrase "difference" then return some r
-  if allConsts.contains `EmptyCollection.emptyCollection then
-    if let some r := findRegisteredByPhrase "empty set" then return some r
-  if e.isAppOf `HasSubset.Subset || allConsts.contains `HasSubset.Subset then
-    if let some r := findRegisteredByPhrase "subset" then return some r
-  if e.isAppOf `Inter.inter || allConsts.contains `Inter.inter then
-    if let some r := findRegisteredByPhrase "intersection" then return some r
-  if e.isAppOf `Union.union || allConsts.contains `Union.union then
-    if let some r := findRegisteredByPhrase "union" then return some r
+  -- 2. Reverse-lookup any notation/typeclass head registered via `@[distill_unfold]`
+  if let .const head _ := e.getAppFn then
+    if let some r := findDeclByUnfoldHead? env head then return some r
+  for c in allConsts do
+    if let some r := findDeclByUnfoldHead? env c then return some r
   return none
 
 /-- Enrich an English-authored step's text with hoverable definition/theorem atoms when the step
@@ -296,21 +307,26 @@ cites `by the definition of <phrase>` or `by <phrase>`. -/
 private def renderEnglishStepRichText (raw : String) : MetaM RichText := do
   let env ← getEnv
   let marker := "definition of "
-  match raw.splitOn marker with
-  | [before, after] =>
-    -- Extract the phrase up to `,` or `.`
-    let stopChars : List Char := [',', '.']
-    let afterChars := after.toList
-    let phraseChars := afterChars.takeWhile (fun c => !stopChars.contains c)
-    let restChars := afterChars.drop phraseChars.length
+  let parts := raw.splitOn marker
+  if parts.length <= 1 then
+    return #[.text raw]
+  let mut out : RichText := #[.text parts.head!]
+  let stopChars : List Char := [',', '.', ';']
+  for seg in parts.tail! do
+    out := out.push (.text marker)
+    let segChars := seg.toList
+    let phraseChars := segChars.takeWhile (fun c => !stopChars.contains c)
+    let restChars := segChars.drop phraseChars.length
     let phrase := (String.ofList phraseChars).trimAscii.toString
     let rest := String.ofList restChars
     if let some entry := findByPhrase? env phrase then
       let atom ← defAtomText entry.declName phrase
-      return #[.text (before ++ marker)] ++ atom ++ #[.text rest]
+      out := out ++ atom
     else
-      return #[.text raw]
-  | _ => return #[.text raw]
+      out := out.push (.text phrase)
+    if !rest.isEmpty then
+      out := out.push (.text rest)
+  return out
 
 /-- Render recorded `ImplicitDetail` automation steps as expandable `InteractiveStep`s. -/
 def renderImplicitDetails (parentId : String) (span : RpcSpan) (details : Array ImplicitDetail) :
@@ -352,7 +368,11 @@ private def synthesizeVerifiedLeanForEnglish (step : ExtractedStep) (isDefSuff :
     if targetUnchanged then #[]
     else introduced.filter (fun d => d.value?.isNone)
   let isCleanExpr (s : String) : Bool :=
-    !s.isEmpty && !s.contains '?' && !s.contains '✝' && (s.splitOn "_distill_cite").length == 1
+    !s.isEmpty && !s.contains '?' && !s.contains '✝' &&
+    (s.splitOn "_distill_cite").length == 1 &&
+    (s.splitOn "._proof_").length == 1 &&
+    (s.splitOn "._match_").length == 1 &&
+    (s.splitOn "_proof_").length == 1
   let structPrefix : Array String := step.implicitDetails.filterMap fun d =>
     if d.kind == "ext" || d.kind == "split" || d.kind == "unpack" then
       let t := d.leanTactic.trimAscii.toString
@@ -370,7 +390,7 @@ private def synthesizeVerifiedLeanForEnglish (step : ExtractedStep) (isDefSuff :
     if pref.isEmpty then main
     else if main.isEmpty then pref
     else s!"{pref}; {main}"
-  if step.goalsAfter.isEmpty then
+  if step.goalsAfter.length < step.goalsBefore.length || step.goalsAfter.isEmpty then
     let mut cands : Array String := #[]
     if let some e := step.assignedExpr? then
       try
@@ -384,6 +404,19 @@ private def synthesizeVerifiedLeanForEnglish (step : ExtractedStep) (isDefSuff :
       cands := cands.push (withPrefix s!"{unfoldPrefix}grind")
       cands := cands.push (withPrefix s!"{unfoldPrefix}exact ⟨by assumption, by assumption⟩")
     cands := cands.push (withPrefix "grind")
+    let regCloseNames : Array String := Id.run do
+      let env := step.ctx.env
+      let mut names : Array String := #["Membership.mem"]
+      for (declNm, entry) in (nameRegistryExt.getState env).byDecl.toList do
+        if entry.kind == .definition then
+          let s := toString declNm
+          if !names.contains s then names := names.push s
+          for h in getUnfoldAliases env declNm do
+            let hs := toString h
+            if !names.contains hs then names := names.push hs
+      return names
+    let closeSimpList := String.intercalate ", " regCloseNames.toList
+    cands := cands.push (withPrefix s!"simp only [{closeSimpList}] at *; grind")
     pickVerifiedLeanTactic step.ctx step.mctxBefore goalBeforeMVar? cands true
   else if !haveDecls.isEmpty then
     let d := haveDecls.back!
@@ -401,7 +434,19 @@ private def synthesizeVerifiedLeanForEnglish (step : ExtractedStep) (isDefSuff :
         cands := cands.push (withPrefix s!"have {nm} : {tyStr} := by ({unfoldAtAll}grind)")
         cands := cands.push (withPrefix s!"have {nm} : {tyStr} := by ({unfoldPrefix}grind)")
       cands := cands.push (withPrefix s!"have {nm} : {tyStr} := by grind")
-      cands := cands.push (withPrefix s!"have {nm} : {tyStr} := by (simp only [Set.Subset, Set.Inter, Set.Union, HasSubset.Subset, Membership.mem, Set.Mem] at *; grind)")
+      let regSimpNames : Array String := Id.run do
+        let env := step.ctx.env
+        let mut names : Array String := #["Membership.mem"]
+        for (declNm, entry) in (nameRegistryExt.getState env).byDecl.toList do
+          if entry.kind == .definition then
+            let s := toString declNm
+            if !names.contains s then names := names.push s
+            for h in getUnfoldAliases env declNm do
+              let hs := toString h
+              if !names.contains hs then names := names.push hs
+        return names
+      let simpList := String.intercalate ", " regSimpNames.toList
+      cands := cands.push (withPrefix s!"have {nm} : {tyStr} := by (simp only [{simpList}] at *; grind)")
     catch _ => pure ()
     pickVerifiedLeanTactic step.ctx step.mctxBefore goalBeforeMVar? cands false
   else if !introOnly.isEmpty then
@@ -488,9 +533,10 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     }
 
   | .branchContainer label =>
+    let prefixWord := if pstep.idx == 0 then "First, we show that " else "Next, we show that "
     let uiText : RichText :=
       if label.isEmpty then #[.text "Subgoal:"]
-      else #[.text "To prove ", .math label, .text ":"]
+      else #[.text prefixWord, .math label, .text "."]
     let anchor := computeAnchorHash "branch" label goalFingerprint
     return {
       id := stepId
@@ -554,7 +600,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       let mut ui : RichText := #[]
       let mut eng := ""
       if !citedProps.isEmpty then
-        let factsUi := joinRichTextAnd (citedProps.toList.map fun p => #[.math p])
+        let factsUi := joinRichTextAnd (citedProps.toList.map fun p => hypAtomText p)
         let factsEng := formatEnglishList citedProps.toList
         ui := ui ++ #[.text "Because "] ++ factsUi ++ #[.text ", we have that "] ++ claimUi
         eng := s!"Because {factsEng}, we have that {claimText}"
@@ -666,16 +712,24 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       implicitDetails := pstep.implicitDetails
     }
 
-  | .conclude targetStr citedProps citedThm? concept? isRefl =>
+  | .conclude targetStr citedProps citedThm? concept? isRefl isAssumption isProjection =>
     let (uiText, engSrc) ← ctx.runMetaM {} do
       let mut ui : RichText := #[]
       let mut eng := ""
       if isRefl && citedProps.isEmpty then
-        ui := #[.text "By reflexivity, ", .math targetStr, .text "."]
+        ui := #[.text "We conclude that ", .math targetStr, .text " by reflexivity of equality."]
         eng := s!"Therefore, {targetStr}."
         return (ui, eng)
+      if isAssumption && citedThm?.isNone && concept?.isNone then
+        ui := #[.text "We already know that "] ++ hypAtomText targetStr ++ #[.text ", which is what we needed to show."]
+        eng := s!"Therefore, {targetStr}."
+        return (ui, eng)
+      if isProjection && citedThm?.isNone && concept?.isNone then
+        ui := #[.text "In particular, "] ++ hypAtomText targetStr ++ #[.text "."]
+        eng := s!"In particular, {targetStr}."
+        return (ui, eng)
       if !citedProps.isEmpty then
-        let factsUi := joinRichTextAnd (citedProps.toList.map fun p => #[.math p])
+        let factsUi := joinRichTextAnd (citedProps.toList.map fun p => hypAtomText p)
         let factsEng := formatEnglishList citedProps.toList
         ui := ui ++ #[.text "Since "] ++ factsUi ++ #[.text ", ", .math targetStr]
         eng := s!"Since {factsEng}, {targetStr}"

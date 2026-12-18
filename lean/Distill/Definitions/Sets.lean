@@ -75,3 +75,23 @@ def Set.Intersection (A B : Set α) : Set α where
 -- Intersection notation, A ∩ B
 instance : Inter (Set α) where
   inter := Set.Intersection
+
+/-- The empty set `∅` is the set containing no elements. -/
+@[distill_name empty set, distill_unfold EmptyCollection.emptyCollection Membership.mem]
+def Set.Empty : Set α where
+  mem _ := False
+
+-- Empty set notation, ∅
+instance : EmptyCollection (Set α) where
+  emptyCollection := Set.Empty
+
+/-- We define the set difference `A \ B` to be the set of all elements that belong to `A`
+and do not belong to `B`.
+-/
+@[distill_name difference, distill_name set difference, distill_unfold SDiff.sdiff Membership.mem]
+def Set.Diff (A B : Set α) : Set α where
+  mem x := x ∈ A ∧ x ∉ B
+
+-- Set difference notation, A \ B
+instance : SDiff (Set α) where
+  sdiff := Set.Diff

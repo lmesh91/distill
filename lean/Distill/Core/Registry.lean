@@ -111,6 +111,21 @@ def getDistillExtLemmas (env : Environment) : Array Name :=
 def getUnfoldAliases (env : Environment) (declName : Name) : Array Name :=
   (unfoldAliasExt.getState env).getD declName #[]
 
+/-- Reverse-lookup a registered `@[distill_name]` definition from a notation/typeclass head
+(e.g. `HasSubset.Subset` → `Distill.Set.Subset`, `Inter.inter` → `Distill.Set.Intersection`,
+`SDiff.sdiff` → `Distill.Set.Diff`), ignoring overly generic heads like `Membership.mem`. -/
+def findDeclByUnfoldHead? (env : Environment) (head : Name) : Option (Name × String) :=
+  if head == `Membership.mem then none
+  else
+    let m := unfoldAliasExt.getState env
+    m.fold (init := none) fun acc declName heads =>
+      match acc with
+      | some _ => acc
+      | none =>
+        if heads.contains head then
+          (findByDecl? env declName).map fun e => (e.declName, e.phrase)
+        else none
+
 /-- Classify a Lean declaration into `ConceptKind` using `Meta.isProp` for axioms. -/
 def classifyDeclKindM (declName : Name) : CoreM ConceptKind := do
   let env ← getEnv

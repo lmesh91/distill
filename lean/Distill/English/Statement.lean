@@ -80,13 +80,22 @@ private def lowerStatementLines (lines : Array Syntax) :
   let mut conclusion? : Option (TSyntax `term) := none
   let mut hypIdx : Nat := 1
 
-  -- First pass: check if any `Let ... be [a] set[s].` binder requires a shared universe type `{α : Type _}`
+  -- Helper: check whether a registered type constructor takes a leading `Type _` parameter
+  let takesTypeParam (declName : Name) : Bool :=
+    match env.find? declName with
+    | some info =>
+      match info.type with
+      | .forallE _ dom _ _ => dom.isSort && !dom.isProp
+      | _ => false
+    | none => false
+
+  -- First pass: check if any `Let ... be [a] <type>.` binder requires a shared element type `{α : Type _}`
   for line in lines do
     if line.isOfKind ``dsLetType then
       let noun : Ident := ⟨line[4]⟩
       let nounStr := noun.getId.toString
       if let some entry := findByPhrase? env nounStr then
-        if entry.declName == `Distill.Set then
+        if takesTypeParam entry.declName then
           needsElemType := true
 
   if needsElemType then
@@ -103,7 +112,7 @@ private def lowerStatementLines (lines : Array Syntax) :
       let some entry := findByPhrase? env nounStr
         | throwErrorAt noun "unknown mathematical object type '{nounStr}' (register with @[distill_name])"
       let tyTerm : TSyntax `term ←
-        if entry.declName == `Distill.Set then
+        if takesTypeParam entry.declName then
           let alphaId := mkIdent `α
           `($(mkIdent entry.declName) $alphaId)
         else

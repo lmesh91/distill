@@ -296,31 +296,15 @@ private def runDeterministicCloser (factExprs : Array Expr) (reason : ResolvedRe
         -- 2. Local propositional goals (where variables are already introduced) may unfold
         --    registered definitions via `dsimp` and close via bounded `grind (splits := 1)`,
         --    recording every implicit move as an expandable `ImplicitDetail`.
-        let curWhnf ← cur.withContext (whnf (← cur.getType))
-        let isStructuralGoal := curWhnf.isAppOfArity ``Eq 3 || curWhnf.isForall || curWhnf.isAppOfArity ``Iff 2
         if !hasExplicitCitation then
+          -- Bare claims use strictly weaker 1-step local automation than cited claims:
+          -- no silent definition unfolding (`dsimp`) and no `grind`.
           let s ← saveState
           try
-            evalTactic (← `(tactic| first | assumption | rfl | (left; assumption) | (right; assumption) | (constructor <;> assumption) | (exfalso; assumption) | grind (splits := 0)))
-            recordImplicitDetail "close"
-              "Close locally via bounded Lean automation."
-              "grind (splits := 0)"
+            evalTactic (← `(tactic| first | assumption | rfl | (left; assumption) | (right; assumption) | (constructor <;> assumption) | (exfalso; assumption)))
           catch _ =>
             restoreState s
-            if !isStructuralGoal then
-              let s2 ← saveState
-              try
-                let curD ← dsimpGoalWithRegistry (← getMainGoal)
-                replaceMainGoal [curD]
-                evalTactic (← `(tactic| first | assumption | rfl | (left; assumption) | (right; assumption) | (constructor <;> assumption) | (exfalso; assumption) | grind (splits := 1)))
-                recordImplicitDetail "close"
-                  "Unfold registered definitions and close local propositional step via Lean automation."
-                  "dsimp; grind (splits := 1)"
-              catch _ =>
-                restoreState s2
-                throwError "could not establish the claimed step from the given facts"
-            else
-              throwError "could not establish the claimed step from the given facts"
+            throwError "This claim needs a justification (for example, 'Since ..., ...' or 'by the definition of ...')."
         else
           -- Cited steps may unfold registered definitions, use bounded `grind (splits := 1)`,
           -- or apply registered `@[distill_ext]` lemmas when all subgoals close locally.
@@ -491,6 +475,34 @@ def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason 
     let mvar ← mkFreshExprSyntheticOpaqueMVar claimType
     let pf ← runDeterministicCloser #[] reason mvar.mvarId!
     auditReason claimType facts reason pf
+    if reason == .none then
+      let usedFvs := exprFVarIds pf
+      let lctx ← getLCtx
+      let mut hypStrs : Array String := #[]
+      for ld in lctx.decls.toList.filterMap id do
+        if !ld.isImplementationDetail && usedFvs.contains ld.fvarId then
+          if (← try isProp ld.type catch _ => pure false) then
+            let pFmt ← try ppExpr (← instantiateMVars ld.type) catch _ => pure (format "")
+            let pStr := (pFmt.pretty 120).replace "\n" " "
+            if !pStr.isEmpty && !hypStrs.contains pStr then
+              hypStrs := hypStrs.push pStr
+      let claimFmt ← try ppExpr (← instantiateMVars claimType) catch _ => pure (format "")
+      let claimStr := (claimFmt.pretty 120).replace "\n" " "
+      let pfFmt ← try ppExpr pf catch _ => pure (format "assumption")
+      let pfStr := (pfFmt.pretty 120).replace "\n" " "
+      let isActualRefl := pf.isAppOf ``Eq.refl || pf.isAppOf ``rfl
+      let summary :=
+        if hypStrs.isEmpty then
+          if isActualRefl then s!"By reflexivity, {claimStr}."
+          else s!"It follows directly that {claimStr}."
+        else
+          let joined :=
+            match hypStrs.toList with
+            | [a] => a
+            | [a, b] => s!"{a} and {b}"
+            | xs => String.intercalate ", " xs.dropLast ++ s!", and {xs.getLast!}"
+          s!"Since {joined}, {claimStr}."
+      recordImplicitDetail "justification" summary s!"exact {pfStr}"
     return pf
   let wrappedType := facts.reverse.foldl (init := claimType) fun acc f =>
     mkForall `_distill_cite .default f.prop acc
@@ -530,12 +542,15 @@ where
         logWarningAt rStx
           m!"cited theorem '{declName}' was not used to justify '{← ppExpr claimType}'"
     | .definition rStx declName =>
-      let heads := associatedHeads env declName
-      let mut relevantConsts : Array Name := pf.getUsedConstants ++ claimType.getUsedConstants
+      let allHeads := associatedHeads env declName
+      let specificHeads := allHeads.filter (fun h => h != `Membership.mem)
+      let heads := if specificHeads.isEmpty then allHeads else specificHeads
+      let tgtConsts := (← try getMainTarget catch _ => pure (mkSort Level.zero)).getUsedConstants
+      let mut relevantConsts : Array Name := pf.getUsedConstants ++ claimType.getUsedConstants ++ tgtConsts
       for f in facts do
         relevantConsts := relevantConsts ++ f.prop.getUsedConstants
       let isRelevant := heads.any (relevantConsts.contains ·)
-      if !isRelevant && heads.size > 1 then
+      if !isRelevant then
         logWarningAt rStx
           m!"cited definition '{declName}' was not used to justify '{← ppExpr claimType}'"
 

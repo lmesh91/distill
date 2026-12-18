@@ -74,18 +74,11 @@ def inferConceptDeclPlan? (env : Environment) (targetOrClaim : Expr) (usedConsts
     if let some e := findByDecl? env c then
       if e.kind == .definition && c != `Distill.Set then
         return some (c, e.phrase)
-  let findByPh (ph : String) : Option (Name × String) :=
-    (findByPhrase? env ph).map fun e => (e.declName, e.phrase)
-  if allConsts.contains `SDiff.sdiff then
-    if let some r := findByPh "difference" then return some r
-  if allConsts.contains `EmptyCollection.emptyCollection then
-    if let some r := findByPh "empty set" then return some r
-  if targetOrClaim.isAppOf `HasSubset.Subset || allConsts.contains `HasSubset.Subset then
-    if let some r := findByPh "subset" then return some r
-  if targetOrClaim.isAppOf `Inter.inter || allConsts.contains `Inter.inter then
-    if let some r := findByPh "intersection" then return some r
-  if targetOrClaim.isAppOf `Union.union || allConsts.contains `Union.union then
-    if let some r := findByPh "union" then return some r
+  -- Reverse-lookup any notation/typeclass head registered via `@[distill_unfold]`
+  if let .const head _ := targetOrClaim.getAppFn then
+    if let some r := findDeclByUnfoldHead? env head then return some r
+  for c in allConsts do
+    if let some r := findDeclByUnfoldHead? env c then return some r
   return none
 
 /-- Declarations present in `lctxAfter` that were not present in `lctxBefore`. -/
@@ -111,6 +104,7 @@ inductive PlannedAction where
   | unfoldOrReduce (beforeTarget : String) (afterTarget : String) (concept? : Option (Name × String))
   | conclude (targetStr : String) (citedProps : Array String)
       (citedThm? : Option (Name × String)) (concept? : Option (Name × String)) (isRefl : Bool)
+      (isAssumption : Bool := false) (isProjection : Bool := false)
   | branchContainer (label : String)
   | opaqueStep (raw : String) (beforeTarget : String) (afterTarget : String)
 
@@ -148,7 +142,7 @@ private def analyzeProofTerm (env : Environment) (declName : Name) (lctxBefore :
   for c in allConsts do
     if citedThm?.isNone && c != declName && !isCoreLogicHelper c then
       if let some (.thmInfo _) := env.find? c then
-        let label := (findByDecl? env c).map (·.phrase) |>.getD (toString c)
+        let label := (findByDecl? env c).map (·.phrase) |>.getD (match c with | .str _ tail => tail | _ => toString c)
         citedThm? := some (c, label)
   let concept? :=
     if citedThm?.isNone then inferConceptDeclPlan? env targetOrClaim allConsts citedTypes else none
@@ -158,6 +152,19 @@ private def analyzeProofTerm (env : Environment) (declName : Name) (lctxBefore :
 private def isReflProof (e : Expr) : Bool :=
   let fn := e.consumeMData.getAppFn
   fn.isConstOf ``Eq.refl || fn.isConstOf ``rfl
+
+/-- Check whether an expression is a direct local hypothesis assumption (`hx`). -/
+private def isAssumptionProof (e : Expr) : Bool :=
+  e.consumeMData.isFVar
+
+/-- Check whether an expression is a conjunction projection (`h.left`, `h.right`, `And.left`, `And.right`). -/
+private def isProjectionProof (e : Expr) : Bool :=
+  let e := e.consumeMData
+  let fn := e.getAppFn
+  fn.isConstOf ``And.left || fn.isConstOf ``And.right ||
+  match e with
+  | .proj ``And _ _ => true
+  | _ => false
 
 /-- Check whether `val` is a lambda proof term (`fun ... => ...`) that introduces variables/hyps
 for a goal (used for both pure term-mode proofs and `exact fun x hx => ...`). -/
@@ -251,6 +258,7 @@ partial def planExprProof (env : Environment) (declName : Name) (span : RpcSpan)
   return #[{
     idx := startIdx
     action := .conclude targetStr citedProps citedThm? concept? (isReflProof proofTerm)
+      (isAssumptionProof proofTerm) (isProjectionProof proofTerm)
     sourceMode := .lean
     spans := #[span]
     rawSource := rawTermStr
@@ -343,7 +351,7 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
             return decomposed.mapIdx fun i ps =>
               if i == lastIdx then { ps with primaryStep? := some step, rawSource := raw }
               else ps
-    let (targetStr, citedProps, citedThm?, concept?, isRefl) ← ciBefore.runMetaM lctxBefore do
+    let (targetStr, citedProps, citedThm?, concept?, isRefl, isAssump, isProj) ← ciBefore.runMetaM lctxBefore do
       let mdType := goalBeforeDecl?.map (·.type) |>.getD (mkSort Level.zero)
       let tStr ← match goalBeforeDecl? with
         | some md => ppExprPlan md.type
@@ -351,13 +359,14 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
       match step.assignedExpr? with
       | some val =>
         let (cProps, cThm?, conc?) ← analyzeProofTerm env declName lctxBefore mdType val step.usedConstants
-        return (tStr, cProps, cThm?, conc?, isReflProof val)
+        let assump := isAssumptionProof val || (cProps == #[tStr] && cThm?.isNone && conc?.isNone)
+        return (tStr, cProps, cThm?, conc?, isReflProof val, assump, isProjectionProof val)
       | none =>
         let conc? := inferConceptDeclPlan? env mdType step.usedConstants
-        return (tStr, #[], none, conc?, false)
+        return (tStr, #[], none, conc?, false, false, false)
     return #[{
       idx := step.idx
-      action := .conclude targetStr citedProps citedThm? concept? isRefl
+      action := .conclude targetStr citedProps citedThm? concept? isRefl isAssump isProj
       sourceMode := .lean
       spans := #[step.span]
       rawSource := raw
@@ -426,6 +435,27 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
             else
               vNames := vNames.push (toString ld.userName.eraseMacroScopes)
           return (vNames, pStrs)
+      let autoDetails : Array ImplicitDetail ←
+        if step.implicitDetails.isEmpty then
+          match goalBeforeDecl? with
+          | some mdB =>
+            if mdB.type.isAppOf `HasSubset.Subset then
+              let args := mdB.type.getAppArgs
+              if args.size >= 2 then
+                try
+                  let (lhsStr, rhsStr) ← ciBefore.runMetaM lctxBefore do
+                    pure (← ppExprPlan args[args.size - 2]!, ← ppExprPlan args[args.size - 1]!)
+                  let v := varNames[0]?.getD "x"
+                  pure #[{
+                    kind := "unfold"
+                    summary := s!"By the definition of subset, it suffices to show that if {v} ∈ {lhsStr}, {v} ∈ {rhsStr}."
+                    leanTactic := "dsimp [Distill.Set.Subset]"
+                  }]
+                catch _ => pure #[]
+              else pure #[]
+            else pure #[]
+          | none => pure #[]
+        else pure step.implicitDetails
       return #[{
         idx := step.idx
         action := .introduce varNames propStrs
@@ -433,7 +463,7 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
         spans := #[step.span]
         rawSource := raw
         primaryStep? := some step
-        implicitDetails := step.implicitDetails
+        implicitDetails := autoDetails
       }]
     else
       -- Forward derivation (`have`) or hypothesis destructuring (`cases hx` on `And`)

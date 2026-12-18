@@ -1,33 +1,39 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte';
-	import EnglishEditor from '$lib/components/EnglishEditor.svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import LeanEditor from '$lib/components/LeanEditor.svelte';
+	import EnglishEditor from '$lib/components/EnglishEditor.svelte';
 	import LeanResults from '$lib/components/LeanResults.svelte';
 	import ProofContext from '$lib/components/ProofContext.svelte';
+	import ResizeHandle from '$lib/components/ResizeHandle.svelte';
 	import {
-		applyImplicitDetailsToEnglishDoc,
-		projectEnglishDocument,
-		projectLeanDocument
-	} from '$lib/document/dualProjection';
+		applyViewEdit,
+		createHybridHistory,
+		parseHybridDocument,
+		projectView,
+	pushHybridHistory,
+		reconcileInspection,
+		redoHybridHistory,
+		serializeHybrid,
+		toggleStepExpanded,
+		undoHybridHistory,
+		type HybridHistory
+	} from '$lib/document/hybridDocument';
+	import {
+		extractAtomsFromRichText,
+		type LivePreviewMeta,
+		type StepMeta
+	} from '$lib/editor/livePreview';
 	import type {
+		AtomInfo,
 		Diagnostic,
 		DocumentInspection,
 		GoalAtResult,
-		VerificationStatus
+		RpcSpan
 	} from '$lib/lean/client';
 
-	type Sample = {
-		id: string;
-		label: string;
-		sourceMode: 'english' | 'lean';
-		code: string;
-	};
-
-	const SAMPLES: Sample[] = [
-		{
-			id: 'distill-english',
+	const SAMPLES: Record<string, { label: string; code: string }> = {
+		'english-intersection': {
 			label: 'English: subset property of intersection',
-			sourceMode: 'english',
 			code: `import Distill
 open Distill Distill.English
 
@@ -43,34 +49,22 @@ proof
   Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection.
 `
 		},
-		{
-			id: 'set-union',
-			label: 'Lean: union & subset',
-			sourceMode: 'lean',
+		'lean-subset-inter': {
+			label: 'Lean: subset_inter',
 			code: `import Distill
 open Distill
 
-theorem subset_union_left {α : Type} (A B : Set α) : A ⊆ A ∪ B := by
+@[distill_name subset property of intersection]
+theorem subset_inter {α : Type _} {A B C : Set α} (hCA : C ⊆ A) (hCB : C ⊆ B) :
+    C ⊆ A ∩ B := by
   intro x hx
-  left
-  exact hx
-
-theorem union_comm {α : Type} (A B : Set α) : A ∪ B = B ∪ A := by
-  apply Set.ext
-  · intro x h
-    cases h with
-    | inl ha => right; exact ha
-    | inr hb => left; exact hb
-  · intro x h
-    cases h with
-    | inl hb => right; exact hb
-    | inr ha => left; exact ha
+  have hA : x ∈ A := hCA x hx
+  have hB : x ∈ B := hCB x hx
+  exact ⟨hA, hB⟩
 `
 		},
-		{
-			id: 'term-proof',
+		'term-proof': {
 			label: 'Lean: term-mode proof',
-			sourceMode: 'lean',
 			code: `import Distill
 open Distill
 
@@ -80,100 +74,154 @@ theorem inter_comm_subset {α : Type} (A B : Set α) : A ∩ B ⊆ B ∩ A :=
 theorem add_zero_eq (n : Nat) : n + 0 = n := rfl
 `
 		},
-		{
-			id: 'nested-have',
-			label: 'Lean: nested claims (have)',
-			sourceMode: 'lean',
+		blank: {
+			label: 'Blank document',
 			code: `import Distill
+open Distill Distill.English
 
-theorem nested_claims (P Q R : Prop) (hpq : P → Q) (hqr : Q → R) : P → R := by
-  intro hp
-  have hq : Q := by
-    exact hpq hp
-  exact hqr hq
-`
-		},
-		{
-			id: 'incomplete-sorry',
-			label: 'Lean: incomplete proof (sorry)',
-			sourceMode: 'lean',
-			code: `import Distill
-open Distill
+-- Start a proof with:
+-- distill theorem <title>
+--   Let A and B be sets.
+--   Suppose that ...
+--   Then ...
+-- proof
+--   ...
 
-theorem inter_subset_union {α : Type} (A B : Set α) : A ∩ B ⊆ A ∪ B := by
-  intro x hx
-  have ha : x ∈ A := hx.1
-  sorry
 `
 		}
-	];
+	};
 
-	let selectedSample = $state(SAMPLES[0].id);
-	/** DESIGN.md §4: Document view by default, with Split and Code editor as modes. */
+	const initialSampleKey = 'english-intersection';
+	let selectedSample = $state(initialSampleKey);
+
+	// Default to fullscreen Obsidian-style Document view (Proof context hidden with hairline)
 	let viewMode = $state<'document' | 'split' | 'code'>('document');
-	/** Tracks which editor currently drives the live Lean LSP session. */
-	let activeSource = $state<'english' | 'lean'>(SAMPLES[0].sourceMode);
-	let activeLspDoc = $state(SAMPLES[0].code);
-	let englishCode = $state(SAMPLES[0].sourceMode === 'english' ? SAMPLES[0].code : '');
-	let leanCode = $state(SAMPLES[0].sourceMode === 'lean' ? SAMPLES[0].code : SAMPLES[0].code);
-	let showImplicitDetails = $state(false);
+	let showContext = $state(false);
 
-	let status = $state('Connecting…');
-	let diagnostics = $state<Diagnostic[]>([]);
+	// Single source of truth: HybridDocument with one shared undo/redo history
+	let history = $state<HybridHistory>(
+		createHybridHistory(parseHybridDocument(SAMPLES[initialSampleKey].code))
+	);
+	const hybrid = $derived(history.present);
+	const hybridSource = $derived(serializeHybrid(hybrid));
+	const englishProj = $derived(projectView(hybrid, 'english'));
+	const leanProj = $derived(projectView(hybrid, 'lean'));
+
+	let leanStatus = $state('Connecting…');
+	let leanDiagnostics = $state<Diagnostic[]>([]);
 	let inspection = $state<DocumentInspection | null>(null);
 	let goalAt = $state<GoalAtResult | null>(null);
 	let goalLoading = $state(false);
 	let cursorPos = $state<{ line: number; character: number }>({ line: 0, character: 0 });
-	let syncScroll = $state(true);
-	let loadedFileName = $state<string | null>(null);
+	let hoveredHybridLine = $state<number | null>(null);
 
 	let leanEditor = $state<LeanEditor>();
 	let englishEditor = $state<EnglishEditor>();
 	let fileInput = $state<HTMLInputElement>();
 
-	// Line maps between projected view and active LSP document for accurate cursor -> goalAt lookup
-	let leanLineToSource = new Map<number, number>();
-	let englishLineToSource = new Map<number, number>();
-	let sourceToLeanLine = new Map<number, number>();
-	let sourceToEnglishLine = new Map<number, number>();
+	// Resizable pane widths (matching LevelLayout)
+	let workspaceWidth = $state(0);
+	let splitLeftWidth = $state<number>();
+	let contextWidth = $state<number>();
+	let splitStart = { left: 0, total: 0 };
+	let ctxStart = { right: 0, total: 0 };
+	let leftPaneEl = $state<HTMLDivElement>();
+	let contextPaneEl = $state<HTMLElement>();
 
-	const errorCount = $derived(diagnostics.filter((d) => d.severity === 1).length);
-
-	const overallVerificationStatus = $derived.by<VerificationStatus>(() => {
-		if (errorCount > 0) return 'error';
-		const decls = inspection?.declarations ?? [];
-		if (decls.length === 0) return status === 'Done' ? 'unverified' : 'unverified';
-		if (decls.every((d) => d.verification.status === 'verified')) return 'verified';
-		if (decls.some((d) => d.verification.status === 'error')) return 'error';
-		return 'partial';
-	});
-
-	const implicitDetailCount = $derived.by(() => {
-		let count = 0;
-		const walk = (steps: DocumentInspection['declarations'][number]['steps']) => {
-			for (const s of steps) {
-				count += s.implicitDetails.length;
-				if (s.children.length > 0) walk(s.children);
-			}
-		};
-		for (const d of inspection?.declarations ?? []) walk(d.steps);
-		return count;
-	});
-
-	const contextLangMode = $derived<'both' | 'english' | 'lean'>(
-		viewMode === 'document' ? 'english' : viewMode === 'code' ? 'lean' : 'both'
+	const errorCount = $derived(leanDiagnostics.filter((d) => d.severity === 1).length);
+	const hasErrors = $derived(errorCount > 0);
+	const docStatus = $derived(
+		hasErrors
+			? 'Needs fix'
+			: leanStatus === 'Done' || leanStatus === 'Ready'
+				? hybrid.declarations.length > 0
+					? 'Verified'
+					: 'Ready'
+				: leanStatus
 	);
+
+	// Build always-on preview metadata (per-step fold buttons + hover atoms) for Distill view
+	const previewMeta = $derived.by((): LivePreviewMeta => {
+		const lineSteps = new Map<number, StepMeta>();
+		const statementAtoms = new Map<number, AtomInfo[]>();
+
+		for (let vl = 0; vl < englishProj.owners.length; vl++) {
+			const owner = englishProj.owners[vl];
+			if (owner.declIdx === undefined) continue;
+			const decl = hybrid.declarations[owner.declIdx];
+			if (!decl) continue;
+
+			if (owner.kind === 'header' && decl.statementRichText) {
+				statementAtoms.set(vl, extractAtomsFromRichText(decl.statementRichText));
+			} else if (owner.kind === 'step' && owner.stepIdx !== undefined) {
+				const st = decl.steps[owner.stepIdx];
+				if (!st) continue;
+				// Attach fold button only on the first view line of the step
+				const isFirstLine = vl === 0 || englishProj.owners[vl - 1].stepId !== st.id;
+				lineSteps.set(vl, {
+					stepId: st.id,
+					hasDetails: isFirstLine && st.details.length > 0,
+					detailCount: st.details.length,
+					expanded: st.expanded,
+					unresolved: st.unresolved,
+					errorMessage: st.errorMessage,
+					atoms: extractAtomsFromRichText(st.richText)
+				});
+			}
+		}
+
+		return {
+			lineSteps,
+			statementAtoms,
+			onToggleExpand: handleToggleExpand
+		};
+	});
+
+	// Build always-on hover atoms for Lean view
+	const leanHoverAtomsByLine = $derived.by((): Map<number, AtomInfo[]> => {
+		const map = new Map<number, AtomInfo[]>();
+		for (let vl = 0; vl < leanProj.owners.length; vl++) {
+			const owner = leanProj.owners[vl];
+			if (owner.declIdx === undefined) continue;
+			const decl = hybrid.declarations[owner.declIdx];
+			if (!decl) continue;
+			if (owner.kind === 'header' && decl.statementRichText) {
+				map.set(vl, extractAtomsFromRichText(decl.statementRichText));
+			} else if (owner.kind === 'step' && owner.stepIdx !== undefined) {
+				const st = decl.steps[owner.stepIdx];
+				if (st?.richText) {
+					map.set(vl, extractAtomsFromRichText(st.richText));
+				}
+			}
+		}
+		return map;
+	});
+
+	// Bidirectional hover highlight spans
+	const highlightedEnglishLines = $derived(
+		hoveredHybridLine !== null ? (englishProj.hybridToViewLines.get(hoveredHybridLine) ?? []) : []
+	);
+	const highlightedLeanSpans = $derived.by((): RpcSpan[] => {
+		if (hoveredHybridLine === null) return [];
+		const vLines = leanProj.hybridToViewLines.get(hoveredHybridLine) ?? [];
+		return vLines.map((ln) => ({
+			startLine: ln,
+			startChar: 0,
+			endLine: ln,
+			endChar: (leanProj.lines[ln] ?? '').length
+		}));
+	});
 
 	let goalTimer: ReturnType<typeof setTimeout> | undefined;
 	let goalReqSeq = 0;
 
-	function refreshGoalAt(line: number, character: number, immediate = false) {
+	function refreshGoalAt(hybridLine: number, character: number, immediate = false) {
 		clearTimeout(goalTimer);
 		const run = async () => {
 			if (!leanEditor) return;
 			const seq = ++goalReqSeq;
 			goalLoading = true;
-			const res = await leanEditor.goalAt(line, character);
+			const res = await leanEditor.goalAt(hybridLine, character);
 			if (seq !== goalReqSeq) return;
 			goalLoading = false;
 			if (res) goalAt = res;
@@ -182,168 +230,201 @@ theorem inter_subset_union {α : Type} (A B : Set α) : A ∩ B ⊆ A ∪ B := b
 		else goalTimer = setTimeout(() => void run(), 110);
 	}
 
-	function handleEnglishEdit(nextText: string) {
-		activeSource = 'english';
-		englishCode = nextText;
-		activeLspDoc = nextText;
-		leanEditor?.sendToLean(nextText);
+	let lastEditAt = 0;
+
+	let lastSentHybridSource = SAMPLES[initialSampleKey].code;
+
+	function pushHybridAndSync(nextDoc: typeof hybrid) {
+		const nextSerialized = serializeHybrid(nextDoc);
+		if (nextSerialized === lastSentHybridSource) {
+			return;
+		}
+		lastSentHybridSource = nextSerialized;
+		const now = Date.now();
+		// Coalesce rapid character-by-character typing (<350ms) when structure is unchanged
+		if (
+			now - lastEditAt < 350 &&
+			history.past.length > 0 &&
+			nextDoc.declarations.length === history.present.declarations.length &&
+			nextDoc.declarations.every((d, i) => d.steps.length === history.present.declarations[i]?.steps.length)
+		) {
+			history = { ...history, present: nextDoc, future: [] };
+		} else {
+			history = pushHybridHistory(history, nextDoc);
+		}
+		lastEditAt = now;
+		leanEditor?.sendToLean(serializeHybrid(history.present));
 	}
 
-	function handleLeanEdit(nextText: string) {
-		activeSource = 'lean';
-		leanCode = nextText;
-		activeLspDoc = nextText;
+	function handleEnglishUserEdit(nextEnglishText: string) {
+		const nextDoc = applyViewEdit(hybrid, 'english', englishProj, nextEnglishText);
+		if (nextDoc === hybrid) return;
+		pushHybridAndSync(nextDoc);
 	}
 
-	function handleEnglishCursor(pos: { line: number; character: number }) {
-		const mappedLine =
-			activeSource === 'english' ? pos.line : (englishLineToSource.get(pos.line) ?? pos.line);
-		cursorPos = { line: mappedLine, character: pos.character };
-		refreshGoalAt(mappedLine, pos.character);
+	function handleLeanUserEdit(nextLeanText: string) {
+		const nextDoc = applyViewEdit(hybrid, 'lean', leanProj, nextLeanText);
+		if (nextDoc === hybrid) return;
+		pushHybridAndSync(nextDoc);
 	}
 
-	function handleLeanCursor(pos: { line: number; character: number }) {
-		const mappedLine =
-			activeSource === 'lean' ? pos.line : (leanLineToSource.get(pos.line) ?? pos.line);
-		cursorPos = { line: mappedLine, character: pos.character };
-		refreshGoalAt(mappedLine, pos.character);
+	function handleUndo() {
+		const prev = undoHybridHistory(history);
+		if (!prev) return;
+		lastEditAt = 0;
+		history = prev;
+		lastSentHybridSource = serializeHybrid(history.present);
+		leanEditor?.sendToLean(lastSentHybridSource);
+	}
+
+	function handleRedo() {
+		const next = redoHybridHistory(history);
+		if (!next) return;
+		lastEditAt = 0;
+		history = next;
+		lastSentHybridSource = serializeHybrid(history.present);
+		leanEditor?.sendToLean(lastSentHybridSource);
+	}
+
+	function handleToggleExpand(stepId: string) {
+		// Folding/expanding is UI view state on the hybrid step (does not pollute undo stack)
+		history = {
+			...history,
+			present: toggleStepExpanded(history.present, stepId)
+		};
 	}
 
 	function handleInspection(nextInspection: DocumentInspection | null) {
 		inspection = nextInspection;
-		if (!nextInspection) return;
-
+		// Reconcile into hybrid.present WITHOUT pushing undo or overwriting authored text
+		const reconciled = reconcileInspection(history.present, nextInspection, leanDiagnostics);
+		history = { ...history, present: reconciled };
 		refreshGoalAt(cursorPos.line, cursorPos.character, true);
-
-		if (nextInspection.declarations.length === 0) return;
-
-		if (activeSource === 'english') {
-			const leanProj = projectLeanDocument(activeLspDoc, nextInspection);
-			leanLineToSource = leanProj.lineToSourceLine;
-			sourceToLeanLine = leanProj.sourceLineToLine;
-			englishLineToSource = new Map();
-			sourceToEnglishLine = new Map();
-			leanCode = leanProj.text;
-			leanEditor?.setDisplayedCode(leanProj.text);
-			if (showImplicitDetails && leanProj.implicitDetailCount > 0) {
-				const withDetails = applyImplicitDetailsToEnglishDoc(
-					englishEditor?.getCode() ?? englishCode,
-					nextInspection,
-					true
-				);
-				englishCode = withDetails;
-				englishEditor?.setDisplayedCode(withDetails);
-			}
-		} else {
-			const engProj = projectEnglishDocument(activeLspDoc, nextInspection, {
-				showImplicitDetails
-			});
-			englishLineToSource = engProj.lineToSourceLine;
-			sourceToEnglishLine = engProj.sourceLineToLine;
-			leanLineToSource = new Map();
-			sourceToLeanLine = new Map();
-			englishCode = engProj.text;
-			englishEditor?.setDisplayedCode(engProj.text);
-		}
 	}
 
-	function handleToggleDetails(show: boolean) {
-		showImplicitDetails = show;
-		if (!inspection) return;
-		if (activeSource === 'english') {
-			const updated = applyImplicitDetailsToEnglishDoc(
-				englishEditor?.getCode() ?? englishCode,
-				inspection,
-				show
+	function handleDiagnostics(diags: Diagnostic[]) {
+		leanDiagnostics = diags;
+		// Only reconcile diagnostics without overwriting steps using a stale inspection
+		if (diags.length > 0 || inspection !== null) {
+			const reconciled = reconcileInspection(
+				history.present,
+				serializeHybrid(history.present) === lastSentHybridSource ? inspection : null,
+				diags
 			);
-			englishCode = updated;
-			englishEditor?.setDisplayedCode(updated);
-		} else {
-			const engProj = projectEnglishDocument(activeLspDoc, inspection, {
-				showImplicitDetails: show
-			});
-			englishLineToSource = engProj.lineToSourceLine;
-			sourceToEnglishLine = engProj.sourceLineToLine;
-			englishCode = engProj.text;
-			englishEditor?.setDisplayedCode(engProj.text);
+			history = { ...history, present: reconciled };
 		}
 	}
 
-	function loadDocument(src: string, mode: 'english' | 'lean') {
-		activeSource = mode;
-		activeLspDoc = src;
-		showImplicitDetails = false;
-		if (mode === 'english') {
-			englishCode = src;
-			englishEditor?.setDisplayedCode(src);
-			leanEditor?.sendToLean(src);
-		} else {
-			leanCode = src;
-			leanEditor?.setDisplayedCode(src);
-			leanEditor?.sendToLean(src);
-		}
+	function handleEnglishCursor(pos: { line: number; character: number }) {
+		const hybridLine = englishProj.viewToHybridLine[pos.line] ?? pos.line;
+		cursorPos = { line: hybridLine, character: pos.character };
+		refreshGoalAt(hybridLine, pos.character);
 	}
 
-	function applySample(id: string) {
-		selectedSample = id;
-		const sample = SAMPLES.find((s) => s.id === id);
-		if (!sample) return;
-		loadedFileName = null;
-		loadDocument(sample.code, sample.sourceMode);
+	function handleLeanCursor(pos: { line: number; character: number }) {
+		const hybridLine = leanProj.viewToHybridLine[pos.line] ?? pos.line;
+		cursorPos = { line: hybridLine, character: pos.character };
+		refreshGoalAt(hybridLine, pos.character);
 	}
 
-	async function handleFileUpload(event: Event) {
-		const input = event.currentTarget as HTMLInputElement;
+	function handleHoverEnglishLine(viewLine: number | null) {
+		hoveredHybridLine = viewLine === null ? null : (englishProj.viewToHybridLine[viewLine] ?? null);
+	}
+
+	function handleHoverLeanLine(viewLine: number | null) {
+		hoveredHybridLine = viewLine === null ? null : (leanProj.viewToHybridLine[viewLine] ?? null);
+	}
+
+	function loadSource(src: string) {
+		lastEditAt = 0;
+		inspection = null;
+		goalAt = null;
+		leanDiagnostics = [];
+		hoveredHybridLine = null;
+		history = createHybridHistory(parseHybridDocument(src));
+		lastSentHybridSource = serializeHybrid(history.present);
+		leanEditor?.sendToLean(lastSentHybridSource);
+	}
+
+	function handleSampleChange() {
+		const sample = SAMPLES[selectedSample];
+		if (sample) loadSource(sample.code);
+	}
+
+	async function handleFileLoad(e: Event) {
+		const input = e.currentTarget as HTMLInputElement;
 		const file = input.files?.[0];
 		if (!file) return;
-		const text = await file.text();
-		loadedFileName = file.name;
-		const isDistillEng = /^\s*distill\s+theorem\s+/m.test(text);
-		loadDocument(text, isDistillEng ? 'english' : 'lean');
+		loadSource(await file.text());
 		input.value = '';
 	}
 
-	onDestroy(() => clearTimeout(goalTimer));
+	// Sync LeanEditor displayed text whenever `leanProj.text` updates
+	$effect(() => {
+		const target = leanProj.text;
+		leanEditor?.setDisplayedCode(target);
+	});
+
+	// Expose read-only inspection / undo hook for automated browser verification
+	onMount(() => {
+		(window as unknown as Record<string, unknown>).__distill = {
+			getHybridSource: () => serializeHybrid(history.present),
+			getHybridSteps: () =>
+				history.present.declarations.flatMap((d) =>
+					d.steps.map((s) => ({
+						id: s.id,
+						origin: s.origin,
+						rawLines: s.rawLines,
+						unresolved: s.unresolved,
+						detailsCount: s.details.length,
+						expanded: s.expanded
+					}))
+				),
+			getEnglishText: () => englishProj.text,
+			getLeanText: () => leanProj.text,
+			getStatus: () => leanStatus,
+			getInspection: () => inspection,
+			getDiagnostics: () => leanDiagnostics,
+			undo: handleUndo,
+			redo: handleRedo
+		};
+	});
+
+	onDestroy(() => {
+		clearTimeout(goalTimer);
+	});
 </script>
 
-<svelte:head><title>Distill Proof Editor · Document &amp; Lean</title></svelte:head>
+<svelte:head>
+	<title>Distill · Proof Document</title>
+</svelte:head>
 
-<main class="reader-page">
-	<header class="top-bar">
-		<div class="title-group">
-			<h1 class="display">Distill proof editor</h1>
-			<p class="muted">
-				Write mathematical proofs in Obsidian-style English or Lean — both representations stay
-				kernel-verified and synchronized in real time.
-			</p>
-		</div>
-
-		<div class="controls">
-			<label class="sample-picker">
-				<span class="sr-only">Sample proof</span>
-				<select
-					value={selectedSample}
-					onchange={(e) => applySample(e.currentTarget.value)}
-					aria-label="Load a sample proof"
-				>
-					{#each SAMPLES as sample (sample.id)}
-						<option value={sample.id}>{sample.label}</option>
-					{/each}
-				</select>
-			</label>
-
-			<button type="button" class="button small" onclick={() => fileInput?.click()}>
-				Load .lean
-			</button>
+<div class="workbench">
+	<header class="toolbar">
+		<div class="toolbar-left">
+			<span class="brand-title">Distill</span>
+			<select
+				class="sample-select"
+				aria-label="Choose a sample proof"
+				bind:value={selectedSample}
+				onchange={handleSampleChange}
+			>
+				{#each Object.entries(SAMPLES) as [key, sample] (key)}
+					<option value={key}>{sample.label}</option>
+				{/each}
+			</select>
 			<input
 				bind:this={fileInput}
 				type="file"
 				accept=".lean,.txt"
-				class="sr-only"
-				onchange={handleFileUpload}
+				hidden
+				onchange={handleFileLoad}
 			/>
+			<button type="button" class="tool-btn" onclick={() => fileInput?.click()}>Load .lean</button>
+		</div>
 
-			<div class="mode-switch" role="group" aria-label="Editor view mode">
+		<div class="toolbar-center">
+			<div class="mode-switch" role="group" aria-label="View mode">
 				<button
 					type="button"
 					class:active={viewMode === 'document'}
@@ -367,301 +448,469 @@ theorem inter_subset_union {α : Type} (A B : Set α) : A ∩ B ⊆ A ∪ B := b
 				</button>
 			</div>
 		</div>
+
+		<div class="toolbar-right">
+			<span
+				class="toolbar-status"
+				class:verified={!hasErrors && docStatus === 'Verified'}
+				class:error={hasErrors}
+				title={hasErrors ? `${errorCount} error${errorCount === 1 ? '' : 's'} — click Context to inspect` : docStatus}
+			>
+				{#if hasErrors}
+					✕ {errorCount} error{errorCount === 1 ? '' : 's'}
+				{:else if docStatus === 'Verified'}
+					✓ Verified
+				{:else}
+					{docStatus}
+				{/if}
+			</span>
+			<button
+				type="button"
+				class="tool-btn"
+				disabled={history.past.length === 0}
+				onclick={handleUndo}
+				title="Undo (Ctrl+Z)"
+			>
+				↶
+			</button>
+			<button
+				type="button"
+				class="tool-btn"
+				disabled={history.future.length === 0}
+				onclick={handleRedo}
+				title="Redo (Ctrl+Shift+Z)"
+			>
+				↷
+			</button>
+			<button
+				type="button"
+				class="tool-btn context-toggle"
+				class:active={showContext}
+				class:has-errors={hasErrors}
+				onclick={() => (showContext = !showContext)}
+			>
+				Context
+				{#if errorCount > 0}
+					<span class="err-badge">{errorCount}</span>
+				{/if}
+			</button>
+		</div>
 	</header>
 
-	{#if loadedFileName}
-		<div class="file-banner">
-			Viewing <code>{loadedFileName}</code>
-		</div>
-	{/if}
-
-	<div class="workspace">
-		<div class="main-area mode-{viewMode}">
-			<!-- Keep LeanEditor mounted in Document mode (visually hidden) so the Lean RPC/LSP session stays live -->
-			<div class="editor-pane" class:hidden={viewMode === 'document'}>
+	<div class="workspace-shell" bind:clientWidth={workspaceWidth}>
+		<div class="panes" class:split={viewMode === 'split'}>
+			<!-- Keep LeanEditor mounted in Document mode so the Lean 4 LSP session stays live -->
+			<div
+				class="pane lean-pane"
+				class:hidden={viewMode === 'document'}
+				style:flex={viewMode === 'split' && splitLeftWidth
+					? `0 0 ${splitLeftWidth}px`
+					: undefined}
+				bind:this={leftPaneEl}
+			>
 				<LeanEditor
 					bind:this={leanEditor}
-					bind:value={leanCode}
-					initialLspSource={activeLspDoc}
-					livePreview={false}
-					onstatus={(nextStatus) => (status = nextStatus)}
-					ondiagnostics={(nextDiags) => (diagnostics = nextDiags)}
+					value={leanProj.text}
+					initialLspSource={hybridSource}
+					highlightedSpans={highlightedLeanSpans}
+					hoverAtomsByLine={leanHoverAtomsByLine}
+					onstatus={(s) => (leanStatus = s)}
+					ondiagnostics={handleDiagnostics}
 					oninspection={handleInspection}
-					onuseredit={handleLeanEdit}
 					oncursor={handleLeanCursor}
-					onscrollline={(line) => {
-						if (syncScroll && viewMode === 'split') {
-							const src = activeSource === 'lean' ? line : (leanLineToSource.get(line) ?? line);
-							const target = activeSource === 'english' ? src : (sourceToEnglishLine.get(src) ?? src);
-							englishEditor?.scrollToLine(target);
-						}
-					}}
+					onuseredit={handleLeanUserEdit}
+					onhoverline={handleHoverLeanLine}
+					onundo={handleUndo}
+					onredo={handleRedo}
 				/>
 			</div>
 
-			<!-- Keep EnglishEditor mounted in Code mode (visually hidden) so edits/undo history persist across mode switches -->
-			<div class="editor-pane" class:hidden={viewMode === 'code'}>
-				<EnglishEditor
-					bind:this={englishEditor}
-					bind:showImplicitDetails
-					bind:syncScroll
-					value={englishCode}
-					heading="Document"
-					headingId="sandbox-document"
-					verificationStatus={overallVerificationStatus}
-					{implicitDetailCount}
-					{errorCount}
-					showSyncScroll={viewMode === 'split'}
-					onchange={handleEnglishEdit}
-					oncursor={handleEnglishCursor}
-					ontoggledetails={handleToggleDetails}
-					onscrollline={(line) => {
-						if (syncScroll && viewMode === 'split') {
-							const src =
-								activeSource === 'english' ? line : (englishLineToSource.get(line) ?? line);
-							const target = activeSource === 'lean' ? src : (sourceToLeanLine.get(src) ?? src);
-							leanEditor?.scrollToLine(target);
-						}
+			{#if viewMode === 'split'}
+				<ResizeHandle
+					orientation="vertical"
+					label="Resize Lean and Document editors"
+					controls="doc-pane"
+					value={50}
+					onstart={() => {
+						splitStart = {
+							left: leftPaneEl?.offsetWidth ?? workspaceWidth / 2,
+							total: workspaceWidth
+						};
+					}}
+					onmove={(delta) => {
+						splitLeftWidth = Math.max(240, Math.min(splitStart.total - 280, splitStart.left + delta));
 					}}
 				/>
-			</div>
-		</div>
+			{/if}
 
-		<aside class="inspector-column" aria-label="Proof context and diagnostics">
-			<section class="panel context-pane" aria-labelledby="sandbox-context">
-				<ProofContext
-					{goalAt}
-					loading={goalLoading}
-					{status}
-					langMode={contextLangMode}
-					heading="Proof context"
-					headingId="sandbox-context"
-					resolveAtom={(kind, leanName, title) =>
-						leanEditor?.resolveAtom(kind, leanName, title) ?? Promise.resolve(null)}
-				/>
-			</section>
-
-			<section class="panel diagnostics-pane" aria-labelledby="sandbox-diagnostics">
-				<div class="panel-header">
-					<h2 id="sandbox-diagnostics">Diagnostics</h2>
-				</div>
-				<div class="diagnostics-body">
-					<LeanResults
-						{status}
-						{diagnostics}
-						onselect={(line, character) => {
-							if (activeSource === 'english') {
-								if (viewMode === 'code') viewMode = 'split';
-								englishEditor?.goTo(line, character);
-							} else {
-								if (viewMode === 'document') viewMode = 'split';
-								leanEditor?.goTo(line, character);
-							}
-						}}
+			{#if viewMode !== 'code'}
+				<div class="pane doc-pane" id="doc-pane" class:fullscreen={viewMode === 'document' && !showContext}>
+					<EnglishEditor
+						bind:this={englishEditor}
+						code={englishProj.text}
+						status={docStatus}
+						{hasErrors}
+						{previewMeta}
+						highlightedLines={highlightedEnglishLines}
+						showHeader={false}
+						onuseredit={handleEnglishUserEdit}
+						oncursor={handleEnglishCursor}
+						onhoverline={handleHoverEnglishLine}
+						onundo={handleUndo}
+						onredo={handleRedo}
 					/>
 				</div>
-			</section>
-		</aside>
+			{/if}
+		</div>
+
+		{#if showContext}
+			<ResizeHandle
+				orientation="vertical"
+				label="Resize Proof context panel"
+				controls="context-inspector"
+				value={30}
+				onstart={() => {
+					ctxStart = {
+						right: contextPaneEl?.offsetWidth ?? 380,
+						total: workspaceWidth
+					};
+				}}
+				onmove={(delta) => {
+					contextWidth = Math.max(260, Math.min(ctxStart.total - 320, ctxStart.right - delta));
+				}}
+			/>
+
+			<aside
+				class="inspector"
+				id="context-inspector"
+				style:width={contextWidth ? `${contextWidth}px` : '380px'}
+				bind:this={contextPaneEl}
+			>
+				<section class="panel-chrome context-slot" aria-label="Proof context">
+					<ProofContext
+						{goalAt}
+						loading={goalLoading}
+						langMode={viewMode === 'document' ? 'english' : viewMode === 'code' ? 'lean' : 'both'}
+					/>
+				</section>
+
+				<section class="panel-chrome diagnostics-slot" aria-label="Diagnostics">
+					<div class="chrome-header">
+						<h2>Diagnostics</h2>
+					</div>
+					<div class="chrome-body">
+						<LeanResults
+							status={leanStatus}
+							diagnostics={leanDiagnostics}
+							onselect={(line, ch) => {
+								if (viewMode === 'document') {
+									const vLines = englishProj.hybridToViewLines.get(line);
+									englishEditor?.goTo(vLines?.[0] ?? line, ch);
+								} else {
+									const vLines = leanProj.hybridToViewLines.get(line);
+									leanEditor?.goTo(vLines?.[0] ?? line, ch);
+								}
+							}}
+						/>
+					</div>
+				</section>
+			</aside>
+		{:else}
+			<!-- Proof context hairline rail when Proof context is hidden -->
+			<button
+				type="button"
+				class="context-hairline"
+				class:has-errors={hasErrors}
+				aria-label="Show proof context and diagnostics"
+				title="Show Proof context & Diagnostics"
+				onclick={() => (showContext = true)}
+			>
+				<span class="hairline-rule"></span>
+				<span class="hairline-label">Context</span>
+			</button>
+		{/if}
 	</div>
-</main>
+</div>
 
 <style>
-	.reader-page {
+	.workbench {
 		display: flex;
 		flex-direction: column;
-		height: calc(100vh - 4rem);
-		max-width: var(--page-width);
-		margin: 0 auto;
-		padding: var(--space-4) var(--page-gutter);
+		height: calc(100vh - 3.5rem);
+		width: 100%;
+		background: var(--color-bg);
+		overflow: hidden;
 	}
 
-	.top-bar {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: flex-end;
-		justify-content: space-between;
+	.toolbar {
+		display: grid;
+		grid-template-columns: 1fr auto 1fr;
+		align-items: center;
 		gap: var(--space-3);
-		margin-bottom: var(--space-3);
-		padding-bottom: var(--space-3);
-		border-bottom: var(--border-width) solid var(--color-border);
+		padding: var(--space-2) var(--space-4);
+		border-bottom: 1px solid var(--color-border-subtle);
+		background: var(--color-surface);
 	}
 
-	h1 {
-		margin: 0 0 2px;
-		font-size: var(--text-2xl);
-	}
-
-	.title-group p {
-		margin: 0;
-		font-size: var(--text-sm);
-	}
-
-	.controls {
+	.toolbar-left,
+	.toolbar-center,
+	.toolbar-right {
 		display: flex;
-		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--space-2);
 	}
 
-	.sample-picker select {
-		padding: 5px 10px;
-		border: var(--border-width) solid var(--color-border);
-		border-radius: var(--radius);
+	.toolbar-center {
+		justify-content: center;
+	}
+
+	.toolbar-right {
+		justify-content: flex-end;
+	}
+
+	.brand-title {
+		font-family: var(--font-display);
+		font-size: 1.15rem;
+		font-weight: 700;
+		margin-right: var(--space-2);
+	}
+
+	.sample-select {
+		font-family: var(--font-body);
+		font-size: 0.84rem;
+		padding: 0.3rem 0.6rem;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-sm);
 		background: var(--color-surface);
 		color: var(--color-text);
+	}
+
+	.tool-btn {
 		font-family: var(--font-body);
-		font-size: var(--text-sm);
+		font-size: 0.82rem;
+		font-weight: 600;
+		padding: 0.3rem 0.65rem;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-sm);
+		background: var(--color-surface);
+		color: var(--color-text);
+		cursor: pointer;
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+	}
+
+	.tool-btn:hover:not(:disabled) {
+		background: var(--color-surface-sunken);
+	}
+
+	.tool-btn:disabled {
+		opacity: 0.4;
+		cursor: default;
+	}
+
+	.tool-btn.active,
+	.tool-btn.active:hover,
+	.tool-btn.active:focus-visible {
+		background: var(--color-brand);
+		border-color: var(--color-brand);
+		color: var(--color-on-brand, #fff);
+	}
+
+	.toolbar-status {
+		font-family: var(--font-body);
+		font-size: 0.78rem;
+		font-weight: 600;
+		padding: 0.22rem 0.6rem;
+		border-radius: 999px;
+		background: var(--color-surface-sunken);
+		color: var(--color-text-muted);
+		white-space: nowrap;
+	}
+
+	.toolbar-status.verified {
+		background: color-mix(in srgb, var(--color-success, #16a34a) 14%, transparent);
+		color: var(--color-success, #15803d);
+	}
+
+	.toolbar-status.error {
+		background: color-mix(in srgb, var(--color-error, #b91c1c) 12%, transparent);
+		color: var(--color-error, #b91c1c);
+	}
+
+	.tool-btn.has-errors:not(.active) {
+		border-color: var(--color-error, #b91c1c);
+		color: var(--color-error, #b91c1c);
+	}
+
+	.err-badge {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		min-width: 17px;
+		height: 17px;
+		padding: 0 4px;
+		border-radius: 999px;
+		background: var(--color-error, #b91c1c);
+		color: #fff;
+		font-size: 0.7rem;
+		font-weight: 700;
 	}
 
 	.mode-switch {
 		display: inline-flex;
-		border: var(--border-width) solid var(--color-border);
-		border-radius: var(--radius);
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-sm);
 		overflow: hidden;
 		background: var(--color-surface-sunken);
 	}
 
 	.mode-switch button {
-		padding: 5px 12px;
 		border: none;
 		background: transparent;
 		color: var(--color-text-muted);
 		font-family: var(--font-body);
-		font-size: var(--text-xs);
-		font-weight: var(--weight-medium, 500);
+		font-size: 0.82rem;
+		font-weight: 600;
+		padding: 0.3rem 0.75rem;
 		cursor: pointer;
-	}
-
-	.mode-switch button + button {
-		border-left: 1px solid var(--color-border-subtle);
 	}
 
 	.mode-switch button.active {
 		background: var(--color-surface);
 		color: var(--color-text);
-		font-weight: var(--weight-bold);
+		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 	}
 
-	.file-banner {
-		margin-bottom: var(--space-2);
-		font-size: var(--text-xs);
-		color: var(--color-text-muted);
-	}
-
-	.workspace {
-		flex: 1 1 auto;
-		min-height: 0;
-		display: grid;
-		grid-template-columns: minmax(0, 1.55fr) minmax(20rem, 1fr);
-		gap: var(--space-3);
-	}
-
-	.main-area {
-		min-width: 0;
-		min-height: 0;
-		display: grid;
-		grid-template-rows: minmax(0, 1fr);
-		gap: var(--space-3);
-	}
-
-	.main-area.mode-split {
-		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-	}
-
-	.main-area.mode-document,
-	.main-area.mode-code {
-		grid-template-columns: minmax(0, 1fr);
-	}
-
-	.editor-pane {
+	.workspace-shell {
 		display: flex;
-		min-width: 0;
+		flex: 1 1 0;
 		min-height: 0;
+		width: 100%;
+		overflow: hidden;
 	}
 
-	.editor-pane.hidden {
+	.panes {
+		display: flex;
+		flex: 1 1 0;
+		min-width: 0;
+		min-height: 0;
+		padding: var(--space-3);
+		gap: 0;
+	}
+
+	.pane {
+		flex: 1 1 0;
+		min-width: 0;
+		min-height: 0;
+		display: flex;
+		flex-direction: column;
+	}
+
+	.pane.hidden {
 		position: absolute;
 		width: 1px;
 		height: 1px;
 		overflow: hidden;
-		opacity: 0;
+		clip: rect(0 0 0 0);
 		pointer-events: none;
 	}
 
-	.inspector-column {
+	.doc-pane.fullscreen {
+		padding: 0;
+	}
+
+	.inspector {
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-3);
-		min-width: 0;
+		padding: var(--space-3) var(--space-3) var(--space-3) 0;
 		min-height: 0;
+		flex-shrink: 0;
 	}
 
-	.panel {
+	.panel-chrome {
 		display: flex;
 		flex-direction: column;
-		min-width: 0;
 		min-height: 0;
-		border: var(--border-width) solid var(--color-border);
-		border-radius: var(--radius);
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-md);
 		background: var(--color-surface);
 		overflow: hidden;
 	}
 
-	.context-pane {
-		flex: 1 1 68%;
+	.context-slot {
+		flex: 1.5 1 0;
 	}
 
-	.diagnostics-pane {
-		flex: 0 1 32%;
-		min-height: 6rem;
+	.diagnostics-slot {
+		flex: 0.7 1 0;
+		min-height: 120px;
 	}
 
-	.panel-header {
-		flex: none;
+	.chrome-header {
 		padding: var(--space-2) var(--space-3);
 		border-bottom: 1px solid var(--color-border-subtle);
 		background: var(--color-surface-sunken);
 	}
 
-	.panel-header h2 {
+	.chrome-header h2 {
 		margin: 0;
-		font-size: var(--text-sm);
-		font-weight: var(--weight-bold);
-		line-height: 1.4;
+		font-size: 0.84rem;
+		font-weight: 700;
 	}
 
-	.diagnostics-body {
-		flex: 1 1 auto;
-		min-height: 0;
-		overflow-y: auto;
-		padding: var(--space-3);
+	.chrome-body {
+		flex: 1 1 0;
+		overflow: auto;
+		padding: var(--space-2) var(--space-3);
 	}
 
-	.sr-only {
-		position: absolute;
-		width: 1px;
-		height: 1px;
+	.context-hairline {
+		position: relative;
+		width: 24px;
+		flex-shrink: 0;
+		border: none;
+		border-left: 1px solid var(--color-border-subtle);
+		background: transparent;
+		cursor: pointer;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 6px;
 		padding: 0;
-		overflow: hidden;
-		clip-path: inset(50%);
-		white-space: nowrap;
+		color: var(--color-text-subtle);
+		transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
 	}
 
-	@media (max-width: 1024px) {
-		.reader-page {
-			height: auto;
-		}
-		.workspace {
-			grid-template-columns: 1fr;
-		}
-		.main-area.mode-split {
-			grid-template-columns: 1fr;
-		}
-		.editor-pane {
-			min-height: 22rem;
-		}
-		.context-pane {
-			min-height: 16rem;
-		}
+	.context-hairline:hover {
+		background: color-mix(in srgb, var(--color-brand, #2563eb) 8%, transparent);
+		border-left-color: var(--color-brand, #2563eb);
+		color: var(--color-brand, #2563eb);
+	}
+
+	.context-hairline.has-errors {
+		border-left: 2px solid var(--color-error, #b91c1c);
+		color: var(--color-error, #b91c1c);
+	}
+
+	.hairline-rule {
+		width: 2px;
+		height: 36px;
+		border-radius: 999px;
+		background: currentColor;
+		opacity: 0.45;
+	}
+
+	.hairline-label {
+		writing-mode: vertical-rl;
+		text-orientation: mixed;
+		font-family: var(--font-body);
+		font-size: 0.68rem;
+		font-weight: 600;
+		letter-spacing: 0.06em;
+		text-transform: uppercase;
+		opacity: 0.7;
 	}
 </style>

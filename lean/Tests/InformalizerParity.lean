@@ -167,15 +167,15 @@ private partial def hasCodePart (parts : RichText) : Bool :=
     return d
 
   let _ ← checkEnglish "pure_term" ["Let x ∈ A ∩ B.", "x ∈ B ∩ A"]
-  let _ ← checkEnglish "l1_term_underscore" ["Let x ∈ A.", "Since x ∈ A, x ∈ A."]
+  let _ ← checkEnglish "l1_term_underscore" ["Let x ∈ A.", "We already know that x ∈ A, which is what we needed to show."]
   let _ ← checkEnglish "add_zero_term" ["reflexivity", "n + 0 = n"]
   let _ ← checkEnglish "have_in_term" ["Let x ∈ A ∩ B.", "x ∈ B"]
-  let _ ← checkEnglish "l1_anonymous" ["Let x ∈ A.", "Since x ∈ A, x ∈ A."]
+  let _ ← checkEnglish "l1_anonymous" ["Let x ∈ A.", "We already know that x ∈ A, which is what we needed to show."]
   let _ ← checkEnglish "l2_cases" ["Let x ∈ A ∩ B.", "x ∈ A"]
   let dSorry ← checkEnglish "partial_sorry" ["Let x ∈ A ∩ B.", "Proof omitted"] (allowCode := true)
   if !dSorry.verification.hasSorry || dSorry.verification.status == .verified then
     throw <| IO.userError "LEGACY PARITY FAILURE: partial_sorry must report hasSorry and non-verified status"
-  let _ ← checkEnglish "subset_rfl_term_tactic" ["Let x ∈ A.", "Since x ∈ A, x ∈ A."]
+  let _ ← checkEnglish "subset_rfl_term_tactic" ["Let x ∈ A.", "We already know that x ∈ A, which is what we needed to show."]
   let dGrouped ← checkEnglish "inter_subset_left_split_intro" ["Let x ∈ A ∩ B.", "x ∈ A"]
   let some introStep := dGrouped.steps[0]?
     | throw <| IO.userError "LEGACY PARITY FAILURE: inter_subset_left_split_intro missing intro step"

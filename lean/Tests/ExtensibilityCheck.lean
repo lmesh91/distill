@@ -17,21 +17,7 @@ open Lean Meta Elab Command Distill Distill.Core Distill.English
 
 /-! ## 1. Brand-new definitions registered with `@[distill_name ...]` (14 lines total) -/
 
-/-- The set difference `A \ B` consists of all elements in `A` that are not in `B`. -/
-@[distill_name difference]
-def Set.Diff (A B : Set α) : Set α where
-  mem x := x ∈ A ∧ x ∉ B
-
-instance : SDiff (Set α) where
-  sdiff := Set.Diff
-
-/-- The empty set `∅` contains no elements. -/
-@[distill_name empty set]
-def Set.Empty : Set α where
-  mem _ := False
-
-instance : EmptyCollection (Set α) where
-  emptyCollection := Set.Empty
+-- Using Distill.Set.Diff and Distill.Set.Empty from Distill.Definitions.Sets
 
 /-! ## 2. Check (a): Registry lookup for both new `@[distill_name]` concepts -/
 
@@ -182,16 +168,7 @@ private def richTextToPlain (rt : RichText) : String :=
     "import Distill.Definitions.Sets\n" ++
     "import Distill.English\n" ++
     "open Distill Distill.English\n\n" ++
-    "@[distill_name difference]\n" ++
-    "def Set.Diff (A B : Set α) : Set α where\n" ++
-    "  mem x := x ∈ A ∧ x ∉ B\n" ++
-    "instance : SDiff (Set α) where\n" ++
-    "  sdiff := Set.Diff\n\n" ++
-    "@[distill_name empty set]\n" ++
-    "def Set.Empty : Set α where\n" ++
-    "  mem _ := False\n" ++
-    "instance : EmptyCollection (Set α) where\n" ++
-    "  emptyCollection := Set.Empty\n\n" ++
+
     "@[distill_name subset property of difference]\n" ++
     "theorem diff_subset {A B : Set α} : A \\ B ⊆ A := by\n" ++
     "  intro x hx\n" ++
