@@ -25,6 +25,7 @@
         "test:levels": "node --test src/lib/server/levels.test.ts tests/lib/server/nextLevel.test.ts src/lib/server/levelTheorems.test.ts",
 		"build": "vite build",
 		"preview": "vite preview",
+		"screenshots": "python3 scripts/capture-ui-screenshots.py",
 		"prepare": "svelte-kit sync || echo ''",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json && tsc -p relay/tsconfig.json",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
