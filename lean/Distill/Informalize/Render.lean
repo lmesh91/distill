@@ -21,6 +21,7 @@ open Lean Meta Elab Distill.Core
 
 /-- Pretty-print an `Expr` to a clean single-line math string using Lean's native delaborator. -/
 def ppExprClean (e : Expr) : MetaM String := do
+  let e ← instantiateMVars e
   let fmt ← withOptions (fun o => o.setBool `pp.unicode.fun true) do
     ppExpr e
   let s := (fmt.pretty 1000).replace "\n" " "
@@ -211,9 +212,12 @@ private def renderEnglishStepRichText (raw : String) : MetaM RichText := do
 - canonical `englishSource?` (formalizable `Distill.English` tactic)
 - canonical `leanSource?` (formalizable Lean tactic)
 - deterministic `anchorHash` (Condition 5). -/
-def renderStep (declName : Name) (step : ExtractedStep) : IO InteractiveStep := do
+partial def renderStep (declName : Name) (step : ExtractedStep) (pathPrefix : List Nat := []) : IO InteractiveStep := do
   let env := step.ctx.env
-  let stepId := makeDocumentId (toString declName) [step.idx]
+  let path := pathPrefix ++ [step.idx]
+  let stepId := makeDocumentId (toString declName) path
+  let renderedChildren ← step.children.mapM fun c => renderStep declName c path
+  let hasExp := !renderedChildren.isEmpty
   let goalBeforeMVar? := step.goalsBefore.head?
   let goalBeforeDecl? := goalBeforeMVar?.bind step.mctxBefore.findDecl?
   let goalAfterDecl? := step.goalsAfter.head?.bind step.mctxAfter.findDecl?
@@ -228,6 +232,30 @@ def renderStep (declName : Name) (step : ExtractedStep) : IO InteractiveStep := 
     | some md =>
       try ciBefore.runMetaM md.lctx (ppExprClean md.type) catch _ => pure step.rawSource
     | none => pure step.rawSource
+
+  -- Handle collapsible branch containers (`·`, `case`, `case'`)
+  if isBranchContainerKind step.stxKind then
+    let uiText ← match goalBeforeDecl? with
+      | some md =>
+        ciBefore.runMetaM md.lctx do
+          let tgtStr ← ppExprClean md.type
+          let tagStr := if md.userName.isAnonymous then "" else s!" ({md.userName})"
+          return #[.text s!"Subgoal{tagStr}: prove ", .math tgtStr, .text "."]
+      | none => pure #[.text "Subgoal branch."]
+    let anchor := computeAnchorHash "branch" step.rawSource goalFingerprint
+    return {
+      id := stepId
+      anchorHash := anchor
+      kind := "branch"
+      text := uiText
+      leanSpans := #[step.span]
+      tactic? := some ((step.rawSource.splitOn "\n").headD step.rawSource)
+      sourceMode := .lean
+      englishSource? := none
+      leanSource? := some step.rawSource
+      children := renderedChildren
+      hasExpansion := hasExp
+    }
 
   -- Handle English-authored steps directly (preserving user prose + hoverable atoms + Lean equivalent)
   if step.sourceMode == .english then
@@ -431,7 +459,7 @@ def renderStep (declName : Name) (step : ExtractedStep) : IO InteractiveStep := 
   -- Case 3: `ext` (set extensionality split)
   let firstLine := ((raw.splitOn "\n").headD raw).trimAscii.toString
   if firstLine == "ext" || firstLine.startsWith "ext " || firstLine.startsWith "apply Set.ext" || firstLine.startsWith "apply Distill.Set.ext" then
-    let (uiText, engSrc) ← ciBefore.runMetaM lctxBefore do
+    let (uiText, engSrc) ← ciAfter.runMetaM lctxAfter do
       let extAtom ← thmAtomText `Distill.Set.ext "extensionality"
       let subgoals ← step.goalsAfter.mapM fun g =>
         match step.mctxAfter.findDecl? g with

@@ -1,4 +1,5 @@
 import type { AtomInfo, TextPart } from '$lib/lean/client';
+import { findMathSpans, unicodeToLatex } from '$lib/editor/livePreview';
 
 export type Segment =
 	| { kind: 'text'; text: string }
@@ -71,16 +72,38 @@ function trimInlineCode(code: string) {
 
 /** segments for Lean's translated text, which already marks its math, code, and semantic atoms */
 export function segmentsFromParts(parts: TextPart[]): Segment[] {
-	return parts.map((part): Segment => {
+	const out: Segment[] = [];
+	for (const part of parts) {
 		switch (part.kind) {
 			case 'math':
-				return { kind: 'math', tex: part.text, display: false };
+				out.push({ kind: 'math', tex: unicodeToLatex(part.text), display: false });
+				break;
 			case 'code':
-				return { kind: 'code', code: part.text, lang: defaultCodeLang, block: false };
+				out.push({ kind: 'code', code: part.text, lang: defaultCodeLang, block: false });
+				break;
 			case 'atom':
-				return { kind: 'atom', atom: part.atom, children: segmentsFromParts(part.children) };
-			default:
-				return { kind: 'text', text: part.text };
+				out.push({ kind: 'atom', atom: part.atom, children: segmentsFromParts(part.children) });
+				break;
+			default: {
+				const spans = findMathSpans(part.text);
+				if (spans.length === 0) {
+					out.push({ kind: 'text', text: part.text });
+				} else {
+					let cursor = 0;
+					for (const sp of spans) {
+						if (sp.from > cursor) {
+							out.push({ kind: 'text', text: part.text.slice(cursor, sp.from) });
+						}
+						out.push({ kind: 'math', tex: unicodeToLatex(sp.raw), display: false });
+						cursor = sp.to;
+					}
+					if (cursor < part.text.length) {
+						out.push({ kind: 'text', text: part.text.slice(cursor) });
+					}
+				}
+				break;
+			}
 		}
-	});
+	}
+	return out;
 }

@@ -25,7 +25,17 @@ private def sampleLean : String :=
   "  intro x hx\n" ++
   "  have ha : x ∈ A := hCA x hx\n" ++
   "  have hb : x ∈ B := hCB x hx\n" ++
-  "  exact ⟨ha, hb⟩\n"
+  "  exact ⟨ha, hb⟩\n\n" ++
+  "theorem sample_union_comm {A B : Set α} : A ∪ B = B ∪ A := by\n" ++
+  "  apply Set.ext\n" ++
+  "  · intro x h\n" ++
+  "    cases h with\n" ++
+  "    | inl ha => right; exact ha\n" ++
+  "    | inr hb => left; exact hb\n" ++
+  "  · intro x h\n" ++
+  "    cases h with\n" ++
+  "    | inl hb => right; exact hb\n" ++
+  "    | inr ha => left; exact ha\n"
 
 #eval show IO Unit from do
   unsafe enableInitializersExecution
@@ -70,7 +80,17 @@ private def sampleLean : String :=
   if !conv.ok || conv.replacement?.getD "" != "Let x ∈ C." then
     throw <| IO.userError s!"unexpected convertStep result: {repr conv}"
 
-  IO.println "RPC SUITE PASSED: inspect (v2), goalAt, resolveAtom (full def body), and convertStep verified!"
+  -- 4b. Hierarchical branch children & Distill.expandStepInTrees
+  let some udecl := insp.declarations.find? (·.declName == "sample_union_comm")
+    | throw <| IO.userError "sample_union_comm missing from inspectTrees"
+  let branchSteps := udecl.steps.filter (fun s => s.kind == "branch" && s.hasExpansion && !s.children.isEmpty)
+  if branchSteps.size != 2 then
+    throw <| IO.userError s!"expected 2 expandable branch steps in sample_union_comm, got {branchSteps.size}"
+  let expanded ← expandStepInTrees trees { decl := udecl.declName, stepId := branchSteps[0]!.id }
+  if expanded.isEmpty then
+    throw <| IO.userError "expandStepInTrees returned empty children for branch step"
+
+  IO.println "RPC SUITE PASSED: inspect (v2), goalAt, resolveAtom (full def body), expandStep (hierarchical), and convertStep verified!"
 
 -- 5. Verify formal invariants have 0 sorryAx
 #eval show MetaM Unit from do

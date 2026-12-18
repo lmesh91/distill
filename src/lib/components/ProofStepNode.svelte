@@ -7,6 +7,8 @@
 	let {
 		declName,
 		step,
+		stableId,
+		stableIdMap,
 		depth = 0,
 		collapsedIds,
 		expandedDetails,
@@ -17,33 +19,50 @@
 		ontoggleDetail,
 		onhoverSpans,
 		onselectStep,
+		onconvertStep,
 		resolveAtom,
 		theoremLevels
 	}: {
 		declName: string;
 		step: InteractiveStep;
+		stableId?: string;
+		stableIdMap?: Map<string, string>;
 		depth?: number;
 		collapsedIds: Set<string>;
 		expandedDetails: Map<string, InteractiveStep[]>;
 		loadingDetails: Set<string>;
 		selectedStepId?: string | null;
 		activeLine?: number | null;
-		ontoggleTree: (stepId: string) => void;
-		ontoggleDetail: (declName: string, stepId: string) => void;
+		ontoggleTree: (stableStepId: string) => void;
+		ontoggleDetail: (declName: string, serverStepId: string, stableStepId: string) => void;
 		onhoverSpans?: (spans: RpcSpan[]) => void;
-		onselectStep?: (step: InteractiveStep, declName: string) => void;
+		onselectStep?: (step: InteractiveStep, declName: string, stableStepId: string) => void;
+		onconvertStep?: (
+			declName: string,
+			serverStepId: string,
+			targetMode: 'english' | 'lean'
+		) => void;
 		resolveAtom?: (kind: AtomKind, leanName: string, title: string) => Promise<AtomInfo | null>;
 		theoremLevels?: Record<string, TheoremLevelRef>;
 	} = $props();
 
+	const keyId = $derived(stableId ?? stableIdMap?.get(step.id) ?? step.id);
 	const hasChildren = $derived(step.children.length > 0);
-	const isTreeCollapsed = $derived(collapsedIds.has(step.id));
-	const detailSteps = $derived(expandedDetails.get(step.id));
+	const isTreeCollapsed = $derived(collapsedIds.has(keyId));
+	const detailSteps = $derived(expandedDetails.get(keyId));
 	const isDetailOpen = $derived(detailSteps !== undefined);
-	const isDetailLoading = $derived(loadingDetails.has(step.id));
+	const isDetailLoading = $derived(loadingDetails.has(keyId));
+
+	const convertTarget = $derived<'english' | 'lean' | null>(
+		step.sourceMode === 'lean' && step.englishSource
+			? 'english'
+			: step.sourceMode === 'english' && step.leanSource
+				? 'lean'
+				: null
+	);
 
 	const primarySpan = $derived(step.leanSpans[0] ?? null);
-	const isSelected = $derived(selectedStepId === step.id);
+	const isSelected = $derived(selectedStepId === keyId || selectedStepId === step.id);
 	const isLineActive = $derived.by(() => {
 		if (activeLine === null || step.leanSpans.length === 0) return false;
 		return step.leanSpans.some(
@@ -58,6 +77,7 @@
 	class:kind-claim={step.kind === 'claim'}
 	class:kind-sorry={step.kind === 'sorry'}
 	data-step-id={step.id}
+	data-stable-id={keyId}
 	data-lean-start-line={primarySpan?.startLine}
 	data-lean-end-line={primarySpan?.endLine}
 >
@@ -67,11 +87,11 @@
 		class:active={isLineActive && !isSelected}
 		onmouseenter={() => onhoverSpans?.(step.leanSpans)}
 		onmouseleave={() => onhoverSpans?.([])}
-		onclick={() => onselectStep?.(step, declName)}
+		onclick={() => onselectStep?.(step, declName, keyId)}
 		onkeydown={(event) => {
 			if (event.key === 'Enter' || event.key === ' ') {
 				event.preventDefault();
-				onselectStep?.(step, declName);
+				onselectStep?.(step, declName, keyId);
 			}
 		}}
 		role="button"
@@ -85,7 +105,7 @@
 				aria-label={isTreeCollapsed ? 'Expand proof block' : 'Collapse proof block'}
 				onclick={(event) => {
 					event.stopPropagation();
-					ontoggleTree(step.id);
+					ontoggleTree(keyId);
 				}}
 			>
 				{isTreeCollapsed ? '▸' : '▾'}
@@ -99,7 +119,7 @@
 				<RichText parts={step.text} {resolveAtom} {theoremLevels} />
 			</span>
 
-			{#if step.hasExpansion}
+			{#if step.hasExpansion && !hasChildren}
 				<button
 					type="button"
 					class="detail-toggle"
@@ -107,7 +127,7 @@
 					disabled={isDetailLoading}
 					onclick={(event) => {
 						event.stopPropagation();
-						ontoggleDetail(declName, step.id);
+						ontoggleDetail(declName, step.id, keyId);
 					}}
 				>
 					{#if isDetailLoading}
@@ -117,6 +137,22 @@
 					{:else}
 						+ Details
 					{/if}
+				</button>
+			{/if}
+
+			{#if onconvertStep && convertTarget}
+				<button
+					type="button"
+					class="convert-btn"
+					title={convertTarget === 'english'
+						? 'Convert this step to English'
+						: 'Convert this step to Lean'}
+					onclick={(event) => {
+						event.stopPropagation();
+						onconvertStep(declName, step.id, convertTarget);
+					}}
+				>
+					{convertTarget === 'english' ? '→ Eng' : '→ Lean'}
 				</button>
 			{/if}
 		</div>
@@ -130,10 +166,12 @@
 
 	{#if isDetailOpen && detailSteps && detailSteps.length > 0}
 		<ol class="step-children detail-expansion">
-			{#each detailSteps as child (child.id)}
+			{#each detailSteps as child (stableIdMap?.get(child.id) ?? child.id)}
 				<ProofStepNode
 					{declName}
 					step={child}
+					stableId={stableIdMap?.get(child.id) ?? child.id}
+					{stableIdMap}
 					depth={depth + 1}
 					{collapsedIds}
 					{expandedDetails}
@@ -144,6 +182,7 @@
 					{ontoggleDetail}
 					{onhoverSpans}
 					{onselectStep}
+					{onconvertStep}
 					{resolveAtom}
 					{theoremLevels}
 				/>
@@ -153,10 +192,12 @@
 
 	{#if hasChildren && !isTreeCollapsed}
 		<ol class="step-children">
-			{#each step.children as child (child.id)}
+			{#each step.children as child (stableIdMap?.get(child.id) ?? child.id)}
 				<ProofStepNode
 					{declName}
 					step={child}
+					stableId={stableIdMap?.get(child.id) ?? child.id}
+					{stableIdMap}
 					depth={depth + 1}
 					{collapsedIds}
 					{expandedDetails}
@@ -167,6 +208,7 @@
 					{ontoggleDetail}
 					{onhoverSpans}
 					{onselectStep}
+					{onconvertStep}
 					{resolveAtom}
 					{theoremLevels}
 				/>
@@ -237,7 +279,8 @@
 		overflow-wrap: anywhere;
 	}
 
-	.detail-toggle {
+	.detail-toggle,
+	.convert-btn {
 		margin-left: var(--space-2);
 		padding: 1px 6px;
 		border: 1px solid var(--color-border-subtle);
@@ -250,7 +293,19 @@
 		vertical-align: baseline;
 	}
 
-	.detail-toggle:hover:not(:disabled) {
+	.convert-btn {
+		opacity: 0;
+		transition: opacity 120ms ease;
+	}
+
+	.step-row:hover .convert-btn,
+	.step-row.selected .convert-btn,
+	.convert-btn:focus-visible {
+		opacity: 1;
+	}
+
+	.detail-toggle:hover:not(:disabled),
+	.convert-btn:hover {
 		border-color: var(--color-brand);
 		color: var(--color-brand);
 	}

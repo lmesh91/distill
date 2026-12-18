@@ -36,6 +36,8 @@ structure ExtractedStep where
   usedConstants : Array Name := #[]
   /-- Whether this step contains `sorry` / `admit`. -/
   hasSorry : Bool := false
+  /-- Nested child steps for branching (`·`, `case`) or sub-proof (`have ... := by`) blocks. -/
+  children : Array ExtractedStep := #[]
 
 /-- A single theorem/lemma/example extracted from a command's `InfoTree`. -/
 structure ExtractedDecl where
@@ -83,6 +85,12 @@ def isEnglishTacticKind (k : Name) : Bool :=
   let s := toString k
   s.startsWith "Distill.English.dt"
 
+/-- Branching container kinds (`·`, `case`, `case'`) emitted as collapsible parent steps
+whose sub-steps populate `ExtractedStep.children`. -/
+def isBranchContainerKind (k : Name) : Bool :=
+  k == `Lean.cdot || k == `cdot || k == `Lean.Parser.Tactic.cdot ||
+  k == ``Lean.Parser.Tactic.case || k == ``Lean.Parser.Tactic.case'
+
 /-- Wrapper/structuring tactic container kinds that should be recursed into rather than emitted
 as opaque atomic steps. -/
 def isContainerTacticKind (k : Name) : Bool :=
@@ -90,10 +98,10 @@ def isContainerTacticKind (k : Name) : Bool :=
   k == ``Lean.Parser.Tactic.tacticSeq1Indented ||
   k == ``Lean.Parser.Tactic.tacticSeqBracketed ||
   k == `Lean.Parser.Term.byTactic ||
-  k == `null ||
+  k == `null || k == `«;» || k == `Lean.cdotTk ||
   k == ``Lean.Parser.Tactic.paren ||
   k == ``Lean.Parser.Tactic.focus ||
-  k == `cdot || k == `Lean.Parser.Tactic.cdot ||
+  k == `Lean.cdot || k == `cdot || k == `Lean.Parser.Tactic.cdot ||
   k == ``Lean.Parser.Tactic.case ||
   k == ``Lean.Parser.Tactic.case' ||
   k == ``Lean.Parser.Tactic.cases ||
@@ -145,24 +153,59 @@ private def treeHasOpenByGoals (tree : InfoTree) : Bool :=
 
 /-- Collect all atomic `ExtractedStep`s from an `InfoTree` using container recursion and
 atomic-tactic pruning so internal macro expansions aren't duplicated. -/
+private def sortAndIndexSteps (steps : Array ExtractedStep) : Array ExtractedStep :=
+  let sorted := (steps.toList.mergeSort fun a b =>
+    a.span.startLine < b.span.startLine ||
+    (a.span.startLine == b.span.startLine && a.span.startChar ≤ b.span.startChar)).toArray
+  sorted.mapIdx fun i s => { s with idx := i }
+
 partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array ExtractedStep) := do
-  let ref ← IO.mkRef (#[] : Array ExtractedStep)
   let seenRef ← IO.mkRef ({} : Std.HashSet (Nat × Nat × Nat × Nat))
-  let rec visit (ctx? : Option ContextInfo) (t : InfoTree) : IO Unit := do
+  let rec visitInto (outRef : IO.Ref (Array ExtractedStep)) (ctx? : Option ContextInfo) (t : InfoTree) : IO Unit := do
     match t with
     | .context pci child =>
-      visit (pci.mergeIntoOuter? ctx?) child
+      visitInto outRef (pci.mergeIntoOuter? ctx?) child
     | .hole _ => pure ()
     | .node info children =>
       match info, ctx? with
       | .ofTacticInfo ti, some ctx =>
         let k := ti.stx.getKind
-        if isContainerTacticKind k then
-          for c in children do visit ctx? c
+        if isBranchContainerKind k then
+          if let some span := syntaxRpcSpan? fm ti.stx then
+            let key := (span.startLine, span.startChar, span.endLine, span.endChar)
+            let seen ← seenRef.get
+            if !seen.contains key then
+              seenRef.set (seen.insert key)
+              let childRef ← IO.mkRef (#[] : Array ExtractedStep)
+              for c in children do visitInto childRef ctx? c
+              let childSteps := sortAndIndexSteps (← childRef.get)
+              if !childSteps.isEmpty then
+                let raw := syntaxSourceString ti.stx
+                let cur ← outRef.get
+                outRef.set (cur.push {
+                  idx := cur.size
+                  rawSource := raw
+                  stxKind := k
+                  span
+                  sourceMode := .lean
+                  ctx
+                  mctxBefore := ti.mctxBefore
+                  mctxAfter := ti.mctxAfter
+                  goalsBefore := ti.goalsBefore
+                  goalsAfter := ti.goalsAfter
+                  hasSorry := childSteps.any (·.hasSorry)
+                  children := childSteps
+                })
+            else
+              for c in children do visitInto outRef ctx? c
+          else
+            for c in children do visitInto outRef ctx? c
+        else if isContainerTacticKind k then
+          for c in children do visitInto outRef ctx? c
         else if let some span := syntaxRpcSpan? fm ti.stx then
           let raw := syntaxSourceString ti.stx
           if raw.isEmpty || raw == "by" || raw.startsWith "by " || raw.startsWith "by\n" || raw.startsWith "by\t" then
-            for c in children do visit ctx? c
+            for c in children do visitInto outRef ctx? c
           else
             let key := (span.startLine, span.startChar, span.endLine, span.endChar)
             let seen ← seenRef.get
@@ -173,9 +216,15 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
                 match ti.goalsBefore.head? with
                 | some g => inspectStepAssignment ti.mctxAfter g
                 | none => (none, #[], false)
-              let hasSorry := assignSorry || raw == "sorry" || raw == "admit" || raw.startsWith "sorry "
-              let cur ← ref.get
-              ref.set (cur.push {
+              -- For `have ... := by ...` steps, also collect nested sub-tactics into `children`
+              let mut nestedChildren : Array ExtractedStep := #[]
+              if mode == .lean && (raw.startsWith "have " || raw.startsWith "suffices ") && (raw.splitOn ":= by").length > 1 then
+                let childRef ← IO.mkRef (#[] : Array ExtractedStep)
+                for c in children do visitInto childRef ctx? c
+                nestedChildren := sortAndIndexSteps (← childRef.get)
+              let hasSorry := assignSorry || raw == "sorry" || raw == "admit" || raw.startsWith "sorry " || nestedChildren.any (·.hasSorry)
+              let cur ← outRef.get
+              outRef.set (cur.push {
                 idx := cur.size
                 rawSource := raw
                 stxKind := k
@@ -189,18 +238,16 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
                 assignedExpr? := assigned?
                 usedConstants := consts
                 hasSorry
+                children := nestedChildren
               })
             pure ()
         else
-          for c in children do visit ctx? c
+          for c in children do visitInto outRef ctx? c
       | _, _ =>
-        for c in children do visit ctx? c
-  visit none tree
-  let steps ← ref.get
-  let sorted := (steps.toList.mergeSort fun a b =>
-    a.span.startLine < b.span.startLine ||
-    (a.span.startLine == b.span.startLine && a.span.startChar ≤ b.span.startChar)).toArray
-  return sorted.mapIdx fun i s => { s with idx := i }
+        for c in children do visitInto outRef ctx? c
+  let rootRef ← IO.mkRef (#[] : Array ExtractedStep)
+  visitInto rootRef none tree
+  return sortAndIndexSteps (← rootRef.get)
 
 /-- Compute the 0-based `RpcSpan` of a declaration from `declRangeExt` or fallback to steps. -/
 private def declRpcSpan (env : Environment) (declName : Name) (steps : Array ExtractedStep) : RpcSpan :=

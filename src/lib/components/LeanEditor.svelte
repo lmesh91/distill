@@ -186,6 +186,7 @@
 			selection: { anchor: start ? doc.line(start.line).from : 0 },
 			extensions: [
 				lineNumbers(),
+				EditorView.lineWrapping,
 				// syntax colors (#69), from the --color-code-* tokens so they follow the theme
 				lean(),
 				leanUnicode(),

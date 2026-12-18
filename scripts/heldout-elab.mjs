@@ -35,7 +35,7 @@ function splitProofSentences(proof) {
 			const trimmed = line.trim();
 			if (!trimmed) return [];
 			// Split multi-sentence paragraphs on `. ` followed by an uppercase letter
-			return trimmed.split(/(?<=\.)\s+(?=[A-Z])/).map((s) => s.trim());
+			return trimmed.split(/(?<=\.)\s+(?=[A-Z(])/).map((s) => s.trim());
 		})
 		.filter((s) => s.length > 0);
 }

@@ -126,6 +126,8 @@ theorem two_plus_two : 2 + 2 = 4 := by
 	let cursorPos = $state<{ line: number; character: number }>({ line: 0, character: 0 });
 	let hoveredSpans = $state<RpcSpan[]>([]);
 	let selectedStep = $state<InteractiveStep | null>(null);
+	let selectedStepStableId = $state<string | null>(null);
+	let convertError = $state<string | null>(null);
 	let syncScroll = $state(true);
 	let loadedFileName = $state<string | null>(null);
 
@@ -158,11 +160,13 @@ theorem two_plus_two : 2 + 2 = 4 := by
 	function handleCursor(pos: { line: number; character: number }) {
 		cursorPos = pos;
 		selectedStep = null;
+		selectedStepStableId = null;
 		refreshGoalAt(pos.line, pos.character);
 	}
 
-	function handleSelectStep(step: InteractiveStep) {
+	function handleSelectStep(step: InteractiveStep, _declName: string, stableStepId: string) {
 		selectedStep = step;
+		selectedStepStableId = stableStepId;
 		const span = step.leanSpans[0];
 		if (span) {
 			cursorPos = { line: span.startLine, character: span.startChar };
@@ -173,12 +177,28 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		}
 	}
 
+	async function handleConvertStep(
+		declName: string,
+		serverStepId: string,
+		targetMode: 'english' | 'lean'
+	) {
+		convertError = null;
+		const res = await leanEditor?.convertStep(declName, serverStepId, targetMode);
+		if (res?.ok && res.span && res.replacement) {
+			leanEditor?.replaceSpan(res.span, res.replacement);
+		} else if (res?.reason) {
+			convertError = res.reason;
+		}
+	}
+
 	function applySample(id: string) {
 		selectedSample = id;
 		const sample = SAMPLES.find((s) => s.id === id);
 		if (!sample) return;
 		loadedFileName = null;
 		selectedStep = null;
+		selectedStepStableId = null;
+		convertError = null;
 		hoveredSpans = [];
 		code = sample.code;
 	}
@@ -190,6 +210,8 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		const text = await file.text();
 		loadedFileName = file.name;
 		selectedStep = null;
+		selectedStepStableId = null;
+		convertError = null;
 		hoveredSpans = [];
 		code = text;
 		input.value = '';
@@ -274,6 +296,12 @@ theorem two_plus_two : 2 + 2 = 4 := by
 			Viewing <code>{loadedFileName}</code>
 		</div>
 	{/if}
+	{#if convertError}
+		<div class="convert-banner" role="status">
+			<span>Step conversion: {convertError}</span>
+			<button type="button" class="dismiss-btn" onclick={() => (convertError = null)}>×</button>
+		</div>
+	{/if}
 
 	<div class="workspace">
 		<div class="main-area mode-{langMode}">
@@ -313,9 +341,10 @@ theorem two_plus_two : 2 + 2 = 4 := by
 						fallbackLines={translatedLines}
 						{translationError}
 						activeLine={cursorPos.line}
-						selectedStepId={selectedStep?.id ?? null}
+						selectedStepId={selectedStepStableId}
 						onhoverSpans={(spans) => (hoveredSpans = spans)}
 						onselectStep={handleSelectStep}
+						onconvertStep={handleConvertStep}
 						onscrollLine={(line) => {
 							if (syncScroll && langMode === 'both') leanEditor?.scrollToLine(line);
 						}}
@@ -442,6 +471,28 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		margin-bottom: var(--space-2);
 		font-size: var(--text-xs);
 		color: var(--color-text-muted);
+	}
+
+	.convert-banner {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		margin-bottom: var(--space-2);
+		padding: 4px 10px;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius);
+		background: var(--color-surface-sunken);
+		font-size: var(--text-xs);
+		color: var(--color-text-muted);
+	}
+
+	.dismiss-btn {
+		border: none;
+		background: transparent;
+		color: var(--color-text-muted);
+		cursor: pointer;
+		font-size: var(--text-sm);
+		padding: 0 4px;
 	}
 
 	/* VS Code-style workspace: Lean/English on left, full-height Proof Context + Diagnostics on right */

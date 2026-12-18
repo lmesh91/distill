@@ -70,7 +70,7 @@ Throws a clear mathematical error if the fact is absent or cannot be justified f
 def resolveCitedFact (stx : Syntax) (allowRfl : Bool := true) : TacticM ResolvedFact := withMainContext do
   -- Allow postponing polymorphic typeclass instances (e.g. `∅` in `x ∈ ∅`) so matching against
   -- a concrete local hypothesis `hx : x ∈ (∅ : Set α)` can instantiate the metavariable first.
-  let prop ← Term.elabTermEnsuringType stx (some (mkSort Level.zero)) 
+  let prop ← Term.elabTermEnsuringType stx (some (mkSort Level.zero))
   let lctx ← getLCtx
   -- 1. Direct or projection match against local hypotheses (newest first)
   let mut matched? : Option (Expr × Array FVarId) := none
@@ -100,11 +100,18 @@ where
       restoreState s
       return none
 
-/-- Resolve a phrase (e.g. `"subset"`, `"intersection"`, `"subset property of intersection"`)
-via `Distill.Core.Registry` first, then Lean's environment, recording hover info in `InfoTree`. -/
+/-- Resolve a phrase (e.g. `"subset"`, `"intersection"`, `"set extensionality"`,
+`"set-builder notation"`, `"subset property of intersection"`) via `Distill.Core.Registry` first,
+then Lean's environment, recording hover info in `InfoTree`. -/
 def resolvePhraseDecl (stx : Syntax) (phrase : String) : TacticM (Name × ConceptKind) := do
   let env ← getEnv
-  if let some entry := findByPhrase? env phrase then
+  let norm := phrase.trimAscii.toString.toLower
+  -- Standard textbook aliases for core set concepts
+  let lookupPhrase :=
+    if norm == "set extensionality" then "extensionality"
+    else if norm == "set-builder notation" || norm == "set builder notation" || norm == "set-builder" then "set"
+    else phrase
+  if let some entry := findByPhrase? env lookupPhrase then
     addConstInfo stx entry.declName
     return (entry.declName, entry.kind)
   let trimmed := phrase.trimAscii.toString
@@ -120,18 +127,15 @@ def resolvePhraseDecl (stx : Syntax) (phrase : String) : TacticM (Name × Concep
 /-- Expand a definition together with standard set/container typeclass projections so both
 built-in and user-extended `@[distill_name]` definitions unfold cleanly. -/
 private def expandUnfoldNames (declName : Name) : List Name :=
-  let base :=
-    if declName == `Distill.Set.Subset then
-      [`HasSubset.Subset, `Distill.Set.Subset]
-    else if declName == `Distill.Set.Intersection then
-      [`Inter.inter, `Distill.Set.Intersection, `Membership.mem]
-    else if declName == `Distill.Set.Union then
-      [`Union.union, `Distill.Set.Union, `Membership.mem]
-    else
-      -- Extensible fallback: unfold the user's definition plus common set/membership typeclasses
-      [declName, `Membership.mem, `HasSubset.Subset, `Inter.inter, `Union.union,
-       `SDiff.sdiff, `EmptyCollection.emptyCollection, `Compl.compl]
-  base
+  if declName == `Distill.Set.Subset then
+    [`HasSubset.Subset, `Distill.Set.Subset]
+  else if declName == `Distill.Set.Intersection then
+    [`Inter.inter, `Distill.Set.Intersection, `Membership.mem]
+  else if declName == `Distill.Set.Union then
+    [`Union.union, `Distill.Set.Union, `Membership.mem]
+  else
+    [declName, `Membership.mem, `HasSubset.Subset, `Inter.inter, `Union.union,
+     `SDiff.sdiff, `EmptyCollection.emptyCollection, `Compl.compl]
 
 /-- Typeclass heads associated with a definition (used for relevance auditing of cited reasons). -/
 private def associatedHeads (declName : Name) : Array Name :=
@@ -147,7 +151,7 @@ private def runDeterministicCloser (factExprs : Array Expr) (reason : ResolvedRe
   let savedGoals ← getGoals
   setGoals [mvarId]
   try
-    -- Strategy 1: Direct application / exact / conjunction / disjunction / False.elim on cited facts
+    -- Strategy 1: Direct application / exact / conjunction / disjunction / Exists / False.elim on cited facts
     let closed ← tryDirectProof factExprs reason mvarId
     if closed then
       let pf ← instantiateMVars (.mvar mvarId)
@@ -199,9 +203,9 @@ private def runDeterministicCloser (factExprs : Array Expr) (reason : ResolvedRe
         setGoals subgoals
         for sg in subgoals do
           setGoals [sg]
-          let ok ← tryDirectProof factExprs .none sg
+          let ok ← tryDirectProof allFactExprs .none sg
           if !ok then
-            evalTactic (← `(tactic| assumption))
+            evalTactic (← `(tactic| first | assumption | grind))
         setGoals []
       catch _ =>
         restoreState s
@@ -217,9 +221,24 @@ private def runDeterministicCloser (factExprs : Array Expr) (reason : ResolvedRe
         catch _ =>
           restoreState s
           try
-            evalTactic (← `(tactic| first | assumption | rfl | (left; assumption) | (right; assumption) | (constructor <;> assumption) | (intro _ h; exact h) | (exfalso; assumption)))
+            evalTactic (← `(tactic| (try dsimp only [HasSubset.Subset, Inter.inter, Union.union, Membership.mem] at *); first | grind | assumption | rfl | (left; assumption) | (right; assumption) | (constructor <;> assumption) | (intro _ h; exact h) | (exfalso; assumption)))
           catch _ =>
-            throwError "could not establish the claimed step from the given facts"
+            restoreState s
+            -- Try `Set.ext` when closing a set equality from established mutual inclusions
+            let sExt ← saveState
+            try
+              let cur2 ← getMainGoal
+              let subgoals ← cur2.apply (← mkConstWithFreshMVarLevels `Distill.Set.ext)
+              setGoals subgoals
+              for sg in subgoals do
+                setGoals [sg]
+                let ok2 ← tryDirectProof allFactExprs .none sg
+                if !ok2 then
+                  evalTactic (← `(tactic| first | assumption | grind))
+              setGoals []
+            catch _ =>
+              restoreState sExt
+              throwError "could not establish the claimed step from the given facts"
 
     let pf ← instantiateMVars (.mvar mvarId)
     if pf.hasExprMVar || pf.hasSorry then
@@ -230,8 +249,8 @@ private def runDeterministicCloser (factExprs : Array Expr) (reason : ResolvedRe
     setGoals savedGoals
     throw e
 where
-  /-- Fast, exact proof attempts for common set-theory & propositional steps. -/
-  tryDirectProof (factExprs : Array Expr) (reason : ResolvedReason) (g : MVarId) : TacticM Bool :=
+  /-- Fast, exact proof attempts for common set-theory, existential & propositional steps. -/
+  tryDirectProof (factExprs : Array Expr) (reason : ResolvedReason) (g : MVarId) (fuel : Nat := 2) : TacticM Bool :=
     g.withContext do
       let target ← g.getType
       -- 1. Single cited fact matches directly or derives `False.elim` (e.g. `x ∈ ∅`)
@@ -315,7 +334,43 @@ where
               return true
         catch _ => pure ()
         restoreState s
+      -- 6. Existential introduction from local witnesses and facts (`∃ x, P x` or `(∃ x, P x) ∧ (∃ y, Q y)`)
+      let tgtWhnf ← whnf target
+      if tgtWhnf.isAppOfArity ``Exists 2 then
+        let lctx ← getLCtx
+        for decl in lctx.decls.toList.reverse.filterMap id do
+          if !decl.isImplementationDetail && !(← isProp decl.type) then
+            let w := mkFVar decl.fvarId
+            for fe in factExprs do
+              let s ← saveState
+              try
+                let cand ← mkAppM ``Exists.intro #[w, fe]
+                if ← isDefEq (← inferType cand) target then
+                  let cand ← instantiateMVars cand
+                  if !cand.hasExprMVar then
+                    g.assign cand
+                    return true
+              catch _ => pure ()
+              restoreState s
+      if h : fuel > 0 then if tgtWhnf.isAppOfArity ``And 2 then
+        let lhs := tgtWhnf.appFn!.appArg!
+        let rhs := tgtWhnf.appArg!
+        if (← whnf lhs).isAppOfArity ``Exists 2 || (← whnf rhs).isAppOfArity ``Exists 2 then
+          let s ← saveState
+          try
+            let mL ← mkFreshExprMVar lhs
+            let mR ← mkFreshExprMVar rhs
+            let okL ← tryDirectProof factExprs .none mL.mvarId! (fuel - 1)
+            let okR ← tryDirectProof factExprs .none mR.mvarId! (fuel - 1)
+            if okL && okR then
+              let cand ← mkAppM ``And.intro #[← instantiateMVars mL, ← instantiateMVars mR]
+              if !cand.hasExprMVar then
+                g.assign cand
+                return true
+          catch _ => pure ()
+          restoreState s
       return false
+  termination_by fuel
 
 /-- Synthesize a proof of `claimType` from `facts` and `reason`, enforcing Condition 4 (`must_use`):
 - Absent/false cited facts already threw an error in `resolveCitedFact`.
@@ -373,8 +428,6 @@ where
       for f in facts do
         relevantConsts := relevantConsts ++ f.prop.getUsedConstants
       let isRelevant := heads.any (relevantConsts.contains ·)
-      -- Only warn for definitions with known specific typeclass heads (avoids false positives on
-      -- custom user definitions accessed solely via a typeclass instance like `SDiff.sdiff`)
       if !isRelevant && heads.size > 1 then
         logWarningAt rStx
           m!"cited definition '{declName}' was not used to justify '{← ppExpr claimType}'"

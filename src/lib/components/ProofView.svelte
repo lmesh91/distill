@@ -2,6 +2,11 @@
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import RichText from '$lib/components/RichText.svelte';
 	import ProofStepNode from '$lib/components/ProofStepNode.svelte';
+	import {
+		reconcileSteps,
+		type ReconcilableStep,
+		type ReconciledStep
+	} from '$lib/document/reconcile';
 	import type {
 		AtomInfo,
 		AtomKind,
@@ -25,6 +30,7 @@
 		headingId,
 		onhoverSpans,
 		onselectStep,
+		onconvertStep,
 		onscrollLine,
 		resolveAtom,
 		expandStep,
@@ -40,7 +46,12 @@
 		heading?: string;
 		headingId?: string;
 		onhoverSpans?: (spans: RpcSpan[]) => void;
-		onselectStep?: (step: InteractiveStep, declName: string) => void;
+		onselectStep?: (step: InteractiveStep, declName: string, stableStepId: string) => void;
+		onconvertStep?: (
+			declName: string,
+			serverStepId: string,
+			targetMode: 'english' | 'lean'
+		) => void;
 		onscrollLine?: (line: number) => void;
 		resolveAtom?: (kind: AtomKind, leanName: string, title: string) => Promise<AtomInfo | null>;
 		expandStep?: (declName: string, stepId: string) => Promise<InteractiveStep[]>;
@@ -51,20 +62,82 @@
 	let collapsedIds = new SvelteSet<string>();
 	let expandedDetails = new SvelteMap<string, InteractiveStep[]>();
 	let loadingDetails = new SvelteSet<string>();
+	let stableIdMap = new SvelteMap<string, string>();
 	let suppressScrollEmitUntil = 0;
 
-	// Clear cached expansions when the inspection document changes
+	type StepRec = ReconcilableStep & { raw: InteractiveStep };
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity
+	let prevReconciledByDecl = new Map<string, ReconciledStep<StepRec>[]>();
+	let nextStableCounter = 1;
+
+	function flattenSteps(
+		steps: InteractiveStep[],
+		parentAnchor = '',
+		out: StepRec[] = []
+	): StepRec[] {
+		for (const s of steps) {
+			out.push({
+				id: s.id,
+				anchorHash: s.anchorHash,
+				parentGoalAnchor: parentAnchor || undefined,
+				kind: s.kind,
+				sourceText: s.tactic ?? s.englishSource ?? s.leanSource ?? '',
+				raw: s
+			});
+			if (s.children.length > 0) {
+				flattenSteps(s.children, s.anchorHash ?? s.id, out);
+			}
+		}
+		return out;
+	}
+
+	// Condition 5: Reconcile step IDs across edits so collapsed/expanded UI state stays anchored
 	$effect(() => {
-		void inspection;
+		const insp = inspection;
 		expandedDetails.clear();
 		loadingDetails.clear();
+		if (!insp) {
+			stableIdMap.clear();
+			prevReconciledByDecl.clear();
+			return;
+		}
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity
+		const nextMap = new Map<string, string>();
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity
+		const nextByDecl = new Map<string, ReconciledStep<StepRec>[]>();
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity
+		const validStableIds = new Set<string>();
+		for (const decl of insp.declarations) {
+			const prev = prevReconciledByDecl.get(decl.declName) ?? [];
+			const flat = flattenSteps(decl.steps);
+			const res = reconcileSteps(
+				decl.declName,
+				prev,
+				flat,
+				{ expanded: new Set(collapsedIds), selectedId: selectedStepId },
+				nextStableCounter
+			);
+			nextStableCounter = res.nextCounter;
+			nextByDecl.set(decl.declName, res.steps);
+			for (const r of res.steps) {
+				nextMap.set(r.step.id, r.stableId);
+				validStableIds.add(r.stableId);
+			}
+		}
+		prevReconciledByDecl = nextByDecl;
+		stableIdMap.clear();
+		for (const [k, v] of nextMap) stableIdMap.set(k, v);
+		// Prune collapsed IDs that no longer exist in the document
+		for (const id of [...collapsedIds]) {
+			if (!validStableIds.has(id)) collapsedIds.delete(id);
+		}
 	});
 
-	function collectParentIds(steps: InteractiveStep[], out: string[] = []): string[] {
+	function collectParentStableIds(steps: InteractiveStep[], out: string[] = []): string[] {
 		for (const step of steps) {
 			if (step.children.length > 0) {
-				out.push(step.id);
-				collectParentIds(step.children, out);
+				out.push(stableIdMap.get(step.id) ?? step.id);
+				collectParentStableIds(step.children, out);
 			}
 		}
 		return out;
@@ -78,30 +151,30 @@
 		if (!inspection) return;
 		const ids: string[] = [];
 		for (const decl of inspection.declarations) {
-			collectParentIds(decl.steps, ids);
+			collectParentStableIds(decl.steps, ids);
 		}
 		collapsedIds.clear();
 		for (const id of ids) collapsedIds.add(id);
 		expandedDetails.clear();
 	}
 
-	function toggleTree(stepId: string) {
-		if (collapsedIds.has(stepId)) collapsedIds.delete(stepId);
-		else collapsedIds.add(stepId);
+	function toggleTree(stableStepId: string) {
+		if (collapsedIds.has(stableStepId)) collapsedIds.delete(stableStepId);
+		else collapsedIds.add(stableStepId);
 	}
 
-	async function toggleDetail(declName: string, stepId: string) {
-		if (expandedDetails.has(stepId)) {
-			expandedDetails.delete(stepId);
+	async function toggleDetail(declName: string, serverStepId: string, stableStepId: string) {
+		if (expandedDetails.has(stableStepId)) {
+			expandedDetails.delete(stableStepId);
 			return;
 		}
-		if (!expandStep || loadingDetails.has(stepId)) return;
-		loadingDetails.add(stepId);
+		if (!expandStep || loadingDetails.has(stableStepId)) return;
+		loadingDetails.add(stableStepId);
 		try {
-			const steps = await expandStep(declName, stepId);
-			expandedDetails.set(stepId, steps);
+			const steps = await expandStep(declName, serverStepId);
+			expandedDetails.set(stableStepId, steps);
 		} finally {
-			loadingDetails.delete(stepId);
+			loadingDetails.delete(stableStepId);
 		}
 	}
 
@@ -205,7 +278,7 @@
 						<div class="decl-title">
 							<span class="decl-role">{decl.role}</span>
 							{#if decl.declName && !decl.declName.startsWith('_example')}
-								<code class="decl-name">{decl.declName}</code>
+								<code class="decl-name" title={decl.declName}>{decl.title || decl.declName}</code>
 							{/if}
 						</div>
 						<span class="verify-badge verify-{badge.kind}">{badge.label}</span>
@@ -220,10 +293,12 @@
 					{#if decl.steps.length > 0}
 						<div class="proof-heading">Proof.</div>
 						<ol class="step-root">
-							{#each decl.steps as step (step.id)}
+							{#each decl.steps as step (stableIdMap.get(step.id) ?? step.id)}
 								<ProofStepNode
 									declName={decl.declName}
 									{step}
+									stableId={stableIdMap.get(step.id) ?? step.id}
+									{stableIdMap}
 									{collapsedIds}
 									{expandedDetails}
 									{loadingDetails}
@@ -233,6 +308,7 @@
 									ontoggleDetail={toggleDetail}
 									{onhoverSpans}
 									{onselectStep}
+									{onconvertStep}
 									{resolveAtom}
 									{theoremLevels}
 								/>

@@ -233,12 +233,19 @@ structure ExpandStepParams where
   stepId : String
   deriving FromJson, ToJson, Repr
 
+private partial def findStepById (steps : Array InteractiveStep) (stepId : String) :
+    Option InteractiveStep := Id.run do
+  for s in steps do
+    if s.id == stepId then return some s
+    if let some hit := findStepById s.children stepId then return some hit
+  return none
+
 def expandStepInTrees (trees : Array InfoTree) (params : ExpandStepParams) :
     IO (Array InteractiveStep) := do
   let insp ← inspectTrees trees
   for d in insp.declarations do
     if d.declName == params.decl then
-      if let some step := d.steps.find? (·.id == params.stepId) then
+      if let some step := findStepById d.steps params.stepId then
         return step.children
   return #[]
 
@@ -269,7 +276,7 @@ def convertStepInTrees (trees : Array InfoTree) (params : ConvertStepParams) :
   let insp ← inspectTrees trees
   for d in insp.declarations do
     if d.declName == params.decl then
-      if let some step := d.steps.find? (·.id == params.stepId) then
+      if let some step := findStepById d.steps params.stepId then
         let span? := step.leanSpans[0]?
         let replacement? :=
           if params.targetMode == "english" then step.englishSource?

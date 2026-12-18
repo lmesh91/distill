@@ -10,6 +10,11 @@ export default defineConfig({
 			'/lean': { target: 'ws://127.0.0.1:8081', ws: true }
 		}
 	},
+	preview: {
+		proxy: {
+			'/lean': { target: 'ws://127.0.0.1:8081', ws: true }
+		}
+	},
 	plugins: [
 		sveltekit({
 			compilerOptions: {
