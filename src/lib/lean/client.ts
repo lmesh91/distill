@@ -45,21 +45,35 @@ export type VerificationSummary = {
 	skippedPasses: string[];
 };
 
+export type StepSourceMode = 'lean' | 'english' | 'mixed';
+
 export type InteractiveStep = {
 	id: string;
+	anchorHash?: string;
 	kind: string;
 	text: TextPart[];
 	leanSpans: RpcSpan[];
 	originRelation: string;
 	nodeIds: number[];
 	tactic?: string | null;
+	sourceMode?: StepSourceMode;
+	englishSource?: string | null;
+	leanSource?: string | null;
 	children: InteractiveStep[];
 	hasExpansion: boolean;
+};
+
+export type ConvertStepResult = {
+	ok: boolean;
+	span?: RpcSpan | null;
+	replacement?: string | null;
+	reason?: string | null;
 };
 
 export type InteractiveDecl = {
 	id: string;
 	declName: string;
+	title?: string | null;
 	role: string;
 	span: RpcSpan;
 	statement?: TextPart[] | null;
@@ -163,12 +177,16 @@ function normalizeTextParts(parts: unknown): TextPart[] {
 function normalizeStep(raw: Record<string, unknown>): InteractiveStep {
 	return {
 		id: String(raw.id ?? ''),
+		anchorHash: typeof raw.anchorHash === 'string' ? raw.anchorHash : undefined,
 		kind: String(raw.kind ?? ''),
 		text: normalizeTextParts(raw.text),
 		leanSpans: Array.isArray(raw.leanSpans) ? (raw.leanSpans as RpcSpan[]) : [],
 		originRelation: String(raw.originRelation ?? 'direct'),
 		nodeIds: Array.isArray(raw.nodeIds) ? (raw.nodeIds as number[]) : [],
 		tactic: (raw['tactic?'] ?? raw.tactic ?? null) as string | null,
+		sourceMode: (raw.sourceMode as StepSourceMode | undefined) ?? 'lean',
+		englishSource: (raw['englishSource?'] ?? raw.englishSource ?? null) as string | null,
+		leanSource: (raw['leanSource?'] ?? raw.leanSource ?? null) as string | null,
 		children: Array.isArray(raw.children)
 			? raw.children.map((c) => normalizeStep(c as Record<string, unknown>))
 			: [],
@@ -184,6 +202,7 @@ function normalizeInspection(raw: Record<string, unknown>): DocumentInspection {
 				return {
 					id: String(obj.id ?? ''),
 					declName: String(obj.declName ?? ''),
+					title: (obj['title?'] ?? obj.title ?? null) as string | null,
 					role: String(obj.role ?? 'Theorem'),
 					span: obj.span as RpcSpan,
 					statement: rawStmt ? normalizeTextParts(rawStmt) : null,
@@ -510,6 +529,25 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 			const steps = raw.map((s) => normalizeStep(s as Record<string, unknown>));
 			expansionCache.set(key, steps);
 			return steps;
+		},
+		/** Per-step bidirectional conversion (`english` or `lean`) via `Distill.convertStep`. */
+		async convertStep(
+			decl: string,
+			stepId: string,
+			targetMode: 'english' | 'lean'
+		): Promise<ConvertStepResult | null> {
+			const raw = await rpcCall<Record<string, unknown>>('Distill.convertStep', {
+				decl,
+				stepId,
+				targetMode
+			});
+			if (!raw) return null;
+			return {
+				ok: Boolean(raw.ok),
+				span: (raw['span?'] ?? raw.span ?? null) as RpcSpan | null,
+				replacement: (raw['replacement?'] ?? raw.replacement ?? null) as string | null,
+				reason: (raw['reason?'] ?? raw.reason ?? null) as string | null
+			};
 		},
 		dispose() {
 			if (disposed) return;

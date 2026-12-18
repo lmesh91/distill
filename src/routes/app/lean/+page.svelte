@@ -21,6 +21,38 @@
 
 	const SAMPLES: Sample[] = [
 		{
+			id: 'distill-english',
+			label: 'English: subset property of intersection',
+			code: `import Distill
+open Distill Distill.English
+
+distill theorem subset property of intersection
+  Let A, B, and C be sets.
+  Suppose that C ⊆ A and C ⊆ B.
+  Then C ⊆ A ∩ B.
+proof
+  By the definition of subset, it suffices to show that if x ∈ C, x ∈ A ∩ B.
+  Let x ∈ C.
+  Because C ⊆ A and x ∈ C, we have that x ∈ A by the definition of subset.
+  Similarly, because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset.
+  Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection.
+`
+		},
+		{
+			id: 'mixed-language',
+			label: 'Mixed English + Lean proof',
+			code: `import Distill
+open Distill Distill.English
+
+theorem mixed_subset_inter {A B C : Set α} (hCA : C ⊆ A) (hCB : C ⊆ B) : C ⊆ A ∩ B := by
+  By the definition of subset, it suffices to show that if x ∈ C, x ∈ A ∩ B.
+  intro x hx
+  Because C ⊆ A and x ∈ C, we have that x ∈ A by the definition of subset.
+  have hb : x ∈ B := hCB x hx
+  Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection.
+`
+		},
+		{
 			id: 'set-union',
 			label: 'Set theory: union & subset',
 			code: `import Distill
@@ -83,6 +115,7 @@ theorem two_plus_two : 2 + 2 = 4 := by
 	let selectedSample = $state(SAMPLES[0].id);
 	let code = $state(SAMPLES[0].code);
 	let langMode = $state<'both' | 'english' | 'lean'>('both');
+	let livePreview = $state(true);
 	let status = $state('Connecting…');
 	let diagnostics = $state<Diagnostic[]>([]);
 	let inspection = $state<DocumentInspection | null>(null);
@@ -225,6 +258,14 @@ theorem two_plus_two : 2 + 2 = 4 := by
 					Lean
 				</button>
 			</div>
+			<button
+				type="button"
+				class="btn btn-secondary"
+				aria-pressed={livePreview}
+				onclick={() => (livePreview = !livePreview)}
+			>
+				{livePreview ? 'Live Preview: On' : 'Live Preview: Off'}
+			</button>
 		</div>
 	</header>
 
@@ -241,6 +282,7 @@ theorem two_plus_two : 2 + 2 = 4 := by
 				<LeanEditor
 					bind:this={leanEditor}
 					bind:value={code}
+					{livePreview}
 					{highlightedSpans}
 					onstatus={(nextStatus) => (status = nextStatus)}
 					ondiagnostics={(nextDiags) => (diagnostics = nextDiags)}

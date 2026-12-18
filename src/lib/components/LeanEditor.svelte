@@ -12,6 +12,7 @@
 		type DocumentInspection,
 		type GoalAtResult,
 		type InteractiveStep,
+		type ConvertStepResult,
 		type LineTranslation,
 		type RpcSpan
 	} from '$lib/lean/client';
@@ -23,6 +24,7 @@
 		setSemanticTokens
 	} from '$lib/lean/semanticHighlight';
 	import { leanUnicode } from '$lib/lean/unicode';
+	import { livePreviewCompartment, livePreviewExtension } from '$lib/editor/livePreview';
 	import { changeKeepsLines, nearestFreeLine } from '$lib/levels/lockedLines';
 
 	let {
@@ -35,9 +37,12 @@
 		onscrollline,
 		highlightedSpans = [],
 		lockedLines = [],
+		livePreview = false,
 		titleBar
 	}: {
 		value?: string;
+		/** Enable Obsidian-style Live Preview (theorem callouts + cursor-reveal KaTeX). */
+		livePreview?: boolean;
 		/** 1-based lines of `value` the user can't edit, tracked as lines are added around them */
 		lockedLines?: number[];
 		/** Spans highlighted from the English proof view (hover/selection). */
@@ -184,6 +189,7 @@
 				// syntax colors (#69), from the --color-code-* tokens so they follow the theme
 				lean(),
 				leanUnicode(),
+				livePreviewCompartment.of(livePreviewExtension(livePreview)),
 				leanDiagnostics(),
 				leanSemanticHighlight(),
 				locked,
@@ -308,6 +314,26 @@
 		return runtime ? runtime.expandStep(decl, stepId) : Promise.resolve([]);
 	}
 
+	export function convertStep(
+		decl: string,
+		stepId: string,
+		targetMode: 'english' | 'lean'
+	): Promise<ConvertStepResult | null> {
+		return runtime ? runtime.convertStep(decl, stepId, targetMode) : Promise.resolve(null);
+	}
+
+	/** Replace a 0-based `RpcSpan` in-place in the CodeMirror document (preserves undo history). */
+	export function replaceSpan(span: RpcSpan, replacement: string): boolean {
+		if (!editor) return false;
+		const doc = editor.state.doc;
+		const startLine = doc.line(Math.min(Math.max(span.startLine + 1, 1), doc.lines));
+		const endLine = doc.line(Math.min(Math.max(span.endLine + 1, 1), doc.lines));
+		const from = startLine.from + Math.min(Math.max(span.startChar, 0), startLine.length);
+		const to = endLine.from + Math.min(Math.max(span.endChar, 0), endLine.length);
+		editor.dispatch({ changes: { from, to, insert: replacement } });
+		return true;
+	}
+
 	// parent-driven updates use the same Lean session
 	$effect(() => {
 		const nextValue = value;
@@ -326,6 +352,16 @@
 		const spans = highlightedSpans;
 		if (editor) {
 			editor.dispatch({ effects: setHighlightedSpans.of(spans) });
+		}
+	});
+
+	// toggle Obsidian-style Live Preview via Compartment without recreating the editor
+	$effect(() => {
+		const enabled = livePreview;
+		if (editor) {
+			editor.dispatch({
+				effects: livePreviewCompartment.reconfigure(livePreviewExtension(enabled))
+			});
 		}
 	});
 </script>

@@ -1,0 +1,141 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { reconcileSteps, type ReconcilableStep, type StepUIState } from './reconcile.ts';
+
+function mkStep(
+	idx: number,
+	kind: string,
+	sourceText: string,
+	goalFingerprint: string,
+	anchorHash: string,
+	parentGoalAnchor = 'root'
+): ReconcilableStep {
+	return {
+		id: `step:subset_inter:${idx}`,
+		kind,
+		sourceText,
+		goalFingerprint,
+		anchorHash,
+		parentGoalAnchor
+	};
+}
+
+test('Condition 5: inserting a step at the top preserves all existing DocumentIds and UI state', () => {
+	const s0 = mkStep(0, 'intro', 'intro x hx', 'C ⊆ A ∩ B', 'a100');
+	const s1 = mkStep(1, 'have', 'have ha : x ∈ A := hCA x hx', 'x ∈ A ∩ B', 'a200');
+	const s2 = mkStep(2, 'close', 'exact ⟨ha, hb⟩', 'x ∈ A ∩ B', 'a300');
+
+	const init = reconcileSteps('subset_inter', [], [s0, s1, s2]);
+	const [id0, id1, id2] = init.steps.map((s) => s.stableId);
+	const ui: StepUIState = { expanded: new Set([id1]), selectedId: id2 };
+
+	// Insert a new step BEFORE s0 (positional IDs all shift by +1!)
+	const inserted = mkStep(
+		0,
+		'step',
+		'By the definition of subset, it suffices to show that if x ∈ C, x ∈ A ∩ B.',
+		'C ⊆ A ∩ B',
+		'a050'
+	);
+	const shifted0 = { ...s0, id: 'step:subset_inter:1' };
+	const shifted1 = { ...s1, id: 'step:subset_inter:2' };
+	const shifted2 = { ...s2, id: 'step:subset_inter:3' };
+
+	const after = reconcileSteps(
+		'subset_inter',
+		init.steps,
+		[inserted, shifted0, shifted1, shifted2],
+		ui,
+		init.nextCounter
+	);
+
+	assert.equal(after.steps[0].matchKind, 'inserted');
+	assert.notEqual(after.steps[0].stableId, id0);
+	assert.equal(after.steps[1].stableId, id0);
+	assert.equal(after.steps[2].stableId, id1);
+	assert.equal(after.steps[3].stableId, id2);
+	assert.deepEqual([...after.uiState.expanded], [id1]);
+	assert.equal(after.uiState.selectedId, id2);
+});
+
+test('Condition 5: deleting a step prunes only its UI state and preserves all remaining steps', () => {
+	const s0 = mkStep(0, 'intro', 'intro x hx', 'C ⊆ A ∩ B', 'a100');
+	const s1 = mkStep(1, 'have', 'have ha : x ∈ A := hCA x hx', 'x ∈ A ∩ B', 'a200');
+	const s2 = mkStep(2, 'have', 'have hb : x ∈ B := hCB x hx', 'x ∈ A ∩ B', 'a250');
+	const s3 = mkStep(3, 'close', 'exact ⟨ha, hb⟩', 'x ∈ A ∩ B', 'a300');
+
+	const init = reconcileSteps('subset_inter', [], [s0, s1, s2, s3]);
+	const [id0, id1, id2, id3] = init.steps.map((s) => s.stableId);
+	const ui: StepUIState = { expanded: new Set([id1, id2]), selectedId: id1 };
+
+	// Delete s1
+	const after = reconcileSteps('subset_inter', init.steps, [s0, s2, s3], ui, init.nextCounter);
+	assert.deepEqual(
+		after.steps.map((s) => s.stableId),
+		[id0, id2, id3]
+	);
+	assert.deepEqual([...after.uiState.expanded], [id2]);
+	assert.equal(after.uiState.selectedId, null);
+});
+
+test('Condition 5: editing a step in place (or converting Lean <-> English) preserves its DocumentId', () => {
+	const s0 = mkStep(0, 'intro', 'intro x hx', 'C ⊆ A ∩ B', 'a100');
+	const s1 = mkStep(1, 'have', 'have ha : x ∈ A := hCA x hx', 'x ∈ A ∩ B', 'a200');
+	const s2 = mkStep(2, 'close', 'exact ⟨ha, hb⟩', 'x ∈ A ∩ B', 'a300');
+
+	const init = reconcileSteps('subset_inter', [], [s0, s1, s2]);
+	const [id0, id1, id2] = init.steps.map((s) => s.stableId);
+	const ui: StepUIState = { expanded: new Set([id1]), selectedId: id1 };
+
+	// Convert s1 from Lean to English (anchorHash changes, same kind & goalFingerprint)
+	const s1English = mkStep(
+		1,
+		'have',
+		'Because C ⊆ A and x ∈ C, we have that x ∈ A by the definition of subset.',
+		'x ∈ A ∩ B',
+		'a201_eng'
+	);
+
+	const after = reconcileSteps(
+		'subset_inter',
+		init.steps,
+		[s0, s1English, s2],
+		ui,
+		init.nextCounter
+	);
+	assert.deepEqual(
+		after.steps.map((s) => s.stableId),
+		[id0, id1, id2]
+	);
+	assert.equal(after.steps[1].matchKind, 'edited');
+	assert.deepEqual([...after.uiState.expanded], [id1]);
+	assert.equal(after.uiState.selectedId, id1);
+});
+
+test('Condition 5: repeated identical steps in different branches stay distinct', () => {
+	const b1 = mkStep(0, 'close', 'exact hx', 'x ∈ A', 'a999', 'branch_left');
+	const b2 = mkStep(1, 'close', 'exact hx', 'x ∈ A', 'a999', 'branch_right');
+
+	const init = reconcileSteps('cases_thm', [], [b1, b2]);
+	const [idLeft, idRight] = init.steps.map((s) => s.stableId);
+	assert.notEqual(idLeft, idRight);
+
+	// Delete left branch; right branch must keep idRight
+	const after = reconcileSteps('cases_thm', init.steps, [b2], { expanded: new Set([idRight]), selectedId: idRight }, init.nextCounter);
+	assert.equal(after.steps[0].stableId, idRight);
+	assert.equal(after.uiState.selectedId, idRight);
+});
+
+test('Condition 5: re-running reconciliation on unchanged steps is an exact identity map', () => {
+	const steps = [
+		mkStep(0, 'intro', 'intro x hx', 'A ⊆ A', 'a1'),
+		mkStep(1, 'close', 'exact hx', 'x ∈ A', 'a2')
+	];
+	const first = reconcileSteps('subset_rfl', [], steps);
+	const second = reconcileSteps('subset_rfl', first.steps, steps, first.uiState, first.nextCounter);
+	assert.deepEqual(
+		second.steps.map((s) => s.stableId),
+		first.steps.map((s) => s.stableId)
+	);
+	assert.ok(second.steps.every((s) => s.matchKind === 'exact'));
+});
