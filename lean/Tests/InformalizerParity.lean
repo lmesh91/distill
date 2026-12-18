@@ -1,37 +1,28 @@
 import Lean
 import Distill.Definitions.Sets
-import Distill.English.Statement
+import Distill.English
 import Distill.Informalize
-import Distill.Informalizer.Pipeline
 
 /-!
-# Condition 3 Parity Test & Semantic Round-Trip Verification
+# Condition 3 Demo Parity & Semantic Round-Trip Verification
 
-Runs BOTH the legacy `Distill.Informalizer` and the new `Distill.Informalize` across all 6
-`/app/levels` demo theorems in `Distill/Levels/Demo.lean`:
-- `subset_rfl`
-- `inter_subset_left`
-- `inter_subset_right`
-- `subset_inter`
-- `inter_subset_inter_comm`
-- `inter_comm`
-
-Also verifies semantic round-trip: informalizing `subset_inter` (Lean → `Distill.English`) and
-re-elaborating the emitted `Distill.English` source back into Lean succeeds with 0 errors and
-0 sorry.
+Verifies `Distill.Informalize` across all 6 `/app/levels` demo theorems in `Distill/Levels/Demo.lean`
+(`subset_rfl`, `inter_subset_left`, `inter_subset_right`, `subset_inter`, `inter_subset_inter_comm`,
+`inter_comm`) and checks full semantic round-trip (Lean → `Distill.English` → standalone `lean`
+compiler) with 0 errors and 0 sorry.
 -/
 
 namespace Distill.Tests.InformalizerParity
 
 open Lean Elab Distill.Core
 
-private def expectedDemos : List String := [
-  "Distill.Levels.Demo.subset_rfl",
-  "Distill.Levels.Demo.inter_subset_left",
-  "Distill.Levels.Demo.inter_subset_right",
-  "Distill.Levels.Demo.subset_inter",
-  "Distill.Levels.Demo.inter_subset_inter_comm",
-  "Distill.Levels.Demo.inter_comm"
+private def expectedDemos : List (String × Nat) := [
+  ("Distill.Levels.Demo.subset_rfl", 2),
+  ("Distill.Levels.Demo.inter_subset_left", 3),
+  ("Distill.Levels.Demo.inter_subset_right", 2),
+  ("Distill.Levels.Demo.subset_inter", 4),
+  ("Distill.Levels.Demo.inter_subset_inter_comm", 3),
+  ("Distill.Levels.Demo.inter_comm", 3)
 ]
 
 private def collectInfoTreesFromSource (src : String) (fileName : String) :
@@ -39,8 +30,6 @@ private def collectInfoTreesFromSource (src : String) (fileName : String) :
   let inputCtx := Parser.mkInputContext src fileName
   let (header, parserState, messages) ← Parser.parseHeader inputCtx
   let (env, messages) ← processHeader header {} messages inputCtx
-  if messages.hasErrors then
-    for m in messages.toList do IO.println s!"[header] {← m.toString}"
   let cmdState := Command.mkState env messages {}
   let cmdState := { cmdState with infoState.enabled := true }
   let s ← IO.processCommands inputCtx parserState cmdState
@@ -48,8 +37,7 @@ private def collectInfoTreesFromSource (src : String) (fileName : String) :
   if hasErrors then
     for m in s.commandState.messages.toList do
       IO.println (← m.toString)
-  let trees := s.commandState.infoState.trees.toArray
-  return (trees, hasErrors)
+  return (s.commandState.infoState.trees.toArray, hasErrors)
 
 #eval show IO Unit from do
   unsafe enableInitializersExecution
@@ -59,14 +47,6 @@ private def collectInfoTreesFromSource (src : String) (fileName : String) :
   if hasErrors then
     throw <| IO.userError "Demo.lean failed to elaborate!"
 
-  -- 1. Run legacy informalizer
-  let mut legacyNames : Array String := #[]
-  for t in trees do
-    let res ← Distill.Informalizer.informalizeTree t
-    for p in res do
-      legacyNames := legacyNames.push (toString p.ir.decl)
-
-  -- 2. Run new Distill.Informalize
   let mut newDecls : Array InteractiveDecl := #[]
   let mut newEngMap : Std.HashMap String String := {}
   for t in trees do
@@ -75,34 +55,29 @@ private def collectInfoTreesFromSource (src : String) (fileName : String) :
       newDecls := newDecls.push decl
       newEngMap := newEngMap.insert decl.declName fullEng
 
-  IO.println s!"Legacy informalizer extracted: {legacyNames.size} decls ({legacyNames})"
-  IO.println s!"New Distill.Informalize extracted: {newDecls.size} decls ({newDecls.map (·.declName)})"
-
-  -- 3. Verify all 6 demo theorems present, verified, non-empty statement/steps/anchors
-  for name in expectedDemos do
+  for (name, expectedSteps) in expectedDemos do
     let some decl := newDecls.find? (·.declName == name)
       | throw <| IO.userError s!"PARITY FAILURE: missing demo theorem {name}"
     if decl.verification.status != .verified then
-      throw <| IO.userError s!"PARITY FAILURE: {name} status is {repr decl.verification.status}, expected verified"
+      throw <| IO.userError s!"PARITY FAILURE: {name} status is {repr decl.verification.status}"
     if decl.statement?.isNone then
       throw <| IO.userError s!"PARITY FAILURE: {name} missing statement"
-    if decl.steps.isEmpty then
-      throw <| IO.userError s!"PARITY FAILURE: {name} has 0 steps"
+    if decl.steps.size != expectedSteps then
+      throw <| IO.userError s!"PARITY FAILURE: {name} expected {expectedSteps} steps, got {decl.steps.size}"
     for s in decl.steps do
       if s.anchorHash.isEmpty then
         throw <| IO.userError s!"PARITY FAILURE: {name} step {s.id} missing anchorHash"
       if s.englishSource?.isNone then
         throw <| IO.userError s!"PARITY FAILURE: {name} step {s.id} missing englishSource?"
-    IO.println s!"  [OK] {name}: {decl.steps.size} steps, status=verified"
 
-  -- 4. Semantic Round-Trip Test: Lean -> Distill.English -> Lean via standalone `lean` compiler
+  -- Semantic Round-Trip Verification via standalone `lean` compiler
   for rtName in ["Distill.Levels.Demo.subset_rfl", "Distill.Levels.Demo.inter_subset_left",
                  "Distill.Levels.Demo.inter_subset_right", "Distill.Levels.Demo.subset_inter"] do
     let some engBody := newEngMap[rtName]?
       | throw <| IO.userError s!"Round-trip missing English for {rtName}"
     let rtSrc :=
       "import Distill.Definitions.Sets\n" ++
-      "import Distill.English.Statement\n" ++
+      "import Distill.English\n" ++
       "open Distill Distill.English\n\n" ++
       engBody ++ "\n"
     let tmpPath := s!"/tmp/distill_rt_{rtName.replace "." "_"}.lean"
@@ -110,9 +85,8 @@ private def collectInfoTreesFromSource (src : String) (fileName : String) :
     let res ← IO.Process.output { cmd := "lean", args := #[tmpPath] }
     try IO.FS.removeFile tmpPath catch _ => pure ()
     if res.exitCode != 0 then
-      throw <| IO.userError s!"ROUND-TRIP FAILURE for {rtName}!\nGenerated English:\n{engBody}\nLean output:\n{res.stdout}\n{res.stderr}"
-    IO.println s!"  [ROUND-TRIP OK] {rtName} -> Distill.English -> Lean verified (0 errors)!"
+      throw <| IO.userError s!"ROUND-TRIP FAILURE for {rtName}!\n{engBody}\n{res.stdout}\n{res.stderr}"
 
-  IO.println "CONDITION 3 PARITY GATE PASSED: All 6 /app/levels demos + semantic round-trips verified!"
+  IO.println "DEMO PARITY & ROUND-TRIP SUITE PASSED (6/6 demos, 4/4 round-trips verified)."
 
 end Distill.Tests.InformalizerParity
