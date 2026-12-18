@@ -243,7 +243,10 @@ private def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
 @[tactic dtSinceDirect] def elabDtSinceDirect : Tactic := fun stx =>
   elabForwardStep (extractFactList stx[2]) stx[4] stx[5]
 
-@[tactic dtHaveDirect] def elabDtHaveDirect : Tactic := fun stx =>
+@[tactic dtWeHave] def elabDtWeHave : Tactic := fun stx =>
+  elabForwardStep #[] stx[3] stx[4]
+
+@[tactic dtTherefore] def elabDtTherefore : Tactic := fun stx =>
   elabForwardStep #[] stx[1] stx[2]
 
 end Distill.English

@@ -224,9 +224,14 @@ scoped syntax (name := dtSinceDirect)
   distill_fact_list ", "
   distill_prop (distill_reason)? distillPeriod : tactic
 
-/-- `We have P by ... .` / `Therefore P by ... .` -/
-scoped syntax (name := dtHaveDirect)
-  ("We " ("have " <|> "conclude ") (&"that ")? <|> "Therefore, " <|> "Therefore " <|> "Hence, " <|> "Hence ")
+/-- `We have [that] P [by ...].` -/
+scoped syntax (name := dtWeHave)
+  "We " ("have " <|> "conclude ") (&"that ")?
+  distill_prop (distill_reason)? distillPeriod : tactic
+
+/-- `Therefore[,] P [by ...].` / `Hence[,] P [by ...].` -/
+scoped syntax (name := dtTherefore)
+  ("Therefore, " <|> "Therefore " <|> "Hence, " <|> "Hence ")
   distill_prop (distill_reason)? distillPeriod : tactic
 
 end Distill.English
