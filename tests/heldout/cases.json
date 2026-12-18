@@ -1,0 +1,452 @@
+{
+  "schema_version": "1.0.0",
+  "frozen": true,
+  "description": "Independent frozen held-out test set for Distill covering the demo set-theory universe (Sets.lean + Demo.lean).",
+  "reference_file": "ReferenceProofs.lean",
+  "reference_namespace": "Distill.Heldout",
+  "valid_theorems": [
+    {
+      "id": "subset_trans",
+      "title": "Transitivity of Subset",
+      "lean_ref": "subset_trans",
+      "lean_statement": "theorem subset_trans {A B C : Set α} (hAB : A ⊆ B) (hBC : B ⊆ C) : A ⊆ C",
+      "english_statement": "For any sets A, B, and C, if A ⊆ B and B ⊆ C, then A ⊆ C.",
+      "english_proof": "Suppose A ⊆ B and B ⊆ C. Let x be an arbitrary element of A. Since A ⊆ B, we have x ∈ B. Because B ⊆ C, it follows that x ∈ C. Since x was arbitrary, we conclude that A ⊆ C.",
+      "concepts": ["subset", "transitivity", "implication"]
+    },
+    {
+      "id": "subset_union_left",
+      "title": "Left Inclusion into a Union",
+      "lean_ref": "subset_union_left",
+      "lean_statement": "theorem subset_union_left (A B : Set α) : A ⊆ A ∪ B",
+      "english_statement": "For any sets A and B, A ⊆ A ∪ B.",
+      "english_proof": "Take an arbitrary element x ∈ A. By the definition of union, x belongs to A ∪ B whenever x ∈ A or x ∈ B; since x ∈ A holds, we immediately obtain x ∈ A ∪ B. Therefore A ⊆ A ∪ B.",
+      "concepts": ["subset", "union", "disjunction_intro"]
+    },
+    {
+      "id": "subset_union_right",
+      "title": "Right Inclusion into a Union",
+      "lean_ref": "subset_union_right",
+      "lean_statement": "theorem subset_union_right (A B : Set α) : B ⊆ A ∪ B",
+      "english_statement": "For any sets A and B, B ⊆ A ∪ B.",
+      "english_proof": "Let x be any element such that x ∈ B. Then either x ∈ A or x ∈ B holds, which means x ∈ A ∪ B. Hence B ⊆ A ∪ B.",
+      "concepts": ["subset", "union", "disjunction_intro"]
+    },
+    {
+      "id": "union_subset",
+      "title": "Universal Property of Union",
+      "lean_ref": "union_subset",
+      "lean_statement": "theorem union_subset {A B C : Set α} (hAC : A ⊆ C) (hBC : B ⊆ C) : A ∪ B ⊆ C",
+      "english_statement": "For any sets A, B, and C, if A ⊆ C and B ⊆ C, then A ∪ B ⊆ C.",
+      "english_proof": "Assume A ⊆ C and B ⊆ C, and let x ∈ A ∪ B. By definition of union, either x ∈ A or x ∈ B. Case 1: Suppose x ∈ A. Since A ⊆ C, it follows that x ∈ C. Case 2: Suppose x ∈ B. Since B ⊆ C, it follows that x ∈ C. In either case x ∈ C, so A ∪ B ⊆ C.",
+      "concepts": ["subset", "union", "cases"]
+    },
+    {
+      "id": "union_comm",
+      "title": "Commutativity of Union",
+      "lean_ref": "union_comm",
+      "lean_statement": "theorem union_comm (A B : Set α) : A ∪ B = B ∪ A",
+      "english_statement": "For any sets A and B, A ∪ B = B ∪ A.",
+      "english_proof": "We show both inclusions. First, let x ∈ A ∪ B, so x ∈ A or x ∈ B. If x ∈ A, then x ∈ B ∪ A; if x ∈ B, then x ∈ B ∪ A. Thus A ∪ B ⊆ B ∪ A. Conversely, let x ∈ B ∪ A, so x ∈ B or x ∈ A. If x ∈ B, then x ∈ A ∪ B; if x ∈ A, then x ∈ A ∪ B. Thus B ∪ A ⊆ A ∪ B. By extensionality, A ∪ B = B ∪ A.",
+      "concepts": ["set_equality", "ext", "union", "cases"]
+    },
+    {
+      "id": "inter_assoc",
+      "title": "Associativity of Intersection",
+      "lean_ref": "inter_assoc",
+      "lean_statement": "theorem inter_assoc (A B C : Set α) : (A ∩ B) ∩ C = A ∩ (B ∩ C)",
+      "english_statement": "For any sets A, B, and C, (A ∩ B) ∩ C = A ∩ (B ∩ C).",
+      "english_proof": "To prove equality of the two sets, we establish mutual inclusion. For the forward inclusion, let x ∈ (A ∩ B) ∩ C. Then x ∈ A ∩ B and x ∈ C, so x ∈ A, x ∈ B, and x ∈ C. Combining x ∈ B and x ∈ C gives x ∈ B ∩ C, and together with x ∈ A we get x ∈ A ∩ (B ∩ C). For the reverse inclusion, let x ∈ A ∩ (B ∩ C). Then x ∈ A and x ∈ B ∩ C, hence x ∈ B and x ∈ C. From x ∈ A and x ∈ B we obtain x ∈ A ∩ B, and therefore x ∈ (A ∩ B) ∩ C. Thus (A ∩ B) ∩ C = A ∩ (B ∩ C).",
+      "concepts": ["set_equality", "ext", "intersection", "conjunction"]
+    },
+    {
+      "id": "union_assoc",
+      "title": "Associativity of Union",
+      "lean_ref": "union_assoc",
+      "lean_statement": "theorem union_assoc (A B C : Set α) : (A ∪ B) ∪ C = A ∪ (B ∪ C)",
+      "english_statement": "For any sets A, B, and C, (A ∪ B) ∪ C = A ∪ (B ∪ C).",
+      "english_proof": "We prove both inclusions. First, suppose x ∈ (A ∪ B) ∪ C. Then either x ∈ A ∪ B or x ∈ C. If x ∈ A ∪ B, then either x ∈ A, in which case x ∈ A ∪ (B ∪ C), or x ∈ B, in which case x ∈ B ∪ C and hence x ∈ A ∪ (B ∪ C). If x ∈ C, then x ∈ B ∪ C, so again x ∈ A ∪ (B ∪ C). Second, suppose x ∈ A ∪ (B ∪ C). If x ∈ A, then x ∈ A ∪ B and therefore x ∈ (A ∪ B) ∪ C. Otherwise x ∈ B ∪ C, so either x ∈ B (giving x ∈ A ∪ B and thus x ∈ (A ∪ B) ∪ C) or x ∈ C (giving x ∈ (A ∪ B) ∪ C directly). Hence (A ∪ B) ∪ C = A ∪ (B ∪ C).",
+      "concepts": ["set_equality", "ext", "union", "nested_cases"]
+    },
+    {
+      "id": "inter_self",
+      "title": "Idempotence of Intersection",
+      "lean_ref": "inter_self",
+      "lean_statement": "theorem inter_self (A : Set α) : A ∩ A = A",
+      "english_statement": "For every set A, A ∩ A = A.",
+      "english_proof": "We show A ∩ A ⊆ A and A ⊆ A ∩ A. If x ∈ A ∩ A, then by definition of intersection x ∈ A and x ∈ A, so certainly x ∈ A. Conversely, if x ∈ A, then x belongs to both A and A, so x ∈ A ∩ A. Therefore A ∩ A = A.",
+      "concepts": ["set_equality", "ext", "intersection", "idempotence"]
+    },
+    {
+      "id": "union_self",
+      "title": "Idempotence of Union",
+      "lean_ref": "union_self",
+      "lean_statement": "theorem union_self (A : Set α) : A ∪ A = A",
+      "english_statement": "For every set A, A ∪ A = A.",
+      "english_proof": "First, let x ∈ A ∪ A. Then either x ∈ A or x ∈ A; in either case we have x ∈ A, showing A ∪ A ⊆ A. For the opposite inclusion, take any x ∈ A. Since x ∈ A, it follows immediately that x ∈ A ∪ A, so A ⊆ A ∪ A. Combining the two inclusions yields A ∪ A = A.",
+      "concepts": ["set_equality", "ext", "union", "cases", "idempotence"]
+    },
+    {
+      "id": "inter_union_distrib_left",
+      "title": "Distributivity of Intersection over Union",
+      "lean_ref": "inter_union_distrib_left",
+      "lean_statement": "theorem inter_union_distrib_left (A B C : Set α) : A ∩ (B ∪ C) = (A ∩ B) ∪ (A ∩ C)",
+      "english_statement": "For any sets A, B, and C, A ∩ (B ∪ C) = (A ∩ B) ∪ (A ∩ C).",
+      "english_proof": "We establish both inclusions. First, let x ∈ A ∩ (B ∪ C). Then x ∈ A and x ∈ B ∪ C. Because x ∈ B ∪ C, we consider two cases. Case 1: x ∈ B. Together with x ∈ A, this gives x ∈ A ∩ B, so x ∈ (A ∩ B) ∪ (A ∩ C). Case 2: x ∈ C. Together with x ∈ A, this gives x ∈ A ∩ C, so x ∈ (A ∩ B) ∪ (A ∩ C). Conversely, let x ∈ (A ∩ B) ∪ (A ∩ C). If x ∈ A ∩ B, then x ∈ A and x ∈ B, whence x ∈ B ∪ C and thus x ∈ A ∩ (B ∪ C). If x ∈ A ∩ C, then x ∈ A and x ∈ C, whence x ∈ B ∪ C and thus x ∈ A ∩ (B ∪ C). By set extensionality, A ∩ (B ∪ C) = (A ∩ B) ∪ (A ∩ C).",
+      "concepts": ["set_equality", "ext", "intersection", "union", "distributivity", "cases"]
+    },
+    {
+      "id": "union_inter_distrib_left",
+      "title": "Distributivity of Union over Intersection",
+      "lean_ref": "union_inter_distrib_left",
+      "lean_statement": "theorem union_inter_distrib_left (A B C : Set α) : A ∪ (B ∩ C) = (A ∪ B) ∩ (A ∪ C)",
+      "english_statement": "For any sets A, B, and C, A ∪ (B ∩ C) = (A ∪ B) ∩ (A ∪ C).",
+      "english_proof": "We prove equality by double inclusion. Suppose first that x ∈ A ∪ (B ∩ C). If x ∈ A, then x ∈ A ∪ B and x ∈ A ∪ C, so x ∈ (A ∪ B) ∩ (A ∪ C). If instead x ∈ B ∩ C, then x ∈ B and x ∈ C, so again x ∈ A ∪ B and x ∈ A ∪ C, giving x ∈ (A ∪ B) ∩ (A ∪ C). For the reverse inclusion, suppose x ∈ (A ∪ B) ∩ (A ∪ C), so x ∈ A ∪ B and x ∈ A ∪ C. If x ∈ A, then x ∈ A ∪ (B ∩ C) immediately. Otherwise, from x ∈ A ∪ B we must have x ∈ B, and from x ∈ A ∪ C we have either x ∈ A (giving x ∈ A ∪ (B ∩ C)) or x ∈ C (which together with x ∈ B yields x ∈ B ∩ C and hence x ∈ A ∪ (B ∩ C)). Thus A ∪ (B ∩ C) = (A ∪ B) ∩ (A ∪ C).",
+      "concepts": ["set_equality", "ext", "union", "intersection", "distributivity", "nested_cases"]
+    },
+    {
+      "id": "union_inter_absorb",
+      "title": "Absorption Law (Union over Intersection)",
+      "lean_ref": "union_inter_absorb",
+      "lean_statement": "theorem union_inter_absorb (A B : Set α) : A ∪ (A ∩ B) = A",
+      "english_statement": "For any sets A and B, A ∪ (A ∩ B) = A.",
+      "english_proof": "To show A ∪ (A ∩ B) ⊆ A, let x ∈ A ∪ (A ∩ B). Either x ∈ A, in which case we are done, or x ∈ A ∩ B, in which case x ∈ A and x ∈ B so again x ∈ A. To show A ⊆ A ∪ (A ∩ B), let x ∈ A; then clearly x ∈ A ∪ (A ∩ B). Therefore A ∪ (A ∩ B) = A.",
+      "concepts": ["set_equality", "ext", "union", "intersection", "absorption", "cases"]
+    },
+    {
+      "id": "inter_subset_inter",
+      "title": "Monotonicity of Intersection",
+      "lean_ref": "inter_subset_inter",
+      "lean_statement": "theorem inter_subset_inter {A B C D : Set α} (hAC : A ⊆ C) (hBD : B ⊆ D) : A ∩ B ⊆ C ∩ D",
+      "english_statement": "If A ⊆ C and B ⊆ D, then A ∩ B ⊆ C ∩ D.",
+      "english_proof": "Assume A ⊆ C and B ⊆ D. Let x ∈ A ∩ B. By definition of intersection, x ∈ A and x ∈ B. Since A ⊆ C, x ∈ A implies x ∈ C. Since B ⊆ D, x ∈ B implies x ∈ D. Thus x ∈ C and x ∈ D, which means x ∈ C ∩ D. Consequently A ∩ B ⊆ C ∩ D.",
+      "concepts": ["subset", "intersection", "monotonicity"]
+    },
+    {
+      "id": "union_subset_union",
+      "title": "Monotonicity of Union",
+      "lean_ref": "union_subset_union",
+      "lean_statement": "theorem union_subset_union {A B C D : Set α} (hAC : A ⊆ C) (hBD : B ⊆ D) : A ∪ B ⊆ C ∪ D",
+      "english_statement": "If A ⊆ C and B ⊆ D, then A ∪ B ⊆ C ∪ D.",
+      "english_proof": "Suppose A ⊆ C and B ⊆ D, and pick an arbitrary x ∈ A ∪ B. There are two cases. If x ∈ A, then because A ⊆ C we have x ∈ C, and therefore x ∈ C ∪ D. If x ∈ B, then because B ⊆ D we have x ∈ D, and therefore x ∈ C ∪ D. In both cases x ∈ C ∪ D, proving A ∪ B ⊆ C ∪ D.",
+      "concepts": ["subset", "union", "monotonicity", "cases"]
+    },
+    {
+      "id": "subset_iff_union_eq_right",
+      "title": "Subset Characterization via Union",
+      "lean_ref": "subset_iff_union_eq_right",
+      "lean_statement": "theorem subset_iff_union_eq_right {A B : Set α} : A ⊆ B ↔ A ∪ B = B",
+      "english_statement": "For any sets A and B, A ⊆ B if and only if A ∪ B = B.",
+      "english_proof": "We prove both directions of the equivalence. (⇒) Suppose A ⊆ B. To prove A ∪ B = B, we show mutual inclusion. If x ∈ A ∪ B, then either x ∈ A (which implies x ∈ B since A ⊆ B) or x ∈ B; hence A ∪ B ⊆ B. Conversely, if x ∈ B, then x ∈ A ∪ B, so B ⊆ A ∪ B. Thus A ∪ B = B. (⇐) Suppose A ∪ B = B, and let x ∈ A. Then x ∈ A ∪ B. Since A ∪ B = B, it follows that x ∈ B. Therefore A ⊆ B.",
+      "concepts": ["iff", "subset", "set_equality", "union", "rewrite", "cases"]
+    },
+    {
+      "id": "set_builder_inter",
+      "title": "Intersection of Set-Builder Sets",
+      "lean_ref": "set_builder_inter",
+      "lean_statement": "theorem set_builder_inter (P Q : α → Prop) : {x | P x} ∩ {x | Q x} = {x | P x ∧ Q x}",
+      "english_statement": "For any predicates P and Q on α, {x | P x} ∩ {x | Q x} = {x | P x ∧ Q x}.",
+      "english_proof": "We check both inclusions. First, let x ∈ {x | P x} ∩ {x | Q x}. By definition of intersection, x ∈ {x | P x} and x ∈ {x | Q x}, which means P(x) holds and Q(x) holds. Hence P(x) ∧ Q(x), so x ∈ {x | P x ∧ Q x}. Conversely, if x ∈ {x | P x ∧ Q x}, then P(x) and Q(x) both hold, so x ∈ {x | P x} and x ∈ {x | Q x}, giving x ∈ {x | P x} ∩ {x | Q x}. Therefore the two sets are equal.",
+      "concepts": ["set_builder", "set_equality", "intersection", "conjunction"]
+    },
+    {
+      "id": "nonempty_of_subset",
+      "title": "Nonemptiness Propagates Along Subsets",
+      "lean_ref": "nonempty_of_subset",
+      "lean_statement": "theorem nonempty_of_subset {A B : Set α} (hAB : A ⊆ B) (hA : ∃ x, x ∈ A) : ∃ x, x ∈ B",
+      "english_statement": "If A ⊆ B and there exists an element x ∈ A, then there exists an element x ∈ B.",
+      "english_proof": "Suppose A ⊆ B and there exists some element x such that x ∈ A. Fix such a witness x ∈ A. Because A ⊆ B, we obtain x ∈ B. Hence there exists an element belonging to B.",
+      "concepts": ["subset", "existential"]
+    }
+  ],
+  "invalid_pairs": [
+    {
+      "id": "flipped_subset_direction",
+      "title": "Flipped Subset Inclusion Direction",
+      "description": "Reverses the subset inclusion direction (claiming A ⊆ A ∩ B instead of A ∩ B ⊆ A) and attempts to extract x ∈ B from x ∈ A alone.",
+      "valid": {
+        "lean_ref": "pair_flipped_subset_valid",
+        "lean_statement": "theorem pair_flipped_subset_valid (A B : Set α) : A ∩ B ⊆ A",
+        "english_statement": "For any sets A and B, A ∩ B ⊆ A.",
+        "english_proof": "Let x be an arbitrary element and suppose x ∈ A ∩ B. By the definition of intersection, x ∈ A and x ∈ B. In particular, x ∈ A. Therefore A ∩ B ⊆ A."
+      },
+      "invalid": {
+        "lean_statement": "theorem pair_flipped_subset_invalid (A B : Set α) : A ⊆ A ∩ B",
+        "english_statement": "For any sets A and B, A ⊆ A ∩ B.",
+        "english_proof": "Let x be an arbitrary element and suppose x ∈ A. By the definition of intersection, x ∈ A and x ∈ B. In particular, x ∈ A ∩ B. Therefore A ⊆ A ∩ B.",
+        "expected_failure": "math_error"
+      }
+    },
+    {
+      "id": "and_or_confusion",
+      "title": "Confusing Union (∨) with Intersection (∧)",
+      "description": "Treats membership in a union A ∪ B as a conjunction (x ∈ A and x ∈ B) to falsely prove A ∪ B ⊆ A ∩ B.",
+      "valid": {
+        "lean_ref": "pair_and_or_valid",
+        "lean_statement": "theorem pair_and_or_valid (A B : Set α) : A ∩ B ⊆ A ∪ B",
+        "english_statement": "For any sets A and B, A ∩ B ⊆ A ∪ B.",
+        "english_proof": "Let x be an arbitrary element and assume x ∈ A ∩ B. Then x ∈ A and x ∈ B. Since x ∈ A, it follows that x ∈ A ∪ B. Hence A ∩ B ⊆ A ∪ B."
+      },
+      "invalid": {
+        "lean_statement": "theorem pair_and_or_invalid (A B : Set α) : A ∪ B ⊆ A ∩ B",
+        "english_statement": "For any sets A and B, A ∪ B ⊆ A ∩ B.",
+        "english_proof": "Let x be an arbitrary element and assume x ∈ A ∪ B. Then x ∈ A and x ∈ B. Since x ∈ A and x ∈ B, it follows that x ∈ A ∩ B. Hence A ∪ B ⊆ A ∩ B.",
+        "expected_failure": "math_error"
+      }
+    },
+    {
+      "id": "dropped_union_case",
+      "title": "Dropping the Second Case in Union Elimination",
+      "description": "Handles only the x ∈ A branch when eliminating x ∈ A ∪ B and omits the x ∈ B case.",
+      "valid": {
+        "lean_ref": "pair_dropped_case_valid",
+        "lean_statement": "theorem pair_dropped_case_valid {A B C : Set α} (hAC : A ⊆ C) (hBC : B ⊆ C) : A ∪ B ⊆ C",
+        "english_statement": "For any sets A, B, and C, if A ⊆ C and B ⊆ C, then A ∪ B ⊆ C.",
+        "english_proof": "Suppose A ⊆ C and B ⊆ C. Let x ∈ A ∪ B. Then either x ∈ A or x ∈ B. Case 1: If x ∈ A, then since A ⊆ C, we have x ∈ C. Case 2: If x ∈ B, then since B ⊆ C, we have x ∈ C. In both cases x ∈ C, so A ∪ B ⊆ C."
+      },
+      "invalid": {
+        "lean_statement": "theorem pair_dropped_case_invalid {A B C : Set α} (hAC : A ⊆ C) : A ∪ B ⊆ C",
+        "english_statement": "For any sets A, B, and C, if A ⊆ C, then A ∪ B ⊆ C.",
+        "english_proof": "Suppose A ⊆ C. Let x ∈ A ∪ B. Then either x ∈ A or x ∈ B. Case 1: If x ∈ A, then since A ⊆ C, we have x ∈ C. Therefore x ∈ C, so A ∪ B ⊆ C.",
+        "expected_failure": "math_error"
+      }
+    },
+    {
+      "id": "missing_equality_direction",
+      "title": "Missing One Direction of Set Equality",
+      "description": "Proves only A ∩ B ⊆ A and omits the reverse inclusion A ⊆ A ∩ B when claiming A ∩ B = A.",
+      "valid": {
+        "lean_ref": "pair_missing_direction_valid",
+        "lean_statement": "theorem pair_missing_direction_valid {A B : Set α} (hAB : A ⊆ B) : A ∩ B = A",
+        "english_statement": "For any sets A and B, if A ⊆ B, then A ∩ B = A.",
+        "english_proof": "Suppose A ⊆ B. We show both inclusions. First, let x ∈ A ∩ B; then x ∈ A and x ∈ B, so x ∈ A. Second, let x ∈ A; since A ⊆ B, we also have x ∈ B, so x ∈ A ∩ B. Therefore A ∩ B = A."
+      },
+      "invalid": {
+        "lean_statement": "theorem pair_missing_direction_invalid (A B : Set α) : A ∩ B = A",
+        "english_statement": "For any sets A and B, A ∩ B = A.",
+        "english_proof": "We show both inclusions. First, let x ∈ A ∩ B; then x ∈ A and x ∈ B, so x ∈ A. Therefore A ∩ B = A.",
+        "expected_failure": "math_error"
+      }
+    },
+    {
+      "id": "circular_assumption",
+      "title": "Assuming the Conclusion (Circular Reasoning)",
+      "description": "Cites the goal A ⊆ C itself as a justification without having B ⊆ C as a hypothesis.",
+      "valid": {
+        "lean_ref": "pair_circular_valid",
+        "lean_statement": "theorem pair_circular_valid {A B C : Set α} (hAB : A ⊆ B) (hBC : B ⊆ C) : A ⊆ C",
+        "english_statement": "For any sets A, B, and C, if A ⊆ B and B ⊆ C, then A ⊆ C.",
+        "english_proof": "Assume A ⊆ B and B ⊆ C. Take any x ∈ A. Since A ⊆ B, we get x ∈ B. Since B ⊆ C, we get x ∈ C. Thus A ⊆ C."
+      },
+      "invalid": {
+        "lean_statement": "theorem pair_circular_invalid {A B C : Set α} (hAB : A ⊆ B) : A ⊆ C",
+        "english_statement": "For any sets A, B, and C, if A ⊆ B, then A ⊆ C.",
+        "english_proof": "Assume A ⊆ B. Take any x ∈ A. Since A ⊆ B, we get x ∈ B. Since A ⊆ C, we get x ∈ C. Thus A ⊆ C.",
+        "expected_failure": "math_error"
+      }
+    },
+    {
+      "id": "wrong_hypothesis_orientation",
+      "title": "Applying a Subset Hypothesis Backwards",
+      "description": "Given B ⊆ A instead of A ⊆ B, erroneously applies B ⊆ A to x ∈ A to deduce x ∈ B.",
+      "valid": {
+        "lean_ref": "pair_wrong_hypothesis_valid",
+        "lean_statement": "theorem pair_wrong_hypothesis_valid {A B C D : Set α} (hAB : A ⊆ B) (hCD : C ⊆ D) : A ∩ C ⊆ B ∩ D",
+        "english_statement": "If A ⊆ B and C ⊆ D, then A ∩ C ⊆ B ∩ D.",
+        "english_proof": "Suppose A ⊆ B and C ⊆ D. Let x ∈ A ∩ C, so x ∈ A and x ∈ C. Because A ⊆ B, we have x ∈ B. Because C ⊆ D, we have x ∈ D. Hence x ∈ B ∩ D, proving A ∩ C ⊆ B ∩ D."
+      },
+      "invalid": {
+        "lean_statement": "theorem pair_wrong_hypothesis_invalid {A B C D : Set α} (hBA : B ⊆ A) (hCD : C ⊆ D) : A ∩ C ⊆ B ∩ D",
+        "english_statement": "If B ⊆ A and C ⊆ D, then A ∩ C ⊆ B ∩ D.",
+        "english_proof": "Suppose B ⊆ A and C ⊆ D. Let x ∈ A ∩ C, so x ∈ A and x ∈ C. Because B ⊆ A, we have x ∈ B. Because C ⊆ D, we have x ∈ D. Hence x ∈ B ∩ D, proving A ∩ C ⊆ B ∩ D.",
+        "expected_failure": "math_error"
+      }
+    },
+    {
+      "id": "invalid_converse_inter",
+      "title": "Invalid Strengthening from Intersection to Element Membership",
+      "description": "Claims A ∩ B ⊆ C implies A ⊆ C by falsely asserting that x ∈ A implies x ∈ A ∩ B.",
+      "valid": {
+        "lean_ref": "pair_invalid_converse_valid",
+        "lean_statement": "theorem pair_invalid_converse_valid {A B C : Set α} (h : A ∪ B ⊆ C) : A ⊆ C",
+        "english_statement": "If A ∪ B ⊆ C, then A ⊆ C.",
+        "english_proof": "Suppose A ∪ B ⊆ C. Let x ∈ A. Then x ∈ A ∪ B by the definition of union. Since A ∪ B ⊆ C, it follows that x ∈ C. Thus A ⊆ C."
+      },
+      "invalid": {
+        "lean_statement": "theorem pair_invalid_converse_invalid {A B C : Set α} (h : A ∩ B ⊆ C) : A ⊆ C",
+        "english_statement": "If A ∩ B ⊆ C, then A ⊆ C.",
+        "english_proof": "Suppose A ∩ B ⊆ C. Let x ∈ A. Then x ∈ A ∩ B by the definition of intersection. Since A ∩ B ⊆ C, it follows that x ∈ C. Thus A ⊆ C.",
+        "expected_failure": "math_error"
+      }
+    },
+    {
+      "id": "quantifier_conflation",
+      "title": "Conflating Independent Existential Witnesses",
+      "description": "Assumes two separate existential witnesses x ∈ A and y ∈ B can be treated as a single common witness x ∈ A ∩ B.",
+      "valid": {
+        "lean_ref": "pair_quantifier_swap_valid",
+        "lean_statement": "theorem pair_quantifier_swap_valid {A B : Set α} (h : ∃ x, x ∈ A ∩ B) : (∃ x, x ∈ A) ∧ (∃ x, x ∈ B)",
+        "english_statement": "If there exists x ∈ A ∩ B, then there exists x ∈ A and there exists x ∈ B.",
+        "english_proof": "Suppose there exists an element x such that x ∈ A ∩ B. Then x ∈ A and x ∈ B. Using this element x, there exists an element in A and there exists an element in B."
+      },
+      "invalid": {
+        "lean_statement": "theorem pair_quantifier_swap_invalid {A B : Set α} (h : (∃ x, x ∈ A) ∧ (∃ x, x ∈ B)) : ∃ x, x ∈ A ∩ B",
+        "english_statement": "If there exists x ∈ A and there exists x ∈ B, then there exists x ∈ A ∩ B.",
+        "english_proof": "Suppose there exists an element x such that x ∈ A and there exists an element y such that y ∈ B. Then x ∈ A and x ∈ B, so x ∈ A ∩ B. Using this element x, there exists an element in A ∩ B.",
+        "expected_failure": "math_error"
+      }
+    },
+    {
+      "id": "false_distrib_case",
+      "title": "Invalid Inference in One Branch of a Case Split",
+      "description": "In a case split on x ∈ A ∪ B, concludes x ∈ A inside the Case 2 branch where only x ∈ B is known.",
+      "valid": {
+        "lean_ref": "pair_false_distrib_valid",
+        "lean_statement": "theorem pair_false_distrib_valid (A B C : Set α) : (A ∩ B) ∪ (A ∩ C) ⊆ A ∩ (B ∪ C)",
+        "english_statement": "For any sets A, B, and C, (A ∩ B) ∪ (A ∩ C) ⊆ A ∩ (B ∪ C).",
+        "english_proof": "Let x ∈ (A ∩ B) ∪ (A ∩ C). Case 1: Suppose x ∈ A ∩ B. Then x ∈ A and x ∈ B, so x ∈ B ∪ C, and therefore x ∈ A ∩ (B ∪ C). Case 2: Suppose x ∈ A ∩ C. Then x ∈ A and x ∈ C, so x ∈ B ∪ C, and therefore x ∈ A ∩ (B ∪ C). Thus (A ∩ B) ∪ (A ∩ C) ⊆ A ∩ (B ∪ C)."
+      },
+      "invalid": {
+        "lean_statement": "theorem pair_false_distrib_invalid (A B C : Set α) : (A ∪ B) ∩ C ⊆ A ∩ C",
+        "english_statement": "For any sets A, B, and C, (A ∪ B) ∩ C ⊆ A ∩ C.",
+        "english_proof": "Let x ∈ (A ∪ B) ∩ C. Then x ∈ A ∪ B and x ∈ C. Case 1: Suppose x ∈ A. Then x ∈ A and x ∈ C, and therefore x ∈ A ∩ C. Case 2: Suppose x ∈ B. Then x ∈ A and x ∈ C, and therefore x ∈ A ∩ C. Thus (A ∪ B) ∩ C ⊆ A ∩ C.",
+        "expected_failure": "math_error"
+      }
+    },
+    {
+      "id": "set_builder_converse_error",
+      "title": "Converse Error on Set-Builder Comprehension",
+      "description": "Applies ∀ x, P x → Q x in reverse to deduce P(x) from Q(x) and falsely claim {x | Q x} ⊆ {x | P x}.",
+      "valid": {
+        "lean_ref": "pair_set_builder_valid",
+        "lean_statement": "theorem pair_set_builder_valid {P Q : α → Prop} (h : ∀ x, P x → Q x) : {x | P x} ⊆ {x | Q x}",
+        "english_statement": "If for every x, P(x) implies Q(x), then {x | P x} ⊆ {x | Q x}.",
+        "english_proof": "Assume that for every x, P(x) implies Q(x). Let x ∈ {x | P x}. By definition of set-builder notation, P(x) holds. Applying our assumption gives Q(x), so x ∈ {x | Q x}. Therefore {x | P x} ⊆ {x | Q x}."
+      },
+      "invalid": {
+        "lean_statement": "theorem pair_set_builder_invalid {P Q : α → Prop} (h : ∀ x, P x → Q x) : {x | Q x} ⊆ {x | P x}",
+        "english_statement": "If for every x, P(x) implies Q(x), then {x | Q x} ⊆ {x | P x}.",
+        "english_proof": "Assume that for every x, P(x) implies Q(x). Let x ∈ {x | Q x}. By definition of set-builder notation, Q(x) holds. Applying our assumption gives P(x), so x ∈ {x | P x}. Therefore {x | Q x} ⊆ {x | P x}.",
+        "expected_failure": "math_error"
+      }
+    }
+  ],
+  "multi_style": [
+    {
+      "id": "union_comm_multi",
+      "title": "Commutativity of Union (Multi-Style)",
+      "lean_statement": "theorem union_comm (A B : Set α) : A ∪ B = B ∪ A",
+      "english_statement": "For any sets A and B, A ∪ B = B ∪ A.",
+      "styles": [
+        {
+          "style_id": "element_chasing",
+          "style_name": "Direct Element-Chasing Double Inclusion",
+          "lean_ref": "union_comm_style_element",
+          "english_proof": "We prove both inclusions directly. First, let x ∈ A ∪ B. Then x ∈ A or x ∈ B. If x ∈ A, then x ∈ B ∪ A; if x ∈ B, then x ∈ B ∪ A. Hence A ∪ B ⊆ B ∪ A. Second, let x ∈ B ∪ A. Then x ∈ B or x ∈ A. If x ∈ B, then x ∈ A ∪ B; if x ∈ A, then x ∈ A ∪ B. Hence B ∪ A ⊆ A ∪ B. Therefore A ∪ B = B ∪ A.",
+          "concepts": ["set_equality", "ext", "union", "cases"]
+        },
+        {
+          "style_id": "symmetric_helper",
+          "style_name": "Symmetric Helper Lemma Applied Twice",
+          "lean_ref": "union_comm_style_symmetry",
+          "english_proof": "First observe that for any two sets X and Y, X ∪ Y ⊆ Y ∪ X: indeed, if x ∈ X ∪ Y, then x ∈ X (so x ∈ Y ∪ X) or x ∈ Y (so x ∈ Y ∪ X). Applying this inclusion to (A, B) gives A ∪ B ⊆ B ∪ A, and applying it to (B, A) gives B ∪ A ⊆ A ∪ B. By extensionality, A ∪ B = B ∪ A.",
+          "concepts": ["set_equality", "ext", "helper_lemma", "symmetry"]
+        },
+        {
+          "style_id": "algebraic_universal",
+          "style_name": "Point-Free Algebraic Proof via Universal Property",
+          "lean_ref": "union_comm_style_algebraic",
+          "english_proof": "By extensionality, it suffices to show A ∪ B ⊆ B ∪ A and B ∪ A ⊆ A ∪ B. Since A ⊆ B ∪ A and B ⊆ B ∪ A, the universal property of union immediately yields A ∪ B ⊆ B ∪ A. Likewise, since B ⊆ A ∪ B and A ⊆ A ∪ B, the universal property of union yields B ∪ A ⊆ A ∪ B. Thus A ∪ B = B ∪ A.",
+          "concepts": ["set_equality", "ext", "algebraic", "universal_property"]
+        }
+      ]
+    },
+    {
+      "id": "inter_union_absorb_multi",
+      "title": "Absorption Law A ∩ (A ∪ B) = A (Multi-Style)",
+      "lean_statement": "theorem inter_union_absorb (A B : Set α) : A ∩ (A ∪ B) = A",
+      "english_statement": "For any sets A and B, A ∩ (A ∪ B) = A.",
+      "styles": [
+        {
+          "style_id": "direct_element",
+          "style_name": "Direct Element-Chasing Double Inclusion",
+          "lean_ref": "inter_union_absorb_style_direct",
+          "english_proof": "We prove both inclusions. First, let x ∈ A ∩ (A ∪ B). Then x ∈ A and x ∈ A ∪ B, so in particular x ∈ A. This shows A ∩ (A ∪ B) ⊆ A. Second, let x ∈ A. Since x ∈ A, we also have x ∈ A ∪ B, and combining the two gives x ∈ A ∩ (A ∪ B). This shows A ⊆ A ∩ (A ∪ B). Therefore A ∩ (A ∪ B) = A.",
+          "concepts": ["set_equality", "ext", "intersection", "union", "absorption"]
+        },
+        {
+          "style_id": "backward_algebraic",
+          "style_name": "Backward-Chaining Point-Free Proof",
+          "lean_ref": "inter_union_absorb_style_backward",
+          "english_proof": "By set extensionality, it suffices to establish A ∩ (A ∪ B) ⊆ A and A ⊆ A ∩ (A ∪ B). The first inclusion holds directly because any intersection is a subset of its left factor. For the second inclusion, it suffices to show A ⊆ A (by reflexivity) and A ⊆ A ∪ B (by left inclusion into a union). Combining both inclusions gives A ∩ (A ∪ B) = A.",
+          "concepts": ["set_equality", "ext", "backward_chaining", "algebraic"]
+        },
+        {
+          "style_id": "equational_calc",
+          "style_name": "Equational Chain via Distributivity and Idempotence",
+          "lean_ref": "inter_union_absorb_style_equational",
+          "english_proof": "We compute directly by set-algebra identities. By left distributivity of intersection over union, A ∩ (A ∪ B) = (A ∩ A) ∪ (A ∩ B). By idempotence of intersection, A ∩ A = A, so this equals A ∪ (A ∩ B). Finally, by the dual absorption law A ∪ (A ∩ B) = A, we conclude A ∩ (A ∪ B) = A.",
+          "concepts": ["set_equality", "calc", "distributivity", "idempotence", "absorption"]
+        }
+      ]
+    },
+    {
+      "id": "inter_assoc_multi",
+      "title": "Associativity of Intersection (Multi-Style)",
+      "lean_statement": "theorem inter_assoc (A B C : Set α) : (A ∩ B) ∩ C = A ∩ (B ∩ C)",
+      "english_statement": "For any sets A, B, and C, (A ∩ B) ∩ C = A ∩ (B ∩ C).",
+      "styles": [
+        {
+          "style_id": "forward_chaining",
+          "style_name": "Step-by-Step Forward Chaining",
+          "lean_ref": "inter_assoc_style_forward",
+          "english_proof": "We show both inclusions step by step. First, let x ∈ (A ∩ B) ∩ C. Then x ∈ A ∩ B and x ∈ C. From x ∈ A ∩ B we deduce x ∈ A and x ∈ B. From x ∈ B and x ∈ C we form x ∈ B ∩ C. Together with x ∈ A, this yields x ∈ A ∩ (B ∩ C). Second, let x ∈ A ∩ (B ∩ C). Then x ∈ A and x ∈ B ∩ C. From x ∈ B ∩ C we deduce x ∈ B and x ∈ C. From x ∈ A and x ∈ B we form x ∈ A ∩ B. Together with x ∈ C, this yields x ∈ (A ∩ B) ∩ C. Hence (A ∩ B) ∩ C = A ∩ (B ∩ C).",
+          "concepts": ["set_equality", "ext", "forward_chaining", "intersection"]
+        },
+        {
+          "style_id": "simultaneous_destructure",
+          "style_name": "Concise Simultaneous Destructuring",
+          "lean_ref": "inter_assoc_style_destructure",
+          "english_proof": "Let x be any element. If x ∈ (A ∩ B) ∩ C, then x belongs simultaneously to A, B, and C, so x ∈ A and x ∈ B ∩ C, giving x ∈ A ∩ (B ∩ C). Conversely, if x ∈ A ∩ (B ∩ C), then again x belongs simultaneously to A, B, and C, so x ∈ A ∩ B and x ∈ C, giving x ∈ (A ∩ B) ∩ C. By extensionality, (A ∩ B) ∩ C = A ∩ (B ∩ C).",
+          "concepts": ["set_equality", "ext", "destructuring", "intersection"]
+        },
+        {
+          "style_id": "algebraic_combinators",
+          "style_name": "Point-Free Proof via Subset Combinators",
+          "lean_ref": "inter_assoc_style_algebraic",
+          "english_proof": "We apply extensionality and argue entirely at the level of subset inclusions. For the forward inclusion, note that (A ∩ B) ∩ C ⊆ A ∩ B, so by transitivity with A ∩ B ⊆ A and A ∩ B ⊆ B we obtain (A ∩ B) ∩ C ⊆ A and (A ∩ B) ∩ C ⊆ B; since also (A ∩ B) ∩ C ⊆ C, it follows that (A ∩ B) ∩ C ⊆ B ∩ C and hence (A ∩ B) ∩ C ⊆ A ∩ (B ∩ C). Symmetrically, A ∩ (B ∩ C) is a subset of A, of B (via B ∩ C), and of C (via B ∩ C), so A ∩ (B ∩ C) ⊆ (A ∩ B) ∩ C. Therefore (A ∩ B) ∩ C = A ∩ (B ∩ C).",
+          "concepts": ["set_equality", "ext", "algebraic", "transitivity"]
+        }
+      ]
+    },
+    {
+      "id": "subset_iff_inter_eq_multi",
+      "title": "Subset Characterization via Intersection (Multi-Style)",
+      "lean_statement": "theorem subset_iff_inter_eq_left {A B : Set α} : A ⊆ B ↔ A ∩ B = A",
+      "english_statement": "For any sets A and B, A ⊆ B if and only if A ∩ B = A.",
+      "styles": [
+        {
+          "style_id": "direct_element",
+          "style_name": "Direct Element-Chasing Proof",
+          "lean_ref": "subset_iff_inter_eq_style_direct",
+          "english_proof": "Suppose first that A ⊆ B. We show A ∩ B = A by double inclusion: any x ∈ A ∩ B automatically satisfies x ∈ A; conversely, any x ∈ A satisfies x ∈ B because A ⊆ B, so x ∈ A ∩ B. Now suppose A ∩ B = A, and let x ∈ A. Since A = A ∩ B, we have x ∈ A ∩ B, and therefore x ∈ B. This shows A ⊆ B.",
+          "concepts": ["iff", "subset", "set_equality", "intersection"]
+        },
+        {
+          "style_id": "algebraic_rewrite",
+          "style_name": "Algebraic Combinators and Equational Rewriting",
+          "lean_ref": "subset_iff_inter_eq_style_algebraic",
+          "english_proof": "For the forward direction, assume A ⊆ B. We know A ∩ B ⊆ A unconditionally, and combining A ⊆ A with A ⊆ B yields A ⊆ A ∩ B; by extensionality, A ∩ B = A. For the converse, assume A ∩ B = A. Rewriting A as A ∩ B reduces the goal A ⊆ B to A ∩ B ⊆ B, which holds by the right intersection inclusion.",
+          "concepts": ["iff", "algebraic", "rewrite", "set_equality"]
+        },
+        {
+          "style_id": "backward_suffices",
+          "style_name": "Backward-Chaining ('It Suffices to Show')",
+          "lean_ref": "subset_iff_inter_eq_style_backward",
+          "english_proof": "We prove each implication separately. First, assume A ⊆ B. By extensionality, it suffices to show A ∩ B ⊆ A and A ⊆ A ∩ B. The first is immediate from the definition of intersection. For the second, take x ∈ A; to show x ∈ A ∩ B it suffices to show x ∈ A (which is assumed) and x ∈ B (which follows from A ⊆ B). Conversely, assume A ∩ B = A and take any x ∈ A. To prove x ∈ B, it suffices to show x ∈ A ∩ B; since A ∩ B = A, this is equivalent to x ∈ A, which holds by assumption.",
+          "concepts": ["iff", "backward_chaining", "suffices", "rewrite"]
+        }
+      ]
+    }
+  ]
+}
