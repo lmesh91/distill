@@ -1,0 +1,232 @@
+import Lean
+
+/-!
+# Distill English Syntax (Scoped Grammar & Parsing Spike)
+
+Defines Lean-native syntax categories for controlled mathematical English statements and
+proof tactics.
+
+Key parser-collision design rules:
+1. **Scoped reserved connectives** (`and`, `by`, `because`, `since`, `similarly`, `we`, `have`,
+   `get`, `obtain`, `conclude`, `be`, `suppose`, `assume`, `then`, `proof`, `it`, `suffices`)
+   stop Lean's greedy `term` parser cleanly so `C ⊆ A and C ⊆ B` never parses as application.
+2. **Non-reserved articles/prepositions** (`&"a"`, `&"an"`, `&"the"`, `&"of"`, `&"that"`, `&"to"`,
+   `&"show"`, `&"definition"`) remain usable as variable names (e.g. `a ∈ A`).
+3. **`distill_prop` category** gives `"if " term ", " distill_prop` its own syntax separate from
+   Lean's `if ... then ... else ...` term syntax.
+4. **Sentence-final period (`distillPeriod`)**: Lean's built-in `Term.completion` parser eagerly
+   wraps trailing `B.` inside `term` as `Term.completion #[B, "."]`. `distillPeriod` either parses
+   a literal `"."` token or unwraps a rightmost `Term.completion` node back to the clean `term`,
+   enforcing genuine sentence-final periods without corrupting field projections like `h.1.`.
+-/
+
+namespace Distill.English
+
+open Lean Parser
+
+/-- Strip a rightmost `Lean.Parser.Term.completion #[inner, dotAtom]` node (produced when Lean's
+`term` parser consumes a sentence-final `.` right after an identifier or projection), returning
+`(cleanSyntax, dotAtom)`. -/
+partial def stripRightmostCompletion (stx : Syntax) : Option (Syntax × Syntax) :=
+  match stx with
+  | .node _ `Lean.Parser.Term.completion #[inner, dotAtom] =>
+    some (inner, dotAtom)
+  | .node info kind args =>
+    if args.isEmpty then none
+    else
+      let rec go (i : Nat) : Option (Syntax × Syntax) :=
+        match i with
+        | 0 => none
+        | k + 1 =>
+          let child := args[k]!
+          match child with
+          | .node _ `null #[] => go k
+          | _ =>
+            match stripRightmostCompletion child with
+            | some (cleanChild, dotAtom) =>
+              some (.node info kind (args.set! k cleanChild), dotAtom)
+            | none => none
+      go args.size
+  | _ => none
+
+/-- Custom parser for sentence-final `.` that handles both ordinary `.` tokens and periods
+eagerly consumed into `Lean.Parser.Term.completion` at the end of a preceding `term`.
+Uses only `SyntaxStack.pop`/`push` so Lean's internal substack frame invariant is preserved. -/
+def distillPeriodFn : ParserFn := fun c s =>
+  let sDot := symbolFn "." c s
+  if !sDot.hasError then
+    sDot
+  else
+    -- Pop at most 2 items (e.g. an optional empty `null` plus the preceding `distill_prop`/`term`),
+    -- unwrap `Term.completion`, and push back cleanly.
+    let rec popAndUnwrap (fuel : Nat) (st : SyntaxStack) (saved : List Syntax) :
+        Option (SyntaxStack × Syntax) :=
+      match fuel with
+      | 0 => none
+      | fuel' + 1 =>
+        if st.isEmpty then none
+        else
+          let top := st.back
+          let st' := st.pop
+          match top with
+          | .node _ `null #[] => popAndUnwrap fuel' st' (top :: saved)
+          | _ =>
+            match stripRightmostCompletion top with
+            | some (clean, dotAtom) =>
+              let st'' := (clean :: saved).foldl (init := st') (·.push ·)
+              some (st'', dotAtom)
+            | none => none
+    match popAndUnwrap 3 s.stxStack [] with
+    | some (st'', dotAtom) => { s with stxStack := st'' }.pushSyntax dotAtom
+    | none => sDot
+
+/-- Sentence-final period parser (`.`), compatible with trailing `term` expressions. -/
+def distillPeriod : Parser where
+  fn := distillPeriodFn
+  info := { firstTokens := .unknown }
+
+@[combinator_parenthesizer distillPeriod]
+def distillPeriod.parenthesizer : PrettyPrinter.Parenthesizer :=
+  PrettyPrinter.Parenthesizer.visitToken
+
+@[combinator_formatter distillPeriod]
+def distillPeriod.formatter : PrettyPrinter.Formatter :=
+  PrettyPrinter.Formatter.visitAtom Name.anonymous
+
+/-- Words allowed in a multi-word `distill theorem <title>` header. -/
+declare_syntax_cat distill_title_word
+
+/-- English binder lists: `A`, `A and B`, `A, B, and C`, etc. -/
+declare_syntax_cat distill_var_list
+
+/-- Mathematical propositions in English sentences (including `if P, Q`). -/
+declare_syntax_cat distill_prop
+
+/-- Tail of a conjunction of English facts (`and Q`, `, and Q`, `, Q, and R`). -/
+declare_syntax_cat distill_fact_tail
+
+/-- Conjunction of English facts (`P`, `P and Q`, `P, Q, and R`). -/
+declare_syntax_cat distill_fact_list
+
+/-- English justification clauses (`by the definition of subset`, `by <theorem>`, etc.). -/
+declare_syntax_cat distill_reason
+
+/-- Individual sentences inside a `distill theorem` statement header. -/
+declare_syntax_cat distill_stmt_line
+
+/-- Single word in a concept/theorem phrase inside a reason (`definition of <words>`). -/
+declare_syntax_cat distill_phrase_word
+
+/-! ## Title & Phrase Words -/
+
+scoped syntax ident : distill_title_word
+scoped syntax &"of" : distill_title_word
+scoped syntax &"the" : distill_title_word
+scoped syntax &"a" : distill_title_word
+scoped syntax &"an" : distill_title_word
+scoped syntax "and" : distill_title_word
+scoped syntax "for" : distill_title_word
+scoped syntax "by" : distill_title_word
+scoped syntax "in" : distill_title_word
+scoped syntax "with" : distill_title_word
+scoped syntax "from" : distill_title_word
+scoped syntax "to" : distill_title_word
+
+scoped syntax ident : distill_phrase_word
+scoped syntax &"of" : distill_phrase_word
+scoped syntax &"the" : distill_phrase_word
+scoped syntax &"a" : distill_phrase_word
+scoped syntax "and" : distill_phrase_word
+
+/-! ## Variable Lists (`A`, `A and B`, `A, B, and C`) -/
+
+scoped syntax (name := dvlSingle) ident : distill_var_list
+scoped syntax (name := dvlAnd) ident " and " ident : distill_var_list
+scoped syntax (name := dvlCommaAnd) ident ", " "and " ident : distill_var_list
+scoped syntax (name := dvlCons) ident ", " distill_var_list : distill_var_list
+
+/-! ## Propositions (`if P, Q` and general Lean `term`) -/
+
+scoped syntax (name := dpIfComma) "if " term ", " distill_prop : distill_prop
+scoped syntax (name := dpIfCommaThen) "if " term ", " "then " distill_prop : distill_prop
+scoped syntax (name := dpTerm) term : distill_prop
+
+/-! ## Fact Lists (`C ⊆ A and x ∈ C`, `P, Q, and R`) -/
+
+scoped syntax (name := dftAnd) " and " term : distill_fact_tail
+scoped syntax (name := dftCommaAnd) atomic(", " "and " term) : distill_fact_tail
+scoped syntax (name := dftComma) atomic(", " term distill_fact_tail) : distill_fact_tail
+
+scoped syntax (name := dflList) term (distill_fact_tail)? : distill_fact_list
+
+/-! ## Reasons (`by the definition of subset`, `by extensionality`, `by <name>`) -/
+
+scoped syntax (name := drDefOf) "by " &"the " &"definition " &"of " distill_phrase_word+ : distill_reason
+scoped syntax (name := drDefOfNoThe) "by " &"definition " &"of " distill_phrase_word+ : distill_reason
+scoped syntax (name := drByPhrase) "by " distill_phrase_word+ : distill_reason
+
+/-! ## Statement Lines (`Let ... .`, `Suppose ... .`, `Then ... .`) -/
+
+scoped syntax (name := dsLetType)
+  "Let " distill_var_list " be " ident distillPeriod : distill_stmt_line
+
+scoped syntax (name := dsLetTyped)
+  "Let " distill_var_list " : " term distillPeriod : distill_stmt_line
+
+scoped syntax (name := dsSuppose)
+  ("Suppose " <|> "Assume ") (&"that ")? distill_fact_list distillPeriod : distill_stmt_line
+
+scoped syntax (name := dsThen)
+  "Then " distill_prop distillPeriod : distill_stmt_line
+
+/-! ## Top-Level `distill theorem` Command -/
+
+scoped syntax (name := distillTheoremCmd)
+  "distill " "theorem " distill_title_word+
+  distill_stmt_line+
+  "proof"
+  Lean.Parser.Tactic.tacticSeq : command
+
+/-! ## English Proof Tactics (Coexisting with Standard Lean Tactics) -/
+
+/-- `By the definition of subset, it suffices to show that if x ∈ C, x ∈ A ∩ B.` -/
+scoped syntax (name := dtBySuffices)
+  "By " &"the " &"definition " &"of " distill_phrase_word+ ", "
+  "it " "suffices " &"to " &"show " (&"that ")? distill_prop distillPeriod : tactic
+
+/-- `It suffices to show that P.` -/
+scoped syntax (name := dtSuffices)
+  "It " "suffices " &"to " &"show " (&"that ")? distill_prop distillPeriod : tactic
+
+/-- `Let x ∈ C.` -/
+scoped syntax (name := dtLetMem)
+  "Let " ident " ∈ " term distillPeriod : tactic
+
+/-- `Let x.` / `Let x : T.` -/
+scoped syntax (name := dtLetVar)
+  "Let " ident (" : " term)? distillPeriod : tactic
+
+/-- `Suppose that P.` / `Assume that P.` -/
+scoped syntax (name := dtAssume)
+  ("Suppose " <|> "Assume ") (&"that ")? distill_fact_list distillPeriod : tactic
+
+/-- `Because C ⊆ A and x ∈ C, we have that x ∈ A by the definition of subset.`
+    `Similarly, because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset.` -/
+scoped syntax (name := dtBecauseHave)
+  ("Similarly, ")? ("Because " <|> "because " <|> "Since " <|> "since ")
+  distill_fact_list ", "
+  "we " ("have " <|> "get " <|> "obtain " <|> "conclude ") (&"that ")?
+  distill_prop (distill_reason)? distillPeriod : tactic
+
+/-- `Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection.` -/
+scoped syntax (name := dtSinceDirect)
+  ("Similarly, ")? ("Since " <|> "since " <|> "Because " <|> "because ")
+  distill_fact_list ", "
+  distill_prop (distill_reason)? distillPeriod : tactic
+
+/-- `We have P by ... .` / `Therefore P by ... .` -/
+scoped syntax (name := dtHaveDirect)
+  ("We " ("have " <|> "conclude ") (&"that ")? <|> "Therefore, " <|> "Therefore " <|> "Hence, " <|> "Hence ")
+  distill_prop (distill_reason)? distillPeriod : tactic
+
+end Distill.English

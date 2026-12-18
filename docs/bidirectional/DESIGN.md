@@ -303,3 +303,40 @@ After this checkpoint, `tests/heldout/` is **frozen**: cases may be added later 
 - **Phase 5 (Rigorous & Adversarial Testing):** Formalization, informalization, semantic round-trip (`Lean → En → Lean` and `En → Lean → En`), mixed-language, rapid-edit/undo-redo, browser E2E (Playwright with real screenshots), independent extensibility test, independent adversarial review, and frozen held-out runner evaluation.
 - **Phase 6 (Autonomous Refinement):** Multiple critique-and-refactor cycles fixing architectural weaknesses rather than accumulating patches, keeping core size well under 7,000 LOC.
 - **Phase 7 (Final Clean Verification & Delivery):** Clean-environment build, full test suites, held-out runner report, browser visual verification, and final report.
+
+---
+
+## 11. Approval Conditions & `DocumentId` Reconciliation Specification
+
+This section records the five binding design constraints adopted at the Phase 3 Design Checkpoint and implemented across Phase 4:
+
+1. **Parsing Spike First (`Distill/English/Syntax.lean`, `Tests/ParsingSpike.lean`)**:
+   - All 10 lines of the Architecture Document's `distill theorem subset property of intersection` example parse verbatim before further implementation.
+   - Connective keywords (`and`, `if`, `then`, `by`, `Let`, `Suppose`, `Assume`, `Then`, `Because`, `Since`, `Similarly,`, `we`, `have`, `it`, `suffices`) are scoped reserved tokens inside `namespace Distill.English` (`scoped syntax`), eliminating `A and C` function-application collisions and `if`/`then` Lean keyword clashes.
+   - Words that can legitimately serve as mathematical variable names (`a`, `the`, `of`, `that`, `to`, `show`, `definition`) remain **non-reserved** (`&"a"`, `&"the"`, etc.) so `theorem var_a_usable {a : α} : a = a` remains valid even with `open Distill.English`.
+   - `if P, Q` and `if P, then Q` have dedicated `distill_prop` syntax (`dpIfComma`, `dpIfCommaThen`) with unbound-variable universal auto-generalization (`∀ x, P → Q`).
+   - Sentence-final periods are handled by `distillPeriod`, which unwraps `Lean.Parser.Term.completion #[inner, "."]` produced eagerly by Lean's `term` parser while preserving `lhsSize` via `SyntaxStack.pop`/`push`.
+
+2. **Two Views of One Theorem & Duplicate `distill_name` Error (`Tests/VerbatimLean.lean`, `Tests/VerbatimEnglish.lean`, `Tests/VerbatimEquiv.lean`)**:
+   - The Lean block and English block from the Architecture Document elaborate verbatim in separate files and their elaborated theorem types are verified definitionally equal (`isDefEq`) with zero `sorryAx`.
+   - Within a single file/environment, registering a duplicate `@[distill_name ...]` or `distill theorem <title>` with the same normalized title throws an error (`duplicate distill_name '...'`).
+
+3. **Informalizer Parity Gate Before Deletion**:
+   - The legacy `lean/Distill/Informalizer/` remains intact until the new `Distill.Informalize` pipeline passes a committed parity test across all 6 `/app/levels` demo theorems (`subset_rfl`, `inter_subset_left`, `inter_subset_right`, `subset_inter`, `inter_subset_inter_comm`, `inter_comm`). Only after parity passes is `lean/Distill/Informalizer/` deleted.
+
+4. **`must_use` Justification Semantics (`Distill/English/Automation.lean`)**:
+   - A cited fact that is absent or not established in the local context is an **error** (`throwErrorAt`).
+   - A cited fact that is present in context (and valid) but whose `FVarId` does not appear in the kernel-verified proof term synthesized by the restricted closer emits a **warning** (`logWarningAt`), never silently ignored and never falsely failing a valid proof.
+
+5. **`DocumentId` Reconciliation Across Step Insertions and Deletions (`src/lib/document/reconcile.ts`, `Distill/Core/Document.lean`)**:
+   - Problem: Positional step IDs (`decl:step:0`, `decl:step:1`, …) shift whenever a step is inserted above or deleted, causing expanded/collapsed detail state, active selection, and per-step language/provenance metadata to jump to the wrong step.
+   - Representation: Every `ProofStepNode` carries a **content-anchored structural signature** `anchorHash = hash(kind, normalizedSourceOrRole, goalTypeFingerprint)` alongside its current `sourceRange` and parent `goalId`. The frontend maintains a stable opaque `DocumentId` (`string`) per logical step across re-elaborations.
+   - **3-Pass LCS Reconciliation Algorithm** (`reconcileSteps(prevSteps, nextSteps)`):
+     - **Pass 1 — Exact Anchor LCS**: Compute the Longest Common Subsequence (LCS) between `prevSteps` and `nextSteps` matched by exact `(parentGoalAnchor, anchorHash)` (disambiguating repeated identical steps within the same branch by their relative occurrence index inside the LCS). Every matched pair preserves `prev.id` unconditionally.
+     - **Pass 2 — Edit-in-Place Pairing (Unmatched Gaps)**: Within each unmatched contiguous gap bounded by Pass-1 anchors (so matches never cross an anchored boundary), pair remaining unmatched `prev` and `next` steps by highest similarity score (`sameParentGoal` + token Jaccard similarity on source text + `sameGoalTypeFingerprint`, threshold `≥ 0.45`). This keeps the same `DocumentId` when the user edits a step in place (e.g. changing a variable name, adding a citation, or converting a step between English and Lean).
+     - **Pass 3 — Fresh IDs & Orphan Cleanup**: Any remaining unmatched `next` step (a genuine insertion) receives a fresh monotonically generated `DocumentId` (`step:<decl>:<counter>`) with default UI state (collapsed, active-language inherited from its source). Any remaining unmatched `prev` step (a genuine deletion) has its UI state pruned from the expanded/selected maps.
+   - **Guaranteed Invariants**:
+     - Inserting a step at index `k` preserves the `DocumentId` and UI expand/collapse state of all steps `0..k-1` and `k..n-1`.
+     - Deleting a step at index `k` removes only step `k`'s UI state and preserves the `DocumentId` and UI state of all remaining steps.
+     - Editing step `k` in place (or converting step `k` English ↔ Lean) preserves step `k`'s `DocumentId` and UI state.
+     - Re-running reconciliation on an unchanged document is an exact identity map.
