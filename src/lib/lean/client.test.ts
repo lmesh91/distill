@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { connectLean, type Diagnostic } from './client.ts';
+import { connectLean, normalizeStep, type AuthoredOverlay, type Diagnostic } from './client.ts';
 
 function setup() {
 	const sent: { id?: number; method: string; params: Record<string, unknown> }[] = [];
@@ -192,6 +192,8 @@ test('Distill.inspect normalizes structured declarations, atoms, and rejects sta
 		(m) => m.method === '$/lean/rpc/call' && m.params.method === 'Distill.inspect'
 	)!;
 	assert.ok(inspectReqV1);
+	// When no authoredOverlays are set, params is {} (exact /app/levels wire format)
+	assert.deepEqual(inspectReqV1.params.params, {});
 
 	// Rapid edit arrives BEFORE version 1's Distill.inspect response returns
 	client.update('import Distill\nexample : 1 = 1 := by rfl');
@@ -290,7 +292,154 @@ test('Distill.inspect normalizes structured declarations, atoms, and rejects sta
 	client.dispose();
 });
 
-test('applyEnglishStep sends non-?-suffixed Option keys and normalizes responses', async () => {
+test('normalizeStep defaults schema-v2 fields cleanly on v1 payloads and normalizes explicit v2 fields', () => {
+	const v1 = normalizeStep({
+		id: 'step:v1',
+		kind: 'step',
+		text: [{ kind: 'text', text: 'By reflexivity.' }],
+		leanSpans: [{ startLine: 3, startChar: 2, endLine: 3, endChar: 5 }],
+		originRelation: 'direct',
+		nodeIds: [1],
+		children: [],
+		hasExpansion: false
+	});
+	assert.equal(v1.origin, 'generated');
+	assert.equal(v1.authoredNodeId, null);
+	assert.equal(v1.correspondenceStatus, null);
+	assert.deepEqual(v1.spanAtoms, []);
+
+	const v2 = normalizeStep({
+		id: 'step:v2',
+		kind: 'step',
+		text: [{ kind: 'text', text: 'Unfold subset.' }],
+		leanSpans: [{ startLine: 4, startChar: 2, endLine: 4, endChar: 10 }],
+		originRelation: 'direct',
+		nodeIds: [2],
+		children: [
+			{
+				id: 'step:child',
+				kind: 'step',
+				text: [{ kind: 'text', text: 'Take $x \\in A$.' }],
+				leanSpans: [{ startLine: 4, startChar: 2, endLine: 4, endChar: 10 }],
+				originRelation: 'direct',
+				nodeIds: [3],
+				children: [],
+				hasExpansion: false
+			}
+		],
+		hasExpansion: true,
+		origin: 'authored',
+		authoredNodeId: 'step_42',
+		correspondenceStatus: 'unverified_reword',
+		spanAtoms: [
+			{
+				triggers: ['subset', '⊆'],
+				atom: {
+					kind: 'definition',
+					title: 'Subset',
+					'leanName?': 'Distill.Subset',
+					'summary?': 'Elementwise inclusion.'
+				}
+			}
+		]
+	});
+	assert.equal(v2.origin, 'authored');
+	assert.equal(v2.authoredNodeId, 'step_42');
+	assert.equal(v2.correspondenceStatus, 'unverified_reword');
+	assert.equal(v2.spanAtoms?.length, 1);
+	assert.deepEqual(v2.spanAtoms?.[0].triggers, ['subset', '⊆']);
+	assert.equal(v2.spanAtoms?.[0].atom.leanName, 'Distill.Subset');
+	assert.equal(v2.spanAtoms?.[0].atom.summary, 'Elementwise inclusion.');
+	assert.equal(v2.children[0].origin, 'generated');
+	assert.equal(v2.children[0].authoredNodeId, null);
+});
+
+test('setAuthoredOverlays triggers fresh Distill.inspect and forwards authoredOverlays on inspect and expandStep when non-empty', async () => {
+	const sent: { id?: number; method: string; params: Record<string, unknown> }[] = [];
+	const socket = {
+		readyState: WebSocket.OPEN,
+		send: (data: string) => sent.push(JSON.parse(data)),
+		close: () => {}
+	} as unknown as WebSocket;
+
+	const client = connectLean(socket, 'import Distill\ntheorem t : True := by\n  trivial', {
+		onstatus: () => {},
+		ondiagnostics: () => {},
+		oninspection: () => {}
+	});
+
+	const receive = (message: unknown) =>
+		socket.onmessage?.call(socket, new MessageEvent('message', { data: JSON.stringify(message) }));
+
+	try {
+		socket.onopen?.call(socket, new Event('open'));
+		receive({ id: 0, result: {} });
+		const rpcConnect = sent.find((m) => m.method === '$/lean/rpc/connect')!;
+		receive({ id: rpcConnect.id, result: { sessionId: 'sess-v2' } });
+
+		// Initial check finishes with empty overlays -> params should be {}
+		receive({
+			method: '$/lean/fileProgress',
+			params: { textDocument: { uri: 'file:///Scratch.lean', version: 1 }, processing: [] }
+		});
+		const inspect1 = sent.filter(
+			(m) => m.method === '$/lean/rpc/call' && m.params.method === 'Distill.inspect'
+		);
+		assert.equal(inspect1.length, 1);
+		assert.deepEqual(inspect1[0].params.params, {});
+
+		// expandStep with empty overlays omits authoredOverlays
+		const expEmptyPromise = client.expandStep('t', 'step:1');
+		const expCall1 = sent.find(
+			(m) => m.method === '$/lean/rpc/call' && m.params.method === 'Distill.expandStep'
+		)!;
+		assert.deepEqual(expCall1.params.params, { decl: 't', stepId: 'step:1' });
+		receive({ id: expCall1.id, result: [] });
+		await expEmptyPromise;
+
+		// Updating authoredOverlays triggers a fresh Distill.inspect with authoredOverlays payload
+		const overlays: AuthoredOverlay[] = [
+			{
+				nodeId: 'step_1',
+				leanStartLine: 2,
+				leanEndLine: 2,
+				authoredText: 'This holds immediately.',
+				correspondence: 'verified'
+			}
+		];
+		client.setAuthoredOverlays(overlays);
+		const inspectAfterOverlay = sent.filter(
+			(m) => m.method === '$/lean/rpc/call' && m.params.method === 'Distill.inspect'
+		);
+		assert.equal(inspectAfterOverlay.length, 2);
+		assert.deepEqual(inspectAfterOverlay[1].params.params, { authoredOverlays: overlays });
+
+		// Identical overlay update is deduplicated (no extra inspect RPC)
+		client.setAuthoredOverlays([{ ...overlays[0] }]);
+		const inspectDedup = sent.filter(
+			(m) => m.method === '$/lean/rpc/call' && m.params.method === 'Distill.inspect'
+		);
+		assert.equal(inspectDedup.length, 2);
+
+		// expandStep now forwards authoredOverlays as well
+		const expWithOverlayPromise = client.expandStep('t', 'step:1');
+		const expCalls = sent.filter(
+			(m) => m.method === '$/lean/rpc/call' && m.params.method === 'Distill.expandStep'
+		);
+		assert.equal(expCalls.length, 2);
+		assert.deepEqual(expCalls[1].params.params, {
+			decl: 't',
+			stepId: 'step:1',
+			authoredOverlays: overlays
+		});
+		receive({ id: expCalls[1].id, result: [] });
+		await expWithOverlayPromise;
+	} finally {
+		client.dispose();
+	}
+});
+
+test('applyEnglishStep sends Lean Option keys (including nodeId?, documentRevision?) and normalizes provenance & ambiguity', async () => {
 	const sent: { id?: number; method: string; params: Record<string, unknown> }[] = [];
 	const socket = {
 		readyState: WebSocket.OPEN,
@@ -308,52 +457,280 @@ test('applyEnglishStep sends non-?-suffixed Option keys and normalizes responses
 		ondiagnostics: () => {},
 		oninspection: () => {}
 	});
-	socket.onopen?.call(socket, new Event('open'));
-	receive({ id: 0, result: {} });
-	const rpcConnect = sent.find((m) => m.method === '$/lean/rpc/connect');
-	assert.ok(rpcConnect?.id);
-	receive({ id: rpcConnect.id, result: { sessionId: '42' } });
+	try {
+		socket.onopen?.call(socket, new Event('open'));
+		receive({ id: 0, result: {} });
+		const rpcConnect = sent.find((m) => m.method === '$/lean/rpc/connect');
+		assert.ok(rpcConnect?.id);
+		receive({ id: rpcConnect.id, result: { sessionId: '42' } });
+		assert.equal(client.isConnected(), true);
 
-	const applyPromise = client.applyEnglishStep({
-		english: 'By definition.',
-		line: 1,
-		endLine: 3,
-		character: 2,
-		mode: 'replace',
-		selectedCandidateId: 'def-subset'
-	});
-	const rpcCall = sent.find(
-		(m) => m.method === '$/lean/rpc/call' && m.params.method === 'Distill.applyEnglishStep'
-	);
-	assert.ok(rpcCall?.id);
-	const rpcParams = rpcCall.params.params as Record<string, unknown>;
-	assert.equal(rpcParams.endLine, 3);
-	assert.equal(rpcParams.selectedCandidateId, 'def-subset');
-	assert.equal('endLine?' in rpcParams, false);
-	assert.equal('selectedCandidateId?' in rpcParams, false);
+		const applyPromise = client.applyEnglishStep({
+			english: 'By definition.',
+			line: 1,
+			endLine: 3,
+			character: 2,
+			mode: 'replace',
+			selectedCandidateId: 'def-subset',
+			nodeId: 'step_7',
+			documentRevision: 12
+		});
+		const rpcCall = sent.find(
+			(m) => m.method === '$/lean/rpc/call' && m.params.method === 'Distill.applyEnglishStep'
+		);
+		assert.ok(rpcCall?.id);
+		const rpcParams = rpcCall.params.params as Record<string, unknown>;
+		assert.equal(rpcParams.endLine, 3);
+		assert.equal(rpcParams.selectedCandidateId, 'def-subset');
+		assert.equal(rpcParams.nodeId, 0);
+		assert.equal(rpcParams.stepNodeId, 'step_7');
+		assert.equal(rpcParams.documentRevision, 12);
 
-	receive({
-		id: rpcCall.id,
-		result: {
-			intent: {
-				nodeId: { id: 0 },
-				surface: 'By definition.',
-				candidates: [],
-				elaboration: { kind: 'elaborated', leanCode: 'intro x hx' },
-				status: {
-					origin: 'userAuthored',
-					interpretation: 'confirmed',
-					verification: 'unverified',
-					correspondence: 'verified'
-				}
-			},
-			leanSnippet: 'intro x hx',
-			updatedLean: 'theorem t : True := by\n  intro x hx',
-			conflicts: []
-		}
+		receive({
+			id: rpcCall.id,
+			result: {
+				intent: {
+					nodeId: { id: 0 },
+					surface: 'By definition.',
+					candidates: [],
+					elaboration: { kind: 'elaborated', leanCode: 'intro x hx' },
+					status: {
+						origin: 'userAuthored',
+						interpretation: 'confirmed',
+						verification: 'unverified',
+						correspondence: 'verified'
+					}
+				},
+				'leanSnippet?': 'intro x hx',
+				'updatedLean?': 'theorem t : True := by\n  intro x hx',
+				conflicts: [],
+				'provenance?': {
+					nodeId: 'step_7',
+					documentRevision: 12,
+					authoredSpanStart: 0,
+					authoredSpanEnd: 14,
+					parsedKind: 'step',
+					leanStartLine: 1,
+					leanEndLine: 1,
+					verified: true,
+					status: 'verified'
+				},
+				'ambiguity?': 'Multiple referents for "it".'
+			}
+		});
+		const res = await applyPromise;
+		assert.equal(res?.updatedLean, 'theorem t : True := by\n  intro x hx');
+		assert.equal(res?.intent.elaboration.kind, 'elaborated');
+		assert.equal(res?.nodeId, 'step_7');
+		assert.equal(res?.documentRevision, 12);
+		assert.equal(res?.provenance?.verified, true);
+		assert.equal(res?.ambiguity, 'Multiple referents for "it".');
+	} finally {
+		client.dispose();
+	}
+});
+
+test('composeEnglishDecl forwards all optional contract fields, maps passage to note, and normalizes response', async () => {
+	const sent: { id?: number; method: string; params: Record<string, unknown> }[] = [];
+	const socket = {
+		readyState: WebSocket.OPEN,
+		onopen: null,
+		onmessage: null,
+		onclose: null,
+		onerror: null,
+		send: (data: string) => sent.push(JSON.parse(data)),
+		close: () => {}
+	} as unknown as WebSocket;
+	const receive = (message: unknown) =>
+		socket.onmessage?.call(socket, new MessageEvent('message', { data: JSON.stringify(message) }));
+	const client = connectLean(socket, 'import Distill\n', {
+		onstatus: () => {},
+		ondiagnostics: () => {},
+		oninspection: () => {}
 	});
-	const res = await applyPromise;
-	assert.equal(res?.updatedLean, 'theorem t : True := by\n  intro x hx');
-	assert.equal(res?.intent.elaboration.kind, 'elaborated');
-	client.dispose();
+	try {
+		socket.onopen?.call(socket, new Event('open'));
+		receive({ id: 0, result: {} });
+		const rpcConnect = sent.find((m) => m.method === '$/lean/rpc/connect')!;
+		receive({ id: rpcConnect.id, result: { sessionId: '99' } });
+
+		const p1 = client.composeEnglishDecl({
+			kind: 'definition',
+			name: 'Disjoint',
+			statement: 'Two sets A and B are disjoint if A ∩ B ⊆ ∅.',
+			params: '(A B : Set α)',
+			body: 'A ∩ B ⊆ ∅',
+			isProp: true,
+			documentRevision: 4,
+			nodeId: 'decl_2'
+		});
+		const call1 = sent.find(
+			(m) => m.method === '$/lean/rpc/call' && m.params.method === 'Distill.composeEnglishDecl'
+		)!;
+		const params1 = call1.params.params as Record<string, unknown>;
+		assert.equal(params1.kind, 'definition');
+		assert.equal(params1.params, '(A B : Set α)');
+		assert.equal(params1.body, 'A ∩ B ⊆ ∅');
+		assert.equal(params1.isProp, true);
+		assert.equal(params1.documentRevision, 4);
+		assert.equal(params1.nodeId, 'decl_2');
+
+		receive({
+			id: call1.id,
+			result: {
+				leanCode: 'def Disjoint {α : Type} (A B : Set α) : Prop :=\n  A ∩ B ⊆ ∅',
+				'leanName?': 'Disjoint',
+				'parsedFormula?': 'A ∩ B ⊆ ∅',
+				'nodeId?': 'decl_2',
+				'documentRevision?': 4
+			}
+		});
+		const res1 = await p1;
+		assert.equal(res1?.leanName, 'Disjoint');
+		assert.equal(res1?.parsedFormula, 'A ∩ B ⊆ ∅');
+		assert.equal(res1?.nodeId, 'decl_2');
+		assert.equal(res1?.documentRevision, 4);
+
+		const p2 = client.composeEnglishDecl({
+			kind: 'passage',
+			name: '',
+			statement: 'Introductory exposition.'
+		});
+		const calls = sent.filter(
+			(m) => m.method === '$/lean/rpc/call' && m.params.method === 'Distill.composeEnglishDecl'
+		);
+		const call2 = calls[calls.length - 1];
+		assert.equal((call2.params.params as Record<string, unknown>).kind, 'note');
+		receive({ id: call2.id, result: { leanCode: '/-!\nIntroductory exposition.\n-/' } });
+		const res2 = await p2;
+		assert.match(res2?.leanCode ?? '', /Introductory exposition/);
+	} finally {
+		client.dispose();
+	}
+});
+
+test('applyEnglishStep normalizes rawError? / rawError, omits legacy detailSteps, and preserves verbatim English tactics', async () => {
+	const sent: { id?: number; method: string; params: Record<string, unknown> }[] = [];
+	const socket = {
+		readyState: WebSocket.OPEN,
+		onopen: null,
+		onmessage: null,
+		onclose: null,
+		onerror: null,
+		send: (data: string) => sent.push(JSON.parse(data)),
+		close: () => {}
+	} as unknown as WebSocket;
+	const receive = (message: unknown) =>
+		socket.onmessage?.call(socket, new MessageEvent('message', { data: JSON.stringify(message) }));
+	const client = connectLean(socket, 'theorem t (A B : Set Nat) : A ⊆ B := by\n  sorry', {
+		onstatus: () => {},
+		ondiagnostics: () => {},
+		oninspection: () => {}
+	});
+	try {
+		socket.onopen?.call(socket, new Event('open'));
+		receive({ id: 0, result: {} });
+		const rpcConnect = sent.find((m) => m.method === '$/lean/rpc/connect')!;
+		receive({ id: rpcConnect.id, result: { sessionId: '77' } });
+
+		// 1. Lean Option key `rawError?` on a rejected step
+		const p1 = client.applyEnglishStep({ english: 'Therefore x ∈ B', line: 1, character: 2 });
+		const call1 = sent.filter(
+			(m) => m.method === '$/lean/rpc/call' && m.params.method === 'Distill.applyEnglishStep'
+		).at(-1)!;
+		receive({
+			id: call1.id,
+			result: {
+				intent: {
+					nodeId: { id: 1 },
+					surface: 'Therefore x ∈ B',
+					candidates: [],
+					elaboration: { kind: 'rejected', diagnostics: ['Could not verify x ∈ B from the current hypotheses.'] },
+					status: {
+						origin: 'userAuthored',
+						interpretation: 'confirmed',
+						verification: 'error',
+						correspondence: 'unknown'
+					}
+				},
+				conflicts: [
+					{
+						kind: 'verification',
+						message: 'Could not verify x ∈ B from the current hypotheses.',
+						resolutions: []
+					}
+				],
+				needsPermission: true,
+				'permissionPrompt?': 'Could not verify x ∈ B from the current hypotheses.',
+				'rawError?': 'type mismatch\n  hx\nhas type\n  x ∈ A\nbut is expected to have type\n  x ∈ B'
+			}
+		});
+		const res1 = await p1;
+		assert.equal(
+			res1?.rawError,
+			'type mismatch\n  hx\nhas type\n  x ∈ A\nbut is expected to have type\n  x ∈ B'
+		);
+		assert.equal('detailSteps' in (res1 as Record<string, unknown>), false);
+
+		// 2. Plain `rawError` key
+		const p2 = client.applyEnglishStep({ english: 'Assume Q', line: 1, character: 2 });
+		const call2 = sent.filter(
+			(m) => m.method === '$/lean/rpc/call' && m.params.method === 'Distill.applyEnglishStep'
+		).at(-1)!;
+		receive({
+			id: call2.id,
+			result: {
+				intent: {
+					nodeId: { id: 2 },
+					surface: 'Assume Q',
+					candidates: [],
+					elaboration: { kind: 'rejected', diagnostics: ['Nothing to assume here.'] },
+					status: {
+						origin: 'userAuthored',
+						interpretation: 'confirmed',
+						verification: 'error',
+						correspondence: 'unknown'
+					}
+				},
+				conflicts: [],
+				needsPermission: false,
+				rawError: 'tactic failed: goal is not an implication'
+			}
+		});
+		const res2 = await p2;
+		assert.equal(res2?.rawError, 'tactic failed: goal is not an implication');
+
+		// 3. Absent or blank rawError normalizes to null, and verbatim English tactic is preserved
+		const p3 = client.applyEnglishStep({ english: 'Let x ∈ A', line: 1, character: 2 });
+		const call3 = sent.filter(
+			(m) => m.method === '$/lean/rpc/call' && m.params.method === 'Distill.applyEnglishStep'
+		).at(-1)!;
+		receive({
+			id: call3.id,
+			result: {
+				intent: {
+					nodeId: { id: 3 },
+					surface: 'Let x ∈ A',
+					candidates: [],
+					elaboration: { kind: 'elaborated', leanCode: 'Let x ∈ A' },
+					status: {
+						origin: 'userAuthored',
+						interpretation: 'confirmed',
+						verification: 'verified',
+						correspondence: 'verified'
+					}
+				},
+				'leanSnippet?': 'Let x ∈ A',
+				'updatedLean?': 'theorem t (A B : Set Nat) : A ⊆ B := by\n  Let x ∈ A',
+				conflicts: [],
+				'rawError?': '   '
+			}
+		});
+		const res3 = await p3;
+		assert.equal(res3?.rawError, null);
+		assert.equal(res3?.leanSnippet, 'Let x ∈ A');
+		assert.equal(res3?.updatedLean, 'theorem t (A B : Set Nat) : A ⊆ B := by\n  Let x ∈ A');
+	} finally {
+		client.dispose();
+	}
 });

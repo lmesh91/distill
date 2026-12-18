@@ -7,11 +7,13 @@
 	import ThemeToggle from './ThemeToggle.svelte';
 	import MusicControl from './MusicControl.svelte';
 
-	const clerk = useClerkContext();
+	let { localSandbox = false }: { localSandbox?: boolean } = $props();
+
+	const clerk = localSandbox ? null : useClerkContext();
 	// the server passes Clerk's auth state in the page data, so this is right on the first render;
 	// <Show> renders nothing until Clerk's script loads, which made the nav jump after hydration
 	// it also updates on its own when the user signs out
-	const signedIn = $derived(Boolean(clerk.auth.userId));
+	const signedIn = $derived(localSandbox ? true : Boolean(clerk?.auth.userId));
 	const links = $derived(visibleLinks(primaryLinks, signedIn));
 	const authLinks = $derived(visibleLinks(accountLinks, signedIn));
 	// the music plays on the home page and the game pages, so its controls only show there
@@ -66,7 +68,7 @@
 				<MusicControl />
 			{/if}
 			<ThemeToggle />
-			{#if signedIn}
+			{#if signedIn && !localSandbox}
 				<!-- Clerk's account menu: manage account opens the settings page (#28), and sign out
 				returns to the home page. it appears once Clerk loads, so its space is reserved -->
 				<span class="user-button">
@@ -79,7 +81,7 @@
 						</UserButton.MenuItems>
 					</UserButton>
 				</span>
-			{:else}
+			{:else if !localSandbox}
 				{#each authLinks as link (link.href)}
 					<a
 						class={['button', 'small', link.href === '/sign-up' && 'primary']}

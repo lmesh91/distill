@@ -1,0 +1,98 @@
+{
+  "timestamp": "2026-12-18T01:49:10.247Z",
+  "passedCount": 13,
+  "total": 14,
+  "allPassed": false,
+  "checks": [
+    {
+      "group": "a",
+      "name": "smartFence disabled on all <math-field> elements",
+      "ok": true,
+      "detail": "smartFence=[false,false,false]"
+    },
+    {
+      "group": "a",
+      "name": "Nested expression (A \\cup (B \\cap C)) renders without smartFence corruption",
+      "ok": true,
+      "detail": "val0=\"(A\\cup(B\\cap C))\""
+    },
+    {
+      "group": "a",
+      "name": "Negated membership \\neg(x \\in A) renders cleanly",
+      "ok": true,
+      "detail": "val1=\"\\neg(x\\in A)\""
+    },
+    {
+      "group": "a",
+      "name": "Set-builder \\{x \\mid x \\in A \\land x \\notin B\\} renders cleanly",
+      "ok": true,
+      "detail": "val2=\"\\{x\\mid x\\in A\\land x\\notin B\\}.\""
+    },
+    {
+      "group": "b",
+      "name": "ArrowLeft crosses text -> math -> leading text boundary",
+      "ok": true,
+      "detail": "enteredMath=true, exitedToAlpha=true"
+    },
+    {
+      "group": "b",
+      "name": "ArrowRight crosses text -> math -> trailing text boundary",
+      "ok": true,
+      "detail": "enteredMath=true, exitedToBeta=true"
+    },
+    {
+      "group": "c",
+      "name": "Select-all, Copy, and Paste preserves mixed text + inline math",
+      "ok": true,
+      "detail": "copied=\"Claim $x\\in A\\cup B$ holds.\", pastedMath=[\"x\\\\in A\\\\cup B\"], pastedText=\"Claim  holds.\""
+    },
+    {
+      "group": "c",
+      "name": "Cut clears mixed content and Paste restores inline math",
+      "ok": true,
+      "detail": "afterCut=0, afterPaste=1"
+    },
+    {
+      "group": "d",
+      "name": "Undo/redo reverts and reapplies inline math edits",
+      "ok": true,
+      "detail": "afterEdit=\"A\\cap B\\cup C\", afterUndo=\"A\\cap B\", afterRedo=\"A\\cap B\\cup C\""
+    },
+    {
+      "group": "e",
+      "name": "Save/reload preserves verified theorem and reopens existing math in inline <math-field>s",
+      "ok": true,
+      "detail": "before=true, after=true, reopenedMath=[\"A\",\"B\",\"A\",\"\\\\cap\",\"B\",\"\\\\subseteq\",\"A\"]"
+    },
+    {
+      "group": "f",
+      "name": "\"Reword only\" flags step with \"Unverified wording\" badge",
+      "ok": true,
+      "detail": "unverifiedPillCount=1"
+    },
+    {
+      "group": "f",
+      "name": "Semantic edit of verified proof step to wrong claim is rejected or invalidates verification",
+      "ok": true,
+      "detail": "permVisible=true, badge=Verified, silentlyWrongAndVerified=false"
+    },
+    {
+      "group": "g",
+      "name": "Novice discoverability: composer modal provides math helper button and guidance placeholders",
+      "ok": true,
+      "detail": "mathHelperCount=1, hasPlaceholders=true"
+    },
+    {
+      "group": "g",
+      "name": "Zero Lean jargon across .proof-pane, .context-pane, .diagnostics-pane, and composer modal",
+      "ok": false,
+      "detail": "leaks=[\"⊢\"]"
+    }
+  ],
+  "consoleErrors": [
+    "Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ],
+  "pageErrors": []
+}

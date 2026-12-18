@@ -1,19 +1,23 @@
 <script lang="ts">
 	import type { Diagnostic } from '$lib/lean/client';
-	import { summarizeLeanResults } from '$lib/lean/results';
+	import { summarizeLeanResults, type ActiveLineRange } from '$lib/lean/results';
 
 	let {
 		status,
 		diagnostics,
+		englishOnly = false,
+		activeRange = null,
 		onselect
 	}: {
 		status: string;
 		diagnostics: Diagnostic[];
+		englishOnly?: boolean;
+		activeRange?: ActiveLineRange | null;
 		// called with Lean's 0-based position when the user picks a problem, to jump to it
 		onselect?: (line: number, character: number) => void;
 	} = $props();
 
-	const results = $derived(summarizeLeanResults(status, diagnostics));
+	const results = $derived(summarizeLeanResults(status, diagnostics, englishOnly, activeRange));
 </script>
 
 <div class="lean-results">
@@ -25,18 +29,29 @@
 	{#if results.items.length > 0}
 		<ul class="items">
 			{#each results.items as item, index (index)}
-				<li class="item {item.severity}">
+				<li class="item {item.severity}" class:is-active={item.isActive}>
 					<button
 						type="button"
 						class="location"
 						onclick={() => onselect?.(item.line, item.character)}
 						disabled={!onselect}
-						aria-label={`${item.label} at line ${item.line + 1}, column ${item.character + 1}. Go to this line.`}
+						aria-label={englishOnly
+							? `${item.label}. Jump to proof item.`
+							: `${item.label} at line ${item.line + 1}, column ${item.character + 1}. Go to this line.`}
 					>
 						<span class="badge">{item.label}</span>
-						Line {item.line + 1}, col {item.character + 1}
+						{#if item.isActive}
+							<span class="active-chip">Current item</span>
+						{/if}
+						{#if !englishOnly}
+							Line {item.line + 1}, col {item.character + 1}
+						{:else if item.label === 'Incomplete proof'}
+							Open step
+						{:else}
+							Needs attention
+						{/if}
 					</button>
-					<pre class="message">{item.message}</pre>
+					<pre class="message" class:prose-message={englishOnly}>{item.message}</pre>
 				</li>
 			{/each}
 		</ul>
@@ -159,11 +174,29 @@
 		background: var(--color-warning);
 	}
 
+	.item.is-active {
+		box-shadow: 0 0 0 1px var(--color-brand);
+	}
+
+	.active-chip {
+		padding: 0 6px;
+		border-radius: 999px;
+		font-size: 0.68rem;
+		font-weight: var(--weight-bold);
+		background: var(--color-brand-soft);
+		color: var(--color-brand);
+	}
+
 	.message {
 		margin: 0;
 		padding: var(--space-2) var(--space-3);
 		overflow-x: auto;
 		font: var(--text-code-sm) / 1.6 var(--font-mono);
 		white-space: pre-wrap;
+	}
+
+	.message.prose-message {
+		font-family: var(--font-body);
+		font-size: var(--text-sm);
 	}
 </style>

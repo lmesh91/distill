@@ -739,10 +739,27 @@ private def because (pc : ProofContext) (reasons : Array Reason) (conclusion : A
     cited? := if all.isEmpty then none else some (Text.joinAnd all)
     definitionsOnly := !lemma && cited.isEmpty && premises.isEmpty && definitions?.isSome }
 
+/-- Checks whether a tactic syntax node is already written in native `Distill.English` syntax. -/
+private def isNativeEnglishTactic (stx : Syntax) (rawSource : String) : Bool :=
+  let kindStr := toString stx.getKind
+  if kindStr.startsWith "Distill.English." then true
+  else
+    let prefixes := #[
+      "Let ", "Fix ", "Assume ", "Suppose ", "We claim ", "We have ", "Since ",
+      "Therefore ", "We conclude ", "Hence ", "By ", "We prove ", "We show ",
+      "We split ", "Case ", "Obtain ", "Choose ", "Witness ", "Unfolding ",
+      "Contradiction", "This contradicts "
+    ]
+    prefixes.any (rawSource.startsWith ·)
+
 /-- An untranslated Lean step: what it is, and what it proves or leaves to prove. -/
 private def untranslatedText (ir : ProofIR) (n : Nat) : RenderM Text := do
   let some node := ir.node? n | return renderUntranslated ir #[]
   let rawSource := syntaxFirstLine node.stx
+  if isNativeEnglishTactic node.stx rawSource then
+    let clean := rawSource.trimAscii.toString
+    let withDot := if clean.endsWith "." || clean.endsWith "=>" then clean else clean ++ "."
+    return Text.plain withDot
   let source : Text := Text.code rawSource
   let target (g : MVarId) : RenderM (Option Text) := do
     let some gi := ir.goal? g | return none
@@ -1066,7 +1083,34 @@ def nodeRpcSpans (ir : ProofIR) (nodes : Array Nat) : Array RpcSpan := Id.run do
     | _ => pure ()
   return out
 
-/-- A step in the hierarchical interactive proof tree. -/
+/-- Structured hover/semantic annotation anchored to a verified Lean constant, hypothesis,
+variable, or operator occurring in the step's Lean proof span. -/
+structure SpanAtom where
+  /-- Canonical display/matching tokens (LaTeX command, Unicode operator, identifier, or concept phrase). -/
+  triggers : Array String
+  atom : AtomInfo
+  deriving Inhabited, Repr, BEq, FromJson, ToJson
+
+/-- User-authored English overlay reconciled onto a Lean span range during `Distill.inspect`
+and `Distill.expandStep`. -/
+structure AuthoredOverlay where
+  nodeId : String
+  leanStartLine : Nat
+  leanEndLine : Nat
+  authoredText : String
+  correspondence : String := "verified"
+  deriving Inhabited, Repr, BEq, ToJson
+
+instance : FromJson AuthoredOverlay where
+  fromJson? j := do
+    let nodeId ← j.getObjValAs? String "nodeId"
+    let leanStartLine ← j.getObjValAs? Nat "leanStartLine"
+    let leanEndLine ← j.getObjValAs? Nat "leanEndLine"
+    let authoredText ← j.getObjValAs? String "authoredText"
+    let correspondence := (j.getObjValAs? String "correspondence").toOption.getD "verified"
+    pure { nodeId, leanStartLine, leanEndLine, authoredText, correspondence }
+
+/-- A step in the hierarchical interactive proof tree (unified schemaVersion 2). -/
 structure InteractiveStep where
   /-- Persistent structural document ID (independent of transient Lean `MVarId`/`FVarId`s). -/
   id : String
@@ -1087,6 +1131,14 @@ structure InteractiveStep where
   children : Array InteractiveStep := #[]
   /-- Whether on-demand detail expansion (`Distill.expandStep`) is available for this step. -/
   hasExpansion : Bool := false
+  /-- Provenance of displayed prose: `"generated"` (Lean informalizer) or `"authored"` (user-written English). -/
+  origin : String := "generated"
+  /-- Stable authored node ID when `origin == "authored"`. -/
+  authoredNodeId? : Option String := none
+  /-- Live correspondence status when `origin == "authored"` (e.g. `"verified"`, `"unverified_reword"`, `"disputed"`, `"stale"`). -/
+  correspondenceStatus? : Option String := none
+  /-- Live InfoTree & IR semantic atoms covering `leanSpans`. -/
+  spanAtoms : Array SpanAtom := #[]
   deriving Inhabited, Repr
 
 private partial def interactiveStepToJson (s : InteractiveStep) : Json :=
@@ -1100,7 +1152,11 @@ private partial def interactiveStepToJson (s : InteractiveStep) : Json :=
     nodeIds: $(s.nodeIds),
     tactic?: $(s.tactic?),
     children: $children,
-    hasExpansion: $(s.hasExpansion)
+    hasExpansion: $(s.hasExpansion),
+    origin: $(s.origin),
+    authoredNodeId: $(s.authoredNodeId?),
+    correspondenceStatus: $(s.correspondenceStatus?),
+    spanAtoms: $(s.spanAtoms)
   }
 
 instance : ToJson InteractiveStep where
@@ -1116,7 +1172,14 @@ private partial def interactiveStepFromJson? (j : Json) : Except String Interact
   let tactic? := (j.getObjValAs? (Option String) "tactic?").toOption.join
   let children ← (← (← j.getObjVal? "children").getArr?).mapM interactiveStepFromJson?
   let hasExpansion ← j.getObjValAs? Bool "hasExpansion"
-  pure { id, kind, text, leanSpans, originRelation, nodeIds, tactic?, children, hasExpansion }
+  let origin := (j.getObjValAs? String "origin").toOption.getD "generated"
+  let authoredNodeId? := (j.getObjValAs? (Option String) "authoredNodeId").toOption.join
+  let correspondenceStatus? := (j.getObjValAs? (Option String) "correspondenceStatus").toOption.join
+  let spanAtoms := (j.getObjValAs? (Array SpanAtom) "spanAtoms").toOption.getD #[]
+  pure {
+    id, kind, text, leanSpans, originRelation, nodeIds, tactic?, children, hasExpansion,
+    origin, authoredNodeId?, correspondenceStatus?, spanAtoms
+  }
 
 instance : FromJson InteractiveStep where
   fromJson? := interactiveStepFromJson?
@@ -1325,13 +1388,432 @@ private partial def renderInteractiveBlock (declName : String) (pc : ProofContex
                afterIntro := match s.kind with | .fix _ | .assume .. => true | _ => false }
   return (out, gapped)
 
+/-! ## Unified Presentation IR: SpanAtom Collection, Authored Annotation & Overlay Reconciliation -/
+
+/-- Canonical operator triggers (LaTeX commands, Unicode symbols, and concept words) for common
+mathematical constants and operator symbols. -/
+def operatorTriggersFor (leanName? : Option String) (raw : String := "") : Array String := Id.run do
+  let ln := leanName?.getD ""
+  let r := raw.trimAscii.toString
+  if ln == "Distill.Set.mem" || ln == "Membership.mem" || r == "\\in" || r == "∈" || r == "\\notin" || r == "∉" then
+    return #["\\in", "∈", "\\notin", "∉", "set membership"]
+  if ln == "Distill.Set.Subset" || ln == "HasSubset.Subset" || r == "\\subseteq" || r == "\\subset" || r == "⊆" then
+    return #["\\subseteq", "\\subset", "⊆", "subset"]
+  if ln == "Distill.Set.Intersection" || ln == "Inter.inter" || r == "\\cap" || r == "∩" then
+    return #["\\cap", "∩", "intersection"]
+  if ln == "Distill.Set.Union" || ln == "Union.union" || r == "\\cup" || r == "∪" then
+    return #["\\cup", "∪", "union"]
+  if ln == "Not" || r == "\\neg" || r == "\\lnot" || r == "¬" then
+    return #["\\neg", "\\lnot", "¬", "negation"]
+  if ln == "And" || r == "\\land" || r == "\\wedge" || r == "∧" then
+    return #["\\land", "\\wedge", "∧", "conjunction"]
+  if ln == "Or" || r == "\\lor" || r == "\\vee" || r == "∨" then
+    return #["\\lor", "\\vee", "∨", "disjunction"]
+  if r == "\\to" || r == "\\rightarrow" || r == "→" then
+    return #["\\to", "\\rightarrow", "→", "implication"]
+  if ln == "Iff" || r == "\\leftrightarrow" || r == "\\iff" || r == "↔" then
+    return #["\\leftrightarrow", "\\iff", "↔", "iff"]
+  return #[]
+
+private def dedupStrings (xs : Array String) : Array String := Id.run do
+  let mut out : Array String := #[]
+  for x in xs do
+    let t := x.trimAscii.toString
+    if !t.isEmpty && !out.contains t then
+      out := out.push t
+  return out
+
+private def spanAtomKey (a : AtomInfo) : String :=
+  s!"{reprStr a.kind}|{a.leanName?.getD ""}|{a.title}"
+
+private def preferAtomInfo (a b : AtomInfo) : AtomInfo :=
+  { a with
+    summary? := a.summary? <|> b.summary?
+    leanSignature? := a.leanSignature? <|> b.leanSignature?
+    module? := a.module? <|> b.module?
+    sourceLine? := a.sourceLine? <|> b.sourceLine?
+    doc? := a.doc? <|> b.doc?
+  }
+
+/-- Merges two arrays of `SpanAtom`, deduplicating by `(kind, leanName?, title)` and combining
+their trigger lists and metadata. -/
+def mergeSpanAtoms (a b : Array SpanAtom) : Array SpanAtom := Id.run do
+  let mut out : Array SpanAtom := #[]
+  let mut idxByKey : Std.HashMap String Nat := {}
+  for sa in a ++ b do
+    let k := spanAtomKey sa.atom
+    match idxByKey.get? k with
+    | some idx =>
+      let prev := out[idx]!
+      let merged : SpanAtom := {
+        triggers := dedupStrings (prev.triggers ++ sa.triggers)
+        atom := preferAtomInfo prev.atom sa.atom
+      }
+      out := out.set! idx merged
+    | none =>
+      let cleanTriggers := dedupStrings sa.triggers
+      if !cleanTriggers.isEmpty then
+        idxByKey := idxByKey.insert k out.size
+        out := out.push { sa with triggers := cleanTriggers }
+  return out
+
+private def leafTextPlain (t : Text) : String :=
+  String.join <| t.leaves.toList.map fun
+    | .plain s => s
+    | .math tex => tex
+    | .code lean => lean
+    | _ => ""
+
+/-- Extracts all `SpanAtom`s from existing `Text.atom` nodes in `t`. -/
+partial def collectTextSpanAtoms (t : Text) : Array SpanAtom :=
+  go t #[]
+where
+  go (t : Text) (acc : Array SpanAtom) : Array SpanAtom :=
+    match t with
+    | .seq parts => parts.foldl (fun acc p => go p acc) acc
+    | .atom info body =>
+      let sa : SpanAtom := Id.run do
+        let raw := (leafTextPlain body).trimAscii.toString
+        let mut triggers : Array String := #[]
+        if !raw.isEmpty then triggers := triggers.push raw
+        if !info.title.trimAscii.toString.isEmpty then triggers := triggers.push info.title.trimAscii.toString
+        if let some ln := info.leanName? then
+          triggers := triggers.push ln
+          let parts := ln.splitOn "."
+          if parts.length > 1 then
+            if let some last := parts.getLast? then
+              triggers := triggers.push last
+            if parts.length > 2 then
+              triggers := triggers.push (".".intercalate (parts.drop (parts.length - 2)))
+        triggers := triggers ++ operatorTriggersFor info.leanName? raw
+        return { triggers := dedupStrings triggers, atom := info }
+      let acc' := mergeSpanAtoms acc #[sa]
+      go body acc'
+    | _ => acc
+
+/-- Collects all `SpanAtom`s present on `step` (`step.spanAtoms`, `step.text`, and recursively
+`step.children`). -/
+partial def collectStepSpanAtoms (step : InteractiveStep) : Array SpanAtom :=
+  let fromText := collectTextSpanAtoms step.text
+  let fromChildren := step.children.foldl (fun acc c => mergeSpanAtoms acc (collectStepSpanAtoms c)) #[]
+  mergeSpanAtoms step.spanAtoms (mergeSpanAtoms fromText fromChildren)
+
+/-- Populates `spanAtoms` recursively across an `InteractiveStep` tree from its `Text.atom` nodes
+and children. -/
+partial def populateStepSpanAtoms (step : InteractiveStep) : InteractiveStep :=
+  let children' := step.children.map populateStepSpanAtoms
+  let childAtoms := children'.foldl (fun acc c => mergeSpanAtoms acc c.spanAtoms) #[]
+  let merged := mergeSpanAtoms step.spanAtoms (mergeSpanAtoms (collectTextSpanAtoms step.text) childAtoms)
+  { step with children := children', spanAtoms := merged }
+
+private inductive AuthoredSegment where
+  | plain (s : String)
+  | math (tex : String)
+  | code (lean : String)
+
+private def parseAuthoredSegments (s : String) : Array AuthoredSegment := Id.run do
+  let chars := s.toList.toArray
+  let n := chars.size
+  let mut out : Array AuthoredSegment := #[]
+  let mut buf : Array Char := #[]
+  let flushPlain (out : Array AuthoredSegment) (buf : Array Char) : Array AuthoredSegment × Array Char :=
+    if buf.isEmpty then (out, #[])
+    else (out.push (.plain (String.ofList buf.toList)), #[])
+  let mut i : Nat := 0
+  while i < n do
+    let c := chars[i]!
+    if c == '\\' && i + 1 < n && chars[i + 1]! == '$' then
+      buf := buf.push '$'
+      i := i + 2
+    else if c == '$' then
+      let isDouble := i + 1 < n && chars[i + 1]! == '$'
+      let startIdx := if isDouble then i + 2 else i + 1
+      let mut j := startIdx
+      let mut found := false
+      while j < n && !found do
+        if chars[j]! == '\\' && j + 1 < n && chars[j + 1]! == '$' then
+          j := j + 2
+        else if isDouble && chars[j]! == '$' && j + 1 < n && chars[j + 1]! == '$' then
+          found := true
+        else if !isDouble && chars[j]! == '$' then
+          found := true
+        else
+          j := j + 1
+      if found && j > startIdx then
+        let (out', buf') := flushPlain out buf
+        out := out'; buf := buf'
+        let inner := String.ofList (chars.extract startIdx j).toList
+        out := out.push (.math inner)
+        i := if isDouble then j + 2 else j + 1
+      else
+        buf := buf.push c
+        i := i + 1
+    else if c == '`' then
+      let startIdx := i + 1
+      let mut j := startIdx
+      let mut found := false
+      while j < n && !found do
+        if chars[j]! == '`' then found := true
+        else j := j + 1
+      if found && j > startIdx then
+        let (out', buf') := flushPlain out buf
+        out := out'; buf := buf'
+        let inner := String.ofList (chars.extract startIdx j).toList
+        out := out.push (.code inner)
+        i := j + 1
+      else
+        buf := buf.push c
+        i := i + 1
+    else
+      buf := buf.push c
+      i := i + 1
+  let (out', _) := flushPlain out buf
+  return out'
+
+private def isWordChar (c : Char) : Bool :=
+  c.isAlphanum || c == '_'
+
+private def isUnicodeMathOp (c : Char) : Bool :=
+  c == '∈' || c == '∉' || c == '⊆' || c == '∩' || c == '∪' ||
+  c == '¬' || c == '∧' || c == '∨' || c == '→' || c == '↔'
+
+private def charsMatchAt (haystack needle : Array Char) (pos : Nat) (caseSensitive : Bool) : Bool := Id.run do
+  if pos + needle.size > haystack.size then return false
+  for k in [0:needle.size] do
+    let a := haystack[pos + k]!
+    let b := needle[k]!
+    if caseSensitive then
+      if a != b then return false
+    else
+      if a.toLower != b.toLower then return false
+  return true
+
+private def annotateMathSegment (tex : String)
+    (mathTriggers : Array (Array Char × String × AtomInfo)) : Text := Id.run do
+  if mathTriggers.isEmpty then return .math tex
+  let mc := tex.toList.toArray
+  let n := mc.size
+  let mut parts : Array Text := #[]
+  let mut buf : Array Char := #[]
+  let flushBuf (parts : Array Text) (buf : Array Char) : Array Text × Array Char :=
+    if buf.isEmpty then (parts, #[])
+    else (parts.push (.math (String.ofList buf.toList)), #[])
+  let mut i : Nat := 0
+  while i < n do
+    let mut matched : Option (Nat × AtomInfo) := none
+    for (tChars, tStr, info) in mathTriggers do
+      if matched.isNone && charsMatchAt mc tChars i true then
+        let endIdx := i + tChars.size
+        let ok :=
+          if tStr.startsWith "\\" then
+            if let some lastC := tChars.back? then
+              if lastC.isAlpha then
+                endIdx >= n || !mc[endIdx]!.isAlpha
+              else true
+            else true
+          else if tChars.size == 1 && isUnicodeMathOp tChars[0]! then
+            true
+          else
+            let leftOk := i == 0 || (!isWordChar mc[i - 1]! && mc[i - 1]! != '\\')
+            let rightOk := endIdx >= n || !isWordChar mc[endIdx]!
+            leftOk && rightOk
+        if ok then
+          matched := some (tChars.size, info)
+    match matched with
+    | some (len, info) =>
+      let (parts', buf') := flushBuf parts buf
+      parts := parts'; buf := buf'
+      let seg := String.ofList (mc.extract i (i + len)).toList
+      parts := parts.push (.atom info (.math seg))
+      i := i + len
+    | none =>
+      buf := buf.push mc[i]!
+      i := i + 1
+  let (parts', _) := flushBuf parts buf
+  if parts'.size == 1 then return parts'[0]!
+  return .seq parts'
+
+private def annotatePlainSegment (s : String)
+    (proseTriggers : Array (Array Char × Bool × AtomInfo)) : Text := Id.run do
+  if proseTriggers.isEmpty then return .plain s
+  let pc := s.toList.toArray
+  let n := pc.size
+  let mut parts : Array Text := #[]
+  let mut buf : Array Char := #[]
+  let flushBuf (parts : Array Text) (buf : Array Char) : Array Text × Array Char :=
+    if buf.isEmpty then (parts, #[])
+    else (parts.push (.plain (String.ofList buf.toList)), #[])
+  let mut i : Nat := 0
+  while i < n do
+    let mut matched : Option (Nat × AtomInfo) := none
+    for (tChars, caseSens, info) in proseTriggers do
+      if matched.isNone && charsMatchAt pc tChars i caseSens then
+        let endIdx := i + tChars.size
+        let isSingleOp := tChars.size == 1 && isUnicodeMathOp tChars[0]!
+        let ok :=
+          if isSingleOp then true
+          else
+            let leftOk := i == 0 || !isWordChar pc[i - 1]!
+            let rightOk := endIdx >= n || !isWordChar pc[endIdx]!
+            leftOk && rightOk
+        if ok then
+          matched := some (tChars.size, info)
+    match matched with
+    | some (len, info) =>
+      let (parts', buf') := flushBuf parts buf
+      parts := parts'; buf := buf'
+      let seg := String.ofList (pc.extract i (i + len)).toList
+      parts := parts.push (.atom info (.plain seg))
+      i := i + len
+    | none =>
+      buf := buf.push pc[i]!
+      i := i + 1
+  let (parts', _) := flushBuf parts buf
+  if parts'.size == 1 then return parts'[0]!
+  return .seq parts'
+
+/-- Parses `authoredText` into rich `Text` (`plain`, `math`, `code`) and attaches live
+`Text.atom` hover nodes from `spanAtoms` to both mathematical operators/symbols inside math
+segments and recognized concept/definition/theorem/hypothesis phrases in prose and code segments. -/
+def annotateAuthoredText (authoredText : String) (spanAtoms : Array SpanAtom) : Text := Id.run do
+  let segs := parseAuthoredSegments authoredText
+  let mut mathTriggers : Array (Array Char × String × AtomInfo) := #[]
+  let mut proseTriggers : Array (Array Char × Bool × AtomInfo) := #[]
+  let mut codeTriggers : Array (String × AtomInfo) := #[]
+  for sa in spanAtoms do
+    for rawTrig in sa.triggers do
+      let t := rawTrig.trimAscii.toString
+      if t.isEmpty then continue
+      let tc := t.toList.toArray
+      codeTriggers := codeTriggers.push (t, sa.atom)
+      let isOpTex := t.startsWith "\\"
+      let isSingleUnicodeOp := tc.size == 1 && isUnicodeMathOp tc[0]!
+      let isIdentLike := !t.contains ' ' && tc.all (fun c => isWordChar c || c == '.')
+      if isOpTex || isSingleUnicodeOp || (isIdentLike && (sa.atom.kind == .hypothesis || sa.atom.kind == .variable || sa.atom.kind == .theorem)) then
+        mathTriggers := mathTriggers.push (tc, t, sa.atom)
+      if isSingleUnicodeOp then
+        proseTriggers := proseTriggers.push (tc, true, sa.atom)
+      else if !isOpTex && tc.size >= 2 then
+        let caseSens :=
+          sa.atom.kind == .hypothesis || sa.atom.kind == .variable || tc.size <= 3
+        proseTriggers := proseTriggers.push (tc, caseSens, sa.atom)
+  let mathSorted := (mathTriggers.toList.mergeSort (fun a b => a.1.size ≥ b.1.size)).toArray
+  let proseSorted := (proseTriggers.toList.mergeSort (fun a b => a.1.size ≥ b.1.size)).toArray
+  let mut out : Array Text := #[]
+  for seg in segs do
+    match seg with
+    | .plain s => out := out.push (annotatePlainSegment s proseSorted)
+    | .math tex => out := out.push (annotateMathSegment tex mathSorted)
+    | .code lean =>
+      let trimmed := lean.trimAscii.toString
+      match codeTriggers.find? (fun (t, _) => t == trimmed) with
+      | some (_, info) => out := out.push (.atom info (.code lean))
+      | none => out := out.push (.code lean)
+  return .seq (Text.normalizeNodes (.seq out))
+
+/-- Checks whether `step`'s `leanSpans` fall entirely within `[ov.leanStartLine, ov.leanEndLine]`.
+Synthetic `kind == "branch"` wrappers are NEVER matched so case-split structure is preserved. -/
+def stepMatchesOverlay (step : InteractiveStep) (ov : AuthoredOverlay) : Bool :=
+  step.kind != "branch" &&
+  !step.leanSpans.isEmpty &&
+  step.leanSpans.all fun sp => sp.startLine >= ov.leanStartLine && sp.endLine <= ov.leanEndLine
+
+private def findMatchingOverlay (step : InteractiveStep) (overlays : Array AuthoredOverlay) :
+    Option AuthoredOverlay :=
+  let matching := overlays.filter (stepMatchesOverlay step ·)
+  matching.foldl (init := none) fun best? ov =>
+    match best? with
+    | none => some ov
+    | some best =>
+      let ovLen := ov.leanEndLine - ov.leanStartLine
+      let bestLen := best.leanEndLine - best.leanStartLine
+      if ovLen < bestLen then some ov else some best
+
+/-- Recursively reconciles a declaration's `InteractiveStep` tree against `authoredOverlays`.
+Any contiguous run of sibling steps whose `leanSpans` fall within `[ov.leanStartLine, ov.leanEndLine]`
+collapses into ONE `InteractiveStep` with `origin := "authored"`, live `Text.atom` hovers,
+merged `leanSpans`/`spanAtoms`, and `hasExpansion := run.size >= 2 || run.any (·.hasExpansion)`.
+Synthetic `kind == "branch"` wrappers are never swallowed. -/
+partial def reconcileStepsWithOverlays (steps : Array InteractiveStep)
+    (overlays : Array AuthoredOverlay) : Array InteractiveStep := Id.run do
+  if overlays.isEmpty then return steps
+  let mut out : Array InteractiveStep := #[]
+  let mut i : Nat := 0
+  while i < steps.size do
+    let s := steps[i]!
+    if let some ov := findMatchingOverlay s overlays then
+      let mut j := i + 1
+      while j < steps.size && stepMatchesOverlay steps[j]! ov do
+        j := j + 1
+      let run := steps.extract i j
+      let mut mergedSpans : Array RpcSpan := #[]
+      let mut mergedNodeIds : Array Nat := #[]
+      let mut mergedSpanAtoms : Array SpanAtom := #[]
+      let mut tactics : Array String := #[]
+      for r in run do
+        for sp in r.leanSpans do
+          unless mergedSpans.contains sp do mergedSpans := mergedSpans.push sp
+        for nid in r.nodeIds do
+          unless mergedNodeIds.contains nid do mergedNodeIds := mergedNodeIds.push nid
+        mergedSpanAtoms := mergeSpanAtoms mergedSpanAtoms (collectStepSpanAtoms r)
+        if let some t := r.tactic? then
+          unless tactics.contains t do tactics := tactics.push t
+      let hasExp := run.size >= 2 || run.any (·.hasExpansion)
+      let children :=
+        if run.size == 1 then
+          reconcileStepsWithOverlays s.children overlays
+        else
+          #[]
+      let mergedTactic? :=
+        if tactics.isEmpty then none else some ("; ".intercalate tactics.toList)
+      out := out.push {
+        id := ov.nodeId
+        kind := s.kind
+        text := annotateAuthoredText ov.authoredText mergedSpanAtoms
+        leanSpans := mergedSpans
+        originRelation := if run.size == 1 then s.originRelation else "consolidated"
+        nodeIds := mergedNodeIds
+        tactic? := mergedTactic?
+        children
+        hasExpansion := hasExp
+        origin := "authored"
+        authoredNodeId? := some ov.nodeId
+        correspondenceStatus? := some ov.correspondence
+        spanAtoms := mergedSpanAtoms
+      }
+      i := j
+    else
+      let children' := reconcileStepsWithOverlays s.children overlays
+      out := out.push { s with children := children' }
+      i := i + 1
+  return out
+
+/-- Finds the contiguous run of Lean-generated `InteractiveStep`s collapsed by `ov` in `steps`
+(recursing into children and never swallowing `kind == "branch"` wrappers). -/
+partial def findOverlayRun (steps : Array InteractiveStep) (ov : AuthoredOverlay) :
+    Option (Array InteractiveStep) := Id.run do
+  let mut i : Nat := 0
+  while i < steps.size do
+    let s := steps[i]!
+    if stepMatchesOverlay s ov then
+      let mut j := i + 1
+      while j < steps.size && stepMatchesOverlay steps[j]! ov do
+        j := j + 1
+      return some (steps.extract i j)
+    else
+      if let some found := findOverlayRun s.children ov then
+        return some found
+      i := i + 1
+  return none
+
 /-- Renders the hierarchical interactive proof tree for a verified `PresentedDecl`. -/
 def renderInteractiveTree (ir : ProofIR) (d : PresentedDecl) : MetaM (Array InteractiveStep) :=
   d.withLocals do
     let pc : ProofContext := { ir, claims := declClaims d }
     let declName := toString ir.decl
-    (Prod.fst <$> renderInteractiveBlock declName pc d.proof []).run
+    let steps ← (Prod.fst <$> renderInteractiveBlock declName pc d.proof []).run
       { omitted := implicitObjects d, plainElements := true, interactive := true } |>.run' {}
+    return steps.map populateStepSpanAtoms
 
 /-- Renders a fallback interactive tree from quoted steps when verification did not accept the
 presentation (honest partiality). -/

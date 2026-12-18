@@ -1,5 +1,5 @@
 <script module lang="ts">
-	import type { InteractiveStep, RpcSpan } from '$lib/lean/client';
+	import type { InteractiveStep, RpcSpan, TextPart } from '$lib/lean/client';
 
 	function sameSpan(a: RpcSpan, b: RpcSpan): boolean {
 		return (
@@ -51,6 +51,17 @@
 		if (maxEnd < 0 || minStart === Infinity) return null;
 		return { startLine: minStart, endLine: maxEnd };
 	}
+
+	export function partsToPlainSource(parts: TextPart[]): string {
+		return parts
+			.map((p) => {
+				if (p.kind === 'math') return `$${p.text}$`;
+				if (p.kind === 'code') return `\`${p.text}\``;
+				if (p.kind === 'atom') return partsToPlainSource(p.children);
+				return p.text;
+			})
+			.join('');
+	}
 </script>
 
 <script lang="ts">
@@ -58,8 +69,8 @@
 	import RichText from '$lib/components/RichText.svelte';
 	import ProofStepNode from '$lib/components/ProofStepNode.svelte';
 	import type { ContextHoverRequest } from '$lib/components/ProofContextPopover.svelte';
-	import type { AtomInfo, AtomKind, TextPart } from '$lib/lean/client';
-	import { parseRichTextParts } from '$lib/richText/parse';
+	import type { AtomInfo, AtomKind } from '$lib/lean/client';
+	import { enrichPartsWithSpanAtoms, sanitizeEnglishOnlyParts } from '$lib/richText/parse';
 	import type { TheoremLevelRef } from '$lib/server/levelTheorems';
 
 	let {
@@ -67,24 +78,29 @@
 		step,
 		nextStep = null,
 		depth = 0,
+		documentRevision = 0,
 		collapsedIds,
 		expandedDetails,
 		loadingDetails,
 		selectedStepId = null,
 		activeLine = null,
+		activeGapLine = null,
 		showContextHover = false,
 		editableEnglish = false,
-		userEnglishMap,
-		userDetailsMap,
+		hideLineRefs = false,
 		ontoggleTree,
 		ontoggleDetail,
 		onhoverSpans,
 		onselectStep,
+		onselectGapTarget,
 		onhoverContext,
 		onleaveContext,
 		oneditStep,
 		onrewordStep,
 		ondeleteStep,
+		oninsertStepBefore,
+		oninsertStepAfter,
+		onpeekLean,
 		resolveAtom,
 		theoremLevels
 	}: {
@@ -92,34 +108,49 @@
 		step: InteractiveStep;
 		nextStep?: InteractiveStep | null;
 		depth?: number;
+		documentRevision?: number;
 		collapsedIds: Set<string>;
 		expandedDetails: Map<string, InteractiveStep[]>;
 		loadingDetails: Set<string>;
 		selectedStepId?: string | null;
 		activeLine?: number | null;
+		activeGapLine?: number | null;
 		showContextHover?: boolean;
 		editableEnglish?: boolean;
-		userEnglishMap?: Map<string, string>;
-		userDetailsMap?: Map<string, string[]>;
+		hideLineRefs?: boolean;
 		ontoggleTree: (stepId: string) => void;
 		ontoggleDetail: (declName: string, stepId: string) => void;
 		onhoverSpans?: (spans: RpcSpan[]) => void;
 		onselectStep?: (step: InteractiveStep, declName: string) => void;
+		onselectGapTarget?: (line: number, character: number) => void;
 		onhoverContext?: (req: ContextHoverRequest) => void;
 		onleaveContext?: () => void;
 		oneditStep?: (step: InteractiveStep, newEnglish: string) => void;
 		onrewordStep?: (step: InteractiveStep, declName: string, newEnglish: string) => void;
 		ondeleteStep?: (step: InteractiveStep) => void;
+		oninsertStepBefore?: (step: InteractiveStep, english: string) => void | Promise<boolean>;
+		oninsertStepAfter?: (step: InteractiveStep, english: string) => void | Promise<boolean>;
+		onpeekLean?: (step: InteractiveStep) => void;
 		resolveAtom?: (kind: AtomKind, leanName: string, title: string) => Promise<AtomInfo | null>;
 		theoremLevels?: Record<string, TheoremLevelRef>;
 	} = $props();
 
 	let editing = $state(false);
 	let editDraft = $state('');
-	let localDetailOpen = $state(false);
+	let insertingPos = $state<'before' | 'after' | null>(null);
+	let insertDraft = $state('');
+
+	// Reset local inline editors whenever the step identity or document revision changes
+	$effect(() => {
+		void step.id;
+		void documentRevision;
+		editing = false;
+		editDraft = '';
+		insertingPos = null;
+		insertDraft = '';
+	});
 
 	const hasChildren = $derived(step.children.length > 0);
-	const isLeaf = $derived(!hasChildren && !step.hasExpansion);
 	const isTreeCollapsed = $derived(collapsedIds.has(step.id));
 	const detailSteps = $derived(expandedDetails.get(step.id));
 	const isDetailOpen = $derived(detailSteps !== undefined);
@@ -129,18 +160,18 @@
 	const endSpan = $derived(
 		step.leanSpans.length > 0 ? step.leanSpans[step.leanSpans.length - 1] : null
 	);
-	const lineKey = $derived(primarySpan ? `${declName}:${primarySpan.startLine}` : step.id);
-	const customEnglish = $derived(
-		userEnglishMap?.get(step.id) ?? (primarySpan ? userEnglishMap?.get(lineKey) : undefined)
-	);
-	const customDetails = $derived(
-		userDetailsMap?.get(step.id) ?? (primarySpan ? userDetailsMap?.get(lineKey) : undefined) ?? []
-	);
-	const displayParts: TextPart[] = $derived(
-		customEnglish ? parseRichTextParts(customEnglish) : step.text
-	);
-	const hasAnyDetails = $derived(step.hasExpansion || customDetails.length > 0);
+	const correspondenceState = $derived(step.correspondenceStatus ?? null);
+	const displayParts: TextPart[] = $derived.by(() => {
+		const enriched = enrichPartsWithSpanAtoms(step.text, step.spanAtoms);
+		return hideLineRefs ? sanitizeEnglishOnlyParts(enriched) : enriched;
+	});
 	const isSelected = $derived(selectedStepId === step.id);
+	const isTargetedGap = $derived(
+		step.kind === 'gap' &&
+			activeGapLine !== null &&
+			primarySpan !== null &&
+			primarySpan.startLine === activeGapLine
+	);
 	const isLineActive = $derived.by(() => {
 		if (activeLine === null || step.leanSpans.length === 0) return false;
 		return step.leanSpans.some(
@@ -165,17 +196,6 @@
 		return true;
 	});
 
-	function partsToPlainSource(parts: TextPart[]): string {
-		return parts
-			.map((p) => {
-				if (p.kind === 'math') return `$${p.text}$`;
-				if (p.kind === 'code') return `\`${p.text}\``;
-				if (p.kind === 'atom') return partsToPlainSource(p.children);
-				return p.text;
-			})
-			.join('');
-	}
-
 	function emitAfterContext(event: MouseEvent | FocusEvent) {
 		if (!showContextHover || !onhoverContext || !endSpan) return;
 		const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
@@ -187,16 +207,25 @@
 		});
 	}
 
-	function startInlineEdit(event: MouseEvent) {
-		event.stopPropagation();
-		editDraft = customEnglish ?? partsToPlainSource(step.text);
+	function handleRowClick() {
+		onselectStep?.(step, declName);
+		if (step.kind === 'gap' && primarySpan && onselectGapTarget) {
+			onselectGapTarget(primarySpan.startLine, primarySpan.startChar);
+		}
+	}
+
+	function startInlineEdit(event?: MouseEvent) {
+		event?.stopPropagation();
+		if (!editableEnglish || !primarySpan || (!oneditStep && !onrewordStep)) return;
+		insertingPos = null;
+		editDraft = partsToPlainSource(displayParts);
 		editing = true;
 	}
 
 	function handleEditSubmit(text: string) {
 		const trimmed = text.trim();
 		if (!trimmed) return;
-		if (isLeaf && oneditStep) {
+		if (oneditStep) {
 			oneditStep(step, trimmed);
 		} else {
 			onrewordStep?.(step, declName, trimmed);
@@ -213,6 +242,19 @@
 		editing = false;
 		editDraft = '';
 	}
+
+	async function handleInsertSubmit(text: string) {
+		const trimmed = text.trim();
+		if (!trimmed || !insertingPos) return;
+		const pos = insertingPos;
+		insertingPos = null;
+		insertDraft = '';
+		if (pos === 'before') {
+			await oninsertStepBefore?.(step, trimmed);
+		} else {
+			await oninsertStepAfter?.(step, trimmed);
+		}
+	}
 </script>
 
 <li
@@ -220,22 +262,78 @@
 	class:kind-branch={step.kind === 'branch'}
 	class:kind-claim={step.kind === 'claim'}
 	class:kind-gap={step.kind === 'gap'}
+	class:targeted-gap={isTargetedGap}
 	data-step-id={step.id}
+	data-step-origin={step.origin ?? 'generated'}
 	data-lean-start-line={primarySpan?.startLine}
 	data-lean-end-line={primarySpan?.endLine}
 >
+	{#if insertingPos === 'before'}
+		<div
+			class="inline-insert-form"
+			title="Examples: Let x ∈ A · Assume P · We have P by ... · By extensionality · Therefore P"
+		>
+			<MathTextInput
+				bind:value={insertDraft}
+				autofocus={true}
+				placeholder="Insert before — e.g. Let x ∈ A, Assume P, We have P by ..., By extensionality, Therefore P"
+				ariaLabel="Insert proof step before"
+				onsubmit={(val) => void handleInsertSubmit(val)}
+				oncancel={() => {
+					insertingPos = null;
+					insertDraft = '';
+				}}
+			/>
+			<button
+				type="button"
+				class="inline-edit-btn"
+				onclick={() => void handleInsertSubmit(insertDraft)}
+			>
+				Insert
+			</button>
+			{#if oninsertStepAfter}
+				<button
+					type="button"
+					class="inline-link-btn"
+					title="Switch to inserting after this step"
+					onclick={() => (insertingPos = 'after')}
+				>
+					After
+				</button>
+			{/if}
+			<button
+				type="button"
+				class="inline-edit-cancel"
+				onclick={() => {
+					insertingPos = null;
+					insertDraft = '';
+				}}
+			>
+				Cancel
+			</button>
+		</div>
+	{/if}
+
 	<div
 		class="step-row"
 		class:selected={isSelected}
 		class:active={isLineActive && !isSelected}
 		onmouseenter={() => onhoverSpans?.(step.leanSpans)}
 		onmouseleave={() => onhoverSpans?.([])}
-		onclick={() => onselectStep?.(step, declName)}
+		onclick={handleRowClick}
+		ondblclick={(event) => {
+			if (editableEnglish && primarySpan && !editing) {
+				startInlineEdit(event);
+			}
+		}}
 		onkeydown={(event) => {
 			if (event.target !== event.currentTarget) return;
-			if (event.key === 'Enter' || event.key === ' ') {
+			if (event.key === 'Enter' && isSelected && editableEnglish && primarySpan && !editing) {
 				event.preventDefault();
-				onselectStep?.(step, declName);
+				startInlineEdit();
+			} else if (event.key === 'Enter' || event.key === ' ') {
+				event.preventDefault();
+				handleRowClick();
 			}
 		}}
 		role="button"
@@ -260,72 +358,91 @@
 
 		<div class="step-content">
 			{#if editing}
-				<div class="inline-edit-form">
+				<div
+					class="inline-edit-form"
+					title="Examples: Let x ∈ A · Assume P · We have P by ... · By extensionality · Therefore P"
+				>
 					<MathTextInput
 						bind:value={editDraft}
 						autofocus={true}
-						placeholder={isLeaf
-							? 'Edit this leaf step in English…'
-							: 'Reword this step in English…'}
-						ariaLabel={isLeaf ? 'Edit leaf step' : 'Reword non-leaf step'}
+						placeholder="Edit step — e.g. Let x ∈ A, Assume P, We have P by ..., By extensionality, Therefore P"
+						ariaLabel="Edit proof step"
 						onsubmit={handleEditSubmit}
 						oncancel={() => (editing = false)}
 					/>
-					<button
-						type="button"
-						class="inline-edit-btn"
-						onclick={(e) => {
-							e.stopPropagation();
-							handleEditSubmit(editDraft);
-						}}
-					>
-						{isLeaf ? 'Apply' : 'Reword'}
-					</button>
-					{#if isLeaf && onrewordStep}
+					<div class="inline-edit-controls">
+						<button
+							type="button"
+							class="inline-edit-btn"
+							onclick={(e) => {
+								e.stopPropagation();
+								handleEditSubmit(editDraft);
+							}}
+						>
+							Save
+						</button>
 						<button
 							type="button"
 							class="inline-edit-cancel"
-							title="Update English wording only without changing Lean"
-							onclick={handleRewordOnly}
+							onclick={(e) => {
+								e.stopPropagation();
+								editing = false;
+							}}
 						>
-							Reword only
+							Cancel
 						</button>
-					{/if}
-					<button
-						type="button"
-						class="inline-edit-cancel"
-						onclick={(e) => {
-							e.stopPropagation();
-							editing = false;
-						}}
-					>
-						Cancel
-					</button>
+						{#if onrewordStep}
+							<button
+								type="button"
+								class="inline-link-btn"
+								title="Update display wording only (marks wording as unverified)"
+								onclick={handleRewordOnly}
+							>
+								Keep wording only
+							</button>
+						{/if}
+					</div>
 				</div>
 			{:else}
 				<span class="step-text">
 					<RichText parts={displayParts} {resolveAtom} {theoremLevels} />
 				</span>
+				{#if correspondenceState === 'unverified_reword'}
+					<span
+						class="correspondence-pill unverified"
+						title="Wording was edited without re-checking against the formal proof"
+					>
+						Unverified wording
+					</span>
+				{:else if correspondenceState === 'disputed'}
+					<span
+						class="correspondence-pill disputed"
+						title="Underlying formal proof changed after this wording was written"
+					>
+						Needs check
+					</span>
+				{/if}
+				{#if isTargetedGap}
+					<span class="gap-target-pill">Active branch</span>
+				{/if}
 
-				{#if hasAnyDetails}
+				{#if step.hasExpansion}
 					<button
 						type="button"
 						class="detail-toggle"
-						aria-expanded={isDetailOpen || localDetailOpen}
+						aria-expanded={isDetailOpen}
 						disabled={isDetailLoading}
 						onclick={(event) => {
 							event.stopPropagation();
-							const nextOpen = !(isDetailOpen || localDetailOpen);
-							if (step.hasExpansion && isDetailOpen !== nextOpen) ontoggleDetail(declName, step.id);
-							if (customDetails.length > 0) localDetailOpen = nextOpen;
+							ontoggleDetail(declName, step.id);
 						}}
 					>
 						{#if isDetailLoading}
 							Loading…
-						{:else if isDetailOpen || localDetailOpen}
-							− Hide details
+						{:else if isDetailOpen}
+							Hide detail
 						{:else}
-							+ Details
+							Show detail
 						{/if}
 					</button>
 				{/if}
@@ -334,25 +451,53 @@
 
 		{#if editableEnglish && primarySpan && !editing}
 			<span class="step-actions">
-				{#if isLeaf ? oneditStep : onrewordStep}
+				{#if oneditStep || onrewordStep}
 					<button
 						type="button"
 						class="step-action-btn"
-						title={isLeaf
-							? 'Edit this leaf step in English'
-							: 'Reword this step (non-leaf steps can only be reworded)'}
-						aria-label={isLeaf ? 'Edit leaf step' : 'Reword step'}
+						title="Edit step (double-click)"
+						aria-label="Edit step"
 						onclick={startInlineEdit}
 					>
 						✎
+					</button>
+				{/if}
+				{#if (oninsertStepAfter || oninsertStepBefore) && step.kind !== 'gap'}
+					<button
+						type="button"
+						class="step-action-btn"
+						title="Insert a step after this one"
+						aria-label="Insert step"
+						onclick={(e) => {
+							e.stopPropagation();
+							editing = false;
+							insertDraft = '';
+							insertingPos = oninsertStepAfter ? 'after' : 'before';
+						}}
+					>
+						+
+					</button>
+				{/if}
+				{#if onpeekLean && hideLineRefs}
+					<button
+						type="button"
+						class="step-action-btn"
+						title="View corresponding Lean code in Split view"
+						aria-label="Peek Lean code"
+						onclick={(e) => {
+							e.stopPropagation();
+							onpeekLean?.(step);
+						}}
+					>
+						&lt;&gt;
 					</button>
 				{/if}
 				{#if ondeleteStep}
 					<button
 						type="button"
 						class="step-action-btn danger"
-						title={hasChildren ? 'Delete this step and all of its children' : 'Delete this step'}
-						aria-label={hasChildren ? 'Delete step and children' : 'Delete step'}
+						title={hasChildren ? 'Delete this step and all of its sub-steps' : 'Delete this step'}
+						aria-label={hasChildren ? 'Delete step and sub-steps' : 'Delete step'}
 						onclick={(e) => {
 							e.stopPropagation();
 							ondeleteStep?.(step);
@@ -364,21 +509,57 @@
 			</span>
 		{/if}
 
-		{#if primarySpan}
+		{#if primarySpan && !hideLineRefs}
 			<span class="line-ref" title={`Lean line ${primarySpan.startLine + 1}`}>
 				L{primarySpan.startLine + 1}
 			</span>
 		{/if}
 	</div>
 
-	{#if localDetailOpen && customDetails.length > 0}
-		<ul class="step-children detail-expansion formal-details-list">
-			{#each customDetails as detail, idx (idx)}
-				<li class="formal-detail-item">
-					<RichText parts={parseRichTextParts(detail)} {resolveAtom} {theoremLevels} />
-				</li>
-			{/each}
-		</ul>
+	{#if insertingPos === 'after'}
+		<div
+			class="inline-insert-form"
+			title="Examples: Let x ∈ A · Assume P · We have P by ... · By extensionality · Therefore P"
+		>
+			<MathTextInput
+				bind:value={insertDraft}
+				autofocus={true}
+				placeholder="Insert after — e.g. Let x ∈ A, Assume P, We have P by ..., By extensionality, Therefore P"
+				ariaLabel="Insert proof step after"
+				onsubmit={(val) => void handleInsertSubmit(val)}
+				oncancel={() => {
+					insertingPos = null;
+					insertDraft = '';
+				}}
+			/>
+			<button
+				type="button"
+				class="inline-edit-btn"
+				onclick={() => void handleInsertSubmit(insertDraft)}
+			>
+				Insert
+			</button>
+			{#if oninsertStepBefore}
+				<button
+					type="button"
+					class="inline-link-btn"
+					title="Switch to inserting before this step"
+					onclick={() => (insertingPos = 'before')}
+				>
+					Before
+				</button>
+			{/if}
+			<button
+				type="button"
+				class="inline-edit-cancel"
+				onclick={() => {
+					insertingPos = null;
+					insertDraft = '';
+				}}
+			>
+				Cancel
+			</button>
+		</div>
 	{/if}
 
 	{#if isDetailOpen && detailSteps && detailSteps.length > 0}
@@ -389,24 +570,29 @@
 					step={child}
 					nextStep={detailSteps[i + 1] ?? null}
 					depth={depth + 1}
+					{documentRevision}
 					{collapsedIds}
 					{expandedDetails}
 					{loadingDetails}
 					{selectedStepId}
 					{activeLine}
+					{activeGapLine}
 					{showContextHover}
 					{editableEnglish}
-					{userEnglishMap}
-					{userDetailsMap}
+					{hideLineRefs}
 					{ontoggleTree}
 					{ontoggleDetail}
 					{onhoverSpans}
 					{onselectStep}
+					{onselectGapTarget}
 					{onhoverContext}
 					{onleaveContext}
 					{oneditStep}
 					{onrewordStep}
 					{ondeleteStep}
+					{oninsertStepBefore}
+					{oninsertStepAfter}
+					{onpeekLean}
 					{resolveAtom}
 					{theoremLevels}
 				/>
@@ -422,24 +608,29 @@
 					step={child}
 					nextStep={step.children[i + 1] ?? null}
 					depth={depth + 1}
+					{documentRevision}
 					{collapsedIds}
 					{expandedDetails}
 					{loadingDetails}
 					{selectedStepId}
 					{activeLine}
+					{activeGapLine}
 					{showContextHover}
 					{editableEnglish}
-					{userEnglishMap}
-					{userDetailsMap}
+					{hideLineRefs}
 					{ontoggleTree}
 					{ontoggleDetail}
 					{onhoverSpans}
 					{onselectStep}
+					{onselectGapTarget}
 					{onhoverContext}
 					{onleaveContext}
 					{oneditStep}
 					{onrewordStep}
 					{ondeleteStep}
+					{oninsertStepBefore}
+					{oninsertStepAfter}
+					{onpeekLean}
 					{resolveAtom}
 					{theoremLevels}
 				/>
@@ -472,17 +663,18 @@
 	}
 
 	.step-row {
+		position: relative;
 		display: flex;
 		align-items: baseline;
 		gap: var(--space-1);
-		padding: 3px 6px;
-		border-radius: calc(var(--radius) - 2px);
+		padding: 4px 8px;
+		border-radius: calc(var(--radius) - 1px);
 		cursor: pointer;
 		transition: background 120ms ease;
 	}
 
 	.step-row:hover {
-		background: var(--color-surface-sunken);
+		background: color-mix(in srgb, var(--color-surface-sunken) 75%, transparent);
 	}
 
 	.step-row.active {
@@ -491,12 +683,50 @@
 
 	.step-row.selected {
 		background: var(--color-brand-soft);
-		outline: 1px solid var(--color-brand);
+		outline: 1px solid color-mix(in srgb, var(--color-brand) 55%, transparent);
 	}
 
 	.kind-gap > .step-row {
 		border-left: 3px solid var(--color-warning);
 		background: var(--color-warning-soft);
+	}
+
+	.targeted-gap > .step-row {
+		border-left: 3px solid var(--color-brand);
+		outline: 1px solid var(--color-brand);
+	}
+
+	.gap-target-pill {
+		display: inline-block;
+		margin-left: var(--space-2);
+		padding: 0 6px;
+		border-radius: 999px;
+		background: var(--color-brand-soft);
+		color: var(--color-brand);
+		font-family: var(--font-body);
+		font-size: 0.68rem;
+		font-weight: var(--weight-bold);
+	}
+
+	.correspondence-pill {
+		display: inline-block;
+		margin-left: var(--space-2);
+		padding: 1px 7px;
+		border-radius: 999px;
+		font-family: var(--font-body);
+		font-size: 0.68rem;
+		font-weight: var(--weight-medium, 500);
+		vertical-align: baseline;
+	}
+
+	.correspondence-pill.unverified {
+		background: var(--color-warning-soft);
+		color: var(--color-warning);
+	}
+
+	.correspondence-pill.disputed {
+		background: var(--color-error-soft);
+		color: var(--color-error);
 	}
 
 	.kind-branch > .step-row {
@@ -532,34 +762,72 @@
 
 	.inline-edit-form {
 		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		padding: 4px 0;
+	}
+
+	.inline-edit-controls {
+		display: flex;
 		align-items: center;
-		gap: 4px;
+		gap: 6px;
+	}
+
+	.inline-insert-form {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		margin: 4px 0 4px 1.4rem;
 	}
 
 	.inline-edit-btn {
-		padding: 3px 7px;
+		padding: 3px 9px;
 		border: none;
 		border-radius: calc(var(--radius) - 2px);
 		background: var(--color-brand);
-		color: white;
-		font-size: 0.7rem;
+		color: var(--color-text-on-brand, #ffffff);
+		font-family: var(--font-body);
+		font-size: 0.72rem;
 		font-weight: var(--weight-bold);
 		cursor: pointer;
 	}
 
 	.inline-edit-cancel {
-		padding: 3px 6px;
+		padding: 3px 8px;
 		border: 1px solid var(--color-border-subtle);
 		border-radius: calc(var(--radius) - 2px);
 		background: transparent;
 		color: var(--color-text-muted);
-		font-size: 0.7rem;
+		font-family: var(--font-body);
+		font-size: 0.72rem;
 		cursor: pointer;
 	}
 
+	.inline-link-btn {
+		padding: 2px 4px;
+		border: none;
+		background: transparent;
+		color: var(--color-text-subtle);
+		font-family: var(--font-body);
+		font-size: 0.72rem;
+		text-decoration: underline;
+		text-underline-offset: 2px;
+		cursor: pointer;
+	}
+
+	.inline-link-btn:hover {
+		color: var(--color-text);
+	}
+
 	.step-actions {
+		flex: none;
 		display: inline-flex;
+		align-items: center;
 		gap: 2px;
+		padding: 1px 4px;
+		border: 1px solid var(--color-border-subtle);
+		border-radius: 999px;
+		background: var(--color-surface);
 		opacity: 0;
 		transition: opacity 120ms ease;
 	}
@@ -570,42 +838,44 @@
 	}
 
 	.step-action-btn {
-		padding: 0 4px;
-		border: 1px solid transparent;
-		border-radius: 3px;
+		padding: 1px 5px;
+		border: none;
+		border-radius: 999px;
 		background: transparent;
 		color: var(--color-text-muted);
+		font-family: var(--font-body);
 		font-size: 0.72rem;
 		line-height: 1.3;
 		cursor: pointer;
 	}
 
 	.step-action-btn:hover {
-		border-color: var(--color-border-subtle);
-		background: var(--color-surface);
+		background: var(--color-surface-sunken);
 		color: var(--color-text);
 	}
 
 	.step-action-btn.danger:hover {
 		color: var(--color-error);
-		border-color: var(--color-error);
+		background: var(--color-error-soft);
 	}
 
 	.detail-toggle {
 		margin-left: var(--space-2);
-		padding: 1px 6px;
+		padding: 1px 8px;
 		border: 1px solid var(--color-border-subtle);
 		border-radius: 999px;
-		background: var(--color-surface-sunken);
+		background: transparent;
 		color: var(--color-text-muted);
 		font-family: var(--font-body);
 		font-size: 0.7rem;
 		cursor: pointer;
 		vertical-align: baseline;
+		transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
 	}
 
 	.detail-toggle:hover:not(:disabled) {
 		border-color: var(--color-brand);
+		background: var(--color-brand-soft);
 		color: var(--color-brand);
 	}
 
@@ -627,11 +897,11 @@
 
 	.detail-expansion {
 		border-left-style: dashed;
-		border-left-color: var(--color-brand);
-		background: var(--color-surface-sunken);
+		border-left-color: color-mix(in srgb, var(--color-brand) 65%, transparent);
+		background: color-mix(in srgb, var(--color-surface-sunken) 55%, transparent);
 		border-radius: 0 calc(var(--radius) - 2px) calc(var(--radius) - 2px) 0;
-		padding-top: 2px;
-		padding-bottom: 2px;
+		padding-top: 3px;
+		padding-bottom: 3px;
 	}
 
 	.context-divider {
@@ -672,18 +942,5 @@
 		font-size: 0.65rem;
 		line-height: 1.3;
 		font-weight: var(--weight-bold);
-	}
-
-	.formal-details-list {
-		list-style: disc;
-		padding-left: 1.5rem;
-		margin: 0.2rem 0 0.3rem 1.1rem;
-		color: var(--color-text-muted);
-		font-size: 0.9rem;
-	}
-
-	.formal-detail-item {
-		padding: 2px 0;
-		line-height: 1.45;
 	}
 </style>

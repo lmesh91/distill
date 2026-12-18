@@ -1,0 +1,695 @@
+{
+  "schemaVersion": "1.0",
+  "description": "Sealed Blind Evaluation Corpus of 16 brand-new theorems disjoint from benchmark_corpus.json.",
+  "blind": [
+    {
+      "id": "blind_01_union_empty_right",
+      "category": "empty_identity",
+      "title": "Right identity of union with the empty set",
+      "leanHeader": "theorem union_empty_right (A : Set α) : A ∪ {x | False} = A := by\n  sorry",
+      "leanStatement": "theorem union_empty_right (A : Set α) : A ∪ {x | False} = A := by\n  sorry",
+      "referenceLean": "theorem union_empty_right (A : Set α) : A ∪ {x | False} = A := by\n  ext\n  · intro x hx\n    cases hx with\n    | inl hxA => exact hxA\n    | inr hxF => exact False.elim hxF\n  · intro x hx\n    exact Or.inl hx",
+      "englishSteps": [
+        "By set extensionality, we prove $A \\cup \\{x \\mid \\mathrm{False}\\} \\subseteq A$ and $A \\subseteq A \\cup \\{x \\mid \\mathrm{False}\\}$.",
+        "First, let $x \\in A \\cup \\{x \\mid \\mathrm{False}\\}$. Then either $x \\in A$ or $x \\in \\{x \\mid \\mathrm{False}\\}$.",
+        "If $x \\in A$, we are done; if $x \\in \\{x \\mid \\mathrm{False}\\}$, we have a contradiction, so $x \\in A$ holds vacuously.",
+        "Second, let $x \\in A$; then immediately $x \\in A \\cup \\{x \\mid \\mathrm{False}\\}$."
+      ],
+      "wholeParagraph": "We prove $A \\cup \\{x \\mid \\mathrm{False}\\} = A$ by mutual inclusion. If $x \\in A \\cup \\{x \\mid \\mathrm{False}\\}$, then either $x \\in A$ or $x$ belongs to the empty set (which is impossible), so $x \\in A$. Conversely, every element of $A$ belongs to $A \\cup \\{x \\mid \\mathrm{False}\\}$ by left union inclusion.",
+      "paraphrases": [
+        [
+          "Any $x \\in A \\cup \\{x \\mid \\mathrm{False}\\}$ must lie in $A$ since the second disjunct is empty, while $A \\subseteq A \\cup \\{x \\mid \\mathrm{False}\\}$ is immediate."
+        ],
+        [
+          "To show $A \\cup \\{x \\mid \\mathrm{False}\\} = A$, we check both inclusions.",
+          "Pick $x \\in A \\cup \\{x \\mid \\mathrm{False}\\}$. Case 1: $x \\in A$, which gives our goal directly. Case 2: $x \\in \\{x \\mid \\mathrm{False}\\}$, meaning $\\mathrm{False}$ holds, from which $x \\in A$ follows vacuously.",
+          "For the reverse inclusion, take any $x \\in A$; then $x \\in A \\lor \\mathrm{False}$, so $x \\in A \\cup \\{x \\mid \\mathrm{False}\\}$."
+        ]
+      ],
+      "taggedParaphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "Any $x \\in A \\cup \\{x \\mid \\mathrm{False}\\}$ must lie in $A$ since the second disjunct is empty, while $A \\subseteq A \\cup \\{x \\mid \\mathrm{False}\\}$ is immediate."
+          ],
+          "paragraph": "Any $x \\in A \\cup \\{x \\mid \\mathrm{False}\\}$ must lie in $A$ since the second disjunct is empty, while $A \\subseteq A \\cup \\{x \\mid \\mathrm{False}\\}$ is immediate."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "To show $A \\cup \\{x \\mid \\mathrm{False}\\} = A$, we check both inclusions.",
+            "Pick $x \\in A \\cup \\{x \\mid \\mathrm{False}\\}$. Case 1: $x \\in A$, which gives our goal directly. Case 2: $x \\in \\{x \\mid \\mathrm{False}\\}$, meaning $\\mathrm{False}$ holds, from which $x \\in A$ follows vacuously.",
+            "For the reverse inclusion, take any $x \\in A$; then $x \\in A \\lor \\mathrm{False}$, so $x \\in A \\cup \\{x \\mid \\mathrm{False}\\}$."
+          ],
+          "paragraph": "To show $A \\cup \\{x \\mid \\mathrm{False}\\} = A$, we check both inclusions. Pick $x \\in A \\cup \\{x \\mid \\mathrm{False}\\}$. Case 1: $x \\in A$, which gives our goal directly. Case 2: $x \\in \\{x \\mid \\mathrm{False}\\}$, meaning $\\mathrm{False}$ holds, from which $x \\in A$ follows vacuously. For the reverse inclusion, take any $x \\in A$; then $x \\in A \\lor \\mathrm{False}$, so $x \\in A \\cup \\{x \\mid \\mathrm{False}\\}$."
+        }
+      ]
+    },
+    {
+      "id": "blind_02_inter_empty_right",
+      "category": "empty_identity",
+      "title": "Intersection with the empty set is empty",
+      "leanHeader": "theorem inter_empty_right (A : Set α) : A ∩ {x | False} = {x | False} := by\n  sorry",
+      "leanStatement": "theorem inter_empty_right (A : Set α) : A ∩ {x | False} = {x | False} := by\n  sorry",
+      "referenceLean": "theorem inter_empty_right (A : Set α) : A ∩ {x | False} = {x | False} := by\n  ext\n  · intro x hx\n    exact hx.right\n  · intro x hx\n    exact False.elim hx",
+      "englishSteps": [
+        "By extensionality, we prove both inclusions.",
+        "First, let $x \\in A \\cap \\{x \\mid \\mathrm{False}\\}$; projecting the right factor gives $x \\in \\{x \\mid \\mathrm{False}\\}$.",
+        "Second, let $x \\in \\{x \\mid \\mathrm{False}\\}$; from $\\mathrm{False}$, $x \\in A \\cap \\{x \\mid \\mathrm{False}\\}$ follows vacuously."
+      ],
+      "wholeParagraph": "We prove $A \\cap \\{x \\mid \\mathrm{False}\\} = \\{x \\mid \\mathrm{False}\\}$ by mutual inclusion. The forward inclusion holds by right intersection projection, and the reverse inclusion holds vacuously because $\\{x \\mid \\mathrm{False}\\}$ has no elements.",
+      "paraphrases": [
+        [
+          "Immediate from $A \\cap \\{x \\mid \\mathrm{False}\\} \\subseteq \\{x \\mid \\mathrm{False}\\}$ and vacuity of the reverse inclusion."
+        ],
+        [
+          "We show both inclusions to prove $A \\cap \\{x \\mid \\mathrm{False}\\} = \\{x \\mid \\mathrm{False}\\}$.",
+          "If $x \\in A \\cap \\{x \\mid \\mathrm{False}\\}$, then $x \\in A$ and $x \\in \\{x \\mid \\mathrm{False}\\}$, so in particular $x \\in \\{x \\mid \\mathrm{False}\\}$.",
+          "Conversely, if $x \\in \\{x \\mid \\mathrm{False}\\}$, then $\\mathrm{False}$ holds, which implies $x \\in A \\cap \\{x \\mid \\mathrm{False}\\}$."
+        ]
+      ],
+      "taggedParaphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "Immediate from $A \\cap \\{x \\mid \\mathrm{False}\\} \\subseteq \\{x \\mid \\mathrm{False}\\}$ and vacuity of the reverse inclusion."
+          ],
+          "paragraph": "Immediate from $A \\cap \\{x \\mid \\mathrm{False}\\} \\subseteq \\{x \\mid \\mathrm{False}\\}$ and vacuity of the reverse inclusion."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "We show both inclusions to prove $A \\cap \\{x \\mid \\mathrm{False}\\} = \\{x \\mid \\mathrm{False}\\}$.",
+            "If $x \\in A \\cap \\{x \\mid \\mathrm{False}\\}$, then $x \\in A$ and $x \\in \\{x \\mid \\mathrm{False}\\}$, so in particular $x \\in \\{x \\mid \\mathrm{False}\\}$.",
+            "Conversely, if $x \\in \\{x \\mid \\mathrm{False}\\}$, then $\\mathrm{False}$ holds, which implies $x \\in A \\cap \\{x \\mid \\mathrm{False}\\}$."
+          ],
+          "paragraph": "We show both inclusions to prove $A \\cap \\{x \\mid \\mathrm{False}\\} = \\{x \\mid \\mathrm{False}\\}$. If $x \\in A \\cap \\{x \\mid \\mathrm{False}\\}$, then $x \\in A$ and $x \\in \\{x \\mid \\mathrm{False}\\}$, so in particular $x \\in \\{x \\mid \\mathrm{False}\\}$. Conversely, if $x \\in \\{x \\mid \\mathrm{False}\\}$, then $\\mathrm{False}$ holds, which implies $x \\in A \\cap \\{x \\mid \\mathrm{False}\\}$."
+        }
+      ]
+    },
+    {
+      "id": "blind_03_inter_univ_right",
+      "category": "univ_identity",
+      "title": "Right identity of intersection with the universal set",
+      "leanHeader": "theorem inter_univ_right (A : Set α) : A ∩ {x | True} = A := by\n  sorry",
+      "leanStatement": "theorem inter_univ_right (A : Set α) : A ∩ {x | True} = A := by\n  sorry",
+      "referenceLean": "theorem inter_univ_right (A : Set α) : A ∩ {x | True} = A := by\n  ext\n  · intro x hx\n    exact hx.left\n  · intro x hx\n    exact ⟨hx, True.intro⟩",
+      "englishSteps": [
+        "By extensionality, we prove both inclusions.",
+        "First, any $x \\in A \\cap \\{x \\mid \\mathrm{True}\\}$ satisfies $x \\in A$ by left intersection projection.",
+        "Second, for any $x \\in A$, since $\\mathrm{True}$ holds unconditionally we have $x \\in \\{x \\mid \\mathrm{True}\\}$, so $x \\in A \\cap \\{x \\mid \\mathrm{True}\\}$."
+      ],
+      "wholeParagraph": "We prove $A \\cap \\{x \\mid \\mathrm{True}\\} = A$ by mutual inclusion. Clearly $A \\cap \\{x \\mid \\mathrm{True}\\} \\subseteq A$. Conversely, every $x \\in A$ also satisfies $\\mathrm{True}$ and therefore lies in $A \\cap \\{x \\mid \\mathrm{True}\\}$.",
+      "paraphrases": [
+        [
+          "We have $A \\cap \\{x \\mid \\mathrm{True}\\} \\subseteq A$ directly, and $A \\subseteq A \\cap \\{x \\mid \\mathrm{True}\\}$ since every element satisfies $\\mathrm{True}$."
+        ],
+        [
+          "To establish $A \\cap \\{x \\mid \\mathrm{True}\\} = A$, verify both inclusions.",
+          "Pick $x \\in A \\cap \\{x \\mid \\mathrm{True}\\}$. Then $x \\in A$ and $\\mathrm{True}$, so $x \\in A$.",
+          "Conversely, pick $x \\in A$. Because $\\mathrm{True}$ always holds, we have both $x \\in A$ and $x \\in \\{x \\mid \\mathrm{True}\\}$, giving $x \\in A \\cap \\{x \\mid \\mathrm{True}\\}$."
+        ]
+      ],
+      "taggedParaphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "We have $A \\cap \\{x \\mid \\mathrm{True}\\} \\subseteq A$ directly, and $A \\subseteq A \\cap \\{x \\mid \\mathrm{True}\\}$ since every element satisfies $\\mathrm{True}$."
+          ],
+          "paragraph": "We have $A \\cap \\{x \\mid \\mathrm{True}\\} \\subseteq A$ directly, and $A \\subseteq A \\cap \\{x \\mid \\mathrm{True}\\}$ since every element satisfies $\\mathrm{True}$."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "To establish $A \\cap \\{x \\mid \\mathrm{True}\\} = A$, verify both inclusions.",
+            "Pick $x \\in A \\cap \\{x \\mid \\mathrm{True}\\}$. Then $x \\in A$ and $\\mathrm{True}$, so $x \\in A$.",
+            "Conversely, pick $x \\in A$. Because $\\mathrm{True}$ always holds, we have both $x \\in A$ and $x \\in \\{x \\mid \\mathrm{True}\\}$, giving $x \\in A \\cap \\{x \\mid \\mathrm{True}\\}$."
+          ],
+          "paragraph": "To establish $A \\cap \\{x \\mid \\mathrm{True}\\} = A$, verify both inclusions. Pick $x \\in A \\cap \\{x \\mid \\mathrm{True}\\}$. Then $x \\in A$ and $\\mathrm{True}$, so $x \\in A$. Conversely, pick $x \\in A$. Because $\\mathrm{True}$ always holds, we have both $x \\in A$ and $x \\in \\{x \\mid \\mathrm{True}\\}$, giving $x \\in A \\cap \\{x \\mid \\mathrm{True}\\}$."
+        }
+      ]
+    },
+    {
+      "id": "blind_04_union_univ_right",
+      "category": "univ_identity",
+      "title": "Union with the universal set is the universal set",
+      "leanHeader": "theorem union_univ_right (A : Set α) : A ∪ {x | True} = {x | True} := by\n  sorry",
+      "leanStatement": "theorem union_univ_right (A : Set α) : A ∪ {x | True} = {x | True} := by\n  sorry",
+      "referenceLean": "theorem union_univ_right (A : Set α) : A ∪ {x | True} = {x | True} := by\n  ext\n  · intro x _\n    exact True.intro\n  · intro x hx\n    exact Or.inr hx",
+      "englishSteps": [
+        "By extensionality, we check both inclusions.",
+        "First, every element $x \\in A \\cup \\{x \\mid \\mathrm{True}\\}$ trivially satisfies $\\mathrm{True}$, so $A \\cup \\{x \\mid \\mathrm{True}\\} \\subseteq \\{x \\mid \\mathrm{True}\\}$.",
+        "Second, $\\{x \\mid \\mathrm{True}\\} \\subseteq A \\cup \\{x \\mid \\mathrm{True}\\}$ by right union inclusion."
+      ],
+      "wholeParagraph": "We prove $A \\cup \\{x \\mid \\mathrm{True}\\} = \\{x \\mid \\mathrm{True}\\}$ by mutual inclusion. Every element satisfies $\\mathrm{True}$, so $A \\cup \\{x \\mid \\mathrm{True}\\} \\subseteq \\{x \\mid \\mathrm{True}\\}$, while the reverse inclusion holds by right union inclusion.",
+      "paraphrases": [
+        [
+          "Both $A \\cup \\{x \\mid \\mathrm{True}\\} \\subseteq \\{x \\mid \\mathrm{True}\\}$ (by universality) and $\\{x \\mid \\mathrm{True}\\} \\subseteq A \\cup \\{x \\mid \\mathrm{True}\\}$ hold immediately."
+        ],
+        [
+          "Use set extensionality to split the equality into two inclusions.",
+          "For the forward inclusion, take any $x \\in A \\cup \\{x \\mid \\mathrm{True}\\}$; since $\\mathrm{True}$ holds unconditionally, $x \\in \\{x \\mid \\mathrm{True}\\}$.",
+          "For the backward inclusion, take any $x \\in \\{x \\mid \\mathrm{True}\\}$; then $x$ lies in the right-hand side of $A \\cup \\{x \\mid \\mathrm{True}\\}$."
+        ]
+      ],
+      "taggedParaphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "Both $A \\cup \\{x \\mid \\mathrm{True}\\} \\subseteq \\{x \\mid \\mathrm{True}\\}$ (by universality) and $\\{x \\mid \\mathrm{True}\\} \\subseteq A \\cup \\{x \\mid \\mathrm{True}\\}$ hold immediately."
+          ],
+          "paragraph": "Both $A \\cup \\{x \\mid \\mathrm{True}\\} \\subseteq \\{x \\mid \\mathrm{True}\\}$ (by universality) and $\\{x \\mid \\mathrm{True}\\} \\subseteq A \\cup \\{x \\mid \\mathrm{True}\\}$ hold immediately."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "Use set extensionality to split the equality into two inclusions.",
+            "For the forward inclusion, take any $x \\in A \\cup \\{x \\mid \\mathrm{True}\\}$; since $\\mathrm{True}$ holds unconditionally, $x \\in \\{x \\mid \\mathrm{True}\\}$.",
+            "For the backward inclusion, take any $x \\in \\{x \\mid \\mathrm{True}\\}$; then $x$ lies in the right-hand side of $A \\cup \\{x \\mid \\mathrm{True}\\}$."
+          ],
+          "paragraph": "Use set extensionality to split the equality into two inclusions. For the forward inclusion, take any $x \\in A \\cup \\{x \\mid \\mathrm{True}\\}$; since $\\mathrm{True}$ holds unconditionally, $x \\in \\{x \\mid \\mathrm{True}\\}$. For the backward inclusion, take any $x \\in \\{x \\mid \\mathrm{True}\\}$; then $x$ lies in the right-hand side of $A \\cup \\{x \\mid \\mathrm{True}\\}$."
+        }
+      ]
+    },
+    {
+      "id": "blind_05_subset_trans_inter",
+      "category": "inclusion_chain",
+      "title": "Transitive branching into an intersection",
+      "leanHeader": "theorem subset_trans_inter {A B C D : Set α} (hAB : A ⊆ B) (hBC : B ⊆ C) (hBD : B ⊆ D) : A ⊆ C ∩ D := by\n  sorry",
+      "leanStatement": "theorem subset_trans_inter {A B C D : Set α} (hAB : A ⊆ B) (hBC : B ⊆ C) (hBD : B ⊆ D) : A ⊆ C ∩ D := by\n  sorry",
+      "referenceLean": "theorem subset_trans_inter {A B C D : Set α} (hAB : A ⊆ B) (hBC : B ⊆ C) (hBD : B ⊆ D) : A ⊆ C ∩ D := by\n  intro x hxA\n  have hxB : x ∈ B := hAB x hxA\n  exact ⟨hBC x hxB, hBD x hxB⟩",
+      "englishSteps": [
+        "Let $x \\in A$.",
+        "Since $A \\subseteq B$, we have $x \\in B$.",
+        "From $B \\subseteq C$ we obtain $x \\in C$, and from $B \\subseteq D$ we obtain $x \\in D$.",
+        "Therefore $x \\in C \\cap D$, proving $A \\subseteq C \\cap D$."
+      ],
+      "wholeParagraph": "Take any $x \\in A$. Using $A \\subseteq B$ gives $x \\in B$, whence $B \\subseteq C$ and $B \\subseteq D$ yield both $x \\in C$ and $x \\in D$. Thus $x \\in C \\cap D$, so $A \\subseteq C \\cap D$.",
+      "paraphrases": [
+        [
+          "Every $x \\in A$ lies in $B$ by $A \\subseteq B$, and hence in both $C$ and $D$, giving $A \\subseteq C \\cap D$."
+        ],
+        [
+          "To prove $A \\subseteq C \\cap D$, fix an arbitrary element $x$ belonging to $A$.",
+          "Applying $A \\subseteq B$ tells us that $x \\in B$.",
+          "Now applying $B \\subseteq C$ gives $x \\in C$, and applying $B \\subseteq D$ gives $x \\in D$.",
+          "Combining $x \\in C$ and $x \\in D$ yields $x \\in C \\cap D$."
+        ]
+      ],
+      "taggedParaphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "Every $x \\in A$ lies in $B$ by $A \\subseteq B$, and hence in both $C$ and $D$, giving $A \\subseteq C \\cap D$."
+          ],
+          "paragraph": "Every $x \\in A$ lies in $B$ by $A \\subseteq B$, and hence in both $C$ and $D$, giving $A \\subseteq C \\cap D$."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "To prove $A \\subseteq C \\cap D$, fix an arbitrary element $x$ belonging to $A$.",
+            "Applying $A \\subseteq B$ tells us that $x \\in B$.",
+            "Now applying $B \\subseteq C$ gives $x \\in C$, and applying $B \\subseteq D$ gives $x \\in D$.",
+            "Combining $x \\in C$ and $x \\in D$ yields $x \\in C \\cap D$."
+          ],
+          "paragraph": "To prove $A \\subseteq C \\cap D$, fix an arbitrary element $x$ belonging to $A$. Applying $A \\subseteq B$ tells us that $x \\in B$. Now applying $B \\subseteq C$ gives $x \\in C$, and applying $B \\subseteq D$ gives $x \\in D$. Combining $x \\in C$ and $x \\in D$ yields $x \\in C \\cap D$."
+        }
+      ]
+    },
+    {
+      "id": "blind_06_inter_subset_of_subset_left",
+      "category": "monotonicity",
+      "title": "Intersection is contained in any superset of its left factor",
+      "leanHeader": "theorem inter_subset_of_subset_left {A B C : Set α} (hAC : A ⊆ C) : A ∩ B ⊆ C := by\n  sorry",
+      "leanStatement": "theorem inter_subset_of_subset_left {A B C : Set α} (hAC : A ⊆ C) : A ∩ B ⊆ C := by\n  sorry",
+      "referenceLean": "theorem inter_subset_of_subset_left {A B C : Set α} (hAC : A ⊆ C) : A ∩ B ⊆ C := by\n  intro x hx\n  exact hAC x hx.left",
+      "englishSteps": [
+        "Let $x \\in A \\cap B$.",
+        "Then $x \\in A$ and $x \\in B$, so in particular $x \\in A$.",
+        "Since $A \\subseteq C$, we conclude $x \\in C$."
+      ],
+      "wholeParagraph": "Suppose $A \\subseteq C$, and let $x \\in A \\cap B$. Then $x \\in A$, and applying $A \\subseteq C$ yields $x \\in C$. Hence $A \\cap B \\subseteq C$.",
+      "paraphrases": [
+        [
+          "By transitivity, $A \\cap B \\subseteq A \\subseteq C$."
+        ],
+        [
+          "Choose an arbitrary element $x$ in $A \\cap B$.",
+          "By definition of intersection, $x$ belongs to $A$ (and to $B$).",
+          "Because $A$ is a subset of $C$, it follows that $x$ belongs to $C$."
+        ]
+      ],
+      "taggedParaphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "By transitivity, $A \\cap B \\subseteq A \\subseteq C$."
+          ],
+          "paragraph": "By transitivity, $A \\cap B \\subseteq A \\subseteq C$."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "Choose an arbitrary element $x$ in $A \\cap B$.",
+            "By definition of intersection, $x$ belongs to $A$ (and to $B$).",
+            "Because $A$ is a subset of $C$, it follows that $x$ belongs to $C$."
+          ],
+          "paragraph": "Choose an arbitrary element $x$ in $A \\cap B$. By definition of intersection, $x$ belongs to $A$ (and to $B$). Because $A$ is a subset of $C$, it follows that $x$ belongs to $C$."
+        }
+      ]
+    },
+    {
+      "id": "blind_07_subset_union_of_subset_right",
+      "category": "monotonicity",
+      "title": "Subset of right summand is contained in union",
+      "leanHeader": "theorem subset_union_of_subset_right {A B C : Set α} (hAC : A ⊆ C) : A ⊆ B ∪ C := by\n  sorry",
+      "leanStatement": "theorem subset_union_of_subset_right {A B C : Set α} (hAC : A ⊆ C) : A ⊆ B ∪ C := by\n  sorry",
+      "referenceLean": "theorem subset_union_of_subset_right {A B C : Set α} (hAC : A ⊆ C) : A ⊆ B ∪ C := by\n  intro x hx\n  exact Or.inr (hAC x hx)",
+      "englishSteps": [
+        "Let $x \\in A$.",
+        "Since $A \\subseteq C$, we have $x \\in C$.",
+        "Therefore $x \\in B \\cup C$, proving $A \\subseteq B \\cup C$."
+      ],
+      "wholeParagraph": "Assume $A \\subseteq C$ and take any $x \\in A$. Then $x \\in C$ by hypothesis, and hence $x \\in B \\cup C$ by right union inclusion.",
+      "paraphrases": [
+        [
+          "Immediate from $A \\subseteq C \\subseteq B \\cup C$."
+        ],
+        [
+          "To prove $A \\subseteq B \\cup C$, pick an arbitrary element $x$ such that $x \\in A$.",
+          "Using the hypothesis $A \\subseteq C$, we deduce $x \\in C$.",
+          "Since $x$ is in $C$, $x$ is in $B$ or $C$, meaning $x \\in B \\cup C$."
+        ]
+      ],
+      "taggedParaphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "Immediate from $A \\subseteq C \\subseteq B \\cup C$."
+          ],
+          "paragraph": "Immediate from $A \\subseteq C \\subseteq B \\cup C$."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "To prove $A \\subseteq B \\cup C$, pick an arbitrary element $x$ such that $x \\in A$.",
+            "Using the hypothesis $A \\subseteq C$, we deduce $x \\in C$.",
+            "Since $x$ is in $C$, $x$ is in $B$ or $C$, meaning $x \\in B \\cup C$."
+          ],
+          "paragraph": "To prove $A \\subseteq B \\cup C$, pick an arbitrary element $x$ such that $x \\in A$. Using the hypothesis $A \\subseteq C$, we deduce $x \\in C$. Since $x$ is in $C$, $x$ is in $B$ or $C$, meaning $x \\in B \\cup C$."
+        }
+      ]
+    },
+    {
+      "id": "blind_08_union_subset_iff",
+      "category": "iff_characterization",
+      "title": "Biconditional universal property of union",
+      "leanHeader": "theorem union_subset_iff (A B C : Set α) : A ∪ B ⊆ C ↔ A ⊆ C ∧ B ⊆ C := by\n  sorry",
+      "leanStatement": "theorem union_subset_iff (A B C : Set α) : A ∪ B ⊆ C ↔ A ⊆ C ∧ B ⊆ C := by\n  sorry",
+      "referenceLean": "theorem union_subset_iff (A B C : Set α) : A ∪ B ⊆ C ↔ A ⊆ C ∧ B ⊆ C := by\n  constructor\n  · intro h\n    constructor\n    · intro x hxA\n      exact h x (Or.inl hxA)\n    · intro x hxB\n      exact h x (Or.inr hxB)\n  · intro h x hx\n    cases hx with\n    | inl hxA => exact h.left x hxA\n    | inr hxB => exact h.right x hxB",
+      "englishSteps": [
+        "We prove both directions of the equivalence.",
+        "Forward: assume $A \\cup B \\subseteq C$. For any $x \\in A$, we have $x \\in A \\cup B$, so $x \\in C$; thus $A \\subseteq C$. Similarly, for any $x \\in B$, $x \\in A \\cup B$, so $x \\in C$; thus $B \\subseteq C$.",
+        "Backward: assume $A \\subseteq C$ and $B \\subseteq C$, and let $x \\in A \\cup B$.",
+        "If $x \\in A$, then $x \\in C$ by $A \\subseteq C$; if $x \\in B$, then $x \\in C$ by $B \\subseteq C$. Hence $A \\cup B \\subseteq C$."
+      ],
+      "wholeParagraph": "Suppose first that $A \\cup B \\subseteq C$. Since $A \\subseteq A \\cup B$ and $B \\subseteq A \\cup B$, transitivity gives both $A \\subseteq C$ and $B \\subseteq C$. Conversely, if $A \\subseteq C$ and $B \\subseteq C$, then any $x \\in A \\cup B$ lies in either $A$ or $B$ and hence in $C$ in both cases, proving $A \\cup B \\subseteq C$.",
+      "paraphrases": [
+        [
+          "($\\Rightarrow$) From $A \\subseteq A \\cup B \\subseteq C$ and $B \\subseteq A \\cup B \\subseteq C$, we obtain $A \\subseteq C$ and $B \\subseteq C$.",
+          "($\\Leftarrow$) Any $x \\in A \\cup B$ lies in $A$ or $B$, hence in $C$ by hypothesis."
+        ],
+        [
+          "We establish the two directions separately.",
+          "First, assume $A \\cup B \\subseteq C$. To show $A \\subseteq C$, take $x \\in A$; then $x \\in A \\cup B$, so $x \\in C$. To show $B \\subseteq C$, take $x \\in B$; then $x \\in A \\cup B$, so $x \\in C$.",
+          "Second, assume $A \\subseteq C$ and $B \\subseteq C$. Take an arbitrary $x \\in A \\cup B$. If $x \\in A$, then $A \\subseteq C$ gives $x \\in C$; if $x \\in B$, then $B \\subseteq C$ gives $x \\in C$."
+        ]
+      ],
+      "taggedParaphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "($\\Rightarrow$) From $A \\subseteq A \\cup B \\subseteq C$ and $B \\subseteq A \\cup B \\subseteq C$, we obtain $A \\subseteq C$ and $B \\subseteq C$.",
+            "($\\Leftarrow$) Any $x \\in A \\cup B$ lies in $A$ or $B$, hence in $C$ by hypothesis."
+          ],
+          "paragraph": "($\\Rightarrow$) From $A \\subseteq A \\cup B \\subseteq C$ and $B \\subseteq A \\cup B \\subseteq C$, we obtain $A \\subseteq C$ and $B \\subseteq C$. ($\\Leftarrow$) Any $x \\in A \\cup B$ lies in $A$ or $B$, hence in $C$ by hypothesis."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "We establish the two directions separately.",
+            "First, assume $A \\cup B \\subseteq C$. To show $A \\subseteq C$, take $x \\in A$; then $x \\in A \\cup B$, so $x \\in C$. To show $B \\subseteq C$, take $x \\in B$; then $x \\in A \\cup B$, so $x \\in C$.",
+            "Second, assume $A \\subseteq C$ and $B \\subseteq C$. Take an arbitrary $x \\in A \\cup B$. If $x \\in A$, then $A \\subseteq C$ gives $x \\in C$; if $x \\in B$, then $B \\subseteq C$ gives $x \\in C$."
+          ],
+          "paragraph": "We establish the two directions separately. First, assume $A \\cup B \\subseteq C$. To show $A \\subseteq C$, take $x \\in A$; then $x \\in A \\cup B$, so $x \\in C$. To show $B \\subseteq C$, take $x \\in B$; then $x \\in A \\cup B$, so $x \\in C$. Second, assume $A \\subseteq C$ and $B \\subseteq C$. Take an arbitrary $x \\in A \\cup B$. If $x \\in A$, then $A \\subseteq C$ gives $x \\in C$; if $x \\in B$, then $B \\subseteq C$ gives $x \\in C$."
+        }
+      ]
+    },
+    {
+      "id": "blind_09_subset_inter_iff",
+      "category": "iff_characterization",
+      "title": "Biconditional universal property of intersection",
+      "leanHeader": "theorem subset_inter_iff (A B C : Set α) : C ⊆ A ∩ B ↔ C ⊆ A ∧ C ⊆ B := by\n  sorry",
+      "leanStatement": "theorem subset_inter_iff (A B C : Set α) : C ⊆ A ∩ B ↔ C ⊆ A ∧ C ⊆ B := by\n  sorry",
+      "referenceLean": "theorem subset_inter_iff (A B C : Set α) : C ⊆ A ∩ B ↔ C ⊆ A ∧ C ⊆ B := by\n  constructor\n  · intro h\n    constructor\n    · intro x hx\n      exact (h x hx).left\n    · intro x hx\n      exact (h x hx).right\n  · intro h x hx\n    exact ⟨h.left x hx, h.right x hx⟩",
+      "englishSteps": [
+        "We prove both directions of the biconditional.",
+        "Forward: assume $C \\subseteq A \\cap B$. For any $x \\in C$, we have $x \\in A \\cap B$, so $x \\in A$ and $x \\in B$; hence $C \\subseteq A$ and $C \\subseteq B$.",
+        "Backward: assume $C \\subseteq A$ and $C \\subseteq B$. For any $x \\in C$, we have $x \\in A$ and $x \\in B$, so $x \\in A \\cap B$, proving $C \\subseteq A \\cap B$."
+      ],
+      "wholeParagraph": "If $C \\subseteq A \\cap B$, then since $A \\cap B \\subseteq A$ and $A \\cap B \\subseteq B$ we have $C \\subseteq A$ and $C \\subseteq B$. Conversely, if $C \\subseteq A$ and $C \\subseteq B$, then every $x \\in C$ belongs to both $A$ and $B$, hence to $A \\cap B$.",
+      "paraphrases": [
+        [
+          "($\\Rightarrow$) Projecting $C \\subseteq A \\cap B$ onto each factor gives $C \\subseteq A$ and $C \\subseteq B$.",
+          "($\\Leftarrow$) Pairing the two inclusions yields $C \\subseteq A \\cap B$."
+        ],
+        [
+          "We prove both sides of the equivalence.",
+          "First, suppose $C \\subseteq A \\cap B$. Pick any $x \\in C$; then $x \\in A \\cap B$, meaning $x \\in A$ and $x \\in B$. This proves both $C \\subseteq A$ and $C \\subseteq B$.",
+          "Second, suppose $C \\subseteq A$ and $C \\subseteq B$. Pick any $x \\in C$; then $x \\in A$ by the first inclusion and $x \\in B$ by the second, so $x \\in A \\cap B$."
+        ]
+      ],
+      "taggedParaphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "($\\Rightarrow$) Projecting $C \\subseteq A \\cap B$ onto each factor gives $C \\subseteq A$ and $C \\subseteq B$.",
+            "($\\Leftarrow$) Pairing the two inclusions yields $C \\subseteq A \\cap B$."
+          ],
+          "paragraph": "($\\Rightarrow$) Projecting $C \\subseteq A \\cap B$ onto each factor gives $C \\subseteq A$ and $C \\subseteq B$. ($\\Leftarrow$) Pairing the two inclusions yields $C \\subseteq A \\cap B$."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "We prove both sides of the equivalence.",
+            "First, suppose $C \\subseteq A \\cap B$. Pick any $x \\in C$; then $x \\in A \\cap B$, meaning $x \\in A$ and $x \\in B$. This proves both $C \\subseteq A$ and $C \\subseteq B$.",
+            "Second, suppose $C \\subseteq A$ and $C \\subseteq B$. Pick any $x \\in C$; then $x \\in A$ by the first inclusion and $x \\in B$ by the second, so $x \\in A \\cap B$."
+          ],
+          "paragraph": "We prove both sides of the equivalence. First, suppose $C \\subseteq A \\cap B$. Pick any $x \\in C$; then $x \\in A \\cap B$, meaning $x \\in A$ and $x \\in B$. This proves both $C \\subseteq A$ and $C \\subseteq B$. Second, suppose $C \\subseteq A$ and $C \\subseteq B$. Pick any $x \\in C$; then $x \\in A$ by the first inclusion and $x \\in B$ by the second, so $x \\in A \\cap B$."
+        }
+      ]
+    },
+    {
+      "id": "blind_10_sdiff_self_eq_empty",
+      "category": "set_difference",
+      "title": "Set difference of a set with itself is empty",
+      "leanHeader": "theorem sdiff_self_eq_empty (A : Set α) : {x | x ∈ A ∧ x ∉ A} = {x | False} := by\n  sorry",
+      "leanStatement": "theorem sdiff_self_eq_empty (A : Set α) : {x | x ∈ A ∧ x ∉ A} = {x | False} := by\n  sorry",
+      "referenceLean": "theorem sdiff_self_eq_empty (A : Set α) : {x | x ∈ A ∧ x ∉ A} = {x | False} := by\n  ext\n  · intro x hx\n    exact hx.right hx.left\n  · intro x hx\n    exact False.elim hx",
+      "englishSteps": [
+        "By extensionality, we prove both inclusions.",
+        "First, let $x \\in \\{x \\mid x \\in A \\land x \\notin A\\}$. Then $x \\in A$ and $x \\notin A$, which is a contradiction, giving $\\mathrm{False}$.",
+        "Second, $\\{x \\mid \\mathrm{False}\\} \\subseteq \\{x \\mid x \\in A \\land x \\notin A\\}$ holds vacuously."
+      ],
+      "wholeParagraph": "We prove $\\{x \\mid x \\in A \\land x \\notin A\\} = \\{x \\mid \\mathrm{False}\\}$ by mutual inclusion. No element can satisfy both $x \\in A$ and $x \\notin A$, so the forward inclusion holds by contradiction; the reverse inclusion holds vacuously.",
+      "paraphrases": [
+        [
+          "An element cannot simultaneously satisfy $x \\in A$ and $x \\notin A$, so both inclusions with $\\{x \\mid \\mathrm{False}\\}$ are immediate."
+        ],
+        [
+          "Check mutual inclusion.",
+          "Suppose $x \\in \\{x \\mid x \\in A \\land x \\notin A\\}$. Then $x \\in A$ and $x \\notin A$, which contradict each other and yield $x \\in \\{x \\mid \\mathrm{False}\\}$.",
+          "Conversely, suppose $x \\in \\{x \\mid \\mathrm{False}\\}$. From $\\mathrm{False}$, $x \\in \\{x \\mid x \\in A \\land x \\notin A\\}$ follows vacuously."
+        ]
+      ],
+      "taggedParaphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "An element cannot simultaneously satisfy $x \\in A$ and $x \\notin A$, so both inclusions with $\\{x \\mid \\mathrm{False}\\}$ are immediate."
+          ],
+          "paragraph": "An element cannot simultaneously satisfy $x \\in A$ and $x \\notin A$, so both inclusions with $\\{x \\mid \\mathrm{False}\\}$ are immediate."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "Check mutual inclusion.",
+            "Suppose $x \\in \\{x \\mid x \\in A \\land x \\notin A\\}$. Then $x \\in A$ and $x \\notin A$, which contradict each other and yield $x \\in \\{x \\mid \\mathrm{False}\\}$.",
+            "Conversely, suppose $x \\in \\{x \\mid \\mathrm{False}\\}$. From $\\mathrm{False}$, $x \\in \\{x \\mid x \\in A \\land x \\notin A\\}$ follows vacuously."
+          ],
+          "paragraph": "Check mutual inclusion. Suppose $x \\in \\{x \\mid x \\in A \\land x \\notin A\\}$. Then $x \\in A$ and $x \\notin A$, which contradict each other and yield $x \\in \\{x \\mid \\mathrm{False}\\}$. Conversely, suppose $x \\in \\{x \\mid \\mathrm{False}\\}$. From $\\mathrm{False}$, $x \\in \\{x \\mid x \\in A \\land x \\notin A\\}$ follows vacuously."
+        }
+      ]
+    },
+    {
+      "id": "blind_11_sdiff_empty_eq_self",
+      "category": "set_difference",
+      "title": "Removing the empty set leaves a set unchanged",
+      "leanHeader": "theorem sdiff_empty_eq_self (A : Set α) : {x | x ∈ A ∧ x ∉ ({y | False} : Set α)} = A := by\n  sorry",
+      "leanStatement": "theorem sdiff_empty_eq_self (A : Set α) : {x | x ∈ A ∧ x ∉ ({y | False} : Set α)} = A := by\n  sorry",
+      "referenceLean": "theorem sdiff_empty_eq_self (A : Set α) : {x | x ∈ A ∧ x ∉ ({y | False} : Set α)} = A := by\n  ext\n  · intro x hx\n    exact hx.left\n  · intro x hx\n    exact ⟨hx, fun hF => hF⟩",
+      "englishSteps": [
+        "By extensionality, we prove both inclusions.",
+        "First, if $x \\in A$ and $x \\notin \\{y \\mid \\mathrm{False}\\}$, then in particular $x \\in A$.",
+        "Second, let $x \\in A$. Since $x \\in \\{y \\mid \\mathrm{False}\\}$ is impossible, we have $x \\notin \\{y \\mid \\mathrm{False}\\}$, so $x \\in \\{x \\mid x \\in A \\land x \\notin \\{y \\mid \\mathrm{False}\\}\\}$."
+      ],
+      "wholeParagraph": "We prove $A \\setminus \\emptyset = A$ by mutual inclusion. Every element of $A \\setminus \\emptyset$ lies in $A$ directly. Conversely, every $x \\in A$ satisfies $x \\notin \\emptyset$ because no element belongs to $\\emptyset$, so $x \\in A \\setminus \\emptyset$.",
+      "paraphrases": [
+        [
+          "Clearly $A \\setminus \\emptyset \\subseteq A$, and conversely $x \\in A$ implies $x \\in A \\setminus \\emptyset$ since $x \\notin \\emptyset$ holds vacuously."
+        ],
+        [
+          "We show both inclusions.",
+          "Take $x$ such that $x \\in A$ and $x \\notin \\{y \\mid \\mathrm{False}\\}$; then immediately $x \\in A$.",
+          "Conversely, take $x \\in A$. To show $x \\notin \\{y \\mid \\mathrm{False}\\}$, assume $x \\in \\{y \\mid \\mathrm{False}\\}$, which is already $\\mathrm{False}$. Pairing $x \\in A$ with $x \\notin \\{y \\mid \\mathrm{False}\\}$ completes the proof."
+        ]
+      ],
+      "taggedParaphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "Clearly $A \\setminus \\emptyset \\subseteq A$, and conversely $x \\in A$ implies $x \\in A \\setminus \\emptyset$ since $x \\notin \\emptyset$ holds vacuously."
+          ],
+          "paragraph": "Clearly $A \\setminus \\emptyset \\subseteq A$, and conversely $x \\in A$ implies $x \\in A \\setminus \\emptyset$ since $x \\notin \\emptyset$ holds vacuously."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "We show both inclusions.",
+            "Take $x$ such that $x \\in A$ and $x \\notin \\{y \\mid \\mathrm{False}\\}$; then immediately $x \\in A$.",
+            "Conversely, take $x \\in A$. To show $x \\notin \\{y \\mid \\mathrm{False}\\}$, assume $x \\in \\{y \\mid \\mathrm{False}\\}$, which is already $\\mathrm{False}$. Pairing $x \\in A$ with $x \\notin \\{y \\mid \\mathrm{False}\\}$ completes the proof."
+          ],
+          "paragraph": "We show both inclusions. Take $x$ such that $x \\in A$ and $x \\notin \\{y \\mid \\mathrm{False}\\}$; then immediately $x \\in A$. Conversely, take $x \\in A$. To show $x \\notin \\{y \\mid \\mathrm{False}\\}$, assume $x \\in \\{y \\mid \\mathrm{False}\\}$, which is already $\\mathrm{False}$. Pairing $x \\in A$ with $x \\notin \\{y \\mid \\mathrm{False}\\}$ completes the proof."
+        }
+      ]
+    },
+    {
+      "id": "blind_12_sdiff_antitone_right",
+      "category": "contrapositive_set_difference",
+      "title": "Set difference is antitone in its second argument",
+      "leanHeader": "theorem sdiff_antitone_right {A B C : Set α} (hBC : B ⊆ C) : {x | x ∈ A ∧ x ∉ C} ⊆ {x | x ∈ A ∧ x ∉ B} := by\n  sorry",
+      "leanStatement": "theorem sdiff_antitone_right {A B C : Set α} (hBC : B ⊆ C) : {x | x ∈ A ∧ x ∉ C} ⊆ {x | x ∈ A ∧ x ∉ B} := by\n  sorry",
+      "referenceLean": "theorem sdiff_antitone_right {A B C : Set α} (hBC : B ⊆ C) : {x | x ∈ A ∧ x ∉ C} ⊆ {x | x ∈ A ∧ x ∉ B} := by\n  intro x hx\n  exact ⟨hx.left, fun hxB => hx.right (hBC x hxB)⟩",
+      "englishSteps": [
+        "Let $x \\in \\{x \\mid x \\in A \\land x \\notin C\\}$, so $x \\in A$ and $x \\notin C$.",
+        "We need to show $x \\in A$ and $x \\notin B$; we already have $x \\in A$.",
+        "To show $x \\notin B$, suppose for contradiction $x \\in B$. Since $B \\subseteq C$, this gives $x \\in C$, contradicting $x \\notin C$.",
+        "Hence $x \\in A$ and $x \\notin B$."
+      ],
+      "wholeParagraph": "Assume $B \\subseteq C$ and let $x \\in A \\setminus C$, so $x \\in A$ and $x \\notin C$. If $x \\in B$, then $B \\subseteq C$ yields $x \\in C$, contradicting $x \\notin C$; therefore $x \\notin B$, and thus $x \\in A \\setminus B$.",
+      "paraphrases": [
+        [
+          "If $x \\in A$ and $x \\notin C$, then $B \\subseteq C$ forces $x \\notin B$ by contraposition, so $x \\in A \\setminus B$."
+        ],
+        [
+          "Take an arbitrary element $x$ belonging to $A$ but not to $C$.",
+          "We already know $x \\in A$, so it remains to prove $x \\notin B$.",
+          "Assume toward a contradiction that $x \\in B$. Because $B \\subseteq C$, we obtain $x \\in C$, which contradicts $x \\notin C$.",
+          "Consequently $x \\notin B$, so $x \\in \\{x \\mid x \\in A \\land x \\notin B\\}$."
+        ]
+      ],
+      "taggedParaphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "If $x \\in A$ and $x \\notin C$, then $B \\subseteq C$ forces $x \\notin B$ by contraposition, so $x \\in A \\setminus B$."
+          ],
+          "paragraph": "If $x \\in A$ and $x \\notin C$, then $B \\subseteq C$ forces $x \\notin B$ by contraposition, so $x \\in A \\setminus B$."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "Take an arbitrary element $x$ belonging to $A$ but not to $C$.",
+            "We already know $x \\in A$, so it remains to prove $x \\notin B$.",
+            "Assume toward a contradiction that $x \\in B$. Because $B \\subseteq C$, we obtain $x \\in C$, which contradicts $x \\notin C$.",
+            "Consequently $x \\notin B$, so $x \\in \\{x \\mid x \\in A \\land x \\notin B\\}$."
+          ],
+          "paragraph": "Take an arbitrary element $x$ belonging to $A$ but not to $C$. We already know $x \\in A$, so it remains to prove $x \\notin B$. Assume toward a contradiction that $x \\in B$. Because $B \\subseteq C$, we obtain $x \\in C$, which contradicts $x \\notin C$. Consequently $x \\notin B$, so $x \\in \\{x \\mid x \\in A \\land x \\notin B\\}$."
+        }
+      ]
+    },
+    {
+      "id": "blind_13_sdiff_sdiff_eq_sdiff_union",
+      "category": "set_difference_algebra",
+      "title": "Iterated set difference equals difference by a union",
+      "leanHeader": "theorem sdiff_sdiff_eq_sdiff_union (A B C : Set α) : {x | x ∈ {y | y ∈ A ∧ y ∉ B} ∧ x ∉ C} = {x | x ∈ A ∧ x ∉ B ∪ C} := by\n  sorry",
+      "leanStatement": "theorem sdiff_sdiff_eq_sdiff_union (A B C : Set α) : {x | x ∈ {y | y ∈ A ∧ y ∉ B} ∧ x ∉ C} = {x | x ∈ A ∧ x ∉ B ∪ C} := by\n  sorry",
+      "referenceLean": "theorem sdiff_sdiff_eq_sdiff_union (A B C : Set α) : {x | x ∈ {y | y ∈ A ∧ y ∉ B} ∧ x ∉ C} = {x | x ∈ A ∧ x ∉ B ∪ C} := by\n  ext\n  · intro x hx\n    refine ⟨hx.left.left, ?_⟩\n    intro hxBC\n    cases hxBC with\n    | inl hxB => exact hx.left.right hxB\n    | inr hxC => exact hx.right hxC\n  · intro x hx\n    exact ⟨⟨hx.left, fun hxB => hx.right (Or.inl hxB)⟩, fun hxC => hx.right (Or.inr hxC)⟩",
+      "englishSteps": [
+        "By extensionality, we prove both inclusions.",
+        "First, let $x \\in (A \\setminus B) \\setminus C$, so $x \\in A$, $x \\notin B$, and $x \\notin C$.",
+        "If $x \\in B \\cup C$, then either $x \\in B$ (contradicting $x \\notin B$) or $x \\in C$ (contradicting $x \\notin C$); thus $x \\notin B \\cup C$, giving $x \\in A \\setminus (B \\cup C)$.",
+        "Second, let $x \\in A \\setminus (B \\cup C)$, so $x \\in A$ and $x \\notin B \\cup C$.",
+        "Then $x \\notin B$ (else $x \\in B \\cup C$) and $x \\notin C$ (else $x \\in B \\cup C$), giving $x \\in (A \\setminus B) \\setminus C$."
+      ],
+      "wholeParagraph": "We prove $(A \\setminus B) \\setminus C = A \\setminus (B \\cup C)$ by mutual inclusion. An element $x \\in (A \\setminus B) \\setminus C$ satisfies $x \\in A$, $x \\notin B$, and $x \\notin C$, so it cannot lie in $B \\cup C$, whence $x \\in A \\setminus (B \\cup C)$. Conversely, if $x \\in A$ and $x \\notin B \\cup C$, then $x$ lies in neither $B$ nor $C$, so $x \\in A \\setminus B$ and $x \\notin C$.",
+      "paraphrases": [
+        [
+          "Both sides consist of elements of $A$ belonging to neither $B$ nor $C$, so equality follows by mutual inclusion."
+        ],
+        [
+          "Apply set extensionality to split into two inclusions.",
+          "Forward: suppose $x \\in A$, $x \\notin B$, and $x \\notin C$. Assume for contradiction $x \\in B \\cup C$; case $x \\in B$ contradicts $x \\notin B$ and case $x \\in C$ contradicts $x \\notin C$. Thus $x \\in A$ and $x \\notin B \\cup C$.",
+          "Backward: suppose $x \\in A$ and $x \\notin B \\cup C$. If $x \\in B$ then $x \\in B \\cup C$, impossible, so $x \\notin B$; similarly $x \\notin C$. Hence $x \\in (A \\setminus B) \\setminus C$."
+        ]
+      ],
+      "taggedParaphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "Both sides consist of elements of $A$ belonging to neither $B$ nor $C$, so equality follows by mutual inclusion."
+          ],
+          "paragraph": "Both sides consist of elements of $A$ belonging to neither $B$ nor $C$, so equality follows by mutual inclusion."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "Apply set extensionality to split into two inclusions.",
+            "Forward: suppose $x \\in A$, $x \\notin B$, and $x \\notin C$. Assume for contradiction $x \\in B \\cup C$; case $x \\in B$ contradicts $x \\notin B$ and case $x \\in C$ contradicts $x \\notin C$. Thus $x \\in A$ and $x \\notin B \\cup C$.",
+            "Backward: suppose $x \\in A$ and $x \\notin B \\cup C$. If $x \\in B$ then $x \\in B \\cup C$, impossible, so $x \\notin B$; similarly $x \\notin C$. Hence $x \\in (A \\setminus B) \\setminus C$."
+          ],
+          "paragraph": "Apply set extensionality to split into two inclusions. Forward: suppose $x \\in A$, $x \\notin B$, and $x \\notin C$. Assume for contradiction $x \\in B \\cup C$; case $x \\in B$ contradicts $x \\notin B$ and case $x \\in C$ contradicts $x \\notin C$. Thus $x \\in A$ and $x \\notin B \\cup C$. Backward: suppose $x \\in A$ and $x \\notin B \\cup C$. If $x \\in B$ then $x \\in B \\cup C$, impossible, so $x \\notin B$; similarly $x \\notin C$. Hence $x \\in (A \\setminus B) \\setminus C$."
+        }
+      ]
+    },
+    {
+      "id": "blind_14_inter_union_factor_mid",
+      "category": "nested_algebra",
+      "title": "Factoring a shared middle set out of a union of intersections",
+      "leanHeader": "theorem inter_union_factor_mid (A B C : Set α) : (A ∩ B) ∪ (B ∩ C) = B ∩ (A ∪ C) := by\n  sorry",
+      "leanStatement": "theorem inter_union_factor_mid (A B C : Set α) : (A ∩ B) ∪ (B ∩ C) = B ∩ (A ∪ C) := by\n  sorry",
+      "referenceLean": "theorem inter_union_factor_mid (A B C : Set α) : (A ∩ B) ∪ (B ∩ C) = B ∩ (A ∪ C) := by\n  ext\n  · intro x hx\n    cases hx with\n    | inl hxAB => exact ⟨hxAB.right, Or.inl hxAB.left⟩\n    | inr hxBC => exact ⟨hxBC.left, Or.inr hxBC.right⟩\n  · intro x hx\n    cases hx.right with\n    | inl hxA => exact Or.inl ⟨hxA, hx.left⟩\n    | inr hxC => exact Or.inr ⟨hx.left, hxC⟩",
+      "englishSteps": [
+        "By extensionality, we prove both inclusions.",
+        "First, let $x \\in (A \\cap B) \\cup (B \\cap C)$.",
+        "If $x \\in A \\cap B$, then $x \\in B$ and $x \\in A \\subseteq A \\cup C$, giving $x \\in B \\cap (A \\cup C)$.",
+        "If $x \\in B \\cap C$, then $x \\in B$ and $x \\in C \\subseteq A \\cup C$, again giving $x \\in B \\cap (A \\cup C)$.",
+        "Second, let $x \\in B \\cap (A \\cup C)$, so $x \\in B$ and either $x \\in A$ or $x \\in C$.",
+        "If $x \\in A$, then $x \\in A \\cap B$; if $x \\in C$, then $x \\in B \\cap C$. In either case $x \\in (A \\cap B) \\cup (B \\cap C)$."
+      ],
+      "wholeParagraph": "We prove $(A \\cap B) \\cup (B \\cap C) = B \\cap (A \\cup C)$ by mutual inclusion. Any element of $A \\cap B$ or $B \\cap C$ belongs to $B$ and to either $A$ or $C$, hence to $B \\cap (A \\cup C)$. Conversely, an element of $B \\cap (A \\cup C)$ lies in $B$ and in either $A$ (giving $x \\in A \\cap B$) or $C$ (giving $x \\in B \\cap C$).",
+      "paraphrases": [
+        [
+          "By mutual inclusion, an element lies in $(A \\cap B) \\cup (B \\cap C)$ iff it lies in $B$ and in at least one of $A$ or $C$."
+        ],
+        [
+          "Split the equality into two inclusions.",
+          "Forward: pick $x \\in (A \\cap B) \\cup (B \\cap C)$. Case 1: $x \\in A \\cap B$, so $x \\in B$ and $x \\in A$, hence $x \\in B \\cap (A \\cup C)$. Case 2: $x \\in B \\cap C$, so $x \\in B$ and $x \\in C$, hence $x \\in B \\cap (A \\cup C)$.",
+          "Backward: pick $x \\in B \\cap (A \\cup C)$. Then $x \\in B$ and $x \\in A \\cup C$. If $x \\in A$, pairing with $x \\in B$ gives $x \\in A \\cap B$; if $x \\in C$, pairing with $x \\in B$ gives $x \\in B \\cap C$."
+        ]
+      ],
+      "taggedParaphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "By mutual inclusion, an element lies in $(A \\cap B) \\cup (B \\cap C)$ iff it lies in $B$ and in at least one of $A$ or $C$."
+          ],
+          "paragraph": "By mutual inclusion, an element lies in $(A \\cap B) \\cup (B \\cap C)$ iff it lies in $B$ and in at least one of $A$ or $C$."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "Split the equality into two inclusions.",
+            "Forward: pick $x \\in (A \\cap B) \\cup (B \\cap C)$. Case 1: $x \\in A \\cap B$, so $x \\in B$ and $x \\in A$, hence $x \\in B \\cap (A \\cup C)$. Case 2: $x \\in B \\cap C$, so $x \\in B$ and $x \\in C$, hence $x \\in B \\cap (A \\cup C)$.",
+            "Backward: pick $x \\in B \\cap (A \\cup C)$. Then $x \\in B$ and $x \\in A \\cup C$. If $x \\in A$, pairing with $x \\in B$ gives $x \\in A \\cap B$; if $x \\in C$, pairing with $x \\in B$ gives $x \\in B \\cap C$."
+          ],
+          "paragraph": "Split the equality into two inclusions. Forward: pick $x \\in (A \\cap B) \\cup (B \\cap C)$. Case 1: $x \\in A \\cap B$, so $x \\in B$ and $x \\in A$, hence $x \\in B \\cap (A \\cup C)$. Case 2: $x \\in B \\cap C$, so $x \\in B$ and $x \\in C$, hence $x \\in B \\cap (A \\cup C)$. Backward: pick $x \\in B \\cap (A \\cup C)$. Then $x \\in B$ and $x \\in A \\cup C$. If $x \\in A$, pairing with $x \\in B$ gives $x \\in A \\cap B$; if $x \\in C$, pairing with $x \\in B$ gives $x \\in B \\cap C$."
+        }
+      ]
+    },
+    {
+      "id": "blind_15_exists_inter_implies_both",
+      "category": "existential_logic",
+      "title": "Nonempty intersection implies both factors are nonempty",
+      "leanHeader": "theorem exists_inter_implies_both {A B : Set α} (h : ∃ x, x ∈ A ∩ B) : (∃ x, x ∈ A) ∧ (∃ x, x ∈ B) := by\n  sorry",
+      "leanStatement": "theorem exists_inter_implies_both {A B : Set α} (h : ∃ x, x ∈ A ∩ B) : (∃ x, x ∈ A) ∧ (∃ x, x ∈ B) := by\n  sorry",
+      "referenceLean": "theorem exists_inter_implies_both {A B : Set α} (h : ∃ x, x ∈ A ∩ B) : (∃ x, x ∈ A) ∧ (∃ x, x ∈ B) := by\n  rcases h with ⟨x, hx⟩\n  exact ⟨⟨x, hx.left⟩, ⟨x, hx.right⟩⟩",
+      "englishSteps": [
+        "Since $\\exists x, x \\in A \\cap B$, pick a witness $x$ such that $x \\in A \\cap B$.",
+        "By definition of intersection, $x \\in A$ and $x \\in B$.",
+        "Thus $x$ witnesses both $\\exists x, x \\in A$ and $\\exists x, x \\in B$."
+      ],
+      "wholeParagraph": "Choose a witness $x \\in A \\cap B$. Then $x \\in A$ and $x \\in B$, so $x$ simultaneously witnesses $\\exists x, x \\in A$ and $\\exists x, x \\in B$.",
+      "paraphrases": [
+        [
+          "A witness $x \\in A \\cap B$ satisfies both $x \\in A$ and $x \\in B$, yielding both existentials."
+        ],
+        [
+          "By hypothesis, there is some element $x$ belonging to $A \\cap B$.",
+          "From $x \\in A \\cap B$ we extract $x \\in A$ and $x \\in B$.",
+          "Using $x$ as the witness in each conjunct proves $(\\exists x, x \\in A) \\land (\\exists x, x \\in B)$."
+        ]
+      ],
+      "taggedParaphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "A witness $x \\in A \\cap B$ satisfies both $x \\in A$ and $x \\in B$, yielding both existentials."
+          ],
+          "paragraph": "A witness $x \\in A \\cap B$ satisfies both $x \\in A$ and $x \\in B$, yielding both existentials."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "By hypothesis, there is some element $x$ belonging to $A \\cap B$.",
+            "From $x \\in A \\cap B$ we extract $x \\in A$ and $x \\in B$.",
+            "Using $x$ as the witness in each conjunct proves $(\\exists x, x \\in A) \\land (\\exists x, x \\in B)$."
+          ],
+          "paragraph": "By hypothesis, there is some element $x$ belonging to $A \\cap B$. From $x \\in A \\cap B$ we extract $x \\in A$ and $x \\in B$. Using $x$ as the witness in each conjunct proves $(\\exists x, x \\in A) \\land (\\exists x, x \\in B)$."
+        }
+      ]
+    },
+    {
+      "id": "blind_16_disjoint_of_inter_subset_empty",
+      "category": "disjointness_logic",
+      "title": "Intersection contained in empty set implies disjointness",
+      "leanHeader": "theorem disjoint_of_inter_subset_empty {A B : Set α} (h : A ∩ B ⊆ {x | False}) : ∀ x, x ∈ A → x ∈ B → False := by\n  sorry",
+      "leanStatement": "theorem disjoint_of_inter_subset_empty {A B : Set α} (h : A ∩ B ⊆ {x | False}) : ∀ x, x ∈ A → x ∈ B → False := by\n  sorry",
+      "referenceLean": "theorem disjoint_of_inter_subset_empty {A B : Set α} (h : A ∩ B ⊆ {x | False}) : ∀ x, x ∈ A → x ∈ B → False := by\n  intro x hxA hxB\n  exact h x ⟨hxA, hxB⟩",
+      "englishSteps": [
+        "Let $x$ be an arbitrary element with $x \\in A$ and $x \\in B$.",
+        "Then $x \\in A \\cap B$.",
+        "Applying the hypothesis $A \\cap B \\subseteq \\{x \\mid \\mathrm{False}\\}$ yields $x \\in \\{x \\mid \\mathrm{False}\\}$, i.e., $\\mathrm{False}$."
+      ],
+      "wholeParagraph": "Suppose $A \\cap B \\subseteq \\{x \\mid \\mathrm{False}\\}$, and let $x$ satisfy $x \\in A$ and $x \\in B$. Then $x \\in A \\cap B$, so the hypothesis immediately gives $\\mathrm{False}$.",
+      "paraphrases": [
+        [
+          "Given $x \\in A$ and $x \\in B$, we have $x \\in A \\cap B \\subseteq \\{x \\mid \\mathrm{False}\\}$, a contradiction."
+        ],
+        [
+          "Fix an arbitrary element $x$ and assume both $x \\in A$ and $x \\in B$.",
+          "Pairing these two memberships gives $x \\in A \\cap B$.",
+          "Since $A \\cap B \\subseteq \\{x \\mid \\mathrm{False}\\}$, it follows that $x \\in \\{x \\mid \\mathrm{False}\\}$, which is $\\mathrm{False}$."
+        ]
+      ],
+      "taggedParaphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "Given $x \\in A$ and $x \\in B$, we have $x \\in A \\cap B \\subseteq \\{x \\mid \\mathrm{False}\\}$, a contradiction."
+          ],
+          "paragraph": "Given $x \\in A$ and $x \\in B$, we have $x \\in A \\cap B \\subseteq \\{x \\mid \\mathrm{False}\\}$, a contradiction."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "Fix an arbitrary element $x$ and assume both $x \\in A$ and $x \\in B$.",
+            "Pairing these two memberships gives $x \\in A \\cap B$.",
+            "Since $A \\cap B \\subseteq \\{x \\mid \\mathrm{False}\\}$, it follows that $x \\in \\{x \\mid \\mathrm{False}\\}$, which is $\\mathrm{False}$."
+          ],
+          "paragraph": "Fix an arbitrary element $x$ and assume both $x \\in A$ and $x \\in B$. Pairing these two memberships gives $x \\in A \\cap B$. Since $A \\cap B \\subseteq \\{x \\mid \\mathrm{False}\\}$, it follows that $x \\in \\{x \\mid \\mathrm{False}\\}$, which is $\\mathrm{False}$."
+        }
+      ]
+    }
+  ]
+}

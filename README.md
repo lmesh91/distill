@@ -1,3 +1,7 @@
+# NOTE ABOUT THIS BRANCH
+
+This was my initial attempt at building the architecture for a bidirectional translator (i.e. allowing Distill to support formalization from English to Lean). I have decided to start this process over from lmesh/interactivity after having a much better plan for the architecture. This branch serves as an archive that agents can reference until the parts that I like about it are implemented.
+
 # Distill
 
 ![Distill](assets/distill.png)

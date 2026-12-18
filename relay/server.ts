@@ -4,6 +4,10 @@ import { WebSocketServer } from 'ws';
 
 const port = Number(process.env.LEAN_RELAY_PORT ?? 8081);
 
+function isLoopbackHost(hostname: string): boolean {
+	return hostname === 'localhost' || hostname === '[::1]' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname);
+}
+
 const wss = new WebSocketServer({
 	host: '127.0.0.1',
 	port,
@@ -11,7 +15,7 @@ const wss = new WebSocketServer({
 	// Lean code can run arbitrary programs and any website can open a WebSocket to localhost,
 	// so only accept pages served from this machine.
 	verifyClient: ({ origin }: { origin: string }) =>
-		['localhost', '127.0.0.1', '[::1]'].includes(URL.parse(origin)?.hostname ?? '')
+		isLoopbackHost(URL.parse(origin)?.hostname ?? '')
 });
 
 // Each connection gets its own language server running in the Lean project, so the project's

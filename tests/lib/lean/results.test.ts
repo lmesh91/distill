@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Diagnostic } from '../../../src/lib/lean/client.ts';
-import { summarizeLeanResults } from '../../../src/lib/lean/results.ts';
+import { summarizeLeanResults, translateDiagnosticForEnglishOnly } from '../../../src/lib/lean/results.ts';
 
 function diagnostic(
 	severity: number,
@@ -67,4 +67,84 @@ test('a proof that only has warnings is flagged, and a sorry is called out', () 
 		diagnostic(2, 2, 0, 'unused variable `k`')
 	]);
 	assert.equal(other.headline, '2 warnings');
+});
+
+test('translateDiagnosticForEnglishOnly converts raw Lean compiler errors into plain mathematical English', () => {
+	assert.match(
+		translateDiagnosticForEnglishOnly("Unknown identifier `foo`"),
+		/Unrecognized mathematical symbol or name "foo"/
+	);
+	assert.match(
+		translateDiagnosticForEnglishOnly("unexpected token ':='; expected ')'"),
+		/syntax issue near ":="/
+	);
+	assert.match(
+		translateDiagnosticForEnglishOnly("Application type mismatch: The argument `x` has type `Nat` but is expected to have type `Set α`"),
+		/do not match|type mismatch/i
+	);
+	assert.match(
+		translateDiagnosticForEnglishOnly("unsolved goals\n⊢ A ⊆ B"),
+		/proof is not finished yet|incomplete/i
+	);
+	assert.match(
+		translateDiagnosticForEnglishOnly("failed to synthesize\n  HSub (Set α)"),
+		/determine the mathematical structure or type/i
+	);
+	assert.ok(!/sorry/i.test(translateDiagnosticForEnglishOnly("declaration uses 'sorry'")));
+});
+
+test('summarizeLeanResults removes sorry jargon in English-only mode and preserves raw Lean in Both/Lean mode', () => {
+	const diagnostics = [
+		{
+			severity: 1 as const,
+			message: "Unknown identifier `Disjoint`",
+			range: { start: { line: 4, character: 0 }, end: { line: 4, character: 8 } }
+		},
+		{
+			severity: 2 as const,
+			message: "declaration uses 'sorry'",
+			range: { start: { line: 10, character: 2 }, end: { line: 10, character: 7 } }
+		}
+	];
+
+	const eng = summarizeLeanResults('Done', diagnostics, true);
+	assert.ok(!/sorry/i.test(eng.headline));
+	assert.ok(eng.items.every((it) => !/sorry/i.test(it.message)));
+	assert.match(eng.items[0].message, /Unrecognized mathematical symbol or name "Disjoint"/);
+
+	const lean = summarizeLeanResults('Done', diagnostics, false);
+	assert.equal(lean.items[0].message, "Unknown identifier `Disjoint`");
+	assert.equal(lean.items[1].message, "declaration uses 'sorry'");
+});
+
+test('summarizeLeanResults prioritizes diagnostics in activeRange above earlier errors', () => {
+	const diagnostics = [
+		{
+			severity: 1 as const,
+			message: 'early error',
+			range: { start: { line: 2, character: 0 }, end: { line: 2, character: 5 } }
+		},
+		{
+			severity: 1 as const,
+			message: 'active theorem error',
+			range: { start: { line: 42, character: 2 }, end: { line: 42, character: 9 } }
+		}
+	];
+
+	const res = summarizeLeanResults('Done', diagnostics, false, { startLine: 40, endLine: 48 });
+	assert.equal(res.items[0].line, 42);
+	assert.equal(res.items[0].isActive, true);
+	assert.equal(res.items[1].line, 2);
+	assert.ok(!res.items[1].isActive);
+});
+
+test('translateDiagnosticForEnglishOnly sanitizes Or.inl, Or.inr, False.elim, and embedded parser errors', () => {
+	const r1 = translateDiagnosticForEnglishOnly('failed to apply Or.inl or Or.inr via False.elim');
+	assert.ok(!r1.includes('Or.inl'));
+	assert.ok(!r1.includes('Or.inr'));
+	assert.ok(!r1.includes('False.elim'));
+
+	const r2 = translateDiagnosticForEnglishOnly("step failed: unexpected token ','; expected 'in'");
+	assert.ok(!r2.includes('unexpected token'));
+	assert.ok(!r2.includes("expected 'in'"));
 });

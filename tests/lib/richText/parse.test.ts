@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseRichText, segmentsFromParts } from '../../../src/lib/richText/parse.ts';
+import { enrichPartsWithAtoms, parseRichText, parseRichTextParts, sanitizeEnglishOnlyParts, segmentsFromParts } from '../../../src/lib/richText/parse.ts';
 
 test('plain text is a single segment', () => {
 	assert.deepEqual(parseRichText('Prove it.'), [{ kind: 'text', text: 'Prove it.' }]);
@@ -98,4 +98,93 @@ test('segmentsFromParts preserves nested semantic atoms and their children', () 
 			{ kind: 'text', text: '.' }
 		]
 	);
+});
+
+test('sanitizeEnglishOnlyParts strips sorry badges and Lean jargon in English-only mode', () => {
+	const parts = [
+		{ kind: 'text' as const, text: 'This step uses ' },
+		{ kind: 'code' as const, text: 'sorry' },
+		{ kind: 'text' as const, text: ' — leave sorry for later.' }
+	];
+	const cleaned = sanitizeEnglishOnlyParts(parts);
+	const serialized = cleaned.map((p) => ('text' in p ? p.text : '')).join('');
+	assert.ok(!/\bsorry\b/i.test(serialized));
+	assert.ok(serialized.includes('unfinished step'));
+});
+
+test('enrichPartsWithAtoms preserves IR hover atoms on customEnglish math spans', () => {
+	const irParts = [
+		{ kind: 'text' as const, text: 'By ' },
+		{
+			kind: 'atom' as const,
+			atom: { kind: 'definition' as const, title: 'Set intersection', leanName: 'Distill.inter' },
+			children: [{ kind: 'math' as const, text: 'A \\cap B' }]
+		}
+	];
+	const customParts = parseRichTextParts('Since $A \\cap B$ is contained in $A$.');
+	const enriched = enrichPartsWithAtoms(customParts, irParts);
+	const atomPart = enriched.find((p) => p.kind === 'atom');
+	assert.ok(atomPart && atomPart.kind === 'atom');
+	assert.equal(atomPart.atom.leanName, 'Distill.inter');
+});
+
+test('sanitizeEnglishOnlyParts removes Or.inl, Or.inr, False.elim, embedded sorry, and parser token errors', () => {
+	const orInlParts = [
+		{ kind: 'text' as const, text: 'Hence ' },
+		{ kind: 'math' as const, text: 'x \\in C \\cup D' },
+		{ kind: 'text' as const, text: ' by the definition of union and the theorem ' },
+		{
+			kind: 'atom' as const,
+			atom: { kind: 'theorem' as const, title: 'Or.inl', leanName: 'Or.inl' },
+			children: [{ kind: 'code' as const, text: 'Or.inl' }]
+		},
+		{ kind: 'text' as const, text: '.' }
+	];
+	const cleanInl = sanitizeEnglishOnlyParts(orInlParts)
+		.map((p) => ('text' in p ? p.text : ''))
+		.join('');
+	assert.ok(!cleanInl.includes('Or.inl'));
+	assert.ok(cleanInl.includes('from the left case'));
+
+	const orInrParts = [
+		{ kind: 'text' as const, text: 'Hence ' },
+		{ kind: 'math' as const, text: 'x \\in C \\cup D' },
+		{ kind: 'text' as const, text: ' by the definition of union and the theorem ' },
+		{ kind: 'code' as const, text: 'Or.inr' },
+		{ kind: 'text' as const, text: '.' }
+	];
+	const cleanInr = sanitizeEnglishOnlyParts(orInrParts)
+		.map((p) => ('text' in p ? p.text : ''))
+		.join('');
+	assert.ok(!cleanInr.includes('Or.inr'));
+	assert.ok(cleanInr.includes('from the right case'));
+
+	const falseElimParts = [
+		{ kind: 'text' as const, text: 'Lean proves ' },
+		{ kind: 'math' as const, text: 'x \\in A' },
+		{ kind: 'text' as const, text: ' here with the step ' },
+		{ kind: 'code' as const, text: 'exact False.elim hx' },
+		{ kind: 'text' as const, text: ', which is not translated into English yet.' }
+	];
+	const cleanFalse = sanitizeEnglishOnlyParts(falseElimParts)
+		.map((p) => ('text' in p ? p.text : ''))
+		.join('');
+	assert.ok(!cleanFalse.includes('False.elim'));
+	assert.ok(!cleanFalse.includes('Lean proves'));
+	assert.ok(cleanFalse.includes('from a contradiction'));
+
+	const codeSorryParts = [{ kind: 'code' as const, text: 'A ⊆ sorry' }];
+	const cleanCodeSorry = sanitizeEnglishOnlyParts(codeSorryParts)
+		.map((p) => ('text' in p ? p.text : ''))
+		.join('');
+	assert.ok(!/\bsorry\b/i.test(cleanCodeSorry));
+
+	const permPromptParts = parseRichTextParts(
+		"This step does not apply to the current goal (A = B → A ⊆ B ∧ B ⊆ A): unexpected token ','; expected 'in'"
+	);
+	const cleanPerm = sanitizeEnglishOnlyParts(permPromptParts)
+		.map((p) => ('text' in p ? p.text : ''))
+		.join('');
+	assert.ok(!cleanPerm.includes('unexpected token'));
+	assert.ok(!cleanPerm.includes("expected 'in'"));
 });

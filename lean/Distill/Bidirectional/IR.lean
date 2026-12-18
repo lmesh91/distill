@@ -282,4 +282,149 @@ def reconcileNodeIds (previous : Array NodeAnchor) (newPathsAndKeys : Array (Str
       out := out.push { nodeId := nid, structuralPath := path, contentKey := key }
   return (out, curNext)
 
+
+/-! ## Correspondence & Provenance (`ProvenanceRecord`) -/
+
+/-- Tracks exact authored-to-Lean correspondence and verification provenance for a step or declaration. -/
+structure ProvenanceRecord where
+  nodeId : String
+  documentRevision : Nat := 0
+  authoredSpanStart : Nat := 0
+  authoredSpanEnd : Nat := 0
+  parsedKind : String := ""
+  leanStartLine : Nat := 0
+  leanEndLine : Nat := 0
+  verified : Bool := false
+  status : String := ""
+  deriving Inhabited, Repr, BEq, DecidableEq, FromJson, ToJson
+
+/-! ## Declaration Kinds, Context-Aware Suggestions & Source Splicing -/
+
+/-- Kind of top-level item composed from English. -/
+inductive ComposedDeclKind where
+  | theorem
+  | lemma
+  | definition
+  | concept
+  | note
+  deriving Inhabited, Repr, BEq, DecidableEq
+
+instance : ToJson ComposedDeclKind where
+  toJson
+    | .theorem => "theorem"
+    | .lemma => "lemma"
+    | .definition => "definition"
+    | .concept => "concept"
+    | .note => "note"
+
+instance : FromJson ComposedDeclKind where
+  fromJson? j := do
+    match ← j.getStr? with
+    | "theorem" => pure .theorem
+    | "lemma" => pure .lemma
+    | "definition" => pure .definition
+    | "concept" => pure .concept
+    | "note" => pure .note
+    | other => throw s!"unknown decl kind: {other}"
+
+/-- One context-aware English proof step suggestion. -/
+structure EnglishSuggestion where
+  id : String
+  label : String
+  english : String
+  leanPreview : String
+  category : String
+  detail : String
+  deriving Inhabited, Repr, BEq, FromJson, ToJson
+
+private def leadingIndent (line : String) : String :=
+  String.ofList (line.toList.takeWhile (fun c => c == ' ' || c == '\t'))
+
+private def stripLineComment (line : String) : String :=
+  match line.splitOn "--" with
+  | head :: _ => head.trimAscii.toString
+  | [] => ""
+
+/-- Detects whether `line` is a `sorry` placeholder (`sorry`, `· sorry`, `. sorry`, or
+`| <pat> => sorry`), returning `(linePrefix?, bodyIndent)` when so. -/
+def detectSorryLine (line : String) : Option (Option String × String) :=
+  let ind := leadingIndent line
+  let code := stripLineComment line
+  if code == "sorry" then
+    some (none, if ind.isEmpty then "  " else ind)
+  else if code.startsWith "·" then
+    let rest := (code.drop 1).trimAscii.toString
+    if rest == "sorry" then
+      some (some (ind ++ "· "), ind ++ "  ")
+    else none
+  else if code.startsWith "." then
+    let rest := (code.drop 1).trimAscii.toString
+    if rest == "sorry" then
+      some (some (ind ++ ". "), ind ++ "  ")
+    else none
+  else if code.startsWith "|" then
+    match code.splitOn "=>" with
+    | [lhs, rhs] =>
+      if rhs.trimAscii.toString == "sorry" then
+        some (some (ind ++ lhs.trimAsciiEnd.toString ++ " => "), ind ++ "  ")
+      else none
+    | _ => none
+  else none
+
+/-- Splices `tacticCode` into `leanSource` at 0-based `targetLine..endLine`, preserving all
+surrounding lines, comments, bullet prefixes (`·`), match arms (`| pat =>`), and formatting. -/
+def spliceLeanStep (leanSource : String) (targetLine : Nat) (endLine : Nat)
+    (tacticCode : String) (mode : String := "insert") : String := Id.run do
+  let lines := (leanSource.splitOn "\n").toArray
+  if lines.isEmpty then return tacticCode
+  let idx := min targetLine (lines.size - 1)
+  let endIdx := max idx (min endLine (lines.size - 1))
+  let curLine := lines[idx]!
+  let ind := leadingIndent curLine
+  let trimmed := stripLineComment curLine
+  let bulletIndent :=
+    if trimmed.startsWith "·" || trimmed.startsWith "." || trimmed.startsWith "|" then ind ++ "  "
+    else if ind.isEmpty then "  "
+    else ind
+  let indentWith (firstPrefix : String) (contIndent : String) : Array String :=
+    let rawLines := (tacticCode.splitOn "\n").toArray
+    if firstPrefix.endsWith "=> " && rawLines.size > 1 then
+      let header := firstPrefix.trimAsciiEnd.toString
+      let body := rawLines.map fun l =>
+        if l.trimAscii.toString.isEmpty then "" else contIndent ++ l
+      #[header] ++ body
+    else
+      rawLines.mapIdx fun i l =>
+        if l.trimAscii.toString.isEmpty then ""
+        else if i == 0 then firstPrefix ++ l
+        else contIndent ++ l
+  let before := lines.extract 0 idx
+  let after := lines.extract (endIdx + 1) lines.size
+  if mode == "delete" then
+    return "\n".intercalate (before ++ after).toList
+  else if mode == "replace" then
+    let replacement :=
+      if trimmed.startsWith "·" then indentWith (ind ++ "· ") (ind ++ "  ")
+      else if trimmed.startsWith "." then indentWith (ind ++ ". ") (ind ++ "  ")
+      else if trimmed.startsWith "|" then
+        match trimmed.splitOn "=>" with
+        | lhs :: _ => indentWith (ind ++ lhs.trimAsciiEnd.toString ++ " => ") (ind ++ "  ")
+        | [] => indentWith bulletIndent bulletIndent
+      else indentWith bulletIndent bulletIndent
+    return "\n".intercalate (before ++ replacement ++ after).toList
+  else
+    match detectSorryLine curLine with
+    | some (some bPrefix, bodyInd) =>
+      let replacement := indentWith bPrefix bodyInd
+      return "\n".intercalate (before ++ replacement ++ after).toList
+    | some (none, bodyInd) =>
+      let replacement := indentWith bodyInd bodyInd
+      return "\n".intercalate (before ++ replacement ++ after).toList
+    | none =>
+      let inserted := indentWith bulletIndent bulletIndent
+      let upto := lines.extract 0 (idx + 1)
+      let rest := lines.extract (idx + 1) lines.size
+      return "\n".intercalate (upto ++ inserted ++ rest).toList
+
 end Distill.Bidirectional
+

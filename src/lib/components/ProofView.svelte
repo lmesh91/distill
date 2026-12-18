@@ -1,22 +1,27 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-	import EnglishComposer from '$lib/components/EnglishComposer.svelte';
+	import EnglishComposer, { type ComposerEditTarget } from '$lib/components/EnglishComposer.svelte';
 	import MathTextInput from '$lib/components/MathTextInput.svelte';
 	import RichText from '$lib/components/RichText.svelte';
-	import ProofStepNode from '$lib/components/ProofStepNode.svelte';
+	import ProofStepNode, { partsToPlainSource } from '$lib/components/ProofStepNode.svelte';
 	import type { ContextHoverRequest } from '$lib/components/ProofContextPopover.svelte';
 	import type {
 		ApplyEnglishStepResult,
 		AtomInfo,
 		AtomKind,
 		ComposedDeclKind,
+		Diagnostic,
 		DocumentInspection,
 		InteractiveDecl,
 		InteractiveStep,
 		LineTranslation,
 		RpcSpan,
+		TextPart,
 		VerificationSummary
 	} from '$lib/lean/client';
+	import { translateDiagnosticForEnglishOnly } from '$lib/lean/results';
+	import { parseRichTextParts, sanitizeEnglishOnlyParts } from '$lib/richText/parse';
 	import type { TheoremLevelRef } from '$lib/server/levelTheorems';
 
 	let {
@@ -24,6 +29,7 @@
 		fallbackLines = [],
 		translationError = false,
 		activeLine = null,
+		activeGapLine = null,
 		selectedStepId = null,
 		syncScroll = $bindable(true),
 		showSyncScroll = true,
@@ -36,21 +42,30 @@
 		headingId,
 		onhoverSpans,
 		onselectStep,
+		onselectGapTarget,
 		onscrollLine,
 		onhoverContext,
 		onleaveContext,
 		onsubmitEnglishStep,
 		onselectCandidate,
 		oninsertGap,
-		userEnglishMap,
-		userDetailsMap,
+		documentRevision = 0,
+		calmCanvas = false,
+		diagnostics = [],
+		code = '',
 		oneditStep,
 		onrewordStep,
 		ondeleteStep,
+		oninsertStepBefore,
+		oninsertStepAfter,
 		onallowHole,
 		ondismissPermission,
 		oncomposeDecl,
+		oneditDecl,
+		ondeleteDecl,
+		onrenameDecl,
 		onfocusDecl,
+		onpeekLean,
 		resolveAtom,
 		expandStep,
 		theoremLevels
@@ -59,6 +74,7 @@
 		fallbackLines?: LineTranslation[];
 		translationError?: boolean;
 		activeLine?: number | null;
+		activeGapLine?: number | null;
 		selectedStepId?: string | null;
 		syncScroll?: boolean;
 		showSyncScroll?: boolean;
@@ -71,39 +87,88 @@
 		headingId?: string;
 		onhoverSpans?: (spans: RpcSpan[]) => void;
 		onselectStep?: (step: InteractiveStep, declName: string) => void;
+		onselectGapTarget?: (decl: InteractiveDecl, line: number, character: number) => void;
 		onscrollLine?: (line: number) => void;
 		onhoverContext?: (req: ContextHoverRequest) => void;
 		onleaveContext?: () => void;
 		onsubmitEnglishStep?: (decl: InteractiveDecl, english: string) => void | Promise<boolean>;
 		onselectCandidate?: (decl: InteractiveDecl, english: string, candidateId: string) => void;
 		oninsertGap?: (decl: InteractiveDecl) => void;
-		userEnglishMap?: Map<string, string>;
-		userDetailsMap?: Map<string, string[]>;
+		documentRevision?: number;
+		calmCanvas?: boolean;
+		diagnostics?: Diagnostic[];
+		code?: string;
 		oneditStep?: (step: InteractiveStep, newEnglish: string) => void;
 		onrewordStep?: (step: InteractiveStep, declName: string, newEnglish: string) => void;
 		ondeleteStep?: (step: InteractiveStep) => void;
+		oninsertStepBefore?: (step: InteractiveStep, english: string) => void | Promise<boolean>;
+		oninsertStepAfter?: (step: InteractiveStep, english: string) => void | Promise<boolean>;
 		onallowHole?: (decl: InteractiveDecl, english: string) => void;
 		ondismissPermission?: () => void;
 		oncomposeDecl?: (
 			kind: ComposedDeclKind,
 			name: string,
 			statement: string,
-			extra: string
+			extra: string,
+			insertAfterLine?: number | null
 		) => Promise<boolean> | boolean;
+		oneditDecl?: (
+			decl: InteractiveDecl,
+			newStatement: string,
+			newTitle: string
+		) => Promise<boolean> | boolean;
+		ondeleteDecl?: (decl: InteractiveDecl) => void;
+		onrenameDecl?: (decl: InteractiveDecl, newName: string) => void | Promise<boolean>;
 		onfocusDecl?: (decl: InteractiveDecl) => void;
+		onpeekLean?: (step: InteractiveStep) => void;
 		resolveAtom?: (kind: AtomKind, leanName: string, title: string) => Promise<AtomInfo | null>;
 		expandStep?: (declName: string, stepId: string) => Promise<InteractiveStep[]>;
 		theoremLevels?: Record<string, TheoremLevelRef>;
 	} = $props();
 
 	let scrollContainer = $state<HTMLDivElement>();
+	let composerAnchorEl = $state<HTMLDivElement>();
 	let collapsedIds = new SvelteSet<string>();
 	let expandedDetails = new SvelteMap<string, InteractiveStep[]>();
 	let loadingDetails = new SvelteSet<string>();
 	let composerOpen = $state(false);
+	let composerInsertAfterLine = $state<number | null>(null);
+	let composerPositionLabel = $state<string | null>(null);
+	let editingDecl = $state<InteractiveDecl | null>(null);
+	let renamingDeclId = $state<string | null>(null);
+	let renameDraft = $state('');
 	let pinnedDeclId = $state<string | null>(null);
 	let prevDeclCount = 0;
 	let inlineDraftByDecl = new SvelteMap<string, string>();
+
+	const isEnglishOnly = $derived(!showSyncScroll);
+
+	const stepFeedbackMessage = $derived.by(() => {
+		if (!lastEnglishResult) return null;
+		if (lastEnglishResult.ambiguity) return lastEnglishResult.ambiguity;
+		if (lastEnglishResult.permissionPrompt) return lastEnglishResult.permissionPrompt;
+		const conflictMsg = lastEnglishResult.conflicts.find(
+			(c) => c.message.trim().length > 0
+		)?.message;
+		if (conflictMsg) return conflictMsg;
+		if (lastEnglishResult.intent.elaboration.kind === 'rejected') {
+			const diag = lastEnglishResult.intent.elaboration.diagnostics.find(
+				(d) => d.trim().length > 0
+			);
+			if (diag) return diag;
+		}
+		return null;
+	});
+
+	const hasStepFeedback = $derived(
+		Boolean(
+			lastEnglishResult &&
+				(lastEnglishResult.needsPermission ||
+					lastEnglishResult.ambiguity ||
+					lastEnglishResult.conflicts.length > 0 ||
+					lastEnglishResult.intent.elaboration.kind === 'rejected')
+		)
+	);
 
 	$effect(() => {
 		const count = inspection?.declarations.length ?? 0;
@@ -132,6 +197,154 @@
 
 	function isProofRole(role: string): boolean {
 		return !NON_PROOF_ROLES.has(role);
+	}
+
+	function roleToComposedKind(role: string): ComposedDeclKind {
+		const low = role.toLowerCase();
+		if (low === 'lemma') return 'lemma';
+		if (low === 'definition' || low === 'structure' || low === 'inductive') return 'definition';
+		if (low === 'concept') return 'concept';
+		if (low === 'passage' || low === 'note') return 'note';
+		return 'theorem';
+	}
+
+	const editingTarget = $derived<ComposerEditTarget | null>(
+		editingDecl
+			? {
+					kind: roleToComposedKind(editingDecl.role),
+					name: editingDecl.declName,
+					title: '',
+					statement: editingDecl.statement ? partsToPlainSource(editingDecl.statement) : ''
+				}
+			: null
+	);
+
+	function scrollComposerIntoView() {
+		void tick().then(() => {
+			composerAnchorEl?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+		});
+	}
+
+	export function resetViewState() {
+		collapsedIds.clear();
+		expandedDetails.clear();
+		loadingDetails.clear();
+		inlineDraftByDecl.clear();
+		pinnedDeclId = null;
+		renamingDeclId = null;
+		editingDecl = null;
+		composerOpen = false;
+		composerInsertAfterLine = null;
+		composerPositionLabel = null;
+	}
+
+	export function openComposer(afterLine: number | null = null, label: string | null = null) {
+		openInsertComposer(afterLine, label);
+	}
+
+	function openInsertComposer(afterLine: number | null, label: string | null) {
+		editingDecl = null;
+		composerInsertAfterLine = afterLine;
+		composerPositionLabel = label;
+		composerOpen = true;
+		scrollComposerIntoView();
+	}
+
+	function openEditComposer(decl: InteractiveDecl) {
+		composerInsertAfterLine = null;
+		composerPositionLabel = null;
+		editingDecl = decl;
+		composerOpen = true;
+		scrollComposerIntoView();
+	}
+
+	function handleDeleteClick(event: MouseEvent, decl: InteractiveDecl) {
+		event.stopPropagation();
+		if (editingDecl?.id === decl.id) {
+			editingDecl = null;
+			composerOpen = false;
+		} else if (composerOpen && !editingDecl && composerInsertAfterLine === decl.span.endLine) {
+			composerOpen = false;
+			composerInsertAfterLine = null;
+			composerPositionLabel = null;
+		}
+		ondeleteDecl?.(decl);
+	}
+
+	function displayTextParts(parts: TextPart[]): TextPart[] {
+		return isEnglishOnly ? sanitizeEnglishOnlyParts(parts) : parts;
+	}
+
+	function formatDiagMessage(raw: string): string {
+		return isEnglishOnly ? translateDiagnosticForEnglishOnly(raw) : raw;
+	}
+
+	const errorDiagnostics = $derived(diagnostics.filter((d) => d.severity === 1));
+
+	function errorsForDecl(decl: InteractiveDecl): Diagnostic[] {
+		if (errorDiagnostics.length === 0) return [];
+		const direct = errorDiagnostics.filter(
+			(d) => d.range.start.line >= decl.span.startLine && d.range.start.line <= decl.span.endLine
+		);
+		if (direct.length > 0) return direct;
+		// If Lean dropped a broken theorem/def next to a Concept card (distill_citation),
+		// associate adjacent unclaimed error diagnostics with this card so it never silently
+		// degrades into a read-only Concept with no edit path.
+		if (decl.role === 'Concept' && code) {
+			const decls = inspection?.declarations ?? [];
+			const windowStart = Math.max(0, decl.span.startLine - 6);
+			const windowEnd = decl.span.endLine + 6;
+			const lines = code.split('\n');
+			const hasBrokenDeclNearby = lines
+				.slice(windowStart, Math.min(lines.length, windowEnd + 1))
+				.some((l) => /^\s*(theorem|lemma|def|example)\b/.test(l));
+			if (hasBrokenDeclNearby) {
+				return errorDiagnostics.filter((d) => {
+					const ln = d.range.start.line;
+					if (ln < windowStart || ln > windowEnd) return false;
+					return !decls.some(
+						(other) =>
+							other.id !== decl.id && ln >= other.span.startLine && ln <= other.span.endLine
+					);
+				});
+			}
+		}
+		return [];
+	}
+
+	function uniqueErrorMessages(diags: Diagnostic[]): string[] {
+		const seen = new Set<string>();
+		const out: string[] = [];
+		for (const d of diags) {
+			const msg = formatDiagMessage(d.message).trim();
+			if (!msg || seen.has(msg)) continue;
+			seen.add(msg);
+			out.push(msg);
+			if (out.length >= 2) break;
+		}
+		return out;
+	}
+
+	const composerAtTop = $derived(
+		composerOpen && !editingDecl && composerInsertAfterLine === -1
+	);
+	const composerAtBottom = $derived(
+		composerOpen &&
+			!editingDecl &&
+			(composerInsertAfterLine === null ||
+				!inspection?.declarations.some((d) => d.span.endLine === composerInsertAfterLine))
+	);
+
+	function startRename(decl: InteractiveDecl) {
+		renamingDeclId = decl.id;
+		renameDraft = decl.declName;
+	}
+
+	function submitRename(decl: InteractiveDecl) {
+		const trimmed = renameDraft.trim();
+		renamingDeclId = null;
+		if (!trimmed || trimmed === decl.declName) return;
+		onrenameDecl?.(decl, trimmed);
 	}
 
 	/** Which proof declaration currently hosts the English typewriter. */
@@ -211,9 +424,15 @@
 		if (v.status === 'verified' && v.proofVerified && !v.hasSorry && !v.hasGaps) {
 			return { label: 'Verified', kind: 'verified' };
 		}
-		if (v.hasSorry) return { label: 'Partial (sorry)', kind: 'partial' };
-		if (v.hasGaps || v.status === 'partial') return { label: 'Partial', kind: 'partial' };
-		if (v.status === 'error') return { label: 'Error', kind: 'error' };
+		if (v.hasSorry) {
+			return { label: isEnglishOnly ? 'Incomplete' : 'Partial (sorry)', kind: 'partial' };
+		}
+		if (v.hasGaps || v.status === 'partial') {
+			return { label: isEnglishOnly ? 'Incomplete' : 'Partial', kind: 'partial' };
+		}
+		if (v.status === 'error') {
+			return { label: isEnglishOnly ? 'Needs attention' : 'Error', kind: 'error' };
+		}
 		return { label: 'Unverified', kind: 'unverified' };
 	}
 
@@ -226,6 +445,35 @@
 			phase: 'before',
 			anchorRect: { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right }
 		});
+	}
+
+	/** Scroll the proof view to a 0-based Lean line even when syncScroll is off (e.g. after inserting). */
+	export function focusLine(line: number) {
+		if (!scrollContainer) return;
+		const nodes = Array.from(
+			scrollContainer.querySelectorAll<HTMLElement>('[data-lean-start-line]')
+		);
+		if (nodes.length === 0) return;
+		let best: HTMLElement | null = null;
+		let bestDist = Infinity;
+		for (const node of nodes) {
+			const start = Number(node.dataset.leanStartLine);
+			const end = Number(node.dataset.leanEndLine ?? start);
+			if (Number.isNaN(start)) continue;
+			if (line >= start && line <= end) {
+				best = node;
+				break;
+			}
+			const dist = Math.abs(start - line);
+			if (dist < bestDist) {
+				bestDist = dist;
+				best = node;
+			}
+		}
+		if (best) {
+			suppressScrollEmitUntil = Date.now() + 260;
+			best.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+		}
 	}
 
 	/** Scroll the proof view to align semantically with a 0-based Lean line number. */
@@ -278,7 +526,8 @@
 	}
 </script>
 
-<div class="proof-view">
+<div class="proof-view" class:calm-canvas={calmCanvas}>
+	{#if !calmCanvas}
 	<div class="proof-toolbar">
 		{#if heading}
 			<h2 id={headingId} class="panel-heading">{heading}</h2>
@@ -289,7 +538,14 @@
 					type="button"
 					class="mini-btn accent"
 					aria-expanded={composerOpen}
-					onclick={() => (composerOpen = !composerOpen)}
+					onclick={() => {
+						if (composerOpen) {
+							composerOpen = false;
+							editingDecl = null;
+						} else {
+							openInsertComposer(null, null);
+						}
+					}}
 				>
 					{composerOpen ? 'Close composer' : '+ Add to document'}
 				</button>
@@ -308,57 +564,219 @@
 			{/if}
 		</div>
 	</div>
+	{/if}
+
+	{#snippet composerPanel()}
+		{#if editableEnglish && oncomposeDecl}
+			<div class="composer-anchor" bind:this={composerAnchorEl}>
+				<EnglishComposer
+					bind:open={composerOpen}
+					insertAfterLine={composerInsertAfterLine}
+					insertPositionLabel={composerPositionLabel}
+					{editingTarget}
+					oninsert={oncomposeDecl}
+					onupdate={async (newStatement, newTitle) => {
+						if (!editingDecl || !oneditDecl) return false;
+						return await oneditDecl(editingDecl, newStatement, newTitle);
+					}}
+					onclose={() => {
+						editingDecl = null;
+						composerInsertAfterLine = null;
+						composerPositionLabel = null;
+					}}
+				/>
+			</div>
+		{/if}
+	{/snippet}
 
 	<div class="proof-scroll" bind:this={scrollContainer} onscroll={handleScroll}>
-		{#if editableEnglish && oncomposeDecl}
-			<EnglishComposer bind:open={composerOpen} oninsert={oncomposeDecl} />
+		{#if composerAtTop}
+			{@render composerPanel()}
 		{/if}
 
 		{#if translationError}
 			<p class="notice" role="status">
-				Translation unavailable. Ensure you import Distill as your first line.
+				{isEnglishOnly
+					? 'Verification service is currently unavailable.'
+					: 'Translation unavailable. Ensure you import Distill as your first line.'}
 			</p>
 		{/if}
 
 		{#if inspection && inspection.declarations.length > 0}
+			{#if editableEnglish && oncomposeDecl}
+				<div class="insert-slot">
+					<button
+						type="button"
+						class="insert-here-btn"
+						title="Insert a block at the top of the document"
+						aria-label="Insert block at top"
+						onclick={() => openInsertComposer(-1, 'at top of document')}
+					>
+						{calmCanvas ? '+' : '+ Insert here'}
+					</button>
+				</div>
+			{/if}
+
 			{#each inspection.declarations as decl (decl.id)}
 				{#if isProseRole(decl.role)}
 					<div
 						class="prose-block"
 						class:is-note={decl.role === 'Note'}
+						data-decl-id={decl.id}
+						data-decl-role={decl.role.toLowerCase()}
 						data-lean-start-line={decl.span.startLine}
 						data-lean-end-line={decl.span.endLine}
 					>
-						{#if decl.role === 'Note'}
-							<span class="note-label">Note.</span>
-						{/if}
-						{#if decl.statement && decl.statement.length > 0}
-							<RichText parts={decl.statement} {resolveAtom} {theoremLevels} />
+						<div class="prose-body">
+							{#if decl.role === 'Note'}
+								<span class="note-label">Note.</span>
+							{/if}
+							{#if decl.statement && decl.statement.length > 0}
+								<RichText parts={displayTextParts(decl.statement)} {resolveAtom} {theoremLevels} />
+							{/if}
+						</div>
+						{#if editableEnglish && (oneditDecl || ondeleteDecl)}
+							<div class="decl-inline-actions">
+								{#if oneditDecl}
+									<button
+										type="button"
+										class="decl-action-btn"
+										title="Edit passage"
+										aria-label="Edit passage"
+										onclick={() => openEditComposer(decl)}
+									>
+										✎
+									</button>
+								{/if}
+								{#if ondeleteDecl}
+									<button
+										type="button"
+										class="decl-action-btn danger"
+										title="Delete passage"
+										aria-label="Delete passage"
+										onclick={(e) => handleDeleteClick(e, decl)}
+									>
+										×
+									</button>
+								{/if}
+							</div>
 						{/if}
 					</div>
 				{:else if !isProofRole(decl.role)}
+					{@const declErrors = errorsForDecl(decl)}
+					{@const declErrMsgs = uniqueErrorMessages(declErrors)}
 					<article
 						class="decl-block textbook-box role-{decl.role.toLowerCase()}"
+						class:has-statement-error={declErrMsgs.length > 0}
 						data-lean-start-line={decl.span.startLine}
 						data-lean-end-line={decl.span.endLine}
 					>
 						<header class="decl-header">
 							<div class="decl-title">
-								<span class="decl-role">{decl.role}</span>
-								{#if decl.declName && !decl.declName.startsWith('_')}
+								<span
+									class="decl-role"
+									title={isEnglishOnly && decl.declName && !decl.declName.startsWith('_')
+										? decl.declName
+										: undefined}
+								>{decl.role}</span>
+								{#if renamingDeclId === decl.id}
+									<form
+										class="rename-form"
+										onsubmit={(e) => {
+											e.preventDefault();
+											submitRename(decl);
+										}}
+									>
+										<input
+											type="text"
+											class="rename-input"
+											bind:value={renameDraft}
+											aria-label={`Rename ${decl.declName}`}
+										/>
+										<button type="submit" class="mini-btn accent">Save</button>
+										<button
+											type="button"
+											class="mini-btn"
+											onclick={() => (renamingDeclId = null)}
+										>
+											Cancel
+										</button>
+									</form>
+								{:else if !isEnglishOnly && decl.declName && !decl.declName.startsWith('_')}
 									<code class="decl-name">{decl.declName}</code>
 								{/if}
 							</div>
-							{#if decl.role === 'Concept'}
-								<span class="verify-badge verify-concept">Distill concept</span>
-							{:else if decl.role === 'Axiom'}
-								<span class="verify-badge verify-axiom">Axiom</span>
-							{/if}
+							<div class="decl-header-right">
+								{#if editableEnglish}
+									{#if oneditDecl}
+										<button
+											type="button"
+											class="decl-action-btn"
+											title={`Edit ${decl.role.toLowerCase()}`}
+											aria-label={`Edit ${decl.declName || decl.role}`}
+											onclick={() => openEditComposer(decl)}
+										>
+											✎
+										</button>
+									{/if}
+									{#if onrenameDecl && decl.declName && !decl.declName.startsWith('_')}
+										<button
+											type="button"
+											class="mini-btn"
+											title={`Rename ${decl.declName}`}
+											onclick={() => startRename(decl)}
+										>
+											Rename
+										</button>
+									{/if}
+									{#if ondeleteDecl}
+										<button
+											type="button"
+											class="decl-action-btn danger"
+											title={`Delete ${decl.role.toLowerCase()}`}
+											aria-label={`Delete ${decl.declName || decl.role}`}
+											onclick={(e) => handleDeleteClick(e, decl)}
+										>
+											×
+										</button>
+									{/if}
+								{/if}
+								{#if declErrMsgs.length > 0}
+									<span class="verify-badge verify-error">
+										{isEnglishOnly ? 'Needs attention' : 'Error'}
+									</span>
+								{:else if decl.role === 'Concept'}
+									<span class="verify-badge verify-concept">
+										{isEnglishOnly ? 'Concept' : 'Distill concept'}
+									</span>
+								{:else if decl.role === 'Axiom'}
+									<span class="verify-badge verify-axiom">Axiom</span>
+								{/if}
+							</div>
 						</header>
 
 						{#if decl.statement && decl.statement.length > 0}
 							<div class="decl-statement textbook-statement">
-								<RichText parts={decl.statement} {resolveAtom} {theoremLevels} />
+								<RichText parts={displayTextParts(decl.statement)} {resolveAtom} {theoremLevels} />
+							</div>
+						{/if}
+
+						{#if declErrMsgs.length > 0}
+							<div class="decl-error-callout" role="alert">
+								<div class="decl-error-copy">
+									{#each declErrMsgs as msg, idx (idx)}
+										<p>{msg}</p>
+									{/each}
+								</div>
+								{#if editableEnglish && oneditDecl}
+									<button
+										type="button"
+										class="mini-btn accent"
+										onclick={() => openEditComposer(decl)}
+									>
+										Edit statement
+									</button>
+								{/if}
 							</div>
 						{/if}
 
@@ -366,7 +784,7 @@
 							<ul class="decl-members">
 								{#each decl.steps as member (member.id)}
 									<li>
-										<RichText parts={member.text} {resolveAtom} {theoremLevels} />
+										<RichText parts={displayTextParts(member.text)} {resolveAtom} {theoremLevels} />
 									</li>
 								{/each}
 							</ul>
@@ -376,6 +794,7 @@
 					{@const badge = verificationBadge(decl.verification)}
 					{@const firstSpan = decl.steps[0]?.leanSpans[0] ?? null}
 					{@const isActiveProof = activeProofDeclId === decl.id}
+					{@const proofErrors = uniqueErrorMessages(errorsForDecl(decl))}
 					<article
 						class="decl-block"
 						class:active-proof={editableEnglish && isActiveProof}
@@ -384,23 +803,85 @@
 					>
 						<header class="decl-header">
 							<div class="decl-title">
-								<span class="decl-role">{decl.role}</span>
-								{#if decl.declName && !decl.declName.startsWith('_example')}
+								<span
+									class="decl-role"
+									title={isEnglishOnly && decl.declName && !decl.declName.startsWith('_example')
+										? decl.declName
+										: undefined}
+								>{decl.role}</span>
+								{#if renamingDeclId === decl.id}
+									<form
+										class="rename-form"
+										onsubmit={(e) => {
+											e.preventDefault();
+											submitRename(decl);
+										}}
+									>
+										<input
+											type="text"
+											class="rename-input"
+											bind:value={renameDraft}
+											aria-label={`Rename ${decl.declName}`}
+										/>
+										<button type="submit" class="mini-btn accent">Save</button>
+										<button
+											type="button"
+											class="mini-btn"
+											onclick={() => (renamingDeclId = null)}
+										>
+											Cancel
+										</button>
+									</form>
+								{:else if !isEnglishOnly && decl.declName && !decl.declName.startsWith('_example')}
 									<code class="decl-name">{decl.declName}</code>
 								{/if}
 							</div>
 							<div class="decl-header-right">
-								{#if editableEnglish && !isActiveProof}
-									<button
-										type="button"
-										class="mini-btn"
-										onclick={() => {
-											pinnedDeclId = decl.id;
-											onfocusDecl?.(decl);
-										}}
-									>
-										Edit proof
-									</button>
+								{#if editableEnglish}
+									{#if !isActiveProof}
+										<button
+											type="button"
+											class="mini-btn"
+											onclick={() => {
+												pinnedDeclId = decl.id;
+												onfocusDecl?.(decl);
+											}}
+										>
+											Edit proof
+										</button>
+									{/if}
+									{#if oneditDecl}
+										<button
+											type="button"
+											class="decl-action-btn"
+											title={`Edit ${decl.role.toLowerCase()} statement`}
+											aria-label={`Edit statement of ${decl.declName || decl.role}`}
+											onclick={() => openEditComposer(decl)}
+										>
+											✎
+										</button>
+									{/if}
+									{#if onrenameDecl && decl.declName && !decl.declName.startsWith('_example')}
+										<button
+											type="button"
+											class="mini-btn"
+											title={`Rename ${decl.declName}`}
+											onclick={() => startRename(decl)}
+										>
+											Rename
+										</button>
+									{/if}
+									{#if ondeleteDecl}
+										<button
+											type="button"
+											class="decl-action-btn danger"
+											title={`Delete ${decl.role.toLowerCase()}`}
+											aria-label={`Delete ${decl.declName || decl.role}`}
+											onclick={(e) => handleDeleteClick(e, decl)}
+										>
+											×
+										</button>
+									{/if}
 								{/if}
 								<span class="verify-badge verify-{badge.kind}">{badge.label}</span>
 							</div>
@@ -408,7 +889,26 @@
 
 						{#if decl.statement && decl.statement.length > 0}
 							<div class="decl-statement">
-								<RichText parts={decl.statement} {resolveAtom} {theoremLevels} />
+								<RichText parts={displayTextParts(decl.statement)} {resolveAtom} {theoremLevels} />
+							</div>
+						{/if}
+
+						{#if proofErrors.length > 0}
+							<div class="decl-error-callout" role="alert">
+								<div class="decl-error-copy">
+									{#each proofErrors as msg, idx (idx)}
+										<p>{msg}</p>
+									{/each}
+								</div>
+								{#if editableEnglish && oneditDecl}
+									<button
+										type="button"
+										class="mini-btn accent"
+										onclick={() => openEditComposer(decl)}
+									>
+										Edit statement
+									</button>
+								{/if}
 							</div>
 						{/if}
 
@@ -440,19 +940,27 @@
 										{loadingDetails}
 										{selectedStepId}
 										{activeLine}
+										{activeGapLine}
 										{showContextHover}
 										{editableEnglish}
+										hideLineRefs={isEnglishOnly}
 										ontoggleTree={toggleTree}
 										ontoggleDetail={toggleDetail}
 										{onhoverSpans}
 										{onselectStep}
+										onselectGapTarget={(line, character) => {
+											pinnedDeclId = decl.id;
+											onselectGapTarget?.(decl, line, character);
+										}}
 										{onhoverContext}
 										{onleaveContext}
-										{userEnglishMap}
-										{userDetailsMap}
+										{documentRevision}
+										{onpeekLean}
 										{oneditStep}
 										{onrewordStep}
 										{ondeleteStep}
+										{oninsertStepBefore}
+										{oninsertStepAfter}
 										{resolveAtom}
 										{theoremLevels}
 									/>
@@ -461,14 +969,17 @@
 						{/if}
 
 						{#if editableEnglish && isActiveProof && onsubmitEnglishStep}
-							<div class="inline-leaf-author">
+							<div
+								class="inline-leaf-author"
+								title="Examples: Let x ∈ A · Assume P · We have P by ... · By extensionality · Therefore P"
+							>
 								<MathTextInput
 									bind:value={
 										() => inlineDraftByDecl.get(decl.id) ?? '',
 										(v) => inlineDraftByDecl.set(decl.id, v)
 									}
 									disabled={typewriterBusy}
-									placeholder="Write the next proof step in English…"
+									placeholder="Next step — e.g. Let x ∈ A, Assume P, We have P by ..., By extensionality, Therefore P"
 									ariaLabel={`Write next proof step for ${decl.declName}`}
 									onsubmit={async (english) => {
 										inlineDraftByDecl.set(decl.id, english);
@@ -478,12 +989,26 @@
 								/>
 							</div>
 						{/if}
-						{#if editableEnglish && lastEnglishResult?.needsPermission && (permissionDeclId ? permissionDeclId === decl.id : isActiveProof)}
+						{#if editableEnglish && hasStepFeedback && lastEnglishResult && (permissionDeclId ? permissionDeclId === decl.id : isActiveProof)}
 							<div class="permission-bar" role="status">
 								<p class="permission-msg">
-									{lastEnglishResult.permissionPrompt ??
-										'Distill needs your permission before modifying Lean.'}
+									<RichText
+										parts={displayTextParts(
+											parseRichTextParts(
+												stepFeedbackMessage ??
+													'Please choose how to proceed with this step.'
+											)
+										)}
+										{resolveAtom}
+										{theoremLevels}
+									/>
 								</p>
+								{#if stepFeedbackMessage && lastEnglishResult.rawError}
+									<details class="raw-lean-error">
+										<summary>Show raw Lean error</summary>
+										<pre class="raw-lean-error-pre"><code>{lastEnglishResult.rawError}</code></pre>
+									</details>
+								{/if}
 								<div class="permission-actions">
 									{#each lastEnglishResult.intent.candidates as cand (cand.id)}
 										<button
@@ -512,7 +1037,7 @@
 												inlineDraftByDecl.set(decl.id, '');
 											}}
 										>
-											Add proof hole (sorry)
+											Leave unfinished for now
 										</button>
 									{/if}
 									<button
@@ -527,20 +1052,62 @@
 						{/if}
 					</article>
 				{/if}
+
+				{#if composerOpen && (editingDecl?.id === decl.id || (!editingDecl && composerInsertAfterLine === decl.span.endLine))}
+					{@render composerPanel()}
+				{/if}
+
+				{#if editableEnglish && oncomposeDecl}
+					<div class="insert-slot">
+						<button
+							type="button"
+							class="insert-here-btn"
+							onclick={() =>
+								openInsertComposer(
+									decl.span.endLine,
+									decl.declName && !decl.declName.startsWith('_')
+										? `after ${decl.declName}`
+										: `after ${decl.role.toLowerCase()}`
+								)}
+						>
+							{calmCanvas ? '+' : '+ Insert here'}
+						</button>
+					</div>
+				{/if}
 			{/each}
 		{:else if fallbackLines.length > 0}
 			<ol class="fallback-lines">
 				{#each fallbackLines as { line, english }, index (index)}
 					<li data-lean-start-line={line} data-lean-end-line={line}>
-						<span class="line-number">{line + 1}</span>
+						{#if !isEnglishOnly}
+							<span class="line-number">{line + 1}</span>
+						{/if}
 						<span class="english">
-							<RichText parts={english} {resolveAtom} {theoremLevels} />
+							<RichText parts={displayTextParts(english)} {resolveAtom} {theoremLevels} />
 						</span>
 					</li>
 				{/each}
 			</ol>
 		{:else if !translationError}
-			<p class="empty">Write a Lean theorem or proof to see its interactive English exposition.</p>
+			<p class="empty">
+				{editableEnglish && isEnglishOnly
+					? 'Click “+ Add to document” to write a passage, definition, lemma, or theorem.'
+					: 'Write a Lean theorem or proof to see its interactive English exposition.'}
+			</p>
+		{/if}
+
+		{#if composerAtBottom}
+			{@render composerPanel()}
+		{:else if calmCanvas && editableEnglish && oncomposeDecl}
+			<div class="canvas-footer-actions">
+				<button
+					type="button"
+					class="canvas-add-btn"
+					onclick={() => openInsertComposer(null, null)}
+				>
+					+ Add theorem, definition, or passage
+				</button>
+			</div>
 		{/if}
 	</div>
 </div>
@@ -626,12 +1193,56 @@
 		padding: var(--space-3);
 	}
 
+	/* Mid-document insert slot */
+	.insert-slot {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		height: 14px;
+		margin: 2px 0;
+		opacity: 0;
+		transition: opacity 140ms ease;
+	}
+
+	.insert-slot:hover,
+	.insert-slot:focus-within {
+		opacity: 1;
+	}
+
+	.insert-here-btn {
+		padding: 0 8px;
+		border: 1px dashed var(--color-border);
+		border-radius: 999px;
+		background: var(--color-surface);
+		color: var(--color-text-muted);
+		font-family: var(--font-body);
+		font-size: 0.68rem;
+		line-height: 1.4;
+		cursor: pointer;
+	}
+
+	.insert-here-btn:hover {
+		border-color: var(--color-brand);
+		color: var(--color-brand);
+		background: var(--color-brand-soft);
+	}
+
 	/* Textbook narrative passages & notes */
 	.prose-block {
-		margin: 0 0 var(--space-3);
+		position: relative;
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: var(--space-2);
+		margin: 0 0 var(--space-2);
 		line-height: 1.6;
 		color: var(--color-text);
 		font-size: var(--text-sm);
+	}
+
+	.prose-body {
+		flex: 1 1 auto;
+		min-width: 0;
 	}
 
 	.prose-block.is-note {
@@ -649,8 +1260,61 @@
 		margin-right: 4px;
 	}
 
+	.decl-inline-actions {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		gap: 2px;
+		opacity: 0.72;
+		transition: opacity 120ms ease;
+	}
+
+	.prose-block:hover .decl-inline-actions,
+	.prose-block:focus-within .decl-inline-actions {
+		opacity: 1;
+	}
+
+	.decl-action-btn {
+		padding: 1px 5px;
+		border: 1px solid transparent;
+		border-radius: 3px;
+		background: transparent;
+		color: var(--color-text-muted);
+		font-size: 0.76rem;
+		line-height: 1.3;
+		cursor: pointer;
+	}
+
+	.decl-action-btn:hover {
+		border-color: var(--color-border-subtle);
+		background: var(--color-surface);
+		color: var(--color-text);
+	}
+
+	.decl-action-btn.danger:hover {
+		color: var(--color-error);
+		border-color: var(--color-error);
+	}
+
+	.rename-form {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+	}
+
+	.rename-input {
+		padding: 1px 6px;
+		font-size: 0.78rem;
+		font-family: var(--font-mono);
+		border: 1px solid var(--color-brand);
+		border-radius: calc(var(--radius) - 2px);
+		background: var(--color-surface);
+		color: var(--color-text);
+		width: 11rem;
+	}
+
 	.decl-block {
-		margin-bottom: var(--space-4);
+		margin-bottom: var(--space-2);
 	}
 
 	.decl-block.textbook-box {
@@ -698,6 +1362,7 @@
 		align-items: baseline;
 		gap: var(--space-2);
 		min-width: 0;
+		flex-wrap: wrap;
 	}
 
 	.decl-role {
@@ -885,6 +1550,38 @@
 		color: var(--color-text);
 	}
 
+	.raw-lean-error {
+		margin-top: 2px;
+		font-size: 0.76rem;
+		color: var(--color-text-muted);
+	}
+
+	.raw-lean-error > summary {
+		cursor: pointer;
+		user-select: none;
+		color: var(--color-text-muted);
+		font-family: var(--font-body);
+	}
+
+	.raw-lean-error > summary:hover {
+		color: var(--color-text);
+	}
+
+	.raw-lean-error-pre {
+		margin: 6px 0 0;
+		padding: 8px 10px;
+		border: 1px solid var(--color-border-subtle);
+		border-radius: calc(var(--radius) - 2px);
+		background: var(--color-surface);
+		color: var(--color-text);
+		font-family: var(--font-mono);
+		font-size: 0.74rem;
+		line-height: 1.45;
+		white-space: pre-wrap;
+		overflow-x: auto;
+		max-height: 12rem;
+	}
+
 	.permission-actions {
 		display: flex;
 		flex-wrap: wrap;
@@ -912,5 +1609,150 @@
 		background: transparent;
 		color: var(--color-text-muted);
 		cursor: pointer;
+	}
+
+	.composer-anchor {
+		scroll-margin-top: 12px;
+		scroll-margin-bottom: 12px;
+	}
+
+	.decl-block.has-statement-error {
+		border-left-color: var(--color-error);
+	}
+
+	.decl-error-callout {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: var(--space-2);
+		margin: var(--space-1) 0 var(--space-2);
+		padding: var(--space-2) var(--space-3);
+		border: 1px solid color-mix(in srgb, var(--color-error) 35%, var(--color-border));
+		border-left: 3px solid var(--color-error);
+		border-radius: calc(var(--radius) - 2px);
+		background: var(--color-error-soft);
+		color: var(--color-error);
+		font-size: var(--text-xs);
+		line-height: 1.45;
+	}
+
+	.decl-error-copy {
+		flex: 1 1 auto;
+		min-width: 0;
+	}
+
+	.decl-error-copy p {
+		margin: 0;
+	}
+
+	.decl-error-copy p + p {
+		margin-top: 4px;
+	}
+
+	/* Calm Obsidian-style single-document canvas (Write mode in /app/lean) */
+	.proof-view.calm-canvas .proof-scroll {
+		padding: 2rem clamp(1.25rem, 4vw, 3rem) 5rem;
+	}
+
+	.proof-view.calm-canvas .proof-scroll > :global(*) {
+		max-width: 48rem;
+		margin-left: auto;
+		margin-right: auto;
+	}
+
+	.proof-view.calm-canvas .prose-block {
+		font-family: var(--font-reading);
+		font-size: 1.02rem;
+		line-height: 1.72;
+		margin-bottom: var(--space-4);
+	}
+
+	.proof-view.calm-canvas .decl-block {
+		margin-bottom: var(--space-4);
+		padding: var(--space-3) var(--space-4);
+		border: none;
+		border-left: 3px solid var(--color-border-subtle);
+		border-radius: 0 var(--radius) var(--radius) 0;
+		background: transparent;
+		font-family: var(--font-reading);
+		font-size: 1.02rem;
+		line-height: 1.72;
+	}
+
+	.proof-view.calm-canvas .decl-block.active-proof {
+		border-left-color: var(--color-brand);
+		background: color-mix(in srgb, var(--color-surface-sunken) 35%, transparent);
+	}
+
+	.proof-view.calm-canvas .decl-block.role-concept {
+		border-left-color: var(--color-brand);
+		background: color-mix(in srgb, var(--color-brand-soft) 28%, transparent);
+	}
+
+	.proof-view.calm-canvas .decl-block.textbook-box {
+		border: none;
+		border-left: 3px solid var(--color-border-subtle);
+		background: color-mix(in srgb, var(--color-surface-sunken) 28%, transparent);
+	}
+
+	.proof-view.calm-canvas .decl-header-right :global(.mini-btn),
+	.proof-view.calm-canvas .decl-header-right :global(.decl-action-btn) {
+		opacity: 0;
+		transition: opacity 120ms ease;
+	}
+
+	.proof-view.calm-canvas .decl-block:hover .decl-header-right :global(.mini-btn),
+	.proof-view.calm-canvas .decl-block:hover .decl-header-right :global(.decl-action-btn),
+	.proof-view.calm-canvas .decl-block:focus-within .decl-header-right :global(.mini-btn),
+	.proof-view.calm-canvas .decl-block:focus-within .decl-header-right :global(.decl-action-btn) {
+		opacity: 1;
+	}
+
+	.proof-view.calm-canvas .decl-statement {
+		background: transparent;
+		border-left: none;
+		padding: 0;
+		margin-bottom: var(--space-2);
+	}
+
+	.proof-view.calm-canvas .insert-slot {
+		height: 12px;
+		margin: 0 auto;
+	}
+
+	.proof-view.calm-canvas .insert-here-btn {
+		width: 22px;
+		height: 22px;
+		padding: 0;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		border: 1px solid var(--color-border-subtle);
+		font-size: 0.85rem;
+		line-height: 1;
+	}
+
+	.canvas-footer-actions {
+		margin-top: var(--space-5);
+		display: flex;
+		justify-content: flex-start;
+	}
+
+	.canvas-add-btn {
+		padding: 6px 12px;
+		border: 1px dashed var(--color-border-subtle);
+		border-radius: var(--radius);
+		background: transparent;
+		color: var(--color-text-muted);
+		font-family: var(--font-body);
+		font-size: var(--text-xs);
+		cursor: pointer;
+		transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
+	}
+
+	.canvas-add-btn:hover {
+		border-color: var(--color-brand);
+		background: var(--color-brand-soft);
+		color: var(--color-brand);
 	}
 </style>

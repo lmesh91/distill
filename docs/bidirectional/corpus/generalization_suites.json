@@ -1,0 +1,1139 @@
+{
+  "schemaVersion": "1.0",
+  "description": "4-Axis Generalization Evaluation Suites (Linguistic, Compositional, Mathematical, Document-Level) built under strict information barrier.",
+  "linguistic": [
+    {
+      "id": "ling_01_subset_rfl",
+      "category": "subset_rfl",
+      "title": "Reflexivity of set inclusion",
+      "leanHeader": "theorem subset_rfl (A : Set α) : A ⊆ A := by\n  sorry",
+      "referenceLean": "theorem subset_rfl (A : Set α) : A ⊆ A := by\n  intro x hx\n  exact hx",
+      "paraphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "Every element belonging to $A$ trivially belongs to $A$, establishing $A \\subseteq A$."
+          ],
+          "paragraph": "Every element belonging to $A$ trivially belongs to $A$, establishing $A \\subseteq A$."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "To verify that $A \\subseteq A$, choose an arbitrary element $x$ and assume that $x$ is a member of $A$.",
+            "We must show that $x$ is a member of $A$, which already holds by our hypothesis.",
+            "Because $x$ was arbitrary, we conclude $A \\subseteq A$."
+          ],
+          "paragraph": "To verify that $A \\subseteq A$, choose an arbitrary element $x$ and assume that $x$ is a member of $A$. We must show that $x$ is a member of $A$, which already holds by our hypothesis. Because $x$ was arbitrary, we conclude $A \\subseteq A$."
+        },
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "Pick any $x \\in A$; membership in $A$ is immediate from the hypothesis."
+          ],
+          "paragraph": "Pick any $x \\in A$; membership in $A$ is immediate from the hypothesis."
+        }
+      ]
+    },
+    {
+      "id": "ling_02_subset_trans",
+      "category": "subset_trans",
+      "title": "Transitivity of set inclusion",
+      "leanHeader": "theorem subset_trans {A B C : Set α} (hAB : A ⊆ B) (hBC : B ⊆ C) : A ⊆ C := by\n  sorry",
+      "referenceLean": "theorem subset_trans {A B C : Set α} (hAB : A ⊆ B) (hBC : B ⊆ C) : A ⊆ C := by\n  intro x hxA\n  exact hBC x (hAB x hxA)",
+      "paraphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "For any $x \\in A$, the inclusions $A \\subseteq B$ and $B \\subseteq C$ successively yield $x \\in B$ and $x \\in C$."
+          ],
+          "paragraph": "For any $x \\in A$, the inclusions $A \\subseteq B$ and $B \\subseteq C$ successively yield $x \\in B$ and $x \\in C$."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "We want to prove that every element of $A$ also lies in $C$.",
+            "Let $x$ be an arbitrary element and suppose $x \\in A$.",
+            "Using the first assumption $A \\subseteq B$, it follows that $x \\in B$.",
+            "Using the second assumption $B \\subseteq C$ together with $x \\in B$, we deduce $x \\in C$.",
+            "Therefore $A \\subseteq C$."
+          ],
+          "paragraph": "We want to prove that every element of $A$ also lies in $C$. Let $x$ be an arbitrary element and suppose $x \\in A$. Using the first assumption $A \\subseteq B$, it follows that $x \\in B$. Using the second assumption $B \\subseteq C$ together with $x \\in B$, we deduce $x \\in C$. Therefore $A \\subseteq C$."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "Pick an arbitrary member $x$ of $A$.",
+            "Since $A$ is contained in $B$, $x$ must be a member of $B$.",
+            "Since $B$ is contained in $C$, $x$ must in turn be a member of $C$."
+          ],
+          "paragraph": "Pick an arbitrary member $x$ of $A$. Since $A$ is contained in $B$, $x$ must be a member of $B$. Since $B$ is contained in $C$, $x$ must in turn be a member of $C$."
+        }
+      ]
+    },
+    {
+      "id": "ling_03_inter_subset_left",
+      "category": "inter_subset",
+      "title": "Intersection is contained in its left factor",
+      "leanHeader": "theorem inter_subset_left (A B : Set α) : A ∩ B ⊆ A := by\n  sorry",
+      "referenceLean": "theorem inter_subset_left (A B : Set α) : A ∩ B ⊆ A := by\n  intro x hx\n  exact hx.left",
+      "paraphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "Membership in $A \\cap B$ entails membership in both factors, hence in $A$."
+          ],
+          "paragraph": "Membership in $A \\cap B$ entails membership in both factors, hence in $A$."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "To establish $A \\cap B \\subseteq A$, pick an arbitrary element $x$ belonging to $A \\cap B$.",
+            "What it means for $x$ to be in $A \\cap B$ is that $x \\in A$ and $x \\in B$.",
+            "Dropping the second fact leaves $x \\in A$, which is what we needed to show."
+          ],
+          "paragraph": "To establish $A \\cap B \\subseteq A$, pick an arbitrary element $x$ belonging to $A \\cap B$. What it means for $x$ to be in $A \\cap B$ is that $x \\in A$ and $x \\in B$. Dropping the second fact leaves $x \\in A$, which is what we needed to show."
+        },
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "Any $x \\in A \\cap B$ satisfies $x \\in A$ by definition."
+          ],
+          "paragraph": "Any $x \\in A \\cap B$ satisfies $x \\in A$ by definition."
+        }
+      ]
+    },
+    {
+      "id": "ling_04_inter_subset_right",
+      "category": "inter_subset",
+      "title": "Intersection is contained in its right factor",
+      "leanHeader": "theorem inter_subset_right (A B : Set α) : A ∩ B ⊆ B := by\n  sorry",
+      "referenceLean": "theorem inter_subset_right (A B : Set α) : A ∩ B ⊆ B := by\n  intro x hx\n  exact hx.right",
+      "paraphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "Immediate from the definition of $A \\cap B$: every common element of $A$ and $B$ lies in $B$."
+          ],
+          "paragraph": "Immediate from the definition of $A \\cap B$: every common element of $A$ and $B$ lies in $B$."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "Choose any element $x$ such that $x \\in A \\cap B$.",
+            "By definition of the intersection of two sets, both $x \\in A$ and $x \\in B$ hold.",
+            "In particular, $x \\in B$, so $A \\cap B \\subseteq B$."
+          ],
+          "paragraph": "Choose any element $x$ such that $x \\in A \\cap B$. By definition of the intersection of two sets, both $x \\in A$ and $x \\in B$ hold. In particular, $x \\in B$, so $A \\cap B \\subseteq B$."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "Suppose $x$ belongs to both $A$ and $B$.",
+            "Then certainly $x$ belongs to $B$, proving the inclusion."
+          ],
+          "paragraph": "Suppose $x$ belongs to both $A$ and $B$. Then certainly $x$ belongs to $B$, proving the inclusion."
+        }
+      ]
+    },
+    {
+      "id": "ling_05_subset_union_left",
+      "category": "union_intro",
+      "title": "Left set is contained in union",
+      "leanHeader": "theorem subset_union_left (A B : Set α) : A ⊆ A ∪ B := by\n  sorry",
+      "referenceLean": "theorem subset_union_left (A B : Set α) : A ⊆ A ∪ B := by\n  intro x hx\n  exact Or.inl hx",
+      "paraphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "If $x \\in A$, then $x$ belongs to at least one of $A$ or $B$, so $x \\in A \\cup B$."
+          ],
+          "paragraph": "If $x \\in A$, then $x$ belongs to at least one of $A$ or $B$, so $x \\in A \\cup B$."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "We need to prove that every element of $A$ lies in $A \\cup B$.",
+            "Pick an arbitrary $x$ and suppose $x \\in A$.",
+            "Since $x \\in A$ holds, the disjunction $x \\in A \\lor x \\in B$ holds as well.",
+            "By definition of union, this means $x \\in A \\cup B$."
+          ],
+          "paragraph": "We need to prove that every element of $A$ lies in $A \\cup B$. Pick an arbitrary $x$ and suppose $x \\in A$. Since $x \\in A$ holds, the disjunction $x \\in A \\lor x \\in B$ holds as well. By definition of union, this means $x \\in A \\cup B$."
+        },
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "Every member of $A$ automatically satisfies the membership condition for $A \\cup B$."
+          ],
+          "paragraph": "Every member of $A$ automatically satisfies the membership condition for $A \\cup B$."
+        }
+      ]
+    },
+    {
+      "id": "ling_06_subset_union_right",
+      "category": "union_intro",
+      "title": "Right set is contained in union",
+      "leanHeader": "theorem subset_union_right (A B : Set α) : B ⊆ A ∪ B := by\n  sorry",
+      "referenceLean": "theorem subset_union_right (A B : Set α) : B ⊆ A ∪ B := by\n  intro x hx\n  exact Or.inr hx",
+      "paraphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "Any $x \\in B$ satisfies $x \\in A \\lor x \\in B$, giving $B \\subseteq A \\cup B$."
+          ],
+          "paragraph": "Any $x \\in B$ satisfies $x \\in A \\lor x \\in B$, giving $B \\subseteq A \\cup B$."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "To verify $B \\subseteq A \\cup B$, let $x$ be any element of $B$.",
+            "Because $x$ is in $B$, it is true that $x$ is in $A$ or $x$ is in $B$.",
+            "Thus $x$ is an element of the union $A \\cup B$."
+          ],
+          "paragraph": "To verify $B \\subseteq A \\cup B$, let $x$ be any element of $B$. Because $x$ is in $B$, it is true that $x$ is in $A$ or $x$ is in $B$. Thus $x$ is an element of the union $A \\cup B$."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "Consider an arbitrary $x \\in B$.",
+            "Since the second disjunct of $x \\in A \\lor x \\in B$ holds, we immediately obtain $x \\in A \\cup B$."
+          ],
+          "paragraph": "Consider an arbitrary $x \\in B$. Since the second disjunct of $x \\in A \\lor x \\in B$ holds, we immediately obtain $x \\in A \\cup B$."
+        }
+      ]
+    },
+    {
+      "id": "ling_07_subset_inter",
+      "category": "multi_assertion",
+      "title": "Universal property of intersection",
+      "leanHeader": "theorem subset_inter {A B C : Set α} (hCA : C ⊆ A) (hCB : C ⊆ B) : C ⊆ A ∩ B := by\n  sorry",
+      "referenceLean": "theorem subset_inter {A B C : Set α} (hCA : C ⊆ A) (hCB : C ⊆ B) : C ⊆ A ∩ B := by\n  intro x hx\n  exact ⟨hCA x hx, hCB x hx⟩",
+      "paraphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "Every $x \\in C$ lies in $A$ by $C \\subseteq A$ and in $B$ by $C \\subseteq B$, hence in $A \\cap B$."
+          ],
+          "paragraph": "Every $x \\in C$ lies in $A$ by $C \\subseteq A$ and in $B$ by $C \\subseteq B$, hence in $A \\cap B$."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "We are given that $C \\subseteq A$ and $C \\subseteq B$, and we want to prove $C \\subseteq A \\cap B$.",
+            "Choose an arbitrary element $x$ with $x \\in C$.",
+            "From $C \\subseteq A$, it follows that $x \\in A$.",
+            "From $C \\subseteq B$, it also follows that $x \\in B$.",
+            "Since $x$ belongs to both $A$ and $B$, we conclude that $x \\in A \\cap B$."
+          ],
+          "paragraph": "We are given that $C \\subseteq A$ and $C \\subseteq B$, and we want to prove $C \\subseteq A \\cap B$. Choose an arbitrary element $x$ with $x \\in C$. From $C \\subseteq A$, it follows that $x \\in A$. From $C \\subseteq B$, it also follows that $x \\in B$. Since $x$ belongs to both $A$ and $B$, we conclude that $x \\in A \\cap B$."
+        },
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "Let $x \\in C$; the two hypotheses place $x$ in both $A$ and $B$, so $x \\in A \\cap B$."
+          ],
+          "paragraph": "Let $x \\in C$; the two hypotheses place $x$ in both $A$ and $B$, so $x \\in A \\cap B$."
+        }
+      ]
+    },
+    {
+      "id": "ling_08_union_subset",
+      "category": "union_cases",
+      "title": "Universal property of union",
+      "leanHeader": "theorem union_subset {A B C : Set α} (hAC : A ⊆ C) (hBC : B ⊆ C) : A ∪ B ⊆ C := by\n  sorry",
+      "referenceLean": "theorem union_subset {A B C : Set α} (hAC : A ⊆ C) (hBC : B ⊆ C) : A ∪ B ⊆ C := by\n  intro x hx\n  cases hx with\n  | inl hxA => exact hAC x hxA\n  | inr hxB => exact hBC x hxB",
+      "paraphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "Any $x \\in A \\cup B$ lies in $A$ or $B$, and in either event lies in $C$ by hypothesis."
+          ],
+          "paragraph": "Any $x \\in A \\cup B$ lies in $A$ or $B$, and in either event lies in $C$ by hypothesis."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "To prove $A \\cup B \\subseteq C$, pick an arbitrary element $x$ from $A \\cup B$.",
+            "By definition of union, there are two possibilities: either $x \\in A$ or $x \\in B$.",
+            "In the first case, suppose $x \\in A$; since $A \\subseteq C$, we get $x \\in C$.",
+            "In the second case, suppose $x \\in B$; since $B \\subseteq C$, we again get $x \\in C$.",
+            "Since $x \\in C$ holds in both cases, $A \\cup B \\subseteq C$."
+          ],
+          "paragraph": "To prove $A \\cup B \\subseteq C$, pick an arbitrary element $x$ from $A \\cup B$. By definition of union, there are two possibilities: either $x \\in A$ or $x \\in B$. In the first case, suppose $x \\in A$; since $A \\subseteq C$, we get $x \\in C$. In the second case, suppose $x \\in B$; since $B \\subseteq C$, we again get $x \\in C$. Since $x \\in C$ holds in both cases, $A \\cup B \\subseteq C$."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "Take any $x$ belonging to $A \\cup B$.",
+            "Splitting by cases: if $x$ is in $A$, the assumption $A \\subseteq C$ puts $x$ in $C$; if $x$ is in $B$, the assumption $B \\subseteq C$ puts $x$ in $C$."
+          ],
+          "paragraph": "Take any $x$ belonging to $A \\cup B$. Splitting by cases: if $x$ is in $A$, the assumption $A \\subseteq C$ puts $x$ in $C$; if $x$ is in $B$, the assumption $B \\subseteq C$ puts $x$ in $C$."
+        }
+      ]
+    },
+    {
+      "id": "ling_09_inter_comm",
+      "category": "mutual_inclusion",
+      "title": "Commutativity of intersection",
+      "leanHeader": "theorem inter_comm (A B : Set α) : A ∩ B = B ∩ A := by\n  sorry",
+      "referenceLean": "theorem inter_comm (A B : Set α) : A ∩ B = B ∩ A := by\n  ext\n  · intro x hx\n    exact ⟨hx.right, hx.left⟩\n  · intro x hx\n    exact ⟨hx.right, hx.left⟩",
+      "paraphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "By extensionality, both inclusions follow because $x \\in A \\land x \\in B$ is symmetric in $A$ and $B$."
+          ],
+          "paragraph": "By extensionality, both inclusions follow because $x \\in A \\land x \\in B$ is symmetric in $A$ and $B$."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "Two sets are equal when each is a subset of the other, so we prove $A \\cap B \\subseteq B \\cap A$ and $B \\cap A \\subseteq A \\cap B$.",
+            "First, pick $x \\in A \\cap B$. This means $x \\in A$ and $x \\in B$. Reordering these two facts gives $x \\in B$ and $x \\in A$, so $x \\in B \\cap A$.",
+            "Second, pick $x \\in B \\cap A$. This means $x \\in B$ and $x \\in A$, so $x \\in A$ and $x \\in B$, giving $x \\in A \\cap B$.",
+            "Therefore $A \\cap B = B \\cap A$."
+          ],
+          "paragraph": "Two sets are equal when each is a subset of the other, so we prove $A \\cap B \\subseteq B \\cap A$ and $B \\cap A \\subseteq A \\cap B$. First, pick $x \\in A \\cap B$. This means $x \\in A$ and $x \\in B$. Reordering these two facts gives $x \\in B$ and $x \\in A$, so $x \\in B \\cap A$. Second, pick $x \\in B \\cap A$. This means $x \\in B$ and $x \\in A$, so $x \\in A$ and $x \\in B$, giving $x \\in A \\cap B$. Therefore $A \\cap B = B \\cap A$."
+        },
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "An element lies in $A \\cap B$ iff it lies in both $A$ and $B$, iff it lies in $B \\cap A$; hence $A \\cap B = B \\cap A$."
+          ],
+          "paragraph": "An element lies in $A \\cap B$ iff it lies in both $A$ and $B$, iff it lies in $B \\cap A$; hence $A \\cap B = B \\cap A$."
+        }
+      ]
+    },
+    {
+      "id": "ling_10_union_comm",
+      "category": "mutual_inclusion",
+      "title": "Commutativity of union",
+      "leanHeader": "theorem union_comm (A B : Set α) : A ∪ B = B ∪ A := by\n  sorry",
+      "referenceLean": "theorem union_comm (A B : Set α) : A ∪ B = B ∪ A := by\n  ext\n  · intro x hx\n    cases hx with\n    | inl hxA => exact Or.inr hxA\n    | inr hxB => exact Or.inl hxB\n  · intro x hx\n    cases hx with\n    | inl hxB => exact Or.inr hxB\n    | inr hxA => exact Or.inl hxA",
+      "paraphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "Since $x \\in A \\lor x \\in B$ is equivalent to $x \\in B \\lor x \\in A$, mutual inclusion gives $A \\cup B = B \\cup A$."
+          ],
+          "paragraph": "Since $x \\in A \\lor x \\in B$ is equivalent to $x \\in B \\lor x \\in A$, mutual inclusion gives $A \\cup B = B \\cup A$."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "We establish $A \\cup B = B \\cup A$ by proving each side is contained in the other.",
+            "First, suppose $x \\in A \\cup B$, so either $x \\in A$ or $x \\in B$. If $x \\in A$, then $x \\in B \\cup A$; if $x \\in B$, then $x \\in B \\cup A$. Thus $A \\cup B \\subseteq B \\cup A$.",
+            "Next, suppose $x \\in B \\cup A$, so either $x \\in B$ or $x \\in A$. In either branch $x$ lies in $A \\cup B$, giving $B \\cup A \\subseteq A \\cup B$.",
+            "By set extensionality, $A \\cup B = B \\cup A$."
+          ],
+          "paragraph": "We establish $A \\cup B = B \\cup A$ by proving each side is contained in the other. First, suppose $x \\in A \\cup B$, so either $x \\in A$ or $x \\in B$. If $x \\in A$, then $x \\in B \\cup A$; if $x \\in B$, then $x \\in B \\cup A$. Thus $A \\cup B \\subseteq B \\cup A$. Next, suppose $x \\in B \\cup A$, so either $x \\in B$ or $x \\in A$. In either branch $x$ lies in $A \\cup B$, giving $B \\cup A \\subseteq A \\cup B$. By set extensionality, $A \\cup B = B \\cup A$."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "To verify $A \\cup B = B \\cup A$, we check both inclusions.",
+            "If $x$ is in $A$ or $B$, then $x$ is in $B$ or $A$, so $A \\cup B \\subseteq B \\cup A$.",
+            "Conversely, if $x$ is in $B$ or $A$, then $x$ is in $A$ or $B$, so $B \\cup A \\subseteq A \\cup B$."
+          ],
+          "paragraph": "To verify $A \\cup B = B \\cup A$, we check both inclusions. If $x$ is in $A$ or $B$, then $x$ is in $B$ or $A$, so $A \\cup B \\subseteq B \\cup A$. Conversely, if $x$ is in $B$ or $A$, then $x$ is in $A$ or $B$, so $B \\cup A \\subseteq A \\cup B$."
+        }
+      ]
+    },
+    {
+      "id": "ling_11_inter_self",
+      "category": "idempotence",
+      "title": "Idempotence of intersection",
+      "leanHeader": "theorem inter_self (A : Set α) : A ∩ A = A := by\n  sorry",
+      "referenceLean": "theorem inter_self (A : Set α) : A ∩ A = A := by\n  ext\n  · intro x hx\n    exact hx.left\n  · intro x hx\n    exact ⟨hx, hx⟩",
+      "paraphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "The inclusion $A \\cap A \\subseteq A$ is immediate, and conversely $x \\in A$ implies $x \\in A \\land x \\in A$."
+          ],
+          "paragraph": "The inclusion $A \\cap A \\subseteq A$ is immediate, and conversely $x \\in A$ implies $x \\in A \\land x \\in A$."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "We show $A \\cap A = A$ using mutual inclusion.",
+            "First, take any $x \\in A \\cap A$. Then $x \\in A$ and $x \\in A$, so in particular $x \\in A$. This proves $A \\cap A \\subseteq A$.",
+            "Second, take any $x \\in A$. Since $x$ is in $A$ and $x$ is in $A$, by definition of intersection $x \\in A \\cap A$. This proves $A \\subseteq A \\cap A$.",
+            "Hence $A \\cap A = A$."
+          ],
+          "paragraph": "We show $A \\cap A = A$ using mutual inclusion. First, take any $x \\in A \\cap A$. Then $x \\in A$ and $x \\in A$, so in particular $x \\in A$. This proves $A \\cap A \\subseteq A$. Second, take any $x \\in A$. Since $x$ is in $A$ and $x$ is in $A$, by definition of intersection $x \\in A \\cap A$. This proves $A \\subseteq A \\cap A$. Hence $A \\cap A = A$."
+        },
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "Both $A \\cap A \\subseteq A$ and $A \\subseteq A \\cap A$ hold trivially, so $A \\cap A = A$."
+          ],
+          "paragraph": "Both $A \\cap A \\subseteq A$ and $A \\subseteq A \\cap A$ hold trivially, so $A \\cap A = A$."
+        }
+      ]
+    },
+    {
+      "id": "ling_12_union_self",
+      "category": "idempotence",
+      "title": "Idempotence of union",
+      "leanHeader": "theorem union_self (A : Set α) : A ∪ A = A := by\n  sorry",
+      "referenceLean": "theorem union_self (A : Set α) : A ∪ A = A := by\n  ext\n  · intro x hx\n    cases hx with\n    | inl h => exact h\n    | inr h => exact h\n  · intro x hx\n    exact Or.inl hx",
+      "paraphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "Every element of $A \\cup A$ lies in $A$ in either disjunct, while $A \\subseteq A \\cup A$ is immediate."
+          ],
+          "paragraph": "Every element of $A \\cup A$ lies in $A$ in either disjunct, while $A \\subseteq A \\cup A$ is immediate."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "To show $A \\cup A = A$, we prove $A \\cup A \\subseteq A$ and $A \\subseteq A \\cup A$.",
+            "For the first direction, assume $x \\in A \\cup A$. Then either $x \\in A$ or $x \\in A$; in both cases we have $x \\in A$.",
+            "For the second direction, assume $x \\in A$. Then certainly $x \\in A$ or $x \\in A$, which means $x \\in A \\cup A$.",
+            "By extensionality, $A \\cup A = A$."
+          ],
+          "paragraph": "To show $A \\cup A = A$, we prove $A \\cup A \\subseteq A$ and $A \\subseteq A \\cup A$. For the first direction, assume $x \\in A \\cup A$. Then either $x \\in A$ or $x \\in A$; in both cases we have $x \\in A$. For the second direction, assume $x \\in A$. Then certainly $x \\in A$ or $x \\in A$, which means $x \\in A \\cup A$. By extensionality, $A \\cup A = A$."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "Check mutual inclusion.",
+            "Any element belonging to $A$ or to $A$ simply belongs to $A$, giving $A \\cup A \\subseteq A$.",
+            "Conversely, any element of $A$ automatically belongs to $A \\cup A$, giving $A \\subseteq A \\cup A$."
+          ],
+          "paragraph": "Check mutual inclusion. Any element belonging to $A$ or to $A$ simply belongs to $A$, giving $A \\cup A \\subseteq A$. Conversely, any element of $A$ automatically belongs to $A \\cup A$, giving $A \\subseteq A \\cup A$."
+        }
+      ]
+    },
+    {
+      "id": "ling_13_inter_union_self",
+      "category": "absorption",
+      "title": "Intersection absorption law",
+      "leanHeader": "theorem inter_union_self (A B : Set α) : A ∩ (A ∪ B) = A := by\n  sorry",
+      "referenceLean": "theorem inter_union_self (A B : Set α) : A ∩ (A ∪ B) = A := by\n  ext\n  · intro x hx\n    exact hx.left\n  · intro x hx\n    exact ⟨hx, Or.inl hx⟩",
+      "paraphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "We have $A \\cap (A \\cup B) \\subseteq A$ directly; conversely, since $A \\subseteq A \\cup B$, any $x \\in A$ lies in $A \\cap (A \\cup B)$."
+          ],
+          "paragraph": "We have $A \\cap (A \\cup B) \\subseteq A$ directly; conversely, since $A \\subseteq A \\cup B$, any $x \\in A$ lies in $A \\cap (A \\cup B)$."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "We prove $A \\cap (A \\cup B) = A$ by showing both inclusions.",
+            "First, pick $x \\in A \\cap (A \\cup B)$. By definition of intersection, $x \\in A$ and $x \\in A \\cup B$, so in particular $x \\in A$.",
+            "Second, pick $x \\in A$. Because $x \\in A$, we also know $x \\in A \\cup B$. Combining $x \\in A$ and $x \\in A \\cup B$ yields $x \\in A \\cap (A \\cup B)$.",
+            "By extensionality, the two sets are equal."
+          ],
+          "paragraph": "We prove $A \\cap (A \\cup B) = A$ by showing both inclusions. First, pick $x \\in A \\cap (A \\cup B)$. By definition of intersection, $x \\in A$ and $x \\in A \\cup B$, so in particular $x \\in A$. Second, pick $x \\in A$. Because $x \\in A$, we also know $x \\in A \\cup B$. Combining $x \\in A$ and $x \\in A \\cup B$ yields $x \\in A \\cap (A \\cup B)$. By extensionality, the two sets are equal."
+        },
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "Immediate by mutual inclusion since $A \\subseteq A \\cup B$."
+          ],
+          "paragraph": "Immediate by mutual inclusion since $A \\subseteq A \\cup B$."
+        }
+      ]
+    },
+    {
+      "id": "ling_14_union_inter_self",
+      "category": "absorption",
+      "title": "Union absorption law",
+      "leanHeader": "theorem union_inter_self (A B : Set α) : A ∪ (A ∩ B) = A := by\n  sorry",
+      "referenceLean": "theorem union_inter_self (A B : Set α) : A ∪ (A ∩ B) = A := by\n  ext\n  · intro x hx\n    cases hx with\n    | inl hxA => exact hxA\n    | inr hxAB => exact hxAB.left\n  · intro x hx\n    exact Or.inl hx",
+      "paraphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "Since $A \\cap B \\subseteq A$, we obtain $A \\cup (A \\cap B) \\subseteq A$; the reverse inclusion $A \\subseteq A \\cup (A \\cap B)$ is immediate."
+          ],
+          "paragraph": "Since $A \\cap B \\subseteq A$, we obtain $A \\cup (A \\cap B) \\subseteq A$; the reverse inclusion $A \\subseteq A \\cup (A \\cap B)$ is immediate."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "To prove $A \\cup (A \\cap B) = A$, we check mutual inclusion.",
+            "First, let $x \\in A \\cup (A \\cap B)$. Either $x \\in A$, in which case we are done, or $x \\in A \\cap B$, in which case $x \\in A$ and $x \\in B$, so again $x \\in A$.",
+            "Second, let $x \\in A$. Then $x$ belongs to the union $A \\cup (A \\cap B)$ by definition.",
+            "Therefore $A \\cup (A \\cap B) = A$."
+          ],
+          "paragraph": "To prove $A \\cup (A \\cap B) = A$, we check mutual inclusion. First, let $x \\in A \\cup (A \\cap B)$. Either $x \\in A$, in which case we are done, or $x \\in A \\cap B$, in which case $x \\in A$ and $x \\in B$, so again $x \\in A$. Second, let $x \\in A$. Then $x$ belongs to the union $A \\cup (A \\cap B)$ by definition. Therefore $A \\cup (A \\cap B) = A$."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "We establish both inclusions.",
+            "Every element of $A$ is in $A$, and every element of $A \\cap B$ is also in $A$, so $A \\cup (A \\cap B) \\subseteq A$.",
+            "On the other hand, $A$ is a subset of $A \\cup (A \\cap B)$."
+          ],
+          "paragraph": "We establish both inclusions. Every element of $A$ is in $A$, and every element of $A \\cap B$ is also in $A$, so $A \\cup (A \\cap B) \\subseteq A$. On the other hand, $A$ is a subset of $A \\cup (A \\cap B)$."
+        }
+      ]
+    },
+    {
+      "id": "ling_15_inter_subset_inter",
+      "category": "monotonicity",
+      "title": "Monotonicity of intersection",
+      "leanHeader": "theorem inter_subset_inter {A B C D : Set α} (hAC : A ⊆ C) (hBD : B ⊆ D) : A ∩ B ⊆ C ∩ D := by\n  sorry",
+      "referenceLean": "theorem inter_subset_inter {A B C D : Set α} (hAC : A ⊆ C) (hBD : B ⊆ D) : A ∩ B ⊆ C ∩ D := by\n  intro x hx\n  exact ⟨hAC x hx.left, hBD x hx.right⟩",
+      "paraphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "If $x \\in A \\cap B$, then $x \\in A \\subseteq C$ and $x \\in B \\subseteq D$, whence $x \\in C \\cap D$."
+          ],
+          "paragraph": "If $x \\in A \\cap B$, then $x \\in A \\subseteq C$ and $x \\in B \\subseteq D$, whence $x \\in C \\cap D$."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "Suppose $A \\subseteq C$ and $B \\subseteq D$. We want to prove $A \\cap B \\subseteq C \\cap D$.",
+            "Let $x$ be an arbitrary element of $A \\cap B$.",
+            "By definition of intersection, $x \\in A$ and $x \\in B$.",
+            "Since $A \\subseteq C$, $x \\in A$ implies $x \\in C$.",
+            "Since $B \\subseteq D$, $x \\in B$ implies $x \\in D$.",
+            "Putting both together gives $x \\in C \\cap D$."
+          ],
+          "paragraph": "Suppose $A \\subseteq C$ and $B \\subseteq D$. We want to prove $A \\cap B \\subseteq C \\cap D$. Let $x$ be an arbitrary element of $A \\cap B$. By definition of intersection, $x \\in A$ and $x \\in B$. Since $A \\subseteq C$, $x \\in A$ implies $x \\in C$. Since $B \\subseteq D$, $x \\in B$ implies $x \\in D$. Putting both together gives $x \\in C \\cap D$."
+        },
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "From $A \\cap B \\subseteq A \\subseteq C$ and $A \\cap B \\subseteq B \\subseteq D$, we obtain $A \\cap B \\subseteq C \\cap D$."
+          ],
+          "paragraph": "From $A \\cap B \\subseteq A \\subseteq C$ and $A \\cap B \\subseteq B \\subseteq D$, we obtain $A \\cap B \\subseteq C \\cap D$."
+        }
+      ]
+    },
+    {
+      "id": "ling_16_inter_union_distrib_left",
+      "category": "distributive",
+      "title": "Left distributivity of intersection over union",
+      "leanHeader": "theorem inter_union_distrib_left (A B C : Set α) : A ∩ (B ∪ C) = (A ∩ B) ∪ (A ∩ C) := by\n  sorry",
+      "referenceLean": "theorem inter_union_distrib_left (A B C : Set α) : A ∩ (B ∪ C) = (A ∩ B) ∪ (A ∩ C) := by\n  ext\n  · intro x hx\n    cases hx.right with\n    | inl hxB => exact Or.inl ⟨hx.left, hxB⟩\n    | inr hxC => exact Or.inr ⟨hx.left, hxC⟩\n  · intro x hx\n    cases hx with\n    | inl hxAB => exact ⟨hxAB.left, Or.inl hxAB.right⟩\n    | inr hxAC => exact ⟨hxAC.left, Or.inr hxAC.right⟩",
+      "paraphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "By mutual inclusion: an element of $A$ lying in $B \\cup C$ lies in either $A \\cap B$ or $A \\cap C$, and conversely any element of $A \\cap B$ or $A \\cap C$ belongs to $A$ and to $B \\cup C$."
+          ],
+          "paragraph": "By mutual inclusion: an element of $A$ lying in $B \\cup C$ lies in either $A \\cap B$ or $A \\cap C$, and conversely any element of $A \\cap B$ or $A \\cap C$ belongs to $A$ and to $B \\cup C$."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "We prove $A \\cap (B \\cup C) = (A \\cap B) \\cup (A \\cap C)$ by checking both inclusions.",
+            "Forward inclusion: let $x \\in A \\cap (B \\cup C)$. Then $x \\in A$ and $x \\in B \\cup C$, so either $x \\in B$ or $x \\in C$.",
+            "If $x \\in B$, then combining with $x \\in A$ gives $x \\in A \\cap B$, hence $x \\in (A \\cap B) \\cup (A \\cap C)$.",
+            "If $x \\in C$, then combining with $x \\in A$ gives $x \\in A \\cap C$, hence $x \\in (A \\cap B) \\cup (A \\cap C)$.",
+            "Reverse inclusion: let $x \\in (A \\cap B) \\cup (A \\cap C)$. Either $x \\in A \\cap B$ (so $x \\in A$ and $x \\in B$, hence $x \\in B \\cup C$) or $x \\in A \\cap C$ (so $x \\in A$ and $x \\in C$, hence $x \\in B \\cup C$).",
+            "In both cases $x \\in A \\cap (B \\cup C)$, completing the proof."
+          ],
+          "paragraph": "We prove $A \\cap (B \\cup C) = (A \\cap B) \\cup (A \\cap C)$ by checking both inclusions. Forward inclusion: let $x \\in A \\cap (B \\cup C)$. Then $x \\in A$ and $x \\in B \\cup C$, so either $x \\in B$ or $x \\in C$. If $x \\in B$, then combining with $x \\in A$ gives $x \\in A \\cap B$, hence $x \\in (A \\cap B) \\cup (A \\cap C)$. If $x \\in C$, then combining with $x \\in A$ gives $x \\in A \\cap C$, hence $x \\in (A \\cap B) \\cup (A \\cap C)$. Reverse inclusion: let $x \\in (A \\cap B) \\cup (A \\cap C)$. Either $x \\in A \\cap B$ (so $x \\in A$ and $x \\in B$, hence $x \\in B \\cup C$) or $x \\in A \\cap C$ (so $x \\in A$ and $x \\in C$, hence $x \\in B \\cup C$). In both cases $x \\in A \\cap (B \\cup C)$, completing the proof."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "Split the equality into two inclusions using set extensionality.",
+            "Take $x \\in A \\cap (B \\cup C)$: $x$ is in $A$ and in either $B$ or $C$, placing $x$ in $A \\cap B$ or $A \\cap C$.",
+            "Take $x \\in (A \\cap B) \\cup (A \\cap C)$: whether $x$ is in $A \\cap B$ or in $A \\cap C$, $x$ belongs to $A$ and to $B \\cup C$."
+          ],
+          "paragraph": "Split the equality into two inclusions using set extensionality. Take $x \\in A \\cap (B \\cup C)$: $x$ is in $A$ and in either $B$ or $C$, placing $x$ in $A \\cap B$ or $A \\cap C$. Take $x \\in (A \\cap B) \\cup (A \\cap C)$: whether $x$ is in $A \\cap B$ or in $A \\cap C$, $x$ belongs to $A$ and to $B \\cup C$."
+        }
+      ]
+    }
+  ],
+  "compositional": [
+    {
+      "id": "comp_01_union_right_comm",
+      "category": "nested_union_permutation",
+      "title": "Right-commutativity of union",
+      "leanHeader": "theorem union_right_comm (A B C : Set α) : (A ∪ B) ∪ C = (A ∪ C) ∪ B := by\n  sorry",
+      "referenceLean": "theorem union_right_comm (A B C : Set α) : (A ∪ B) ∪ C = (A ∪ C) ∪ B := by\n  ext\n  · intro x hx\n    cases hx with\n    | inl hxAB =>\n      cases hxAB with\n      | inl hxA => exact Or.inl (Or.inl hxA)\n      | inr hxB => exact Or.inr hxB\n    | inr hxC => exact Or.inl (Or.inr hxC)\n  · intro x hx\n    cases hx with\n    | inl hxAC =>\n      cases hxAC with\n      | inl hxA => exact Or.inl (Or.inl hxA)\n      | inr hxC => exact Or.inr hxC\n    | inr hxB => exact Or.inl (Or.inr hxB)",
+      "englishSteps": [
+        "By set extensionality, we prove $(A \\cup B) \\cup C \\subseteq (A \\cup C) \\cup B$ and $(A \\cup C) \\cup B \\subseteq (A \\cup B) \\cup C$.",
+        "For the forward inclusion, let $x \\in (A \\cup B) \\cup C$. Then either $x \\in A \\cup B$ or $x \\in C$.",
+        "If $x \\in A \\cup B$, then either $x \\in A$ (so $x \\in A \\cup C$, hence $x \\in (A \\cup C) \\cup B$) or $x \\in B$ (so directly $x \\in (A \\cup C) \\cup B$).",
+        "If $x \\in C$, then $x \\in A \\cup C$, hence $x \\in (A \\cup C) \\cup B$.",
+        "For the reverse inclusion, let $x \\in (A \\cup C) \\cup B$. If $x \\in A$, then $x \\in A \\cup B \\subseteq (A \\cup B) \\cup C$; if $x \\in C$, then $x \\in (A \\cup B) \\cup C$; if $x \\in B$, then $x \\in A \\cup B \\subseteq (A \\cup B) \\cup C$."
+      ],
+      "wholeParagraph": "We prove $(A \\cup B) \\cup C = (A \\cup C) \\cup B$ by mutual inclusion. Suppose $x \\in (A \\cup B) \\cup C$; then $x$ belongs to $A$, $B$, or $C$. If $x \\in A$ or $x \\in C$, then $x \\in A \\cup C \\subseteq (A \\cup C) \\cup B$, while if $x \\in B$ then $x \\in (A \\cup C) \\cup B$ directly. The reverse inclusion is completely symmetric upon swapping $B$ and $C$."
+    },
+    {
+      "id": "comp_02_inter_distrib_three_way",
+      "category": "three_way_distributivity",
+      "title": "Three-way distributivity of intersection over union",
+      "leanHeader": "theorem inter_distrib_three_way (A B C D : Set α) : A ∩ ((B ∪ C) ∪ D) = ((A ∩ B) ∪ (A ∩ C)) ∪ (A ∩ D) := by\n  sorry",
+      "referenceLean": "theorem inter_distrib_three_way (A B C D : Set α) : A ∩ ((B ∪ C) ∪ D) = ((A ∩ B) ∪ (A ∩ C)) ∪ (A ∩ D) := by\n  ext\n  · intro x hx\n    cases hx.right with\n    | inl hxBC =>\n      cases hxBC with\n      | inl hxB => exact Or.inl (Or.inl ⟨hx.left, hxB⟩)\n      | inr hxC => exact Or.inl (Or.inr ⟨hx.left, hxC⟩)\n    | inr hxD => exact Or.inr ⟨hx.left, hxD⟩\n  · intro x hx\n    cases hx with\n    | inl hxABAC =>\n      cases hxABAC with\n      | inl hxAB => exact ⟨hxAB.left, Or.inl (Or.inl hxAB.right)⟩\n      | inr hxAC => exact ⟨hxAC.left, Or.inl (Or.inr hxAC.right)⟩\n    | inr hxAD => exact ⟨hxAD.left, Or.inr hxAD.right⟩",
+      "englishSteps": [
+        "We prove equality by mutual inclusion.",
+        "First, let $x \\in A \\cap ((B \\cup C) \\cup D)$, so $x \\in A$ and $x \\in (B \\cup C) \\cup D$.",
+        "Splitting cases on $x \\in (B \\cup C) \\cup D$: if $x \\in B$ then $x \\in A \\cap B$; if $x \\in C$ then $x \\in A \\cap C$; if $x \\in D$ then $x \\in A \\cap D$. In all three cases $x \\in ((A \\cap B) \\cup (A \\cap C)) \\cup (A \\cap D)$.",
+        "Second, let $x \\in ((A \\cap B) \\cup (A \\cap C)) \\cup (A \\cap D)$.",
+        "Whether $x \\in A \\cap B$, $x \\in A \\cap C$, or $x \\in A \\cap D$, we have $x \\in A$ together with $x \\in (B \\cup C) \\cup D$, so $x \\in A \\cap ((B \\cup C) \\cup D)$."
+      ],
+      "wholeParagraph": "By extensionality, we check both inclusions. If $x \\in A \\cap ((B \\cup C) \\cup D)$, then $x \\in A$ and $x$ lies in one of $B$, $C$, or $D$, placing $x$ in $A \\cap B$, $A \\cap C$, or $A \\cap D$ respectively, hence in $((A \\cap B) \\cup (A \\cap C)) \\cup (A \\cap D)$. Conversely, any element of $A \\cap B$, $A \\cap C$, or $A \\cap D$ belongs to $A$ and to $(B \\cup C) \\cup D$, so it belongs to $A \\cap ((B \\cup C) \\cup D)$."
+    },
+    {
+      "id": "comp_03_union_distrib_three_way",
+      "category": "three_way_distributivity",
+      "title": "Three-way distributivity of union over intersection",
+      "leanHeader": "theorem union_distrib_three_way (A B C D : Set α) : A ∪ ((B ∩ C) ∩ D) = ((A ∪ B) ∩ (A ∪ C)) ∩ (A ∪ D) := by\n  sorry",
+      "referenceLean": "theorem union_distrib_three_way (A B C D : Set α) : A ∪ ((B ∩ C) ∩ D) = ((A ∪ B) ∩ (A ∪ C)) ∩ (A ∪ D) := by\n  ext\n  · intro x hx\n    cases hx with\n    | inl hxA => exact ⟨⟨Or.inl hxA, Or.inl hxA⟩, Or.inl hxA⟩\n    | inr hxBCD => exact ⟨⟨Or.inr hxBCD.left.left, Or.inr hxBCD.left.right⟩, Or.inr hxBCD.right⟩\n  · intro x hx\n    cases hx.left.left with\n    | inl hxA => exact Or.inl hxA\n    | inr hxB =>\n      cases hx.left.right with\n      | inl hxA => exact Or.inl hxA\n      | inr hxC =>\n        cases hx.right with\n        | inl hxA => exact Or.inl hxA\n        | inr hxD => exact Or.inr ⟨⟨hxB, hxC⟩, hxD⟩",
+      "englishSteps": [
+        "By extensionality, we prove both inclusions.",
+        "Forward: let $x \\in A \\cup ((B \\cap C) \\cap D)$. If $x \\in A$, then $x$ belongs to $A \\cup B$, $A \\cup C$, and $A \\cup D$. If $x \\in (B \\cap C) \\cap D$, then $x \\in B$, $x \\in C$, and $x \\in D$, so again $x$ belongs to $A \\cup B$, $A \\cup C$, and $A \\cup D$.",
+        "Backward: let $x \\in ((A \\cup B) \\cap (A \\cup C)) \\cap (A \\cup D)$.",
+        "Split on $x \\in A \\cup B$: if $x \\in A$, we are done; otherwise $x \\in B$.",
+        "Next split on $x \\in A \\cup C$: if $x \\in A$, we are done; otherwise $x \\in C$.",
+        "Finally split on $x \\in A \\cup D$: if $x \\in A$, we are done; otherwise $x \\in D$, giving $x \\in (B \\cap C) \\cap D$ and hence $x \\in A \\cup ((B \\cap C) \\cap D)$."
+      ],
+      "wholeParagraph": "We prove equality by mutual inclusion. An element of $A \\cup ((B \\cap C) \\cap D)$ either lies in $A$ (hence in each of $A \\cup B$, $A \\cup C$, and $A \\cup D$) or lies in all three of $B, C, D$ (again lying in $A \\cup B$, $A \\cup C$, and $A \\cup D$). Conversely, suppose $x$ lies in $A \\cup B$, $A \\cup C$, and $A \\cup D$. If $x \\in A$ in any of the three disjunctions, then $x \\in A \\cup ((B \\cap C) \\cap D)$; otherwise $x \\in B$, $x \\in C$, and $x \\in D$, so $x \\in (B \\cap C) \\cap D$, which again yields $x \\in A \\cup ((B \\cap C) \\cap D)$."
+    },
+    {
+      "id": "comp_04_inter_four_assoc",
+      "category": "four_way_associativity",
+      "title": "Four-way associativity of intersection",
+      "leanHeader": "theorem inter_four_assoc (A B C D : Set α) : ((A ∩ B) ∩ C) ∩ D = A ∩ (B ∩ (C ∩ D)) := by\n  sorry",
+      "referenceLean": "theorem inter_four_assoc (A B C D : Set α) : ((A ∩ B) ∩ C) ∩ D = A ∩ (B ∩ (C ∩ D)) := by\n  ext\n  · intro x hx\n    exact ⟨hx.left.left.left, ⟨hx.left.left.right, ⟨hx.left.right, hx.right⟩⟩⟩\n  · intro x hx\n    exact ⟨⟨⟨hx.left, hx.right.left⟩, hx.right.right.left⟩, hx.right.right.right⟩",
+      "englishSteps": [
+        "By set extensionality, we prove both inclusions.",
+        "First, let $x \\in ((A \\cap B) \\cap C) \\cap D$. Unpacking the nested intersections yields $x \\in A$, $x \\in B$, $x \\in C$, and $x \\in D$.",
+        "Regrouping from the right gives $x \\in C \\cap D$, then $x \\in B \\cap (C \\cap D)$, and finally $x \\in A \\cap (B \\cap (C \\cap D))$.",
+        "Second, let $x \\in A \\cap (B \\cap (C \\cap D))$. Unpacking yields $x \\in A$, $x \\in B$, $x \\in C$, and $x \\in D$, which regroup from the left as $x \\in ((A \\cap B) \\cap C) \\cap D$."
+      ],
+      "wholeParagraph": "We prove $((A \\cap B) \\cap C) \\cap D = A \\cap (B \\cap (C \\cap D))$ by mutual inclusion. An element of the left-hand side belongs to $A$, $B$, $C$, and $D$, so regrouping the conjunctions places it in $A \\cap (B \\cap (C \\cap D))$. Conversely, an element of the right-hand side belongs to $A$, $B$, $C$, and $D$, so regrouping places it in $((A \\cap B) \\cap C) \\cap D$."
+    },
+    {
+      "id": "comp_05_subset_chain_four",
+      "category": "inclusion_chain",
+      "title": "Four-step transitivity chain of set inclusion",
+      "leanHeader": "theorem subset_chain_four {A B C D E : Set α} (hAB : A ⊆ B) (hBC : B ⊆ C) (hCD : C ⊆ D) (hDE : D ⊆ E) : A ⊆ E := by\n  sorry",
+      "referenceLean": "theorem subset_chain_four {A B C D E : Set α} (hAB : A ⊆ B) (hBC : B ⊆ C) (hCD : C ⊆ D) (hDE : D ⊆ E) : A ⊆ E := by\n  intro x hxA\n  have hxB : x ∈ B := hAB x hxA\n  have hxC : x ∈ C := hBC x hxB\n  have hxD : x ∈ D := hCD x hxC\n  exact hDE x hxD",
+      "englishSteps": [
+        "Let $x \\in A$.",
+        "Since $A \\subseteq B$, we have $x \\in B$.",
+        "Since $B \\subseteq C$, we have $x \\in C$.",
+        "Since $C \\subseteq D$, we have $x \\in D$.",
+        "Since $D \\subseteq E$, we conclude $x \\in E$, proving $A \\subseteq E$."
+      ],
+      "wholeParagraph": "Let $x \\in A$. Chaining the four inclusions $A \\subseteq B \\subseteq C \\subseteq D \\subseteq E$ gives successively $x \\in B$, $x \\in C$, $x \\in D$, and finally $x \\in E$. Therefore $A \\subseteq E$."
+    },
+    {
+      "id": "comp_06_inter_union_mono",
+      "category": "mixed_monotonicity",
+      "title": "Monotonicity of mixed intersection and union",
+      "leanHeader": "theorem inter_union_mono {A B C D E F : Set α} (hAB : A ⊆ B) (hCD : C ⊆ D) (hEF : E ⊆ F) : (A ∩ C) ∪ E ⊆ (B ∩ D) ∪ F := by\n  sorry",
+      "referenceLean": "theorem inter_union_mono {A B C D E F : Set α} (hAB : A ⊆ B) (hCD : C ⊆ D) (hEF : E ⊆ F) : (A ∩ C) ∪ E ⊆ (B ∩ D) ∪ F := by\n  intro x hx\n  cases hx with\n  | inl hxAC => exact Or.inl ⟨hAB x hxAC.left, hCD x hxAC.right⟩\n  | inr hxE => exact Or.inr (hEF x hxE)",
+      "englishSteps": [
+        "Let $x \\in (A \\cap C) \\cup E$.",
+        "Case 1: Suppose $x \\in A \\cap C$. Then $x \\in A$ and $x \\in C$. Since $A \\subseteq B$ and $C \\subseteq D$, we obtain $x \\in B$ and $x \\in D$, so $x \\in B \\cap D$, hence $x \\in (B \\cap D) \\cup F$.",
+        "Case 2: Suppose $x \\in E$. Since $E \\subseteq F$, we obtain $x \\in F$, hence $x \\in (B \\cap D) \\cup F$.",
+        "Thus $(A \\cap C) \\cup E \\subseteq (B \\cap D) \\cup F$."
+      ],
+      "wholeParagraph": "Take any $x \\in (A \\cap C) \\cup E$. If $x \\in A \\cap C$, then $A \\subseteq B$ and $C \\subseteq D$ yield $x \\in B \\cap D$, so $x \\in (B \\cap D) \\cup F$. If $x \\in E$, then $E \\subseteq F$ yields $x \\in F$, so again $x \\in (B \\cap D) \\cup F$."
+    },
+    {
+      "id": "comp_07_modular_law",
+      "category": "modular_law",
+      "title": "Modular law for sets under inclusion",
+      "leanHeader": "theorem modular_law {A B C : Set α} (hAC : A ⊆ C) : A ∪ (B ∩ C) = (A ∪ B) ∩ C := by\n  sorry",
+      "referenceLean": "theorem modular_law {A B C : Set α} (hAC : A ⊆ C) : A ∪ (B ∩ C) = (A ∪ B) ∩ C := by\n  ext\n  · intro x hx\n    cases hx with\n    | inl hxA => exact ⟨Or.inl hxA, hAC x hxA⟩\n    | inr hxBC => exact ⟨Or.inr hxBC.left, hxBC.right⟩\n  · intro x hx\n    cases hx.left with\n    | inl hxA => exact Or.inl hxA\n    | inr hxB => exact Or.inr ⟨hxB, hx.right⟩",
+      "englishSteps": [
+        "Assume $A \\subseteq C$. By extensionality, we prove both inclusions.",
+        "First, let $x \\in A \\cup (B \\cap C)$. If $x \\in A$, then $x \\in A \\cup B$ and, since $A \\subseteq C$, $x \\in C$, giving $x \\in (A \\cup B) \\cap C$.",
+        "If $x \\in B \\cap C$, then $x \\in B \\subseteq A \\cup B$ and $x \\in C$, again giving $x \\in (A \\cup B) \\cap C$.",
+        "Second, let $x \\in (A \\cup B) \\cap C$, so $x \\in A \\cup B$ and $x \\in C$.",
+        "If $x \\in A$, then $x \\in A \\cup (B \\cap C)$; if $x \\in B$, then combining with $x \\in C$ gives $x \\in B \\cap C$, so $x \\in A \\cup (B \\cap C)$."
+      ],
+      "wholeParagraph": "Assume $A \\subseteq C$ and prove $A \\cup (B \\cap C) = (A \\cup B) \\cap C$ by mutual inclusion. If $x \\in A$, then $x \\in A \\cup B$ and $x \\in C$ (using $A \\subseteq C$); if $x \\in B \\cap C$, then $x \\in B \\subseteq A \\cup B$ and $x \\in C$. Conversely, if $x \\in (A \\cup B) \\cap C$, then $x \\in C$ and either $x \\in A$ (putting $x$ in $A \\cup (B \\cap C)$) or $x \\in B$ (putting $x$ in $B \\cap C$, hence in $A \\cup (B \\cap C)$)."
+    },
+    {
+      "id": "comp_08_inter_union_absorb_nested",
+      "category": "nested_absorption",
+      "title": "Nested absorption of intersection inside union",
+      "leanHeader": "theorem inter_union_absorb_nested (A B C : Set α) : (A ∩ B) ∪ (A ∩ (B ∪ C)) = A ∩ (B ∪ C) := by\n  sorry",
+      "referenceLean": "theorem inter_union_absorb_nested (A B C : Set α) : (A ∩ B) ∪ (A ∩ (B ∪ C)) = A ∩ (B ∪ C) := by\n  ext\n  · intro x hx\n    cases hx with\n    | inl hxAB => exact ⟨hxAB.left, Or.inl hxAB.right⟩\n    | inr hxABC => exact hxABC\n  · intro x hx\n    exact Or.inr hx",
+      "englishSteps": [
+        "We prove equality by mutual inclusion.",
+        "First, let $x \\in (A \\cap B) \\cup (A \\cap (B \\cup C))$.",
+        "If $x \\in A \\cap B$, then $x \\in A$ and $x \\in B$, so $x \\in B \\cup C$, giving $x \\in A \\cap (B \\cup C)$.",
+        "If $x \\in A \\cap (B \\cup C)$, we are already done.",
+        "Second, for $A \\cap (B \\cup C) \\subseteq (A \\cap B) \\cup (A \\cap (B \\cup C))$, any $x \\in A \\cap (B \\cup C)$ lies in the right-hand disjunct of the union."
+      ],
+      "wholeParagraph": "By extensionality, we check both inclusions. If $x \\in (A \\cap B) \\cup (A \\cap (B \\cup C))$, then either $x \\in A \\cap B$ (whence $x \\in A$ and $x \\in B \\subseteq B \\cup C$, so $x \\in A \\cap (B \\cup C)$) or $x \\in A \\cap (B \\cup C)$ directly. Conversely, $A \\cap (B \\cup C) \\subseteq (A \\cap B) \\cup (A \\cap (B \\cup C))$ by right union inclusion."
+    },
+    {
+      "id": "comp_09_iff_subset_inter_and_union",
+      "category": "iff_combined_equality",
+      "title": "Subset characterized simultaneously by intersection and union",
+      "leanHeader": "theorem iff_subset_inter_and_union (A B : Set α) : A ⊆ B ↔ (A ∩ B = A ∧ A ∪ B = B) := by\n  sorry",
+      "referenceLean": "theorem iff_subset_inter_and_union (A B : Set α) : A ⊆ B ↔ (A ∩ B = A ∧ A ∪ B = B) := by\n  constructor\n  · intro hAB\n    constructor\n    · ext\n      · intro x hx\n        exact hx.left\n      · intro x hx\n        exact ⟨hx, hAB x hx⟩\n    · ext\n      · intro x hx\n        cases hx with\n        | inl hxA => exact hAB x hxA\n        | inr hxB => exact hxB\n      · intro x hx\n        exact Or.inr hx\n  · intro h\n    rw [← h.left]\n    intro x hx\n    exact hx.right",
+      "englishSteps": [
+        "We prove both directions of the biconditional.",
+        "Forward direction: assume $A \\subseteq B$. We establish both $A \\cap B = A$ and $A \\cup B = B$.",
+        "For $A \\cap B = A$: $A \\cap B \\subseteq A$ holds directly, and if $x \\in A$ then $x \\in B$ by $A \\subseteq B$, so $x \\in A \\cap B$.",
+        "For $A \\cup B = B$: if $x \\in A \\cup B$, then either $x \\in A$ (hence $x \\in B$) or $x \\in B$; conversely $B \\subseteq A \\cup B$.",
+        "Backward direction: assume $A \\cap B = A$ and $A \\cup B = B$. Rewriting $A$ as $A \\cap B$ in $A \\subseteq B$ gives $A \\cap B \\subseteq B$, which holds immediately."
+      ],
+      "wholeParagraph": "Suppose $A \\subseteq B$. Then $A \\cap B = A$ by mutual inclusion (since $A \\cap B \\subseteq A$ always, and $x \\in A$ implies $x \\in B$, hence $x \\in A \\cap B$), and $A \\cup B = B$ by mutual inclusion (since every element of $A$ or $B$ lies in $B$, and $B \\subseteq A \\cup B$). Conversely, if $A \\cap B = A$ and $A \\cup B = B$, then $A = A \\cap B \\subseteq B$."
+    },
+    {
+      "id": "comp_10_sdiff_union_distrib",
+      "category": "set_difference_distrib",
+      "title": "Set difference distributes over union on the left",
+      "leanHeader": "theorem sdiff_union_distrib (A B C : Set α) : {x | x ∈ A ∪ B ∧ x ∉ C} = {x | x ∈ A ∧ x ∉ C} ∪ {x | x ∈ B ∧ x ∉ C} := by\n  sorry",
+      "referenceLean": "theorem sdiff_union_distrib (A B C : Set α) : {x | x ∈ A ∪ B ∧ x ∉ C} = {x | x ∈ A ∧ x ∉ C} ∪ {x | x ∈ B ∧ x ∉ C} := by\n  ext\n  · intro x hx\n    cases hx.left with\n    | inl hxA => exact Or.inl ⟨hxA, hx.right⟩\n    | inr hxB => exact Or.inr ⟨hxB, hx.right⟩\n  · intro x hx\n    cases hx with\n    | inl hxAC => exact ⟨Or.inl hxAC.left, hxAC.right⟩\n    | inr hxBC => exact ⟨Or.inr hxBC.left, hxBC.right⟩",
+      "englishSteps": [
+        "By extensionality, we prove both inclusions.",
+        "First, let $x \\in (A \\cup B) \\setminus C$, so $x \\in A \\cup B$ and $x \\notin C$.",
+        "If $x \\in A$, then $x \\in A \\setminus C$; if $x \\in B$, then $x \\in B \\setminus C$. Thus $x \\in (A \\setminus C) \\cup (B \\setminus C)$.",
+        "Second, let $x \\in (A \\setminus C) \\cup (B \\setminus C)$.",
+        "If $x \\in A \\setminus C$, then $x \\in A \\subseteq A \\cup B$ and $x \\notin C$; if $x \\in B \\setminus C$, then $x \\in B \\subseteq A \\cup B$ and $x \\notin C$. Hence $x \\in (A \\cup B) \\setminus C$."
+      ],
+      "wholeParagraph": "We prove $(A \\cup B) \\setminus C = (A \\setminus C) \\cup (B \\setminus C)$ by mutual inclusion. If $x \\in A \\cup B$ and $x \\notin C$, splitting on $x \\in A \\cup B$ places $x$ in $A \\setminus C$ or $B \\setminus C$. Conversely, an element in either $A \\setminus C$ or $B \\setminus C$ belongs to $A \\cup B$ and does not belong to $C$."
+    },
+    {
+      "id": "comp_11_sdiff_inter_distrib",
+      "category": "set_difference_distrib",
+      "title": "Set difference distributes over intersection on the left",
+      "leanHeader": "theorem sdiff_inter_distrib (A B C : Set α) : {x | x ∈ A ∩ B ∧ x ∉ C} = {x | x ∈ A ∧ x ∉ C} ∩ {x | x ∈ B ∧ x ∉ C} := by\n  sorry",
+      "referenceLean": "theorem sdiff_inter_distrib (A B C : Set α) : {x | x ∈ A ∩ B ∧ x ∉ C} = {x | x ∈ A ∧ x ∉ C} ∩ {x | x ∈ B ∧ x ∉ C} := by\n  ext\n  · intro x hx\n    exact ⟨⟨hx.left.left, hx.right⟩, ⟨hx.left.right, hx.right⟩⟩\n  · intro x hx\n    exact ⟨⟨hx.left.left, hx.right.left⟩, hx.left.right⟩",
+      "englishSteps": [
+        "We prove equality by mutual inclusion.",
+        "First, let $x \\in (A \\cap B) \\setminus C$. Then $x \\in A$, $x \\in B$, and $x \\notin C$.",
+        "Thus $x \\in A \\setminus C$ and $x \\in B \\setminus C$, so $x \\in (A \\setminus C) \\cap (B \\setminus C)$.",
+        "Second, let $x \\in (A \\setminus C) \\cap (B \\setminus C)$. Then $x \\in A$, $x \\notin C$, and $x \\in B$, so $x \\in A \\cap B$ and $x \\notin C$, yielding $x \\in (A \\cap B) \\setminus C$."
+      ],
+      "wholeParagraph": "By extensionality, we check both inclusions. If $x \\in A \\cap B$ and $x \\notin C$, then $x$ belongs to both $A \\setminus C$ and $B \\setminus C$. Conversely, if $x \\in A \\setminus C$ and $x \\in B \\setminus C$, then $x \\in A \\cap B$ and $x \\notin C$, so $x \\in (A \\cap B) \\setminus C$."
+    },
+    {
+      "id": "comp_12_set_builder_triple_inter",
+      "category": "set_builder_composition",
+      "title": "Set-builder conjunction equals triple intersection",
+      "leanHeader": "theorem set_builder_triple_inter (A B C : Set α) : {x | x ∈ A ∧ x ∈ B ∧ x ∈ C} = (A ∩ B) ∩ C := by\n  sorry",
+      "referenceLean": "theorem set_builder_triple_inter (A B C : Set α) : {x | x ∈ A ∧ x ∈ B ∧ x ∈ C} = (A ∩ B) ∩ C := by\n  ext\n  · intro x hx\n    exact ⟨⟨hx.left, hx.right.left⟩, hx.right.right⟩\n  · intro x hx\n    exact ⟨hx.left.left, hx.left.right, hx.right⟩",
+      "englishSteps": [
+        "By extensionality, we prove both inclusions.",
+        "First, let $x \\in \\{x \\mid x \\in A \\land x \\in B \\land x \\in C\\}$. Then $x \\in A$, $x \\in B$, and $x \\in C$, so $x \\in A \\cap B$ and $x \\in C$, giving $x \\in (A \\cap B) \\cap C$.",
+        "Second, let $x \\in (A \\cap B) \\cap C$. Then $x \\in A \\cap B$ and $x \\in C$, so $x \\in A$, $x \\in B$, and $x \\in C$, which places $x$ in $\\{x \\mid x \\in A \\land x \\in B \\land x \\in C\\}$."
+      ],
+      "wholeParagraph": "We prove $\\{x \\mid x \\in A \\land x \\in B \\land x \\in C\\} = (A \\cap B) \\cap C$ by mutual inclusion. Any element satisfying $x \\in A \\land x \\in B \\land x \\in C$ belongs to $A \\cap B$ and to $C$, hence to $(A \\cap B) \\cap C$. Conversely, any element of $(A \\cap B) \\cap C$ belongs to $A$, $B$, and $C$, satisfying the set-builder predicate."
+    }
+  ],
+  "mathematical": [
+    {
+      "id": "math_01_contrapositive_compl_antitone",
+      "category": "contrapositive",
+      "title": "Complement reverses set inclusion (contrapositive)",
+      "leanHeader": "theorem compl_antitone {A B : Set α} (hAB : A ⊆ B) : {x | x ∉ B} ⊆ {x | x ∉ A} := by\n  sorry",
+      "referenceLean": "theorem compl_antitone {A B : Set α} (hAB : A ⊆ B) : {x | x ∉ B} ⊆ {x | x ∉ A} := by\n  intro x hxNotB hxA\n  exact hxNotB (hAB x hxA)",
+      "englishSteps": [
+        "Let $x \\in \\{x \\mid x \\notin B\\}$, so $x \\notin B$.",
+        "To prove $x \\notin A$, assume for contradiction that $x \\in A$.",
+        "Since $A \\subseteq B$ and $x \\in A$, we obtain $x \\in B$.",
+        "This contradicts $x \\notin B$, so $x \\notin A$, proving $\\{x \\mid x \\notin B\\} \\subseteq \\{x \\mid x \\notin A\\}$."
+      ],
+      "wholeParagraph": "Assume $A \\subseteq B$, and take any $x$ with $x \\notin B$. Suppose toward a contradiction that $x \\in A$; then $A \\subseteq B$ implies $x \\in B$, contradicting $x \\notin B$. Hence $x \\notin A$, showing $\\{x \\mid x \\notin B\\} \\subseteq \\{x \\mid x \\notin A\\}$."
+    },
+    {
+      "id": "math_02_contradiction_disjoint_subset",
+      "category": "proof_by_contradiction",
+      "title": "Subset of a set disjoint from C avoids C",
+      "leanHeader": "theorem disjoint_subset_not_mem {A B C : Set α} (hAB : A ⊆ B) (hDisj : ∀ x, x ∈ B → x ∈ C → False) : ∀ x, x ∈ A → x ∉ C := by\n  sorry",
+      "referenceLean": "theorem disjoint_subset_not_mem {A B C : Set α} (hAB : A ⊆ B) (hDisj : ∀ x, x ∈ B → x ∈ C → False) : ∀ x, x ∈ A → x ∉ C := by\n  intro x hxA hxC\n  exact hDisj x (hAB x hxA) hxC",
+      "englishSteps": [
+        "Let $x$ be an arbitrary element with $x \\in A$.",
+        "We prove $x \\notin C$ by contradiction: suppose $x \\in C$.",
+        "Since $A \\subseteq B$ and $x \\in A$, we have $x \\in B$.",
+        "Now $x \\in B$ and $x \\in C$ contradict the disjointness of $B$ and $C$.",
+        "Therefore $x \\notin C$."
+      ],
+      "wholeParagraph": "Let $x \\in A$, and assume for contradiction that $x \\in C$. From $A \\subseteq B$ we deduce $x \\in B$, so $x$ belongs to both $B$ and $C$, contradicting the hypothesis that $B$ and $C$ are disjoint. Consequently $x \\notin C$."
+    },
+    {
+      "id": "math_03_double_neg_constructive",
+      "category": "constructive_negation",
+      "title": "Constructive double negation inclusion",
+      "leanHeader": "theorem subset_double_compl (A : Set α) : A ⊆ {x | ¬ (x ∉ A)} := by\n  sorry",
+      "referenceLean": "theorem subset_double_compl (A : Set α) : A ⊆ {x | ¬ (x ∉ A)} := by\n  intro x hxA hxNotA\n  exact hxNotA hxA",
+      "englishSteps": [
+        "Let $x \\in A$.",
+        "To show $x \\in \\{x \\mid \\neg (x \\notin A)\\}$, assume $x \\notin A$.",
+        "Then $x \\notin A$ directly contradicts $x \\in A$.",
+        "Hence $\\neg (x \\notin A)$, proving $A \\subseteq \\{x \\mid \\neg (x \\notin A)\\}$."
+      ],
+      "wholeParagraph": "Take any $x \\in A$. If we suppose $x \\notin A$, we immediately contradict $x \\in A$. Therefore $\\neg (x \\notin A)$, so $A \\subseteq \\{x \\mid \\neg (x \\notin A)\\}$."
+    },
+    {
+      "id": "math_04_triple_neg_collapse",
+      "category": "constructive_negation",
+      "title": "Constructive collapse of triple negation on membership",
+      "leanHeader": "theorem triple_compl_eq_compl (A : Set α) : {x | ¬ ¬ (x ∉ A)} = {x | x ∉ A} := by\n  sorry",
+      "referenceLean": "theorem triple_compl_eq_compl (A : Set α) : {x | ¬ ¬ (x ∉ A)} = {x | x ∉ A} := by\n  ext\n  · intro x hnn hxA\n    exact hnn (fun hnot => hnot hxA)\n  · intro x hnot hnnot\n    exact hnnot hnot",
+      "englishSteps": [
+        "By extensionality, we prove both inclusions.",
+        "First, let $x$ satisfy $\\neg \\neg (x \\notin A)$. To prove $x \\notin A$, assume $x \\in A$.",
+        "From $x \\in A$, we have $\\neg (x \\notin A)$ (since $x \\notin A$ would contradict $x \\in A$), which contradicts $\\neg \\neg (x \\notin A)$.",
+        "Second, let $x \\notin A$. To prove $\\neg \\neg (x \\notin A)$, assume $\\neg (x \\notin A)$; this immediately contradicts $x \\notin A$."
+      ],
+      "wholeParagraph": "We prove $\\{x \\mid \\neg \\neg (x \\notin A)\\} = \\{x \\mid x \\notin A\\}$ by mutual inclusion. Suppose $\\neg \\neg (x \\notin A)$, and assume $x \\in A$; then $x \\notin A$ is impossible, i.e., $\\neg (x \\notin A)$, contradicting $\\neg \\neg (x \\notin A)$, so $x \\notin A$. Conversely, if $x \\notin A$, then assuming $\\neg (x \\notin A)$ yields an immediate contradiction, so $\\neg \\neg (x \\notin A)$."
+    },
+    {
+      "id": "math_05_demorgan_union_compl",
+      "category": "demorgan_complement",
+      "title": "De Morgan's law for the complement of a union",
+      "leanHeader": "theorem compl_union_eq_inter_compl (A B : Set α) : {x | x ∉ A ∪ B} = {x | x ∉ A} ∩ {x | x ∉ B} := by\n  sorry",
+      "referenceLean": "theorem compl_union_eq_inter_compl (A B : Set α) : {x | x ∉ A ∪ B} = {x | x ∉ A} ∩ {x | x ∉ B} := by\n  ext\n  · intro x hx\n    constructor\n    · intro hxA\n      exact hx (Or.inl hxA)\n    · intro hxB\n      exact hx (Or.inr hxB)\n  · intro x hx hxAB\n    cases hxAB with\n    | inl hxA => exact hx.left hxA\n    | inr hxB => exact hx.right hxB",
+      "englishSteps": [
+        "By extensionality, we prove both inclusions.",
+        "First, let $x \\notin A \\cup B$. If $x \\in A$, then $x \\in A \\cup B$, contradicting $x \\notin A \\cup B$; thus $x \\notin A$.",
+        "Similarly, if $x \\in B$, then $x \\in A \\cup B$, contradicting $x \\notin A \\cup B$; thus $x \\notin B$. Hence $x \\in \\{x \\mid x \\notin A\\} \\cap \\{x \\mid x \\notin B\\}$.",
+        "Second, let $x \\notin A$ and $x \\notin B$. Suppose for contradiction $x \\in A \\cup B$.",
+        "If $x \\in A$, this contradicts $x \\notin A$; if $x \\in B$, this contradicts $x \\notin B$. Therefore $x \\notin A \\cup B$."
+      ],
+      "wholeParagraph": "We prove $\\{x \\mid x \\notin A \\cup B\\} = \\{x \\mid x \\notin A\\} \\cap \\{x \\mid x \\notin B\\}$ by mutual inclusion. If $x \\notin A \\cup B$, then $x$ cannot belong to $A$ (otherwise $x \\in A \\cup B$) and cannot belong to $B$ (otherwise $x \\in A \\cup B$), so $x \\notin A$ and $x \\notin B$. Conversely, if $x \\notin A$ and $x \\notin B$, then assuming $x \\in A \\cup B$ splits into $x \\in A$ or $x \\in B$, each of which yields a contradiction; hence $x \\notin A \\cup B$."
+    },
+    {
+      "id": "math_06_demorgan_inter_compl_subset",
+      "category": "demorgan_complement",
+      "title": "Union of complements is contained in complement of intersection",
+      "leanHeader": "theorem union_compl_subset_compl_inter (A B : Set α) : {x | x ∉ A} ∪ {x | x ∉ B} ⊆ {x | x ∉ A ∩ B} := by\n  sorry",
+      "referenceLean": "theorem union_compl_subset_compl_inter (A B : Set α) : {x | x ∉ A} ∪ {x | x ∉ B} ⊆ {x | x ∉ A ∩ B} := by\n  intro x hx hxAB\n  cases hx with\n  | inl hxNotA => exact hxNotA hxAB.left\n  | inr hxNotB => exact hxNotB hxAB.right",
+      "englishSteps": [
+        "Let $x \\in \\{x \\mid x \\notin A\\} \\cup \\{x \\mid x \\notin B\\}$, so either $x \\notin A$ or $x \\notin B$.",
+        "To prove $x \\notin A \\cap B$, suppose for contradiction that $x \\in A \\cap B$, meaning $x \\in A$ and $x \\in B$.",
+        "If $x \\notin A$, this contradicts $x \\in A$.",
+        "If $x \\notin B$, this contradicts $x \\in B$.",
+        "Hence $x \\notin A \\cap B$ in both cases."
+      ],
+      "wholeParagraph": "Take $x$ with $x \\notin A$ or $x \\notin B$, and suppose toward a contradiction that $x \\in A \\cap B$. Then $x \\in A$ and $x \\in B$, which contradicts $x \\notin A$ in the first case and $x \\notin B$ in the second. Thus $x \\notin A \\cap B$."
+    },
+    {
+      "id": "math_07_symm_diff_comm",
+      "category": "symmetric_difference",
+      "title": "Commutativity of symmetric difference",
+      "leanHeader": "theorem symm_diff_comm (A B : Set α) : {x | (x ∈ A ∧ x ∉ B) ∨ (x ∈ B ∧ x ∉ A)} = {x | (x ∈ B ∧ x ∉ A) ∨ (x ∈ A ∧ x ∉ B)} := by\n  sorry",
+      "referenceLean": "theorem symm_diff_comm (A B : Set α) : {x | (x ∈ A ∧ x ∉ B) ∨ (x ∈ B ∧ x ∉ A)} = {x | (x ∈ B ∧ x ∉ A) ∨ (x ∈ A ∧ x ∉ B)} := by\n  ext\n  · intro x hx\n    cases hx with\n    | inl hAB => exact Or.inr hAB\n    | inr hBA => exact Or.inl hBA\n  · intro x hx\n    cases hx with\n    | inl hBA => exact Or.inr hBA\n    | inr hAB => exact Or.inl hAB",
+      "englishSteps": [
+        "By extensionality, we prove both inclusions.",
+        "First, let $x$ satisfy $(x \\in A \\land x \\notin B) \\lor (x \\in B \\land x \\notin A)$.",
+        "If $x \\in A \\land x \\notin B$, it satisfies the right disjunct of the target; if $x \\in B \\land x \\notin A$, it satisfies the left disjunct.",
+        "Second, the reverse inclusion follows by the exact same swap of the two disjuncts."
+      ],
+      "wholeParagraph": "We prove equality by mutual inclusion. An element belonging to $(A \\setminus B) \\cup (B \\setminus A)$ satisfies either $x \\in A \\land x \\notin B$ or $x \\in B \\land x \\notin A$, and swapping the two disjuncts puts it in $(B \\setminus A) \\cup (A \\setminus B)$. The reverse inclusion is identical."
+    },
+    {
+      "id": "math_08_exists_mono",
+      "category": "existential_reasoning",
+      "title": "Monotonicity of nonemptiness (existential witness & elimination)",
+      "leanHeader": "theorem exists_mono {A B : Set α} (hAB : A ⊆ B) (hEx : ∃ x, x ∈ A) : ∃ x, x ∈ B := by\n  sorry",
+      "referenceLean": "theorem exists_mono {A B : Set α} (hAB : A ⊆ B) (hEx : ∃ x, x ∈ A) : ∃ x, x ∈ B := by\n  rcases hEx with ⟨x, hxA⟩\n  exact ⟨x, hAB x hxA⟩",
+      "englishSteps": [
+        "Since $\\exists x, x \\in A$, choose a witness $x$ such that $x \\in A$.",
+        "Because $A \\subseteq B$ and $x \\in A$, we obtain $x \\in B$.",
+        "Therefore $x$ witnesses $\\exists x, x \\in B$."
+      ],
+      "wholeParagraph": "By hypothesis, there exists an element $x \\in A$. Since $A \\subseteq B$, this same element $x$ satisfies $x \\in B$, establishing $\\exists x, x \\in B$."
+    },
+    {
+      "id": "math_09_exists_union_iff",
+      "category": "existential_reasoning",
+      "title": "Nonemptiness of a union equals disjunction of nonemptiness",
+      "leanHeader": "theorem exists_union_iff (A B : Set α) : (∃ x, x ∈ A ∪ B) ↔ (∃ x, x ∈ A) ∨ (∃ x, x ∈ B) := by\n  sorry",
+      "referenceLean": "theorem exists_union_iff (A B : Set α) : (∃ x, x ∈ A ∪ B) ↔ (∃ x, x ∈ A) ∨ (∃ x, x ∈ B) := by\n  constructor\n  · intro h\n    rcases h with ⟨x, hx⟩\n    cases hx with\n    | inl hxA => exact Or.inl ⟨x, hxA⟩\n    | inr hxB => exact Or.inr ⟨x, hxB⟩\n  · intro h\n    cases h with\n    | inl hA =>\n      rcases hA with ⟨x, hxA⟩\n      exact ⟨x, Or.inl hxA⟩\n    | inr hB =>\n      rcases hB with ⟨x, hxB⟩\n      exact ⟨x, Or.inr hxB⟩",
+      "englishSteps": [
+        "We prove both directions of the equivalence.",
+        "Forward: suppose there exists $x \\in A \\cup B$. Then either $x \\in A$, witnessing $\\exists x, x \\in A$, or $x \\in B$, witnessing $\\exists x, x \\in B$.",
+        "Backward: suppose either $\\exists x, x \\in A$ or $\\exists x, x \\in B$.",
+        "In the first case, take a witness $x \\in A$; then $x \\in A \\cup B$, giving $\\exists x, x \\in A \\cup B$.",
+        "In the second case, take a witness $x \\in B$; then $x \\in A \\cup B$, giving $\\exists x, x \\in A \\cup B$."
+      ],
+      "wholeParagraph": "If there exists $x \\in A \\cup B$, then either $x \\in A$ (so $\\exists x, x \\in A$) or $x \\in B$ (so $\\exists x, x \\in B$). Conversely, if there is a witness $x \\in A$ then $x \\in A \\cup B$, and if there is a witness $x \\in B$ then again $x \\in A \\cup B$; in either case $\\exists x, x \\in A \\cup B$."
+    },
+    {
+      "id": "math_10_subset_empty_iff",
+      "category": "vacuous_truth",
+      "title": "A set is contained in the empty set iff it is empty",
+      "leanHeader": "theorem subset_empty_iff (A : Set α) : A ⊆ {x | False} ↔ A = {x | False} := by\n  sorry",
+      "referenceLean": "theorem subset_empty_iff (A : Set α) : A ⊆ {x | False} ↔ A = {x | False} := by\n  constructor\n  · intro h\n    ext\n    · exact h\n    · intro x hx\n      exact False.elim hx\n  · intro h\n    rw [h]\n    intro x hx\n    exact hx",
+      "englishSteps": [
+        "We prove both directions of the biconditional.",
+        "Forward: assume $A \\subseteq \\{x \\mid \\mathrm{False}\\}$. By extensionality, it remains to show $\\{x \\mid \\mathrm{False}\\} \\subseteq A$, which holds vacuously because any $x \\in \\{x \\mid \\mathrm{False}\\}$ yields a contradiction.",
+        "Backward: assume $A = \\{x \\mid \\mathrm{False}\\}$. Rewriting $A$ as $\\{x \\mid \\mathrm{False}\\}$ reduces the goal to $\\{x \\mid \\mathrm{False}\\} \\subseteq \\{x \\mid \\mathrm{False}\\}$, which holds by reflexivity."
+      ],
+      "wholeParagraph": "Suppose $A \\subseteq \\emptyset$. Since $\\emptyset \\subseteq A$ holds vacuously (no element belongs to $\\emptyset$), set extensionality yields $A = \\emptyset$. Conversely, if $A = \\emptyset$, then substituting $\\emptyset$ for $A$ gives $\\emptyset \\subseteq \\emptyset$, which holds trivially."
+    }
+  ],
+  "document_level": [
+    {
+      "id": "doc_01_set_difference_algebra",
+      "title": "Algebra of Set Difference",
+      "description": "Defines SetDiff, proves left-inclusion, right-disjointness, and left-monotonicity lemmas, then combines them to prove SetDiff A B ∩ B = ∅. Edit scenario generalizes monotonicity to both arguments.",
+      "declarations": [
+        {
+          "name": "SetDiff",
+          "role": "Definition",
+          "leanHeader": "def SetDiff (A B : Set α) : Set α := {x | x ∈ A ∧ x ∉ B}",
+          "referenceLean": "def SetDiff (A B : Set α) : Set α := {x | x ∈ A ∧ x ∉ B}",
+          "englishSteps": [
+            "Define the set difference $\\mathrm{SetDiff}\\, A\\, B$ to be $\\{x \\mid x \\in A \\land x \\notin B\\}$."
+          ],
+          "wholeParagraph": "Define the set difference $\\mathrm{SetDiff}\\, A\\, B$ as the set of elements belonging to $A$ and not to $B$."
+        },
+        {
+          "name": "setDiff_subset_left",
+          "role": "Lemma",
+          "leanHeader": "theorem setDiff_subset_left (A B : Set α) : SetDiff A B ⊆ A := by\n  sorry",
+          "referenceLean": "theorem setDiff_subset_left (A B : Set α) : SetDiff A B ⊆ A := by\n  intro x hx\n  exact hx.left",
+          "englishSteps": [
+            "Let $x \\in \\mathrm{SetDiff}\\, A\\, B$. Then $x \\in A$ and $x \\notin B$, so $x \\in A$."
+          ],
+          "wholeParagraph": "For any $x \\in \\mathrm{SetDiff}\\, A\\, B$, we have $x \\in A$ and $x \\notin B$, so in particular $x \\in A$."
+        },
+        {
+          "name": "setDiff_disjoint_right",
+          "role": "Lemma",
+          "leanHeader": "theorem setDiff_disjoint_right (A B : Set α) : ∀ x, x ∈ SetDiff A B → x ∈ B → False := by\n  sorry",
+          "referenceLean": "theorem setDiff_disjoint_right (A B : Set α) : ∀ x, x ∈ SetDiff A B → x ∈ B → False := by\n  intro x hxDiff hxB\n  exact hxDiff.right hxB",
+          "englishSteps": [
+            "Let $x \\in \\mathrm{SetDiff}\\, A\\, B$ and $x \\in B$.",
+            "Since $x \\in \\mathrm{SetDiff}\\, A\\, B$ implies $x \\notin B$, this contradicts $x \\in B$."
+          ],
+          "wholeParagraph": "If $x \\in \\mathrm{SetDiff}\\, A\\, B$ and $x \\in B$, then $x \\notin B$ contradicts $x \\in B$."
+        },
+        {
+          "name": "setDiff_mono_left",
+          "role": "Lemma",
+          "leanHeader": "theorem setDiff_mono_left {A B C : Set α} (hAC : A ⊆ C) : SetDiff A B ⊆ SetDiff C B := by\n  sorry",
+          "referenceLean": "theorem setDiff_mono_left {A B C : Set α} (hAC : A ⊆ C) : SetDiff A B ⊆ SetDiff C B := by\n  intro x hx\n  exact ⟨hAC x hx.left, hx.right⟩",
+          "englishSteps": [
+            "Let $x \\in \\mathrm{SetDiff}\\, A\\, B$, so $x \\in A$ and $x \\notin B$.",
+            "Since $A \\subseteq C$, we have $x \\in C$, and together with $x \\notin B$ this gives $x \\in \\mathrm{SetDiff}\\, C\\, B$."
+          ],
+          "wholeParagraph": "Take $x \\in \\mathrm{SetDiff}\\, A\\, B$. Then $x \\in A$ (hence $x \\in C$ by $A \\subseteq C$) and $x \\notin B$, so $x \\in \\mathrm{SetDiff}\\, C\\, B$."
+        },
+        {
+          "name": "setDiff_inter_eq_empty",
+          "role": "Theorem",
+          "leanHeader": "theorem setDiff_inter_eq_empty (A B : Set α) : SetDiff A B ∩ B = {x | False} := by\n  sorry",
+          "referenceLean": "theorem setDiff_inter_eq_empty (A B : Set α) : SetDiff A B ∩ B = {x | False} := by\n  ext\n  · intro x hx\n    exact setDiff_disjoint_right A B x hx.left hx.right\n  · intro x hx\n    exact False.elim hx",
+          "englishSteps": [
+            "By extensionality, we show both inclusions.",
+            "First, let $x \\in \\mathrm{SetDiff}\\, A\\, B \\cap B$, so $x \\in \\mathrm{SetDiff}\\, A\\, B$ and $x \\in B$. By Lemma `setDiff_disjoint_right`, this yields $\\mathrm{False}$.",
+            "Second, $\\{x \\mid \\mathrm{False}\\} \\subseteq \\mathrm{SetDiff}\\, A\\, B \\cap B$ holds vacuously."
+          ],
+          "wholeParagraph": "We prove $\\mathrm{SetDiff}\\, A\\, B \\cap B = \\emptyset$ by mutual inclusion. If $x \\in \\mathrm{SetDiff}\\, A\\, B \\cap B$, then $x \\in \\mathrm{SetDiff}\\, A\\, B$ and $x \\in B$, which yields a contradiction by Lemma `setDiff_disjoint_right`. Conversely, the empty set is contained in every set vacuously."
+        }
+      ],
+      "fullReferenceLean": "def SetDiff (A B : Set α) : Set α := {x | x ∈ A ∧ x ∉ B}\n\ntheorem setDiff_subset_left (A B : Set α) : SetDiff A B ⊆ A := by\n  intro x hx\n  exact hx.left\n\ntheorem setDiff_disjoint_right (A B : Set α) : ∀ x, x ∈ SetDiff A B → x ∈ B → False := by\n  intro x hxDiff hxB\n  exact hxDiff.right hxB\n\ntheorem setDiff_mono_left {A B C : Set α} (hAC : A ⊆ C) : SetDiff A B ⊆ SetDiff C B := by\n  intro x hx\n  exact ⟨hAC x hx.left, hx.right⟩\n\ntheorem setDiff_inter_eq_empty (A B : Set α) : SetDiff A B ∩ B = {x | False} := by\n  ext\n  · intro x hx\n    exact setDiff_disjoint_right A B x hx.left hx.right\n  · intro x hx\n    exact False.elim hx",
+      "editScenario": {
+        "targetDeclaration": "setDiff_disjoint_right",
+        "editDescription": "Strengthen `setDiff_disjoint_right` into a subset statement `SetDiff A B ∩ B ⊆ {x | False}` so that `setDiff_inter_eq_empty` must update how it invokes `setDiff_disjoint_right`.",
+        "englishEdit": "Replace Lemma `setDiff_disjoint_right` with the inclusion form `SetDiff A B ∩ B ⊆ {x | False}` and update `setDiff_inter_eq_empty` accordingly.",
+        "editedLean": "theorem setDiff_disjoint_right (A B : Set α) : SetDiff A B ∩ B ⊆ {x | False} := by\n  intro x hx\n  exact hx.left.right hx.right",
+        "expectedImpact": "The proof of `setDiff_inter_eq_empty` is invalidated because `setDiff_disjoint_right A B` now has type `SetDiff A B ∩ B ⊆ {x | False}` instead of `∀ x, x ∈ SetDiff A B → x ∈ B → False`, so the first extensionality branch must pass `hx` (or `exact setDiff_disjoint_right A B`) directly.",
+        "repairedFullReferenceLean": "def SetDiff (A B : Set α) : Set α := {x | x ∈ A ∧ x ∉ B}\n\ntheorem setDiff_subset_left (A B : Set α) : SetDiff A B ⊆ A := by\n  intro x hx\n  exact hx.left\n\ntheorem setDiff_disjoint_right (A B : Set α) : SetDiff A B ∩ B ⊆ {x | False} := by\n  intro x hx\n  exact hx.left.right hx.right\n\ntheorem setDiff_mono_left {A B C : Set α} (hAC : A ⊆ C) : SetDiff A B ⊆ SetDiff C B := by\n  intro x hx\n  exact ⟨hAC x hx.left, hx.right⟩\n\ntheorem setDiff_inter_eq_empty (A B : Set α) : SetDiff A B ∩ B = {x | False} := by\n  ext\n  · exact setDiff_disjoint_right A B\n  · intro x hx\n    exact False.elim hx"
+      }
+    },
+    {
+      "id": "doc_02_complement_antitone",
+      "title": "Complements and De Morgan's Law",
+      "description": "Defines set complement Compl, proves antitonicity and double-complement inclusion, then uses antitonicity to prove De Morgan's law for union. Edit scenario generalizes Compl to relative complement RelCompl U A.",
+      "declarations": [
+        {
+          "name": "Compl",
+          "role": "Definition",
+          "leanHeader": "def Compl (A : Set α) : Set α := {x | x ∉ A}",
+          "referenceLean": "def Compl (A : Set α) : Set α := {x | x ∉ A}",
+          "englishSteps": [
+            "Define the complement $\\mathrm{Compl}\\, A$ to be $\\{x \\mid x \\notin A\\}$."
+          ],
+          "wholeParagraph": "Define the complement $\\mathrm{Compl}\\, A$ of $A$ as the set of all elements not belonging to $A$."
+        },
+        {
+          "name": "compl_antitone",
+          "role": "Lemma",
+          "leanHeader": "theorem compl_antitone {A B : Set α} (hAB : A ⊆ B) : Compl B ⊆ Compl A := by\n  sorry",
+          "referenceLean": "theorem compl_antitone {A B : Set α} (hAB : A ⊆ B) : Compl B ⊆ Compl A := by\n  intro x hxNotB hxA\n  exact hxNotB (hAB x hxA)",
+          "englishSteps": [
+            "Let $x \\in \\mathrm{Compl}\\, B$, so $x \\notin B$.",
+            "If $x \\in A$, then $A \\subseteq B$ gives $x \\in B$, contradicting $x \\notin B$. Hence $x \\in \\mathrm{Compl}\\, A$."
+          ],
+          "wholeParagraph": "If $x \\notin B$ and $A \\subseteq B$, then assuming $x \\in A$ yields $x \\in B$, a contradiction; thus $x \\notin A$."
+        },
+        {
+          "name": "subset_compl_compl",
+          "role": "Lemma",
+          "leanHeader": "theorem subset_compl_compl (A : Set α) : A ⊆ Compl (Compl A) := by\n  sorry",
+          "referenceLean": "theorem subset_compl_compl (A : Set α) : A ⊆ Compl (Compl A) := by\n  intro x hxA hxNotA\n  exact hxNotA hxA",
+          "englishSteps": [
+            "Let $x \\in A$. If $x \\in \\mathrm{Compl}\\, A$, then $x \\notin A$, contradicting $x \\in A$. Thus $x \\in \\mathrm{Compl}\\,(\\mathrm{Compl}\\, A)$."
+          ],
+          "wholeParagraph": "For any $x \\in A$, assuming $x \\notin A$ immediately contradicts $x \\in A$, so $x \\in \\mathrm{Compl}\\,(\\mathrm{Compl}\\, A)$."
+        },
+        {
+          "name": "compl_union_eq_inter_compl",
+          "role": "Theorem",
+          "leanHeader": "theorem compl_union_eq_inter_compl (A B : Set α) : Compl (A ∪ B) = Compl A ∩ Compl B := by\n  sorry",
+          "referenceLean": "theorem compl_union_eq_inter_compl (A B : Set α) : Compl (A ∪ B) = Compl A ∩ Compl B := by\n  ext\n  · intro x hx\n    have h1 : Compl (A ∪ B) ⊆ Compl A := compl_antitone (fun y hy => Or.inl hy)\n    have h2 : Compl (A ∪ B) ⊆ Compl B := compl_antitone (fun y hy => Or.inr hy)\n    exact ⟨h1 x hx, h2 x hx⟩\n  · intro x hx hxAB\n    cases hxAB with\n    | inl hxA => exact hx.left hxA\n    | inr hxB => exact hx.right hxB",
+          "englishSteps": [
+            "By extensionality, we prove both inclusions.",
+            "Forward: since $A \\subseteq A \\cup B$ and $B \\subseteq A \\cup B$, Lemma `compl_antitone` gives $\\mathrm{Compl}\\,(A \\cup B) \\subseteq \\mathrm{Compl}\\, A$ and $\\mathrm{Compl}\\,(A \\cup B) \\subseteq \\mathrm{Compl}\\, B$, hence $\\mathrm{Compl}\\,(A \\cup B) \\subseteq \\mathrm{Compl}\\, A \\cap \\mathrm{Compl}\\, B$.",
+            "Backward: if $x \\in \\mathrm{Compl}\\, A \\cap \\mathrm{Compl}\\, B$ and $x \\in A \\cup B$, splitting on $x \\in A \\cup B$ contradicts either $x \\notin A$ or $x \\notin B$."
+          ],
+          "wholeParagraph": "We prove $\\mathrm{Compl}\\,(A \\cup B) = \\mathrm{Compl}\\, A \\cap \\mathrm{Compl}\\, B$ by mutual inclusion. Applying Lemma `compl_antitone` to $A \\subseteq A \\cup B$ and $B \\subseteq A \\cup B$ gives $\\mathrm{Compl}\\,(A \\cup B) \\subseteq \\mathrm{Compl}\\, A \\cap \\mathrm{Compl}\\, B$. Conversely, if $x \\notin A$ and $x \\notin B$, then $x \\in A \\cup B$ leads to a contradiction in either branch."
+        }
+      ],
+      "fullReferenceLean": "def Compl (A : Set α) : Set α := {x | x ∉ A}\n\ntheorem compl_antitone {A B : Set α} (hAB : A ⊆ B) : Compl B ⊆ Compl A := by\n  intro x hxNotB hxA\n  exact hxNotB (hAB x hxA)\n\ntheorem subset_compl_compl (A : Set α) : A ⊆ Compl (Compl A) := by\n  intro x hxA hxNotA\n  exact hxNotA hxA\n\ntheorem compl_union_eq_inter_compl (A B : Set α) : Compl (A ∪ B) = Compl A ∩ Compl B := by\n  ext\n  · intro x hx\n    have h1 : Compl (A ∪ B) ⊆ Compl A := compl_antitone (fun y hy => Or.inl hy)\n    have h2 : Compl (A ∪ B) ⊆ Compl B := compl_antitone (fun y hy => Or.inr hy)\n    exact ⟨h1 x hx, h2 x hx⟩\n  · intro x hx hxAB\n    cases hxAB with\n    | inl hxA => exact hx.left hxA\n    | inr hxB => exact hx.right hxB",
+      "editScenario": {
+        "targetDeclaration": "Compl",
+        "editDescription": "Generalize `Compl (A : Set α)` to a relative complement `Compl (U A : Set α) : Set α := {x | x ∈ U ∧ x ∉ A}` with respect to an ambient set `U`.",
+        "englishEdit": "Replace `Compl A` with the relative complement `Compl U A := {x | x ∈ U ∧ x ∉ A}` and update all dependent lemmas and the main De Morgan theorem.",
+        "editedLean": "def Compl (U A : Set α) : Set α := {x | x ∈ U ∧ x ∉ A}",
+        "expectedImpact": "All three downstream declarations (`compl_antitone`, `subset_compl_compl`, and `compl_union_eq_inter_compl`) are invalidated by the arity and definition change of `Compl`; `subset_compl_compl` now requires `A ⊆ U` as a hypothesis, and the backward proof of De Morgan must also propagate `x ∈ U`.",
+        "repairedFullReferenceLean": "def Compl (U A : Set α) : Set α := {x | x ∈ U ∧ x ∉ A}\n\ntheorem compl_antitone {U A B : Set α} (hAB : A ⊆ B) : Compl U B ⊆ Compl U A := by\n  intro x hx\n  exact ⟨hx.left, fun hxA => hx.right (hAB x hxA)⟩\n\ntheorem subset_compl_compl {U A : Set α} (hAU : A ⊆ U) : A ⊆ Compl U (Compl U A) := by\n  intro x hxA\n  exact ⟨hAU x hxA, fun hxComp => hxComp.right hxA⟩\n\ntheorem compl_union_eq_inter_compl (U A B : Set α) : Compl U (A ∪ B) = Compl U A ∩ Compl U B := by\n  ext\n  · intro x hx\n    have h1 : Compl U (A ∪ B) ⊆ Compl U A := compl_antitone (fun y hy => Or.inl hy)\n    have h2 : Compl U (A ∪ B) ⊆ Compl U B := compl_antitone (fun y hy => Or.inr hy)\n    exact ⟨h1 x hx, h2 x hx⟩\n  · intro x hx\n    refine ⟨hx.left.left, ?_⟩\n    intro hxAB\n    cases hxAB with\n    | inl hxA => exact hx.left.right hxA\n    | inr hxB => exact hx.right.right hxB"
+      }
+    },
+    {
+      "id": "doc_03_disjoint_family",
+      "title": "Disjointness of Sets",
+      "description": "Defines Disjoint, proves symmetry, hereditary downward closure, and preservation under union, then proves Disjoint A B → A ∩ B = ∅. Edit scenario changes the definition of Disjoint to A ∩ B = {x | False}.",
+      "declarations": [
+        {
+          "name": "Disjoint",
+          "role": "Definition",
+          "leanHeader": "def Disjoint (A B : Set α) : Prop := ∀ x, x ∈ A → x ∈ B → False",
+          "referenceLean": "def Disjoint (A B : Set α) : Prop := ∀ x, x ∈ A → x ∈ B → False",
+          "englishSteps": [
+            "Define sets $A$ and $B$ to be disjoint if no element belongs to both $A$ and $B$."
+          ],
+          "wholeParagraph": "Define $\\mathrm{Disjoint}\\, A\\, B$ to mean $\\forall x, x \\in A \\to x \\in B \\to \\mathrm{False}$."
+        },
+        {
+          "name": "disjoint_comm",
+          "role": "Lemma",
+          "leanHeader": "theorem disjoint_comm {A B : Set α} (h : Disjoint A B) : Disjoint B A := by\n  sorry",
+          "referenceLean": "theorem disjoint_comm {A B : Set α} (h : Disjoint A B) : Disjoint B A := by\n  intro x hxB hxA\n  exact h x hxA hxB",
+          "englishSteps": [
+            "Let $x \\in B$ and $x \\in A$. Applying $\\mathrm{Disjoint}\\, A\\, B$ yields a contradiction."
+          ],
+          "wholeParagraph": "If $x \\in B$ and $x \\in A$, then $x$ lies in both $A$ and $B$, contradicting $\\mathrm{Disjoint}\\, A\\, B$."
+        },
+        {
+          "name": "disjoint_of_subset_left",
+          "role": "Lemma",
+          "leanHeader": "theorem disjoint_of_subset_left {A B C : Set α} (hAC : A ⊆ C) (hCB : Disjoint C B) : Disjoint A B := by\n  sorry",
+          "referenceLean": "theorem disjoint_of_subset_left {A B C : Set α} (hAC : A ⊆ C) (hCB : Disjoint C B) : Disjoint A B := by\n  intro x hxA hxB\n  exact hCB x (hAC x hxA) hxB",
+          "englishSteps": [
+            "Let $x \\in A$ and $x \\in B$. Since $A \\subseteq C$, we have $x \\in C$, contradicting $\\mathrm{Disjoint}\\, C\\, B$."
+          ],
+          "wholeParagraph": "Suppose $x \\in A$ and $x \\in B$. Then $x \\in C$ by $A \\subseteq C$, which together with $x \\in B$ contradicts $\\mathrm{Disjoint}\\, C\\, B$."
+        },
+        {
+          "name": "disjoint_union_left",
+          "role": "Lemma",
+          "leanHeader": "theorem disjoint_union_left {A B C : Set α} (hAC : Disjoint A C) (hBC : Disjoint B C) : Disjoint (A ∪ B) C := by\n  sorry",
+          "referenceLean": "theorem disjoint_union_left {A B C : Set α} (hAC : Disjoint A C) (hBC : Disjoint B C) : Disjoint (A ∪ B) C := by\n  intro x hxAB hxC\n  cases hxAB with\n  | inl hxA => exact hAC x hxA hxC\n  | inr hxB => exact hBC x hxB hxC",
+          "englishSteps": [
+            "Let $x \\in A \\cup B$ and $x \\in C$.",
+            "If $x \\in A$, this contradicts $\\mathrm{Disjoint}\\, A\\, C$; if $x \\in B$, this contradicts $\\mathrm{Disjoint}\\, B\\, C$."
+          ],
+          "wholeParagraph": "Given $x \\in A \\cup B$ and $x \\in C$, splitting on $x \\in A \\cup B$ contradicts either $\\mathrm{Disjoint}\\, A\\, C$ or $\\mathrm{Disjoint}\\, B\\, C$."
+        },
+        {
+          "name": "disjoint_inter_eq_empty",
+          "role": "Theorem",
+          "leanHeader": "theorem disjoint_inter_eq_empty {A B : Set α} (h : Disjoint A B) : A ∩ B = {x | False} := by\n  sorry",
+          "referenceLean": "theorem disjoint_inter_eq_empty {A B : Set α} (h : Disjoint A B) : A ∩ B = {x | False} := by\n  ext\n  · intro x hx\n    exact h x hx.left hx.right\n  · intro x hx\n    exact False.elim hx",
+          "englishSteps": [
+            "By extensionality, we prove both inclusions.",
+            "If $x \\in A \\cap B$, then $x \\in A$ and $x \\in B$, which yields $\\mathrm{False}$ by $\\mathrm{Disjoint}\\, A\\, B$.",
+            "Conversely, $\\{x \\mid \\mathrm{False}\\} \\subseteq A \\cap B$ holds vacuously."
+          ],
+          "wholeParagraph": "We prove $A \\cap B = \\emptyset$ by mutual inclusion. Any $x \\in A \\cap B$ contradicts $\\mathrm{Disjoint}\\, A\\, B$, while $\\emptyset \\subseteq A \\cap B$ holds vacuously."
+        }
+      ],
+      "fullReferenceLean": "def Disjoint (A B : Set α) : Prop := ∀ x, x ∈ A → x ∈ B → False\n\ntheorem disjoint_comm {A B : Set α} (h : Disjoint A B) : Disjoint B A := by\n  intro x hxB hxA\n  exact h x hxA hxB\n\ntheorem disjoint_of_subset_left {A B C : Set α} (hAC : A ⊆ C) (hCB : Disjoint C B) : Disjoint A B := by\n  intro x hxA hxB\n  exact hCB x (hAC x hxA) hxB\n\ntheorem disjoint_union_left {A B C : Set α} (hAC : Disjoint A C) (hBC : Disjoint B C) : Disjoint (A ∪ B) C := by\n  intro x hxAB hxC\n  cases hxAB with\n  | inl hxA => exact hAC x hxA hxC\n  | inr hxB => exact hBC x hxB hxC\n\ntheorem disjoint_inter_eq_empty {A B : Set α} (h : Disjoint A B) : A ∩ B = {x | False} := by\n  ext\n  · intro x hx\n    exact h x hx.left hx.right\n  · intro x hx\n    exact False.elim hx",
+      "editScenario": {
+        "targetDeclaration": "Disjoint",
+        "editDescription": "Redefine `Disjoint A B` from `∀ x, x ∈ A → x ∈ B → False` to the set-equality formulation `A ∩ B = {x | False}`.",
+        "englishEdit": "Change the definition of `Disjoint A B` to `A ∩ B = {x | False}` and repair all four dependent proofs.",
+        "editedLean": "def Disjoint (A B : Set α) : Prop := A ∩ B = {x | False}",
+        "expectedImpact": "All four downstream proofs (`disjoint_comm`, `disjoint_of_subset_left`, `disjoint_union_left`, and `disjoint_inter_eq_empty`) break because `Disjoint A B` is now an equality rather than a universal implication; `disjoint_inter_eq_empty` collapses to `exact h`, while the three lemmas must prove set equality via `ext` and rewrite with the hypothesis equalities.",
+        "repairedFullReferenceLean": "def Disjoint (A B : Set α) : Prop := A ∩ B = {x | False}\n\ntheorem disjoint_comm {A B : Set α} (h : Disjoint A B) : Disjoint B A := by\n  ext\n  · intro x hx\n    have hAB : x ∈ A ∩ B := ⟨hx.right, hx.left⟩\n    rw [h] at hAB\n    exact hAB\n  · intro x hx\n    exact False.elim hx\n\ntheorem disjoint_of_subset_left {A B C : Set α} (hAC : A ⊆ C) (hCB : Disjoint C B) : Disjoint A B := by\n  ext\n  · intro x hx\n    have hCBx : x ∈ C ∩ B := ⟨hAC x hx.left, hx.right⟩\n    rw [hCB] at hCBx\n    exact hCBx\n  · intro x hx\n    exact False.elim hx\n\ntheorem disjoint_union_left {A B C : Set α} (hAC : Disjoint A C) (hBC : Disjoint B C) : Disjoint (A ∪ B) C := by\n  ext\n  · intro x hx\n    cases hx.left with\n    | inl hxA =>\n      have hACx : x ∈ A ∩ C := ⟨hxA, hx.right⟩\n      rw [hAC] at hACx\n      exact hACx\n    | inr hxB =>\n      have hBCx : x ∈ B ∩ C := ⟨hxB, hx.right⟩\n      rw [hBC] at hBCx\n      exact hBCx\n  · intro x hx\n    exact False.elim hx\n\ntheorem disjoint_inter_eq_empty {A B : Set α} (h : Disjoint A B) : A ∩ B = {x | False} := by\n  exact h"
+      }
+    },
+    {
+      "id": "doc_04_nonempty_calculus",
+      "title": "Nonemptiness and Set Operations",
+      "description": "Defines Nonempty, proves monotonicity, left-union preservation, and left-intersection projection, then combines them to prove Nonempty (A ∩ B) → Nonempty (A ∪ B). Edit scenario replaces nonempty_inter_left with nonempty_inter_right.",
+      "declarations": [
+        {
+          "name": "Nonempty",
+          "role": "Definition",
+          "leanHeader": "def Nonempty (A : Set α) : Prop := ∃ x, x ∈ A",
+          "referenceLean": "def Nonempty (A : Set α) : Prop := ∃ x, x ∈ A",
+          "englishSteps": [
+            "Define a set $A$ to be nonempty if there exists an element $x \\in A$."
+          ],
+          "wholeParagraph": "Define $\\mathrm{Nonempty}\\, A$ to mean $\\exists x, x \\in A$."
+        },
+        {
+          "name": "nonempty_mono",
+          "role": "Lemma",
+          "leanHeader": "theorem nonempty_mono {A B : Set α} (hAB : A ⊆ B) (hA : Nonempty A) : Nonempty B := by\n  sorry",
+          "referenceLean": "theorem nonempty_mono {A B : Set α} (hAB : A ⊆ B) (hA : Nonempty A) : Nonempty B := by\n  rcases hA with ⟨x, hxA⟩\n  exact ⟨x, hAB x hxA⟩",
+          "englishSteps": [
+            "Choose a witness $x \\in A$. Since $A \\subseteq B$, we have $x \\in B$, so $B$ is nonempty."
+          ],
+          "wholeParagraph": "From a witness $x \\in A$, the inclusion $A \\subseteq B$ gives $x \\in B$, establishing $\\mathrm{Nonempty}\\, B$."
+        },
+        {
+          "name": "nonempty_union_left",
+          "role": "Lemma",
+          "leanHeader": "theorem nonempty_union_left {A B : Set α} (hA : Nonempty A) : Nonempty (A ∪ B) := by\n  sorry",
+          "referenceLean": "theorem nonempty_union_left {A B : Set α} (hA : Nonempty A) : Nonempty (A ∪ B) := by\n  exact nonempty_mono (fun _ hx => Or.inl hx) hA",
+          "englishSteps": [
+            "Since $A \\subseteq A \\cup B$, applying Lemma `nonempty_mono` to $\\mathrm{Nonempty}\\, A$ gives $\\mathrm{Nonempty}\\,(A \\cup B)$."
+          ],
+          "wholeParagraph": "Because $A \\subseteq A \\cup B$, Lemma `nonempty_mono` immediately yields $\\mathrm{Nonempty}\\,(A \\cup B)$ from $\\mathrm{Nonempty}\\, A$."
+        },
+        {
+          "name": "nonempty_inter_left",
+          "role": "Lemma",
+          "leanHeader": "theorem nonempty_inter_left {A B : Set α} (h : Nonempty (A ∩ B)) : Nonempty A := by\n  sorry",
+          "referenceLean": "theorem nonempty_inter_left {A B : Set α} (h : Nonempty (A ∩ B)) : Nonempty A := by\n  have hsub : A ∩ B ⊆ A := fun _ hx => hx.left\n  exact nonempty_mono hsub h",
+          "englishSteps": [
+            "Since $A \\cap B \\subseteq A$, Lemma `nonempty_mono` yields $\\mathrm{Nonempty}\\, A$."
+          ],
+          "wholeParagraph": "Because $A \\cap B \\subseteq A$, Lemma `nonempty_mono` gives $\\mathrm{Nonempty}\\, A$ from $\\mathrm{Nonempty}\\,(A \\cap B)$."
+        },
+        {
+          "name": "nonempty_inter_implies_union",
+          "role": "Theorem",
+          "leanHeader": "theorem nonempty_inter_implies_union {A B : Set α} (h : Nonempty (A ∩ B)) : Nonempty (A ∪ B) := by\n  sorry",
+          "referenceLean": "theorem nonempty_inter_implies_union {A B : Set α} (h : Nonempty (A ∩ B)) : Nonempty (A ∪ B) := by\n  exact nonempty_union_left (nonempty_inter_left h)",
+          "englishSteps": [
+            "From $\\mathrm{Nonempty}\\,(A \\cap B)$, Lemma `nonempty_inter_left` gives $\\mathrm{Nonempty}\\, A$.",
+            "Then Lemma `nonempty_union_left` yields $\\mathrm{Nonempty}\\,(A \\cup B)$."
+          ],
+          "wholeParagraph": "Applying Lemma `nonempty_inter_left` to $\\mathrm{Nonempty}\\,(A \\cap B)$ yields $\\mathrm{Nonempty}\\, A$, and then Lemma `nonempty_union_left` gives $\\mathrm{Nonempty}\\,(A \\cup B)$."
+        }
+      ],
+      "fullReferenceLean": "def Nonempty (A : Set α) : Prop := ∃ x, x ∈ A\n\ntheorem nonempty_mono {A B : Set α} (hAB : A ⊆ B) (hA : Nonempty A) : Nonempty B := by\n  rcases hA with ⟨x, hxA⟩\n  exact ⟨x, hAB x hxA⟩\n\ntheorem nonempty_union_left {A B : Set α} (hA : Nonempty A) : Nonempty (A ∪ B) := by\n  exact nonempty_mono (fun _ hx => Or.inl hx) hA\n\ntheorem nonempty_inter_left {A B : Set α} (h : Nonempty (A ∩ B)) : Nonempty A := by\n  have hsub : A ∩ B ⊆ A := fun _ hx => hx.left\n  exact nonempty_mono hsub h\n\ntheorem nonempty_inter_implies_union {A B : Set α} (h : Nonempty (A ∩ B)) : Nonempty (A ∪ B) := by\n  exact nonempty_union_left (nonempty_inter_left h)",
+      "editScenario": {
+        "targetDeclaration": "nonempty_inter_left",
+        "editDescription": "Replace `nonempty_inter_left` with `nonempty_inter_right {A B : Set α} (h : Nonempty (A ∩ B)) : Nonempty B`, invalidating `nonempty_inter_implies_union`.",
+        "englishEdit": "Change Lemma `nonempty_inter_left` to project onto the right factor (`nonempty_inter_right : Nonempty (A ∩ B) → Nonempty B`) and repair `nonempty_inter_implies_union`.",
+        "editedLean": "theorem nonempty_inter_right {A B : Set α} (h : Nonempty (A ∩ B)) : Nonempty B := by\n  have hsub : A ∩ B ⊆ B := fun _ hx => hx.right\n  exact nonempty_mono hsub h",
+        "expectedImpact": "The main theorem `nonempty_inter_implies_union` fails to elaborate because `nonempty_inter_left` no longer exists (and `nonempty_union_left` expects `Nonempty A`, not `Nonempty B`); repairing it uses `nonempty_mono` on `B ⊆ A ∪ B` together with `nonempty_inter_right h`.",
+        "repairedFullReferenceLean": "def Nonempty (A : Set α) : Prop := ∃ x, x ∈ A\n\ntheorem nonempty_mono {A B : Set α} (hAB : A ⊆ B) (hA : Nonempty A) : Nonempty B := by\n  rcases hA with ⟨x, hxA⟩\n  exact ⟨x, hAB x hxA⟩\n\ntheorem nonempty_union_left {A B : Set α} (hA : Nonempty A) : Nonempty (A ∪ B) := by\n  exact nonempty_mono (fun _ hx => Or.inl hx) hA\n\ntheorem nonempty_inter_right {A B : Set α} (h : Nonempty (A ∩ B)) : Nonempty B := by\n  have hsub : A ∩ B ⊆ B := fun _ hx => hx.right\n  exact nonempty_mono hsub h\n\ntheorem nonempty_inter_implies_union {A B : Set α} (h : Nonempty (A ∩ B)) : Nonempty (A ∪ B) := by\n  exact nonempty_mono (fun _ hx => Or.inr hx) (nonempty_inter_right h)"
+      }
+    }
+  ]
+}

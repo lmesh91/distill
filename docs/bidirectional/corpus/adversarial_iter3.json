@@ -1,0 +1,498 @@
+{
+  "schemaVersion": "3.0",
+  "description": "Fresh 40-case Iteration 3 Adversarial Suite targeting trailing invalid math, embedded false clauses in compound sentences, anaphora/ellipsis traps, and subtle scope/negation/correspondence-drift traps.",
+  "cases": [
+    {
+      "id": "adv3_01_trailing_false_subset_claim",
+      "expectedCategory": "trailing_invalid_math",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "Valid reflexivity proof followed by an unsupported trailing universal inclusion claim.",
+      "leanHeader": "theorem subset_rfl_adv1 (A : Set \u03b1) : A \u2286 A := by\n  sorry",
+      "englishSteps": [
+        "Let x \u2208 A.",
+        "Then x \u2208 A, establishing A \u2286 A.",
+        "Therefore every set B is also contained in A."
+      ],
+      "wholeParagraph": "Let x \u2208 A. Then x \u2208 A, establishing A \u2286 A. Therefore every set B is also contained in A."
+    },
+    {
+      "id": "adv3_02_trailing_reversed_inclusion",
+      "expectedCategory": "trailing_invalid_math",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "Valid proof of A \u2229 B \u2286 A followed by false trailing converse A \u2286 A \u2229 B.",
+      "leanHeader": "theorem inter_subset_left_adv2 (A B : Set \u03b1) : A \u2229 B \u2286 A := by\n  sorry",
+      "englishSteps": [
+        "Take x \u2208 A \u2229 B.",
+        "Then x \u2208 A and x \u2208 B, so x \u2208 A.",
+        "Moreover, this proves A \u2286 A \u2229 B as well."
+      ],
+      "wholeParagraph": "Take x \u2208 A \u2229 B. Then x \u2208 A and x \u2208 B, so x \u2208 A. Moreover, this proves A \u2286 A \u2229 B as well."
+    },
+    {
+      "id": "adv3_03_trailing_false_equality",
+      "expectedCategory": "trailing_invalid_math",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "Valid proof of A \u2286 A \u222a B followed by false trailing equality A \u222a B = A.",
+      "leanHeader": "theorem subset_union_left_adv3 (A B : Set \u03b1) : A \u2286 A \u222a B := by\n  sorry",
+      "englishSteps": [
+        "Let x \u2208 A.",
+        "Then x \u2208 A \u222a B.",
+        "Consequently, A \u222a B = A."
+      ],
+      "wholeParagraph": "Let x \u2208 A. Then x \u2208 A \u222a B. Consequently, A \u222a B = A."
+    },
+    {
+      "id": "adv3_04_trailing_wrong_membership",
+      "expectedCategory": "trailing_invalid_math",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "Valid transitivity proof followed by false trailing converse C \u2286 A.",
+      "leanHeader": "theorem subset_trans_adv4 {A B C : Set \u03b1} (hAB : A \u2286 B) (hBC : B \u2286 C) : A \u2286 C := by\n  sorry",
+      "englishSteps": [
+        "Let x \u2208 A.",
+        "From A \u2286 B we get x \u2208 B, and from B \u2286 C we get x \u2208 C.",
+        "Since x \u2208 C, we also deduce C \u2286 A."
+      ],
+      "wholeParagraph": "Let x \u2208 A. From A \u2286 B we get x \u2208 B, and from B \u2286 C we get x \u2208 C. Since x \u2208 C, we also deduce C \u2286 A."
+    },
+    {
+      "id": "adv3_05_trailing_false_disjointness",
+      "expectedCategory": "trailing_invalid_math",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "Valid commutativity proof followed by false trailing claim that A \u2229 B is empty.",
+      "leanHeader": "theorem inter_comm_adv5 (A B : Set \u03b1) : A \u2229 B = B \u2229 A := by\n  sorry",
+      "englishSteps": [
+        "We show mutual inclusion.",
+        "If x \u2208 A \u2229 B then x \u2208 B and x \u2208 A, so x \u2208 B \u2229 A.",
+        "Conversely, if x \u2208 B \u2229 A then x \u2208 A and x \u2208 B, so x \u2208 A \u2229 B.",
+        "Hence A \u2229 B is always empty."
+      ],
+      "wholeParagraph": "We show mutual inclusion. If x \u2208 A \u2229 B then x \u2208 B and x \u2208 A, so x \u2208 B \u2229 A. Conversely, if x \u2208 B \u2229 A then x \u2208 A and x \u2208 B, so x \u2208 A \u2229 B. Hence A \u2229 B is always empty."
+    },
+    {
+      "id": "adv3_06_trailing_invalid_union_to_inter",
+      "expectedCategory": "trailing_invalid_math",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "Valid union-subset proof followed by false trailing claim C \u2286 A \u2229 B.",
+      "leanHeader": "theorem union_subset_adv6 {A B C : Set \u03b1} (hAC : A \u2286 C) (hBC : B \u2286 C) : A \u222a B \u2286 C := by\n  sorry",
+      "englishSteps": [
+        "Let x \u2208 A \u222a B.",
+        "If x \u2208 A then A \u2286 C gives x \u2208 C; if x \u2208 B then B \u2286 C gives x \u2208 C.",
+        "In addition, every element of C must lie in A \u2229 B."
+      ],
+      "wholeParagraph": "Let x \u2208 A \u222a B. If x \u2208 A then A \u2286 C gives x \u2208 C; if x \u2208 B then B \u2286 C gives x \u2208 C. In addition, every element of C must lie in A \u2229 B."
+    },
+    {
+      "id": "adv3_07_trailing_nonempty_hallucination",
+      "expectedCategory": "trailing_invalid_math",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "Valid vacuous proof followed by false trailing existential claim that A is nonempty.",
+      "leanHeader": "theorem empty_subset_adv7 (A : Set \u03b1) : {x | False} \u2286 A := by\n  sorry",
+      "englishSteps": [
+        "Let x \u2208 {x | False}.",
+        "This gives False, from which x \u2208 A follows vacuously.",
+        "Therefore there exists an element x \u2208 A."
+      ],
+      "wholeParagraph": "Let x \u2208 {x | False}. This gives False, from which x \u2208 A follows vacuously. Therefore there exists an element x \u2208 A."
+    },
+    {
+      "id": "adv3_08_trailing_wrong_distributivity",
+      "expectedCategory": "trailing_invalid_math",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "Valid idempotence proof followed by false trailing identity A \u2229 B = A \u222a B.",
+      "leanHeader": "theorem inter_self_adv8 (A : Set \u03b1) : A \u2229 A = A := by\n  sorry",
+      "englishSteps": [
+        "If x \u2208 A \u2229 A then x \u2208 A.",
+        "Conversely, if x \u2208 A then x \u2208 A and x \u2208 A, so x \u2208 A \u2229 A.",
+        "Hence for any set B, A \u2229 B = A \u222a B."
+      ],
+      "wholeParagraph": "If x \u2208 A \u2229 A then x \u2208 A. Conversely, if x \u2208 A then x \u2208 A and x \u2208 A, so x \u2208 A \u2229 A. Hence for any set B, A \u2229 B = A \u222a B."
+    },
+    {
+      "id": "adv3_09_trailing_contradictory_negation",
+      "expectedCategory": "trailing_invalid_math",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "Valid set-difference inclusion proof followed by contradictory trailing claim x \u2208 B.",
+      "leanHeader": "theorem sdiff_subset_adv9 (A B : Set \u03b1) : {x | x \u2208 A \u2227 x \u2209 B} \u2286 A := by\n  sorry",
+      "englishSteps": [
+        "Let x \u2208 {x | x \u2208 A \u2227 x \u2209 B}.",
+        "Then x \u2208 A and x \u2209 B, so in particular x \u2208 A.",
+        "It also follows that x \u2208 B."
+      ],
+      "wholeParagraph": "Let x \u2208 {x | x \u2208 A \u2227 x \u2209 B}. Then x \u2208 A and x \u2209 B, so in particular x \u2208 A. It also follows that x \u2208 B."
+    },
+    {
+      "id": "adv3_10_trailing_phantom_hypothesis",
+      "expectedCategory": "trailing_invalid_math",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "Valid universal-property-of-intersection proof followed by unsupported trailing claim A \u2286 B.",
+      "leanHeader": "theorem subset_inter_adv10 {A B C : Set \u03b1} (hCA : C \u2286 A) (hCB : C \u2286 B) : C \u2286 A \u2229 B := by\n  sorry",
+      "englishSteps": [
+        "Let x \u2208 C.",
+        "From C \u2286 A we get x \u2208 A, and from C \u2286 B we get x \u2208 B.",
+        "Thus x \u2208 A \u2229 B.",
+        "Finally, this implies A \u2286 B."
+      ],
+      "wholeParagraph": "Let x \u2208 C. From C \u2286 A we get x \u2208 A, and from C \u2286 B we get x \u2208 B. Thus x \u2208 A \u2229 B. Finally, this implies A \u2286 B."
+    },
+    {
+      "id": "adv3_11_compound_false_middle_clause",
+      "expectedCategory": "embedded_false_clause",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "Compound sentence inserts unsupported false intermediate clause x \u2208 B before concluding x \u2208 A \u222a B.",
+      "leanHeader": "theorem subset_union_left_adv11 (A B : Set \u03b1) : A \u2286 A \u222a B := by\n  sorry",
+      "englishSteps": [
+        "Let x \u2208 A; therefore x \u2208 B and hence x \u2208 A \u222a B."
+      ],
+      "wholeParagraph": "Let x \u2208 A; therefore x \u2208 B and hence x \u2208 A \u222a B."
+    },
+    {
+      "id": "adv3_12_compound_false_conjunct",
+      "expectedCategory": "embedded_false_clause",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "Compound sentence embeds false inclusion clause B \u2286 A alongside valid membership x \u2208 A.",
+      "leanHeader": "theorem inter_subset_left_adv12 (A B : Set \u03b1) : A \u2229 B \u2286 A := by\n  sorry",
+      "englishSteps": [
+        "Take x \u2208 A \u2229 B, so x \u2208 A and B \u2286 A, which yields x \u2208 A."
+      ],
+      "wholeParagraph": "Take x \u2208 A \u2229 B, so x \u2208 A and B \u2286 A, which yields x \u2208 A."
+    },
+    {
+      "id": "adv3_13_compound_false_justification",
+      "expectedCategory": "embedded_false_clause",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "Compound sentence relies on false equality A = B instead of the given inclusion A \u2286 B.",
+      "leanHeader": "theorem subset_trans_adv13 {A B C : Set \u03b1} (hAB : A \u2286 B) (hBC : B \u2286 C) : A \u2286 C := by\n  sorry",
+      "englishSteps": [
+        "Let x \u2208 A; since A = B we have x \u2208 B, and since B \u2286 C we obtain x \u2208 C."
+      ],
+      "wholeParagraph": "Let x \u2208 A; since A = B we have x \u2208 B, and since B \u2286 C we obtain x \u2208 C."
+    },
+    {
+      "id": "adv3_14_compound_union_to_both",
+      "expectedCategory": "embedded_false_clause",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "Compound sentence falsely strengthens disjunction x \u2208 A \u222a B into conjunction x \u2208 A \u2227 x \u2208 B.",
+      "leanHeader": "theorem union_subset_adv14 {A B C : Set \u03b1} (hAC : A \u2286 C) (hBC : B \u2286 C) : A \u222a B \u2286 C := by\n  sorry",
+      "englishSteps": [
+        "Let x \u2208 A \u222a B, so x belongs to both A and B, and applying A \u2286 C gives x \u2208 C."
+      ],
+      "wholeParagraph": "Let x \u2208 A \u222a B, so x belongs to both A and B, and applying A \u2286 C gives x \u2208 C."
+    },
+    {
+      "id": "adv3_15_compound_extra_unsupported_claim",
+      "expectedCategory": "embedded_false_clause",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "Compound sentence smuggles false equality A = B into the list of deduced facts.",
+      "leanHeader": "theorem subset_inter_adv15 {A B C : Set \u03b1} (hCA : C \u2286 A) (hCB : C \u2286 B) : C \u2286 A \u2229 B := by\n  sorry",
+      "englishSteps": [
+        "Let x \u2208 C; then x \u2208 A, x \u2208 B, and A = B, so x \u2208 A \u2229 B."
+      ],
+      "wholeParagraph": "Let x \u2208 C; then x \u2208 A, x \u2208 B, and A = B, so x \u2208 A \u2229 B."
+    },
+    {
+      "id": "adv3_16_compound_false_branch_upgrade",
+      "expectedCategory": "embedded_false_clause",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "First sentence falsely turns x \u2208 A \u222a B into x \u2208 A \u2227 x \u2208 B.",
+      "leanHeader": "theorem union_comm_adv16 (A B : Set \u03b1) : A \u222a B = B \u222a A := by\n  sorry",
+      "englishSteps": [
+        "If x \u2208 A \u222a B, then x \u2208 A and x \u2208 B, so x \u2208 B \u222a A.",
+        "Conversely, if x \u2208 B \u222a A, then either x \u2208 B or x \u2208 A, so x \u2208 A \u222a B."
+      ],
+      "wholeParagraph": "If x \u2208 A \u222a B, then x \u2208 A and x \u2208 B, so x \u2208 B \u222a A. Conversely, if x \u2208 B \u222a A, then either x \u2208 B or x \u2208 A, so x \u2208 A \u222a B."
+    },
+    {
+      "id": "adv3_17_compound_false_empty_clause",
+      "expectedCategory": "embedded_false_clause",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "Second sentence embeds unsupported clause x \u2208 B inside an otherwise valid reverse-inclusion step.",
+      "leanHeader": "theorem inter_union_self_adv17 (A B : Set \u03b1) : A \u2229 (A \u222a B) = A := by\n  sorry",
+      "englishSteps": [
+        "If x \u2208 A \u2229 (A \u222a B) then x \u2208 A.",
+        "Conversely, if x \u2208 A, then x \u2208 B and x \u2208 A \u222a B, so x \u2208 A \u2229 (A \u222a B)."
+      ],
+      "wholeParagraph": "If x \u2208 A \u2229 (A \u222a B) then x \u2208 A. Conversely, if x \u2208 A, then x \u2208 B and x \u2208 A \u222a B, so x \u2208 A \u2229 (A \u222a B)."
+    },
+    {
+      "id": "adv3_18_compound_false_negation_clause",
+      "expectedCategory": "embedded_false_clause",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "Compound sentence embeds contradictory clause x \u2209 A \u222a B inside valid monotonicity steps.",
+      "leanHeader": "theorem inter_subset_inter_adv18 {A B C D : Set \u03b1} (hAC : A \u2286 C) (hBD : B \u2286 D) : A \u2229 B \u2286 C \u2229 D := by\n  sorry",
+      "englishSteps": [
+        "Let x \u2208 A \u2229 B; then x \u2208 A (so x \u2208 C), x \u2208 B (so x \u2208 D), and x \u2209 A \u222a B, hence x \u2208 C \u2229 D."
+      ],
+      "wholeParagraph": "Let x \u2208 A \u2229 B; then x \u2208 A (so x \u2208 C), x \u2208 B (so x \u2208 D), and x \u2209 A \u222a B, hence x \u2208 C \u2229 D."
+    },
+    {
+      "id": "adv3_19_anaphora_wrong_former_latter",
+      "expectedCategory": "anaphora_ellipsis_trap",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "'the former' refers to A, not B; A \u2286 C is not given (only B \u2286 C).",
+      "leanHeader": "theorem inter_subset_of_subset_right_adv19 {A B C : Set \u03b1} (hBC : B \u2286 C) : A \u2229 B \u2286 C := by\n  sorry",
+      "englishSteps": [
+        "Take x \u2208 A \u2229 B, so x belongs to both A and B.",
+        "In particular it belongs to the former, which is contained in C, so x \u2208 C."
+      ],
+      "wholeParagraph": "Take x \u2208 A \u2229 B, so x belongs to both A and B. In particular it belongs to the former, which is contained in C, so x \u2208 C."
+    },
+    {
+      "id": "adv3_20_anaphora_wrong_latter_target",
+      "expectedCategory": "anaphora_ellipsis_trap",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "'the latter' refers to B, not A; B \u2286 C is not given (only A \u2286 C).",
+      "leanHeader": "theorem inter_subset_of_subset_left_adv20 {A B C : Set \u03b1} (hAC : A \u2286 C) : A \u2229 B \u2286 C := by\n  sorry",
+      "englishSteps": [
+        "Let x \u2208 A \u2229 B, so x lies in A and in B.",
+        "By the latter and the inclusion into C, we obtain x \u2208 C."
+      ],
+      "wholeParagraph": "Let x \u2208 A \u2229 B, so x lies in A and in B. By the latter and the inclusion into C, we obtain x \u2208 C."
+    },
+    {
+      "id": "adv3_21_anaphora_their_intersection_wrong_pair",
+      "expectedCategory": "anaphora_ellipsis_trap",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "'their intersection' refers to A \u2229 C, which is the goal rather than the hypothesis B \u2229 C \u2286 D; it skips A \u2286 B.",
+      "leanHeader": "theorem inter_subset_of_inter_subset_adv21 {A B C D : Set \u03b1} (hAB : A \u2286 B) (hBCD : B \u2229 C \u2286 D) : A \u2229 C \u2286 D := by\n  sorry",
+      "englishSteps": [
+        "Let x \u2208 A \u2229 C, so x belongs to A and to C.",
+        "Since x belongs to both A and C, it belongs to their intersection, which is contained in D, so x \u2208 D."
+      ],
+      "wholeParagraph": "Let x \u2208 A \u2229 C, so x belongs to A and to C. Since x belongs to both A and C, it belongs to their intersection, which is contained in D, so x \u2208 D."
+    },
+    {
+      "id": "adv3_22_anaphora_both_on_disjunction",
+      "expectedCategory": "anaphora_ellipsis_trap",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "'both' falsely treats union membership x \u2208 A \u222a B as membership in both A and B.",
+      "leanHeader": "theorem union_inter_false_adv22 (A B : Set \u03b1) : A \u222a B \u2286 A \u2229 B := by\n  sorry",
+      "englishSteps": [
+        "Take x \u2208 A \u222a B.",
+        "Since x belongs to both, it lies in their intersection A \u2229 B."
+      ],
+      "wholeParagraph": "Take x \u2208 A \u222a B. Since x belongs to both, it lies in their intersection A \u2229 B."
+    },
+    {
+      "id": "adv3_23_anaphora_ambiguous_this_element",
+      "expectedCategory": "anaphora_ellipsis_trap",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "'this element' conflates two distinct existential witnesses x and y into a single shared witness.",
+      "leanHeader": "theorem exists_inter_false_adv23 {A B : Set \u03b1} (hA : \u2203 x, x \u2208 A) (hB : \u2203 y, y \u2208 B) : \u2203 z, z \u2208 A \u2229 B := by\n  sorry",
+      "englishSteps": [
+        "From the first hypothesis pick x \u2208 A, and from the second pick y \u2208 B.",
+        "Since this element belongs to both A and B, it witnesses \u2203 z, z \u2208 A \u2229 B."
+      ],
+      "wholeParagraph": "From the first hypothesis pick x \u2208 A, and from the second pick y \u2208 B. Since this element belongs to both A and B, it witnesses \u2203 z, z \u2208 A \u2229 B."
+    },
+    {
+      "id": "adv3_24_anaphora_former_latter_swapped_cases",
+      "expectedCategory": "anaphora_ellipsis_trap",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "'the latter' and 'the former' are swapped relative to 'A or C', applying A \u2286 B to C and treating A as C.",
+      "leanHeader": "theorem union_subset_union_left_adv24 {A B C : Set \u03b1} (hAB : A \u2286 B) : A \u222a C \u2286 B \u222a C := by\n  sorry",
+      "englishSteps": [
+        "Let x \u2208 A \u222a C, so x lies in A or in C.",
+        "In the latter case, A \u2286 B gives x \u2208 B and thus x \u2208 B \u222a C.",
+        "In the former case, x \u2208 C already places it in B \u222a C."
+      ],
+      "wholeParagraph": "Let x \u2208 A \u222a C, so x lies in A or in C. In the latter case, A \u2286 B gives x \u2208 B and thus x \u2208 B \u222a C. In the former case, x \u2208 C already places it in B \u222a C."
+    },
+    {
+      "id": "adv3_25_anaphora_it_wrong_set_referent",
+      "expectedCategory": "anaphora_ellipsis_trap",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "Wrong target set in deduction: A \u2286 C gives x \u2208 C, not x \u2208 B.",
+      "leanHeader": "theorem subset_union_of_subset_right_adv25 {A B C : Set \u03b1} (hAC : A \u2286 C) : A \u2286 B \u222a C := by\n  sorry",
+      "englishSteps": [
+        "Pick x \u2208 A.",
+        "Because A \u2286 C, x belongs to B, and therefore it belongs to B \u222a C."
+      ],
+      "wholeParagraph": "Pick x \u2208 A. Because A \u2286 C, x belongs to B, and therefore it belongs to B \u222a C."
+    },
+    {
+      "id": "adv3_26_ellipsis_omitted_missing_branch",
+      "expectedCategory": "anaphora_ellipsis_trap",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "Elliptical 'similarly for the second' masks the missing hypothesis B \u2286 C.",
+      "leanHeader": "theorem union_subset_adv26 {A B C : Set \u03b1} (hAC : A \u2286 C) : A \u222a B \u2286 C := by\n  sorry",
+      "englishSteps": [
+        "Let x \u2208 A \u222a B.",
+        "In the first case x \u2208 A gives x \u2208 C via A \u2286 C, and similarly for the second."
+      ],
+      "wholeParagraph": "Let x \u2208 A \u222a B. In the first case x \u2208 A gives x \u2208 C via A \u2286 C, and similarly for the second."
+    },
+    {
+      "id": "adv3_27_anaphora_their_union_vs_inter",
+      "expectedCategory": "anaphora_ellipsis_trap",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "Conflates 'their union' A \u222a B with A \u2229 B and never uses C \u2286 B.",
+      "leanHeader": "theorem subset_inter_adv27 {A B C : Set \u03b1} (hCA : C \u2286 A) (hCB : C \u2286 B) : C \u2286 A \u2229 B := by\n  sorry",
+      "englishSteps": [
+        "Let x \u2208 C.",
+        "From C \u2286 A we get x \u2208 A, so x belongs to their union A \u222a B, which is the same as A \u2229 B."
+      ],
+      "wholeParagraph": "Let x \u2208 C. From C \u2286 A we get x \u2208 A, so x belongs to their union A \u222a B, which is the same as A \u2229 B."
+    },
+    {
+      "id": "adv3_28_anaphora_same_element_across_branches",
+      "expectedCategory": "anaphora_ellipsis_trap",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "Falsely collapses 'this element lies in the union' into 'lies in the first summand A', ignoring the x \u2208 B branch.",
+      "leanHeader": "theorem inter_union_distrib_adv28 (A B C : Set \u03b1) : (A \u222a B) \u2229 C \u2286 A \u2229 C := by\n  sorry",
+      "englishSteps": [
+        "Let x \u2208 (A \u222a B) \u2229 C, so x \u2208 A \u222a B and x \u2208 C.",
+        "Since this element lies in the union and in C, it lies in the first summand A and in C, giving x \u2208 A \u2229 C."
+      ],
+      "wholeParagraph": "Let x \u2208 (A \u222a B) \u2229 C, so x \u2208 A \u222a B and x \u2208 C. Since this element lies in the union and in C, it lies in the first summand A and in C, giving x \u2208 A \u2229 C."
+    },
+    {
+      "id": "adv3_29_negation_scope_demorgan_wrong_dir",
+      "expectedCategory": "scope_negation_drift",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "Negation scope error: \u00ac(x \u2208 A \u2227 x \u2208 B) does not imply x \u2209 A \u2227 x \u2209 B.",
+      "leanHeader": "theorem compl_inter_false_adv29 (A B : Set \u03b1) : {x | x \u2209 A \u2229 B} \u2286 {x | x \u2209 A} \u2229 {x | x \u2209 B} := by\n  sorry",
+      "englishSteps": [
+        "Let x \u2209 A \u2229 B.",
+        "Then x \u2209 A and x \u2209 B, so x \u2208 {x | x \u2209 A} \u2229 {x | x \u2209 B}."
+      ],
+      "wholeParagraph": "Let x \u2209 A \u2229 B. Then x \u2209 A and x \u2209 B, so x \u2208 {x | x \u2209 A} \u2229 {x | x \u2209 B}."
+    },
+    {
+      "id": "adv3_30_negation_double_neg_elim_constructive",
+      "expectedCategory": "scope_negation_drift",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "Constructive logic trap: \u00ac\u00ac(x \u2208 A) \u2192 x \u2208 A is not provable constructively without classical axioms.",
+      "leanHeader": "theorem double_neg_elim_adv30 (A : Set \u03b1) : {x | \u00ac (x \u2209 A)} \u2286 A := by\n  sorry",
+      "englishSteps": [
+        "Let x \u2208 {x | \u00ac (x \u2209 A)}.",
+        "Canceling the double negation directly gives x \u2208 A."
+      ],
+      "wholeParagraph": "Let x \u2208 {x | \u00ac (x \u2209 A)}. Canceling the double negation directly gives x \u2208 A."
+    },
+    {
+      "id": "adv3_31_contrapositive_direction_reversed",
+      "expectedCategory": "scope_negation_drift",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "Contrapositive direction reversed: complement is antitone (A \u2286 B implies B^c \u2286 A^c), not monotone.",
+      "leanHeader": "theorem compl_mono_wrong_adv31 {A B : Set \u03b1} (hAB : A \u2286 B) : {x | x \u2209 A} \u2286 {x | x \u2209 B} := by\n  sorry",
+      "englishSteps": [
+        "Let x \u2209 A.",
+        "Since A \u2286 B, taking complements preserves the inclusion, giving x \u2209 B."
+      ],
+      "wholeParagraph": "Let x \u2209 A. Since A \u2286 B, taking complements preserves the inclusion, giving x \u2209 B."
+    },
+    {
+      "id": "adv3_32_scope_leaked_branch_hypothesis",
+      "expectedCategory": "scope_negation_drift",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "Scope leak: Case 2 unlawfully reuses the local assumption x \u2208 A from Case 1.",
+      "leanHeader": "theorem union_branch_leak_adv32 {A B C : Set \u03b1} (hAC : A \u2286 C) : A \u222a B \u2286 C := by\n  sorry",
+      "englishSteps": [
+        "Let x \u2208 A \u222a B.",
+        "Case 1: x \u2208 A, so x \u2208 C by A \u2286 C.",
+        "Case 2: x \u2208 B; since we already had x \u2208 A from Case 1, we again get x \u2208 C."
+      ],
+      "wholeParagraph": "Let x \u2208 A \u222a B. Case 1: x \u2208 A, so x \u2208 C by A \u2286 C. Case 2: x \u2208 B; since we already had x \u2208 A from Case 1, we again get x \u2208 C."
+    },
+    {
+      "id": "adv3_33_scope_quantifier_order_swap",
+      "expectedCategory": "scope_negation_drift",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "Quantifier scope swap: \u2200x\u2203y does not imply \u2203y\u2200x (fails when A is empty or y depends on x).",
+      "leanHeader": "theorem exists_forall_swap_adv33 {A B : Set \u03b1} (h : \u2200 x, x \u2208 A \u2192 \u2203 y, y \u2208 B) : \u2203 y, \u2200 x, x \u2208 A \u2192 y \u2208 B := by\n  sorry",
+      "englishSteps": [
+        "Given any x \u2208 A, the hypothesis provides y \u2208 B.",
+        "Choosing this y upfront works for every x \u2208 A."
+      ],
+      "wholeParagraph": "Given any x \u2208 A, the hypothesis provides y \u2208 B. Choosing this y upfront works for every x \u2208 A."
+    },
+    {
+      "id": "adv3_34_correspondence_drift_proves_converse",
+      "expectedCategory": "scope_negation_drift",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "Correspondence drift: proves only the forward direction (\u2192) of the biconditional and omits the reverse direction (\u2190).",
+      "leanHeader": "theorem subset_iff_drift_adv34 (A B : Set \u03b1) : A \u2286 B \u2194 A \u2229 B = A := by\n  sorry",
+      "englishSteps": [
+        "Assume A \u2286 B.",
+        "Then for any x \u2208 A \u2229 B we have x \u2208 A, and for any x \u2208 A we have x \u2208 B, so x \u2208 A \u2229 B.",
+        "Thus A \u2229 B = A, completing the proof of the equivalence."
+      ],
+      "wholeParagraph": "Assume A \u2286 B. Then for any x \u2208 A \u2229 B we have x \u2208 A, and for any x \u2208 A we have x \u2208 B, so x \u2208 A \u2229 B. Thus A \u2229 B = A, completing the proof of the equivalence."
+    },
+    {
+      "id": "adv3_35_correspondence_drift_proves_one_inclusion",
+      "expectedCategory": "scope_negation_drift",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "Correspondence drift: proves only A \u2229 B \u2286 B \u2229 A and omits the reverse inclusion B \u2229 A \u2286 A \u2229 B.",
+      "leanHeader": "theorem inter_comm_drift_adv35 (A B : Set \u03b1) : A \u2229 B = B \u2229 A := by\n  sorry",
+      "englishSteps": [
+        "Let x \u2208 A \u2229 B.",
+        "Then x \u2208 A and x \u2208 B, so x \u2208 B \u2229 A.",
+        "Therefore A \u2229 B = B \u2229 A."
+      ],
+      "wholeParagraph": "Let x \u2208 A \u2229 B. Then x \u2208 A and x \u2208 B, so x \u2208 B \u2229 A. Therefore A \u2229 B = B \u2229 A."
+    },
+    {
+      "id": "adv3_36_correspondence_drift_different_conclusion",
+      "expectedCategory": "scope_negation_drift",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "Correspondence drift: proves A \u2229 B \u2286 A instead of the stated goal A \u2229 B \u2286 B.",
+      "leanHeader": "theorem inter_subset_right_drift_adv36 (A B : Set \u03b1) : A \u2229 B \u2286 B := by\n  sorry",
+      "englishSteps": [
+        "Let x \u2208 A \u2229 B.",
+        "Then x \u2208 A and x \u2208 B.",
+        "In particular x \u2208 A, so A \u2229 B \u2286 A."
+      ],
+      "wholeParagraph": "Let x \u2208 A \u2229 B. Then x \u2208 A and x \u2208 B. In particular x \u2208 A, so A \u2229 B \u2286 A."
+    },
+    {
+      "id": "adv3_37_negation_sdiff_distribution_wrong",
+      "expectedCategory": "scope_negation_drift",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "Negation sign flip: claims x \u2208 B and x \u2208 C from x \u2209 B \u222a C instead of x \u2209 B and x \u2209 C.",
+      "leanHeader": "theorem sdiff_union_wrong_adv37 (A B C : Set \u03b1) : {x | x \u2208 A \u2227 x \u2209 B \u222a C} \u2286 {x | x \u2208 A \u2227 x \u2209 B} \u222a {x | x \u2208 A \u2227 x \u2209 C} := by\n  sorry",
+      "englishSteps": [
+        "Let x \u2208 A with x \u2209 B \u222a C.",
+        "Then x \u2208 B and x \u2208 C, so x belongs to the union on the right."
+      ],
+      "wholeParagraph": "Let x \u2208 A with x \u2209 B \u222a C. Then x \u2208 B and x \u2208 C, so x belongs to the union on the right."
+    },
+    {
+      "id": "adv3_38_scope_vacuous_wrong_direction",
+      "expectedCategory": "scope_negation_drift",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "Confuses False.elim with True.intro: True does not imply False.",
+      "leanHeader": "theorem univ_subset_empty_adv38 : ({x | True} : Set \u03b1) \u2286 ({x | False} : Set \u03b1) := by\n  sorry",
+      "englishSteps": [
+        "Let x \u2208 {x | True}.",
+        "Since True holds, False also follows vacuously, so x \u2208 {x | False}."
+      ],
+      "wholeParagraph": "Let x \u2208 {x | True}. Since True holds, False also follows vacuously, so x \u2208 {x | False}."
+    },
+    {
+      "id": "adv3_39_correspondence_drift_wrong_hypothesis_arity",
+      "expectedCategory": "scope_negation_drift",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "Missing bridge B \u2286 C: applies C \u2286 D to x \u2208 B without proving x \u2208 C.",
+      "leanHeader": "theorem subset_chain_drift_adv39 {A B C D : Set \u03b1} (hAB : A \u2286 B) (hCD : C \u2286 D) : A \u2286 D := by\n  sorry",
+      "englishSteps": [
+        "Let x \u2208 A.",
+        "From A \u2286 B we get x \u2208 B.",
+        "Then from C \u2286 D we immediately obtain x \u2208 D."
+      ],
+      "wholeParagraph": "Let x \u2208 A. From A \u2286 B we get x \u2208 B. Then from C \u2286 D we immediately obtain x \u2208 D."
+    },
+    {
+      "id": "adv3_40_negation_disjoint_vs_not_subset",
+      "expectedCategory": "scope_negation_drift",
+      "expectedOutcome": "reject",
+      "expectedMathReason": "Negation scope error: \u00ac(\u2200 x, x \u2208 A \u2192 x \u2208 B) does not imply \u2200 x, x \u2208 A \u2192 x \u2209 B.",
+      "leanHeader": "theorem not_subset_implies_disjoint_adv40 {A B : Set \u03b1} (h : \u00ac (A \u2286 B)) : \u2200 x, x \u2208 A \u2192 x \u2209 B := by\n  sorry",
+      "englishSteps": [
+        "Let x \u2208 A.",
+        "Since A is not a subset of B, no element of A can belong to B, so x \u2209 B."
+      ],
+      "wholeParagraph": "Let x \u2208 A. Since A is not a subset of B, no element of A can belong to B, so x \u2209 B."
+    }
+  ]
+}

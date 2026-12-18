@@ -9,6 +9,7 @@
 		type ApplyEnglishStepParams,
 		type ApplyEnglishStepResult,
 		type AtomInfo,
+		type AuthoredOverlay,
 		type ComposeDeclParams,
 		type ComposeDeclResult,
 		type SuggestEnglishResult,
@@ -41,9 +42,11 @@
 		onscrollline,
 		onhoverContext,
 		onleaveContext,
+		onuseredit,
 		showContextHover = false,
 		highlightedSpans = [],
 		lockedLines = [],
+		authoredOverlays = [],
 		titleBar
 	}: {
 		value?: string;
@@ -51,6 +54,8 @@
 		lockedLines?: number[];
 		/** Spans highlighted from the English proof view (hover/selection). */
 		highlightedSpans?: RpcSpan[];
+		/** Optional English-authored step overlays forwarded to `Distill.inspect` and `Distill.expandStep`. */
+		authoredOverlays?: AuthoredOverlay[];
 		// shown on the right of the editor's title bar, e.g. the save status
 		titleBar?: Snippet;
 		onstatus?: (status: string) => void;
@@ -61,6 +66,9 @@
 		onscrollline?: (line: number) => void;
 		onhoverContext?: (req: ContextHoverRequest) => void;
 		onleaveContext?: () => void;
+		onuseredit?: (
+			ranges: Array<{ startLine: number; endLine: number; newLineCount: number }>
+		) => void;
 		showContextHover?: boolean;
 	} = $props();
 
@@ -72,6 +80,7 @@
 	let localDiagnostics = $state<Diagnostic[]>([]);
 	let diagJumpIndex = 0;
 	let suppressScrollEmitUntil = 0;
+	let applyingExternalValue = false;
 	let hoverBoundary = $state<{ top: number; line: number } | null>(null);
 	let lastHoveredLine = -1;
 	const NON_PROOF_ROLES = new Set([
@@ -229,6 +238,9 @@
 			}
 		);
 		runtime = client;
+		if (authoredOverlays.length > 0) {
+			client.setAuthoredOverlays(authoredOverlays);
+		}
 
 		const doc = Text.of(value.split('\n'));
 		const start = nearestFreeLine(1, 1, doc.lines, new Set(lockedLines));
@@ -265,6 +277,21 @@
 						proofStateLines = new Set();
 						value = update.state.doc.toString();
 						client.update(value);
+						if (!applyingExternalValue && onuseredit) {
+							const ranges: Array<{ startLine: number; endLine: number; newLineCount: number }> = [];
+							update.changes.iterChanges((fromA, toA, fromB, toB) => {
+								const startLine = update.startState.doc.lineAt(fromA).number - 1;
+								const endLine = update.startState.doc.lineAt(toA).number - 1;
+								const newStartLine = update.state.doc.lineAt(fromB).number - 1;
+								const newEndLine = update.state.doc.lineAt(toB).number - 1;
+								ranges.push({
+									startLine,
+									endLine,
+									newLineCount: Math.max(1, newEndLine - newStartLine + 1)
+								});
+							});
+							if (ranges.length > 0) onuseredit(ranges);
+						}
 					}
 					if (update.selectionSet || update.docChanged) {
 						emitCursor(update.state);
@@ -472,6 +499,10 @@
 			: Promise.resolve(null);
 	}
 
+	export function isConnected(): boolean {
+		return runtime ? runtime.isConnected() : false;
+	}
+
 	export function composeEnglishDecl(params: ComposeDeclParams): Promise<ComposeDeclResult | null> {
 		return runtime ? runtime.composeEnglishDecl(params) : Promise.resolve(null);
 	}
@@ -483,16 +514,27 @@
 		if (editor && nextValue !== editor.state.doc.toString()) {
 			proofStateLines = new Set();
 			clearHoverBoundary(false);
-			editor.dispatch({
-				changes: { from: 0, to: editor.state.doc.length, insert: nextValue },
-				effects: setLocked.of(lineStarts(Text.of(nextValue.split('\n')), nextLocked)),
-				filter: false
-			});
+			applyingExternalValue = true;
+			try {
+				editor.dispatch({
+					changes: { from: 0, to: editor.state.doc.length, insert: nextValue },
+					effects: setLocked.of(lineStarts(Text.of(nextValue.split('\n')), nextLocked)),
+					filter: false
+				});
+			} finally {
+				applyingExternalValue = false;
+			}
 		}
 	});
 
 	$effect(() => {
 		if (!showContextHover) clearHoverBoundary(false);
+	});
+
+	// sync authored English overlays into the live Lean RPC client
+	$effect(() => {
+		const overlays = authoredOverlays;
+		runtime?.setAuthoredOverlays(overlays);
 	});
 
 	// sync bidirectional highlighted spans from ProofView into CodeMirror

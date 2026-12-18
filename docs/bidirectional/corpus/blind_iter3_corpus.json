@@ -1,0 +1,761 @@
+{
+  "schemaVersion": "3.0",
+  "description": "Fresh, strictly sealed Iteration 3 Blind Evaluation Corpus, disjoint from benchmark_corpus.json, generalization_suites.json, and blind_eval_corpus.json.",
+  "unseen_language": [
+    {
+      "id": "iter3_lang_01_inter_subset_of_subset_right",
+      "category": "monotonicity_inter_right",
+      "title": "Intersection is contained in any superset of its right factor",
+      "leanHeader": "theorem inter_subset_of_subset_right {A B C : Set \u03b1} (hBC : B \u2286 C) : A \u2229 B \u2286 C := by\n  sorry",
+      "referenceLean": "theorem inter_subset_of_subset_right {A B C : Set \u03b1} (hBC : B \u2286 C) : A \u2229 B \u2286 C := by\n  intro x hx\n  exact hBC x hx.right",
+      "englishSteps": [
+        "Take an arbitrary element x in A \u2229 B.",
+        "Since x belongs to both A and B, it belongs to the latter.",
+        "Because B is contained in C, x also belongs to C."
+      ],
+      "wholeParagraph": "Take an arbitrary element x in A \u2229 B. Since x belongs to both A and B, it belongs to the latter, which is contained in C; hence x belongs to C.",
+      "paraphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "Any element x of A \u2229 B lies in both A and B, and thus in the latter.",
+            "As B \u2286 C, this element must lie in C as well."
+          ],
+          "paragraph": "Any element x of A \u2229 B lies in both A and B, and thus in the latter; as B \u2286 C, it must lie in C as well."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "Suppose we pick an element x that is in A \u2229 B.",
+            "By what intersection means, x is in A and x is in B.",
+            "We are already given that B \u2286 C, so from x \u2208 B we get x \u2208 C.",
+            "That proves A \u2229 B \u2286 C."
+          ],
+          "paragraph": "Suppose we pick an element x that is in A \u2229 B. By what intersection means, x is in A and x is in B. We are already given that B \u2286 C, so from x \u2208 B we get x \u2208 C, which proves A \u2229 B \u2286 C."
+        }
+      ]
+    },
+    {
+      "id": "iter3_lang_02_subset_union_of_subset_left",
+      "category": "monotonicity_union_left",
+      "title": "Subset of left summand is contained in union",
+      "leanHeader": "theorem subset_union_of_subset_left {A B C : Set \u03b1} (hAB : A \u2286 B) : A \u2286 B \u222a C := by\n  sorry",
+      "referenceLean": "theorem subset_union_of_subset_left {A B C : Set \u03b1} (hAB : A \u2286 B) : A \u2286 B \u222a C := by\n  intro x hx\n  exact Or.inl (hAB x hx)",
+      "englishSteps": [
+        "Let x belong to A.",
+        "Since A \u2286 B, x belongs to B.",
+        "Therefore x belongs to B \u222a C."
+      ],
+      "wholeParagraph": "Let x belong to A. Since A \u2286 B, it belongs to B, and therefore to B \u222a C.",
+      "paraphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "Every x \u2208 A falls into B by the hypothesis A \u2286 B.",
+            "Being in B immediately places it in the union B \u222a C."
+          ],
+          "paragraph": "Every x \u2208 A falls into B by the hypothesis A \u2286 B, and being there immediately places it in B \u222a C."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "To show A \u2286 B \u222a C, pick any x \u2208 A.",
+            "Because A is a subset of B, we know x \u2208 B.",
+            "An element of B automatically belongs to either B or C, so x \u2208 B \u222a C."
+          ],
+          "paragraph": "To show A \u2286 B \u222a C, pick any x \u2208 A. Because A is a subset of B, we know x \u2208 B. An element of B automatically belongs to either B or C, so x \u2208 B \u222a C."
+        }
+      ]
+    },
+    {
+      "id": "iter3_lang_03_inter_subset_inter_left",
+      "category": "monotonicity_inter_left",
+      "title": "Left monotonicity of intersection",
+      "leanHeader": "theorem inter_subset_inter_left {A B C : Set \u03b1} (hAB : A \u2286 B) : A \u2229 C \u2286 B \u2229 C := by\n  sorry",
+      "referenceLean": "theorem inter_subset_inter_left {A B C : Set \u03b1} (hAB : A \u2286 B) : A \u2229 C \u2286 B \u2229 C := by\n  intro x hx\n  exact \u27e8hAB x hx.left, hx.right\u27e9",
+      "englishSteps": [
+        "Assume x \u2208 A \u2229 C, so x belongs to both A and C.",
+        "From the former and A \u2286 B, we infer x \u2208 B.",
+        "Together with x \u2208 C, this puts x in B \u2229 C."
+      ],
+      "wholeParagraph": "Assume x \u2208 A \u2229 C, so x belongs to both A and C. From the former and A \u2286 B we infer x \u2208 B, which together with x \u2208 C puts it in B \u2229 C.",
+      "paraphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "If x lies in A \u2229 C, it belongs to A and C alike.",
+            "The inclusion A \u2286 B moves it from A into B while it remains in C, giving x \u2208 B \u2229 C."
+          ],
+          "paragraph": "If x lies in A \u2229 C, it belongs to A and C alike; the inclusion A \u2286 B moves it from the former into B while it remains in the latter, giving x \u2208 B \u2229 C."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "Let x be any element of A \u2229 C.",
+            "Then x \u2208 A and x \u2208 C.",
+            "Since we have A \u2286 B and x \u2208 A, it follows that x \u2208 B.",
+            "Now we have both x \u2208 B and x \u2208 C, so x \u2208 B \u2229 C."
+          ],
+          "paragraph": "Let x be any element of A \u2229 C. Then x \u2208 A and x \u2208 C. Since we have A \u2286 B and x \u2208 A, it follows that x \u2208 B. Now we have both x \u2208 B and x \u2208 C, so x \u2208 B \u2229 C."
+        }
+      ]
+    },
+    {
+      "id": "iter3_lang_04_inter_subset_inter_right",
+      "category": "monotonicity_inter_right",
+      "title": "Right monotonicity of intersection",
+      "leanHeader": "theorem inter_subset_inter_right {A B C : Set \u03b1} (hBC : B \u2286 C) : A \u2229 B \u2286 A \u2229 C := by\n  sorry",
+      "referenceLean": "theorem inter_subset_inter_right {A B C : Set \u03b1} (hBC : B \u2286 C) : A \u2229 B \u2286 A \u2229 C := by\n  intro x hx\n  exact \u27e8hx.left, hBC x hx.right\u27e9",
+      "englishSteps": [
+        "Fix x \u2208 A \u2229 B, which gives x \u2208 A and x \u2208 B.",
+        "Because B \u2286 C, the latter yields x \u2208 C.",
+        "Combining x \u2208 A with x \u2208 C gives x \u2208 A \u2229 C."
+      ],
+      "wholeParagraph": "Fix x \u2208 A \u2229 B, which gives x \u2208 A and x \u2208 B. Because B \u2286 C, the latter yields x \u2208 C; combining this with x \u2208 A gives x \u2208 A \u2229 C.",
+      "paraphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "Given x \u2208 A \u2229 B, we have both x \u2208 A and x \u2208 B, and the hypothesis B \u2286 C upgrades the second membership to x \u2208 C.",
+            "Hence x belongs to A and C simultaneously, so x \u2208 A \u2229 C."
+          ],
+          "paragraph": "Given x \u2208 A \u2229 B, we have both x \u2208 A and x \u2208 B, and the hypothesis B \u2286 C upgrades the second membership to x \u2208 C; hence x belongs to their intersection A \u2229 C."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "Start with an arbitrary element x in A \u2229 B.",
+            "This means x \u2208 A and x \u2208 B.",
+            "Using B \u2286 C on x \u2208 B, we deduce x \u2208 C.",
+            "Because x is in both A and C, we conclude x \u2208 A \u2229 C."
+          ],
+          "paragraph": "Start with an arbitrary element x in A \u2229 B. This means x \u2208 A and x \u2208 B. Using B \u2286 C on x \u2208 B, we deduce x \u2208 C. Because x is in both A and C, we conclude x \u2208 A \u2229 C."
+        }
+      ]
+    },
+    {
+      "id": "iter3_lang_05_union_subset_union_left",
+      "category": "monotonicity_union_left",
+      "title": "Left monotonicity of union",
+      "leanHeader": "theorem union_subset_union_left {A B C : Set \u03b1} (hAB : A \u2286 B) : A \u222a C \u2286 B \u222a C := by\n  sorry",
+      "referenceLean": "theorem union_subset_union_left {A B C : Set \u03b1} (hAB : A \u2286 B) : A \u222a C \u2286 B \u222a C := by\n  intro x hx\n  cases hx with\n  | inl hxA => exact Or.inl (hAB x hxA)\n  | inr hxC => exact Or.inr hxC",
+      "englishSteps": [
+        "Take x \u2208 A \u222a C, so x lies in A or in C.",
+        "In the former case, A \u2286 B yields x \u2208 B and hence x \u2208 B \u222a C.",
+        "In the latter case, x \u2208 C directly places it in B \u222a C."
+      ],
+      "wholeParagraph": "Take x \u2208 A \u222a C, so x lies in A or in C. In the former case, A \u2286 B yields x \u2208 B and hence x \u2208 B \u222a C; in the latter, x \u2208 C directly places it in B \u222a C.",
+      "paraphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "Let x belong to A \u222a C.",
+            "If it belongs to A then it belongs to B (since A \u2286 B) and therefore to B \u222a C, while if it belongs to C it already lies in B \u222a C."
+          ],
+          "paragraph": "Let x belong to A \u222a C. If it belongs to A then it belongs to B (since A \u2286 B) and therefore to B \u222a C, while if it belongs to C it already lies there."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "Pick an arbitrary element x \u2208 A \u222a C.",
+            "There are two cases: either x \u2208 A or x \u2208 C.",
+            "Case 1: Suppose x \u2208 A. Because A \u2286 B, we get x \u2208 B, which implies x \u2208 B \u222a C.",
+            "Case 2: Suppose x \u2208 C. Then immediately x \u2208 B \u222a C.",
+            "In both cases x \u2208 B \u222a C, so A \u222a C \u2286 B \u222a C."
+          ],
+          "paragraph": "Pick an arbitrary element x \u2208 A \u222a C. There are two cases: either x \u2208 A or x \u2208 C. In the first case, because A \u2286 B we get x \u2208 B, which implies x \u2208 B \u222a C. In the second case, x \u2208 C immediately gives x \u2208 B \u222a C. Thus A \u222a C \u2286 B \u222a C."
+        }
+      ]
+    },
+    {
+      "id": "iter3_lang_06_union_subset_union_right",
+      "category": "monotonicity_union_right",
+      "title": "Right monotonicity of union",
+      "leanHeader": "theorem union_subset_union_right {A B C : Set \u03b1} (hBC : B \u2286 C) : A \u222a B \u2286 A \u222a C := by\n  sorry",
+      "referenceLean": "theorem union_subset_union_right {A B C : Set \u03b1} (hBC : B \u2286 C) : A \u222a B \u2286 A \u222a C := by\n  intro x hx\n  cases hx with\n  | inl hxA => exact Or.inl hxA\n  | inr hxB => exact Or.inr (hBC x hxB)",
+      "englishSteps": [
+        "Consider any x \u2208 A \u222a B.",
+        "Either x \u2208 A, which immediately gives x \u2208 A \u222a C, or x \u2208 B.",
+        "In the second case, B \u2286 C implies x \u2208 C, and so x \u2208 A \u222a C."
+      ],
+      "wholeParagraph": "Consider any x \u2208 A \u222a B. Either x \u2208 A, which immediately gives x \u2208 A \u222a C, or x \u2208 B, in which case B \u2286 C implies x \u2208 C and again x \u2208 A \u222a C.",
+      "paraphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "Any x in A \u222a B lies in A or in B.",
+            "The former puts it straight into A \u222a C; the latter sends it into C via B \u2286 C, and hence into A \u222a C."
+          ],
+          "paragraph": "Any x in A \u222a B lies in A or in B: the former puts it straight into A \u222a C, and the latter sends it into C via B \u2286 C and hence into A \u222a C."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "Let x \u2208 A \u222a B be arbitrary.",
+            "By definition of union, either x \u2208 A or x \u2208 B.",
+            "If x \u2208 A, then x \u2208 A \u222a C directly.",
+            "If x \u2208 B, then using B \u2286 C we obtain x \u2208 C, which gives x \u2208 A \u222a C.",
+            "Therefore A \u222a B \u2286 A \u222a C."
+          ],
+          "paragraph": "Let x \u2208 A \u222a B be arbitrary. By definition of union, either x \u2208 A or x \u2208 B. If x \u2208 A, then x \u2208 A \u222a C directly. If x \u2208 B, then using B \u2286 C we obtain x \u2208 C, which gives x \u2208 A \u222a C. Therefore A \u222a B \u2286 A \u222a C."
+        }
+      ]
+    },
+    {
+      "id": "iter3_lang_07_inter_left_comm",
+      "category": "permutation_inter",
+      "title": "Left-commutativity of intersection",
+      "leanHeader": "theorem inter_left_comm (A B C : Set \u03b1) : A \u2229 (B \u2229 C) = B \u2229 (A \u2229 C) := by\n  sorry",
+      "referenceLean": "theorem inter_left_comm (A B C : Set \u03b1) : A \u2229 (B \u2229 C) = B \u2229 (A \u2229 C) := by\n  apply Set.ext\n  \u00b7 intro x hx\n    exact \u27e8hx.right.left, hx.left, hx.right.right\u27e9\n  \u00b7 intro x hx\n    exact \u27e8hx.right.left, hx.left, hx.right.right\u27e9",
+      "englishSteps": [
+        "We show mutual inclusion.",
+        "First, if x \u2208 A \u2229 (B \u2229 C), then x belongs to A and to both B and C, so it lies in B as well as in A \u2229 C.",
+        "Conversely, if x \u2208 B \u2229 (A \u2229 C), then x lies in B, A, and C, so it belongs to A and to B \u2229 C."
+      ],
+      "wholeParagraph": "We show mutual inclusion. First, if x \u2208 A \u2229 (B \u2229 C), then x belongs to A and to both B and C, so it lies in B as well as in A \u2229 C. Conversely, if x \u2208 B \u2229 (A \u2229 C), then it lies in B, A, and C, putting it in A \u2229 (B \u2229 C).",
+      "paraphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "For the forward inclusion, an element of A \u2229 (B \u2229 C) belongs to A, B, and C, hence to B and to the intersection of A and C.",
+            "By the exact same rearrangement of memberships, every element of B \u2229 (A \u2229 C) belongs to A \u2229 (B \u2229 C)."
+          ],
+          "paragraph": "For the forward inclusion, an element of A \u2229 (B \u2229 C) belongs to A, B, and C, hence to B and to the intersection of A and C; by the exact same rearrangement, every element of B \u2229 (A \u2229 C) belongs to A \u2229 (B \u2229 C)."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "By extensionality, it suffices to prove both inclusions.",
+            "Direction 1: Let x \u2208 A \u2229 (B \u2229 C). Then x \u2208 A and x \u2208 B \u2229 C, so x \u2208 B and x \u2208 C.",
+            "Since x \u2208 A and x \u2208 C, we have x \u2208 A \u2229 C, and together with x \u2208 B this gives x \u2208 B \u2229 (A \u2229 C).",
+            "Direction 2: Let x \u2208 B \u2229 (A \u2229 C). Then x \u2208 B and x \u2208 A \u2229 C, so x \u2208 A and x \u2208 C.",
+            "Pairing x \u2208 B with x \u2208 C yields x \u2208 B \u2229 C, and pairing that with x \u2208 A gives x \u2208 A \u2229 (B \u2229 C)."
+          ],
+          "paragraph": "By extensionality, it suffices to prove both inclusions. First, let x \u2208 A \u2229 (B \u2229 C). Then x \u2208 A, x \u2208 B, and x \u2208 C, so x \u2208 A \u2229 C and together with x \u2208 B we get x \u2208 B \u2229 (A \u2229 C). Second, let x \u2208 B \u2229 (A \u2229 C). Then x \u2208 B, x \u2208 A, and x \u2208 C, so x \u2208 B \u2229 C and together with x \u2208 A we get x \u2208 A \u2229 (B \u2229 C)."
+        }
+      ]
+    },
+    {
+      "id": "iter3_lang_08_union_left_comm",
+      "category": "permutation_union",
+      "title": "Left-commutativity of union",
+      "leanHeader": "theorem union_left_comm (A B C : Set \u03b1) : A \u222a (B \u222a C) = B \u222a (A \u222a C) := by\n  sorry",
+      "referenceLean": "theorem union_left_comm (A B C : Set \u03b1) : A \u222a (B \u222a C) = B \u222a (A \u222a C) := by\n  apply Set.ext\n  \u00b7 intro x hx\n    cases hx with\n    | inl hxA => exact Or.inr (Or.inl hxA)\n    | inr hxBC =>\n      cases hxBC with\n      | inl hxB => exact Or.inl hxB\n      | inr hxC => exact Or.inr (Or.inr hxC)\n  \u00b7 intro x hx\n    cases hx with\n    | inl hxB => exact Or.inr (Or.inl hxB)\n    | inr hxAC =>\n      cases hxAC with\n      | inl hxA => exact Or.inl hxA\n      | inr hxC => exact Or.inr (Or.inr hxC)",
+      "englishSteps": [
+        "We establish equality by proving inclusion in both directions.",
+        "Suppose x \u2208 A \u222a (B \u222a C). If x \u2208 A, it lies in A \u222a C and hence in B \u222a (A \u222a C).",
+        "Otherwise x \u2208 B \u222a C: if it lies in the former, then x \u2208 B \u222a (A \u222a C); if in the latter, then x \u2208 A \u222a C and again x \u2208 B \u222a (A \u222a C).",
+        "Conversely, suppose x \u2208 B \u222a (A \u222a C). If x \u2208 B, it lies in B \u222a C and thus in A \u222a (B \u222a C).",
+        "Otherwise x \u2208 A \u222a C: if x \u2208 A, it is directly in A \u222a (B \u222a C), and if x \u2208 C, it lies in B \u222a C and therefore in A \u222a (B \u222a C)."
+      ],
+      "wholeParagraph": "We establish equality by mutual inclusion. Suppose x \u2208 A \u222a (B \u222a C). If x \u2208 A, it lies in A \u222a C and hence in B \u222a (A \u222a C); otherwise x \u2208 B \u222a C, so either x \u2208 B (giving B \u222a (A \u222a C)) or x \u2208 C (giving A \u222a C and hence B \u222a (A \u222a C)). Conversely, if x \u2208 B \u222a (A \u222a C), then x \u2208 B puts it in B \u222a C and thus in A \u222a (B \u222a C), while x \u2208 A \u222a C splits into x \u2208 A or x \u2208 C, both of which place it in A \u222a (B \u222a C).",
+      "paraphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "For the left-to-right inclusion, any x \u2208 A \u222a (B \u222a C) lies in A, B, or C; the middle option lands in B and the other two land in A \u222a C, so all three yield x \u2208 B \u222a (A \u222a C).",
+            "Symmetrically, any x \u2208 B \u222a (A \u222a C) lies in B, A, or C, and each alternative places it in A \u222a (B \u222a C)."
+          ],
+          "paragraph": "Any x \u2208 A \u222a (B \u222a C) lies in A, B, or C: the middle option lands in B and the other two in A \u222a C, so all three yield x \u2208 B \u222a (A \u222a C). Symmetrically, any x \u2208 B \u222a (A \u222a C) lies in B, A, or C, and each alternative places it in A \u222a (B \u222a C)."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "We prove A \u222a (B \u222a C) \u2286 B \u222a (A \u222a C) and B \u222a (A \u222a C) \u2286 A \u222a (B \u222a C).",
+            "First, let x \u2208 A \u222a (B \u222a C). Case 1: x \u2208 A, so x \u2208 A \u222a C, so x \u2208 B \u222a (A \u222a C).",
+            "Case 2: x \u2208 B \u222a C. Subcase 2a: x \u2208 B, so x \u2208 B \u222a (A \u222a C). Subcase 2b: x \u2208 C, so x \u2208 A \u222a C, so x \u2208 B \u222a (A \u222a C).",
+            "Second, let x \u2208 B \u222a (A \u222a C). Case 1: x \u2208 B, so x \u2208 B \u222a C, so x \u2208 A \u222a (B \u222a C).",
+            "Case 2: x \u2208 A \u222a C. Subcase 2a: x \u2208 A, so x \u2208 A \u222a (B \u222a C). Subcase 2b: x \u2208 C, so x \u2208 B \u222a C, so x \u2208 A \u222a (B \u222a C)."
+          ],
+          "paragraph": "We prove both inclusions. First, let x \u2208 A \u222a (B \u222a C). If x \u2208 A then x \u2208 A \u222a C, so x \u2208 B \u222a (A \u222a C). If x \u2208 B \u222a C, then either x \u2208 B (giving x \u2208 B \u222a (A \u222a C)) or x \u2208 C (giving x \u2208 A \u222a C and hence x \u2208 B \u222a (A \u222a C)). Second, let x \u2208 B \u222a (A \u222a C). If x \u2208 B then x \u2208 B \u222a C, so x \u2208 A \u222a (B \u222a C). If x \u2208 A \u222a C, then either x \u2208 A (giving x \u2208 A \u222a (B \u222a C)) or x \u2208 C (giving x \u2208 B \u222a C and hence x \u2208 A \u222a (B \u222a C))."
+        }
+      ]
+    },
+    {
+      "id": "iter3_lang_09_inter_subset_of_inter_subset",
+      "category": "chained_inter_inclusion",
+      "title": "Transitive inclusion through a narrowed intersection",
+      "leanHeader": "theorem inter_subset_of_inter_subset {A B C D : Set \u03b1} (hAB : A \u2286 B) (hBCD : B \u2229 C \u2286 D) : A \u2229 C \u2286 D := by\n  sorry",
+      "referenceLean": "theorem inter_subset_of_inter_subset {A B C D : Set \u03b1} (hAB : A \u2286 B) (hBCD : B \u2229 C \u2286 D) : A \u2229 C \u2286 D := by\n  intro x hx\n  have hxB : x \u2208 B := hAB x hx.left\n  exact hBCD x \u27e8hxB, hx.right\u27e9",
+      "englishSteps": [
+        "Let x \u2208 A \u2229 C, so x belongs to A and to C.",
+        "Because A \u2286 B, x also belongs to B.",
+        "Since x belongs to both B and C, it belongs to their intersection, which is contained in D.",
+        "Therefore x \u2208 D."
+      ],
+      "wholeParagraph": "Let x \u2208 A \u2229 C, so x belongs to A and to C. Because A \u2286 B, x belongs to B as well. Since x belongs to both B and C, it belongs to their intersection, which is contained in D; therefore x \u2208 D.",
+      "paraphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "Take x \u2208 A \u2229 C; from x \u2208 A and A \u2286 B we get x \u2208 B.",
+            "Since x belongs to both B and C, it belongs to their intersection, which is contained in D, so x \u2208 D."
+          ],
+          "paragraph": "Take x \u2208 A \u2229 C. From x \u2208 A and A \u2286 B we get x \u2208 B; since x now belongs to both B and C, it belongs to their intersection, which is contained in D."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "Assume x is an element of A \u2229 C.",
+            "Then x \u2208 A and x \u2208 C.",
+            "From the first membership and the hypothesis A \u2286 B, we obtain x \u2208 B.",
+            "Combining x \u2208 B with x \u2208 C shows that x \u2208 B \u2229 C.",
+            "Finally, applying B \u2229 C \u2286 D gives x \u2208 D."
+          ],
+          "paragraph": "Assume x is an element of A \u2229 C. Then x \u2208 A and x \u2208 C. From the first membership and the hypothesis A \u2286 B, we obtain x \u2208 B. Combining x \u2208 B with x \u2208 C shows that x \u2208 B \u2229 C. Finally, applying B \u2229 C \u2286 D gives x \u2208 D."
+        }
+      ]
+    },
+    {
+      "id": "iter3_lang_10_union_subset_of_subset_trans",
+      "category": "chained_union_inclusion",
+      "title": "Union contained in a transitive superset",
+      "leanHeader": "theorem union_subset_of_subset_trans {A B C D : Set \u03b1} (hAC : A \u2286 C) (hBC : B \u2286 C) (hCD : C \u2286 D) : A \u222a B \u2286 D := by\n  sorry",
+      "referenceLean": "theorem union_subset_of_subset_trans {A B C D : Set \u03b1} (hAC : A \u2286 C) (hBC : B \u2286 C) (hCD : C \u2286 D) : A \u222a B \u2286 D := by\n  intro x hx\n  have hxC : x \u2208 C := by\n    cases hx with\n    | inl hxA => exact hAC x hxA\n    | inr hxB => exact hBC x hxB\n  exact hCD x hxC",
+      "englishSteps": [
+        "Let x belong to A \u222a B.",
+        "Whether x lies in A or in B, the hypotheses A \u2286 C and B \u2286 C ensure that x \u2208 C.",
+        "Since C is contained in D, it follows that x \u2208 D."
+      ],
+      "wholeParagraph": "Let x belong to A \u222a B. Whether x lies in A or in B, the hypotheses A \u2286 C and B \u2286 C ensure that x \u2208 C, and since C is contained in D, it follows that x \u2208 D.",
+      "paraphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "Any x \u2208 A \u222a B falls into C: from A via A \u2286 C, or from B via B \u2286 C.",
+            "As C \u2286 D, this element lies in D."
+          ],
+          "paragraph": "Any x \u2208 A \u222a B falls into C \u2014 from the former via A \u2286 C, or from the latter via B \u2286 C \u2014 and as C \u2286 D, it lies in D."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "Take any element x \u2208 A \u222a B.",
+            "Case 1: x \u2208 A. Because A \u2286 C, we have x \u2208 C, and then C \u2286 D gives x \u2208 D.",
+            "Case 2: x \u2208 B. Because B \u2286 C, we have x \u2208 C, and then C \u2286 D gives x \u2208 D.",
+            "Thus every element of A \u222a B belongs to D."
+          ],
+          "paragraph": "Take any element x \u2208 A \u222a B. If x \u2208 A, then A \u2286 C gives x \u2208 C and C \u2286 D gives x \u2208 D. If x \u2208 B, then B \u2286 C gives x \u2208 C and again C \u2286 D gives x \u2208 D. Thus A \u222a B \u2286 D."
+        }
+      ]
+    },
+    {
+      "id": "iter3_lang_11_subset_inter_of_trans",
+      "category": "chained_inter_intro",
+      "title": "Inclusion into intersection via one transitive step",
+      "leanHeader": "theorem subset_inter_of_trans {A B C D : Set \u03b1} (hAB : A \u2286 B) (hAC : A \u2286 C) (hBD : B \u2286 D) : A \u2286 D \u2229 C := by\n  sorry",
+      "referenceLean": "theorem subset_inter_of_trans {A B C D : Set \u03b1} (hAB : A \u2286 B) (hAC : A \u2286 C) (hBD : B \u2286 D) : A \u2286 D \u2229 C := by\n  intro x hx\n  have hxB : x \u2208 B := hAB x hx\n  exact \u27e8hBD x hxB, hAC x hx\u27e9",
+      "englishSteps": [
+        "Pick any x \u2208 A.",
+        "Using A \u2286 B followed by B \u2286 D, we see that x \u2208 D.",
+        "We also have x \u2208 C directly from A \u2286 C.",
+        "Hence x belongs to both D and C, i.e., x \u2208 D \u2229 C."
+      ],
+      "wholeParagraph": "Pick any x \u2208 A. Using A \u2286 B followed by B \u2286 D, we see that x \u2208 D; meanwhile A \u2286 C gives x \u2208 C. Hence x belongs to both D and C, so x \u2208 D \u2229 C.",
+      "paraphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "For any x \u2208 A, the chain A \u2286 B \u2286 D places it in D, while A \u2286 C places it in C.",
+            "Belonging to both sets, it lies in their intersection D \u2229 C."
+          ],
+          "paragraph": "For any x \u2208 A, the chain A \u2286 B \u2286 D places it in D while A \u2286 C places it in C; belonging to both, it lies in their intersection D \u2229 C."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "Let x be an arbitrary element of A.",
+            "Since A \u2286 B, we get x \u2208 B.",
+            "Since B \u2286 D and x \u2208 B, we deduce x \u2208 D.",
+            "Also, since A \u2286 C and x \u2208 A, we get x \u2208 C.",
+            "Putting x \u2208 D and x \u2208 C together yields x \u2208 D \u2229 C."
+          ],
+          "paragraph": "Let x be an arbitrary element of A. Since A \u2286 B, we get x \u2208 B, and since B \u2286 D, we deduce x \u2208 D. Also, since A \u2286 C and x \u2208 A, we get x \u2208 C. Putting these two memberships together yields x \u2208 D \u2229 C."
+        }
+      ]
+    },
+    {
+      "id": "iter3_lang_12_inter_union_self_right",
+      "category": "absorption_right",
+      "title": "Right-sided intersection absorption law",
+      "leanHeader": "theorem inter_union_self_right (A B : Set \u03b1) : (A \u222a B) \u2229 B = B := by\n  sorry",
+      "referenceLean": "theorem inter_union_self_right (A B : Set \u03b1) : (A \u222a B) \u2229 B = B := by\n  apply Set.ext\n  \u00b7 intro x hx\n    exact hx.right\n  \u00b7 intro x hx\n    exact \u27e8Or.inr hx, hx\u27e9",
+      "englishSteps": [
+        "We show mutual inclusion between (A \u222a B) \u2229 B and B.",
+        "First, if x \u2208 (A \u222a B) \u2229 B, then x belongs to both A \u222a B and B, and in particular to the latter.",
+        "Conversely, if x \u2208 B, then it also lies in A \u222a B, so it belongs to (A \u222a B) \u2229 B."
+      ],
+      "wholeParagraph": "We show mutual inclusion. If x \u2208 (A \u222a B) \u2229 B, then it belongs to both A \u222a B and B, and in particular to the latter. Conversely, if x \u2208 B, then it lies in A \u222a B as well, so it belongs to (A \u222a B) \u2229 B.",
+      "paraphrases": [
+        {
+          "style": "concise_textbook",
+          "steps": [
+            "Clearly (A \u222a B) \u2229 B \u2286 B, since any element of the intersection lies in its right factor B.",
+            "For the reverse inclusion, any x \u2208 B lies in A \u222a B and in B itself, hence in (A \u222a B) \u2229 B."
+          ],
+          "paragraph": "Clearly (A \u222a B) \u2229 B \u2286 B, as any element of the intersection lies in its right factor. Conversely, any x \u2208 B lies in A \u222a B and in B itself, hence in (A \u222a B) \u2229 B."
+        },
+        {
+          "style": "explicit_student",
+          "steps": [
+            "To prove (A \u222a B) \u2229 B = B, we prove both inclusions.",
+            "First, suppose x \u2208 (A \u222a B) \u2229 B. By definition of intersection, x \u2208 A \u222a B and x \u2208 B, so x \u2208 B.",
+            "Second, suppose x \u2208 B. Then x \u2208 A \u222a B because B is part of the union.",
+            "Since we now have x \u2208 A \u222a B and x \u2208 B, we conclude x \u2208 (A \u222a B) \u2229 B."
+          ],
+          "paragraph": "To prove (A \u222a B) \u2229 B = B, we prove both inclusions. First, if x \u2208 (A \u222a B) \u2229 B, then x \u2208 A \u222a B and x \u2208 B, so immediately x \u2208 B. Second, if x \u2208 B, then x \u2208 A \u222a B as well, so combining both gives x \u2208 (A \u222a B) \u2229 B."
+        }
+      ]
+    }
+  ],
+  "unseen_compositions": [
+    {
+      "id": "iter3_comp_01_union_four_assoc",
+      "category": "four_way_associativity",
+      "title": "Four-way associativity of union",
+      "leanHeader": "theorem union_four_assoc (A B C D : Set \u03b1) : ((A \u222a B) \u222a C) \u222a D = A \u222a (B \u222a (C \u222a D)) := by\n  sorry",
+      "referenceLean": "theorem union_four_assoc (A B C D : Set \u03b1) : ((A \u222a B) \u222a C) \u222a D = A \u222a (B \u222a (C \u222a D)) := by\n  apply Set.ext\n  \u00b7 intro x hx\n    cases hx with\n    | inl hxABC =>\n      cases hxABC with\n      | inl hxAB =>\n        cases hxAB with\n        | inl hxA => exact Or.inl hxA\n        | inr hxB => exact Or.inr (Or.inl hxB)\n      | inr hxC => exact Or.inr (Or.inr (Or.inl hxC))\n    | inr hxD => exact Or.inr (Or.inr (Or.inr hxD))\n  \u00b7 intro x hx\n    cases hx with\n    | inl hxA => exact Or.inl (Or.inl (Or.inl hxA))\n    | inr hxBCD =>\n      cases hxBCD with\n      | inl hxB => exact Or.inl (Or.inl (Or.inr hxB))\n      | inr hxCD =>\n        cases hxCD with\n        | inl hxC => exact Or.inl (Or.inr hxC)\n        | inr hxD => exact Or.inr hxD",
+      "englishSteps": [
+        "We show mutual inclusion.",
+        "Suppose x \u2208 ((A \u222a B) \u222a C) \u222a D, so x belongs to at least one of A, B, C, or D.",
+        "If x \u2208 A then x \u2208 A \u222a (B \u222a (C \u222a D)); if x \u2208 B then it lies in B \u222a (C \u222a D); if x \u2208 C or x \u2208 D then it lies in C \u222a D and hence in A \u222a (B \u222a (C \u222a D)).",
+        "Conversely, suppose x \u2208 A \u222a (B \u222a (C \u222a D)), so again x belongs to A, B, C, or D.",
+        "In the first two cases x \u2208 A \u222a B, in the third x \u2208 (A \u222a B) \u222a C, and in the fourth x \u2208 D; each puts x in ((A \u222a B) \u222a C) \u222a D."
+      ],
+      "wholeParagraph": "We show mutual inclusion. If x \u2208 ((A \u222a B) \u222a C) \u222a D, then x belongs to A, B, C, or D, and reassociating the disjunction places it in A \u222a (B \u222a (C \u222a D)). Conversely, if x \u2208 A \u222a (B \u222a (C \u222a D)), then x belongs to one of A, B, C, or D, and each case places it in ((A \u222a B) \u222a C) \u222a D."
+    },
+    {
+      "id": "iter3_comp_02_inter_union_inter_distrib",
+      "category": "lattice_minimax_inequality",
+      "title": "Union of intersections contained in intersection of unions",
+      "leanHeader": "theorem union_inter_subset_inter_union (A B C D : Set \u03b1) : (A \u2229 B) \u222a (C \u2229 D) \u2286 (A \u222a C) \u2229 (B \u222a D) := by\n  sorry",
+      "referenceLean": "theorem union_inter_subset_inter_union (A B C D : Set \u03b1) : (A \u2229 B) \u222a (C \u2229 D) \u2286 (A \u222a C) \u2229 (B \u222a D) := by\n  intro x hx\n  cases hx with\n  | inl hxAB => exact \u27e8Or.inl hxAB.left, Or.inl hxAB.right\u27e9\n  | inr hxCD => exact \u27e8Or.inr hxCD.left, Or.inr hxCD.right\u27e9",
+      "englishSteps": [
+        "Let x \u2208 (A \u2229 B) \u222a (C \u2229 D).",
+        "Case 1: x \u2208 A \u2229 B, so x \u2208 A and x \u2208 B; hence x \u2208 A \u222a C and x \u2208 B \u222a D, giving x \u2208 (A \u222a C) \u2229 (B \u222a D).",
+        "Case 2: x \u2208 C \u2229 D, so x \u2208 C and x \u2208 D; hence x \u2208 A \u222a C and x \u2208 B \u222a D, again giving x \u2208 (A \u222a C) \u2229 (B \u222a D)."
+      ],
+      "wholeParagraph": "Let x \u2208 (A \u2229 B) \u222a (C \u2229 D). If x \u2208 A \u2229 B, then x \u2208 A \u2286 A \u222a C and x \u2208 B \u2286 B \u222a D, so x \u2208 (A \u222a C) \u2229 (B \u222a D). Similarly, if x \u2208 C \u2229 D, then x \u2208 C \u2286 A \u222a C and x \u2208 D \u2286 B \u222a D, so again x \u2208 (A \u222a C) \u2229 (B \u222a D)."
+    },
+    {
+      "id": "iter3_comp_03_inter_inter_union_absorb",
+      "category": "nested_absorption",
+      "title": "Nested intersection-union absorption",
+      "leanHeader": "theorem inter_inter_union_absorb (A B C : Set \u03b1) : (A \u2229 B) \u2229 (A \u222a C) = A \u2229 B := by\n  sorry",
+      "referenceLean": "theorem inter_inter_union_absorb (A B C : Set \u03b1) : (A \u2229 B) \u2229 (A \u222a C) = A \u2229 B := by\n  apply Set.ext\n  \u00b7 intro x hx\n    exact hx.left\n  \u00b7 intro x hx\n    exact \u27e8hx, Or.inl hx.left\u27e9",
+      "englishSteps": [
+        "We prove equality by mutual inclusion.",
+        "Any x \u2208 (A \u2229 B) \u2229 (A \u222a C) belongs to its left factor A \u2229 B.",
+        "Conversely, if x \u2208 A \u2229 B, then in particular x \u2208 A, so x \u2208 A \u222a C as well; thus x \u2208 (A \u2229 B) \u2229 (A \u222a C)."
+      ],
+      "wholeParagraph": "We prove mutual inclusion. Any x \u2208 (A \u2229 B) \u2229 (A \u222a C) belongs to its left factor A \u2229 B. Conversely, if x \u2208 A \u2229 B, then x \u2208 A and therefore x \u2208 A \u222a C, placing x in (A \u2229 B) \u2229 (A \u222a C)."
+    },
+    {
+      "id": "iter3_comp_04_union_union_inter_absorb",
+      "category": "nested_absorption",
+      "title": "Nested union-intersection absorption",
+      "leanHeader": "theorem union_union_inter_absorb (A B C : Set \u03b1) : (A \u222a B) \u222a (A \u2229 C) = A \u222a B := by\n  sorry",
+      "referenceLean": "theorem union_union_inter_absorb (A B C : Set \u03b1) : (A \u222a B) \u222a (A \u2229 C) = A \u222a B := by\n  apply Set.ext\n  \u00b7 intro x hx\n    cases hx with\n    | inl hxAB => exact hxAB\n    | inr hxAC => exact Or.inl hxAC.left\n  \u00b7 intro x hx\n    exact Or.inl hx",
+      "englishSteps": [
+        "We establish both inclusions.",
+        "First, let x \u2208 (A \u222a B) \u222a (A \u2229 C). If x \u2208 A \u222a B we are done; if x \u2208 A \u2229 C then x \u2208 A, which also yields x \u2208 A \u222a B.",
+        "Second, any x \u2208 A \u222a B lies immediately in (A \u222a B) \u222a (A \u2229 C)."
+      ],
+      "wholeParagraph": "We establish both inclusions. If x \u2208 (A \u222a B) \u222a (A \u2229 C), then either x \u2208 A \u222a B already or x \u2208 A \u2229 C, in which case x \u2208 A and thus x \u2208 A \u222a B. Conversely, any x \u2208 A \u222a B lies immediately in (A \u222a B) \u222a (A \u2229 C)."
+    },
+    {
+      "id": "iter3_comp_05_triple_union_inter_factor",
+      "category": "nested_algebra",
+      "title": "Factoring a shared middle set out of an intersection of unions",
+      "leanHeader": "theorem union_inter_factor_mid (A B C : Set \u03b1) : (A \u222a B) \u2229 (B \u222a C) = B \u222a (A \u2229 C) := by\n  sorry",
+      "referenceLean": "theorem union_inter_factor_mid (A B C : Set \u03b1) : (A \u222a B) \u2229 (B \u222a C) = B \u222a (A \u2229 C) := by\n  apply Set.ext\n  \u00b7 intro x hx\n    cases hx.left with\n    | inl hxA =>\n      cases hx.right with\n      | inl hxB => exact Or.inl hxB\n      | inr hxC => exact Or.inr \u27e8hxA, hxC\u27e9\n    | inr hxB => exact Or.inl hxB\n  \u00b7 intro x hx\n    cases hx with\n    | inl hxB => exact \u27e8Or.inr hxB, Or.inl hxB\u27e9\n    | inr hxAC => exact \u27e8Or.inl hxAC.left, Or.inr hxAC.right\u27e9",
+      "englishSteps": [
+        "We prove mutual inclusion.",
+        "First, suppose x \u2208 (A \u222a B) \u2229 (B \u222a C). If x \u2208 B, then x \u2208 B \u222a (A \u2229 C).",
+        "Otherwise from x \u2208 A \u222a B we must have x \u2208 A, and from x \u2208 B \u222a C we must have x \u2208 C (or x \u2208 B), yielding x \u2208 A \u2229 C and hence x \u2208 B \u222a (A \u2229 C).",
+        "Conversely, suppose x \u2208 B \u222a (A \u2229 C). If x \u2208 B, it lies in both A \u222a B and B \u222a C.",
+        "If x \u2208 A \u2229 C, then x \u2208 A gives x \u2208 A \u222a B and x \u2208 C gives x \u2208 B \u222a C, so x \u2208 (A \u222a B) \u2229 (B \u222a C)."
+      ],
+      "wholeParagraph": "We prove mutual inclusion. First, suppose x \u2208 (A \u222a B) \u2229 (B \u222a C). If x \u2208 B, then immediately x \u2208 B \u222a (A \u2229 C); if instead x \u2208 A, then x \u2208 B \u222a C gives either x \u2208 B or x \u2208 C, so either x \u2208 B or x \u2208 A \u2229 C. Conversely, if x \u2208 B it belongs to both A \u222a B and B \u222a C, while if x \u2208 A \u2229 C then x \u2208 A puts it in A \u222a B and x \u2208 C puts it in B \u222a C."
+    },
+    {
+      "id": "iter3_comp_06_inter_distrib_swap",
+      "category": "distributive_comm_combo",
+      "title": "Distributivity combined with union commutativity",
+      "leanHeader": "theorem inter_distrib_swap (A B C : Set \u03b1) : (A \u2229 B) \u222a (A \u2229 C) = A \u2229 (C \u222a B) := by\n  sorry",
+      "referenceLean": "theorem inter_distrib_swap (A B C : Set \u03b1) : (A \u2229 B) \u222a (A \u2229 C) = A \u2229 (C \u222a B) := by\n  apply Set.ext\n  \u00b7 intro x hx\n    cases hx with\n    | inl hxAB => exact \u27e8hxAB.left, Or.inr hxAB.right\u27e9\n    | inr hxAC => exact \u27e8hxAC.left, Or.inl hxAC.right\u27e9\n  \u00b7 intro x hx\n    cases hx.right with\n    | inl hxC => exact Or.inr \u27e8hx.left, hxC\u27e9\n    | inr hxB => exact Or.inl \u27e8hx.left, hxB\u27e9",
+      "englishSteps": [
+        "We show mutual inclusion.",
+        "Suppose x \u2208 (A \u2229 B) \u222a (A \u2229 C). If x \u2208 A \u2229 B, then x \u2208 A and x \u2208 B, so x \u2208 A \u2229 (C \u222a B).",
+        "If x \u2208 A \u2229 C, then x \u2208 A and x \u2208 C, so again x \u2208 A \u2229 (C \u222a B).",
+        "Conversely, suppose x \u2208 A \u2229 (C \u222a B), so x \u2208 A and either x \u2208 C or x \u2208 B.",
+        "The former gives x \u2208 A \u2229 C and the latter gives x \u2208 A \u2229 B, so in either case x \u2208 (A \u2229 B) \u222a (A \u2229 C)."
+      ],
+      "wholeParagraph": "We show mutual inclusion. If x \u2208 (A \u2229 B) \u222a (A \u2229 C), then x lies in A and in either B or C, so x \u2208 A \u2229 (C \u222a B). Conversely, if x \u2208 A \u2229 (C \u222a B), then x \u2208 A and either x \u2208 C (giving A \u2229 C) or x \u2208 B (giving A \u2229 B), so x \u2208 (A \u2229 B) \u222a (A \u2229 C)."
+    },
+    {
+      "id": "iter3_comp_07_nested_mono_chain",
+      "category": "mixed_monotonicity_chain",
+      "title": "Union of intersections bounded by chained monotonicity",
+      "leanHeader": "theorem inter_union_mono_chain {A B C D E : Set \u03b1} (hAB : A \u2286 B) (hCD : C \u2286 D) (hDE : D \u2286 E) : (A \u2229 C) \u222a (A \u2229 D) \u2286 B \u2229 E := by\n  sorry",
+      "referenceLean": "theorem inter_union_mono_chain {A B C D E : Set \u03b1} (hAB : A \u2286 B) (hCD : C \u2286 D) (hDE : D \u2286 E) : (A \u2229 C) \u222a (A \u2229 D) \u2286 B \u2229 E := by\n  intro x hx\n  cases hx with\n  | inl hxAC => exact \u27e8hAB x hxAC.left, hDE x (hCD x hxAC.right)\u27e9\n  | inr hxAD => exact \u27e8hAB x hxAD.left, hDE x hxAD.right\u27e9",
+      "englishSteps": [
+        "Let x \u2208 (A \u2229 C) \u222a (A \u2229 D).",
+        "Case 1: x \u2208 A \u2229 C. Then A \u2286 B gives x \u2208 B, while C \u2286 D \u2286 E carries x from C to D and then into E, yielding x \u2208 B \u2229 E.",
+        "Case 2: x \u2208 A \u2229 D. Then A \u2286 B gives x \u2208 B and D \u2286 E gives x \u2208 E, again yielding x \u2208 B \u2229 E."
+      ],
+      "wholeParagraph": "Let x \u2208 (A \u2229 C) \u222a (A \u2229 D). If x \u2208 A \u2229 C, then A \u2286 B yields x \u2208 B and the chain C \u2286 D \u2286 E yields x \u2208 E, so x \u2208 B \u2229 E. If x \u2208 A \u2229 D, then A \u2286 B yields x \u2208 B and D \u2286 E yields x \u2208 E, again giving x \u2208 B \u2229 E."
+    },
+    {
+      "id": "iter3_comp_08_set_builder_triple_union",
+      "category": "set_builder_composition",
+      "title": "Set-builder disjunction equals triple union",
+      "leanHeader": "theorem set_builder_triple_union (A B C : Set \u03b1) : {x | x \u2208 A \u2228 x \u2208 B \u2228 x \u2208 C} = A \u222a (B \u222a C) := by\n  sorry",
+      "referenceLean": "theorem set_builder_triple_union (A B C : Set \u03b1) : {x | x \u2208 A \u2228 x \u2208 B \u2228 x \u2208 C} = A \u222a (B \u222a C) := by\n  apply Set.ext\n  \u00b7 intro x hx\n    cases hx with\n    | inl hxA => exact Or.inl hxA\n    | inr hxBC =>\n      cases hxBC with\n      | inl hxB => exact Or.inr (Or.inl hxB)\n      | inr hxC => exact Or.inr (Or.inr hxC)\n  \u00b7 intro x hx\n    cases hx with\n    | inl hxA => exact Or.inl hxA\n    | inr hxBC =>\n      cases hxBC with\n      | inl hxB => exact Or.inr (Or.inl hxB)\n      | inr hxC => exact Or.inr (Or.inr hxC)",
+      "englishSteps": [
+        "We show mutual inclusion.",
+        "If x \u2208 {x | x \u2208 A \u2228 x \u2208 B \u2228 x \u2208 C}, then either x \u2208 A, or x \u2208 B, or x \u2208 C; in the first case x \u2208 A \u222a (B \u222a C), and in the other two x \u2208 B \u222a C and hence x \u2208 A \u222a (B \u222a C).",
+        "Conversely, if x \u2208 A \u222a (B \u222a C), then x \u2208 A or x \u2208 B \u222a C (so x \u2208 B or x \u2208 C), which satisfies x \u2208 A \u2228 x \u2208 B \u2228 x \u2208 C."
+      ],
+      "wholeParagraph": "We show mutual inclusion. Membership in {x | x \u2208 A \u2228 x \u2208 B \u2228 x \u2208 C} means x \u2208 A, x \u2208 B, or x \u2208 C, each of which places x in A \u222a (B \u222a C). Conversely, membership in A \u222a (B \u222a C) means x \u2208 A or (x \u2208 B or x \u2208 C), which directly satisfies the defining disjunction of the set-builder expression."
+    }
+  ],
+  "unseen_reasoning": [
+    {
+      "id": "iter3_reas_01_contrapositive_not_mem",
+      "category": "contrapositive",
+      "title": "Pointwise contrapositive of set inclusion",
+      "leanHeader": "theorem not_mem_of_subset_not_mem {A B : Set \u03b1} (hAB : A \u2286 B) {x : \u03b1} (hxB : x \u2209 B) : x \u2209 A := by\n  sorry",
+      "referenceLean": "theorem not_mem_of_subset_not_mem {A B : Set \u03b1} (hAB : A \u2286 B) {x : \u03b1} (hxB : x \u2209 B) : x \u2209 A := by\n  intro hxA\n  exact hxB (hAB x hxA)",
+      "englishSteps": [
+        "Suppose for contradiction that x \u2208 A.",
+        "Because A \u2286 B, it follows that x \u2208 B.",
+        "This contradicts the hypothesis x \u2209 B, so x \u2209 A."
+      ],
+      "wholeParagraph": "Suppose for contradiction that x \u2208 A. Because A \u2286 B, this forces x \u2208 B, contradicting x \u2209 B. Hence x \u2209 A."
+    },
+    {
+      "id": "iter3_reas_02_contradiction_empty_inter",
+      "category": "proof_by_contradiction",
+      "title": "Exclusion hypothesis forces intersection into empty set",
+      "leanHeader": "theorem inter_subset_empty_of_not_mem {A B : Set \u03b1} (h : \u2200 x, x \u2208 A \u2192 x \u2209 B) : A \u2229 B \u2286 {x | False} := by\n  sorry",
+      "referenceLean": "theorem inter_subset_empty_of_not_mem {A B : Set \u03b1} (h : \u2200 x, x \u2208 A \u2192 x \u2209 B) : A \u2229 B \u2286 {x | False} := by\n  intro x hx\n  exact h x hx.left hx.right",
+      "englishSteps": [
+        "Let x \u2208 A \u2229 B, so x \u2208 A and x \u2208 B.",
+        "Applying the hypothesis to x \u2208 A gives x \u2209 B.",
+        "Combining x \u2209 B with x \u2208 B yields False, so x \u2208 {x | False}."
+      ],
+      "wholeParagraph": "Let x \u2208 A \u2229 B, so x \u2208 A and x \u2208 B. Applying the hypothesis to x \u2208 A gives x \u2209 B, which contradicts x \u2208 B and establishes False, i.e., x \u2208 {x | False}."
+    },
+    {
+      "id": "iter3_reas_03_constructive_demorgan_sdiff_union",
+      "category": "constructive_demorgan",
+      "title": "Constructive De Morgan law for set difference over a union",
+      "leanHeader": "theorem sdiff_union_right_eq_inter_sdiff (A B C : Set \u03b1) : {x | x \u2208 A \u2227 x \u2209 B \u222a C} = {x | x \u2208 A \u2227 x \u2209 B} \u2229 {x | x \u2208 A \u2227 x \u2209 C} := by\n  sorry",
+      "referenceLean": "theorem sdiff_union_right_eq_inter_sdiff (A B C : Set \u03b1) : {x | x \u2208 A \u2227 x \u2209 B \u222a C} = {x | x \u2208 A \u2227 x \u2209 B} \u2229 {x | x \u2208 A \u2227 x \u2209 C} := by\n  apply Set.ext\n  \u00b7 intro x hx\n    have hnotB : x \u2209 B := fun hxB => hx.right (Or.inl hxB)\n    have hnotC : x \u2209 C := fun hxC => hx.right (Or.inr hxC)\n    exact \u27e8\u27e8hx.left, hnotB\u27e9, \u27e8hx.left, hnotC\u27e9\u27e9\n  \u00b7 intro x hx\n    refine \u27e8hx.left.left, ?_\u27e9\n    intro hxBC\n    cases hxBC with\n    | inl hxB => exact hx.left.right hxB\n    | inr hxC => exact hx.right.right hxC",
+      "englishSteps": [
+        "We show mutual inclusion.",
+        "First, assume x \u2208 A and x \u2209 B \u222a C. Then x \u2209 B (since x \u2208 B would imply x \u2208 B \u222a C) and similarly x \u2209 C.",
+        "Thus x belongs to both {x | x \u2208 A \u2227 x \u2209 B} and {x | x \u2208 A \u2227 x \u2209 C}.",
+        "Conversely, assume x belongs to both sets, so x \u2208 A, x \u2209 B, and x \u2209 C.",
+        "If x \u2208 B \u222a C, then either x \u2208 B or x \u2208 C, contradicting x \u2209 B or x \u2209 C; hence x \u2209 B \u222a C."
+      ],
+      "wholeParagraph": "We show mutual inclusion. If x \u2208 A and x \u2209 B \u222a C, then x cannot lie in B or in C (else it would lie in B \u222a C), so x lies in both {x | x \u2208 A \u2227 x \u2209 B} and {x | x \u2208 A \u2227 x \u2209 C}. Conversely, if x belongs to both sets, then x \u2208 A, x \u2209 B, and x \u2209 C; assuming x \u2208 B \u222a C splits into x \u2208 B or x \u2208 C, each yielding a contradiction, so x \u2209 B \u222a C."
+    },
+    {
+      "id": "iter3_reas_04_symm_diff_subset_union",
+      "category": "symmetric_difference",
+      "title": "Symmetric difference is contained in the union",
+      "leanHeader": "theorem symm_diff_subset_union (A B : Set \u03b1) : {x | (x \u2208 A \u2227 x \u2209 B) \u2228 (x \u2208 B \u2227 x \u2209 A)} \u2286 A \u222a B := by\n  sorry",
+      "referenceLean": "theorem symm_diff_subset_union (A B : Set \u03b1) : {x | (x \u2208 A \u2227 x \u2209 B) \u2228 (x \u2208 B \u2227 x \u2209 A)} \u2286 A \u222a B := by\n  intro x hx\n  cases hx with\n  | inl hxAB => exact Or.inl hxAB.left\n  | inr hxBA => exact Or.inr hxBA.left",
+      "englishSteps": [
+        "Let x belong to the symmetric difference {x | (x \u2208 A \u2227 x \u2209 B) \u2228 (x \u2208 B \u2227 x \u2209 A)}.",
+        "If x \u2208 A and x \u2209 B, then in particular x \u2208 A, so x \u2208 A \u222a B.",
+        "If x \u2208 B and x \u2209 A, then in particular x \u2208 B, so again x \u2208 A \u222a B."
+      ],
+      "wholeParagraph": "Let x belong to the symmetric difference. In the first branch we have x \u2208 A, which gives x \u2208 A \u222a B; in the second branch we have x \u2208 B, which also gives x \u2208 A \u222a B."
+    },
+    {
+      "id": "iter3_reas_05_symm_diff_disjoint_inter",
+      "category": "symmetric_difference_disjoint",
+      "title": "Symmetric difference is disjoint from the intersection",
+      "leanHeader": "theorem symm_diff_disjoint_inter (A B : Set \u03b1) : \u2200 x, x \u2208 {y | (y \u2208 A \u2227 y \u2209 B) \u2228 (y \u2208 B \u2227 y \u2209 A)} \u2192 x \u2208 A \u2229 B \u2192 False := by\n  sorry",
+      "referenceLean": "theorem symm_diff_disjoint_inter (A B : Set \u03b1) : \u2200 x, x \u2208 {y | (y \u2208 A \u2227 y \u2209 B) \u2228 (y \u2208 B \u2227 y \u2209 A)} \u2192 x \u2208 A \u2229 B \u2192 False := by\n  intro x hxSD hxI\n  cases hxSD with\n  | inl hxAB => exact hxAB.right hxI.right\n  | inr hxBA => exact hxBA.right hxI.left",
+      "englishSteps": [
+        "Let x belong to both the symmetric difference of A and B and their intersection A \u2229 B.",
+        "From x \u2208 A \u2229 B we have both x \u2208 A and x \u2208 B.",
+        "If x \u2208 A \u2227 x \u2209 B, then x \u2209 B contradicts x \u2208 B; if x \u2208 B \u2227 x \u2209 A, then x \u2209 A contradicts x \u2208 A."
+      ],
+      "wholeParagraph": "Suppose x belongs to both the symmetric difference of A and B and their intersection A \u2229 B, so x \u2208 A and x \u2208 B. In the first branch of the symmetric difference we have x \u2209 B, contradicting x \u2208 B; in the second we have x \u2209 A, contradicting x \u2208 A."
+    },
+    {
+      "id": "iter3_reas_06_exists_subset_empty_false",
+      "category": "existential_vacuous",
+      "title": "A nonempty set cannot be contained in the empty set",
+      "leanHeader": "theorem not_subset_empty_of_exists {A : Set \u03b1} (hSub : A \u2286 {x | False}) (hEx : \u2203 x, x \u2208 A) : False := by\n  sorry",
+      "referenceLean": "theorem not_subset_empty_of_exists {A : Set \u03b1} (hSub : A \u2286 {x | False}) (hEx : \u2203 x, x \u2208 A) : False := by\n  cases hEx with\n  | intro x hxA => exact hSub x hxA",
+      "englishSteps": [
+        "From \u2203 x, x \u2208 A, choose a witness x such that x \u2208 A.",
+        "Applying A \u2286 {x | False} to this witness yields x \u2208 {x | False}, which is False."
+      ],
+      "wholeParagraph": "Choose a witness x \u2208 A from the existential hypothesis. Applying A \u2286 {x | False} to this element yields False immediately."
+    },
+    {
+      "id": "iter3_reas_07_exists_sdiff_not_subset",
+      "category": "existential_refutation",
+      "title": "An element in A but not in B refutes A \u2286 B",
+      "leanHeader": "theorem not_subset_of_exists_sdiff {A B : Set \u03b1} (hEx : \u2203 x, x \u2208 A \u2227 x \u2209 B) : \u00ac (A \u2286 B) := by\n  sorry",
+      "referenceLean": "theorem not_subset_of_exists_sdiff {A B : Set \u03b1} (hEx : \u2203 x, x \u2208 A \u2227 x \u2209 B) : \u00ac (A \u2286 B) := by\n  intro hAB\n  cases hEx with\n  | intro x hx => exact hx.right (hAB x hx.left)",
+      "englishSteps": [
+        "Suppose for contradiction that A \u2286 B.",
+        "Unpack the existential hypothesis to obtain a witness x with x \u2208 A and x \u2209 B.",
+        "Since A \u2286 B and x \u2208 A, we get x \u2208 B, contradicting x \u2209 B."
+      ],
+      "wholeParagraph": "Suppose for contradiction that A \u2286 B. Unpacking the existential gives a witness x with x \u2208 A and x \u2209 B; then A \u2286 B forces x \u2208 B, contradicting x \u2209 B."
+    },
+    {
+      "id": "iter3_reas_08_vacuous_empty_disjoint",
+      "category": "vacuous_empty_set",
+      "title": "The empty set is vacuously disjoint from every set",
+      "leanHeader": "theorem empty_disjoint_every (A : Set \u03b1) : \u2200 x, x \u2208 ({y | False} : Set \u03b1) \u2192 x \u2208 A \u2192 False := by\n  sorry",
+      "referenceLean": "theorem empty_disjoint_every (A : Set \u03b1) : \u2200 x, x \u2208 ({y | False} : Set \u03b1) \u2192 x \u2208 A \u2192 False := by\n  intro x hxEmpty _\n  exact hxEmpty",
+      "englishSteps": [
+        "Take an arbitrary element x and assume x \u2208 {y | False} and x \u2208 A.",
+        "The first assumption directly evaluates to False, establishing the contradiction vacuously."
+      ],
+      "wholeParagraph": "Take an arbitrary element x and assume x \u2208 {y | False} and x \u2208 A. The first assumption is already False, so the contradiction holds vacuously."
+    }
+  ],
+  "unseen_documents": [
+    {
+      "id": "iter3_doc_01_symmetric_difference",
+      "title": "Symmetric Difference and Disjointness from Intersection",
+      "description": "Defines symmetric difference, proves two lemmas (containment in union and disjointness from intersection), proves a main theorem citing the second lemma, and includes a signature-edit repair scenario.",
+      "declarations": [
+        {
+          "name": "SymDiff",
+          "role": "definition",
+          "leanHeader": "def SymDiff (A B : Set \u03b1) : Set \u03b1 := {x | (x \u2208 A \u2227 x \u2209 B) \u2228 (x \u2208 B \u2227 x \u2209 A)}",
+          "referenceLean": "def SymDiff (A B : Set \u03b1) : Set \u03b1 := {x | (x \u2208 A \u2227 x \u2209 B) \u2228 (x \u2208 B \u2227 x \u2209 A)}",
+          "englishSteps": [
+            "Define SymDiff A B to be the set of elements x such that either x \u2208 A and x \u2209 B, or x \u2208 B and x \u2209 A."
+          ],
+          "wholeParagraph": "Define the symmetric difference SymDiff A B as {x | (x \u2208 A \u2227 x \u2209 B) \u2228 (x \u2208 B \u2227 x \u2209 A)}."
+        },
+        {
+          "name": "symDiff_subset_union",
+          "role": "lemma",
+          "leanHeader": "theorem symDiff_subset_union (A B : Set \u03b1) : SymDiff A B \u2286 A \u222a B := by\n  sorry",
+          "referenceLean": "theorem symDiff_subset_union (A B : Set \u03b1) : SymDiff A B \u2286 A \u222a B := by\n  intro x hx\n  cases hx with\n  | inl h => exact Or.inl h.left\n  | inr h => exact Or.inr h.left",
+          "englishSteps": [
+            "Let x \u2208 SymDiff A B.",
+            "In the first case x \u2208 A, so x \u2208 A \u222a B; in the second case x \u2208 B, so again x \u2208 A \u222a B."
+          ],
+          "wholeParagraph": "Let x \u2208 SymDiff A B. Either x \u2208 A or x \u2208 B, so in either case x \u2208 A \u222a B."
+        },
+        {
+          "name": "symDiff_avoids_inter",
+          "role": "lemma",
+          "leanHeader": "theorem symDiff_avoids_inter (A B : Set \u03b1) : \u2200 x, x \u2208 SymDiff A B \u2192 x \u2208 A \u2229 B \u2192 False := by\n  sorry",
+          "referenceLean": "theorem symDiff_avoids_inter (A B : Set \u03b1) : \u2200 x, x \u2208 SymDiff A B \u2192 x \u2208 A \u2229 B \u2192 False := by\n  intro x hxSD hxI\n  cases hxSD with\n  | inl h => exact h.right hxI.right\n  | inr h => exact h.right hxI.left",
+          "englishSteps": [
+            "Assume x \u2208 SymDiff A B and x \u2208 A \u2229 B.",
+            "If x \u2208 A \u2227 x \u2209 B then x \u2209 B contradicts x \u2208 B; if x \u2208 B \u2227 x \u2209 A then x \u2209 A contradicts x \u2208 A."
+          ],
+          "wholeParagraph": "Assume x \u2208 SymDiff A B and x \u2208 A \u2229 B. The former gives either x \u2209 B or x \u2209 A, contradicting x \u2208 A \u2229 B in either case."
+        },
+        {
+          "name": "symDiff_inter_subset_empty",
+          "role": "main_theorem",
+          "leanHeader": "theorem symDiff_inter_subset_empty (A B : Set \u03b1) : SymDiff A B \u2229 (A \u2229 B) \u2286 {x | False} := by\n  sorry",
+          "referenceLean": "theorem symDiff_inter_subset_empty (A B : Set \u03b1) : SymDiff A B \u2229 (A \u2229 B) \u2286 {x | False} := by\n  intro x hx\n  exact symDiff_avoids_inter A B x hx.left hx.right",
+          "englishSteps": [
+            "Let x \u2208 SymDiff A B \u2229 (A \u2229 B), so x \u2208 SymDiff A B and x \u2208 A \u2229 B.",
+            "By lemma symDiff_avoids_inter applied to these two memberships, we obtain False."
+          ],
+          "wholeParagraph": "Let x \u2208 SymDiff A B \u2229 (A \u2229 B). Applying symDiff_avoids_inter to x \u2208 SymDiff A B and x \u2208 A \u2229 B yields False."
+        }
+      ],
+      "fullReferenceLean": "namespace Iter3Doc1\ndef SymDiff (A B : Set \u03b1) : Set \u03b1 := {x | (x \u2208 A \u2227 x \u2209 B) \u2228 (x \u2208 B \u2227 x \u2209 A)}\n\ntheorem symDiff_subset_union (A B : Set \u03b1) : SymDiff A B \u2286 A \u222a B := by\n  intro x hx\n  cases hx with\n  | inl h => exact Or.inl h.left\n  | inr h => exact Or.inr h.left\n\ntheorem symDiff_avoids_inter (A B : Set \u03b1) : \u2200 x, x \u2208 SymDiff A B \u2192 x \u2208 A \u2229 B \u2192 False := by\n  intro x hxSD hxI\n  cases hxSD with\n  | inl h => exact h.right hxI.right\n  | inr h => exact h.right hxI.left\n\ntheorem symDiff_inter_subset_empty (A B : Set \u03b1) : SymDiff A B \u2229 (A \u2229 B) \u2286 {x | False} := by\n  intro x hx\n  exact symDiff_avoids_inter A B x hx.left hx.right\nend Iter3Doc1",
+      "editScenario": {
+        "targetDeclaration": "symDiff_inter_subset_empty",
+        "editDescription": "Strengthen the main theorem from inclusion in the empty set to equality with the empty set.",
+        "englishEdit": "Change the main theorem to assert SymDiff A B \u2229 (A \u2229 B) = {x | False}.",
+        "editedLean": "theorem symDiff_inter_subset_empty (A B : Set \u03b1) : SymDiff A B \u2229 (A \u2229 B) = {x | False} := by\n  sorry",
+        "expectedImpact": "The single-direction proof no longer suffices; extensionality is needed, with the forward direction citing symDiff_avoids_inter and the reverse direction holding vacuously from False.",
+        "repairEnglishSteps": [
+          "Prove SymDiff A B \u2229 (A \u2229 B) = {x | False} by mutual inclusion.",
+          "For the forward inclusion, take x \u2208 SymDiff A B \u2229 (A \u2229 B) and apply symDiff_avoids_inter to x \u2208 SymDiff A B and x \u2208 A \u2229 B to obtain False.",
+          "For the reverse inclusion, take x \u2208 {x | False}; since False holds, membership in SymDiff A B \u2229 (A \u2229 B) follows vacuously."
+        ],
+        "repairedFullReferenceLean": "namespace Iter3Doc1Repaired\ndef SymDiff (A B : Set \u03b1) : Set \u03b1 := {x | (x \u2208 A \u2227 x \u2209 B) \u2228 (x \u2208 B \u2227 x \u2209 A)}\n\ntheorem symDiff_subset_union (A B : Set \u03b1) : SymDiff A B \u2286 A \u222a B := by\n  intro x hx\n  cases hx with\n  | inl h => exact Or.inl h.left\n  | inr h => exact Or.inr h.left\n\ntheorem symDiff_avoids_inter (A B : Set \u03b1) : \u2200 x, x \u2208 SymDiff A B \u2192 x \u2208 A \u2229 B \u2192 False := by\n  intro x hxSD hxI\n  cases hxSD with\n  | inl h => exact h.right hxI.right\n  | inr h => exact h.right hxI.left\n\ntheorem symDiff_inter_subset_empty (A B : Set \u03b1) : SymDiff A B \u2229 (A \u2229 B) = {x | False} := by\n  apply Set.ext\n  \u00b7 intro x hx\n    exact symDiff_avoids_inter A B x hx.left hx.right\n  \u00b7 intro x hx\n    exact False.elim hx\nend Iter3Doc1Repaired"
+      }
+    },
+    {
+      "id": "iter3_doc_02_set_covers",
+      "title": "Binary Set Covers and Refinement",
+      "description": "Defines when two sets cover a third, proves symmetry and downward refinement lemmas, proves a main theorem combining both lemmas, and includes an English edit/repair scenario.",
+      "declarations": [
+        {
+          "name": "Covers",
+          "role": "definition",
+          "leanHeader": "def Covers (A B C : Set \u03b1) : Prop := C \u2286 A \u222a B",
+          "referenceLean": "def Covers (A B C : Set \u03b1) : Prop := C \u2286 A \u222a B",
+          "englishSteps": [
+            "Define Covers A B C to mean C \u2286 A \u222a B."
+          ],
+          "wholeParagraph": "We say that A and B cover C, written Covers A B C, when C \u2286 A \u222a B."
+        },
+        {
+          "name": "covers_symm",
+          "role": "lemma",
+          "leanHeader": "theorem covers_symm {A B C : Set \u03b1} (h : Covers A B C) : Covers B A C := by\n  sorry",
+          "referenceLean": "theorem covers_symm {A B C : Set \u03b1} (h : Covers A B C) : Covers B A C := by\n  intro x hxC\n  cases h x hxC with\n  | inl hxA => exact Or.inr hxA\n  | inr hxB => exact Or.inl hxB",
+          "englishSteps": [
+            "Let x \u2208 C.",
+            "Since Covers A B C holds, x \u2208 A \u222a B, so either x \u2208 A or x \u2208 B.",
+            "Swapping the alternatives gives x \u2208 B \u222a A, establishing Covers B A C."
+          ],
+          "wholeParagraph": "Let x \u2208 C. From Covers A B C we get x \u2208 A \u222a B, so either x \u2208 A or x \u2208 B, and in either case x \u2208 B \u222a A."
+        },
+        {
+          "name": "covers_refine",
+          "role": "lemma",
+          "leanHeader": "theorem covers_refine {A B C D : Set \u03b1} (hDC : D \u2286 C) (h : Covers A B C) : Covers A B D := by\n  sorry",
+          "referenceLean": "theorem covers_refine {A B C D : Set \u03b1} (hDC : D \u2286 C) (h : Covers A B C) : Covers A B D := by\n  intro x hxD\n  exact h x (hDC x hxD)",
+          "englishSteps": [
+            "Take any x \u2208 D.",
+            "Because D \u2286 C, we have x \u2208 C, and then Covers A B C yields x \u2208 A \u222a B."
+          ],
+          "wholeParagraph": "Take any x \u2208 D. Because D \u2286 C we have x \u2208 C, and then Covers A B C yields x \u2208 A \u222a B."
+        },
+        {
+          "name": "covers_inter_left",
+          "role": "main_theorem",
+          "leanHeader": "theorem covers_inter_left {A B C D : Set \u03b1} (h : Covers A B C) : Covers B A (C \u2229 D) := by\n  sorry",
+          "referenceLean": "theorem covers_inter_left {A B C D : Set \u03b1} (h : Covers A B C) : Covers B A (C \u2229 D) := by\n  have hSub : C \u2229 D \u2286 C := fun _ hx => hx.left\n  exact covers_symm (covers_refine hSub h)",
+          "englishSteps": [
+            "First observe that C \u2229 D \u2286 C.",
+            "Applying covers_refine to C \u2229 D \u2286 C and Covers A B C yields Covers A B (C \u2229 D).",
+            "Applying covers_symm then gives Covers B A (C \u2229 D)."
+          ],
+          "wholeParagraph": "Since C \u2229 D \u2286 C, lemma covers_refine yields Covers A B (C \u2229 D), and lemma covers_symm then yields Covers B A (C \u2229 D)."
+        }
+      ],
+      "fullReferenceLean": "namespace Iter3Doc2\ndef Covers (A B C : Set \u03b1) : Prop := C \u2286 A \u222a B\n\ntheorem covers_symm {A B C : Set \u03b1} (h : Covers A B C) : Covers B A C := by\n  intro x hxC\n  cases h x hxC with\n  | inl hxA => exact Or.inr hxA\n  | inr hxB => exact Or.inl hxB\n\ntheorem covers_refine {A B C D : Set \u03b1} (hDC : D \u2286 C) (h : Covers A B C) : Covers A B D := by\n  intro x hxD\n  exact h x (hDC x hxD)\n\ntheorem covers_inter_left {A B C D : Set \u03b1} (h : Covers A B C) : Covers B A (C \u2229 D) := by\n  have hSub : C \u2229 D \u2286 C := fun _ hx => hx.left\n  exact covers_symm (covers_refine hSub h)\nend Iter3Doc2",
+      "editScenario": {
+        "targetDeclaration": "covers_inter_left",
+        "editDescription": "Replace the target set C \u2229 D in the main theorem with D \u2229 C.",
+        "englishEdit": "Change the main theorem conclusion from Covers B A (C \u2229 D) to Covers B A (D \u2229 C).",
+        "editedLean": "theorem covers_inter_left {A B C D : Set \u03b1} (h : Covers A B C) : Covers B A (D \u2229 C) := by\n  sorry",
+        "expectedImpact": "The intermediate inclusion must extract the right factor (D \u2229 C \u2286 C) instead of the left factor before invoking covers_refine and covers_symm.",
+        "repairEnglishSteps": [
+          "First observe that D \u2229 C \u2286 C, since every element of D \u2229 C belongs to its right factor C.",
+          "Applying covers_refine to D \u2229 C \u2286 C and Covers A B C gives Covers A B (D \u2229 C).",
+          "Applying covers_symm then concludes Covers B A (D \u2229 C)."
+        ],
+        "repairedFullReferenceLean": "namespace Iter3Doc2Repaired\ndef Covers (A B C : Set \u03b1) : Prop := C \u2286 A \u222a B\n\ntheorem covers_symm {A B C : Set \u03b1} (h : Covers A B C) : Covers B A C := by\n  intro x hxC\n  cases h x hxC with\n  | inl hxA => exact Or.inr hxA\n  | inr hxB => exact Or.inl hxB\n\ntheorem covers_refine {A B C D : Set \u03b1} (hDC : D \u2286 C) (h : Covers A B C) : Covers A B D := by\n  intro x hxD\n  exact h x (hDC x hxD)\n\ntheorem covers_inter_left {A B C D : Set \u03b1} (h : Covers A B C) : Covers B A (D \u2229 C) := by\n  have hSub : D \u2229 C \u2286 C := fun _ hx => hx.right\n  exact covers_symm (covers_refine hSub h)\nend Iter3Doc2Repaired"
+      }
+    }
+  ]
+}

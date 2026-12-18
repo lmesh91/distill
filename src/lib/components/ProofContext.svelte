@@ -1,5 +1,6 @@
 <script lang="ts">
 	import RichText from '$lib/components/RichText.svelte';
+	import { sanitizeEnglishOnlyParts } from '$lib/richText/parse';
 	import type {
 		AtomInfo,
 		AtomKind,
@@ -98,6 +99,18 @@
 	function clearHighlight() {
 		syncedLeanNames = [];
 	}
+
+	function friendlyCaseTag(tag: string): string {
+		if (langMode !== 'english') return tag;
+		const low = tag.trim().toLowerCase();
+		if (low === 'inl') return 'First case';
+		if (low === 'inr') return 'Second case';
+		if (low === 'mp') return 'Forward direction';
+		if (low === 'mpr') return 'Reverse direction';
+		if (low === 'left') return 'Left part';
+		if (low === 'right') return 'Right part';
+		return tag.replace(/_/g, ' ');
+	}
 </script>
 
 <div class="proof-context" class:compact class:no-header={!showHeader}>
@@ -107,7 +120,7 @@
 				{#if heading}
 					<h2 id={headingId} class="panel-heading">{heading}</h2>
 				{/if}
-				{#if goalAt?.found}
+				{#if goalAt?.found && langMode !== 'english'}
 					<span class="pos-pill">L{goalAt.line + 1}:{goalAt.character + 1}</span>
 					{#if goalAt.tactic}
 						<code class="tactic-pill">{goalAt.tactic}</code>
@@ -175,12 +188,12 @@
 										aria-selected={i === safeGoalIndex}
 										onclick={() => (selectedGoalIndex = i)}
 									>
-										Goal {i + 1}{#if g.tag}&nbsp;<code class="tab-tag">{g.tag}</code>{/if}
+										Goal {i + 1}{#if g.tag}&nbsp;{#if langMode === 'english'}<span class="tab-tag">({friendlyCaseTag(g.tag)})</span>{:else}<code class="tab-tag">{g.tag}</code>{/if}{/if}
 									</button>
 								{/each}
 							</div>
 						{:else if currentGoal.tag}
-							<code class="case-tag">case {currentGoal.tag}</code>
+							{#if langMode === 'english'}<span class="case-tag">{friendlyCaseTag(currentGoal.tag)}</span>{:else}<code class="case-tag">case {currentGoal.tag}</code>{/if}
 						{/if}
 					</header>
 				{/if}

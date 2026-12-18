@@ -1,0 +1,144 @@
+{
+  "passedCount": 22,
+  "total": 22,
+  "steps": [
+    {
+      "step": 1,
+      "name": "Create a new mathematical document",
+      "ok": true,
+      "detail": "declCount=0"
+    },
+    {
+      "step": 2,
+      "name": "Add title, explanatory prose, and mathematical notation",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": 3,
+      "name": "Introduce mathematical objects and assumptions",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": 4,
+      "name": "Create a mathematical definition using existing vocabulary",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": 5,
+      "name": "State a lemma in ordinary mathematical English",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": 6,
+      "name": "Prove the lemma incrementally",
+      "ok": true,
+      "detail": "verifiedBadge=1"
+    },
+    {
+      "step": 7,
+      "name": "Create additional lemma with different proof structure",
+      "ok": true,
+      "detail": "verifiedBadge=1"
+    },
+    {
+      "step": 8,
+      "name": "State and prove a theorem using a previously established lemma",
+      "ok": true,
+      "detail": "verifiedBadge=1"
+    },
+    {
+      "step": 9,
+      "name": "Reference earlier definitions and mathematical results",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": 10,
+      "name": "Include a proof with multiple branches or subarguments",
+      "ok": true,
+      "detail": "verifiedBadge=1"
+    },
+    {
+      "step": 11,
+      "name": "Include a proof entered as an entire paragraph",
+      "ok": true,
+      "detail": "verifiedBadge=1"
+    },
+    {
+      "step": 12,
+      "name": "Include an intentionally incomplete proof and subsequently complete it",
+      "ok": true,
+      "detail": "wasIncomplete=true, nowComplete=true"
+    },
+    {
+      "step": 13,
+      "name": "Introduce a mathematical mistake and recover entirely through English",
+      "ok": true,
+      "detail": "mistakeCaught=true, recovered=true"
+    },
+    {
+      "step": 14,
+      "name": "Save document, reload application, and continue editing",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": 15,
+      "name": "Return to an earlier proof and replace an intermediate step",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": 16,
+      "name": "Modify earlier mathematical statement affecting subsequent declarations",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": 17,
+      "name": "Verify dependent results invalidated while unrelated work survives",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": 18,
+      "name": "Repair affected proofs through English",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": 19,
+      "name": "Rename mathematical objects and referenced results",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": 20,
+      "name": "Insert and remove content in the middle of the document",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": 21,
+      "name": "Exercise undo and redo",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": 22,
+      "name": "Complete verified document exported & independently checked by lake env lean",
+      "ok": true,
+      "detail": "len=1638, checkOut="
+    }
+  ],
+  "consoleErrors": [
+    "Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ],
+  "pageErrors": []
+}

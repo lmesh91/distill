@@ -8,18 +8,33 @@
 	import SiteNav from '$lib/components/SiteNav.svelte';
 	import { clerkAppearance } from '$lib/styles/clerk';
 
-	let { children }: { children: Snippet } = $props();
+	let {
+		data,
+		children
+	}: {
+		data: { localSandbox?: boolean };
+		children: Snippet;
+	} = $props();
 </script>
 
-<!-- signing out from the account menu returns to the signed-out home page -->
-<ClerkProvider appearance={clerkAppearance} afterSignOutUrl="/">
+{#if data.localSandbox}
 	<div class="app">
-		<SiteNav />
+		<SiteNav localSandbox={true} />
 		<div class="page">
 			{@render children()}
 		</div>
 	</div>
-</ClerkProvider>
+{:else}
+	<!-- signing out from the account menu returns to the signed-out home page -->
+	<ClerkProvider appearance={clerkAppearance} afterSignOutUrl="/">
+		<div class="app">
+			<SiteNav />
+			<div class="page">
+				{@render children()}
+			</div>
+		</div>
+	</ClerkProvider>
+{/if}
 
 <style>
 	.app {

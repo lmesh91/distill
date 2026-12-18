@@ -4,58 +4,105 @@
 	import { parseRichTextParts } from '$lib/richText/parse';
 	import type { ComposedDeclKind } from '$lib/lean/client';
 
+	export type ComposerEditTarget = {
+		kind: ComposedDeclKind;
+		name: string;
+		title: string;
+		statement: string;
+		extra?: string;
+	};
+
 	let {
 		open = $bindable(false),
-		oninsert
+		insertAfterLine = null,
+		insertPositionLabel = null,
+		editingTarget = null,
+		oninsert,
+		onupdate,
+		onclose
 	}: {
 		open?: boolean;
+		insertAfterLine?: number | null;
+		insertPositionLabel?: string | null;
+		editingTarget?: ComposerEditTarget | null;
 		oninsert: (
 			kind: ComposedDeclKind,
 			name: string,
 			statement: string,
-			extra: string
+			extra: string,
+			insertAfterLine?: number | null
 		) => Promise<boolean> | boolean;
+		onupdate?: (newStatement: string, newTitle: string) => Promise<boolean> | boolean;
+		onclose?: () => void;
 	} = $props();
 
 	let kind = $state<ComposedDeclKind>('theorem');
-	let name = $state('');
-	let extra = $state('');
+	let title = $state('');
+	let internalName = $state('');
+	let advancedExtra = $state('');
 	let draftLine = $state('');
 	let statementLines = $state<string[]>([]);
+	let submitting = $state(false);
 
-	const PLACEHOLDERS: Record<ComposedDeclKind, { name: string; stmt: string; extra: string }> = {
+	const isEditing = $derived(editingTarget !== null);
+
+	$effect(() => {
+		if (open && editingTarget) {
+			kind = editingTarget.kind;
+			title = editingTarget.title;
+			internalName = editingTarget.name;
+			advancedExtra = editingTarget.extra ?? '';
+			draftLine = editingTarget.statement;
+			statementLines = [];
+		} else if (!open) {
+			statementLines = [];
+		}
+	});
+
+	const PLACEHOLDERS: Record<
+		ComposedDeclKind,
+		{ title: string; stmt: string; internalName: string; advancedExtra: string }
+	> = {
 		theorem: {
-			name: 'inter_subset_left',
-			stmt: 'Let $A$, $B$ be sets. (Enter) — then: Then $A \\cap B \\subseteq A$.',
-			extra: 'English title (optional), e.g. left subset property of intersection'
+			title: 'e.g. Reflexivity of inclusion',
+			stmt: 'Let $A$, $B$ be sets. Then $A \\cap B \\subseteq A$.',
+			internalName: 'e.g. inter_subset_left (auto-generated if blank)',
+			advancedExtra: ''
 		},
 		lemma: {
-			name: 'subset_trans',
+			title: 'e.g. Transitivity of subset',
 			stmt: 'Let $A$, $B$, $C$ be sets. Suppose $A \\subseteq B$ and $B \\subseteq C$. Then $A \\subseteq C$.',
-			extra: 'English title (optional)'
+			internalName: 'e.g. subset_trans (auto-generated if blank)',
+			advancedExtra: ''
 		},
 		definition: {
-			name: 'DisjointSets',
-			stmt: '∀ x, x ∈ A → x ∉ B',
-			extra: 'Parameters (optional), e.g. (A B : Set α)'
+			title: 'e.g. Disjoint sets',
+			stmt: 'For all $x$, if $x \\in A$ then $x \\notin B$.',
+			internalName: 'e.g. DisjointSets (auto-generated if blank)',
+			advancedExtra: 'e.g. (A B : Set α)'
 		},
 		concept: {
-			name: 'DisjointSets',
-			stmt: 'two sets $A$ and $B$ are disjoint when for all $x \\in A$, $x \\notin B$',
-			extra: 'Notation (optional), e.g. \\perp'
+			title: 'e.g. Disjoint',
+			stmt: 'Two sets $A$ and $B$ are disjoint when for all $x \\in A$, $x \\notin B$.',
+			internalName: 'e.g. DisjointSets',
+			advancedExtra: 'e.g. \\perp'
 		},
 		note: {
-			name: '',
-			stmt: 'In this section we establish properties of $A \\cap B$.',
-			extra: ''
+			title: 'e.g. Introduction',
+			stmt: 'In this section we establish basic properties of $A \\cap B$.',
+			internalName: '',
+			advancedExtra: ''
+		},
+		passage: {
+			title: 'e.g. Introduction',
+			stmt: 'In this section we establish basic properties of $A \\cap B$.',
+			internalName: '',
+			advancedExtra: ''
 		}
 	};
 
-	let submitting = $state(false);
-
 	function isPremiseLine(line: string): boolean {
 		const low = line.trim().toLowerCase();
-		// If the line already contains a conclusion clause, submit the full declaration now
 		if (/\b(then|show that|prove that|therefore|hence)\b/.test(low)) return false;
 		return (
 			low.startsWith('let ') ||
@@ -64,12 +111,18 @@
 			low.startsWith('given ') ||
 			low.startsWith('for any ') ||
 			low.startsWith('for all ') ||
+			low.startsWith('for every ') ||
 			low.startsWith('if ') ||
 			low.startsWith('with ')
 		);
 	}
 
-	async function finalizeInsert(allLines: string[]) {
+	function closeComposer() {
+		open = false;
+		onclose?.();
+	}
+
+	async function finalizeSubmit(allLines: string[]) {
 		if (submitting) return;
 		const fullStatement = allLines
 			.map((l) => l.trim())
@@ -78,13 +131,33 @@
 		if (!fullStatement) return;
 		submitting = true;
 		try {
-			const ok = await oninsert(kind, name.trim(), fullStatement, extra.trim());
+			let ok: boolean;
+			if (isEditing && onupdate) {
+				ok = await onupdate(fullStatement, title.trim());
+			} else {
+				// For theorem/lemma/note, `extra` carries the English title;
+				// for definition/concept, `extra` carries optional parameters/notation while
+				// `name` falls back to title if internalName is blank (slugified by caller).
+				const effectiveName = internalName.trim() || title.trim();
+				const effectiveExtra =
+					kind === 'theorem' || kind === 'lemma' || kind === 'note'
+						? title.trim()
+						: advancedExtra.trim();
+				ok = await oninsert(
+					kind,
+					effectiveName,
+					fullStatement,
+					effectiveExtra,
+					insertAfterLine
+				);
+			}
 			if (ok) {
-				name = '';
-				extra = '';
+				title = '';
+				internalName = '';
+				advancedExtra = '';
 				draftLine = '';
 				statementLines = [];
-				open = false;
+				closeComposer();
 			}
 		} finally {
 			submitting = false;
@@ -94,64 +167,70 @@
 	function handleLineSubmit(line: string) {
 		const trimmed = line.trim();
 		if (!trimmed || submitting) return;
-		if ((kind === 'theorem' || kind === 'lemma') && isPremiseLine(trimmed)) {
+		if (!isEditing && (kind === 'theorem' || kind === 'lemma') && isPremiseLine(trimmed)) {
 			statementLines = [...statementLines, trimmed];
 			draftLine = '';
 			return;
 		}
-		void finalizeInsert([...statementLines, trimmed]);
+		void finalizeSubmit([...statementLines, trimmed]);
 	}
 
 	function handleFormSubmit(e: SubmitEvent) {
 		e.preventDefault();
 		const lines = draftLine.trim() ? [...statementLines, draftLine.trim()] : statementLines;
-		void finalizeInsert(lines);
+		void finalizeSubmit(lines);
 	}
 </script>
 
 {#if open}
 	<form class="composer-card" onsubmit={handleFormSubmit}>
 		<div class="composer-head">
-			<strong>New {kind === 'note' ? 'passage' : kind}</strong>
-			<button type="button" class="close-btn" onclick={() => (open = false)}>×</button>
+			<div class="composer-title">
+				<strong>
+					{#if isEditing}
+						Edit {kind === 'note' ? 'passage' : kind}
+					{:else}
+						New {kind === 'note' ? 'passage' : kind}
+					{/if}
+				</strong>
+				{#if !isEditing && insertPositionLabel}
+					<span class="position-chip">{insertPositionLabel}</span>
+				{/if}
+			</div>
+			<button
+				type="button"
+				class="close-btn"
+				aria-label="Close composer"
+				onclick={closeComposer}
+			>
+				×
+			</button>
 		</div>
 
-		<div class="kind-tabs" role="group" aria-label="Declaration type">
-			{#each ['theorem', 'lemma', 'definition', 'concept', 'note'] as k (k)}
-				<button
-					type="button"
-					class="kind-tab"
-					class:active={kind === k}
-					onclick={() => {
-						kind = k as ComposedDeclKind;
-						statementLines = [];
-						draftLine = '';
-					}}
-				>
-					{k === 'note' ? 'Passage' : k[0].toUpperCase() + k.slice(1)}
-				</button>
-			{/each}
-		</div>
+		{#if !isEditing}
+			<div class="kind-tabs" role="group" aria-label="Block type">
+				{#each ['theorem', 'lemma', 'definition', 'concept', 'note'] as k (k)}
+					<button
+						type="button"
+						class="kind-tab"
+						class:active={kind === k}
+						onclick={() => {
+							kind = k as ComposedDeclKind;
+							statementLines = [];
+							draftLine = '';
+						}}
+					>
+						{k === 'note' ? 'Passage' : k[0].toUpperCase() + k.slice(1)}
+					</button>
+				{/each}
+			</div>
+		{/if}
 
 		{#if kind !== 'note'}
-			<div class="name-row">
-				<label class="field">
-					<span>{kind === 'concept' ? 'Lean declaration' : 'Lean name'}</span>
-					<input type="text" bind:value={name} placeholder={PLACEHOLDERS[kind].name} />
-				</label>
-				<label class="field">
-					<span>
-						{#if kind === 'theorem' || kind === 'lemma'}
-							English name (optional)
-						{:else if kind === 'concept'}
-							Notation (optional)
-						{:else}
-							Parameters (optional)
-						{/if}
-					</span>
-					<input type="text" bind:value={extra} placeholder={PLACEHOLDERS[kind].extra} />
-				</label>
-			</div>
+			<label class="field">
+				<span>Title (optional)</span>
+				<input type="text" bind:value={title} placeholder={PLACEHOLDERS[kind].title} />
+			</label>
 		{/if}
 
 		{#if statementLines.length > 0}
@@ -175,35 +254,60 @@
 		<div class="field">
 			<span>
 				{#if kind === 'note'}
-					Passage text (supports $LaTeX$ and `code`)
-				{:else if kind === 'concept'}
-					English definition
+					Statement
 				{:else if statementLines.length > 0}
-					Next assumption or conclusion (Enter to create)
+					Next assumption or conclusion (press Enter to finish)
 				{:else}
-					Statement (start with “Let $A$, $B$ be sets.” + Enter, or write the statement directly)
+					Statement
 				{/if}
 			</span>
 			<MathTextInput
 				bind:value={draftLine}
 				autofocus={true}
+				multiline={kind === 'note'}
 				placeholder={statementLines.length > 0
 					? 'Then $A \\cap B \\subseteq A$.'
 					: PLACEHOLDERS[kind].stmt}
-				ariaLabel="Declaration statement"
+				ariaLabel="Statement"
 				onsubmit={handleLineSubmit}
-				oncancel={() => (open = false)}
+				oncancel={closeComposer}
 			/>
 		</div>
 
+		{#if !isEditing && kind !== 'note'}
+			<details class="advanced-section">
+				<summary>Internal name / Lean parameters (advanced)</summary>
+				<div class="advanced-fields">
+					<label class="field">
+						<span>Internal identifier (optional)</span>
+						<input
+							type="text"
+							bind:value={internalName}
+							placeholder={PLACEHOLDERS[kind].internalName}
+						/>
+					</label>
+					{#if kind === 'definition' || kind === 'concept'}
+						<label class="field">
+							<span>{kind === 'concept' ? 'Notation (optional)' : 'Lean parameters (optional)'}</span>
+							<input
+								type="text"
+								bind:value={advancedExtra}
+								placeholder={PLACEHOLDERS[kind].advancedExtra}
+							/>
+						</label>
+					{/if}
+				</div>
+			</details>
+		{/if}
+
 		<div class="composer-actions">
-			<button type="button" class="btn-secondary" onclick={() => (open = false)}>Cancel</button>
+			<button type="button" class="btn-secondary" onclick={closeComposer}>Cancel</button>
 			<button
 				type="submit"
 				class="btn-primary"
-				disabled={statementLines.length === 0 && !draftLine.trim()}
+				disabled={submitting || (statementLines.length === 0 && !draftLine.trim())}
 			>
-				Create
+				{isEditing ? 'Save changes' : 'Create'}
 			</button>
 		</div>
 	</form>
@@ -211,7 +315,7 @@
 
 <style>
 	.composer-card {
-		margin: 8px 12px 12px;
+		margin: 8px 0 12px;
 		padding: 12px;
 		border: 1px solid var(--color-border);
 		border-radius: var(--radius);
@@ -227,6 +331,22 @@
 		align-items: center;
 		justify-content: space-between;
 		font-size: 0.88rem;
+	}
+
+	.composer-title {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		flex-wrap: wrap;
+	}
+
+	.position-chip {
+		padding: 1px 7px;
+		border-radius: 999px;
+		background: var(--color-surface-sunken);
+		border: 1px solid var(--color-border-subtle);
+		color: var(--color-text-muted);
+		font-size: 0.72rem;
 	}
 
 	.close-btn {
@@ -259,12 +379,6 @@
 		color: var(--color-text-on-brand);
 	}
 
-	.name-row {
-		display: grid;
-		grid-template-columns: 1fr 1fr;
-		gap: 8px;
-	}
-
 	.field {
 		display: flex;
 		flex-direction: column;
@@ -281,6 +395,26 @@
 		background: var(--color-surface);
 		color: var(--color-text);
 		font-family: inherit;
+	}
+
+	.advanced-section {
+		border-top: 1px dashed var(--color-border-subtle);
+		padding-top: 6px;
+		font-size: 0.76rem;
+		color: var(--color-text-muted);
+	}
+
+	.advanced-section summary {
+		cursor: pointer;
+		user-select: none;
+		padding: 2px 0;
+	}
+
+	.advanced-fields {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+		gap: 8px;
+		margin-top: 6px;
 	}
 
 	.premise-lines {

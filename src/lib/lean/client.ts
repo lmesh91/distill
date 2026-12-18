@@ -45,6 +45,23 @@ export type VerificationSummary = {
 	skippedPasses: string[];
 };
 
+export type StepOrigin = 'authored' | 'generated';
+
+export type SpanAtom = {
+	triggers: string[];
+	atom: AtomInfo;
+};
+
+export type StepCorrespondenceState = 'verified' | 'unverified_reword' | 'disputed' | 'stale';
+
+export type AuthoredOverlay = {
+	nodeId: string;
+	leanStartLine: number;
+	leanEndLine: number;
+	authoredText: string;
+	correspondence: 'verified' | 'unverified_reword' | 'disputed';
+};
+
 export type InteractiveStep = {
 	id: string;
 	kind: string;
@@ -55,6 +72,10 @@ export type InteractiveStep = {
 	tactic?: string | null;
 	children: InteractiveStep[];
 	hasExpansion: boolean;
+	origin?: StepOrigin;
+	authoredNodeId?: string | null;
+	correspondenceStatus?: StepCorrespondenceState | null;
+	spanAtoms?: SpanAtom[];
 };
 
 export type InteractiveDecl = {
@@ -167,6 +188,18 @@ export type Conflict = {
 	resolutions: string[];
 };
 
+export type ProvenanceRecord = {
+	nodeId: string;
+	documentRevision: number;
+	authoredSpanStart: number;
+	authoredSpanEnd: number;
+	parsedKind: string;
+	leanStartLine: number;
+	leanEndLine: number;
+	verified: boolean;
+	status: string;
+};
+
 export type ApplyEnglishStepParams = {
 	english: string;
 	line: number;
@@ -174,7 +207,9 @@ export type ApplyEnglishStepParams = {
 	character?: number;
 	mode?: 'insert' | 'replace' | 'delete';
 	selectedCandidateId?: string;
-	nodeId?: number;
+	/** Numeric legacy node ID or opaque correspondence `NodeId` (e.g. `step_1`). */
+	nodeId?: string | number;
+	documentRevision?: number;
 	allowHoles?: boolean;
 };
 
@@ -183,9 +218,13 @@ export type ApplyEnglishStepResult = {
 	leanSnippet: string | null;
 	updatedLean: string | null;
 	conflicts: Conflict[];
-	detailSteps: string[];
 	needsPermission: boolean;
 	permissionPrompt: string | null;
+	rawError?: string | null;
+	nodeId?: string;
+	documentRevision?: number;
+	provenance?: ProvenanceRecord;
+	ambiguity?: string;
 };
 
 export type EnglishSuggestion = {
@@ -202,17 +241,33 @@ export type SuggestEnglishResult = {
 	suggestions: EnglishSuggestion[];
 };
 
-export type ComposedDeclKind = 'theorem' | 'lemma' | 'definition' | 'concept' | 'note';
+export type ComposedDeclKind =
+	| 'theorem'
+	| 'lemma'
+	| 'definition'
+	| 'concept'
+	| 'note'
+	| 'passage';
 
 export type ComposeDeclParams = {
 	kind: ComposedDeclKind;
 	name: string;
 	statement: string;
 	extra?: string;
+	params?: string;
+	body?: string;
+	isProp?: boolean;
+	documentRevision?: number;
+	nodeId?: string;
 };
 
 export type ComposeDeclResult = {
 	leanCode: string;
+	leanName?: string;
+	error?: string;
+	parsedFormula?: string;
+	nodeId?: string;
+	documentRevision?: number;
 };
 
 type Callbacks = {
@@ -260,7 +315,33 @@ function normalizeTextParts(parts: unknown): TextPart[] {
 	});
 }
 
-function normalizeStep(raw: Record<string, unknown>): InteractiveStep {
+const VALID_STEP_CORRESPONDENCE = new Set<StepCorrespondenceState>([
+	'verified',
+	'unverified_reword',
+	'disputed',
+	'stale'
+]);
+
+function normalizeSpanAtom(raw: Record<string, unknown>): SpanAtom {
+	return {
+		triggers: Array.isArray(raw.triggers) ? raw.triggers.map(String) : [],
+		atom: normalizeAtom((raw.atom ?? {}) as Record<string, unknown>)
+	};
+}
+
+export function normalizeStep(raw: Record<string, unknown>): InteractiveStep {
+	const rawOrigin = raw.origin;
+	const origin: StepOrigin = rawOrigin === 'authored' ? 'authored' : 'generated';
+	const rawNodeId = raw['authoredNodeId?'] ?? raw.authoredNodeId ?? null;
+	const authoredNodeId = typeof rawNodeId === 'string' && rawNodeId.length > 0 ? rawNodeId : null;
+	const rawCorr = raw['correspondenceStatus?'] ?? raw.correspondenceStatus ?? null;
+	const correspondenceStatus: StepCorrespondenceState | null =
+		typeof rawCorr === 'string' && VALID_STEP_CORRESPONDENCE.has(rawCorr as StepCorrespondenceState)
+			? (rawCorr as StepCorrespondenceState)
+			: null;
+	const spanAtoms = Array.isArray(raw.spanAtoms)
+		? raw.spanAtoms.map((s) => normalizeSpanAtom((s ?? {}) as Record<string, unknown>))
+		: [];
 	return {
 		id: String(raw.id ?? ''),
 		kind: String(raw.kind ?? ''),
@@ -272,7 +353,11 @@ function normalizeStep(raw: Record<string, unknown>): InteractiveStep {
 		children: Array.isArray(raw.children)
 			? raw.children.map((c) => normalizeStep(c as Record<string, unknown>))
 			: [],
-		hasExpansion: Boolean(raw.hasExpansion)
+		hasExpansion: Boolean(raw.hasExpansion),
+		origin,
+		authoredNodeId,
+		correspondenceStatus,
+		spanAtoms
 	};
 }
 
@@ -374,6 +459,23 @@ function normalizeGoalAt(raw: Record<string, unknown>): GoalAtResult {
 
 // Each editor has its own relay connection and therefore its own Lean document.
 
+function normalizeProvenanceRecord(raw: unknown): ProvenanceRecord | undefined {
+	if (!raw || typeof raw !== 'object') return undefined;
+	const obj = raw as Record<string, unknown>;
+	if (typeof obj.nodeId !== 'string') return undefined;
+	return {
+		nodeId: obj.nodeId,
+		documentRevision: Number(obj.documentRevision ?? 0),
+		authoredSpanStart: Number(obj.authoredSpanStart ?? 0),
+		authoredSpanEnd: Number(obj.authoredSpanEnd ?? 0),
+		parsedKind: String(obj.parsedKind ?? ''),
+		leanStartLine: Number(obj.leanStartLine ?? 0),
+		leanEndLine: Number(obj.leanEndLine ?? 0),
+		verified: Boolean(obj.verified),
+		status: String(obj.status ?? '')
+	};
+}
+
 function normalizeApplyEnglishResult(raw: Record<string, unknown>): ApplyEnglishStepResult {
 	const rawIntent = (raw.intent ?? {}) as Record<string, unknown>;
 	const intent: MathIntent = {
@@ -393,14 +495,48 @@ function normalizeApplyEnglishResult(raw: Record<string, unknown>): ApplyEnglish
 			correspondence: 'unknown'
 		}) as ClaimStatus
 	};
+	const provenance = normalizeProvenanceRecord(raw['provenance?'] ?? raw.provenance);
+	const rawAmbiguity = raw['ambiguity?'] ?? raw.ambiguity;
+	const ambiguity = typeof rawAmbiguity === 'string' && rawAmbiguity.length > 0 ? rawAmbiguity : undefined;
+	const rawNodeId = raw['nodeId?'] ?? raw.nodeId ?? provenance?.nodeId;
+	const nodeId = typeof rawNodeId === 'string' && rawNodeId.length > 0 ? rawNodeId : undefined;
+	const rawDocRev = raw['documentRevision?'] ?? raw.documentRevision ?? provenance?.documentRevision;
+	const documentRevision = typeof rawDocRev === 'number' && Number.isFinite(rawDocRev) ? rawDocRev : undefined;
+	const rawErrVal = raw['rawError?'] ?? raw.rawError ?? null;
+	const rawError =
+		typeof rawErrVal === 'string' && rawErrVal.trim().length > 0 ? rawErrVal : null;
 	return {
 		intent,
 		leanSnippet: (raw['leanSnippet?'] ?? raw.leanSnippet ?? null) as string | null,
 		updatedLean: (raw['updatedLean?'] ?? raw.updatedLean ?? null) as string | null,
 		conflicts: Array.isArray(raw.conflicts) ? (raw.conflicts as Conflict[]) : [],
-		detailSteps: Array.isArray(raw.detailSteps) ? (raw.detailSteps as string[]) : [],
 		needsPermission: Boolean(raw.needsPermission),
-		permissionPrompt: (raw['permissionPrompt?'] ?? raw.permissionPrompt ?? null) as string | null
+		permissionPrompt: (raw['permissionPrompt?'] ?? raw.permissionPrompt ?? null) as string | null,
+		rawError,
+		...(nodeId !== undefined ? { nodeId } : {}),
+		...(documentRevision !== undefined ? { documentRevision } : {}),
+		...(provenance !== undefined ? { provenance } : {}),
+		...(ambiguity !== undefined ? { ambiguity } : {})
+	};
+}
+
+function normalizeComposeDeclResult(raw: Record<string, unknown>): ComposeDeclResult {
+	const rawLeanName = raw['leanName?'] ?? raw.leanName;
+	const rawError = raw['error?'] ?? raw.error;
+	const rawParsedFormula = raw['parsedFormula?'] ?? raw.parsedFormula;
+	const rawNodeId = raw['nodeId?'] ?? raw.nodeId;
+	const rawDocRev = raw['documentRevision?'] ?? raw.documentRevision;
+	return {
+		leanCode: String(raw.leanCode ?? ''),
+		...(typeof rawLeanName === 'string' && rawLeanName.length > 0 ? { leanName: rawLeanName } : {}),
+		...(typeof rawError === 'string' && rawError.length > 0 ? { error: rawError } : {}),
+		...(typeof rawParsedFormula === 'string' && rawParsedFormula.length > 0
+			? { parsedFormula: rawParsedFormula }
+			: {}),
+		...(typeof rawNodeId === 'string' && rawNodeId.length > 0 ? { nodeId: rawNodeId } : {}),
+		...(typeof rawDocRev === 'number' && Number.isFinite(rawDocRev)
+			? { documentRevision: rawDocRev }
+			: {})
 	};
 }
 
@@ -424,12 +560,20 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 	let connectingRpc = false;
 	let keepAlive: ReturnType<typeof setInterval> | undefined;
 	let checkedVersion = 0;
+	let inspectSeq = 0;
+	let authoredOverlays: AuthoredOverlay[] = [];
+	let overlaysKey = '';
 	const pending = new Map<
 		number,
 		(message: { result?: unknown; error?: { code: number; message: string } }) => void
 	>();
 	const atomCache = new Map<string, AtomInfo>();
 	const expansionCache = new Map<string, InteractiveStep[]>();
+
+	function serializeOverlays(overlays: AuthoredOverlay[]): string {
+		if (overlays.length === 0) return '';
+		return JSON.stringify(overlays);
+	}
 
 	const needsRpc = Boolean(callbacks.ontranslation || callbacks.oninspection);
 
@@ -509,7 +653,10 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 	function syncAfterCheck() {
 		if (!sessionId || checkedVersion !== version) return;
 		const requestedVersion = version;
+		const reqInspectSeq = ++inspectSeq;
 		if (callbacks.oninspection) {
+			const inspectParams =
+				authoredOverlays.length > 0 ? { authoredOverlays } : {};
 			request(
 				'$/lean/rpc/call',
 				{
@@ -517,10 +664,10 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 					position: { line: 0, character: 0 },
 					sessionId,
 					method: 'Distill.inspect',
-					params: {}
+					params: inspectParams
 				},
 				({ result, error }) => {
-					if (disposed || requestedVersion !== version) return;
+					if (disposed || requestedVersion !== version || reqInspectSeq !== inspectSeq) return;
 					if (error?.code === rpcNeedsReconnect) {
 						stopKeepAlive();
 						connectRpc();
@@ -651,16 +798,42 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 			atomCache.set(key, resolved);
 			return resolved;
 		},
+		/** Updates authored English overlays and triggers a fresh `Distill.inspect` when changed. */
+		setAuthoredOverlays(nextOverlays: AuthoredOverlay[]) {
+			if (disposed) return;
+			const nextKey = serializeOverlays(nextOverlays);
+			if (nextKey === overlaysKey) return;
+			authoredOverlays = nextOverlays.map((o) => ({ ...o }));
+			overlaysKey = nextKey;
+			expansionCache.clear();
+			if (sessionId && checkedVersion === version && callbacks.oninspection) {
+				syncAfterCheck();
+			}
+		},
 		/** On-demand proof step expansion for steps with `hasExpansion = true` (cached per version). */
-		async expandStep(decl: string, stepId: string): Promise<InteractiveStep[]> {
-			const key = `${version}:${decl}:${stepId}`;
+		async expandStep(
+			decl: string,
+			stepId: string,
+			overlays?: AuthoredOverlay[]
+		): Promise<InteractiveStep[]> {
+			const activeOverlays = overlays ?? authoredOverlays;
+			const overlaySig = overlays ? serializeOverlays(overlays) : overlaysKey;
+			const key = `${version}:${overlaySig}:${decl}:${stepId}`;
 			const cached = expansionCache.get(key);
 			if (cached) return cached;
-			const raw = await rpcCall<unknown[]>('Distill.expandStep', { decl, stepId });
+			const payload: Record<string, unknown> = { decl, stepId };
+			if (activeOverlays.length > 0) {
+				payload.authoredOverlays = activeOverlays;
+			}
+			const raw = await rpcCall<unknown[]>('Distill.expandStep', payload);
 			if (!Array.isArray(raw)) return [];
 			const steps = raw.map((s) => normalizeStep(s as Record<string, unknown>));
 			expansionCache.set(key, steps);
 			return steps;
+		},
+		/** Returns true when the Lean LSP/RPC session is actively connected. */
+		isConnected(): boolean {
+			return !disposed && opened && Boolean(sessionId) && socket.readyState === WebSocket.OPEN;
 		},
 		/** Formalizes a single English proof step in the live goal context and returns a localized Lean patch. */
 		async applyEnglishStep(params: ApplyEnglishStepParams): Promise<ApplyEnglishStepResult | null> {
@@ -669,12 +842,18 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 				line: params.line,
 				character: params.character ?? 0,
 				mode: params.mode ?? 'insert',
-				nodeId: params.nodeId ?? 0,
+				nodeId: typeof params.nodeId === 'number' ? params.nodeId : 0,
 				allowHoles: params.allowHoles ?? false
 			};
-			if (params.endLine !== undefined) payload['endLine?'] = params.endLine;
+			if (params.endLine !== undefined) payload.endLine = params.endLine;
 			if (params.selectedCandidateId !== undefined) {
-				payload['selectedCandidateId?'] = params.selectedCandidateId;
+				payload.selectedCandidateId = params.selectedCandidateId;
+			}
+			if (typeof params.nodeId === 'string' && params.nodeId.length > 0) {
+				payload.stepNodeId = params.nodeId;
+			}
+			if (params.documentRevision !== undefined) {
+				payload.documentRevision = params.documentRevision;
 			}
 			const raw = await rpcCall<Record<string, unknown>>('Distill.applyEnglishStep', payload);
 			return raw ? normalizeApplyEnglishResult(raw) : null;
@@ -692,15 +871,24 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 			});
 			return raw ? normalizeSuggestEnglishResult(raw) : null;
 		},
-		/** Generates idiomatic Lean 4 code for a top-level English declaration or concept. */
+		/** Authoritative Lean RPC for composing top-level English declarations, concepts, and passages. */
 		async composeEnglishDecl(params: ComposeDeclParams): Promise<ComposeDeclResult | null> {
-			const raw = await rpcCall<Record<string, unknown>>('Distill.composeEnglishDecl', {
-				kind: params.kind,
+			const wireKind = params.kind === 'passage' ? 'note' : params.kind;
+			const payload: Record<string, unknown> = {
+				kind: wireKind,
 				name: params.name,
 				statement: params.statement,
 				extra: params.extra ?? ''
-			});
-			return raw ? { leanCode: String(raw.leanCode ?? '') } : null;
+			};
+			if (params.params !== undefined) payload.params = params.params;
+			if (params.body !== undefined) payload.body = params.body;
+			if (params.isProp !== undefined) payload.isProp = params.isProp;
+			if (params.documentRevision !== undefined) {
+				payload.documentRevision = params.documentRevision;
+			}
+			if (params.nodeId !== undefined) payload.nodeId = params.nodeId;
+			const raw = await rpcCall<Record<string, unknown>>('Distill.composeEnglishDecl', payload);
+			return raw ? normalizeComposeDeclResult(raw) : null;
 		},
 		dispose() {
 			if (disposed) return;
