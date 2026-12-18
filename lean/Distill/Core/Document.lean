@@ -226,6 +226,15 @@ structure GoalContext where
   englishSummary : RichText
   deriving Inhabited, Repr, FromJson, ToJson
 
+/-- Expandable implicit detail recorded inside Lean's `InfoTree` via `CustomInfo`
+whenever Distill automation performs an implicit step (unfolding a definition,
+introducing an implicit binder, applying extensionality, or closing via Lean tactics). -/
+structure ImplicitDetail where
+  kind : String
+  summary : String
+  leanTactic : String
+  deriving Inhabited, Repr, BEq, TypeName, FromJson, ToJson
+
 structure InteractiveStep where
   id : String
   anchorHash : String := ""
@@ -240,6 +249,7 @@ structure InteractiveStep where
   leanSource? : Option String := none
   children : Array InteractiveStep := #[]
   hasExpansion : Bool := false
+  implicitDetails : Array ImplicitDetail := #[]
   deriving Inhabited, Repr, FromJson, ToJson
 
 structure InteractiveDecl where
@@ -249,6 +259,8 @@ structure InteractiveDecl where
   role : String
   span : RpcSpan
   statement? : Option RichText := none
+  englishHeader? : Option String := none
+  leanHeader? : Option String := none
   verification : VerificationSummary
   steps : Array InteractiveStep
   deriving Inhabited, Repr, FromJson, ToJson
@@ -272,15 +284,5 @@ structure DocumentInspection where
   semanticTokens : Array SemanticToken
   lines : Array LineTranslation
   deriving Inhabited, Repr, FromJson, ToJson
-
-
-/-- Expandable implicit detail recorded inside Lean's `InfoTree` via `CustomInfo`
-whenever Distill automation performs an implicit step (unfolding a definition,
-introducing an implicit binder, applying extensionality, or closing via Lean tactics). -/
-structure ImplicitDetail where
-  kind : String
-  summary : String
-  leanTactic : String
-  deriving Inhabited, Repr, BEq, TypeName
 
 end Distill.Core

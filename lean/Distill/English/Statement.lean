@@ -22,11 +22,7 @@ open Lean Meta Elab Command Distill.Core
 partial def extractVarList (stx : Syntax) : Array Ident :=
   if stx.isOfKind ``dvlSingle then
     #[⟨stx[0]⟩]
-  else if stx.isOfKind ``dvlAnd then
-    #[⟨stx[0]⟩, ⟨stx[2]⟩]
-  else if stx.isOfKind ``dvlCommaAnd then
-    #[⟨stx[0]⟩, ⟨stx[3]⟩]
-  else if stx.isOfKind ``dvlCons then
+  else if stx.isOfKind ``dvlMore then
     #[⟨stx[0]⟩] ++ extractVarList stx[2]
   else
     #[]
@@ -44,22 +40,23 @@ def titleToDeclName (title : String) : Name :=
 partial def stmtPropToTerm (p : Syntax) : CommandElabM (TSyntax `term) := do
   if p.isOfKind choiceKind && p.getNumArgs > 0 then
     return ← stmtPropToTerm p[0]
-  if p.isOfKind ``dpIfComma then
+  if p.isOfKind ``dpIf then
     let lhs : TSyntax `term := ⟨p[1]⟩
-    let rhsT ← stmtPropToTerm p[3]
-    `($lhs → $rhsT)
-  else if p.isOfKind ``dpIfCommaThen then
-    let lhs : TSyntax `term := ⟨p[1]⟩
-    let rhsT ← stmtPropToTerm p[3]
+    let rhsT ← stmtPropToTerm p[4]
     `($lhs → $rhsT)
   else if p.isOfKind ``dpForEvery then
     let xId : Ident := ⟨p[2]⟩
-    let body ← stmtPropToTerm p[3]
+    let body ← stmtPropToTerm p[4]
     `(∀ $xId, $body)
+  else if p.isOfKind ``dpExists then
+    let xId : Ident := ⟨p[4]⟩
+    let body ← stmtPropToTerm p[7]
+    `(∃ $xId:ident, $body)
   else if p.isOfKind ``dpImplies then
     let lhs : TSyntax `term := ⟨p[0]⟩
     let rhsT ← stmtPropToTerm p[2]
-    `($lhs → $rhsT)
+    let op := (p[1].reprint.getD "").trimAscii.toString
+    if op == "whenever" then `($rhsT → $lhs) else `($lhs → $rhsT)
   else if p.isOfKind ``dpAnd then
     let lhs : TSyntax `term := ⟨p[0]⟩
     let rhsT ← stmtPropToTerm p[3]
@@ -68,8 +65,6 @@ partial def stmtPropToTerm (p : Syntax) : CommandElabM (TSyntax `term) := do
     let lhs : TSyntax `term := ⟨p[1]⟩
     let rhsT ← stmtPropToTerm p[3]
     `($lhs ∨ $rhsT)
-  else if p.isOfKind ``dpTermHolds then
-    return ⟨p[0]⟩
   else if p.isOfKind ``dpTerm then
     return ⟨p[0]⟩
   else

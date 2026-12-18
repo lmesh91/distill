@@ -127,6 +127,46 @@ private def elabWithEnv (env : Environment) (src : String) (fileName : String) :
   let conv0 ← liftIO <| Distill.convertStepInTrees gTrees { decl := decl.declName, stepId := decl.steps[0]!.id, targetMode := "lean" }
   if !conv0.ok || conv0.replacement?.getD "" != "apply funext; intro x" then
     throwError "expected English->Lean conversion 'apply funext; intro x', got {repr conv0}"
-  IO.println s!"DOMAIN EXTENSIBILITY (FUNCTIONS) PASSED: 4/4 English proofs verified (0 sorry), invalid proof rejected, {expandable.size} expandable implicit detail(s), and English->Lean tactic conversion ({conv0.replacement?.getD ""}) verified!"
+  -- 4. Verify user-review regressions on subset_property_of_intersection:
+  --    (a) `By the definition of subset, it suffices...` emits NO `change` tactic (`leanSource? == none`)
+  --    (b) `Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection.` converts to verified `exact ⟨...⟩` (not broken `grind`)
+  --    (c) Omitting `By the definition of subset...` records an expandable implicit `unfold` detail on `Let x ∈ C.`
+  let subWithSuff :=
+    "open Distill Distill.English\n" ++
+    "theorem sub_with_suff {α : Type} {A B C : Set α} (hCA : C ⊆ A) (hCB : C ⊆ B) : C ⊆ A ∩ B := by\n" ++
+    "  By the definition of subset, it suffices to show that if x ∈ C, x ∈ A ∩ B.\n" ++
+    "  Let x ∈ C.\n" ++
+    "  Because C ⊆ A and x ∈ C, we have that x ∈ A by the definition of subset.\n" ++
+    "  Similarly, because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset.\n" ++
+    "  Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection.\n"
+  let (sTrees, sMsgs) ← liftIO <| elabWithEnv env subWithSuff "sub_suff.lean"
+  if sMsgs.hasErrors then
+    throwError "unexpected error in sub_suff.lean"
+  let sDoc ← liftIO <| Distill.inspectTrees sTrees
+  let some sDecl := sDoc.declarations.find? (·.declName == "sub_with_suff")
+    | throwError "sub_with_suff not found"
+  if sDecl.steps[0]!.leanSource?.isSome then
+    throwError "expected NO `change` tactic for definitional suffices step, got {repr sDecl.steps[0]!.leanSource?}"
+  let closeLean := sDecl.steps.back!.leanSource?.getD ""
+  if !closeLean.startsWith "exact ⟨" then
+    throwError "expected verified `exact ⟨...⟩` for intersection close step, got: {closeLean}"
+
+  let subNoSuff :=
+    "open Distill Distill.English\n" ++
+    "theorem sub_no_suff {α : Type} {A B C : Set α} (hCA : C ⊆ A) (hCB : C ⊆ B) : C ⊆ A ∩ B := by\n" ++
+    "  Let x ∈ C.\n" ++
+    "  Because C ⊆ A and x ∈ C, we have that x ∈ A by the definition of subset.\n" ++
+    "  Similarly, because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset.\n" ++
+    "  Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection.\n"
+  let (nTrees, nMsgs) ← liftIO <| elabWithEnv env subNoSuff "sub_nosuff.lean"
+  if nMsgs.hasErrors then
+    throwError "unexpected error in sub_nosuff.lean"
+  let nDoc ← liftIO <| Distill.inspectTrees nTrees
+  let some nDecl := nDoc.declarations.find? (·.declName == "sub_no_suff")
+    | throwError "sub_no_suff not found"
+  if !nDecl.steps[0]!.hasExpansion || nDecl.steps[0]!.implicitDetails.isEmpty then
+    throwError "expected implicit unfold detail on `Let x ∈ C.` when suffices line is omitted"
+
+  IO.println s!"DOMAIN EXTENSIBILITY (FUNCTIONS) & VERIFIED CONVERSIONS PASSED: close={closeLean}, ext={conv0.replacement?.getD ""}, implicitUnfold={nDecl.steps[0]!.implicitDetails[0]!.summary}"
 
 end Distill.Tests.Functions

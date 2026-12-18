@@ -1,21 +1,25 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
+	import EnglishEditor from '$lib/components/EnglishEditor.svelte';
 	import LeanEditor from '$lib/components/LeanEditor.svelte';
 	import LeanResults from '$lib/components/LeanResults.svelte';
 	import ProofContext from '$lib/components/ProofContext.svelte';
-	import ProofView from '$lib/components/ProofView.svelte';
+	import {
+		applyImplicitDetailsToEnglishDoc,
+		projectEnglishDocument,
+		projectLeanDocument
+	} from '$lib/document/dualProjection';
 	import type {
 		Diagnostic,
 		DocumentInspection,
 		GoalAtResult,
-		InteractiveStep,
-		LineTranslation,
-		RpcSpan
+		VerificationStatus
 	} from '$lib/lean/client';
 
 	type Sample = {
 		id: string;
 		label: string;
+		sourceMode: 'english' | 'lean';
 		code: string;
 	};
 
@@ -23,12 +27,15 @@
 		{
 			id: 'distill-english',
 			label: 'English: subset property of intersection',
+			sourceMode: 'english',
 			code: `import Distill
 open Distill Distill.English
 
-@[distill_name subset property of intersection]
-theorem subset_property_of_intersection {α : Type} {A B C : Set α}
-    (hCA : C ⊆ A) (hCB : C ⊆ B) : C ⊆ A ∩ B := by
+distill theorem subset property of intersection
+  Let A, B, and C be sets.
+  Suppose that C ⊆ A and C ⊆ B.
+  Then C ⊆ A ∩ B.
+proof
   By the definition of subset, it suffices to show that if x ∈ C, x ∈ A ∩ B.
   Let x ∈ C.
   Because C ⊆ A and x ∈ C, we have that x ∈ A by the definition of subset.
@@ -37,22 +44,9 @@ theorem subset_property_of_intersection {α : Type} {A B C : Set α}
 `
 		},
 		{
-			id: 'mixed-language',
-			label: 'Mixed English + Lean proof',
-			code: `import Distill
-open Distill Distill.English
-
-theorem mixed_subset_inter {A B C : Set α} (hCA : C ⊆ A) (hCB : C ⊆ B) : C ⊆ A ∩ B := by
-  By the definition of subset, it suffices to show that if x ∈ C, x ∈ A ∩ B.
-  intro x hx
-  Because C ⊆ A and x ∈ C, we have that x ∈ A by the definition of subset.
-  have hb : x ∈ B := hCB x hx
-  Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection.
-`
-		},
-		{
 			id: 'set-union',
-			label: 'Set theory: union & subset',
+			label: 'Lean: union & subset',
+			sourceMode: 'lean',
 			code: `import Distill
 open Distill
 
@@ -74,8 +68,22 @@ theorem union_comm {α : Type} (A B : Set α) : A ∪ B = B ∪ A := by
 `
 		},
 		{
+			id: 'term-proof',
+			label: 'Lean: term-mode proof',
+			sourceMode: 'lean',
+			code: `import Distill
+open Distill
+
+theorem inter_comm_subset {α : Type} (A B : Set α) : A ∩ B ⊆ B ∩ A :=
+  fun _ hx => ⟨hx.2, hx.1⟩
+
+theorem add_zero_eq (n : Nat) : n + 0 = n := rfl
+`
+		},
+		{
 			id: 'nested-have',
-			label: 'Nested claims (have)',
+			label: 'Lean: nested claims (have)',
+			sourceMode: 'lean',
 			code: `import Distill
 
 theorem nested_claims (P Q R : Prop) (hpq : P → Q) (hqr : Q → R) : P → R := by
@@ -87,7 +95,8 @@ theorem nested_claims (P Q R : Prop) (hpq : P → Q) (hqr : Q → R) : P → R :
 		},
 		{
 			id: 'incomplete-sorry',
-			label: 'Incomplete proof (sorry)',
+			label: 'Lean: incomplete proof (sorry)',
+			sourceMode: 'lean',
 			code: `import Distill
 open Distill
 
@@ -96,45 +105,63 @@ theorem inter_subset_union {α : Type} (A B : Set α) : A ∩ B ⊆ A ∪ B := b
   have ha : x ∈ A := hx.1
   sorry
 `
-		},
-		{
-			id: 'arithmetic',
-			label: 'Arithmetic & term proof',
-			code: `import Distill
-
-theorem add_zero_eq (n : Nat) : n + 0 = n := rfl
-
-theorem two_plus_two : 2 + 2 = 4 := by
-  rfl
-`
 		}
 	];
 
 	let selectedSample = $state(SAMPLES[0].id);
-	let code = $state(SAMPLES[0].code);
-	let langMode = $state<'both' | 'english' | 'lean'>('both');
-	let livePreview = $state(false);
+	/** DESIGN.md §4: Document view by default, with Split and Code editor as modes. */
+	let viewMode = $state<'document' | 'split' | 'code'>('document');
+	/** Tracks which editor currently drives the live Lean LSP session. */
+	let activeSource = $state<'english' | 'lean'>(SAMPLES[0].sourceMode);
+	let activeLspDoc = $state(SAMPLES[0].code);
+	let englishCode = $state(SAMPLES[0].sourceMode === 'english' ? SAMPLES[0].code : '');
+	let leanCode = $state(SAMPLES[0].sourceMode === 'lean' ? SAMPLES[0].code : SAMPLES[0].code);
+	let showImplicitDetails = $state(false);
+
 	let status = $state('Connecting…');
 	let diagnostics = $state<Diagnostic[]>([]);
 	let inspection = $state<DocumentInspection | null>(null);
-	let translatedLines = $state<LineTranslation[]>([]);
-	let translationError = $state(false);
 	let goalAt = $state<GoalAtResult | null>(null);
 	let goalLoading = $state(false);
 	let cursorPos = $state<{ line: number; character: number }>({ line: 0, character: 0 });
-	let hoveredSpans = $state<RpcSpan[]>([]);
-	let selectedStep = $state<InteractiveStep | null>(null);
-	let selectedStepStableId = $state<string | null>(null);
-	let convertError = $state<string | null>(null);
 	let syncScroll = $state(true);
 	let loadedFileName = $state<string | null>(null);
 
 	let leanEditor = $state<LeanEditor>();
-	let proofView = $state<ProofView>();
+	let englishEditor = $state<EnglishEditor>();
 	let fileInput = $state<HTMLInputElement>();
 
-	const highlightedSpans = $derived(
-		hoveredSpans.length > 0 ? hoveredSpans : (selectedStep?.leanSpans ?? [])
+	// Line maps between projected view and active LSP document for accurate cursor -> goalAt lookup
+	let leanLineToSource = new Map<number, number>();
+	let englishLineToSource = new Map<number, number>();
+	let sourceToLeanLine = new Map<number, number>();
+	let sourceToEnglishLine = new Map<number, number>();
+
+	const errorCount = $derived(diagnostics.filter((d) => d.severity === 1).length);
+
+	const overallVerificationStatus = $derived.by<VerificationStatus>(() => {
+		if (errorCount > 0) return 'error';
+		const decls = inspection?.declarations ?? [];
+		if (decls.length === 0) return status === 'Done' ? 'unverified' : 'unverified';
+		if (decls.every((d) => d.verification.status === 'verified')) return 'verified';
+		if (decls.some((d) => d.verification.status === 'error')) return 'error';
+		return 'partial';
+	});
+
+	const implicitDetailCount = $derived.by(() => {
+		let count = 0;
+		const walk = (steps: DocumentInspection['declarations'][number]['steps']) => {
+			for (const s of steps) {
+				count += s.implicitDetails.length;
+				if (s.children.length > 0) walk(s.children);
+			}
+		};
+		for (const d of inspection?.declarations ?? []) walk(d.steps);
+		return count;
+	});
+
+	const contextLangMode = $derived<'both' | 'english' | 'lean'>(
+		viewMode === 'document' ? 'english' : viewMode === 'code' ? 'lean' : 'both'
 	);
 
 	let goalTimer: ReturnType<typeof setTimeout> | undefined;
@@ -152,69 +179,108 @@ theorem two_plus_two : 2 + 2 = 4 := by
 			if (res) goalAt = res;
 		};
 		if (immediate) void run();
-		else goalTimer = setTimeout(() => void run(), 120);
+		else goalTimer = setTimeout(() => void run(), 110);
 	}
 
-	function handleCursor(pos: { line: number; character: number }) {
-		cursorPos = pos;
-		selectedStep = null;
-		selectedStepStableId = null;
-		refreshGoalAt(pos.line, pos.character);
+	function handleEnglishEdit(nextText: string) {
+		activeSource = 'english';
+		englishCode = nextText;
+		activeLspDoc = nextText;
+		leanEditor?.sendToLean(nextText);
 	}
 
-	function handleSelectStep(step: InteractiveStep, _declName: string, stableStepId: string) {
-		selectedStep = step;
-		selectedStepStableId = stableStepId;
-		const span = step.leanSpans[0];
-		if (span) {
-			cursorPos = { line: span.startLine, character: span.startChar };
-			if (langMode !== 'english') {
-				leanEditor?.goTo(span.startLine, span.startChar);
+	function handleLeanEdit(nextText: string) {
+		activeSource = 'lean';
+		leanCode = nextText;
+		activeLspDoc = nextText;
+	}
+
+	function handleEnglishCursor(pos: { line: number; character: number }) {
+		const mappedLine =
+			activeSource === 'english' ? pos.line : (englishLineToSource.get(pos.line) ?? pos.line);
+		cursorPos = { line: mappedLine, character: pos.character };
+		refreshGoalAt(mappedLine, pos.character);
+	}
+
+	function handleLeanCursor(pos: { line: number; character: number }) {
+		const mappedLine =
+			activeSource === 'lean' ? pos.line : (leanLineToSource.get(pos.line) ?? pos.line);
+		cursorPos = { line: mappedLine, character: pos.character };
+		refreshGoalAt(mappedLine, pos.character);
+	}
+
+	function handleInspection(nextInspection: DocumentInspection | null) {
+		inspection = nextInspection;
+		if (!nextInspection) return;
+
+		refreshGoalAt(cursorPos.line, cursorPos.character, true);
+
+		if (nextInspection.declarations.length === 0) return;
+
+		if (activeSource === 'english') {
+			const leanProj = projectLeanDocument(activeLspDoc, nextInspection);
+			leanLineToSource = leanProj.lineToSourceLine;
+			sourceToLeanLine = leanProj.sourceLineToLine;
+			englishLineToSource = new Map();
+			sourceToEnglishLine = new Map();
+			leanCode = leanProj.text;
+			leanEditor?.setDisplayedCode(leanProj.text);
+			if (showImplicitDetails && leanProj.implicitDetailCount > 0) {
+				const withDetails = applyImplicitDetailsToEnglishDoc(
+					englishEditor?.getCode() ?? englishCode,
+					nextInspection,
+					true
+				);
+				englishCode = withDetails;
+				englishEditor?.setDisplayedCode(withDetails);
 			}
-			refreshGoalAt(span.startLine, span.startChar, true);
-		}
-	}
-
-	let pendingLeanTranslate = $state<{ declName: string; startLine: number } | null>(null);
-
-	function findStepAtLine(steps: InteractiveStep[], line: number): InteractiveStep | null {
-		for (const s of steps) {
-			if (s.leanSpans.some((sp) => sp.startLine === line)) return s;
-			const child = findStepAtLine(s.children, line);
-			if (child) return child;
-		}
-		return null;
-	}
-
-	async function handleConvertStep(
-		declName: string,
-		serverStepId: string,
-		targetMode: 'english' | 'lean'
-	) {
-		convertError = null;
-		const res = await leanEditor?.convertStep(declName, serverStepId, targetMode);
-		if (res?.ok && res.span && res.replacement) {
-			leanEditor?.replaceSpan(res.span, res.replacement);
-		} else if (res?.reason) {
-			convertError = res.reason;
-		}
-	}
-
-	function handleEditStep(
-		declName: string,
-		step: InteractiveStep,
-		newEnglish: string,
-		translateToLean: boolean
-	) {
-		convertError = null;
-		const span = step.leanSpans[0];
-		if (!span) return;
-		const ok = leanEditor?.replaceSpan(span, newEnglish);
-		if (!ok) return;
-		if (translateToLean) {
-			pendingLeanTranslate = { declName, startLine: span.startLine };
 		} else {
-			pendingLeanTranslate = null;
+			const engProj = projectEnglishDocument(activeLspDoc, nextInspection, {
+				showImplicitDetails
+			});
+			englishLineToSource = engProj.lineToSourceLine;
+			sourceToEnglishLine = engProj.sourceLineToLine;
+			leanLineToSource = new Map();
+			sourceToLeanLine = new Map();
+			englishCode = engProj.text;
+			englishEditor?.setDisplayedCode(engProj.text);
+		}
+	}
+
+	function handleToggleDetails(show: boolean) {
+		showImplicitDetails = show;
+		if (!inspection) return;
+		if (activeSource === 'english') {
+			const updated = applyImplicitDetailsToEnglishDoc(
+				englishEditor?.getCode() ?? englishCode,
+				inspection,
+				show
+			);
+			englishCode = updated;
+			englishEditor?.setDisplayedCode(updated);
+		} else {
+			const engProj = projectEnglishDocument(activeLspDoc, inspection, {
+				showImplicitDetails: show
+			});
+			englishLineToSource = engProj.lineToSourceLine;
+			sourceToEnglishLine = engProj.sourceLineToLine;
+			englishCode = engProj.text;
+			englishEditor?.setDisplayedCode(engProj.text);
+		}
+	}
+
+	function loadDocument(src: string, mode: 'english' | 'lean') {
+		activeSource = mode;
+		activeLspDoc = src;
+		showImplicitDetails = false;
+		if (mode === 'english') {
+			englishCode = src;
+			englishEditor?.setDisplayedCode(src);
+			leanEditor?.sendToLean(src);
+		} else {
+			leanCode = src;
+			leanEditor?.setDisplayedCode(src);
+			leanEditor?.sendToLean(src);
 		}
 	}
 
@@ -223,11 +289,7 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		const sample = SAMPLES.find((s) => s.id === id);
 		if (!sample) return;
 		loadedFileName = null;
-		selectedStep = null;
-		selectedStepStableId = null;
-		convertError = null;
-		hoveredSpans = [];
-		code = sample.code;
+		loadDocument(sample.code, sample.sourceMode);
 	}
 
 	async function handleFileUpload(event: Event) {
@@ -236,26 +298,23 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		if (!file) return;
 		const text = await file.text();
 		loadedFileName = file.name;
-		selectedStep = null;
-		selectedStepStableId = null;
-		convertError = null;
-		hoveredSpans = [];
-		code = text;
+		const isDistillEng = /^\s*distill\s+theorem\s+/m.test(text);
+		loadDocument(text, isDistillEng ? 'english' : 'lean');
 		input.value = '';
 	}
 
 	onDestroy(() => clearTimeout(goalTimer));
 </script>
 
-<svelte:head><title>Lean Proof Reader & Sandbox · Distill</title></svelte:head>
+<svelte:head><title>Distill Proof Editor · Document &amp; Lean</title></svelte:head>
 
 <main class="reader-page">
 	<header class="top-bar">
 		<div class="title-group">
-			<h1 class="display">Lean reader &amp; sandbox</h1>
+			<h1 class="display">Distill proof editor</h1>
 			<p class="muted">
-				Read, edit, and inspect Lean proofs with live English exposition, hover definitions, and
-				dual-language proof context.
+				Write mathematical proofs in Obsidian-style English or Lean — both representations stay
+				kernel-verified and synchronized in real time.
 			</p>
 		</div>
 
@@ -265,7 +324,7 @@ theorem two_plus_two : 2 + 2 = 4 := by
 				<select
 					value={selectedSample}
 					onchange={(e) => applySample(e.currentTarget.value)}
-					aria-label="Load a sample Lean proof"
+					aria-label="Load a sample proof"
 				>
 					{#each SAMPLES as sample (sample.id)}
 						<option value={sample.id}>{sample.label}</option>
@@ -284,37 +343,29 @@ theorem two_plus_two : 2 + 2 = 4 := by
 				onchange={handleFileUpload}
 			/>
 
-			<div class="mode-switch" role="group" aria-label="Language view">
+			<div class="mode-switch" role="group" aria-label="Editor view mode">
 				<button
 					type="button"
-					class:active={langMode === 'both'}
-					onclick={() => (langMode = 'both')}
+					class:active={viewMode === 'document'}
+					onclick={() => (viewMode = 'document')}
 				>
-					Both
+					Document
 				</button>
 				<button
 					type="button"
-					class:active={langMode === 'english'}
-					onclick={() => (langMode = 'english')}
+					class:active={viewMode === 'split'}
+					onclick={() => (viewMode = 'split')}
 				>
-					English
+					Split
 				</button>
 				<button
 					type="button"
-					class:active={langMode === 'lean'}
-					onclick={() => (langMode = 'lean')}
+					class:active={viewMode === 'code'}
+					onclick={() => (viewMode = 'code')}
 				>
-					Lean
+					Code
 				</button>
 			</div>
-			<button
-				type="button"
-				class="btn btn-secondary"
-				aria-pressed={livePreview}
-				onclick={() => (livePreview = !livePreview)}
-			>
-				{livePreview ? 'Live Preview: On' : 'Live Preview: Off'}
-			</button>
 		</div>
 	</header>
 
@@ -323,80 +374,57 @@ theorem two_plus_two : 2 + 2 = 4 := by
 			Viewing <code>{loadedFileName}</code>
 		</div>
 	{/if}
-	{#if convertError}
-		<div class="convert-banner" role="status">
-			<span>Step conversion: {convertError}</span>
-			<button type="button" class="dismiss-btn" onclick={() => (convertError = null)}>×</button>
-		</div>
-	{/if}
 
 	<div class="workspace">
-		<div class="main-area mode-{langMode}">
-			<!-- Keep LeanEditor mounted in English-only mode (hidden) so the Lean RPC session stays live -->
-			<div class="editor-pane" class:hidden={langMode === 'english'}>
+		<div class="main-area mode-{viewMode}">
+			<!-- Keep LeanEditor mounted in Document mode (visually hidden) so the Lean RPC/LSP session stays live -->
+			<div class="editor-pane" class:hidden={viewMode === 'document'}>
 				<LeanEditor
 					bind:this={leanEditor}
-					bind:value={code}
-					{livePreview}
-					{highlightedSpans}
+					bind:value={leanCode}
+					initialLspSource={activeLspDoc}
+					livePreview={false}
 					onstatus={(nextStatus) => (status = nextStatus)}
 					ondiagnostics={(nextDiags) => (diagnostics = nextDiags)}
-					oninspection={(nextInspection) => {
-						inspection = nextInspection;
-						translationError = nextInspection === null;
-						translatedLines = nextInspection?.lines ?? [];
-						if (nextInspection) {
-							refreshGoalAt(cursorPos.line, cursorPos.character, true);
-							if (pendingLeanTranslate) {
-								const pending = pendingLeanTranslate;
-								const hasLineErr = diagnostics.some(
-									(d) => d.severity === 1 && d.range.start.line === pending.startLine
-								);
-								const decl = nextInspection.declarations.find((d) => d.declName === pending.declName);
-								const editedStep = decl ? findStepAtLine(decl.steps, pending.startLine) : null;
-								pendingLeanTranslate = null;
-								if (hasLineErr) {
-									convertError = 'Edited English step has a Lean error (see Diagnostics); kept as English.';
-								} else if (editedStep && editedStep.sourceMode === 'english' && editedStep.leanSource) {
-									void handleConvertStep(pending.declName, editedStep.id, 'lean');
-								}
-							}
-						}
-					}}
-					oncursor={handleCursor}
+					oninspection={handleInspection}
+					onuseredit={handleLeanEdit}
+					oncursor={handleLeanCursor}
 					onscrollline={(line) => {
-						if (syncScroll && langMode === 'both') proofView?.scrollToLeanLine(line);
+						if (syncScroll && viewMode === 'split') {
+							const src = activeSource === 'lean' ? line : (leanLineToSource.get(line) ?? line);
+							const target = activeSource === 'english' ? src : (sourceToEnglishLine.get(src) ?? src);
+							englishEditor?.scrollToLine(target);
+						}
 					}}
 				/>
 			</div>
 
-			{#if langMode !== 'lean'}
-				<section class="panel proof-pane" aria-labelledby="sandbox-proof">
-					<ProofView
-						bind:this={proofView}
-						bind:syncScroll
-						showSyncScroll={langMode === 'both'}
-						heading="English proof"
-						headingId="sandbox-proof"
-						{inspection}
-						fallbackLines={translatedLines}
-						{translationError}
-						activeLine={cursorPos.line}
-						selectedStepId={selectedStepStableId}
-						onhoverSpans={(spans) => (hoveredSpans = spans)}
-						onselectStep={handleSelectStep}
-						onconvertStep={handleConvertStep}
-						oneditStep={handleEditStep}
-						onscrollLine={(line) => {
-							if (syncScroll && langMode === 'both') leanEditor?.scrollToLine(line);
-						}}
-						resolveAtom={(kind, leanName, title) =>
-							leanEditor?.resolveAtom(kind, leanName, title) ?? Promise.resolve(null)}
-						expandStep={(decl, stepId) =>
-							leanEditor?.expandStep(decl, stepId) ?? Promise.resolve([])}
-					/>
-				</section>
-			{/if}
+			<!-- Keep EnglishEditor mounted in Code mode (visually hidden) so edits/undo history persist across mode switches -->
+			<div class="editor-pane" class:hidden={viewMode === 'code'}>
+				<EnglishEditor
+					bind:this={englishEditor}
+					bind:showImplicitDetails
+					bind:syncScroll
+					value={englishCode}
+					heading="Document"
+					headingId="sandbox-document"
+					verificationStatus={overallVerificationStatus}
+					{implicitDetailCount}
+					{errorCount}
+					showSyncScroll={viewMode === 'split'}
+					onchange={handleEnglishEdit}
+					oncursor={handleEnglishCursor}
+					ontoggledetails={handleToggleDetails}
+					onscrollline={(line) => {
+						if (syncScroll && viewMode === 'split') {
+							const src =
+								activeSource === 'english' ? line : (englishLineToSource.get(line) ?? line);
+							const target = activeSource === 'lean' ? src : (sourceToLeanLine.get(src) ?? src);
+							leanEditor?.scrollToLine(target);
+						}
+					}}
+				/>
+			</div>
 		</div>
 
 		<aside class="inspector-column" aria-label="Proof context and diagnostics">
@@ -405,7 +433,7 @@ theorem two_plus_two : 2 + 2 = 4 := by
 					{goalAt}
 					loading={goalLoading}
 					{status}
-					{langMode}
+					langMode={contextLangMode}
 					heading="Proof context"
 					headingId="sandbox-context"
 					resolveAtom={(kind, leanName, title) =>
@@ -422,8 +450,13 @@ theorem two_plus_two : 2 + 2 = 4 := by
 						{status}
 						{diagnostics}
 						onselect={(line, character) => {
-							if (langMode === 'english') langMode = 'both';
-							leanEditor?.goTo(line, character);
+							if (activeSource === 'english') {
+								if (viewMode === 'code') viewMode = 'split';
+								englishEditor?.goTo(line, character);
+							} else {
+								if (viewMode === 'document') viewMode = 'split';
+								leanEditor?.goTo(line, character);
+							}
 						}}
 					/>
 				</div>
@@ -489,7 +522,7 @@ theorem two_plus_two : 2 + 2 = 4 := by
 	}
 
 	.mode-switch button {
-		padding: 5px 10px;
+		padding: 5px 12px;
 		border: none;
 		background: transparent;
 		color: var(--color-text-muted);
@@ -515,29 +548,6 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		color: var(--color-text-muted);
 	}
 
-	.convert-banner {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		margin-bottom: var(--space-2);
-		padding: 4px 10px;
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius);
-		background: var(--color-surface-sunken);
-		font-size: var(--text-xs);
-		color: var(--color-text-muted);
-	}
-
-	.dismiss-btn {
-		border: none;
-		background: transparent;
-		color: var(--color-text-muted);
-		cursor: pointer;
-		font-size: var(--text-sm);
-		padding: 0 4px;
-	}
-
-	/* VS Code-style workspace: Lean/English on left, full-height Proof Context + Diagnostics on right */
 	.workspace {
 		flex: 1 1 auto;
 		min-height: 0;
@@ -554,12 +564,12 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		gap: var(--space-3);
 	}
 
-	.main-area.mode-both {
+	.main-area.mode-split {
 		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 	}
 
-	.main-area.mode-english,
-	.main-area.mode-lean {
+	.main-area.mode-document,
+	.main-area.mode-code {
 		grid-template-columns: minmax(0, 1fr);
 	}
 
@@ -644,14 +654,11 @@ theorem two_plus_two : 2 + 2 = 4 := by
 		.workspace {
 			grid-template-columns: 1fr;
 		}
-		.main-area.mode-both {
+		.main-area.mode-split {
 			grid-template-columns: 1fr;
 		}
 		.editor-pane {
 			min-height: 22rem;
-		}
-		.proof-pane {
-			min-height: 20rem;
 		}
 		.context-pane {
 			min-height: 16rem;

@@ -49,6 +49,7 @@ structure ExtractedDecl where
   span : RpcSpan
   ctx : ContextInfo
   declType : Expr
+  proofTerm? : Option Expr := none
   steps : Array ExtractedStep
   hasSorry : Bool
   hasOpenGoals : Bool
@@ -332,6 +333,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
           span
           ctx
           declType := cinfo.type
+          proofTerm? := cinfo.value? (allowOpaque := true)
           steps := activeSteps
           hasSorry
           hasOpenGoals

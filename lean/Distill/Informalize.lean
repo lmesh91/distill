@@ -3,6 +3,7 @@ import Distill.Core.Registry
 import Distill.Core.Document
 import Distill.Core.Invariants
 import Distill.Informalize.Extract
+import Distill.Informalize.Plan
 import Distill.Informalize.Render
 
 /-!
@@ -23,7 +24,11 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false) :
   let (stmtUi, engHeader) ←
     try d.ctx.runMetaM {} (renderStatement d.declName d.declType)
     catch _ => pure (#[.text (toString d.declName)], s!"distill theorem {d.declName}")
-  let steps ← d.steps.mapM (renderStep d.declName)
+  let leanHeader ←
+    try d.ctx.runMetaM {} (renderLeanHeader d.declName d.declType d.title?)
+    catch _ => pure s!"theorem {d.declName} := by"
+  let planned ← planDecl d
+  let steps ← planned.mapM (renderPlannedStep d.declName d.ctx)
   let verification := VerificationSummary.fromCheck
     (stmtOk := !hasErrors)
     (proofOk := !hasErrors)
@@ -36,6 +41,8 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false) :
     role := d.role
     span := d.span
     statement? := some stmtUi
+    englishHeader? := some engHeader
+    leanHeader? := some leanHeader
     verification
     steps
   }

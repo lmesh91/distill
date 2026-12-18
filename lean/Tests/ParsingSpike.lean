@@ -47,11 +47,11 @@ proof
     IO.println "PARSING SPIKE PASSED: all 10 lines parsed verbatim!"
     IO.println s!"Top-level syntax kind: {stx.getKind}"
     -- Verify `distill_title_word` didn't swallow `Let` and `dpIfComma` matched `if x ∈ C, x ∈ A ∩ B`
-    let hasIfComma := stx.find? (fun s => s.getKind == ``Distill.English.dpIfComma) |>.isSome
-    let hasBySuffices := stx.find? (fun s => s.getKind == ``Distill.English.dtBySuffices) |>.isSome
-    let hasLetMem := stx.find? (fun s => s.getKind == ``Distill.English.dtLetMem) |>.isSome
-    let hasBecauseHave := stx.find? (fun s => s.getKind == ``Distill.English.dtBecauseHave) |>.isSome
-    let hasSinceDirect := stx.find? (fun s => s.getKind == ``Distill.English.dtSinceDirect) |>.isSome
+    let hasIfComma := stx.find? (fun s => s.getKind == ``Distill.English.dpIf) |>.isSome
+    let hasBySuffices := stx.find? (fun s => s.getKind == ``Distill.English.dcSuffices) |>.isSome
+    let hasLetMem := stx.find? (fun s => s.getKind == ``Distill.English.dcLetMem) |>.isSome
+    let hasBecauseHave := stx.find? (fun s => s.getKind == ``Distill.English.dcClaim) |>.isSome
+    let hasSinceDirect := stx.find? (fun s => s.getKind == ``Distill.English.dcClaim) |>.isSome
     IO.println s!"  dpIfComma: {hasIfComma}, dtBySuffices: {hasBySuffices}, dtLetMem: {hasLetMem}, dtBecauseHave: {hasBecauseHave}, dtSinceDirect: {hasSinceDirect}"
     if !(hasIfComma && hasBySuffices && hasLetMem && hasBecauseHave && hasSinceDirect) then
       throwError "Parsing spike did not match expected syntax kinds!\n{stx}"

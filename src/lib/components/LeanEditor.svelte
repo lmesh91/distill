@@ -35,6 +35,8 @@
 		oninspection,
 		oncursor,
 		onscrollline,
+		onuseredit,
+		initialLspSource,
 		highlightedSpans = [],
 		lockedLines = [],
 		livePreview = false,
@@ -55,6 +57,9 @@
 		oninspection?: (inspection: DocumentInspection | null, version: number) => void;
 		oncursor?: (pos: { line: number; character: number }) => void;
 		onscrollline?: (line: number) => void;
+		onuseredit?: (nextText: string) => void;
+		/** Optional initial document sent to Lean LSP (defaults to `value`). */
+		initialLspSource?: string;
 	} = $props();
 
 	const id = $props.id();
@@ -65,6 +70,7 @@
 	let localDiagnostics = $state<Diagnostic[]>([]);
 	let diagJumpIndex = 0;
 	let suppressScrollEmitUntil = 0;
+	let suppressLspEmit = false;
 
 	const errorCount = $derived(localDiagnostics.filter((d) => d.severity === 1).length);
 	const warningCount = $derived(localDiagnostics.filter((d) => d.severity === 2).length);
@@ -150,7 +156,7 @@
 	onMount(() => {
 		const client = connectLean(
 			new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/lean`),
-			value,
+			initialLspSource ?? value,
 			{
 				onstatus: (status) => {
 					localStatus = status;
@@ -210,9 +216,10 @@
 					autocorrect: 'off'
 				}),
 				EditorView.updateListener.of((update) => {
-					if (update.docChanged) {
+					if (update.docChanged && !suppressLspEmit) {
 						value = update.state.doc.toString();
 						client.update(value);
+						onuseredit?.(value);
 					}
 					if (update.selectionSet || update.docChanged) {
 						emitCursor(update.state);
@@ -321,6 +328,31 @@
 		targetMode: 'english' | 'lean'
 	): Promise<ConvertStepResult | null> {
 		return runtime ? runtime.convertStep(decl, stepId, targetMode) : Promise.resolve(null);
+	}
+
+	/** Send an external document (e.g. from the synced English editor) directly to the Lean LSP session. */
+	export function sendToLean(docText: string) {
+		runtime?.update(docText);
+	}
+
+	/** Update the displayed Lean CodeMirror text without sending an echo edit to Lean LSP. */
+	export function setDisplayedCode(nextText: string) {
+		if (!editor) return;
+		const cur = editor.state.doc.toString();
+		if (cur === nextText) return;
+		suppressLspEmit = true;
+		try {
+			value = nextText;
+			const prevHead = editor.state.selection.main.head;
+			const clamped = Math.min(prevHead, nextText.length);
+			editor.dispatch({
+				changes: { from: 0, to: cur.length, insert: nextText },
+				selection: { anchor: clamped },
+				filter: false
+			});
+		} finally {
+			suppressLspEmit = false;
+		}
 	}
 
 	/** Replace a 0-based `RpcSpan` in-place in the CodeMirror document (preserves undo history). */

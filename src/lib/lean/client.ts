@@ -47,6 +47,12 @@ export type VerificationSummary = {
 
 export type StepSourceMode = 'lean' | 'english' | 'mixed';
 
+export type ImplicitDetail = {
+	kind: string;
+	summary: string;
+	leanTactic: string;
+};
+
 export type InteractiveStep = {
 	id: string;
 	anchorHash?: string;
@@ -59,6 +65,7 @@ export type InteractiveStep = {
 	sourceMode?: StepSourceMode;
 	englishSource?: string | null;
 	leanSource?: string | null;
+	implicitDetails: ImplicitDetail[];
 	children: InteractiveStep[];
 	hasExpansion: boolean;
 };
@@ -77,6 +84,8 @@ export type InteractiveDecl = {
 	role: string;
 	span: RpcSpan;
 	statement?: TextPart[] | null;
+	englishHeader?: string | null;
+	leanHeader?: string | null;
 	verification: VerificationSummary;
 	steps: InteractiveStep[];
 };
@@ -187,6 +196,16 @@ function normalizeStep(raw: Record<string, unknown>): InteractiveStep {
 		sourceMode: (raw.sourceMode as StepSourceMode | undefined) ?? 'lean',
 		englishSource: (raw['englishSource?'] ?? raw.englishSource ?? null) as string | null,
 		leanSource: (raw['leanSource?'] ?? raw.leanSource ?? null) as string | null,
+		implicitDetails: Array.isArray(raw.implicitDetails)
+			? raw.implicitDetails.map((d) => {
+					const obj = d as Record<string, unknown>;
+					return {
+						kind: String(obj.kind ?? 'implicit'),
+						summary: String(obj.summary ?? ''),
+						leanTactic: String(obj.leanTactic ?? '')
+					};
+				})
+			: [],
 		children: Array.isArray(raw.children)
 			? raw.children.map((c) => normalizeStep(c as Record<string, unknown>))
 			: [],
@@ -206,6 +225,8 @@ function normalizeInspection(raw: Record<string, unknown>): DocumentInspection {
 					role: String(obj.role ?? 'Theorem'),
 					span: obj.span as RpcSpan,
 					statement: rawStmt ? normalizeTextParts(rawStmt) : null,
+					englishHeader: (obj['englishHeader?'] ?? obj.englishHeader ?? null) as string | null,
+					leanHeader: (obj['leanHeader?'] ?? obj.leanHeader ?? null) as string | null,
 					verification: obj.verification as VerificationSummary,
 					steps: Array.isArray(obj.steps)
 						? obj.steps.map((s) => normalizeStep(s as Record<string, unknown>))

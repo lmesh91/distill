@@ -12,13 +12,17 @@ import katex from 'katex';
 /**
  * Obsidian-style Live Preview for Distill bidirectional documents.
  *
- * When enabled (via `livePreviewCompartment`):
- * - `distill theorem <title>` headers render as `[!theorem]` callout headers when the cursor is
+ * When enabled (via `livePreviewCompartment` or `obsidianEnglishExtension`):
+ * - `distill theorem <title>` headers render as Obsidian-style callout headers when the cursor is
  *   outside the line, revealing the raw syntax when the cursor enters the line.
+ * - Statement lines inside a declaration render inside the callout body with serif prose and KaTeX.
  * - `proof` headers render as subtle italic `Proof.` dividers when the cursor is outside.
+ * - Indented `-- [implicit] ...` lines render as expandable-style indented detail blocks.
+ * - Everything outside declarations (imports, opens, namespaces, directives) renders as muted
+ *   comments so the English tab looks like a clean Obsidian markdown document while functioning
+ *   like a full CodeMirror code editor.
  * - Inline mathematical formulas (`C ⊆ A`, `x ∈ A ∩ B`, `A \ B`, `x ∈ {y | y ∈ A}`) render via
  *   KaTeX when the cursor is outside the span, without ever swallowing surrounding English prose.
- * - English proof steps and Lean tactic steps get subtle visual distinction in mixed proofs.
  */
 
 export const livePreviewCompartment = new Compartment();
@@ -133,9 +137,15 @@ class TheoremTitleWidget extends WidgetType {
 	toDOM(): HTMLElement {
 		const wrap = document.createElement('span');
 		wrap.className = 'cm-distill-theorem-title';
-		const label = document.createElement('strong');
-		label.textContent = this.title ? `Theorem (${this.title}).` : 'Theorem.';
-		wrap.appendChild(label);
+		const badge = document.createElement('span');
+		badge.className = 'cm-distill-callout-badge';
+		badge.textContent = 'Theorem';
+		wrap.appendChild(badge);
+		if (this.title) {
+			const label = document.createElement('strong');
+			label.textContent = this.title;
+			wrap.appendChild(label);
+		}
 		return wrap;
 	}
 
@@ -161,11 +171,30 @@ class ProofHeaderWidget extends WidgetType {
 	}
 }
 
+class ImplicitPrefixWidget extends WidgetType {
+	eq(): boolean {
+		return true;
+	}
+
+	toDOM(): HTMLElement {
+		const el = document.createElement('span');
+		el.className = 'cm-distill-implicit-badge';
+		el.textContent = 'implicit detail';
+		return el;
+	}
+
+	ignoreEvent(): boolean {
+		return false;
+	}
+}
+
 const ENGLISH_LINE_RE =
 	/^\s*(Let\s|Take\s|Suppose\s|Assume\s|Then\s|Thus\b|So\b|By\s|It\s+suffices\s|Because\s|Since\s|Similarly,\s|In\s+particular,|Case\s+\d+:|We\s+(?:have|conclude|show|prove)\s|Therefore\b|Hence\b)/;
 
 const TOP_LEVEL_CMD_RE =
-	/^(?:import|open|namespace|end|section|variable|theorem|lemma|def|abbrev|structure|inductive|class|instance|example|axiom|@\[|#)/;
+	/^(?:import|open|namespace|end|section|variable|theorem|lemma|def|abbrev|structure|inductive|class|instance|example|axiom|@\[|#|--)/;
+
+const IMPLICIT_DETAIL_RE = /^(\s*)(--\s*\[implicit\]\s*)(.*)$/;
 
 function cursorInRange(view: EditorView, from: number, to: number): boolean {
 	for (const range of view.state.selection.ranges) {
@@ -211,10 +240,12 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 			continue;
 		}
 
-		// Reset theorem/proof block state only when a new top-level Lean command starts at col 0
+		// Reset theorem/proof block state when a new top-level Lean command starts at col 0;
+		// style non-declaration lines as muted comments (Obsidian document aesthetic).
 		if (TOP_LEVEL_CMD_RE.test(text)) {
 			inTheoremBlock = false;
 			inProofBlock = false;
+			builder.add(line.from, line.from, Decoration.line({ class: 'cm-distill-preamble-comment' }));
 			continue;
 		}
 
@@ -222,19 +253,47 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 			continue;
 		}
 
+		// Indented implicit detail lines inside a proof block
+		const implicitMatch = inProofBlock ? text.match(IMPLICIT_DETAIL_RE) : null;
+		if (implicitMatch) {
+			builder.add(line.from, line.from, Decoration.line({ class: 'cm-distill-implicit-detail' }));
+			const prefixStart = line.from + implicitMatch[1].length;
+			const prefixEnd = prefixStart + implicitMatch[2].length;
+			if (!cursorInRange(view, prefixStart, prefixEnd)) {
+				builder.add(prefixStart, prefixEnd, Decoration.replace({ widget: new ImplicitPrefixWidget() }));
+			}
+			for (const span of findMathSpans(text)) {
+				const from = line.from + span.from;
+				const to = line.from + span.to;
+				if (from >= prefixEnd && !cursorInRange(view, from, to)) {
+					builder.add(from, to, Decoration.replace({ widget: new KaTeXInlineWidget(span.raw) }));
+				}
+			}
+			continue;
+		}
+
 		if (inTheoremBlock) {
 			builder.add(line.from, line.from, Decoration.line({ class: 'cm-distill-callout-body' }));
 		} else if (inProofBlock) {
+			const isComment = trimmed.startsWith('--');
 			const isEng = ENGLISH_LINE_RE.test(text);
 			builder.add(
 				line.from,
 				line.from,
-				Decoration.line({ class: isEng ? 'cm-distill-step-english' : 'cm-distill-step-lean' })
+				Decoration.line({
+					class: isComment
+						? 'cm-distill-preamble-comment'
+						: isEng
+							? 'cm-distill-step-english'
+							: 'cm-distill-step-lean'
+				})
 			);
+		} else {
+			builder.add(line.from, line.from, Decoration.line({ class: 'cm-distill-preamble-comment' }));
 		}
 
 		// Inline KaTeX cursor-reveal on English theorem statements & English proof lines
-		if (ENGLISH_LINE_RE.test(text)) {
+		if (inTheoremBlock || ENGLISH_LINE_RE.test(text)) {
 			for (const span of findMathSpans(text)) {
 				const from = line.from + span.from;
 				const to = line.from + span.to;
@@ -268,42 +327,104 @@ const livePreviewPlugin = ViewPlugin.fromClass(
 );
 
 const livePreviewTheme = EditorView.baseTheme({
+	'.cm-distill-preamble-comment': {
+		fontFamily: 'var(--font-mono, monospace)',
+		fontSize: '0.84em',
+		color: 'var(--color-text-subtle, #64748b)',
+		opacity: '0.68',
+		fontStyle: 'italic'
+	},
 	'.cm-distill-callout-header': {
-		backgroundColor: 'color-mix(in srgb, var(--accent, #2563eb) 8%, transparent)',
-		borderLeft: '3px solid var(--accent, #2563eb)',
-		paddingLeft: '10px',
-		paddingTop: '4px',
+		backgroundColor: 'color-mix(in srgb, var(--color-brand, #2563eb) 9%, transparent)',
+		borderLeft: '3px solid var(--color-brand, #2563eb)',
+		paddingLeft: '12px',
+		paddingTop: '6px',
 		paddingBottom: '4px',
+		marginTop: '6px',
 		borderTopRightRadius: '6px'
 	},
 	'.cm-distill-callout-body': {
-		backgroundColor: 'color-mix(in srgb, var(--accent, #2563eb) 4%, transparent)',
-		borderLeft: '3px solid var(--accent, #2563eb)',
-		paddingLeft: '10px',
-		fontFamily: 'var(--font-serif, Georgia, serif)'
+		backgroundColor: 'color-mix(in srgb, var(--color-brand, #2563eb) 4.5%, transparent)',
+		borderLeft: '3px solid var(--color-brand, #2563eb)',
+		paddingLeft: '12px',
+		paddingTop: '2px',
+		paddingBottom: '2px',
+		fontFamily: 'var(--font-serif, Georgia, serif)',
+		fontSize: '1.02em',
+		lineHeight: '1.65'
 	},
 	'.cm-distill-theorem-title': {
+		display: 'inline-flex',
+		flexWrap: 'wrap',
+		alignItems: 'center',
+		gap: '8px',
 		fontFamily: 'var(--font-serif, Georgia, serif)',
-		color: 'var(--text-primary, inherit)'
+		color: 'var(--color-text, inherit)',
+		fontSize: '1.02em'
+	},
+	'.cm-distill-callout-badge': {
+		display: 'inline-block',
+		whiteSpace: 'nowrap',
+		flexShrink: '0',
+		padding: '1px 7px',
+		borderRadius: '999px',
+		fontFamily: 'var(--font-body, sans-serif)',
+		fontSize: '0.72em',
+		fontWeight: '700',
+		textTransform: 'uppercase',
+		letterSpacing: '0.04em',
+		backgroundColor: 'color-mix(in srgb, var(--color-brand, #2563eb) 16%, transparent)',
+		color: 'var(--color-brand, #2563eb)'
 	},
 	'.cm-distill-proof-divider': {
-		paddingTop: '6px',
-		paddingBottom: '2px'
+		paddingTop: '10px',
+		paddingBottom: '4px'
 	},
 	'.cm-distill-proof-heading': {
 		fontFamily: 'var(--font-serif, Georgia, serif)',
 		fontStyle: 'italic',
 		fontWeight: '600',
-		color: 'var(--text-muted, #64748b)'
+		fontSize: '1.02em',
+		color: 'var(--color-text-muted, #64748b)'
 	},
 	'.cm-distill-step-english': {
 		fontFamily: 'var(--font-serif, Georgia, serif)',
-		paddingLeft: '6px'
+		fontSize: '1.02em',
+		lineHeight: '1.65',
+		paddingLeft: '8px'
 	},
 	'.cm-distill-step-lean': {
 		fontFamily: 'var(--font-mono, monospace)',
-		backgroundColor: 'color-mix(in srgb, var(--surface-muted, #94a3b8) 8%, transparent)',
-		borderRadius: '3px'
+		fontSize: '0.92em',
+		backgroundColor: 'color-mix(in srgb, var(--color-surface-sunken, #94a3b8) 45%, transparent)',
+		borderRadius: '3px',
+		paddingLeft: '8px'
+	},
+	'.cm-distill-implicit-detail': {
+		fontFamily: 'var(--font-mono, monospace)',
+		fontSize: '0.84em',
+		lineHeight: '1.5',
+		color: 'var(--color-text-muted, #64748b)',
+		backgroundColor: 'color-mix(in srgb, var(--color-surface-sunken, #e2e8f0) 65%, transparent)',
+		borderLeft: '2px dashed var(--color-border, #94a3b8)',
+		marginLeft: '18px',
+		paddingLeft: '10px',
+		paddingTop: '2px',
+		paddingBottom: '2px',
+		borderRadius: '0 4px 4px 0'
+	},
+	'.cm-distill-implicit-badge': {
+		display: 'inline-block',
+		marginRight: '6px',
+		padding: '0px 5px',
+		borderRadius: '4px',
+		fontFamily: 'var(--font-body, sans-serif)',
+		fontSize: '0.78em',
+		fontWeight: '600',
+		textTransform: 'uppercase',
+		letterSpacing: '0.03em',
+		backgroundColor: 'color-mix(in srgb, var(--color-brand, #2563eb) 12%, transparent)',
+		color: 'var(--color-brand, #2563eb)'
 	},
 	'.cm-distill-math': {
 		display: 'inline-block',
