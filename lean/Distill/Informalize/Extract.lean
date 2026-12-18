@@ -8,7 +8,8 @@ import Distill.Core.Document
 Direct `InfoTree` + `MetavarContext` extraction for both Lean-authored and English-authored
 (`distill theorem` / mixed-language) proofs.
 
-Uses `InfoTree.visitM` with `preNode` pruning to avoid duplicate macro-expanded tactic nodes,
+Uses `InfoTree` traversal with container-kind recursion (including `cdot`, `case`, `cases`,
+`induction`, `match`) and atomic-step pruning to avoid duplicate macro-expanded tactic nodes,
 and inspects both `eAssignment` and `dAssignment` (`DelayedMetavarAssignment`) in `MetavarContext`
 to recover the exact proof term and used constants for every step.
 -/
@@ -71,22 +72,33 @@ def syntaxRpcSpan? (fm : FileMap) (stx : Syntax) : Option RpcSpan := do
 
 /-- Clean source snippet of a syntax node. -/
 def syntaxSourceString (stx : Syntax) : String :=
-  (stx.reprint.getD "").trimAscii.toString
+  let raw := (stx.reprint.getD "").trimAscii.toString
+  let lines := raw.splitOn "\n" |>.dropWhile fun ln =>
+    let t := ln.trimAscii.toString
+    t.isEmpty || t.startsWith "--"
+  (String.intercalate "\n" lines).trimAscii.toString
 
 /-- Determine whether a tactic `Syntax` node is a Distill English tactic (`Distill.English.dt*`). -/
 def isEnglishTacticKind (k : Name) : Bool :=
   let s := toString k
   s.startsWith "Distill.English.dt"
 
-/-- Wrapper tactic container kinds that should be recursed into rather than emitted as atomic steps. -/
-private def isContainerTacticKind (k : Name) : Bool :=
+/-- Wrapper/structuring tactic container kinds that should be recursed into rather than emitted
+as opaque atomic steps. -/
+def isContainerTacticKind (k : Name) : Bool :=
   k == ``Lean.Parser.Tactic.tacticSeq ||
   k == ``Lean.Parser.Tactic.tacticSeq1Indented ||
   k == ``Lean.Parser.Tactic.tacticSeqBracketed ||
   k == `Lean.Parser.Term.byTactic ||
   k == `null ||
   k == ``Lean.Parser.Tactic.paren ||
-  k == ``Lean.Parser.Tactic.focus
+  k == ``Lean.Parser.Tactic.focus ||
+  k == `cdot || k == `Lean.Parser.Tactic.cdot ||
+  k == ``Lean.Parser.Tactic.case ||
+  k == ``Lean.Parser.Tactic.case' ||
+  k == ``Lean.Parser.Tactic.cases ||
+  k == ``Lean.Parser.Tactic.induction ||
+  k == ``Lean.Parser.Tactic.match
 
 /-- Inspect `mctxAfter` for any assignment (direct `eAssignment` or `DelayedMetavarAssignment`)
 to `mvarId` and return `(assignedExpr?, usedConstants, hasSorry)`. -/
@@ -106,8 +118,7 @@ private def inspectStepAssignment (mctxAfter : MetavarContext) (mvarId : MVarId)
       | none => (none, #[], false)
     | none => (none, #[], false)
 
-/-- Find the declaration name introduced by a command `InfoTree` (from `CommandInfo` / `DeclInfo`
-or `TermInfo` with `isBinder`). -/
+/-- Find the declaration name introduced by a command `InfoTree`. -/
 private def findCommandDeclNames (tree : InfoTree) (env : Environment) : Array Name :=
   let raw := tree.collectNodesBottomUp fun _ info _ acc =>
     match info with
@@ -121,9 +132,19 @@ private def findCommandDeclNames (tree : InfoTree) (env : Environment) : Array N
     | _ => acc
   raw.reverse.toArray
 
-/-- Collect all atomic `ExtractedStep`s from an `InfoTree` using `preNode` pruning so that
-English tactics (which elaborate internally into `TacticM` sub-tactics like `grind` or `assumption`)
-and Lean macro tactics are NOT duplicated into internal sub-steps. -/
+/-- Check whether any top-level `byTactic` node in `tree` still has open `goalsAfter`. -/
+private def treeHasOpenByGoals (tree : InfoTree) : Bool :=
+  let openList := tree.collectNodesBottomUp fun _ info _ acc =>
+    match info with
+    | .ofTacticInfo ti =>
+      if ti.stx.getKind == `Lean.Parser.Term.byTactic && !ti.goalsAfter.isEmpty then
+        true :: acc
+      else acc
+    | _ => acc
+  !openList.isEmpty
+
+/-- Collect all atomic `ExtractedStep`s from an `InfoTree` using container recursion and
+atomic-tactic pruning so internal macro expansions aren't duplicated. -/
 partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array ExtractedStep) := do
   let ref ← IO.mkRef (#[] : Array ExtractedStep)
   let seenRef ← IO.mkRef ({} : Std.HashSet (Nat × Nat × Nat × Nat))
@@ -169,7 +190,6 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
                 usedConstants := consts
                 hasSorry
               })
-            -- Prune children of an atomic tactic so internal macro expansions aren't duplicated!
             pure ()
         else
           for c in children do visit ctx? c
@@ -206,6 +226,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
   let env := ctx.env
   let fm := ctx.fileMap
   let steps ← extractAtomicSteps tree fm
+  let outerOpenGoals := treeHasOpenByGoals tree
   let declNames := findCommandDeclNames tree env
   let mut out : Array ExtractedDecl := #[]
   for declName in declNames do
@@ -223,11 +244,15 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
         let declSteps := steps.filter fun s =>
           s.span.startLine ≥ span.startLine && s.span.endLine ≤ span.endLine + 1
         let activeSteps := if declSteps.isEmpty then steps else declSteps
-        let axioms ←
-          try ctx.runMetaM {} (Lean.collectAxioms declName)
-          catch _ => pure #[]
-        let hasSorry := axioms.contains ``sorryAx || activeSteps.any (·.hasSorry)
+        -- Conservatively treat `collectAxioms` failure as unverified (`hasSorry := true`)
+        let (axioms, axiomsFailed) ←
+          try
+            let ax ← ctx.runMetaM {} (Lean.collectAxioms declName)
+            pure (ax, false)
+          catch _ => pure (#[], true)
+        let hasSorry := axiomsFailed || axioms.contains ``sorryAx || activeSteps.any (·.hasSorry)
         let hasOpenGoals :=
+          outerOpenGoals ||
           match activeSteps.back? with
           | some last => !last.goalsAfter.isEmpty
           | none => false
@@ -253,7 +278,9 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
         | none => pure (mkSort Level.zero)
       | none => pure (mkSort Level.zero)
     let hasSorry := steps.any (·.hasSorry)
-    let hasOpenGoals := match steps.back? with | some last => !last.goalsAfter.isEmpty | none => false
+    let hasOpenGoals :=
+      outerOpenGoals ||
+      match steps.back? with | some last => !last.goalsAfter.isEmpty | none => false
     out := out.push {
       declName := `_example
       title? := none

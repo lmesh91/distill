@@ -7,7 +7,8 @@ Shared bidirectional registry backed by `SimpleScopedEnvExtension`, mapping Lean
 to human-readable mathematical English phrases (and back), plus domain lemmas for controlled
 automation.
 
-Duplicate `distill_name` titles within the same environment/file are rejected as elaboration errors.
+Duplicate `distill_name` titles (including plural aliases) within the same environment/file
+are rejected as elaboration errors.
 -/
 
 namespace Distill.Core
@@ -83,27 +84,46 @@ def findByDecl? (env : Environment) (declName : Name) : Option NameEntry :=
 def getDistillLemmas (env : Environment) : Array Name :=
   lemmaRegistryExt.getState env
 
-/-- Classify a Lean declaration into `ConceptKind`. -/
+/-- Classify a Lean declaration into `ConceptKind` using `Meta.isProp` for axioms. -/
+def classifyDeclKindM (declName : Name) : CoreM ConceptKind := do
+  let env ← getEnv
+  match env.find? declName with
+  | some (.thmInfo _) => return .theorem
+  | some (.inductInfo _) => return .type
+  | some (.defnInfo info) =>
+    if info.type.isSort then return .type else return .definition
+  | some (.axiomInfo info) =>
+    let isP ← try Meta.MetaM.run' (Meta.isProp info.type) catch _ => pure false
+    if isP then return .theorem else return .definition
+  | _ => return .definition
+
+/-- Pure fallback classification when `CoreM` is unavailable. -/
 def classifyDeclKind (env : Environment) (declName : Name) : ConceptKind :=
   match env.find? declName with
   | some (.thmInfo _) => .theorem
   | some (.inductInfo _) => .type
   | some (.defnInfo info) =>
     if info.type.isSort then .type else .definition
-  | some (.axiomInfo info) =>
-    if info.type.isProp then .theorem else .definition
   | _ => .definition
 
-/-- Register a `distill_name` entry, throwing an error if the phrase is already registered
-for a different declaration in the current environment. -/
+/-- Register a `distill_name` entry, throwing an error if the phrase (or optional plural)
+is already registered for a different declaration in the current environment. -/
 def registerDistillName (declName : Name) (phrase : String)
     (plural? : Option String := none) (kind? : Option ConceptKind := none) : CoreM Unit := do
   let env ← getEnv
+  let st := nameRegistryExt.getState env
   let key := normalizePhrase phrase
-  if let some existing := (nameRegistryExt.getState env).byPhrase[key]? then
+  if let some existing := st.byPhrase[key]? then
     if existing.declName != declName then
       throwError "duplicate distill_name '{phrase}': already registered for '{existing.declName}'"
-  let kind := kind?.getD (classifyDeclKind env declName)
+  if let some pl := plural? then
+    let plKey := normalizePhrase pl
+    if let some existing := st.byPhrase[plKey]? then
+      if existing.declName != declName then
+        throwError "duplicate distill_name plural '{pl}': already registered for '{existing.declName}'"
+  let kind ← match kind? with
+    | some k => pure k
+    | none => classifyDeclKindM declName
   nameRegistryExt.add { declName, phrase := phrase.trimAscii.toString, plural?, kind }
 
 /-- Syntax for multi-word unquoted `@[distill_name subset property of intersection]`.

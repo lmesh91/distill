@@ -18,15 +18,15 @@ namespace Distill.Informalize
 open Lean Meta Elab Distill.Core
 
 /-- Informalize a single `ExtractedDecl` into `(InteractiveDecl, Array LineTranslation, canonicalEnglishSource)`. -/
-def informalizeDecl (d : ExtractedDecl) :
+def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false) :
     IO (InteractiveDecl × Array LineTranslation × String) := do
   let (stmtUi, engHeader) ←
     try d.ctx.runMetaM {} (renderStatement d.declName d.declType)
     catch _ => pure (#[.text (toString d.declName)], s!"distill theorem {d.declName}")
   let steps ← d.steps.mapM (renderStep d.declName)
   let verification := VerificationSummary.fromCheck
-    (stmtOk := true)
-    (proofOk := true)
+    (stmtOk := !hasErrors)
+    (proofOk := !hasErrors)
     (hasSorry := d.hasSorry)
     (hasGaps := d.hasOpenGoals)
   let decl : InteractiveDecl := {
@@ -49,9 +49,9 @@ def informalizeDecl (d : ExtractedDecl) :
   return (decl, lines, fullEnglish)
 
 /-- Informalize all declarations in a command `InfoTree`. -/
-def informalizeTree (tree : InfoTree) :
+def informalizeTree (tree : InfoTree) (hasErrors : Bool := false) :
     IO (Array (InteractiveDecl × Array LineTranslation × String)) := do
   let decls ← extractTree tree
-  decls.mapM informalizeDecl
+  decls.mapM (informalizeDecl · (hasErrors := hasErrors))
 
 end Distill.Informalize

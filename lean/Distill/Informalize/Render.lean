@@ -9,7 +9,7 @@ import Distill.Informalize.Extract
 
 Registry-driven dual-output renderer:
 1. Rich UI `RichText` with hoverable semantic `atom` nodes (`definition`, `theorem`, `hypothesis`,
-   `variable`, `tactic`) and full `def` bodies on definition hover.
+   `variable`, `tactic`) and full `def` bodies on definition hover — for BOTH Lean and English steps.
 2. Canonical formalizable `Distill.English` source (`englishSource?`) AND canonical Lean tactic
    source (`leanSource?`) for bidirectional per-step conversion and round-trip verification.
 3. Structured `GoalContext` rendering for `Distill.goalAt`.
@@ -24,7 +24,6 @@ def ppExprClean (e : Expr) : MetaM String := do
   let fmt ← withOptions (fun o => o.setBool `pp.unicode.fun true) do
     ppExpr e
   let s := (fmt.pretty 1000).replace "\n" " "
-  -- Collapse repeated spaces
   let parts := s.splitOn " " |>.filter (fun w => !w.isEmpty)
   return String.intercalate " " parts
 
@@ -102,7 +101,7 @@ private def joinRichTextAnd (items : List RichText) : RichText :=
 
 /-- Render a theorem's statement into BOTH:
 1. Rich UI `RichText` (with hoverable atoms and math spans)
-2. Canonical `Distill.English` statement lines (`Let ... be sets.\nSuppose that ... .\nThen ... .`) -/
+2. Canonical `Distill.English` statement lines (`Let ... be [a] set[s].\nSuppose that ... .\nThen ... .`) -/
 def renderStatement (declName : Name) (declType : Expr) : MetaM (RichText × String) := do
   let env ← getEnv
   forallTelescope declType fun fvars body => do
@@ -114,7 +113,6 @@ def renderStatement (declName : Name) (declType : Expr) : MetaM (RichText × Str
       let nm := toString ldecl.userName.eraseMacroScopes
       let ty ← instantiateMVars ldecl.type
       if ty.isSort then
-        -- Universe/element type parameter `{α : Type u}`: implicit in English prose
         continue
       else if ← isProp ty then
         let propStr ← ppExprClean ty
@@ -127,25 +125,21 @@ def renderStatement (declName : Name) (declType : Expr) : MetaM (RichText × Str
     let bodyStr ← ppExprClean body
     let mut uiParts : RichText := #[]
     let mut engLines : Array String := #[]
-    -- 1. Variable introductions
     if !setVars.isEmpty then
       let noun := if setVars.size == 1 then "a set" else "sets"
-      let engNoun := "sets"
       let varsMath := joinRichTextAnd (setVars.toList.map fun v => #[.math v])
       let setAtom ← defAtomText `Distill.Set noun
       uiParts := uiParts ++ #[.text "Let "] ++ varsMath ++ #[.text " be "] ++ setAtom ++ #[.text "."]
-      engLines := engLines.push s!"  Let {formatEnglishList setVars.toList} be {engNoun}."
+      engLines := engLines.push s!"  Let {formatEnglishList setVars.toList} be {noun}."
     for (nm, tyStr) in otherVars do
       if !uiParts.isEmpty then uiParts := uiParts ++ #[.text " "]
       uiParts := uiParts ++ #[.text "Let ", .math s!"{nm} : {tyStr}", .text "."]
       engLines := engLines.push s!"  Let {nm} : {tyStr}."
-    -- 2. Hypotheses
     if !hyps.isEmpty then
       if !uiParts.isEmpty then uiParts := uiParts ++ #[.text " "]
       let hypsMath := joinRichTextAnd (hyps.toList.map fun h => #[.math h])
       uiParts := uiParts ++ #[.text "Suppose that "] ++ hypsMath ++ #[.text "."]
       engLines := engLines.push s!"  Suppose that {formatEnglishList hyps.toList}."
-    -- 3. Conclusion
     if !uiParts.isEmpty then uiParts := uiParts ++ #[.text " "]
     uiParts := uiParts ++ #[.text "Then ", .math bodyStr, .text "."]
     engLines := engLines.push s!"  Then {bodyStr}."
@@ -162,21 +156,55 @@ private def newlyIntroducedDecls (lctxBefore lctxAfter : LocalContext) : Array L
       out := out.push decl
   return out
 
-/-- Infer the most relevant Distill concept (`subset`, `intersection`, `union`, `extensionality`)
-from a goal/claim expression or used constants. -/
-private def inferConceptDecl? (env : Environment) (e : Expr) (usedConsts : Array Name) : Option (Name × String) :=
-  let check (c : Name) : Option (Name × String) :=
-    if usedConsts.contains c then
-      (findByDecl? env c).map fun entry => (c, entry.phrase)
-    else none
-  check `Distill.Set.ext <|>
-  check `Distill.Set.Intersection <|>
-  check `Distill.Set.Union <|>
-  check `Distill.Set.Subset <|>
-  (if e.isAppOf `HasSubset.Subset || e.isAppOf `Distill.Set.Subset then some (`Distill.Set.Subset, "subset")
-   else if e.isAppOf `Inter.inter || e.isAppOf `Distill.Set.Intersection then some (`Distill.Set.Intersection, "intersection")
-   else if e.isAppOf `Union.union || e.isAppOf `Distill.Set.Union then some (`Distill.Set.Union, "union")
-   else none)
+/-- Dynamically infer the most relevant registered `@[distill_name]` definition from a goal/claim
+expression and used constants (extensible to any user-registered construct like `Set.Diff` or
+`Set.Empty`, without hardcoding a closed list of definitions). -/
+private def inferConceptDecl? (env : Environment) (e : Expr) (usedConsts : Array Name)
+    (extraExprs : Array Expr := #[]) : Option (Name × String) := Id.run do
+  -- 1. Check any registered non-type, non-theorem definition appearing in `usedConsts` or `e`
+  let mut allConsts : Array Name := usedConsts ++ e.getUsedConstants
+  for ex in extraExprs do
+    allConsts := allConsts ++ ex.getUsedConstants
+  for c in allConsts do
+    if let some entry := findByDecl? env c then
+      if entry.kind == .definition && c != `Distill.Set then
+        return some (c, entry.phrase)
+  -- 2. Check typeclass projections (mapping `SDiff.sdiff`, `EmptyCollection.emptyCollection`,
+  --    `HasSubset.Subset`, `Inter.inter`, `Union.union` via registered definitions or fallback)
+  let findRegisteredByPhrase (ph : String) : Option (Name × String) :=
+    (findByPhrase? env ph).map fun entry => (entry.declName, entry.phrase)
+  if allConsts.contains `SDiff.sdiff then
+    if let some r := findRegisteredByPhrase "difference" then return some r
+  if allConsts.contains `EmptyCollection.emptyCollection then
+    if let some r := findRegisteredByPhrase "empty set" then return some r
+  if e.isAppOf `HasSubset.Subset || allConsts.contains `HasSubset.Subset then
+    if let some r := findRegisteredByPhrase "subset" then return some r
+  if e.isAppOf `Inter.inter || allConsts.contains `Inter.inter then
+    if let some r := findRegisteredByPhrase "intersection" then return some r
+  if e.isAppOf `Union.union || allConsts.contains `Union.union then
+    if let some r := findRegisteredByPhrase "union" then return some r
+  return none
+
+/-- Enrich an English-authored step's text with hoverable definition/theorem atoms when the step
+cites `by the definition of <phrase>` or `by <phrase>`. -/
+private def renderEnglishStepRichText (raw : String) : MetaM RichText := do
+  let env ← getEnv
+  let marker := "definition of "
+  match raw.splitOn marker with
+  | [before, after] =>
+    -- Extract the phrase up to `,` or `.`
+    let stopChars : List Char := [',', '.']
+    let afterChars := after.toList
+    let phraseChars := afterChars.takeWhile (fun c => !stopChars.contains c)
+    let restChars := afterChars.drop phraseChars.length
+    let phrase := (String.ofList phraseChars).trimAscii.toString
+    let rest := String.ofList restChars
+    if let some entry := findByPhrase? env phrase then
+      let atom ← defAtomText entry.declName phrase
+      return #[.text (before ++ marker)] ++ atom ++ #[.text rest]
+    else
+      return #[.text raw]
+  | _ => return #[.text raw]
 
 /-- Render a single `ExtractedStep` into an `InteractiveStep` with:
 - rich UI `RichText` (with hoverable atoms)
@@ -186,14 +214,12 @@ private def inferConceptDecl? (env : Environment) (e : Expr) (usedConsts : Array
 def renderStep (declName : Name) (step : ExtractedStep) : IO InteractiveStep := do
   let env := step.ctx.env
   let stepId := makeDocumentId (toString declName) [step.idx]
-  -- Determine goal type before step for anchor fingerprint & semantics
   let goalBeforeMVar? := step.goalsBefore.head?
   let goalBeforeDecl? := goalBeforeMVar?.bind step.mctxBefore.findDecl?
   let goalAfterDecl? := step.goalsAfter.head?.bind step.mctxAfter.findDecl?
   let lctxBefore := goalBeforeDecl?.map (·.lctx) |>.getD {}
   let lctxAfter := goalAfterDecl?.map (·.lctx) |>.getD lctxBefore
 
-  -- Run rendering inside MetaM with `mctxBefore` / `lctxBefore`
   let ciBefore := { step.ctx with mctx := step.mctxBefore }
   let ciAfter := { step.ctx with mctx := step.mctxAfter }
 
@@ -203,19 +229,34 @@ def renderStep (declName : Name) (step : ExtractedStep) : IO InteractiveStep := 
       try ciBefore.runMetaM md.lctx (ppExprClean md.type) catch _ => pure step.rawSource
     | none => pure step.rawSource
 
-  -- Handle English-authored steps directly (preserving user prose + computing Lean equivalent)
+  -- Handle English-authored steps directly (preserving user prose + hoverable atoms + Lean equivalent)
   if step.sourceMode == .english then
+    let isIntroKind :=
+      step.stxKind == `Distill.English.dtLetMem ||
+      step.stxKind == `Distill.English.dtLetVar ||
+      step.stxKind == `Distill.English.dtLetArbOf ||
+      step.stxKind == `Distill.English.dtTakeMem ||
+      step.stxKind == `Distill.English.dtLetArbSuchThat ||
+      step.stxKind == `Distill.English.dtLetArbAndAssume ||
+      step.stxKind == `Distill.English.dtAssume
     let leanEquiv? ←
-      if step.stxKind == `Distill.English.dtLetMem then
+      if isIntroKind then
         let introduced := newlyIntroducedDecls lctxBefore lctxAfter
         let names := introduced.map (fun d => toString d.userName.eraseMacroScopes)
-        pure (some s!"intro {String.intercalate " " names.toList}")
-      else if step.stxKind == `Distill.English.dtLetVar then
-        let introduced := newlyIntroducedDecls lctxBefore lctxAfter
-        let names := introduced.map (fun d => toString d.userName.eraseMacroScopes)
-        pure (some s!"intro {String.intercalate " " names.toList}")
+        if names.isEmpty then pure none
+        else pure (some s!"intro {String.intercalate " " names.toList}")
       else if step.stxKind == `Distill.English.dtBySuffices || step.stxKind == `Distill.English.dtSuffices then
-        pure (some "change _")
+        match goalAfterDecl? with
+        | some md =>
+          try
+            let targetAfter ← ciAfter.runMetaM md.lctx (ppExprClean md.type)
+            pure (some s!"change {targetAfter}")
+          catch _ => pure none
+        | none => pure none
+      else if step.stxKind == `Distill.English.dtShowBothInclusions then
+        pure (some "apply Distill.Set.ext")
+      else if step.stxKind == `Distill.English.dtCaseSuppose then
+        pure none
       else if step.goalsAfter.isEmpty then
         match step.assignedExpr? with
         | some e =>
@@ -233,13 +274,15 @@ def renderStep (declName : Name) (step : ExtractedStep) : IO InteractiveStep := 
             pure (some s!"have {d.userName.eraseMacroScopes} : {tyStr} := by grind")
           catch _ => pure none
         | none => pure none
-    let kind := if step.goalsAfter.isEmpty then "close" else "step"
+    let uiText ← try ciBefore.runMetaM lctxBefore (renderEnglishStepRichText step.rawSource)
+                 catch _ => pure #[.text step.rawSource]
+    let kind := if step.goalsAfter.isEmpty then "close" else if isIntroKind then "intro" else "step"
     let anchor := computeAnchorHash kind step.rawSource goalFingerprint
     return {
       id := stepId
       anchorHash := anchor
       kind
-      text := #[.text step.rawSource]
+      text := uiText
       leanSpans := #[step.span]
       originRelation := "1:1"
       nodeIds := #[step.idx]
@@ -269,7 +312,7 @@ def renderStep (declName : Name) (step : ExtractedStep) : IO InteractiveStep := 
 
   let introduced := newlyIntroducedDecls lctxBefore lctxAfter
 
-  -- Case 1: `intro ...` (variable + membership introduction or implication assumption)
+  -- Case 1: `intro ...`
   if raw.startsWith "intro " || raw == "intro" || raw.startsWith "rintro " then
     let (uiText, engSrc) ← ciAfter.runMetaM lctxAfter do
       let mut varNames : Array String := #[]
@@ -286,13 +329,15 @@ def renderStep (declName : Name) (step : ExtractedStep) : IO InteractiveStep := 
       else if !varNames.isEmpty && !propStrs.isEmpty then
         let vList := formatEnglishList varNames.toList
         let pList := formatEnglishList propStrs.toList
+        let varLines := String.intercalate "\n" (varNames.toList.map fun v => s!"Let {v}.")
         return (
           #[.text "Let ", .math vList, .text " and suppose that ", .math pList, .text "."],
-          s!"Let {vList}.\nSuppose that {pList}."
+          s!"{varLines}\nSuppose that {pList}."
         )
       else if !varNames.isEmpty then
         let vList := formatEnglishList varNames.toList
-        return (#[.text "Let ", .math vList, .text "."], s!"Let {vList}.")
+        let varLines := String.intercalate "\n" (varNames.toList.map fun v => s!"Let {v}.")
+        return (#[.text "Let ", .math vList, .text "."], varLines)
       else if !propStrs.isEmpty then
         let pList := formatEnglishList propStrs.toList
         return (#[.text "Suppose that ", .math pList, .text "."], s!"Suppose that {pList}.")
@@ -317,8 +362,8 @@ def renderStep (declName : Name) (step : ExtractedStep) : IO InteractiveStep := 
       match introduced.back? with
       | some d =>
         let claimStr ← ppExprClean d.type
-        -- Collect cited local hypotheses and theorems from `d.value?`
         let mut citedProps : Array String := #[]
+        let mut citedTypes : Array Expr := #[]
         let mut citedThm? : Option (Name × String) := none
         let proofTerm? : Option Expr :=
           d.value? <|> (step.assignedExpr?.bind fun ae =>
@@ -335,16 +380,17 @@ def renderStep (declName : Name) (step : ExtractedStep) : IO InteractiveStep := 
             if !ld.isImplementationDetail && fvSet.contains ld.fvarId then
               if ← isProp ld.type then
                 citedProps := citedProps.push (← ppExprClean ld.type)
+                citedTypes := citedTypes.push ld.type
           let isLogicHelper (c : Name) : Bool :=
             let s := toString c
-            s.startsWith "And." || s.startsWith "Or." || s.startsWith "Eq." || s.startsWith "Iff."
+            s.startsWith "And." || s.startsWith "Or." || s.startsWith "Eq." || s.startsWith "Iff." || s.startsWith "False."
           for c in val.getUsedConstants do
             if let some (.thmInfo _) := env.find? c then
               if citedThm?.isNone && !isLogicHelper c then
                 let label := (findByDecl? env c).map (·.phrase) |>.getD (toString c)
                 citedThm? := some (c, label)
         let concept? :=
-          if citedThm?.isNone then inferConceptDecl? env d.type step.usedConstants else none
+          if citedThm?.isNone then inferConceptDecl? env d.type step.usedConstants citedTypes else none
         let mut ui : RichText := #[]
         let mut eng := ""
         if !citedProps.isEmpty then
@@ -383,7 +429,8 @@ def renderStep (declName : Name) (step : ExtractedStep) : IO InteractiveStep := 
     }
 
   -- Case 3: `ext` (set extensionality split)
-  if raw == "ext" || raw.startsWith "ext " then
+  let firstLine := ((raw.splitOn "\n").headD raw).trimAscii.toString
+  if firstLine == "ext" || firstLine.startsWith "ext " || firstLine.startsWith "apply Set.ext" || firstLine.startsWith "apply Distill.Set.ext" then
     let (uiText, engSrc) ← ciBefore.runMetaM lctxBefore do
       let extAtom ← thmAtomText `Distill.Set.ext "extensionality"
       let subgoals ← step.goalsAfter.mapM fun g =>
@@ -394,11 +441,11 @@ def renderStep (declName : Name) (step : ExtractedStep) : IO InteractiveStep := 
         let s1 := subgoals[0]!
         let s2 := subgoals[1]!
         return (
-          #[.text "By "] ++ extAtom ++ #[.text ", it suffices to show that ", .math s1, .text " and ", .math s2, .text "."],
-          s!"By extensionality, it suffices to show that {s1} and {s2}."
+          #[.text "By "] ++ extAtom ++ #[.text ", we show both inclusions: ", .math s1, .text " and ", .math s2, .text "."],
+          "We show both inclusions."
         )
       else
-        return (#[.text "By "] ++ extAtom ++ #[.text ", we apply extensionality."], "ext")
+        return (#[.text "By "] ++ extAtom ++ #[.text ", we apply extensionality."], "We show both inclusions.")
     let anchor := computeAnchorHash "split" engSrc goalFingerprint
     return {
       id := stepId
@@ -412,12 +459,31 @@ def renderStep (declName : Name) (step : ExtractedStep) : IO InteractiveStep := 
       leanSource? := some raw
     }
 
-  -- Case 4: Goal-closing step (`exact ...`, `apply ...`, `rfl`, etc.)
+  -- Case 4: Non-closing structural Lean tactics (`constructor`, `left`, `right`, `rw`, `simp`, `apply`, etc.)
+  -- Do NOT emit a bogus `Therefore, <target>.` conversion when the tactic leaves open goals!
+  let closedMainGoal := step.goalsAfter.length < step.goalsBefore.length
+  if !closedMainGoal && !step.goalsAfter.isEmpty then
+    let uiText : RichText := #[.text "Apply ", .code raw, .text "."]
+    let anchor := computeAnchorHash "step" raw goalFingerprint
+    return {
+      id := stepId
+      anchorHash := anchor
+      kind := "step"
+      text := uiText
+      leanSpans := #[step.span]
+      tactic? := some raw
+      sourceMode := .lean
+      englishSource? := none
+      leanSource? := some raw
+    }
+
+  -- Case 5: Goal-closing step (`exact ...`, `rfl`, `grind`, etc.)
   let (uiText, engSrc) ← ciBefore.runMetaM lctxBefore do
     let targetStr ← match goalBeforeDecl? with
       | some md => ppExprClean md.type
       | none => pure ""
     let mut citedProps : Array String := #[]
+    let mut citedTypes : Array Expr := #[]
     let mut citedThm? : Option (Name × String) := none
     if let some val := step.assignedExpr? then
       let fvSet := (Lean.collectFVars {} val).fvarSet
@@ -425,9 +491,10 @@ def renderStep (declName : Name) (step : ExtractedStep) : IO InteractiveStep := 
         if !ld.isImplementationDetail && fvSet.contains ld.fvarId then
           if ← isProp ld.type then
             citedProps := citedProps.push (← ppExprClean ld.type)
+            citedTypes := citedTypes.push ld.type
       let isLogicHelper (c : Name) : Bool :=
         let s := toString c
-        s.startsWith "And." || s.startsWith "Or." || s.startsWith "Eq." || s.startsWith "Iff."
+        s.startsWith "And." || s.startsWith "Or." || s.startsWith "Eq." || s.startsWith "Iff." || s.startsWith "False."
       for c in val.getUsedConstants do
         if let some (.thmInfo _) := env.find? c then
           if citedThm?.isNone && c != declName && !isLogicHelper c then
@@ -436,7 +503,7 @@ def renderStep (declName : Name) (step : ExtractedStep) : IO InteractiveStep := 
     let concept? :=
       match goalBeforeDecl? with
       | some md =>
-        if citedThm?.isNone then inferConceptDecl? env md.type step.usedConstants else none
+        if citedThm?.isNone then inferConceptDecl? env md.type step.usedConstants citedTypes else none
       | none => none
     let mut ui : RichText := #[]
     let mut eng := ""
@@ -499,7 +566,7 @@ def renderGoalContext (ci : ContextInfo) (mctx : MetavarContext) (g : MVarId) : 
       let targetEng : RichText := #[.math targetStr]
       let summary : RichText := #[.text "Goal: ", .math targetStr]
       return {
-        tag := toString md.userName.eraseMacroScopes
+        tag := if md.userName.isAnonymous then "" else toString md.userName
         hypotheses := hyps
         englishItems := engItems
         targetLean := targetStr
@@ -507,6 +574,7 @@ def renderGoalContext (ci : ContextInfo) (mctx : MetavarContext) (g : MVarId) : 
         englishSummary := summary
       }
     return some gc
-  catch _ => return none
+  catch _ =>
+    return none
 
 end Distill.Informalize

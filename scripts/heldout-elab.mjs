@@ -53,7 +53,10 @@ ${stmt} := by
 ${body}
 `;
 
-const tmpFile = path.join(os.tmpdir(), `distill_heldout_${Date.now()}_${Math.random().toString(36).slice(2)}.lean`);
+const tmpFile = path.join(
+	os.tmpdir(),
+	`distill_heldout_${Date.now()}_${Math.random().toString(36).slice(2)}.lean`
+);
 fs.writeFileSync(tmpFile, leanSource, 'utf8');
 
 let res;

@@ -43,7 +43,8 @@ export interface ReconciliationResult<T extends ReconcilableStep> {
 
 function exactKey(s: ReconcilableStep): string {
 	const parent = s.parentGoalAnchor ?? '';
-	const anchor = s.anchorHash && s.anchorHash.length > 0 ? s.anchorHash : `${s.kind}:${s.sourceText ?? ''}`;
+	const anchor =
+		s.anchorHash && s.anchorHash.length > 0 ? s.anchorHash : `${s.kind}:${s.sourceText ?? ''}`;
 	return `${parent}::${anchor}`;
 }
 
@@ -57,7 +58,6 @@ function tokenize(text: string | undefined): Set<string> {
 }
 
 function jaccardSimilarity(a: Set<string>, b: Set<string>): number {
-	if (a.size === 0 && b.size === 0) return 1;
 	if (a.size === 0 || b.size === 0) return 0;
 	let intersection = 0;
 	for (const tok of a) {
@@ -71,13 +71,15 @@ function editSimilarity(prev: ReconcilableStep, next: ReconcilableStep): number 
 	let score = 0;
 	let weight = 0;
 
-	// Parent branch agreement (weight 0.25)
-	weight += 0.25;
-	if ((prev.parentGoalAnchor ?? '') === (next.parentGoalAnchor ?? '')) {
-		score += 0.25;
+	// Parent branch agreement (weight 0.25) — only scored when at least one side defines it
+	if (prev.parentGoalAnchor || next.parentGoalAnchor) {
+		weight += 0.25;
+		if (prev.parentGoalAnchor && prev.parentGoalAnchor === next.parentGoalAnchor) {
+			score += 0.25;
+		}
 	}
 
-	// Goal fingerprint agreement (weight 0.35)
+	// Goal fingerprint agreement (weight 0.35) — only scored when at least one side defines it
 	if (prev.goalFingerprint || next.goalFingerprint) {
 		weight += 0.35;
 		if (prev.goalFingerprint && prev.goalFingerprint === next.goalFingerprint) {
@@ -91,9 +93,9 @@ function editSimilarity(prev: ReconcilableStep, next: ReconcilableStep): number 
 		score += 0.15;
 	}
 
-	// Source token Jaccard similarity (weight 0.25)
-	weight += 0.25;
-	score += 0.25 * jaccardSimilarity(tokenize(prev.sourceText), tokenize(next.sourceText));
+	// Source token Jaccard similarity (weight 0.40)
+	weight += 0.4;
+	score += 0.4 * jaccardSimilarity(tokenize(prev.sourceText), tokenize(next.sourceText));
 
 	return weight === 0 ? 0 : score / weight;
 }
@@ -111,7 +113,6 @@ function computeExactAnchorLCS<T extends ReconcilableStep>(
 	const prevKeys = prev.map((p) => exactKey(p.step));
 	const nextKeys = next.map((x) => exactKey(x));
 
-	// Standard O(m*n) DP table (proof step lists are small, typically < 100 steps)
 	const dp: number[][] = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
 	for (let i = m - 1; i >= 0; i--) {
 		for (let j = n - 1; j >= 0; j--) {
@@ -183,7 +184,6 @@ export function reconcileSteps<T extends ReconcilableStep>(
 
 		if (unmatchedPrev.length === 0 || unmatchedNext.length === 0) continue;
 
-		// Score all pairs inside this gap and greedily match highest-scoring pairs >= threshold
 		const candidates: Array<{ pi: number; nj: number; score: number }> = [];
 		for (const pi of unmatchedPrev) {
 			for (const nj of unmatchedNext) {

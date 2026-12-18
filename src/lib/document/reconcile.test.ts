@@ -121,7 +121,13 @@ test('Condition 5: repeated identical steps in different branches stay distinct'
 	assert.notEqual(idLeft, idRight);
 
 	// Delete left branch; right branch must keep idRight
-	const after = reconcileSteps('cases_thm', init.steps, [b2], { expanded: new Set([idRight]), selectedId: idRight }, init.nextCounter);
+	const after = reconcileSteps(
+		'cases_thm',
+		init.steps,
+		[b2],
+		{ expanded: new Set([idRight]), selectedId: idRight },
+		init.nextCounter
+	);
 	assert.equal(after.steps[0].stableId, idRight);
 	assert.equal(after.uiState.selectedId, idRight);
 });
@@ -138,4 +144,51 @@ test('Condition 5: re-running reconciliation on unchanged steps is an exact iden
 		first.steps.map((s) => s.stableId)
 	);
 	assert.ok(second.steps.every((s) => s.matchKind === 'exact'));
+});
+
+test('Condition 5: unrelated delete + insert of same kind does not steal stableId', () => {
+	const prev = [
+		{
+			stableId: 'step:thm:r1',
+			matchKind: 'inserted' as const,
+			step: { id: 's0', anchorHash: 'h0', kind: 'intro', sourceText: 'Let x ∈ A.' }
+		},
+		{
+			stableId: 'step:thm:r2',
+			matchKind: 'inserted' as const,
+			step: {
+				id: 's1',
+				anchorHash: 'h1',
+				kind: 'have',
+				sourceText: 'Because x ∈ A, we have x ∈ B.'
+			}
+		},
+		{
+			stableId: 'step:thm:r3',
+			matchKind: 'inserted' as const,
+			step: { id: 's2', anchorHash: 'h2', kind: 'close', sourceText: 'Since x ∈ B, x ∈ B.' }
+		}
+	];
+	const next = [
+		{ id: 's0', anchorHash: 'h0', kind: 'intro', sourceText: 'Let x ∈ A.' },
+		{ id: 's1', anchorHash: 'h_new', kind: 'have', sourceText: 'We conclude y ∈ Z.' },
+		{ id: 's2', anchorHash: 'h2', kind: 'close', sourceText: 'Since x ∈ B, x ∈ B.' }
+	];
+	const res = reconcileSteps(
+		'thm',
+		prev,
+		next,
+		{ expanded: new Set(['step:thm:r2']), selectedId: 'step:thm:r2' },
+		4
+	);
+	assert.equal(res.steps[0].stableId, 'step:thm:r1');
+	assert.notEqual(
+		res.steps[1].stableId,
+		'step:thm:r2',
+		'unrelated inserted step must NOT steal deleted step stableId'
+	);
+	assert.equal(res.steps[1].matchKind, 'inserted');
+	assert.equal(res.steps[2].stableId, 'step:thm:r3');
+	assert.equal(res.uiState.expanded.has('step:thm:r2'), false);
+	assert.equal(res.uiState.selectedId, null);
 });

@@ -7,7 +7,7 @@ import Distill.English.Tactics
 # Distill English Theorem Command (`distill theorem ... proof ...`)
 
 Elaborates English theorem declarations directly into genuine Lean `theorem` declarations:
-- Resolves English type nouns (`sets` → `Set α`) via `Distill.Core.Registry`
+- Resolves English type nouns (`sets` / `a set` → `Set α`) via `Distill.Core.Registry`
 - Splits English assumptions (`Suppose that C ⊆ A and C ⊆ B.`) into hypotheses
 - Registers the theorem's title via `@[distill_name]` (rejecting duplicate titles in the same file)
 - Elaborates the `proof` body as a standard Lean `tacticSeq`, supporting pure English, pure Lean,
@@ -50,6 +50,14 @@ partial def stmtPropToTerm (p : Syntax) : CommandElabM (TSyntax `term) := do
     let lhs : TSyntax `term := ⟨p[1]⟩
     let rhsT ← stmtPropToTerm p[4]
     `($lhs → $rhsT)
+  else if p.isOfKind ``dpAnd then
+    let lhs : TSyntax `term := ⟨p[0]⟩
+    let rhsT ← stmtPropToTerm p[2]
+    `($lhs ∧ $rhsT)
+  else if p.isOfKind ``dpOr then
+    let lhs : TSyntax `term := ⟨p[1]⟩
+    let rhsT ← stmtPropToTerm p[3]
+    `($lhs ∨ $rhsT)
   else if p.isOfKind ``dpTerm then
     return ⟨p[0]⟩
   else
@@ -65,10 +73,10 @@ private def lowerStatementLines (lines : Array Syntax) :
   let mut conclusion? : Option (TSyntax `term) := none
   let mut hypIdx : Nat := 1
 
-  -- First pass: check if any `Let ... be sets.` binder requires a shared universe type `{α : Type _}`
+  -- First pass: check if any `Let ... be [a] set[s].` binder requires a shared universe type `{α : Type _}`
   for line in lines do
     if line.isOfKind ``dsLetType then
-      let noun : Ident := ⟨line[3]⟩
+      let noun : Ident := ⟨line[4]⟩
       let nounStr := noun.getId.toString
       if let some entry := findByPhrase? env nounStr then
         if entry.declName == `Distill.Set then
@@ -82,7 +90,7 @@ private def lowerStatementLines (lines : Array Syntax) :
   for line in lines do
     if line.isOfKind ``dsLetType then
       let vars := line[1]
-      let noun : Ident := ⟨line[3]⟩
+      let noun : Ident := ⟨line[4]⟩
       let ids := extractVarList vars
       let nounStr := noun.getId.toString
       let some entry := findByPhrase? env nounStr

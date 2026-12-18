@@ -16,15 +16,17 @@ import katex from 'katex';
  * - `distill theorem <title>` headers render as `[!theorem]` callout headers when the cursor is
  *   outside the line, revealing the raw syntax when the cursor enters the line.
  * - `proof` headers render as subtle italic `Proof.` dividers when the cursor is outside.
- * - Inline mathematical formulas containing Unicode set/logic operators (`∈`, `⊆`, `∩`, `∪`,
- *   `∧`, `∨`, `→`, `∀`, `∃`, `≠`, `≤`, `≥`) render via KaTeX when the cursor is outside the span,
- *   seamlessly revealing raw editable source when the cursor enters.
+ * - Inline mathematical formulas (`C ⊆ A`, `x ∈ A ∩ B`, `A \ B`, `x ∈ {y | y ∈ A}`) render via
+ *   KaTeX when the cursor is outside the span, without ever swallowing surrounding English prose.
  * - English proof steps and Lean tactic steps get subtle visual distinction in mixed proofs.
  */
 
 export const livePreviewCompartment = new Compartment();
 
 const UNICODE_TO_LATEX: Array<[RegExp, string]> = [
+	[/\{/g, '\\{'],
+	[/\}/g, '\\}'],
+	[/\s\\\s/g, ' \\setminus '],
 	[/⊆/g, '\\subseteq '],
 	[/⊇/g, '\\supseteq '],
 	[/∈/g, '\\in '],
@@ -54,7 +56,35 @@ export function unicodeToLatex(src: string): string {
 	for (const [re, rep] of UNICODE_TO_LATEX) {
 		out = out.replace(re, rep);
 	}
-	return out.trim();
+	return out.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Match a single math atom: single Latin/Greek letter (with optional digit/prime subscript),
+ * integer literal, `∅`, or balanced `{...}` / `(...)` / `⟨...⟩` group.
+ * Multi-letter English words (`Because`, `and`, `we`, `have`, `subset`) are intentionally excluded
+ * so prose is NEVER swallowed into a KaTeX widget.
+ */
+const MATH_ATOM = "(?:∅|\\{[^}]*\\}|\\([^)]*\\)|⟨[^⟩]*⟩|[A-Za-zαβγ](?:_[A-Za-z0-9]+|'+)?|\\d+)";
+const MATH_PREFIX = '(?:[¬∀∃]\\s*)*';
+const MATH_BINOP = '(?:[∈∉⊆⊇∩∪∧∨→↔≠≤≥=]|\\\\(?!\\s*[a-zA-Z]{2,}))';
+
+const FORMULA_RE = new RegExp(
+	`(?<![A-Za-z0-9_])${MATH_PREFIX}${MATH_ATOM}(?:\\s*${MATH_BINOP}\\s*${MATH_PREFIX}${MATH_ATOM})+(?![A-Za-z0-9_])`,
+	'gu'
+);
+
+export function findMathSpans(text: string): Array<{ from: number; to: number; raw: string }> {
+	FORMULA_RE.lastIndex = 0;
+	const spans: Array<{ from: number; to: number; raw: string }> = [];
+	let match: RegExpExecArray | null;
+	while ((match = FORMULA_RE.exec(text)) !== null) {
+		const raw = match[0].trim();
+		const leadingWs = match[0].indexOf(raw);
+		const from = match.index + leadingWs;
+		spans.push({ from, to: from + raw.length, raw });
+	}
+	return spans;
 }
 
 class KaTeXInlineWidget extends WidgetType {
@@ -131,12 +161,11 @@ class ProofHeaderWidget extends WidgetType {
 	}
 }
 
-/** Match inline mathematical formulas containing at least one Unicode math operator. */
-const FORMULA_RE =
-	/[A-Za-z0-9_αβγ({⟨][A-Za-z0-9_αβγ\s()⟨⟩,]*[∈∉⊆⊇∩∪∧∨→↔∀∃¬≠≤≥=][A-Za-z0-9_αβγ\s()⟨⟩∈∉⊆⊇∩∪∧∨→↔∀∃¬≠≤≥=,∅}]*[A-Za-z0-9_αβγ)⟩∅}]/gu;
-
 const ENGLISH_LINE_RE =
-	/^\s*(Let\s|Suppose\s|Assume\s|Then\s|By\s|It\s+suffices\s|Because\s|Since\s|Similarly,\s|We\s+(?:have|conclude)\s|Therefore|Hence)/;
+	/^\s*(Let\s|Take\s|Suppose\s|Assume\s|Then\s|Thus\b|So\b|By\s|It\s+suffices\s|Because\s|Since\s|Similarly,\s|In\s+particular,|Case\s+\d+:|We\s+(?:have|conclude|show|prove)\s|Therefore\b|Hence\b)/;
+
+const TOP_LEVEL_CMD_RE =
+	/^(?:import|open|namespace|end|section|variable|theorem|lemma|def|abbrev|structure|inductive|class|instance|example|axiom|@\[|#)/;
 
 function cursorInRange(view: EditorView, from: number, to: number): boolean {
 	for (const range of view.state.selection.ranges) {
@@ -182,8 +211,14 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 			continue;
 		}
 
-		if (trimmed === '' && !inTheoremBlock) {
+		// Reset theorem/proof block state only when a new top-level Lean command starts at col 0
+		if (TOP_LEVEL_CMD_RE.test(text)) {
+			inTheoremBlock = false;
 			inProofBlock = false;
+			continue;
+		}
+
+		if (trimmed === '') {
 			continue;
 		}
 
@@ -200,15 +235,11 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 
 		// Inline KaTeX cursor-reveal on English theorem statements & English proof lines
 		if (ENGLISH_LINE_RE.test(text)) {
-			FORMULA_RE.lastIndex = 0;
-			let match: RegExpExecArray | null;
-			while ((match = FORMULA_RE.exec(text)) !== null) {
-				const raw = match[0].trim();
-				const leadingWs = match[0].indexOf(raw);
-				const from = line.from + match.index + leadingWs;
-				const to = from + raw.length;
+			for (const span of findMathSpans(text)) {
+				const from = line.from + span.from;
+				const to = line.from + span.to;
 				if (!cursorInRange(view, from, to)) {
-					builder.add(from, to, Decoration.replace({ widget: new KaTeXInlineWidget(raw) }));
+					builder.add(from, to, Decoration.replace({ widget: new KaTeXInlineWidget(span.raw) }));
 				}
 			}
 		}

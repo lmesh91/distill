@@ -44,20 +44,22 @@ def translate (_ : TranslateParams) : RequestM (RequestTask (Array LineTranslati
 
 /-! ## InfoTree Semantic Tokens -/
 
-private def classifyConst (env : Environment) (decl : Name) : String :=
-  if decl == ``sorryAx then "sorry"
-  else match env.find? decl with
-  | some (.thmInfo _) => "theorem"
-  | some (.ctorInfo _) => "constructor"
-  | some (.inductInfo _) => "type"
-  | some (.defnInfo info) => if info.type.isSort then "type" else "definition"
-  | some (.axiomInfo info) => if info.type.isProp then "theorem" else "definition"
-  | _ => "definition"
+private def classifyConstM (decl : Name) : MetaM String := do
+  if decl == ``sorryAx then return "sorry"
+  let env ← getEnv
+  match env.find? decl with
+  | some (.thmInfo _) => return "theorem"
+  | some (.ctorInfo _) => return "constructor"
+  | some (.inductInfo _) => return "type"
+  | some (.defnInfo info) => return if info.type.isSort then "type" else "definition"
+  | some (.axiomInfo info) =>
+    let isP ← try Meta.isProp info.type catch _ => pure false
+    return if isP then "theorem" else "definition"
+  | _ => return "definition"
 
 def extractSemanticTokens (tree : InfoTree) : IO (Array SemanticToken) := do
   let some ctx := commandContext? tree | return #[]
   let fm := ctx.fileMap
-  let env := ctx.env
   let mut tokens : Array SemanticToken := #[]
   let mut seen : Std.HashSet (Nat × Nat × Nat) := {}
   let addTok (pos endPos : String.Pos.Raw) (tokType : String) (leanName? : Option String)
@@ -83,12 +85,14 @@ def extractSemanticTokens (tree : InfoTree) : IO (Array SemanticToken) := do
           (ti.stx.getPos? (canonicalOnly := true), ti.stx.getTailPos? (canonicalOnly := true)) then
         match ti.expr.consumeMData with
         | .const c _ =>
-          let (t', s') := addTok pos endPos (classifyConst env c) (some (toString c)) tokens seen
+          let tokType ← try ctx.runMetaM ti.lctx (classifyConstM c) catch _ => pure "definition"
+          let (t', s') := addTok pos endPos tokType (some (toString c)) tokens seen
           tokens := t'; seen := s'
         | .fvar fv =>
-          let isPropVar := match ti.lctx.find? fv with
-            | some ldecl => ldecl.type.isProp || (toString ldecl.userName).startsWith "h"
-            | none => false
+          let isPropVar ← match ti.lctx.find? fv with
+            | some ldecl =>
+              try ctx.runMetaM ti.lctx (Meta.isProp ldecl.type) catch _ => pure false
+            | none => pure false
           let tokType := if isPropVar then "hypothesis" else "variable"
           let name? := (ti.lctx.find? fv).map (fun d => toString d.userName.eraseMacroScopes)
           let (t', s') := addTok pos endPos tokType name? tokens seen
@@ -109,20 +113,20 @@ def extractSemanticTokens (tree : InfoTree) : IO (Array SemanticToken) := do
 structure InspectParams where
   deriving FromJson, ToJson
 
-def inspectTree (tree : InfoTree) :
+def inspectTree (tree : InfoTree) (hasErrors : Bool := false) :
     IO (Array InteractiveDecl × Array SemanticToken × Array LineTranslation) := do
   let tokens ← try extractSemanticTokens tree catch _ => pure #[]
-  let res ← informalizeTree tree
+  let res ← informalizeTree tree (hasErrors := hasErrors)
   let decls := res.map (·.1)
   let lines := res.flatMap (·.2.1)
   return (decls, tokens, lines)
 
-def inspectTrees (trees : Array InfoTree) : IO DocumentInspection := do
+def inspectTreesWithStatus (entries : Array (InfoTree × Bool)) : IO DocumentInspection := do
   let mut decls : Array InteractiveDecl := #[]
   let mut tokens : Array SemanticToken := #[]
   let mut lines : Array LineTranslation := #[]
-  for tree in trees do
-    let (d, t, l) ← inspectTree tree
+  for (tree, hasErr) in entries do
+    let (d, t, l) ← inspectTree tree (hasErrors := hasErr)
     decls := decls ++ d
     tokens := tokens ++ t
     lines := lines ++ l
@@ -133,11 +137,14 @@ def inspectTrees (trees : Array InfoTree) : IO DocumentInspection := do
     lines := (lines.toList.mergeSort (·.line ≤ ·.line)).toArray
   }
 
+def inspectTrees (trees : Array InfoTree) : IO DocumentInspection :=
+  inspectTreesWithStatus (trees.map (·, false))
+
 @[server_rpc_method]
 def inspect (_ : InspectParams) : RequestM (RequestTask DocumentInspection) := do
   let doc ← RequestM.readDoc
   RequestM.mapTaskCostly doc.cmdSnaps.waitAll fun (snaps, _) =>
-    inspectTrees (snaps.toArray.map (·.infoTree))
+    inspectTreesWithStatus (snaps.toArray.map fun s => (s.infoTree, s.msgLog.hasErrors))
 
 /-! ## On-Demand Proof Context (`Distill.goalAt`) -/
 
@@ -165,7 +172,8 @@ def goalAtTrees (trees : Array InfoTree) (line character : Nat) : IO GoalAtResul
     let nodes := tree.collectNodesBottomUp fun ci info _ acc =>
       match info with
       | .ofTacticInfo ti =>
-        match ti.stx.getPos? (canonicalOnly := true), ti.stx.getTailPos? (canonicalOnly := true) with
+        if isContainerTacticKind ti.stx.getKind then acc
+        else match ti.stx.getPos? (canonicalOnly := true), ti.stx.getTailPos? (canonicalOnly := true) with
         | some s, some e =>
           let sp := fm.toPosition s
           let ep := fm.toPosition e
