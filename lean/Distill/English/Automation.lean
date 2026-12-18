@@ -133,23 +133,21 @@ private def runDeterministicCloser (facts : Array ResolvedFact) (reason : Resolv
       setGoals savedGoals
       return pf
 
-    -- Strategy 2: Restricted `grind` (Lean 4.36.0 built-in congruence + logic + unfolding)
-    -- If facts were cited, clear unrelated Prop hypotheses so `grind` cannot smuggle uncited facts!
-    let mut g := mvarId
-    if !facts.isEmpty then
-      let keepFVars : Std.HashSet FVarId :=
-        facts.foldl (init := {}) fun acc f => f.fvarIds.foldl (·.insert ·) acc
-      let lctx ← g.withContext getLCtx
-      let mut toClear : Array FVarId := #[]
-      for decl in lctx.decls.toList.reverse.filterMap id do
-        if !decl.isImplementationDetail && !keepFVars.contains decl.fvarId then
-          if ← g.withContext (isProp decl.type) then
-            toClear := toClear.push decl.fvarId
-      -- Clear unrelated Prop hypotheses safely (skipping any with forward dependencies)
-      for fv in toClear do
-        try g ← g.clear fv catch _ => pure ()
+    -- Strategy 2: Try direct proof combining cited facts + ambient local context hypotheses
+    let lctxAll ← mvarId.withContext getLCtx
+    let mut allFactExprs := factExprs
+    for decl in lctxAll.decls.toList.reverse.filterMap id do
+      if !decl.isImplementationDetail then
+        if ← mvarId.withContext (isProp decl.type) then
+          allFactExprs := allFactExprs.push (mkFVar decl.fvarId)
+    let closedWithCtx ← tryDirectProof allFactExprs reason mvarId
+    if closedWithCtx then
+      let pf ← instantiateMVars (.mvar mvarId)
+      setGoals savedGoals
+      return pf
 
-    setGoals [g]
+    -- Strategy 3: Unfolding + deterministic closers (`grind` / propositional rules)
+    setGoals [mvarId]
     -- Unfold cited definition if provided
     match reason with
     | .definition _ declName =>

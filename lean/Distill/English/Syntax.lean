@@ -149,6 +149,8 @@ scoped syntax (name := dvlCons) ident ", " distill_var_list : distill_var_list
 
 scoped syntax (name := dpIfComma) "if " term ", " distill_prop : distill_prop
 scoped syntax (name := dpIfCommaThen) "if " term ", " "then " distill_prop : distill_prop
+scoped syntax (name := dpAnd) atomic(term " and ") distill_prop : distill_prop
+scoped syntax (name := dpOr) (&"either ")? atomic(term " or ") distill_prop : distill_prop
 scoped syntax (name := dpTerm) term : distill_prop
 
 /-! ## Fact Lists (`C ⊆ A and x ∈ C`, `P, Q, and R`) -/
@@ -233,5 +235,60 @@ scoped syntax (name := dtWeHave)
 scoped syntax (name := dtTherefore)
   ("Therefore, " <|> "Therefore " <|> "Hence, " <|> "Hence ")
   distill_prop (distill_reason)? distillPeriod : tactic
+
+
+/-- `Let x be an arbitrary element of A.` / `Take x to be an arbitrary element of A.` -/
+scoped syntax (name := dtLetArbOf)
+  ("Let " <|> "Take ") ident " be " (&"an ")? (&"arbitrary " <|> &"any ")? &"element " &"of " term distillPeriod : tactic
+
+/-- `Take an arbitrary element x ∈ A.` -/
+scoped syntax (name := dtTakeMem)
+  "Take " (&"an ")? (&"arbitrary " <|> &"any ")? &"element " ident " ∈ " term distillPeriod : tactic
+
+/-- `Let x be any element such that x ∈ B.` -/
+scoped syntax (name := dtLetArbSuchThat)
+  ("Let " <|> "Take ") ident " be " (&"an ")? (&"arbitrary " <|> &"any ")? &"element "
+  &"such " &"that " ident " ∈ " term distillPeriod : tactic
+
+/-- `Let x be an arbitrary element and suppose x ∈ A.` / `... and assume x ∈ A.` -/
+scoped syntax (name := dtLetArbAndAssume)
+  ("Let " <|> "Take ") ident " be " (&"an ")? (&"arbitrary " <|> &"any ")? &"element "
+  " and " (&"suppose " <|> &"assume ") (&"that ")? ident " ∈ " term distillPeriod : tactic
+
+/-- `Because B ⊆ C, it follows that x ∈ C.` / `Since x ∈ A, it follows that x ∈ A ∪ B.` -/
+scoped syntax (name := dtBecauseFollows)
+  ("Similarly, ")? ("Because " <|> "because " <|> "Since " <|> "since ")
+  distill_fact_list ", "
+  "it " &"follows " (&"that ")?
+  distill_prop (distill_reason)? distillPeriod : tactic
+
+/-- `By the definition of intersection, x ∈ A and x ∈ B.` -/
+scoped syntax (name := dtByDefClaim)
+  "By " (&"the ")? &"definition " &"of " distill_phrase_word+ ", "
+  distill_prop distillPeriod : tactic
+
+/-- `Then x ∈ A and x ∈ B.` / `In particular, x ∈ A.` / `Thus A ⊆ B.` / `So A ⊆ B.` -/
+scoped syntax (name := dtThenClaim)
+  ("Then " <|> "Thus, " <|> "Thus " <|> "So, " <|> "So ")
+  distill_prop (distill_reason)? distillPeriod : tactic
+
+/-- `Since x was arbitrary, we conclude that A ⊆ C.` -/
+scoped syntax (name := dtSinceArbitrary) (priority := high)
+  "Since " ident &"was " &"arbitrary" ", "
+  ("we " ("conclude " <|> "have ") (&"that ")?)?
+  distill_prop distillPeriod : tactic
+
+/-- `We show both inclusions.` / `We prove both inclusions.` -/
+scoped syntax (name := dtShowBothInclusions)
+  "We " (&"show " <|> &"prove ") &"both " &"inclusions" distillPeriod : tactic
+
+/-- `Case 1: Suppose x ∈ A.` / `Case 2: Suppose x ∈ B.` -/
+scoped syntax (name := dtCaseSuppose)
+  "Case " num ": " ("Suppose " <|> "Assume ") (&"that ")? distill_prop distillPeriod : tactic
+
+
+/-- `In particular, P [by ...].` -/
+scoped syntax (name := dtInParticular)
+  "In " &"particular" ", " distill_prop (distill_reason)? distillPeriod : tactic
 
 end Distill.English

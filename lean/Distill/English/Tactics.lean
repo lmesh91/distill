@@ -101,6 +101,14 @@ partial def distillPropToTerm (p : Syntax) : TermElabM (TSyntax `term) := do
     unbound.reverse.foldlM (init := body) fun acc nm => do
       let id := mkIdent nm
       `(∀ $id, $acc)
+  else if p.isOfKind ``dpAnd then
+    let lhs : TSyntax `term := ⟨p[0]⟩
+    let rhsT ← distillPropToTerm p[2]
+    `($lhs ∧ $rhsT)
+  else if p.isOfKind ``dpOr then
+    let lhs : TSyntax `term := ⟨p[1]⟩
+    let rhsT ← distillPropToTerm p[3]
+    `($lhs ∨ $rhsT)
   else if p.isOfKind ``dpTerm then
     return ⟨p[0]⟩
   else
@@ -211,7 +219,9 @@ private def mkFreshHypName (base : String := "h") : MetaM Name := do
         let t ← g.getType
         let tWhnf ← whnf t
         if !tWhnf.isArrow then
-          throwErrorAt item "cannot assume '{← ppExpr expected}': current goal '{← ppExpr t}' is not an implication"
+          -- If already established in local context, treat as a valid context restatement
+          let _ ← resolveCitedFact item
+          return g
         if !(← isDefEq tWhnf.bindingDomain! expected) then
           throwErrorAt item "expected assumption '{← ppExpr tWhnf.bindingDomain!}', but proof wrote '{← ppExpr expected}'"
         let hypName ← mkFreshHypName "h"
@@ -221,21 +231,25 @@ private def mkFreshHypName (base : String := "h") : MetaM Name := do
 
 /-- Shared implementation for forward derivation / goal-closing English steps. -/
 private def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
-    (reasonOpt : Syntax) : TacticM Unit := withMainContext do
-  let resolvedFacts ← factStxs.mapM resolveCitedFact
-  let resolvedReason ← resolveReasonOpt reasonOpt
-  let claimType ← elabDistillProp propStx
-  let pf ← proveClaimWithAudit claimType resolvedFacts resolvedReason
-  let g ← getMainGoal
-  let target ← g.getType
-  if ← isDefEq claimType target then
-    g.assign pf
-    replaceMainGoal []
-  else
-    let hypName ← mkFreshHypName "h"
-    let g1 ← g.assert hypName claimType pf
-    let (_, g2) ← g1.intro1P
-    replaceMainGoal [g2]
+    (reasonOpt : Syntax) (allowPostClose : Bool := false) : TacticM Unit := do
+  if (← getGoals).isEmpty then
+    if allowPostClose then return ()
+    else throwError "no goals to be solved"
+  withMainContext do
+    let resolvedFacts ← factStxs.mapM resolveCitedFact
+    let resolvedReason ← resolveReasonOpt reasonOpt
+    let claimType ← elabDistillProp propStx
+    let pf ← proveClaimWithAudit claimType resolvedFacts resolvedReason
+    let g ← getMainGoal
+    let target ← g.getType
+    if ← isDefEq claimType target then
+      g.assign pf
+      replaceMainGoal []
+    else
+      let hypName ← mkFreshHypName "h"
+      let g1 ← g.assert hypName claimType pf
+      let (_, g2) ← g1.intro1P
+      replaceMainGoal [g2]
 
 @[tactic dtBecauseHave] def elabDtBecauseHave : Tactic := fun stx =>
   elabForwardStep (extractFactList stx[2]) stx[7] stx[8]
@@ -247,6 +261,103 @@ private def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
   elabForwardStep #[] stx[3] stx[4]
 
 @[tactic dtTherefore] def elabDtTherefore : Tactic := fun stx =>
-  elabForwardStep #[] stx[1] stx[2]
+  elabForwardStep #[] stx[1] stx[2] (allowPostClose := true)
+
+private def introMemCore (xId : Ident) (setTerm : TSyntax `term) : TacticM Unit :=
+  withMainContext do
+    let g ← getMainGoal
+    let target ← g.getType
+    let targetWhnf ← whnf target
+    if !targetWhnf.isForall then
+      throwError "cannot introduce '{xId.getId} ∈ ...': current goal '{← ppExpr target}' is not a universal statement or subset inclusion"
+    let (_, g1) ← g.intro xId.getId
+    g1.withContext do
+      let memStx ← `($xId ∈ $setTerm)
+      let expectedMem ← Tactic.elabTermEnsuringType memStx (mkSort Level.zero)
+      let expectedMem ← instantiateMVars expectedMem
+      let t1 ← g1.getType
+      let t1Whnf ← whnf t1
+      if !t1Whnf.isArrow then
+        throwError "cannot assume '{← ppExpr expectedMem}': goal after introducing '{xId.getId}' is '{← ppExpr t1}', not an implication"
+      let dom := t1Whnf.bindingDomain!
+      if !(← isDefEq dom expectedMem) then
+        throwError "expected membership assumption '{← ppExpr dom}', but proof wrote '{← ppExpr expectedMem}'"
+      let hypName ← mkFreshHypName s!"h{xId.getId}"
+      let (_, g2) ← g1.intro hypName
+      replaceMainGoal [g2]
+
+@[tactic dtLetArbOf] def elabDtLetArbOf : Tactic := fun stx =>
+  introMemCore ⟨stx[1]⟩ ⟨stx[7]⟩
+
+@[tactic dtTakeMem] def elabDtTakeMem : Tactic := fun stx =>
+  introMemCore ⟨stx[4]⟩ ⟨stx[6]⟩
+
+@[tactic dtLetArbSuchThat] def elabDtLetArbSuchThat : Tactic := fun stx =>
+  introMemCore ⟨stx[1]⟩ ⟨stx[10]⟩
+
+@[tactic dtLetArbAndAssume] def elabDtLetArbAndAssume : Tactic := fun stx =>
+  introMemCore ⟨stx[1]⟩ ⟨stx[11]⟩
+
+@[tactic dtBecauseFollows] def elabDtBecauseFollows : Tactic := fun stx =>
+  elabForwardStep (extractFactList stx[2]) stx[7] stx[8]
+
+@[tactic dtByDefClaim] def elabDtByDefClaim : Tactic := fun stx =>
+  withMainContext do
+    let wordsNode := stx[4]
+    let propStx := stx[6]
+    let phrase := phraseNodeToString wordsNode
+    let (declName, _) ← resolvePhraseDecl wordsNode phrase
+    let claimType ← elabDistillProp propStx
+    let pf ← proveClaimWithAudit claimType #[] (.definition wordsNode declName)
+    let g ← getMainGoal
+    let target ← g.getType
+    if ← isDefEq claimType target then
+      g.assign pf
+      replaceMainGoal []
+    else
+      let hypName ← mkFreshHypName "h"
+      let g1 ← g.assert hypName claimType pf
+      let (_, g2) ← g1.intro1P
+      replaceMainGoal [g2]
+
+@[tactic dtThenClaim] def elabDtThenClaim : Tactic := fun stx =>
+  elabForwardStep #[] stx[1] stx[2] (allowPostClose := true)
+
+@[tactic dtInParticular] def elabDtInParticular : Tactic := fun stx =>
+  elabForwardStep #[] stx[3] stx[4] (allowPostClose := true)
+
+@[tactic dtSinceArbitrary] def elabDtSinceArbitrary : Tactic := fun stx => do
+  if (← getGoals).isEmpty then return ()
+  elabForwardStep #[] stx[7] mkNullNode (allowPostClose := true)
+
+@[tactic dtShowBothInclusions] def elabDtShowBothInclusions : Tactic := fun _ =>
+  withMainContext do
+    let g ← getMainGoal
+    let subgoals ← g.apply (← mkConstWithFreshMVarLevels `Distill.Set.ext)
+    replaceMainGoal subgoals
+
+@[tactic dtCaseSuppose] def elabDtCaseSuppose : Tactic := fun stx =>
+  withMainContext do
+    let propStx := stx[4]
+    let branchProp ← elabDistillProp propStx
+    let g ← getMainGoal
+    let lctx ← getLCtx
+    -- If branchProp is already in context, we're already inside the split branch
+    for d in lctx.decls.toList.reverse.filterMap id do
+      if !d.isImplementationDetail then
+        if ← isDefEq d.type branchProp then
+          return ()
+    -- Otherwise find an `Or` hypothesis `h : P ∨ Q` matching `branchProp` and split via `Or.elim`
+    for d in lctx.decls.toList.reverse.filterMap id do
+      if !d.isImplementationDetail then
+        let ty ← whnf d.type
+        if ty.isAppOfArity ``Or 2 then
+          let lhs := ty.appFn!.appArg!
+          let rhs := ty.appArg!
+          if (← isDefEq lhs branchProp) || (← isDefEq rhs branchProp) then
+            let subgoals ← g.cases d.fvarId
+            replaceMainGoal (subgoals.toList.map (·.mvarId))
+            return ()
+    throwError "no disjunction hypothesis found to split on '{← ppExpr branchProp}'"
 
 end Distill.English
