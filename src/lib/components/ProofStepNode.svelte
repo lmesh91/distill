@@ -182,7 +182,7 @@
 						onkeydown={(event) => {
 							if (event.key === 'Enter') {
 								event.preventDefault();
-								submitEdit(!event.shiftKey);
+								submitEdit(event.shiftKey);
 							} else if (event.key === 'Escape') {
 								event.preventDefault();
 								cancelEdit();
@@ -193,18 +193,18 @@
 						<button
 							type="button"
 							class="edit-action-btn primary"
-							title="Save English edit and translate directly into regular Lean tactic (Enter)"
-							onclick={(event) => submitEdit(true, event)}
+							title="Save edited English step (Enter)"
+							onclick={(event) => submitEdit(false, event)}
 						>
-							Save → Lean
+							Save
 						</button>
 						<button
 							type="button"
 							class="edit-action-btn"
-							title="Save as English tactic (Shift+Enter)"
-							onclick={(event) => submitEdit(false, event)}
+							title="Save and convert directly into regular Lean tactic (Shift+Enter)"
+							onclick={(event) => submitEdit(true, event)}
 						>
-							Keep Eng
+							Save → Lean
 						</button>
 						<button
 							type="button"

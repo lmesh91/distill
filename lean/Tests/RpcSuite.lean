@@ -67,6 +67,13 @@ private def sampleLean : String :=
   let ga ← goalAtTrees trees 4 2
   if !ga.found || ga.goalsBefore.isEmpty || ga.goalsAfter.isEmpty then
     throw <| IO.userError "goalAtTrees failed to return before/after goals"
+  -- Verify English proof context merges `A, B, C : Set α` and hides implicit `α : Type` & `x : α`
+  let afterItems := ga.goalsAfter[0]!.englishItems
+  let mergedSets := afterItems.any (fun it => it.leanNames.size == 3 && !it.isProp)
+  let leaksSort := afterItems.any (fun it => it.leanNames.contains "α")
+  let leaksBareElem := afterItems.any (fun it => !it.isProp && it.leanNames.contains "x")
+  if !mergedSets || leaksSort || leaksBareElem then
+    throw <| IO.userError s!"English context regression: mergedSets={mergedSets}, leaksSort={leaksSort}, leaksBareElem={leaksBareElem}, items={repr afterItems}"
 
   -- 3. Distill.resolveAtomInTrees (verify full `def` body on `Distill.Set.Subset`)
   let atom ← resolveAtomInTrees trees { kind := .definition, leanName := "Distill.Set.Subset", title := "subset" }

@@ -601,27 +601,138 @@ partial def renderStep (declName : Name) (step : ExtractedStep) (pathPrefix : Li
     leanSource? := some raw
   }
 
-/-- Render a single `MVarId` goal state into a structured Lean + English `GoalContext`. -/
+/-- Render a grouped list of same-type variables in natural English (e.g. `$A$, $B$, and $C$ are sets`). -/
+private def renderEnglishVarGroup (names : Array String) (ty : Expr) (tyStr : String) : MetaM RichText := do
+  let env ← getEnv
+  let ty ← instantiateMVars ty
+  let varsMath := joinRichTextAnd (names.toList.map fun v => #[.math v])
+  let singular := names.size == 1
+  if ty.isAppOf `Distill.Set then
+    let noun := if singular then "set" else "sets"
+    let atom ← defAtomText `Distill.Set noun
+    let verb := if singular then " is a " else " are "
+    return varsMath ++ #[.text verb] ++ atom
+  else if ty.isProp then
+    let phrase := if singular then " is a proposition" else " are propositions"
+    return varsMath ++ #[.text phrase]
+  else if ty.isConstOf ``Nat then
+    let phrase := if singular then " is a natural number" else " are natural numbers"
+    return varsMath ++ #[.text phrase]
+  else if ty.isConstOf ``Int then
+    let phrase := if singular then " is an integer" else " are integers"
+    return varsMath ++ #[.text phrase]
+  else if ty.isArrow then
+    let verb := if singular then " is a function " else " are functions "
+    return varsMath ++ #[.text verb, .math tyStr]
+  else
+    let headName := ty.getAppFn.constName?
+    if let some c := headName then
+      if let some entry := findByDecl? env c then
+        let noun := if singular then entry.phrase else s!"{entry.phrase}s"
+        let atom ← defAtomText c noun
+        let verb := if singular then " is a " else " are "
+        return varsMath ++ #[.text verb] ++ atom
+    return varsMath ++ #[.text " : ", .math tyStr]
+
+/-- Render a single `MVarId` goal state into a structured Lean + English `GoalContext`.
+Hides implicit sort/typeclass parameters and carrier-typed variables already introduced by a
+membership hypothesis (`x ∈ S`), and merges same-type variables (e.g. `A, B, and C are sets`). -/
 def renderGoalContext (ci : ContextInfo) (mctx : MetavarContext) (g : MVarId) : IO (Option GoalContext) := do
   let some md := mctx.findDecl? g | return none
   let ci := { ci with mctx }
   try
     let gc ← ci.runMetaM md.lctx do
+      let decls := md.lctx.decls.toList.filterMap id |>.filter (fun ld =>
+        !ld.isImplementationDetail && !(toString ld.userName.eraseMacroScopes).startsWith "_distill_cite")
       let mut hyps : Array HypContext := #[]
+      let mut sortFVars : Std.HashSet FVarId := {}
+      let mut propDecls : Array (String × String × Expr) := #[]
+      let mut objDecls : Array (FVarId × String × String × Expr × Option String) := #[]
+      for ld in decls do
+        let nm := toString ld.userName.eraseMacroScopes
+        let ty ← instantiateMVars ld.type
+        let tyStr ← ppExprClean ty
+        let isP ← isProp ty
+        let valStr? ← match ld.value? with
+          | some v => some <$> ppExprClean v
+          | none => pure none
+        let engFallback : RichText :=
+          if isP then #[.math tyStr]
+          else #[.math s!"{nm} : {tyStr}"]
+        hyps := hyps.push { name := nm, leanType := tyStr, english := engFallback, isProp := isP, value? := valStr? }
+        if ty.isSort then
+          sortFVars := sortFVars.insert ld.fvarId
+        else if isP then
+          propDecls := propDecls.push (nm, tyStr, ty)
+        else
+          let isInst := (← try isClass? ty catch _ => pure none).isSome
+          if !isInst then
+            objDecls := objDecls.push (ld.fvarId, nm, tyStr, ty, valStr?)
+
+      -- Identify carrier-typed variables (`x : α` where `α : Type ...`) already introduced by `x ∈ S`
+      let mut memMergedVars : Std.HashMap String String := {} -- varName -> first prop hyp name
+      for (_, nm, _, ty, valStr?) in objDecls do
+        if valStr?.isNone then
+          let isImplicitCarrier := match ty with
+            | .fvar fv => sortFVars.contains fv
+            | _ => false
+          if isImplicitCarrier then
+            let memPrefix := s!"{nm} ∈ "
+            if let some (hNm, _, _) := propDecls.find? (fun (_, pStr, _) => pStr.startsWith memPrefix) then
+              memMergedVars := memMergedVars.insert nm hNm
+
+      -- Merge non-Prop objects by type string (preserving first-seen order)
+      let mut groupOrder : Array String := #[]
+      let mut groupNames : Std.HashMap String (Array String) := {}
+      let mut groupTypes : Std.HashMap String Expr := {}
+      let mut valuedObjs : Array (String × String) := #[]
+      for (_, nm, tyStr, ty, valStr?) in objDecls do
+        if memMergedVars.contains nm then
+          continue
+        match valStr? with
+        | some vStr =>
+          valuedObjs := valuedObjs.push (nm, vStr)
+        | none =>
+          if !groupNames.contains tyStr then
+            groupOrder := groupOrder.push tyStr
+            groupTypes := groupTypes.insert tyStr ty
+          let prev := groupNames.getD tyStr #[]
+          groupNames := groupNames.insert tyStr (prev.push nm)
+
       let mut engItems : Array EnglishContextItem := #[]
-      for ld in md.lctx.decls.toList.filterMap id do
-        if !ld.isImplementationDetail then
-          let nm := toString ld.userName.eraseMacroScopes
-          let tyStr ← ppExprClean ld.type
-          let isP ← isProp ld.type
-          let valStr? ← match ld.value? with
-            | some v => some <$> ppExprClean v
-            | none => pure none
-          let engText : RichText :=
-            if isP then #[.math tyStr]
-            else #[.math s!"{nm} : {tyStr}"]
-          hyps := hyps.push { name := nm, leanType := tyStr, english := engText, isProp := isP, value? := valStr? }
-          engItems := engItems.push { id := nm, text := engText, isProp := isP, leanNames := #[nm] }
+      let mut idx : Nat := 0
+      for tyStr in groupOrder do
+        let names := groupNames.getD tyStr #[]
+        if let some ty := groupTypes[tyStr]? then
+          let text ← renderEnglishVarGroup names ty tyStr
+          engItems := engItems.push {
+            id := s!"obj-{idx}"
+            text
+            isProp := false
+            leanNames := names
+          }
+          idx := idx + 1
+      for (nm, vStr) in valuedObjs do
+        engItems := engItems.push {
+          id := s!"let-{idx}"
+          text := #[.math s!"{nm} = {vStr}"]
+          isProp := false
+          leanNames := #[nm]
+        }
+        idx := idx + 1
+      for (hNm, pStr, _) in propDecls do
+        let mut linked : Array String := #[hNm]
+        for (vNm, ownerHyp) in memMergedVars.toList do
+          if ownerHyp == hNm then
+            linked := linked.push vNm
+        engItems := engItems.push {
+          id := s!"hyp-{idx}"
+          text := #[.math pStr]
+          isProp := true
+          leanNames := linked
+        }
+        idx := idx + 1
+
       let targetStr ← ppExprClean md.type
       let targetEng : RichText := #[.math targetStr]
       let summary : RichText := #[.text "Goal: ", .math targetStr]

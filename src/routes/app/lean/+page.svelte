@@ -26,11 +26,9 @@
 			code: `import Distill
 open Distill Distill.English
 
-distill theorem subset property of intersection
-  Let A, B, and C be sets.
-  Suppose that C ⊆ A and C ⊆ B.
-  Then C ⊆ A ∩ B.
-proof
+@[distill_name subset property of intersection]
+theorem subset_property_of_intersection {α : Type} {A B C : Set α}
+    (hCA : C ⊆ A) (hCB : C ⊆ B) : C ⊆ A ∩ B := by
   By the definition of subset, it suffices to show that if x ∈ C, x ∈ A ∩ B.
   Let x ∈ C.
   Because C ⊆ A and x ∈ C, we have that x ∈ A by the definition of subset.
@@ -115,7 +113,7 @@ theorem two_plus_two : 2 + 2 = 4 := by
 	let selectedSample = $state(SAMPLES[0].id);
 	let code = $state(SAMPLES[0].code);
 	let langMode = $state<'both' | 'english' | 'lean'>('both');
-	let livePreview = $state(true);
+	let livePreview = $state(false);
 	let status = $state('Connecting…');
 	let diagnostics = $state<Diagnostic[]>([]);
 	let inspection = $state<DocumentInspection | null>(null);
