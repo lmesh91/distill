@@ -85,6 +85,14 @@ initialize extRegistryExt : SimpleScopedEnvExtension Name (Array Name) ←
     addEntry := fun arr n => if arr.contains n then arr else arr.push n
   }
 
+initialize lawRegistryExt : SimpleScopedEnvExtension (String × Name) (Std.HashMap String (Array Name)) ←
+  registerSimpleScopedEnvExtension {
+    initial := {}
+    addEntry := fun m (key, decl) =>
+      let prev := m.getD key #[]
+      if prev.contains decl then m else m.insert key (prev.push decl)
+  }
+
 initialize unfoldAliasExt : SimpleScopedEnvExtension (Name × Array Name) (Std.HashMap Name (Array Name)) ←
   registerSimpleScopedEnvExtension {
     initial := {}
@@ -98,7 +106,20 @@ initialize unfoldAliasExt : SimpleScopedEnvExtension (Name × Array Name) (Std.H
 def findByPhrase? (env : Environment) (phrase : String) : Option NameEntry :=
   let st := nameRegistryExt.getState env
   let key := normalizePhrase phrase
-  st.byPhrase[key]? <|> st.byPhrase[singularizeNoun key]?
+  let stripped := if key.startsWith "the " then (key.drop 4).toString else key
+  st.byPhrase[key]? <|> st.byPhrase[stripped]? <|> st.byPhrase[singularizeNoun key]? <|> st.byPhrase[singularizeNoun stripped]?
+
+/-- Look up all candidate law/theorem declarations registered under a shared English law name
+(e.g. `commutativity`, `distributivity`, `inclusion into a union`). -/
+def findLawsByPhrase (env : Environment) (phrase : String) : Array Name :=
+  let m := lawRegistryExt.getState env
+  let key := normalizePhrase phrase
+  match m[key]? with
+  | some arr => arr
+  | none =>
+    -- Also strip leading "the " (e.g. "the universal property of union" -> "universal property of union")
+    let stripped := if key.startsWith "the " then (key.drop 4).toString else key
+    m.getD stripped #[]
 
 /-- Look up a registered entry by Lean declaration name. -/
 def findByDecl? (env : Environment) (declName : Name) : Option NameEntry :=
@@ -435,6 +456,7 @@ syntax "do" : distill_attr_word
 syntax "notation" : distill_attr_word
 
 syntax (name := distillNameAttr) "distill_name " distill_attr_word+ : attr
+syntax (name := distillLawAttr) "distill_law " distill_attr_word+ : attr
 syntax (name := distillLemmaAttr) "distill_lemma" : attr
 syntax (name := distillExtAttr) "distill_ext" : attr
 syntax (name := distillUnfoldAttr) "distill_unfold " ident+ : attr
@@ -455,6 +477,18 @@ initialize registerBuiltinAttribute {
       let phrase := String.intercalate " " parts.toList
       registerDistillName declName phrase
     | _ => throwError "invalid @[distill_name] attribute syntax"
+}
+
+initialize registerBuiltinAttribute {
+  name := `distillLawAttr
+  descr := "Register a shared English mathematical law name (e.g. commutativity, distributivity) for a theorem."
+  add := fun declName stx _kind => do
+    match stx with
+    | `(attr| distill_law $words*) =>
+      let parts := words.map (fun w => attrWordToString w.raw)
+      let phrase := normalizePhrase (String.intercalate " " parts.toList)
+      lawRegistryExt.add (phrase, declName)
+    | _ => throwError "invalid @[distill_law] attribute syntax"
 }
 
 initialize registerBuiltinAttribute {

@@ -75,6 +75,68 @@ theorem inter_comm_subset {α : Type} (A B : Set α) : A ∩ B ⊆ B ∩ A :=
 theorem add_zero_eq (n : Nat) : n + 0 = n := rfl
 `
 		},
+		'syntax-guide-examples': {
+			label: 'Guide: all English proof constructions',
+			code: `import Distill
+import Distill.Library.Sets
+open Distill Distill.Set Distill.English
+
+-- 1. Introductions, adverbs, link words, parentheticals & bounded automation
+distill theorem intersection commutativity
+  Let A and B be sets.
+  Then A ∩ B = B ∩ A.
+proof
+  (⇒) Let x ∈ A ∩ B. Clearly, x ∈ A and x ∈ B, whence x ∈ B ∩ A (by the definition of intersection).
+  Conversely, let x ∈ B ∩ A. Immediately, x ∈ B and x ∈ A, which means x ∈ A ∩ B.
+
+-- 2. Local helper claim ("for any sets X and Y, ...") & "Either ..., in which case ..., or ..."
+distill theorem union commutativity by symmetry
+  Let A and B be sets.
+  Then A ∪ B = B ∪ A.
+proof
+  Observe that for any sets X and Y, X ∪ Y ⊆ Y ∪ X : let x ∈ X ∪ Y; either x ∈ X, in which case x ∈ Y ∪ X, or x ∈ Y, in which case x ∈ Y ∪ X.
+  Applying this inclusion to (A, B) gives A ∪ B ⊆ B ∪ A.
+  Applying this inclusion to (B, A) gives B ∪ A ⊆ A ∪ B.
+  By extensionality, A ∪ B = B ∪ A.
+
+-- 3. Named set laws (opt-in via \`import Distill.Library.Sets\`)
+distill theorem distributivity of intersection
+  Let A, B, and C be sets.
+  Then A ∩ (B ∪ C) = (A ∩ B) ∪ (A ∩ C).
+proof
+  Therefore A ∩ (B ∪ C) = (A ∩ B) ∪ (A ∩ C) by distributivity.
+
+distill theorem absorption law
+  Let A and B be sets.
+  Then A ∩ (A ∪ B) = A.
+proof
+  Therefore A ∩ (A ∪ B) = A by absorption.
+
+-- 4. Witnesses & contradiction
+distill theorem empty intersection witness
+  Let A be a set.
+  Suppose that there exists x such that x ∈ A ∩ ∅.
+  Then False.
+proof
+  Choose x such that x ∈ A ∩ ∅.
+  This is a contradiction.
+
+-- 5. Definitions, notation & induction
+distill inductive peano where
+  | zero : peano
+  | succ : peano → peano
+
+distill def peano_add (a : peano) : peano → peano
+  | peano.zero => a
+  | peano.succ b => peano.succ (peano_add a b)
+  notation "⊞" with precedence 65 in LaTeX "#1 \\\\boxplus #2"
+
+theorem zero_add_peano (n : peano) : peano.zero ⊞ n = n := by
+  By induction on n.
+  Base case: This holds by reflexivity.
+  Inductive step: Rewriting by peano_add. Rewriting by the inductive hypothesis.
+`
+		},
 		blank: {
 			label: 'Blank document',
 			code: `import Distill
@@ -402,6 +464,12 @@ open Distill Distill.English
 		if (sample) loadSource(sample.code);
 	}
 
+	function openGuideExamples() {
+		selectedSample = 'syntax-guide-examples';
+		loadSource(SAMPLES['syntax-guide-examples'].code);
+		showGuide = false;
+	}
+
 	async function handleFileLoad(e: Event) {
 		const input = e.currentTarget as HTMLInputElement;
 		const file = input.files?.[0];
@@ -652,39 +720,46 @@ open Distill Distill.English
 	{#if showGuide}
 		<div class="guide-popover" role="dialog" aria-label="English proof syntax guide">
 			<div class="guide-header">
-				<strong>English Proof Syntax Guide</strong>
+				<div class="guide-title-row">
+					<strong>English Proof Syntax Guide</strong>
+					<button type="button" class="guide-examples-btn" onclick={openGuideExamples}>
+						Open live examples document →
+					</button>
+				</div>
 				<button type="button" class="guide-close" onclick={() => (showGuide = false)} aria-label="Close guide">×</button>
 			</div>
 			<div class="guide-grid">
 				<div>
-					<h4>Theorem header</h4>
-					<code>distill theorem &lt;title&gt;<br/>  Let A and B be sets.<br/>  Let x be an element.<br/>  Suppose that A ⊆ B and there exists y such that y ∈ A.<br/>  Then ...<br/>proof</code>
+					<h4>Declarations, introductions &amp; witnesses</h4>
+					<code>distill theorem &lt;title&gt;</code> · <code>Let A and B be sets.</code> · <code>Then ...</code> · <code>proof</code><br/>
+					<code>Let x ∈ A.</code> · <code>Choose x such that P.</code> · <code>Suppose for contradiction that P.</code>
 				</div>
 				<div>
-					<h4>Introduce, witnesses &amp; contradiction</h4>
-					<code>Let x ∈ A.</code><br/>
-					<code>Choose x such that x ∈ A.</code><br/>
-					<code>Suppose for contradiction that x ∈ B.</code><br/>
-					<code>This is a contradiction.</code>
+					<h4>Claims, automation &amp; named laws</h4>
+					<code>Then P.</code> / <code>Therefore Q.</code> (bounded automation checks current facts)<br/>
+					<code>Since P, Q by the definition of ...</code> · <code>by distributivity</code> / <code>absorption</code> / <code>commutativity</code> (with <code>import Distill.Library.Sets</code>)
 				</div>
 				<div>
-					<h4>Claims &amp; justifications</h4>
-					<code>Because A ⊆ B and x ∈ A, we have that x ∈ B by the definition of subset.</code><br/>
-					<code>Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection.</code><br/>
-					<code>Therefore, Q.</code>
+					<h4>Local lemmas</h4>
+					<code>Observe that for any sets X and Y, P : &lt;proof&gt;.</code><br/>
+					<code>Applying this inclusion to (A, B) gives ...</code>
 				</div>
 				<div>
-					<h4>Definitions, notation &amp; induction</h4>
-					<code>distill inductive my_nat where<br/>  | zero : my_nat<br/>  | succ : my_nat → my_nat</code><br/>
-					<code>distill def my_add (a : my_nat) : my_nat → my_nat<br/>  | my_nat.zero =&gt; a<br/>  | my_nat.succ b =&gt; my_nat.succ (my_add a b)<br/>  notation "⊞" with precedence 65 in LaTeX "#1 \\boxplus #2"</code><br/>
-					<code>By induction on n.</code> · <code>Base case: This holds by reflexivity.</code><br/>
-					<code>Inductive step: Rewriting by my_add.</code> · <code>Rewriting by the inductive hypothesis.</code>
+					<h4>Adverbs, link words &amp; parentheticals</h4>
+					Adverbs: <code>Clearly,</code> <code>Certainly,</code> <code>Immediately,</code> <code>Again,</code> <code>Directly,</code> …<br/>
+					Links: <code>so</code>, <code>hence</code>, <code>thus</code>, <code>whence</code>, <code>gives</code>, <code>yields</code>, <code>which means</code><br/>
+					Parentheticals: <code>(by reflexivity)</code>, <code>(giving x ∈ A ∪ B)</code>, <code>(by the definition of ...)</code>
 				</div>
 				<div>
-					<h4>Splits, cases &amp; Unicode</h4>
-					<code>We show both inclusions.</code> (then prove each with <code>Let x ∈ ...</code>)<br/>
-					<code>We consider two cases.</code> (then <code>Suppose that P.</code> / <code>Suppose that Q.</code>)<br/>
-					<span class="guide-tip">Shortcuts: <code>\in</code> ∈, <code>\notin</code> ∉, <code>\sub</code> ⊆, <code>\cap</code> ∩, <code>\cup</code> ∪, <code>\empty</code> ∅, <code>\not</code> ¬, <code>\exists</code> ∃, <code>\and</code> ∧, <code>\or</code> ∨, <code>\\</code> (set diff)</span>
+					<h4>Cases, directions &amp; branching</h4>
+					Headers: <code>(⇒)</code> <code>(⇐)</code> <code>Case 1:</code> <code>For the reverse inclusion,</code> <code>Conversely,</code><br/>
+					<code>Either P, in which case ..., or Q, in which case ...</code>
+				</div>
+				<div>
+					<h4>Definitions, induction &amp; Unicode</h4>
+					<code>distill inductive</code> · <code>distill def ... notation "⊞" in LaTeX "..."</code><br/>
+					<code>By induction on n.</code> · <code>Base case:</code> · <code>Inductive step:</code><br/>
+					<span class="guide-tip">Shortcuts: <code>\in</code> ∈, <code>\sub</code> ⊆, <code>\cap</code> ∩, <code>\cup</code> ∪, <code>\empty</code> ∅, <code>\not</code> ¬, <code>\exists</code> ∃</span>
 				</div>
 			</div>
 		</div>
@@ -1129,6 +1204,28 @@ open Distill Distill.English
 		align-items: center;
 		justify-content: space-between;
 		margin-bottom: 8px;
+	}
+
+	.guide-title-row {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+	}
+
+	.guide-examples-btn {
+		border: 1px solid var(--color-accent, #1d4ed8);
+		background: transparent;
+		color: var(--color-accent, #1d4ed8);
+		border-radius: 5px;
+		padding: 3px 9px;
+		font-size: 0.72rem;
+		font-weight: 600;
+		cursor: pointer;
+	}
+
+	.guide-examples-btn:hover {
+		background: var(--color-accent, #1d4ed8);
+		color: #fff;
 	}
 
 	.guide-close {

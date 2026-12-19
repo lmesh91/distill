@@ -224,6 +224,34 @@ function flattenCases(casesData) {
       english_statement: pair.valid.english_statement,
       english_proof: pair.valid.english_proof,
     });
+    const splitSents = (txt) => {
+      const s = String(txt || "").replace(/\r\n/g, "\n");
+      const out = [];
+      let depth = 0, start = 0;
+      for (let i = 0; i < s.length; i++) {
+        const ch = s[i];
+        if (ch === "(" || ch === "{" || ch === "[") depth++;
+        else if (ch === ")" || ch === "}" || ch === "]") depth = Math.max(0, depth - 1);
+        else if (depth === 0 && ch === "." && (i + 1 >= s.length || /\s/.test(s[i + 1]))) {
+          const seg = s.slice(start, i + 1).trim();
+          if (seg) out.push(seg);
+          start = i + 1;
+        }
+      }
+      const rem = s.slice(start).trim();
+      if (rem) out.push(rem);
+      return out;
+    };
+    const vSents = splitSents(pair.valid.english_proof);
+    const iSents = splitSents(pair.invalid.english_proof);
+    let faultyIdx = Math.min(vSents.length, iSents.length);
+    for (let k = 0; k < Math.min(vSents.length, iSents.length); k++) {
+      if (vSents[k] !== iSents[k]) {
+        faultyIdx = k;
+        break;
+      }
+    }
+    if (faultyIdx >= iSents.length && iSents.length > 0) faultyIdx = iSents.length - 1;
     flat.push({
       id: `${pair.id}::invalid`,
       category: "invalid_pairs:invalid",
@@ -231,6 +259,7 @@ function flattenCases(casesData) {
       lean_statement: pair.invalid.lean_statement,
       english_statement: pair.invalid.english_statement,
       english_proof: pair.invalid.english_proof,
+      faulty_sentence_idx: faultyIdx,
     });
   }
 
@@ -282,11 +311,19 @@ function runElaboratorOnCase(command, testCase) {
   );
   let phase = "none";
   let unexpectedToken = null;
+  let sentenceCount = 0;
+  let sentencesParsed = 0;
+  let sentencesVerified = 0;
+  let firstErrorSentenceIdx = -1;
   try {
     const parsed = JSON.parse((res.stdout || "").trim());
     if (parsed && typeof parsed.first_error_phase === "string") {
       phase = parsed.first_error_phase;
     }
+    if (parsed && typeof parsed.sentence_count === "number") sentenceCount = parsed.sentence_count;
+    if (parsed && typeof parsed.sentences_parsed === "number") sentencesParsed = parsed.sentences_parsed;
+    if (parsed && typeof parsed.sentences_verified === "number") sentencesVerified = parsed.sentences_verified;
+    if (parsed && typeof parsed.first_error_sentence_idx === "number") firstErrorSentenceIdx = parsed.first_error_sentence_idx;
     if (parsed && typeof parsed.diagnostics === "string") {
       const firstErrLine = parsed.diagnostics.split("\n").find((l) => /:\d+:\d+:\s*error/.test(l)) || parsed.diagnostics;
       const tm = firstErrLine.match(/unexpected token\s+([^;\n]+)/);
@@ -314,7 +351,18 @@ function runElaboratorOnCase(command, testCase) {
   const firstLine = proofLines[0] || "";
   const hm = firstLine.match(/^(Proof[.:]?|Base case[.:]?|Inductive step[.:]?|Case\s+\d+[.:]?)/i);
   const headingWord = hm ? hm[1] : null;
-  return { outcome, phase, unexpectedToken, hasMultiSentenceLine, headingWord };
+  return {
+    outcome,
+    phase,
+    unexpectedToken,
+    hasMultiSentenceLine,
+    headingWord,
+    sentenceCount,
+    sentencesParsed,
+    sentencesVerified,
+    firstErrorSentenceIdx,
+    faultySentenceIdx: typeof testCase.faulty_sentence_idx === "number" ? testCase.faulty_sentence_idx : -1,
+  };
 }
 
 function summarizeResults(results) {
@@ -362,10 +410,47 @@ function summarizeResults(results) {
       unexpectedTokenFreq[r.unexpectedToken] = (unexpectedTokenFreq[r.unexpectedToken] || 0) + 1;
     }
   }
+  let totalSentences = 0, parsedSentences = 0, verifiedSentences = 0;
+  const invalidFaultyStep = {
+    total: 0,
+    at_faulty_step: 0,
+    at_faulty_step_math: 0,
+    before_faulty_step: 0,
+    after_faulty_step: 0,
+    false_accept: 0,
+  };
+  for (const r of results) {
+    totalSentences += r.sentenceCount || 0;
+    parsedSentences += r.sentencesParsed || 0;
+    verifiedSentences += r.sentencesVerified || 0;
+    if (r.category === "invalid_pairs:invalid") {
+      invalidFaultyStep.total++;
+      if (r.outcome === "FALSE_ACCEPT") {
+        invalidFaultyStep.false_accept++;
+      } else if (typeof r.faultySentenceIdx === "number" && r.faultySentenceIdx >= 0 && typeof r.firstErrorSentenceIdx === "number" && r.firstErrorSentenceIdx >= 0) {
+        if (r.firstErrorSentenceIdx === r.faultySentenceIdx) {
+          invalidFaultyStep.at_faulty_step++;
+          if (r.outcome === "FAIL_MATH") invalidFaultyStep.at_faulty_step_math++;
+        } else if (r.firstErrorSentenceIdx < r.faultySentenceIdx) {
+          invalidFaultyStep.before_faulty_step++;
+        } else {
+          invalidFaultyStep.after_faulty_step++;
+        }
+      }
+    }
+  }
   return {
     byCategory,
     totals,
     phases,
+    sentences: {
+      total: totalSentences,
+      parsed: parsedSentences,
+      verified: verifiedSentences,
+      parse_rate: totalSentences > 0 ? Number((parsedSentences / totalSentences).toFixed(4)) : 0,
+      verify_rate: totalSentences > 0 ? Number((verifiedSentences / totalSentences).toFixed(4)) : 0,
+    },
+    invalidFaultyStep,
     diagnostics: {
       multiSentenceLineProofs,
       startsWithHeadingProofs,
@@ -428,9 +513,23 @@ function printTable(refCheck, elabMode, summary) {
       String(t.NOT_IMPLEMENTED).padStart(9),
     ].join(" | ")
   );
+  if (summary.sentences && summary.sentences.total > 0) {
+    const s = summary.sentences;
+    const pPct = (s.parse_rate * 100).toFixed(1);
+    const vPct = (s.verify_rate * 100).toFixed(1);
+    console.log("");
+    console.log(
+      `Per-sentence metrics       : parsed=${s.parsed}/${s.total} (${pPct}%) | verified=${s.verified}/${s.total} (${vPct}%)`
+    );
+  }
+  if (summary.invalidFaultyStep && summary.invalidFaultyStep.total > 0) {
+    const f = summary.invalidFaultyStep;
+    console.log(
+      `Invalid faulty-step check  : at_faulty=${f.at_faulty_step}/${f.total} (math=${f.at_faulty_step_math}) | before_faulty=${f.before_faulty_step} | after_faulty=${f.after_faulty_step} | false_accept=${f.false_accept}`
+    );
+  }
   if (summary.phases) {
     const p = summary.phases;
-    console.log("");
     console.log(
       `First-failure phase counts : file_header=${p.file_header} | statement=${p.statement} | first_proof_line=${p.first_proof_line} | later_line=${p.later_line} | none=${p.none}`
     );

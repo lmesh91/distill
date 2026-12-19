@@ -62,13 +62,23 @@ partial def stmtPropToTerm (p : Syntax) : CommandElabM (TSyntax `term) := do
   if p.isOfKind choiceKind && p.getNumArgs > 0 then
     return ← stmtPropToTerm p[0]
   if p.isOfKind ``dpIf then
-    let lhs : TSyntax `term := ⟨p[1]⟩
+    let lhs ← stmtPropToTerm p[1]
     let rhsT ← stmtPropToTerm p[4]
     `($lhs → $rhsT)
+  else if p.isOfKind ``dpForEveryTyped then
+    let body ← stmtPropToTerm p[6]
+    let rec extractVs1 (s : Syntax) : Array Ident :=
+      if s.isOfKind ``dvlSingle then #[⟨s[0]⟩]
+      else if s.isOfKind ``dvlMore then #[⟨s[0]⟩] ++ extractVs1 s[2]
+      else #[]
+    (extractVs1 p[4]).reverse.foldlM (init := body) fun acc v => `(∀ $v:ident, $acc)
   else if p.isOfKind ``dpForEvery then
-    let xId : Ident := ⟨p[2]⟩
     let body ← stmtPropToTerm p[4]
-    `(∀ $xId, $body)
+    let rec extractVs2 (s : Syntax) : Array Ident :=
+      if s.isOfKind ``dvlSingle then #[⟨s[0]⟩]
+      else if s.isOfKind ``dvlMore then #[⟨s[0]⟩] ++ extractVs2 s[2]
+      else #[]
+    (extractVs2 p[2]).reverse.foldlM (init := body) fun acc v => `(∀ $v:ident, $acc)
   else if p.isOfKind ``dpExists then
     let xId : Ident := ⟨p[4]⟩
     let body ← stmtPropToTerm p[7]
@@ -83,15 +93,15 @@ partial def stmtPropToTerm (p : Syntax) : CommandElabM (TSyntax `term) := do
     `($rhsT → $lhs)
   else if p.isOfKind ``dpAnd then
     let lhs : TSyntax `term := ⟨p[0]⟩
-    let rhsT ← stmtPropToTerm p[3]
+    let rhsT ← stmtPropToTerm p[4]
     `($lhs ∧ $rhsT)
   else if p.isOfKind ``dpOr then
     let lhs : TSyntax `term := ⟨p[1]⟩
-    let rhsT ← stmtPropToTerm p[3]
+    let rhsT ← stmtPropToTerm p[4]
     `($lhs ∨ $rhsT)
   else if p.isOfKind ``dpBothAnd then
     let lhs : TSyntax `term := ⟨p[1]⟩
-    let rhsT ← stmtPropToTerm p[3]
+    let rhsT ← stmtPropToTerm p[4]
     `($lhs ∧ $rhsT)
   else if p.isOfKind ``dpBelongs then
     let xT : TSyntax `term := ⟨p[0]⟩

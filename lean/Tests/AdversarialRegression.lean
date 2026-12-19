@@ -346,6 +346,90 @@ set_option Elab.async false in
     let es ← indPara2Msgs.toList.mapM (·.toString)
     throwError s!"FAIL R5 Consider/in/Note/Clearly paragraph: {es}"
 
+
+  -- === Round 6 Regression Checks (Bounded Automation, Named/Local Lemmas, Level Gating, Construction Classes, Grammar Suggestions) ===
+
+  -- 6.1 Unjustified claim succeeds via full bounded automation; invalid claim says "does not follow from the current facts"
+  let (_, unjOkMsgs) ← elabAndInspect
+    "open Distill Distill.English
+theorem r6_unj_ok {α : Type} {A B C : Set α} (hAB : A ⊆ B) (hBC : B ⊆ C) : A ⊆ C := by
+  Let x ∈ A.
+  Then x ∈ B.
+  Therefore x ∈ C.
+"
+    "r6_unj_ok.lean"
+  if unjOkMsgs.hasErrors then
+    let es ← unjOkMsgs.toList.mapM (·.toString); throwError s!"FAIL R6.1 unjustified valid claim failed: {es}"
+
+  let (_, unjBadMsgs) ← elabAndInspect
+    "open Distill Distill.English
+theorem r6_unj_bad {α : Type} {A B : Set α} : A ⊆ A ∩ B := by
+  Let x ∈ A.
+  Then x ∈ B.
+"
+    "r6_unj_bad.lean"
+  if !unjBadMsgs.hasErrors then
+    throwError "FAIL R6.1 unjustified invalid claim was accepted!"
+  let unjBadStrs ← unjBadMsgs.toList.mapM (·.toString)
+  if !unjBadStrs.any (fun s => hasSub s "does not follow from the current facts") then
+    throwError s!"FAIL R6.1 expected 'does not follow from the current facts', got: {unjBadStrs}"
+  if unjBadStrs.any (fun s => hasSub s "needs a justification") then
+    throwError s!"FAIL R6.1 old 'needs a justification' message still emitted: {unjBadStrs}"
+
+  -- 6.2 Level gating: standard set laws MUST NOT be accessible in base `Distill` environment (without `Distill.Library.Sets`)
+  mustFail "r6_level_gating_commutativity"
+    "theorem r6_gated {α : Type} (A B : Set α) : A ∪ B = B ∪ A := by
+  Therefore A ∪ B = B ∪ A by commutativity of union."
+  mustFail "r6_level_gating_distrib"
+    "theorem r6_gated_d {α : Type} (A B C : Set α) : A ∩ (B ∪ C) = (A ∩ B) ∪ (A ∩ C) := by
+  Therefore A ∩ (B ∪ C) = (A ∩ B) ∪ (A ∩ C) by distributivity."
+
+  -- 6.3 Local lemma stated inside a proof ("for any sets X and Y, ...") and applied later
+  let locLemSrc := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "theorem r6_local_lemma {α : Type} (A B : Set α) : A ∪ B = B ∪ A := by",
+    "  Observe that for any sets X and Y, X ∪ Y ⊆ Y ∪ X: let x ∈ X ∪ Y; either x ∈ X, in which case x ∈ Y ∪ X, or x ∈ Y, in which case x ∈ Y ∪ X.",
+    "  Applying this inclusion to (A, B) gives A ∪ B ⊆ B ∪ A.",
+    "  Applying this inclusion to (B, A) gives B ∪ A ⊆ A ∪ B.",
+    "  By extensionality, A ∪ B = B ∪ A."
+  ]
+  let (_, locLemMsgs) ← elabAndInspect locLemSrc "r6_local_lemma.lean"
+  if locLemMsgs.hasErrors then
+    let es ← locLemMsgs.toList.mapM (·.toString); throwError s!"FAIL R6.3 local lemma failed: {es}"
+
+  -- 6.4 Construction classes: adverbs, link words, parentheticals, case/direction headers, Either...in which case
+  let classesSrc := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "theorem r6_classes {α : Type} (A B : Set α) : A ∩ B = B ∩ A := by",
+    "  (⇒) Let x ∈ A ∩ B. Clearly, x ∈ A and x ∈ B, whence x ∈ B ∩ A (by the definition of intersection).",
+    "  Conversely, let x ∈ B ∩ A. Immediately, x ∈ B and x ∈ A, which means x ∈ A ∩ B."
+  ]
+  let (_, classesMsgs) ← elabAndInspect classesSrc "r6_classes.lean"
+  if classesMsgs.hasErrors then
+    let es ← classesMsgs.toList.mapM (·.toString); throwError s!"FAIL R6.4 construction classes failed: {es}"
+
+  -- 6.5 Grammar-derived parse error suggestions
+  let (_, sugMsgs) ← elabAndInspect
+    "open Distill Distill.English
+theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
+  Let x ∈ A.
+  Suppose ??? bogus.
+"
+    "r6_parse_sug.lean"
+  let sugStrs ← sugMsgs.toList.mapM (·.toString)
+  if !sugStrs.any (fun s => hasSub s "closest supported forms:") then
+    throwError s!"FAIL R6.5 expected grammar-derived 'closest supported forms:', got: {sugStrs}"
+
+  -- 6.6 Round 6 Adversarial Review fixes: dcSuffices parens, dparenWhich reason, tryElabLocalLemma error propagation
+  mustFail "r6_suffices_giving_false"
+    "theorem r6_sf {α : Type} (A : Set α) : A ⊆ A := by\n  It suffices to show that A ⊆ A (giving False).\n  Let x ∈ A.\n  Then x ∈ A."
+  mustFail "r6_suffices_bad_reason"
+    "theorem r6_sbr {α : Type} (A : Set α) : A ⊆ A := by\n  It suffices to show that A ⊆ A (by nonexistent_thm).\n  Let x ∈ A.\n  Then x ∈ A."
+  mustFail "r6_which_holds_bad_reason"
+    "theorem r6_wh {α : Type} (A : Set α) : A ⊆ A := by\n  Let x ∈ A.\n  Then x ∈ A (which holds by nonexistent_thm)."
+  mustFail "r6_local_lemma_failed_proof"
+    "theorem r6_llf {α : Type} (A B : Set α) : A ⊆ A := by\n  Observe that for any sets X and Y, X ∪ Y ⊆ Y ∪ X : We are done."
+
   IO.println "ADVERSARIAL SOUNDNESS REGRESSION PASSED: all false claims rejected and Round 1 + Round 2 + Round 3 regressions verified!"
 
 end Distill.Tests.AdversarialRegression

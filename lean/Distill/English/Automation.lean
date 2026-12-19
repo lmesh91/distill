@@ -102,6 +102,7 @@ inductive ResolvedReason where
   | none
   | definition (stx : Syntax) (declName : Name)
   | theoremRef (stx : Syntax) (declName : Name)
+  | theoremGroup (stx : Syntax) (declNames : Array Name)
   deriving Inhabited, BEq
 
 /-- Collect all `FVarId`s occurring in an `Expr`. -/
@@ -207,6 +208,40 @@ def resolvePhraseDecl (stx : Syntax) (phrase : String) : TacticM (Name × Concep
     catch _ => pure ()
   throwErrorAt stx "unknown Distill concept or theorem '{phrase}'"
 
+/-- Resolve a reason phrase to a `ResolvedReason`: checks `@[distill_name]`, `@[distill_law]`
+families (e.g. `commutativity`, `distributivity`, `inclusion into a union`), and Lean constants. -/
+def resolveReasonPhrase (stx : Syntax) (phrase : String) (isDef : Bool) : TacticM ResolvedReason := do
+  let env ← getEnv
+  let pLow := normalizePhrase phrase
+  if pLow == "assumption" || pLow == "the assumption" || pLow == "hypothesis" || pLow == "the hypothesis" ||
+     pLow == "our assumption" || pLow == "our hypothesis" then
+    return .none
+  if let some entry := findByPhrase? env phrase then
+    addConstInfo stx entry.declName
+    if isDef then return .definition stx entry.declName
+    match entry.kind with
+    | .theorem => return .theoremRef stx entry.declName
+    | _ => return .definition stx entry.declName
+  let laws := findLawsByPhrase env phrase
+  if !laws.isEmpty then
+    addConstInfo stx laws[0]!
+    if laws.size == 1 then
+      return .theoremRef stx laws[0]!
+    else
+      return .theoremGroup stx laws
+  let trimmed := phrase.trimAscii.toString
+  if !trimmed.contains ' ' then
+    let nm := trimmed.toName
+    try
+      let resolved ← resolveGlobalConstNoOverload (mkIdent nm)
+      addConstInfo stx resolved
+      if isDef then return .definition stx resolved
+      match ← classifyDeclKindM resolved with
+      | .theorem => return .theoremRef stx resolved
+      | _ => return .definition stx resolved
+    catch _ => pure ()
+  throwErrorAt stx "unknown Distill concept or theorem '{phrase}'"
+
 /-- Unfold names associated with a definition via `@[distill_unfold]` (domain-agnostic). -/
 private def expandUnfoldNames (env : Environment) (declName : Name) : List Name :=
   let aliases := (getUnfoldAliases env declName).toList
@@ -273,7 +308,9 @@ private def runFirstRecordedCloser (allowGrind : Bool) : TacticM String := do
   if ← tryTac "constructor <;> assumption" `(tactic| (constructor <;> assumption)) then return "constructor <;> assumption"
   if ← tryTac "exfalso; assumption" `(tactic| (exfalso; assumption)) then return "exfalso; assumption"
   if allowGrind then
-    if ← tryTac "grind (splits := 1)" `(tactic| grind (splits := 1)) then return "grind (splits := 1)"
+    let okGrind ← withOptions (fun o => maxHeartbeats.set o 40000) do
+      tryTac "grind (splits := 1)" `(tactic| grind (splits := 1))
+    if okGrind then return "grind (splits := 1)"
   throwError "closing tactic failed"
 
 /-- Bounded, domain-agnostic closer leaning on Lean's native tactics and returning BOTH the
@@ -373,12 +410,11 @@ private def runDeterministicCloser (factExprs : Array Expr) (reason : ResolvedRe
       hasExplicitCitation := true
       let label := (findByDecl? env declName).map (·.phrase) |>.getD (toString declName)
       let s ← saveState
+      let mut closed := false
       try
         let cur ← getMainGoal
         let subgoals ← cur.apply (← mkConstWithFreshMVarLevels declName)
-        recordImplicitDetail "apply"
-          s!"Apply {label}."
-          s!"apply {declName}"
+        recordImplicitDetail "apply" s!"Apply {label}." s!"apply {declName}"
         setGoals subgoals
         for sg in subgoals do
           setGoals [sg]
@@ -387,65 +423,153 @@ private def runDeterministicCloser (factExprs : Array Expr) (reason : ResolvedRe
             let _ ← runFirstRecordedCloser (allowGrind := true)
         setGoals []
         recordedParts := recordedParts.push s!"apply {declName} <;> first | assumption | rfl | grind (splits := 1)"
+        closed := true
       catch _ =>
         restoreState s
+      if !closed then
+        let dnId := mkIdent declName
+        for (rev, tacStr) in [(false, s!"rw [{declName}]"), (true, s!"rw [← {declName}]")] do
+          if closed then break
+          let sRw ← saveState
+          try
+            if rev then
+              evalTactic (← `(tactic| rw [← $dnId:ident]))
+            else
+              evalTactic (← `(tactic| rw [$dnId:ident]))
+            if !(← getGoals).isEmpty then
+              let _ ← runFirstRecordedCloser (allowGrind := true)
+            if (← getGoals).isEmpty then
+              recordImplicitDetail "apply" s!"Apply {label}." tacStr
+              recordedParts := recordedParts.push s!"{tacStr}; first | rfl | assumption | grind (splits := 1)"
+              closed := true
+            else
+              restoreState sRw
+          catch _ =>
+            restoreState sRw
+    | .theoremGroup _ declNames =>
+      hasExplicitCitation := true
+      for dn in declNames do
+        if (← getGoals).isEmpty then break
+        let label := (findByDecl? env dn).map (·.phrase) |>.getD (toString dn)
+        let s ← saveState
+        let mut closed := false
+        try
+          let cur ← getMainGoal
+          let subgoals ← cur.apply (← mkConstWithFreshMVarLevels dn)
+          recordImplicitDetail "apply" s!"Apply {label}." s!"apply {dn}"
+          setGoals subgoals
+          for sg in subgoals do
+            setGoals [sg]
+            let ok ← tryDirectProof allFactExprs .none sg
+            if !ok then
+              let _ ← runFirstRecordedCloser (allowGrind := true)
+          setGoals []
+          recordedParts := recordedParts.push s!"apply {dn} <;> first | assumption | rfl | grind (splits := 1)"
+          closed := true
+        catch _ =>
+          restoreState s
+        if !closed then
+          let dnId := mkIdent dn
+          for (rev, tacStr) in [(false, s!"rw [{dn}]"), (true, s!"rw [← {dn}]")] do
+            if closed then break
+            let sRw ← saveState
+            try
+              if rev then
+                evalTactic (← `(tactic| rw [← $dnId:ident]))
+              else
+                evalTactic (← `(tactic| rw [$dnId:ident]))
+              if !(← getGoals).isEmpty then
+                let _ ← runFirstRecordedCloser (allowGrind := true)
+              if (← getGoals).isEmpty then
+                recordImplicitDetail "apply" s!"Apply {label}." tacStr
+                recordedParts := recordedParts.push s!"{tacStr}; first | rfl | assumption | grind (splits := 1)"
+                closed := true
+              else
+                restoreState sRw
+            catch _ =>
+              restoreState sRw
     | .none => pure ()
 
+    -- Strategy 4: Try applying any universally quantified local lemma hypothesis in context
     if !(← getGoals).isEmpty then
       let cur ← getMainGoal
       let ok ← tryDirectProof factExprs .none cur
       if ok then
-        -- Direct proof closed after optional unfold; let caller format `finalPf` directly if clean
         recordedParts := #[]
       else
-        if !hasExplicitCitation then
-          let s ← saveState
-          try
-            let closedBy ← runFirstRecordedCloser (allowGrind := false)
-            recordedParts := recordedParts.push closedBy
-          catch _ =>
-            restoreState s
-            throwError "This claim needs a justification (for example, 'Since ..., ...' or 'by the definition of ...')."
-        else
-          let s ← saveState
-          try
-            let (curD, usedUnfolds) ← dsimpGoalWithRegistryTracked (← getMainGoal)
-            replaceMainGoal [curD]
-            let closedBy ← runFirstRecordedCloser (allowGrind := true)
-            if !usedUnfolds.isEmpty then
-              let uList := String.intercalate ", " (usedUnfolds.toList.map toString)
-              let dsimpStr := s!"dsimp only [{uList}] at *"
-              if !recordedParts.contains dsimpStr then
-                recordedParts := recordedParts.push dsimpStr
-            recordedParts := recordedParts.push closedBy
-            recordImplicitDetail "close"
-              "Unfold definitions and close step from cited facts via Lean automation."
-              closedBy
-          catch _ =>
-            restoreState s
-            let mut extClosed := false
-            for extName in getDistillExtLemmas env do
-              if !extClosed then
-                let sExt ← saveState
+        -- Full bounded automation for BOTH justified and unjustified claims:
+        -- unfold registered definitions, propositional reasoning over current hypotheses, bounded grind.
+        let s ← saveState
+        let mut closed := false
+        try
+          let (curD, usedUnfolds) ← dsimpGoalWithRegistryTracked (← getMainGoal)
+          replaceMainGoal [curD]
+          let closedBy ← runFirstRecordedCloser (allowGrind := true)
+          if !usedUnfolds.isEmpty then
+            let uList := String.intercalate ", " (usedUnfolds.toList.map toString)
+            let dsimpStr := s!"dsimp only [{uList}] at *"
+            if !recordedParts.contains dsimpStr then
+              recordedParts := recordedParts.push dsimpStr
+          recordedParts := recordedParts.push closedBy
+          recordImplicitDetail "close"
+            "Unfold registered definitions and close step via bounded Lean automation."
+            closedBy
+          closed := true
+        catch _ =>
+          restoreState s
+        -- If still open, try applying a universally quantified local hypothesis (local lemma)
+        if !closed then
+          let cur ← getMainGoal
+          let lctx ← cur.withContext getLCtx
+          for decl in lctx.decls.toList.reverse.filterMap id do
+            if closed then break
+            if !decl.isImplementationDetail then
+              let isUnivProp ← cur.withContext do
+                if ← isProp decl.type then
+                  return (← whnf decl.type).isForall
+                else return false
+              if isUnivProp then
+                let sLoc ← saveState
                 try
-                  let cur2 ← getMainGoal
-                  let subgoals ← cur2.apply (← mkConstWithFreshMVarLevels extName)
+                  let subgoals ← cur.apply (mkFVar decl.fvarId)
                   setGoals subgoals
                   for sg in subgoals do
                     setGoals [sg]
-                    let ok2 ← tryDirectProof allFactExprs .none sg
-                    if !ok2 then
-                      evalTactic (← `(tactic| first | assumption | rfl | grind (splits := 0)))
+                    let okS ← tryDirectProof allFactExprs .none sg
+                    if !okS then
+                      let (sgD, _) ← dsimpGoalWithRegistryTracked sg
+                      replaceMainGoal [sgD]
+                      let _ ← runFirstRecordedCloser (allowGrind := true)
                   setGoals []
-                  recordedParts := recordedParts.push s!"apply {extName} <;> first | assumption | rfl | grind (splits := 0)"
-                  recordImplicitDetail "split"
-                    s!"Apply registered extensionality lemma ({extName}) using established subgoals."
-                    s!"apply {extName}"
-                  extClosed := true
+                  recordedParts := recordedParts.push s!"apply {decl.userName}"
+                  closed := true
                 catch _ =>
-                  restoreState sExt
-            if !extClosed then
-              throwError "could not establish the claimed step from the given facts"
+                  restoreState sLoc
+        -- Registered extensionality fallback: only closes when each inclusion subgoal is already
+        -- established in the current context (never proves one-line set equalities from scratch).
+        if !closed then
+          for extName in getDistillExtLemmas env do
+            if !closed then
+              let sExt ← saveState
+              try
+                let cur2 ← getMainGoal
+                let subgoals ← cur2.apply (← mkConstWithFreshMVarLevels extName)
+                setGoals subgoals
+                for sg in subgoals do
+                  setGoals [sg]
+                  let ok2 ← tryDirectProof allFactExprs .none sg
+                  if !ok2 then
+                    evalTactic (← `(tactic| first | assumption | rfl))
+                setGoals []
+                recordedParts := recordedParts.push s!"apply {extName} <;> first | assumption | rfl"
+                recordImplicitDetail "split"
+                  s!"Apply registered extensionality lemma ({extName}) using established subgoals."
+                  s!"apply {extName}"
+                closed := true
+              catch _ =>
+                restoreState sExt
+        if !closed then
+          throwError "this claim does not follow from the current facts"
 
     let pf ← instantiateMVars (.mvar mvarId)
     if pf.hasExprMVar || pf.hasSorry then
@@ -716,6 +840,12 @@ where
       if !pfConsts.contains declName then
         logWarningAt rStx
           m!"cited theorem '{declName}' was not used to justify '{← ppExpr claimType}'"
+    | .theoremGroup rStx declNames =>
+      let pfConsts := pf.getUsedConstants
+      if !declNames.any (pfConsts.contains ·) then
+        let namesStr := String.intercalate ", " (declNames.toList.map toString)
+        logWarningAt rStx
+          m!"none of the cited theorems ({namesStr}) were used to justify '{← ppExpr claimType}'"
     | .definition rStx declName =>
       let allHeads := associatedHeads env declName
       let specificHeads := allHeads.filter (fun h => h != `Membership.mem)
