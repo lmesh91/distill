@@ -10,7 +10,7 @@ import {
 } from '@codemirror/view';
 import { Compartment, type Extension, RangeSetBuilder, StateEffect, StateField } from '@codemirror/state';
 import katex from 'katex';
-import { findMathSpans, unicodeToLatex, getNotationRegistryVersion } from './notationRegistry.ts';
+import { findMathSpans, getMathSpansForLine, unicodeToLatex, getNotationRegistryVersion } from './notationRegistry.ts';
 export { findMathSpans, unicodeToLatex };
 import type { AtomInfo, TextPart } from '$lib/lean/client';
 
@@ -125,18 +125,21 @@ export function renderRichTooltipContent(text: string): DocumentFragment {
 
 class KaTeXInlineWidget extends WidgetType {
 	readonly version: number;
-	constructor(readonly raw: string) {
+	constructor(
+		readonly raw: string,
+		readonly latex?: string
+	) {
 		super();
 		this.version = getNotationRegistryVersion();
 	}
 	eq(other: KaTeXInlineWidget): boolean {
-		return other.raw === this.raw && other.version === this.version;
+		return other.raw === this.raw && other.latex === this.latex && other.version === this.version;
 	}
 	toDOM(): HTMLElement {
 		const span = document.createElement('span');
 		span.className = 'cm-distill-katex';
 		try {
-			katex.render(unicodeToLatex(this.raw), span, {
+			katex.render(this.latex ?? unicodeToLatex(this.raw), span, {
 				throwOnError: false,
 				displayMode: false,
 				strict: false
@@ -340,11 +343,11 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 			if (!cursorInRange(view, prefixStart, prefixEnd)) {
 				builder.add(prefixStart, prefixEnd, Decoration.replace({ widget: new DetailPrefixWidget() }));
 			}
-			for (const span of findMathSpans(text)) {
+			for (const span of getMathSpansForLine(line.number, text)) {
 				const from = line.from + span.from;
 				const to = line.from + span.to;
 				if (from >= prefixEnd && !cursorInRange(view, from, to)) {
-					builder.add(from, to, Decoration.replace({ widget: new KaTeXInlineWidget(span.raw) }));
+					builder.add(from, to, Decoration.replace({ widget: new KaTeXInlineWidget(span.raw, span.latex) }));
 				}
 			}
 			continue;
@@ -404,11 +407,11 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 
 		// Inline KaTeX cursor-reveal on English theorem statements & English proof lines
 		if (inTheoremBlock || ENGLISH_LINE_RE.test(text)) {
-			for (const span of findMathSpans(text)) {
+			for (const span of getMathSpansForLine(line.number, text)) {
 				const from = line.from + span.from;
 				const to = line.from + span.to;
 				if (!cursorInRange(view, from, to)) {
-					builder.add(from, to, Decoration.replace({ widget: new KaTeXInlineWidget(span.raw) }));
+					builder.add(from, to, Decoration.replace({ widget: new KaTeXInlineWidget(span.raw, span.latex) }));
 				}
 			}
 		}

@@ -39,7 +39,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
   let isNonProof := d.role == "definition" || d.role == "structure" || d.role == "inductive"
   if isNonProof then
     let (stmtUi, engSource, leanSource) ←
-      try d.ctx.runMetaM {} (renderNonProofDecl d.declName d.role d.declType d.title? attached d.leanText?)
+      try d.ctx.runMetaM {} (renderNonProofDecl d.declName d.role d.declType d.title? attached d.leanText? d.declBodyText?)
       catch _ => pure (#[.text (toString d.declName)], s!"distill def {d.declName}", d.leanText?.getD s!"def {d.declName}")
     let verification := VerificationSummary.fromCheck
       (stmtOk := !hasErrors)

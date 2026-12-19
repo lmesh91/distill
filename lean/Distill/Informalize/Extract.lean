@@ -62,6 +62,8 @@ structure ExtractedDecl where
   hasOpenGoals : Bool
   attachedNotations : Array NotationEntry := #[]
   leanText? : Option String := none
+  /-- Source slice after the declaration identifier (`declId`), extracted purely from Lean syntax spans. -/
+  declBodyText? : Option String := none
 
 /-- Extract the top-level `ContextInfo` of a command `InfoTree`. -/
 partial def commandContext? : InfoTree → Option ContextInfo
@@ -91,6 +93,25 @@ def syntaxSourceString (stx : Syntax) : String :=
     let t := ln.trimAscii.toString
     t.isEmpty || t.startsWith "--"
   (String.intercalate "\n" lines).trimAscii.toString
+
+/-- Find the tail byte position of the first `declId` syntax node inside a declaration command. -/
+partial def findDeclIdTailPos? (stx : Syntax) : Option String.Pos.Raw :=
+  if stx.getKind == ``Lean.Parser.Command.declId then
+    stx.getTailPos? (canonicalOnly := true)
+  else
+    stx.getArgs.findSome? findDeclIdTailPos?
+
+/-- Extract the declaration body text (signature + value/equations) directly from syntax spans
+after `declId`, avoiding any keyword/name substring matching. -/
+def extractDeclBodyText? (fm : FileMap) (stx : Syntax) : Option String := do
+  let afterId ← findDeclIdTailPos? stx
+  let endPos ← stx.getTailPos? (canonicalOnly := true)
+  if afterId < endPos then
+    let slice := String.Pos.Raw.extract fm.source afterId endPos
+    let trimmed := slice.trimAscii.toString
+    if trimmed.isEmpty then none else some trimmed
+  else
+    none
 
 /-- Determine whether a tactic `Syntax` node is a Distill English tactic (`Distill.English.dt*`). -/
 def isEnglishTacticKind (k : Name) : Bool :=
@@ -528,6 +549,17 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
                 | _ => acc
               cmdTexts.head?
             else none)
+          declBodyText? :=
+            if !isProofRole then
+              let bodyTexts := tree.collectNodesBottomUp fun _ info _ acc =>
+                match info with
+                | .ofCommandInfo ci =>
+                  match extractDeclBodyText? fm ci.stx with
+                  | some b => b :: acc
+                  | none => acc
+                | _ => acc
+              bodyTexts.head?
+            else none
         }
   -- Fallback for `example` (which has steps but no named ConstantInfo in env)
   if out.isEmpty then

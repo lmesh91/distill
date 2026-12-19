@@ -310,6 +310,7 @@ private def elabNotationClauses (shortName fullName : Name) (clauses : Array Syn
 
 /-- Shared elaborator for `distill theorem` and `distill lemma`. -/
 private def elabDistillTheoremLike (stx : Syntax) (role : String) (kind : ConceptKind) : CommandElabM Unit := do
+  liftIO Distill.English.resetDistillProofTracking
   let titleWordsNode := stx[2]
   let stmtLinesNode := stx[3]
   let proofKw := stx[4]
@@ -346,6 +347,7 @@ private def elabDistillTheoremLike (stx : Syntax) (role : String) (kind : Concep
 
 /-- Elaborator for `distill example <stmt_lines> proof <tacticSeq>`. -/
 @[command_elab distillExampleCmd] def elabDistillExample : CommandElab := fun stx => do
+  liftIO Distill.English.resetDistillProofTracking
   let stmtLinesNode := stx[2]
   let proofKw := stx[3]
   let tacs : TSyntax `Lean.Parser.Tactic.tacticSeq := ⟨stx[4]⟩

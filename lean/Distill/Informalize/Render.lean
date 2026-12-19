@@ -273,7 +273,7 @@ private def formatLeanNotationLines (declName : Name) (nots : Array NotationEntr
 `(uiRichText, canonicalEnglishSource, leanSource)`. -/
 def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
     (title? : Option String) (attachedNotations : Array NotationEntry)
-    (leanText? : Option String := none) : MetaM (RichText × String × String) := do
+    (leanText? : Option String := none) (declBodyText? : Option String := none) : MetaM (RichText × String × String) := do
   let env ← getEnv
   let shortTitle := title?.getD declName.toString
   let notUi : RichText :=
@@ -304,28 +304,18 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
       let bodyTy ← inferType body
       let retStr ← ppExprClean (← instantiateMVars bodyTy)
       let bodyStr0 ← ppExprClean (← instantiateMVars body)
-      let isCompiledRec := (bodyStr0.splitOn ".brecOn").length > 1 || (bodyStr0.splitOn "._f").length > 1 || (bodyStr0.splitOn "✝").length > 1
+      let isCompiledRec :=
+        body.getUsedConstants.any fun c =>
+          match c with
+          | .str _ "brecOn" => true
+          | .str _ "recOn" => true
+          | _ => Lean.Meta.isMatcherCore env c
       let bStr := if binders.isEmpty then "" else " " ++ String.intercalate " " binders.toList
       let (uiBody, eng) :=
         if isCompiledRec then
-          match leanText? with
-          | some lt =>
-            -- Preserve user-written pattern-matching equations cleanly instead of kernel `brecOn`
-            let stripped :=
-              let shortNm := toString declName.getString!
-              let afterDef :=
-                match lt.splitOn "def " with
-                | _ :: rest => (String.intercalate "def " rest).trimAscii.toString
-                | _ => lt.trimAscii.toString
-              let restAfter := (afterDef.drop shortNm.length).toString
-              let validBoundary :=
-                match restAfter.toList.head? with
-                | none => true
-                | some c => c.isWhitespace || c == ':' || c == '(' || c == '{' || c == '['
-              if afterDef.startsWith shortNm && validBoundary then
-                restAfter.trimAscii.toString
-              else
-                s!" : {retStr} := {bodyStr0}"
+          match declBodyText? with
+          | some stripped =>
+            -- Preserve user-written pattern-matching equations cleanly via syntax-span slice after `declId`
             let engHdr := s!"distill def {shortTitle}"
             let engAll :=
               if engNotLines.isEmpty then s!"{engHdr} {stripped}"
@@ -538,6 +528,18 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     let uiText : RichText := #[.text "By induction on ", .math varName, .text "."]
     let engSrc := s!"By induction on {varName}."
     let anchor := computeAnchorHash "induction" engSrc goalFingerprint
+    let labeledChildren := Id.run do
+      let mut out : Array InteractiveStep := #[]
+      for i in [:allChildren.size] do
+        let ch := allChildren[i]!
+        let lbl :=
+          if i == 0 then "Base case: "
+          else if i == 1 then "Inductive step: "
+          else s!"Case {i + 1}: "
+        let chText : RichText := #[.text lbl] ++ ch.text
+        let chEng? := ch.englishSource?.map fun e => lbl ++ e
+        out := out.push { ch with text := chText, englishSource? := chEng? }
+      return out
     return {
       id := stepId
       anchorHash := anchor
@@ -549,8 +551,8 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       sourceMode := .lean
       englishSource? := some engSrc
       leanSource? := some pstep.rawSource
-      children := allChildren
-      hasExpansion := !allChildren.isEmpty
+      children := labeledChildren
+      hasExpansion := !labeledChildren.isEmpty
       implicitDetails := pstep.implicitDetails
     }
   | .rewrite ruleName afterTarget =>

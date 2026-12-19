@@ -22,6 +22,13 @@ namespace Distill.English
 
 open Lean Meta Elab Tactic Distill.Core
 
+/-- Structural tracker of `FVarId`s introduced as inductive hypotheses by `dcInduction`.
+Reset at the start of every `distill` proof so inductive hypotheses are never matched by name. -/
+initialize distillInductiveHypsRef : IO.Ref (Array FVarId) ← IO.mkRef #[]
+
+def resetDistillProofTracking : IO Unit :=
+  distillInductiveHypsRef.set #[]
+
 /-- Tracks the most recently closed goal `MVarId` and recently closed subgoal types
 (e.g. `A ⊆ B` after closing the first half of `A = B`) so trailing English restatements
 like `, so x ∈ A.` or `Thus A ∪ B ⊆ B ∪ A.` verify cleanly without weakening soundness. -/
@@ -1004,7 +1011,7 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
       let matchedBranch2 ← withMainContext do
         let lctx ← getLCtx
         for d in lctx.decls.toList.reverse.filterMap id do
-          if !d.isImplementationDetail && !fvarsBefore.contains d.fvarId && d.userName.toString.startsWith "hcase" then
+          if !d.isImplementationDetail && !fvarsBefore.contains d.fvarId then
             if ← isDefEq d.type p2 then
               return true
         return false
@@ -1023,10 +1030,21 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
     elabForwardStep facts propStx reason (allowPostClose := true)
   else if c.isOfKind ``dcInduction then
     let xId : Ident := ⟨c[3]⟩
+    let fvarsBefore : Array FVarId ← withMainContext do
+      return ((← getLCtx).decls.toList.filterMap id).map (·.fvarId) |>.toArray
     evalTactic (← `(tactic| induction $xId:ident))
+    -- Structurally record all newly introduced Prop hypotheses (the inductive hypotheses)
+    for g in (← getGoals) do
+      g.withContext do
+        for d in (← getLCtx).decls.toList.filterMap id do
+          if !d.isImplementationDetail && !fvarsBefore.contains d.fvarId then
+            if ← isProp d.type then
+              distillInductiveHypsRef.modify (fun arr => if arr.contains d.fvarId then arr else arr.push d.fvarId)
     recordLeanTactic s!"induction {xId.getId}"
   else if c.isOfKind ``dcReflexivity then
-    if !(← getGoals).isEmpty then
+    if (← getGoals).isEmpty then
+      logWarningAt c "This step has no effect because the goal is already closed."
+    else
       evalTactic (← `(tactic| rfl))
       recordLeanTactic "rfl"
   else if c.isOfKind ``dcRewrite then
@@ -1038,12 +1056,11 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
       -- Resolve rewrite target: inductive hypothesis, local equality hyp, or registered theorem/def
       let mut rwTarget? : Option (Name × Bool) := none
       if pLow == "the inductive hypothesis" || pLow == "inductive hypothesis" || pLow == "ih" then
+        let trackedIhs ← distillInductiveHypsRef.get
         for d in lctx.decls.toList.reverse.filterMap id do
-          if !d.isImplementationDetail then
-            let rawNm := d.userName.eraseMacroScopes.toString
-            if (d.userName.hasMacroScopes && (rawNm.startsWith "ih" || rawNm.endsWith "_ih")) || rawNm == "ih" then
-              rwTarget? := some (d.userName, true)
-              break
+          if !d.isImplementationDetail && trackedIhs.contains d.fvarId then
+            rwTarget? := some (d.userName, true)
+            break
       if rwTarget?.isNone then
         let candName := phrase.trimAscii.toString.toName
         if let some ld := lctx.findFromUserName? candName then
@@ -1100,10 +1117,11 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
     if c[3].getNumArgs >= 2 then
       elabClause c[3][1] prefixReason
   else if c.isOfKind ``dcCaseHeader then
-    -- Structural case header (`Base case: ...` / `Inductive step: ...`) — no-op marker
-    pure ()
+    logWarningAt c "Bare case marker has no effect on the proof state."
   else if c.isOfKind ``dcDone then
-    if !(← getGoals).isEmpty then
+    if (← getGoals).isEmpty then
+      logWarningAt c "This step has no effect because the goal is already closed."
+    else
       let saved ← saveState
       try
         evalTactic (← `(tactic| assumption))
@@ -1154,6 +1172,7 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
         throwError "no disjunction hypothesis found to split into cases"
   else if c.isOfKind ``dcContradiction then
     if (← getGoals).isEmpty then
+      logWarningAt c "This step has no effect because the goal is already closed."
       return ()
     let trailReason ← resolveReasonOpt c[1]
     let reason := match trailReason with | .none => prefixReason | r => r

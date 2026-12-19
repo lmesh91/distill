@@ -1,11 +1,11 @@
 /**
- * Registry-driven Unicode ↔ LaTeX rendering engine.
+ * Thin frontend bridge for Lean-provided math spans and notation metadata.
  *
- * Populated dynamically from Lean's `DocumentInspection.notations` RPC field
- * (which collects built-in Lean logic notations, `distill def` inline notations,
- * `@[distill_latex "..."]` template overrides, and detected `notation`/`infix`/
- * `instance` declarations). Zero hardcoded symbol tables are required when new
- * mathematical definitions or notations are added in Lean.
+ * Math span positions (`mathSpans`) and elaborated LaTeX (`exprToLatex`, including
+ * `#1`/`#2` templates and precedence parenthesization) are computed authoritatively
+ * in Lean (`Distill.inspect`). This module stores those spans for CodeMirror live
+ * preview and retains only a minimal simple-symbol fallback for offline/pre-RPC
+ * rendering and reverse `latexToUnicode` conversion.
  */
 
 export type NotationEntry = {
@@ -16,6 +16,15 @@ export type NotationEntry = {
 	precedence: number;
 	headConst?: string | null;
 	isTemplate?: boolean;
+};
+
+export type MathSpan = {
+	startLine: number;
+	startCol: number;
+	endLine: number;
+	endCol: number;
+	raw: string;
+	latex: string;
 };
 
 /**
@@ -46,6 +55,7 @@ const BOOTSTRAP_NOTATIONS: NotationEntry[] = [
 ];
 
 let activeNotations: NotationEntry[] = BOOTSTRAP_NOTATIONS;
+let activeMathSpansByLine = new Map<number, MathSpan[]>();
 let registryVersion = 0;
 
 function escapeRegex(s: string): string {
@@ -58,6 +68,23 @@ export function setActiveNotations(entries: NotationEntry[] | null | undefined):
 	registryVersion++;
 }
 
+export function setActiveMathSpans(spans: MathSpan[] | null | undefined): void {
+	const next = new Map<number, MathSpan[]>();
+	if (spans) {
+		for (const sp of spans) {
+			if (sp.startLine !== sp.endLine || sp.endCol <= sp.startCol) continue;
+			const list = next.get(sp.startLine) ?? [];
+			list.push(sp);
+			next.set(sp.startLine, list);
+		}
+		for (const list of next.values()) {
+			list.sort((a, b) => a.startCol - b.startCol);
+		}
+	}
+	activeMathSpansByLine = next;
+	registryVersion++;
+}
+
 export function getActiveNotations(): NotationEntry[] {
 	return activeNotations;
 }
@@ -67,20 +94,13 @@ export function getNotationRegistryVersion(): number {
 }
 
 /**
- * Convert a Lean/Distill math expression to LaTeX using the active notation registry.
- * Supports both symbol-level mappings (`∩ → \cap`) and argument-placeholder templates
- * (`#1 \cap #2`, `\overline{#1}`, `\frac{#1}{#2}`).
+ * Simple 1-to-1 symbol-to-LaTeX fallback for offline/pre-RPC snippets.
+ * Template and structural expression formatting (`#1`/`#2`, precedence) is performed
+ * in Lean (`Distill.Core.exprToLatex`) and returned via `DocumentInspection.mathSpans`.
  */
-function substituteTemplate(tpl: string, a1: string, a2 = ''): string {
-	return tpl.replace(/#([12])/g, (_m, d: string) => (d === '1' ? a1 : a2));
-}
-
 export function unicodeToLatex(expr: string, entries: NotationEntry[] = activeNotations): string {
-	// 1. Escape set-builder braces (`{`, `}`) BEFORE inserting LaTeX templates/commands with `{...}`
 	let out = expr.replace(/(?<!\\)\{/g, '\\{').replace(/(?<!\\)\}/g, '\\}');
 
-	// 2. Apply non-template symbol -> LaTeX replacements FIRST so template outputs (e.g. `#1 + #2`)
-	//    are never corrupted by later simple symbol replacements.
 	const simpleEntries = entries
 		.filter((e) => e.symbol && !(e.isTemplate || e.latex.includes('#1') || e.latex.includes('#2')))
 		.sort((a, b) => b.symbol.length - a.symbol.length);
@@ -96,73 +116,6 @@ export function unicodeToLatex(expr: string, entries: NotationEntry[] = activeNo
 		const pat = isWord ? `\\b${escapeRegex(entry.symbol)}\\b` : escapeRegex(entry.symbol);
 		const re = new RegExp(`(\\\\[A-Za-z]+)|${pat}`, 'g');
 		out = out.replace(re, (m, cmd?: string) => (cmd ? m : ` ${entry.latex} `));
-	}
-
-	// 3. Apply template overrides (`#1`, `#2`) iteratively until fixed point so nested, chained,
-	//    braced (`\{x\}`), and composite prefix+postfix expressions all expand cleanly.
-	const templateEntries = entries.filter(
-		(e) => e.isTemplate || e.latex.includes('#1') || e.latex.includes('#2')
-	);
-	if (templateEntries.length > 0) {
-		const paren2 = '\\((?:[^()]|\\([^()]*\\))+\\)';
-		const escBrace = '\\\\\\{(?:[^{}]|\\\\[{}])*\\\\\\}';
-		const latexCmd = '\\\\[A-Za-z]+(?:\\{[^{}]*\\}|\\([^()]*\\))+';
-		const identTok = '[A-Za-z0-9_\'.#]+';
-		const argPat = `(${paren2}|${escBrace}|${latexCmd}|${identTok})`;
-
-		const allTplSyms = templateEntries.map((e) => e.symbol).filter(Boolean);
-		for (let pass = 0; pass < 16; pass++) {
-			const prev = out;
-			for (const entry of templateEntries) {
-				const tpl = entry.latex;
-				if (pass > 0 && entry.symbol && allTplSyms.some((s) => tpl.includes(s))) continue;
-				if (entry.symbol) {
-					const esc = escapeRegex(entry.symbol);
-					if (entry.fixity === 'infix' && tpl.includes('#1') && tpl.includes('#2')) {
-						// Fold chained infix occurrences left-associatively in one pass
-						const chainRe = new RegExp(`${argPat}(?:\\s*${esc}\\s*${argPat})+`);
-						out = out.replace(chainRe, (full) => {
-							const parts: string[] = [];
-							let depth = 0;
-							let start = 0;
-							for (let i = 0; i < full.length; i++) {
-								const ch = full[i];
-								if (ch === '(' || ch === '{') depth++;
-								else if (ch === ')' || ch === '}') depth = Math.max(0, depth - 1);
-								else if (depth === 0 && full.slice(i).startsWith(entry.symbol)) {
-									parts.push(full.slice(start, i).trim());
-									i += entry.symbol.length - 1;
-									start = i + 1;
-								}
-							}
-							parts.push(full.slice(start).trim());
-							return parts.reduce((acc, next) => substituteTemplate(tpl, acc, next));
-						});
-					} else if (entry.fixity === 'prefix' && tpl.includes('#1')) {
-						const re = new RegExp(`${esc}\\s*${argPat}`);
-						out = out.replace(re, (_m, a1: string) => substituteTemplate(tpl, a1));
-					} else if (entry.fixity === 'postfix' && tpl.includes('#1')) {
-						const re = new RegExp(`${argPat}\\s*${esc}`);
-						out = out.replace(re, (_m, a1: string) => substituteTemplate(tpl, a1));
-					}
-				} else if (entry.declName && tpl.includes('#1')) {
-					const shortName = entry.declName.split('.').pop() || entry.declName;
-					const nameEsc = escapeRegex(shortName);
-					if (tpl.includes('#2')) {
-						const re = new RegExp(`\\b${nameEsc}\\s+${argPat}\\s+${argPat}`);
-						out = out.replace(re, (_m, a1: string, a2: string) =>
-							substituteTemplate(tpl, a1, a2)
-						);
-					} else {
-						const re = new RegExp(`\\b${nameEsc}(?:\\s+${argPat}|\\(${argPat}\\))`);
-						out = out.replace(re, (_m, a1: string, a2: string) =>
-							substituteTemplate(tpl, a1 ?? a2 ?? '')
-						);
-					}
-				}
-			}
-			if (out === prev) break;
-		}
 	}
 
 	return out
@@ -199,87 +152,66 @@ export function latexToUnicode(src: string, entries: NotationEntry[] = activeNot
 }
 
 /**
- * Find inline math spans in English prose using the active notation registry.
- * Automatically recognizes any user-defined infix, prefix, postfix, or constant notation symbol.
+ * Minimal offline/pre-RPC fallback matching only spans containing registered non-ASCII
+ * math symbols or set difference (`\`). No ASCII prose heuristics; live editor spans
+ * come from Lean via `getMathSpansForLine`.
  */
 export function findMathSpans(
 	text: string,
 	entries: NotationEntry[] = activeNotations
-): Array<{ from: number; to: number; raw: string }> {
-	const spans: Array<{ from: number; to: number; raw: string }> = [];
-
-	const infixSyms = new Set<string>(['=', '+', '*']);
-	const prefixSyms = new Set<string>(['¬']);
-	const postfixSyms = new Set<string>();
-	const constSyms = new Set<string>();
-	const quantSyms = new Set<string>(['∀', '∃']);
-	const allNonAsciiSyms: string[] = [];
-
+): Array<{ from: number; to: number; raw: string; latex?: string }> {
+	const infixSyms: string[] = [];
+	const constSyms: string[] = [];
 	for (const e of entries) {
 		if (!e.symbol) continue;
-		if (e.symbol === '∀' || e.symbol === '∃') {
-			quantSyms.add(e.symbol);
-		} else if (e.fixity === 'constant') {
-			constSyms.add(e.symbol);
-		} else if (e.fixity === 'prefix') {
-			prefixSyms.add(e.symbol);
-		} else if (e.fixity === 'postfix') {
-			postfixSyms.add(e.symbol);
-		} else {
-			infixSyms.add(e.symbol);
-		}
-		if (!/^[A-Za-z0-9_]+$/.test(e.symbol)) {
-			allNonAsciiSyms.push(e.symbol);
-		}
+		if (e.fixity === 'constant') constSyms.push(e.symbol);
+		else if (!/^[A-Za-z0-9_]+$/.test(e.symbol)) infixSyms.push(e.symbol);
 	}
+	if (infixSyms.length === 0 && constSyms.length === 0) return [];
 
-	const constAlt = [...constSyms].sort((a, b) => b.length - a.length).map(escapeRegex).join('|');
-	const infixParts = [...infixSyms].sort((a, b) => b.length - a.length).map(escapeRegex);
-	const infixAlt = [...infixParts, '(?<=\\s)-(?=\\s)'].join('|');
-	const prefixAlt = [...prefixSyms].sort((a, b) => b.length - a.length).map(escapeRegex).join('|');
-	const postfixAlt = [...postfixSyms].sort((a, b) => b.length - a.length).map(escapeRegex).join('|');
-	const quantAlt = [...quantSyms].map(escapeRegex).join('|');
+	const opAlt = infixSyms.sort((a, b) => b.length - a.length).map(escapeRegex).join('|');
+	const constAlt = constSyms.sort((a, b) => b.length - a.length).map(escapeRegex).join('|');
+	const atom = constAlt
+		? `(?:\\{[^{}]*\\}|${constAlt}|[A-Za-z0-9_']+)`
+		: `(?:\\{[^{}]*\\}|[A-Za-z0-9_']+)`;
+	const parts: string[] = [];
+	if (opAlt) parts.push(`${atom}(?:\\s*(?:${opAlt})\\s*${atom})+`);
+	if (constAlt) parts.push(constAlt);
 
-	const idAtom = `[A-Za-z0-9_']+(?:\\.[A-Za-z0-9_']+)*`;
-	const paren1 = `\\([^()]+\\)`;
-	const paren2 = `\\((?:[^()]|${paren1})+\\)`;
-	const baseAtom = constAlt
-		? `(?:${paren2}|${paren1}|\\{[^{}]*\\}|${constAlt}|${idAtom})`
-		: `(?:${paren2}|${paren1}|\\{[^{}]*\\}|${idAtom})`;
-	const atom = postfixAlt ? `(?:${baseAtom}(?:${postfixAlt})?)` : baseAtom;
-	const pref = prefixAlt ? `(?:(?:${prefixAlt}|-(?=[A-Za-z0-9_(]))\\s*)?` : '(?:-(?=[A-Za-z0-9_(]))?';
-	const quant = quantAlt ? `(?:(?:${quantAlt})\\s*[A-Za-z0-9_']+\\s*,\\s*)?` : '';
-
-	const branches: string[] = [
-		`${quant}${pref}${atom}(?:\\s*(?:${infixAlt})\\s*${pref}${atom})+`,
-		`\\((?:[^()]|${paren1})*(?:${infixAlt})(?:[^()]|${paren1})*\\)`
-	];
-	if (prefixAlt) {
-		const nonNegPref = [...prefixSyms].filter((s) => s !== '-' && s !== '¬');
-		if (nonNegPref.length > 0) {
-			branches.push(`(?:${nonNegPref.map(escapeRegex).join('|')})\\s*${atom}`);
-		}
-	}
-	if (postfixAlt) {
-		branches.push(`${baseAtom}(?:${postfixAlt})`);
-	}
-	if (constAlt) {
-		branches.push(constAlt);
-	}
-
-	const re = new RegExp(branches.join('|'), 'g');
-	const symCheckRe = allNonAsciiSyms.length > 0
-		? new RegExp(allNonAsciiSyms.sort((a, b) => b.length - a.length).map(escapeRegex).join('|'))
-		: /[=+\-*]/;
-
+	const re = new RegExp(parts.join('|'), 'g');
+	const spans: Array<{ from: number; to: number; raw: string; latex?: string }> = [];
 	let m: RegExpExecArray | null;
 	while ((m = re.exec(text)) !== null) {
 		const raw = m[0].trim();
 		if (!raw) continue;
-		if (symCheckRe.test(raw) || /[=+*]/.test(raw) || /\s-\s/.test(raw)) {
-			const lead = m[0].length - m[0].trimStart().length;
-			spans.push({ from: m.index + lead, to: m.index + lead + raw.length, raw });
-		}
+		const lead = m[0].length - m[0].trimStart().length;
+		spans.push({ from: m.index + lead, to: m.index + lead + raw.length, raw });
 	}
 	return spans;
+}
+
+/**
+ * Return math spans for a 1-based editor line, preferring Lean-provided `mathSpans`
+ * (with elaborated `latex`) and falling back to `findMathSpans` only when no live
+ * Lean spans match the line's current text.
+ */
+export function getMathSpansForLine(
+	line1Based: number,
+	lineText: string
+): Array<{ from: number; to: number; raw: string; latex?: string }> {
+	const leanSpans = activeMathSpansByLine.get(line1Based);
+	if (leanSpans && leanSpans.length > 0) {
+		const verified: Array<{ from: number; to: number; raw: string; latex?: string }> = [];
+		for (const sp of leanSpans) {
+			if (
+				sp.startCol >= 0 &&
+				sp.endCol <= lineText.length &&
+				lineText.slice(sp.startCol, sp.endCol) === sp.raw
+			) {
+				verified.push({ from: sp.startCol, to: sp.endCol, raw: sp.raw, latex: sp.latex });
+			}
+		}
+		if (verified.length > 0) return verified;
+	}
+	return findMathSpans(lineText);
 }

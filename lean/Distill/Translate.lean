@@ -108,6 +108,54 @@ def extractSemanticTokens (tree : InfoTree) : IO (Array SemanticToken) := do
             tokens := t'; seen := s'
   return tokens
 
+
+/-- Extract maximal elaborated term/prop math spans from an `InfoTree`, rendering each
+expression to LaTeX directly from Lean's elaborated `Expr` and the active notation registry. -/
+def extractMathSpans (tree : InfoTree) : IO (Array MathSpan) := do
+  let some topCtx := commandContext? tree | return #[]
+  let fm := topCtx.fileMap
+  let rawNodes := tree.collectNodesBottomUp fun ctx info _ acc =>
+    match info with
+    | .ofTermInfo ti =>
+      match ti.stx.getPos? (canonicalOnly := true), ti.stx.getTailPos? (canonicalOnly := true) with
+      | some pos, some endPos =>
+        let start := fm.toPosition pos
+        let stop := fm.toPosition endPos
+        if start.line == stop.line && stop.column > start.column && !ti.stx.isIdent then
+          (ctx, ti, start.line - 1, start.column, stop.line - 1, stop.column) :: acc
+        else if start.line == stop.line && stop.column > start.column && ti.stx.isIdent then
+          -- Keep constant-notation identifiers (e.g., `∅`)
+          match ti.expr.consumeMData with
+          | .const c _ =>
+            if c == ``EmptyCollection.emptyCollection then
+              (ctx, ti, start.line - 1, start.column, stop.line - 1, stop.column) :: acc
+            else acc
+          | _ => acc
+        else acc
+      | _, _ => acc
+    | _ => acc
+  -- Sort by (startLine asc, startCol asc, spanLen desc) and keep maximal non-overlapping spans per line
+  let sorted := rawNodes.mergeSort fun a b =>
+    let (_, _, al, ac, _, ae) := a
+    let (_, _, bl, bc, _, be) := b
+    if al != bl then al < bl
+    else if ac != bc then ac < bc
+    else (ae - ac) > (be - bc)
+  let mut kept : Array (ContextInfo × TermInfo × Nat × Nat × Nat × Nat) := #[]
+  for item in sorted do
+    let (_, _, ln, sc, _, ec) := item
+    let covered := kept.any fun (_, _, kln, ksc, _, kec) =>
+      kln == ln && ksc <= sc && ec <= kec
+    if !covered then
+      kept := kept.push item
+  let mut spans : Array MathSpan := #[]
+  for (ctx, ti, sl, sc, el, ec) in kept do
+    let raw := (ti.stx.reprint.getD "").trimAscii.toString
+    if raw.isEmpty then continue
+    let latex ← try ctx.runMetaM ti.lctx (exprToLatex ti.expr) catch _ => pure raw
+    spans := spans.push { startLine := sl, startCol := sc, endLine := el, endCol := ec, raw, latex }
+  return spans
+
 /-! ## Structured Document Inspection (`Distill.inspect`) -/
 
 structure InspectParams where
@@ -123,12 +171,15 @@ def inspectTree (tree : InfoTree) (hasErrors : Bool := false) :
 
 def inspectTreesWithStatus (entries : Array (InfoTree × Bool)) : IO DocumentInspection := do
   let mut tokens : Array SemanticToken := #[]
+  let mut mathSpans : Array MathSpan := #[]
   let mut extractedWithErr : Array (ExtractedDecl × Bool) := #[]
   let mut fileNotations : Array (Name × NotationEntry) := #[]
   let mut lastEnv? : Option Environment := none
   for (tree, hasErr) in entries do
     let t ← try extractSemanticTokens tree catch _ => pure #[]
     tokens := tokens ++ t
+    let ms ← try extractMathSpans tree catch _ => pure #[]
+    mathSpans := mathSpans ++ ms
     if let some ctx := commandContext? tree then
       lastEnv? := some ctx.env
     let fnots := extractFileNotations tree
@@ -160,6 +211,7 @@ def inspectTreesWithStatus (entries : Array (InfoTree × Bool)) : IO DocumentIns
     semanticTokens := tokens
     lines := (lines.toList.mergeSort (·.line ≤ ·.line)).toArray
     notations := allNotations
+    mathSpans := mathSpans
   }
 
 def inspectTrees (trees : Array InfoTree) : IO DocumentInspection :=

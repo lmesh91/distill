@@ -55,9 +55,29 @@ def cleanBinderName (n : Name) (isPropTy : Bool) (idx : Nat := 0) : String :=
   else
     raw
 
+/-- Check whether a constant name is an auto-generated Lean equation or matcher lemma
+(e.g., `MyNat.add.eq_1`, `MyNat.add.eq_2`, `MyNat.add.eq_def`). -/
+def isEqLemmaName (c : Name) : Bool :=
+  match c with
+  | .str _ tail =>
+    tail == "eq_def" || tail == "eq_unfold" ||
+    (tail.startsWith "eq_" && tail.length > 3 && (tail.drop 3).toString.all Char.isDigit) ||
+    (tail.startsWith "_eq_" && tail.length > 4 && (tail.drop 4).toString.all Char.isDigit) ||
+    (tail.startsWith "match_" && tail.length > 6 && (tail.drop 6).toString.all Char.isDigit)
+  | _ => false
+
+/-- If `c` is an auto-generated equation lemma `P.eq_2`, return its parent definition `P`. -/
+def eqLemmaParent? (c : Name) : Option Name :=
+  if isEqLemmaName c then
+    match c with
+    | .str parent _ => some parent
+    | _ => none
+  else none
+
 /-- Check whether `c` is a core logic helper rather than a mathematical theorem to cite. -/
 def isCoreLogicHelper (c : Name) : Bool :=
   let s := toString c
+  isEqLemmaName c ||
   s.startsWith "And." || s.startsWith "Or." || s.startsWith "Eq." ||
   s.startsWith "Iff." || s.startsWith "False." || s.startsWith "True." ||
   s.startsWith "Exists." || s.startsWith "Not." || s == "rfl" || s == "id" ||
@@ -72,6 +92,9 @@ def inferConceptDeclPlan? (env : Environment) (targetOrClaim : Expr) (usedConsts
   for ty in citedTypes do
     allConsts := allConsts ++ ty.getUsedConstants
   allConsts := allConsts ++ usedConsts
+  for c in usedConsts do
+    if let some parent := eqLemmaParent? c then
+      allConsts := allConsts.push parent
   for c in allConsts do
     if let some e := findByDecl? env c then
       if e.kind == .definition && c != `Distill.Set then

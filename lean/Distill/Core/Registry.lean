@@ -14,7 +14,7 @@ are rejected as elaboration errors.
 
 namespace Distill.Core
 
-open Lean
+open Lean Meta
 
 inductive ConceptKind where
   | type
@@ -507,5 +507,187 @@ initialize registerBuiltinAttribute {
       registerDistillNotation declName sym.getString none
     | _ => throwError "invalid @[distill_notation] attribute syntax"
 }
+
+
+/-! ## Expression-to-LaTeX Renderer (Registry-Driven) -/
+
+private def escapeLatexIdent (s : String) : String :=
+  s.replace "_" "\\_"
+
+private def applyLatexTemplate (tpl : String) (a1 : String) (a2 : String := "") : String :=
+  let rec go (cs : List Char) (acc : String) : String :=
+    match cs with
+    | '#' :: '1' :: rest => go rest (acc ++ a1)
+    | '#' :: '2' :: rest => go rest (acc ++ a2)
+    | c :: rest => go rest (acc.push c)
+    | [] => acc
+  go tpl.toList ""
+
+private def findNotationForConst (notations : Array NotationEntry) (c : Name) : Option NotationEntry :=
+  let s := toString c
+  notations.find? (fun n => n.declName == s || n.headConst? == some s)
+
+private def explicitArgsOf (fn : Expr) (args : Array Expr) : MetaM (Array Expr) := do
+  let fnTy ← inferType fn
+  let mut ty := fnTy
+  let mut out : Array Expr := #[]
+  for a in args do
+    let tyW ← whnf ty
+    match tyW with
+    | .forallE _ _ b bi =>
+      if bi.isExplicit then
+        out := out.push a
+      ty := b.instantiate1 a
+    | _ =>
+      out := out.push a
+  return out
+
+private def wrapPrec (s : String) (innerPrec outerPrec : Nat) : String :=
+  if innerPrec < outerPrec then s!"({s})" else s
+
+/-- Render an elaborated Lean `Expr` directly to LaTeX using the active notation registry
+(including `#1`/`#2` templates, infix/prefix/postfix/constant notations, and built-in connectives). -/
+partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
+  let e ← instantiateMVars e
+  let env ← getEnv
+  let notations := collectAllNotations env
+  let rec go (e : Expr) (outerPrec : Nat) : MetaM String := do
+    let e := e.consumeMData
+    match e with
+    | .fvar fv =>
+      match (← getLCtx).find? fv with
+      | some ld => return escapeLatexIdent (toString ld.userName.eraseMacroScopes)
+      | none => return "x"
+    | .lit (.natVal n) => return toString n
+    | .lit (.strVal s) => return "\\text{" ++ s ++ "}"
+    | .const c _ =>
+      if let some entry := findNotationForConst notations c then
+        if entry.fixity == "constant" || (!entry.isTemplate && !entry.latex.isEmpty) then
+          return entry.latex
+      let short := c.eraseMacroScopes
+      if short == `False then return "\\bot"
+      if short == `True then return "\\top"
+      return escapeLatexIdent (toString short)
+    | .forallE n ty body _ =>
+      let isP ← try isProp ty catch _ => pure false
+      let bodyIsP ← try
+        withLocalDeclD n ty fun fv => isProp (body.instantiate1 fv)
+      catch _ => pure false
+      if !body.hasLooseBVar 0 && isP && bodyIsP then
+        if body.isConstOf `False then
+          let a ← go ty 75
+          return wrapPrec s!"\\neg {a}" 75 outerPrec
+        let a ← go ty 26
+        let b ← go body 25
+        return wrapPrec s!"{a} \\to {b}" 25 outerPrec
+      else
+        let vName := escapeLatexIdent (toString n.eraseMacroScopes)
+        withLocalDeclD n ty fun fv => do
+          let b ← go (body.instantiate1 fv) 0
+          return wrapPrec s!"\\forall {vName}, {b}" 10 outerPrec
+    | .app .. =>
+      let fn := e.getAppFn.consumeMData
+      let args := e.getAppArgs
+      if let .const c _ := fn then
+        -- Built-in core logic & set/arithmetic operators
+        if c == ``Eq && args.size >= 3 then
+          let l ← go args[1]! 51
+          let r ← go args[2]! 51
+          return wrapPrec s!"{l} = {r}" 50 outerPrec
+        if c == ``Ne && args.size >= 3 then
+          let l ← go args[1]! 51
+          let r ← go args[2]! 51
+          return wrapPrec s!"{l} \\neq {r}" 50 outerPrec
+        if c == ``And && args.size >= 2 then
+          let l ← go args[0]! 36
+          let r ← go args[1]! 35
+          return wrapPrec s!"{l} \\land {r}" 35 outerPrec
+        if c == ``Or && args.size >= 2 then
+          let l ← go args[0]! 31
+          let r ← go args[1]! 30
+          return wrapPrec s!"{l} \\lor {r}" 30 outerPrec
+        if c == ``Not && args.size >= 1 then
+          let a ← go args[0]! 75
+          return wrapPrec s!"\\neg {a}" 75 outerPrec
+        if c == ``Iff && args.size >= 2 then
+          let l ← go args[0]! 21
+          let r ← go args[1]! 21
+          return wrapPrec s!"{l} \\leftrightarrow {r}" 20 outerPrec
+        if c == ``Exists && args.size >= 2 then
+          if let .lam n ty body _ := args[1]!.consumeMData then
+            let vName := escapeLatexIdent (toString n.eraseMacroScopes)
+            return ← withLocalDeclD n ty fun fv => do
+              let b ← go (body.instantiate1 fv) 0
+              return wrapPrec s!"\\exists {vName}, {b}" 10 outerPrec
+        if c == ``Membership.mem && args.size >= 5 then
+          -- Membership.mem {α γ} [inst] (s : γ) (x : α)
+          let s ← go args[3]! 51
+          let x ← go args[4]! 51
+          return wrapPrec s!"{x} \\in {s}" 50 outerPrec
+        if c == ``EmptyCollection.emptyCollection then
+          return "\\emptyset"
+        if c == `Distill.Set.mk && args.size >= 2 then
+          if let .lam n ty body _ := args[1]!.consumeMData then
+            let vName := escapeLatexIdent (toString n.eraseMacroScopes)
+            return ← withLocalDeclD n ty fun fv => do
+              let b ← go (body.instantiate1 fv) 0
+              return s!"\\\{{vName} \\mid {b}\\}"
+        -- Check notation registry (handles custom templates, Sets.lean, user defs, typeclass heads)
+        if let some entry := findNotationForConst notations c then
+          let exArgs ← try explicitArgsOf fn args catch _ => pure args
+          if entry.fixity == "constant" then
+            return entry.latex
+          if entry.isTemplate || entry.latex.contains '#' then
+            if entry.latex.contains '#' && exArgs.size >= 2 && (entry.latex.splitOn "#2").length > 1 then
+              let a1 ← go exArgs[exArgs.size - 2]! entry.precedence
+              let a2 ← go exArgs[exArgs.size - 1]! (entry.precedence + 1)
+              return wrapPrec (applyLatexTemplate entry.latex a1 a2) entry.precedence outerPrec
+            else if exArgs.size >= 1 then
+              let a1 ← go exArgs[exArgs.size - 1]! entry.precedence
+              return wrapPrec (applyLatexTemplate entry.latex a1) entry.precedence outerPrec
+          else if entry.fixity == "infix" && exArgs.size >= 2 then
+            let a1 ← go exArgs[exArgs.size - 2]! entry.precedence
+            let a2 ← go exArgs[exArgs.size - 1]! (entry.precedence + 1)
+            return wrapPrec s!"{a1} {entry.latex} {a2}" entry.precedence outerPrec
+          else if entry.fixity == "prefix" && exArgs.size >= 1 then
+            let a1 ← go exArgs[exArgs.size - 1]! entry.precedence
+            return wrapPrec s!"{entry.latex} {a1}" entry.precedence outerPrec
+          else if entry.fixity == "postfix" && exArgs.size >= 1 then
+            let a1 ← go exArgs[exArgs.size - 1]! entry.precedence
+            return wrapPrec s!"{a1} {entry.latex}" entry.precedence outerPrec
+        -- Standard arithmetic / order typeclasses
+        let exArgs ← try explicitArgsOf fn args catch _ => pure #[]
+        if exArgs.size >= 2 then
+          let op? : Option (String × Nat) :=
+            if c == ``HAdd.hAdd || c == ``Add.add then some ("+", 65)
+            else if c == ``HSub.hSub || c == ``Sub.sub then some ("-", 65)
+            else if c == ``HMul.hMul || c == ``Mul.mul then some ("\\cdot", 70)
+            else if c == ``HDiv.hDiv || c == ``Div.div then some ("/", 70)
+            else if c == ``LE.le then some ("\\le", 50)
+            else if c == ``LT.lt then some ("<", 50)
+            else if c == ``HasSubset.Subset then some ("\\subseteq", 50)
+            else if c == ``Inter.inter then some ("\\cap", 70)
+            else if c == ``Union.union then some ("\\cup", 65)
+            else if c == ``SDiff.sdiff then some ("\\setminus", 70)
+            else none
+          if let some (op, prec) := op? then
+            let a1 ← go exArgs[exArgs.size - 2]! prec
+            let a2 ← go exArgs[exArgs.size - 1]! (prec + 1)
+            return wrapPrec s!"{a1} {op} {a2}" prec outerPrec
+        -- General function application
+        if !exArgs.isEmpty then
+          let fnStr := escapeLatexIdent (toString c.eraseMacroScopes)
+          let argStrs ← exArgs.mapM (go · 90)
+          return wrapPrec s!"{fnStr}({String.intercalate ", " argStrs.toList})" 85 outerPrec
+      -- Fallback for non-const app (e.g., f x where f is a local fvar)
+      let fnStr ← go fn 85
+      let exArgs ← try explicitArgsOf fn args catch _ => pure args
+      if exArgs.isEmpty then return fnStr
+      let argStrs ← exArgs.mapM (go · 90)
+      return wrapPrec s!"{fnStr}({String.intercalate ", " argStrs.toList})" 85 outerPrec
+    | _ =>
+      let s := (← ppExpr e).pretty
+      return escapeLatexIdent s
+  go e outerPrec
 
 end Distill.Core

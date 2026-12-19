@@ -311,12 +311,22 @@ structure SemanticToken where
   leanName? : Option String := none
   deriving Inhabited, Repr, BEq, FromJson, ToJson
 
+structure MathSpan where
+  startLine : Nat
+  startCol : Nat
+  endLine : Nat
+  endCol : Nat
+  raw : String
+  latex : String
+  deriving Inhabited, Repr, BEq, FromJson, ToJson
+
 structure DocumentInspection where
   schemaVersion : Nat := 2
   declarations : Array InteractiveDecl
   semanticTokens : Array SemanticToken
   lines : Array LineTranslation
   notations : Array NotationEntry := #[]
+  mathSpans : Array MathSpan := #[]
   deriving Inhabited, Repr, FromJson, ToJson
 
 end Distill.Core

@@ -1,5 +1,5 @@
-import { setActiveNotations, type NotationEntry } from '$lib/editor/notationRegistry';
-export type { NotationEntry };
+import { setActiveNotations, setActiveMathSpans, type NotationEntry, type MathSpan } from '$lib/editor/notationRegistry';
+export type { NotationEntry, MathSpan };
 
 export type Diagnostic = {
 	severity: number;
@@ -115,6 +115,7 @@ export type DocumentInspection = {
 	semanticTokens: SemanticToken[];
 	lines: LineTranslation[];
 	notations?: NotationEntry[];
+	mathSpans?: MathSpan[];
 };
 
 export type HypContext = {
@@ -290,12 +291,28 @@ function normalizeInspection(raw: Record<string, unknown>): DocumentInspection {
 				};
 			})
 		: [];
+	const mathSpans: MathSpan[] = Array.isArray(raw.mathSpans)
+		? raw.mathSpans.map((m) => {
+				const obj = m as Record<string, unknown>;
+				return {
+					startLine: Number(obj.startLine ?? 0),
+					startCol: Number(obj.startCol ?? 0),
+					endLine: Number(obj.endLine ?? 0),
+					endCol: Number(obj.endCol ?? 0),
+					raw: String(obj.raw ?? ''),
+					latex: String(obj.latex ?? '')
+				};
+			})
+		: [];
+	if (notations.length > 0) setActiveNotations(notations);
+	setActiveMathSpans(mathSpans);
 	return {
 		schemaVersion: Number(raw.schemaVersion ?? 1),
 		declarations,
 		semanticTokens,
 		lines,
-		notations
+		notations,
+		mathSpans
 	};
 }
 

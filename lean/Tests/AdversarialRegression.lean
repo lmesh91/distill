@@ -208,6 +208,104 @@ set_option Elab.async false in
   if (leanA.splitOn "(a : Nat)").length < 2 then
     throwError "[CodeR3] binder `(a : Nat)` was dropped from leanHeader?: {leanA}"
 
+  
+  -- === Round 4 Regression Checks (Items 2–6) ===
+  let hasSub (hay needle : String) : Bool := (hay.splitOn needle).length > 1
+
+  -- 1. Item 2: Distill.inspect returns mathSpans by position with Lean exprToLatex (including custom #1 \boxplus #2)
+  let mathSpanSrc := String.intercalate "\n" [
+    "open Distill Distill.Set",
+    "distill inductive MyNat4 where",
+    "  | zero : MyNat4",
+    "  | succ : MyNat4 → MyNat4",
+    "distill def my_box (a : MyNat4) : MyNat4 → MyNat4",
+    "  | MyNat4.zero => a",
+    "  | MyNat4.succ b => MyNat4.succ (my_box a b)",
+    "  notation \"⊞\" with precedence 65 in LaTeX \"#1 \\\\boxplus #2\"",
+    "theorem box_assoc_ex (a b c : MyNat4) : a ⊞ (b ⊞ c) = a ⊞ (b ⊞ c) := rfl",
+    "theorem subset_inter_ex {α : Type} (A B C : Set α) (h : C ⊆ A ∩ B) : C ⊆ A ∩ B := h"
+  ]
+  let (insp4, msgs4) ← elabAndInspect mathSpanSrc "round4_mathspans.lean"
+  if msgs4.hasErrors then
+    let es ← msgs4.toList.mapM (·.toString); throwError s!"FAIL Item 2: mathSpanSrc had elaboration errors: {es}"
+  if insp4.mathSpans.isEmpty then
+    throwError "FAIL Item 2: expected non-empty mathSpans from Distill.inspect"
+  let hasBoxLatex := insp4.mathSpans.any fun sp => hasSub sp.latex "\\boxplus"
+  if !hasBoxLatex then
+    throwError s!"FAIL Item 2: expected \\boxplus in Lean mathSpans, got: {insp4.mathSpans.map (fun sp => (sp.raw, sp.latex))}"
+  let hasCapLatex := insp4.mathSpans.any fun sp => hasSub sp.latex "\\cap"
+  if !hasCapLatex then
+    throwError s!"FAIL Item 2: expected \\cap in Lean mathSpans, got: {insp4.mathSpans.map (fun sp => (sp.raw, sp.latex))}"
+
+  -- 2. Item 3: User-named `(ih : a = b)` is NOT matched by "by the inductive hypothesis"
+  mustFail "round4_fake_ih"
+    "theorem fake_ih (a b : Nat) (ih : a = b) : a = b := by\n  Rewrite by the inductive hypothesis.\n  By reflexivity."
+
+  -- 3. Item 4: Honest no-ops produce a Lean warning
+  let noopSrc := String.intercalate "\n" [
+    "open Distill Distill.Set",
+    "distill theorem noop_warn",
+    "  Let A be a set.",
+    "  Then A ⊆ A.",
+    "proof",
+    "  Let x ∈ A.",
+    "  Therefore x ∈ A.",
+    "  We are done."
+  ]
+  let (_, noopMsgs) ← elabAndInspect noopSrc "round4_noop.lean"
+  let hasNoopWarn := noopMsgs.toList.any (fun m => m.severity == .warning)
+  if !hasNoopWarn then
+    throwError "FAIL Item 4: expected warning for trailing no-op step"
+
+  -- 4. Item 5: Justification words (Since / Because / As / Given that / From) are interchangeable
+  let justSrc := String.intercalate "\n" [
+    "open Distill Distill.Set",
+    "distill theorem just_interchangeable",
+    "  Let A, B, and C be sets.",
+    "  Then A ∩ B ⊆ A ∪ C.",
+    "proof",
+    "  Let x ∈ A ∩ B.",
+    "  Given that x ∈ A ∩ B, x ∈ A and x ∈ B by the definition of intersection.",
+    "  As x ∈ A, x ∈ A ∪ C by the definition of union."
+  ]
+  let (_, justMsgs) ← elabAndInspect justSrc "round4_just.lean"
+  if justMsgs.hasErrors then
+    let errStrs ← justMsgs.toList.mapM (·.toString)
+    throwError s!"FAIL Item 5: interchangeable justification words failed: {errStrs}"
+
+  -- 5. Item 6: Pure Lean induction gets Base case / Inductive step labels and zero eq_2 leaks
+  let indSrc := String.intercalate "\n" [
+    "inductive MyNat6 where",
+    "  | zero : MyNat6",
+    "  | succ : MyNat6 → MyNat6",
+    "@[distill_name addition]",
+    "def MyNat6.add (a : MyNat6) : MyNat6 → MyNat6",
+    "  | .zero => a",
+    "  | .succ b => .succ (MyNat6.add a b)",
+    "theorem zero_add6 (n : MyNat6) : MyNat6.add .zero n = n := by",
+    "  induction n with",
+    "  | zero => rfl",
+    "  | succ k ih =>",
+    "    simp [MyNat6.add, ih]"
+  ]
+  let (indInsp, indMsgs) ← elabAndInspect indSrc "round4_ind.lean"
+  if indMsgs.hasErrors then
+    throwError "FAIL Item 6: pure Lean induction fixture had errors"
+  let rec partToStr : Distill.Core.TextPart → String
+    | .text t => t
+    | .math m => m
+    | .code c => c
+    | .atom _ parts => String.intercalate "" (parts.toList.map partToStr)
+  let rec collectTexts (steps : Array Distill.Core.InteractiveStep) : String :=
+    String.intercalate "\n" (steps.toList.map fun st =>
+      let own := String.intercalate "" (st.text.toList.map partToStr)
+      own ++ "\n" ++ (st.englishSource?.getD "") ++ "\n" ++ collectTexts st.children)
+  let allIndText := String.intercalate "\n" (indInsp.declarations.toList.map fun d => collectTexts d.steps)
+  if !hasSub allIndText "Base case:" || !hasSub allIndText "Inductive step:" then
+    throwError s!"FAIL Item 6: missing Base case:/Inductive step: labels in:\n{allIndText}"
+  if hasSub allIndText "eq_2" || hasSub allIndText "eq_1" || hasSub allIndText "eq_def" then
+    throwError s!"FAIL Item 6: equation lemma name leaked into English:\n{allIndText}"
+
   IO.println "ADVERSARIAL SOUNDNESS REGRESSION PASSED: all false claims rejected and Round 1 + Round 2 + Round 3 regressions verified!"
 
 end Distill.Tests.AdversarialRegression

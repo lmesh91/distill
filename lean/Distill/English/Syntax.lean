@@ -147,7 +147,7 @@ scoped syntax (name := dflCons)
   atomic(term (" holds")?
     (atomic(", " "and " notFollowedBy(&"therefore" <|> &"thus" <|> &"hence" <|> &"let" <|> &"pick" <|> &"take" <|> &"choose" <|> &"fix" <|> &"suppose" <|> &"assume"))
      <|> " and "
-     <|> atomic(", " lookahead(term (atomic(", " "and ") <|> " and " <|> ", ")))))
+     <|> atomic(", " lookahead(term ", "))))
   distill_fact_list : distill_fact_list
 scoped syntax (name := dflExists)
   atomic(&"there " "exists ") (&"an " <|> &"some " <|> &"a ")? (&"element ")? ident
@@ -345,7 +345,10 @@ scoped syntax (name := dcEitherCase)
 
 -- (e) Justified forward claim: `Because/Since/From <facts>, [verb] <prop> [<reason>]`
 scoped syntax (name := dcClaim)
-  (&"Because " <|> &"because " <|> &"Since " <|> &"since " <|> &"From " <|> &"from " <|> &"Combining " <|> &"combining " <|> atomic(&"Together " "with ") <|> atomic(&"together " "with "))
+  (&"Because " <|> &"because " <|> &"Since " <|> &"since " <|> &"As " <|> &"as "
+   <|> atomic(&"Given " (&"that ")?) <|> atomic(&"given " (&"that ")?)
+   <|> &"From " <|> &"from " <|> &"Combining " <|> &"combining "
+   <|> atomic(&"Together " "with ") <|> atomic(&"together " "with "))
   notFollowedBy(ident &"was ")
   distill_fact_list (", ")?
   (("we " (&"also " <|> &"immediately " <|> &"certainly " <|> &"must ")?
@@ -357,7 +360,7 @@ scoped syntax (name := dcClaim)
 
 -- (f) Concluding / forward claim: `Since x was arbitrary, P` / `Therefore/Thus/Hence/So/Then/We have P [<reason>]`
 scoped syntax (name := dcSinceArb)
-  &"Since " ident &"was " &"arbitrary" ", "
+  (&"Since " <|> &"Because " <|> &"As " <|> atomic(&"Given " (&"that ")?)) ident &"was " &"arbitrary" ", "
   ("we " (&"conclude " <|> &"have ") (&"that ")?)? distill_prop : distill_clause
 
 scoped syntax (name := dcConclude)
@@ -440,7 +443,7 @@ scoped syntax (name := dtSentence) (priority := low)
     <|> &"Suppose" <|> &"suppose" <|> &"Assume" <|> &"assume"
     <|> &"We" <|> &"we" <|> &"It" <|> &"it"
     <|> &"If" <|> "if" <|> &"Otherwise" <|> &"otherwise" <|> &"Either"
-    <|> &"Since" <|> &"since" <|> &"Because" <|> &"because" <|> &"From" <|> &"from" <|> &"Combining" <|> &"combining" <|> &"Together" <|> &"together"
+    <|> &"Since" <|> &"since" <|> &"Because" <|> &"because" <|> &"As" <|> &"as" <|> &"Given" <|> &"given" <|> &"From" <|> &"from" <|> &"Combining" <|> &"combining" <|> &"Together" <|> &"together"
     <|> &"Then" <|> &"then" <|> &"Thus" <|> &"thus" <|> &"So" <|> &"so"
     <|> &"Hence" <|> &"hence" <|> &"Therefore" <|> &"therefore" <|> &"Consequently" <|> &"consequently"
     <|> &"This" <|> &"this" <|> &"Contradiction" <|> &"Proceed" <|> &"Rewriting" <|> &"rewriting" <|> &"There" <|> &"Base" <|> &"Inductive" <|> "By" <|> "by"
