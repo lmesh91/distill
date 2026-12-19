@@ -519,13 +519,17 @@ const distillAtomHoverExtension = hoverTooltip(
 const livePreviewPlugin = ViewPlugin.fromClass(
 	class {
 		decorations: DecorationSet;
+		notationVersion: number;
 
 		constructor(view: EditorView) {
+			this.notationVersion = getNotationRegistryVersion();
 			this.decorations = buildLivePreviewDecorations(view);
 		}
 
 		update(update: ViewUpdate) {
+			const curVer = getNotationRegistryVersion();
 			if (
+				curVer !== this.notationVersion ||
 				update.docChanged ||
 				update.selectionSet ||
 				update.focusChanged ||
@@ -534,6 +538,7 @@ const livePreviewPlugin = ViewPlugin.fromClass(
 					tr.effects.some((e) => e.is(setPreviewMetaEffect) || e.is(setHighlightLinesEffect))
 				)
 			) {
+				this.notationVersion = curVer;
 				this.decorations = buildLivePreviewDecorations(update.view);
 			}
 		}

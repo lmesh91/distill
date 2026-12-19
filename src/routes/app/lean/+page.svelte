@@ -674,6 +674,13 @@ open Distill Distill.English
 					<code>Therefore, Q.</code>
 				</div>
 				<div>
+					<h4>Definitions, notation &amp; induction</h4>
+					<code>distill inductive my nat where<br/>  | zero : my_nat<br/>  | succ (n : my_nat) : my_nat</code><br/>
+					<code>distill def my_add (a : my_nat) : my_nat → my_nat<br/>  notation "⊞" with precedence 65 in LaTeX "#1 \boxplus #2"</code><br/>
+					<code>By induction on n.</code> · <code>Base case: This holds by reflexivity.</code><br/>
+					<code>Inductive step: Rewriting by my_add.</code> · <code>Rewriting by the inductive hypothesis.</code>
+				</div>
+				<div>
 					<h4>Splits, cases &amp; Unicode</h4>
 					<code>We show both inclusions.</code> (then prove each with <code>Let x ∈ ...</code>)<br/>
 					<code>We consider two cases.</code> (then <code>Suppose that P.</code> / <code>Suppose that Q.</code>)<br/>

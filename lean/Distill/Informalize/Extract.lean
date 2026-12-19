@@ -116,7 +116,6 @@ def isContainerTacticKind (k : Name) : Bool :=
   k == `Lean.cdot || k == `cdot || k == `Lean.Parser.Tactic.cdot ||
   k == ``Lean.Parser.Tactic.case ||
   k == ``Lean.Parser.Tactic.case' ||
-  k == ``Lean.Parser.Tactic.cases ||
   k == ``Lean.Parser.Tactic.match
 
 /-- Collect all `ImplicitDetail` `CustomInfo` leaves recorded inside an `InfoTree` subtree. -/
@@ -299,7 +298,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
                 | none => (none, #[], false)
               -- For `have ... := by ...` steps, also collect nested sub-tactics into `children`
               let mut nestedChildren : Array ExtractedStep := #[]
-              if mode == .lean && (raw.startsWith "have " || raw.startsWith "suffices ") && (raw.splitOn ":= by").length > 1 then
+              if mode == .lean && (k == ``Lean.Parser.Tactic.induction || k == ``Lean.Parser.Tactic.cases || ((raw.startsWith "have " || raw.startsWith "suffices ") && (raw.splitOn ":= by").length > 1)) then
                 let childRef ← IO.mkRef (#[] : Array ExtractedStep)
                 for c in children do visitInto childRef ctx? c
                 nestedChildren := sortAndIndexSteps (← childRef.get)
@@ -360,7 +359,8 @@ private def isAuxiliaryDeclName (env : Environment) (declName : Name) : Bool :=
   last == "noConfusion" || last == "noConfusionType" || last == "brecOn" ||
   last == "below" || last == "ibelow" || last == "binductionOn" ||
   last == "sizeOf_spec" || last == "inj" || last == "injEq" ||
-  last.startsWith "inst" ||
+  Meta.isInstanceCore env declName ||
+  (last.startsWith "inst" && (last.startsWith "instDecidable" || last.startsWith "instBEq" || last.startsWith "instRepr" || last.startsWith "instInhabited")) ||
   (env.isProjectionFn declName) ||
   (match env.find? declName with
    | some (.defnInfo _) =>
@@ -455,7 +455,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
             let endC := match m.bodySpan? with
               | some bs => bs.endChar
               | none => baseSpan.endChar
-            { startLine := min baseSpan.startLine m.headerSpan.startLine
+            { startLine := m.headerSpan.startLine
               startChar := m.headerSpan.startChar
               endLine := endL
               endChar := endC }
@@ -518,7 +518,16 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
           hasSorry
           hasOpenGoals
           attachedNotations
-          leanText? := meta?.bind (·.leanText?)
+          leanText? := meta?.bind (·.leanText?) <|> (
+            if !isProofRole then
+              let cmdTexts := tree.collectNodesBottomUp fun _ info _ acc =>
+                match info with
+                | .ofCommandInfo ci =>
+                  let s := (ci.stx.reprint.getD "").trimAscii.toString
+                  if !s.isEmpty then s :: acc else acc
+                | _ => acc
+              cmdTexts.head?
+            else none)
         }
   -- Fallback for `example` (which has steps but no named ConstantInfo in env)
   if out.isEmpty then

@@ -1,6 +1,7 @@
 import Distill.Core.Registry
 import Distill.Definitions.Sets
 import Distill.English.Statement
+import Distill.Translate
 
 /-!
 # Adversarial Soundness & Parser Regression Suite (Phase 6)
@@ -77,6 +78,77 @@ set_option Elab.async false in
   mustFail "one-line nontrivial theorem"
     "import Distill\nopen Distill Distill.English\ntheorem bad_one_liner {α : Type} (A B : Set α) : A ∪ B = B ∪ A := by\n  Therefore A ∪ B = B ∪ A.\n"
 
-  IO.println "ADVERSARIAL SOUNDNESS REGRESSION PASSED: all false claims rejected and parser non-collisions verified!"
+  -- 4f. Round 1 Adversarial P0 #1: dcRewrite "the inductive hypothesis" MUST NOT grab unrelated Eq hyp or run bare simp
+  mustFail "rw_wrong_hyp_as_ih"
+    "distill theorem rw_wrong_hyp\n  Let n, m, k : Nat.\n  Suppose that m = k.\n  Then n + 0 = n.\nproof\n  Rewriting by the inductive hypothesis."
+
+  -- 4g. Round 1 Adversarial P1 #3: dcDone closing via rfl MUST record `rfl` (not `assumption`) and compile
+  let elabAndInspect (src : String) (fname : String) : CommandElabM (Distill.Core.DocumentInspection × MessageLog) := do
+    let env ← getEnv
+    let inputCtx := Parser.mkInputContext src fname
+    let cs := { Command.mkState env {} {} with infoState := { enabled := true } }
+    let s ← liftIO <| IO.processCommands inputCtx {} cs
+    let insp ← liftIO <| Distill.inspectTrees s.commandState.infoState.trees.toArray
+    return (insp, s.commandState.messages)
+
+  let (doneInsp, doneMsgs) ← elabAndInspect
+    "open Distill Distill.English\ndistill theorem done_rfl_t\n  Let x : Nat.\n  Then x = x.\nproof\n  We are done.\n" "done_rfl.lean"
+  if doneMsgs.hasErrors then
+    throwError "[AdvR1] done_rfl_t failed to elaborate"
+  let doneSteps := doneInsp.declarations[0]!.steps
+  if doneSteps[0]!.leanSource? != some "rfl" then
+    throwError "[AdvR1] done_rfl_t recorded '{doneSteps[0]!.leanSource?}' instead of 'rfl'"
+
+  -- 4h. Round 1 Adversarial P1 #4: Term-mode Lean theorem projects `exact ...` so `:= by` compiles
+  let (termInsp, termMsgs) ← elabAndInspect
+    "theorem my_term_thm (n : Nat) : n + 0 = n := Nat.add_zero n\n" "term_thm.lean"
+  if termMsgs.hasErrors then
+    throwError "[AdvR1] my_term_thm failed to elaborate"
+  let termLean := (termInsp.declarations[0]!.leanHeader?.getD "") ++ "\n  " ++ (termInsp.declarations[0]!.steps[0]!.leanSource?.getD "")
+  let (_, termReMsgs) ← elabAndInspect ("namespace TermRT\n" ++ termLean ++ "\nend TermRT\n") "term_rt.lean"
+  if termReMsgs.hasErrors then
+    throwError "[AdvR1] Term-mode projected Lean failed to compile:\n{termLean}"
+
+  -- 4i. Round 1 Adversarial P1 #5: Multi-field `distill structure`
+  let (_, structMsgs) ← elabAndInspect
+    "open Distill Distill.English\ndistill structure MyPt where\n  x : Nat\n  y : Nat\n" "struct_multi.lean"
+  if structMsgs.hasErrors then
+    throwError "[AdvR1] Multi-field distill structure failed to elaborate"
+
+  -- 4j. Round 1 Adversarial P1 #6: Lean `induction ... with` preserves child branches
+  let (indInsp, indMsgs) ← elabAndInspect
+    "theorem t_ind (n : Nat) : n + 0 = n := by\n  induction n with\n  | zero => rfl\n  | succ k ih => rw [Nat.add_succ, ih]\n" "t_ind.lean"
+  if indMsgs.hasErrors then
+    throwError "[AdvR1] t_ind failed to elaborate"
+  if indInsp.declarations[0]!.steps[0]!.children.isEmpty then
+    throwError "[AdvR1] t_ind dropped induction case children!"
+
+  -- 4k. Round 1 Adversarial P1 #7: Lean `cases ... with` preserves split step & children
+  let (casesInsp, casesMsgs) ← elabAndInspect
+    "theorem t_cases (P Q : Prop) (h : P ∨ Q) : Q ∨ P := by\n  cases h with\n  | inl hp => right; exact hp\n  | inr hq => left; exact hq\n" "t_cases.lean"
+  if casesMsgs.hasErrors then
+    throwError "[AdvR1] t_cases failed to elaborate"
+  if casesInsp.declarations[0]!.steps[0]!.kind != "split" || casesInsp.declarations[0]!.steps[0]!.children.isEmpty then
+    throwError "[AdvR1] t_cases dropped split step or children!"
+
+  -- 4l. Round 1 Adversarial P1 #8: `simp` does NOT leak `of_eq_true`
+  let (simpInsp, simpMsgs) ← elabAndInspect
+    "theorem t_simp (n : Nat) : n + 0 + 0 = n := by\n  simp\n" "t_simp.lean"
+  if simpMsgs.hasErrors then
+    throwError "[AdvR1] t_simp failed to elaborate"
+  let simpEng := simpInsp.declarations[0]!.steps[0]!.englishSource?.getD ""
+  if (simpEng.splitOn "of_eq_true").length > 1 then
+    throwError "[AdvR1] t_simp leaked internal constant of_eq_true: {simpEng}"
+
+  -- 4m. Round 1 Adversarial P2 #12: `distill inductive` UI has no double pipe `| |`
+  let (colInsp, colMsgs) ← elabAndInspect
+    "open Distill Distill.English\ndistill inductive MyColor where\n  | red\n  | blue\n" "my_color.lean"
+  if colMsgs.hasErrors then
+    throwError "[AdvR1] MyColor failed to elaborate"
+  let colStmt := colInsp.declarations[0]!.statement?.getD #[]
+  if colStmt.any (fun p => match p with | .math s => (s.splitOn "| |").length > 1 | _ => false) then
+    throwError "[AdvR1] MyColor UI statement contains double pipe '| |'"
+
+  IO.println "ADVERSARIAL SOUNDNESS REGRESSION PASSED: all false claims rejected and Round 1 regressions verified!"
 
 end Distill.Tests.AdversarialRegression

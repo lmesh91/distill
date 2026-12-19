@@ -303,14 +303,33 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
           binders := binders.push s!"({nm} : {tyStr})"
       let bodyTy ← inferType body
       let retStr ← ppExprClean (← instantiateMVars bodyTy)
-      let bodyStr ← ppExprClean (← instantiateMVars body)
+      let bodyStr0 ← ppExprClean (← instantiateMVars body)
+      let isCompiledRec := (bodyStr0.splitOn ".brecOn").length > 1 || (bodyStr0.splitOn "._f").length > 1 || (bodyStr0.splitOn "✝").length > 1
       let bStr := if binders.isEmpty then "" else " " ++ String.intercalate " " binders.toList
+      let (uiBody, eng) :=
+        if isCompiledRec then
+          match leanText? with
+          | some lt =>
+            -- Preserve user-written pattern-matching equations cleanly instead of kernel `brecOn`
+            let stripped :=
+              match lt.splitOn (toString declName.getString!) with
+              | _ :: rest => (String.intercalate (toString declName.getString!) rest).trimAscii.toString
+              | _ => s!" : {retStr} := {bodyStr0}"
+            let engHdr := s!"distill def {shortTitle}"
+            let engAll :=
+              if engNotLines.isEmpty then s!"{engHdr} {stripped}"
+              else s!"{engHdr}\n" ++ String.intercalate "\n" engNotLines.toList ++ s!"\n  {stripped}"
+            (s!"{declName} {stripped}", engAll)
+          | none =>
+            let engLines := #[s!"distill def {shortTitle}{bStr}"] ++ engNotLines ++ #[s!"  : {retStr} := {bodyStr0}"]
+            (s!"{declName}{bStr} : {retStr} := {bodyStr0}", String.intercalate "\n" engLines.toList)
+        else
+          let engLines := #[s!"distill def {shortTitle}{bStr}"] ++ engNotLines ++ #[s!"  : {retStr} := {bodyStr0}"]
+          (s!"{declName}{bStr} : {retStr} := {bodyStr0}", String.intercalate "\n" engLines.toList)
       let ui : RichText :=
-        #[.text s!"Define {shortTitle}: ", .math s!"{declName}{bStr} := {bodyStr}"] ++ notUi
-      let engLines := #[s!"distill def {shortTitle}{bStr}"] ++ engNotLines ++ #[s!"  : {retStr} := {bodyStr}"]
-      let eng := String.intercalate "\n" engLines.toList
+        #[.text s!"Define {shortTitle}: ", .math uiBody] ++ notUi
       let lean := leanText?.getD (
-        let base := s!"{attrLine}def {declName}{bStr} : {retStr} := {bodyStr}"
+        let base := s!"{attrLine}def {declName}{bStr} : {retStr} := {bodyStr0}"
         if leanNotLines.isEmpty then base
         else base ++ "\n" ++ String.intercalate "\n" leanNotLines.toList)
       return (ui, eng, lean)
@@ -361,7 +380,7 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
             cls := cls.push s!"  | {cShort} : {ctyStr}"
         return (String.intercalate " " pBinders.toList, cls)
       let pPart := if paramStr.isEmpty then "" else s!" {paramStr}"
-      let uiCtors := String.intercalate " | " (ctorLines.toList.map (·.trimAscii.toString))
+      let uiCtors := String.intercalate " | " (ctorLines.toList.map fun l => let t := l.trimAscii.toString; if t.startsWith "| " then (t.drop 2).toString else t)
       let ui : RichText :=
         #[.text s!"Inductive type {shortTitle}: ", .math uiCtors] ++ notUi
       let engLines := #[s!"distill inductive {shortTitle}{pPart} where"] ++ ctorLines
@@ -439,7 +458,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     | none => "term"
 
   match pstep.action with
-  | .englishRaw raw _isDefSuff =>
+  | .englishRaw raw =>
     let (uiText, leanEquiv?, kind) ←
       match pstep.primaryStep? with
       | some step =>
@@ -777,7 +796,11 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       tactic? := some pstep.rawSource
       sourceMode := .lean
       englishSource? := some engSrc
-      leanSource? := some pstep.rawSource
+      leanSource? := some (
+        let r := pstep.rawSource.trimAscii.toString
+        if pstep.primaryStep?.isNone && !r.isEmpty && !r.startsWith "exact " && !r.startsWith "rfl" && !r.startsWith "apply " && !r.startsWith "simp" && !r.startsWith "rw" then
+          s!"exact {r}"
+        else pstep.rawSource)
       implicitDetails := pstep.implicitDetails
     }
 

@@ -547,12 +547,12 @@ private def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
         let ct ← elabDistillProp propStx
         let curMsgs := (← getThe Core.State).messages
         if curMsgs.toList.length > savedMsgs.toList.length && curMsgs.hasErrors then
-          if ← tryVerifyInLastClosed then
+          if factStxs.isEmpty && (← tryVerifyInLastClosed) then
             modifyThe Core.State fun st => { st with messages := savedMsgs }
             return ()
         pure (rf, ct)
       catch e =>
-        if ← tryVerifyInLastClosed then
+        if factStxs.isEmpty && (← tryVerifyInLastClosed) then
           modifyThe Core.State fun st => { st with messages := savedMsgs }
           return ()
         throw e
@@ -991,7 +991,8 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
     elabClause cl1 prefixReason
     let p2 ← withMainContext do
       instantiateMVars (← Tactic.elabTermEnsuringType p2Stx (mkSort Level.zero))
-    let _ ← enterOrBranch p2
+    if !(← enterOrBranch p2) then
+      throwErrorAt p2Stx "no remaining disjunction branch found for '{← ppExpr p2}'"
     elabClause cl2 prefixReason
   else if c.isOfKind ``dcSinceArb then
     elabForwardStep #[] c[6] prefixReason (allowPostClose := true)
@@ -1020,8 +1021,8 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
       if pLow == "the inductive hypothesis" || pLow == "inductive hypothesis" || pLow == "ih" then
         for d in lctx.decls.toList.reverse.filterMap id do
           if !d.isImplementationDetail then
-            let dTy ← whnf d.type
-            if dTy.isAppOfArity ``Eq 3 || d.userName.toString.startsWith "ih" then
+            let rawNm := d.userName.eraseMacroScopes.toString
+            if rawNm.startsWith "ih" || rawNm.endsWith "_ih" then
               rwTarget? := some (d.userName, true)
               break
       if rwTarget?.isNone then
@@ -1075,21 +1076,25 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
           recordLeanTactic s!"rw [{dispName}]"
         catch _ =>
           restoreState saved
-          try
-            evalTactic (← `(tactic| simp [$rwId:ident]))
-            recordLeanTactic s!"simp [{dispName}]"
-          catch _ =>
-            restoreState saved
-            evalTactic (← `(tactic| rw [← $rwId:ident]))
-            recordLeanTactic s!"rw [← {dispName}]"
+          evalTactic (← `(tactic| rw [← $rwId:ident]))
+          recordLeanTactic s!"rw [← {dispName}]"
     if c[3].getNumArgs >= 2 then
       elabClause c[3][1] prefixReason
+  else if c.isOfKind ``dcCaseHeader then
+    -- Structural case header (`Base case: ...` / `Inductive step: ...`) — no-op marker
+    pure ()
   else if c.isOfKind ``dcDone then
     if !(← getGoals).isEmpty then
-      evalTactic (← `(tactic| first | assumption | rfl))
-      recordLeanTactic "assumption"
+      let saved ← saveState
+      try
+        evalTactic (← `(tactic| assumption))
+        recordLeanTactic "assumption"
+      catch _ =>
+        restoreState saved
+        evalTactic (← `(tactic| rfl))
+        recordLeanTactic "rfl"
   else if c.isOfKind ``dcCasesExist then
-    -- Delegate to the same general disjunction-splitting logic as `dcSplitGoal`
+    -- Split the most recent disjunction hypothesis, renaming if hygienic so recorded Lean compiles
     withMainContext do
       let g ← getMainGoal
       let lctx ← getLCtx
@@ -1098,13 +1103,32 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
         if !d.isImplementationDetail then
           let ty ← whnf d.type
           if ty.isAppOfArity ``Or 2 then
+            let mut targetName := d.userName
+            if d.userName.hasMacroScopes then
+              let hygDecls := lctx.decls.toList.filterMap id |>.filter fun hd =>
+                !hd.isImplementationDetail && hd.userName.hasMacroScopes
+              if let some idx := hygDecls.findIdx? (fun hd => hd.userName == d.userName) then
+                let trailing := hygDecls.length - 1 - idx
+                let cleanName := lctx.getUnusedName `hor
+                let cleanId := mkIdent cleanName
+                let mut binders : Array (TSyntax ``Lean.binderIdent) := #[← `(Lean.binderIdent| $cleanId:ident)]
+                let mut recParts : Array String := #[cleanName.toString]
+                for _ in [:trailing] do
+                  binders := binders.push (← `(Lean.binderIdent| _))
+                  recParts := recParts.push "_"
+                evalTactic (← `(tactic| rename_i $binders*))
+                recordLeanTactic ("rename_i " ++ String.intercalate " " recParts.toList)
+                targetName := cleanName
+            let g' ← getMainGoal
+            let lctx' ← getLCtx
+            let fvarId := (lctx'.findFromUserName? targetName).map (·.fvarId) |>.getD d.fvarId
             let hCase ← mkFreshHypName "hcase"
-            let subgoals ← g.cases d.fvarId #[
+            let subgoals ← g'.cases fvarId #[
               { explicit := true, varNames := [hCase] },
               { explicit := true, varNames := [hCase] }
             ]
             replaceMainGoal (subgoals.toList.map (·.mvarId))
-            recordLeanTactic s!"cases {d.userName} <;> rename_i {hCase}"
+            recordLeanTactic s!"cases {targetName} <;> rename_i {hCase}"
             didSplit := true
             break
       if !didSplit then

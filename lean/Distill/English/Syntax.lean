@@ -174,9 +174,9 @@ scoped syntax (name := dpOr)
 scoped syntax (name := dpBothAnd)
   &"both " term " and " distill_prop : distill_prop
 scoped syntax (name := dpBelongs)
-  atomic(ident &" belongs " "to ") term : distill_prop
+  atomic(term:max &" belongs " "to ") term : distill_prop
 scoped syntax (name := dpNotBelongs)
-  atomic(ident &" does " &"not " &"belong " "to ") term : distill_prop
+  atomic(term:max &" does " &"not " &"belong " "to ") term : distill_prop
 scoped syntax (name := dpExistsIn)
   atomic(&"there " "exists ") (&"an " <|> &"some " <|> &"a ")? (&"element ")? ident " ∈ " term
   (&" such " &"that " distill_prop)? : distill_prop
@@ -218,7 +218,7 @@ scoped syntax (name := ddbDefinedAs) &"Defined " &"as " term distillPeriod : dis
 scoped syntax (name := ddbWhere) " where " (ident ident* " := " term)+ : distill_def_body
 scoped syntax (name := ddbMatch) ("| " sepBy1(term, ", ") " => " term)+ : distill_def_body
 
-scoped syntax (name := dfdField) ident " : " term : distill_field_decl
+scoped syntax (name := dfdField) withPosition(ident " : " (colGt term)) : distill_field_decl
 scoped syntax (name := dcdCtor) "| " ident bracketedBinder* (" : " term)? : distill_ctor_decl
 
 scoped syntax (name := distillTheoremCmd)
@@ -382,6 +382,10 @@ scoped syntax (name := dcReflexivity)
 scoped syntax (name := dcRewrite)
   (&"Rewriting " <|> &"rewriting " <|> atomic(&"By " &"rewriting "))
   ("by " <|> "with " <|> &"using ") distill_phrase_word+ (", " distill_subclause)? : distill_clause
+
+scoped syntax (name := dcCaseHeader)
+  (atomic(&"Base " &"case") <|> atomic(&"Inductive " &"step"))
+  (":" (distill_prop <|> distill_phrase_word+))? : distill_clause
 
 scoped syntax (name := dcDone)
   (&"We " <|> &"we ") &"are " &"done" : distill_clause

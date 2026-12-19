@@ -71,56 +71,20 @@ export function getNotationRegistryVersion(): number {
  * Supports both symbol-level mappings (`∩ → \cap`) and argument-placeholder templates
  * (`#1 \cap #2`, `\overline{#1}`, `\frac{#1}{#2}`).
  */
+function substituteTemplate(tpl: string, a1: string, a2 = ''): string {
+	return tpl.replace(/#([12])/g, (_m, d: string) => (d === '1' ? a1 : a2));
+}
+
 export function unicodeToLatex(expr: string, entries: NotationEntry[] = activeNotations): string {
 	// 1. Escape set-builder braces (`{`, `}`) BEFORE inserting LaTeX templates/commands with `{...}`
 	let out = expr.replace(/(?<!\\)\{/g, '\\{').replace(/(?<!\\)\}/g, '\\}');
 
-	// 2. Apply template overrides (`#1`, `#2`)
-	const argPat = '(\\([^()]+\\)|\\{[^{}]*\\}|[A-Za-z0-9_\']+)';
-	for (const entry of entries) {
-		const isTpl = entry.isTemplate || entry.latex.includes('#1') || entry.latex.includes('#2');
-		if (!isTpl) continue;
-		const tpl = entry.latex;
-		if (entry.symbol) {
-			const esc = escapeRegex(entry.symbol);
-			if (entry.fixity === 'infix' && tpl.includes('#1') && tpl.includes('#2')) {
-				const re = new RegExp(`${argPat}\\s*${esc}\\s*${argPat}`, 'g');
-				out = out.replace(re, (_m, a1: string, a2: string) =>
-					tpl.replace(/#1/g, a1).replace(/#2/g, a2)
-				);
-			} else if (entry.fixity === 'prefix' && tpl.includes('#1')) {
-				const re = new RegExp(`${esc}\\s*${argPat}`, 'g');
-				out = out.replace(re, (_m, a1: string) => tpl.replace(/#1/g, a1));
-			} else if (entry.fixity === 'postfix' && tpl.includes('#1')) {
-				const re = new RegExp(`${argPat}\\s*${esc}`, 'g');
-				out = out.replace(re, (_m, a1: string) => tpl.replace(/#1/g, a1));
-			}
-		} else if (entry.declName && tpl.includes('#1')) {
-			// Named function with `@[distill_latex "\overline{#1}"]` (match short or full name)
-			const shortName = entry.declName.split('.').pop() || entry.declName;
-			const nameEsc = escapeRegex(shortName);
-			if (tpl.includes('#2')) {
-				const re = new RegExp(`\\b${nameEsc}\\s+${argPat}\\s+${argPat}`, 'g');
-				out = out.replace(re, (_m, a1: string, a2: string) =>
-					tpl.replace(/#1/g, a1).replace(/#2/g, a2)
-				);
-			} else {
-				const re = new RegExp(`\\b${nameEsc}(?:\\s+${argPat}|\\(${argPat}\\))`, 'g');
-				out = out.replace(re, (_m, a1: string, a2: string) =>
-					tpl.replace(/#1/g, a1 ?? a2 ?? '')
-				);
-			}
-		}
-	}
-
-
-
-	// 3. Apply non-template symbol -> LaTeX replacements (longest symbol first; `\` handled before `\` cmds)
+	// 2. Apply non-template symbol -> LaTeX replacements FIRST so template outputs (e.g. `#1 + #2`)
+	//    are never corrupted by later simple symbol replacements.
 	const simpleEntries = entries
 		.filter((e) => e.symbol && !(e.isTemplate || e.latex.includes('#1') || e.latex.includes('#2')))
 		.sort((a, b) => b.symbol.length - a.symbol.length);
 
-	// Handle literal backslash `\` (set difference) ONLY when surrounded by spaces so LaTeX commands stay intact
 	const backslashEntry = simpleEntries.find((e) => e.symbol === '\\');
 	if (backslashEntry) {
 		out = out.replace(/(?<=\S)\s+\\\s+(?=\S)/g, ` ${backslashEntry.latex} `);
@@ -130,6 +94,73 @@ export function unicodeToLatex(expr: string, entries: NotationEntry[] = activeNo
 		if (entry.symbol === '\\') continue;
 		const re = new RegExp(escapeRegex(entry.symbol), 'g');
 		out = out.replace(re, ` ${entry.latex} `);
+	}
+
+	// 3. Apply template overrides (`#1`, `#2`) iteratively until fixed point so nested, chained,
+	//    braced (`\{x\}`), and composite prefix+postfix expressions all expand cleanly.
+	const templateEntries = entries.filter(
+		(e) => e.isTemplate || e.latex.includes('#1') || e.latex.includes('#2')
+	);
+	if (templateEntries.length > 0) {
+		const paren2 = '\\((?:[^()]|\\([^()]*\\))+\\)';
+		const escBrace = '\\\\\\{(?:[^{}]|\\\\[{}])*\\\\\\}';
+		const latexCmd = '\\\\[A-Za-z]+(?:\\{[^{}]*\\}|\\([^()]*\\))+';
+		const identTok = '[A-Za-z0-9_\'.#]+';
+		const argPat = `(${paren2}|${escBrace}|${latexCmd}|${identTok})`;
+
+		for (let pass = 0; pass < 16; pass++) {
+			const prev = out;
+			for (const entry of templateEntries) {
+				const tpl = entry.latex;
+				if (entry.symbol) {
+					const esc = escapeRegex(entry.symbol);
+					if (entry.fixity === 'infix' && tpl.includes('#1') && tpl.includes('#2')) {
+						// Fold chained infix occurrences left-associatively in one pass
+						const chainRe = new RegExp(`${argPat}(?:\\s*${esc}\\s*${argPat})+`);
+						const splitRe = new RegExp(`\\s*${esc}\\s*`);
+						out = out.replace(chainRe, (full) => {
+							const parts: string[] = [];
+							let depth = 0;
+							let start = 0;
+							for (let i = 0; i < full.length; i++) {
+								const ch = full[i];
+								if (ch === '(' || ch === '{') depth++;
+								else if (ch === ')' || ch === '}') depth = Math.max(0, depth - 1);
+								else if (depth === 0 && full.slice(i).startsWith(entry.symbol)) {
+									parts.push(full.slice(start, i).trim());
+									i += entry.symbol.length - 1;
+									start = i + 1;
+								}
+							}
+							parts.push(full.slice(start).trim());
+							void splitRe;
+							return parts.reduce((acc, next) => substituteTemplate(tpl, acc, next));
+						});
+					} else if (entry.fixity === 'prefix' && tpl.includes('#1')) {
+						const re = new RegExp(`${esc}\\s*${argPat}`);
+						out = out.replace(re, (_m, a1: string) => substituteTemplate(tpl, a1));
+					} else if (entry.fixity === 'postfix' && tpl.includes('#1')) {
+						const re = new RegExp(`${argPat}\\s*${esc}`);
+						out = out.replace(re, (_m, a1: string) => substituteTemplate(tpl, a1));
+					}
+				} else if (entry.declName && tpl.includes('#1')) {
+					const shortName = entry.declName.split('.').pop() || entry.declName;
+					const nameEsc = escapeRegex(shortName);
+					if (tpl.includes('#2')) {
+						const re = new RegExp(`\\b${nameEsc}\\s+${argPat}\\s+${argPat}`);
+						out = out.replace(re, (_m, a1: string, a2: string) =>
+							substituteTemplate(tpl, a1, a2)
+						);
+					} else {
+						const re = new RegExp(`\\b${nameEsc}(?:\\s+${argPat}|\\(${argPat}\\))`);
+						out = out.replace(re, (_m, a1: string, a2: string) =>
+							substituteTemplate(tpl, a1 ?? a2 ?? '')
+						);
+					}
+				}
+			}
+			if (out === prev) break;
+		}
 	}
 
 	return out
@@ -205,18 +236,19 @@ export function findMathSpans(
 	const postfixAlt = [...postfixSyms].sort((a, b) => b.length - a.length).map(escapeRegex).join('|');
 	const quantAlt = [...quantSyms].map(escapeRegex).join('|');
 
-	const innerAtom = constAlt
-		? `(?:\\([^()]+\\)|\\{[^{}]*\\}|${constAlt}|[A-Za-z0-9_']+)`
-		: `(?:\\([^()]+\\)|\\{[^{}]*\\}|[A-Za-z0-9_']+)`;
+	const idAtom = `[A-Za-z0-9_']+(?:\\.[A-Za-z0-9_']+)*`;
+	const paren1 = `\\([^()]+\\)`;
+	const paren2 = `\\((?:[^()]|${paren1})+\\)`;
 	const baseAtom = constAlt
-		? `(?:\\([^()]*${innerAtom}[^()]*\\)|\\{[^{}]*\\}|${constAlt}|[A-Za-z0-9_']+)`
-		: `(?:\\([^()]*${innerAtom}[^()]*\\)|\\{[^{}]*\\}|[A-Za-z0-9_']+)`;
+		? `(?:${paren2}|${paren1}|\\{[^{}]*\\}|${constAlt}|${idAtom})`
+		: `(?:${paren2}|${paren1}|\\{[^{}]*\\}|${idAtom})`;
 	const atom = postfixAlt ? `(?:${baseAtom}(?:${postfixAlt})?)` : baseAtom;
 	const pref = prefixAlt ? `(?:(?:${prefixAlt})\\s*)?` : '';
 	const quant = quantAlt ? `(?:(?:${quantAlt})\\s*[A-Za-z0-9_']+\\s*,\\s*)?` : '';
 
 	const branches: string[] = [
-		`${quant}${pref}${atom}(?:\\s*(?:${infixAlt})\\s*${pref}${atom})+`
+		`${quant}${pref}${atom}(?:\\s*(?:${infixAlt})\\s*${pref}${atom})+`,
+		`\\((?:[^()]|${paren1})*(?:${infixAlt})(?:[^()]|${paren1})*\\)`
 	];
 	if (prefixAlt) {
 		const nonNegPref = [...prefixSyms].filter((s) => s !== '-' && s !== '¬');
@@ -240,7 +272,7 @@ export function findMathSpans(
 	while ((m = re.exec(text)) !== null) {
 		const raw = m[0].trim();
 		if (!raw) continue;
-		if (symCheckRe.test(raw) || raw.includes('=') || raw.includes('+')) {
+		if (symCheckRe.test(raw) || /[=+\-*]/.test(raw)) {
 			const lead = m[0].length - m[0].trimStart().length;
 			spans.push({ from: m.index + lead, to: m.index + lead + raw.length, raw });
 		}

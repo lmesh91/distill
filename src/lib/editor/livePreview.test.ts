@@ -40,3 +40,40 @@ test('dynamic notation registry renders new symbols and LaTeX templates without 
 	assert.equal(unicodeToLatex('A △ B'), 'A \\triangle B');
 	assert.equal(latexToUnicode('A \\triangle B'), 'A △ B');
 });
+
+test('Round 1 adversarial regressions: findMathSpans ASCII -/*, dotted idents, nested parens, and iterative templates', () => {
+	const customTpl = [
+		{ declName: 'myOp', symbol: '⊞', latex: '#2 \\circ #1', fixity: 'infix', precedence: 65, isTemplate: true },
+		{ declName: 'myBar', symbol: '¯', latex: '\\overline{#1}', fixity: 'postfix', precedence: 80, isTemplate: true },
+		{ declName: 'mySharp', symbol: '♯', latex: '\\sharp(#1)', fixity: 'prefix', precedence: 80, isTemplate: true }
+	];
+	// Adv P2 #9: ASCII - and *
+	assert.deepEqual(
+		findMathSpans('Compute a - b and c * d and e + f and g = h.').map((s) => s.raw),
+		['a - b', 'c * d', 'e + f', 'g = h']
+	);
+	// PM P0 #3: dotted identifiers like my_nat.zero
+	assert.deepEqual(
+		findMathSpans('Then my_nat.zero ⊞ n = n.', customTpl).map((s) => s.raw),
+		['my_nat.zero ⊞ n = n']
+	);
+	// Adv P2 #11: outer parens preserved on nested expression
+	assert.deepEqual(
+		findMathSpans('We know (a ⊞ (b ⊞ c)) holds.', customTpl).map((s) => s.raw),
+		['(a ⊞ (b ⊞ c))']
+	);
+	// Adv P2 #10: nested, chained, braced, composite, #2-in-arg1, and simple-after-template
+	assert.equal(unicodeToLatex('(a ⊞ b) ⊞ c', customTpl), 'c \\circ (b \\circ a)');
+	assert.equal(unicodeToLatex('(a ⊞ (b ⊞ c))', customTpl), '((c \\circ b) \\circ a)');
+	assert.equal(unicodeToLatex('a ⊞ b ⊞ c', customTpl), 'c \\circ b \\circ a');
+	assert.equal(unicodeToLatex('{x} ⊞ {y}', customTpl), '\\{y\\} \\circ \\{x\\}');
+	assert.equal(unicodeToLatex('♯x¯', customTpl), '\\sharp(\\overline{x})');
+	assert.equal(unicodeToLatex('a#2 ⊞ b', customTpl), 'b \\circ a#2');
+	assert.equal(
+		unicodeToLatex('a ⊞ b', [
+			{ declName: 'myOp', symbol: '⊞', latex: '#1 + #2', fixity: 'infix', precedence: 65, isTemplate: true },
+			{ declName: 'Add.add', symbol: '+', latex: '\\oplus', fixity: 'infix', precedence: 65, isTemplate: false }
+		]),
+		'a + b'
+	);
+});

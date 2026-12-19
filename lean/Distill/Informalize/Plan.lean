@@ -60,7 +60,8 @@ def isCoreLogicHelper (c : Name) : Bool :=
   let s := toString c
   s.startsWith "And." || s.startsWith "Or." || s.startsWith "Eq." ||
   s.startsWith "Iff." || s.startsWith "False." || s.startsWith "True." ||
-  s.startsWith "Exists." || s.startsWith "Not." || s == "rfl" || s == "id"
+  s.startsWith "Exists." || s.startsWith "Not." || s == "rfl" || s == "id" ||
+  s == "of_eq_true" || s == "eq_self" || s == "propext" || s == "decide_eq_true_eq"
 
 /-- Infer the domain concept definition (via `Distill.Core.Registry`) most relevant to a
 target/claim expression and its cited proof terms. -/
@@ -94,7 +95,7 @@ def newlyIntroducedDeclsPlan (lctxBefore lctxAfter : LocalContext) : Array Local
 
 /-- Semantic mathematical action planned from goal transitions and proof terms. -/
 inductive PlannedAction where
-  | englishRaw (raw : String) (isDefinitionalSuffices : Bool)
+  | englishRaw (raw : String)
   | gap
   | introduce (varNames : Array String) (propStrs : Array String)
   | derive (claimStrs : Array String) (citedProps : Array String)
@@ -295,6 +296,19 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
       implicitDetails := step.implicitDetails
       children := plannedChildren
     }]
+  if step.stxKind == ``Lean.Parser.Tactic.cases && !step.children.isEmpty then
+    let plannedChildren ← step.children.foldlM (init := #[]) fun acc c => do
+      return acc ++ (← planStep declName c)
+    return #[{
+      idx := step.idx
+      action := .splitGoal #[] none true
+      sourceMode := .lean
+      spans := #[step.span]
+      rawSource := raw
+      primaryStep? := some step
+      implicitDetails := step.implicitDetails
+      children := plannedChildren
+    }]
   if step.stxKind == ``Lean.Parser.Tactic.rwSeq then
     let afterTarget ← match step.goalsAfter.head? with
       | some gA =>
@@ -317,20 +331,9 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
       implicitDetails := step.implicitDetails
     }]
   if step.sourceMode == .english then
-    let isDefSuff ←
-      if step.goalsBefore.length == step.goalsAfter.length && step.goalsAfter.length > 0 then
-        match goalBeforeDecl?, goalAfterDecl? with
-        | some mdB, some mdA =>
-          let added := newlyIntroducedDeclsPlan lctxBefore lctxAfter
-          if added.isEmpty then
-            try ciBefore.runMetaM lctxBefore (isDefEq mdB.type mdA.type)
-            catch _ => pure false
-          else pure false
-        | _, _ => pure false
-      else pure false
     return #[{
       idx := step.idx
-      action := .englishRaw raw isDefSuff
+      action := .englishRaw raw
       sourceMode := .english
       spans := #[step.span]
       rawSource := raw
