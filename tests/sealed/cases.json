@@ -1,0 +1,355 @@
+{
+  "valid_theorems": [
+    {
+      "id": "vt_01_union_subset_iff",
+      "lean_ref": "vt_union_subset_iff_both",
+      "lean_statement": "∀ {α : Type} (A B C : Set α), A ∪ B ⊆ C ↔ A ⊆ C ∧ B ⊆ C",
+      "english_statement": "For all sets A, B, and C, A ∪ B ⊆ C if and only if A ⊆ C and B ⊆ C.",
+      "english_proof": "First suppose that A ∪ B ⊆ C. Let x ∈ A. Then x ∈ A ∪ B, so x ∈ C. Hence A ⊆ C. Similarly, if x ∈ B, then x ∈ A ∪ B, so x ∈ C, giving B ⊆ C. Conversely, suppose A ⊆ C and B ⊆ C. Let x ∈ A ∪ B. Then either x ∈ A or x ∈ B. In the first case x ∈ C because A ⊆ C, and in the second case x ∈ C because B ⊆ C. Therefore A ∪ B ⊆ C."
+    },
+    {
+      "id": "vt_02_inter_distrib_union",
+      "lean_ref": "vt_inter_distrib_union",
+      "lean_statement": "∀ {α : Type} (A B C : Set α), A ∩ (B ∪ C) = (A ∩ B) ∪ (A ∩ C)",
+      "english_statement": "For all sets A, B, and C, A ∩ (B ∪ C) = (A ∩ B) ∪ (A ∩ C).",
+      "english_proof": "We prove both inclusions. Suppose x ∈ A ∩ (B ∪ C). Then x ∈ A and either x ∈ B or x ∈ C. If x ∈ B, then x ∈ A ∩ B, so x ∈ (A ∩ B) ∪ (A ∩ C). If x ∈ C, then x ∈ A ∩ C, so again x ∈ (A ∩ B) ∪ (A ∩ C). For the reverse inclusion, suppose x ∈ (A ∩ B) ∪ (A ∩ C). If x ∈ A ∩ B, then x ∈ A and x ∈ B, hence x ∈ B ∪ C, so x ∈ A ∩ (B ∪ C). If x ∈ A ∩ C, then x ∈ A and x ∈ C, hence x ∈ B ∪ C, so x ∈ A ∩ (B ∪ C). By extensionality, the two sets are equal."
+    },
+    {
+      "id": "vt_03_demorgan_diff_inter",
+      "lean_ref": "vt_demorgan_diff_inter",
+      "lean_statement": "∀ {α : Type} (U A B : Set α), U \\ (A ∩ B) = (U \\ A) ∪ (U \\ B)",
+      "english_statement": "For all sets U, A, and B, U \\ (A ∩ B) = (U \\ A) ∪ (U \\ B).",
+      "english_proof": "First let x ∈ U \\ (A ∩ B), so x ∈ U and x ∉ A ∩ B. If x ∈ A, then we cannot have x ∈ B (otherwise x ∈ A ∩ B), so x ∈ U \\ B. If x ∉ A, then x ∈ U \\ A. In either case, x ∈ (U \\ A) ∪ (U \\ B). Conversely, let x ∈ (U \\ A) ∪ (U \\ B). If x ∈ U \\ A, then x ∈ U and x ∉ A, so x ∉ A ∩ B and thus x ∈ U \\ (A ∩ B). If x ∈ U \\ B, then x ∈ U and x ∉ B, so x ∉ A ∩ B and thus x ∈ U \\ (A ∩ B). By extensionality, the sets are equal."
+    },
+    {
+      "id": "vt_04_diff_diff_eq_inter",
+      "lean_ref": "vt_diff_diff_eq_inter",
+      "lean_statement": "∀ {α : Type} (A B : Set α), A \\ (A \\ B) = A ∩ B",
+      "english_statement": "For all sets A and B, A \\ (A \\ B) = A ∩ B.",
+      "english_proof": "First suppose x ∈ A \\ (A \\ B). Then x ∈ A and x ∉ A \\ B. Assume for contradiction that x ∉ B. Combined with x ∈ A, this implies x ∈ A \\ B, a contradiction. Hence x ∈ B, so x ∈ A ∩ B. Conversely, suppose x ∈ A ∩ B. Then x ∈ A and x ∈ B. Since x ∈ B, we cannot have x ∈ A \\ B. Therefore x ∈ A \\ (A \\ B). By extensionality, A \\ (A \\ B) = A ∩ B."
+    },
+    {
+      "id": "vt_05_powerset_mono",
+      "lean_ref": "vt_powerset_mono",
+      "lean_statement": "∀ {α : Type} (A B : Set α), A ⊆ B → {S : Set α | S ⊆ A} ⊆ {S : Set α | S ⊆ B}",
+      "english_statement": "For all sets A and B, if A ⊆ B, then every subset of A is also a subset of B.",
+      "english_proof": "Suppose A ⊆ B, and let S be a set with S ⊆ A. To show that S ⊆ B, let x ∈ S. Since S ⊆ A, we have x ∈ A. Since A ⊆ B, it follows that x ∈ B. Therefore S ⊆ B."
+    },
+    {
+      "id": "vt_06_complement_antitone",
+      "lean_ref": "vt_complement_antitone",
+      "lean_statement": "∀ {α : Type} (U A B : Set α), A ⊆ B → U \\ B ⊆ U \\ A",
+      "english_statement": "For all sets U, A, and B, if A ⊆ B, then U \\ B ⊆ U \\ A.",
+      "english_proof": "Assume A ⊆ B. Let x ∈ U \\ B, so x ∈ U and x ∉ B. If x were in A, then since A ⊆ B we would have x ∈ B, contradicting x ∉ B. Thus x ∉ A. Together with x ∈ U, this gives x ∈ U \\ A."
+    },
+    {
+      "id": "vt_07_impl_distrib_and",
+      "lean_ref": "vt_impl_distrib_and",
+      "lean_statement": "∀ (P Q R : Prop), (P → Q ∧ R) ↔ (P → Q) ∧ (P → R)",
+      "english_statement": "For all propositions P, Q, and R, (P implies Q and R) if and only if (P implies Q) and (P implies R).",
+      "english_proof": "First suppose that P implies both Q and R. If P holds, then Q ∧ R holds, so Q holds; hence P → Q. Likewise, if P holds, then R holds; hence P → R. Conversely, suppose P → Q and P → R. Assuming P, we obtain both Q and R, so Q ∧ R holds. Therefore P → Q ∧ R."
+    },
+    {
+      "id": "vt_08_demorgan_forall_not",
+      "lean_ref": "vt_demorgan_forall_not",
+      "lean_statement": "∀ {α : Type} (P : α → Prop), (¬∃ x, P x) ↔ ∀ x, ¬P x",
+      "english_statement": "For any predicate P, there does not exist an x such that P(x) if and only if for every x, P(x) does not hold.",
+      "english_proof": "First suppose ¬∃ x, P(x). Fix an arbitrary x. If P(x) held, then x would witness ∃ x, P(x), contradicting our assumption. Thus ¬P(x). Conversely, suppose ∀ x, ¬P(x). Assume for contradiction that there exists some x with P(x). This directly contradicts ¬P(x). Therefore ¬∃ x, P(x)."
+    },
+    {
+      "id": "vt_09_curry_uncurry",
+      "lean_ref": "vt_curry_uncurry",
+      "lean_statement": "∀ (P Q R : Prop), ((P ∧ Q) → R) ↔ (P → Q → R)",
+      "english_statement": "For all propositions P, Q, and R, ((P and Q) implies R) if and only if (P implies that Q implies R).",
+      "english_proof": "First assume (P ∧ Q) → R. Suppose P holds, and then suppose Q holds. Together we have P ∧ Q, so R follows. Thus P → (Q → R). Conversely, assume P → (Q → R). Suppose P ∧ Q holds. Then P holds and Q holds, so applying our hypothesis yields R."
+    },
+    {
+      "id": "vt_10_exists_unique_zero_add",
+      "lean_ref": "vt_exists_unique_zero_add",
+      "lean_statement": "∀ (a : Nat), ∃ x : Nat, a + x = a ∧ ∀ y : Nat, a + y = a → y = x",
+      "english_statement": "For every natural number a, there exists a unique natural number x such that a + x = a.",
+      "english_proof": "Let a be a natural number. Take x = 0; then a + 0 = a, proving existence. For uniqueness, suppose y is a natural number satisfying a + y = a. Since a + y = a + 0, left cancellation of addition gives y = 0. Hence x is unique."
+    },
+    {
+      "id": "vt_11_exists_swap_forall",
+      "lean_ref": "vt_exists_swap_forall",
+      "lean_statement": "∀ {α β : Type} (R : α → β → Prop), (∃ x, ∀ y, R x y) → ∀ y, ∃ x, R x y",
+      "english_statement": "For any binary relation R, if there exists an x such that for all y we have R(x, y), then for all y there exists an x such that R(x, y).",
+      "english_proof": "Suppose there exists an element x such that R(x, y) holds for every y. Now let y be arbitrary. Choosing that same x as our witness, we have R(x, y). Therefore for every y there exists an x with R(x, y)."
+    },
+    {
+      "id": "vt_12_double_neg_elim",
+      "lean_ref": "vt_double_neg_elim",
+      "lean_statement": "∀ (P : Prop), ¬¬P → P",
+      "english_statement": "For every proposition P, if not not P holds, then P holds.",
+      "english_proof": "Assume ¬¬P. Suppose for the sake of contradiction that ¬P. This directly contradicts ¬¬P. Therefore P must hold."
+    },
+    {
+      "id": "vt_13_contrapositive_imp",
+      "lean_ref": "vt_contrapositive_imp",
+      "lean_statement": "∀ (P Q : Prop), (¬Q → ¬P) → (P → Q)",
+      "english_statement": "For all propositions P and Q, if (not Q implies not P), then (P implies Q).",
+      "english_proof": "Assume that ¬Q implies ¬P, and suppose P holds. Assume for contradiction that ¬Q. By our hypothesis, ¬P follows, contradicting P. Hence Q holds."
+    },
+    {
+      "id": "vt_14_comp_injective",
+      "lean_ref": "vt_comp_injective",
+      "lean_statement": "∀ {α β γ : Type} (f : α → β) (g : β → γ), (∀ x y, f x = f y → x = y) → (∀ u v, g u = g v → u = v) → ∀ x y, g (f x) = g (f y) → x = y",
+      "english_statement": "If f and g are both injective functions, then their composition g ∘ f is injective.",
+      "english_proof": "Assume f and g are injective. Let x and y be elements such that g(f(x)) = g(f(y)). Because g is injective, we deduce f(x) = f(y). Because f is injective, we conclude x = y. Thus g ∘ f is injective."
+    },
+    {
+      "id": "vt_15_comp_surjective",
+      "lean_ref": "vt_comp_surjective",
+      "lean_statement": "∀ {α β γ : Type} (f : α → β) (g : β → γ), (∀ y, ∃ x, f x = y) → (∀ z, ∃ y, g y = z) → ∀ z, ∃ x, g (f x) = z",
+      "english_statement": "If f and g are both surjective functions, then their composition g ∘ f is surjective.",
+      "english_proof": "Assume f and g are surjective. Let z be an arbitrary element of the codomain of g. Since g is surjective, there exists y such that g(y) = z. Since f is surjective, there exists x such that f(x) = y. Then g(f(x)) = g(y) = z, so g ∘ f is surjective."
+    },
+    {
+      "id": "vt_16_right_inv_implies_surj",
+      "lean_ref": "vt_right_inv_implies_surj",
+      "lean_statement": "∀ {α β : Type} (f : α → β) (g : β → α), (∀ y, f (g y) = y) → ∀ y, ∃ x, f x = y",
+      "english_statement": "If f has a right inverse g, meaning f(g(y)) = y for all y, then f is surjective.",
+      "english_proof": "Suppose f(g(y)) = y for all y. Given an arbitrary y, set x = g(y). Then f(x) = f(g(y)) = y. Therefore f is surjective."
+    },
+    {
+      "id": "vt_17_even_or_odd",
+      "lean_ref": "vt_even_or_odd",
+      "lean_statement": "∀ (n : Nat), (∃ k, n = 2 * k) ∨ (∃ k, n = 2 * k + 1)",
+      "english_statement": "Every natural number n is either even or odd.",
+      "english_proof": "We proceed by induction on n. For the base case n = 0, we have 0 = 2 * 0, so 0 is even. For the inductive step, assume m is either even or odd. If m is even, write m = 2 * k; then m + 1 = 2 * k + 1, so m + 1 is odd. If m is odd, write m = 2 * k + 1; then m + 1 = 2 * (k + 1), so m + 1 is even. By induction, every natural number is even or odd."
+    },
+    {
+      "id": "vt_18_dvd_linear_comb",
+      "lean_ref": "vt_dvd_linear_comb",
+      "lean_statement": "∀ (d a b : Nat), (∃ k, a = d * k) → (∃ m, b = d * m) → ∃ r, a + b = d * r",
+      "english_statement": "For all natural numbers d, a, and b, if d divides a and d divides b, then d divides a + b.",
+      "english_proof": "Suppose d divides a and d divides b. Then there exist natural numbers k and m such that a = d * k and b = d * m. Adding these equalities gives a + b = d * k + d * m = d * (k + m). Setting r = k + m shows that d divides a + b."
+    }
+  ],
+  "invalid_pairs": [
+    {
+      "id": "ip_01_converse_imp",
+      "valid": {
+        "lean_ref": "ip_01_valid",
+        "lean_statement": "∀ (P Q : Prop), (P → Q) → (P → P ∧ Q)",
+        "english_statement": "For all propositions P and Q, if P implies Q, then P implies both P and Q.",
+        "english_proof": "Assume P → Q. Suppose P holds. Applying the hypothesis gives Q. Thus both P and Q hold."
+      },
+      "invalid": {
+        "lean_statement": "∀ (P Q : Prop), (P → Q) → Q → P",
+        "english_statement": "For all propositions P and Q, if P implies Q, then Q implies P.",
+        "english_proof": "Assume P → Q and suppose Q holds. Since P implies Q and Q is true, we conclude that P must be true."
+      }
+    },
+    {
+      "id": "ip_02_swapped_subset",
+      "valid": {
+        "lean_ref": "ip_02_valid",
+        "lean_statement": "∀ {α : Type} (A B : Set α), A ∩ B ⊆ A",
+        "english_statement": "For all sets A and B, A ∩ B ⊆ A.",
+        "english_proof": "Let x ∈ A ∩ B. By definition of intersection, x ∈ A and x ∈ B. In particular, x ∈ A. Hence A ∩ B ⊆ A."
+      },
+      "invalid": {
+        "lean_statement": "∀ {α : Type} (A B : Set α), A ⊆ A ∩ B",
+        "english_statement": "For all sets A and B, A ⊆ A ∩ B.",
+        "english_proof": "Let x ∈ A ∩ B. Then x ∈ A and x ∈ B, so x ∈ A. Therefore A ⊆ A ∩ B."
+      }
+    },
+    {
+      "id": "ip_03_quantifier_swap",
+      "valid": {
+        "lean_ref": "ip_03_valid",
+        "lean_statement": "∀ {α β : Type} (R : α → β → Prop), (∃ x, ∀ y, R x y) → ∀ y, ∃ x, R x y",
+        "english_statement": "If there exists an x such that for all y, R(x, y), then for all y there exists an x such that R(x, y).",
+        "english_proof": "Pick an x such that R(x, y) holds for every y. Given any y, that same x satisfies R(x, y)."
+      },
+      "invalid": {
+        "lean_statement": "∀ {α β : Type} (R : α → β → Prop), (∀ y, ∃ x, R x y) → ∃ x, ∀ y, R x y",
+        "english_statement": "If for all y there exists an x such that R(x, y), then there exists an x such that for all y, R(x, y).",
+        "english_proof": "For each y, pick an x such that R(x, y). Using this x, we have R(x, y) for every y, so there exists an x such that for all y, R(x, y)."
+      }
+    },
+    {
+      "id": "ip_04_missing_case",
+      "valid": {
+        "lean_ref": "ip_04_valid",
+        "lean_statement": "∀ (P Q R : Prop), (P ∨ Q) → (P → R) → (Q → R) → R",
+        "english_statement": "If P or Q holds, P implies R, and Q implies R, then R holds.",
+        "english_proof": "We consider the two cases of P ∨ Q. If P holds, then P → R gives R. If Q holds, then Q → R gives R. In both cases R holds."
+      },
+      "invalid": {
+        "lean_statement": "∀ (P Q R : Prop), (P ∨ Q) → (P → R) → R",
+        "english_statement": "If P or Q holds and P implies R, then R holds.",
+        "english_proof": "Since P ∨ Q holds, consider the case where P holds. Then P → R yields R. Therefore R holds."
+      }
+    },
+    {
+      "id": "ip_05_union_reverse",
+      "valid": {
+        "lean_ref": "ip_05_valid",
+        "lean_statement": "∀ {α : Type} (A B : Set α), A ⊆ A ∪ B",
+        "english_statement": "For all sets A and B, A ⊆ A ∪ B.",
+        "english_proof": "Let x ∈ A. Then either x ∈ A or x ∈ B, so x ∈ A ∪ B. Hence A ⊆ A ∪ B."
+      },
+      "invalid": {
+        "lean_statement": "∀ {α : Type} (A B : Set α), A ∪ B ⊆ A",
+        "english_statement": "For all sets A and B, A ∪ B ⊆ A.",
+        "english_proof": "Let x ∈ A ∪ B. Then x ∈ A or x ∈ B. In the case x ∈ A, we immediately have x ∈ A. Thus A ∪ B ⊆ A."
+      }
+    },
+    {
+      "id": "ip_06_deny_antecedent",
+      "valid": {
+        "lean_ref": "ip_06_valid",
+        "lean_statement": "∀ (P Q : Prop), P → ¬Q → ¬(P → Q)",
+        "english_statement": "If P holds and Q does not hold, then P does not imply Q.",
+        "english_proof": "Suppose P and ¬Q hold. Assume for contradiction that P → Q. Applying this implication to P yields Q, which contradicts ¬Q. Thus ¬(P → Q)."
+      },
+      "invalid": {
+        "lean_statement": "∀ (P Q : Prop), (P → Q) → ¬P → ¬Q",
+        "english_statement": "If P implies Q and P is false, then Q is false.",
+        "english_proof": "Assume P → Q and ¬P. Since P does not hold, the implication cannot produce Q, so ¬Q must hold."
+      }
+    },
+    {
+      "id": "ip_07_comp_inj_wrong_factor",
+      "valid": {
+        "lean_ref": "ip_07_valid",
+        "lean_statement": "∀ {α β γ : Type} (f : α → β) (g : β → γ), (∀ x y, g (f x) = g (f y) → x = y) → ∀ x y, f x = f y → x = y",
+        "english_statement": "If the composition g ∘ f is injective, then f is injective.",
+        "english_proof": "Assume g ∘ f is injective. Suppose f(x) = f(y). Applying g to both sides gives g(f(x)) = g(f(y)). By injectivity of g ∘ f, we obtain x = y."
+      },
+      "invalid": {
+        "lean_statement": "∀ {α β γ : Type} (f : α → β) (g : β → γ), (∀ x y, g (f x) = g (f y) → x = y) → ∀ u v, g u = g v → u = v",
+        "english_statement": "If the composition g ∘ f is injective, then g is injective.",
+        "english_proof": "Assume g ∘ f is injective. Suppose g(u) = g(v). Writing u = f(x) and v = f(y), we get g(f(x)) = g(f(y)), so x = y and hence u = v."
+      }
+    },
+    {
+      "id": "ip_08_diff_not_symm",
+      "valid": {
+        "lean_ref": "ip_08_valid",
+        "lean_statement": "∀ {α : Type} (A B : Set α), A \\ B ⊆ A",
+        "english_statement": "For all sets A and B, A \\ B ⊆ A.",
+        "english_proof": "Let x ∈ A \\ B. By definition of set difference, x ∈ A and x ∉ B. Hence x ∈ A."
+      },
+      "invalid": {
+        "lean_statement": "∀ {α : Type} (A B : Set α), A \\ B = B \\ A",
+        "english_statement": "For all sets A and B, A \\ B = B \\ A.",
+        "english_proof": "Let x ∈ A \\ B. Then x belongs to one of the sets and not the other, so by symmetry x ∈ B \\ A. The reverse inclusion follows identically."
+      }
+    },
+    {
+      "id": "ip_09_dvd_sum_converse",
+      "valid": {
+        "lean_ref": "ip_09_valid",
+        "lean_statement": "∀ (d a b : Nat), (∃ k, a = d * k) → (∃ m, b = d * m) → ∃ r, a + b = d * r",
+        "english_statement": "If d divides a and d divides b, then d divides a + b.",
+        "english_proof": "Write a = d * k and b = d * m. Then a + b = d * (k + m), so d divides a + b."
+      },
+      "invalid": {
+        "lean_statement": "∀ (d a b : Nat), (∃ r, a + b = d * r) → (∃ k, a = d * k) ∧ (∃ m, b = d * m)",
+        "english_statement": "If d divides a + b, then d divides a and d divides b.",
+        "english_proof": "Suppose a + b = d * r. Splitting the multiple of d between a and b shows that d must divide both a and b individually."
+      }
+    },
+    {
+      "id": "ip_10_false_transitivity",
+      "valid": {
+        "lean_ref": "ip_10_valid",
+        "lean_statement": "∀ {α : Type} (A B C : Set α), A ⊆ B → B ⊆ C → A ⊆ C",
+        "english_statement": "For all sets A, B, and C, if A ⊆ B and B ⊆ C, then A ⊆ C.",
+        "english_proof": "Assume A ⊆ B and B ⊆ C. Let x ∈ A. Since A ⊆ B, we get x ∈ B. Since B ⊆ C, we get x ∈ C. Hence A ⊆ C."
+      },
+      "invalid": {
+        "lean_statement": "∀ {α : Type} (A B C : Set α), A ⊆ C → B ⊆ C → A ⊆ B",
+        "english_statement": "For all sets A, B, and C, if A ⊆ C and B ⊆ C, then A ⊆ B.",
+        "english_proof": "Assume A ⊆ C and B ⊆ C. If x ∈ A, then x ∈ C. Since B is also a subset of C, x must lie in B. Therefore A ⊆ B."
+      }
+    }
+  ],
+  "multi_style": [
+    {
+      "id": "ms_01_inter_mono",
+      "lean_statement": "∀ {α : Type} (A B C : Set α), A ⊆ B → A ∩ C ⊆ B ∩ C",
+      "english_statement": "For all sets A, B, and C, if A ⊆ B, then A ∩ C ⊆ B ∩ C.",
+      "styles": [
+        {
+          "style_id": "textbook",
+          "lean_ref": "ms_01_textbook",
+          "english_proof": "Suppose A ⊆ B, and let x ∈ A ∩ C. Then x ∈ A and x ∈ C. Since A ⊆ B, it follows that x ∈ B. Thus x ∈ B ∩ C, so A ∩ C ⊆ B ∩ C."
+        },
+        {
+          "style_id": "conversational",
+          "lean_ref": "ms_01_conversational",
+          "english_proof": "Assume A is contained in B. Pick any element x that lies in both A and C. Because every element of A is in B, x has to be in B as well, and we already know it is in C. So x is in B ∩ C, which proves the inclusion."
+        },
+        {
+          "style_id": "terse",
+          "lean_ref": "ms_01_terse",
+          "english_proof": "Given A ⊆ B and x ∈ A ∩ C: we have x ∈ A (hence x ∈ B) and x ∈ C, so x ∈ B ∩ C."
+        },
+        {
+          "style_id": "verbose",
+          "lean_ref": "ms_01_verbose",
+          "english_proof": "Let us assume the hypothesis that A is a subset of B, meaning that whenever an element belongs to A, it also belongs to B. To establish that A ∩ C is a subset of B ∩ C, we take an arbitrary element x and suppose that x ∈ A ∩ C. By the definition of set intersection, this means both x ∈ A and x ∈ C hold. From x ∈ A together with our hypothesis A ⊆ B, we conclude that x ∈ B. Combining x ∈ B with the fact that x ∈ C yields x ∈ B ∩ C by the definition of intersection. Since x was arbitrary, we conclude that A ∩ C ⊆ B ∩ C."
+        }
+      ]
+    },
+    {
+      "id": "ms_02_imp_trans",
+      "lean_statement": "∀ (P Q R : Prop), (P → Q) → (Q → R) → (P → R)",
+      "english_statement": "For all propositions P, Q, and R, if P implies Q and Q implies R, then P implies R.",
+      "styles": [
+        {
+          "style_id": "textbook",
+          "lean_ref": "ms_02_textbook",
+          "english_proof": "Assume P → Q and Q → R. To show P → R, assume P. From P → Q we obtain Q, and then from Q → R we obtain R. Hence P → R."
+        },
+        {
+          "style_id": "conversational",
+          "lean_ref": "ms_02_conversational",
+          "english_proof": "Suppose we know that P leads to Q and Q leads to R. If P is true, we immediately get Q, and once we have Q we get R. That shows P leads to R."
+        },
+        {
+          "style_id": "terse",
+          "lean_ref": "ms_02_terse",
+          "english_proof": "Assume P → Q, Q → R, and P. Then Q, hence R."
+        },
+        {
+          "style_id": "verbose",
+          "lean_ref": "ms_02_verbose",
+          "english_proof": "We are given two hypotheses: first, that P implies Q, and second, that Q implies R. Our goal is to prove that P implies R. Therefore, we assume that P holds. Applying the first hypothesis P → Q to our assumption P, we deduce that Q holds. Next, applying the second hypothesis Q → R to Q, we deduce that R holds. Discharging the assumption P, we conclude that P → R."
+        }
+      ]
+    },
+    {
+      "id": "ms_03_involution_surj",
+      "lean_statement": "∀ {α : Type} (f : α → α), (∀ x, f (f x) = x) → ∀ y, ∃ x, f x = y",
+      "english_statement": "If a function f satisfies f(f(x)) = x for all x, then f is surjective.",
+      "styles": [
+        {
+          "style_id": "textbook",
+          "lean_ref": "ms_03_textbook",
+          "english_proof": "Suppose f(f(x)) = x for all x. Let y be arbitrary, and put x = f(y). Then f(x) = f(f(y)) = y. Thus f is surjective."
+        },
+        {
+          "style_id": "conversational",
+          "lean_ref": "ms_03_conversational",
+          "english_proof": "Take any y you want to hit with f. Just plug in f(y) as your input: since applying f twice returns the original element, f(f(y)) equals y. So every y gets hit, meaning f is surjective."
+        },
+        {
+          "style_id": "terse",
+          "lean_ref": "ms_03_terse",
+          "english_proof": "Given y, choose x = f(y); then f(x) = f(f(y)) = y."
+        },
+        {
+          "style_id": "verbose",
+          "lean_ref": "ms_03_verbose",
+          "english_proof": "Assume that the function f is an involution, meaning that for every element x in its domain, we have f(f(x)) = x. To prove that f is surjective, we must show that for every element y, there exists some element x such that f(x) = y. Fix an arbitrary element y, and consider the witness x = f(y). Evaluating f at this witness yields f(x) = f(f(y)). By our hypothesis applied to y, f(f(y)) = y. Thus we have exhibited an element x satisfying f(x) = y, which proves that f is surjective."
+        }
+      ]
+    }
+  ]
+}
