@@ -315,6 +315,8 @@ function runElaboratorOnCase(command, testCase) {
   let sentencesParsed = 0;
   let sentencesVerified = 0;
   let firstErrorSentenceIdx = -1;
+  let sent0FailureKind = 'none';
+  let statementShape = null;
   let parsedUnverifiedKinds = {};
   try {
     const parsed = JSON.parse((res.stdout || "").trim());
@@ -325,6 +327,8 @@ function runElaboratorOnCase(command, testCase) {
     if (parsed && typeof parsed.sentences_parsed === "number") sentencesParsed = parsed.sentences_parsed;
     if (parsed && typeof parsed.sentences_verified === "number") sentencesVerified = parsed.sentences_verified;
     if (parsed && typeof parsed.first_error_sentence_idx === "number") firstErrorSentenceIdx = parsed.first_error_sentence_idx;
+    if (parsed && typeof parsed.sent0_failure_kind === 'string') sent0FailureKind = parsed.sent0_failure_kind;
+    if (parsed && parsed.statement_shape && typeof parsed.statement_shape === 'object') statementShape = parsed.statement_shape;
     if (parsed && parsed.parsed_unverified_kinds && typeof parsed.parsed_unverified_kinds === "object") {
       parsedUnverifiedKinds = parsed.parsed_unverified_kinds;
     }
@@ -365,6 +369,8 @@ function runElaboratorOnCase(command, testCase) {
     sentencesParsed,
     sentencesVerified,
     firstErrorSentenceIdx,
+    sent0FailureKind,
+    statementShape,
     parsedUnverifiedKinds,
     faultySentenceIdx: typeof testCase.faulty_sentence_idx === "number" ? testCase.faulty_sentence_idx : -1,
   };
@@ -426,6 +432,17 @@ function summarizeResults(results) {
     end_unsolved_goals: 0,
   };
   const parsedUnverifiedKinds = {};
+  const sent0FailureKindTotals = {};
+  const stmtShapeTotals = {
+    bare_example: 0,
+    named_hyp_binders: 0,
+    arrow_style_hyps: 0,
+    auto_bound_implicits: 0,
+    combo_named_only: 0,
+    combo_arrow_only: 0,
+    combo_both_named_and_arrow: 0,
+    combo_neither_hyp: 0,
+  };
   const invalidFaultyStep = {
     total: 0,
     true_reject_at_faulty: 0,
@@ -439,6 +456,19 @@ function summarizeResults(results) {
     totalSentences += r.sentenceCount || 0;
     parsedSentences += r.sentencesParsed || 0;
     verifiedSentences += r.sentencesVerified || 0;
+    if (r.firstErrorSentenceIdx === 0 && r.sent0FailureKind && r.sent0FailureKind !== 'none') {
+      sent0FailureKindTotals[r.sent0FailureKind] = (sent0FailureKindTotals[r.sent0FailureKind] || 0) + 1;
+    }
+    if (r.statementShape) {
+      if (r.statementShape.bare_example) stmtShapeTotals.bare_example++;
+      if (r.statementShape.named_hyp_binders) stmtShapeTotals.named_hyp_binders++;
+      if (r.statementShape.arrow_style_hyps) stmtShapeTotals.arrow_style_hyps++;
+      if (r.statementShape.auto_bound_implicits) stmtShapeTotals.auto_bound_implicits++;
+      if (r.statementShape.named_hyp_binders && r.statementShape.arrow_style_hyps) stmtShapeTotals.combo_both_named_and_arrow++;
+      else if (r.statementShape.named_hyp_binders) stmtShapeTotals.combo_named_only++;
+      else if (r.statementShape.arrow_style_hyps) stmtShapeTotals.combo_arrow_only++;
+      else stmtShapeTotals.combo_neither_hyp++;
+    }
     if (r.parsedUnverifiedKinds && typeof r.parsedUnverifiedKinds === "object") {
       for (const [k, v] of Object.entries(r.parsedUnverifiedKinds)) {
         if (typeof v === "number" && v > 0) {
@@ -483,6 +513,8 @@ function summarizeResults(results) {
     byCategory,
     totals,
     firstFailureBySentenceIdx,
+    sent0FailureKindTotals,
+    stmtShapeTotals,
     parsedUnverifiedKinds,
     sentences: {
       total: totalSentences,
@@ -575,7 +607,16 @@ function printTable(refCheck, elabMode, summary) {
       `First-failure by sent idx  : sent_0=${ff.sent_0} | sent_1=${ff.sent_1} | sent_2=${ff.sent_2} | sent_3+=${ff.sent_3_plus} | end_unsolved=${ff.end_unsolved_goals} | header_or_stmt=${ff.header_or_stmt} | none=${ff.none}`
     );
   }
-  if (summary.parsedUnverifiedKinds && Object.keys(summary.parsedUnverifiedKinds).length > 0) {
+  const s0Entries = Object.entries(summary.sent0FailureKindTotals || {}).sort((a, b) => b[1] - a[1]);
+  console.log("Sent-0 failure kinds (counts only):");
+  for (const [k, cnt] of s0Entries) {
+    console.log(`  ${String(cnt).padStart(3)}  ${k}`);
+  }
+  const sh = summary.stmtShapeTotals || {};
+  console.log(
+    `Normalized statement shapes : bare_example=${sh.bare_example || 0} | named_hyp_binders=${sh.named_hyp_binders || 0} | arrow_style_hyps=${sh.arrow_style_hyps || 0} | auto_bound_implicits=${sh.auto_bound_implicits || 0} (named_only=${sh.combo_named_only || 0}, arrow_only=${sh.combo_arrow_only || 0}, both=${sh.combo_both_named_and_arrow || 0}, neither=${sh.combo_neither_hyp || 0})`
+  );
+    if (summary.parsedUnverifiedKinds && Object.keys(summary.parsedUnverifiedKinds).length > 0) {
     const sortedKinds = Object.entries(summary.parsedUnverifiedKinds).sort((a, b) => b[1] - a[1]);
     console.log("Parsed-but-unverified failure kinds (with recovery):");
     for (const [kind, cnt] of sortedKinds) {

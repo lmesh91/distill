@@ -166,6 +166,8 @@ function isParseErrorMsg(msg) {
 function classifyMathFailureKind(msg) {
 	if (/unsolved goals/i.test(msg)) return 'unsolved_goals';
 	if (/post-close conclusion/i.test(msg)) return 'post_close_conclusion';
+	if (/cited fact .* is not established/i.test(msg)) return 'cited_fact_not_established';
+	if (/expected assumption/i.test(msg)) return 'expected_assumption_mismatch';
 	if (/does not follow from the current facts|cannot be proved|could not verify|could not prove|failed to prove/i.test(msg)) {
 		return 'claim_not_proved';
 	}
@@ -175,7 +177,7 @@ function classifyMathFailureKind(msg) {
 	if (/type mismatch|application type mismatch|failed to synthesize|don't know how to synthesize|function expected/i.test(msg)) {
 		return 'type_or_elab_error';
 	}
-	if (/cannot introduce|could not introduce|not a universal|not an implication|cannot assume|cannot suppose|expected goal/i.test(msg)) {
+	if (/cannot introduce|could not introduce|not a universal|not an implication|cannot assume|cannot suppose|expected goal|cannot split goal/i.test(msg)) {
 		return 'intro_or_assumption_mismatch';
 	}
 	if (/case|branch|disjunction|induct|induction|either/i.test(msg)) {
@@ -210,11 +212,42 @@ function mapPosToSentenceIdx(ln, col, sentenceSpans) {
 	return found >= 0 ? found : 0;
 }
 
+
+function classifyStatementShape(normalizedStmt) {
+	const s = normalizedStmt.trim();
+	const bareExample = /^example\b/.test(s);
+	// Split header binders from body at top-level ':'
+	let depth = 0, colonIdx = -1;
+	for (let i = 0; i < s.length; i++) {
+		const ch = s[i];
+		if (ch === '(' || ch === '{' || ch === '[') depth++;
+		else if (ch === ')' || ch === '}' || ch === ']') depth = Math.max(0, depth - 1);
+		else if (depth === 0 && ch === ':') {
+			if (s[i + 1] !== '=') { colonIdx = i; break; }
+		}
+	}
+	const header = colonIdx >= 0 ? s.slice(0, colonIdx) : s;
+	const body = colonIdx >= 0 ? s.slice(colonIdx + 1) : '';
+	// Named hypothesis binders: (...) in header whose type is a proposition (contains ⊆, ∈, =, ∧, ∨, →, ¬, ∀, ∃)
+	const parenBinders = header.match(/\([^()]+\)/g) || [];
+	const namedHypBinders = parenBinders.some((b) => /[⊆∈=∧∨→¬∀∃]/.test(b));
+	const arrowStyleHyps = /→/.test(body);
+	const hasExplicitVarBinders = /\{[^}]+\}|\([^()]*:\s*(Type|Set|Prop|Nat|Int|α|β)/.test(header);
+	const autoBoundImplicits = !hasExplicitVarBinders;
+	return {
+		bare_example: bareExample,
+		named_hyp_binders: namedHypBinders,
+		arrow_style_hyps: arrowStyleHyps,
+		auto_bound_implicits: autoBoundImplicits
+	};
+}
+
 let stmt = String(testCase.lean_statement || '').trim();
 stmt = stmt.replace(/:=\s*by\s*$/, '').replace(/:=\s*$/, '').trim();
 if (!/^(@\[[^\]]*\]\s*)*(theorem|lemma|example)\b/.test(stmt)) {
 	stmt = `example : ${stmt}`;
 }
+const statementShape = classifyStatementShape(stmt);
 const proofLines = formatProofLines(String(testCase.english_proof || ''));
 
 const headerLines = [
@@ -274,6 +307,7 @@ if (res.status === 0 && !res.error && !hasSorry && errorBlocks.length === 0) {
 const sentenceCount = sentenceSpans.length;
 let firstErrorPhase = 'none';
 let firstErrorSentenceIdx = -1;
+let sent0FailureKind = 'none';
 let headerOrStmtBlocked = false;
 
 const failedSentenceIndices = new Set();
@@ -313,6 +347,9 @@ if (status !== 'PASS') {
 		if (bi === 0) {
 			firstErrorPhase = phase;
 			firstErrorSentenceIdx = sIdx;
+			if (sIdx === 0) {
+				sent0FailureKind = isParseErrorMsg(eb.message) ? 'parse_error' : classifyMathFailureKind(eb.message);
+			}
 		}
 	}
 	if (errorBlocks.length === 0) {
@@ -355,6 +392,8 @@ process.stdout.write(
 		has_sorry: hasSorry,
 		first_error_phase: firstErrorPhase,
 		first_error_sentence_idx: firstErrorSentenceIdx,
+		sent0_failure_kind: sent0FailureKind,
+		statement_shape: statementShape,
 		sentence_count: sentenceCount,
 		sentences_parsed: sentencesParsed,
 		sentences_verified: sentencesVerified,

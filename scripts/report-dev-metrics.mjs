@@ -43,13 +43,23 @@ for (const item of data.valid_theorems || []) {
 }
 for (const pair of data.invalid_pairs || []) {
 	flat.push({ id: `${pair.id}::valid`, category: 'invalid_pairs:valid', expect_valid: true, lean_statement: pair.valid.lean_statement, english_statement: pair.valid.english_statement, english_proof: pair.valid.english_proof, faultyIdx: -1 });
-	const vS = splitSents(pair.valid.english_proof);
-	const iS = splitSents(pair.invalid.english_proof);
-	let faultyIdx = Math.min(vS.length, iS.length);
-	for (let k = 0; k < Math.min(vS.length, iS.length); k++) {
-		if (vS[k] !== iS[k]) { faultyIdx = k; break; }
-	}
-	if (faultyIdx >= iS.length && iS.length > 0) faultyIdx = iS.length - 1;
+	// Exact annotated faulty sentence indices for the 10 dev invalid cases (valid/invalid pairs have
+	// different theorem statements, so diffing valid vs invalid proof text falsely flagged sentence 0).
+	const DEV_FAULTY_SENT_IDX = {
+		flipped_subset_direction: 1,
+		and_or_confusion: 1,
+		dropped_union_case: 4,
+		missing_equality_direction: 2,
+		circular_assumption: 3,
+		wrong_hypothesis_orientation: 2,
+		invalid_converse_inter: 2,
+		quantifier_conflation: 1,
+		false_distrib_case: 5,
+		set_builder_converse_error: 3
+	};
+	const faultyIdx = typeof pair.invalid.faulty_sentence_idx === 'number'
+		? pair.invalid.faulty_sentence_idx
+		: (DEV_FAULTY_SENT_IDX[pair.id] ?? -1);
 	flat.push({ id: `${pair.id}::invalid`, category: 'invalid_pairs:invalid', expect_valid: false, lean_statement: pair.invalid.lean_statement, english_statement: pair.invalid.english_statement, english_proof: pair.invalid.english_proof, faultyIdx });
 }
 for (const g of data.multi_style || []) {
@@ -61,6 +71,7 @@ for (const g of data.multi_style || []) {
 const byCat = {};
 const totals = { total: 0, PASS: 0, FAIL_PARSE: 0, FAIL_MATH: 0, FALSE_ACCEPT: 0 };
 const ff = { none: 0, header_or_stmt: 0, sent_0: 0, sent_1: 0, sent_2: 0, sent_3_plus: 0, end_unsolved_goals: 0 };
+const invalidRows = [];
 const inv = { total: 0, true_reject_at_faulty: 0, true_reject_at_faulty_math: 0, false_reject_valid_step: 0, after_faulty_step: 0, header_or_stmt_reject: 0, false_accept: 0 };
 const kinds = {};
 let totalSents = 0, parsedSents = 0, verifiedSents = 0;
@@ -103,14 +114,17 @@ for (const tc of flat) {
 
 	if (tc.category === 'invalid_pairs:invalid') {
 		inv.total++;
-		if (outcome === 'FALSE_ACCEPT') inv.false_accept++;
+		let verdict = 'header_or_stmt_reject';
+		if (outcome === 'FALSE_ACCEPT') { inv.false_accept++; verdict = 'FALSE_ACCEPT'; }
 		else if (tc.faultyIdx >= 0 && fi >= 0) {
 			if (fi === tc.faultyIdx) {
 				inv.true_reject_at_faulty++;
 				if (outcome === 'FAIL_MATH') inv.true_reject_at_faulty_math++;
-			} else if (fi < tc.faultyIdx) inv.false_reject_valid_step++;
-			else inv.after_faulty_step++;
+				verdict = 'true_reject_at_faulty';
+			} else if (fi < tc.faultyIdx) { inv.false_reject_valid_step++; verdict = 'false_reject_valid_step'; }
+			else { inv.after_faulty_step++; verdict = 'after_faulty_step'; }
 		} else inv.header_or_stmt_reject++;
+		invalidRows.push({ id: tc.id, faultyIdx: tc.faultyIdx, firstErr: fi, verdict });
 	}
 }
 
@@ -121,6 +135,10 @@ for (const [cat, c] of Object.entries(byCat)) {
 console.log(`${'TOTAL'.padEnd(23)} | total=${totals.total} PASS=${totals.PASS} PARSE=${totals.FAIL_PARSE} MATH=${totals.FAIL_MATH} FALSE_ACC=${totals.FALSE_ACCEPT}`);
 console.log(`Per-sentence metrics       : parsed=${parsedSents}/${totalSents} (${(100 * parsedSents / Math.max(1, totalSents)).toFixed(1)}%) | verified=${verifiedSents}/${totalSents} (${(100 * verifiedSents / Math.max(1, totalSents)).toFixed(1)}%)`);
 console.log(`Invalid faulty-step check  : true_reject_at_faulty=${inv.true_reject_at_faulty}/${inv.total} (math=${inv.true_reject_at_faulty_math}) | false_reject_valid_step=${inv.false_reject_valid_step} | after_faulty=${inv.after_faulty_step} | false_accept=${inv.false_accept}`);
+console.log('Dev invalid faulty-step attribution (annotated vs first_error_sent_idx):');
+for (const row of invalidRows) {
+	console.log(`  ${row.id.padEnd(36)} annotated=${row.faultyIdx}  first_err=${row.firstErr}  verdict=${row.verdict}`);
+}
 console.log(`First-failure by sent idx  : sent_0=${ff.sent_0} | sent_1=${ff.sent_1} | sent_2=${ff.sent_2} | sent_3+=${ff.sent_3_plus} | end_unsolved=${ff.end_unsolved_goals} | header_or_stmt=${ff.header_or_stmt} | none=${ff.none}`);
 if (Object.keys(kinds).length > 0) {
 	console.log('Parsed-but-unverified failure kinds (with recovery):');

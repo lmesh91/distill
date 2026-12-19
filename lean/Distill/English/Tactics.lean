@@ -322,24 +322,77 @@ private def applyRegisteredExt (g : MVarId) : TacticM (Option (List MVarId)) := 
       restoreState s
   return none
 
+/-- If the current goal is an equality, apply registered `@[distill_ext]` and return the updated goal and WHNF target. -/
+private def unfoldEqViaExt (g : MVarId) (targetWhnf : Expr) : TacticM (MVarId × Expr) := do
+  if targetWhnf.isAppOfArity ``Eq 3 then
+    match ← applyRegisteredExt g with
+    | some subgoals =>
+      replaceMainGoal subgoals
+      let g0 ← getMainGoal
+      return (g0, ← g0.withContext (whnf (← g0.getType)))
+    | none => return (g, targetWhnf)
+  return (g, targetWhnf)
+
+/-- Introduce leading non-dependent `Prop` implications (`P → Q → ...`) when a proof step
+(e.g. `Let x ∈ A.` or `We show both inclusions.`) directly targets the conclusion of an arrow-style statement. -/
+private partial def introLeadingPropArrows : TacticM Unit := do
+  if (← getGoals).isEmpty then return ()
+  let g ← getMainGoal
+  let shouldIntro ← g.withContext do
+    let tw ← whnf (← g.getType)
+    if tw.isArrow then isProp tw.bindingDomain! else pure false
+  if shouldIntro then
+    let hName ← g.withContext (mkFreshHypName "h")
+    let (_, g') ← g.intro hName
+    replaceMainGoal [g']
+    recordLeanTactic s!"intro {hName}"
+    introLeadingPropArrows
+
+/-- Introduce leading ambient `∀` binders (`Type*`, `Set _`, `_ → Prop`) when a statement uses `example : ∀ ...`. -/
+private partial def introLeadingAmbientBinders : TacticM Unit := do
+  if (← getGoals).isEmpty then return ()
+  let g ← getMainGoal
+  let name? ← g.withContext do
+    let tw ← whnf (← g.getType)
+    if tw.isForall && !tw.isArrow then
+      let dom ← whnf tw.bindingDomain!
+      let isAmbient := dom.isSort || (dom.getAppFn.constName? == some `Distill.Set || dom.getAppFn.constName? == some `Set) ||
+        (dom.isForall && (dom.bindingBody!.isProp || dom.bindingBody!.isSort))
+      if isAmbient then pure (some tw.bindingName!) else pure none
+    else pure none
+  if let some nm := name? then
+    let (_, g') ← g.intro nm
+    replaceMainGoal [g']
+    recordLeanTactic s!"intro {nm}"
+    introLeadingAmbientBinders
+
+/-- Check whether `expected` already holds as a local hypothesis (or a conjunct of one). -/
+private partial def matchExprInHyp (hypTy expected : Expr) : MetaM Bool := do
+  if ← isDefEq hypTy expected then return true
+  let hw ← whnf hypTy
+  if hw.isAppOfArity ``And 2 then
+    if ← matchExprInHyp hw.appFn!.appArg! expected then return true
+    return ← matchExprInHyp hw.appArg! expected
+  return false
+
+private def hasFactInContext (expected : Expr) : TacticM Bool := withMainContext do
+  let lctx ← getLCtx
+  for d in lctx.decls.toList.reverse.filterMap id do
+    if !d.isImplementationDetail then
+      if ← matchExprInHyp d.type expected then return true
+  return false
+
 /-- Shared membership introduction helper (`Let x ∈ C.`, `Let x be an arbitrary element of C.`, etc.).
 Handles both introducing a new element from a `∀ x, x ∈ S → ...` goal AND unpacking an existing
 `∃ x, x ∈ S` hypothesis when `Fix such a witness x ∈ A` is used. -/
 private def introMemCore (xId : Ident) (setTerm : TSyntax `term) (allowExistsElim : Bool := false) :
-    TacticM Unit :=
+    TacticM Unit := do
+  introLeadingAmbientBinders
+  introLeadingPropArrows
   withMainContext do
     let g ← getMainGoal
     let target ← g.getType
-    let targetWhnf ← whnf target
-    let (g, targetWhnf) ←
-      if targetWhnf.isAppOfArity ``Eq 3 then
-        match ← applyRegisteredExt g with
-        | some subgoals =>
-          replaceMainGoal subgoals
-          let g0 ← getMainGoal
-          pure (g0, ← g0.withContext (whnf (← g0.getType)))
-        | none => pure (g, targetWhnf)
-      else pure (g, targetWhnf)
+    let (g, targetWhnf) ← unfoldEqViaExt g (← whnf target)
     if targetWhnf.isForall then
       if !target.isForall && !target.isAppOfArity ``Eq 3 then
         let env ← getEnv
@@ -589,6 +642,8 @@ private def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
       return ()
     else
       throwError "no goals to be solved"
+  introLeadingAmbientBinders
+  if !factStxs.isEmpty then introLeadingPropArrows
   withMainContext do
     let savedMsgs := (← getThe Core.State).messages
     let (resolvedFacts, claimType) ←
@@ -643,21 +698,16 @@ Returns the newly introduced `FVarId` when an `intro` occurred so `dcAssume` can
 without scanning unrelated local hypotheses. -/
 private partial def assumeOneProp (item : Syntax) (expected : Expr) : TacticM (Option FVarId) := withMainContext do
   let g ← getMainGoal
-  let t ← g.getType
-  let tWhnf ← whnf t
+  let tWhnf ← whnf (← g.getType)
+  let expWhnf ← whnf expected
   if !tWhnf.isArrow then
-    -- If `expected` is a conjunction, recursively check/split each conjunct
-    let expWhnf ← whnf expected
     if expWhnf.isAppOfArity ``And 2 then
       let _ ← assumeOneProp item expWhnf.appFn!.appArg!
       let _ ← assumeOneProp item expWhnf.appArg!
       return none
-    -- Otherwise check if it's an `Or` branch or an established local hypothesis
-    if ← enterOrBranch expected then
-      return none
-    let _ ← resolveCitedFact item (allowRfl := false)
-    return none
-  -- Goal is an implication `dom → body`
+    if ← enterOrBranch expected then return none
+    if ← hasFactInContext expected then return none
+    throwErrorAt item "cited fact '{← ppExpr expected}' is not established in the current proof context"
   let dom := tWhnf.bindingDomain!
   if ← isDefEq dom expected then
     let hypName ← mkFreshHypName "h"
@@ -665,16 +715,24 @@ private partial def assumeOneProp (item : Syntax) (expected : Expr) : TacticM (O
     replaceMainGoal [g']
     recordLeanTactic s!"intro {hypName}"
     return some fv
-  -- If `expected` is a conjunction `P ∧ Q`, introduce `P` then `Q` across nested arrows `P → Q → ...`
-  let expWhnf ← whnf expected
   if expWhnf.isAppOfArity ``And 2 then
-    let _ ← assumeOneProp item expWhnf.appFn!.appArg!
-    let _ ← assumeOneProp item expWhnf.appArg!
+    let lhs := expWhnf.appFn!.appArg!
+    let rhs := expWhnf.appArg!
+    if ← isDefEq dom rhs then
+      let _ ← assumeOneProp item rhs
+      let _ ← assumeOneProp item lhs
+    else
+      let _ ← assumeOneProp item lhs
+      let _ ← assumeOneProp item rhs
     return none
+  if ← hasFactInContext expected then return none
   throwErrorAt item "expected assumption '{← ppExpr dom}', but proof wrote '{← ppExpr expected}'"
 
 /-- Helper to split a goal via registered `@[distill_ext]` (for `=`) or `Iff.intro` (for `↔`). -/
-private def splitGoalExtOrIff : TacticM Unit := withMainContext do
+private def splitGoalExtOrIff : TacticM Unit := do
+  introLeadingAmbientBinders
+  introLeadingPropArrows
+  withMainContext do
   let g ← getMainGoal
   let tgtWhnf ← whnf (← g.getType)
   if tgtWhnf.isAppOfArity ``Eq 3 then
@@ -782,15 +840,7 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
           let g ← getMainGoal
           let target ← g.getType
           let targetWhnf ← whnf target
-          let (g, targetWhnf) ←
-            if targetWhnf.isAppOfArity ``Eq 3 then
-              match ← applyRegisteredExt g with
-              | some subgoals =>
-                replaceMainGoal subgoals
-                let g0 ← getMainGoal
-                pure (g0, ← g0.withContext (whnf (← g0.getType)))
-              | none => pure (g, targetWhnf)
-            else pure (g, targetWhnf)
+          let (g, targetWhnf) ← unfoldEqViaExt g targetWhnf
           if !targetWhnf.isForall then
             throwError "cannot introduce '{xId.getId}': current goal '{← ppExpr target}' is not universally quantified"
           let tyStx := tail[1]
@@ -809,15 +859,7 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
           let propStx := tail[tail.getNumArgs - 1]
           let target ← g.getType
           let targetWhnf ← whnf target
-          let (g, targetWhnf) ←
-            if targetWhnf.isAppOfArity ``Eq 3 then
-              match ← applyRegisteredExt g with
-              | some subgoals =>
-                replaceMainGoal subgoals
-                let g0 ← getMainGoal
-                pure (g0, ← g0.withContext (whnf (← g0.getType)))
-              | none => pure (g, targetWhnf)
-            else pure (g, targetWhnf)
+          let (g, targetWhnf) ← unfoldEqViaExt g targetWhnf
           if targetWhnf.isForall then
             let savedIntro ← saveState
             try
@@ -880,15 +922,7 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
       let g ← getMainGoal
       let target ← g.getType
       let targetWhnf ← whnf target
-      let (g, targetWhnf) ←
-        if targetWhnf.isAppOfArity ``Eq 3 then
-          match ← applyRegisteredExt g with
-          | some subgoals =>
-            replaceMainGoal subgoals
-            let g0 ← getMainGoal
-            pure (g0, ← g0.withContext (whnf (← g0.getType)))
-          | none => pure (g, targetWhnf)
-        else pure (g, targetWhnf)
+      let (g, targetWhnf) ← unfoldEqViaExt g targetWhnf
       if targetWhnf.isForall then
         let (_, g') ← g.intro xId.getId
         replaceMainGoal [g']
@@ -896,6 +930,7 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
       else
         throwError "cannot introduce '{xId.getId}': goal '{← ppExpr targetWhnf}' is not universally quantified"
   else if c.isOfKind ``dcAssume then
+    introLeadingAmbientBinders
     let isContra := !c[1].isNone && c[1][0].isOfKind ``damForContra
     let propStx := c[4]
     let termStx ← distillPropToTerm propStx
@@ -995,6 +1030,8 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
     for fu in followUps do
       elabClause fu .none
   else if c.isOfKind ``dcSplitGoal then
+    introLeadingAmbientBinders
+    introLeadingPropArrows
     withMainContext do
       let g ← getMainGoal
       let tgtWhnf ← whnf (← g.getType)
@@ -1030,34 +1067,18 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
             let ty ← whnf d.type
             if let some (proj, path) ← findOrProj (mkFVar d.fvarId) ty 6 then
               let hCase ← mkFreshHypName "hcase"
-              if path.isEmpty then
-                let subgoals ← g.cases d.fvarId #[
-                  { explicit := true, varNames := [hCase] },
-                  { explicit := true, varNames := [hCase] }
-                ]
-                replaceMainGoal (subgoals.toList.map (·.mvarId))
-                recordLeanTactic s!"cases {d.userName} <;> rename_i {hCase}"
-                recordImplicitDetail "split"
-                  s!"Split disjunction {d.userName} into two cases."
-                  s!"cases {d.userName} <;> rename_i {hCase}"
-                didSplit := true
-                break
-              else
-                let projTy ← inferType proj
-                let hOr ← mkFreshHypName "hor"
-                let g1 ← g.assert hOr projTy proj
-                let (fOr, g2) ← g1.intro1P
-                let subgoals ← g2.cases fOr #[
-                  { explicit := true, varNames := [hCase] },
-                  { explicit := true, varNames := [hCase] }
-                ]
-                replaceMainGoal (subgoals.toList.map (·.mvarId))
-                recordLeanTactic s!"cases {d.userName}{path} <;> rename_i {hCase}"
-                recordImplicitDetail "split"
-                  s!"Split disjunction {d.userName}{path} into two cases."
-                  s!"cases {d.userName}{path} <;> rename_i {hCase}"
-                didSplit := true
-                break
+              let (gTarget, fTarget) ←
+                if path.isEmpty then pure (g, d.fvarId)
+                else
+                  let g1 ← g.assert (← mkFreshHypName "hor") (← inferType proj) proj
+                  let (fOr, g2) ← g1.intro1P
+                  pure (g2, fOr)
+              let subgoals ← gTarget.cases fTarget #[{ explicit := true, varNames := [hCase] }, { explicit := true, varNames := [hCase] }]
+              replaceMainGoal (subgoals.toList.map (·.mvarId))
+              recordLeanTactic s!"cases {d.userName}{path} <;> rename_i {hCase}"
+              recordImplicitDetail "split" s!"Split disjunction {d.userName}{path} into two cases." s!"cases {d.userName}{path} <;> rename_i {hCase}"
+              didSplit := true
+              break
         if !didSplit then
           throwError "cannot split goal '{← ppExpr tgtWhnf}'"
   else if c.isOfKind ``dcIfThen then
@@ -1530,32 +1551,104 @@ private def extractSentClaimProp? (body : Syntax) : Option Syntax :=
   else
     none
 
+/-- Assert a hypothesis `ty` via `mkSorry` during error recovery so later sentences see it while blocking verification. -/
+private partial def admitHypInRecovery (ty : Expr) (baseName : String := "hadm") (splitAnd : Bool := false) : TacticM Unit := do
+  if (← getGoals).isEmpty then return ()
+  let g ← getMainGoal
+  let tyW ← g.withContext (whnf ty)
+  if splitAnd && tyW.isAppOfArity ``And 2 then
+    admitHypInRecovery tyW.appFn!.appArg! baseName true
+    admitHypInRecovery tyW.appArg! baseName true
+    return ()
+  let hypName ← g.withContext (mkFreshHypName baseName)
+  let tyStr ← g.withContext (ppExprOneLine ty)
+  let sPf ← g.withContext (mkSorry ty (synthetic := true))
+  let g1 ← g.assert hypName ty sPf
+  let (_, g2) ← g1.intro1P
+  replaceMainGoal [g2]
+  recordLeanTactic s!"have {hypName} : {tyStr} := sorry -- admitted after error"
+
+/-- Admit a variable `xId` (and optional membership `xId ∈ setTerm` or witness `prop`) during error recovery. -/
+private def admitIntroVarInRecovery (xId : Ident) (setTerm? : Option (TSyntax `term))
+    (tyStx? : Option Syntax) (witnessProp? : Option Syntax := none) : TacticM Unit := do
+  if (← getGoals).isEmpty then return ()
+  let g ← getMainGoal
+  let alreadyInCtx ← g.withContext do return (← getLCtx).findFromUserName? xId.getId |>.isSome
+  if !alreadyInCtx then
+    let varTy? : Option Expr ← g.withContext do
+      if let some st := setTerm? then
+        try
+          let sE ← Tactic.elabTerm st none
+          let sTy ← whnf (← inferType sE)
+          if (sTy.getAppFn.constName? == some `Distill.Set || sTy.getAppFn.constName? == some `Set) && sTy.getAppNumArgs >= 1 then return some sTy.appArg!
+        catch _ => pure ()
+      if let some ts := tyStx? then
+        try return some (← Tactic.elabTerm ts none) catch _ => pure ()
+      for d in (← getLCtx).decls.toList.reverse.filterMap id do
+        if !d.isImplementationDetail then
+          let dt ← whnf d.type
+          if (dt.getAppFn.constName? == some `Distill.Set || dt.getAppFn.constName? == some `Set) && dt.getAppNumArgs >= 1 then return some dt.appArg!
+          if dt.isSort then return some (mkFVar d.fvarId)
+      return none
+    if let some varTy := varTy? then
+      let tyStr ← g.withContext (ppExprOneLine varTy)
+      let sPf ← g.withContext (mkSorry varTy (synthetic := true))
+      let g1 ← g.assert xId.getId varTy sPf
+      let (_, g2) ← g1.intro1P
+      replaceMainGoal [g2]
+      recordLeanTactic s!"have {xId.getId} : {tyStr} := sorry -- admitted after error"
+  if let some st := setTerm? then
+    let memTerm ← `($xId ∈ $st)
+    let memTy ← (← getMainGoal).withContext (Tactic.elabTermEnsuringType memTerm (mkSort Level.zero))
+    admitHypInRecovery memTy s!"h{xId.getId}"
+  if let some wp := witnessProp? then
+    let wTy ← elabDistillProp wp
+    admitHypInRecovery wTy s!"h{xId.getId}" (splitAnd := true)
+
 /-- Sentence-level error recovery after a sentence fails elaboration:
-if the sentence states a claim whose type elaborates in the current context, admit that claim
-via `mkSorry` (closing the current goal if defeq, or asserting it as a local hypothesis) and
-record `sorry -- admitted after error` for Lean view. Otherwise keep the current proof state
-unchanged so subsequent sentences can still be checked. -/
+admit a failed claim (closing the goal if defeq, or asserting it) or perform an admitted
+introduction (for failed `Let`/`Suppose`/`Assume` sentences) via `mkSorry`, recording
+`sorry -- admitted after error`. Otherwise preserve the current proof state. -/
 private def recoverAfterSentenceError (body : Syntax) : TacticM Unit := do
-  let some propStx := extractSentClaimProp? body | return ()
   if (← getGoals).isEmpty then return ()
   let saved ← saveState
   try
-    let claimType ← elabDistillProp propStx
-    let g ← getMainGoal
-    let target ← g.withContext g.getType
-    if ← g.withContext (isDefEq claimType target) then
-      let sPf ← g.withContext (mkSorry target (synthetic := true))
-      g.assign sPf
-      setGoals (← getGoals).tail!
-      recordLeanTactic "sorry -- admitted after error"
-    else
-      let hypName ← g.withContext (mkFreshHypName "hadm")
-      let tyStr ← g.withContext (ppExprOneLine claimType)
-      let sPf ← g.withContext (mkSorry claimType (synthetic := true))
-      let g1 ← g.assert hypName claimType sPf
-      let (_, g2) ← g1.intro1P
-      replaceMainGoal [g2]
-      recordLeanTactic s!"have {hypName} : {tyStr} := sorry -- admitted after error"
+    if let some propStx := extractSentClaimProp? body then
+      let claimType ← elabDistillProp propStx
+      let g ← getMainGoal
+      let target ← g.withContext g.getType
+      if ← g.withContext (isDefEq claimType target) then
+        let sPf ← g.withContext (mkSorry target (synthetic := true))
+        g.assign sPf
+        setGoals (← getGoals).tail!
+        recordLeanTactic "sorry -- admitted after error"
+      else
+        admitHypInRecovery claimType
+      return ()
+    let b := if body.isOfKind choiceKind && body.getNumArgs > 0 then
+      body.getArgs.find? (·.isOfKind ``dsbPrefixed) |>.getD body[0] else body
+    let rawC := if b.isOfKind ``dsbPrefixed then b[1] else if b.isOfKind ``dsbPlain then b[0] else b
+    let c := if rawC.isOfKind choiceKind && rawC.getNumArgs > 0 then rawC[0] else rawC
+    if c.isOfKind ``dcLetMem then
+      admitIntroVarInRecovery ⟨c[2]⟩ (some ⟨c[4]⟩) none
+    else if c.isOfKind ``dcLetVar then
+      let xId : Ident := ⟨c[2]⟩
+      let opt := c[3]
+      if !opt.isNone then
+        let rt := opt[0]
+        let tail := if rt.isOfKind choiceKind && rt.getNumArgs > 0 then
+          (rt.getArgs.find? (·.isOfKind ``dltWitness)).getD rt[0] else rt
+        if tail.isOfKind ``dltTyped then admitIntroVarInRecovery xId none (some tail[1])
+        else if tail.isOfKind ``dltElement && tail.getNumArgs >= 5 && !tail[4].isNone then
+          admitIntroVarInRecovery xId (some ⟨tail[4][1]⟩) none
+        else if tail.isOfKind ``dltWitness then
+          admitIntroVarInRecovery xId none none (some tail[tail.getNumArgs - 1])
+        else admitIntroVarInRecovery xId none none
+      else admitIntroVarInRecovery xId none none
+    else if c.isOfKind ``dcAssume then
+      introLeadingAmbientBinders
+      let hypTy ← elabDistillProp c[4]
+      admitHypInRecovery hypTy "hadm" (splitAnd := true)
   catch _ =>
     restoreState saved
 

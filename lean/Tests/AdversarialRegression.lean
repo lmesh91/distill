@@ -473,6 +473,51 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
     if decl.verification.status == .verified then
       throwError "FAIL R7.2 recovered proof with parse error must NEVER be marked verified!"
 
+  -- === Round 8 Regression Checks: Intro recovery + arrow/named-binder Suppose ===
+  -- 8.1 Failed introduction sentence (`Let x ∈ D.` on `A ⊆ B`) admits `x` and `x ∈ D` with `sorry -- admitted`,
+  --     so subsequent `Then x ∈ D.` verifies in the recovered context while `✓ Verified` is withheld.
+  let recIntroSrc := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "theorem r8_rec_intro {α : Type} (A B D : Set α) : A ⊆ B := by",
+    "  Let x ∈ D.",
+    "  Then x ∈ D.",
+    "  Then x ∈ B."
+  ]
+  let (recIntroInsp, recIntroMsgs) ← elabAndInspect recIntroSrc "r8_rec_intro.lean"
+  let recIntroErrs := recIntroMsgs.toList.filter (·.severity == .error)
+  -- Expect error on line 3 (`Let x ∈ D.`) and line 5 (`Then x ∈ B.`), NOT on line 4 (`Then x ∈ D.`)!
+  let errLinesR8 := recIntroErrs.map (·.pos.line)
+  if errLinesR8.contains 4 then
+    throwError s!"FAIL R8.1 line 4 ('Then x ∈ D.') should verify in recovered intro context, got error lines: {errLinesR8}"
+  if !errLinesR8.contains 3 then
+    throwError s!"FAIL R8.1 line 3 ('Let x ∈ D.') must report an error, got error lines: {errLinesR8}"
+  if let some decl := recIntroInsp.declarations[0]? then
+    if decl.verification.status == .verified then
+      throwError "FAIL R8.1 recovered intro proof must NEVER be marked verified!"
+    let hasAdmIntro := decl.steps.any (fun st => st.admitted && hasSub (st.leanSource?.getD "") "sorry -- admitted")
+    if !hasAdmIntro then
+      throwError "FAIL R8.1 expected admitted intro step with 'sorry -- admitted'"
+
+  -- 8.2 `Suppose P and Q.` introduces on arrow-style goals AND restates when already in context
+  let arrowSupposeSrc := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "example : ∀ {α : Type} (A B C : Set α), A ⊆ B → B ⊆ C → A ⊆ C := by",
+    "  Suppose A ⊆ B and B ⊆ C.",
+    "  Let x ∈ A.",
+    "  Then x ∈ B.",
+    "  Therefore x ∈ C.",
+    "theorem r8_restate {α : Type} (A B C : Set α) (h1 : A ⊆ B) (h2 : B ⊆ C) : A ⊆ C := by",
+    "  Suppose A ⊆ B and B ⊆ C.",
+    "  Let x ∈ A.",
+    "  Then x ∈ B.",
+    "  Therefore x ∈ C."
+  ]
+  let (_, arrowMsgs) ← elabAndInspect arrowSupposeSrc "r8_suppose.lean"
+  let arrowErrs := arrowMsgs.toList.filter (·.severity == .error)
+  if !arrowErrs.isEmpty then
+    let es ← arrowErrs.mapM (·.toString)
+    throwError s!"FAIL R8.2 arrow + restate Suppose failed with errors: {es}"
+
   IO.println "ADVERSARIAL SOUNDNESS REGRESSION PASSED: all false claims rejected and Round 1 + Round 2 + Round 3 regressions verified!"
 
 end Distill.Tests.AdversarialRegression
