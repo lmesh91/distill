@@ -1,3 +1,5 @@
+import { latexToUnicode } from '$lib/editor/notationRegistry';
+export { latexToUnicode };
 import type {
 	DocumentInspection,
 	InteractiveDecl,
@@ -14,42 +16,6 @@ export type ProjectedDocument = {
 	/** Total number of expandable implicit details across all steps in the inspection. */
 	implicitDetailCount: number;
 };
-
-const LATEX_TO_UNICODE: Array<[RegExp, string]> = [
-	[/\\subseteq\b/g, '⊆'],
-	[/\\supseteq\b/g, '⊇'],
-	[/\\notin\b/g, '∉'],
-	[/\\in\b/g, '∈'],
-	[/\\cap\b/g, '∩'],
-	[/\\cup\b/g, '∪'],
-	[/\\land\b/g, '∧'],
-	[/\\lor\b/g, '∨'],
-	[/\\leftrightarrow\b/g, '↔'],
-	[/\\to\b/g, '→'],
-	[/\\forall\b/g, '∀'],
-	[/\\exists\b/g, '∃'],
-	[/\\neg\b/g, '¬'],
-	[/\\neq\b/g, '≠'],
-	[/\\le\b/g, '≤'],
-	[/\\ge\b/g, '≥'],
-	[/\\emptyset\b/g, '∅'],
-	[/\\setminus\b/g, '\\'],
-	[/\\alpha\b/g, 'α'],
-	[/\\beta\b/g, 'β'],
-	[/\\gamma\b/g, 'γ'],
-	[/\\langle\b/g, '⟨'],
-	[/\\rangle\b/g, '⟩'],
-	[/\\\{/g, '{'],
-	[/\\\}/g, '}']
-];
-
-export function latexToUnicode(src: string): string {
-	let out = src;
-	for (const [re, rep] of LATEX_TO_UNICODE) {
-		out = out.replace(re, rep);
-	}
-	return out.replace(/\s+/g, ' ').trim();
-}
 
 export function renderTextPartsPlain(parts: TextPart[]): string {
 	return parts
@@ -192,7 +158,10 @@ export function projectLeanDocument(
 			sourceLineToLine.set(decl.span.startLine, lines.length - 1);
 		}
 
-		if (decl.steps.length === 0) {
+		const isNonProof = decl.role === 'definition' || decl.role === 'structure' || decl.role === 'inductive';
+		if (isNonProof) {
+			continue;
+		} else if (decl.steps.length === 0) {
 			// Term-mode or empty proof fallback: keep original body lines if any
 			const bodySlice = srcLines.slice(decl.span.startLine + 1, decl.span.endLine + 1);
 			for (let idx = 0; idx < bodySlice.length; idx++) {
@@ -287,9 +256,12 @@ export function projectEnglishDocument(
 		if (!sourceLineToLine.has(decl.span.startLine)) {
 			sourceLineToLine.set(decl.span.startLine, lines.length - 1);
 		}
-		lineToSourceLine.set(lines.length, decl.span.startLine);
-		lines.push('proof');
-		emitSteps(decl.steps, 0);
+		const isNonProof = decl.role === 'definition' || decl.role === 'structure' || decl.role === 'inductive';
+		if (!isNonProof) {
+			lineToSourceLine.set(lines.length, decl.span.startLine);
+			lines.push('proof');
+			emitSteps(decl.steps, 0);
+		}
 	}
 
 	return {

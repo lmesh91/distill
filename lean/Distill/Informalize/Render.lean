@@ -54,6 +54,14 @@ def constHoverInfo (kind : AtomKind) (title : String) (declName : Name) : MetaM 
         summary? := some s!"Theorem: ${tyStr}$"
     | _ =>
       sig? := some s!"{declName} : {tyStr}"
+  let nots := getNotationsForDecl env declName
+  if !nots.isEmpty then
+    let notDesc := String.intercalate ", " (nots.toList.map fun n =>
+        if n.symbol.isEmpty then s!"LaTeX `{n.latex}`"
+        else s!"`{n.symbol}` (LaTeX `{n.latex}`)")
+    summary? := match summary? with
+      | some base => some s!"{base} · Notation: {notDesc}"
+      | none => some s!"Notation: {notDesc}"
   return {
     kind
     title
@@ -125,7 +133,7 @@ private def joinRichTextAnd (items : List RichText) : RichText :=
 /-- Render a theorem's statement into BOTH:
 1. Rich UI `RichText` (with hoverable atoms and math spans)
 2. Canonical `Distill.English` statement lines (`Let ... be [a] set[s].\nSuppose that ... .\nThen ... .`) -/
-def renderStatement (declName : Name) (declType : Expr) : MetaM (RichText × String) := do
+def renderStatement (declName : Name) (declType : Expr) (role : String := "theorem") : MetaM (RichText × String) := do
   let env ← getEnv
   forallTelescope declType fun fvars body => do
     let mut namedGroups : Array (Name × String × Array String) := #[]
@@ -189,11 +197,16 @@ def renderStatement (declName : Name) (declType : Expr) : MetaM (RichText × Str
     engLines := engLines.push s!"  Then {bodyStr}."
     let fallbackTitle := (declName.getString!).replace "_" " "
     let title := (findByDecl? env declName).map (·.phrase) |>.getD fallbackTitle
-    let engHeader := s!"distill theorem {title}\n" ++ String.intercalate "\n" engLines.toList
+    let engHeader :=
+      if role == "example" then
+        "distill example\n" ++ String.intercalate "\n" engLines.toList
+      else
+        let kw := if role == "lemma" then "lemma" else "theorem"
+        s!"distill {kw} {title}\n" ++ String.intercalate "\n" engLines.toList
     return (uiParts, engHeader)
 
 /-- Render a theorem's Lean signature as a regular Lean `theorem ... := by` header. -/
-def renderLeanHeader (declName : Name) (declType : Expr) (title? : Option String := none) : MetaM String := do
+def renderLeanHeader (declName : Name) (declType : Expr) (title? : Option String := none) (role : String := "theorem") : MetaM String := do
   -- Count leading named or dependent binders; preserve trailing non-dependent arrows (`P → Q`) in the goal.
   let rec countExplicitBinders : Expr → Nat
     | .forallE n _ b _ =>
@@ -216,7 +229,150 @@ def renderLeanHeader (declName : Name) (declType : Expr) (title? : Option String
       | some t => s!"@[distill_name {t}]\n"
       | none => ""
     let binderStr := if binders.isEmpty then "" else " " ++ String.intercalate " " binders.toList
-    return s!"{attrLine}theorem {declName}{binderStr} : {bodyStr} := by"
+    if role == "example" then
+      return s!"example{binderStr} : {bodyStr} := by"
+    else
+      return s!"{attrLine}theorem {declName}{binderStr} : {bodyStr} := by"
+
+/-- Format attached `NotationEntry` lines for canonical `Distill.English` declarations. -/
+private def formatEnglishNotationLines (nots : Array NotationEntry) : Array String :=
+  nots.map fun n =>
+    let escSym := n.symbol.replace "\\" "\\\\"
+    let latexPart := if n.isTemplate || n.latex != deriveDefaultLatex n.symbol then s!" in LaTeX \"{n.latex}\"" else ""
+    if n.symbol.isEmpty then
+      s!"  LaTeX \"{n.latex}\""
+    else if n.fixity == "prefix" then
+      s!"  prefix notation \"{escSym}\"{latexPart}"
+    else if n.fixity == "postfix" then
+      s!"  postfix notation \"{escSym}\"{latexPart}"
+    else if n.fixity == "constant" then
+      s!"  symbol \"{escSym}\"{latexPart}"
+    else
+      s!"  notation \"{escSym}\"{latexPart}"
+
+/-- Format attached `NotationEntry` lines for Lean declarations. -/
+private def formatLeanNotationLines (declName : Name) (nots : Array NotationEntry) : Array String := Id.run do
+  let mut out : Array String := #[]
+  for n in nots do
+    if !n.symbol.isEmpty then
+      let escSym := n.symbol.replace "\\" "\\\\"
+      if n.fixity == "prefix" then
+        out := out.push s!"prefix:{n.precedence} \"{escSym}\" => {declName}"
+      else if n.fixity == "postfix" then
+        out := out.push s!"postfix:{n.precedence} \"{escSym}\" => {declName}"
+      else if n.fixity == "constant" then
+        out := out.push s!"notation \"{escSym}\" => {declName}"
+      else
+        out := out.push s!"infixl:{n.precedence} \" {escSym} \" => {declName}"
+    if n.isTemplate || n.symbol.isEmpty || n.latex != deriveDefaultLatex n.symbol then
+      let escLatex := n.latex.replace "\\" "\\\\"
+      out := out.push s!"attribute [distill_latex \"{escLatex}\"] {declName}"
+  return out
+
+/-- Render a non-proof declaration (`definition`, `structure`, `inductive`) into:
+`(uiRichText, canonicalEnglishSource, leanSource)`. -/
+def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
+    (title? : Option String) (attachedNotations : Array NotationEntry)
+    (leanText? : Option String := none) : MetaM (RichText × String × String) := do
+  let env ← getEnv
+  let shortTitle := title?.getD declName.toString
+  let notUi : RichText :=
+    if attachedNotations.isEmpty then #[]
+    else
+      let syms := attachedNotations.filterMap fun n =>
+        if n.symbol.isEmpty then none else some n.symbol
+      if syms.isEmpty then #[]
+      else #[.text "  (notation ", .math (String.intercalate ", " syms.toList), .text ")"]
+  let engNotLines := formatEnglishNotationLines attachedNotations
+  let leanNotLines := formatLeanNotationLines declName attachedNotations
+  let attrLine := match title? with
+    | some t => s!"@[distill_name {t}]\n"
+    | none => ""
+
+  match env.find? declName with
+  | some (.defnInfo di) =>
+    lambdaTelescope di.value fun fvars body => do
+      let mut binders : Array String := #[]
+      for fv in fvars do
+        let ldecl ← fv.fvarId!.getDecl
+        let nm := toString ldecl.userName.eraseMacroScopes
+        let tyStr ← ppExprClean (← instantiateMVars ldecl.type)
+        if ldecl.binderInfo.isImplicit || ldecl.type.isSort then
+          binders := binders.push s!"\{{nm} : {tyStr}}"
+        else
+          binders := binders.push s!"({nm} : {tyStr})"
+      let bodyTy ← inferType body
+      let retStr ← ppExprClean (← instantiateMVars bodyTy)
+      let bodyStr ← ppExprClean (← instantiateMVars body)
+      let bStr := if binders.isEmpty then "" else " " ++ String.intercalate " " binders.toList
+      let ui : RichText :=
+        #[.text s!"Define {shortTitle}: ", .math s!"{declName}{bStr} := {bodyStr}"] ++ notUi
+      let engLines := #[s!"distill def {shortTitle}{bStr}"] ++ engNotLines ++ #[s!"  : {retStr} := {bodyStr}"]
+      let eng := String.intercalate "\n" engLines.toList
+      let lean := leanText?.getD (
+        let base := s!"{attrLine}def {declName}{bStr} : {retStr} := {bodyStr}"
+        if leanNotLines.isEmpty then base
+        else base ++ "\n" ++ String.intercalate "\n" leanNotLines.toList)
+      return (ui, eng, lean)
+  | some (.inductInfo ind) =>
+    if role == "structure" || isStructure env declName then
+      let fieldNames := getStructureFields env declName
+      let (paramStr, fieldLines) ← forallBoundedTelescope ind.type (some ind.numParams) fun pfvars _ => do
+        let mut pBinders : Array String := #[]
+        for fv in pfvars do
+          let ldecl ← fv.fvarId!.getDecl
+          let nm := toString ldecl.userName.eraseMacroScopes
+          let tyStr ← ppExprClean (← instantiateMVars ldecl.type)
+          pBinders := pBinders.push s!"({nm} : {tyStr})"
+        let mut fls : Array String := #[]
+        for fn in fieldNames do
+          let projName := declName ++ fn
+          if let some pinfo := env.find? projName then
+            -- Skip numParams + 1 (self) binders from projection type
+            let ftyStr ← forallBoundedTelescope pinfo.type (some (ind.numParams + 1)) fun _ fty =>
+              ppExprClean fty
+            fls := fls.push s!"  {fn} : {ftyStr}"
+        return (String.intercalate " " pBinders.toList, fls)
+      let pPart := if paramStr.isEmpty then "" else s!" {paramStr}"
+      let uiFields := String.intercalate "; " (fieldLines.toList.map (·.trimAscii.toString))
+      let ui : RichText :=
+        #[.text s!"Structure {shortTitle} with fields: ", .math uiFields] ++ notUi
+      let engLines := #[s!"distill structure {shortTitle}{pPart}"] ++ engNotLines ++ #["where"] ++ fieldLines
+      let eng := String.intercalate "\n" engLines.toList
+      let lean := leanText?.getD (
+        let base := s!"{attrLine}structure {declName}{pPart} where\n" ++ String.intercalate "\n" fieldLines.toList
+        if leanNotLines.isEmpty then base
+        else base ++ "\n" ++ String.intercalate "\n" leanNotLines.toList)
+      return (ui, eng, lean)
+    else
+      let (paramStr, ctorLines) ← forallBoundedTelescope ind.type (some ind.numParams) fun pfvars _ => do
+        let mut pBinders : Array String := #[]
+        for fv in pfvars do
+          let ldecl ← fv.fvarId!.getDecl
+          let nm := toString ldecl.userName.eraseMacroScopes
+          let tyStr ← ppExprClean (← instantiateMVars ldecl.type)
+          pBinders := pBinders.push s!"({nm} : {tyStr})"
+        let mut cls : Array String := #[]
+        for cname in ind.ctors do
+          if let some cinfo := env.find? cname then
+            let cShort := cname.getString!
+            let ctyStr ← forallBoundedTelescope cinfo.type (some ind.numParams) fun _ cty =>
+              ppExprClean cty
+            cls := cls.push s!"  | {cShort} : {ctyStr}"
+        return (String.intercalate " " pBinders.toList, cls)
+      let pPart := if paramStr.isEmpty then "" else s!" {paramStr}"
+      let uiCtors := String.intercalate " | " (ctorLines.toList.map (·.trimAscii.toString))
+      let ui : RichText :=
+        #[.text s!"Inductive type {shortTitle}: ", .math uiCtors] ++ notUi
+      let engLines := #[s!"distill inductive {shortTitle}{pPart} where"] ++ ctorLines
+      let eng := String.intercalate "\n" engLines.toList
+      let lean := leanText?.getD (
+        s!"{attrLine}inductive {declName}{pPart} where\n" ++ String.intercalate "\n" ctorLines.toList)
+      return (ui, eng, lean)
+  | _ =>
+    let tyStr ← ppExprClean declType
+    let ui : RichText := #[.text s!"{role.capitalize} {shortTitle}: ", .math tyStr] ++ notUi
+    return (ui, s!"distill def {shortTitle} : {tyStr}", leanText?.getD s!"def {declName} : {tyStr}")
 
 /-- Identify newly introduced local declarations between `lctxBefore` and `lctxAfter`. -/
 private def newlyIntroducedDecls (lctxBefore lctxAfter : LocalContext) : Array LocalDecl := Id.run do

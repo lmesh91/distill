@@ -242,13 +242,24 @@ structure RecordedLeanTactic where
   tactics : Array String
   deriving Inhabited, Repr, BEq, TypeName, FromJson, ToJson
 
-/-- Declaration structure metadata recorded during `distill theorem` elaboration so
-hybrid document boundaries come directly from Lean's syntax tree. -/
+/-- Registered notation and LaTeX rendering rule attached to a Lean declaration. -/
+structure NotationEntry where
+  declName : String
+  symbol : String
+  latex : String
+  fixity : String := "infix"
+  precedence : Nat := 65
+  headConst? : Option String := none
+  isTemplate : Bool := false
+  deriving Inhabited, Repr, BEq, FromJson, ToJson
+
 structure DistillDeclMeta where
   declName : Name
   headerOrigin : StepSourceMode
   headerSpan : RpcSpan
   bodySpan? : Option RpcSpan := none
+  role? : Option String := none
+  leanText? : Option String := none
   deriving Inhabited, Repr, BEq, TypeName, FromJson, ToJson
 
 structure InteractiveStep where
@@ -284,6 +295,7 @@ structure InteractiveDecl where
   leanHeader? : Option String := none
   verification : VerificationSummary
   steps : Array InteractiveStep
+  attachedNotations : Array NotationEntry := #[]
   deriving Inhabited, Repr, FromJson, ToJson
 
 structure LineTranslation where
@@ -304,6 +316,7 @@ structure DocumentInspection where
   declarations : Array InteractiveDecl
   semanticTokens : Array SemanticToken
   lines : Array LineTranslation
+  notations : Array NotationEntry := #[]
   deriving Inhabited, Repr, FromJson, ToJson
 
 end Distill.Core

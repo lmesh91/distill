@@ -122,19 +122,44 @@ def inspectTree (tree : InfoTree) (hasErrors : Bool := false) :
   return (decls, tokens, lines)
 
 def inspectTreesWithStatus (entries : Array (InfoTree × Bool)) : IO DocumentInspection := do
-  let mut decls : Array InteractiveDecl := #[]
   let mut tokens : Array SemanticToken := #[]
-  let mut lines : Array LineTranslation := #[]
+  let mut extractedWithErr : Array (ExtractedDecl × Bool) := #[]
+  let mut fileNotations : Array (Name × NotationEntry) := #[]
+  let mut lastEnv? : Option Environment := none
   for (tree, hasErr) in entries do
-    let (d, t, l) ← inspectTree tree (hasErrors := hasErr)
-    decls := decls ++ d
+    let t ← try extractSemanticTokens tree catch _ => pure #[]
     tokens := tokens ++ t
+    if let some ctx := commandContext? tree then
+      lastEnv? := some ctx.env
+    let fnots := extractFileNotations tree
+    fileNotations := fileNotations ++ fnots
+    let eds ← extractTree tree
+    for ed in eds do
+      extractedWithErr := extractedWithErr.push (ed, hasErr)
+  if let some env := lastEnv? then
+    for (dn, _) in env.constants.map₂.toList do
+      if let some hit := detectInstanceNotation? env dn then
+        if !fileNotations.any (fun (t, e) => t == hit.1 && e.symbol == hit.2.symbol) then
+          fileNotations := fileNotations.push hit
+  let mut decls : Array InteractiveDecl := #[]
+  let mut lines : Array LineTranslation := #[]
+  for (ed, hasErr) in extractedWithErr do
+    let extras := fileNotations.filterMap fun (target, entry) =>
+      if target == ed.declName || ed.declName.toString.endsWith s!".{target}" || target.toString.endsWith s!".{ed.declName}" then
+        some entry
+      else none
+    let (d, l, _) ← informalizeDecl ed (hasErrors := hasErr) (extraNotations := extras)
+    decls := decls.push d
     lines := lines ++ l
+  let allNotations := match lastEnv? with
+    | some env => collectAllNotations env (fileNotations.map (·.2))
+    | none => builtinLogicNotations
   return {
     schemaVersion := 2
     declarations := (decls.toList.mergeSort (·.span.startLine ≤ ·.span.startLine)).toArray
     semanticTokens := tokens
     lines := (lines.toList.mergeSort (·.line ≤ ·.line)).toArray
+    notations := allNotations
   }
 
 def inspectTrees (trees : Array InfoTree) : IO DocumentInspection :=

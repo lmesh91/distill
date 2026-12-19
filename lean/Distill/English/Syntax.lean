@@ -34,6 +34,13 @@ partial def stripRightmostCompletion (stx : Syntax) : Option (Syntax × Syntax) 
   match stx with
   | .node _ `Lean.Parser.Term.completion #[inner, dotAtom] =>
     some (inner, dotAtom)
+  | .node info `choice args =>
+    let results := args.map stripRightmostCompletion
+    if results.any (·.isSome) then
+      let dotAtom := (results.findSome? id).get!.2
+      let cleaned := args.zipWith (fun a r => match r with | some (c, _) => c | none => a) results
+      some (.node info `choice cleaned, dotAtom)
+    else none
   | .node info kind args =>
     if args.isEmpty then none
     else
@@ -108,6 +115,10 @@ declare_syntax_cat distill_prop (behavior := both)
 declare_syntax_cat distill_fact_list (behavior := both)
 declare_syntax_cat distill_reason
 declare_syntax_cat distill_stmt_line
+declare_syntax_cat distill_notation_clause (behavior := both)
+declare_syntax_cat distill_def_body
+declare_syntax_cat distill_field_decl
+declare_syntax_cat distill_ctor_decl
 declare_syntax_cat distill_discourse (behavior := symbol)
 declare_syntax_cat distill_let_tail (behavior := both)
 declare_syntax_cat distill_assume_mod
@@ -170,7 +181,7 @@ scoped syntax (name := drBy)
 /-! ## 5. Statement Lines & `distill theorem` Command (5 rules) -/
 
 scoped syntax (name := dsLetType)
-  "Let " distill_var_list &" be " (&"a " <|> &"an ")? ident distillPeriod : distill_stmt_line
+  "Let " distill_var_list &" be " (&"a " <|> &"an ")? distill_title_word+ distillPeriod : distill_stmt_line
 scoped syntax (name := dsLetTyped)
   "Let " distill_var_list " : " term distillPeriod : distill_stmt_line
 scoped syntax (name := dsSuppose)
@@ -178,11 +189,66 @@ scoped syntax (name := dsSuppose)
 scoped syntax (name := dsThen)
   "Then " distill_prop distillPeriod : distill_stmt_line
 
+scoped syntax (name := dncInfix)
+  "notation " str (" with " &"precedence " num)? (" in " &"LaTeX " str)? : distill_notation_clause
+scoped syntax (name := dncPrefix)
+  &"prefix " "notation " str (" with " &"precedence " num)? (" in " &"LaTeX " str)? : distill_notation_clause
+scoped syntax (name := dncPostfix)
+  &"postfix " "notation " str (" with " &"precedence " num)? (" in " &"LaTeX " str)? : distill_notation_clause
+scoped syntax (name := dncConst)
+  &"symbol " str (" in " &"LaTeX " str)? : distill_notation_clause
+scoped syntax (name := dncLatexOnly)
+  &"LaTeX " str : distill_notation_clause
+
+scoped syntax (name := ddbTerm) " := " term : distill_def_body
+scoped syntax (name := ddbDefinedAs) &"Defined " &"as " term distillPeriod : distill_def_body
+scoped syntax (name := ddbWhere) " where " (ident ident* " := " term)+ : distill_def_body
+scoped syntax (name := ddbMatch) ("| " sepBy1(term, ", ") " => " term)+ : distill_def_body
+
+scoped syntax (name := dfdField) ident " : " term : distill_field_decl
+scoped syntax (name := dcdCtor) "| " ident bracketedBinder* (" : " term)? : distill_ctor_decl
+
 scoped syntax (name := distillTheoremCmd)
   "distill " "theorem " distill_title_word+
   distill_stmt_line+
   "proof"
   Lean.Parser.Tactic.tacticSeq : command
+
+scoped syntax (name := distillLemmaCmd)
+  "distill " "lemma " distill_title_word+
+  distill_stmt_line+
+  "proof"
+  Lean.Parser.Tactic.tacticSeq : command
+
+scoped syntax (name := distillExampleCmd)
+  "distill " "example"
+  distill_stmt_line+
+  "proof"
+  Lean.Parser.Tactic.tacticSeq : command
+
+scoped syntax (name := distillDefCmd)
+  "distill " "def " distill_title_word+
+  bracketedBinder*
+  distill_stmt_line*
+  distill_notation_clause*
+  (" : " term)?
+  distill_notation_clause*
+  distill_def_body : command
+
+scoped syntax (name := distillStructureCmd)
+  "distill " "structure " distill_title_word+
+  bracketedBinder*
+  distill_stmt_line*
+  distill_notation_clause*
+  " where " distill_field_decl+ : command
+
+scoped syntax (name := distillInductiveCmd)
+  "distill " "inductive " distill_title_word+
+  bracketedBinder*
+  distill_stmt_line*
+  (" : " term)?
+  (" where ")?
+  distill_ctor_decl+ : command
 
 /-! ## 6. Discourse & Justification Prefixes (4 rules) -/
 

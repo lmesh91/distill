@@ -459,9 +459,13 @@ export function reconcileInspection(
 		headerEnd = Math.max(declStart, Math.min(headerEnd, nextDeclStart - 1));
 		const rawHeaderLines = hybridLines.slice(declStart, headerEnd + 1);
 
+		const isNonProof =
+			iDecl.role === 'definition' || iDecl.role === 'structure' || iDecl.role === 'inductive';
 		const englishHeaderLines =
 			headerOrigin === 'lean' && iDecl.englishHeader
-				? [...iDecl.englishHeader.split('\n'), 'proof']
+				? isNonProof
+					? iDecl.englishHeader.split('\n')
+					: [...iDecl.englishHeader.split('\n'), 'proof']
 				: null;
 		const leanHeaderLines =
 			headerOrigin === 'english' && iDecl.leanHeader ? iDecl.leanHeader.split('\n') : null;

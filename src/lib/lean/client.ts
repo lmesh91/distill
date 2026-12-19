@@ -1,3 +1,6 @@
+import { setActiveNotations, type NotationEntry } from '$lib/editor/notationRegistry';
+export type { NotationEntry };
+
 export type Diagnostic = {
 	severity: number;
 	message: string;
@@ -93,6 +96,7 @@ export type InteractiveDecl = {
 	statement?: TextPart[] | null;
 	englishHeader?: string | null;
 	leanHeader?: string | null;
+	attachedNotations?: NotationEntry[];
 	verification: VerificationSummary;
 	steps: InteractiveStep[];
 };
@@ -110,6 +114,7 @@ export type DocumentInspection = {
 	declarations: InteractiveDecl[];
 	semanticTokens: SemanticToken[];
 	lines: LineTranslation[];
+	notations?: NotationEntry[];
 };
 
 export type HypContext = {
@@ -478,6 +483,7 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 						callbacks.ontranslation?.(null);
 					} else {
 						const inspection = normalizeInspection(result as Record<string, unknown>);
+						if (inspection?.notations) setActiveNotations(inspection.notations);
 						callbacks.oninspection?.(inspection, requestedVersion);
 						callbacks.ontranslation?.(inspection.lines);
 					}

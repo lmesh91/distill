@@ -60,6 +60,8 @@ structure ExtractedDecl where
   steps : Array ExtractedStep
   hasSorry : Bool
   hasOpenGoals : Bool
+  attachedNotations : Array NotationEntry := #[]
+  leanText? : Option String := none
 
 /-- Extract the top-level `ContextInfo` of a command `InfoTree`. -/
 partial def commandContext? : InfoTree → Option ContextInfo
@@ -349,7 +351,76 @@ private def declRpcSpan (env : Environment) (declName : Name) (steps : Array Ext
         endChar := last.span.endChar }
     | none => { startLine := 0, startChar := 0, endLine := 0, endChar := 0 }
 
-/-- Extract all theorem/lemma declarations and their atomic proof steps from one command `InfoTree`. -/
+/-- Determine whether a declaration name is a compiler-generated auxiliary/projection/instance
+that should not be emitted as a standalone user declaration. -/
+private def isAuxiliaryDeclName (env : Environment) (declName : Name) : Bool :=
+  let s := declName.toString
+  let last := declName.getString!
+  s.startsWith "_" || last.startsWith "_" ||
+  last == "mk" || last == "rec" || last == "recOn" || last == "casesOn" ||
+  last == "noConfusion" || last == "noConfusionType" || last == "brecOn" ||
+  last == "below" || last == "ibelow" || last == "binductionOn" ||
+  last == "sizeOf_spec" || last == "inj" || last == "injEq" ||
+  last.startsWith "inst" ||
+  (env.isProjectionFn declName) ||
+  (match env.find? declName with
+   | some (.defnInfo _) =>
+     -- Skip `@[app_unexpander]` / `Macro` / `TermElab` / `CommandElab` helper defs
+     let tyStr := toString (env.find? declName |>.map (·.type) |>.getD (mkSort Level.zero))
+     (tyStr.splitOn "Unexpander").length > 1 || (tyStr.splitOn "Macro").length > 1 || (tyStr.splitOn "ParserDescr").length > 1 ||
+     last.startsWith "unexpand" || Meta.isInstanceCore env declName
+   | _ => false)
+
+/-- Detect notations declared via standalone `notation`/`infix`/`infixl`/`infixr`/`prefix`/`postfix`
+commands or typeclass `instance` declarations in a command `InfoTree`. -/
+def extractFileNotations (tree : InfoTree) : Array (Name × NotationEntry) := Id.run do
+  let some ctx := commandContext? tree | return #[]
+  let env := ctx.env
+  let mut out : Array (Name × NotationEntry) := #[]
+  -- (a) Typeclass instances implementing notation classes (e.g. `instance : Inter (Set α)`)
+  let declNames := findCommandDeclNames tree env
+  for dn in declNames do
+    if let some hit := detectInstanceNotation? env dn then
+      out := out.push hit
+  -- (b) Standalone `infix`/`infixl`/`infixr`/`prefix`/`postfix`/`notation` commands
+  let cmdNodes := tree.collectNodesBottomUp fun _ info _ acc =>
+    match info with
+    | .ofCommandInfo ci => ci.stx :: acc
+    | _ => acc
+  for stx in cmdNodes do
+    let raw := (stx.reprint.getD "").trimAscii.toString
+    let fixity? : Option String :=
+      if raw.startsWith "infixl" || raw.startsWith "infixr" || raw.startsWith "infix " ||
+         raw.startsWith "scoped infix" || raw.startsWith "local infix" then some "infix"
+      else if raw.startsWith "prefix" || raw.startsWith "scoped prefix" || raw.startsWith "local prefix" then some "prefix"
+      else if raw.startsWith "postfix" || raw.startsWith "scoped postfix" || raw.startsWith "local postfix" then some "postfix"
+      else if raw.startsWith "notation" || raw.startsWith "scoped notation" || raw.startsWith "local notation" then some "constant"
+      else none
+    if let some fixity := fixity? then
+      -- Extract first quoted string literal as symbol and target constant after `=>`
+      let qParts := raw.splitOn "\""
+      if qParts.length >= 3 then
+        let sym := qParts[1]!.trimAscii.toString
+        let arrowParts := raw.splitOn "=>"
+        if arrowParts.length >= 2 && !sym.isEmpty then
+          let rhs := (arrowParts.getLast!).trimAscii.toString
+          let rhsHead := (rhs.splitOn " ").headD ""
+          let targetName := rhsHead.toName
+          if !targetName.isAnonymous then
+            let latex := (getLatexOverride? env targetName).getD (deriveDefaultLatex sym)
+            out := out.push (targetName, {
+              declName := targetName.toString
+              symbol := sym
+              latex
+              fixity
+              precedence := 65
+              headConst? := some targetName.toString
+              isTemplate := hasTemplatePlaceholder latex
+            })
+  return out
+
+/-- Extract all declarations (`theorem`, `lemma`, `example`, `def`, `structure`, `inductive`)
+and their atomic proof steps from one command `InfoTree`. -/
 def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
   let some ctx := commandContext? tree | return #[]
   let env := ctx.env
@@ -361,18 +432,22 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
   let outerBySpan? := findOuterByTacticSpan? tree fm
   let mut out : Array ExtractedDecl := #[]
   for declName in declNames do
+    if isAuxiliaryDeclName env declName then
+      continue
     if let some cinfo := env.find? declName then
-      let isThm := match cinfo with
-        | .thmInfo _ => true
-        | .defnInfo _ => !steps.isEmpty
-        | _ => false
-      if isThm then
+      let meta? := distillMetas.find? (·.declName == declName)
+      let role? : Option String := match meta?.bind (·.role?) with
+        | some r => some r
+        | none =>
+          match cinfo with
+          | .thmInfo _ => some "theorem"
+          | .defnInfo _ => some "definition"
+          | .inductInfo _ =>
+            if isStructure env declName then some "structure" else some "inductive"
+          | _ => none
+      if let some role := role? then
         let title? := (findByDecl? env declName).map (·.phrase)
-        let role := match cinfo with
-          | .thmInfo _ => "theorem"
-          | _ => "definition"
         let baseSpan := declRpcSpan env declName steps
-        let meta? := distillMetas.find? (·.declName == declName)
         let span : RpcSpan := match meta? with
           | some m =>
             let endL := match m.bodySpan? with
@@ -386,12 +461,16 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
               endLine := endL
               endChar := endC }
           | none => baseSpan
-        let declSteps := steps.filter fun s =>
-          s.span.startLine ≥ span.startLine && s.span.endLine ≤ span.endLine + 1
-        let activeSteps := if declSteps.isEmpty then steps else declSteps
+        let isProofRole := role == "theorem" || role == "lemma" || role == "example"
+        let declSteps :=
+          if isProofRole || !steps.isEmpty then
+            steps.filter fun s =>
+              s.span.startLine ≥ span.startLine && s.span.endLine ≤ span.endLine + 1
+          else #[]
+        let activeSteps := if isProofRole && declSteps.isEmpty then steps else declSteps
         let (headerOrigin, headerSpan?, bodySpan?, isTermProof) :=
           match meta? with
-          | some m => (.english, some m.headerSpan, m.bodySpan?, false)
+          | some m => (.english, some m.headerSpan, m.bodySpan?, !isProofRole)
           | none =>
             match outerBySpan? with
             | some (bySp, seqSp) =>
@@ -404,18 +483,26 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
               (.lean, some hSp, some seqSp, false)
             | none =>
               (.lean, some span, none, activeSteps.isEmpty)
-        -- Conservatively treat `collectAxioms` failure as unverified (`hasSorry := true`)
-        let (axioms, axiomsFailed) ←
-          try
-            let ax ← ctx.runMetaM {} (Lean.collectAxioms declName)
-            pure (ax, false)
-          catch _ => pure (#[], true)
-        let hasSorry := axiomsFailed || axioms.contains ``sorryAx || activeSteps.any (·.hasSorry)
-        let hasOpenGoals :=
-          outerOpenGoals ||
-          match activeSteps.back? with
-          | some last => !last.goalsAfter.isEmpty
-          | none => false
+        let (hasSorry, hasOpenGoals) ←
+          if isProofRole then
+            let (axioms, axiomsFailed) ←
+              try
+                let ax ← ctx.runMetaM {} (Lean.collectAxioms declName)
+                pure (ax, false)
+              catch _ => pure (#[], true)
+            let hs := axiomsFailed || axioms.contains ``sorryAx || activeSteps.any (·.hasSorry)
+            let ho :=
+              outerOpenGoals ||
+              match activeSteps.back? with
+              | some last => !last.goalsAfter.isEmpty
+              | none => false
+            pure (hs, ho)
+          else
+            let hs := match cinfo.value? (allowOpaque := true) with
+              | some v => v.hasSorry
+              | none => false
+            pure (hs, false)
+        let attachedNotations := getNotationsForDecl env declName
         out := out.push {
           declName
           title?
@@ -431,24 +518,51 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
           steps := activeSteps
           hasSorry
           hasOpenGoals
+          attachedNotations
+          leanText? := meta?.bind (·.leanText?)
         }
   -- Fallback for `example` (which has steps but no named ConstantInfo in env)
   if out.isEmpty then
    if let some first := steps[0]? then
+    let exMeta? := distillMetas.find? (·.declName == `_example)
     let goalType ←
       match first.goalsBefore.head? with
       | some g =>
         match first.mctxBefore.findDecl? g with
-        | some md => pure md.type
+        | some md =>
+          try
+            first.ctx.runMetaM md.lctx do
+              withMCtx first.mctxBefore do
+                let mut fvs : Array Expr := #[]
+                for ld in md.lctx do
+                  if !ld.isImplementationDetail then
+                    fvs := fvs.push (mkFVar ld.fvarId)
+                mkForallFVars fvs (← instantiateMVars md.type)
+          catch _ => pure md.type
         | none => pure (mkSort Level.zero)
       | none => pure (mkSort Level.zero)
-    let span := declRpcSpan env `_example steps
-    let (headerSpan?, bodySpan?, isTermProof) :=
-      match outerBySpan? with
-      | some (bySp, seqSp) =>
-        (some { startLine := span.startLine, startChar := span.startChar, endLine := bySp.endLine, endChar := bySp.endChar },
-         some seqSp, false)
-      | none => (some span, none, false)
+    let baseSpan := declRpcSpan env `_example steps
+    let span := match exMeta? with
+      | some m =>
+        let endL := match m.bodySpan? with
+          | some bs => max m.headerSpan.endLine bs.endLine
+          | none => max baseSpan.endLine m.headerSpan.endLine
+        let endC := match m.bodySpan? with | some bs => bs.endChar | none => baseSpan.endChar
+        { startLine := min baseSpan.startLine m.headerSpan.startLine
+          startChar := m.headerSpan.startChar
+          endLine := endL
+          endChar := endC }
+      | none => baseSpan
+    let (headerOrigin, headerSpan?, bodySpan?, isTermProof) :=
+      match exMeta? with
+      | some m => (.english, some m.headerSpan, m.bodySpan?, false)
+      | none =>
+        match outerBySpan? with
+        | some (bySp, seqSp) =>
+          (.lean,
+           some { startLine := span.startLine, startChar := span.startChar, endLine := bySp.endLine, endChar := bySp.endChar },
+           some seqSp, false)
+        | none => (.lean, some span, none, false)
     let hasSorry := steps.any (·.hasSorry)
     let hasOpenGoals :=
       outerOpenGoals ||
@@ -460,7 +574,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
       span
       headerSpan?
       bodySpan?
-      headerOrigin := .lean
+      headerOrigin
       isTermProof
       ctx
       declType := goalType

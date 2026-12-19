@@ -22,3 +22,21 @@ test('findMathSpans handles set difference and empty set', () => {
 	assert.equal(unicodeToLatex('x ∈ A \\ B'), 'x \\in A \\setminus B');
 	assert.equal(unicodeToLatex('x ∈ ∅'), 'x \\in \\emptyset');
 });
+
+import { setActiveNotations, latexToUnicode } from './notationRegistry.ts';
+
+test('dynamic notation registry renders new symbols and LaTeX templates without frontend changes', () => {
+	setActiveNotations([
+		{ declName: 'my_add', symbol: '⊞', latex: '#1 \\boxplus #2', fixity: 'infix', precedence: 65, isTemplate: true },
+		{ declName: 'my_div', symbol: '⊘', latex: '\\frac{#1}{#2}', fixity: 'infix', precedence: 70, isTemplate: true },
+		{ declName: 'compl', symbol: '', latex: '\\overline{#1}', fixity: 'prefix', precedence: 75, isTemplate: true },
+		{ declName: 'sym_diff', symbol: '△', latex: '\\triangle', fixity: 'infix', precedence: 65, isTemplate: false }
+	]);
+	const spans = findMathSpans('We compute a ⊞ b and a ⊘ b and A △ B.').map((x) => x.raw);
+	assert.deepEqual(spans, ['a ⊞ b', 'a ⊘ b', 'A △ B']);
+	assert.equal(unicodeToLatex('a ⊞ b'), 'a \\boxplus b');
+	assert.equal(unicodeToLatex('a ⊘ b'), '\\frac{a}{b}');
+	assert.equal(unicodeToLatex('compl A'), '\\overline{A}');
+	assert.equal(unicodeToLatex('A △ B'), 'A \\triangle B');
+	assert.equal(latexToUnicode('A \\triangle B'), 'A △ B');
+});

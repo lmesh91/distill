@@ -10,6 +10,8 @@ import {
 } from '@codemirror/view';
 import { Compartment, type Extension, RangeSetBuilder, StateEffect, StateField } from '@codemirror/state';
 import katex from 'katex';
+import { findMathSpans, unicodeToLatex, getNotationRegistryVersion } from './notationRegistry.ts';
+export { findMathSpans, unicodeToLatex };
 import type { AtomInfo, TextPart } from '$lib/lean/client';
 
 /**
@@ -65,40 +67,10 @@ const highlightLinesField = StateField.define<number[]>({
 	}
 });
 
-const MATH_CHAR_RE = /[∈⊆∩∪∅∀∃→↔∧∨¬≠≤≥×∘]/;
 const ENGLISH_LINE_RE =
 	/^\s*(By|Let|Suppose|Assume|Fix|Take|Choose|Because|Since|Similarly|Therefore|Thus|Hence|So|Then|We|Note|Notice|Observe|Recall|Clearly|It\s+suffices|To\s+show|Indeed|In\s+particular|First|Next|Case|For\s+the|Combining|Applying|Unfolding|This\s+holds|Which)\b/;
 const IMPLICIT_DETAIL_RE = /^(\s*)(--\s*\[(?:implicit|detail)\]\s*)(.*)$/i;
 const UNRESOLVED_LINE_RE = /^(\s*)(⋯\s*\[unresolved\]\s*)(.*)$/i;
-
-export function unicodeToLatex(expr: string): string {
-	return expr
-		.replace(/\\/g, ' \\setminus ')
-		.replace(/∖/g, ' \\setminus ')
-		.replace(/\{/g, '\\{ ')
-		.replace(/\}/g, ' \\}')
-		.replace(/\|/g, ' \\mid ')
-		.replace(/⊆/g, ' \\subseteq ')
-		.replace(/∈/g, ' \\in ')
-		.replace(/∉/g, ' \\notin ')
-		.replace(/∩/g, ' \\cap ')
-		.replace(/∪/g, ' \\cup ')
-		.replace(/∅/g, ' \\emptyset ')
-		.replace(/∀/g, ' \\forall ')
-		.replace(/∃/g, ' \\exists ')
-		.replace(/→/g, ' \\to ')
-		.replace(/↔/g, ' \\leftrightarrow ')
-		.replace(/∧/g, ' \\land ')
-		.replace(/∨/g, ' \\lor ')
-		.replace(/¬/g, ' \\neg ')
-		.replace(/≠/g, ' \\neq ')
-		.replace(/≤/g, ' \\le ')
-		.replace(/≥/g, ' \\ge ')
-		.replace(/×/g, ' \\times ')
-		.replace(/∘/g, ' \\circ ')
-		.replace(/\s+/g, ' ')
-		.trim();
-}
 
 /** Render markdown inline code (`...`) and inline KaTeX ($...$) safely into a DOM fragment for hover cards. */
 export function renderRichTooltipContent(text: string): DocumentFragment {
@@ -151,34 +123,14 @@ export function renderRichTooltipContent(text: string): DocumentFragment {
 	return frag;
 }
 
-export function findMathSpans(text: string): Array<{ from: number; to: number; raw: string }> {
-	const spans: Array<{ from: number; to: number; raw: string }> = [];
-	const innerAtom = "(?:\\([^()]+\\)|\\{[^{}]*\\}|[A-Za-z0-9_'∅]+)";
-	const atom = `(?:\\([^()]*${innerAtom}[^()]*\\)|\\{[^{}]*\\}|[A-Za-z0-9_'∅]+)`;
-	const op = "[∈∉⊆∩∪\\\\∖=≠≤≥→↔∧∨×∘+]";
-	const quant = "(?:[∀∃]\\s*[A-Za-z0-9_']+\\s*,\\s*)";
-	const re = new RegExp(
-		`(?:${quant})?(?:¬\\s*)?${atom}(?:\\s*${op}\\s*(?:¬\\s*)?${atom})+|∅`,
-		'g'
-	);
-	let m: RegExpExecArray | null;
-	while ((m = re.exec(text)) !== null) {
-		const raw = m[0].trim();
-		if (!raw) continue;
-		if (MATH_CHAR_RE.test(raw) || raw.includes('=') || raw.includes('\\') || raw.includes('∖') || raw.includes('∉') || raw.includes('+')) {
-			const lead = m[0].length - m[0].trimStart().length;
-			spans.push({ from: m.index + lead, to: m.index + lead + raw.length, raw });
-		}
-	}
-	return spans;
-}
-
 class KaTeXInlineWidget extends WidgetType {
+	readonly version: number;
 	constructor(readonly raw: string) {
 		super();
+		this.version = getNotationRegistryVersion();
 	}
 	eq(other: KaTeXInlineWidget): boolean {
-		return other.raw === this.raw;
+		return other.raw === this.raw && other.version === this.version;
 	}
 	toDOM(): HTMLElement {
 		const span = document.createElement('span');
