@@ -223,6 +223,19 @@ def run_tests():
             )
             print("[PASS] (e) Per-step details folded by default, expand via disclosure, and editing a detail promotes to hybrid English steps")
 
+            # ── Test (f): Font isolation (Distill Mono in Lean editor, reading font in Document) ─
+            lean_font = page.evaluate("""() => {
+                const el = document.querySelector('.lean-pane .cm-content');
+                return el ? getComputedStyle(el).fontFamily : '';
+            }""")
+            doc_font = page.evaluate("""() => {
+                const el = document.querySelector('.doc-pane .cm-content');
+                return el ? getComputedStyle(el).fontFamily : '';
+            }""")
+            assert "Distill Mono" in lean_font, f"Test (f) FAILED: Lean editor must use Distill Mono, got {lean_font!r}"
+            assert "Source Serif 4" in doc_font, f"Test (f) FAILED: Document view must use Source Serif 4, got {doc_font!r}"
+            print(f"[PASS] (f) Font isolation verified: Lean={lean_font!r}, Document={doc_font!r}")
+
             browser.close()
         print("\nALL HYBRID BROWSER TESTS PASSED!")
     finally:

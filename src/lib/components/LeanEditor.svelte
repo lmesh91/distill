@@ -41,6 +41,7 @@
 		onundo,
 		onredo,
 		hoverAtomsByLine = new Map<number, AtomInfo[]>(),
+		mappedDiagnostics,
 		initialLspSource,
 		highlightedSpans = [],
 		lockedLines = [],
@@ -67,6 +68,7 @@
 		onundo?: () => void;
 		onredo?: () => void;
 		hoverAtomsByLine?: Map<number, AtomInfo[]>;
+		mappedDiagnostics?: Diagnostic[];
 		/** Optional initial document sent to Lean LSP (defaults to `value`). */
 		initialLspSource?: string;
 	} = $props();
@@ -174,7 +176,7 @@
 				ondiagnostics: (diagnostics) => {
 					localDiagnostics = diagnostics;
 					ondiagnostics?.(diagnostics);
-					if (editor) {
+					if (editor && mappedDiagnostics === undefined) {
 						editor.dispatch({ effects: setDiagnostics.of(diagnostics) });
 					}
 				},
@@ -273,8 +275,7 @@
 						const word = lineText.slice(ws, we).trim().toLowerCase();
 						const matched =
 							atoms.find((a) => word && (a.title.toLowerCase().includes(word) || (a.leanName ?? '').toLowerCase().includes(word))) ??
-							atoms.find((a) => word && (a.leanSignature ?? '').toLowerCase().includes(word)) ??
-							atoms[0];
+							atoms.find((a) => word && (a.leanSignature ?? '').toLowerCase().includes(word));
 						if (!matched) return null;
 						return {
 							pos: line.from + ws,
@@ -351,9 +352,10 @@
 						fontSize: 'var(--text-code)',
 						lineHeight: 'var(--leading-code)'
 					},
-					'.cm-content': { padding: '12px 0' },
+					'.cm-content': { padding: '12px 0', fontFamily: 'var(--font-mono)' },
 					'.cm-line': { padding: '0 14px' },
 					'.cm-gutters': {
+						fontFamily: 'var(--font-mono)',
 						backgroundColor: 'var(--color-surface-sunken)',
 						color: 'var(--color-text-subtle)',
 						borderRight: '1px solid var(--color-border-subtle)'
@@ -486,14 +488,26 @@
 		if (editor && nextValue !== editor.state.doc.toString()) {
 			suppressLspEmit = true;
 			try {
+				const prevSel = editor.state.selection.main;
+				const clampedAnchor = Math.min(prevSel.anchor, nextValue.length);
+				const clampedHead = Math.min(prevSel.head, nextValue.length);
 				editor.dispatch({
 					changes: { from: 0, to: editor.state.doc.length, insert: nextValue },
+					selection: { anchor: clampedAnchor, head: clampedHead },
 					effects: setLocked.of(lineStarts(Text.of(nextValue.split('\n')), nextLocked)),
 					filter: false
 				});
 			} finally {
 				suppressLspEmit = false;
 			}
+		}
+	});
+
+	// sync view-mapped diagnostics when provided by parent (hybrid mode)
+	$effect(() => {
+		const diags = mappedDiagnostics;
+		if (editor && diags !== undefined) {
+			editor.dispatch({ effects: setDiagnostics.of(diags) });
 		}
 	});
 

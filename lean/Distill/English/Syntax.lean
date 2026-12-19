@@ -104,8 +104,8 @@ macro_rules
 declare_syntax_cat distill_title_word
 declare_syntax_cat distill_phrase_word
 declare_syntax_cat distill_var_list
-declare_syntax_cat distill_prop
-declare_syntax_cat distill_fact_list
+declare_syntax_cat distill_prop (behavior := both)
+declare_syntax_cat distill_fact_list (behavior := both)
 declare_syntax_cat distill_reason
 declare_syntax_cat distill_stmt_line
 declare_syntax_cat distill_discourse (behavior := symbol)
@@ -116,7 +116,7 @@ declare_syntax_cat distill_link
 /-! ## 1. Registry Vocabulary Tokens (2 rules) -/
 
 scoped syntax (name := dtwWord)
-  (ident <|> &"of" <|> &"the" <|> &"a" <|> &"an" <|> "and" <|> "or"
+  (atomic(ident noWs "-" noWs ident) <|> ident <|> &"of" <|> &"the" <|> &"a" <|> &"an" <|> "and" <|> "or"
    <|> "for" <|> "by" <|> "in" <|> "with" <|> "from" <|> "to" <|> "if" <|> "then") : distill_title_word
 
 scoped syntax (name := dpwWord)
@@ -136,7 +136,10 @@ scoped syntax (name := dflCons)
      <|> " and "
      <|> atomic(", " lookahead(term (atomic(", " "and ") <|> " and " <|> ", ")))))
   distill_fact_list : distill_fact_list
-scoped syntax (name := dflSingle) term (" holds")? : distill_fact_list
+scoped syntax (name := dflExists)
+  atomic(&"there " "exists ") (&"an " <|> &"some " <|> &"a ")? (&"element ")? ident
+  &"such " &"that " distill_prop : distill_fact_list
+scoped syntax (name := dflSingle) (priority := low) term (" holds")? : distill_fact_list
 
 /-! ## 3. Propositions (7 compositional rules) -/
 
@@ -144,8 +147,8 @@ scoped syntax (name := dpIf) "if " term ", " ("then ")? distill_prop : distill_p
 scoped syntax (name := dpForEvery)
   "for " (&"every " <|> &"all " <|> &"any ") ident ", " distill_prop : distill_prop
 scoped syntax (name := dpExists)
-  &"there " &"exists " (&"an " <|> &"some " <|> &"a ")? (&"element ")? ident
-  &" such " &"that " distill_prop : distill_prop
+  atomic(&"there " "exists ") (&"an " <|> &"some " <|> &"a ")? (&"element ")? ident
+  &"such " &"that " distill_prop : distill_prop
 scoped syntax (name := dpImplies)
   atomic(term (" implies " <|> " whenever ")) distill_prop : distill_prop
 scoped syntax (name := dpAnd)
@@ -153,7 +156,7 @@ scoped syntax (name := dpAnd)
   distill_prop : distill_prop
 scoped syntax (name := dpOr)
   (&"either ")? atomic(term " or ") distill_prop : distill_prop
-scoped syntax (name := dpTerm) term (" holds")? : distill_prop
+scoped syntax (name := dpTerm) (priority := low) term (" holds")? : distill_prop
 
 /-! ## 4. Justifications (1 rule) -/
 
@@ -211,11 +214,12 @@ scoped syntax (name := dcLetVar)
    <|> &"Fix " <|> &"fix " <|> &"Choose " <|> &"choose ")
   ident
   ((" : " term)
+   <|> atomic((&" be " (&"an " <|> &"any ")? (&"arbitrary " <|> &"any ")? (&"element ")?)? (&"such " &"that " <|> " with ") distill_prop)
    <|> (&" be " (&"an " <|> &"any ")? (&"arbitrary " <|> &"any ")? &"element" (&" of " term)?))? : distill_clause
 
 -- (b) Assume: `Suppose [first] [that] P` / `Assume [that] P`
 scoped syntax (name := dcAssume)
-  (&"Suppose " <|> &"suppose " <|> &"Assume " <|> &"assume ") (&"first ")? (&"that ")?
+  (&"Suppose " <|> &"suppose " <|> &"Assume " <|> &"assume ") (&"first " <|> atomic("for " &"contradiction "))? (&"that ")?
   distill_prop : distill_clause
 
 -- (c) Reduce goal / split: `It suffices to show [that] P`, `We show/prove/apply <target>`
@@ -224,7 +228,7 @@ scoped syntax (name := dcSuffices)
   distill_prop : distill_clause
 
 scoped syntax (name := dcSplitGoal)
-  (&"We " <|> &"we ") (&"show " <|> &"prove " <|> &"establish " <|> &"check " <|> &"apply ")
+  (&"We " <|> &"we ") (&"show " <|> &"prove " <|> &"establish " <|> &"check " <|> &"apply " <|> &"consider ")
   (atomic(term " and " term) <|> distill_phrase_word+) : distill_clause
 
 -- (d) Cases & conditional branches
@@ -265,6 +269,15 @@ scoped syntax (name := dcConclude)
           (&"have " <|> &"conclude " <|> &"obtain " <|> &"get ") (&"that ")?)) (", ")?)
   distill_prop (distill_reason)? : distill_clause
 
+scoped syntax (name := dcContradiction)
+  (&"Contradiction"
+   <|> atomic((&"This " <|> &"this ") (&"is " <|> &"gives " <|> &"yields ") &"a " &"contradiction")
+   <|> atomic((&"We " <|> &"we ") (&"have " <|> &"get " <|> &"obtain " <|> &"reach ") &"a " &"contradiction")
+   <|> atomic((&"Therefore" <|> &"Thus" <|> &"Hence" <|> &"So") (", ")?
+        ((&"we " (&"have " <|> &"get " <|> &"reach ") &"a ") <|> (&"this " &"is " &"a "))?
+        &"contradiction"))
+  (distill_reason)? : distill_clause
+
 /-! ## 8. Subclauses & Connectives (6 rules) -/
 
 scoped syntax (name := dscClause) distill_clause : distill_subclause
@@ -304,6 +317,7 @@ scoped syntax (name := dtSentence) (priority := low)
     <|> &"Since" <|> &"since" <|> &"Because" <|> &"because" <|> &"From" <|> &"from"
     <|> &"Then" <|> &"then" <|> &"Thus" <|> &"thus" <|> &"So" <|> &"so"
     <|> &"Hence" <|> &"hence" <|> &"Therefore" <|> &"therefore" <|> &"Consequently" <|> &"consequently"
+    <|> &"This" <|> &"this" <|> &"Contradiction"
   )
   distill_clause (distill_link distill_subclause)* distillPeriod : tactic
 

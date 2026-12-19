@@ -97,6 +97,7 @@ open Distill Distill.English
 	// Default to fullscreen Obsidian-style Document view (Proof context hidden with hairline)
 	let viewMode = $state<'document' | 'split' | 'code'>('document');
 	let showContext = $state(false);
+	let showGuide = $state(false);
 
 	// Single source of truth: HybridDocument with one shared undo/redo history
 	let history = $state<HybridHistory>(
@@ -359,11 +360,58 @@ open Distill Distill.English
 		input.value = '';
 	}
 
-	// Sync LeanEditor displayed text whenever `leanProj.text` updates
-	$effect(() => {
-		const target = leanProj.text;
-		leanEditor?.setDisplayedCode(target);
-	});
+	function deduplicateDiagnostics(diags: Diagnostic[]): Diagnostic[] {
+		const seen = new Set<string>();
+		const out: Diagnostic[] = [];
+		for (const d of diags) {
+			const key = `${d.range.start.line}:${d.severity}:${d.message.trim()}`;
+			if (!seen.has(key)) {
+				seen.add(key);
+				out.push(d);
+			}
+		}
+		return out;
+	}
+
+	const uniqueDiagnostics = $derived(deduplicateDiagnostics(leanDiagnostics));
+
+	function mapDiagnosticsToView(
+		diags: Diagnostic[],
+		map: Map<number, number[]>,
+		viewLines: string[],
+		fullLineSpan: boolean
+	): Diagnostic[] {
+		const out: Diagnostic[] = [];
+		for (const d of diags) {
+			const mapped = map.get(d.range.start.line);
+			if (!mapped || mapped.length === 0) continue;
+			const startLine = mapped[0];
+			if (fullLineSpan) {
+				const lineText = viewLines[startLine] ?? '';
+				const lead = lineText.length - lineText.trimStart().length;
+				out.push({
+					...d,
+					range: {
+						start: { line: startLine, character: lead },
+						end: { line: startLine, character: Math.min(lineText.length, Math.max(lead + 1, lineText.trimEnd().length)) }
+					}
+				});
+			} else {
+				const endMapped = Math.max(startLine, d.range.end ? (map.get(d.range.end.line)?.[0] ?? startLine) : startLine);
+				out.push({
+					...d,
+					range: {
+						start: { line: startLine, character: d.range.start.character },
+						end: d.range.end ? { line: endMapped, character: d.range.end.character } : undefined
+					}
+				});
+			}
+		}
+		return out;
+	}
+
+	const mappedLeanDiagnostics = $derived(mapDiagnosticsToView(uniqueDiagnostics, leanProj.hybridToViewLines, leanProj.lines, false));
+	const mappedEnglishDiagnostics = $derived(mapDiagnosticsToView(uniqueDiagnostics, englishProj.hybridToViewLines, englishProj.lines, true));
 
 	// Expose read-only inspection / undo hook for automated browser verification
 	onMount(() => {
@@ -394,6 +442,12 @@ open Distill Distill.English
 		clearTimeout(goalTimer);
 	});
 </script>
+
+<svelte:window
+	onkeydown={(e) => {
+		if (e.key === 'Escape' && showGuide) showGuide = false;
+	}}
+/>
 
 <svelte:head>
 	<title>Distill · Proof Document</title>
@@ -484,6 +538,15 @@ open Distill Distill.English
 			</button>
 			<button
 				type="button"
+				class="tool-btn"
+				class:active={showGuide}
+				onclick={() => (showGuide = !showGuide)}
+				title="English proof syntax guide"
+			>
+				? Guide
+			</button>
+			<button
+				type="button"
 				class="tool-btn context-toggle"
 				class:active={showContext}
 				class:has-errors={hasErrors}
@@ -496,6 +559,40 @@ open Distill Distill.English
 			</button>
 		</div>
 	</header>
+
+	{#if showGuide}
+		<div class="guide-popover" role="dialog" aria-label="English proof syntax guide">
+			<div class="guide-header">
+				<strong>English Proof Syntax Guide</strong>
+				<button type="button" class="guide-close" onclick={() => (showGuide = false)} aria-label="Close guide">×</button>
+			</div>
+			<div class="guide-grid">
+				<div>
+					<h4>Theorem header</h4>
+					<code>distill theorem &lt;title&gt;<br/>  Let A and B be sets.<br/>  Let x be an element.<br/>  Suppose that A ⊆ B and there exists y such that y ∈ A.<br/>  Then ...<br/>proof</code>
+				</div>
+				<div>
+					<h4>Introduce, witnesses &amp; contradiction</h4>
+					<code>Let x ∈ A.</code><br/>
+					<code>Choose x such that x ∈ A.</code><br/>
+					<code>Suppose for contradiction that x ∈ B.</code><br/>
+					<code>This is a contradiction.</code>
+				</div>
+				<div>
+					<h4>Claims &amp; justifications</h4>
+					<code>Because A ⊆ B and x ∈ A, we have that x ∈ B by the definition of subset.</code><br/>
+					<code>Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection.</code><br/>
+					<code>Therefore, Q.</code>
+				</div>
+				<div>
+					<h4>Splits, cases &amp; Unicode</h4>
+					<code>We show both inclusions.</code> (then prove each with <code>Let x ∈ ...</code>)<br/>
+					<code>We consider two cases.</code> (then <code>Suppose that P.</code> / <code>Suppose that Q.</code>)<br/>
+					<span class="guide-tip">Shortcuts: <code>\in</code> ∈, <code>\notin</code> ∉, <code>\sub</code> ⊆, <code>\cap</code> ∩, <code>\cup</code> ∪, <code>\empty</code> ∅, <code>\not</code> ¬, <code>\exists</code> ∃, <code>\and</code> ∧, <code>\or</code> ∨, <code>\</code> set diff</span>
+				</div>
+			</div>
+		</div>
+	{/if}
 
 	<div class="workspace-shell" bind:clientWidth={workspaceWidth}>
 		<div class="panes" class:split={viewMode === 'split'}>
@@ -514,6 +611,7 @@ open Distill Distill.English
 					initialLspSource={hybridSource}
 					highlightedSpans={highlightedLeanSpans}
 					hoverAtomsByLine={leanHoverAtomsByLine}
+					mappedDiagnostics={mappedLeanDiagnostics}
 					onstatus={(s) => (leanStatus = s)}
 					ondiagnostics={handleDiagnostics}
 					oninspection={handleInspection}
@@ -552,6 +650,7 @@ open Distill Distill.English
 						{hasErrors}
 						{previewMeta}
 						highlightedLines={highlightedEnglishLines}
+						diagnostics={mappedEnglishDiagnostics}
 						showHeader={false}
 						onuseredit={handleEnglishUserEdit}
 						oncursor={handleEnglishCursor}
@@ -601,7 +700,7 @@ open Distill Distill.English
 					<div class="chrome-body">
 						<LeanResults
 							status={leanStatus}
-							diagnostics={leanDiagnostics}
+							diagnostics={uniqueDiagnostics}
 							onselect={(line, ch) => {
 								if (viewMode === 'document') {
 									const vLines = englishProj.hybridToViewLines.get(line);
@@ -912,5 +1011,56 @@ open Distill Distill.English
 		letter-spacing: 0.06em;
 		text-transform: uppercase;
 		opacity: 0.7;
+	}
+	.guide-popover {
+		position: relative;
+		z-index: 20;
+		background: var(--color-surface);
+		border-bottom: 1px solid var(--color-border-subtle);
+		padding: 12px 20px 14px;
+		box-shadow: 0 6px 18px rgba(0, 0, 0, 0.06);
+		font-size: var(--text-xs);
+	}
+
+	.guide-header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		margin-bottom: 8px;
+	}
+
+	.guide-close {
+		border: none;
+		background: transparent;
+		font-size: 1.1rem;
+		cursor: pointer;
+		color: var(--color-text-muted);
+		padding: 0 4px;
+	}
+
+	.guide-grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+		gap: 12px 20px;
+	}
+
+	.guide-grid h4 {
+		margin: 0 0 4px;
+		font-size: 0.7rem;
+		text-transform: uppercase;
+		letter-spacing: 0.04em;
+		color: var(--color-text-subtle);
+	}
+
+	.guide-grid code {
+		font-family: var(--font-mono);
+		font-size: 0.74rem;
+		color: var(--color-text);
+	}
+
+	.guide-tip {
+		display: inline-block;
+		margin-top: 4px;
+		color: var(--color-text-muted);
 	}
 </style>

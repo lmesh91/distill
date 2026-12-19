@@ -125,7 +125,7 @@
 				<span aria-hidden="true">✓</span> Goals accomplished
 			</div>
 		{:else}
-			<div class="goals-list">
+			<div class="goals-list" class:single-goal={activeGoals.length === 1}>
 				{#each activeGoals as goal, index (index)}
 					{@const englishItems = getEnglishItems(goal)}
 					{@const hasContext = goal.hypotheses.length > 0 || englishItems.length > 0}
@@ -344,7 +344,9 @@
 	.context-body {
 		flex: 1 1 auto;
 		min-height: 0;
-		overflow-y: auto;
+		display: flex;
+		flex-direction: column;
+		overflow: hidden;
 		padding: var(--space-3);
 	}
 
@@ -367,12 +369,16 @@
 	}
 
 	.goals-list {
+		flex: 1 1 auto;
+		min-height: 0;
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-3);
+		overflow-y: auto;
 	}
 
 	.goal-card {
+		flex: 0 0 auto;
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-2);
@@ -380,6 +386,12 @@
 		border: 1px solid var(--color-border-subtle);
 		border-radius: var(--radius);
 		background: var(--color-surface-sunken);
+	}
+
+	.goals-list.single-goal .goal-card {
+		flex: 1 1 auto;
+		min-height: 0;
+		overflow: hidden;
 	}
 
 	.goal-header {
@@ -490,9 +502,21 @@
 		overflow-wrap: anywhere;
 	}
 
+	.ctx-section:not(.target-section) {
+		flex: 1 1 auto;
+		min-height: 0;
+		overflow-y: auto;
+		padding-right: 4px;
+	}
+
 	.target-section {
-		padding-top: var(--space-2);
+		flex: none;
+		background: var(--color-surface);
+		padding: var(--space-2) var(--space-3);
+		margin: 0 calc(-1 * var(--space-3)) calc(-1 * var(--space-3));
 		border-top: 1px solid var(--color-border-subtle);
+		border-bottom-left-radius: var(--radius);
+		border-bottom-right-radius: var(--radius);
 	}
 
 	.lean-target {

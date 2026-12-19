@@ -4,6 +4,8 @@
 	import { EditorState, Prec } from '@codemirror/state';
 	import { defaultKeymap } from '@codemirror/commands';
 	import { leanUnicode } from '$lib/lean/unicode';
+	import { leanDiagnostics, setDiagnostics } from '$lib/lean/diagnostics';
+	import type { Diagnostic } from '$lib/lean/client';
 	import {
 		livePreviewExtension,
 		setHighlightLinesEffect,
@@ -19,6 +21,7 @@
 		readonly = false,
 		previewMeta = { lineSteps: new Map(), statementAtoms: new Map() },
 		highlightedLines = [],
+		diagnostics = [],
 		showHeader = true,
 		placeholderText = 'Write a theorem and proof in English (e.g. "distill theorem ...")…',
 		onuseredit,
@@ -33,6 +36,7 @@
 		readonly?: boolean;
 		previewMeta?: LivePreviewMeta;
 		highlightedLines?: number[];
+		diagnostics?: Diagnostic[];
 		showHeader?: boolean;
 		placeholderText?: string;
 		onuseredit?: (nextCode: string) => void;
@@ -163,6 +167,7 @@
 				EditorView.editable.of(!readonly),
 				leanUnicode(),
 				livePreviewExtension(true),
+				leanDiagnostics(),
 				cmPlaceholder(placeholderText),
 				hoverTracker,
 				EditorView.updateListener.of((update) => {
@@ -211,6 +216,13 @@
 				setHighlightLinesEffect.of(highlightedLines)
 			]
 		});
+	});
+
+	$effect(() => {
+		const diags = diagnostics;
+		if (view) {
+			view.dispatch({ effects: setDiagnostics.of(diags) });
+		}
 	});
 
 	$effect(() => {

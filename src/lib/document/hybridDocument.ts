@@ -444,7 +444,12 @@ export function reconcileInspection(
 		const hDecl = next.declarations[di];
 		const dSpan = spans.declSpans[di];
 		const iDecl: InteractiveDecl | undefined =
-			declsFromInspect.find((id) => id.declName === hDecl.declName) ?? declsFromInspect[di];
+			declsFromInspect.find((id) => id.declName === hDecl.declName) ??
+			declsFromInspect.find((id) => id.declName.endsWith(`.${hDecl.declName}`)) ??
+			declsFromInspect.find((id) =>
+				id.steps.some((st) => st.leanSpans.some((sp) => sp.startLine >= dSpan.headerStart && sp.startLine < (dSpan.stepSpans[dSpan.stepSpans.length - 1]?.end ?? dSpan.headerEnd)))
+			) ??
+			declsFromInspect[di];
 
 		if (iDecl) {
 			hDecl.declName = iDecl.declName || hDecl.declName;
@@ -467,6 +472,15 @@ export function reconcileInspection(
 					flat.push(...flattenBranchSteps(s.children));
 				} else {
 					flat.push(s);
+					if (s.children && s.children.length > 0) {
+						const sLine = s.leanSpans[0]?.startLine;
+						const distinctChildren = s.children.filter(
+							(c) => c.leanSpans.length > 0 && c.leanSpans[0].startLine !== sLine
+						);
+						if (distinctChildren.length > 0) {
+							flat.push(...flattenBranchSteps(distinctChildren));
+						}
+					}
 				}
 			}
 			return flat;
@@ -533,9 +547,12 @@ export function reconcileInspection(
 					st.leanLines = leanSources.flatMap((ls) =>
 						ls.split('\n').map((l) => `${st.indent}${l.trim()}`)
 					);
-				} else {
+				} else if (matching.every((m) => m.kind === 'step' && (m.implicitDetails?.length ?? 0) > 0 && m.implicitDetails!.every((d) => d.kind === 'unfold'))) {
 					// Definitional step with no Lean tactic needed (e.g. "By the definition of subset, it suffices...")
 					st.leanLines = [];
+				} else {
+					const rawLine = (st.rawLines[0] ?? '').trim();
+					st.leanLines = rawLine ? [`${st.indent}-- ${rawLine}`] : [];
 				}
 			} else {
 				const engSources = matching
@@ -801,49 +818,61 @@ export function applyViewEdit(
 		return parseHybridDocument(nextText);
 	}
 
-	// Case 1: User edited an expanded detail line in Distill view -> promote expanded details to English steps!
+	// Case 1: User edited expanded detail line(s) of a single parent step -> promote expanded details to English steps!
 	const detailOwner = touchedOwners.find((o) => o.kind === 'detail');
-	if (detailOwner && detailOwner.declIdx !== undefined && detailOwner.stepIdx !== undefined) {
+	const allSameDetail =
+		detailOwner !== undefined &&
+		touchedOwners.every(
+			(o) =>
+				o.kind === 'detail' &&
+				o.declIdx === detailOwner.declIdx &&
+				o.stepIdx === detailOwner.stepIdx
+		);
+	if (allSameDetail && detailOwner.declIdx !== undefined && detailOwner.stepIdx !== undefined) {
 		const decl = next.declarations[detailOwner.declIdx];
 		const parentStep = decl.steps[detailOwner.stepIdx];
 		if (parentStep && parentStep.details.length > 0) {
-			// Build replacement English steps from the parent's details, incorporating the user's edited line(s)
-			const replacementSteps: HybridStep[] = [];
-			for (let di = 0; di < parentStep.details.length; di++) {
-				// Find where this detail line lived in prevProj
-				const detViewLine = prevProj.owners.findIndex(
-					(o) =>
-						o.kind === 'detail' &&
-						o.declIdx === detailOwner.declIdx &&
-						o.stepIdx === detailOwner.stepIdx &&
-						o.detailIdx === di
-				);
-				let lineText = parentStep.details[di].englishText;
-				if (detViewLine >= prefix && detViewLine < oldEnd) {
-					const offset = detViewLine - prefix;
-					if (prefix + offset < newEnd) {
-						lineText = newLines[prefix + offset].replace(/^\s*--\s*\[detail\]\s*/i, '').trim();
-					} else {
-						// User deleted this detail line
-						continue;
-					}
-				}
-				if (lineText.trim().length > 0) {
-					replacementSteps.push({
-						id: makeStepId('exp'),
-						origin: 'english',
-						rawLines: [`${parentStep.indent}${lineText.trim()}`],
-						indent: parentStep.indent,
-						englishLines: null,
-						leanLines: null,
-						unresolved: false,
-						details: [],
-						expanded: false
-					});
-				}
+			// Build replacement English steps from all detail lines of this parent, preserving multi-line inserts
+			const firstDetLine = prevProj.owners.findIndex(
+				(o) =>
+					o.kind === 'detail' &&
+					o.declIdx === detailOwner.declIdx &&
+					o.stepIdx === detailOwner.stepIdx
+			);
+			let lastDetLine = firstDetLine;
+			while (
+				lastDetLine + 1 < prevProj.owners.length &&
+				prevProj.owners[lastDetLine + 1].kind === 'detail' &&
+				prevProj.owners[lastDetLine + 1].declIdx === detailOwner.declIdx &&
+				prevProj.owners[lastDetLine + 1].stepIdx === detailOwner.stepIdx
+			) {
+				lastDetLine++;
 			}
-			// Replace the parent step with the expanded English steps
-			decl.steps.splice(detailOwner.stepIdx, 1, ...replacementSteps);
+			const deltaLines = newLines.length - oldLines.length;
+			const editedBlock =
+				firstDetLine >= 0
+					? newLines.slice(firstDetLine, Math.max(firstDetLine, lastDetLine + 1 + deltaLines))
+					: parentStep.details.map((d) => d.englishText);
+			const replacementSteps: HybridStep[] = editedBlock
+				.map((l) => l.replace(/^\s*--\s*\[detail\]\s*/i, '').trim())
+				.filter((l) => l.length > 0)
+				.map((lineText) => ({
+					id: makeStepId('exp'),
+					origin: 'english',
+					rawLines: [`${parentStep.indent}${lineText}`],
+					indent: parentStep.indent,
+					englishLines: null,
+					leanLines: null,
+					unresolved: false,
+					details: [],
+					expanded: false
+				}));
+			if (replacementSteps.length === 0) {
+				// Deleting all detail lines collapses the drawer instead of deleting the parent step
+				parentStep.expanded = false;
+			} else {
+				decl.steps.splice(detailOwner.stepIdx, 1, ...replacementSteps);
+			}
 			return next;
 		}
 	}
@@ -944,7 +973,24 @@ export function applyViewEdit(
 				};
 			});
 
-			decl.steps.splice(minStepIdx, maxStepIdx - minStepIdx + 1, ...replacementSteps);
+			const isHiddenInLean = (st: HybridStep) =>
+				view === 'lean' && st.origin === 'english' && st.leanLines !== null && st.leanLines.length === 0;
+			const sliceSteps = decl.steps.slice(minStepIdx, maxStepIdx + 1);
+			let leadCount = 0;
+			while (leadCount < sliceSteps.length && isHiddenInLean(sliceSteps[leadCount])) leadCount++;
+			let trailCount = 0;
+			while (trailCount < sliceSteps.length - leadCount && isHiddenInLean(sliceSteps[sliceSteps.length - 1 - trailCount])) trailCount++;
+			const leadingHidden = sliceSteps.slice(0, leadCount);
+			const midHidden = sliceSteps.slice(leadCount, sliceSteps.length - trailCount).filter(isHiddenInLean);
+			const trailingHidden = trailCount > 0 ? sliceSteps.slice(sliceSteps.length - trailCount) : [];
+			decl.steps.splice(
+				minStepIdx,
+				maxStepIdx - minStepIdx + 1,
+				...leadingHidden,
+				...midHidden,
+				...replacementSteps,
+				...trailingHidden
+			);
 			return next;
 		}
 	}
@@ -987,7 +1033,7 @@ export function applyViewEdit(
 			for (const st of nd.steps) st.origin = view;
 			continue;
 		}
-		const prevStepByText = new Map<string, HybridStep>();
+		const prevStepByText = new Map<string, HybridStep[]>();
 		for (const ps of prevD.steps) {
 			const projLines =
 				ps.origin === view
@@ -995,13 +1041,16 @@ export function applyViewEdit(
 					: view === 'english'
 						? (ps.englishLines ?? ps.rawLines)
 						: (ps.leanLines ?? ps.rawLines);
-			prevStepByText.set(projLines.join('\n'), ps);
+			const k = projLines.join('\n');
+			const q = prevStepByText.get(k) ?? [];
+			q.push(ps);
+			prevStepByText.set(k, q);
 		}
 		nd.steps = nd.steps.map((nst) => {
 			const key = nst.rawLines.join('\n');
-			const match = prevStepByText.get(key);
+			const q = prevStepByText.get(key);
+			const match = q && q.length > 0 ? q.shift() : undefined;
 			if (match) {
-				prevStepByText.delete(key);
 				return {
 					...match,
 					rawLines: [...match.rawLines],

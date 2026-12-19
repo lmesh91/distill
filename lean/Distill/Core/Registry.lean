@@ -118,13 +118,14 @@ def findDeclByUnfoldHead? (env : Environment) (head : Name) : Option (Name × St
   if head == `Membership.mem then none
   else
     let m := unfoldAliasExt.getState env
-    m.fold (init := none) fun acc declName heads =>
-      match acc with
-      | some _ => acc
-      | none =>
-        if heads.contains head then
-          (findByDecl? env declName).map fun e => (e.declName, e.phrase)
-        else none
+    let found := m.fold (init := #[]) fun acc declName heads =>
+      if heads.contains head then
+        match findByDecl? env declName with
+        | some e => acc.push (e.declName, e.phrase)
+        | none => acc
+      else acc
+    let sorted := found.qsort fun a b => a.1.toString < b.1.toString
+    sorted[0]?
 
 /-- Classify a Lean declaration into `ConceptKind` using `Meta.isProp` for axioms. -/
 def classifyDeclKindM (declName : Name) : CoreM ConceptKind := do

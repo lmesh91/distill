@@ -80,22 +80,25 @@ private def lowerStatementLines (lines : Array Syntax) :
   let mut conclusion? : Option (TSyntax `term) := none
   let mut hypIdx : Nat := 1
 
-  -- Helper: check whether a registered type constructor takes a leading `Type _` parameter
-  let takesTypeParam (declName : Name) : Bool :=
+  -- Helper: count leading `Type _` parameters on a registered type constructor
+  let rec countLeadingTypeParams : Expr → Nat
+    | .forallE _ dom body _ =>
+      if dom.isSort && !dom.isProp then 1 + countLeadingTypeParams body else 0
+    | _ => 0
+  let typeParamArity (declName : Name) : Nat :=
     match env.find? declName with
-    | some info =>
-      match info.type with
-      | .forallE _ dom _ _ => dom.isSort && !dom.isProp
-      | _ => false
-    | none => false
+    | some info => countLeadingTypeParams info.type
+    | none => 0
 
   -- First pass: check if any `Let ... be [a] <type>.` binder requires a shared element type `{α : Type _}`
   for line in lines do
     if line.isOfKind ``dsLetType then
       let noun : Ident := ⟨line[4]⟩
       let nounStr := noun.getId.toString
-      if let some entry := findByPhrase? env nounStr then
-        if takesTypeParam entry.declName then
+      if nounStr.toLower == "element" || nounStr.toLower == "elements" then
+        needsElemType := true
+      else if let some entry := findByPhrase? env nounStr then
+        if typeParamArity entry.declName >= 1 then
           needsElemType := true
 
   if needsElemType then
@@ -109,14 +112,26 @@ private def lowerStatementLines (lines : Array Syntax) :
       let noun : Ident := ⟨line[4]⟩
       let ids := extractVarList vars
       let nounStr := noun.getId.toString
+      if nounStr.toLower == "element" || nounStr.toLower == "elements" then
+        let alphaId := mkIdent `α
+        let b ← `(bracketedBinder| {$ids* : $alphaId})
+        binders := binders.push b
+        continue
       let some entry := findByPhrase? env nounStr
         | throwErrorAt noun "unknown mathematical object type '{nounStr}' (register with @[distill_name])"
+      let arity := typeParamArity entry.declName
       let tyTerm : TSyntax `term ←
-        if takesTypeParam entry.declName then
+        if arity == 0 then
+          `($(mkIdent entry.declName))
+        else if arity == 1 then
           let alphaId := mkIdent `α
           `($(mkIdent entry.declName) $alphaId)
         else
-          `($(mkIdent entry.declName))
+          let alphaId := mkIdent `α
+          let mut t : TSyntax `term ← `($(mkIdent entry.declName) $alphaId)
+          for _ in [1:arity] do
+            t ← `($t _)
+          pure t
       let b ← `(bracketedBinder| {$ids* : $tyTerm})
       binders := binders.push b
     else if line.isOfKind ``dsLetTyped then
@@ -131,7 +146,16 @@ private def lowerStatementLines (lines : Array Syntax) :
       for item in items do
         let hId := mkIdent (Name.mkSimple s!"h{hypIdx}")
         hypIdx := hypIdx + 1
-        let itemTerm : TSyntax `term := ⟨item⟩
+        let itemInner := if item.isOfKind choiceKind && item.getNumArgs > 0 then
+          (item.getArgs.find? (·.isOfKind ``dflExists)).getD item[0]
+        else item
+        let itemTerm : TSyntax `term ←
+          if itemInner.isOfKind ``dflExists then
+            let xId : Ident := ⟨itemInner[4]⟩
+            let body ← stmtPropToTerm itemInner[7]
+            `(Exists fun $xId => $body)
+          else
+            pure ⟨item⟩
         let b ← `(bracketedBinder| ($hId : $itemTerm))
         binders := binders.push b
     else if line.isOfKind ``dsThen then

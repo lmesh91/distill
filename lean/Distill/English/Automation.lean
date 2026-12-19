@@ -514,12 +514,32 @@ def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason 
     freshIds := freshIds.push fid
     curGoal := nextGoal
   let freshExprs := freshIds.map mkFVar
-  let pfInner ← runDeterministicCloser freshExprs reason curGoal
+  -- First try closing with ONLY the cited facts (clearing ambient Prop hypotheses) so `grind`
+  -- uses `_distill_cite_i` rather than an ambient hypothesis like `hx1`, avoiding false-positive
+  -- unused-fact warnings and false-negative conjunct passes.
+  let pfInner ← do
+    let saved ← saveState
+    try
+      let restrictedGoal ← curGoal.withContext do
+        let lctx ← getLCtx
+        let mut toClear : Array FVarId := #[]
+        for d in lctx.decls.toList.reverse.filterMap id do
+          if !d.isImplementationDetail && !freshIds.contains d.fvarId then
+            if ← isProp d.type then
+              toClear := toClear.push d.fvarId
+        let mut gTmp := curGoal
+        for fv in toClear do
+          try gTmp ← gTmp.clear fv catch _ => pure ()
+        pure gTmp
+      runDeterministicCloser freshExprs reason restrictedGoal
+    catch _ =>
+      restoreState saved
+      runDeterministicCloser freshExprs reason curGoal
   let usedFVars := exprFVarIds pfInner
   for i in [:facts.size] do
     let f := facts[i]!
     let fid := freshIds[i]!
-    let usedOrig := !f.fvarIds.isEmpty && f.fvarIds.any (usedFVars.contains ·)
+    let usedOrig := f.proof.isFVar && usedFVars.contains f.proof.fvarId!
     if !usedFVars.contains fid && !usedOrig then
       logWarningAt f.stx
         m!"cited fact '{← ppExpr f.prop}' was not used to justify '{← ppExpr claimType}'"

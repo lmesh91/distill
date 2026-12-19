@@ -82,6 +82,7 @@ def Set.Empty : Set α where
   mem _ := False
 
 -- Empty set notation, ∅
+@[default_instance]
 instance : EmptyCollection (Set α) where
   emptyCollection := Set.Empty
 

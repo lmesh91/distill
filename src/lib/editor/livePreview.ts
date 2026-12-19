@@ -155,7 +155,7 @@ export function findMathSpans(text: string): Array<{ from: number; to: number; r
 	const spans: Array<{ from: number; to: number; raw: string }> = [];
 	const innerAtom = "(?:\\([^()]+\\)|\\{[^{}]*\\}|[A-Za-z0-9_'∅]+)";
 	const atom = `(?:\\([^()]*${innerAtom}[^()]*\\)|\\{[^{}]*\\}|[A-Za-z0-9_'∅]+)`;
-	const op = "[∈∉⊆∩∪\\∖=≠≤≥→↔∧∨×∘]";
+	const op = "[∈∉⊆∩∪\\\\∖=≠≤≥→↔∧∨×∘+]";
 	const quant = "(?:[∀∃]\\s*[A-Za-z0-9_']+\\s*,\\s*)";
 	const re = new RegExp(
 		`(?:${quant})?(?:¬\\s*)?${atom}(?:\\s*${op}\\s*(?:¬\\s*)?${atom})+|∅`,
@@ -165,7 +165,7 @@ export function findMathSpans(text: string): Array<{ from: number; to: number; r
 	while ((m = re.exec(text)) !== null) {
 		const raw = m[0].trim();
 		if (!raw) continue;
-		if (MATH_CHAR_RE.test(raw) || raw.includes('=') || raw.includes('\\') || raw.includes('∖') || raw.includes('∉')) {
+		if (MATH_CHAR_RE.test(raw) || raw.includes('=') || raw.includes('\\') || raw.includes('∖') || raw.includes('∉') || raw.includes('+')) {
 			const lead = m[0].length - m[0].trimStart().length;
 			spans.push({ from: m.index + lead, to: m.index + lead + raw.length, raw });
 		}
@@ -591,7 +591,7 @@ const livePreviewPlugin = ViewPlugin.fromClass(
 	}
 );
 
-const livePreviewTheme = EditorView.baseTheme({
+const livePreviewTheme = EditorView.theme({
 	'&': {
 		fontFamily: 'var(--font-reading)'
 	},

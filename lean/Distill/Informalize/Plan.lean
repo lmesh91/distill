@@ -381,7 +381,7 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
     let extDecl? : Option (Name × String) := Id.run do
       let extSet := getDistillExtLemmas env
       for c in step.usedConstants do
-        if extSet.contains c || c == `Distill.Set.ext then
+        if extSet.contains c then
           let label := (findByDecl? env c).map (·.phrase) |>.getD "extensionality"
           return some (c, label)
       return none
@@ -439,21 +439,37 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
         if step.implicitDetails.isEmpty then
           match goalBeforeDecl? with
           | some mdB =>
-            if mdB.type.isAppOf `HasSubset.Subset then
-              let args := mdB.type.getAppArgs
-              if args.size >= 2 then
-                try
-                  let (lhsStr, rhsStr) ← ciBefore.runMetaM lctxBefore do
-                    pure (← ppExprPlan args[args.size - 2]!, ← ppExprPlan args[args.size - 1]!)
-                  let v := varNames[0]?.getD "x"
-                  pure #[{
-                    kind := "unfold"
-                    summary := s!"By the definition of subset, it suffices to show that if {v} ∈ {lhsStr}, {v} ∈ {rhsStr}."
-                    leanTactic := "dsimp [Distill.Set.Subset]"
-                  }]
-                catch _ => pure #[]
-              else pure #[]
-            else pure #[]
+            match mdB.type.getAppFn.constName? with
+            | some head =>
+              let reg? :=
+                (findByDecl? env head).map (fun e => (e.declName, e.phrase))
+                <|> findDeclByUnfoldHead? env head
+              match reg? with
+              | some (declNm, phrase) =>
+                let args := mdB.type.getAppArgs
+                if declNm == `Distill.Set.Subset && args.size >= 2 then
+                  try
+                    let (lhsStr, rhsStr) ← ciBefore.runMetaM lctxBefore do
+                      pure (← ppExprPlan args[args.size - 2]!, ← ppExprPlan args[args.size - 1]!)
+                    let v := varNames[0]?.getD "x"
+                    pure #[{
+                      kind := "unfold"
+                      summary := s!"By the definition of {phrase}, it suffices to show that if {v} ∈ {lhsStr}, {v} ∈ {rhsStr}."
+                      leanTactic := s!"dsimp [{declNm}]"
+                    }]
+                  catch _ => pure #[]
+                else
+                  try
+                    let unfoldedStr ← ciBefore.runMetaM lctxBefore do
+                      ppExprPlan (← whnf mdB.type)
+                    pure #[{
+                      kind := "unfold"
+                      summary := s!"By the definition of {phrase}, it suffices to show that {unfoldedStr}."
+                      leanTactic := s!"dsimp [{declNm}]"
+                    }]
+                  catch _ => pure #[]
+              | none => pure #[]
+            | none => pure #[]
           | none => pure #[]
         else pure step.implicitDetails
       return #[{

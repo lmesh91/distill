@@ -127,7 +127,7 @@ private def joinRichTextAnd (items : List RichText) : RichText :=
 def renderStatement (declName : Name) (declType : Expr) : MetaM (RichText × String) := do
   let env ← getEnv
   forallTelescope declType fun fvars body => do
-    let mut setVars : Array String := #[]
+    let mut namedGroups : Array (Name × String × Array String) := #[]
     let mut otherVars : Array (String × String) := #[]
     let mut hyps : Array String := #[]
     for fv in fvars do
@@ -139,20 +139,41 @@ def renderStatement (declName : Name) (declType : Expr) : MetaM (RichText × Str
       else if ← isProp ty then
         let propStr ← ppExprClean ty
         hyps := hyps.push propStr
-      else if ty.isAppOf `Distill.Set then
-        setVars := setVars.push nm
       else
-        let tyStr ← ppExprClean ty
-        otherVars := otherVars.push (nm, tyStr)
+        let regType? := ty.getAppFn.constName?.bind (findByDecl? env)
+        match regType? with
+        | some entry =>
+          match namedGroups.findIdx? (fun g => g.1 == entry.declName) with
+          | some idx =>
+            let (dn, ph, vs) := namedGroups[idx]!
+            namedGroups := namedGroups.set! idx (dn, ph, vs.push nm)
+          | none =>
+            namedGroups := namedGroups.push (entry.declName, entry.phrase, #[nm])
+        | none =>
+          let tyStr ← ppExprClean ty
+          otherVars := otherVars.push (nm, tyStr)
     let bodyStr ← ppExprClean body
     let mut uiParts : RichText := #[]
     let mut engLines : Array String := #[]
-    if !setVars.isEmpty then
-      let noun := if setVars.size == 1 then "a set" else "sets"
-      let varsMath := joinRichTextAnd (setVars.toList.map fun v => varAtomText v "Set")
-      let setAtom ← defAtomText `Distill.Set noun
-      uiParts := uiParts ++ #[.text "Let "] ++ varsMath ++ #[.text " be "] ++ setAtom ++ #[.text "."]
-      engLines := engLines.push s!"  Let {formatEnglishList setVars.toList} be {noun}."
+    for (declNm, phrase, vars) in namedGroups do
+      if !uiParts.isEmpty then uiParts := uiParts ++ #[.text " "]
+      let plural :=
+        if phrase.endsWith "s" || phrase.endsWith "x" || phrase.endsWith "ch" || phrase.endsWith "sh" then
+          s!"{phrase}es"
+        else if phrase.endsWith "y" && phrase.length >= 2 then
+          let stem := (phrase.dropEnd 1).toString
+          if stem.endsWith "a" || stem.endsWith "e" || stem.endsWith "i" || stem.endsWith "o" || stem.endsWith "u" then
+            s!"{phrase}s"
+          else
+            s!"{stem}ies"
+        else
+          s!"{phrase}s"
+      let noun := if vars.size == 1 then s!"a {phrase}" else plural
+      let tyLabel := (declNm.getString!).capitalize
+      let varsMath := joinRichTextAnd (vars.toList.map fun v => varAtomText v tyLabel)
+      let typeAtom ← defAtomText declNm noun
+      uiParts := uiParts ++ #[.text "Let "] ++ varsMath ++ #[.text " be "] ++ typeAtom ++ #[.text "."]
+      engLines := engLines.push s!"  Let {formatEnglishList vars.toList} be {noun}."
     for (nm, tyStr) in otherVars do
       if !uiParts.isEmpty then uiParts := uiParts ++ #[.text " "]
       uiParts := uiParts ++ #[.text "Let ", .math s!"{nm} : {tyStr}", .text "."]
@@ -370,21 +391,24 @@ private def synthesizeVerifiedLeanForEnglish (step : ExtractedStep) (isDefSuff :
   let isCleanExpr (s : String) : Bool :=
     !s.isEmpty && !s.contains '?' && !s.contains '✝' &&
     (s.splitOn "_distill_cite").length == 1 &&
-    (s.splitOn "._proof_").length == 1 &&
     (s.splitOn "._match_").length == 1 &&
     (s.splitOn "_proof_").length == 1
   let structPrefix : Array String := step.implicitDetails.filterMap fun d =>
-    if d.kind == "ext" || d.kind == "split" || d.kind == "unpack" then
+    if d.kind == "ext" || d.kind == "split" || d.kind == "unpack" || d.kind == "contradiction" then
       let t := d.leanTactic.trimAscii.toString
       if t.isEmpty then none else some t
     else none
-  let unfoldPrefix : String := Id.run do
+  let unfoldParts : Array String := Id.run do
     let mut parts : Array String := #[]
     for d in step.implicitDetails do
       if d.kind == "unfold" then
         let t := d.leanTactic.trimAscii.toString
         if !t.isEmpty && !parts.contains t then parts := parts.push t
-    if parts.isEmpty then "" else String.intercalate "; " parts.toList ++ "; "
+    return parts
+  let unfoldPrefix : String :=
+    if unfoldParts.isEmpty then "" else String.intercalate "; " unfoldParts.toList ++ "; "
+  let unfoldAtAll : String :=
+    if unfoldParts.isEmpty then "" else String.intercalate "; " (unfoldParts.map (s!"{·} at *")).toList ++ "; "
   let withPrefix (main : String) : String :=
     let pref := String.intercalate "; " structPrefix.toList
     if pref.isEmpty then main
@@ -406,7 +430,7 @@ private def synthesizeVerifiedLeanForEnglish (step : ExtractedStep) (isDefSuff :
     cands := cands.push (withPrefix "grind")
     let regCloseNames : Array String := Id.run do
       let env := step.ctx.env
-      let mut names : Array String := #["Membership.mem"]
+      let mut names : Array String := #["Membership.mem", "HasSubset.Subset", "Inter.inter", "Union.union", "SDiff.sdiff", "EmptyCollection.emptyCollection"]
       for (declNm, entry) in (nameRegistryExt.getState env).byDecl.toList do
         if entry.kind == .definition then
           let s := toString declNm
@@ -418,6 +442,9 @@ private def synthesizeVerifiedLeanForEnglish (step : ExtractedStep) (isDefSuff :
     let closeSimpList := String.intercalate ", " regCloseNames.toList
     cands := cands.push (withPrefix s!"simp only [{closeSimpList}] at *; grind")
     pickVerifiedLeanTactic step.ctx step.mctxBefore goalBeforeMVar? cands true
+  else if introOnly.isEmpty && step.implicitDetails.any (fun d => (d.kind == "unpack" || d.kind == "split") && !d.leanTactic.trimAscii.toString.isEmpty) then
+    let tac := withPrefix ""
+    pickVerifiedLeanTactic step.ctx step.mctxBefore goalBeforeMVar? #[tac] false
   else if !haveDecls.isEmpty then
     let d := haveDecls.back!
     let mut cands : Array String := #[]
@@ -430,13 +457,12 @@ private def synthesizeVerifiedLeanForEnglish (step : ExtractedStep) (isDefSuff :
         if isCleanExpr vStr then
           cands := cands.push (withPrefix s!"have {nm} : {tyStr} := {vStr}")
       if !unfoldPrefix.isEmpty then
-        let unfoldAtAll := unfoldPrefix.replace "; " " at *; "
-        cands := cands.push (withPrefix s!"have {nm} : {tyStr} := by ({unfoldAtAll}grind)")
-        cands := cands.push (withPrefix s!"have {nm} : {tyStr} := by ({unfoldPrefix}grind)")
+        cands := cands.push (withPrefix s!"have {nm} : {tyStr} := by \{ {unfoldAtAll}grind }")
+        cands := cands.push (withPrefix s!"have {nm} : {tyStr} := by \{ {unfoldPrefix}grind }")
       cands := cands.push (withPrefix s!"have {nm} : {tyStr} := by grind")
       let regSimpNames : Array String := Id.run do
         let env := step.ctx.env
-        let mut names : Array String := #["Membership.mem"]
+        let mut names : Array String := #["Membership.mem", "HasSubset.Subset", "Inter.inter", "Union.union", "SDiff.sdiff", "EmptyCollection.emptyCollection"]
         for (declNm, entry) in (nameRegistryExt.getState env).byDecl.toList do
           if entry.kind == .definition then
             let s := toString declNm
@@ -446,7 +472,7 @@ private def synthesizeVerifiedLeanForEnglish (step : ExtractedStep) (isDefSuff :
               if !names.contains hs then names := names.push hs
         return names
       let simpList := String.intercalate ", " regSimpNames.toList
-      cands := cands.push (withPrefix s!"have {nm} : {tyStr} := by (simp only [{simpList}] at *; grind)")
+      cands := cands.push (withPrefix s!"have {nm} : {tyStr} := by \{ simp only [{simpList}] at *; grind }")
     catch _ => pure ()
     pickVerifiedLeanTactic step.ctx step.mctxBefore goalBeforeMVar? cands false
   else if !introOnly.isEmpty then
