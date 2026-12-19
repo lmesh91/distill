@@ -210,7 +210,7 @@ def renderLeanHeader (declName : Name) (declType : Expr) (title? : Option String
   -- Count leading named or dependent binders; preserve trailing non-dependent arrows (`P → Q`) in the goal.
   let rec countExplicitBinders : Expr → Nat
     | .forallE n _ b _ =>
-      let c := n.eraseMacroScopes; if b.hasLooseBVar 0 || (!c.isAnonymous && c != `a && !n.hasMacroScopes) then 1 + countExplicitBinders b else 0
+      let c := n.eraseMacroScopes; if b.hasLooseBVar 0 || (!c.isAnonymous && !n.hasMacroScopes) then 1 + countExplicitBinders b else 0
     | _ => 0
   let maxBinders := countExplicitBinders declType
   forallBoundedTelescope declType (some maxBinders) fun fvars body => do
@@ -317,14 +317,19 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
                 match lt.splitOn "def " with
                 | _ :: rest => (String.intercalate "def " rest).trimAscii.toString
                 | _ => lt.trimAscii.toString
-              if afterDef.startsWith shortNm then
-                (afterDef.drop shortNm.length).toString.trimAscii.toString
+              let restAfter := (afterDef.drop shortNm.length).toString
+              let validBoundary :=
+                match restAfter.toList.head? with
+                | none => true
+                | some c => c.isWhitespace || c == ':' || c == '(' || c == '{' || c == '['
+              if afterDef.startsWith shortNm && validBoundary then
+                restAfter.trimAscii.toString
               else
                 s!" : {retStr} := {bodyStr0}"
             let engHdr := s!"distill def {shortTitle}"
             let engAll :=
               if engNotLines.isEmpty then s!"{engHdr} {stripped}"
-              else s!"{engHdr}\n" ++ String.intercalate "\n" engNotLines.toList ++ s!"\n  {stripped}"
+              else s!"{engHdr} {stripped}\n" ++ String.intercalate "\n" engNotLines.toList
             (s!"{declName} {stripped}", engAll)
           | none =>
             let engLines := #[s!"distill def {shortTitle}{bStr}"] ++ engNotLines ++ #[s!"  : {retStr} := {bodyStr0}"]

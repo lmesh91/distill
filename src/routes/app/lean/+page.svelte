@@ -675,8 +675,8 @@ open Distill Distill.English
 				</div>
 				<div>
 					<h4>Definitions, notation &amp; induction</h4>
-					<code>distill inductive my nat where<br/>  | zero : my_nat<br/>  | succ : my_nat → my_nat</code><br/>
-					<code>distill def my_add (a : my_nat) : my_nat → my_nat<br/>  notation "⊞" with precedence 65 in LaTeX "#1 \boxplus #2"<br/>  | my_nat.zero =&gt; a<br/>  | my_nat.succ b =&gt; my_nat.succ (my_add a b)</code><br/>
+					<code>distill inductive my_nat where<br/>  | zero : my_nat<br/>  | succ : my_nat → my_nat</code><br/>
+					<code>distill def my_add (a : my_nat) : my_nat → my_nat<br/>  | my_nat.zero =&gt; a<br/>  | my_nat.succ b =&gt; my_nat.succ (my_add a b)<br/>  notation "⊞" with precedence 65 in LaTeX "#1 \\boxplus #2"</code><br/>
 					<code>By induction on n.</code> · <code>Base case: This holds by reflexivity.</code><br/>
 					<code>Inductive step: Rewriting by my_add.</code> · <code>Rewriting by the inductive hypothesis.</code>
 				</div>

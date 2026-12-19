@@ -986,7 +986,9 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
     let cl2 := c[14]
     let p1 ← withMainContext do
       instantiateMVars (← Tactic.elabTermEnsuringType p1Stx (mkSort Level.zero))
-    let goalsBeforeSplit ← getGoals
+    let fvarsBefore : Array FVarId ← withMainContext do
+      let lctx ← getLCtx
+      return (lctx.decls.toList.filterMap id).map (·.fvarId) |>.toArray
     if !(← enterOrBranch p1) then
       throwErrorAt p1Stx "no disjunction hypothesis found for '{← ppExpr p1}'"
     let goalsAfterSplit ← getGoals
@@ -1002,15 +1004,14 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
       let matchedBranch2 ← withMainContext do
         let lctx ← getLCtx
         for d in lctx.decls.toList.reverse.filterMap id do
-          if !d.isImplementationDetail && d.userName.toString.startsWith "hcase" then
+          if !d.isImplementationDetail && !fvarsBefore.contains d.fvarId && d.userName.toString.startsWith "hcase" then
             if ← isDefEq d.type p2 then
               return true
         return false
       if !matchedBranch2 then
         throwErrorAt p2Stx "second branch '{← ppExpr p2}' does not match the remaining disjunction case"
     | _, _ =>
-      if goalsBeforeSplit.length == curGoals.length then
-        throwErrorAt p2Stx "no remaining disjunction branch found for '{← ppExpr p2}'"
+      throwErrorAt p2Stx "no remaining disjunction branch found for '{← ppExpr p2}'"
     elabClause cl2 prefixReason
   else if c.isOfKind ``dcSinceArb then
     elabForwardStep #[] c[6] prefixReason (allowPostClose := true)

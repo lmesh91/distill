@@ -190,7 +190,17 @@ export function parseHybridDocument(source: string): HybridDocument {
 /** Serialize the hybrid document into the single authoritative `.lean` file sent to Lean 4. */
 export function serializeHybrid(doc: HybridDocument): string {
 	if (!doc.structuredFromLean || doc.declarations.length === 0) {
-		return doc.preambleLines.join('\n');
+		const raw = doc.preambleLines.join('\n');
+		const hasDistillDecl = /^\s*distill\s+(theorem|lemma|example|def|structure|inductive)\b/m.test(raw);
+		if (hasDistillDecl && !/^\s*import\s+Distill\b/m.test(raw)) {
+			const needsOpen = !/^\s*open\s+.*Distill\.English\b/m.test(raw);
+			const prefix = needsOpen ? 'import Distill\nopen Distill Distill.English\n\n' : 'import Distill\n\n';
+			return prefix + raw;
+		}
+		if (hasDistillDecl && !/^\s*open\s+.*Distill\.English\b/m.test(raw)) {
+			return raw.replace(/^(\s*import\s+Distill\b[^\n]*)/m, '$1\nopen Distill Distill.English');
+		}
+		return raw;
 	}
 
 	const out: string[] = [];
@@ -887,6 +897,15 @@ export function applyViewEdit(
 	// If completely unchanged, return as-is
 	if (oldLines.length === newLines.length && oldLines.every((l, idx) => l === newLines[idx])) {
 		return doc;
+	}
+
+	// If user cleared the entire editor (e.g. Ctrl+A + Backspace), reset cleanly
+	if (nextText.trim().length === 0) {
+		return {
+			preambleLines: [''],
+			declarations: [],
+			structuredFromLean: false
+		};
 	}
 
 	// If the document has not been structured by Lean yet (e.g. blank doc or initial load),

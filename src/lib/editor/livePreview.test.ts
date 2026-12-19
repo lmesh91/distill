@@ -102,3 +102,33 @@ test('Round 2 adversarial regressions: hyphenated prose not math, $ replacement 
 		'(a ⊞ b)'
 	);
 });
+
+test('Round 3 adversarial regressions: LaTeX cmd protection, unary minus, mutual template cycles, latexToUnicode $-safety', () => {
+	// Adv R3 P1-4: ASCII symbol replacement must not corrupt already-emitted LaTeX commands
+	assert.equal(
+		unicodeToLatex('a ∈ b ∩ c', [
+			{ declName: 'Membership.mem', symbol: '∈', latex: '\\in', fixity: 'infix', precedence: 50 },
+			{ declName: 'Inter.inter', symbol: '∩', latex: '\\cap', fixity: 'infix', precedence: 70 },
+			{ declName: 'c_sym', symbol: 'c', latex: '\\mathbb{C}', fixity: 'constant', precedence: 100 }
+		]),
+		'a \\in b \\cap \\mathbb{C}'
+	);
+	// Adv R3 P1-5: unary minus in expressions while keeping hyphenated prose excluded
+	assert.deepEqual(findMathSpans('We get x = -1 and y = -x.').map((s) => s.raw), ['x = -1', 'y = -x']);
+	assert.deepEqual(findMathSpans('This is a well-known non-empty fact.').map((s) => s.raw), []);
+	// Adv R3 P2-2: latexToUnicode $-safety & non-word command boundary
+	assert.equal(
+		latexToUnicode('a \\dollar b', [{ declName: 'dollar', symbol: '$&', latex: '\\dollar', fixity: 'infix', precedence: 50 }]),
+		'a $& b'
+	);
+	assert.equal(
+		latexToUnicode('a \\; b', [{ declName: 'sp', symbol: '·', latex: '\\;', fixity: 'infix', precedence: 50 }]),
+		'a · b'
+	);
+	// Adv R3 P2-3: mutually recursive templates terminate in 1 pass without 32x blowup
+	const outCycle = unicodeToLatex('a ⊕ b', [
+		{ declName: 'op1', symbol: '⊕', latex: '(#1 ⊗ #2)', fixity: 'infix', precedence: 65, isTemplate: true },
+		{ declName: 'op2', symbol: '⊗', latex: '(#1 ⊕ #2)', fixity: 'infix', precedence: 65, isTemplate: true }
+	]);
+	assert.ok(outCycle.length < 20, `expected bounded mutual template expansion, got: ${outCycle}`);
+});

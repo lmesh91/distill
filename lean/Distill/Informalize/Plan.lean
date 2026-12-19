@@ -657,7 +657,7 @@ def planDecl (d : ExtractedDecl) : IO (Array PlannedStep) := do
           -- Peel only explicit/dependent leading binders (matching `renderLeanHeader`) before planning the proof body
           let rec countExplicitBinders : Expr → Nat
             | .forallE n _ b _ =>
-              let c := n.eraseMacroScopes; if b.hasLooseBVar 0 || (!c.isAnonymous && c != `a && !n.hasMacroScopes) then 1 + countExplicitBinders b else 0
+              let c := n.eraseMacroScopes; if b.hasLooseBVar 0 || (!c.isAnonymous && !n.hasMacroScopes) then 1 + countExplicitBinders b else 0
             | _ => 0
           let maxBinders := countExplicitBinders d.declType
           forallBoundedTelescope d.declType (some maxBinders) fun declFVars bodyType => do

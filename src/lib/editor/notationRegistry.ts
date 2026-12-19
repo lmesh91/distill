@@ -92,8 +92,10 @@ export function unicodeToLatex(expr: string, entries: NotationEntry[] = activeNo
 
 	for (const entry of simpleEntries) {
 		if (entry.symbol === '\\') continue;
-		const re = new RegExp(escapeRegex(entry.symbol), 'g');
-		out = out.replace(re, () => ` ${entry.latex} `);
+		const isWord = /^[A-Za-z0-9_]+$/.test(entry.symbol);
+		const pat = isWord ? `\\b${escapeRegex(entry.symbol)}\\b` : escapeRegex(entry.symbol);
+		const re = new RegExp(`(\\\\[A-Za-z]+)|${pat}`, 'g');
+		out = out.replace(re, (m, cmd?: string) => (cmd ? m : ` ${entry.latex} `));
 	}
 
 	// 3. Apply template overrides (`#1`, `#2`) iteratively until fixed point so nested, chained,
@@ -108,11 +110,12 @@ export function unicodeToLatex(expr: string, entries: NotationEntry[] = activeNo
 		const identTok = '[A-Za-z0-9_\'.#]+';
 		const argPat = `(${paren2}|${escBrace}|${latexCmd}|${identTok})`;
 
+		const allTplSyms = templateEntries.map((e) => e.symbol).filter(Boolean);
 		for (let pass = 0; pass < 16; pass++) {
 			const prev = out;
 			for (const entry of templateEntries) {
 				const tpl = entry.latex;
-				if (pass > 0 && entry.symbol && tpl.includes(entry.symbol)) continue;
+				if (pass > 0 && entry.symbol && allTplSyms.some((s) => tpl.includes(s))) continue;
 				if (entry.symbol) {
 					const esc = escapeRegex(entry.symbol);
 					if (entry.fixity === 'infix' && tpl.includes('#1') && tpl.includes('#2')) {
@@ -179,8 +182,9 @@ export function latexToUnicode(src: string, entries: NotationEntry[] = activeNot
 		.sort((a, b) => b.latex.length - a.latex.length);
 
 	for (const entry of simpleEntries) {
-		const re = new RegExp(`${escapeRegex(entry.latex)}\\b`, 'g');
-		out = out.replace(re, entry.symbol);
+		const bnd = /[A-Za-z0-9_]$/.test(entry.latex) ? '\\b' : '';
+		const re = new RegExp(`${escapeRegex(entry.latex)}${bnd}`, 'g');
+		out = out.replace(re, () => entry.symbol);
 	}
 	return out
 		.replace(/\\alpha\b/g, 'α')
@@ -243,7 +247,7 @@ export function findMathSpans(
 		? `(?:${paren2}|${paren1}|\\{[^{}]*\\}|${constAlt}|${idAtom})`
 		: `(?:${paren2}|${paren1}|\\{[^{}]*\\}|${idAtom})`;
 	const atom = postfixAlt ? `(?:${baseAtom}(?:${postfixAlt})?)` : baseAtom;
-	const pref = prefixAlt ? `(?:(?:${prefixAlt})\\s*)?` : '';
+	const pref = prefixAlt ? `(?:(?:${prefixAlt}|-(?=[A-Za-z0-9_(]))\\s*)?` : '(?:-(?=[A-Za-z0-9_(]))?';
 	const quant = quantAlt ? `(?:(?:${quantAlt})\\s*[A-Za-z0-9_']+\\s*,\\s*)?` : '';
 
 	const branches: string[] = [

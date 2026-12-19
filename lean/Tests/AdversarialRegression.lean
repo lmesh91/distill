@@ -194,6 +194,20 @@ set_option Elab.async false in
   if indSimpKids.any (fun k => ((k.englishSource?.getD "").splitOn "_simp").length > 1) then
     throwError "[AdvR2] ind_nest leaked internal _simp constant"
 
-  IO.println "ADVERSARIAL SOUNDNESS REGRESSION PASSED: all false claims rejected and Round 1 + Round 2 regressions verified!"
+  
+  -- 6a. [Adv R3 P1-1] dcEitherCase must reject stale outer `hcase` matching wrong second branch
+  mustFail "either_stale_outer_hcase"
+    "theorem either_stale (P Q : Prop) (h1 : False ∨ True) (h2 : P ∨ Q) : True := by\n  cases h1 with\n  | inl hcase => exact hcase.elim\n  | inr hcase =>\n    Either P, in which case True, or True, in which case True."
+
+  -- 6b. [Code R3 P1-2] countExplicitBinders must not drop legitimate binder named `(a : Nat)`
+  let (binderAInsp, binderAMsgs) ← elabAndInspect
+    "theorem binder_a (a : Nat) : a = a := rfl\n" "binder_a.lean"
+  if binderAMsgs.hasErrors then
+    throwError "[CodeR3] binder_a failed to elaborate"
+  let leanA := binderAInsp.declarations[0]!.leanHeader?.getD ""
+  if (leanA.splitOn "(a : Nat)").length < 2 then
+    throwError "[CodeR3] binder `(a : Nat)` was dropped from leanHeader?: {leanA}"
+
+  IO.println "ADVERSARIAL SOUNDNESS REGRESSION PASSED: all false claims rejected and Round 1 + Round 2 + Round 3 regressions verified!"
 
 end Distill.Tests.AdversarialRegression
