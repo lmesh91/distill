@@ -5,7 +5,7 @@
  * Reads one held-out JSON test case from stdin, wraps its `lean_statement` and
  * `english_proof` in a temporary Lean module importing `Distill.Definitions.Sets`,
  * `Distill.Library.Sets`, and `Distill.English`, and runs `lake env lean` to
- * kernel-verify the proof and compute per-sentence parse/verify metrics.
+ * kernel-verify the proof and compute recovery-aware per-sentence metrics.
  */
 
 import fs from 'node:fs';
@@ -97,25 +97,29 @@ function extractSentenceSpans(proofLines, startLineNo) {
 }
 
 /**
- * Count how many individual sentences parse under `distill_sentence` in one Lean invocation.
+ * Return a boolean mask of which individual sentences parse cleanly under `distill_sentence`
+ * (excluding recovered `dsbError` nodes) in one Lean invocation.
  */
-function countParsedSentences(sentenceTexts) {
-	if (sentenceTexts.length === 0) return 0;
+function computeParsedMask(sentenceTexts) {
+	if (sentenceTexts.length === 0) return [];
 	const escaped = sentenceTexts.map((s) => JSON.stringify(s));
 	const probe = [
 		'import Distill.Definitions.Sets',
 		'import Distill.Library.Sets',
 		'import Distill.English',
 		'open Lean Parser Distill Distill.English',
+		'partial def hasParseErrNode (stx : Syntax) : Bool :=',
+		'  if stx.getKind == `Distill.English.dsbError then true',
+		'  else stx.getArgs.any hasParseErrNode',
 		'#eval show CoreM Unit from do',
 		'  let env ← getEnv',
 		`  let sents : Array String := #[${escaped.join(', ')}]`,
-		'  let mut ok := 0',
+		'  let mut bits := ""',
 		'  for s in sents do',
 		'    match runParserCategory env `distill_sentence s "sent" with',
-		'    | .ok _ => ok := ok + 1',
-		'    | .error _ => pure ()',
-		'  IO.println s!"PARSED_COUNT:{ok}"'
+		'    | .ok stx => bits := bits ++ (if hasParseErrNode stx then "0" else "1")',
+		'    | .error _ => bits := bits ++ "0"',
+		'  IO.println s!"PARSED_MASK:{bits}"'
 	].join('\n');
 	const r = spawnSync('lake', ['env', 'lean', '--stdin'], {
 		cwd: LEAN_DIR,
@@ -126,8 +130,84 @@ function countParsedSentences(sentenceTexts) {
 		maxBuffer: 2 * 1024 * 1024
 	});
 	const out = `${r.stdout || ''}\n${r.stderr || ''}`;
-	const m = out.match(/PARSED_COUNT:(\d+)/);
-	return m ? Number(m[1]) : 0;
+	const m = out.match(/PARSED_MASK:([01]+)/);
+	if (!m) return sentenceTexts.map(() => false);
+	return m[1].split('').map((c) => c === '1');
+}
+
+function parseErrorBlocks(combinedOutput) {
+	const lines = combinedOutput.split('\n');
+	const blocks = [];
+	let cur = null;
+	for (const line of lines) {
+		const m = line.match(/:(\d+):(\d+):\s*(error|warning|info):\s*(.*)$/);
+		if (m) {
+			if (cur) blocks.push(cur);
+			cur = {
+				line: Number(m[1]),
+				col: Number(m[2]),
+				severity: m[3],
+				message: m[4] || ''
+			};
+		} else if (cur) {
+			cur.message += `\n${line}`;
+		}
+	}
+	if (cur) blocks.push(cur);
+	return blocks.filter((b) => b.severity === 'error');
+}
+
+function isParseErrorMsg(msg) {
+	return /parse error|unexpected token|unexpected identifier|expected '|unknown tactic|unexpected end of input/i.test(
+		msg
+	);
+}
+
+function classifyMathFailureKind(msg) {
+	if (/unsolved goals/i.test(msg)) return 'unsolved_goals';
+	if (/post-close conclusion/i.test(msg)) return 'post_close_conclusion';
+	if (/does not follow from the current facts|cannot be proved|could not verify|could not prove|failed to prove/i.test(msg)) {
+		return 'claim_not_proved';
+	}
+	if (/unknown identifier|unknown constant|unknown concept|unknown lemma|unknown theorem/i.test(msg)) {
+		return 'unknown_identifier_or_lemma';
+	}
+	if (/type mismatch|application type mismatch|failed to synthesize|don't know how to synthesize|function expected/i.test(msg)) {
+		return 'type_or_elab_error';
+	}
+	if (/cannot introduce|could not introduce|not a universal|not an implication|cannot assume|cannot suppose|expected goal/i.test(msg)) {
+		return 'intro_or_assumption_mismatch';
+	}
+	if (/case|branch|disjunction|induct|induction|either/i.test(msg)) {
+		return 'case_or_induction_mismatch';
+	}
+	if (/rewrite|rewriting|unfold|definition of/i.test(msg)) {
+		return 'rewrite_or_unfold_error';
+	}
+	if (/local lemma|observe that/i.test(msg)) {
+		return 'local_lemma_error';
+	}
+	if (/suffices|contradiction|existential|witness|choose/i.test(msg)) {
+		return 'strategy_step_error';
+	}
+	return 'other_math_error';
+}
+
+function mapPosToSentenceIdx(ln, col, sentenceSpans) {
+	for (let idx = 0; idx < sentenceSpans.length; idx++) {
+		const sp = sentenceSpans[idx];
+		if (sp.line === ln && col >= sp.startCol && col < sp.endCol) {
+			return idx;
+		}
+	}
+	let found = -1;
+	for (let idx = 0; idx < sentenceSpans.length; idx++) {
+		const sp = sentenceSpans[idx];
+		if (sp.line < ln || (sp.line === ln && sp.startCol <= col)) {
+			found = idx;
+		}
+	}
+	return found >= 0 ? found : 0;
 }
 
 let stmt = String(testCase.lean_statement || '').trim();
@@ -178,71 +258,94 @@ try {
 
 const combined = `${res.stdout || ''}\n${res.stderr || ''}`.trim();
 const hasSorry = /declaration uses 'sorry'/i.test(combined);
+const errorBlocks = parseErrorBlocks(combined);
 
 let status;
-if (res.status === 0 && !res.error && !hasSorry) {
+if (res.status === 0 && !res.error && !hasSorry && errorBlocks.length === 0) {
 	status = 'PASS';
-} else if (
-	/unexpected token|unexpected identifier|expected '|unknown tactic|unexpected end of input|parse error/i.test(
-		combined
-	)
-) {
+} else if (errorBlocks.length > 0 && isParseErrorMsg(errorBlocks[0].message)) {
+	status = 'FAIL_PARSE';
+} else if (errorBlocks.length === 0 && isParseErrorMsg(combined)) {
 	status = 'FAIL_PARSE';
 } else {
 	status = 'FAIL_MATH';
 }
 
+const sentenceCount = sentenceSpans.length;
 let firstErrorPhase = 'none';
 let firstErrorSentenceIdx = -1;
+let headerOrStmtBlocked = false;
+
+const failedSentenceIndices = new Set();
+const parseFailedSentenceIndices = new Set();
+const mathFailureKindBySent = new Map();
+let hasUnsolvedGoalsAtEnd = false;
+
 if (status !== 'PASS') {
-	const m = combined.match(/:(\d+):(\d+):\s*error/);
-	if (m) {
-		const ln = Number(m[1]);
-		const col = Number(m[2]);
-		if (ln <= headerEndLine) firstErrorPhase = 'file_header';
-		else if (ln <= stmtEndLine) {
-			firstErrorPhase = 'statement';
-			// `unsolved goals` is reported on the theorem header line when all proof steps ran
-			// but left open goals at the end of the proof.
-			if (/unsolved goals/i.test(combined)) {
-				firstErrorSentenceIdx = sentenceSpans.length;
+	for (let bi = 0; bi < errorBlocks.length; bi++) {
+		const eb = errorBlocks[bi];
+		let phase;
+		let sIdx = -1;
+		if (eb.line <= headerEndLine) {
+			phase = 'file_header';
+			headerOrStmtBlocked = true;
+		} else if (eb.line <= stmtEndLine) {
+			if (/unsolved goals/i.test(eb.message)) {
+				phase = 'end_unsolved_goals';
+				sIdx = sentenceCount;
+				hasUnsolvedGoalsAtEnd = true;
+			} else {
+				phase = 'statement';
+				headerOrStmtBlocked = true;
 			}
 		} else {
-			firstErrorPhase = ln === proofStartLine ? 'first_proof_line' : 'later_line';
-			// Map (ln, col) to the exact sentence span
-			let found = -1;
-			for (let idx = 0; idx < sentenceSpans.length; idx++) {
-				const sp = sentenceSpans[idx];
-				if (sp.line === ln && col >= sp.startCol && col <= sp.endCol + 1) {
-					found = idx;
-					break;
+			phase = eb.line === proofStartLine ? 'first_proof_line' : 'later_line';
+			sIdx = mapPosToSentenceIdx(eb.line, eb.col, sentenceSpans);
+			if (sIdx >= 0 && sIdx < sentenceCount) {
+				failedSentenceIndices.add(sIdx);
+				if (isParseErrorMsg(eb.message)) {
+					parseFailedSentenceIndices.add(sIdx);
+				} else if (!mathFailureKindBySent.has(sIdx)) {
+					mathFailureKindBySent.set(sIdx, classifyMathFailureKind(eb.message));
 				}
 			}
-			if (found === -1) {
-				// Fallback: last sentence on or before (ln, col)
-				for (let idx = 0; idx < sentenceSpans.length; idx++) {
-					const sp = sentenceSpans[idx];
-					if (sp.line < ln || (sp.line === ln && sp.startCol <= col)) {
-						found = idx;
-					}
-				}
-			}
-			firstErrorSentenceIdx = found >= 0 ? found : 0;
 		}
-	} else {
+		if (bi === 0) {
+			firstErrorPhase = phase;
+			firstErrorSentenceIdx = sIdx;
+		}
+	}
+	if (errorBlocks.length === 0) {
 		firstErrorPhase = 'file_header';
+		headerOrStmtBlocked = true;
 	}
 }
 
-const sentenceCount = sentenceSpans.length;
 let sentencesParsed = sentenceCount;
 let sentencesVerified = sentenceCount;
+const parsedUnverifiedKinds = {};
+
 if (status !== 'PASS') {
-	sentencesParsed = countParsedSentences(sentenceSpans.map((s) => s.text));
-	if (firstErrorSentenceIdx >= 0) {
-		sentencesVerified = Math.min(sentenceCount, firstErrorSentenceIdx);
-	} else {
-		sentencesVerified = 0;
+	const parsedMask = computeParsedMask(sentenceSpans.map((s) => s.text));
+	// A sentence counts as parsed only if it parsed cleanly standalone AND did not produce a parse error in context
+	sentencesParsed = 0;
+	sentencesVerified = 0;
+	for (let idx = 0; idx < sentenceCount; idx++) {
+		const parsedClean = Boolean(parsedMask[idx]) && !parseFailedSentenceIndices.has(idx);
+		if (parsedClean) {
+			sentencesParsed++;
+			if (!headerOrStmtBlocked) {
+				if (!failedSentenceIndices.has(idx)) {
+					sentencesVerified++;
+				} else {
+					const kind = mathFailureKindBySent.get(idx) || 'other_math_error';
+					parsedUnverifiedKinds[kind] = (parsedUnverifiedKinds[kind] || 0) + 1;
+				}
+			}
+		}
+	}
+	if (hasUnsolvedGoalsAtEnd && !headerOrStmtBlocked) {
+		parsedUnverifiedKinds.unsolved_goals = (parsedUnverifiedKinds.unsolved_goals || 0) + 1;
 	}
 }
 
@@ -251,10 +354,12 @@ process.stdout.write(
 		status,
 		has_sorry: hasSorry,
 		first_error_phase: firstErrorPhase,
+		first_error_sentence_idx: firstErrorSentenceIdx,
 		sentence_count: sentenceCount,
 		sentences_parsed: sentencesParsed,
 		sentences_verified: sentencesVerified,
-		first_error_sentence_idx: firstErrorSentenceIdx,
-		diagnostics: combined.slice(0, 600)
+		parsed_unverified_kinds: parsedUnverifiedKinds,
+		diagnostics: combined.slice(0, 1200)
 	}) + '\n'
 );
+process.exit(status === 'PASS' ? 0 : 1);

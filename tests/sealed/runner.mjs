@@ -315,6 +315,7 @@ function runElaboratorOnCase(command, testCase) {
   let sentencesParsed = 0;
   let sentencesVerified = 0;
   let firstErrorSentenceIdx = -1;
+  let parsedUnverifiedKinds = {};
   try {
     const parsed = JSON.parse((res.stdout || "").trim());
     if (parsed && typeof parsed.first_error_phase === "string") {
@@ -324,6 +325,9 @@ function runElaboratorOnCase(command, testCase) {
     if (parsed && typeof parsed.sentences_parsed === "number") sentencesParsed = parsed.sentences_parsed;
     if (parsed && typeof parsed.sentences_verified === "number") sentencesVerified = parsed.sentences_verified;
     if (parsed && typeof parsed.first_error_sentence_idx === "number") firstErrorSentenceIdx = parsed.first_error_sentence_idx;
+    if (parsed && parsed.parsed_unverified_kinds && typeof parsed.parsed_unverified_kinds === "object") {
+      parsedUnverifiedKinds = parsed.parsed_unverified_kinds;
+    }
     if (parsed && typeof parsed.diagnostics === "string") {
       const firstErrLine = parsed.diagnostics.split("\n").find((l) => /:\d+:\d+:\s*error/.test(l)) || parsed.diagnostics;
       const tm = firstErrLine.match(/unexpected token\s+([^;\n]+)/);
@@ -361,6 +365,7 @@ function runElaboratorOnCase(command, testCase) {
     sentencesParsed,
     sentencesVerified,
     firstErrorSentenceIdx,
+    parsedUnverifiedKinds,
     faultySentenceIdx: typeof testCase.faulty_sentence_idx === "number" ? testCase.faulty_sentence_idx : -1,
   };
 }
@@ -411,38 +416,74 @@ function summarizeResults(results) {
     }
   }
   let totalSentences = 0, parsedSentences = 0, verifiedSentences = 0;
+  const firstFailureBySentenceIdx = {
+    none: 0,
+    header_or_stmt: 0,
+    sent_0: 0,
+    sent_1: 0,
+    sent_2: 0,
+    sent_3_plus: 0,
+    end_unsolved_goals: 0,
+  };
+  const parsedUnverifiedKinds = {};
   const invalidFaultyStep = {
     total: 0,
-    at_faulty_step: 0,
-    at_faulty_step_math: 0,
-    before_faulty_step: 0,
+    true_reject_at_faulty: 0,
+    true_reject_at_faulty_math: 0,
+    false_reject_valid_step: 0,
     after_faulty_step: 0,
+    header_or_stmt_reject: 0,
     false_accept: 0,
   };
   for (const r of results) {
     totalSentences += r.sentenceCount || 0;
     parsedSentences += r.sentencesParsed || 0;
     verifiedSentences += r.sentencesVerified || 0;
+    if (r.parsedUnverifiedKinds && typeof r.parsedUnverifiedKinds === "object") {
+      for (const [k, v] of Object.entries(r.parsedUnverifiedKinds)) {
+        if (typeof v === "number" && v > 0) {
+          parsedUnverifiedKinds[k] = (parsedUnverifiedKinds[k] || 0) + v;
+        }
+      }
+    }
+    if (r.outcome === "PASS" || r.outcome === "FALSE_ACCEPT") {
+      firstFailureBySentenceIdx.none++;
+    } else if (r.firstErrorSentenceIdx < 0) {
+      firstFailureBySentenceIdx.header_or_stmt++;
+    } else if (r.sentenceCount > 0 && r.firstErrorSentenceIdx >= r.sentenceCount) {
+      firstFailureBySentenceIdx.end_unsolved_goals++;
+    } else if (r.firstErrorSentenceIdx === 0) {
+      firstFailureBySentenceIdx.sent_0++;
+    } else if (r.firstErrorSentenceIdx === 1) {
+      firstFailureBySentenceIdx.sent_1++;
+    } else if (r.firstErrorSentenceIdx === 2) {
+      firstFailureBySentenceIdx.sent_2++;
+    } else {
+      firstFailureBySentenceIdx.sent_3_plus++;
+    }
     if (r.category === "invalid_pairs:invalid") {
       invalidFaultyStep.total++;
       if (r.outcome === "FALSE_ACCEPT") {
         invalidFaultyStep.false_accept++;
       } else if (typeof r.faultySentenceIdx === "number" && r.faultySentenceIdx >= 0 && typeof r.firstErrorSentenceIdx === "number" && r.firstErrorSentenceIdx >= 0) {
         if (r.firstErrorSentenceIdx === r.faultySentenceIdx) {
-          invalidFaultyStep.at_faulty_step++;
-          if (r.outcome === "FAIL_MATH") invalidFaultyStep.at_faulty_step_math++;
+          invalidFaultyStep.true_reject_at_faulty++;
+          if (r.outcome === "FAIL_MATH") invalidFaultyStep.true_reject_at_faulty_math++;
         } else if (r.firstErrorSentenceIdx < r.faultySentenceIdx) {
-          invalidFaultyStep.before_faulty_step++;
+          invalidFaultyStep.false_reject_valid_step++;
         } else {
           invalidFaultyStep.after_faulty_step++;
         }
+      } else {
+        invalidFaultyStep.header_or_stmt_reject++;
       }
     }
   }
   return {
     byCategory,
     totals,
-    phases,
+    firstFailureBySentenceIdx,
+    parsedUnverifiedKinds,
     sentences: {
       total: totalSentences,
       parsed: parsedSentences,
@@ -525,14 +566,21 @@ function printTable(refCheck, elabMode, summary) {
   if (summary.invalidFaultyStep && summary.invalidFaultyStep.total > 0) {
     const f = summary.invalidFaultyStep;
     console.log(
-      `Invalid faulty-step check  : at_faulty=${f.at_faulty_step}/${f.total} (math=${f.at_faulty_step_math}) | before_faulty=${f.before_faulty_step} | after_faulty=${f.after_faulty_step} | false_accept=${f.false_accept}`
+      `Invalid faulty-step check  : true_reject_at_faulty=${f.true_reject_at_faulty}/${f.total} (math=${f.true_reject_at_faulty_math}) | false_reject_valid_step=${f.false_reject_valid_step} | after_faulty=${f.after_faulty_step} | false_accept=${f.false_accept}`
     );
   }
-  if (summary.phases) {
-    const p = summary.phases;
+  if (summary.firstFailureBySentenceIdx) {
+    const ff = summary.firstFailureBySentenceIdx;
     console.log(
-      `First-failure phase counts : file_header=${p.file_header} | statement=${p.statement} | first_proof_line=${p.first_proof_line} | later_line=${p.later_line} | none=${p.none}`
+      `First-failure by sent idx  : sent_0=${ff.sent_0} | sent_1=${ff.sent_1} | sent_2=${ff.sent_2} | sent_3+=${ff.sent_3_plus} | end_unsolved=${ff.end_unsolved_goals} | header_or_stmt=${ff.header_or_stmt} | none=${ff.none}`
     );
+  }
+  if (summary.parsedUnverifiedKinds && Object.keys(summary.parsedUnverifiedKinds).length > 0) {
+    const sortedKinds = Object.entries(summary.parsedUnverifiedKinds).sort((a, b) => b[1] - a[1]);
+    console.log("Parsed-but-unverified failure kinds (with recovery):");
+    for (const [kind, cnt] of sortedKinds) {
+      console.log(`  ${String(cnt).padStart(3)}  ${kind}`);
+    }
   }
   if (summary.diagnostics) {
     const d = summary.diagnostics;

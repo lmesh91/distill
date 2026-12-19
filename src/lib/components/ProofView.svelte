@@ -6,7 +6,7 @@
 		reconcileSteps,
 		type ReconcilableStep,
 		type ReconciledStep
-	} from '$lib/document/reconcile';
+	} from '$lib/document/hybridDocument';
 	import type {
 		AtomInfo,
 		AtomKind,

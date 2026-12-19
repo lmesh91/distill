@@ -58,6 +58,11 @@ def titleToDeclName (title : String) (preserveSingleCase : Bool := false) : Name
     Name.mkSimple (if slug.isEmpty then "distill_thm" else slug)
 
 /-- Convert a `distill_prop` syntax node into a Lean `term` syntax node. -/
+private partial def extractVarListStmt (s : Syntax) : Array Ident :=
+  if s.isOfKind ``dvlSingle then #[⟨s[0]⟩]
+  else if s.isOfKind ``dvlMore then #[⟨s[0]⟩] ++ extractVarListStmt s[2]
+  else #[]
+
 partial def stmtPropToTerm (p : Syntax) : CommandElabM (TSyntax `term) := do
   if p.isOfKind choiceKind && p.getNumArgs > 0 then
     return ← stmtPropToTerm p[0]
@@ -67,18 +72,19 @@ partial def stmtPropToTerm (p : Syntax) : CommandElabM (TSyntax `term) := do
     `($lhs → $rhsT)
   else if p.isOfKind ``dpForEveryTyped then
     let body ← stmtPropToTerm p[6]
-    let rec extractVs1 (s : Syntax) : Array Ident :=
-      if s.isOfKind ``dvlSingle then #[⟨s[0]⟩]
-      else if s.isOfKind ``dvlMore then #[⟨s[0]⟩] ++ extractVs1 s[2]
-      else #[]
-    (extractVs1 p[4]).reverse.foldlM (init := body) fun acc v => `(∀ $v:ident, $acc)
+    let tyWord := (p[3].reprint.getD "").trimAscii.toString.toLower
+    let tyOpt? : Option (TSyntax `term) ←
+      if tyWord == "natural number" || tyWord == "natural numbers" then some <$> `(Nat)
+      else if tyWord == "integer" || tyWord == "integers" then some <$> `(Int)
+      else if tyWord == "proposition" || tyWord == "propositions" then some <$> `(Prop)
+      else pure none
+    (extractVarListStmt p[4]).reverse.foldlM (init := body) fun acc v =>
+      match tyOpt? with
+      | some ty => `(∀ ($v:ident : $ty), $acc)
+      | none => `(∀ $v:ident, $acc)
   else if p.isOfKind ``dpForEvery then
     let body ← stmtPropToTerm p[4]
-    let rec extractVs2 (s : Syntax) : Array Ident :=
-      if s.isOfKind ``dvlSingle then #[⟨s[0]⟩]
-      else if s.isOfKind ``dvlMore then #[⟨s[0]⟩] ++ extractVs2 s[2]
-      else #[]
-    (extractVs2 p[2]).reverse.foldlM (init := body) fun acc v => `(∀ $v:ident, $acc)
+    (extractVarListStmt p[2]).reverse.foldlM (init := body) fun acc v => `(∀ $v:ident, $acc)
   else if p.isOfKind ``dpExists then
     let xId : Ident := ⟨p[4]⟩
     let body ← stmtPropToTerm p[7]

@@ -22,8 +22,8 @@
 	} from '$lib/document/hybridDocument';
 	import {
 		extractAtomsFromRichText,
-		type LivePreviewMeta,
-		type StepMeta
+		buildPreviewMeta,
+		type LivePreviewMeta
 	} from '$lib/editor/livePreview';
 	import { createProofChecker, type ProofCheckState } from '$lib/levels/proofCheck';
 	import { formatDuration, levelScore, type LevelScore } from '$lib/levels/score';
@@ -70,40 +70,7 @@
 		hybrid = toggleStepExpanded(hybrid, stepId);
 	}
 
-	const previewMeta = $derived.by((): LivePreviewMeta => {
-		const lineSteps = new Map<number, StepMeta>();
-		const statementAtoms = new Map<number, AtomInfo[]>();
-
-		for (let vl = 0; vl < englishProj.owners.length; vl++) {
-			const owner = englishProj.owners[vl];
-			if (owner.declIdx === undefined) continue;
-			const decl = hybrid.declarations[owner.declIdx];
-			if (!decl) continue;
-
-			if (owner.kind === 'header' && decl.statementRichText) {
-				statementAtoms.set(vl, extractAtomsFromRichText(decl.statementRichText));
-			} else if (owner.kind === 'step' && owner.stepIdx !== undefined) {
-				const st = decl.steps[owner.stepIdx];
-				if (!st) continue;
-				const isFirstLine = vl === 0 || englishProj.owners[vl - 1].stepId !== st.id;
-				lineSteps.set(vl, {
-					stepId: st.id,
-					hasDetails: isFirstLine && st.details.length > 0,
-					detailCount: st.details.length,
-					expanded: st.expanded,
-					unresolved: st.unresolved,
-					errorMessage: st.errorMessage,
-					atoms: extractAtomsFromRichText(st.richText)
-				});
-			}
-		}
-
-		return {
-			lineSteps,
-			statementAtoms,
-			onToggleExpand: handleToggleExpand
-		};
-	});
+	const previewMeta = $derived.by((): LivePreviewMeta => buildPreviewMeta(hybrid, englishProj, handleToggleExpand));
 
 	const leanHoverAtomsByLine = $derived.by((): Map<number, AtomInfo[]> => {
 		const map = new Map<number, AtomInfo[]>();

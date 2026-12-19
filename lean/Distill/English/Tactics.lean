@@ -729,6 +729,8 @@ private partial def extractClaimProp? (c : Syntax) : Option Syntax :=
   else if c.isOfKind ``dscClause then extractClaimProp? c[0]
   else if c.isOfKind ``dcConclude then some c[3]
   else if c.isOfKind ``dcClaim then some c[5]
+  else if c.isOfKind ``dcApplyLocal then some c[7]
+  else if c.isOfKind ``dcSinceArb then some c[6]
   else none
 
 /-- Extract any reason/facts from trailing parenthetical annotations (`(by ...)`,
@@ -1508,11 +1510,54 @@ private def tryElabLocalLemma (mainClause : Syntax) (linkedPairs : Array Syntax)
     let (lemFv, g2) ← g1.intro1P
     replaceMainGoal [g2]
     recordLocalLemma lemFv
-    recordLeanTactic s!"have {hypName} : {tyStr} := by ..."
+    let pfStr ← g.withContext (ppExprOneLine pf)
+    recordLeanTactic s!"have {hypName} : {tyStr} := {pfStr}"
     return true
   catch e =>
     restoreState savedOuter
     throw e
+
+/-- Extract the primary claim proposition from a parsed sentence body (if the sentence states a claim). -/
+private def extractSentClaimProp? (body : Syntax) : Option Syntax :=
+  let b :=
+    if body.isOfKind choiceKind && body.getNumArgs > 0 then
+      body.getArgs.find? (·.isOfKind ``dsbPrefixed) |>.getD body[0]
+    else body
+  if b.isOfKind ``dsbPrefixed then
+    extractClaimProp? b[1]
+  else if b.isOfKind ``dsbPlain then
+    extractClaimProp? b[0]
+  else
+    none
+
+/-- Sentence-level error recovery after a sentence fails elaboration:
+if the sentence states a claim whose type elaborates in the current context, admit that claim
+via `mkSorry` (closing the current goal if defeq, or asserting it as a local hypothesis) and
+record `sorry -- admitted after error` for Lean view. Otherwise keep the current proof state
+unchanged so subsequent sentences can still be checked. -/
+private def recoverAfterSentenceError (body : Syntax) : TacticM Unit := do
+  let some propStx := extractSentClaimProp? body | return ()
+  if (← getGoals).isEmpty then return ()
+  let saved ← saveState
+  try
+    let claimType ← elabDistillProp propStx
+    let g ← getMainGoal
+    let target ← g.withContext g.getType
+    if ← g.withContext (isDefEq claimType target) then
+      let sPf ← g.withContext (mkSorry target (synthetic := true))
+      g.assign sPf
+      setGoals (← getGoals).tail!
+      recordLeanTactic "sorry -- admitted after error"
+    else
+      let hypName ← g.withContext (mkFreshHypName "hadm")
+      let tyStr ← g.withContext (ppExprOneLine claimType)
+      let sPf ← g.withContext (mkSorry claimType (synthetic := true))
+      let g1 ← g.assert hypName claimType sPf
+      let (_, g2) ← g1.intro1P
+      replaceMainGoal [g2]
+      recordLeanTactic s!"have {hypName} : {tyStr} := sorry -- admitted after error"
+  catch _ =>
+    restoreState saved
 
 private def elabSentBody (body : Syntax) : TacticM Unit := do
   syncGoalTrackingDecl
@@ -1520,6 +1565,12 @@ private def elabSentBody (body : Syntax) : TacticM Unit := do
     if body.isOfKind choiceKind && body.getNumArgs > 0 then
       body.getArgs.find? (·.isOfKind ``dsbPrefixed) |>.getD body[0]
     else body
+  if b.isOfKind ``dsbError then
+    let msg :=
+      if b.getNumArgs >= 1 then b[0].isStrLit?.getD "parse error"
+      else "parse error"
+    logErrorAt b msg
+    return ()
   if b.isOfKind ``dsbPrefixed then
     let discourses := b[0].getArgs
     let mainClause := b[1]
@@ -1544,15 +1595,28 @@ private def elabSentBody (body : Syntax) : TacticM Unit := do
     elabClause mainClause .none
     runLinkedPairs linkedPairs beforeGoals.head? beforeGoals.length
 
+/-- Elaborate one sentence with sentence-level error recovery:
+report any failure at the exact sentence span, recover (admitting a stated claim or preserving
+the current proof state), and continue so subsequent sentences are still checked. -/
+private def elabSentWithRecovery (refStx : Syntax) (body : Syntax) : TacticM Unit := do
+  let saved ← saveState
+  try
+    withRef refStx (elabSentBody body)
+  catch e =>
+    let msg := e.toMessageData
+    restoreState saved
+    logErrorAt refStx msg
+    recoverAfterSentenceError body
+
 @[tactic dtSentence] def elabDtSentence : Tactic := fun stx => do
   let firstBody := stx[0]
   let trailing := stx[2].getArgs
   if trailing.isEmpty then
-    withRef firstBody (elabSentBody firstBody)
+    elabSentWithRecovery firstBody firstBody
   else
     let firstStx := Syntax.node .none ``dsSentence #[stx[0], stx[1]]
-    withRef firstBody (withTacticInfoContext firstStx (elabSentBody firstBody))
+    withTacticInfoContext firstStx (elabSentWithRecovery firstBody firstBody)
     for sent in trailing do
-      withRef sent (withTacticInfoContext sent (elabSentBody sent[0]))
+      withTacticInfoContext sent (elabSentWithRecovery sent sent[0])
 
 end Distill.English

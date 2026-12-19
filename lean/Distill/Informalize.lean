@@ -26,6 +26,14 @@ private partial def collectEngSteps (indent : String) (st : InteractiveStep) : L
   self ++ kids
 
 /-- Informalize a single `ExtractedDecl` into `(InteractiveDecl, Array LineTranslation, canonicalEnglishSource)`. -/
+private partial def markAdmittedStep (st : InteractiveStep) : InteractiveStep :=
+  let kids := st.children.map markAdmittedStep
+  let isAdm := ((st.leanSource?.getD "").splitOn "-- admitted").length > 1
+  { st with children := kids, admitted := isAdm }
+
+private partial def hasAnyAdmittedStep (arr : Array InteractiveStep) : Bool :=
+  arr.any fun st => st.admitted || hasAnyAdmittedStep st.children
+
 def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
     (extraNotations : Array NotationEntry := #[]) :
     IO (InteractiveDecl × Array LineTranslation × String) := do
@@ -73,11 +81,13 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
       try d.ctx.runMetaM {} (renderLeanHeader d.declName d.declType d.title? d.role)
       catch _ => pure s!"{d.role} {d.declName} := by"
     let planned ← planDecl d
-    let steps ← planned.mapM (renderPlannedStep d.declName d.ctx)
+    let rawSteps ← planned.mapM (renderPlannedStep d.declName d.ctx)
+    let steps := rawSteps.map markAdmittedStep
+    let anyAdmitted := hasAnyAdmittedStep steps
     let verification := VerificationSummary.fromCheck
-      (stmtOk := !hasErrors)
-      (proofOk := !hasErrors)
-      (hasSorry := d.hasSorry)
+      (stmtOk := !hasErrors && !anyAdmitted)
+      (proofOk := !hasErrors && !anyAdmitted)
+      (hasSorry := d.hasSorry || anyAdmitted)
       (hasGaps := d.hasOpenGoals)
     let decl : InteractiveDecl := {
       id := makeDocumentId (toString d.declName) []

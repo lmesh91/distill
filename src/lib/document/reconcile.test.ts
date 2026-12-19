@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { reconcileSteps, type ReconcilableStep, type StepUIState } from './reconcile.ts';
+import { reconcileSteps, type ReconcilableStep, type StepUIState } from './hybridDocument.ts';
 
 function mkStep(
 	idx: number,

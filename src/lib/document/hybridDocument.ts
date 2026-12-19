@@ -35,6 +35,8 @@ export interface HybridStep {
 	leanLines: string[] | null;
 	/** True when the authored text failed to parse or elaborate cleanly. */
 	unresolved: boolean;
+	/** True when this step was admitted via sentence-level error recovery (`sorry -- admitted`). */
+	admitted?: boolean;
 	/** Optional error message for unresolved steps. */
 	errorMessage?: string;
 	/** Expandable detail lines generated automatically for this step (folded by default). */
@@ -534,6 +536,7 @@ export function reconcileInspection(
 				),
 				leanLines: null,
 				unresolved: Boolean(errMsg),
+				admitted: inspectedSteps.some((it) => Boolean(it.admitted)),
 				errorMessage: errMsg,
 				details: buildDetailsFromSteps(inspectedSteps, prev?.id ?? 'term'),
 				expanded: prev?.expanded ?? false,
@@ -644,6 +647,7 @@ export function reconcileInspection(
 						englishLines,
 						leanLines,
 						unresolved: isUnresolved,
+						admitted: Boolean(primary.admitted || g.items.some((it) => Boolean(it.admitted))),
 						errorMessage: errMsg,
 						details: buildDetailsFromSteps(g.items, stepId),
 						expanded: prev?.expanded ?? false,
@@ -1186,4 +1190,115 @@ export function applyViewEdit(
 		declarations: [],
 		structuredFromLean: false
 	};
+}
+
+// --- Anchor-Preserving LCS Step Reconciliation (merged from reconcile.ts) ---
+
+export interface ReconcilableStep {
+	id: string;
+	anchorHash?: string;
+	parentGoalAnchor?: string;
+	kind: string;
+	sourceText?: string;
+	goalFingerprint?: string;
+}
+
+export interface ReconciledStep<T extends ReconcilableStep> {
+	stableId: string;
+	step: T;
+	matchKind: 'exact' | 'edited' | 'inserted';
+}
+
+export interface StepUIState {
+	expanded: Set<string>;
+	selectedId: string | null;
+}
+
+export interface ReconciliationResult<T extends ReconcilableStep> {
+	steps: ReconciledStep<T>[];
+	uiState: StepUIState;
+	nextCounter: number;
+}
+
+const exactKey = (s: ReconcilableStep) =>
+	`${s.parentGoalAnchor ?? ''}::${s.anchorHash && s.anchorHash.length > 0 ? s.anchorHash : `${s.kind}:${s.sourceText ?? ''}`}`;
+
+const tokenizeStep = (text?: string) =>
+	new Set((text ?? '').toLowerCase().split(/[^a-z0-9_∈⊆∩∪∧∨→∀∃]+/u).filter(Boolean));
+
+function editSimilarity(prev: ReconcilableStep, next: ReconcilableStep): number {
+	let score = 0, weight = 0;
+	if (prev.parentGoalAnchor || next.parentGoalAnchor) {
+		weight += 0.25;
+		if (prev.parentGoalAnchor && prev.parentGoalAnchor === next.parentGoalAnchor) score += 0.25;
+	}
+	if (prev.goalFingerprint || next.goalFingerprint) {
+		weight += 0.35;
+		if (prev.goalFingerprint && prev.goalFingerprint === next.goalFingerprint) score += 0.35;
+	}
+	weight += 0.15;
+	if (prev.kind === next.kind) score += 0.15;
+	const a = tokenizeStep(prev.sourceText), b = tokenizeStep(next.sourceText);
+	let inter = 0;
+	for (const tok of a) if (b.has(tok)) inter++;
+	const union = a.size + b.size - inter;
+	weight += 0.4;
+	score += 0.4 * (union === 0 ? 0 : inter / union);
+	return weight === 0 ? 0 : score / weight;
+}
+
+export function reconcileSteps<T extends ReconcilableStep>(
+	declName: string,
+	prevSteps: ReconciledStep<T>[],
+	nextSteps: T[],
+	prevUIState: StepUIState = { expanded: new Set(), selectedId: null },
+	initialCounter = 1,
+	editThreshold = 0.45
+): ReconciliationResult<T> {
+	let counter = initialCounter;
+	const m = prevSteps.length, n = nextSteps.length;
+	const prevKeys = prevSteps.map((p) => exactKey(p.step));
+	const nextKeys = nextSteps.map(exactKey);
+	const dp: number[][] = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
+	for (let i = m - 1; i >= 0; i--) {
+		for (let j = n - 1; j >= 0; j--) {
+			dp[i][j] = prevKeys[i] === nextKeys[j] ? 1 + dp[i + 1][j + 1] : Math.max(dp[i + 1][j], dp[i][j + 1]);
+		}
+	}
+	const anchors: Array<[number, number]> = [];
+	for (let i = 0, j = 0; i < m && j < n; ) {
+		if (prevKeys[i] === nextKeys[j]) { anchors.push([i++, j++]); }
+		else if (dp[i + 1][j] >= dp[i][j + 1]) i++;
+		else j++;
+	}
+	const assigned: Array<ReconciledStep<T> | null> = new Array(n).fill(null);
+	for (const [pi, nj] of anchors) {
+		assigned[nj] = { stableId: prevSteps[pi].stableId, step: nextSteps[nj], matchKind: 'exact' };
+	}
+	const boundaries: Array<[number, number]> = [[-1, -1], ...anchors, [m, n]];
+	for (let b = 0; b < boundaries.length - 1; b++) {
+		const [pStart, nStart] = boundaries[b];
+		const [pEnd, nEnd] = boundaries[b + 1];
+		const candidates: Array<{ pi: number; nj: number; score: number }> = [];
+		for (let pi = pStart + 1; pi < pEnd; pi++) {
+			for (let nj = nStart + 1; nj < nEnd; nj++) {
+				const score = editSimilarity(prevSteps[pi].step, nextSteps[nj]);
+				if (score >= editThreshold) candidates.push({ pi, nj, score });
+			}
+		}
+		candidates.sort((a, c) => c.score - a.score);
+		const usedP = new Set<number>(), usedN = new Set<number>();
+		for (const c of candidates) {
+			if (usedP.has(c.pi) || usedN.has(c.nj)) continue;
+			usedP.add(c.pi); usedN.add(c.nj);
+			assigned[c.nj] = { stableId: prevSteps[c.pi].stableId, step: nextSteps[c.nj], matchKind: 'edited' };
+		}
+	}
+	const finalSteps: ReconciledStep<T>[] = nextSteps.map((step, nj) =>
+		assigned[nj] ?? { stableId: `step:${declName}:r${counter++}`, step, matchKind: 'inserted' }
+	);
+	const surviving = new Set(finalSteps.map((s) => s.stableId));
+	const expanded = new Set([...prevUIState.expanded].filter((id) => surviving.has(id)));
+	const selectedId = prevUIState.selectedId && surviving.has(prevUIState.selectedId) ? prevUIState.selectedId : null;
+	return { steps: finalSteps, uiState: { expanded, selectedId }, nextCounter: counter };
 }

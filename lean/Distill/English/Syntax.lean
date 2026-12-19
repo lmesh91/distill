@@ -187,17 +187,17 @@ private partial def renderParserDescr (e : Expr) (fuel : Nat := 40) : String :=
 from `env` (zero hand-written suggestion lists). -/
 private def collectGrammarForms (env : Environment) : Array (String × String) := Id.run do
   let mut out : Array (String × String) := #[]
-  let prefixes := #["dc", "dd", "dch"]
-  for (nm, info) in env.constants.map₁.toList do
-    if nm.getPrefix == `Distill.English then
-      let short := nm.getString!
-      if prefixes.any (short.startsWith ·) then
-        if info.type.isConstOf ``ParserDescr then
-          if let some val := info.value? then
-            let rendered := (renderParserDescr val 48).trimAscii.toString
-            if !rendered.isEmpty && rendered.length <= 72 then
-              let firstWord := (rendered.splitOn " ").headD "" |>.toLower
-              out := out.push (firstWord, rendered)
+  let cats := (parserExtension.getState env).categories
+  for catName in #[`distill_clause, `distill_discourse, `distill_case_header] do
+    if let some cat := cats.find? catName then
+      for (nm, _) in cat.kinds.toList do
+        if let some info := env.find? nm then
+          if info.type.isConstOf ``ParserDescr then
+            if let some val := info.value? then
+              let rendered := (renderParserDescr val 48).trimAscii.toString
+              if !rendered.isEmpty && rendered.length <= 72 then
+                let firstWord := (rendered.splitOn " ").headD "" |>.toLower
+                out := out.push (firstWord, rendered)
   out
 
 /-- Simple character-overlap + prefix similarity score (higher = closer) between a failing token
@@ -248,29 +248,61 @@ private def suggestClosestForms (env : Environment) (fragment : String) : Array 
       if uniq.size >= 3 then break
   uniq
 
+/-- Build a recovery `dsbError` syntax node spanning `[startPos, dotPos)` carrying a
+grammar-derived parse error message so elaboration logs the error and continues to later sentences. -/
+private def mkParseErrorNode (startPos dotPos : String.Pos.Raw) (msg : String) : Syntax :=
+  let info := SourceInfo.original "".toRawSubstring startPos "".toRawSubstring dotPos
+  Syntax.node info `Distill.English.dsbError #[Syntax.mkStrLit msg (info := info)]
+
 /-- Run parser `p` bounded to the current sentence (stopping right before the sentence-ending `.`
 at bracket-depth 0) so Lean's `term` parser cannot consume `. NextSentence` as a field projection.
-When parsing fails, enriches the error message with the failing fragment and closest supported
-forms extracted live from the grammar in `c.env`. -/
+When parsing fails inside a `.`-terminated sentence, recovers into a `dsbError` node carrying the
+failing fragment and closest supported forms extracted live from `c.env`, advancing to `dotPos`
+so subsequent sentences still parse and elaborate against the current proof state. -/
 def untilSentenceDotFn (p : ParserFn) : ParserFn := fun c s =>
-  let dotPos := findSentenceDotPos c.inputString s.pos c.endPos
+  let startPos := s.pos
+  let dotPos := findSentenceDotPos c.inputString startPos c.endPos
   let sOut :=
     if h : dotPos ≤ c.endPos then
       let cBounded := c.setEndPos dotPos (Nat.le_trans h c.endPos_valid)
       p cBounded s
     else
       p c s
-  if sOut.hasError then
-    match sOut.errorMsg with
-    | some err =>
-      let frag := extractFailingFragment c.inputString sOut.pos dotPos
-      let suggestions := suggestClosestForms c.env frag
-      if suggestions.isEmpty then sOut
+  -- Check if parsing failed OR left unconsumed non-whitespace tokens before the sentence dot
+  let trailingUnconsumed : Bool := Id.run do
+    if sOut.hasError || dotPos ≥ c.endPos then return false
+    let mut q := sOut.pos
+    while q < dotPos do
+      let ch := String.Pos.Raw.get c.inputString q
+      if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' then
+        q := String.Pos.Raw.next c.inputString q
+      else
+        return true
+    return false
+  if sOut.hasError || trailingUnconsumed then
+    let errPos := if sOut.hasError then sOut.pos else sOut.pos
+    let frag := extractFailingFragment c.inputString errPos dotPos
+    let suggestions := suggestClosestForms c.env frag
+    let sugPart :=
+      if suggestions.isEmpty then ""
       else
         let sugStr := String.intercalate " | " (suggestions.toList.map (fun x => s!"`{x}`"))
-        let hint := s!"parse error near '{frag}'; closest supported forms: {sugStr}"
-        { sOut with errorMsg := some { err with expected := err.expected ++ [hint] } }
-    | none => sOut
+        s!"; closest supported forms: {sugStr}"
+    let baseMsg :=
+      match sOut.errorMsg with
+      | some err =>
+        if !err.unexpected.isEmpty then s!"{err.unexpected}: parse error near '{frag}'{sugPart}"
+        else s!"parse error near '{frag}'{sugPart}"
+      | none => s!"parse error near '{frag}'{sugPart}"
+    if dotPos < c.endPos && dotPos > startPos then
+      -- Recover cleanly at the sentence boundary so later sentences continue parsing
+      let sRec := s.restore s.stxStack.size dotPos
+      sRec.pushSyntax (mkParseErrorNode startPos dotPos baseMsg)
+    else
+      match sOut.errorMsg with
+      | some err =>
+        { sOut with errorMsg := some { err with expected := err.expected ++ [baseMsg] } }
+      | none => sOut
   else
     sOut
 
@@ -760,93 +792,129 @@ scoped syntax (name := dlAnd)
 
 /-! ## 9. Compositional Sentence & Paragraph Entrypoint -/
 
+/-- Single source of truth for leading tokens that begin an English proof sentence. -/
+private def distillLeadWords : Array String := #[
+  "Certainly", "Clearly", "Immediately", "Again", "Directly", "Automatically", "Evidently",
+  "Obviously", "Indeed", "Likewise", "Similarly", "Symmetrically", "Moreover", "Also",
+  "Furthermore", "However", "Here", "Now", "Next", "Finally", "First", "Second", "Third",
+  "Unconditionally", "Trivially", "Plainly", "Simply", "Naturally", "Precisely", "Equivalently",
+  "Conversely", "In", "For", "Case", "Base", "Inductive", "To", "By", "by", "Using", "using",
+  "Applying", "applying", "Unfolding", "unfolding",
+  "Let", "let", "Take", "take", "Pick", "pick", "Fix", "fix", "Choose", "choose", "Consider", "consider",
+  "Suppose", "suppose", "Assume", "assume", "We", "we", "It", "it",
+  "If", "Otherwise", "otherwise", "Either", "either",
+  "Since", "since", "Because", "because", "As", "as", "Given", "given", "From", "from",
+  "Combining", "combining", "Together", "together",
+  "Then", "then", "Thus", "thus", "So", "so", "Hence", "hence", "Therefore", "therefore",
+  "Consequently", "consequently", "Note", "note", "Notice", "notice", "Observe", "observe",
+  "Recall", "recall", "Claim", "claim", "This", "this", "Contradiction", "Proceed",
+  "Rewriting", "rewriting", "There"
+]
+
+/-- Zero-width guard succeeding when the next non-whitespace token is a Distill English lead word
+or a direction marker `(⇒)` / `(⇐)`. Replaces 4 duplicated 15-line `lookahead(...)` lists. -/
+def distillLeadGuardFn : ParserFn := fun c s => Id.run do
+  let input := c.inputString
+  let mut p := s.pos
+  while p < c.endPos do
+    let ch := String.Pos.Raw.get input p
+    if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' then p := String.Pos.Raw.next input p
+    else break
+  if p ≥ c.endPos then return s.mkUnexpectedError "end of input"
+  let ch := String.Pos.Raw.get input p
+  if ch == '(' then
+    let p1 := String.Pos.Raw.next input p
+    if p1 < c.endPos then
+      let c1 := String.Pos.Raw.get input p1
+      if c1 == '⇒' || c1 == '⇐' then return s
+    return s.mkUnexpectedError "not a Distill direction marker"
+  let mut wEnd := p
+  while wEnd < c.endPos do
+    let c' := String.Pos.Raw.get input wEnd
+    if c'.isAlphanum || c' == '_' then wEnd := String.Pos.Raw.next input wEnd else break
+  let w := String.Pos.Raw.extract input p wEnd
+  if distillLeadWords.contains w then s
+  else s.mkUnexpectedError s!"unexpected token '{w}'"
+
+def distillLeadGuard : Parser where
+  fn := distillLeadGuardFn
+  info := { firstTokens := .unknown }
+
+@[combinator_parenthesizer distillLeadGuard]
+def distillLeadGuard.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
+@[combinator_formatter distillLeadGuard]
+def distillLeadGuard.formatter : PrettyPrinter.Formatter := PrettyPrinter.Formatter.visitAtom Name.anonymous
+
 scoped syntax (name := dsbPrefixed)
-  lookahead(
-    &"Certainly" <|> &"Clearly" <|> &"Immediately" <|> &"Again" <|> &"Directly"
-    <|> &"Automatically" <|> &"Evidently" <|> &"Obviously" <|> &"Indeed"
-    <|> &"Likewise" <|> &"Similarly" <|> &"Symmetrically" <|> &"Moreover"
-    <|> &"Also" <|> &"Furthermore" <|> &"However" <|> &"Here" <|> &"Now"
-    <|> &"Next" <|> &"Finally" <|> &"First" <|> &"Second" <|> &"Third"
-    <|> &"Unconditionally" <|> &"Trivially" <|> &"Plainly" <|> &"Simply"
-    <|> &"Naturally" <|> &"Precisely" <|> &"Equivalently"
-    <|> &"Conversely" <|> &"In" <|> &"For" <|> &"Case" <|> &"Base" <|> &"Inductive" <|> &"To"
-    <|> &"By" <|> "by" <|> &"Using" <|> &"using" <|> &"Applying" <|> &"applying" <|> &"Unfolding" <|> &"unfolding" <|> "("
-  )
   distill_discourse+ distill_subclause (distill_link distill_subclause)* : distill_sent_body
 
 scoped syntax (name := dsbPlain)
-  lookahead(
-    &"Let" <|> &"let" <|> &"Take" <|> &"take" <|> &"Pick" <|> &"pick" <|> &"Fix" <|> &"fix" <|> &"Choose" <|> &"choose" <|> &"Consider" <|> &"consider"
-    <|> &"Suppose" <|> &"suppose" <|> &"Assume" <|> &"assume"
-    <|> &"We" <|> &"we" <|> &"It" <|> &"it"
-    <|> &"If" <|> &"Otherwise" <|> &"otherwise" <|> &"Either" <|> &"either"
-    <|> &"Applying" <|> &"applying"
-    <|> &"Since" <|> &"since" <|> &"Because" <|> &"because" <|> &"As" <|> &"as" <|> &"Given" <|> &"given" <|> &"From" <|> &"from" <|> &"Combining" <|> &"combining" <|> &"Together" <|> &"together"
-    <|> &"Then" <|> &"then" <|> &"Thus" <|> &"thus" <|> &"So" <|> &"so"
-    <|> &"Hence" <|> &"hence" <|> &"Therefore" <|> &"therefore" <|> &"Consequently" <|> &"consequently"
-    <|> &"Note" <|> &"note" <|> &"Notice" <|> &"notice" <|> &"Observe" <|> &"observe" <|> &"Recall" <|> &"recall" <|> &"Claim" <|> &"claim"
-    <|> &"This" <|> &"this" <|> &"Contradiction" <|> &"Proceed" <|> &"Rewriting" <|> &"rewriting" <|> &"There" <|> &"Base" <|> &"Inductive" <|> "By" <|> "by"
-  )
   distill_clause (distill_link distill_subclause)* : distill_sent_body
+
+/-- Sentence-level parse recovery node carrying the formatted parse error message. -/
+scoped syntax (name := dsbError) str : distill_sent_body
+
+/-- Succeed (consuming nothing) when the current line contains a sentence-ending `.` after at
+least one non-whitespace token and does not begin a top-level Lean command. -/
+def sameLineSentenceGuardFn : ParserFn := fun c s => Id.run do
+  let input := c.inputString
+  let mut p := s.pos
+  while p < c.endPos do
+    let ch := String.Pos.Raw.get input p
+    if ch == ' ' || ch == '\t' then p := String.Pos.Raw.next input p else break
+  if p ≥ c.endPos then s.mkUnexpectedError "end of input"
+  else
+    let firstCh := String.Pos.Raw.get input p
+    if !(firstCh.isAlpha || firstCh == '(') then s.mkUnexpectedError "not a same-line sentence"
+    else
+      let mut wEnd := p
+      while wEnd < c.endPos do
+        let ch := String.Pos.Raw.get input wEnd
+        if ch.isAlphanum || ch == '_' then wEnd := String.Pos.Raw.next input wEnd else break
+      let fw := String.Pos.Raw.extract input p wEnd
+      let leanKeywords : Array String := #[
+        "theorem", "lemma", "example", "def", "private", "protected", "partial",
+        "noncomputable", "inductive", "structure", "class", "instance", "namespace",
+        "section", "end", "open", "import", "scoped", "syntax", "macro", "elab",
+        "attribute", "set_option", "distill", "where", "with", "exact", "apply",
+        "intro", "intros", "cases", "induction", "simp", "rw", "rfl", "have", "show",
+        "constructor", "rcases", "obtain", "refine", "sorry", "grind", "omega", "decide"
+      ]
+      if leanKeywords.contains fw then s.mkUnexpectedError "lean keyword"
+      else
+        let mut lineEnd := p
+        while lineEnd < c.endPos do
+          let ch := String.Pos.Raw.get input lineEnd
+          if ch == '\n' || ch == '\r' then break
+          lineEnd := String.Pos.Raw.next input lineEnd
+        let dotPos := findSentenceDotPos input p lineEnd
+        if dotPos < lineEnd && dotPos > p then s
+        else s.mkUnexpectedError "no sentence period on line"
+
+def sameLineSentenceGuard : Parser where
+  fn := sameLineSentenceGuardFn
+  info := { firstTokens := .unknown }
+
+@[combinator_parenthesizer sameLineSentenceGuard]
+def sameLineSentenceGuard.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
+@[combinator_formatter sameLineSentenceGuard]
+def sameLineSentenceGuard.formatter : PrettyPrinter.Formatter := PrettyPrinter.Formatter.visitAtom Name.anonymous
 
 def distillSentBody : Parser where
   fn := untilSentenceDotFn (categoryParser `distill_sent_body 0).fn
   info := { firstTokens := .unknown }
 
 @[combinator_parenthesizer distillSentBody]
-def distillSentBody.parenthesizer : PrettyPrinter.Parenthesizer :=
-  PrettyPrinter.Parenthesizer.visitToken
-
+def distillSentBody.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
 @[combinator_formatter distillSentBody]
-def distillSentBody.formatter : PrettyPrinter.Formatter :=
-  PrettyPrinter.Formatter.visitAtom Name.anonymous
+def distillSentBody.formatter : PrettyPrinter.Formatter := PrettyPrinter.Formatter.visitAtom Name.anonymous
 
 scoped syntax (name := dsSentence)
-  lookahead(
-    &"Certainly" <|> &"Clearly" <|> &"Immediately" <|> &"Again" <|> &"Directly"
-    <|> &"Automatically" <|> &"Evidently" <|> &"Obviously" <|> &"Indeed"
-    <|> &"Likewise" <|> &"Similarly" <|> &"Symmetrically" <|> &"Moreover"
-    <|> &"Also" <|> &"Furthermore" <|> &"However" <|> &"Here" <|> &"Now"
-    <|> &"Next" <|> &"Finally" <|> &"First" <|> &"Second" <|> &"Third"
-    <|> &"Unconditionally" <|> &"Trivially" <|> &"Plainly" <|> &"Simply"
-    <|> &"Naturally" <|> &"Precisely" <|> &"Equivalently"
-    <|> &"Conversely" <|> &"In" <|> &"For" <|> &"Case" <|> &"Base" <|> &"Inductive" <|> &"To"
-    <|> &"By" <|> "by" <|> &"Using" <|> &"using" <|> &"Applying" <|> &"applying" <|> &"Unfolding" <|> &"unfolding" <|> "("
-    <|> &"Let" <|> &"let" <|> &"Take" <|> &"take" <|> &"Pick" <|> &"pick" <|> &"Fix" <|> &"fix" <|> &"Choose" <|> &"choose" <|> &"Consider" <|> &"consider"
-    <|> &"Suppose" <|> &"suppose" <|> &"Assume" <|> &"assume"
-    <|> &"We" <|> &"we" <|> &"It" <|> &"it"
-    <|> &"If" <|> &"Otherwise" <|> &"otherwise" <|> &"Either" <|> &"either"
-    <|> &"Since" <|> &"since" <|> &"Because" <|> &"because" <|> &"As" <|> &"as" <|> &"Given" <|> &"given" <|> &"From" <|> &"from" <|> &"Combining" <|> &"combining" <|> &"Together" <|> &"together"
-    <|> &"Then" <|> &"then" <|> &"Thus" <|> &"thus" <|> &"So" <|> &"so"
-    <|> &"Hence" <|> &"hence" <|> &"Therefore" <|> &"therefore" <|> &"Consequently" <|> &"consequently"
-    <|> &"Note" <|> &"note" <|> &"Notice" <|> &"notice" <|> &"Observe" <|> &"observe" <|> &"Recall" <|> &"recall" <|> &"Claim" <|> &"claim"
-    <|> &"This" <|> &"this" <|> &"Contradiction" <|> &"Proceed" <|> &"Rewriting" <|> &"rewriting" <|> &"There"
-  )
-  distillSentBody distillPeriod : distill_sentence
+  (sameLineSentenceGuard <|> distillLeadGuard) distillSentBody distillPeriod : distill_sentence
 
 -- Justified `(priority := low)` so standard Lean tactics (`let`, `have`, `if`, `by`, etc.)
 -- always take precedence over English proof sentences/paragraphs.
 scoped syntax (name := dtSentence) (priority := low)
-  lookahead(
-    &"Certainly" <|> &"Clearly" <|> &"Immediately" <|> &"Again" <|> &"Directly"
-    <|> &"Automatically" <|> &"Evidently" <|> &"Obviously" <|> &"Indeed"
-    <|> &"Likewise" <|> &"Similarly" <|> &"Symmetrically" <|> &"Moreover"
-    <|> &"Also" <|> &"Furthermore" <|> &"However" <|> &"Here" <|> &"Now"
-    <|> &"Next" <|> &"Finally" <|> &"First" <|> &"Second" <|> &"Third"
-    <|> &"Unconditionally" <|> &"Trivially" <|> &"Plainly" <|> &"Simply"
-    <|> &"Naturally" <|> &"Precisely" <|> &"Equivalently"
-    <|> &"Conversely" <|> &"In" <|> &"For" <|> &"Case" <|> &"Base" <|> &"Inductive" <|> &"To"
-    <|> &"By" <|> "by" <|> &"Using" <|> &"using" <|> &"Applying" <|> &"applying" <|> &"Unfolding" <|> &"unfolding" <|> "("
-    <|> &"Let" <|> &"let" <|> &"Take" <|> &"take" <|> &"Pick" <|> &"pick" <|> &"Fix" <|> &"fix" <|> &"Choose" <|> &"choose" <|> &"Consider" <|> &"consider"
-    <|> &"Suppose" <|> &"suppose" <|> &"Assume" <|> &"assume"
-    <|> &"We" <|> &"we" <|> &"It" <|> &"it"
-    <|> &"If" <|> &"Otherwise" <|> &"otherwise" <|> &"Either" <|> &"either"
-    <|> &"Since" <|> &"since" <|> &"Because" <|> &"because" <|> &"As" <|> &"as" <|> &"Given" <|> &"given" <|> &"From" <|> &"from" <|> &"Combining" <|> &"combining" <|> &"Together" <|> &"together"
-    <|> &"Then" <|> &"then" <|> &"Thus" <|> &"thus" <|> &"So" <|> &"so"
-    <|> &"Hence" <|> &"hence" <|> &"Therefore" <|> &"therefore" <|> &"Consequently" <|> &"consequently"
-    <|> &"Note" <|> &"note" <|> &"Notice" <|> &"notice" <|> &"Observe" <|> &"observe" <|> &"Recall" <|> &"recall" <|> &"Claim" <|> &"claim"
-    <|> &"This" <|> &"this" <|> &"Contradiction" <|> &"Proceed" <|> &"Rewriting" <|> &"rewriting" <|> &"There"
-  )
-  distillSentBody distillPeriod distill_sentence* : tactic
+  distillLeadGuard distillSentBody distillPeriod distill_sentence* : tactic
 
 end Distill.English

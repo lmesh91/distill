@@ -22,13 +22,7 @@ namespace Distill.Informalize
 open Lean Meta Elab Distill.Core
 
 /-- Pretty-print an `Expr` to a clean single-line math string using Lean's native delaborator. -/
-def ppExprClean (e : Expr) : MetaM String := do
-  let e ← instantiateMVars e
-  let fmt ← withOptions (fun o => o.setBool `pp.unicode.fun true) do
-    ppExpr e
-  let s := (fmt.pretty 1000).replace "\n" " "
-  let parts := s.splitOn " " |>.filter (fun w => !w.isEmpty)
-  return String.intercalate " " parts
+abbrev ppExprClean := ppExprPlan
 
 /-- Format a constant's full definition body (when available) for hover tooltips, per user preference. -/
 def constHoverInfo (kind : AtomKind) (title : String) (declName : Name) : MetaM AtomInfo := do
@@ -395,15 +389,6 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
     return (ui, s!"distill def {shortTitle} : {tyStr}", leanText?.getD s!"def {declName} : {tyStr}")
 
 /-- Identify newly introduced local declarations between `lctxBefore` and `lctxAfter`. -/
-private def newlyIntroducedDecls (lctxBefore lctxAfter : LocalContext) : Array LocalDecl := Id.run do
-  let mut out : Array LocalDecl := #[]
-  for decl in lctxAfter.decls.toList.filterMap id do
-    if !decl.isImplementationDetail && !lctxBefore.contains decl.fvarId then
-      out := out.push decl
-  return out
-
-/-- Enrich an English-authored step's text with hoverable definition/theorem atoms when the step
-cites `by the definition of <phrase>` or `by <phrase>`. -/
 private def renderEnglishStepRichText (raw : String) : MetaM RichText := do
   let env ← getEnv
   let marker := "definition of "
@@ -458,6 +443,27 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     | some st => s!"{st.goalsBefore.length}->{st.goalsAfter.length}"
     | none => "term"
 
+  let mkStep (kind anchorText : String) (text : RichText)
+      (englishSource? : Option String) (leanSource? : Option String := some pstep.rawSource)
+      (sourceMode : StepSourceMode := .lean) (children : Array InteractiveStep := #[])
+      (hasExpansion : Bool := false) (originRelation : String := "direct")
+      (nodeIds : Array Nat := #[]) (tactic? : Option String := some pstep.rawSource) : InteractiveStep := {
+    id := stepId
+    anchorHash := computeAnchorHash kind anchorText goalFingerprint
+    kind, text, leanSpans := pstep.spans, originRelation, nodeIds, nestingDepth := depth
+    tactic?, sourceMode, englishSource?, leanSource?, children, hasExpansion
+    implicitDetails := pstep.implicitDetails
+  }
+  let appendReason (ui : RichText) (eng : String)
+      (citedThm? : Option (Name × String)) (concept? : Option (Name × String)) :
+      MetaM (RichText × String) := do
+    if let some (thmName, label) := citedThm? then
+      return (ui ++ #[.text " by "] ++ (← thmAtomText thmName label) ++ #[.text "."], eng ++ s!" by {label}.")
+    else if let some (defName, phrase) := concept? then
+      return (ui ++ #[.text " by the definition of "] ++ (← defAtomText defName phrase) ++ #[.text "."], eng ++ s!" by the definition of {phrase}.")
+    else
+      return (ui ++ #[.text "."], eng ++ ".")
+
   match pstep.action with
   | .englishRaw raw =>
     let (uiText, leanEquiv?, kind) ←
@@ -468,137 +474,49 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
         let goalAfterDecl? := step.goalsAfter.head?.bind fun g => step.mctxAfter.findDecl? g
         let lctxBefore := goalBeforeDecl?.map (·.lctx) |>.getD {}
         let lctxAfter := goalAfterDecl?.map (·.lctx) |>.getD lctxBefore
-        let introduced := newlyIntroducedDecls lctxBefore lctxAfter
+        let introduced := newlyIntroducedDeclsPlan lctxBefore lctxAfter
         let ciAfter : ContextInfo := { step.ctx with mctx := step.mctxAfter }
         let targetUnchanged : Bool ←
           match goalBeforeDecl?, goalAfterDecl? with
-          | some mdB, some mdA =>
-            try ciAfter.runMetaM lctxAfter (isDefEq mdB.type mdA.type)
-            catch _ => pure false
+          | some mdB, some mdA => try ciAfter.runMetaM lctxAfter (isDefEq mdB.type mdA.type) catch _ => pure false
           | _, _ => pure false
         let haveDecls := if targetUnchanged then introduced else introduced.filter (·.value?.isSome)
         let introOnly := if targetUnchanged then #[] else introduced.filter (fun d => d.value?.isNone)
-        -- Build Lean view directly from recorded `RecordedLeanTactic` info-tree data (no guessing!)
         let leanEq? : Option String :=
           if step.recordedLeanTactics.isEmpty then none
           else some (String.intercalate "\n" step.recordedLeanTactics.toList)
-        let ui ← try ciBefore.runMetaM lctxBefore (renderEnglishStepRichText raw)
-                 catch _ => pure #[.text raw]
+        let ui ← try ciBefore.runMetaM lctxBefore (renderEnglishStepRichText raw) catch _ => pure #[.text raw]
         let isIntro := !introOnly.isEmpty && haveDecls.isEmpty && !step.goalsAfter.isEmpty
         let k := if step.goalsAfter.isEmpty then "close" else if isIntro then "intro" else if !haveDecls.isEmpty then "have" else "step"
         pure (ui, leanEq?, k)
-      | none =>
-        pure (#[.text raw], none, "step")
-    let anchor := computeAnchorHash kind raw goalFingerprint
-    return {
-      id := stepId
-      anchorHash := anchor
-      kind
-      text := uiText
-      leanSpans := pstep.spans
-      originRelation := "1:1"
-      nodeIds := #[pstep.idx]
-      nestingDepth := depth
-      tactic? := some raw
-      sourceMode := .english
-      englishSource? := some raw
-      leanSource? := leanEquiv?
-      children := allChildren
-      hasExpansion := !pstep.implicitDetails.isEmpty || !allChildren.isEmpty
-      implicitDetails := pstep.implicitDetails
-    }
+      | none => pure (#[.text raw], none, "step")
+    return mkStep kind raw uiText (some raw) leanEquiv? .english allChildren
+      (!pstep.implicitDetails.isEmpty || !allChildren.isEmpty) "1:1" #[pstep.idx] (some raw)
 
   | .gap =>
-    let anchor := computeAnchorHash "gap" "sorry" goalFingerprint
-    return {
-      id := stepId
-      anchorHash := anchor
-      kind := "gap"
-      text := #[.text "Proof omitted (", .code "sorry", .text ")."]
-      leanSpans := pstep.spans
-      nestingDepth := depth
-      tactic? := some pstep.rawSource
-      sourceMode := .lean
-      englishSource? := some "sorry"
-      leanSource? := some pstep.rawSource
-      implicitDetails := pstep.implicitDetails
-    }
+    return mkStep "gap" "sorry" #[.text "Proof omitted (", .code "sorry", .text ")."] (some "sorry")
 
   | .induction varName =>
-    let uiText : RichText := #[.text "By induction on ", .math varName, .text "."]
     let engSrc := s!"By induction on {varName}."
-    let anchor := computeAnchorHash "induction" engSrc goalFingerprint
-    let labeledChildren := Id.run do
-      let mut out : Array InteractiveStep := #[]
-      for i in [:allChildren.size] do
-        let ch := allChildren[i]!
-        let lbl :=
-          if i == 0 then "Base case: "
-          else if i == 1 then "Inductive step: "
-          else s!"Case {i + 1}: "
-        let chText : RichText := #[.text lbl] ++ ch.text
-        let chEng? := ch.englishSource?.map fun e => lbl ++ e
-        out := out.push { ch with text := chText, englishSource? := chEng? }
-      return out
-    return {
-      id := stepId
-      anchorHash := anchor
-      kind := "induction"
-      text := uiText
-      leanSpans := pstep.spans
-      nestingDepth := depth
-      tactic? := some pstep.rawSource
-      sourceMode := .lean
-      englishSource? := some engSrc
-      leanSource? := some pstep.rawSource
-      children := labeledChildren
-      hasExpansion := !labeledChildren.isEmpty
-      implicitDetails := pstep.implicitDetails
-    }
+    let labeledChildren := allChildren.mapIdx fun i ch =>
+      let lbl := if i == 0 then "Base case: " else if i == 1 then "Inductive step: " else s!"Case {i + 1}: "
+      { ch with text := #[.text lbl] ++ ch.text, englishSource? := ch.englishSource?.map (lbl ++ ·) }
+    return mkStep "induction" engSrc #[.text "By induction on ", .math varName, .text "."]
+      (some engSrc) (children := labeledChildren) (hasExpansion := !labeledChildren.isEmpty)
+
   | .rewrite ruleName afterTarget =>
     let uiText : RichText :=
       if afterTarget.isEmpty then #[.text s!"Rewriting by {ruleName}."]
       else #[.text s!"Rewriting by {ruleName}, it suffices to show ", .math afterTarget, .text "."]
     let engSrc := s!"Rewriting by {ruleName}."
-    let anchor := computeAnchorHash "rewrite" engSrc goalFingerprint
-    return {
-      id := stepId
-      anchorHash := anchor
-      kind := "rewrite"
-      text := uiText
-      leanSpans := pstep.spans
-      nestingDepth := depth
-      tactic? := some pstep.rawSource
-      sourceMode := .lean
-      englishSource? := some engSrc
-      leanSource? := some pstep.rawSource
-      children := allChildren
-      hasExpansion := !allChildren.isEmpty
-      implicitDetails := pstep.implicitDetails
-    }
+    return mkStep "rewrite" engSrc uiText (some engSrc) (children := allChildren) (hasExpansion := !allChildren.isEmpty)
+
   | .branchContainer label =>
     let prefixWord := if pstep.idx == 0 then "First, we show that " else "Next, we show that "
     let uiText : RichText :=
-      if label.isEmpty then #[.text "Subgoal:"]
-      else #[.text prefixWord, .math label, .text "."]
-    let anchor := computeAnchorHash "branch" label goalFingerprint
-    return {
-      id := stepId
-      anchorHash := anchor
-      kind := "branch"
-      text := uiText
-      leanSpans := pstep.spans
-      originRelation := "1:N"
-      nodeIds := #[pstep.idx]
-      nestingDepth := depth
-      tactic? := some pstep.rawSource
-      sourceMode := .lean
-      englishSource? := none
-      leanSource? := some pstep.rawSource
-      children := allChildren
-      hasExpansion := !allChildren.isEmpty
-      implicitDetails := pstep.implicitDetails
-    }
+      if label.isEmpty then #[.text "Subgoal:"] else #[.text prefixWord, .math label, .text "."]
+    return mkStep "branch" label uiText none (children := allChildren) (hasExpansion := !allChildren.isEmpty)
+      (originRelation := "1:N") (nodeIds := #[pstep.idx])
 
   | .introduce varNames propStrs =>
     let (uiText, engSrc) : RichText × String :=
@@ -609,234 +527,88 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
         let vList := formatEnglishList varNames.toList
         let pList := formatEnglishList propStrs.toList
         let varLines := String.intercalate "\n" (varNames.toList.map fun v => s!"Let {v}.")
-        (#[.text "Let ", .math vList, .text " and suppose that ", .math pList, .text "."],
-         s!"{varLines}\nSuppose that {pList}.")
+        (#[.text "Let ", .math vList, .text " and suppose that ", .math pList, .text "."], s!"{varLines}\nSuppose that {pList}.")
       else if !varNames.isEmpty then
         let vList := formatEnglishList varNames.toList
-        let varLines := String.intercalate "\n" (varNames.toList.map fun v => s!"Let {v}.")
-        (#[.text "Let ", .math vList, .text "."], varLines)
+        (#[.text "Let ", .math vList, .text "."], String.intercalate "\n" (varNames.toList.map fun v => s!"Let {v}."))
       else if !propStrs.isEmpty then
         let pList := formatEnglishList propStrs.toList
         (#[.text "Suppose that ", .math pList, .text "."], s!"Suppose that {pList}.")
       else
         (#[.text "Introduce the goal variables."], pstep.rawSource)
-    let anchor := computeAnchorHash "intro" engSrc goalFingerprint
-    return {
-      id := stepId
-      anchorHash := anchor
-      kind := "intro"
-      text := uiText
-      leanSpans := pstep.spans
-      originRelation := if !renderedGrouped.isEmpty then "N:1" else "1:1"
-      nodeIds := #[pstep.idx]
-      nestingDepth := depth
-      tactic? := some pstep.rawSource
-      sourceMode := .lean
-      englishSource? := some engSrc
-      leanSource? := some pstep.rawSource
-      children := allChildren
-      hasExpansion := !allChildren.isEmpty || !pstep.implicitDetails.isEmpty
-      implicitDetails := pstep.implicitDetails
-    }
+    return mkStep "intro" engSrc uiText (some engSrc) (children := allChildren)
+      (hasExpansion := !allChildren.isEmpty || !pstep.implicitDetails.isEmpty)
+      (originRelation := if !renderedGrouped.isEmpty then "N:1" else "1:1") (nodeIds := #[pstep.idx])
 
   | .derive claimStrs citedProps citedThm? concept? =>
     let (uiText, engSrc) ← ctx.runMetaM {} do
       let claimText := formatEnglishList claimStrs.toList
       let claimUi := joinRichTextAnd (claimStrs.toList.map fun c => #[.math c])
-      let mut ui : RichText := #[]
-      let mut eng := ""
-      if !citedProps.isEmpty then
-        let factsUi := joinRichTextAnd (citedProps.toList.map fun p => hypAtomText p)
-        let factsEng := formatEnglishList citedProps.toList
-        ui := ui ++ #[.text "Because "] ++ factsUi ++ #[.text ", we have that "] ++ claimUi
-        eng := s!"Because {factsEng}, we have that {claimText}"
-      else
-        ui := ui ++ #[.text "We have that "] ++ claimUi
-        eng := s!"We have that {claimText}"
-      if let some (thmName, label) := citedThm? then
-        let atom ← thmAtomText thmName label
-        ui := ui ++ #[.text " by "] ++ atom ++ #[.text "."]
-        eng := eng ++ s!" by {label}."
-      else if let some (defName, phrase) := concept? then
-        let atom ← defAtomText defName phrase
-        ui := ui ++ #[.text " by the definition of "] ++ atom ++ #[.text "."]
-        eng := eng ++ s!" by the definition of {phrase}."
-      else
-        ui := ui ++ #[.text "."]
-        eng := eng ++ "."
-      return (ui, eng)
-    let anchor := computeAnchorHash "have" engSrc goalFingerprint
-    return {
-      id := stepId
-      anchorHash := anchor
-      kind := "have"
-      text := uiText
-      leanSpans := pstep.spans
-      nestingDepth := depth
-      tactic? := some pstep.rawSource
-      sourceMode := .lean
-      englishSource? := some engSrc
-      leanSource? := some pstep.rawSource
-      children := allChildren
-      hasExpansion := !allChildren.isEmpty || !pstep.implicitDetails.isEmpty
-      implicitDetails := pstep.implicitDetails
-    }
+      let (ui0, eng0) :=
+        if !citedProps.isEmpty then
+          (#[.text "Because "] ++ joinRichTextAnd (citedProps.toList.map fun p => hypAtomText p) ++ #[.text ", we have that "] ++ claimUi,
+           s!"Because {formatEnglishList citedProps.toList}, we have that {claimText}")
+        else (#[.text "We have that "] ++ claimUi, s!"We have that {claimText}")
+      appendReason ui0 eng0 citedThm? concept?
+    return mkStep "have" engSrc uiText (some engSrc) (children := allChildren)
+      (hasExpansion := !allChildren.isEmpty || !pstep.implicitDetails.isEmpty)
 
   | .splitGoal subgoalStrs extDecl? isCaseSplit =>
     let (uiText, engSrc) ← ctx.runMetaM {} do
       if isCaseSplit then
-        let sgUi := joinRichTextAnd (subgoalStrs.toList.map fun s => #[.math s])
-        return (#[.text "We consider two cases: "] ++ sgUi ++ #[.text "."], "We consider two cases.")
+        return (#[.text "We consider two cases: "] ++ joinRichTextAnd (subgoalStrs.toList.map fun s => #[.math s]) ++ #[.text "."], "We consider two cases.")
       else if let some (extName, label) := extDecl? then
         let atom ← thmAtomText extName label
         if subgoalStrs.size == 2 then
-          return (
-            #[.text "By "] ++ atom ++ #[.text ", we show both inclusions: ", .math subgoalStrs[0]!, .text " and ", .math subgoalStrs[1]!, .text "."],
-            "We show both inclusions."
-          )
+          return (#[.text "By "] ++ atom ++ #[.text ", we show both inclusions: ", .math subgoalStrs[0]!, .text " and ", .math subgoalStrs[1]!, .text "."], "We show both inclusions.")
         else
           return (#[.text "By "] ++ atom ++ #[.text ", we apply extensionality."], "We apply extensionality.")
       else
-        let sgUi := joinRichTextAnd (subgoalStrs.toList.map fun s => #[.math s])
-        return (#[.text "We prove both subgoals: "] ++ sgUi ++ #[.text "."], "We prove both directions.")
-    let anchor := computeAnchorHash "split" engSrc goalFingerprint
-    return {
-      id := stepId
-      anchorHash := anchor
-      kind := "split"
-      text := uiText
-      leanSpans := pstep.spans
-      nestingDepth := depth
-      tactic? := some pstep.rawSource
-      sourceMode := .lean
-      englishSource? := some engSrc
-      leanSource? := some pstep.rawSource
-      children := allChildren
-      hasExpansion := !allChildren.isEmpty || !pstep.implicitDetails.isEmpty
-      implicitDetails := pstep.implicitDetails
-    }
+        return (#[.text "We prove both subgoals: "] ++ joinRichTextAnd (subgoalStrs.toList.map fun s => #[.math s]) ++ #[.text "."], "We prove both directions.")
+    return mkStep "split" engSrc uiText (some engSrc) (children := allChildren)
+      (hasExpansion := !allChildren.isEmpty || !pstep.implicitDetails.isEmpty)
 
   | .selectBranch side newTargetStr =>
-    let uiText : RichText := #[.text s!"It suffices to prove the {side} disjunct: ", .math newTargetStr, .text "."]
     let engSrc := s!"It suffices to show that {newTargetStr}."
-    let anchor := computeAnchorHash "step" engSrc goalFingerprint
-    return {
-      id := stepId
-      anchorHash := anchor
-      kind := "step"
-      text := uiText
-      leanSpans := pstep.spans
-      nestingDepth := depth
-      tactic? := some pstep.rawSource
-      sourceMode := .lean
-      englishSource? := some engSrc
-      leanSource? := some pstep.rawSource
-      implicitDetails := pstep.implicitDetails
-    }
+    return mkStep "step" engSrc #[.text s!"It suffices to prove the {side} disjunct: ", .math newTargetStr, .text "."] (some engSrc)
 
   | .unfoldOrReduce _ afterTarget concept? =>
     let (uiText, engSrc) ← ctx.runMetaM {} do
       if let some (defName, phrase) := concept? then
         let atom ← defAtomText defName phrase
-        return (
-          #[.text "By the definition of "] ++ atom ++ #[.text ", it suffices to show that ", .math afterTarget, .text "."],
-          s!"By the definition of {phrase}, it suffices to show that {afterTarget}."
-        )
+        return (#[.text "By the definition of "] ++ atom ++ #[.text ", it suffices to show that ", .math afterTarget, .text "."],
+                s!"By the definition of {phrase}, it suffices to show that {afterTarget}.")
       else
-        return (
-          #[.text "It suffices to show that ", .math afterTarget, .text "."],
-          s!"It suffices to show that {afterTarget}."
-        )
-    let anchor := computeAnchorHash "unfold" engSrc goalFingerprint
-    return {
-      id := stepId
-      anchorHash := anchor
-      kind := "unfold"
-      text := uiText
-      leanSpans := pstep.spans
-      nestingDepth := depth
-      tactic? := some pstep.rawSource
-      sourceMode := .lean
-      englishSource? := some engSrc
-      leanSource? := some pstep.rawSource
-      implicitDetails := pstep.implicitDetails
-    }
+        return (#[.text "It suffices to show that ", .math afterTarget, .text "."], s!"It suffices to show that {afterTarget}.")
+    return mkStep "unfold" engSrc uiText (some engSrc)
 
   | .conclude targetStr citedProps citedThm? concept? isRefl isAssumption isProjection =>
     let (uiText, engSrc) ← ctx.runMetaM {} do
-      let mut ui : RichText := #[]
-      let mut eng := ""
       if isRefl && citedProps.isEmpty then
-        ui := #[.text "We conclude that ", .math targetStr, .text " by reflexivity of equality."]
-        eng := s!"Therefore, {targetStr}."
-        return (ui, eng)
+        return (#[.text "We conclude that ", .math targetStr, .text " by reflexivity of equality."], s!"Therefore, {targetStr}.")
       if isAssumption && citedThm?.isNone && concept?.isNone then
-        ui := #[.text "We already know that "] ++ hypAtomText targetStr ++ #[.text ", which is what we needed to show."]
-        eng := s!"Therefore, {targetStr}."
-        return (ui, eng)
+        return (#[.text "We already know that "] ++ hypAtomText targetStr ++ #[.text ", which is what we needed to show."], s!"Therefore, {targetStr}.")
       if isProjection && citedThm?.isNone && concept?.isNone then
-        ui := #[.text "In particular, "] ++ hypAtomText targetStr ++ #[.text "."]
-        eng := s!"In particular, {targetStr}."
-        return (ui, eng)
-      if !citedProps.isEmpty then
-        let factsUi := joinRichTextAnd (citedProps.toList.map fun p => hypAtomText p)
-        let factsEng := formatEnglishList citedProps.toList
-        ui := ui ++ #[.text "Since "] ++ factsUi ++ #[.text ", ", .math targetStr]
-        eng := s!"Since {factsEng}, {targetStr}"
-      else
-        ui := ui ++ #[.text "Therefore, ", .math targetStr]
-        eng := s!"Therefore, {targetStr}"
-      if let some (thmName, label) := citedThm? then
-        let atom ← thmAtomText thmName label
-        ui := ui ++ #[.text " by "] ++ atom ++ #[.text "."]
-        eng := eng ++ s!" by {label}."
-      else if let some (defName, phrase) := concept? then
-        let atom ← defAtomText defName phrase
-        ui := ui ++ #[.text " by the definition of "] ++ atom ++ #[.text "."]
-        eng := eng ++ s!" by the definition of {phrase}."
-      else
-        ui := ui ++ #[.text "."]
-        eng := eng ++ "."
-      return (ui, eng)
-    let anchor := computeAnchorHash "close" engSrc goalFingerprint
-    return {
-      id := stepId
-      anchorHash := anchor
-      kind := "close"
-      text := uiText
-      leanSpans := pstep.spans
-      nestingDepth := depth
-      tactic? := some pstep.rawSource
-      sourceMode := .lean
-      englishSource? := some engSrc
-      leanSource? := some (
-        let r := pstep.rawSource.trimAscii.toString
-        if pstep.primaryStep?.isNone && !r.isEmpty && !r.startsWith "exact " && r != "rfl" && !r.startsWith "rfl " && !r.startsWith "apply " && r != "simp" && !r.startsWith "simp " && !r.startsWith "simp[" && !r.startsWith "rw " && !r.startsWith "rw[" then
-          s!"exact {r}"
-        else pstep.rawSource)
-      implicitDetails := pstep.implicitDetails
-    }
+        return (#[.text "In particular, "] ++ hypAtomText targetStr ++ #[.text "."], s!"In particular, {targetStr}.")
+      let (ui0, eng0) :=
+        if !citedProps.isEmpty then
+          (#[.text "Since "] ++ joinRichTextAnd (citedProps.toList.map fun p => hypAtomText p) ++ #[.text ", ", .math targetStr],
+           s!"Since {formatEnglishList citedProps.toList}, {targetStr}")
+        else (#[.text "Therefore, ", .math targetStr], s!"Therefore, {targetStr}")
+      appendReason ui0 eng0 citedThm? concept?
+    let leanSrc :=
+      let r := pstep.rawSource.trimAscii.toString
+      if pstep.primaryStep?.isNone && !r.isEmpty && !r.startsWith "exact " && r != "rfl" && !r.startsWith "rfl " && !r.startsWith "apply " && r != "simp" && !r.startsWith "simp " && !r.startsWith "simp[" && !r.startsWith "rw " && !r.startsWith "rw[" then
+        s!"exact {r}"
+      else pstep.rawSource
+    return mkStep "close" engSrc uiText (some engSrc) (some leanSrc)
 
   | .opaqueStep raw beforeTarget afterTarget =>
     let uiText : RichText :=
       if !beforeTarget.isEmpty && !afterTarget.isEmpty && beforeTarget != afterTarget then
         #[.text "Apply ", .code raw, .text " (reducing ", .math beforeTarget, .text " to ", .math afterTarget, .text ")."]
-      else
-        #[.text "Apply ", .code raw, .text "."]
-    let anchor := computeAnchorHash "step" raw goalFingerprint
-    return {
-      id := stepId
-      anchorHash := anchor
-      kind := "step"
-      text := uiText
-      leanSpans := pstep.spans
-      nestingDepth := depth
-      tactic? := some raw
-      sourceMode := .lean
-      englishSource? := none
-      leanSource? := some raw
-      implicitDetails := pstep.implicitDetails
-    }
+      else #[.text "Apply ", .code raw, .text "."]
+    return mkStep "step" raw uiText none (some raw) (tactic? := some raw)
 
 /-- Render a grouped list of same-type variables in natural English (e.g. `$A$, $B$, and $C$ are sets`). -/
 private def renderEnglishVarGroup (names : Array String) (ty : Expr) (tyStr : String) : MetaM RichText := do

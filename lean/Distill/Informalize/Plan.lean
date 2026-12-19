@@ -299,6 +299,12 @@ partial def planExprProof (env : Environment) (declName : Name) (span : RpcSpan)
 and proof term assignment (zero tactic-text `startsWith` branching). -/
 partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array PlannedStep) := do
   let raw := step.rawSource.trimAscii.toString
+  let mkStep (action : PlannedAction) (children : Array PlannedStep := #[])
+      (sourceMode : StepSourceMode := .lean) (rawSource : String := raw)
+      (implicitDetails : Array ImplicitDetail := step.implicitDetails) : PlannedStep := {
+    idx := step.idx, action, sourceMode, spans := #[step.span], rawSource,
+    primaryStep? := some step, implicitDetails, children
+  }
   let ciBefore : ContextInfo := { step.ctx with mctx := step.mctxBefore }
   let ciAfter : ContextInfo := { step.ctx with mctx := step.mctxAfter }
   let env := step.ctx.env
@@ -314,29 +320,11 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
     let varName := words[1]?.getD "n"
     let plannedChildren ← step.children.foldlM (init := #[]) fun acc c => do
       return acc ++ (← planStep declName c)
-    return #[{
-      idx := step.idx
-      action := .induction varName
-      sourceMode := .lean
-      spans := #[step.span]
-      rawSource := raw
-      primaryStep? := some step
-      implicitDetails := step.implicitDetails
-      children := plannedChildren
-    }]
+    return #[mkStep (.induction varName) (children := plannedChildren)]
   if step.stxKind == ``Lean.Parser.Tactic.cases && !step.children.isEmpty then
     let plannedChildren ← step.children.foldlM (init := #[]) fun acc c => do
       return acc ++ (← planStep declName c)
-    return #[{
-      idx := step.idx
-      action := .splitGoal #[] none true
-      sourceMode := .lean
-      spans := #[step.span]
-      rawSource := raw
-      primaryStep? := some step
-      implicitDetails := step.implicitDetails
-      children := plannedChildren
-    }]
+    return #[mkStep (.splitGoal #[] none true) (children := plannedChildren)]
   if step.stxKind == ``Lean.Parser.Tactic.rwSeq then
     let afterTarget ← match step.goalsAfter.head? with
       | some gA =>
@@ -349,25 +337,9 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
       | _ :: rest :: _ => ((rest.splitOn "]").headD "").trimAscii.toString
       | _ => raw
     let ruleName := if inner.isEmpty then "the equality" else inner
-    return #[{
-      idx := step.idx
-      action := .rewrite ruleName afterTarget
-      sourceMode := .lean
-      spans := #[step.span]
-      rawSource := raw
-      primaryStep? := some step
-      implicitDetails := step.implicitDetails
-    }]
+    return #[mkStep (.rewrite ruleName afterTarget)]
   if step.sourceMode == .english then
-    return #[{
-      idx := step.idx
-      action := .englishRaw raw
-      sourceMode := .english
-      spans := #[step.span]
-      rawSource := raw
-      primaryStep? := some step
-      implicitDetails := step.implicitDetails
-    }]
+    return #[mkStep (.englishRaw raw) (sourceMode := .english)]
 
   -- 2. Branch container (`·`, `case`)
   if !step.children.isEmpty && isBranchContainerKind step.stxKind then
@@ -378,28 +350,11 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
         try ciBefore.runMetaM lctxBefore (ppExprPlan md.type)
         catch _ => pure ""
       | none => pure ""
-    return #[{
-      idx := step.idx
-      action := .branchContainer label
-      sourceMode := .lean
-      spans := #[step.span]
-      rawSource := raw
-      primaryStep? := some step
-      implicitDetails := step.implicitDetails
-      children := plannedChildren
-    }]
+    return #[mkStep (.branchContainer label) (children := plannedChildren)]
 
   -- 3. Sorry / Gap
   if step.hasSorry then
-    return #[{
-      idx := step.idx
-      action := .gap
-      sourceMode := .lean
-      spans := #[step.span]
-      rawSource := raw
-      primaryStep? := some step
-      implicitDetails := step.implicitDetails
-    }]
+    return #[mkStep (.gap)]
 
   let closedMainGoal := step.goalsAfter.length < step.goalsBefore.length
   let splitMainGoal := step.goalsAfter.length > step.goalsBefore.length
@@ -433,15 +388,7 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
       | none =>
         let conc? := inferConceptDeclPlan? env mdType step.usedConstants
         return (tStr, #[], none, conc?, false, false, false)
-    return #[{
-      idx := step.idx
-      action := .conclude targetStr citedProps citedThm? concept? isRefl isAssump isProj
-      sourceMode := .lean
-      spans := #[step.span]
-      rawSource := raw
-      primaryStep? := some step
-      implicitDetails := step.implicitDetails
-    }]
+    return #[mkStep (.conclude targetStr citedProps citedThm? concept? isRefl isAssump isProj)]
 
   -- 5. Goal split into multiple subgoals (`Set.ext`, `And.intro`, `Iff.intro`, `cases h` on `Or`)
   if splitMainGoal then
@@ -460,15 +407,7 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
         if let some md := step.mctxAfter.findDecl? g then
           arr := arr.push (← ppExprPlan md.type)
       return arr
-    return #[{
-      idx := step.idx
-      action := .splitGoal subgoalStrs extDecl? isCaseSplit
-      sourceMode := .lean
-      spans := #[step.span]
-      rawSource := raw
-      primaryStep? := some step
-      implicitDetails := step.implicitDetails
-    }]
+    return #[mkStep (.splitGoal subgoalStrs extDecl? isCaseSplit)]
 
   -- 6. Single-goal transition (`goalsAfter.length == goalsBefore.length`)
   let introduced := newlyIntroducedDeclsPlan lctxBefore lctxAfter
@@ -541,15 +480,7 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
             | none => pure #[]
           | none => pure #[]
         else pure step.implicitDetails
-      return #[{
-        idx := step.idx
-        action := .introduce varNames propStrs
-        sourceMode := .lean
-        spans := #[step.span]
-        rawSource := raw
-        primaryStep? := some step
-        implicitDetails := autoDetails
-      }]
+      return #[mkStep (.introduce varNames propStrs) (implicitDetails := autoDetails)]
     else
       -- Forward derivation (`have`) or hypothesis destructuring (`cases hx` on `And`)
       let (claimStrs, citedProps, citedThm?, concept?) ← ciAfter.runMetaM lctxAfter do
@@ -570,16 +501,7 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
           return (claims, #[], none, conc?)
       let plannedChildren ← step.children.foldlM (init := #[]) fun acc c => do
         return acc ++ (← planStep declName c)
-      return #[{
-        idx := step.idx
-        action := .derive claimStrs citedProps citedThm? concept?
-        sourceMode := .lean
-        spans := #[step.span]
-        rawSource := raw
-        primaryStep? := some step
-        implicitDetails := step.implicitDetails
-        children := plannedChildren
-      }]
+      return #[mkStep (.derive claimStrs citedProps citedThm? concept?) (children := plannedChildren)]
 
   -- 6b. No new declarations: check `Or.inl`/`Or.inr` branch selection, definitional unfold, or opaque step
   let beforeStr ← match goalBeforeDecl? with
@@ -592,47 +514,15 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
   if let some val := step.assignedExpr? then
     let fn := val.consumeMData.getAppFn
     if fn.isConstOf ``Or.inl then
-      return #[{
-        idx := step.idx
-        action := .selectBranch "left" afterStr
-        sourceMode := .lean
-        spans := #[step.span]
-        rawSource := raw
-        primaryStep? := some step
-        implicitDetails := step.implicitDetails
-      }]
+      return #[mkStep (.selectBranch "left" afterStr)]
     if fn.isConstOf ``Or.inr then
-      return #[{
-        idx := step.idx
-        action := .selectBranch "right" afterStr
-        sourceMode := .lean
-        spans := #[step.span]
-        rawSource := raw
-        primaryStep? := some step
-        implicitDetails := step.implicitDetails
-      }]
+      return #[mkStep (.selectBranch "right" afterStr)]
 
   if targetUnchanged then
     let conc? := goalBeforeDecl?.bind fun md => inferConceptDeclPlan? env md.type step.usedConstants
-    return #[{
-      idx := step.idx
-      action := .unfoldOrReduce beforeStr afterStr conc?
-      sourceMode := .lean
-      spans := #[step.span]
-      rawSource := raw
-      primaryStep? := some step
-      implicitDetails := step.implicitDetails
-    }]
+    return #[mkStep (.unfoldOrReduce beforeStr afterStr conc?)]
 
-  return #[{
-    idx := step.idx
-    action := .opaqueStep raw beforeStr afterStr
-    sourceMode := .lean
-    spans := #[step.span]
-    rawSource := raw
-    primaryStep? := some step
-    implicitDetails := step.implicitDetails
-  }]
+  return #[mkStep (.opaqueStep raw beforeStr afterStr)]
 
 /-- Group adjacent low-level Lean steps into higher-level mathematical steps with expandable
 detail (e.g., `intro x` followed by `intro hx` where `hx : x ∈ A` merges into `Let x ∈ A.`

@@ -278,6 +278,7 @@ structure InteractiveStep where
   children : Array InteractiveStep := #[]
   hasExpansion : Bool := false
   implicitDetails : Array ImplicitDetail := #[]
+  admitted : Bool := false
   deriving Inhabited, Repr, FromJson, ToJson
 
 structure InteractiveDecl where

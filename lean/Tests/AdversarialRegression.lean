@@ -88,7 +88,7 @@ set_option Elab.async false in
     let inputCtx := Parser.mkInputContext src fname
     let cs := { Command.mkState env {} {} with infoState := { enabled := true } }
     let s ← liftIO <| IO.processCommands inputCtx {} cs
-    let insp ← liftIO <| Distill.inspectTrees s.commandState.infoState.trees.toArray
+    let insp ← liftIO <| Distill.inspectTreesWithStatus (s.commandState.infoState.trees.toArray.map (·, s.commandState.messages.hasErrors))
     return (insp, s.commandState.messages)
 
   let (doneInsp, doneMsgs) ← elabAndInspect
@@ -429,6 +429,49 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
     "theorem r6_wh {α : Type} (A : Set α) : A ⊆ A := by\n  Let x ∈ A.\n  Then x ∈ A (which holds by nonexistent_thm)."
   mustFail "r6_local_lemma_failed_proof"
     "theorem r6_llf {α : Type} (A B : Set α) : A ⊆ A := by\n  Observe that for any sets X and Y, X ∪ Y ⊆ Y ∪ X : We are done."
+
+  -- === Round 7 Regression Checks: Sentence-level error recovery ===
+  -- 7.1 Bad claim in the middle: reports ONLY that sentence, admits it with `sorry -- admitted`, verifies the rest, NEVER verified
+  let recClaimSrc := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "theorem r7_rec_claim {α : Type} (A B C : Set α) (hBC : B ⊆ C) : A ⊆ C := by",
+    "  Let x ∈ A.",
+    "  Then x ∈ B.",
+    "  Therefore x ∈ C."
+  ]
+  let (recClaimInsp, recClaimMsgs) ← elabAndInspect recClaimSrc "r7_rec_claim.lean"
+  let recClaimErrs := recClaimMsgs.toList.filter (·.severity == .error)
+  if recClaimErrs.length != 1 then
+    let es ← recClaimErrs.mapM (·.toString)
+    throwError s!"FAIL R7.1 expected exactly 1 error (on middle bad claim), got {recClaimErrs.length}: {es}"
+  let errLine1 := recClaimErrs[0]!.pos.line
+  if errLine1 != 4 then
+    throwError s!"FAIL R7.1 expected error on line 4 ('Then x ∈ B.'), got line {errLine1}"
+  if let some decl := recClaimInsp.declarations[0]? then
+    if decl.verification.status == .verified then
+      throwError "FAIL R7.1 recovered proof with admitted claim must NEVER be marked verified!"
+    let hasAdmStep := decl.steps.any (fun st => st.admitted && hasSub (st.leanSource?.getD "") "sorry -- admitted")
+    if !hasAdmStep then
+      let dbg := decl.steps.map (fun st => (st.admitted, st.leanSource?.getD ""))
+      throwError s!"FAIL R7.1 expected admitted step with 'sorry -- admitted', got: {dbg}"
+
+  -- 7.2 Unparseable sentence in the middle of a paragraph: reports ONLY that sentence, keeps proof state, verifies the rest, NEVER verified
+  let recParseSrc := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "theorem r7_rec_parse {α : Type} (A : Set α) : A ⊆ A := by",
+    "  Let x ∈ A. Bogus ??? garbage. Therefore x ∈ A."
+  ]
+  let (recParseInsp, recParseMsgs) ← elabAndInspect recParseSrc "r7_rec_parse.lean"
+  let recParseErrs := recParseMsgs.toList.filter (·.severity == .error)
+  if recParseErrs.length != 1 then
+    let es ← recParseErrs.mapM (·.toString)
+    throwError s!"FAIL R7.2 expected exactly 1 error (on middle unparseable sentence), got {recParseErrs.length}: {es}"
+  let errStr2 ← recParseErrs[0]!.toString
+  if !hasSub errStr2 "parse error" then
+    throwError s!"FAIL R7.2 expected parse error on middle sentence, got: {errStr2}"
+  if let some decl := recParseInsp.declarations[0]? then
+    if decl.verification.status == .verified then
+      throwError "FAIL R7.2 recovered proof with parse error must NEVER be marked verified!"
 
   IO.println "ADVERSARIAL SOUNDNESS REGRESSION PASSED: all false claims rejected and Round 1 + Round 2 + Round 3 regressions verified!"
 

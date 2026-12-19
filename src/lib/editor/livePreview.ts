@@ -31,11 +31,25 @@ export interface StepMeta {
 	detailCount: number;
 	expanded: boolean;
 	unresolved: boolean;
+	admitted?: boolean;
 	errorMessage?: string;
 	atoms: AtomInfo[];
 }
 
+export type LineRole =
+	| { kind: 'preamble' }
+	| { kind: 'callout_header'; title: string }
+	| { kind: 'callout_body' }
+	| { kind: 'lean_header' }
+	| { kind: 'proof_divider' }
+	| { kind: 'step_english' }
+	| { kind: 'step_lean' }
+	| { kind: 'detail' }
+	| { kind: 'unresolved' };
+
 export interface LivePreviewMeta {
+	/** Structured line roles derived from `hybridDocument` projection (replaces regex line scanning). */
+	lineRoles?: Map<number, LineRole>;
 	/** Map from 0-based view line number -> step metadata (for fold toggle & hover). */
 	lineSteps: Map<number, StepMeta>;
 	/** Statement atoms keyed by 0-based view line number. */
@@ -67,10 +81,6 @@ const highlightLinesField = StateField.define<number[]>({
 	}
 });
 
-const ENGLISH_LINE_RE =
-	/^\s*(By|Let|Suppose|Assume|Fix|Take|Choose|Because|Since|Similarly|Therefore|Thus|Hence|So|Then|We|Note|Notice|Observe|Recall|Clearly|It\s+suffices|To\s+show|Indeed|In\s+particular|First|Next|Case|For\s+the|Combining|Applying|Unfolding|This\s+holds|Which)\b/;
-const IMPLICIT_DETAIL_RE = /^(\s*)(--\s*\[(?:implicit|detail)\]\s*)(.*)$/i;
-const UNRESOLVED_LINE_RE = /^(\s*)(⋯\s*\[unresolved\]\s*)(.*)$/i;
 
 /** Render markdown inline code (`...`) and inline KaTeX ($...$) safely into a DOM fragment for hover cards. */
 export function renderRichTooltipContent(text: string): DocumentFragment {
@@ -192,6 +202,23 @@ class ProofHeadingWidget extends WidgetType {
 	}
 }
 
+
+class AdmittedBadgeWidget extends WidgetType {
+	toDOM(): HTMLElement {
+		const span = document.createElement('span');
+		span.className = 'cm-distill-admitted-badge';
+		span.textContent = 'Admitted (sorry)';
+		span.title = 'This claim failed verification and was admitted as sorry so later steps could be checked.';
+		return span;
+	}
+	eq(): boolean {
+		return true;
+	}
+	ignoreEvent(): boolean {
+		return true;
+	}
+}
+
 class DetailPrefixWidget extends WidgetType {
 	eq(): boolean {
 		return true;
@@ -253,171 +280,175 @@ function cursorInRange(view: EditorView, from: number, to: number): boolean {
 	return false;
 }
 
+function addInlineMath(
+	builder: RangeSetBuilder<Decoration>,
+	view: EditorView,
+	line: { number: number; from: number; text: string },
+	minFrom = line.from
+) {
+	for (const span of getMathSpansForLine(line.number, line.text)) {
+		const from = line.from + span.from;
+		const to = line.from + span.to;
+		if (from >= minFrom && !cursorInRange(view, from, to)) {
+			builder.add(from, to, Decoration.replace({ widget: new KaTeXInlineWidget(span.raw, span.latex) }));
+		}
+	}
+}
+
 function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 	const builder = new RangeSetBuilder<Decoration>();
 	const doc = view.state.doc;
 	const meta = view.state.field(previewMetaField);
 	const hlLines = new Set(view.state.field(highlightLinesField));
-	let inTheoremBlock = false;
-	let inProofBlock = false;
 
-	for (let ln = 1; ln <= doc.lines; ln++) {
-		const line = doc.line(ln);
-		const zeroLine = ln - 1;
+	for (let lineNo = 1; lineNo <= doc.lines; lineNo++) {
+		const line = doc.line(lineNo);
+		const zeroLine = lineNo - 1;
 		const text = line.text;
 		const trimmed = text.trim();
-		const isHighlighted = hlLines.has(zeroLine);
-		const hlClass = isHighlighted ? ' cm-distill-hover-hl' : '';
-
-		// `distill theorem <title>`
-		const thmMatch = text.match(/^(\s*)distill\s+theorem\s+(.+)$/);
-		if (thmMatch) {
-			inTheoremBlock = true;
-			inProofBlock = false;
-			builder.add(
-				line.from,
-				line.from,
-				Decoration.line({ class: `cm-distill-callout-header${hlClass}` })
-			);
-			if (!cursorInRange(view, line.from, line.to)) {
-				builder.add(
-					line.from,
-					line.to,
-					Decoration.replace({ widget: new TheoremHeaderWidget(thmMatch[2].trim()) })
-				);
-			}
-			continue;
-		}
-
-		// `proof` divider
-		if (trimmed === 'proof') {
-			inTheoremBlock = false;
-			inProofBlock = true;
-			builder.add(
-				line.from,
-				line.from,
-				Decoration.line({ class: `cm-distill-proof-divider${hlClass}` })
-			);
-			if (!cursorInRange(view, line.from, line.to)) {
-				builder.add(line.from, line.to, Decoration.replace({ widget: new ProofHeadingWidget() }));
-			}
-			continue;
-		}
-
-		// Regular Lean theorem header (including multi-line signatures ending in `:= by`)
-		if (/^\s*(?:@\[|theorem\s+|lemma\s+|example\s+)/.test(text) || (!inTheoremBlock && !inProofBlock && /:=\s*by\b/.test(text))) {
-			inTheoremBlock = false;
-			if (/:=\s*by\b/.test(text)) inProofBlock = true;
-			builder.add(
-				line.from,
-				line.from,
-				Decoration.line({ class: `cm-distill-step-lean${hlClass}` })
-			);
-			continue;
-		}
-
-		if (trimmed === '') {
-			continue;
-		}
-
-		// Unresolved placeholder line
-		if (UNRESOLVED_LINE_RE.test(text)) {
-			builder.add(
-				line.from,
-				line.from,
-				Decoration.line({ class: `cm-distill-unresolved-line${hlClass}` })
-			);
-			continue;
-		}
-
-		// Indented detail lines inside a proof block
-		const detailMatch = inProofBlock ? text.match(IMPLICIT_DETAIL_RE) : null;
-		if (detailMatch) {
-			builder.add(
-				line.from,
-				line.from,
-				Decoration.line({ class: `cm-distill-implicit-detail${hlClass}` })
-			);
-			const prefixStart = line.from + detailMatch[1].length;
-			const prefixEnd = prefixStart + detailMatch[2].length;
-			if (!cursorInRange(view, prefixStart, prefixEnd)) {
-				builder.add(prefixStart, prefixEnd, Decoration.replace({ widget: new DetailPrefixWidget() }));
-			}
-			for (const span of getMathSpansForLine(line.number, text)) {
-				const from = line.from + span.from;
-				const to = line.from + span.to;
-				if (from >= prefixEnd && !cursorInRange(view, from, to)) {
-					builder.add(from, to, Decoration.replace({ widget: new KaTeXInlineWidget(span.raw, span.latex) }));
-				}
-			}
-			continue;
-		}
-
+		const hlClass = hlLines.has(zeroLine) ? ' cm-distill-hover-hl' : '';
+		const role = meta.lineRoles?.get(zeroLine);
 		const stepMeta = meta.lineSteps.get(zeroLine);
 
-		if (inTheoremBlock) {
-			builder.add(
-				line.from,
-				line.from,
-				Decoration.line({ class: `cm-distill-callout-body${hlClass}` })
-			);
-		} else if (inProofBlock) {
-			const isComment = trimmed.startsWith('--');
-			const isEng = ENGLISH_LINE_RE.test(text);
-			const unresolvedCls = stepMeta?.unresolved ? ' cm-distill-step-unresolved' : '';
-			builder.add(
-				line.from,
-				line.from,
-				Decoration.line({
-					class:
-						(isComment
-							? 'cm-distill-preamble-comment'
-							: isEng
-								? 'cm-distill-step-english'
-								: 'cm-distill-step-lean') +
-						unresolvedCls +
-						hlClass
-				})
-			);
-			// Per-step fold/expand disclosure widget (always on, folded by default!)
-			if (stepMeta?.hasDetails) {
-				const indentLen = text.length - text.trimStart().length;
-				const widgetPos = line.from + indentLen;
-				builder.add(
-					widgetPos,
-					widgetPos,
-					Decoration.widget({
-						widget: new StepFoldWidget(
-							stepMeta.stepId,
-							stepMeta.expanded,
-							stepMeta.detailCount,
-							meta.onToggleExpand
-						),
-						side: -1
-					})
-				);
+		if (!role || trimmed === '') {
+			if (trimmed !== '') {
+				builder.add(line.from, line.from, Decoration.line({ class: `cm-distill-preamble-comment${hlClass}` }));
 			}
-		} else {
-			builder.add(
-				line.from,
-				line.from,
-				Decoration.line({ class: `cm-distill-preamble-comment${hlClass}` })
-			);
+			continue;
 		}
 
-		// Inline KaTeX cursor-reveal on English theorem statements & English proof lines
-		if (inTheoremBlock || ENGLISH_LINE_RE.test(text)) {
-			for (const span of getMathSpansForLine(line.number, text)) {
-				const from = line.from + span.from;
-				const to = line.from + span.to;
-				if (!cursorInRange(view, from, to)) {
-					builder.add(from, to, Decoration.replace({ widget: new KaTeXInlineWidget(span.raw, span.latex) }));
+		switch (role.kind) {
+			case 'callout_header':
+				builder.add(line.from, line.from, Decoration.line({ class: `cm-distill-callout-header${hlClass}` }));
+				if (!cursorInRange(view, line.from, line.to)) {
+					builder.add(line.from, line.to, Decoration.replace({ widget: new TheoremHeaderWidget(role.title) }));
 				}
+				break;
+			case 'callout_body':
+				builder.add(line.from, line.from, Decoration.line({ class: `cm-distill-callout-body${hlClass}` }));
+				addInlineMath(builder, view, line);
+				break;
+			case 'proof_divider':
+				builder.add(line.from, line.from, Decoration.line({ class: `cm-distill-proof-divider${hlClass}` }));
+				if (!cursorInRange(view, line.from, line.to)) {
+					builder.add(line.from, line.to, Decoration.replace({ widget: new ProofHeadingWidget() }));
+				}
+				break;
+			case 'lean_header':
+				builder.add(line.from, line.from, Decoration.line({ class: `cm-distill-step-lean${hlClass}` }));
+				break;
+			case 'unresolved':
+				builder.add(line.from, line.from, Decoration.line({ class: `cm-distill-unresolved-line${hlClass}` }));
+				break;
+			case 'detail': {
+				builder.add(line.from, line.from, Decoration.line({ class: `cm-distill-implicit-detail${hlClass}` }));
+				const indentLen = text.length - text.trimStart().length;
+				const tagEndIdx = text.indexOf(']', indentLen);
+				const prefixStart = line.from + indentLen;
+				const prefixEnd = tagEndIdx >= 0 ? line.from + tagEndIdx + 1 : prefixStart;
+				if (prefixEnd > prefixStart && !cursorInRange(view, prefixStart, prefixEnd)) {
+					builder.add(prefixStart, prefixEnd, Decoration.replace({ widget: new DetailPrefixWidget() }));
+				}
+				addInlineMath(builder, view, line, prefixEnd);
+				break;
 			}
+			case 'step_english':
+			case 'step_lean': {
+				const isComment = trimmed.startsWith('--');
+				const baseCls = isComment
+					? 'cm-distill-preamble-comment'
+					: role.kind === 'step_english'
+						? 'cm-distill-step-english'
+						: 'cm-distill-step-lean';
+				const extra = (stepMeta?.unresolved ? ' cm-distill-step-unresolved' : '') + (stepMeta?.admitted ? ' cm-distill-step-admitted' : '');
+				builder.add(line.from, line.from, Decoration.line({ class: baseCls + extra + hlClass }));
+				if (stepMeta?.hasDetails) {
+					const widgetPos = line.from + (text.length - text.trimStart().length);
+					builder.add(
+						widgetPos,
+						widgetPos,
+						Decoration.widget({
+							widget: new StepFoldWidget(stepMeta.stepId, stepMeta.expanded, stepMeta.detailCount, meta.onToggleExpand),
+							side: -1
+						})
+					);
+				}
+				if (role.kind === 'step_english') addInlineMath(builder, view, line);
+				if (stepMeta?.admitted) {
+					builder.add(line.to, line.to, Decoration.widget({ widget: new AdmittedBadgeWidget(), side: 1 }));
+				}
+				break;
+			}
+			default:
+				builder.add(line.from, line.from, Decoration.line({ class: `cm-distill-preamble-comment${hlClass}` }));
+				break;
 		}
 	}
 
 	return builder.finish();
+}
+
+/** Build structured `LivePreviewMeta` directly from a `HybridDocument` and its projected view. */
+export function buildPreviewMeta(
+	hybrid: { declarations: Array<{ title?: string; headerOrigin?: string; englishHeaderLines?: string[] | null; statementRichText?: TextPart[]; steps: Array<{ id: string; origin: string; englishLines?: string[] | null; details: unknown[]; expanded: boolean; unresolved: boolean; admitted?: boolean; errorMessage?: string; richText?: TextPart[] }> }> },
+	proj: { text: string; owners: Array<{ kind: string; declIdx?: number; stepIdx?: number; stepId?: string }> },
+	onToggleExpand?: (stepId: string) => void
+): LivePreviewMeta {
+	const lineRoles = new Map<number, LineRole>();
+	const lineSteps = new Map<number, StepMeta>();
+	const statementAtoms = new Map<number, AtomInfo[]>();
+	const lines = proj.text.split('\n');
+
+	for (let vl = 0; vl < proj.owners.length; vl++) {
+		const owner = proj.owners[vl];
+		const text = lines[vl] ?? '';
+		if (owner.kind === 'preamble') {
+			lineRoles.set(vl, { kind: 'preamble' });
+			continue;
+		}
+		if (owner.kind === 'proof_divider') {
+			lineRoles.set(vl, { kind: 'proof_divider' });
+			continue;
+		}
+		if (owner.kind === 'detail') {
+			lineRoles.set(vl, { kind: 'detail' });
+			continue;
+		}
+		if (owner.declIdx === undefined) continue;
+		const decl = hybrid.declarations[owner.declIdx];
+		if (!decl) continue;
+
+		if (owner.kind === 'header') {
+			if (decl.statementRichText) statementAtoms.set(vl, extractAtomsFromRichText(decl.statementRichText));
+			const isFirstHeaderLine = vl === 0 || proj.owners[vl - 1]?.kind !== 'header' || proj.owners[vl - 1]?.declIdx !== owner.declIdx;
+			if (decl.headerOrigin === 'english' || Boolean(decl.englishHeaderLines?.length)) {
+				lineRoles.set(vl, text.trim() === 'proof' ? { kind: 'proof_divider' } : isFirstHeaderLine ? { kind: 'callout_header', title: decl.title || text.trim() } : { kind: 'callout_body' });
+			} else {
+				lineRoles.set(vl, { kind: 'lean_header' });
+			}
+		} else if (owner.kind === 'step' && owner.stepIdx !== undefined) {
+			const st = decl.steps[owner.stepIdx];
+			if (!st) continue;
+			const isFirstLine = vl === 0 || proj.owners[vl - 1].stepId !== st.id;
+			lineSteps.set(vl, {
+				stepId: st.id,
+				hasDetails: isFirstLine && st.details.length > 0,
+				detailCount: st.details.length,
+				expanded: st.expanded,
+				unresolved: st.unresolved,
+				admitted: Boolean(st.admitted),
+				errorMessage: st.errorMessage,
+				atoms: extractAtomsFromRichText(st.richText)
+			});
+			if (text.trimStart().startsWith('⋯ [unresolved]')) {
+				lineRoles.set(vl, { kind: 'unresolved' });
+			} else {
+				lineRoles.set(vl, { kind: st.origin === 'english' || Boolean(st.englishLines?.length) ? 'step_english' : 'step_lean' });
+			}
+		}
+	}
+
+	return { lineRoles, lineSteps, statementAtoms, onToggleExpand };
 }
 
 /** Extract all AtomInfo nodes recursively from a TextPart array. */
@@ -632,6 +663,25 @@ const livePreviewTheme = EditorView.theme({
 		backgroundColor: 'color-mix(in srgb, var(--color-surface-sunken) 45%, transparent)',
 		borderRadius: '3px',
 		paddingLeft: '8px'
+	},
+	'.cm-distill-step-admitted': {
+		backgroundColor: 'color-mix(in srgb, #d97706 11%, transparent)',
+		borderLeft: '3px solid #d97706',
+		paddingLeft: '8px'
+	},
+	'.cm-distill-admitted-badge': {
+		display: 'inline-block',
+		marginLeft: '8px',
+		padding: '1px 7px',
+		borderRadius: '999px',
+		fontFamily: 'var(--font-body)',
+		fontSize: '0.68rem',
+		fontWeight: '700',
+		textTransform: 'uppercase',
+		letterSpacing: '0.03em',
+		backgroundColor: 'color-mix(in srgb, #d97706 18%, transparent)',
+		color: '#b45309',
+		verticalAlign: 'middle'
 	},
 	'.cm-distill-step-unresolved': {
 		textDecoration: 'underline wavy var(--color-error, #dc2626)',

@@ -348,6 +348,37 @@ private def runDeterministicCloser (factExprs : Array Expr) (reason : ResolvedRe
     setGoals [mvarId]
     let mut hasExplicitCitation := !factExprs.isEmpty
     let mut recordedParts : Array String := #[]
+    let tryApplyOrRewriteDecl (declName : Name) : TacticM (Option String) := do
+      let label := (findByDecl? env declName).map (·.phrase) |>.getD (toString declName)
+      let s ← saveState
+      try
+        let cur ← getMainGoal
+        let subgoals ← cur.apply (← mkConstWithFreshMVarLevels declName)
+        recordImplicitDetail "apply" s!"Apply {label}." s!"apply {declName}"
+        setGoals subgoals
+        for sg in subgoals do
+          setGoals [sg]
+          if !(← tryDirectProof allFactExprs .none sg) then
+            let _ ← runFirstRecordedCloser (allowGrind := true)
+        setGoals []
+        return some s!"apply {declName} <;> first | assumption | rfl | grind (splits := 1)"
+      catch _ =>
+        restoreState s
+      let dnId := mkIdent declName
+      for (rev, tacStr) in [(false, s!"rw [{declName}]"), (true, s!"rw [← {declName}]")] do
+        let sRw ← saveState
+        try
+          if rev then evalTactic (← `(tactic| rw [← $dnId:ident]))
+          else evalTactic (← `(tactic| rw [$dnId:ident]))
+          if !(← getGoals).isEmpty then
+            let _ ← runFirstRecordedCloser (allowGrind := true)
+          if (← getGoals).isEmpty then
+            recordImplicitDetail "apply" s!"Apply {label}." tacStr
+            return some s!"{tacStr}; first | rfl | assumption | grind (splits := 1)"
+          restoreState sRw
+        catch _ =>
+          restoreState sRw
+      return none
     match reason with
     | .definition _ declName =>
       hasExplicitCitation := true
@@ -406,88 +437,16 @@ private def runDeterministicCloser (factExprs : Array Expr) (reason : ResolvedRe
         recordImplicitDetail "unfold"
           s!"Unfold the definition of {label}."
           s!"unfold {declName}"
-    | .theoremRef _ declName =>
+    | .theoremRef _ declName | .theoremGroup _ #[declName] =>
       hasExplicitCitation := true
-      let label := (findByDecl? env declName).map (·.phrase) |>.getD (toString declName)
-      let s ← saveState
-      let mut closed := false
-      try
-        let cur ← getMainGoal
-        let subgoals ← cur.apply (← mkConstWithFreshMVarLevels declName)
-        recordImplicitDetail "apply" s!"Apply {label}." s!"apply {declName}"
-        setGoals subgoals
-        for sg in subgoals do
-          setGoals [sg]
-          let ok ← tryDirectProof allFactExprs .none sg
-          if !ok then
-            let _ ← runFirstRecordedCloser (allowGrind := true)
-        setGoals []
-        recordedParts := recordedParts.push s!"apply {declName} <;> first | assumption | rfl | grind (splits := 1)"
-        closed := true
-      catch _ =>
-        restoreState s
-      if !closed then
-        let dnId := mkIdent declName
-        for (rev, tacStr) in [(false, s!"rw [{declName}]"), (true, s!"rw [← {declName}]")] do
-          if closed then break
-          let sRw ← saveState
-          try
-            if rev then
-              evalTactic (← `(tactic| rw [← $dnId:ident]))
-            else
-              evalTactic (← `(tactic| rw [$dnId:ident]))
-            if !(← getGoals).isEmpty then
-              let _ ← runFirstRecordedCloser (allowGrind := true)
-            if (← getGoals).isEmpty then
-              recordImplicitDetail "apply" s!"Apply {label}." tacStr
-              recordedParts := recordedParts.push s!"{tacStr}; first | rfl | assumption | grind (splits := 1)"
-              closed := true
-            else
-              restoreState sRw
-          catch _ =>
-            restoreState sRw
+      if let some recTac ← tryApplyOrRewriteDecl declName then
+        recordedParts := recordedParts.push recTac
     | .theoremGroup _ declNames =>
       hasExplicitCitation := true
       for dn in declNames do
         if (← getGoals).isEmpty then break
-        let label := (findByDecl? env dn).map (·.phrase) |>.getD (toString dn)
-        let s ← saveState
-        let mut closed := false
-        try
-          let cur ← getMainGoal
-          let subgoals ← cur.apply (← mkConstWithFreshMVarLevels dn)
-          recordImplicitDetail "apply" s!"Apply {label}." s!"apply {dn}"
-          setGoals subgoals
-          for sg in subgoals do
-            setGoals [sg]
-            let ok ← tryDirectProof allFactExprs .none sg
-            if !ok then
-              let _ ← runFirstRecordedCloser (allowGrind := true)
-          setGoals []
-          recordedParts := recordedParts.push s!"apply {dn} <;> first | assumption | rfl | grind (splits := 1)"
-          closed := true
-        catch _ =>
-          restoreState s
-        if !closed then
-          let dnId := mkIdent dn
-          for (rev, tacStr) in [(false, s!"rw [{dn}]"), (true, s!"rw [← {dn}]")] do
-            if closed then break
-            let sRw ← saveState
-            try
-              if rev then
-                evalTactic (← `(tactic| rw [← $dnId:ident]))
-              else
-                evalTactic (← `(tactic| rw [$dnId:ident]))
-              if !(← getGoals).isEmpty then
-                let _ ← runFirstRecordedCloser (allowGrind := true)
-              if (← getGoals).isEmpty then
-                recordImplicitDetail "apply" s!"Apply {label}." tacStr
-                recordedParts := recordedParts.push s!"{tacStr}; first | rfl | assumption | grind (splits := 1)"
-                closed := true
-              else
-                restoreState sRw
-            catch _ =>
-              restoreState sRw
+        if let some recTac ← tryApplyOrRewriteDecl dn then
+          recordedParts := recordedParts.push recTac
     | .none => pure ()
 
     -- Strategy 4: Try applying any universally quantified local lemma hypothesis in context

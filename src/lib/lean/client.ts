@@ -74,6 +74,7 @@ export type InteractiveStep = {
 	implicitDetails: ImplicitDetail[];
 	children: InteractiveStep[];
 	hasExpansion: boolean;
+	admitted?: boolean;
 };
 
 export type ConvertStepResult = {
@@ -168,201 +169,31 @@ type Callbacks = {
 const keepAliveMs = 10_000;
 const rpcNeedsReconnect = -32900;
 
-/** Normalize Lean's `?`-suffixed JSON fields (`leanName?`, `statement?`, `tactic?`, etc.). */
-function normalizeAtom(raw: Record<string, unknown>): AtomInfo {
-	return {
-		kind: raw.kind as AtomKind,
-		title: String(raw.title ?? ''),
-		leanName: (raw['leanName?'] ?? raw.leanName ?? null) as string | null,
-		summary: (raw['summary?'] ?? raw.summary ?? null) as string | null,
-		leanSignature: (raw['leanSignature?'] ?? raw.leanSignature ?? null) as string | null,
-		module: (raw['module?'] ?? raw.module ?? null) as string | null,
-		sourceLine: (raw['sourceLine?'] ?? raw.sourceLine ?? null) as number | null,
-		doc: (raw['doc?'] ?? raw.doc ?? null) as string | null
+/** Typed JSON-RPC contract for every `Distill.*` Lean server method. */
+export interface DistillRpcContract {
+	'Distill.inspect': { params: Record<string, never>; result: DocumentInspection };
+	'Distill.translate': { params: Record<string, never>; result: LineTranslation[] };
+	'Distill.goalAt': { params: { line: number; character: number }; result: GoalAtResult };
+	'Distill.resolveAtom': { params: { kind: AtomKind; leanName: string; title: string }; result: AtomInfo };
+	'Distill.expandStep': { params: { decl: string; stepId: string }; result: InteractiveStep[] };
+	'Distill.convertStep': {
+		params: { decl: string; stepId: string; targetMode: 'english' | 'lean' };
+		result: ConvertStepResult;
 	};
 }
 
-function normalizeTextParts(parts: unknown): TextPart[] {
-	if (!Array.isArray(parts)) return [];
-	return parts.map((p) => {
-		const obj = p as Record<string, unknown>;
-		if (obj.kind === 'atom') {
-			return {
-				kind: 'atom',
-				atom: normalizeAtom((obj.atom ?? {}) as Record<string, unknown>),
-				children: normalizeTextParts(obj.children)
-			};
+/** Recursively strip Lean's `?` suffix from `Option` JSON fields (e.g. `leanName?` -> `leanName`). */
+function stripOptionKeys<T>(val: unknown): T {
+	if (Array.isArray(val)) return val.map((v) => stripOptionKeys(v)) as unknown as T;
+	if (val && typeof val === 'object') {
+		const out: Record<string, unknown> = {};
+		for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+			const cleanKey = k.endsWith('?') ? k.slice(0, -1) : k;
+			out[cleanKey] = stripOptionKeys(v);
 		}
-		return {
-			kind: obj.kind as 'text' | 'math' | 'code',
-			text: String(obj.text ?? '')
-		};
-	});
-}
-
-function normalizeStep(raw: Record<string, unknown>): InteractiveStep {
-	return {
-		id: String(raw.id ?? ''),
-		anchorHash: typeof raw.anchorHash === 'string' ? raw.anchorHash : undefined,
-		kind: String(raw.kind ?? ''),
-		text: normalizeTextParts(raw.text),
-		leanSpans: Array.isArray(raw.leanSpans) ? (raw.leanSpans as RpcSpan[]) : [],
-		originRelation: String(raw.originRelation ?? 'direct'),
-		nodeIds: Array.isArray(raw.nodeIds) ? (raw.nodeIds as number[]) : [],
-		nestingDepth: typeof raw.nestingDepth === 'number' ? raw.nestingDepth : 0,
-		tactic: (raw['tactic?'] ?? raw.tactic ?? null) as string | null,
-		sourceMode: (raw.sourceMode as StepSourceMode | undefined) ?? 'lean',
-		englishSource: (raw['englishSource?'] ?? raw.englishSource ?? null) as string | null,
-		leanSource: (raw['leanSource?'] ?? raw.leanSource ?? null) as string | null,
-		implicitDetails: Array.isArray(raw.implicitDetails)
-			? raw.implicitDetails.map((d) => {
-					const obj = d as Record<string, unknown>;
-					return {
-						kind: String(obj.kind ?? 'implicit'),
-						summary: String(obj.summary ?? ''),
-						leanTactic: String(obj.leanTactic ?? '')
-					};
-				})
-			: [],
-		children: Array.isArray(raw.children)
-			? raw.children.map((c) => normalizeStep(c as Record<string, unknown>))
-			: [],
-		hasExpansion: Boolean(raw.hasExpansion)
-	};
-}
-
-function normalizeInspection(raw: Record<string, unknown>): DocumentInspection {
-	const declarations = Array.isArray(raw.declarations)
-		? raw.declarations.map((d) => {
-				const obj = d as Record<string, unknown>;
-				const rawStmt = obj['statement?'] ?? obj.statement ?? null;
-				return {
-					id: String(obj.id ?? ''),
-					declName: String(obj.declName ?? ''),
-					title: (obj['title?'] ?? obj.title ?? null) as string | null,
-					role: String(obj.role ?? 'Theorem'),
-					span: obj.span as RpcSpan,
-					headerSpan: (obj['headerSpan?'] ?? obj.headerSpan ?? null) as RpcSpan | null,
-					bodySpan: (obj['bodySpan?'] ?? obj.bodySpan ?? null) as RpcSpan | null,
-					headerOrigin: (obj.headerOrigin as StepSourceMode | undefined) ?? 'lean',
-					isTermProof: Boolean(obj.isTermProof),
-					statement: rawStmt ? normalizeTextParts(rawStmt) : null,
-					englishHeader: (obj['englishHeader?'] ?? obj.englishHeader ?? null) as string | null,
-					leanHeader: (obj['leanHeader?'] ?? obj.leanHeader ?? null) as string | null,
-					verification: obj.verification as VerificationSummary,
-					steps: Array.isArray(obj.steps)
-						? obj.steps.map((s) => normalizeStep(s as Record<string, unknown>))
-						: []
-				};
-			})
-		: [];
-	const semanticTokens = Array.isArray(raw.semanticTokens)
-		? raw.semanticTokens.map((t) => {
-				const obj = t as Record<string, unknown>;
-				return {
-					line: Number(obj.line ?? 0),
-					startChar: Number(obj.startChar ?? 0),
-					length: Number(obj.length ?? 0),
-					tokenType: String(obj.tokenType ?? ''),
-					leanName: (obj['leanName?'] ?? obj.leanName ?? null) as string | null
-				};
-			})
-		: [];
-	const lines = Array.isArray(raw.lines)
-		? raw.lines.map((l) => {
-				const obj = l as Record<string, unknown>;
-				return {
-					line: Number(obj.line ?? 0),
-					english: normalizeTextParts(obj.english)
-				};
-			})
-		: [];
-	const notations: NotationEntry[] = Array.isArray(raw.notations)
-		? raw.notations.map((n) => {
-				const obj = n as Record<string, unknown>;
-				return {
-					declName: String(obj.declName ?? ''),
-					symbol: String(obj.symbol ?? ''),
-					latex: String(obj.latex ?? ''),
-					fixity: String(obj.fixity ?? 'infix'),
-					precedence: Number(obj.precedence ?? 65),
-					headConst: (obj['headConst?'] ?? obj.headConst ?? null) as string | null,
-					isTemplate: Boolean(obj.isTemplate)
-				};
-			})
-		: [];
-	const mathSpans: MathSpan[] = Array.isArray(raw.mathSpans)
-		? raw.mathSpans.map((m) => {
-				const obj = m as Record<string, unknown>;
-				return {
-					startLine: Number(obj.startLine ?? 0),
-					startCol: Number(obj.startCol ?? 0),
-					endLine: Number(obj.endLine ?? 0),
-					endCol: Number(obj.endCol ?? 0),
-					raw: String(obj.raw ?? ''),
-					latex: String(obj.latex ?? '')
-				};
-			})
-		: [];
-	if (notations.length > 0) setActiveNotations(notations);
-	setActiveMathSpans(mathSpans);
-	return {
-		schemaVersion: Number(raw.schemaVersion ?? 1),
-		declarations,
-		semanticTokens,
-		lines,
-		notations,
-		mathSpans
-	};
-}
-
-function normalizeGoalContext(raw: Record<string, unknown>): GoalContext {
-	const hypotheses = Array.isArray(raw.hypotheses)
-		? raw.hypotheses.map((h) => {
-				const obj = h as Record<string, unknown>;
-				return {
-					name: String(obj.name ?? ''),
-					leanType: String(obj.leanType ?? ''),
-					english: normalizeTextParts(obj.english),
-					isProp: Boolean(obj.isProp),
-					value: (obj['value?'] ?? obj.value ?? null) as string | null
-				};
-			})
-		: [];
-	const englishItems: EnglishContextItem[] = Array.isArray(raw.englishItems)
-		? raw.englishItems.map((item, idx) => {
-				const obj = item as Record<string, unknown>;
-				return {
-					id: String(obj.id ?? `item-${idx}`),
-					text: normalizeTextParts(obj.text),
-					isProp: Boolean(obj.isProp),
-					leanNames: Array.isArray(obj.leanNames) ? obj.leanNames.map(String) : []
-				};
-			})
-		: [];
-	return {
-		tag: String(raw.tag ?? ''),
-		hypotheses,
-		englishItems,
-		targetLean: String(raw.targetLean ?? ''),
-		targetEnglish: normalizeTextParts(raw.targetEnglish),
-		englishSummary: normalizeTextParts(raw.englishSummary)
-	};
-}
-
-function normalizeGoalAt(raw: Record<string, unknown>): GoalAtResult {
-	return {
-		found: Boolean(raw.found),
-		line: Number(raw.line ?? 0),
-		character: Number(raw.character ?? 0),
-		tactic: (raw['tactic?'] ?? raw.tactic ?? null) as string | null,
-		goalsBefore: Array.isArray(raw.goalsBefore)
-			? raw.goalsBefore.map((g) => normalizeGoalContext(g as Record<string, unknown>))
-			: [],
-		goalsAfter: Array.isArray(raw.goalsAfter)
-			? raw.goalsAfter.map((g) => normalizeGoalContext(g as Record<string, unknown>))
-			: []
-	};
+		return out as T;
+	}
+	return val as T;
 }
 
 // Each editor has its own relay connection and therefore its own Lean document.
@@ -441,7 +272,10 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 		}
 	}
 
-	function rpcCall<T>(method: string, params: unknown): Promise<T | null> {
+	function rpcCall<M extends keyof DistillRpcContract>(
+		method: M,
+		params: DistillRpcContract[M]['params']
+	): Promise<DistillRpcContract[M]['result'] | null> {
 		return new Promise((resolve) => {
 			if (disposed || !sessionId || socket.readyState !== WebSocket.OPEN) {
 				resolve(null);
@@ -469,7 +303,7 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 					} else if (error) {
 						resolve(null);
 					} else {
-						resolve(result as T);
+						resolve(stripOptionKeys<DistillRpcContract[M]['result']>(result));
 					}
 				}
 			);
@@ -514,7 +348,8 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 						callbacks.oninspection?.(null, requestedVersion);
 						callbacks.ontranslation?.(null);
 					} else {
-						const inspection = normalizeInspection(result as Record<string, unknown>);
+						const inspection = stripOptionKeys<DocumentInspection>(result);
+						setActiveMathSpans(inspection.mathSpans ?? []);
 						if (inspection?.notations) setActiveNotations(inspection.notations);
 						callbacks.oninspection?.(inspection, requestedVersion);
 						callbacks.ontranslation?.(inspection.lines);
@@ -638,21 +473,15 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 				connectRpc();
 				return null;
 			}
-			const raw = await rpcCall<Record<string, unknown>>('Distill.goalAt', { line, character });
-			return raw ? normalizeGoalAt(raw) : null;
+			return rpcCall('Distill.goalAt', { line, character });
 		},
 		/** On-demand hover resolution for a definition, theorem, or tactic atom (cached per version). */
 		async resolveAtom(kind: AtomKind, leanName: string, title: string): Promise<AtomInfo | null> {
 			const key = `${version}:${kind}:${leanName}`;
 			const cached = atomCache.get(key);
 			if (cached) return cached;
-			const raw = await rpcCall<Record<string, unknown>>('Distill.resolveAtom', {
-				kind,
-				leanName,
-				title
-			});
-			if (!raw) return null;
-			const resolved = normalizeAtom(raw);
+			const resolved = await rpcCall('Distill.resolveAtom', { kind, leanName, title });
+			if (!resolved) return null;
 			atomCache.set(key, resolved);
 			return resolved;
 		},
@@ -661,9 +490,8 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 			const key = `${version}:${decl}:${stepId}`;
 			const cached = expansionCache.get(key);
 			if (cached) return cached;
-			const raw = await rpcCall<unknown[]>('Distill.expandStep', { decl, stepId });
-			if (!Array.isArray(raw)) return [];
-			const steps = raw.map((s) => normalizeStep(s as Record<string, unknown>));
+			const steps = await rpcCall('Distill.expandStep', { decl, stepId });
+			if (!Array.isArray(steps)) return [];
 			expansionCache.set(key, steps);
 			return steps;
 		},
@@ -673,18 +501,7 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 			stepId: string,
 			targetMode: 'english' | 'lean'
 		): Promise<ConvertStepResult | null> {
-			const raw = await rpcCall<Record<string, unknown>>('Distill.convertStep', {
-				decl,
-				stepId,
-				targetMode
-			});
-			if (!raw) return null;
-			return {
-				ok: Boolean(raw.ok),
-				span: (raw['span?'] ?? raw.span ?? null) as RpcSpan | null,
-				replacement: (raw['replacement?'] ?? raw.replacement ?? null) as string | null,
-				reason: (raw['reason?'] ?? raw.reason ?? null) as string | null
-			};
+			return rpcCall('Distill.convertStep', { decl, stepId, targetMode });
 		},
 		dispose() {
 			if (disposed) return;
