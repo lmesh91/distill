@@ -256,7 +256,7 @@ private partial def formatCleanProofTerm (e : Expr) : MetaM String := do
 
 /-- Sandbox-verify a candidate Lean tactic string against `goalBefore` using Lean's real tactic elaborator.
 Returns `true` only when Lean parses and elaborates the tactic with 0 errors (and closes the goal when `expectClosed := true`). -/
-private def verifyLeanTactic (ci : ContextInfo) (mctx : MetavarContext) (g : MVarId)
+private def verifyLeanTactic (declName : Name) (ci : ContextInfo) (mctx : MetavarContext) (g : MVarId)
     (tacStr : String) (expectClosed : Bool) : IO Bool := do
   let some md := mctx.findDecl? g | return false
   let tacStr := tacStr.trimAscii.toString
@@ -264,34 +264,35 @@ private def verifyLeanTactic (ci : ContextInfo) (mctx : MetavarContext) (g : MVa
   let ciBefore := { ci with mctx }
   try
     ciBefore.runMetaM md.lctx do
-      let mut stxs : Array Syntax := #[]
-      match Parser.runParserCategory (← getEnv) `tactic tacStr "<verify>" with
-      | .ok stx => stxs := #[stx]
-      | .error _ =>
-        let pieces := (tacStr.splitOn ";").map (·.trimAscii.toString) |>.filter (!·.isEmpty)
-        if pieces.isEmpty then return false
-        for p in pieces do
-          match Parser.runParserCategory (← getEnv) `tactic p "<verify>" with
-          | .error _ => return false
-          | .ok stx => stxs := stxs.push stx
-      let prevErrs := (← getThe Core.State).messages.hasErrors
-      let remaining ← (Elab.Tactic.run g (do
-        for s in stxs do
-          Elab.Tactic.evalTactic s)).run' {} {}
-      if (← getThe Core.State).messages.hasErrors && !prevErrs then return false
-      if expectClosed then return remaining.isEmpty
-      return true
+      Lean.withDeclNameForAuxNaming declName do
+        let mut stxs : Array Syntax := #[]
+        match Parser.runParserCategory (← getEnv) `tactic tacStr "<verify>" with
+        | .ok stx => stxs := #[stx]
+        | .error _ =>
+          let pieces := (tacStr.splitOn ";").map (·.trimAscii.toString) |>.filter (!·.isEmpty)
+          if pieces.isEmpty then return false
+          for p in pieces do
+            match Parser.runParserCategory (← getEnv) `tactic p "<verify>" with
+            | .error _ => return false
+            | .ok stx => stxs := stxs.push stx
+        let prevErrs := (← getThe Core.State).messages.hasErrors
+        let remaining ← (Elab.Tactic.run g (do
+          for s in stxs do
+            Elab.Tactic.evalTactic s)).run' {} {}
+        if (← getThe Core.State).messages.hasErrors && !prevErrs then return false
+        if expectClosed then return remaining.isEmpty
+        return true
   catch _ =>
     return false
 
 /-- Pick the first candidate Lean tactic that actually elaborates cleanly against `goalBefore`. -/
-private def pickVerifiedLeanTactic (ci : ContextInfo) (mctx : MetavarContext) (g? : Option MVarId)
+private def pickVerifiedLeanTactic (declName : Name) (ci : ContextInfo) (mctx : MetavarContext) (g? : Option MVarId)
     (candidates : Array String) (expectClosed : Bool) : IO (Option String) := do
   let some g := g? | return candidates[0]?
   for cand in candidates do
     let c := cand.trimAscii.toString
     if !c.isEmpty then
-      if ← verifyLeanTactic ci mctx g c expectClosed then
+      if ← verifyLeanTactic declName ci mctx g c expectClosed then
         return some c
   return none
 
@@ -365,7 +366,7 @@ def renderImplicitDetails (parentId : String) (span : RpcSpan) (details : Array 
   }
 
 /-- Synthesize a kernel-verified Lean tactic equivalent for an English-authored `ExtractedStep`. -/
-private def synthesizeVerifiedLeanForEnglish (step : ExtractedStep) (isDefSuff : Bool) : IO (Option String) := do
+private def synthesizeVerifiedLeanForEnglish (declName : Name) (step : ExtractedStep) (isDefSuff : Bool) : IO (Option String) := do
   if isDefSuff then
     return none
   let ciAfter : ContextInfo := { step.ctx with mctx := step.mctxAfter }
@@ -441,10 +442,10 @@ private def synthesizeVerifiedLeanForEnglish (step : ExtractedStep) (isDefSuff :
       return names
     let closeSimpList := String.intercalate ", " regCloseNames.toList
     cands := cands.push (withPrefix s!"simp only [{closeSimpList}] at *; grind")
-    pickVerifiedLeanTactic step.ctx step.mctxBefore goalBeforeMVar? cands true
+    pickVerifiedLeanTactic declName step.ctx step.mctxBefore goalBeforeMVar? cands true
   else if introOnly.isEmpty && step.implicitDetails.any (fun d => (d.kind == "unpack" || d.kind == "split") && !d.leanTactic.trimAscii.toString.isEmpty) then
     let tac := withPrefix ""
-    pickVerifiedLeanTactic step.ctx step.mctxBefore goalBeforeMVar? #[tac] false
+    pickVerifiedLeanTactic declName step.ctx step.mctxBefore goalBeforeMVar? #[tac] false
   else if !haveDecls.isEmpty then
     let d := haveDecls.back!
     let mut cands : Array String := #[]
@@ -474,13 +475,13 @@ private def synthesizeVerifiedLeanForEnglish (step : ExtractedStep) (isDefSuff :
       let simpList := String.intercalate ", " regSimpNames.toList
       cands := cands.push (withPrefix s!"have {nm} : {tyStr} := by \{ simp only [{simpList}] at *; grind }")
     catch _ => pure ()
-    pickVerifiedLeanTactic step.ctx step.mctxBefore goalBeforeMVar? cands false
+    pickVerifiedLeanTactic declName step.ctx step.mctxBefore goalBeforeMVar? cands false
   else if !introOnly.isEmpty then
     let names := introOnly.map (fun d => toString d.userName.eraseMacroScopes)
     let tac := withPrefix s!"intro {String.intercalate " " names.toList}"
-    pickVerifiedLeanTactic step.ctx step.mctxBefore goalBeforeMVar? #[tac] false
+    pickVerifiedLeanTactic declName step.ctx step.mctxBefore goalBeforeMVar? #[tac] false
   else if !structPrefix.isEmpty then
-    pickVerifiedLeanTactic step.ctx step.mctxBefore goalBeforeMVar? #[withPrefix ""] false
+    pickVerifiedLeanTactic declName step.ctx step.mctxBefore goalBeforeMVar? #[withPrefix ""] false
   else
     pure none
 
@@ -517,7 +518,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
           | _, _ => pure false
         let haveDecls := if targetUnchanged then introduced else introduced.filter (·.value?.isSome)
         let introOnly := if targetUnchanged then #[] else introduced.filter (fun d => d.value?.isNone)
-        let leanEq ← synthesizeVerifiedLeanForEnglish step isDefSuff
+        let leanEq ← synthesizeVerifiedLeanForEnglish declName step isDefSuff
         let ui ← try ciBefore.runMetaM lctxBefore (renderEnglishStepRichText raw)
                  catch _ => pure #[.text raw]
         let isIntro := !introOnly.isEmpty && haveDecls.isEmpty && !step.goalsAfter.isEmpty
