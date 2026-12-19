@@ -1,5 +1,6 @@
 import Lean
 import Distill.Core.Registry
+import Distill.Core.Document
 import Distill.English.Syntax
 import Distill.English.Tactics
 
@@ -10,6 +11,7 @@ Elaborates English theorem declarations directly into genuine Lean `theorem` dec
 - Resolves English type nouns (`sets` / `a set` → `Set α`) via `Distill.Core.Registry`
 - Splits English assumptions (`Suppose that C ⊆ A and C ⊆ B.`) into hypotheses
 - Registers the theorem's title via `@[distill_name]` (rejecting duplicate titles in the same file)
+- Records `DistillDeclMeta` (exact header/body spans and `headerOrigin := .english`) in `InfoTree`
 - Elaborates the `proof` body as a standard Lean `tacticSeq`, supporting pure English, pure Lean,
   or mixed English + Lean tactics seamlessly.
 -/
@@ -55,8 +57,11 @@ partial def stmtPropToTerm (p : Syntax) : CommandElabM (TSyntax `term) := do
   else if p.isOfKind ``dpImplies then
     let lhs : TSyntax `term := ⟨p[0]⟩
     let rhsT ← stmtPropToTerm p[2]
-    let op := (p[1].reprint.getD "").trimAscii.toString
-    if op == "whenever" then `($rhsT → $lhs) else `($lhs → $rhsT)
+    `($lhs → $rhsT)
+  else if p.isOfKind ``dpWhenever then
+    let lhs : TSyntax `term := ⟨p[0]⟩
+    let rhsT ← stmtPropToTerm p[2]
+    `($rhsT → $lhs)
   else if p.isOfKind ``dpAnd then
     let lhs : TSyntax `term := ⟨p[0]⟩
     let rhsT ← stmtPropToTerm p[3]
@@ -172,6 +177,7 @@ private def lowerStatementLines (lines : Array Syntax) :
 @[command_elab distillTheoremCmd] def elabDistillTheorem : CommandElab := fun stx => do
   let titleWordsNode := stx[2]
   let stmtLinesNode := stx[3]
+  let proofKw := stx[4]
   let tacs : TSyntax `Lean.Parser.Tactic.tacticSeq := ⟨stx[5]⟩
   let parts := titleWordsNode.getArgs.map fun w => (w.reprint.getD "").trimAscii.toString
   let title := String.intercalate " " parts.toList
@@ -184,6 +190,20 @@ private def lowerStatementLines (lines : Array Syntax) :
   if let some existing := (nameRegistryExt.getState env).byPhrase[key]? then
     throwErrorAt titleWordsNode
       "duplicate distill_name '{title}': already registered for '{existing.declName}'"
+  -- Record exact syntax spans for hybrid document structure (Item 3)
+  let fm ← getFileMap
+  let mkSpan? (startStx endStx : Syntax) : Option RpcSpan := do
+    let s ← startStx.getPos? (canonicalOnly := true)
+    let e ← endStx.getTailPos? (canonicalOnly := true)
+    let sp := fm.toPosition s
+    let ep := fm.toPosition e
+    return { startLine := sp.line - 1, startChar := sp.column, endLine := ep.line - 1, endChar := ep.column }
+  if let some hSpan := mkSpan? stx proofKw then
+    let bSpan? := mkSpan? stx[5] stx[5]
+    pushInfoLeaf (.ofCustomInfo {
+      stx
+      value := Dynamic.mk (DistillDeclMeta.mk fullName .english hSpan bSpan?)
+    })
   let (binders, concl) ← lowerStatementLines stmtLinesNode.getArgs
   let declId := mkIdent shortName
   let cmd ← `(command| theorem $declId:ident $binders* : $concl := by $tacs:tacticSeq)

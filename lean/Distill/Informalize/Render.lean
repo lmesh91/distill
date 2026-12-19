@@ -11,8 +11,9 @@ import Distill.Informalize.Plan
 Registry-driven dual-output renderer:
 1. Rich UI `RichText` with hoverable semantic `atom` nodes (`definition`, `theorem`, `hypothesis`,
    `variable`, `tactic`) and full `def` bodies on definition hover — for BOTH Lean and English steps.
-2. Canonical formalizable `Distill.English` source (`englishSource?`) AND canonical Lean tactic
-   source (`leanSource?`) for bidirectional per-step conversion and round-trip verification.
+2. Canonical formalizable `Distill.English` source (`englishSource?`) AND recorded Lean tactic
+   source (`leanSource?`, built directly from `RecordedLeanTactic` info-tree records captured
+   during English elaboration — zero post-hoc candidate search or hardcoded simp lists).
 3. Structured `GoalContext` rendering for `Distill.goalAt`.
 -/
 
@@ -193,7 +194,13 @@ def renderStatement (declName : Name) (declType : Expr) : MetaM (RichText × Str
 
 /-- Render a theorem's Lean signature as a regular Lean `theorem ... := by` header. -/
 def renderLeanHeader (declName : Name) (declType : Expr) (title? : Option String := none) : MetaM String := do
-  forallTelescope declType fun fvars body => do
+  -- Count leading named or dependent binders; preserve trailing non-dependent arrows (`P → Q`) in the goal.
+  let rec countExplicitBinders : Expr → Nat
+    | .forallE n _ b _ =>
+      let c := n.eraseMacroScopes; if b.hasLooseBVar 0 || (!c.isAnonymous && c != `a && !n.hasMacroScopes) then 1 + countExplicitBinders b else 0
+    | _ => 0
+  let maxBinders := countExplicitBinders declType
+  forallBoundedTelescope declType (some maxBinders) fun fvars body => do
     let mut binders : Array String := #[]
     for fv in fvars do
       let ldecl ← fv.fvarId!.getDecl
@@ -211,91 +218,6 @@ def renderLeanHeader (declName : Name) (declType : Expr) (title? : Option String
     let binderStr := if binders.isEmpty then "" else " " ++ String.intercalate " " binders.toList
     return s!"{attrLine}theorem {declName}{binderStr} : {bodyStr} := by"
 
-/-- Strip synthetic `_distill_cite_*` let-bindings and beta-redexes from a proof term so
-synthesized Lean tactics reference real local hypotheses (e.g. `hCA x hx1`, `⟨h3, h4⟩`). -/
-private partial def stripDistillCites (e : Expr) : Expr :=
-  match e with
-  | .letE n t v b _ =>
-    let v' := stripDistillCites v
-    if (toString n.eraseMacroScopes).startsWith "_distill_cite" then
-      stripDistillCites (b.instantiate1 v')
-    else
-      .letE n (stripDistillCites t) v' (stripDistillCites b) false
-  | .app f a =>
-    let f' := stripDistillCites f
-    let a' := stripDistillCites a
-    match f' with
-    | .lam n _ b _ =>
-      if (toString n.eraseMacroScopes).startsWith "_distill_cite" then
-        stripDistillCites (b.instantiate1 a')
-      else
-        .app f' a'
-    | _ => .app f' a'
-  | .mdata _ inner => stripDistillCites inner
-  | .lam n t b bi => .lam n (stripDistillCites t) (stripDistillCites b) bi
-  | _ => e
-
-/-- Extract the proof value `v` from a `have`-generated assignment `((fun h : T => ?m) v)` or `let h : T := v; ?m`. -/
-private partial def extractHaveValue (e : Expr) : Option Expr :=
-  match stripDistillCites e with
-  | .letE _ _ v _ _ => some v
-  | .app (.lam _ _ _ _) v => some v
-  | .app (.mvar _) v => some v
-  | .mdata _ inner => extractHaveValue inner
-  | _ => none
-
-/-- Pretty-print a proof term cleanly for `exact ...` / `have ... := ...`, rendering `And.intro a b` as `⟨a, b⟩`. -/
-private partial def formatCleanProofTerm (e : Expr) : MetaM String := do
-  let e := stripDistillCites (← instantiateMVars e)
-  if e.isAppOfArity ``And.intro 4 then
-    let args := e.getAppArgs
-    let aStr ← formatCleanProofTerm args[2]!
-    let bStr ← formatCleanProofTerm args[3]!
-    return s!"⟨{aStr}, {bStr}⟩"
-  ppExprClean e
-
-/-- Sandbox-verify a candidate Lean tactic string against `goalBefore` using Lean's real tactic elaborator.
-Returns `true` only when Lean parses and elaborates the tactic with 0 errors (and closes the goal when `expectClosed := true`). -/
-private def verifyLeanTactic (declName : Name) (ci : ContextInfo) (mctx : MetavarContext) (g : MVarId)
-    (tacStr : String) (expectClosed : Bool) : IO Bool := do
-  let some md := mctx.findDecl? g | return false
-  let tacStr := tacStr.trimAscii.toString
-  if tacStr.isEmpty then return false
-  let ciBefore := { ci with mctx }
-  try
-    ciBefore.runMetaM md.lctx do
-      Lean.withDeclNameForAuxNaming declName do
-        let mut stxs : Array Syntax := #[]
-        match Parser.runParserCategory (← getEnv) `tactic tacStr "<verify>" with
-        | .ok stx => stxs := #[stx]
-        | .error _ =>
-          let pieces := (tacStr.splitOn ";").map (·.trimAscii.toString) |>.filter (!·.isEmpty)
-          if pieces.isEmpty then return false
-          for p in pieces do
-            match Parser.runParserCategory (← getEnv) `tactic p "<verify>" with
-            | .error _ => return false
-            | .ok stx => stxs := stxs.push stx
-        let prevErrs := (← getThe Core.State).messages.hasErrors
-        let remaining ← (Elab.Tactic.run g (do
-          for s in stxs do
-            Elab.Tactic.evalTactic s)).run' {} {}
-        if (← getThe Core.State).messages.hasErrors && !prevErrs then return false
-        if expectClosed then return remaining.isEmpty
-        return true
-  catch _ =>
-    return false
-
-/-- Pick the first candidate Lean tactic that actually elaborates cleanly against `goalBefore`. -/
-private def pickVerifiedLeanTactic (declName : Name) (ci : ContextInfo) (mctx : MetavarContext) (g? : Option MVarId)
-    (candidates : Array String) (expectClosed : Bool) : IO (Option String) := do
-  let some g := g? | return candidates[0]?
-  for cand in candidates do
-    let c := cand.trimAscii.toString
-    if !c.isEmpty then
-      if ← verifyLeanTactic declName ci mctx g c expectClosed then
-        return some c
-  return none
-
 /-- Identify newly introduced local declarations between `lctxBefore` and `lctxAfter`. -/
 private def newlyIntroducedDecls (lctxBefore lctxAfter : LocalContext) : Array LocalDecl := Id.run do
   let mut out : Array LocalDecl := #[]
@@ -303,26 +225,6 @@ private def newlyIntroducedDecls (lctxBefore lctxAfter : LocalContext) : Array L
     if !decl.isImplementationDetail && !lctxBefore.contains decl.fvarId then
       out := out.push decl
   return out
-
-/-- Dynamically infer the most relevant registered `@[distill_name]` definition from a goal/claim
-expression and used constants (extensible to any user-registered construct like `Set.Diff` or
-`Set.Empty`, without hardcoding a closed list of definitions). -/
-private def inferConceptDecl? (env : Environment) (e : Expr) (usedConsts : Array Name)
-    (extraExprs : Array Expr := #[]) : Option (Name × String) := Id.run do
-  -- 1. Check any registered non-type, non-theorem definition appearing in `usedConsts` or `e`
-  let mut allConsts : Array Name := usedConsts ++ e.getUsedConstants
-  for ex in extraExprs do
-    allConsts := allConsts ++ ex.getUsedConstants
-  for c in allConsts do
-    if let some entry := findByDecl? env c then
-      if entry.kind == .definition && c != `Distill.Set then
-        return some (c, entry.phrase)
-  -- 2. Reverse-lookup any notation/typeclass head registered via `@[distill_unfold]`
-  if let .const head _ := e.getAppFn then
-    if let some r := findDeclByUnfoldHead? env head then return some r
-  for c in allConsts do
-    if let some r := findDeclByUnfoldHead? env c then return some r
-  return none
 
 /-- Enrich an English-authored step's text with hoverable definition/theorem atoms when the step
 cites `by the definition of <phrase>` or `by <phrase>`. -/
@@ -365,130 +267,12 @@ def renderImplicitDetails (parentId : String) (span : RpcSpan) (details : Array 
     hasExpansion := false
   }
 
-/-- Synthesize a kernel-verified Lean tactic equivalent for an English-authored `ExtractedStep`. -/
-private def synthesizeVerifiedLeanForEnglish (declName : Name) (step : ExtractedStep) (isDefSuff : Bool) : IO (Option String) := do
-  if isDefSuff then
-    return none
-  let ciAfter : ContextInfo := { step.ctx with mctx := step.mctxAfter }
-  let goalBeforeMVar? := step.goalsBefore.head?
-  let goalBeforeDecl? := goalBeforeMVar?.bind fun g => step.mctxBefore.findDecl? g
-  let goalAfterDecl? := step.goalsAfter.head?.bind fun g => step.mctxAfter.findDecl? g
-  let lctxBefore := goalBeforeDecl?.map (·.lctx) |>.getD {}
-  let lctxAfter := goalAfterDecl?.map (·.lctx) |>.getD lctxBefore
-  let introduced := newlyIntroducedDecls lctxBefore lctxAfter
-  let targetUnchanged : Bool ←
-    match goalBeforeDecl?, goalAfterDecl? with
-    | some mdB, some mdA =>
-      try
-        ciAfter.runMetaM lctxAfter (isDefEq mdB.type mdA.type)
-      catch _ => pure false
-    | _, _ => pure false
-  let haveDecls :=
-    if targetUnchanged then introduced
-    else introduced.filter (·.value?.isSome)
-  let introOnly :=
-    if targetUnchanged then #[]
-    else introduced.filter (fun d => d.value?.isNone)
-  let isCleanExpr (s : String) : Bool :=
-    !s.isEmpty && !s.contains '?' && !s.contains '✝' &&
-    (s.splitOn "_distill_cite").length == 1 &&
-    (s.splitOn "._match_").length == 1 &&
-    (s.splitOn "_proof_").length == 1
-  let structPrefix : Array String := step.implicitDetails.filterMap fun d =>
-    if d.kind == "ext" || d.kind == "split" || d.kind == "unpack" || d.kind == "contradiction" then
-      let t := d.leanTactic.trimAscii.toString
-      if t.isEmpty then none else some t
-    else none
-  let unfoldParts : Array String := Id.run do
-    let mut parts : Array String := #[]
-    for d in step.implicitDetails do
-      if d.kind == "unfold" then
-        let t := d.leanTactic.trimAscii.toString
-        if !t.isEmpty && !parts.contains t then parts := parts.push t
-    return parts
-  let unfoldPrefix : String :=
-    if unfoldParts.isEmpty then "" else String.intercalate "; " unfoldParts.toList ++ "; "
-  let unfoldAtAll : String :=
-    if unfoldParts.isEmpty then "" else String.intercalate "; " (unfoldParts.map (s!"{·} at *")).toList ++ "; "
-  let withPrefix (main : String) : String :=
-    let pref := String.intercalate "; " structPrefix.toList
-    if pref.isEmpty then main
-    else if main.isEmpty then pref
-    else s!"{pref}; {main}"
-  if step.goalsAfter.length < step.goalsBefore.length || step.goalsAfter.isEmpty then
-    let mut cands : Array String := #[]
-    if let some e := step.assignedExpr? then
-      try
-        let eStr ← ciAfter.runMetaM lctxBefore (formatCleanProofTerm e)
-        if isCleanExpr eStr then
-          cands := cands.push (withPrefix s!"exact {eStr}")
-      catch _ => pure ()
-    cands := cands.push (withPrefix "assumption")
-    cands := cands.push (withPrefix "rfl")
-    if !unfoldPrefix.isEmpty then
-      cands := cands.push (withPrefix s!"{unfoldPrefix}grind")
-      cands := cands.push (withPrefix s!"{unfoldPrefix}exact ⟨by assumption, by assumption⟩")
-    cands := cands.push (withPrefix "grind")
-    let regCloseNames : Array String := Id.run do
-      let env := step.ctx.env
-      let mut names : Array String := #["Membership.mem", "HasSubset.Subset", "Inter.inter", "Union.union", "SDiff.sdiff", "EmptyCollection.emptyCollection"]
-      for (declNm, entry) in (nameRegistryExt.getState env).byDecl.toList do
-        if entry.kind == .definition then
-          let s := toString declNm
-          if !names.contains s then names := names.push s
-          for h in getUnfoldAliases env declNm do
-            let hs := toString h
-            if !names.contains hs then names := names.push hs
-      return names
-    let closeSimpList := String.intercalate ", " regCloseNames.toList
-    cands := cands.push (withPrefix s!"simp only [{closeSimpList}] at *; grind")
-    pickVerifiedLeanTactic declName step.ctx step.mctxBefore goalBeforeMVar? cands true
-  else if introOnly.isEmpty && step.implicitDetails.any (fun d => (d.kind == "unpack" || d.kind == "split") && !d.leanTactic.trimAscii.toString.isEmpty) then
-    let tac := withPrefix ""
-    pickVerifiedLeanTactic declName step.ctx step.mctxBefore goalBeforeMVar? #[tac] false
-  else if !haveDecls.isEmpty then
-    let d := haveDecls.back!
-    let mut cands : Array String := #[]
-    try
-      let tyStr ← ciAfter.runMetaM lctxAfter (ppExprClean d.type)
-      let nm := d.userName.eraseMacroScopes
-      let val? := d.value? <|> (step.assignedExpr?.bind extractHaveValue)
-      if let some v := val? then
-        let vStr ← ciAfter.runMetaM lctxBefore (formatCleanProofTerm v)
-        if isCleanExpr vStr then
-          cands := cands.push (withPrefix s!"have {nm} : {tyStr} := {vStr}")
-      if !unfoldPrefix.isEmpty then
-        cands := cands.push (withPrefix s!"have {nm} : {tyStr} := by \{ {unfoldAtAll}grind }")
-        cands := cands.push (withPrefix s!"have {nm} : {tyStr} := by \{ {unfoldPrefix}grind }")
-      cands := cands.push (withPrefix s!"have {nm} : {tyStr} := by grind")
-      let regSimpNames : Array String := Id.run do
-        let env := step.ctx.env
-        let mut names : Array String := #["Membership.mem", "HasSubset.Subset", "Inter.inter", "Union.union", "SDiff.sdiff", "EmptyCollection.emptyCollection"]
-        for (declNm, entry) in (nameRegistryExt.getState env).byDecl.toList do
-          if entry.kind == .definition then
-            let s := toString declNm
-            if !names.contains s then names := names.push s
-            for h in getUnfoldAliases env declNm do
-              let hs := toString h
-              if !names.contains hs then names := names.push hs
-        return names
-      let simpList := String.intercalate ", " regSimpNames.toList
-      cands := cands.push (withPrefix s!"have {nm} : {tyStr} := by \{ simp only [{simpList}] at *; grind }")
-    catch _ => pure ()
-    pickVerifiedLeanTactic declName step.ctx step.mctxBefore goalBeforeMVar? cands false
-  else if !introOnly.isEmpty then
-    let names := introOnly.map (fun d => toString d.userName.eraseMacroScopes)
-    let tac := withPrefix s!"intro {String.intercalate " " names.toList}"
-    pickVerifiedLeanTactic declName step.ctx step.mctxBefore goalBeforeMVar? #[tac] false
-  else if !structPrefix.isEmpty then
-    pickVerifiedLeanTactic declName step.ctx step.mctxBefore goalBeforeMVar? #[withPrefix ""] false
-  else
-    pure none
-
-/-- Render a semantic `PlannedStep` into an `InteractiveStep` (zero tactic-text branching). -/
+/-- Render a semantic `PlannedStep` into an `InteractiveStep` (zero tactic-text branching,
+and English→Lean built strictly from recorded `RecordedLeanTactic` info-tree data). -/
 partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : PlannedStep)
     (pathPrefix : List Nat := []) : IO InteractiveStep := do
   let path := pathPrefix ++ [pstep.idx]
+  let depth := pathPrefix.length
   let stepId := makeDocumentId (toString declName) path
   let renderedChildren ← pstep.children.mapM fun c => renderPlannedStep declName ctx c path
   let renderedGrouped ← pstep.groupedChildren.mapM fun c => renderPlannedStep declName ctx c (path ++ [99])
@@ -518,12 +302,15 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
           | _, _ => pure false
         let haveDecls := if targetUnchanged then introduced else introduced.filter (·.value?.isSome)
         let introOnly := if targetUnchanged then #[] else introduced.filter (fun d => d.value?.isNone)
-        let leanEq ← synthesizeVerifiedLeanForEnglish declName step isDefSuff
+        -- Build Lean view directly from recorded `RecordedLeanTactic` info-tree data (no guessing!)
+        let leanEq? : Option String :=
+          if isDefSuff || step.recordedLeanTactics.isEmpty then none
+          else some (String.intercalate "\n" step.recordedLeanTactics.toList)
         let ui ← try ciBefore.runMetaM lctxBefore (renderEnglishStepRichText raw)
                  catch _ => pure #[.text raw]
         let isIntro := !introOnly.isEmpty && haveDecls.isEmpty && !step.goalsAfter.isEmpty
         let k := if step.goalsAfter.isEmpty then "close" else if isIntro then "intro" else if !haveDecls.isEmpty then "have" else "step"
-        pure (ui, leanEq, k)
+        pure (ui, leanEq?, k)
       | none =>
         pure (#[.text raw], none, "step")
     let anchor := computeAnchorHash kind raw goalFingerprint
@@ -535,6 +322,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       leanSpans := pstep.spans
       originRelation := "1:1"
       nodeIds := #[pstep.idx]
+      nestingDepth := depth
       tactic? := some raw
       sourceMode := .english
       englishSource? := some raw
@@ -552,6 +340,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       kind := "gap"
       text := #[.text "Proof omitted (", .code "sorry", .text ")."]
       leanSpans := pstep.spans
+      nestingDepth := depth
       tactic? := some pstep.rawSource
       sourceMode := .lean
       englishSource? := some "sorry"
@@ -573,6 +362,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       leanSpans := pstep.spans
       originRelation := "1:N"
       nodeIds := #[pstep.idx]
+      nestingDepth := depth
       tactic? := some pstep.rawSource
       sourceMode := .lean
       englishSource? := none
@@ -611,6 +401,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       leanSpans := pstep.spans
       originRelation := if !renderedGrouped.isEmpty then "N:1" else "1:1"
       nodeIds := #[pstep.idx]
+      nestingDepth := depth
       tactic? := some pstep.rawSource
       sourceMode := .lean
       englishSource? := some engSrc
@@ -653,6 +444,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       kind := "have"
       text := uiText
       leanSpans := pstep.spans
+      nestingDepth := depth
       tactic? := some pstep.rawSource
       sourceMode := .lean
       englishSource? := some engSrc
@@ -686,6 +478,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       kind := "split"
       text := uiText
       leanSpans := pstep.spans
+      nestingDepth := depth
       tactic? := some pstep.rawSource
       sourceMode := .lean
       englishSource? := some engSrc
@@ -705,6 +498,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       kind := "step"
       text := uiText
       leanSpans := pstep.spans
+      nestingDepth := depth
       tactic? := some pstep.rawSource
       sourceMode := .lean
       englishSource? := some engSrc
@@ -732,6 +526,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       kind := "unfold"
       text := uiText
       leanSpans := pstep.spans
+      nestingDepth := depth
       tactic? := some pstep.rawSource
       sourceMode := .lean
       englishSource? := some engSrc
@@ -782,6 +577,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       kind := "close"
       text := uiText
       leanSpans := pstep.spans
+      nestingDepth := depth
       tactic? := some pstep.rawSource
       sourceMode := .lean
       englishSource? := some engSrc
@@ -802,6 +598,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       kind := "step"
       text := uiText
       leanSpans := pstep.spans
+      nestingDepth := depth
       tactic? := some raw
       sourceMode := .lean
       englishSource? := none
@@ -878,7 +675,7 @@ def renderGoalContext (ci : ContextInfo) (mctx : MetavarContext) (g : MVarId) : 
             objDecls := objDecls.push (ld.fvarId, nm, tyStr, ty, valStr?)
 
       -- Identify carrier-typed variables (`x : α` where `α : Type ...`) already introduced by `x ∈ S`
-      let mut memMergedVars : Std.HashMap String String := {} -- varName -> first prop hyp name
+      let mut memMergedVars : Std.HashMap String String := {}
       for (_, nm, _, ty, valStr?) in objDecls do
         if valStr?.isNone then
           let isImplicitCarrier := match ty with

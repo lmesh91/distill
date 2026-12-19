@@ -12,7 +12,7 @@ proof tactics using an orthogonal, compositional design:
    `&"Therefore"`, `&"First"`, `&"Case"`, `&"a"`, `&"the"`, `&"of"`, etc.) remain usable as Lean
    identifiers and constructors even when `open Distill.English` is active.
 3. **`distill_prop` category** handles mathematical English propositions (`if P, Q`, `P implies Q`,
-   `P and Q`, `[either] P or Q`, `P holds`, `x belongs to S`, `there exists ...`).
+   `P whenever Q`, `P and Q`, `[either] P or Q`, `P holds`, `x belongs to S`, `there exists ...`).
 4. **Compositional sentence layer** (`dtSentence`):
    `(distill_discourse)* distill_clause (distill_link distill_clause)* distillPeriod`
    factors discourse markers (`First,`, `Conversely,`, `Case 1:`, `For the forward inclusion,`,
@@ -109,6 +109,8 @@ declare_syntax_cat distill_fact_list (behavior := both)
 declare_syntax_cat distill_reason
 declare_syntax_cat distill_stmt_line
 declare_syntax_cat distill_discourse (behavior := symbol)
+declare_syntax_cat distill_let_tail (behavior := both)
+declare_syntax_cat distill_assume_mod
 declare_syntax_cat distill_clause (behavior := symbol)
 declare_syntax_cat distill_subclause (behavior := both)
 declare_syntax_cat distill_link
@@ -141,7 +143,7 @@ scoped syntax (name := dflExists)
   &"such " &"that " distill_prop : distill_fact_list
 scoped syntax (name := dflSingle) (priority := low) term (" holds")? : distill_fact_list
 
-/-! ## 3. Propositions (7 compositional rules) -/
+/-! ## 3. Propositions (8 compositional rules) -/
 
 scoped syntax (name := dpIf) "if " term ", " ("then ")? distill_prop : distill_prop
 scoped syntax (name := dpForEvery)
@@ -150,7 +152,9 @@ scoped syntax (name := dpExists)
   atomic(&"there " "exists ") (&"an " <|> &"some " <|> &"a ")? (&"element ")? ident
   &"such " &"that " distill_prop : distill_prop
 scoped syntax (name := dpImplies)
-  atomic(term (" implies " <|> " whenever ")) distill_prop : distill_prop
+  atomic(term " implies ") distill_prop : distill_prop
+scoped syntax (name := dpWhenever)
+  atomic(term " whenever ") distill_prop : distill_prop
 scoped syntax (name := dpAnd)
   atomic(term (" holds")? " and " notFollowedBy(&"therefore" <|> &"thus" <|> &"hence"))
   distill_prop : distill_prop
@@ -180,7 +184,10 @@ scoped syntax (name := distillTheoremCmd)
   "proof"
   Lean.Parser.Tactic.tacticSeq : command
 
-/-! ## 6. Discourse & Justification Prefixes (3 rules) -/
+/-! ## 6. Discourse & Justification Prefixes (4 rules) -/
+
+scoped syntax (name := ddIffDir)
+  (atomic("(" "⇒" ")") <|> atomic("(" "⇐" ")")) : distill_discourse
 
 scoped syntax (name := ddMarker)
   (atomic(&"First" ", ") <|> atomic(&"Second" ", ") <|> atomic(&"Third" ", ")
@@ -188,7 +195,6 @@ scoped syntax (name := ddMarker)
    <|> atomic(&"Conversely" ", ") <|> atomic(&"Similarly" ", ") <|> atomic(&"Likewise" ", ")
    <|> atomic(&"Symmetrically" ", ") <|> atomic(&"Indeed" ", ") <|> atomic(&"In " &"particular" ", ")
    <|> atomic(&"Now ")
-   <|> atomic("(" "⇒" ")") <|> atomic("(" "⇐" ")")
    <|> atomic(&"Case " num ": ")
    <|> atomic(&"For " &"the " (&"forward " <|> &"reverse " <|> &"opposite " <|> &"second " <|> &"first ")
         (&"inclusion" <|> &"direction") ", ")
@@ -200,7 +206,19 @@ scoped syntax (name := ddToShow)
 scoped syntax (name := ddByReason)
   (&"By " <|> "by ") ((&"the ")? &"definition " &"of ")? distill_phrase_word+ ", " : distill_discourse
 
-/-! ## 7. Compositional Core Clauses (6 families, 11 rules) -/
+/-! ## 7. Compositional Core Clauses (6 families) -/
+
+-- Typed / witness / element tails for `dcLetVar` (explicit syntax kinds, zero text-based dispatch)
+scoped syntax (name := dltTyped) " : " term : distill_let_tail
+scoped syntax (name := dltWitness)
+  atomic((&" be " (&"an " <|> &"any ")? (&"arbitrary " <|> &"any ")? (&"element ")?)?
+    (&"such " &"that " <|> " with ")) distill_prop : distill_let_tail
+scoped syntax (name := dltElement)
+  &" be " (&"an " <|> &"any ")? (&"arbitrary " <|> &"any ")? &"element" (&" of " term)? : distill_let_tail
+
+-- Assumption modifiers for `dcAssume` (explicit syntax kinds, zero text-based dispatch)
+scoped syntax (name := damFirst) &"first " : distill_assume_mod
+scoped syntax (name := damForContra) atomic("for " &"contradiction ") : distill_assume_mod
 
 -- (a) Introduce: `Let x ∈ C`, `Let x`, `Let x : T`, `Let x be an arbitrary element [of A]`
 scoped syntax (name := dcLetMem)
@@ -212,14 +230,11 @@ scoped syntax (name := dcLetMem)
 scoped syntax (name := dcLetVar)
   (&"Let " <|> &"let " <|> &"Take " <|> &"take " <|> &"Pick " <|> &"pick "
    <|> &"Fix " <|> &"fix " <|> &"Choose " <|> &"choose ")
-  ident
-  ((" : " term)
-   <|> atomic((&" be " (&"an " <|> &"any ")? (&"arbitrary " <|> &"any ")? (&"element ")?)? (&"such " &"that " <|> " with ") distill_prop)
-   <|> (&" be " (&"an " <|> &"any ")? (&"arbitrary " <|> &"any ")? &"element" (&" of " term)?))? : distill_clause
+  ident (distill_let_tail)? : distill_clause
 
--- (b) Assume: `Suppose [first] [that] P` / `Assume [that] P`
+-- (b) Assume: `Suppose [first | for contradiction] [that] P` / `Assume [that] P`
 scoped syntax (name := dcAssume)
-  (&"Suppose " <|> &"suppose " <|> &"Assume " <|> &"assume ") (&"first " <|> atomic("for " &"contradiction "))? (&"that ")?
+  (&"Suppose " <|> &"suppose " <|> &"Assume " <|> &"assume ") (distill_assume_mod)? (&"that ")?
   distill_prop : distill_clause
 
 -- (c) Reduce goal / split: `It suffices to show [that] P`, `We show/prove/apply <target>`

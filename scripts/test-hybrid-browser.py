@@ -61,6 +61,17 @@ def wait_verified(page, timeout_ms: int = 30000):
     time.sleep(0.5)
 
 
+def wait_lean_view_verified(page, timeout_ms: int = 35000):
+    page.wait_for_function(
+        """() => {
+            const d = window.__distill;
+            return d && d.getLeanViewStatus() === 'verified';
+        }""",
+        timeout=timeout_ms,
+    )
+    time.sleep(0.3)
+
+
 def edit_single_line(page, cm_locator, line_index: int, new_line_text: str):
     """Click 0-based line_index in a CodeMirror editor, select only that line's text (not its newline), and replace it."""
     line_el = cm_locator.locator(".cm-line").nth(line_index)
@@ -82,7 +93,7 @@ def run_tests():
         stderr=subprocess.STDOUT,
     )
     preview = subprocess.Popen(
-        ["npx", "vite", "preview", "--host", "127.0.0.1", "--port", "4194"],
+        ["node", "./node_modules/vite/bin/vite.js", "preview", "--host", "127.0.0.1", "--port", "4194", "--strictPort"],
         cwd=ROOT,
         env=ENV,
         stdout=subprocess.PIPE,
@@ -191,7 +202,11 @@ def run_tests():
             assert "unresolved" in lean_bad.lower() or "sorry" in lean_bad.lower(), (
                 f"Test (d) FAILED: Lean view should show placeholder for unresolved step:\n{lean_bad}"
             )
-            print("[PASS] (d) Unparseable text stored as authored and marked unresolved with placeholder in Lean view")
+            lv_status_bad = page.evaluate("() => window.__distill.getLeanViewStatus()")
+            tb_status_bad = page.evaluate("() => window.__distill.getToolbarStatus()")
+            assert lv_status_bad != "verified", f"Test (d) FAILED: Lean view must NOT claim verified on unresolved step, got {lv_status_bad!r}"
+            assert tb_status_bad != "Verified", f"Test (d) FAILED: Toolbar must NOT claim Verified on unresolved step, got {tb_status_bad!r}"
+            print("[PASS] (d) Unparseable text stored as authored, placeholder shown, and ✓ Verified withheld")
 
             # Undo back to clean state
             eng_cm.click()
@@ -235,6 +250,61 @@ def run_tests():
             assert "Distill Mono" in lean_font, f"Test (f) FAILED: Lean editor must use Distill Mono, got {lean_font!r}"
             assert "Source Serif 4" in doc_font, f"Test (f) FAILED: Document view must use Source Serif 4, got {doc_font!r}"
             print(f"[PASS] (f) Font isolation verified: Lean={lean_font!r}, Document={doc_font!r}")
+
+            # ── Test (g): Independent Lean-view verification (English, case split, existential) ─
+            page.locator("select.sample-select").select_option("english-intersection")
+            wait_verified(page)
+            wait_lean_view_verified(page)
+            assert page.evaluate("() => window.__distill.isStructuredFromLean()") is True
+            lv_diags_1 = page.evaluate("() => window.__distill.getLeanViewDiagnostics().filter(d => d.severity === 1)")
+            assert len(lv_diags_1) == 0, f"Test (g) FAILED on english-intersection: {lv_diags_1}"
+            assert page.evaluate("() => window.__distill.getToolbarStatus()") == "Verified"
+            # Capture fresh split view screenshot
+            page.screenshot(path="/working_dir/c_46017ca8445f7fca/artifacts/file_generation/ttl=63d/output/distill-split-view.png")
+
+            # Capture fresh document view screenshot
+            page.get_by_role("button", name="Document", exact=True).click()
+            time.sleep(0.4)
+            page.screenshot(path="/working_dir/c_46017ca8445f7fca/artifacts/file_generation/ttl=63d/output/distill-document-view.png")
+            page.get_by_role("button", name="Split", exact=True).click()
+            time.sleep(0.4)
+
+            # Case split proof (union_monotonicity)
+            case_split_src = '''import Distill
+open Distill Distill.English
+
+distill theorem union monotonicity
+  Let A, B, and C be sets.
+  Suppose that A ⊆ B.
+  Then A ∪ C ⊆ B ∪ C.
+proof
+  Let x ∈ A ∪ C.
+  If x ∈ A, then x ∈ B by the definition of subset, so x ∈ B ∪ C by the definition of union.
+  Otherwise, x ∈ C, so x ∈ B ∪ C by the definition of union.
+'''
+            page.evaluate("(src) => window.__distill.loadSource(src)", case_split_src)
+            wait_verified(page)
+            wait_lean_view_verified(page)
+            lv_diags_2 = page.evaluate("() => window.__distill.getLeanViewDiagnostics().filter(d => d.severity === 1)")
+            assert len(lv_diags_2) == 0, f"Test (g) FAILED on case split: {lv_diags_2}"
+            lean_case_text = page.evaluate("() => window.__distill.getLeanText()")
+            assert "cases" in lean_case_text, f"Expected recorded cases tactic in Lean view:\n{lean_case_text}"
+
+            # Existential proof (existential_projection)
+            exists_src = '''import Distill
+open Distill Distill.English
+
+theorem recorded_ex_proj {α : Type} {P Q : α → Prop} (h : ∃ x, P x ∧ Q x) : ∃ x, Q x := by
+  Choose x such that P x ∧ Q x.
+  Because P x ∧ Q x, we have that Q x.
+  Therefore, there exists x such that Q x.
+'''
+            page.evaluate("(src) => window.__distill.loadSource(src)", exists_src)
+            wait_verified(page)
+            wait_lean_view_verified(page)
+            lv_diags_3 = page.evaluate("() => window.__distill.getLeanViewDiagnostics().filter(d => d.severity === 1)")
+            assert len(lv_diags_3) == 0, f"Test (g) FAILED on existential: {lv_diags_3}"
+            print("[PASS] (g) Independent Lean-view verification (file:///LeanView.lean) passed for intersection, case split, and existential")
 
             browser.close()
         print("\nALL HYBRID BROWSER TESTS PASSED!")

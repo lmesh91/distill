@@ -11,7 +11,8 @@ Direct `InfoTree` + `MetavarContext` extraction for both Lean-authored and Engli
 Uses `InfoTree` traversal with container-kind recursion (including `cdot`, `case`, `cases`,
 `induction`, `match`) and atomic-step pruning to avoid duplicate macro-expanded tactic nodes,
 and inspects both `eAssignment` and `dAssignment` (`DelayedMetavarAssignment`) in `MetavarContext`
-to recover the exact proof term and used constants for every step.
+to recover the exact proof term, recorded Lean tactics (`RecordedLeanTactic`), and declaration
+structure spans (`DistillDeclMeta` / `byTactic`) for every command.
 -/
 
 namespace Distill.Informalize
@@ -40,6 +41,8 @@ structure ExtractedStep where
   children : Array ExtractedStep := #[]
   /-- Implicit automation steps recorded via `CustomInfo` inside this step's `InfoTree` subtree. -/
   implicitDetails : Array ImplicitDetail := #[]
+  /-- Exact Lean tactic syntax recorded during elaboration of an English step (`RecordedLeanTactic`). -/
+  recordedLeanTactics : Array String := #[]
 
 /-- A single theorem/lemma/example extracted from a command's `InfoTree`. -/
 structure ExtractedDecl where
@@ -47,6 +50,10 @@ structure ExtractedDecl where
   title? : Option String
   role : String
   span : RpcSpan
+  headerSpan? : Option RpcSpan := none
+  bodySpan? : Option RpcSpan := none
+  headerOrigin : StepSourceMode := .lean
+  isTermProof : Bool := false
   ctx : ContextInfo
   declType : Expr
   proofTerm? : Option Expr := none
@@ -129,6 +136,57 @@ private partial def collectImplicitDetails (trees : PersistentArray InfoTree) : 
   for c in trees do
     acc := go c acc
   return acc
+
+/-- Collect all `RecordedLeanTactic` `CustomInfo` leaves recorded inside an `InfoTree` subtree,
+preserving exact execution order. -/
+private partial def collectRecordedLeanTactics (trees : PersistentArray InfoTree) : Array String := Id.run do
+  let mut acc : Array String := #[]
+  let rec go (t : InfoTree) (out : Array String) : Array String :=
+    match t with
+    | .context _ inner => go inner out
+    | .node info cs =>
+      let out := match info with
+        | .ofCustomInfo ci =>
+          match ci.value.get? RecordedLeanTactic with
+          | some r => out ++ r.tactics
+          | none => out
+        | _ => out
+      cs.foldl (init := out) fun a c => go c a
+    | .hole _ => out
+  for c in trees do
+    acc := go c acc
+  return acc
+
+/-- Collect any `DistillDeclMeta` `CustomInfo` recorded by `distill theorem` elaboration. -/
+private partial def collectDistillDeclMetas (tree : InfoTree) : Array DistillDeclMeta := Id.run do
+  let rec go (t : InfoTree) (out : Array DistillDeclMeta) : Array DistillDeclMeta :=
+    match t with
+    | .context _ inner => go inner out
+    | .node info cs =>
+      let out := match info with
+        | .ofCustomInfo ci =>
+          match ci.value.get? DistillDeclMeta with
+          | some m => out.push m
+          | none => out
+        | _ => out
+      cs.foldl (init := out) fun a c => go c a
+    | .hole _ => out
+  go tree #[]
+
+/-- Find the outermost `byTactic` syntax span in `tree` (for regular Lean `:= by` proofs),
+returning `(byKeywordEndSpan, tacticSeqBodySpan)`. -/
+private def findOuterByTacticSpan? (tree : InfoTree) (fm : FileMap) : Option (RpcSpan × RpcSpan) :=
+  let hits := tree.collectNodesBottomUp fun _ info _ acc =>
+    match info with
+    | .ofTacticInfo ti =>
+      if ti.stx.getKind == `Lean.Parser.Term.byTactic then
+        match syntaxRpcSpan? fm ti.stx[0], syntaxRpcSpan? fm ti.stx[1] with
+        | some bySp, some seqSp => (bySp, seqSp) :: acc
+        | some bySp, none => (bySp, bySp) :: acc
+        | _, _ => acc
+      else acc
+    | _ => acc
+  hits.head?
 
 /-- Inspect `mctxAfter` for any assignment (direct `eAssignment` or `DelayedMetavarAssignment`)
 to `mvarId` and return `(assignedExpr?, usedConstants, hasSorry)`. -/
@@ -262,6 +320,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
                 hasSorry
                 children := nestedChildren
                 implicitDetails := collectImplicitDetails children
+                recordedLeanTactics := if mode == .english then collectRecordedLeanTactics children else #[]
               })
             pure ()
         else
@@ -298,6 +357,8 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
   let steps ← extractAtomicSteps tree fm
   let outerOpenGoals := treeHasOpenByGoals tree
   let declNames := findCommandDeclNames tree env
+  let distillMetas := collectDistillDeclMetas tree
+  let outerBySpan? := findOuterByTacticSpan? tree fm
   let mut out : Array ExtractedDecl := #[]
   for declName in declNames do
     if let some cinfo := env.find? declName then
@@ -310,10 +371,39 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
         let role := match cinfo with
           | .thmInfo _ => "theorem"
           | _ => "definition"
-        let span := declRpcSpan env declName steps
+        let baseSpan := declRpcSpan env declName steps
+        let meta? := distillMetas.find? (·.declName == declName)
+        let span : RpcSpan := match meta? with
+          | some m =>
+            let endL := match m.bodySpan? with
+              | some bs => max m.headerSpan.endLine bs.endLine
+              | none => max baseSpan.endLine m.headerSpan.endLine
+            let endC := match m.bodySpan? with
+              | some bs => bs.endChar
+              | none => baseSpan.endChar
+            { startLine := min baseSpan.startLine m.headerSpan.startLine
+              startChar := m.headerSpan.startChar
+              endLine := endL
+              endChar := endC }
+          | none => baseSpan
         let declSteps := steps.filter fun s =>
           s.span.startLine ≥ span.startLine && s.span.endLine ≤ span.endLine + 1
         let activeSteps := if declSteps.isEmpty then steps else declSteps
+        let (headerOrigin, headerSpan?, bodySpan?, isTermProof) :=
+          match meta? with
+          | some m => (.english, some m.headerSpan, m.bodySpan?, false)
+          | none =>
+            match outerBySpan? with
+            | some (bySp, seqSp) =>
+              let hSp : RpcSpan := {
+                startLine := span.startLine
+                startChar := span.startChar
+                endLine := bySp.endLine
+                endChar := bySp.endChar
+              }
+              (.lean, some hSp, some seqSp, false)
+            | none =>
+              (.lean, some span, none, activeSteps.isEmpty)
         -- Conservatively treat `collectAxioms` failure as unverified (`hasSorry := true`)
         let (axioms, axiomsFailed) ←
           try
@@ -331,6 +421,10 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
           title?
           role
           span
+          headerSpan?
+          bodySpan?
+          headerOrigin
+          isTermProof
           ctx
           declType := cinfo.type
           proofTerm? := cinfo.value? (allowOpaque := true)
@@ -348,6 +442,13 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
         | some md => pure md.type
         | none => pure (mkSort Level.zero)
       | none => pure (mkSort Level.zero)
+    let span := declRpcSpan env `_example steps
+    let (headerSpan?, bodySpan?, isTermProof) :=
+      match outerBySpan? with
+      | some (bySp, seqSp) =>
+        (some { startLine := span.startLine, startChar := span.startChar, endLine := bySp.endLine, endChar := bySp.endChar },
+         some seqSp, false)
+      | none => (some span, none, false)
     let hasSorry := steps.any (·.hasSorry)
     let hasOpenGoals :=
       outerOpenGoals ||
@@ -356,7 +457,11 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
       declName := `_example
       title? := none
       role := "example"
-      span := declRpcSpan env `_example steps
+      span
+      headerSpan?
+      bodySpan?
+      headerOrigin := .lean
+      isTermProof
       ctx
       declType := goalType
       steps

@@ -28,6 +28,7 @@
 		Diagnostic,
 		DocumentInspection,
 		GoalAtResult,
+		LeanViewStatus,
 		RpcSpan
 	} from '$lib/lean/client';
 
@@ -110,6 +111,8 @@ open Distill Distill.English
 
 	let leanStatus = $state('Connecting…');
 	let leanDiagnostics = $state<Diagnostic[]>([]);
+	let leanViewStatus = $state<LeanViewStatus>('idle');
+	let leanViewDiagnostics = $state<Diagnostic[]>([]);
 	let inspection = $state<DocumentInspection | null>(null);
 	let goalAt = $state<GoalAtResult | null>(null);
 	let goalLoading = $state(false);
@@ -129,17 +132,61 @@ open Distill Distill.English
 	let leftPaneEl = $state<HTMLDivElement>();
 	let contextPaneEl = $state<HTMLElement>();
 
-	const errorCount = $derived(leanDiagnostics.filter((d) => d.severity === 1).length);
-	const hasErrors = $derived(errorCount > 0);
-	const docStatus = $derived(
-		hasErrors
-			? 'Needs fix'
-			: leanStatus === 'Done' || leanStatus === 'Ready'
-				? hybrid.declarations.length > 0
-					? 'Verified'
-					: 'Ready'
-				: leanStatus
+	const hybridErrorCount = $derived(leanDiagnostics.filter((d) => d.severity === 1).length);
+	const leanViewErrorCount = $derived(leanViewDiagnostics.filter((d) => d.severity === 1).length);
+	const hybridVerified = $derived(
+		hybridErrorCount === 0 &&
+			(leanStatus === 'Done' || leanStatus === 'Ready') &&
+			hybrid.structuredFromLean &&
+			hybrid.declarations.length > 0
 	);
+	const leanViewVerified = $derived(
+		leanViewErrorCount === 0 &&
+			leanViewStatus === 'verified' &&
+			hybrid.structuredFromLean &&
+			hybrid.declarations.length > 0
+	);
+
+	// Document view status (strictly reflects the hybrid/English document's own verification)
+	const docHasErrors = $derived(hybridErrorCount > 0);
+	const docStatus = $derived(
+		docHasErrors
+			? 'Needs fix'
+			: hybridVerified
+				? 'Verified'
+				: leanStatus === 'Done' || leanStatus === 'Ready'
+					? 'Ready'
+					: leanStatus
+	);
+
+	// Active toolbar status: ✓ Verified ONLY when the active view(s)' OWN content checked cleanly
+	const errorCount = $derived(
+		viewMode === 'document'
+			? hybridErrorCount
+			: viewMode === 'code'
+				? leanViewErrorCount
+				: hybridErrorCount + leanViewErrorCount
+	);
+	const hasErrors = $derived(
+		errorCount > 0 || (viewMode !== 'document' && leanViewStatus === 'error')
+	);
+	const toolbarStatus = $derived.by(() => {
+		if (hasErrors) return 'Needs fix';
+		if (viewMode === 'document') return docStatus;
+		if (viewMode === 'code') {
+			if (leanViewVerified) return 'Verified';
+			if (leanViewStatus === 'checking') return 'Checking…';
+			return hybrid.declarations.length === 0 && (leanStatus === 'Done' || leanStatus === 'Ready')
+				? 'Ready'
+				: 'Unchecked';
+		}
+		// Split mode: require BOTH hybrid and generated Lean view to verify cleanly
+		if (hybridVerified && leanViewVerified) return 'Verified';
+		if (leanStatus === 'Checking…' || leanViewStatus === 'checking') return 'Checking…';
+		return hybrid.declarations.length === 0 && (leanStatus === 'Done' || leanStatus === 'Ready')
+			? 'Ready'
+			: 'Unchecked';
+	});
 
 	// Build always-on preview metadata (per-step fold buttons + hover atoms) for Distill view
 	const previewMeta = $derived.by((): LivePreviewMeta => {
@@ -341,6 +388,9 @@ open Distill Distill.English
 		inspection = null;
 		goalAt = null;
 		leanDiagnostics = [];
+		leanViewStatus = 'idle';
+		leanViewDiagnostics = [];
+		lastDispatchedLeanViewText = '';
 		hoveredHybridLine = null;
 		history = createHybridHistory(parseHybridDocument(src));
 		lastSentHybridSource = serializeHybrid(history.present);
@@ -413,6 +463,38 @@ open Distill Distill.English
 	const mappedLeanDiagnostics = $derived(mapDiagnosticsToView(uniqueDiagnostics, leanProj.hybridToViewLines, leanProj.lines, false));
 	const mappedEnglishDiagnostics = $derived(mapDiagnosticsToView(uniqueDiagnostics, englishProj.hybridToViewLines, englishProj.lines, true));
 
+	let leanViewTimer: ReturnType<typeof setTimeout> | undefined;
+	let lastDispatchedLeanViewText = '';
+
+	// Independently elaborate the generated Lean view in the background whenever it settles
+	$effect(() => {
+		const editorRef = leanEditor;
+		const leanText = leanProj.text;
+		const ready =
+			hybrid.structuredFromLean &&
+			hybrid.declarations.length > 0 &&
+			(leanStatus === 'Done' || leanStatus === 'Ready') &&
+			!leanText.includes('-- [translating]') &&
+			!leanText.includes('-- [unresolved]');
+
+		clearTimeout(leanViewTimer);
+		if (!editorRef || !ready) {
+			if (leanText !== lastDispatchedLeanViewText || !hybrid.structuredFromLean) {
+				leanViewStatus = 'idle';
+				leanViewDiagnostics = [];
+			}
+			return;
+		}
+		if (leanText === lastDispatchedLeanViewText && leanViewStatus !== 'idle') {
+			return;
+		}
+		leanViewStatus = 'checking';
+		leanViewTimer = setTimeout(() => {
+			lastDispatchedLeanViewText = leanText;
+			editorRef.verifyLeanView(leanText);
+		}, 140);
+	});
+
 	// Expose read-only inspection / undo hook for automated browser verification
 	onMount(() => {
 		(window as unknown as Record<string, unknown>).__distill = {
@@ -423,16 +505,22 @@ open Distill Distill.English
 						id: s.id,
 						origin: s.origin,
 						rawLines: s.rawLines,
+						nestingDepth: s.nestingDepth,
 						unresolved: s.unresolved,
 						detailsCount: s.details.length,
 						expanded: s.expanded
 					}))
 				),
+			isStructuredFromLean: () => hybrid.structuredFromLean,
 			getEnglishText: () => englishProj.text,
 			getLeanText: () => leanProj.text,
 			getStatus: () => leanStatus,
+			getToolbarStatus: () => toolbarStatus,
+			getLeanViewStatus: () => leanViewStatus,
+			getLeanViewDiagnostics: () => leanViewDiagnostics,
 			getInspection: () => inspection,
 			getDiagnostics: () => leanDiagnostics,
+			loadSource,
 			undo: handleUndo,
 			redo: handleRedo
 		};
@@ -440,6 +528,7 @@ open Distill Distill.English
 
 	onDestroy(() => {
 		clearTimeout(goalTimer);
+		clearTimeout(leanViewTimer);
 	});
 </script>
 
@@ -506,16 +595,16 @@ open Distill Distill.English
 		<div class="toolbar-right">
 			<span
 				class="toolbar-status"
-				class:verified={!hasErrors && docStatus === 'Verified'}
+				class:verified={!hasErrors && toolbarStatus === 'Verified'}
 				class:error={hasErrors}
-				title={hasErrors ? `${errorCount} error${errorCount === 1 ? '' : 's'} — click Context to inspect` : docStatus}
+				title={hasErrors ? `${errorCount} error${errorCount === 1 ? '' : 's'} — click Context to inspect` : toolbarStatus}
 			>
 				{#if hasErrors}
-					✕ {errorCount} error{errorCount === 1 ? '' : 's'}
-				{:else if docStatus === 'Verified'}
+					✕ {errorCount > 0 ? `${errorCount} error${errorCount === 1 ? '' : 's'}` : 'Needs fix'}
+				{:else if toolbarStatus === 'Verified'}
 					✓ Verified
 				{:else}
-					{docStatus}
+					{toolbarStatus}
 				{/if}
 			</span>
 			<button
@@ -612,8 +701,12 @@ open Distill Distill.English
 					highlightedSpans={highlightedLeanSpans}
 					hoverAtomsByLine={leanHoverAtomsByLine}
 					mappedDiagnostics={mappedLeanDiagnostics}
+					{leanViewStatus}
+					{leanViewDiagnostics}
 					onstatus={(s) => (leanStatus = s)}
 					ondiagnostics={handleDiagnostics}
+					onleanviewstatus={(s) => (leanViewStatus = s)}
+					onleanviewdiagnostics={(d) => (leanViewDiagnostics = d)}
 					oninspection={handleInspection}
 					oncursor={handleLeanCursor}
 					onuseredit={handleLeanUserEdit}
@@ -647,7 +740,7 @@ open Distill Distill.English
 						bind:this={englishEditor}
 						code={englishProj.text}
 						status={docStatus}
-						{hasErrors}
+						hasErrors={docHasErrors}
 						{previewMeta}
 						highlightedLines={highlightedEnglishLines}
 						diagnostics={mappedEnglishDiagnostics}
@@ -699,10 +792,12 @@ open Distill Distill.English
 					</div>
 					<div class="chrome-body">
 						<LeanResults
-							status={leanStatus}
-							diagnostics={uniqueDiagnostics}
+							status={viewMode === 'code' ? (leanViewStatus === 'verified' ? 'Done' : leanViewStatus) : leanStatus}
+							diagnostics={viewMode === 'code' ? leanViewDiagnostics : uniqueDiagnostics.length > 0 ? uniqueDiagnostics : leanViewDiagnostics}
 							onselect={(line, ch) => {
-								if (viewMode === 'document') {
+								if (viewMode === 'code' || (uniqueDiagnostics.length === 0 && leanViewDiagnostics.length > 0)) {
+									leanEditor?.goTo(line, ch);
+								} else if (viewMode === 'document') {
 									const vLines = englishProj.hybridToViewLines.get(line);
 									englishEditor?.goTo(vLines?.[0] ?? line, ch);
 								} else {

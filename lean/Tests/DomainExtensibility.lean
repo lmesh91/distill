@@ -125,7 +125,7 @@ private def elabWithEnv (env : Environment) (src : String) (fileName : String) :
     if st.englishSource?.isNone || st.leanSource?.isNone then
       throwError "step {st.id} missing dual English/Lean source: eng={repr st.englishSource?}, lean={repr st.leanSource?}"
   let conv0 ← liftIO <| Distill.convertStepInTrees gTrees { decl := decl.declName, stepId := decl.steps[0]!.id, targetMode := "lean" }
-  if !conv0.ok || conv0.replacement?.getD "" != "apply funext; intro x" then
+  if !conv0.ok || conv0.replacement?.getD "" != "apply funext\nintro x" then
     throwError "expected English->Lean conversion 'apply funext; intro x', got {repr conv0}"
   -- 4. Verify user-review regressions on subset_property_of_intersection:
   --    (a) `By the definition of subset, it suffices...` emits NO `change` tactic (`leanSource? == none`)

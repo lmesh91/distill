@@ -14,6 +14,7 @@
 		type GoalAtResult,
 		type InteractiveStep,
 		type ConvertStepResult,
+		type LeanViewStatus,
 		type LineTranslation,
 		type RpcSpan
 	} from '$lib/lean/client';
@@ -40,6 +41,10 @@
 		onhoverline,
 		onundo,
 		onredo,
+		onleanviewstatus,
+		onleanviewdiagnostics,
+		leanViewStatus,
+		leanViewDiagnostics,
 		hoverAtomsByLine = new Map<number, AtomInfo[]>(),
 		mappedDiagnostics,
 		initialLspSource,
@@ -67,6 +72,10 @@
 		onhoverline?: (line: number | null) => void;
 		onundo?: () => void;
 		onredo?: () => void;
+		onleanviewstatus?: (status: LeanViewStatus) => void;
+		onleanviewdiagnostics?: (diagnostics: Diagnostic[]) => void;
+		leanViewStatus?: LeanViewStatus;
+		leanViewDiagnostics?: Diagnostic[];
 		hoverAtomsByLine?: Map<number, AtomInfo[]>;
 		mappedDiagnostics?: Diagnostic[];
 		/** Optional initial document sent to Lean LSP (defaults to `value`). */
@@ -83,8 +92,15 @@
 	let suppressScrollEmitUntil = 0;
 	let suppressLspEmit = false;
 
-	const errorCount = $derived(localDiagnostics.filter((d) => d.severity === 1).length);
-	const warningCount = $derived(localDiagnostics.filter((d) => d.severity === 2).length);
+	const activeDiagnostics = $derived(
+		leanViewStatus !== undefined
+			? leanViewDiagnostics && leanViewDiagnostics.length > 0
+				? leanViewDiagnostics
+				: (mappedDiagnostics ?? [])
+			: localDiagnostics
+	);
+	const errorCount = $derived(activeDiagnostics.filter((d) => d.severity === 1).length);
+	const warningCount = $derived(activeDiagnostics.filter((d) => d.severity === 2).length);
 
 	function lineStarts(doc: Text, lines: number[]) {
 		return lines.filter((line) => line <= doc.lines).map((line) => doc.line(line).from);
@@ -155,7 +171,7 @@
 	}
 
 	function jumpToNextDiagnostic() {
-		const sorted = [...localDiagnostics].sort(
+		const sorted = [...activeDiagnostics].sort(
 			(a, b) => a.severity - b.severity || a.range.start.line - b.range.start.line
 		);
 		if (sorted.length === 0) return;
@@ -190,7 +206,9 @@
 								effects: setSemanticTokens.of(inspection?.semanticTokens ?? [])
 							});
 						}
-					})
+					}),
+				onleanviewstatus: (status) => onleanviewstatus?.(status),
+				onleanviewdiagnostics: (diags) => onleanviewdiagnostics?.(diags)
 			}
 		);
 		runtime = client;
@@ -449,6 +467,11 @@
 		runtime?.update(docText);
 	}
 
+	/** Independently elaborate the generated Lean view on `file:///LeanView.lean`. */
+	export function verifyLeanView(leanText: string) {
+		runtime?.verifyLeanView(leanText);
+	}
+
 	/** Update the displayed Lean CodeMirror text without sending an echo edit to Lean LSP. */
 	export function setDisplayedCode(nextText: string) {
 		if (!editor) return;
@@ -503,11 +526,13 @@
 		}
 	});
 
-	// sync view-mapped diagnostics when provided by parent (hybrid mode)
+	// sync diagnostics into CodeMirror (prefer Lean view's own diagnostics when present)
 	$effect(() => {
-		const diags = mappedDiagnostics;
-		if (editor && diags !== undefined) {
-			editor.dispatch({ effects: setDiagnostics.of(diags) });
+		if (!editor) return;
+		if (leanViewStatus !== undefined) {
+			editor.dispatch({ effects: setDiagnostics.of(activeDiagnostics) });
+		} else if (mappedDiagnostics !== undefined) {
+			editor.dispatch({ effects: setDiagnostics.of(mappedDiagnostics) });
 		}
 	});
 
@@ -550,6 +575,16 @@
 						{warningCount} {warningCount === 1 ? 'warning' : 'warnings'}
 					{/if}
 				</button>
+			{:else if leanViewStatus !== undefined}
+				{#if leanViewStatus === 'verified'}
+					<span class="status-pill ok" title="Generated Lean document checked with no errors">✓ Verified</span>
+				{:else if leanViewStatus === 'error'}
+					<span class="diag-pill has-error" title="Generated Lean document failed verification">Lean error</span>
+				{:else if leanViewStatus === 'checking'}
+					<span class="status-pill">Checking…</span>
+				{:else}
+					<span class="status-pill" title="Generated Lean document has not been verified yet">Unchecked</span>
+				{/if}
 			{:else if localStatus === 'Done'}
 				<span class="status-pill ok" title="Lean checked with no errors">✓ Ready</span>
 			{:else}

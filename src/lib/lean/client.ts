@@ -47,6 +47,8 @@ export type VerificationSummary = {
 
 export type StepSourceMode = 'lean' | 'english' | 'mixed';
 
+export type LeanViewStatus = 'idle' | 'checking' | 'verified' | 'error';
+
 export type ImplicitDetail = {
 	kind: string;
 	summary: string;
@@ -61,6 +63,7 @@ export type InteractiveStep = {
 	leanSpans: RpcSpan[];
 	originRelation: string;
 	nodeIds: number[];
+	nestingDepth?: number;
 	tactic?: string | null;
 	sourceMode?: StepSourceMode;
 	englishSource?: string | null;
@@ -83,6 +86,10 @@ export type InteractiveDecl = {
 	title?: string | null;
 	role: string;
 	span: RpcSpan;
+	headerSpan?: RpcSpan | null;
+	bodySpan?: RpcSpan | null;
+	headerOrigin?: StepSourceMode;
+	isTermProof?: boolean;
 	statement?: TextPart[] | null;
 	englishHeader?: string | null;
 	leanHeader?: string | null;
@@ -145,6 +152,10 @@ type Callbacks = {
 	ontranslation?: (lines: LineTranslation[] | null) => void;
 	/** Structured, versioned document inspection (`Distill.inspect`). */
 	oninspection?: (inspection: DocumentInspection | null, version: number) => void;
+	/** Independent verification status for the generated Lean view (`file:///LeanView.lean`). */
+	onleanviewstatus?: (status: LeanViewStatus) => void;
+	/** Independent diagnostics for the generated Lean view (`file:///LeanView.lean`). */
+	onleanviewdiagnostics?: (diagnostics: Diagnostic[]) => void;
 };
 
 // Lean drops RPC sessions that receive no keep-alive for 30 seconds.
@@ -192,6 +203,7 @@ function normalizeStep(raw: Record<string, unknown>): InteractiveStep {
 		leanSpans: Array.isArray(raw.leanSpans) ? (raw.leanSpans as RpcSpan[]) : [],
 		originRelation: String(raw.originRelation ?? 'direct'),
 		nodeIds: Array.isArray(raw.nodeIds) ? (raw.nodeIds as number[]) : [],
+		nestingDepth: typeof raw.nestingDepth === 'number' ? raw.nestingDepth : 0,
 		tactic: (raw['tactic?'] ?? raw.tactic ?? null) as string | null,
 		sourceMode: (raw.sourceMode as StepSourceMode | undefined) ?? 'lean',
 		englishSource: (raw['englishSource?'] ?? raw.englishSource ?? null) as string | null,
@@ -224,6 +236,10 @@ function normalizeInspection(raw: Record<string, unknown>): DocumentInspection {
 					title: (obj['title?'] ?? obj.title ?? null) as string | null,
 					role: String(obj.role ?? 'Theorem'),
 					span: obj.span as RpcSpan,
+					headerSpan: (obj['headerSpan?'] ?? obj.headerSpan ?? null) as RpcSpan | null,
+					bodySpan: (obj['bodySpan?'] ?? obj.bodySpan ?? null) as RpcSpan | null,
+					headerOrigin: (obj.headerOrigin as StepSourceMode | undefined) ?? 'lean',
+					isTermProof: Boolean(obj.isTermProof),
 					statement: rawStmt ? normalizeTextParts(rawStmt) : null,
 					englishHeader: (obj['englishHeader?'] ?? obj.englishHeader ?? null) as string | null,
 					leanHeader: (obj['leanHeader?'] ?? obj.leanHeader ?? null) as string | null,
@@ -315,11 +331,19 @@ function normalizeGoalAt(raw: Record<string, unknown>): GoalAtResult {
 // Each editor has its own relay connection and therefore its own Lean document.
 export function connectLean(socket: WebSocket, initialCode: string, callbacks: Callbacks) {
 	const uri = 'file:///Scratch.lean';
+	const leanViewUri = 'file:///LeanView.lean';
 	let code = initialCode;
 	let version = 1;
 	let opened = false;
 	let disposed = false;
 	let nextId = 1;
+	// Independent background verification state for the generated Lean view
+	let leanViewCode: string | null = null;
+	let leanViewVersion = 0;
+	let leanViewOpened = false;
+	let leanViewDiags: Diagnostic[] = [];
+	let pendingLeanViewText: string | null = null;
+
 	// Lean sends session ids as strings because they don't fit in a JavaScript number.
 	let sessionId: string | undefined;
 	let keepAlive: ReturnType<typeof setInterval> | undefined;
@@ -349,6 +373,35 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 		clearInterval(keepAlive);
 		keepAlive = undefined;
 		sessionId = undefined;
+	}
+
+	function sendLeanViewCheck(nextLeanText: string) {
+		if (disposed || !opened || socket.readyState !== WebSocket.OPEN) {
+			pendingLeanViewText = nextLeanText;
+			return;
+		}
+		if (leanViewOpened && leanViewCode === nextLeanText) return;
+		leanViewCode = nextLeanText;
+		leanViewDiags = [];
+		callbacks.onleanviewdiagnostics?.([]);
+		callbacks.onleanviewstatus?.('checking');
+		if (!leanViewOpened) {
+			leanViewOpened = true;
+			leanViewVersion = 1;
+			send('textDocument/didOpen', {
+				textDocument: {
+					uri: leanViewUri,
+					languageId: 'lean4',
+					version: leanViewVersion,
+					text: leanViewCode
+				}
+			});
+		} else {
+			send('textDocument/didChange', {
+				textDocument: { uri: leanViewUri, version: ++leanViewVersion },
+				contentChanges: [{ text: leanViewCode }]
+			});
+		}
 	}
 
 	function rpcCall<T>(method: string, params: unknown): Promise<T | null> {
@@ -457,11 +510,13 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 	socket.onopen = () => send('initialize', { processId: null, rootUri: null, capabilities: {} }, 0);
 	socket.onclose = (event) => {
 		opened = false;
+		leanViewOpened = false;
 		stopKeepAlive();
 		pending.clear();
 		callbacks.onstatus(
 			event.reason ? `Disconnected: ${event.reason}` : 'Disconnected. Is the relay running?'
 		);
+		callbacks.onleanviewstatus?.('idle');
 	};
 	socket.onerror = () => callbacks.onstatus('Unable to connect to Lean. Is the relay running?');
 	socket.onmessage = (event) => {
@@ -478,6 +533,11 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 			opened = true;
 			callbacks.onstatus('Checking…');
 			if (needsRpc) connectRpc();
+			if (pendingLeanViewText !== null) {
+				const pendingText = pendingLeanViewText;
+				pendingLeanViewText = null;
+				sendLeanViewCheck(pendingText);
+			}
 		} else if (!message.method && pending.has(message.id)) {
 			const onresponse = pending.get(message.id)!;
 			pending.delete(message.id);
@@ -488,6 +548,12 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 		} else if (message.method === 'textDocument/publishDiagnostics') {
 			if (message.params.uri === uri && message.params.version === version) {
 				callbacks.ondiagnostics(message.params.diagnostics);
+			} else if (
+				message.params.uri === leanViewUri &&
+				message.params.version === leanViewVersion
+			) {
+				leanViewDiags = message.params.diagnostics ?? [];
+				callbacks.onleanviewdiagnostics?.(leanViewDiags);
 			}
 		} else if (message.method === '$/lean/fileProgress') {
 			const document = message.params.textDocument;
@@ -497,6 +563,14 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 				if (done && checkedVersion !== version) {
 					checkedVersion = version;
 					syncAfterCheck();
+				}
+			} else if (document.uri === leanViewUri && document.version === leanViewVersion) {
+				const done = message.params.processing.length === 0;
+				if (!done) {
+					callbacks.onleanviewstatus?.('checking');
+				} else {
+					const hasErr = leanViewDiags.some((d) => d.severity === 1);
+					callbacks.onleanviewstatus?.(hasErr ? 'error' : 'verified');
 				}
 			}
 		}
@@ -515,6 +589,10 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 				textDocument: { uri, version: ++version },
 				contentChanges: [{ text: code }]
 			});
+		},
+		/** Independently elaborate the generated Lean view on its own virtual LSP URI (`file:///LeanView.lean`). */
+		verifyLeanView(nextLeanText: string) {
+			sendLeanViewCheck(nextLeanText);
 		},
 		/** On-demand Lean + English proof context at 0-based `(line, character)`. */
 		async goalAt(line: number, character: number): Promise<GoalAtResult | null> {
@@ -577,7 +655,12 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 			pending.clear();
 			atomCache.clear();
 			expansionCache.clear();
-			if (opened) send('textDocument/didClose', { textDocument: { uri } });
+			if (opened) {
+				send('textDocument/didClose', { textDocument: { uri } });
+				if (leanViewOpened) {
+					send('textDocument/didClose', { textDocument: { uri: leanViewUri } });
+				}
+			}
 			socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null;
 			socket.close();
 		}

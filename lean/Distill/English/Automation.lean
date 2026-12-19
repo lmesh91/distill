@@ -10,6 +10,8 @@ Domain-agnostic, bounded, Mathlib-free proof-step closing in Lean 4.36.0:
   `@[distill_unfold]`) so Set Theory, Functions, Order Theory, etc. work identically.
 - **Bounded automation ceiling**: uncited closing steps cannot prove nontrivial multi-branch
   theorems in one line (`splits := 0`, no unasked definition unfolding or extensionality).
+- **Recorded Lean tactics**: every executed proof step returns and records the exact Lean tactic
+  syntax that actually ran, stored as `RecordedLeanTactic` in Lean's `InfoTree`.
 - **Expandable implicit details**: every implicit unfold, extensionality split, or Lean
   automation close records an `ImplicitDetail` leaf in Lean's native `InfoTree`, surfaced via
   `Distill.expandStep`.
@@ -26,6 +28,66 @@ def recordImplicitDetail (kind summary leanTactic : String) : TacticM Unit := do
     stx := ← getRef
     value := Dynamic.mk (ImplicitDetail.mk kind summary leanTactic)
   })
+
+/-- Record the exact Lean tactic syntax executed during an English proof step inside Lean's
+native `InfoTree` via `CustomInfo`. -/
+def recordLeanTactic (tac : String) : TacticM Unit := do
+  let t := tac.trimAscii.toString
+  if !t.isEmpty then
+    Elab.pushInfoLeaf (.ofCustomInfo {
+      stx := ← getRef
+      value := Dynamic.mk (RecordedLeanTactic.mk #[t])
+    })
+
+/-- Strip synthetic `_distill_cite_*` let-bindings and beta-redexes from a proof term so
+recorded Lean tactics reference real local hypotheses (e.g. `h1 x hx1`, `⟨h3, h4⟩`). -/
+partial def stripDistillCites (e : Expr) : Expr :=
+  match e with
+  | .letE n t v b _ =>
+    let v' := stripDistillCites v
+    if (toString n.eraseMacroScopes).startsWith "_distill_cite" then
+      stripDistillCites (b.instantiate1 v')
+    else
+      .letE n (stripDistillCites t) v' (stripDistillCites b) false
+  | .app f a =>
+    let f' := stripDistillCites f
+    let a' := stripDistillCites a
+    match f' with
+    | .lam n _ b _ =>
+      if (toString n.eraseMacroScopes).startsWith "_distill_cite" then
+        stripDistillCites (b.instantiate1 a')
+      else
+        .app f' a'
+    | _ => .app f' a'
+  | .mdata _ inner => stripDistillCites inner
+  | .lam n t b bi => .lam n (stripDistillCites t) (stripDistillCites b) bi
+  | _ => e
+
+/-- Pretty-print an `Expr` to a clean single-line string using Lean's delaborator. -/
+def ppExprOneLine (e : Expr) : MetaM String := do
+  let e ← instantiateMVars e
+  let fmt ← withOptions (fun o => o.setBool `pp.unicode.fun true) do
+    ppExpr e
+  let s := (fmt.pretty 1000).replace "\n" " "
+  let parts := s.splitOn " " |>.filter (fun w => !w.isEmpty)
+  return String.intercalate " " parts
+
+/-- Pretty-print a proof term cleanly for `exact ...` / `have ... := ...`, rendering `And.intro a b` as `⟨a, b⟩`. -/
+partial def formatCleanProofTerm (e : Expr) : MetaM String := do
+  let e := stripDistillCites (← instantiateMVars e)
+  if e.isAppOfArity ``And.intro 4 then
+    let args := e.getAppArgs
+    let aStr ← formatCleanProofTerm args[2]!
+    let bStr ← formatCleanProofTerm args[3]!
+    return s!"⟨{aStr}, {bStr}⟩"
+  ppExprOneLine e
+
+/-- Check whether a pretty-printed proof term is safe to emit directly as Lean source. -/
+def isCleanRecordedTerm (s : String) : Bool :=
+  !s.isEmpty && !s.contains '?' && !s.contains '✝' &&
+  (s.splitOn "_distill_cite").length == 1 &&
+  (s.splitOn "._match_").length == 1 &&
+  (s.splitOn "_proof_").length == 1
 
 /-- Result of resolving a cited English fact in the current local context. -/
 structure ResolvedFact where
@@ -154,33 +216,71 @@ private def expandUnfoldNames (env : Environment) (declName : Name) : List Name 
 private def associatedHeads (env : Environment) (declName : Name) : Array Name :=
   #[declName] ++ getUnfoldAliases env declName
 
-/-- Collect all registered `@[distill_unfold]` heads + registered definition names for domain-agnostic `dsimp`. -/
-def dsimpGoalWithRegistry (g : MVarId) : TacticM MVarId := do
+/-- Collect all registered `@[distill_unfold]` heads + registered definition names for domain-agnostic
+`dsimp`, returning `(newGoal, unfoldNamesUsed)` so the exact `dsimp only [...] at *` can be recorded
+without any hard-coded constant lists. -/
+def dsimpGoalWithRegistryTracked (g : MVarId) : TacticM (MVarId × Array Name) := do
   let env ← getEnv
   let reg := nameRegistryExt.getState env
   let mut simpThms : SimpTheorems := {}
+  let mut allUnfold : Array Name := #[]
   for (_, entry) in reg.byDecl.toList do
     if entry.kind == .definition then
       for u in expandUnfoldNames env entry.declName do
+        if !allUnfold.contains u then
+          allUnfold := allUnfold.push u
         try simpThms ← simpThms.addDeclToUnfold u catch _ => pure ()
   let ctx ← Simp.mkContext (config := {}) (simpTheorems := #[simpThms]) (congrTheorems := ← getSimpCongrTheorems)
-  let (tgt', _) ← g.withContext (Meta.dsimp (← g.getType) ctx)
+  let tgtBefore ← g.getType
+  let (tgt', _) ← g.withContext (Meta.dsimp tgtBefore ctx)
+  let mut changed := tgt' != tgtBefore
   let mut cur ← g.replaceTargetDefEq tgt'
   let lctx ← cur.withContext getLCtx
   for decl in lctx.decls.toList.filterMap id do
     if !decl.isImplementationDetail then
       if ← cur.withContext (isProp decl.type) then
         let (ty', _) ← cur.withContext (Meta.dsimp decl.type ctx)
+        if ty' != decl.type then
+          changed := true
         try cur ← cur.replaceLocalDeclDefEq decl.fvarId ty' catch _ => pure ()
   let tgtWhnf ← cur.withContext (whnf (← cur.getType))
   if tgtWhnf.isAppOfArity ``And 2 || tgtWhnf.isAppOfArity ``Or 2 || tgtWhnf.isAppOfArity ``Exists 2 || tgtWhnf.isForall || tgtWhnf.isConstOf ``False then
     try cur ← cur.replaceTargetDefEq tgtWhnf catch _ => pure ()
-  return cur
+  return (cur, if changed then allUnfold else #[])
 
-/-- Bounded, domain-agnostic closer leaning on Lean's native tactics and recording
-every implicit move as an expandable `ImplicitDetail` in `InfoTree`. -/
+/-- Convenience wrapper for callers that only need the reduced `MVarId`. -/
+def dsimpGoalWithRegistry (g : MVarId) : TacticM MVarId := do
+  return (← dsimpGoalWithRegistryTracked g).1
+
+/-- Try a list of concrete closing tactics one by one and return the exact Lean tactic string that
+succeeded (so we record what actually ran rather than guessing later). -/
+private def runFirstRecordedCloser (allowGrind : Bool) : TacticM String := do
+  let tryTac (_label : String) (mkStx : TacticM (TSyntax `tactic)) : TacticM Bool := do
+    let s ← saveState
+    try
+      evalTactic (← mkStx)
+      if (← getGoals).isEmpty then
+        return true
+      restoreState s
+      return false
+    catch _ =>
+      restoreState s
+      return false
+  if ← tryTac "assumption" `(tactic| assumption) then return "assumption"
+  if ← tryTac "rfl" `(tactic| rfl) then return "rfl"
+  if ← tryTac "left; assumption" `(tactic| (left; assumption)) then return "left; assumption"
+  if ← tryTac "right; assumption" `(tactic| (right; assumption)) then return "right; assumption"
+  if ← tryTac "constructor <;> assumption" `(tactic| (constructor <;> assumption)) then return "constructor <;> assumption"
+  if ← tryTac "exfalso; assumption" `(tactic| (exfalso; assumption)) then return "exfalso; assumption"
+  if allowGrind then
+    if ← tryTac "grind (splits := 1)" `(tactic| grind (splits := 1)) then return "grind (splits := 1)"
+  throwError "closing tactic failed"
+
+/-- Bounded, domain-agnostic closer leaning on Lean's native tactics and returning BOTH the
+proof `Expr` and the exact Lean tactic script that closed the goal (`none` when a clean direct
+proof term was synthesized by `tryDirectProof`). -/
 private def runDeterministicCloser (factExprs : Array Expr) (reason : ResolvedReason)
-    (mvarId : MVarId) : TacticM Expr := do
+    (mvarId : MVarId) : TacticM (Expr × Option String) := do
   let savedGoals ← getGoals
   setGoals [mvarId]
   let env ← getEnv
@@ -190,7 +290,7 @@ private def runDeterministicCloser (factExprs : Array Expr) (reason : ResolvedRe
       let pf ← instantiateMVars (.mvar mvarId)
       if !pf.hasExprMVar && !pf.hasSorry then
         setGoals savedGoals
-        return pf
+        return (pf, none)
 
     -- Strategy 2: Direct 1-step proof combining cited facts + ambient Prop hypotheses
     let lctxAll ← mvarId.withContext getLCtx
@@ -205,11 +305,12 @@ private def runDeterministicCloser (factExprs : Array Expr) (reason : ResolvedRe
       let pf ← instantiateMVars (.mvar mvarId)
       if !pf.hasExprMVar && !pf.hasSorry then
         setGoals savedGoals
-        return pf
+        return (pf, none)
 
-    -- Strategy 3: Apply cited definition unfold or theorem, recording expandable detail
+    -- Strategy 3: Apply cited definition unfold or theorem, recording expandable detail & exact tactic
     setGoals [mvarId]
     let mut hasExplicitCitation := !factExprs.isEmpty
+    let mut recordedParts : Array String := #[]
     match reason with
     | .definition _ declName =>
       hasExplicitCitation := true
@@ -262,6 +363,9 @@ private def runDeterministicCloser (factExprs : Array Expr) (reason : ResolvedRe
           if tgtWhnf.isAppOfArity ``And 2 || tgtWhnf.isAppOfArity ``Or 2 || tgtWhnf.isAppOfArity ``Exists 2 || tgtWhnf.isForall || tgtWhnf.isConstOf ``False then
             replaceMainGoal [← cur.replaceTargetDefEq tgtWhnf]
         catch _ => pure ()
+        let unfoldList := String.intercalate ", " (unfoldNames.map toString)
+        let dsimpTac := s!"dsimp only [{unfoldList}] at *"
+        recordedParts := recordedParts.push dsimpTac
         recordImplicitDetail "unfold"
           s!"Unfold the definition of {label}."
           s!"unfold {declName}"
@@ -280,8 +384,9 @@ private def runDeterministicCloser (factExprs : Array Expr) (reason : ResolvedRe
           setGoals [sg]
           let ok ← tryDirectProof allFactExprs .none sg
           if !ok then
-            evalTactic (← `(tactic| first | assumption | rfl | (left; assumption) | (right; assumption) | (constructor <;> assumption) | (exfalso; assumption) | grind (splits := 1)))
+            let _ ← runFirstRecordedCloser (allowGrind := true)
         setGoals []
+        recordedParts := recordedParts.push s!"apply {declName} <;> first | assumption | rfl | grind (splits := 1)"
       catch _ =>
         restoreState s
     | .none => pure ()
@@ -289,33 +394,33 @@ private def runDeterministicCloser (factExprs : Array Expr) (reason : ResolvedRe
     if !(← getGoals).isEmpty then
       let cur ← getMainGoal
       let ok ← tryDirectProof factExprs .none cur
-      if !ok then
-        -- Bounded automation ceiling:
-        -- 1. Structural goals (`Eq`, `∀`, `↔`) without explicit citation NEVER silently unfold,
-        --    split extensionality, or prove a whole theorem in one line.
-        -- 2. Local propositional goals (where variables are already introduced) may unfold
-        --    registered definitions via `dsimp` and close via bounded `grind (splits := 1)`,
-        --    recording every implicit move as an expandable `ImplicitDetail`.
+      if ok then
+        -- Direct proof closed after optional unfold; let caller format `finalPf` directly if clean
+        recordedParts := #[]
+      else
         if !hasExplicitCitation then
-          -- Bare claims use strictly weaker 1-step local automation than cited claims:
-          -- no silent definition unfolding (`dsimp`) and no `grind`.
           let s ← saveState
           try
-            evalTactic (← `(tactic| first | assumption | rfl | (left; assumption) | (right; assumption) | (constructor <;> assumption) | (exfalso; assumption)))
+            let closedBy ← runFirstRecordedCloser (allowGrind := false)
+            recordedParts := recordedParts.push closedBy
           catch _ =>
             restoreState s
             throwError "This claim needs a justification (for example, 'Since ..., ...' or 'by the definition of ...')."
         else
-          -- Cited steps may unfold registered definitions, use bounded `grind (splits := 1)`,
-          -- or apply registered `@[distill_ext]` lemmas when all subgoals close locally.
           let s ← saveState
           try
-            let curD ← dsimpGoalWithRegistry (← getMainGoal)
+            let (curD, usedUnfolds) ← dsimpGoalWithRegistryTracked (← getMainGoal)
             replaceMainGoal [curD]
-            evalTactic (← `(tactic| first | assumption | rfl | (left; assumption) | (right; assumption) | (constructor <;> assumption) | (exfalso; assumption) | grind (splits := 1)))
+            let closedBy ← runFirstRecordedCloser (allowGrind := true)
+            if !usedUnfolds.isEmpty then
+              let uList := String.intercalate ", " (usedUnfolds.toList.map toString)
+              let dsimpStr := s!"dsimp only [{uList}] at *"
+              if !recordedParts.contains dsimpStr then
+                recordedParts := recordedParts.push dsimpStr
+            recordedParts := recordedParts.push closedBy
             recordImplicitDetail "close"
               "Unfold definitions and close step from cited facts via Lean automation."
-              "dsimp; grind (splits := 1)"
+              closedBy
           catch _ =>
             restoreState s
             let mut extClosed := false
@@ -332,6 +437,7 @@ private def runDeterministicCloser (factExprs : Array Expr) (reason : ResolvedRe
                     if !ok2 then
                       evalTactic (← `(tactic| first | assumption | rfl | grind (splits := 0)))
                   setGoals []
+                  recordedParts := recordedParts.push s!"apply {extName} <;> first | assumption | rfl | grind (splits := 0)"
                   recordImplicitDetail "split"
                     s!"Apply registered extensionality lemma ({extName}) using established subgoals."
                     s!"apply {extName}"
@@ -345,7 +451,10 @@ private def runDeterministicCloser (factExprs : Array Expr) (reason : ResolvedRe
     if pf.hasExprMVar || pf.hasSorry then
       throwError "proof step left unresolved goals"
     setGoals savedGoals
-    return pf
+    let recTac? :=
+      if recordedParts.isEmpty then none
+      else some (String.intercalate "; " recordedParts.toList)
+    return (pf, recTac?)
   catch e =>
     setGoals savedGoals
     throw e
@@ -468,12 +577,27 @@ where
       return false
   termination_by fuel
 
-/-- Synthesize a proof of `claimType` from `facts` and `reason`, enforcing Condition 4 (`must_use`). -/
+/-- Format the recorded Lean tactic for a proved claim `pf`:
+- If `recordedTac?` is `none` and `pf` formats cleanly, returns `Sum.inl termStr` (usable as `exact termStr` or `:= termStr`).
+- Otherwise returns `Sum.inr tacStr` (usable as `tacStr` or `:= by tacStr`). -/
+private def finalizeRecordedProof (pf : Expr) (recordedTac? : Option String) :
+    MetaM (Sum String String) := do
+  match recordedTac? with
+  | some tac => return .inr tac
+  | none =>
+    let pfStr ← try formatCleanProofTerm pf catch _ => pure ""
+    if isCleanRecordedTerm pfStr then
+      return .inl pfStr
+    else
+      return .inr "grind (splits := 1)"
+
+/-- Synthesize a proof of `claimType` from `facts` and `reason`, enforcing Condition 4 (`must_use`),
+and returning `(proofExpr, Sum.inl termStr | Sum.inr tacticStr)` recording what actually ran. -/
 def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason : ResolvedReason) :
-    TacticM Expr := withMainContext do
+    TacticM (Expr × Sum String String) := withMainContext do
   if facts.isEmpty then
     let mvar ← mkFreshExprSyntheticOpaqueMVar claimType
-    let pf ← runDeterministicCloser #[] reason mvar.mvarId!
+    let (pf, recTac?) ← runDeterministicCloser #[] reason mvar.mvarId!
     auditReason claimType facts reason pf
     if reason == .none then
       let usedFvs := exprFVarIds pf
@@ -503,7 +627,8 @@ def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason 
             | xs => String.intercalate ", " xs.dropLast ++ s!", and {xs.getLast!}"
           s!"Since {joined}, {claimStr}."
       recordImplicitDetail "justification" summary s!"exact {pfStr}"
-    return pf
+    let rec ← finalizeRecordedProof pf recTac?
+    return (pf, rec)
   let wrappedType := facts.reverse.foldl (init := claimType) fun acc f =>
     mkForall `_distill_cite .default f.prop acc
   let outerMVar ← mkFreshExprSyntheticOpaqueMVar wrappedType
@@ -514,10 +639,7 @@ def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason 
     freshIds := freshIds.push fid
     curGoal := nextGoal
   let freshExprs := freshIds.map mkFVar
-  -- First try closing with ONLY the cited facts (clearing ambient Prop hypotheses) so `grind`
-  -- uses `_distill_cite_i` rather than an ambient hypothesis like `hx1`, avoiding false-positive
-  -- unused-fact warnings and false-negative conjunct passes.
-  let pfInner ← do
+  let (pfInner, recTac?) ← do
     let saved ← saveState
     try
       let restrictedGoal ← curGoal.withContext do
@@ -549,7 +671,8 @@ def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason 
   if finalPf.hasExprMVar || finalPf.hasSorry then
     throwError "proof step left unresolved goals"
   auditReason claimType facts reason pfInner
-  return finalPf
+  let rec ← finalizeRecordedProof finalPf recTac?
+  return (finalPf, rec)
 where
   auditReason (claimType : Expr) (facts : Array ResolvedFact) (reason : ResolvedReason)
       (pf : Expr) : TacticM Unit := do

@@ -235,6 +235,22 @@ structure ImplicitDetail where
   leanTactic : String
   deriving Inhabited, Repr, BEq, TypeName, FromJson, ToJson
 
+/-- Lean tactic syntax actually executed during elaboration of an English proof step,
+stored in Lean's `InfoTree` via `CustomInfo` so the Lean view is built by recording
+rather than post-hoc candidate search. -/
+structure RecordedLeanTactic where
+  tactics : Array String
+  deriving Inhabited, Repr, BEq, TypeName, FromJson, ToJson
+
+/-- Declaration structure metadata recorded during `distill theorem` elaboration so
+hybrid document boundaries come directly from Lean's syntax tree. -/
+structure DistillDeclMeta where
+  declName : Name
+  headerOrigin : StepSourceMode
+  headerSpan : RpcSpan
+  bodySpan? : Option RpcSpan := none
+  deriving Inhabited, Repr, BEq, TypeName, FromJson, ToJson
+
 structure InteractiveStep where
   id : String
   anchorHash : String := ""
@@ -243,6 +259,7 @@ structure InteractiveStep where
   leanSpans : Array RpcSpan
   originRelation : String := "1:1"
   nodeIds : Array Nat := #[]
+  nestingDepth : Nat := 0
   tactic? : Option String := none
   sourceMode : StepSourceMode := .lean
   englishSource? : Option String := none
@@ -258,6 +275,10 @@ structure InteractiveDecl where
   title? : Option String := none
   role : String
   span : RpcSpan
+  headerSpan? : Option RpcSpan := none
+  bodySpan? : Option RpcSpan := none
+  headerOrigin : StepSourceMode := .lean
+  isTermProof : Bool := false
   statement? : Option RichText := none
   englishHeader? : Option String := none
   leanHeader? : Option String := none
