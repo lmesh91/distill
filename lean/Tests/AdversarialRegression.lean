@@ -306,6 +306,46 @@ set_option Elab.async false in
   if hasSub allIndText "eq_2" || hasSub allIndText "eq_1" || hasSub allIndText "eq_def" then
     throwError s!"FAIL Item 6: equation lemma name leaked into English:\n{allIndText}"
 
+  
+  -- === Round 5 Regression Checks (Paragraphs anywhere + Base case/Inductive step + Rollback-safe IH) ===
+  let paraSrc := String.intercalate "\n" [
+    "open Distill Distill.Set",
+    "distill theorem para_one_line",
+    "  Let A and B be sets.",
+    "  Then A ∩ B ⊆ A ∪ B.",
+    "proof",
+    "  Let x ∈ A ∩ B. Because x ∈ A ∩ B, x ∈ A and x ∈ B by the definition of intersection. Since x ∈ A, x ∈ A ∪ B by the definition of union."
+  ]
+  let (paraInsp, paraMsgs) ← elabAndInspect paraSrc "round5_para.lean"
+  if paraMsgs.hasErrors then
+    let es ← paraMsgs.toList.mapM (·.toString)
+    throwError s!"FAIL R5 paragraph: {es}"
+  if paraInsp.declarations[0]!.steps.size < 3 then
+    throwError s!"FAIL R5 paragraph: expected >=3 extracted steps from single-line paragraph, got {paraInsp.declarations[0]!.steps.size}"
+
+  let indParaSrc := String.intercalate "\n" [
+    "inductive MyNat5 where | zero : MyNat5 | succ : MyNat5 → MyNat5",
+    "def MyNat5.add (a : MyNat5) : MyNat5 → MyNat5",
+    "  | .zero => a",
+    "  | .succ b => .succ (MyNat5.add a b)",
+    "theorem zero_add5_para (n : MyNat5) : MyNat5.add .zero n = n := by",
+    "  By induction on n. Base case: By reflexivity. Inductive step: Rewriting by MyNat5.add, rewriting by the inductive hypothesis, by reflexivity."
+  ]
+  let (_, indParaMsgs) ← elabAndInspect indParaSrc "round5_ind_para.lean"
+  if indParaMsgs.hasErrors then
+    let es ← indParaMsgs.toList.mapM (·.toString)
+    throwError s!"FAIL R5 induction paragraph: {es}"
+
+  let indPara2Src := String.intercalate "\n" [
+    "open Distill Distill.Set",
+    "theorem para_in_keyword {α : Type} (A B : Set α) : A ∩ B ⊆ A := by",
+    "  Consider any x in A ∩ B. Note that x ∈ A and x ∈ B by the definition of intersection. Clearly, x ∈ A."
+  ]
+  let (_, indPara2Msgs) ← elabAndInspect indPara2Src "round5_para2.lean"
+  if indPara2Msgs.hasErrors then
+    let es ← indPara2Msgs.toList.mapM (·.toString)
+    throwError s!"FAIL R5 Consider/in/Note/Clearly paragraph: {es}"
+
   IO.println "ADVERSARIAL SOUNDNESS REGRESSION PASSED: all false claims rejected and Round 1 + Round 2 + Round 3 regressions verified!"
 
 end Distill.Tests.AdversarialRegression

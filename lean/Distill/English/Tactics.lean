@@ -22,14 +22,7 @@ namespace Distill.English
 
 open Lean Meta Elab Tactic Distill.Core
 
-/-- Structural tracker of `FVarId`s introduced as inductive hypotheses by `dcInduction`.
-Reset at the start of every `distill` proof so inductive hypotheses are never matched by name. -/
-initialize distillInductiveHypsRef : IO.Ref (Array FVarId) ← IO.mkRef #[]
-
-def resetDistillProofTracking : IO Unit :=
-  distillInductiveHypsRef.set #[]
-
-/-- Tracks the most recently closed goal `MVarId` and recently closed subgoal types
+/-- Tracks the most recently closed goal `MVarId`, recently closed subgoal types
 (e.g. `A ⊆ B` after closing the first half of `A = B`) so trailing English restatements
 like `, so x ∈ A.` or `Thus A ∪ B ⊆ B ∪ A.` verify cleanly without weakening soundness. -/
 private structure GoalTrackingState where
@@ -37,6 +30,7 @@ private structure GoalTrackingState where
   lastClosedGoal? : Option MVarId := none
   pendingSubgoals : Array (MVarId × Expr) := #[]
   closedSubgoalTypes : Array (MVarId × Expr) := #[]
+  inductiveHyps : Array FVarId := #[]
   deriving Inhabited
 
 /-- Environment-scoped transient goal-tracking state (automatically per-task and rolled back on
@@ -59,6 +53,16 @@ private def syncGoalTrackingDecl : TacticM Unit := do
     | none => true
   if curDecl? != st.declName? || !lastValid then
     setGoalTracking { declName? := curDecl? }
+
+private def recordInductiveHyp (fv : FVarId) : TacticM Unit := do
+  syncGoalTrackingDecl
+  let st ← getGoalTracking
+  if !st.inductiveHyps.contains fv then
+    setGoalTracking { st with inductiveHyps := st.inductiveHyps.push fv }
+
+private def getInductiveHyps : TacticM (Array FVarId) := do
+  syncGoalTrackingDecl
+  return (← getGoalTracking).inductiveHyps
 
 private def recordSplitSubgoals (sgs : List MVarId) : TacticM Unit := do
   syncGoalTrackingDecl
@@ -687,8 +691,8 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
     let setTerm : TSyntax `term := ⟨c[4]⟩
     introMemCore xId setTerm (allowExistsElim := true)
   else if c.isOfKind ``dcLetVar then
-    let xId : Ident := ⟨c[1]⟩
-    let opt := c[2]
+    let xId : Ident := ⟨c[2]⟩
+    let opt := c[3]
     if !opt.isNone then
       let rawTail := opt[0]
       let tail := if rawTail.isOfKind choiceKind && rawTail.getNumArgs > 0 then
@@ -1039,7 +1043,7 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
         for d in (← getLCtx).decls.toList.filterMap id do
           if !d.isImplementationDetail && !fvarsBefore.contains d.fvarId then
             if ← isProp d.type then
-              distillInductiveHypsRef.modify (fun arr => if arr.contains d.fvarId then arr else arr.push d.fvarId)
+              recordInductiveHyp d.fvarId
     recordLeanTactic s!"induction {xId.getId}"
   else if c.isOfKind ``dcReflexivity then
     if (← getGoals).isEmpty then
@@ -1056,7 +1060,7 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
       -- Resolve rewrite target: inductive hypothesis, local equality hyp, or registered theorem/def
       let mut rwTarget? : Option (Name × Bool) := none
       if pLow == "the inductive hypothesis" || pLow == "inductive hypothesis" || pLow == "ih" then
-        let trackedIhs ← distillInductiveHypsRef.get
+        let trackedIhs ← getInductiveHyps
         for d in lctx.decls.toList.reverse.filterMap id do
           if !d.isImplementationDetail && trackedIhs.contains d.fvarId then
             rwTarget? := some (d.userName, true)
@@ -1280,27 +1284,41 @@ private def runLinkedPairs (linkedPairs : Array Syntax) (prevGoal? : Option MVar
       lastCount := curGoals.length
       elabClause sub .none
 
-@[tactic dtSentencePrefixed] def elabDtSentencePrefixed : Tactic := fun stx => do
+private def elabSentBody (body : Syntax) : TacticM Unit := do
   syncGoalTrackingDecl
-  let discourses := stx[0].getArgs
-  let mainClause := stx[1]
-  let linkedPairs := stx[2].getArgs
-  let mut reason : ResolvedReason := .none
-  for d in discourses do
-    let r ← elabDiscourse d
-    match r with
-    | .none => pure ()
-    | _ => reason := r
-  let beforeGoals ← getGoals
-  elabClause mainClause reason
-  runLinkedPairs linkedPairs beforeGoals.head? beforeGoals.length
+  let b :=
+    if body.isOfKind choiceKind && body.getNumArgs > 0 then
+      body.getArgs.find? (·.isOfKind ``dsbPrefixed) |>.getD body[0]
+    else body
+  if b.isOfKind ``dsbPrefixed then
+    let discourses := b[0].getArgs
+    let mainClause := b[1]
+    let linkedPairs := b[2].getArgs
+    let mut reason : ResolvedReason := .none
+    for d in discourses do
+      let r ← elabDiscourse d
+      match r with
+      | .none => pure ()
+      | _ => reason := r
+    let beforeGoals ← getGoals
+    elabClause mainClause reason
+    runLinkedPairs linkedPairs beforeGoals.head? beforeGoals.length
+  else if b.isOfKind ``dsbPlain then
+    let mainClause := b[0]
+    let linkedPairs := b[1].getArgs
+    let beforeGoals ← getGoals
+    elabClause mainClause .none
+    runLinkedPairs linkedPairs beforeGoals.head? beforeGoals.length
 
 @[tactic dtSentence] def elabDtSentence : Tactic := fun stx => do
-  syncGoalTrackingDecl
-  let mainClause := stx[0]
-  let linkedPairs := stx[1].getArgs
-  let beforeGoals ← getGoals
-  elabClause mainClause .none
-  runLinkedPairs linkedPairs beforeGoals.head? beforeGoals.length
+  let firstBody := stx[0]
+  let trailing := stx[2].getArgs
+  if trailing.isEmpty then
+    elabSentBody firstBody
+  else
+    let firstStx := Syntax.node .none ``dsSentence #[stx[0], stx[1]]
+    withTacticInfoContext firstStx (elabSentBody firstBody)
+    for sent in trailing do
+      withTacticInfoContext sent (elabSentBody sent[0])
 
 end Distill.English

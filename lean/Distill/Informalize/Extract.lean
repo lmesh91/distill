@@ -116,7 +116,8 @@ def extractDeclBodyText? (fm : FileMap) (stx : Syntax) : Option String := do
 /-- Determine whether a tactic `Syntax` node is a Distill English tactic (`Distill.English.dt*`). -/
 def isEnglishTacticKind (k : Name) : Bool :=
   let s := toString k
-  s.startsWith "Distill.English.dt"
+  (s.startsWith "Distill.English.dt") ||
+  s.startsWith "Distill.English.dsSentence"
 
 /-- Branching container kinds (`·`, `case`, `case'`) emitted as collapsible parent steps
 whose sub-steps populate `ExtractedStep.children`. -/
@@ -301,7 +302,11 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
               for c in children do visitInto outRef ctx? c
           else
             for c in children do visitInto outRef ctx? c
-        else if isContainerTacticKind k then
+        else if isContainerTacticKind k || (isEnglishTacticKind k && children.any fun c =>
+            match c with
+            | .node (.ofTacticInfo cti) _ => isEnglishTacticKind cti.stx.getKind
+            | .context _ (.node (.ofTacticInfo cti) _) => isEnglishTacticKind cti.stx.getKind
+            | _ => false) then
           for c in children do visitInto outRef ctx? c
         else if let some span := syntaxRpcSpan? fm ti.stx then
           let raw := syntaxSourceString ti.stx

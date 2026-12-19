@@ -88,6 +88,46 @@ def distillPeriodFn : ParserFn := fun c s =>
     | some (st'', dotAtom) => { s with stxStack := st'' }.pushSyntax dotAtom
     | none => sDot
 
+/-- Find the byte position of the first sentence-ending `.` (followed by whitespace or EOF)
+at bracket-depth 0 starting from `startPos`, ignoring field projections like `h.1` or `MyNat.zero`. -/
+private partial def findSentenceDotPos (input : String) (startPos endPos : String.Pos.Raw) : String.Pos.Raw :=
+  let rec go (pos : String.Pos.Raw) (depth : Nat) (inStr : Bool) (esc : Bool) : String.Pos.Raw :=
+    if pos < endPos then
+      let ch := String.Pos.Raw.get input pos
+      let nextPos := String.Pos.Raw.next input pos
+      if inStr then
+        if esc then go nextPos depth true false
+        else if ch == '\\' then go nextPos depth true true
+        else if ch == '"' then go nextPos depth false false
+        else go nextPos depth true false
+      else if ch == '"' then
+        go nextPos depth true false
+      else if ch == '(' || ch == '{' || ch == '[' then
+        go nextPos (depth + 1) false false
+      else if ch == ')' || ch == '}' || ch == ']' then
+        go nextPos (depth - 1) false false
+      else if depth == 0 && ch == '.' then
+        let atEnd := nextPos ≥ endPos
+        let nextIsWs := if atEnd then true else
+          let nc := String.Pos.Raw.get input nextPos
+          nc == ' ' || nc == '\n' || nc == '\r' || nc == '\t'
+        if nextIsWs then pos else go nextPos depth false false
+      else
+        go nextPos depth false false
+    else
+      endPos
+  go startPos 0 false false
+
+/-- Run parser `p` bounded to the current sentence (stopping right before the sentence-ending `.`
+at bracket-depth 0) so Lean's `term` parser cannot consume `. NextSentence` as a field projection. -/
+def untilSentenceDotFn (p : ParserFn) : ParserFn := fun c s =>
+  let dotPos := findSentenceDotPos c.inputString s.pos c.endPos
+  if h : dotPos ≤ c.endPos then
+    let cBounded := c.setEndPos dotPos (Nat.le_trans h c.endPos_valid)
+    p cBounded s
+  else
+    p c s
+
 /-- Sentence-final period parser (`.`), compatible with trailing `term` expressions. -/
 def distillPeriod : Parser where
   fn := distillPeriodFn
@@ -125,6 +165,8 @@ declare_syntax_cat distill_assume_mod
 declare_syntax_cat distill_clause (behavior := symbol)
 declare_syntax_cat distill_subclause (behavior := both)
 declare_syntax_cat distill_link
+declare_syntax_cat distill_sent_body (behavior := both)
+declare_syntax_cat distill_sentence (behavior := both)
 
 /-! ## 1. Registry Vocabulary Tokens (2 rules) -/
 
@@ -174,7 +216,7 @@ scoped syntax (name := dpOr)
 scoped syntax (name := dpBothAnd)
   &"both " term " and " distill_prop : distill_prop
 scoped syntax (name := dpBelongs)
-  atomic(term:max &" belongs " "to ") term : distill_prop
+  atomic(term:max (&" belongs " "to " <|> " in ")) term : distill_prop
 scoped syntax (name := dpNotBelongs)
   atomic(term:max &" does " &"not " &"belong " "to ") term : distill_prop
 scoped syntax (name := dpExistsIn)
@@ -275,11 +317,14 @@ scoped syntax (name := ddMarker)
    <|> atomic(&"Conversely" ", ") <|> atomic(&"Similarly" ", ") <|> atomic(&"Likewise" ", ")
    <|> atomic(&"Symmetrically" ", ") <|> atomic(&"Indeed" ", ") <|> atomic(&"In " &"particular" ", ")
    <|> atomic(&"Now ")
-   <|> atomic(&"Case " num ": ")
-   <|> atomic(&"Base " &"case" (":" <|> ", "))
-   <|> atomic(&"In " &"the " &"base " &"case" ", ")
-   <|> atomic(&"Inductive " &"step" (":" <|> ", "))
-   <|> atomic(&"In " &"the " &"inductive " &"step" ", ")
+   <|> atomic(&"Clearly" ", ") <|> atomic(&"Obviously" ", ")
+   <|> atomic(&"Moreover" ", ") <|> atomic(&"Also" ", ") <|> atomic(&"Furthermore" ", ")
+   <|> atomic(&"However" ", ") <|> atomic(&"Here" ", ")
+   <|> atomic(&"Case " num (" (" term ")")? ": ")
+   <|> atomic(&"Base " &"case" (" (" term ")")? (":" <|> ", "))
+   <|> atomic(&"In " &"the " &"base " &"case" (", ")?)
+   <|> atomic(&"Inductive " &"step" (" (" term ")")? (":" <|> ", "))
+   <|> atomic(&"In " &"the " &"inductive " &"step" (", ")?)
    <|> atomic(&"In " (&"either " <|> &"both ") (&"case" <|> &"cases") (", ")?)
    <|> atomic(&"In " &"the " (&"first " <|> &"second " <|> &"other ") &"case" ", ")
    <|> atomic(&"For " &"the " (&"forward " <|> &"reverse " <|> &"opposite " <|> &"second " <|> &"first ")
@@ -290,7 +335,9 @@ scoped syntax (name := ddToShow)
   &"To " (&"show " <|> &"prove ") (distill_prop <|> distill_phrase_word+) ", " : distill_discourse
 
 scoped syntax (name := ddByReason)
-  (&"By " <|> "by ") ((&"the ")? &"definition " &"of ")? distill_phrase_word+ (", ")? : distill_discourse
+  atomic((&"By " <|> "by " <|> &"Using " <|> &"using " <|> &"Applying " <|> &"applying " <|> &"Unfolding " <|> &"unfolding ")
+  notFollowedBy(&"reflexivity" <|> &"induction"))
+  ((&"the ")? &"definition " &"of ")? distill_phrase_word+ (", ")? : distill_discourse
 
 /-! ## 7. Compositional Core Clauses (6 families) -/
 
@@ -298,7 +345,7 @@ scoped syntax (name := ddByReason)
 scoped syntax (name := dltTyped) " : " term : distill_let_tail
 scoped syntax (name := dltWitness)
   atomic((&" be " (&"an " <|> &"any ")? (&"arbitrary " <|> &"any ")? (&"element ")?)?
-    (&"such " &"that " <|> " with ")) distill_prop : distill_let_tail
+    (&"such " &"that " <|> " with " <|> " where ")) distill_prop : distill_let_tail
 scoped syntax (name := dltElement)
   &" be " (&"an " <|> &"any ")? (&"arbitrary " <|> &"any ")? &"element" (&" of " term)? : distill_let_tail
 
@@ -309,13 +356,14 @@ scoped syntax (name := damForContra) atomic("for " &"contradiction ") : distill_
 -- (a) Introduce: `Let x ∈ C`, `Let x`, `Let x : T`, `Let x be an arbitrary element [of A]`
 scoped syntax (name := dcLetMem)
   (&"Let " <|> &"let " <|> &"Take " <|> &"take " <|> &"Pick " <|> &"pick "
-   <|> &"Fix " <|> &"fix " <|> &"Choose " <|> &"choose ")
+   <|> &"Fix " <|> &"fix " <|> &"Choose " <|> &"choose " <|> &"Consider " <|> &"consider ")
   (atomic(&"such " &"a " &"witness ") <|> ((&"an " <|> &"any ")? (&"arbitrary " <|> &"any ")? (&"element ")?))
-  ident " ∈ " term : distill_clause
+  ident (" ∈ " <|> " in ") term : distill_clause
 
 scoped syntax (name := dcLetVar)
   (&"Let " <|> &"let " <|> &"Take " <|> &"take " <|> &"Pick " <|> &"pick "
-   <|> &"Fix " <|> &"fix " <|> &"Choose " <|> &"choose ")
+   <|> &"Fix " <|> &"fix " <|> &"Choose " <|> &"choose " <|> &"Consider " <|> &"consider ")
+  ((&"an " <|> &"any ")? (&"arbitrary " <|> &"any ")? (&"element ")?)?
   ident (distill_let_tail)? : distill_clause
 
 -- (b) Assume: `Suppose [first | for contradiction] [that] P` / `Assume [that] P`
@@ -367,8 +415,9 @@ scoped syntax (name := dcConclude)
   ((&"Then" <|> &"then" <|> &"Thus" <|> &"thus" <|> &"So" <|> &"so"
     <|> &"Hence" <|> &"hence" <|> &"Therefore" <|> &"therefore"
     <|> &"Consequently" <|> &"consequently"
+    <|> ((&"Note " <|> &"note " <|> &"Notice " <|> &"notice " <|> &"Observe " <|> &"observe " <|> &"Recall " <|> &"recall ") (&"that ")?)
     <|> (&"We " (&"also " <|> &"immediately " <|> &"certainly ")?
-          (&"have " <|> &"conclude " <|> &"obtain " <|> &"get " <|> &"know ") (&"that ")?)
+          (&"have " <|> &"conclude " <|> &"obtain " <|> &"get " <|> &"know " <|> &"see " <|> &"note " <|> &"observe ") (&"that ")?)
     <|> ("we " (&"also " <|> &"immediately " <|> &"certainly ")?
           (&"have " <|> &"conclude " <|> &"obtain " <|> &"get ") (&"that ")?)) (", ")?)
   (&"again " <|> &"certainly " <|> &"clearly " <|> &"immediately ")?
@@ -425,29 +474,82 @@ scoped syntax (name := dlAnd)
 scoped syntax (name := dlWhichMeans)
   atomic(", " &"which " &"means " (&"that ")?) : distill_link
 
-/-! ## 9. Unified Compositional Tactic Entrypoints (2 rules) -/
+/-! ## 9. Compositional Sentence & Paragraph Entrypoint -/
 
--- Justified `(priority := low)` on the 2 `: tactic` entrypoints so standard Lean tactics
--- (`let`, `have`, `if`, `by`, etc.) always take precedence over English proof sentences.
-scoped syntax (name := dtSentencePrefixed) (priority := low)
+scoped syntax (name := dsbPrefixed)
   lookahead(
     &"First" <|> &"Second" <|> &"Third" <|> &"Next" <|> &"Now" <|> &"Finally"
     <|> &"Conversely" <|> &"Similarly" <|> &"Likewise" <|> &"Symmetrically"
-    <|> &"Indeed" <|> &"In" <|> &"For" <|> &"Case" <|> &"Base" <|> &"Inductive" <|> &"To" <|> &"By" <|> "by" <|> "("
+    <|> &"Indeed" <|> &"Clearly" <|> &"Obviously" <|> &"Moreover" <|> &"Also" <|> &"Furthermore" <|> &"However" <|> &"Here"
+    <|> &"In" <|> &"For" <|> &"Case" <|> &"Base" <|> &"Inductive" <|> &"To"
+    <|> &"By" <|> "by" <|> &"Using" <|> &"using" <|> &"Applying" <|> &"applying" <|> &"Unfolding" <|> &"unfolding" <|> "("
   )
-  distill_discourse+ distill_subclause (distill_link distill_subclause)* distillPeriod : tactic
+  distill_discourse+ distill_subclause (distill_link distill_subclause)* : distill_sent_body
 
-scoped syntax (name := dtSentence) (priority := low)
+scoped syntax (name := dsbPlain)
   lookahead(
-    &"Let" <|> &"let" <|> &"Take" <|> &"take" <|> &"Pick" <|> &"pick" <|> &"Fix" <|> &"fix" <|> &"Choose" <|> &"choose"
+    &"Let" <|> &"let" <|> &"Take" <|> &"take" <|> &"Pick" <|> &"pick" <|> &"Fix" <|> &"fix" <|> &"Choose" <|> &"choose" <|> &"Consider" <|> &"consider"
     <|> &"Suppose" <|> &"suppose" <|> &"Assume" <|> &"assume"
     <|> &"We" <|> &"we" <|> &"It" <|> &"it"
-    <|> &"If" <|> "if" <|> &"Otherwise" <|> &"otherwise" <|> &"Either"
+    <|> &"If" <|> &"Otherwise" <|> &"otherwise" <|> &"Either"
     <|> &"Since" <|> &"since" <|> &"Because" <|> &"because" <|> &"As" <|> &"as" <|> &"Given" <|> &"given" <|> &"From" <|> &"from" <|> &"Combining" <|> &"combining" <|> &"Together" <|> &"together"
     <|> &"Then" <|> &"then" <|> &"Thus" <|> &"thus" <|> &"So" <|> &"so"
     <|> &"Hence" <|> &"hence" <|> &"Therefore" <|> &"therefore" <|> &"Consequently" <|> &"consequently"
+    <|> &"Note" <|> &"note" <|> &"Notice" <|> &"notice" <|> &"Observe" <|> &"observe" <|> &"Recall" <|> &"recall"
     <|> &"This" <|> &"this" <|> &"Contradiction" <|> &"Proceed" <|> &"Rewriting" <|> &"rewriting" <|> &"There" <|> &"Base" <|> &"Inductive" <|> "By" <|> "by"
   )
-  distill_clause (distill_link distill_subclause)* distillPeriod : tactic
+  distill_clause (distill_link distill_subclause)* : distill_sent_body
+
+def distillSentBody : Parser where
+  fn := untilSentenceDotFn (categoryParser `distill_sent_body 0).fn
+  info := { firstTokens := .unknown }
+
+@[combinator_parenthesizer distillSentBody]
+def distillSentBody.parenthesizer : PrettyPrinter.Parenthesizer :=
+  PrettyPrinter.Parenthesizer.visitToken
+
+@[combinator_formatter distillSentBody]
+def distillSentBody.formatter : PrettyPrinter.Formatter :=
+  PrettyPrinter.Formatter.visitAtom Name.anonymous
+
+scoped syntax (name := dsSentence)
+  lookahead(
+    &"First" <|> &"Second" <|> &"Third" <|> &"Next" <|> &"Now" <|> &"Finally"
+    <|> &"Conversely" <|> &"Similarly" <|> &"Likewise" <|> &"Symmetrically"
+    <|> &"Indeed" <|> &"Clearly" <|> &"Obviously" <|> &"Moreover" <|> &"Also" <|> &"Furthermore" <|> &"However" <|> &"Here"
+    <|> &"In" <|> &"For" <|> &"Case" <|> &"Base" <|> &"Inductive" <|> &"To"
+    <|> &"By" <|> "by" <|> &"Using" <|> &"using" <|> &"Applying" <|> &"applying" <|> &"Unfolding" <|> &"unfolding" <|> "("
+    <|> &"Let" <|> &"let" <|> &"Take" <|> &"take" <|> &"Pick" <|> &"pick" <|> &"Fix" <|> &"fix" <|> &"Choose" <|> &"choose" <|> &"Consider" <|> &"consider"
+    <|> &"Suppose" <|> &"suppose" <|> &"Assume" <|> &"assume"
+    <|> &"We" <|> &"we" <|> &"It" <|> &"it"
+    <|> &"If" <|> &"Otherwise" <|> &"otherwise" <|> &"Either"
+    <|> &"Since" <|> &"since" <|> &"Because" <|> &"because" <|> &"As" <|> &"as" <|> &"Given" <|> &"given" <|> &"From" <|> &"from" <|> &"Combining" <|> &"combining" <|> &"Together" <|> &"together"
+    <|> &"Then" <|> &"then" <|> &"Thus" <|> &"thus" <|> &"So" <|> &"so"
+    <|> &"Hence" <|> &"hence" <|> &"Therefore" <|> &"therefore" <|> &"Consequently" <|> &"consequently"
+    <|> &"Note" <|> &"note" <|> &"Notice" <|> &"notice" <|> &"Observe" <|> &"observe" <|> &"Recall" <|> &"recall"
+    <|> &"This" <|> &"this" <|> &"Contradiction" <|> &"Proceed" <|> &"Rewriting" <|> &"rewriting" <|> &"There"
+  )
+  distillSentBody distillPeriod : distill_sentence
+
+-- Justified `(priority := low)` so standard Lean tactics (`let`, `have`, `if`, `by`, etc.)
+-- always take precedence over English proof sentences/paragraphs.
+scoped syntax (name := dtSentence) (priority := low)
+  lookahead(
+    &"First" <|> &"Second" <|> &"Third" <|> &"Next" <|> &"Now" <|> &"Finally"
+    <|> &"Conversely" <|> &"Similarly" <|> &"Likewise" <|> &"Symmetrically"
+    <|> &"Indeed" <|> &"Clearly" <|> &"Obviously" <|> &"Moreover" <|> &"Also" <|> &"Furthermore" <|> &"However" <|> &"Here"
+    <|> &"In" <|> &"For" <|> &"Case" <|> &"Base" <|> &"Inductive" <|> &"To"
+    <|> &"By" <|> "by" <|> &"Using" <|> &"using" <|> &"Applying" <|> &"applying" <|> &"Unfolding" <|> &"unfolding" <|> "("
+    <|> &"Let" <|> &"let" <|> &"Take" <|> &"take" <|> &"Pick" <|> &"pick" <|> &"Fix" <|> &"fix" <|> &"Choose" <|> &"choose" <|> &"Consider" <|> &"consider"
+    <|> &"Suppose" <|> &"suppose" <|> &"Assume" <|> &"assume"
+    <|> &"We" <|> &"we" <|> &"It" <|> &"it"
+    <|> &"If" <|> &"Otherwise" <|> &"otherwise" <|> &"Either"
+    <|> &"Since" <|> &"since" <|> &"Because" <|> &"because" <|> &"As" <|> &"as" <|> &"Given" <|> &"given" <|> &"From" <|> &"from" <|> &"Combining" <|> &"combining" <|> &"Together" <|> &"together"
+    <|> &"Then" <|> &"then" <|> &"Thus" <|> &"thus" <|> &"So" <|> &"so"
+    <|> &"Hence" <|> &"hence" <|> &"Therefore" <|> &"therefore" <|> &"Consequently" <|> &"consequently"
+    <|> &"Note" <|> &"note" <|> &"Notice" <|> &"notice" <|> &"Observe" <|> &"observe" <|> &"Recall" <|> &"recall"
+    <|> &"This" <|> &"this" <|> &"Contradiction" <|> &"Proceed" <|> &"Rewriting" <|> &"rewriting" <|> &"There"
+  )
+  distillSentBody distillPeriod distill_sentence* : tactic
 
 end Distill.English

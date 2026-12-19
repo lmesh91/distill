@@ -26,18 +26,14 @@ const env = {
 	PATH: `${elanBin}${path.delimiter}${process.env.PATH || ''}`
 };
 
-// Normalize sentence breaks into one tactic per line without altering prose content.
-function splitProofSentences(proof) {
+// Indent raw proof lines for the `:= by` block without splitting sentences in the harness;
+// Lean's Distill.English paragraph grammar handles multi-sentence paragraphs natively.
+function formatProofLines(proof) {
 	return proof
 		.replace(/\r\n/g, '\n')
 		.split('\n')
-		.flatMap((line) => {
-			const trimmed = line.trim();
-			if (!trimmed) return [];
-			// Split multi-sentence paragraphs on `. ` followed by an uppercase letter
-			return trimmed.split(/(?<=\.)\s+(?=[A-Z(])/).map((s) => s.trim());
-		})
-		.filter((s) => s.length > 0);
+		.map((line) => line.trim())
+		.filter((line) => line.length > 0);
 }
 
 let stmt = String(testCase.lean_statement || '').trim();
@@ -47,7 +43,7 @@ stmt = stmt.replace(/:=\s*by\s*$/, '').replace(/:=\s*$/, '').trim();
 if (!/^(@\[[^\]]*\]\s*)*(theorem|lemma|example)\b/.test(stmt)) {
 	stmt = `example : ${stmt}`;
 }
-const sentences = splitProofSentences(String(testCase.english_proof || ''));
+const sentences = formatProofLines(String(testCase.english_proof || ''));
 const body = sentences.map((s) => `  ${s}`).join('\n');
 
 const headerLines = [

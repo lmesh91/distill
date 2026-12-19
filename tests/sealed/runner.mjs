@@ -281,15 +281,40 @@ function runElaboratorOnCase(command, testCase) {
     res.stderr || ""
   );
   let phase = "none";
+  let unexpectedToken = null;
   try {
     const parsed = JSON.parse((res.stdout || "").trim());
     if (parsed && typeof parsed.first_error_phase === "string") {
       phase = parsed.first_error_phase;
     }
+    if (parsed && typeof parsed.diagnostics === "string") {
+      const firstErrLine = parsed.diagnostics.split("\n").find((l) => /:\d+:\d+:\s*error/.test(l)) || parsed.diagnostics;
+      const tm = firstErrLine.match(/unexpected token\s+([^;\n]+)/);
+      if (tm) {
+        unexpectedToken = tm[1].trim();
+      } else if (/unknown tactic/i.test(firstErrLine)) {
+        unexpectedToken = "<unknown tactic>";
+      } else if (/unexpected identifier/i.test(firstErrLine)) {
+        unexpectedToken = "<unexpected identifier>";
+      } else if (/unexpected end of input/i.test(firstErrLine)) {
+        unexpectedToken = "<unexpected end of input>";
+      } else if (/expected '/i.test(firstErrLine)) {
+        const em = firstErrLine.match(/expected\s+('[^']+')/);
+        unexpectedToken = em ? `<expected ${em[1]}>` : "<expected ...>";
+      } else if (outcome === "FAIL_PARSE") {
+        unexpectedToken = "<other parse error>";
+      }
+    }
   } catch {
     phase = outcome === "PASS" ? "none" : "file_header";
   }
-  return { outcome, phase };
+  const proofText = String(testCase.english_proof || "");
+  const proofLines = proofText.split("\n").map((l) => l.trim()).filter(Boolean);
+  const hasMultiSentenceLine = proofLines.some((l) => /[.!?]\s+\S/.test(l));
+  const firstLine = proofLines[0] || "";
+  const hm = firstLine.match(/^(Proof[.:]?|Base case[.:]?|Inductive step[.:]?|Case\s+\d+[.:]?)/i);
+  const headingWord = hm ? hm[1] : null;
+  return { outcome, phase, unexpectedToken, hasMultiSentenceLine, headingWord };
 }
 
 function summarizeResults(results) {
@@ -321,11 +346,33 @@ function summarizeResults(results) {
   }
 
   const phases = { file_header: 0, statement: 0, first_proof_line: 0, later_line: 0, none: 0 };
+  let multiSentenceLineProofs = 0;
+  let startsWithHeadingProofs = 0;
+  const headingCounts = {};
+  const unexpectedTokenFreq = {};
   for (const r of results) {
     const ph = r.phase || "none";
     phases[ph] = (phases[ph] || 0) + 1;
+    if (r.hasMultiSentenceLine) multiSentenceLineProofs++;
+    if (r.headingWord) {
+      startsWithHeadingProofs++;
+      headingCounts[r.headingWord] = (headingCounts[r.headingWord] || 0) + 1;
+    }
+    if (r.unexpectedToken) {
+      unexpectedTokenFreq[r.unexpectedToken] = (unexpectedTokenFreq[r.unexpectedToken] || 0) + 1;
+    }
   }
-  return { byCategory, totals, phases };
+  return {
+    byCategory,
+    totals,
+    phases,
+    diagnostics: {
+      multiSentenceLineProofs,
+      startsWithHeadingProofs,
+      headingCounts,
+      unexpectedTokenFreq,
+    },
+  };
 }
 
 function printTable(refCheck, elabMode, summary) {
@@ -388,6 +435,18 @@ function printTable(refCheck, elabMode, summary) {
       `First-failure phase counts : file_header=${p.file_header} | statement=${p.statement} | first_proof_line=${p.first_proof_line} | later_line=${p.later_line} | none=${p.none}`
     );
   }
+  if (summary.diagnostics) {
+    const d = summary.diagnostics;
+    console.log(`Multi-sentence line proofs : ${d.multiSentenceLineProofs} / ${summary.totals.total}`);
+    console.log(
+      `Starts with heading word   : ${d.startsWithHeadingProofs} / ${summary.totals.total} (${JSON.stringify(d.headingCounts)})`
+    );
+    const sortedToks = Object.entries(d.unexpectedTokenFreq).sort((a, b) => b[1] - a[1]);
+    console.log("First-failure 'unexpected token' frequency table:");
+    for (const [tok, cnt] of sortedToks) {
+      console.log(`  ${String(cnt).padStart(3)}  ${tok}`);
+    }
+  }
 }
 
 function main() {
@@ -415,7 +474,7 @@ function main() {
     } else {
       outcomes = allCases.map((tc) => {
         const r = runElaboratorOnCase(elabInfo.command, tc);
-        return { category: tc.category, outcome: r.outcome, phase: r.phase };
+        return { category: tc.category, ...r };
       });
     }
   }
