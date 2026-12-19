@@ -360,7 +360,7 @@ private def isAuxiliaryDeclName (env : Environment) (declName : Name) : Bool :=
   last == "below" || last == "ibelow" || last == "binductionOn" ||
   last == "sizeOf_spec" || last == "inj" || last == "injEq" ||
   Meta.isInstanceCore env declName ||
-  (last.startsWith "inst" && (last.startsWith "instDecidable" || last.startsWith "instBEq" || last.startsWith "instRepr" || last.startsWith "instInhabited")) ||
+  (last.startsWith "instDecidable" || last.startsWith "instBEq" || last.startsWith "instRepr" || last.startsWith "instInhabited") ||
   (env.isProjectionFn declName) ||
   (match env.find? declName with
    | some (.defnInfo _) =>

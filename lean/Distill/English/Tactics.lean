@@ -986,13 +986,31 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
     let cl2 := c[14]
     let p1 ← withMainContext do
       instantiateMVars (← Tactic.elabTermEnsuringType p1Stx (mkSort Level.zero))
+    let goalsBeforeSplit ← getGoals
     if !(← enterOrBranch p1) then
       throwErrorAt p1Stx "no disjunction hypothesis found for '{← ppExpr p1}'"
+    let goalsAfterSplit ← getGoals
+    let branch2Goal? := goalsAfterSplit[1]?
     elabClause cl1 prefixReason
     let p2 ← withMainContext do
       instantiateMVars (← Tactic.elabTermEnsuringType p2Stx (mkSort Level.zero))
-    if !(← enterOrBranch p2) then
-      throwErrorAt p2Stx "no remaining disjunction branch found for '{← ppExpr p2}'"
+    let curGoals ← getGoals
+    match branch2Goal?, curGoals.head? with
+    | some g2, some gCur =>
+      if gCur != g2 then
+        throwErrorAt p2Stx "first branch of 'Either ... or ...' was not closed before second branch '{← ppExpr p2}'"
+      let matchedBranch2 ← withMainContext do
+        let lctx ← getLCtx
+        for d in lctx.decls.toList.reverse.filterMap id do
+          if !d.isImplementationDetail && d.userName.toString.startsWith "hcase" then
+            if ← isDefEq d.type p2 then
+              return true
+        return false
+      if !matchedBranch2 then
+        throwErrorAt p2Stx "second branch '{← ppExpr p2}' does not match the remaining disjunction case"
+    | _, _ =>
+      if goalsBeforeSplit.length == curGoals.length then
+        throwErrorAt p2Stx "no remaining disjunction branch found for '{← ppExpr p2}'"
     elabClause cl2 prefixReason
   else if c.isOfKind ``dcSinceArb then
     elabForwardStep #[] c[6] prefixReason (allowPostClose := true)
@@ -1022,7 +1040,7 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
         for d in lctx.decls.toList.reverse.filterMap id do
           if !d.isImplementationDetail then
             let rawNm := d.userName.eraseMacroScopes.toString
-            if rawNm.startsWith "ih" || rawNm.endsWith "_ih" then
+            if (d.userName.hasMacroScopes && (rawNm.startsWith "ih" || rawNm.endsWith "_ih")) || rawNm == "ih" then
               rwTarget? := some (d.userName, true)
               break
       if rwTarget?.isNone then

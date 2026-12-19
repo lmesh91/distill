@@ -312,9 +312,15 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
           | some lt =>
             -- Preserve user-written pattern-matching equations cleanly instead of kernel `brecOn`
             let stripped :=
-              match lt.splitOn (toString declName.getString!) with
-              | _ :: rest => (String.intercalate (toString declName.getString!) rest).trimAscii.toString
-              | _ => s!" : {retStr} := {bodyStr0}"
+              let shortNm := toString declName.getString!
+              let afterDef :=
+                match lt.splitOn "def " with
+                | _ :: rest => (String.intercalate "def " rest).trimAscii.toString
+                | _ => lt.trimAscii.toString
+              if afterDef.startsWith shortNm then
+                (afterDef.drop shortNm.length).toString.trimAscii.toString
+              else
+                s!" : {retStr} := {bodyStr0}"
             let engHdr := s!"distill def {shortTitle}"
             let engAll :=
               if engNotLines.isEmpty then s!"{engHdr} {stripped}"
@@ -798,7 +804,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       englishSource? := some engSrc
       leanSource? := some (
         let r := pstep.rawSource.trimAscii.toString
-        if pstep.primaryStep?.isNone && !r.isEmpty && !r.startsWith "exact " && !r.startsWith "rfl" && !r.startsWith "apply " && !r.startsWith "simp" && !r.startsWith "rw" then
+        if pstep.primaryStep?.isNone && !r.isEmpty && !r.startsWith "exact " && r != "rfl" && !r.startsWith "rfl " && !r.startsWith "apply " && r != "simp" && !r.startsWith "simp " && !r.startsWith "simp[" && !r.startsWith "rw " && !r.startsWith "rw[" then
           s!"exact {r}"
         else pstep.rawSource)
       implicitDetails := pstep.implicitDetails

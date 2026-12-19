@@ -276,11 +276,26 @@ function normalizeInspection(raw: Record<string, unknown>): DocumentInspection {
 				};
 			})
 		: [];
+	const notations: NotationEntry[] = Array.isArray(raw.notations)
+		? raw.notations.map((n) => {
+				const obj = n as Record<string, unknown>;
+				return {
+					declName: String(obj.declName ?? ''),
+					symbol: String(obj.symbol ?? ''),
+					latex: String(obj.latex ?? ''),
+					fixity: String(obj.fixity ?? 'infix'),
+					precedence: Number(obj.precedence ?? 65),
+					headConst: (obj['headConst?'] ?? obj.headConst ?? null) as string | null,
+					isTemplate: Boolean(obj.isTemplate)
+				};
+			})
+		: [];
 	return {
 		schemaVersion: Number(raw.schemaVersion ?? 1),
 		declarations,
 		semanticTokens,
-		lines
+		lines,
+		notations
 	};
 }
 

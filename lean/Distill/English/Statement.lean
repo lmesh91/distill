@@ -366,7 +366,7 @@ private def elabDistillTheoremLike (stx : Syntax) (role : String) (kind : Concep
   let rawBinders : Array (TSyntax `Lean.Parser.Term.bracketedBinder) :=
     stx[3].getArgs.map (⟨·⟩)
   let stmtLines := stx[4].getArgs
-  let notationClauses := stx[5].getArgs ++ stx[7].getArgs
+  let notationClauses := stx[5].getArgs ++ stx[7].getArgs ++ stx[9].getArgs
   let retTyOpt := stx[6]
   let bodyNode := stx[8]
   let title := extractTitlePhrase titleWordsNode

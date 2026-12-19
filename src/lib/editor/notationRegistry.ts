@@ -87,13 +87,13 @@ export function unicodeToLatex(expr: string, entries: NotationEntry[] = activeNo
 
 	const backslashEntry = simpleEntries.find((e) => e.symbol === '\\');
 	if (backslashEntry) {
-		out = out.replace(/(?<=\S)\s+\\\s+(?=\S)/g, ` ${backslashEntry.latex} `);
+		out = out.replace(/(?<=\S)\s+\\\s+(?=\S)/g, () => ` ${backslashEntry.latex} `);
 	}
 
 	for (const entry of simpleEntries) {
 		if (entry.symbol === '\\') continue;
 		const re = new RegExp(escapeRegex(entry.symbol), 'g');
-		out = out.replace(re, ` ${entry.latex} `);
+		out = out.replace(re, () => ` ${entry.latex} `);
 	}
 
 	// 3. Apply template overrides (`#1`, `#2`) iteratively until fixed point so nested, chained,
@@ -112,12 +112,12 @@ export function unicodeToLatex(expr: string, entries: NotationEntry[] = activeNo
 			const prev = out;
 			for (const entry of templateEntries) {
 				const tpl = entry.latex;
+				if (pass > 0 && entry.symbol && tpl.includes(entry.symbol)) continue;
 				if (entry.symbol) {
 					const esc = escapeRegex(entry.symbol);
 					if (entry.fixity === 'infix' && tpl.includes('#1') && tpl.includes('#2')) {
 						// Fold chained infix occurrences left-associatively in one pass
 						const chainRe = new RegExp(`${argPat}(?:\\s*${esc}\\s*${argPat})+`);
-						const splitRe = new RegExp(`\\s*${esc}\\s*`);
 						out = out.replace(chainRe, (full) => {
 							const parts: string[] = [];
 							let depth = 0;
@@ -133,7 +133,6 @@ export function unicodeToLatex(expr: string, entries: NotationEntry[] = activeNo
 								}
 							}
 							parts.push(full.slice(start).trim());
-							void splitRe;
 							return parts.reduce((acc, next) => substituteTemplate(tpl, acc, next));
 						});
 					} else if (entry.fixity === 'prefix' && tpl.includes('#1')) {
@@ -205,7 +204,7 @@ export function findMathSpans(
 ): Array<{ from: number; to: number; raw: string }> {
 	const spans: Array<{ from: number; to: number; raw: string }> = [];
 
-	const infixSyms = new Set<string>(['=', '+', '-', '*']);
+	const infixSyms = new Set<string>(['=', '+', '*']);
 	const prefixSyms = new Set<string>(['¬']);
 	const postfixSyms = new Set<string>();
 	const constSyms = new Set<string>();
@@ -231,7 +230,8 @@ export function findMathSpans(
 	}
 
 	const constAlt = [...constSyms].sort((a, b) => b.length - a.length).map(escapeRegex).join('|');
-	const infixAlt = [...infixSyms].sort((a, b) => b.length - a.length).map(escapeRegex).join('|');
+	const infixParts = [...infixSyms].sort((a, b) => b.length - a.length).map(escapeRegex);
+	const infixAlt = [...infixParts, '(?<=\\s)-(?=\\s)'].join('|');
 	const prefixAlt = [...prefixSyms].sort((a, b) => b.length - a.length).map(escapeRegex).join('|');
 	const postfixAlt = [...postfixSyms].sort((a, b) => b.length - a.length).map(escapeRegex).join('|');
 	const quantAlt = [...quantSyms].map(escapeRegex).join('|');
@@ -272,7 +272,7 @@ export function findMathSpans(
 	while ((m = re.exec(text)) !== null) {
 		const raw = m[0].trim();
 		if (!raw) continue;
-		if (symCheckRe.test(raw) || /[=+\-*]/.test(raw)) {
+		if (symCheckRe.test(raw) || /[=+*]/.test(raw) || /\s-\s/.test(raw)) {
 			const lead = m[0].length - m[0].trimStart().length;
 			spans.push({ from: m.index + lead, to: m.index + lead + raw.length, raw });
 		}

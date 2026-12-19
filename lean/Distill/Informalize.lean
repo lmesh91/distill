@@ -18,6 +18,13 @@ namespace Distill.Informalize
 
 open Lean Meta Elab Distill.Core
 
+private partial def collectEngSteps (indent : String) (st : InteractiveStep) : List String :=
+  let self := match st.englishSource? with
+    | some s => [s!"{indent}{s}"]
+    | none => []
+  let kids := st.children.toList.flatMap (collectEngSteps (indent ++ "  "))
+  self ++ kids
+
 /-- Informalize a single `ExtractedDecl` into `(InteractiveDecl, Array LineTranslation, canonicalEnglishSource)`. -/
 def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
     (extraNotations : Array NotationEntry := #[]) :
@@ -94,8 +101,8 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
     for s in steps do
       if let some sp := s.leanSpans[0]? then
         lines := lines.push { line := sp.startLine, english := s.text }
-    let engStepLines := steps.filterMap (·.englishSource?) |>.map (fun s => s!"  {s}")
-    let fullEnglish := s!"{engHeader}\nproof\n" ++ String.intercalate "\n" engStepLines.toList
+    let engStepLines := steps.toList.flatMap (collectEngSteps "  ")
+    let fullEnglish := s!"{engHeader}\nproof\n" ++ String.intercalate "\n" engStepLines
     return (decl, lines, fullEnglish)
 
 /-- Informalize all declarations in a command `InfoTree`. -/

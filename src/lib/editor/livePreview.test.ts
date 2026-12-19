@@ -77,3 +77,28 @@ test('Round 1 adversarial regressions: findMathSpans ASCII -/*, dotted idents, n
 		'a + b'
 	);
 });
+
+test('Round 2 adversarial regressions: hyphenated prose not math, $ replacement safety, self-referential template guard', () => {
+	// Adv R2 P1-8: hyphenated English words MUST NOT be captured as math spans
+	assert.deepEqual(findMathSpans('This is a well-known fact.').map((s) => s.raw), []);
+	assert.deepEqual(findMathSpans('Every non-empty set has an element.').map((s) => s.raw), []);
+	assert.deepEqual(
+		findMathSpans('For a user-defined function f, we get A ⊆ B.', [{ declName: 'Subset', symbol: '⊆', latex: '\\subseteq', fixity: 'infix', precedence: 50 }]).map((s) => s.raw),
+		['A ⊆ B']
+	);
+	assert.deepEqual(findMathSpans('Compute a - b and c * d.').map((s) => s.raw), ['a - b', 'c * d']);
+	// Adv R2 P2-4: literal $ in entry.latex not expanded by String.replace
+	assert.equal(
+		unicodeToLatex('a ‡ b', [{ declName: 'd', symbol: '‡', latex: '$$', fixity: 'infix', precedence: 50 }]),
+		'a $$ b'
+	);
+	assert.equal(
+		unicodeToLatex('a ⋈ b', [{ declName: 'a', symbol: '⋈', latex: '\\text{$&}', fixity: 'infix', precedence: 50 }]),
+		'a \\text{$&} b'
+	);
+	// Adv R2 P2-5: self-referential template runs at most 1 pass (no 16x growth)
+	assert.equal(
+		unicodeToLatex('a ⊞ b', [{ declName: 'myOp', symbol: '⊞', latex: '(#1 ⊞ #2)', fixity: 'infix', precedence: 65, isTemplate: true }]),
+		'(a ⊞ b)'
+	);
+});

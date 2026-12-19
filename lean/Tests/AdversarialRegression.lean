@@ -149,6 +149,51 @@ set_option Elab.async false in
   if colStmt.any (fun p => match p with | .math s => (s.splitOn "| |").length > 1 | _ => false) then
     throwError "[AdvR1] MyColor UI statement contains double pipe '| |'"
 
-  IO.println "ADVERSARIAL SOUNDNESS REGRESSION PASSED: all false claims rejected and Round 1 regressions verified!"
+  -- 5a. Round 2 Adv P1-1: dcCaseHeader MUST NOT silently accept `Base case: False.` or `Inductive step: 1 = 2.`
+  mustFail "case_header_false"
+    "theorem ch_false (n : Nat) : n = n := by\n  We are done; Base case: False."
+  mustFail "case_header_1eq2"
+    "theorem ch_1eq2 (n : Nat) : n = n := by\n  We are done; Inductive step: 1 = 2."
+
+  -- 5b. Round 2 Adv P1-2: dcRewrite "the inductive hypothesis" MUST NOT match arbitrary `my_ih` / `ih_fake`
+  mustFail "rw_my_ih_fake"
+    "theorem rw_my_ih (a b : Nat) (my_ih : a = b) : a = b := by\n  Rewriting by the inductive hypothesis, By reflexivity."
+  mustFail "rw_ih_fake"
+    "theorem rw_ih_fake (ih_fake : 1 = 1) : 1 = 1 := by\n  Rewriting by the inductive hypothesis, By reflexivity."
+
+  -- 5c. Round 2 Adv P1-3: dcEitherCase MUST reject bogus second branch even when another Or is in scope
+  mustFail "either_bogus_second_open"
+    "theorem either_bogus_second_open (P Q : Prop) (h : P ∨ Q) (h2 : False ∨ True) : True := by\n  Either P, in which case True, or False, in which case True."
+
+  -- 5d. Round 2 Adv P1-4: Term-mode lambda `fun x hx => hx` projects compiling Lean view
+  let (lamInsp, lamMsgs) ← elabAndInspect
+    "theorem tm_lam (P : Nat → Prop) : ∀ x, P x → P x := fun x hx => hx\n" "tm_lam.lean"
+  if lamMsgs.hasErrors then
+    throwError "[AdvR2] tm_lam failed to elaborate"
+  let lamStepLines := lamInsp.declarations[0]!.steps.toList.filterMap (·.leanSource?) |>.map (fun s => s!"  {s}")
+  let lamLean := (lamInsp.declarations[0]!.leanHeader?.getD "") ++ "\n" ++ String.intercalate "\n" lamStepLines
+  let (_, lamReMsgs) ← elabAndInspect ("namespace LamRT\n" ++ lamLean ++ "\nend LamRT\n") "lam_rt.lean"
+  if lamReMsgs.hasErrors then
+    throwError "[AdvR2] Term-mode lambda projected Lean failed to compile:\n{lamLean}"
+
+  -- 5e. Round 2 Adv P1-5: `def f` recursive pattern match MUST NOT duplicate `f`
+  let (fInsp, fMsgs) ← elabAndInspect
+    "def f : Nat → Nat\n  | 0 => 0\n  | n + 1 => f n + 1\n" "def_f.lean"
+  if fMsgs.hasErrors then
+    throwError "[AdvR2] def f failed to elaborate"
+  let fEng := fInsp.declarations[0]!.englishHeader?.getD ""
+  if (fEng.splitOn "def f f").length > 1 then
+    throwError "[AdvR2] def f mangled name into 'def f f': {fEng}"
+
+  -- 5f. Round 2 Adv P1-6: `simp [ih]` MUST NOT leak `_simp_1`
+  let (indSimpInsp, indSimpMsgs) ← elabAndInspect
+    "theorem ind_nest (n : Nat) : n + 0 = n := by\n  induction n with\n  | zero => rfl\n  | succ k ih => simp [ih]\n" "ind_simp.lean"
+  if indSimpMsgs.hasErrors then
+    throwError "[AdvR2] ind_nest failed to elaborate"
+  let indSimpKids := indSimpInsp.declarations[0]!.steps[0]!.children
+  if indSimpKids.any (fun k => ((k.englishSource?.getD "").splitOn "_simp").length > 1) then
+    throwError "[AdvR2] ind_nest leaked internal _simp constant"
+
+  IO.println "ADVERSARIAL SOUNDNESS REGRESSION PASSED: all false claims rejected and Round 1 + Round 2 regressions verified!"
 
 end Distill.Tests.AdversarialRegression

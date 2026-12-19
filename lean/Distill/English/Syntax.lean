@@ -246,7 +246,8 @@ scoped syntax (name := distillDefCmd)
   distill_notation_clause*
   (" : " term)?
   distill_notation_clause*
-  distill_def_body : command
+  distill_def_body
+  distill_notation_clause* : command
 
 scoped syntax (name := distillStructureCmd)
   "distill " "structure " distill_title_word+
@@ -384,8 +385,7 @@ scoped syntax (name := dcRewrite)
   ("by " <|> "with " <|> &"using ") distill_phrase_word+ (", " distill_subclause)? : distill_clause
 
 scoped syntax (name := dcCaseHeader)
-  (atomic(&"Base " &"case") <|> atomic(&"Inductive " &"step"))
-  (":" (distill_prop <|> distill_phrase_word+))? : distill_clause
+  (atomic(&"Base " &"case") <|> atomic(&"Inductive " &"step")) (":")? : distill_clause
 
 scoped syntax (name := dcDone)
   (&"We " <|> &"we ") &"are " &"done" : distill_clause
@@ -443,7 +443,7 @@ scoped syntax (name := dtSentence) (priority := low)
     <|> &"Since" <|> &"since" <|> &"Because" <|> &"because" <|> &"From" <|> &"from" <|> &"Combining" <|> &"combining" <|> &"Together" <|> &"together"
     <|> &"Then" <|> &"then" <|> &"Thus" <|> &"thus" <|> &"So" <|> &"so"
     <|> &"Hence" <|> &"hence" <|> &"Therefore" <|> &"therefore" <|> &"Consequently" <|> &"consequently"
-    <|> &"This" <|> &"this" <|> &"Contradiction" <|> &"Proceed" <|> &"Rewriting" <|> &"rewriting" <|> &"There" <|> "By" <|> "by"
+    <|> &"This" <|> &"this" <|> &"Contradiction" <|> &"Proceed" <|> &"Rewriting" <|> &"rewriting" <|> &"There" <|> &"Base" <|> &"Inductive" <|> "By" <|> "by"
   )
   distill_clause (distill_link distill_subclause)* distillPeriod : tactic
 

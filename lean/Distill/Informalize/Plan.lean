@@ -61,7 +61,8 @@ def isCoreLogicHelper (c : Name) : Bool :=
   s.startsWith "And." || s.startsWith "Or." || s.startsWith "Eq." ||
   s.startsWith "Iff." || s.startsWith "False." || s.startsWith "True." ||
   s.startsWith "Exists." || s.startsWith "Not." || s == "rfl" || s == "id" ||
-  s == "of_eq_true" || s == "eq_self" || s == "propext" || s == "decide_eq_true_eq"
+  c.isInternal || s == "of_eq_true" || s == "eq_self" || s == "propext" || s == "decide_eq_true_eq" ||
+  s == "congr" || s == "congrArg" || s == "congrFun" || s == "congrFun'" || s.startsWith "_simp"
 
 /-- Infer the domain concept definition (via `Distill.Core.Registry`) most relevant to a
 target/claim expression and its cited proof terms. -/
@@ -204,19 +205,22 @@ partial def planExprProof (env : Environment) (declName : Name) (span : RpcSpan)
       withLCtx lctxClean (← getLocalInstances) do
         let mut varNames : Array String := #[]
         let mut propStrs : Array String := #[]
+        let mut introNames : Array String := #[]
         for fv in cleanFVars do
           let ld ← fv.fvarId!.getDecl
           if ld.type.isSort then continue
+          introNames := introNames.push (toString ld.userName.eraseMacroScopes)
           if ← isProp ld.type then
             propStrs := propStrs.push (← ppExprPlan ld.type)
           else
             varNames := varNames.push (toString ld.userName.eraseMacroScopes)
+        let introTactic := "intro " ++ String.intercalate " " introNames.toList
         let introStep : PlannedStep := {
           idx := startIdx
           action := .introduce varNames propStrs
           sourceMode := .lean
           spans := #[span]
-          rawSource := rawTermStr
+          rawSource := introTactic
         }
         -- Compute expected body goal type from `goalType` (preserving `x ∈ B ∩ A` instead of unfolded `And`)
         let mut expectedBodyTy := goalType
@@ -244,12 +248,13 @@ partial def planExprProof (env : Environment) (declName : Name) (span : RpcSpan)
       let bodyTy ← inferType body'
       let rest ← planExprProof env declName span bodyTy body' (startIdx + 1)
       if isP then
+        let valStr ← ppExprPlan v
         let step : PlannedStep := {
           idx := startIdx
           action := .derive #[claimStr] citedProps citedThm? concept?
           sourceMode := .lean
           spans := #[span]
-          rawSource := rawTermStr
+          rawSource := s!"have {nm} : {claimStr} := {valStr}"
         }
         return #[step] ++ rest
       else
@@ -649,8 +654,13 @@ def planDecl (d : ExtractedDecl) : IO (Array PlannedStep) := do
     let planned ←
       try
         d.ctx.runMetaM {} do
-          -- Peel theorem's own leading binders (matching `declType`) before planning the proof body
-          forallTelescope d.declType fun declFVars bodyType => do
+          -- Peel only explicit/dependent leading binders (matching `renderLeanHeader`) before planning the proof body
+          let rec countExplicitBinders : Expr → Nat
+            | .forallE n _ b _ =>
+              let c := n.eraseMacroScopes; if b.hasLooseBVar 0 || (!c.isAnonymous && c != `a && !n.hasMacroScopes) then 1 + countExplicitBinders b else 0
+            | _ => 0
+          let maxBinders := countExplicitBinders d.declType
+          forallBoundedTelescope d.declType (some maxBinders) fun declFVars bodyType => do
             let applied := mkAppN val declFVars
             let reduced ← whnfHeadPred applied (fun _ => pure false)
             -- Only peel lambdas corresponding to the theorem's own conclusion (e.g. `A ⊆ B`)
