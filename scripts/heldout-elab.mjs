@@ -40,18 +40,28 @@ function splitProofSentences(proof) {
 		.filter((s) => s.length > 0);
 }
 
-const stmt = String(testCase.lean_statement || '').trim();
+let stmt = String(testCase.lean_statement || '').trim();
+// Strip trailing `:= by` or `:=` if the case's lean_statement already includes it
+stmt = stmt.replace(/:=\s*by\s*$/, '').replace(/:=\s*$/, '').trim();
+// If the statement is a bare type (no theorem/lemma/example header), wrap it in `example : ...`
+if (!/^(@\[[^\]]*\]\s*)*(theorem|lemma|example)\b/.test(stmt)) {
+	stmt = `example : ${stmt}`;
+}
 const sentences = splitProofSentences(String(testCase.english_proof || ''));
 const body = sentences.map((s) => `  ${s}`).join('\n');
 
-const leanSource = `import Distill.Definitions.Sets
-import Distill.English
-
-open Distill Distill.English
-
-${stmt} := by
-${body}
-`;
+const headerLines = [
+	'import Distill',
+	'import Distill.Definitions.Sets',
+	'import Distill.English',
+	'',
+	'open Distill Distill.English',
+	''
+];
+const headerEndLine = headerLines.length;
+const stmtLines = `${stmt} := by`.split('\n');
+const stmtEndLine = headerEndLine + stmtLines.length;
+const leanSource = [...headerLines, ...stmtLines, ...sentences.map((s) => `  ${s}`), ''].join('\n');
 
 const tmpFile = path.join(
 	os.tmpdir(),
@@ -92,10 +102,25 @@ if (res.status === 0 && !res.error && !hasSorry) {
 	status = 'FAIL_MATH';
 }
 
+let firstErrorPhase = 'none';
+if (status !== 'PASS') {
+	const m = combined.match(/:(\d+):\d+:\s*error/);
+	if (m) {
+		const ln = Number(m[1]);
+		if (ln <= headerEndLine) firstErrorPhase = 'file_header';
+		else if (ln <= stmtEndLine) firstErrorPhase = 'statement';
+		else if (ln === stmtEndLine + 1) firstErrorPhase = 'first_proof_line';
+		else firstErrorPhase = 'later_line';
+	} else {
+		firstErrorPhase = 'file_header';
+	}
+}
+
 process.stdout.write(
 	JSON.stringify({
 		status,
 		has_sorry: hasSorry,
+		first_error_phase: firstErrorPhase,
 		diagnostics: combined.slice(0, 600)
 	}) + '\n'
 );

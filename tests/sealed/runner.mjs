@@ -271,15 +271,25 @@ function runElaboratorOnCase(command, testCase) {
   });
 
   if (res.error) {
-    return "FAIL_PARSE";
+    return { outcome: "FAIL_PARSE", phase: "file_header" };
   }
 
-  return classifyOutput(
+  const outcome = classifyOutput(
     testCase.expect_valid,
     res.status,
     res.stdout || "",
     res.stderr || ""
   );
+  let phase = "none";
+  try {
+    const parsed = JSON.parse((res.stdout || "").trim());
+    if (parsed && typeof parsed.first_error_phase === "string") {
+      phase = parsed.first_error_phase;
+    }
+  } catch {
+    phase = outcome === "PASS" ? "none" : "file_header";
+  }
+  return { outcome, phase };
 }
 
 function summarizeResults(results) {
@@ -310,7 +320,12 @@ function summarizeResults(results) {
     totals[r.outcome]++;
   }
 
-  return { byCategory, totals };
+  const phases = { file_header: 0, statement: 0, first_proof_line: 0, later_line: 0, none: 0 };
+  for (const r of results) {
+    const ph = r.phase || "none";
+    phases[ph] = (phases[ph] || 0) + 1;
+  }
+  return { byCategory, totals, phases };
 }
 
 function printTable(refCheck, elabMode, summary) {
@@ -366,6 +381,13 @@ function printTable(refCheck, elabMode, summary) {
       String(t.NOT_IMPLEMENTED).padStart(9),
     ].join(" | ")
   );
+  if (summary.phases) {
+    const p = summary.phases;
+    console.log("");
+    console.log(
+      `First-failure phase counts : file_header=${p.file_header} | statement=${p.statement} | first_proof_line=${p.first_proof_line} | later_line=${p.later_line} | none=${p.none}`
+    );
+  }
 }
 
 function main() {
@@ -391,10 +413,10 @@ function main() {
         outcome: "NOT_IMPLEMENTED",
       }));
     } else {
-      outcomes = allCases.map((tc) => ({
-        category: tc.category,
-        outcome: runElaboratorOnCase(elabInfo.command, tc),
-      }));
+      outcomes = allCases.map((tc) => {
+        const r = runElaboratorOnCase(elabInfo.command, tc);
+        return { category: tc.category, outcome: r.outcome, phase: r.phase };
+      });
     }
   }
 
