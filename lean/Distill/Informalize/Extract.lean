@@ -117,7 +117,6 @@ def isContainerTacticKind (k : Name) : Bool :=
   k == ``Lean.Parser.Tactic.case ||
   k == ``Lean.Parser.Tactic.case' ||
   k == ``Lean.Parser.Tactic.cases ||
-  k == ``Lean.Parser.Tactic.induction ||
   k == ``Lean.Parser.Tactic.match
 
 /-- Collect all `ImplicitDetail` `CustomInfo` leaves recorded inside an `InfoTree` subtree. -/

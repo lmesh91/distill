@@ -89,6 +89,35 @@ partial def stmtPropToTerm (p : Syntax) : CommandElabM (TSyntax `term) := do
     let lhs : TSyntax `term := ⟨p[1]⟩
     let rhsT ← stmtPropToTerm p[3]
     `($lhs ∨ $rhsT)
+  else if p.isOfKind ``dpBothAnd then
+    let lhs : TSyntax `term := ⟨p[1]⟩
+    let rhsT ← stmtPropToTerm p[3]
+    `($lhs ∧ $rhsT)
+  else if p.isOfKind ``dpBelongs then
+    let xT : TSyntax `term := ⟨p[0]⟩
+    let sT : TSyntax `term := ⟨p[3]⟩
+    `($xT ∈ $sT)
+  else if p.isOfKind ``dpNotBelongs then
+    let xT : TSyntax `term := ⟨p[0]⟩
+    let sT : TSyntax `term := ⟨p[5]⟩
+    `($xT ∉ $sT)
+  else if p.isOfKind ``dpExistsIn then
+    let xId : Ident := ⟨p[4]⟩
+    let sT : TSyntax `term := ⟨p[6]⟩
+    if p[7].getNumArgs >= 3 then
+      let body ← stmtPropToTerm p[7][2]
+      `(∃ $xId:ident, $xId ∈ $sT ∧ $body)
+    else
+      `(∃ $xId:ident, $xId ∈ $sT)
+  else if p.isOfKind ``dpExistsBelongs then
+    let sT : TSyntax `term := ⟨p[6]⟩
+    let xId := mkIdent `x
+    `(∃ $xId:ident, $xId ∈ $sT)
+  else if p.isOfKind ``dpAndChain then
+    let a : TSyntax `term := ⟨p[0]⟩
+    let b : TSyntax `term := ⟨p[2]⟩
+    let c ← stmtPropToTerm p[5]
+    `($a ∧ $b ∧ $c)
   else if p.isOfKind ``dpTerm then
     return ⟨p[0]⟩
   else

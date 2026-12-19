@@ -135,7 +135,7 @@ scoped syntax (name := dtwWord)
 scoped syntax (name := dpwWord)
   (atomic(ident noWs "-" noWs ident) <|> ident <|> &"of" <|> &"the" <|> &"a" <|> &"an"
    <|> "and" <|> "or" <|> "for" <|> "by" <|> "in" <|> "with" <|> "from" <|> "to"
-   <|> "if" <|> "then" <|> "notation") : distill_phrase_word
+   <|> "if" <|> "then" <|> "notation" <|> "inductive") : distill_phrase_word
 
 /-! ## 2. Variable Lists & Fact Lists (4 rules) -/
 
@@ -171,6 +171,19 @@ scoped syntax (name := dpAnd)
   distill_prop : distill_prop
 scoped syntax (name := dpOr)
   (&"either ")? atomic(term " or ") distill_prop : distill_prop
+scoped syntax (name := dpBothAnd)
+  &"both " term " and " distill_prop : distill_prop
+scoped syntax (name := dpBelongs)
+  atomic(ident &" belongs " "to ") term : distill_prop
+scoped syntax (name := dpNotBelongs)
+  atomic(ident &" does " &"not " &"belong " "to ") term : distill_prop
+scoped syntax (name := dpExistsIn)
+  atomic(&"there " "exists ") (&"an " <|> &"some " <|> &"a ")? (&"element ")? ident " ∈ " term
+  (&" such " &"that " distill_prop)? : distill_prop
+scoped syntax (name := dpExistsBelongs)
+  atomic(&"there " "exists ") (&"an " <|> &"some " <|> &"a ")? &"element " &"belonging " "to " term : distill_prop
+scoped syntax (name := dpAndChain)
+  atomic(term ", " term ", " "and ") distill_prop : distill_prop
 scoped syntax (name := dpTerm) (priority := low) term (" holds")? : distill_prop
 
 /-! ## 4. Justifications (1 rule) -/
@@ -262,15 +275,21 @@ scoped syntax (name := ddMarker)
    <|> atomic(&"Symmetrically" ", ") <|> atomic(&"Indeed" ", ") <|> atomic(&"In " &"particular" ", ")
    <|> atomic(&"Now ")
    <|> atomic(&"Case " num ": ")
+   <|> atomic(&"Base " &"case" (":" <|> ", "))
+   <|> atomic(&"In " &"the " &"base " &"case" ", ")
+   <|> atomic(&"Inductive " &"step" (":" <|> ", "))
+   <|> atomic(&"In " &"the " &"inductive " &"step" ", ")
+   <|> atomic(&"In " (&"either " <|> &"both ") (&"case" <|> &"cases") (", ")?)
+   <|> atomic(&"In " &"the " (&"first " <|> &"second " <|> &"other ") &"case" ", ")
    <|> atomic(&"For " &"the " (&"forward " <|> &"reverse " <|> &"opposite " <|> &"second " <|> &"first ")
         (&"inclusion" <|> &"direction") ", ")
    <|> atomic(&"For " &"the " (&"converse" <|> &"second") ", ")) : distill_discourse
 
 scoped syntax (name := ddToShow)
-  &"To " (&"show " <|> &"prove ") distill_prop ", " : distill_discourse
+  &"To " (&"show " <|> &"prove ") (distill_prop <|> distill_phrase_word+) ", " : distill_discourse
 
 scoped syntax (name := ddByReason)
-  (&"By " <|> "by ") ((&"the ")? &"definition " &"of ")? distill_phrase_word+ ", " : distill_discourse
+  (&"By " <|> "by ") ((&"the ")? &"definition " &"of ")? distill_phrase_word+ (", ")? : distill_discourse
 
 /-! ## 7. Compositional Core Clauses (6 families) -/
 
@@ -290,8 +309,8 @@ scoped syntax (name := damForContra) atomic("for " &"contradiction ") : distill_
 scoped syntax (name := dcLetMem)
   (&"Let " <|> &"let " <|> &"Take " <|> &"take " <|> &"Pick " <|> &"pick "
    <|> &"Fix " <|> &"fix " <|> &"Choose " <|> &"choose ")
-  (&"an " <|> &"any ")? (&"arbitrary " <|> &"any ")?
-  (&"element ")? ident " ∈ " term : distill_clause
+  (atomic(&"such " &"a " &"witness ") <|> ((&"an " <|> &"any ")? (&"arbitrary " <|> &"any ")? (&"element ")?))
+  ident " ∈ " term : distill_clause
 
 scoped syntax (name := dcLetVar)
   (&"Let " <|> &"let " <|> &"Take " <|> &"take " <|> &"Pick " <|> &"pick "
@@ -305,7 +324,7 @@ scoped syntax (name := dcAssume)
 
 -- (c) Reduce goal / split: `It suffices to show [that] P`, `We show/prove/apply <target>`
 scoped syntax (name := dcSuffices)
-  (&"It " <|> &"it ") &"suffices " "to " (&"show " <|> &"establish ") (&"that ")?
+  (&"It " <|> &"it ") &"suffices " "to " (&"show " <|> &"prove " <|> &"establish ") (&"that ")?
   distill_prop : distill_clause
 
 scoped syntax (name := dcSplitGoal)
@@ -314,7 +333,7 @@ scoped syntax (name := dcSplitGoal)
 
 -- (d) Cases & conditional branches
 scoped syntax (name := dcIfThen)
-  (&"If " <|> "if ") (&"instead ")? distill_prop ", " ("then ")? distill_subclause : distill_clause
+  (&"If " <|> "if ") (&"instead ")? distill_prop ", " ("then ")? distill_discourse* distill_subclause : distill_clause
 
 scoped syntax (name := dcOtherwise)
   (&"Otherwise" <|> &"otherwise") (", ")? distill_subclause : distill_clause
@@ -325,11 +344,11 @@ scoped syntax (name := dcEitherCase)
 
 -- (e) Justified forward claim: `Because/Since/From <facts>, [verb] <prop> [<reason>]`
 scoped syntax (name := dcClaim)
-  (&"Because " <|> &"because " <|> &"Since " <|> &"since " <|> &"From " <|> &"from ")
+  (&"Because " <|> &"because " <|> &"Since " <|> &"since " <|> &"From " <|> &"from " <|> &"Combining " <|> &"combining " <|> atomic(&"Together " "with ") <|> atomic(&"together " "with "))
   notFollowedBy(ident &"was ")
   distill_fact_list (", ")?
   (("we " (&"also " <|> &"immediately " <|> &"certainly " <|> &"must ")?
-      (&"have " <|> &"get " <|> &"obtain " <|> &"conclude " <|> &"deduce ") (&"that ")?)
+      (&"have " <|> &"get " <|> &"obtain " <|> &"conclude " <|> &"deduce " <|> &"know " <|> &"see " <|> &"find ") (&"that ")?)
    <|> (&"it " &"follows " (&"immediately ")? (&"that ")?)
    <|> (&"this " (&"gives " <|> &"yields "))
    <|> ("gives " <|> "yields "))?
@@ -348,7 +367,27 @@ scoped syntax (name := dcConclude)
           (&"have " <|> &"conclude " <|> &"obtain " <|> &"get " <|> &"know ") (&"that ")?)
     <|> ("we " (&"also " <|> &"immediately " <|> &"certainly ")?
           (&"have " <|> &"conclude " <|> &"obtain " <|> &"get ") (&"that ")?)) (", ")?)
+  (&"again " <|> &"certainly " <|> &"clearly " <|> &"immediately ")?
   distill_prop (distill_reason)? : distill_clause
+
+-- (g) Induction, reflexivity, equational rewriting, and explicit case-split clauses
+scoped syntax (name := dcInduction)
+  (atomic(&"We " (&"proceed " <|> &"prove " &"this ")? "by ") <|> atomic(&"Proceed " "by ") <|> "By " <|> "by ")
+  &"induction " &"on " ident : distill_clause
+
+scoped syntax (name := dcReflexivity)
+  (atomic((&"This " <|> &"this ") (&"holds " <|> &"follows ")? "by ") <|> "By " <|> "by ")
+  &"reflexivity" : distill_clause
+
+scoped syntax (name := dcRewrite)
+  (&"Rewriting " <|> &"rewriting " <|> atomic(&"By " &"rewriting "))
+  ("by " <|> "with " <|> &"using ") distill_phrase_word+ (", " distill_subclause)? : distill_clause
+
+scoped syntax (name := dcDone)
+  (&"We " <|> &"we ") &"are " &"done" : distill_clause
+
+scoped syntax (name := dcCasesExist)
+  (atomic(&"There " &"are " &"two " &"cases") <|> atomic(&"We " &"split " "into " &"cases")) : distill_clause
 
 scoped syntax (name := dcContradiction)
   (&"Contradiction"
@@ -368,10 +407,12 @@ scoped syntax (name := dscBareClaim) (priority := low)
   distill_prop (distill_reason)? : distill_subclause
 
 scoped syntax (name := dlSemi) "; " : distill_link
+scoped syntax (name := dlColon) ": " : distill_link
 scoped syntax (name := dlConseq)
-  (atomic(", " (&"so " <|> &"hence " <|> &"thus " <|> &"whence "
-                <|> &"giving " <|> &"yielding " <|> &"proving " <|> &"showing "))
-   <|> " so ") : distill_link
+  ((atomic(", " (&"so " <|> &"hence " <|> &"thus " <|> &"whence "
+                 <|> &"giving " <|> &"yielding " <|> &"proving " <|> &"showing "))
+    <|> " so ")
+   (&"again " <|> &"certainly " <|> &"clearly " <|> &"immediately ")?) : distill_link
 scoped syntax (name := dlAnd)
   atomic((", ")? "and " (&"therefore " <|> &"thus " <|> &"hence ")?) : distill_link
 scoped syntax (name := dlWhichMeans)
@@ -385,7 +426,7 @@ scoped syntax (name := dtSentencePrefixed) (priority := low)
   lookahead(
     &"First" <|> &"Second" <|> &"Third" <|> &"Next" <|> &"Now" <|> &"Finally"
     <|> &"Conversely" <|> &"Similarly" <|> &"Likewise" <|> &"Symmetrically"
-    <|> &"Indeed" <|> &"In" <|> &"For" <|> &"Case" <|> &"To" <|> &"By" <|> "by" <|> "("
+    <|> &"Indeed" <|> &"In" <|> &"For" <|> &"Case" <|> &"Base" <|> &"Inductive" <|> &"To" <|> &"By" <|> "by" <|> "("
   )
   distill_discourse+ distill_subclause (distill_link distill_subclause)* distillPeriod : tactic
 
@@ -395,10 +436,10 @@ scoped syntax (name := dtSentence) (priority := low)
     <|> &"Suppose" <|> &"suppose" <|> &"Assume" <|> &"assume"
     <|> &"We" <|> &"we" <|> &"It" <|> &"it"
     <|> &"If" <|> "if" <|> &"Otherwise" <|> &"otherwise" <|> &"Either"
-    <|> &"Since" <|> &"since" <|> &"Because" <|> &"because" <|> &"From" <|> &"from"
+    <|> &"Since" <|> &"since" <|> &"Because" <|> &"because" <|> &"From" <|> &"from" <|> &"Combining" <|> &"combining" <|> &"Together" <|> &"together"
     <|> &"Then" <|> &"then" <|> &"Thus" <|> &"thus" <|> &"So" <|> &"so"
     <|> &"Hence" <|> &"hence" <|> &"Therefore" <|> &"therefore" <|> &"Consequently" <|> &"consequently"
-    <|> &"This" <|> &"this" <|> &"Contradiction"
+    <|> &"This" <|> &"this" <|> &"Contradiction" <|> &"Proceed" <|> &"Rewriting" <|> &"rewriting" <|> &"There" <|> "By" <|> "by"
   )
   distill_clause (distill_link distill_subclause)* distillPeriod : tactic
 

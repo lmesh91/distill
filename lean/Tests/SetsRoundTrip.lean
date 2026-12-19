@@ -157,16 +157,50 @@ distill lemma my add zero
 proof
   rfl
 
+distill lemma zero add left
+  Let n be a my nat.
+  Then my_nat.zero ⊞ n = n.
+proof
+  By induction on n.
+  Base case: This holds by reflexivity.
+  Inductive step: Rewriting by my_add.
+  Rewriting by the inductive hypothesis.
+  This holds by reflexivity.
+
+distill lemma add assoc
+  Let a, b, and c be my nats.
+  Then (a ⊞ b) ⊞ c = a ⊞ (b ⊞ c).
+proof
+  By induction on c.
+  Base case: This holds by reflexivity.
+  Inductive step: Rewriting by my_add.
+  Rewriting by the inductive hypothesis.
+  This holds by reflexivity.
+
 end IndRT
 "
   let (indTrees, indMsgs) ← liftIO <| elabWithEnv env indSrc "IndRT.lean"
   if indMsgs.hasErrors then
     let errs := String.intercalate "\n  " (← liftIO <| indMsgs.toList.filter (·.severity == .error) |>.mapM (·.toString))
-    throwError "[IndRT] distill inductive + recursive def + lemma failed:\n  {errs}"
+    throwError "[IndRT] distill inductive + recursive def + NNG lemmas failed:\n  {errs}"
   let indInsp ← liftIO <| Distill.inspectTrees indTrees
   if !indInsp.notations.any (fun n => n.symbol == "⊞" && n.latex == "#1 \\boxplus #2" && n.isTemplate) then
     throwError "[IndRT] Missing custom LaTeX template notation for ⊞"
-  IO.println "  [PASS] distill inductive + recursive distill def + custom LaTeX template (#1 \\boxplus #2) verified"
+  -- Verify the generated Lean view of the NNG induction proofs compiles cleanly on its own!
+  let nngLeanDecls := indInsp.declarations.toList.map fun d =>
+    let hdr := ((d.leanHeader?.getD "").replace "@[distill_name " "-- @[distill_name ").replace "IndRT." ""
+    if d.role == "definition" || d.role == "structure" || d.role == "inductive" then
+      hdr
+    else
+      let stepLines := d.steps.toList.filterMap (·.leanSource?) |>.map (fun s =>
+        String.intercalate "\n" (s.splitOn "\n" |>.map fun l => s!"  {l.trimAscii.toString}"))
+      s!"{hdr}\n" ++ String.intercalate "\n" stepLines
+  let nngLean := "namespace IndLeanRT\n\n" ++ String.intercalate "\n\n" nngLeanDecls ++ "\n\nend IndLeanRT\n"
+  let (_, nngLeanMsgs) ← liftIO <| elabWithEnv env nngLean "IndLeanRT.lean"
+  if nngLeanMsgs.hasErrors then
+    let errs := String.intercalate "\n  " (← liftIO <| nngLeanMsgs.toList.filter (·.severity == .error) |>.mapM (·.toString))
+    throwError "[IndLeanRT] Generated Lean view for NNG induction proofs failed to compile!\n--- Generated Lean ---\n{nngLean}\n--- Errors ---\n  {errs}"
+  IO.println "  [PASS] distill inductive + recursive distill def + custom LaTeX template (#1 \\boxplus #2) + NNG induction Lean round-trip verified"
   IO.println "ALL SETS ROUND-TRIP & DECLARATION ACCEPTANCE TESTS PASSED"
 
 end Distill.Tests.SetsRoundTrip

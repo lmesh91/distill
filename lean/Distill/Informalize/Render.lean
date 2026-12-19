@@ -439,7 +439,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     | none => "term"
 
   match pstep.action with
-  | .englishRaw raw isDefSuff =>
+  | .englishRaw raw _isDefSuff =>
     let (uiText, leanEquiv?, kind) ←
       match pstep.primaryStep? with
       | some step =>
@@ -460,7 +460,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
         let introOnly := if targetUnchanged then #[] else introduced.filter (fun d => d.value?.isNone)
         -- Build Lean view directly from recorded `RecordedLeanTactic` info-tree data (no guessing!)
         let leanEq? : Option String :=
-          if isDefSuff || step.recordedLeanTactics.isEmpty then none
+          if step.recordedLeanTactics.isEmpty then none
           else some (String.intercalate "\n" step.recordedLeanTactics.toList)
         let ui ← try ciBefore.runMetaM lctxBefore (renderEnglishStepRichText raw)
                  catch _ => pure #[.text raw]
@@ -504,6 +504,46 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       implicitDetails := pstep.implicitDetails
     }
 
+  | .induction varName =>
+    let uiText : RichText := #[.text "By induction on ", .math varName, .text "."]
+    let engSrc := s!"By induction on {varName}."
+    let anchor := computeAnchorHash "induction" engSrc goalFingerprint
+    return {
+      id := stepId
+      anchorHash := anchor
+      kind := "induction"
+      text := uiText
+      leanSpans := pstep.spans
+      nestingDepth := depth
+      tactic? := some pstep.rawSource
+      sourceMode := .lean
+      englishSource? := some engSrc
+      leanSource? := some pstep.rawSource
+      children := allChildren
+      hasExpansion := !allChildren.isEmpty
+      implicitDetails := pstep.implicitDetails
+    }
+  | .rewrite ruleName afterTarget =>
+    let uiText : RichText :=
+      if afterTarget.isEmpty then #[.text s!"Rewriting by {ruleName}."]
+      else #[.text s!"Rewriting by {ruleName}, it suffices to show ", .math afterTarget, .text "."]
+    let engSrc := s!"Rewriting by {ruleName}."
+    let anchor := computeAnchorHash "rewrite" engSrc goalFingerprint
+    return {
+      id := stepId
+      anchorHash := anchor
+      kind := "rewrite"
+      text := uiText
+      leanSpans := pstep.spans
+      nestingDepth := depth
+      tactic? := some pstep.rawSource
+      sourceMode := .lean
+      englishSource? := some engSrc
+      leanSource? := some pstep.rawSource
+      children := allChildren
+      hasExpansion := !allChildren.isEmpty
+      implicitDetails := pstep.implicitDetails
+    }
   | .branchContainer label =>
     let prefixWord := if pstep.idx == 0 then "First, we show that " else "Next, we show that "
     let uiText : RichText :=

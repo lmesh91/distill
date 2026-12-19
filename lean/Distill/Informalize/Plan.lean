@@ -105,6 +105,8 @@ inductive PlannedAction where
   | conclude (targetStr : String) (citedProps : Array String)
       (citedThm? : Option (Name × String)) (concept? : Option (Name × String)) (isRefl : Bool)
       (isAssumption : Bool := false) (isProjection : Bool := false)
+  | induction (varName : String)
+  | rewrite (ruleName : String) (afterTarget : String)
   | branchContainer (label : String)
   | opaqueStep (raw : String) (beforeTarget : String) (afterTarget : String)
 
@@ -278,6 +280,42 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
   let lctxAfter := goalAfterDecl?.map (·.lctx) |>.getD lctxBefore
 
   -- 1. English-authored step: detect definitional `suffices` semantically via `isDefEq`
+  if step.stxKind == ``Lean.Parser.Tactic.induction then
+    let words := raw.splitOn " " |>.filter (fun w => !w.isEmpty)
+    let varName := words[1]?.getD "n"
+    let plannedChildren ← step.children.foldlM (init := #[]) fun acc c => do
+      return acc ++ (← planStep declName c)
+    return #[{
+      idx := step.idx
+      action := .induction varName
+      sourceMode := .lean
+      spans := #[step.span]
+      rawSource := raw
+      primaryStep? := some step
+      implicitDetails := step.implicitDetails
+      children := plannedChildren
+    }]
+  if step.stxKind == ``Lean.Parser.Tactic.rwSeq then
+    let afterTarget ← match step.goalsAfter.head? with
+      | some gA =>
+        match step.mctxAfter.findDecl? gA with
+        | some mdA =>
+          try step.ctx.runMetaM mdA.lctx (ppExprPlan mdA.type) catch _ => pure ""
+        | none => pure ""
+      | none => pure ""
+    let inner := match raw.splitOn "[" with
+      | _ :: rest :: _ => ((rest.splitOn "]").headD "").trimAscii.toString
+      | _ => raw
+    let ruleName := if inner.isEmpty then "the equality" else inner
+    return #[{
+      idx := step.idx
+      action := .rewrite ruleName afterTarget
+      sourceMode := .lean
+      spans := #[step.span]
+      rawSource := raw
+      primaryStep? := some step
+      implicitDetails := step.implicitDetails
+    }]
   if step.sourceMode == .english then
     let isDefSuff ←
       if step.goalsBefore.length == step.goalsAfter.length && step.goalsAfter.length > 0 then

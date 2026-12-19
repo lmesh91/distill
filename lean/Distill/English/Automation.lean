@@ -541,6 +541,38 @@ where
         catch _ => pure ()
         restoreState s
       let tgtWhnf ← whnf target
+      if h : fuel > 0 then if tgtWhnf.isAppOfArity ``And 2 then
+        let lhs := tgtWhnf.appFn!.appArg!
+        let rhs := tgtWhnf.appArg!
+        let s ← saveState
+        try
+          let mL ← mkFreshExprMVar lhs
+          let mR ← mkFreshExprMVar rhs
+          let okL ← tryDirectProof factExprs .none mL.mvarId! (fuel - 1)
+          let okR ← tryDirectProof factExprs .none mR.mvarId! (fuel - 1)
+          if okL && okR then
+            let cand ← mkAppM ``And.intro #[← instantiateMVars mL, ← instantiateMVars mR]
+            if !cand.hasExprMVar then
+              g.assign cand
+              return true
+        catch _ => pure ()
+        restoreState s
+      if _h : fuel > 0 then if tgtWhnf.isAppOfArity ``Or 2 then
+        let lhs := tgtWhnf.appFn!.appArg!
+        let rhs := tgtWhnf.appArg!
+        for (ctor, side) in [(``Or.inl, lhs), (``Or.inr, rhs)] do
+          let s ← saveState
+          try
+            let mS ← mkFreshExprMVar side
+            if ← tryDirectProof factExprs .none mS.mvarId! (fuel - 1) then
+              let cand ← mkAppM ctor #[← instantiateMVars mS]
+              if ← isDefEq (← inferType cand) target then
+                let cand ← instantiateMVars cand
+                if !cand.hasExprMVar then
+                  g.assign cand
+                  return true
+          catch _ => pure ()
+          restoreState s
       if tgtWhnf.isAppOfArity ``Exists 2 then
         let lctx ← getLCtx
         for decl in lctx.decls.toList.reverse.filterMap id do
