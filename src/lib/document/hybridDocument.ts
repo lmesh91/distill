@@ -611,30 +611,25 @@ export function reconcileInspection(
 					let leanLines: string[] | null = null;
 					let englishLines: string[] | null = null;
 
-					if (!isUnresolved) {
-						if (origin === 'english') {
-							const leanSources = g.items
-								.map((m) => m.leanSource)
-								.filter((ls): ls is string => typeof ls === 'string' && ls.trim().length > 0);
-							if (leanSources.length > 0) {
-								// Recorded Lean tactics form a flat `by` sequence; use canonical 2-space
-								// Lean tactic indentation so English sub-clause indentation never breaks Lean layout.
-								leanLines = leanSources.flatMap((ls) =>
-									ls.split('\n').map((l) => `  ${l.trim()}`)
-								);
-							} else {
-								// Definitional suffices or post-close restatement with no Lean tactic recorded
-								leanLines = [];
-							}
-						} else {
-							const engSources = g.items
-								.map((m) => m.englishSource)
-								.filter((es): es is string => typeof es === 'string' && es.trim().length > 0);
-							if (engSources.length > 0) {
-								englishLines = engSources.flatMap((es) =>
-									es.split('\n').map((l) => `${indent}${l.trim()}`)
-								);
-							}
+					if (origin === 'english') {
+						const leanSources = g.items
+							.map((m) => m.leanSource)
+							.filter((ls): ls is string => typeof ls === 'string' && ls.trim().length > 0);
+						if (leanSources.length > 0) {
+							leanLines = leanSources.flatMap((ls) =>
+								ls.split('\n').map((l) => `  ${l.trim()}`)
+							);
+						} else if (!isUnresolved) {
+							leanLines = [];
+						}
+					} else if (!isUnresolved) {
+						const engSources = g.items
+							.map((m) => m.englishSource)
+							.filter((es): es is string => typeof es === 'string' && es.trim().length > 0);
+						if (engSources.length > 0) {
+							englishLines = engSources.flatMap((es) =>
+								es.split('\n').map((l) => `${indent}${l.trim()}`)
+							);
 						}
 					}
 
@@ -803,7 +798,9 @@ export function projectView(doc: HybridDocument, view: StepLanguage): ProjectedV
 				const snippet = (st.rawLines[0] ?? '').trim();
 				stepLines =
 					view === 'lean'
-						? [`${st.indent}-- [unresolved] ${snippet}`]
+						? st.leanLines && st.leanLines.length > 0
+							? st.leanLines
+							: [`${st.indent}sorry -- [unresolved] ${snippet}`]
 						: [`${st.indent}⋯ [unresolved] ${snippet}`];
 			} else if (view === 'english') {
 				stepLines =

@@ -443,7 +443,8 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 					callbacks.onleanviewstatus?.('checking');
 				} else {
 					const hasErr = leanViewDiags.some((d) => d.severity === 1);
-					callbacks.onleanviewstatus?.(hasErr ? 'error' : 'verified');
+					const hasSorry = leanViewDiags.some((d) => d.severity === 2 && d.message.includes("uses 'sorry'"));
+					callbacks.onleanviewstatus?.(hasErr ? 'error' : hasSorry ? 'idle' : 'verified');
 				}
 			}
 		}

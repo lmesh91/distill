@@ -150,46 +150,6 @@ private def findLocalMatch (target : Expr) : MetaM (Option (Expr × Array FVarId
         return some (pf, #[decl.fvarId])
   return none
 
-/-- Resolve a cited fact `stx` in the current goal's local context.
-Throws a clear mathematical error if the fact is absent or cannot be justified from local hypotheses. -/
-def resolveCitedFact (stx : Syntax) (allowRfl : Bool := true) : TacticM ResolvedFact := withMainContext do
-  let prop ← Term.elabTermEnsuringType stx (some (mkSort Level.zero))
-  let mut matched? ← findLocalMatch prop
-  -- Also allow resolving a conjunction `P ∧ Q` (or definitionally `And` predicate like `x ∈ A ∩ B`
-  -- or `Bijective f`) when both conjuncts are individually established in the local context.
-  if matched?.isNone then
-    let s ← saveState
-    try
-      let propWhnf ← whnf prop
-      if propWhnf.isAppOfArity ``And 2 then
-        let lhs := propWhnf.appFn!.appArg!
-        let rhs := propWhnf.appArg!
-        if let some (pfL, fvsL) ← findLocalMatch lhs then
-          if let some (pfR, fvsR) ← findLocalMatch rhs then
-            let conj ← mkAppM ``And.intro #[pfL, pfR]
-            if ← isDefEq (← inferType conj) prop then
-              matched? := some (conj, fvsL ++ fvsR)
-    catch _ =>
-      restoreState s
-  Term.synthesizeSyntheticMVarsNoPostponing
-  let prop ← instantiateMVars prop
-  if let some (pf, fvs) := matched? then
-    return { stx, prop, proof := (← instantiateMVars pf), fvarIds := fvs }
-  if allowRfl then
-    if let some pf ← trySynthRfl prop then
-      return { stx, prop, proof := pf, fvarIds := #[] }
-  throwErrorAt stx "cited fact '{← ppExpr prop}' is not established in the current proof context"
-where
-  trySynthRfl (prop : Expr) : MetaM (Option Expr) := do
-    let s ← saveState
-    try
-      let m ← mkFreshExprMVar prop
-      m.mvarId!.refl
-      let pf ← instantiateMVars m
-      return some pf
-    catch _ =>
-      restoreState s
-      return none
 
 /-- Resolve a phrase via `Distill.Core.Registry` first, then Lean's environment,
 recording hover info in `InfoTree`. Completely domain-agnostic. -/
@@ -817,5 +777,36 @@ where
       if !isRelevant then
         logWarningAt rStx
           m!"cited definition '{declName}' was not used to justify '{← ppExpr claimType}'"
+
+/-- Resolve a cited fact `stx` in the current goal's local context, falling back to
+bounded automation over the current context when the fact is not syntactically present. -/
+def resolveCitedFact (stx : Syntax) : TacticM ResolvedFact := withMainContext do
+  let prop ← Term.elabTermEnsuringType stx (some (mkSort Level.zero))
+  let mut matched? ← findLocalMatch prop
+  if matched?.isNone then
+    let s ← saveState
+    try
+      let propWhnf ← whnf prop
+      if propWhnf.isAppOfArity ``And 2 then
+        if let some (pfL, fvsL) ← findLocalMatch propWhnf.appFn!.appArg! then
+          if let some (pfR, fvsR) ← findLocalMatch propWhnf.appArg! then
+            let conj ← mkAppM ``And.intro #[pfL, pfR]
+            if ← isDefEq (← inferType conj) prop then
+              matched? := some (conj, fvsL ++ fvsR)
+    catch _ => restoreState s
+  Term.synthesizeSyntheticMVarsNoPostponing
+  let prop ← instantiateMVars prop
+  if let some (pf, fvs) := matched? then
+    return { stx, prop, proof := (← instantiateMVars pf), fvarIds := fvs }
+  let s ← saveState
+  try
+    let m ← mkFreshExprSyntheticOpaqueMVar prop
+    let (pf, _) ← runDeterministicCloser #[] .none m.mvarId!
+    let pf ← instantiateMVars pf
+    if !pf.hasExprMVar && !pf.hasSorry then
+      return { stx, prop, proof := pf, fvarIds := #[] }
+    restoreState s
+  catch _ => restoreState s
+  throwErrorAt stx "cited fact '{← ppExpr prop}' is not established in the current proof context"
 
 end Distill.English

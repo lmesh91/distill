@@ -518,6 +518,59 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
     let es ← arrowErrs.mapM (·.toString)
     throwError s!"FAIL R8.2 arrow + restate Suppose failed with errors: {es}"
 
+  -- === Round 9 Regression Checks: Auto-intro hyps, cited-fact bounded automation, existential scope, Lean proof holes ===
+  -- 9.1 Existential scope ends before "and there exists..." while keeping `∃ x, P x ∧ Q x` scoped
+  let exScopeSrc := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "theorem r9_ex_conj {α : Type} (A B : Set α) (a b : α) (ha : a ∈ A) (hb : b ∈ B) :",
+    "    (∃ x, x ∈ A) ∧ (∃ y, y ∈ B) := by",
+    "  Then there exists x such that x ∈ A and there exists y such that y ∈ B.",
+    "theorem r9_ex_scoped {α : Type} (A B : Set α) (a : α) (ha : a ∈ A) (hb : a ∈ B) :",
+    "    ∃ x, x ∈ A ∧ x ∈ B := by",
+    "  Then there exists x such that x ∈ A and x ∈ B."
+  ]
+  let (_, exScopeMsgs) ← elabAndInspect exScopeSrc "r9_ex_scope.lean"
+  let exScopeErrs := exScopeMsgs.toList.filter (·.severity == .error)
+  if !exScopeErrs.isEmpty then
+    let es ← exScopeErrs.mapM (·.toString)
+    throwError s!"FAIL R9.1 existential scope tests failed: {es}"
+
+  -- 9.2 Cited fact not literally in context succeeds via bounded automation when provable, fails when unprovable
+  let citedAutoSrc := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "theorem r9_cited_auto {α : Type} (A B C : Set α) (h1 : A ⊆ B) (h2 : B ⊆ C) : A ⊆ C := by",
+    "  Let x ∈ A.",
+    "  Since x ∈ B, we have x ∈ C."
+  ]
+  let (_, citedAutoMsgs) ← elabAndInspect citedAutoSrc "r9_cited_auto.lean"
+  let citedAutoErrs := citedAutoMsgs.toList.filter (·.severity == .error)
+  if !citedAutoErrs.isEmpty then
+    let es ← citedAutoErrs.mapM (·.toString)
+    throwError s!"FAIL R9.2 provable cited fact failed: {es}"
+  mustFail "r9_false_cited_fact"
+    "open Distill Distill.English\ntheorem r9_false_cite {α : Type} (A B D : Set α) (h : A ⊆ B) : A ⊆ D := by\n  Let x ∈ A.\n  Since x ∈ D, we have x ∈ D."
+
+  -- 9.3 Auto-intro statement hypotheses preserves `¬ P` / `P → False` for contradiction proofs
+  let autoIntroNegSrc := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "example : ∀ {α : Type} (A B : Set α), A ⊆ B → ¬ (∃ x, x ∈ A ∧ x ∉ B) := by",
+    "  Suppose for contradiction that there exists x such that x ∈ A and x ∉ B.",
+    "  Then x ∈ B.",
+    "  This is a contradiction."
+  ]
+  let (_, autoNegMsgs) ← elabAndInspect autoIntroNegSrc "r9_auto_neg.lean"
+  let autoNegErrs := autoNegMsgs.toList.filter (·.severity == .error)
+  if !autoNegErrs.isEmpty then
+    let es ← autoNegErrs.mapM (·.toString)
+    throwError s!"FAIL R9.3 auto-intro broke negation/contradiction proof: {es}"
+
+  -- 9.4 Admitted intro & claim emit real Lean proof holes (`:= by sorry`), never bare comments
+  if let some decl := recIntroInsp.declarations[0]? then
+    let hasHaveSorry := decl.steps.any (fun st => st.admitted && hasSub (st.leanSource?.getD "") ":= by sorry -- admitted")
+    if !hasHaveSorry then
+      let dbg := decl.steps.map (fun st => (st.admitted, st.leanSource?.getD ""))
+      throwError s!"FAIL R9.4 expected admitted intro step with ':= by sorry -- admitted', got: {dbg}"
+
   IO.println "ADVERSARIAL SOUNDNESS REGRESSION PASSED: all false claims rejected and Round 1 + Round 2 + Round 3 regressions verified!"
 
 end Distill.Tests.AdversarialRegression

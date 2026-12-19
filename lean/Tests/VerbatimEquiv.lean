@@ -58,11 +58,11 @@ proof
   Since x ∈ A, x ∈ A.
 
 -- 3. Condition 4a: Cited fact that is absent or false is an ERROR
-/-- error: cited fact 'x ∈ B' is not established in the current proof context -/
+/-- error: cited fact 'x ∈ C' is not established in the current proof context -/
 #guard_msgs in
-theorem absent_fact_rejected {A B : Set α} (h : A ⊆ B) : A ⊆ B := by
+theorem absent_fact_rejected {A B C : Set α} (h : A ⊆ B) : A ⊆ B := by
   Let x ∈ A.
-  Because x ∈ B, we have that x ∈ B.
+  Because x ∈ C, we have that x ∈ B.
 
 -- 4. Condition 4b: Cited fact that is present in context but unused emits a WARNING
 /-- warning: cited fact 'C ⊆ B' was not used to justify 'x ∈ A' -/

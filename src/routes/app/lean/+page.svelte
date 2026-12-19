@@ -215,9 +215,12 @@ open Distill Distill.English
 	);
 	const leanViewVerified = $derived(
 		leanViewErrorCount === 0 &&
+			!hasAdmittedStep &&
 			leanViewStatus === 'verified' &&
 			hybrid.structuredFromLean &&
-			hybrid.declarations.length > 0
+			hybrid.declarations.length > 0 &&
+			!leanProj.text.includes('sorry -- admitted') &&
+			!leanProj.text.includes('sorry -- [unresolved]')
 	);
 
 	// Document view status (strictly reflects the hybrid/English document's own verification)
@@ -519,8 +522,10 @@ open Distill Distill.English
 			hybrid.structuredFromLean &&
 			hybrid.declarations.length > 0 &&
 			(leanStatus === 'Done' || leanStatus === 'Ready') &&
+			!hasAdmittedStep &&
 			!leanText.includes('-- [translating]') &&
-			!leanText.includes('-- [unresolved]');
+			!leanText.includes('sorry -- admitted') &&
+			!leanText.includes('sorry -- [unresolved]');
 
 		clearTimeout(leanViewTimer);
 		if (!editorRef || !ready) {
