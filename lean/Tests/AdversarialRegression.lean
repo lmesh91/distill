@@ -1705,9 +1705,10 @@ set_option Elab.async false in
   ]
   let (i6f9Insp, i6f9Msgs) ← elabAndInspect i6f9Src "i6_f9.lean"
   if i6f9Msgs.hasErrors then throwError "[Iter6 F9] i6_f9 failed to elaborate"
-  let i6FunextEng := (i6f9Insp.declarations.find? (·.declName == "i6_funext") |>.get!).steps[0]!.englishSource?.getD ""
-  if hasSub i6FunextEng "by funext" || !hasSub i6FunextEng "Let x." then
-    throwError s!"[Iter6 F8b] funext rendered as '{i6FunextEng}' instead of 'Let x.'"
+  let i6FunextSt := (i6f9Insp.declarations.find? (·.declName == "i6_funext") |>.get!).steps[0]!
+  let i6FunextEng := i6FunextSt.englishSource?.getD ""
+  if i6FunextSt.kind != "opaque" || !hasSub i6FunextEng "by funext" || !hasSub i6FunextEng "Goal before:" then
+    throwError s!"[Iter6 F8b] funext did not render honest opaque fallback: '{i6FunextEng}'"
   let i6IffSteps := (i6f9Insp.declarations.find? (·.declName == "i6_iff_term") |>.get!).steps
   if i6IffSteps.isEmpty || i6IffSteps[0]!.kind != "opaque" || !hasSub (i6IffSteps[0]!.englishSource?.getD "") "no English explanation is available" then
     throwError s!"[Iter6 F9a] term-mode Iff.intro did not render honest opaque fallback: {i6IffSteps.map (fun s => (s.kind, s.englishSource?))}"
@@ -2090,5 +2091,90 @@ set_option Elab.async false in
     throwError s!"[NI3 F4] Missing space before definition atom in UI text: '{ni3f4Ui}'"
 
   IO.println "NARROWED SCOPE ADVERSARIAL ITERATION 3 REGRESSION PASSED (F1-F4)!"
+
+  -- ============================================================================
+  -- NARROWED SCOPE ADVERSARIAL ITERATION 4 REGRESSIONS (F1-F5)
+  -- ============================================================================
+
+  -- NI4 F1: `funext` tactic falls back honestly to opaque (not `Let $x$.`)
+  let ni4f1Src := String.intercalate "\n" [
+    "theorem ni4_funext_tac (f g : Nat → Nat) (h : ∀ n, f n = g n) : f = g := by",
+    "  funext x",
+    "  exact h x"
+  ]
+  let (ni4f1Insp, ni4f1Msgs, _) ← elabAndInspect ni4f1Src "ni4_f1.lean"
+  if ni4f1Msgs.hasErrors then throwError "[NI4 F1] ni4_funext_tac failed"
+  let ni4f1St := (ni4f1Insp.declarations[0]!).steps[0]!
+  if ni4f1St.kind != "opaque" || !hasSub (spanTxt ni4f1St.text) "funext" then
+    throwError s!"[NI4 F1] funext tactic should be opaque, got kind={ni4f1St.kind}, ui='{spanTxt ni4f1St.text}'"
+
+  -- NI4 F2: Nested `have ... := by` tactic block round-trips Lean -> English -> Lean cleanly (0 errors, 0 warnings)
+  let ni4f2Src := String.intercalate "\n" [
+    "open Distill Distill.Set",
+    "theorem ni4_nested_have {α : Type} (A B C : Set α) (h1 : A ⊆ B) (h2 : B ⊆ C) : A ⊆ C := by",
+    "  intro x hx",
+    "  have hC : x ∈ C := by",
+    "    have hB : x ∈ B := by",
+    "      exact h1 x hx",
+    "    exact h2 x hB",
+    "  exact hC"
+  ]
+  let (_, ni4f2Msgs1, ni4f2Eng) ← elabAndInspect ni4f2Src "ni4_f2_1.lean"
+  if ni4f2Msgs1.hasErrors then throwError "[NI4 F2] L1 failed"
+  let (_, ni4f2Msgs2, _) ← elabAndInspect ("open Distill Distill.Set Distill.English\n" ++ ni4f2Eng) "ni4_f2_2.lean"
+  if ni4f2Msgs2.hasErrors then
+    let errs ← ni4f2Msgs2.toList.filter (·.severity == .error) |>.mapM (·.toString)
+    throwError s!"[NI4 F2] nested have L -> E -> L failed: {errs}\nEng:\n{ni4f2Eng}"
+  let ni4f2Warns ← ni4f2Msgs2.toList.filter (·.severity == .warning) |>.mapM (·.toString)
+  if !ni4f2Warns.isEmpty then
+    throwError s!"[NI4 F2] nested have L -> E -> L emitted warnings: {ni4f2Warns}\nEng:\n{ni4f2Eng}"
+
+  -- NI4 F3: `have` immediately before `exact` round-trips cleanly with 0 warnings (no dead-step tail)
+  let ni4f3Src := String.intercalate "\n" [
+    "open Distill Distill.Set",
+    "theorem ni4_have_exact {α : Type} (A B C : Set α) (h1 : A ⊆ B) (h2 : B ⊆ C) : A ⊆ C := by",
+    "  intro x hx",
+    "  have hB : x ∈ B := h1 x hx",
+    "  have hC := h2 x hB",
+    "  exact hC"
+  ]
+  let (_, ni4f3Msgs1, ni4f3Eng) ← elabAndInspect ni4f3Src "ni4_f3_1.lean"
+  if ni4f3Msgs1.hasErrors then throwError "[NI4 F3] L1 failed"
+  let (_, ni4f3Msgs2, _) ← elabAndInspect ("open Distill Distill.Set Distill.English\n" ++ ni4f3Eng) "ni4_f3_2.lean"
+  if ni4f3Msgs2.hasErrors then
+    let errs ← ni4f3Msgs2.toList.filter (·.severity == .error) |>.mapM (·.toString)
+    throwError s!"[NI4 F3] have+exact L -> E -> L failed: {errs}\nEng:\n{ni4f3Eng}"
+  let ni4f3Warns ← ni4f3Msgs2.toList.filter (·.severity == .warning) |>.mapM (·.toString)
+  if !ni4f3Warns.isEmpty then
+    throwError s!"[NI4 F3] have+exact L -> E -> L emitted warnings: {ni4f3Warns}\nEng:\n{ni4f3Eng}"
+
+  -- NI4 F4: `propext` is cited by its math statement with `propext` hover atom
+  let ni4f4Src := "theorem ni4_propext (p q : Prop) (h : p ↔ q) : p = q := propext h"
+  let (ni4f4Insp, ni4f4Msgs, _) ← elabAndInspect ni4f4Src "ni4_f4.lean"
+  if ni4f4Msgs.hasErrors then throwError "[NI4 F4] ni4_propext failed"
+  let ni4f4St := (ni4f4Insp.declarations[0]!).steps[0]!
+  let ni4f4Ui := spanTxt ni4f4St.text
+  let ni4f4HasAtom := ni4f4St.text.any fun sp =>
+    match sp with
+    | .atom info _ => info.leanName? == some "propext"
+    | _ => false
+  if !ni4f4HasAtom || !hasSub ni4f4Ui "since " then
+    throwError s!"[NI4 F4] propext not cited with hover atom: ui='{ni4f4Ui}'"
+
+  -- NI4 F5: `Proof omitted.` produces Distill parse error with suggestions (not raw `unknown tactic`)
+  let ni4f5Src := String.intercalate "\n" [
+    "open Distill Distill.Set Distill.English",
+    "distill theorem ni4_proof_omitted",
+    "  Let A be a set.",
+    "  Then A ⊆ A.",
+    "proof",
+    "  Proof omitted."
+  ]
+  let (_, ni4f5Msgs, _) ← elabAndInspect ni4f5Src "ni4_f5.lean"
+  let ni4f5Errs ← ni4f5Msgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
+  if !ni4f5Errs.any (fun e => hasSub e "parse error" && hasSub e "closest supported forms") then
+    throwError s!"[NI4 F5] Proof omitted. did not give Distill parse error with suggestions: {ni4f5Errs}"
+
+  IO.println "NARROWED SCOPE ADVERSARIAL ITERATION 4 REGRESSION PASSED (F1-F5)!"
 
 end Distill.Tests.AdversarialRegression

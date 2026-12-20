@@ -18,6 +18,16 @@ namespace Distill.Informalize
 
 open Lean Meta Elab Distill.Core
 
+private def lineConcludesProp (line prop : String) : Bool :=
+  let t := line.trimAscii.toString
+  (t.splitOn s!"we have that {prop}.").length > 1 ||
+  (t.splitOn s!"we have that {prop} by ").length > 1 ||
+  (t.splitOn s!"we have that {prop} since ").length > 1 ||
+  t.endsWith s!", {prop}." ||
+  (t.splitOn s!", {prop} by ").length > 1 ||
+  (t.splitOn s!", {prop} since ").length > 1
+
+mutual
 private partial def collectEngSteps (indent : String) (st : InteractiveStep) : List String :=
   if st.origin == "generated" then []
   else
@@ -25,9 +35,31 @@ private partial def collectEngSteps (indent : String) (st : InteractiveStep) : L
       | some s => [s!"{indent}{s}"]
       | none => []
     let inlinedHave := st.kind == "have" && (st.englishSource?.getD "").startsWith "Observe that " && ((st.englishSource?.getD "").splitOn " : ").length > 1
-    let childIndent := if st.kind == "branch" then indent else indent ++ "  "
-    let kids := if inlinedHave then [] else st.children.toList.flatMap (collectEngSteps childIndent)
-    self ++ kids
+    if inlinedHave then self
+    else if st.kind == "have" && !st.children.isEmpty then
+      let kids := collectEngStepList indent st.children.toList
+      let hasScopedIntro := kids.any fun l =>
+        let t := l.trimAscii.toString
+        t.startsWith "Let " || t.startsWith "Suppose "
+      if !kids.isEmpty && !hasScopedIntro then kids else self
+    else
+      let childIndent := if st.kind == "branch" then indent else indent ++ "  "
+      let kids := collectEngStepList childIndent st.children.toList
+      self ++ kids
+
+private partial def collectEngStepList (indent : String) (steps : List InteractiveStep) : List String :=
+  let rawLines : List String := steps.flatMap (collectEngSteps indent)
+  match rawLines.reverse with
+  | last :: prev :: restRev =>
+    let lt := last.trimAscii.toString
+    if lt.startsWith "Therefore, " && lt.endsWith "." then
+      let prop := ((lt.drop 11).dropEnd 1).toString
+      if !prop.isEmpty && lineConcludesProp prev prop then
+        (prev :: restRev).reverse
+      else rawLines
+    else rawLines
+  | _ => rawLines
+end
 
 /-- Informalize a single `ExtractedDecl` into `(InteractiveDecl, Array LineTranslation, canonicalEnglishSource)`. -/
 private partial def markAdmittedStep (declHasSorry : Bool) (st : InteractiveStep) : InteractiveStep :=
@@ -125,7 +157,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
     for s in steps do
       if let some sp := s.leanSpans[0]? then
         lines := lines.push { line := sp.startLine, english := s.text }
-    let engStepLines := steps.toList.flatMap (collectEngSteps "  ")
+    let engStepLines := collectEngStepList "  " steps.toList
     let fullEnglish := s!"{engHeader}\nproof\n" ++ String.intercalate "\n" engStepLines
     return (decl, lines, fullEnglish)
 
