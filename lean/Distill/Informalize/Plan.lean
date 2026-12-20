@@ -27,16 +27,24 @@ open Lean Meta Elab Distill.Core
 pretty-printed English prose never leaks daggers (`✝`). -/
 def sanitizeLCtx (lctx : LocalContext) : MetaM LocalContext := do
   let mut out := lctx
-  let mut vIdx : Nat := 0
-  let mut pIdx : Nat := 0
+  let mut used : Std.HashSet String := lctx.decls.toList.filterMap id |>.foldl (init := {}) fun acc d =>
+    if !d.isImplementationDetail && !d.userName.hasMacroScopes then
+      let r := toString d.userName; if !r.isEmpty && r != "_" && !r.startsWith "_" then acc.insert r else acc
+    else acc
+  let varPool := #["x", "y", "z", "a", "b", "c", "p", "q", "r", "u", "v", "w"]
+  let mut vIdx := 0; let mut pIdx := 0
   for d in lctx.decls.toList.filterMap id do
     if d.isImplementationDetail then continue
     let raw := toString d.userName.eraseMacroScopes
     if d.userName.hasMacroScopes || raw.isEmpty || raw == "_" || raw.startsWith "_" then
       let isP ← try isProp d.type catch _ => pure false
-      let base := if isP then s!"h{pIdx + 1}" else if vIdx == 0 then "x" else s!"x{vIdx + 1}"
-      if isP then pIdx := pIdx + 1 else vIdx := vIdx + 1
-      out := out.setUserName d.fvarId (Name.mkSimple base)
+      let mut cand := ""
+      repeat
+        if isP then pIdx := pIdx + 1; cand := s!"h{pIdx}"
+        else cand := if vIdx < varPool.size then varPool[vIdx]! else s!"v{vIdx - varPool.size + 1}"; vIdx := vIdx + 1
+        if !used.contains cand then break
+      used := used.insert cand
+      out := out.setUserName d.fvarId (Name.mkSimple cand)
   return out
 
 /-- Pretty-print an `Expr` cleanly without universe, implicit, or hygienic `✝` noise. -/
@@ -132,6 +140,7 @@ inductive PlannedAction where
   | introduce (varNames : Array String) (propStrs : Array String)
   | derive (claimStrs : Array String) (citedProps : Array String)
       (citedThm? : Option (Name × String)) (concept? : Option (Name × String))
+      (witnesses : Array String := #[])
   | splitGoal (subgoalStrs : Array String) (extDecl? : Option (Name × String)) (isCaseSplit : Bool)
   | selectBranch (side : String) (newTargetStr : String)
   | unfoldOrReduce (beforeTarget : String) (afterTarget : String) (concept? : Option (Name × String))
@@ -176,12 +185,16 @@ private def analyzeProofTerm (env : Environment) (declName : Name) (lctxBefore :
   let mut citedThm? : Option (Name × String) := none
   let allConsts := val.getUsedConstants ++ extraConsts
   for c in allConsts do
-    if citedThm?.isNone && c != declName && !isCoreLogicHelper c then
-      if let some (.thmInfo _) := env.find? c then
+    if citedThm?.isNone && c != declName && !isCoreLogicHelper c && !isAllowedAxiom c && c != ``sorryAx then
+      match env.find? c with
+      | some (.thmInfo _) | some (.axiomInfo _) =>
         let label := (findByDecl? env c).map (·.phrase) |>.getD (match c with | .str _ tail => tail | _ => toString c)
         citedThm? := some (c, label)
+      | _ => pure ()
+  let isExFalso := allConsts.any fun c => c == ``False.elim || c == ``False.rec || c == ``absurd
+  let conceptTarget := if isExFalso then mkSort Level.zero else targetOrClaim
   let concept? :=
-    if citedThm?.isNone then inferConceptDeclPlan? env targetOrClaim allConsts citedTypes else none
+    if citedThm?.isNone then inferConceptDeclPlan? env conceptTarget allConsts citedTypes else none
   return (citedProps, citedThm?, concept?)
 
 /-- Check whether an expression is a reflexivity proof (`Eq.refl` / `rfl`). -/
@@ -485,26 +498,30 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
         else pure step.implicitDetails
       return #[mkStep (.introduce varNames propStrs) (implicitDetails := autoDetails)]
     else
-      -- Forward derivation (`have`) or hypothesis destructuring (`cases hx` on `And`)
-      let (claimStrs, citedProps, citedThm?, concept?) ← ciAfter.runMetaM lctxAfter do
+      -- Forward derivation (`have`) or hypothesis destructuring (`obtain ⟨x, hx⟩`, `cases hx` on `And`)
+      let (claimStrs, witnesses, citedProps, citedThm?, concept?) ← ciAfter.runMetaM lctxAfter do
         let mut claims : Array String := #[]
+        let mut wits : Array String := #[]
         let mut primaryType : Expr := mkSort Level.zero
         for d in introduced do
           if ← isProp d.type then
             claims := claims.push (← ppExprPlan d.type)
             primaryType := d.type
+          else if !d.type.isSort then
+            let nm := cleanBinderName d.userName false wits.size
+            wits := wits.push nm
         let proofTerm? : Option Expr :=
           introduced.back?.bind (·.value?) <|> step.assignedExpr?
         match proofTerm? with
         | some val =>
           let (cProps, cThm?, conc?) ← analyzeProofTerm env declName lctxBefore primaryType val step.usedConstants
-          return (claims, cProps, cThm?, conc?)
+          return (claims, wits, cProps, cThm?, conc?)
         | none =>
           let conc? := inferConceptDeclPlan? env primaryType step.usedConstants
-          return (claims, #[], none, conc?)
+          return (claims, wits, #[], none, conc?)
       let plannedChildren ← step.children.foldlM (init := #[]) fun acc c => do
         return acc ++ (← planStep declName c)
-      return #[mkStep (.derive claimStrs citedProps citedThm? concept?) (children := plannedChildren)]
+      return #[mkStep (.derive claimStrs citedProps citedThm? concept? witnesses) (children := plannedChildren)]
 
   -- 6b. No new declarations: check `Or.inl`/`Or.inr` branch selection, definitional unfold, or opaque step
   let beforeStr ← match goalBeforeDecl? with

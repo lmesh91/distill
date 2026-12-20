@@ -779,6 +779,195 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   if !arrowInsp.mathSpans.any (fun sp => sp.raw == "Nat → Nat" && hasSub sp.latex "\\to" && !hasSub sp.latex "\\Rightarrow") then
     throwError s!"FAIL Item 4: Function type Nat → Nat did not render with \\to: {arrowInsp.mathSpans.map (fun s => (s.raw, s.latex))}"
 
+
+  -- =========================================================================
+  -- Adversarial Loop Iteration 1 Regression Tests (Findings 1-9)
+  -- =========================================================================
+
+  -- Iter1 F1: Induction with nested constructor keeps 2 branch children (Base case / Inductive step)
+  let f1Src := String.intercalate "\n" [
+    "theorem f1_ind_ctor (l : List Nat) : l = l ∧ True := by",
+    "  induction l with",
+    "  | nil =>",
+    "    constructor",
+    "    · rfl",
+    "    · trivial",
+    "  | cons a t ih =>",
+    "    constructor",
+    "    · rfl",
+    "    · trivial"
+  ]
+  let (f1Insp, f1Msgs) ← elabAndInspect f1Src "f1_ind_ctor.lean"
+  if f1Msgs.hasErrors then throwError "[Iter1 F1] f1_ind_ctor failed to elaborate"
+  let f1Ind := f1Insp.declarations[0]!.steps[0]!
+  if f1Ind.children.size != 2 then
+    throwError s!"[Iter1 F1] expected 2 induction branch children (nil, cons), got {f1Ind.children.size}"
+  let f1B0 := f1Ind.children[0]!.englishSource?.getD ""
+  let f1B1 := f1Ind.children[1]!.englishSource?.getD ""
+  if !f1B0.startsWith "Base case:" || !f1B1.startsWith "Inductive step:" then
+    throwError s!"[Iter1 F1] bad branch labels: '{f1B0}' / '{f1B1}'"
+
+  -- Iter1 F2b: Case split with empty subgoalStrs must NOT render 'We consider two cases: .'
+  let f2Src := String.intercalate "\n" [
+    "theorem f2_cases (P Q : Prop) (h : P ∨ Q) : Q ∨ P := by",
+    "  cases h with",
+    "  | inl hp => right; exact hp",
+    "  | inr hq => left; exact hq"
+  ]
+  let (f2Insp, _) ← elabAndInspect f2Src "f2_cases.lean"
+  let f2Text := String.intercalate "" (f2Insp.declarations[0]!.steps[0]!.text.toList.map fun
+    | .text t => t | .math m => m | .code c => c | .atom _ ps => String.intercalate "" (ps.toList.map fun | .text t => t | .math m => m | _ => ""))
+  if hasSub f2Text "cases: ." then
+    throwError s!"[Iter1 F2b] rendered empty colon in '{f2Text}'"
+
+  -- Iter1 F3 & F9: Axiom role, non-fabricated axiom/ex-falso citations, and proofVerified = false on sorry/disallowed axiom
+  let f3Src := String.intercalate "\n" [
+    "open Distill Distill.Set",
+    "axiom f3_fake_false : False",
+    "theorem f3_bogus_axiom {α : Type} (A B : Set α) : A ⊆ B := by",
+    "  exact False.elim f3_fake_false",
+    "theorem f3_ex_falso_empty {α : Type} (A B : Set α) : (∅ : Set α) ⊆ A \\ B := by",
+    "  intro x hx",
+    "  exact False.elim hx",
+    "theorem f3_has_sorry (P : Prop) : P := by",
+    "  sorry"
+  ]
+  let (f3Insp, _) ← elabAndInspect f3Src "f3_axiom.lean"
+  let f3Ax? := f3Insp.declarations.find? (·.declName == "f3_fake_false")
+  match f3Ax? with
+  | none => throwError "[Iter1 F3] axiom f3_fake_false missing from inspection"
+  | some axDecl =>
+    if axDecl.role != "axiom" then
+      throwError s!"[Iter1 F3] expected role 'axiom', got '{axDecl.role}'"
+    let axEng := axDecl.englishHeader?.getD ""
+    if hasSub axEng "distill theorem" then
+      throwError s!"[Iter1 F3] axiom rendered as distill theorem: '{axEng}'"
+    if axDecl.verification.proofVerified then
+      throwError "[Iter1 F9] axiom f3_fake_false had proofVerified = true"
+  let f3Bogus := f3Insp.declarations.find? (·.declName == "f3_bogus_axiom") |>.get!
+  if f3Bogus.verification.proofVerified then
+    throwError "[Iter1 F9] f3_bogus_axiom with disallowed axiom had proofVerified = true"
+  let f3BogusEng := f3Bogus.steps[0]!.englishSource?.getD ""
+  if hasSub f3BogusEng "by the definition of subset" || !hasSub f3BogusEng "f3_fake_false" then
+    throwError s!"[Iter1 F3] bogus axiom step fabricated citation: '{f3BogusEng}'"
+  let f3ExFalso := f3Insp.declarations.find? (·.declName == "f3_ex_falso_empty") |>.get!
+  let f3ExEng := f3ExFalso.steps.back!.englishSource?.getD ""
+  if hasSub f3ExEng "definition of difference" || hasSub f3ExEng "definition of sdiff" then
+    throwError s!"[Iter1 F3] ex falso step wrongly cited difference: '{f3ExEng}'"
+  let f3Sorry := f3Insp.declarations.find? (·.declName == "f3_has_sorry") |>.get!
+  if f3Sorry.verification.proofVerified then
+    throwError "[Iter1 F9] f3_has_sorry had proofVerified = true"
+
+  -- Iter1 F4a: Inaccessible dagger names (✝) must NOT leak in cases + funext
+  let f4Src := String.intercalate "\n" [
+    "structure F4Set (α : Type) where",
+    "  has : α → Prop",
+    "theorem f4_ext {α : Type} (A B : F4Set α) (h1 : ∀ x, A.has x → B.has x) (h2 : ∀ x, B.has x → A.has x) : A = B := by",
+    "  cases A",
+    "  cases B",
+    "  congr",
+    "  funext x",
+    "  exact propext ⟨h1 x, h2 x⟩"
+  ]
+  let (f4Insp, f4Msgs) ← elabAndInspect f4Src "f4_ext.lean"
+  if f4Msgs.hasErrors then throwError "[Iter1 F4a] f4_ext failed to elaborate"
+  let f4Decl := f4Insp.declarations.find? (·.declName == "f4_ext") |>.get!
+  for st in f4Decl.steps do
+    let es := st.englishSource?.getD ""
+    if hasSub es "✝" then
+      throwError s!"[Iter1 F4a] dagger name leaked in English: '{es}'"
+
+  -- Iter1 F5: Existential witness via obtain must introduce witness in English
+  let f5Src := String.intercalate "\n" [
+    "open Distill Distill.Set",
+    "theorem f5_exists {α : Type} (A B : Set α) (h : ∃ x, x ∈ A) : ∃ x, x ∈ A ∪ B := by",
+    "  obtain ⟨x, hx⟩ := h",
+    "  exact ⟨x, Or.inl hx⟩"
+  ]
+  let (f5Insp, f5Msgs) ← elabAndInspect f5Src "f5_exists.lean"
+  if f5Msgs.hasErrors then throwError "[Iter1 F5] f5_exists failed to elaborate"
+  let f5Step0 := f5Insp.declarations[0]!.steps[0]!.englishSource?.getD ""
+  if !(hasSub f5Step0 "choose x" || hasSub f5Step0 "Choose x") then
+    throwError s!"[Iter1 F5] existential witness 'x' not introduced in: '{f5Step0}'"
+
+  -- Iter1 F6: Namespaced @[distill_name] structure + Membership round-trip does not rename type or attach ∈ to structure or double-prefix
+  let f6Src := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "namespace F6Sets",
+    "@[distill_name myset]",
+    "structure MySet (α : Type) where",
+    "  has : α → Prop",
+    "instance {α : Type} : Membership α (MySet α) where",
+    "  mem A x := A.has x",
+    "def MySet.ofList {α : Type} : List α → MySet α",
+    "  | [] => ⟨fun _ => False⟩",
+    "  | a :: t => ⟨fun x => x = a ∨ x ∈ MySet.ofList t⟩",
+    "end F6Sets"
+  ]
+  let (f6Insp, f6Msgs) ← elabAndInspect f6Src "f6_sets.lean"
+  if f6Msgs.hasErrors then throwError "[Iter1 F6] f6_sets failed to elaborate"
+  let f6Struct := f6Insp.declarations.find? (·.declName == "F6Sets.MySet") |>.get!
+  let f6StructEng := f6Struct.englishHeader?.getD ""
+  if !hasSub f6StructEng "distill structure MySet" then
+    throwError s!"[Iter1 F6] structure renamed away from MySet: '{f6StructEng}'"
+  if hasSub f6StructEng "notation \"∈\"" then
+    throwError s!"[Iter1 F6] Membership notation wrongly attached to structure: '{f6StructEng}'"
+  let f6OfList := f6Insp.declarations.find? (·.declName == "F6Sets.MySet.ofList") |>.get!
+  let f6OfListEng := f6OfList.englishHeader?.getD ""
+  if hasSub f6OfListEng "F6Sets." then
+    throwError s!"[Iter1 F6] double-prefixed namespace in: '{f6OfListEng}'"
+
+  -- Iter1 F8: Custom English distill def membership + Let x ∈ ... + no sorry blame + no namespace double-prefix
+  let f8Src := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "namespace F8Sets",
+    "distill structure F8Set (α : Type) where",
+    "  has : α → Prop",
+    "distill def f8_mem {α : Type} (x : α) (A : F8Set α)",
+    "  notation \"∈\"",
+    "  : Prop := A.has x",
+    "distill def f8_inter {α : Type} (A B : F8Set α)",
+    "  notation \"∩\"",
+    "  : F8Set α := ⟨fun x => x ∈ A ∧ x ∈ B⟩",
+    "distill def f8_sub {α : Type} (A B : F8Set α)",
+    "  notation \"⊆\"",
+    "  : Prop := ∀ x, x ∈ A → x ∈ B",
+    "distill theorem f8_inter_sub",
+    "  Let α : Type.",
+    "  Let A, B : F8Set α.",
+    "  Then A ∩ B ⊆ A.",
+    "proof",
+    "  Let x ∈ A ∩ B.",
+    "  Since x ∈ A ∩ B, x ∈ A by the definition of f8_inter.",
+    "end F8Sets"
+  ]
+  let (f8Insp, f8Msgs) ← elabAndInspect f8Src "f8_sets.lean"
+  let f8ErrStrs ← f8Msgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
+  if f8ErrStrs.any (fun e => hasSub e "but proof wrote 'sorry'") then
+    throwError s!"[Iter1 F8] misleading sorry blame error: {f8ErrStrs}"
+  if f8Msgs.hasErrors then
+    throwError s!"[Iter1 F8] custom English membership proof failed: {f8ErrStrs}"
+  let f8Thm := f8Insp.declarations.find? (·.declName == "F8Sets.f8_inter_sub") |>.get!
+  let f8LeanHdr := f8Thm.leanHeader?.getD ""
+  if hasSub f8LeanHdr "theorem F8Sets." then
+    throwError s!"[Iter1 F8] double-prefixed theorem name in leanHeader: '{f8LeanHdr}'"
+
+  -- Iter1 F7: Unused/bogus citation warning must NOT report status = .verified or proofVerified = true
+  let f7Src := String.intercalate "\n" [
+    "open Distill Distill.Set Distill.English",
+    "distill theorem f7_bogus_cite",
+    "  Let A and B be sets.",
+    "  Then A ∩ B ⊆ A.",
+    "proof",
+    "  Let x ∈ A ∩ B.",
+    "  Since x ∈ A ∩ B, x ∈ A by the definition of union."
+  ]
+  let (f7Insp, f7Msgs) ← elabAndInspect f7Src "f7_bogus_cite.lean"
+  if f7Msgs.hasErrors then throwError "[Iter1 F7] f7_bogus_cite had unexpected errors"
+  let f7Decl := f7Insp.declarations[0]!
+  if f7Decl.verification.status == .verified || f7Decl.verification.proofVerified then
+    throwError s!"[Iter1 F7] bogus citation theorem still marked verified: status={repr f7Decl.verification.status}, proofVerified={f7Decl.verification.proofVerified}"
+
   IO.println "ADVERSARIAL SOUNDNESS REGRESSION PASSED (Rounds 1-10 + Constitutional Audit Fixes AF.1-AF.6)!" 
 
 end Distill.Tests.AdversarialRegression

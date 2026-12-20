@@ -258,82 +258,44 @@ private def elabCommandString (stx : Syntax) (src : String) : CommandElabM Unit 
 emitting real Lean notation commands and registering them in `notationRegistryExt`. -/
 private def elabNotationClauses (shortName fullName : Name) (clauses : Array Syntax) : CommandElabM (Array String) := do
   let mut leanLines : Array String := #[]
+  let emit (cl : Syntax) (sym fixity cmdSrc : String) (prec : Nat) (latex? : Option String) (acc : Array String) : CommandElabM (Array String) := do
+    elabCommandString cl cmdSrc
+    liftCoreM (registerDistillNotation fullName sym latex? fixity prec (some fullName))
+    let acc := acc.push (cmdSrc.replace fullName.toString shortName.toString)
+    return match latex? with
+      | some tpl => acc.push s!"attribute [distill_latex \"{tpl.replace "\\" "\\\\"}\"] {shortName}"
+      | none => acc
   for cl in clauses do
     if cl.isOfKind ``dncInfix then
-      let symStr : TSyntax `str := ⟨cl[1]⟩
-      let sym := symStr.getString.trimAscii.toString
-      let prec : Nat :=
-        if cl[2].getNumArgs > 0 then (cl[2][2].isNatLit?).getD 65 else 65
-      let latex? : Option String :=
-        if cl[3].getNumArgs > 0 then some (⟨cl[3][2]⟩ : TSyntax `str).getString else none
+      let sym := (⟨cl[1]⟩ : TSyntax `str).getString.trimAscii.toString
+      let defaultPrec := if ["∈","∉","⊆","⊂","≤","≥","∣"].contains sym then 50 else if ["∩","*","×","\\"].contains sym then 70 else 65
+      let prec := if cl[2].getNumArgs > 0 then (cl[2][2].isNatLit?).getD defaultPrec else defaultPrec
+      let latex? := if cl[3].getNumArgs > 0 then some (⟨cl[3][2]⟩ : TSyntax `str).getString else none
       let escSym := sym.replace "\\" "\\\\"
-      -- Detect explicit arity so 0-ary/1-ary constructors or defs work naturally with `notation "..."`
-      let env ← getEnv
-      let expArity : Nat := match env.find? fullName with
-        | some ci =>
-          let rec countExp : Expr → Nat
-            | .forallE _ _ b bi => (if bi.isExplicit then 1 else 0) + countExp b
-            | _ => 0
-          countExp ci.type
+      let expArity : Nat := match (← getEnv).find? fullName with
+        | some ci => let rec go : Expr → Nat | .forallE _ _ b bi => (if bi.isExplicit then 1 else 0) + go b | _ => 0; go ci.type
         | none => 2
-      let (cmdSrc, fixityStr) :=
+      let (cmdSrc, fixity) :=
         if expArity == 0 then (s!"notation \"{escSym}\" => {fullName}", "constant")
         else if expArity == 1 then (s!"prefix:{prec} \"{escSym}\" => {fullName}", "prefix")
         else (s!"infixl:{prec} \" {escSym} \" => {fullName}", "infix")
-      elabCommandString cl cmdSrc
-      liftCoreM (registerDistillNotation fullName sym latex? fixityStr prec (some fullName))
-      leanLines := leanLines.push (cmdSrc.replace fullName.toString shortName.toString)
-      if let some tpl := latex? then
-        let escTpl := tpl.replace "\\" "\\\\"
-        leanLines := leanLines.push s!"attribute [distill_latex \"{escTpl}\"] {shortName}"
-    else if cl.isOfKind ``dncPrefix then
-      let symStr : TSyntax `str := ⟨cl[2]⟩
-      let sym := symStr.getString.trimAscii.toString
-      let prec : Nat :=
-        if cl[3].getNumArgs > 0 then (cl[3][2].isNatLit?).getD 75 else 75
-      let latex? : Option String :=
-        if cl[4].getNumArgs > 0 then some (⟨cl[4][2]⟩ : TSyntax `str).getString else none
-      let escSym := sym.replace "\\" "\\\\"
-      let cmdSrc := s!"prefix:{prec} \"{escSym}\" => {fullName}"
-      elabCommandString cl cmdSrc
-      liftCoreM (registerDistillNotation fullName sym latex? "prefix" prec (some fullName))
-      leanLines := leanLines.push (cmdSrc.replace fullName.toString shortName.toString)
-      if let some tpl := latex? then
-        let escTpl := tpl.replace "\\" "\\\\"
-        leanLines := leanLines.push s!"attribute [distill_latex \"{escTpl}\"] {shortName}"
-    else if cl.isOfKind ``dncPostfix then
-      let symStr : TSyntax `str := ⟨cl[2]⟩
-      let sym := symStr.getString.trimAscii.toString
-      let prec : Nat :=
-        if cl[3].getNumArgs > 0 then (cl[3][2].isNatLit?).getD 85 else 85
-      let latex? : Option String :=
-        if cl[4].getNumArgs > 0 then some (⟨cl[4][2]⟩ : TSyntax `str).getString else none
-      let escSym := sym.replace "\\" "\\\\"
-      let cmdSrc := s!"postfix:{prec} \"{escSym}\" => {fullName}"
-      elabCommandString cl cmdSrc
-      liftCoreM (registerDistillNotation fullName sym latex? "postfix" prec (some fullName))
-      leanLines := leanLines.push (cmdSrc.replace fullName.toString shortName.toString)
-      if let some tpl := latex? then
-        let escTpl := tpl.replace "\\" "\\\\"
-        leanLines := leanLines.push s!"attribute [distill_latex \"{escTpl}\"] {shortName}"
+      leanLines ← emit cl sym fixity cmdSrc prec latex? leanLines
+    else if cl.isOfKind ``dncPrefix || cl.isOfKind ``dncPostfix then
+      let isPre := cl.isOfKind ``dncPrefix
+      let sym := (⟨cl[2]⟩ : TSyntax `str).getString.trimAscii.toString
+      let defP := if isPre then 75 else 85
+      let prec := if cl[3].getNumArgs > 0 then (cl[3][2].isNatLit?).getD defP else defP
+      let latex? := if cl[4].getNumArgs > 0 then some (⟨cl[4][2]⟩ : TSyntax `str).getString else none
+      let kw := if isPre then "prefix" else "postfix"
+      leanLines ← emit cl sym kw s!"{kw}:{prec} \"{sym.replace "\\" "\\\\"}\" => {fullName}" prec latex? leanLines
     else if cl.isOfKind ``dncConst then
-      let symStr : TSyntax `str := ⟨cl[1]⟩
-      let sym := symStr.getString.trimAscii.toString
-      let latex? : Option String :=
-        if cl[2].getNumArgs > 0 then some (⟨cl[2][2]⟩ : TSyntax `str).getString else none
-      let escSym := sym.replace "\\" "\\\\"
-      let cmdSrc := s!"notation \"{escSym}\" => {fullName}"
-      elabCommandString cl cmdSrc
-      liftCoreM (registerDistillNotation fullName sym latex? "constant" 100 (some fullName))
-      leanLines := leanLines.push (cmdSrc.replace fullName.toString shortName.toString)
-      if let some tpl := latex? then
-        let escTpl := tpl.replace "\\" "\\\\"
-        leanLines := leanLines.push s!"attribute [distill_latex \"{escTpl}\"] {shortName}"
+      let sym := (⟨cl[1]⟩ : TSyntax `str).getString.trimAscii.toString
+      let latex? := if cl[2].getNumArgs > 0 then some (⟨cl[2][2]⟩ : TSyntax `str).getString else none
+      leanLines ← emit cl sym "constant" s!"notation \"{sym.replace "\\" "\\\\"}\" => {fullName}" 100 latex? leanLines
     else if cl.isOfKind ``dncLatexOnly then
-      let ls : TSyntax `str := ⟨cl[1]⟩
-      liftCoreM (registerDistillLatex fullName ls.getString)
-      let escTpl := ls.getString.replace "\\" "\\\\"
-      leanLines := leanLines.push s!"attribute [distill_latex \"{escTpl}\"] {shortName}"
+      let ls := (⟨cl[1]⟩ : TSyntax `str).getString
+      liftCoreM (registerDistillLatex fullName ls)
+      leanLines := leanLines.push s!"attribute [distill_latex \"{ls.replace "\\" "\\\\"}\"] {shortName}"
   return leanLines
 
 /-- Shared elaborator for `distill theorem` and `distill lemma`. -/

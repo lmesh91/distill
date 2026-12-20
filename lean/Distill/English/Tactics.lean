@@ -525,10 +525,13 @@ private def introMemCore (xId : Ident) (setTerm : TSyntax `term) (allowExistsEli
             let memExpr ← mkAppM ``Membership.mem #[sExpr, xFVar]
             instantiateMVars memExpr
           | none =>
-            let memStx ← `($xId ∈ $setTerm)
+            let setSrc := (setTerm.raw.reprint.getD "").trimAscii.toString
+            let memStx ← match Parser.runParserCategory (← getEnv) `term s!"{xId.getId} ∈ {setSrc}" with
+              | .ok st => pure st
+              | .error _ => `($xId ∈ $setTerm)
             let m ← Tactic.elabTermEnsuringType memStx (mkSort Level.zero)
             instantiateMVars m
-        if !(← isDefEq dom expectedMem) then
+        if !expectedMem.hasSorry && !dom.hasSorry && !(← isDefEq dom expectedMem) then
           throwError "expected membership assumption '{← ppExpr dom}', but proof wrote '{← ppExpr expectedMem}'"
         if let (some p1, some p2) := (xId.raw.getPos? (canonicalOnly := true), setTerm.raw.getTailPos? (canonicalOnly := true)) then
           let spanStx := Syntax.node (.original "".toRawSubstring p1 "".toRawSubstring p2) `term_mem_span #[]
@@ -871,7 +874,9 @@ private partial def assumeOneProp (item : Syntax) (expected : Expr) : TacticM (O
     else
       modifyGoalTracking fun gt => { gt with restatedFVars := gt.restatedFVars.insert key }
     return none
-  throwErrorAt item "expected assumption '{← ppExpr dom}', but proof wrote '{← ppExpr expected}'"
+  if !expected.hasSorry && !dom.hasSorry then
+    throwErrorAt item "expected assumption '{← ppExpr dom}', but proof wrote '{← ppExpr expected}'"
+  return none
 
 /-- Helper to split a goal via registered `@[distill_ext]` (for `=`) or `Iff.intro` (for `↔`). -/
 private def splitGoalExtOrIff : TacticM Unit := do

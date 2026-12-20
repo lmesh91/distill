@@ -44,10 +44,10 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
         if !out.any (fun e => e.symbol == n.symbol && e.latex == n.latex) then
           out := out.push n
       return out
-  let isNonProof := d.role == "definition" || d.role == "structure" || d.role == "inductive"
+  let isNonProof := d.role == "definition" || d.role == "structure" || d.role == "inductive" || d.role == "axiom" || d.role == "opaque"
   if isNonProof then
     let (stmtUi, engSource, leanSource) ←
-      try d.ctx.runMetaM {} (renderNonProofDecl d.declName d.role d.declType d.title? attached d.leanText? d.declBodyText?)
+      try d.ctx.runMetaM {} (renderNonProofDecl d.declName d.role d.declType d.title? attached d.leanText? d.declBodyText? d.ctx.currNamespace)
       catch _ => pure (#[.text (toString d.declName)], s!"distill def {d.declName}", d.leanText?.getD s!"def {d.declName}")
     let verification := VerificationSummary.fromCheck
       (stmtOk := !hasErrors)
@@ -80,7 +80,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
       try d.ctx.runMetaM {} (renderStatement d.declName d.declType d.role)
       catch _ => pure (#[.text (toString d.declName)], s!"distill {d.role} {d.declName}")
     let leanHeader ←
-      try d.ctx.runMetaM {} (renderLeanHeader d.declName d.declType d.title? d.role)
+      try d.ctx.runMetaM {} (renderLeanHeader d.declName d.declType d.title? d.role d.ctx.currNamespace)
       catch _ => pure s!"{d.role} {d.declName} := by"
     let planned ← planDecl d
     let rawSteps ← planned.mapM (renderPlannedStep d.declName d.ctx)
@@ -90,7 +90,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
       (stmtOk := !hasErrors && !anyAdmitted)
       (proofOk := !hasErrors && !anyAdmitted)
       (hasSorry := d.hasSorry || anyAdmitted)
-      (hasGaps := d.hasOpenGoals)
+      (hasGaps := d.hasOpenGoals || d.hasCitationWarning)
       (hasDisallowedAxiom := !d.disallowedAxioms.isEmpty)
       (disallowedAxioms := d.disallowedAxioms)
     let decl : InteractiveDecl := {

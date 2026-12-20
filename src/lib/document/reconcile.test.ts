@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { reconcileSteps, type ReconcilableStep, type StepUIState } from './hybridDocument.ts';
+import { parseHybridDocument, reconcileInspection, projectView, reconcileSteps, type ReconcilableStep, type StepUIState } from './hybridDocument.ts';
 
 function mkStep(
 	idx: number,
@@ -191,4 +191,108 @@ test('Condition 5: unrelated delete + insert of same kind does not steal stableI
 	assert.equal(res.steps[2].stableId, 'step:thm:r3');
 	assert.equal(res.uiState.expanded.has('step:thm:r2'), false);
 	assert.equal(res.uiState.selectedId, null);
+});
+
+test('Iter1 F2a: English projection preserves induction and cases child steps', () => {
+	const raw = [
+		'theorem t_cases (P Q : Prop) (h : P ∨ Q) : Q ∨ P := by',
+		'  cases h with',
+		'  | inl hp => right; exact hp',
+		'  | inr hq => left; exact hq'
+	].join('\n');
+	const doc0 = parseHybridDocument(raw);
+	const doc1 = reconcileInspection(
+		doc0,
+		{
+			schemaVersion: 2,
+			semanticTokens: [],
+			lines: [],
+			declarations: [
+				{
+					id: 'decl:t_cases',
+					declName: 't_cases',
+					role: 'theorem',
+					span: { startLine: 0, startChar: 0, endLine: 3, endChar: 28 },
+					headerSpan: { startLine: 0, startChar: 0, endLine: 0, endChar: 54 },
+					bodySpan: { startLine: 1, startChar: 2, endLine: 3, endChar: 28 },
+					headerOrigin: 'lean',
+					isTermProof: false,
+					englishHeader: 'distill theorem t cases\n  Let P, Q : Prop.\n  Suppose that P ∨ Q.\n  Then Q ∨ P.',
+					leanHeader: 'theorem t_cases (P Q : Prop) (h : P ∨ Q) : Q ∨ P := by',
+					verification: { status: 'verified', statementVerified: true, proofVerified: true, hasSorry: false, hasGaps: false, skippedPasses: [] },
+					steps: [
+						{
+							id: 'step:t_cases:0',
+							kind: 'split',
+							text: [{ kind: 'text', text: 'We consider two cases.' }],
+							leanSpans: [{ startLine: 1, startChar: 2, endLine: 3, endChar: 28 }],
+							sourceMode: 'lean',
+							origin: 'authored',
+							englishSource: 'We consider two cases.', originRelation: '1:1', nodeIds: [], implicitDetails: [], hasExpansion: true,
+							children: [
+								{
+									id: 'step:t_cases:0.0',
+									kind: 'branch',
+									text: [{ kind: 'text', text: 'First, we show that Q ∨ P.' }],
+									leanSpans: [{ startLine: 2, startChar: 4, endLine: 2, endChar: 28 }],
+									sourceMode: 'lean',
+									origin: 'authored',
+									englishSource: 'First, we show that Q ∨ P.', originRelation: '1:1', nodeIds: [], implicitDetails: [], hasExpansion: true,
+									children: [
+										{
+											id: 'step:t_cases:0.0.0',
+											kind: 'close',
+											text: [{ kind: 'text', text: 'Since P, Q ∨ P.' }],
+											leanSpans: [{ startLine: 2, startChar: 14, endLine: 2, endChar: 28 }],
+											sourceMode: 'lean',
+											origin: 'authored',
+											englishSource: 'Since P, Q ∨ P.', originRelation: '1:1', nodeIds: [], implicitDetails: [], children: [], hasExpansion: false
+										}
+									]
+								}
+							]
+						}
+					]
+				}
+			]
+		},
+		[]
+	);
+	const eng = projectView(doc1, 'english').text;
+	assert.ok(eng.includes('We consider two cases.'), 'should include split header');
+	assert.ok(eng.includes('Since P, Q ∨ P.'), `must preserve child steps in English text, got:\n${eng}`);
+});
+
+test('Iter1 F4c: multi-line Lean def does not emit duplicate opaque body step', () => {
+	const raw = [
+		'def powerSet (A : Nat) : Nat :=',
+		'  A + 1'
+	].join('\n');
+	const doc0 = parseHybridDocument(raw);
+	const doc1 = reconcileInspection(
+		doc0,
+		{
+			schemaVersion: 2,
+			semanticTokens: [],
+			lines: [],
+			declarations: [
+				{
+					id: 'decl:powerSet',
+					declName: 'powerSet',
+					role: 'definition',
+					span: { startLine: 0, startChar: 0, endLine: 1, endChar: 7 },
+					headerSpan: { startLine: 0, startChar: 0, endLine: 0, endChar: 30 },
+					headerOrigin: 'lean',
+					isTermProof: true,
+					englishHeader: 'distill def powerSet (A : Nat)\n  : Nat := A + 1',
+					leanHeader: raw,
+					verification: { status: 'verified', statementVerified: true, proofVerified: true, hasSorry: false, hasGaps: false, skippedPasses: [] },
+					steps: []
+				}
+			]
+		},
+		[]
+	);
+	const eng = projectView(doc1, 'english').text;
+	assert.ok(!eng.includes('⋯'), `multi-line def must not emit duplicate ⋯ line, got:\n${eng}`);
 });

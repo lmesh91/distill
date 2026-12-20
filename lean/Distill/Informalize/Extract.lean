@@ -61,6 +61,7 @@ structure ExtractedDecl where
   steps : Array ExtractedStep
   hasSorry : Bool
   hasOpenGoals : Bool
+  hasCitationWarning : Bool := false
   disallowedAxioms : Array String := #[]
   attachedNotations : Array NotationEntry := #[]
   leanText? : Option String := none
@@ -264,6 +265,12 @@ private partial def collectAdmittedDeps (children : PersistentArray InfoTree) : 
   return acc.qsort (· < ·)
 
 /-- Check whether any top-level `byTactic` node in `tree` still has open `goalsAfter`. -/
+private def treeHasCitationWarning (tree : InfoTree) : Bool :=
+  !(tree.collectNodesBottomUp fun _ info _ acc =>
+    match info with
+    | .ofCustomInfo ci => if ci.value.get? CitationWarning |>.isSome then true :: acc else acc
+    | _ => acc).isEmpty
+
 private def treeHasOpenByGoals (tree : InfoTree) : Bool :=
   let openList := tree.collectNodesBottomUp fun _ info _ acc =>
     match info with
@@ -293,8 +300,10 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
       match info, ctx? with
       | .ofTacticInfo ti, some ctx =>
         let k := ti.stx.getKind
-        if isBranchContainerKind k then
-          if let some span := syntaxRpcSpan? fm ti.stx then
+        let isAltBranch := k == `null && (syntaxSourceString ti.stx).startsWith "| "
+        if isBranchContainerKind k || isAltBranch then
+          let span? := syntaxRpcSpan? fm ti.stx
+          if let some span := span? then
             let key := (span.startLine, span.startChar, span.endLine, span.endChar)
             let seen ← seenRef.get
             if !seen.contains key then
@@ -308,7 +317,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
                 outRef.set (cur.push {
                   idx := cur.size
                   rawSource := raw
-                  stxKind := k
+                  stxKind := if isAltBranch then ``Lean.Parser.Tactic.case else k
                   span
                   sourceMode := .lean
                   ctx
@@ -479,6 +488,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
   let fm := ctx.fileMap
   let steps ← extractAtomicSteps tree fm
   let outerOpenGoals := treeHasOpenByGoals tree
+  let outerCitationWarn := treeHasCitationWarning tree
   let declNames := findCommandDeclNames tree env
   let distillMetas := collectDistillDeclMetas tree
   let outerBySpan? := findOuterByTacticSpan? tree fm
@@ -579,6 +589,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
           steps := activeSteps
           hasSorry
           hasOpenGoals
+          hasCitationWarning := outerCitationWarn
           disallowedAxioms
           attachedNotations
           leanText? := meta?.bind (·.leanText?) <|> (
@@ -663,6 +674,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
       steps
       hasSorry
       hasOpenGoals
+      hasCitationWarning := outerCitationWarn
     }
   return out
 

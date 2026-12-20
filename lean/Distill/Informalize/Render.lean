@@ -56,16 +56,7 @@ def constHoverInfo (kind : AtomKind) (title : String) (declName : Name) : MetaM 
     summary? := match summary? with
       | some base => some s!"{base} · Notation: {notDesc}"
       | none => some s!"Notation: {notDesc}"
-  return {
-    kind
-    title
-    leanName? := some leanName
-    summary?
-    leanSignature? := sig?
-    module?
-    sourceLine?
-    doc?
-  }
+  return { kind, title, leanName? := some leanName, summary?, leanSignature? := sig?, module?, sourceLine?, doc? }
 
 /-- Build a hoverable definition atom `RichText` from a registered concept name. -/
 def defAtomText (declName : Name) (label : String) : MetaM RichText := do
@@ -161,16 +152,11 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
     for (declNm, phrase, vars) in namedGroups do
       if !uiParts.isEmpty then uiParts := uiParts ++ #[.text " "]
       let plural :=
-        if phrase.endsWith "s" || phrase.endsWith "x" || phrase.endsWith "ch" || phrase.endsWith "sh" then
-          s!"{phrase}es"
+        if ["s","x","ch","sh"].any (phrase.endsWith ·) then s!"{phrase}es"
         else if phrase.endsWith "y" && phrase.length >= 2 then
           let stem := (phrase.dropEnd 1).toString
-          if stem.endsWith "a" || stem.endsWith "e" || stem.endsWith "i" || stem.endsWith "o" || stem.endsWith "u" then
-            s!"{phrase}s"
-          else
-            s!"{stem}ies"
-        else
-          s!"{phrase}s"
+          if ["a","e","i","o","u"].any (stem.endsWith ·) then s!"{phrase}s" else s!"{stem}ies"
+        else s!"{phrase}s"
       let noun := if vars.size == 1 then s!"a {phrase}" else plural
       let tyLabel := (declNm.getString!).capitalize
       let varsMath := joinRichTextAnd (vars.toList.map fun v => varAtomText v tyLabel)
@@ -200,7 +186,8 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
     return (uiParts, engHeader)
 
 /-- Render a theorem's Lean signature as a regular Lean `theorem ... := by` header. -/
-def renderLeanHeader (declName : Name) (declType : Expr) (title? : Option String := none) (role : String := "theorem") : MetaM String := do
+def renderLeanHeader (declName : Name) (declType : Expr) (title? : Option String := none) (role : String := "theorem") (currNs : Name := .anonymous) : MetaM String := do
+  let localDeclName := declName.replacePrefix currNs .anonymous
   -- Count leading named or dependent binders; preserve trailing non-dependent arrows (`P → Q`) in the goal.
   let rec countExplicitBinders : Expr → Nat
     | .forallE n _ b _ =>
@@ -226,50 +213,44 @@ def renderLeanHeader (declName : Name) (declType : Expr) (title? : Option String
     if role == "example" then
       return s!"example{binderStr} : {bodyStr} := by"
     else
-      return s!"{attrLine}theorem {declName}{binderStr} : {bodyStr} := by"
+      return s!"{attrLine}theorem {localDeclName}{binderStr} : {bodyStr} := by"
 
 /-- Format attached `NotationEntry` lines for canonical `Distill.English` declarations. -/
 private def formatEnglishNotationLines (nots : Array NotationEntry) : Array String :=
   nots.map fun n =>
     let escSym := n.symbol.replace "\\" "\\\\"
-    let latexPart := if n.isTemplate || n.latex != deriveDefaultLatex n.symbol then s!" in LaTeX \"{n.latex}\"" else ""
-    if n.symbol.isEmpty then
-      s!"  LaTeX \"{n.latex}\""
-    else if n.fixity == "prefix" then
-      s!"  prefix notation \"{escSym}\"{latexPart}"
-    else if n.fixity == "postfix" then
-      s!"  postfix notation \"{escSym}\"{latexPart}"
-    else if n.fixity == "constant" then
-      s!"  symbol \"{escSym}\"{latexPart}"
-    else
-      s!"  notation \"{escSym}\"{latexPart}"
+    let lp := if n.isTemplate || n.latex != deriveDefaultLatex n.symbol then s!" in LaTeX \"{n.latex}\"" else ""
+    if n.symbol.isEmpty then s!"  LaTeX \"{n.latex}\""
+    else if n.fixity == "prefix" then s!"  prefix notation \"{escSym}\"{lp}"
+    else if n.fixity == "postfix" then s!"  postfix notation \"{escSym}\"{lp}"
+    else if n.fixity == "constant" then s!"  symbol \"{escSym}\"{lp}"
+    else s!"  notation \"{escSym}\"{lp}"
 
-/-- Format attached `NotationEntry` lines for Lean declarations. -/
 private def formatLeanNotationLines (declName : Name) (nots : Array NotationEntry) : Array String := Id.run do
   let mut out : Array String := #[]
   for n in nots do
     if !n.symbol.isEmpty then
       let escSym := n.symbol.replace "\\" "\\\\"
-      if n.fixity == "prefix" then
-        out := out.push s!"prefix:{n.precedence} \"{escSym}\" => {declName}"
-      else if n.fixity == "postfix" then
-        out := out.push s!"postfix:{n.precedence} \"{escSym}\" => {declName}"
-      else if n.fixity == "constant" then
-        out := out.push s!"notation \"{escSym}\" => {declName}"
-      else
-        out := out.push s!"infixl:{n.precedence} \" {escSym} \" => {declName}"
+      let line := match n.fixity with
+        | "prefix" => s!"prefix:{n.precedence} \"{escSym}\" => {declName}"
+        | "postfix" => s!"postfix:{n.precedence} \"{escSym}\" => {declName}"
+        | "constant" => s!"notation \"{escSym}\" => {declName}"
+        | _ => s!"infixl:{n.precedence} \" {escSym} \" => {declName}"
+      out := out.push line
     if n.isTemplate || n.symbol.isEmpty || n.latex != deriveDefaultLatex n.symbol then
-      let escLatex := n.latex.replace "\\" "\\\\"
-      out := out.push s!"attribute [distill_latex \"{escLatex}\"] {declName}"
+      out := out.push s!"attribute [distill_latex \"{n.latex.replace "\\" "\\\\"}\"] {declName}"
   return out
 
 /-- Render a non-proof declaration (`definition`, `structure`, `inductive`) into:
 `(uiRichText, canonicalEnglishSource, leanSource)`. -/
 def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
     (title? : Option String) (attachedNotations : Array NotationEntry)
-    (leanText? : Option String := none) (declBodyText? : Option String := none) : MetaM (RichText × String × String) := do
+    (leanText? : Option String := none) (declBodyText? : Option String := none)
+    (currNs : Name := .anonymous) : MetaM (RichText × String × String) := do
   let env ← getEnv
-  let shortTitle := title?.getD declName.toString
+  let localName := declName.replacePrefix currNs .anonymous
+  let localStr := localName.toString
+  let shortTitle := title?.getD localStr
   let notUi : RichText :=
     if attachedNotations.isEmpty then #[]
     else
@@ -310,21 +291,21 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
           match declBodyText? with
           | some stripped =>
             -- Preserve user-written pattern-matching equations cleanly via syntax-span slice after `declId`
-            let engHdr := s!"distill def {shortTitle}"
+            let engHdr := s!"distill def {localStr}"
             let engAll :=
               if engNotLines.isEmpty then s!"{engHdr} {stripped}"
               else s!"{engHdr} {stripped}\n" ++ String.intercalate "\n" engNotLines.toList
             (s!"{declName} {stripped}", engAll)
           | none =>
-            let engLines := #[s!"distill def {shortTitle}{bStr}"] ++ engNotLines ++ #[s!"  : {retStr} := {bodyStr0}"]
+            let engLines := #[s!"distill def {localStr}{bStr}"] ++ engNotLines ++ #[s!"  : {retStr} := {bodyStr0}"]
             (s!"{declName}{bStr} : {retStr} := {bodyStr0}", String.intercalate "\n" engLines.toList)
         else
-          let engLines := #[s!"distill def {shortTitle}{bStr}"] ++ engNotLines ++ #[s!"  : {retStr} := {bodyStr0}"]
+          let engLines := #[s!"distill def {localStr}{bStr}"] ++ engNotLines ++ #[s!"  : {retStr} := {bodyStr0}"]
           (s!"{declName}{bStr} : {retStr} := {bodyStr0}", String.intercalate "\n" engLines.toList)
       let ui : RichText :=
         #[.text s!"Define {shortTitle}: ", .math uiBody] ++ notUi
       let lean := leanText?.getD (
-        let base := s!"{attrLine}def {declName}{bStr} : {retStr} := {bodyStr0}"
+        let base := s!"{attrLine}def {localStr}{bStr} : {retStr} := {bodyStr0}"
         if leanNotLines.isEmpty then base
         else base ++ "\n" ++ String.intercalate "\n" leanNotLines.toList)
       return (ui, eng, lean)
@@ -351,10 +332,10 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
       let uiFields := String.intercalate "; " (fieldLines.toList.map (·.trimAscii.toString))
       let ui : RichText :=
         #[.text s!"Structure {shortTitle} with fields: ", .math uiFields] ++ notUi
-      let engLines := #[s!"distill structure {shortTitle}{pPart}"] ++ engNotLines ++ #["where"] ++ fieldLines
+      let engLines := #[s!"distill structure {localStr}{pPart}"] ++ #["where"] ++ fieldLines
       let eng := String.intercalate "\n" engLines.toList
       let lean := leanText?.getD (
-        let base := s!"{attrLine}structure {declName}{pPart} where\n" ++ String.intercalate "\n" fieldLines.toList
+        let base := s!"{attrLine}structure {localStr}{pPart} where\n" ++ String.intercalate "\n" fieldLines.toList
         if leanNotLines.isEmpty then base
         else base ++ "\n" ++ String.intercalate "\n" leanNotLines.toList)
       return (ui, eng, lean)
@@ -378,15 +359,17 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
       let uiCtors := String.intercalate " | " (ctorLines.toList.map fun l => let t := l.trimAscii.toString; if t.startsWith "| " then (t.drop 2).toString else t)
       let ui : RichText :=
         #[.text s!"Inductive type {shortTitle}: ", .math uiCtors] ++ notUi
-      let engLines := #[s!"distill inductive {shortTitle}{pPart} where"] ++ ctorLines
+      let engLines := #[s!"distill inductive {localStr}{pPart} where"] ++ ctorLines
       let eng := String.intercalate "\n" engLines.toList
       let lean := leanText?.getD (
-        s!"{attrLine}inductive {declName}{pPart} where\n" ++ String.intercalate "\n" ctorLines.toList)
+        s!"{attrLine}inductive {localStr}{pPart} where\n" ++ String.intercalate "\n" ctorLines.toList)
       return (ui, eng, lean)
   | _ =>
     let tyStr ← ppExprClean declType
     let ui : RichText := #[.text s!"{role.capitalize} {shortTitle}: ", .math tyStr] ++ notUi
-    return (ui, s!"distill def {shortTitle} : {tyStr}", leanText?.getD s!"def {declName} : {tyStr}")
+    let kw := if role == "axiom" then "axiom" else "def"
+    let eng := if role == "axiom" then s!"axiom {localStr} : {tyStr}" else s!"distill def {localStr} : {tyStr}"
+    return (ui, eng, leanText?.getD s!"{kw} {localStr} : {tyStr}")
 
 /-- Identify newly introduced local declarations between `lctxBefore` and `lctxAfter`. -/
 private def tacticAtomText (title summary leanSig : String) (label : String := title) : RichText :=
@@ -605,7 +588,17 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     let engSrc := s!"By induction on {varName}."
     let labeledChildren := allChildren.mapIdx fun i ch =>
       let lbl := if i == 0 then "Base case: " else if i == 1 then "Inductive step: " else s!"Case {i + 1}: "
-      { ch with text := #[.text lbl] ++ ch.text, englishSource? := ch.englishSource?.map (lbl ++ ·) }
+      let stripPrefix (t : String) :=
+        if t.startsWith "First, we show that " then (t.drop 20).toString
+        else if t.startsWith "Next, we show that " then (t.drop 19).toString
+        else t
+      let newText :=
+        if ch.kind == "branch" && !ch.text.isEmpty then
+          match ch.text[0]! with
+          | .text t => #[.text (lbl ++ stripPrefix t)] ++ ch.text.extract 1 ch.text.size
+          | _ => #[.text lbl] ++ ch.text
+        else #[.text lbl] ++ ch.text
+      { ch with text := newText, englishSource? := ch.englishSource?.map (fun es => lbl ++ stripPrefix es) }
     let indAtom := tacticAtomText "induction" "Prove a universal statement by proving the base case and inductive step." s!"induction {varName}" "By induction"
     return mkStep "induction" engSrc (indAtom ++ #[.text " on ", .math varName, .text "."])
       (some engSrc) (children := labeledChildren) (hasExpansion := !labeledChildren.isEmpty)
@@ -647,12 +640,21 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       (hasExpansion := !allChildren.isEmpty || !pstep.implicitDetails.isEmpty)
       (originRelation := if !renderedGrouped.isEmpty then "N:1" else "1:1") (nodeIds := #[pstep.idx])
 
-  | .derive claimStrs citedProps citedThm? concept? =>
+  | .derive claimStrs citedProps citedThm? concept? witnesses =>
     let (uiText, engSrc) ← ctx.runMetaM {} do
       let claimText := formatEnglishList claimStrs.toList
       let claimUi := joinRichTextAnd (claimStrs.toList.map fun c => #[.math c])
       let (ui0, eng0) :=
-        if !citedProps.isEmpty then
+        if !witnesses.isEmpty then
+          let wText := formatEnglishList witnesses.toList
+          let wUi := joinRichTextAnd (witnesses.toList.map fun w => #[.math w])
+          if !citedProps.isEmpty then
+            (#[.text "Because "] ++ joinRichTextAnd (citedProps.toList.map fun p => hypAtomText p) ++ #[.text ", choose "] ++ wUi ++ #[.text " such that "] ++ claimUi,
+             s!"Because {formatEnglishList citedProps.toList}, choose {wText} such that {claimText}")
+          else
+            (#[.text "Choose "] ++ wUi ++ #[.text " such that "] ++ claimUi,
+             s!"Choose {wText} such that {claimText}")
+        else if !citedProps.isEmpty then
           (#[.text "Because "] ++ joinRichTextAnd (citedProps.toList.map fun p => hypAtomText p) ++ #[.text ", we have that "] ++ claimUi,
            s!"Because {formatEnglishList citedProps.toList}, we have that {claimText}")
         else (#[.text "We have that "] ++ claimUi, s!"We have that {claimText}")
@@ -663,7 +665,10 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
   | .splitGoal subgoalStrs extDecl? isCaseSplit =>
     let (uiText, engSrc) ← ctx.runMetaM {} do
       if isCaseSplit then
-        return (#[.text "We consider two cases: "] ++ joinRichTextAnd (subgoalStrs.toList.map fun s => #[.math s]) ++ #[.text "."], "We consider two cases.")
+        if subgoalStrs.isEmpty then
+          return (#[.text "We consider two cases."], "We consider two cases.")
+        else
+          return (#[.text "We consider two cases: "] ++ joinRichTextAnd (subgoalStrs.toList.map fun s => #[.math s]) ++ #[.text "."], "We consider two cases.")
       else if let some (extName, label) := extDecl? then
         let atom ← thmAtomText extName label
         if subgoalStrs.size == 2 then
@@ -719,31 +724,16 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
 
 /-- Render a grouped list of same-type variables in natural English (e.g. `$A$, $B$, and $C$ are sets`). -/
 private def renderEnglishVarGroup (names : Array String) (ty : Expr) (tyStr : String) : MetaM RichText := do
-  let env ← getEnv
-  let ty ← instantiateMVars ty
+  let (env, ty, s) := (← getEnv, ← instantiateMVars ty, names.size == 1)
   let varsMath := joinRichTextAnd (names.toList.map fun v => #[.math v])
-  let singular := names.size == 1
-  if ty.isProp then
-    let phrase := if singular then " is a proposition" else " are propositions"
-    return varsMath ++ #[.text phrase]
-  else if ty.isConstOf ``Nat then
-    let phrase := if singular then " is a natural number" else " are natural numbers"
-    return varsMath ++ #[.text phrase]
-  else if ty.isConstOf ``Int then
-    let phrase := if singular then " is an integer" else " are integers"
-    return varsMath ++ #[.text phrase]
-  else if ty.isArrow then
-    let verb := if singular then " is a function " else " are functions "
-    return varsMath ++ #[.text verb, .math tyStr]
-  else
-    let headName := ty.getAppFn.constName?
-    if let some c := headName then
-      if let some entry := findByDecl? env c then
-        let noun := if singular then entry.phrase else s!"{entry.phrase}s"
-        let atom ← defAtomText c noun
-        let verb := if singular then " is a " else " are "
-        return varsMath ++ #[.text verb] ++ atom
-    return varsMath ++ #[.text " : ", .math tyStr]
+  if ty.isProp then return varsMath ++ #[.text (if s then " is a proposition" else " are propositions")]
+  if ty.isConstOf ``Nat then return varsMath ++ #[.text (if s then " is a natural number" else " are natural numbers")]
+  if ty.isConstOf ``Int then return varsMath ++ #[.text (if s then " is an integer" else " are integers")]
+  if ty.isArrow then return varsMath ++ #[.text (if s then " is a function " else " are functions "), .math tyStr]
+  if let some c := ty.getAppFn.constName? then
+    if let some e := findByDecl? env c then
+      return varsMath ++ #[.text (if s then " is a " else " are ")] ++ (← defAtomText c (if s then e.phrase else s!"{e.phrase}s"))
+  return varsMath ++ #[.text " : ", .math tyStr]
 
 /-- Render a single `MVarId` goal state into a structured Lean + English `GoalContext`.
 Hides implicit sort/typeclass parameters and carrier-typed variables already introduced by a

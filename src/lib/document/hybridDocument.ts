@@ -566,8 +566,8 @@ export function reconcileInspection(
 			for (let ln = declStart; ln <= Math.min(headerEnd, nextDeclStart - 1); ln++)
 				if (/:=\s*by\b/.test(hybridLines[ln] ?? '')) { headerEnd = ln; break; }
 		}
-		const isNonProof = iDecl.role === 'definition' || iDecl.role === 'structure' || iDecl.role === 'inductive';
-		if (isNonProof && headerOrigin === 'english' && iDecl.leanHeader) {
+		const isNonProof = iDecl.role === 'definition' || iDecl.role === 'structure' || iDecl.role === 'inductive' || iDecl.role === 'axiom' || iDecl.role === 'opaque';
+		if (isNonProof) {
 			headerEnd = Math.max(headerEnd, iDecl.span.endLine);
 			for (let ln = headerEnd + 1; ln < nextDeclStart; ln++)
 				if ((hybridLines[ln] ?? '').trim().length > 0 && leadingWhitespace(hybridLines[ln] ?? '').length > 0) headerEnd = ln;
@@ -714,14 +714,17 @@ export function reconcileInspection(
 							leanLines = [];
 						}
 					} else if (!isUnresolved) {
-						const engSources = g.items
-							.map((m) => m.englishSource)
-							.filter((es): es is string => typeof es === 'string' && es.trim().length > 0 && !es.includes('sorryAx'));
-						if (engSources.length > 0) {
-							englishLines = engSources.flatMap((es) =>
-								es.split('\n').map((l) => `${indent}${l.trim()}`)
-							);
-						}
+						const collectEng = (it: InteractiveStep, ind: string): string[] => {
+							const out: string[] = [];
+							const es = it.englishSource;
+							if (typeof es === 'string' && es.trim().length > 0 && !es.includes('sorryAx'))
+								out.push(...es.split('\n').map((l) => `${ind}${l.trim()}`));
+							for (const ch of it.children ?? [])
+								if (ch.origin !== 'generated') out.push(...collectEng(ch, `${ind}  `));
+							return out;
+						};
+						const collected = g.items.flatMap((m) => collectEng(m, indent));
+						if (collected.length > 0) englishLines = collected;
 					}
 
 					steps.push({

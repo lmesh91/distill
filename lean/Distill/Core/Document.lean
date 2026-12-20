@@ -190,7 +190,8 @@ def VerificationSummary.fromCheck
     else if hasDisallowedAxiom then .unverified
     else if hasSorry || hasGaps then .partial_
     else .verified
-  { status, statementVerified := stmtOk, proofVerified := proofOk,
+  { status, statementVerified := stmtOk,
+    proofVerified := proofOk && !hasSorry && !hasGaps && !hasDisallowedAxiom,
     hasSorry, hasGaps, hasDisallowedAxiom, disallowedAxioms, skippedPasses }
 
 /-! ## Structural Document IDs & Anchor Hashes (Condition 5) -/
@@ -266,6 +267,9 @@ structure NotationEntry where
 structure AdmittedDependency where
   stepIndices : Array Nat
   deriving Inhabited, Repr, BEq, TypeName, FromJson, ToJson
+
+structure CitationWarning where
+  deriving Inhabited, Repr, BEq, TypeName
 
 structure DistillDeclMeta where
   declName : Name

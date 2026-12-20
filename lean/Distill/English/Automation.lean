@@ -1075,6 +1075,7 @@ def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason 
     let fid := freshIds[i]!
     let usedOrig := f.proof.isFVar && usedFVars.contains f.proof.fvarId!
     if !usedFVars.contains fid && !usedOrig then
+      Elab.pushInfoLeaf (.ofCustomInfo { stx := f.stx, value := Dynamic.mk CitationWarning.mk })
       logWarningAt f.stx
         m!"cited fact '{← ppExpr f.prop}' was not used to justify '{← ppExpr claimType}'"
   let lamPf ← instantiateMVars outerMVar
@@ -1113,17 +1114,20 @@ where
     | .theoremRef rStx declName =>
       let pfConsts := pf.getUsedConstants
       if !pfConsts.contains declName then
+        Elab.pushInfoLeaf (.ofCustomInfo { stx := rStx, value := Dynamic.mk CitationWarning.mk })
         logWarningAt rStx
           m!"cited theorem '{declName}' was not used to justify '{← ppExpr claimType}'"
     | .theoremGroup rStx declNames =>
       let pfConsts := pf.getUsedConstants
       if !declNames.any (pfConsts.contains ·) then
         let namesStr := String.intercalate ", " (declNames.toList.map toString)
+        Elab.pushInfoLeaf (.ofCustomInfo { stx := rStx, value := Dynamic.mk CitationWarning.mk })
         logWarningAt rStx
           m!"none of the cited theorems ({namesStr}) were used to justify '{← ppExpr claimType}'"
     | .definition rStx declName =>
       let used ← isDefUsedInProof declName pf claimType
       if !used then
+        Elab.pushInfoLeaf (.ofCustomInfo { stx := rStx, value := Dynamic.mk CitationWarning.mk })
         logWarningAt rStx
           m!"cited definition '{declName}' was not used to justify '{← ppExpr claimType}'"
 

@@ -365,8 +365,6 @@ def detectInstanceNotation? (env : Environment) (instDecl : Name) : Option (Name
   let picked? :=
     targets.find? (fun n => isUserDef n && (findByDecl? env n).isSome)
     <|> targets.find? isUserDef
-    <|> targets.find? (fun n => (findByDecl? env n).isSome)
-    <|> targets.back?
   let target ← picked?
   let st := notationRegistryExt.getState env
   let override? := st.latexOverride[target]?
