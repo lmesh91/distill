@@ -183,6 +183,16 @@ private def assertRecordedLeanCompiles (env : Environment) (label : String)
     throwError "[bad_prose_in_proof] Expected error for unparseable text inside proof without Remark:"
   IO.println "  [PASS] unparseable_in_proof_rejected (errors as required)"
 
-  IO.println "RECORDED LEAN REGRESSION SUITE PASSED: all 11 English proofs + remark/error checks passed!"
+  -- 12. Pass 1 regression: Take k = t. (existential witness) + `or`/`implies` in distill theorem titles
+  assertRecordedLeanCompiles env "take_witness_and_title_keywords" engPre leanPre (
+    "distill theorem zero is even or implies self\n" ++
+    "  Let x : Prop.\n" ++
+    "  Suppose that x.\n" ++
+    "  Then ∃ p : Prop, p.\n" ++
+    "proof\n" ++
+    "  Take p = x.\n" ++
+    "  Then x.\n")
+
+  IO.println "RECORDED LEAN REGRESSION SUITE PASSED: all 12 English proofs + remark/error/witness checks passed!"
 
 end Distill.Tests.RecordedLeanSuite

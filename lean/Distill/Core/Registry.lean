@@ -454,6 +454,9 @@ syntax "then" : distill_attr_word
 syntax "where" : distill_attr_word
 syntax "do" : distill_attr_word
 syntax "notation" : distill_attr_word
+syntax "or" : distill_attr_word
+syntax "and" : distill_attr_word
+syntax "implies" : distill_attr_word
 
 syntax (name := distillNameAttr) "distill_name " distill_attr_word+ : attr
 syntax (name := distillLawAttr) "distill_law " distill_attr_word+ : attr

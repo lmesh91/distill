@@ -420,7 +420,7 @@ declare_syntax_cat distill_sentence (behavior := both)
 
 scoped syntax (name := dtwWord)
   (atomic(ident noWs "-" noWs ident) <|> ident <|> &"of" <|> &"the" <|> &"a" <|> &"an" <|> "and" <|> "or"
-   <|> "for" <|> "by" <|> "in" <|> "with" <|> "from" <|> "to" <|> "if" <|> "then") : distill_title_word
+   <|> "for" <|> "by" <|> "in" <|> "with" <|> "from" <|> "to" <|> "if" <|> "then" <|> "implies") : distill_title_word
 
 scoped syntax (name := dpwWord)
   (atomic(ident noWs "-" noWs ident) <|> ident <|> &"of" <|> &"the" <|> &"a" <|> &"an"
@@ -658,6 +658,7 @@ scoped syntax (name := ddByReason)
 
 -- Typed / witness / element tails for `dcLetVar`
 scoped syntax (name := dltTyped) " : " term : distill_let_tail
+scoped syntax (name := dltAssign) (" = " <|> " := " <|> atomic(&" to " &"be ")) term : distill_let_tail
 scoped syntax (name := dltWitness)
   atomic((&" be " (&"an " <|> &"any ")? (&"arbitrary " <|> &"any ")? (&"element ")?)?
     (&"such " &"that " <|> " with " <|> " where ")) distill_prop : distill_let_tail

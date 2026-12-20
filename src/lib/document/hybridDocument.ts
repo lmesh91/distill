@@ -368,9 +368,9 @@ function flattenBranchSteps(arr: InteractiveStep[]): InteractiveStep[] {
 		} else {
 			flat.push(s);
 			if (s.children && s.children.length > 0) {
-				const sLine = s.leanSpans[0]?.startLine;
+				const sEndLine = s.leanSpans[0]?.endLine ?? s.leanSpans[0]?.startLine ?? -1;
 				const distinctChildren = s.children.filter(
-					(c) => c.leanSpans.length > 0 && c.leanSpans[0].startLine !== sLine
+					(c) => c.leanSpans.length > 0 && c.leanSpans[0].startLine > sEndLine
 				);
 				if (distinctChildren.length > 0) {
 					flat.push(...flattenBranchSteps(distinctChildren));

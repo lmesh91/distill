@@ -519,6 +519,10 @@ def run_tests(update_baselines: bool = False):
             assert "-- Remark: keep the left conjunct." in lean_prose, f"Expected Remark emitted as Lean comment: {lean_prose}"
             h1_cnt = page.locator(".english-editor .cm-distill-prose-h1").count()
             assert h1_cnt >= 1, "Expected Markdown heading rendered with .cm-distill-prose-h1 in Document view"
+            katex_errs = page.locator(".english-editor .katex-error").count()
+            assert katex_errs == 0, f"Pass 1 regression: inline $...$ prose rendered with {katex_errs} KaTeX error(s)!"
+            fold_aria = page.locator(".english-editor .cm-distill-fold-btn[aria-expanded]").count()
+            assert fold_aria >= 1 or page.locator(".english-editor .cm-distill-fold-btn").count() == 0, "Expected aria-expanded on fold buttons"
             print("[PASS] 13. First-class prose (Markdown+LaTeX -> Lean doc comments) & explicit Remark inside proof verified")
 
             browser.close()

@@ -993,6 +993,33 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
           replaceMainGoal [g']
           recordLeanTactic s!"intro {xId.getId}"
         return ()
+      else if tail.isOfKind ``dltAssign then
+        withMainContext do
+          let g ← getMainGoal
+          let val ← Tactic.elabTerm tail[1] none
+          let valStr ← ppExprOneLine val
+          let targetWhnf ← whnf (← g.getType)
+          if targetWhnf.isAppOfArity ``Exists 2 then
+            let exArgs := targetWhnf.getAppArgs
+            let bodyMVar ← mkFreshExprSyntheticOpaqueMVar (exArgs[1]!.beta #[val])
+            g.assign (← mkAppOptM ``Exists.intro #[some exArgs[0]!, some exArgs[1]!, some val, some bodyMVar])
+            let sgs := [bodyMVar.mvarId!]
+            replaceMainGoal sgs
+            if let some gBody := sgs.head? then
+              let sRfl ← saveState
+              try
+                gBody.refl; replaceMainGoal sgs.tail!
+                recordLeanTactic s!"exact ⟨{valStr}, rfl⟩"
+                recordImplicitDetail "existential_witness" s!"With {xId.getId} = {valStr}, the property holds by reflexivity." s!"exact ⟨{valStr}, rfl⟩"
+              catch _ =>
+                restoreState sRfl
+                recordLeanTactic s!"refine ⟨{valStr}, ?_⟩"
+            else recordLeanTactic s!"exact ⟨{valStr}, rfl⟩"
+          else
+            let (_, g') ← (← g.define xId.getId (← inferType val) val).intro1P
+            replaceMainGoal [g']
+            recordLeanTactic s!"let {xId.getId} := {valStr}"
+        return ()
       else if tail.isOfKind ``dltWitness then
         -- `Let x be any element such that P.` introduces (x, hx : P) when goal is ∀/→/⊆,
         -- and performs existential witness elimination when an `∃` hypothesis is in context.

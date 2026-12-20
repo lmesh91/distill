@@ -238,6 +238,21 @@ export function findMathSpans(
  * `findMathSpans` is ONLY used before the first Lean inspection arrives; once Lean
  * `mathSpans` exist, Lean is the sole authoritative source for math rendering.
  */
+function findBoundedIndex(text: string, needle: string, start: number): number {
+	const needL = /^[A-Za-z0-9_]/.test(needle);
+	const needR = /[A-Za-z0-9_]$/.test(needle);
+	let pos = start;
+	while (pos <= text.length - needle.length) {
+		const idx = text.indexOf(needle, pos);
+		if (idx < 0) return -1;
+		const okL = !needL || idx === 0 || !/[A-Za-z0-9_']/.test(text[idx - 1]);
+		const okR = !needR || idx + needle.length >= text.length || !/[A-Za-z0-9_']/.test(text[idx + needle.length]);
+		if (okL && okR) return idx;
+		pos = idx + 1;
+	}
+	return -1;
+}
+
 function collectRichTextMathStrings(parts: any[], out: string[]) {
 	for (const p of parts) {
 		if (!p) continue;
@@ -279,7 +294,7 @@ export function getMathSpansForLine(
 				to = sp.endCol;
 				searchFrom = sp.endCol;
 			} else {
-				const idx = lineText.indexOf(sp.raw, searchFrom);
+				const idx = findBoundedIndex(lineText, sp.raw, searchFrom);
 				if (idx >= 0) {
 					from = idx;
 					to = idx + sp.raw.length;
@@ -298,8 +313,8 @@ export function getMathSpansForLine(
 		let searchFrom = 0;
 		for (const raw of mathStrs) {
 			if (!raw || /\bsorry(?:Ax)?\b/.test(raw)) continue;
-			let idx = lineText.indexOf(raw, searchFrom);
-			if (idx < 0) idx = lineText.indexOf(raw);
+			let idx = findBoundedIndex(lineText, raw, searchFrom);
+			if (idx < 0) idx = findBoundedIndex(lineText, raw, 0);
 			if (idx >= 0) {
 				const from = idx;
 				const to = idx + raw.length;

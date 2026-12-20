@@ -356,6 +356,7 @@ class StepFoldWidget extends WidgetType {
 		btn.type = 'button';
 		btn.className = 'cm-distill-fold-btn';
 		btn.setAttribute('aria-expanded', String(this.expanded));
+		btn.setAttribute('aria-expanded', String(this.expanded));
 		btn.setAttribute('data-step-id', this.stepId);
 		btn.title = this.expanded
 			? 'Fold step details'
@@ -463,7 +464,7 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 					while ((m = mdRe.exec(sub)) !== null) {
 						const f = line.from + scanStart + m.index;
 						const t = f + m[0].length;
-						if (m[1]) decos.push({ from: f, to: t, deco: Decoration.replace({ widget: new KaTeXInlineWidget(m[1].trim(), m[0]) }) });
+						if (m[1]) decos.push({ from: f, to: t, deco: Decoration.replace({ widget: new KaTeXInlineWidget(m[0], m[1].trim()) }) });
 						else if (m[2]) {
 							decos.push({ from: f, to: f + 2, deco: Decoration.replace({}) });
 							decos.push({ from: f + 2, to: t - 2, deco: Decoration.mark({ class: 'cm-distill-prose-bold' }) });
