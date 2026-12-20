@@ -26,9 +26,10 @@ private partial def collectEngSteps (indent : String) (st : InteractiveStep) : L
   self ++ kids
 
 /-- Informalize a single `ExtractedDecl` into `(InteractiveDecl, Array LineTranslation, canonicalEnglishSource)`. -/
-private partial def markAdmittedStep (st : InteractiveStep) : InteractiveStep :=
-  let kids := st.children.map markAdmittedStep
-  let isAdm := ((st.leanSource?.getD "").splitOn "-- admitted").length > 1
+private partial def markAdmittedStep (declHasSorry : Bool) (st : InteractiveStep) : InteractiveStep :=
+  let kids := st.children.map (markAdmittedStep declHasSorry)
+  let ls := st.leanSource?.getD ""
+  let isAdm := st.kind == "gap" || (declHasSorry && (ls.splitOn "sorry -- admitted").length > 1)
   { st with children := kids, admitted := isAdm }
 
 private partial def hasAnyAdmittedStep (arr : Array InteractiveStep) : Bool :=
@@ -83,8 +84,13 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
       try d.ctx.runMetaM {} (renderLeanHeader d.declName d.declType d.title? d.role d.ctx.currNamespace)
       catch _ => pure s!"{d.role} {d.declName} := by"
     let planned ← planDecl d
-    let rawSteps ← planned.mapM (renderPlannedStep d.declName d.ctx)
-    let steps := rawSteps.map markAdmittedStep
+    let mut rawSteps : Array InteractiveStep := #[]
+    let mut seenBr := false
+    for ps in planned do
+      let isBr := match ps.action with | .branchContainer _ => true | _ => false
+      rawSteps := rawSteps.push (← renderPlannedStep d.declName d.ctx ps [] (isFirstBranch := isBr && !seenBr))
+      if isBr then seenBr := true
+    let steps := rawSteps.map (markAdmittedStep d.hasSorry)
     let anyAdmitted := hasAnyAdmittedStep steps
     let verification := VerificationSummary.fromCheck
       (stmtOk := !hasErrors && !anyAdmitted)

@@ -507,11 +507,14 @@ def renderImplicitDetails (parentId : String) (span : RpcSpan) (details : Array 
 /-- Render a semantic `PlannedStep` into an `InteractiveStep` (zero tactic-text branching,
 and English→Lean built strictly from recorded `RecordedLeanTactic` info-tree data). -/
 partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : PlannedStep)
-    (pathPrefix : List Nat := []) : IO InteractiveStep := do
+    (pathPrefix : List Nat := []) (isFirstBranch : Bool := false) : IO InteractiveStep := do
   let path := pathPrefix ++ [pstep.idx]
   let depth := pathPrefix.length
   let stepId := makeDocumentId (toString declName) path
-  let renderedChildren ← pstep.children.mapM fun c => renderPlannedStep declName ctx c path
+  let mut renderedChildren : Array InteractiveStep := #[]; let mut seenChildBr := false
+  for c in pstep.children do
+    let isBr := match c.action with | .branchContainer _ => true | _ => false
+    renderedChildren := renderedChildren.push (← renderPlannedStep declName ctx c path (isFirstBranch := isBr && !seenChildBr)); if isBr then seenChildBr := true
   let renderedGrouped ← pstep.groupedChildren.mapM fun c => renderPlannedStep declName ctx c (path ++ [99])
   let allChildren := if !renderedChildren.isEmpty then renderedChildren else renderedGrouped
   let goalFingerprint :=
@@ -583,8 +586,9 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     return mkStep "gap" "sorry" #[.text "Proof omitted (", .code "sorry", .text ")."] (some "sorry")
   | .induction varName =>
     let engSrc := s!"By induction on {varName}."
+    let isRecInd := allChildren.any fun ch => let ls := ch.leanSource?.getD ""; (ls.splitOn "ih").length > 1 || (ls.splitOn "succ").length > 1 || (ls.splitOn "cons").length > 1
     let labeledChildren := allChildren.mapIdx fun i ch =>
-      let lbl := if i == 0 then "Base case: " else if i == 1 then "Inductive step: " else s!"Case {i + 1}: "
+      let lbl := if isRecInd then (if i == 0 then "Base case: " else if i == 1 then "Inductive step: " else s!"Case {i + 1}: ") else s!"Case {i + 1}: "
       let stripPrefix (t : String) :=
         if t.startsWith "First, we show that " then (t.drop 20).toString
         else if t.startsWith "Next, we show that " then (t.drop 19).toString
@@ -606,7 +610,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     let engSrc := s!"Rewriting by {ruleName}."
     return mkStep "rewrite" engSrc uiText (some engSrc) (children := allChildren) (hasExpansion := !allChildren.isEmpty)
   | .branchContainer label =>
-    let prefixWord := if pstep.idx == 0 then "First, we show that " else "Next, we show that "
+    let prefixWord := if isFirstBranch || pstep.idx == 0 then "First, we show that " else "Next, we show that "
     let uiText : RichText :=
       if label.isEmpty then #[.text "Subgoal:"] else #[.text prefixWord, .math label, .text "."]
     let engSrc? := if label.isEmpty then none else some s!"{prefixWord}{label}."
@@ -625,24 +629,25 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
           let mut out : Array String := #[]; let mut i := 0
           while i < ordered.size do
             let (isP, txt) := ordered[i]!
-            if !isP && i + 1 < ordered.size && ordered[i + 1]!.1 && ordered[i + 1]!.2.startsWith s!"{txt} ∈ " then
+            let isAtomMem (p : String) := (p.splitOn " ∧ ").length == 1 && (p.splitOn " ∨ ").length == 1 && (p.splitOn " → ").length == 1 && (p.splitOn " ↔ ").length == 1
+            if !isP && i + 1 < ordered.size && ordered[i + 1]!.1 && ordered[i + 1]!.2.startsWith s!"{txt} ∈ " && isAtomMem ordered[i + 1]!.2 then
               out := out.push s!"Let {ordered[i + 1]!.2}."; i := i + 2
             else if !isP then out := out.push s!"Let {txt}."; i := i + 1
             else out := out.push s!"Suppose that {txt}."; i := i + 1
           return out
-        let joined := String.intercalate "\n" lines.toList
-        (#[.text (String.intercalate " " lines.toList)], joined)
-      else if varNames.size == 1 && propStrs.size == 1 && propStrs[0]!.startsWith s!"{varNames[0]!} ∈ " then
+        (#[.text (String.intercalate " " lines.toList)], String.intercalate "\n" lines.toList)
+      else if varNames.size == 1 && propStrs.size == 1 && propStrs[0]!.startsWith s!"{varNames[0]!} ∈ " && (propStrs[0]!.splitOn " ∧ ").length == 1 && (propStrs[0]!.splitOn " ∨ ").length == 1 && (propStrs[0]!.splitOn " → ").length == 1 && (propStrs[0]!.splitOn " ↔ ").length == 1 then
         (#[.text "Let ", .math propStrs[0]!, .text "."], s!"Let {propStrs[0]!}.")
       else if !varNames.isEmpty && !propStrs.isEmpty then
-        let (vList, pList) := (formatEnglishList varNames.toList, formatEnglishList propStrs.toList)
-        let varLines := String.intercalate "\n" (varNames.toList.map fun v => s!"Let {v}.")
-        (#[.text "Let ", .math vList, .text " and suppose that ", .math pList, .text "."], s!"{varLines}\nSuppose that {pList}.")
-      else if !varNames.isEmpty then
-        (#[.text "Let ", .math (formatEnglishList varNames.toList), .text "."], String.intercalate "\n" (varNames.toList.map fun v => s!"Let {v}."))
-      else if !propStrs.isEmpty then
+        let vUi := joinRichTextAnd (varNames.toList.map fun v => #[.math v])
+        let pUi := joinRichTextAnd (propStrs.toList.map fun p => #[.math p])
         let pList := formatEnglishList propStrs.toList
-        (#[.text "Suppose that ", .math pList, .text "."], s!"Suppose that {pList}.")
+        let varLines := String.intercalate "\n" (varNames.toList.map fun v => s!"Let {v}.")
+        (#[.text "Let "] ++ vUi ++ #[.text " and suppose that "] ++ pUi ++ #[.text "."], s!"{varLines}\nSuppose that {pList}.")
+      else if !varNames.isEmpty then
+        (#[.text "Let "] ++ joinRichTextAnd (varNames.toList.map fun v => #[.math v]) ++ #[.text "."], String.intercalate "\n" (varNames.toList.map fun v => s!"Let {v}."))
+      else if !propStrs.isEmpty then
+        (#[.text "Suppose that "] ++ joinRichTextAnd (propStrs.toList.map fun p => #[.math p]) ++ #[.text "."], s!"Suppose that {formatEnglishList propStrs.toList}.")
       else (#[.text "Introduce the goal variables."], pstep.rawSource)
     return mkStep "intro" engSrc uiText (some engSrc) (children := allChildren)
       (hasExpansion := !allChildren.isEmpty || !pstep.implicitDetails.isEmpty)
@@ -671,9 +676,11 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
   | .splitGoal subgoalStrs extDecl? isCaseSplit isIff =>
     let (uiText, engSrc) ← ctx.runMetaM {} do
       if isCaseSplit then
-        let ui := if subgoalStrs.isEmpty then #[.text "We consider two cases."]
-          else #[.text "We consider two cases: "] ++ joinRichTextAnd (subgoalStrs.toList.map fun s => #[.math s]) ++ #[.text "."]
-        return (ui, "We consider two cases.")
+        let nC := if !allChildren.isEmpty then allChildren.size else subgoalStrs.size
+        let cPhrase := match nC with | 2 => "We consider two cases" | 3 => "We consider three cases" | n => if n > 3 then s!"We consider {n} cases" else "We consider the following cases"
+        let ui := if subgoalStrs.isEmpty then #[.text s!"{cPhrase}."]
+          else #[.text s!"{cPhrase}: "] ++ joinRichTextAnd (subgoalStrs.toList.map fun s => #[.math s]) ++ #[.text "."]
+        return (ui, s!"{cPhrase}.")
       else if let some (extName, label) := extDecl? then
         let atom ← thmAtomText extName label
         if subgoalStrs.size == 2 then
@@ -718,6 +725,9 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       else pstep.rawSource
     return mkStep "close" engSrc uiText (some engSrc) (some leanSrc)
   | .opaqueStep raw beforeTarget afterTarget =>
+    if raw.trimAscii.toString.startsWith "apply " && !afterTarget.isEmpty && beforeTarget != afterTarget then
+      let eng := s!"It suffices to show that {afterTarget}."
+      return mkStep "step" eng #[.text "It suffices to show that ", .math afterTarget, .text "."] (some eng) (some raw) (tactic? := some raw)
     let uiText : RichText :=
       if !beforeTarget.isEmpty && !afterTarget.isEmpty && beforeTarget != afterTarget then
         #[.text "Apply ", .code raw, .text " (reducing ", .math beforeTarget, .text " to ", .math afterTarget, .text ")."]

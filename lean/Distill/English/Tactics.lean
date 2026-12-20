@@ -22,6 +22,20 @@ namespace Distill.English
 
 open Lean Meta Elab Tactic Distill.Core
 
+private def withCleanLCtx (k : MetaM α) : MetaM α := do
+  let mut lctx ← getLCtx; let mut used : Std.HashSet String := {}
+  for d in lctx.decls.toList.reverse.filterMap id do
+    if !d.isImplementationDetail then
+      let raw := d.userName.toString
+      if d.userName.hasMacroScopes || raw.contains '✝' || used.contains raw then
+        let b := (d.userName.eraseMacroScopes.toString.replace "✝" "").trimAscii.toString
+        let b := if b.isEmpty then "x" else b
+        let mut cand := b; let mut i := 1
+        while used.contains cand do cand := s!"{b}{i}"; i := i + 1
+        used := used.insert cand; lctx := lctx.setUserName d.fvarId (Name.mkSimple cand)
+      else used := used.insert raw
+  withLCtx lctx (← getLocalInstances) k
+
 private def syncGoalTrackingDecl : TacticM Bool := do
   let curDecl? ← Term.getDeclName?
   let st ← getGoalTracking
@@ -532,7 +546,8 @@ private def introMemCore (xId : Ident) (setTerm : TSyntax `term) (allowExistsEli
             let m ← Tactic.elabTermEnsuringType memStx (mkSort Level.zero)
             instantiateMVars m
         if !expectedMem.hasSorry && !dom.hasSorry && !(← isDefEq dom expectedMem) then
-          throwError "expected membership assumption '{← ppExpr dom}', but proof wrote '{← ppExpr expectedMem}'"
+          let (dStr, eStr) ← withCleanLCtx do pure (← ppExprOneLine dom, ← ppExprOneLine expectedMem)
+          throwError "expected membership assumption '{dStr}', but proof wrote '{eStr}'"
         if let (some p1, some p2) := (xId.raw.getPos? (canonicalOnly := true), setTerm.raw.getTailPos? (canonicalOnly := true)) then
           let spanStx := Syntax.node (.original "".toRawSubstring p1 "".toRawSubstring p2) `term_mem_span #[]
           Elab.pushInfoLeaf (.ofTermInfo {
@@ -816,25 +831,13 @@ private def findContextHypId? (expected : Expr) : MetaM (Option FVarId) := do
   return none
 
 /-- Format all `Prop` hypotheses currently in context for accurate assumption-mismatch errors. -/
-private def formatContextAssumptions : MetaM String := do
-  let mut lctx ← getLCtx
-  let mut used : Std.HashSet String := {}
-  for d in lctx.decls.toList.filterMap id do
-    if !d.isImplementationDetail && !d.userName.hasMacroScopes then used := used.insert d.userName.toString
-  for d in lctx.decls.toList.filterMap id do
-    if !d.isImplementationDetail && (d.userName.hasMacroScopes || d.userName.toString.contains '✝') then
-      let b := (d.userName.eraseMacroScopes.toString.replace "✝" "").trimAscii.toString
-      let b := if b.isEmpty then "x" else b
-      let mut cand := b; let mut k := 1
-      while used.contains cand do cand := s!"{b}{k}"; k := k + 1
-      used := used.insert cand; lctx := lctx.setUserName d.fvarId (Name.mkSimple cand)
-  withLCtx lctx (← getLocalInstances) do
-    let mut ps : Array String := #[]
-    for d in lctx.decls.toList.filterMap id do
-      if !d.isImplementationDetail && (← isProp d.type) then
-        let s ← ppExprOneLine d.type
-        if !ps.contains s then ps := ps.push s
-    return String.intercalate ", " ps.toList
+private def formatContextAssumptions : MetaM String := withCleanLCtx do
+  let mut ps : Array String := #[]
+  for d in (← getLCtx).decls.toList.filterMap id do
+    if !d.isImplementationDetail && (← isProp d.type) then
+      let s ← ppExprOneLine d.type
+      if !ps.contains s then ps := ps.push s
+  return String.intercalate ", " ps.toList
 
 private partial def assumeOneProp (item : Syntax) (expected : Expr) : TacticM (Option FVarId) := withMainContext do
   let g ← getMainGoal

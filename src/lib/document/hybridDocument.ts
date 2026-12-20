@@ -551,12 +551,9 @@ export function reconcileInspection(
 		const iDecl: InteractiveDecl = sortedDecls[di];
 		const declStart = declStartLines[di];
 		const nextDeclStart = di + 1 < sortedDecls.length ? declStartLines[di + 1] : hybridLines.length;
-
 		const headerOrigin: StepLanguage = iDecl.headerOrigin === 'english' ? 'english' : 'lean';
 		const isTermProof = Boolean(iDecl.isTermProof);
-
 		const inspectedSteps = flattenBranchSteps(iDecl.steps ?? []);
-
 		let headerEnd = iDecl.headerSpan ? iDecl.headerSpan.endLine : iDecl.bodySpan ? Math.max(declStart, iDecl.bodySpan.startLine - 1) : iDecl.span.startLine;
 		if (isTermProof && iDecl.span.endLine > declStart) {
 			const firstLineText = hybridLines[declStart] ?? '';
@@ -579,22 +576,18 @@ export function reconcileInspection(
 			: null;
 		const leanHeaderLines =
 			headerOrigin === 'english' && iDecl.leanHeader ? iDecl.leanHeader.split('\n') : null;
-
 		// Compute proof body line range [bodyStart, bodyEndExclusive)
 		const bodyStart = headerEnd + 1;
 		const maxStepEndLine = inspectedSteps.reduce((mx, s) => s.leanSpans.reduce((m, sp) => Math.max(m, sp.endLine), mx), iDecl.bodySpan?.endLine ?? iDecl.span.endLine);
-
 		// Include any indented proof lines between headerEnd+1 and nextDeclStart (e.g. unresolved lines)
 		let bodyEndExclusive = Math.min(nextDeclStart, Math.max(bodyStart, maxStepEndLine + 1));
 		for (let ln = bodyStart; ln < nextDeclStart; ln++) {
 			const lineText = hybridLines[ln] ?? '';
 			if (lineText.trim().length > 0 && leadingWhitespace(lineText).length > 0) bodyEndExclusive = Math.max(bodyEndExclusive, ln + 1);
 		}
-
 		const steps: HybridStep[] = [];
 		let inlineTermEnglishLines: string[] | undefined;
 		let inlineTermRichText: TextPart[] | undefined;
-
 		if (isTermProof && bodyStart >= bodyEndExclusive) {
 			// Single-line term proof (e.g. `theorem add_zero_eq (n : Nat) : n + 0 = n := rfl`)
 			if (inspectedSteps.length > 0) {
@@ -663,7 +656,6 @@ export function reconcileInspection(
 				}
 			}
 			groups.sort((a, b) => a.startLine - b.startLine);
-
 			// Walk [bodyStart, bodyEndExclusive), emitting Lean-structured steps and any uncovered
 			// non-empty lines (e.g. unresolved lines with parse/elab errors) in exact line order.
 			let cursor = bodyStart;
@@ -698,10 +690,8 @@ export function reconcileInspection(
 							: isUnresolved
 								? (prev?.origin ?? prevOriginByLine.get(g.startLine) ?? 'lean')
 								: 'lean';
-
 					let leanLines: string[] | null = null;
 					let englishLines: string[] | null = null;
-
 					if (origin === 'english') {
 						const leanSources = g.items
 							.map((m) => m.leanSource)
@@ -726,7 +716,6 @@ export function reconcileInspection(
 						const collected = g.items.flatMap((m) => collectEng(m, indent));
 						if (collected.length > 0) englishLines = collected;
 					}
-
 					steps.push({
 						id: stepId,
 						origin,
@@ -787,7 +776,6 @@ export function reconcileInspection(
 				}
 			}
 		}
-
 		const trailingLines = hybridLines.slice(bodyEndExclusive, nextDeclStart);
 
 		declarations.push({

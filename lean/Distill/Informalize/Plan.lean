@@ -194,7 +194,7 @@ private def analyzeProofTerm (env : Environment) (declName : Name) (lctxBefore :
   let isExFalso := allConsts.any fun c => c == ``False.elim || c == ``False.rec || c == ``absurd
   let conceptTarget := if isExFalso then mkSort Level.zero else targetOrClaim
   let concept? :=
-    if citedThm?.isNone then inferConceptDeclPlan? env conceptTarget allConsts citedTypes else none
+    if citedThm?.isNone then inferConceptDeclPlan? env conceptTarget (if isExFalso then #[] else allConsts) citedTypes else none
   return (citedProps, citedThm?, concept?)
 
 /-- Check whether an expression is a reflexivity proof (`Eq.refl` / `rfl`). -/
@@ -393,7 +393,7 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
             -- Preserve `primaryStep?` on the final step so Lean source conversion works cleanly
             let lastIdx := decomposed.size - 1
             return decomposed.mapIdx fun i ps =>
-              if i == lastIdx then { ps with primaryStep? := some step, rawSource := raw }
+              if i == lastIdx then { ps with primaryStep? := some step, rawSource := if decomposed.size == 1 then raw else ps.rawSource }
               else ps
     let (targetStr, citedProps, citedThm?, concept?, isRefl, isAssump, isProj) ← ciBefore.runMetaM lctxBefore do
       let mdType := goalBeforeDecl?.map (·.type) |>.getD (mkSort Level.zero)
@@ -404,7 +404,7 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
       | some val =>
         let (cProps, cThm?, conc?) ← analyzeProofTerm env declName lctxBefore mdType val step.usedConstants
         let assump := isAssumptionProof val || (cProps == #[tStr] && cThm?.isNone && conc?.isNone)
-        return (tStr, cProps, cThm?, conc?, isReflProof val, assump, isProjectionProof val)
+        return (tStr, cProps, cThm?, if assump then none else conc?, isReflProof val, assump, isProjectionProof val)
       | none =>
         let conc? := inferConceptDeclPlan? env mdType step.usedConstants
         return (tStr, #[], none, conc?, false, false, false)
@@ -445,7 +445,8 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
     let goalIsForall ← match goalBeforeDecl? with
       | some md => try ciBefore.runMetaM lctxBefore (do pure (← whnf md.type).isForall) catch _ => pure false
       | none => pure false
-    let isIntroLike := !isCasesOrRec && (goalIsForall || (step.assignedExpr?.map (·.consumeMData.isLambda) |>.getD false))
+    let isDeriveTac := raw.startsWith "have " || raw.startsWith "obtain " || raw.startsWith "let "
+    let isIntroLike := !isCasesOrRec && !isDeriveTac && (goalIsForall || (step.assignedExpr?.map (·.consumeMData.isLambda) |>.getD false))
     if isIntroLike then
       let (varNames, propStrs, ordered) ← ciAfter.runMetaM lctxAfter do
         let mut lctxClean := lctxAfter

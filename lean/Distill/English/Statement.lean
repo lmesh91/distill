@@ -147,7 +147,6 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
   let mut needsElemType := false
   let mut conclusion? : Option (TSyntax `term) := none
   let mut hypIdx : Nat := 1
-
   let rec countLeadingTypeParams : Expr → Nat
     | .forallE _ dom body _ =>
       if dom.isSort && !dom.isProp then 1 + countLeadingTypeParams body else 0
@@ -156,7 +155,6 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
     match env.find? declName with
     | some info => countLeadingTypeParams info.type
     | none => 0
-
   for line in lines do
     if line.isOfKind ``dsLetType then
       let nounStr := extractTitlePhrase line[4]
@@ -165,12 +163,10 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
       else if let some entry := findByPhrase? env nounStr then
         if typeParamArity entry.declName >= 1 then
           needsElemType := true
-
   if needsElemType then
     let alphaId := mkIdent `α
     let alphaBinder ← `(bracketedBinder| {$alphaId : Type _})
     binders := binders.push alphaBinder
-
   for line in lines do
     if line.isOfKind ``dsLetType then
       let vars := line[1]
@@ -229,7 +225,6 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
       conclusion? := some (← stmtPropToTerm prop)
     else
       throwErrorAt line "unsupported statement line in `distill` declaration"
-
   return (binders, conclusion?)
 
 private def lowerStatementLines (lines : Array Syntax) :
@@ -366,10 +361,8 @@ private def elabDistillTheoremLike (stx : Syntax) (role : String) (kind : Concep
   let (stmtBinders, _) ← lowerStatementLinesOpt stmtLines (explicitBinders := true)
   let allBinders := rawBinders ++ stmtBinders
   let declId := mkIdent shortName
-
   let retTy? : Option (TSyntax `term) :=
     if retTyOpt.getNumArgs >= 2 then some ⟨retTyOpt[1]⟩ else none
-
   let cmd ←
     if bodyNode.isOfKind ``ddbTerm then
       let rhs : TSyntax `term := ⟨bodyNode[1]⟩
@@ -401,7 +394,6 @@ private def elabDistillTheoremLike (stx : Syntax) (role : String) (kind : Concep
       throwErrorAt bodyNode "use `:=` or pattern equations `| pat => rhs` in `distill def` body"
     else
       throwErrorAt bodyNode "unsupported `distill def` body"
-
   elabCommand cmd
   liftCoreM (registerDistillName fullName title (kind? := some .definition))
   let notLines ← elabNotationClauses shortName fullName notationClauses
@@ -434,13 +426,11 @@ private def elabDistillTheoremLike (stx : Syntax) (role : String) (kind : Concep
   let (stmtBinders, _) ← lowerStatementLinesOpt stmtLines (explicitBinders := false)
   let allBinders := rawBinders ++ stmtBinders
   let declId := mkIdent shortName
-
   let mut fieldStrs : Array String := #[]
   for f in fieldsNode.getArgs do
     let fname := (f[0].reprint.getD "").trimAscii.toString
     let fty := (f[2].reprint.getD "").trimAscii.toString
     fieldStrs := fieldStrs.push s!"  {fname} : {fty}"
-
   -- Construct Lean structure command via parser so all valid field types work identically to Lean
   let binderStr := String.intercalate " " (allBinders.toList.map fun b => (b.raw.reprint.getD "").trimAscii.toString)
   let hdr := if binderStr.isEmpty then s!"structure {shortName} where" else s!"structure {shortName} {binderStr} where"
@@ -449,7 +439,6 @@ private def elabDistillTheoremLike (stx : Syntax) (role : String) (kind : Concep
   match Parser.runParserCategory env `command src with
   | .error err => throwErrorAt stx "failed to build Lean structure for '{title}': {err}"
   | .ok cmdStx => elabCommand cmdStx
-
   liftCoreM (registerDistillName fullName title (kind? := some .structure_))
   let notLines ← elabNotationClauses shortName fullName notationClauses
   let fm ← getFileMap
@@ -474,7 +463,6 @@ private def elabDistillTheoremLike (stx : Syntax) (role : String) (kind : Concep
   let fullName := ns ++ shortName
   let (stmtBinders, _) ← lowerStatementLinesOpt stmtLines (explicitBinders := false)
   let allBinders := rawBinders ++ stmtBinders
-
   let binderStr := String.intercalate " " (allBinders.toList.map fun b => (b.raw.reprint.getD "").trimAscii.toString)
   let retStr :=
     if retTyOpt.getNumArgs >= 2 then
@@ -495,7 +483,6 @@ private def elabDistillTheoremLike (stx : Syntax) (role : String) (kind : Concep
     else
       let s := (c.reprint.getD "").trimAscii.toString
       if !s.isEmpty then ctorStrs := ctorStrs.push s!"  {s}"
-
   let hdr :=
     if binderStr.isEmpty then s!"inductive {shortName}{retStr} where"
     else s!"inductive {shortName} {binderStr}{retStr} where"
@@ -504,7 +491,6 @@ private def elabDistillTheoremLike (stx : Syntax) (role : String) (kind : Concep
   match Parser.runParserCategory env `command src with
   | .error err => throwErrorAt stx "failed to build Lean inductive for '{title}': {err}"
   | .ok cmdStx => elabCommand cmdStx
-
   liftCoreM (registerDistillName fullName title (kind? := some .inductive_))
   let mut notLines : Array String := #[]
   for (ctorName, clauses) in ctorNotations do

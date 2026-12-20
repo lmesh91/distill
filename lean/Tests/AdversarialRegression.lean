@@ -1087,6 +1087,184 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   if i2f5BadInsp.declarations.any (fun d => d.declName == "[anonymous]" || hasSub (d.englishHeader?.getD "") "[anonymous]") then
     throwError "[Iter2 F5] parse error leaked anonymous axiom into inspection"
 
-  IO.println "ADVERSARIAL SOUNDNESS REGRESSION PASSED (Rounds 1-10 + Constitutional Audit Fixes AF.1-AF.6)!" 
+
+  IO.println "ADVERSARIAL SOUNDNESS REGRESSION PASSED (Rounds 1-10 + Constitutional Audit Fixes AF.1-AF.6)!"
+
+#eval show CommandElabM Unit from do
+  let env ← getEnv
+  let hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
+  let elabAndInspect (src : String) (fname : String) : CommandElabM (DocumentInspection × MessageLog) := do
+    let inputCtx := Parser.mkInputContext src fname
+    let cmdState := { Command.mkState env {} {} with infoState := { enabled := true } }
+    let s ← liftIO <| IO.processCommands inputCtx {} cmdState
+    let doc ← liftIO <| Distill.inspectTrees s.commandState.infoState.trees.toArray
+    return (doc, s.commandState.messages)
+  let spanTxt (rt : RichText) : String :=
+    String.intercalate "" (rt.toList.map fun
+      | .text t => t | .math m => s!"${m}$" | .code c => s!"`{c}`" | .atom _ _ => "")
+
+  -- Iter3 F1: 3-way cases split must NOT say "two cases"
+  let i3f1Src := String.intercalate "\n" [
+    "inductive I3Tri where | low | mid | high",
+    "theorem i3_tri_cases (t : I3Tri) : t = .low ∨ t = .mid ∨ t = .high := by",
+    "  cases t with",
+    "  | low => exact Or.inl rfl",
+    "  | mid => exact Or.inr (Or.inl rfl)",
+    "  | high => exact Or.inr (Or.inr rfl)"
+  ]
+  let (i3f1Insp, i3f1Msgs) ← elabAndInspect i3f1Src "i3_f1.lean"
+  if i3f1Msgs.hasErrors then throwError "[Iter3 F1] i3_f1 failed to elaborate"
+  let i3f1Decl := i3f1Insp.declarations.find? (·.declName == "i3_tri_cases") |>.get!
+  let i3f1Eng := i3f1Decl.steps[0]!.englishSource?.getD ""
+  if hasSub i3f1Eng "two cases" then
+    throwError s!"[Iter3 F1] 3-way cases rendered as 'two cases': '{i3f1Eng}'"
+
+  -- Iter3 F2: Non-inductive `induction` on Bool/Tri must NOT label constructors "Inductive step:"
+  let i3f2Src := String.intercalate "\n" [
+    "theorem i3_bool_ind (b : Bool) : b = false ∨ b = true := by",
+    "  induction b with",
+    "  | false => exact Or.inl rfl",
+    "  | true => exact Or.inr rfl"
+  ]
+  let (i3f2Insp, i3f2Msgs) ← elabAndInspect i3f2Src "i3_f2.lean"
+  if i3f2Msgs.hasErrors then throwError "[Iter3 F2] i3_f2 failed to elaborate"
+  let i3f2Kids := i3f2Insp.declarations[0]!.steps[0]!.children
+  if i3f2Kids.any (fun c => hasSub (c.englishSource?.getD "") "Inductive step:") then
+    throwError s!"[Iter3 F2] non-inductive Bool induction labeled 'Inductive step:': {i3f2Kids.map (·.englishSource?)}"
+
+  -- Iter3 F3: First branch of `constructor` must be "First, we show that", not "Next, we show that"
+  let i3f3Src := String.intercalate "\n" [
+    "theorem i3_iff_first (P Q : Prop) (h : P ∧ Q) : P ↔ Q := by",
+    "  constructor",
+    "  · intro _",
+    "    exact h.2",
+    "  · intro _",
+    "    exact h.1"
+  ]
+  let (i3f3Insp, i3f3Msgs) ← elabAndInspect i3f3Src "i3_f3.lean"
+  if i3f3Msgs.hasErrors then throwError "[Iter3 F3] i3_f3 failed to elaborate"
+  let i3f3Branches := i3f3Insp.declarations[0]!.steps.filter (·.kind == "branch")
+  if i3f3Branches.size < 2 || !hasSub (i3f3Branches[0]!.englishSource?.getD "") "First, we show that" then
+    throwError s!"[Iter3 F3] first branch not labeled 'First, we show that': {i3f3Branches.map (·.englishSource?)}"
+
+  -- Iter3 F4: `-- admitted` comment in a valid sorry-free proof must NOT mark it error/sorry/admitted
+  let i3f4Src := String.intercalate "\n" [
+    "theorem i3_prev_ok (P Q : Prop) (hp : P) (hq : Q) : P ∧ Q := by",
+    "  constructor",
+    "  · exact hp",
+    "  · exact hq",
+    "-- comment mentioning -- admitted",
+    "theorem i3_comment_ok (P : Prop) (hp : P) : P := by",
+    "  exact hp -- admitted"
+  ]
+  let (i3f4Insp, i3f4Msgs) ← elabAndInspect i3f4Src "i3_f4.lean"
+  if i3f4Msgs.hasErrors then throwError "[Iter3 F4] i3_f4 failed to elaborate"
+  for d in i3f4Insp.declarations do
+    if d.verification.status != .verified || d.verification.hasSorry then
+      throwError s!"[Iter3 F4] valid decl '{d.declName}' falsely marked status={repr d.verification.status} hasSorry={d.verification.hasSorry}"
+
+  -- Iter3 F5: `exact False.elim hx` on `x ∈ ∅` must NOT cite `sym_diff` from the goal motive
+  let i3f5Src := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "distill def i3_sym_diff {α : Type} (A B : Set α)",
+    "  notation \"△\" with precedence 65 in LaTeX \"\\\\triangle\"",
+    "  : Set α := {x | (x ∈ A ∧ x ∉ B) ∨ (x ∈ B ∧ x ∉ A)}",
+    "theorem i3_exfalso_empty {α : Type} (A : Set α) (x : α) (hx : x ∈ (∅ : Set α)) : x ∈ i3_sym_diff A A := by",
+    "  exact False.elim hx"
+  ]
+  let (i3f5Insp, i3f5Msgs) ← elabAndInspect i3f5Src "i3_f5.lean"
+  if i3f5Msgs.hasErrors then throwError "[Iter3 F5] i3_f5 failed to elaborate"
+  let i3f5Decl := i3f5Insp.declarations.find? (·.declName == "i3_exfalso_empty") |>.get!
+  let i3f5Eng := i3f5Decl.steps[0]!.englishSource?.getD ""
+  if hasSub i3f5Eng "sym_diff" then
+    throwError s!"[Iter3 F5] False.elim hx falsely cited sym_diff: '{i3f5Eng}'"
+
+  -- Iter3 F6: `have _ : True := helper` is `.derive` (not `Suppose that`), and `exact h` does NOT cite `subset`
+  let i3f6Src := String.intercalate "\n" [
+    "open Distill",
+    "theorem i3_helper : True := trivial",
+    "theorem i3_cite_check {α : Type} (A B : Set α) (h : A ⊆ B) : A ⊆ B := by",
+    "  have _ : True := i3_helper",
+    "  exact h"
+  ]
+  let (i3f6Insp, i3f6Msgs) ← elabAndInspect i3f6Src "i3_f6.lean"
+  if i3f6Msgs.hasErrors then throwError "[Iter3 F6] i3_f6 failed to elaborate"
+  let i3f6Decl := i3f6Insp.declarations.find? (·.declName == "i3_cite_check") |>.get!
+  let i3f6S0 := i3f6Decl.steps[0]!.englishSource?.getD ""
+  let i3f6S1 := i3f6Decl.steps[1]!.englishSource?.getD ""
+  if hasSub i3f6S0 "Suppose that" then
+    throwError s!"[Iter3 F6a] have _ rendered as assumption: '{i3f6S0}'"
+  if hasSub i3f6S1 "definition of subset" then
+    throwError s!"[Iter3 F6b] exact h falsely cited definition of subset: '{i3f6S1}'"
+
+  -- Iter3 F7: Membership mismatch error must NOT leak hygiene dagger `✝`
+  let i3f7Src := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "distill def i3_pow {α : Type} (A : Set α) : Set (Set α) := {S | S ⊆ A}",
+    "distill theorem i3_pow_mono",
+    "  Let A and B be sets.",
+    "  Suppose that A ⊆ B.",
+    "  Then i3_pow A ⊆ i3_pow B.",
+    "proof",
+    "  Let S ∈ i3_pow A.",
+    "  By the definition of i3_pow, S ⊆ A.",
+    "  Let x ∈ S.",
+    "  Then x ∈ A.",
+    "  Then x ∈ B."
+  ]
+  let (_, i3f7Msgs) ← elabAndInspect i3f7Src "i3_f7.lean"
+  let i3f7Strs ← i3f7Msgs.toList.mapM (·.toString)
+  if i3f7Strs.any (fun m => hasSub m "✝") then
+    throwError s!"[Iter3 F7] error message leaked hygiene dagger: {i3f7Strs}"
+
+  -- Iter3 F8: Compound hypothesis not rendered as `Let x ∈ B ∧ x ∈ A.`, and `apply h x` does NOT leak `Apply apply h x`
+  let i3f8Src := String.intercalate "\n" [
+    "open Distill",
+    "@[distill_name i3_disjoint]",
+    "def I3Disj {α : Type} (A B : Set α) : Prop := ∀ x, ¬(x ∈ A ∧ x ∈ B)",
+    "theorem i3_disj_symm {α : Type} (A B : Set α) (h : I3Disj A B) : I3Disj B A := by",
+    "  intro x hx",
+    "  apply h x",
+    "  exact ⟨hx.2, hx.1⟩"
+  ]
+  let (i3f8Insp, i3f8Msgs) ← elabAndInspect i3f8Src "i3_f8.lean"
+  if i3f8Msgs.hasErrors then throwError "[Iter3 F8] i3_f8 failed to elaborate"
+  let i3f8Decl := i3f8Insp.declarations.find? (·.declName == "i3_disj_symm") |>.get!
+  let i3f8S0 := i3f8Decl.steps[0]!.englishSource?.getD ""
+  let i3f8S1 := spanTxt i3f8Decl.steps[1]!.text
+  if hasSub i3f8S0 "Let x ∈ B ∧ x ∈ A." then
+    throwError s!"[Iter3 F8a] compound hyp rendered as Let x ∈ ...: '{i3f8S0}'"
+  if hasSub i3f8S1 "Apply apply" || hasSub i3f8S1 "`apply h x`" then
+    throwError s!"[Iter3 F8b] apply h x leaked raw Lean tactic: '{i3f8S1}'"
+
+  -- Iter3 F9: English word `and` must NOT appear inside a `$...$` math span
+  let i3f9Src := String.intercalate "\n" [
+    "open Distill",
+    "theorem i3_multi_hyp {α : Type} (A B : Set α) : ∀ x, x ∈ A → x ∈ B → x ∈ A := by",
+    "  intro x hx hy",
+    "  exact hx"
+  ]
+  let (i3f9Insp, i3f9Msgs) ← elabAndInspect i3f9Src "i3_f9.lean"
+  if i3f9Msgs.hasErrors then throwError "[Iter3 F9] i3_f9 failed to elaborate"
+  let i3f9S0 := spanTxt i3f9Insp.declarations[0]!.steps[0]!.text
+  if hasSub i3f9S0 " and " && !hasSub i3f9S0 "$ and $" then
+    throwError s!"[Iter3 F9] 'and' leaked inside math span: '{i3f9S0}'"
+
+  -- Iter3 F10: Term-mode `exact fun ...` step leanSource? must compose cleanly (no `exact fun` after `intro`)
+  let i3f10Src := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "distill theorem i3_term_empty",
+    "  Let A be a set.",
+    "  Then ∅ ⊆ A.",
+    "proof",
+    "  exact fun _ h => False.elim h"
+  ]
+  let (i3f10Insp, i3f10Msgs) ← elabAndInspect i3f10Src "i3_f10.lean"
+  if i3f10Msgs.hasErrors then throwError "[Iter3 F10] i3_f10 failed to elaborate"
+  let i3f10Steps := i3f10Insp.declarations[0]!.steps
+  if i3f10Steps.size >= 2 && hasSub (i3f10Steps[0]!.leanSource?.getD "") "intro " && hasSub (i3f10Steps[1]!.leanSource?.getD "") "exact fun" then
+    throwError s!"[Iter3 F10] incompatible decomposed leanSource?: {i3f10Steps.map (·.leanSource?)}"
+
+  IO.println "ADVERSARIAL LOOP ITERATION 3 REGRESSION PASSED (F1-F10)!"
 
 end Distill.Tests.AdversarialRegression
