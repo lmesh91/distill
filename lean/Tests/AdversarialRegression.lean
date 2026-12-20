@@ -2578,4 +2578,78 @@ set_option Elab.async false in
 
   IO.println "SHORT ADVERSARIAL LOOP ITERATION 2 REGRESSION PASSED (F1, F2, F5, F6)!"
 
+  -- ===========================================================================
+  -- SHORT ADVERSARIAL LOOP ITERATION 3 REGRESSION (F1-F5)
+  -- ===========================================================================
+  -- S3 F1: `example` using a custom disallowed axiom must NOT be marked verified
+  let s3f1Src := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "axiom s3_bad_ax : ∀ (P : Prop), P",
+    "example : False := by",
+    "  exact s3_bad_ax False"
+  ]
+  let (s3f1Insp, _) ← elabAndInspect s3f1Src "s3_f1.lean"
+  let s3f1Ex? := s3f1Insp.declarations.find? (·.declName == "_example")
+  match s3f1Ex? with
+  | none => throwError "[S3 F1] _example missing from inspection"
+  | some exDecl =>
+    if exDecl.verification.status == .verified || exDecl.verification.proofVerified || !exDecl.verification.hasDisallowedAxiom then
+      throwError s!"[S3 F1] example using disallowed axiom was marked verified: status={repr exDecl.verification.status}, disallowed={exDecl.verification.disallowedAxioms}"
+
+  -- S3 F2: `exact ⟨by exact hp, hq⟩` and `exact ⟨by simp [h], hq⟩` under `open Distill.English`
+  let s3f2Src := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "theorem s3_f2a (P Q : Prop) (hp : P) (hq : Q) : P ∧ Q := by",
+    "  exact ⟨by exact hp, hq⟩",
+    "theorem s3_f2b (a b : Nat) (h : a = b) (Q : Prop) (hq : Q) : b = a ∧ Q := by",
+    "  exact ⟨by simp [h], hq⟩"
+  ]
+  let (_, s3f2Msgs) ← elabAndInspect s3f2Src "s3_f2.lean"
+  if s3f2Msgs.hasErrors then
+    let errs ← s3f2Msgs.toList.filter (·.severity == .error) |>.mapM (·.data.toString)
+    throwError s!"[S3 F2] valid exact ⟨by ..., ...⟩ hijacked under open Distill.English: {errs}"
+
+  -- S3 F3: Dot-less unparseable line recovers cleanly without breaking the following valid Lean tactic
+  let s3f3Src := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "theorem s3_f3 (P : Prop) (hp : P) : P := by",
+    "  blargle foo bar",
+    "  exact hp"
+  ]
+  let (_, s3f3Msgs) ← elabAndInspect s3f3Src "s3_f3.lean"
+  let s3f3Errs ← s3f3Msgs.toList.filter (·.severity == .error) |>.mapM (·.data.toString)
+  if !s3f3Errs.any (fun e => hasSub e "parse error near 'blargle foo bar'" && hasSub e "closest supported forms") then
+    throwError s!"[S3 F3] missing Distill parse error: {s3f3Errs}"
+  if s3f3Errs.any (fun e => hasSub e "expected command" || hasSub e "unsolved goals") then
+    throwError s!"[S3 F3] dot-less unparseable line broke following tactic recovery: {s3f3Errs}"
+
+  -- S3 F4: `hasRawLeanIdent` catches `<alpha>_<digit>` identifiers like `p_1`, `q_2` in theorem citations
+  let s3f4Src := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "axiom s3_p_1 : Nat → Prop",
+    "axiom s3_q_2 : Nat → Prop",
+    "theorem s3_my_pq (n : Nat) : s3_p_1 n → s3_q_2 n := sorry",
+    "theorem s3_use_pq (k : Nat) (h : s3_p_1 k) : s3_q_2 k := by",
+    "  exact s3_my_pq k h"
+  ]
+  let (s3f4Insp, _) ← elabAndInspect s3f4Src "s3_f4.lean"
+  let s3f4Decl := s3f4Insp.declarations.find? (·.declName == "s3_use_pq") |>.get!
+  let s3f4Eng := s3f4Decl.steps[0]!.englishSource?.getD ""
+  if !hasSub s3f4Eng "by a lemma from the Lean library" || hasSub s3f4Eng "∀" then
+    throwError s!"[S3 F4] expected fallback to 'a lemma from the Lean library' for p_1/q_2 citation, got: '{s3f4Eng}'"
+
+  -- S3 F5: Line starting with `) nonsense` gets Distill's parse error with suggestions
+  let s3f5Src := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "theorem s3_f5 (P : Prop) (hp : P) : P := by",
+    "  ) nonsense",
+    "  exact hp"
+  ]
+  let (_, s3f5Msgs) ← elabAndInspect s3f5Src "s3_f5.lean"
+  let s3f5Errs ← s3f5Msgs.toList.filter (·.severity == .error) |>.mapM (·.data.toString)
+  if !s3f5Errs.any (fun e => hasSub e "parse error near" && hasSub e "closest supported forms") then
+    throwError s!"[S3 F5] ') nonsense' did not get Distill parse error: {s3f5Errs}"
+
+  IO.println "SHORT ADVERSARIAL LOOP ITERATION 3 REGRESSION PASSED (F1-F5)!"
+
 end Distill.Tests.AdversarialRegression

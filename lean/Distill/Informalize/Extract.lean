@@ -678,7 +678,40 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
            some { startLine := span.startLine, startChar := span.startChar, endLine := bySp.endLine, endChar := bySp.endChar },
            some seqSp, false)
         | none => (.lean, some span, none, false)
-    let hasSorry := steps.any (·.hasSorry)
+    let (exDisallowed, exAxSorry) ← do
+      let mut usedConsts : Std.HashSet Name := {}
+      let lastMctx := match steps.back? with | some last => last.mctxAfter | none => first.mctxAfter
+      if let some g := first.goalsBefore.head? then
+        try
+          let pf ← ({ first.ctx with mctx := lastMctx }).runMetaM {} (instantiateMVars (mkMVar g))
+          for c in pf.getUsedConstants do usedConsts := usedConsts.insert c
+        catch _ => pure ()
+      for st in steps do
+        for g in st.goalsBefore do
+          try
+            let pf ← ({ st.ctx with mctx := st.mctxAfter }).runMetaM {} (instantiateMVars (mkMVar g))
+            for c in pf.getUsedConstants do usedConsts := usedConsts.insert c
+          catch _ => pure ()
+      let mut disallowed : Array String := #[]
+      let mut sawSorry : Bool := false
+      for c in usedConsts do
+        if c == ``sorryAx then
+          sawSorry := true
+        else
+          try
+            let axs ← ctx.runMetaM {} (Lean.collectAxioms c)
+            for ax in axs do
+              if ax == ``sorryAx then sawSorry := true
+              else if !isAllowedAxiom ax then
+                let axStr := toString ax
+                if !disallowed.contains axStr then disallowed := disallowed.push axStr
+          catch _ =>
+            if let some (.axiomInfo _) := env.find? c then
+              if !isAllowedAxiom c then
+                let cStr := toString c
+                if !disallowed.contains cStr then disallowed := disallowed.push cStr
+      pure (disallowed, sawSorry)
+    let hasSorry := exAxSorry || steps.any (·.hasSorry)
     let hasOpenGoals :=
       outerOpenGoals ||
       match steps.back? with | some last => !last.goalsAfter.isEmpty | none => false
@@ -697,6 +730,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
       hasSorry
       hasOpenGoals
       hasCitationWarning := outerCitationWarn
+      disallowedAxioms := exDisallowed
     }
   return out
 

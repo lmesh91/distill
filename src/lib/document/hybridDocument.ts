@@ -152,6 +152,7 @@ export function cloneHybrid(doc: HybridDocument): HybridDocument {
 				leanLines: s.leanLines ? [...s.leanLines] : null,
 				details: s.details.map((det) => ({ ...det })),
 				richText: s.richText ? [...s.richText] : undefined,
+				verifiedGivenAdmitted: s.verifiedGivenAdmitted ? [...s.verifiedGivenAdmitted] : undefined,
 				hybridSpan: s.hybridSpan ? { ...s.hybridSpan } : undefined
 			})),
 			trailingLines: [...d.trailingLines]
@@ -259,6 +260,35 @@ function unwrapDocCommentLines(lines: string[]): string[] {
 	});
 }
 
+function hasActiveDistillEnglishOpen(lines: string[]): boolean {
+	let inBlockComment = false;
+	for (const rawLine of lines) {
+		let line = rawLine;
+		if (inBlockComment) {
+			const endIdx = line.indexOf('-/');
+			if (endIdx < 0) continue;
+			line = line.slice(endIdx + 2);
+			inBlockComment = false;
+		}
+		// Strip inline block comments and detect unclosed block comments
+		while (true) {
+			const startIdx = line.indexOf('/-');
+			if (startIdx < 0) break;
+			const endIdx = line.indexOf('-/', startIdx + 2);
+			if (endIdx < 0) {
+				line = line.slice(0, startIdx);
+				inBlockComment = true;
+				break;
+			}
+			line = line.slice(0, startIdx) + line.slice(endIdx + 2);
+		}
+		const commentIdx = line.indexOf('--');
+		if (commentIdx >= 0) line = line.slice(0, commentIdx);
+		if (/^\s*open\b.*\bDistill\.English\b/.test(line)) return true;
+	}
+	return false;
+}
+
 /** Serialize the hybrid document into the single authoritative `.lean` file sent to Lean 4. */
 export function serializeHybrid(doc: HybridDocument): string {
 	if (!doc.structuredFromLean || doc.declarations.length === 0) {
@@ -280,9 +310,9 @@ export function serializeHybrid(doc: HybridDocument): string {
 		(d) => d.headerOrigin === 'english' || d.steps.some((s) => s.origin === 'english')
 	);
 
-	let hasDistillEnglishOpen = false;
-	for (const line of wrapProseLinesForLean(doc.preambleLines, false)) {
-		if (line.includes('Distill.English')) hasDistillEnglishOpen = true;
+	const wrappedPreamble = wrapProseLinesForLean(doc.preambleLines, false);
+	const hasDistillEnglishOpen = hasActiveDistillEnglishOpen(wrappedPreamble);
+	for (const line of wrappedPreamble) {
 		out.push(line);
 	}
 
@@ -334,7 +364,7 @@ export function computeHybridLineSpans(doc: HybridDocument): {
 	const needsEnglishOpen = doc.declarations.some(
 		(d) => d.headerOrigin === 'english' || d.steps.some((s) => s.origin === 'english')
 	);
-	const hasDistillEnglishOpen = doc.preambleLines.some((l) => l.includes('Distill.English'));
+	const hasDistillEnglishOpen = hasActiveDistillEnglishOpen(doc.preambleLines);
 	const hasPlainOpen = doc.preambleLines.some((l) => l.trim() === 'open Distill');
 	const hasImport = doc.preambleLines.some((l) => l.trim().startsWith('import '));
 	let extraPreamble = 0;

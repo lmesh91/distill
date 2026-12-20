@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseHybridDocument, reconcileInspection, projectView, applyViewEdit, reconcileSteps, type ReconcilableStep, type StepUIState } from './hybridDocument.ts';
+import {
+	cloneHybrid,
+	serializeHybrid, parseHybridDocument, reconcileInspection, projectView, applyViewEdit, reconcileSteps, type ReconcilableStep, type StepUIState } from './hybridDocument.ts';
 
 function mkStep(
 	idx: number,
@@ -524,4 +526,75 @@ test('S2 F4: mixed Lean step inside English distill theorem preserves origin=lea
 	const decl = doc1.declarations[0];
 	assert.ok(decl, 'declaration block expected');
 	assert.equal(decl.steps[0].origin, 'lean', 'mixed Lean step inside distill theorem must have origin=lean');
+});
+
+test('S3 F6: serializeHybrid injects open Distill.English even when commented out in preamble', () => {
+	const doc: any = {
+		preambleLines: ['import Distill', '-- open Distill.English', ''],
+		structuredFromLean: true,
+		declarations: [
+			{
+				id: 'decl:foo',
+				declName: 'foo',
+				role: 'theorem',
+				headerOrigin: 'english',
+				isTermProof: false,
+				rawHeaderLines: ['distill theorem foo', '  Then True.', 'proof'],
+				englishHeaderLines: ['distill theorem foo', '  Then True.', 'proof'],
+				leanHeaderLines: ['theorem foo : True := by'],
+				steps: [
+					{
+						id: 's0',
+						stableId: 's0',
+						origin: 'english',
+						rawLines: ['  Therefore, True.'],
+						englishLines: ['  Therefore, True.'],
+						leanLines: ['  exact trivial'],
+						details: []
+					}
+				],
+				trailingLines: []
+			}
+		]
+	};
+	const serialized = serializeHybrid(doc);
+	const hasUncommentedOpen = serialized
+		.split('\n')
+		.some((l) => /^\s*open\b.*\bDistill\.English\b/.test(l.split('--')[0]));
+	assert.equal(hasUncommentedOpen, true, 'serializeHybrid must inject active open Distill.English:\n' + serialized);
+});
+
+test('S3 F7: cloneHybrid deep-copies verifiedGivenAdmitted array', () => {
+	const doc: any = {
+		preambleLines: [],
+		structuredFromLean: true,
+		declarations: [
+			{
+				id: 'decl:t',
+				declName: 't',
+				role: 'theorem',
+				headerOrigin: 'lean',
+				isTermProof: false,
+				rawHeaderLines: ['theorem t : True := by'],
+				englishHeaderLines: null,
+				leanHeaderLines: null,
+				steps: [
+					{
+						id: 's0',
+						stableId: 's0',
+						origin: 'lean',
+						rawLines: ['  trivial'],
+						englishLines: null,
+						leanLines: null,
+						details: [],
+						verifiedGivenAdmitted: [1]
+					}
+				],
+				trailingLines: []
+			}
+		]
+	};
+	const cloned = cloneHybrid(doc);
+	cloned.declarations[0].steps[0].verifiedGivenAdmitted!.push(2);
+	assert.deepEqual(doc.declarations[0].steps[0].verifiedGivenAdmitted, [1], 'mutating clone must not mutate original');
 });

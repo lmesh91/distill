@@ -189,8 +189,9 @@ private def suggestClosestForms (env : Environment) (fragment : String) : Array 
 
 /-- Build a recovery `dsbError` syntax node spanning `[startPos, dotPos)` carrying a
 grammar-derived parse error message so elaboration logs the error and continues to later sentences. -/
-private def mkParseErrorNode (startPos dotPos : String.Pos.Raw) (msg : String) : Syntax :=
-  let info := SourceInfo.original "".toRawSubstring startPos "".toRawSubstring dotPos
+private def mkParseErrorNode (startPos dotPos : String.Pos.Raw) (msg : String)
+    (leading : Substring.Raw := "".toRawSubstring) (trailing : Substring.Raw := "".toRawSubstring) : Syntax :=
+  let info := SourceInfo.original leading startPos trailing dotPos
   Syntax.node info `Distill.English.dsbError #[Syntax.mkStrLit msg (info := info)]
 
 /-- Run parser `p` bounded to the current sentence (stopping right before the sentence-ending `.`
@@ -718,8 +719,20 @@ private def checkProofLineStart (input : String) (pos endPos : String.Pos.Raw)
     colStart := prev
   let atCol0 := colStart == p
   -- Reject Lean structural delimiters and comments; reject `@`/`#` and top-level commands only at column 0
-  if ch == '·' || ch == '|' || ch == '}' || ch == ')' || ch == ']' || ch == '⟩' || ch == ';' || ch == ',' then
+  if ch == '·' || ch == '|' || ch == ';' || ch == ',' then
     return none
+  if ch == '}' || ch == ')' || ch == ']' || ch == '⟩' then
+    -- Only yield as a closing delimiter if nothing non-delimiter follows on the same line
+    let mut after := String.Pos.Raw.next input p
+    let mut hasTrailingText := false
+    while after < endPos do
+      let ac := String.Pos.Raw.get input after
+      if ac == '\n' || ac == '\r' then break
+      if ac != ' ' && ac != '\t' && ac != ')' && ac != ']' && ac != '}' && ac != '⟩' && ac != ',' && ac != ';' then
+        hasTrailingText := true
+        break
+      after := String.Pos.Raw.next input after
+    if !hasTrailingText then return none
   if atCol0 && (ch == '#' || ch == '@') then
     return none
   if ch == '-' then
@@ -837,6 +850,20 @@ def unparseableProofLineFn : ParserFn := fun c s => Id.run do
   match checkProofLineStart c.inputString s.pos c.endPos (skipNewlines := false) (stopAtLeanTactics := false) with
   | none => return s.mkUnexpectedError "not an unparseable proof line"
   | some (p, fw) =>
+    -- Check whether `p` sits inside an unclosed delimiter on the same line (e.g. `exact ⟨by exact hp, hq⟩`)
+    let mut colStart := p
+    while colStart.byteIdx > 0 do
+      let prev := String.Pos.Raw.prev c.inputString colStart
+      let pc := String.Pos.Raw.get c.inputString prev
+      if pc == '\n' || pc == '\r' then break
+      colStart := prev
+    let mut openBefore : Nat := 0
+    let mut scanBefore := colStart
+    while scanBefore < p do
+      let bc := String.Pos.Raw.get c.inputString scanBefore
+      if bc == '(' || bc == '[' || bc == '{' || bc == '⟨' then openBefore := openBefore + 1
+      else if (bc == ')' || bc == ']' || bc == '}' || bc == '⟩') && openBefore > 0 then openBefore := openBefore - 1
+      scanBefore := String.Pos.Raw.next c.inputString scanBefore
     let mut lineEnd := p
     let mut depth : Nat := 0
     while lineEnd < c.endPos do
@@ -844,9 +871,12 @@ def unparseableProofLineFn : ParserFn := fun c s => Id.run do
       if ch == '\n' || ch == '\r' then break
       if ch == '(' || ch == '[' || ch == '{' || ch == '⟨' then depth := depth + 1
       else if ch == ')' || ch == ']' || ch == '}' || ch == '⟩' then
-        if depth == 0 then break
-        depth := depth - 1
-      else if (ch == ';' || ch == '|') && depth == 0 then break
+        if depth == 0 then
+          -- Consume a leading unmatched closing delimiter (e.g. `) nonsense`) instead of stalling at `p`
+          if lineEnd > p then break
+        else
+          depth := depth - 1
+      else if (ch == ';' || ch == '|' || (ch == ',' && openBefore > 0)) && depth == 0 then break
       lineEnd := String.Pos.Raw.next c.inputString lineEnd
     if lineEnd ≤ p then return s.mkUnexpectedError "empty line"
     if leanTacticKeywords.contains fw && (String.Pos.Raw.extract c.inputString p lineEnd).contains '\t' then
@@ -861,7 +891,9 @@ def unparseableProofLineFn : ParserFn := fun c s => Id.run do
     let msg := s!"parse error near '{frag}'{sugPart}"
     let s1 := s.setPos lineEnd
     let s2 := whitespace c s1
-    return s2.pushSyntax (mkParseErrorNode p lineEnd msg)
+    let leading : Substring.Raw := { str := c.inputString, startPos := s.pos, stopPos := p }
+    let trailing : Substring.Raw := { str := c.inputString, startPos := lineEnd, stopPos := s2.pos }
+    return s2.pushSyntax (mkParseErrorNode p lineEnd msg leading trailing)
 
 def unparseableProofLine : Parser where
   fn := unparseableProofLineFn

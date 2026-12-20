@@ -126,7 +126,8 @@ private def hasRawLeanIdent (s : String) : Bool := Id.run do
     if ch == '_' then
       let prevAlpha := i > 0 && cs[i - 1]!.isAlpha
       let nextAlpha := i + 1 < cs.size && cs[i + 1]!.isAlpha
-      if (prevAlpha && nextAlpha) || (!prevAlpha && nextAlpha) then return true
+      let nextAlnum := i + 1 < cs.size && cs[i + 1]!.isAlphanum
+      if (prevAlpha && nextAlnum) || (!prevAlpha && nextAlpha) then return true
   return false
 
 /-- Render an unnamed theorem's statement as concise math by peeling leading non-`Prop` binders.
