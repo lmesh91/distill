@@ -1335,8 +1335,12 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   if !i4f4Decl.steps.any (fun st => st.kind == "opaque" && hasSub (st.englishSource?.getD "") "by match") then
     throwError s!"[Iter4 F4a] match did not render honest opaque fallback: {i4f4Decl.steps.map (fun s => (s.kind, s.englishSource?))}"
   let i4f4Hdr := i4f4Decl.englishHeader?.getD ""
-  if hasSub i4f4Hdr "distill theorem match reordered" then
-    throwError s!"[Iter4 F4b] keyword title split into unparseable 'match reordered': '{i4f4Hdr}'"
+  if !hasSub i4f4Hdr "distill theorem match reordered" then
+    throwError s!"[Iter4 F4b] expected clean spaced title 'match reordered', got: '{i4f4Hdr}'"
+  let (_, i4f4RtMsgs) ← elabAndInspect ("open Distill Distill.Set Distill.English\n" ++ i4f4Hdr ++ "\nproof\n  Proof omitted.") "i4_f4_rt.lean"
+  if i4f4RtMsgs.hasErrors then
+    let errs ← i4f4RtMsgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
+    throwError s!"[Iter4 F4b] 'distill theorem match reordered' failed to parse: {errs}"
 
   -- Iter4 F5: Passing a defined constant (`i4_lfp`) as an opaque argument must NOT cite `definition of least fixed point`
   let i4f5Src := String.intercalate "\n" [
@@ -2161,20 +2165,89 @@ set_option Elab.async false in
   if !ni4f4HasAtom || !hasSub ni4f4Ui "since " then
     throwError s!"[NI4 F4] propext not cited with hover atom: ui='{ni4f4Ui}'"
 
-  -- NI4 F5: `Proof omitted.` produces Distill parse error with suggestions (not raw `unknown tactic`)
+  -- NI4 F5: Unsupported `Proof by magic.` produces Distill parse error with suggestions (not raw `unknown tactic`)
   let ni4f5Src := String.intercalate "\n" [
     "open Distill Distill.Set Distill.English",
-    "distill theorem ni4_proof_omitted",
+    "distill theorem ni4_proof_magic",
     "  Let A be a set.",
     "  Then A ⊆ A.",
     "proof",
-    "  Proof omitted."
+    "  Proof by magic."
   ]
   let (_, ni4f5Msgs, _) ← elabAndInspect ni4f5Src "ni4_f5.lean"
   let ni4f5Errs ← ni4f5Msgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
   if !ni4f5Errs.any (fun e => hasSub e "parse error" && hasSub e "closest supported forms") then
-    throwError s!"[NI4 F5] Proof omitted. did not give Distill parse error with suggestions: {ni4f5Errs}"
+    throwError s!"[NI4 F5] Proof by magic. did not give Distill parse error with suggestions: {ni4f5Errs}"
 
   IO.println "NARROWED SCOPE ADVERSARIAL ITERATION 4 REGRESSION PASSED (F1-F5)!"
+
+  -- ============================================================================
+  -- NARROWED SCOPE ADVERSARIAL ITERATION 5 REGRESSIONS (F1, F2, F4, F5)
+  -- ============================================================================
+
+  -- NI5 F1: `sorry` -> `Proof omitted.` round-trips L -> E -> L cleanly as `partial_` (0 errors)
+  let ni5f1Src := String.intercalate "\n" [
+    "open Distill Distill.Set",
+    "theorem ni5_sorry_rt {α : Type} (A B : Set α) : A ⊆ B := by",
+    "  intro x hx",
+    "  sorry"
+  ]
+  let (_, ni5f1Msgs1, ni5f1Eng) ← elabAndInspect ni5f1Src "ni5_f1_1.lean"
+  if ni5f1Msgs1.hasErrors then throwError "[NI5 F1] L1 failed"
+  let (ni5f1Insp2, ni5f1Msgs2, _) ← elabAndInspect ("open Distill Distill.Set Distill.English\n" ++ ni5f1Eng) "ni5_f1_2.lean"
+  if ni5f1Msgs2.hasErrors then
+    let errs ← ni5f1Msgs2.toList.filter (·.severity == .error) |>.mapM (·.toString)
+    throwError s!"[NI5 F1] Proof omitted. round-trip failed: {errs}\nEng:\n{ni5f1Eng}"
+  let ni5f1Decl := ni5f1Insp2.declarations[0]!
+  if ni5f1Decl.verification.status != .partial_ || !ni5f1Decl.verification.statementVerified || ni5f1Decl.verification.proofVerified then
+    throwError s!"[NI5 F1] expected partial_ after Proof omitted. RT, got {repr ni5f1Decl.verification}"
+
+  -- NI5 F2: `snake_case` names like `my_set_eq`, `clean_sorry`, `nested_have` convert to spaces in `englishHeader?`
+  let ni5f2Src := String.intercalate "\n" [
+    "open Distill Distill.Set",
+    "theorem my_set_eq {α : Type} (A B : Set α) (h1 : A ⊆ B) (h2 : B ⊆ A) : A = B := by",
+    "  apply Set.ext",
+    "  · exact h1",
+    "  · exact h2",
+    "theorem clean_sorry {α : Type} (A B : Set α) : A ⊆ B := by sorry",
+    "theorem nested_have {α : Type} (A : Set α) : A ⊆ A := by intro x hx; exact hx"
+  ]
+  let (ni5f2Insp, ni5f2Msgs, _) ← elabAndInspect ni5f2Src "ni5_f2.lean"
+  if ni5f2Msgs.hasErrors then throwError "[NI5 F2] ni5_f2 failed"
+  for (dName, expectedTitle) in [("my_set_eq", "distill theorem my set eq"), ("clean_sorry", "distill theorem clean sorry"), ("nested_have", "distill theorem nested have")] do
+    let hdr := (ni5f2Insp.declarations.find? (·.declName == dName) |>.get!).englishHeader?.getD ""
+    if !hasSub hdr expectedTitle then
+      throwError s!"[NI5 F2] {dName} leaked snake_case into englishHeader?: '{hdr}'"
+
+  -- NI5 F4: Conclusion-bound `∀ x` after hypothesis is NOT hoisted before `Suppose that ...`
+  let ni5f4Src := String.intercalate "\n" [
+    "open Distill Distill.Set",
+    "def DisjointPair {α : Type} (A B : Set α) : Prop := ∀ x, x ∈ A → x ∈ B → False",
+    "theorem ni5_scope {α : Type} (A B : Set α) (h : DisjointPair A B) : ∀ x, x ∈ A → x ∈ B → False := by",
+    "  intro x hxA hxB",
+    "  exact h x hxA hxB"
+  ]
+  let (ni5f4Insp, ni5f4Msgs, _) ← elabAndInspect ni5f4Src "ni5_f4.lean"
+  if ni5f4Msgs.hasErrors then throwError "[NI5 F4] ni5_f4 failed"
+  let ni5f4Hdr := (ni5f4Insp.declarations.find? (·.declName == "ni5_scope") |>.get!).englishHeader?.getD ""
+  if hasSub ni5f4Hdr "Let x :" || !hasSub ni5f4Hdr "Then ∀ (x : α)" then
+    throwError s!"[NI5 F4] conclusion-bound ∀ x was hoisted before hypothesis: '{ni5f4Hdr}'"
+
+  -- NI5 F5: `verifiedGivenAdmitted` tracks Lean `have ... := by sorry` dependencies on downstream steps
+  let ni5f5Src := String.intercalate "\n" [
+    "open Distill Distill.Set",
+    "theorem ni5_have_sorry {α : Type} (A B : Set α) (h : B ⊆ A) : A ∩ B ⊆ A := by",
+    "  have h1 : A ∩ B ⊆ B := by",
+    "    sorry",
+    "  intro x hx",
+    "  exact h x (h1 x hx)"
+  ]
+  let (ni5f5Insp, ni5f5Msgs, _) ← elabAndInspect ni5f5Src "ni5_f5.lean"
+  if ni5f5Msgs.hasErrors then throwError "[NI5 F5] ni5_f5 failed"
+  let ni5f5Last := (ni5f5Insp.declarations[0]!).steps.back!
+  if !ni5f5Last.verifiedGivenAdmitted.contains 1 then
+    throwError s!"[NI5 F5] expected verifiedGivenAdmitted to contain 1, got {ni5f5Last.verifiedGivenAdmitted}"
+
+  IO.println "NARROWED SCOPE ADVERSARIAL ITERATION 5 REGRESSION PASSED (F1, F2, F4, F5)!"
 
 end Distill.Tests.AdversarialRegression

@@ -420,7 +420,8 @@ declare_syntax_cat distill_sentence (behavior := both)
 
 scoped syntax (name := dtwWord)
   (atomic(ident noWs "-" noWs ident) <|> ident <|> &"of" <|> &"the" <|> &"a" <|> &"an" <|> "and" <|> "or"
-   <|> "for" <|> "by" <|> "in" <|> "with" <|> "from" <|> "to" <|> "if" <|> "then" <|> "implies") : distill_title_word
+   <|> "for" <|> "by" <|> "in" <|> "with" <|> "from" <|> "to" <|> "if" <|> "then" <|> "implies"
+   <|> "have" <|> "sorry" <|> "match" <|> "exists" <|> "fun" <|> "let" <|> "else" <|> "do" <|> "admit") : distill_title_word
 
 scoped syntax (name := dpwWord)
   (atomic(ident noWs "-" noWs ident) <|> ident <|> &"of" <|> &"the" <|> &"a" <|> &"an"
@@ -716,6 +717,9 @@ scoped syntax (name := dcConclude)
 
 scoped syntax (name := dcDone)
   (&"We " <|> &"we ") &"are " &"done" : distill_clause
+
+scoped syntax (name := dcGap)
+  (&"Proof " <|> &"proof ") &"omitted" : distill_clause
 
 /-! ## 8. Subclauses & Shared Link Connectives -/
 

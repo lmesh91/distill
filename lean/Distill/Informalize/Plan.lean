@@ -392,6 +392,8 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
   let lctxAfter := goalAfterDecl?.map (·.lctx) |>.getD lctxBefore
   -- 1. English-authored step
   if step.sourceMode == .english then
+    if step.hasSorry && (raw == "Proof omitted." || raw == "proof omitted.") then
+      return #[mkStep (.gap) (sourceMode := .english)]
     return #[mkStep (.englishRaw raw) (sourceMode := .english)]
   -- 2. Branch container (`·`, `case`)
   if !step.children.isEmpty && isBranchContainerKind step.stxKind then
@@ -595,6 +597,64 @@ partial def groupPlannedSteps (steps : Array PlannedStep) : Array PlannedStep :=
     out := out.push { cur with idx := out.size }; i := i + 1
   return out
 
+/-- Count leading explicit binders before the conclusion; stops before any non-Prop binder
+that follows a Prop hypothesis so conclusion-bound quantifiers (`∀ x, ...`) are not hoisted. -/
+partial def countExplicitBindersM (e : Expr) (seenProp : Bool := false) : MetaM Nat := do
+  match e with
+  | .forallE n d b _ =>
+    let c := n.eraseMacroScopes
+    if b.hasLooseBVar 0 || (!c.isAnonymous && !n.hasMacroScopes) then
+      let isP ← try isProp d catch _ => pure false
+      if !isP && seenProp then return 0
+      let nm := if c.isAnonymous then `x else c
+      withLocalDeclD nm d fun fv =>
+        return 1 + (← countExplicitBindersM (b.instantiate1 fv) (seenProp || isP))
+    else return 0
+  | _ => return 0
+
+private def collectExprFVars (e : Expr) (acc : Std.HashSet FVarId) : Std.HashSet FVarId :=
+  match e with
+  | .fvar fv => acc.insert fv
+  | .app f a => collectExprFVars a (collectExprFVars f acc)
+  | .lam _ d b _ => collectExprFVars b (collectExprFVars d acc)
+  | .forallE _ d b _ => collectExprFVars b (collectExprFVars d acc)
+  | .letE _ t v b _ => collectExprFVars b (collectExprFVars v (collectExprFVars t acc))
+  | .mdata _ inner => collectExprFVars inner acc
+  | .proj _ _ inner => collectExprFVars inner acc
+  | _ => acc
+
+private partial def annotateAdmittedSteps (steps : Array PlannedStep) (admMap : Std.HashMap FVarId (Array Nat)) :
+    Array PlannedStep × Std.HashMap FVarId (Array Nat) := Id.run do
+  let mergeDeps (a b : Array Nat) : Array Nat :=
+    (a ++ b).foldl (init := #[]) (fun acc n => if acc.contains n then acc else acc.push n) |>.qsort (· < ·)
+  let mut curMap := admMap
+  let mut out : Array PlannedStep := #[]
+  let mut i : Nat := 0
+  for ps in steps do
+    let mut deps := ps.admittedDeps
+    if let some st := ps.primaryStep? then
+      if let some assigned := st.assignedExpr? then
+        let fvs := collectExprFVars assigned {}
+        for fv in fvs.toList do
+          if let some ds := curMap[fv]? then
+            deps := mergeDeps deps ds
+      let (kids, kidMap) := annotateAdmittedSteps ps.children curMap
+      curMap := kidMap
+      let isAdm := st.hasSorry || match ps.action with | .gap => true | _ => false
+      let stepDeps := if isAdm then mergeDeps deps #[i + 1] else deps
+      if !stepDeps.isEmpty then
+        let lctxBefore := (st.goalsBefore.head?.bind fun g => st.mctxBefore.findDecl? g).map (·.lctx) |>.getD {}
+        let lctxAfter := (st.goalsAfter.head?.bind fun g => st.mctxAfter.findDecl? g).map (·.lctx) |>.getD lctxBefore
+        for nd in newlyIntroducedDeclsPlan lctxBefore lctxAfter do
+          curMap := curMap.insert nd.fvarId stepDeps
+      out := out.push { ps with children := kids, admittedDeps := deps }
+    else
+      let (kids, kidMap) := annotateAdmittedSteps ps.children curMap
+      curMap := kidMap
+      out := out.push { ps with children := kids, admittedDeps := deps }
+    i := i + 1
+  return (out, curMap)
+
 /-- Plan all steps of an `ExtractedDecl`, handling both tactic-mode and term-mode proofs. -/
 def planDecl (d : ExtractedDecl) : IO (Array PlannedStep) := do
   if !d.steps.isEmpty then
@@ -648,15 +708,12 @@ def planDecl (d : ExtractedDecl) : IO (Array PlannedStep) := do
         | _ =>
           pendingExtIntros := #[]
           rawPlanned := rawPlanned.push ps
-    return groupPlannedSteps rawPlanned
+    return (annotateAdmittedSteps (groupPlannedSteps rawPlanned) {}).1
   else if let some val := d.proofTerm? then
     let planned ← try
       d.ctx.runMetaM {} do
-        let rec countExplicitBinders : Expr → Nat
-          | .forallE n _ b _ =>
-            let c := n.eraseMacroScopes; if b.hasLooseBVar 0 || (!c.isAnonymous && !n.hasMacroScopes) then 1 + countExplicitBinders b else 0
-          | _ => 0
-        forallBoundedTelescope d.declType (some (countExplicitBinders d.declType)) fun declFVars bodyType => do
+        let maxB ← countExplicitBindersM d.declType
+        forallBoundedTelescope d.declType (some maxB) fun declFVars bodyType => do
           let applied := mkAppN val declFVars
           let reduced ← whnfHeadPred applied (fun _ => pure false)
           let rec peel (e : Expr) (n : Nat) : Expr := match n, e with | 0, _ => e | n + 1, .lam _ _ b _ => peel b n | _, _ => e

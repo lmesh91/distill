@@ -1126,6 +1126,9 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
         restoreState saved
         evalTactic (← `(tactic| rfl))
         recordLeanTactic "rfl"
+  else if c.isOfKind ``dcGap then
+    evalTactic (← `(tactic| sorry))
+    recordLeanTactic "sorry"
   else if c.isOfKind ``dcConclude then
     let propStx := c[3]
     let trailReason ← resolveReasonOpt c[5]

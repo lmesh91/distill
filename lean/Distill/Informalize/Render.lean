@@ -142,11 +142,8 @@ private def joinRichTextAnd (items : List RichText) : RichText :=
 2. Canonical `Distill.English` statement lines (`Let ... be [a] set[s].\nSuppose that ... .\nThen ... .`) -/
 def renderStatement (declName : Name) (declType : Expr) (role : String := "theorem") : MetaM (RichText × String) := do
   let env ← getEnv
-  let rec countExplicitBinders : Expr → Nat
-    | .forallE n _ b _ =>
-      let c := n.eraseMacroScopes; if b.hasLooseBVar 0 || (!c.isAnonymous && !n.hasMacroScopes) then 1 + countExplicitBinders b else 0
-    | _ => 0
-  forallBoundedTelescope declType (some (countExplicitBinders declType)) fun fvars body => do
+  let maxBinders ← countExplicitBindersM declType
+  forallBoundedTelescope declType (some maxBinders) fun fvars body => do
     let mut namedGroups : Array (Name × String × Array String) := #[]
     let mut otherVars : Array (String × String) := #[]
     let mut hyps : Array String := #[]
@@ -202,7 +199,7 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
     uiParts := uiParts ++ #[.text "Then ", .math bodyStr, .text "."]
     engLines := engLines.push s!"  Then {bodyStr}."
     let rawTitle := declName.getString!
-    let reserved := ["match", "exists", "fun", "let", "have", "if", "then", "else", "do", "by", "with", "in", "where", "theorem", "lemma", "def", "proof", "axiom", "structure", "inductive", "class", "instance", "open", "namespace", "end", "import", "section", "variable", "universe", "return", "for", "while", "try", "catch", "finally", "sorry", "admit", "set", "type", "prop", "sort", "forall"]
+    let reserved := ["where", "theorem", "lemma", "def", "proof", "axiom", "structure", "inductive", "class", "instance", "open", "namespace", "end", "import", "section", "variable", "universe", "return", "while", "try", "catch", "finally", "forall"]
     let fallbackTitle := if (rawTitle.splitOn "_").any (fun w => reserved.contains w.toLower) then rawTitle else rawTitle.replace "_" " "
     let title := (findByDecl? env declName).map (·.phrase) |>.getD fallbackTitle
     let engHeader :=
@@ -217,11 +214,7 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
 def renderLeanHeader (declName : Name) (declType : Expr) (title? : Option String := none) (role : String := "theorem") (currNs : Name := .anonymous) : MetaM String := do
   let localDeclName := declName.replacePrefix currNs .anonymous
   -- Count leading named or dependent binders; preserve trailing non-dependent arrows (`P → Q`) in the goal.
-  let rec countExplicitBinders : Expr → Nat
-    | .forallE n _ b _ =>
-      let c := n.eraseMacroScopes; if b.hasLooseBVar 0 || (!c.isAnonymous && !n.hasMacroScopes) then 1 + countExplicitBinders b else 0
-    | _ => 0
-  let maxBinders := countExplicitBinders declType
+  let maxBinders ← countExplicitBindersM declType
   forallBoundedTelescope declType (some maxBinders) fun fvars body => do
     let mut binders : Array String := #[]
     for fv in fvars do
@@ -615,7 +608,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     return mkStep kind raw uiText (some raw) leanEquiv? .english mergedChildren
       (!mergedChildren.isEmpty) "1:1" #[pstep.idx] (some raw)
   | .gap =>
-    return mkStep "gap" "sorry" #[.text "Proof omitted (gap)."] (some "Proof omitted.")
+    return mkStep "gap" "sorry" #[.text "Proof omitted (gap)."] (some "Proof omitted.") (some "sorry") (sourceMode := pstep.sourceMode)
   | .branchContainer label =>
     let prefixWord := if isFirstBranch || pstep.idx == 0 then "First, we show that " else "Next, we show that "
     let uiText : RichText :=
