@@ -151,6 +151,31 @@ def run_tests(update_baselines: bool = False):
             time.sleep(0.2)
 
             # ── 3. KaTeX compound expressions, \mathrm{}, and arrows ──
+            pill_txt = page.locator(".toolbar-status, .status-pill").first.inner_text() if page.locator(".toolbar-status, .status-pill").count() > 0 else ""
+            assert "warning" not in pill_txt.lower(), f"Expected 0 warnings on Guide examples, pill={pill_txt!r}"
+            # Verify compound KaTeX, \mathrm{}, type-directed \to, Inductive/Definition blocks, Notation chip, and fallback title
+            katex_decl_fixture = r'''import Distill
+open Distill Distill.Set Distill.English
+
+theorem inter_union_subset {α : Type} (A B : Set α) : A ∩ (A ∪ B) ⊆ A := by
+  intro x hx
+  exact hx.left
+
+distill inductive peano where
+  | zero : peano
+  | succ : peano → peano
+
+distill def add_peano (a : peano) : peano → peano
+  notation "⊞" with precedence 65 in LaTeX "#1 \\boxplus #2"
+  | peano.zero => a
+  | peano.succ b => peano.succ (add_peano a b)
+
+theorem zero_add_peano (a : peano) : a ⊞ peano.zero = a := by
+  rfl
+'''
+            page.evaluate("(src) => window.__distill.loadSource(src)", katex_decl_fixture)
+            wait_verified(page)
+            time.sleep(0.25)
             katex_texts = page.evaluate("""() => {
                 return Array.from(document.querySelectorAll('.english-editor .cm-distill-katex'))
                     .map(el => el.textContent || '');
@@ -171,10 +196,6 @@ def run_tests(update_baselines: bool = False):
             assert mathrm_info["hasMathrmInTex"], f"Expected \\mathrm{{}} in KaTeX, got: {mathrm_info}"
             page.locator(".english-editor .cm-scroller").evaluate("el => { el.scrollTop = 0; }")
             time.sleep(0.15)
-            # Verify 0 warnings on syntax-guide-examples (Item 5) and type-directed \to for peano -> peano (Item 4)
-            diags_guide = page.evaluate("() => window.__distill.getDiagnostics ? window.__distill.getDiagnostics() : []")
-            pill_txt = page.locator(".toolbar-status, .status-pill").first.inner_text() if page.locator(".toolbar-status, .status-pill").count() > 0 else ""
-            assert "warning" not in pill_txt.lower(), f"Expected 0 warnings on Guide examples, pill={pill_txt!r}"
             arrow_ok = page.evaluate(r"""() => {
                 const spans = window.__distill.getInspection()?.mathSpans || [];
                 return spans.some(s => s.raw === 'peano → peano' && s.latex.includes('\\to') && !s.latex.includes('\\Rightarrow'));
@@ -196,6 +217,11 @@ def run_tests(update_baselines: bool = False):
             assert any(t["badge"] == "Theorem" and t["title"] == "zero add peano" for t in titles), f"Expected clean fallback title 'zero add peano': {titles}"
             assert page.locator(".english-editor .cm-distill-notation-chip").count() >= 1, "Expected styled Notation chip"
             print(f"[PASS] 4. Fallback titles, Inductive/Definition blocks, and Notation chip verified ({len(titles)} headers)")
+
+            # Reload current default guide preset for remaining guide checks and split/code baselines
+            page.locator("select.sample-select").select_option("syntax-guide-examples")
+            wait_verified(page)
+            time.sleep(0.2)
 
             # ── 5. Scroll anchoring on expand/collapse details mid-document ──
             scroller = page.locator(".english-editor .cm-scroller")

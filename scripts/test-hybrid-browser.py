@@ -269,7 +269,7 @@ def run_tests():
             page.get_by_role("button", name="Split", exact=True).click()
             time.sleep(0.4)
 
-            # Case split proof (union_monotonicity)
+            # Removed construct boundary 1: If ... Otherwise ... (case split)
             case_split_src = '''import Distill
 open Distill Distill.English
 
@@ -283,14 +283,19 @@ proof
   Otherwise, x ∈ C, so x ∈ B ∪ C by the definition of union.
 '''
             page.evaluate("(src) => window.__distill.loadSource(src)", case_split_src)
-            wait_verified(page)
-            wait_lean_view_verified(page)
-            lv_diags_2 = page.evaluate("() => window.__distill.getLeanViewDiagnostics().filter(d => d.severity === 1)")
-            assert len(lv_diags_2) == 0, f"Test (g) FAILED on case split: {lv_diags_2}"
-            lean_case_text = page.evaluate("() => window.__distill.getLeanText()")
-            assert "cases" in lean_case_text, f"Expected recorded cases tactic in Lean view:\n{lean_case_text}"
+            page.wait_for_function("() => window.__distill.getDiagnostics().some(d => d.severity === 1)", timeout=35000)
+            diags_2 = page.evaluate("() => window.__distill.getDiagnostics().filter(d => d.severity === 1)")
+            assert any("parse error near" in d.get("message", "").lower() for d in diags_2), (
+                f"Test (g) FAILED: expected honest parse error for removed If/Otherwise construct, got: {diags_2}"
+            )
+            assert page.evaluate("() => window.__distill.getToolbarStatus()") != "Verified", (
+                "Test (g) FAILED: toolbar must not claim Verified on removed If/Otherwise construct"
+            )
+            assert page.evaluate("() => window.__distill.getLeanViewStatus()") != "verified", (
+                "Test (g) FAILED: Lean view must not claim verified on removed If/Otherwise construct"
+            )
 
-            # Existential proof (existential_projection)
+            # Removed construct boundary 2: Choose x such that ... (existential)
             exists_src = '''import Distill
 open Distill Distill.English
 
@@ -300,11 +305,18 @@ theorem recorded_ex_proj {α : Type} {P Q : α → Prop} (h : ∃ x, P x ∧ Q x
   Therefore, there exists x such that Q x.
 '''
             page.evaluate("(src) => window.__distill.loadSource(src)", exists_src)
-            wait_verified(page)
-            wait_lean_view_verified(page)
-            lv_diags_3 = page.evaluate("() => window.__distill.getLeanViewDiagnostics().filter(d => d.severity === 1)")
-            assert len(lv_diags_3) == 0, f"Test (g) FAILED on existential: {lv_diags_3}"
-            print("[PASS] (g) Independent Lean-view verification (file:///LeanView.lean) passed for intersection, case split, and existential")
+            page.wait_for_function("() => window.__distill.getDiagnostics().some(d => d.severity === 1)", timeout=35000)
+            diags_3 = page.evaluate("() => window.__distill.getDiagnostics().filter(d => d.severity === 1)")
+            assert any("parse error near" in d.get("message", "").lower() for d in diags_3), (
+                f"Test (g) FAILED: expected honest parse error for removed Choose construct, got: {diags_3}"
+            )
+            assert page.evaluate("() => window.__distill.getToolbarStatus()") != "Verified", (
+                "Test (g) FAILED: toolbar must not claim Verified on removed Choose construct"
+            )
+            assert page.evaluate("() => window.__distill.getLeanViewStatus()") != "verified", (
+                "Test (g) FAILED: Lean view must not claim verified on removed Choose construct"
+            )
+            print("[PASS] (g) Independent Lean-view verification passed for intersection; honest parse-error boundary verified for removed If/Otherwise and Choose")
 
             browser.close()
         print("\nALL HYBRID BROWSER TESTS PASSED!")
