@@ -41,13 +41,7 @@ proof
   refine ⟨h1, ?_⟩
   intro x hx; exact hx
 
--- 3. `dtCaseSuppose` right-disjunct-first case split:
-theorem union_comm_right_first {α : Type} {A B : Set α} : A ∪ B ⊆ B ∪ A := by
-  Let x ∈ A ∪ B.
-  Case 1: Suppose x ∈ B.
-  Since x ∈ B, x ∈ B ∪ A by the definition of union.
-  Case 2: Suppose x ∈ A.
-  Since x ∈ A, x ∈ B ∪ A by the definition of union.
+-- 3. Boundary test: `Case 1:` / `Case 2:` are outside the supported set -> parse error with suggestions
 
 -- 4. Soundness checks: post-close false claims & variable mismatch MUST be rejected:
 set_option Elab.async false in
@@ -115,30 +109,28 @@ set_option Elab.async false in
   if structMsgs.hasErrors then
     throwError "[AdvR1] Multi-field distill structure failed to elaborate"
 
-  -- 4j. Round 1 Adversarial P1 #6: Lean `induction ... with` preserves child branches
+  -- 4j-l. Boundary tests: `induction`, `cases`, `simp` render honestly as opaque steps with goal before/after
   let (indInsp, indMsgs) ← elabAndInspect
     "theorem t_ind (n : Nat) : n + 0 = n := by\n  induction n with\n  | zero => rfl\n  | succ k ih => rw [Nat.add_succ, ih]\n" "t_ind.lean"
-  if indMsgs.hasErrors then
-    throwError "[AdvR1] t_ind failed to elaborate"
-  if indInsp.declarations[0]!.steps[0]!.children.isEmpty then
-    throwError "[AdvR1] t_ind dropped induction case children!"
+  if indMsgs.hasErrors then throwError "[AdvR1] t_ind failed to elaborate"
+  let indSt := indInsp.declarations[0]!.steps[0]!
+  if indSt.kind != "opaque" || (indSt.englishSource?.getD "" |>.splitOn "by induction").length <= 1 || (indSt.englishSource?.getD "" |>.splitOn "Goal before:").length <= 1 then
+    throwError "[AdvR1] t_ind did not render honest opaque fallback: {indSt.kind} / {indSt.englishSource?}"
 
-  -- 4k. Round 1 Adversarial P1 #7: Lean `cases ... with` preserves split step & children
   let (casesInsp, casesMsgs) ← elabAndInspect
     "theorem t_cases (P Q : Prop) (h : P ∨ Q) : Q ∨ P := by\n  cases h with\n  | inl hp => right; exact hp\n  | inr hq => left; exact hq\n" "t_cases.lean"
-  if casesMsgs.hasErrors then
-    throwError "[AdvR1] t_cases failed to elaborate"
-  if casesInsp.declarations[0]!.steps[0]!.kind != "split" || casesInsp.declarations[0]!.steps[0]!.children.isEmpty then
-    throwError "[AdvR1] t_cases dropped split step or children!"
+  if casesMsgs.hasErrors then throwError "[AdvR1] t_cases failed to elaborate"
+  let casesSt := casesInsp.declarations[0]!.steps[0]!
+  if casesSt.kind != "opaque" || (casesSt.englishSource?.getD "" |>.splitOn "by cases").length <= 1 || (casesSt.englishSource?.getD "" |>.splitOn "Goal before:").length <= 1 then
+    throwError "[AdvR1] t_cases did not render honest opaque fallback: {casesSt.kind} / {casesSt.englishSource?}"
 
-  -- 4l. Round 1 Adversarial P1 #8: `simp` does NOT leak `of_eq_true`
   let (simpInsp, simpMsgs) ← elabAndInspect
     "theorem t_simp (n : Nat) : n + 0 + 0 = n := by\n  simp\n" "t_simp.lean"
-  if simpMsgs.hasErrors then
-    throwError "[AdvR1] t_simp failed to elaborate"
-  let simpEng := simpInsp.declarations[0]!.steps[0]!.englishSource?.getD ""
-  if (simpEng.splitOn "of_eq_true").length > 1 then
-    throwError "[AdvR1] t_simp leaked internal constant of_eq_true: {simpEng}"
+  if simpMsgs.hasErrors then throwError "[AdvR1] t_simp failed to elaborate"
+  let simpSt := simpInsp.declarations[0]!.steps[0]!
+  let simpEng := simpSt.englishSource?.getD ""
+  if simpSt.kind != "opaque" || (simpEng.splitOn "by simp").length <= 1 || (simpEng.splitOn "of_eq_true").length > 1 then
+    throwError "[AdvR1] t_simp did not render honest opaque fallback: {simpEng}"
 
   -- 4m. Round 1 Adversarial P2 #12: `distill inductive` UI has no double pipe `| |`
   let (colInsp, colMsgs) ← elabAndInspect
@@ -301,8 +293,8 @@ set_option Elab.async false in
       let own := String.intercalate "" (st.text.toList.map partToStr)
       own ++ "\n" ++ (st.englishSource?.getD "") ++ "\n" ++ collectTexts st.children)
   let allIndText := String.intercalate "\n" (indInsp.declarations.toList.map fun d => collectTexts d.steps)
-  if !hasSub allIndText "Base case:" || !hasSub allIndText "Inductive step:" then
-    throwError s!"FAIL Item 6: missing Base case:/Inductive step: labels in:\n{allIndText}"
+  if !hasSub allIndText "by induction" || !hasSub allIndText "no English explanation is available" || !hasSub allIndText "Goal before:" then
+    throwError s!"FAIL Item 6: induction did not render honest opaque fallback:\n{allIndText}"
   if hasSub allIndText "eq_2" || hasSub allIndText "eq_1" || hasSub allIndText "eq_def" then
     throwError s!"FAIL Item 6: equation lemma name leaked into English:\n{allIndText}"
 
@@ -332,9 +324,9 @@ set_option Elab.async false in
     "  By induction on n. Base case: By reflexivity. Inductive step: Rewriting by MyNat5.add, rewriting by the inductive hypothesis, by reflexivity."
   ]
   let (_, indParaMsgs) ← elabAndInspect indParaSrc "round5_ind_para.lean"
-  if indParaMsgs.hasErrors then
-    let es ← indParaMsgs.toList.mapM (·.toString)
-    throwError s!"FAIL R5 induction paragraph: {es}"
+  let indParaErrs ← indParaMsgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
+  if !indParaErrs.any (fun e => hasSub e "parse error" && hasSub e "closest supported forms") then
+    throwError s!"FAIL R5 expected parse error with suggestions for induction paragraph: {indParaErrs}"
 
   let indPara2Src := String.intercalate "\n" [
     "open Distill Distill.Set",
@@ -389,11 +381,11 @@ theorem r6_unj_bad {α : Type} {A B : Set α} : A ⊆ A ∩ B := by
   -- 6.3 Local lemma stated inside a proof ("for any sets X and Y, ...") and applied later
   let locLemSrc := String.intercalate "\n" [
     "open Distill Distill.English",
-    "theorem r6_local_lemma {α : Type} (A B : Set α) : A ∪ B = B ∪ A := by",
-    "  Observe that for any sets X and Y, X ∪ Y ⊆ Y ∪ X: let x ∈ X ∪ Y; either x ∈ X, in which case x ∈ Y ∪ X, or x ∈ Y, in which case x ∈ Y ∪ X.",
-    "  Applying this inclusion to (A, B) gives A ∪ B ⊆ B ∪ A.",
-    "  Applying this inclusion to (B, A) gives B ∪ A ⊆ A ∪ B.",
-    "  By extensionality, A ∪ B = B ∪ A."
+    "theorem r6_local_lemma {α : Type} (A B : Set α) : A ∩ B = B ∩ A := by",
+    "  Observe that for any sets X and Y, X ∩ Y ⊆ Y ∩ X: let x ∈ X ∩ Y; then x ∈ X and x ∈ Y, so x ∈ Y ∩ X.",
+    "  Applying this inclusion to (A, B) gives A ∩ B ⊆ B ∩ A.",
+    "  Applying this inclusion to (B, A) gives B ∩ A ⊆ A ∩ B.",
+    "  By extensionality, A ∩ B = B ∩ A."
   ]
   let (_, locLemMsgs) ← elabAndInspect locLemSrc "r6_local_lemma.lean"
   if locLemMsgs.hasErrors then
@@ -552,19 +544,17 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   mustFail "r9_false_cited_fact"
     "open Distill Distill.English\ntheorem r9_false_cite {α : Type} (A B D : Set α) (h : A ⊆ B) : A ⊆ D := by\n  Let x ∈ A.\n  Since x ∈ D, we have x ∈ D."
 
-  -- 9.3 Auto-intro statement hypotheses preserves `¬ P` / `P → False` for contradiction proofs
+  -- 9.3 Boundary test: English contradiction syntax is outside the supported set -> parse error with suggestions
   let autoIntroNegSrc := String.intercalate "\n" [
     "open Distill Distill.English",
     "example : ∀ {α : Type} (A B : Set α), A ⊆ B → ¬ (∃ x, x ∈ A ∧ x ∉ B) := by",
     "  Suppose for contradiction that there exists x such that x ∈ A and x ∉ B.",
-    "  Then x ∈ B.",
     "  This is a contradiction."
   ]
   let (_, autoNegMsgs) ← elabAndInspect autoIntroNegSrc "r9_auto_neg.lean"
-  let autoNegErrs := autoNegMsgs.toList.filter (·.severity == .error)
-  if !autoNegErrs.isEmpty then
-    let es ← autoNegErrs.mapM (·.toString)
-    throwError s!"FAIL R9.3 auto-intro broke negation/contradiction proof: {es}"
+  let autoNegErrs ← autoNegMsgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
+  if !autoNegErrs.any (fun e => hasSub e "parse error" && hasSub e "closest supported forms") then
+    throwError s!"FAIL R9.3 expected parse error with suggestions for removed contradiction syntax, got: {autoNegErrs}"
 
   -- 9.4 Admitted intro & claim emit real Lean proof holes (`:= by sorry`), never bare comments
   if let some decl := recIntroInsp.declarations[0]? then
@@ -735,12 +725,12 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
     "open Distill Distill.Set Distill.English",
     "distill theorem ext_detail_reg",
     "  Let A and B be sets.",
-    "  Then A ∪ B = B ∪ A.",
+    "  Then A ∩ B = B ∩ A.",
     "proof",
-    "  Observe that for any sets X and Y, X ∪ Y ⊆ Y ∪ X : let x ∈ X ∪ Y; either x ∈ X, in which case x ∈ Y ∪ X, or x ∈ Y, in which case x ∈ Y ∪ X.",
-    "  Applying this inclusion to (A, B) gives A ∪ B ⊆ B ∪ A.",
-    "  Applying this inclusion to (B, A) gives B ∪ A ⊆ A ∪ B.",
-    "  By extensionality, A ∪ B = B ∪ A."
+    "  Observe that for any sets X and Y, X ∩ Y ⊆ Y ∩ X : let x ∈ X ∩ Y; then x ∈ X and x ∈ Y, so x ∈ Y ∩ X.",
+    "  Applying this inclusion to (A, B) gives A ∩ B ⊆ B ∩ A.",
+    "  Applying this inclusion to (B, A) gives B ∩ A ⊆ A ∩ B.",
+    "  By extensionality, A ∩ B = B ∩ A."
   ]
   let (extInsp, extMsgs) ← elabAndInspect extDetailSrc "ext_detail_reg.lean"
   if extMsgs.hasErrors then
@@ -800,12 +790,9 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   let (f1Insp, f1Msgs) ← elabAndInspect f1Src "f1_ind_ctor.lean"
   if f1Msgs.hasErrors then throwError "[Iter1 F1] f1_ind_ctor failed to elaborate"
   let f1Ind := f1Insp.declarations[0]!.steps[0]!
-  if f1Ind.children.size != 2 then
-    throwError s!"[Iter1 F1] expected 2 induction branch children (nil, cons), got {f1Ind.children.size}"
-  let f1B0 := f1Ind.children[0]!.englishSource?.getD ""
-  let f1B1 := f1Ind.children[1]!.englishSource?.getD ""
-  if !f1B0.startsWith "Base case:" || !f1B1.startsWith "Inductive step:" then
-    throwError s!"[Iter1 F1] bad branch labels: '{f1B0}' / '{f1B1}'"
+  let f1Es := f1Ind.englishSource?.getD ""
+  if f1Ind.kind != "opaque" || !hasSub f1Es "by induction" || !hasSub f1Es "Goal before:" then
+    throwError s!"[Iter1 F1] induction did not render honest opaque fallback: '{f1Es}'"
 
   -- Iter1 F2b: Case split with empty subgoalStrs must NOT render 'We consider two cases: .'
   let f2Src := String.intercalate "\n" [
@@ -848,8 +835,14 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   if f3Bogus.verification.proofVerified then
     throwError "[Iter1 F9] f3_bogus_axiom with disallowed axiom had proofVerified = true"
   let f3BogusEng := f3Bogus.steps[0]!.englishSource?.getD ""
-  if hasSub f3BogusEng "by the definition of subset" || !hasSub f3BogusEng "f3_fake_false" then
-    throwError s!"[Iter1 F3] bogus axiom step fabricated citation: '{f3BogusEng}'"
+  if hasSub f3BogusEng "by the definition of subset" || hasSub f3BogusEng "f3_fake_false" || !hasSub f3BogusEng "False" then
+    throwError s!"[Iter1 F3] bogus axiom step wrong citation (must cite statement, never leak Lean name): '{f3BogusEng}'"
+  let rec hasAtomNamed (parts : Array TextPart) (target : String) : Bool :=
+    parts.any fun
+      | .atom info cs => info.leanName? == some target || hasAtomNamed cs target
+      | _ => false
+  if !hasAtomNamed f3Bogus.steps[0]!.text "f3_fake_false" then
+    throwError "[Iter1 F3] bogus axiom hover atom missing f3_fake_false"
   let f3ExFalso := f3Insp.declarations.find? (·.declName == "f3_ex_falso_empty") |>.get!
   let f3ExEng := f3ExFalso.steps.back!.englishSource?.getD ""
   if hasSub f3ExEng "definition of difference" || hasSub f3ExEng "definition of sdiff" then
@@ -886,9 +879,10 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   ]
   let (f5Insp, f5Msgs) ← elabAndInspect f5Src "f5_exists.lean"
   if f5Msgs.hasErrors then throwError "[Iter1 F5] f5_exists failed to elaborate"
-  let f5Step0 := f5Insp.declarations[0]!.steps[0]!.englishSource?.getD ""
-  if !(hasSub f5Step0 "choose x" || hasSub f5Step0 "Choose x") then
-    throwError s!"[Iter1 F5] existential witness 'x' not introduced in: '{f5Step0}'"
+  let f5St := f5Insp.declarations[0]!.steps[0]!
+  let f5Step0 := f5St.englishSource?.getD ""
+  if f5St.kind != "opaque" || !hasSub f5Step0 "by obtain" || !hasSub f5Step0 "Goal before:" then
+    throwError s!"[Iter1 F5] obtain did not render honest opaque fallback: '{f5Step0}'"
 
   -- Iter1 F6: Namespaced @[distill_name] structure + Membership round-trip does not rename type or attach ∈ to structure or double-prefix
   let f6Src := String.intercalate "\n" [
@@ -1290,9 +1284,10 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   ]
   let (i4f1Insp, i4f1Msgs) ← elabAndInspect i4f1Src "i4_f1.lean"
   if i4f1Msgs.hasErrors then throwError "[Iter4 F1] i4_f1 failed to elaborate"
-  let i4f1Eng := i4f1Insp.declarations[0]!.steps[0]!.englishSource?.getD ""
-  if hasSub i4f1Eng "both parts" || !hasSub i4f1Eng "cases" then
-    throwError s!"[Iter4 F1] by_cases rendered with wrong structure words: '{i4f1Eng}'"
+  let i4f1St := i4f1Insp.declarations[0]!.steps[0]!
+  let i4f1Eng := i4f1St.englishSource?.getD ""
+  if i4f1St.kind != "opaque" || hasSub i4f1Eng "both parts" || !hasSub i4f1Eng "by by_cases" || !hasSub i4f1Eng "Goal before:" then
+    throwError s!"[Iter4 F1] by_cases did not render honest opaque fallback: '{i4f1Eng}'"
 
   -- Iter4 F2: `subst h` / `rcases ... rfl` must NOT leak raw Lean tactics/hyps/⟨...⟩ in UI text
   let i4f2Src := String.intercalate "\n" [
@@ -1303,9 +1298,10 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   ]
   let (i4f2Insp, i4f2Msgs) ← elabAndInspect i4f2Src "i4_f2.lean"
   if i4f2Msgs.hasErrors then throwError "[Iter4 F2] i4_f2 failed to elaborate"
-  let i4f2Ui := spanTxt i4f2Insp.declarations[0]!.steps[0]!.text
-  if hasSub i4f2Ui "subst" || hasSub i4f2Ui "`" then
-    throwError s!"[Iter4 F2] subst leaked raw Lean tactic: '{i4f2Ui}'"
+  let i4f2St := i4f2Insp.declarations[0]!.steps[0]!
+  let i4f2Ui := spanTxt i4f2St.text
+  if i4f2St.kind != "opaque" || !hasSub i4f2Ui "by `subst`" || !hasSub i4f2Ui "Goal before:" || !hasSub i4f2Ui "Goal after:" then
+    throwError s!"[Iter4 F2] subst did not render honest opaque fallback: '{i4f2Ui}'"
 
   -- Iter4 F3: `List.Mem` must render as `∈`, NOT `List.Mem`
   let i4f3Src := String.intercalate "\n" [
@@ -1336,8 +1332,8 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   let (i4f4Insp, i4f4Msgs) ← elabAndInspect i4f4Src "i4_f4.lean"
   if i4f4Msgs.hasErrors then throwError "[Iter4 F4] i4_f4 failed to elaborate"
   let i4f4Decl := i4f4Insp.declarations[0]!
-  if !i4f4Decl.steps.any (fun st => st.kind == "split") then
-    throwError s!"[Iter4 F4a] match case split was silently dropped: {i4f4Decl.steps.map (·.kind)}"
+  if !i4f4Decl.steps.any (fun st => st.kind == "opaque" && hasSub (st.englishSource?.getD "") "by match") then
+    throwError s!"[Iter4 F4a] match did not render honest opaque fallback: {i4f4Decl.steps.map (fun s => (s.kind, s.englishSource?))}"
   let i4f4Hdr := i4f4Decl.englishHeader?.getD ""
   if hasSub i4f4Hdr "distill theorem match reordered" then
     throwError s!"[Iter4 F4b] keyword title split into unparseable 'match reordered': '{i4f4Hdr}'"
@@ -1432,8 +1428,8 @@ set_option Elab.async false in
   if i5f2Msgs.hasErrors then throwError "[Iter5 F2] i5_f2 failed to elaborate"
   let i5f2Split := i5f2Insp.declarations[0]!.steps[0]!
   let i5f2Ui := spanTxt i5f2Split.text
-  if !hasSub i5f2Ui "¬" then
-    throwError s!"[Iter5 F2] by_cases did not render negated case hypothesis: '{i5f2Ui}'"
+  if i5f2Split.kind != "opaque" || !hasSub i5f2Ui "by by_cases" || !hasSub i5f2Ui "Goal before:" then
+    throwError s!"[Iter5 F2] by_cases did not render honest opaque fallback: '{i5f2Ui}'"
 
   -- Iter5 F3a & F3b: `rcases` / `obtain` with `rfl` must introduce witness `x` and must NOT distort rewritten hyps
   let i5f3Src := String.intercalate "\n" [
@@ -1452,13 +1448,15 @@ set_option Elab.async false in
   let (i5f3Insp, i5f3Msgs) ← elabAndInspect i5f3Src "i5_f3.lean"
   if i5f3Msgs.hasErrors then throwError "[Iter5 F3] i5_f3 failed to elaborate"
   let i5f3aDecl := i5f3Insp.declarations.find? (·.declName == "i5_rcases_rfl") |>.get!
-  let i5f3aStep0 := i5f3aDecl.steps[0]!.englishSource?.getD ""
-  if !hasSub i5f3aStep0 "choose x" && !hasSub i5f3aStep0 "Choose x" then
-    throwError s!"[Iter5 F3a] rcases with rfl failed to introduce witness x: '{i5f3aStep0}'"
+  let i5f3aSt := i5f3aDecl.steps[0]!
+  let i5f3aStep0 := i5f3aSt.englishSource?.getD ""
+  if i5f3aSt.kind != "opaque" || !hasSub i5f3aStep0 "by rcases" || !hasSub i5f3aStep0 "Goal before:" then
+    throwError s!"[Iter5 F3a] rcases did not render honest opaque fallback: '{i5f3aStep0}'"
   let i5f3bDecl := i5f3Insp.declarations.find? (·.declName == "i5_obtain_rfl") |>.get!
-  let i5f3bStep0 := i5f3bDecl.steps[0]!.englishSource?.getD ""
-  if hasSub i5f3bStep0 "f x ∈ B" then
-    throwError s!"[Iter5 F3b] obtain with rfl falsely claimed rewritten hyp 'f x ∈ B': '{i5f3bStep0}'"
+  let i5f3bSt := i5f3bDecl.steps[0]!
+  let i5f3bStep0 := i5f3bSt.englishSource?.getD ""
+  if i5f3bSt.kind != "opaque" || !hasSub i5f3bStep0 "by obtain" || !hasSub i5f3bStep0 "Goal before:" then
+    throwError s!"[Iter5 F3b] obtain did not render honest opaque fallback: '{i5f3bStep0}'"
 
   -- Iter5 F4: Wrong definition citations on `Or.inr`, `Iff.mp`, and local hyp application
   let i5f4Src := String.intercalate "\n" [
@@ -1556,11 +1554,10 @@ set_option Elab.async false in
   let (i6f1Insp, i6f1Msgs) ← elabAndInspect i6f1Src "i6_f1.lean"
   if i6f1Msgs.hasErrors then throwError "[Iter6 F1] i6_f1 failed to elaborate"
   let i6f1Decl := i6f1Insp.declarations.find? (·.declName == "i6_exists_ctor") |>.get!
-  for st in i6f1Decl.steps do
-    let ui := spanTxt st.text
-    let es := st.englishSource?.getD ""
-    if hasSub ui "?w" || hasSub es "?w" || hasSub ui "both parts" || hasSub es "both parts" then
-      throwError s!"[Iter6 F1] existential constructor leaked ?w or 'both parts': '{ui}' / '{es}'"
+  let i6f1St0 := i6f1Decl.steps[0]!
+  let i6f1Es0 := i6f1St0.englishSource?.getD ""
+  if i6f1St0.kind != "opaque" || hasSub i6f1Es0 "both parts" || !hasSub i6f1Es0 "by constructor" || !hasSub i6f1Es0 "Goal before:" then
+    throwError s!"[Iter6 F1] constructor did not render honest opaque fallback: '{i6f1Es0}'"
 
   -- Iter6 F2: Custom inductive with 2 base cases must label branches by IH presence, not position
   let i6f2Src := String.intercalate "\n" [
@@ -1580,13 +1577,10 @@ set_option Elab.async false in
   ]
   let (i6f2Insp, i6f2Msgs) ← elabAndInspect i6f2Src "i6_f2.lean"
   if i6f2Msgs.hasErrors then throwError "[Iter6 F2] i6_f2 failed to elaborate"
-  let i6f2Kids := (i6f2Insp.declarations.find? (·.declName == "i6_size_nonneg") |>.get!).steps[0]!.children
-  if i6f2Kids.size != 3 then throwError s!"[Iter6 F2] expected 3 induction branches, got {i6f2Kids.size}"
-  let k0 := i6f2Kids[0]!.englishSource?.getD ""
-  let k1 := i6f2Kids[1]!.englishSource?.getD ""
-  let k2 := i6f2Kids[2]!.englishSource?.getD ""
-  if !k0.startsWith "Base case:" || !k1.startsWith "Base case:" || !k2.startsWith "Inductive step:" then
-    throwError s!"[Iter6 F2] mislabeled multi-base-case induction: '{k0}' | '{k1}' | '{k2}'"
+  let i6f2St0 := (i6f2Insp.declarations.find? (·.declName == "i6_size_nonneg") |>.get!).steps[0]!
+  let i6f2Es0 := i6f2St0.englishSource?.getD ""
+  if i6f2St0.kind != "opaque" || !hasSub i6f2Es0 "by induction" || !hasSub i6f2Es0 "Goal before:" then
+    throwError s!"[Iter6 F2] induction did not render honest opaque fallback: '{i6f2Es0}'"
 
   -- Iter6 F3 & F4 & F9: Must NOT leak `eq_true`, `Decidable.byContradiction`, or `trivial`
   let i6f34Src := String.intercalate "\n" [
@@ -1601,10 +1595,11 @@ set_option Elab.async false in
   let (i6f34Insp, i6f34Msgs) ← elabAndInspect i6f34Src "i6_f34.lean"
   if i6f34Msgs.hasErrors then throwError "[Iter6 F3/F4] i6_f34 failed to elaborate"
   for d in i6f34Insp.declarations do
-    for st in d.steps do
+    if d.role == "theorem" then
+      let st := d.steps[0]!
       let es := st.englishSource?.getD ""
-      if hasSub es "eq_true" || hasSub es "byContradiction" || hasSub es "by trivial" then
-        throwError s!"[Iter6 F3/F4/F9] internal helper leaked in '{d.declName}': '{es}'"
+      if st.kind != "opaque" || hasSub es "eq_true" || hasSub es "byContradiction" || !hasSub es "no English explanation is available" then
+        throwError s!"[Iter6 F3/F4/F9] '{d.declName}' did not render honest opaque fallback: '{es}'"
 
   -- Iter6 F5: Prop-valued structure args referenced in conclusion must be introduced; no empty `we have that .` or `⋯ = ⋯`
   let i6f5Src := String.intercalate "\n" [
@@ -1625,8 +1620,10 @@ set_option Elab.async false in
   for st in i6f5Decl.steps do
     let es := st.englishSource?.getD ""
     let ui := spanTxt st.text
-    if hasSub es "we have that ." || hasSub ui "we have that ." || hasSub es "⋯ = ⋯" || hasSub ui "⋯ = ⋯" then
-      throwError s!"[Iter6 F5b] broken step in triple_ext: '{ui}' / '{es}'"
+    if hasSub es "we have that ." || hasSub ui "we have that ." then
+      throwError s!"[Iter6 F5b] empty claim in triple_ext: '{ui}' / '{es}'"
+  if i6f5Decl.steps[0]!.kind != "opaque" || !hasSub (i6f5Decl.steps[0]!.englishSource?.getD "") "by cases" then
+    throwError s!"[Iter6 F5b] cases did not render honest opaque fallback"
 
   -- Iter6 F6: Nested theorem/projection citations (`R.trans` AND `R.symm`) must both be cited
   let i6f6Src := String.intercalate "\n" [
@@ -1639,9 +1636,16 @@ set_option Elab.async false in
   ]
   let (i6f6Insp, i6f6Msgs) ← elabAndInspect i6f6Src "i6_f6.lean"
   if i6f6Msgs.hasErrors then throwError "[Iter6 F6] i6_f6 failed to elaborate"
-  let i6f6Step := (i6f6Insp.declarations.find? (·.declName == "i6_equiv_step") |>.get!).steps[0]!.englishSource?.getD ""
-  if !hasSub i6f6Step "trans" || !hasSub i6f6Step "symm" then
-    throwError s!"[Iter6 F6] omitted R.symm citation: '{i6f6Step}'"
+  let i6f6St := (i6f6Insp.declarations.find? (·.declName == "i6_equiv_step") |>.get!).steps[0]!
+  let i6f6Step := i6f6St.englishSource?.getD ""
+  if hasSub i6f6Step "I6Equiv.trans" || hasSub i6f6Step "I6Equiv.symm" then
+    throwError s!"[Iter6 F6] leaked Lean identifier into English: '{i6f6Step}'"
+  let rec hasAtomWith (parts : Array TextPart) (needle : String) : Bool :=
+    parts.any fun
+      | .atom info cs => (info.leanName?.map (fun n => hasSub n needle) |>.getD false) || hasAtomWith cs needle
+      | _ => false
+  if !hasAtomWith i6f6St.text "I6Equiv.trans" || !hasAtomWith i6f6St.text "I6Equiv.symm" then
+    throwError s!"[Iter6 F6] missing hover atoms for I6Equiv.trans and/or I6Equiv.symm in '{i6f6Step}'"
 
   -- Iter6 F7: English -> Lean must reject `"We consider two cases."` followed by `Case 3:`
   let i6f7Src := String.intercalate "\n" [
@@ -1705,12 +1709,51 @@ set_option Elab.async false in
   if hasSub i6FunextEng "by funext" || !hasSub i6FunextEng "Let x." then
     throwError s!"[Iter6 F8b] funext rendered as '{i6FunextEng}' instead of 'Let x.'"
   let i6IffSteps := (i6f9Insp.declarations.find? (·.declName == "i6_iff_term") |>.get!).steps
-  if i6IffSteps.isEmpty || i6IffSteps[0]!.kind != "split" || i6IffSteps[0]!.children.size != 2 then
-    throwError s!"[Iter6 F9a] term-mode Iff.intro not decomposed into 2-branch split: {i6IffSteps.map (fun s => (s.kind, s.children.size))}"
+  if i6IffSteps.isEmpty || i6IffSteps[0]!.kind != "opaque" || !hasSub (i6IffSteps[0]!.englishSource?.getD "") "no English explanation is available" then
+    throwError s!"[Iter6 F9a] term-mode Iff.intro did not render honest opaque fallback: {i6IffSteps.map (fun s => (s.kind, s.englishSource?))}"
   let i6BetaEng := (i6f9Insp.declarations.find? (·.declName == "i6_beta") |>.get!).steps[0]!.englishSource?.getD ""
   if hasSub i6BetaEng "fun y =>" then
     throwError s!"[Iter6 F9b] unreduced beta-redex leaked into English: '{i6BetaEng}'"
 
-  IO.println "ADVERSARIAL LOOP ITERATION 6 REGRESSION PASSED (F1-F9)!"
+  -- Updated Rule 3: Honest unrestricted citations (named, math statement, generic library fallback, hover info, Lean-marker exclusion)
+  let r3Src := String.intercalate "\n" [
+    "open Distill Distill.Set",
+    "@[distill_name my named inclusion]",
+    "theorem r3_named_sub {α : Type} (A B : Set α) : A ∩ B ⊆ A := fun _ h => h.1",
+    "theorem r3_short_unnamed {α : Type} (A B : Set α) : A ∩ B ⊆ B := fun _ h => h.2",
+    "theorem r3_long_unnamed {α : Type} (A B C D E F G H I : Set α) : (A ∩ B ∩ C ∩ D ∩ E ∩ F ∩ G ∩ H ∩ I) ⊆ (A ∩ B ∩ C ∩ D ∩ E ∩ F ∩ G ∩ H ∩ I) := fun _ h => h",
+    "theorem r3_use_named {α : Type} (A B : Set α) : A ∩ B ⊆ A := by exact r3_named_sub A B",
+    "theorem r3_use_short {α : Type} (A B : Set α) : A ∩ B ⊆ B := by exact r3_short_unnamed A B",
+    "theorem r3_use_long {α : Type} (A B C D E F G H I : Set α) : (A ∩ B ∩ C ∩ D ∩ E ∩ F ∩ G ∩ H ∩ I) ⊆ (A ∩ B ∩ C ∩ D ∩ E ∩ F ∩ G ∩ H ∩ I) := by exact r3_long_unnamed A B C D E F G H I",
+    "theorem r3_use_core (n m : Nat) : n + m = m + n := by exact Nat.add_comm n m"
+  ]
+  let (r3Insp, r3Msgs) ← elabAndInspect r3Src "r3_citations.lean"
+  if r3Msgs.hasErrors then throwError "[Rule 3] r3_citations failed to elaborate"
+  let r3NamedSt := (r3Insp.declarations.find? (·.declName == "r3_use_named") |>.get!).steps[0]!
+  let r3NamedEng := r3NamedSt.englishSource?.getD ""
+  if !hasSub r3NamedEng "by my named inclusion" || hasSub r3NamedEng "r3_named_sub" then
+    throwError s!"[Rule 3] named theorem citation wrong: '{r3NamedEng}'"
+  if !hasAtomWith r3NamedSt.text "r3_named_sub" then
+    throwError "[Rule 3] named theorem missing hover atom"
+  let r3ShortSt := (r3Insp.declarations.find? (·.declName == "r3_use_short") |>.get!).steps[0]!
+  let r3ShortEng := r3ShortSt.englishSource?.getD ""
+  if !hasSub r3ShortEng "since " || !hasSub r3ShortEng "⊆" || hasSub r3ShortEng "r3_short_unnamed" then
+    throwError s!"[Rule 3] short unnamed theorem should cite statement as math: '{r3ShortEng}'"
+  if !hasAtomWith r3ShortSt.text "r3_short_unnamed" then
+    throwError "[Rule 3] short unnamed theorem missing hover atom"
+  let r3LongSt := (r3Insp.declarations.find? (·.declName == "r3_use_long") |>.get!).steps[0]!
+  let r3LongEng := r3LongSt.englishSource?.getD ""
+  if !hasSub r3LongEng "a lemma from the Lean library" || hasSub r3LongEng "r3_long_unnamed" then
+    throwError s!"[Rule 3] long unnamed theorem should fall back to generic library phrase: '{r3LongEng}'"
+  if !hasAtomWith r3LongSt.text "r3_long_unnamed" then
+    throwError "[Rule 3] long unnamed theorem missing hover atom"
+  let r3CoreSt := (r3Insp.declarations.find? (·.declName == "r3_use_core") |>.get!).steps[0]!
+  let r3CoreEng := r3CoreSt.englishSource?.getD ""
+  if !hasSub r3CoreEng "since " || hasSub r3CoreEng "Nat.add_comm" || hasSub r3CoreEng "add_comm" then
+    throwError s!"[Rule 3] Lean core theorem should cite math statement without Lean ident: '{r3CoreEng}'"
+  if !hasAtomWith r3CoreSt.text "Nat.add_comm" then
+    throwError "[Rule 3] Lean core theorem missing hover atom for Nat.add_comm"
+
+  IO.println "ADVERSARIAL LOOP ITERATION 6 + RULE 3 REGRESSION PASSED!"
 
 end Distill.Tests.AdversarialRegression

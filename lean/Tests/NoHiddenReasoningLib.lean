@@ -1,7 +1,6 @@
 import Lean
 import Distill
 import Distill.Definitions.Sets
-import Distill.Library.Sets
 
 open Lean Meta Elab Command Distill Distill.Core Distill.Informalize
 

@@ -4,7 +4,7 @@
  *
  * Reads one held-out JSON test case from stdin, wraps its `lean_statement` and
  * `english_proof` in a temporary Lean module importing `Distill.Definitions.Sets`,
- * `Distill.Library.Sets`, and `Distill.English`, and runs `lake env lean` to
+ * and `Distill.English`, and runs `lake env lean` to
  * kernel-verify the proof and compute recovery-aware per-sentence metrics.
  */
 
@@ -105,7 +105,6 @@ function computeParsedMask(sentenceTexts) {
 	const escaped = sentenceTexts.map((s) => JSON.stringify(s));
 	const probe = [
 		'import Distill.Definitions.Sets',
-		'import Distill.Library.Sets',
 		'import Distill.English',
 		'open Lean Parser Distill Distill.English',
 		'partial def hasParseErrNode (stx : Syntax) : Bool :=',
@@ -253,7 +252,6 @@ const proofLines = formatProofLines(String(testCase.english_proof || ''));
 const headerLines = [
 	'import Distill',
 	'import Distill.Definitions.Sets',
-	'import Distill.Library.Sets',
 	'import Distill.English',
 	'',
 	'open Distill Distill.English',

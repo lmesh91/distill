@@ -30,7 +30,6 @@ structure GoalTrackingState where
   lastClosedGoal? : Option MVarId := none
   pendingSubgoals : Array (MVarId × Expr) := #[]
   closedSubgoalTypes : Array (MVarId × Expr) := #[]
-  inductiveHyps : Array FVarId := #[]
   localLemmas : Array FVarId := #[]
   admittedFVars : Std.HashMap FVarId Nat := {}
   currentStepIdx : Nat := 0
@@ -38,7 +37,6 @@ structure GoalTrackingState where
   restatedFVars : Std.HashSet (FVarId × String) := {}
   suppressTacticRecording : Bool := false
   capturedLeanTactics? : Option (Array String) := none
-  declaredCaseCount? : Option Nat := none
   deriving Inhabited
 
 initialize goalTrackingExt : EnvExtension GoalTrackingState ←
@@ -221,7 +219,6 @@ inductive ResolvedReason where
   | none
   | definition (stx : Syntax) (declName : Name)
   | theoremRef (stx : Syntax) (declName : Name)
-  | theoremGroup (stx : Syntax) (declNames : Array Name)
   deriving Inhabited, BEq
 
 /-- Collect all `FVarId`s occurring in an `Expr`. -/
@@ -297,8 +294,7 @@ def resolvePhraseDecl (stx : Syntax) (phrase : String) : TacticM (Name × Concep
     catch _ => pure ()
   throwErrorAt stx "unknown Distill concept or theorem '{phrase}'"
 
-/-- Resolve a reason phrase to a `ResolvedReason`: checks `@[distill_name]`, `@[distill_law]`
-families (e.g. `commutativity`, `distributivity`, `inclusion into a union`), and Lean constants. -/
+/-- Resolve a reason phrase to a `ResolvedReason`: checks `@[distill_name]` and Lean constants. -/
 def resolveReasonPhrase (stx : Syntax) (phrase : String) (isDef : Bool) : TacticM ResolvedReason := do
   let env ← getEnv
   let pLow := normalizePhrase phrase
@@ -311,13 +307,6 @@ def resolveReasonPhrase (stx : Syntax) (phrase : String) (isDef : Bool) : Tactic
     match entry.kind with
     | .theorem => return .theoremRef stx entry.declName
     | _ => return .definition stx entry.declName
-  let laws := findLawsByPhrase env phrase
-  if !laws.isEmpty then
-    addConstInfo stx laws[0]!
-    if laws.size == 1 then
-      return .theoremRef stx laws[0]!
-    else
-      return .theoremGroup stx laws
   let trimmed := phrase.trimAscii.toString
   if !trimmed.contains ' ' then
     let nm := trimmed.toName
@@ -497,11 +486,6 @@ def inferUsedReason? (reason : ResolvedReason) (exprs : Array Expr) (claimType :
     if pfConsts.contains dn then
       if let some e := findByDecl? env dn then
         return some (e.phrase, false)
-  | .theoremGroup _ dns =>
-    for dn in dns do
-      if pfConsts.contains dn then
-        if let some e := findByDecl? env dn then
-          return some (e.phrase, false)
   | .definition _ dn =>
     if ← isDefUsedInProof dn pf claimType then
       if let some e := findByDecl? env dn then
@@ -725,16 +709,10 @@ private def runDeterministicCloserCore (factExprs : Array Expr) (reason : Resolv
         recordImplicitDetail "unfold"
           s!"By the definition of {label}."
           s!"unfold {declName}"
-    | .theoremRef _ declName | .theoremGroup _ #[declName] =>
+    | .theoremRef _ declName =>
       hasExplicitCitation := true
       if let some recTac ← tryApplyOrRewriteDecl declName then
         recordedParts := recordedParts.push recTac
-    | .theoremGroup _ declNames =>
-      hasExplicitCitation := true
-      for dn in declNames do
-        if (← getGoals).isEmpty then break
-        if let some recTac ← tryApplyOrRewriteDecl dn then
-          recordedParts := recordedParts.push recTac
     | .none => pure ()
     -- Strategy 4: Try applying any universally quantified local lemma hypothesis in context
     if !(← getGoals).isEmpty then
@@ -1113,13 +1091,6 @@ where
         Elab.pushInfoLeaf (.ofCustomInfo { stx := rStx, value := Dynamic.mk CitationWarning.mk })
         logWarningAt rStx
           m!"cited theorem '{declName}' was not used to justify '{← ppExpr claimType}'"
-    | .theoremGroup rStx declNames =>
-      let pfConsts := pf.getUsedConstants
-      if !declNames.any (pfConsts.contains ·) then
-        let namesStr := String.intercalate ", " (declNames.toList.map toString)
-        Elab.pushInfoLeaf (.ofCustomInfo { stx := rStx, value := Dynamic.mk CitationWarning.mk })
-        logWarningAt rStx
-          m!"none of the cited theorems ({namesStr}) were used to justify '{← ppExpr claimType}'"
     | .definition rStx declName =>
       let used ← isDefUsedInProof declName pf claimType
       if !used then

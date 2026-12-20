@@ -170,8 +170,9 @@ private partial def hasCodePart (parts : RichText) : Bool :=
   let _ ← checkEnglish "l1_term_underscore" ["Let x ∈ A.", "We already know that x ∈ A, which is what we needed to show."]
   let _ ← checkEnglish "add_zero_term" ["reflexivity", "n + 0 = n"]
   let _ ← checkEnglish "have_in_term" ["Let x ∈ A ∩ B.", "x ∈ B"]
-  let _ ← checkEnglish "l1_anonymous" ["Let x ∈ A.", "We already know that x ∈ A, which is what we needed to show."]
-  let _ ← checkEnglish "l2_cases" ["Let x ∈ A ∩ B.", "x ∈ A"]
+  -- Boundary tests: `assumption` and `cases` are outside the supported set -> honest opaque fallback with goal before/after
+  let _ ← checkEnglish "l1_anonymous" ["Let x ∈ A.", "This step is proved in Lean (by `assumption`); no English explanation is available.", "Goal before: x ∈ A (closed)."] (allowCode := true)
+  let _ ← checkEnglish "l2_cases" ["Let x ∈ A ∩ B.", "This step is proved in Lean (by `cases`); no English explanation is available.", "Goal before: x ∈ A (closed)."] (allowCode := true)
   let dSorry ← checkEnglish "partial_sorry" ["Let x ∈ A ∩ B.", "Proof omitted"] (allowCode := true)
   if !dSorry.verification.hasSorry || dSorry.verification.status == .verified then
     throw <| IO.userError "LEGACY PARITY FAILURE: partial_sorry must report hasSorry and non-verified status"

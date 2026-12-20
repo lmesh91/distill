@@ -79,65 +79,35 @@ theorem add_zero_eq (n : Nat) : n + 0 = n := rfl
 `
 		},
 		'syntax-guide-examples': {
-			label: 'Guide: all English proof constructions',
+			label: 'Guide: supported proof constructions',
 			code: `import Distill
-import Distill.Library.Sets
 open Distill Distill.Set Distill.English
 
--- 1. Introductions, adverbs, link words, parentheticals & bounded automation
+-- 1. Introductions, justified claims, & extensionality
 distill theorem intersection commutativity
   Let A and B be sets.
   Then A ∩ B = B ∩ A.
 proof
+  We show both inclusions.
   (⇒) Let x ∈ A ∩ B. Clearly, x ∈ A and x ∈ B, whence x ∈ B ∩ A (by the definition of intersection).
   Conversely, let x ∈ B ∩ A. Immediately, x ∈ B and x ∈ A, which means x ∈ A ∩ B.
 
--- 2. Local helper claim ("for any sets X and Y, ...") & "Either ..., in which case ..., or ..."
-distill theorem union commutativity by symmetry
+-- 2. Intermediate local claim & applying it
+distill theorem intersection symmetry
   Let A and B be sets.
-  Then A ∪ B = B ∪ A.
+  Then A ∩ B = B ∩ A.
 proof
-  Observe that for any sets X and Y, X ∪ Y ⊆ Y ∪ X : let x ∈ X ∪ Y; either x ∈ X, in which case x ∈ Y ∪ X, or x ∈ Y, in which case x ∈ Y ∪ X.
-  Applying this inclusion to (A, B) gives A ∪ B ⊆ B ∪ A.
-  Applying this inclusion to (B, A) gives B ∪ A ⊆ A ∪ B.
-  By extensionality, A ∪ B = B ∪ A.
+  Observe that for any sets X and Y, X ∩ Y ⊆ Y ∩ X : let x ∈ X ∩ Y; then x ∈ X and x ∈ Y, so x ∈ Y ∩ X.
+  Applying this inclusion to (A, B) gives A ∩ B ⊆ B ∩ A.
+  Applying this inclusion to (B, A) gives B ∩ A ⊆ A ∩ B.
+  By extensionality, A ∩ B = B ∩ A.
 
--- 3. Named set laws (opt-in via \`import Distill.Library.Sets\`)
-distill theorem distributivity of intersection
-  Let A, B, and C be sets.
-  Then A ∩ (B ∪ C) = (A ∩ B) ∪ (A ∩ C).
-proof
-  Therefore A ∩ (B ∪ C) = (A ∩ B) ∪ (A ∩ C) by distributivity.
-
-distill theorem absorption law
-  Let A and B be sets.
-  Then A ∩ (A ∪ B) = A.
-proof
-  Therefore A ∩ (A ∪ B) = A by absorption.
-
--- 4. Witnesses & contradiction
-distill theorem empty intersection witness
-  Let A be a set.
-  Suppose that there exists x such that x ∈ A ∩ ∅.
-  Then False.
-proof
-  Choose x such that x ∈ A ∩ ∅.
-  This is a contradiction.
-
--- 5. Definitions, notation & induction
-distill inductive peano where
-  | zero : peano
-  | succ : peano → peano
-
-distill def peano_add (a : peano) : peano → peano
-  | peano.zero => a
-  | peano.succ b => peano.succ (peano_add a b)
-  notation "⊞" with precedence 65 in LaTeX "#1 \\\\boxplus #2"
-
-theorem zero_add_peano (n : peano) : peano.zero ⊞ n = n := by
-  By induction on n.
-  Base case: This holds by reflexivity.
-  Inductive step: Rewriting by peano_add. Rewriting by the inductive hypothesis.
+-- 3. Lean → English supported tactics (intro, have, exact, apply, ext)
+theorem subset_inter_example {α : Type} (A B : Set α) : A ∩ B ⊆ B ∩ A := by
+  intro x hx
+  have hA : x ∈ A := hx.left
+  have hB : x ∈ B := hx.right
+  exact ⟨hB, hA⟩
 `
 		},
 		blank: {
@@ -850,35 +820,36 @@ open Distill Distill.English
 			</div>
 			<div class="guide-grid">
 				<div>
-					<h4>Declarations, introductions &amp; witnesses</h4>
-					<code>distill theorem &lt;title&gt;</code> · <code>Let A and B be sets.</code> · <code>Then ...</code> · <code>proof</code><br/>
-					<code>Let x ∈ A.</code> · <code>Take k = t.</code> (witness) · <code>Choose k such that P.</code> (names hyp <code>hk</code>) · <code>Suppose for contradiction that P.</code>
+					<h4>Supported Lean → English</h4>
+					Explains <code>intro</code>, <code>exact</code>, <code>apply</code>, <code>have</code>, <code>ext</code>, and term-mode equivalents (<code>fun</code>, <code>let</code>, proof terms).<br/>
+					All other tactics/terms (<code>omega</code>, <code>by_cases</code>, <code>match</code>, <code>decide</code>, <code>simp</code>, <code>cases</code>, <code>induction</code>, <code>rw</code>, …) render honestly as opaque steps showing the goal before and after.
 				</div>
 				<div>
-					<h4>Claims, automation &amp; named laws</h4>
-					<code>Then P.</code> / <code>Therefore Q.</code> (bounded automation checks current facts)<br/>
-					<code>Since P, Q by the definition of ...</code> · <code>by distributivity</code> / <code>absorption</code> / <code>commutativity</code> (with <code>import Distill.Library.Sets</code>)
+					<h4>Supported English → Lean</h4>
+					Introductions: <code>Let x.</code> · <code>Let x ∈ A.</code> · <code>Suppose that P.</code><br/>
+					Extensionality &amp; splits: <code>We show both inclusions.</code> · <code>We apply extensionality.</code> · <code>We prove both directions.</code> · <code>We prove both parts.</code><br/>
+					Unsupported constructs (case splits, witnesses, induction, rewriting, contradiction) give a parse error with suggestions.
 				</div>
 				<div>
-					<h4>Local lemmas</h4>
-					<code>Observe that for any sets X and Y, P : &lt;proof&gt;.</code><br/>
-					<code>Applying this inclusion to (A, B) gives ...</code>
+					<h4>Claims, citations &amp; applying results</h4>
+					<code>Since P, Q by the definition of ...</code> · <code>Therefore Q by &lt;theorem&gt;.</code><br/>
+					<code>It suffices to show that P.</code> · <code>Applying this inclusion to (A, B) gives ...</code><br/>
+					Citations: any theorem a step uses—by English name if registered, otherwise by its math statement or "a lemma from the Lean library" (hover for Lean name &amp; statement).
 				</div>
 				<div>
-					<h4>Adverbs, link words &amp; parentheticals</h4>
-					Adverbs: <code>Clearly,</code> <code>Certainly,</code> <code>Immediately,</code> <code>Again,</code> <code>Directly,</code> …<br/>
-					Links: <code>so</code>, <code>hence</code>, <code>thus</code>, <code>whence</code>, <code>gives</code>, <code>yields</code>, <code>which means</code><br/>
-					Parentheticals: <code>(by reflexivity)</code>, <code>(giving x ∈ A ∪ B)</code>, <code>(by the definition of ...)</code>
+					<h4>Intermediate claims &amp; local lemmas</h4>
+					<code>We have that P.</code> · <code>Then P.</code> · <code>Observe that for any sets X and Y, P : &lt;proof&gt;.</code><br/>
+					Direction headers: <code>(⇒)</code> <code>(⇐)</code> <code>For the reverse inclusion,</code> <code>Conversely,</code>
 				</div>
 				<div>
-					<h4>Cases, directions &amp; branching</h4>
-					Headers: <code>(⇒)</code> <code>(⇐)</code> <code>Case 1:</code> <code>For the reverse inclusion,</code> <code>Conversely,</code><br/>
-					<code>It suffices to show that P.</code> (splits <code>P ∨ Q</code>) · <code>Either P, in which case ..., or Q, in which case ...</code><br/>Prose between decls: <code># Heading</code>, <code>$x+y$</code> · Inside proof: <code>Remark: ...</code>
+					<h4>Adverbs, link words &amp; prose</h4>
+					Adverbs: <code>Clearly,</code> <code>Immediately,</code> … · Links: <code>so</code>, <code>hence</code>, <code>thus</code>, <code>whence</code>, <code>which means</code><br/>
+					Parentheticals: <code>(by reflexivity)</code>, <code>(by the definition of ...)</code><br/>
+					Prose between decls: <code># Heading</code>, <code>$x+y$</code> · Inside proof: <code>Remark: ...</code>
 				</div>
 				<div>
-					<h4>Definitions, induction &amp; Unicode</h4>
-					<code>distill inductive</code> · <code>distill def ... notation "⋅" with precedence 70 in LaTeX "#1 \\cdot #2"</code> (use <code>\cdot</code> ⋅, not ·)<br/>
-					<code>By induction on n.</code> · <code>Base case:</code> · <code>Inductive step:</code> · <code>Rewriting by &lt;lemma&gt;.</code> (tries both → and ←)<br/>
+					<h4>Declarations &amp; Unicode shortcuts</h4>
+					<code>distill theorem &lt;title&gt;</code> · <code>distill def ... notation "⋅" with precedence 70 in LaTeX "#1 \\cdot #2"</code><br/>
 					<span class="guide-tip">Shortcuts: <code>\in</code> ∈, <code>\sub</code> ⊆, <code>\cap</code> ∩, <code>\cup</code> ∪, <code>\empty</code> ∅, <code>\not</code> ¬, <code>\exists</code> ∃</span>
 				</div>
 			</div>

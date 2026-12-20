@@ -157,26 +157,6 @@ distill lemma my add zero
 proof
   rfl
 
-distill lemma zero add left
-  Let n be a my nat.
-  Then my_nat.zero ⊞ n = n.
-proof
-  By induction on n.
-  Base case: This holds by reflexivity.
-  Inductive step: Rewriting by my_add.
-  Rewriting by the inductive hypothesis.
-  This holds by reflexivity.
-
-distill lemma add assoc
-  Let a, b, and c be my nats.
-  Then (a ⊞ b) ⊞ c = a ⊞ (b ⊞ c).
-proof
-  By induction on c.
-  Base case: This holds by reflexivity.
-  Inductive step: Rewriting by my_add.
-  Rewriting by the inductive hypothesis.
-  This holds by reflexivity.
-
 end IndRT
 "
   let (indTrees, indMsgs) ← liftIO <| elabWithEnv env indSrc "IndRT.lean"
@@ -200,7 +180,22 @@ end IndRT
   if nngLeanMsgs.hasErrors then
     let errs := String.intercalate "\n  " (← liftIO <| nngLeanMsgs.toList.filter (·.severity == .error) |>.mapM (·.toString))
     throwError "[IndLeanRT] Generated Lean view for NNG induction proofs failed to compile!\n--- Generated Lean ---\n{nngLean}\n--- Errors ---\n  {errs}"
-  IO.println "  [PASS] distill inductive + recursive distill def + custom LaTeX template (#1 \\boxplus #2) + NNG induction Lean round-trip verified"
+  -- Boundary test: English induction & rewriting are outside the supported set and produce clear parse errors with suggestions
+  let indBoundarySrc := "
+namespace IndBoundary
+open Distill.English
+distill inductive bnat where | zero : bnat | succ (n : bnat) : bnat
+theorem b_ind (n : bnat) : n = n := by
+  By induction on n.
+  Base case: This holds by reflexivity.
+  Inductive step: Rewriting by bnat.
+end IndBoundary
+"
+  let (_, indBndMsgs) ← liftIO <| elabWithEnv env indBoundarySrc "IndBoundary.lean"
+  let indBndErrs ← liftIO <| indBndMsgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
+  if !indBndErrs.any (fun e => (e.splitOn "parse error").length > 1 && (e.splitOn "closest supported forms").length > 1) then
+    throwError "[IndBoundary] Expected parse error with suggestions for removed induction/rewriting, got: {indBndErrs}"
+  IO.println "  [PASS] distill inductive + recursive distill def + custom LaTeX template (#1 \\boxplus #2) + induction/rewrite boundary verified"
   IO.println "ALL SETS ROUND-TRIP & DECLARATION ACCEPTANCE TESTS PASSED"
 
 end Distill.Tests.SetsRoundTrip

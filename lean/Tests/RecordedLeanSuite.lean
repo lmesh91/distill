@@ -80,8 +80,15 @@ private def assertRecordedLeanCompiles (env : Environment) (label : String)
     "  Similarly, because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset.\n" ++
     "  Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection.\n")
 
-  -- 2. Union monotonicity (2-set case split)
-  assertRecordedLeanCompiles env "union_monotonicity" engPre leanPre (
+  -- 2-7. Boundary tests: removed English constructs (case splits, witnesses, contradiction) MUST produce clear parse errors with suggestions
+  let assertParseErrorBoundary (label : String) (body : String) : CommandElabM Unit := do
+    let (_, msgs) ← liftIO <| elabWithEnv env (engPre ++ "\n" ++ body) s!"{label}_boundary.lean"
+    let errs ← liftIO <| msgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
+    if !errs.any (fun e => (e.splitOn "parse error").length > 1 && (e.splitOn "closest supported forms").length > 1) then
+      throwError "[{label}] Expected parse error with suggestions for removed construct, got: {errs}"
+    IO.println s!"  [PASS] {label} (honest parse-error boundary verified)"
+
+  assertParseErrorBoundary "union_monotonicity_if_otherwise" (
     "distill theorem recorded union mono\n" ++
     "  Let A, B, and C be sets.\n" ++
     "  Suppose that A ⊆ B.\n" ++
@@ -91,50 +98,14 @@ private def assertRecordedLeanCompiles (env : Environment) (label : String)
     "  If x ∈ A, then x ∈ B by the definition of subset, so x ∈ B ∪ C by the definition of union.\n" ++
     "  Otherwise, x ∈ C, so x ∈ B ∪ C by the definition of union.\n")
 
-  -- 3. Union monotonicity (4-set case split)
-  assertRecordedLeanCompiles env "union_monotonicity_4" engPre leanPre (
-    "distill theorem recorded union mono four\n" ++
-    "  Let A, B, C, and D be sets.\n" ++
-    "  Suppose that A ⊆ C and B ⊆ D.\n" ++
-    "  Then A ∪ B ⊆ C ∪ D.\n" ++
-    "proof\n" ++
-    "  Let x ∈ A ∪ B.\n" ++
-    "  If x ∈ A, then x ∈ C by the definition of subset, so x ∈ C ∪ D by the definition of union.\n" ++
-    "  Otherwise, x ∈ B, so x ∈ D by the definition of subset, so x ∈ C ∪ D by the definition of union.\n")
-
-  -- 4. Union commutativity (extensionality + two inclusions + case splits)
-  assertRecordedLeanCompiles env "union_commutativity" engPre leanPre (
-    "distill theorem recorded union comm\n" ++
-    "  Let A and B be sets.\n" ++
-    "  Then A ∪ B = B ∪ A.\n" ++
-    "proof\n" ++
-    "  We show both inclusions.\n" ++
-    "  First, let x ∈ A ∪ B.\n" ++
-    "  If x ∈ A, then x ∈ B ∪ A by the definition of union.\n" ++
-    "  Otherwise, x ∈ B, so x ∈ B ∪ A by the definition of union.\n" ++
-    "  Conversely, let x ∈ B ∪ A.\n" ++
-    "  If x ∈ B, then x ∈ A ∪ B by the definition of union.\n" ++
-    "  Otherwise, x ∈ A, so x ∈ A ∪ B by the definition of union.\n")
-
-  -- 5. Existential witness elimination & introduction
-  assertRecordedLeanCompiles env "existential_projection" engPre leanPre (
+  assertParseErrorBoundary "existential_witness_choose" (
     "theorem recorded_ex_proj {α : Type} {P Q : α → Prop} (h : ∃ x, P x ∧ Q x) : ∃ x, Q x := by\n" ++
     "  Choose x such that P x ∧ Q x.\n" ++
-    "  Because P x ∧ Q x, we have that Q x.\n" ++
-    "  Therefore, there exists x such that Q x.\n")
+    "  Because P x ∧ Q x, we have that Q x.\n")
 
-  -- 6. Existential assumption unpacking
-  assertRecordedLeanCompiles env "existential_assume" engPre leanPre (
-    "theorem recorded_ex_assume {α : Type} {P Q : α → Prop} : (∃ x, P x ∧ Q x) → (∃ x, P x) := by\n" ++
-    "  Suppose that there exists x such that P x ∧ Q x.\n" ++
-    "  Because P x ∧ Q x, we have that P x.\n" ++
-    "  Therefore, there exists x such that P x.\n")
-
-  -- 7. Proof by contradiction
-  assertRecordedLeanCompiles env "contradiction_empty" engPre leanPre (
+  assertParseErrorBoundary "contradiction_empty" (
     "theorem recorded_contra_empty {α : Type} {A : Set α} (h : A ⊆ ∅) (x : α) : ¬(x ∈ A) := by\n" ++
     "  Suppose for contradiction that x ∈ A.\n" ++
-    "  Because A ⊆ ∅ and x ∈ A, we have that x ∈ ∅ by the definition of subset.\n" ++
     "  This is a contradiction.\n")
 
   -- 8. Set difference
@@ -183,8 +154,8 @@ private def assertRecordedLeanCompiles (env : Environment) (label : String)
     throwError "[bad_prose_in_proof] Expected error for unparseable text inside proof without Remark:"
   IO.println "  [PASS] unparseable_in_proof_rejected (errors as required)"
 
-  -- 12. Pass 1 regression: Take k = t. (existential witness) + `or`/`implies` in distill theorem titles
-  assertRecordedLeanCompiles env "take_witness_and_title_keywords" engPre leanPre (
+  -- 12. Boundary test: `Take p = x.` (witness assignment) is outside the supported set -> parse error with suggestions
+  assertParseErrorBoundary "take_witness_assign" (
     "distill theorem zero is even or implies self\n" ++
     "  Let x : Prop.\n" ++
     "  Suppose that x.\n" ++
@@ -193,22 +164,12 @@ private def assertRecordedLeanCompiles (env : Environment) (label : String)
     "  Take p = x.\n" ++
     "  Then x.\n")
 
-  -- 13. Pass 3 regression: chained unfolds (one -> add), local eq rw closer (RHS congruence), Choose unfold detail, single-paren exprToLatex
+  -- 13. Supported: local eq congruence (`rhs_congr3`) compiles cleanly
   let p3Pre := "open Distill Distill.English\n"
   let p3Defs := "distill inductive N3 where\n  | zero\n  | succ (n : N3)\n" ++
-    "distill def one3 : N3 := N3.succ N3.zero\n" ++
-    "distill def add3 : N3 → N3 → N3\n  | a, N3.zero => a\n  | a, N3.succ b => N3.succ (add3 a b)\n  notation \"⊞\" with precedence 65\n" ++
-    "distill def even3 (n : N3) : Prop :=\n  ∃ k : N3, n = k ⊞ k\n" ++
-    "distill def odd3 (n : N3) : Prop :=\n  ∃ k : N3, n = (k ⊞ k) ⊞ one3\n"
-  assertRecordedLeanCompiles env "pass3_chained_unfold_and_rhs_congr" (p3Pre ++ p3Defs) p3Pre (
-    "distill theorem succ even3 is odd3\n" ++
-    "  Let n : N3.\n" ++
-    "  Suppose that even3 n.\n" ++
-    "  Then odd3 (N3.succ n).\n" ++
-    "proof\n" ++
-    "  Choose k such that n = k ⊞ k.\n" ++
-    "  Take m = k.\n" ++
-    "  Then N3.succ n = (k ⊞ k) ⊞ one3.\n" ++
+    "distill def add3 : N3 → N3 → N3\n  | a, N3.zero => a\n  | a, N3.succ b => N3.succ (add3 a b)\n" ++
+    "  notation \"⊞\" with precedence 65\n"
+  assertRecordedLeanCompiles env "pass3_rhs_congr" (p3Pre ++ p3Defs) p3Pre (
     "distill theorem rhs congr3\n" ++
     "  Let a : N3.\n" ++
     "  Let b : N3.\n" ++

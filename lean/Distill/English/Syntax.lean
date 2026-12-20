@@ -466,25 +466,12 @@ scoped syntax (name := dlwFromWhich)
 scoped syntax (name := dchIffDir)
   atomic("(" ("⇒" <|> "⇐") ")") (":")? : distill_case_header
 
-scoped syntax (name := dchCaseNum)
-  atomic(&"Case " num (" (" distill_prop ")")? (":" <|> ", ")) : distill_case_header
-
-scoped syntax (name := dchBase)
-  atomic((&"In " &"the ")? (&"Base " <|> &"base ") &"case" (" (" distill_prop ")")? (":" <|> ", ")?) : distill_case_header
-
-scoped syntax (name := dchIndStep)
-  atomic((&"In " &"the ")? (&"Inductive " <|> &"inductive ") &"step" (" (" distill_prop ")")? (":" <|> ", ")?) : distill_case_header
-
 scoped syntax (name := dchDir)
   atomic("For " &"the " (&"forward " <|> &"reverse " <|> &"opposite " <|> &"first " <|> &"second " <|> &"other ")
     (&"inclusion" <|> &"direction" <|> &"implication" <|> &"case") (":" <|> ", ")) : distill_case_header
 
 scoped syntax (name := dchConverse)
   atomic((&"For " &"the " (&"converse" <|> &"second" <|> &"first")) <|> &"Conversely") (":" <|> ", ") : distill_case_header
-
-scoped syntax (name := dchInCase)
-  atomic("In " ((&"either " <|> &"both ") (&"case" <|> &"cases")
-    <|> (&"the " (&"first " <|> &"second " <|> &"other ") &"case")) (":" <|> ", ")?) : distill_case_header
 
 -- Class D: Parenthetical clauses inside a sentence
 scoped syntax (name := dparenRefl)
@@ -519,9 +506,6 @@ scoped syntax (name := dflCons)
      <|> " with "
      <|> atomic(", " lookahead(term ", "))))
   distill_fact_list : distill_fact_list
-scoped syntax (name := dflExists)
-  atomic(&"there " "exists ") (&"an " <|> &"some " <|> &"a ")? (&"element ")? ident
-  &"such " &"that " distill_prop : distill_fact_list
 scoped syntax (name := dflSingle) (priority := low) term (" holds")? : distill_fact_list
 
 /-! ## 3. Propositions -/
@@ -658,27 +642,22 @@ scoped syntax (name := ddByReason)
 
 -- Typed / witness / element tails for `dcLetVar`
 scoped syntax (name := dltTyped) " : " term : distill_let_tail
-scoped syntax (name := dltAssign) (" = " <|> " := " <|> atomic(&" to " &"be ")) term : distill_let_tail
-scoped syntax (name := dltWitness)
-  atomic((&" be " (&"an " <|> &"any ")? (&"arbitrary " <|> &"any ")? (&"element ")?)?
-    (&"such " &"that " <|> " with " <|> " where ")) distill_prop : distill_let_tail
 scoped syntax (name := dltElement)
   &" be " (&"an " <|> &"any ")? (&"arbitrary " <|> &"any ")? &"element" (&" of " term)? : distill_let_tail
 
 -- Assumption modifiers for `dcAssume`
 scoped syntax (name := damFirst) &"first " : distill_assume_mod
-scoped syntax (name := damForContra) atomic("for " &"contradiction ") : distill_assume_mod
 
 -- (a) Introduce: `Let x ∈ C`, `Let x`, `Let x : T`, `Let x be an arbitrary element [of A]`
 scoped syntax (name := dcLetMem)
-  (&"Let " <|> &"let " <|> &"Take " <|> &"take " <|> &"Pick " <|> &"pick "
-   <|> &"Fix " <|> &"fix " <|> &"Choose " <|> &"choose " <|> &"Consider " <|> &"consider ")
+  (&"Let " <|> &"let " <|> &"Take " <|> &"take "
+   <|> &"Fix " <|> &"fix " <|> &"Consider " <|> &"consider ")
   (atomic(&"such " &"a " &"witness ") <|> ((&"an " <|> &"any ")? (&"arbitrary " <|> &"any ")? (&"element ")?))
   ident (" ∈ " <|> " in ") term : distill_clause
 
 scoped syntax (name := dcLetVar)
-  (&"Let " <|> &"let " <|> &"Take " <|> &"take " <|> &"Pick " <|> &"pick "
-   <|> &"Fix " <|> &"fix " <|> &"Choose " <|> &"choose " <|> &"Consider " <|> &"consider ")
+  (&"Let " <|> &"let " <|> &"Take " <|> &"take "
+   <|> &"Fix " <|> &"fix " <|> &"Consider " <|> &"consider ")
   ((&"an " <|> &"any ")? (&"arbitrary " <|> &"any ")? (&"element ")?)?
   ident (distill_let_tail)? : distill_clause
 
@@ -698,22 +677,8 @@ scoped syntax (name := dcSectionHeader)
   distill_prop (distill_paren)* : distill_clause
 
 scoped syntax (name := dcSplitGoal)
-  (&"We " <|> &"we ") distill_adverb* (&"show " <|> &"prove " <|> &"establish " <|> &"check " <|> &"apply " <|> &"consider ")
+  (&"We " <|> &"we ") distill_adverb* (&"show " <|> &"prove " <|> &"establish " <|> &"check " <|> &"apply ")
   (atomic(term " and " term) <|> distill_phrase_word+) : distill_clause
-
--- (d) Cases & conditional branches
-scoped syntax (name := dcIfThen)
-  (&"If " <|> "if ") (&"instead ")? distill_prop ", " ("then ")? distill_discourse* distill_subclause : distill_clause
-
-scoped syntax (name := dcOtherwise)
-  (&"Otherwise" <|> &"otherwise") (", ")? distill_subclause : distill_clause
-
--- Class E: `Either P, in which case ..., or Q, in which case ...`
-scoped syntax (name := dcEitherCase)
-  (&"Either " <|> &"either ") distill_prop ", " "in " &"which " &"case "
-  distill_discourse* distill_subclause (distill_link distill_subclause)* ", "
-  "or " distill_prop ", " "in " &"which " &"case "
-  distill_discourse* distill_subclause (distill_link distill_subclause)* : distill_clause
 
 -- (e) Local lemma application: `Applying this [inclusion/lemma/result] to (A, B) gives P`
 scoped syntax (name := dcApplyLocal)
@@ -752,42 +717,19 @@ scoped syntax (name := dcConclude)
           (&"have " <|> &"conclude " <|> &"obtain " <|> &"get ") (&"that ")?)) (", ")?)
   distill_adverb* distill_prop distill_adverb* (distill_reason)? (distill_paren)* : distill_clause
 
--- (h) Induction, reflexivity, equational rewriting, and explicit case-split clauses
-scoped syntax (name := dcInduction)
-  (atomic(&"We " (&"proceed " <|> &"prove " &"this ")? "by ") <|> atomic(&"Proceed " "by ") <|> "By " <|> "by ")
-  &"induction " &"on " ident : distill_clause
-
 scoped syntax (name := dcReflexivity)
   (atomic((&"This " <|> &"this ") (&"holds " <|> &"follows ")? "by ") <|> "By " <|> "by ")
   &"reflexivity" : distill_clause
 
-scoped syntax (name := dcRewrite)
-  (&"Rewriting " <|> &"rewriting " <|> atomic(&"By " &"rewriting "))
-  ("by " <|> "with " <|> &"using ") distill_phrase_word+ (", " distill_subclause)? : distill_clause
-
-scoped syntax (name := dcCaseHeader)
-  (atomic(&"Base " &"case") <|> atomic(&"Inductive " &"step")) (":")? : distill_clause
-
 scoped syntax (name := dcDone)
   (&"We " <|> &"we ") &"are " &"done" : distill_clause
-
-scoped syntax (name := dcCasesExist)
-  (atomic(&"There " &"are " &"two " &"cases") <|> atomic(&"We " &"split " "into " &"cases")) : distill_clause
-
-scoped syntax (name := dcContradiction)
-  (&"Contradiction"
-   <|> atomic((&"This " <|> &"this ") (&"is " <|> &"gives " <|> &"yields ") &"a " &"contradiction")
-   <|> atomic((&"We " <|> &"we ") (&"have " <|> &"get " <|> &"obtain " <|> &"reach ") &"a " &"contradiction")
-   <|> atomic((&"Therefore" <|> &"Thus" <|> &"Hence" <|> &"So") (", ")?
-        ((&"we " (&"have " <|> &"get " <|> &"reach ") &"a ") <|> (&"this " &"is " &"a "))?
-        &"contradiction"))
-  (distill_reason)? : distill_clause
 
 /-! ## 8. Subclauses & Shared Link Connectives -/
 
 scoped syntax (name := dscClause) distill_clause : distill_subclause
 -- Justified `(priority := low)`: structured clauses take precedence over a bare `term`.
 scoped syntax (name := dscBareClaim) (priority := low)
+  notFollowedBy(&"Contradiction")
   distill_adverb* distill_prop distill_adverb* (distill_reason)? (distill_paren)* : distill_subclause
 
 scoped syntax (name := dlSemi) "; " distill_adverb* : distill_link

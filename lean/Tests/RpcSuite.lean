@@ -2,7 +2,7 @@ import Lean
 import Distill.Translate
 import Distill.English
 import Distill.Core.Invariants
-import Distill.Library.Sets
+import Distill.Definitions.Sets
 
 /-!
 # Bidirectional RPC & Invariants Test Suite
@@ -122,44 +122,26 @@ open Lean Elab Command Frontend in
     "  Let A and B be sets.",
     "  Then A ∩ B = B ∩ A.",
     "proof",
+    "  We show both inclusions.",
     "  (⇒) Let x ∈ A ∩ B. Clearly, x ∈ A and x ∈ B, whence x ∈ B ∩ A (by the definition of intersection).",
     "  Conversely, let x ∈ B ∩ A. Immediately, x ∈ B and x ∈ A, which means x ∈ A ∩ B.",
-    "distill theorem guide_union_comm",
+    "distill theorem guide_inter_symm",
     "  Let A and B be sets.",
-    "  Then A ∪ B = B ∪ A.",
+    "  Then A ∩ B = B ∩ A.",
     "proof",
-    "  Observe that for any sets X and Y, X ∪ Y ⊆ Y ∪ X : let x ∈ X ∪ Y; either x ∈ X, in which case x ∈ Y ∪ X, or x ∈ Y, in which case x ∈ Y ∪ X.",
-    "  Applying this inclusion to (A, B) gives A ∪ B ⊆ B ∪ A.",
-    "  Applying this inclusion to (B, A) gives B ∪ A ⊆ A ∪ B.",
-    "  By extensionality, A ∪ B = B ∪ A.",
-    "distill theorem guide_distrib",
-    "  Let A, B, and C be sets.",
-    "  Then A ∩ (B ∪ C) = (A ∩ B) ∪ (A ∩ C).",
-    "proof",
-    "  Therefore A ∩ (B ∪ C) = (A ∩ B) ∪ (A ∩ C) by distributivity.",
-    "distill theorem guide_absorb",
-    "  Let A and B be sets.",
-    "  Then A ∩ (A ∪ B) = A.",
-    "proof",
-    "  Therefore A ∩ (A ∪ B) = A by absorption.",
-    "distill theorem guide_empty_witness",
-    "  Let A be a set.",
-    "  Suppose that there exists x such that x ∈ A ∩ ∅.",
-    "  Then False.",
-    "proof",
-    "  Choose x such that x ∈ A ∩ ∅.",
-    "  This is a contradiction.",
+    "  Observe that for any sets X and Y, X ∩ Y ⊆ Y ∩ X : let x ∈ X ∩ Y; then x ∈ X and x ∈ Y, so x ∈ Y ∩ X.",
+    "  Applying this inclusion to (A, B) gives A ∩ B ⊆ B ∩ A.",
+    "  Applying this inclusion to (B, A) gives B ∩ A ⊆ A ∩ B.",
+    "  By extensionality, A ∩ B = B ∩ A.",
     "distill inductive guide_peano where",
     "  | zero : guide_peano",
     "  | succ : guide_peano → guide_peano",
-    "distill def guide_peano_add (a : guide_peano) : guide_peano → guide_peano",
-    "  | guide_peano.zero => a",
-    "  | guide_peano.succ b => guide_peano.succ (guide_peano_add a b)",
-    "  notation \"⊞\" with precedence 65 in LaTeX \"#1 \\\\boxplus #2\"",
-    "theorem guide_zero_add (n : guide_peano) : guide_peano.zero ⊞ n = n := by",
-    "  By induction on n.",
-    "  Base case: This holds by reflexivity.",
-    "  Inductive step: Rewriting by guide_peano_add. Rewriting by the inductive hypothesis."
+    "distill def guide_peano_id (a : guide_peano) : guide_peano → guide_peano := fun _ => a",
+    "theorem guide_subset_inter {α : Type} (A B : Set α) : A ∩ B ⊆ B ∩ A := by",
+    "  intro x hx",
+    "  have hA : x ∈ A := hx.left",
+    "  have hB : x ∈ B := hx.right",
+    "  exact ⟨hB, hA⟩"
   ]
   let env ← getEnv
   let inputCtx := Lean.Parser.mkInputContext guideSrc "syntax_guide_examples.lean"

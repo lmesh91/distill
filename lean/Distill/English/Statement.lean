@@ -208,16 +208,7 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
       for item in items do
         let hId := mkIdent (Name.mkSimple s!"h{hypIdx}")
         hypIdx := hypIdx + 1
-        let itemInner := if item.isOfKind choiceKind && item.getNumArgs > 0 then
-          (item.getArgs.find? (·.isOfKind ``dflExists)).getD item[0]
-        else item
-        let itemTerm : TSyntax `term ←
-          if itemInner.isOfKind ``dflExists then
-            let xId : Ident := ⟨itemInner[4]⟩
-            let body ← stmtPropToTerm itemInner[7]
-            `(Exists fun $xId => $body)
-          else
-            pure ⟨item⟩
+        let itemTerm : TSyntax `term := ⟨if item.isOfKind choiceKind && item.getNumArgs > 0 then item[0] else item⟩
         let b ← `(bracketedBinder| ($hId : $itemTerm))
         binders := binders.push b
     else if line.isOfKind ``dsThen then

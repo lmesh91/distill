@@ -5,7 +5,7 @@ testDriver = "Tests"
 
 [[lean_lib]]
 name = "Distill"
-globs = ["Distill", "Distill.Library.+"]
+globs = ["Distill"]
 
 [[lean_exe]]
 name = "distill"

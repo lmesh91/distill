@@ -356,7 +356,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
                 | .node (.ofTacticInfo cti) _ => isEnglishTacticKind cti.stx.getKind
                 | .context _ (.node (.ofTacticInfo cti) _) => isEnglishTacticKind cti.stx.getKind
                 | _ => false
-              if hasNestedEnglish || (mode == .lean && (k == ``Lean.Parser.Tactic.induction || k == ``Lean.Parser.Tactic.cases || k == ``Lean.Parser.Tactic.match || ((raw.startsWith "have " || raw.startsWith "suffices ") && (raw.splitOn ":= by").length > 1))) then
+              if hasNestedEnglish || (mode == .lean && raw.startsWith "have " && (raw.splitOn ":= by").length > 1) then
                 let childRef ← IO.mkRef (#[] : Array ExtractedStep)
                 for c in children do visitInto childRef ctx? c
                 nestedChildren := sortAndIndexSteps (← childRef.get)
