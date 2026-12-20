@@ -571,6 +571,7 @@ export function reconcileInspection(
 		}
 		headerEnd = Math.max(declStart, Math.min(headerEnd, nextDeclStart - 1));
 		const rawHeaderLines = hybridLines.slice(declStart, headerEnd + 1);
+		if (headerOrigin === 'english' && !rawHeaderLines.some((l) => /^\s*distill\b/.test(l))) return doc;
 		const englishHeaderLines = headerOrigin === 'lean' && iDecl.englishHeader
 			? (isNonProof ? iDecl.englishHeader.split('\n') : [...iDecl.englishHeader.split('\n'), 'proof'])
 			: null;

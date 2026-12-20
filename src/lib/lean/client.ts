@@ -510,18 +510,16 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 	};
 
 	return {
-		update(nextCode: string) {
-			if (disposed || nextCode === code) return;
+		update(nextCode: string): number {
+			if (disposed || nextCode === code) return version;
 			code = nextCode;
 			atomCache.clear();
 			expansionCache.clear();
 			callbacks.ondiagnostics([]);
-			if (!opened || socket.readyState !== WebSocket.OPEN) return;
+			if (!opened || socket.readyState !== WebSocket.OPEN) return version;
 			callbacks.onstatus('Checking…');
-			send('textDocument/didChange', {
-				textDocument: { uri, version: ++version },
-				contentChanges: [{ text: code }]
-			});
+			send('textDocument/didChange', { textDocument: { uri, version: ++version }, contentChanges: [{ text: code }] });
+			return version;
 		},
 		/** Independently elaborate the generated Lean view on its own virtual LSP URI (`file:///LeanView.lean`). */
 		verifyLeanView(nextLeanText: string) {

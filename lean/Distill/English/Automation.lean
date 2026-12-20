@@ -38,6 +38,7 @@ structure GoalTrackingState where
   restatedFVars : Std.HashSet (FVarId × String) := {}
   suppressTacticRecording : Bool := false
   capturedLeanTactics? : Option (Array String) := none
+  declaredCaseCount? : Option Nat := none
   deriving Inhabited
 
 initialize goalTrackingExt : EnvExtension GoalTrackingState ←

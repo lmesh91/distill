@@ -54,6 +54,7 @@ def ppExprPlan (e : Expr) : MetaM String := do
     withOptions (fun o => o.setBool `pp.universes false |>.setBool `pp.explicit false) do
       let e ← instantiateMVars e
       let e ← Meta.transform e (pre := fun sub => do
+        if sub.isApp && sub.getAppFn.isLambda then return .visit sub.headBeta
         if sub.isAppOfArity ``List.Mem 3 then
           try return .done (← mkAppM ``Membership.mem #[sub.appArg!, sub.appFn!.appArg!])
           catch _ => return .continue
@@ -95,7 +96,8 @@ def isCoreLogicHelper (c : Name) : Bool :=
   s.startsWith "Iff." || s.startsWith "False." || s.startsWith "True." ||
   s.startsWith "Exists." || s.startsWith "Not." || s == "rfl" || s == "id" ||
   c.isInternal || s == "of_eq_true" || s == "eq_self" || s == "propext" || s == "decide_eq_true_eq" ||
-  s == "congr" || s == "congrArg" || s == "congrFun" || s == "congrFun'" || s.startsWith "_simp"
+  s == "congr" || s == "congrArg" || s == "congrFun" || s == "congrFun'" || s.startsWith "_simp" ||
+  s == "eq_true" || s == "eq_false" || s == "trivial" || s == "Decidable.byContradiction" || s == "Classical.byContradiction" || s.startsWith "Int.Linear." || s.startsWith "Nat.Linear." || s.startsWith "Omega."
 
 /-- Infer the domain concept definition (via `Distill.Core.Registry`) most relevant to a
 target/claim expression and its cited proof terms. -/
@@ -153,15 +155,11 @@ inductive PlannedAction where
   | englishRaw (raw : String)
   | gap
   | introduce (varNames : Array String) (propStrs : Array String) (ordered : Array (Bool × String) := #[])
-  | derive (claimStrs : Array String) (citedProps : Array String)
-      (citedThm? : Option (Name × String)) (concept? : Option (Name × String))
-      (witnesses : Array String := #[])
-  | splitGoal (subgoalStrs : Array String) (extDecl? : Option (Name × String)) (isCaseSplit : Bool) (isIff : Bool := false)
+  | derive (claimStrs : Array String) (citedProps : Array String) (citedThms : Array (Name × String)) (concept? : Option (Name × String)) (witnesses : Array String := #[])
+  | splitGoal (subgoalStrs : Array String) (extDecl? : Option (Name × String)) (isCaseSplit : Bool) (isIff : Bool := false) (isExists : Bool := false)
   | selectBranch (side : String) (newTargetStr : String)
   | unfoldOrReduce (beforeTarget : String) (afterTarget : String) (concept? : Option (Name × String))
-  | conclude (targetStr : String) (citedProps : Array String)
-      (citedThm? : Option (Name × String)) (concept? : Option (Name × String)) (isRefl : Bool)
-      (isAssumption : Bool := false) (isProjection : Bool := false)
+  | conclude (targetStr : String) (citedProps : Array String) (citedThms : Array (Name × String)) (concept? : Option (Name × String)) (isRefl : Bool) (isAssumption : Bool := false) (isProjection : Bool := false)
   | induction (varName : String)
   | rewrite (ruleName : String) (afterTarget : String)
   | branchContainer (label : String)
@@ -185,7 +183,7 @@ structure PlannedStep where
 relative to `lctxBefore`. -/
 private def analyzeProofTerm (env : Environment) (declName : Name) (lctxBefore : LocalContext)
     (targetOrClaim : Expr) (val : Expr) (extraConsts : Array Name := #[]) :
-    MetaM (Array String × Option (Name × String) × Option (Name × String)) := do
+    MetaM (Array String × Array (Name × String) × Option (Name × String)) := do
   let val ← instantiateMVars val
   let fvSet := (Lean.collectFVars {} val).fvarSet
   let mut citedProps : Array String := #[]
@@ -197,24 +195,20 @@ private def analyzeProofTerm (env : Environment) (declName : Name) (lctxBefore :
         if !citedProps.contains pStr then
           citedProps := citedProps.push pStr
           citedTypes := citedTypes.push ld.type
-  let mut citedThm? : Option (Name × String) := none
+  let mut citedThms : Array (Name × String) := #[]
   let allConsts := val.getUsedConstants ++ extraConsts
   for c in allConsts do
-    if citedThm?.isNone && c != declName && !isCoreLogicHelper c && !isAllowedAxiom c && c != ``sorryAx then
+    if citedThms.size < 3 && c != declName && !isCoreLogicHelper c && !isAllowedAxiom c && c != ``sorryAx && !citedThms.any (·.1 == c) then
       match env.find? c with
       | some (.thmInfo _) | some (.axiomInfo _) =>
-        let label := (findByDecl? env c).map (·.phrase) |>.getD (toString c)
-        citedThm? := some (c, label)
+        citedThms := citedThms.push (c, (findByDecl? env c).map (·.phrase) |>.getD (toString c))
       | _ => pure ()
   let isExFalso := allConsts.any fun c => c == ``False.elim || c == ``False.rec || c == ``absurd
   let vFn := val.consumeMData.getAppFn
   let isHypApp := vFn.isFVar || ((vFn.isConstOf ``Iff.mp || vFn.isConstOf ``Iff.mpr) && val.consumeMData.getAppArgs.any (·.consumeMData.getAppFn.isFVar))
   let isTargetIntro := vFn.isConstOf ``Or.inl || vFn.isConstOf ``Or.inr || vFn.isConstOf ``And.intro || vFn.isConstOf ``Exists.intro
-  let concept? :=
-    if citedThm?.isNone && !isExFalso && !isHypApp then
-      inferConceptDeclPlan? env targetOrClaim (if isTargetIntro then #[] else allConsts) (if isTargetIntro then #[] else citedTypes)
-    else none
-  return (citedProps, citedThm?, concept?)
+  let concept? := if citedThms.isEmpty && !isExFalso && !isHypApp then inferConceptDeclPlan? env targetOrClaim (if isTargetIntro then #[] else allConsts) (if isTargetIntro then #[] else citedTypes) else none
+  return (citedProps, citedThms, concept?)
 
 /-- Check whether an expression is a reflexivity proof (`Eq.refl` / `rfl`). -/
 private def isReflProof (e : Expr) : Bool :=
@@ -305,11 +299,15 @@ partial def planExprProof (env : Environment) (declName : Name) (span : RpcSpan)
         return #[step] ++ rest
       else
         return rest
-  -- Leaf term proof: analyze cited hypotheses & definitions
-  let lctx ← getLCtx
-  let targetStr ← ppExprPlan goalType
-  let (citedProps, citedThm?, concept?) ← analyzeProofTerm env declName lctx goalType proofTerm
-  return #[{ idx := startIdx, action := .conclude targetStr citedProps citedThm? concept? (isReflProof proofTerm) (isAssumptionProof proofTerm) (isProjectionProof proofTerm), sourceMode := .lean, spans := #[span], rawSource := rawTermStr }]
+  let ptClean := proofTerm.consumeMData
+  if ptClean.isAppOfArity ``Iff.intro 4 then
+    let a := ptClean.getAppArgs; let fwdTy := Expr.forallE `_ a[0]! a[1]! .default; let bwdTy := Expr.forallE `_ a[1]! a[0]! .default
+    let b1 : PlannedStep := { idx := 0, action := .branchContainer (← ppExprPlan fwdTy), sourceMode := .lean, spans := #[span], rawSource := "", children := ← planExprProof env declName span fwdTy a[2]! (startIdx + 1) }
+    let b2 : PlannedStep := { idx := 1, action := .branchContainer (← ppExprPlan bwdTy), sourceMode := .lean, spans := #[span], rawSource := "", children := ← planExprProof env declName span bwdTy a[3]! (startIdx + 2) }
+    return #[{ idx := startIdx, action := .splitGoal #[← ppExprPlan fwdTy, ← ppExprPlan bwdTy] none false true, sourceMode := .lean, spans := #[span], rawSource := "constructor", children := #[b1, b2] }]
+  let lctx ← getLCtx; let targetStr ← ppExprPlan goalType
+  let (citedProps, citedThms, concept?) ← analyzeProofTerm env declName lctx goalType proofTerm
+  return #[{ idx := startIdx, action := .conclude targetStr citedProps citedThms concept? (isReflProof proofTerm) (isAssumptionProof proofTerm) (isProjectionProof proofTerm), sourceMode := .lean, spans := #[span], rawSource := rawTermStr }]
 
 /-- Plan a single `ExtractedStep` purely from its goal transition, local context delta,
 and proof term assignment (zero tactic-text `startsWith` branching). -/
@@ -389,27 +387,23 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
             return decomposed.mapIdx fun i ps =>
               if i == lastIdx then { ps with primaryStep? := some step, rawSource := if decomposed.size == 1 then raw else ps.rawSource }
               else ps
-    let (targetStr, citedProps, citedThm?, concept?, isRefl, isAssump, isProj) ← ciBefore.runMetaM lctxBefore do
-      let mdType := goalBeforeDecl?.map (·.type) |>.getD (mkSort Level.zero)
-      let tStr ← match goalBeforeDecl? with
-        | some md => ppExprPlan md.type
-        | none => pure ""
+    let (targetStr, citedProps, citedThms, concept?, isRefl, isAssump, isProj) ← ciAfter.runMetaM lctxBefore do
+      let mdType ← instantiateMVars (goalBeforeDecl?.map (·.type) |>.getD (mkSort Level.zero))
+      let tStr ← if goalBeforeDecl?.isSome then ppExprPlan mdType else pure ""
       match step.assignedExpr? with
       | some val =>
-        let (cProps, cThm?, conc?) ← analyzeProofTerm env declName lctxBefore mdType val step.usedConstants
-        let assump := isAssumptionProof val || (cProps == #[tStr] && cThm?.isNone && conc?.isNone)
-        return (tStr, cProps, cThm?, if assump then none else conc?, isReflProof val, assump, isProjectionProof val)
-      | none =>
-        let conc? := inferConceptDeclPlan? env mdType step.usedConstants
-        return (tStr, #[], none, conc?, false, false, false)
-    return #[mkStep (.conclude targetStr citedProps citedThm? concept? isRefl isAssump isProj)]
+        let (cProps, cThms, conc?) ← analyzeProofTerm env declName lctxBefore mdType val step.usedConstants
+        let assump := isAssumptionProof val || (cProps == #[tStr] && cThms.isEmpty && conc?.isNone)
+        return (tStr, cProps, cThms, if assump then none else conc?, isReflProof val, assump, isProjectionProof val)
+      | none => return (tStr, #[], #[], inferConceptDeclPlan? env mdType step.usedConstants, false, false, false)
+    return #[mkStep (.conclude targetStr citedProps citedThms concept? isRefl isAssump isProj)]
   -- 5. Goal split into multiple subgoals (`Set.ext`, `And.intro`, `Iff.intro`, `cases h` on `Or`)
   if splitMainGoal then
     let isCaseSplit := raw.startsWith "rcases " || raw.startsWith "cases " || raw.startsWith "by_cases " || raw.startsWith "match " || step.usedConstants.any fun c =>
       c == ``Or.rec || c == ``Or.casesOn || c == ``Or.elim || c == ``dite || c == ``Classical.em || (toString c).endsWith ".casesOn"
-    let isIff ← match goalBeforeDecl? with
-      | some md => try ciBefore.runMetaM lctxBefore (do pure ((← whnf md.type).isAppOfArity ``Iff 2)) catch _ => pure false
-      | none => pure false
+    let (isIff, isExists) ← match goalBeforeDecl? with
+      | some md => try ciBefore.runMetaM lctxBefore (do let w ← whnf md.type; pure (w.isAppOfArity ``Iff 2, w.isAppOfArity ``Exists 2)) catch _ => pure (false, false)
+      | none => pure (false, false)
     let extDecl? : Option (Name × String) := Id.run do
       let extSet := getDistillExtLemmas env
       for c in step.usedConstants do
@@ -427,7 +421,7 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
             ppExprPlan md.type
           arr := arr.push s
       return arr
-    return #[mkStep (.splitGoal subgoalStrs extDecl? isCaseSplit isIff)]
+    return #[mkStep (.splitGoal subgoalStrs extDecl? isCaseSplit isIff isExists)]
   -- 6. Single-goal transition (`goalsAfter.length == goalsBefore.length`)
   let introduced := newlyIntroducedDeclsPlan lctxBefore lctxAfter
   let targetUnchanged ←
@@ -446,7 +440,7 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
       | some md => try ciBefore.runMetaM lctxBefore (do pure (← whnf md.type).isForall) catch _ => pure false
       | none => pure false
     let isDeriveTac := raw.startsWith "have " || raw.startsWith "obtain " || raw.startsWith "let "
-    let isIntroLike := !isCasesOrRec && !isDeriveTac && (goalIsForall || (step.assignedExpr?.map (·.consumeMData.isLambda) |>.getD false))
+    let isIntroLike := !isCasesOrRec && !isDeriveTac && (goalIsForall || step.usedConstants.contains ``funext || (step.assignedExpr?.map (·.consumeMData.isLambda) |>.getD false))
     if isIntroLike then
       let (varNames, propStrs, ordered) ← ciAfter.runMetaM lctxAfter do
         let mut lctxClean := lctxAfter
@@ -502,30 +496,19 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
       -- Forward derivation (`have`) or hypothesis destructuring (`obtain ⟨x, hx⟩`, `rcases`, `cases hx` on `And`)
       let prevNames : Std.HashSet Name := lctxBefore.decls.toList.filterMap id |>.foldl (init := {}) fun acc d =>
         if !d.isImplementationDetail then acc.insert d.userName.eraseMacroScopes else acc
-      let (claimStrs, witnesses, citedProps, citedThm?, concept?) ← ciAfter.runMetaM lctxAfter do
-        let mut claims : Array String := #[]
-        let mut wits : Array String := #[]
-        let mut primaryType : Expr := mkSort Level.zero
+      let (claimStrs, witnesses, citedProps, citedThms, concept?) ← ciAfter.runMetaM lctxAfter do
+        let mut claims : Array String := #[]; let mut wits : Array String := #[]; let mut primaryType : Expr := mkSort Level.zero
         for d in introduced do
           if ← isProp d.type then
             if prevNames.contains d.userName.eraseMacroScopes then continue
-            claims := claims.push (← ppExprPlan d.type)
-            primaryType := d.type
-          else if !d.type.isSort then
-            let nm := cleanBinderName d.userName false wits.size
-            wits := wits.push nm
-        let proofTerm? : Option Expr :=
-          introduced.back?.bind (·.value?) <|> step.assignedExpr?
-        match proofTerm? with
-        | some val =>
-          let (cProps, cThm?, conc?) ← analyzeProofTerm env declName lctxBefore primaryType val step.usedConstants
-          return (claims, wits, cProps, cThm?, conc?)
-        | none =>
-          let conc? := inferConceptDeclPlan? env primaryType step.usedConstants
-          return (claims, wits, #[], none, conc?)
-      let plannedChildren ← step.children.foldlM (init := #[]) fun acc c => do
-        return acc ++ (← planStep declName c)
-      return #[mkStep (.derive claimStrs citedProps citedThm? concept? witnesses) (children := plannedChildren)]
+            claims := claims.push (← ppExprPlan d.type); primaryType := d.type
+          else if !d.type.isSort then wits := wits.push (cleanBinderName d.userName false wits.size)
+        match introduced.back?.bind (·.value?) <|> step.assignedExpr? with
+        | some val => let (cProps, cThms, conc?) ← analyzeProofTerm env declName lctxBefore primaryType val step.usedConstants; return (claims, wits, cProps, cThms, conc?)
+        | none => return (claims, wits, #[], #[], inferConceptDeclPlan? env primaryType step.usedConstants)
+      let plannedChildren ← step.children.foldlM (init := #[]) fun acc c => return acc ++ (← planStep declName c)
+      if claimStrs.isEmpty && witnesses.isEmpty then return plannedChildren
+      return #[mkStep (.derive claimStrs citedProps citedThms concept? witnesses) (children := plannedChildren)]
   -- 6b. No new declarations: check `Or.inl`/`Or.inr` branch selection, definitional unfold, or opaque step
   let beforeStr ← match goalBeforeDecl? with
     | some md => try ciBefore.runMetaM lctxBefore (ppExprPlan md.type) catch _ => pure ""

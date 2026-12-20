@@ -131,7 +131,7 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
       let ty ← instantiateMVars ldecl.type
       if ty.isSort then
         continue
-      else if ← isProp ty then
+      else if (← isProp ty) && !body.containsFVar fv.fvarId! then
         let propStr ← ppExprClean ty
         hyps := hyps.push propStr
       else
@@ -536,15 +536,13 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     implicitDetails := pstep.implicitDetails
     verifiedGivenAdmitted := pstep.admittedDeps
   }
-  let appendReason (ui : RichText) (eng : String)
-      (citedThm? : Option (Name × String)) (concept? : Option (Name × String)) :
-      MetaM (RichText × String) := do
-    if let some (thmName, label) := citedThm? then
-      return (ui ++ #[.text " by "] ++ (← thmAtomText thmName label) ++ #[.text "."], eng ++ s!" by {label}.")
+  let appendReason (ui : RichText) (eng : String) (citedThms : Array (Name × String)) (concept? : Option (Name × String)) : MetaM (RichText × String) := do
+    if !citedThms.isEmpty then
+      let atoms ← citedThms.toList.mapM fun (n, l) => thmAtomText n l
+      return (ui ++ #[.text " by "] ++ joinRichTextAnd atoms ++ #[.text "."], eng ++ s!" by {formatEnglishList (citedThms.toList.map (·.2))}.")
     else if let some (defName, phrase) := concept? then
       return (ui ++ #[.text " by the "] ++ (← defAtomText defName s!"definition of {phrase}") ++ #[.text "."], eng ++ s!" by the definition of {phrase}.")
-    else
-      return (ui ++ #[.text "."], eng ++ ".")
+    else return (ui ++ #[.text "."], eng ++ ".")
   match pstep.action with
   | .englishRaw raw =>
     let (uiText, leanEquiv?, kind) ←
@@ -589,9 +587,10 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     return mkStep "gap" "sorry" #[.text "Proof omitted (", .code "sorry", .text ")."] (some "sorry")
   | .induction varName =>
     let engSrc := s!"By induction on {varName}."
-    let isRecInd := allChildren.any fun ch => let ls := ch.leanSource?.getD ""; (ls.splitOn "ih").length > 1 || (ls.splitOn "succ").length > 1 || (ls.splitOn "cons").length > 1
+    let isIndBr (ch : InteractiveStep) := let ls := ch.leanSource?.getD ""; (ls.splitOn "ih").length > 1 || (ls.splitOn "succ").length > 1 || (ls.splitOn "cons").length > 1
+    let isRecInd := allChildren.any isIndBr
     let labeledChildren := allChildren.mapIdx fun i ch =>
-      let lbl := if isRecInd then (if i == 0 then "Base case: " else if i == 1 then "Inductive step: " else s!"Case {i + 1}: ") else s!"Case {i + 1}: "
+      let lbl := if isRecInd then (if isIndBr ch then "Inductive step: " else "Base case: ") else s!"Case {i + 1}: "
       let stripPrefix (t : String) :=
         if t.startsWith "First, we show that " then (t.drop 20).toString
         else if t.startsWith "Next, we show that " then (t.drop 19).toString
@@ -655,7 +654,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     return mkStep "intro" engSrc uiText (some engSrc) (children := allChildren)
       (hasExpansion := !allChildren.isEmpty || !pstep.implicitDetails.isEmpty)
       (originRelation := if !renderedGrouped.isEmpty then "N:1" else "1:1") (nodeIds := #[pstep.idx])
-  | .derive claimStrs citedProps citedThm? concept? witnesses =>
+  | .derive claimStrs citedProps citedThms concept? witnesses =>
     let (uiText, engSrc) ← ctx.runMetaM {} do
       let claimText := formatEnglishList claimStrs.toList
       let claimUi := joinRichTextAnd (claimStrs.toList.map fun c => #[.math c])
@@ -673,10 +672,10 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
           (#[.text "Because "] ++ joinRichTextAnd (citedProps.toList.map fun p => hypAtomText p) ++ #[.text ", we have that "] ++ claimUi,
            s!"Because {formatEnglishList citedProps.toList}, we have that {claimText}")
         else (#[.text "We have that "] ++ claimUi, s!"We have that {claimText}")
-      appendReason ui0 eng0 citedThm? concept?
+      appendReason ui0 eng0 citedThms concept?
     return mkStep "have" engSrc uiText (some engSrc) (children := allChildren)
       (hasExpansion := !allChildren.isEmpty || !pstep.implicitDetails.isEmpty)
-  | .splitGoal subgoalStrs extDecl? isCaseSplit isIff =>
+  | .splitGoal subgoalStrs extDecl? isCaseSplit isIff isExists =>
     let (uiText, engSrc) ← ctx.runMetaM {} do
       if isCaseSplit then
         let nC := if !allChildren.isEmpty then allChildren.size else subgoalStrs.size
@@ -689,6 +688,8 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
         if subgoalStrs.size == 2 then
           return (#[.text "By "] ++ atom ++ #[.text ", we show both inclusions: ", .math subgoalStrs[0]!, .text " and ", .math subgoalStrs[1]!, .text "."], "We show both inclusions.")
         else return (#[.text "By "] ++ atom ++ #[.text ", we apply extensionality."], "We apply extensionality.")
+      else if isExists then
+        return (#[.text "We provide a witness and show that it satisfies the property."], "We provide a witness.")
       else if isIff then
         return (#[.text "We prove both directions: "] ++ joinRichTextAnd (subgoalStrs.toList.map fun s => #[.math s]) ++ #[.text "."], "We prove both directions.")
       else
@@ -710,20 +711,19 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       else
         return (#[.text "It suffices to show that ", .math afterTarget, .text "."], s!"It suffices to show that {afterTarget}.")
     return mkStep "unfold" engSrc uiText (some engSrc)
-  | .conclude targetStr citedProps citedThm? concept? isRefl isAssumption isProjection =>
+  | .conclude targetStr citedProps citedThms concept? isRefl isAssumption isProjection =>
     let (uiText, engSrc) ← ctx.runMetaM {} do
-      if isRefl && citedProps.isEmpty then
+      if isRefl && (citedProps.isEmpty || (targetStr.splitOn "⋯").length > 1) then
+        if (targetStr.splitOn "⋯").length > 1 then return (#[.text "We conclude by reflexivity of equality."], "Therefore, the two sides are equal.")
         return (#[.text "We conclude that ", .math targetStr, .text " by reflexivity of equality."], s!"Therefore, {targetStr}.")
-      if isAssumption && citedThm?.isNone && concept?.isNone then
+      if isAssumption && citedThms.isEmpty && concept?.isNone then
         return (#[.text "We already know that "] ++ hypAtomText targetStr ++ #[.text ", which is what we needed to show."], s!"Therefore, {targetStr}.")
-      if isProjection && citedThm?.isNone && concept?.isNone then
+      if isProjection && citedThms.isEmpty && concept?.isNone then
         return (#[.text "In particular, "] ++ hypAtomText targetStr ++ #[.text "."], s!"In particular, {targetStr}.")
       let (ui0, eng0) :=
-        if !citedProps.isEmpty then
-          (#[.text "Since "] ++ joinRichTextAnd (citedProps.toList.map fun p => hypAtomText p) ++ #[.text ", ", .math targetStr],
-           s!"Since {formatEnglishList citedProps.toList}, {targetStr}")
+        if !citedProps.isEmpty then (#[.text "Since "] ++ joinRichTextAnd (citedProps.toList.map fun p => hypAtomText p) ++ #[.text ", ", .math targetStr], s!"Since {formatEnglishList citedProps.toList}, {targetStr}")
         else (#[.text "Therefore, ", .math targetStr], s!"Therefore, {targetStr}")
-      appendReason ui0 eng0 citedThm? concept?
+      appendReason ui0 eng0 citedThms concept?
     let leanSrc :=
       let r := pstep.rawSource.trimAscii.toString
       if pstep.primaryStep?.isNone && !r.isEmpty && !r.startsWith "exact " && r != "rfl" && !r.startsWith "rfl " && !r.startsWith "apply " && r != "simp" && !r.startsWith "simp " && !r.startsWith "simp[" && !r.startsWith "rw " && !r.startsWith "rw[" then

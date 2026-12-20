@@ -452,8 +452,8 @@
 	}
 
 	/** Send an external document (e.g. from the synced English editor) directly to the Lean LSP session. */
-	export function sendToLean(docText: string) {
-		runtime?.update(docText);
+	export function sendToLean(docText: string): number | undefined {
+		return runtime?.update(docText);
 	}
 
 	/** Independently elaborate the generated Lean view on `file:///LeanView.lean`. */

@@ -943,6 +943,10 @@ private def elabDiscourse (d : Syntax) : TacticM ResolvedReason := do
     return .none
   else if d.isOfKind ``ddCaseHeader then
     let hdr := d[0]
+    if hdr.isOfKind ``dchCaseNum then
+      if let some n := (← getGoalTracking).declaredCaseCount? then
+        if let some k := hdr[1].isNatLit? then
+          if k > n then throwErrorAt hdr m!"proof declared {n} cases, but wrote 'Case {k}'"
     if hdr.isOfKind ``dchIffDir || hdr.isOfKind ``dchDir || hdr.isOfKind ``dchConverse then
       if !(← getGoals).isEmpty then
         let g ← getMainGoal
@@ -995,6 +999,7 @@ private def inspectParens (parensNode : Syntax) (baseReason : ResolvedReason) :
 
 /-- Elaborate a single `distill_clause` given an optional reason carried from a leading `By ...` prefix. -/
 private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .none) : TacticM Unit := do
+  let c := unwrapChoice c (some ``dcSectionHeader)
   if c.isOfKind ``dcLetMem then
     let xId : Ident := ⟨c[2]⟩
     let setTerm : TSyntax `term := ⟨c[4]⟩
@@ -1335,6 +1340,8 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
               recordLeanTactic tacStr
               let engDet := formatDerivedDetailEnglish #[dTyStr] orStr concept? (isHave := true)
               recordValidatedEnglishDetail "split" engDet tacStr (some stateBefore)
+              let declN? := if (phraseTxt.splitOn "two").length > 1 then some 2 else if (phraseTxt.splitOn "three").length > 1 then some 3 else if (phraseTxt.splitOn "four").length > 1 then some 4 else none
+              modifyGoalTracking fun gt => { gt with declaredCaseCount? := declN? }
               didSplit := true
               break
         if !didSplit then

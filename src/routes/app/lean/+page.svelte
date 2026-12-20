@@ -330,6 +330,8 @@ open Distill Distill.English
 	let lastEditAt = 0;
 
 	let lastSentHybridSource = SAMPLES[initialSampleKey].code;
+	let expectedInspectVersion = 0;
+	function syncToLean(src: string) { const v = leanEditor?.sendToLean(src); if (typeof v === 'number' && v > expectedInspectVersion) expectedInspectVersion = v; }
 
 	function pushHybridAndSync(nextDoc: typeof hybrid) {
 		const nextSerialized = serializeHybrid(nextDoc);
@@ -351,7 +353,7 @@ open Distill Distill.English
 			history = pushHybridHistory(history, nextDoc);
 		}
 		lastEditAt = now;
-		leanEditor?.sendToLean(serializeHybrid(history.present));
+		syncToLean(serializeHybrid(history.present));
 	}
 
 	function handleEnglishUserEdit(nextEnglishText: string) {
@@ -373,7 +375,7 @@ open Distill Distill.English
 		history = prev;
 		lastSentHybridSource = serializeHybrid(history.present);
 		englishEditor?.setDisplayedCode(projectView(history.present, 'english').text);
-		leanEditor?.sendToLean(lastSentHybridSource);
+		syncToLean(lastSentHybridSource);
 	}
 
 	function handleRedo() {
@@ -383,7 +385,7 @@ open Distill Distill.English
 		history = next;
 		lastSentHybridSource = serializeHybrid(history.present);
 		englishEditor?.setDisplayedCode(projectView(history.present, 'english').text);
-		leanEditor?.sendToLean(lastSentHybridSource);
+		syncToLean(lastSentHybridSource);
 	}
 
 	function mapExpandedStepsToDetails(steps: import('$lib/lean/client').InteractiveStep[], prefix: string): HybridDetail[] {
@@ -505,11 +507,12 @@ open Distill Distill.English
 
 	let deferredInspectTimer: ReturnType<typeof setTimeout> | undefined;
 
-	function handleInspection(nextInspection: DocumentInspection | null) {
+	function handleInspection(nextInspection: DocumentInspection | null, version?: number) {
+		if (typeof version === 'number' && version < expectedInspectVersion) return;
 		clearTimeout(deferredInspectTimer);
 		const elapsed = lastEditAt > 0 ? Date.now() - lastEditAt : 9999;
 		if (elapsed < 250) {
-			deferredInspectTimer = setTimeout(() => handleInspection(nextInspection), 260 - elapsed);
+			deferredInspectTimer = setTimeout(() => handleInspection(nextInspection, version), 260 - elapsed);
 			return;
 		}
 		inspection = nextInspection;
@@ -563,7 +566,7 @@ open Distill Distill.English
 		hoveredHybridLine = null;
 		history = createHybridHistory(parseHybridDocument(src));
 		lastSentHybridSource = serializeHybrid(history.present);
-		leanEditor?.sendToLean(lastSentHybridSource);
+		syncToLean(lastSentHybridSource);
 	}
 
 	function handleSampleChange() {

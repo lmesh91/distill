@@ -372,3 +372,41 @@ test('Iter5 F5: error-free Lean step with trailing comment or bare bullet must n
 	assert.ok(!eng.includes('refine ⟨?_, ?_⟩'), 'raw refine tactic leaked into Document view:\n' + eng);
 	assert.ok(!eng.includes('⋯ ·'), 'raw bare bullet leaked into Document view:\n' + eng);
 });
+
+test('Iter6 F10: stale english-header inspection must NOT overwrite a replaced pure-Lean buffer', () => {
+	const freshLean = [
+		'import Distill.English',
+		'',
+		'namespace UiAdv',
+		'def MySet (α : Type) := α → Prop',
+		'theorem t (P : Prop) (hp : P) : P := by',
+		'  exact hp',
+		'end UiAdv'
+	].join('\n');
+	const doc0 = parseHybridDocument(freshLean);
+	// Simulate a stale inspection from an earlier English preset landing on line 3
+	const staleInspection: any = {
+		schemaVersion: 2,
+		semanticTokens: [],
+		lines: [],
+		declarations: [
+			{
+				id: 'decl:subset_property_of_intersection',
+				declName: 'subset_property_of_intersection',
+				role: 'theorem',
+				headerOrigin: 'english',
+				isTermProof: false,
+				span: { startLine: 3, startChar: 0, endLine: 6, endChar: 10 },
+				headerSpan: { startLine: 3, startChar: 0, endLine: 4, endChar: 20 },
+				englishHeader: 'distill theorem subset property of intersection\n  Then True.',
+				leanHeader: 'theorem subset_property_of_intersection : True := by',
+				verification: { status: 'verified', statementVerified: true, proofVerified: true, hasSorry: false, hasGaps: false, skippedPasses: [] },
+				steps: []
+			}
+		]
+	};
+	const doc1 = reconcileInspection(doc0, staleInspection, []);
+	const leanText = projectView(doc1, 'lean').text;
+	assert.ok(!leanText.includes('subset_property_of_intersection'), 'stale preset overwrote fresh Lean buffer:\n' + leanText);
+	assert.ok(leanText.includes('def MySet'), 'fresh Lean def was lost:\n' + leanText);
+});

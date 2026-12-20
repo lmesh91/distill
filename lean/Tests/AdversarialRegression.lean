@@ -1530,4 +1530,187 @@ set_option Elab.async false in
 
   IO.println "ADVERSARIAL LOOP ITERATION 5 REGRESSION PASSED (F1-F4, F7-F8)!"
 
+
+-- Adversarial Loop Iteration 6 regression tests (F1-F9)
+set_option Elab.async false in
+#eval show CommandElabM Unit from do
+  let elabAndInspect (src : String) (fname : String) : CommandElabM (Distill.Core.DocumentInspection × MessageLog) := do
+    let env ← getEnv
+    let inputCtx := Parser.mkInputContext src fname
+    let cs := { Command.mkState env {} {} with infoState := { enabled := true } }
+    let s ← liftIO <| IO.processCommands inputCtx {} cs
+    let insp ← liftIO <| Distill.inspectTreesWithStatus (s.commandState.infoState.trees.toArray.map (·, s.commandState.messages.hasErrors))
+    return (insp, s.commandState.messages)
+  let hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
+  let rec spanTxt (parts : Array TextPart) : String :=
+    String.join (parts.toList.map fun
+      | .text s => s | .math s => s | .code s => s | .atom _ cs => spanTxt cs)
+
+  -- Iter6 F1: `constructor` on ∃ must NOT leak `?w` or say "We prove both parts"
+  let i6f1Src := String.intercalate "\n" [
+    "def I6Set (α : Type) := α → Prop",
+    "theorem i6_exists_ctor {α : Type} (A : I6Set α) (a : α) (ha : A a) : ∃ x, A x := by",
+    "  constructor",
+    "  exact ha"
+  ]
+  let (i6f1Insp, i6f1Msgs) ← elabAndInspect i6f1Src "i6_f1.lean"
+  if i6f1Msgs.hasErrors then throwError "[Iter6 F1] i6_f1 failed to elaborate"
+  let i6f1Decl := i6f1Insp.declarations.find? (·.declName == "i6_exists_ctor") |>.get!
+  for st in i6f1Decl.steps do
+    let ui := spanTxt st.text
+    let es := st.englishSource?.getD ""
+    if hasSub ui "?w" || hasSub es "?w" || hasSub ui "both parts" || hasSub es "both parts" then
+      throwError s!"[Iter6 F1] existential constructor leaked ?w or 'both parts': '{ui}' / '{es}'"
+
+  -- Iter6 F2: Custom inductive with 2 base cases must label branches by IH presence, not position
+  let i6f2Src := String.intercalate "\n" [
+    "inductive I6Expr (α : Type) where",
+    "  | empty",
+    "  | single (a : α)",
+    "  | join (e₁ e₂ : I6Expr α)",
+    "def i6Size {α : Type} : I6Expr α → Nat",
+    "  | .empty => 0",
+    "  | .single _ => 1",
+    "  | .join e₁ e₂ => i6Size e₁ + i6Size e₂",
+    "theorem i6_size_nonneg {α : Type} (e : I6Expr α) : 0 ≤ i6Size e := by",
+    "  induction e with",
+    "  | empty => exact Nat.zero_le 0",
+    "  | single a => exact Nat.zero_le 1",
+    "  | join e1 e2 ih1 ih2 => simp [i6Size]"
+  ]
+  let (i6f2Insp, i6f2Msgs) ← elabAndInspect i6f2Src "i6_f2.lean"
+  if i6f2Msgs.hasErrors then throwError "[Iter6 F2] i6_f2 failed to elaborate"
+  let i6f2Kids := (i6f2Insp.declarations.find? (·.declName == "i6_size_nonneg") |>.get!).steps[0]!.children
+  if i6f2Kids.size != 3 then throwError s!"[Iter6 F2] expected 3 induction branches, got {i6f2Kids.size}"
+  let k0 := i6f2Kids[0]!.englishSource?.getD ""
+  let k1 := i6f2Kids[1]!.englishSource?.getD ""
+  let k2 := i6f2Kids[2]!.englishSource?.getD ""
+  if !k0.startsWith "Base case:" || !k1.startsWith "Base case:" || !k2.startsWith "Inductive step:" then
+    throwError s!"[Iter6 F2] mislabeled multi-base-case induction: '{k0}' | '{k1}' | '{k2}'"
+
+  -- Iter6 F3 & F4 & F9: Must NOT leak `eq_true`, `Decidable.byContradiction`, or `trivial`
+  let i6f34Src := String.intercalate "\n" [
+    "def I6U {α : Type} (A B : α → Prop) : α → Prop := fun x => A x ∨ B x",
+    "theorem i6_simp_eq_true {α : Type} (A B : α → Prop) (x : α) (h : A x) : I6U A B x := by",
+    "  simp only [I6U, h, true_or]",
+    "theorem i6_omega (n m : Nat) (h1 : n ≤ m) (h2 : m ≤ n + 1) : n = m ∨ m = n + 1 := by",
+    "  omega",
+    "theorem i6_triv : True := by",
+    "  trivial"
+  ]
+  let (i6f34Insp, i6f34Msgs) ← elabAndInspect i6f34Src "i6_f34.lean"
+  if i6f34Msgs.hasErrors then throwError "[Iter6 F3/F4] i6_f34 failed to elaborate"
+  for d in i6f34Insp.declarations do
+    for st in d.steps do
+      let es := st.englishSource?.getD ""
+      if hasSub es "eq_true" || hasSub es "byContradiction" || hasSub es "by trivial" then
+        throwError s!"[Iter6 F3/F4/F9] internal helper leaked in '{d.declName}': '{es}'"
+
+  -- Iter6 F5: Prop-valued structure args referenced in conclusion must be introduced; no empty `we have that .` or `⋯ = ⋯`
+  let i6f5Src := String.intercalate "\n" [
+    "structure I6Triple (P Q : Prop) : Prop where",
+    "  hp : P",
+    "  hq : Q",
+    "theorem i6_triple_ext (P Q : Prop) (p q : I6Triple P Q) : p = q := by",
+    "  cases p",
+    "  cases q",
+    "  rfl"
+  ]
+  let (i6f5Insp, i6f5Msgs) ← elabAndInspect i6f5Src "i6_f5.lean"
+  if i6f5Msgs.hasErrors then throwError "[Iter6 F5] i6_f5 failed to elaborate"
+  let i6f5Decl := i6f5Insp.declarations.find? (·.declName == "i6_triple_ext") |>.get!
+  let i6f5Hdr := i6f5Decl.englishHeader?.getD ""
+  if !hasSub i6f5Hdr "Let p :" || !hasSub i6f5Hdr "Let q :" then
+    throwError s!"[Iter6 F5a] Prop-valued args p, q not introduced in statement: '{i6f5Hdr}'"
+  for st in i6f5Decl.steps do
+    let es := st.englishSource?.getD ""
+    let ui := spanTxt st.text
+    if hasSub es "we have that ." || hasSub ui "we have that ." || hasSub es "⋯ = ⋯" || hasSub ui "⋯ = ⋯" then
+      throwError s!"[Iter6 F5b] broken step in triple_ext: '{ui}' / '{es}'"
+
+  -- Iter6 F6: Nested theorem/projection citations (`R.trans` AND `R.symm`) must both be cited
+  let i6f6Src := String.intercalate "\n" [
+    "structure I6Equiv (α : Type) where",
+    "  rel : α → α → Prop",
+    "  symm : ∀ x y, rel x y → rel y x",
+    "  trans : ∀ x y z, rel x y → rel y z → rel x z",
+    "theorem i6_equiv_step {α : Type} (R : I6Equiv α) (x y z : α) (hxy : R.rel x y) (hxz : R.rel x z) : R.rel y z := by",
+    "  exact R.trans y x z (R.symm x y hxy) hxz"
+  ]
+  let (i6f6Insp, i6f6Msgs) ← elabAndInspect i6f6Src "i6_f6.lean"
+  if i6f6Msgs.hasErrors then throwError "[Iter6 F6] i6_f6 failed to elaborate"
+  let i6f6Step := (i6f6Insp.declarations.find? (·.declName == "i6_equiv_step") |>.get!).steps[0]!.englishSource?.getD ""
+  if !hasSub i6f6Step "trans" || !hasSub i6f6Step "symm" then
+    throwError s!"[Iter6 F6] omitted R.symm citation: '{i6f6Step}'"
+
+  -- Iter6 F7: English -> Lean must reject `"We consider two cases."` followed by `Case 3:`
+  let i6f7Src := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "distill theorem i6_bad_two_cases",
+    "  Let P : Prop.",
+    "  Let Q : Prop.",
+    "  Let R : Prop.",
+    "  Let S : Prop.",
+    "  Suppose that P → S.",
+    "  Suppose that Q → S.",
+    "  Suppose that R → S.",
+    "  Suppose that P ∨ Q ∨ R.",
+    "  Then S.",
+    "proof",
+    "  We consider two cases.",
+    "  Case 1: Suppose that P.",
+    "    Since P → S and P, S.",
+    "  Case 2: Suppose that Q.",
+    "    Since Q → S and Q, S.",
+    "  Case 3: Suppose that R.",
+    "    Since R → S and R, S."
+  ]
+  let (_, i6f7Msgs) ← elabAndInspect i6f7Src "i6_f7.lean"
+  if !i6f7Msgs.hasErrors then
+    throwError "[Iter6 F7] 'We consider two cases.' with 'Case 3:' was wrongly accepted with 0 errors"
+
+  -- Iter6 F8 & F9: `First, we show that ...` / `Next, we show that ...` accepted; `funext x` -> `Let x.`; term-mode `Iff.intro` structured; beta-redex reduced
+  let i6f8Src := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "distill theorem i6_first_next_ok",
+    "  Let P : Prop.",
+    "  Let Q : Prop.",
+    "  Suppose that P.",
+    "  Suppose that Q.",
+    "  Then P ∧ Q.",
+    "proof",
+    "  We prove both parts.",
+    "  First, we show that P.",
+    "  Therefore, P.",
+    "  Next, we show that Q.",
+    "  Therefore, Q."
+  ]
+  let (_, i6f8Msgs) ← elabAndInspect i6f8Src "i6_f8.lean"
+  if i6f8Msgs.hasErrors then
+    let errs ← i6f8Msgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
+    throwError s!"[Iter6 F8a] First/Next section headers failed: {errs}"
+
+  let i6f9Src := String.intercalate "\n" [
+    "theorem i6_funext (f g : Nat → Nat) (h : ∀ x, f x = g x) : f = g := by",
+    "  funext x",
+    "  exact h x",
+    "theorem i6_iff_term (P Q : Prop) : (P ∨ Q) ↔ (Q ∨ P) :=",
+    "  Iff.intro (fun h => h.elim Or.inr Or.inl) (fun h => h.elim Or.inr Or.inl)",
+    "theorem i6_beta {α : Type} (A : α → Prop) (f g : α → α) (x : α) (h : A ((fun y => f (g y)) x)) : A ((fun y => f (g y)) x) := by",
+    "  exact h"
+  ]
+  let (i6f9Insp, i6f9Msgs) ← elabAndInspect i6f9Src "i6_f9.lean"
+  if i6f9Msgs.hasErrors then throwError "[Iter6 F9] i6_f9 failed to elaborate"
+  let i6FunextEng := (i6f9Insp.declarations.find? (·.declName == "i6_funext") |>.get!).steps[0]!.englishSource?.getD ""
+  if hasSub i6FunextEng "by funext" || !hasSub i6FunextEng "Let x." then
+    throwError s!"[Iter6 F8b] funext rendered as '{i6FunextEng}' instead of 'Let x.'"
+  let i6IffSteps := (i6f9Insp.declarations.find? (·.declName == "i6_iff_term") |>.get!).steps
+  if i6IffSteps.isEmpty || i6IffSteps[0]!.kind != "split" || i6IffSteps[0]!.children.size != 2 then
+    throwError s!"[Iter6 F9a] term-mode Iff.intro not decomposed into 2-branch split: {i6IffSteps.map (fun s => (s.kind, s.children.size))}"
+  let i6BetaEng := (i6f9Insp.declarations.find? (·.declName == "i6_beta") |>.get!).steps[0]!.englishSource?.getD ""
+  if hasSub i6BetaEng "fun y =>" then
+    throwError s!"[Iter6 F9b] unreduced beta-redex leaked into English: '{i6BetaEng}'"
+
+  IO.println "ADVERSARIAL LOOP ITERATION 6 REGRESSION PASSED (F1-F9)!"
+
 end Distill.Tests.AdversarialRegression
