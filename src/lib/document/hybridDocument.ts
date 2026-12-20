@@ -37,6 +37,8 @@ export interface HybridStep {
 	unresolved: boolean;
 	/** True when this step was admitted via sentence-level error recovery (`sorry -- admitted`). */
 	admitted?: boolean;
+	/** 1-based step indices of admitted hypotheses this step depends on. */
+	verifiedGivenAdmitted?: number[];
 	/** Optional error message for unresolved steps. */
 	errorMessage?: string;
 	/** Expandable detail lines generated automatically for this step (folded by default). */
@@ -537,6 +539,7 @@ export function reconcileInspection(
 				leanLines: null,
 				unresolved: Boolean(errMsg),
 				admitted: inspectedSteps.some((it) => Boolean(it.admitted)),
+				verifiedGivenAdmitted: Array.from(new Set(inspectedSteps.flatMap((it) => it.verifiedGivenAdmitted ?? []))).sort((a, b) => a - b),
 				errorMessage: errMsg,
 				details: buildDetailsFromSteps(inspectedSteps, prev?.id ?? 'term'),
 				expanded: prev?.expanded ?? false,
@@ -643,6 +646,7 @@ export function reconcileInspection(
 						leanLines,
 						unresolved: isUnresolved,
 						admitted: Boolean(primary.admitted || g.items.some((it) => Boolean(it.admitted))),
+						verifiedGivenAdmitted: Array.from(new Set(g.items.flatMap((it) => it.verifiedGivenAdmitted ?? []))).sort((a, b) => a - b),
 						errorMessage: errMsg,
 						details: buildDetailsFromSteps(g.items, stepId),
 						expanded: prev?.expanded ?? false,

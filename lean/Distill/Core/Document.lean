@@ -165,24 +165,33 @@ instance : FromJson VerificationStatus where
     | "error" => return .error
     | other => throw s!"unknown VerificationStatus: {other}"
 
+/-- Only the three standard Lean kernel axioms are permitted for full verification. -/
+def isAllowedAxiom (n : Name) : Bool :=
+  n == ``propext || n == ``Classical.choice || n == ``Quot.sound
+
 structure VerificationSummary where
   status : VerificationStatus
   statementVerified : Bool
   proofVerified : Bool
   hasSorry : Bool
   hasGaps : Bool
+  hasDisallowedAxiom : Bool := false
+  disallowedAxioms : Array String := #[]
   skippedPasses : Array String := #[]
   deriving Inhabited, Repr, BEq, FromJson, ToJson
 
 def VerificationSummary.fromCheck
     (stmtOk proofOk hasSorry hasGaps : Bool)
+    (hasDisallowedAxiom : Bool := false)
+    (disallowedAxioms : Array String := #[])
     (skippedPasses : Array String := #[]) : VerificationSummary :=
   let status :=
     if !stmtOk || !proofOk then .error
+    else if hasDisallowedAxiom then .unverified
     else if hasSorry || hasGaps then .partial_
     else .verified
   { status, statementVerified := stmtOk, proofVerified := proofOk,
-    hasSorry, hasGaps, skippedPasses }
+    hasSorry, hasGaps, hasDisallowedAxiom, disallowedAxioms, skippedPasses }
 
 /-! ## Structural Document IDs & Anchor Hashes (Condition 5) -/
 
@@ -253,6 +262,10 @@ structure NotationEntry where
   isTemplate : Bool := false
   deriving Inhabited, Repr, BEq, FromJson, ToJson
 
+structure AdmittedDependency where
+  stepIndices : Array Nat
+  deriving Inhabited, Repr, BEq, TypeName, FromJson, ToJson
+
 structure DistillDeclMeta where
   declName : Name
   headerOrigin : StepSourceMode
@@ -279,6 +292,7 @@ structure InteractiveStep where
   hasExpansion : Bool := false
   implicitDetails : Array ImplicitDetail := #[]
   admitted : Bool := false
+  verifiedGivenAdmitted : Array Nat := #[]
   deriving Inhabited, Repr, FromJson, ToJson
 
 structure InteractiveDecl where

@@ -43,6 +43,7 @@ structure ExtractedStep where
   implicitDetails : Array ImplicitDetail := #[]
   /-- Exact Lean tactic syntax recorded during elaboration of an English step (`RecordedLeanTactic`). -/
   recordedLeanTactics : Array String := #[]
+  admittedDeps : Array Nat := #[]
 
 /-- A single theorem/lemma/example extracted from a command's `InfoTree`. -/
 structure ExtractedDecl where
@@ -60,6 +61,7 @@ structure ExtractedDecl where
   steps : Array ExtractedStep
   hasSorry : Bool
   hasOpenGoals : Bool
+  disallowedAxioms : Array String := #[]
   attachedNotations : Array NotationEntry := #[]
   leanText? : Option String := none
   /-- Source slice after the declaration identifier (`declId`), extracted purely from Lean syntax spans. -/
@@ -242,6 +244,25 @@ private def findCommandDeclNames (tree : InfoTree) (env : Environment) : Array N
     | _ => acc
   raw.reverse.toArray
 
+/-- Collect step indices of recovery-admitted hypotheses consumed by this step (`AdmittedDependency`). -/
+private partial def collectAdmittedDeps (children : PersistentArray InfoTree) : Array Nat := Id.run do
+  let mut acc : Array Nat := #[]
+  let rec go (t : InfoTree) (out : Array Nat) : Array Nat :=
+    match t with
+    | .context _ inner => go inner out
+    | .node info cs =>
+      let out := match info with
+        | .ofCustomInfo ci =>
+          match ci.value.get? AdmittedDependency with
+          | some dep => dep.stepIndices.foldl (init := out) fun a n => if a.contains n then a else a.push n
+          | none => out
+        | _ => out
+      cs.foldl (init := out) fun a c => go c a
+    | .hole _ => out
+  for c in children do
+    acc := go c acc
+  return acc.qsort (· < ·)
+
 /-- Check whether any top-level `byTactic` node in `tree` still has open `goalsAfter`. -/
 private def treeHasOpenByGoals (tree : InfoTree) : Bool :=
   let openList := tree.collectNodesBottomUp fun _ info _ acc =>
@@ -347,6 +368,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
                 children := nestedChildren
                 implicitDetails := collectImplicitDetails children
                 recordedLeanTactics := if mode == .english then collectRecordedLeanTactics children else #[]
+                admittedDeps := collectAdmittedDeps children
               })
             pure ()
         else
@@ -469,6 +491,8 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
           | .defnInfo _ => some "definition"
           | .inductInfo _ =>
             if isStructure env declName then some "structure" else some "inductive"
+          | .axiomInfo _ => some "axiom"
+          | .opaqueInfo _ => some "opaque"
           | _ => none
       if let some role := role? then
         let title? := (findByDecl? env declName).map (·.phrase)
@@ -495,7 +519,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
         let activeSteps := if isProofRole && declSteps.isEmpty then steps else declSteps
         let (headerOrigin, headerSpan?, bodySpan?, isTermProof) :=
           match meta? with
-          | some m => (.english, some m.headerSpan, m.bodySpan?, !isProofRole)
+          | some m => (StepSourceMode.english, some m.headerSpan, m.bodySpan?, !isProofRole)
           | none =>
             match outerBySpan? with
             | some (bySp, seqSp) =>
@@ -505,16 +529,22 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
                 endLine := bySp.endLine
                 endChar := bySp.endChar
               }
-              (.lean, some hSp, some seqSp, false)
+              (StepSourceMode.lean, some hSp, some seqSp, false)
             | none =>
-              (.lean, some span, none, activeSteps.isEmpty)
+              (StepSourceMode.lean, some span, none, activeSteps.isEmpty)
+        let (axioms, axiomsFailed) ←
+          try
+            let ax ← ctx.runMetaM {} (Lean.collectAxioms declName)
+            pure (ax, false)
+          catch _ => pure (#[], true)
+        let disallowedRaw := axioms.filter fun ax => ax != ``sorryAx && !isAllowedAxiom ax
+        let disallowedRaw :=
+          if (cinfo matches .axiomInfo _) && !isAllowedAxiom declName && !disallowedRaw.contains declName then
+            disallowedRaw.push declName
+          else disallowedRaw
+        let disallowedAxioms := disallowedRaw.map toString
         let (hasSorry, hasOpenGoals) ←
           if isProofRole then
-            let (axioms, axiomsFailed) ←
-              try
-                let ax ← ctx.runMetaM {} (Lean.collectAxioms declName)
-                pure (ax, false)
-              catch _ => pure (#[], true)
             let hs := axiomsFailed || axioms.contains ``sorryAx || activeSteps.any (·.hasSorry)
             let ho :=
               outerOpenGoals ||
@@ -523,9 +553,10 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
               | none => false
             pure (hs, ho)
           else
-            let hs := match cinfo.value? (allowOpaque := true) with
+            let valSorry := match cinfo.value? (allowOpaque := true) with
               | some v => v.hasSorry
               | none => false
+            let hs := axiomsFailed || axioms.contains ``sorryAx || valSorry
             pure (hs, false)
         let attachedNotations := getNotationsForDecl env declName
         out := out.push {
@@ -543,6 +574,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
           steps := activeSteps
           hasSorry
           hasOpenGoals
+          disallowedAxioms
           attachedNotations
           leanText? := meta?.bind (·.leanText?) <|> (
             if !isProofRole then

@@ -57,10 +57,15 @@ proof
   Let x ∈ A.
   Since x ∈ A, x ∈ A.
 
--- 3. Condition 4a: Cited fact that is absent or false is an ERROR
+-- 3a. Condition 4a: Cited fact derivable from context is accepted (with derivation surfaced as expandable English details)
+theorem absent_fact_rejected {A B : Set α} (h : A ⊆ B) : A ⊆ B := by
+  Let x ∈ A.
+  Because x ∈ B, we have that x ∈ B.
+
+-- 3b. Condition 4a: Cited fact that cannot be derived from context is still an ERROR
 /-- error: cited fact 'x ∈ C' is not established in the current proof context -/
 #guard_msgs in
-theorem absent_fact_rejected {A B C : Set α} (h : A ⊆ B) : A ⊆ B := by
+theorem underivable_cited_fact_rejected {A B C : Set α} (h : A ⊆ B) : A ⊆ B := by
   Let x ∈ A.
   Because x ∈ C, we have that x ∈ B.
 

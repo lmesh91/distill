@@ -45,6 +45,8 @@ export type VerificationSummary = {
 	proofVerified: boolean;
 	hasSorry: boolean;
 	hasGaps: boolean;
+	hasDisallowedAxiom?: boolean;
+	disallowedAxioms?: string[];
 	skippedPasses: string[];
 };
 
@@ -75,6 +77,7 @@ export type InteractiveStep = {
 	children: InteractiveStep[];
 	hasExpansion: boolean;
 	admitted?: boolean;
+	verifiedGivenAdmitted?: number[];
 };
 
 export type ConvertStepResult = {
@@ -211,6 +214,8 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 	let leanViewOpened = false;
 	let leanViewDiags: Diagnostic[] = [];
 	let pendingLeanViewText: string | null = null;
+	let leanViewSessionId: string | undefined;
+	let leanViewCheckedVersion = 0;
 
 	// Lean sends session ids as strings because they don't fit in a JavaScript number.
 	let sessionId: string | undefined;
@@ -241,6 +246,7 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 		clearInterval(keepAlive);
 		keepAlive = undefined;
 		sessionId = undefined;
+		leanViewSessionId = undefined;
 	}
 
 	function sendLeanViewCheck(nextLeanText: string) {
@@ -320,9 +326,62 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 			}
 			sessionId = (result as { sessionId: string }).sessionId;
 			clearInterval(keepAlive);
-			keepAlive = setInterval(() => send('$/lean/rpc/keepAlive', { uri, sessionId }), keepAliveMs);
+			keepAlive = setInterval(() => {
+				if (sessionId) send('$/lean/rpc/keepAlive', { uri, sessionId });
+				if (leanViewSessionId) send('$/lean/rpc/keepAlive', { uri: leanViewUri, sessionId: leanViewSessionId });
+			}, keepAliveMs);
 			syncAfterCheck();
 		});
+	}
+
+	function inspectLeanViewAfterCheck(retriesLeft = 1) {
+		const requestedVersion = leanViewVersion;
+		const runInspect = () => {
+			if (disposed || !leanViewSessionId || requestedVersion !== leanViewVersion) return;
+			request(
+				'$/lean/rpc/call',
+				{
+					textDocument: { uri: leanViewUri },
+					position: { line: 0, character: 0 },
+					sessionId: leanViewSessionId,
+					method: 'Distill.inspect',
+					params: {}
+				},
+				({ result, error }) => {
+					if (disposed || requestedVersion !== leanViewVersion) return;
+					if (error?.code === rpcNeedsReconnect && retriesLeft > 0) {
+						leanViewSessionId = undefined;
+						inspectLeanViewAfterCheck(retriesLeft - 1);
+						return;
+					}
+					const hasErrDiag = leanViewDiags.some((d) => d.severity === 1);
+					if (error || !result) {
+						callbacks.onleanviewstatus?.(hasErrDiag ? 'error' : 'idle');
+						return;
+					}
+					leanViewCheckedVersion = requestedVersion;
+					const insp = stripOptionKeys<DocumentInspection>(result);
+					const decls = insp.declarations ?? [];
+					const anyErr = hasErrDiag || decls.some((d) => d.verification?.status === 'error');
+					const allVerified = decls.length > 0 && decls.every((d) => d.verification?.status === 'verified');
+					callbacks.onleanviewstatus?.(anyErr ? 'error' : allVerified ? 'verified' : 'idle');
+				}
+			);
+		};
+		if (leanViewSessionId) {
+			runInspect();
+		} else {
+			request('$/lean/rpc/connect', { uri: leanViewUri }, ({ result, error }) => {
+				if (disposed || requestedVersion !== leanViewVersion) return;
+				if (error || !result) {
+					const hasErrDiag = leanViewDiags.some((d) => d.severity === 1);
+					callbacks.onleanviewstatus?.(hasErrDiag ? 'error' : 'idle');
+					return;
+				}
+				leanViewSessionId = (result as { sessionId: string }).sessionId;
+				runInspect();
+			});
+		}
 	}
 
 	// Translate/inspect once Lean has finished checking the current version.
@@ -441,10 +500,8 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 				const done = message.params.processing.length === 0;
 				if (!done) {
 					callbacks.onleanviewstatus?.('checking');
-				} else {
-					const hasErr = leanViewDiags.some((d) => d.severity === 1);
-					const hasSorry = leanViewDiags.some((d) => d.severity === 2 && d.message.includes("uses 'sorry'"));
-					callbacks.onleanviewstatus?.(hasErr ? 'error' : hasSorry ? 'idle' : 'verified');
+				} else if (leanViewCheckedVersion !== leanViewVersion) {
+					inspectLeanViewAfterCheck();
 				}
 			}
 		}

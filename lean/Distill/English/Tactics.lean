@@ -54,6 +54,9 @@ private def syncGoalTrackingDecl : TacticM Bool := do
   let lastValid := st.lastClosedGoal?.map (fun g => (mctx.findDecl? g).isSome) |>.getD true
   if curDecl? != st.declName? || !rootValid || !lastValid then
     setGoalTracking { declName? := curDecl?, rootGoal? := (← getGoals).head? }
+    admittedFVarsRef.set {}
+    currentStepIdxRef.set 0
+    restatedFVarsRef.set {}
     return true
   return false
 
@@ -378,7 +381,17 @@ private partial def introLeadingPropArrows : TacticM Unit := do
     recordLeanTactic s!"intro {hName}"
     introLeadingPropArrows
 
-/-- Introduce leading ambient `∀` binders (`Type*`, `Set _`, `_ → Prop`) when a statement uses `example : ∀ ...`. -/
+/-- Synthesize `Membership ?α ty` and return `some α` if `ty` is a container type. -/
+private def membershipElemType? (ty : Expr) : MetaM (Option Expr) := do
+  try
+    let u ← mkFreshLevelMVar
+    let elemM ← mkFreshExprMVar (some (mkSort (.succ u)))
+    let _ ← synthInstance (← mkAppM ``Membership #[elemM, ty])
+    let elemTy ← instantiateMVars elemM
+    return if elemTy.hasExprMVar then none else some elemTy
+  catch _ => return none
+
+/-- Introduce leading ambient `∀` binders (`Type*`, container with `Membership`, `_ → Prop`) when a statement uses `example : ∀ ...`. -/
 private partial def introLeadingAmbientBinders : TacticM Unit := do
   if (← getGoals).isEmpty then return ()
   let g ← getMainGoal
@@ -386,7 +399,8 @@ private partial def introLeadingAmbientBinders : TacticM Unit := do
     let tw ← whnf (← g.getType)
     if tw.isForall && !tw.isArrow then
       let dom ← whnf tw.bindingDomain!
-      let isAmbient := dom.isSort || (dom.getAppFn.constName? == some `Distill.Set || dom.getAppFn.constName? == some `Set) ||
+      let hasMem := (← membershipElemType? dom).isSome
+      let isAmbient := dom.isSort || hasMem ||
         (dom.isForall && (dom.bindingBody!.isProp || dom.bindingBody!.isSort))
       if isAmbient then pure (some tw.bindingName!) else pure none
     else pure none
@@ -723,9 +737,29 @@ private def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
     let (pf, recProof) ← proveClaimWithAudit claimType resolvedFacts reason
     applyOrAssertClaim claimType pf recProof
 
-/-- Introduce one assumption `expected` from an implication goal, or confirm it is already in context.
-Returns the newly introduced `FVarId` when an `intro` occurred so `dcAssume` can unpack existentials
-without scanning unrelated local hypotheses. -/
+/-- Find a local hypothesis matching `expected` (direct or conjunction projection) and return its `FVarId`. -/
+private def findContextHypId? (expected : Expr) : MetaM (Option FVarId) := do
+  let lctx ← getLCtx
+  for d in lctx.decls.toList.reverse.filterMap id do
+    if !d.isImplementationDetail then
+      if ← isDefEq d.type expected then return some d.fvarId
+      let tyW ← whnf d.type
+      if tyW.isAppOfArity ``And 2 then
+        if (← isDefEq tyW.appFn!.appArg! expected) || (← isDefEq tyW.appArg! expected) then
+          return some d.fvarId
+  return none
+
+/-- Format all `Prop` hypotheses currently in context for accurate assumption-mismatch errors. -/
+private def formatContextAssumptions : MetaM String := do
+  let lctx ← getLCtx
+  let mut ps : Array String := #[]
+  for d in lctx.decls.toList.filterMap id do
+    if !d.isImplementationDetail then
+      if ← isProp d.type then
+        let s ← ppExprOneLine d.type
+        if !ps.contains s then ps := ps.push s
+  return String.intercalate ", " ps.toList
+
 private partial def assumeOneProp (item : Syntax) (expected : Expr) : TacticM (Option FVarId) := withMainContext do
   let g ← getMainGoal
   let tWhnf ← whnf (← g.getType)
@@ -735,14 +769,26 @@ private partial def assumeOneProp (item : Syntax) (expected : Expr) : TacticM (O
       let _ ← assumeOneProp item expWhnf.appFn!.appArg!
       let _ ← assumeOneProp item expWhnf.appArg!
       return none
+    if let some fv ← findContextHypId? expected then
+      let key := (fv, ← ppExprOneLine expected)
+      if (← restatedFVarsRef.get).contains key then
+        logWarningAt item m!"assumption '{← ppExpr expected}' was already introduced"
+      else
+        restatedFVarsRef.modify (·.insert key)
+      return none
     if ← enterOrBranch expected then return none
-    if ← hasFactInContext expected then return none
-    throwErrorAt item "cited fact '{← ppExpr expected}' is not established in the current proof context"
+    let avail ← formatContextAssumptions
+    if avail.isEmpty then
+      throwErrorAt item "no matching assumption '{← ppExpr expected}' in context (no assumptions are currently in context)"
+    else
+      throwErrorAt item "no matching assumption '{← ppExpr expected}' in context (available assumptions: {avail})"
   let dom := tWhnf.bindingDomain!
   if ← isDefEq dom expected then
     let hypName ← mkFreshHypName "h"
     let (fv, g') ← g.intro hypName
     replaceMainGoal [g']
+    let key := (fv, ← ppExprOneLine expected)
+    restatedFVarsRef.modify (·.insert key)
     recordLeanTactic s!"intro {hypName}"
     return some fv
   if expWhnf.isAppOfArity ``And 2 then
@@ -755,7 +801,13 @@ private partial def assumeOneProp (item : Syntax) (expected : Expr) : TacticM (O
       let _ ← assumeOneProp item lhs
       let _ ← assumeOneProp item rhs
     return none
-  if ← hasFactInContext expected then return none
+  if let some fv ← findContextHypId? expected then
+    let key := (fv, ← ppExprOneLine expected)
+    if (← restatedFVarsRef.get).contains key then
+      logWarningAt item m!"assumption '{← ppExpr expected}' was already introduced"
+    else
+      restatedFVarsRef.modify (·.insert key)
+    return none
   throwErrorAt item "expected assumption '{← ppExpr dom}', but proof wrote '{← ppExpr expected}'"
 
 /-- Helper to split a goal via registered `@[distill_ext]` (for `=`) or `Iff.intro` (for `↔`). -/
@@ -982,11 +1034,8 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
             "Proceed by contradiction (Classical.byContradiction)."
             "apply Classical.byContradiction"
         assumeOneProp termStx.raw expected
-      else do
-        if !tgtWhnf.isArrow && (← enterOrBranch expected) then
-          pure none
-        else
-          assumeOneProp termStx.raw expected
+      else
+        assumeOneProp termStx.raw expected
     let propInner := unwrapChoice propStx
     if propInner.isOfKind ``dpExists then
       let xId : Ident := ⟨propInner[4]⟩
@@ -1571,7 +1620,9 @@ private partial def admitHypInRecovery (ty : Expr) (baseName : String := "hadm")
   let tyStr ← g.withContext (ppExprOneLine ty)
   let sPf ← g.withContext (mkSorry ty (synthetic := true))
   let g1 ← g.assert hypName ty sPf
-  let (_, g2) ← g1.intro1P
+  let (fv, g2) ← g1.intro1P
+  let stepNum ← currentStepIdxRef.get
+  admittedFVarsRef.modify (·.insert fv stepNum)
   replaceMainGoal [g2]
   recordLeanTactic s!"have {hypName} : {tyStr} := by sorry -- admitted after error"
 
@@ -1586,22 +1637,23 @@ private def admitIntroVarInRecovery (xId : Ident) (setTerm? : Option (TSyntax `t
       if let some st := setTerm? then
         try
           let sE ← Tactic.elabTerm st none
-          let sTy ← whnf (← inferType sE)
-          if (sTy.getAppFn.constName? == some `Distill.Set || sTy.getAppFn.constName? == some `Set) && sTy.getAppNumArgs >= 1 then return some sTy.appArg!
+          if let some elemTy ← membershipElemType? (← whnf (← inferType sE)) then return some elemTy
         catch _ => pure ()
       if let some ts := tyStx? then
         try return some (← Tactic.elabTerm ts none) catch _ => pure ()
       for d in (← getLCtx).decls.toList.reverse.filterMap id do
         if !d.isImplementationDetail then
           let dt ← whnf d.type
-          if (dt.getAppFn.constName? == some `Distill.Set || dt.getAppFn.constName? == some `Set) && dt.getAppNumArgs >= 1 then return some dt.appArg!
+          if let some elemTy ← membershipElemType? dt then return some elemTy
           if dt.isSort then return some (mkFVar d.fvarId)
       return none
     if let some varTy := varTy? then
       let tyStr ← g.withContext (ppExprOneLine varTy)
       let sPf ← g.withContext (mkSorry varTy (synthetic := true))
       let g1 ← g.assert xId.getId varTy sPf
-      let (_, g2) ← g1.intro1P
+      let (fv, g2) ← g1.intro1P
+      let stepNum ← currentStepIdxRef.get
+      admittedFVarsRef.modify (·.insert fv stepNum)
       replaceMainGoal [g2]
       recordLeanTactic s!"have {xId.getId} : {tyStr} := by sorry -- admitted after error"
   if let some st := setTerm? then
@@ -1683,11 +1735,15 @@ private def elabSentWithRecovery (refStx : Syntax) (body : Syntax) : TacticM Uni
   if ← syncGoalTrackingDecl then
     introLeadingAmbientBinders
     introLeadingPropArrows
+  let nextIdx := (← currentStepIdxRef.get) + 1
+  currentStepIdxRef.set nextIdx
   let saved ← saveState
+  let savedRestated ← restatedFVarsRef.get
   try
     withRef refStx (elabSentBody body)
   catch e =>
     let msg := e.toMessageData
+    restatedFVarsRef.set savedRestated
     restoreState saved
     logErrorAt refStx msg
     recoverAfterSentenceError body

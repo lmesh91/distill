@@ -196,31 +196,19 @@ open Distill Distill.English
 
 	const hybridErrorCount = $derived(leanDiagnostics.filter((d) => d.severity === 1).length);
 	const leanViewErrorCount = $derived(leanViewDiagnostics.filter((d) => d.severity === 1).length);
-	const hasAdmittedStep = $derived(
-		Boolean(
-			inspection?.declarations?.some(
-				(d) =>
-					d.verification?.hasSorry ||
-					d.verification?.status !== 'verified' ||
-					d.steps.some((st) => st.admitted)
-			)
-		)
+	// ✓ badge in every view is computed strictly from Lean's VerificationSummary (formally proved predicate)
+	const disallowedAxiomList = $derived(
+		(inspection?.declarations ?? []).flatMap((d) => d.verification?.disallowedAxioms ?? [])
 	);
 	const hybridVerified = $derived(
 		hybridErrorCount === 0 &&
-			!hasAdmittedStep &&
 			(leanStatus === 'Done' || leanStatus === 'Ready') &&
 			hybrid.structuredFromLean &&
-			hybrid.declarations.length > 0
+			Boolean(inspection?.declarations.length) &&
+			inspection!.declarations.every((d) => d.verification?.status === 'verified')
 	);
 	const leanViewVerified = $derived(
-		leanViewErrorCount === 0 &&
-			!hasAdmittedStep &&
-			leanViewStatus === 'verified' &&
-			hybrid.structuredFromLean &&
-			hybrid.declarations.length > 0 &&
-			!leanProj.text.includes('sorry -- admitted') &&
-			!leanProj.text.includes('sorry -- [unresolved]')
+		leanViewErrorCount === 0 && hybrid.structuredFromLean && leanViewStatus === 'verified'
 	);
 
 	// Document view status (strictly reflects the hybrid/English document's own verification)
@@ -228,11 +216,13 @@ open Distill Distill.English
 	const docStatus = $derived(
 		docHasErrors
 			? 'Needs fix'
-			: hybridVerified
-				? 'Verified'
-				: leanStatus === 'Done' || leanStatus === 'Ready'
-					? 'Ready'
-					: leanStatus
+			: disallowedAxiomList.length > 0
+				? `Disallowed axiom: ${disallowedAxiomList[0]}`
+				: hybridVerified
+					? 'Verified'
+					: leanStatus === 'Done' || leanStatus === 'Ready'
+						? 'Ready'
+						: leanStatus
 	);
 
 	// Active toolbar status: ✓ Verified ONLY when the active view(s)' OWN content checked cleanly
@@ -522,10 +512,7 @@ open Distill Distill.English
 			hybrid.structuredFromLean &&
 			hybrid.declarations.length > 0 &&
 			(leanStatus === 'Done' || leanStatus === 'Ready') &&
-			!hasAdmittedStep &&
-			!leanText.includes('-- [translating]') &&
-			!leanText.includes('sorry -- admitted') &&
-			!leanText.includes('sorry -- [unresolved]');
+			!leanText.includes('-- [translating]');
 
 		clearTimeout(leanViewTimer);
 		if (!editorRef || !ready) {

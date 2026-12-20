@@ -97,7 +97,15 @@ def inferConceptDeclPlan? (env : Environment) (targetOrClaim : Expr) (usedConsts
       allConsts := allConsts.push parent
   for c in allConsts do
     if let some e := findByDecl? env c then
-      if e.kind == .definition && c != `Distill.Set then
+      let isTypeCtor := match env.find? c with
+        | some ci =>
+          let rec endsInSort : Expr → Bool
+            | .sort _ => true
+            | .forallE _ _ b _ => endsInSort b
+            | _ => false
+          endsInSort ci.type
+        | none => false
+      if e.kind == .definition && !isTypeCtor then
         return some (c, e.phrase)
   -- Reverse-lookup any notation/typeclass head registered via `@[distill_unfold]`
   if let .const head _ := targetOrClaim.getAppFn then
@@ -147,6 +155,7 @@ structure PlannedStep where
   implicitDetails : Array ImplicitDetail := #[]
   children : Array PlannedStep := #[]
   groupedChildren : Array PlannedStep := #[]
+  admittedDeps : Array Nat := #[]
 
 /-- Extract cited propositions, theorem reference, and concept definition from a proof term `val`
 relative to `lctxBefore`. -/
@@ -303,7 +312,8 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
       (sourceMode : StepSourceMode := .lean) (rawSource : String := raw)
       (implicitDetails : Array ImplicitDetail := step.implicitDetails) : PlannedStep := {
     idx := step.idx, action, sourceMode, spans := #[step.span], rawSource,
-    primaryStep? := some step, implicitDetails, children
+    primaryStep? := some step, implicitDetails, children,
+    admittedDeps := step.admittedDeps
   }
   let ciBefore : ContextInfo := { step.ctx with mctx := step.mctxBefore }
   let ciAfter : ContextInfo := { step.ctx with mctx := step.mctxAfter }
@@ -454,28 +464,21 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
                 <|> findDeclByUnfoldHead? env head
               match reg? with
               | some (declNm, phrase) =>
-                let args := mdB.type.getAppArgs
-                if declNm == `Distill.Set.Subset && args.size >= 2 then
-                  try
-                    let (lhsStr, rhsStr) ← ciBefore.runMetaM lctxBefore do
-                      pure (← ppExprPlan args[args.size - 2]!, ← ppExprPlan args[args.size - 1]!)
-                    let v := varNames[0]?.getD "x"
-                    pure #[{
-                      kind := "unfold"
-                      summary := s!"By the definition of {phrase}, it suffices to show that if {v} ∈ {lhsStr}, {v} ∈ {rhsStr}."
-                      leanTactic := s!"dsimp [{declNm}]"
-                    }]
-                  catch _ => pure #[]
-                else
-                  try
-                    let unfoldedStr ← ciBefore.runMetaM lctxBefore do
-                      ppExprPlan (← whnf mdB.type)
-                    pure #[{
-                      kind := "unfold"
-                      summary := s!"By the definition of {phrase}, it suffices to show that {unfoldedStr}."
-                      leanTactic := s!"dsimp [{declNm}]"
-                    }]
-                  catch _ => pure #[]
+                try
+                  let summary ← ciBefore.runMetaM lctxBefore do
+                    let w ← whnf mdB.type
+                    if w.isForall && !w.isArrow then
+                      let vName := Name.mkSimple (varNames[0]?.getD (toString w.bindingName!.eraseMacroScopes))
+                      withLocalDeclD vName w.bindingDomain! fun fv => do
+                        let bodyW ← whnf (w.bindingBody!.instantiate1 fv)
+                        if bodyW.isArrow then
+                          pure s!"By the definition of {phrase}, it suffices to show that if {← ppExprPlan bodyW.bindingDomain!}, {← ppExprPlan bodyW.bindingBody!}."
+                        else
+                          pure s!"By the definition of {phrase}, it suffices to show that {← ppExprPlan w}."
+                    else
+                      pure s!"By the definition of {phrase}, it suffices to show that {← ppExprPlan w}."
+                  pure #[{ kind := "unfold", summary, leanTactic := s!"dsimp [{declNm}]" }]
+                catch _ => pure #[]
               | none => pure #[]
             | none => pure #[]
           | none => pure #[]
@@ -547,6 +550,7 @@ partial def groupPlannedSteps (steps : Array PlannedStep) : Array PlannedStep :=
             primaryStep? := cur.primaryStep?
             implicitDetails := cur.implicitDetails ++ nxt.implicitDetails
             groupedChildren := #[cur, nxt]
+            admittedDeps := (cur.admittedDeps ++ nxt.admittedDeps).foldl (init := #[]) (fun a n => if a.contains n then a else a.push n) |>.qsort (· < ·)
           }
           out := out.push merged
           i := i + 2

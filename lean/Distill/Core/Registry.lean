@@ -660,12 +660,17 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
           return wrapPrec s!"{x} \\in {s}" 50 outerPrec
         if c == ``EmptyCollection.emptyCollection then
           return "\\emptyset"
-        if c == `Distill.Set.mk && args.size >= 2 then
-          if let .lam n ty body _ := args[1]!.consumeMData then
-            let vName := escapeLatexIdent (toString n.eraseMacroScopes)
-            return ← withLocalDeclD n ty fun fv => do
-              let b ← go (body.instantiate1 fv) 0
-              return s!"\\\{{vName} \\mid {b}\\}"
+        if args.size >= 2 && (env.find? c |>.map (fun ci => ci matches .ctorInfo _) |>.getD false) then
+          if let .lam n ty body _ := args[args.size - 1]!.consumeMData then
+            let hasMem ← try
+              let _ ← synthInstance (← mkAppOptM ``Membership #[some ty, some (← inferType e)])
+              pure true
+            catch _ => pure false
+            if hasMem then
+              let vName := escapeLatexIdent (toString n.eraseMacroScopes)
+              return ← withLocalDeclD n ty fun fv => do
+                let b ← go (body.instantiate1 fv) 0
+                return s!"\\\{{vName} \\mid {b}\\}"
         -- Check notation registry (handles custom templates, Sets.lean, user defs, typeclass heads)
         if let some entry := findNotationForConst notations c then
           let exArgs ← try explicitArgsOf fn args catch _ => pure args

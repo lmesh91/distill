@@ -453,6 +453,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     kind, text, leanSpans := pstep.spans, originRelation, nodeIds, nestingDepth := depth
     tactic?, sourceMode, englishSource?, leanSource?, children, hasExpansion
     implicitDetails := pstep.implicitDetails
+    verifiedGivenAdmitted := pstep.admittedDeps
   }
   let appendReason (ui : RichText) (eng : String)
       (citedThm? : Option (Name × String)) (concept? : Option (Name × String)) :
@@ -616,12 +617,7 @@ private def renderEnglishVarGroup (names : Array String) (ty : Expr) (tyStr : St
   let ty ← instantiateMVars ty
   let varsMath := joinRichTextAnd (names.toList.map fun v => #[.math v])
   let singular := names.size == 1
-  if ty.isAppOf `Distill.Set then
-    let noun := if singular then "set" else "sets"
-    let atom ← defAtomText `Distill.Set noun
-    let verb := if singular then " is a " else " are "
-    return varsMath ++ #[.text verb] ++ atom
-  else if ty.isProp then
+  if ty.isProp then
     let phrase := if singular then " is a proposition" else " are propositions"
     return varsMath ++ #[.text phrase]
   else if ty.isConstOf ``Nat then

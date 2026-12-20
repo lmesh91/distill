@@ -32,6 +32,7 @@ export interface StepMeta {
 	expanded: boolean;
 	unresolved: boolean;
 	admitted?: boolean;
+	verifiedGivenAdmitted?: number[];
 	errorMessage?: string;
 	atoms: AtomInfo[];
 }
@@ -204,15 +205,18 @@ class ProofHeadingWidget extends WidgetType {
 
 
 class AdmittedBadgeWidget extends WidgetType {
+	constructor(private readonly label: string = 'Admitted (sorry)', private readonly tip: string = 'This claim failed verification and was admitted as sorry so later steps could be checked.') {
+		super();
+	}
 	toDOM(): HTMLElement {
 		const span = document.createElement('span');
 		span.className = 'cm-distill-admitted-badge';
-		span.textContent = 'Admitted (sorry)';
-		span.title = 'This claim failed verification and was admitted as sorry so later steps could be checked.';
+		span.textContent = this.label;
+		span.title = this.tip;
 		return span;
 	}
-	eq(): boolean {
-		return true;
+	eq(other: AdmittedBadgeWidget): boolean {
+		return other.label === this.label;
 	}
 	ignoreEvent(): boolean {
 		return true;
@@ -376,6 +380,10 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 				if (role.kind === 'step_english') addInlineMath(builder, view, line);
 				if (stepMeta?.admitted) {
 					builder.add(line.to, line.to, Decoration.widget({ widget: new AdmittedBadgeWidget(), side: 1 }));
+				} else if (stepMeta?.verifiedGivenAdmitted && stepMeta.verifiedGivenAdmitted.length > 0) {
+					const nums = stepMeta.verifiedGivenAdmitted;
+					const lbl = nums.length === 1 ? `verified given admitted step ${nums[0]}` : `verified given admitted steps ${nums.join(', ')}`;
+					builder.add(line.to, line.to, Decoration.widget({ widget: new AdmittedBadgeWidget(lbl, 'This step checked only because it relies on an earlier admitted step.'), side: 1 }));
 				}
 				break;
 			}
@@ -390,7 +398,7 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 
 /** Build structured `LivePreviewMeta` directly from a `HybridDocument` and its projected view. */
 export function buildPreviewMeta(
-	hybrid: { declarations: Array<{ title?: string; headerOrigin?: string; englishHeaderLines?: string[] | null; statementRichText?: TextPart[]; steps: Array<{ id: string; origin: string; englishLines?: string[] | null; details: unknown[]; expanded: boolean; unresolved: boolean; admitted?: boolean; errorMessage?: string; richText?: TextPart[] }> }> },
+	hybrid: { declarations: Array<{ title?: string; headerOrigin?: string; englishHeaderLines?: string[] | null; statementRichText?: TextPart[]; steps: Array<{ id: string; origin: string; englishLines?: string[] | null; details: unknown[]; expanded: boolean; unresolved: boolean; admitted?: boolean; verifiedGivenAdmitted?: number[]; errorMessage?: string; richText?: TextPart[] }> }> },
 	proj: { text: string; owners: Array<{ kind: string; declIdx?: number; stepIdx?: number; stepId?: string }> },
 	onToggleExpand?: (stepId: string) => void
 ): LivePreviewMeta {
@@ -437,6 +445,7 @@ export function buildPreviewMeta(
 				expanded: st.expanded,
 				unresolved: st.unresolved,
 				admitted: Boolean(st.admitted),
+				verifiedGivenAdmitted: st.verifiedGivenAdmitted,
 				errorMessage: st.errorMessage,
 				atoms: extractAtomsFromRichText(st.richText)
 			});

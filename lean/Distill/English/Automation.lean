@@ -22,12 +22,71 @@ namespace Distill.English
 
 open Lean Meta Elab Tactic Distill.Core
 
+/-- Map of recovery-admitted `FVarId`s to their 1-based step index in the current proof. -/
+initialize admittedFVarsRef : IO.Ref (Std.HashMap FVarId Nat) ← IO.mkRef {}
+initialize currentStepIdxRef : IO.Ref Nat ← IO.mkRef 0
+initialize inDetailValidationRef : IO.Ref Bool ← IO.mkRef false
+initialize restatedFVarsRef : IO.Ref (Std.HashSet (FVarId × String)) ← IO.mkRef {}
+
+def isAdmittedFVar (fv : FVarId) : IO Bool := do
+  return (← admittedFVarsRef.get).contains fv
+
 /-- Record an expandable implicit step inside Lean's native `InfoTree` via `CustomInfo`. -/
 def recordImplicitDetail (kind summary leanTactic : String) : TacticM Unit := do
   Elab.pushInfoLeaf (.ofCustomInfo {
     stx := ← getRef
     value := Dynamic.mk (ImplicitDetail.mk kind summary leanTactic)
   })
+
+/-- Parse and elaborate a generated Distill English detail sentence against the current proof state
+(in an isolated `saveState`/`restoreState` sandbox). Only emits the detail if it elaborates cleanly. -/
+def recordValidatedEnglishDetail (kind engSentence leanTactic : String)
+    (stateForValidation? : Option Tactic.SavedState := none) : TacticM Unit := do
+  if ← inDetailValidationRef.get then return ()
+  let env ← getEnv
+  let .ok stx := Parser.runParserCategory env `tactic engSentence | return ()
+  let saved ← saveState
+  let savedMsgs ← Core.getMessageLog
+  let savedInfo ← getInfoState
+  let savedAdm ← admittedFVarsRef.get
+  let savedIdx ← currentStepIdxRef.get
+  let savedRestated ← restatedFVarsRef.get
+  inDetailValidationRef.set true
+  let ok ← try
+    Elab.withEnableInfoTree false do
+      if let some st := stateForValidation? then restoreState st
+      Core.setMessageLog {}
+      evalTactic stx
+      let msgs ← Core.getMessageLog
+      pure (!msgs.hasErrors)
+  catch _ =>
+    pure false
+  finally
+    inDetailValidationRef.set false
+    admittedFVarsRef.set savedAdm
+    currentStepIdxRef.set savedIdx
+    restatedFVarsRef.set savedRestated
+    restoreState saved
+    setInfoState savedInfo
+    Core.setMessageLog savedMsgs
+  if ok then
+    recordImplicitDetail kind engSentence leanTactic
+
+/-- Record which admitted step numbers a proof term depends on (if any). -/
+def recordAdmittedDependency (pf : Expr) : TacticM Unit := do
+  let admMap ← admittedFVarsRef.get
+  if admMap.isEmpty then return ()
+  let pf ← instantiateMVars pf
+  let fvs := (Lean.collectFVars {} pf).fvarSet
+  let mut deps : Array Nat := #[]
+  for (fv, stepIdx) in admMap.toList do
+    if fvs.contains fv && !deps.contains stepIdx then
+      deps := deps.push stepIdx
+  if !deps.isEmpty then
+    Elab.pushInfoLeaf (.ofCustomInfo {
+      stx := ← getRef
+      value := Dynamic.mk (AdmittedDependency.mk (deps.qsort (· < ·)))
+    })
 
 /-- Record the exact Lean tactic syntax executed during an English proof step inside Lean's
 native `InfoTree` via `CustomInfo`. -/
@@ -141,13 +200,23 @@ private def matchHypForProp (fvarId : FVarId) (target : Expr) : MetaM (Option Ex
   if decl.isImplementationDetail then return none
   matchExprForProp (mkFVar fvarId) decl.type target 3
 
-/-- Find a single hypothesis in `lctx` matching `target`. -/
-private def findLocalMatch (target : Expr) : MetaM (Option (Expr × Array FVarId)) := do
+/-- Find a single hypothesis in `lctx` matching `target`, preferring:
+(a) direct match over projection/symmetry, and (c) non-admitted over admitted hypotheses.
+Returns `(proof, fvarIds, projectedFromType?)`. -/
+private def findLocalMatch (target : Expr) : MetaM (Option (Expr × Array FVarId × Option Expr)) := do
   let lctx ← getLCtx
-  for decl in lctx.decls.toList.reverse.filterMap id do
-    if !decl.isImplementationDetail then
+  let admMap ← admittedFVarsRef.get
+  let decls := lctx.decls.toList.reverse.filterMap id |>.filter (!·.isImplementationDetail)
+  let nonAdm := decls.filter fun d => !admMap.contains d.fvarId
+  let adm := decls.filter fun d => admMap.contains d.fvarId
+  for group in [nonAdm, adm] do
+    for decl in group do
+      if ← isDefEq decl.type target then
+        return some (mkFVar decl.fvarId, #[decl.fvarId], none)
+  for group in [nonAdm, adm] do
+    for decl in group do
       if let some pf ← matchHypForProp decl.fvarId target then
-        return some (pf, #[decl.fvarId])
+        return some (pf, #[decl.fvarId], some decl.type)
   return none
 
 
@@ -276,7 +345,63 @@ private def runFirstRecordedCloser (allowGrind : Bool) : TacticM String := do
 /-- Bounded, domain-agnostic closer leaning on Lean's native tactics and returning BOTH the
 proof `Expr` and the exact Lean tactic script that closed the goal (`none` when a clean direct
 proof term was synthesized by `tryDirectProof`). -/
-private def runDeterministicCloser (factExprs : Array Expr) (reason : ResolvedReason)
+private def joinEnglishProps (ps : List String) : String :=
+  match ps with
+  | [] => ""
+  | [a] => a
+  | [a, b] => s!"{a} and {b}"
+  | xs => String.intercalate ", " xs.dropLast ++ s!", and {xs.getLast!}"
+
+private def inferConceptPhrase? (env : Environment) (exprs : Array Expr) (consts : Array Name := #[]) : Option String := Id.run do
+  let mut allC := consts
+  for e in exprs do allC := allC ++ e.getUsedConstants
+  for c in allC do
+    if let some e := findByDecl? env c then
+      let isTypeCtor := match env.find? c with
+        | some ci =>
+          let rec endsInSort : Expr → Bool | .sort _ => true | .forallE _ _ b _ => endsInSort b | _ => false
+          endsInSort ci.type
+        | none => false
+      if e.kind == .definition && !isTypeCtor then return some e.phrase
+  for c in allC do
+    if let some (_, phrase) := findDeclByUnfoldHead? env c then return some phrase
+  return none
+
+private def formatDerivedDetailEnglish (usedProps : Array String) (claimStr : String)
+    (concept? : Option String) (isHave : Bool := true) : String :=
+  let head := if isHave then s!"we have that {claimStr}" else claimStr
+  let body :=
+    if usedProps.isEmpty then
+      if isHave then s!"We have that {claimStr}" else s!"Therefore, {claimStr}"
+    else s!"Since {joinEnglishProps usedProps.toList}, {head}"
+  match concept? with
+  | some c => s!"{body} by the definition of {c}."
+  | none => s!"{body}."
+
+private def usedPropStrings (pf : Expr) : MetaM (Array String × Array Expr) := do
+  let usedFvs := exprFVarIds (← instantiateMVars pf)
+  let lctx ← getLCtx
+  let mut strs : Array String := #[]
+  let mut tys : Array Expr := #[]
+  for ld in lctx.decls.toList.filterMap id do
+    if !ld.isImplementationDetail && usedFvs.contains ld.fvarId then
+      if (← try isProp ld.type catch _ => pure false) then
+        let pStr ← try ppExprOneLine ld.type catch _ => pure ""
+        if !pStr.isEmpty && !strs.contains pStr then
+          strs := strs.push pStr; tys := tys.push ld.type
+  return (strs, tys)
+
+private def clearAdmittedHyps (mvarId : MVarId) : MetaM MVarId := do
+  let admMap ← admittedFVarsRef.get
+  if admMap.isEmpty then return mvarId
+  let lctx ← mvarId.withContext getLCtx
+  let mut g := mvarId
+  for d in lctx.decls.toList.reverse.filterMap id do
+    if !d.isImplementationDetail && admMap.contains d.fvarId then
+      try g ← g.clear d.fvarId catch _ => pure ()
+  return g
+
+private def runDeterministicCloserCore (factExprs : Array Expr) (reason : ResolvedReason)
     (mvarId : MVarId) : TacticM (Expr × Option String) := do
   let savedGoals ← getGoals
   setGoals [mvarId]
@@ -289,11 +414,13 @@ private def runDeterministicCloser (factExprs : Array Expr) (reason : ResolvedRe
         setGoals savedGoals
         return (pf, none)
 
-    -- Strategy 2: Direct 1-step proof combining cited facts + ambient Prop hypotheses
+    -- Strategy 2: Direct 1-step proof combining cited facts + ambient Prop hypotheses (non-admitted first)
     let lctxAll ← mvarId.withContext getLCtx
+    let admMap ← admittedFVarsRef.get
     let mut allFactExprs := factExprs
-    for decl in lctxAll.decls.toList.reverse.filterMap id do
-      if !decl.isImplementationDetail then
+    let ambientDecls := lctxAll.decls.toList.reverse.filterMap id |>.filter (!·.isImplementationDetail)
+    for group in [ambientDecls.filter (fun d => !admMap.contains d.fvarId), ambientDecls.filter (fun d => admMap.contains d.fvarId)] do
+      for decl in group do
         if ← mvarId.withContext (isProp decl.type) then
           let fv := mkFVar decl.fvarId
           if !allFactExprs.contains fv then
@@ -430,9 +557,6 @@ private def runDeterministicCloser (factExprs : Array Expr) (reason : ResolvedRe
             if !recordedParts.contains dsimpStr then
               recordedParts := recordedParts.push dsimpStr
           recordedParts := recordedParts.push closedBy
-          recordImplicitDetail "close"
-            "Unfold registered definitions and close step via bounded Lean automation."
-            closedBy
           closed := true
         catch _ =>
           restoreState s
@@ -488,7 +612,7 @@ private def runDeterministicCloser (factExprs : Array Expr) (reason : ResolvedRe
               catch _ =>
                 restoreState sExt
         if !closed then
-          throwError "this claim does not follow from the current facts"
+          throwError "Distill could not verify this step from the current context; try adding a reason or an intermediate step"
 
     let pf ← instantiateMVars (.mvar mvarId)
     if pf.hasExprMVar || pf.hasSorry then
@@ -652,6 +776,23 @@ where
       return false
   termination_by fuel
 
+/-- Bounded closer enforcing fact preference: tries non-admitted hypotheses first,
+falling back to admitted hypotheses only if nothing else works. -/
+private def runDeterministicCloser (factExprs : Array Expr) (reason : ResolvedReason)
+    (mvarId : MVarId) : TacticM (Expr × Option String) := do
+  let admMap ← admittedFVarsRef.get
+  let citedUsesAdm := factExprs.any fun fe =>
+    let fvs := exprFVarIds fe
+    admMap.toList.any fun (fv, _) => fvs.contains fv
+  if !admMap.isEmpty && !citedUsesAdm then
+    let saved ← saveState
+    try
+      let gNoAdm ← clearAdmittedHyps mvarId
+      return ← runDeterministicCloserCore factExprs reason gNoAdm
+    catch _ =>
+      restoreState saved
+  runDeterministicCloserCore factExprs reason mvarId
+
 /-- Format the recorded Lean tactic for a proved claim `pf`:
 - If `recordedTac?` is `none` and `pf` formats cleanly, returns `Sum.inl termStr` (usable as `exact termStr` or `:= termStr`).
 - Otherwise returns `Sum.inr tacStr` (usable as `tacStr` or `:= by tacStr`). -/
@@ -670,38 +811,20 @@ private def finalizeRecordedProof (pf : Expr) (recordedTac? : Option String) :
 and returning `(proofExpr, Sum.inl termStr | Sum.inr tacticStr)` recording what actually ran. -/
 def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason : ResolvedReason) :
     TacticM (Expr × Sum String String) := withMainContext do
+  let stateBefore ← saveState
   if facts.isEmpty then
     let mvar ← mkFreshExprSyntheticOpaqueMVar claimType
     let (pf, recTac?) ← runDeterministicCloser #[] reason mvar.mvarId!
     auditReason claimType facts reason pf
+    recordAdmittedDependency pf
     if reason == .none then
-      let usedFvs := exprFVarIds pf
-      let lctx ← getLCtx
-      let mut hypStrs : Array String := #[]
-      for ld in lctx.decls.toList.filterMap id do
-        if !ld.isImplementationDetail && usedFvs.contains ld.fvarId then
-          if (← try isProp ld.type catch _ => pure false) then
-            let pFmt ← try ppExpr (← instantiateMVars ld.type) catch _ => pure (format "")
-            let pStr := (pFmt.pretty 120).replace "\n" " "
-            if !pStr.isEmpty && !hypStrs.contains pStr then
-              hypStrs := hypStrs.push pStr
-      let claimFmt ← try ppExpr (← instantiateMVars claimType) catch _ => pure (format "")
-      let claimStr := (claimFmt.pretty 120).replace "\n" " "
-      let pfFmt ← try ppExpr pf catch _ => pure (format "assumption")
-      let pfStr := (pfFmt.pretty 120).replace "\n" " "
-      let isActualRefl := pf.isAppOf ``Eq.refl || pf.isAppOf ``rfl
-      let summary :=
-        if hypStrs.isEmpty then
-          if isActualRefl then s!"By reflexivity, {claimStr}."
-          else s!"It follows directly that {claimStr}."
-        else
-          let joined :=
-            match hypStrs.toList with
-            | [a] => a
-            | [a, b] => s!"{a} and {b}"
-            | xs => String.intercalate ", " xs.dropLast ++ s!", and {xs.getLast!}"
-          s!"Since {joined}, {claimStr}."
-      recordImplicitDetail "justification" summary s!"exact {pfStr}"
+      let (hypStrs, hypTys) ← usedPropStrings pf
+      let claimStr ← try ppExprOneLine claimType catch _ => pure ""
+      let pfStr ← try formatCleanProofTerm pf catch _ => pure "assumption"
+      let concept? := inferConceptPhrase? (← getEnv) (hypTys.push claimType) pf.getUsedConstants
+      if !hypStrs.isEmpty && !claimStr.isEmpty then
+        let engDetail := formatDerivedDetailEnglish hypStrs claimStr concept? (isHave := true)
+        recordValidatedEnglishDetail "justification" engDetail s!"have : {claimStr} := {pfStr}" (some stateBefore)
     let rec ← finalizeRecordedProof pf recTac?
     return (pf, rec)
   let wrappedType := facts.reverse.foldl (init := claimType) fun acc f =>
@@ -746,6 +869,7 @@ def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason 
   if finalPf.hasExprMVar || finalPf.hasSorry then
     throwError "proof step left unresolved goals"
   auditReason claimType facts reason pfInner
+  recordAdmittedDependency finalPf
   let rec ← finalizeRecordedProof finalPf recTac?
   return (finalPf, rec)
 where
@@ -781,6 +905,7 @@ where
 /-- Resolve a cited fact `stx` in the current goal's local context, falling back to
 bounded automation over the current context when the fact is not syntactically present. -/
 def resolveCitedFact (stx : Syntax) : TacticM ResolvedFact := withMainContext do
+  let stateBefore ← saveState
   let prop ← Term.elabTermEnsuringType stx (some (mkSort Level.zero))
   let mut matched? ← findLocalMatch prop
   if matched?.isNone then
@@ -788,22 +913,38 @@ def resolveCitedFact (stx : Syntax) : TacticM ResolvedFact := withMainContext do
     try
       let propWhnf ← whnf prop
       if propWhnf.isAppOfArity ``And 2 then
-        if let some (pfL, fvsL) ← findLocalMatch propWhnf.appFn!.appArg! then
-          if let some (pfR, fvsR) ← findLocalMatch propWhnf.appArg! then
+        if let some (pfL, fvsL, _) ← findLocalMatch propWhnf.appFn!.appArg! then
+          if let some (pfR, fvsR, _) ← findLocalMatch propWhnf.appArg! then
             let conj ← mkAppM ``And.intro #[pfL, pfR]
             if ← isDefEq (← inferType conj) prop then
-              matched? := some (conj, fvsL ++ fvsR)
+              matched? := some (conj, fvsL ++ fvsR, none)
     catch _ => restoreState s
   Term.synthesizeSyntheticMVarsNoPostponing
   let prop ← instantiateMVars prop
-  if let some (pf, fvs) := matched? then
-    return { stx, prop, proof := (← instantiateMVars pf), fvarIds := fvs }
+  if let some (pf, fvs, projSrc?) := matched? then
+    let pf ← instantiateMVars pf
+    if let some srcTy := projSrc? then
+      let srcStr ← try ppExprOneLine srcTy catch _ => pure ""
+      let propStr ← try ppExprOneLine prop catch _ => pure ""
+      let pfStr ← try formatCleanProofTerm pf catch _ => pure "assumption"
+      let concept? := inferConceptPhrase? (← getEnv) #[srcTy, prop] pf.getUsedConstants
+      if !srcStr.isEmpty && !propStr.isEmpty then
+        let engDetail := formatDerivedDetailEnglish #[srcStr] propStr concept? (isHave := true)
+        recordValidatedEnglishDetail "projection" engDetail s!"have : {propStr} := {pfStr}" (some stateBefore)
+    return { stx, prop, proof := pf, fvarIds := fvs }
   let s ← saveState
   try
     let m ← mkFreshExprSyntheticOpaqueMVar prop
     let (pf, _) ← runDeterministicCloser #[] .none m.mvarId!
     let pf ← instantiateMVars pf
     if !pf.hasExprMVar && !pf.hasSorry then
+      let (hypStrs, hypTys) ← usedPropStrings pf
+      let propStr ← try ppExprOneLine prop catch _ => pure ""
+      let pfStr ← try formatCleanProofTerm pf catch _ => pure "assumption"
+      let concept? := inferConceptPhrase? (← getEnv) (hypTys.push prop) pf.getUsedConstants
+      if !propStr.isEmpty then
+        let engDetail := formatDerivedDetailEnglish hypStrs propStr concept? (isHave := true)
+        recordValidatedEnglishDetail "inferred_fact" engDetail s!"have : {propStr} := {pfStr}" (some stateBefore)
       return { stx, prop, proof := pf, fvarIds := #[] }
     restoreState s
   catch _ => restoreState s

@@ -371,8 +371,10 @@ theorem r6_unj_bad {α : Type} {A B : Set α} : A ⊆ A ∩ B := by
   if !unjBadMsgs.hasErrors then
     throwError "FAIL R6.1 unjustified invalid claim was accepted!"
   let unjBadStrs ← unjBadMsgs.toList.mapM (·.toString)
-  if !unjBadStrs.any (fun s => hasSub s "does not follow from the current facts") then
-    throwError s!"FAIL R6.1 expected 'does not follow from the current facts', got: {unjBadStrs}"
+  if !unjBadStrs.any (fun s => hasSub s "Distill could not verify this step") then
+    throwError s!"FAIL R6.1 expected honest 'Distill could not verify this step' message, got: {unjBadStrs}"
+  if unjBadStrs.any (fun s => hasSub s "does not follow") then
+    throwError s!"FAIL R6.1 must NEVER say 'does not follow', got: {unjBadStrs}"
   if unjBadStrs.any (fun s => hasSub s "needs a justification") then
     throwError s!"FAIL R6.1 old 'needs a justification' message still emitted: {unjBadStrs}"
 
@@ -571,6 +573,161 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
       let dbg := decl.steps.map (fun st => (st.admitted, st.leanSource?.getD ""))
       throwError s!"FAIL R9.4 expected admitted intro step with ':= by sorry -- admitted', got: {dbg}"
 
-  IO.println "ADVERSARIAL SOUNDNESS REGRESSION PASSED: all false claims rejected and Round 1 + Round 2 + Round 3 regressions verified!"
+  IO.println "ADVERSARIAL SOUNDNESS REGRESSION (Rounds 1-9) PASSED!"
+
+#eval show CommandElabM Unit from do
+  let env ← getEnv
+  let hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
+  let elabAndInspect (src : String) (fname : String) : CommandElabM (DocumentInspection × MessageLog) := do
+    let inputCtx := Parser.mkInputContext src fname
+    let cmdState := { Command.mkState env {} {} with infoState := { enabled := true } }
+    let s ← liftIO <| IO.processCommands inputCtx {} cmdState
+    let doc ← liftIO <| Distill.inspectTrees s.commandState.infoState.trees.toArray
+    return (doc, s.commandState.messages)
+
+  -- === Constitutional Audit Regression Checks (AF.1 - AF.6) ===
+  -- AF.1 (1.1, 7.1): Disallowed axioms (direct & transitive) MUST block verification
+  let axSrc := String.intercalate "\n" [
+    "axiom af_fake_magic : ∀ P : Prop, P",
+    "theorem af_evil_thm : 1 = 2 := af_fake_magic (1 = 2)",
+    "theorem af_transitive_evil : False := by cases af_evil_thm"
+  ]
+  let (axInsp, _) ← elabAndInspect axSrc "af1_axioms.lean"
+  for d in axInsp.declarations do
+    if d.verification.status == .verified then
+      throwError s!"FAIL AF.1 disallowed-axiom decl '{d.declName}' was marked verified!"
+    if !d.verification.hasDisallowedAxiom then
+      throwError s!"FAIL AF.1 decl '{d.declName}' missing hasDisallowedAxiom=true"
+
+  -- AF.2a (1.2): Round 9 case MUST use non-admitted h3, NOT hadm1.left
+  let r9CaseSrc := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "theorem af2_pref {α : Type} (A B C : Set α) (h1 : C ⊆ A) (h2 : C ⊆ B) : C ⊆ A ∩ B := by",
+    "  Let x ∈ C.",
+    "  Because C ⊆ A and x ∈ C, we have that x ∈ A by the definition of subset.",
+    "  Then x ∈ A \\ B.",
+    "  Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection."
+  ]
+  let (r9CaseInsp, _) ← elabAndInspect r9CaseSrc "af2_pref.lean"
+  if let some decl := r9CaseInsp.declarations[0]? then
+    if let some lastStep := decl.steps.back? then
+      let leanSrc := lastStep.leanSource?.getD ""
+      if hasSub leanSrc "hadm1" then
+        throwError s!"FAIL AF.2a final step used admitted hadm1 instead of h3: {leanSrc}"
+      if !lastStep.verifiedGivenAdmitted.isEmpty then
+        throwError s!"FAIL AF.2a final step should not depend on admitted step, got: {lastStep.verifiedGivenAdmitted}"
+
+  -- AF.2b (1.2): Step that genuinely depends on an admitted hypothesis is visibly marked verifiedGivenAdmitted = #[1]
+  let depAdmSrc := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "theorem af2_dep (P : Prop) : P := by",
+    "  We have that False.",
+    "  Thus P."
+  ]
+  let (depAdmInsp, _) ← elabAndInspect depAdmSrc "af2_dep.lean"
+  if let some decl := depAdmInsp.declarations[0]? then
+    if decl.verification.status == .verified then
+      throwError "FAIL AF.2b proof with admitted False must NEVER be verified"
+    if let some lastStep := decl.steps.back? then
+      if !lastStep.verifiedGivenAdmitted.contains 1 then
+        throwError s!"FAIL AF.2b expected verifiedGivenAdmitted to contain step 1, got: {lastStep.verifiedGivenAdmitted}"
+
+  -- AF.3 (1.3, 1.4, G.1): Inferred cited fact emits validated Distill-grammar English detail
+  let detSrc := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "theorem af3_det {α : Type} (A B : Set α) (h : A ⊆ B) : A ⊆ B := by",
+    "  Let x ∈ A.",
+    "  Because x ∈ B, we have that x ∈ B."
+  ]
+  let (detInsp, detMsgs) ← elabAndInspect detSrc "af3_det.lean"
+  if detMsgs.hasErrors then
+    let es ← detMsgs.toList.mapM (·.toString)
+    throwError s!"FAIL AF.3 derivable cited fact should succeed, got: {es}"
+  if let some decl := detInsp.declarations[0]? then
+    let hasEngDetail := decl.steps.any fun st =>
+      st.implicitDetails.any fun d => hasSub d.summary "Since " && hasSub d.summary "x ∈ B"
+    if !hasEngDetail then
+      let dbg := decl.steps.map fun st => st.implicitDetails.map (·.summary)
+      throwError s!"FAIL AF.3 expected validated English detail for inferred cited fact, got: {dbg}"
+
+  -- AF.4 (2.1): Wrong restatement names available assumptions; duplicate Assume emits warning
+  let restateErrSrc := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "theorem af4_err (P Q R : Prop) : P → Q → P := by",
+    "  Assume R.",
+    "  Since P, P."
+  ]
+  let (_, reMsgs) ← elabAndInspect restateErrSrc "af4_err.lean"
+  let reStrs ← reMsgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
+  if !reStrs.any (fun s => hasSub s "no matching assumption" && hasSub s "available assumptions") then
+    throwError s!"FAIL AF.4a expected accurate restatement error listing context, got: {reStrs}"
+  let dupAssumeSrc := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "theorem af4_dup (P Q : Prop) : P → Q → P := by",
+    "  Assume P.",
+    "  Assume P.",
+    "  Since P, P."
+  ]
+  let (_, dupMsgs) ← elabAndInspect dupAssumeSrc "af4_dup.lean"
+  let dupWarns ← dupMsgs.toList.filter (·.severity == .warning) |>.mapM (·.toString)
+  if !dupWarns.any (fun s => hasSub s "already introduced") then
+    throwError s!"FAIL AF.4b duplicate Assume must emit warning, got: {dupWarns}"
+
+  -- AF.6 (5.1): Custom container with Membership instance works without hardcoded Distill.Set
+  let customMemSrc := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "structure MyBag (α : Type) where pred : α → Prop",
+    "instance {α : Type} : Membership α (MyBag α) where mem b x := b.pred x",
+    "example : ∀ (B : MyBag Nat) (x : Nat), x ∈ B → x ∈ B := by",
+    "  Let x : Nat.",
+    "  Assume x ∈ B.",
+    "  Since x ∈ B, x ∈ B."
+  ]
+  let (_, cmMsgs) ← elabAndInspect customMemSrc "af6_mem.lean"
+  let cmErrs := cmMsgs.toList.filter (·.severity == .error)
+  if !cmErrs.isEmpty then
+    let es ← cmErrs.mapM (·.toString)
+    throwError s!"FAIL AF.6 custom Membership container failed: {es}"
+
+  -- AF.1b: Standalone unused axiom in a file MUST be extracted with hasDisallowedAxiom=true and block verification
+  let standaloneAxSrc := String.intercalate "\n" [
+    "axiom af_standalone_smuggled : False",
+    "theorem af_innocent_thm : True := trivial"
+  ]
+  let (stAxInsp, _) ← elabAndInspect standaloneAxSrc "af1b_standalone_ax.lean"
+  let hasSmuggled := stAxInsp.declarations.any fun d =>
+    d.declName == "af_standalone_smuggled" && d.verification.hasDisallowedAxiom && d.verification.status != .verified
+  if !hasSmuggled then
+    let dbg := stAxInsp.declarations.map fun d => (d.declName, d.verification.status, d.verification.hasDisallowedAxiom)
+    throwError s!"FAIL AF.1b standalone unused axiom must be extracted as unverified, got: {repr dbg}"
+
+  -- AF.2c: Detail validation must NOT shift currentStepIdxRef for subsequent admitted steps
+  let shiftSrc := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "theorem af2c_no_shift (P Q : Prop) (hP : P) : Q ∧ P := by",
+    "  We have that P.",
+    "  We have that Q.",
+    "  Since Q and P, Q ∧ P."
+  ]
+  let (shiftInsp, _) ← elabAndInspect shiftSrc "af2c_no_shift.lean"
+  if let some decl := shiftInsp.declarations[0]? then
+    if let some lastStep := decl.steps.back? then
+      if lastStep.verifiedGivenAdmitted != #[2] then
+        throwError s!"FAIL AF.2c expected verifiedGivenAdmitted = #[2] (not shifted by step 1 detail), got: {lastStep.verifiedGivenAdmitted}"
+
+  -- AF.4c: Restating distinct conjuncts of `h : P ∧ Q` must NOT emit a false duplicate warning
+  let conjRestateSrc := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "theorem af4c_conj (P Q : Prop) (h : P ∧ Q) : P ∧ Q := by",
+    "  Suppose P.",
+    "  Suppose Q.",
+    "  Since P and Q, P ∧ Q."
+  ]
+  let (_, conjMsgs) ← elabAndInspect conjRestateSrc "af4c_conj.lean"
+  let conjWarns ← conjMsgs.toList.filter (·.severity == .warning) |>.mapM (·.toString)
+  if !conjWarns.isEmpty then
+    throwError s!"FAIL AF.4c distinct conjunct restatement should not warn, got: {conjWarns}"
+
+  IO.println "ADVERSARIAL SOUNDNESS REGRESSION PASSED (Rounds 1-10 + Constitutional Audit Fixes AF.1-AF.6)!" 
 
 end Distill.Tests.AdversarialRegression
