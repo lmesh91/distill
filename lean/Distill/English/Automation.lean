@@ -277,23 +277,6 @@ private def findLocalMatch (target : Expr) : MetaM (Option (Expr × Array FVarId
   return none
 
 
-/-- Resolve a phrase via `Distill.Core.Registry` first, then Lean's environment,
-recording hover info in `InfoTree`. Completely domain-agnostic. -/
-def resolvePhraseDecl (stx : Syntax) (phrase : String) : TacticM (Name × ConceptKind) := do
-  let env ← getEnv
-  if let some entry := findByPhrase? env phrase then
-    addConstInfo stx entry.declName
-    return (entry.declName, entry.kind)
-  let trimmed := phrase.trimAscii.toString
-  if !trimmed.contains ' ' then
-    let nm := trimmed.toName
-    try
-      let resolved ← resolveGlobalConstNoOverload (mkIdent nm)
-      addConstInfo stx resolved
-      return (resolved, ← classifyDeclKindM resolved)
-    catch _ => pure ()
-  throwErrorAt stx "unknown Distill concept or theorem '{phrase}'"
-
 /-- Resolve a reason phrase to a `ResolvedReason`: checks `@[distill_name]` and Lean constants. -/
 def resolveReasonPhrase (stx : Syntax) (phrase : String) (isDef : Bool) : TacticM ResolvedReason := do
   let env ← getEnv
@@ -324,10 +307,6 @@ def resolveReasonPhrase (stx : Syntax) (phrase : String) (isDef : Bool) : Tactic
 private def expandUnfoldNames (env : Environment) (declName : Name) : List Name :=
   let aliases := (getUnfoldAliases env declName).toList
   (aliases ++ [declName]).eraseDups
-
-/-- Heads used for relevance auditing of cited reasons (domain-agnostic). -/
-private def associatedHeads (env : Environment) (declName : Name) : Array Name :=
-  #[declName] ++ getUnfoldAliases env declName
 
 /-- Collect all registered `@[distill_unfold]` heads + registered definition names for domain-agnostic
 `dsimp`, returning `(newGoal, unfoldNamesUsed)` so the exact `dsimp only [...] at *` can be recorded
@@ -455,21 +434,6 @@ def isDefUsedInProof (declName : Name) (pf : Expr) (claimType : Expr) : MetaM Bo
       pure (!ok)
     catch _ =>
       pure true
-
-def inferConceptPhrase? (env : Environment) (exprs : Array Expr) (consts : Array Name := #[]) : Option String := Id.run do
-  let mut allC := consts
-  for e in exprs do allC := allC ++ e.getUsedConstants
-  for c in allC do
-    if let some e := findByDecl? env c then
-      let isTypeCtor := match env.find? c with
-        | some ci =>
-          let rec endsInSort : Expr → Bool | .sort _ => true | .forallE _ _ b _ => endsInSort b | _ => false
-          endsInSort ci.type
-        | none => false
-      if e.kind == .definition && !isTypeCtor then return some e.phrase
-  for c in allC do
-    if let some (_, phrase) := findDeclByUnfoldHead? env c then return some phrase
-  return none
 
 /-- Infer the actual reason (theorem or actually-unfolded definition) used by `pf : claimType`.
 Returns `some (phrase, true)` for a definition (`by the definition of <phrase>`) or

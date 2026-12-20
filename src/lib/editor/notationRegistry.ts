@@ -91,10 +91,6 @@ export function setActiveMathSpans(spans: MathSpan[] | null | undefined): void {
 	registryVersion++;
 }
 
-export function getActiveNotations(): NotationEntry[] {
-	return activeNotations;
-}
-
 export function getNotationRegistryVersion(): number {
 	return registryVersion;
 }

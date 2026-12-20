@@ -453,22 +453,6 @@ private partial def introLeadingAmbientBinders : TacticM Unit := do
 private def introLeadingBindersAndArrows : TacticM Unit := do
   introLeadingAmbientBinders; introLeadingPropArrows
 
-/-- Check whether `expected` already holds as a local hypothesis (or a conjunct of one). -/
-private partial def matchExprInHyp (hypTy expected : Expr) : MetaM Bool := do
-  if ← isDefEq hypTy expected then return true
-  let hw ← whnf hypTy
-  if hw.isAppOfArity ``And 2 then
-    if ← matchExprInHyp hw.appFn!.appArg! expected then return true
-    return ← matchExprInHyp hw.appArg! expected
-  return false
-
-private def hasFactInContext (expected : Expr) : TacticM Bool := withMainContext do
-  let lctx ← getLCtx
-  for d in lctx.decls.toList.reverse.filterMap id do
-    if !d.isImplementationDetail then
-      if ← matchExprInHyp d.type expected then return true
-  return false
-
 /-- Shared membership introduction helper (`Let x ∈ C.`, `Let x be an arbitrary element of C.`, etc.).
 Handles both introducing a new element from a `∀ x, x ∈ S → ...` goal AND unpacking an existing
 `∃ x, x ∈ S` hypothesis when `Fix such a witness x ∈ A` is used. -/

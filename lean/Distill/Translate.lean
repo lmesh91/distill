@@ -203,14 +203,6 @@ def extractMathSpans (tree : InfoTree) : IO (Array MathSpan) := do
 structure InspectParams where
   deriving FromJson, ToJson
 
-def inspectTree (tree : InfoTree) (hasErrors : Bool := false) :
-    IO (Array InteractiveDecl × Array SemanticToken × Array LineTranslation) := do
-  let tokens ← try extractSemanticTokens tree catch _ => pure #[]
-  let res ← informalizeTree tree (hasErrors := hasErrors)
-  let decls := res.map (·.1)
-  let lines := res.flatMap (·.2.1)
-  return (decls, tokens, lines)
-
 def inspectTreesWithStatus (entries : Array (InfoTree × Bool)) : IO DocumentInspection := do
   let mut tokens : Array SemanticToken := #[]
   let mut mathSpans : Array MathSpan := #[]

@@ -93,25 +93,6 @@ instance : FromJson TextPart := ⟨textPartFromJson?⟩
 
 abbrev RichText := Array TextPart
 
-namespace RichText
-
-def plain (s : String) : RichText := #[.text s]
-def math (s : String) : RichText := #[.math s]
-def code (s : String) : RichText := #[.code s]
-def atom (info : AtomInfo) (children : RichText) : RichText := #[.atom info children]
-
-/-- Flatten `RichText` to plain text / markup for logging, testing, and hashing. -/
-partial def toPlainString (rt : RichText) : String :=
-  String.join (rt.toList.map partToStr)
-where
-  partToStr : TextPart → String
-    | .text s => s
-    | .math s => s!"${s}$"
-    | .code s => s!"`{s}`"
-    | .atom _ children => String.join (children.toList.map partToStr)
-
-end RichText
-
 /-! ## Source Spans, Provenance & Structural Identities -/
 
 /-- 0-based line/character range for RPC wire serialization. -/

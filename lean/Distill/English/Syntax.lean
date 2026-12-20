@@ -122,67 +122,6 @@ private partial def findSentenceDotPos (input : String) (startPos endPos : Strin
 
 /-! ### Grammar-Derived Parse Error Suggestions -/
 
-/-- Render a live `Lean.ParserDescr` expression from `c.env` into a concise human-readable
-syntax template (e.g. `Let <ident> ∈ <term>`, `Suppose [that] <prop>`). -/
-private partial def renderParserDescr (e : Expr) (fuel : Nat := 40) : String :=
-  if fuel == 0 then "" else
-  let fn := e.getAppFn.constName
-  let args := e.getAppArgs
-  let strLit (a : Expr) : String :=
-    match a with
-    | .lit (.strVal s) => s.trimAscii.toString
-    | _ => ""
-  let nameStr (a : Expr) : String :=
-    match a with
-    | .app (.const ``Name.mkStr1 _) (.lit (.strVal s)) => s
-    | _ => ""
-  match fn with
-  | ``ParserDescr.node => if args.size >= 3 then renderParserDescr args[2]! (fuel - 1) else ""
-  | ``ParserDescr.trailingNode => if args.size >= 4 then renderParserDescr args[3]! (fuel - 1) else ""
-  | ``ParserDescr.symbol => if args.size >= 1 then strLit args[0]! else ""
-  | ``ParserDescr.nonReservedSymbol => if args.size >= 1 then strLit args[0]! else ""
-  | ``ParserDescr.cat =>
-    if args.size >= 1 then
-      let s := nameStr args[0]!
-      if s.isEmpty then "<expr>"
-      else
-        let short := s.replace "distill_" ""
-        s!"<{short}>"
-    else "<expr>"
-  | ``ParserDescr.const =>
-    if args.size >= 1 then
-      let s := nameStr args[0]!
-      if s.isEmpty then "" else s!"<{s}>"
-    else ""
-  | ``ParserDescr.binary =>
-    if args.size >= 3 then
-      let kind := nameStr args[0]!
-      if kind == "andthen" then
-        let l := renderParserDescr args[1]! (fuel - 1)
-        let r := renderParserDescr args[2]! (fuel - 1)
-        if l.isEmpty then r else if r.isEmpty then l else s!"{l} {r}"
-      else if kind == "orelse" then
-        let l := renderParserDescr args[1]! (fuel - 1)
-        let r := renderParserDescr args[2]! (fuel - 1)
-        if l.isEmpty then r
-        else if r.isEmpty then l
-        else if l.length <= 16 && r.length <= 16 && (l.splitOn "/").length < 2 then s!"{l}/{r}"
-        else l
-      else
-        renderParserDescr args[1]! (fuel - 1)
-    else ""
-  | ``ParserDescr.unary =>
-    if args.size >= 2 then
-      let kind := nameStr args[0]!
-      if kind == "lookahead" || kind == "notFollowedBy" then ""
-      else
-        let inner := renderParserDescr args[1]! (fuel - 1)
-        if kind == "optional" then if inner.isEmpty then "" else s!"[{inner}]"
-        else if kind == "many" || kind == "many1" then if inner.isEmpty then "" else s!"{inner}..."
-        else inner
-    else ""
-  | _ => ""
-
 /-- Human-readable supported English sentence forms for parse error suggestions. -/
 private def collectGrammarForms (_env : Environment) : Array (String × String) := #[
   ("let", "Let x ∈ A."),

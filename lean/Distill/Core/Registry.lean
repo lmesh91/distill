@@ -105,10 +105,6 @@ def findByPhrase? (env : Environment) (phrase : String) : Option NameEntry :=
 def findByDecl? (env : Environment) (declName : Name) : Option NameEntry :=
   (nameRegistryExt.getState env).byDecl[declName]?
 
-/-- Return all lemmas registered with `@[distill_lemma]`. -/
-def getDistillLemmas (env : Environment) : Array Name :=
-  lemmaRegistryExt.getState env
-
 /-- Return all domain extensionality/splitting lemmas registered with `@[distill_ext]`. -/
 def getDistillExtLemmas (env : Environment) : Array Name :=
   extRegistryExt.getState env
@@ -145,15 +141,6 @@ def classifyDeclKindM (declName : Name) : CoreM ConceptKind := do
     let isP ← try Meta.MetaM.run' (Meta.isProp info.type) catch _ => pure false
     if isP then return .theorem else return .definition
   | _ => return .definition
-
-/-- Pure fallback classification when `CoreM` is unavailable. -/
-def classifyDeclKind (env : Environment) (declName : Name) : ConceptKind :=
-  match env.find? declName with
-  | some (.thmInfo _) => .theorem
-  | some (.inductInfo _) => .type
-  | some (.defnInfo info) =>
-    if info.type.isSort then .type else .definition
-  | _ => .definition
 
 /-- Register a `distill_name` entry, throwing an error if the phrase (or optional plural)
 is already registered for a different declaration in the current environment. -/
