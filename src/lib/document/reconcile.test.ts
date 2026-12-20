@@ -410,3 +410,118 @@ test('Iter6 F10: stale english-header inspection must NOT overwrite a replaced p
 	assert.ok(!leanText.includes('subset_property_of_intersection'), 'stale preset overwrote fresh Lean buffer:\n' + leanText);
 	assert.ok(leanText.includes('def MySet'), 'fresh Lean def was lost:\n' + leanText);
 });
+
+test('S2 F3: parent have step with nested gap child is marked admitted', () => {
+	const raw = [
+		'theorem t (P Q : Prop) (hq : Q) : P ∧ Q := by',
+		'  have hp : P := by',
+		'    sorry',
+		'  exact ⟨hp, hq⟩'
+	].join('\n');
+	const doc0 = parseHybridDocument(raw);
+	const fakeInspection: any = {
+		schemaVersion: 2,
+		semanticTokens: [],
+		lines: [],
+		declarations: [
+			{
+				id: 'decl:t',
+				declName: 't',
+				role: 'theorem',
+				headerOrigin: 'lean',
+				isTermProof: false,
+				span: { startLine: 0, startChar: 0, endLine: 3, endChar: 16 },
+				headerSpan: { startLine: 0, startChar: 0, endLine: 0, endChar: 45 },
+				bodySpan: { startLine: 1, startChar: 2, endLine: 3, endChar: 16 },
+				englishHeader: 'distill theorem t\n  Then P ∧ Q.',
+				leanHeader: 'theorem t (P Q : Prop) (hq : Q) : P ∧ Q := by',
+				verification: { status: 'sorry', statementVerified: true, proofVerified: false, hasSorry: true, hasGaps: true, skippedPasses: [] },
+				steps: [
+					{
+						id: 's0',
+						kind: 'have',
+						sourceMode: 'lean',
+						englishSource: 'We claim that P.',
+						leanSource: 'have hp : P := by\n    sorry',
+						leanSpans: [{ startLine: 1, startChar: 2, endLine: 2, endChar: 9 }],
+						children: [
+							{
+								id: 's0.0',
+								kind: 'gap',
+								sourceMode: 'lean',
+								englishSource: 'Proof omitted.',
+								leanSource: 'sorry',
+								leanSpans: [{ startLine: 2, startChar: 4, endLine: 2, endChar: 9 }],
+								children: [],
+								implicitDetails: []
+							}
+						],
+						implicitDetails: []
+					},
+					{
+						id: 's1',
+						kind: 'close',
+						sourceMode: 'lean',
+						englishSource: 'Therefore, P ∧ Q.',
+						leanSource: 'exact ⟨hp, hq⟩',
+						leanSpans: [{ startLine: 3, startChar: 2, endLine: 3, endChar: 16 }],
+						children: [],
+						implicitDetails: []
+					}
+				]
+			}
+		]
+	};
+	const doc1 = reconcileInspection(doc0, fakeInspection, []);
+	const decl = doc1.declarations[0];
+	assert.ok(decl, 'declaration block expected');
+	assert.equal(decl.steps[0].admitted, true, 'parent have step with nested gap must have admitted=true');
+});
+
+test('S2 F4: mixed Lean step inside English distill theorem preserves origin=lean', () => {
+	const raw = [
+		'distill theorem mix',
+		'  Let P : Prop.',
+		'  Suppose that P.',
+		'  Then P.',
+		'proof',
+		'  exact ‹P›'
+	].join('\n');
+	const doc0 = parseHybridDocument(raw);
+	const fakeInspection: any = {
+		schemaVersion: 2,
+		semanticTokens: [],
+		lines: [],
+		declarations: [
+			{
+				id: 'decl:mix',
+				declName: 'mix',
+				role: 'theorem',
+				headerOrigin: 'english',
+				isTermProof: false,
+				span: { startLine: 0, startChar: 0, endLine: 5, endChar: 11 },
+				headerSpan: { startLine: 0, startChar: 0, endLine: 4, endChar: 5 },
+				bodySpan: { startLine: 5, startChar: 2, endLine: 5, endChar: 11 },
+				englishHeader: raw.split('\n').slice(0, 5).join('\n'),
+				leanHeader: 'theorem mix (P : Prop) (h : P) : P := by',
+				verification: { status: 'verified', statementVerified: true, proofVerified: true, hasSorry: false, hasGaps: false, skippedPasses: [] },
+				steps: [
+					{
+						id: 's0',
+						kind: 'close',
+						sourceMode: 'lean',
+						englishSource: 'Therefore, P.',
+						leanSource: 'exact ‹P›',
+						leanSpans: [{ startLine: 5, startChar: 2, endLine: 5, endChar: 11 }],
+						children: [],
+						implicitDetails: []
+					}
+				]
+			}
+		]
+	};
+	const doc1 = reconcileInspection(doc0, fakeInspection, []);
+	const decl = doc1.declarations[0];
+	assert.ok(decl, 'declaration block expected');
+	assert.equal(decl.steps[0].origin, 'lean', 'mixed Lean step inside distill theorem must have origin=lean');
+});

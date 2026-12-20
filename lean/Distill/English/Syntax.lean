@@ -836,7 +836,7 @@ that parsed as neither a Lean tactic nor supported English: emits a `dsbError` w
 def unparseableProofLineFn : ParserFn := fun c s => Id.run do
   match checkProofLineStart c.inputString s.pos c.endPos (skipNewlines := false) (stopAtLeanTactics := false) with
   | none => return s.mkUnexpectedError "not an unparseable proof line"
-  | some (p, _) =>
+  | some (p, fw) =>
     let mut lineEnd := p
     let mut depth : Nat := 0
     while lineEnd < c.endPos do
@@ -849,6 +849,8 @@ def unparseableProofLineFn : ParserFn := fun c s => Id.run do
       else if (ch == ';' || ch == '|') && depth == 0 then break
       lineEnd := String.Pos.Raw.next c.inputString lineEnd
     if lineEnd ≤ p then return s.mkUnexpectedError "empty line"
+    if leanTacticKeywords.contains fw && (String.Pos.Raw.extract c.inputString p lineEnd).contains '\t' then
+      return s.mkUnexpectedError "tab character in Lean tactic"
     let frag := extractFailingFragment c.inputString p lineEnd
     let suggestions := suggestClosestForms c.env frag
     let sugPart :=

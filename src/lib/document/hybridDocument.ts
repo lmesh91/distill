@@ -406,6 +406,10 @@ function stepToHybridDetail(child: InteractiveStep, fallbackId: string): HybridD
 	};
 }
 
+function hasAdmittedStep(step: InteractiveStep): boolean {
+	return Boolean(step.admitted) || step.kind === 'gap' || (step.children ?? []).some(hasAdmittedStep);
+}
+
 function buildDetailsFromSteps(steps: InteractiveStep[], parentId: string): HybridDetail[] {
 	const out: HybridDetail[] = [];
 	for (const st of steps) {
@@ -687,11 +691,15 @@ export function reconcileInspection(
 						maxSpanEndChar < lastLineTrimLen;
 					const isUnresolved = Boolean(errMsg) || partialSpanRecovery;
 					const origin: StepLanguage =
-						headerOrigin === 'english' || primary.sourceMode === 'english'
+						primary.sourceMode === 'english'
 							? 'english'
-							: isUnresolved
-								? (prev?.origin ?? prevOriginByLine.get(g.startLine) ?? 'lean')
-								: 'lean';
+							: primary.sourceMode === 'lean'
+								? 'lean'
+								: headerOrigin === 'english'
+									? 'english'
+									: isUnresolved
+										? (prev?.origin ?? prevOriginByLine.get(g.startLine) ?? 'lean')
+										: 'lean';
 					let leanLines: string[] | null = null;
 					let englishLines: string[] | null = null;
 					if (origin === 'english') {
@@ -727,7 +735,7 @@ export function reconcileInspection(
 						englishLines,
 						leanLines,
 						unresolved: isUnresolved,
-						admitted: Boolean(primary.admitted || g.items.some((it) => Boolean(it.admitted))),
+						admitted: Boolean(hasAdmittedStep(primary) || g.items.some(hasAdmittedStep)),
 						verifiedGivenAdmitted: Array.from(new Set(g.items.flatMap((it) => it.verifiedGivenAdmitted ?? []))).sort((a, b) => a - b),
 						errorMessage: errMsg,
 						details: prev?.details?.some((d) => d.children?.length || d.expanded)

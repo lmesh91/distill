@@ -324,7 +324,8 @@ private def isProjectionProof (e : Expr) : Bool :=
 /-- Plan a term-mode proof for the supported set (`fun`, `let`, leaf terms); unsupported
 eliminators/recursors fall back honestly to `.opaqueStep`. -/
 partial def planExprProof (env : Environment) (declName : Name) (span : RpcSpan)
-    (goalType : Expr) (proofTerm : Expr) (startIdx : Nat := 0) : MetaM (Array PlannedStep) := do
+    (goalType : Expr) (proofTerm : Expr) (startIdx : Nat := 0)
+    (admittedFVars : Std.HashMap FVarId (Array Nat) := {}) : MetaM (Array PlannedStep) := do
   let proofTerm ← instantiateMVars proofTerm
   let goalType ← instantiateMVars goalType
   let rawTermStr ← ppExprPlan proofTerm
@@ -358,39 +359,58 @@ partial def planExprProof (env : Environment) (declName : Name) (span : RpcSpan)
           let tyWhnf ← whnf expectedBodyTy
           if tyWhnf.isForall then expectedBodyTy := tyWhnf.bindingBody!.instantiate1 fv
           else expectedBodyTy ← inferType body; break
-        let restSteps ← planExprProof env declName span expectedBodyTy body (startIdx + 1)
+        let restSteps ← planExprProof env declName span expectedBodyTy body (startIdx + 1) admittedFVars
         if varNames.isEmpty && propStrs.isEmpty then return restSteps else return #[introStep] ++ restSteps
   if let .letE n t v b _ := proofTerm then
     let isP ← isProp t
     if !isP then
       let body' := b.instantiate1 v
-      return ← planExprProof env declName span goalType body' startIdx
+      return ← planExprProof env declName span goalType body' startIdx admittedFVars
     let lctxBefore ← getLCtx
     let claimStr ← ppExprPlan t
     let nm := cleanBinderName n true 0
     let vRaw ← ppExprPlan v
+    let collectAdmittedDepsFor (e : Expr) : Array Nat := Id.run do
+      let mut out : Array Nat := #[]
+      for fv in (Lean.collectFVars {} e).fvarIds do
+        if let some deps := admittedFVars[fv]? then
+          for d in deps do
+            if !out.contains d then out := out.push d
+      out.qsort (· < ·)
     let vHasSorry := v.hasSorry || v.getUsedConstants.contains ``sorryAx
+    let vDeps := collectAdmittedDepsFor v
     let vStep : PlannedStep ←
       if vHasSorry then
         let gapChild : PlannedStep := { idx := 0, action := .gap, sourceMode := .lean, spans := #[span], rawSource := "sorry" }
         pure { idx := startIdx, action := .derive #[claimStr] #[] #[] none, sourceMode := .lean, spans := #[span], rawSource := s!"have {nm} : {claimStr} := {vRaw}", children := #[gapChild] }
       else if isUnsupportedTerm v || isReflProof v then
         let opChild : PlannedStep := { idx := 0, action := .opaqueStep "term" claimStr #[], sourceMode := .lean, spans := #[span], rawSource := vRaw }
-        pure { idx := startIdx, action := .derive #[claimStr] #[] #[] none, sourceMode := .lean, spans := #[span], rawSource := s!"have {nm} : {claimStr} := {vRaw}", children := #[opChild] }
+        pure { idx := startIdx, action := .derive #[claimStr] #[] #[] none, sourceMode := .lean, spans := #[span], rawSource := s!"have {nm} : {claimStr} := {vRaw}", children := #[opChild], admittedDeps := vDeps }
       else
         let (citedProps, citedThms, concept?) ← analyzeProofTerm env declName lctxBefore t v
-        pure { idx := startIdx, action := .derive #[claimStr] citedProps citedThms concept?, sourceMode := .lean, spans := #[span], rawSource := s!"have {nm} : {claimStr} := {vRaw}" }
+        pure { idx := startIdx, action := .derive #[claimStr] citedProps citedThms concept?, sourceMode := .lean, spans := #[span], rawSource := s!"have {nm} : {claimStr} := {vRaw}", admittedDeps := vDeps }
     return ← withLetDecl (Name.mkSimple nm) t v fun fv => do
+      let admittedFVars' :=
+        if vHasSorry then admittedFVars.insert fv.fvarId! #[startIdx + 1]
+        else if !vDeps.isEmpty then admittedFVars.insert fv.fvarId! vDeps
+        else admittedFVars
       let body' := b.instantiate1 fv
-      let rest ← planExprProof env declName span goalType body' (startIdx + 1)
+      let rest ← planExprProof env declName span goalType body' (startIdx + 1) admittedFVars'
       return #[vStep] ++ rest
   if proofTerm.hasSorry || proofTerm.getUsedConstants.contains ``sorryAx then
     return #[{ idx := startIdx, action := .gap, sourceMode := .lean, spans := #[span], rawSource := rawTermStr }]
+  let leafDeps : Array Nat := Id.run do
+    let mut out : Array Nat := #[]
+    for fv in (Lean.collectFVars {} proofTerm).fvarIds do
+      if let some deps := admittedFVars[fv]? then
+        for d in deps do
+          if !out.contains d then out := out.push d
+    out.qsort (· < ·)
   let targetStr ← ppExprPlan goalType
   if isUnsupportedTerm proofTerm || isReflProof proofTerm then
-    return #[{ idx := startIdx, action := .opaqueStep "term" targetStr #[], sourceMode := .lean, spans := #[span], rawSource := rawTermStr }]
+    return #[{ idx := startIdx, action := .opaqueStep "term" targetStr #[], sourceMode := .lean, spans := #[span], rawSource := rawTermStr, admittedDeps := leafDeps }]
   let (citedProps, citedThms, concept?) ← analyzeProofTerm env declName (← getLCtx) goalType proofTerm
-  return #[{ idx := startIdx, action := .conclude targetStr citedProps citedThms concept? (isReflProof proofTerm) (isAssumptionProof proofTerm) (isProjectionProof proofTerm), sourceMode := .lean, spans := #[span], rawSource := rawTermStr }]
+  return #[{ idx := startIdx, action := .conclude targetStr citedProps citedThms concept? (isReflProof proofTerm) (isAssumptionProof proofTerm) (isProjectionProof proofTerm), sourceMode := .lean, spans := #[span], rawSource := rawTermStr, admittedDeps := leafDeps }]
 
 /-- Plan a single `ExtractedStep`: faithfully explains `intro`, `exact`, `apply`, `have`, `ext`
 (plus English-authored steps, branch containers, and `sorry`); everything else falls back

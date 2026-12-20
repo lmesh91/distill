@@ -2508,4 +2508,74 @@ set_option Elab.async false in
 
   IO.println "SHORT ADVERSARIAL LOOP ITERATION 1 REGRESSION PASSED (F1-F9)!"
 
+
+#eval show CommandElabM Unit from do
+  let env ← getEnv
+  let hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
+  let elabAndInspect (src : String) (fname : String) : CommandElabM (DocumentInspection × MessageLog) := do
+    let inputCtx := Parser.mkInputContext src fname
+    let cmdState := { Command.mkState env {} {} with infoState := { enabled := true } }
+    let s ← liftIO <| IO.processCommands inputCtx {} cmdState
+    let doc ← liftIO <| Distill.inspectTrees s.commandState.infoState.trees.toArray
+    return (doc, s.commandState.messages)
+
+  -- S2 F1: Non-inclusion 2-subgoal split (e.g. `apply And.intro` on `P ∧ Q`) says "both parts", not "both inclusions"
+  let s2f1Src := String.intercalate "\n" [
+    "open Distill",
+    "theorem s2_f1 (P Q : Prop) (hp : P) (hq : Q) : P ∧ Q := by",
+    "  apply And.intro",
+    "  · exact hp",
+    "  · exact hq"
+  ]
+  let (s2f1Insp, s2f1Msgs) ← elabAndInspect s2f1Src "s2_f1.lean"
+  if s2f1Msgs.hasErrors then throwError "[S2 F1] elaboration failed"
+  let s2f1Eng := (s2f1Insp.declarations[0]!).steps[0]!.englishSource?.getD ""
+  if hasSub s2f1Eng "both inclusions" then
+    throwError s!"[S2 F1] non-inclusion split wrongly said 'both inclusions': '{s2f1Eng}'"
+
+  -- S2 F2: Term-mode `let h : P := sorry; hp h` propagates verifiedGivenAdmitted = #[1]
+  let s2f2Src := String.intercalate "\n" [
+    "open Distill",
+    "theorem s2_f2 (P Q : Prop) (hp : P → Q) : Q :=",
+    "  let h : P := sorry",
+    "  hp h"
+  ]
+  let (s2f2Insp, _) ← elabAndInspect s2f2Src "s2_f2.lean"
+  let s2f2Steps := (s2f2Insp.declarations[0]!).steps
+  if s2f2Steps.size < 2 || !s2f2Steps[1]!.verifiedGivenAdmitted.contains 1 then
+    throwError s!"[S2 F2] expected verifiedGivenAdmitted to contain 1, got {s2f2Steps.map (·.verifiedGivenAdmitted)}"
+
+  -- S2 F5: Multi-line englishSource? inside informalize keeps indentation on continuation lines
+  let s2f5Src := String.intercalate "\n" [
+    "open Distill",
+    "theorem s2_f5 (P : Nat → Prop) (Q : Nat → Nat → Prop) : ∀ (S : Nat), P S → ∀ (x : Nat), Q S x → Q S x := by",
+    "  intro S hS x hx",
+    "  exact hx"
+  ]
+  let s2f5Ctx := Parser.mkInputContext s2f5Src "s2_f5.lean"
+  let s2f5State := { Command.mkState env {} {} with infoState := { enabled := true } }
+  let s2f5Res ← liftIO <| IO.processCommands s2f5Ctx {} s2f5State
+  if s2f5Res.commandState.messages.hasErrors then throwError "[S2 F5] elaboration failed"
+  let mut s2f5Docs : List String := []
+  for t in s2f5Res.commandState.infoState.trees do
+    let items ← liftIO <| Distill.Informalize.informalizeTree t false
+    for (_, _, engDoc) in items do
+      if !engDoc.isEmpty then s2f5Docs := s2f5Docs ++ [engDoc]
+  let s2f5Doc := String.intercalate "\n" s2f5Docs
+  if !hasSub s2f5Doc "\n  Suppose that P S.\n  Let x." then
+    throwError s!"[S2 F5] multi-line englishSource? lost indentation in informalizeTree output: '{s2f5Doc}'"
+
+  -- S2 F6: Lean tactic line with tab character yields to Lean's tab error rather than Distill parse error
+  let s2f6Src := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "theorem s2_f6 (P : Prop) (hp : P) : P := by",
+    "  exact\thp"
+  ]
+  let (_, s2f6Msgs) ← elabAndInspect s2f6Src "s2_f6.lean"
+  let s2f6Errs ← s2f6Msgs.toList.filter (·.severity == .error) |>.mapM (·.data.toString)
+  if !s2f6Errs.any (fun e => hasSub e "tabs are not allowed") then
+    throwError s!"[S2 F6] expected Lean tab error, got: {s2f6Errs}"
+
+  IO.println "SHORT ADVERSARIAL LOOP ITERATION 2 REGRESSION PASSED (F1, F2, F5, F6)!"
+
 end Distill.Tests.AdversarialRegression

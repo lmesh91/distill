@@ -679,8 +679,10 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     let (uiText, engSrc) ← ctx.runMetaM {} do
       if let some (extName, label) := extDecl? then
         let atom ← thmAtomText extName label
-        if subgoalStrs.size == 2 then
+        if subgoalStrs.size == 2 && subgoalStrs.all (fun s => (s.splitOn "⊆").length > 1) then
           return (#[.text "By "] ++ atom ++ #[.text ", we show both inclusions: ", .math subgoalStrs[0]!, .text " and ", .math subgoalStrs[1]!, .text "."], "We show both inclusions.")
+        else if subgoalStrs.size == 2 then
+          return (#[.text "By "] ++ atom ++ #[.text ", we show both parts: ", .math subgoalStrs[0]!, .text " and ", .math subgoalStrs[1]!, .text "."], "We prove both parts.")
         else return (#[.text "By "] ++ atom ++ #[.text ", we apply extensionality."], "We apply extensionality.")
       else if isIff then
         return (#[.text "We prove both directions: "] ++ joinRichTextAnd (subgoalStrs.toList.map fun s => #[.math s]) ++ #[.text "."], "We prove both directions.")

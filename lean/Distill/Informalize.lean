@@ -34,7 +34,7 @@ private partial def collectEngSteps (indent : String) (st : InteractiveStep) : L
   if st.origin == "generated" then []
   else
     let self := match st.englishSource? with
-      | some s => [s!"{indent}{s}"]
+      | some s => (s.splitOn "\n").map fun line => s!"{indent}{line}"
       | none => []
     let inlinedHave := st.kind == "have" && (st.englishSource?.getD "").startsWith "Observe that " && ((st.englishSource?.getD "").splitOn " : ").length > 1
     if inlinedHave then self
