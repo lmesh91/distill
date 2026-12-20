@@ -1267,4 +1267,127 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
 
   IO.println "ADVERSARIAL LOOP ITERATION 3 REGRESSION PASSED (F1-F10)!"
 
+#eval show CommandElabM Unit from do
+  let env ← getEnv
+  let hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
+  let elabAndInspect (src : String) (fname : String) : CommandElabM (DocumentInspection × MessageLog) := do
+    let inputCtx := Parser.mkInputContext src fname
+    let cmdState := { Command.mkState env {} {} with infoState := { enabled := true } }
+    let s ← liftIO <| IO.processCommands inputCtx {} cmdState
+    let doc ← liftIO <| Distill.inspectTrees s.commandState.infoState.trees.toArray
+    return (doc, s.commandState.messages)
+  let spanTxt (rt : RichText) : String :=
+    String.intercalate "" (rt.toList.map fun
+      | .text t => t | .math m => s!"${m}$" | .code c => s!"`{c}`" | .atom _ _ => "")
+
+  -- Iter4 F1: `by_cases` must render as case analysis, NOT "We prove both parts."
+  let i4f1Src := String.intercalate "\n" [
+    "open Distill",
+    "theorem i4_by_cases {α : Type} (A : Set α) (x : α) : x ∈ A ∨ x ∉ A := by",
+    "  by_cases h : x ∈ A",
+    "  · exact Or.inl h",
+    "  · exact Or.inr h"
+  ]
+  let (i4f1Insp, i4f1Msgs) ← elabAndInspect i4f1Src "i4_f1.lean"
+  if i4f1Msgs.hasErrors then throwError "[Iter4 F1] i4_f1 failed to elaborate"
+  let i4f1Eng := i4f1Insp.declarations[0]!.steps[0]!.englishSource?.getD ""
+  if hasSub i4f1Eng "both parts" || !hasSub i4f1Eng "cases" then
+    throwError s!"[Iter4 F1] by_cases rendered with wrong structure words: '{i4f1Eng}'"
+
+  -- Iter4 F2: `subst h` / `rcases ... rfl` must NOT leak raw Lean tactics/hyps/⟨...⟩ in UI text
+  let i4f2Src := String.intercalate "\n" [
+    "open Distill",
+    "theorem i4_subst {α : Type} {x y : α} (h : x = y) (A : Set α) (hx : x ∈ A) : y ∈ A := by",
+    "  subst h",
+    "  exact hx"
+  ]
+  let (i4f2Insp, i4f2Msgs) ← elabAndInspect i4f2Src "i4_f2.lean"
+  if i4f2Msgs.hasErrors then throwError "[Iter4 F2] i4_f2 failed to elaborate"
+  let i4f2Ui := spanTxt i4f2Insp.declarations[0]!.steps[0]!.text
+  if hasSub i4f2Ui "subst" || hasSub i4f2Ui "`" then
+    throwError s!"[Iter4 F2] subst leaked raw Lean tactic: '{i4f2Ui}'"
+
+  -- Iter4 F3: `List.Mem` must render as `∈`, NOT `List.Mem`
+  let i4f3Src := String.intercalate "\n" [
+    "theorem i4_list_mem {α : Type} (x : α) (l₁ l₂ : List α) (h : x ∈ l₁) : x ∈ l₁ ++ l₂ := by",
+    "  induction l₁ with",
+    "  | nil => cases h",
+    "  | cons hd tl ih =>",
+    "    cases h with",
+    "    | head => exact List.Mem.head _",
+    "    | tail _ htl => exact List.Mem.tail _ (ih htl)"
+  ]
+  let (i4f3Insp, i4f3Msgs) ← elabAndInspect i4f3Src "i4_f3.lean"
+  if i4f3Msgs.hasErrors then throwError "[Iter4 F3] i4_f3 failed to elaborate"
+  let rec hasListMem (st : InteractiveStep) : Bool :=
+    hasSub (st.englishSource?.getD "") "List.Mem" || hasSub (spanTxt st.text) "List.Mem" || st.children.any hasListMem
+  if i4f3Insp.declarations[0]!.steps.any hasListMem then
+    throwError "[Iter4 F3] List.Mem leaked into English output"
+
+  -- Iter4 F4: `match` case split preserved (not silently dropped) & keyword title `match_reordered` preserved
+  let i4f4Src := String.intercalate "\n" [
+    "open Distill",
+    "theorem match_reordered {α : Type} (A B : Set α) : A ∪ B ⊆ B ∪ A := by",
+    "  intro x hx",
+    "  match hx with",
+    "  | Or.inr hb => exact Or.inl hb",
+    "  | Or.inl ha => exact Or.inr ha"
+  ]
+  let (i4f4Insp, i4f4Msgs) ← elabAndInspect i4f4Src "i4_f4.lean"
+  if i4f4Msgs.hasErrors then throwError "[Iter4 F4] i4_f4 failed to elaborate"
+  let i4f4Decl := i4f4Insp.declarations[0]!
+  if !i4f4Decl.steps.any (fun st => st.kind == "split") then
+    throwError s!"[Iter4 F4a] match case split was silently dropped: {i4f4Decl.steps.map (·.kind)}"
+  let i4f4Hdr := i4f4Decl.englishHeader?.getD ""
+  if hasSub i4f4Hdr "distill theorem match reordered" then
+    throwError s!"[Iter4 F4b] keyword title split into unparseable 'match reordered': '{i4f4Hdr}'"
+
+  -- Iter4 F5: Passing a defined constant (`i4_lfp`) as an opaque argument must NOT cite `definition of least fixed point`
+  let i4f5Src := String.intercalate "\n" [
+    "open Distill",
+    "@[distill_name least fixed point]",
+    "def i4_lfp {α : Type} (Φ : Set α → Set α) : Set α := { x | ∀ A, Φ A ⊆ A → x ∈ A }",
+    "theorem i4_lfp_step {α : Type} (Φ : Set α → Set α) (A : Set α) (x : α)",
+    "    (hmono : ∀ X Y, X ⊆ Y → Φ X ⊆ Φ Y) (hx : x ∈ Φ (i4_lfp Φ)) (hA : Φ A ⊆ A) (hle : i4_lfp Φ ⊆ A) :",
+    "    x ∈ A := by",
+    "  exact hA x (hmono (i4_lfp Φ) A hle x hx)"
+  ]
+  let (i4f5Insp, i4f5Msgs) ← elabAndInspect i4f5Src "i4_f5.lean"
+  if i4f5Msgs.hasErrors then throwError "[Iter4 F5] i4_f5 failed to elaborate"
+  let i4f5Decl := i4f5Insp.declarations.find? (·.declName == "i4_lfp_step") |>.get!
+  let i4f5Eng := i4f5Decl.steps[0]!.englishSource?.getD ""
+  if hasSub i4f5Eng "least fixed point" then
+    throwError s!"[Iter4 F5] falsely cited definition of least fixed point: '{i4f5Eng}'"
+
+  -- Iter4 F6a: Non-registered namespaced theorem (`Classical.em`) keeps its qualified name on informalization
+  let i4f6Src := String.intercalate "\n" [
+    "open Distill",
+    "theorem i4_em_thm (P : Prop) : P ∨ ¬P := by",
+    "  exact Classical.em P"
+  ]
+  let (i4f6Insp, i4f6Msgs) ← elabAndInspect i4f6Src "i4_f6.lean"
+  if i4f6Msgs.hasErrors then throwError "[Iter4 F6a] i4_f6 failed to elaborate"
+  let i4f6Eng := i4f6Insp.declarations[0]!.steps[0]!.englishSource?.getD ""
+  if hasSub i4f6Eng " by em." then
+    throwError s!"[Iter4 F6a] stripped namespace from Classical.em: '{i4f6Eng}'"
+
+  -- Iter4 F7: Trailing comment for next declaration must NOT leak into previous step's leanSource?
+  let i4f7Src := String.intercalate "\n" [
+    "theorem i4_first (P : Prop) (hp : P) : P := by",
+    "  exact hp",
+    "",
+    "-- Comment belonging to second theorem",
+    "theorem i4_second (Q : Prop) (hq : Q) : Q := by",
+    "  exact hq"
+  ]
+  let (i4f7Insp, i4f7Msgs) ← elabAndInspect i4f7Src "i4_f7.lean"
+  if i4f7Msgs.hasErrors then throwError "[Iter4 F7] i4_f7 failed to elaborate"
+  let i4f7First := i4f7Insp.declarations.find? (·.declName == "i4_first") |>.get!
+  let i4f7Lean := i4f7First.steps[0]!.leanSource?.getD ""
+  if hasSub i4f7Lean "Comment belonging to second" then
+    throwError s!"[Iter4 F7] trailing comment leaked into previous step: '{i4f7Lean}'"
+
+  IO.println "ADVERSARIAL LOOP ITERATION 4 REGRESSION PASSED (F1-F7)!"
+
+
 end Distill.Tests.AdversarialRegression

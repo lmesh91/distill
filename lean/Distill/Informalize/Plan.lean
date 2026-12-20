@@ -53,6 +53,11 @@ def ppExprPlan (e : Expr) : MetaM String := do
   withLCtx lctxClean (← getLocalInstances) do
     withOptions (fun o => o.setBool `pp.universes false |>.setBool `pp.explicit false) do
       let e ← instantiateMVars e
+      let e ← Meta.transform e (pre := fun sub => do
+        if sub.isAppOfArity ``List.Mem 3 then
+          try return .done (← mkAppM ``Membership.mem #[sub.appArg!, sub.appFn!.appArg!])
+          catch _ => return .continue
+        return .continue)
       return (← ppExpr e).pretty
 
 /-- Sanitize inaccessible / anonymous binder names (e.g. `_✝`, `a✝`) into clean mathematical names. -/
@@ -94,11 +99,21 @@ def isCoreLogicHelper (c : Name) : Bool :=
 
 /-- Infer the domain concept definition (via `Distill.Core.Registry`) most relevant to a
 target/claim expression and its cited proof terms. -/
+private partial def headConceptConsts (e : Expr) : Array Name := Id.run do
+  let e := e.consumeMData
+  let mut out : Array Name := #[]
+  if let some c := e.getAppFn.constName? then out := out.push c
+  if e.isAppOfArity ``Membership.mem 5 then
+    if let some c := e.appFn!.appArg!.consumeMData.getAppFn.constName? then out := out.push c
+  if e.isAppOfArity ``Not 1 then
+    out := out ++ headConceptConsts e.appArg!
+  return out
+
 def inferConceptDeclPlan? (env : Environment) (targetOrClaim : Expr) (usedConsts : Array Name)
     (citedTypes : Array Expr := #[]) : Option (Name × String) := Id.run do
-  let mut allConsts : Array Name := targetOrClaim.getUsedConstants
+  let mut allConsts : Array Name := headConceptConsts targetOrClaim
   for ty in citedTypes do
-    allConsts := allConsts ++ ty.getUsedConstants
+    allConsts := allConsts ++ headConceptConsts ty
   allConsts := allConsts ++ usedConsts
   for c in usedConsts do
     if let some parent := eqLemmaParent? c then
@@ -188,13 +203,14 @@ private def analyzeProofTerm (env : Environment) (declName : Name) (lctxBefore :
     if citedThm?.isNone && c != declName && !isCoreLogicHelper c && !isAllowedAxiom c && c != ``sorryAx then
       match env.find? c with
       | some (.thmInfo _) | some (.axiomInfo _) =>
-        let label := (findByDecl? env c).map (·.phrase) |>.getD (match c with | .str _ tail => tail | _ => toString c)
+        let label := (findByDecl? env c).map (·.phrase) |>.getD (toString c)
         citedThm? := some (c, label)
       | _ => pure ()
   let isExFalso := allConsts.any fun c => c == ``False.elim || c == ``False.rec || c == ``absurd
+  let isHypApp := val.consumeMData.getAppFn.isFVar
   let conceptTarget := if isExFalso then mkSort Level.zero else targetOrClaim
   let concept? :=
-    if citedThm?.isNone then inferConceptDeclPlan? env conceptTarget (if isExFalso then #[] else allConsts) citedTypes else none
+    if citedThm?.isNone then inferConceptDeclPlan? env conceptTarget (if isExFalso || isHypApp then #[] else allConsts) citedTypes else none
   return (citedProps, citedThm?, concept?)
 
 /-- Check whether an expression is a reflexivity proof (`Eq.refl` / `rfl`). -/
@@ -342,7 +358,7 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
     let plannedChildren ← step.children.foldlM (init := #[]) fun acc c => do
       return acc ++ (← planStep declName c)
     return #[mkStep (.induction varName) (children := plannedChildren)]
-  if step.stxKind == ``Lean.Parser.Tactic.cases && !step.children.isEmpty then
+  if (step.stxKind == ``Lean.Parser.Tactic.cases || step.stxKind == ``Lean.Parser.Tactic.match) && !step.children.isEmpty then
     let plannedChildren ← step.children.foldlM (init := #[]) fun acc c => do
       return acc ++ (← planStep declName c)
     return #[mkStep (.splitGoal #[] none true) (children := plannedChildren)]
@@ -411,8 +427,8 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
     return #[mkStep (.conclude targetStr citedProps citedThm? concept? isRefl isAssump isProj)]
   -- 5. Goal split into multiple subgoals (`Set.ext`, `And.intro`, `Iff.intro`, `cases h` on `Or`)
   if splitMainGoal then
-    let isCaseSplit := raw.startsWith "rcases " || raw.startsWith "cases " || step.usedConstants.any fun c =>
-      c == ``Or.rec || c == ``Or.casesOn || c == ``Or.elim || (toString c).endsWith ".casesOn"
+    let isCaseSplit := raw.startsWith "rcases " || raw.startsWith "cases " || raw.startsWith "by_cases " || raw.startsWith "match " || step.usedConstants.any fun c =>
+      c == ``Or.rec || c == ``Or.casesOn || c == ``Or.elim || c == ``dite || c == ``Classical.em || (toString c).endsWith ".casesOn"
     let isIff ← match goalBeforeDecl? with
       | some md => try ciBefore.runMetaM lctxBefore (do pure ((← whnf md.type).isAppOfArity ``Iff 2)) catch _ => pure false
       | none => pure false

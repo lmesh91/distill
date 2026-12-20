@@ -440,7 +440,6 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 		const hlClass = hlLines.has(zeroLine) ? ' cm-distill-hover-hl' : '';
 		const role = meta.lineRoles?.get(zeroLine);
 		const stepMeta = meta.lineSteps.get(zeroLine);
-
 		if (trimmed === '') continue;
 		if (!role) {
 			if (isTopLevelProseLine(text)) {
@@ -479,12 +478,10 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 			}
 			continue;
 		}
-
 		const hybridLine1 =
 			meta.viewToHybridLine?.[zeroLine] !== undefined
 				? meta.viewToHybridLine[zeroLine] + 1
 				: line.number;
-
 		switch (role.kind) {
 			case 'callout_header': {
 				const isDef = roleLabel(role.role).isDef;
@@ -722,7 +719,6 @@ export function buildPreviewMeta(
 		if (owner.declIdx === undefined) continue;
 		const decl = hybrid.declarations[owner.declIdx];
 		if (!decl) continue;
-
 		if (owner.kind === 'header') {
 			if (decl.statementRichText) {
 				statementAtoms.set(vl, extractAtomsFromRichText(decl.statementRichText));
@@ -805,16 +801,13 @@ const distillAtomHoverExtension = hoverTooltip(
 		const stmtAtoms = meta.statementAtoms.get(zeroLine) ?? [];
 		const atoms = [...(stepMeta?.atoms ?? []), ...stmtAtoms];
 		if (atoms.length === 0) return null;
-
 		const lineText = line.text;
 		const offset = pos - line.from;
 		const lowerLine = lineText.toLowerCase();
-
 		// Token-level matching: check exact atom phrase/symbol occurrences containing `offset` first
 		let matched: AtomInfo | undefined;
 		let tokStart = offset;
 		let tokEnd = offset;
-
 		const candidates: Array<{ atom: AtomInfo; from: number; to: number; score: number }> = [];
 		for (const a of atoms) {
 			const probes = [a.title, a.leanName?.split('.').pop() ?? ''].filter((s) => s.trim().length > 0);
@@ -872,9 +865,7 @@ const distillAtomHoverExtension = hoverTooltip(
 				}
 			}
 		}
-
 		if (!matched) return null;
-
 		const resolveAtomCb = meta.onResolveAtom;
 		return {
 			pos: line.from + tokStart,
@@ -898,7 +889,6 @@ const distillAtomHoverExtension = hoverTooltip(
 						title.textContent = atom.title;
 						hdr.append(badge, title);
 						body.appendChild(hdr);
-
 						if (atom.leanSignature) {
 							const sig = document.createElement('pre');
 							sig.className = 'cm-distill-hover-sig';
@@ -931,12 +921,10 @@ const livePreviewPlugin = ViewPlugin.fromClass(
 	class {
 		decorations: DecorationSet;
 		notationVersion: number;
-
 		constructor(view: EditorView) {
 			this.notationVersion = getNotationRegistryVersion();
 			this.decorations = buildLivePreviewDecorations(view);
 		}
-
 		update(update: ViewUpdate) {
 			const curVer = getNotationRegistryVersion();
 			if (

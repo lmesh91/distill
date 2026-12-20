@@ -91,10 +91,8 @@ def syntaxRpcSpan? (fm : FileMap) (stx : Syntax) : Option RpcSpan := do
 
 /-- Clean source snippet of a syntax node. -/
 def syntaxSourceString (stx : Syntax) : String :=
-  let raw := (stx.reprint.getD "").trimAscii.toString
-  let lines := raw.splitOn "\n" |>.dropWhile fun ln =>
-    let t := ln.trimAscii.toString
-    t.isEmpty || t.startsWith "--"
+  let isSkip (ln : String) := let t := ln.trimAscii.toString; t.isEmpty || t.startsWith "--"
+  let lines := (stx.reprint.getD "").trimAscii.toString.splitOn "\n" |>.dropWhile isSkip |>.reverse |>.dropWhile isSkip |>.reverse
   (String.intercalate "\n" lines).trimAscii.toString
 
 /-- Find the tail byte position of the first `declId` syntax node inside a declaration command. -/
@@ -140,8 +138,7 @@ def isContainerTacticKind (k : Name) : Bool :=
   k == ``Lean.Parser.Tactic.focus ||
   k == `Lean.cdot || k == `cdot || k == `Lean.Parser.Tactic.cdot ||
   k == ``Lean.Parser.Tactic.case ||
-  k == ``Lean.Parser.Tactic.case' ||
-  k == ``Lean.Parser.Tactic.match
+  k == ``Lean.Parser.Tactic.case'
 
 /-- Collect all `ImplicitDetail` `CustomInfo` leaves recorded inside an `InfoTree` subtree. -/
 private partial def collectImplicitDetails (trees : PersistentArray InfoTree) : Array ImplicitDetail := Id.run do
@@ -359,7 +356,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
                 | .node (.ofTacticInfo cti) _ => isEnglishTacticKind cti.stx.getKind
                 | .context _ (.node (.ofTacticInfo cti) _) => isEnglishTacticKind cti.stx.getKind
                 | _ => false
-              if hasNestedEnglish || (mode == .lean && (k == ``Lean.Parser.Tactic.induction || k == ``Lean.Parser.Tactic.cases || ((raw.startsWith "have " || raw.startsWith "suffices ") && (raw.splitOn ":= by").length > 1))) then
+              if hasNestedEnglish || (mode == .lean && (k == ``Lean.Parser.Tactic.induction || k == ``Lean.Parser.Tactic.cases || k == ``Lean.Parser.Tactic.match || ((raw.startsWith "have " || raw.startsWith "suffices ") && (raw.splitOn ":= by").length > 1))) then
                 let childRef ← IO.mkRef (#[] : Array ExtractedStep)
                 for c in children do visitInto childRef ctx? c
                 nestedChildren := sortAndIndexSteps (← childRef.get)

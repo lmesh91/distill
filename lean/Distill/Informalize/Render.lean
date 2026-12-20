@@ -175,7 +175,9 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
     if !uiParts.isEmpty then uiParts := uiParts ++ #[.text " "]
     uiParts := uiParts ++ #[.text "Then ", .math bodyStr, .text "."]
     engLines := engLines.push s!"  Then {bodyStr}."
-    let fallbackTitle := (declName.getString!).replace "_" " "
+    let rawTitle := declName.getString!
+    let reserved := ["match", "exists", "fun", "let", "have", "if", "then", "else", "do", "by", "with", "in", "where", "theorem", "lemma", "def", "proof", "axiom", "structure", "inductive", "class", "instance", "open", "namespace", "end", "import", "section", "variable", "universe", "return", "for", "while", "try", "catch", "finally", "sorry", "admit", "set", "type", "prop", "sort", "forall"]
+    let fallbackTitle := if (rawTitle.splitOn "_").any (fun w => reserved.contains w.toLower) then rawTitle else rawTitle.replace "_" " "
     let title := (findByDecl? env declName).map (·.phrase) |>.getD fallbackTitle
     let engHeader :=
       if role == "example" then
@@ -641,13 +643,13 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       else if !varNames.isEmpty && !propStrs.isEmpty then
         let vUi := joinRichTextAnd (varNames.toList.map fun v => #[.math v])
         let pUi := joinRichTextAnd (propStrs.toList.map fun p => #[.math p])
-        let pList := formatEnglishList propStrs.toList
+        let propLines := String.intercalate "\n" (propStrs.toList.map fun p => s!"Suppose that {p}.")
         let varLines := String.intercalate "\n" (varNames.toList.map fun v => s!"Let {v}.")
-        (#[.text "Let "] ++ vUi ++ #[.text " and suppose that "] ++ pUi ++ #[.text "."], s!"{varLines}\nSuppose that {pList}.")
+        (#[.text "Let "] ++ vUi ++ #[.text " and suppose that "] ++ pUi ++ #[.text "."], s!"{varLines}\n{propLines}")
       else if !varNames.isEmpty then
         (#[.text "Let "] ++ joinRichTextAnd (varNames.toList.map fun v => #[.math v]) ++ #[.text "."], String.intercalate "\n" (varNames.toList.map fun v => s!"Let {v}."))
       else if !propStrs.isEmpty then
-        (#[.text "Suppose that "] ++ joinRichTextAnd (propStrs.toList.map fun p => #[.math p]) ++ #[.text "."], s!"Suppose that {formatEnglishList propStrs.toList}.")
+        (#[.text "Suppose that "] ++ joinRichTextAnd (propStrs.toList.map fun p => #[.math p]) ++ #[.text "."], String.intercalate "\n" (propStrs.toList.map fun p => s!"Suppose that {p}."))
       else (#[.text "Introduce the goal variables."], pstep.rawSource)
     return mkStep "intro" engSrc uiText (some engSrc) (children := allChildren)
       (hasExpansion := !allChildren.isEmpty || !pstep.implicitDetails.isEmpty)
@@ -725,14 +727,10 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       else pstep.rawSource
     return mkStep "close" engSrc uiText (some engSrc) (some leanSrc)
   | .opaqueStep raw beforeTarget afterTarget =>
-    if raw.trimAscii.toString.startsWith "apply " && !afterTarget.isEmpty && beforeTarget != afterTarget then
+    if !afterTarget.isEmpty && beforeTarget != afterTarget then
       let eng := s!"It suffices to show that {afterTarget}."
       return mkStep "step" eng #[.text "It suffices to show that ", .math afterTarget, .text "."] (some eng) (some raw) (tactic? := some raw)
-    let uiText : RichText :=
-      if !beforeTarget.isEmpty && !afterTarget.isEmpty && beforeTarget != afterTarget then
-        #[.text "Apply ", .code raw, .text " (reducing ", .math beforeTarget, .text " to ", .math afterTarget, .text ")."]
-      else #[.text "Apply ", .code raw, .text "."]
-    return mkStep "step" raw uiText none (some raw) (tactic? := some raw)
+    return mkStep "step" raw #[.text "Apply ", .code raw, .text "."] none (some raw) (tactic? := some raw)
 
 /-- Render a grouped list of same-type variables in natural English (e.g. `$A$, $B$, and $C$ are sets`). -/
 private def renderEnglishVarGroup (names : Array String) (ty : Expr) (tyStr : String) : MetaM RichText := do

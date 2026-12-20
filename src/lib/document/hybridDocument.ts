@@ -777,7 +777,6 @@ export function reconcileInspection(
 			}
 		}
 		const trailingLines = hybridLines.slice(bodyEndExclusive, nextDeclStart);
-
 		declarations.push({
 			id: iDecl.id || `decl_${di}_${iDecl.declName}`,
 			declName: iDecl.declName,
@@ -846,11 +845,9 @@ export function projectView(doc: HybridDocument, view: StepLanguage): ProjectedV
 				: view === 'english'
 					? (decl.englishHeaderLines ?? decl.rawHeaderLines)
 					: (decl.leanHeaderLines ?? decl.rawHeaderLines);
-
 		for (let hi = 0; hi < headerLines.length; hi++) {
 			pushLine(headerLines[hi], { kind: 'header', declIdx: di, hybridLine: dSpan.headerStart });
 		}
-
 		// Single-line term proof English body (e.g. `:= rfl`)
 		if (
 			view === 'english' &&
@@ -866,13 +863,11 @@ export function projectView(doc: HybridDocument, view: StepLanguage): ProjectedV
 				});
 			}
 		}
-
 		// Steps
 		for (let si = 0; si < decl.steps.length; si++) {
 			const st = decl.steps[si];
 			const stSpan = dSpan.stepSpans[si];
 			let stepLines: string[];
-
 			if (st.origin === view) {
 				// ALWAYS verbatim for authored text!
 				stepLines = st.rawLines;
@@ -897,7 +892,6 @@ export function projectView(doc: HybridDocument, view: StepLanguage): ProjectedV
 					stepLines = [`${st.indent}-- [translating] ${(st.rawLines[0] ?? '').trim()}`];
 				}
 			}
-
 			for (let li = 0; li < stepLines.length; li++) {
 				const hLine = Math.min(stSpan.start + li, Math.max(stSpan.start, stSpan.end - 1));
 				const outLine = view === 'english' ? sanitizeEnglishText(stepLines[li]) : stepLines[li];
@@ -909,7 +903,6 @@ export function projectView(doc: HybridDocument, view: StepLanguage): ProjectedV
 					stepId: st.id
 				});
 			}
-
 			// Expanded detail lines in Distill view (recursive arbitrary depth)
 			if (view === 'english' && st.expanded && st.details.length > 0) {
 				const emitDetails = (details: HybridDetail[], depth: number) => {
@@ -938,7 +931,6 @@ export function projectView(doc: HybridDocument, view: StepLanguage): ProjectedV
 				emitDetails(st.details, 1);
 			}
 		}
-
 		// Trailing lines
 		const trailStart =
 			dSpan.stepSpans.length > 0
@@ -1091,6 +1083,10 @@ export function applyViewEdit(
 	const newEnd = newLines.length - suffix;
 
 	const next = cloneHybrid(doc);
+	if (prefix >= oldLines.length && next.declarations.length > 0) {
+		next.declarations[next.declarations.length - 1].trailingLines.push(...newLines.slice(oldLines.length));
+		return next;
+	}
 	const touchedOwners =
 		oldEnd > prefix
 			? prevProj.owners.slice(prefix, oldEnd)
@@ -1183,7 +1179,6 @@ export function applyViewEdit(
 	if (declIndices.size === 1 && allStepsOrInsertion) {
 		const declIdx = [...declIndices][0];
 		const decl = next.declarations[declIdx];
-
 		// Pure insertion (oldEnd === prefix)
 		if (oldEnd === prefix) {
 			const insertedLines = newLines.slice(prefix, newEnd);
@@ -1223,7 +1218,6 @@ export function applyViewEdit(
 			decl.steps.splice(insertAt, 0, ...newSteps);
 			return next;
 		}
-
 		// Replacement or deletion overlapping step(s)
 		const stepOwners = touchedOwners.filter(
 			(o) => o.kind === 'step' && o.stepIdx !== undefined
@@ -1231,7 +1225,6 @@ export function applyViewEdit(
 		if (stepOwners.length > 0) {
 			const minStepIdx = Math.min(...stepOwners.map((o) => o.stepIdx!));
 			const maxStepIdx = Math.max(...stepOwners.map((o) => o.stepIdx!));
-
 			let fullOldStart = prefix;
 			while (
 				fullOldStart > 0 &&
@@ -1250,7 +1243,6 @@ export function applyViewEdit(
 			) {
 				fullOldEnd++;
 			}
-
 			const deltaLines = newLines.length - oldLines.length;
 			const fullNewStart = fullOldStart;
 			const fullNewEnd = Math.min(
@@ -1260,7 +1252,6 @@ export function applyViewEdit(
 			const replacementRawLines = newLines
 				.slice(fullNewStart, fullNewEnd)
 				.filter((l) => l.trim().length > 0);
-
 			const replacementSteps: HybridStep[] = replacementRawLines.map((l) => {
 				const ind = leadingWhitespace(l) || '  ';
 				return {
@@ -1276,7 +1267,6 @@ export function applyViewEdit(
 					expanded: false
 				};
 			});
-
 			// Preserve leading/trailing zero-line hidden steps outside the edited visible steps,
 			// without hoisting interior hidden steps out of order.
 			const isHiddenInLean = (st: HybridStep) =>
@@ -1340,6 +1330,19 @@ export function applyViewEdit(
 		);
 		decl.englishHeaderLines = null;
 		decl.leanHeaderLines = null;
+		return next;
+	}
+
+		// Case 5: Edit inside a single declaration's trailing lines -> keep all declarations intact!
+	if (declIndices.size === 1 && touchedOwners.every((o) => o.kind === 'trailing')) {
+		const declIdx = [...declIndices][0];
+		const decl = next.declarations[declIdx];
+		let tStart = prefix;
+		while (tStart > 0 && prevProj.owners[tStart - 1].kind === 'trailing' && prevProj.owners[tStart - 1].declIdx === declIdx) tStart--;
+		let tEnd = oldEnd;
+		while (tEnd < prevProj.owners.length && prevProj.owners[tEnd].kind === 'trailing' && prevProj.owners[tEnd].declIdx === declIdx) tEnd++;
+		const deltaLines = newLines.length - oldLines.length;
+		decl.trailingLines = newLines.slice(tStart, Math.min(newLines.length, Math.max(tStart, tEnd + deltaLines)));
 		return next;
 	}
 

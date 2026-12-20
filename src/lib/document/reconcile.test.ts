@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseHybridDocument, reconcileInspection, projectView, reconcileSteps, type ReconcilableStep, type StepUIState } from './hybridDocument.ts';
+import { parseHybridDocument, reconcileInspection, projectView, applyViewEdit, reconcileSteps, type ReconcilableStep, type StepUIState } from './hybridDocument.ts';
 
 function mkStep(
 	idx: number,
@@ -295,4 +295,45 @@ test('Iter1 F4c: multi-line Lean def does not emit duplicate opaque body step', 
 	);
 	const eng = projectView(doc1, 'english').text;
 	assert.ok(!eng.includes('⋯'), `multi-line def must not emit duplicate ⋯ line, got:\n${eng}`);
+});
+
+test('Iter4 F8: appending a new theorem in Code view preserves authored English prose of prior declarations', () => {
+	const raw = [
+		'import Distill',
+		'open Distill Distill.English',
+		'',
+		'distill theorem subset property of intersection',
+		'  Let A, B, and C be sets.',
+		'  Suppose that C ⊆ A and C ⊆ B.',
+		'  Then C ⊆ A ∩ B.',
+		'proof',
+		'  Let x ∈ C.',
+		'  Similarly, because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset.',
+		'  Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection.'
+	].join('\n');
+	const initial = parseHybridDocument(raw);
+	const fakeInspection: any = {
+		declarations: [
+			{
+				id: 'decl:sub_inter',
+				declName: 'sub_inter',
+				role: 'theorem',
+				sourceMode: 'english',
+				span: { startLine: 3, startChar: 0, endLine: 10, endChar: 60 },
+				englishHeader: raw.split('\n').slice(3, 8).join('\n'),
+				leanHeader: 'theorem sub_inter : True := by',
+				steps: [
+					{ id: 's0', kind: 'intro', sourceMode: 'english', englishSource: 'Let x ∈ C.', leanSource: 'intro x hx', leanSpans: [{ startLine: 8, startChar: 2, endLine: 8, endChar: 12 }], children: [], implicitDetails: [] },
+					{ id: 's1', kind: 'have', sourceMode: 'english', englishSource: 'Similarly, because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset.', leanSource: 'have hB : x ∈ B := h2 x hx', leanSpans: [{ startLine: 9, startChar: 2, endLine: 9, endChar: 85 }], children: [], implicitDetails: [] },
+					{ id: 's2', kind: 'close', sourceMode: 'english', englishSource: 'Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection.', leanSource: 'exact ⟨hA, hB⟩', leanSpans: [{ startLine: 10, startChar: 2, endLine: 10, endChar: 69 }], children: [], implicitDetails: [] }
+				]
+			}
+		]
+	};
+	const doc = reconcileInspection(initial, fakeInspection, []);
+	const leanProj = projectView(doc, 'lean');
+	const appendedLean = leanProj.text + '\n\ntheorem ui_extra (P : Prop) (hp : P) : P := by\n  exact hp';
+	const edited = applyViewEdit(doc, 'lean', leanProj, appendedLean);
+	const engAfter = projectView(edited, 'english').text;
+	assert.ok(engAfter.includes('Similarly, because C ⊆ B'), 'Expected prior authored English prose to be preserved after appending in Code view, got:\n' + engAfter);
 });

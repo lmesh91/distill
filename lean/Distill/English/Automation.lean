@@ -1131,6 +1131,7 @@ bounded automation over the current context when the fact is not syntactically p
 def resolveCitedFact (stx : Syntax) : TacticM ResolvedFact := withMainContext do
   let stateBefore ← saveState
   let prop ← Term.elabTermEnsuringType stx (some (mkSort Level.zero))
+  if prop.hasSorry then return { stx, prop, proof := ← mkSorry prop true, fvarIds := #[] }
   let mut matched? ← findLocalMatch prop
   if matched?.isNone then
     let s ← saveState
