@@ -56,6 +56,9 @@ jobs:
           sudo journalctl --no-pager -b --user-unit='distill-lean-*' -n 100
           sudo journalctl --no-pager -b -k --grep='apparmor|DENIED' -n 30
 
+      - name: Check Fixed Core size ceiling
+        run: node scripts/core-size.mjs
+
       - name: Check app
         run: npm run check
 

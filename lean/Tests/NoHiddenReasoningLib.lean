@@ -136,6 +136,7 @@ private def constAccountedFor (env : Environment) (visible : String) (c : Name) 
 structure HiddenViolation where
   declName : String
   stepIdx : Nat
+  stxKind : String := ""
   rawSource : String
   missingHyps : Array String
   missingConsts : Array String
@@ -170,7 +171,7 @@ def auditSource (env : Environment) (src : String) (fileName : String) :
           let mut missingHyps : Array String := #[]
           let mut missingConsts : Array String := #[]
           if let some pf := st.assignedExpr? then
-            let (usedFvs, usedConsts) := collectStepEvidence s.commandState.env st.mctxAfter st.goalsAfter pf
+            let (usedFvs, usedConsts) := collectStepEvidence st.ctx.env st.mctxAfter st.goalsAfter pf
             let ciBefore : ContextInfo := { st.ctx with mctx := st.mctxBefore }
             let lctxBefore : LocalContext := match st.goalsBefore.head? with
               | some g => (st.mctxBefore.findDecl? g).map (·.lctx) |>.getD {}
@@ -196,6 +197,7 @@ def auditSource (env : Environment) (src : String) (fileName : String) :
             violations := violations.push {
               declName := d.declName.toString
               stepIdx := st.idx
+              stxKind := st.stxKind.toString
               rawSource := normWs st.rawSource
               missingHyps, missingConsts, hasUnavailableDetail := hasUnavail
             }

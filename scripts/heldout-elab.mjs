@@ -404,7 +404,7 @@ if (process.env.DISTILL_AUDIT_HIDDEN_LOG) {
 		'  IO.println s!"AUDIT_SUMMARY:{steps}:{vs.size}:{hCnt}:{cCnt}:{uCnt}"',
 		...(verbose ? [
 			'  for v in vs do',
-			'    IO.println s!"AUDIT_VIOL:step={v.stepIdx} hyps={v.missingHyps} consts={v.missingConsts} unavail={v.hasUnavailableDetail} src={repr v.rawSource}"'
+			'    IO.println s!"AUDIT_VIOL:step={v.stepIdx} kind={v.stxKind} hyps={v.missingHyps} consts={v.missingConsts} unavail={v.hasUnavailableDetail} src={repr v.rawSource}"'
 		] : [])
 	].join('\n');
 	const ar = spawnSync('lake', ['env', 'lean', '--stdin'], {

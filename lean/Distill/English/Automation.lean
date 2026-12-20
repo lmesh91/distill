@@ -370,6 +370,30 @@ private def joinEnglishProps (ps : List String) : String :=
   | [a, b] => s!"{a} and {b}"
   | xs => String.intercalate ", " xs.dropLast ++ s!", and {xs.getLast!}"
 
+/-- Collect constants from `pf`, unfolding Lean-generated auxiliary `_proof_*` theorem bodies in `env`. -/
+def usedConstantsUnfoldingAux (env : Environment) (pf : Expr) : Array Name := Id.run do
+  let mut out : Array Name := #[]
+  let mut seen : NameSet := {}
+  let mut work : List Name := pf.getUsedConstants.toList
+  let mut fuel := 64
+  while !work.isEmpty && fuel > 0 do
+    fuel := fuel - 1
+    match work with
+    | [] => break
+    | c :: rest =>
+      work := rest
+      if seen.contains c then continue
+      seen := seen.insert c
+      let short := match c with | .str _ tail => tail | _ => c.toString
+      if short.startsWith "_proof_" then
+        if let some ci := env.find? c then
+          let val? := match ci with | .thmInfo ti => some ti.value | .defnInfo di => some di.value | _ => none
+          if let some v := val? then
+            work := v.getUsedConstants.toList ++ work
+      else
+        out := out.push c
+  return out
+
 def inferConceptPhrase? (env : Environment) (exprs : Array Expr) (consts : Array Name := #[]) : Option String := Id.run do
   let mut allC := consts
   for e in exprs do allC := allC ++ e.getUsedConstants
@@ -841,7 +865,7 @@ def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason 
     let env ← getEnv
     let concept? := match reason with
       | .definition _ dn => (findByDecl? env dn).map (·.phrase)
-      | _ => inferConceptPhrase? env (hypTys.push claimType) pf.getUsedConstants
+      | _ => inferConceptPhrase? env (hypTys.push claimType) (usedConstantsUnfoldingAux env pf)
     if !hypStrs.isEmpty && !claimStr.isEmpty then
       let engDetail := formatDerivedDetailEnglish hypStrs claimStr concept? (isHave := true)
       recordValidatedEnglishDetail "justification" engDetail s!"have : {claimStr} := {pfStr}" (some stateBefore)
@@ -908,7 +932,7 @@ def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason 
     let env ← getEnv
     let concept? := match reason with
       | .definition _ dn => (findByDecl? env dn).map (·.phrase)
-      | _ => inferConceptPhrase? env (hypTys.push claimType) finalPf.getUsedConstants
+      | _ => inferConceptPhrase? env (hypTys.push claimType) (usedConstantsUnfoldingAux env finalPf)
     if !hypStrs.isEmpty && !claimStr.isEmpty then
       let engDetail := formatDerivedDetailEnglish hypStrs claimStr concept? (isHave := true)
       recordValidatedEnglishDetail "justification" engDetail s!"have : {claimStr} := {pfStr}" (some stateBefore)
@@ -969,7 +993,8 @@ def resolveCitedFact (stx : Syntax) : TacticM ResolvedFact := withMainContext do
       let srcStr ← try ppExprOneLine srcTy catch _ => pure ""
       let propStr ← try ppExprOneLine prop catch _ => pure ""
       let pfStr ← try formatCleanProofTerm pf catch _ => pure "assumption"
-      let concept? := inferConceptPhrase? (← getEnv) #[srcTy, prop] pf.getUsedConstants
+      let env ← getEnv
+      let concept? := inferConceptPhrase? env #[srcTy, prop] (usedConstantsUnfoldingAux env pf)
       if !srcStr.isEmpty && !propStr.isEmpty then
         let engDetail := formatDerivedDetailEnglish #[srcStr] propStr concept? (isHave := true)
         recordValidatedEnglishDetail "projection" engDetail s!"have : {propStr} := {pfStr}" (some stateBefore)
@@ -983,7 +1008,8 @@ def resolveCitedFact (stx : Syntax) : TacticM ResolvedFact := withMainContext do
       let (hypStrs, hypTys) ← usedPropStrings pf
       let propStr ← try ppExprOneLine prop catch _ => pure ""
       let pfStr ← try formatCleanProofTerm pf catch _ => pure "assumption"
-      let concept? := inferConceptPhrase? (← getEnv) (hypTys.push prop) pf.getUsedConstants
+      let env ← getEnv
+      let concept? := inferConceptPhrase? env (hypTys.push prop) (usedConstantsUnfoldingAux env pf)
       if !propStr.isEmpty then
         let engDetail := formatDerivedDetailEnglish hypStrs propStr concept? (isHave := true)
         recordValidatedEnglishDetail "inferred_fact" engDetail s!"have : {propStr} := {pfStr}" (some stateBefore)

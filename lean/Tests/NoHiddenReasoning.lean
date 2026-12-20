@@ -56,6 +56,13 @@ theorem inter_comm_eng (A B : Set α) : A ∩ B ⊆ B ∩ A := by
   Let x ∈ A ∩ B.
   Since x ∈ A ∩ B, we have x ∈ A and x ∈ B.
   Therefore x ∈ B ∩ A.
+
+example (A B C D : Set α) (h1 : A ⊆ C) (h2 : B ⊆ D) : A ∩ B ⊆ C ∩ D := by
+  Let x ∈ A ∩ B.
+  Since x ∈ A ∩ B, we have x ∈ A and x ∈ B.
+  Since A ⊆ C, x ∈ A implies x ∈ C.
+  Since B ⊆ D, x ∈ B implies x ∈ D.
+  Thus x ∈ C and x ∈ D, which means x ∈ C ∩ D.
 "
 
 -- 1. Property test: zero hidden reasoning violations across the English regression suite
