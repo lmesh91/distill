@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
 	import LeanEditor from '$lib/components/LeanEditor.svelte';
+	import logo from '$lib/assets/distill-logo.png';
 	import EnglishEditor from '$lib/components/EnglishEditor.svelte';
 	import LeanResults from '$lib/components/LeanResults.svelte';
 	import ProofContext from '$lib/components/ProofContext.svelte';
@@ -715,7 +716,7 @@ open Distill Distill.English
 <div class="workbench">
 	<header class="toolbar">
 		<div class="toolbar-left">
-			<span class="brand-title">Distill</span>
+			<a class="brand-logo" href="/" aria-label="Distill"><img src={logo} alt="Distill" width="75" height="26" /></a>
 			<select
 				class="sample-select"
 				aria-label="Choose a sample proof"
@@ -1068,11 +1069,22 @@ open Distill Distill.English
 		justify-content: flex-end;
 	}
 
-	.brand-title {
-		font-family: var(--font-display);
-		font-size: 1.15rem;
-		font-weight: 700;
+	.brand-logo {
+		display: inline-flex;
+		align-items: center;
 		margin-right: var(--space-2);
+		flex-shrink: 0;
+	}
+
+	.brand-logo img {
+		display: block;
+		width: auto;
+		height: 1.65rem;
+		image-rendering: pixelated;
+	}
+
+	:global(:root[data-theme='dark']) .brand-logo img {
+		filter: brightness(1.45);
 	}
 
 	.sample-select {

@@ -1654,7 +1654,7 @@ private def tryElabLocalLemma (mainClause : Syntax) (linkedPairs : Array Syntax)
     replaceMainGoal [g2]
     recordLocalLemma lemFv
     modifyGoalTracking fun gt => { gt with suppressTacticRecording := prevSuppress }
-    let pfStr ← g.withContext (ppExprOneLine pf)
+    let pfStr ← g.withContext (formatCleanProofTerm pf)
     recordLeanTactic s!"have {hypName} : {tyStr} := {pfStr}"
     return true
   catch e =>

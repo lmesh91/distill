@@ -146,26 +146,35 @@ def recordLeanTactic (tac : String) : TacticM Unit := do
 /-- Strip synthetic `_distill_cite_*` let-bindings and beta-redexes from a proof term so
 recorded Lean tactics reference real local hypotheses (e.g. `h1 x hx1`, `⟨h3, h4⟩`). -/
 partial def stripDistillCites (e : Expr) : Expr :=
-  match e with
-  | .letE n t v b _ =>
-    let v' := stripDistillCites v
-    if (toString n.eraseMacroScopes).startsWith "_distill_cite" then
-      stripDistillCites (b.instantiate1 v')
-    else
-      .letE n (stripDistillCites t) v' (stripDistillCites b) false
-  | .app f a =>
-    let f' := stripDistillCites f
-    let a' := stripDistillCites a
-    match f' with
-    | .lam n _ b _ =>
+  if e.isAppOfArity ``id 2 then
+    stripDistillCites e.appArg!
+  else
+    match e with
+    | .letE n t v b _ =>
+      let v' := stripDistillCites v
       if (toString n.eraseMacroScopes).startsWith "_distill_cite" then
-        stripDistillCites (b.instantiate1 a')
+        stripDistillCites (b.instantiate1 v')
       else
-        .app f' a'
-    | _ => .app f' a'
-  | .mdata _ inner => stripDistillCites inner
-  | .lam n t b bi => .lam n (stripDistillCites t) (stripDistillCites b) bi
-  | _ => e
+        .letE n (stripDistillCites t) v' (stripDistillCites b) false
+    | .app f a =>
+      let f' := stripDistillCites f
+      let a' := stripDistillCites a
+      match f' with
+      | .lam n _ b _ =>
+        if (toString n.eraseMacroScopes).startsWith "_distill_cite" then
+          stripDistillCites (b.instantiate1 a')
+        else
+          .app f' a'
+      | _ => .app f' a'
+    | .mdata _ inner => stripDistillCites inner
+    | .lam n t b bi =>
+      let b' := stripDistillCites b
+      match b' with
+      | .app f (.bvar 0) =>
+        if !f.hasLooseBVar 0 then f.lowerLooseBVars 1 1
+        else .lam n (stripDistillCites t) b' bi
+      | _ => .lam n (stripDistillCites t) b' bi
+    | _ => e
 
 /-- Pretty-print an `Expr` to a clean single-line string using Lean's delaborator. -/
 def ppExprOneLine (e : Expr) : MetaM String := do
