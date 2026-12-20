@@ -593,7 +593,7 @@ scoped syntax (name := ddbWhere) " where " (ident ident* " := " term)+ : distill
 scoped syntax (name := ddbMatch) ("| " sepBy1(term, ", ") " => " term)+ : distill_def_body
 
 scoped syntax (name := dfdField) withPosition(ident " : " (colGt term)) : distill_field_decl
-scoped syntax (name := dcdCtor) "| " ident bracketedBinder* (" : " term)? : distill_ctor_decl
+scoped syntax (name := dcdCtor) "| " ident bracketedBinder* (" : " term)? distill_notation_clause* : distill_ctor_decl
 
 scoped syntax (name := distillTheoremCmd)
   "distill " "theorem " distill_title_word+

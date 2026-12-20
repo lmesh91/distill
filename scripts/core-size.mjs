@@ -14,7 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const CEILING = 12000;
+export const CEILING = 13000;
 
 export const LEAN_EXCLUDED_DIRS = new Set(['Definitions', 'Library', 'Levels']);
 

@@ -14,8 +14,11 @@
 		reconcileInspection,
 		redoHybridHistory,
 		serializeHybrid,
+		setStepExpansionDetails,
+		toggleDetailExpanded,
 		toggleStepExpanded,
 		undoHybridHistory,
+		type HybridDetail,
 		type HybridHistory
 	} from '$lib/document/hybridDocument';
 	import {
@@ -161,6 +164,15 @@ open Distill Distill.English
 	let viewMode = $state<'document' | 'split' | 'code'>('document');
 	let showContext = $state(false);
 	let showGuide = $state(false);
+	let syncScroll = $state(true);
+	let theme = $state<'light' | 'dark'>('light');
+	function toggleTheme() {
+		theme = theme === 'dark' ? 'light' : 'dark';
+		if (typeof document !== 'undefined') {
+			document.documentElement.dataset.theme = theme;
+			localStorage.setItem('distill-theme', theme);
+		}
+	}
 
 	// Single source of truth: HybridDocument with one shared undo/redo history
 	let history = $state<HybridHistory>(
@@ -255,7 +267,7 @@ open Distill Distill.English
 	});
 
 	// Build always-on preview metadata (per-step fold buttons + hover atoms) for Distill view
-	const previewMeta = $derived.by((): LivePreviewMeta => buildPreviewMeta(hybrid, englishProj, handleToggleExpand));
+	const previewMeta = $derived.by((): LivePreviewMeta => buildPreviewMeta(hybrid, englishProj, handleToggleExpand, handleToggleDetailExpand, handleResolveAtom));
 
 	// Build always-on hover atoms for Lean view
 	const leanHoverAtomsByLine = $derived.by((): Map<number, AtomInfo[]> => {
@@ -277,13 +289,16 @@ open Distill Distill.English
 		return map;
 	});
 
-	// Bidirectional hover highlight spans
+	// Bidirectional hover (or cursor in Split mode) highlight spans
+	const activeHighlightLine = $derived(
+		hoveredHybridLine !== null ? hoveredHybridLine : viewMode === 'split' ? cursorPos.line : null
+	);
 	const highlightedEnglishLines = $derived(
-		hoveredHybridLine !== null ? (englishProj.hybridToViewLines.get(hoveredHybridLine) ?? []) : []
+		activeHighlightLine !== null ? (englishProj.hybridToViewLines.get(activeHighlightLine) ?? []) : []
 	);
 	const highlightedLeanSpans = $derived.by((): RpcSpan[] => {
-		if (hoveredHybridLine === null) return [];
-		const vLines = leanProj.hybridToViewLines.get(hoveredHybridLine) ?? [];
+		if (activeHighlightLine === null) return [];
+		const vLines = leanProj.hybridToViewLines.get(activeHighlightLine) ?? [];
 		return vLines.map((ln) => ({
 			startLine: ln,
 			startChar: 0,
@@ -354,6 +369,7 @@ open Distill Distill.English
 		lastEditAt = 0;
 		history = prev;
 		lastSentHybridSource = serializeHybrid(history.present);
+		englishEditor?.setDisplayedCode(projectView(history.present, 'english').text);
 		leanEditor?.sendToLean(lastSentHybridSource);
 	}
 
@@ -363,20 +379,132 @@ open Distill Distill.English
 		lastEditAt = 0;
 		history = next;
 		lastSentHybridSource = serializeHybrid(history.present);
+		englishEditor?.setDisplayedCode(projectView(history.present, 'english').text);
 		leanEditor?.sendToLean(lastSentHybridSource);
 	}
 
+	function mapExpandedStepsToDetails(steps: import('$lib/lean/client').InteractiveStep[], prefix: string): HybridDetail[] {
+		return steps.map((s, idx) => ({
+			id: s.id || `${prefix}_exp_${idx}`,
+			kind: s.kind || 'detail',
+			summary: s.englishSource ?? '',
+			englishText: (s.englishSource ?? '').trim() || s.leanSource || '',
+			leanTactic: s.leanSource ?? '',
+			hasExpansion: Boolean(s.hasExpansion),
+			expanded: false,
+			richText: s.text
+		}));
+	}
+
 	function handleToggleExpand(stepId: string) {
-		// Folding/expanding is UI view state on the hybrid step (does not pollute undo stack)
+		let targetDeclName = '';
+		let targetStep: (typeof history.present.declarations)[number]['steps'][number] | undefined;
+		for (const d of history.present.declarations) {
+			const found = d.steps.find((s) => s.id === stepId);
+			if (found) {
+				targetDeclName = d.declName;
+				targetStep = found;
+				break;
+			}
+		}
+		if (targetStep && !targetStep.expanded && targetStep.hasExpansion && targetStep.details.length === 0 && targetStep.leanStepId && leanEditor) {
+			const declName = targetDeclName;
+			const leanStepId = targetStep.leanStepId;
+			void leanEditor.expandStep(declName, leanStepId).then((expandedSteps) => {
+				if (expandedSteps.length > 0) {
+					history = {
+						...history,
+						present: setStepExpansionDetails(history.present, stepId, mapExpandedStepsToDetails(expandedSteps, stepId))
+					};
+				}
+			});
+		}
+		const nextPresent = toggleStepExpanded(history.present, stepId);
 		history = {
 			...history,
-			present: toggleStepExpanded(history.present, stepId)
+			present: nextPresent
 		};
+		englishEditor?.setDisplayedCode(projectView(nextPresent, 'english').text);
+	}
+
+	function handleToggleDetailExpand(stepId: string, detailId: string) {
+		let targetDeclName = '';
+		let targetDet: HybridDetail | undefined;
+		const findDet = (arr: HybridDetail[]): HybridDetail | undefined => {
+			for (const d of arr) {
+				if (d.id === detailId) return d;
+				if (d.children) {
+					const f = findDet(d.children);
+					if (f) return f;
+				}
+			}
+			return undefined;
+		};
+		for (const d of history.present.declarations) {
+			const st = d.steps.find((s) => s.id === stepId);
+			if (st) {
+				targetDeclName = d.declName;
+				targetDet = findDet(st.details);
+				break;
+			}
+		}
+		if (targetDet && !targetDet.expanded && targetDet.hasExpansion && (!targetDet.children || targetDet.children.length === 0) && leanEditor) {
+			const declName = targetDeclName;
+			void leanEditor.expandStep(declName, detailId).then((expandedSteps) => {
+				if (expandedSteps.length > 0) {
+					history = {
+						...history,
+						present: setStepExpansionDetails(history.present, stepId, mapExpandedStepsToDetails(expandedSteps, detailId), detailId)
+					};
+				}
+			});
+		}
+		const nextPresent = toggleDetailExpanded(history.present, stepId, detailId);
+		history = {
+			...history,
+			present: nextPresent
+		};
+		englishEditor?.setDisplayedCode(projectView(nextPresent, 'english').text);
+	}
+
+	async function handleResolveAtom(atom: AtomInfo): Promise<AtomInfo | null> {
+		if (!leanEditor || !atom.leanName) return null;
+		return leanEditor.resolveAtom(atom.kind, atom.leanName, atom.title);
+	}
+
+	function findNearestMappedViewLine(map: Map<number, number[]>, hLine: number): number | undefined {
+		const exact = map.get(hLine)?.[0];
+		if (exact !== undefined) return exact;
+		for (let d = 1; d <= 12; d++) {
+			const below = map.get(hLine + d)?.[0];
+			if (below !== undefined) return below;
+			const above = map.get(hLine - d)?.[0];
+			if (above !== undefined) return above;
+		}
+		return undefined;
+	}
+
+	function handleEnglishScrollLine(viewLine: number) {
+		if (!syncScroll || viewMode !== 'split' || !leanEditor) return;
+		const hLine = englishProj.viewToHybridLine[viewLine];
+		if (hLine === undefined) return;
+		const target = findNearestMappedViewLine(leanProj.hybridToViewLines, hLine);
+		if (target !== undefined) leanEditor.scrollToLine(target);
+	}
+
+	function handleLeanScrollLine(viewLine: number) {
+		if (!syncScroll || viewMode !== 'split' || !englishEditor) return;
+		const hLine = leanProj.viewToHybridLine[viewLine];
+		if (hLine === undefined) return;
+		const target = findNearestMappedViewLine(englishProj.hybridToViewLines, hLine);
+		if (target !== undefined) englishEditor.scrollToLine(target);
 	}
 
 	function handleInspection(nextInspection: DocumentInspection | null) {
+		if (lastEditAt > 0 && Date.now() - lastEditAt < 250) {
+			return;
+		}
 		inspection = nextInspection;
-		// Reconcile into hybrid.present WITHOUT pushing undo or overwriting authored text
 		const reconciled = reconcileInspection(history.present, nextInspection, leanDiagnostics);
 		history = { ...history, present: reconciled };
 		refreshGoalAt(cursorPos.line, cursorPos.character, true);
@@ -662,6 +790,17 @@ open Distill Distill.English
 			>
 				↷
 			</button>
+			{#if viewMode === 'split'}
+				<button
+					type="button"
+					class="tool-btn"
+					class:active={syncScroll}
+					onclick={() => (syncScroll = !syncScroll)}
+					title="Synchronize scrolling between Lean and Document panes"
+				>
+					Sync
+				</button>
+			{/if}
 			<button
 				type="button"
 				class="tool-btn"
@@ -670,6 +809,15 @@ open Distill Distill.English
 				title="English proof syntax guide"
 			>
 				? Guide
+			</button>
+			<button
+				type="button"
+				class="tool-btn theme-toggle"
+				onclick={toggleTheme}
+				title="Switch Light / Dark theme"
+				aria-label="Toggle Light and Dark theme"
+			>
+				{theme === 'dark' ? '☀' : '☾'}
 			</button>
 			<button
 				type="button"
@@ -762,6 +910,7 @@ open Distill Distill.English
 					oncursor={handleLeanCursor}
 					onuseredit={handleLeanUserEdit}
 					onhoverline={handleHoverLeanLine}
+					onscrollline={handleLeanScrollLine}
 					onundo={handleUndo}
 					onredo={handleRedo}
 				/>
@@ -799,6 +948,7 @@ open Distill Distill.English
 						onuseredit={handleEnglishUserEdit}
 						oncursor={handleEnglishCursor}
 						onhoverline={handleHoverEnglishLine}
+						onscrollline={handleEnglishScrollLine}
 						onundo={handleUndo}
 						onredo={handleRedo}
 					/>
@@ -1053,12 +1203,7 @@ open Distill Distill.English
 	}
 
 	.pane.hidden {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		overflow: hidden;
-		clip: rect(0 0 0 0);
-		pointer-events: none;
+		display: none;
 	}
 
 	.doc-pane.fullscreen {
@@ -1181,6 +1326,7 @@ open Distill Distill.English
 		gap: 12px;
 	}
 
+	:global([data-theme='dark']) .guide-examples-btn { color: #93c5fd; border-color: #60a5fa; background: rgba(96, 165, 250, 0.14); }
 	.guide-examples-btn {
 		border: 1px solid var(--color-accent, #1d4ed8);
 		background: transparent;
@@ -1208,8 +1354,13 @@ open Distill Distill.English
 
 	.guide-grid {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+		grid-template-columns: repeat(3, minmax(0, 1fr));
 		gap: 12px 20px;
+	}
+	@media (max-width: 900px) {
+		.guide-grid {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
 	}
 
 	.guide-grid h4 {

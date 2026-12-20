@@ -266,7 +266,15 @@ export function matchingAbbreviations(
 		else if (key.startsWith(query)) prefix.push({ key, symbol });
 	}
 	prefix.sort((a, b) => a.key.length - b.key.length || a.key.localeCompare(b.key));
-	return [...exact, ...prefix].slice(0, limit);
+	const seenSym = new Set<string>();
+	const dedup: Array<{ key: string; symbol: string }> = [];
+	for (const item of [...exact, ...prefix]) {
+		if (seenSym.has(item.symbol)) continue;
+		seenSym.add(item.symbol);
+		dedup.push(item);
+		if (dedup.length >= limit) break;
+	}
+	return dedup;
 }
 
 function activeMatch(view: EditorView): AbbreviationMatch | null {
@@ -316,9 +324,11 @@ const unicodeTooltip = showTooltip.compute(['doc', 'selection'], (state): Toolti
 				if (item.key === match.query) btn.classList.add('exact');
 				const sym = document.createElement('span');
 				sym.className = 'cm-lean-unicode-sym';
+				sym.style.marginRight = '5px';
 				sym.textContent = item.symbol;
 				const key = document.createElement('span');
 				key.className = 'cm-lean-unicode-key';
+				key.style.opacity = '0.72';
 				key.textContent = `\\${item.key}`;
 				btn.append(sym, key);
 				btn.onmousedown = (e) => {
@@ -365,7 +375,7 @@ const unicodeKeymap = Prec.high(
 			key: 'Enter',
 			run(view) {
 				const match = activeMatch(view);
-				if (!match?.exact) return false;
+				if (!match || !match.query) return false;
 				return commitMatch(view);
 			}
 		}
@@ -374,5 +384,5 @@ const unicodeKeymap = Prec.high(
 
 /** CodeMirror 6 extension enabling VS Code-style `\alpha` → `α` Lean Unicode input. */
 export function leanUnicode(): Extension {
-	return [unicodeTooltip, unicodeInputHandler, unicodeKeymap];
+	return [unicodeTooltip, unicodeKeymap];
 }

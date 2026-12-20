@@ -386,8 +386,8 @@ def builtinLogicNotations : Array NotationEntry := #[
   { declName := "Not", symbol := "¬", latex := "\\neg", fixity := "prefix", precedence := 40, headConst? := some "Not" },
   { declName := "And", symbol := "∧", latex := "\\land", fixity := "infix", precedence := 35, headConst? := some "And" },
   { declName := "Or", symbol := "∨", latex := "\\lor", fixity := "infix", precedence := 30, headConst? := some "Or" },
-  { declName := "Iff", symbol := "↔", latex := "\\leftrightarrow", fixity := "infix", precedence := 20, headConst? := some "Iff" },
-  { declName := "Imp", symbol := "→", latex := "\\to", fixity := "infix", precedence := 25 },
+  { declName := "Iff", symbol := "↔", latex := "\\iff", fixity := "infix", precedence := 20, headConst? := some "Iff" },
+  { declName := "Imp", symbol := "→", latex := "\\Rightarrow", fixity := "infix", precedence := 25 },
   { declName := "Ne", symbol := "≠", latex := "\\neq", fixity := "infix", precedence := 50, headConst? := some "Ne" },
   { declName := "LE.le", symbol := "≤", latex := "\\le", fixity := "infix", precedence := 50, headConst? := some "LE.le" },
   { declName := "GE.ge", symbol := "≥", latex := "\\ge", fixity := "infix", precedence := 50, headConst? := some "GE.ge" },
@@ -546,7 +546,9 @@ initialize registerBuiltinAttribute {
 /-! ## Expression-to-LaTeX Renderer (Registry-Driven) -/
 
 private def escapeLatexIdent (s : String) : String :=
-  s.replace "_" "\\_"
+  let esc := s.replace "_" "\\_"
+  let isAsciiIdent := s.length > 1 && s.toList.all (fun c => c.isAlphanum || c == '_' || c == '.' || c == '\'')
+  if isAsciiIdent then s!"\\mathrm\{{esc}}" else esc
 
 private def applyLatexTemplate (tpl : String) (a1 : String) (a2 : String := "") : String :=
   let rec go (cs : List Char) (acc : String) : String :=
@@ -613,7 +615,7 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
           return wrapPrec s!"\\neg {a}" 75 outerPrec
         let a ← go ty 26
         let b ← go body 25
-        return wrapPrec s!"{a} \\to {b}" 25 outerPrec
+        return wrapPrec s!"{a} \\Rightarrow {b}" 25 outerPrec
       else
         let vName := escapeLatexIdent (toString n.eraseMacroScopes)
         withLocalDeclD n ty fun fv => do
@@ -646,7 +648,7 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
         if c == ``Iff && args.size >= 2 then
           let l ← go args[0]! 21
           let r ← go args[1]! 21
-          return wrapPrec s!"{l} \\leftrightarrow {r}" 20 outerPrec
+          return wrapPrec s!"{l} \\iff {r}" 20 outerPrec
         if c == ``Exists && args.size >= 2 then
           if let .lam n ty body _ := args[1]!.consumeMData then
             let vName := escapeLatexIdent (toString n.eraseMacroScopes)

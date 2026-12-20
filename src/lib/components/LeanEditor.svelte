@@ -241,11 +241,8 @@
 									return true;
 								}
 								return false;
-							}
-						},
-						{
-							key: 'Mod-Shift-z',
-							run: () => {
+							},
+							shift: () => {
 								if (onredo) {
 									onredo();
 									return true;
@@ -432,10 +429,9 @@
 		const doc = editor.state.doc;
 		const clamped = Math.min(Math.max(line + 1, 1), doc.lines);
 		const pos = doc.line(clamped).from;
+		const block = editor.lineBlockAt(pos);
 		suppressScrollEmitUntil = Date.now() + 260;
-		editor.dispatch({
-			effects: EditorView.scrollIntoView(pos, { y: 'start', yMargin: 24 })
-		});
+		editor.scrollDOM.scrollTop = Math.max(0, block.top - 24);
 	}
 
 	export function goalAt(line: number, character: number): Promise<GoalAtResult | null> {
@@ -610,15 +606,14 @@
 		min-width: 0;
 		min-height: 0;
 		overflow: hidden;
-		border: var(--border-width) solid var(--color-border);
+		border: 1px solid var(--color-border-subtle, var(--color-border));
 		border-radius: var(--radius);
 		background: var(--color-surface);
 		color: var(--color-text);
 	}
 
 	.lean-editor:focus-within {
-		outline: 2px solid var(--color-focus);
-		outline-offset: 2px;
+		border-color: color-mix(in srgb, var(--color-brand) 45%, var(--color-border));
 	}
 
 	.title-bar {

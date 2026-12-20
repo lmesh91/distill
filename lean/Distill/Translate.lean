@@ -121,7 +121,8 @@ def extractMathSpans (tree : InfoTree) : IO (Array MathSpan) := do
       | some pos, some endPos =>
         let start := fm.toPosition pos
         let stop := fm.toPosition endPos
-        if start.line == stop.line && stop.column > start.column && !ti.stx.isIdent then
+        let stxKind := ti.stx.getKind.toString
+        if start.line == stop.line && stop.column > start.column && !ti.stx.isIdent && !stxKind.startsWith "Distill." then
           (ctx, ti, start.line - 1, start.column, stop.line - 1, stop.column) :: acc
         else if start.line == stop.line && stop.column > start.column && ti.stx.isIdent then
           -- Keep constant-notation identifiers (e.g., `∅`)

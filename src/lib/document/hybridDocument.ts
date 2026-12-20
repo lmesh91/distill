@@ -16,6 +16,10 @@ export interface HybridDetail {
 	summary: string;
 	englishText: string;
 	leanTactic: string;
+	hasExpansion?: boolean;
+	expanded?: boolean;
+	children?: HybridDetail[];
+	richText?: TextPart[];
 }
 
 export interface HybridStep {
@@ -51,12 +55,17 @@ export interface HybridStep {
 	hybridSpan?: RpcSpan;
 	/** Step kind from Lean inspect (intro, have, close, step, gap, branch). */
 	kind?: string;
+	/** Lean-side step ID for `Distill.expandStep` RPC. */
+	leanStepId?: string;
+	/** Whether Lean reports hierarchical expansion children via `Distill.expandStep`. */
+	hasExpansion?: boolean;
 }
 
 export interface HybridDecl {
 	id: string;
 	declName: string;
 	title?: string;
+	role?: string;
 	headerOrigin: StepLanguage;
 	/** Exact authored header lines in the hybrid .lean source (from Lean's `headerSpan`). */
 	rawHeaderLines: string[];
@@ -87,6 +96,8 @@ export interface ViewLineOwner {
 	declIdx?: number;
 	stepIdx?: number;
 	detailIdx?: number;
+	detailId?: string;
+	detailDepth?: number;
 	/** 0-based line index in the serialized hybrid .lean document. */
 	hybridLine: number;
 	/** Exact step ID when kind === 'step' or 'detail'. */
@@ -431,8 +442,22 @@ export function reconcileInspection(
 	});
 
 	// Determine effective start line for each declaration (including preceding `@[...]` attributes)
+	const DECL_HDR_RE = /^(?:distill\s+)?(?:theorem|lemma|example|def|inductive|structure|class|instance)\b/;
 	const declStartLines = sortedDecls.map((iDecl) => {
 		let start = Math.min(iDecl.span.startLine, iDecl.headerSpan?.startLine ?? iDecl.span.startLine);
+		start = Math.max(0, Math.min(start, hybridLines.length));
+		// If a stale/shifted span landed on an indented line inside a header, walk back to column-0 header start
+		if (start < hybridLines.length && !DECL_HDR_RE.test((hybridLines[start] ?? '').trim())) {
+			let probe = start;
+			while (probe > 0 && probe > start - 6) {
+				probe--;
+				const t = (hybridLines[probe] ?? '').trim();
+				if (leadingWhitespace(hybridLines[probe] ?? '').length === 0 && DECL_HDR_RE.test(t)) {
+					start = probe;
+					break;
+				}
+			}
+		}
 		while (start > 0 && (hybridLines[start - 1] ?? '').trim().startsWith('@[')) {
 			start--;
 		}
@@ -605,7 +630,7 @@ export function reconcileInspection(
 						maxSpanEndChar < lastLineTrimLen;
 					const isUnresolved = Boolean(errMsg) || partialSpanRecovery;
 					const origin: StepLanguage =
-						primary.sourceMode === 'english'
+						headerOrigin === 'english' || primary.sourceMode === 'english'
 							? 'english'
 							: isUnresolved
 								? (prev?.origin ?? prevOriginByLine.get(g.startLine) ?? 'lean')
@@ -628,7 +653,7 @@ export function reconcileInspection(
 					} else if (!isUnresolved) {
 						const engSources = g.items
 							.map((m) => m.englishSource)
-							.filter((es): es is string => typeof es === 'string' && es.trim().length > 0);
+							.filter((es): es is string => typeof es === 'string' && es.trim().length > 0 && !es.includes('sorryAx'));
 						if (engSources.length > 0) {
 							englishLines = engSources.flatMap((es) =>
 								es.split('\n').map((l) => `${indent}${l.trim()}`)
@@ -648,9 +673,13 @@ export function reconcileInspection(
 						admitted: Boolean(primary.admitted || g.items.some((it) => Boolean(it.admitted))),
 						verifiedGivenAdmitted: Array.from(new Set(g.items.flatMap((it) => it.verifiedGivenAdmitted ?? []))).sort((a, b) => a - b),
 						errorMessage: errMsg,
-						details: buildDetailsFromSteps(g.items, stepId),
+						details: prev?.details?.some((d) => d.children?.length || d.expanded)
+							? prev.details
+							: buildDetailsFromSteps(g.items, stepId),
 						expanded: prev?.expanded ?? false,
-						richText: primary.text,
+						richText: g.items.flatMap((it) => it.text ?? []),
+						leanStepId: primary.id,
+						hasExpansion: Boolean(primary.hasExpansion || g.items.some((it) => it.hasExpansion)),
 						hybridSpan: {
 							startLine: g.startLine,
 							startChar: 0,
@@ -699,6 +728,7 @@ export function reconcileInspection(
 			id: iDecl.id || `decl_${di}_${iDecl.declName}`,
 			declName: iDecl.declName,
 			title: iDecl.title ?? undefined,
+			role: iDecl.role ?? undefined,
 			headerOrigin,
 			rawHeaderLines,
 			englishHeaderLines,
@@ -831,24 +861,32 @@ export function projectView(doc: HybridDocument, view: StepLanguage): ProjectedV
 				});
 			}
 
-			// Expanded detail lines in Distill view (indented 2 extra spaces under parent step)
+			// Expanded detail lines in Distill view (recursive arbitrary depth)
 			if (view === 'english' && st.expanded && st.details.length > 0) {
-				const detailIndent = `${st.indent}  `;
-				for (let deti = 0; deti < st.details.length; deti++) {
-					const det = st.details[deti];
-					const isUnavail = det.kind === 'explanation_unavailable';
-					const detailLine = isUnavail
-						? `${detailIndent}-- [explanation unavailable] ${det.leanTactic ? `Lean evidence: ${det.leanTactic}` : det.summary}`
-						: `${detailIndent}-- [detail] ${det.englishText}`;
-					pushLine(detailLine, {
-						kind: 'detail',
-						declIdx: di,
-						stepIdx: si,
-						detailIdx: deti,
-						hybridLine: stSpan.start,
-						stepId: st.id
-					});
-				}
+				const emitDetails = (details: HybridDetail[], depth: number) => {
+					const detailIndent = `${st.indent}${'  '.repeat(depth)}`;
+					for (let deti = 0; deti < details.length; deti++) {
+						const det = details[deti];
+						const isUnavail = det.kind === 'explanation_unavailable';
+						const detailLine = isUnavail
+							? `${detailIndent}-- [explanation unavailable] ${det.leanTactic ? `Lean evidence: ${det.leanTactic}` : det.summary}`
+							: `${detailIndent}-- [detail] ${det.englishText}`;
+						pushLine(detailLine, {
+							kind: 'detail',
+							declIdx: di,
+							stepIdx: si,
+							detailIdx: deti,
+							detailId: det.id,
+							detailDepth: depth,
+							hybridLine: stSpan.start,
+							stepId: st.id
+						});
+						if (det.expanded && det.children && det.children.length > 0) {
+							emitDetails(det.children, depth + 1);
+						}
+					}
+				};
+				emitDetails(st.details, 1);
 			}
 		}
 
@@ -883,6 +921,64 @@ export function toggleStepExpanded(doc: HybridDocument, stepId: string): HybridD
 		for (const st of decl.steps) {
 			if (st.id === stepId) {
 				st.expanded = !st.expanded;
+				return next;
+			}
+		}
+	}
+	return next;
+}
+
+function updateDetailTree(
+	details: HybridDetail[],
+	detailId: string,
+	fn: (d: HybridDetail) => void
+): boolean {
+	for (const d of details) {
+		if (d.id === detailId) {
+			fn(d);
+			return true;
+		}
+		if (d.children && updateDetailTree(d.children, detailId, fn)) return true;
+	}
+	return false;
+}
+
+/** Toggle a nested detail node's expanded state. */
+export function toggleDetailExpanded(doc: HybridDocument, stepId: string, detailId: string): HybridDocument {
+	const next = cloneHybrid(doc);
+	for (const decl of next.declarations) {
+		for (const st of decl.steps) {
+			if (st.id === stepId) {
+				updateDetailTree(st.details, detailId, (d) => {
+					d.expanded = !d.expanded;
+				});
+				return next;
+			}
+		}
+	}
+	return next;
+}
+
+/** Attach lazily-fetched hierarchical expansion children from `Distill.expandStep`. */
+export function setStepExpansionDetails(
+	doc: HybridDocument,
+	stepId: string,
+	children: HybridDetail[],
+	detailId?: string
+): HybridDocument {
+	const next = cloneHybrid(doc);
+	for (const decl of next.declarations) {
+		for (const st of decl.steps) {
+			if (st.id === stepId) {
+				if (!detailId) {
+					if (children.length > 0) st.details = children;
+					st.expanded = true;
+				} else {
+					updateDetailTree(st.details, detailId, (d) => {
+						d.children = children;
+						d.expanded = true;
+					});
+				}
 				return next;
 			}
 		}
@@ -1027,7 +1123,12 @@ export function applyViewEdit(
 	const declIndices = new Set(
 		touchedOwners.map((o) => o.declIdx).filter((idx): idx is number => idx !== undefined)
 	);
-	const allStepsOrInsertion = touchedOwners.every((o) => o.kind === 'step' || o.kind === 'trailing');
+	const DECL_START_RE = /^(?:@\[[^\]]+\]\s*)?(?:distill\s+)?(?:theorem|lemma|example|def|inductive|structure|class|instance)\b/;
+	const editedSliceHasNewDecl = newLines
+		.slice(prefix, newEnd)
+		.some((l) => l.length > 0 && leadingWhitespace(l).length === 0 && DECL_START_RE.test(l.trim()));
+	const allStepsOrInsertion =
+		!editedSliceHasNewDecl && touchedOwners.every((o) => o.kind === 'step' || o.kind === 'trailing');
 
 	if (declIndices.size === 1 && allStepsOrInsertion) {
 		const declIdx = [...declIndices][0];
@@ -1047,6 +1148,10 @@ export function applyViewEdit(
 				if (prevOwner.declIdx === declIdx && prevOwner.stepIdx !== undefined) {
 					insertAt = prevOwner.stepIdx + 1;
 				}
+			}
+			if (insertAt === decl.steps.length && insertedLines.every((l) => l.trim().length === 0)) {
+				decl.trailingLines.push(...insertedLines);
+				return next;
 			}
 			const newSteps: HybridStep[] = insertedLines
 				.filter((l) => l.trim().length > 0)

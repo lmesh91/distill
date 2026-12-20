@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
-	import { EditorView, keymap, placeholder as cmPlaceholder } from '@codemirror/view';
+	import { drawSelection, EditorView, keymap, placeholder as cmPlaceholder, showTooltip, type Tooltip } from '@codemirror/view';
 	import { EditorState, Prec } from '@codemirror/state';
 	import { defaultKeymap } from '@codemirror/commands';
 	import { leanUnicode } from '$lib/lean/unicode';
@@ -27,6 +27,7 @@
 		onuseredit,
 		oncursor,
 		onhoverline,
+		onscrollline,
 		onundo,
 		onredo
 	}: {
@@ -42,6 +43,7 @@
 		onuseredit?: (nextCode: string) => void;
 		oncursor?: (pos: { line: number; character: number }) => void;
 		onhoverline?: (line: number | null) => void;
+		onscrollline?: (line: number) => void;
 		onundo?: () => void;
 		onredo?: () => void;
 	} = $props();
@@ -49,6 +51,60 @@
 	let host = $state<HTMLDivElement>();
 	let view: EditorView | undefined;
 	let applyingExternal = false;
+	let suppressScrollEmitUntil = 0;
+	let lastUserEditAt = 0;
+
+	const TEMPLATE_TRIGGERS: Record<string, { label: string; template: string; selectStart: number; selectEnd: number }> = {
+		theorem: {
+			label: 'Insert theorem template',
+			template: 'distill theorem my theorem\n  Let A be a set.\n  Then A ⊆ A.\nproof\n  Let x ∈ A. Clearly x ∈ A.',
+			selectStart: 16,
+			selectEnd: 26
+		},
+		lemma: {
+			label: 'Insert lemma template',
+			template: 'distill lemma my lemma\n  Let A be a set.\n  Then A = A.\nproof\n  ',
+			selectStart: 14,
+			selectEnd: 22
+		},
+		def: {
+			label: 'Insert definition template',
+			template: 'distill def my_def (x : Nat) : Nat :=\n  x',
+			selectStart: 12,
+			selectEnd: 18
+		},
+		inductive: {
+			label: 'Insert inductive template',
+			template: 'distill inductive my_type where\n  | zero : my_type\n  | succ : my_type → my_type',
+			selectStart: 18,
+			selectEnd: 25
+		}
+	};
+
+	function activeTemplateTrigger(state: EditorState) {
+		const sel = state.selection.main;
+		if (!sel.empty) return null;
+		const line = state.doc.lineAt(sel.head);
+		if (sel.head !== line.to) return null;
+		const trimmed = line.text.trim();
+		if (!trimmed || line.text.trimEnd() !== line.text) return null;
+		const spec = TEMPLATE_TRIGGERS[trimmed.toLowerCase()];
+		if (!spec) return null;
+		return { from: line.from, to: line.to, key: trimmed.toLowerCase(), spec };
+	}
+
+	function applyTemplateTrigger(edView: EditorView): boolean {
+		const trig = activeTemplateTrigger(edView.state);
+		if (!trig) return false;
+		edView.dispatch({
+			changes: { from: trig.from, to: trig.to, insert: trig.spec.template },
+			selection: {
+				anchor: trig.from + trig.spec.selectStart,
+				head: trig.from + trig.spec.selectEnd
+			}
+		});
+		return true;
+	}
 
 	const NESTED_OPEN_RE =
 		/^\s*(?:proof|distill\s+theorem\b.*|Case\b.*|We\s+show\s+both\s+inclusions\.|We\s+consider\s+two\s+cases\.|We\s+prove\s+both\b.*|First,\s+we\s+show\s+that\b.*|Next,\s+we\s+show\s+that\b.*|To\s+prove\b.*)$/i;
@@ -73,18 +129,41 @@
 		return true;
 	}
 
-	/** Programmatically replace editor contents without firing `onuseredit`, preserving cursor cleanly. */
+	/** Programmatically replace editor contents without firing `onuseredit`, anchoring scroll position cleanly. */
 	export function setDisplayedCode(next: string) {
 		if (!view) return;
 		const cur = view.state.doc.toString();
 		if (cur === next) return;
+		const savedScrollTop = view.scrollDOM.scrollTop;
+		const savedScrollLeft = view.scrollDOM.scrollLeft;
+		suppressScrollEmitUntil = Date.now() + 220;
 		applyingExternal = true;
-		const anchor = Math.min(view.state.selection.main.anchor, next.length);
+		const sel = view.state.selection.main;
+		const anchor = Math.min(sel.anchor, next.length);
+		const head = Math.min(sel.head, next.length);
 		view.dispatch({
 			changes: { from: 0, to: cur.length, insert: next },
-			selection: { anchor }
+			selection: { anchor, head },
+			scrollIntoView: false
+		});
+		view.scrollDOM.scrollTop = savedScrollTop;
+		view.scrollDOM.scrollLeft = savedScrollLeft;
+		requestAnimationFrame(() => {
+			if (view) {
+				view.scrollDOM.scrollTop = savedScrollTop;
+				view.scrollDOM.scrollLeft = savedScrollLeft;
+			}
 		});
 		applyingExternal = false;
+	}
+
+	export function scrollToLine(line: number) {
+		if (!view) return;
+		const ln = Math.max(1, Math.min(line + 1, view.state.doc.lines));
+		const pos = view.state.doc.line(ln).from;
+		const block = view.lineBlockAt(pos);
+		suppressScrollEmitUntil = Date.now() + 200;
+		view.scrollDOM.scrollTop = Math.max(0, block.top - 24);
 	}
 
 	export function getDisplayedCode(): string {
@@ -112,11 +191,8 @@
 							return true;
 						}
 						return false;
-					}
-				},
-				{
-					key: 'Mod-Shift-z',
-					run: () => {
+					},
+					shift: () => {
 						if (onredo && !readonly) {
 							onredo();
 							return true;
@@ -135,8 +211,12 @@
 					}
 				},
 				{
+					key: 'Tab',
+					run: (v) => (readonly ? false : applyTemplateTrigger(v))
+				},
+				{
 					key: 'Enter',
-					run: (v) => (readonly ? false : handleSmartEnter(v))
+					run: (v) => (readonly ? false : applyTemplateTrigger(v) || handleSmartEnter(v))
 				}
 			])
 		);
@@ -157,22 +237,50 @@
 			}
 		});
 
+		const templateTooltip = showTooltip.compute(['doc', 'selection'], (st): Tooltip | null => {
+			if (readonly) return null;
+			const trig = activeTemplateTrigger(st);
+			if (!trig) return null;
+			return {
+				pos: trig.from,
+				above: true,
+				create(edView) {
+					const dom = document.createElement('div');
+					dom.className = 'cm-distill-template-tip';
+					const btn = document.createElement('button');
+					btn.type = 'button';
+					btn.className = 'cm-distill-template-btn';
+					btn.textContent = `${trig.spec.label} (Tab / Enter)`;
+					btn.onmousedown = (e) => {
+						e.preventDefault();
+						applyTemplateTrigger(edView);
+						edView.focus();
+					};
+					dom.appendChild(btn);
+					return { dom };
+				}
+			};
+		});
+
 		const state = EditorState.create({
 			doc: code,
 			extensions: [
+				drawSelection(),
 				sharedHistoryKeymap,
 				keymap.of(defaultKeymap),
 				EditorView.lineWrapping,
 				EditorState.readOnly.of(readonly),
 				EditorView.editable.of(!readonly),
 				leanUnicode(),
+				templateTooltip,
 				livePreviewExtension(true),
 				leanDiagnostics(),
 				cmPlaceholder(placeholderText),
 				hoverTracker,
 				EditorView.updateListener.of((update) => {
 					if (update.docChanged && !applyingExternal && !readonly) {
-						onuseredit?.(update.state.doc.toString());
+						lastUserEditAt = Date.now();
+					onuseredit?.(update.state.doc.toString());
 					}
 					if (update.selectionSet || update.docChanged) {
 						const pos = update.state.selection.main.head;
@@ -198,7 +306,32 @@
 						padding: '24px 32px',
 						maxWidth: '72ch',
 						margin: '0 auto',
-						fontFamily: 'var(--font-reading)'
+						fontFamily: 'var(--font-reading)',
+						caretColor: 'var(--color-ink, var(--color-text))'
+					},
+					'.cm-cursor, .cm-dropCursor': {
+						borderLeftColor: 'var(--color-ink, var(--color-text))',
+						borderLeftWidth: '2px'
+					},
+					'&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground': {
+						backgroundColor: 'color-mix(in srgb, var(--color-brand, #2563eb) 22%, transparent)'
+					},
+					'.cm-distill-template-tip': {
+						padding: '2px',
+						backgroundColor: 'var(--color-surface)',
+						border: '1px solid var(--color-border)',
+						borderRadius: '6px',
+						boxShadow: '0 4px 12px rgba(0, 0, 0, 0.14)'
+					},
+					'.cm-distill-template-btn': {
+						border: 'none',
+						background: 'transparent',
+						color: 'var(--color-brand, #2563eb)',
+						fontFamily: 'var(--font-body)',
+						fontSize: '0.8rem',
+						fontWeight: '600',
+						padding: '4px 8px',
+						cursor: 'pointer'
 					},
 					'.cm-gutters': {
 						display: 'none'
@@ -210,12 +343,22 @@
 			]
 		});
 		view = new EditorView({ state, parent: host });
+		const onScroll = () => {
+			if (!view || !onscrollline || Date.now() < suppressScrollEmitUntil) return;
+			const block = view.lineBlockAtHeight(view.scrollDOM.scrollTop + 16);
+			const ln = view.state.doc.lineAt(block.from).number - 1;
+			onscrollline(ln);
+		};
+		view.scrollDOM.addEventListener('scroll', onScroll, { passive: true });
 		view.dispatch({
 			effects: [
 				setPreviewMetaEffect.of(previewMeta),
 				setHighlightLinesEffect.of(highlightedLines)
 			]
 		});
+		return () => {
+			view?.scrollDOM.removeEventListener('scroll', onScroll);
+		};
 	});
 
 	$effect(() => {
@@ -228,6 +371,8 @@
 	$effect(() => {
 		if (!view) return;
 		if (code !== view.state.doc.toString()) {
+			// Never clobber the user's live buffer or selection mid-keystroke
+			if (view.hasFocus && Date.now() - lastUserEditAt < 1200) return;
 			setDisplayedCode(code);
 		}
 	});
@@ -277,7 +422,7 @@
 		min-width: 0;
 		min-height: 0;
 		height: 100%;
-		border: var(--border-width) solid var(--color-border);
+		border: 1px solid var(--color-border-subtle, var(--color-border));
 		border-radius: var(--radius-md);
 		background: var(--color-surface);
 		overflow: hidden;
@@ -285,7 +430,7 @@
 	}
 
 	.english-editor:focus-within:not(.readonly) {
-		border-color: var(--color-brand);
+		border-color: color-mix(in srgb, var(--color-brand) 45%, var(--color-border));
 		box-shadow: 0 0 0 1px var(--color-brand);
 	}
 

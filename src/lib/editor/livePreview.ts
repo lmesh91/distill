@@ -39,24 +39,30 @@ export interface StepMeta {
 
 export type LineRole =
 	| { kind: 'preamble' }
-	| { kind: 'callout_header'; title: string }
-	| { kind: 'callout_body' }
+	| { kind: 'callout_header'; title: string; role?: string }
+	| { kind: 'callout_body'; isDef?: boolean }
 	| { kind: 'lean_header' }
 	| { kind: 'proof_divider' }
 	| { kind: 'step_english' }
 	| { kind: 'step_lean' }
-	| { kind: 'detail' }
+	| { kind: 'detail'; stepId?: string; detailId?: string; depth?: number; hasExpansion?: boolean; expanded?: boolean }
 	| { kind: 'unresolved' };
 
 export interface LivePreviewMeta {
 	/** Structured line roles derived from `hybridDocument` projection (replaces regex line scanning). */
 	lineRoles?: Map<number, LineRole>;
+	/** Map from 0-based view line number -> 0-based hybrid .lean line (for Lean mathSpans lookup). */
+	viewToHybridLine?: number[];
 	/** Map from 0-based view line number -> step metadata (for fold toggle & hover). */
 	lineSteps: Map<number, StepMeta>;
 	/** Statement atoms keyed by 0-based view line number. */
 	statementAtoms: Map<number, AtomInfo[]>;
 	/** Callback when user clicks a step's fold/expand disclosure button. */
 	onToggleExpand?: (stepId: string) => void;
+	/** Callback when user clicks a nested detail's fold/expand button. */
+	onToggleDetailExpand?: (stepId: string, detailId: string) => void;
+	/** Optional live `Distill.resolveAtom` RPC callback for enriching hover tooltips. */
+	onResolveAtom?: (atom: AtomInfo) => Promise<AtomInfo | null>;
 }
 
 export const setPreviewMetaEffect = StateEffect.define<LivePreviewMeta>();
@@ -165,22 +171,81 @@ class KaTeXInlineWidget extends WidgetType {
 	}
 }
 
+function roleLabel(role?: string): { label: string; isDef: boolean } {
+	switch (role) {
+		case 'definition':
+			return { label: 'Definition', isDef: true };
+		case 'inductive':
+			return { label: 'Inductive', isDef: true };
+		case 'structure':
+			return { label: 'Structure', isDef: true };
+		case 'lemma':
+			return { label: 'Lemma', isDef: false };
+		case 'example':
+			return { label: 'Example', isDef: false };
+		default:
+			return { label: 'Theorem', isDef: false };
+	}
+}
+
 class TheoremHeaderWidget extends WidgetType {
-	constructor(readonly title: string) {
+	constructor(
+		readonly title: string,
+		readonly role: string = 'theorem'
+	) {
 		super();
 	}
 	eq(other: TheoremHeaderWidget): boolean {
-		return other.title === this.title;
+		return other.title === this.title && other.role === this.role;
 	}
 	toDOM(): HTMLElement {
+		const { label, isDef } = roleLabel(this.role);
 		const wrap = document.createElement('span');
 		wrap.className = 'cm-distill-theorem-title';
 		const badge = document.createElement('span');
-		badge.className = 'cm-distill-callout-badge';
-		badge.textContent = 'Theorem';
+		badge.className = isDef
+			? 'cm-distill-callout-badge cm-distill-callout-badge-def'
+			: 'cm-distill-callout-badge';
+		badge.textContent = label;
 		const titleEl = document.createElement('strong');
 		titleEl.textContent = this.title;
 		wrap.append(badge, titleEl);
+		return wrap;
+	}
+	ignoreEvent(): boolean {
+		return false;
+	}
+}
+
+class NotationLineWidget extends WidgetType {
+	constructor(
+		readonly symbol: string,
+		readonly latex?: string
+	) {
+		super();
+	}
+	eq(other: NotationLineWidget): boolean {
+		return other.symbol === this.symbol && other.latex === this.latex;
+	}
+	toDOM(): HTMLElement {
+		const wrap = document.createElement('span');
+		wrap.className = 'cm-distill-notation-chip';
+		const badge = document.createElement('span');
+		badge.className = 'cm-distill-notation-badge';
+		badge.textContent = 'Notation';
+		const sym = document.createElement('span');
+		sym.className = 'cm-distill-notation-sym';
+		if (this.latex) {
+			const sampleTex = this.latex.replace(/#1/g, 'a').replace(/#2/g, 'b');
+			try {
+				katex.render(sampleTex, sym, { throwOnError: false, displayMode: false, strict: false });
+			} catch {
+				sym.textContent = this.symbol;
+			}
+		} else {
+			sym.textContent = this.symbol;
+		}
+		wrap.append(badge, sym);
 		return wrap;
 	}
 	ignoreEvent(): boolean {
@@ -296,9 +361,10 @@ function addInlineMath(
 	builder: RangeSetBuilder<Decoration>,
 	view: EditorView,
 	line: { number: number; from: number; text: string },
-	minFrom = line.from
+	minFrom = line.from,
+	hybridLine1Based?: number
 ) {
-	for (const span of getMathSpansForLine(line.number, line.text)) {
+	for (const span of getMathSpansForLine(line.number, line.text, hybridLine1Based)) {
 		const from = line.from + span.from;
 		const to = line.from + span.to;
 		if (from >= minFrom && !cursorInRange(view, from, to)) {
@@ -329,17 +395,37 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 			continue;
 		}
 
+		const hybridLine1 =
+			meta.viewToHybridLine?.[zeroLine] !== undefined
+				? meta.viewToHybridLine[zeroLine] + 1
+				: line.number;
+
 		switch (role.kind) {
-			case 'callout_header':
-				builder.add(line.from, line.from, Decoration.line({ class: `cm-distill-callout-header${hlClass}` }));
+			case 'callout_header': {
+				const isDef = roleLabel(role.role).isDef;
+				const hdrCls = isDef ? 'cm-distill-def-header' : 'cm-distill-callout-header';
+				builder.add(line.from, line.from, Decoration.line({ class: `${hdrCls}${hlClass}` }));
 				if (!cursorInRange(view, line.from, line.to)) {
-					builder.add(line.from, line.to, Decoration.replace({ widget: new TheoremHeaderWidget(role.title) }));
+					builder.add(line.from, line.to, Decoration.replace({ widget: new TheoremHeaderWidget(role.title, role.role) }));
 				}
 				break;
-			case 'callout_body':
-				builder.add(line.from, line.from, Decoration.line({ class: `cm-distill-callout-body${hlClass}` }));
-				addInlineMath(builder, view, line);
+			}
+			case 'callout_body': {
+				const bodyCls = role.isDef ? 'cm-distill-def-body' : 'cm-distill-callout-body';
+				builder.add(line.from, line.from, Decoration.line({ class: `${bodyCls}${hlClass}` }));
+				const notMatch = trimmed.match(/^(?:(?:prefix|postfix)\s+)?(?:notation|symbol)\s+"([^"]+)"(?:.*?in\s+LaTeX\s+"([^"]+)")?/);
+				if (notMatch && !cursorInRange(view, line.from, line.to)) {
+					const indentLen = text.length - text.trimStart().length;
+					builder.add(
+						line.from + indentLen,
+						line.to,
+						Decoration.replace({ widget: new NotationLineWidget(notMatch[1], notMatch[2]) })
+					);
+				} else {
+					addInlineMath(builder, view, line, line.from, hybridLine1);
+				}
 				break;
+			}
 			case 'proof_divider':
 				builder.add(line.from, line.from, Decoration.line({ class: `cm-distill-proof-divider${hlClass}` }));
 				if (!cursorInRange(view, line.from, line.to)) {
@@ -356,14 +442,27 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 				const indentLen = text.length - text.trimStart().length;
 				const tagEndIdx = text.indexOf(']', indentLen);
 				const isUnavail = tagEndIdx >= 0 && text.slice(indentLen, tagEndIdx + 1).includes('explanation unavailable');
-				const detailCls = isUnavail ? 'cm-distill-implicit-detail cm-distill-implicit-detail-unavail' : 'cm-distill-implicit-detail';
+				const depthCls = (role.depth ?? 1) > 1 ? ' cm-distill-implicit-detail-nested' : '';
+				const detailCls = (isUnavail ? 'cm-distill-implicit-detail cm-distill-implicit-detail-unavail' : 'cm-distill-implicit-detail') + depthCls;
 				builder.add(line.from, line.from, Decoration.line({ class: `${detailCls}${hlClass}` }));
 				const prefixStart = line.from + indentLen;
 				const prefixEnd = tagEndIdx >= 0 ? line.from + tagEndIdx + 1 : prefixStart;
+				if (role.hasExpansion && role.stepId && role.detailId) {
+					const sid = role.stepId;
+					const did = role.detailId;
+					builder.add(
+						prefixStart,
+						prefixStart,
+						Decoration.widget({
+							widget: new StepFoldWidget(did, Boolean(role.expanded), 1, () => meta.onToggleDetailExpand?.(sid, did)),
+							side: -1
+						})
+					);
+				}
 				if (prefixEnd > prefixStart && !cursorInRange(view, prefixStart, prefixEnd)) {
 					builder.add(prefixStart, prefixEnd, Decoration.replace({ widget: new DetailPrefixWidget(isUnavail) }));
 				}
-				if (!isUnavail) addInlineMath(builder, view, line, prefixEnd);
+				if (!isUnavail) addInlineMath(builder, view, line, prefixEnd, hybridLine1);
 				break;
 			}
 			case 'step_english':
@@ -387,7 +486,7 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 						})
 					);
 				}
-				if (role.kind === 'step_english') addInlineMath(builder, view, line);
+				if (role.kind === 'step_english') addInlineMath(builder, view, line, line.from, hybridLine1);
 				if (stepMeta?.admitted) {
 					builder.add(line.to, line.to, Decoration.widget({ widget: new AdmittedBadgeWidget(), side: 1 }));
 				} else if (stepMeta?.verifiedGivenAdmitted && stepMeta.verifiedGivenAdmitted.length > 0) {
@@ -407,10 +506,89 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 }
 
 /** Build structured `LivePreviewMeta` directly from a `HybridDocument` and its projected view. */
+function deriveReadableTitle(
+	decl: { declName?: string; title?: string; role?: string },
+	rawLine: string
+): string {
+	if (decl.title && decl.title.trim().length > 0) return decl.title.trim();
+	if (decl.declName && decl.declName !== '_example') {
+		const shortName = decl.declName.split('.').pop() ?? decl.declName;
+		return shortName.replace(/_/g, ' ');
+	}
+	const stripped = rawLine
+		.trim()
+		.replace(/^(?:distill\s+)?(?:theorem|lemma|example|def|inductive|structure)\s+/i, '')
+		.replace(/\s*(?:\(|\{|:|\bwhere\b).*$/, '')
+		.trim();
+	return stripped ? stripped.replace(/_/g, ' ') : 'Untitled';
+}
+
+function inferDeclRole(decl: { role?: string }, rawLine: string): string {
+	if (decl.role) return decl.role;
+	const m = rawLine.trim().match(/^(?:distill\s+)?(theorem|lemma|example|def|inductive|structure)\b/i);
+	if (!m) return 'theorem';
+	const kw = m[1].toLowerCase();
+	return kw === 'def' ? 'definition' : kw;
+}
+
+type DetailNodeLike = {
+	id: string;
+	hasExpansion?: boolean;
+	expanded?: boolean;
+	children?: DetailNodeLike[];
+	richText?: TextPart[];
+};
+
+function findDetailNode(details: DetailNodeLike[], detailId: string): DetailNodeLike | undefined {
+	for (const d of details) {
+		if (d.id === detailId) return d;
+		if (d.children) {
+			const found = findDetailNode(d.children, detailId);
+			if (found) return found;
+		}
+	}
+	return undefined;
+}
+
 export function buildPreviewMeta(
-	hybrid: { declarations: Array<{ title?: string; headerOrigin?: string; englishHeaderLines?: string[] | null; statementRichText?: TextPart[]; steps: Array<{ id: string; origin: string; englishLines?: string[] | null; details: unknown[]; expanded: boolean; unresolved: boolean; admitted?: boolean; verifiedGivenAdmitted?: number[]; errorMessage?: string; richText?: TextPart[] }> }> },
-	proj: { text: string; owners: Array<{ kind: string; declIdx?: number; stepIdx?: number; stepId?: string }> },
-	onToggleExpand?: (stepId: string) => void
+	hybrid: {
+		declarations: Array<{
+			declName?: string;
+			title?: string;
+			role?: string;
+			headerOrigin?: string;
+			englishHeaderLines?: string[] | null;
+			statementRichText?: TextPart[];
+			steps: Array<{
+				id: string;
+				origin: string;
+				englishLines?: string[] | null;
+				details: DetailNodeLike[];
+				expanded: boolean;
+				hasExpansion?: boolean;
+				unresolved: boolean;
+				admitted?: boolean;
+				verifiedGivenAdmitted?: number[];
+				errorMessage?: string;
+				richText?: TextPart[];
+			}>;
+		}>;
+	},
+	proj: {
+		text: string;
+		viewToHybridLine?: number[];
+		owners: Array<{
+			kind: string;
+			declIdx?: number;
+			stepIdx?: number;
+			stepId?: string;
+			detailId?: string;
+			detailDepth?: number;
+		}>;
+	},
+	onToggleExpand?: (stepId: string) => void,
+	onToggleDetailExpand?: (stepId: string, detailId: string) => void,
+	onResolveAtom?: (atom: AtomInfo) => Promise<AtomInfo | null>
 ): LivePreviewMeta {
 	const lineRoles = new Map<number, LineRole>();
 	const lineSteps = new Map<number, StepMeta>();
@@ -421,7 +599,10 @@ export function buildPreviewMeta(
 		const owner = proj.owners[vl];
 		const text = lines[vl] ?? '';
 		if (owner.kind === 'preamble') {
-			lineRoles.set(vl, { kind: 'preamble' });
+			const t = text.trim();
+			if (!t || t.startsWith('import ') || t.startsWith('open ') || t.startsWith('--') || t.startsWith('/-')) {
+				lineRoles.set(vl, { kind: 'preamble' });
+			}
 			continue;
 		}
 		if (owner.kind === 'proof_divider') {
@@ -429,7 +610,20 @@ export function buildPreviewMeta(
 			continue;
 		}
 		if (owner.kind === 'detail') {
-			lineRoles.set(vl, { kind: 'detail' });
+			const decl = owner.declIdx !== undefined ? hybrid.declarations[owner.declIdx] : undefined;
+			const st = decl && owner.stepIdx !== undefined ? decl.steps[owner.stepIdx] : undefined;
+			const detNode = st && owner.detailId ? findDetailNode(st.details, owner.detailId) : undefined;
+			if (detNode?.richText) {
+				statementAtoms.set(vl, extractAtomsFromRichText(detNode.richText));
+			}
+			lineRoles.set(vl, {
+				kind: 'detail',
+				stepId: owner.stepId,
+				detailId: owner.detailId,
+				depth: owner.detailDepth ?? 1,
+				hasExpansion: Boolean(detNode?.hasExpansion || (detNode?.children && detNode.children.length > 0)),
+				expanded: Boolean(detNode?.expanded)
+			});
 			continue;
 		}
 		if (owner.declIdx === undefined) continue;
@@ -440,7 +634,16 @@ export function buildPreviewMeta(
 			if (decl.statementRichText) statementAtoms.set(vl, extractAtomsFromRichText(decl.statementRichText));
 			const isFirstHeaderLine = vl === 0 || proj.owners[vl - 1]?.kind !== 'header' || proj.owners[vl - 1]?.declIdx !== owner.declIdx;
 			if (decl.headerOrigin === 'english' || Boolean(decl.englishHeaderLines?.length)) {
-				lineRoles.set(vl, text.trim() === 'proof' ? { kind: 'proof_divider' } : isFirstHeaderLine ? { kind: 'callout_header', title: decl.title || text.trim() } : { kind: 'callout_body' });
+				const dRole = inferDeclRole(decl, isFirstHeaderLine ? text : lines[vl - 1] ?? text);
+				const isDef = roleLabel(dRole).isDef;
+				lineRoles.set(
+					vl,
+					text.trim() === 'proof'
+						? { kind: 'proof_divider' }
+						: isFirstHeaderLine
+							? { kind: 'callout_header', title: deriveReadableTitle(decl, text), role: dRole }
+							: { kind: 'callout_body', isDef }
+				);
 			} else {
 				lineRoles.set(vl, { kind: 'lean_header' });
 			}
@@ -450,8 +653,8 @@ export function buildPreviewMeta(
 			const isFirstLine = vl === 0 || proj.owners[vl - 1].stepId !== st.id;
 			lineSteps.set(vl, {
 				stepId: st.id,
-				hasDetails: isFirstLine && st.details.length > 0,
-				detailCount: st.details.length,
+				hasDetails: isFirstLine && (st.details.length > 0 || Boolean(st.hasExpansion)),
+				detailCount: Math.max(st.details.length, st.hasExpansion ? 1 : 0),
 				expanded: st.expanded,
 				unresolved: st.unresolved,
 				admitted: Boolean(st.admitted),
@@ -467,7 +670,15 @@ export function buildPreviewMeta(
 		}
 	}
 
-	return { lineRoles, lineSteps, statementAtoms, onToggleExpand };
+	return {
+		lineRoles,
+		viewToHybridLine: proj.viewToHybridLine,
+		lineSteps,
+		statementAtoms,
+		onToggleExpand,
+		onToggleDetailExpand,
+		onResolveAtom
+	};
 }
 
 /** Extract all AtomInfo nodes recursively from a TextPart array. */
@@ -499,36 +710,64 @@ const distillAtomHoverExtension = hoverTooltip(
 
 		const lineText = line.text;
 		const offset = pos - line.from;
-		// Find hovered token or math span
-		let wordStart = offset;
-		let wordEnd = offset;
-		while (wordStart > 0 && /[A-Za-z0-9_'∈⊆∩∪∅\\]/.test(lineText[wordStart - 1])) wordStart--;
-		while (wordEnd < lineText.length && /[A-Za-z0-9_'∈⊆∩∪∅\\]/.test(lineText[wordEnd])) wordEnd++;
-		const hoveredWord = lineText.slice(wordStart, wordEnd).trim().toLowerCase();
+		const lowerLine = lineText.toLowerCase();
 
-		// Match most specific atom (exact title/phrase match first, otherwise show line's atoms)
-		const FILLER_WORDS = new Set([
-			'the', 'of', 'a', 'an', 'and', 'or', 'to', 'that', 'it', 'is', 'be', 'in',
-			'by', 'we', 'have', 'since', 'because', 'thus', 'therefore', 'hence', 'so',
-			'then', 'let', 'suppose', 'assume', 'show', 'suffices', 'for', 'if', 'as'
-		]);
-		const queryWord = hoveredWord && !FILLER_WORDS.has(hoveredWord) ? hoveredWord : '';
-		const matched = queryWord
-			? (atoms.find((a) => a.title.toLowerCase() === queryWord) ??
-				atoms.find((a) => a.title.toLowerCase().includes(queryWord)) ??
-				atoms.find(
-					(a) =>
-						(a.leanSignature ?? '').toLowerCase().includes(queryWord) ||
-						(a.summary ?? '').toLowerCase().includes(queryWord)
-				))
-			: undefined;
+		// Token-level matching: check exact atom phrase/symbol occurrences containing `offset` first
+		let matched: AtomInfo | undefined;
+		let tokStart = offset;
+		let tokEnd = offset;
+
+		const candidates: Array<{ atom: AtomInfo; from: number; to: number; score: number }> = [];
+		for (const a of atoms) {
+			const probes = [a.title, a.leanName?.split('.').pop() ?? ''].filter((s) => s.trim().length > 0);
+			for (const rawProbe of probes) {
+				const probe = rawProbe.trim().toLowerCase();
+				let idx = lowerLine.indexOf(probe);
+				while (idx >= 0) {
+					const end = idx + probe.length;
+					const leftOk = idx === 0 || !/[a-z0-9_]/i.test(lineText[idx - 1]);
+					const rightOk = end >= lineText.length || !/[a-z0-9_]/i.test(lineText[end]);
+					if (leftOk && rightOk && offset >= idx && offset <= end) {
+						candidates.push({ atom: a, from: idx, to: end, score: probe.length });
+					}
+					idx = lowerLine.indexOf(probe, idx + 1);
+				}
+			}
+		}
+		if (candidates.length > 0) {
+			candidates.sort((a, b) => b.score - a.score);
+			matched = candidates[0].atom;
+			tokStart = candidates[0].from;
+			tokEnd = candidates[0].to;
+		} else {
+			// Single-token fallback for math symbols / variables inside KaTeX spans
+			let ws = offset;
+			let we = offset;
+			while (ws > 0 && /[A-Za-z0-9_'∈⊆∩∪∅⊞\\]/.test(lineText[ws - 1])) ws--;
+			while (we < lineText.length && /[A-Za-z0-9_'∈⊆∩∪∅⊞\\]/.test(lineText[we])) we++;
+			const hoveredWord = lineText.slice(ws, we).trim().toLowerCase();
+			const FILLER_WORDS = new Set([
+				'the', 'of', 'a', 'an', 'and', 'or', 'to', 'that', 'it', 'is', 'be', 'in',
+				'by', 'we', 'have', 'since', 'because', 'thus', 'therefore', 'hence', 'so',
+				'then', 'let', 'suppose', 'assume', 'show', 'suffices', 'for', 'if', 'as'
+			]);
+			if (hoveredWord && !FILLER_WORDS.has(hoveredWord)) {
+				matched =
+					atoms.find((a) => a.title.toLowerCase() === hoveredWord) ??
+					atoms.find((a) => (a.leanName?.split('.').pop() ?? '').toLowerCase() === hoveredWord) ??
+					atoms.find((a) => a.title.toLowerCase().split(/\s+/).includes(hoveredWord));
+				tokStart = ws;
+				tokEnd = we;
+			}
+		}
 
 		if (!matched && !stepMeta?.errorMessage) return null;
 
+		const resolveAtomCb = meta.onResolveAtom;
 		return {
-			pos: line.from + wordStart,
-			end: line.from + Math.max(wordEnd, wordStart + 1),
-			above: true,
+			pos: line.from + tokStart,
+			end: line.from + Math.max(tokEnd, tokStart + 1),
+			above: false,
 			create() {
 				const dom = document.createElement('div');
 				dom.className = 'cm-distill-hover-card';
@@ -539,27 +778,40 @@ const distillAtomHoverExtension = hoverTooltip(
 					dom.appendChild(err);
 				}
 				if (matched) {
-					const hdr = document.createElement('div');
-					hdr.className = 'cm-distill-hover-header';
-					const badge = document.createElement('span');
-					badge.className = `cm-distill-hover-kind kind-${matched.kind}`;
-					badge.textContent = matched.kind;
-					const title = document.createElement('strong');
-					title.textContent = matched.title;
-					hdr.append(badge, title);
-					dom.appendChild(hdr);
+					const renderAtomBody = (atom: AtomInfo) => {
+						const existing = dom.querySelector('.cm-distill-hover-atom-body');
+						if (existing) existing.remove();
+						const body = document.createElement('div');
+						body.className = 'cm-distill-hover-atom-body';
+						const hdr = document.createElement('div');
+						hdr.className = 'cm-distill-hover-header';
+						const badge = document.createElement('span');
+						badge.className = `cm-distill-hover-kind kind-${atom.kind}`;
+						badge.textContent = atom.kind;
+						const title = document.createElement('strong');
+						title.textContent = atom.title;
+						hdr.append(badge, title);
+						body.appendChild(hdr);
 
-					if (matched.leanSignature) {
-						const sig = document.createElement('pre');
-						sig.className = 'cm-distill-hover-sig';
-						sig.textContent = matched.leanSignature;
-						dom.appendChild(sig);
-					}
-					if (matched.summary) {
-						const sum = document.createElement('div');
-						sum.className = 'cm-distill-hover-summary';
-						sum.appendChild(renderRichTooltipContent(matched.summary));
-						dom.appendChild(sum);
+						if (atom.leanSignature) {
+							const sig = document.createElement('pre');
+							sig.className = 'cm-distill-hover-sig';
+							sig.textContent = atom.leanSignature;
+							body.appendChild(sig);
+						}
+						if (atom.summary) {
+							const sum = document.createElement('div');
+							sum.className = 'cm-distill-hover-summary';
+							sum.appendChild(renderRichTooltipContent(atom.summary));
+							body.appendChild(sum);
+						}
+						dom.appendChild(body);
+					};
+					renderAtomBody(matched);
+					if (matched.leanName && resolveAtomCb) {
+						void resolveAtomCb(matched).then((enriched) => {
+							if (enriched && dom.isConnected) renderAtomBody(enriched);
+						});
 					}
 				}
 				return { dom };
@@ -644,6 +896,26 @@ const livePreviewTheme = EditorView.theme({
 		color: 'var(--color-text)',
 		fontSize: '1.05em'
 	},
+	'.cm-distill-def-header': {
+		backgroundColor: 'color-mix(in srgb, #0d9488 10%, transparent)',
+		borderLeft: '3px solid #0d9488',
+		paddingLeft: '14px',
+		paddingTop: '7px',
+		paddingBottom: '5px',
+		marginTop: '6px',
+		borderTopRightRadius: '6px',
+		fontFamily: 'var(--font-reading)'
+	},
+	'.cm-distill-def-body': {
+		backgroundColor: 'color-mix(in srgb, #0d9488 4.5%, transparent)',
+		borderLeft: '3px solid #0d9488',
+		paddingLeft: '14px',
+		paddingTop: '2px',
+		paddingBottom: '2px',
+		fontFamily: 'var(--font-mono)',
+		fontSize: '0.9em',
+		lineHeight: '1.65'
+	},
 	'.cm-distill-callout-badge': {
 		display: 'inline-block',
 		whiteSpace: 'nowrap',
@@ -657,6 +929,32 @@ const livePreviewTheme = EditorView.theme({
 		letterSpacing: '0.04em',
 		backgroundColor: 'color-mix(in srgb, var(--color-brand, #2563eb) 16%, transparent)',
 		color: 'var(--color-brand, #2563eb)'
+	},
+	'.cm-distill-callout-badge-def': {
+		backgroundColor: 'color-mix(in srgb, #0d9488 18%, transparent)',
+		color: '#0d9488'
+	},
+	'.cm-distill-notation-chip': {
+		display: 'inline-flex',
+		alignItems: 'center',
+		gap: '6px',
+		padding: '1px 8px 1px 4px',
+		borderRadius: '999px',
+		backgroundColor: 'color-mix(in srgb, #0d9488 12%, transparent)',
+		fontFamily: 'var(--font-reading)',
+		fontSize: '0.88em'
+	},
+	'.cm-distill-notation-badge': {
+		fontFamily: 'var(--font-body)',
+		fontSize: '0.68rem',
+		fontWeight: '700',
+		textTransform: 'uppercase',
+		letterSpacing: '0.04em',
+		color: '#0d9488',
+		padding: '0 4px'
+	},
+	'.cm-distill-notation-sym': {
+		color: 'var(--color-text)'
 	},
 	'.cm-distill-proof-divider': {
 		paddingTop: '12px',
@@ -751,15 +1049,19 @@ const livePreviewTheme = EditorView.theme({
 	'.cm-distill-implicit-detail': {
 		fontFamily: 'var(--font-reading)',
 		fontSize: '0.92em',
-		lineHeight: '1.55',
+		lineHeight: '1.6',
 		color: 'var(--color-text-muted)',
 		backgroundColor: 'color-mix(in srgb, var(--color-surface-sunken) 65%, transparent)',
-		borderLeft: '2px dashed var(--color-border)',
+		borderLeft: '2px solid color-mix(in srgb, var(--color-brand, #2563eb) 38%, var(--color-border))',
 		marginLeft: '22px',
 		paddingLeft: '10px',
-		paddingTop: '2px',
-		paddingBottom: '2px',
-		borderRadius: '0 4px 4px 0'
+		paddingTop: '3px',
+		paddingBottom: '3px',
+		borderRadius: '0'
+	},
+	'.cm-distill-implicit-detail-nested': {
+		marginLeft: '40px',
+		borderLeftColor: 'color-mix(in srgb, #0d9488 45%, var(--color-border))'
 	},
 	'.cm-distill-implicit-badge': {
 		display: 'inline-block',
@@ -791,6 +1093,7 @@ const livePreviewTheme = EditorView.theme({
 		backgroundColor: 'var(--color-surface-sunken)'
 	},
 	'.cm-distill-hover-card': {
+		pointerEvents: 'none',
 		maxWidth: '380px',
 		padding: '10px 12px',
 		borderRadius: '8px',

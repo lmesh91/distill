@@ -65,6 +65,14 @@ jobs:
       - name: Build app
         run: npm run build
 
+      - name: Install Playwright for frontend parity tests
+        run: |
+          python3 -m pip install --quiet playwright pillow
+          python3 -m playwright install --with-deps chromium
+
+      - name: Run frontend parity & visual baseline tests
+        run: python3 scripts/test-frontend-parity.py
+
   lean:
     runs-on: ubuntu-latest
 

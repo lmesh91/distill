@@ -396,7 +396,7 @@ private def renderEnglishStepRichText (raw : String) : MetaM RichText := do
   if parts.length <= 1 then
     return #[.text raw]
   let mut out : RichText := #[.text parts.head!]
-  let stopChars : List Char := [',', '.', ';']
+  let stopChars : List Char := [',', '.', ';', ')', ']', ':']
   for seg in parts.tail! do
     out := out.push (.text marker)
     let segChars := seg.toList

@@ -267,9 +267,21 @@ private def elabNotationClauses (shortName fullName : Name) (clauses : Array Syn
       let latex? : Option String :=
         if cl[3].getNumArgs > 0 then some (⟨cl[3][2]⟩ : TSyntax `str).getString else none
       let escSym := sym.replace "\\" "\\\\"
-      let cmdSrc := s!"infixl:{prec} \" {escSym} \" => {fullName}"
+      -- Detect explicit arity so 0-ary/1-ary constructors or defs work naturally with `notation "..."`
+      let env ← getEnv
+      let expArity : Nat := match env.find? fullName with
+        | some ci =>
+          let rec countExp : Expr → Nat
+            | .forallE _ _ b bi => (if bi.isExplicit then 1 else 0) + countExp b
+            | _ => 0
+          countExp ci.type
+        | none => 2
+      let (cmdSrc, fixityStr) :=
+        if expArity == 0 then (s!"notation \"{escSym}\" => {fullName}", "constant")
+        else if expArity == 1 then (s!"prefix:{prec} \"{escSym}\" => {fullName}", "prefix")
+        else (s!"infixl:{prec} \" {escSym} \" => {fullName}", "infix")
       elabCommandString cl cmdSrc
-      liftCoreM (registerDistillNotation fullName sym latex? "infix" prec (some fullName))
+      liftCoreM (registerDistillNotation fullName sym latex? fixityStr prec (some fullName))
       leanLines := leanLines.push (cmdSrc.replace fullName.toString shortName.toString)
       if let some tpl := latex? then
         let escTpl := tpl.replace "\\" "\\\\"
@@ -433,7 +445,12 @@ private def elabDistillTheoremLike (stx : Syntax) (role : String) (kind : Concep
   let notLines ← elabNotationClauses shortName fullName notationClauses
   let fm ← getFileMap
   if let some fullSpan := mkRpcSpan? fm stx stx then
-    let leanDefStr := (cmd.raw.reprint.getD s!"def {shortName}").trimAscii.toString
+    let rawDefStr := (cmd.raw.reprint.getD s!"def {shortName}").trimAscii.toString
+    let leanDefStr := String.intercalate "\n" (rawDefStr.splitOn "\n" |>.map fun ln =>
+      let trimmed := ln.trimAsciiStart.toString
+      let indent := String.ofList (List.replicate (ln.length - trimmed.length) ' ')
+      let parts := trimmed.splitOn " " |>.filter (!·.isEmpty)
+      indent ++ String.intercalate " " parts)
     let leanFull := String.intercalate "\n" (([s!"@[distill_name {title}]", leanDefStr] ++ notLines.toList))
     pushInfoLeaf (.ofCustomInfo {
       stx
@@ -502,9 +519,20 @@ private def elabDistillTheoremLike (stx : Syntax) (role : String) (kind : Concep
       s!" : {(retTyOpt[1].reprint.getD "").trimAscii.toString}"
     else ""
   let mut ctorStrs : Array String := #[]
+  let mut ctorNotations : Array (Name × Array Syntax) := #[]
   for c in ctorsNode.getArgs do
-    let s := (c.reprint.getD "").trimAscii.toString
-    if !s.isEmpty then ctorStrs := ctorStrs.push s!"  {s}"
+    if c.isOfKind ``dcdCtor then
+      let ctorName := c[1].getId
+      let bParts := c[2].getArgs.toList.map (fun b => (b.reprint.getD "").trimAscii.toString) |>.filter (!·.isEmpty)
+      let cRet := if c[3].getNumArgs >= 2 then s!" : {(c[3][1].reprint.getD "").trimAscii.toString}" else ""
+      let bStr := if bParts.isEmpty then "" else " " ++ String.intercalate " " bParts
+      ctorStrs := ctorStrs.push s!"  | {ctorName}{bStr}{cRet}"
+      let notClauses := c[4].getArgs
+      if !notClauses.isEmpty then
+        ctorNotations := ctorNotations.push (ctorName, notClauses)
+    else
+      let s := (c.reprint.getD "").trimAscii.toString
+      if !s.isEmpty then ctorStrs := ctorStrs.push s!"  {s}"
 
   let hdr :=
     if binderStr.isEmpty then s!"inductive {shortName}{retStr} where"
@@ -516,9 +544,13 @@ private def elabDistillTheoremLike (stx : Syntax) (role : String) (kind : Concep
   | .ok cmdStx => elabCommand cmdStx
 
   liftCoreM (registerDistillName fullName title (kind? := some .inductive_))
+  let mut notLines : Array String := #[]
+  for (ctorName, clauses) in ctorNotations do
+    let cLines ← elabNotationClauses (shortName ++ ctorName) (fullName ++ ctorName) clauses
+    notLines := notLines ++ cLines
   let fm ← getFileMap
   if let some fullSpan := mkRpcSpan? fm stx stx then
-    let leanFull := s!"@[distill_name {title}]\n{src}"
+    let leanFull := String.intercalate "\n" ([s!"@[distill_name {title}]", src] ++ notLines.toList)
     pushInfoLeaf (.ofCustomInfo {
       stx
       value := Dynamic.mk (DistillDeclMeta.mk fullName .english fullSpan none (some "inductive") (some leanFull))

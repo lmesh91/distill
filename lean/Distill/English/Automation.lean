@@ -36,6 +36,7 @@ structure GoalTrackingState where
   currentStepIdx : Nat := 0
   inDetailValidation : Bool := false
   restatedFVars : Std.HashSet (FVarId × String) := {}
+  suppressTacticRecording : Bool := false
   deriving Inhabited
 
 initialize goalTrackingExt : EnvExtension GoalTrackingState ←
@@ -109,6 +110,7 @@ def recordAdmittedDependency (pf : Expr) : TacticM Unit := do
 /-- Record the exact Lean tactic syntax executed during an English proof step inside Lean's
 native `InfoTree` via `CustomInfo`. -/
 def recordLeanTactic (tac : String) : TacticM Unit := do
+  if (← getGoalTracking).suppressTacticRecording then return ()
   let t := tac.trimAscii.toString
   if !t.isEmpty then
     Elab.pushInfoLeaf (.ofCustomInfo {
@@ -484,13 +486,23 @@ private def runDeterministicCloserCore (factExprs : Array Expr) (reason : Resolv
         let cur ← getMainGoal
         let subgoals ← cur.apply (← mkConstWithFreshMVarLevels declName)
         recordImplicitDetail "apply" s!"Apply {label}." s!"apply {declName}"
+        if subgoals.isEmpty then
+          setGoals []
+          return some s!"exact {declName}"
         setGoals subgoals
+        let mut closers : Array String := #[]
         for sg in subgoals do
           setGoals [sg]
-          if !(← tryDirectProof allFactExprs .none sg) then
-            let _ ← runFirstRecordedCloser (allowGrind := true)
+          if ← tryDirectProof allFactExprs .none sg then
+            if !closers.contains "assumption" then closers := closers.push "assumption"
+          else
+            let c ← runFirstRecordedCloser (allowGrind := true)
+            if !closers.contains c then closers := closers.push c
         setGoals []
-        return some s!"apply {declName} <;> first | assumption | rfl | grind (splits := 1)"
+        let closerChain := if closers.isEmpty then "assumption"
+          else if closers.size == 1 then closers[0]!
+          else "first | " ++ String.intercalate " | " closers.toList
+        return some s!"apply {declName} <;> {closerChain}"
       catch _ =>
         restoreState s
       let dnId := mkIdent declName
@@ -499,11 +511,14 @@ private def runDeterministicCloserCore (factExprs : Array Expr) (reason : Resolv
         try
           if rev then evalTactic (← `(tactic| rw [← $dnId:ident]))
           else evalTactic (← `(tactic| rw [$dnId:ident]))
+          let mut rwCloser? : Option String := none
           if !(← getGoals).isEmpty then
-            let _ ← runFirstRecordedCloser (allowGrind := true)
+            rwCloser? := some (← runFirstRecordedCloser (allowGrind := true))
           if (← getGoals).isEmpty then
             recordImplicitDetail "apply" s!"Apply {label}." tacStr
-            return some s!"{tacStr}; first | rfl | assumption | grind (splits := 1)"
+            match rwCloser? with
+            | none => return some tacStr
+            | some c => return some s!"{tacStr}; {c}"
           restoreState sRw
         catch _ =>
           restoreState sRw
@@ -640,13 +655,17 @@ private def runDeterministicCloserCore (factExprs : Array Expr) (reason : Resolv
                 let cur2 ← getMainGoal
                 let subgoals ← cur2.apply (← mkConstWithFreshMVarLevels extName)
                 setGoals subgoals
+                let mut usedFallback := false
                 for sg in subgoals do
                   setGoals [sg]
                   let ok2 ← tryDirectProof allFactExprs .none sg
                   if !ok2 then
+                    usedFallback := true
                     evalTactic (← `(tactic| first | assumption | rfl))
                 setGoals []
-                recordedParts := recordedParts.push s!"apply {extName} <;> first | assumption | rfl"
+                let extTac := if usedFallback then s!"apply {extName} <;> first | assumption | rfl"
+                  else s!"apply {extName} <;> assumption"
+                recordedParts := recordedParts.push extTac
                 recordImplicitDetail "split"
                   s!"Apply registered extensionality lemma ({extName}) using established subgoals."
                   s!"apply {extName}"
@@ -838,12 +857,20 @@ private def runDeterministicCloser (factExprs : Array Expr) (reason : ResolvedRe
 /-- Format the recorded Lean tactic for a proved claim `pf`:
 - If `recordedTac?` is `none` and `pf` formats cleanly, returns `Sum.inl termStr` (usable as `exact termStr` or `:= termStr`).
 - Otherwise returns `Sum.inr tacStr` (usable as `tacStr` or `:= by tacStr`). -/
+private def isSimpleDirectTerm (s : String) : Bool :=
+  isCleanRecordedTerm s && s.length <= 48 && !s.contains '\n' &&
+  (s.splitOn "fun ").length == 1 && (s.splitOn "Lean.Grind").length == 1 &&
+  (s.splitOn "Eq.mpr").length == 1 && (s.splitOn "Eq.ndrec").length == 1 &&
+  (s.splitOn "Classical.").length == 1 && (s.splitOn "match ").length == 1
+
 private def finalizeRecordedProof (pf : Expr) (recordedTac? : Option String) :
     MetaM (Sum String String) := do
+  let pfStr ← try formatCleanProofTerm pf catch _ => pure ""
+  if isSimpleDirectTerm pfStr then
+    return .inl pfStr
   match recordedTac? with
   | some tac => return .inr tac
   | none =>
-    let pfStr ← try formatCleanProofTerm pf catch _ => pure ""
     if isCleanRecordedTerm pfStr then
       return .inl pfStr
     else

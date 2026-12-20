@@ -42,8 +42,8 @@ const BOOTSTRAP_NOTATIONS: NotationEntry[] = [
 	{ declName: 'SDiff.sdiff', symbol: '∖', latex: '\\setminus', fixity: 'infix', precedence: 70 },
 	{ declName: 'Forall', symbol: '∀', latex: '\\forall', fixity: 'prefix', precedence: 10 },
 	{ declName: 'Exists', symbol: '∃', latex: '\\exists', fixity: 'prefix', precedence: 10 },
-	{ declName: 'Imp', symbol: '→', latex: '\\to', fixity: 'infix', precedence: 25 },
-	{ declName: 'Iff', symbol: '↔', latex: '\\leftrightarrow', fixity: 'infix', precedence: 20 },
+	{ declName: 'Imp', symbol: '→', latex: '\\Rightarrow', fixity: 'infix', precedence: 25 },
+	{ declName: 'Iff', symbol: '↔', latex: '\\iff', fixity: 'infix', precedence: 20 },
 	{ declName: 'And', symbol: '∧', latex: '\\land', fixity: 'infix', precedence: 35 },
 	{ declName: 'Or', symbol: '∨', latex: '\\lor', fixity: 'infix', precedence: 30 },
 	{ declName: 'Not', symbol: '¬', latex: '\\neg', fixity: 'prefix', precedence: 40 },
@@ -101,6 +101,16 @@ export function getNotationRegistryVersion(): number {
 export function unicodeToLatex(expr: string, entries: NotationEntry[] = activeNotations): string {
 	let out = expr.replace(/(?<!\\)\{/g, '\\{').replace(/(?<!\\)\}/g, '\\}');
 
+	// Handle template entries (#1 / #2) for custom infix/prefix notations (e.g. `a ⊞ b` -> `a \boxplus b`)
+	for (const entry of entries) {
+		if (!entry.symbol || !(entry.isTemplate || entry.latex.includes('#1') || entry.latex.includes('#2'))) continue;
+		if (entry.latex.includes('#1') && entry.latex.includes('#2')) {
+			const symPat = escapeRegex(entry.symbol);
+			const re = new RegExp(`([A-Za-z0-9_.'\\\\]+|\\([^()]+\\))\\s*${symPat}\\s*([A-Za-z0-9_.'\\\\]+|\\([^()]+\\))`, 'g');
+			out = out.replace(re, (_m, a: string, b: string) => entry.latex.replace('#1', a).replace('#2', b));
+		}
+	}
+
 	const simpleEntries = entries
 		.filter((e) => e.symbol && !(e.isTemplate || e.latex.includes('#1') || e.latex.includes('#2')))
 		.sort((a, b) => b.symbol.length - a.symbol.length);
@@ -117,6 +127,16 @@ export function unicodeToLatex(expr: string, entries: NotationEntry[] = activeNo
 		const re = new RegExp(`(\\\\[A-Za-z]+)|${pat}`, 'g');
 		out = out.replace(re, (m, cmd?: string) => (cmd ? m : ` ${entry.latex} `));
 	}
+
+	// Ensure arrows render as textbook \iff and \Rightarrow
+	out = out.replace(/\leftrightarrow\b/g, '\\iff').replace(/\to\b/g, '\\Rightarrow');
+
+	// Wrap multi-character Lean identifiers (e.g. peano.zero, peano_add, False) in \mathrm{...}
+	out = out.replace(/(\\[A-Za-z]+)|\b([A-Za-z][A-Za-z0-9_']*(?:\.[A-Za-z0-9_']+)*)\b/g, (m, cmd?: string, ident?: string) => {
+		if (cmd || !ident) return m;
+		if (ident.length <= 1) return ident;
+		return `\\mathrm{${ident.replace(/_/g, '\\_')}}`;
+	});
 
 	return out
 		.replace(/\\\{\s+/g, '\\{')
@@ -160,20 +180,30 @@ export function findMathSpans(
 	text: string,
 	entries: NotationEntry[] = activeNotations
 ): Array<{ from: number; to: number; raw: string; latex?: string }> {
-	const infixSyms: string[] = [];
+	// Never math-render inside quoted notation/LaTeX declarations
+	if (/^\s*(?:prefix\s+|postfix\s+)?(?:notation|symbol|LaTeX)\s+"/.test(text)) return [];
+
+	const infixSyms: string[] = ['=', '≠'];
 	const constSyms: string[] = [];
+	const prefixSyms: string[] = [];
 	for (const e of entries) {
 		if (!e.symbol) continue;
 		if (e.fixity === 'constant') constSyms.push(e.symbol);
-		else if (!/^[A-Za-z0-9_]+$/.test(e.symbol)) infixSyms.push(e.symbol);
+		else if (e.fixity === 'prefix' && !/^[A-Za-z0-9_]+$/.test(e.symbol)) prefixSyms.push(e.symbol);
+		else if (!/^[A-Za-z0-9_]+$/.test(e.symbol) && !infixSyms.includes(e.symbol)) infixSyms.push(e.symbol);
 	}
 	if (infixSyms.length === 0 && constSyms.length === 0) return [];
 
 	const opAlt = infixSyms.sort((a, b) => b.length - a.length).map(escapeRegex).join('|');
 	const constAlt = constSyms.sort((a, b) => b.length - a.length).map(escapeRegex).join('|');
-	const atom = constAlt
-		? `(?:\\{[^{}]*\\}|${constAlt}|[A-Za-z0-9_']+)`
-		: `(?:\\{[^{}]*\\}|[A-Za-z0-9_']+)`;
+	const prefAlt = prefixSyms.sort((a, b) => b.length - a.length).map(escapeRegex).join('|');
+	const baseAtom = constAlt
+		? `(?:\\{[^{}]*\\}|${constAlt}|[A-Za-z0-9_']+(?:\\.[A-Za-z0-9_']+)*)`
+		: `(?:\\{[^{}]*\\}|[A-Za-z0-9_']+(?:\\.[A-Za-z0-9_']+)*)`;
+	const prefPrefix = prefAlt ? `(?:(?:${prefAlt})\\s*)?` : '';
+	// Support 1 level of parenthesized subexpressions like `A ∩ (A ∪ B) = A` or `(A ∩ B) ∪ (A ∩ C)`
+	const parenAtom = `\\(${prefPrefix}${baseAtom}(?:\\s*(?:${opAlt})\\s*${prefPrefix}${baseAtom})*\\)`;
+	const atom = `${prefPrefix}(?:${parenAtom}|${baseAtom})`;
 	const parts: string[] = [];
 	if (opAlt) parts.push(`${atom}(?:\\s*(?:${opAlt})\\s*${atom})+`);
 	if (constAlt) parts.push(constAlt);
@@ -185,33 +215,104 @@ export function findMathSpans(
 		const raw = m[0].trim();
 		if (!raw) continue;
 		const lead = m[0].length - m[0].trimStart().length;
-		spans.push({ from: m.index + lead, to: m.index + lead + raw.length, raw });
+		const from = m.index + lead;
+		const to = from + raw.length;
+		// Skip matches inside double-quoted string literals
+		const quotesBefore = (text.slice(0, from).match(/"/g) ?? []).length;
+		if (quotesBefore % 2 === 1) continue;
+		spans.push({ from, to, raw });
 	}
 	return spans;
 }
 
 /**
  * Return math spans for a 1-based editor line, preferring Lean-provided `mathSpans`
- * (with elaborated `latex`) and falling back to `findMathSpans` only when no live
- * Lean spans match the line's current text.
+ * (indexed by 1-based hybrid `.lean` line) and falling back to `findMathSpans` only
+ * when no live Lean spans match the line's current text.
  */
+const MATH_SYM_RE = /[∈∉⊆⊂⊇⊃∩∪∅=≠≤≥<>→↔⇒⇔∀∃∧∨¬±×÷·⊞+\-*/^_{}()\[\]|\\]/;
+
 export function getMathSpansForLine(
 	line1Based: number,
-	lineText: string
+	lineText: string,
+	hybridLine1Based?: number
 ): Array<{ from: number; to: number; raw: string; latex?: string }> {
-	const leanSpans = activeMathSpansByLine.get(line1Based);
-	if (leanSpans && leanSpans.length > 0) {
-		const verified: Array<{ from: number; to: number; raw: string; latex?: string }> = [];
-		for (const sp of leanSpans) {
-			if (
-				sp.startCol >= 0 &&
-				sp.endCol <= lineText.length &&
-				lineText.slice(sp.startCol, sp.endCol) === sp.raw
-			) {
-				verified.push({ from: sp.startCol, to: sp.endCol, raw: sp.raw, latex: sp.latex });
+	const fallback = findMathSpans(lineText);
+	const leanSpans =
+		(hybridLine1Based !== undefined ? activeMathSpansByLine.get(hybridLine1Based) : undefined) ??
+		activeMathSpansByLine.get(line1Based);
+	if (!leanSpans || leanSpans.length === 0) return fallback;
+
+	const verified: Array<{ from: number; to: number; raw: string; latex?: string }> = [];
+	let searchFrom = 0;
+	for (const sp of leanSpans) {
+		const rawTrim = sp.raw.trim();
+		if (!rawTrim) continue;
+		// Reject English-prose citation phrases (e.g. `by the definition of subset` -> `Distill.Set.Subset`)
+		if (
+			/^(?:by|the|of|definition|since|because|therefore|hence|thus|clearly|let|suppose|then)/i.test(rawTrim) &&
+			!MATH_SYM_RE.test(rawTrim)
+		) {
+			continue;
+		}
+		if (/\s/.test(rawTrim) && !MATH_SYM_RE.test(rawTrim)) continue;
+		let from = -1;
+		let to = -1;
+		if (
+			sp.startCol >= 0 &&
+			sp.endCol <= lineText.length &&
+			lineText.slice(sp.startCol, sp.endCol) === sp.raw
+		) {
+			from = sp.startCol;
+			to = sp.endCol;
+			searchFrom = sp.endCol;
+		} else {
+			const idx = lineText.indexOf(sp.raw, searchFrom);
+			if (idx >= 0) {
+				from = idx;
+				to = idx + sp.raw.length;
+				searchFrom = to;
 			}
 		}
-		if (verified.length > 0) return verified;
+		if (from >= 0) {
+			verified.push({ from, to, raw: sp.raw, latex: sp.latex });
+		}
 	}
-	return findMathSpans(lineText);
+
+	if (verified.length === 0) return fallback;
+
+	const merged: Array<{ from: number; to: number; raw: string; latex?: string }> = [];
+	const usedLean = new Set<number>();
+
+	for (const fb of fallback) {
+		const overlappingLeanIdx: number[] = [];
+		for (let i = 0; i < verified.length; i++) {
+			const ls = verified[i];
+			if (ls.from < fb.to && fb.from < ls.to) overlappingLeanIdx.push(i);
+		}
+		if (overlappingLeanIdx.length === 0) {
+			merged.push(fb);
+		} else {
+			const allStrictlyInside = overlappingLeanIdx.every(
+				(i) =>
+					verified[i].from >= fb.from &&
+					verified[i].to <= fb.to &&
+					(verified[i].from > fb.from || verified[i].to < fb.to)
+			);
+			if (allStrictlyInside) {
+				merged.push(fb);
+				for (const i of overlappingLeanIdx) usedLean.add(i);
+			}
+		}
+	}
+	for (let i = 0; i < verified.length; i++) {
+		if (!usedLean.has(i)) {
+			const ls = verified[i];
+			if (!merged.some((m) => m.from < ls.to && ls.from < m.to)) {
+				merged.push(ls);
+			}
+		}
+	}
+	merged.sort((a, b) => a.from - b.from);
+	return merged;
 }

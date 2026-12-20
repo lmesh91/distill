@@ -304,7 +304,9 @@ def elabDistillProp (stx : Syntax) : TacticM Expr := withMainContext do
 /-- Generate a clean fresh local hypothesis name avoiding shadowing. -/
 private def mkFreshHypName (base : String := "h") : MetaM Name := do
   let lctx ← getLCtx
-  let mut idx := 1
+  if !lctx.usesUserName (Name.mkSimple base) then
+    return Name.mkSimple base
+  let mut idx := 2
   while lctx.usesUserName (Name.mkSimple s!"{base}{idx}") do
     idx := idx + 1
   return Name.mkSimple s!"{base}{idx}"
@@ -491,7 +493,7 @@ private def introMemCore (xId : Ident) (setTerm : TSyntax `term) (allowExistsEli
             let subgoals ← g.cases d.fvarId #[{ explicit := true, varNames := [xId.getId, hNm] }]
             let mvars := subgoals.toList.map (·.mvarId)
             replaceMainGoal mvars
-            let tacStr := s!"cases {d.userName}; rename_i {xId.getId} {hNm}"
+            let tacStr := s!"let ⟨{xId.getId}, {hNm}⟩ := {d.userName}"
             recordLeanTactic tacStr
             recordValidatedEnglishDetail "unpack" s!"Since {dTyStr}, we have that {dTyStr}." tacStr (some stateBefore)
             return ()
@@ -970,10 +972,10 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
                     | some ld => isDefEq ld.type expected
                     | none => pure false
                   if ok then
-                    recordLeanTactic s!"cases {d.userName}; rename_i {xId.getId} {hNm}"
+                    recordLeanTactic s!"let ⟨{xId.getId}, {hNm}⟩ := {d.userName}"
                     recordImplicitDetail "unpack"
                       s!"Unpack existential witness {xId.getId} from {d.userName}."
-                      s!"cases {d.userName}; rename_i {xId.getId} {hNm}"
+                      s!"let ⟨{xId.getId}, {hNm}⟩ := {d.userName}"
                     matched := true
                     break
                   else
@@ -1044,10 +1046,10 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
           let hNm ← gNow.withContext (mkFreshHypName s!"h{xId.getId}")
           let subgoals ← gNow.cases fv #[{ explicit := true, varNames := [xId.getId, hNm] }]
           replaceMainGoal (subgoals.toList.map (·.mvarId))
-          recordLeanTactic s!"cases {d.userName}; rename_i {xId.getId} {hNm}"
+          recordLeanTactic s!"let ⟨{xId.getId}, {hNm}⟩ := {d.userName}"
           recordImplicitDetail "unpack"
             s!"Unpack existential witness {xId.getId} from assumption."
-            s!"cases {d.userName}; rename_i {xId.getId} {hNm}"
+            s!"let ⟨{xId.getId}, {hNm}⟩ := {d.userName}"
           return true
         return false
       let didUnpack ← match introducedFv? with
@@ -1566,6 +1568,8 @@ private def tryElabLocalLemma (mainClause : Syntax) (linkedPairs : Array Syntax)
   let gOuter ← getMainGoal
   let lemMVar ← gOuter.withContext (mkFreshExprSyntheticOpaqueMVar claimType)
   setGoals [lemMVar.mvarId!]
+  let prevSuppress := (← getGoalTracking).suppressTacticRecording
+  modifyGoalTracking fun gt => { gt with suppressTacticRecording := true }
   try
     -- Auto-introduce universally quantified variables bound by `for any/every/all ...`
     let autoVars : Array Name :=
@@ -1595,6 +1599,7 @@ private def tryElabLocalLemma (mainClause : Syntax) (linkedPairs : Array Syntax)
     let (lemFv, g2) ← g1.intro1P
     replaceMainGoal [g2]
     recordLocalLemma lemFv
+    modifyGoalTracking fun gt => { gt with suppressTacticRecording := prevSuppress }
     let pfStr ← g.withContext (ppExprOneLine pf)
     recordLeanTactic s!"have {hypName} : {tyStr} := {pfStr}"
     return true
