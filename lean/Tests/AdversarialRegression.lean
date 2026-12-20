@@ -2250,4 +2250,80 @@ set_option Elab.async false in
 
   IO.println "NARROWED SCOPE ADVERSARIAL ITERATION 5 REGRESSION PASSED (F1, F2, F4, F5)!"
 
+  -- ============================================================================
+  -- NARROWED SCOPE ADVERSARIAL ITERATION 6 REGRESSIONS (F1-F5)
+  -- ============================================================================
+
+  -- NI6 F1: `exact (by omega)` renders honestly as opaque (not citing `Decidable.byContradiction`)
+  let ni6f1Src := "theorem ni6_by_omega (n : Nat) : n + 1 > n := by\n  exact (by omega)"
+  let (ni6f1Insp, ni6f1Msgs, _) ← elabAndInspect ni6f1Src "ni6_f1.lean"
+  if ni6f1Msgs.hasErrors then throwError "[NI6 F1] ni6_by_omega failed"
+  let ni6f1St := (ni6f1Insp.declarations[0]!).steps[0]!
+  if ni6f1St.kind != "opaque" || hasSub (spanTxt ni6f1St.text) "byContradiction" then
+    throwError s!"[NI6 F1] exact (by omega) should be opaque, got kind={ni6f1St.kind}, ui='{spanTxt ni6f1St.text}'"
+
+  -- NI6 F2: `have hC := by have hB := ...; exact ...; exact hC` keeps trailing `Therefore, x ∈ C.` after `Observe that`
+  let ni6f2Src := String.intercalate "\n" [
+    "open Distill Distill.Set",
+    "theorem ni6_obs_rt {α : Type} (A B C : Set α) (h1 : A ⊆ B) (h2 : B ⊆ C) : A ⊆ C := by",
+    "  intro x hx",
+    "  have hC : x ∈ C := by",
+    "    have hB : x ∈ B := h1 x hx",
+    "    exact h2 x hB",
+    "  exact hC"
+  ]
+  let (_, ni6f2Msgs1, ni6f2Eng) ← elabAndInspect ni6f2Src "ni6_f2_1.lean"
+  if ni6f2Msgs1.hasErrors then throwError "[NI6 F2] L1 failed"
+  let (_, ni6f2Msgs2, _) ← elabAndInspect ("open Distill Distill.Set Distill.English\n" ++ ni6f2Eng) "ni6_f2_2.lean"
+  if ni6f2Msgs2.hasErrors then
+    let errs ← ni6f2Msgs2.toList.filter (·.severity == .error) |>.mapM (·.toString)
+    throwError s!"[NI6 F2] Observe that round-trip failed: {errs}\nEng:\n{ni6f2Eng}"
+
+  -- NI6 F3: `uses_bad_axiom` and `long_unnamed_lemma` humanize without snake_case in englishHeader?
+  let ni6f3Src := String.intercalate "\n" [
+    "axiom ni6_bad_ax : ∀ (P : Prop), P",
+    "theorem uses_bad_axiom (P : Prop) : P := by exact ni6_bad_ax P",
+    "theorem long_unnamed_lemma (P : Prop) (h : P) : P := by exact h"
+  ]
+  let (ni6f3Insp, ni6f3Msgs, _) ← elabAndInspect ni6f3Src "ni6_f3.lean"
+  if ni6f3Msgs.hasErrors then throwError "[NI6 F3] ni6_f3 failed"
+  let hAx := (ni6f3Insp.declarations.find? (·.declName == "uses_bad_axiom") |>.get!).englishHeader?.getD ""
+  let hLem := (ni6f3Insp.declarations.find? (·.declName == "long_unnamed_lemma") |>.get!).englishHeader?.getD ""
+  if !hasSub hAx "distill theorem uses bad axiom" || !hasSub hLem "distill theorem long unnamed lemma" then
+    throwError s!"[NI6 F3] snake_case leaked in headers: '{hAx}' / '{hLem}'"
+
+  -- NI6 F4: `verifiedGivenAdmitted` propagates from inner child to enclosing `have` and downstream `exact`
+  let ni6f4Src := String.intercalate "\n" [
+    "open Distill Distill.Set",
+    "theorem ni6_vga_prop {α : Type} (A B C : Set α) : A ⊆ C := by",
+    "  have hAB : A ⊆ B := by",
+    "    sorry",
+    "  have hBC : B ⊆ C := by",
+    "    sorry",
+    "  have hAC : A ⊆ C := by",
+    "    intro x hx",
+    "    exact hBC x (hAB x hx)",
+    "  exact hAC"
+  ]
+  let (ni6f4Insp, ni6f4Msgs, _) ← elabAndInspect ni6f4Src "ni6_f4.lean"
+  if ni6f4Msgs.hasErrors then throwError "[NI6 F4] ni6_vga_prop failed"
+  let ni6f4Steps := (ni6f4Insp.declarations[0]!).steps
+  let hACStep := ni6f4Steps[2]!
+  let exactStep := ni6f4Steps[3]!
+  if hACStep.verifiedGivenAdmitted != #[1, 2] || exactStep.verifiedGivenAdmitted != #[1, 2] then
+    throwError s!"[NI6 F4] expected vga=#[1, 2] on have hAC and exact hAC, got {hACStep.verifiedGivenAdmitted} and {exactStep.verifiedGivenAdmitted}"
+
+  -- NI6 F5: Failing `exact` must NOT fabricate an `unfold` prose step
+  let ni6f5Src := String.intercalate "\n" [
+    "open Distill Distill.Set",
+    "theorem ni6_bad_exact {α : Type} (A B : Set α) (h : A = B) : A ⊆ B := by",
+    "  exact h"
+  ]
+  let (ni6f5Insp, _, _) ← elabAndInspect ni6f5Src "ni6_f5.lean"
+  let ni6f5St := (ni6f5Insp.declarations[0]!).steps[0]!
+  if ni6f5St.kind == "unfold" || hasSub (spanTxt ni6f5St.text) "it suffices to show" then
+    throwError s!"[NI6 F5] failing exact fabricated unfold prose: kind={ni6f5St.kind}, ui='{spanTxt ni6f5St.text}'"
+
+  IO.println "NARROWED SCOPE ADVERSARIAL ITERATION 6 REGRESSION PASSED (F1-F5)!"
+
 end Distill.Tests.AdversarialRegression

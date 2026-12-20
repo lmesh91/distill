@@ -20,6 +20,8 @@ open Lean Meta Elab Distill.Core
 
 private def lineConcludesProp (line prop : String) : Bool :=
   let t := line.trimAscii.toString
+  if t.startsWith "Observe that " then false
+  else
   (t.splitOn s!"we have that {prop}.").length > 1 ||
   (t.splitOn s!"we have that {prop} by ").length > 1 ||
   (t.splitOn s!"we have that {prop} since ").length > 1 ||

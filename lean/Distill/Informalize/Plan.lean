@@ -431,6 +431,8 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
   let splitMainGoal := step.goalsAfter.length > step.goalsBefore.length
   -- 5. Goal closed by `exact` / `apply`
   if closedMainGoal || step.goalsAfter.isEmpty then
+    if tacHead == "exact" && ((raw.splitOn "(by ").length > 1 || (raw.splitOn " by ").length > 1 || (raw.splitOn "(by\n").length > 1 || (raw.splitOn " by\n").length > 1) then
+      return ← mkOpaque
     if let some val := step.assignedExpr? then
       let valClean := val.consumeMData
       if isUnsupportedTerm valClean || isReflProof valClean then return ← mkOpaque
@@ -452,6 +454,8 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
         return (tStr, cProps, cThms, if assump then none else conc?, isReflProof val, assump, isProjectionProof val)
       | none => return (tStr, #[], #[], inferConceptDeclPlan? env mdType step.usedConstants, false, false, false)
     return #[mkStep (.conclude targetStr citedProps citedThms concept? isRefl isAssump isProj)]
+  if tacHead == "exact" then
+    return ← mkOpaque
   -- 6. Goal split by `ext` or `apply`
   if splitMainGoal then
     let isIff ← match goalBeforeDecl? with
@@ -640,6 +644,7 @@ private partial def annotateAdmittedSteps (steps : Array PlannedStep) (admMap : 
             deps := mergeDeps deps ds
       let (kids, kidMap) := annotateAdmittedSteps ps.children curMap
       curMap := kidMap
+      for k in kids do deps := mergeDeps deps k.admittedDeps
       let isAdm := st.hasSorry || match ps.action with | .gap => true | _ => false
       let stepDeps := if isAdm then mergeDeps deps #[i + 1] else deps
       if !stepDeps.isEmpty then

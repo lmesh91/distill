@@ -421,7 +421,8 @@ declare_syntax_cat distill_sentence (behavior := both)
 scoped syntax (name := dtwWord)
   (atomic(ident noWs "-" noWs ident) <|> ident <|> &"of" <|> &"the" <|> &"a" <|> &"an" <|> "and" <|> "or"
    <|> "for" <|> "by" <|> "in" <|> "with" <|> "from" <|> "to" <|> "if" <|> "then" <|> "implies"
-   <|> "have" <|> "sorry" <|> "match" <|> "exists" <|> "fun" <|> "let" <|> "else" <|> "do" <|> "admit") : distill_title_word
+   <|> "have" <|> "sorry" <|> "match" <|> "exists" <|> "fun" <|> "let" <|> "else" <|> "do" <|> "admit"
+   <|> "theorem" <|> "lemma" <|> "axiom" <|> "def" <|> "structure" <|> "inductive") : distill_title_word
 
 scoped syntax (name := dpwWord)
   (atomic(ident noWs "-" noWs ident) <|> ident <|> &"of" <|> &"the" <|> &"a" <|> &"an"

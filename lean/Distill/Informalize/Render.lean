@@ -199,7 +199,7 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
     uiParts := uiParts ++ #[.text "Then ", .math bodyStr, .text "."]
     engLines := engLines.push s!"  Then {bodyStr}."
     let rawTitle := declName.getString!
-    let reserved := ["where", "theorem", "lemma", "def", "proof", "axiom", "structure", "inductive", "class", "instance", "open", "namespace", "end", "import", "section", "variable", "universe", "return", "while", "try", "catch", "finally", "forall"]
+    let reserved := ["where", "proof", "class", "instance", "open", "namespace", "end", "import", "section", "variable", "universe", "return", "while", "try", "catch", "finally", "forall"]
     let fallbackTitle := if (rawTitle.splitOn "_").any (fun w => reserved.contains w.toLower) then rawTitle else rawTitle.replace "_" " "
     let title := (findByDecl? env declName).map (·.phrase) |>.getD fallbackTitle
     let engHeader :=
