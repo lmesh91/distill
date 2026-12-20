@@ -242,6 +242,7 @@ structure ImplicitDetail where
   kind : String
   summary : String
   leanTactic : String
+  depth : Nat := 0
   deriving Inhabited, Repr, BEq, TypeName, FromJson, ToJson
 
 /-- Lean tactic syntax actually executed during elaboration of an English proof step,
@@ -286,6 +287,7 @@ structure InteractiveStep where
   nestingDepth : Nat := 0
   tactic? : Option String := none
   sourceMode : StepSourceMode := .lean
+  origin : String := "authored"
   englishSource? : Option String := none
   leanSource? : Option String := none
   children : Array InteractiveStep := #[]

@@ -129,7 +129,21 @@ def extractMathSpans (tree : InfoTree) : IO (Array MathSpan) := do
   let rawNodes := tree.collectNodesBottomUp fun ctx info _ acc =>
     match info with
     | .ofTermInfo ti =>
-      if ti.isBinder then acc
+      if ti.isBinder then
+        match ti.stx.getPos? (canonicalOnly := true), ti.stx.getTailPos? (canonicalOnly := true) with
+        | some pos, some endPos =>
+          let start := fm.toPosition pos
+          let stop := fm.toPosition endPos
+          let rawSrc := (String.Pos.Raw.extract fm.source pos endPos).trimAscii.toString
+          let cs := rawSrc.toList
+          let isSubVar := match cs with | c :: r => c.isAlpha && r.all (fun ch => ch.isDigit || ch == '_' || ch == '\'') | [] => false
+          let okVar := ti.stx.isIdent && start.line == stop.line && stop.column > start.column &&
+            !rawSrc.isEmpty && !rawSrc.contains '.' && !rawSrc.contains '-' &&
+            (rawSrc.length == 1 || isSubVar)
+          if okVar then
+            (ctx, ti, start.line - 1, start.column, stop.line - 1, stop.column, rawSrc) :: acc
+          else acc
+        | _, _ => acc
       else
         match ti.stx.getPos? (canonicalOnly := true), ti.stx.getTailPos? (canonicalOnly := true) with
         | some pos, some endPos =>
@@ -144,6 +158,14 @@ def extractMathSpans (tree : InfoTree) : IO (Array MathSpan) := do
               match ti.expr.consumeMData with
               | .const c _ =>
                 if c == ``EmptyCollection.emptyCollection then
+                  (ctx, ti, start.line - 1, start.column, stop.line - 1, stop.column, rawSrc) :: acc
+                else acc
+              | .fvar _ =>
+                let cs := rawSrc.toList
+                let isSubVar := match cs with | c :: r => c.isAlpha && r.all (fun ch => ch.isDigit || ch == '_' || ch == '\'') | [] => false
+                let okVar := !rawSrc.contains '.' && !rawSrc.contains '-' &&
+                  (rawSrc.length == 1 || isSubVar)
+                if okVar then
                   (ctx, ti, start.line - 1, start.column, stop.line - 1, stop.column, rawSrc) :: acc
                 else acc
               | _ => acc
@@ -169,8 +191,11 @@ def extractMathSpans (tree : InfoTree) : IO (Array MathSpan) := do
       kept := kept.push item
   let mut spans : Array MathSpan := #[]
   for (ctx, ti, sl, sc, el, ec, raw) in kept do
-    let latex ← try ctx.runMetaM ti.lctx (exprToLatex ti.expr) catch _ => pure raw
-    spans := spans.push { startLine := sl, startCol := sc, endLine := el, endCol := ec, raw, latex }
+    let e := ti.expr.consumeMData
+    if !e.hasSorry && !e.getUsedConstants.contains ``sorryAx then
+      let latex ← try ctx.runMetaM ti.lctx (exprToLatex e) catch _ => pure raw
+      if (latex.splitOn "sorry").length <= 1 then
+        spans := spans.push { startLine := sl, startCol := sc, endLine := el, endCol := ec, raw, latex }
   return spans
 
 /-! ## Structured Document Inspection (`Distill.inspect`) -/

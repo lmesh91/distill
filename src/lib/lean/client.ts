@@ -58,9 +58,11 @@ export type ImplicitDetail = {
 	kind: string;
 	summary: string;
 	leanTactic: string;
+	depth?: number;
 };
 
 export type InteractiveStep = {
+	origin?: 'authored' | 'generated';
 	id: string;
 	anchorHash?: string;
 	kind: string;

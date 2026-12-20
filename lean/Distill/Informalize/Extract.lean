@@ -323,7 +323,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
               for c in children do visitInto outRef ctx? c
           else
             for c in children do visitInto outRef ctx? c
-        else if isContainerTacticKind k || (isEnglishTacticKind k && children.any fun c =>
+        else if isContainerTacticKind k || (k.toString.endsWith "dtSentence" && children.any fun c =>
             match c with
             | .node (.ofTacticInfo cti) _ => isEnglishTacticKind cti.stx.getKind
             | .context _ (.node (.ofTacticInfo cti) _) => isEnglishTacticKind cti.stx.getKind
@@ -345,7 +345,12 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
                 | none => (none, #[], false)
               -- For `have ... := by ...` steps, also collect nested sub-tactics into `children`
               let mut nestedChildren : Array ExtractedStep := #[]
-              if mode == .lean && (k == ``Lean.Parser.Tactic.induction || k == ``Lean.Parser.Tactic.cases || ((raw.startsWith "have " || raw.startsWith "suffices ") && (raw.splitOn ":= by").length > 1)) then
+              let hasNestedEnglish := mode == .english && children.any fun c =>
+                match c with
+                | .node (.ofTacticInfo cti) _ => isEnglishTacticKind cti.stx.getKind
+                | .context _ (.node (.ofTacticInfo cti) _) => isEnglishTacticKind cti.stx.getKind
+                | _ => false
+              if hasNestedEnglish || (mode == .lean && (k == ``Lean.Parser.Tactic.induction || k == ``Lean.Parser.Tactic.cases || ((raw.startsWith "have " || raw.startsWith "suffices ") && (raw.splitOn ":= by").length > 1))) then
                 let childRef ← IO.mkRef (#[] : Array ExtractedStep)
                 for c in children do visitInto childRef ctx? c
                 nestedChildren := sortAndIndexSteps (← childRef.get)

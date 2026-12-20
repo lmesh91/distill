@@ -221,7 +221,7 @@ export interface AbbreviationMatch {
 }
 
 const ABBREV_CHARS = /^[A-Za-z0-9_^<>|-]+$/;
-const TRIGGER_CHARS = new Set([' ', '\t', '(', ')', '[', ']', '{', '}', ',', ';', ':']);
+const TRIGGER_CHARS = new Set([' ', '\t', '(', ')', '[', ']', '{', '}', ',', ';', ':', '.', '!', '?', '=', '<', '>', '+', '-', '/', '*']);
 
 /**
  * Inspects the text immediately before `pos` on the current line to detect an active `\...`
@@ -350,7 +350,9 @@ const unicodeInputHandler = EditorView.inputHandler.of((view, from, to, text) =>
 	if (from !== to || text.length !== 1 || !TRIGGER_CHARS.has(text)) return false;
 	const line = view.state.doc.lineAt(from);
 	const match = findAbbreviationAt(line.text, line.from, from);
-	if (!match?.exact) return false;
+	if (!match || !match.query || !match.exact) return false;
+	// Allow typing `\.` for `·` without triggering on the dot itself
+	if (text === '.' && match.query === '') return false;
 	// For space, consume the space if the abbreviation is a complete symbol (VS Code Lean 4 style
 	// inserts the symbol + space for space, and symbol + delimiter for punctuation).
 	const suffix = text === ' ' ? ' ' : text;
@@ -384,5 +386,5 @@ const unicodeKeymap = Prec.high(
 
 /** CodeMirror 6 extension enabling VS Code-style `\alpha` → `α` Lean Unicode input. */
 export function leanUnicode(): Extension {
-	return [unicodeTooltip, unicodeKeymap];
+	return [unicodeTooltip, unicodeInputHandler, unicodeKeymap];
 }

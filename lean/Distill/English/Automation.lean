@@ -37,6 +37,7 @@ structure GoalTrackingState where
   inDetailValidation : Bool := false
   restatedFVars : Std.HashSet (FVarId × String) := {}
   suppressTacticRecording : Bool := false
+  capturedLeanTactics? : Option (Array String) := none
   deriving Inhabited
 
 initialize goalTrackingExt : EnvExtension GoalTrackingState ←
@@ -52,10 +53,10 @@ def modifyGoalTracking (f : GoalTrackingState → GoalTrackingState) : TacticM U
   modifyEnv fun env => goalTrackingExt.modifyState env f
 
 /-- Record an expandable implicit step inside Lean's native `InfoTree` via `CustomInfo`. -/
-def recordImplicitDetail (kind summary leanTactic : String) : TacticM Unit := do
+def recordImplicitDetail (kind summary leanTactic : String) (depth : Nat := 0) : TacticM Unit := do
   Elab.pushInfoLeaf (.ofCustomInfo {
     stx := ← getRef
-    value := Dynamic.mk (ImplicitDetail.mk kind summary leanTactic)
+    value := Dynamic.mk (ImplicitDetail.mk kind summary leanTactic depth)
   })
 
 /-- Parse and elaborate a generated Distill English detail sentence against the current proof state
@@ -135,13 +136,17 @@ def recordAdmittedDependency (pf : Expr) : TacticM Unit := do
 /-- Record the exact Lean tactic syntax executed during an English proof step inside Lean's
 native `InfoTree` via `CustomInfo`. -/
 def recordLeanTactic (tac : String) : TacticM Unit := do
-  if (← getGoalTracking).suppressTacticRecording then return ()
+  let gt ← getGoalTracking
+  if gt.suppressTacticRecording then return ()
   let t := tac.trimAscii.toString
   if !t.isEmpty then
-    Elab.pushInfoLeaf (.ofCustomInfo {
-      stx := ← getRef
-      value := Dynamic.mk (RecordedLeanTactic.mk #[t])
-    })
+    if let some cap := gt.capturedLeanTactics? then
+      modifyGoalTracking fun st => { st with capturedLeanTactics? := some (cap.push t) }
+    else
+      Elab.pushInfoLeaf (.ofCustomInfo {
+        stx := ← getRef
+        value := Dynamic.mk (RecordedLeanTactic.mk #[t])
+      })
 
 /-- Strip synthetic `_distill_cite_*` let-bindings and beta-redexes from a proof term so
 recorded Lean tactics reference real local hypotheses (e.g. `h1 x hx1`, `⟨h3, h4⟩`). -/
@@ -352,6 +357,7 @@ def dsimpGoalWithRegistryTracked (g : MVarId) : TacticM (MVarId × Array Name) :
   let tgtBefore ← g.getType
   let (tgt', _) ← g.withContext (Meta.dsimp tgtBefore ctx)
   let mut changed := tgt' != tgtBefore
+  let mut exprsToCheck : Array Expr := if tgt' != tgtBefore then #[tgtBefore] else #[]
   let mut cur ← g.replaceTargetDefEq tgt'
   let lctx ← cur.withContext getLCtx
   for decl in lctx.decls.toList.filterMap id do
@@ -360,11 +366,26 @@ def dsimpGoalWithRegistryTracked (g : MVarId) : TacticM (MVarId × Array Name) :
         let (ty', _) ← cur.withContext (Meta.dsimp decl.type ctx)
         if ty' != decl.type then
           changed := true
+          exprsToCheck := exprsToCheck.push decl.type
         try cur ← cur.replaceLocalDeclDefEq decl.fvarId ty' catch _ => pure ()
   let tgtWhnf ← cur.withContext (whnf (← cur.getType))
   if tgtWhnf.isAppOfArity ``And 2 || tgtWhnf.isAppOfArity ``Or 2 || tgtWhnf.isAppOfArity ``Exists 2 || tgtWhnf.isForall || tgtWhnf.isConstOf ``False then
     try cur ← cur.replaceTargetDefEq tgtWhnf catch _ => pure ()
-  return (cur, if changed then allUnfold else #[])
+  -- Prune recorded unfold list to ONLY definitions that actually unfold something in the changed expressions
+  let mut usedUnfolds : Array Name := #[]
+  if changed then
+    for u in allUnfold do
+      let mut singleThms : SimpTheorems := {}
+      try singleThms ← singleThms.addDeclToUnfold u catch _ => continue
+      let singleCtx ← Simp.mkContext (config := {}) (simpTheorems := #[singleThms]) (congrTheorems := ← getSimpCongrTheorems)
+      let mut hit := false
+      for e0 in exprsToCheck do
+        let (e1, _) ← g.withContext (Meta.dsimp e0 singleCtx)
+        if e1 != e0 then
+          hit := true
+          break
+      if hit then usedUnfolds := usedUnfolds.push u
+  return (cur, usedUnfolds)
 
 /-- Convenience wrapper for callers that only need the reduced `MVarId`. -/
 def dsimpGoalWithRegistry (g : MVarId) : TacticM MVarId := do
@@ -797,7 +818,7 @@ private def runDeterministicCloserCore (factExprs : Array Expr) (reason : Resolv
                   else s!"apply {extName} <;> assumption"
                 recordedParts := recordedParts.push extTac
                 recordImplicitDetail "split"
-                  s!"Apply registered extensionality lemma ({extName}) using established subgoals."
+                  "Apply extensionality."
                   s!"apply {extName}"
                 closed := true
               catch _ =>

@@ -389,41 +389,133 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
     return (ui, s!"distill def {shortTitle} : {tyStr}", leanText?.getD s!"def {declName} : {tyStr}")
 
 /-- Identify newly introduced local declarations between `lctxBefore` and `lctxAfter`. -/
+private def tacticAtomText (title summary leanSig : String) (label : String := title) : RichText :=
+  #[.atom { kind := .tactic, title, summary? := some summary, leanSignature? := some leanSig } #[.text label]]
+
 private def renderEnglishStepRichText (raw : String) : MetaM RichText := do
   let env ← getEnv
+  let lctx ← getLCtx
+  let stopChars : List Char := [',', '.', ';', ')', ']', ':']
+  let mut out : RichText := #[]
+  -- Helper: attach hover atoms for proof methods, local lemmas, and cited laws on plain segments
+  let enrichPlain (seg : String) : MetaM RichText := do
+    if seg.isEmpty then return #[]
+    -- Check proof method phrases
+    for (pat, title, summ, sig) in [
+      ("set extensionality", "extensionality", "Prove set equality by showing mutual inclusion (both subsets).", "apply Distill.Set.ext"),
+      ("extensionality", "extensionality", "Prove equality by showing both objects have the same elements or inclusions.", "apply Distill.Set.ext"),
+      ("induction", "induction", "Prove a universal statement by proving the base case and inductive step.", "induction"),
+      ("reflexivity", "reflexivity", "Close an equality goal where both sides are definitionally equal.", "rfl")
+    ] do
+      let sp := seg.splitOn pat
+      if sp.length > 1 then
+        let mut acc : RichText := #[.text sp.head!]
+        for tail in sp.tail! do
+          acc := acc ++ tacticAtomText title summ sig pat ++ #[.text tail]
+        return acc
+    -- Check local lemma reference (`Applying this inclusion/lemma/result`)
+    for phrase in ["this inclusion", "this lemma", "this result", "this claim"] do
+      let sp := seg.splitOn phrase
+      if sp.length > 1 then
+        let mut localLem? : Option LocalDecl := none
+        for d in lctx.decls.toList.reverse.filterMap id do
+          if !d.isImplementationDetail then
+            if (← try isProp d.type catch _ => pure false) && (← try pure (← whnf d.type).isForall catch _ => pure false) then
+              localLem? := some d; break
+        if let some ld := localLem? then
+          let tyStr ← try ppExprClean ld.type catch _ => pure ""
+          let nm := toString ld.userName.eraseMacroScopes
+          let atom : RichText := #[.atom {
+            kind := .theorem, title := nm, leanName? := some nm,
+            summary? := some s!"Local lemma: ${tyStr}$",
+            leanSignature? := some s!"have {nm} : {tyStr}"
+          } #[.text phrase]]
+          let mut acc : RichText := #[.text sp.head!]
+          for tail in sp.tail! do
+            acc := acc ++ atom ++ #[.text tail]
+          return acc
+    -- Check `by <registered law/theorem>`
+    let byParts := seg.splitOn "by "
+    if byParts.length > 1 then
+      let mut acc : RichText := #[.text byParts.head!]
+      for bseg in byParts.tail! do
+        acc := acc.push (.text "by ")
+        let cs := bseg.toList
+        let pChars := cs.takeWhile (fun c => !stopChars.contains c)
+        let rChars := cs.drop pChars.length
+        let phrase := (String.ofList pChars).trimAscii.toString
+        let rest := String.ofList rChars
+        let resolved? : Option Name :=
+          (findByPhrase? env phrase).map (·.declName) <|> (findLawsByPhrase env phrase)[0]?
+        if let some dName := resolved? then
+          acc := acc ++ (← thmAtomText dName phrase)
+        else
+          acc := acc.push (.text phrase)
+        if !rest.isEmpty then acc := acc.push (.text rest)
+      return acc
+    return #[.text seg]
+
   let marker := "definition of "
   let parts := raw.splitOn marker
   if parts.length <= 1 then
-    return #[.text raw]
-  let mut out : RichText := #[.text parts.head!]
-  let stopChars : List Char := [',', '.', ';', ')', ']', ':']
+    return ← enrichPlain raw
+  out := out ++ (← enrichPlain parts.head!)
   for seg in parts.tail! do
-    out := out.push (.text marker)
     let segChars := seg.toList
     let phraseChars := segChars.takeWhile (fun c => !stopChars.contains c)
     let restChars := segChars.drop phraseChars.length
     let phrase := (String.ofList phraseChars).trimAscii.toString
     let rest := String.ofList restChars
     if let some entry := findByPhrase? env phrase then
-      let atom ← defAtomText entry.declName phrase
+      -- Wrap BOTH "definition of " and the concept phrase so hovering either shows the definition
+      let atom ← defAtomText entry.declName (marker ++ phrase)
       out := out ++ atom
     else
-      out := out.push (.text phrase)
+      out := out.push (.text (marker ++ phrase))
     if !rest.isEmpty then
-      out := out.push (.text rest)
+      out := out ++ (← enrichPlain rest)
   return out
 
 /-- Render recorded `ImplicitDetail` automation steps as expandable `InteractiveStep`s. -/
+def renderImplicitDetailsM (parentId : String) (span : RpcSpan) (details : Array ImplicitDetail) :
+    MetaM (Array InteractiveStep) := do
+  let mut roots : Array InteractiveStep := #[]
+  for i in [:details.size] do
+    let d := details[i]!
+    let rt ← renderEnglishStepRichText d.summary
+    let step : InteractiveStep := {
+      id := s!"{parentId}:detail:{i}"
+      anchorHash := computeAnchorHash d.kind d.summary d.leanTactic
+      kind := d.kind
+      text := rt
+      leanSpans := #[span]
+      tactic? := some d.leanTactic
+      sourceMode := .english
+      origin := "generated"
+      englishSource? := some d.summary
+      leanSource? := some d.leanTactic
+      hasExpansion := false
+    }
+    if d.depth > 0 && !roots.isEmpty then
+      let lastIdx := roots.size - 1
+      let parent := roots[lastIdx]!
+      roots := roots.set! lastIdx { parent with children := parent.children.push step, hasExpansion := true }
+    else
+      roots := roots.push step
+  return roots
+
 def renderImplicitDetails (parentId : String) (span : RpcSpan) (details : Array ImplicitDetail) :
     Array InteractiveStep :=
   details.mapIdx fun i d => {
     id := s!"{parentId}:detail:{i}"
     anchorHash := computeAnchorHash d.kind d.summary d.leanTactic
     kind := d.kind
-    text := #[.text d.summary, .text " (", .code d.leanTactic, .text ")"]
+    text := #[.text d.summary]
     leanSpans := #[span]
     tactic? := some d.leanTactic
-    sourceMode := .lean
+    sourceMode := .english
+    origin := "generated"
+    englishSource? := some d.summary
     leanSource? := some d.leanTactic
     hasExpansion := false
   }
@@ -461,7 +553,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     if let some (thmName, label) := citedThm? then
       return (ui ++ #[.text " by "] ++ (← thmAtomText thmName label) ++ #[.text "."], eng ++ s!" by {label}.")
     else if let some (defName, phrase) := concept? then
-      return (ui ++ #[.text " by the definition of "] ++ (← defAtomText defName phrase) ++ #[.text "."], eng ++ s!" by the definition of {phrase}.")
+      return (ui ++ #[.text " by the "] ++ (← defAtomText defName s!"definition of {phrase}") ++ #[.text "."], eng ++ s!" by the definition of {phrase}.")
     else
       return (ui ++ #[.text "."], eng ++ ".")
 
@@ -491,8 +583,20 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
         let k := if step.goalsAfter.isEmpty then "close" else if isIntro then "intro" else if !haveDecls.isEmpty then "have" else "step"
         pure (ui, leanEq?, k)
       | none => pure (#[.text raw], none, "step")
-    return mkStep kind raw uiText (some raw) leanEquiv? .english allChildren
-      (!pstep.implicitDetails.isEmpty || !allChildren.isEmpty) "1:1" #[pstep.idx] (some raw)
+    let genDetails ←
+      if !pstep.implicitDetails.isEmpty then
+        let sp := pstep.spans[0]?.getD { startLine := 0, startChar := 0, endLine := 0, endChar := 0 }
+        match pstep.primaryStep? with
+        | some step =>
+          let ciB : ContextInfo := { step.ctx with mctx := step.mctxBefore }
+          let lctxB := (step.goalsBefore.head?.bind fun g => step.mctxBefore.findDecl? g).map (·.lctx) |>.getD {}
+          try ciB.runMetaM lctxB (renderImplicitDetailsM stepId sp pstep.implicitDetails)
+          catch _ => pure (renderImplicitDetails stepId sp pstep.implicitDetails)
+        | none => pure (renderImplicitDetails stepId sp pstep.implicitDetails)
+      else pure #[]
+    let mergedChildren := if allChildren.isEmpty then genDetails else allChildren ++ genDetails
+    return mkStep kind raw uiText (some raw) leanEquiv? .english mergedChildren
+      (!mergedChildren.isEmpty) "1:1" #[pstep.idx] (some raw)
 
   | .gap =>
     return mkStep "gap" "sorry" #[.text "Proof omitted (", .code "sorry", .text ")."] (some "sorry")
@@ -502,7 +606,8 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     let labeledChildren := allChildren.mapIdx fun i ch =>
       let lbl := if i == 0 then "Base case: " else if i == 1 then "Inductive step: " else s!"Case {i + 1}: "
       { ch with text := #[.text lbl] ++ ch.text, englishSource? := ch.englishSource?.map (lbl ++ ·) }
-    return mkStep "induction" engSrc #[.text "By induction on ", .math varName, .text "."]
+    let indAtom := tacticAtomText "induction" "Prove a universal statement by proving the base case and inductive step." s!"induction {varName}" "By induction"
+    return mkStep "induction" engSrc (indAtom ++ #[.text " on ", .math varName, .text "."])
       (some engSrc) (children := labeledChildren) (hasExpansion := !labeledChildren.isEmpty)
 
   | .rewrite ruleName afterTarget =>
@@ -516,7 +621,8 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     let prefixWord := if pstep.idx == 0 then "First, we show that " else "Next, we show that "
     let uiText : RichText :=
       if label.isEmpty then #[.text "Subgoal:"] else #[.text prefixWord, .math label, .text "."]
-    return mkStep "branch" label uiText none (children := allChildren) (hasExpansion := !allChildren.isEmpty)
+    let engSrc? := if label.isEmpty then none else some s!"{prefixWord}{label}."
+    return mkStep "branch" label uiText engSrc? (children := allChildren) (hasExpansion := !allChildren.isEmpty)
       (originRelation := "1:N") (nodeIds := #[pstep.idx])
 
   | .introduce varNames propStrs =>
@@ -648,7 +754,9 @@ def renderGoalContext (ci : ContextInfo) (mctx : MetavarContext) (g : MVarId) : 
   try
     let gc ← ci.runMetaM md.lctx do
       let decls := md.lctx.decls.toList.filterMap id |>.filter (fun ld =>
-        !ld.isImplementationDetail && !(toString ld.userName.eraseMacroScopes).startsWith "_distill_cite")
+        !ld.isImplementationDetail &&
+        !(toString ld.userName.eraseMacroScopes).startsWith "_distill_cite" &&
+        !ld.type.hasSorry && !ld.type.getUsedConstants.contains ``sorryAx)
       let mut hyps : Array HypContext := #[]
       let mut sortFVars : Std.HashSet FVarId := {}
       let mut propDecls : Array (String × String × Expr) := #[]

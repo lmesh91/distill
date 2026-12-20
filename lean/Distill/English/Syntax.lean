@@ -541,12 +541,12 @@ scoped syntax (name := dpImplies)
 scoped syntax (name := dpWhenever)
   atomic(distillTerm " whenever ") distill_prop : distill_prop
 scoped syntax (name := dpAnd)
-  atomic(distillTerm (distill_paren)? (" holds")? " and " notFollowedBy(&"therefore" <|> &"thus" <|> &"hence" <|> &"so"))
+  atomic(distillTerm (distill_paren)? (" holds")? (atomic(" and " &"that ") <|> " and ") notFollowedBy(&"therefore" <|> &"thus" <|> &"hence" <|> &"so"))
   distill_prop : distill_prop
 scoped syntax (name := dpOr)
   (&"either ")? atomic(distillTerm (distill_paren)? " or ") distill_prop : distill_prop
 scoped syntax (name := dpBothAnd)
-  &"both " distillTerm (distill_paren)? " and " distill_prop : distill_prop
+  &"both " distillTerm (distill_paren)? (atomic(" and " &"that ") <|> " and ") distill_prop : distill_prop
 scoped syntax (name := dpBelongs)
   atomic(term:max (&" belongs " "to " <|> " in ")) term : distill_prop
 scoped syntax (name := dpNotBelongs)
@@ -689,6 +689,11 @@ scoped syntax (name := dcAssume)
 -- (c) Reduce goal / split: `It suffices to show [that] P`, `We show/prove/apply <target>`
 scoped syntax (name := dcSuffices)
   (&"It " <|> &"it ") &"suffices " "to " (&"show " <|> &"prove " <|> &"establish ") (&"that ")?
+  distill_prop (distill_paren)* : distill_clause
+
+scoped syntax (name := dcSectionHeader)
+  (atomic((&"We " <|> &"we ") distill_adverb* (&"show " <|> &"prove " <|> &"establish ") &"that ")
+   <|> atomic((&"It " <|> &"it ") &"remains " "to " (&"show " <|> &"prove " <|> &"establish ") (&"that ")?))
   distill_prop (distill_paren)* : distill_clause
 
 scoped syntax (name := dcSplitGoal)

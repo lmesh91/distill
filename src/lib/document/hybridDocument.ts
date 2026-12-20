@@ -324,36 +324,58 @@ function flattenBranchSteps(arr: InteractiveStep[]): InteractiveStep[] {
 	return flat;
 }
 
+function sanitizeEnglishText(s: string): string {
+	return /\bsorryAx\b/.test(s) ? '⋯ [unresolved]' : s;
+}
+
+function stepToHybridDetail(child: InteractiveStep, fallbackId: string): HybridDetail | null {
+	const flatten = (parts: TextPart[]): string =>
+		parts.map((p) => (p.kind === 'atom' ? flatten(p.children) : p.text)).join('');
+	const eng = sanitizeEnglishText((child.englishSource ?? flatten(child.text ?? [])).trim());
+	if (!eng) return null;
+	const subChildren = (child.children ?? [])
+		.map((c, idx) => stepToHybridDetail(c, `${fallbackId}:${idx}`))
+		.filter((x): x is HybridDetail => x !== null);
+	return {
+		id: child.id || fallbackId,
+		kind: child.kind,
+		summary: eng,
+		englishText: eng,
+		leanTactic: child.leanSource ?? child.tactic ?? '',
+		richText: child.text,
+		children: subChildren.length > 0 ? subChildren : undefined,
+		hasExpansion: subChildren.length > 0 || Boolean(child.hasExpansion),
+		expanded: false
+	};
+}
+
 function buildDetailsFromSteps(steps: InteractiveStep[], parentId: string): HybridDetail[] {
 	const out: HybridDetail[] = [];
 	for (const st of steps) {
-		if (st.implicitDetails && st.implicitDetails.length > 0) {
+		const hasGenChildren = (st.children ?? []).some((c) => c.origin === 'generated');
+		if (!hasGenChildren && st.implicitDetails && st.implicitDetails.length > 0) {
 			st.implicitDetails.forEach((d: ImplicitDetail, idx: number) => {
-				out.push({
+				const txt = sanitizeEnglishText(d.summary);
+				const det: HybridDetail = {
 					id: `${parentId}:imp:${idx}`,
 					kind: d.kind,
-					summary: d.summary,
-					englishText: d.summary,
+					summary: txt,
+					englishText: txt,
 					leanTactic: d.leanTactic
-				});
+				};
+				if ((d.depth ?? 0) > 0 && out.length > 0) {
+					const parent = out[out.length - 1];
+					parent.children = [...(parent.children ?? []), det];
+					parent.hasExpansion = true;
+				} else {
+					out.push(det);
+				}
 			});
 		}
 		if (st.children && st.children.length > 0) {
 			st.children.forEach((child, idx) => {
-				const eng =
-					child.englishSource ??
-					(function flatten(parts: TextPart[]): string {
-						return parts.map((p) => (p.kind === 'atom' ? flatten(p.children) : p.text)).join('');
-					})(child.text);
-				if (eng.trim()) {
-					out.push({
-						id: `${parentId}:child:${idx}`,
-						kind: child.kind,
-						summary: eng.trim(),
-						englishText: eng.trim(),
-						leanTactic: child.leanSource ?? child.tactic ?? ''
-					});
-				}
+				const det = stepToHybridDetail(child, `${parentId}:child:${idx}`);
+				if (det) out.push(det);
 			});
 		}
 	}
@@ -495,6 +517,14 @@ export function reconcileInspection(
 			}
 		}
 
+		if (headerOrigin === 'lean' && !isTermProof) {
+			for (let ln = declStart; ln <= Math.min(headerEnd, nextDeclStart - 1); ln++) {
+				if (/:=\s*by\b/.test(hybridLines[ln] ?? '')) {
+					headerEnd = ln;
+					break;
+				}
+			}
+		}
 		headerEnd = Math.max(declStart, Math.min(headerEnd, nextDeclStart - 1));
 		const rawHeaderLines = hybridLines.slice(declStart, headerEnd + 1);
 
@@ -705,7 +735,7 @@ export function reconcileInspection(
 							nestingDepth: prev?.nestingDepth ?? 0,
 							englishLines: null,
 							leanLines: null,
-							unresolved: Boolean(errMsg) || !lineText.trim().startsWith('--'),
+							unresolved: Boolean(errMsg),
 							errorMessage: errMsg,
 							details: [],
 							expanded: false,
@@ -799,8 +829,7 @@ export function projectView(doc: HybridDocument, view: StepLanguage): ProjectedV
 					: (decl.leanHeaderLines ?? decl.rawHeaderLines);
 
 		for (let hi = 0; hi < headerLines.length; hi++) {
-			const hLine = Math.min(dSpan.headerStart + hi, Math.max(dSpan.headerStart, dSpan.headerEnd - 1));
-			pushLine(headerLines[hi], { kind: 'header', declIdx: di, hybridLine: hLine });
+			pushLine(headerLines[hi], { kind: 'header', declIdx: di, hybridLine: dSpan.headerStart });
 		}
 
 		// Single-line term proof English body (e.g. `:= rfl`)
@@ -852,7 +881,8 @@ export function projectView(doc: HybridDocument, view: StepLanguage): ProjectedV
 
 			for (let li = 0; li < stepLines.length; li++) {
 				const hLine = Math.min(stSpan.start + li, Math.max(stSpan.start, stSpan.end - 1));
-				pushLine(stepLines[li], {
+				const outLine = view === 'english' ? sanitizeEnglishText(stepLines[li]) : stepLines[li];
+				pushLine(outLine, {
 					kind: 'step',
 					declIdx: di,
 					stepIdx: si,

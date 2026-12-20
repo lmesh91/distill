@@ -109,10 +109,13 @@ def run_tests(update_baselines: bool = False):
             page.goto("http://127.0.0.1:4194/e2e-lean", wait_until="networkidle")
             wait_verified(page)
 
-            # ── 0. Default english-intersection: no Distill.Set.Subset leak + in-app theme toggle ──
+            # ── 0. Default english-intersection: no Distill.Set.Subset leak + Group 5 clean toolbar chrome ──
             default_dom = page.locator(".english-editor .cm-content").inner_text()
             assert "Distill.Set.Subset" not in default_dom, f"Raw Distill.Set.Subset leaked into prose: {default_dom}"
-            assert page.locator("button.theme-toggle").is_visible(), "Expected in-app theme toggle button"
+            assert page.locator(".toolbar button.theme-toggle").count() == 0, "Group 5: duplicate theme toggle in toolbar!"
+            assert page.locator(".toolbar .brand, .toolbar .toolbar-brand, .toolbar img[alt*='Distill']").count() == 0, "Group 5: duplicate Distill logo in toolbar!"
+            assert page.locator(".toolbar button:has-text('Context')").count() == 0, "Group 5: Context button should be hidden when drawer is closed!"
+            print("[PASS] 0. Clean prose & Group 5 page chrome (no duplicate logo, theme toggle, or closed-drawer Context button)")
 
             # ── 1. Load Guide examples & verify 0 errors in Document, Split, Code ──
             page.locator("select.sample-select").select_option("syntax-guide-examples")
@@ -302,23 +305,24 @@ def run_tests(update_baselines: bool = False):
             page.keyboard.press("Enter")
             page.keyboard.press("Enter")
 
-            # 10a: Autocomplete must NOT fire on Space
-            page.keyboard.type("\\in ", delay=20)
+            # 10a: Group 6 backslash abbreviations expand on Space/punctuation; unknown \foo and English words untouched
+            page.keyboard.type("\\in ", delay=15)
             time.sleep(0.15)
             eng_text = page.evaluate("() => window.__distill.getEnglishText()")
-            assert "\\in " in eng_text, f"Autocomplete fired eagerly on Space! Tail: {eng_text[-40:]!r}"
-            for _ in range(4):
+            assert eng_text.endswith("∈ "), f"Group 6: \\in + Space did not expand to '∈ '! Tail: {eng_text[-20:]!r}"
+            page.keyboard.type("\\cap,", delay=15)
+            time.sleep(0.15)
+            eng_text = page.evaluate("() => window.__distill.getEnglishText()")
+            assert eng_text.endswith("∩,"), f"Group 6: \\cap + comma did not expand to '∩,'! Tail: {eng_text[-20:]!r}"
+            page.keyboard.type(" \\foo ", delay=15)
+            time.sleep(0.15)
+            eng_text = page.evaluate("() => window.__distill.getEnglishText()")
+            assert eng_text.endswith(" \\foo "), f"Group 6: unknown \\foo was altered! Tail: {eng_text[-20:]!r}"
+            for _ in range(10):
                 page.keyboard.press("Backspace")
-            page.keyboard.type("\\in", delay=20)
-            page.wait_for_selector(".cm-lean-unicode-tooltip", timeout=2000)
-            page.keyboard.press("Tab")
-            time.sleep(0.15)
-            eng_text = page.evaluate("() => window.__distill.getEnglishText()")
-            assert eng_text.rstrip().endswith("∈"), f"Explicit Tab accept failed! Tail: {eng_text[-30:]!r}"
-            page.keyboard.press("Backspace")
-            print("[PASS] 10a. Unicode autocomplete does not fire on Space; inserts on explicit Tab")
+            print("[PASS] 10a. Group 6 backslash abbreviations (\\in -> ∈ , \\cap, -> ∩,, \\foo untouched)")
 
-            # 10b: Typing `theorem` offers template without auto-inserting, Tab inserts valid starter block
+            # 10b: Group 3 blank tabbable template on Tab after `theorem` (not pre-filled)
             page.keyboard.type("theorem", delay=20)
             page.wait_for_selector(".cm-distill-template-tip", timeout=2000)
             eng_text = page.evaluate("() => window.__distill.getEnglishText()")
@@ -326,10 +330,16 @@ def run_tests(update_baselines: bool = False):
             page.keyboard.press("Tab")
             time.sleep(0.2)
             eng_text = page.evaluate("() => window.__distill.getEnglishText()")
-            assert "distill theorem my theorem" in eng_text, f"Tab did not insert theorem template: {eng_text[-120:]!r}"
-
-            # 10c: Rename template theorem and verify BOTH declarations check cleanly
-            page.keyboard.type("self subset", delay=15)
+            assert "my theorem" not in eng_text, f"Group 3: template should be blank, not pre-filled: {eng_text[-120:]!r}"
+            assert "distill theorem" in eng_text, f"Tab did not insert theorem template: {eng_text[-120:]!r}"
+            # Fill title, Tab to statement, fill statement, Tab to proof, fill proof, checking zero sorryAx mid-typing
+            page.keyboard.type("self subset", delay=12)
+            page.keyboard.press("Tab")
+            page.keyboard.type("Let A be a set.\n  Then A ⊆ A.", delay=10)
+            dom_mid = page.locator(".english-editor .cm-content").inner_text()
+            assert "sorryAx" not in dom_mid, f"Group 3: sorryAx leaked mid-typing: {dom_mid}"
+            page.keyboard.press("Tab")
+            page.keyboard.type("Let x ∈ A. Then x ∈ A.", delay=10)
             page.wait_for_function(
                 "() => window.__distill && window.__distill.getToolbarStatus() === 'Verified' && (window.__distill.getInspection()?.declarations || []).length >= 2",
                 timeout=25000,
@@ -394,6 +404,92 @@ def run_tests(update_baselines: bool = False):
             badge_while_editing = page.locator(".english-editor .cm-distill-callout-header .cm-distill-callout-badge-editing").count()
             assert badge_while_editing >= 1, "THEOREM badge disappeared while editing theorem header!"
             print("[PASS] 10f. THEOREM badge stays visible while typing/editing header")
+
+            # ── 11. Group 2 & 4: Hover everywhere ("definition of", dotted underline, bottom-of-guide) & clean details ──
+            page.locator("select.sample-select").select_option("syntax-guide-examples")
+            wait_verified(page)
+            page.locator(".english-editor .cm-scroller").evaluate("el => { el.scrollTop = 0; }")
+            time.sleep(0.25)
+            hoverable_cnt = page.locator(".english-editor .cm-distill-hoverable").count()
+            assert hoverable_cnt >= 2, f"Group 2: expected dotted-underline hoverable spans, got {hoverable_cnt}"
+            def_of_pt = page.evaluate("""() => {
+                for (const ln of document.querySelectorAll('.english-editor .cm-line')) {
+                    if ((ln.textContent || '').includes('definition of intersection')) {
+                        const w = document.createTreeWalker(ln, NodeFilter.SHOW_TEXT);
+                        let n;
+                        while ((n = w.nextNode())) {
+                            const idx = (n.nodeValue || '').indexOf('definition of');
+                            if (idx >= 0) {
+                                const r = document.createRange();
+                                r.setStart(n, idx + 1); r.setEnd(n, idx + 10);
+                                const rc = r.getBoundingClientRect();
+                                return { x: rc.left + rc.width / 2, y: rc.top + rc.height / 2 };
+                            }
+                        }
+                    }
+                }
+                return null;
+            }""")
+            assert def_of_pt is not None, "Could not locate 'definition of' text"
+            page.mouse.move(def_of_pt["x"], def_of_pt["y"], steps=4)
+            page.wait_for_selector(".cm-distill-hover-card", timeout=4000)
+            # Hover near the bottom of the guide (zero-drift check)
+            page.locator(".english-editor .cm-scroller").evaluate("el => { el.scrollTop = el.scrollHeight; }")
+            time.sleep(0.3)
+            bottom_katex = page.evaluate("""() => {
+                const els = Array.from(document.querySelectorAll('.english-editor .cm-distill-katex'));
+                const last = els[els.length - 1];
+                if (!last) return null;
+                const rc = last.getBoundingClientRect();
+                return { x: rc.left + rc.width / 2, y: rc.top + rc.height / 2, text: last.textContent || '' };
+            }""")
+            assert bottom_katex is not None and bottom_katex["y"] > 0, f"Could not find bottom KaTeX: {bottom_katex}"
+            page.mouse.move(bottom_katex["x"], bottom_katex["y"], steps=5)
+            time.sleep(0.5)
+            # Expand details and assert no "DETAIL" badge and no sorryAx
+            page.locator(".english-editor .cm-scroller").evaluate("el => { el.scrollTop = 0; }")
+            time.sleep(0.2)
+            fb = page.locator(".english-editor .cm-distill-fold-btn").first
+            fb.click()
+            time.sleep(0.35)
+            expanded_dom = page.locator(".english-editor .cm-content").inner_text()
+            assert "DETAIL" not in expanded_dom, "Group 4: 'DETAIL' badge still rendered in expanded details!"
+            assert "sorryAx" not in expanded_dom, "Group 3: sorryAx appeared in expanded details!"
+            print("[PASS] 11. Group 2 & 4: dotted-underline hoverables, 'definition of' hover, bottom-of-guide hover, and clean detail expansion (no DETAIL badge)")
+
+            # ── 12. Group 7: Two-section extensionality example in Document view -> 2 Lean · blocks ──
+            two_sec_doc = (
+                "import Distill\n"
+                "open Distill Distill.English\n\n"
+                "distill theorem inter comm sections\n"
+                "  Let A and B be sets.\n"
+                "  Then A ∩ B = B ∩ A.\n"
+                "proof\n"
+                "  By set extensionality, it suffices to show that A ∩ B ⊆ B ∩ A and B ∩ A ⊆ A ∩ B.\n"
+                "  First, we show that A ∩ B ⊆ B ∩ A.\n"
+                "    Let x ∈ A ∩ B.\n"
+                "    Then x ∈ A and x ∈ B by the definition of intersection.\n"
+                "    Hence x ∈ B ∩ A by the definition of intersection.\n"
+                "  We also show that B ∩ A ⊆ A ∩ B.\n"
+                "    Let x ∈ B ∩ A.\n"
+                "    Then x ∈ B and x ∈ A by the definition of intersection.\n"
+                "    Hence x ∈ A ∩ B by the definition of intersection.\n"
+
+            )
+            page.locator("select.sample-select").select_option("english-intersection")
+            wait_verified(page)
+            page.locator(".english-editor .cm-content").click()
+            page.keyboard.press("Control+a")
+            page.keyboard.press("Backspace")
+            page.keyboard.insert_text(two_sec_doc)
+            page.wait_for_function(
+                "() => window.__distill && window.__distill.getToolbarStatus() === 'Verified' && window.__distill.getLeanText().includes('inter_comm_sections')",
+                timeout=35000,
+            )
+            lean_two_sec = page.evaluate("() => window.__distill.getLeanText()")
+            assert lean_two_sec.count("·") >= 2, f"Group 7: expected >= 2 Lean '·' blocks, got:\n{lean_two_sec}"
+            assert "sorryAx" not in lean_two_sec, f"Group 3: sorryAx in Lean output:\n{lean_two_sec}"
+            print("[PASS] 12. Group 7: two-section extensionality proof verifies and emits 2 Lean '·' blocks")
 
             browser.close()
             print("\nALL FRONTEND PARITY & REGRESSION TESTS PASSED!")

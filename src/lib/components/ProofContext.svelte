@@ -44,16 +44,43 @@
 		return goalAt.goalsAfter;
 	});
 
+	function hasSorryText(s?: string | null): boolean {
+		if (!s) return false;
+		return /\bsorryAx\b/.test(s) || /\bsorry\b/.test(s);
+	}
+
+	function sanitizeParts(parts: import('$lib/lean/client').TextPart[]): import('$lib/lean/client').TextPart[] {
+		return parts.map((p) => {
+			if (p.kind === 'math' && hasSorryText(p.text)) {
+				return { kind: 'text', text: '⋯' };
+			}
+			if (p.kind === 'text' && /\bsorryAx\b/.test(p.text)) {
+				return { kind: 'text', text: p.text.replace(/\bsorryAx\b[^.,;)]*/g, '⋯') };
+			}
+			if (p.kind === 'atom') {
+				return { ...p, children: sanitizeParts(p.children) };
+			}
+			return p;
+		});
+	}
+
+	function cleanHypotheses(goal: GoalContext): HypContext[] {
+		return goal.hypotheses.filter((h) => !hasSorryText(h.leanType) && !hasSorryText(h.value));
+	}
+
 	function getEnglishItems(goal: GoalContext): EnglishContextItem[] {
-		if (goal.englishItems && goal.englishItems.length > 0) return goal.englishItems;
-		return goal.hypotheses
-			.filter((h) => h.english.length > 0)
-			.map((h, i) => ({
-				id: `fallback-${i}-${h.name}`,
-				text: h.english,
-				isProp: h.isProp,
-				leanNames: [h.name]
-			}));
+		const raw =
+			goal.englishItems && goal.englishItems.length > 0
+				? goal.englishItems
+				: cleanHypotheses(goal)
+						.filter((h) => h.english.length > 0)
+						.map((h, i) => ({
+							id: `fallback-${i}-${h.name}`,
+							text: h.english,
+							isProp: h.isProp,
+							leanNames: [h.name]
+						}));
+		return raw.map((item) => ({ ...item, text: sanitizeParts(item.text) }));
 	}
 
 	function isLeanSynced(hyp: HypContext): boolean {
@@ -149,7 +176,7 @@
 										<div class="dual-col">
 											<div class="col-subhead">Lean</div>
 											<ul class="hyp-list">
-												{#each goal.hypotheses as hyp, i (`lean-${i}-${hyp.name}`)}
+												{#each cleanHypotheses(goal) as hyp, i (`lean-${i}-${hyp.name}`)}
 													<li
 														class="sync-row"
 														class:synced={isLeanSynced(hyp)}
@@ -184,7 +211,7 @@
 									</div>
 								{:else if langMode === 'lean'}
 									<ul class="hyp-list">
-										{#each goal.hypotheses as hyp, i (`lean-only-${i}-${hyp.name}`)}
+										{#each cleanHypotheses(goal) as hyp, i (`lean-only-${i}-${hyp.name}`)}
 											<li>
 												<code class="lean-line">
 													<span class="hyp-name">{hyp.name}</span> : {hyp.leanType}{#if hyp.value}
@@ -212,21 +239,21 @@
 							{#if langMode === 'both'}
 								<div class="dual-columns">
 									<div class="dual-col">
-										<code class="lean-target">⊢ {goal.targetLean}</code>
+										<code class="lean-target">⊢ {goal.targetLean.replace(/\bsorryAx\b[^\s)]*/g, 'sorry')}</code>
 									</div>
 									<div class="dual-col">
 										{#if goal.targetEnglish.length > 0}
 											<div class="english-target">
-												<RichText parts={goal.targetEnglish} {resolveAtom} {theoremLevels} />
+												<RichText parts={sanitizeParts(goal.targetEnglish)} {resolveAtom} {theoremLevels} />
 											</div>
 										{/if}
 									</div>
 								</div>
 							{:else if langMode === 'lean'}
-								<code class="lean-target">⊢ {goal.targetLean}</code>
+								<code class="lean-target">⊢ {goal.targetLean.replace(/\bsorryAx\b[^\s)]*/g, 'sorry')}</code>
 							{:else if goal.targetEnglish.length > 0}
 								<div class="english-target">
-									<RichText parts={goal.targetEnglish} {resolveAtom} {theoremLevels} />
+									<RichText parts={sanitizeParts(goal.targetEnglish)} {resolveAtom} {theoremLevels} />
 								</div>
 							{/if}
 						</div>

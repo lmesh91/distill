@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
 	import LeanEditor from '$lib/components/LeanEditor.svelte';
-	import logo from '$lib/assets/distill-logo.png';
 	import EnglishEditor from '$lib/components/EnglishEditor.svelte';
 	import LeanResults from '$lib/components/LeanResults.svelte';
 	import ProofContext from '$lib/components/ProofContext.svelte';
@@ -166,14 +165,6 @@ open Distill Distill.English
 	let showContext = $state(false);
 	let showGuide = $state(false);
 	let syncScroll = $state(true);
-	let theme = $state<'light' | 'dark'>('light');
-	function toggleTheme() {
-		theme = theme === 'dark' ? 'light' : 'dark';
-		if (typeof document !== 'undefined') {
-			document.documentElement.dataset.theme = theme;
-			localStorage.setItem('distill-theme', theme);
-		}
-	}
 
 	// Single source of truth: HybridDocument with one shared undo/redo history
 	let history = $state<HybridHistory>(
@@ -320,7 +311,7 @@ open Distill Distill.English
 			const res = await leanEditor.goalAt(hybridLine, character);
 			if (seq !== goalReqSeq) return;
 			goalLoading = false;
-			if (res) goalAt = res;
+			if (res && (res.found || !goalAt?.found)) goalAt = res;
 		};
 		if (immediate) void run();
 		else goalTimer = setTimeout(() => void run(), 110);
@@ -716,7 +707,6 @@ open Distill Distill.English
 <div class="workbench">
 	<header class="toolbar">
 		<div class="toolbar-left">
-			<a class="brand-logo" href="/" aria-label="Distill"><img src={logo} alt="Distill" width="75" height="26" /></a>
 			<select
 				class="sample-select"
 				aria-label="Choose a sample proof"
@@ -816,27 +806,16 @@ open Distill Distill.English
 			>
 				? Guide
 			</button>
-			<button
-				type="button"
-				class="tool-btn theme-toggle"
-				onclick={toggleTheme}
-				title="Switch Light / Dark theme"
-				aria-label="Toggle Light and Dark theme"
-			>
-				{theme === 'dark' ? '☀' : '☾'}
-			</button>
-			<button
-				type="button"
-				class="tool-btn context-toggle"
-				class:active={showContext}
-				class:has-errors={hasErrors}
-				onclick={() => (showContext = !showContext)}
-			>
-				Context
-				{#if errorCount > 0}
-					<span class="err-badge">{errorCount}</span>
-				{/if}
-			</button>
+			{#if showContext}
+				<button
+					type="button"
+					class="tool-btn context-toggle active"
+					class:has-errors={hasErrors}
+					onclick={() => (showContext = false)}
+				>
+					Hide Context
+				</button>
+			{/if}
 		</div>
 	</header>
 
@@ -1069,23 +1048,6 @@ open Distill Distill.English
 		justify-content: flex-end;
 	}
 
-	.brand-logo {
-		display: inline-flex;
-		align-items: center;
-		margin-right: var(--space-2);
-		flex-shrink: 0;
-	}
-
-	.brand-logo img {
-		display: block;
-		width: auto;
-		height: 1.65rem;
-		image-rendering: pixelated;
-	}
-
-	:global(:root[data-theme='dark']) .brand-logo img {
-		filter: brightness(1.45);
-	}
 
 	.sample-select {
 		font-family: var(--font-body);

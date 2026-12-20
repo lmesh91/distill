@@ -137,10 +137,12 @@ export function unicodeToLatex(expr: string, entries: NotationEntry[] = activeNo
 	// Preserve type-directed \to vs \Rightarrow; normalize \leftrightarrow to \iff
 	out = out.replace(/\\leftrightarrow\b/g, '\\iff');
 
-	// Wrap multi-character Lean identifiers (e.g. peano.zero, peano_add, False) in \mathrm{...}
+	// Mathlib-style subscripts (A1 -> A_{1}, x_1 -> x_{1}) and multi-char identifiers in \mathrm{...}
 	out = out.replace(/(\\[A-Za-z]+)|\b([A-Za-z][A-Za-z0-9_']*(?:\.[A-Za-z0-9_']+)*)\b/g, (m, cmd?: string, ident?: string) => {
 		if (cmd || !ident) return m;
 		if (ident.length <= 1) return ident;
+		const subMatch = ident.match(/^([A-Za-z])_?([0-9]+)('*)$/);
+		if (subMatch) return `${subMatch[1]}_{${subMatch[2]}}${subMatch[3]}`;
 		return `\\mathrm{${ident.replace(/_/g, '\\_')}}`;
 	});
 
@@ -236,46 +238,80 @@ export function findMathSpans(
  * `findMathSpans` is ONLY used before the first Lean inspection arrives; once Lean
  * `mathSpans` exist, Lean is the sole authoritative source for math rendering.
  */
+function collectRichTextMathStrings(parts: any[], out: string[]) {
+	for (const p of parts) {
+		if (!p) continue;
+		if (p.kind === 'math' && typeof p.text === 'string' && p.text.trim()) {
+			out.push(p.text.trim());
+		} else if (p.kind === 'atom' && Array.isArray(p.children)) {
+			collectRichTextMathStrings(p.children, out);
+		}
+	}
+}
+
 export function getMathSpansForLine(
 	line1Based: number,
 	lineText: string,
-	hybridLine1Based?: number
+	hybridLine1Based?: number,
+	richText?: any[]
 ): Array<{ from: number; to: number; raw: string; latex?: string }> {
 	if (!hasLeanInspection) {
-		return findMathSpans(lineText);
+		return findMathSpans(lineText).filter((sp) => !/\bsorry(?:Ax)?\b/.test(sp.raw));
 	}
 	const leanSpans =
 		(hybridLine1Based !== undefined ? activeMathSpansByLine.get(hybridLine1Based) : undefined) ??
 		activeMathSpansByLine.get(line1Based);
-	if (!leanSpans || leanSpans.length === 0) return [];
 
 	const verified: Array<{ from: number; to: number; raw: string; latex?: string }> = [];
-	let searchFrom = 0;
-	for (const sp of leanSpans) {
-		const rawTrim = sp.raw.trim();
-		if (!rawTrim) continue;
-		let from = -1;
-		let to = -1;
-		if (
-			sp.startCol >= 0 &&
-			sp.endCol <= lineText.length &&
-			lineText.slice(sp.startCol, sp.endCol) === sp.raw
-		) {
-			from = sp.startCol;
-			to = sp.endCol;
-			searchFrom = sp.endCol;
-		} else {
-			const idx = lineText.indexOf(sp.raw, searchFrom);
-			if (idx >= 0) {
-				from = idx;
-				to = idx + sp.raw.length;
-				searchFrom = to;
+	if (leanSpans && leanSpans.length > 0) {
+		let searchFrom = 0;
+		for (const sp of leanSpans) {
+			const rawTrim = sp.raw.trim();
+			if (!rawTrim || /\bsorry(?:Ax)?\b/.test(rawTrim) || /\bsorry(?:Ax)?\b/.test(sp.latex ?? '')) continue;
+			let from = -1;
+			let to = -1;
+			if (
+				sp.startCol >= 0 &&
+				sp.endCol <= lineText.length &&
+				lineText.slice(sp.startCol, sp.endCol) === sp.raw
+			) {
+				from = sp.startCol;
+				to = sp.endCol;
+				searchFrom = sp.endCol;
+			} else {
+				const idx = lineText.indexOf(sp.raw, searchFrom);
+				if (idx >= 0) {
+					from = idx;
+					to = idx + sp.raw.length;
+					searchFrom = to;
+				}
+			}
+			if (from >= 0 && !verified.some((v) => v.from < to && from < v.to)) {
+				verified.push({ from, to, raw: sp.raw, latex: sp.latex });
 			}
 		}
-		if (from >= 0 && !verified.some((v) => v.from < to && from < v.to)) {
-			verified.push({ from, to, raw: sp.raw, latex: sp.latex });
+	}
+	// Also use Lean-provided RichText .math spans (for informalized Lean steps, statements, and details)
+	if (richText && richText.length > 0) {
+		const mathStrs: string[] = [];
+		collectRichTextMathStrings(richText, mathStrs);
+		let searchFrom = 0;
+		for (const raw of mathStrs) {
+			if (!raw || /\bsorry(?:Ax)?\b/.test(raw)) continue;
+			let idx = lineText.indexOf(raw, searchFrom);
+			if (idx < 0) idx = lineText.indexOf(raw);
+			if (idx >= 0) {
+				const from = idx;
+				const to = idx + raw.length;
+				if (!verified.some((v) => v.from < to && from < v.to)) {
+					verified.push({ from, to, raw });
+				}
+				searchFrom = Math.max(searchFrom, to);
+			}
 		}
 	}
+	if (verified.length === 0) return [];
+
 	verified.sort((a, b) => a.from - b.from);
 	return verified;
 }

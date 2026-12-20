@@ -35,6 +35,7 @@ export interface StepMeta {
 	verifiedGivenAdmitted?: number[];
 	errorMessage?: string;
 	atoms: AtomInfo[];
+	richText?: TextPart[];
 }
 
 export type LineRole =
@@ -57,6 +58,7 @@ export interface LivePreviewMeta {
 	lineSteps: Map<number, StepMeta>;
 	/** Statement atoms keyed by 0-based view line number. */
 	statementAtoms: Map<number, AtomInfo[]>;
+	lineRichText?: Map<number, TextPart[]>;
 	/** Callback when user clicks a step's fold/expand disclosure button. */
 	onToggleExpand?: (stepId: string) => void;
 	/** Callback when user clicks a nested detail's fold/expand button. */
@@ -318,12 +320,12 @@ class DetailPrefixWidget extends WidgetType {
 	}
 	toDOM(): HTMLElement {
 		const span = document.createElement('span');
-		span.className = this.unavailable
-			? 'cm-distill-implicit-badge cm-distill-unavail-badge'
-			: 'cm-distill-implicit-badge';
-		span.textContent = this.unavailable ? 'explanation unavailable' : 'detail';
 		if (this.unavailable) {
+			span.className = 'cm-distill-implicit-badge cm-distill-unavail-badge';
+			span.textContent = 'explanation unavailable';
 			span.title = 'Automatic English detail could not be validated; showing raw Lean evidence.';
+		} else {
+			span.className = 'cm-distill-implicit-marker';
 		}
 		return span;
 	}
@@ -383,14 +385,46 @@ function addInlineMath(
 	view: EditorView,
 	line: { number: number; from: number; text: string },
 	minFrom = line.from,
-	hybridLine1Based?: number
+	hybridLine1Based?: number,
+	richText?: TextPart[],
+	atoms?: AtomInfo[]
 ) {
-	for (const span of getMathSpansForLine(line.number, line.text, hybridLine1Based)) {
+	const decos: Array<{ from: number; to: number; deco: Decoration }> = [];
+	const mathRanges: Array<{ from: number; to: number }> = [];
+	for (const span of getMathSpansForLine(line.number, line.text, hybridLine1Based, richText)) {
 		const from = line.from + span.from;
 		const to = line.from + span.to;
 		if (from >= minFrom && !cursorInRange(view, from, to)) {
-			builder.add(from, to, Decoration.replace({ widget: new KaTeXInlineWidget(span.raw, span.latex) }));
+			mathRanges.push({ from, to });
+			decos.push({ from, to, deco: Decoration.replace({ widget: new KaTeXInlineWidget(span.raw, span.latex) }) });
 		}
+	}
+	if (atoms && atoms.length > 0) {
+		const lowerLine = line.text.toLowerCase();
+		const markedRanges: Array<{ from: number; to: number }> = [];
+		for (const a of atoms) {
+			const probe = a.title.trim().toLowerCase();
+			if (probe.length < 2) continue;
+			let idx = lowerLine.indexOf(probe);
+			while (idx >= 0) {
+				const end = idx + probe.length;
+				const from = line.from + idx;
+				const to = line.from + end;
+				const leftOk = idx === 0 || !/[a-z0-9_]/i.test(line.text[idx - 1]);
+				const rightOk = end >= line.text.length || !/[a-z0-9_]/i.test(line.text[end]);
+				const overlapsMath = mathRanges.some((m) => m.from < to && from < m.to);
+				const overlapsMark = markedRanges.some((m) => m.from < to && from < m.to);
+				if (leftOk && rightOk && from >= minFrom && !overlapsMath && !overlapsMark) {
+					markedRanges.push({ from, to });
+					decos.push({ from, to, deco: Decoration.mark({ class: 'cm-distill-hoverable' }) });
+				}
+				idx = lowerLine.indexOf(probe, idx + 1);
+			}
+		}
+	}
+	decos.sort((a, b) => a.from - b.from || a.to - b.to);
+	for (const d of decos) {
+		builder.add(d.from, d.to, d.deco);
 	}
 }
 
@@ -436,7 +470,7 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 			case 'callout_body': {
 				const bodyCls = role.isDef ? 'cm-distill-def-body' : 'cm-distill-callout-body';
 				builder.add(line.from, line.from, Decoration.line({ class: `${bodyCls}${hlClass}` }));
-				const notMatch = trimmed.match(/^(?:(?:prefix|postfix)\s+)?(?:notation|symbol)\s+"([^"]+)"(?:.*?in\s+LaTeX\s+"([^"]+)")?/);
+				const notMatch = trimmed.match(/^(?:(?:prefix|postfix)\s+)?(?:notation|symbol)\s+"([^"]+)"(?:.*?\bin\s+LaTeX\s+"([^"]+)")?/);
 				if (notMatch && !cursorInRange(view, line.from, line.to)) {
 					const indentLen = text.length - text.trimStart().length;
 					builder.add(
@@ -445,7 +479,7 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 						Decoration.replace({ widget: new NotationLineWidget(notMatch[1], notMatch[2]) })
 					);
 				} else {
-					addInlineMath(builder, view, line, line.from, hybridLine1);
+					addInlineMath(builder, view, line, line.from, hybridLine1, meta.lineRichText?.get(zeroLine), meta.statementAtoms.get(zeroLine));
 				}
 				break;
 			}
@@ -485,7 +519,7 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 				if (prefixEnd > prefixStart && !cursorInRange(view, prefixStart, prefixEnd)) {
 					builder.add(prefixStart, prefixEnd, Decoration.replace({ widget: new DetailPrefixWidget(isUnavail) }));
 				}
-				if (!isUnavail) addInlineMath(builder, view, line, prefixEnd, hybridLine1);
+				if (!isUnavail) addInlineMath(builder, view, line, prefixEnd, undefined, meta.lineRichText?.get(zeroLine), meta.statementAtoms.get(zeroLine));
 				break;
 			}
 			case 'step_english':
@@ -509,7 +543,7 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 						})
 					);
 				}
-				if (role.kind === 'step_english') addInlineMath(builder, view, line, line.from, hybridLine1);
+				if (role.kind === 'step_english') addInlineMath(builder, view, line, line.from, hybridLine1, stepMeta?.richText ?? meta.lineRichText?.get(zeroLine), stepMeta?.atoms);
 				if (stepMeta?.admitted) {
 					builder.add(line.to, line.to, Decoration.widget({ widget: new AdmittedBadgeWidget(), side: 1 }));
 				} else if (stepMeta?.verifiedGivenAdmitted && stepMeta.verifiedGivenAdmitted.length > 0) {
@@ -616,6 +650,7 @@ export function buildPreviewMeta(
 	const lineRoles = new Map<number, LineRole>();
 	const lineSteps = new Map<number, StepMeta>();
 	const statementAtoms = new Map<number, AtomInfo[]>();
+	const lineRichText = new Map<number, TextPart[]>();
 	const lines = proj.text.split('\n');
 
 	for (let vl = 0; vl < proj.owners.length; vl++) {
@@ -638,6 +673,7 @@ export function buildPreviewMeta(
 			const detNode = st && owner.detailId ? findDetailNode(st.details, owner.detailId) : undefined;
 			if (detNode?.richText) {
 				statementAtoms.set(vl, extractAtomsFromRichText(detNode.richText));
+				lineRichText.set(vl, detNode.richText);
 			}
 			lineRoles.set(vl, {
 				kind: 'detail',
@@ -654,7 +690,10 @@ export function buildPreviewMeta(
 		if (!decl) continue;
 
 		if (owner.kind === 'header') {
-			if (decl.statementRichText) statementAtoms.set(vl, extractAtomsFromRichText(decl.statementRichText));
+			if (decl.statementRichText) {
+				statementAtoms.set(vl, extractAtomsFromRichText(decl.statementRichText));
+				lineRichText.set(vl, decl.statementRichText);
+			}
 			const isFirstHeaderLine = vl === 0 || proj.owners[vl - 1]?.kind !== 'header' || proj.owners[vl - 1]?.declIdx !== owner.declIdx;
 			if (decl.headerOrigin === 'english' || Boolean(decl.englishHeaderLines?.length)) {
 				const dRole = inferDeclRole(decl, isFirstHeaderLine ? text : lines[vl - 1] ?? text);
@@ -683,7 +722,8 @@ export function buildPreviewMeta(
 				admitted: Boolean(st.admitted),
 				verifiedGivenAdmitted: st.verifiedGivenAdmitted,
 				errorMessage: st.errorMessage,
-				atoms: extractAtomsFromRichText(st.richText)
+				atoms: extractAtomsFromRichText(st.richText),
+				richText: st.richText
 			});
 			if (text.trimStart().startsWith('⋯ [unresolved]')) {
 				lineRoles.set(vl, { kind: 'unresolved' });
@@ -698,6 +738,7 @@ export function buildPreviewMeta(
 		viewToHybridLine: proj.viewToHybridLine,
 		lineSteps,
 		statementAtoms,
+		lineRichText,
 		onToggleExpand,
 		onToggleDetailExpand,
 		onResolveAtom
@@ -729,7 +770,7 @@ const distillAtomHoverExtension = hoverTooltip(
 		const stepMeta = meta.lineSteps.get(zeroLine);
 		const stmtAtoms = meta.statementAtoms.get(zeroLine) ?? [];
 		const atoms = [...(stepMeta?.atoms ?? []), ...stmtAtoms];
-		if (atoms.length === 0 && !stepMeta?.errorMessage) return null;
+		if (atoms.length === 0) return null;
 
 		const lineText = line.text;
 		const offset = pos - line.from;
@@ -763,28 +804,42 @@ const distillAtomHoverExtension = hoverTooltip(
 			tokStart = candidates[0].from;
 			tokEnd = candidates[0].to;
 		} else {
-			// Single-token fallback for math symbols / variables inside KaTeX spans
-			let ws = offset;
-			let we = offset;
-			while (ws > 0 && /[A-Za-z0-9_'∈⊆∩∪∅⊞\\]/.test(lineText[ws - 1])) ws--;
-			while (we < lineText.length && /[A-Za-z0-9_'∈⊆∩∪∅⊞\\]/.test(lineText[we])) we++;
-			const hoveredWord = lineText.slice(ws, we).trim().toLowerCase();
-			const FILLER_WORDS = new Set([
-				'the', 'of', 'a', 'an', 'and', 'or', 'to', 'that', 'it', 'is', 'be', 'in',
-				'by', 'we', 'have', 'since', 'because', 'thus', 'therefore', 'hence', 'so',
-				'then', 'let', 'suppose', 'assume', 'show', 'suffices', 'for', 'if', 'as'
-			]);
-			if (hoveredWord && !FILLER_WORDS.has(hoveredWord)) {
+			// KaTeX widget & math symbol fallback: when hovering a KaTeX span, pos may land at its boundary
+			const hybridLine1 = meta.viewToHybridLine?.[zeroLine] !== undefined ? meta.viewToHybridLine[zeroLine] + 1 : line.number;
+			const mSpans = getMathSpansForLine(line.number, lineText, hybridLine1, stepMeta?.richText ?? meta.lineRichText?.get(zeroLine));
+			const hitSpan = mSpans.find((sp) => offset >= sp.from && offset <= sp.to);
+			if (hitSpan) {
+				const rawSpan = hitSpan.raw;
 				matched =
-					atoms.find((a) => a.title.toLowerCase() === hoveredWord) ??
-					atoms.find((a) => (a.leanName?.split('.').pop() ?? '').toLowerCase() === hoveredWord) ??
-					atoms.find((a) => a.title.toLowerCase().split(/\s+/).includes(hoveredWord));
-				tokStart = ws;
-				tokEnd = we;
+					atoms.find((a) => a.title === rawSpan || (a.leanSignature ?? '').includes(rawSpan)) ??
+					atoms.find((a) => rawSpan.includes(a.title) && a.title.length >= 1) ??
+					atoms.find((a) => a.kind === 'hypothesis' || a.kind === 'variable' || a.kind === 'definition');
+				tokStart = hitSpan.from;
+				tokEnd = hitSpan.to;
+			}
+			if (!matched) {
+				let ws = offset;
+				let we = offset;
+				while (ws > 0 && /[A-Za-z0-9_'∈∉⊆⊂⊇∩∪∅⊞∖∀∃→↔∧∨¬≠≤≥×∘·λ\\]/.test(lineText[ws - 1])) ws--;
+				while (we < lineText.length && /[A-Za-z0-9_'∈∉⊆⊂⊇∩∪∅⊞∖∀∃→↔∧∨¬≠≤≥×∘·λ\\]/.test(lineText[we])) we++;
+				const hoveredWord = lineText.slice(ws, we).trim().toLowerCase();
+				const FILLER_WORDS = new Set([
+					'the', 'of', 'a', 'an', 'and', 'or', 'to', 'that', 'it', 'is', 'be', 'in',
+					'by', 'we', 'have', 'since', 'because', 'thus', 'therefore', 'hence', 'so',
+					'then', 'let', 'suppose', 'assume', 'show', 'suffices', 'for', 'if', 'as'
+				]);
+				if (hoveredWord && !FILLER_WORDS.has(hoveredWord)) {
+					matched =
+						atoms.find((a) => a.title.toLowerCase() === hoveredWord) ??
+						atoms.find((a) => (a.leanName?.split('.').pop() ?? '').toLowerCase() === hoveredWord) ??
+						atoms.find((a) => a.title.toLowerCase().split(/\s+/).includes(hoveredWord));
+					tokStart = ws;
+					tokEnd = we;
+				}
 			}
 		}
 
-		if (!matched && !stepMeta?.errorMessage) return null;
+		if (!matched) return null;
 
 		const resolveAtomCb = meta.onResolveAtom;
 		return {
@@ -794,12 +849,6 @@ const distillAtomHoverExtension = hoverTooltip(
 			create() {
 				const dom = document.createElement('div');
 				dom.className = 'cm-distill-hover-card';
-				if (stepMeta?.errorMessage) {
-					const err = document.createElement('div');
-					err.className = 'cm-distill-hover-error';
-					err.textContent = stepMeta.errorMessage;
-					dom.appendChild(err);
-				}
 				if (matched) {
 					const renderAtomBody = (atom: AtomInfo) => {
 						const existing = dom.querySelector('.cm-distill-hover-atom-body');
@@ -876,306 +925,7 @@ const livePreviewPlugin = ViewPlugin.fromClass(
 	}
 );
 
-const livePreviewTheme = EditorView.theme({
-	'&': {
-		fontFamily: 'var(--font-reading)'
-	},
-	'.cm-content': {
-		fontFamily: 'var(--font-reading)'
-	},
-	'.cm-distill-preamble-comment': {
-		fontFamily: 'var(--font-mono)',
-		fontSize: '0.82em',
-		color: 'var(--color-text-subtle)',
-		opacity: '0.62',
-		fontStyle: 'italic'
-	},
-	'.cm-distill-callout-header': {
-		backgroundColor: 'color-mix(in srgb, var(--color-brand, #2563eb) 9%, transparent)',
-		borderLeft: '3px solid var(--color-brand, #2563eb)',
-		paddingLeft: '14px',
-		paddingTop: '7px',
-		paddingBottom: '5px',
-		marginTop: '6px',
-		borderTopRightRadius: '6px',
-		fontFamily: 'var(--font-reading)'
-	},
-	'.cm-distill-callout-body': {
-		backgroundColor: 'color-mix(in srgb, var(--color-brand, #2563eb) 4.5%, transparent)',
-		borderLeft: '3px solid var(--color-brand, #2563eb)',
-		paddingLeft: '14px',
-		paddingTop: '2px',
-		paddingBottom: '2px',
-		fontFamily: 'var(--font-reading)',
-		fontSize: '1.05em',
-		lineHeight: '1.7'
-	},
-	'.cm-distill-theorem-title': {
-		display: 'inline-flex',
-		flexWrap: 'wrap',
-		alignItems: 'center',
-		gap: '8px',
-		fontFamily: 'var(--font-reading)',
-		color: 'var(--color-text)',
-		fontSize: '1.05em'
-	},
-	'.cm-distill-def-header': {
-		backgroundColor: 'color-mix(in srgb, #0d9488 10%, transparent)',
-		borderLeft: '3px solid #0d9488',
-		paddingLeft: '14px',
-		paddingTop: '7px',
-		paddingBottom: '5px',
-		marginTop: '6px',
-		borderTopRightRadius: '6px',
-		fontFamily: 'var(--font-reading)'
-	},
-	'.cm-distill-def-body': {
-		backgroundColor: 'color-mix(in srgb, #0d9488 4.5%, transparent)',
-		borderLeft: '3px solid #0d9488',
-		paddingLeft: '14px',
-		paddingTop: '2px',
-		paddingBottom: '2px',
-		fontFamily: 'var(--font-mono)',
-		fontSize: '0.9em',
-		lineHeight: '1.65'
-	},
-	'.cm-distill-callout-badge': {
-		display: 'inline-block',
-		whiteSpace: 'nowrap',
-		flexShrink: '0',
-		padding: '1px 7px',
-		borderRadius: '999px',
-		fontFamily: 'var(--font-body)',
-		fontSize: '0.7rem',
-		fontWeight: '700',
-		textTransform: 'uppercase',
-		letterSpacing: '0.04em',
-		backgroundColor: 'color-mix(in srgb, var(--color-brand, #2563eb) 16%, transparent)',
-		color: 'var(--color-brand, #2563eb)'
-	},
-	'.cm-distill-callout-badge-def': {
-		backgroundColor: 'color-mix(in srgb, #0d9488 18%, transparent)',
-		color: '#0d9488'
-	},
-	'.cm-distill-notation-chip': {
-		display: 'inline-flex',
-		alignItems: 'center',
-		gap: '6px',
-		padding: '1px 8px 1px 4px',
-		borderRadius: '999px',
-		backgroundColor: 'color-mix(in srgb, #0d9488 12%, transparent)',
-		fontFamily: 'var(--font-reading)',
-		fontSize: '0.88em'
-	},
-	'.cm-distill-notation-badge': {
-		fontFamily: 'var(--font-body)',
-		fontSize: '0.68rem',
-		fontWeight: '700',
-		textTransform: 'uppercase',
-		letterSpacing: '0.04em',
-		color: '#0d9488',
-		padding: '0 4px'
-	},
-	'.cm-distill-notation-sym': {
-		color: 'var(--color-text)'
-	},
-	'.cm-distill-proof-divider': {
-		paddingTop: '12px',
-		paddingBottom: '4px',
-		fontFamily: 'var(--font-reading)'
-	},
-	'.cm-distill-proof-heading': {
-		fontFamily: 'var(--font-reading)',
-		fontStyle: 'italic',
-		fontWeight: '600',
-		fontSize: '1.05em',
-		color: 'var(--color-text-muted)'
-	},
-	'.cm-distill-step-english': {
-		fontFamily: 'var(--font-reading)',
-		fontSize: '1.05em',
-		lineHeight: '1.7',
-		paddingLeft: '8px'
-	},
-	'.cm-distill-step-lean': {
-		fontFamily: 'var(--font-mono)',
-		fontSize: '0.9em',
-		backgroundColor: 'color-mix(in srgb, var(--color-surface-sunken) 45%, transparent)',
-		borderRadius: '3px',
-		paddingLeft: '8px'
-	},
-	'.cm-distill-step-admitted': {
-		backgroundColor: 'color-mix(in srgb, #d97706 11%, transparent)',
-		borderLeft: '3px solid #d97706',
-		paddingLeft: '8px'
-	},
-	'.cm-distill-admitted-badge': {
-		display: 'inline-block',
-		marginLeft: '8px',
-		padding: '1px 7px',
-		borderRadius: '999px',
-		fontFamily: 'var(--font-body)',
-		fontSize: '0.68rem',
-		fontWeight: '700',
-		textTransform: 'uppercase',
-		letterSpacing: '0.03em',
-		backgroundColor: 'color-mix(in srgb, #d97706 18%, transparent)',
-		color: '#b45309',
-		verticalAlign: 'middle'
-	},
-	'.cm-distill-step-unresolved': {
-		textDecoration: 'underline wavy var(--color-error, #dc2626)',
-		textUnderlineOffset: '3px'
-	},
-	'.cm-distill-unresolved-line': {
-		fontFamily: 'var(--font-reading)',
-		fontStyle: 'italic',
-		color: 'var(--color-error, #dc2626)',
-		backgroundColor: 'color-mix(in srgb, var(--color-error, #dc2626) 8%, transparent)',
-		borderLeft: '2px solid var(--color-error, #dc2626)',
-		paddingLeft: '8px'
-	},
-	'.cm-distill-hover-hl': {
-		backgroundColor: 'color-mix(in srgb, var(--color-brand, #2563eb) 13%, transparent) !important',
-		borderRadius: '3px'
-	},
-	'.cm-distill-fold-btn': {
-		display: 'inline-flex',
-		alignItems: 'center',
-		justifyContent: 'center',
-		width: '18px',
-		height: '18px',
-		marginRight: '4px',
-		padding: '0',
-		border: 'none',
-		borderRadius: '4px',
-		background: 'transparent',
-		color: 'var(--color-text-muted)',
-		cursor: 'pointer',
-		fontSize: '0.8em',
-		verticalAlign: 'middle'
-	},
-	'.cm-distill-fold-btn:hover': {
-		backgroundColor: 'color-mix(in srgb, var(--color-brand, #2563eb) 14%, transparent)',
-		color: 'var(--color-brand, #2563eb)'
-	},
-	'.cm-distill-unavail-badge': {
-		backgroundColor: 'color-mix(in srgb, #d97706 16%, transparent)',
-		color: '#b45309'
-	},
-	'.cm-distill-implicit-detail-unavail': {
-		fontFamily: 'var(--font-mono)',
-		fontSize: '0.84em',
-		borderLeft: '2px solid #d97706',
-		paddingLeft: '8px'
-	},
-	'.cm-distill-implicit-detail': {
-		fontFamily: 'var(--font-reading)',
-		fontSize: '0.92em',
-		lineHeight: '1.6',
-		color: 'var(--color-text-muted)',
-		backgroundColor: 'color-mix(in srgb, var(--color-surface-sunken) 65%, transparent)',
-		borderLeft: '2px solid color-mix(in srgb, var(--color-brand, #2563eb) 38%, var(--color-border))',
-		marginLeft: '22px',
-		paddingLeft: '10px',
-		paddingTop: '3px',
-		paddingBottom: '3px',
-		borderRadius: '0'
-	},
-	'.cm-distill-implicit-detail-nested': {
-		marginLeft: '40px',
-		borderLeftColor: 'color-mix(in srgb, #0d9488 45%, var(--color-border))'
-	},
-	'.cm-distill-implicit-badge': {
-		display: 'inline-block',
-		marginRight: '6px',
-		padding: '0px 5px',
-		borderRadius: '4px',
-		fontFamily: 'var(--font-body)',
-		fontSize: '0.72em',
-		fontWeight: '600',
-		textTransform: 'uppercase',
-		letterSpacing: '0.03em',
-		backgroundColor: 'color-mix(in srgb, var(--color-brand, #2563eb) 14%, transparent)',
-		color: 'var(--color-brand, #2563eb)'
-	},
-	'.cm-distill-callout-badge-editing': {
-		marginRight: '8px',
-		verticalAlign: 'middle'
-	},
-	'.cm-distill-katex': {
-		display: 'inline',
-		verticalAlign: 'baseline',
-		margin: '0',
-		padding: '0'
-	},
-	'.cm-distill-katex .katex': {
-		fontSize: '1.05em',
-		lineHeight: '1'
-	},
-	'.cm-tooltip:has(.cm-distill-hover-card)': {
-		border: 'none',
-		background: 'transparent',
-		boxShadow: 'none'
-	},
-	'.cm-distill-hover-inline-code': {
-		fontFamily: 'var(--font-mono)',
-		fontSize: '0.84em',
-		padding: '1px 4px',
-		borderRadius: '3px',
-		backgroundColor: 'var(--color-surface-sunken)'
-	},
-	'.cm-distill-hover-card': {
-		pointerEvents: 'none',
-		maxWidth: '380px',
-		padding: '10px 12px',
-		borderRadius: '8px',
-		border: '1px solid var(--color-border)',
-		backgroundColor: 'var(--color-surface)',
-		color: 'var(--color-text)',
-		boxShadow: '0 8px 24px rgba(0, 0, 0, 0.14)',
-		fontFamily: 'var(--font-reading)',
-		fontSize: '0.88rem',
-		lineHeight: '1.45'
-	},
-	'.cm-distill-hover-header': {
-		display: 'flex',
-		alignItems: 'center',
-		gap: '6px',
-		marginBottom: '4px'
-	},
-	'.cm-distill-hover-kind': {
-		fontFamily: 'var(--font-body)',
-		fontSize: '0.68rem',
-		fontWeight: '700',
-		textTransform: 'uppercase',
-		letterSpacing: '0.04em',
-		padding: '1px 6px',
-		borderRadius: '999px',
-		backgroundColor: 'color-mix(in srgb, var(--color-brand, #2563eb) 14%, transparent)',
-		color: 'var(--color-brand, #2563eb)'
-	},
-	'.cm-distill-hover-sig': {
-		margin: '4px 0',
-		padding: '5px 7px',
-		borderRadius: '4px',
-		backgroundColor: 'var(--color-surface-sunken)',
-		fontFamily: 'var(--font-mono)',
-		fontSize: '0.78rem',
-		whiteSpace: 'pre-wrap',
-		overflowX: 'auto'
-	},
-	'.cm-distill-hover-summary': {
-		color: 'var(--color-text-muted)',
-		fontSize: '0.84rem'
-	},
-	'.cm-distill-hover-error': {
-		color: 'var(--color-error, #dc2626)',
-		fontFamily: 'var(--font-mono)',
-		fontSize: '0.78rem',
-		marginBottom: '4px'
-	}
-});
+const livePreviewTheme = EditorView.theme({});
 
 export const livePreviewCompartment = new Compartment();
 

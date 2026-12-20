@@ -13,6 +13,7 @@
 		type LivePreviewMeta
 	} from '$lib/editor/livePreview';
 	import 'katex/dist/katex.min.css';
+	import '$lib/styles/livePreview.css';
 
 	let {
 		code = '',
@@ -57,29 +58,44 @@
 	const TEMPLATE_TRIGGERS: Record<string, { label: string; template: string; selectStart: number; selectEnd: number }> = {
 		theorem: {
 			label: 'Insert theorem template',
-			template: 'distill theorem my theorem\n  Let A be a set.\n  Then A ⊆ A.\nproof\n  Let x ∈ A. Clearly x ∈ A.',
+			template: 'distill theorem <title>\n  <statement>\nproof\n  <proof>',
 			selectStart: 16,
-			selectEnd: 26
+			selectEnd: 23
 		},
 		lemma: {
 			label: 'Insert lemma template',
-			template: 'distill lemma my lemma\n  Let A be a set.\n  Then A = A.\nproof\n  ',
+			template: 'distill lemma <title>\n  <statement>\nproof\n  <proof>',
 			selectStart: 14,
-			selectEnd: 22
+			selectEnd: 21
 		},
 		def: {
 			label: 'Insert definition template',
-			template: 'distill def my_def (x : Nat) : Nat :=\n  x',
+			template: 'distill def <name> (<args>) : <type> :=\n  <body>',
 			selectStart: 12,
 			selectEnd: 18
 		},
 		inductive: {
 			label: 'Insert inductive template',
-			template: 'distill inductive my_type where\n  | zero : my_type\n  | succ : my_type → my_type',
+			template: 'distill inductive <name> where\n  | <ctor> : <type>',
 			selectStart: 18,
-			selectEnd: 25
+			selectEnd: 24
 		}
 	};
+
+	const PLACEHOLDER_RE = /<(?:title|variables|statement|proof|name|args|type|body|ctor)>/g;
+
+	function jumpToNextPlaceholder(edView: EditorView): boolean {
+		const docStr = edView.state.doc.toString();
+		const fromPos = edView.state.selection.main.to;
+		PLACEHOLDER_RE.lastIndex = fromPos;
+		const m = PLACEHOLDER_RE.exec(docStr);
+		if (!m) return false;
+		edView.dispatch({
+			selection: { anchor: m.index, head: m.index + m[0].length },
+			scrollIntoView: true
+		});
+		return true;
+	}
 
 	function activeTemplateTrigger(state: EditorState) {
 		const sel = state.selection.main;
@@ -185,7 +201,7 @@
 			keymap.of([
 				{
 					key: 'Tab',
-					run: (v) => (readonly ? false : applyTemplateTrigger(v))
+					run: (v) => (readonly ? false : applyTemplateTrigger(v) || jumpToNextPlaceholder(v))
 				},
 				{
 					key: 'Enter',
@@ -221,7 +237,19 @@
 			},
 			mousemove(event, edView) {
 				if (!onhoverline) return;
-				const pos = edView.posAtCoords({ x: event.clientX, y: event.clientY });
+				const targetEl = event.target as HTMLElement | null;
+				const lineEl = targetEl?.closest?.('.cm-line') as HTMLElement | null;
+				let pos: number | null = null;
+				if (lineEl) {
+					try {
+						pos = edView.posAtDOM(lineEl);
+					} catch {
+						pos = null;
+					}
+				}
+				if (pos === null) {
+					pos = edView.posAtCoords({ x: event.clientX, y: event.clientY });
+				}
 				if (pos === null) {
 					onhoverline(null);
 					return;

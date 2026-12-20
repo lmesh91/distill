@@ -546,9 +546,22 @@ initialize registerBuiltinAttribute {
 /-! ## Expression-to-LaTeX Renderer (Registry-Driven) -/
 
 private def escapeLatexIdent (s : String) : String :=
-  let esc := s.replace "_" "\\_"
-  let isAsciiIdent := s.length > 1 && s.toList.all (fun c => c.isAlphanum || c == '_' || c == '.' || c == '\'')
-  if isAsciiIdent then s!"\\mathrm\{{esc}}" else esc
+  let cs := s.toList
+  let fallback :=
+    let esc := s.replace "_" "\\_"
+    let isAsciiIdent := s.length > 1 && cs.all (fun ch => ch.isAlphanum || ch == '_' || ch == '.' || ch == '\'')
+    if isAsciiIdent then s!"\\mathrm\{{esc}}" else esc
+  match cs with
+  | c :: rest =>
+    if c.isAlpha && !rest.isEmpty then
+      let body := match rest with | '_' :: r => r | r => r
+      let digits := body.takeWhile (·.isDigit)
+      let primes := body.drop digits.length
+      if !digits.isEmpty && primes.all (· == '\'') then
+        s!"{c}_\{{String.ofList digits}}{String.ofList primes}"
+      else fallback
+    else fallback
+  | [] => ""
 
 private def applyLatexTemplate (tpl : String) (a1 : String) (a2 : String := "") : String :=
   let rec go (cs : List Char) (acc : String) : String :=
@@ -597,6 +610,7 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
     | .lit (.natVal n) => return toString n
     | .lit (.strVal s) => return "\\text{" ++ s ++ "}"
     | .const c _ =>
+      if c == ``sorryAx then return "\\text{?}"
       if let some entry := findNotationForConst notations c then
         if entry.fixity == "constant" || (!entry.isTemplate && !entry.latex.isEmpty) then
           return entry.latex

@@ -36,7 +36,7 @@ private def buildGeneratedLeanView (preamble : String) (doc : DocumentInspection
   let declTexts := doc.declarations.toList.map fun d =>
     let header := d.leanHeader?.getD s!"theorem {d.declName} := by"
     let stepLines := d.steps.toList.filterMap (·.leanSource?) |>.flatMap fun s =>
-      (s.splitOn "\n").map fun ln => s!"  {ln.trimAscii.toString}"
+      (s.splitOn "\n").map fun ln => s!"  {ln}"
     s!"{header}\n" ++ String.intercalate "\n" stepLines
   preamble ++ "\n\n" ++ String.intercalate "\n\n" declTexts
 
@@ -152,6 +152,22 @@ private def assertRecordedLeanCompiles (env : Environment) (label : String)
     "  Let x.\n" ++
     "  Therefore, f x = f x.\n")
 
-  IO.println "RECORDED LEAN REGRESSION SUITE PASSED: all 9 English proofs compiled cleanly via recorded Lean views!"
+  -- 10. Two-section extensionality proof (Group 7: goal splitting + indented sections -> 2 Lean · blocks)
+  assertRecordedLeanCompiles env "two_section_extensionality" engPre leanPre (
+    "distill theorem recorded two part ext\n" ++
+    "  Let A and B be sets.\n" ++
+    "  Then A ∩ B = B ∩ A.\n" ++
+    "proof\n" ++
+    "  By set extensionality, it suffices to show that A ∩ B ⊆ B ∩ A and B ∩ A ⊆ A ∩ B.\n" ++
+    "  First, we show that A ∩ B ⊆ B ∩ A.\n" ++
+    "    Let x ∈ A ∩ B.\n" ++
+    "    Then x ∈ A and x ∈ B by the definition of intersection.\n" ++
+    "    Hence x ∈ B ∩ A by the definition of intersection.\n" ++
+    "  We also show that B ∩ A ⊆ A ∩ B.\n" ++
+    "    Let x ∈ B ∩ A.\n" ++
+    "    Then x ∈ B and x ∈ A by the definition of intersection.\n" ++
+    "    Hence x ∈ A ∩ B by the definition of intersection.\n")
+
+  IO.println "RECORDED LEAN REGRESSION SUITE PASSED: all 10 English proofs compiled cleanly via recorded Lean views!"
 
 end Distill.Tests.RecordedLeanSuite
