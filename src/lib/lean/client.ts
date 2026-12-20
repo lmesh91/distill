@@ -10,7 +10,7 @@ export type Diagnostic = {
 	};
 };
 
-export type AtomKind = 'definition' | 'theorem' | 'tactic' | 'hypothesis' | 'variable';
+export type AtomKind = 'definition' | 'theorem' | 'axiom' | 'tactic' | 'hypothesis' | 'variable';
 
 export type AtomInfo = {
 	kind: AtomKind;

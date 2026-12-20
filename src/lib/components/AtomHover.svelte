@@ -45,6 +45,7 @@
 	const kindLabel: Record<AtomKind, string> = {
 		definition: 'Definition',
 		theorem: 'Theorem',
+		axiom: 'Axiom',
 		tactic: 'Tactic',
 		hypothesis: 'Hypothesis',
 		variable: 'Variable'

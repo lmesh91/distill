@@ -1390,4 +1390,144 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   IO.println "ADVERSARIAL LOOP ITERATION 4 REGRESSION PASSED (F1-F7)!"
 
 
+-- Adversarial Loop Iteration 5 regression tests (F1-F4, F7-F8)
+set_option Elab.async false in
+#eval show CommandElabM Unit from do
+  let elabAndInspect (src : String) (fname : String) : CommandElabM (Distill.Core.DocumentInspection × MessageLog) := do
+    let env ← getEnv
+    let inputCtx := Parser.mkInputContext src fname
+    let cs := { Command.mkState env {} {} with infoState := { enabled := true } }
+    let s ← liftIO <| IO.processCommands inputCtx {} cs
+    let insp ← liftIO <| Distill.inspectTreesWithStatus (s.commandState.infoState.trees.toArray.map (·, s.commandState.messages.hasErrors))
+    return (insp, s.commandState.messages)
+  let hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
+  let rec spanTxt (parts : Array TextPart) : String :=
+    String.join (parts.toList.map fun
+      | .text s => s | .math s => s | .code s => s | .atom _ cs => spanTxt cs)
+
+  -- Iter5 F1: 3- and 4-part conjunctions must NOT emit "We prove both parts"
+  let i5f1Src := String.intercalate "\n" [
+    "theorem i5_three_parts (P Q R : Prop) (hp : P) (hq : Q) (hr : R) : P ∧ Q ∧ R := by",
+    "  refine ⟨?_, ?_, ?_⟩",
+    "  · exact hp",
+    "  · exact hq",
+    "  · exact hr"
+  ]
+  let (i5f1Insp, i5f1Msgs) ← elabAndInspect i5f1Src "i5_f1.lean"
+  if i5f1Msgs.hasErrors then throwError "[Iter5 F1] i5_f1 failed to elaborate"
+  let i5f1Step0 := i5f1Insp.declarations[0]!.steps[0]!
+  let i5f1Eng := i5f1Step0.englishSource?.getD ""
+  if hasSub i5f1Eng "both parts" || hasSub (spanTxt i5f1Step0.text) "both parts" then
+    throwError s!"[Iter5 F1] 3-part conjunction emitted 'both parts': '{i5f1Eng}' / '{spanTxt i5f1Step0.text}'"
+
+  -- Iter5 F2: `by_cases hb : x ∈ B` must render distinct case hypotheses (`x ∈ B` and `¬x ∈ B`), not identical goals
+  let i5f2Src := String.intercalate "\n" [
+    "open Distill",
+    "theorem i5_by_cases {α : Type} (A B : Set α) (x : α) (hx : x ∈ A) : x ∈ B ∨ x ∈ A \\ B := by",
+    "  by_cases hb : x ∈ B",
+    "  · exact Or.inl hb",
+    "  · exact Or.inr ⟨hx, hb⟩"
+  ]
+  let (i5f2Insp, i5f2Msgs) ← elabAndInspect i5f2Src "i5_f2.lean"
+  if i5f2Msgs.hasErrors then throwError "[Iter5 F2] i5_f2 failed to elaborate"
+  let i5f2Split := i5f2Insp.declarations[0]!.steps[0]!
+  let i5f2Ui := spanTxt i5f2Split.text
+  if !hasSub i5f2Ui "¬" then
+    throwError s!"[Iter5 F2] by_cases did not render negated case hypothesis: '{i5f2Ui}'"
+
+  -- Iter5 F3a & F3b: `rcases` / `obtain` with `rfl` must introduce witness `x` and must NOT distort rewritten hyps
+  let i5f3Src := String.intercalate "\n" [
+    "open Distill",
+    "def i5_img {α β : Type} (f : α → β) (A : Set α) : Set β := { y | ∃ x, x ∈ A ∧ f x = y }",
+    "def i5_surj {α β : Type} (f : α → β) : Prop := ∀ y, ∃ x, f x = y",
+    "theorem i5_rcases_rfl {α β : Type} (f : α → β) (A : Set α) (B : Set β)",
+    "    (h : ∀ x, x ∈ A → f x ∈ B) (y : β) (hy : y ∈ i5_img f A) : y ∈ B := by",
+    "  rcases hy with ⟨x, hx, rfl⟩",
+    "  exact h x hx",
+    "theorem i5_obtain_rfl {α β : Type} (f : α → β) (B : Set β)",
+    "    (hf : i5_surj f) (y : β) (hy : y ∈ B) : ∃ x, f x ∈ B := by",
+    "  obtain ⟨x, rfl⟩ := hf y",
+    "  exact ⟨x, hy⟩"
+  ]
+  let (i5f3Insp, i5f3Msgs) ← elabAndInspect i5f3Src "i5_f3.lean"
+  if i5f3Msgs.hasErrors then throwError "[Iter5 F3] i5_f3 failed to elaborate"
+  let i5f3aDecl := i5f3Insp.declarations.find? (·.declName == "i5_rcases_rfl") |>.get!
+  let i5f3aStep0 := i5f3aDecl.steps[0]!.englishSource?.getD ""
+  if !hasSub i5f3aStep0 "choose x" && !hasSub i5f3aStep0 "Choose x" then
+    throwError s!"[Iter5 F3a] rcases with rfl failed to introduce witness x: '{i5f3aStep0}'"
+  let i5f3bDecl := i5f3Insp.declarations.find? (·.declName == "i5_obtain_rfl") |>.get!
+  let i5f3bStep0 := i5f3bDecl.steps[0]!.englishSource?.getD ""
+  if hasSub i5f3bStep0 "f x ∈ B" then
+    throwError s!"[Iter5 F3b] obtain with rfl falsely claimed rewritten hyp 'f x ∈ B': '{i5f3bStep0}'"
+
+  -- Iter5 F4: Wrong definition citations on `Or.inr`, `Iff.mp`, and local hyp application
+  let i5f4Src := String.intercalate "\n" [
+    "open Distill",
+    "def i5_symdiff {α : Type} (A B : Set α) : Set α := { x | x ∈ A \\ B ∨ x ∈ B \\ A }",
+    "theorem i5_or_inr {α : Type} (A B : Set α) (x : α) (h : x ∈ A \\ B) : x ∈ i5_symdiff B A := by",
+    "  exact Or.inr h",
+    "theorem i5_iff_mp {α : Type} (F G : Set α → Set α) (A : Set α)",
+    "    (hgc : ∀ X Y, F X ⊆ Y ↔ X ⊆ G Y) (h : F A ⊆ F A) : A ⊆ G (F A) := by",
+    "  exact (hgc A (F A)).mp h",
+    "theorem i5_mono_app {α : Type} (F G : Set α → Set α) (A B : Set α)",
+    "    (hF : ∀ X Y, X ⊆ Y → F X ⊆ F Y) (hG : ∀ X Y, X ⊆ Y → G X ⊆ G Y) (h : A ⊆ B) : G (F A) ⊆ G (F B) := by",
+    "  exact hG (F A) (F B) (hF A B h)"
+  ]
+  let (i5f4Insp, i5f4Msgs) ← elabAndInspect i5f4Src "i5_f4.lean"
+  if i5f4Msgs.hasErrors then throwError "[Iter5 F4] i5_f4 failed to elaborate"
+  let i5f4a := (i5f4Insp.declarations.find? (·.declName == "i5_or_inr") |>.get!).steps[0]!.englishSource?.getD ""
+  if hasSub i5f4a "definition of difference" then
+    throwError s!"[Iter5 F4a] Or.inr falsely cited definition of difference: '{i5f4a}'"
+  let i5f4b := (i5f4Insp.declarations.find? (·.declName == "i5_iff_mp") |>.get!).steps[0]!.englishSource?.getD ""
+  if hasSub i5f4b "definition of subset" then
+    throwError s!"[Iter5 F4b] Iff.mp falsely cited definition of subset: '{i5f4b}'"
+  let i5f4c := (i5f4Insp.declarations.find? (·.declName == "i5_mono_app") |>.get!).steps[0]!.englishSource?.getD ""
+  if hasSub i5f4c "definition of subset" then
+    throwError s!"[Iter5 F4c] local hyp application falsely cited definition of subset: '{i5f4c}'"
+
+  -- Iter5 F7: Emitted `fullEnglish` from `informalizeDecl` must NOT include unparseable generated implicitDetails
+  let i5f7Src := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "distill theorem i5_eng_ext",
+    "  Let A and B be sets.",
+    "  Suppose that A ⊆ B and B ⊆ A.",
+    "  Then A = B.",
+    "proof",
+    "  We show both inclusions.",
+    "  First, we show that A ⊆ B.",
+    "  Since A ⊆ B, A ⊆ B.",
+    "  Next, we show that B ⊆ A.",
+    "  Since B ⊆ A, B ⊆ A."
+  ]
+  let env7 ← getEnv
+  let inputCtx7 := Parser.mkInputContext i5f7Src "i5_f7.lean"
+  let cs7 := { Command.mkState env7 {} {} with infoState := { enabled := true } }
+  let s7 ← liftIO <| IO.processCommands inputCtx7 {} cs7
+  if s7.commandState.messages.hasErrors then throwError "[Iter5 F7] i5_f7 failed to elaborate"
+  let mut fullEng7 := ""
+  for t in s7.commandState.infoState.trees do
+    for (_, _, eng) in (← liftIO <| Distill.Informalize.informalizeTree t) do
+      fullEng7 := fullEng7 ++ eng ++ "\n"
+  if hasSub fullEng7 "Apply extensionality." || hasSub fullEng7 "Unfold the definition of" then
+    throwError s!"[Iter5 F7] generated implicitDetail leaked into fullEnglish:\n{fullEng7}"
+
+  -- Iter5 F8: Axiom atom must have `kind == .axiom` (not `.theorem`)
+  let i5f8Src := String.intercalate "\n" [
+    "axiom i5_custom_ax : ∀ (P : Prop), P → P",
+    "theorem i5_uses_ax (P : Prop) (hp : P) : P := by",
+    "  exact i5_custom_ax P hp"
+  ]
+  let (i5f8Insp, i5f8Msgs) ← elabAndInspect i5f8Src "i5_f8.lean"
+  if i5f8Msgs.hasErrors then throwError "[Iter5 F8] i5_f8 failed to elaborate"
+  let i5f8Decl := i5f8Insp.declarations.find? (·.declName == "i5_uses_ax") |>.get!
+  let rec findAtomKind (parts : Array TextPart) (target : String) : Option AtomKind :=
+    parts.findSome? fun
+      | .atom info cs => if info.leanName? == some target then some info.kind else findAtomKind cs target
+      | _ => none
+  match findAtomKind i5f8Decl.steps[0]!.text "i5_custom_ax" with
+  | some .axiom => pure ()
+  | other => throwError s!"[Iter5 F8] axiom atom had kind {repr other} instead of some .axiom"
+
+  IO.println "ADVERSARIAL LOOP ITERATION 5 REGRESSION PASSED (F1-F4, F7-F8)!"
+
 end Distill.Tests.AdversarialRegression

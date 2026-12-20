@@ -19,11 +19,13 @@ namespace Distill.Informalize
 open Lean Meta Elab Distill.Core
 
 private partial def collectEngSteps (indent : String) (st : InteractiveStep) : List String :=
-  let self := match st.englishSource? with
-    | some s => [s!"{indent}{s}"]
-    | none => []
-  let kids := st.children.toList.flatMap (collectEngSteps (indent ++ "  "))
-  self ++ kids
+  if st.origin == "generated" then []
+  else
+    let self := match st.englishSource? with
+      | some s => [s!"{indent}{s}"]
+      | none => []
+    let kids := st.children.toList.flatMap (collectEngSteps (indent ++ "  "))
+    self ++ kids
 
 /-- Informalize a single `ExtractedDecl` into `(InteractiveDecl, Array LineTranslation, canonicalEnglishSource)`. -/
 private partial def markAdmittedStep (declHasSorry : Bool) (st : InteractiveStep) : InteractiveStep :=

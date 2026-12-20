@@ -336,6 +336,7 @@ open Distill Distill.English
 		if (nextSerialized === lastSentHybridSource) {
 			return;
 		}
+		clearTimeout(deferredInspectTimer);
 		lastSentHybridSource = nextSerialized;
 		const now = Date.now();
 		// Coalesce rapid character-by-character typing (<350ms) when structure is unchanged

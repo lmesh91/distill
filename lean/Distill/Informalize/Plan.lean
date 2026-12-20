@@ -207,10 +207,13 @@ private def analyzeProofTerm (env : Environment) (declName : Name) (lctxBefore :
         citedThm? := some (c, label)
       | _ => pure ()
   let isExFalso := allConsts.any fun c => c == ``False.elim || c == ``False.rec || c == ``absurd
-  let isHypApp := val.consumeMData.getAppFn.isFVar
-  let conceptTarget := if isExFalso then mkSort Level.zero else targetOrClaim
+  let vFn := val.consumeMData.getAppFn
+  let isHypApp := vFn.isFVar || ((vFn.isConstOf ``Iff.mp || vFn.isConstOf ``Iff.mpr) && val.consumeMData.getAppArgs.any (·.consumeMData.getAppFn.isFVar))
+  let isTargetIntro := vFn.isConstOf ``Or.inl || vFn.isConstOf ``Or.inr || vFn.isConstOf ``And.intro || vFn.isConstOf ``Exists.intro
   let concept? :=
-    if citedThm?.isNone then inferConceptDeclPlan? env conceptTarget (if isExFalso || isHypApp then #[] else allConsts) citedTypes else none
+    if citedThm?.isNone && !isExFalso && !isHypApp then
+      inferConceptDeclPlan? env targetOrClaim (if isTargetIntro then #[] else allConsts) (if isTargetIntro then #[] else citedTypes)
+    else none
   return (citedProps, citedThm?, concept?)
 
 /-- Check whether an expression is a reflexivity proof (`Eq.refl` / `rfl`). -/
@@ -239,13 +242,7 @@ partial def planExprProof (env : Environment) (declName : Name) (span : RpcSpan)
   let goalType ← instantiateMVars goalType
   let rawTermStr ← ppExprPlan proofTerm
   if proofTerm.hasSorry || proofTerm.getUsedConstants.contains ``sorryAx then
-    return #[{
-      idx := startIdx
-      action := .gap
-      sourceMode := .lean
-      spans := #[span]
-      rawSource := rawTermStr
-    }]
+    return #[{ idx := startIdx, action := .gap, sourceMode := .lean, spans := #[span], rawSource := rawTermStr }]
   -- Peel leading lambdas (`fun x hx => body`) into clean `introduce` + body steps
   if proofTerm.isLambda then
     return ← lambdaTelescope proofTerm fun fvars body => do
@@ -276,13 +273,7 @@ partial def planExprProof (env : Environment) (declName : Name) (span : RpcSpan)
           else
             varNames := varNames.push (toString ld.userName.eraseMacroScopes)
         let introTactic := "intro " ++ String.intercalate " " introNames.toList
-        let introStep : PlannedStep := {
-          idx := startIdx
-          action := .introduce varNames propStrs
-          sourceMode := .lean
-          spans := #[span]
-          rawSource := introTactic
-        }
+        let introStep : PlannedStep := { idx := startIdx, action := .introduce varNames propStrs, sourceMode := .lean, spans := #[span], rawSource := introTactic }
         -- Compute expected body goal type from `goalType` (preserving `x ∈ B ∩ A` instead of unfolded `And`)
         let mut expectedBodyTy := goalType
         for fv in cleanFVars do
@@ -310,13 +301,7 @@ partial def planExprProof (env : Environment) (declName : Name) (span : RpcSpan)
       let rest ← planExprProof env declName span bodyTy body' (startIdx + 1)
       if isP then
         let valStr ← ppExprPlan v
-        let step : PlannedStep := {
-          idx := startIdx
-          action := .derive #[claimStr] citedProps citedThm? concept?
-          sourceMode := .lean
-          spans := #[span]
-          rawSource := s!"have {nm} : {claimStr} := {valStr}"
-        }
+        let step : PlannedStep := { idx := startIdx, action := .derive #[claimStr] citedProps citedThm? concept?, sourceMode := .lean, spans := #[span], rawSource := s!"have {nm} : {claimStr} := {valStr}" }
         return #[step] ++ rest
       else
         return rest
@@ -324,14 +309,7 @@ partial def planExprProof (env : Environment) (declName : Name) (span : RpcSpan)
   let lctx ← getLCtx
   let targetStr ← ppExprPlan goalType
   let (citedProps, citedThm?, concept?) ← analyzeProofTerm env declName lctx goalType proofTerm
-  return #[{
-    idx := startIdx
-    action := .conclude targetStr citedProps citedThm? concept? (isReflProof proofTerm)
-      (isAssumptionProof proofTerm) (isProjectionProof proofTerm)
-    sourceMode := .lean
-    spans := #[span]
-    rawSource := rawTermStr
-  }]
+  return #[{ idx := startIdx, action := .conclude targetStr citedProps citedThm? concept? (isReflProof proofTerm) (isAssumptionProof proofTerm) (isProjectionProof proofTerm), sourceMode := .lean, spans := #[span], rawSource := rawTermStr }]
 
 /-- Plan a single `ExtractedStep` purely from its goal transition, local context delta,
 and proof term assignment (zero tactic-text `startsWith` branching). -/
@@ -441,7 +419,13 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
     let subgoalStrs ← ciAfter.runMetaM lctxAfter do
       let mut arr : Array String := #[]
       for g in step.goalsAfter do
-        if let some md := step.mctxAfter.findDecl? g then arr := arr.push (← ppExprPlan md.type)
+        if let some md := step.mctxAfter.findDecl? g then
+          let s ← withLCtx md.lctx md.localInstances do
+            if isCaseSplit then
+              let ps ← (newlyIntroducedDeclsPlan lctxBefore md.lctx).filterMapM fun d => do if ← isProp d.type then return some (← ppExprPlan d.type) else return none
+              if !ps.isEmpty then return String.intercalate ", " ps.toList
+            ppExprPlan md.type
+          arr := arr.push s
       return arr
     return #[mkStep (.splitGoal subgoalStrs extDecl? isCaseSplit isIff)]
   -- 6. Single-goal transition (`goalsAfter.length == goalsBefore.length`)
@@ -514,18 +498,17 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
           | none => pure #[]
         else pure step.implicitDetails
       return #[mkStep (.introduce varNames propStrs ordered) (implicitDetails := autoDetails)]
-    else if isCasesOrRec && !targetUnchanged then
-      let bStr ← match goalBeforeDecl? with | some md => try ciBefore.runMetaM lctxBefore (ppExprPlan md.type) catch _ => pure "" | none => pure ""
-      let aStr ← match goalAfterDecl? with | some md => try ciAfter.runMetaM lctxAfter (ppExprPlan md.type) catch _ => pure "" | none => pure ""
-      return #[mkStep (.opaqueStep raw bStr aStr)]
     else
-      -- Forward derivation (`have`) or hypothesis destructuring (`obtain ⟨x, hx⟩`, `cases hx` on `And`)
+      -- Forward derivation (`have`) or hypothesis destructuring (`obtain ⟨x, hx⟩`, `rcases`, `cases hx` on `And`)
+      let prevNames : Std.HashSet Name := lctxBefore.decls.toList.filterMap id |>.foldl (init := {}) fun acc d =>
+        if !d.isImplementationDetail then acc.insert d.userName.eraseMacroScopes else acc
       let (claimStrs, witnesses, citedProps, citedThm?, concept?) ← ciAfter.runMetaM lctxAfter do
         let mut claims : Array String := #[]
         let mut wits : Array String := #[]
         let mut primaryType : Expr := mkSort Level.zero
         for d in introduced do
           if ← isProp d.type then
+            if prevNames.contains d.userName.eraseMacroScopes then continue
             claims := claims.push (← ppExprPlan d.type)
             primaryType := d.type
           else if !d.type.isSort then

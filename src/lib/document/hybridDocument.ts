@@ -680,6 +680,7 @@ export function reconcileInspection(
 						0
 					);
 					const partialSpanRecovery =
+						errorDiags.length > 0 &&
 						primary.sourceMode !== 'english' &&
 						lastLineTrimLen > 0 &&
 						maxSpanEndChar < lastLineTrimLen;
@@ -746,7 +747,7 @@ export function reconcileInspection(
 					cursor = g.endLine + 1;
 				} else {
 					const lineText = hybridLines[cursor] ?? '';
-					if (lineText.trim().length > 0) {
+					if (lineText.trim().length > 0 && lineText.trim() !== '·') {
 						const indent = leadingWhitespace(lineText) || '  ';
 						const prev = prevStepByKey.get(`${iDecl.declName}::${lineText}`);
 						const errMsg = findErrorForRange(cursor, cursor + 1);

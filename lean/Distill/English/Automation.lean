@@ -722,7 +722,7 @@ private def runDeterministicCloserCore (factExprs : Array Expr) (reason : Resolv
         let dsimpTac := s!"dsimp only [{unfoldList}] at *"
         recordedParts := recordedParts.push dsimpTac
         recordImplicitDetail "unfold"
-          s!"Unfold the definition of {label}."
+          s!"By the definition of {label}."
           s!"unfold {declName}"
     | .theoremRef _ declName | .theoremGroup _ #[declName] =>
       hasExplicitCitation := true
@@ -809,7 +809,7 @@ private def runDeterministicCloserCore (factExprs : Array Expr) (reason : Resolv
                   else s!"apply {extName} <;> assumption"
                 recordedParts := recordedParts.push extTac
                 recordImplicitDetail "split"
-                  "Apply extensionality."
+                  "We apply extensionality."
                   s!"apply {extName}"
                 closed := true
               catch _ =>

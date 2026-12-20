@@ -488,7 +488,7 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 				const hdrCls = isDef ? 'cm-distill-def-header' : 'cm-distill-callout-header';
 				builder.add(line.from, line.from, Decoration.line({ class: `${hdrCls}${hlClass}` }));
 				if (!cursorInRange(view, line.from, line.to)) {
-					const defBody = isDef && trimmed.includes(':=') ? trimmed.slice(trimmed.indexOf('(') >= 0 && trimmed.indexOf('(') < trimmed.indexOf(':=') ? trimmed.indexOf('(') : trimmed.indexOf(':')) : undefined;
+					const defBody = isDef ? (trimmed.match(/^(?:distill\s+)?(?:def|inductive|structure)\s+\S+\s+(.+)$/)?.[1]?.trim() || undefined) : undefined;
 					builder.add(line.from, line.to, Decoration.replace({ widget: new TheoremHeaderWidget(role.title, role.role, defBody) }));
 				} else {
 					builder.add(line.from, line.from, Decoration.widget({ widget: new RoleBadgeWidget(role.role), side: -1 }));

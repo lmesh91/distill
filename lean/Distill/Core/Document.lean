@@ -20,6 +20,7 @@ open Lean
 inductive AtomKind where
   | definition
   | theorem
+  | axiom
   | tactic
   | hypothesis
   | variable
@@ -29,6 +30,7 @@ instance : ToJson AtomKind where
   toJson
     | .definition => "definition"
     | .theorem => "theorem"
+    | .axiom => "axiom"
     | .tactic => "tactic"
     | .hypothesis => "hypothesis"
     | .variable => "variable"
@@ -38,6 +40,7 @@ instance : FromJson AtomKind where
     match ← j.getStr? with
     | "definition" => return .definition
     | "theorem" => return .theorem
+    | "axiom" => return .axiom
     | "tactic" => return .tactic
     | "hypothesis" => return .hypothesis
     | "variable" => return .variable

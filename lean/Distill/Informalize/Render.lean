@@ -65,7 +65,8 @@ def defAtomText (declName : Name) (label : String) : MetaM RichText := do
 
 /-- Build a hoverable theorem atom `RichText` from a declaration name. -/
 def thmAtomText (declName : Name) (label : String) : MetaM RichText := do
-  let info ← constHoverInfo .theorem label declName
+  let kind : AtomKind := match (← getEnv).find? declName with | some (.axiomInfo _) => .axiom | _ => .theorem
+  let info ← constHoverInfo kind label declName
   return #[.atom info #[.text label]]
 
 /-- Build a hoverable variable/symbol atom `RichText`. -/
@@ -662,12 +663,12 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
         if !witnesses.isEmpty then
           let wText := formatEnglishList witnesses.toList
           let wUi := joinRichTextAnd (witnesses.toList.map fun w => #[.math w])
+          let (stUi, stEng) := if claimStrs.isEmpty then (#[], "") else (#[.text " such that "] ++ claimUi, s!" such that {claimText}")
           if !citedProps.isEmpty then
-            (#[.text "Because "] ++ joinRichTextAnd (citedProps.toList.map fun p => hypAtomText p) ++ #[.text ", choose "] ++ wUi ++ #[.text " such that "] ++ claimUi,
-             s!"Because {formatEnglishList citedProps.toList}, choose {wText} such that {claimText}")
+            (#[.text "Because "] ++ joinRichTextAnd (citedProps.toList.map fun p => hypAtomText p) ++ #[.text ", choose "] ++ wUi ++ stUi,
+             s!"Because {formatEnglishList citedProps.toList}, choose {wText}{stEng}")
           else
-            (#[.text "Choose "] ++ wUi ++ #[.text " such that "] ++ claimUi,
-             s!"Choose {wText} such that {claimText}")
+            (#[.text "Choose "] ++ wUi ++ stUi, s!"Choose {wText}{stEng}")
         else if !citedProps.isEmpty then
           (#[.text "Because "] ++ joinRichTextAnd (citedProps.toList.map fun p => hypAtomText p) ++ #[.text ", we have that "] ++ claimUi,
            s!"Because {formatEnglishList citedProps.toList}, we have that {claimText}")
@@ -691,7 +692,10 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       else if isIff then
         return (#[.text "We prove both directions: "] ++ joinRichTextAnd (subgoalStrs.toList.map fun s => #[.math s]) ++ #[.text "."], "We prove both directions.")
       else
-        return (#[.text "We prove both parts: "] ++ joinRichTextAnd (subgoalStrs.toList.map fun s => #[.math s]) ++ #[.text "."], "We prove both parts.")
+        let nP := if !subgoalStrs.isEmpty then subgoalStrs.size else allChildren.size
+        let pPhrase := match nP with | 2 => "We prove both parts" | 3 => "We prove all three parts" | 4 => "We prove all four parts" | _ => if nP > 4 then "We prove all parts" else "We prove the parts"
+        let ui := if subgoalStrs.isEmpty then #[.text s!"{pPhrase}."] else #[.text s!"{pPhrase}: "] ++ joinRichTextAnd (subgoalStrs.toList.map fun s => #[.math s]) ++ #[.text "."]
+        return (ui, s!"{pPhrase}.")
     return mkStep "split" engSrc uiText (some engSrc) (children := allChildren)
       (hasExpansion := !allChildren.isEmpty || !pstep.implicitDetails.isEmpty)
   | .selectBranch side newTargetStr =>

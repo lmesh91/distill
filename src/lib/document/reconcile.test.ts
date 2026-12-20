@@ -337,3 +337,38 @@ test('Iter4 F8: appending a new theorem in Code view preserves authored English 
 	const engAfter = projectView(edited, 'english').text;
 	assert.ok(engAfter.includes('Similarly, because C ⊆ B'), 'Expected prior authored English prose to be preserved after appending in Code view, got:\n' + engAfter);
 });
+
+test('Iter5 F5: error-free Lean step with trailing comment or bare bullet must not leak raw Lean in Document view', () => {
+	const raw = [
+		'theorem t (P Q : Prop) (hp : P) (hq : Q) : P ∧ Q := by',
+		'  refine ⟨?_, ?_⟩ -- two parts',
+		'  ·',
+		'    exact hp',
+		'  · exact hq'
+	].join('\n');
+	const initial = parseHybridDocument(raw);
+	const fakeInspection: any = {
+		declarations: [
+			{
+				id: 'decl:t',
+				declName: 't',
+				role: 'theorem',
+				headerOrigin: 'lean',
+				isTermProof: false,
+				span: { startLine: 0, startChar: 0, endLine: 4, endChar: 12 },
+				headerSpan: { startLine: 0, startChar: 0, endLine: 0, endChar: 54 },
+				bodySpan: { startLine: 1, startChar: 2, endLine: 4, endChar: 12 },
+				englishHeader: 'distill theorem t\n  Then P ∧ Q.',
+				steps: [
+					{ id: 's0', kind: 'split', sourceMode: 'lean', englishSource: 'We prove both parts.', leanSource: 'refine ⟨?_, ?_⟩', leanSpans: [{ startLine: 1, startChar: 2, endLine: 1, endChar: 17 }], children: [], implicitDetails: [] },
+					{ id: 's1', kind: 'close', sourceMode: 'lean', englishSource: 'Therefore, P.', leanSource: 'exact hp', leanSpans: [{ startLine: 3, startChar: 4, endLine: 3, endChar: 12 }], children: [], implicitDetails: [] },
+					{ id: 's2', kind: 'close', sourceMode: 'lean', englishSource: 'Therefore, Q.', leanSource: 'exact hq', leanSpans: [{ startLine: 4, startChar: 4, endLine: 4, endChar: 12 }], children: [], implicitDetails: [] }
+				]
+			}
+		]
+	};
+	const doc = reconcileInspection(initial, fakeInspection, []);
+	const eng = projectView(doc, 'english').text;
+	assert.ok(!eng.includes('refine ⟨?_, ?_⟩'), 'raw refine tactic leaked into Document view:\n' + eng);
+	assert.ok(!eng.includes('⋯ ·'), 'raw bare bullet leaked into Document view:\n' + eng);
+});

@@ -395,7 +395,7 @@ private def applyRegisteredExt (g : MVarId) : TacticM (Option (List MVarId)) := 
       recordSplitSubgoals subgoals
       recordLeanTactic s!"apply {extName}"
       recordImplicitDetail "split"
-        "Apply extensionality."
+        "We apply extensionality."
         s!"apply {extName}"
       return some subgoals
     catch _ =>
