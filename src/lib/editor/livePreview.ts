@@ -217,6 +217,27 @@ class TheoremHeaderWidget extends WidgetType {
 	}
 }
 
+class RoleBadgeWidget extends WidgetType {
+	constructor(readonly role: string = 'theorem') {
+		super();
+	}
+	eq(other: RoleBadgeWidget): boolean {
+		return other.role === this.role;
+	}
+	toDOM(): HTMLElement {
+		const { label, isDef } = roleLabel(this.role);
+		const badge = document.createElement('span');
+		badge.className = isDef
+			? 'cm-distill-callout-badge cm-distill-callout-badge-def cm-distill-callout-badge-editing'
+			: 'cm-distill-callout-badge cm-distill-callout-badge-editing';
+		badge.textContent = label;
+		return badge;
+	}
+	ignoreEvent(): boolean {
+		return false;
+	}
+}
+
 class NotationLineWidget extends WidgetType {
 	constructor(
 		readonly symbol: string,
@@ -407,6 +428,8 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 				builder.add(line.from, line.from, Decoration.line({ class: `${hdrCls}${hlClass}` }));
 				if (!cursorInRange(view, line.from, line.to)) {
 					builder.add(line.from, line.to, Decoration.replace({ widget: new TheoremHeaderWidget(role.title, role.role) }));
+				} else {
+					builder.add(line.from, line.from, Decoration.widget({ widget: new RoleBadgeWidget(role.role), side: -1 }));
 				}
 				break;
 			}
@@ -1076,9 +1099,19 @@ const livePreviewTheme = EditorView.theme({
 		backgroundColor: 'color-mix(in srgb, var(--color-brand, #2563eb) 14%, transparent)',
 		color: 'var(--color-brand, #2563eb)'
 	},
+	'.cm-distill-callout-badge-editing': {
+		marginRight: '8px',
+		verticalAlign: 'middle'
+	},
 	'.cm-distill-katex': {
-		display: 'inline-block',
-		verticalAlign: 'baseline'
+		display: 'inline',
+		verticalAlign: 'baseline',
+		margin: '0',
+		padding: '0'
+	},
+	'.cm-distill-katex .katex': {
+		fontSize: '1.05em',
+		lineHeight: '1'
 	},
 	'.cm-tooltip:has(.cm-distill-hover-card)': {
 		border: 'none',

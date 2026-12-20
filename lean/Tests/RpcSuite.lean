@@ -1,6 +1,8 @@
 import Lean
 import Distill.Translate
+import Distill.English
 import Distill.Core.Invariants
+import Distill.Library.Sets
 
 /-!
 # Bidirectional RPC & Invariants Test Suite
@@ -43,9 +45,9 @@ private def sampleLean : String :=
   let inputCtx := Parser.mkInputContext sampleLean "SampleRpc.lean"
   let (header, parserState, messages) ← Parser.parseHeader inputCtx
   let (env, messages) ← processHeader header {} messages inputCtx
-  let cmdState := Command.mkState env messages {}
+  let cmdState := Lean.Elab.Command.mkState env messages {}
   let cmdState := { cmdState with infoState.enabled := true }
-  let s ← IO.processCommands inputCtx parserState cmdState
+  let s ← Lean.Elab.IO.processCommands inputCtx parserState cmdState
   if s.commandState.messages.hasErrors then
     throw <| IO.userError "sampleLean failed to elaborate!"
   let trees := s.commandState.infoState.trees.toArray
@@ -110,4 +112,67 @@ private def sampleLean : String :=
     if axs.contains ``sorryAx then
       throwError "Invariant {nm} depends on sorryAx!"
 
+-- Item 5: syntax-guide-examples must elaborate with 0 errors and 0 warnings
+open Lean Elab Command Frontend in
+#eval show CommandElabM Unit from do
+  let hasSub (haystack needle : String) : Bool := (haystack.splitOn needle).length > 1
+  let guideSrc := String.intercalate "\n" [
+    "open Distill Distill.Set Distill.English",
+    "distill theorem guide_inter_comm",
+    "  Let A and B be sets.",
+    "  Then A ∩ B = B ∩ A.",
+    "proof",
+    "  (⇒) Let x ∈ A ∩ B. Clearly, x ∈ A and x ∈ B, whence x ∈ B ∩ A (by the definition of intersection).",
+    "  Conversely, let x ∈ B ∩ A. Immediately, x ∈ B and x ∈ A, which means x ∈ A ∩ B.",
+    "distill theorem guide_union_comm",
+    "  Let A and B be sets.",
+    "  Then A ∪ B = B ∪ A.",
+    "proof",
+    "  Observe that for any sets X and Y, X ∪ Y ⊆ Y ∪ X : let x ∈ X ∪ Y; either x ∈ X, in which case x ∈ Y ∪ X, or x ∈ Y, in which case x ∈ Y ∪ X.",
+    "  Applying this inclusion to (A, B) gives A ∪ B ⊆ B ∪ A.",
+    "  Applying this inclusion to (B, A) gives B ∪ A ⊆ A ∪ B.",
+    "  By extensionality, A ∪ B = B ∪ A.",
+    "distill theorem guide_distrib",
+    "  Let A, B, and C be sets.",
+    "  Then A ∩ (B ∪ C) = (A ∩ B) ∪ (A ∩ C).",
+    "proof",
+    "  Therefore A ∩ (B ∪ C) = (A ∩ B) ∪ (A ∩ C) by distributivity.",
+    "distill theorem guide_absorb",
+    "  Let A and B be sets.",
+    "  Then A ∩ (A ∪ B) = A.",
+    "proof",
+    "  Therefore A ∩ (A ∪ B) = A by absorption.",
+    "distill theorem guide_empty_witness",
+    "  Let A be a set.",
+    "  Suppose that there exists x such that x ∈ A ∩ ∅.",
+    "  Then False.",
+    "proof",
+    "  Choose x such that x ∈ A ∩ ∅.",
+    "  This is a contradiction.",
+    "distill inductive guide_peano where",
+    "  | zero : guide_peano",
+    "  | succ : guide_peano → guide_peano",
+    "distill def guide_peano_add (a : guide_peano) : guide_peano → guide_peano",
+    "  | guide_peano.zero => a",
+    "  | guide_peano.succ b => guide_peano.succ (guide_peano_add a b)",
+    "  notation \"⊞\" with precedence 65 in LaTeX \"#1 \\\\boxplus #2\"",
+    "theorem guide_zero_add (n : guide_peano) : guide_peano.zero ⊞ n = n := by",
+    "  By induction on n.",
+    "  Base case: This holds by reflexivity.",
+    "  Inductive step: Rewriting by guide_peano_add. Rewriting by the inductive hypothesis."
+  ]
+  let env ← getEnv
+  let inputCtx := Lean.Parser.mkInputContext guideSrc "syntax_guide_examples.lean"
+  let cs := { Command.mkState env {} {} with infoState := { enabled := true } }
+  let s ← liftM <| IO.processCommands inputCtx {} cs
+  let guideErrs ← s.commandState.messages.toList.filter (·.severity == .error) |>.mapM (·.toString)
+  let guideWarns ← s.commandState.messages.toList.filter (·.severity == .warning) |>.mapM (·.toString)
+  if !guideErrs.isEmpty || !guideWarns.isEmpty then
+    throwError s!"FAIL Item 5: syntax-guide-examples had {guideErrs.length} errors and {guideWarns.length} warnings: errs={guideErrs} warns={guideWarns}"
+  let insp ← liftM <| Distill.inspectTreesWithStatus (s.commandState.infoState.trees.toArray.map (·, s.commandState.messages.hasErrors))
+  if !insp.mathSpans.any (fun sp => sp.raw == "guide_peano → guide_peano" && hasSub sp.latex "\\to" && !hasSub sp.latex "\\Rightarrow") then
+    throwError s!"FAIL Item 5: guide_peano → guide_peano did not render with \\to"
+  IO.println "GUIDE EXAMPLES SUITE PASSED: 0 errors, 0 warnings, type-directed arrows verified!"
+
 end Distill.Tests.RpcSuite
+

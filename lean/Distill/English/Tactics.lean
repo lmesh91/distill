@@ -302,14 +302,74 @@ def elabDistillProp (stx : Syntax) : TacticM Expr := withMainContext do
   instantiateMVars prop
 
 /-- Generate a clean fresh local hypothesis name avoiding shadowing. -/
-private def mkFreshHypName (base : String := "h") : MetaM Name := do
+private def mkFreshHypName (base : String := "h") (avoid : Array Name := #[]) : MetaM Name := do
   let lctx ← getLCtx
-  if !lctx.usesUserName (Name.mkSimple base) then
+  let isTaken (nm : Name) : Bool := lctx.usesUserName nm || avoid.contains nm
+  if base != "h" && !isTaken (Name.mkSimple base) then
     return Name.mkSimple base
-  let mut idx := 2
-  while lctx.usesUserName (Name.mkSimple s!"{base}{idx}") do
+  let startIdx := if base == "h" then 1 else 2
+  let mut idx := startIdx
+  while isTaken (Name.mkSimple s!"{base}{idx}") do
     idx := idx + 1
   return Name.mkSimple s!"{base}{idx}"
+
+/-- Extract a short alphanumeric identifier tag (1–3 chars) from an expression for Mathlib-style
+hypothesis naming (e.g. `x ∈ A` → `hxA`, `A ⊆ B` → `hAB`, `P ∧ Q` → `hPQ`). -/
+private partial def shortTag? (e : Expr) : MetaM (Option String) := do
+  let e := e.consumeMData
+  match e with
+  | .fvar fv =>
+    if let some ld := (← getLCtx).find? fv then
+      let raw := ld.userName.eraseMacroScopes.toString
+      if !raw.isEmpty && raw.length <= 3 && raw.toList.all Char.isAlphanum then
+        return some raw
+    return none
+  | .const c _ =>
+    let raw := c.eraseMacroScopes.toString
+    if !raw.isEmpty && raw.length <= 2 && raw.toList.all Char.isAlphanum then
+      return some raw
+    return none
+  | .app .. =>
+    let fn := e.getAppFn.consumeMData
+    let args := e.getAppArgs
+    if let .const c _ := fn then
+      if (c == ``Inter.inter || c == ``Union.union) && args.size >= 4 then
+        if let (some a, some b) := (← shortTag? args[2]!, ← shortTag? args[3]!) then
+          let joined := a ++ b
+          if joined.length <= 4 then return some joined
+    return none
+  | _ => return none
+
+/-- Derive a readable, unique Mathlib-style hypothesis name from a proposition `prop`:
+`x ∈ A` → `hxA`, `A ⊆ B` → `hAB`, `P ∧ Q` → `hPQ`, falling back to `h1`, `h2`, ... -/
+private def mkPropHypName (prop : Expr) (fallback : String := "h") (avoid : Array Name := #[]) : MetaM Name := do
+  let p := (← instantiateMVars prop).consumeMData
+  let derived? : Option String ← do
+    let fn := p.getAppFn.consumeMData
+    let args := p.getAppArgs
+    if let .const c _ := fn then
+      if c == ``Membership.mem && args.size >= 5 then
+        -- Membership.mem α γ inst s x
+        if let (some xTag, some sTag) := (← shortTag? args[4]!, ← shortTag? args[3]!) then
+          pure (some s!"h{xTag}{sTag}")
+        else if let some xTag ← shortTag? args[4]! then
+          pure (some s!"h{xTag}")
+        else pure none
+      else if c == ``HasSubset.Subset && args.size >= 4 then
+        if let (some aTag, some bTag) := (← shortTag? args[2]!, ← shortTag? args[3]!) then
+          pure (some s!"h{aTag}{bTag}")
+        else pure none
+      else if c == ``Eq && args.size >= 3 then
+        if let (some aTag, some bTag) := (← shortTag? args[1]!, ← shortTag? args[2]!) then
+          pure (some s!"h{aTag}{bTag}")
+        else pure none
+      else if (c == ``And || c == ``Or) && args.size >= 2 then
+        if let (some pTag, some qTag) := (← shortTag? args[0]!, ← shortTag? args[1]!) then
+          pure (some s!"h{pTag}{qTag}")
+        else pure none
+      else pure none
+    else pure none
+  mkFreshHypName (derived?.getD fallback) avoid
 
 /-- Try applying any registered `@[distill_ext]` lemma to split an equality goal (domain-agnostic). -/
 private def applyRegisteredExt (g : MVarId) : TacticM (Option (List MVarId)) := do
@@ -350,7 +410,7 @@ private partial def introLeadingPropArrows : TacticM Unit := do
       if !(← whnf tw.bindingBody!.consumeMData).isConstOf ``False then isProp tw.bindingDomain! else pure false
     else pure false
   if shouldIntro then
-    let hName ← g.withContext (mkFreshHypName "h")
+    let hName ← g.withContext (mkPropHypName (← g.getType).bindingDomain! "h")
     let (_, g') ← g.intro hName
     replaceMainGoal [g']
     recordLeanTactic s!"intro {hName}"
@@ -470,7 +530,16 @@ private def introMemCore (xId : Ident) (setTerm : TSyntax `term) (allowExistsEli
             instantiateMVars m
         if !(← isDefEq dom expectedMem) then
           throwError "expected membership assumption '{← ppExpr dom}', but proof wrote '{← ppExpr expectedMem}'"
-        let hypName ← mkFreshHypName s!"h{xId.getId}"
+        if let (some p1, some p2) := (xId.raw.getPos? (canonicalOnly := true), setTerm.raw.getTailPos? (canonicalOnly := true)) then
+          let spanStx := Syntax.node (.original "".toRawSubstring p1 "".toRawSubstring p2) `term_mem_span #[]
+          Elab.pushInfoLeaf (.ofTermInfo {
+            elaborator := `Distill.mathSpan
+            lctx := ← getLCtx
+            expectedType? := some (mkSort Level.zero)
+            expr := expectedMem
+            stx := spanStx
+          })
+        let hypName ← mkPropHypName expectedMem s!"h{xId.getId}"
         let (_, g2) ← g1.intro hypName
         replaceMainGoal (g2 :: extraSubgoals)
         if didSplitIff then
@@ -493,7 +562,7 @@ private def introMemCore (xId : Ident) (setTerm : TSyntax `term) (allowExistsEli
             let subgoals ← g.cases d.fvarId #[{ explicit := true, varNames := [xId.getId, hNm] }]
             let mvars := subgoals.toList.map (·.mvarId)
             replaceMainGoal mvars
-            let tacStr := s!"let ⟨{xId.getId}, {hNm}⟩ := {d.userName}"
+            let tacStr := s!"have ⟨{xId.getId}, {hNm}⟩ := {d.userName}"
             recordLeanTactic tacStr
             recordValidatedEnglishDetail "unpack" s!"Since {dTyStr}, we have that {dTyStr}." tacStr (some stateBefore)
             return ()
@@ -972,10 +1041,10 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
                     | some ld => isDefEq ld.type expected
                     | none => pure false
                   if ok then
-                    recordLeanTactic s!"let ⟨{xId.getId}, {hNm}⟩ := {d.userName}"
+                    recordLeanTactic s!"have ⟨{xId.getId}, {hNm}⟩ := {d.userName}"
                     recordImplicitDetail "unpack"
                       s!"Unpack existential witness {xId.getId} from {d.userName}."
-                      s!"let ⟨{xId.getId}, {hNm}⟩ := {d.userName}"
+                      s!"have ⟨{xId.getId}, {hNm}⟩ := {d.userName}"
                     matched := true
                     break
                   else
@@ -1046,10 +1115,10 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
           let hNm ← gNow.withContext (mkFreshHypName s!"h{xId.getId}")
           let subgoals ← gNow.cases fv #[{ explicit := true, varNames := [xId.getId, hNm] }]
           replaceMainGoal (subgoals.toList.map (·.mvarId))
-          recordLeanTactic s!"let ⟨{xId.getId}, {hNm}⟩ := {d.userName}"
+          recordLeanTactic s!"have ⟨{xId.getId}, {hNm}⟩ := {d.userName}"
           recordImplicitDetail "unpack"
             s!"Unpack existential witness {xId.getId} from assumption."
-            s!"let ⟨{xId.getId}, {hNm}⟩ := {d.userName}"
+            s!"have ⟨{xId.getId}, {hNm}⟩ := {d.userName}"
           return true
         return false
       let didUnpack ← match introducedFv? with
@@ -1448,22 +1517,7 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
     withMainContext do
       let g ← getMainGoal
       let target ← g.getType
-      let lctx ← getLCtx
-      let env ← getEnv
-      -- Domain-agnostic: if no explicit reason given, pick a registered definition appearing in ambient hypotheses
-      let effReason : ResolvedReason :=
-        match reason with
-        | .none => Id.run do
-          for d in lctx.decls.toList.reverse.filterMap id do
-            if !d.isImplementationDetail then
-              for cn in d.type.getUsedConstants do
-                if let some e := findByDecl? env cn then
-                  if e.kind == .definition then return .definition c cn
-                if let some (dn, _) := findDeclByUnfoldHead? env cn then
-                  return .definition c dn
-          return .none
-        | r => r
-      let (falsePf, recProof) ← proveClaimWithAudit (mkConst ``False) #[] effReason
+      let (falsePf, recProof) ← proveClaimWithAudit (mkConst ``False) #[] reason
       let isTargetFalse ← isDefEq target (mkConst ``False)
       let targetPf ←
         if isTargetFalse then

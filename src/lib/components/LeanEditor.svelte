@@ -231,38 +231,31 @@
 				locked,
 				keepLocked,
 				skipLocked,
-				Prec.highest(
-					keymap.of([
-						{
-							key: 'Mod-z',
-							run: () => {
-								if (onundo) {
-									onundo();
-									return true;
-								}
-								return false;
-							},
-							shift: () => {
-								if (onredo) {
-									onredo();
-									return true;
-								}
-								return false;
+				Prec.highest(EditorView.domEventHandlers({
+					keydown(event) {
+						if (!(event.ctrlKey || event.metaKey) || event.altKey) return false;
+						const k = event.key.toLowerCase();
+						if (k === 'z' && event.shiftKey) {
+							if (onredo) {
+								event.preventDefault();
+								onredo();
+								return true;
 							}
-						},
-						{
-							key: 'Mod-y',
-							run: () => {
-								if (onredo) {
-									onredo();
-									return true;
-								}
-								return false;
+						} else if (k === 'y' && !event.shiftKey) {
+							if (onredo) {
+								event.preventDefault();
+								onredo();
+								return true;
+							}
+						} else if (k === 'z' && !event.shiftKey) {
+							if (onundo) {
+								event.preventDefault();
+								onundo();
+								return true;
 							}
 						}
-					])
-				),
-				EditorView.domEventHandlers({
+						return false;
+					},
 					mousemove(event, edView) {
 						if (!onhoverline) return;
 						const pos = edView.posAtCoords({ x: event.clientX, y: event.clientY });
@@ -275,7 +268,7 @@
 					mouseleave() {
 						onhoverline?.(null);
 					}
-				}),
+				})),
 				hoverTooltip(
 					(edView, pos): Tooltip | null => {
 						const line = edView.state.doc.lineAt(pos);

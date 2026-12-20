@@ -168,7 +168,16 @@ def run_tests(update_baselines: bool = False):
             assert mathrm_info["hasMathrmInTex"], f"Expected \\mathrm{{}} in KaTeX, got: {mathrm_info}"
             page.locator(".english-editor .cm-scroller").evaluate("el => { el.scrollTop = 0; }")
             time.sleep(0.15)
-            print("[PASS] 3. Compound KaTeX spans & \\mathrm{} Lean identifiers verified")
+            # Verify 0 warnings on syntax-guide-examples (Item 5) and type-directed \to for peano -> peano (Item 4)
+            diags_guide = page.evaluate("() => window.__distill.getDiagnostics ? window.__distill.getDiagnostics() : []")
+            pill_txt = page.locator(".toolbar-status, .status-pill").first.inner_text() if page.locator(".toolbar-status, .status-pill").count() > 0 else ""
+            assert "warning" not in pill_txt.lower(), f"Expected 0 warnings on Guide examples, pill={pill_txt!r}"
+            arrow_ok = page.evaluate(r"""() => {
+                const spans = window.__distill.getInspection()?.mathSpans || [];
+                return spans.some(s => s.raw === 'peano → peano' && s.latex.includes('\\to') && !s.latex.includes('\\Rightarrow'));
+            }""")
+            assert arrow_ok, "Expected peano → peano mathSpan to render with \\to (not \\Rightarrow)"
+            print("[PASS] 3. Compound KaTeX spans, \\mathrm{}, 0 warnings on Guide, and type-directed \\to verified")
 
             # ── 4. Fallback theorem title & distinct Inductive/Definition blocks + Notation chip ──
             titles = page.evaluate("""() => {
@@ -283,7 +292,10 @@ def run_tests(update_baselines: bool = False):
             # ── 10. Real keyboard typing: non-eager autocomplete, theorem template, 2nd decl, exact Undo/Redo ──
             page.get_by_role("button", name="Document", exact=True).click()
             page.locator("select.sample-select").select_option("english-intersection")
-            wait_verified(page)
+            page.wait_for_function(
+                "() => window.__distill && window.__distill.getToolbarStatus() === 'Verified' && (window.__distill.getInspection()?.declarations || []).length === 1",
+                timeout=25000,
+            )
 
             page.locator(".english-editor .cm-content").click()
             page.keyboard.press("Control+End")
@@ -340,7 +352,48 @@ def run_tests(update_baselines: bool = False):
                 f"Control+Shift+z did not redo cleanly!\nBefore: {eng_before_undo[-120:]!r}\nAfter:  {eng_after_redo[-120:]!r}"
             )
             assert "sorryAx" not in eng_after_redo, f"Undo/redo leaked sorryAx: {eng_after_redo}"
-            print(f"[PASS] 10b-10d. Theorem template, 2nd decl, and exact Control+z/Control+Shift+z Undo/Redo verified ({decl_count} decls)")
+            # Also verify Control+y redo
+            page.keyboard.press("Control+z")
+            time.sleep(0.3)
+            assert page.evaluate("() => window.__distill.getEnglishText()") != eng_before_undo, "2nd Control+z did not undo"
+            page.keyboard.press("Control+y")
+            time.sleep(0.35)
+            eng_after_ctrl_y = page.evaluate("() => window.__distill.getEnglishText()")
+            assert eng_after_ctrl_y == eng_before_undo, (
+                f"Control+y did not redo cleanly!\nBefore: {eng_before_undo[-120:]!r}\nAfter:  {eng_after_ctrl_y[-120:]!r}"
+            )
+            print(f"[PASS] 10b-10d. Theorem template, 2nd decl, and Control+z / Control+Shift+z / Control+y Undo/Redo verified ({decl_count} decls)")
+
+            # 10e: Post-inspection prose like "Distill.Set.Subset." or hyphenated words never render as math (Item 2)
+            page.keyboard.press("Control+End")
+            page.keyboard.press("Enter")
+            page.keyboard.type("-- Note: Distill.Set.Subset. describes non-empty sets.", delay=12)
+            page.keyboard.press("Enter")
+            time.sleep(1.0)
+            bad_katex = page.evaluate("""() => {
+                const els = Array.from(document.querySelectorAll('.english-editor .cm-distill-katex'));
+                return els.map(el => el.textContent || '').filter(t => t.includes('Distill.Set.Subset') || t.includes('non-empty'));
+            }""")
+            assert len(bad_katex) == 0, f"Prose/hyphenated words rendered as KaTeX post-inspection: {bad_katex}"
+            print("[PASS] 10e. Post-inspection prose ('Distill.Set.Subset.') and hyphenated words never render as math")
+
+            # 10f: THEOREM badge stays visible while cursor is on a distill theorem header (Item 6)
+            hdr_pos = page.evaluate("""() => {
+                const lines = Array.from(document.querySelectorAll('.english-editor .cm-line'));
+                for (const ln of lines) {
+                    if (ln.classList.contains('cm-distill-callout-header')) {
+                        const r = ln.getBoundingClientRect();
+                        return { x: r.left + 80, y: r.top + r.height / 2 };
+                    }
+                }
+                return null;
+            }""")
+            assert hdr_pos is not None, "Could not locate callout header line"
+            page.mouse.click(hdr_pos["x"], hdr_pos["y"])
+            time.sleep(0.25)
+            badge_while_editing = page.locator(".english-editor .cm-distill-callout-header .cm-distill-callout-badge-editing").count()
+            assert badge_while_editing >= 1, "THEOREM badge disappeared while editing theorem header!"
+            print("[PASS] 10f. THEOREM badge stays visible while typing/editing header")
 
             browser.close()
             print("\nALL FRONTEND PARITY & REGRESSION TESTS PASSED!")

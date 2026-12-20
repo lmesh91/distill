@@ -728,6 +728,57 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   if !conjWarns.isEmpty then
     throwError s!"FAIL AF.4c distinct conjunct restatement should not warn, got: {conjWarns}"
 
+  let hasSub (haystack needle : String) : Bool := (haystack.splitOn needle).length > 1
+  -- Item 3: Generated details must cite what the proof actually used (extensionality, NOT union)
+  -- and unused definitions must warn (rejecting bogus generated details).
+  let extDetailSrc := String.intercalate "\n" [
+    "open Distill Distill.Set Distill.English",
+    "distill theorem ext_detail_reg",
+    "  Let A and B be sets.",
+    "  Then A ∪ B = B ∪ A.",
+    "proof",
+    "  Observe that for any sets X and Y, X ∪ Y ⊆ Y ∪ X : let x ∈ X ∪ Y; either x ∈ X, in which case x ∈ Y ∪ X, or x ∈ Y, in which case x ∈ Y ∪ X.",
+    "  Applying this inclusion to (A, B) gives A ∪ B ⊆ B ∪ A.",
+    "  Applying this inclusion to (B, A) gives B ∪ A ⊆ A ∪ B.",
+    "  By extensionality, A ∪ B = B ∪ A."
+  ]
+  let (extInsp, extMsgs) ← elabAndInspect extDetailSrc "ext_detail_reg.lean"
+  if extMsgs.hasErrors then
+    throwError "FAIL Item 3: ext_detail_reg had errors"
+  let extWarns ← extMsgs.toList.filter (·.severity == .warning) |>.mapM (·.toString)
+  if !extWarns.isEmpty then
+    throwError s!"FAIL Item 3: ext_detail_reg had unexpected warnings: {extWarns}"
+  let extSummaries := extInsp.declarations.flatMap fun d => d.steps.flatMap fun st => st.implicitDetails.map (·.summary)
+  if extSummaries.any (fun sm => hasSub sm "A ∪ B = B ∪ A by the definition of union") then
+    throwError s!"FAIL Item 3: extensionality detail wrongly cited union: {extSummaries}"
+  if !extSummaries.any (fun sm => hasSub sm "by extensionality.") then
+    throwError s!"FAIL Item 3: extensionality detail did not cite extensionality: {extSummaries}"
+  -- Explicitly citing `by the definition of union` on an extensionality step MUST warn
+  let badUnionCiteSrc := String.intercalate "\n" [
+    "open Distill Distill.Set Distill.English",
+    "theorem bad_union_cite {α : Type} (A B : Set α) (h1 : A ∪ B ⊆ B ∪ A) (h2 : B ∪ A ⊆ A ∪ B) : A ∪ B = B ∪ A := by",
+    "  Since A ∪ B ⊆ B ∪ A and B ∪ A ⊆ A ∪ B, we have that A ∪ B = B ∪ A by the definition of union.",
+    "  exact h1"
+  ]
+  let (_, badCiteMsgs) ← elabAndInspect badUnionCiteSrc "bad_union_cite.lean"
+  let badCiteWarns ← badCiteMsgs.toList.filter (·.severity == .warning) |>.mapM (·.toString)
+  if !badCiteWarns.any (fun w => hasSub w "Distill.Set.Union" && hasSub w "was not used") then
+    throwError s!"FAIL Item 3: unused definition Union did not warn, got: {badCiteWarns}"
+
+  -- Item 4: Type-directed arrow rendering (Prop → Prop => \Rightarrow, non-Prop fn type => \to)
+  let arrowSrc := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "theorem arrow_prop_reg (P Q : Prop) : (P → Q) → (P → Q) := id",
+    "def arrow_fn_reg : Nat → Nat := fun n => n"
+  ]
+  let (arrowInsp, arrowMsgs) ← elabAndInspect arrowSrc "arrow_reg.lean"
+  if arrowMsgs.hasErrors then
+    throwError "FAIL Item 4: arrow_reg had errors"
+  if !arrowInsp.mathSpans.any (fun sp => hasSub sp.raw "P → Q" && hasSub sp.latex "\\Rightarrow") then
+    throwError s!"FAIL Item 4: Prop implication did not render with \\Rightarrow: {arrowInsp.mathSpans.map (fun s => (s.raw, s.latex))}"
+  if !arrowInsp.mathSpans.any (fun sp => sp.raw == "Nat → Nat" && hasSub sp.latex "\\to" && !hasSub sp.latex "\\Rightarrow") then
+    throwError s!"FAIL Item 4: Function type Nat → Nat did not render with \\to: {arrowInsp.mathSpans.map (fun s => (s.raw, s.latex))}"
+
   IO.println "ADVERSARIAL SOUNDNESS REGRESSION PASSED (Rounds 1-10 + Constitutional Audit Fixes AF.1-AF.6)!" 
 
 end Distill.Tests.AdversarialRegression

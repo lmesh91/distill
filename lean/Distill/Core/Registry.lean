@@ -609,13 +609,18 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
       let bodyIsP ← try
         withLocalDeclD n ty fun fv => isProp (body.instantiate1 fv)
       catch _ => pure false
-      if !body.hasLooseBVar 0 && isP && bodyIsP then
-        if body.isConstOf `False then
-          let a ← go ty 75
-          return wrapPrec s!"\\neg {a}" 75 outerPrec
-        let a ← go ty 26
-        let b ← go body 25
-        return wrapPrec s!"{a} \\Rightarrow {b}" 25 outerPrec
+      if !body.hasLooseBVar 0 then
+        if isP && bodyIsP then
+          if body.isConstOf `False then
+            let a ← go ty 75
+            return wrapPrec s!"\\neg {a}" 75 outerPrec
+          let a ← go ty 26
+          let b ← go body 25
+          return wrapPrec s!"{a} \\Rightarrow {b}" 25 outerPrec
+        else
+          let a ← go ty 26
+          let b ← go body 25
+          return wrapPrec s!"{a} \\to {b}" 25 outerPrec
       else
         let vName := escapeLatexIdent (toString n.eraseMacroScopes)
         withLocalDeclD n ty fun fv => do

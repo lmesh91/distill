@@ -56,6 +56,7 @@ const BOOTSTRAP_NOTATIONS: NotationEntry[] = [
 
 let activeNotations: NotationEntry[] = BOOTSTRAP_NOTATIONS;
 let activeMathSpansByLine = new Map<number, MathSpan[]>();
+let hasLeanInspection = false;
 let registryVersion = 0;
 
 function escapeRegex(s: string): string {
@@ -70,12 +71,17 @@ export function setActiveNotations(entries: NotationEntry[] | null | undefined):
 
 export function setActiveMathSpans(spans: MathSpan[] | null | undefined): void {
 	const next = new Map<number, MathSpan[]>();
+	if (spans !== null && spans !== undefined) {
+		hasLeanInspection = true;
+	}
 	if (spans) {
 		for (const sp of spans) {
 			if (sp.startLine !== sp.endLine || sp.endCol <= sp.startCol) continue;
-			const list = next.get(sp.startLine) ?? [];
+			// Lean `MathSpan.startLine` is 0-based; index by 1-based line number for `getMathSpansForLine`.
+			const line1 = sp.startLine + 1;
+			const list = next.get(line1) ?? [];
 			list.push(sp);
-			next.set(sp.startLine, list);
+			next.set(line1, list);
 		}
 		for (const list of next.values()) {
 			list.sort((a, b) => a.startCol - b.startCol);
@@ -128,8 +134,8 @@ export function unicodeToLatex(expr: string, entries: NotationEntry[] = activeNo
 		out = out.replace(re, (m, cmd?: string) => (cmd ? m : ` ${entry.latex} `));
 	}
 
-	// Ensure arrows render as textbook \iff and \Rightarrow
-	out = out.replace(/\leftrightarrow\b/g, '\\iff').replace(/\to\b/g, '\\Rightarrow');
+	// Preserve type-directed \to vs \Rightarrow; normalize \leftrightarrow to \iff
+	out = out.replace(/\\leftrightarrow\b/g, '\\iff');
 
 	// Wrap multi-character Lean identifiers (e.g. peano.zero, peano_add, False) in \mathrm{...}
 	out = out.replace(/(\\[A-Za-z]+)|\b([A-Za-z][A-Za-z0-9_']*(?:\.[A-Za-z0-9_']+)*)\b/g, (m, cmd?: string, ident?: string) => {
@@ -226,36 +232,28 @@ export function findMathSpans(
 }
 
 /**
- * Return math spans for a 1-based editor line, preferring Lean-provided `mathSpans`
- * (indexed by 1-based hybrid `.lean` line) and falling back to `findMathSpans` only
- * when no live Lean spans match the line's current text.
+ * Return math spans for a 1-based editor line.
+ * `findMathSpans` is ONLY used before the first Lean inspection arrives; once Lean
+ * `mathSpans` exist, Lean is the sole authoritative source for math rendering.
  */
-const MATH_SYM_RE = /[∈∉⊆⊂⊇⊃∩∪∅=≠≤≥<>→↔⇒⇔∀∃∧∨¬±×÷·⊞+\-*/^_{}()\[\]|\\]/;
-
 export function getMathSpansForLine(
 	line1Based: number,
 	lineText: string,
 	hybridLine1Based?: number
 ): Array<{ from: number; to: number; raw: string; latex?: string }> {
-	const fallback = findMathSpans(lineText);
+	if (!hasLeanInspection) {
+		return findMathSpans(lineText);
+	}
 	const leanSpans =
 		(hybridLine1Based !== undefined ? activeMathSpansByLine.get(hybridLine1Based) : undefined) ??
 		activeMathSpansByLine.get(line1Based);
-	if (!leanSpans || leanSpans.length === 0) return fallback;
+	if (!leanSpans || leanSpans.length === 0) return [];
 
 	const verified: Array<{ from: number; to: number; raw: string; latex?: string }> = [];
 	let searchFrom = 0;
 	for (const sp of leanSpans) {
 		const rawTrim = sp.raw.trim();
 		if (!rawTrim) continue;
-		// Reject English-prose citation phrases (e.g. `by the definition of subset` -> `Distill.Set.Subset`)
-		if (
-			/^(?:by|the|of|definition|since|because|therefore|hence|thus|clearly|let|suppose|then)/i.test(rawTrim) &&
-			!MATH_SYM_RE.test(rawTrim)
-		) {
-			continue;
-		}
-		if (/\s/.test(rawTrim) && !MATH_SYM_RE.test(rawTrim)) continue;
 		let from = -1;
 		let to = -1;
 		if (
@@ -274,45 +272,10 @@ export function getMathSpansForLine(
 				searchFrom = to;
 			}
 		}
-		if (from >= 0) {
+		if (from >= 0 && !verified.some((v) => v.from < to && from < v.to)) {
 			verified.push({ from, to, raw: sp.raw, latex: sp.latex });
 		}
 	}
-
-	if (verified.length === 0) return fallback;
-
-	const merged: Array<{ from: number; to: number; raw: string; latex?: string }> = [];
-	const usedLean = new Set<number>();
-
-	for (const fb of fallback) {
-		const overlappingLeanIdx: number[] = [];
-		for (let i = 0; i < verified.length; i++) {
-			const ls = verified[i];
-			if (ls.from < fb.to && fb.from < ls.to) overlappingLeanIdx.push(i);
-		}
-		if (overlappingLeanIdx.length === 0) {
-			merged.push(fb);
-		} else {
-			const allStrictlyInside = overlappingLeanIdx.every(
-				(i) =>
-					verified[i].from >= fb.from &&
-					verified[i].to <= fb.to &&
-					(verified[i].from > fb.from || verified[i].to < fb.to)
-			);
-			if (allStrictlyInside) {
-				merged.push(fb);
-				for (const i of overlappingLeanIdx) usedLean.add(i);
-			}
-		}
-	}
-	for (let i = 0; i < verified.length; i++) {
-		if (!usedLean.has(i)) {
-			const ls = verified[i];
-			if (!merged.some((m) => m.from < ls.to && ls.from < m.to)) {
-				merged.push(ls);
-			}
-		}
-	}
-	merged.sort((a, b) => a.from - b.from);
-	return merged;
+	verified.sort((a, b) => a.from - b.from);
+	return verified;
 }

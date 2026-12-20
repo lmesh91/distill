@@ -500,8 +500,13 @@ open Distill Distill.English
 		if (target !== undefined) englishEditor.scrollToLine(target);
 	}
 
+	let deferredInspectTimer: ReturnType<typeof setTimeout> | undefined;
+
 	function handleInspection(nextInspection: DocumentInspection | null) {
-		if (lastEditAt > 0 && Date.now() - lastEditAt < 250) {
+		clearTimeout(deferredInspectTimer);
+		const elapsed = lastEditAt > 0 ? Date.now() - lastEditAt : 9999;
+		if (elapsed < 250) {
+			deferredInspectTimer = setTimeout(() => handleInspection(nextInspection), 260 - elapsed);
 			return;
 		}
 		inspection = nextInspection;
