@@ -147,6 +147,7 @@ export function unicodeToLatex(expr: string, entries: NotationEntry[] = activeNo
 	});
 
 	return out
+		.replace(/(\\mathrm\{[^{}]+\})\s+(?=\\mathrm\{|[A-Za-z])/g, '$1\\,')
 		.replace(/\\\{\s+/g, '\\{')
 		.replace(/\s+\\\}/g, '\\}')
 		.replace(/\s+/g, ' ')

@@ -740,13 +740,13 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
         -- General function application
         if !exArgs.isEmpty then
           let fnStr := escapeLatexIdent (toString c.eraseMacroScopes)
-          let argStrs ← exArgs.mapM (go · 90)
+          let argStrs ← exArgs.mapM (go · 0)
           return wrapPrec s!"{fnStr}({String.intercalate ", " argStrs.toList})" 85 outerPrec
       -- Fallback for non-const app (e.g., f x where f is a local fvar)
       let fnStr ← go fn 85
       let exArgs ← try explicitArgsOf fn args catch _ => pure args
       if exArgs.isEmpty then return fnStr
-      let argStrs ← exArgs.mapM (go · 90)
+      let argStrs ← exArgs.mapM (go · 0)
       return wrapPrec s!"{fnStr}({String.intercalate ", " argStrs.toList})" 85 outerPrec
     | _ =>
       let s := (← ppExpr e).pretty

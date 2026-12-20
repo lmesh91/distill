@@ -133,7 +133,7 @@
 	font-family: var(--font-reading);
 	font-size: 1.05em;
 	line-height: 1.7;
-	padding-left: 8px;
+	padding-left: 30px;
 }
 
 .english-editor .cm-editor .cm-distill-step-lean {
@@ -190,6 +190,7 @@
 	justify-content: center;
 	width: 18px;
 	height: 18px;
+	margin-left: -22px;
 	margin-right: 4px;
 	padding: 0;
 	border: none;

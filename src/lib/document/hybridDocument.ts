@@ -557,62 +557,38 @@ export function reconcileInspection(
 
 		const inspectedSteps = flattenBranchSteps(iDecl.steps ?? []);
 
-		// Compute headerEnd from Lean's headerSpan (fallback to first step or decl span)
-		let headerEnd = iDecl.headerSpan
-			? iDecl.headerSpan.endLine
-			: iDecl.bodySpan
-				? Math.max(declStart, iDecl.bodySpan.startLine - 1)
-				: iDecl.span.startLine;
-
-		// For multi-line term proofs (`theorem f ... :=\n  fun ...`), header ends at line before body
+		let headerEnd = iDecl.headerSpan ? iDecl.headerSpan.endLine : iDecl.bodySpan ? Math.max(declStart, iDecl.bodySpan.startLine - 1) : iDecl.span.startLine;
 		if (isTermProof && iDecl.span.endLine > declStart) {
 			const firstLineText = hybridLines[declStart] ?? '';
-			if (firstLineText.includes(':=') && firstLineText.trimEnd().endsWith(':=')) {
-				headerEnd = declStart;
-			} else {
-				headerEnd = iDecl.span.endLine;
-			}
+			headerEnd = firstLineText.includes(':=') && firstLineText.trimEnd().endsWith(':=') ? declStart : iDecl.span.endLine;
 		}
-
 		if (headerOrigin === 'lean' && !isTermProof) {
-			for (let ln = declStart; ln <= Math.min(headerEnd, nextDeclStart - 1); ln++) {
-				if (/:=\s*by\b/.test(hybridLines[ln] ?? '')) {
-					headerEnd = ln;
-					break;
-				}
-			}
+			for (let ln = declStart; ln <= Math.min(headerEnd, nextDeclStart - 1); ln++)
+				if (/:=\s*by\b/.test(hybridLines[ln] ?? '')) { headerEnd = ln; break; }
+		}
+		const isNonProof = iDecl.role === 'definition' || iDecl.role === 'structure' || iDecl.role === 'inductive';
+		if (isNonProof && headerOrigin === 'english' && iDecl.leanHeader) {
+			headerEnd = Math.max(headerEnd, iDecl.span.endLine);
+			for (let ln = headerEnd + 1; ln < nextDeclStart; ln++)
+				if ((hybridLines[ln] ?? '').trim().length > 0 && leadingWhitespace(hybridLines[ln] ?? '').length > 0) headerEnd = ln;
 		}
 		headerEnd = Math.max(declStart, Math.min(headerEnd, nextDeclStart - 1));
 		const rawHeaderLines = hybridLines.slice(declStart, headerEnd + 1);
-
-		const isNonProof =
-			iDecl.role === 'definition' || iDecl.role === 'structure' || iDecl.role === 'inductive';
-		const englishHeaderLines =
-			headerOrigin === 'lean' && iDecl.englishHeader
-				? isNonProof
-					? iDecl.englishHeader.split('\n')
-					: [...iDecl.englishHeader.split('\n'), 'proof']
-				: null;
+		const englishHeaderLines = headerOrigin === 'lean' && iDecl.englishHeader
+			? (isNonProof ? iDecl.englishHeader.split('\n') : [...iDecl.englishHeader.split('\n'), 'proof'])
+			: null;
 		const leanHeaderLines =
 			headerOrigin === 'english' && iDecl.leanHeader ? iDecl.leanHeader.split('\n') : null;
 
 		// Compute proof body line range [bodyStart, bodyEndExclusive)
 		const bodyStart = headerEnd + 1;
-		const maxStepEndLine = inspectedSteps.reduce((mx, s) => {
-			for (const sp of s.leanSpans) {
-				if (sp.endLine > mx) mx = sp.endLine;
-			}
-			return mx;
-		}, iDecl.bodySpan?.endLine ?? iDecl.span.endLine);
+		const maxStepEndLine = inspectedSteps.reduce((mx, s) => s.leanSpans.reduce((m, sp) => Math.max(m, sp.endLine), mx), iDecl.bodySpan?.endLine ?? iDecl.span.endLine);
 
 		// Include any indented proof lines between headerEnd+1 and nextDeclStart (e.g. unresolved lines)
 		let bodyEndExclusive = Math.min(nextDeclStart, Math.max(bodyStart, maxStepEndLine + 1));
 		for (let ln = bodyStart; ln < nextDeclStart; ln++) {
 			const lineText = hybridLines[ln] ?? '';
-			const t = lineText.trim();
-			if (t.length > 0 && leadingWhitespace(lineText).length > 0) {
-				bodyEndExclusive = Math.max(bodyEndExclusive, ln + 1);
-			}
+			if (lineText.trim().length > 0 && leadingWhitespace(lineText).length > 0) bodyEndExclusive = Math.max(bodyEndExclusive, ln + 1);
 		}
 
 		const steps: HybridStep[] = [];
@@ -858,14 +834,7 @@ export function projectView(doc: HybridDocument, view: StepLanguage): ProjectedV
 		for (let p = 0; p < preLines.length; p++) {
 			pushLine(preLines[p], { kind: 'preamble', hybridLine: p });
 		}
-		return {
-			view,
-			text: lines.join('\n'),
-			lines,
-			owners,
-			viewToHybridLine,
-			hybridToViewLines
-		};
+		return { view, text: lines.join('\n'), lines, owners, viewToHybridLine, hybridToViewLines };
 	}
 
 	const spans = computeHybridLineSpans(doc);

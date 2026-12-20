@@ -540,7 +540,8 @@ open Distill Distill.English
 		hoveredHybridLine = viewLine === null ? null : (leanProj.viewToHybridLine[viewLine] ?? null);
 	}
 
-	function loadSource(src: string) {
+	function loadSource(src: string, fromSample = false) {
+		if (!fromSample) selectedSample = 'custom';
 		lastEditAt = 0;
 		inspection = null;
 		goalAt = null;
@@ -556,12 +557,12 @@ open Distill Distill.English
 
 	function handleSampleChange() {
 		const sample = SAMPLES[selectedSample];
-		if (sample) loadSource(sample.code);
+		if (sample) loadSource(sample.code, true);
 	}
 
 	function openGuideExamples() {
 		selectedSample = 'syntax-guide-examples';
-		loadSource(SAMPLES['syntax-guide-examples'].code);
+		loadSource(SAMPLES['syntax-guide-examples'].code, true);
 		showGuide = false;
 	}
 
@@ -713,6 +714,9 @@ open Distill Distill.English
 				bind:value={selectedSample}
 				onchange={handleSampleChange}
 			>
+				{#if selectedSample === 'custom'}
+					<option value="custom">Custom document</option>
+				{/if}
 				{#each Object.entries(SAMPLES) as [key, sample] (key)}
 					<option value={key}>{sample.label}</option>
 				{/each}

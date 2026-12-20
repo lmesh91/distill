@@ -193,6 +193,31 @@ private def assertRecordedLeanCompiles (env : Environment) (label : String)
     "  Take p = x.\n" ++
     "  Then x.\n")
 
-  IO.println "RECORDED LEAN REGRESSION SUITE PASSED: all 12 English proofs + remark/error/witness checks passed!"
+  -- 13. Pass 3 regression: chained unfolds (one -> add), local eq rw closer (RHS congruence), Choose unfold detail, single-paren exprToLatex
+  let p3Pre := "open Distill Distill.English\n"
+  let p3Defs := "distill inductive N3 where\n  | zero\n  | succ (n : N3)\n" ++
+    "distill def one3 : N3 := N3.succ N3.zero\n" ++
+    "distill def add3 : N3 → N3 → N3\n  | a, N3.zero => a\n  | a, N3.succ b => N3.succ (add3 a b)\n  notation \"⊞\" with precedence 65\n" ++
+    "distill def even3 (n : N3) : Prop :=\n  ∃ k : N3, n = k ⊞ k\n" ++
+    "distill def odd3 (n : N3) : Prop :=\n  ∃ k : N3, n = (k ⊞ k) ⊞ one3\n"
+  assertRecordedLeanCompiles env "pass3_chained_unfold_and_rhs_congr" (p3Pre ++ p3Defs) p3Pre (
+    "distill theorem succ even3 is odd3\n" ++
+    "  Let n : N3.\n" ++
+    "  Suppose that even3 n.\n" ++
+    "  Then odd3 (N3.succ n).\n" ++
+    "proof\n" ++
+    "  Choose k such that n = k ⊞ k.\n" ++
+    "  Take m = k.\n" ++
+    "  Then N3.succ n = (k ⊞ k) ⊞ one3.\n" ++
+    "distill theorem rhs congr3\n" ++
+    "  Let a : N3.\n" ++
+    "  Let b : N3.\n" ++
+    "  Let c : N3.\n" ++
+    "  Suppose that b = c.\n" ++
+    "  Then a ⊞ b = a ⊞ c.\n" ++
+    "proof\n" ++
+    "  Then a ⊞ b = a ⊞ c.\n")
+
+  IO.println "RECORDED LEAN REGRESSION SUITE PASSED: all 13 English proofs + remark/error/witness/pass3 checks passed!"
 
 end Distill.Tests.RecordedLeanSuite

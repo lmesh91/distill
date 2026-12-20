@@ -355,36 +355,26 @@ def dsimpGoalWithRegistryTracked (g : MVarId) : TacticM (MVarId × Array Name) :
         try simpThms ← simpThms.addDeclToUnfold u catch _ => pure ()
   let ctx ← Simp.mkContext (config := {}) (simpTheorems := #[simpThms]) (congrTheorems := ← getSimpCongrTheorems)
   let tgtBefore ← g.getType
-  let (tgt', _) ← g.withContext (Meta.dsimp tgtBefore ctx)
-  let mut changed := tgt' != tgtBefore
-  let mut exprsToCheck : Array Expr := if tgt' != tgtBefore then #[tgtBefore] else #[]
+  let (tgt', stats0) ← g.withContext (Meta.dsimp tgtBefore ctx)
+  let mut stats := stats0
   let mut cur ← g.replaceTargetDefEq tgt'
   let lctx ← cur.withContext getLCtx
   for decl in lctx.decls.toList.filterMap id do
     if !decl.isImplementationDetail then
       if ← cur.withContext (isProp decl.type) then
-        let (ty', _) ← cur.withContext (Meta.dsimp decl.type ctx)
-        if ty' != decl.type then
-          changed := true
-          exprsToCheck := exprsToCheck.push decl.type
+        let (ty', st') ← cur.withContext (Meta.dsimp decl.type ctx #[] stats)
+        stats := st'
         try cur ← cur.replaceLocalDeclDefEq decl.fvarId ty' catch _ => pure ()
   let tgtWhnf ← cur.withContext (whnf (← cur.getType))
   if tgtWhnf.isAppOfArity ``And 2 || tgtWhnf.isAppOfArity ``Or 2 || tgtWhnf.isAppOfArity ``Exists 2 || tgtWhnf.isForall || tgtWhnf.isConstOf ``False then
     try cur ← cur.replaceTargetDefEq tgtWhnf catch _ => pure ()
-  -- Prune recorded unfold list to ONLY definitions that actually unfold something in the changed expressions
+  -- Exact unfold tracking from Simp.Stats (captures chained unfolds like `one` -> `add`)
   let mut usedUnfolds : Array Name := #[]
-  if changed then
-    for u in allUnfold do
-      let mut singleThms : SimpTheorems := {}
-      try singleThms ← singleThms.addDeclToUnfold u catch _ => continue
-      let singleCtx ← Simp.mkContext (config := {}) (simpTheorems := #[singleThms]) (congrTheorems := ← getSimpCongrTheorems)
-      let mut hit := false
-      for e0 in exprsToCheck do
-        let (e1, _) ← g.withContext (Meta.dsimp e0 singleCtx)
-        if e1 != e0 then
-          hit := true
-          break
-      if hit then usedUnfolds := usedUnfolds.push u
+  for orig in stats.usedTheorems.toArray do
+    if let .decl d _ _ := orig then
+      for u in allUnfold do
+        if (d == u || d.getPrefix == u) && !usedUnfolds.contains u then
+          usedUnfolds := usedUnfolds.push u
   return (cur, usedUnfolds)
 
 /-- Convenience wrapper for callers that only need the reduced `MVarId`. -/
@@ -411,6 +401,11 @@ private def runFirstRecordedCloser (allowGrind : Bool) : TacticM String := do
   if ← tryTac "right; assumption" `(tactic| (right; assumption)) then return "right; assumption"
   if ← tryTac "constructor <;> assumption" `(tactic| (constructor <;> assumption)) then return "constructor <;> assumption"
   if ← tryTac "exfalso; assumption" `(tactic| (exfalso; assumption)) then return "exfalso; assumption"
+  for d in (← getLCtx).decls.toList.reverse.filterMap id do
+    if !d.isImplementationDetail && !d.userName.hasMacroScopes && d.type.isAppOfArity ``Eq 3 then
+      let hId := mkIdent d.userName
+      if ← tryTac s!"rw [{d.userName}]" `(tactic| rw [$hId:ident]) then return s!"rw [{d.userName}]"
+      if ← tryTac s!"rw [← {d.userName}]" `(tactic| rw [← $hId:ident]) then return s!"rw [← {d.userName}]"
   if allowGrind then
     let okGrind ← withOptions (fun o => maxHeartbeats.set o 40000) do
       tryTac "grind (splits := 1)" `(tactic| grind (splits := 1))

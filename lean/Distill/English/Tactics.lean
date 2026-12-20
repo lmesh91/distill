@@ -1078,10 +1078,12 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
                     | some ld => isDefEq ld.type expected
                     | none => pure false
                   if ok then
+                    let env ← getEnv
+                    let defTag := match d.type.getAppFn with
+                      | .const c _ => if c != ``Exists then s!"Unfold {(findByDecl? env c).map NameEntry.phrase |>.getD (toString c.eraseMacroScopes)} and choose" else "Choose"
+                      | _ => "Choose"
                     recordLeanTactic s!"have ⟨{xId.getId}, {hNm}⟩ := {d.userName}"
-                    recordImplicitDetail "unpack"
-                      s!"Choose a witness {xId.getId} from the existential assumption."
-                      s!"have ⟨{xId.getId}, {hNm}⟩ := {d.userName}"
+                    recordImplicitDetail "unpack" s!"{defTag} a witness {xId.getId} from the existential assumption." s!"have ⟨{xId.getId}, {hNm}⟩ := {d.userName}"
                     matched := true
                     break
                   else
@@ -1544,6 +1546,9 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
           restoreState saved
           evalTactic (← `(tactic| rw [← $rwId:ident]))
           recordLeanTactic s!"rw [← {dispName}]"
+      if !(← getGoals).isEmpty then
+        let sAssump ← saveState
+        try evalTactic (← `(tactic| assumption)); recordLeanTactic "assumption" catch _ => restoreState sAssump
     if c[3].getNumArgs >= 2 then
       elabClause c[3][1] prefixReason
   else if c.isOfKind ``dcCaseHeader then
