@@ -1,41 +1,62 @@
 import Lean
 
 /-!
-# Distill English Syntax (Scoped Compositional Grammar)
+# Distill English Syntax & Line/Block Framing Parser Boundary
 
 Defines Lean-native syntax categories for controlled mathematical English statements and
-proof tactics using an orthogonal, class-based compositional design:
+proof steps, separated from Lean's tactic parser by an explicit **line/block framing boundary**:
 
-1. **Minimal scoped reserved connectives** (`and`, `or`, `by`) stop Lean's greedy `term` parser
-   cleanly so `C ⊆ A and C ⊆ B` and `x ∈ A by the definition of subset` never parse as application.
-2. **Orthogonal construction classes**:
-   - `distill_adverb` / `distill_lead_adverb`: sentence adverbs and filler words (`clearly`,
-     `certainly`, `immediately`, `again`, `directly`, `automatically`, `unconditionally`, …),
-     all ignored uniformly in one shared slot.
-   - `distill_link_word`: premise-to-conclusion linking words (`so`, `hence`, `thus`, `gives`,
-     `yields`, `whence`, `implies`, `which means`, …), one shared slot across links and claims.
-   - `distill_paren`: inline parenthetical clauses (`(giving x ∈ A ∪ B)`, `(by reflexivity)`,
-     `(so x ∈ B ∪ A)`, `(which is assumed)`, `(which follows from A ⊆ B)`).
-   - `distill_case_header`: case and direction headers (`(⇒)`, `(⇐)`, `Case 1:`,
-     `Base case:`, `Inductive step:`, `For the reverse inclusion,`, `Conversely,`).
-   - `dcEitherCase`: `Either P, in which case ..., or Q, in which case ...`.
-   - Local lemmas (`for any [two] sets X and Y, ...`) and `Applying this ... to (A, B) gives ...`.
-3. **Grammar-derived parse error suggestions**: when a sentence fails to parse, `untilSentenceDotFn`
-   extracts supported forms directly from Lean's live `ParserDescr` grammar in `c.env`, names the
-   failing fragment, and suggests the closest forms without any hand-written suggestion table.
+1. `distillProofBlock` frames each proof line or multi-line block first (respecting indentation,
+   delimiter depth, comments, `·` bullets, `with`/`|` branches, and indented sections).
+2. Each framed unit is dispatched cleanly:
+   - `Remark:` / `Note:` → `dtRemark`
+   - Lean's `tacticSeq1Indented` on the bounded slice (with **zero** Distill parsers competing
+     inside Lean's `tactic` category and **zero** tactic priority tricks)
+   - Distill's English sentence parser (`distill_sent_body` + `.`) on the bounded slice
+   - Otherwise → `dtUnparseableLine` carrying `dsbError` with grammar-derived suggestions
+     (uniformly handling every unparseable line, including leading `;` and `|`).
 -/
 
 namespace Distill.English
 
 open Lean Parser
 
+/-! ## 1. Syntax Categories -/
+
+declare_syntax_cat distill_title_word (behavior := both)
+declare_syntax_cat distill_phrase_word (behavior := both)
+declare_syntax_cat distill_var_list
+declare_syntax_cat distill_fact_list (behavior := both)
+declare_syntax_cat distill_prop (behavior := both)
+declare_syntax_cat distill_reason
+declare_syntax_cat distill_stmt_line
+declare_syntax_cat distill_notation_clause (behavior := both)
+declare_syntax_cat distill_def_body
+declare_syntax_cat distill_field_decl
+declare_syntax_cat distill_ctor_decl
+
+declare_syntax_cat distill_adverb (behavior := both)
+declare_syntax_cat distill_lead_adverb (behavior := both)
+declare_syntax_cat distill_link_word (behavior := both)
+declare_syntax_cat distill_case_header (behavior := both)
+declare_syntax_cat distill_paren (behavior := both)
+declare_syntax_cat distill_discourse (behavior := both)
+declare_syntax_cat distill_let_tail (behavior := both)
+declare_syntax_cat distill_assume_mod
+declare_syntax_cat distill_clause (behavior := symbol)
+declare_syntax_cat distill_subclause (behavior := both)
+declare_syntax_cat distill_link (behavior := both)
+declare_syntax_cat distill_sent_body (behavior := both)
+declare_syntax_cat distill_sentence (behavior := both)
+declare_syntax_cat distill_proof_step
+
+/-! ## 2. Sentence Period & English Term Boundary Helpers -/
+
 /-- Strip a rightmost `Lean.Parser.Term.completion #[inner, dotAtom]` node (produced when Lean's
-`term` parser consumes a sentence-final `.` right after an identifier or projection), returning
-`(cleanSyntax, dotAtom)`. -/
+`term` parser consumes a sentence-final `.` right after an identifier or projection). -/
 partial def stripRightmostCompletion (stx : Syntax) : Option (Syntax × Syntax) :=
   match stx with
-  | .node _ `Lean.Parser.Term.completion #[inner, dotAtom] =>
-    some (inner, dotAtom)
+  | .node _ `Lean.Parser.Term.completion #[inner, dotAtom] => some (inner, dotAtom)
   | .node info `choice args =>
     let results := args.map stripRightmostCompletion
     if results.any (·.isSome) then
@@ -44,56 +65,67 @@ partial def stripRightmostCompletion (stx : Syntax) : Option (Syntax × Syntax) 
       some (.node info `choice cleaned, dotAtom)
     else none
   | .node info kind args =>
-    if args.isEmpty then none
-    else
-      let rec go (i : Nat) : Option (Syntax × Syntax) :=
-        match i with
-        | 0 => none
-        | k + 1 =>
-          let child := args[k]!
-          match child with
-          | .node _ `null #[] => go k
-          | _ =>
-            match stripRightmostCompletion child with
-            | some (cleanChild, dotAtom) =>
-              some (.node info kind (args.set! k cleanChild), dotAtom)
-            | none => none
-      go args.size
+    let rec go : Nat → Option (Syntax × Syntax)
+      | 0 => none
+      | k + 1 =>
+        match args[k]! with
+        | .node _ `null #[] => go k
+        | child =>
+          match stripRightmostCompletion child with
+          | some (cleanChild, dotAtom) => some (.node info kind (args.set! k cleanChild), dotAtom)
+          | none => none
+    go args.size
   | _ => none
 
-/-- Custom parser for sentence-final `.` that handles both ordinary `.` tokens and periods
-eagerly consumed into `Lean.Parser.Term.completion` at the end of a preceding `term`.
-Uses only `SyntaxStack.pop`/`push` so Lean's internal substack frame invariant is preserved. -/
+/-- Custom parser for sentence-final `.` that handles periods eagerly consumed into
+`Lean.Parser.Term.completion` at the end of a preceding `term`. -/
 def distillPeriodFn : ParserFn := fun c s =>
   let sDot := symbolFn "." c s
-  if !sDot.hasError then
-    sDot
+  if !sDot.hasError then sDot
   else
-    let rec popAndUnwrap (fuel : Nat) (st : SyntaxStack) (saved : List Syntax) :
-        Option (SyntaxStack × Syntax) :=
-      match fuel with
-      | 0 => none
-      | fuel' + 1 =>
+    let rec popAndUnwrap : Nat → SyntaxStack → List Syntax → Option (SyntaxStack × Syntax)
+      | 0, _, _ => none
+      | fuel + 1, st, saved =>
         if st.isEmpty then none
         else
           let top := st.back
           let st' := st.pop
           match top with
-          | .node _ `null #[] => popAndUnwrap fuel' st' (top :: saved)
+          | .node _ `null #[] => popAndUnwrap fuel st' (top :: saved)
           | _ =>
             match stripRightmostCompletion top with
             | some (clean, dotAtom) =>
-              let st'' := (clean :: saved).foldl (init := st') (·.push ·)
-              some (st'', dotAtom)
+              some ((clean :: saved).foldl (init := st') (·.push ·), dotAtom)
             | none => none
     match popAndUnwrap 4 s.stxStack [] with
     | some (st'', dotAtom) => { s with stxStack := st'' }.pushSyntax dotAtom
     | none => sDot
 
+def distillPeriod : Parser where
+  fn := distillPeriodFn
+  info := { firstTokens := .tokens ["."] }
+
+@[combinator_parenthesizer distillPeriod]
+def distillPeriod.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
+@[combinator_formatter distillPeriod]
+def distillPeriod.formatter : PrettyPrinter.Formatter := PrettyPrinter.Formatter.visitAtom Name.anonymous
+
+/-- English stop-words that must terminate a Lean `term` inside a Distill proposition. -/
+private def distillTermStopWords : Array String := #[
+  "and", "or", "by", "implies", "whenever", "holds", "belongs", "does",
+  "so", "hence", "thus", "therefore", "whence", "consequently",
+  "gives", "yields", "proves", "shows", "giving", "yielding", "proving", "showing",
+  "which", "from", "since", "because", "as", "then", "also", "still", "already",
+  "clearly", "certainly", "immediately", "directly", "obviously", "evidently",
+  "indeed", "likewise", "similarly", "symmetrically", "moreover", "furthermore",
+  "however", "plainly", "simply", "naturally", "trivially", "automatically",
+  "unconditionally", "precisely", "equivalently", "easily", "readily", "always"
+]
+
 /-- Find the byte position of the first sentence-ending `.` (followed by whitespace or EOF)
-at bracket-depth 0 starting from `startPos`, ignoring field projections like `h.1` or `MyNat.zero`. -/
+at bracket-depth 0 inside `[startPos, endPos)`, ignoring field projections like `h.1`. -/
 private partial def findSentenceDotPos (input : String) (startPos endPos : String.Pos.Raw) : String.Pos.Raw :=
-  let rec go (pos : String.Pos.Raw) (depth : Nat) (inStr : Bool) (esc : Bool) : String.Pos.Raw :=
+  let rec go (pos : String.Pos.Raw) (depth : Nat) (inStr esc : Bool) : String.Pos.Raw :=
     if pos < endPos then
       let ch := String.Pos.Raw.get input pos
       let nextPos := String.Pos.Raw.next input pos
@@ -102,28 +134,99 @@ private partial def findSentenceDotPos (input : String) (startPos endPos : Strin
         else if ch == '\\' then go nextPos depth true true
         else if ch == '"' then go nextPos depth false false
         else go nextPos depth true false
-      else if ch == '"' then
-        go nextPos depth true false
-      else if ch == '(' || ch == '{' || ch == '[' then
-        go nextPos (depth + 1) false false
-      else if ch == ')' || ch == '}' || ch == ']' then
-        go nextPos (depth - 1) false false
+      else if ch == '"' then go nextPos depth true false
+      else if ch == '(' || ch == '{' || ch == '[' || ch == '⟨' then go nextPos (depth + 1) false false
+      else if ch == ')' || ch == '}' || ch == ']' || ch == '⟩' then go nextPos (depth - 1) false false
       else if depth == 0 && ch == '.' then
-        let atEnd := nextPos ≥ endPos
-        let nextIsWs := if atEnd then true else
+        let nextIsWs := nextPos ≥ endPos ||
           let nc := String.Pos.Raw.get input nextPos
           nc == ' ' || nc == '\n' || nc == '\r' || nc == '\t'
         if nextIsWs then pos else go nextPos depth false false
-      else
-        go nextPos depth false false
-    else
-      endPos
+      else go nextPos depth false false
+    else endPos
   go startPos 0 false false
 
-/-! ### Grammar-Derived Parse Error Suggestions -/
+/-- Find the first bracket-depth-0 English stop-word boundary after `startPos` so Lean's `term`
+parser cannot consume `A and B` or `x ∈ A by the definition of subset` as function application. -/
+private partial def findTermBoundary (input : String) (startPos endPos : String.Pos.Raw) : String.Pos.Raw :=
+  let rec go (pos : String.Pos.Raw) (depth : Nat) (inStr esc : Bool) : String.Pos.Raw :=
+    if pos ≥ endPos then endPos
+    else
+      let ch := String.Pos.Raw.get input pos
+      let nextPos := String.Pos.Raw.next input pos
+      if inStr then
+        if esc then go nextPos depth true false
+        else if ch == '\\' then go nextPos depth true true
+        else if ch == '"' then go nextPos depth false false
+        else go nextPos depth true false
+      else if ch == '"' then go nextPos depth true false
+      else if ch == '(' && depth == 0 && pos > startPos then
+        let prevWs :=
+          let pc := String.Pos.Raw.get input (String.Pos.Raw.prev input pos)
+          pc == ' ' || pc == '\t' || pc == '\n' || pc == '\r'
+        let isDistillParen := prevWs && Id.run do
+          let mut q := nextPos
+          while q < endPos && (String.Pos.Raw.get input q == ' ' || String.Pos.Raw.get input q == '\t') do
+            q := String.Pos.Raw.next input q
+          let wStart := q
+          while q < endPos do
+            let wc := String.Pos.Raw.get input q
+            if wc.isAlphanum || wc == '_' then q := String.Pos.Raw.next input q else break
+          let w := String.Pos.Raw.extract input wStart q
+          return w == "by" || w == "since" || w == "as" || w == "because" || w == "from" ||
+                 w == "which" || w == "so" || w == "hence" || w == "thus" || w == "therefore" ||
+                 w == "whence" || w == "giving" || w == "yielding" || w == "proving" || w == "showing"
+        if isDistillParen then pos else go nextPos (depth + 1) false false
+      else if ch == '(' || ch == '{' || ch == '[' || ch == '⟨' then go nextPos (depth + 1) false false
+      else if ch == ')' || ch == '}' || ch == ']' || ch == '⟩' then
+        if depth == 0 then pos else go nextPos (depth - 1) false false
+      else if depth == 0 && ch == ';' then
+        if pos > startPos then pos else go nextPos depth false false
+      else if depth == 0 && ch.isAlpha then
+        let prevWs := pos ≤ startPos ||
+          let pc := String.Pos.Raw.get input (String.Pos.Raw.prev input pos)
+          pc == ' ' || pc == '\t' || pc == '\n' || pc == '\r'
+        let wEnd := Id.run do
+          let mut q := nextPos
+          while q < endPos do
+            let wc := String.Pos.Raw.get input q
+            if wc.isAlphanum || wc == '_' then q := String.Pos.Raw.next input q else break
+          return q
+        let w := String.Pos.Raw.extract input pos wEnd
+        if prevWs && pos > startPos && distillTermStopWords.contains w then pos
+        else go wEnd depth false false
+      else go nextPos depth false false
+  go startPos 0 false false
 
-/-- Human-readable supported English sentence forms for parse error suggestions. -/
-private def collectGrammarForms (_env : Environment) : Array (String × String) := #[
+/-- Term parser bounded to the next English connective/stop-word at bracket-depth 0. -/
+def distillTermFn : ParserFn := fun c s =>
+  let bound := findTermBoundary c.inputString s.pos c.endPos
+  let sOut :=
+    if h : bound ≤ c.endPos then
+      let cB := c.setEndPos bound (Nat.le_trans h c.endPos_valid)
+      termParser.fn cB s
+    else termParser.fn c s
+  if sOut.hasError then sOut else whitespace c sOut
+
+def distillTerm : Parser where
+  fn := distillTermFn
+  info := { firstTokens := .unknown }
+
+@[combinator_parenthesizer distillTerm]
+def distillTerm.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
+@[combinator_formatter distillTerm]
+def distillTerm.formatter : PrettyPrinter.Formatter := PrettyPrinter.Formatter.visitAtom Name.anonymous
+
+/-- Textbook function-application notation `P(x)` (no space before `(`) inside `Distill.English`. -/
+scoped syntax:max (name := fnAppNoSpace) ident noWs "(" term,* ")" : term
+macro_rules
+  | `($f:ident($args:term,*)) => do
+    let argsArr := args.getElems
+    if argsArr.isEmpty then `($f ()) else `($f $argsArr*)
+
+/-! ## 3. Grammar-Derived Parse Error Suggestions -/
+
+private def supportedSentenceForms : Array (String × String) := #[
   ("let", "Let x ∈ A."),
   ("suppose", "Suppose that P."),
   ("assume", "Assume that P."),
@@ -139,224 +242,64 @@ private def collectGrammarForms (_env : Environment) : Array (String × String) 
   ("it", "It suffices to show that P.")
 ]
 
-/-- Simple character-overlap + prefix similarity score (higher = closer) between a failing token
-and a grammar-generated form. -/
-private def formSimilarity (badTok : String) (firstWord : String) (form : String) : Nat :=
+private def formSimilarity (badTok firstWord form : String) : Nat :=
   let b := badTok.toLower.trimAscii.toString
   let f := form.toLower
   if b.isEmpty then 0
   else if firstWord == b then 100
   else if firstWord.startsWith b || b.startsWith firstWord then 60
   else if (f.splitOn b).length > 1 then 40
-  else
-    let bChars := b.toList
-    let wChars := firstWord.toList
-    let shared := bChars.filter (wChars.contains ·) |>.length
-    shared * 4
+  else (b.toList.filter (firstWord.toList.contains ·)).length * 4
 
-/-- Extract the failing word/fragment starting at `pos` inside `[startPos, endPos)`. -/
 private def extractFailingFragment (input : String) (pos endPos : String.Pos.Raw) : String := Id.run do
   let mut p := pos
-  -- Skip leading whitespace
   while p < endPos do
     let ch := String.Pos.Raw.get input p
-    if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' then
-      p := String.Pos.Raw.next input p
-    else
-      break
-  let start := p
-  let mut count := 0
-  while p < endPos && count < 28 do
-    let ch := String.Pos.Raw.get input p
+    if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' then p := String.Pos.Raw.next input p
+    else break
+  let mut q := p
+  let mut words : Nat := 0
+  let mut inWord := false
+  while q < endPos && (q.byteIdx - p.byteIdx) < 32 do
+    let ch := String.Pos.Raw.get input q
     if ch == '\n' || ch == '\r' then break
-    p := String.Pos.Raw.next input p
-    count := count + 1
-  let raw := (String.Pos.Raw.extract input start p).trimAscii.toString
-  if raw.isEmpty then "<end of sentence>" else raw
+    if ch == ' ' || ch == '\t' then
+      if inWord then
+        words := words + 1
+        inWord := false
+        if words >= 3 then break
+    else inWord := true
+    q := String.Pos.Raw.next input q
+  let s := (String.Pos.Raw.extract input p q).trimAscii.toString
+  if s.isEmpty then "<end of line>" else s
 
-/-- Suggest up to 3 closest grammar-generated forms from `env` for a failing fragment. -/
-private def suggestClosestForms (env : Environment) (fragment : String) : Array String := Id.run do
-  let badTok := (fragment.splitOn " ").headD ""
-  let forms := collectGrammarForms env
-  let scored := forms.map fun (fw, rendered) => (formSimilarity badTok fw rendered, rendered)
-  let sorted := scored.qsort fun a b => if a.1 != b.1 then a.1 > b.1 else a.2 < b.2
-  let mut uniq : Array String := #[]
-  for (_, r) in sorted do
-    if !uniq.contains r then
-      uniq := uniq.push r
-      if uniq.size >= 3 then break
-  uniq
+private def suggestClosestForms (frag : String) : Array String := Id.run do
+  let badTok := (frag.splitOn " ").headD frag
+  let scored := supportedSentenceForms.map fun (fw, form) => (formSimilarity badTok fw form, form)
+  let sorted := scored.qsort fun a b => a.1 > b.1
+  let mut out : Array String := #[]
+  for (_, form) in sorted do
+    if out.size >= 3 then break
+    if !out.contains form then out := out.push form
+  return out
 
-/-- Build a recovery `dsbError` syntax node spanning `[startPos, dotPos)` carrying a
-grammar-derived parse error message so elaboration logs the error and continues to later sentences. -/
-private def mkParseErrorNode (startPos dotPos : String.Pos.Raw) (msg : String)
+private def formatParseErrorMsg (input : String) (errPos endPos : String.Pos.Raw)
+    (unexpected? : Option String := none) : String :=
+  let frag := extractFailingFragment input errPos endPos
+  let sugs := suggestClosestForms frag
+  let sugPart :=
+    if sugs.isEmpty then ""
+    else "; closest supported forms: " ++ String.intercalate " | " (sugs.toList.map fun x => s!"`{x}`")
+  match unexpected? with
+  | some u => if !u.isEmpty then s!"{u}: parse error near '{frag}'{sugPart}" else s!"parse error near '{frag}'{sugPart}"
+  | none => s!"parse error near '{frag}'{sugPart}"
+
+private def mkParseErrorNode (startPos stopPos : String.Pos.Raw) (msg : String)
     (leading : Substring.Raw := "".toRawSubstring) (trailing : Substring.Raw := "".toRawSubstring) : Syntax :=
-  let info := SourceInfo.original leading startPos trailing dotPos
+  let info := SourceInfo.original leading startPos trailing stopPos
   Syntax.node info `Distill.English.dsbError #[Syntax.mkStrLit msg (info := info)]
 
-/-- Run parser `p` bounded to the current sentence (stopping right before the sentence-ending `.`
-at bracket-depth 0) so Lean's `term` parser cannot consume `. NextSentence` as a field projection.
-When parsing fails inside a `.`-terminated sentence, recovers into a `dsbError` node carrying the
-failing fragment and closest supported forms extracted live from `c.env`, advancing to `dotPos`
-so subsequent sentences still parse and elaborate against the current proof state. -/
-def untilSentenceDotFn (p : ParserFn) : ParserFn := fun c s =>
-  let startPos := s.pos
-  let dotPos := findSentenceDotPos c.inputString startPos c.endPos
-  let sOut :=
-    if h : dotPos ≤ c.endPos then
-      let cBounded := c.setEndPos dotPos (Nat.le_trans h c.endPos_valid)
-      p cBounded s
-    else
-      p c s
-  -- Check if parsing failed OR left unconsumed non-whitespace tokens before the sentence dot
-  let trailingUnconsumed : Bool := Id.run do
-    if sOut.hasError || dotPos ≥ c.endPos then return false
-    let mut q := sOut.pos
-    while q < dotPos do
-      let ch := String.Pos.Raw.get c.inputString q
-      if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' then
-        q := String.Pos.Raw.next c.inputString q
-      else
-        return true
-    return false
-  if sOut.hasError || trailingUnconsumed then
-    let errPos := if sOut.hasError then sOut.pos else sOut.pos
-    let frag := extractFailingFragment c.inputString errPos dotPos
-    let suggestions := suggestClosestForms c.env frag
-    let sugPart :=
-      if suggestions.isEmpty then ""
-      else
-        let sugStr := String.intercalate " | " (suggestions.toList.map (fun x => s!"`{x}`"))
-        s!"; closest supported forms: {sugStr}"
-    let baseMsg :=
-      match sOut.errorMsg with
-      | some err =>
-        if !err.unexpected.isEmpty then s!"{err.unexpected}: parse error near '{frag}'{sugPart}"
-        else s!"parse error near '{frag}'{sugPart}"
-      | none => s!"parse error near '{frag}'{sugPart}"
-    if dotPos < c.endPos && dotPos > startPos then
-      -- Recover cleanly at the sentence boundary so later sentences continue parsing
-      let sRec := s.restore s.stxStack.size dotPos
-      sRec.pushSyntax (mkParseErrorNode startPos dotPos baseMsg)
-    else
-      match sOut.errorMsg with
-      | some err =>
-        { sOut with errorMsg := some { err with expected := err.expected ++ [baseMsg] } }
-      | none => sOut
-  else
-    sOut
-
-/-- Prose parenthetical starters that never begin a Lean function-application argument. -/
-private def proseParenStarters : Array String := #[
-  "by", "giving", "yielding", "showing", "proving", "which", "since", "because",
-  "as", "from", "so", "hence", "thus", "therefore", "whence", "consequently",
-  "using", "applying", "clearly", "certainly", "immediately", "note", "recall",
-  "see", "cf", "i.e.", "e.g."
-]
-
-/-- Scan forward from `startPos` up to `endPos` at bracket depth 0 to find the start of
-a prose parenthetical like `(by ...)`, `(giving ...)`, or `(which ...)` so Lean's `term`
-parser does not misparse it as a function application `A (by ...)`. -/
-private def findProseParenPos (input : String) (startPos endPos : String.Pos.Raw) : String.Pos.Raw := Id.run do
-  let mut pos := startPos
-  let mut depth : Nat := 0
-  let mut inStr : Bool := false
-  let mut escaped : Bool := false
-  while pos < endPos do
-    let ch := String.Pos.Raw.get input pos
-    if inStr then
-      if escaped then escaped := false
-      else if ch == '\\' then escaped := true
-      else if ch == '"' then inStr := false
-    else
-      if ch == '"' then inStr := true
-      else if ch == '(' && depth == 0 && pos > startPos then
-        -- Peek at the first word after `(`
-        let mut q := String.Pos.Raw.next input pos
-        while q < endPos do
-          let c := String.Pos.Raw.get input q
-          if c == ' ' || c == '	' then q := String.Pos.Raw.next input q else break
-        let wStart := q
-        while q < endPos do
-          let c := String.Pos.Raw.get input q
-          if c.isAlphanum || c == '.' then q := String.Pos.Raw.next input q else break
-        let word := (String.Pos.Raw.extract input wStart q).toLower
-        if proseParenStarters.contains word then
-          return pos
-        depth := depth + 1
-      else if ch == '(' || ch == '[' || ch == '{' then depth := depth + 1
-      else if ch == ')' || ch == ']' || ch == '}' then
-        if depth > 0 then depth := depth - 1
-    pos := String.Pos.Raw.next input pos
-  return endPos
-
-/-- Parse a Lean `term` bounded before any trailing prose parenthetical `(by ...)`, `(giving ...)`, etc. -/
-def distillTermFn : ParserFn := fun c s =>
-  let stopPos := findProseParenPos c.inputString s.pos c.endPos
-  if h : stopPos ≤ c.endPos then
-    let cBounded := c.setEndPos stopPos (Nat.le_trans h c.endPos_valid)
-    (categoryParser `term 0).fn cBounded s
-  else
-    (categoryParser `term 0).fn c s
-
-def distillTerm : Parser where
-  fn := distillTermFn
-  info := { firstTokens := .unknown }
-
-@[combinator_parenthesizer distillTerm]
-def distillTerm.parenthesizer : PrettyPrinter.Parenthesizer :=
-  PrettyPrinter.Parenthesizer.visitToken
-
-@[combinator_formatter distillTerm]
-def distillTerm.formatter : PrettyPrinter.Formatter :=
-  PrettyPrinter.Formatter.visitAtom Name.anonymous
-
-/-- Sentence-final period parser (`.`), compatible with trailing `term` expressions. -/
-def distillPeriod : Parser where
-  fn := distillPeriodFn
-  info := { firstTokens := .unknown }
-
-@[combinator_parenthesizer distillPeriod]
-def distillPeriod.parenthesizer : PrettyPrinter.Parenthesizer :=
-  PrettyPrinter.Parenthesizer.visitToken
-
-@[combinator_formatter distillPeriod]
-def distillPeriod.formatter : PrettyPrinter.Formatter :=
-  PrettyPrinter.Formatter.visitAtom Name.anonymous
-
-/-- Textbook function-application notation `P(x)` (no space before `(`) inside `Distill.English`. -/
-scoped syntax:max ident noWs "(" term ")" : term
-macro_rules
-  | `($f:ident($x:term)) => `($f $x)
-
-/-! ## Syntax Categories -/
-
-declare_syntax_cat distill_title_word
-declare_syntax_cat distill_phrase_word
-declare_syntax_cat distill_var_list
-declare_syntax_cat distill_adverb (behavior := both)
-declare_syntax_cat distill_lead_adverb (behavior := both)
-declare_syntax_cat distill_link_word (behavior := both)
-declare_syntax_cat distill_case_header (behavior := both)
-declare_syntax_cat distill_paren (behavior := both)
-declare_syntax_cat distill_prop (behavior := both)
-declare_syntax_cat distill_fact_list (behavior := both)
-declare_syntax_cat distill_reason
-declare_syntax_cat distill_stmt_line
-declare_syntax_cat distill_notation_clause (behavior := both)
-declare_syntax_cat distill_def_body
-declare_syntax_cat distill_field_decl
-declare_syntax_cat distill_ctor_decl
-declare_syntax_cat distill_discourse (behavior := both)
-declare_syntax_cat distill_let_tail (behavior := both)
-declare_syntax_cat distill_assume_mod
-declare_syntax_cat distill_clause (behavior := symbol)
-declare_syntax_cat distill_subclause (behavior := both)
-declare_syntax_cat distill_link (behavior := both)
-declare_syntax_cat distill_sent_body (behavior := both)
-declare_syntax_cat distill_sentence (behavior := both)
-
-/-! ## 1. Registry Vocabulary Tokens & Shared Construction Classes -/
+/-! ## 4. Controlled English Surface Grammar (Supported Set Only) -/
 
 scoped syntax (name := dtwWord)
   (atomic(ident noWs "-" noWs ident) <|> ident <|> &"of" <|> &"the" <|> &"a" <|> &"an" <|> "and" <|> "or"
@@ -369,7 +312,6 @@ scoped syntax (name := dpwWord)
    <|> "and" <|> "or" <|> "for" <|> "by" <|> "in" <|> "with" <|> "from" <|> "to"
    <|> "if" <|> "then" <|> "notation" <|> "inductive" <|> "mutual") : distill_phrase_word
 
--- Class A: Sentence adverbs & filler words (one shared slot, all ignored uniformly)
 scoped syntax (name := daWord)
   (&"certainly" <|> &"clearly" <|> &"immediately" <|> &"again" <|> &"directly"
    <|> &"automatically" <|> &"evidently" <|> &"obviously" <|> &"indeed"
@@ -391,7 +333,6 @@ scoped syntax (name := dlaWord)
    <|> &"Naturally" <|> &"Precisely" <|> &"Equivalently"
    <|> atomic(&"In " &"particular")) : distill_lead_adverb
 
--- Class B: Premise-to-conclusion linking words (one shared slot across links and claims)
 scoped syntax (name := dlwSimple)
   (&"so" <|> &"hence" <|> &"thus" <|> &"therefore" <|> &"whence" <|> &"consequently"
    <|> &"gives" <|> &"yields" <|> &"implies" <|> &"proves" <|> &"shows"
@@ -404,7 +345,6 @@ scoped syntax (name := dlwFromWhich)
   atomic("from " &"which " ((&"we " distill_adverb* (&"have" <|> &"get" <|> &"obtain" <|> &"conclude" <|> &"deduce" <|> &"see"))
     <|> (&"it " &"follows")) (&" that")?) : distill_link_word
 
--- Class C: Case & direction headers (one shared slot in discourse)
 scoped syntax (name := dchIffDir)
   atomic("(" ("⇒" <|> "⇐") ")") (":")? : distill_case_header
 
@@ -415,23 +355,15 @@ scoped syntax (name := dchDir)
 scoped syntax (name := dchConverse)
   atomic((&"For " &"the " (&"converse" <|> &"second" <|> &"first")) <|> &"Conversely") (":" <|> ", ") : distill_case_header
 
--- Class D: Parenthetical clauses inside a sentence
-scoped syntax (name := dparenReason)
-  atomic("(" distill_reason ")") : distill_paren
-
-scoped syntax (name := dparenLink)
-  atomic("(" distill_link_word distill_adverb* distill_subclause ")") : distill_paren
-
+scoped syntax (name := dparenReason) atomic("(" distill_reason ")") : distill_paren
+scoped syntax (name := dparenLink) atomic("(" distill_link_word distill_adverb* distill_subclause ")") : distill_paren
 scoped syntax (name := dparenWhich)
   atomic("(" &"which " ((&"is " (&"assumed" <|> &"given" <|> &"immediate"))
     <|> (&"holds" (distill_reason)?)
     <|> (&"follows " "from " distill_fact_list)) ")") : distill_paren
+scoped syntax (name := dparenClause) atomic("(" distill_clause ")") : distill_paren
 
-scoped syntax (name := dparenClause)
-  atomic("(" distill_clause ")") : distill_paren
-
-/-! ## 2. Variable Lists & Fact Lists -/
-
+-- Variable & fact lists
 scoped syntax (name := dvlMore)
   ident (atomic(", " "and ") <|> " and "
     <|> atomic(", " lookahead(ident (", " <|> " and " <|> " : " <|> " ∈ " <|> &" be "))))
@@ -439,16 +371,14 @@ scoped syntax (name := dvlMore)
 scoped syntax (name := dvlSingle) ident : distill_var_list
 
 scoped syntax (name := dflCons)
-  atomic(term (" holds")?
-    (atomic(", " "and " notFollowedBy(&"therefore" <|> &"thus" <|> &"hence" <|> &"so" <|> &"let" <|> &"pick" <|> &"take" <|> &"choose" <|> &"fix" <|> &"suppose" <|> &"assume"))
-     <|> " and "
-     <|> " with "
-     <|> atomic(", " lookahead(term ", "))))
+  atomic(distillTerm (" holds")?
+    (atomic(", " "and " notFollowedBy(&"therefore" <|> &"thus" <|> &"hence" <|> &"so" <|> &"let" <|> &"take" <|> &"fix" <|> &"suppose" <|> &"assume"))
+     <|> " and " <|> " with "
+     <|> atomic(", " lookahead(distillTerm ", "))))
   distill_fact_list : distill_fact_list
-scoped syntax (name := dflSingle) (priority := low) term (" holds")? : distill_fact_list
+scoped syntax (name := dflSingle) (priority := low) distillTerm (" holds")? : distill_fact_list
 
-/-! ## 3. Propositions -/
-
+-- Propositions
 scoped syntax (name := dpIf) "if " distill_prop ", " ("then ")? distill_prop : distill_prop
 scoped syntax (name := dpForEveryTyped) (priority := high)
   "for " atomic((&"every " <|> &"all " <|> &"any ") (&"two " <|> &"three ")? ident distill_var_list ", ")
@@ -459,153 +389,54 @@ scoped syntax (name := dpForEvery) (priority := high)
 scoped syntax (name := dpExists)
   atomic(&"there " "exists ") (&"an " <|> &"some " <|> &"a ")? (&"element ")? ident
   &"such " &"that " distill_prop : distill_prop
-scoped syntax (name := dpImplies)
-  atomic(distillTerm " implies ") distill_prop : distill_prop
-scoped syntax (name := dpWhenever)
-  atomic(distillTerm " whenever ") distill_prop : distill_prop
+scoped syntax (name := dpImplies) atomic(distillTerm " implies ") distill_prop : distill_prop
+scoped syntax (name := dpWhenever) atomic(distillTerm " whenever ") distill_prop : distill_prop
 scoped syntax (name := dpAnd)
   atomic(distillTerm (distill_paren)? (" holds")? (atomic(" and " &"that ") <|> " and ") notFollowedBy(&"therefore" <|> &"thus" <|> &"hence" <|> &"so"))
   distill_prop : distill_prop
-scoped syntax (name := dpOr)
-  (&"either ")? atomic(distillTerm (distill_paren)? " or ") distill_prop : distill_prop
-scoped syntax (name := dpBothAnd)
-  &"both " distillTerm (distill_paren)? (atomic(" and " &"that ") <|> " and ") distill_prop : distill_prop
-scoped syntax (name := dpBelongs)
-  atomic(term:max (&" belongs " "to " <|> " in ")) term : distill_prop
-scoped syntax (name := dpNotBelongs)
-  atomic(term:max &" does " &"not " &"belong " "to ") term : distill_prop
+scoped syntax (name := dpOr) (&"either ")? atomic(distillTerm (distill_paren)? " or ") distill_prop : distill_prop
+scoped syntax (name := dpBothAnd) &"both " distillTerm (distill_paren)? (atomic(" and " &"that ") <|> " and ") distill_prop : distill_prop
+scoped syntax (name := dpBelongs) atomic(term:max (&" belongs " "to " <|> " in ")) term : distill_prop
+scoped syntax (name := dpNotBelongs) atomic(term:max &" does " &"not " &"belong " "to ") term : distill_prop
 scoped syntax (name := dpExistsIn)
   atomic(&"there " "exists ") (&"an " <|> &"some " <|> &"a ")? (&"element ")? ident (" ∈ " <|> " in ") term
   (&" such " &"that " distill_prop)? : distill_prop
 scoped syntax (name := dpExistsBelongs)
   atomic(&"there " "exists ") (&"an " <|> &"some " <|> &"a ")? &"element " &"belonging " "to " term : distill_prop
-scoped syntax (name := dpAndChain)
-  atomic(distillTerm ", " distillTerm ", " "and ") distill_prop : distill_prop
+scoped syntax (name := dpAndChain) atomic(distillTerm ", " distillTerm ", " "and ") distill_prop : distill_prop
 scoped syntax (name := dpTerm) (priority := low) distillTerm (" holds")? : distill_prop
 
-/-! ## 4. Justifications -/
+-- Justifications
+scoped syntax (name := drBy) "by " ((&"the ")? &"definition " &"of ")? distill_phrase_word+ : distill_reason
 
-scoped syntax (name := drBy)
-  "by " ((&"the ")? &"definition " &"of ")? distill_phrase_word+ : distill_reason
-
-/-! ## 5. Statement Lines & `distill theorem` Command -/
-
-scoped syntax (name := dsLetType)
-  "Let " distill_var_list &" be " (&"a " <|> &"an ")? distill_title_word+ distillPeriod : distill_stmt_line
-scoped syntax (name := dsLetTyped)
-  "Let " distill_var_list " : " term distillPeriod : distill_stmt_line
-scoped syntax (name := dsSuppose)
-  ("Suppose " <|> "Assume ") (&"that ")? distill_fact_list distillPeriod : distill_stmt_line
-scoped syntax (name := dsThen)
-  "Then " distill_prop distillPeriod : distill_stmt_line
-
-scoped syntax (name := dncInfix)
-  "notation " str (" with " &"precedence " num)? (" in " &"LaTeX " str)? : distill_notation_clause
-scoped syntax (name := dncPrefix)
-  &"prefix " "notation " str (" with " &"precedence " num)? (" in " &"LaTeX " str)? : distill_notation_clause
-scoped syntax (name := dncPostfix)
-  &"postfix " "notation " str (" with " &"precedence " num)? (" in " &"LaTeX " str)? : distill_notation_clause
-scoped syntax (name := dncConst)
-  &"symbol " str (" in " &"LaTeX " str)? : distill_notation_clause
-scoped syntax (name := dncLatexOnly)
-  &"LaTeX " str : distill_notation_clause
-
-scoped syntax (name := ddbTerm) " := " term : distill_def_body
-scoped syntax (name := ddbDefinedAs) &"Defined " &"as " term distillPeriod : distill_def_body
-scoped syntax (name := ddbWhere) " where " (ident ident* " := " term)+ : distill_def_body
-scoped syntax (name := ddbMatch) ("| " sepBy1(term, ", ") " => " term)+ : distill_def_body
-
-scoped syntax (name := dfdField) withPosition(ident " : " (colGt term)) : distill_field_decl
-scoped syntax (name := dcdCtor) "| " ident bracketedBinder* (" : " term)? distill_notation_clause* : distill_ctor_decl
-
-scoped syntax (name := distillTheoremCmd)
-  "distill " "theorem " distill_title_word+
-  distill_stmt_line+
-  "proof"
-  Lean.Parser.Tactic.tacticSeq : command
-
-scoped syntax (name := distillLemmaCmd)
-  "distill " "lemma " distill_title_word+
-  distill_stmt_line+
-  "proof"
-  Lean.Parser.Tactic.tacticSeq : command
-
-scoped syntax (name := distillExampleCmd)
-  "distill " "example"
-  distill_stmt_line+
-  "proof"
-  Lean.Parser.Tactic.tacticSeq : command
-
-scoped syntax (name := distillDefCmd)
-  "distill " "def " distill_title_word+
-  bracketedBinder*
-  distill_stmt_line*
-  distill_notation_clause*
-  (" : " term)?
-  distill_notation_clause*
-  distill_def_body
-  distill_notation_clause* : command
-
-scoped syntax (name := distillStructureCmd)
-  "distill " "structure " distill_title_word+
-  bracketedBinder*
-  distill_stmt_line*
-  distill_notation_clause*
-  " where " distill_field_decl+ : command
-
-scoped syntax (name := distillInductiveCmd)
-  "distill " "inductive " distill_title_word+
-  bracketedBinder*
-  distill_stmt_line*
-  (" : " term)?
-  (" where ")?
-  distill_ctor_decl+ : command
-
-/-! ## 6. Discourse & Justification Prefixes -/
-
-scoped syntax (name := ddCaseHeader)
-  distill_case_header : distill_discourse
-
-scoped syntax (name := ddAdverb)
-  distill_lead_adverb (", ")? : distill_discourse
-
-scoped syntax (name := ddToShow)
-  &"To " (&"show " <|> &"prove ") (distill_prop <|> distill_phrase_word+) (", ")? : distill_discourse
-
+-- Discourse prefixes
+scoped syntax (name := ddCaseHeader) distill_case_header : distill_discourse
+scoped syntax (name := ddAdverb) distill_lead_adverb (", ")? : distill_discourse
+scoped syntax (name := ddToShow) &"To " (&"show " <|> &"prove ") (distill_prop <|> distill_phrase_word+) (", ")? : distill_discourse
 scoped syntax (name := ddByReason)
   atomic((&"By " <|> "by " <|> &"Using " <|> &"using " <|> &"Applying " <|> &"applying " <|> &"Unfolding " <|> &"unfolding ")
   notFollowedBy(&"reflexivity" <|> &"induction" <|> &"this " <|> &"contradiction" <|> &"cases" <|> &"case " <|> &"rewriting"))
   ((&"the ")? &"definition " &"of ")? distill_phrase_word+ (", ")? : distill_discourse
 
-/-! ## 7. Compositional Core Clauses -/
-
--- Typed / witness / element tails for `dcLetVar`
+-- Core clauses (supported set only)
 scoped syntax (name := dltTyped) " : " term : distill_let_tail
-scoped syntax (name := dltElement)
-  &" be " (&"an " <|> &"any ")? (&"arbitrary " <|> &"any ")? &"element" (&" of " term)? : distill_let_tail
-
--- Assumption modifiers for `dcAssume`
+scoped syntax (name := dltElement) &" be " (&"an " <|> &"any ")? (&"arbitrary " <|> &"any ")? &"element" (&" of " term)? : distill_let_tail
 scoped syntax (name := damFirst) &"first " : distill_assume_mod
 
--- (a) Introduce: `Let x ∈ C`, `Let x`, `Let x : T`, `Let x be an arbitrary element [of A]`
 scoped syntax (name := dcLetMem)
-  (&"Let " <|> &"let " <|> &"Take " <|> &"take "
-   <|> &"Fix " <|> &"fix " <|> &"Consider " <|> &"consider ")
+  (&"Let " <|> &"let " <|> &"Take " <|> &"take " <|> &"Fix " <|> &"fix " <|> &"Consider " <|> &"consider ")
   ((&"an " <|> &"any ")? (&"arbitrary " <|> &"any ")? (&"element ")?)?
   ident (" ∈ " <|> " in ") term : distill_clause
 
 scoped syntax (name := dcLetVar)
-  (&"Let " <|> &"let " <|> &"Take " <|> &"take "
-   <|> &"Fix " <|> &"fix " <|> &"Consider " <|> &"consider ")
+  (&"Let " <|> &"let " <|> &"Take " <|> &"take " <|> &"Fix " <|> &"fix " <|> &"Consider " <|> &"consider ")
   ((&"an " <|> &"any ")? (&"arbitrary " <|> &"any ")? (&"element ")?)?
   ident (distill_let_tail)? : distill_clause
 
--- (b) Assume: `Suppose [first | for contradiction] [that] P` / `Assume [that] P`
 scoped syntax (name := dcAssume)
   (&"Suppose " <|> &"suppose " <|> &"Assume " <|> &"assume ") (distill_assume_mod)? distill_adverb* (&"that ")?
   distill_prop : distill_clause
 
--- (c) Reduce goal / split: `It suffices to show [that] P`, `We show/prove/apply <target>`
 scoped syntax (name := dcSuffices)
   (&"It " <|> &"it ") &"suffices " "to " (&"show " <|> &"prove " <|> &"establish ") (&"that ")?
   distill_prop (distill_paren)* : distill_clause
@@ -619,14 +450,12 @@ scoped syntax (name := dcSplitGoal)
   (&"We " <|> &"we ") distill_adverb* (&"show " <|> &"prove " <|> &"establish " <|> &"check " <|> &"apply ")
   (atomic(term " and " term) <|> distill_phrase_word+) : distill_clause
 
--- (e) Local lemma application: `Applying this [inclusion/lemma/result] to (A, B) gives P`
 scoped syntax (name := dcApplyLocal)
   (&"Applying " <|> &"applying ") (&"this " <|> &"the ")
   (&"inclusion " <|> &"lemma " <|> &"result " <|> &"fact " <|> &"claim ")?
   "to " (atomic("(" sepBy1(term, ", ") ")") <|> sepBy1(term, " and "))
   distill_link_word distill_adverb* distill_prop (distill_paren)* : distill_clause
 
--- (f) Justified forward claim: `Because/Since/From/Combining <facts>, [verb/link] <prop> [<reason>]`
 scoped syntax (name := dcClaim)
   (&"Because " <|> &"because " <|> &"Since " <|> &"since " <|> &"As " <|> &"as "
    <|> atomic(&"Given " (&"that ")?) <|> atomic(&"given " (&"that ")?)
@@ -640,7 +469,6 @@ scoped syntax (name := dcClaim)
    <|> ((&"this " <|> &"it ")? distill_link_word))?
   distill_adverb* distill_prop distill_adverb* (distill_reason)? (distill_paren)* : distill_clause
 
--- (g) Concluding / forward claim / local lemma statement
 scoped syntax (name := dcSinceArb)
   (&"Since " <|> &"Because " <|> &"As " <|> atomic(&"Given " (&"that ")?)) ident &"was " &"arbitrary" ", "
   ("we " distill_adverb* (&"conclude " <|> &"have ") (&"that ")?)? distill_prop (distill_paren)* : distill_clause
@@ -656,16 +484,11 @@ scoped syntax (name := dcConclude)
           (&"have " <|> &"conclude " <|> &"obtain " <|> &"get ") (&"that ")?)) (", ")?)
   distill_adverb* distill_prop distill_adverb* (distill_reason)? (distill_paren)* : distill_clause
 
-scoped syntax (name := dcDone)
-  (&"We " <|> &"we ") &"are " &"done" : distill_clause
+scoped syntax (name := dcDone) (&"We " <|> &"we ") &"are " &"done" : distill_clause
+scoped syntax (name := dcGap) (&"Proof " <|> &"proof ") &"omitted" : distill_clause
 
-scoped syntax (name := dcGap)
-  (&"Proof " <|> &"proof ") &"omitted" : distill_clause
-
-/-! ## 8. Subclauses & Shared Link Connectives -/
-
+-- Subclauses, linkers, and sentences
 scoped syntax (name := dscClause) distill_clause : distill_subclause
--- Justified `(priority := low)`: structured clauses take precedence over a bare `term`.
 scoped syntax (name := dscBareClaim) (priority := low)
   notFollowedBy(&"Contradiction")
   distill_adverb* distill_prop distill_adverb* (distill_reason)? (distill_paren)* : distill_subclause
@@ -673,274 +496,464 @@ scoped syntax (name := dscBareClaim) (priority := low)
 scoped syntax (name := dlSemi) "; " distill_adverb* : distill_link
 scoped syntax (name := dlColon) ": " distill_adverb* : distill_link
 scoped syntax (name := dlConseq) atomic((", ")? distill_link_word distill_adverb*) : distill_link
-scoped syntax (name := dlAnd)
-  atomic((", ")? "and " (distill_link_word)? distill_adverb*) : distill_link
+scoped syntax (name := dlAnd) atomic((", ")? "and " (distill_link_word)? distill_adverb*) : distill_link
 
-/-! ## 9. Compositional Sentence & Paragraph Entrypoint -/
+scoped syntax (name := dsbPrefixed) distill_discourse+ distill_subclause (distill_link distill_subclause)* : distill_sent_body
+scoped syntax (name := dsbPlain) distill_clause (distill_link distill_subclause)* : distill_sent_body
+scoped syntax (name := dsbError) str : distill_sent_body
+scoped syntax (name := dsSentence) distill_sent_body distillPeriod : distill_sentence
 
-/-- Top-level Lean command keywords that end a proof block and must never be consumed as proof prose. -/
+-- Internal proof-step node kinds (NEVER registered in Lean's `tactic` category)
+syntax (name := dtRemark) str : distill_proof_step
+syntax (name := dtSentence) distill_sentence : distill_proof_step
+syntax (name := dtUnparseableLine) distill_sent_body : distill_proof_step
+
+/-! ## 5. Line/Block Framing Proof Parser (`distillProofBlock`) -/
+
 private def topLevelCommandKeywords : Array String := #[
   "theorem", "lemma", "example", "def", "private", "protected", "partial",
   "noncomputable", "inductive", "structure", "class", "instance", "namespace",
   "section", "end", "open", "import", "scoped", "syntax", "macro", "elab",
   "attribute", "set_option", "distill", "axiom", "opaque", "abbrev", "variable",
-  "universe", "where", "with"
+  "universe", "export", "local", "notation", "infix", "infixl", "infixr",
+  "prefix", "postfix", "declare_syntax_cat", "initialize", "macro_rules"
 ]
 
-/-- Lean tactic keywords that terminate `distill_sentence*` continuation scanning so mixed
-English + Lean tactic proofs hand control back to Lean's tactic parser on the next line. -/
-private def leanTacticKeywords : Array String := #[
-  "exact", "apply", "intro", "intros", "have", "ext", "funext", "cases", "rcases",
-  "obtain", "induction", "simp", "rw", "rfl", "show", "constructor", "refine",
-  "sorry", "admit", "grind", "omega", "decide", "by_cases", "match", "subst",
-  "change", "unfold", "dsimp", "left", "right", "use", "exfalso", "contradiction",
-  "assumption", "trivial", "case", "focus", "all_goals", "any_goals", "repeat",
-  "try", "first", "done", "let"
-]
+private def peekWord (input : String) (pos endPos : String.Pos.Raw) : String := Id.run do
+  let mut q := pos
+  while q < endPos do
+    let ch := String.Pos.Raw.get input q
+    if ch.isAlphanum || ch == '_' then q := String.Pos.Raw.next input q else break
+  return String.Pos.Raw.extract input pos q
 
-/-- Check whether position `p` starts a valid proof-step line (not EOF, top-level Lean command,
-`Remark:`/`Note:`, comment, or structural Lean punctuation). Returns `some (p, firstWord)` if eligible. -/
-private def checkProofLineStart (input : String) (pos endPos : String.Pos.Raw)
-    (skipNewlines : Bool) (stopAtLeanTactics : Bool) : Option (String.Pos.Raw × String) := Id.run do
+private def isTopLevelCommandStart (input : String) (pos endPos : String.Pos.Raw) : Bool :=
+  if pos ≥ endPos then true
+  else
+    let ch := String.Pos.Raw.get input pos
+    ch == '#' || ch == '@' || topLevelCommandKeywords.contains (peekWord input pos endPos)
+
+/-- True if `pos` is on the same line as the immediately preceding non-whitespace character (e.g. `by exact h`). -/
+private def isInlineAfterKeyword (input : String) (pos : String.Pos.Raw) : Bool := Id.run do
   let mut p := pos
+  while p.byteIdx > 0 do
+    let prev := String.Pos.Raw.prev input p
+    let ch := String.Pos.Raw.get input prev
+    if ch == '\n' || ch == '\r' then return false
+    if ch != ' ' && ch != '\t' then return true
+    p := prev
+  return false
+
+/-- Skip spaces, tabs, newlines, `--` line comments, and nested `/- -/` block comments. -/
+private partial def skipWsAndComments (input : String) (pos endPos : String.Pos.Raw) : String.Pos.Raw :=
+  let rec skipBlock (p : String.Pos.Raw) (depth : Nat) : String.Pos.Raw :=
+    if p ≥ endPos || depth == 0 then p
+    else
+      let ch := String.Pos.Raw.get input p
+      let p1 := String.Pos.Raw.next input p
+      if ch == '/' && p1 < endPos && String.Pos.Raw.get input p1 == '-' then
+        skipBlock (String.Pos.Raw.next input p1) (depth + 1)
+      else if ch == '-' && p1 < endPos && String.Pos.Raw.get input p1 == '/' then
+        skipBlock (String.Pos.Raw.next input p1) (depth - 1)
+      else skipBlock p1 depth
+  let rec go (p : String.Pos.Raw) : String.Pos.Raw :=
+    if p ≥ endPos then p
+    else
+      let ch := String.Pos.Raw.get input p
+      if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' then
+        go (String.Pos.Raw.next input p)
+      else if ch == '-' then
+        let p1 := String.Pos.Raw.next input p
+        if p1 < endPos && String.Pos.Raw.get input p1 == '-' then
+          let q := Id.run do
+            let mut r := String.Pos.Raw.next input p1
+            while r < endPos && String.Pos.Raw.get input r != '\n' do
+              r := String.Pos.Raw.next input r
+            return r
+          go q
+        else p
+      else if ch == '/' then
+        let p1 := String.Pos.Raw.next input p
+        if p1 < endPos && String.Pos.Raw.get input p1 == '-' then
+          let p2 := String.Pos.Raw.next input p1
+          let isDoc := p2 < endPos &&
+            (let c2 := String.Pos.Raw.get input p2; c2 == '-' || c2 == '!')
+          if isDoc then p else go (skipBlock p2 1)
+        else p
+      else p
+  go pos
+
+/-- Strip a trailing `--` line comment (outside string literals) from a single line slice. -/
+private def stripTrailingLineComment (line : String) : String := Id.run do
+  let mut p : String.Pos.Raw := 0
+  let endP := line.rawEndPos
+  let mut inStr := false
+  let mut esc := false
+  while p < endP do
+    let ch := String.Pos.Raw.get line p
+    let p1 := String.Pos.Raw.next line p
+    if inStr then
+      if esc then esc := false
+      else if ch == '\\' then esc := true
+      else if ch == '"' then inStr := false
+    else if ch == '"' then inStr := true
+    else if ch == '-' && p1 < endP && String.Pos.Raw.get line p1 == '-' then
+      return (String.Pos.Raw.extract line 0 p).trimAscii.toString
+    p := p1
+  return line.trimAscii.toString
+
+/-- Scan one line from `pos` updating delimiter depth, returning `(lineEnd, newDepth, hitInlineStop)`. -/
+private def scanLine (input : String) (pos endPos : String.Pos.Raw) (initDepth : Nat)
+    (inlineStop : Bool) : String.Pos.Raw × Nat × Bool := Id.run do
+  let mut p := pos
+  let mut depth := initDepth
+  let mut inStr := false
+  let mut esc := false
   while p < endPos do
     let ch := String.Pos.Raw.get input p
-    if ch == ' ' || ch == '\t' || (skipNewlines && (ch == '\n' || ch == '\r')) then
-      p := String.Pos.Raw.next input p
-    else break
-  if p ≥ endPos then return none
-  let ch := String.Pos.Raw.get input p
-  -- Compute column indentation at `p`
-  let mut colStart := p
-  while colStart.byteIdx > 0 do
-    let prev := String.Pos.Raw.prev input colStart
-    let pc := String.Pos.Raw.get input prev
-    if pc == '\n' || pc == '\r' then break
-    colStart := prev
-  let atCol0 := colStart == p
-  -- Reject Lean structural delimiters and comments; reject `@`/`#` and top-level commands only at column 0
-  if ch == '·' || ch == '|' || ch == ';' || ch == ',' then
-    return none
-  if ch == '}' || ch == ')' || ch == ']' || ch == '⟩' then
-    -- Only yield as a closing delimiter if nothing non-delimiter follows on the same line
-    let mut after := String.Pos.Raw.next input p
-    let mut hasTrailingText := false
-    while after < endPos do
-      let ac := String.Pos.Raw.get input after
-      if ac == '\n' || ac == '\r' then break
-      if ac != ' ' && ac != '\t' && ac != ')' && ac != ']' && ac != '}' && ac != '⟩' && ac != ',' && ac != ';' then
-        hasTrailingText := true
-        break
-      after := String.Pos.Raw.next input after
-    if !hasTrailingText then return none
-  if atCol0 && (ch == '#' || ch == '@') then
-    return none
-  if ch == '-' then
     let p1 := String.Pos.Raw.next input p
-    if p1 < endPos && String.Pos.Raw.get input p1 == '-' then return none
-  if ch == '/' then
-    let p1 := String.Pos.Raw.next input p
-    if p1 < endPos && String.Pos.Raw.get input p1 == '-' then return none
-  let mut wEnd := p
-  while wEnd < endPos do
-    let c' := String.Pos.Raw.get input wEnd
-    if c'.isAlphanum || c' == '_' then wEnd := String.Pos.Raw.next input wEnd else break
-  let fw := String.Pos.Raw.extract input p wEnd
-  if atCol0 && topLevelCommandKeywords.contains fw then return none
-  if stopAtLeanTactics && leanTacticKeywords.contains fw then return none
-  if (fw == "Remark" || fw == "Note") && wEnd < endPos && String.Pos.Raw.get input wEnd == ':' then
-    return none
-  return some (p, fw)
+    if ch == '\n' || ch == '\r' then return (p, depth, false)
+    if inStr then
+      if esc then esc := false
+      else if ch == '\\' then esc := true
+      else if ch == '"' then inStr := false
+    else if ch == '"' then inStr := true
+    else if ch == '-' && p1 < endPos && String.Pos.Raw.get input p1 == '-' then
+      -- Line comment runs to EOL
+      let mut q := String.Pos.Raw.next input p1
+      while q < endPos && String.Pos.Raw.get input q != '\n' && String.Pos.Raw.get input q != '\r' do
+        q := String.Pos.Raw.next input q
+      return (q, depth, false)
+    else if ch == '(' || ch == '[' || ch == '{' || ch == '⟨' then depth := depth + 1
+    else if ch == ')' || ch == ']' || ch == '}' || ch == '⟩' then
+      if depth == 0 then
+        if inlineStop && p > pos then return (p, 0, true)
+      else depth := depth - 1
+    else if ch == ',' && depth == 0 && inlineStop && p > pos then
+      return (p, 0, true)
+    p := p1
+  return (p, depth, false)
 
-/-- Zero-width guard for a `.`-terminated proof sentence (either starting a `dtSentence` or
-continuing `distill_sentence*`). Does not depend on any English lead-word list. -/
-private def lineIndentOf (input : String) (pos : String.Pos.Raw) : Nat := Id.run do
-  let mut lineStart := pos
-  while lineStart.byteIdx > 0 do
-    let prev := String.Pos.Raw.prev input lineStart
-    let ch := String.Pos.Raw.get input prev
-    if ch == '\n' || ch == '\r' then break
-    lineStart := prev
-  let mut col : Nat := 0
-  let mut q := lineStart
-  while q < pos do
-    let ch := String.Pos.Raw.get input q
-    if ch == ' ' || ch == '\t' then
-      col := col + 1
-      q := String.Pos.Raw.next input q
-    else break
-  return col
+/-- True if a trimmed line (without comments) ends with a sentence period `.`. -/
+private def endsWithSentenceDot (trimmed : String) : Bool :=
+  trimmed.endsWith "." && !trimmed.endsWith ".."
 
-def proofSentenceGuardFn (stopAtLeanTactics : Bool) : ParserFn := fun c s => Id.run do
-  match checkProofLineStart c.inputString s.pos c.endPos (skipNewlines := true) stopAtLeanTactics with
-  | none => return s.mkUnexpectedError "not a proof sentence"
-  | some (p, fw) =>
-    -- Never scan past EOL if this line begins with a Lean tactic keyword (e.g. `intro x hx`)
-    let startsWithLeanTactic := leanTacticKeywords.contains fw
-    let startIndent := lineIndentOf c.inputString p
-    let mut scanEnd := p
-    while scanEnd < c.endPos do
-      let ch := String.Pos.Raw.get c.inputString scanEnd
-      if ch == '\n' || ch == '\r' then
-        if startsWithLeanTactic then break
-        -- Peek at next line: continue only for indented/lowercase sentence continuations
-        let mut nxt := String.Pos.Raw.next c.inputString scanEnd
-        while nxt < c.endPos && (String.Pos.Raw.get c.inputString nxt == '\n' || String.Pos.Raw.get c.inputString nxt == '\r') do
-          nxt := String.Pos.Raw.next c.inputString nxt
-        if nxt ≥ c.endPos then break
-        let nch := String.Pos.Raw.get c.inputString nxt
-        if nch != ' ' && nch != '\t' then break
-        match checkProofLineStart c.inputString nxt c.endPos (skipNewlines := false) (stopAtLeanTactics := true) with
-        | none => break
-        | some (np, nfw) =>
-          let nextIndent := lineIndentOf c.inputString np
-          let nextStartsLower := match nfw.toList.head? with | some c0 => c0.isLower | none => false
-          if nextIndent > startIndent || nextStartsLower then
-            scanEnd := np
-          else
-            break
-      else
-        scanEnd := String.Pos.Raw.next c.inputString scanEnd
-    let dotPos := findSentenceDotPos c.inputString p scanEnd
-    if dotPos < scanEnd && dotPos > p then s
-    else s.mkUnexpectedError "no sentence period"
+/-- True if a trimmed line starts with `Remark:` or `Note:`. -/
+private def isRemarkLine (input : String) (pos endPos : String.Pos.Raw) : Bool :=
+  let p7 : String.Pos.Raw := ⟨min (pos.byteIdx + 7) endPos.byteIdx⟩
+  let p5 : String.Pos.Raw := ⟨min (pos.byteIdx + 5) endPos.byteIdx⟩
+  String.Pos.Raw.extract input pos p7 == "Remark:" || String.Pos.Raw.extract input pos p5 == "Note:"
 
-def proofSentenceGuard : Parser where
-  fn := proofSentenceGuardFn false
-  info := { firstTokens := .unknown }
-
-@[combinator_parenthesizer proofSentenceGuard]
-def proofSentenceGuard.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
-@[combinator_formatter proofSentenceGuard]
-def proofSentenceGuard.formatter : PrettyPrinter.Formatter := PrettyPrinter.Formatter.visitAtom Name.anonymous
-
-def contSentenceGuard : Parser where
-  fn := proofSentenceGuardFn true
-  info := { firstTokens := .unknown }
-
-@[combinator_parenthesizer contSentenceGuard]
-def contSentenceGuard.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
-@[combinator_formatter contSentenceGuard]
-def contSentenceGuard.formatter : PrettyPrinter.Formatter := PrettyPrinter.Formatter.visitAtom Name.anonymous
-
-scoped syntax (name := dsbPrefixed)
-  distill_discourse+ distill_subclause (distill_link distill_subclause)* : distill_sent_body
-
-scoped syntax (name := dsbPlain)
-  distill_clause (distill_link distill_subclause)* : distill_sent_body
-
-/-- Sentence-level parse recovery node carrying the formatted parse error message. -/
-scoped syntax (name := dsbError) str : distill_sent_body
-
-def distillSentBody : Parser where
-  fn := untilSentenceDotFn (categoryParser `distill_sent_body 0).fn
-  info := { firstTokens := .unknown }
-
-@[combinator_parenthesizer distillSentBody]
-def distillSentBody.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
-@[combinator_formatter distillSentBody]
-def distillSentBody.formatter : PrettyPrinter.Formatter := PrettyPrinter.Formatter.visitAtom Name.anonymous
-
-scoped syntax (name := dsSentence)
-  contSentenceGuard distillSentBody distillPeriod : distill_sentence
-
-/-- Fallback parser for any unparseable line inside a proof (without a sentence period `.`)
-that parsed as neither a Lean tactic nor supported English: emits a `dsbError` with suggestions. -/
-def unparseableProofLineFn : ParserFn := fun c s => Id.run do
-  match checkProofLineStart c.inputString s.pos c.endPos (skipNewlines := false) (stopAtLeanTactics := false) with
-  | none => return s.mkUnexpectedError "not an unparseable proof line"
-  | some (p, fw) =>
-    -- Check whether `p` sits inside an unclosed delimiter on the same line (e.g. `exact ⟨by exact hp, hq⟩`)
-    let mut colStart := p
-    while colStart.byteIdx > 0 do
-      let prev := String.Pos.Raw.prev c.inputString colStart
-      let pc := String.Pos.Raw.get c.inputString prev
-      if pc == '\n' || pc == '\r' then break
-      colStart := prev
-    let mut openBefore : Nat := 0
-    let mut scanBefore := colStart
-    while scanBefore < p do
-      let bc := String.Pos.Raw.get c.inputString scanBefore
-      if bc == '(' || bc == '[' || bc == '{' || bc == '⟨' then openBefore := openBefore + 1
-      else if (bc == ')' || bc == ']' || bc == '}' || bc == '⟩') && openBefore > 0 then openBefore := openBefore - 1
-      scanBefore := String.Pos.Raw.next c.inputString scanBefore
-    let mut lineEnd := p
-    let mut depth : Nat := 0
-    while lineEnd < c.endPos do
-      let ch := String.Pos.Raw.get c.inputString lineEnd
-      if ch == '\n' || ch == '\r' then break
-      if ch == '(' || ch == '[' || ch == '{' || ch == '⟨' then depth := depth + 1
-      else if ch == ')' || ch == ']' || ch == '}' || ch == '⟩' then
-        if depth == 0 then
-          -- Consume a leading unmatched closing delimiter (e.g. `) nonsense`) instead of stalling at `p`
-          if lineEnd > p then break
-        else
-          depth := depth - 1
-      else if (ch == ';' || ch == '|' || (ch == ',' && openBefore > 0)) && depth == 0 then break
-      lineEnd := String.Pos.Raw.next c.inputString lineEnd
-    if lineEnd ≤ p then return s.mkUnexpectedError "empty line"
-    if leanTacticKeywords.contains fw && (String.Pos.Raw.extract c.inputString p lineEnd).contains '\t' then
-      return s.mkUnexpectedError "tab character in Lean tactic"
-    let frag := extractFailingFragment c.inputString p lineEnd
-    let suggestions := suggestClosestForms c.env frag
-    let sugPart :=
-      if suggestions.isEmpty then ""
-      else
-        let sugStr := String.intercalate " | " (suggestions.toList.map (fun x => s!"`{x}`"))
-        s!"; closest supported forms: {sugStr}"
-    let msg := s!"parse error near '{frag}'{sugPart}"
-    let s1 := s.setPos lineEnd
-    let s2 := whitespace c s1
-    let leading : Substring.Raw := { str := c.inputString, startPos := s.pos, stopPos := p }
-    let trailing : Substring.Raw := { str := c.inputString, startPos := lineEnd, stopPos := s2.pos }
-    return s2.pushSyntax (mkParseErrorNode p lineEnd msg leading trailing)
-
-def unparseableProofLine : Parser where
-  fn := unparseableProofLineFn
-  info := { firstTokens := .unknown }
-
-@[combinator_parenthesizer unparseableProofLine]
-def unparseableProofLine.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
-@[combinator_formatter unparseableProofLine]
-def unparseableProofLine.formatter : PrettyPrinter.Formatter := PrettyPrinter.Formatter.visitAtom Name.anonymous
-
-/-- Match an explicit `Remark: ...` or `Note: ...` commentary line inside a proof. -/
-def distillRemarkLineFn : ParserFn := fun c s => Id.run do
+/-- Frame a single logical proof unit starting at `unitStart` (already past whitespace/comments),
+returning `unitEnd` (byte offset right after the unit's last non-newline character). -/
+private def frameOneUnit (c : ParserContext) (unitStart : String.Pos.Raw) (inlineMode : Bool) :
+    String.Pos.Raw × Bool := Id.run do
   let input := c.inputString
-  let pos := s.pos
-  let p7 : String.Pos.Raw := ⟨min (pos.byteIdx + 7) c.endPos.byteIdx⟩
-  let p5 : String.Pos.Raw := ⟨min (pos.byteIdx + 5) c.endPos.byteIdx⟩
-  let pref := if String.Pos.Raw.extract input pos p7 == "Remark:" then 7 else if String.Pos.Raw.extract input pos p5 == "Note:" then 5 else 0
-  if pref == 0 then return s.mkUnexpectedError "expected 'Remark:' or 'Note:'"
-  let mut endPos : String.Pos.Raw := ⟨pos.byteIdx + pref⟩
-  while endPos < c.endPos do
-    let ch := String.Pos.Raw.get input endPos
-    if ch == '\n' || ch == '\r' then break
-    endPos := String.Pos.Raw.next input endPos
-  let raw := String.Pos.Raw.extract input pos endPos
-  let s := s.setPos endPos
-  let s := whitespace c s
-  let trailing := Substring.Raw.mk input endPos s.pos
-  let lead := Substring.Raw.mk input pos pos
-  return s.pushSyntax (Syntax.atom (.original lead pos trailing endPos) raw)
+  let endPos := c.endPos
+  let unitCol := (c.fileMap.toPosition unitStart).column
+  let (lineEnd0, depth0, hitStop) := scanLine input unitStart endPos 0 inlineMode
+  if hitStop || isRemarkLine input unitStart lineEnd0 then
+    return (lineEnd0, hitStop)
+  let firstTrimmed := stripTrailingLineComment (String.Pos.Raw.extract input unitStart lineEnd0)
+  let isBullet := firstTrimmed.startsWith "·"
+  let endsWithWith := firstTrimmed == "with" || firstTrimmed.endsWith " with"
+  -- Single-line `.`-terminated English sentence never swallows a next line unless delimiters are open
+  if !isBullet && depth0 == 0 && endsWithSentenceDot firstTrimmed then
+    return (lineEnd0, false)
+  let mut curEnd := lineEnd0
+  let mut depth := depth0
+  let mut hasWith := endsWithWith
+  while curEnd < endPos do
+    let nextStart := skipWsAndComments input curEnd endPos
+    if nextStart ≥ endPos then break
+    let nextPos := c.fileMap.toPosition nextStart
+    let nextCol := nextPos.column
+    let nextCh := String.Pos.Raw.get input nextStart
+    let continueLine :=
+      if depth > 0 then true
+      else if nextCol == 0 && isTopLevelCommandStart input nextStart endPos then false
+      else if isBullet then nextCol > unitCol
+      else if hasWith && nextCh == '|' && nextCol ≥ unitCol then true
+      else if nextCol > unitCol then true
+      else false
+    if !continueLine then break
+    let (nextEnd, nextDepth, _) := scanLine input nextStart endPos depth false
+    let nextTrimmed := stripTrailingLineComment (String.Pos.Raw.extract input nextStart nextEnd)
+    if nextTrimmed == "with" || nextTrimmed.endsWith " with" then hasWith := true
+    curEnd := nextEnd
+    depth := nextDepth
+  return (curEnd, false)
 
-def distillRemarkLine : Parser where
-  fn := distillRemarkLineFn
+/-- Check if all characters in `[pos, endPos)` are whitespace or comments. -/
+private def reachedEndOfSlice (input : String) (pos endPos : String.Pos.Raw) : Bool :=
+  skipWsAndComments input pos endPos ≥ endPos
+
+/-- Extract `dcSectionHeader` check on a parsed `distill_sent_body` node. -/
+private def sentBodyIsSectionHeader (body : Syntax) : Bool :=
+  let unwrap (pref? : Option Name) (x : Syntax) : Syntax :=
+    if x.isOfKind choiceKind && x.getNumArgs > 0 then
+      match pref? with
+      | some k => (x.getArgs.find? (·.isOfKind k)).getD x[0]
+      | none => x[0]
+    else x
+  let b := unwrap (some ``dsbPrefixed) body
+  let sub := unwrap none (if b.isOfKind ``dsbPrefixed then b[1] else if b.isOfKind ``dsbPlain then b[0] else b)
+  let cl := unwrap (some ``dcSectionHeader) (if sub.isOfKind ``dscClause then sub[0] else sub)
+  cl.isOfKind ``dcSectionHeader
+
+/-- Try parsing a framed slice `[unitStart, unitEnd]` as Lean tactics via `tacticSeq1Indented`
+(with ZERO Distill parsers in `tactic`). Returns `some #[tac1, ...]` on complete, error-free match. -/
+private def tryParseLeanTactics (c : ParserContext) (s : ParserState)
+    (unitStart unitEnd : String.Pos.Raw) : Option (Array Syntax) :=
+  if h : unitEnd ≤ c.endPos then
+    let cB := c.setEndPos unitEnd (Nat.le_trans h c.endPos_valid)
+    let s0 := { s with pos := unitStart, stxStack := SyntaxStack.empty, errorMsg := none }
+    let s1 := Lean.Parser.Tactic.tacticSeq1Indented.fn cB s0
+    if !s1.hasError && reachedEndOfSlice c.inputString s1.pos unitEnd && s1.stxStack.size == 1 then
+      let seqNode := s1.stxStack.back
+      -- `tacticSeq1Indented` has shape `(tacticSeq1Indented #[null #[t1, sep, t2, ...]])`
+      if seqNode.getNumArgs == 1 then
+        let rawArgs := seqNode[0].getArgs
+        let tacs := Id.run do
+          let mut acc : Array Syntax := #[]
+          for i in [:rawArgs.size] do
+            if i % 2 == 0 then acc := acc.push rawArgs[i]!
+          return acc
+        if tacs.isEmpty then none else some tacs
+      else none
+    else none
+  else none
+
+/-- Parse one or more `.`-terminated Distill English sentences inside `[unitStart, unitEnd]`.
+Returns `some #[dtSentence, ...]` when the entire slice parses as English sentences (with per-sentence
+`dsbError` recovery if at least one sentence period `.` is present and another fails). -/
+private def tryParseEnglishSentences (c : ParserContext) (s : ParserState)
+    (unitStart unitEnd : String.Pos.Raw) : Option (Array Syntax) := Id.run do
+  let input := c.inputString
+  let mut cur := skipWsAndComments input unitStart unitEnd
+  if cur ≥ unitEnd then return none
+  let firstDot := findSentenceDotPos input cur unitEnd
+  if firstDot ≥ unitEnd || firstDot ≤ cur then return none
+  let mut out : Array Syntax := #[]
+  while cur < unitEnd do
+    let dotPos := findSentenceDotPos input cur unitEnd
+    if dotPos ≥ unitEnd || dotPos ≤ cur then
+      -- Trailing non-period fragment after a valid sentence
+      let msg := formatParseErrorMsg input cur unitEnd
+      let errNode := mkParseErrorNode cur unitEnd msg
+      out := out.push (Syntax.node .none ``dtUnparseableLine #[errNode])
+      break
+    let dotEnd := String.Pos.Raw.next input dotPos
+    let parsed? : Option Syntax :=
+      if h : dotPos ≤ c.endPos then
+        let cB := c.setEndPos dotPos (Nat.le_trans h c.endPos_valid)
+        let s0 := { s with pos := cur, stxStack := SyntaxStack.empty, errorMsg := none }
+        let s1 := (categoryParser `distill_sent_body 0).fn cB s0
+        if !s1.hasError && reachedEndOfSlice input s1.pos dotPos && s1.stxStack.size == 1 then
+          let body := s1.stxStack.back
+          let afterWs := skipWsAndComments input dotEnd unitEnd
+          let trail := Substring.Raw.mk input dotEnd afterWs
+          let dotAtom := Syntax.atom (.original "".toRawSubstring dotPos trail dotEnd) "."
+          let sentNode := Syntax.node .none ``dsSentence #[body, dotAtom]
+          some (Syntax.node .none ``dtSentence #[sentNode])
+        else none
+      else none
+    match parsed? with
+    | some dtNode => out := out.push dtNode
+    | none =>
+      let errInfo :=
+        if h : dotPos ≤ c.endPos then
+          let cB := c.setEndPos dotPos (Nat.le_trans h c.endPos_valid)
+          let s0 := { s with pos := cur, stxStack := SyntaxStack.empty, errorMsg := none }
+          let s1 := (categoryParser `distill_sent_body 0).fn cB s0
+          let u? := s1.errorMsg.map (·.unexpected)
+          formatParseErrorMsg input s1.pos dotPos u?
+        else formatParseErrorMsg input cur dotPos
+      let afterWs := skipWsAndComments input dotEnd unitEnd
+      let trail := Substring.Raw.mk input dotEnd afterWs
+      let errNode := mkParseErrorNode cur dotEnd errInfo "".toRawSubstring trail
+      out := out.push (Syntax.node .none ``dtUnparseableLine #[errNode])
+    cur := skipWsAndComments input dotEnd unitEnd
+  return some out
+
+/-- Build a `Lean.Parser.Tactic.tacticSeq` node from an array of tactic/proof-step syntax nodes. -/
+private def mkTacticSeqNode (tacs : Array Syntax) : Syntax := Id.run do
+  let mut sepArgs : Array Syntax := #[]
+  for i in [:tacs.size] do
+    if i > 0 then sepArgs := sepArgs.push (Syntax.node .none `null #[])
+    sepArgs := sepArgs.push tacs[i]!
+  let indented := Syntax.node .none ``Lean.Parser.Tactic.tacticSeq1Indented #[Syntax.node .none `null sepArgs]
+  return Syntax.node .none ``Lean.Parser.Tactic.tacticSeq #[indented]
+
+/-- Recursively frame and dispatch all proof units in `[startPos, c.endPos)` with offside column `baseCol`. -/
+private partial def frameProofUnits (c : ParserContext) (s : ParserState)
+    (startPos : String.Pos.Raw) (baseCol : Nat) (inlineMode : Bool) :
+    Array Syntax × String.Pos.Raw := Id.run do
+  let input := c.inputString
+  let endPos := c.endPos
+  let mut cur := skipWsAndComments input startPos endPos
+  let mut tacs : Array Syntax := #[]
+  let mut isFirst := true
+  while cur < endPos do
+    let ch := String.Pos.Raw.get input cur
+    -- Closing outer delimiter stops inline `by` blocks (e.g. `exact ⟨by exact hp, hq⟩`)
+    if inlineMode && (ch == ')' || ch == ']' || ch == '}' || ch == '⟩' || ch == ',') then
+      break
+    let pos := c.fileMap.toPosition cur
+    if pos.column < baseCol then break
+    if pos.column == 0 && isTopLevelCommandStart input cur endPos then break
+    let unitCol := pos.column
+    let (unitEnd, hitInlineStop) := frameOneUnit c cur (inlineMode && isFirst)
+    isFirst := false
+    if unitEnd ≤ cur then break
+    let nextCur := skipWsAndComments input unitEnd endPos
+    let trailing := Substring.Raw.mk input unitEnd nextCur
+    -- 1. Explicit `Remark:` / `Note:` line
+    if isRemarkLine input cur unitEnd then
+      let raw := String.Pos.Raw.extract input cur unitEnd
+      let atom := Syntax.atom (.original "".toRawSubstring cur trailing unitEnd) raw
+      tacs := tacs.push (Syntax.node .none ``dtRemark #[atom])
+      cur := nextCur
+      if hitInlineStop then break
+      continue
+    -- 2. `·` bullet block: try Lean first; if mixed/English, wrap framed body in `Lean.cdot`
+    if ch == '·' then
+      match tryParseLeanTactics c s cur unitEnd with
+      | some leanTacs =>
+        tacs := tacs ++ leanTacs
+      | none =>
+        let afterDot := String.Pos.Raw.next input cur
+        let bodyStart := skipWsAndComments input afterDot unitEnd
+        let dotTrail := Substring.Raw.mk input afterDot bodyStart
+        let cdotTk := Syntax.node .none `Lean.cdotTk #[Syntax.atom (.original "".toRawSubstring cur dotTrail afterDot) "·"]
+        let bodyTacs :=
+          if h : unitEnd ≤ c.endPos then
+            let cB := c.setEndPos unitEnd (Nat.le_trans h c.endPos_valid)
+            let bodyCol := if bodyStart < unitEnd then (c.fileMap.toPosition bodyStart).column else unitCol + 1
+            (frameProofUnits cB s bodyStart bodyCol false).1
+          else #[]
+        tacs := tacs.push (Syntax.node .none `Lean.cdot #[cdotTk, mkTacticSeqNode bodyTacs])
+      cur := nextCur
+      if hitInlineStop then break
+      continue
+    -- 3. Try Lean's pure `tacticSeq1Indented` on the bounded slice `[cur, unitEnd]`
+    match tryParseLeanTactics c s cur unitEnd with
+    | some leanTacs =>
+      tacs := tacs ++ leanTacs
+      cur := nextCur
+      if hitInlineStop then break
+      continue
+    | none => pure ()
+    -- 4. Try Distill's English sentence parser on the bounded slice `[cur, unitEnd]`
+    match tryParseEnglishSentences c s cur unitEnd with
+    | some engTacs =>
+      -- Check if the last parsed English sentence is a section header followed by indented lines
+      let lastIsHeader := match engTacs.back? with
+        | some dt => dt.isOfKind ``dtSentence && dt.getNumArgs == 1 &&
+                     dt[0].isOfKind ``dsSentence && dt[0].getNumArgs >= 1 &&
+                     sentBodyIsSectionHeader dt[0][0]
+        | none => false
+      if lastIsHeader && !hitInlineStop && nextCur < endPos then
+        let nextCol := (c.fileMap.toPosition nextCur).column
+        if nextCol > unitCol then
+          let (childTacs, afterChildren) := frameProofUnits c s nextCur nextCol false
+          for i in [:engTacs.size - 1] do tacs := tacs.push engTacs[i]!
+          let headerSent := engTacs.back![0]
+          tacs := tacs.push (Syntax.node .none ``dtSentence #[headerSent, Syntax.node .none `null childTacs])
+          cur := afterChildren
+          continue
+      tacs := tacs ++ engTacs
+      cur := nextCur
+      if hitInlineStop then break
+      continue
+    | none => pure ()
+    -- 5. Unparseable line (uniform rule — handles leading `;`, `|`, and any malformed line;
+    --    preserve Lean's tab diagnostic when a line contains a tab character)
+    let rawUnit := String.Pos.Raw.extract input cur unitEnd
+    let msg :=
+      if rawUnit.contains '\t' then "tabs are not allowed; replace with spaces"
+      else formatParseErrorMsg input cur unitEnd
+    let errNode := mkParseErrorNode cur unitEnd msg "".toRawSubstring trailing
+    tacs := tacs.push (Syntax.node .none ``dtUnparseableLine #[errNode])
+    cur := nextCur
+    if hitInlineStop then break
+  return (tacs, cur)
+
+/-- Top-level proof-block parser: delegates `{ ... }` to Lean's `tacticSeqBracketed`,
+otherwise frames each proof line/block before dispatching to Lean or Distill English. -/
+def distillProofBlockFn : ParserFn := fun c s =>
+  let sWs := whitespace c s
+  if sWs.pos < c.endPos && String.Pos.Raw.get c.inputString sWs.pos == '{' then
+    let sBr := Lean.Parser.Tactic.tacticSeqBracketed.fn c sWs
+    if sBr.hasError then sBr
+    else
+      let brNode := sBr.stxStack.back
+      { sBr with stxStack := sBr.stxStack.pop }.pushSyntax (Syntax.node .none ``Lean.Parser.Tactic.tacticSeq #[brNode])
+  else
+    let startPos := sWs.pos
+    if startPos ≥ c.endPos then
+      sWs.mkUnexpectedError "expected tactic or proof step"
+    else
+      let inlineMode := isInlineAfterKeyword c.inputString startPos
+      let baseCol := (c.fileMap.toPosition startPos).column
+      let (tacs, finalPos) := frameProofUnits c sWs startPos baseCol inlineMode
+      if tacs.isEmpty then
+        sWs.mkUnexpectedError "expected tactic or proof step"
+      else
+        let sEnd := sWs.setPos finalPos
+        sEnd.pushSyntax (mkTacticSeqNode tacs)
+
+def distillProofBlock : Parser where
+  fn := distillProofBlockFn
   info := { firstTokens := .unknown }
 
-@[combinator_parenthesizer distillRemarkLine]
-def distillRemarkLine.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
-@[combinator_formatter distillRemarkLine]
-def distillRemarkLine.formatter : PrettyPrinter.Formatter := PrettyPrinter.Formatter.visitAtom Name.anonymous
+@[combinator_parenthesizer distillProofBlock]
+def distillProofBlock.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
+@[combinator_formatter distillProofBlock]
+def distillProofBlock.formatter : PrettyPrinter.Formatter := PrettyPrinter.Formatter.visitAtom Name.anonymous
 
-scoped syntax (name := dtRemark) distillRemarkLine : tactic
 
--- Justified `(priority := low)` so standard Lean tactics always take precedence;
--- any line that parses as neither a Lean tactic nor supported English gets Distill's parse error.
-scoped syntax (name := dtSentence) (priority := low)
-  proofSentenceGuard distillSentBody distillPeriod distill_sentence* : tactic
+/-! ## 6. Statement Lines & `distill` Declaration Commands -/
 
-scoped syntax (name := dtUnparseableLine) (priority := low - 1)
-  unparseableProofLine : tactic
+scoped syntax (name := dsLetType)
+  "Let " distill_var_list &" be " (&"a " <|> &"an ")? distill_title_word+ distillPeriod : distill_stmt_line
+scoped syntax (name := dsLetTyped)
+  "Let " distill_var_list " : " term distillPeriod : distill_stmt_line
+scoped syntax (name := dsSuppose)
+  ("Suppose " <|> "Assume ") (&"that ")? distill_fact_list distillPeriod : distill_stmt_line
+scoped syntax (name := dsThen)
+  "Then " distill_prop distillPeriod : distill_stmt_line
+
+scoped syntax (name := dncInfix) "notation " str (" with " &"precedence " num)? (" in " &"LaTeX " str)? : distill_notation_clause
+scoped syntax (name := dncPrefix) &"prefix " "notation " str (" with " &"precedence " num)? (" in " &"LaTeX " str)? : distill_notation_clause
+scoped syntax (name := dncPostfix) &"postfix " "notation " str (" with " &"precedence " num)? (" in " &"LaTeX " str)? : distill_notation_clause
+scoped syntax (name := dncConst) &"symbol " str (" in " &"LaTeX " str)? : distill_notation_clause
+scoped syntax (name := dncLatexOnly) &"LaTeX " str : distill_notation_clause
+
+scoped syntax (name := ddbTerm) " := " term : distill_def_body
+scoped syntax (name := ddbDefinedAs) &"Defined " &"as " term distillPeriod : distill_def_body
+scoped syntax (name := ddbWhere) " where " (ident ident* " := " term)+ : distill_def_body
+scoped syntax (name := ddbMatch) ("| " sepBy1(term, ", ") " => " term)+ : distill_def_body
+
+scoped syntax (name := dfdField) withPosition(ident " : " (colGt term)) : distill_field_decl
+scoped syntax (name := dcdCtor) "| " ident bracketedBinder* (" : " term)? distill_notation_clause* : distill_ctor_decl
+
+scoped syntax (name := distillTheoremCmd)
+  "distill " "theorem " distill_title_word+ distill_stmt_line+ "proof" distillProofBlock : command
+scoped syntax (name := distillLemmaCmd)
+  "distill " "lemma " distill_title_word+ distill_stmt_line+ "proof" distillProofBlock : command
+scoped syntax (name := distillExampleCmd)
+  "distill " "example" distill_stmt_line+ "proof" distillProofBlock : command
+
+scoped syntax (name := distillDefCmd)
+  "distill " "def " distill_title_word+ bracketedBinder* distill_stmt_line*
+  distill_notation_clause* (" : " term)? distill_notation_clause* distill_def_body distill_notation_clause* : command
+
+scoped syntax (name := distillStructureCmd)
+  "distill " "structure " distill_title_word+ bracketedBinder* distill_stmt_line*
+  distill_notation_clause* " where " distill_field_decl+ : command
+
+scoped syntax (name := distillInductiveCmd)
+  "distill " "inductive " distill_title_word+ bracketedBinder* distill_stmt_line*
+  (" : " term)? (" where ")? distill_ctor_decl+ : command
 
 end Distill.English
