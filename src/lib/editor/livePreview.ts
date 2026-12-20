@@ -350,15 +350,17 @@ class StepFoldWidget extends WidgetType {
 		btn.type = 'button';
 		btn.className = 'cm-distill-fold-btn';
 		btn.setAttribute('aria-expanded', String(this.expanded));
-		btn.setAttribute('aria-expanded', String(this.expanded));
 		btn.setAttribute('data-step-id', this.stepId);
-		btn.title = this.expanded
-			? 'Fold step details'
-			: `Expand ${this.count} detail${this.count === 1 ? '' : 's'}`;
+		btn.title = this.expanded ? 'Fold step details' : `Expand ${this.count} detail${this.count === 1 ? '' : 's'}`;
 		btn.textContent = this.expanded ? '▾' : '▸';
+		let handledDown = false;
 		btn.addEventListener('mousedown', (e) => {
-			e.preventDefault();
-			e.stopPropagation();
+			e.preventDefault(); e.stopPropagation(); handledDown = true;
+			this.onToggle?.(this.stepId);
+		});
+		btn.addEventListener('click', (e) => {
+			e.preventDefault(); e.stopPropagation();
+			if (handledDown) { handledDown = false; return; }
 			this.onToggle?.(this.stepId);
 		});
 		return btn;

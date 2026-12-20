@@ -838,7 +838,7 @@ open Distill Distill.English
 				<div>
 					<h4>Declarations, introductions &amp; witnesses</h4>
 					<code>distill theorem &lt;title&gt;</code> · <code>Let A and B be sets.</code> · <code>Then ...</code> · <code>proof</code><br/>
-					<code>Let x ∈ A.</code> · <code>Take k = t.</code> (existential witness) · <code>Choose x such that P.</code> · <code>Suppose for contradiction that P.</code>
+					<code>Let x ∈ A.</code> · <code>Take k = t.</code> (witness) · <code>Choose k such that P.</code> (names hyp <code>hk</code>) · <code>Suppose for contradiction that P.</code>
 				</div>
 				<div>
 					<h4>Claims, automation &amp; named laws</h4>
@@ -864,7 +864,7 @@ open Distill Distill.English
 				<div>
 					<h4>Definitions, induction &amp; Unicode</h4>
 					<code>distill inductive</code> · <code>distill def ... notation "⋅" with precedence 70 in LaTeX "#1 \\cdot #2"</code> (use <code>\cdot</code> ⋅, not ·)<br/>
-					<code>By induction on n.</code> · <code>Base case:</code> · <code>Inductive step:</code> · <code>Rewriting by &lt;lemma&gt;.</code><br/>
+					<code>By induction on n.</code> · <code>Base case:</code> · <code>Inductive step:</code> · <code>Rewriting by &lt;lemma&gt;.</code> (tries both → and ←)<br/>
 					<span class="guide-tip">Shortcuts: <code>\in</code> ∈, <code>\sub</code> ⊆, <code>\cap</code> ∩, <code>\cup</code> ∪, <code>\empty</code> ∅, <code>\not</code> ¬, <code>\exists</code> ∃</span>
 				</div>
 			</div>

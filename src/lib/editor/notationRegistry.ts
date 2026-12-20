@@ -311,18 +311,19 @@ export function getMathSpansForLine(
 	if (richText && richText.length > 0) {
 		const mathStrs: string[] = [];
 		collectRichTextMathStrings(richText, mathStrs);
-		let searchFrom = 0;
+		mathStrs.sort((a, b) => b.length - a.length);
 		for (const raw of mathStrs) {
 			if (!raw || /\bsorry(?:Ax)?\b/.test(raw)) continue;
-			let idx = findBoundedIndex(lineText, raw, searchFrom);
-			if (idx < 0) idx = findBoundedIndex(lineText, raw, 0);
-			if (idx >= 0) {
-				const from = idx;
-				const to = idx + raw.length;
+			let pos = 0;
+			while (pos < lineText.length) {
+				const idx = findBoundedIndex(lineText, raw, pos);
+				if (idx < 0) break;
+				const from = idx, to = idx + raw.length;
 				if (!verified.some((v) => v.from < to && from < v.to)) {
 					verified.push({ from, to, raw });
+					break;
 				}
-				searchFrom = Math.max(searchFrom, to);
+				pos = to;
 			}
 		}
 	}
