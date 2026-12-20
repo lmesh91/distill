@@ -192,15 +192,8 @@ function roleLabel(role?: string): { label: string; isDef: boolean } {
 }
 
 class TheoremHeaderWidget extends WidgetType {
-	constructor(
-		readonly title: string,
-		readonly role: string = 'theorem'
-	) {
-		super();
-	}
-	eq(other: TheoremHeaderWidget): boolean {
-		return other.title === this.title && other.role === this.role;
-	}
+	constructor(readonly title: string, readonly role: string = 'theorem', readonly body?: string) { super(); }
+	eq(other: TheoremHeaderWidget): boolean { return other.title === this.title && other.role === this.role && other.body === this.body; }
 	toDOM(): HTMLElement {
 		const { label, isDef } = roleLabel(this.role);
 		const wrap = document.createElement('span');
@@ -213,6 +206,7 @@ class TheoremHeaderWidget extends WidgetType {
 		const titleEl = document.createElement('strong');
 		titleEl.textContent = this.title;
 		wrap.append(badge, titleEl);
+		if (this.body) { const b = document.createElement('span'); b.className = 'cm-distill-def-inline-body'; b.textContent = ' ' + this.body; wrap.append(b); }
 		return wrap;
 	}
 	ignoreEvent(): boolean {
@@ -495,7 +489,8 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 				const hdrCls = isDef ? 'cm-distill-def-header' : 'cm-distill-callout-header';
 				builder.add(line.from, line.from, Decoration.line({ class: `${hdrCls}${hlClass}` }));
 				if (!cursorInRange(view, line.from, line.to)) {
-					builder.add(line.from, line.to, Decoration.replace({ widget: new TheoremHeaderWidget(role.title, role.role) }));
+					const defBody = isDef && trimmed.includes(':=') ? trimmed.slice(trimmed.indexOf('(') >= 0 && trimmed.indexOf('(') < trimmed.indexOf(':=') ? trimmed.indexOf('(') : trimmed.indexOf(':')) : undefined;
+					builder.add(line.from, line.to, Decoration.replace({ widget: new TheoremHeaderWidget(role.title, role.role, defBody) }));
 				} else {
 					builder.add(line.from, line.from, Decoration.widget({ widget: new RoleBadgeWidget(role.role), side: -1 }));
 				}
@@ -510,7 +505,7 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 					builder.add(
 						line.from + indentLen,
 						line.to,
-						Decoration.replace({ widget: new NotationLineWidget(notMatch[1], notMatch[2]) })
+						Decoration.replace({ widget: new NotationLineWidget(notMatch[1], notMatch[2]?.replace(/\\\\/g, '\\')) })
 					);
 				} else {
 					addInlineMath(builder, view, line, line.from, hybridLine1, meta.lineRichText?.get(zeroLine), meta.statementAtoms.get(zeroLine));

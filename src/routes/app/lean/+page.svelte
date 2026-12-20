@@ -855,7 +855,7 @@ open Distill Distill.English
 				<div>
 					<h4>Cases, directions &amp; branching</h4>
 					Headers: <code>(⇒)</code> <code>(⇐)</code> <code>Case 1:</code> <code>For the reverse inclusion,</code> <code>Conversely,</code><br/>
-					<code>Either P, in which case ..., or Q, in which case ...</code> · <code>First, we show that P.</code> (indented)<br/>Prose between decls: <code># Heading</code>, <code>$x+y$</code> · Inside proof: <code>Remark: ...</code>
+					<code>It suffices to show that P.</code> (splits <code>P ∨ Q</code>) · <code>Either P, in which case ..., or Q, in which case ...</code><br/>Prose between decls: <code># Heading</code>, <code>$x+y$</code> · Inside proof: <code>Remark: ...</code>
 				</div>
 				<div>
 					<h4>Definitions, induction &amp; Unicode</h4>

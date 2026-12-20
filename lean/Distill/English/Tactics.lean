@@ -895,7 +895,17 @@ private def splitGoalExtOrIff : TacticM Unit := do
 
 /-- Process one `distill_discourse` prefix, returning any carried `ResolvedReason`. -/
 private def elabDiscourse (d : Syntax) : TacticM ResolvedReason := do
-  if d.isOfKind ``ddByReason then
+  if d.isOfKind ``ddCaseHeader && ((d.reprint.getD "").toLower.splitOn "inductive").length > 1 then
+    let gt ← getGoalTracking
+    if !gt.inductiveHyps.isEmpty && !(← getGoals).isEmpty then
+      withMainContext do
+        let lctx ← getLCtx
+        let ihs := gt.inductiveHyps.filterMap fun fv => (lctx.find? fv).map (·.userName)
+        if !ihs.isEmpty then
+          let pres := (lctx.decls.toList.filterMap id).filterMap fun ld => if !ld.isImplementationDetail && !gt.inductiveHyps.contains ld.fvarId && ld.userName != `ih then some ld.userName else none
+          recordLeanTactic s!"rename_i {pres.getLast?.map (fun n => s!"{n} ") |>.getD ""}{String.intercalate " " (ihs.toList.map toString)}"
+    return .none
+  else if d.isOfKind ``ddByReason then
     let isDef := !d[1].isNone
     let wordsNode := d[2]
     let phrase := phraseNodeToString wordsNode
@@ -1446,13 +1456,20 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
     let fvarsBefore : Array FVarId ← withMainContext do
       return ((← getLCtx).decls.toList.filterMap id).map (·.fvarId) |>.toArray
     evalTactic (← `(tactic| induction $xId:ident))
-    -- Structurally record all newly introduced Prop hypotheses (the inductive hypotheses)
+    let mut upd : List MVarId := []
     for g in (← getGoals) do
-      g.withContext do
+      let mut gCur := g
+      let newDecls ← gCur.withContext do
+        let mut a : Array (FVarId × Bool × Name) := #[]
         for d in (← getLCtx).decls.toList.filterMap id do
-          if !d.isImplementationDetail && !fvarsBefore.contains d.fvarId then
-            if ← isProp d.type then
-              recordInductiveHyp d.fvarId
+          if !d.isImplementationDetail && !fvarsBefore.contains d.fvarId then a := a.push (d.fvarId, ← isProp d.type, d.userName)
+        return a
+      let mut usedVar := false
+      for (fv, isP, nm) in newDecls do
+        if isP then recordInductiveHyp fv; if nm.hasMacroScopes then gCur ← gCur.rename fv `ih
+        else if !usedVar && nm.hasMacroScopes then usedVar := true; gCur ← gCur.rename fv xId.getId
+      upd := upd ++ [gCur]
+    setGoals upd
     recordLeanTactic s!"induction {xId.getId}"
   else if c.isOfKind ``dcReflexivity then
     if (← getGoals).isEmpty then
