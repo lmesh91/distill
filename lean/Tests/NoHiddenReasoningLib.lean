@@ -23,7 +23,7 @@ def isCoreLogicConst (env : Environment) (c : Name) : Bool :=
     ``EmptyCollection.emptyCollection, ``SDiff.sdiff
   ]
   if coreExact.contains c then true
-  else if short.startsWith "inst" || short.startsWith "_proof_" || short.startsWith "_match_" || short == "mk" || short == "rec" || short == "recOn" || short == "casesOn" || short == "pred" then true
+  else if short.startsWith "inst" || short.startsWith "_match_" || short == "mk" || short == "rec" || short == "recOn" || short == "casesOn" || short == "pred" then true
   else
     let corePrefixes := [
       "Lean.", "Init.", "Std.", "Classical.", "Decidable.", "Eq.", "And.", "Or.",
@@ -44,37 +44,56 @@ def isCoreLogicConst (env : Environment) (c : Name) : Bool :=
 /-- Collect all `FVarId`s and constants used in this step's proof term `e`, expanding internal
 metavariables assigned within this step (`mctxAfter`) while stopping at any metavariable in
 `stopGoals` (`goalsAfter`) so later steps' proofs are never attributed to this step. -/
-partial def collectStepEvidence (mctxAfter : MetavarContext) (stopGoals : List MVarId)
-    (e : Expr) (fuel : Nat := 128) (fvs : FVarIdSet := {}) (consts : Array Name := #[]) :
+private def isAuxProofName (c : Name) : Bool :=
+  let short := match c with | .str _ tail => tail | _ => c.toString
+  short.startsWith "_proof_"
+
+partial def collectStepEvidence (env : Environment) (mctxAfter : MetavarContext) (stopGoals : List MVarId)
+    (e : Expr) (fuel : Nat := 128) (fvs : FVarIdSet := {}) (consts : Array Name := #[])
+    (seenAux : NameSet := {}) :
     (FVarIdSet × Array Name) :=
   if fuel == 0 then (fvs, consts) else
   match e with
   | .mvar m =>
     if stopGoals.contains m then (fvs, consts)
     else match mctxAfter.eAssignment.find? m with
-      | some val => collectStepEvidence mctxAfter stopGoals val (fuel - 1) fvs consts
+      | some val => collectStepEvidence env mctxAfter stopGoals val (fuel - 1) fvs consts seenAux
       | none =>
         match mctxAfter.dAssignment.find? m with
         | some da =>
           if stopGoals.contains da.mvarIdPending then (fvs, consts)
           else match mctxAfter.eAssignment.find? da.mvarIdPending with
-            | some val => collectStepEvidence mctxAfter stopGoals val (fuel - 1) fvs consts
+            | some val => collectStepEvidence env mctxAfter stopGoals val (fuel - 1) fvs consts seenAux
             | none => (fvs, consts)
         | none => (fvs, consts)
   | .fvar fv => (fvs.insert fv, consts)
-  | .const c _ => (fvs, if consts.contains c then consts else consts.push c)
+  | .const c _ =>
+    if isAuxProofName c then
+      if seenAux.contains c then (fvs, consts)
+      else match env.find? c with
+        | some ci =>
+          let val? := match ci with
+            | .thmInfo ti => some ti.value
+            | .defnInfo di => some di.value
+            | _ => none
+          match val? with
+          | some val => collectStepEvidence env mctxAfter stopGoals val (fuel - 1) fvs consts (seenAux.insert c)
+          | none => (fvs, if consts.contains c then consts else consts.push c)
+        | none => (fvs, if consts.contains c then consts else consts.push c)
+    else
+      (fvs, if consts.contains c then consts else consts.push c)
   | .app (.lam _ _ body _) arg =>
-    let (fvs1, c1) := collectStepEvidence mctxAfter stopGoals arg (fuel - 1) fvs consts
-    collectStepEvidence mctxAfter stopGoals body (fuel - 1) fvs1 c1
+    let (fvs1, c1) := collectStepEvidence env mctxAfter stopGoals arg (fuel - 1) fvs consts seenAux
+    collectStepEvidence env mctxAfter stopGoals body (fuel - 1) fvs1 c1 seenAux
   | .app f a =>
-    let (fvs1, c1) := collectStepEvidence mctxAfter stopGoals f (fuel - 1) fvs consts
-    collectStepEvidence mctxAfter stopGoals a (fuel - 1) fvs1 c1
-  | .lam _ _ body _ => collectStepEvidence mctxAfter stopGoals body (fuel - 1) fvs consts
+    let (fvs1, c1) := collectStepEvidence env mctxAfter stopGoals f (fuel - 1) fvs consts seenAux
+    collectStepEvidence env mctxAfter stopGoals a (fuel - 1) fvs1 c1 seenAux
+  | .lam _ _ body _ => collectStepEvidence env mctxAfter stopGoals body (fuel - 1) fvs consts seenAux
   | .letE _ _ v b _ =>
-    let (fvs1, c1) := collectStepEvidence mctxAfter stopGoals v (fuel - 1) fvs consts
-    collectStepEvidence mctxAfter stopGoals b (fuel - 1) fvs1 c1
-  | .mdata _ inner => collectStepEvidence mctxAfter stopGoals inner (fuel - 1) fvs consts
-  | .proj _ _ s => collectStepEvidence mctxAfter stopGoals s (fuel - 1) fvs consts
+    let (fvs1, c1) := collectStepEvidence env mctxAfter stopGoals v (fuel - 1) fvs consts seenAux
+    collectStepEvidence env mctxAfter stopGoals b (fuel - 1) fvs1 c1 seenAux
+  | .mdata _ inner => collectStepEvidence env mctxAfter stopGoals inner (fuel - 1) fvs consts seenAux
+  | .proj _ _ s => collectStepEvidence env mctxAfter stopGoals s (fuel - 1) fvs consts seenAux
   | _ => (fvs, consts)
 
 private def normWs (s : String) : String :=
@@ -151,7 +170,7 @@ def auditSource (env : Environment) (src : String) (fileName : String) :
           let mut missingHyps : Array String := #[]
           let mut missingConsts : Array String := #[]
           if let some pf := st.assignedExpr? then
-            let (usedFvs, usedConsts) := collectStepEvidence st.mctxAfter st.goalsAfter pf
+            let (usedFvs, usedConsts) := collectStepEvidence s.commandState.env st.mctxAfter st.goalsAfter pf
             let ciBefore : ContextInfo := { st.ctx with mctx := st.mctxBefore }
             let lctxBefore : LocalContext := match st.goalsBefore.head? with
               | some g => (st.mctxBefore.findDecl? g).map (·.lctx) |>.getD {}

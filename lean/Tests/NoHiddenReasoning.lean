@@ -98,4 +98,22 @@ theorem inter_comm_eng (A B : Set α) : A ∩ B ⊆ B ∩ A := by
     throwError "Expected recordValidatedEnglishDetail to record kind == 'explanation_unavailable' with leanTactic == 'exact trivial'"
   IO.println "[PASS] NoHiddenReasoning: failed detail generation emits explanation_unavailable with Lean evidence"
 
+-- 3. Auxiliary `_proof_*` unfolding test: verify that `collectStepEvidence` inspects
+-- the body of `_proof_*` theorems rather than skipping them, so a non-core theorem
+-- hidden inside an auxiliary `_proof_*` constant is still reported.
+#eval show CommandElabM Unit from do
+  let env ← getEnv
+  let src :=
+    "theorem secret_domain_lemma (P : Prop) (h : P) : P := h\n" ++
+    "theorem host._proof_1 (P : Prop) (h : P) : P := secret_domain_lemma P h\n"
+  let inputCtx := Parser.mkInputContext src "NoHiddenReasoning.auxCheck"
+  let cmdState := Command.mkState env {} {}
+  let s ← liftIO <| IO.processCommands inputCtx {} cmdState
+  let (_, usedConsts) := collectStepEvidence s.commandState.env {} [] (mkConst `host._proof_1)
+  if !usedConsts.contains `secret_domain_lemma then
+    throwError s!"Expected collectStepEvidence to unfold host._proof_1 and find secret_domain_lemma, got {usedConsts}"
+  if usedConsts.contains `host._proof_1 then
+    throwError s!"Expected host._proof_1 to be unfolded rather than returned raw, got {usedConsts}"
+  IO.println "[PASS] NoHiddenReasoning: auxiliary _proof_* constants are unfolded and their inner constants checked"
+
 end Distill.Tests.NoHiddenReasoningTest
