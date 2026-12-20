@@ -44,6 +44,8 @@ structure ExtractedStep where
   /-- Exact Lean tactic syntax recorded during elaboration of an English step (`RecordedLeanTactic`). -/
   recordedLeanTactics : Array String := #[]
   admittedDeps : Array Nat := #[]
+  hasTermInfo : Bool := false
+  hasNestedTactic : Bool := false
 
 /-- A single theorem/lemma/example extracted from a command's `InfoTree`. -/
 structure ExtractedDecl where
@@ -159,60 +161,28 @@ def isContainerTacticKind (k : Name) : Bool :=
   k == ``Lean.Parser.Tactic.case ||
   k == ``Lean.Parser.Tactic.case'
 
-/-- Collect all `ImplicitDetail` `CustomInfo` leaves recorded inside an `InfoTree` subtree. -/
-private partial def collectImplicitDetails (trees : PersistentArray InfoTree) : Array ImplicitDetail := Id.run do
-  let mut acc : Array ImplicitDetail := #[]
-  let rec go (t : InfoTree) (out : Array ImplicitDetail) : Array ImplicitDetail :=
-    match t with
-    | .context _ inner => go inner out
-    | .node info cs =>
-      let out := match info with
-        | .ofCustomInfo ci =>
-          match ci.value.get? ImplicitDetail with
-          | some d => if out.contains d then out else out.push d
-          | none => out
-        | _ => out
-      cs.foldl (init := out) fun a c => go c a
-    | .hole _ => out
-  for c in trees do
-    acc := go c acc
-  return acc
+/-- Collect all `CustomInfo` payloads of type `α` from an `InfoTree` in pre-order. -/
+private partial def collectCustomInfoTree (α : Type) [TypeName α] (t : InfoTree) (acc : Array α := #[]) : Array α :=
+  match t with
+  | .context _ inner => collectCustomInfoTree α inner acc
+  | .node info cs =>
+    let acc := match info with
+      | .ofCustomInfo ci => match ci.value.get? α with | some v => acc.push v | none => acc
+      | _ => acc
+    cs.foldl (init := acc) fun a c => collectCustomInfoTree α c a
+  | .hole _ => acc
 
-/-- Collect all `RecordedLeanTactic` `CustomInfo` leaves recorded inside an `InfoTree` subtree,
-preserving exact execution order. -/
-private partial def collectRecordedLeanTactics (trees : PersistentArray InfoTree) : Array String := Id.run do
-  let mut acc : Array String := #[]
-  let rec go (t : InfoTree) (out : Array String) : Array String :=
-    match t with
-    | .context _ inner => go inner out
-    | .node info cs =>
-      let out := match info with
-        | .ofCustomInfo ci =>
-          match ci.value.get? RecordedLeanTactic with
-          | some r => out ++ r.tactics
-          | none => out
-        | _ => out
-      cs.foldl (init := out) fun a c => go c a
-    | .hole _ => out
-  for c in trees do
-    acc := go c acc
-  return acc
+private def collectCustomInfo (α : Type) [TypeName α] (trees : PersistentArray InfoTree) : Array α :=
+  trees.foldl (init := #[]) fun a c => collectCustomInfoTree α c a
 
-/-- Collect any `DistillDeclMeta` `CustomInfo` recorded by `distill theorem` elaboration. -/
-private partial def collectDistillDeclMetas (tree : InfoTree) : Array DistillDeclMeta := Id.run do
-  let rec go (t : InfoTree) (out : Array DistillDeclMeta) : Array DistillDeclMeta :=
-    match t with
-    | .context _ inner => go inner out
-    | .node info cs =>
-      let out := match info with
-        | .ofCustomInfo ci =>
-          match ci.value.get? DistillDeclMeta with
-          | some m => out.push m
-          | none => out
-        | _ => out
-      cs.foldl (init := out) fun a c => go c a
-    | .hole _ => out
-  go tree #[]
+private def collectImplicitDetails (trees : PersistentArray InfoTree) : Array ImplicitDetail :=
+  (collectCustomInfo ImplicitDetail trees).foldl (init := #[]) fun a d => if a.contains d then a else a.push d
+
+private def collectRecordedLeanTactics (trees : PersistentArray InfoTree) : Array String :=
+  (collectCustomInfo RecordedLeanTactic trees).foldl (init := #[]) fun a r => a ++ r.tactics
+
+private def collectDistillDeclMetas (tree : InfoTree) : Array DistillDeclMeta :=
+  collectCustomInfoTree DistillDeclMeta tree
 
 /-- Find the outermost `byTactic` syntax span in `tree` (for regular Lean `:= by` proofs),
 returning `(byKeywordEndSpan, tacticSeqBodySpan)`. -/
@@ -229,23 +199,35 @@ private def findOuterByTacticSpan? (tree : InfoTree) (fm : FileMap) : Option (Rp
     | _ => acc
   hits.head?
 
-/-- Inspect `mctxAfter` for any assignment (direct `eAssignment` or `DelayedMetavarAssignment`)
-to `mvarId` and return `(assignedExpr?, usedConstants, hasSorry)`. -/
-private def inspectStepAssignment (mctxAfter : MetavarContext) (mvarId : MVarId) :
-    Option Expr × Array Name × Bool :=
-  match mctxAfter.eAssignment.find? mvarId with
+/-- Recursively instantiate intermediate metavariables in `mctxAfter` up to the `goalsAfter` frontier,
+so multi-hop tactic elaborations (`intro ⟨...⟩`, `obtain`, `rcases`, `subst`, `have`) expose their
+actual proof-term constructors and eliminators. -/
+private def expandStepMVar (mctx : MetavarContext) (stopAt : Std.HashSet MVarId) : Nat → Expr → Expr
+  | 0, e => e
+  | fuel + 1, e =>
+    e.replace fun
+      | .mvar m =>
+        if stopAt.contains m then none
+        else
+          let next? := mctx.eAssignment.find? m <|>
+            (mctx.dAssignment.find? m).bind fun da =>
+              if stopAt.contains da.mvarIdPending then none else mctx.eAssignment.find? da.mvarIdPending
+          next?.map (expandStepMVar mctx stopAt fuel)
+      | _ => none
+
+/-- Inspect `mctxAfter` for any assignment to `mvarId` expanded to the `goalsAfter` frontier. -/
+private def inspectStepAssignment (mctxAfter : MetavarContext) (mvarId : MVarId)
+    (goalsAfter : List MVarId := []) : Option Expr × Array Name × Bool :=
+  let stopAt : Std.HashSet MVarId := goalsAfter.foldl (init := {}) fun acc g => acc.insert g
+  let raw? := match mctxAfter.eAssignment.find? mvarId with
+    | some e => some e
+    | none => (mctxAfter.dAssignment.find? mvarId).bind fun da => mctxAfter.eAssignment.find? da.mvarIdPending
+  match raw? with
   | some e =>
-    let consts := e.getUsedConstants
-    (some e, consts, e.hasSorry || consts.contains ``sorryAx)
-  | none =>
-    match mctxAfter.dAssignment.find? mvarId with
-    | some da =>
-      match mctxAfter.eAssignment.find? da.mvarIdPending with
-      | some e =>
-        let consts := e.getUsedConstants
-        (some e, consts, e.hasSorry || consts.contains ``sorryAx)
-      | none => (none, #[], false)
-    | none => (none, #[], false)
+    let exp := expandStepMVar mctxAfter stopAt 64 e
+    let consts := exp.getUsedConstants
+    (some exp, consts, exp.hasSorry || consts.contains ``sorryAx)
+  | none => (none, #[], false)
 
 /-- Find the declaration name introduced by a command `InfoTree`. -/
 private def findCommandDeclNames (tree : InfoTree) (env : Environment) : Array Name :=
@@ -261,31 +243,12 @@ private def findCommandDeclNames (tree : InfoTree) (env : Environment) : Array N
     | _ => acc
   raw.reverse.toArray
 
-/-- Collect step indices of recovery-admitted hypotheses consumed by this step (`AdmittedDependency`). -/
-private partial def collectAdmittedDeps (children : PersistentArray InfoTree) : Array Nat := Id.run do
-  let mut acc : Array Nat := #[]
-  let rec go (t : InfoTree) (out : Array Nat) : Array Nat :=
-    match t with
-    | .context _ inner => go inner out
-    | .node info cs =>
-      let out := match info with
-        | .ofCustomInfo ci =>
-          match ci.value.get? AdmittedDependency with
-          | some dep => dep.stepIndices.foldl (init := out) fun a n => if a.contains n then a else a.push n
-          | none => out
-        | _ => out
-      cs.foldl (init := out) fun a c => go c a
-    | .hole _ => out
-  for c in children do
-    acc := go c acc
-  return acc.qsort (· < ·)
+private def collectAdmittedDeps (children : PersistentArray InfoTree) : Array Nat :=
+  ((collectCustomInfo AdmittedDependency children).foldl (init := #[]) fun a dep =>
+    dep.stepIndices.foldl (init := a) fun b n => if b.contains n then b else b.push n).qsort (· < ·)
 
-/-- Check whether any top-level `byTactic` node in `tree` still has open `goalsAfter`. -/
 private def treeHasCitationWarning (tree : InfoTree) : Bool :=
-  !(tree.collectNodesBottomUp fun _ info _ acc =>
-    match info with
-    | .ofCustomInfo ci => if ci.value.get? CitationWarning |>.isSome then true :: acc else acc
-    | _ => acc).isEmpty
+  !(collectCustomInfoTree CitationWarning tree).isEmpty
 
 private def treeHasOpenByGoals (tree : InfoTree) : Bool :=
   let openList := tree.collectNodesBottomUp fun _ info _ acc =>
@@ -304,6 +267,12 @@ private def sortAndIndexSteps (steps : Array ExtractedStep) : Array ExtractedSte
     a.span.startLine < b.span.startLine ||
     (a.span.startLine == b.span.startLine && a.span.startChar ≤ b.span.startChar)).toArray
   sorted.mapIdx fun i s => { s with idx := i }
+
+private partial def treeHasInfo (pred : Info → Bool) (trees : PersistentArray InfoTree) : Bool :=
+  trees.any fun t => match t with
+    | .context _ c => treeHasInfo pred (PersistentArray.empty.push c)
+    | .node info cs => pred info || treeHasInfo pred cs
+    | .hole _ => false
 
 partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array ExtractedStep) := do
   let seenRef ← IO.mkRef ({} : Std.HashSet (Nat × Nat × Nat × Nat))
@@ -366,7 +335,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
               let mode : StepSourceMode := if isEnglishTacticKind k then .english else .lean
               let (assigned?, consts, assignSorry) :=
                 match ti.goalsBefore.head? with
-                | some g => inspectStepAssignment ti.mctxAfter g
+                | some g => inspectStepAssignment ti.mctxAfter g ti.goalsAfter
                 | none => (none, #[], false)
               -- For `have ... := by ...` steps, also collect nested sub-tactics into `children`
               let mut nestedChildren : Array ExtractedStep := #[]
@@ -375,7 +344,10 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
                 | .node (.ofTacticInfo cti) _ => isEnglishTacticKind cti.stx.getKind
                 | .context _ (.node (.ofTacticInfo cti) _) => isEnglishTacticKind cti.stx.getKind
                 | _ => false
-              if hasNestedEnglish || (mode == .lean && raw.startsWith "have " && (raw.splitOn ":= by").length > 1) then
+              let hasNestedTac := treeHasInfo (fun | .ofTacticInfo cti => cti.stx.getKind == `Lean.Parser.Term.byTactic | _ => false) children
+              let hasSubTacticSeq := hasNestedTac || treeHasInfo (fun | .ofTacticInfo cti => cti.stx.getKind == ``Lean.Parser.Tactic.tacticSeq || cti.stx.getKind == ``Lean.Parser.Tactic.tacticSeq1Indented | _ => false) children
+              let hasTerm := treeHasInfo (fun | .ofTermInfo tmi => (tmi.stx.getPos? (canonicalOnly := true)).isSome | _ => false) children
+              if hasNestedEnglish || (mode == .lean && hasSubTacticSeq && (assigned?.map fun e => match e.consumeMData with | .app (.lam _ _ _ _) _ | .letE _ _ _ _ _ => true | _ => false).getD false) then
                 let childRef ← IO.mkRef (#[] : Array ExtractedStep)
                 for c in children do visitInto childRef ctx? c
                 nestedChildren := sortAndIndexSteps (← childRef.get)
@@ -399,6 +371,8 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
                 implicitDetails := collectImplicitDetails children
                 recordedLeanTactics := if mode == .english then collectRecordedLeanTactics children else #[]
                 admittedDeps := collectAdmittedDeps children
+                hasTermInfo := hasTerm
+                hasNestedTactic := hasNestedTac
               })
             pure ()
         else

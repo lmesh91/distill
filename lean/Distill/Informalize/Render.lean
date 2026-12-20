@@ -616,39 +616,35 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     let engSrc? := if label.isEmpty then none else some s!"{prefixWord}{label}."
     return mkStep "branch" label uiText engSrc? (children := allChildren) (hasExpansion := !allChildren.isEmpty)
       (originRelation := "1:N") (nodeIds := #[pstep.idx])
-  | .introduce varNames propStrs ordered =>
-    let hasInterleaved := Id.run do
-      let mut seenProp := false
-      for (isP, _) in ordered do
-        if isP then seenProp := true
-        else if seenProp then return true
-      return false
+  | .introduce items =>
+    let itemEng : IntroItem → String
+      | .var _ nm | .varMem _ nm => s!"Let {nm}."
+      | .prop _ ps => s!"Suppose that {ps}."
     let (uiText, engSrc) : RichText × String :=
-      if hasInterleaved then
-        let lines := Id.run do
-          let mut out : Array String := #[]; let mut i := 0
-          while i < ordered.size do
-            let (isP, txt) := ordered[i]!
-            let isAtomMem (p : String) := (p.splitOn " ∧ ").length == 1 && (p.splitOn " ∨ ").length == 1 && (p.splitOn " → ").length == 1 && (p.splitOn " ↔ ").length == 1
-            if !isP && i + 1 < ordered.size && ordered[i + 1]!.1 && ordered[i + 1]!.2.startsWith s!"{txt} ∈ " && isAtomMem ordered[i + 1]!.2 then
-              out := out.push s!"Let {ordered[i + 1]!.2}."; i := i + 2
-            else if !isP then out := out.push s!"Let {txt}."; i := i + 1
-            else out := out.push s!"Suppose that {txt}."; i := i + 1
-          return out
-        (#[.text (String.intercalate " " lines.toList)], String.intercalate "\n" lines.toList)
-      else if varNames.size == 1 && propStrs.size == 1 && propStrs[0]!.startsWith s!"{varNames[0]!} ∈ " && (propStrs[0]!.splitOn " ∧ ").length == 1 && (propStrs[0]!.splitOn " ∨ ").length == 1 && (propStrs[0]!.splitOn " → ").length == 1 && (propStrs[0]!.splitOn " ↔ ").length == 1 then
-        (#[.text "Let ", .math propStrs[0]!, .text "."], s!"Let {propStrs[0]!}.")
-      else if !varNames.isEmpty && !propStrs.isEmpty then
-        let vUi := joinRichTextAnd (varNames.toList.map fun v => #[.math v])
-        let pUi := joinRichTextAnd (propStrs.toList.map fun p => #[.math p])
-        let propLines := String.intercalate "\n" (propStrs.toList.map fun p => s!"Suppose that {p}.")
-        let varLines := String.intercalate "\n" (varNames.toList.map fun v => s!"Let {v}.")
-        (#[.text "Let "] ++ vUi ++ #[.text " and suppose that "] ++ pUi ++ #[.text "."], s!"{varLines}\n{propLines}")
-      else if !varNames.isEmpty then
-        (#[.text "Let "] ++ joinRichTextAnd (varNames.toList.map fun v => #[.math v]) ++ #[.text "."], String.intercalate "\n" (varNames.toList.map fun v => s!"Let {v}."))
-      else if !propStrs.isEmpty then
-        (#[.text "Suppose that "] ++ joinRichTextAnd (propStrs.toList.map fun p => #[.math p]) ++ #[.text "."], String.intercalate "\n" (propStrs.toList.map fun p => s!"Suppose that {p}."))
-      else (#[.text "Introduce the goal variables."], pstep.rawSource)
+      match items.toList with
+      | [] => (#[.text "Introduce the goal variables."], pstep.rawSource)
+      | [.varMem _ memStr] => (#[.text "Let ", .math memStr, .text "."], s!"Let {memStr}.")
+      | _ =>
+        let eng := String.intercalate "\n" (items.toList.map itemEng)
+        let vars := items.filterMap fun | .var _ nm => some nm | _ => none
+        let props := items.filterMap fun | .prop _ ps => some ps | _ => none
+        let isVarsThenProps := vars.size + props.size == items.size &&
+          (items.foldl (init := (false, true)) fun (seenP, ok) it =>
+            match it with | .prop _ _ => (true, ok) | _ => (seenP, ok && !seenP)).2
+        if isVarsThenProps then
+          let vUi := joinRichTextAnd (vars.toList.map fun v => #[.math v])
+          let pUi := joinRichTextAnd (props.toList.map fun p => #[.math p])
+          let ui := if !vars.isEmpty && !props.isEmpty then #[.text "Let "] ++ vUi ++ #[.text " and suppose that "] ++ pUi ++ #[.text "."]
+            else if !vars.isEmpty then #[.text "Let "] ++ vUi ++ #[.text "."]
+            else #[.text "Suppose that "] ++ pUi ++ #[.text "."]
+          (ui, eng)
+        else
+          let ui := items.foldl (init := #[]) fun acc it =>
+            let sep : RichText := if acc.isEmpty then #[] else #[.text " "]
+            match it with
+            | .var _ nm | .varMem _ nm => acc ++ sep ++ #[.text "Let ", .math nm, .text "."]
+            | .prop _ ps => acc ++ sep ++ #[.text "Suppose that ", .math ps, .text "."]
+          (ui, eng)
     return mkStep "intro" engSrc uiText (some engSrc) (children := allChildren)
       (hasExpansion := !allChildren.isEmpty || !pstep.implicitDetails.isEmpty)
       (originRelation := if !renderedGrouped.isEmpty then "N:1" else "1:1") (nodeIds := #[pstep.idx])
@@ -675,11 +671,11 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       else engSrc0
     return mkStep "have" engSrc uiText (some engSrc) (children := allChildren)
       (hasExpansion := !allChildren.isEmpty || !pstep.implicitDetails.isEmpty)
-  | .splitGoal subgoalStrs extDecl? isIff citedThms =>
+  | .splitGoal subgoalStrs extDecl? isIff citedThms allSubgoalsSubset =>
     let (uiText, engSrc) ← ctx.runMetaM {} do
       if let some (extName, label) := extDecl? then
         let atom ← thmAtomText extName label
-        if subgoalStrs.size == 2 && subgoalStrs.all (fun s => (s.splitOn "⊆").length > 1) then
+        if subgoalStrs.size == 2 && allSubgoalsSubset then
           return (#[.text "By "] ++ atom ++ #[.text ", we show both inclusions: ", .math subgoalStrs[0]!, .text " and ", .math subgoalStrs[1]!, .text "."], "We show both inclusions.")
         else if subgoalStrs.size == 2 then
           return (#[.text "By "] ++ atom ++ #[.text ", we show both parts: ", .math subgoalStrs[0]!, .text " and ", .math subgoalStrs[1]!, .text "."], "We prove both parts.")
@@ -734,22 +730,21 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
         s!"exact {r}"
       else pstep.rawSource
     return mkStep "close" engSrc uiText (some engSrc) (some leanSrc)
-  | .opaqueStep tacHead beforeTarget afterTargets =>
+  | .opaqueStep isTerm beforeTarget afterTargets =>
+    let tacHead := if isTerm then "term" else
+      let tk := pstep.rawSource.trimAscii.toString.takeWhile fun c => c.isAlphanum || c == '_' || c == '\''
+      if tk.isEmpty then "tactic" else tk.toString
+    let baseUi : RichText := #[.text "This step is proved in Lean (by ", .code tacHead, .text "); no English explanation is available."]
+    let baseEng := s!"This step is proved in Lean (by {tacHead}); no English explanation is available."
     let (uiText, engText) : RichText × String :=
-      if beforeTarget.isEmpty then
-        (#[.text "This step is proved in Lean (by ", .code tacHead, .text "); no English explanation is available."],
-         s!"This step is proved in Lean (by {tacHead}); no English explanation is available.")
+      if beforeTarget.isEmpty then (baseUi, baseEng)
       else if afterTargets.isEmpty then
-        (#[.text "This step is proved in Lean (by ", .code tacHead, .text "); no English explanation is available. Goal before: ", .math beforeTarget, .text " (closed)."],
-         s!"This step is proved in Lean (by {tacHead}); no English explanation is available. Goal before: {beforeTarget} (closed).")
+        (baseUi ++ #[.text " Goal before: ", .math beforeTarget, .text " (closed)."], s!"{baseEng} Goal before: {beforeTarget} (closed).")
       else if afterTargets.size == 1 then
-        (#[.text "This step is proved in Lean (by ", .code tacHead, .text "); no English explanation is available. Goal before: ", .math beforeTarget, .text ". Goal after: ", .math afterTargets[0]!, .text "."],
-         s!"This step is proved in Lean (by {tacHead}); no English explanation is available. Goal before: {beforeTarget}. Goal after: {afterTargets[0]!}.")
+        (baseUi ++ #[.text " Goal before: ", .math beforeTarget, .text ". Goal after: ", .math afterTargets[0]!, .text "."], s!"{baseEng} Goal before: {beforeTarget}. Goal after: {afterTargets[0]!}.")
       else
-        let afterUi := joinRichTextAnd (afterTargets.toList.map fun g => #[.math g])
-        let afterStr := formatEnglishList afterTargets.toList
-        (#[.text "This step is proved in Lean (by ", .code tacHead, .text "); no English explanation is available. Goal before: ", .math beforeTarget, .text ". Goals after: "] ++ afterUi ++ #[.text "."],
-         s!"This step is proved in Lean (by {tacHead}); no English explanation is available. Goal before: {beforeTarget}. Goals after: {afterStr}.")
+        (baseUi ++ #[.text " Goal before: ", .math beforeTarget, .text ". Goals after: "] ++ joinRichTextAnd (afterTargets.toList.map fun g => #[.math g]) ++ #[.text "."],
+         s!"{baseEng} Goal before: {beforeTarget}. Goals after: {formatEnglishList afterTargets.toList}.")
     return mkStep "opaque" engText uiText (some engText) (some pstep.rawSource) (children := allChildren)
       (hasExpansion := !allChildren.isEmpty) (tactic? := some pstep.rawSource)
 
@@ -804,14 +799,13 @@ def renderGoalContext (ci : ContextInfo) (mctx : MetavarContext) (g : MVarId) : 
             objDecls := objDecls.push (ld.fvarId, nm, tyStr, ty, valStr?)
       -- Identify carrier-typed variables (`x : α` where `α : Type ...`) already introduced by `x ∈ S`
       let mut memMergedVars : Std.HashMap String String := {}
-      for (_, nm, _, ty, valStr?) in objDecls do
+      for (fvObj, nm, _, ty, valStr?) in objDecls do
         if valStr?.isNone then
           let isImplicitCarrier := match ty with
             | .fvar fv => sortFVars.contains fv
             | _ => false
           if isImplicitCarrier then
-            let memPrefix := s!"{nm} ∈ "
-            if let some (hNm, _, _) := propDecls.find? (fun (_, pStr, _) => pStr.startsWith memPrefix) then
+            if let some (hNm, _, _) := propDecls.find? (fun (_, _, pTy) => isMemOfFVar pTy fvObj) then
               memMergedVars := memMergedVars.insert nm hNm
       -- Merge non-Prop objects by type string (preserving first-seen order)
       let mut groupOrder : Array String := #[]
