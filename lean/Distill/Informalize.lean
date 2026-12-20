@@ -43,7 +43,9 @@ private partial def collectEngSteps (indent : String) (st : InteractiveStep) : L
       let hasScopedIntro := kids.any fun l =>
         let t := l.trimAscii.toString
         t.startsWith "Let " || t.startsWith "Suppose "
-      if !kids.isEmpty && !hasScopedIntro then kids else self
+      let hasGap := st.children.any fun c => c.kind == "gap" || c.admitted
+      if hasGap then self ++ kids
+      else if !kids.isEmpty && !hasScopedIntro then kids else self
     else
       let childIndent := if st.kind == "branch" then indent else indent ++ "  "
       let kids := collectEngStepList childIndent st.children.toList
@@ -67,7 +69,8 @@ end
 private partial def markAdmittedStep (declHasSorry : Bool) (st : InteractiveStep) : InteractiveStep :=
   let kids := st.children.map (markAdmittedStep declHasSorry)
   let ls := st.leanSource?.getD ""
-  let isAdm := st.kind == "gap" || (declHasSorry && (ls.splitOn "sorry -- admitted").length > 1)
+  let isAdm := st.kind == "gap" || kids.any (·.admitted) ||
+    (declHasSorry && ((ls.splitOn "sorry -- admitted").length > 1 || (ls.splitOn ":= by sorry").length > 1))
   { st with children := kids, admitted := isAdm }
 
 private partial def hasAnyAdmittedStep (arr : Array InteractiveStep) : Bool :=

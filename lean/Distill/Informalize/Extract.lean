@@ -328,7 +328,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
               for c in children do visitInto childRef ctx? c
               let childSteps := sortAndIndexSteps (← childRef.get)
               if !childSteps.isEmpty then
-                let raw := syntaxSourceString ti.stx
+                let raw := syntaxSourceStringWithFile fm ti.stx
                 let cur ← outRef.get
                 outRef.set (cur.push {
                   idx := cur.size
@@ -498,6 +498,33 @@ def extractFileNotations (tree : InfoTree) : Array (Name × NotationEntry) := Id
 
 /-- Extract all declarations (`theorem`, `lemma`, `example`, `def`, `structure`, `inductive`)
 and their atomic proof steps from one command `InfoTree`. -/
+private def resolveDeclSpan (meta? : Option DistillDeclMeta) (baseSpan : RpcSpan) (minStart : Bool) : RpcSpan :=
+  match meta? with
+  | some m =>
+    let endL := match m.bodySpan? with
+      | some bs => max m.headerSpan.endLine bs.endLine
+      | none => max baseSpan.endLine m.headerSpan.endLine
+    let endC := match m.bodySpan? with | some bs => bs.endChar | none => baseSpan.endChar
+    { startLine := if minStart then min baseSpan.startLine m.headerSpan.startLine else m.headerSpan.startLine
+      startChar := m.headerSpan.startChar
+      endLine := endL
+      endChar := endC }
+  | none => baseSpan
+
+private def stepsHaveOpenGoals (outerOpenGoals : Bool) (steps : Array ExtractedStep) : Bool :=
+  outerOpenGoals || match steps.back? with | some last => !last.goalsAfter.isEmpty | none => false
+
+private def resolveHeaderLayout (meta? : Option DistillDeclMeta)
+    (outerBySpan? : Option (RpcSpan × RpcSpan)) (span : RpcSpan)
+    (defaultTerm : Bool) : StepSourceMode × Option RpcSpan × Option RpcSpan × Bool :=
+  match meta? with
+  | some m => (.english, some m.headerSpan, m.bodySpan?, defaultTerm)
+  | none =>
+    match outerBySpan? with
+    | some (bySp, seqSp) =>
+      (.lean, some { span with endLine := bySp.endLine, endChar := bySp.endChar }, some seqSp, false)
+    | none => (.lean, some span, none, defaultTerm)
+
 def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
   let some ctx := commandContext? tree | return #[]
   let env := ctx.env
@@ -528,19 +555,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
       if let some role := role? then
         let title? := (findByDecl? env declName).map (·.phrase)
         let baseSpan := declRpcSpan env declName steps
-        let span : RpcSpan := match meta? with
-          | some m =>
-            let endL := match m.bodySpan? with
-              | some bs => max m.headerSpan.endLine bs.endLine
-              | none => max baseSpan.endLine m.headerSpan.endLine
-            let endC := match m.bodySpan? with
-              | some bs => bs.endChar
-              | none => baseSpan.endChar
-            { startLine := m.headerSpan.startLine
-              startChar := m.headerSpan.startChar
-              endLine := endL
-              endChar := endC }
-          | none => baseSpan
+        let span := resolveDeclSpan meta? baseSpan false
         let isProofRole := role == "theorem" || role == "lemma" || role == "example"
         let declSteps :=
           if isProofRole || !steps.isEmpty then
@@ -549,20 +564,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
           else #[]
         let activeSteps := if isProofRole && declSteps.isEmpty then steps else declSteps
         let (headerOrigin, headerSpan?, bodySpan?, isTermProof) :=
-          match meta? with
-          | some m => (StepSourceMode.english, some m.headerSpan, m.bodySpan?, !isProofRole)
-          | none =>
-            match outerBySpan? with
-            | some (bySp, seqSp) =>
-              let hSp : RpcSpan := {
-                startLine := span.startLine
-                startChar := span.startChar
-                endLine := bySp.endLine
-                endChar := bySp.endChar
-              }
-              (StepSourceMode.lean, some hSp, some seqSp, false)
-            | none =>
-              (StepSourceMode.lean, some span, none, activeSteps.isEmpty)
+          resolveHeaderLayout meta? outerBySpan? span (if meta?.isSome then !isProofRole else activeSteps.isEmpty)
         let (axioms, axiomsFailed) ←
           try
             let ax ← ctx.runMetaM {} (Lean.collectAxioms declName)
@@ -577,11 +579,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
         let (hasSorry, hasOpenGoals) ←
           if isProofRole then
             let hs := axiomsFailed || axioms.contains ``sorryAx || activeSteps.any (·.hasSorry)
-            let ho :=
-              outerOpenGoals ||
-              match activeSteps.back? with
-              | some last => !last.goalsAfter.isEmpty
-              | none => false
+            let ho := stepsHaveOpenGoals outerOpenGoals activeSteps
             pure (hs, ho)
           else
             let valSorry := match cinfo.value? (allowOpaque := true) with
@@ -657,27 +655,9 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
         | none => pure (mkSort Level.zero)
       | none => pure (mkSort Level.zero)
     let baseSpan := declRpcSpan env `_example steps
-    let span := match exMeta? with
-      | some m =>
-        let endL := match m.bodySpan? with
-          | some bs => max m.headerSpan.endLine bs.endLine
-          | none => max baseSpan.endLine m.headerSpan.endLine
-        let endC := match m.bodySpan? with | some bs => bs.endChar | none => baseSpan.endChar
-        { startLine := min baseSpan.startLine m.headerSpan.startLine
-          startChar := m.headerSpan.startChar
-          endLine := endL
-          endChar := endC }
-      | none => baseSpan
+    let span := resolveDeclSpan exMeta? baseSpan true
     let (headerOrigin, headerSpan?, bodySpan?, isTermProof) :=
-      match exMeta? with
-      | some m => (.english, some m.headerSpan, m.bodySpan?, false)
-      | none =>
-        match outerBySpan? with
-        | some (bySp, seqSp) =>
-          (.lean,
-           some { startLine := span.startLine, startChar := span.startChar, endLine := bySp.endLine, endChar := bySp.endChar },
-           some seqSp, false)
-        | none => (.lean, some span, none, false)
+      resolveHeaderLayout exMeta? outerBySpan? span false
     let (exDisallowed, exAxSorry) ← do
       let mut usedConsts : Std.HashSet Name := {}
       let lastMctx := match steps.back? with | some last => last.mctxAfter | none => first.mctxAfter
@@ -712,9 +692,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
                 if !disallowed.contains cStr then disallowed := disallowed.push cStr
       pure (disallowed, sawSorry)
     let hasSorry := exAxSorry || steps.any (·.hasSorry)
-    let hasOpenGoals :=
-      outerOpenGoals ||
-      match steps.back? with | some last => !last.goalsAfter.isEmpty | none => false
+    let hasOpenGoals := stepsHaveOpenGoals outerOpenGoals steps
     out := out.push {
       declName := `_example
       title? := none

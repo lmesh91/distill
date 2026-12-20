@@ -20,6 +20,11 @@ export const LEAN_EXCLUDED_DIRS = new Set(['Definitions', 'Library', 'Levels']);
 
 export const TS_CORE_FILES = [
 	'src/lib/document/hybridDocument.ts',
+	'src/lib/document/types.ts',
+	'src/lib/document/prose.ts',
+	'src/lib/document/serialize.ts',
+	'src/lib/document/reconcile.ts',
+	'src/lib/document/project.ts',
 	'src/lib/editor/livePreview.ts',
 	'src/lib/editor/notationRegistry.ts',
 	'src/lib/lean/client.ts',

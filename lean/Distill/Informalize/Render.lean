@@ -664,7 +664,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       if !allChildren.isEmpty then return (ui0 ++ #[.text "."], eng0 ++ ".")
       else appendReason ui0 eng0 citedThms concept?
     let engSrc :=
-      if !allChildren.isEmpty && allChildren.all (fun c => c.kind != "opaque" && c.kind != "gap" && c.children.isEmpty && c.englishSource?.isSome) then
+      if !allChildren.isEmpty && allChildren.all (fun c => c.kind != "opaque" && c.kind != "gap" && c.kind != "step" && c.children.isEmpty && c.englishSource?.isSome) then
         let claimText := formatEnglishList claimStrs.toList
         let subSteps := allChildren.toList.filterMap fun c =>
           c.englishSource?.map fun raw =>
