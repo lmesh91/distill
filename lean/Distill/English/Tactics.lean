@@ -1512,4 +1512,7 @@ private def elabIndentedSection (headerRef : Syntax) (propStx : Syntax)
     withTacticInfoContext sRef (elabSentWithRecovery sRef sBody)
     i := i + 1
 
+@[tactic dtUnparseableLine] def elabDtUnparseableLine : Tactic := fun stx => do
+  elabSentWithRecovery stx stx[0]
+
 end Distill.English

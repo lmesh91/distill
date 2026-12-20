@@ -2326,4 +2326,73 @@ set_option Elab.async false in
 
   IO.println "NARROWED SCOPE ADVERSARIAL ITERATION 6 REGRESSION PASSED (F1-F5)!"
 
+  -- ===========================================================================
+  -- STEP 1: ONE RULE FOR UNPARSEABLE LINES (NO distillLeadWords SPECIAL HANDLING)
+  -- ===========================================================================
+  let checkErrHas (s : String) (fname : String) (needle1 needle2 : String) (label : String) : CommandElabM Unit := do
+    let (_, msgs, _) ← elabAndInspect s fname
+    let mut errTexts : List String := []
+    for m in msgs.toList do
+      if m.severity == .error then
+        errTexts := errTexts ++ [← m.data.toString]
+    let joined := String.intercalate "\n" errTexts
+    if !hasSub joined needle1 || !hasSub joined needle2 then
+      throwError s!"[{label}] expected error containing '{needle1}' and '{needle2}', got:\n{joined}"
+
+  -- 1a. Arbitrary first word with sentence period `.`
+  let u1Src := String.intercalate "\n" [
+    "open Distill Distill.Set Distill.English",
+    "distill theorem u1",
+    "  Let A be a set.",
+    "  Then A ⊆ A.",
+    "proof",
+    "  Foobar baz quux.",
+    "  Let x ∈ A.",
+    "  Therefore, x ∈ A."
+  ]
+  checkErrHas u1Src "u1.lean" "parse error near 'Foobar baz quux'" "closest supported forms" "Step1 1a"
+
+  -- 1b. Arbitrary first word WITHOUT sentence period `.`
+  let u2Src := String.intercalate "\n" [
+    "open Distill Distill.Set Distill.English",
+    "distill theorem u2",
+    "  Let A be a set.",
+    "  Then A ⊆ A.",
+    "proof",
+    "  xyzzy_garbage 123",
+    "  Let x ∈ A.",
+    "  Therefore, x ∈ A."
+  ]
+  checkErrHas u2Src "u2.lean" "parse error near 'xyzzy_garbage 123'" "closest supported forms" "Step1 1b"
+
+  -- 1c. Capitalized single-word with period (`QED.`)
+  let u3Src := String.intercalate "\n" [
+    "open Distill Distill.Set Distill.English",
+    "distill theorem u3",
+    "  Let A be a set.",
+    "  Then A ⊆ A.",
+    "proof",
+    "  Let x ∈ A.",
+    "  QED."
+  ]
+  checkErrHas u3Src "u3.lean" "parse error near 'QED'" "closest supported forms" "Step1 1c"
+
+  -- 1d. Mixed Lean tactics (`intro`, `have`, `exact`) with English sentences still elaborate cleanly
+  let u4Src := String.intercalate "\n" [
+    "open Distill Distill.Set Distill.English",
+    "theorem u4 {α : Type} (A B C : Set α) (hCA : C ⊆ A) (hCB : C ⊆ B) : C ⊆ A ∩ B := by",
+    "  intro x hx",
+    "  Because C ⊆ A and x ∈ C, we have that x ∈ A by the definition of subset.",
+    "  have hb : x ∈ B := hCB x hx",
+    "  Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection."
+  ]
+  let (_, u4Msgs, _) ← elabAndInspect u4Src "u4.lean"
+  if u4Msgs.hasErrors then
+    let mut errs : List String := []
+    for m in u4Msgs.toList do
+      if m.severity == .error then errs := errs ++ [← m.data.toString]
+    throwError s!"[Step1 1d] mixed proof failed: {String.intercalate "; " errs}"
+
+  IO.println "STEP 1 UNIVERSAL UNPARSEABLE-LINE REGRESSION PASSED!"
+
 end Distill.Tests.AdversarialRegression

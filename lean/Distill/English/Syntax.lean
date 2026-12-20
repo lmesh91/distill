@@ -738,59 +738,129 @@ scoped syntax (name := dlAnd)
 
 /-! ## 9. Compositional Sentence & Paragraph Entrypoint -/
 
-/-- Single source of truth for leading tokens that begin an English proof sentence. -/
-private def distillLeadWords : Array String := #[
-  "Certainly", "Clearly", "Immediately", "Again", "Directly", "Automatically", "Evidently",
-  "Obviously", "Indeed", "Likewise", "Similarly", "Symmetrically", "Moreover", "Also",
-  "Furthermore", "However", "Here", "Now", "Next", "Finally", "First", "Second", "Third",
-  "Unconditionally", "Trivially", "Plainly", "Simply", "Naturally", "Precisely", "Equivalently",
-  "Conversely", "In", "For", "Case", "Base", "Inductive", "To", "By", "by", "Using", "using",
-  "Applying", "applying", "Unfolding", "unfolding",
-  "Let", "let", "Take", "take", "Pick", "pick", "Fix", "fix", "Choose", "choose", "Consider", "consider",
-  "Suppose", "suppose", "Assume", "assume", "We", "we", "It", "it",
-  "If", "Otherwise", "otherwise", "Either", "either",
-  "Since", "since", "Because", "because", "As", "as", "Given", "given", "From", "from",
-  "Combining", "combining", "Together", "together",
-  "Then", "then", "Thus", "thus", "So", "so", "Hence", "hence", "Therefore", "therefore",
-  "Consequently", "consequently", "Note", "note", "Notice", "notice", "Observe", "observe",
-  "Recall", "recall", "Claim", "claim", "This", "this", "Contradiction", "Proceed",
-  "Rewrite", "rewrite", "Rewriting", "rewriting", "There",
-  "Split", "Induct", "Substitute", "Unfold", "Simplify", "Obtain", "Witness", "Use", "Proof"
+/-- Top-level Lean command keywords that end a proof block and must never be consumed as proof prose. -/
+private def topLevelCommandKeywords : Array String := #[
+  "theorem", "lemma", "example", "def", "private", "protected", "partial",
+  "noncomputable", "inductive", "structure", "class", "instance", "namespace",
+  "section", "end", "open", "import", "scoped", "syntax", "macro", "elab",
+  "attribute", "set_option", "distill", "axiom", "opaque", "abbrev", "variable",
+  "universe", "where", "with"
 ]
 
-/-- Zero-width guard succeeding when the next non-whitespace token is a Distill English lead word
-or a direction marker `(⇒)` / `(⇐)`. Replaces 4 duplicated 15-line `lookahead(...)` lists. -/
-def distillLeadGuardFn : ParserFn := fun c s => Id.run do
-  let input := c.inputString
-  let mut p := s.pos
-  while p < c.endPos do
+/-- Lean tactic keywords that terminate `distill_sentence*` continuation scanning so mixed
+English + Lean tactic proofs hand control back to Lean's tactic parser on the next line. -/
+private def leanTacticKeywords : Array String := #[
+  "exact", "apply", "intro", "intros", "have", "ext", "funext", "cases", "rcases",
+  "obtain", "induction", "simp", "rw", "rfl", "show", "constructor", "refine",
+  "sorry", "admit", "grind", "omega", "decide", "by_cases", "match", "subst",
+  "change", "unfold", "dsimp", "left", "right", "use", "exfalso", "contradiction",
+  "assumption", "trivial", "case", "focus", "all_goals", "any_goals", "repeat",
+  "try", "first", "done", "let"
+]
+
+/-- Check whether position `p` starts a valid proof-step line (not EOF, top-level Lean command,
+`Remark:`/`Note:`, comment, or structural Lean punctuation). Returns `some (p, firstWord)` if eligible. -/
+private def checkProofLineStart (input : String) (pos endPos : String.Pos.Raw)
+    (skipNewlines : Bool) (stopAtLeanTactics : Bool) : Option (String.Pos.Raw × String) := Id.run do
+  let mut p := pos
+  while p < endPos do
     let ch := String.Pos.Raw.get input p
-    if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' then p := String.Pos.Raw.next input p
+    if ch == ' ' || ch == '\t' || (skipNewlines && (ch == '\n' || ch == '\r')) then
+      p := String.Pos.Raw.next input p
     else break
-  if p ≥ c.endPos then return s.mkUnexpectedError "end of input"
+  if p ≥ endPos then return none
   let ch := String.Pos.Raw.get input p
-  if ch == '(' then
+  -- Reject Lean structural delimiters, comments, attributes, and `#` commands
+  if ch == '·' || ch == '|' || ch == '}' || ch == ')' || ch == ']' || ch == ';' || ch == ',' ||
+     ch == '#' || ch == '@' then
+    return none
+  if ch == '-' then
     let p1 := String.Pos.Raw.next input p
-    if p1 < c.endPos then
-      let c1 := String.Pos.Raw.get input p1
-      if c1 == '⇒' || c1 == '⇐' then return s
-    return s.mkUnexpectedError "not a Distill direction marker"
+    if p1 < endPos && String.Pos.Raw.get input p1 == '-' then return none
+  if ch == '/' then
+    let p1 := String.Pos.Raw.next input p
+    if p1 < endPos && String.Pos.Raw.get input p1 == '-' then return none
   let mut wEnd := p
-  while wEnd < c.endPos do
+  while wEnd < endPos do
     let c' := String.Pos.Raw.get input wEnd
     if c'.isAlphanum || c' == '_' then wEnd := String.Pos.Raw.next input wEnd else break
-  let w := String.Pos.Raw.extract input p wEnd
-  if distillLeadWords.contains w then s
-  else s.mkUnexpectedError s!"unexpected token '{w}'"
+  let fw := String.Pos.Raw.extract input p wEnd
+  if topLevelCommandKeywords.contains fw then return none
+  if stopAtLeanTactics && leanTacticKeywords.contains fw then return none
+  if (fw == "Remark" || fw == "Note") && wEnd < endPos && String.Pos.Raw.get input wEnd == ':' then
+    return none
+  return some (p, fw)
 
-def distillLeadGuard : Parser where
-  fn := distillLeadGuardFn
+/-- Zero-width guard for a `.`-terminated proof sentence (either starting a `dtSentence` or
+continuing `distill_sentence*`). Does not depend on any English lead-word list. -/
+private def lineIndentOf (input : String) (pos : String.Pos.Raw) : Nat := Id.run do
+  let mut lineStart := pos
+  while lineStart.byteIdx > 0 do
+    let prev := String.Pos.Raw.prev input lineStart
+    let ch := String.Pos.Raw.get input prev
+    if ch == '\n' || ch == '\r' then break
+    lineStart := prev
+  let mut col : Nat := 0
+  let mut q := lineStart
+  while q < pos do
+    let ch := String.Pos.Raw.get input q
+    if ch == ' ' || ch == '\t' then
+      col := col + 1
+      q := String.Pos.Raw.next input q
+    else break
+  return col
+
+def proofSentenceGuardFn (stopAtLeanTactics : Bool) : ParserFn := fun c s => Id.run do
+  match checkProofLineStart c.inputString s.pos c.endPos (skipNewlines := true) stopAtLeanTactics with
+  | none => return s.mkUnexpectedError "not a proof sentence"
+  | some (p, fw) =>
+    -- Never scan past EOL if this line begins with a Lean tactic keyword (e.g. `intro x hx`)
+    let startsWithLeanTactic := leanTacticKeywords.contains fw
+    let startIndent := lineIndentOf c.inputString p
+    let mut scanEnd := p
+    while scanEnd < c.endPos do
+      let ch := String.Pos.Raw.get c.inputString scanEnd
+      if ch == '\n' || ch == '\r' then
+        if startsWithLeanTactic then break
+        -- Peek at next line: continue only for indented/lowercase sentence continuations
+        let mut nxt := String.Pos.Raw.next c.inputString scanEnd
+        while nxt < c.endPos && (String.Pos.Raw.get c.inputString nxt == '\n' || String.Pos.Raw.get c.inputString nxt == '\r') do
+          nxt := String.Pos.Raw.next c.inputString nxt
+        if nxt ≥ c.endPos then break
+        let nch := String.Pos.Raw.get c.inputString nxt
+        if nch != ' ' && nch != '\t' then break
+        match checkProofLineStart c.inputString nxt c.endPos (skipNewlines := false) (stopAtLeanTactics := true) with
+        | none => break
+        | some (np, nfw) =>
+          let nextIndent := lineIndentOf c.inputString np
+          let nextStartsLower := match nfw.toList.head? with | some c0 => c0.isLower | none => false
+          if nextIndent > startIndent || nextStartsLower then
+            scanEnd := np
+          else
+            break
+      else
+        scanEnd := String.Pos.Raw.next c.inputString scanEnd
+    let dotPos := findSentenceDotPos c.inputString p scanEnd
+    if dotPos < scanEnd && dotPos > p then s
+    else s.mkUnexpectedError "no sentence period"
+
+def proofSentenceGuard : Parser where
+  fn := proofSentenceGuardFn false
   info := { firstTokens := .unknown }
 
-@[combinator_parenthesizer distillLeadGuard]
-def distillLeadGuard.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
-@[combinator_formatter distillLeadGuard]
-def distillLeadGuard.formatter : PrettyPrinter.Formatter := PrettyPrinter.Formatter.visitAtom Name.anonymous
+@[combinator_parenthesizer proofSentenceGuard]
+def proofSentenceGuard.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
+@[combinator_formatter proofSentenceGuard]
+def proofSentenceGuard.formatter : PrettyPrinter.Formatter := PrettyPrinter.Formatter.visitAtom Name.anonymous
+
+def contSentenceGuard : Parser where
+  fn := proofSentenceGuardFn true
+  info := { firstTokens := .unknown }
+
+@[combinator_parenthesizer contSentenceGuard]
+def contSentenceGuard.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
+@[combinator_formatter contSentenceGuard]
+def contSentenceGuard.formatter : PrettyPrinter.Formatter := PrettyPrinter.Formatter.visitAtom Name.anonymous
 
 scoped syntax (name := dsbPrefixed)
   distill_discourse+ distill_subclause (distill_link distill_subclause)* : distill_sent_body
@@ -800,52 +870,6 @@ scoped syntax (name := dsbPlain)
 
 /-- Sentence-level parse recovery node carrying the formatted parse error message. -/
 scoped syntax (name := dsbError) str : distill_sent_body
-
-/-- Succeed (consuming nothing) when the current line contains a sentence-ending `.` after at
-least one non-whitespace token and does not begin a top-level Lean command. -/
-def sameLineSentenceGuardFn : ParserFn := fun c s => Id.run do
-  let input := c.inputString
-  let mut p := s.pos
-  while p < c.endPos do
-    let ch := String.Pos.Raw.get input p
-    if ch == ' ' || ch == '\t' then p := String.Pos.Raw.next input p else break
-  if p ≥ c.endPos then s.mkUnexpectedError "end of input"
-  else
-    let firstCh := String.Pos.Raw.get input p
-    if !(firstCh.isAlpha || firstCh == '(') then s.mkUnexpectedError "not a same-line sentence"
-    else
-      let mut wEnd := p
-      while wEnd < c.endPos do
-        let ch := String.Pos.Raw.get input wEnd
-        if ch.isAlphanum || ch == '_' then wEnd := String.Pos.Raw.next input wEnd else break
-      let fw := String.Pos.Raw.extract input p wEnd
-      let leanKeywords : Array String := #[
-        "theorem", "lemma", "example", "def", "private", "protected", "partial",
-        "noncomputable", "inductive", "structure", "class", "instance", "namespace",
-        "section", "end", "open", "import", "scoped", "syntax", "macro", "elab",
-        "attribute", "set_option", "distill", "where", "with", "exact", "apply",
-        "intro", "intros", "cases", "induction", "simp", "rw", "rfl", "have", "show",
-        "constructor", "rcases", "obtain", "refine", "sorry", "grind", "omega", "decide"
-      ]
-      if leanKeywords.contains fw || ((fw == "Remark" || fw == "Note") && wEnd < c.endPos && String.Pos.Raw.get input wEnd == ':') then s.mkUnexpectedError "lean keyword or remark"
-      else
-        let mut lineEnd := p
-        while lineEnd < c.endPos do
-          let ch := String.Pos.Raw.get input lineEnd
-          if ch == '\n' || ch == '\r' then break
-          lineEnd := String.Pos.Raw.next input lineEnd
-        let dotPos := findSentenceDotPos input p lineEnd
-        if dotPos < lineEnd && dotPos > p then s
-        else s.mkUnexpectedError "no sentence period on line"
-
-def sameLineSentenceGuard : Parser where
-  fn := sameLineSentenceGuardFn
-  info := { firstTokens := .unknown }
-
-@[combinator_parenthesizer sameLineSentenceGuard]
-def sameLineSentenceGuard.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
-@[combinator_formatter sameLineSentenceGuard]
-def sameLineSentenceGuard.formatter : PrettyPrinter.Formatter := PrettyPrinter.Formatter.visitAtom Name.anonymous
 
 def distillSentBody : Parser where
   fn := untilSentenceDotFn (categoryParser `distill_sent_body 0).fn
@@ -857,10 +881,47 @@ def distillSentBody.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter
 def distillSentBody.formatter : PrettyPrinter.Formatter := PrettyPrinter.Formatter.visitAtom Name.anonymous
 
 scoped syntax (name := dsSentence)
-  (sameLineSentenceGuard <|> distillLeadGuard) distillSentBody distillPeriod : distill_sentence
+  contSentenceGuard distillSentBody distillPeriod : distill_sentence
 
--- Justified `(priority := low)` so standard Lean tactics (`let`, `have`, `if`, `by`, etc.)
--- always take precedence over English proof sentences/paragraphs.
+/-- Fallback parser for any unparseable line inside a proof (without a sentence period `.`)
+that parsed as neither a Lean tactic nor supported English: emits a `dsbError` with suggestions. -/
+def unparseableProofLineFn : ParserFn := fun c s => Id.run do
+  match checkProofLineStart c.inputString s.pos c.endPos (skipNewlines := false) (stopAtLeanTactics := false) with
+  | none => return s.mkUnexpectedError "not an unparseable proof line"
+  | some (p, _) =>
+    let mut lineEnd := p
+    let mut depth : Nat := 0
+    while lineEnd < c.endPos do
+      let ch := String.Pos.Raw.get c.inputString lineEnd
+      if ch == '\n' || ch == '\r' then break
+      if ch == '(' || ch == '[' || ch == '{' then depth := depth + 1
+      else if ch == ')' || ch == ']' || ch == '}' then
+        if depth == 0 then break
+        depth := depth - 1
+      else if ch == ';' && depth == 0 then break
+      lineEnd := String.Pos.Raw.next c.inputString lineEnd
+    if lineEnd ≤ p then return s.mkUnexpectedError "empty line"
+    let frag := extractFailingFragment c.inputString p lineEnd
+    let suggestions := suggestClosestForms c.env frag
+    let sugPart :=
+      if suggestions.isEmpty then ""
+      else
+        let sugStr := String.intercalate " | " (suggestions.toList.map (fun x => s!"`{x}`"))
+        s!"; closest supported forms: {sugStr}"
+    let msg := s!"parse error near '{frag}'{sugPart}"
+    let s1 := s.setPos lineEnd
+    let s2 := whitespace c s1
+    return s2.pushSyntax (mkParseErrorNode p lineEnd msg)
+
+def unparseableProofLine : Parser where
+  fn := unparseableProofLineFn
+  info := { firstTokens := .unknown }
+
+@[combinator_parenthesizer unparseableProofLine]
+def unparseableProofLine.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
+@[combinator_formatter unparseableProofLine]
+def unparseableProofLine.formatter : PrettyPrinter.Formatter := PrettyPrinter.Formatter.visitAtom Name.anonymous
+
 /-- Match an explicit `Remark: ...` or `Note: ...` commentary line inside a proof. -/
 def distillRemarkLineFn : ParserFn := fun c s => Id.run do
   let input := c.inputString
@@ -892,7 +953,12 @@ def distillRemarkLine.formatter : PrettyPrinter.Formatter := PrettyPrinter.Forma
 
 scoped syntax (name := dtRemark) distillRemarkLine : tactic
 
+-- Justified `(priority := low)` so standard Lean tactics always take precedence;
+-- any line that parses as neither a Lean tactic nor supported English gets Distill's parse error.
 scoped syntax (name := dtSentence) (priority := low)
-  distillLeadGuard distillSentBody distillPeriod distill_sentence* : tactic
+  proofSentenceGuard distillSentBody distillPeriod distill_sentence* : tactic
+
+scoped syntax (name := dtUnparseableLine) (priority := low - 1)
+  unparseableProofLine : tactic
 
 end Distill.English
