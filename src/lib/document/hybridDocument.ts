@@ -836,7 +836,11 @@ export function projectView(doc: HybridDocument, view: StepLanguage): ProjectedV
 				const detailIndent = `${st.indent}  `;
 				for (let deti = 0; deti < st.details.length; deti++) {
 					const det = st.details[deti];
-					pushLine(`${detailIndent}-- [detail] ${det.englishText}`, {
+					const isUnavail = det.kind === 'explanation_unavailable';
+					const detailLine = isUnavail
+						? `${detailIndent}-- [explanation unavailable] ${det.leanTactic ? `Lean evidence: ${det.leanTactic}` : det.summary}`
+						: `${detailIndent}-- [detail] ${det.englishText}`;
+					pushLine(detailLine, {
 						kind: 'detail',
 						declIdx: di,
 						stepIdx: si,

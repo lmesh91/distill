@@ -22,30 +22,6 @@ namespace Distill.English
 
 open Lean Meta Elab Tactic Distill.Core
 
-/-- Tracks the most recently closed goal `MVarId`, recently closed subgoal types
-(e.g. `A ⊆ B` after closing the first half of `A = B`) so trailing English restatements
-like `, so x ∈ A.` or `Thus A ∪ B ⊆ B ∪ A.` verify cleanly without weakening soundness. -/
-private structure GoalTrackingState where
-  declName? : Option Name := none
-  rootGoal? : Option MVarId := none
-  lastClosedGoal? : Option MVarId := none
-  pendingSubgoals : Array (MVarId × Expr) := #[]
-  closedSubgoalTypes : Array (MVarId × Expr) := #[]
-  inductiveHyps : Array FVarId := #[]
-  localLemmas : Array FVarId := #[]
-  deriving Inhabited
-
-/-- Environment-scoped transient goal-tracking state (automatically per-task and rolled back on
-`saveState`/`restoreState`, preventing cross-theorem or parallel-elaboration leaks). -/
-private initialize goalTrackingExt : EnvExtension GoalTrackingState ←
-  registerEnvExtension (pure {}) (asyncMode := .local)
-
-private def getGoalTracking : TacticM GoalTrackingState := do
-  return goalTrackingExt.getState (← getEnv)
-
-private def setGoalTracking (st : GoalTrackingState) : TacticM Unit := do
-  modifyEnv fun env => goalTrackingExt.setState env st
-
 private def syncGoalTrackingDecl : TacticM Bool := do
   let curDecl? ← Term.getDeclName?
   let st ← getGoalTracking
@@ -54,9 +30,6 @@ private def syncGoalTrackingDecl : TacticM Bool := do
   let lastValid := st.lastClosedGoal?.map (fun g => (mctx.findDecl? g).isSome) |>.getD true
   if curDecl? != st.declName? || !rootValid || !lastValid then
     setGoalTracking { declName? := curDecl?, rootGoal? := (← getGoals).head? }
-    admittedFVarsRef.set {}
-    currentStepIdxRef.set 0
-    restatedFVarsRef.set {}
     return true
   return false
 
@@ -512,11 +485,15 @@ private def introMemCore (xId : Ident) (setTerm : TSyntax `term) (allowExistsEli
         if !d.isImplementationDetail then
           let ty ← whnf d.type
           if ty.isAppOfArity ``Exists 2 then
+            let stateBefore ← saveState
+            let dTyStr ← ppExprOneLine d.type
             let hNm ← mkFreshHypName s!"h{xId.getId}"
             let subgoals ← g.cases d.fvarId #[{ explicit := true, varNames := [xId.getId, hNm] }]
             let mvars := subgoals.toList.map (·.mvarId)
             replaceMainGoal mvars
-            recordLeanTactic s!"cases {d.userName}; rename_i {xId.getId} {hNm}"
+            let tacStr := s!"cases {d.userName}; rename_i {xId.getId} {hNm}"
+            recordLeanTactic tacStr
+            recordValidatedEnglishDetail "unpack" s!"Since {dTyStr}, we have that {dTyStr}." tacStr (some stateBefore)
             return ()
     throwError "cannot introduce '{xId.getId} ∈ ...': current goal '{← ppExpr target}' is not a universal statement or subset inclusion"
 
@@ -549,6 +526,10 @@ private def enterOrBranch (branchProp : Expr) : TacticM Bool := withMainContext 
           let matchesLhs ← isDefEq lhs branchProp
           let matchesRhs ← isDefEq rhs branchProp
           if matchesLhs || matchesRhs then
+            let stateBefore ← saveState
+            let dTyStr ← ppExprOneLine d.type
+            let orStr ← ppExprOneLine orTy
+            let concept? := inferConceptPhrase? (← getEnv) #[d.type, orTy]
             let hOr ← mkFreshHypName "hor"
             let hCase ← mkFreshHypName "hcase"
             let g1 ← g.assert hOr projTy proj
@@ -558,7 +539,10 @@ private def enterOrBranch (branchProp : Expr) : TacticM Bool := withMainContext 
               { explicit := true, varNames := [hCase] }
             ]
             let mvars := subgoals.toList.map (·.mvarId)
-            recordLeanTactic s!"cases {projStr} <;> rename_i {hCase}"
+            let tacStr := s!"cases {projStr} <;> rename_i {hCase}"
+            recordLeanTactic tacStr
+            let engDet := formatDerivedDetailEnglish #[dTyStr] orStr concept? (isHave := true)
+            recordValidatedEnglishDetail "split" engDet tacStr (some stateBefore)
             if !matchesLhs && matchesRhs && mvars.length == 2 then
               replaceMainGoal [mvars[1]!, mvars[0]!]
               recordLeanTactic "swap"
@@ -571,13 +555,21 @@ private def enterOrBranch (branchProp : Expr) : TacticM Bool := withMainContext 
         let matchesLhs ← isDefEq lhs branchProp
         let matchesRhs ← isDefEq rhs branchProp
         if matchesLhs || matchesRhs then
+          let stateBefore ← saveState
+          let dTyStr ← ppExprOneLine d.type
+          let orStr ← ppExprOneLine ty
+          let env ← getEnv
+          let concept? := if dTyStr == orStr then none else inferConceptPhrase? env #[d.type, ty]
           let hCase ← mkFreshHypName "hcase"
           let subgoals ← g.cases d.fvarId #[
             { explicit := true, varNames := [hCase] },
             { explicit := true, varNames := [hCase] }
           ]
           let mvars := subgoals.toList.map (·.mvarId)
-          recordLeanTactic s!"cases {d.userName} <;> rename_i {hCase}"
+          let tacStr := s!"cases {d.userName} <;> rename_i {hCase}"
+          recordLeanTactic tacStr
+          let engDet := formatDerivedDetailEnglish #[dTyStr] orStr concept? (isHave := true)
+          recordValidatedEnglishDetail "split" engDet tacStr (some stateBefore)
           if !matchesLhs && matchesRhs && mvars.length == 2 then
             replaceMainGoal [mvars[1]!, mvars[0]!]
             recordLeanTactic "swap"
@@ -771,10 +763,10 @@ private partial def assumeOneProp (item : Syntax) (expected : Expr) : TacticM (O
       return none
     if let some fv ← findContextHypId? expected then
       let key := (fv, ← ppExprOneLine expected)
-      if (← restatedFVarsRef.get).contains key then
+      if (← getGoalTracking).restatedFVars.contains key then
         logWarningAt item m!"assumption '{← ppExpr expected}' was already introduced"
       else
-        restatedFVarsRef.modify (·.insert key)
+        modifyGoalTracking fun gt => { gt with restatedFVars := gt.restatedFVars.insert key }
       return none
     if ← enterOrBranch expected then return none
     let avail ← formatContextAssumptions
@@ -788,7 +780,7 @@ private partial def assumeOneProp (item : Syntax) (expected : Expr) : TacticM (O
     let (fv, g') ← g.intro hypName
     replaceMainGoal [g']
     let key := (fv, ← ppExprOneLine expected)
-    restatedFVarsRef.modify (·.insert key)
+    modifyGoalTracking fun gt => { gt with restatedFVars := gt.restatedFVars.insert key }
     recordLeanTactic s!"intro {hypName}"
     return some fv
   if expWhnf.isAppOfArity ``And 2 then
@@ -803,10 +795,10 @@ private partial def assumeOneProp (item : Syntax) (expected : Expr) : TacticM (O
     return none
   if let some fv ← findContextHypId? expected then
     let key := (fv, ← ppExprOneLine expected)
-    if (← restatedFVarsRef.get).contains key then
+    if (← getGoalTracking).restatedFVars.contains key then
       logWarningAt item m!"assumption '{← ppExpr expected}' was already introduced"
     else
-      restatedFVarsRef.modify (·.insert key)
+      modifyGoalTracking fun gt => { gt with restatedFVars := gt.restatedFVars.insert key }
     return none
   throwErrorAt item "expected assumption '{← ppExpr dom}', but proof wrote '{← ppExpr expected}'"
 
@@ -1149,10 +1141,18 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
                   let g1 ← g.assert (← mkFreshHypName "hor") (← inferType proj) proj
                   let (fOr, g2) ← g1.intro1P
                   pure (g2, fOr)
+              let stateBefore ← saveState
+              let dTyStr ← ppExprOneLine d.type
+              let orTy ← inferType proj
+              let orStr ← ppExprOneLine (← whnf orTy)
+              let env ← getEnv
+              let concept? := if dTyStr == orStr then none else inferConceptPhrase? env #[d.type, orTy]
               let subgoals ← gTarget.cases fTarget #[{ explicit := true, varNames := [hCase] }, { explicit := true, varNames := [hCase] }]
               replaceMainGoal (subgoals.toList.map (·.mvarId))
-              recordLeanTactic s!"cases {d.userName}{path} <;> rename_i {hCase}"
-              recordImplicitDetail "split" s!"Split disjunction {d.userName}{path} into two cases." s!"cases {d.userName}{path} <;> rename_i {hCase}"
+              let tacStr := s!"cases {d.userName}{path} <;> rename_i {hCase}"
+              recordLeanTactic tacStr
+              let engDet := formatDerivedDetailEnglish #[dTyStr] orStr concept? (isHave := true)
+              recordValidatedEnglishDetail "split" engDet tacStr (some stateBefore)
               didSplit := true
               break
         if !didSplit then
@@ -1398,6 +1398,11 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
         if !d.isImplementationDetail then
           let ty ← whnf d.type
           if ty.isAppOfArity ``Or 2 then
+            let stateBefore ← saveState
+            let dTyStr ← ppExprOneLine d.type
+            let orStr ← ppExprOneLine ty
+            let env ← getEnv
+            let concept? := if dTyStr == orStr then none else inferConceptPhrase? env #[d.type, ty]
             let mut targetName := d.userName
             if d.userName.hasMacroScopes then
               let hygDecls := lctx.decls.toList.filterMap id |>.filter fun hd =>
@@ -1423,7 +1428,11 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
               { explicit := true, varNames := [hCase] }
             ]
             replaceMainGoal (subgoals.toList.map (·.mvarId))
-            recordLeanTactic s!"cases {targetName} <;> rename_i {hCase}"
+            let leanTac := s!"cases {targetName} <;> rename_i {hCase}"
+            recordLeanTactic leanTac
+            recordValidatedEnglishDetail "split"
+              (formatDerivedDetailEnglish #[dTyStr] orStr concept? (isHave := true))
+              leanTac (some stateBefore)
             didSplit := true
             break
       if !didSplit then
@@ -1452,11 +1461,7 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
                   return .definition c dn
           return .none
         | r => r
-      let mut propFacts : Array ResolvedFact := #[]
-      for d in lctx.decls.toList.filterMap id do
-        if !d.isImplementationDetail && (← isProp d.type) then
-          propFacts := propFacts.push (ResolvedFact.mk c d.type (mkFVar d.fvarId) #[d.fvarId])
-      let (falsePf, recProof) ← proveClaimWithAudit (mkConst ``False) propFacts effReason
+      let (falsePf, recProof) ← proveClaimWithAudit (mkConst ``False) #[] effReason
       let isTargetFalse ← isDefEq target (mkConst ``False)
       let targetPf ←
         if isTargetFalse then
@@ -1621,8 +1626,8 @@ private partial def admitHypInRecovery (ty : Expr) (baseName : String := "hadm")
   let sPf ← g.withContext (mkSorry ty (synthetic := true))
   let g1 ← g.assert hypName ty sPf
   let (fv, g2) ← g1.intro1P
-  let stepNum ← currentStepIdxRef.get
-  admittedFVarsRef.modify (·.insert fv stepNum)
+  let stepNum := (← getGoalTracking).currentStepIdx
+  modifyGoalTracking fun gt => { gt with admittedFVars := gt.admittedFVars.insert fv stepNum }
   replaceMainGoal [g2]
   recordLeanTactic s!"have {hypName} : {tyStr} := by sorry -- admitted after error"
 
@@ -1652,8 +1657,8 @@ private def admitIntroVarInRecovery (xId : Ident) (setTerm? : Option (TSyntax `t
       let sPf ← g.withContext (mkSorry varTy (synthetic := true))
       let g1 ← g.assert xId.getId varTy sPf
       let (fv, g2) ← g1.intro1P
-      let stepNum ← currentStepIdxRef.get
-      admittedFVarsRef.modify (·.insert fv stepNum)
+      let stepNum := (← getGoalTracking).currentStepIdx
+      modifyGoalTracking fun gt => { gt with admittedFVars := gt.admittedFVars.insert fv stepNum }
       replaceMainGoal [g2]
       recordLeanTactic s!"have {xId.getId} : {tyStr} := by sorry -- admitted after error"
   if let some st := setTerm? then
@@ -1735,15 +1740,12 @@ private def elabSentWithRecovery (refStx : Syntax) (body : Syntax) : TacticM Uni
   if ← syncGoalTrackingDecl then
     introLeadingAmbientBinders
     introLeadingPropArrows
-  let nextIdx := (← currentStepIdxRef.get) + 1
-  currentStepIdxRef.set nextIdx
+  modifyGoalTracking fun gt => { gt with currentStepIdx := gt.currentStepIdx + 1 }
   let saved ← saveState
-  let savedRestated ← restatedFVarsRef.get
   try
     withRef refStx (elabSentBody body)
   catch e =>
     let msg := e.toMessageData
-    restatedFVarsRef.set savedRestated
     restoreState saved
     logErrorAt refStx msg
     recoverAfterSentenceError body

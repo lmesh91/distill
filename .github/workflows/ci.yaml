@@ -71,3 +71,14 @@ jobs:
       - uses: leanprover/lean-action@v1
         with:
           lake-package-directory: lean
+
+      - name: Check no global mutable refs in Distill
+        run: |
+          if grep -rnE '^(private |protected |noncomputable )?(initialize|def|opaque) .*(IO\.Ref|ST\.Ref|mkRef)' lean/Distill/; then
+            echo "ERROR: global mutable reference detected in lean/Distill/"
+            exit 1
+          fi
+
+      - name: Run Lean test suite
+        working-directory: lean
+        run: lake test

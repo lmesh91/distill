@@ -224,13 +224,21 @@ class AdmittedBadgeWidget extends WidgetType {
 }
 
 class DetailPrefixWidget extends WidgetType {
-	eq(): boolean {
-		return true;
+	constructor(private readonly unavailable = false) {
+		super();
+	}
+	eq(other: DetailPrefixWidget): boolean {
+		return other.unavailable === this.unavailable;
 	}
 	toDOM(): HTMLElement {
 		const span = document.createElement('span');
-		span.className = 'cm-distill-implicit-badge';
-		span.textContent = 'detail';
+		span.className = this.unavailable
+			? 'cm-distill-implicit-badge cm-distill-unavail-badge'
+			: 'cm-distill-implicit-badge';
+		span.textContent = this.unavailable ? 'explanation unavailable' : 'detail';
+		if (this.unavailable) {
+			span.title = 'Automatic English detail could not be validated; showing raw Lean evidence.';
+		}
 		return span;
 	}
 	ignoreEvent(): boolean {
@@ -345,15 +353,17 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 				builder.add(line.from, line.from, Decoration.line({ class: `cm-distill-unresolved-line${hlClass}` }));
 				break;
 			case 'detail': {
-				builder.add(line.from, line.from, Decoration.line({ class: `cm-distill-implicit-detail${hlClass}` }));
 				const indentLen = text.length - text.trimStart().length;
 				const tagEndIdx = text.indexOf(']', indentLen);
+				const isUnavail = tagEndIdx >= 0 && text.slice(indentLen, tagEndIdx + 1).includes('explanation unavailable');
+				const detailCls = isUnavail ? 'cm-distill-implicit-detail cm-distill-implicit-detail-unavail' : 'cm-distill-implicit-detail';
+				builder.add(line.from, line.from, Decoration.line({ class: `${detailCls}${hlClass}` }));
 				const prefixStart = line.from + indentLen;
 				const prefixEnd = tagEndIdx >= 0 ? line.from + tagEndIdx + 1 : prefixStart;
 				if (prefixEnd > prefixStart && !cursorInRange(view, prefixStart, prefixEnd)) {
-					builder.add(prefixStart, prefixEnd, Decoration.replace({ widget: new DetailPrefixWidget() }));
+					builder.add(prefixStart, prefixEnd, Decoration.replace({ widget: new DetailPrefixWidget(isUnavail) }));
 				}
-				addInlineMath(builder, view, line, prefixEnd);
+				if (!isUnavail) addInlineMath(builder, view, line, prefixEnd);
 				break;
 			}
 			case 'step_english':
@@ -727,6 +737,16 @@ const livePreviewTheme = EditorView.theme({
 	'.cm-distill-fold-btn:hover': {
 		backgroundColor: 'color-mix(in srgb, var(--color-brand, #2563eb) 14%, transparent)',
 		color: 'var(--color-brand, #2563eb)'
+	},
+	'.cm-distill-unavail-badge': {
+		backgroundColor: 'color-mix(in srgb, #d97706 16%, transparent)',
+		color: '#b45309'
+	},
+	'.cm-distill-implicit-detail-unavail': {
+		fontFamily: 'var(--font-mono)',
+		fontSize: '0.84em',
+		borderLeft: '2px solid #d97706',
+		paddingLeft: '8px'
 	},
 	'.cm-distill-implicit-detail': {
 		fontFamily: 'var(--font-reading)',

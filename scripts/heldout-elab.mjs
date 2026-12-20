@@ -386,6 +386,53 @@ if (status !== 'PASS') {
 	}
 }
 
+if (process.env.DISTILL_AUDIT_HIDDEN_LOG) {
+	const verbose = process.env.DISTILL_AUDIT_VERBOSE === '1';
+	const auditProbe = [
+		'import Tests.NoHiddenReasoningLib',
+		'open Lean Elab Command Distill.Tests.NoHiddenReasoning',
+		'#eval show CommandElabM Unit from do',
+		'  let env ← getEnv',
+		`  let (steps, vs) ← liftIO <| auditSource env ${JSON.stringify(leanSource)} "audit.lean"`,
+		'  let mut hCnt := 0',
+		'  let mut cCnt := 0',
+		'  let mut uCnt := 0',
+		'  for v in vs do',
+		'    if !v.missingHyps.isEmpty then hCnt := hCnt + 1',
+		'    if !v.missingConsts.isEmpty then cCnt := cCnt + 1',
+		'    if v.hasUnavailableDetail then uCnt := uCnt + 1',
+		'  IO.println s!"AUDIT_SUMMARY:{steps}:{vs.size}:{hCnt}:{cCnt}:{uCnt}"',
+		...(verbose ? [
+			'  for v in vs do',
+			'    IO.println s!"AUDIT_VIOL:step={v.stepIdx} hyps={v.missingHyps} consts={v.missingConsts} unavail={v.hasUnavailableDetail} src={repr v.rawSource}"'
+		] : [])
+	].join('\n');
+	const ar = spawnSync('lake', ['env', 'lean', '--stdin'], {
+		cwd: LEAN_DIR,
+		env,
+		input: auditProbe,
+		encoding: 'utf8',
+		timeout: 30000,
+		maxBuffer: 2 * 1024 * 1024
+	});
+	const aOut = `${ar.stdout || ''}\n${ar.stderr || ''}`;
+	const am = aOut.match(/AUDIT_SUMMARY:(\d+):(\d+):(\d+):(\d+):(\d+)/);
+	const details = verbose ? aOut.split('\n').filter((l) => l.startsWith('AUDIT_VIOL:')) : [];
+	if (am) {
+		fs.appendFileSync(
+			process.env.DISTILL_AUDIT_HIDDEN_LOG,
+			JSON.stringify({
+				verifiedSteps: Number(am[1]),
+				violations: Number(am[2]),
+				hypViolations: Number(am[3]),
+				constViolations: Number(am[4]),
+				unavailViolations: Number(am[5]),
+				...(verbose && details.length > 0 ? { caseId: testCase.id || testCase.name || '', details } : {})
+			}) + '\n'
+		);
+	}
+}
+
 process.stdout.write(
 	JSON.stringify({
 		status,

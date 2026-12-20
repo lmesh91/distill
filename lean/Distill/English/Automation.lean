@@ -22,14 +22,33 @@ namespace Distill.English
 
 open Lean Meta Elab Tactic Distill.Core
 
-/-- Map of recovery-admitted `FVarId`s to their 1-based step index in the current proof. -/
-initialize admittedFVarsRef : IO.Ref (Std.HashMap FVarId Nat) ← IO.mkRef {}
-initialize currentStepIdxRef : IO.Ref Nat ← IO.mkRef 0
-initialize inDetailValidationRef : IO.Ref Bool ← IO.mkRef false
-initialize restatedFVarsRef : IO.Ref (Std.HashSet (FVarId × String)) ← IO.mkRef {}
+/-- Transient per-proof tracking state stored in a rollback-safe `EnvExtension` (`asyncMode := .local`),
+so `Tactic.saveState`/`restoreState` and parallel elaboration roll back automatically with zero global `IO.Ref`s. -/
+structure GoalTrackingState where
+  declName? : Option Name := none
+  rootGoal? : Option MVarId := none
+  lastClosedGoal? : Option MVarId := none
+  pendingSubgoals : Array (MVarId × Expr) := #[]
+  closedSubgoalTypes : Array (MVarId × Expr) := #[]
+  inductiveHyps : Array FVarId := #[]
+  localLemmas : Array FVarId := #[]
+  admittedFVars : Std.HashMap FVarId Nat := {}
+  currentStepIdx : Nat := 0
+  inDetailValidation : Bool := false
+  restatedFVars : Std.HashSet (FVarId × String) := {}
+  deriving Inhabited
 
-def isAdmittedFVar (fv : FVarId) : IO Bool := do
-  return (← admittedFVarsRef.get).contains fv
+initialize goalTrackingExt : EnvExtension GoalTrackingState ←
+  registerEnvExtension (pure {}) (asyncMode := .local)
+
+def getGoalTracking : MetaM GoalTrackingState := do
+  return goalTrackingExt.getState (← getEnv)
+
+def setGoalTracking (st : GoalTrackingState) : TacticM Unit := do
+  modifyEnv fun env => goalTrackingExt.setState env st
+
+def modifyGoalTracking (f : GoalTrackingState → GoalTrackingState) : TacticM Unit := do
+  modifyEnv fun env => goalTrackingExt.modifyState env f
 
 /-- Record an expandable implicit step inside Lean's native `InfoTree` via `CustomInfo`. -/
 def recordImplicitDetail (kind summary leanTactic : String) : TacticM Unit := do
@@ -39,42 +58,41 @@ def recordImplicitDetail (kind summary leanTactic : String) : TacticM Unit := do
   })
 
 /-- Parse and elaborate a generated Distill English detail sentence against the current proof state
-(in an isolated `saveState`/`restoreState` sandbox). Only emits the detail if it elaborates cleanly. -/
+(in an isolated `saveState`/`restoreState` sandbox). If validation fails, records an explicit
+`explanation_unavailable` detail carrying the Lean evidence so UI never hides reasoning and tests fail. -/
 def recordValidatedEnglishDetail (kind engSentence leanTactic : String)
     (stateForValidation? : Option Tactic.SavedState := none) : TacticM Unit := do
-  if ← inDetailValidationRef.get then return ()
+  if (← getGoalTracking).inDetailValidation then return ()
   let env ← getEnv
-  let .ok stx := Parser.runParserCategory env `tactic engSentence | return ()
   let saved ← saveState
   let savedMsgs ← Core.getMessageLog
   let savedInfo ← getInfoState
-  let savedAdm ← admittedFVarsRef.get
-  let savedIdx ← currentStepIdxRef.get
-  let savedRestated ← restatedFVarsRef.get
-  inDetailValidationRef.set true
-  let ok ← try
-    Elab.withEnableInfoTree false do
-      if let some st := stateForValidation? then restoreState st
-      Core.setMessageLog {}
-      evalTactic stx
-      let msgs ← Core.getMessageLog
-      pure (!msgs.hasErrors)
-  catch _ =>
-    pure false
-  finally
-    inDetailValidationRef.set false
-    admittedFVarsRef.set savedAdm
-    currentStepIdxRef.set savedIdx
-    restatedFVarsRef.set savedRestated
-    restoreState saved
-    setInfoState savedInfo
-    Core.setMessageLog savedMsgs
+  let ok ← match Parser.runParserCategory env `tactic engSentence with
+    | .error _ => pure false
+    | .ok stx =>
+      try
+        Elab.withEnableInfoTree false do
+          if let some st := stateForValidation? then restoreState st
+          modifyGoalTracking fun gt => { gt with inDetailValidation := true }
+          Core.setMessageLog {}
+          evalTactic stx
+          let msgs ← Core.getMessageLog
+          pure (!msgs.hasErrors)
+      catch _ =>
+        pure false
+      finally
+        restoreState saved
+        setInfoState savedInfo
+        Core.setMessageLog savedMsgs
   if ok then
     recordImplicitDetail kind engSentence leanTactic
+  else
+    recordImplicitDetail "explanation_unavailable"
+      s!"Explanation unavailable (Lean evidence: {leanTactic})" leanTactic
 
 /-- Record which admitted step numbers a proof term depends on (if any). -/
 def recordAdmittedDependency (pf : Expr) : TacticM Unit := do
-  let admMap ← admittedFVarsRef.get
+  let admMap := (← getGoalTracking).admittedFVars
   if admMap.isEmpty then return ()
   let pf ← instantiateMVars pf
   let fvs := (Lean.collectFVars {} pf).fvarSet
@@ -205,7 +223,7 @@ private def matchHypForProp (fvarId : FVarId) (target : Expr) : MetaM (Option Ex
 Returns `(proof, fvarIds, projectedFromType?)`. -/
 private def findLocalMatch (target : Expr) : MetaM (Option (Expr × Array FVarId × Option Expr)) := do
   let lctx ← getLCtx
-  let admMap ← admittedFVarsRef.get
+  let admMap := (← getGoalTracking).admittedFVars
   let decls := lctx.decls.toList.reverse.filterMap id |>.filter (!·.isImplementationDetail)
   let nonAdm := decls.filter fun d => !admMap.contains d.fvarId
   let adm := decls.filter fun d => admMap.contains d.fvarId
@@ -352,7 +370,7 @@ private def joinEnglishProps (ps : List String) : String :=
   | [a, b] => s!"{a} and {b}"
   | xs => String.intercalate ", " xs.dropLast ++ s!", and {xs.getLast!}"
 
-private def inferConceptPhrase? (env : Environment) (exprs : Array Expr) (consts : Array Name := #[]) : Option String := Id.run do
+def inferConceptPhrase? (env : Environment) (exprs : Array Expr) (consts : Array Name := #[]) : Option String := Id.run do
   let mut allC := consts
   for e in exprs do allC := allC ++ e.getUsedConstants
   for c in allC do
@@ -367,7 +385,7 @@ private def inferConceptPhrase? (env : Environment) (exprs : Array Expr) (consts
     if let some (_, phrase) := findDeclByUnfoldHead? env c then return some phrase
   return none
 
-private def formatDerivedDetailEnglish (usedProps : Array String) (claimStr : String)
+def formatDerivedDetailEnglish (usedProps : Array String) (claimStr : String)
     (concept? : Option String) (isHave : Bool := true) : String :=
   let head := if isHave then s!"we have that {claimStr}" else claimStr
   let body :=
@@ -378,7 +396,7 @@ private def formatDerivedDetailEnglish (usedProps : Array String) (claimStr : St
   | some c => s!"{body} by the definition of {c}."
   | none => s!"{body}."
 
-private def usedPropStrings (pf : Expr) : MetaM (Array String × Array Expr) := do
+def usedPropStrings (pf : Expr) : MetaM (Array String × Array Expr) := do
   let usedFvs := exprFVarIds (← instantiateMVars pf)
   let lctx ← getLCtx
   let mut strs : Array String := #[]
@@ -392,7 +410,7 @@ private def usedPropStrings (pf : Expr) : MetaM (Array String × Array Expr) := 
   return (strs, tys)
 
 private def clearAdmittedHyps (mvarId : MVarId) : MetaM MVarId := do
-  let admMap ← admittedFVarsRef.get
+  let admMap := (← getGoalTracking).admittedFVars
   if admMap.isEmpty then return mvarId
   let lctx ← mvarId.withContext getLCtx
   let mut g := mvarId
@@ -416,7 +434,7 @@ private def runDeterministicCloserCore (factExprs : Array Expr) (reason : Resolv
 
     -- Strategy 2: Direct 1-step proof combining cited facts + ambient Prop hypotheses (non-admitted first)
     let lctxAll ← mvarId.withContext getLCtx
-    let admMap ← admittedFVarsRef.get
+    let admMap := (← getGoalTracking).admittedFVars
     let mut allFactExprs := factExprs
     let ambientDecls := lctxAll.decls.toList.reverse.filterMap id |>.filter (!·.isImplementationDetail)
     for group in [ambientDecls.filter (fun d => !admMap.contains d.fvarId), ambientDecls.filter (fun d => admMap.contains d.fvarId)] do
@@ -780,7 +798,7 @@ where
 falling back to admitted hypotheses only if nothing else works. -/
 private def runDeterministicCloser (factExprs : Array Expr) (reason : ResolvedReason)
     (mvarId : MVarId) : TacticM (Expr × Option String) := do
-  let admMap ← admittedFVarsRef.get
+  let admMap := (← getGoalTracking).admittedFVars
   let citedUsesAdm := factExprs.any fun fe =>
     let fvs := exprFVarIds fe
     admMap.toList.any fun (fv, _) => fvs.contains fv
@@ -817,14 +835,16 @@ def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason 
     let (pf, recTac?) ← runDeterministicCloser #[] reason mvar.mvarId!
     auditReason claimType facts reason pf
     recordAdmittedDependency pf
-    if reason == .none then
-      let (hypStrs, hypTys) ← usedPropStrings pf
-      let claimStr ← try ppExprOneLine claimType catch _ => pure ""
-      let pfStr ← try formatCleanProofTerm pf catch _ => pure "assumption"
-      let concept? := inferConceptPhrase? (← getEnv) (hypTys.push claimType) pf.getUsedConstants
-      if !hypStrs.isEmpty && !claimStr.isEmpty then
-        let engDetail := formatDerivedDetailEnglish hypStrs claimStr concept? (isHave := true)
-        recordValidatedEnglishDetail "justification" engDetail s!"have : {claimStr} := {pfStr}" (some stateBefore)
+    let (hypStrs, hypTys) ← usedPropStrings pf
+    let claimStr ← try ppExprOneLine claimType catch _ => pure ""
+    let pfStr ← try formatCleanProofTerm pf catch _ => pure "assumption"
+    let env ← getEnv
+    let concept? := match reason with
+      | .definition _ dn => (findByDecl? env dn).map (·.phrase)
+      | _ => inferConceptPhrase? env (hypTys.push claimType) pf.getUsedConstants
+    if !hypStrs.isEmpty && !claimStr.isEmpty then
+      let engDetail := formatDerivedDetailEnglish hypStrs claimStr concept? (isHave := true)
+      recordValidatedEnglishDetail "justification" engDetail s!"have : {claimStr} := {pfStr}" (some stateBefore)
     let rec ← finalizeRecordedProof pf recTac?
     return (pf, rec)
   let wrappedType := facts.reverse.foldl (init := claimType) fun acc f =>
@@ -870,6 +890,28 @@ def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason 
     throwError "proof step left unresolved goals"
   auditReason claimType facts reason pfInner
   recordAdmittedDependency finalPf
+  -- Check if `finalPf` used any local `Prop` hypothesis not explicitly cited in `facts`
+  let citedFvs : FVarIdSet := facts.foldl (init := {}) fun acc f =>
+    let acc := f.fvarIds.foldl (init := acc) fun a fv => a.insert fv
+    if f.proof.isFVar then acc.insert f.proof.fvarId! else acc
+  let usedFvsFinal := exprFVarIds finalPf
+  let lctxNow ← getLCtx
+  let mut hasUncitedHyp := false
+  for ld in lctxNow.decls.toList.filterMap id do
+    if !ld.isImplementationDetail && usedFvsFinal.contains ld.fvarId && !citedFvs.contains ld.fvarId then
+      if ← isProp ld.type then
+        hasUncitedHyp := true
+  if hasUncitedHyp then
+    let (hypStrs, hypTys) ← usedPropStrings finalPf
+    let claimStr ← try ppExprOneLine claimType catch _ => pure ""
+    let pfStr ← try formatCleanProofTerm finalPf catch _ => pure "assumption"
+    let env ← getEnv
+    let concept? := match reason with
+      | .definition _ dn => (findByDecl? env dn).map (·.phrase)
+      | _ => inferConceptPhrase? env (hypTys.push claimType) finalPf.getUsedConstants
+    if !hypStrs.isEmpty && !claimStr.isEmpty then
+      let engDetail := formatDerivedDetailEnglish hypStrs claimStr concept? (isHave := true)
+      recordValidatedEnglishDetail "justification" engDetail s!"have : {claimStr} := {pfStr}" (some stateBefore)
   let rec ← finalizeRecordedProof finalPf recTac?
   return (finalPf, rec)
 where
