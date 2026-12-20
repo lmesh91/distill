@@ -968,6 +968,125 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   if f7Decl.verification.status == .verified || f7Decl.verification.proofVerified then
     throwError s!"[Iter1 F7] bogus citation theorem still marked verified: status={repr f7Decl.verification.status}, proofVerified={f7Decl.verification.proofVerified}"
 
+
+  -- =========================================================================
+  -- Adversarial Loop Iteration 2 Regression Tests (Findings 1-6)
+  -- =========================================================================
+
+  -- Iter2 F1a (Lean -> English): rcases disjunction and refine conjunction must NOT emit "We prove both directions."
+  let i2f1Src := String.intercalate "\n" [
+    "theorem i2_rcases_disj (P Q R : Prop) (h : P ∨ Q) (hp : P → R) (hq : Q → R) : R := by",
+    "  rcases h with a | b",
+    "  · exact hp a",
+    "  · exact hq b",
+    "theorem i2_refine_conj (P Q : Prop) (hp : P) (hq : Q) : P ∧ Q := by",
+    "  refine ⟨?_, ?_⟩",
+    "  · exact hp",
+    "  · exact hq"
+  ]
+  let (i2f1Insp, i2f1Msgs) ← elabAndInspect i2f1Src "i2_f1.lean"
+  if i2f1Msgs.hasErrors then throwError "[Iter2 F1a] i2_f1 failed to elaborate"
+  let i2DisjEng := i2f1Insp.declarations[0]!.steps[0]!.englishSource?.getD ""
+  if hasSub i2DisjEng "both directions" then
+    throwError s!"[Iter2 F1a] rcases disjunction emitted 'both directions': '{i2DisjEng}'"
+  let i2ConjEng := i2f1Insp.declarations[1]!.steps[0]!.englishSource?.getD ""
+  if hasSub i2ConjEng "both directions" then
+    throwError s!"[Iter2 F1a] refine conjunction emitted 'both directions': '{i2ConjEng}'"
+
+  -- Iter2 F1b (English -> Lean): "We prove both directions." MUST be rejected on Or case split and And conjunction
+  let i2BadDisjSrc := String.intercalate "\n" [
+    "open Distill Distill.Set Distill.English",
+    "distill theorem i2_bad_disj",
+    "  Let A, B, and C be sets.",
+    "  Suppose that A ⊆ C and B ⊆ C.",
+    "  Then A ∪ B ⊆ C.",
+    "proof",
+    "  Let x ∈ A ∪ B.",
+    "  We prove both directions.",
+    "  Since A ⊆ C and x ∈ A, x ∈ C.",
+    "  Since B ⊆ C and x ∈ B, x ∈ C."
+  ]
+  let (_, i2BadDisjMsgs) ← elabAndInspect i2BadDisjSrc "i2_bad_disj.lean"
+  if !i2BadDisjMsgs.hasErrors then
+    throwError "[Iter2 F1b] 'We prove both directions.' was wrongly accepted on a disjunction case split"
+  let i2BadConjSrc := String.intercalate "\n" [
+    "open Distill Distill.Set Distill.English",
+    "distill theorem i2_bad_conj",
+    "  Let P and Q be propositions.",
+    "  Suppose that P and Q.",
+    "  Then P ∧ Q.",
+    "proof",
+    "  We prove both directions.",
+    "  Therefore, P.",
+    "  Therefore, Q."
+  ]
+  let (_, i2BadConjMsgs) ← elabAndInspect i2BadConjSrc "i2_bad_conj.lean"
+  if !i2BadConjMsgs.hasErrors then
+    throwError "[Iter2 F1b] 'We prove both directions.' was wrongly accepted on a conjunction"
+
+  -- Iter2 F2: rw [← hfx] must NOT leak raw hypothesis name 'hfx' or '← hfx' into English
+  let i2f2Src := String.intercalate "\n" [
+    "theorem i2_rw_hyp {α β : Type} (f : α → β) (P : β → Prop) (x : α) (y : β) (hfx : f x = y) (hp : P (f x)) : P y := by",
+    "  rw [← hfx]",
+    "  exact hp"
+  ]
+  let (i2f2Insp, i2f2Msgs) ← elabAndInspect i2f2Src "i2_f2.lean"
+  if i2f2Msgs.hasErrors then throwError "[Iter2 F2] i2_f2 failed to elaborate"
+  let i2f2Step0 := i2f2Insp.declarations[0]!.steps[0]!.englishSource?.getD ""
+  if hasSub i2f2Step0 "hfx" || hasSub i2f2Step0 "←" then
+    throwError s!"[Iter2 F2] rw leaked raw hyp name or arrow: '{i2f2Step0}'"
+
+  -- Iter2 F3: `cases A; cases B` on 1-constructor structure must NOT emit `Let x.`
+  let i2f3Src := String.intercalate "\n" [
+    "structure I2Set (α : Type) where",
+    "  has : α → Prop",
+    "theorem i2_ext {α : Type} (A B : I2Set α) (h : ∀ x, A.has x ↔ B.has x) : A = B := by",
+    "  cases A",
+    "  cases B",
+    "  congr",
+    "  funext x",
+    "  exact propext (h x)"
+  ]
+  let (i2f3Insp, i2f3Msgs) ← elabAndInspect i2f3Src "i2_f3.lean"
+  if i2f3Msgs.hasErrors then throwError "[Iter2 F3] i2_f3 failed to elaborate"
+  let i2f3Decl := i2f3Insp.declarations.find? (·.declName == "i2_ext") |>.get!
+  let i2f3Step0 := i2f3Decl.steps[0]!.englishSource?.getD ""
+  if hasSub i2f3Step0 "Let " then
+    throwError s!"[Iter2 F3] cases on structure misclassified as intro: '{i2f3Step0}'"
+
+  -- Iter2 F4: Interleaved intro order preserved (Let S. / Suppose that P S. / Let x. / Suppose that Q S x.)
+  let i2f4Src := String.intercalate "\n" [
+    "theorem i2_interleaved (P : Nat → Prop) (Q : Nat → Nat → Prop) :",
+    "    ∀ (S : Nat), P S → ∀ (x : Nat), Q S x → Q S x := by",
+    "  intro S hS x hx",
+    "  exact hx"
+  ]
+  let (i2f4Insp, i2f4Msgs) ← elabAndInspect i2f4Src "i2_f4.lean"
+  if i2f4Msgs.hasErrors then throwError "[Iter2 F4] i2_f4 failed to elaborate"
+  let i2f4Step0 := i2f4Insp.declarations[0]!.steps[0]!.englishSource?.getD ""
+  let idxPS := (i2f4Step0.splitOn "P S").head!.length
+  let idxLetX := (i2f4Step0.splitOn "Let x.").head!.length
+  if idxLetX < idxPS then
+    throwError s!"[Iter2 F4] interleaved binders reordered (Let x before P S): '{i2f4Step0}'"
+
+  -- Iter2 F5: Axiom preserves .{u} universe params and parse error does NOT emit `axiom [anonymous]`
+  let i2f5Src := String.intercalate "\n" [
+    "axiom i2_univ_ax.{u} : ∀ {α : Type u}, α → α"
+  ]
+  let (i2f5Insp, i2f5Msgs) ← elabAndInspect i2f5Src "i2_f5.lean"
+  if i2f5Msgs.hasErrors then throwError "[Iter2 F5] i2_f5 failed to elaborate"
+  let i2f5Eng := i2f5Insp.declarations[0]!.englishHeader?.getD ""
+  if !hasSub i2f5Eng ".{u}" then
+    throwError s!"[Iter2 F5] axiom dropped .\{u} universe param: '{i2f5Eng}'"
+  let i2f5BadSrc := String.intercalate "\n" [
+    "import Distill",
+    "@[distill_name bad axiom keyword]",
+    "theorem i2_dummy : True := trivial"
+  ]
+  let (i2f5BadInsp, _) ← elabAndInspect i2f5BadSrc "i2_f5_bad.lean"
+  if i2f5BadInsp.declarations.any (fun d => d.declName == "[anonymous]" || hasSub (d.englishHeader?.getD "") "[anonymous]") then
+    throwError "[Iter2 F5] parse error leaked anonymous axiom into inspection"
+
   IO.println "ADVERSARIAL SOUNDNESS REGRESSION PASSED (Rounds 1-10 + Constitutional Audit Fixes AF.1-AF.6)!" 
 
 end Distill.Tests.AdversarialRegression

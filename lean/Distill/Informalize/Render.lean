@@ -263,7 +263,6 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
   let attrLine := match title? with
     | some t => s!"@[distill_name {t}]\n"
     | none => ""
-
   match env.find? declName with
   | some (.defnInfo di) =>
     lambdaTelescope di.value fun fvars body => do
@@ -364,12 +363,15 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
       let lean := leanText?.getD (
         s!"{attrLine}inductive {localStr}{pPart} where\n" ++ String.intercalate "\n" ctorLines.toList)
       return (ui, eng, lean)
-  | _ =>
+  | other =>
     let tyStr ← ppExprClean declType
     let ui : RichText := #[.text s!"{role.capitalize} {shortTitle}: ", .math tyStr] ++ notUi
+    let uPart := match other with
+      | some (.axiomInfo ai) => if ai.levelParams.isEmpty then "" else ".{" ++ String.intercalate ", " (ai.levelParams.map toString) ++ "}"
+      | _ => ""
     let kw := if role == "axiom" then "axiom" else "def"
-    let eng := if role == "axiom" then s!"axiom {localStr} : {tyStr}" else s!"distill def {localStr} : {tyStr}"
-    return (ui, eng, leanText?.getD s!"{kw} {localStr} : {tyStr}")
+    let eng := if role == "axiom" then s!"axiom {localStr}{uPart} : {tyStr}" else s!"distill def {localStr} : {tyStr}"
+    return (ui, eng, leanText?.getD s!"{kw} {localStr}{uPart} : {tyStr}")
 
 /-- Identify newly introduced local declarations between `lctxBefore` and `lctxAfter`. -/
 private def tacticAtomText (title summary leanSig : String) (label : String := title) : RichText :=
@@ -437,7 +439,6 @@ private def renderEnglishStepRichText (raw : String) : MetaM RichText := do
         if !rest.isEmpty then acc := acc.push (.text rest)
       return acc
     return #[.text seg]
-
   let marker := "definition of "
   let parts := raw.splitOn marker
   if parts.length <= 1 then
@@ -517,7 +518,6 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     match pstep.primaryStep? with
     | some st => s!"{st.goalsBefore.length}->{st.goalsAfter.length}"
     | none => "term"
-
   let mkStep (kind anchorText : String) (text : RichText)
       (englishSource? : Option String) (leanSource? : Option String := some pstep.rawSource)
       (sourceMode : StepSourceMode := .lean) (children : Array InteractiveStep := #[])
@@ -539,7 +539,6 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       return (ui ++ #[.text " by the "] ++ (← defAtomText defName s!"definition of {phrase}") ++ #[.text "."], eng ++ s!" by the definition of {phrase}.")
     else
       return (ui ++ #[.text "."], eng ++ ".")
-
   match pstep.action with
   | .englishRaw raw =>
     let (uiText, leanEquiv?, kind) ←
@@ -580,10 +579,8 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     let mergedChildren := if allChildren.isEmpty then genDetails else allChildren ++ genDetails
     return mkStep kind raw uiText (some raw) leanEquiv? .english mergedChildren
       (!mergedChildren.isEmpty) "1:1" #[pstep.idx] (some raw)
-
   | .gap =>
     return mkStep "gap" "sorry" #[.text "Proof omitted (", .code "sorry", .text ")."] (some "sorry")
-
   | .induction varName =>
     let engSrc := s!"By induction on {varName}."
     let labeledChildren := allChildren.mapIdx fun i ch =>
@@ -602,14 +599,12 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     let indAtom := tacticAtomText "induction" "Prove a universal statement by proving the base case and inductive step." s!"induction {varName}" "By induction"
     return mkStep "induction" engSrc (indAtom ++ #[.text " on ", .math varName, .text "."])
       (some engSrc) (children := labeledChildren) (hasExpansion := !labeledChildren.isEmpty)
-
   | .rewrite ruleName afterTarget =>
     let uiText : RichText :=
       if afterTarget.isEmpty then #[.text s!"Rewriting by {ruleName}."]
       else #[.text s!"Rewriting by {ruleName}, it suffices to show ", .math afterTarget, .text "."]
     let engSrc := s!"Rewriting by {ruleName}."
     return mkStep "rewrite" engSrc uiText (some engSrc) (children := allChildren) (hasExpansion := !allChildren.isEmpty)
-
   | .branchContainer label =>
     let prefixWord := if pstep.idx == 0 then "First, we show that " else "Next, we show that "
     let uiText : RichText :=
@@ -617,29 +612,41 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     let engSrc? := if label.isEmpty then none else some s!"{prefixWord}{label}."
     return mkStep "branch" label uiText engSrc? (children := allChildren) (hasExpansion := !allChildren.isEmpty)
       (originRelation := "1:N") (nodeIds := #[pstep.idx])
-
-  | .introduce varNames propStrs =>
+  | .introduce varNames propStrs ordered =>
+    let hasInterleaved := Id.run do
+      let mut seenProp := false
+      for (isP, _) in ordered do
+        if isP then seenProp := true
+        else if seenProp then return true
+      return false
     let (uiText, engSrc) : RichText × String :=
-      if varNames.size == 1 && propStrs.size == 1 && propStrs[0]!.startsWith s!"{varNames[0]!} ∈ " then
-        let memStr := propStrs[0]!
-        (#[.text "Let ", .math memStr, .text "."], s!"Let {memStr}.")
+      if hasInterleaved then
+        let lines := Id.run do
+          let mut out : Array String := #[]; let mut i := 0
+          while i < ordered.size do
+            let (isP, txt) := ordered[i]!
+            if !isP && i + 1 < ordered.size && ordered[i + 1]!.1 && ordered[i + 1]!.2.startsWith s!"{txt} ∈ " then
+              out := out.push s!"Let {ordered[i + 1]!.2}."; i := i + 2
+            else if !isP then out := out.push s!"Let {txt}."; i := i + 1
+            else out := out.push s!"Suppose that {txt}."; i := i + 1
+          return out
+        let joined := String.intercalate "\n" lines.toList
+        (#[.text (String.intercalate " " lines.toList)], joined)
+      else if varNames.size == 1 && propStrs.size == 1 && propStrs[0]!.startsWith s!"{varNames[0]!} ∈ " then
+        (#[.text "Let ", .math propStrs[0]!, .text "."], s!"Let {propStrs[0]!}.")
       else if !varNames.isEmpty && !propStrs.isEmpty then
-        let vList := formatEnglishList varNames.toList
-        let pList := formatEnglishList propStrs.toList
+        let (vList, pList) := (formatEnglishList varNames.toList, formatEnglishList propStrs.toList)
         let varLines := String.intercalate "\n" (varNames.toList.map fun v => s!"Let {v}.")
         (#[.text "Let ", .math vList, .text " and suppose that ", .math pList, .text "."], s!"{varLines}\nSuppose that {pList}.")
       else if !varNames.isEmpty then
-        let vList := formatEnglishList varNames.toList
-        (#[.text "Let ", .math vList, .text "."], String.intercalate "\n" (varNames.toList.map fun v => s!"Let {v}."))
+        (#[.text "Let ", .math (formatEnglishList varNames.toList), .text "."], String.intercalate "\n" (varNames.toList.map fun v => s!"Let {v}."))
       else if !propStrs.isEmpty then
         let pList := formatEnglishList propStrs.toList
         (#[.text "Suppose that ", .math pList, .text "."], s!"Suppose that {pList}.")
-      else
-        (#[.text "Introduce the goal variables."], pstep.rawSource)
+      else (#[.text "Introduce the goal variables."], pstep.rawSource)
     return mkStep "intro" engSrc uiText (some engSrc) (children := allChildren)
       (hasExpansion := !allChildren.isEmpty || !pstep.implicitDetails.isEmpty)
       (originRelation := if !renderedGrouped.isEmpty then "N:1" else "1:1") (nodeIds := #[pstep.idx])
-
   | .derive claimStrs citedProps citedThm? concept? witnesses =>
     let (uiText, engSrc) ← ctx.runMetaM {} do
       let claimText := formatEnglishList claimStrs.toList
@@ -661,29 +668,26 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       appendReason ui0 eng0 citedThm? concept?
     return mkStep "have" engSrc uiText (some engSrc) (children := allChildren)
       (hasExpansion := !allChildren.isEmpty || !pstep.implicitDetails.isEmpty)
-
-  | .splitGoal subgoalStrs extDecl? isCaseSplit =>
+  | .splitGoal subgoalStrs extDecl? isCaseSplit isIff =>
     let (uiText, engSrc) ← ctx.runMetaM {} do
       if isCaseSplit then
-        if subgoalStrs.isEmpty then
-          return (#[.text "We consider two cases."], "We consider two cases.")
-        else
-          return (#[.text "We consider two cases: "] ++ joinRichTextAnd (subgoalStrs.toList.map fun s => #[.math s]) ++ #[.text "."], "We consider two cases.")
+        let ui := if subgoalStrs.isEmpty then #[.text "We consider two cases."]
+          else #[.text "We consider two cases: "] ++ joinRichTextAnd (subgoalStrs.toList.map fun s => #[.math s]) ++ #[.text "."]
+        return (ui, "We consider two cases.")
       else if let some (extName, label) := extDecl? then
         let atom ← thmAtomText extName label
         if subgoalStrs.size == 2 then
           return (#[.text "By "] ++ atom ++ #[.text ", we show both inclusions: ", .math subgoalStrs[0]!, .text " and ", .math subgoalStrs[1]!, .text "."], "We show both inclusions.")
-        else
-          return (#[.text "By "] ++ atom ++ #[.text ", we apply extensionality."], "We apply extensionality.")
+        else return (#[.text "By "] ++ atom ++ #[.text ", we apply extensionality."], "We apply extensionality.")
+      else if isIff then
+        return (#[.text "We prove both directions: "] ++ joinRichTextAnd (subgoalStrs.toList.map fun s => #[.math s]) ++ #[.text "."], "We prove both directions.")
       else
-        return (#[.text "We prove both subgoals: "] ++ joinRichTextAnd (subgoalStrs.toList.map fun s => #[.math s]) ++ #[.text "."], "We prove both directions.")
+        return (#[.text "We prove both parts: "] ++ joinRichTextAnd (subgoalStrs.toList.map fun s => #[.math s]) ++ #[.text "."], "We prove both parts.")
     return mkStep "split" engSrc uiText (some engSrc) (children := allChildren)
       (hasExpansion := !allChildren.isEmpty || !pstep.implicitDetails.isEmpty)
-
   | .selectBranch side newTargetStr =>
     let engSrc := s!"It suffices to show that {newTargetStr}."
     return mkStep "step" engSrc #[.text s!"It suffices to prove the {side} disjunct: ", .math newTargetStr, .text "."] (some engSrc)
-
   | .unfoldOrReduce _ afterTarget concept? =>
     let (uiText, engSrc) ← ctx.runMetaM {} do
       if let some (defName, phrase) := concept? then
@@ -693,7 +697,6 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       else
         return (#[.text "It suffices to show that ", .math afterTarget, .text "."], s!"It suffices to show that {afterTarget}.")
     return mkStep "unfold" engSrc uiText (some engSrc)
-
   | .conclude targetStr citedProps citedThm? concept? isRefl isAssumption isProjection =>
     let (uiText, engSrc) ← ctx.runMetaM {} do
       if isRefl && citedProps.isEmpty then
@@ -714,7 +717,6 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
         s!"exact {r}"
       else pstep.rawSource
     return mkStep "close" engSrc uiText (some engSrc) (some leanSrc)
-
   | .opaqueStep raw beforeTarget afterTarget =>
     let uiText : RichText :=
       if !beforeTarget.isEmpty && !afterTarget.isEmpty && beforeTarget != afterTarget then
@@ -771,7 +773,6 @@ def renderGoalContext (ci : ContextInfo) (mctx : MetavarContext) (g : MVarId) : 
           let isInst := (← try isClass? ty catch _ => pure none).isSome
           if !isInst then
             objDecls := objDecls.push (ld.fvarId, nm, tyStr, ty, valStr?)
-
       -- Identify carrier-typed variables (`x : α` where `α : Type ...`) already introduced by `x ∈ S`
       let mut memMergedVars : Std.HashMap String String := {}
       for (_, nm, _, ty, valStr?) in objDecls do
@@ -783,7 +784,6 @@ def renderGoalContext (ci : ContextInfo) (mctx : MetavarContext) (g : MVarId) : 
             let memPrefix := s!"{nm} ∈ "
             if let some (hNm, _, _) := propDecls.find? (fun (_, pStr, _) => pStr.startsWith memPrefix) then
               memMergedVars := memMergedVars.insert nm hNm
-
       -- Merge non-Prop objects by type string (preserving first-seen order)
       let mut groupOrder : Array String := #[]
       let mut groupNames : Std.HashMap String (Array String) := {}
@@ -801,7 +801,6 @@ def renderGoalContext (ci : ContextInfo) (mctx : MetavarContext) (g : MVarId) : 
             groupTypes := groupTypes.insert tyStr ty
           let prev := groupNames.getD tyStr #[]
           groupNames := groupNames.insert tyStr (prev.push nm)
-
       let mut engItems : Array EnglishContextItem := #[]
       let mut idx : Nat := 0
       for tyStr in groupOrder do
@@ -835,7 +834,6 @@ def renderGoalContext (ci : ContextInfo) (mctx : MetavarContext) (g : MVarId) : 
           leanNames := linked
         }
         idx := idx + 1
-
       let targetStr ← ppExprClean md.type
       let targetEng : RichText := #[.math targetStr]
       let summary : RichText := #[.text "Goal: ", .math targetStr]

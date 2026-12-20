@@ -494,7 +494,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
   let outerBySpan? := findOuterByTacticSpan? tree fm
   let mut out : Array ExtractedDecl := #[]
   for declName in declNames do
-    if isAuxiliaryDeclName env declName then
+    if declName.isAnonymous || isAuxiliaryDeclName env declName then
       continue
     if let some cinfo := env.find? declName then
       let meta? := distillMetas.find? (·.declName == declName)

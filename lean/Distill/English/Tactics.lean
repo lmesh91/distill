@@ -817,14 +817,24 @@ private def findContextHypId? (expected : Expr) : MetaM (Option FVarId) := do
 
 /-- Format all `Prop` hypotheses currently in context for accurate assumption-mismatch errors. -/
 private def formatContextAssumptions : MetaM String := do
-  let lctx ← getLCtx
-  let mut ps : Array String := #[]
+  let mut lctx ← getLCtx
+  let mut used : Std.HashSet String := {}
   for d in lctx.decls.toList.filterMap id do
-    if !d.isImplementationDetail then
-      if ← isProp d.type then
+    if !d.isImplementationDetail && !d.userName.hasMacroScopes then used := used.insert d.userName.toString
+  for d in lctx.decls.toList.filterMap id do
+    if !d.isImplementationDetail && (d.userName.hasMacroScopes || d.userName.toString.contains '✝') then
+      let b := (d.userName.eraseMacroScopes.toString.replace "✝" "").trimAscii.toString
+      let b := if b.isEmpty then "x" else b
+      let mut cand := b; let mut k := 1
+      while used.contains cand do cand := s!"{b}{k}"; k := k + 1
+      used := used.insert cand; lctx := lctx.setUserName d.fvarId (Name.mkSimple cand)
+  withLCtx lctx (← getLocalInstances) do
+    let mut ps : Array String := #[]
+    for d in lctx.decls.toList.filterMap id do
+      if !d.isImplementationDetail && (← isProp d.type) then
         let s ← ppExprOneLine d.type
         if !ps.contains s then ps := ps.push s
-  return String.intercalate ", " ps.toList
+    return String.intercalate ", " ps.toList
 
 private partial def assumeOneProp (item : Syntax) (expected : Expr) : TacticM (Option FVarId) := withMainContext do
   let g ← getMainGoal
@@ -1275,31 +1285,28 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
     withMainContext do
       let g ← getMainGoal
       let tgtWhnf ← whnf (← g.getType)
-      if tgtWhnf.isAppOfArity ``Eq 3 || tgtWhnf.isAppOfArity ``Iff 2 then
+      let phraseTxt := (c.prettyPrint.pretty).toLower
+      let isDirPhrase := (phraseTxt.splitOn "direction").length > 1
+      let isCasePhrase := (phraseTxt.splitOn "case").length > 1
+      if isDirPhrase && !(tgtWhnf.isAppOfArity ``Eq 3 || tgtWhnf.isAppOfArity ``Iff 2) then
+        throwErrorAt c m!"'both directions' requires an '↔' or equality goal, not '{← ppExpr tgtWhnf}' (use 'We prove both parts.' for a conjunction or 'We consider two cases.' for case analysis)"
+      if !isCasePhrase && (tgtWhnf.isAppOfArity ``Eq 3 || tgtWhnf.isAppOfArity ``Iff 2) then
         splitGoalExtOrIff
-      else if tgtWhnf.isAppOfArity ``And 2 then
+      else if !isCasePhrase && tgtWhnf.isAppOfArity ``And 2 then
         let subgoals ← g.apply (← mkConstWithFreshMVarLevels ``And.intro)
         replaceMainGoal subgoals
         recordLeanTactic "constructor"
       else
         -- Split a disjunction hypothesis in context (`We consider two cases.`), recursing through nested `And`s
-        let rec findOrProj (e : Expr) (ty : Expr) (fuel : Nat) : MetaM (Option (Expr × String)) := do
-          match fuel with
+        let rec findOrProj (e ty : Expr) : Nat → MetaM (Option (Expr × String))
           | 0 => pure none
-          | fuel' + 1 =>
+          | fuel' + 1 => do
             let tyW ← whnf ty
-            if tyW.isAppOfArity ``Or 2 then
-              pure (some (e, ""))
-            else if tyW.isAppOfArity ``And 2 then
-              let lhs ← mkAppM ``And.left #[e]
-              if let some (p, path) ← findOrProj lhs tyW.appFn!.appArg! fuel' then
-                return some (p, ".1" ++ path)
-              let rhs ← mkAppM ``And.right #[e]
-              if let some (p, path) ← findOrProj rhs tyW.appArg! fuel' then
-                return some (p, ".2" ++ path)
-              pure none
-            else
-              pure none
+            if tyW.isAppOfArity ``Or 2 then return some (e, "")
+            if tyW.isAppOfArity ``And 2 then
+              if let some (p, path) ← findOrProj (← mkAppM ``And.left #[e]) tyW.appFn!.appArg! fuel' then return some (p, ".1" ++ path)
+              if let some (p, path) ← findOrProj (← mkAppM ``And.right #[e]) tyW.appArg! fuel' then return some (p, ".2" ++ path)
+            return none
         let lctx ← getLCtx
         let mut didSplit := false
         for d in lctx.decls.toList.reverse.filterMap id do

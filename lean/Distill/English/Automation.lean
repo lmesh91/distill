@@ -582,7 +582,6 @@ private def runDeterministicCloserCore (factExprs : Array Expr) (reason : Resolv
       if !pf.hasExprMVar && !pf.hasSorry then
         setGoals savedGoals
         return (pf, none)
-
     -- Strategy 2: Direct 1-step proof combining cited facts + ambient Prop hypotheses (non-admitted first)
     let lctxAll ← mvarId.withContext getLCtx
     let admMap := (← getGoalTracking).admittedFVars
@@ -599,7 +598,6 @@ private def runDeterministicCloserCore (factExprs : Array Expr) (reason : Resolv
       if !pf.hasExprMVar && !pf.hasSorry then
         setGoals savedGoals
         return (pf, none)
-
     -- Strategy 2b: Direct registered @[distill_ext] closure for Eq goals (without unfolding definitions)
     setGoals [mvarId]
     if (← mvarId.withContext (whnf (← mvarId.getType))).isAppOfArity ``Eq 3 then
@@ -620,7 +618,6 @@ private def runDeterministicCloserCore (factExprs : Array Expr) (reason : Resolv
           restoreState sExt
         catch _ =>
           restoreState sExt
-
     -- Strategy 3: Apply cited definition unfold or theorem, recording expandable detail & exact tactic
     setGoals [mvarId]
     let mut hasExplicitCitation := !factExprs.isEmpty
@@ -738,7 +735,6 @@ private def runDeterministicCloserCore (factExprs : Array Expr) (reason : Resolv
         if let some recTac ← tryApplyOrRewriteDecl dn then
           recordedParts := recordedParts.push recTac
     | .none => pure ()
-
     -- Strategy 4: Try applying any universally quantified local lemma hypothesis in context
     if !(← getGoals).isEmpty then
       let cur ← getMainGoal
@@ -820,7 +816,6 @@ private def runDeterministicCloserCore (factExprs : Array Expr) (reason : Resolv
                 restoreState sExt
         if !closed then
           throwError "Distill could not verify this step from the current context; try adding a reason or an intermediate step"
-
     let pf ← instantiateMVars (.mvar mvarId)
     if pf.hasExprMVar || pf.hasSorry then
       throwError "proof step left unresolved goals"

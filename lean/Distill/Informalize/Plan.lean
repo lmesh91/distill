@@ -137,11 +137,11 @@ def newlyIntroducedDeclsPlan (lctxBefore lctxAfter : LocalContext) : Array Local
 inductive PlannedAction where
   | englishRaw (raw : String)
   | gap
-  | introduce (varNames : Array String) (propStrs : Array String)
+  | introduce (varNames : Array String) (propStrs : Array String) (ordered : Array (Bool × String) := #[])
   | derive (claimStrs : Array String) (citedProps : Array String)
       (citedThm? : Option (Name × String)) (concept? : Option (Name × String))
       (witnesses : Array String := #[])
-  | splitGoal (subgoalStrs : Array String) (extDecl? : Option (Name × String)) (isCaseSplit : Bool)
+  | splitGoal (subgoalStrs : Array String) (extDecl? : Option (Name × String)) (isCaseSplit : Bool) (isIff : Bool := false)
   | selectBranch (side : String) (newTargetStr : String)
   | unfoldOrReduce (beforeTarget : String) (afterTarget : String) (concept? : Option (Name × String))
   | conclude (targetStr : String) (citedProps : Array String)
@@ -331,12 +331,10 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
   let ciBefore : ContextInfo := { step.ctx with mctx := step.mctxBefore }
   let ciAfter : ContextInfo := { step.ctx with mctx := step.mctxAfter }
   let env := step.ctx.env
-
   let goalBeforeDecl? := step.goalsBefore.head?.bind fun g => step.mctxBefore.findDecl? g
   let goalAfterDecl? := step.goalsAfter.head?.bind fun g => step.mctxAfter.findDecl? g
   let lctxBefore := goalBeforeDecl?.map (·.lctx) |>.getD {}
   let lctxAfter := goalAfterDecl?.map (·.lctx) |>.getD lctxBefore
-
   -- 1. English-authored step: detect definitional `suffices` semantically via `isDefEq`
   if step.stxKind == ``Lean.Parser.Tactic.induction then
     let words := raw.splitOn " " |>.filter (fun w => !w.isEmpty)
@@ -350,20 +348,22 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
     return #[mkStep (.splitGoal #[] none true) (children := plannedChildren)]
   if step.stxKind == ``Lean.Parser.Tactic.rwSeq then
     let afterTarget ← match step.goalsAfter.head? with
-      | some gA =>
-        match step.mctxAfter.findDecl? gA with
-        | some mdA =>
-          try step.ctx.runMetaM mdA.lctx (ppExprPlan mdA.type) catch _ => pure ""
+      | some gA => match step.mctxAfter.findDecl? gA with
+        | some mdA => try step.ctx.runMetaM mdA.lctx (ppExprPlan mdA.type) catch _ => pure ""
         | none => pure ""
       | none => pure ""
     let inner := match raw.splitOn "[" with
       | _ :: rest :: _ => ((rest.splitOn "]").headD "").trimAscii.toString
       | _ => raw
-    let ruleName := if inner.isEmpty then "the equality" else inner
+    let cleanRule := (if inner.startsWith "←" then (inner.drop 1).toString else if inner.startsWith "<-" then (inner.drop 2).toString else inner).trimAscii.toString
+    let isLocalHyp := lctxBefore.decls.toList.filterMap id |>.any fun ld => !ld.isImplementationDetail && toString ld.userName.eraseMacroScopes == cleanRule
+    if cleanRule == "ih" then return #[mkStep (.rewrite "the inductive hypothesis" afterTarget)]
+    if isLocalHyp || (cleanRule.splitOn ",").length > 1 || (cleanRule.splitOn " ").length > 1 then
+      return #[mkStep (.unfoldOrReduce "" afterTarget none)]
+    let ruleName := (findByDecl? env cleanRule.toName).map (·.phrase) |>.getD (if cleanRule.isEmpty then "the equality" else cleanRule)
     return #[mkStep (.rewrite ruleName afterTarget)]
   if step.sourceMode == .english then
     return #[mkStep (.englishRaw raw) (sourceMode := .english)]
-
   -- 2. Branch container (`·`, `case`)
   if !step.children.isEmpty && isBranchContainerKind step.stxKind then
     let plannedChildren ← step.children.foldlM (init := #[]) fun acc c => do
@@ -374,14 +374,11 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
         catch _ => pure ""
       | none => pure ""
     return #[mkStep (.branchContainer label) (children := plannedChildren)]
-
   -- 3. Sorry / Gap
   if step.hasSorry then
     return #[mkStep (.gap)]
-
   let closedMainGoal := step.goalsAfter.length < step.goalsBefore.length
   let splitMainGoal := step.goalsAfter.length > step.goalsBefore.length
-
   -- 4. Goal closed by this step
   if closedMainGoal || step.goalsAfter.isEmpty then
     -- If the proof term is a lambda (`exact fun x hx => ...`), decompose it semantically!
@@ -412,26 +409,25 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
         let conc? := inferConceptDeclPlan? env mdType step.usedConstants
         return (tStr, #[], none, conc?, false, false, false)
     return #[mkStep (.conclude targetStr citedProps citedThm? concept? isRefl isAssump isProj)]
-
   -- 5. Goal split into multiple subgoals (`Set.ext`, `And.intro`, `Iff.intro`, `cases h` on `Or`)
   if splitMainGoal then
-    let isCaseSplit := step.usedConstants.any fun c =>
+    let isCaseSplit := raw.startsWith "rcases " || raw.startsWith "cases " || step.usedConstants.any fun c =>
       c == ``Or.rec || c == ``Or.casesOn || c == ``Or.elim || (toString c).endsWith ".casesOn"
+    let isIff ← match goalBeforeDecl? with
+      | some md => try ciBefore.runMetaM lctxBefore (do pure ((← whnf md.type).isAppOfArity ``Iff 2)) catch _ => pure false
+      | none => pure false
     let extDecl? : Option (Name × String) := Id.run do
       let extSet := getDistillExtLemmas env
       for c in step.usedConstants do
         if extSet.contains c then
-          let label := (findByDecl? env c).map (·.phrase) |>.getD "extensionality"
-          return some (c, label)
+          return some (c, (findByDecl? env c).map (·.phrase) |>.getD "extensionality")
       return none
     let subgoalStrs ← ciAfter.runMetaM lctxAfter do
       let mut arr : Array String := #[]
       for g in step.goalsAfter do
-        if let some md := step.mctxAfter.findDecl? g then
-          arr := arr.push (← ppExprPlan md.type)
+        if let some md := step.mctxAfter.findDecl? g then arr := arr.push (← ppExprPlan md.type)
       return arr
-    return #[mkStep (.splitGoal subgoalStrs extDecl? isCaseSplit)]
-
+    return #[mkStep (.splitGoal subgoalStrs extDecl? isCaseSplit isIff)]
   -- 6. Single-goal transition (`goalsAfter.length == goalsBefore.length`)
   let introduced := newlyIntroducedDeclsPlan lctxBefore lctxAfter
   let targetUnchanged ←
@@ -440,32 +436,36 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
       try ciAfter.runMetaM lctxAfter (isDefEq mdB.type mdA.type)
       catch _ => pure false
     | _, _ => pure false
-
   -- 6a. New declarations added to local context
   if !introduced.isEmpty then
     -- Distinguish `intro` (goal target shrank from ∀/→/⊆, or assignedExpr starts with `.lam`)
     -- from forward derivation / destructuring (`have`, `cases hx` on `And`, where target stays unchanged).
-    let isIntroLike := !targetUnchanged || (step.assignedExpr?.map (·.consumeMData.isLambda) |>.getD false)
+    let isCasesOrRec := step.stxKind == ``Lean.Parser.Tactic.cases || raw.startsWith "cases " || raw.startsWith "rcases " ||
+      step.usedConstants.any (fun c => (toString c).endsWith ".casesOn" || (toString c).endsWith ".rec")
+    let goalIsForall ← match goalBeforeDecl? with
+      | some md => try ciBefore.runMetaM lctxBefore (do pure (← whnf md.type).isForall) catch _ => pure false
+      | none => pure false
+    let isIntroLike := !isCasesOrRec && (goalIsForall || (step.assignedExpr?.map (·.consumeMData.isLambda) |>.getD false))
     if isIntroLike then
-      let (varNames, propStrs) ← ciAfter.runMetaM lctxAfter do
+      let (varNames, propStrs, ordered) ← ciAfter.runMetaM lctxAfter do
         let mut lctxClean := lctxAfter
-        let mut vIdx := 0
-        let mut pIdx := 0
+        let mut vIdx := 0; let mut pIdx := 0
         for d in introduced do
           let isP ← isProp d.type
           let nm := cleanBinderName d.userName isP (if isP then pIdx else vIdx)
           if isP then pIdx := pIdx + 1 else vIdx := vIdx + 1
           lctxClean := lctxClean.setUserName d.fvarId (Name.mkSimple nm)
         withLCtx lctxClean (← getLocalInstances) do
-          let mut vNames : Array String := #[]
-          let mut pStrs : Array String := #[]
+          let mut vNames : Array String := #[]; let mut pStrs : Array String := #[]; let mut ord : Array (Bool × String) := #[]
           for d in introduced do
             let ld := lctxClean.get! d.fvarId
             if ← isProp ld.type then
-              pStrs := pStrs.push (← ppExprPlan ld.type)
+              let ps ← ppExprPlan ld.type
+              pStrs := pStrs.push ps; ord := ord.push (true, ps)
             else
-              vNames := vNames.push (toString ld.userName.eraseMacroScopes)
-          return (vNames, pStrs)
+              let vn := toString ld.userName.eraseMacroScopes
+              vNames := vNames.push vn; ord := ord.push (false, vn)
+          return (vNames, pStrs, ord)
       let autoDetails : Array ImplicitDetail ←
         if step.implicitDetails.isEmpty then
           match goalBeforeDecl? with
@@ -496,7 +496,11 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
             | none => pure #[]
           | none => pure #[]
         else pure step.implicitDetails
-      return #[mkStep (.introduce varNames propStrs) (implicitDetails := autoDetails)]
+      return #[mkStep (.introduce varNames propStrs ordered) (implicitDetails := autoDetails)]
+    else if isCasesOrRec && !targetUnchanged then
+      let bStr ← match goalBeforeDecl? with | some md => try ciBefore.runMetaM lctxBefore (ppExprPlan md.type) catch _ => pure "" | none => pure ""
+      let aStr ← match goalAfterDecl? with | some md => try ciAfter.runMetaM lctxAfter (ppExprPlan md.type) catch _ => pure "" | none => pure ""
+      return #[mkStep (.opaqueStep raw bStr aStr)]
     else
       -- Forward derivation (`have`) or hypothesis destructuring (`obtain ⟨x, hx⟩`, `cases hx` on `And`)
       let (claimStrs, witnesses, citedProps, citedThm?, concept?) ← ciAfter.runMetaM lctxAfter do
@@ -522,7 +526,6 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
       let plannedChildren ← step.children.foldlM (init := #[]) fun acc c => do
         return acc ++ (← planStep declName c)
       return #[mkStep (.derive claimStrs citedProps citedThm? concept? witnesses) (children := plannedChildren)]
-
   -- 6b. No new declarations: check `Or.inl`/`Or.inr` branch selection, definitional unfold, or opaque step
   let beforeStr ← match goalBeforeDecl? with
     | some md => try ciBefore.runMetaM lctxBefore (ppExprPlan md.type) catch _ => pure ""
@@ -530,18 +533,15 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
   let afterStr ← match goalAfterDecl? with
     | some md => try ciAfter.runMetaM lctxAfter (ppExprPlan md.type) catch _ => pure ""
     | none => pure ""
-
   if let some val := step.assignedExpr? then
     let fn := val.consumeMData.getAppFn
     if fn.isConstOf ``Or.inl then
       return #[mkStep (.selectBranch "left" afterStr)]
     if fn.isConstOf ``Or.inr then
       return #[mkStep (.selectBranch "right" afterStr)]
-
   if targetUnchanged then
     let conc? := goalBeforeDecl?.bind fun md => inferConceptDeclPlan? env md.type step.usedConstants
     return #[mkStep (.unfoldOrReduce beforeStr afterStr conc?)]
-
   return #[mkStep (.opaqueStep raw beforeStr afterStr)]
 
 /-- Group adjacent low-level Lean steps into higher-level mathematical steps with expandable
@@ -556,7 +556,7 @@ partial def groupPlannedSteps (steps : Array PlannedStep) : Array PlannedStep :=
     if h2 : i + 1 < steps.size then
       let nxt := steps[i + 1]
       match cur.action, nxt.action with
-      | .introduce vs1 #[], .introduce #[] ps2 =>
+      | .introduce vs1 #[] _, .introduce #[] ps2 _ =>
         if cur.sourceMode == .lean && nxt.sourceMode == .lean then
           let merged : PlannedStep := {
             idx := out.size

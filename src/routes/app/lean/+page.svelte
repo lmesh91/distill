@@ -217,6 +217,12 @@ open Distill Distill.English
 
 	// Document view status (strictly reflects the hybrid/English document's own verification)
 	const docHasErrors = $derived(hybridErrorCount > 0);
+	const hybridWarningCount = $derived(leanDiagnostics.filter((d) => d.severity === 2).length);
+	const hasIncompleteProof = $derived(
+		(inspection?.declarations ?? []).some(
+			(d) => d.verification?.hasSorry || d.verification?.status === 'partial'
+		) || leanDiagnostics.some((d) => /sorry/i.test(d.message))
+	);
 	const docStatus = $derived(
 		docHasErrors
 			? 'Needs fix'
@@ -224,9 +230,13 @@ open Distill Distill.English
 				? `Disallowed axiom: ${disallowedAxiomList[0]}`
 				: hybridVerified
 					? 'Verified'
-					: leanStatus === 'Done' || leanStatus === 'Ready'
-						? 'Ready'
-						: leanStatus
+					: hasIncompleteProof
+						? 'Incomplete'
+						: hybridWarningCount > 0
+							? 'Warnings'
+							: leanStatus === 'Done' || leanStatus === 'Ready'
+								? 'Ready'
+								: leanStatus
 	);
 
 	// Active toolbar status: ✓ Verified ONLY when the active view(s)' OWN content checked cleanly
