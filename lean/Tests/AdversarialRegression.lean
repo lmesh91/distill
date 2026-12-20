@@ -2027,4 +2027,68 @@ set_option Elab.async false in
 
   IO.println "NARROWED SCOPE ADVERSARIAL ITERATION 2 REGRESSION PASSED (F1-F7)!"
 
+  -- ============================================================================
+  -- NARROWED SCOPE ADVERSARIAL ITERATION 3 REGRESSIONS (F1-F4)
+  -- ============================================================================
+
+  -- NI3 F1: renderNonProofDecl preserves @[distill_name ...] on informalized defs for L -> E -> L round-trip
+  let ni3f1Src := String.intercalate "\n" [
+    "open Distill Distill.Set",
+    "@[distill_name symmetric difference]",
+    "def SymDiff {α : Type} (A B : Set α) : Set α := (A \\ B) ∪ (B \\ A)",
+    "theorem ni3_sym_left_sub {α : Type} (A B : Set α) : A \\ B ⊆ SymDiff A B := by",
+    "  intro x hx",
+    "  exact Or.inl hx"
+  ]
+  let (_, ni3f1Msgs1, ni3f1Eng) ← elabAndInspect ni3f1Src "ni3_f1_1.lean"
+  if ni3f1Msgs1.hasErrors then throwError "[NI3 F1] L1 failed"
+  let (_, ni3f1Msgs2, _) ← elabAndInspect ("open Distill Distill.Set Distill.English\n" ++ ni3f1Eng) "ni3_f1_2.lean"
+  if ni3f1Msgs2.hasErrors then
+    let errs ← ni3f1Msgs2.toList.filter (·.severity == .error) |>.mapM (·.toString)
+    throwError s!"[NI3 F1] L -> E -> L round-trip lost @[distill_name] on def: {errs}\nEng:\n{ni3f1Eng}"
+
+  -- NI3 F2: `Split into cases ...` produces a clear English parse error with suggestions (not `unknown tactic`)
+  let ni3f2Src := String.intercalate "\n" [
+    "open Distill Distill.Set Distill.English",
+    "distill theorem ni3_eng_case_split",
+    "  Let A and B be sets.",
+    "  Suppose that A ⊆ B.",
+    "  Then A ⊆ B.",
+    "proof",
+    "  Split into cases on A ⊆ B."
+  ]
+  let (ni3f2Insp, ni3f2Msgs, _) ← elabAndInspect ni3f2Src "ni3_f2.lean"
+  let ni3f2Errs ← ni3f2Msgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
+  if !ni3f2Errs.any (fun e => hasSub e "parse error" && hasSub e "closest supported forms") then
+    throwError s!"[NI3 F2] Split into cases did not produce Distill parse error with suggestions: {ni3f2Errs}"
+
+  -- NI3 F3: Parse-error step preserves author's original line in englishSource? / text (not error string)
+  if let some decl := ni3f2Insp.declarations[0]? then
+    if let some st := decl.steps[0]? then
+      let es := st.englishSource?.getD ""
+      if hasSub es "parse error" || hasSub es "closest supported forms" || !hasSub es "Split into cases" then
+        throwError s!"[NI3 F3] Parse-error step overwrote englishSource? with diagnostic: '{es}'"
+      let ui := spanTxt st.text
+      if hasSub ui "parse error" || hasSub ui "closest supported forms" then
+        throwError s!"[NI3 F3] Parse-error step overwrote UI text with diagnostic: '{ui}'"
+
+  -- NI3 F4: English-authored justification step keeps space before definition atom (`by the definition of ...`)
+  let ni3f4Src := String.intercalate "\n" [
+    "open Distill Distill.Set Distill.English",
+    "distill theorem ni3_inter_sub_left",
+    "  Let A and B be sets.",
+    "  Then A ∩ B ⊆ A.",
+    "proof",
+    "  Let x ∈ A ∩ B.",
+    "  Since x ∈ A ∩ B, we have that x ∈ A by the definition of intersection."
+  ]
+  let (ni3f4Insp, ni3f4Msgs, _) ← elabAndInspect ni3f4Src "ni3_f4.lean"
+  if ni3f4Msgs.hasErrors then throwError "[NI3 F4] ni3_inter_sub_left failed"
+  let ni3f4St := (ni3f4Insp.declarations[0]!).steps.back!
+  let ni3f4Ui := spanTxt ni3f4St.text
+  if hasSub ni3f4Ui "thedefinition" || !hasSub ni3f4Ui "by the definition of intersection" then
+    throwError s!"[NI3 F4] Missing space before definition atom in UI text: '{ni3f4Ui}'"
+
+  IO.println "NARROWED SCOPE ADVERSARIAL ITERATION 3 REGRESSION PASSED (F1-F4)!"
+
 end Distill.Tests.AdversarialRegression

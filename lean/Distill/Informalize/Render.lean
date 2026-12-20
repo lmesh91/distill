@@ -291,6 +291,9 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
   let attrLine := match title? with
     | some t => s!"@[distill_name {t}]\n"
     | none => ""
+  let engAttrSuffix := match title? with
+    | some t => if t.trimAscii.toString != localStr then s!"\nattribute [distill_name {t}] {localStr}" else ""
+    | none => ""
   match env.find? declName with
   | some (.defnInfo di) =>
     lambdaTelescope di.value fun fvars body => do
@@ -335,7 +338,7 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
         let base := s!"{attrLine}def {localStr}{bStr} : {retStr} := {bodyStr0}"
         if leanNotLines.isEmpty then base
         else base ++ "\n" ++ String.intercalate "\n" leanNotLines.toList)
-      return (ui, eng, lean)
+      return (ui, eng ++ engAttrSuffix, lean)
   | some (.inductInfo ind) =>
     if role == "structure" || isStructure env declName then
       let fieldNames := getStructureFields env declName
@@ -360,7 +363,7 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
       let ui : RichText :=
         #[.text s!"Structure {shortTitle} with fields: ", .math uiFields] ++ notUi
       let engLines := #[s!"distill structure {localStr}{pPart}"] ++ #["where"] ++ fieldLines
-      let eng := String.intercalate "\n" engLines.toList
+      let eng := String.intercalate "\n" engLines.toList ++ engAttrSuffix
       let lean := leanText?.getD (
         let base := s!"{attrLine}structure {localStr}{pPart} where\n" ++ String.intercalate "\n" fieldLines.toList
         if leanNotLines.isEmpty then base
@@ -387,7 +390,7 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
       let ui : RichText :=
         #[.text s!"Inductive type {shortTitle}: ", .math uiCtors] ++ notUi
       let engLines := #[s!"distill inductive {localStr}{pPart} where"] ++ ctorLines
-      let eng := String.intercalate "\n" engLines.toList
+      let eng := String.intercalate "\n" engLines.toList ++ engAttrSuffix
       let lean := leanText?.getD (
         s!"{attrLine}inductive {localStr}{pPart} where\n" ++ String.intercalate "\n" ctorLines.toList)
       return (ui, eng, lean)
@@ -398,7 +401,7 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
       | some (.axiomInfo ai) => if ai.levelParams.isEmpty then "" else ".{" ++ String.intercalate ", " (ai.levelParams.map toString) ++ "}"
       | _ => ""
     let kw := if role == "axiom" then "axiom" else "def"
-    let eng := if role == "axiom" then s!"axiom {localStr}{uPart} : {tyStr}" else s!"distill def {localStr} : {tyStr}"
+    let eng := (if role == "axiom" then s!"axiom {localStr}{uPart} : {tyStr}" else s!"distill def {localStr} : {tyStr}") ++ engAttrSuffix
     return (ui, eng, leanText?.getD s!"{kw} {localStr}{uPart} : {tyStr}")
 
 /-- Identify newly introduced local declarations between `lctxBefore` and `lctxAfter`. -/
@@ -455,14 +458,16 @@ private def renderEnglishStepRichText (raw : String) : MetaM RichText := do
         let cs := bseg.toList
         let pChars := cs.takeWhile (fun c => !stopChars.contains c)
         let rChars := cs.drop pChars.length
-        let phrase := (String.ofList pChars).trimAscii.toString
+        let rawSeg := String.ofList pChars
+        let phrase := rawSeg.trimAscii.toString
         let rest := String.ofList rChars
         let resolved? : Option Name :=
           (findByPhrase? env phrase).map (·.declName)
         if let some dName := resolved? then
           acc := acc ++ (← thmAtomText dName phrase)
+          if rawSeg.endsWith " " then acc := acc.push (.text " ")
         else
-          acc := acc.push (.text phrase)
+          acc := acc.push (.text rawSeg)
         if !rest.isEmpty then acc := acc.push (.text rest)
       return acc
     return #[.text seg]

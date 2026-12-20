@@ -89,11 +89,30 @@ def syntaxRpcSpan? (fm : FileMap) (stx : Syntax) : Option RpcSpan := do
     endChar := ep.column
   }
 
+/-- True if `stx` contains a sentence-level parse-recovery node (`Distill.English.dsbError`). -/
+private partial def syntaxHasParseError (stx : Syntax) : Bool :=
+  stx.getKind == `Distill.English.dsbError || stx.getArgs.any syntaxHasParseError
+
 /-- Clean source snippet of a syntax node. -/
 def syntaxSourceString (stx : Syntax) : String :=
   let isSkip (ln : String) := let t := ln.trimAscii.toString; t.isEmpty || t.startsWith "--"
   let lines := (stx.reprint.getD "").trimAscii.toString.splitOn "\n" |>.dropWhile isSkip |>.reverse |>.dropWhile isSkip |>.reverse
   (String.intercalate "\n" lines).trimAscii.toString
+
+/-- Source snippet preserving original authored text from `fm.source` when `stx` contains a
+parse-error recovery node (`dsbError`), rather than printing the diagnostic error string literal. -/
+private def syntaxSourceStringWithFile (fm : FileMap) (stx : Syntax) : String :=
+  if syntaxHasParseError stx then
+    match stx.getPos? (canonicalOnly := true), stx.getTailPos? (canonicalOnly := true) with
+    | some s, some e =>
+      if s < e then
+        let isSkip (ln : String) := let t := ln.trimAscii.toString; t.isEmpty || t.startsWith "--"
+        let lines := (String.Pos.Raw.extract fm.source s e).trimAscii.toString.splitOn "\n"
+          |>.dropWhile isSkip |>.reverse |>.dropWhile isSkip |>.reverse
+        (String.intercalate "\n" lines).trimAscii.toString
+      else syntaxSourceString stx
+    | _, _ => syntaxSourceString stx
+  else syntaxSourceString stx
 
 /-- Find the tail byte position of the first `declId` syntax node inside a declaration command. -/
 partial def findDeclIdTailPos? (stx : Syntax) : Option String.Pos.Raw :=
@@ -336,7 +355,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
             | _ => false) then
           for c in children do visitInto outRef ctx? c
         else if let some span := syntaxRpcSpan? fm ti.stx then
-          let raw := syntaxSourceString ti.stx
+          let raw := syntaxSourceStringWithFile fm ti.stx
           if raw.isEmpty || raw == "by" || raw.startsWith "by " || raw.startsWith "by\n" || raw.startsWith "by\t" then
             for c in children do visitInto outRef ctx? c
           else

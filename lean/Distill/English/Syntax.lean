@@ -749,7 +749,8 @@ private def distillLeadWords : Array String := #[
   "Then", "then", "Thus", "thus", "So", "so", "Hence", "hence", "Therefore", "therefore",
   "Consequently", "consequently", "Note", "note", "Notice", "notice", "Observe", "observe",
   "Recall", "recall", "Claim", "claim", "This", "this", "Contradiction", "Proceed",
-  "Rewrite", "rewrite", "Rewriting", "rewriting", "There"
+  "Rewrite", "rewrite", "Rewriting", "rewriting", "There",
+  "Split", "Induct", "Substitute", "Unfold", "Simplify", "Obtain", "Witness", "Use"
 ]
 
 /-- Zero-width guard succeeding when the next non-whitespace token is a Distill English lead word
