@@ -396,10 +396,7 @@ private def runFirstRecordedCloser (allowGrind : Bool) : TacticM String := do
       let hId := mkIdent d.userName
       if ← tryTac s!"rw [{d.userName}]" `(tactic| rw [$hId:ident]) then return s!"rw [{d.userName}]"
       if ← tryTac s!"rw [← {d.userName}]" `(tactic| rw [← $hId:ident]) then return s!"rw [← {d.userName}]"
-  if allowGrind then
-    let okGrind ← withOptions (fun o => maxHeartbeats.set o 40000) do
-      tryTac "grind (splits := 1)" `(tactic| grind (splits := 1))
-    if okGrind then return "grind (splits := 1)"
+  let _ := allowGrind
   throwError "closing tactic failed"
 
 /-- Bounded, domain-agnostic closer leaning on Lean's native tactics and returning BOTH the
@@ -921,22 +918,25 @@ where
                   return true
           catch _ => pure ()
           restoreState s
-      if tgtWhnf.isAppOfArity ``Exists 2 then
+      if h : fuel > 0 then if tgtWhnf.isAppOfArity ``Exists 2 then
+        let pred := tgtWhnf.appArg!
         let lctx ← getLCtx
         for decl in lctx.decls.toList.reverse.filterMap id do
           if !decl.isImplementationDetail && !(← isProp decl.type) then
             let w := mkFVar decl.fvarId
-            for fe in factExprs do
-              let s ← saveState
-              try
-                let cand ← mkAppM ``Exists.intro #[w, fe]
+            let s ← saveState
+            try
+              let bodyTy := (mkApp pred w).headBeta
+              let m ← mkFreshExprSyntheticOpaqueMVar bodyTy
+              if ← tryDirectProof factExprs reason m.mvarId! (fuel - 1) then
+                let cand ← mkAppOptM ``Exists.intro #[none, some pred, some w, some (← instantiateMVars m)]
                 if ← isDefEq (← inferType cand) target then
                   let cand ← instantiateMVars cand
                   if !cand.hasExprMVar then
                     g.assign cand
                     return true
-              catch _ => pure ()
-              restoreState s
+            catch _ => pure ()
+            restoreState s
       if h : fuel > 0 then if tgtWhnf.isAppOfArity ``And 2 then
         let lhs := tgtWhnf.appFn!.appArg!
         let rhs := tgtWhnf.appArg!
@@ -994,7 +994,7 @@ private def finalizeRecordedProof (pf : Expr) (recordedTac? : Option String) :
     if isCleanRecordedTerm pfStr then
       return .inl pfStr
     else
-      return .inr "grind (splits := 1)"
+      return .inr "assumption"
 
 /-- Synthesize a proof of `claimType` from `facts` and `reason`, enforcing Condition 4 (`must_use`),
 and returning `(proofExpr, Sum.inl termStr | Sum.inr tacticStr)` recording what actually ran. -/

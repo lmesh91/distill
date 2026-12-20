@@ -845,9 +845,7 @@ private def inspectParens (parensNode : Syntax) (baseReason : ResolvedReason) :
   let mut extraFacts : Array Syntax := #[]
   let mut followUps : Array Syntax := #[]
   for p in parensNode.getArgs do
-    if p.isOfKind ``dparenRefl then
-      effReason := .theoremRef p ``Eq.refl
-    else if p.isOfKind ``dparenReason then
+    if p.isOfKind ``dparenReason then
       let r ← resolveReasonOpt (Syntax.node .none `null #[p[1]])
       match r with | .none => pure () | _ => effReason := r
     else if p.isOfKind ``dparenWhich then
@@ -988,7 +986,7 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
       if !splitDirectly then
         if ← isDefEq target newGoalType then
           let g' ← g.replaceTargetDefEq newGoalType
-          if newGoalWhnf.isAppOfArity ``And 2 then
+          if newGoalType.isAppOfArity ``And 2 then
             let sgs ← g'.apply (← mkConstWithFreshMVarLevels ``And.intro)
             recordSplitSubgoals sgs
             replaceMainGoal sgs
@@ -1020,7 +1018,7 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
           match recProof with
           | .inl termStr => recordLeanTactic s!"suffices {hName} : {ngStr} by exact ({termStr})"
           | .inr tacStr => recordLeanTactic s!"suffices {hName} : {ngStr} by \{ {tacStr} }"
-          if newGoalWhnf.isAppOfArity ``And 2 then
+          if newGoalType.isAppOfArity ``And 2 then
             let sgs ← newGoal.mvarId!.apply (← mkConstWithFreshMVarLevels ``And.intro)
             recordSplitSubgoals sgs
             replaceMainGoal sgs
@@ -1115,12 +1113,6 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
     elabForwardStep (facts ++ extraFacts) propStx reason (allowPostClose := true)
     for fu in followUps do
       elabClause fu .none
-  else if c.isOfKind ``dcReflexivity then
-    if (← getGoals).isEmpty then
-      logWarningAt c "This step has no effect because the goal is already closed."
-    else
-      evalTactic (← `(tactic| rfl))
-      recordLeanTactic "rfl"
   else if c.isOfKind ``dcDone then
     if (← getGoals).isEmpty then
       logWarningAt c "This step has no effect because the goal is already closed."

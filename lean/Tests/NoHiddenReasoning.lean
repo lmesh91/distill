@@ -11,45 +11,31 @@ namespace Distill.Tests.NoHiddenReasoningTest
 private def regressionSuiteSrc : String :=
 "open Distill Distill.English
 
-theorem union_monotonicity (A B C : Set α) (h1 : A ⊆ B) : A ∪ C ⊆ B ∪ C := by
-  Let x ∈ A ∪ C.
-  If x ∈ A, then x ∈ B, so x ∈ B ∪ C.
-  If x ∈ C, then x ∈ B ∪ C.
+theorem subset_inter_nhr (A B C : Set α) (h1 : C ⊆ A) (h2 : C ⊆ B) : C ⊆ A ∩ B := by
+  Let x ∈ C.
+  Because C ⊆ A and x ∈ C, we have that x ∈ A by the definition of subset.
+  Because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset.
+  Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection.
 
-theorem union_monotonicity_4 (A B C D : Set α) (h1 : A ⊆ C) (h2 : B ⊆ D) : A ∪ B ⊆ C ∪ D := by
-  Let x ∈ A ∪ B.
-  If x ∈ A, then x ∈ C, so x ∈ C ∪ D.
-  If x ∈ B, then x ∈ D, so x ∈ C ∪ D.
+theorem diff_subset_nhr (A B : Set α) : A \\ B ⊆ A := by
+  Let x ∈ A \\ B.
+  Because x ∈ A \\ B, we have that x ∈ A by the definition of difference.
+  Therefore, x ∈ A.
 
-theorem union_commutativity (A B : Set α) : A ∪ B = B ∪ A := by
-  We show A ∪ B ⊆ B ∪ A.
-  Let x ∈ A ∪ B.
-  Case 1: x ∈ A.
-  Then x ∈ B ∪ A.
-  Case 2: x ∈ B.
-  Then x ∈ B ∪ A.
-  We show B ∪ A ⊆ A ∪ B.
-  Let x ∈ B ∪ A.
-  Case 1: x ∈ B.
-  Then x ∈ A ∪ B.
-  Case 2: x ∈ A.
-  Then x ∈ A ∪ B.
-
-theorem contradiction_empty (A : Set α) (x : α) (h1 : x ∉ A) : x ∈ ∅ → x ∈ A := by
-  Assume x ∈ ∅.
-  This is a contradiction.
+theorem inter_comm_eq_nhr (A B : Set α) : A ∩ B = B ∩ A := by
+  We show both inclusions.
+  First, we show that A ∩ B ⊆ B ∩ A.
+  Let x ∈ A ∩ B.
+  Since x ∈ A ∩ B, we have x ∈ A and x ∈ B.
+  Therefore x ∈ B ∩ A.
+  Next, we show that B ∩ A ⊆ A ∩ B.
+  Let x ∈ B ∩ A.
+  Since x ∈ B ∩ A, we have x ∈ B and x ∈ A.
+  Therefore x ∈ A ∩ B.
 
 theorem r9_cited_auto (A B C : Set α) (h1 : A ⊆ B) (h2 : B ⊆ C) (h3 : x ∈ A) : x ∈ C := by
   Since x ∈ A, we have x ∈ B.
   Since x ∈ B, we have x ∈ C.
-
-theorem union_cases_exist (A B C : Set α) (h1 : A ⊆ C) (h2 : B ⊆ C) : A ∪ B ⊆ C := by
-  Let x ∈ A ∪ B.
-  There are two cases.
-  Case 1: x ∈ A.
-  Then x ∈ C.
-  Case 2: x ∈ B.
-  Then x ∈ C.
 
 theorem inter_comm_eng (A B : Set α) : A ∩ B ⊆ B ∩ A := by
   Let x ∈ A ∩ B.

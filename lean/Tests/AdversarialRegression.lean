@@ -1756,4 +1756,163 @@ set_option Elab.async false in
 
   IO.println "ADVERSARIAL LOOP ITERATION 6 + RULE 3 REGRESSION PASSED!"
 
+-- Narrowed Scope Adversarial Loop Iteration 1 regression tests (F1-F8)
+set_option Elab.async false in
+#eval show CommandElabM Unit from do
+  let elabAndInspect (src : String) (fname : String) : CommandElabM (Distill.Core.DocumentInspection × MessageLog × String) := do
+    let env ← getEnv
+    let inputCtx := Parser.mkInputContext src fname
+    let cs := { Command.mkState env {} {} with infoState := { enabled := true } }
+    let s ← liftIO <| IO.processCommands inputCtx {} cs
+    let insp ← liftIO <| Distill.inspectTreesWithStatus (s.commandState.infoState.trees.toArray.map (·, s.commandState.messages.hasErrors))
+    let mut fullEng := ""
+    for t in s.commandState.infoState.trees do
+      for (_, _, eng) in (← liftIO <| Distill.Informalize.informalizeTree t s.commandState.messages.hasErrors) do
+        fullEng := fullEng ++ eng ++ "\n"
+    return (insp, s.commandState.messages, fullEng)
+  let hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
+  let rec spanTxt (parts : Array TextPart) : String :=
+    String.join (parts.toList.map fun
+      | .text s => s | .math s => s | .code s => s | .atom _ cs => spanTxt cs)
+
+  -- NI1 F1: `ext x hx` with binders must introduce x/hx in each branch and round-trip cleanly
+  let f1Src := String.intercalate "\n" [
+    "open Distill Distill.Set",
+    "theorem ni1_ext_binder (α : Type) (A B : Set α) (h : ∀ x, x ∈ A → x ∈ B) (h' : ∀ x, x ∈ B → x ∈ A) : A = B := by",
+    "  ext x hx",
+    "  · exact h x hx",
+    "  · exact h' x hx"
+  ]
+  let (f1Insp, f1Msgs, f1Eng) ← elabAndInspect f1Src "ni1_f1.lean"
+  if f1Msgs.hasErrors then throwError "[NI1 F1] ni1_ext_binder failed to elaborate"
+  let f1Decl := f1Insp.declarations.find? (·.declName == "ni1_ext_binder") |>.get!
+  let f1SplitUi := spanTxt f1Decl.steps[0]!.text
+  if hasSub f1SplitUi "x ∈ B" && !hasSub f1SplitUi "A ⊆ B" then
+    throwError s!"[NI1 F1] ext with binders leaked unbound x in split header: '{f1SplitUi}'"
+  let (_, f1RtMsgs, _) ← elabAndInspect ("open Distill Distill.Set Distill.English\n" ++ f1Eng) "ni1_f1_rt.lean"
+  if f1RtMsgs.hasErrors then
+    let errs ← f1RtMsgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
+    throwError s!"[NI1 F1] ext with binders round-trip failed: {errs}\nGenerated English:\n{f1Eng}"
+
+  -- NI1 F2: `apply` with metavariable / data subgoals must NOT leak `?A`/`?X` or `Set α` as split parts
+  let f2Src := String.intercalate "\n" [
+    "open Distill Distill.Set",
+    "theorem ni1_short_sub {α : Type} {A B : Set α} : A ∩ B ⊆ B := by intro x hx; exact hx.2",
+    "theorem ni1_apply_mvar (α : Type) (A B : Set α) (x : α) (hx : x ∈ A ∩ B) : x ∈ B := by",
+    "  apply ni1_short_sub",
+    "  exact hx"
+  ]
+  let (f2Insp, f2Msgs, _) ← elabAndInspect f2Src "ni1_f2.lean"
+  if f2Msgs.hasErrors then throwError "[NI1 F2] ni1_f2 failed to elaborate"
+  let f2St0 := (f2Insp.declarations.find? (·.declName == "ni1_apply_mvar") |>.get!).steps[0]!
+  let f2Ui := spanTxt f2St0.text
+  if f2St0.kind != "opaque" || hasSub f2Ui "We prove both parts" then
+    throwError s!"[NI1 F2] apply with mvar/data subgoals must fall back to opaque, got kind={f2St0.kind}, ui='{f2Ui}'"
+
+  -- NI1 F3: Term-mode `let y := x` + `∀ x, x ∈ A → x ∈ B` must not drop `y` or duplicate `Suppose that x ∈ A.`
+  let f3Src := String.intercalate "\n" [
+    "open Distill Distill.Set",
+    "theorem ni1_term_let (α : Type) (A B : Set α) (h : A ⊆ B) : ∀ x, x ∈ A → x ∈ B :=",
+    "  fun x hx => let y := x; h y hx"
+  ]
+  let (_, f3Msgs, f3Eng) ← elabAndInspect f3Src "ni1_f3.lean"
+  if f3Msgs.hasErrors then throwError "[NI1 F3] ni1_term_let failed to elaborate"
+  if hasSub f3Eng "y ∈ B" then
+    throwError s!"[NI1 F3] dropped non-Prop let binding leaked unbound y:\n{f3Eng}"
+  let (_, f3RtMsgs, _) ← elabAndInspect ("open Distill Distill.Set Distill.English\n" ++ f3Eng) "ni1_f3_rt.lean"
+  if f3RtMsgs.hasErrors then
+    let errs ← f3RtMsgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
+    throwError s!"[NI1 F3] term-mode fun+let round-trip failed: {errs}\nGenerated English:\n{f3Eng}"
+
+  -- NI1 F4: Nested `have ... := by ...` must round-trip cleanly without flattening into outer goal
+  let f4Src := String.intercalate "\n" [
+    "open Distill Distill.Set",
+    "theorem ni1_have_rt (α : Type) (A B C : Set α) (h1 : B ⊆ C) : A ∩ B ⊆ C := by",
+    "  have h0 : A ∩ B ⊆ B := by",
+    "    intro x hx",
+    "    exact hx.2",
+    "  intro x hx",
+    "  apply h1",
+    "  apply h0",
+    "  exact hx"
+  ]
+  let (_, f4Msgs, f4Eng) ← elabAndInspect f4Src "ni1_f4.lean"
+  if f4Msgs.hasErrors then throwError "[NI1 F4] ni1_have_rt failed to elaborate"
+  let (_, f4RtMsgs, _) ← elabAndInspect ("open Distill Distill.Set Distill.English\n" ++ f4Eng) "ni1_f4_rt.lean"
+  if f4RtMsgs.hasErrors then
+    let errs ← f4RtMsgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
+    throwError s!"[NI1 F4] nested have round-trip failed: {errs}\nGenerated English:\n{f4Eng}"
+
+  -- NI1 F5: `have h2 := h1` and `exact h.1` (for MyProperSubset) must NOT spuriously cite `definition of subset`
+  let f5Src := String.intercalate "\n" [
+    "open Distill Distill.Set",
+    "@[distill_name proper subset]",
+    "def NI1ProperSubset {α : Type} (A B : Set α) : Prop := A ⊆ B ∧ ¬ (B ⊆ A)",
+    "theorem ni1_have_id (α : Type) (A B C : Set α) (h1 : B ⊆ C) : B ⊆ C := by",
+    "  have h2 := h1",
+    "  exact h2",
+    "theorem ni1_proj_proper (α : Type) (A B : Set α) (h : NI1ProperSubset A B) : A ⊆ B := by",
+    "  exact h.1"
+  ]
+  let (f5Insp, f5Msgs, _) ← elabAndInspect f5Src "ni1_f5.lean"
+  if f5Msgs.hasErrors then throwError "[NI1 F5] ni1_f5 failed to elaborate"
+  let f5HaveEng := (f5Insp.declarations.find? (·.declName == "ni1_have_id") |>.get!).steps[0]!.englishSource?.getD ""
+  if hasSub f5HaveEng "definition of subset" then
+    throwError s!"[NI1 F5] `have h2 := h1` spuriously cited definition of subset: '{f5HaveEng}'"
+  let f5ProjEng := (f5Insp.declarations.find? (·.declName == "ni1_proj_proper") |>.get!).steps[0]!.englishSource?.getD ""
+  if hasSub f5ProjEng "definition of subset" then
+    throwError s!"[NI1 F5] `exact h.1` on NI1ProperSubset spuriously cited definition of subset: '{f5ProjEng}'"
+
+  -- NI1 F6 & F8: Gap step must NOT leak `sorry` in UI text, and clean sorry proof must have status=partial & statementVerified=true
+  let f6Src := String.intercalate "\n" [
+    "open Distill Distill.Set",
+    "theorem ni1_sorry_thm (α : Type) (A : Set α) : A ⊆ A := by",
+    "  exact sorry"
+  ]
+  let (f6Insp, f6Msgs, _) ← elabAndInspect f6Src "ni1_f6.lean"
+  if f6Msgs.hasErrors then throwError "[NI1 F6/F8] ni1_sorry_thm had errors"
+  let f6Decl := f6Insp.declarations.find? (·.declName == "ni1_sorry_thm") |>.get!
+  let f6Ui := spanTxt f6Decl.steps[0]!.text
+  if hasSub f6Ui "sorry" then
+    throwError s!"[NI1 F6] gap step UI text leaked `sorry`: '{f6Ui}'"
+  if f6Decl.verification.status != .partial_ || !f6Decl.verification.statementVerified || f6Decl.verification.proofVerified then
+    throwError s!"[NI1 F8] clean sorry proof expected status=partial, stmtVerified=true, proofVerified=false, got: {repr f6Decl.verification}"
+
+  -- NI1 F7: `By reflexivity.` rejected symmetrically; parse error suggestions contain NO `<case_header>` or `such a witness`
+  let f7aSrc := String.intercalate "\n" [
+    "open Distill Distill.Set Distill.English",
+    "distill theorem ni1_rfl_symm",
+    "  Let A be a set.",
+    "  Then A = A.",
+    "proof",
+    "  By reflexivity."
+  ]
+  let (_, f7aMsgs, _) ← elabAndInspect f7aSrc "ni1_f7a.lean"
+  let f7aErrs ← f7aMsgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
+  if !f7aErrs.any (fun e => hasSub e "parse error") then
+    throwError s!"[NI1 F7a] expected parse error for removed `By reflexivity.`, got: {f7aErrs}"
+
+  let f7bSrc := String.intercalate "\n" [
+    "open Distill Distill.Set Distill.English",
+    "distill theorem ni1_bad_sugg",
+    "  Let P : Prop.",
+    "  Let Q : Prop.",
+    "  Suppose that P ∨ Q.",
+    "  Then Q ∨ P.",
+    "proof",
+    "  Case 1: Suppose P.",
+    "    Then Q ∨ P."
+  ]
+  let (f7bInsp, f7bMsgs, _) ← elabAndInspect f7bSrc "ni1_f7b.lean"
+  let f7bErrs ← f7bMsgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
+  for e in f7bErrs do
+    if hasSub e "<case_header>" || hasSub e "such a witness" then
+      throwError s!"[NI1 F7b] parse error suggestion leaked raw/unsupported form: {e}"
+  if let some d := f7bInsp.declarations[0]? then
+    for st in d.steps do
+      if hasSub (st.leanSource?.getD "") "grind" then
+        throwError s!"[NI1 F7c] step silently invoked grind: {st.leanSource?}"
+
+  IO.println "NARROWED SCOPE ADVERSARIAL ITERATION 1 REGRESSION PASSED (F1-F8)!"
+
 end Distill.Tests.AdversarialRegression

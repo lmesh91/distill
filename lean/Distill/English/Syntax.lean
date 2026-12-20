@@ -183,22 +183,22 @@ private partial def renderParserDescr (e : Expr) (fuel : Nat := 40) : String :=
     else ""
   | _ => ""
 
-/-- Extract all leading tokens and rendered forms for `Distill.English` proof rules directly
-from `env` (zero hand-written suggestion lists). -/
-private def collectGrammarForms (env : Environment) : Array (String × String) := Id.run do
-  let mut out : Array (String × String) := #[]
-  let cats := (parserExtension.getState env).categories
-  for catName in #[`distill_clause, `distill_discourse, `distill_case_header] do
-    if let some cat := cats.find? catName then
-      for (nm, _) in cat.kinds.toList do
-        if let some info := env.find? nm then
-          if info.type.isConstOf ``ParserDescr then
-            if let some val := info.value? then
-              let rendered := (renderParserDescr val 48).trimAscii.toString
-              if !rendered.isEmpty && rendered.length <= 72 then
-                let firstWord := (rendered.splitOn " ").headD "" |>.toLower
-                out := out.push (firstWord, rendered)
-  out
+/-- Human-readable supported English sentence forms for parse error suggestions. -/
+private def collectGrammarForms (_env : Environment) : Array (String × String) := #[
+  ("let", "Let x ∈ A."),
+  ("suppose", "Suppose that P."),
+  ("assume", "Assume that P."),
+  ("we", "We have that P (by ...)."),
+  ("since", "Since P, Q (by ...)."),
+  ("because", "Because P, we have that Q (by ...)."),
+  ("therefore", "Therefore, P (by ...)."),
+  ("thus", "Thus P (by ...)."),
+  ("applying", "Applying <theorem> gives P."),
+  ("observe", "Observe that P : <proof>."),
+  ("we", "We show both inclusions."),
+  ("by", "By extensionality, A = B."),
+  ("it", "It suffices to show that P.")
+]
 
 /-- Simple character-overlap + prefix similarity score (higher = closer) between a failing token
 and a grammar-generated form. -/
@@ -474,9 +474,6 @@ scoped syntax (name := dchConverse)
   atomic((&"For " &"the " (&"converse" <|> &"second" <|> &"first")) <|> &"Conversely") (":" <|> ", ") : distill_case_header
 
 -- Class D: Parenthetical clauses inside a sentence
-scoped syntax (name := dparenRefl)
-  atomic("(" "by " &"reflexivity" ")") : distill_paren
-
 scoped syntax (name := dparenReason)
   atomic("(" distill_reason ")") : distill_paren
 
@@ -652,7 +649,7 @@ scoped syntax (name := damFirst) &"first " : distill_assume_mod
 scoped syntax (name := dcLetMem)
   (&"Let " <|> &"let " <|> &"Take " <|> &"take "
    <|> &"Fix " <|> &"fix " <|> &"Consider " <|> &"consider ")
-  (atomic(&"such " &"a " &"witness ") <|> ((&"an " <|> &"any ")? (&"arbitrary " <|> &"any ")? (&"element ")?))
+  ((&"an " <|> &"any ")? (&"arbitrary " <|> &"any ")? (&"element ")?)?
   ident (" ∈ " <|> " in ") term : distill_clause
 
 scoped syntax (name := dcLetVar)
@@ -716,10 +713,6 @@ scoped syntax (name := dcConclude)
     <|> ("we " distill_adverb*
           (&"have " <|> &"conclude " <|> &"obtain " <|> &"get ") (&"that ")?)) (", ")?)
   distill_adverb* distill_prop distill_adverb* (distill_reason)? (distill_paren)* : distill_clause
-
-scoped syntax (name := dcReflexivity)
-  (atomic((&"This " <|> &"this ") (&"holds " <|> &"follows ")? "by ") <|> "By " <|> "by ")
-  &"reflexivity" : distill_clause
 
 scoped syntax (name := dcDone)
   (&"We " <|> &"we ") &"are " &"done" : distill_clause

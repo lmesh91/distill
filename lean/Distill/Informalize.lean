@@ -24,7 +24,8 @@ private partial def collectEngSteps (indent : String) (st : InteractiveStep) : L
     let self := match st.englishSource? with
       | some s => [s!"{indent}{s}"]
       | none => []
-    let kids := st.children.toList.flatMap (collectEngSteps (indent ++ "  "))
+    let inlinedHave := st.kind == "have" && (st.englishSource?.getD "").startsWith "Observe that " && ((st.englishSource?.getD "").splitOn " : ").length > 1
+    let kids := if inlinedHave then [] else st.children.toList.flatMap (collectEngSteps (indent ++ "  "))
     self ++ kids
 
 /-- Informalize a single `ExtractedDecl` into `(InteractiveDecl, Array LineTranslation, canonicalEnglishSource)`. -/
@@ -95,8 +96,8 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
     let steps := rawSteps.map (markAdmittedStep d.hasSorry)
     let anyAdmitted := hasAnyAdmittedStep steps
     let verification := VerificationSummary.fromCheck
-      (stmtOk := !hasErrors && !anyAdmitted)
-      (proofOk := !hasErrors && !anyAdmitted)
+      (stmtOk := !hasErrors)
+      (proofOk := !hasErrors)
       (hasSorry := d.hasSorry || anyAdmitted)
       (hasGaps := d.hasOpenGoals || d.hasCitationWarning)
       (hasDisallowedAxiom := !d.disallowedAxioms.isEmpty)

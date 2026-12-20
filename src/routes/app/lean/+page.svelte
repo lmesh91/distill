@@ -827,8 +827,8 @@ open Distill Distill.English
 				<div>
 					<h4>Supported English → Lean</h4>
 					Introductions: <code>Let x.</code> · <code>Let x ∈ A.</code> · <code>Suppose that P.</code><br/>
-					Extensionality &amp; splits: <code>We show both inclusions.</code> · <code>We apply extensionality.</code> · <code>We prove both directions.</code> · <code>We prove both parts.</code><br/>
-					Unsupported constructs (case splits, witnesses, induction, rewriting, contradiction) give a parse error with suggestions.
+					Extensionality: <code>We show both inclusions.</code> · <code>We apply extensionality.</code> · <code>By extensionality, A = B.</code><br/>
+					Unsupported constructs (case splits, witnesses, induction, rewriting, contradiction, standalone reflexivity) give a parse error with suggestions.
 				</div>
 				<div>
 					<h4>Claims, citations &amp; applying results</h4>
@@ -838,13 +838,13 @@ open Distill Distill.English
 				</div>
 				<div>
 					<h4>Intermediate claims &amp; local lemmas</h4>
-					<code>We have that P.</code> · <code>Then P.</code> · <code>Observe that for any sets X and Y, P : &lt;proof&gt;.</code><br/>
-					Direction headers: <code>(⇒)</code> <code>(⇐)</code> <code>For the reverse inclusion,</code> <code>Conversely,</code>
+					<code>We have that P.</code> · <code>Then P.</code> · <code>Observe that P : &lt;step1&gt;; &lt;step2&gt;.</code><br/>
+					Inclusion headers: <code>First, we show that A ⊆ B.</code> · <code>Next, we show that B ⊆ A.</code> · <code>Conversely,</code>
 				</div>
 				<div>
 					<h4>Adverbs, link words &amp; prose</h4>
 					Adverbs: <code>Clearly,</code> <code>Immediately,</code> … · Links: <code>so</code>, <code>hence</code>, <code>thus</code>, <code>whence</code>, <code>which means</code><br/>
-					Parentheticals: <code>(by reflexivity)</code>, <code>(by the definition of ...)</code><br/>
+					Parentheticals: <code>(by the definition of ...)</code>, <code>(giving ...)</code><br/>
 					Prose between decls: <code># Heading</code>, <code>$x+y$</code> · Inside proof: <code>Remark: ...</code>
 				</div>
 				<div>

@@ -142,7 +142,11 @@ private def joinRichTextAnd (items : List RichText) : RichText :=
 2. Canonical `Distill.English` statement lines (`Let ... be [a] set[s].\nSuppose that ... .\nThen ... .`) -/
 def renderStatement (declName : Name) (declType : Expr) (role : String := "theorem") : MetaM (RichText × String) := do
   let env ← getEnv
-  forallTelescope declType fun fvars body => do
+  let rec countExplicitBinders : Expr → Nat
+    | .forallE n _ b _ =>
+      let c := n.eraseMacroScopes; if b.hasLooseBVar 0 || (!c.isAnonymous && !n.hasMacroScopes) then 1 + countExplicitBinders b else 0
+    | _ => 0
+  forallBoundedTelescope declType (some (countExplicitBinders declType)) fun fvars body => do
     let mut namedGroups : Array (Name × String × Array String) := #[]
     let mut otherVars : Array (String × String) := #[]
     let mut hyps : Array String := #[]
@@ -606,7 +610,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     return mkStep kind raw uiText (some raw) leanEquiv? .english mergedChildren
       (!mergedChildren.isEmpty) "1:1" #[pstep.idx] (some raw)
   | .gap =>
-    return mkStep "gap" "sorry" #[.text "Proof omitted (", .code "sorry", .text ")."] (some "sorry")
+    return mkStep "gap" "sorry" #[.text "Proof omitted (gap)."] (some "Proof omitted.")
   | .branchContainer label =>
     let prefixWord := if isFirstBranch || pstep.idx == 0 then "First, we show that " else "Next, we show that "
     let uiText : RichText :=
@@ -651,7 +655,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       (hasExpansion := !allChildren.isEmpty || !pstep.implicitDetails.isEmpty)
       (originRelation := if !renderedGrouped.isEmpty then "N:1" else "1:1") (nodeIds := #[pstep.idx])
   | .derive claimStrs citedProps citedThms concept? =>
-    let (uiText, engSrc) ← ctx.runMetaM {} do
+    let (uiText, engSrc0) ← ctx.runMetaM {} do
       let claimText := formatEnglishList claimStrs.toList
       let claimUi := joinRichTextAnd (claimStrs.toList.map fun c => #[.math c])
       let (ui0, eng0) :=
@@ -659,10 +663,21 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
           (#[.text "Because "] ++ joinRichTextAnd (citedProps.toList.map fun p => hypAtomText p) ++ #[.text ", we have that "] ++ claimUi,
            s!"Because {formatEnglishList citedProps.toList}, we have that {claimText}")
         else (#[.text "We have that "] ++ claimUi, s!"We have that {claimText}")
-      appendReason ui0 eng0 citedThms concept?
+      if !allChildren.isEmpty then return (ui0 ++ #[.text "."], eng0 ++ ".")
+      else appendReason ui0 eng0 citedThms concept?
+    let engSrc :=
+      if !allChildren.isEmpty && allChildren.all (fun c => c.children.isEmpty && c.englishSource?.isSome) then
+        let claimText := formatEnglishList claimStrs.toList
+        let subSteps := allChildren.toList.filterMap fun c =>
+          c.englishSource?.map fun raw =>
+            let t := raw.trimAscii.toString
+            if t.endsWith "." then (t.dropEnd 1).toString else t
+        if !subSteps.isEmpty then s!"Observe that {claimText} : {String.intercalate "; " subSteps}."
+        else engSrc0
+      else engSrc0
     return mkStep "have" engSrc uiText (some engSrc) (children := allChildren)
       (hasExpansion := !allChildren.isEmpty || !pstep.implicitDetails.isEmpty)
-  | .splitGoal subgoalStrs extDecl? isIff =>
+  | .splitGoal subgoalStrs extDecl? isIff citedThms =>
     let (uiText, engSrc) ← ctx.runMetaM {} do
       if let some (extName, label) := extDecl? then
         let atom ← thmAtomText extName label
@@ -674,8 +689,15 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       else
         let nP := if !subgoalStrs.isEmpty then subgoalStrs.size else allChildren.size
         let pPhrase := match nP with | 2 => "We prove both parts" | 3 => "We prove all three parts" | 4 => "We prove all four parts" | _ => if nP > 4 then "We prove all parts" else "We prove the parts"
-        let ui := if subgoalStrs.isEmpty then #[.text s!"{pPhrase}."] else #[.text s!"{pPhrase}: "] ++ joinRichTextAnd (subgoalStrs.toList.map fun s => #[.math s]) ++ #[.text "."]
-        return (ui, s!"{pPhrase}.")
+        let (leadUi, leadEng) ←
+          if !citedThms.isEmpty then
+            let atoms ← citedThms.toList.mapM citedThmAtomText
+            let allStmt := citedThms.all fun ct => match ct.display with | .stmtMath _ => true | _ => false
+            let conn := if allStmt then "Since " else "By "
+            pure (#[.text conn] ++ joinRichTextAnd atoms ++ #[.text s!", {pPhrase.toLower}"], s!"{conn}{formatEnglishList (citedThms.toList.map citedThmEnglishText)}, {pPhrase.toLower}")
+          else pure (#[.text pPhrase], pPhrase)
+        let ui := if subgoalStrs.isEmpty then leadUi ++ #[.text "."] else leadUi ++ #[.text ": "] ++ joinRichTextAnd (subgoalStrs.toList.map fun s => #[.math s]) ++ #[.text "."]
+        return (ui, s!"{leadEng}.")
     return mkStep "split" engSrc uiText (some engSrc) (children := allChildren)
       (hasExpansion := !allChildren.isEmpty || !pstep.implicitDetails.isEmpty)
   | .unfoldOrReduce _ afterTarget citedThms concept? =>
