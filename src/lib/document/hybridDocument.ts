@@ -202,10 +202,67 @@ export function parseHybridDocument(source: string): HybridDocument {
 	};
 }
 
+
+const LEAN_CMD_RE = /^(?:import|open|namespace|end|section|variable|universe|attribute|infixl?|infixr|prefix|postfix|notation|syntax|macro|set_option|export|mutual|deriving|private|protected|noncomputable|distill|theorem|lemma|example|def|inductive|structure|class|instance|axiom|abbrev|proof|where)\b|^(?:@\[|#[a-zA-Z]|--|\/-|-\/|\|)/;
+const DECL_HDR_RE = /^(?:@\[[^\]]+\]\s*)?(?:(?:private|protected|noncomputable)\s+)?(?:distill\s+)?(?:theorem|lemma|example|def|inductive|structure|class|instance|axiom|abbrev)\b/;
+
+export function isTopLevelProseLine(line: string): boolean {
+	const t = line.trim();
+	if (!t) return false;
+	if (/^\s/.test(line)) return false;
+	return !LEAN_CMD_RE.test(t);
+}
+
+function wrapProseLinesForLean(lines: string[], trackDecls = false): string[] {
+	const out: string[] = [];
+	let inBlockComment = false;
+	let inDecl = false;
+	for (const line of lines) {
+		const t = line.trim();
+		if (inBlockComment) {
+			out.push(line);
+			if (t.includes('-/')) inBlockComment = false;
+			continue;
+		}
+		if (t.startsWith('/-')) {
+			out.push(line);
+			if (!t.includes('-/')) inBlockComment = true;
+			continue;
+		}
+		if (trackDecls) {
+			if (inDecl) {
+				if (!t || /^\s/.test(line) || /^(?:proof|where|\|)/.test(t)) {
+					out.push(line);
+					continue;
+				}
+				inDecl = false;
+			}
+			if (DECL_HDR_RE.test(t)) {
+				inDecl = true;
+				out.push(line);
+				continue;
+			}
+		}
+		if (t && !/^\s/.test(line) && !LEAN_CMD_RE.test(t)) {
+			out.push(`/-! ${line.replace(/-\//g, '- /')} -/`);
+		} else {
+			out.push(line);
+		}
+	}
+	return out;
+}
+
+function unwrapDocCommentLines(lines: string[]): string[] {
+	return lines.map((line) => {
+		const m = line.match(/^\s*\/-!? ?(.*?) -\/$/);
+		return m ? m[1] : line;
+	});
+}
+
 /** Serialize the hybrid document into the single authoritative `.lean` file sent to Lean 4. */
 export function serializeHybrid(doc: HybridDocument): string {
 	if (!doc.structuredFromLean || doc.declarations.length === 0) {
-		const raw = doc.preambleLines.join('\n');
+		const raw = wrapProseLinesForLean(doc.preambleLines, true).join('\n');
 		const hasDistillDecl = /^\s*distill\s+(theorem|lemma|example|def|structure|inductive)\b/m.test(raw);
 		if (hasDistillDecl && !/^\s*import\s+Distill\b/m.test(raw)) {
 			const needsOpen = !/^\s*open\s+.*Distill\.English\b/m.test(raw);
@@ -224,7 +281,7 @@ export function serializeHybrid(doc: HybridDocument): string {
 	);
 
 	let hasDistillEnglishOpen = false;
-	for (const line of doc.preambleLines) {
+	for (const line of wrapProseLinesForLean(doc.preambleLines, false)) {
 		if (line.includes('Distill.English')) hasDistillEnglishOpen = true;
 		out.push(line);
 	}
@@ -255,7 +312,7 @@ export function serializeHybrid(doc: HybridDocument): string {
 		for (const st of decl.steps) {
 			for (const l of st.rawLines) out.push(l);
 		}
-		for (const l of decl.trailingLines) out.push(l);
+		for (const l of wrapProseLinesForLean(decl.trailingLines, false)) out.push(l);
 	}
 
 	return out.join('\n');
@@ -797,8 +854,9 @@ export function projectView(doc: HybridDocument, view: StepLanguage): ProjectedV
 	};
 
 	if (!doc.structuredFromLean || doc.declarations.length === 0) {
-		for (let p = 0; p < doc.preambleLines.length; p++) {
-			pushLine(doc.preambleLines[p], { kind: 'preamble', hybridLine: p });
+		const preLines = view === 'lean' ? wrapProseLinesForLean(doc.preambleLines, true) : unwrapDocCommentLines(doc.preambleLines);
+		for (let p = 0; p < preLines.length; p++) {
+			pushLine(preLines[p], { kind: 'preamble', hybridLine: p });
 		}
 		return {
 			view,
@@ -813,8 +871,9 @@ export function projectView(doc: HybridDocument, view: StepLanguage): ProjectedV
 	const spans = computeHybridLineSpans(doc);
 
 	// Preamble lines
-	for (let p = 0; p < doc.preambleLines.length; p++) {
-		pushLine(doc.preambleLines[p], { kind: 'preamble', hybridLine: p });
+	const preLines = view === 'lean' ? wrapProseLinesForLean(doc.preambleLines, false) : unwrapDocCommentLines(doc.preambleLines);
+	for (let p = 0; p < preLines.length; p++) {
+		pushLine(preLines[p], { kind: 'preamble', hybridLine: p });
 	}
 
 	// Declarations
@@ -925,8 +984,9 @@ export function projectView(doc: HybridDocument, view: StepLanguage): ProjectedV
 			dSpan.stepSpans.length > 0
 				? dSpan.stepSpans[dSpan.stepSpans.length - 1].end
 				: dSpan.headerEnd;
-		for (let ti = 0; ti < decl.trailingLines.length; ti++) {
-			pushLine(decl.trailingLines[ti], {
+		const trailLines = view === 'lean' ? wrapProseLinesForLean(decl.trailingLines, false) : unwrapDocCommentLines(decl.trailingLines);
+		for (let ti = 0; ti < trailLines.length; ti++) {
+			pushLine(trailLines[ti], {
 				kind: 'trailing',
 				declIdx: di,
 				hybridLine: trailStart + ti

@@ -1117,19 +1117,6 @@ open Distill Distill.English
 		color: var(--color-error, #b91c1c);
 	}
 
-	.err-badge {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		min-width: 17px;
-		height: 17px;
-		padding: 0 4px;
-		border-radius: 999px;
-		background: var(--color-error, #b91c1c);
-		color: #fff;
-		font-size: 0.7rem;
-		font-weight: 700;
-	}
 
 	.mode-switch {
 		display: inline-flex;

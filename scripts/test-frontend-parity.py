@@ -491,6 +491,36 @@ def run_tests(update_baselines: bool = False):
             assert "sorryAx" not in lean_two_sec, f"Group 3: sorryAx in Lean output:\n{lean_two_sec}"
             print("[PASS] 12. Group 7: two-section extensionality proof verifies and emits 2 Lean '·' blocks")
 
+            # ── 13. Comments as first-class prose: Markdown+LaTeX between declarations + Remark inside proof ──
+            prose_doc = (
+                "import Distill\n"
+                "open Distill Distill.English\n\n"
+                "# Chapter 1: Set Basics\n"
+                "We study **intersection** of sets $A \\cap B$ below.\n\n"
+                "distill theorem prose demo\n"
+                "  Let A and B be sets.\n"
+                "  Then A ∩ B ⊆ A.\n"
+                "proof\n"
+                "  Remark: keep the left conjunct.\n"
+                "  Let x ∈ A ∩ B.\n"
+                "  Therefore, x ∈ A by the definition of intersection.\n\n"
+                "This completes our first result.\n"
+            )
+            page.locator(".english-editor .cm-content").click()
+            page.keyboard.press("Control+a")
+            page.keyboard.press("Backspace")
+            page.keyboard.insert_text(prose_doc)
+            page.wait_for_function(
+                "() => window.__distill && window.__distill.getToolbarStatus() === 'Verified' && window.__distill.getLeanText().includes('prose_demo')",
+                timeout=35000,
+            )
+            lean_prose = page.evaluate("() => window.__distill.getLeanText()")
+            assert "/-! # Chapter 1: Set Basics -/" in lean_prose, f"Expected prose stored as Lean doc comment: {lean_prose}"
+            assert "-- Remark: keep the left conjunct." in lean_prose, f"Expected Remark emitted as Lean comment: {lean_prose}"
+            h1_cnt = page.locator(".english-editor .cm-distill-prose-h1").count()
+            assert h1_cnt >= 1, "Expected Markdown heading rendered with .cm-distill-prose-h1 in Document view"
+            print("[PASS] 13. First-class prose (Markdown+LaTeX -> Lean doc comments) & explicit Remark inside proof verified")
+
             browser.close()
             print("\nALL FRONTEND PARITY & REGRESSION TESTS PASSED!")
     finally:

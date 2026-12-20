@@ -168,6 +168,21 @@ private def assertRecordedLeanCompiles (env : Environment) (label : String)
     "    Then x ∈ B and x ∈ A by the definition of intersection.\n" ++
     "    Hence x ∈ A ∩ B by the definition of intersection.\n")
 
-  IO.println "RECORDED LEAN REGRESSION SUITE PASSED: all 10 English proofs compiled cleanly via recorded Lean views!"
+  -- 11. Explicit Remark: inside proof is commentary (not a proof step); unparseable text inside proof is still an error
+  assertRecordedLeanCompiles env "remark_inside_proof" engPre leanPre (
+    "distill theorem recorded remark demo\n" ++
+    "  Let A and B be sets.\n" ++
+    "  Then A ∩ B ⊆ A.\n" ++
+    "proof\n" ++
+    "  Remark: we unfold intersection and keep the left conjunct.\n" ++
+    "  Let x ∈ A ∩ B.\n" ++
+    "  Therefore, x ∈ A by the definition of intersection.\n")
+  let (_, badMsgs) ← liftIO <| elabWithEnv env (engPre ++ "\n" ++
+    "distill theorem bad_prose_in_proof\n  Let A be a set.\n  Then A ⊆ A.\nproof\n  this is unparseable random commentary without Remark prefix\n  Let x ∈ A.\n  Then x ∈ A.\n") "bad_prose_in_proof.lean"
+  if !badMsgs.hasErrors then
+    throwError "[bad_prose_in_proof] Expected error for unparseable text inside proof without Remark:"
+  IO.println "  [PASS] unparseable_in_proof_rejected (errors as required)"
+
+  IO.println "RECORDED LEAN REGRESSION SUITE PASSED: all 11 English proofs + remark/error checks passed!"
 
 end Distill.Tests.RecordedLeanSuite

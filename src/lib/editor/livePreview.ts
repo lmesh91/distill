@@ -13,6 +13,7 @@ import katex from 'katex';
 import { findMathSpans, getMathSpansForLine, unicodeToLatex, getNotationRegistryVersion } from './notationRegistry.ts';
 export { findMathSpans, unicodeToLatex };
 import type { AtomInfo, TextPart } from '$lib/lean/client';
+import { isTopLevelProseLine } from '../document/hybridDocument';
 
 /**
  * Obsidian-style Live Preview extension for Distill's English Document editor:
@@ -443,8 +444,40 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 		const role = meta.lineRoles?.get(zeroLine);
 		const stepMeta = meta.lineSteps.get(zeroLine);
 
-		if (!role || trimmed === '') {
-			if (trimmed !== '') {
+		if (trimmed === '') continue;
+		if (!role) {
+			if (isTopLevelProseLine(text)) {
+				const hMatch = text.match(/^(#{1,3})\s+/);
+				const cls = hMatch ? `cm-distill-prose-h${hMatch[1].length}` : 'cm-distill-prose-body';
+				builder.add(line.from, line.from, Decoration.line({ class: `${cls}${hlClass}` }));
+				if (!cursorInRange(view, line.from, line.to)) {
+					const decos: Array<{ from: number; to: number; deco: Decoration }> = [];
+					let scanStart = 0;
+					if (hMatch) {
+						decos.push({ from: line.from, to: line.from + hMatch[0].length, deco: Decoration.replace({}) });
+						scanStart = hMatch[0].length;
+					}
+					const sub = text.slice(scanStart);
+					const mdRe = /\$([^$\n]+)\$|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*/g;
+					let m: RegExpExecArray | null;
+					while ((m = mdRe.exec(sub)) !== null) {
+						const f = line.from + scanStart + m.index;
+						const t = f + m[0].length;
+						if (m[1]) decos.push({ from: f, to: t, deco: Decoration.replace({ widget: new KaTeXInlineWidget(m[1].trim(), m[0]) }) });
+						else if (m[2]) {
+							decos.push({ from: f, to: f + 2, deco: Decoration.replace({}) });
+							decos.push({ from: f + 2, to: t - 2, deco: Decoration.mark({ class: 'cm-distill-prose-bold' }) });
+							decos.push({ from: t - 2, to: t, deco: Decoration.replace({}) });
+						} else if (m[3]) {
+							decos.push({ from: f, to: f + 1, deco: Decoration.replace({}) });
+							decos.push({ from: f + 1, to: t - 1, deco: Decoration.mark({ class: 'cm-distill-prose-italic' }) });
+							decos.push({ from: t - 1, to: t, deco: Decoration.replace({}) });
+						}
+					}
+					decos.sort((a, b) => a.from - b.from || a.to - b.to);
+					for (const d of decos) builder.add(d.from, d.to, d.deco);
+				}
+			} else {
 				builder.add(line.from, line.from, Decoration.line({ class: `cm-distill-preamble-comment${hlClass}` }));
 			}
 			continue;
@@ -525,7 +558,10 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 			case 'step_english':
 			case 'step_lean': {
 				const isComment = trimmed.startsWith('--');
-				const baseCls = isComment
+				const isRemark = /^(?:Remark|Note):/.test(trimmed);
+				const baseCls = isRemark
+					? 'cm-distill-remark-line'
+					: isComment
 					? 'cm-distill-preamble-comment'
 					: role.kind === 'step_english'
 						? 'cm-distill-step-english'

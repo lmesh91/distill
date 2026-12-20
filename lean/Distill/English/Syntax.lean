@@ -885,7 +885,7 @@ def sameLineSentenceGuardFn : ParserFn := fun c s => Id.run do
         "intro", "intros", "cases", "induction", "simp", "rw", "rfl", "have", "show",
         "constructor", "rcases", "obtain", "refine", "sorry", "grind", "omega", "decide"
       ]
-      if leanKeywords.contains fw then s.mkUnexpectedError "lean keyword"
+      if leanKeywords.contains fw || ((fw == "Remark" || fw == "Note") && wEnd < c.endPos && String.Pos.Raw.get input wEnd == ':') then s.mkUnexpectedError "lean keyword or remark"
       else
         let mut lineEnd := p
         while lineEnd < c.endPos do
@@ -919,6 +919,37 @@ scoped syntax (name := dsSentence)
 
 -- Justified `(priority := low)` so standard Lean tactics (`let`, `have`, `if`, `by`, etc.)
 -- always take precedence over English proof sentences/paragraphs.
+/-- Match an explicit `Remark: ...` or `Note: ...` commentary line inside a proof. -/
+def distillRemarkLineFn : ParserFn := fun c s => Id.run do
+  let input := c.inputString
+  let pos := s.pos
+  let p7 : String.Pos.Raw := ⟨min (pos.byteIdx + 7) c.endPos.byteIdx⟩
+  let p5 : String.Pos.Raw := ⟨min (pos.byteIdx + 5) c.endPos.byteIdx⟩
+  let pref := if String.Pos.Raw.extract input pos p7 == "Remark:" then 7 else if String.Pos.Raw.extract input pos p5 == "Note:" then 5 else 0
+  if pref == 0 then return s.mkUnexpectedError "expected 'Remark:' or 'Note:'"
+  let mut endPos : String.Pos.Raw := ⟨pos.byteIdx + pref⟩
+  while endPos < c.endPos do
+    let ch := String.Pos.Raw.get input endPos
+    if ch == '\n' || ch == '\r' then break
+    endPos := String.Pos.Raw.next input endPos
+  let raw := String.Pos.Raw.extract input pos endPos
+  let s := s.setPos endPos
+  let s := whitespace c s
+  let trailing := Substring.Raw.mk input endPos s.pos
+  let lead := Substring.Raw.mk input pos pos
+  return s.pushSyntax (Syntax.atom (.original lead pos trailing endPos) raw)
+
+def distillRemarkLine : Parser where
+  fn := distillRemarkLineFn
+  info := { firstTokens := .unknown }
+
+@[combinator_parenthesizer distillRemarkLine]
+def distillRemarkLine.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
+@[combinator_formatter distillRemarkLine]
+def distillRemarkLine.formatter : PrettyPrinter.Formatter := PrettyPrinter.Formatter.visitAtom Name.anonymous
+
+scoped syntax (name := dtRemark) distillRemarkLine : tactic
+
 scoped syntax (name := dtSentence) (priority := low)
   distillLeadGuard distillSentBody distillPeriod distill_sentence* : tactic
 

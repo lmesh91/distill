@@ -347,3 +347,55 @@
 	font-size: 0.78rem;
 	margin-bottom: 4px;
 }
+
+.english-editor .cm-editor .cm-distill-prose-h1 {
+	font-family: var(--font-reading);
+	font-size: 1.55em;
+	font-weight: 700;
+	line-height: 1.35;
+	padding-top: 10px;
+	padding-bottom: 4px;
+	color: var(--color-text);
+}
+
+.english-editor .cm-editor .cm-distill-prose-h2 {
+	font-family: var(--font-reading);
+	font-size: 1.25em;
+	font-weight: 700;
+	line-height: 1.4;
+	padding-top: 8px;
+	padding-bottom: 3px;
+	color: var(--color-text);
+}
+
+.english-editor .cm-editor .cm-distill-prose-h3 {
+	font-family: var(--font-reading);
+	font-size: 1.08em;
+	font-weight: 600;
+	line-height: 1.45;
+	padding-top: 6px;
+	color: var(--color-text);
+}
+
+.english-editor .cm-editor .cm-distill-prose-body {
+	font-family: var(--font-reading);
+	font-size: 1.02em;
+	line-height: 1.72;
+	color: var(--color-text);
+}
+
+.english-editor .cm-editor .cm-distill-prose-bold {
+	font-weight: 700;
+}
+
+.english-editor .cm-editor .cm-distill-prose-italic {
+	font-style: italic;
+}
+
+.english-editor .cm-editor .cm-distill-remark-line {
+	font-family: var(--font-reading);
+	font-style: italic;
+	color: var(--color-text-subtle);
+	font-size: 0.96em;
+	line-height: 1.65;
+}

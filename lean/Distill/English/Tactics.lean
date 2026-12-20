@@ -1980,6 +1980,11 @@ private def elabIndentedSection (headerRef : Syntax) (propStx : Syntax)
     let indented := cap.toList.map (fun l => "  " ++ l.replace "\n" "\n  ")
     withRef headerRef (recordLeanTactic (s!"have {hypName} : {pStr} := by\n" ++ String.intercalate "\n" indented))
 
+@[tactic dtRemark] def elabDtRemark : Tactic := fun stx => do
+  let raw := (stx.reprint.getD "").trimAscii.toString
+  if !raw.isEmpty then
+    recordLeanTactic s!"-- {raw}"
+
 @[tactic dtSentence] def elabDtSentence : Tactic := fun stx => do
   let fm ← getFileMap
   let firstBody := stx[0]
