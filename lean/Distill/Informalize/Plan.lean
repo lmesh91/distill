@@ -133,9 +133,9 @@ private def hasRawLeanIdent (s : String) : Bool := Id.run do
 Returns `none` if the statement is too long, multi-line, or contains raw Lean identifiers. -/
 private partial def formatThmStmtForCitation (ty : Expr) (idx : Nat := 0) : MetaM (Option String) := do
   match ty with
-  | .forallE n d b _ =>
-    let isP ← try isProp d catch _ => pure false
-    if !isP then
+  | .forallE n d b bi =>
+    let isTypeSort := match d with | .sort (.succ _) => true | _ => false
+    if bi.isImplicit || bi.isInstImplicit || isTypeSort then
       let nm := cleanBinderName n false idx
       withLocalDeclD (Name.mkSimple nm) d fun fv =>
         formatThmStmtForCitation (b.instantiate1 fv) (idx + 1)
@@ -208,7 +208,7 @@ private def isUnsupportedTerm (e : Expr) : Bool :=
   | some c =>
     let s := toString c
     c == ``Or.elim || c == ``Or.rec || c == ``Or.casesOn ||
-    c == ``Exists.elim || c == ``Exists.rec || c == ``Iff.intro ||
+    c == ``Exists.intro || c == ``Exists.elim || c == ``Exists.rec || c == ``Iff.intro ||
     c == ``dite || c == ``ite || c == ``Decidable.byCases || c == ``Classical.byCases ||
     s.endsWith ".rec" || s.endsWith ".recOn" || s.endsWith ".casesOn" || s.endsWith ".brecOn" ||
     (s.splitOn ".match_").length > 1
@@ -293,9 +293,9 @@ private def analyzeProofTerm (env : Environment) (declName : Name) (lctxBefore :
   let targetMatchesCited := citedTypes.any (· == targetOrClaim) || (!targetStrCheck.isEmpty && citedProps.contains targetStrCheck)
   let isTargetIntro := vFn.isConstOf ``Or.inl || vFn.isConstOf ``Or.inr || vFn.isConstOf ``And.intro || vFn.isConstOf ``Exists.intro
   let concept? :=
-    if citedThms.isEmpty && !isExFalso && !isHypApp && !targetMatchesCited then
-      if isProjApp then
-        -- For projections (`h.1` / `h.2`), only cite a definition unfolded from `citedTypes`, never `targetOrClaim`.
+    if citedThms.isEmpty && !isHypApp && !targetMatchesCited then
+      if isProjApp || isExFalso then
+        -- For projections (`h.1`/`h.2`) and ex-falso (`False.elim hx`), only cite a definition unfolded from `citedTypes`, never `targetOrClaim`.
         citedTypes.findSome? fun ty => inferConceptDeclPlan? env ty #[] #[]
       else
         inferConceptDeclPlan? env targetOrClaim (if isTargetIntro then #[] else allConsts) (if isTargetIntro then #[] else citedTypes)
@@ -431,7 +431,7 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
   if closedMainGoal || step.goalsAfter.isEmpty then
     if let some val := step.assignedExpr? then
       let valClean := val.consumeMData
-      if isUnsupportedTerm valClean then return ← mkOpaque
+      if isUnsupportedTerm valClean || isReflProof valClean then return ← mkOpaque
       if valClean.isLambda then
         if let some md := goalBeforeDecl? then
           let decomposed ← try ciBefore.runMetaM lctxBefore (planExprProof env declName step.span md.type valClean step.idx) catch _ => pure #[]

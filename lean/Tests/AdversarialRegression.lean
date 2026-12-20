@@ -1915,4 +1915,116 @@ set_option Elab.async false in
 
   IO.println "NARROWED SCOPE ADVERSARIAL ITERATION 1 REGRESSION PASSED (F1-F8)!"
 
+-- Narrowed Scope Adversarial Loop Iteration 2 regression tests (F1-F7)
+set_option Elab.async false in
+#eval show CommandElabM Unit from do
+  let elabAndInspect (src : String) (fname : String) : CommandElabM (Distill.Core.DocumentInspection × MessageLog × String) := do
+    let env ← getEnv
+    let inputCtx := Parser.mkInputContext src fname
+    let cs := { Command.mkState env {} {} with infoState := { enabled := true } }
+    let s ← liftIO <| IO.processCommands inputCtx {} cs
+    let insp ← liftIO <| Distill.inspectTreesWithStatus (s.commandState.infoState.trees.toArray.map (·, s.commandState.messages.hasErrors))
+    let mut fullEng := ""
+    for t in s.commandState.infoState.trees do
+      for (_, _, eng) in (← liftIO <| Distill.Informalize.informalizeTree t s.commandState.messages.hasErrors) do
+        fullEng := fullEng ++ eng ++ "\n"
+    return (insp, s.commandState.messages, fullEng)
+  let hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
+  let rec spanTxt (parts : Array TextPart) : String :=
+    String.join (parts.toList.map fun
+      | .text s => s | .math s => s | .code s => s | .atom _ cs => spanTxt cs)
+
+  -- NI2 F1: Leading universal quantifiers must be preserved in unnamed theorem/axiom math citations
+  let f1Src := String.intercalate "\n" [
+    "open Distill Distill.Set",
+    "axiom ni2_bad_ax : ∀ (P : Prop), P",
+    "theorem ni2_uses_ax {α : Type} (A B : Set α) : A ⊆ B := by",
+    "  exact ni2_bad_ax (A ⊆ B)"
+  ]
+  let (f1Insp, _, _) ← elabAndInspect f1Src "ni2_f1.lean"
+  let f1Eng := (f1Insp.declarations.find? (·.declName == "ni2_uses_ax") |>.get!).steps[0]!.englishSource?.getD ""
+  if !hasSub f1Eng "∀" || hasSub f1Eng "since P." then
+    throwError s!"[NI2 F1] universal quantifier stripped from citation: '{f1Eng}'"
+
+  -- NI2 F2 & F5: `exact ⟨0, rfl⟩` and `exact rfl` fall back honestly to opaque steps
+  let f2Src := String.intercalate "\n" [
+    "theorem ni2_exists : ∃ n : Nat, n = 0 := by exact ⟨0, rfl⟩",
+    "theorem ni2_rfl (a : Nat) : a = a := by exact rfl"
+  ]
+  let (f2Insp, f2Msgs, _) ← elabAndInspect f2Src "ni2_f2.lean"
+  if f2Msgs.hasErrors then throwError "[NI2 F2/F5] ni2_f2 failed to elaborate"
+  let f2ExSt := (f2Insp.declarations.find? (·.declName == "ni2_exists") |>.get!).steps[0]!
+  if f2ExSt.kind != "opaque" then
+    throwError s!"[NI2 F2] exact ⟨0, rfl⟩ should be opaque, got kind={f2ExSt.kind}, ui='{spanTxt f2ExSt.text}'"
+  let f2RflSt := (f2Insp.declarations.find? (·.declName == "ni2_rfl") |>.get!).steps[0]!
+  if f2RflSt.kind != "opaque" then
+    throwError s!"[NI2 F5] exact rfl should be opaque, got kind={f2RflSt.kind}, ui='{spanTxt f2RflSt.text}'"
+
+  -- NI2 F3: `ext` with bulleted branches preserves inner branch steps across L1 -> E -> L2 -> E
+  let f3Src := String.intercalate "\n" [
+    "open Distill Distill.Set",
+    "theorem ni2_inter_comm {α : Type} (A B : Set α) : A ∩ B = B ∩ A := by",
+    "  ext x hx",
+    "  · exact ⟨hx.2, hx.1⟩",
+    "  · exact ⟨hx.2, hx.1⟩"
+  ]
+  let (_, f3Msgs1, f3Eng1) ← elabAndInspect f3Src "ni2_f3_1.lean"
+  if f3Msgs1.hasErrors then throwError "[NI2 F3] L1 failed"
+  let (_, f3Msgs2, f3Eng2) ← elabAndInspect ("open Distill Distill.Set Distill.English\n" ++ f3Eng1) "ni2_f3_2.lean"
+  if f3Msgs2.hasErrors then
+    let errs ← f3Msgs2.toList.filter (·.severity == .error) |>.mapM (·.toString)
+    throwError s!"[NI2 F3] L2 failed: {errs}\nE1:\n{f3Eng1}"
+  if !hasSub f3Eng2 "Let x ∈ A ∩ B." || !hasSub f3Eng2 "Let x ∈ B ∩ A." then
+    throwError s!"[NI2 F3] L2 -> E dropped inner branch steps:\n{f3Eng2}"
+
+  -- NI2 F4: `Rewrite using a = b.` must give a Distill parse error with suggestions (not raw `unknown tactic`)
+  let f4Src := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "distill theorem ni2_sym_rw",
+    "  Let a and b : Nat.",
+    "  Suppose that a = b.",
+    "  Then b = a.",
+    "proof",
+    "  Rewrite using a = b.",
+    "  Therefore, b = a."
+  ]
+  let (_, f4Msgs, _) ← elabAndInspect f4Src "ni2_f4.lean"
+  let f4Errs ← f4Msgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
+  if !f4Errs.any (fun e => hasSub e "parse error" && hasSub e "closest supported forms") then
+    throwError s!"[NI2 F4] Rewrite did not give Distill parse error with suggestions: {f4Errs}"
+
+  -- NI2 F6: `empty_sub` (`exact False.elim hx`) cites the definition of empty set
+  let f6Src := String.intercalate "\n" [
+    "open Distill Distill.Set",
+    "theorem ni2_empty_sub {α : Type} (A : Set α) : (∅ : Set α) ⊆ A := by",
+    "  intro x hx",
+    "  exact False.elim hx"
+  ]
+  let (f6Insp, f6Msgs, _) ← elabAndInspect f6Src "ni2_f6.lean"
+  if f6Msgs.hasErrors then throwError "[NI2 F6] ni2_empty_sub failed"
+  let f6St := (f6Insp.declarations.find? (·.declName == "ni2_empty_sub") |>.get!).steps.back!
+  let f6Eng := f6St.englishSource?.getD ""
+  if !hasSub f6Eng "definition of empty set" then
+    throwError s!"[NI2 F6] empty_sub did not cite definition of empty set: '{f6Eng}'"
+
+  -- NI2 F7: Redundant trailing `Therefore, x ∈ C.` after already-closed goal emits a warning
+  let f7Src := String.intercalate "\n" [
+    "open Distill Distill.Set Distill.English",
+    "distill theorem ni2_redundant_tail",
+    "  Let A, B, and C be sets.",
+    "  Suppose that A ⊆ B and B ⊆ C.",
+    "  Then A ⊆ C.",
+    "proof",
+    "  Let x ∈ A.",
+    "  Because A ⊆ B and x ∈ A, we have that x ∈ B by the definition of subset.",
+    "  Because B ⊆ C and x ∈ B, we have that x ∈ C by the definition of subset.",
+    "  Therefore, x ∈ C."
+  ]
+  let (_, f7Msgs, _) ← elabAndInspect f7Src "ni2_f7.lean"
+  let f7Warns ← f7Msgs.toList.filter (·.severity == .warning) |>.mapM (·.toString)
+  if !f7Warns.any (fun w => hasSub w "already-closed" || hasSub w "already closed") then
+    throwError s!"[NI2 F7] redundant trailing Therefore did not emit warning, warns={f7Warns}"
+
+  IO.println "NARROWED SCOPE ADVERSARIAL ITERATION 2 REGRESSION PASSED (F1-F7)!"
+
 end Distill.Tests.AdversarialRegression

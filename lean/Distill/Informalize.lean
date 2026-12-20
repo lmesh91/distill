@@ -25,7 +25,8 @@ private partial def collectEngSteps (indent : String) (st : InteractiveStep) : L
       | some s => [s!"{indent}{s}"]
       | none => []
     let inlinedHave := st.kind == "have" && (st.englishSource?.getD "").startsWith "Observe that " && ((st.englishSource?.getD "").splitOn " : ").length > 1
-    let kids := if inlinedHave then [] else st.children.toList.flatMap (collectEngSteps (indent ++ "  "))
+    let childIndent := if st.kind == "branch" then indent else indent ++ "  "
+    let kids := if inlinedHave then [] else st.children.toList.flatMap (collectEngSteps childIndent)
     self ++ kids
 
 /-- Informalize a single `ExtractedDecl` into `(InteractiveDecl, Array LineTranslation, canonicalEnglishSource)`. -/

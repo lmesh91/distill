@@ -674,6 +674,7 @@ private def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
   if (← getGoals).isEmpty then
     if allowPostClose && factStxs.isEmpty then
       if ← tryVerifyInLastClosed then
+        logWarningAt propStx "This step restates an already-closed goal and has no effect."
         return ()
       verifyPostCloseRestatement propStx reason
       return ()
