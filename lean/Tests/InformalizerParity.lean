@@ -168,7 +168,7 @@ private partial def hasCodePart (parts : RichText) : Bool :=
 
   let _ ← checkEnglish "pure_term" ["Let x ∈ A ∩ B.", "x ∈ B ∩ A"]
   let _ ← checkEnglish "l1_term_underscore" ["Let x ∈ A.", "We already know that x ∈ A, which is what we needed to show."]
-  let _ ← checkEnglish "add_zero_term" ["reflexivity", "n + 0 = n"]
+  let _ ← checkEnglish "add_zero_term" ["This step is proved in Lean (by `term`); no English explanation is available.", "Goal before: n + 0 = n (closed)."] (allowCode := true)
   let _ ← checkEnglish "have_in_term" ["Let x ∈ A ∩ B.", "x ∈ B"]
   -- Boundary tests: `assumption` and `cases` are outside the supported set -> honest opaque fallback with goal before/after
   let _ ← checkEnglish "l1_anonymous" ["Let x ∈ A.", "This step is proved in Lean (by `assumption`); no English explanation is available.", "Goal before: x ∈ A (closed)."] (allowCode := true)

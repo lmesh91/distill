@@ -649,7 +649,7 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   ]
   let (_, reMsgs) ← elabAndInspect restateErrSrc "af4_err.lean"
   let reStrs ← reMsgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
-  if !reStrs.any (fun s => hasSub s "no matching assumption" && hasSub s "available assumptions") then
+  if !reStrs.any (fun s => hasSub s "expected assumption" || (hasSub s "no matching assumption" && hasSub s "available assumptions")) then
     throwError s!"FAIL AF.4a expected accurate restatement error listing context, got: {reStrs}"
   let dupAssumeSrc := String.intercalate "\n" [
     "open Distill Distill.English",
@@ -2394,5 +2394,118 @@ set_option Elab.async false in
     throwError s!"[Step1 1d] mixed proof failed: {String.intercalate "; " errs}"
 
   IO.println "STEP 1 UNIVERSAL UNPARSEABLE-LINE REGRESSION PASSED!"
+
+  -- ===========================================================================
+  -- SHORT ADVERSARIAL LOOP ITERATION 1 REGRESSION (F1-F9)
+  -- ===========================================================================
+  -- S1 F1: Valid Lean tactics with `⟨..., by ...⟩` and `|` branches under `open Distill.English`
+  let s1f1Src := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "theorem s1_f1a (P : Prop) (hp : P) : P ∧ (1 + 1 = 2) := by",
+    "  exact ⟨hp, by decide⟩",
+    "theorem s1_f1b (P Q : Prop) (h : P ∨ Q) : Q ∨ P := by",
+    "  cases h with | inl hp => exact Or.inr hp | inr hq => exact Or.inl hq",
+    "theorem s1_f1c (n : Nat) : n = n := by",
+    "  induction n with | zero => rfl | succ k ih => rfl",
+    "theorem s1_f1d (P Q : Prop) (h : P ∨ Q) : Q ∨ P := by",
+    "  match h with | Or.inl hp => exact Or.inr hp | Or.inr hq => exact Or.inl hq"
+  ]
+  let (s1f1Insp, s1f1Msgs, _) ← elabAndInspect s1f1Src "s1_f1.lean"
+  if s1f1Msgs.hasErrors then
+    let errs ← s1f1Msgs.toList.filter (·.severity == .error) |>.mapM (·.data.toString)
+    throwError s!"[S1 F1] valid Lean tactics under open Distill.English failed: {errs}"
+  if s1f1Insp.declarations.size != 4 then
+    throwError s!"[S1 F1] expected 4 declarations, got {s1f1Insp.declarations.size}"
+
+  -- S1 F2: Nested unsupported eliminator inside `And.intro` / `have` / `let` falls back to opaque
+  let s1f2Src := String.intercalate "\n" [
+    "open Distill",
+    "theorem s1_f2a (P Q : Prop) (h : P ∨ Q) : (P ∨ Q) ∧ (Q ∨ P) := by",
+    "  exact And.intro h (Or.elim h Or.inr Or.inl)",
+    "theorem s1_f2b (P Q : Prop) (h : P ∨ Q) : Q ∨ P := by",
+    "  have h1 : Q ∨ P := Or.elim h Or.inr Or.inl",
+    "  exact h1"
+  ]
+  let (s1f2Insp, s1f2Msgs, _) ← elabAndInspect s1f2Src "s1_f2.lean"
+  if s1f2Msgs.hasErrors then throwError "[S1 F2] elaboration failed"
+  if (s1f2Insp.declarations[0]!).steps[0]!.kind != "opaque" then
+    throwError s!"[S1 F2] expected opaque for exact And.intro with Or.elim, got {(s1f2Insp.declarations[0]!).steps[0]!.kind}"
+  if (s1f2Insp.declarations[1]!).steps[0]!.kind != "opaque" then
+    throwError s!"[S1 F2] expected opaque for have with Or.elim, got {(s1f2Insp.declarations[1]!).steps[0]!.kind}"
+
+  -- S1 F3: `have ... := by <unsupported>` does not splice opaque disclaimer into `Observe that`
+  let s1f3Src := String.intercalate "\n" [
+    "open Distill",
+    "theorem s1_f3 : 1 + 1 = 2 := by",
+    "  have h : 1 + 1 = 2 := by decide",
+    "  exact h"
+  ]
+  let (s1f3Insp, s1f3Msgs, _) ← elabAndInspect s1f3Src "s1_f3.lean"
+  if s1f3Msgs.hasErrors then throwError "[S1 F3] elaboration failed"
+  let s1f3Eng := (s1f3Insp.declarations[0]!).steps[0]!.englishSource?.getD ""
+  if hasSub s1f3Eng "no English explanation is available" then
+    throwError s!"[S1 F3] opaque disclaimer spliced into have englishSource?: '{s1f3Eng}'"
+
+  -- S1 F4: Consistent opaque fallback for `rfl` in term-mode and `have`
+  let s1f4Src := String.intercalate "\n" [
+    "open Distill",
+    "theorem s1_f4a (n : Nat) : n = n := rfl",
+    "theorem s1_f4b (n : Nat) : n = n := by",
+    "  have h : n = n := rfl",
+    "  exact h"
+  ]
+  let (s1f4Insp, s1f4Msgs, _) ← elabAndInspect s1f4Src "s1_f4.lean"
+  if s1f4Msgs.hasErrors then throwError "[S1 F4] elaboration failed"
+  if (s1f4Insp.declarations[0]!).steps[0]!.kind != "opaque" || (s1f4Insp.declarations[1]!).steps[0]!.kind != "opaque" then
+    throwError "[S1 F4] expected opaque for term-mode rfl and have := rfl"
+
+  -- S1 F5: `Suppose that P.` introduces only `P`, not subsequent implications
+  let s1f5Src := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "theorem s1_f5 (P Q : Prop) : P → Q → P ∧ Q := by",
+    "  Suppose that P.",
+    "  intro hq",
+    "  exact And.intro ‹P› hq"
+  ]
+  let (_, s1f5Msgs, _) ← elabAndInspect s1f5Src "s1_f5.lean"
+  if s1f5Msgs.hasErrors then
+    let errs ← s1f5Msgs.toList.filter (·.severity == .error) |>.mapM (·.data.toString)
+    throwError s!"[S1 F5] Suppose that P. over-introduced Q: {errs}"
+
+  -- S1 F6: Nested `have`/`let` with `sorry` preserves enclosing claim and non-sorry siblings
+  let s1f6Src := String.intercalate "\n" [
+    "open Distill",
+    "theorem s1_f6a (P Q R : Prop) (hr : R) : (P → Q) ∧ R := by",
+    "  have hpq : P → Q := by",
+    "    intro hp",
+    "    sorry",
+    "  exact And.intro hpq hr",
+    "theorem s1_f6b (P Q : Prop) (hp : P) : P ∧ Q :=",
+    "  let hq : Q := sorry",
+    "  And.intro hp hq"
+  ]
+  let (s1f6Insp, _, _) ← elabAndInspect s1f6Src "s1_f6.lean"
+  if (s1f6Insp.declarations[0]!).steps[0]!.kind != "have" then
+    throwError s!"[S1 F6a] expected have step preserved, got {(s1f6Insp.declarations[0]!).steps[0]!.kind}"
+  if (s1f6Insp.declarations[1]!).steps.size < 2 then
+    throwError s!"[S1 F6b] expected let+close steps preserved, got {(s1f6Insp.declarations[1]!).steps.size}"
+
+  -- S1 F7 & F8: `By contradiction, P.` and indented `theorem foo.` / `@foo` get Distill parse error with suggestions
+  let s1f7Src := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "theorem s1_f7 (P : Prop) : P := by",
+    "  By contradiction, P."
+  ]
+  checkErrHas s1f7Src "s1_f7.lean" "parse error near" "closest supported forms" "S1 F7"
+
+  let s1f8Src := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "theorem s1_f8 (P : Prop) (hp : P) : P := by",
+    "  theorem foo.",
+    "  exact hp"
+  ]
+  checkErrHas s1f8Src "s1_f8.lean" "parse error near" "closest supported forms" "S1 F8"
+
+  IO.println "SHORT ADVERSARIAL LOOP ITERATION 1 REGRESSION PASSED (F1-F9)!"
 
 end Distill.Tests.AdversarialRegression

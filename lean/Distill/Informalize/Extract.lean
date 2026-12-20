@@ -640,8 +640,14 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
         match first.mctxBefore.findDecl? g with
         | some md =>
           try
-            first.ctx.runMetaM md.lctx do
-              withMCtx first.mctxBefore do
+            let hasUnknownMVar (e : Expr) : Bool :=
+              (e.find? fun sub => match sub with | .mvar id => !first.mctxBefore.decls.contains id | _ => false).isSome
+            let lctxSafe := md.lctx.decls.toList.all fun d? => match d? with
+              | none => true
+              | some ld => !hasUnknownMVar ld.type
+            if hasUnknownMVar md.type || !lctxSafe then pure md.type
+            else
+              ({ first.ctx with mctx := first.mctxBefore }).runMetaM md.lctx do
                 let mut fvs : Array Expr := #[]
                 for ld in md.lctx do
                   if !ld.isImplementationDetail then

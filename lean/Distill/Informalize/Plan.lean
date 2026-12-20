@@ -201,17 +201,27 @@ def tacticHeadName (raw : String) : String := Id.run do
     else break
   return if out.isEmpty then "tactic" else out
 
-/-- Check whether a term-mode proof uses an unsupported eliminator/recursor/case split. -/
-private def isUnsupportedTerm (e : Expr) : Bool :=
-  match e.consumeMData.getAppFn.constName? with
-  | none => false
-  | some c =>
-    let s := toString c
-    c == ``Or.elim || c == ``Or.rec || c == ``Or.casesOn ||
-    c == ``Exists.intro || c == ``Exists.elim || c == ``Exists.rec || c == ``Iff.intro ||
-    c == ``dite || c == ``ite || c == ``Decidable.byCases || c == ``Classical.byCases ||
-    s.endsWith ".rec" || s.endsWith ".recOn" || s.endsWith ".casesOn" || s.endsWith ".brecOn" ||
-    (s.splitOn ".match_").length > 1
+/-- Check whether a constant name is an unsupported eliminator/recursor/case split. -/
+private def isUnsupportedConstName (c : Name) : Bool :=
+  let s := toString c
+  c == ``Or.elim || c == ``Or.rec || c == ``Or.casesOn ||
+  c == ``Empty.elim || c == ``Empty.rec ||
+  c == ``Exists.intro || c == ``Exists.elim || c == ``Exists.rec || c == ``Iff.intro ||
+  c == ``dite || c == ``ite || c == ``Decidable.byCases || c == ``Classical.byCases ||
+  c == ``Decidable.decide || c == ``of_decide_eq_true || c == ``Eq.rec || c == ``Eq.ndrec ||
+  s.endsWith ".rec" || s.endsWith ".recOn" || s.endsWith ".casesOn" || s.endsWith ".brecOn" ||
+  (s.splitOn ".match_").length > 1
+
+/-- Check recursively whether a proof term uses an unsupported eliminator/recursor/case split anywhere. -/
+private partial def isUnsupportedTerm (e : Expr) : Bool :=
+  let e := e.consumeMData
+  match e with
+  | .const c _ => isUnsupportedConstName c
+  | .app f a => isUnsupportedTerm f || isUnsupportedTerm a
+  | .lam _ _ b _ => isUnsupportedTerm b
+  | .letE _ _ v b _ => isUnsupportedTerm v || isUnsupportedTerm b
+  | .proj _ _ s => isUnsupportedTerm s
+  | _ => false
 
 /-- Semantic mathematical action planned for the supported core set, plus honest opaque fallback. -/
 inductive PlannedAction where
@@ -318,8 +328,6 @@ partial def planExprProof (env : Environment) (declName : Name) (span : RpcSpan)
   let proofTerm ← instantiateMVars proofTerm
   let goalType ← instantiateMVars goalType
   let rawTermStr ← ppExprPlan proofTerm
-  if proofTerm.hasSorry || proofTerm.getUsedConstants.contains ``sorryAx then
-    return #[{ idx := startIdx, action := .gap, sourceMode := .lean, spans := #[span], rawSource := rawTermStr }]
   if proofTerm.isLambda then
     return ← lambdaTelescope proofTerm fun fvars body => do
       let mut varIdx := 0; let mut propIdx := 0
@@ -359,15 +367,27 @@ partial def planExprProof (env : Environment) (declName : Name) (span : RpcSpan)
       return ← planExprProof env declName span goalType body' startIdx
     let lctxBefore ← getLCtx
     let claimStr ← ppExprPlan t
-    let (citedProps, citedThms, concept?) ← analyzeProofTerm env declName lctxBefore t v
     let nm := cleanBinderName n true 0
+    let vRaw ← ppExprPlan v
+    let vHasSorry := v.hasSorry || v.getUsedConstants.contains ``sorryAx
+    let vStep : PlannedStep ←
+      if vHasSorry then
+        let gapChild : PlannedStep := { idx := 0, action := .gap, sourceMode := .lean, spans := #[span], rawSource := "sorry" }
+        pure { idx := startIdx, action := .derive #[claimStr] #[] #[] none, sourceMode := .lean, spans := #[span], rawSource := s!"have {nm} : {claimStr} := {vRaw}", children := #[gapChild] }
+      else if isUnsupportedTerm v || isReflProof v then
+        let opChild : PlannedStep := { idx := 0, action := .opaqueStep "term" claimStr #[], sourceMode := .lean, spans := #[span], rawSource := vRaw }
+        pure { idx := startIdx, action := .derive #[claimStr] #[] #[] none, sourceMode := .lean, spans := #[span], rawSource := s!"have {nm} : {claimStr} := {vRaw}", children := #[opChild] }
+      else
+        let (citedProps, citedThms, concept?) ← analyzeProofTerm env declName lctxBefore t v
+        pure { idx := startIdx, action := .derive #[claimStr] citedProps citedThms concept?, sourceMode := .lean, spans := #[span], rawSource := s!"have {nm} : {claimStr} := {vRaw}" }
     return ← withLetDecl (Name.mkSimple nm) t v fun fv => do
       let body' := b.instantiate1 fv
       let rest ← planExprProof env declName span goalType body' (startIdx + 1)
-      let step : PlannedStep := { idx := startIdx, action := .derive #[claimStr] citedProps citedThms concept?, sourceMode := .lean, spans := #[span], rawSource := s!"have {nm} : {claimStr} := {← ppExprPlan v}" }
-      return #[step] ++ rest
+      return #[vStep] ++ rest
+  if proofTerm.hasSorry || proofTerm.getUsedConstants.contains ``sorryAx then
+    return #[{ idx := startIdx, action := .gap, sourceMode := .lean, spans := #[span], rawSource := rawTermStr }]
   let targetStr ← ppExprPlan goalType
-  if isUnsupportedTerm proofTerm then
+  if isUnsupportedTerm proofTerm || isReflProof proofTerm then
     return #[{ idx := startIdx, action := .opaqueStep "term" targetStr #[], sourceMode := .lean, spans := #[span], rawSource := rawTermStr }]
   let (citedProps, citedThms, concept?) ← analyzeProofTerm env declName (← getLCtx) goalType proofTerm
   return #[{ idx := startIdx, action := .conclude targetStr citedProps citedThms concept? (isReflProof proofTerm) (isAssumptionProof proofTerm) (isProjectionProof proofTerm), sourceMode := .lean, spans := #[span], rawSource := rawTermStr }]
@@ -402,8 +422,8 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
       | some md => try ciBefore.runMetaM lctxBefore (ppExprPlan md.type) catch _ => pure ""
       | none => pure ""
     return #[mkStep (.branchContainer label) (children := plannedChildren)]
-  -- 3. Sorry / Gap
-  if step.hasSorry then
+  -- 3. Sorry / Gap (leaf step only; preserve enclosing `have` blocks with children)
+  if step.hasSorry && step.children.isEmpty then
     return #[mkStep (.gap)]
   -- Helper for goal before / after strings (for honest opaque fallback)
   let mkOpaque := do
@@ -553,12 +573,23 @@ partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array Planne
       return #[mkStep (.introduce varNames propStrs ordered) (implicitDetails := autoDetails)]
     else
       -- `have` intermediate derivation
+      let extractHaveVal (e : Expr) : Expr :=
+        match e.consumeMData with
+        | .app (.lam _ _ _ _) v => v
+        | .letE _ _ v _ _ => v
+        | other => other
+      let haveVal? := introduced.back?.bind (·.value?) <|> (step.assignedExpr?.map extractHaveVal)
+      if step.children.isEmpty then
+        if let some val := haveVal? then
+          let valClean := val.consumeMData
+          if isUnsupportedTerm valClean || isReflProof valClean then
+            return ← mkOpaque
       let (claimStrs, citedProps, citedThms, concept?) ← ciAfter.runMetaM lctxAfter do
         let mut claims : Array String := #[]; let mut primaryType : Expr := mkSort Level.zero
         for d in introduced do
           if ← isProp d.type then
             claims := claims.push (← ppExprPlan d.type); primaryType := d.type
-        match introduced.back?.bind (·.value?) <|> step.assignedExpr? with
+        match haveVal? with
         | some val =>
           let (cProps, cThms, conc?) ← analyzeProofTerm env declName lctxBefore primaryType val step.usedConstants
           return (claims, cProps, cThms, conc?)

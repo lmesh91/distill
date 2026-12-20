@@ -573,7 +573,7 @@ scoped syntax (name := ddToShow)
 
 scoped syntax (name := ddByReason)
   atomic((&"By " <|> "by " <|> &"Using " <|> &"using " <|> &"Applying " <|> &"applying " <|> &"Unfolding " <|> &"unfolding ")
-  notFollowedBy(&"reflexivity" <|> &"induction" <|> &"this "))
+  notFollowedBy(&"reflexivity" <|> &"induction" <|> &"this " <|> &"contradiction" <|> &"cases" <|> &"case " <|> &"rewriting"))
   ((&"the ")? &"definition " &"of ")? distill_phrase_word+ (", ")? : distill_discourse
 
 /-! ## 7. Compositional Core Clauses -/
@@ -709,9 +709,18 @@ private def checkProofLineStart (input : String) (pos endPos : String.Pos.Raw)
     else break
   if p ≥ endPos then return none
   let ch := String.Pos.Raw.get input p
-  -- Reject Lean structural delimiters, comments, attributes, and `#` commands
-  if ch == '·' || ch == '|' || ch == '}' || ch == ')' || ch == ']' || ch == ';' || ch == ',' ||
-     ch == '#' || ch == '@' then
+  -- Compute column indentation at `p`
+  let mut colStart := p
+  while colStart.byteIdx > 0 do
+    let prev := String.Pos.Raw.prev input colStart
+    let pc := String.Pos.Raw.get input prev
+    if pc == '\n' || pc == '\r' then break
+    colStart := prev
+  let atCol0 := colStart == p
+  -- Reject Lean structural delimiters and comments; reject `@`/`#` and top-level commands only at column 0
+  if ch == '·' || ch == '|' || ch == '}' || ch == ')' || ch == ']' || ch == '⟩' || ch == ';' || ch == ',' then
+    return none
+  if atCol0 && (ch == '#' || ch == '@') then
     return none
   if ch == '-' then
     let p1 := String.Pos.Raw.next input p
@@ -724,7 +733,7 @@ private def checkProofLineStart (input : String) (pos endPos : String.Pos.Raw)
     let c' := String.Pos.Raw.get input wEnd
     if c'.isAlphanum || c' == '_' then wEnd := String.Pos.Raw.next input wEnd else break
   let fw := String.Pos.Raw.extract input p wEnd
-  if topLevelCommandKeywords.contains fw then return none
+  if atCol0 && topLevelCommandKeywords.contains fw then return none
   if stopAtLeanTactics && leanTacticKeywords.contains fw then return none
   if (fw == "Remark" || fw == "Note") && wEnd < endPos && String.Pos.Raw.get input wEnd == ':' then
     return none
@@ -833,11 +842,11 @@ def unparseableProofLineFn : ParserFn := fun c s => Id.run do
     while lineEnd < c.endPos do
       let ch := String.Pos.Raw.get c.inputString lineEnd
       if ch == '\n' || ch == '\r' then break
-      if ch == '(' || ch == '[' || ch == '{' then depth := depth + 1
-      else if ch == ')' || ch == ']' || ch == '}' then
+      if ch == '(' || ch == '[' || ch == '{' || ch == '⟨' then depth := depth + 1
+      else if ch == ')' || ch == ']' || ch == '}' || ch == '⟩' then
         if depth == 0 then break
         depth := depth - 1
-      else if ch == ';' && depth == 0 then break
+      else if (ch == ';' || ch == '|') && depth == 0 then break
       lineEnd := String.Pos.Raw.next c.inputString lineEnd
     if lineEnd ≤ p then return s.mkUnexpectedError "empty line"
     let frag := extractFailingFragment c.inputString p lineEnd

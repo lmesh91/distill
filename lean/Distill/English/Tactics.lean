@@ -1371,10 +1371,20 @@ private def elabSentBody (body : Syntax) : TacticM Unit := do
 /-- Elaborate one sentence with sentence-level error recovery:
 report any failure at the exact sentence span, recover (admitting a stated claim or preserving
 the current proof state), and continue so subsequent sentences are still checked. -/
+private def bodyStartsWithAssume (body : Syntax) : Bool :=
+  let b := unwrapChoice body
+  if b.isOfKind ``dsbPlain then
+    (unwrapChoice b[0]).isOfKind ``dcAssume
+  else if b.isOfKind ``dsbPrefixed then
+    let sc := unwrapChoice b[1]
+    sc.isOfKind ``dscClause && (unwrapChoice sc[0]).isOfKind ``dcAssume
+  else false
+
 private def elabSentWithRecovery (refStx : Syntax) (body : Syntax) : TacticM Unit := do
   if ← syncGoalTrackingDecl then
     introLeadingAmbientBinders
-    introLeadingPropArrows
+    if !bodyStartsWithAssume body then
+      introLeadingPropArrows
   modifyGoalTracking fun gt => { gt with currentStepIdx := gt.currentStepIdx + 1 }
   let saved ← saveState
   try
