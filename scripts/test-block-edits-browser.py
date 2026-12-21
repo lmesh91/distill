@@ -226,7 +226,7 @@ def run_tests():
         time.sleep(2.5)
         wait_port("http://127.0.0.1:4196/e2e-lean", timeout=25)
         with sync_playwright() as p:
-            # Full hinting keeps letter spacing the same on every machine, so the baselines match.
+            # Full hinting keeps letter spacing the same whatever the system's font settings are.
             browser = p.chromium.launch(args=["--font-render-hinting=full"])
             page = browser.new_page(viewport={"width": 1280, "height": 840})
             # ── 0. First-paint neutral loading state (before first inspection lands) ──

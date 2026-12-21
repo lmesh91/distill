@@ -46,7 +46,7 @@ npm run lint
 npm run build && npm run test:browser   # browser suites, on the production build
 ```
 
-`npm run test:browser` needs Python with `playwright` and `pillow`. When the English or Lean of a proof changes, run `npm run test:views`: every proof that is verified in Document view must also compile as shown in Code view.
+`npm run test:browser` needs Python with `pillow` and the version of `playwright` in `.github/workflows/ci.yaml`: another version can fail the screenshot checks. When the English or Lean of a proof changes, run `npm run test:views`: every proof that is verified in Document view must also compile as shown in Code view.
 
 ## Lean pitfall
 

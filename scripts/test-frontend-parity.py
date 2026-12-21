@@ -106,7 +106,7 @@ def run_tests(update_baselines: bool = False):
         time.sleep(2.5)
         wait_port("http://127.0.0.1:4194/e2e-lean", timeout=25)
         with sync_playwright() as p:
-            # Full hinting keeps letter spacing the same on every machine, so the baselines match.
+            # Full hinting keeps letter spacing the same whatever the system's font settings are.
             browser = p.chromium.launch(args=["--font-render-hinting=full"])
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             page.goto("http://127.0.0.1:4194/e2e-lean", wait_until="networkidle")
