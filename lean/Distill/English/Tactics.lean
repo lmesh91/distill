@@ -249,7 +249,7 @@ private def introMemCore (xId : Ident) (setTerm : TSyntax `term) : TacticM Unit 
           | none => (findDeclByUnfoldHead? env c).map fun (d, p) => (p, toString d)
         | none => none
       if let some (phrase, defName) := concept? then
-        let whnfStr ← try ppExprOneLine targetWhnf catch _ => pure ""
+        let whnfStr ← try formatPropEnglish targetWhnf catch _ => pure ""
         recordImplicitDetail "unfold" s!"By the definition of {phrase}, it suffices to show that {whnfStr}." s!"dsimp [{defName}]"
     let (_, g1) ← g.intro xId.getId
     g1.withContext do
@@ -338,7 +338,7 @@ private partial def assumeOneProp (item : Syntax) (expected : Expr) : TacticM (O
     else throwErrorAt item "no matching assumption '{← ppExpr expected}' in context (available assumptions: {avail})"
   let dom := tWhnf.bindingDomain!
   if ← isDefEq dom expected then
-    let hypName ← mkFreshHypName "h"
+    let hypName ← mkPropHypName expected
     let (fv, g') ← g.intro hypName
     replaceMainGoal [g']
     let key := (fv, ← ppExprOneLine expected)
@@ -367,7 +367,7 @@ private def applyOrAssertClaim (claimType : Expr) (res : JustificationResult) : 
     recordGoalClosed g
     recordLeanTactic (match res.recordedLean with | .inl t => s!"exact {t}" | .inr tac => tac)
   else
-    let hypName ← mkFreshHypName "h"
+    let hypName ← mkPropHypName claimType
     let tyStr ← ppExprOneLine claimType
     let g1 ← g.assert hypName claimType res.pf
     let (_, g2) ← g1.intro1P
@@ -633,12 +633,12 @@ private partial def elabClause (c : Syntax) (prefixReason : ResolvedReason := .n
       for i in [:goals.length] do
         if ← goals[i]!.withContext (isDefEq (← goals[i]!.getType) pTy) then
           setGoals (goals[i]! :: (goals.take i ++ goals.drop (i + 1))); break
-  else if c.isOfKind ``dcSplitGoal then
+  else if c.isOfKind ``dcSplitDirections || c.isOfKind ``dcSplitGoal then
     introLeadingBindersAndArrows
     withMainContext do
       let g ← getMainGoal
       let tgtWhnf ← whnf (← g.getType)
-      if ((c.prettyPrint.pretty).toLower.splitOn "direction").length > 1 &&
+      if c.isOfKind ``dcSplitDirections &&
          !(tgtWhnf.isAppOfArity ``Eq 3 || tgtWhnf.isAppOfArity ``Iff 2) then
         throwErrorAt c m!"'both directions' requires an '↔' or equality goal, not '{← ppExpr tgtWhnf}' (use 'We prove both parts.' for a conjunction)"
       if tgtWhnf.isAppOfArity ``Eq 3 || tgtWhnf.isAppOfArity ``Iff 2 then splitGoalExtOrIff

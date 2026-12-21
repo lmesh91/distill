@@ -40,7 +40,7 @@ structure ExtractedStep where
   /-- Nested child steps for branching (`·`, `case`) or sub-proof (`have ... := by`) blocks. -/
   children : Array ExtractedStep := #[]
   /-- Implicit automation steps recorded via `CustomInfo` inside this step's `InfoTree` subtree. -/
-  implicitDetails : Array ImplicitDetail := #[]
+  generatedChildren : Array InteractiveStep := #[]
   /-- Exact Lean tactic syntax recorded during elaboration of an English step (`RecordedLeanTactic`). -/
   recordedLeanTactics : Array String := #[]
   admittedDeps : Array Nat := #[]
@@ -101,10 +101,18 @@ def syntaxSourceString (stx : Syntax) : String :=
   let lines := (stx.reprint.getD "").trimAscii.toString.splitOn "\n" |>.dropWhile isSkip |>.reverse |>.dropWhile isSkip |>.reverse
   (String.intercalate "\n" lines).trimAscii.toString
 
-/-- Source snippet preserving original authored text from `fm.source` when `stx` contains a
-parse-error recovery node (`dsbError`), rather than printing the diagnostic error string literal. -/
+/-- Determine whether a tactic `Syntax` node is a Distill English tactic (`Distill.English.dt*`). -/
+def isEnglishTacticKind (k : Name) : Bool :=
+  let s := toString k
+  (s.startsWith "Distill.English.dt") ||
+  s.startsWith "Distill.English.dsSentence"
+
+/-- Source snippet extracted directly from `fm.source` over `stx`'s canonical byte range
+so multi-line framed sentences and parse-error recovery nodes preserve the full authored text. -/
 private def syntaxSourceStringWithFile (fm : FileMap) (stx : Syntax) : String :=
-  if syntaxHasParseError stx then
+  if !isEnglishTacticKind stx.getKind && !syntaxHasParseError stx then
+    syntaxSourceString stx
+  else
     match stx.getPos? (canonicalOnly := true), stx.getTailPos? (canonicalOnly := true) with
     | some s, some e =>
       if s < e then
@@ -114,7 +122,6 @@ private def syntaxSourceStringWithFile (fm : FileMap) (stx : Syntax) : String :=
         (String.intercalate "\n" lines).trimAscii.toString
       else syntaxSourceString stx
     | _, _ => syntaxSourceString stx
-  else syntaxSourceString stx
 
 /-- Find the tail byte position of the first `declId` syntax node inside a declaration command. -/
 partial def findDeclIdTailPos? (stx : Syntax) : Option String.Pos.Raw :=
@@ -134,12 +141,6 @@ def extractDeclBodyText? (fm : FileMap) (stx : Syntax) : Option String := do
     if trimmed.isEmpty then none else some trimmed
   else
     none
-
-/-- Determine whether a tactic `Syntax` node is a Distill English tactic (`Distill.English.dt*`). -/
-def isEnglishTacticKind (k : Name) : Bool :=
-  let s := toString k
-  (s.startsWith "Distill.English.dt") ||
-  s.startsWith "Distill.English.dsSentence"
 
 /-- Branching container kinds (`·`, `case`, `case'`) emitted as collapsible parent steps
 whose sub-steps populate `ExtractedStep.children`. -/
@@ -175,8 +176,9 @@ private partial def collectCustomInfoTree (α : Type) [TypeName α] (t : InfoTre
 private def collectCustomInfo (α : Type) [TypeName α] (trees : PersistentArray InfoTree) : Array α :=
   trees.foldl (init := #[]) fun a c => collectCustomInfoTree α c a
 
-private def collectImplicitDetails (trees : PersistentArray InfoTree) : Array ImplicitDetail :=
-  (collectCustomInfo ImplicitDetail trees).foldl (init := #[]) fun a d => if a.contains d then a else a.push d
+private def collectGeneratedChildren (trees : PersistentArray InfoTree) : Array InteractiveStep :=
+  (collectCustomInfo InteractiveStep trees).foldl (init := #[]) fun a d =>
+    if a.any (fun x => x.kind == d.kind && x.englishSource? == d.englishSource? && x.leanSource? == d.leanSource?) then a else a.push d
 
 private def collectRecordedLeanTactics (trees : PersistentArray InfoTree) : Array String :=
   (collectCustomInfo RecordedLeanTactic trees).foldl (init := #[]) fun a r => a ++ r.tactics
@@ -325,7 +327,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
           for c in children do visitInto outRef ctx? c
         else if let some span := syntaxRpcSpan? fm ti.stx then
           let raw := syntaxSourceStringWithFile fm ti.stx
-          if raw.isEmpty || raw == "by" || raw.startsWith "by " || raw.startsWith "by\n" || raw.startsWith "by\t" then
+          if k == ``Lean.Parser.Term.byTactic || raw.isEmpty || raw == "by" || raw.startsWith "by " || raw.startsWith "by\n" || raw.startsWith "by\t" then
             for c in children do visitInto outRef ctx? c
           else
             let key := (span.startLine, span.startChar, span.endLine, span.endChar)
@@ -368,7 +370,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
                 usedConstants := consts
                 hasSorry
                 children := nestedChildren
-                implicitDetails := collectImplicitDetails children
+                generatedChildren := collectGeneratedChildren children
                 recordedLeanTactics := if mode == .english then collectRecordedLeanTactics children else #[]
                 admittedDeps := collectAdmittedDeps children
                 hasTermInfo := hasTerm

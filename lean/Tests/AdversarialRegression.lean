@@ -38,7 +38,7 @@ distill theorem conjunctive conclusion
   Suppose that A ⊆ B.
   Then A ⊆ B and B ⊆ B.
 proof
-  refine ⟨h1, ?_⟩
+  refine ⟨hAB, ?_⟩
   intro x hx; exact hx
 
 -- 3. Boundary test: `Case 1:` / `Case 2:` are outside the supported set -> parse error with suggestions
@@ -635,9 +635,9 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
     throwError s!"FAIL AF.3 derivable cited fact should succeed, got: {es}"
   if let some decl := detInsp.declarations[0]? then
     let hasEngDetail := decl.steps.any fun st =>
-      st.implicitDetails.any fun d => hasSub d.summary "Since " && hasSub d.summary "x ∈ B"
+      st.children.any fun d => d.origin == "generated" && hasSub (d.englishSource?.getD "") "Since " && hasSub (d.englishSource?.getD "") "x ∈ B"
     if !hasEngDetail then
-      let dbg := decl.steps.map fun st => st.implicitDetails.map (·.summary)
+      let dbg := decl.steps.map fun st => st.children.map (·.englishSource?)
       throwError s!"FAIL AF.3 expected validated English detail for inferred cited fact, got: {dbg}"
 
   -- AF.4 (2.1): Wrong restatement names available assumptions; duplicate Assume emits warning
@@ -738,7 +738,7 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   let extWarns ← extMsgs.toList.filter (·.severity == .warning) |>.mapM (·.toString)
   if !extWarns.isEmpty then
     throwError s!"FAIL Item 3: ext_detail_reg had unexpected warnings: {extWarns}"
-  let extSummaries := extInsp.declarations.flatMap fun d => d.steps.flatMap fun st => st.implicitDetails.map (·.summary)
+  let extSummaries := extInsp.declarations.flatMap fun d => d.steps.flatMap fun st => st.children.filter (·.origin == "generated") |>.map (·.englishSource?.getD "")
   if extSummaries.any (fun sm => hasSub sm "A ∪ B = B ∪ A by the definition of union") then
     throwError s!"FAIL Item 3: extensionality detail wrongly cited union: {extSummaries}"
   if !extSummaries.any (fun sm => hasSub sm "by extensionality.") then
@@ -2651,5 +2651,182 @@ set_option Elab.async false in
     throwError s!"[S3 F5] ') nonsense' did not get Distill parse error: {s3f5Errs}"
 
   IO.println "SHORT ADVERSARIAL LOOP ITERATION 3 REGRESSION PASSED (F1-F5)!"
+  let mathSyms : List Char := ['∈', '⊆', '∩', '∪', '∅', '∀', '∃', '→', '↔', '¬', '∧', '∨', '=', '≠', '≤', '≥']
+  let rec checkRichTextNoMathLeak (ctxLabel : String) (rt : RichText) : CommandElabM Unit := do
+    for part in rt do
+      match part with
+      | .text s =>
+        for c in s.toList do
+          if mathSyms.contains c then
+            throwError s!"[Add-on D] math symbol '{c}' leaked into plain .text in {ctxLabel}: '{s}'"
+      | .atom _ children => checkRichTextNoMathLeak ctxLabel children
+      | .math _ | .code _ => pure ()
+  let rec checkStepsNoMathLeak (ctxLabel : String) (steps : Array InteractiveStep) : CommandElabM Unit := do
+    for st in steps do
+      checkRichTextNoMathLeak s!"{ctxLabel}:{st.id}" st.text
+      checkStepsNoMathLeak ctxLabel st.children
+
+  -- Item 1: Multi-line wrapped English sentence preserves full source on round-trip
+  let mlSrc := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "distill theorem ml_wrap",
+    "  Let A, B, and C be sets.",
+    "  Suppose that C ⊆ A and C ⊆ B.",
+    "  Then C ⊆ A ∩ B.",
+    "proof",
+    "  Let x ∈ C.",
+    "  Because C ⊆ A and x ∈ C,",
+    "    we have that x ∈ A by the definition of subset.",
+    "  Because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset.",
+    "  Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection."
+  ]
+  let (mlInsp, mlMsgs) ← elabAndInspect mlSrc "ml_wrap.lean"
+  if mlMsgs.hasErrors then throwError "[Item 1] multi-line sentence failed to elaborate"
+  let mlStep1 := mlInsp.declarations[0]!.steps[1]!.englishSource?.getD ""
+  if !hasSub mlStep1 "Because C ⊆ A and x ∈ C," || !hasSub mlStep1 "we have that x ∈ A by the definition of subset." then
+    throwError s!"[Item 1] multi-line sentence truncated: '{mlStep1}'"
+  let (_, mlRtMsgs) ← elabAndInspect (String.intercalate "\n" [
+    "open Distill Distill.English",
+    mlInsp.declarations[0]!.englishHeader?.getD "",
+    "proof",
+    "  " ++ (mlInsp.declarations[0]!.steps[0]!.englishSource?.getD ""),
+    "  " ++ mlStep1,
+    "  " ++ (mlInsp.declarations[0]!.steps[2]!.englishSource?.getD ""),
+    "  " ++ (mlInsp.declarations[0]!.steps[3]!.englishSource?.getD "")
+  ]) "ml_wrap_rt.lean"
+  if mlRtMsgs.hasErrors then throwError "[Item 1] regenerated multi-line English failed to verify"
+
+  -- Item 3: Readable output (by_cases branch hyps, Eq.symm, English binders in auto-details, merged statement binders)
+  let i3Src := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "theorem i3_by_cases (P : Prop) : P ∨ ¬P := by",
+    "  by_cases h : P",
+    "  · exact Or.inl h",
+    "  · exact Or.inr h",
+    "theorem i3_symm (a b : Nat) (h : a = b) : b = a := by",
+    "  exact Eq.symm h"
+  ]
+  let (i3Insp, i3Msgs) ← elabAndInspect i3Src "i3_read.lean"
+  if i3Msgs.hasErrors then throwError "[Item 3] i3_read failed to elaborate"
+  let bcDecl := i3Insp.declarations.find? (·.declName == "i3_by_cases") |>.get!
+  let bcEng := bcDecl.steps[0]!.englishSource?.getD ""
+  if !hasSub bcEng "Case P holds." || !hasSub bcEng "Case ¬P holds." then
+    throwError s!"[Item 3a] expected per-branch case hyps, got: '{bcEng}'"
+  let bcBr0 := bcDecl.steps[1]!.englishSource?.getD ""
+  let bcBr1 := bcDecl.steps[2]!.englishSource?.getD ""
+  if bcBr0 != "Case P holds." || bcBr1 != "Case ¬P holds." then
+    throwError s!"[Item C4] expected by_cases branch headers 'Case P holds.'/'Case ¬P holds.', got: '{bcBr0}' / '{bcBr1}'"
+  let symDecl := i3Insp.declarations.find? (·.declName == "i3_symm") |>.get!
+  let symEng := symDecl.steps[0]!.englishSource?.getD ""
+  if symEng != "By Eq.symm, since a = b, b = a." then
+    throwError s!"[Item 3b] expected 'By Eq.symm, since a = b, b = a.', got: '{symEng}'"
+  let symHdr := symDecl.englishHeader?.getD ""
+  if !hasSub symHdr "Let a and b be natural numbers." then
+    throwError s!"[Item 3d] expected merged natural number binders, got: '{symHdr}'"
+  for d in i3Insp.declarations do
+    if let some st := d.statement? then checkRichTextNoMathLeak d.declName st
+    checkStepsNoMathLeak d.declName d.steps
+
+  -- Add-on B: English -> Lean naming and binders on original subset example
+  let bSrc := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "distill theorem subset property of intersection",
+    "  Let A, B, and C be sets.",
+    "  Suppose that C ⊆ A and C ⊆ B.",
+    "  Then C ⊆ A ∩ B.",
+    "proof",
+    "  Let x ∈ C.",
+    "  Because C ⊆ A and x ∈ C, we have that x ∈ A by the definition of subset.",
+    "  Because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset.",
+    "  Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection."
+  ]
+  let (bInsp, bMsgs) ← elabAndInspect bSrc "addon_b.lean"
+  if bMsgs.hasErrors then throwError "[Add-on B] subset example failed to elaborate"
+  let bDecl := bInsp.declarations[0]!
+  let bLeanHdr := bDecl.leanHeader?.getD ""
+  if !hasSub bLeanHdr "{A B C : Set α}" then
+    throwError s!"[Add-on B] expected merged '\{A B C : Set α}', got: '{bLeanHdr}'"
+  if hasSub bLeanHdr "{α :" then
+    throwError s!"[Add-on B] expected auto-bound '\{α : Type ...}' to be omitted, got: '{bLeanHdr}'"
+  if !hasSub bLeanHdr "(hCA : C ⊆ A)" || !hasSub bLeanHdr "(hCB : C ⊆ B)" then
+    throwError s!"[Add-on B] expected derived hyp names hCA/hCB, got: '{bLeanHdr}'"
+  let bStep1Lean := bDecl.steps[1]!.leanSource?.getD ""
+  let bStep2Lean := bDecl.steps[2]!.leanSource?.getD ""
+  if !hasSub bStep1Lean "have hxA : x ∈ A :=" || !hasSub bStep2Lean "have hxB : x ∈ B :=" then
+    throwError s!"[Add-on B] expected derived have names hxA/hxB, got: '{bStep1Lean}' / '{bStep2Lean}'"
+  -- Verify generated Lean header + body compiles cleanly!
+  let bLeanFull := String.intercalate "\n" (["open Distill", bLeanHdr] ++ bDecl.steps.toList.map fun st => "  " ++ (st.leanSource?.getD "").replace "\n" "\n  ")
+  let (_, bLeanMsgs) ← elabAndInspect bLeanFull "addon_b_lean.lean"
+  if bLeanMsgs.hasErrors then throwError s!"[Add-on B] generated Lean failed to compile:\n{bLeanFull}"
+
+  -- Add-on C: Unified expandable proofs & compound proof terms (tactic + term + nested + terse + auto-detail)
+  let cSrc := String.intercalate "\n" [
+    "open Distill",
+    "theorem inter_sub {α : Type} {A B C : Set α} (hCA : C ⊆ A) (hCB : C ⊆ B) : C ⊆ A ∩ B := by",
+    "  intro x hC",
+    "  exact ⟨hCA x hC, hCB x hC⟩",
+    "theorem inter_sub_term {α : Type} {A B C : Set α} (hCA : C ⊆ A) (hCB : C ⊆ B) : C ⊆ A ∩ B :=",
+    "  fun x hC => ⟨hCA x hC, hCB x hC⟩",
+    "theorem inter_sub_nested {α : Type} {A B C D : Set α} (hCA : C ⊆ A) (hCB : C ⊆ B) (hCD : C ⊆ D) : C ⊆ (A ∩ B) ∩ D := by",
+    "  intro x hC",
+    "  exact ⟨⟨hCA x hC, hCB x hC⟩, hCD x hC⟩",
+    "theorem inter_sub_terse {α : Type} {A B : Set α} {x : α} (hxA : x ∈ A) (hxB : x ∈ B) : x ∈ A ∩ B := by",
+    "  exact ⟨hxA, hxB⟩"
+  ]
+  let (cInsp, cMsgs) ← elabAndInspect cSrc "addon_c.lean"
+  if cMsgs.hasErrors then throwError "[Add-on C] addon_c failed to elaborate"
+  for nm in #["inter_sub", "inter_sub_term"] do
+    let d := cInsp.declarations.find? (·.declName == nm) |>.get!
+    if d.steps.size != 2 then throwError s!"[Add-on C] {nm}: expected 2 top-level steps, got {d.steps.size}"
+    let s0 := d.steps[0]!; let s1 := d.steps[1]!
+    if s0.englishSource?.getD "" != "Let x ∈ C." then throwError s!"[Add-on C] {nm} step 0: '{s0.englishSource?}'"
+    if s1.kind != "goal" || s1.englishSource?.getD "" != "We show that x ∈ A ∩ B." || !s1.hasExpansion || s1.folded then
+      throwError s!"[Add-on C] {nm} step 1 mismatch: kind={s1.kind}, eng={s1.englishSource?}, exp={s1.hasExpansion}, folded={s1.folded}"
+    if s1.children.size != 3 then throwError s!"[Add-on C] {nm} expected 3 children, got {s1.children.size}"
+    if !s1.children.all (fun c => c.origin == "generated" && c.folded) then
+      throwError s!"[Add-on C] {nm} expected all compound children to be generated+folded"
+    let c0 := s1.children[0]!.englishSource?.getD ""
+    let c1 := s1.children[1]!.englishSource?.getD ""
+    let c2 := s1.children[2]!.englishSource?.getD ""
+    if c0 != "Because C ⊆ A and x ∈ C, we have that x ∈ A by the definition of subset." then
+      throwError s!"[Add-on C] {nm} child 0: '{c0}'"
+    if c1 != "Similarly, because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset." then
+      throwError s!"[Add-on C] {nm} child 1: '{c1}'"
+    if c2 != "Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection." then
+      throwError s!"[Add-on C] {nm} child 2: '{c2}'"
+    -- Flattened English must re-formalize and verify!
+    let flatEng := String.intercalate "\n" [
+      "open Distill Distill.English",
+      d.englishHeader?.getD "",
+      "proof",
+      "  " ++ (s0.englishSource?.getD ""),
+      "  " ++ (s1.englishSource?.getD ""),
+      "    " ++ c0,
+      "    " ++ c1,
+      "    " ++ c2
+    ]
+    let (_, flatMsgs) ← elabAndInspect flatEng s!"{nm}_flat.lean"
+    if flatMsgs.hasErrors then throwError s!"[Add-on C] {nm} flattened English failed to verify:\n{flatEng}"
+  -- Check nested constructor (2-level goal tree + flatten verifies)
+  let dNest := cInsp.declarations.find? (·.declName == "inter_sub_nested") |>.get!
+  let nGoal := dNest.steps[1]!
+  if nGoal.kind != "goal" || nGoal.children.size != 3 || nGoal.children[0]!.kind != "goal" || nGoal.children[0]!.children.size != 3 then
+    throwError s!"[Add-on C] nested constructor tree mismatch: {nGoal.children.map fun c => (c.kind, c.children.size)}"
+  -- Check terse single-sentence goal has NO "We show that" wrapper
+  let dTerse := cInsp.declarations.find? (·.declName == "inter_sub_terse") |>.get!
+  if dTerse.steps.size != 1 || dTerse.steps[0]!.kind != "close" || hasSub (dTerse.steps[0]!.englishSource?.getD "") "We show that" then
+    throwError s!"[Add-on C] terse goal wrongly wrapped: {dTerse.steps.map fun st => (st.kind, st.englishSource?)}"
+  -- Check auto-unfold detail on `intro x hC` uses unified generated+folded child
+  let dAuto := cInsp.declarations.find? (·.declName == "inter_sub") |>.get!
+  if dAuto.steps[0]!.children.isEmpty || !dAuto.steps[0]!.children[0]!.folded || dAuto.steps[0]!.children[0]!.origin != "generated" then
+    throwError s!"[Add-on C] auto-unfold detail not unified as folded generated child"
+  -- Add-on D: walk all generated RichText across all Add-on C declarations
+  for d in cInsp.declarations do
+    if let some st := d.statement? then checkRichTextNoMathLeak d.declName st
+    checkStepsNoMathLeak d.declName d.steps
+
+  IO.println "PRE-MERGE FIX ROUND (ITEMS 1, 3) & ADD-ONS B, C, D REGRESSION PASSED!"
+
+
 
 end Distill.Tests.AdversarialRegression

@@ -113,11 +113,11 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 						? st.rawLines
 						: isUnresolved
 							? view === 'lean'
-								? st.leanLines?.length ? st.leanLines : [`${st.indent}sorry -- [unresolved] ${snippet}`]
+								? [`${st.indent}sorry -- [unresolved] ${snippet}`]
 								: [`${st.indent}⋯ [unresolved] ${snippet}`]
 							: view === 'english'
 								? st.englishLines?.length ? st.englishLines : [`${st.indent}⋯ ${snippet}`]
-								: st.leanLines ?? [`${st.indent}-- [translating] ${snippet}`];
+								: st.leanLines ?? st.rawLines;
 				const ownerKind = st.kind === 'remark' ? 'remark' : 'step';
 				stepLines.forEach((l, li) => {
 					const hLine = Math.min(stSpan.start + li, Math.max(stSpan.start, stSpan.end - 1));
@@ -260,6 +260,122 @@ export function applyBlockOp(doc: BlockDocument, op: BlockOp): BlockDocument {
 	}
 }
 
+interface AtomicViewUnit {
+	start: number;
+	end: number;
+	blockIdx: number;
+	kind: ViewLineOwner['kind'];
+	stepIdx?: number;
+}
+
+function rawLinesForUnit(doc: BlockDocument, u: AtomicViewUnit): string[] {
+	if (u.kind === 'detail') return [];
+	const b = doc.blocks[u.blockIdx];
+	if (!b) return [];
+	if (b.kind === 'prelude' || b.kind === 'remark') return b.rawLines;
+	if (b.kind === 'prose') return b.rawLeanLines ?? serializeProseBlock(b.lines);
+	if (u.kind === 'header') return b.rawHeaderLines;
+	if ((u.kind === 'step' || u.kind === 'remark') && u.stepIdx !== undefined) {
+		return b.steps[u.stepIdx]?.rawLines ?? [];
+	}
+	return [];
+}
+
+function linesEqual(a: string[], aStart: number, b: string[], bStart: number, len: number): boolean {
+	if (aStart < 0 || bStart < 0 || aStart + len > a.length || bStart + len > b.length) return false;
+	for (let k = 0; k < len; k++) {
+		if (a[aStart + k] !== b[bStart + k]) return false;
+	}
+	return true;
+}
+
+/**
+ * Reconstruct the `.lean` source lines for blocks `[firstBlockIdx, lastBlockIdx]`
+ * while preserving the exact authored `rawLines` (`language` + source) of every
+ * untouched header, step, remark, prose, or prelude unit outside `[fromLine, toLineExcl)`.
+ */
+function reconstructRangePreservingUntouched(
+	doc: BlockDocument,
+	prevProj: ProjectedView,
+	newLines: string[],
+	deltaLines: number,
+	fromLine: number,
+	toLineExcl: number,
+	firstBlockIdx: number,
+	lastBlockIdx: number
+): string[] {
+	let s = fromLine;
+	while (s > 0 && prevProj.owners[s - 1].blockIdx >= firstBlockIdx && prevProj.owners[s - 1].blockIdx <= lastBlockIdx) s--;
+	let e = Math.max(fromLine + 1, toLineExcl);
+	while (e < prevProj.owners.length && prevProj.owners[e].blockIdx >= firstBlockIdx && prevProj.owners[e].blockIdx <= lastBlockIdx) e++;
+
+	const units: AtomicViewUnit[] = [];
+	let i = s;
+	while (i < e) {
+		const o = prevProj.owners[i];
+		let j = i + 1;
+		while (
+			j < e &&
+			prevProj.owners[j].blockIdx === o.blockIdx &&
+			prevProj.owners[j].kind === o.kind &&
+			prevProj.owners[j].stepIdx === o.stepIdx
+		) {
+			j++;
+		}
+		units.push({ start: i, end: j, blockIdx: o.blockIdx, kind: o.kind, stepIdx: o.stepIdx });
+		i = j;
+	}
+
+	const overlaps = (u: AtomicViewUnit): boolean =>
+		fromLine < toLineExcl
+			? u.start < toLineExcl && fromLine < u.end
+			: u.start < fromLine && fromLine < u.end;
+
+	let firstOv: AtomicViewUnit | undefined;
+	let lastOv: AtomicViewUnit | undefined;
+	for (const u of units) {
+		if (overlaps(u)) {
+			if (!firstOv) firstOv = u;
+			lastOv = u;
+		}
+	}
+
+	let editStart = firstOv ? Math.min(fromLine, firstOv.start) : fromLine;
+	let editEnd = lastOv ? Math.max(toLineExcl, lastOv.end) : toLineExcl;
+
+	// Tighten editStart / editEnd past any boundary unit whose projected lines were not modified
+	for (const u of units) {
+		if (u.start === editStart && u.end <= editEnd && u.kind !== 'detail') {
+			const len = u.end - u.start;
+			const newEditEnd = editEnd + deltaLines;
+			if (u.start + len <= newEditEnd && linesEqual(prevProj.lines, u.start, newLines, u.start, len)) {
+				editStart = u.end;
+			}
+		}
+	}
+	for (let idx = units.length - 1; idx >= 0; idx--) {
+		const u = units[idx];
+		if (u.end === editEnd && u.start >= editStart && u.kind !== 'detail') {
+			const len = u.end - u.start;
+			const newUStart = u.start + deltaLines;
+			if (newUStart >= editStart && linesEqual(prevProj.lines, u.start, newLines, newUStart, len)) {
+				editEnd = u.start;
+			}
+		}
+	}
+
+	const out: string[] = [];
+	for (const u of units) {
+		if (u.end <= editStart) out.push(...rawLinesForUnit(doc, u));
+	}
+	const midEnd = Math.min(newLines.length, Math.max(editStart, editEnd + deltaLines));
+	out.push(...newLines.slice(editStart, midEnd));
+	for (const u of units) {
+		if (u.start >= editEnd) out.push(...rawLinesForUnit(doc, u));
+	}
+	return out;
+}
+
 function sliceOwnedRange(
 	prevProj: ProjectedView,
 	newLines: string[],
@@ -297,12 +413,11 @@ export function mapViewChangeToOp(doc: BlockDocument, view: StepLanguage, prevPr
 	if (blockIds.size !== 1) {
 		const firstBlockIdx = Math.min(...touched.map((o) => o.blockIdx));
 		const lastBlockIdx = Math.max(...touched.map((o) => o.blockIdx));
-		if (firstBlockIdx === 0 && lastBlockIdx === doc.blocks.length - 1) {
+		if (firstBlockIdx === 0 && lastBlockIdx === doc.blocks.length - 1 && fromLine === 0 && toLineExcl >= prevProj.lines.length) {
 			return { op: 'replace_unstructured', rawLines: newLines };
 		}
-		const { slice } = sliceOwnedRange(
-			prevProj, newLines, deltaLines, fromLine, toLineExcl,
-			(o) => o.blockIdx >= firstBlockIdx && o.blockIdx <= lastBlockIdx
+		const slice = reconstructRangePreservingUntouched(
+			doc, prevProj, newLines, deltaLines, fromLine, toLineExcl, firstBlockIdx, lastBlockIdx
 		);
 		return {
 			op: 'replace_block_range',
@@ -354,14 +469,88 @@ export function mapViewChangeToOp(doc: BlockDocument, view: StepLanguage, prevPr
 	}
 
 	const stepOwners = touched.filter((o) => (o.kind === 'step' || o.kind === 'remark') && o.stepIdx !== undefined);
-	if (stepOwners.length !== touched.length || stepOwners.length === 0) return { op: 'replace_unstructured', rawLines: newLines };
+	if (stepOwners.length !== touched.length || stepOwners.length === 0) {
+		const declIdx = touched[0].blockIdx;
+		const slice = reconstructRangePreservingUntouched(
+			doc, prevProj, newLines, deltaLines, fromLine, toLineExcl, declIdx, declIdx
+		);
+		return {
+			op: 'replace_block_range',
+			startIdx: declIdx,
+			deleteCount: 1,
+			blocks: parseTopLevelBlocks(slice, view === 'english')
+		};
+	}
 
-	const minIdx = Math.min(...stepOwners.map((o) => o.stepIdx!));
-	const maxIdx = Math.max(...stepOwners.map((o) => o.stepIdx!));
-	const { start: sStart, slice: editedSlice } = sliceOwnedRange(
+	let minIdx = Math.min(...stepOwners.map((o) => o.stepIdx!));
+	let maxIdx = Math.max(...stepOwners.map((o) => o.stepIdx!));
+	let { start: sStart, slice: editedSlice } = sliceOwnedRange(
 		prevProj, newLines, deltaLines, fromLine, toLineExcl,
 		(o) => o.blockId === blockId && (o.kind === 'step' || o.kind === 'remark') && o.stepIdx !== undefined && o.stepIdx >= minIdx && o.stepIdx <= maxIdx
 	);
+
+	// Preserve untouched boundary steps when pasting/inserting lines adjacent to an unchanged step
+	while (minIdx <= maxIdx) {
+		let uEnd = sStart;
+		while (
+			uEnd < prevProj.owners.length &&
+			prevProj.owners[uEnd].blockId === blockId &&
+			prevProj.owners[uEnd].stepIdx === minIdx &&
+			(prevProj.owners[uEnd].kind === 'step' || prevProj.owners[uEnd].kind === 'remark')
+		) uEnd++;
+		const uLen = uEnd - sStart;
+		if (uLen > 0 && editedSlice.length >= uLen && linesEqual(prevProj.lines, sStart, editedSlice, 0, uLen)) {
+			if (editedSlice.length > uLen || minIdx < maxIdx) {
+				editedSlice = editedSlice.slice(uLen);
+				sStart = uEnd;
+				minIdx++;
+				continue;
+			}
+		}
+		break;
+	}
+	let sEnd = sStart;
+	while (
+		sEnd < prevProj.owners.length &&
+		prevProj.owners[sEnd].blockId === blockId &&
+		(prevProj.owners[sEnd].kind === 'step' || prevProj.owners[sEnd].kind === 'remark') &&
+		prevProj.owners[sEnd].stepIdx !== undefined &&
+		prevProj.owners[sEnd].stepIdx! <= maxIdx
+	) sEnd++;
+	while (maxIdx >= minIdx) {
+		let uStart = sEnd;
+		while (
+			uStart > sStart &&
+			prevProj.owners[uStart - 1].blockId === blockId &&
+			prevProj.owners[uStart - 1].stepIdx === maxIdx &&
+			(prevProj.owners[uStart - 1].kind === 'step' || prevProj.owners[uStart - 1].kind === 'remark')
+		) uStart--;
+		const uLen = sEnd - uStart;
+		if (uLen > 0 && editedSlice.length >= uLen && linesEqual(prevProj.lines, uStart, editedSlice, editedSlice.length - uLen, uLen)) {
+			if (editedSlice.length > uLen || maxIdx > minIdx) {
+				editedSlice = editedSlice.slice(0, editedSlice.length - uLen);
+				sEnd = uStart;
+				maxIdx--;
+				continue;
+			}
+		}
+		break;
+	}
+
+	// If a column-0 declaration/prose line was pasted in the middle of a declaration,
+	// route through replace_block_range while preserving untouched steps before and after.
+	if (maxIdx < target.steps.length - 1 && editedSlice.some((l) => l.length > 0 && leadingWhitespace(l).length === 0)) {
+		const declIdx = touched[0].blockIdx;
+		const slice = reconstructRangePreservingUntouched(
+			doc, prevProj, newLines, deltaLines, fromLine, toLineExcl, declIdx, declIdx
+		);
+		return {
+			op: 'replace_block_range',
+			startIdx: declIdx,
+			deleteCount: 1,
+			blocks: parseTopLevelBlocks(slice, view === 'english')
+		};
+	}
 
 	// Split trailing blank or column-0 lines after the final step into a trailing PreludeBlock
 	let stepLines = editedSlice;

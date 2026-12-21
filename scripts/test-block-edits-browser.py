@@ -534,6 +534,313 @@ def run_tests():
             wait_settled(page)
             print("[PASS] 9b. Cut spanning end of Decl 1 -> start of Decl 2 (Code view): Prose 1 & Decl 3 byte-identical + exact undo/redo")
 
+
+            # ── 10. Add-on A (HIGHEST PRIORITY): Realistic char-by-char Lean typing never inserts sorry or comments out tactics ──
+            ADDON_A_DOC = """import Distill
+open Distill Distill.Set
+
+theorem addon_a_typing {α : Type} {A B C : Set α} (hCA : C ⊆ A) (hCB : C ⊆ B) :
+    C ⊆ A ∩ B := by
+"""
+            page.evaluate("(src) => window.__distill.loadSource(src)", ADDON_A_DOC)
+            wait_settled(page)
+            page.get_by_role("button", name="Code", exact=True).click()
+            time.sleep(0.25)
+            page.locator(".lean-editor .cm-content").click()
+            page.keyboard.press("Control+End")
+            page.keyboard.press("Enter")
+            time.sleep(0.1)
+
+            typed_so_far = ""
+            proof_chunks = [
+                ("  intro x hx", 0.35),
+                ("\n  have hA : x ∈ A := hCA x hx", 0.35),
+                ("\n  exac", 0.65),  # Deliberately broken tactic; wait so inspection runs on error state!
+                ("t ⟨hA, hCB x hx⟩", 0.2),
+            ]
+            for chunk, pause_after in proof_chunks:
+                for ch in chunk:
+                    if ch == "\n":
+                        page.keyboard.press("Enter")
+                        page.keyboard.press("End")
+                        page.keyboard.press("Shift+Home")
+                        if page.evaluate("() => (window.getSelection()?.toString() || '').length > 0"):
+                            page.keyboard.press("Backspace")
+                        typed_so_far += "\n"
+                    else:
+                        if ord(ch) > 127:
+                            page.keyboard.insert_text(ch)
+                        else:
+                            page.keyboard.type(ch, delay=0)
+                        typed_so_far += ch
+                    time.sleep(RNG.uniform(0.05, 0.11))
+                    cur_hybrid = page.evaluate("() => window.__distill.getHybridSource()")
+                    assert "sorry" not in cur_hybrid, (
+                        f"Add-on A FAILED: 'sorry' inserted during Lean typing! typed={typed_so_far!r}\n{cur_hybrid}"
+                    )
+                    assert "-- " not in cur_hybrid, (
+                        f"Add-on A FAILED: line commented out during Lean typing! typed={typed_so_far!r}\n{cur_hybrid}"
+                    )
+                    last_typed_line = typed_so_far.split("\n")[-1].strip()
+                    if last_typed_line:
+                        assert last_typed_line in cur_hybrid, (
+                            f"Add-on A FAILED: stored source lost typed text {last_typed_line!r}!\n{cur_hybrid}"
+                        )
+                time.sleep(pause_after)
+                # Re-verify after inspection settles on broken/partial state
+                cur_hybrid = page.evaluate("() => window.__distill.getHybridSource()")
+                assert "sorry" not in cur_hybrid, f"Add-on A FAILED after pause: 'sorry' inserted!\n{cur_hybrid}"
+                assert "-- " not in cur_hybrid, f"Add-on A FAILED after pause: line commented out!\n{cur_hybrid}"
+
+            wait_settled(page)
+            page.wait_for_function(
+                "() => window.__distill.getDiagnostics().filter(d => d.severity === 1).length === 0 && window.__distill.getToolbarStatus() === 'Verified'",
+                timeout=30000,
+            )
+            final_addon_a = page.evaluate("() => window.__distill.getHybridSource()")
+            assert "intro x hx" in final_addon_a and "exact ⟨hA, hCB x hx⟩" in final_addon_a
+            assert "sorry" not in final_addon_a and "-- " not in final_addon_a
+            print("[PASS] 10. Add-on A: char-by-char Lean typing (incl. broken states) never inserts sorry or comments out tactics, finishes Verified")
+
+            # ── 11a. Item 5: Mixed English+Lean decl cut across end -> next decl start (both Document & Code views) ──
+            MIXED_TWO_DOC = """import Distill
+open Distill Distill.Set Distill.English
+
+distill theorem mixed_first
+  Let A, B, and C be sets.
+  Suppose that C ⊆ A and C ⊆ B.
+  Then C ⊆ A ∩ B.
+proof
+  intro x hx
+  Because C ⊆ A and x ∈ C, we have that x ∈ A by the definition of subset.
+  have hB : x ∈ B := hCB x hx
+  Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection.
+
+theorem mixed_second {α : Type} {A B : Set α} (h : A ⊆ B) : A ⊆ B := by
+  intro x hx
+  exact h x hx
+"""
+            page.evaluate("(src) => window.__distill.loadSource(src)", MIXED_TWO_DOC)
+            wait_settled(page)
+            page.wait_for_function(
+                "() => (window.__distill.getInspection()?.declarations || []).length === 2 && window.__distill.getDiagnostics().filter(d => d.severity === 1).length === 0",
+                timeout=30000,
+            )
+            time.sleep(0.35)
+            base_mixed = page.evaluate("() => window.__distill.getHybridSource()")
+
+            # 11a-i: Document view cross-decl cut
+            page.get_by_role("button", name="Document", exact=True).click()
+            time.sleep(0.25)
+            last_mixed_el = page.locator(".english-editor .cm-line", has_text="definition of intersection").first
+            last_mixed_el.click()
+            page.keyboard.press("Home")
+            for _ in range(3):
+                page.keyboard.press("Shift+ArrowDown")
+            time.sleep(0.08)
+            page.keyboard.press("Control+x")
+            time.sleep(0.35)
+            steps_after_doc_cut = page.evaluate("() => window.__distill.getHybridSteps()")
+            step_pairs_doc = [(s["origin"], "\n".join(s["rawLines"]).strip()) for s in steps_after_doc_cut]
+            assert ("lean", "intro x hx") in step_pairs_doc, f"Item 5 (Doc cut) lost Lean step 1: {step_pairs_doc}"
+            assert ("english", "Because C ⊆ A and x ∈ C, we have that x ∈ A by the definition of subset.") in step_pairs_doc, (
+                f"Item 5 (Doc cut) lost English step 2: {step_pairs_doc}"
+            )
+            assert ("lean", "have hB : x ∈ B := hCB x hx") in step_pairs_doc, f"Item 5 (Doc cut) lost Lean step 3: {step_pairs_doc}"
+            hybrid_after_doc_cut = page.evaluate("() => window.__distill.getHybridSource()")
+            assert "  exact h x hx" in hybrid_after_doc_cut and "Therefore, x ∈ B." not in hybrid_after_doc_cut, (
+                f"Item 5 (Doc cut) did not preserve Decl 2 untouched Lean step byte-for-byte:\n{hybrid_after_doc_cut}"
+            )
+            page.keyboard.press("Control+z")
+            time.sleep(0.4)
+            assert page.evaluate("() => window.__distill.getHybridSource()") == base_mixed, "Item 5 (Doc cut) undo mismatch"
+
+            # 11a-ii: Code view cross-decl cut
+            page.get_by_role("button", name="Code", exact=True).click()
+            time.sleep(0.25)
+            lean_mixed_lines = page.evaluate("() => window.__distill.getLeanText()").split("\n")
+            cut_idx = next(i for i, l in enumerate(lean_mixed_lines) if "theorem mixed_second" in l) - 2
+            page.locator(".lean-editor .cm-content").click()
+            page.keyboard.press("Control+Home")
+            for _ in range(cut_idx):
+                page.keyboard.press("ArrowDown")
+            page.keyboard.press("Home")
+            for _ in range(3):
+                page.keyboard.press("Shift+ArrowDown")
+            time.sleep(0.08)
+            page.keyboard.press("Control+x")
+            time.sleep(0.35)
+            steps_after_code_cut = page.evaluate("() => window.__distill.getHybridSteps()")
+            step_pairs_code = [(s["origin"], "\n".join(s["rawLines"]).strip()) for s in steps_after_code_cut]
+            assert ("lean", "intro x hx") in step_pairs_code, f"Item 5 (Code cut) lost Lean step 1: {step_pairs_code}"
+            assert ("english", "Because C ⊆ A and x ∈ C, we have that x ∈ A by the definition of subset.") in step_pairs_code, (
+                f"Item 5 (Code cut) lost English step 2: {step_pairs_code}"
+            )
+            assert ("lean", "have hB : x ∈ B := hCB x hx") in step_pairs_code, f"Item 5 (Code cut) lost Lean step 3: {step_pairs_code}"
+            hybrid_after_code_cut = page.evaluate("() => window.__distill.getHybridSource()")
+            assert "  exact h x hx" in hybrid_after_code_cut and "Therefore, x ∈ B." not in hybrid_after_code_cut, (
+                f"Item 5 (Code cut) did not preserve Decl 2 untouched Lean step byte-for-byte:\n{hybrid_after_code_cut}"
+            )
+            page.keyboard.press("Control+z")
+            time.sleep(0.4)
+            print("[PASS] 11a. Item 5 (both views): cross-decl cut on mixed English+Lean decl preserves every untouched step sourceMode & source byte-for-byte")
+
+            # 11b. Item 5: Paste into middle of a Lean-authored declaration from Document view
+            LEAN_ONLY_DOC = """import Distill
+open Distill Distill.Set
+
+theorem lean_mid_paste {α : Type} {A B C : Set α} (hCA : C ⊆ A) (hCB : C ⊆ B) :
+    C ⊆ A ∩ B := by
+  intro x hx
+  have hA : x ∈ A := hCA x hx
+  exact ⟨hA, hCB x hx⟩
+"""
+            page.evaluate("(src) => window.__distill.loadSource(src)", LEAN_ONLY_DOC)
+            wait_settled(page)
+            page.wait_for_function(
+                "() => window.__distill.getToolbarStatus() === 'Verified'",
+                timeout=30000,
+            )
+            page.get_by_role("button", name="Document", exact=True).click()
+            time.sleep(0.25)
+            step1_el = page.locator(".english-editor .cm-line", has_text="Let").nth(1)
+            step1_el.click()
+            page.keyboard.press("End")
+            page.keyboard.insert_text("\n  Remark: middle paste check.\n  Because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset.")
+            time.sleep(0.5)
+            wait_settled(page)
+            steps_after_mid_paste = page.evaluate("() => window.__distill.getHybridSteps()")
+            step_pairs_paste = [(s["origin"], "\n".join(s["rawLines"]).strip()) for s in steps_after_mid_paste]
+            assert ("lean", "intro x hx") in step_pairs_paste, f"Item 5 (mid-paste) lost Lean step 1: {step_pairs_paste}"
+            assert ("lean", "have hA : x ∈ A := hCA x hx") in step_pairs_paste, f"Item 5 (mid-paste) lost Lean step 2: {step_pairs_paste}"
+            assert ("lean", "exact ⟨hA, hCB x hx⟩") in step_pairs_paste, f"Item 5 (mid-paste) lost Lean step 3: {step_pairs_paste}"
+            print("[PASS] 11b. Item 5 (Document view): paste into middle of Lean-authored decl keeps all untouched steps Lean-authored byte-for-byte")
+
+            # ── 12. Add-on F: Live LaTeX while typing an unfinished sentence ──
+            LIVE_LATEX_DOC = """import Distill
+open Distill Distill.Set Distill.English
+
+distill theorem live_latex_demo
+  Let A, B, and C be sets.
+  Suppose that C ⊆ A and C ⊆ B.
+  Then C ⊆ A ∩ B.
+proof
+  Let x ∈ C.
+  Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection.
+"""
+            page.evaluate("(src) => window.__distill.loadSource(src)", LIVE_LATEX_DOC)
+            wait_settled(page)
+            page.get_by_role("button", name="Document", exact=True).click()
+            time.sleep(0.25)
+            let_line = page.locator(".english-editor .cm-line", has_text="Let").first
+            let_line.click()
+            page.keyboard.press("End")
+            page.keyboard.press("Enter")
+            # Type an UNFINISHED sentence (no period, not yet verified by Lean)
+            for ch in "  Because C ⊆ A and x ∈ C, we have ":
+                if ord(ch) > 127:
+                    page.keyboard.insert_text(ch)
+                else:
+                    page.keyboard.type(ch, delay=0)
+                time.sleep(0.025)
+            time.sleep(0.15)
+            # Move cursor slightly or keep on same line — KaTeX widgets for C ⊆ A and x ∈ C must render live
+            unfinished_katex = page.evaluate("""() => {
+                const lines = Array.from(document.querySelectorAll('.english-editor .cm-line'));
+                const target = lines.find(l => (l.textContent || '').includes('we have'));
+                if (!target) return { found: false, count: 0, text: '' };
+                return { found: true, count: target.querySelectorAll('.katex').length, text: target.textContent || '' };
+            }""")
+            assert unfinished_katex["found"] and unfinished_katex["count"] >= 2, (
+                f"Add-on F FAILED: expected >= 2 live KaTeX widgets on unfinished line, got {unfinished_katex}"
+            )
+            print(f"[PASS] 12. Add-on F: live KaTeX rendered ({unfinished_katex['count']} formulas) while typing unfinished sentence")
+
+            # ── 13. Add-on E: Styled hover popup verification + visual baseline screenshot ──
+            HOVER_DOC = """import Distill
+open Distill Distill.Set Distill.English
+
+distill theorem hover_demo
+  Let A, B, and C be sets.
+  Suppose that C ⊆ A and C ⊆ B.
+  Then C ⊆ A ∩ B.
+proof
+  Let x ∈ C.
+  Because C ⊆ A and x ∈ C, we have that x ∈ A by the definition of subset.
+  Because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset.
+  Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection.
+"""
+            page.evaluate("(src) => window.__distill.loadSource(src)", HOVER_DOC)
+            wait_settled(page)
+            page.wait_for_function(
+                "() => window.__distill.getToolbarStatus() === 'Verified'",
+                timeout=30000,
+            )
+            page.get_by_role("button", name="Document", exact=True).click()
+            time.sleep(0.3)
+            # Hover over 'intersection' token (definition hoverable) using real mouse movement
+            hover_pt = page.evaluate("""() => {
+                const lines = document.querySelectorAll('.english-editor .cm-line');
+                for (const ln of lines) {
+                    const walker = document.createTreeWalker(ln, NodeFilter.SHOW_TEXT);
+                    let node;
+                    while ((node = walker.nextNode())) {
+                        const idx = (node.nodeValue || '').indexOf('intersection');
+                        if (idx >= 0) {
+                            const r = document.createRange();
+                            r.setStart(node, idx + 2);
+                            r.setEnd(node, idx + 8);
+                            const rect = r.getBoundingClientRect();
+                            return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+                        }
+                    }
+                }
+                return null;
+            }""")
+            assert hover_pt is not None, "Add-on E FAILED: could not locate 'intersection' token"
+            page.mouse.move(hover_pt["x"], hover_pt["y"], steps=5)
+            page.wait_for_selector(".cm-distill-hover-card", timeout=5000)
+            time.sleep(0.25)
+            hover_styles = page.evaluate("""() => {
+                const card = document.querySelector('.cm-distill-hover-card');
+                const kind = card?.querySelector('.cm-distill-hover-kind');
+                const name = card?.querySelector('.cm-distill-hover-name');
+                if (!card) return null;
+                const cs = getComputedStyle(card);
+                const kcs = kind ? getComputedStyle(kind) : null;
+                return {
+                    bg: cs.backgroundColor,
+                    border: cs.borderTopWidth,
+                    shadow: cs.boxShadow,
+                    radius: cs.borderRadius,
+                    kindText: kind?.textContent?.trim() || '',
+                    kindBg: kcs?.backgroundColor || '',
+                    nameText: name?.textContent?.trim() || '',
+                    rect: card.getBoundingClientRect().toJSON(),
+                };
+            }""")
+            assert hover_styles is not None, "Add-on E FAILED: hover card missing"
+            assert hover_styles["bg"] not in ("", "rgba(0, 0, 0, 0)", "transparent"), f"Add-on E FAILED: unstyled bg {hover_styles}"
+            assert hover_styles["border"] != "0px", f"Add-on E FAILED: missing border {hover_styles}"
+            assert hover_styles["shadow"] != "none", f"Add-on E FAILED: missing box-shadow {hover_styles}"
+            assert hover_styles["kindText"] != "", f"Add-on E FAILED: missing kind pill {hover_styles}"
+
+            # Save hover popup visual baseline PNG (cropped cleanly with context around the card)
+            baselines_dir = ROOT / "tests" / "visual-baselines"
+            baselines_dir.mkdir(parents=True, exist_ok=True)
+            r = hover_styles["rect"]
+            clip_x = max(0, r["x"] - 48)
+            clip_y = max(0, r["y"] - 48)
+            clip = {
+                "x": clip_x,
+                "y": clip_y,
+                "width": min(1280 - clip_x, r["width"] + 96),
+                "height": min(800 - clip_y, r["height"] + 96),
+            }
+            baseline_png = baselines_dir / "hover-popup-definition.png"
+            page.screenshot(path=str(baseline_png), clip=clip)
+            print(f"[PASS] 13. Add-on E: hover popup styled ({hover_styles['kindText']} '{hover_styles['nameText']}', bg={hover_styles['bg']}, border={hover_styles['border']}) + saved baseline {baseline_png.name}")
+
             browser.close()
         print("\nALL REALISTIC-TYPING SINGLE-BLOCK, CROSS-BLOCK & FIRST-PAINT BROWSER TESTS PASSED!")
     finally:

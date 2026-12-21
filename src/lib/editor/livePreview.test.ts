@@ -6,7 +6,7 @@ import {
 	setActiveMathSpans,
 	getMathSpansForLine,
 	latexToUnicode
-} from './notationRegistry.ts';
+} from '../math/notationRegistry.ts';
 
 test('findMathSpans isolates math formulas without swallowing English prose', () => {
 	const line = '  Because C ⊆ A and x ∈ C, we have that x ∈ A by the definition of subset.';
@@ -42,13 +42,13 @@ test('getMathSpansForLine prefers Lean-provided mathSpans and LaTeX over fallbac
 			latex: 'a \\boxplus (b \\boxplus c) = (a \\boxplus b) \\boxplus c'
 		}
 	]);
-	const spans = getMathSpansForLine(5, line);
+	const spans = getMathSpansForLine(6, line);
 	assert.equal(spans.length, 1);
 	assert.equal(spans[0].raw, 'a ⊞ (b ⊞ c) = (a ⊞ b) ⊞ c');
 	assert.equal(spans[0].latex, 'a \\boxplus (b \\boxplus c) = (a \\boxplus b) \\boxplus c');
 
 	// Stale span (line edited so raw no longer matches) falls back cleanly instead of misaligning
-	const editedSpans = getMathSpansForLine(5, '  This is a well-known non-empty fact.');
+	const editedSpans = getMathSpansForLine(6, '  This is a well-known non-empty fact.');
 	assert.deepEqual(editedSpans, []);
 	setActiveMathSpans([]);
 });
@@ -81,4 +81,32 @@ test('simple registry symbol mapping and latexToUnicode preserve $-safety and La
 		latexToUnicode('a \\; b', [{ declName: 'sp', symbol: '·', latex: '\\;', fixity: 'infix', precedence: 50 }]),
 		'a · b'
 	);
+});
+
+test('getMathSpansForLine enforces 1-based line lookup for 0-based Lean MathSpan.startLine', () => {
+	const line = '  Then a ⊞ b = b ⊞ a.';
+	const raw = 'a ⊞ b = b ⊞ a';
+	const idx = line.indexOf(raw);
+	setActiveMathSpans([
+		{
+			startLine: 0,
+			startCol: idx,
+			endLine: 0,
+			endCol: idx + raw.length,
+			raw,
+			latex: 'a \\boxplus b = b \\boxplus a'
+		}
+	]);
+	assert.equal(getMathSpansForLine(0, line).length, 0, '0-based lookup must not match Lean startLine=0');
+	const hit = getMathSpansForLine(1, line);
+	assert.equal(hit.length, 1, '1-based lookup line=1 must match Lean startLine=0');
+	assert.equal(hit[0].latex, 'a \\boxplus b = b \\boxplus a');
+	setActiveMathSpans([]);
+});
+
+test('livePreview falls back to local notation math spans while typing an unfinished sentence', () => {
+	const line = '  Because C ⊆ A and x ∈ C, we have ';
+	const spans = getMathSpansForLine(1, line);
+	assert.ok(spans.some((sp) => sp.raw.includes('C ⊆ A')), `expected C ⊆ A span, got ${JSON.stringify(spans)}`);
+	assert.ok(spans.some((sp) => sp.raw.includes('x ∈ C')), `expected x ∈ C span, got ${JSON.stringify(spans)}`);
 });

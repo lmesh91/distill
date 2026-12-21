@@ -56,11 +56,13 @@ private def citedThmAtomText (ct : CitedThm) : MetaM RichText := do
   let kind : AtomKind := match (← getEnv).find? ct.declName with | some (.axiomInfo _) => .axiom | _ => .theorem
   match ct.display with
   | .named ph => return #[.atom (← constHoverInfo kind ph ct.declName) #[.text ph]]
+  | .rawName nm => return #[.atom (← constHoverInfo kind nm ct.declName) #[.code nm]]
   | .stmtMath m => return #[.atom (← constHoverInfo kind m ct.declName) #[.math m]]
   | .genericLib => return #[.atom (← constHoverInfo kind "a lemma from the Lean library" ct.declName) #[.text "a lemma from the Lean library"]]
 
 private def citedThmText : CitedThm → String
   | { display := .named ph, .. } => ph
+  | { display := .rawName nm, .. } => nm
   | { display := .stmtMath m, .. } => m
   | { display := .genericLib, .. } => "a lemma from the Lean library"
 
@@ -88,15 +90,36 @@ private def formatCitations (citedThms : Array CitedThm) : MetaM (Bool × RichTe
   let allStmt := citedThms.all fun ct => match ct.display with | .stmtMath _ => true | _ => false
   return (allStmt, joinRichTextAnd atoms, formatEnglishList (citedThms.toList.map citedThmText))
 
-private def formatFVarBinders (fvars : Array Expr) (respectImplicit : Bool := true) : MetaM String := do
-  let mut bs : Array String := #[]
+private def formatFVarBinders (fvars : Array Expr) (respectImplicit : Bool := true)
+    (body? : Option Expr := none) (omitAutoTypes : Bool := false) : MetaM String := do
+  let env ← getEnv
+  let mut types : Array Expr := #[]
   for fv in fvars do
+    types := types.push (← instantiateMVars (← fv.fvarId!.getDecl).type)
+  let mut groups : Array (Bool × String × Array String) := #[]
+  for i in [:fvars.size] do
+    let fv := fvars[i]!
     let ld ← fv.fvarId!.getDecl
-    let nm := toString ld.userName.eraseMacroScopes
-    let ty ← instantiateMVars ld.type
+    let cleanNm := ld.userName.eraseMacroScopes
+    let nm := toString cleanNm
+    let ty := types[i]!
+    if omitAutoTypes && ty.isSort && !ty.isProp && ld.binderInfo.isImplicit && (env.find? cleanNm).isNone then
+      let usedLater := (body?.map (·.containsFVar fv.fvarId!) |>.getD false) ||
+        (types.extract (i + 1) types.size).any (·.containsFVar fv.fvarId!)
+      if usedLater then continue
     let tyStr ← ppExprClean ty
-    if respectImplicit && (ty.isSort || ld.binderInfo.isImplicit) then bs := bs.push s!"\{{nm} : {tyStr}}"
-    else bs := bs.push s!"({nm} : {tyStr})"
+    let isImpl := respectImplicit && (ty.isSort || ld.binderInfo.isImplicit)
+    match groups.back? with
+    | some (prevImpl, prevTy, prevNms) =>
+      if prevImpl == isImpl && prevTy == tyStr then
+        groups := groups.set! (groups.size - 1) (prevImpl, prevTy, prevNms.push nm)
+      else
+        groups := groups.push (isImpl, tyStr, #[nm])
+    | none =>
+      groups := groups.push (isImpl, tyStr, #[nm])
+  let bs := groups.map fun (isImpl, tyStr, nms) =>
+    let nmStr := String.intercalate " " nms.toList
+    if isImpl then s!"\{{nmStr} : {tyStr}}" else s!"({nmStr} : {tyStr})"
   return if bs.isEmpty then "" else " " ++ String.intercalate " " bs.toList
 
 private def pluralize (phrase : String) : String :=
@@ -110,29 +133,45 @@ private def pluralize (phrase : String) : String :=
 def renderStatement (declName : Name) (declType : Expr) (role : String := "theorem") : MetaM (RichText × String) := do
   let env ← getEnv
   forallBoundedTelescope declType (some (← countExplicitBindersM declType)) fun fvars body => do
+    let builtinTypePhrase? (ty : Expr) : Option (Name × String) :=
+      if ty.isConstOf ``Nat then some (``Nat, "natural number")
+      else if ty.isConstOf ``Int then some (``Int, "integer")
+      else if ty.isProp then some (`Prop, "proposition")
+      else none
     let mut namedGroups : Array (Name × String × Array String) := #[]
-    let mut otherVars : Array (String × String) := #[]
+    let mut otherGroups : Array (String × Array String) := #[]
     let mut hyps : Array String := #[]
     for fv in fvars do
       let ld ← fv.fvarId!.getDecl; let nm := toString ld.userName.eraseMacroScopes; let ty ← instantiateMVars ld.type
-      if ty.isSort then continue
+      if ty.isSort && !ty.isProp then continue
       else if (← isProp ty) && !body.containsFVar fv.fvarId! then hyps := hyps.push (← ppExprClean ty)
-      else match ty.getAppFn.constName?.bind (findByDecl? env) with
-        | some e =>
-          match namedGroups.findIdx? (·.1 == e.declName) with
-          | some i => let (dn, ph, vs) := namedGroups[i]!; namedGroups := namedGroups.set! i (dn, ph, vs.push nm)
-          | none => namedGroups := namedGroups.push (e.declName, e.phrase, #[nm])
-        | none => otherVars := otherVars.push (nm, ← ppExprClean ty)
+      else match ((ty.getAppFn.constName?.bind (findByDecl? env)).map fun e => (e.declName, e.phrase)) <|> builtinTypePhrase? ty with
+        | some (dn, ph) =>
+          match namedGroups.findIdx? (·.1 == dn) with
+          | some i => let (d0, p0, vs) := namedGroups[i]!; namedGroups := namedGroups.set! i (d0, p0, vs.push nm)
+          | none => namedGroups := namedGroups.push (dn, ph, #[nm])
+        | none =>
+          let tyStr ← ppExprClean ty
+          if ← try isProp ty catch _ => pure false then
+            otherGroups := otherGroups.push (tyStr, #[nm])
+          else
+            match otherGroups.findIdx? (·.1 == tyStr) with
+            | some i => let (t0, vs) := otherGroups[i]!; otherGroups := otherGroups.set! i (t0, vs.push nm)
+            | none => otherGroups := otherGroups.push (tyStr, #[nm])
     let bodyStr ← ppExprClean body
     let mut ui : RichText := #[]; let mut eng : Array String := #[]
     let addSep (u : RichText) := if u.isEmpty then u else u.push (.text " ")
     for (dn, ph, vs) in namedGroups do
-      let noun := if vs.size == 1 then s!"a {ph}" else pluralize ph
+      let noun := if vs.size == 1 then
+        let art := if ["a","e","i","o","u"].any (ph.toLower.startsWith ·) then "an" else "a"
+        s!"{art} {ph}"
+      else pluralize ph
       ui := addSep ui ++ #[.text "Let "] ++ joinRichTextAnd (vs.toList.map fun v => varAtomText v (dn.getString!).capitalize) ++ #[.text " be "] ++ (← defAtomText dn noun) ++ #[.text "."]
       eng := eng.push s!"  Let {formatEnglishList vs.toList} be {noun}."
-    for (nm, tyStr) in otherVars do
-      ui := addSep ui ++ #[.text "Let ", .math s!"{nm} : {tyStr}", .text "."]
-      eng := eng.push s!"  Let {nm} : {tyStr}."
+    for (tyStr, vs) in otherGroups do
+      let vList := formatEnglishList vs.toList
+      ui := addSep ui ++ #[.text "Let "] ++ joinRichTextAnd (vs.toList.map fun v => varAtomText v tyStr) ++ #[.text " : ", .math tyStr, .text "."]
+      eng := eng.push s!"  Let {vList} : {tyStr}."
     if !hyps.isEmpty then
       ui := addSep ui ++ #[.text "Suppose that "] ++ joinRichTextAnd (hyps.toList.map hypAtomText) ++ #[.text "."]
       eng := eng.push s!"  Suppose that {formatEnglishList hyps.toList}."
@@ -148,7 +187,7 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
 def renderLeanHeader (declName : Name) (declType : Expr) (title? : Option String := none) (role : String := "theorem") (currNs : Name := .anonymous) : MetaM String := do
   let localName := declName.replacePrefix currNs .anonymous
   forallBoundedTelescope declType (some (← countExplicitBindersM declType)) fun fvars body => do
-    let bStr ← formatFVarBinders fvars; let bodyStr ← ppExprClean body
+    let bStr ← formatFVarBinders fvars true (some body) true; let bodyStr ← ppExprClean body
     if role == "example" then return s!"example{bStr} : {bodyStr} := by"
     let attr := title?.map (s!"@[distill_name {·}]\n") |>.getD ""
     return s!"{attr}theorem {localName}{bStr} : {bodyStr} := by"
@@ -195,7 +234,7 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
       let bStr ← formatFVarBinders fvars
       let retStr ← ppExprClean (← instantiateMVars (← inferType body))
       let bodyStr ← ppExprClean (← instantiateMVars body)
-      let isCompiledRec := body.getUsedConstants.any fun c => match c with | .str _ "brecOn" | .str _ "recOn" => true | _ => Lean.Meta.isMatcherCore env c
+      let isCompiledRec := body.getUsedConstants.any fun c => Lean.isAuxRecursor env c || Lean.isRecCore env c || Lean.Meta.isMatcherCore env c
       let (uiBody, eng) := match isCompiledRec, declBodyText? with
         | true, some stripped =>
           let hdr := s!"distill def {localStr} {stripped}"
@@ -282,21 +321,21 @@ private def renderEnglishStepRichText (raw : String) : MetaM RichText := do
       if !rest.isEmpty then out := out ++ (← enrichPlain rest)
     return out
 
-private def mkDetailStep (parentId : String) (span : RpcSpan) (i : Nat) (d : ImplicitDetail) (rt : RichText) : InteractiveStep := {
-  id := s!"{parentId}:detail:{i}", anchorHash := computeAnchorHash d.kind d.summary d.leanTactic,
-  kind := d.kind, text := rt, leanSpans := #[span], tactic? := some d.leanTactic, sourceMode := .english,
-  origin := "generated", englishSource? := some d.summary, leanSource? := some d.leanTactic, hasExpansion := false
-}
-
-def renderImplicitDetails (parentId : String) (span : RpcSpan) (details : Array ImplicitDetail) : Array InteractiveStep :=
-  details.mapIdx fun i d => mkDetailStep parentId span i d #[.text d.summary]
-
-private def renderImplicitDetailsM (parentId : String) (span : RpcSpan) (details : Array ImplicitDetail) : MetaM (Array InteractiveStep) := do
+private def enrichGeneratedChildren (parentId : String) (span : RpcSpan) (raws : Array InteractiveStep)
+    (st? : Option ExtractedStep) : IO (Array InteractiveStep) := do
+  if raws.isEmpty then return #[]
+  let enrichOne (g : InteractiveStep) (i : Nat) (rt : RichText) : InteractiveStep :=
+    { g with id := s!"{parentId}:gen:{i}", leanSpans := #[span], text := rt, anchorHash := computeAnchorHash g.kind (g.englishSource?.getD "") (g.leanSource?.getD "") }
+  let built ← match st? with
+    | some st =>
+      let lctxB := (st.goalsBefore.head?.bind fun g => st.mctxBefore.findDecl? g).map (·.lctx) |>.getD {}
+      try ({ st.ctx with mctx := st.mctxBefore }).runMetaM lctxB do
+        raws.mapIdxM fun i (g : InteractiveStep) => do pure (enrichOne g i (← renderEnglishStepRichText (g.englishSource?.getD "")))
+      catch _ => pure (raws.mapIdx fun i g => enrichOne g i g.text)
+    | none => pure (raws.mapIdx fun i g => enrichOne g i g.text)
   let mut roots : Array InteractiveStep := #[]
-  for i in [:details.size] do
-    let d := details[i]!
-    let step := mkDetailStep parentId span i d (← renderEnglishStepRichText d.summary)
-    if d.depth > 0 && !roots.isEmpty then
+  for step in built do
+    if step.nestingDepth > 0 && !roots.isEmpty then
       let p := roots.back!; roots := roots.set! (roots.size - 1) { p with children := p.children.push step, hasExpansion := true }
     else roots := roots.push step
   return roots
@@ -307,19 +346,24 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
   let path := pathPrefix ++ [pstep.idx]; let stepId := makeDocumentId (toString declName) path
   let mut renderedChildren : Array InteractiveStep := #[]; let mut seenBr := false
   for c in pstep.children do
-    let isBr := match c.action with | .branchContainer _ => true | _ => false
+    let isBr := match c.action with | .branchContainer _ _ => true | _ => false
     renderedChildren := renderedChildren.push (← renderPlannedStep declName ctx c path (isFirstBranch := isBr && !seenBr))
     if isBr then seenBr := true
   let renderedGrouped ← pstep.groupedChildren.mapM fun c => renderPlannedStep declName ctx c (path ++ [99])
-  let allChildren := if !renderedChildren.isEmpty then renderedChildren else renderedGrouped
+  let sp0 := pstep.spans[0]?.getD { startLine := 0, startChar := 0, endLine := 0, endChar := 0 }
+  let genChildren ← enrichGeneratedChildren stepId sp0 pstep.generatedChildren pstep.primaryStep?
+  let baseChildren := if !renderedChildren.isEmpty then renderedChildren else renderedGrouped
+  let allChildren := baseChildren ++ genChildren
   let goalFp := match pstep.primaryStep? with | some st => s!"{st.goalsBefore.length}->{st.goalsAfter.length}" | none => "term"
   let mkStep (kind anchorText : String) (text : RichText) (englishSource? : Option String)
       (leanSource? : Option String := some pstep.rawSource) (sourceMode : StepSourceMode := .lean)
       (children : Array InteractiveStep := #[]) (hasExpansion : Bool := false)
       (originRelation : String := "direct") (nodeIds : Array Nat := #[]) (tactic? : Option String := some pstep.rawSource) : InteractiveStep := {
     id := stepId, anchorHash := computeAnchorHash kind anchorText goalFp, kind, text, leanSpans := pstep.spans,
-    originRelation, nodeIds, nestingDepth := pathPrefix.length, tactic?, sourceMode, englishSource?, leanSource?,
-    children, hasExpansion, implicitDetails := pstep.implicitDetails, verifiedGivenAdmitted := pstep.admittedDeps
+    originRelation, nodeIds, nestingDepth := pathPrefix.length, tactic?, sourceMode,
+    origin := pstep.origin, folded := pstep.folded, englishSource?, leanSource?,
+    children, hasExpansion, verifiedGivenAdmitted := pstep.admittedDeps,
+    admitted := pstep.isAdmitted || children.any (·.admitted)
   }
   let appendReason (ui : RichText) (eng : String) (citedThms : Array CitedThm) (concept? : Option (Name × String)) : MetaM (RichText × String) := do
     if !citedThms.isEmpty then
@@ -347,19 +391,15 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
         let k := if step.goalsAfter.isEmpty then "close" else if !introOnly.isEmpty && haveDecls.isEmpty then "intro" else if !haveDecls.isEmpty then "have" else "step"
         pure (ui, leanEq?, k)
       | none => pure (#[.text raw], none, "step")
-    let genDetails ← if pstep.implicitDetails.isEmpty then pure #[] else
-      let sp := pstep.spans[0]?.getD { startLine := 0, startChar := 0, endLine := 0, endChar := 0 }
-      match pstep.primaryStep? with
-      | some st =>
-        let lctxB := (st.goalsBefore.head?.bind fun g => st.mctxBefore.findDecl? g).map (·.lctx) |>.getD {}
-        try ({ st.ctx with mctx := st.mctxBefore }).runMetaM lctxB (renderImplicitDetailsM stepId sp pstep.implicitDetails)
-        catch _ => pure (renderImplicitDetails stepId sp pstep.implicitDetails)
-      | none => pure (renderImplicitDetails stepId sp pstep.implicitDetails)
-    let merged := if allChildren.isEmpty then genDetails else allChildren ++ genDetails
-    return mkStep kind raw uiText (some raw) leanEq? .english merged (!merged.isEmpty) "1:1" #[pstep.idx] (some raw)
+    return mkStep kind raw uiText (some raw) leanEq? .english allChildren (!allChildren.isEmpty) "1:1" #[pstep.idx] (some raw)
   | .gap =>
     return mkStep "gap" "sorry" #[.text "Proof omitted (gap)."] (some "Proof omitted.") (some "sorry") (sourceMode := pstep.sourceMode)
-  | .branchContainer label =>
+  | .branchContainer label caseHyps =>
+    if !caseHyps.isEmpty then
+      let verb := if caseHyps.size == 1 then "holds" else "hold"
+      let ui := #[.text "Case "] ++ joinRichTextAnd (caseHyps.toList.map hypAtomText) ++ #[.text s!" {verb}."]
+      let eng := s!"Case {formatEnglishList caseHyps.toList} {verb}."
+      return mkStep "branch" eng ui (some eng) (children := allChildren) (hasExpansion := !allChildren.isEmpty) (originRelation := "1:N") (nodeIds := #[pstep.idx])
     let pfx := if isFirstBranch || pstep.idx == 0 then "First, we show that " else "Next, we show that "
     let ui := if label.isEmpty then #[.text "Subgoal:"] else #[.text pfx, .math label, .text "."]
     return mkStep "branch" label ui (if label.isEmpty then none else some s!"{pfx}{label}.") (children := allChildren) (hasExpansion := !allChildren.isEmpty) (originRelation := "1:N") (nodeIds := #[pstep.idx])
@@ -383,22 +423,32 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
           (items.foldl (init := #[]) fun acc it =>
             let sep : RichText := if acc.isEmpty then #[] else #[.text " "]
             match it with | .var _ nm | .varMem _ nm => acc ++ sep ++ #[.text "Let ", .math nm, .text "."] | .prop _ ps => acc ++ sep ++ #[.text "Suppose that ", .math ps, .text "."], eng)
-    return mkStep "intro" engSrc uiText (some engSrc) (children := allChildren) (hasExpansion := !allChildren.isEmpty || !pstep.implicitDetails.isEmpty)
+    return mkStep "intro" engSrc uiText (some engSrc) (children := allChildren) (hasExpansion := !allChildren.isEmpty)
       (originRelation := if !renderedGrouped.isEmpty then "N:1" else "1:1") (nodeIds := #[pstep.idx])
-  | .derive claimStrs citedProps citedThms concept? =>
+  | .goalStep targetStr citedThms =>
+    let (ui, eng) ← ctx.runMetaM {} do
+      if !citedThms.isEmpty then
+        let (_, atoms, _) ← formatCitations citedThms
+        return (#[.text "We show that ", .math targetStr, .text " (by "] ++ atoms ++ #[.text ")."], s!"We show that {targetStr}.")
+      else return (#[.text "We show that ", .math targetStr, .text "."], s!"We show that {targetStr}.")
+    return mkStep "goal" targetStr ui (some eng) (children := allChildren) (hasExpansion := !allChildren.isEmpty)
+  | .derive claimStrs citedProps citedThms concept? isSimilar =>
     let (uiText, engSrc0) ← ctx.runMetaM {} do
       let claimText := formatEnglishList claimStrs.toList
       let claimUi := joinRichTextAnd (claimStrs.toList.map fun c => #[.math c])
       let (ui0, eng0) := if !citedProps.isEmpty then
-        (#[.text "Because "] ++ joinRichTextAnd (citedProps.toList.map hypAtomText) ++ #[.text ", we have that "] ++ claimUi, s!"Because {formatEnglishList citedProps.toList}, we have that {claimText}")
-      else (#[.text "We have that "] ++ claimUi, s!"We have that {claimText}")
+        let lead := if isSimilar then "Similarly, because " else "Because "
+        (#[.text lead] ++ joinRichTextAnd (citedProps.toList.map hypAtomText) ++ #[.text ", we have that "] ++ claimUi, s!"{lead}{formatEnglishList citedProps.toList}, we have that {claimText}")
+      else
+        let lead := if isSimilar then "Similarly, we have that " else "We have that "
+        (#[.text lead] ++ claimUi, s!"{lead}{claimText}")
       if !allChildren.isEmpty then return (ui0 ++ #[.text "."], eng0 ++ ".") else appendReason ui0 eng0 citedThms concept?
     let engSrc :=
-      if !allChildren.isEmpty && allChildren.all (fun c => c.kind != "opaque" && c.kind != "gap" && c.kind != "step" && c.children.isEmpty && c.englishSource?.isSome) then
+      if !allChildren.isEmpty && allChildren.all (fun c => c.kind != "opaque" && c.kind != "gap" && c.kind != "step" && (c.children.filter (·.origin != "generated")).isEmpty && c.englishSource?.isSome) then
         let subSteps := allChildren.toList.filterMap fun c => c.englishSource?.map fun r => let t := r.trimAscii.toString; if t.endsWith "." then (t.dropEnd 1).toString else t
         if !subSteps.isEmpty then s!"Observe that {formatEnglishList claimStrs.toList} : {String.intercalate "; " subSteps}." else engSrc0
       else engSrc0
-    return mkStep "have" engSrc uiText (some engSrc) (children := allChildren) (hasExpansion := !allChildren.isEmpty || !pstep.implicitDetails.isEmpty)
+    return mkStep "have" engSrc uiText (some engSrc) (children := allChildren) (hasExpansion := !allChildren.isEmpty)
   | .splitGoal subgoalStrs extDecl? citedThms allSubgoalsSubset =>
     let (uiText, engSrc) ← ctx.runMetaM {} do
       if let some (extName, label) := extDecl? then
@@ -411,13 +461,16 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       else
         let nP := if !subgoalStrs.isEmpty then subgoalStrs.size else allChildren.size
         let pPhrase := if nP == 2 then "We prove both parts" else "We prove all parts"
+        let numbered := subgoalStrs.toList.mapIdx fun i g => #[.text s!"({i + 1}) ", .math g]
         let (leadUi, leadEng) ← if !citedThms.isEmpty then
           let (allStmt, atoms, names) ← formatCitations citedThms
           let conn := if allStmt then "Since " else "By "
-          pure (#[.text conn] ++ atoms ++ #[.text s!", {pPhrase.toLower}"], s!"{conn}{names}, {pPhrase.toLower}")
-        else pure (#[.text pPhrase], pPhrase)
-        return (if subgoalStrs.isEmpty then leadUi ++ #[.text "."] else leadUi ++ #[.text ": "] ++ joinRichTextAnd (subgoalStrs.toList.map fun s => #[.math s]) ++ #[.text "."], s!"{leadEng}.")
-    return mkStep "split" engSrc uiText (some engSrc) (children := allChildren) (hasExpansion := !allChildren.isEmpty || !pstep.implicitDetails.isEmpty)
+          let uiLead := if subgoalStrs.isEmpty then #[.text conn] ++ atoms ++ #[.text s!", {pPhrase.toLower}"]
+            else #[.text conn] ++ atoms ++ #[.text ", it suffices to show "]
+          pure (uiLead, s!"{conn}{names}, {pPhrase.toLower}")
+        else pure (if subgoalStrs.isEmpty then #[.text pPhrase] else #[.text "It suffices to show "], pPhrase)
+        return (if subgoalStrs.isEmpty then leadUi ++ #[.text "."] else leadUi ++ joinRichTextAnd numbered ++ #[.text "."], s!"{leadEng}.")
+    return mkStep "split" engSrc uiText (some engSrc) (children := allChildren) (hasExpansion := !allChildren.isEmpty)
   | .reduce afterTarget citedThms concept? =>
     let (uiText, engSrc) ← ctx.runMetaM {} do
       if !citedThms.isEmpty then
@@ -434,6 +487,14 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
         return (#[.text "We already know that "] ++ hypAtomText targetStr ++ #[.text ", which is what we needed to show."], s!"Therefore, {targetStr}.")
       if isProjection && citedThms.isEmpty && concept?.isNone then
         return (#[.text "In particular, "] ++ hypAtomText targetStr ++ #[.text "."], s!"In particular, {targetStr}.")
+      let hasRawName := citedThms.any fun ct => match ct.display with | .rawName _ => true | _ => false
+      if hasRawName then
+        let (_, atoms, names) ← formatCitations citedThms
+        if !citedProps.isEmpty then
+          return (#[.text "By "] ++ atoms ++ #[.text ", since "] ++ joinRichTextAnd (citedProps.toList.map hypAtomText) ++ #[.text ", ", .math targetStr, .text "."],
+                  s!"By {names}, since {formatEnglishList citedProps.toList}, {targetStr}.")
+        else
+          return (#[.text "By "] ++ atoms ++ #[.text ", ", .math targetStr, .text "."], s!"By {names}, {targetStr}.")
       let (ui0, eng0) := if !citedProps.isEmpty then
         (#[.text "Since "] ++ joinRichTextAnd (citedProps.toList.map hypAtomText) ++ #[.text ", ", .math targetStr], s!"Since {formatEnglishList citedProps.toList}, {targetStr}")
       else (#[.text "Therefore, ", .math targetStr], s!"Therefore, {targetStr}")
@@ -441,16 +502,33 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     let r := pstep.rawSource.trimAscii.toString
     let leanSrc := if pstep.primaryStep?.isNone && !r.isEmpty && !r.startsWith "exact " && !r.startsWith "apply " then s!"exact {r}" else pstep.rawSource
     return mkStep "close" engSrc uiText (some engSrc) (some leanSrc)
-  | .opaqueStep isTerm beforeTarget afterTargets =>
+  | .opaqueStep isTerm beforeTarget afterTargets branchHyps =>
     let tacHead := if isTerm then "term" else
       let tk := pstep.rawSource.trimAscii.toString.takeWhile fun c => c.isAlphanum || c == '_' || c == '\''
       if tk.isEmpty then "tactic" else tk.toString
     let baseUi : RichText := #[.text "This step is proved in Lean (by ", .code tacHead, .text "); no English explanation is available."]
     let baseEng := s!"This step is proved in Lean (by {tacHead}); no English explanation is available."
+    let hasBranchHyps := afterTargets.size >= 2 && branchHyps.any (!·.isEmpty)
     let (uiText, engText) : RichText × String :=
       if beforeTarget.isEmpty then (baseUi, baseEng)
       else if afterTargets.isEmpty then (baseUi ++ #[.text " Goal before: ", .math beforeTarget, .text " (closed)."], s!"{baseEng} Goal before: {beforeTarget} (closed).")
       else if afterTargets.size == 1 then (baseUi ++ #[.text " Goal before: ", .math beforeTarget, .text ". Goal after: ", .math afterTargets[0]!, .text "."], s!"{baseEng} Goal before: {beforeTarget}. Goal after: {afterTargets[0]!}.")
+      else if hasBranchHyps then
+        let (casesUi, casesEng) := Id.run do
+          let mut u : RichText := #[]
+          let mut e : Array String := #[]
+          for i in [:afterTargets.size] do
+            let hs := branchHyps[i]?.getD #[]
+            let tgt := afterTargets[i]?.getD ""
+            if !hs.isEmpty then
+              let verb := if hs.size == 1 then "holds" else "hold"
+              u := u ++ #[.text " Case "] ++ joinRichTextAnd (hs.toList.map hypAtomText) ++ #[.text s!" {verb}."]
+              e := e.push s!"Case {formatEnglishList hs.toList} {verb}."
+            else if !tgt.isEmpty then
+              u := u ++ #[.text " Case ", .math tgt, .text "."]
+              e := e.push s!"Case {tgt}."
+          return (u, String.intercalate " " e.toList)
+        (baseUi ++ #[.text " Goal before: ", .math beforeTarget, .text "."] ++ casesUi, s!"{baseEng} Goal before: {beforeTarget}. {casesEng}")
       else (baseUi ++ #[.text " Goal before: ", .math beforeTarget, .text ". Goals after: "] ++ joinRichTextAnd (afterTargets.toList.map fun g => #[.math g]) ++ #[.text "."], s!"{baseEng} Goal before: {beforeTarget}. Goals after: {formatEnglishList afterTargets.toList}.")
     return mkStep "opaque" engText uiText (some engText) (some pstep.rawSource) (children := allChildren) (hasExpansion := !allChildren.isEmpty)
 

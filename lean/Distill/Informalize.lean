@@ -18,60 +18,74 @@ namespace Distill.Informalize
 
 open Lean Meta Elab Distill.Core
 
-private def lineConcludesProp (line prop : String) : Bool :=
-  let t := line.trimAscii.toString
-  if t.startsWith "Observe that " then false
-  else
-  (t.splitOn s!"we have that {prop}.").length > 1 ||
-  (t.splitOn s!"we have that {prop} by ").length > 1 ||
-  (t.splitOn s!"we have that {prop} since ").length > 1 ||
-  t.endsWith s!", {prop}." ||
-  (t.splitOn s!", {prop} by ").length > 1 ||
-  (t.splitOn s!", {prop} since ").length > 1
+private def isInlinedHaveStep (ps : PlannedStep) (st : InteractiveStep) : Bool :=
+  match ps.action with
+  | .derive .. =>
+    !st.children.isEmpty && st.children.all fun c =>
+      c.kind != "opaque" && c.kind != "gap" && c.kind != "step" && (c.children.filter (·.origin != "generated")).isEmpty && c.englishSource?.isSome
+  | _ => false
+
+private def exprsEquivalent (lastPs : PlannedStep) (p q : Expr) : IO Bool := do
+  if p.consumeMData == q.consumeMData then return true
+  match lastPs.primaryStep? with
+  | some st =>
+    match st.goalsBefore.head? with
+    | some g =>
+      let ci : ContextInfo := { st.ctx with mctx := st.mctxBefore }
+      let lctx := (st.mctxBefore.findDecl? g).map (·.lctx) |>.getD {}
+      try ci.runMetaM lctx (isDefEq p q) catch _ => pure false
+    | none => pure false
+  | none => pure false
+
+private def isDuplicateTrailingConclude (prevPs lastPs : PlannedStep) (prevSt : InteractiveStep) : IO Bool := do
+  if !lastPs.isTrivialConclude || isInlinedHaveStep prevPs prevSt then return false
+  match prevPs.concludes?, lastPs.concludes? with
+  | some p, some q => exprsEquivalent lastPs p q
+  | _, _ => return false
+
+private def formatStepLines (indent : String) (st : InteractiveStep) : List String :=
+  match st.englishSource? with
+  | none => []
+  | some s =>
+    match s.splitOn "\n" with
+    | [] => []
+    | first :: rest =>
+      if st.sourceMode == .english then
+        s!"{indent}{first}" :: rest.map fun line =>
+          if line.startsWith indent then line else s!"{indent}{line}"
+      else
+        (first :: rest).map fun line => s!"{indent}{line}"
 
 mutual
-private partial def collectEngSteps (indent : String) (st : InteractiveStep) : List String :=
-  if st.origin == "generated" then []
+private partial def collectEngSteps (indent : String) (ps : PlannedStep) (st : InteractiveStep) (includeGen : Bool := false) : IO (List String) := do
+  if st.origin == "generated" && !includeGen then return []
+  let self := formatStepLines indent st
+  if st.kind == "goal" && !st.children.isEmpty then
+    let kids ← collectEngStepPairs (indent ++ "  ") (ps.children.toList.zip st.children.toList) true
+    return self ++ kids
+  else if isInlinedHaveStep ps st then return self
+  else if st.kind == "have" && !st.children.isEmpty then
+    let kids ← collectEngStepPairs indent (ps.children.toList.zip st.children.toList) includeGen
+    let hasScopedIntro := ps.children.any fun c => match c.action with | .introduce _ => true | _ => false
+    let hasGap := st.children.any fun c => c.kind == "gap" || c.admitted
+    if hasGap then return self ++ kids
+    else if !kids.isEmpty && !hasScopedIntro then return kids else return self
   else
-    let self := match st.englishSource? with
-      | some s => (s.splitOn "\n").map fun line => s!"{indent}{line}"
-      | none => []
-    let inlinedHave := st.kind == "have" && (st.englishSource?.getD "").startsWith "Observe that " && ((st.englishSource?.getD "").splitOn " : ").length > 1
-    if inlinedHave then self
-    else if st.kind == "have" && !st.children.isEmpty then
-      let kids := collectEngStepList indent st.children.toList
-      let hasScopedIntro := kids.any fun l =>
-        let t := l.trimAscii.toString
-        t.startsWith "Let " || t.startsWith "Suppose "
-      let hasGap := st.children.any fun c => c.kind == "gap" || c.admitted
-      if hasGap then self ++ kids
-      else if !kids.isEmpty && !hasScopedIntro then kids else self
-    else
-      let childIndent := if st.kind == "branch" then indent else indent ++ "  "
-      let kids := collectEngStepList childIndent st.children.toList
-      self ++ kids
+    let childIndent := if st.kind == "branch" then indent else indent ++ "  "
+    let kids ← collectEngStepPairs childIndent (ps.children.toList.zip st.children.toList) includeGen
+    return self ++ kids
 
-private partial def collectEngStepList (indent : String) (steps : List InteractiveStep) : List String :=
-  let rawLines : List String := steps.flatMap (collectEngSteps indent)
-  match rawLines.reverse with
-  | last :: prev :: restRev =>
-    let lt := last.trimAscii.toString
-    if lt.startsWith "Therefore, " && lt.endsWith "." then
-      let prop := ((lt.drop 11).dropEnd 1).toString
-      if !prop.isEmpty && lineConcludesProp prev prop then
-        (prev :: restRev).reverse
-      else rawLines
-    else rawLines
-  | _ => rawLines
+private partial def collectEngStepPairs (indent : String) (pairs : List (PlannedStep × InteractiveStep)) (includeGen : Bool := false) : IO (List String) := do
+  let pruned ← match pairs.reverse with
+    | (lastPs, _) :: (prevPs, prevSt) :: restRev =>
+      if ← isDuplicateTrailingConclude prevPs lastPs prevSt then pure ((prevPs, prevSt) :: restRev).reverse
+      else pure pairs
+    | _ => pure pairs
+  let mut out : List String := []
+  for (ps, st) in pruned do
+    out := out ++ (← collectEngSteps indent ps st includeGen)
+  return out
 end
-
-/-- Informalize a single `ExtractedDecl` into `(InteractiveDecl, Array LineTranslation, canonicalEnglishSource)`. -/
-private partial def markAdmittedStep (declHasSorry : Bool) (st : InteractiveStep) : InteractiveStep :=
-  let kids := st.children.map (markAdmittedStep declHasSorry)
-  let ls := st.leanSource?.getD ""
-  let isAdm := st.kind == "gap" || kids.any (·.admitted) ||
-    (declHasSorry && ((ls.splitOn "sorry -- admitted").length > 1 || (ls.splitOn ":= by sorry").length > 1))
-  { st with children := kids, admitted := isAdm }
 
 private partial def hasAnyAdmittedStep (arr : Array InteractiveStep) : Bool :=
   arr.any fun st => st.admitted || hasAnyAdmittedStep st.children
@@ -128,10 +142,10 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
     let mut rawSteps : Array InteractiveStep := #[]
     let mut seenBr := false
     for ps in planned do
-      let isBr := match ps.action with | .branchContainer _ => true | _ => false
+      let isBr := match ps.action with | .branchContainer _ _ => true | _ => false
       rawSteps := rawSteps.push (← renderPlannedStep d.declName d.ctx ps [] (isFirstBranch := isBr && !seenBr))
       if isBr then seenBr := true
-    let steps := rawSteps.map (markAdmittedStep d.hasSorry)
+    let steps := rawSteps
     let anyAdmitted := hasAnyAdmittedStep steps
     let verification := VerificationSummary.fromCheck
       (stmtOk := !hasErrors)
@@ -162,7 +176,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
     for s in steps do
       if let some sp := s.leanSpans[0]? then
         lines := lines.push { line := sp.startLine, english := s.text }
-    let engStepLines := collectEngStepList "  " steps.toList
+    let engStepLines ← collectEngStepPairs "  " (planned.toList.zip steps.toList)
     let fullEnglish := s!"{engHeader}\nproof\n" ++ String.intercalate "\n" engStepLines
     return (decl, lines, fullEnglish)
 

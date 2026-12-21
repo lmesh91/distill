@@ -366,3 +366,40 @@ test('Architecture guard: no regex classification of Lean source outside seriali
 		}
 	}
 });
+
+test('replace_block_range preserves untouched step language and source byte-for-byte', () => {
+	const doc: BlockDocument = {
+		structuredFromLean: true,
+		blocks: [
+			{
+				id: 'decl_mix',
+				kind: 'declaration',
+				declName: 'mix_ex',
+				role: 'theorem',
+				isTermProof: false,
+				headerLanguage: 'lean',
+				rawHeaderLines: ['theorem mix_ex {A B C : Set α} (hCA : C ⊆ A) (hCB : C ⊆ B) : C ⊆ A ∩ B := by'],
+				englishHeaderLines: ['distill theorem mix ex', '  Let A, B, and C be sets.', '  Suppose that C ⊆ A and C ⊆ B.', '  Then C ⊆ A ∩ B.', 'proof'],
+				leanHeaderLines: ['theorem mix_ex {A B C : Set α} (hCA : C ⊆ A) (hCB : C ⊆ B) : C ⊆ A ∩ B := by'],
+				steps: [
+					{ id: 's0', origin: 'authored', kind: 'intro', language: 'lean', status: 'verified', rawLines: ['  intro x hx'], indent: '  ', nestingDepth: 0, englishLines: ['  Let x ∈ C.'], leanLines: ['  intro x hx'], children: [], expanded: false, hasExpansion: false },
+					{ id: 's1', origin: 'authored', kind: 'have', language: 'lean', status: 'verified', rawLines: ['  have hA : x ∈ A := hCA x hx'], indent: '  ', nestingDepth: 0, englishLines: ['  Because C ⊆ A and x ∈ C, we have that x ∈ A by the definition of subset.'], leanLines: ['  have hA : x ∈ A := hCA x hx'], children: [], expanded: false, hasExpansion: false },
+					{ id: 's2', origin: 'authored', kind: 'have', language: 'english', status: 'verified', rawLines: ['  Because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset.'], indent: '  ', nestingDepth: 0, englishLines: ['  Because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset.'], leanLines: ['  have hB : x ∈ B := hCB x hx'], children: [], expanded: false, hasExpansion: false },
+					{ id: 's3', origin: 'authored', kind: 'close', language: 'lean', status: 'verified', rawLines: ['  exact ⟨hA, hB⟩'], indent: '  ', nestingDepth: 0, englishLines: ['  Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection.'], leanLines: ['  exact ⟨hA, hB⟩'], children: [], expanded: false, hasExpansion: false }
+				]
+			}
+		]
+	};
+	const proj = projectView(doc, 'english');
+	const targetLine = proj.lines.findIndex((l) => l.includes('Because C ⊆ B'));
+	assert.ok(targetLine > 0);
+	const newLines = [...proj.lines];
+	newLines.splice(targetLine, 0, '  Remark: checking step preservation.');
+	const op = mapViewChangeToOp(doc, 'english', proj, { fromLine: targetLine, toLineExclusive: targetLine + 1, replacementLines: ['  Remark: checking step preservation.', proj.lines[targetLine]], fullText: newLines.join('\n') });
+	assert.ok(op, 'expected block op');
+	const next = applyBlockOp(doc, op);
+	const out = serializeBlocks(next);
+	assert.ok(out.includes('  intro x hx'), 'untouched Lean step 0 must stay byte-identical');
+	assert.ok(out.includes('  have hA : x ∈ A := hCA x hx'), 'untouched Lean step 1 must stay byte-identical');
+	assert.ok(out.includes('  exact ⟨hA, hB⟩'), 'untouched trailing Lean step must stay byte-identical');
+});

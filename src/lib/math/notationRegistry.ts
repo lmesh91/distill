@@ -188,7 +188,7 @@ export function findMathSpans(
 	// Never math-render inside quoted notation/LaTeX declarations
 	if (/^\s*(?:prefix\s+|postfix\s+)?(?:notation|symbol|LaTeX)\s+"/.test(text)) return [];
 
-	const infixSyms: string[] = ['=', '≠'];
+	const infixSyms: string[] = ['=', '≠', '∈', '∉', '⊆', '⊂', '∩', '∪', '≤', '≥', '∧', '∨', '→', '↔'];
 	const constSyms: string[] = [];
 	const prefixSyms: string[] = [];
 	for (const e of entries) {
@@ -267,6 +267,9 @@ export function getMathSpansForLine(
 	hybridLine1Based?: number,
 	richText?: any[]
 ): Array<{ from: number; to: number; raw: string; latex?: string }> {
+	if (line1Based < 1 && (hybridLine1Based === undefined || hybridLine1Based < 1)) {
+		return [];
+	}
 	if (!hasLeanInspection) {
 		return findMathSpans(lineText).filter((sp) => !/\bsorry(?:Ax)?\b/.test(sp.raw));
 	}
@@ -323,8 +326,14 @@ export function getMathSpansForLine(
 			}
 		}
 	}
-	if (verified.length === 0) return [];
 
+	// Live fallback for unfinished or newly typed math not yet covered by Lean's mathSpans
+	for (const sp of findMathSpans(lineText)) {
+		if (/\bsorry(?:Ax)?\b/.test(sp.raw)) continue;
+		if (!verified.some((v) => v.from < sp.to && sp.from < v.to)) {
+			verified.push(sp);
+		}
+	}
 	verified.sort((a, b) => a.from - b.from);
 	return verified;
 }

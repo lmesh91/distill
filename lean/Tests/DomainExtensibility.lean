@@ -164,9 +164,9 @@ private def elabWithEnv (env : Environment) (src : String) (fileName : String) :
   let nDoc ← liftIO <| Distill.inspectTrees nTrees
   let some nDecl := nDoc.declarations.find? (·.declName == "sub_no_suff")
     | throwError "sub_no_suff not found"
-  if !nDecl.steps[0]!.hasExpansion || nDecl.steps[0]!.implicitDetails.isEmpty then
+  if !nDecl.steps[0]!.hasExpansion || (nDecl.steps[0]!.children.filter (·.origin == "generated")).isEmpty then
     throwError "expected implicit unfold detail on `Let x ∈ C.` when suffices line is omitted"
 
-  IO.println s!"DOMAIN EXTENSIBILITY (FUNCTIONS) & VERIFIED CONVERSIONS PASSED: close={closeLean}, ext={conv0.replacement?.getD ""}, implicitUnfold={nDecl.steps[0]!.implicitDetails[0]!.summary}"
+  IO.println s!"DOMAIN EXTENSIBILITY (FUNCTIONS) & VERIFIED CONVERSIONS PASSED: close={closeLean}, ext={conv0.replacement?.getD ""}, implicitUnfold={nDecl.steps[0]!.children[0]!.englishSource?.getD ""}"
 
 end Distill.Tests.Functions

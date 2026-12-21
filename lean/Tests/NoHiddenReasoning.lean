@@ -84,7 +84,7 @@ example (A B C D : Set α) (h1 : A ⊆ C) (h2 : B ⊆ D) : A ∩ B ⊆ C ∩ D :
     for d in decls do
       if d.declName == `unavail_detail_check then
         for st in d.steps do
-          if st.implicitDetails.any (fun det => det.kind == "explanation_unavailable" && det.leanTactic == "exact trivial") then
+          if st.generatedChildren.any (fun det => det.kind == "explanation_unavailable" && det.leanSource? == some "exact trivial") then
             foundUnavail := true
   if !foundUnavail then
     throwError "Expected recordValidatedEnglishDetail to record kind == 'explanation_unavailable' with leanTactic == 'exact trivial'"

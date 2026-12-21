@@ -70,16 +70,8 @@ function buildGeneratedChildren(steps: InteractiveStep[], parentId: string): Ste
 		return makeGeneratedDetail(c.id || fid, c.kind || 'detail', eng || lean, lean, kids, Boolean(c.hasExpansion || kids.length > 0), c.text);
 	};
 	for (const st of steps) {
-		for (const d of st.implicitDetails ?? []) {
-			const eng = (d.summary ?? '').trim();
-			const lean = (d.leanTactic ?? '').trim();
-			const key = `${d.kind ?? 'detail'}::${eng}::${lean}`;
-			if ((!eng && !lean) || seen.has(key)) continue;
-			seen.add(key);
-			out.push(makeGeneratedDetail(`${parentId}_det_${out.length}`, d.kind ?? 'detail', eng, lean, [], false));
-		}
 		for (const c of st.children ?? []) {
-			if (c.origin !== 'generated') continue;
+			if (c.origin !== 'generated' && !c.folded) continue;
 			const node = toNode(c, `${parentId}_ch_${out.length}`);
 			if (!node) continue;
 			const key = `${node.kind}::${node.englishLines?.[0] ?? ''}::${node.leanLines?.[0] ?? ''}`;
@@ -241,11 +233,13 @@ export function reconcileInspection(doc: BlockDocument, inspection: DocumentInsp
 					const maxEndChar = g.items.reduce((mx, it) => it.leanSpans.reduce((m, sp) => (sp.endLine === g.endLine ? Math.max(m, sp.endChar) : m), mx), 0);
 					const partial = errorDiags.length > 0 && primary.sourceMode !== 'english' && lastLen > 0 && maxEndChar < lastLen;
 					const hasErr = Boolean(errMsg) || partial;
+					const prevLang = prev?.language ?? prevLangByLine.get(g.startLine);
 					const language: StepLanguage =
-						primary.sourceMode === 'english' ? 'english'
-							: primary.sourceMode === 'lean' ? 'lean'
-								: headerLanguage === 'english' ? 'english'
-									: hasErr ? (prev?.language ?? prevLangByLine.get(g.startLine) ?? 'lean') : 'lean';
+						hasErr && prevLang
+							? prevLang
+							: primary.sourceMode === 'english' ? 'english'
+								: primary.sourceMode === 'lean' ? 'lean'
+									: prevLang ?? headerLanguage;
 
 					let leanLines: string[] | null = null;
 					let englishLines: string[] | null = null;

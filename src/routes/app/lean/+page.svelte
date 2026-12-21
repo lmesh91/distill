@@ -5,6 +5,7 @@
 	import LeanResults from '$lib/components/LeanResults.svelte';
 	import ProofContext from '$lib/components/ProofContext.svelte';
 	import ResizeHandle from '$lib/components/ResizeHandle.svelte';
+	import { computeDocumentStatus } from '$lib/document/status';
 	import {
 		applyBlockOp,
 		createBlockHistory,
@@ -173,86 +174,34 @@ open Distill Distill.English
 	let leftPaneEl = $state<HTMLDivElement>();
 	let contextPaneEl = $state<HTMLElement>();
 
-	const hybridErrorCount = $derived(leanDiagnostics.filter((d) => d.severity === 1).length);
-	const leanViewErrorCount = $derived(leanViewDiagnostics.filter((d) => d.severity === 1).length);
-	// ✓ badge in every view is computed strictly from Lean's VerificationSummary (formally proved predicate)
-	const disallowedAxiomList = $derived(
-		(inspection?.declarations ?? []).flatMap((d) => d.verification?.disallowedAxioms ?? [])
-	);
-	const hybridVerified = $derived(
-		hybridErrorCount === 0 &&
-			(leanStatus === 'Done' || leanStatus === 'Ready') &&
-			hybrid.structuredFromLean &&
-			Boolean(inspection?.declarations.length) &&
-			inspection!.declarations.every((d) => d.verification?.status === 'verified')
-	);
-	const leanViewVerified = $derived(
-		leanViewErrorCount === 0 && hybrid.structuredFromLean && leanViewStatus === 'verified'
-	);
-
-	// Document view status (strictly reflects the hybrid/English document's own verification)
 	let lastEditAt = $state(0);
-	const docHasErrors = $derived(hybridErrorCount > 0);
-	const awaitingInitialInspection = $derived(
-		!hybrid.structuredFromLean &&
-			inspection === null &&
-			lastEditAt === 0 &&
-			!docHasErrors &&
-			hybridSource.trim().length > 0 &&
-			leanStatus !== 'Disconnected' &&
-			leanStatus !== 'Error' &&
-			leanStatus !== 'Offline'
+	const statusSummary = $derived(
+		computeDocumentStatus({
+			leanDiagnostics,
+			leanViewDiagnostics,
+			leanStatus,
+			leanViewStatus,
+			structuredFromLean: hybrid.structuredFromLean,
+			inspection,
+			viewMode,
+			declCount: declBlocks.length,
+			hybridSource,
+			lastEditAt
+		})
 	);
-	const hybridWarningCount = $derived(leanDiagnostics.filter((d) => d.severity === 2).length);
-	const hasIncompleteProof = $derived(
-		(inspection?.declarations ?? []).some(
-			(d) => d.verification?.hasSorry || d.verification?.status === 'partial'
-		) || leanDiagnostics.some((d) => /sorry/i.test(d.message))
-	);
-	const docStatus = $derived(
-		docHasErrors
-			? 'Needs fix'
-			: disallowedAxiomList.length > 0
-				? `Disallowed axiom: ${disallowedAxiomList[0]}`
-				: hybridVerified
-					? 'Verified'
-					: hasIncompleteProof
-						? 'Incomplete'
-						: hybridWarningCount > 0
-							? 'Warnings'
-							: leanStatus === 'Done' || leanStatus === 'Ready'
-								? 'Ready'
-								: leanStatus
-	);
-
-	// Active toolbar status: ✓ Verified ONLY when the active view(s)' OWN content checked cleanly
-	const errorCount = $derived(
-		viewMode === 'document'
-			? hybridErrorCount
-			: viewMode === 'code'
-				? leanViewErrorCount
-				: hybridErrorCount + leanViewErrorCount
-	);
-	const hasErrors = $derived(
-		errorCount > 0 || (viewMode !== 'document' && leanViewStatus === 'error')
-	);
-	const toolbarStatus = $derived.by(() => {
-		if (hasErrors) return 'Needs fix';
-		if (viewMode === 'document') return docStatus;
-		if (viewMode === 'code') {
-			if (leanViewVerified) return 'Verified';
-			if (leanViewStatus === 'checking') return 'Checking…';
-			return declBlocks.length === 0 && (leanStatus === 'Done' || leanStatus === 'Ready')
-				? 'Ready'
-				: 'Unchecked';
-		}
-		// Split mode: require BOTH hybrid and generated Lean view to verify cleanly
-		if (hybridVerified && leanViewVerified) return 'Verified';
-		if (leanStatus === 'Checking…' || leanViewStatus === 'checking') return 'Checking…';
-		return declBlocks.length === 0 && (leanStatus === 'Done' || leanStatus === 'Ready')
-			? 'Ready'
-			: 'Unchecked';
-	});
+	const hybridErrorCount = $derived(statusSummary.hybridErrorCount);
+	const leanViewErrorCount = $derived(statusSummary.leanViewErrorCount);
+	const disallowedAxiomList = $derived(statusSummary.disallowedAxiomList);
+	const hybridVerified = $derived(statusSummary.hybridVerified);
+	const leanViewVerified = $derived(statusSummary.leanViewVerified);
+	const docHasErrors = $derived(statusSummary.docHasErrors);
+	const awaitingInitialInspection = $derived(statusSummary.awaitingInitialInspection);
+	const hybridWarningCount = $derived(statusSummary.hybridWarningCount);
+	const hasIncompleteProof = $derived(statusSummary.hasIncompleteProof);
+	const docStatus = $derived(statusSummary.docStatus);
+	const errorCount = $derived(statusSummary.errorCount);
+	const hasErrors = $derived(statusSummary.hasErrors);
+	const toolbarStatus = $derived(statusSummary.toolbarStatus);
 
 	// Build always-on preview metadata (per-step fold buttons + hover atoms) for Distill view
 	const previewMeta = $derived.by((): LivePreviewMeta => buildPreviewMeta(hybrid, englishProj, handleToggleExpand, handleToggleDetailExpand, handleResolveAtom));
@@ -638,7 +587,7 @@ open Distill Distill.English
 			hybrid.structuredFromLean &&
 			declBlocks.length > 0 &&
 			(leanStatus === 'Done' || leanStatus === 'Ready') &&
-			!leanText.includes('-- [translating]');
+			!declBlocks.some((d) => d.steps.some((st) => st.language === 'english' && st.leanLines === null));
 
 		clearTimeout(leanViewTimer);
 		if (!editorRef || !ready) {

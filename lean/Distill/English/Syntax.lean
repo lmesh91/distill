@@ -446,8 +446,13 @@ scoped syntax (name := dcSectionHeader)
    <|> atomic((&"It " <|> &"it ") &"remains " "to " (&"show " <|> &"prove " <|> &"establish ") (&"that ")?))
   distill_prop (distill_paren)* : distill_clause
 
+scoped syntax (name := dcSplitDirections)
+  (&"We " <|> &"we ") distill_adverb* (&"show " <|> &"prove " <|> &"establish " <|> &"check ")
+  (&"both " (&"directions" <|> &"direction")) : distill_clause
+
 scoped syntax (name := dcSplitGoal)
   (&"We " <|> &"we ") distill_adverb* (&"show " <|> &"prove " <|> &"establish " <|> &"check " <|> &"apply ")
+  notFollowedBy(&"both " (&"directions" <|> &"direction"))
   (atomic(term " and " term) <|> distill_phrase_word+) : distill_clause
 
 scoped syntax (name := dcApplyLocal)

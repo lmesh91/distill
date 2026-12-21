@@ -1,5 +1,5 @@
-import type { AtomInfo, TextPart } from '$lib/lean/client';
-import { findMathSpans, unicodeToLatex } from '$lib/editor/livePreview';
+import type { AtomInfo, TextPart } from '../lean/client.ts';
+import { findMathSpans, unicodeToLatex } from '../math/notationRegistry.ts';
 
 export type Segment =
 	| { kind: 'text'; text: string }

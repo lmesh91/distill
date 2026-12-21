@@ -40,13 +40,33 @@ def titleToDeclName (title : String) (preserveSingleCase : Bool := false) : Name
 def stmtPropToTerm (p : Syntax) : CommandElabM (TSyntax `term) :=
   liftTermElabM (distillPropToTerm p #[] (autoGeneralize := false))
 
+private partial def shortSyntaxTag? : Syntax → Option String
+  | .ident _ _ val _ => let s := val.eraseMacroScopes.toString; if !s.isEmpty && s.length <= 2 && s.toList.all Char.isAlphanum then some s else none
+  | .node _ _ #[a] => shortSyntaxTag? a
+  | .node _ _ #[.atom _ "(", inner, .atom _ ")"] => shortSyntaxTag? inner
+  | .node _ _ #[lhs, .atom _ _, rhs] => match shortSyntaxTag? lhs, shortSyntaxTag? rhs with | some a, some b => if (a ++ b).length <= 4 then some (a ++ b) else none | _, _ => none
+  | _ => none
+
+private partial def deriveHypBaseFromSyntax : Syntax → String
+  | .node _ _ #[a] => deriveHypBaseFromSyntax a
+  | .node _ _ #[.atom _ "(", inner, .atom _ ")"] => deriveHypBaseFromSyntax inner
+  | .node _ _ #[lhs, .atom _ _, rhs] => match shortSyntaxTag? lhs, shortSyntaxTag? rhs with | some a, some b => s!"h{a}{b}" | some a, none => s!"h{a}" | _, _ => "h"
+  | .node _ _ #[.atom _ "¬", inner] => (shortSyntaxTag? inner).map (s!"hn{·}") |>.getD "h"
+  | stx => (shortSyntaxTag? stx).map (s!"h{·}") |>.getD "h"
+
+private def freshHypName (base : String) (used : Array Name) : Name := Id.run do
+  let n0 := Name.mkSimple base
+  if base != "h" && !used.contains n0 then return n0
+  let mut idx := 1; while used.contains (Name.mkSimple s!"{base}{idx}") do idx := idx + 1
+  return Name.mkSimple s!"{base}{idx}"
+
 private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Bool := false) :
     CommandElabM (Array (TSyntax `Lean.Parser.Term.bracketedBinder) × Option (TSyntax `term)) := do
   let env ← getEnv
   let mut binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := #[]
   let mut needsElemType := false
   let mut conclusion? : Option (TSyntax `term) := none
-  let mut hypIdx : Nat := 1
+  let mut usedNames : Array Name := #[]
   let rec countLeadingTypeParams : Expr → Nat
     | .forallE _ dom body _ => if dom.isSort && !dom.isProp then 1 + countLeadingTypeParams body else 0
     | _ => 0
@@ -60,14 +80,26 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
         if typeParamArity entry.declName >= 1 then needsElemType := true
   if needsElemType then
     let alphaId := mkIdent `α
+    usedNames := usedNames.push `α
     binders := binders.push (← `(bracketedBinder| {$alphaId : Type _}))
   for line in lines do
     if line.isOfKind ``dsLetType then
       let ids := extractVarList line[1]
+      for id in ids do usedNames := usedNames.push id.getId
       let nounStr := extractTitlePhrase line[4]
-      if nounStr.toLower == "element" || nounStr.toLower == "elements" then
+      let nounLow := nounStr.toLower
+      if nounLow == "element" || nounLow == "elements" then
         let alphaId := mkIdent `α
         binders := binders.push (← if explicitBinders then `(bracketedBinder| ($ids* : $alphaId)) else `(bracketedBinder| {$ids* : $alphaId}))
+        continue
+      if nounLow == "natural number" || nounLow == "natural numbers" then
+        binders := binders.push (← `(bracketedBinder| ($ids* : Nat)))
+        continue
+      if nounLow == "integer" || nounLow == "integers" then
+        binders := binders.push (← `(bracketedBinder| ($ids* : Int)))
+        continue
+      if nounLow == "proposition" || nounLow == "propositions" then
+        binders := binders.push (← `(bracketedBinder| ($ids* : Prop)))
         continue
       let some entry := findByPhrase? env nounStr
         | throwErrorAt line[4] "unknown mathematical object type '{nounStr}' (register with @[distill_name])"
@@ -82,13 +114,15 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
       binders := binders.push (← if explicitBinders then `(bracketedBinder| ($ids* : $tyTerm)) else `(bracketedBinder| {$ids* : $tyTerm}))
     else if line.isOfKind ``dsLetTyped then
       let ids := extractVarList line[1]
+      for id in ids do usedNames := usedNames.push id.getId
       let ty : TSyntax `term := ⟨line[3]⟩
       binders := binders.push (← `(bracketedBinder| ($ids* : $ty)))
     else if line.isOfKind ``dsSuppose then
       for item in extractFactList line[2] do
-        let hId := mkIdent (Name.mkSimple s!"h{hypIdx}")
-        hypIdx := hypIdx + 1
         let itemTerm : TSyntax `term := ⟨unwrapChoice item⟩
+        let hNm := freshHypName (deriveHypBaseFromSyntax itemTerm.raw) usedNames
+        usedNames := usedNames.push hNm
+        let hId := mkIdent hNm
         binders := binders.push (← `(bracketedBinder| ($hId : $itemTerm)))
     else if line.isOfKind ``dsThen then
       conclusion? := some (← stmtPropToTerm line[1])

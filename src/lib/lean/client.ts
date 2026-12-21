@@ -1,4 +1,4 @@
-import { setActiveNotations, setActiveMathSpans, type NotationEntry, type MathSpan } from '$lib/editor/notationRegistry';
+import { setActiveNotations, setActiveMathSpans, type NotationEntry, type MathSpan } from '../math/notationRegistry.ts';
 export type { NotationEntry, MathSpan };
 
 export type Diagnostic = {
@@ -54,15 +54,9 @@ export type StepSourceMode = 'lean' | 'english' | 'mixed';
 
 export type LeanViewStatus = 'idle' | 'checking' | 'verified' | 'error';
 
-export type ImplicitDetail = {
-	kind: string;
-	summary: string;
-	leanTactic: string;
-	depth?: number;
-};
-
 export type InteractiveStep = {
 	origin?: 'authored' | 'generated';
+	folded?: boolean;
 	id: string;
 	anchorHash?: string;
 	kind: string;
@@ -75,7 +69,6 @@ export type InteractiveStep = {
 	sourceMode?: StepSourceMode;
 	englishSource?: string | null;
 	leanSource?: string | null;
-	implicitDetails: ImplicitDetail[];
 	children: InteractiveStep[];
 	hasExpansion: boolean;
 	admitted?: boolean;

@@ -241,7 +241,7 @@ test('Iter1 F2a: English projection preserves induction and cases child steps', 
 							leanSpans: [{ startLine: 1, startChar: 2, endLine: 3, endChar: 28 }],
 							sourceMode: 'lean',
 							origin: 'authored',
-							englishSource: 'We consider two cases.', originRelation: '1:1', nodeIds: [], implicitDetails: [], hasExpansion: true,
+							englishSource: 'We consider two cases.', originRelation: '1:1', nodeIds: [], hasExpansion: true,
 							children: [
 								{
 									id: 'step:t_cases:0.0',
@@ -250,7 +250,7 @@ test('Iter1 F2a: English projection preserves induction and cases child steps', 
 									leanSpans: [{ startLine: 2, startChar: 4, endLine: 2, endChar: 28 }],
 									sourceMode: 'lean',
 									origin: 'authored',
-									englishSource: 'First, we show that Q ∨ P.', originRelation: '1:1', nodeIds: [], implicitDetails: [], hasExpansion: true,
+									englishSource: 'First, we show that Q ∨ P.', originRelation: '1:1', nodeIds: [], hasExpansion: true,
 									children: [
 										{
 											id: 'step:t_cases:0.0.0',
@@ -259,7 +259,7 @@ test('Iter1 F2a: English projection preserves induction and cases child steps', 
 											leanSpans: [{ startLine: 2, startChar: 14, endLine: 2, endChar: 28 }],
 											sourceMode: 'lean',
 											origin: 'authored',
-											englishSource: 'Since P, Q ∨ P.', originRelation: '1:1', nodeIds: [], implicitDetails: [], children: [], hasExpansion: false
+											englishSource: 'Since P, Q ∨ P.', originRelation: '1:1', nodeIds: [], children: [], hasExpansion: false
 										}
 									]
 								}
@@ -336,9 +336,9 @@ test('Iter4 F8: appending a new theorem in Code view preserves authored English 
 				englishHeader: raw.split('\n').slice(3, 8).join('\n'),
 				leanHeader: 'theorem sub_inter : True := by',
 				steps: [
-					{ id: 's0', kind: 'intro', sourceMode: 'english', englishSource: 'Let x ∈ C.', leanSource: 'intro x hx', leanSpans: [{ startLine: 8, startChar: 2, endLine: 8, endChar: 12 }], children: [], implicitDetails: [] },
-					{ id: 's1', kind: 'have', sourceMode: 'english', englishSource: 'Similarly, because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset.', leanSource: 'have hB : x ∈ B := h2 x hx', leanSpans: [{ startLine: 9, startChar: 2, endLine: 9, endChar: 85 }], children: [], implicitDetails: [] },
-					{ id: 's2', kind: 'close', sourceMode: 'english', englishSource: 'Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection.', leanSource: 'exact ⟨hA, hB⟩', leanSpans: [{ startLine: 10, startChar: 2, endLine: 10, endChar: 69 }], children: [], implicitDetails: [] }
+					{ id: 's0', kind: 'intro', sourceMode: 'english', englishSource: 'Let x ∈ C.', leanSource: 'intro x hx', leanSpans: [{ startLine: 8, startChar: 2, endLine: 8, endChar: 12 }], children: [] },
+					{ id: 's1', kind: 'have', sourceMode: 'english', englishSource: 'Similarly, because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset.', leanSource: 'have hB : x ∈ B := h2 x hx', leanSpans: [{ startLine: 9, startChar: 2, endLine: 9, endChar: 85 }], children: [] },
+					{ id: 's2', kind: 'close', sourceMode: 'english', englishSource: 'Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection.', leanSource: 'exact ⟨hA, hB⟩', leanSpans: [{ startLine: 10, startChar: 2, endLine: 10, endChar: 69 }], children: [] }
 				]
 			}
 		]
@@ -381,9 +381,9 @@ test('Iter5 F5: error-free Lean step with trailing comment or bare bullet must n
 				bodySpan: { startLine: 1, startChar: 2, endLine: 4, endChar: 12 },
 				englishHeader: 'distill theorem t\n  Then P ∧ Q.',
 				steps: [
-					{ id: 's0', kind: 'split', sourceMode: 'lean', englishSource: 'We prove both parts.', leanSource: 'refine ⟨?_, ?_⟩', leanSpans: [{ startLine: 1, startChar: 2, endLine: 1, endChar: 17 }], children: [], implicitDetails: [] },
-					{ id: 's1', kind: 'close', sourceMode: 'lean', englishSource: 'Therefore, P.', leanSource: 'exact hp', leanSpans: [{ startLine: 3, startChar: 4, endLine: 3, endChar: 12 }], children: [], implicitDetails: [] },
-					{ id: 's2', kind: 'close', sourceMode: 'lean', englishSource: 'Therefore, Q.', leanSource: 'exact hq', leanSpans: [{ startLine: 4, startChar: 4, endLine: 4, endChar: 12 }], children: [], implicitDetails: [] }
+					{ id: 's0', kind: 'split', sourceMode: 'lean', englishSource: 'We prove both parts.', leanSource: 'refine ⟨?_, ?_⟩', leanSpans: [{ startLine: 1, startChar: 2, endLine: 1, endChar: 17 }], children: [] },
+					{ id: 's1', kind: 'close', sourceMode: 'lean', englishSource: 'Therefore, P.', leanSource: 'exact hp', leanSpans: [{ startLine: 3, startChar: 4, endLine: 3, endChar: 12 }], children: [] },
+					{ id: 's2', kind: 'close', sourceMode: 'lean', englishSource: 'Therefore, Q.', leanSource: 'exact hq', leanSpans: [{ startLine: 4, startChar: 4, endLine: 4, endChar: 12 }], children: [] }
 				]
 			}
 		]
@@ -474,10 +474,8 @@ test('S2 F3: parent have step with nested gap child is marked admitted', () => {
 								leanSource: 'sorry',
 								leanSpans: [{ startLine: 2, startChar: 4, endLine: 2, endChar: 9 }],
 								children: [],
-								implicitDetails: []
 							}
 						],
-						implicitDetails: []
 					},
 					{
 						id: 's1',
@@ -487,7 +485,6 @@ test('S2 F3: parent have step with nested gap child is marked admitted', () => {
 						leanSource: 'exact ⟨hp, hq⟩',
 						leanSpans: [{ startLine: 3, startChar: 2, endLine: 3, endChar: 16 }],
 						children: [],
-						implicitDetails: []
 					}
 				]
 			}
@@ -535,7 +532,6 @@ test('S2 F4: mixed Lean step inside English distill theorem preserves origin=lea
 						leanSource: 'exact ‹P›',
 						leanSpans: [{ startLine: 5, startChar: 2, endLine: 5, endChar: 11 }],
 						children: [],
-						implicitDetails: []
 					}
 				]
 			}

@@ -279,13 +279,13 @@
 	line-height: 1;
 }
 
-.english-editor .cm-editor .cm-tooltip:has(.cm-distill-hover-card) {
+.cm-tooltip:has(.cm-distill-hover-card) {
 	border: none;
 	background: transparent;
 	box-shadow: none;
 }
 
-.english-editor .cm-editor .cm-distill-hover-inline-code {
+.cm-distill-hover-inline-code {
 	font-family: var(--font-mono);
 	font-size: 0.84em;
 	padding: 1px 4px;
@@ -293,7 +293,7 @@
 	background-color: var(--color-surface-sunken);
 }
 
-.english-editor .cm-editor .cm-distill-hover-card {
+.cm-distill-hover-card {
 	pointer-events: none;
 	max-width: 380px;
 	padding: 10px 12px;
@@ -307,14 +307,14 @@
 	line-height: 1.45;
 }
 
-.english-editor .cm-editor .cm-distill-hover-header {
+.cm-distill-hover-header {
 	display: flex;
 	align-items: center;
 	gap: 6px;
 	margin-bottom: 4px;
 }
 
-.english-editor .cm-editor .cm-distill-hover-kind {
+.cm-distill-hover-kind {
 	font-family: var(--font-body);
 	font-size: 0.68rem;
 	font-weight: 700;
@@ -326,7 +326,7 @@
 	color: var(--color-brand, #2563eb);
 }
 
-.english-editor .cm-editor .cm-distill-hover-sig {
+.cm-distill-hover-sig {
 	margin: 4px 0;
 	padding: 5px 7px;
 	border-radius: 4px;
@@ -337,12 +337,12 @@
 	overflow-x: auto;
 }
 
-.english-editor .cm-editor .cm-distill-hover-summary {
+.cm-distill-hover-summary {
 	color: var(--color-text-muted);
 	font-size: 0.84rem;
 }
 
-.english-editor .cm-editor .cm-distill-hover-error {
+.cm-distill-hover-error {
 	color: var(--color-error, #dc2626);
 	font-family: var(--font-mono);
 	font-size: 0.78rem;

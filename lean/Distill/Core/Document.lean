@@ -220,16 +220,6 @@ structure GoalContext where
   englishSummary : RichText
   deriving Inhabited, Repr, FromJson, ToJson
 
-/-- Expandable implicit detail recorded inside Lean's `InfoTree` via `CustomInfo`
-whenever Distill automation performs an implicit step (unfolding a definition,
-introducing an implicit binder, applying extensionality, or closing via Lean tactics). -/
-structure ImplicitDetail where
-  kind : String
-  summary : String
-  leanTactic : String
-  depth : Nat := 0
-  deriving Inhabited, Repr, BEq, TypeName, FromJson, ToJson
-
 /-- Lean tactic syntax actually executed during elaboration of an English proof step,
 stored in Lean's `InfoTree` via `CustomInfo` so the Lean view is built by recording
 rather than post-hoc candidate search. -/
@@ -276,14 +266,14 @@ structure InteractiveStep where
   tactic? : Option String := none
   sourceMode : StepSourceMode := .lean
   origin : String := "authored"
+  folded : Bool := false
   englishSource? : Option String := none
   leanSource? : Option String := none
   children : Array InteractiveStep := #[]
   hasExpansion : Bool := false
-  implicitDetails : Array ImplicitDetail := #[]
   admitted : Bool := false
   verifiedGivenAdmitted : Array Nat := #[]
-  deriving Inhabited, Repr, FromJson, ToJson
+  deriving Inhabited, Repr, TypeName, FromJson, ToJson
 
 structure InteractiveDecl where
   id : String

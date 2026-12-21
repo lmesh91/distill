@@ -1,0 +1,92 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { computeDocumentStatus, type DocumentStatusInput } from './status.ts';
+import type { DocumentInspection } from '../lean/client.ts';
+
+function makeInspection(status: 'verified' | 'partial', hasSorry = false, disallowedAxioms: string[] = []): DocumentInspection {
+	return {
+		declarations: [
+			{
+				declName: 'foo',
+				role: 'theorem',
+				statement: [],
+				steps: [],
+				verification: {
+					status,
+					hasSorry,
+					disallowedAxioms,
+					}
+				
+			} as any
+		],
+		lines: [],
+		notations: [],
+		schemaVersion: 2,
+		semanticTokens: []
+	};
+}
+
+function baseInput(overrides: Partial<DocumentStatusInput> = {}): DocumentStatusInput {
+	return {
+		leanDiagnostics: [],
+		leanViewDiagnostics: [],
+		leanStatus: 'Ready',
+		leanViewStatus: 'verified',
+		structuredFromLean: true,
+		inspection: makeInspection('verified'),
+		viewMode: 'document',
+		declCount: 1,
+		hybridSource: 'theorem foo : True := by trivial',
+		lastEditAt: 1,
+		...overrides
+	};
+}
+
+test('computeDocumentStatus reports Verified when VerificationSummary is verified and 0 errors', () => {
+	const res = computeDocumentStatus(baseInput());
+	assert.equal(res.hybridVerified, true);
+	assert.equal(res.docStatus, 'Verified');
+	assert.equal(res.toolbarStatus, 'Verified');
+	assert.equal(res.hasIncompleteProof, false);
+});
+
+test('computeDocumentStatus detects Incomplete from VerificationSummary without matching diagnostic text', () => {
+	const res = computeDocumentStatus(
+		baseInput({
+			inspection: makeInspection('partial', true),
+			leanDiagnostics: []
+		})
+	);
+	assert.equal(res.hasIncompleteProof, true);
+	assert.equal(res.docStatus, 'Incomplete');
+	assert.equal(res.hybridVerified, false);
+
+	// A warning mentioning the word "sorry" in a comment or unrelated diagnostic does NOT trigger Incomplete
+	const falsePositive = computeDocumentStatus(
+		baseInput({
+			inspection: makeInspection('verified', false),
+			leanDiagnostics: [
+				{ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 5 } }, severity: 2, message: 'unused variable sorry_var' }
+			]
+		})
+	);
+	assert.equal(falsePositive.hasIncompleteProof, false);
+	assert.equal(falsePositive.docStatus, 'Verified');
+});
+
+test('computeDocumentStatus surfaces disallowed axioms and split-view verification', () => {
+	const ax = computeDocumentStatus(
+		baseInput({
+			inspection: makeInspection('partial', false, ['myCustomAxiom'])
+		})
+	);
+	assert.equal(ax.docStatus, 'Disallowed axiom: myCustomAxiom');
+
+	const split = computeDocumentStatus(
+		baseInput({
+			viewMode: 'split',
+			leanViewStatus: 'checking'
+		})
+	);
+	assert.equal(split.toolbarStatus, 'Checking…');
+});

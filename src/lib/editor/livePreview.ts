@@ -10,9 +10,9 @@ import {
 } from '@codemirror/view';
 import { Compartment, type Extension, RangeSetBuilder, StateEffect, StateField } from '@codemirror/state';
 import katex from 'katex';
-import { findMathSpans, getMathSpansForLine, unicodeToLatex, getNotationRegistryVersion } from './notationRegistry.ts';
+import { findMathSpans, getMathSpansForLine, unicodeToLatex, getNotationRegistryVersion } from '../math/notationRegistry.ts';
 export { findMathSpans, unicodeToLatex };
-import type { AtomInfo, TextPart } from '$lib/lean/client';
+import type { AtomInfo, TextPart } from '../lean/client.ts';
 import { findStepNode, type BlockDocument, type ProjectedView } from '../document/types.ts';
 
 /**
@@ -147,12 +147,13 @@ export function renderRichTooltipContent(text: string): DocumentFragment {
 }
 
 class KaTeXInlineWidget extends WidgetType {
+	readonly raw: string;
+	readonly latex?: string;
 	readonly version: number;
-	constructor(
-		readonly raw: string,
-		readonly latex?: string
-	) {
+	constructor(raw: string, latex?: string) {
 		super();
+		this.raw = raw;
+		this.latex = latex;
 		this.version = getNotationRegistryVersion();
 	}
 	eq(other: KaTeXInlineWidget): boolean {
@@ -195,7 +196,15 @@ function roleLabel(role?: string): { label: string; isDef: boolean } {
 }
 
 class TheoremHeaderWidget extends WidgetType {
-	constructor(readonly title: string, readonly role: string = 'theorem', readonly body?: string) { super(); }
+	readonly title: string;
+	readonly role: string;
+	readonly body?: string;
+	constructor(title: string, role = 'theorem', body?: string) {
+		super();
+		this.title = title;
+		this.role = role;
+		this.body = body;
+	}
 	eq(other: TheoremHeaderWidget): boolean { return other.title === this.title && other.role === this.role && other.body === this.body; }
 	toDOM(): HTMLElement {
 		const { label, isDef } = roleLabel(this.role);
@@ -218,8 +227,10 @@ class TheoremHeaderWidget extends WidgetType {
 }
 
 class RoleBadgeWidget extends WidgetType {
-	constructor(readonly role: string = 'theorem') {
+	readonly role: string;
+	constructor(role = 'theorem') {
 		super();
+		this.role = role;
 	}
 	eq(other: RoleBadgeWidget): boolean {
 		return other.role === this.role;
@@ -239,11 +250,12 @@ class RoleBadgeWidget extends WidgetType {
 }
 
 class NotationLineWidget extends WidgetType {
-	constructor(
-		readonly symbol: string,
-		readonly latex?: string
-	) {
+	readonly symbol: string;
+	readonly latex?: string;
+	constructor(symbol: string, latex?: string) {
 		super();
+		this.symbol = symbol;
+		this.latex = latex;
 	}
 	eq(other: NotationLineWidget): boolean {
 		return other.symbol === this.symbol && other.latex === this.latex;
@@ -291,8 +303,12 @@ class ProofHeadingWidget extends WidgetType {
 
 
 class AdmittedBadgeWidget extends WidgetType {
-	constructor(private readonly label: string = 'Admitted (sorry)', private readonly tip: string = 'This claim failed verification and was admitted as sorry so later steps could be checked.') {
+	private readonly label: string;
+	private readonly tip: string;
+	constructor(label = 'Admitted (sorry)', tip = 'This claim failed verification and was admitted as sorry so later steps could be checked.') {
 		super();
+		this.label = label;
+		this.tip = tip;
 	}
 	toDOM(): HTMLElement {
 		const span = document.createElement('span');
@@ -310,8 +326,10 @@ class AdmittedBadgeWidget extends WidgetType {
 }
 
 class DetailPrefixWidget extends WidgetType {
-	constructor(private readonly unavailable = false) {
+	private readonly unavailable: boolean;
+	constructor(unavailable = false) {
 		super();
+		this.unavailable = unavailable;
 	}
 	eq(other: DetailPrefixWidget): boolean {
 		return other.unavailable === this.unavailable;
@@ -333,13 +351,16 @@ class DetailPrefixWidget extends WidgetType {
 }
 
 class StepFoldWidget extends WidgetType {
-	constructor(
-		readonly stepId: string,
-		readonly expanded: boolean,
-		readonly count: number,
-		readonly onToggle?: (stepId: string) => void
-	) {
+	readonly stepId: string;
+	readonly expanded: boolean;
+	readonly count: number;
+	readonly onToggle?: (stepId: string) => void;
+	constructor(stepId: string, expanded: boolean, count: number, onToggle?: (stepId: string) => void) {
 		super();
+		this.stepId = stepId;
+		this.expanded = expanded;
+		this.count = count;
+		this.onToggle = onToggle;
 	}
 	eq(other: StepFoldWidget): boolean {
 		return (
@@ -484,6 +505,9 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 		if (trimmed === '') continue;
 		if (!role) {
 			builder.add(line.from, line.from, Decoration.line({ class: `cm-distill-preamble-comment${hlClass}` }));
+			if (!trimmed.startsWith('--') && !trimmed.startsWith('import ') && !trimmed.startsWith('open ')) {
+				addInlineMath(builder, view, line, line.from, undefined);
+			}
 			continue;
 		}
 		const hybridLine1 =
@@ -541,6 +565,7 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 				break;
 			case 'unresolved':
 				builder.add(line.from, line.from, Decoration.line({ class: `cm-distill-unresolved-line${hlClass}` }));
+				addInlineMath(builder, view, line, line.from, hybridLine1, stepMeta?.richText ?? meta.lineRichText?.get(zeroLine), stepMeta?.atoms);
 				break;
 			case 'detail': {
 				const indentLen = text.length - text.trimStart().length;
@@ -832,26 +857,7 @@ const distillAtomHoverExtension = hoverTooltip(
 				tokStart = hitSpan.from;
 				tokEnd = hitSpan.to;
 			}
-			if (!matched) {
-				let ws = offset;
-				let we = offset;
-				while (ws > 0 && /[A-Za-z0-9_'∈∉⊆⊂⊇∩∪∅⊞∖∀∃→↔∧∨¬≠≤≥×∘·λ\\]/.test(lineText[ws - 1])) ws--;
-				while (we < lineText.length && /[A-Za-z0-9_'∈∉⊆⊂⊇∩∪∅⊞∖∀∃→↔∧∨¬≠≤≥×∘·λ\\]/.test(lineText[we])) we++;
-				const hoveredWord = lineText.slice(ws, we).trim().toLowerCase();
-				const FILLER_WORDS = new Set([
-					'the', 'of', 'a', 'an', 'and', 'or', 'to', 'that', 'it', 'is', 'be', 'in',
-					'by', 'we', 'have', 'since', 'because', 'thus', 'therefore', 'hence', 'so',
-					'then', 'let', 'suppose', 'assume', 'show', 'suffices', 'for', 'if', 'as'
-				]);
-				if (hoveredWord && !FILLER_WORDS.has(hoveredWord)) {
-					matched =
-						atoms.find((a) => a.title.toLowerCase() === hoveredWord) ??
-						atoms.find((a) => (a.leanName?.split('.').pop() ?? '').toLowerCase() === hoveredWord) ??
-						atoms.find((a) => a.title.toLowerCase().split(/\s+/).includes(hoveredWord));
-					tokStart = ws;
-					tokEnd = we;
-				}
-			}
+
 		}
 		if (!matched) return null;
 		const resolveAtomCb = meta.onResolveAtom;
