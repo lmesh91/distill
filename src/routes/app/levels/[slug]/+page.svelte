@@ -15,27 +15,16 @@
 	import {
 		applyBlockOp,
 		createUnstructuredDocument,
-		getStepAtPath,
 		mapViewChangeToOp,
 		projectView,
 		reconcileInspection,
 		toggleStepExpanded,
 		type BlockDocument
 	} from '$lib/document/hybridDocument';
-	import {
-		extractAtomsFromRichText,
-		buildPreviewMeta,
-		type LivePreviewMeta
-	} from '$lib/editor/livePreview';
+	import { buildPreviewMeta, type LivePreviewMeta } from '$lib/editor/livePreview';
 	import { createProofChecker, type ProofCheckState } from '$lib/levels/proofCheck';
 	import { formatDuration, levelScore, type LevelScore } from '$lib/levels/score';
-	import type {
-		AtomInfo,
-		Diagnostic,
-		DocumentInspection,
-		GoalAtResult,
-		RpcSpan
-	} from '$lib/lean/client';
+	import type { Diagnostic, DocumentInspection, GoalAtResult, RpcSpan } from '$lib/lean/client';
 	import {
 		createAutosaver,
 		saveLevelCode,
@@ -75,27 +64,6 @@
 	const previewMeta = $derived.by((): LivePreviewMeta =>
 		buildPreviewMeta(hybrid, englishProj, handleToggleExpand)
 	);
-
-	const leanHoverAtomsByLine = $derived.by((): Map<number, AtomInfo[]> => {
-		const map = new Map<number, AtomInfo[]>();
-		for (let vl = 0; vl < leanProj.owners.length; vl++) {
-			const owner = leanProj.owners[vl];
-			const block = hybrid.blocks[owner.blockIdx];
-			if (!block || block.kind !== 'declaration') continue;
-			if (owner.kind === 'header' && block.statementRichText) {
-				map.set(vl, extractAtomsFromRichText(block.statementRichText));
-			} else if (
-				(owner.kind === 'step' || owner.kind === 'remark') &&
-				owner.stepPath
-			) {
-				const st = getStepAtPath(block.steps, owner.stepPath);
-				if (st?.richText) {
-					map.set(vl, extractAtomsFromRichText(st.richText));
-				}
-			}
-		}
-		return map;
-	});
 
 	const highlightedEnglishLines = $derived(
 		hoveredHybridLine !== null ? (englishProj.hybridToViewLines.get(hoveredHybridLine) ?? []) : []
@@ -381,7 +349,6 @@
 				bind:value={code}
 				lockedLines={data.lockedLines}
 				highlightedSpans={highlightedLeanSpans}
-				hoverAtomsByLine={leanHoverAtomsByLine}
 				onstatus={(nextStatus) => (status = nextStatus)}
 				ondiagnostics={(nextDiags) => {
 					leanDiagnostics = nextDiags;

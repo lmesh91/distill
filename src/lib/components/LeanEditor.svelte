@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { renderRichTooltipContent } from '$lib/editor/livePreview';
+	import '$lib/styles/editorDiagnostics.css';
 	import { onMount, type Snippet } from 'svelte';
 	import {
 		EditorSelection,
@@ -13,10 +13,8 @@
 		Decoration,
 		EditorView,
 		drawSelection,
-		hoverTooltip,
 		keymap,
 		lineNumbers,
-		type Tooltip,
 		type ViewUpdate
 	} from '@codemirror/view';
 	import type { ViewChange } from '$lib/document/hybridDocument';
@@ -62,7 +60,6 @@
 		onleanviewdiagnostics,
 		leanViewStatus,
 		leanViewDiagnostics,
-		hoverAtomsByLine = new Map<number, AtomInfo[]>(),
 		mappedDiagnostics,
 		initialLspSource,
 		highlightedSpans = [],
@@ -93,7 +90,6 @@
 		onleanviewdiagnostics?: (diagnostics: Diagnostic[]) => void;
 		leanViewStatus?: LeanViewStatus;
 		leanViewDiagnostics?: Diagnostic[];
-		hoverAtomsByLine?: Map<number, AtomInfo[]>;
 		mappedDiagnostics?: Diagnostic[];
 		/** Optional initial document sent to Lean LSP (defaults to `value`). */
 		initialLspSource?: string;
@@ -326,60 +322,6 @@
 							onhoverline?.(null);
 						}
 					})
-				),
-				hoverTooltip(
-					(edView, pos): Tooltip | null => {
-						const line = edView.state.doc.lineAt(pos);
-						const atoms = hoverAtomsByLine.get(line.number - 1) ?? [];
-						if (atoms.length === 0) return null;
-						const lineText = line.text;
-						const offset = pos - line.from;
-						let ws = offset;
-						let we = offset;
-						while (ws > 0 && /[A-Za-z0-9_'∈⊆∩∪∅\\]/.test(lineText[ws - 1])) ws--;
-						while (we < lineText.length && /[A-Za-z0-9_'∈⊆∩∪∅\\]/.test(lineText[we])) we++;
-						const word = lineText.slice(ws, we).trim().toLowerCase();
-						const matched =
-							atoms.find(
-								(a) =>
-									word &&
-									(a.title.toLowerCase().includes(word) ||
-										(a.leanName ?? '').toLowerCase().includes(word))
-							) ?? atoms.find((a) => word && (a.leanSignature ?? '').toLowerCase().includes(word));
-						if (!matched) return null;
-						return {
-							pos: line.from + ws,
-							end: line.from + Math.max(we, ws + 1),
-							above: true,
-							create() {
-								const dom = document.createElement('div');
-								dom.className = 'cm-distill-hover-card';
-								const hdr = document.createElement('div');
-								hdr.className = 'cm-distill-hover-header';
-								const badge = document.createElement('span');
-								badge.className = 'cm-distill-hover-kind';
-								badge.textContent = matched.kind;
-								const title = document.createElement('strong');
-								title.textContent = matched.title;
-								hdr.append(badge, title);
-								dom.appendChild(hdr);
-								if (matched.leanSignature) {
-									const sig = document.createElement('pre');
-									sig.className = 'cm-distill-hover-sig';
-									sig.textContent = matched.leanSignature;
-									dom.appendChild(sig);
-								}
-								if (matched.summary) {
-									const sum = document.createElement('div');
-									sum.className = 'cm-distill-hover-summary';
-									sum.appendChild(renderRichTooltipContent(matched.summary));
-									dom.appendChild(sum);
-								}
-								return { dom };
-							}
-						};
-					},
-					{ hoverTime: 180 }
 				),
 				...(onundo ? [] : [history()]),
 				drawSelection(),
@@ -751,26 +693,6 @@
 		background-color: var(--color-brand-soft);
 	}
 
-	/* VS Code-style wavy squiggles for inline Lean diagnostics */
-	.lean-editor :global(.cm-lean-squiggle) {
-		text-decoration-line: underline;
-		text-decoration-style: wavy;
-		text-underline-offset: 2px;
-		text-decoration-thickness: 1.5px;
-	}
-
-	.lean-editor :global(.cm-lean-squiggle-error) {
-		text-decoration-color: var(--color-error);
-	}
-
-	.lean-editor :global(.cm-lean-squiggle-warning) {
-		text-decoration-color: var(--color-warning);
-	}
-
-	.lean-editor :global(.cm-lean-squiggle-info) {
-		text-decoration-color: var(--color-brand);
-	}
-
 	/* Bidirectional span highlights & non-tactic semantic tokens */
 	.lean-editor :global(.cm-linked-span) {
 		background-color: var(--color-brand-soft);
@@ -784,87 +706,6 @@
 	.lean-editor :global(.cm-sem-sorry) {
 		color: var(--color-warning);
 		font-weight: var(--weight-bold);
-	}
-
-	/* Diagnostic hover tooltip (mounted on document.body via fixed tooltips) */
-	:global(.cm-tooltip.cm-tooltip-hover) {
-		z-index: 120;
-		border: var(--border-width) solid var(--color-border);
-		border-radius: var(--radius);
-		background: var(--color-surface);
-		color: var(--color-text);
-		box-shadow: var(--shadow-popover, 0 8px 24px rgba(0, 0, 0, 0.18));
-		max-width: min(460px, calc(100vw - 24px));
-		overflow: hidden;
-	}
-
-	:global(.cm-lean-diag-tooltip) {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
-		padding: var(--space-2) var(--space-3);
-		font-family: var(--font-body);
-		font-size: var(--text-xs);
-	}
-
-	:global(.cm-lean-diag-row) {
-		border-left: 3px solid var(--color-neutral);
-		padding-left: var(--space-2);
-	}
-
-	:global(.cm-lean-diag-row.cm-lean-diag-error) {
-		border-left-color: var(--color-error);
-	}
-
-	:global(.cm-lean-diag-row.cm-lean-diag-warning) {
-		border-left-color: var(--color-warning);
-	}
-
-	:global(.cm-lean-diag-row.cm-lean-diag-info) {
-		border-left-color: var(--color-brand);
-	}
-
-	:global(.cm-lean-diag-header) {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-		margin-bottom: 4px;
-		font-weight: var(--weight-bold);
-	}
-
-	:global(.cm-lean-diag-badge) {
-		padding: 1px 6px;
-		border-radius: 999px;
-		font-size: 0.68rem;
-		text-transform: uppercase;
-		letter-spacing: 0.04em;
-		background: var(--color-surface-sunken);
-	}
-
-	:global(.cm-lean-diag-error .cm-lean-diag-badge) {
-		background: var(--color-error-soft);
-		color: var(--color-error);
-	}
-
-	:global(.cm-lean-diag-warning .cm-lean-diag-badge) {
-		background: var(--color-warning-soft);
-		color: var(--color-warning);
-	}
-
-	:global(.cm-lean-diag-loc) {
-		color: var(--color-text-muted);
-		font-weight: normal;
-	}
-
-	:global(.cm-lean-diag-msg) {
-		margin: 0;
-		font-family: var(--font-mono);
-		font-size: var(--text-xs);
-		line-height: 1.45;
-		white-space: pre-wrap;
-		overflow-wrap: anywhere;
-		max-height: 14rem;
-		overflow-y: auto;
 	}
 
 	.editor-container {

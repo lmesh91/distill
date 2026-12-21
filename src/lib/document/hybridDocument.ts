@@ -11,15 +11,7 @@ export {
 	frameFallbackDecls,
 	type FallbackDeclFrame
 } from './serialize.ts';
-export {
-	reconcileInspection,
-	reconcileSteps,
-	sanitizeEnglishText,
-	type ReconcilableStep,
-	type ReconciledStep,
-	type StepUIState,
-	type ReconciliationResult
-} from './reconcile.ts';
+export { reconcileInspection, sanitizeEnglishText } from './reconcile.ts';
 export {
 	makeAuthoredStep,
 	projectView,

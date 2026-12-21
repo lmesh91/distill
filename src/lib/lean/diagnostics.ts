@@ -1,12 +1,6 @@
 import { StateEffect, StateField, type Extension, type Text } from '@codemirror/state';
-import {
-	Decoration,
-	EditorView,
-	hoverTooltip,
-	tooltips,
-	type DecorationSet,
-	type Tooltip
-} from '@codemirror/view';
+import { Decoration, EditorView, type DecorationSet } from '@codemirror/view';
+import { hoverCard, hoverProvider } from '../editor/hoverCard.ts';
 import type { Diagnostic } from './client';
 
 export interface ResolvedDiagnostic {
@@ -100,49 +94,43 @@ const diagnosticField = StateField.define<{
 	provide: (field) => EditorView.decorations.from(field, (s) => s.decorations)
 });
 
-const diagnosticHover = hoverTooltip(
-	(view, pos): Tooltip | null => {
-		const items = view.state.field(diagnosticField).resolved.filter((d) => {
-			if (d.to > d.from) return pos >= d.from && pos <= d.to;
-			return Math.abs(pos - d.from) <= 1;
-		});
-		if (items.length === 0) return null;
-		const first = items[0];
-		return {
-			pos: first.from,
-			end: first.to,
-			above: true,
-			create() {
-				const dom = document.createElement('div');
-				dom.className = 'cm-lean-diag-tooltip';
-				for (const item of items) {
-					const row = document.createElement('div');
-					row.className = `cm-lean-diag-row cm-lean-diag-${item.severity}`;
-					const header = document.createElement('div');
-					header.className = 'cm-lean-diag-header';
-					const badge = document.createElement('span');
-					badge.className = 'cm-lean-diag-badge';
-					badge.textContent = item.label;
-					const loc = document.createElement('span');
-					loc.className = 'cm-lean-diag-loc';
-					loc.textContent = `Line ${item.line + 1}, col ${item.character + 1}`;
-					header.append(badge, loc);
-					const msg = document.createElement('pre');
-					msg.className = 'cm-lean-diag-msg';
-					msg.textContent = item.message;
-					row.append(header, msg);
-					dom.append(row);
-				}
-				return { dom };
-			}
-		};
-	},
-	{ hoverTime: 160 }
+const SEVERITY_RANK = { error: 0, warning: 1, info: 2 } as const;
+
+function renderDiagnostic(item: ResolvedDiagnostic): HTMLElement {
+	const row = document.createElement('div');
+	row.className = `cm-lean-diag-row cm-lean-diag-${item.severity}`;
+	const header = document.createElement('div');
+	header.className = 'cm-lean-diag-header';
+	const badge = document.createElement('span');
+	badge.className = 'cm-lean-diag-badge';
+	badge.textContent = item.label;
+	const loc = document.createElement('span');
+	loc.className = 'cm-lean-diag-loc';
+	loc.textContent = `Line ${item.line + 1}, col ${item.character + 1}`;
+	header.append(badge, loc);
+	const msg = document.createElement('pre');
+	msg.className = 'cm-lean-diag-msg';
+	msg.textContent = item.message;
+	row.append(header, msg);
+	return row;
+}
+
+const diagnosticHover = hoverProvider.of((view, pos) =>
+	view.state
+		.field(diagnosticField)
+		.resolved.filter((d) =>
+			d.to > d.from ? pos >= d.from && pos <= d.to : Math.abs(pos - d.from) <= 1
+		)
+		.map((d) => ({
+			from: d.from,
+			to: d.to,
+			rank: SEVERITY_RANK[d.severity],
+			key: `${d.severity}:${d.message}`,
+			render: () => renderDiagnostic(d)
+		}))
 );
 
-/** CodeMirror 6 extension rendering VS Code-style wavy squiggles + hover tooltips for Lean diagnostics. */
+/** Wavy underlines for Lean diagnostics, explained in the shared hover card. */
 export function leanDiagnostics(): Extension {
-	const tooltipLayer =
-		typeof document !== 'undefined' ? tooltips({ position: 'fixed', parent: document.body }) : [];
-	return [tooltipLayer, diagnosticField, diagnosticHover];
+	return [diagnosticField, diagnosticHover, hoverCard];
 }

@@ -81,7 +81,11 @@ test('Property test: prose serialize -> parse is exact identity across 250 adver
 	for (const lines of fixedCases) {
 		const serialized = serializeProseBlock(lines);
 		const parsed = parseProseBlock(serialized);
-		assert.deepEqual(parsed, lines, `fixed case round-trip failed for ${JSON.stringify(lines)} -> ${JSON.stringify(serialized)}`);
+		assert.deepEqual(
+			parsed,
+			lines,
+			`fixed case round-trip failed for ${JSON.stringify(lines)} -> ${JSON.stringify(serialized)}`
+		);
 	}
 
 	for (let iter = 0; iter < 250; iter++) {
@@ -104,9 +108,16 @@ test('Property test: prose serialize -> parse is exact identity across 250 adver
 		const serialized = serializeProseBlock(lines);
 		// Verify serialized Lean doc-comment is balanced and never leaks an unescaped closing `-/` inside
 		assert.ok(serialized[0].startsWith('/-!'), `must open with /-!: ${JSON.stringify(serialized)}`);
-		assert.ok(serialized[serialized.length - 1].endsWith('-/'), `must close with -/: ${JSON.stringify(serialized)}`);
+		assert.ok(
+			serialized[serialized.length - 1].endsWith('-/'),
+			`must close with -/: ${JSON.stringify(serialized)}`
+		);
 		const parsed = parseProseBlock(serialized);
-		assert.deepEqual(parsed, lines, `iter ${iter} round-trip failed for ${JSON.stringify(lines)} -> ${JSON.stringify(serialized)}`);
+		assert.deepEqual(
+			parsed,
+			lines,
+			`iter ${iter} round-trip failed for ${JSON.stringify(lines)} -> ${JSON.stringify(serialized)}`
+		);
 	}
 });
 
@@ -114,7 +125,11 @@ function makeMultiBlockDoc(): BlockDocument {
 	return {
 		structuredFromLean: true,
 		blocks: [
-			{ id: 'pre_0', kind: 'prelude', rawLines: ['import Distill', 'open Distill Distill.English', ''] },
+			{
+				id: 'pre_0',
+				kind: 'prelude',
+				rawLines: ['import Distill', 'open Distill Distill.English', '']
+			},
 			{
 				id: 'prose_0',
 				kind: 'prose',
@@ -129,8 +144,20 @@ function makeMultiBlockDoc(): BlockDocument {
 				title: 'first theorem',
 				role: 'theorem',
 				headerLanguage: 'english',
-				rawHeaderLines: ['distill theorem first theorem', '  Let P : Prop.', '  Suppose that P.', '  Then P.', 'proof'],
-				englishHeaderLines: ['distill theorem first theorem', '  Let P : Prop.', '  Suppose that P.', '  Then P.', 'proof'],
+				rawHeaderLines: [
+					'distill theorem first theorem',
+					'  Let P : Prop.',
+					'  Suppose that P.',
+					'  Then P.',
+					'proof'
+				],
+				englishHeaderLines: [
+					'distill theorem first theorem',
+					'  Let P : Prop.',
+					'  Suppose that P.',
+					'  Then P.',
+					'proof'
+				],
 				leanHeaderLines: ['theorem thm_one (P : Prop) (h : P) : P := by'],
 				isTermProof: false,
 				steps: [
@@ -188,7 +215,13 @@ function makeMultiBlockDoc(): BlockDocument {
 				role: 'theorem',
 				headerLanguage: 'lean',
 				rawHeaderLines: ['theorem thm_two (Q : Prop) (hq : Q) : Q := by'],
-				englishHeaderLines: ['distill theorem second theorem', '  Let Q : Prop.', '  Suppose that Q.', '  Then Q.', 'proof'],
+				englishHeaderLines: [
+					'distill theorem second theorem',
+					'  Let Q : Prop.',
+					'  Suppose that Q.',
+					'  Then Q.',
+					'proof'
+				],
 				leanHeaderLines: ['theorem thm_two (Q : Prop) (hq : Q) : Q := by'],
 				isTermProof: false,
 				steps: [
@@ -233,7 +266,11 @@ test('Block operations touch only target block, preserve untouched blocks byte-i
 	const src1 = serializeBlocks(hist.present);
 	assert.ok(src1.includes('# Section 1 (Updated)'));
 	// Untouched decl_0 and decl_1 must be byte-identical
-	assert.ok(src1.includes('distill theorem first theorem\n  Let P : Prop.\n  Suppose that P.\n  Then P.\nproof\n  Remark: keep this hypothesis.\n  Therefore, P.'));
+	assert.ok(
+		src1.includes(
+			'distill theorem first theorem\n  Let P : Prop.\n  Suppose that P.\n  Then P.\nproof\n  Remark: keep this hypothesis.\n  Therefore, P.'
+		)
+	);
 	assert.ok(src1.includes('theorem thm_two (Q : Prop) (hq : Q) : Q := by\n  exact hq'));
 
 	// 2. Edit remark in Document view
@@ -250,7 +287,11 @@ test('Block operations touch only target block, preserve untouched blocks byte-i
 	assert.equal(op2?.op, 'replace_remark');
 	hist = pushBlockHistory(hist, applyBlockOp(hist.present, op2!));
 	assert.ok(serializeBlocks(hist.present).includes('  Remark: updated note.'));
-	assert.ok(serializeBlocks(hist.present).includes('theorem thm_two (Q : Prop) (hq : Q) : Q := by\n  exact hq'));
+	assert.ok(
+		serializeBlocks(hist.present).includes(
+			'theorem thm_two (Q : Prop) (hq : Q) : Q := by\n  exact hq'
+		)
+	);
 
 	// 3. Edit Lean step in Code view
 	const leanProj2 = projectView(hist.present, 'lean');
@@ -272,7 +313,10 @@ test('Block operations touch only target block, preserve untouched blocks byte-i
 	// 4. Promote generated detail to authored step (verify no `-- [detail]` prefix in projected view)
 	const expandedDoc = toggleStepExpanded(hist.present, 's_eng');
 	const engExp = projectView(expandedDoc, 'english');
-	assert.ok(!engExp.text.includes('-- [detail]'), 'detail line must not contain -- [detail] prefix');
+	assert.ok(
+		!engExp.text.includes('-- [detail]'),
+		'detail line must not contain -- [detail] prefix'
+	);
 	const detIdx = engExp.lines.findIndex((l) => l.includes('By assumption h, we have P.'));
 	assert.ok(detIdx >= 0, 'expanded detail line should appear in Document view');
 	const nextExp = [...engExp.lines];
@@ -294,12 +338,20 @@ test('Block operations touch only target block, preserve untouched blocks byte-i
 	const u2 = undoBlockHistory(u1)!;
 	assert.ok(serializeBlocks(u2.present).includes('  Remark: keep this hypothesis.'));
 	const u3 = undoBlockHistory(u2)!;
-	assert.equal(serializeBlocks(u3.present), initialSrc, '3 undos must restore initial source byte-for-byte');
+	assert.equal(
+		serializeBlocks(u3.present),
+		initialSrc,
+		'3 undos must restore initial source byte-for-byte'
+	);
 	const r1 = redoBlockHistory(u3)!;
 	assert.equal(serializeBlocks(r1.present), src1);
 	const r2 = redoBlockHistory(r1)!;
 	const r3 = redoBlockHistory(r2)!;
-	assert.equal(serializeBlocks(r3.present), src3, '3 redos must restore final source byte-for-byte');
+	assert.equal(
+		serializeBlocks(r3.present),
+		src3,
+		'3 redos must restore final source byte-for-byte'
+	);
 });
 
 test('Architecture guard: no regex classification of Lean source outside serialize.ts', () => {
@@ -347,13 +399,17 @@ test('Architecture guard: no regex classification of Lean source outside seriali
 	for (const file of allChecked) {
 		const content = fs.readFileSync(file, 'utf8');
 		for (const tok of forbiddenTokens) {
-			assert.ok(!content.includes(tok), `Forbidden legacy construct "${tok}" found in ${path.basename(file)}`);
+			assert.ok(
+				!content.includes(tok),
+				`Forbidden legacy construct "${tok}" found in ${path.basename(file)}`
+			);
 		}
 	}
 
 	// 3. Ensure livePreview.ts contains no Lean-keyword classification regexes (only Markdown/identifier regexes allowed)
 	const lpLines = fs.readFileSync(livePreviewPath, 'utf8').split('\n');
-	const leanClassifyRe = /(?:distill|theorem|lemma|inductive|structure|notation|Remark|Note|import|open|proof)/;
+	const leanClassifyRe =
+		/(?:distill|theorem|lemma|inductive|structure|notation|Remark|Note|import|open|proof)/;
 	for (let i = 0; i < lpLines.length; i++) {
 		const trimmed = lpLines[i].trim();
 		if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) continue;
@@ -378,14 +434,86 @@ test('replace_block_range preserves untouched step language and source byte-for-
 				role: 'theorem',
 				isTermProof: false,
 				headerLanguage: 'lean',
-				rawHeaderLines: ['theorem mix_ex {A B C : Set α} (hCA : C ⊆ A) (hCB : C ⊆ B) : C ⊆ A ∩ B := by'],
-				englishHeaderLines: ['distill theorem mix ex', '  Let A, B, and C be sets.', '  Suppose that C ⊆ A and C ⊆ B.', '  Then C ⊆ A ∩ B.', 'proof'],
-				leanHeaderLines: ['theorem mix_ex {A B C : Set α} (hCA : C ⊆ A) (hCB : C ⊆ B) : C ⊆ A ∩ B := by'],
+				rawHeaderLines: [
+					'theorem mix_ex {A B C : Set α} (hCA : C ⊆ A) (hCB : C ⊆ B) : C ⊆ A ∩ B := by'
+				],
+				englishHeaderLines: [
+					'distill theorem mix ex',
+					'  Let A, B, and C be sets.',
+					'  Suppose that C ⊆ A and C ⊆ B.',
+					'  Then C ⊆ A ∩ B.',
+					'proof'
+				],
+				leanHeaderLines: [
+					'theorem mix_ex {A B C : Set α} (hCA : C ⊆ A) (hCB : C ⊆ B) : C ⊆ A ∩ B := by'
+				],
 				steps: [
-					{ id: 's0', origin: 'authored', kind: 'intro', language: 'lean', status: 'verified', rawLines: ['  intro x hx'], indent: '  ', nestingDepth: 0, englishLines: ['  Let x ∈ C.'], leanLines: ['  intro x hx'], children: [], expanded: false, hasExpansion: false },
-					{ id: 's1', origin: 'authored', kind: 'have', language: 'lean', status: 'verified', rawLines: ['  have hA : x ∈ A := hCA x hx'], indent: '  ', nestingDepth: 0, englishLines: ['  Because C ⊆ A and x ∈ C, we have that x ∈ A by the definition of subset.'], leanLines: ['  have hA : x ∈ A := hCA x hx'], children: [], expanded: false, hasExpansion: false },
-					{ id: 's2', origin: 'authored', kind: 'have', language: 'english', status: 'verified', rawLines: ['  Because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset.'], indent: '  ', nestingDepth: 0, englishLines: ['  Because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset.'], leanLines: ['  have hB : x ∈ B := hCB x hx'], children: [], expanded: false, hasExpansion: false },
-					{ id: 's3', origin: 'authored', kind: 'close', language: 'lean', status: 'verified', rawLines: ['  exact ⟨hA, hB⟩'], indent: '  ', nestingDepth: 0, englishLines: ['  Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection.'], leanLines: ['  exact ⟨hA, hB⟩'], children: [], expanded: false, hasExpansion: false }
+					{
+						id: 's0',
+						origin: 'authored',
+						kind: 'intro',
+						language: 'lean',
+						status: 'verified',
+						rawLines: ['  intro x hx'],
+						indent: '  ',
+						nestingDepth: 0,
+						englishLines: ['  Let x ∈ C.'],
+						leanLines: ['  intro x hx'],
+						children: [],
+						expanded: false,
+						hasExpansion: false
+					},
+					{
+						id: 's1',
+						origin: 'authored',
+						kind: 'have',
+						language: 'lean',
+						status: 'verified',
+						rawLines: ['  have hA : x ∈ A := hCA x hx'],
+						indent: '  ',
+						nestingDepth: 0,
+						englishLines: [
+							'  Because C ⊆ A and x ∈ C, we have that x ∈ A by the definition of subset.'
+						],
+						leanLines: ['  have hA : x ∈ A := hCA x hx'],
+						children: [],
+						expanded: false,
+						hasExpansion: false
+					},
+					{
+						id: 's2',
+						origin: 'authored',
+						kind: 'have',
+						language: 'english',
+						status: 'verified',
+						rawLines: [
+							'  Because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset.'
+						],
+						indent: '  ',
+						nestingDepth: 0,
+						englishLines: [
+							'  Because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset.'
+						],
+						leanLines: ['  have hB : x ∈ B := hCB x hx'],
+						children: [],
+						expanded: false,
+						hasExpansion: false
+					},
+					{
+						id: 's3',
+						origin: 'authored',
+						kind: 'close',
+						language: 'lean',
+						status: 'verified',
+						rawLines: ['  exact ⟨hA, hB⟩'],
+						indent: '  ',
+						nestingDepth: 0,
+						englishLines: ['  Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection.'],
+						leanLines: ['  exact ⟨hA, hB⟩'],
+						children: [],
+						expanded: false,
+						hasExpansion: false
+					}
 				]
 			}
 		]
@@ -395,11 +523,54 @@ test('replace_block_range preserves untouched step language and source byte-for-
 	assert.ok(targetLine > 0);
 	const newLines = [...proj.lines];
 	newLines.splice(targetLine, 0, '  Remark: checking step preservation.');
-	const op = mapViewChangeToOp(doc, 'english', proj, { fromLine: targetLine, toLineExclusive: targetLine + 1, replacementLines: ['  Remark: checking step preservation.', proj.lines[targetLine]], fullText: newLines.join('\n') });
+	const op = mapViewChangeToOp(doc, 'english', proj, {
+		fromLine: targetLine,
+		toLineExclusive: targetLine + 1,
+		replacementLines: ['  Remark: checking step preservation.', proj.lines[targetLine]],
+		fullText: newLines.join('\n')
+	});
 	assert.ok(op, 'expected block op');
 	const next = applyBlockOp(doc, op);
 	const out = serializeBlocks(next);
 	assert.ok(out.includes('  intro x hx'), 'untouched Lean step 0 must stay byte-identical');
-	assert.ok(out.includes('  have hA : x ∈ A := hCA x hx'), 'untouched Lean step 1 must stay byte-identical');
-	assert.ok(out.includes('  exact ⟨hA, hB⟩'), 'untouched trailing Lean step must stay byte-identical');
+	assert.ok(
+		out.includes('  have hA : x ∈ A := hCA x hx'),
+		'untouched Lean step 1 must stay byte-identical'
+	);
+	assert.ok(
+		out.includes('  exact ⟨hA, hB⟩'),
+		'untouched trailing Lean step must stay byte-identical'
+	);
+});
+
+test('typing over the closing sorry of an unfinished proof adds a step and changes nothing else', () => {
+	const decl = {
+		id: 'd',
+		kind: 'declaration' as const,
+		declName: 't',
+		headerLanguage: 'english' as const,
+		rawHeaderLines: ['distill theorem t', '  Let P be a proposition.', '  Then P ∨ ¬P.', 'proof'],
+		englishHeaderLines: null,
+		leanHeaderLines: ['theorem t (P : Prop) : P ∨ ¬P := by'],
+		isTermProof: false,
+		endsUnfinished: true,
+		steps: []
+	};
+	const doc = { blocks: [decl], structuredFromLean: true };
+	const lean = projectView(doc, 'lean');
+	assert.deepEqual(lean.lines, ['theorem t (P : Prop) : P ∨ ¬P := by', '  sorry']);
+	assert.equal(serializeBlocks(doc).includes('sorry'), false);
+
+	const retype = (line: string) =>
+		mapViewChangeToOp(doc, 'lean', lean, {
+			fromLine: 1,
+			toLineExclusive: 2,
+			replacementLines: [line],
+			fullText: `${lean.lines[0]}\n${line}`,
+			oldLineCount: 2
+		});
+	assert.equal(retype(' '), null);
+	const next = applyBlockOp(doc, retype('  exact em P')!);
+	assert.deepEqual(projectView(next, 'lean').lines, [lean.lines[0], '  exact em P']);
+	assert.ok(serializeBlocks(next).endsWith('proof\n  exact em P'));
 });

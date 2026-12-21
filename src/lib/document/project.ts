@@ -65,6 +65,33 @@ const linesToAuthoredSteps = (
 			)
 		);
 
+/** The non-blank Lean lines of an authored step and everything under it, without indentation. */
+function leanTextOf(st: StepNode): string[] {
+	const own = st.language === 'lean' ? st.rawLines : (st.leanLines ?? []);
+	const lines = own.map((l) => l.trim()).filter((l) => l.length > 0);
+	if (st.language === 'english') return lines;
+	return [...lines, ...st.children.filter((c) => c.origin === 'authored').flatMap(leanTextOf)];
+}
+
+/**
+ * The Lean lines that open an English section with Lean steps inside it (`·`, `have h : P := by`),
+ * so the steps can be shown on their own lines and edited one at a time. Undefined when every step
+ * is English, or when Lean's block is more than an opener followed by its steps; the block is then
+ * shown and edited as a whole.
+ */
+function leanSectionOpener(st: StepNode, steps: StepNode[]): string[] | undefined {
+	if (!anyAuthoredStep(steps, (c) => c.language === 'lean')) return undefined;
+	const block = st.leanLines ?? [];
+	const inner = steps.flatMap(leanTextOf);
+	const split = block.length - inner.length;
+	if (inner.length === 0 || split < 0) return undefined;
+	const first = block[split].trim();
+	const isBullet = first === `· ${inner[0]}`;
+	const matches = inner.every((l, i) => (i === 0 && isBullet) || block[split + i].trim() === l);
+	if (!matches) return undefined;
+	return isBullet ? [...block.slice(0, split), `${st.indent}·`] : block.slice(0, split);
+}
+
 /** Project a `BlockDocument` into either the English (Document) or Lean (Code) view. */
 export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedView {
 	const lines: string[] = [];
@@ -153,13 +180,10 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 				const isUnresolved = st.status === 'error' || st.status === 'unresolved';
 				const ownerKind = st.kind === 'remark' ? 'remark' : 'step';
 
-				if (
-					view === 'lean' &&
-					st.language === 'english' &&
-					authoredKids.length > 0 &&
-					!anyAuthoredStep(st.children, (c) => c.language !== 'english') &&
-					st.leanLines?.length
-				) {
+				const isLeanSection =
+					view === 'lean' && st.language === 'english' && authoredKids.length > 0;
+				const opener = isLeanSection ? leanSectionOpener(st, authoredKids) : undefined;
+				if (isLeanSection && !opener && st.leanLines?.length) {
 					st.leanLines.forEach((l, li) => {
 						const hLine = Math.min(stSpan.start + li, Math.max(stSpan.start, stSpan.end - 1));
 						pushLine(l, {
@@ -184,12 +208,16 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 					st.language === view
 						? st.rawLines
 						: isUnresolved
-							? st.rawLines.length > 0 || authoredKids.length === 0 ? [unresLine] : []
+							? st.rawLines.length > 0 || authoredKids.length === 0
+								? [unresLine]
+								: []
 							: view === 'english'
 								? st.englishLines?.length
 									? st.englishLines
-									: st.rawLines.length ? [`${st.indent}⋯ ${snippet}`] : []
-								: (st.leanLines ?? st.rawLines);
+									: st.rawLines.length
+										? [`${st.indent}⋯ ${snippet}`]
+										: []
+								: (opener ?? st.leanLines ?? st.rawLines);
 
 				stepLines.forEach((l, li) => {
 					const hLine = Math.min(stSpan.start + li, Math.max(stSpan.start, stSpan.ownEnd - 1));
@@ -236,6 +264,11 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 				}
 			};
 			for (let si = 0; si < b.steps.length; si++) emitStep(b.steps[si], [si]);
+			// View-only: owned by no step, so it never reaches the stored source unless edited.
+			if (view === 'lean' && b.endsUnfinished) {
+				const last = Math.max(hStart, bSpan.end - 1);
+				pushOwned(['  sorry'], 'step', b.id, bi, last, last);
+			}
 		}
 	}
 	return { view, text: lines.join('\n'), lines, owners, viewToHybridLine, hybridToViewLines };
@@ -371,7 +404,11 @@ export function applyBlockOp(doc: BlockDocument, op: BlockOp): BlockDocument {
 					.filter((l) => l.length > 0 && !l.startsWith('Lean evidence:'))
 					.map((t) =>
 						makeAuthoredStep(
-							'exp', 'english', `${parent.indent}${t}`, parent.indent, parent.nestingDepth
+							'exp',
+							'english',
+							`${parent.indent}${t}`,
+							parent.indent,
+							parent.nestingDepth
 						)
 					);
 				if (promoted.length === 0) parent.expanded = false;
@@ -381,6 +418,9 @@ export function applyBlockOp(doc: BlockDocument, op: BlockOp): BlockDocument {
 			return mapDecl(op.blockId, (decl) => {
 				const list = resolveStepList(decl, op.parentPath);
 				if (list) list.splice(Math.max(0, Math.min(op.index, list.length)), 0, ...op.steps);
+				// New steps at the end take the place of the `sorry` shown there.
+				if (list === decl.steps && op.index >= decl.steps.length - op.steps.length)
+					decl.endsUnfinished = false;
 			});
 		case 'delete_steps':
 			return mapDecl(op.blockId, (decl) => {
@@ -396,11 +436,7 @@ export function applyBlockOp(doc: BlockDocument, op: BlockOp): BlockDocument {
 			if (list) list.splice(op.startIdx, op.deleteCount, ...op.steps);
 			if (op.parentPath?.length && op.steps.some((st) => st.language === 'english')) {
 				const parent = getStepAtPath(decl.steps, op.parentPath);
-				if (
-					parent?.kind === 'goal' &&
-					parent.language === 'lean' &&
-					parent.englishLines?.length
-				) {
+				if (parent?.kind === 'goal' && parent.language === 'lean' && parent.englishLines?.length) {
 					parent.language = 'english';
 					parent.rawLines = [...parent.englishLines];
 					parent.englishLines = null;
@@ -613,7 +649,14 @@ export function mapViewChangeToOp(
 		sliceOwnedRange(prevProj, newLines, deltaLines, fromLine, toLineExcl, pred);
 	const replaceRange = (first: number, last: number): BlockOp => {
 		const slice = reconstructRangePreservingUntouched(
-			doc, prevProj, newLines, deltaLines, fromLine, toLineExcl, first, last
+			doc,
+			prevProj,
+			newLines,
+			deltaLines,
+			fromLine,
+			toLineExcl,
+			first,
+			last
 		);
 		return {
 			op: 'replace_block_range',
@@ -712,6 +755,17 @@ export function mapViewChangeToOp(
 		};
 	}
 
+	// Typing over the closing `sorry` of an unfinished proof adds steps to it. Until there is
+	// something to add, the document is unchanged.
+	const isPlaceholder = (o: ViewLineOwner) =>
+		view === 'lean' && o.blockId === blockId && o.kind === 'step' && !o.stepPath;
+	if (target.endsUnfinished && touched.every(isPlaceholder)) {
+		const steps = linesToAuthoredSteps(sliceOwned(isPlaceholder).slice, 'ins', 'lean');
+		return steps.length > 0
+			? { op: 'insert_steps', blockId, index: target.steps.length, steps }
+			: null;
+	}
+
 	const isStepOwner = (o: ViewLineOwner) =>
 		o.blockId === blockId && (o.kind === 'step' || o.kind === 'remark');
 	const stepOwners = touched.filter((o) => isStepOwner(o) && o.stepPath !== undefined);
@@ -790,14 +844,13 @@ export function mapViewChangeToOp(
 	}
 
 	const isLastInDecl =
-		sEnd >= prevProj.owners.length || prevProj.owners[sEnd].blockId !== blockId;
+		sEnd >= prevProj.owners.length ||
+		prevProj.owners[sEnd].blockId !== blockId ||
+		(isStepOwner(prevProj.owners[sEnd]) && !prevProj.owners[sEnd].stepPath);
 
 	// If a column-0 declaration/prose line was pasted in the middle of a declaration,
 	// route through replace_block_range while preserving untouched steps before and after.
-	if (
-		!isLastInDecl &&
-		editedSlice.some((l) => l.length > 0 && leadingWhitespace(l).length === 0)
-	) {
+	if (!isLastInDecl && editedSlice.some((l) => l.length > 0 && leadingWhitespace(l).length === 0)) {
 		return replaceRange(touched[0].blockIdx, touched[0].blockIdx);
 	}
 

@@ -249,8 +249,7 @@ export function reduceEditorState(state: EditorState, event: EditorEvent): Edito
 				state.diagnostics
 			);
 			const nextPhase: EditorPhase = hasFatalDiagnostic(state.diagnostics) ? 'error' : 'ready';
-			const acceptedVersion =
-				typeof event.version === 'number' ? event.version : state.docVersion;
+			const acceptedVersion = typeof event.version === 'number' ? event.version : state.docVersion;
 			return {
 				...state,
 				phase: nextPhase,
@@ -283,7 +282,11 @@ export function reduceEditorState(state: EditorState, event: EditorEvent): Edito
 			let nextPhase = state.phase;
 			if (state.phase === 'ready' && hasFatalDiagnostic(event.diagnostics)) {
 				nextPhase = 'error';
-			} else if (state.phase === 'error' && !hasFatalDiagnostic(event.diagnostics) && !state.firstPaint) {
+			} else if (
+				state.phase === 'error' &&
+				!hasFatalDiagnostic(event.diagnostics) &&
+				!state.firstPaint
+			) {
 				nextPhase = 'ready';
 			}
 			return {

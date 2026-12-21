@@ -8,6 +8,8 @@
  * rendering and reverse `latexToUnicode` conversion.
  */
 
+import type { AtomInfo, TextPart } from '../lean/client.ts';
+
 export type NotationEntry = {
 	declName: string;
 	symbol: string;
@@ -25,6 +27,8 @@ export type MathSpan = {
 	endCol: number;
 	raw: string;
 	latex: string;
+	/** Symbols and variables in the formula, as indices into the inspection's `symbolAtoms`. */
+	symbols?: Array<{ symbol: string; atom: number }>;
 };
 
 /**
@@ -68,6 +72,7 @@ const BOOTSTRAP_NOTATIONS: NotationEntry[] = [
 
 let activeNotations: NotationEntry[] = BOOTSTRAP_NOTATIONS;
 let activeMathSpansByLine = new Map<number, MathSpan[]>();
+let activeSymbolAtoms: AtomInfo[] = [];
 let hasLeanInspection = false;
 let registryVersion = 0;
 
@@ -83,7 +88,11 @@ export function setActiveNotations(entries: NotationEntry[] | null | undefined):
 }
 
 /** Store Lean-reported math spans for the current document so live preview avoids heuristic parsing. */
-export function setActiveMathSpans(spans: MathSpan[] | null | undefined): void {
+export function setActiveMathSpans(
+	spans: MathSpan[] | null | undefined,
+	symbolAtoms: AtomInfo[] = []
+): void {
+	activeSymbolAtoms = symbolAtoms;
 	const next = new Map<number, MathSpan[]>();
 	if (spans !== null && spans !== undefined) {
 		hasLeanInspection = true;
@@ -103,6 +112,33 @@ export function setActiveMathSpans(spans: MathSpan[] | null | undefined): void {
 	}
 	activeMathSpansByLine = next;
 	registryVersion++;
+}
+
+export const getActiveNotations = (): NotationEntry[] => activeNotations;
+
+/**
+ * What each symbol and variable means at a 1-based line, looking no further than its own
+ * declaration (`firstLine`..`lastLine`). Nearer lines win, so a rebound name is explained correctly.
+ */
+export function symbolMeanings(
+	line: number,
+	firstLine: number,
+	lastLine: number
+): Map<string, AtomInfo> {
+	const meanings = new Map<string, AtomInfo>();
+	const reach = Math.max(line - firstLine, lastLine - line, 0);
+	for (let d = 0; d <= reach; d++) {
+		for (const l of d === 0 ? [line] : [line - d, line + d]) {
+			if (l < firstLine || l > lastLine) continue;
+			for (const span of activeMathSpansByLine.get(l) ?? []) {
+				for (const { symbol, atom } of span.symbols ?? []) {
+					const info = activeSymbolAtoms[atom];
+					if (info && !meanings.has(symbol)) meanings.set(symbol, info);
+				}
+			}
+		}
+	}
+	return meanings;
 }
 
 /** Monotonic counter incremented whenever active notations or math spans change. */
@@ -255,8 +291,8 @@ export function findMathSpans(
 		.map(escapeRegex)
 		.join('|');
 	const baseAtom = constAlt
-		? `(?:\\{[^{}]*\\}|${constAlt}|[A-Za-z0-9_']+(?:\\.[A-Za-z0-9_']+)*)`
-		: `(?:\\{[^{}]*\\}|[A-Za-z0-9_']+(?:\\.[A-Za-z0-9_']+)*)`;
+		? `(?:\\{[^{}]*\\}|${constAlt}|[A-Za-z0-9_'₀-₉]+(?:\\.[A-Za-z0-9_'₀-₉]+)*)`
+		: `(?:\\{[^{}]*\\}|[A-Za-z0-9_'₀-₉]+(?:\\.[A-Za-z0-9_'₀-₉]+)*)`;
 	const prefPrefix = prefAlt ? `(?:(?:${prefAlt})\\s*)?` : '';
 	// Support 1 level of parenthesized subexpressions like `A ∩ (A ∪ B) = A` or `(A ∩ B) ∪ (A ∩ C)`
 	const parenAtom = `\\(${prefPrefix}${baseAtom}(?:\\s*(?:${opAlt})\\s*${prefPrefix}${baseAtom})*\\)`;
@@ -288,29 +324,28 @@ export function findMathSpans(
  * `mathSpans` exist, Lean is the sole authoritative source for math rendering.
  */
 function findBoundedIndex(text: string, needle: string, start: number): number {
-	const needL = /^[A-Za-z0-9_]/.test(needle);
-	const needR = /[A-Za-z0-9_]$/.test(needle);
+	const needL = /^[A-Za-z0-9_₀-₉]/.test(needle);
+	const needR = /[A-Za-z0-9_₀-₉]$/.test(needle);
 	let pos = start;
 	while (pos <= text.length - needle.length) {
 		const idx = text.indexOf(needle, pos);
 		if (idx < 0) return -1;
-		const okL = !needL || idx === 0 || !/[A-Za-z0-9_']/.test(text[idx - 1]);
+		const okL = !needL || idx === 0 || !/[A-Za-z0-9_'₀-₉]/.test(text[idx - 1]);
 		const okR =
 			!needR ||
 			idx + needle.length >= text.length ||
-			!/[A-Za-z0-9_']/.test(text[idx + needle.length]);
+			!/[A-Za-z0-9_'₀-₉]/.test(text[idx + needle.length]);
 		if (okL && okR) return idx;
 		pos = idx + 1;
 	}
 	return -1;
 }
 
-function collectRichTextMathStrings(parts: any[], out: string[]) {
+function collectRichTextMathStrings(parts: TextPart[], out: string[]) {
 	for (const p of parts) {
-		if (!p) continue;
-		if (p.kind === 'math' && typeof p.text === 'string' && p.text.trim()) {
+		if (p.kind === 'math' && p.text.trim()) {
 			out.push(p.text.trim());
-		} else if (p.kind === 'atom' && Array.isArray(p.children)) {
+		} else if (p.kind === 'atom') {
 			collectRichTextMathStrings(p.children, out);
 		}
 	}
@@ -321,7 +356,7 @@ export function getMathSpansForLine(
 	line1Based: number,
 	lineText: string,
 	hybridLine1Based?: number,
-	richText?: any[]
+	richText?: TextPart[]
 ): Array<{ from: number; to: number; raw: string; latex?: string }> {
 	if (line1Based < 1 && (hybridLine1Based === undefined || hybridLine1Based < 1)) {
 		return [];
@@ -333,64 +368,42 @@ export function getMathSpansForLine(
 		(hybridLine1Based !== undefined ? activeMathSpansByLine.get(hybridLine1Based) : undefined) ??
 		activeMathSpansByLine.get(line1Based);
 
+	const isPlaceholder = (text?: string) => /\bsorry(?:Ax)?\b/.test(text ?? '');
+	const usable = (leanSpans ?? []).filter(
+		(sp) => sp.raw.trim() && !isPlaceholder(sp.raw) && !isPlaceholder(sp.latex)
+	);
 	const verified: Array<{ from: number; to: number; raw: string; latex?: string }> = [];
-	if (leanSpans && leanSpans.length > 0) {
-		let searchFrom = 0;
-		for (const sp of leanSpans) {
-			const rawTrim = sp.raw.trim();
-			if (!rawTrim || /\bsorry(?:Ax)?\b/.test(rawTrim) || /\bsorry(?:Ax)?\b/.test(sp.latex ?? ''))
-				continue;
-			let from = -1;
-			let to = -1;
-			if (
-				sp.startCol >= 0 &&
-				sp.endCol <= lineText.length &&
-				lineText.slice(sp.startCol, sp.endCol) === sp.raw
-			) {
-				from = sp.startCol;
-				to = sp.endCol;
-				searchFrom = sp.endCol;
-			} else {
-				const idx = findBoundedIndex(lineText, sp.raw, searchFrom);
-				if (idx >= 0) {
-					from = idx;
-					to = idx + sp.raw.length;
-					searchFrom = to;
-				}
-			}
-			if (from >= 0 && !verified.some((v) => v.from < to && from < v.to)) {
-				verified.push({ from, to, raw: sp.raw, latex: sp.latex });
-			}
-		}
-	}
-	// Also use Lean-provided RichText .math spans (for informalized Lean steps, statements, and details)
-	if (richText && richText.length > 0) {
-		const mathStrs: string[] = [];
-		collectRichTextMathStrings(richText, mathStrs);
-		mathStrs.sort((a, b) => b.length - a.length);
-		for (const raw of mathStrs) {
-			if (!raw || /\bsorry(?:Ax)?\b/.test(raw)) continue;
-			let pos = 0;
-			while (pos < lineText.length) {
-				const idx = findBoundedIndex(lineText, raw, pos);
-				if (idx < 0) break;
-				const from = idx,
-					to = idx + raw.length;
-				if (!verified.some((v) => v.from < to && from < v.to)) {
-					verified.push({ from, to, raw });
-					break;
-				}
-				pos = to;
-			}
-		}
-	}
+	const isFree = (from: number, to: number) => !verified.some((v) => v.from < to && from < v.to);
+	/** Claim the first free occurrence of `raw` at or after `start`, returning where it ends. */
+	const claim = (raw: string, latex?: string, start = 0): number | null => {
+		let from = findBoundedIndex(lineText, raw, start);
+		while (from >= 0 && !isFree(from, from + raw.length))
+			from = findBoundedIndex(lineText, raw, from + raw.length);
+		if (from < 0) return null;
+		verified.push({ from, to: from + raw.length, raw, latex });
+		return from + raw.length;
+	};
+
+	// Spans still at the exact position Lean reported.
+	const moved = usable.filter((sp) => {
+		if (lineText.slice(sp.startCol, sp.endCol) !== sp.raw) return true;
+		if (isFree(sp.startCol, sp.endCol))
+			verified.push({ from: sp.startCol, to: sp.endCol, raw: sp.raw, latex: sp.latex });
+		return false;
+	});
+	// Whole formulas from the informalized text, longest first, before any of their variables.
+	const mathStrs: string[] = [];
+	if (richText) collectRichTextMathStrings(richText, mathStrs);
+	mathStrs.sort((a, b) => b.length - a.length);
+	for (const raw of mathStrs)
+		if (!isPlaceholder(raw)) claim(raw, usable.find((sp) => sp.raw === raw)?.latex);
+	// Spans that shifted because the line is being edited.
+	let searchFrom = 0;
+	for (const sp of moved) searchFrom = claim(sp.raw, sp.latex, searchFrom) ?? searchFrom;
 
 	// Live fallback for unfinished or newly typed math not yet covered by Lean's mathSpans
 	for (const sp of findMathSpans(lineText)) {
-		if (/\bsorry(?:Ax)?\b/.test(sp.raw)) continue;
-		if (!verified.some((v) => v.from < sp.to && sp.from < v.to)) {
-			verified.push(sp);
-		}
+		if (!isPlaceholder(sp.raw) && isFree(sp.from, sp.to)) verified.push(sp);
 	}
 	verified.sort((a, b) => a.from - b.from);
 	return verified;

@@ -2,8 +2,6 @@ import {
 	Decoration,
 	type DecorationSet,
 	EditorView,
-	hoverTooltip,
-	type Tooltip,
 	ViewPlugin,
 	type ViewUpdate,
 	WidgetType
@@ -38,7 +36,6 @@ import {
  *   and `proof` as an italic `Proof.` divider.
  * - Inline KaTeX math with cursor-reveal (editing any formula reveals raw Unicode).
  * - Always-on per-step fold/expand disclosure (`▸` / `▾`) for automatic details (folded by default).
- * - Always-on hover tooltips for definitions, theorems, hypotheses, and symbols.
  * - Bidirectional line hover highlighting (used in Split mode and Levels).
  */
 
@@ -91,6 +88,8 @@ export interface LivePreviewMeta {
 	onToggleExpand?: (stepId: string) => void;
 	/** Callback when user clicks a nested detail's fold/expand button. */
 	onToggleDetailExpand?: (stepId: string, detailId: string) => void;
+	/** Block line ranges (0-based hybrid lines) that symbol hovers may take meanings from. */
+	blockLines?: Map<number, [first: number, last: number]>;
 	/** Optional live `Distill.resolveAtom` RPC callback for enriching hover tooltips. */
 	onResolveAtom?: (atom: AtomInfo) => Promise<AtomInfo | null>;
 }
@@ -98,7 +97,7 @@ export interface LivePreviewMeta {
 export const setPreviewMetaEffect = StateEffect.define<LivePreviewMeta>();
 export const setHighlightLinesEffect = StateEffect.define<number[]>();
 
-const previewMetaField = StateField.define<LivePreviewMeta>({
+export const previewMetaField = StateField.define<LivePreviewMeta>({
 	create: () => ({ lineSteps: new Map(), statementAtoms: new Map() }),
 	update(value, tr) {
 		for (const e of tr.effects) {
@@ -117,46 +116,6 @@ const highlightLinesField = StateField.define<number[]>({
 		return value;
 	}
 });
-
-/** Render markdown inline code (`...`) and inline KaTeX ($...$) safely into a DOM fragment for hover cards. */
-export function renderRichTooltipContent(text: string): DocumentFragment {
-	const frag = document.createDocumentFragment();
-	const tokenRe = /(\$[^$]+\$|`[^`]+`)/g;
-	let lastIdx = 0;
-	let m: RegExpExecArray | null;
-	while ((m = tokenRe.exec(text)) !== null) {
-		if (m.index > lastIdx) {
-			frag.appendChild(document.createTextNode(text.slice(lastIdx, m.index)));
-		}
-		const tok = m[0];
-		const isMath = tok.startsWith('$') && tok.endsWith('$');
-		const inner = tok.slice(1, -1);
-		const isQuotedMath =
-			!isMath && inner.startsWith('$') && inner.endsWith('$') && inner.length > 2;
-		if (isMath || isQuotedMath) {
-			const span = document.createElement('span');
-			span.className = 'cm-distill-katex';
-			const rawMath = isMath ? inner : inner.slice(1, -1);
-			const tex = /\\[a-zA-Z]+/.test(rawMath) ? rawMath : unicodeToLatex(rawMath);
-			try {
-				katex.render(tex, span, { throwOnError: false, displayMode: false, strict: false });
-			} catch {
-				span.textContent = rawMath;
-			}
-			frag.appendChild(span);
-		} else if (tok.startsWith('`') && tok.endsWith('`')) {
-			const code = document.createElement('code');
-			code.className = 'cm-distill-hover-inline-code';
-			code.textContent = inner;
-			frag.appendChild(code);
-		}
-		lastIdx = m.index + tok.length;
-	}
-	if (lastIdx < text.length) {
-		frag.appendChild(document.createTextNode(text.slice(lastIdx)));
-	}
-	return frag;
-}
 
 class KaTeXInlineWidget extends WidgetType {
 	readonly raw: string;
@@ -836,6 +795,15 @@ export function buildPreviewMeta(
 	const statementAtoms = new Map<number, AtomInfo[]>();
 	const lineRichText = new Map<number, TextPart[]>();
 	const lines = proj.lines;
+	const rangeOfBlock = new Map<number, [number, number]>();
+	for (const { blockIdx, hybridLine } of proj.owners) {
+		const range = rangeOfBlock.get(blockIdx);
+		if (!range) rangeOfBlock.set(blockIdx, [hybridLine, hybridLine]);
+		else {
+			range[0] = Math.min(range[0], hybridLine);
+			range[1] = Math.max(range[1], hybridLine);
+		}
+	}
 
 	for (let vl = 0; vl < proj.owners.length; vl++) {
 		const owner = proj.owners[vl];
@@ -963,6 +931,7 @@ export function buildPreviewMeta(
 		lineSteps,
 		statementAtoms,
 		lineRichText,
+		blockLines: new Map(proj.owners.map((o, vl) => [vl, rangeOfBlock.get(o.blockIdx)!])),
 		onToggleExpand,
 		onToggleDetailExpand,
 		onResolveAtom
@@ -984,124 +953,6 @@ export function extractAtomsFromRichText(parts?: TextPart[]): AtomInfo[] {
 	walk(parts);
 	return out;
 }
-
-/** Always-on hover tooltip extension for definitions, theorems, hypotheses, and symbols in Distill view. */
-const distillAtomHoverExtension = hoverTooltip(
-	(view, pos): Tooltip | null => {
-		const line = view.state.doc.lineAt(pos);
-		const zeroLine = line.number - 1;
-		const meta = view.state.field(previewMetaField);
-		const stepMeta = meta.lineSteps.get(zeroLine);
-		const stmtAtoms = meta.statementAtoms.get(zeroLine) ?? [];
-		const atoms = [...(stepMeta?.atoms ?? []), ...stmtAtoms];
-		if (atoms.length === 0) return null;
-		const lineText = line.text;
-		const offset = pos - line.from;
-		const lowerLine = lineText.toLowerCase();
-		// Token-level matching: check exact atom phrase/symbol occurrences containing `offset` first
-		let matched: AtomInfo | undefined;
-		let tokStart = offset;
-		let tokEnd = offset;
-		const candidates: Array<{ atom: AtomInfo; from: number; to: number; score: number }> = [];
-		for (const a of atoms) {
-			const probes = [a.title, a.leanName?.split('.').pop() ?? ''].filter(
-				(s) => s.trim().length > 0
-			);
-			for (const rawProbe of probes) {
-				const probe = rawProbe.trim().toLowerCase();
-				let idx = lowerLine.indexOf(probe);
-				while (idx >= 0) {
-					const end = idx + probe.length;
-					const leftOk = idx === 0 || !/[a-z0-9_]/i.test(lineText[idx - 1]);
-					const rightOk = end >= lineText.length || !/[a-z0-9_]/i.test(lineText[end]);
-					if (leftOk && rightOk && offset >= idx && offset <= end) {
-						candidates.push({ atom: a, from: idx, to: end, score: probe.length });
-					}
-					idx = lowerLine.indexOf(probe, idx + 1);
-				}
-			}
-		}
-		if (candidates.length > 0) {
-			candidates.sort((a, b) => b.score - a.score);
-			matched = candidates[0].atom;
-			tokStart = candidates[0].from;
-			tokEnd = candidates[0].to;
-		} else {
-			// KaTeX widget & math symbol fallback: when hovering a KaTeX span, pos may land at its boundary
-			const hybridLine1 =
-				meta.viewToHybridLine?.[zeroLine] !== undefined
-					? meta.viewToHybridLine[zeroLine] + 1
-					: line.number;
-			const mSpans = getMathSpansForLine(
-				line.number,
-				lineText,
-				hybridLine1,
-				stepMeta?.richText ?? meta.lineRichText?.get(zeroLine)
-			);
-			const hitSpan = mSpans.find((sp) => offset >= sp.from && offset <= sp.to);
-			if (hitSpan) {
-				const rawSpan = hitSpan.raw;
-				matched =
-					atoms.find((a) => a.title === rawSpan || (a.leanSignature ?? '').includes(rawSpan)) ??
-					atoms.find((a) => rawSpan.includes(a.title) && a.title.length >= 1) ??
-					atoms.find(
-						(a) => a.kind === 'hypothesis' || a.kind === 'variable' || a.kind === 'definition'
-					);
-				tokStart = hitSpan.from;
-				tokEnd = hitSpan.to;
-			}
-		}
-		if (!matched) return null;
-		const resolveAtomCb = meta.onResolveAtom;
-		return {
-			pos: line.from + tokStart,
-			end: line.from + Math.max(tokEnd, tokStart + 1),
-			above: false,
-			create() {
-				const dom = document.createElement('div');
-				dom.className = 'cm-distill-hover-card';
-				if (matched) {
-					const renderAtomBody = (atom: AtomInfo) => {
-						const existing = dom.querySelector('.cm-distill-hover-atom-body');
-						if (existing) existing.remove();
-						const body = document.createElement('div');
-						body.className = 'cm-distill-hover-atom-body';
-						const hdr = document.createElement('div');
-						hdr.className = 'cm-distill-hover-header';
-						const badge = document.createElement('span');
-						badge.className = `cm-distill-hover-kind kind-${atom.kind}`;
-						badge.textContent = atom.kind;
-						const title = document.createElement('strong');
-						title.textContent = atom.title;
-						hdr.append(badge, title);
-						body.appendChild(hdr);
-						if (atom.leanSignature) {
-							const sig = document.createElement('pre');
-							sig.className = 'cm-distill-hover-sig';
-							sig.textContent = atom.leanSignature;
-							body.appendChild(sig);
-						}
-						if (atom.summary) {
-							const sum = document.createElement('div');
-							sum.className = 'cm-distill-hover-summary';
-							sum.appendChild(renderRichTooltipContent(atom.summary));
-							body.appendChild(sum);
-						}
-						dom.appendChild(body);
-					};
-					renderAtomBody(matched);
-					if (matched.leanName && resolveAtomCb) {
-						void resolveAtomCb(matched).then((enriched) => {
-							if (enriched && dom.isConnected) renderAtomBody(enriched);
-						});
-					}
-				}
-				return { dom };
-			}
-		};
-	},
-	{ hoverTime: 180 }
-);
 
 const livePreviewPlugin = ViewPlugin.fromClass(
 	class {
@@ -1140,12 +991,6 @@ export const livePreviewCompartment = new Compartment();
 /** CodeMirror 6 extension rendering inline KaTeX/math live-preview widgets while keeping raw source editable. */
 export function livePreviewExtension(enabled = true): Extension {
 	return enabled
-		? [
-				previewMetaField,
-				highlightLinesField,
-				livePreviewPlugin,
-				distillAtomHoverExtension,
-				livePreviewTheme
-			]
+		? [previewMetaField, highlightLinesField, livePreviewPlugin, livePreviewTheme]
 		: [previewMetaField, highlightLinesField];
 }

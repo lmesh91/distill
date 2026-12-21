@@ -99,6 +99,7 @@ export type InteractiveDecl = {
 	bodySpan?: RpcSpan | null;
 	headerOrigin?: StepSourceMode;
 	isTermProof?: boolean;
+	endsUnfinished?: boolean;
 	statement?: TextPart[] | null;
 	englishHeader?: string | null;
 	leanHeader?: string | null;
@@ -122,6 +123,7 @@ export type DocumentInspection = {
 	lines: LineTranslation[];
 	notations?: NotationEntry[];
 	mathSpans?: MathSpan[];
+	symbolAtoms?: AtomInfo[];
 };
 
 export type HypContext = {
@@ -225,6 +227,7 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 	// Lean sends session ids as strings because they don't fit in a JavaScript number.
 	let sessionId: string | undefined;
 	let keepAlive: ReturnType<typeof setInterval> | undefined;
+	let diagnostics: Diagnostic[] = [];
 	let checkedVersion = 0;
 	const pending = new Map<
 		number,
@@ -259,7 +262,14 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 			pendingLeanViewText = nextLeanText;
 			return;
 		}
-		if (leanViewOpened && leanViewCode === nextLeanText) return;
+		if (leanViewOpened && leanViewCode === nextLeanText) {
+			// Already checked, but the page may have reset its state since: report the result again.
+			if (leanViewCheckedVersion === leanViewVersion) {
+				callbacks.onleanviewdiagnostics?.(leanViewDiags);
+				inspectLeanViewAfterCheck();
+			}
+			return;
+		}
 		leanViewCode = nextLeanText;
 		leanViewDiags = [];
 		callbacks.onleanviewdiagnostics?.([]);
@@ -415,7 +425,7 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 						callbacks.ontranslation?.(null);
 					} else {
 						const inspection = stripOptionKeys<DocumentInspection>(result);
-						setActiveMathSpans(inspection.mathSpans ?? []);
+						setActiveMathSpans(inspection.mathSpans ?? [], inspection.symbolAtoms ?? []);
 						if (inspection?.notations) setActiveNotations(inspection.notations);
 						callbacks.oninspection?.(inspection, requestedVersion);
 						callbacks.ontranslation?.(inspection.lines);
@@ -486,7 +496,8 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 			socket.send(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: null }));
 		} else if (message.method === 'textDocument/publishDiagnostics') {
 			if (message.params.uri === uri && message.params.version === version) {
-				callbacks.ondiagnostics(message.params.diagnostics);
+				diagnostics = message.params.diagnostics ?? [];
+				callbacks.ondiagnostics(diagnostics);
 			} else if (message.params.uri === leanViewUri && message.params.version === leanViewVersion) {
 				leanViewDiags = message.params.diagnostics ?? [];
 				callbacks.onleanviewdiagnostics?.(leanViewDiags);
@@ -513,11 +524,21 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 
 	return {
 		update(nextCode: string): number {
-			if (disposed || nextCode === code) return version;
+			if (disposed) return version;
+			if (nextCode === code) {
+				// Already checked, but the page may have reset its state since (e.g. the same document
+				// was loaded again): report the result again rather than leaving it waiting.
+				if (checkedVersion === version) {
+					callbacks.ondiagnostics(diagnostics);
+					syncAfterCheck();
+				}
+				return version;
+			}
 			code = nextCode;
 			atomCache.clear();
 			expansionCache.clear();
-			callbacks.ondiagnostics([]);
+			diagnostics = [];
+			callbacks.ondiagnostics(diagnostics);
 			if (!opened || socket.readyState !== WebSocket.OPEN) return version;
 			callbacks.onstatus('Checking…');
 			send('textDocument/didChange', {

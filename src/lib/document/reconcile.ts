@@ -288,12 +288,14 @@ export function reconcileInspection(
 
 		// Lean's headerSpan/bodySpan/span are authoritative for declaration framing.
 		let headerEnd = iDecl.headerSpan
-			? (isNonProof
+			? isNonProof
 				? Math.max(iDecl.headerSpan.endLine, iDecl.span.endLine)
-				: iDecl.headerSpan.endLine)
+				: iDecl.headerSpan.endLine
 			: iDecl.bodySpan
 				? Math.max(declStart, iDecl.bodySpan.startLine - 1)
-				: isNonProof ? iDecl.span.endLine : iDecl.span.startLine;
+				: isNonProof
+					? iDecl.span.endLine
+					: iDecl.span.startLine;
 		if (isTermProof && !iDecl.bodySpan && iDecl.span.endLine > declStart) {
 			headerEnd = (hybridLines[declStart] ?? '').trimEnd().endsWith(':=')
 				? declStart
@@ -352,7 +354,10 @@ export function reconcileInspection(
 					kind: rawSteps[0]?.kind ?? 'step',
 					language: 'lean',
 					status: deriveStepStatus(
-						errMsg, false, rawSteps.some((it) => Boolean(it.admitted)), vga
+						errMsg,
+						false,
+						rawSteps.some((it) => Boolean(it.admitted)),
+						vga
 					),
 					rawLines,
 					indent,
@@ -454,15 +459,13 @@ export function reconcileInspection(
 						let leanLines: string[] | null = null;
 						let englishLines: string[] | null = null;
 						if (language === 'english') {
-							const ls = g.items
-								.map((m) => m.leanSource)
-								.filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
-							leanLines =
-								ls.length > 0
-									? ls.flatMap((x) => x.split('\n').map((l) => `  ${l.trim()}`))
-									: !hasErr
-										? []
-										: null;
+							const lines = g.items
+								.flatMap((m) => (m.leanSource?.trim() ? m.leanSource.split('\n') : []))
+								.map((l) => `${displayIndent}${l.trimEnd()}`);
+							// An English step written on a bullet line opens the matching Lean `·` block.
+							if (lines.length > 0 && rawLines[0]?.trimStart().startsWith('·'))
+								lines[0] = `${rawIndent}· ${lines[0].trimStart()}`;
+							leanLines = lines.length > 0 ? lines : hasErr ? null : [];
 						} else if (!hasErr) {
 							const eng = formatIndentedEnglish(g.items, displayIndent, true);
 							if (eng.length > 0) englishLines = eng;
@@ -532,7 +535,10 @@ export function reconcileInspection(
 									nestingDepth: prev?.nestingDepth ?? depth,
 									errorMessage: errMsg,
 									hybridSpan: {
-										startLine: cursor, startChar: 0, endLine: cursor, endChar: lineText.length
+										startLine: cursor,
+										startChar: 0,
+										endLine: cursor,
+										endChar: lineText.length
 									}
 								})
 							);
@@ -557,6 +563,7 @@ export function reconcileInspection(
 			englishHeaderLines,
 			leanHeaderLines,
 			isTermProof,
+			endsUnfinished: Boolean(iDecl.endsUnfinished),
 			attachedNotations: iDecl.attachedNotations,
 			statementRichText: iDecl.statement ?? undefined,
 			inlineTermEnglishLines,
@@ -568,133 +575,4 @@ export function reconcileInspection(
 	}
 
 	return { blocks, structuredFromLean: true };
-}
-
-export interface ReconcilableStep {
-	id: string;
-	anchorHash?: string;
-	goalFingerprint?: string;
-	parentGoalAnchor?: string;
-	kind: string;
-	sourceText?: string;
-}
-
-export interface ReconciledStep<T extends ReconcilableStep> {
-	stableId: string;
-	step: T;
-	matchKind: 'exact' | 'edited' | 'inserted';
-}
-
-export interface StepUIState {
-	expanded: Set<string>;
-	selectedId: string | null;
-}
-
-export interface ReconciliationResult<T extends ReconcilableStep> {
-	steps: ReconciledStep<T>[];
-	uiState: StepUIState;
-	nextCounter: number;
-}
-
-const exactKey = (s: ReconcilableStep) =>
-	`${s.parentGoalAnchor ?? ''}|${s.kind}|${s.anchorHash ?? ''}`;
-
-function tokenizeStep(text?: string): Set<string> {
-	const out = new Set<string>();
-	if (!text) return out;
-	let start = -1;
-	for (let i = 0; i <= text.length; i++) {
-		const sep = i === text.length || text[i] <= ' ' || '.,;:()[]{}<>'.includes(text[i]);
-		if (sep) {
-			if (start >= 0 && i > start) out.add(text.slice(start, i).toLowerCase());
-			start = -1;
-		} else if (start < 0) start = i;
-	}
-	return out;
-}
-
-function editSimilarity(prev: ReconcilableStep, next: ReconcilableStep): number {
-	if (prev.kind !== next.kind || (prev.parentGoalAnchor ?? '') !== (next.parentGoalAnchor ?? ''))
-		return 0;
-	let score = 0;
-	if (prev.goalFingerprint && next.goalFingerprint && prev.goalFingerprint === next.goalFingerprint)
-		score += 2.0;
-	const a = tokenizeStep(prev.sourceText);
-	const b = tokenizeStep(next.sourceText);
-	if (a.size > 0 && b.size > 0) {
-		let inter = 0;
-		for (const tok of a) if (b.has(tok)) inter++;
-		const j = inter / (a.size + b.size - inter);
-		if (j >= 0.35) score += 2.0 * j;
-	}
-	return score;
-}
-
-/** Reconcile newly inspected steps against existing `StepNode`s, preserving stable IDs, fold state, and authored sources. */
-export function reconcileSteps<T extends ReconcilableStep>(
-	declName: string,
-	prev: ReconciledStep<T>[],
-	next: T[],
-	uiState: StepUIState = { expanded: new Set(), selectedId: null },
-	startCounter = 1
-): ReconciliationResult<T> {
-	let counter = startCounter;
-	const usedPrev = new Set<number>();
-	const result: Array<ReconciledStep<T> | null> = new Array(next.length).fill(null);
-
-	const exactBuckets = new Map<string, number[]>();
-	prev.forEach((p, idx) => {
-		if (!p.step.anchorHash) return;
-		const k = exactKey(p.step);
-		const arr = exactBuckets.get(k) ?? [];
-		arr.push(idx);
-		exactBuckets.set(k, arr);
-	});
-	next.forEach((n, ni) => {
-		if (!n.anchorHash) return;
-		const bucket = exactBuckets.get(exactKey(n));
-		const pi = bucket?.find((idx) => !usedPrev.has(idx));
-		if (pi !== undefined) {
-			usedPrev.add(pi);
-			result[ni] = { stableId: prev[pi].stableId, step: n, matchKind: 'exact' };
-		}
-	});
-
-	for (let ni = 0; ni < next.length; ni++) {
-		if (result[ni]) continue;
-		let bestPi = -1;
-		let bestScore = 0;
-		for (let pi = 0; pi < prev.length; pi++) {
-			if (usedPrev.has(pi)) continue;
-			const sc = editSimilarity(prev[pi].step, next[ni]);
-			if (sc > bestScore) {
-				bestScore = sc;
-				bestPi = pi;
-			}
-		}
-		if (bestPi >= 0 && bestScore >= 1.0) {
-			usedPrev.add(bestPi);
-			result[ni] = { stableId: prev[bestPi].stableId, step: next[ni], matchKind: 'edited' };
-		} else {
-			result[ni] = {
-				stableId: `step:${declName}:r${counter++}`,
-				step: next[ni],
-				matchKind: 'inserted'
-			};
-		}
-	}
-
-	const steps = result as ReconciledStep<T>[];
-	const surviving = new Set(steps.map((s) => s.stableId));
-	const expanded = new Set<string>();
-	for (const id of uiState.expanded) if (surviving.has(id)) expanded.add(id);
-	return {
-		steps,
-		uiState: {
-			expanded,
-			selectedId:
-				uiState.selectedId && surviving.has(uiState.selectedId) ? uiState.selectedId : null
-		},
-		nextCounter: counter
-	};
 }

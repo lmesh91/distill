@@ -43,9 +43,7 @@
 
 	let start = { left: 0, right: 0, workspace: 0 };
 
-	const goalCollapsed = $derived(
-		leftWidth !== undefined ? leftWidth === 0 : langMode === 'both'
-	);
+	const goalCollapsed = $derived(leftWidth !== undefined ? leftWidth === 0 : langMode === 'both');
 
 	const columns = $derived(
 		[

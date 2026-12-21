@@ -1,9 +1,14 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- fixtures are partial inspections */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { computeDocumentStatus, type DocumentStatusInput } from './status.ts';
 import type { DocumentInspection } from '../lean/client.ts';
 
-function makeInspection(status: 'verified' | 'partial', hasSorry = false, disallowedAxioms: string[] = []): DocumentInspection {
+function makeInspection(
+	status: 'verified' | 'partial',
+	hasSorry = false,
+	disallowedAxioms: string[] = []
+): DocumentInspection {
 	return {
 		declarations: [
 			{
@@ -14,9 +19,8 @@ function makeInspection(status: 'verified' | 'partial', hasSorry = false, disall
 				verification: {
 					status,
 					hasSorry,
-					disallowedAxioms,
-					}
-				
+					disallowedAxioms
+				}
 			} as any
 		],
 		lines: [],
@@ -34,6 +38,7 @@ function baseInput(overrides: Partial<DocumentStatusInput> = {}): DocumentStatus
 		leanViewStatus: 'verified',
 		structuredFromLean: true,
 		inspection: makeInspection('verified'),
+		inspectionIsCurrent: true,
 		viewMode: 'document',
 		declCount: 1,
 		hybridSource: 'theorem foo : True := by trivial',
@@ -66,7 +71,11 @@ test('computeDocumentStatus detects Incomplete from VerificationSummary without 
 		baseInput({
 			inspection: makeInspection('verified', false),
 			leanDiagnostics: [
-				{ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 5 } }, severity: 2, message: 'unused variable sorry_var' }
+				{
+					range: { start: { line: 0, character: 0 }, end: { line: 0, character: 5 } },
+					severity: 2,
+					message: 'unused variable sorry_var'
+				}
 			]
 		})
 	);
@@ -89,4 +98,21 @@ test('computeDocumentStatus surfaces disallowed axioms and split-view verificati
 		})
 	);
 	assert.equal(split.toolbarStatus, 'Checking…');
+});
+
+test('computeDocumentStatus never reports Verified from an inspection of earlier text', () => {
+	for (const viewMode of ['document', 'code', 'split'] as const) {
+		const res = computeDocumentStatus(baseInput({ inspectionIsCurrent: false, viewMode }));
+		assert.equal(res.toolbarStatus, 'Checking…', viewMode);
+		assert.equal(res.hybridVerified || res.leanViewVerified, false, viewMode);
+	}
+});
+
+test('computeDocumentStatus reports an unfinished proof as Incomplete in every view', () => {
+	for (const viewMode of ['document', 'code', 'split'] as const) {
+		const res = computeDocumentStatus(
+			baseInput({ inspection: makeInspection('partial', true), leanViewStatus: 'idle', viewMode })
+		);
+		assert.equal(res.toolbarStatus, 'Incomplete', viewMode);
+	}
 });

@@ -62,7 +62,9 @@ test('simple registry symbol mapping and latexToUnicode preserve $-safety and La
 	assert.equal(unicodeToLatex('A △ B'), 'A \\triangle B');
 	assert.equal(latexToUnicode('A \\triangle B'), 'A △ B');
 	assert.equal(
-		unicodeToLatex('a ‡ b', [{ declName: 'd', symbol: '‡', latex: '$$', fixity: 'infix', precedence: 50 }]),
+		unicodeToLatex('a ‡ b', [
+			{ declName: 'd', symbol: '‡', latex: '$$', fixity: 'infix', precedence: 50 }
+		]),
 		'a $$ b'
 	);
 	assert.equal(
@@ -74,11 +76,15 @@ test('simple registry symbol mapping and latexToUnicode preserve $-safety and La
 		'a \\in b \\cap \\mathbb{C}'
 	);
 	assert.equal(
-		latexToUnicode('a \\dollar b', [{ declName: 'dollar', symbol: '$&', latex: '\\dollar', fixity: 'infix', precedence: 50 }]),
+		latexToUnicode('a \\dollar b', [
+			{ declName: 'dollar', symbol: '$&', latex: '\\dollar', fixity: 'infix', precedence: 50 }
+		]),
 		'a $& b'
 	);
 	assert.equal(
-		latexToUnicode('a \\; b', [{ declName: 'sp', symbol: '·', latex: '\\;', fixity: 'infix', precedence: 50 }]),
+		latexToUnicode('a \\; b', [
+			{ declName: 'sp', symbol: '·', latex: '\\;', fixity: 'infix', precedence: 50 }
+		]),
 		'a · b'
 	);
 });
@@ -97,7 +103,11 @@ test('getMathSpansForLine enforces 1-based line lookup for 0-based Lean MathSpan
 			latex: 'a \\boxplus b = b \\boxplus a'
 		}
 	]);
-	assert.equal(getMathSpansForLine(0, line).length, 0, '0-based lookup must not match Lean startLine=0');
+	assert.equal(
+		getMathSpansForLine(0, line).length,
+		0,
+		'0-based lookup must not match Lean startLine=0'
+	);
 	const hit = getMathSpansForLine(1, line);
 	assert.equal(hit.length, 1, '1-based lookup line=1 must match Lean startLine=0');
 	assert.equal(hit[0].latex, 'a \\boxplus b = b \\boxplus a');
@@ -107,6 +117,12 @@ test('getMathSpansForLine enforces 1-based line lookup for 0-based Lean MathSpan
 test('livePreview falls back to local notation math spans while typing an unfinished sentence', () => {
 	const line = '  Because C ⊆ A and x ∈ C, we have ';
 	const spans = getMathSpansForLine(1, line);
-	assert.ok(spans.some((sp) => sp.raw.includes('C ⊆ A')), `expected C ⊆ A span, got ${JSON.stringify(spans)}`);
-	assert.ok(spans.some((sp) => sp.raw.includes('x ∈ C')), `expected x ∈ C span, got ${JSON.stringify(spans)}`);
+	assert.ok(
+		spans.some((sp) => sp.raw.includes('C ⊆ A')),
+		`expected C ⊆ A span, got ${JSON.stringify(spans)}`
+	);
+	assert.ok(
+		spans.some((sp) => sp.raw.includes('x ∈ C')),
+		`expected x ∈ C span, got ${JSON.stringify(spans)}`
+	);
 });

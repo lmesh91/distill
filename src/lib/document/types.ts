@@ -93,6 +93,8 @@ export interface DeclBlock {
 	englishHeaderLines: string[] | null;
 	leanHeaderLines: string[] | null;
 	isTermProof: boolean;
+	/** English proof with goals still open at the end: the Lean view closes it with `sorry`. */
+	endsUnfinished?: boolean;
 	attachedNotations?: NotationEntry[];
 	statementRichText?: TextPart[];
 	inlineTermEnglishLines?: string[];

@@ -10,6 +10,8 @@ export interface DocumentStatusInput {
 	leanViewStatus: LeanViewStatus;
 	structuredFromLean: boolean;
 	inspection: DocumentInspection | null;
+	/** Whether `inspection` describes the text now in the editor, not an earlier version of it. */
+	inspectionIsCurrent: boolean;
 	viewMode: ViewMode;
 	declCount: number;
 	hybridSource: string;
@@ -45,6 +47,7 @@ export function computeDocumentStatus(input: DocumentStatusInput): DocumentStatu
 		leanViewStatus,
 		structuredFromLean,
 		inspection,
+		inspectionIsCurrent,
 		viewMode,
 		declCount,
 		hybridSource,
@@ -59,6 +62,7 @@ export function computeDocumentStatus(input: DocumentStatusInput): DocumentStatu
 	const disallowedAxiomList = declarations.flatMap((d) => d.verification?.disallowedAxioms ?? []);
 
 	const hybridVerified =
+		inspectionIsCurrent &&
 		hybridErrorCount === 0 &&
 		(leanStatus === 'Done' || leanStatus === 'Ready') &&
 		structuredFromLean &&
@@ -66,7 +70,10 @@ export function computeDocumentStatus(input: DocumentStatusInput): DocumentStatu
 		declarations.every((d) => d.verification?.status === 'verified');
 
 	const leanViewVerified =
-		leanViewErrorCount === 0 && structuredFromLean && leanViewStatus === 'verified';
+		inspectionIsCurrent &&
+		leanViewErrorCount === 0 &&
+		structuredFromLean &&
+		leanViewStatus === 'verified';
 
 	const docHasErrors = hybridErrorCount > 0;
 	const awaitingInitialInspection =
@@ -85,19 +92,22 @@ export function computeDocumentStatus(input: DocumentStatusInput): DocumentStatu
 		return v.hasSorry || v.status === 'partial';
 	});
 
+	const isSettled = leanStatus === 'Done' || leanStatus === 'Ready';
 	const docStatus = docHasErrors
 		? 'Needs fix'
-		: disallowedAxiomList.length > 0
-			? `Disallowed axiom: ${disallowedAxiomList[0]}`
-			: hybridVerified
-				? 'Verified'
-				: hasIncompleteProof
-					? 'Incomplete'
-					: hybridWarningCount > 0
-						? 'Warnings'
-						: leanStatus === 'Done' || leanStatus === 'Ready'
-							? 'Ready'
-							: leanStatus;
+		: isSettled && inspection !== null && !inspectionIsCurrent
+			? 'Checking…'
+			: disallowedAxiomList.length > 0
+				? `Disallowed axiom: ${disallowedAxiomList[0]}`
+				: hybridVerified
+					? 'Verified'
+					: hasIncompleteProof
+						? 'Incomplete'
+						: hybridWarningCount > 0
+							? 'Warnings'
+							: leanStatus === 'Done' || leanStatus === 'Ready'
+								? 'Ready'
+								: leanStatus;
 
 	const errorCount =
 		viewMode === 'document'
@@ -115,7 +125,9 @@ export function computeDocumentStatus(input: DocumentStatusInput): DocumentStatu
 		toolbarStatus = docStatus;
 	} else if (viewMode === 'code') {
 		if (leanViewVerified) toolbarStatus = 'Verified';
-		else if (leanViewStatus === 'checking') toolbarStatus = 'Checking…';
+		else if (leanViewStatus === 'checking' || docStatus === 'Checking…')
+			toolbarStatus = 'Checking…';
+		else if (hasIncompleteProof) toolbarStatus = 'Incomplete';
 		else
 			toolbarStatus =
 				declCount === 0 && (leanStatus === 'Done' || leanStatus === 'Ready')
@@ -123,8 +135,9 @@ export function computeDocumentStatus(input: DocumentStatusInput): DocumentStatu
 					: 'Unchecked';
 	} else {
 		if (hybridVerified && leanViewVerified) toolbarStatus = 'Verified';
-		else if (leanStatus === 'Checking…' || leanViewStatus === 'checking')
+		else if (docStatus === 'Checking…' || leanViewStatus === 'checking')
 			toolbarStatus = 'Checking…';
+		else if (hasIncompleteProof) toolbarStatus = 'Incomplete';
 		else
 			toolbarStatus =
 				declCount === 0 && (leanStatus === 'Done' || leanStatus === 'Ready')

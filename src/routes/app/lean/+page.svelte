@@ -12,7 +12,6 @@
 		findStepNode,
 		flattenAuthoredSteps,
 		getDeclBlocks,
-		getStepAtPath,
 		mapViewChangeToOp,
 		projectView,
 		serializeBlocks,
@@ -30,11 +29,7 @@
 		type EditorEvent,
 		type EditorState
 	} from '$lib/editor/editorState';
-	import {
-		extractAtomsFromRichText,
-		buildPreviewMeta,
-		type LivePreviewMeta
-	} from '$lib/editor/livePreview';
+	import { buildPreviewMeta, type LivePreviewMeta } from '$lib/editor/livePreview';
 	import type {
 		AtomInfo,
 		Diagnostic,
@@ -189,27 +184,21 @@ open Distill Distill.English
 			leanViewStatus,
 			structuredFromLean: hybrid.structuredFromLean,
 			inspection,
+			inspectionIsCurrent: editor.inspectedVersion >= editor.docVersion,
 			viewMode,
 			declCount: declBlocks.length,
 			hybridSource,
 			lastEditAt
 		})
 	);
-	const hybridErrorCount = $derived(statusSummary.hybridErrorCount);
-	const leanViewErrorCount = $derived(statusSummary.leanViewErrorCount);
-	const disallowedAxiomList = $derived(statusSummary.disallowedAxiomList);
-	const hybridVerified = $derived(statusSummary.hybridVerified);
-	const leanViewVerified = $derived(statusSummary.leanViewVerified);
 	const docHasErrors = $derived(statusSummary.docHasErrors);
 	const awaitingInitialInspection = $derived(statusSummary.awaitingInitialInspection);
-	const hybridWarningCount = $derived(statusSummary.hybridWarningCount);
-	const hasIncompleteProof = $derived(statusSummary.hasIncompleteProof);
 	const docStatus = $derived(statusSummary.docStatus);
 	const errorCount = $derived(statusSummary.errorCount);
 	const hasErrors = $derived(statusSummary.hasErrors);
 	const toolbarStatus = $derived(statusSummary.toolbarStatus);
 
-	// Build always-on preview metadata (per-step fold buttons + hover atoms) for Distill view
+	// Build always-on preview metadata (per-step fold buttons and hover) for Distill view
 	const previewMeta = $derived.by((): LivePreviewMeta =>
 		buildPreviewMeta(
 			hybrid,
@@ -219,28 +208,6 @@ open Distill Distill.English
 			handleResolveAtom
 		)
 	);
-
-	// Build always-on hover atoms for Lean view
-	const leanHoverAtomsByLine = $derived.by((): Map<number, AtomInfo[]> => {
-		const map = new Map<number, AtomInfo[]>();
-		for (let vl = 0; vl < leanProj.owners.length; vl++) {
-			const owner = leanProj.owners[vl];
-			const block = hybrid.blocks[owner.blockIdx];
-			if (!block || block.kind !== 'declaration') continue;
-			if (owner.kind === 'header' && block.statementRichText) {
-				map.set(vl, extractAtomsFromRichText(block.statementRichText));
-			} else if (
-				(owner.kind === 'step' || owner.kind === 'remark') &&
-				owner.stepPath
-			) {
-				const st = getStepAtPath(block.steps, owner.stepPath);
-				if (st?.richText) {
-					map.set(vl, extractAtomsFromRichText(st.richText));
-				}
-			}
-		}
-		return map;
-	});
 
 	// Bidirectional hover (or cursor in Split mode) highlight spans
 	const activeHighlightLine = $derived(
@@ -527,16 +494,8 @@ open Distill Distill.English
 	}
 
 	function deduplicateDiagnostics(diags: Diagnostic[]): Diagnostic[] {
-		const seen = new Set<string>();
-		const out: Diagnostic[] = [];
-		for (const d of diags) {
-			const key = `${d.range.start.line}:${d.severity}:${d.message.trim()}`;
-			if (!seen.has(key)) {
-				seen.add(key);
-				out.push(d);
-			}
-		}
-		return out;
+		const keyOf = (d: Diagnostic) => `${d.range.start.line}:${d.severity}:${d.message.trim()}`;
+		return diags.filter((d, i) => diags.findIndex((e) => keyOf(e) === keyOf(d)) === i);
 	}
 
 	const uniqueDiagnostics = $derived(deduplicateDiagnostics(leanDiagnostics));
@@ -882,7 +841,6 @@ open Distill Distill.English
 					value={leanProj.text}
 					initialLspSource={hybridSource}
 					highlightedSpans={highlightedLeanSpans}
-					hoverAtomsByLine={leanHoverAtomsByLine}
 					mappedDiagnostics={mappedLeanDiagnostics}
 					{leanViewStatus}
 					{leanViewDiagnostics}

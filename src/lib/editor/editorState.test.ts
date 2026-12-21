@@ -4,11 +4,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-	createEditorState,
-	inspectionDeferRemainingMs,
-	reduceEditorState
-} from './editorState.ts';
+import { createEditorState, inspectionDeferRemainingMs, reduceEditorState } from './editorState.ts';
 import { createUnstructuredDocument } from '../document/hybridDocument.ts';
 import type { Diagnostic, DocumentInspection } from '../lean/client.ts';
 
@@ -62,7 +58,11 @@ test('first inspection transitions loading/inspecting -> ready and clears firstP
 	let s = createEditorState(SAMPLE_SRC);
 	s = reduceEditorState(s, { type: 'leanStatusChanged', status: 'Checking…' });
 	assert.equal(s.phase, 'inspecting');
-	s = reduceEditorState(s, { type: 'inspectionArrived', inspection: SAMPLE_INSPECTION, version: 0 });
+	s = reduceEditorState(s, {
+		type: 'inspectionArrived',
+		inspection: SAMPLE_INSPECTION,
+		version: 0
+	});
 	assert.equal(s.phase, 'ready');
 	assert.equal(s.firstPaint, false);
 	assert.equal(s.inspectedVersion, 0);
@@ -71,7 +71,11 @@ test('first inspection transitions loading/inspecting -> ready and clears firstP
 
 test('user edit records pendingAuthorView, increments editSeq, and moves to edited', () => {
 	let s = createEditorState(SAMPLE_SRC);
-	s = reduceEditorState(s, { type: 'inspectionArrived', inspection: SAMPLE_INSPECTION, version: 0 });
+	s = reduceEditorState(s, {
+		type: 'inspectionArrived',
+		inspection: SAMPLE_INSPECTION,
+		version: 0
+	});
 	const editedDoc = createUnstructuredDocument(SAMPLE_SRC + '  -- note\n');
 	s = reduceEditorState(s, {
 		type: 'userEdited',
@@ -87,7 +91,11 @@ test('user edit records pendingAuthorView, increments editSeq, and moves to edit
 
 test('stale inspection result arriving during fast typing is rejected', () => {
 	let s = createEditorState(SAMPLE_SRC);
-	s = reduceEditorState(s, { type: 'inspectionArrived', inspection: SAMPLE_INSPECTION, version: 0 });
+	s = reduceEditorState(s, {
+		type: 'inspectionArrived',
+		inspection: SAMPLE_INSPECTION,
+		version: 0
+	});
 
 	// Simulate fast typing in Lean view (versions 1, 2, 3)
 	s = reduceEditorState(s, {
@@ -168,7 +176,11 @@ test('undo and redo increment docVersion and move back to edited', () => {
 		nextDoc: createUnstructuredDocument(SAMPLE_SRC + '-- edit\n'),
 		now: 1000
 	});
-	s = reduceEditorState(s, { type: 'inspectionArrived', inspection: SAMPLE_INSPECTION, version: 1 });
+	s = reduceEditorState(s, {
+		type: 'inspectionArrived',
+		inspection: SAMPLE_INSPECTION,
+		version: 1
+	});
 	assert.equal(s.phase, 'ready');
 
 	s = reduceEditorState(s, { type: 'undo' });
@@ -182,7 +194,11 @@ test('undo and redo increment docVersion and move back to edited', () => {
 
 test('diagnostics and offline transitions update phase cleanly', () => {
 	let s = createEditorState(SAMPLE_SRC);
-	s = reduceEditorState(s, { type: 'inspectionArrived', inspection: SAMPLE_INSPECTION, version: 0 });
+	s = reduceEditorState(s, {
+		type: 'inspectionArrived',
+		inspection: SAMPLE_INSPECTION,
+		version: 0
+	});
 	assert.equal(s.phase, 'ready');
 
 	s = reduceEditorState(s, { type: 'diagnosticsArrived', diagnostics: [ERROR_DIAG] });
@@ -211,7 +227,10 @@ test('all remaining transitions: inspectionStarted, docMutatedLocally, classifyL
 	s = reduceEditorState(s, { type: 'leanStatusChanged', status: 'Server offline' });
 	assert.equal(s.phase, 'offline');
 	// Inspection arriving while offline is ignored
-	assert.equal(reduceEditorState(s, { type: 'inspectionArrived', inspection: SAMPLE_INSPECTION, version: 0 }), s);
+	assert.equal(
+		reduceEditorState(s, { type: 'inspectionArrived', inspection: SAMPLE_INSPECTION, version: 0 }),
+		s
+	);
 	// sourceLoaded preserves offline phase & message
 	const reloaded = reduceEditorState(s, { type: 'sourceLoaded', source: SAMPLE_SRC });
 	assert.equal(reloaded.phase, 'offline');
@@ -220,7 +239,11 @@ test('all remaining transitions: inspectionStarted, docMutatedLocally, classifyL
 	// Recovery via leanStatusChanged -> Done + inspectionArrived with fatal diag -> error
 	s = reduceEditorState(s, { type: 'leanStatusChanged', status: 'Ready' });
 	s = reduceEditorState(s, { type: 'diagnosticsArrived', diagnostics: [ERROR_DIAG] });
-	s = reduceEditorState(s, { type: 'inspectionArrived', inspection: SAMPLE_INSPECTION, version: 0 });
+	s = reduceEditorState(s, {
+		type: 'inspectionArrived',
+		inspection: SAMPLE_INSPECTION,
+		version: 0
+	});
 	assert.equal(s.phase, 'error');
 
 	// docMutatedLocally updates present document without changing phase

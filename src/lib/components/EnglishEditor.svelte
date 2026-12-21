@@ -23,6 +23,8 @@
 	} from '$lib/editor/livePreview';
 	import 'katex/dist/katex.min.css';
 	import '$lib/styles/livePreview.css';
+	import '$lib/styles/editorDiagnostics.css';
+	import { atomHover } from '$lib/editor/atomHover';
 
 	let {
 		code = '',
@@ -352,6 +354,7 @@
 				leanUnicode(),
 				templateTooltip,
 				livePreviewExtension(true),
+				atomHover,
 				leanDiagnostics(),
 				cmPlaceholder(placeholderText),
 				hoverTracker,

@@ -21,7 +21,7 @@ export function escapeProseText(s: string): string {
 
 /** Inverse of `escapeProseText` when parsing a `/-! distill:prose` block back to plain text. */
 export function unescapeProseText(s: string): string {
-	return s.replace(/-\~\//g, '-/').replace(/\/\~-/g, '/-').replace(/~~/g, '~');
+	return s.replace(/-~\//g, '-/').replace(/\/~-/g, '/-').replace(/~~/g, '~');
 }
 
 /** Wrap plain prose lines in a `/-! distill:prose ... -/` Lean comment block. */
@@ -56,15 +56,66 @@ export function parseProseBlock(leanLines: string[]): string[] | null {
 }
 
 const LEAN_TOP_LEVEL_WORDS = new Set([
-	'import', 'open', 'namespace', 'end', 'section', 'variable', 'universe', 'set_option',
-	'attribute', 'theorem', 'lemma', 'example', 'def', 'noncomputable', 'protected', 'abbrev',
-	'inductive', 'structure', 'class', 'instance', 'axiom', 'opaque', 'syntax', 'macro', 'elab',
-	'infix', 'infixl', 'infixr', 'prefix', 'postfix', 'notation', 'scoped', 'local', 'distill',
-	'proof', 'where', 'deriving', '#check', '#eval', '#print', '#reduce'
+	'import',
+	'open',
+	'namespace',
+	'end',
+	'section',
+	'variable',
+	'universe',
+	'set_option',
+	'attribute',
+	'theorem',
+	'lemma',
+	'example',
+	'def',
+	'noncomputable',
+	'protected',
+	'abbrev',
+	'inductive',
+	'structure',
+	'class',
+	'instance',
+	'axiom',
+	'opaque',
+	'syntax',
+	'macro',
+	'elab',
+	'infix',
+	'infixl',
+	'infixr',
+	'prefix',
+	'postfix',
+	'notation',
+	'scoped',
+	'local',
+	'distill',
+	'proof',
+	'where',
+	'deriving',
+	'#check',
+	'#eval',
+	'#print',
+	'#reduce'
 ]);
 const DECL_START_WORDS = new Set([
-	'distill', 'theorem', 'lemma', 'example', 'def', 'inductive', 'structure', 'axiom', 'abbrev',
-	'class', 'instance', 'opaque', 'protected', 'noncomputable', 'scoped', 'local', 'partial',
+	'distill',
+	'theorem',
+	'lemma',
+	'example',
+	'def',
+	'inductive',
+	'structure',
+	'axiom',
+	'abbrev',
+	'class',
+	'instance',
+	'opaque',
+	'protected',
+	'noncomputable',
+	'scoped',
+	'local',
+	'partial',
 	'unsafe'
 ]);
 
@@ -254,8 +305,7 @@ export function serializeBlocks(doc: BlockDocument): string {
 	const decls = doc.blocks.filter((b): b is DeclBlock => b.kind === 'declaration');
 	const needsOpen = decls.some(
 		(d) =>
-			d.headerLanguage === 'english' ||
-			anyAuthoredStep(d.steps, (s) => s.language === 'english')
+			d.headerLanguage === 'english' || anyAuthoredStep(d.steps, (s) => s.language === 'english')
 	);
 	const firstDeclIdx = doc.blocks.findIndex((b) => b.kind === 'declaration');
 	const out = (firstDeclIdx >= 0 ? doc.blocks.slice(0, firstDeclIdx) : doc.blocks).flatMap(

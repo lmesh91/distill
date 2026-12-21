@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- fixtures are partial inspections */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -9,204 +10,10 @@ import {
 	mapViewChangeToOp,
 	projectView,
 	reconcileInspection,
-	reconcileSteps,
 	serializeBlocks,
 	toggleStepExpanded,
-	type BlockDocument,
-	type ReconcilableStep,
-	type StepUIState
+	type BlockDocument
 } from './hybridDocument.ts';
-
-function mkStep(
-	idx: number,
-	kind: string,
-	sourceText: string,
-	goalFingerprint: string,
-	anchorHash: string,
-	parentGoalAnchor = 'root'
-): ReconcilableStep {
-	return {
-		id: `step:subset_inter:${idx}`,
-		kind,
-		sourceText,
-		goalFingerprint,
-		anchorHash,
-		parentGoalAnchor
-	};
-}
-
-test('Condition 5: inserting a step at the top preserves all existing DocumentIds and UI state', () => {
-	const s0 = mkStep(0, 'intro', 'intro x hx', 'C ⊆ A ∩ B', 'a100');
-	const s1 = mkStep(1, 'have', 'have ha : x ∈ A := hCA x hx', 'x ∈ A ∩ B', 'a200');
-	const s2 = mkStep(2, 'close', 'exact ⟨ha, hb⟩', 'x ∈ A ∩ B', 'a300');
-
-	const init = reconcileSteps('subset_inter', [], [s0, s1, s2]);
-	const [id0, id1, id2] = init.steps.map((s) => s.stableId);
-	const ui: StepUIState = { expanded: new Set([id1]), selectedId: id2 };
-
-	// Insert a new step BEFORE s0 (positional IDs all shift by +1!)
-	const inserted = mkStep(
-		0,
-		'step',
-		'By the definition of subset, it suffices to show that if x ∈ C, x ∈ A ∩ B.',
-		'C ⊆ A ∩ B',
-		'a050'
-	);
-	const shifted0 = { ...s0, id: 'step:subset_inter:1' };
-	const shifted1 = { ...s1, id: 'step:subset_inter:2' };
-	const shifted2 = { ...s2, id: 'step:subset_inter:3' };
-
-	const after = reconcileSteps(
-		'subset_inter',
-		init.steps,
-		[inserted, shifted0, shifted1, shifted2],
-		ui,
-		init.nextCounter
-	);
-
-	assert.equal(after.steps[0].matchKind, 'inserted');
-	assert.notEqual(after.steps[0].stableId, id0);
-	assert.equal(after.steps[1].stableId, id0);
-	assert.equal(after.steps[2].stableId, id1);
-	assert.equal(after.steps[3].stableId, id2);
-	assert.deepEqual([...after.uiState.expanded], [id1]);
-	assert.equal(after.uiState.selectedId, id2);
-});
-
-test('Condition 5: deleting a step prunes only its UI state and preserves all remaining steps', () => {
-	const s0 = mkStep(0, 'intro', 'intro x hx', 'C ⊆ A ∩ B', 'a100');
-	const s1 = mkStep(1, 'have', 'have ha : x ∈ A := hCA x hx', 'x ∈ A ∩ B', 'a200');
-	const s2 = mkStep(2, 'have', 'have hb : x ∈ B := hCB x hx', 'x ∈ A ∩ B', 'a250');
-	const s3 = mkStep(3, 'close', 'exact ⟨ha, hb⟩', 'x ∈ A ∩ B', 'a300');
-
-	const init = reconcileSteps('subset_inter', [], [s0, s1, s2, s3]);
-	const [id0, id1, id2, id3] = init.steps.map((s) => s.stableId);
-	const ui: StepUIState = { expanded: new Set([id1, id2]), selectedId: id1 };
-
-	// Delete s1
-	const after = reconcileSteps('subset_inter', init.steps, [s0, s2, s3], ui, init.nextCounter);
-	assert.deepEqual(
-		after.steps.map((s) => s.stableId),
-		[id0, id2, id3]
-	);
-	assert.deepEqual([...after.uiState.expanded], [id2]);
-	assert.equal(after.uiState.selectedId, null);
-});
-
-test('Condition 5: editing a step in place (or converting Lean <-> English) preserves its DocumentId', () => {
-	const s0 = mkStep(0, 'intro', 'intro x hx', 'C ⊆ A ∩ B', 'a100');
-	const s1 = mkStep(1, 'have', 'have ha : x ∈ A := hCA x hx', 'x ∈ A ∩ B', 'a200');
-	const s2 = mkStep(2, 'close', 'exact ⟨ha, hb⟩', 'x ∈ A ∩ B', 'a300');
-
-	const init = reconcileSteps('subset_inter', [], [s0, s1, s2]);
-	const [id0, id1, id2] = init.steps.map((s) => s.stableId);
-	const ui: StepUIState = { expanded: new Set([id1]), selectedId: id1 };
-
-	// Convert s1 from Lean to English (anchorHash changes, same kind & goalFingerprint)
-	const s1English = mkStep(
-		1,
-		'have',
-		'Because C ⊆ A and x ∈ C, we have that x ∈ A by the definition of subset.',
-		'x ∈ A ∩ B',
-		'a201_eng'
-	);
-
-	const after = reconcileSteps(
-		'subset_inter',
-		init.steps,
-		[s0, s1English, s2],
-		ui,
-		init.nextCounter
-	);
-	assert.deepEqual(
-		after.steps.map((s) => s.stableId),
-		[id0, id1, id2]
-	);
-	assert.equal(after.steps[1].matchKind, 'edited');
-	assert.deepEqual([...after.uiState.expanded], [id1]);
-	assert.equal(after.uiState.selectedId, id1);
-});
-
-test('Condition 5: repeated identical steps in different branches stay distinct', () => {
-	const b1 = mkStep(0, 'close', 'exact hx', 'x ∈ A', 'a999', 'branch_left');
-	const b2 = mkStep(1, 'close', 'exact hx', 'x ∈ A', 'a999', 'branch_right');
-
-	const init = reconcileSteps('cases_thm', [], [b1, b2]);
-	const [idLeft, idRight] = init.steps.map((s) => s.stableId);
-	assert.notEqual(idLeft, idRight);
-
-	// Delete left branch; right branch must keep idRight
-	const after = reconcileSteps(
-		'cases_thm',
-		init.steps,
-		[b2],
-		{ expanded: new Set([idRight]), selectedId: idRight },
-		init.nextCounter
-	);
-	assert.equal(after.steps[0].stableId, idRight);
-	assert.equal(after.uiState.selectedId, idRight);
-});
-
-test('Condition 5: re-running reconciliation on unchanged steps is an exact identity map', () => {
-	const steps = [
-		mkStep(0, 'intro', 'intro x hx', 'A ⊆ A', 'a1'),
-		mkStep(1, 'close', 'exact hx', 'x ∈ A', 'a2')
-	];
-	const first = reconcileSteps('subset_rfl', [], steps);
-	const second = reconcileSteps('subset_rfl', first.steps, steps, first.uiState, first.nextCounter);
-	assert.deepEqual(
-		second.steps.map((s) => s.stableId),
-		first.steps.map((s) => s.stableId)
-	);
-	assert.ok(second.steps.every((s) => s.matchKind === 'exact'));
-});
-
-test('Condition 5: unrelated delete + insert of same kind does not steal stableId', () => {
-	const prev = [
-		{
-			stableId: 'step:thm:r1',
-			matchKind: 'inserted' as const,
-			step: { id: 's0', anchorHash: 'h0', kind: 'intro', sourceText: 'Let x ∈ A.' }
-		},
-		{
-			stableId: 'step:thm:r2',
-			matchKind: 'inserted' as const,
-			step: {
-				id: 's1',
-				anchorHash: 'h1',
-				kind: 'have',
-				sourceText: 'Because x ∈ A, we have x ∈ B.'
-			}
-		},
-		{
-			stableId: 'step:thm:r3',
-			matchKind: 'inserted' as const,
-			step: { id: 's2', anchorHash: 'h2', kind: 'close', sourceText: 'Since x ∈ B, x ∈ B.' }
-		}
-	];
-	const next = [
-		{ id: 's0', anchorHash: 'h0', kind: 'intro', sourceText: 'Let x ∈ A.' },
-		{ id: 's1', anchorHash: 'h_new', kind: 'have', sourceText: 'We conclude y ∈ Z.' },
-		{ id: 's2', anchorHash: 'h2', kind: 'close', sourceText: 'Since x ∈ B, x ∈ B.' }
-	];
-	const res = reconcileSteps(
-		'thm',
-		prev,
-		next,
-		{ expanded: new Set(['step:thm:r2']), selectedId: 'step:thm:r2' },
-		4
-	);
-	assert.equal(res.steps[0].stableId, 'step:thm:r1');
-	assert.notEqual(
-		res.steps[1].stableId,
-		'step:thm:r2',
-		'unrelated inserted step must NOT steal deleted step stableId'
-	);
-	assert.equal(res.steps[1].matchKind, 'inserted');
-	assert.equal(res.steps[2].stableId, 'step:thm:r3');
-	assert.equal(res.uiState.expanded.has('step:thm:r2'), false);
-	assert.equal(res.uiState.selectedId, null);
-});
 
 test('Iter1 F2a: English projection preserves induction and cases child steps', () => {
 	const raw = [
@@ -232,9 +39,17 @@ test('Iter1 F2a: English projection preserves induction and cases child steps', 
 					bodySpan: { startLine: 1, startChar: 2, endLine: 3, endChar: 28 },
 					headerOrigin: 'lean',
 					isTermProof: false,
-					englishHeader: 'distill theorem t cases\n  Let P, Q : Prop.\n  Suppose that P ∨ Q.\n  Then Q ∨ P.',
+					englishHeader:
+						'distill theorem t cases\n  Let P, Q : Prop.\n  Suppose that P ∨ Q.\n  Then Q ∨ P.',
 					leanHeader: 'theorem t_cases (P Q : Prop) (h : P ∨ Q) : Q ∨ P := by',
-					verification: { status: 'verified', statementVerified: true, proofVerified: true, hasSorry: false, hasGaps: false, skippedPasses: [] },
+					verification: {
+						status: 'verified',
+						statementVerified: true,
+						proofVerified: true,
+						hasSorry: false,
+						hasGaps: false,
+						skippedPasses: []
+					},
 					steps: [
 						{
 							id: 'step:t_cases:0',
@@ -243,7 +58,10 @@ test('Iter1 F2a: English projection preserves induction and cases child steps', 
 							leanSpans: [{ startLine: 1, startChar: 2, endLine: 3, endChar: 28 }],
 							sourceMode: 'lean',
 							origin: 'authored',
-							englishSource: 'We consider two cases.', originRelation: '1:1', nodeIds: [], hasExpansion: true,
+							englishSource: 'We consider two cases.',
+							originRelation: '1:1',
+							nodeIds: [],
+							hasExpansion: true,
 							children: [
 								{
 									id: 'step:t_cases:0.0',
@@ -252,7 +70,10 @@ test('Iter1 F2a: English projection preserves induction and cases child steps', 
 									leanSpans: [{ startLine: 2, startChar: 4, endLine: 2, endChar: 28 }],
 									sourceMode: 'lean',
 									origin: 'authored',
-									englishSource: 'First, we show that Q ∨ P.', originRelation: '1:1', nodeIds: [], hasExpansion: true,
+									englishSource: 'First, we show that Q ∨ P.',
+									originRelation: '1:1',
+									nodeIds: [],
+									hasExpansion: true,
 									children: [
 										{
 											id: 'step:t_cases:0.0.0',
@@ -261,7 +82,11 @@ test('Iter1 F2a: English projection preserves induction and cases child steps', 
 											leanSpans: [{ startLine: 2, startChar: 14, endLine: 2, endChar: 28 }],
 											sourceMode: 'lean',
 											origin: 'authored',
-											englishSource: 'Since P, Q ∨ P.', originRelation: '1:1', nodeIds: [], children: [], hasExpansion: false
+											englishSource: 'Since P, Q ∨ P.',
+											originRelation: '1:1',
+											nodeIds: [],
+											children: [],
+											hasExpansion: false
 										}
 									]
 								}
@@ -275,14 +100,14 @@ test('Iter1 F2a: English projection preserves induction and cases child steps', 
 	);
 	const eng = projectView(doc1, 'english').text;
 	assert.ok(eng.includes('We consider two cases.'), 'should include split header');
-	assert.ok(eng.includes('Since P, Q ∨ P.'), `must preserve child steps in English text, got:\n${eng}`);
+	assert.ok(
+		eng.includes('Since P, Q ∨ P.'),
+		`must preserve child steps in English text, got:\n${eng}`
+	);
 });
 
 test('Iter1 F4c: multi-line Lean def does not emit duplicate opaque body step', () => {
-	const raw = [
-		'def powerSet (A : Nat) : Nat :=',
-		'  A + 1'
-	].join('\n');
+	const raw = ['def powerSet (A : Nat) : Nat :=', '  A + 1'].join('\n');
 	const doc0 = createUnstructuredDocument(raw);
 	const doc1 = reconcileInspection(
 		doc0,
@@ -301,7 +126,14 @@ test('Iter1 F4c: multi-line Lean def does not emit duplicate opaque body step', 
 					isTermProof: true,
 					englishHeader: 'distill def powerSet (A : Nat)\n  : Nat := A + 1',
 					leanHeader: raw,
-					verification: { status: 'verified', statementVerified: true, proofVerified: true, hasSorry: false, hasGaps: false, skippedPasses: [] },
+					verification: {
+						status: 'verified',
+						statementVerified: true,
+						proofVerified: true,
+						hasSorry: false,
+						hasGaps: false,
+						skippedPasses: []
+					},
 					steps: []
 				}
 			]
@@ -338,9 +170,34 @@ test('Iter4 F8: appending a new theorem in Code view preserves authored English 
 				englishHeader: raw.split('\n').slice(3, 8).join('\n'),
 				leanHeader: 'theorem sub_inter : True := by',
 				steps: [
-					{ id: 's0', kind: 'intro', sourceMode: 'english', englishSource: 'Let x ∈ C.', leanSource: 'intro x hx', leanSpans: [{ startLine: 8, startChar: 2, endLine: 8, endChar: 12 }], children: [] },
-					{ id: 's1', kind: 'have', sourceMode: 'english', englishSource: 'Similarly, because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset.', leanSource: 'have hB : x ∈ B := h2 x hx', leanSpans: [{ startLine: 9, startChar: 2, endLine: 9, endChar: 85 }], children: [] },
-					{ id: 's2', kind: 'close', sourceMode: 'english', englishSource: 'Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection.', leanSource: 'exact ⟨hA, hB⟩', leanSpans: [{ startLine: 10, startChar: 2, endLine: 10, endChar: 69 }], children: [] }
+					{
+						id: 's0',
+						kind: 'intro',
+						sourceMode: 'english',
+						englishSource: 'Let x ∈ C.',
+						leanSource: 'intro x hx',
+						leanSpans: [{ startLine: 8, startChar: 2, endLine: 8, endChar: 12 }],
+						children: []
+					},
+					{
+						id: 's1',
+						kind: 'have',
+						sourceMode: 'english',
+						englishSource:
+							'Similarly, because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset.',
+						leanSource: 'have hB : x ∈ B := h2 x hx',
+						leanSpans: [{ startLine: 9, startChar: 2, endLine: 9, endChar: 85 }],
+						children: []
+					},
+					{
+						id: 's2',
+						kind: 'close',
+						sourceMode: 'english',
+						englishSource: 'Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection.',
+						leanSource: 'exact ⟨hA, hB⟩',
+						leanSpans: [{ startLine: 10, startChar: 2, endLine: 10, endChar: 69 }],
+						children: []
+					}
 				]
 			}
 		]
@@ -358,7 +215,11 @@ test('Iter4 F8: appending a new theorem in Code view preserves authored English 
 	assert.ok(op, 'expected a BlockOp');
 	const edited = applyBlockOp(doc, op!);
 	const engAfter = projectView(edited, 'english').text;
-	assert.ok(engAfter.includes('Similarly, because C ⊆ B'), 'Expected prior authored English prose to be preserved after appending in Code view, got:\n' + engAfter);
+	assert.ok(
+		engAfter.includes('Similarly, because C ⊆ B'),
+		'Expected prior authored English prose to be preserved after appending in Code view, got:\n' +
+			engAfter
+	);
 });
 
 test('Iter5 F5: error-free Lean step with trailing comment or bare bullet must not leak raw Lean in Document view', () => {
@@ -383,16 +244,43 @@ test('Iter5 F5: error-free Lean step with trailing comment or bare bullet must n
 				bodySpan: { startLine: 1, startChar: 2, endLine: 4, endChar: 12 },
 				englishHeader: 'distill theorem t\n  Then P ∧ Q.',
 				steps: [
-					{ id: 's0', kind: 'split', sourceMode: 'lean', englishSource: 'We prove both parts.', leanSource: 'refine ⟨?_, ?_⟩', leanSpans: [{ startLine: 1, startChar: 2, endLine: 1, endChar: 17 }], children: [] },
-					{ id: 's1', kind: 'close', sourceMode: 'lean', englishSource: 'Therefore, P.', leanSource: 'exact hp', leanSpans: [{ startLine: 3, startChar: 4, endLine: 3, endChar: 12 }], children: [] },
-					{ id: 's2', kind: 'close', sourceMode: 'lean', englishSource: 'Therefore, Q.', leanSource: 'exact hq', leanSpans: [{ startLine: 4, startChar: 4, endLine: 4, endChar: 12 }], children: [] }
+					{
+						id: 's0',
+						kind: 'split',
+						sourceMode: 'lean',
+						englishSource: 'We prove both parts.',
+						leanSource: 'refine ⟨?_, ?_⟩',
+						leanSpans: [{ startLine: 1, startChar: 2, endLine: 1, endChar: 17 }],
+						children: []
+					},
+					{
+						id: 's1',
+						kind: 'close',
+						sourceMode: 'lean',
+						englishSource: 'Therefore, P.',
+						leanSource: 'exact hp',
+						leanSpans: [{ startLine: 3, startChar: 4, endLine: 3, endChar: 12 }],
+						children: []
+					},
+					{
+						id: 's2',
+						kind: 'close',
+						sourceMode: 'lean',
+						englishSource: 'Therefore, Q.',
+						leanSource: 'exact hq',
+						leanSpans: [{ startLine: 4, startChar: 4, endLine: 4, endChar: 12 }],
+						children: []
+					}
 				]
 			}
 		]
 	};
 	const doc = reconcileInspection(initial, fakeInspection, []);
 	const eng = projectView(doc, 'english').text;
-	assert.ok(!eng.includes('refine ⟨?_, ?_⟩'), 'raw refine tactic leaked into Document view:\n' + eng);
+	assert.ok(
+		!eng.includes('refine ⟨?_, ?_⟩'),
+		'raw refine tactic leaked into Document view:\n' + eng
+	);
 	assert.ok(!eng.includes('⋯ ·'), 'raw bare bullet leaked into Document view:\n' + eng);
 });
 
@@ -423,14 +311,24 @@ test('Iter6 F10: stale english-header inspection must NOT overwrite a replaced p
 				headerSpan: { startLine: 3, startChar: 0, endLine: 4, endChar: 20 },
 				englishHeader: 'distill theorem subset property of intersection\n  Then True.',
 				leanHeader: 'theorem subset_property_of_intersection : True := by',
-				verification: { status: 'verified', statementVerified: true, proofVerified: true, hasSorry: false, hasGaps: false, skippedPasses: [] },
+				verification: {
+					status: 'verified',
+					statementVerified: true,
+					proofVerified: true,
+					hasSorry: false,
+					hasGaps: false,
+					skippedPasses: []
+				},
 				steps: []
 			}
 		]
 	};
 	const doc1 = reconcileInspection(doc0, staleInspection, []);
 	const leanText = projectView(doc1, 'lean').text;
-	assert.ok(!leanText.includes('subset_property_of_intersection'), 'stale preset overwrote fresh Lean buffer:\n' + leanText);
+	assert.ok(
+		!leanText.includes('subset_property_of_intersection'),
+		'stale preset overwrote fresh Lean buffer:\n' + leanText
+	);
 	assert.ok(leanText.includes('def MySet'), 'fresh Lean def was lost:\n' + leanText);
 });
 
@@ -458,7 +356,14 @@ test('S2 F3: parent have step with nested gap child is marked admitted', () => {
 				bodySpan: { startLine: 1, startChar: 2, endLine: 3, endChar: 16 },
 				englishHeader: 'distill theorem t\n  Then P ∧ Q.',
 				leanHeader: 'theorem t (P Q : Prop) (hq : Q) : P ∧ Q := by',
-				verification: { status: 'sorry', statementVerified: true, proofVerified: false, hasSorry: true, hasGaps: true, skippedPasses: [] },
+				verification: {
+					status: 'sorry',
+					statementVerified: true,
+					proofVerified: false,
+					hasSorry: true,
+					hasGaps: true,
+					skippedPasses: []
+				},
 				steps: [
 					{
 						id: 's0',
@@ -475,9 +380,9 @@ test('S2 F3: parent have step with nested gap child is marked admitted', () => {
 								englishSource: 'Proof omitted.',
 								leanSource: 'sorry',
 								leanSpans: [{ startLine: 2, startChar: 4, endLine: 2, endChar: 9 }],
-								children: [],
+								children: []
 							}
-						],
+						]
 					},
 					{
 						id: 's1',
@@ -486,7 +391,7 @@ test('S2 F3: parent have step with nested gap child is marked admitted', () => {
 						englishSource: 'Therefore, P ∧ Q.',
 						leanSource: 'exact ⟨hp, hq⟩',
 						leanSpans: [{ startLine: 3, startChar: 2, endLine: 3, endChar: 16 }],
-						children: [],
+						children: []
 					}
 				]
 			}
@@ -495,7 +400,11 @@ test('S2 F3: parent have step with nested gap child is marked admitted', () => {
 	const doc1 = reconcileInspection(doc0, fakeInspection, []);
 	const decl = getDeclBlocks(doc1)[0];
 	assert.ok(decl, 'declaration block expected');
-	assert.equal(decl.steps[0].status, 'admitted', 'parent have step with nested gap must have status=admitted');
+	assert.equal(
+		decl.steps[0].status,
+		'admitted',
+		'parent have step with nested gap must have status=admitted'
+	);
 });
 
 test('S2 F4: mixed Lean step inside English distill theorem preserves origin=lean', () => {
@@ -524,7 +433,14 @@ test('S2 F4: mixed Lean step inside English distill theorem preserves origin=lea
 				bodySpan: { startLine: 5, startChar: 2, endLine: 5, endChar: 11 },
 				englishHeader: raw.split('\n').slice(0, 5).join('\n'),
 				leanHeader: 'theorem mix (P : Prop) (h : P) : P := by',
-				verification: { status: 'verified', statementVerified: true, proofVerified: true, hasSorry: false, hasGaps: false, skippedPasses: [] },
+				verification: {
+					status: 'verified',
+					statementVerified: true,
+					proofVerified: true,
+					hasSorry: false,
+					hasGaps: false,
+					skippedPasses: []
+				},
 				steps: [
 					{
 						id: 's0',
@@ -533,7 +449,7 @@ test('S2 F4: mixed Lean step inside English distill theorem preserves origin=lea
 						englishSource: 'Therefore, P.',
 						leanSource: 'exact ‹P›',
 						leanSpans: [{ startLine: 5, startChar: 2, endLine: 5, endChar: 11 }],
-						children: [],
+						children: []
 					}
 				]
 			}
@@ -542,7 +458,11 @@ test('S2 F4: mixed Lean step inside English distill theorem preserves origin=lea
 	const doc1 = reconcileInspection(doc0, fakeInspection, []);
 	const decl = getDeclBlocks(doc1)[0];
 	assert.ok(decl, 'declaration block expected');
-	assert.equal(decl.steps[0].language, 'lean', 'mixed Lean step inside distill theorem must have language=lean');
+	assert.equal(
+		decl.steps[0].language,
+		'lean',
+		'mixed Lean step inside distill theorem must have language=lean'
+	);
 });
 
 test('S3 F6: serializeBlocks injects open Distill.English even when commented out in prelude', () => {
@@ -583,7 +503,11 @@ test('S3 F6: serializeBlocks injects open Distill.English even when commented ou
 	const hasUncommentedOpen = serialized
 		.split('\n')
 		.some((l: string) => /^\s*open\b.*\bDistill\.English\b/.test(l.split('--')[0]));
-	assert.equal(hasUncommentedOpen, true, 'serializeBlocks must inject active open Distill.English:\n' + serialized);
+	assert.equal(
+		hasUncommentedOpen,
+		true,
+		'serializeBlocks must inject active open Distill.English:\n' + serialized
+	);
 });
 
 test('S3 F7: cloneBlockDocument deep-copies verifiedGivenAdmitted array', () => {
@@ -631,6 +555,9 @@ test('S3 F7: cloneBlockDocument deep-copies verifiedGivenAdmitted array', () => 
 
 test('Phase 5: identical lines in two branches keep separate state when editing or folding one', () => {
 	const src = [
+		'import Distill',
+		'open Distill Distill.English',
+		'',
 		'distill theorem ext_symm',
 		'  Let A be a set.',
 		'  Then A = A.',
@@ -651,9 +578,9 @@ test('Phase 5: identical lines in two branches keep separate state when editing 
 				role: 'theorem',
 				headerOrigin: 'english',
 				isTermProof: false,
-				span: { startLine: 0, startChar: 0, endLine: 10, endChar: 12 },
-				headerSpan: { startLine: 0, startChar: 0, endLine: 3, endChar: 5 },
-				bodySpan: { startLine: 4, startChar: 2, endLine: 10, endChar: 12 },
+				span: { startLine: 3, startChar: 0, endLine: 13, endChar: 12 },
+				headerSpan: { startLine: 3, startChar: 0, endLine: 6, endChar: 5 },
+				bodySpan: { startLine: 7, startChar: 2, endLine: 13, endChar: 12 },
 				steps: [
 					{
 						id: 's_ext',
@@ -662,7 +589,7 @@ test('Phase 5: identical lines in two branches keep separate state when editing 
 						sourceMode: 'english',
 						englishSource: 'By set extensionality, it suffices to show that A ⊆ A and A ⊆ A.',
 						leanSource: 'apply Distill.Set.ext',
-						leanSpans: [{ startLine: 4, startChar: 2, endLine: 4, endChar: 68 }],
+						leanSpans: [{ startLine: 7, startChar: 2, endLine: 7, endChar: 68 }],
 						children: []
 					},
 					{
@@ -672,7 +599,7 @@ test('Phase 5: identical lines in two branches keep separate state when editing 
 						sourceMode: 'english',
 						englishSource: 'First, we show that A ⊆ A.',
 						leanSource: '· intro x hx\n  exact hx',
-						leanSpans: [{ startLine: 5, startChar: 2, endLine: 5, endChar: 28 }],
+						leanSpans: [{ startLine: 8, startChar: 2, endLine: 8, endChar: 28 }],
 						children: [
 							{
 								id: 's_b0_intro',
@@ -681,7 +608,7 @@ test('Phase 5: identical lines in two branches keep separate state when editing 
 								sourceMode: 'english',
 								englishSource: 'Let x ∈ A.',
 								leanSource: 'intro x hx',
-								leanSpans: [{ startLine: 6, startChar: 4, endLine: 6, endChar: 14 }],
+								leanSpans: [{ startLine: 9, startChar: 4, endLine: 9, endChar: 14 }],
 								children: [
 									{
 										id: 'g_b0_u',
@@ -700,7 +627,7 @@ test('Phase 5: identical lines in two branches keep separate state when editing 
 								sourceMode: 'lean',
 								englishSource: 'Since x ∈ A, x ∈ A.',
 								leanSource: 'exact hx',
-								leanSpans: [{ startLine: 7, startChar: 4, endLine: 7, endChar: 12 }],
+								leanSpans: [{ startLine: 10, startChar: 4, endLine: 10, endChar: 12 }],
 								children: []
 							}
 						]
@@ -712,7 +639,7 @@ test('Phase 5: identical lines in two branches keep separate state when editing 
 						sourceMode: 'english',
 						englishSource: 'Next, we show that A ⊆ A.',
 						leanSource: '· intro x hx\n  exact hx',
-						leanSpans: [{ startLine: 8, startChar: 2, endLine: 8, endChar: 27 }],
+						leanSpans: [{ startLine: 11, startChar: 2, endLine: 11, endChar: 27 }],
 						children: [
 							{
 								id: 's_b1_intro',
@@ -721,7 +648,7 @@ test('Phase 5: identical lines in two branches keep separate state when editing 
 								sourceMode: 'english',
 								englishSource: 'Let x ∈ A.',
 								leanSource: 'intro x hx',
-								leanSpans: [{ startLine: 9, startChar: 4, endLine: 9, endChar: 14 }],
+								leanSpans: [{ startLine: 12, startChar: 4, endLine: 12, endChar: 14 }],
 								children: [
 									{
 										id: 'g_b1_u',
@@ -740,7 +667,7 @@ test('Phase 5: identical lines in two branches keep separate state when editing 
 								sourceMode: 'lean',
 								englishSource: 'Since x ∈ A, x ∈ A.',
 								leanSource: 'exact hx',
-								leanSpans: [{ startLine: 10, startChar: 4, endLine: 10, endChar: 12 }],
+								leanSpans: [{ startLine: 13, startChar: 4, endLine: 13, endChar: 12 }],
 								children: []
 							}
 						]
