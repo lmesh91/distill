@@ -4,6 +4,7 @@ import { withClerkHandler } from 'svelte-clerk/server';
 import { connectDatabase } from '$lib/server/db';
 import { handleAdmin } from '$lib/server/admin';
 import { protectRoutes } from '$lib/server/auth';
+import { e2eEnabled } from '$lib/server/e2e';
 
 const authenticatedHandle = sequence(
 	withClerkHandler(),
@@ -16,9 +17,8 @@ const authenticatedHandle = sequence(
 );
 
 export const handle: Handle = async ({ event, resolve }) => {
-	// Temporary unauthenticated E2E route for local Lean LSP + UI testing without Clerk/MongoDB.
-	if (event.url.pathname.startsWith('/e2e-lean') || event.url.pathname === '/favicon.ico') {
-		return resolve(event);
-	}
+	// The browser suites open the editor without Clerk or MongoDB; see `$lib/server/e2e`.
+	const isTestPage = event.url.pathname === '/e2e-lean' || event.url.pathname === '/favicon.ico';
+	if (e2eEnabled() && isTestPage) return resolve(event);
 	return authenticatedHandle({ event, resolve });
 };

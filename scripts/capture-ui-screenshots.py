@@ -73,6 +73,7 @@ def build_env(node_bin: str, relay_port: int) -> dict[str, str]:
         path_parts.append(env["PATH"])
     env["PATH"] = ":".join(path_parts)
     env["LEAN_RELAY_PORT"] = str(relay_port)
+    env["DISTILL_E2E"] = "1"
     return env
 
 
