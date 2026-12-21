@@ -82,6 +82,25 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 		hybridToViewLines.set(owner.hybridLine, arr);
 	};
 
+	const pushOwned = (
+		arr: string[],
+		kind: ViewLineOwner['kind'],
+		blockId: string,
+		blockIdx: number,
+		startLine: number,
+		maxLine?: number
+	) => {
+		arr.forEach((l, li) =>
+			pushLine(l, {
+				kind,
+				blockId,
+				blockIdx,
+				lineOffset: li,
+				hybridLine: maxLine !== undefined ? Math.min(startLine + li, maxLine) : startLine + li
+			})
+		);
+	};
+
 	if (!doc.structuredFromLean) {
 		const rawLines = doc.blocks.flatMap((b) =>
 			b.kind === 'prelude' ? b.rawLines : b.kind === 'prose' ? b.lines : []
@@ -91,27 +110,11 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 		for (let bi = 0; bi < parsed.length; bi++) {
 			const b = parsed[bi];
 			if (b.kind === 'prose') {
-				const out = view === 'lean' ? (b.rawLeanLines ?? serializeProseBlock(b.lines)) : b.lines;
-				out.forEach((l, li) =>
-					pushLine(l, {
-						kind: 'prose',
-						blockId: b.id,
-						blockIdx: bi,
-						lineOffset: li,
-						hybridLine: cursor + li
-					})
-				);
-				cursor += (b.rawLeanLines ?? serializeProseBlock(b.lines)).length;
+				const lean = b.rawLeanLines ?? serializeProseBlock(b.lines);
+				pushOwned(view === 'lean' ? lean : b.lines, 'prose', b.id, bi, cursor);
+				cursor += lean.length;
 			} else if (b.kind === 'prelude') {
-				b.rawLines.forEach((l, li) =>
-					pushLine(l, {
-						kind: 'prelude',
-						blockId: b.id,
-						blockIdx: bi,
-						lineOffset: li,
-						hybridLine: cursor + li
-					})
-				);
+				pushOwned(b.rawLines, 'prelude', b.id, bi, cursor);
 				cursor += b.rawLines.length;
 			}
 		}
@@ -123,26 +126,10 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 		const b = doc.blocks[bi];
 		const bSpan = spans[bi];
 		if (b.kind === 'prelude' || b.kind === 'remark') {
-			b.rawLines.forEach((l, li) =>
-				pushLine(l, {
-					kind: b.kind,
-					blockId: b.id,
-					blockIdx: bi,
-					lineOffset: li,
-					hybridLine: bSpan.start + li
-				})
-			);
+			pushOwned(b.rawLines, b.kind, b.id, bi, bSpan.start);
 		} else if (b.kind === 'prose') {
 			const out = view === 'lean' ? (b.rawLeanLines ?? serializeProseBlock(b.lines)) : b.lines;
-			out.forEach((l, li) =>
-				pushLine(l, {
-					kind: 'prose',
-					blockId: b.id,
-					blockIdx: bi,
-					lineOffset: li,
-					hybridLine: Math.min(bSpan.start + li, Math.max(bSpan.start, bSpan.end - 1))
-				})
-			);
+			pushOwned(out, 'prose', b.id, bi, bSpan.start, Math.max(bSpan.start, bSpan.end - 1));
 		} else if (b.kind === 'declaration') {
 			const hStart = bSpan.headerStart ?? bSpan.start;
 			const hEnd = bSpan.headerEnd ?? hStart + b.rawHeaderLines.length;
@@ -152,26 +139,10 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 					: view === 'english'
 						? (b.englishHeaderLines ?? b.rawHeaderLines)
 						: (b.leanHeaderLines ?? b.rawHeaderLines);
-			headerLines.forEach((l, li) =>
-				pushLine(l, {
-					kind: 'header',
-					blockId: b.id,
-					blockIdx: bi,
-					lineOffset: li,
-					hybridLine: Math.min(hStart + li, Math.max(hStart, hEnd - 1))
-				})
-			);
+			const hMax = Math.max(hStart, hEnd - 1);
+			pushOwned(headerLines, 'header', b.id, bi, hStart, hMax);
 			if (view === 'english' && b.steps.length === 0 && b.inlineTermEnglishLines?.length) {
-				const hLine = Math.max(hStart, hEnd - 1);
-				b.inlineTermEnglishLines.forEach((l, li) =>
-					pushLine(l, {
-						kind: 'step',
-						blockId: b.id,
-						blockIdx: bi,
-						lineOffset: li,
-						hybridLine: hLine
-					})
-				);
+				pushOwned(b.inlineTermEnglishLines, 'step', b.id, bi, hMax, hMax);
 			}
 			const spanMap = bSpan.stepSpanById;
 			const emitStep = (st: StepNode, path: StepPath) => {
@@ -205,21 +176,19 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 					return;
 				}
 
+				const unresLine =
+					view === 'lean'
+						? `${st.indent}sorry -- [unresolved] ${snippet}`
+						: `${st.indent}⋯ [unresolved] ${snippet}`;
 				const stepLines =
 					st.language === view
 						? st.rawLines
 						: isUnresolved
-							? st.rawLines.length > 0 || authoredKids.length === 0
-								? view === 'lean'
-									? [`${st.indent}sorry -- [unresolved] ${snippet}`]
-									: [`${st.indent}⋯ [unresolved] ${snippet}`]
-								: []
+							? st.rawLines.length > 0 || authoredKids.length === 0 ? [unresLine] : []
 							: view === 'english'
 								? st.englishLines?.length
 									? st.englishLines
-									: st.rawLines.length > 0
-										? [`${st.indent}⋯ ${snippet}`]
-										: []
+									: st.rawLines.length ? [`${st.indent}⋯ ${snippet}`] : []
 								: (st.leanLines ?? st.rawLines);
 
 				stepLines.forEach((l, li) => {
@@ -337,6 +306,13 @@ export function applyBlockOp(doc: BlockDocument, op: BlockOp): BlockDocument {
 		...doc,
 		blocks: doc.blocks.map((b) => (b.id === id ? fn(b) : b))
 	});
+	const mapDecl = (id: string, fn: (decl: DeclBlock) => void): BlockDocument =>
+		mapBlock(id, (b) => {
+			if (b.kind !== 'declaration') return b;
+			const decl = cloneBlock(b) as DeclBlock;
+			fn(decl);
+			return decl;
+		});
 	switch (op.op) {
 		case 'replace_unstructured':
 			return {
@@ -376,57 +352,40 @@ export function applyBlockOp(doc: BlockDocument, op: BlockOp): BlockDocument {
 					: b
 			);
 		case 'replace_remark':
-			return mapBlock(op.blockId, (b) => {
-				if (b.kind !== 'declaration') return b;
-				const decl = cloneBlock(b) as DeclBlock;
+			return mapDecl(op.blockId, (decl) => {
 				const st = findStepNode(decl.steps, op.stepId);
-				if (st) {
-					st.rawLines = [...op.rawLines];
-					st.leanLines = null;
-					st.englishLines = null;
-					st.status = 'pending';
-				}
-				return decl;
+				if (!st) return;
+				st.rawLines = [...op.rawLines];
+				st.leanLines = null;
+				st.englishLines = null;
+				st.status = 'pending';
 			});
 		case 'promote_detail':
-			return mapBlock(op.blockId, (b) => {
-				if (b.kind !== 'declaration') return b;
-				const decl = cloneBlock(b) as DeclBlock;
+			return mapDecl(op.blockId, (decl) => {
 				const found = findStepWithPath(decl.steps, op.stepId);
 				const loc = found ? getParentAndIndex(decl.steps, found.path) : undefined;
-				if (!found || !loc) return decl;
+				if (!found || !loc) return;
 				const parent = found.node;
 				const promoted = op.lines
 					.map((l) => l.trim())
 					.filter((l) => l.length > 0 && !l.startsWith('Lean evidence:'))
 					.map((t) =>
 						makeAuthoredStep(
-							'exp',
-							'english',
-							`${parent.indent}${t}`,
-							parent.indent,
-							parent.nestingDepth
+							'exp', 'english', `${parent.indent}${t}`, parent.indent, parent.nestingDepth
 						)
 					);
 				if (promoted.length === 0) parent.expanded = false;
 				else loc.list.splice(loc.index, 1, ...promoted);
-				return decl;
 			});
 		case 'insert_steps':
-			return mapBlock(op.blockId, (b) => {
-				if (b.kind !== 'declaration') return b;
-				const decl = cloneBlock(b) as DeclBlock;
+			return mapDecl(op.blockId, (decl) => {
 				const list = resolveStepList(decl, op.parentPath);
 				if (list) list.splice(Math.max(0, Math.min(op.index, list.length)), 0, ...op.steps);
-				return decl;
 			});
 		case 'delete_steps':
-			return mapBlock(op.blockId, (b) => {
-				if (b.kind !== 'declaration') return b;
-				const decl = cloneBlock(b) as DeclBlock;
+			return mapDecl(op.blockId, (decl) => {
 				const list = resolveStepList(decl, op.parentPath);
 				if (list) list.splice(op.startIdx, op.deleteCount);
-				return decl;
 			});
 		case 'replace_steps': {
 			const blocks = [...doc.blocks];
@@ -650,6 +609,19 @@ export function mapViewChangeToOp(
 	const fromLine = Math.max(0, Math.min(change.fromLine, prevProj.owners.length));
 	const toLineExcl = Math.max(fromLine, Math.min(change.toLineExclusive, prevProj.owners.length));
 	const deltaLines = newLines.length - prevProj.lines.length;
+	const sliceOwned = (pred: (o: ViewLineOwner) => boolean) =>
+		sliceOwnedRange(prevProj, newLines, deltaLines, fromLine, toLineExcl, pred);
+	const replaceRange = (first: number, last: number): BlockOp => {
+		const slice = reconstructRangePreservingUntouched(
+			doc, prevProj, newLines, deltaLines, fromLine, toLineExcl, first, last
+		);
+		return {
+			op: 'replace_block_range',
+			startIdx: first,
+			deleteCount: last - first + 1,
+			blocks: parseTopLevelBlocks(slice, view === 'english')
+		};
+	};
 
 	if (fromLine >= prevProj.owners.length) {
 		return {
@@ -669,158 +641,86 @@ export function mapViewChangeToOp(
 			: [prevProj.owners[Math.min(fromLine, prevProj.owners.length - 1)]];
 	const blockIds = new Set(touched.map((o) => o.blockId));
 	if (blockIds.size !== 1) {
-		const firstBlockIdx = Math.min(...touched.map((o) => o.blockIdx));
-		const lastBlockIdx = Math.max(...touched.map((o) => o.blockIdx));
+		const firstIdx = Math.min(...touched.map((o) => o.blockIdx));
+		const lastIdx = Math.max(...touched.map((o) => o.blockIdx));
 		if (
-			firstBlockIdx === 0 &&
-			lastBlockIdx === doc.blocks.length - 1 &&
+			firstIdx === 0 &&
+			lastIdx === doc.blocks.length - 1 &&
 			fromLine === 0 &&
 			toLineExcl >= prevProj.lines.length
 		) {
 			return { op: 'replace_unstructured', rawLines: newLines };
 		}
-		const slice = reconstructRangePreservingUntouched(
-			doc,
-			prevProj,
-			newLines,
-			deltaLines,
-			fromLine,
-			toLineExcl,
-			firstBlockIdx,
-			lastBlockIdx
-		);
-		return {
-			op: 'replace_block_range',
-			startIdx: firstBlockIdx,
-			deleteCount: lastBlockIdx - firstBlockIdx + 1,
-			blocks: parseTopLevelBlocks(slice, view === 'english')
-		};
+		return replaceRange(firstIdx, lastIdx);
 	}
 
 	const blockId = touched[0].blockId;
 	const target = doc.blocks.find((b) => b.id === blockId);
 	if (!target) return { op: 'replace_unstructured', rawLines: newLines };
 
+	const replaceThisBlock = (blocks: DocBlock[]): BlockOp => ({
+		op: 'replace_block_range',
+		startIdx: touched[0].blockIdx,
+		deleteCount: 1,
+		blocks
+	});
 	if (target.kind === 'prose' && touched.every((o) => o.kind === 'prose')) {
 		if (view === 'lean') return { op: 'replace_unstructured', rawLines: newLines };
-		const { slice } = sliceOwnedRange(
-			prevProj,
-			newLines,
-			deltaLines,
-			fromLine,
-			toLineExcl,
-			(o) => o.blockId === blockId && o.kind === 'prose'
-		);
+		const { slice } = sliceOwned((o) => o.blockId === blockId && o.kind === 'prose');
 		const parsed = parseTopLevelBlocks(slice, true);
-		if (parsed.some((b) => b.kind === 'prelude' && b.rawLines.some((l) => l.trim().length > 0))) {
-			return {
-				op: 'replace_block_range',
-				startIdx: touched[0].blockIdx,
-				deleteCount: 1,
-				blocks: parsed
-			};
-		}
+		if (parsed.some((b) => b.kind === 'prelude' && b.rawLines.some((l) => l.trim().length > 0)))
+			return replaceThisBlock(parsed);
 		return { op: 'replace_prose', blockId, lines: slice };
 	}
 	if (target.kind === 'prelude' && touched.every((o) => o.kind === 'prelude')) {
-		const { slice } = sliceOwnedRange(
-			prevProj,
-			newLines,
-			deltaLines,
-			fromLine,
-			toLineExcl,
-			(o) => o.blockId === blockId && o.kind === 'prelude'
-		);
+		const { slice } = sliceOwned((o) => o.blockId === blockId && o.kind === 'prelude');
 		if (view === 'english') {
 			const parsed = parseTopLevelBlocks(slice, true);
-			if (parsed.length !== 1 || parsed[0].kind !== 'prelude') {
-				return {
-					op: 'replace_block_range',
-					startIdx: touched[0].blockIdx,
-					deleteCount: 1,
-					blocks: parsed
-				};
-			}
+			if (parsed.length !== 1 || parsed[0].kind !== 'prelude') return replaceThisBlock(parsed);
 		}
 		return { op: 'replace_prelude', blockId, rawLines: slice };
 	}
 	if (target.kind !== 'declaration') return { op: 'replace_unstructured', rawLines: newLines };
 
-	if (
-		touched.every((o) => o.kind === 'detail') &&
-		touched[0].stepId &&
-		touched.every((o) => o.stepId === touched[0].stepId)
-	) {
-		const stepId = touched[0].stepId;
-		const { slice } = sliceOwnedRange(
-			prevProj,
-			newLines,
-			deltaLines,
-			fromLine,
-			toLineExcl,
-			(o) => o.blockId === blockId && o.kind === 'detail' && o.stepId === stepId
+	const singleStepId = (kind: ViewLineOwner['kind']) =>
+		touched[0].stepId && touched.every((o) => o.kind === kind && o.stepId === touched[0].stepId)
+			? touched[0].stepId
+			: undefined;
+
+	const detailStepId = singleStepId('detail');
+	if (detailStepId) {
+		const { slice } = sliceOwned(
+			(o) => o.blockId === blockId && o.kind === 'detail' && o.stepId === detailStepId
 		);
-		return { op: 'promote_detail', blockId, stepId, lines: slice };
+		return { op: 'promote_detail', blockId, stepId: detailStepId, lines: slice };
 	}
 	if (touched.every((o) => o.kind === 'header')) {
-		const { slice } = sliceOwnedRange(
-			prevProj,
-			newLines,
-			deltaLines,
-			fromLine,
-			toLineExcl,
-			(o) => o.blockId === blockId && o.kind === 'header'
-		);
+		const { slice } = sliceOwned((o) => o.blockId === blockId && o.kind === 'header');
 		return { op: 'replace_decl_header', blockId, language: view, rawHeaderLines: slice };
 	}
-	if (
-		touched.every((o) => o.kind === 'remark') &&
-		touched[0].stepId &&
-		touched.every((o) => o.stepId === touched[0].stepId)
-	) {
-		const stepId = touched[0].stepId;
-		const { slice } = sliceOwnedRange(
-			prevProj,
-			newLines,
-			deltaLines,
-			fromLine,
-			toLineExcl,
-			(o) => o.blockId === blockId && o.kind === 'remark' && o.stepId === stepId
+	const remarkStepId = singleStepId('remark');
+	if (remarkStepId) {
+		const { slice } = sliceOwned(
+			(o) => o.blockId === blockId && o.kind === 'remark' && o.stepId === remarkStepId
 		);
-		const ind = findStepNode(target.steps, stepId)?.indent ?? '  ';
+		const ind = findStepNode(target.steps, remarkStepId)?.indent ?? '  ';
 		return {
 			op: 'replace_remark',
 			blockId,
-			stepId,
+			stepId: remarkStepId,
 			rawLines: slice.map((l) => (l.startsWith(' ') || l.startsWith('\t') ? l : `${ind}${l}`))
 		};
 	}
 
-	const stepOwners = touched.filter(
-		(o) => (o.kind === 'step' || o.kind === 'remark') && o.stepPath !== undefined
-	);
+	const isStepOwner = (o: ViewLineOwner) =>
+		o.blockId === blockId && (o.kind === 'step' || o.kind === 'remark');
+	const stepOwners = touched.filter((o) => isStepOwner(o) && o.stepPath !== undefined);
 	const parentPath = stepOwners[0]?.stepPath?.slice(0, -1) ?? [];
 	const sameParent =
 		stepOwners.length > 0 &&
 		stepOwners.every((o) => sameStepPath(o.stepPath!.slice(0, -1), parentPath));
 	if (stepOwners.length !== touched.length || !sameParent) {
-		const declIdx = touched[0].blockIdx;
-		const slice = reconstructRangePreservingUntouched(
-			doc,
-			prevProj,
-			newLines,
-			deltaLines,
-			fromLine,
-			toLineExcl,
-			declIdx,
-			declIdx
-		);
-		return {
-			op: 'replace_block_range',
-			startIdx: declIdx,
-			deleteCount: 1,
-			blocks: parseTopLevelBlocks(slice, view === 'english')
-		};
+		return replaceRange(touched[0].blockIdx, touched[0].blockIdx);
 	}
 
 	const parentList = resolveStepList(target, parentPath) ?? [];
@@ -834,76 +734,57 @@ export function mapViewChangeToOp(
 
 	let minIdx = Math.min(...stepOwners.map((o) => o.stepPath![depth]));
 	let maxIdx = Math.max(...stepOwners.map((o) => o.stepPath![depth]));
-	let { start: sStart, slice: editedSlice } = sliceOwnedRange(
-		prevProj,
-		newLines,
-		deltaLines,
-		fromLine,
-		toLineExcl,
-		(o) => {
-			if (o.blockId !== blockId || (o.kind !== 'step' && o.kind !== 'remark')) return false;
-			const ci = childIdxOf(o);
-			return ci !== undefined && ci >= minIdx && ci <= maxIdx;
-		}
-	);
+	let { start: sStart, slice: editedSlice } = sliceOwned((o) => {
+		const ci = isStepOwner(o) ? childIdxOf(o) : undefined;
+		return ci !== undefined && ci >= minIdx && ci <= maxIdx;
+	});
 
 	// Preserve untouched boundary steps when pasting/inserting lines adjacent to an unchanged step
 	while (minIdx <= maxIdx) {
 		let uEnd = sStart;
 		while (
 			uEnd < prevProj.owners.length &&
-			prevProj.owners[uEnd].blockId === blockId &&
-			childIdxOf(prevProj.owners[uEnd]) === minIdx &&
-			(prevProj.owners[uEnd].kind === 'step' || prevProj.owners[uEnd].kind === 'remark')
+			isStepOwner(prevProj.owners[uEnd]) &&
+			childIdxOf(prevProj.owners[uEnd]) === minIdx
 		)
 			uEnd++;
 		const uLen = uEnd - sStart;
-		if (
+		const leadEq =
 			uLen > 0 &&
 			editedSlice.length >= uLen &&
-			linesEqual(prevProj.lines, sStart, editedSlice, 0, uLen)
-		) {
-			if (editedSlice.length > uLen || minIdx < maxIdx) {
-				editedSlice = editedSlice.slice(uLen);
-				sStart = uEnd;
-				minIdx++;
-				continue;
-			}
+			linesEqual(prevProj.lines, sStart, editedSlice, 0, uLen);
+		if (leadEq && (editedSlice.length > uLen || minIdx < maxIdx)) {
+			editedSlice = editedSlice.slice(uLen);
+			sStart = uEnd;
+			minIdx++;
+			continue;
 		}
 		break;
 	}
 	let sEnd = sStart;
-	while (
-		sEnd < prevProj.owners.length &&
-		prevProj.owners[sEnd].blockId === blockId &&
-		(prevProj.owners[sEnd].kind === 'step' || prevProj.owners[sEnd].kind === 'remark') &&
-		(() => {
-			const ci = childIdxOf(prevProj.owners[sEnd]);
-			return ci !== undefined && ci <= maxIdx;
-		})()
-	)
+	while (sEnd < prevProj.owners.length && isStepOwner(prevProj.owners[sEnd])) {
+		const ci = childIdxOf(prevProj.owners[sEnd]);
+		if (ci === undefined || ci > maxIdx) break;
 		sEnd++;
+	}
 	while (maxIdx >= minIdx) {
 		let uStart = sEnd;
 		while (
 			uStart > sStart &&
-			prevProj.owners[uStart - 1].blockId === blockId &&
-			childIdxOf(prevProj.owners[uStart - 1]) === maxIdx &&
-			(prevProj.owners[uStart - 1].kind === 'step' || prevProj.owners[uStart - 1].kind === 'remark')
+			isStepOwner(prevProj.owners[uStart - 1]) &&
+			childIdxOf(prevProj.owners[uStart - 1]) === maxIdx
 		)
 			uStart--;
 		const uLen = sEnd - uStart;
-		if (
+		const trailEq =
 			uLen > 0 &&
 			editedSlice.length >= uLen &&
-			linesEqual(prevProj.lines, uStart, editedSlice, editedSlice.length - uLen, uLen)
-		) {
-			if (editedSlice.length > uLen || maxIdx > minIdx) {
-				editedSlice = editedSlice.slice(0, editedSlice.length - uLen);
-				sEnd = uStart;
-				maxIdx--;
-				continue;
-			}
+			linesEqual(prevProj.lines, uStart, editedSlice, editedSlice.length - uLen, uLen);
+		if (trailEq && (editedSlice.length > uLen || maxIdx > minIdx)) {
+			editedSlice = editedSlice.slice(0, editedSlice.length - uLen);
+			sEnd = uStart;
+			maxIdx--;
+			continue;
 		}
 		break;
 	}
@@ -917,23 +798,7 @@ export function mapViewChangeToOp(
 		!isLastInDecl &&
 		editedSlice.some((l) => l.length > 0 && leadingWhitespace(l).length === 0)
 	) {
-		const declIdx = touched[0].blockIdx;
-		const slice = reconstructRangePreservingUntouched(
-			doc,
-			prevProj,
-			newLines,
-			deltaLines,
-			fromLine,
-			toLineExcl,
-			declIdx,
-			declIdx
-		);
-		return {
-			op: 'replace_block_range',
-			startIdx: declIdx,
-			deleteCount: 1,
-			blocks: parseTopLevelBlocks(slice, view === 'english')
-		};
+		return replaceRange(touched[0].blockIdx, touched[0].blockIdx);
 	}
 
 	// Split trailing blank or column-0 lines after the final step into a trailing PreludeBlock
@@ -966,19 +831,12 @@ export function mapViewChangeToOp(
 
 	const replacementSteps = linesToAuthoredSteps(stepLines, 'ed', view, depth);
 	const isHiddenInLean = (st: StepNode) =>
-		view === 'lean' &&
-		st.language === 'english' &&
-		st.leanLines !== null &&
-		st.leanLines.length === 0;
+		view === 'lean' && st.language === 'english' && st.leanLines !== null && !st.leanLines.length;
 	const sliceSteps = parentList.slice(minIdx, maxIdx + 1);
 	let lead = 0;
 	while (lead < sliceSteps.length && isHiddenInLean(sliceSteps[lead])) lead++;
 	let trail = 0;
-	while (
-		trail < sliceSteps.length - lead &&
-		isHiddenInLean(sliceSteps[sliceSteps.length - 1 - trail])
-	)
-		trail++;
+	while (trail < sliceSteps.length - lead && isHiddenInLean(sliceSteps.at(-1 - trail)!)) trail++;
 
 	// Preserve authored children when only a parent container's header line was edited
 	const coversSubtree = stepOwners.some((o) => o.coversSubtree);

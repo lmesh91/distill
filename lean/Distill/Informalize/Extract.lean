@@ -173,25 +173,8 @@ def isContainerTacticKind (k : Name) : Bool :=
   k == ``Lean.Parser.Tactic.case ||
   k == ``Lean.Parser.Tactic.case'
 
-/-- Collect all `CustomInfo` payloads of type `α` from an `InfoTree` in pre-order. -/
-private partial def collectCustomInfoTree
-    (α : Type) [TypeName α] (t : InfoTree) (acc : Array α := #[]) : Array α :=
-  match t with
-  | .context _ inner => collectCustomInfoTree α inner acc
-  | .node info cs =>
-    let acc :=
-      match info with
-      | .ofCustomInfo ci =>
-        match ci.value.get? α with
-        | some v => acc.push v
-        | none => acc
-      | _ => acc
-    cs.foldl (init := acc) fun a c => collectCustomInfoTree α c a
-  | .hole _ => acc
-
-private def collectCustomInfo
-    (α : Type) [TypeName α] (trees : PersistentArray InfoTree) : Array α :=
-  trees.foldl (init := #[]) fun a c => collectCustomInfoTree α c a
+private def spanKey (sp : RpcSpan) : Nat × Nat × Nat × Nat :=
+  (sp.startLine, sp.startChar, sp.endLine, sp.endChar)
 
 /-- Collect `CustomInfo` payloads of type `α` belonging to a step itself, stopping at any
 nested child step boundary whose canonical span is in `stopSpans`. -/
@@ -202,22 +185,15 @@ private partial def collectOwnCustomInfoTree
   | .context _ inner => collectOwnCustomInfoTree α fm stopSpans inner acc
   | .node info cs =>
     let isChildBoundary :=
-      if stopSpans.isEmpty then false
-      else
-        match info with
-        | .ofTacticInfo ti =>
-          match syntaxRpcSpan? fm ti.stx with
-          | some sp => stopSpans.contains (sp.startLine, sp.startChar, sp.endLine, sp.endChar)
-          | none => false
-        | _ => false
+      !stopSpans.isEmpty &&
+      match info with
+      | .ofTacticInfo ti => (syntaxRpcSpan? fm ti.stx).any (stopSpans.contains ∘ spanKey)
+      | _ => false
     if isChildBoundary then acc
     else
       let acc :=
         match info with
-        | .ofCustomInfo ci =>
-          match ci.value.get? α with
-          | some v => acc.push v
-          | none => acc
+        | .ofCustomInfo ci => match ci.value.get? α with | some v => acc.push v | none => acc
         | _ => acc
       cs.foldl (init := acc) fun a c => collectOwnCustomInfoTree α fm stopSpans c a
   | .hole _ => acc
@@ -226,6 +202,13 @@ private def collectOwnCustomInfo
     (α : Type) [TypeName α] (fm : FileMap) (stopSpans : Std.HashSet (Nat × Nat × Nat × Nat))
     (trees : PersistentArray InfoTree) : Array α :=
   trees.foldl (init := #[]) fun a c => collectOwnCustomInfoTree α fm stopSpans c a
+
+private def collectCustomInfoTree (α : Type) [TypeName α] (t : InfoTree) : Array α :=
+  collectOwnCustomInfoTree α (FileMap.ofString "") {} t
+
+private def collectCustomInfo
+    (α : Type) [TypeName α] (trees : PersistentArray InfoTree) : Array α :=
+  collectOwnCustomInfo α (FileMap.ofString "") {} trees
 
 /-- Collect deduplicated generated child `InteractiveStep`s recorded on this step itself. -/
 private def collectGeneratedChildren
@@ -740,24 +723,18 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
           attachedNotations
           leanText? := meta?.bind (·.leanText?) <|> (
             if !isProofRole then
-              let cmdTexts := tree.collectNodesBottomUp fun _ info _ acc =>
-                match info with
+              (tree.collectNodesBottomUp fun _ info _ acc => match info with
                 | .ofCommandInfo ci =>
                   let s := (ci.stx.reprint.getD "").trimAscii.toString
                   if !s.isEmpty then s :: acc else acc
-                | _ => acc
-              cmdTexts.head?
+                | _ => acc).head?
             else none)
           declBodyText? :=
             if !isProofRole then
-              let bodyTexts := tree.collectNodesBottomUp fun _ info _ acc =>
-                match info with
+              (tree.collectNodesBottomUp fun _ info _ acc => match info with
                 | .ofCommandInfo ci =>
-                  match extractDeclBodyText? fm ci.stx with
-                  | some b => b :: acc
-                  | none => acc
-                | _ => acc
-              bodyTexts.head?
+                  match extractDeclBodyText? fm ci.stx with | some b => b :: acc | none => acc
+                | _ => acc).head?
             else none
         }
   -- Fallback for `example` (which has steps but no named ConstantInfo in env)
@@ -800,19 +777,16 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
         match steps.back? with
         | some last => last.mctxAfter
         | none => first.mctxAfter
-      if let some g := first.goalsBefore.head? then
+      let addGoalConsts (ci : ContextInfo) (g : MVarId) (s : Std.HashSet Name) := do
         try
-          let ci := { first.ctx with mctx := lastMctx }
           let pf ← ci.runMetaM {} (instantiateMVars (mkMVar g))
-          for c in pf.getUsedConstants do usedConsts := usedConsts.insert c
-        catch _ => pure ()
+          pure (pf.getUsedConstants.foldl (init := s) (·.insert ·))
+        catch _ => pure s
+      if let some g := first.goalsBefore.head? then
+        usedConsts ← addGoalConsts { first.ctx with mctx := lastMctx } g usedConsts
       for st in steps do
         for g in st.goalsBefore do
-          try
-            let ci := { st.ctx with mctx := st.mctxAfter }
-            let pf ← ci.runMetaM {} (instantiateMVars (mkMVar g))
-            for c in pf.getUsedConstants do usedConsts := usedConsts.insert c
-          catch _ => pure ()
+          usedConsts ← addGoalConsts { st.ctx with mctx := st.mctxAfter } g usedConsts
       let mut disallowed : Array String := #[]
       let mut sawSorry : Bool := false
       for c in usedConsts do

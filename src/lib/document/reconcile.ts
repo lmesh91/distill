@@ -35,10 +35,12 @@ const flattenTextParts = (parts: TextPart[]): string =>
 const hasAdmittedStep = (step: InteractiveStep): boolean =>
 	Boolean(step.admitted || step.kind === 'gap' || step.children?.some(hasAdmittedStep));
 
+const isAuthoredVisible = (s: InteractiveStep) => s.origin !== 'generated' && !s.folded;
+
 function maxStepSpanEnd(steps: InteractiveStep[], init: number): number {
 	let mx = init;
 	for (const s of steps) {
-		if (s.origin === 'generated' || s.folded) continue;
+		if (!isAuthoredVisible(s)) continue;
 		for (const sp of s.leanSpans) mx = Math.max(mx, sp.endLine);
 		if (s.children?.length) mx = maxStepSpanEnd(s.children, mx);
 	}
@@ -48,7 +50,7 @@ function maxStepSpanEnd(steps: InteractiveStep[], init: number): number {
 function minAuthoredSpanStart(steps: InteractiveStep[]): number | undefined {
 	let mn: number | undefined;
 	for (const s of steps) {
-		if (s.origin === 'generated' || s.folded) continue;
+		if (!isAuthoredVisible(s)) continue;
 		for (const sp of s.leanSpans) mn = mn === undefined ? sp.startLine : Math.min(mn, sp.startLine);
 	}
 	return mn;
@@ -172,6 +174,35 @@ function matchPrevStep(
 
 const NON_PROOF_ROLES = new Set(['definition', 'structure', 'inductive', 'axiom', 'opaque']);
 
+const makeAuthoredNode = (
+	fields: Omit<StepNode, 'origin' | 'englishLines' | 'leanLines' | 'children' | 'expanded'> &
+		Partial<Pick<StepNode, 'englishLines' | 'leanLines' | 'children' | 'expanded'>>
+): StepNode => ({
+	origin: 'authored',
+	englishLines: null,
+	leanLines: null,
+	children: [],
+	expanded: false,
+	...fields
+});
+
+const collectAdmittedDeps = (items: InteractiveStep[]): number[] =>
+	Array.from(new Set(items.flatMap((it) => it.verifiedGivenAdmitted ?? []))).sort((a, b) => a - b);
+
+const formatIndentedEnglish = (
+	items: InteractiveStep[],
+	indent: string,
+	skipSorry = false
+): string[] =>
+	items.flatMap((m) => {
+		const src = m.englishSource ?? '';
+		if (skipSorry && (!src.trim() || src.includes('sorryAx'))) return [];
+		return src
+			.split('\n')
+			.filter((l) => l.trim())
+			.map((l) => `${indent}${l.trim()}`);
+	});
+
 /** Reconcile Lean `Distill.inspect` + `diagnostics` into a typed recursive `BlockDocument`. */
 export function reconcileInspection(
 	doc: BlockDocument,
@@ -230,19 +261,11 @@ export function reconcileInspection(
 		});
 	}
 
-	const sortedDecls = [...decls].sort(
-		(a, b) =>
-			Math.min(a.span.startLine, a.headerSpan?.startLine ?? a.span.startLine) -
-			Math.min(b.span.startLine, b.headerSpan?.startLine ?? b.span.startLine)
-	);
+	const declStartLine = (d: InteractiveDecl) =>
+		Math.min(d.span.startLine, d.headerSpan?.startLine ?? d.span.startLine);
+	const sortedDecls = [...decls].sort((a, b) => declStartLine(a) - declStartLine(b));
 	const declStarts = sortedDecls.map((d) => {
-		let s = Math.max(
-			0,
-			Math.min(
-				Math.min(d.span.startLine, d.headerSpan?.startLine ?? d.span.startLine),
-				hybridLines.length
-			)
-		);
+		let s = Math.max(0, Math.min(declStartLine(d), hybridLines.length));
 		while (s > 0 && (hybridLines[s - 1] ?? '').trim().startsWith('@[')) s--;
 		return s;
 	});
@@ -265,14 +288,12 @@ export function reconcileInspection(
 
 		// Lean's headerSpan/bodySpan/span are authoritative for declaration framing.
 		let headerEnd = iDecl.headerSpan
-			? isNonProof
+			? (isNonProof
 				? Math.max(iDecl.headerSpan.endLine, iDecl.span.endLine)
-				: iDecl.headerSpan.endLine
+				: iDecl.headerSpan.endLine)
 			: iDecl.bodySpan
 				? Math.max(declStart, iDecl.bodySpan.startLine - 1)
-				: isNonProof
-					? iDecl.span.endLine
-					: iDecl.span.startLine;
+				: isNonProof ? iDecl.span.endLine : iDecl.span.startLine;
 		if (isTermProof && !iDecl.bodySpan && iDecl.span.endLine > declStart) {
 			headerEnd = (hybridLines[declStart] ?? '').trimEnd().endsWith(':=')
 				? declStart
@@ -314,12 +335,7 @@ export function reconcileInspection(
 
 		if (isTermProof && bodyStart >= bodyEndExcl) {
 			if (rawSteps.length > 0) {
-				inlineTermEnglishLines = rawSteps.flatMap((is) =>
-					(is.englishSource ?? '')
-						.split('\n')
-						.filter((l) => l.trim())
-						.map((l) => `  ${l.trim()}`)
-				);
+				inlineTermEnglishLines = formatIndentedEnglish(rawSteps, '  ');
 				inlineTermRichText = rawSteps[0]?.text;
 			}
 		} else if (isTermProof && bodyStart < bodyEndExcl) {
@@ -327,44 +343,30 @@ export function reconcileInspection(
 			const indent = leadingWhitespace(rawLines[0] ?? '') || '  ';
 			const prev = matchPrevStep(declPrev, [0], rawSteps[0]?.id, bodyStart, rawSteps[0]?.kind);
 			const errMsg = findError(bodyStart, bodyEndExcl);
-			const vga = Array.from(
-				new Set(rawSteps.flatMap((it) => it.verifiedGivenAdmitted ?? []))
-			).sort((a, b) => a - b);
+			const vga = collectAdmittedDeps(rawSteps);
 			const stepId = prev?.id ?? makeBlockId('term');
-			steps.push({
-				id: stepId,
-				origin: 'authored',
-				kind: rawSteps[0]?.kind ?? 'step',
-				language: 'lean',
-				status: deriveStepStatus(
-					errMsg,
-					false,
-					rawSteps.some((it) => Boolean(it.admitted)),
-					vga
-				),
-				rawLines,
-				indent,
-				nestingDepth: 0,
-				englishLines: rawSteps.flatMap((is) =>
-					(is.englishSource ?? '')
-						.split('\n')
-						.filter((l) => l.trim())
-						.map((l) => `${indent}${l.trim()}`)
-				),
-				leanLines: null,
-				verifiedGivenAdmitted: vga.length ? vga : undefined,
-				errorMessage: errMsg,
-				children: buildGeneratedChildren(rawSteps, stepId),
-				expanded: prev?.expanded ?? false,
-				richText: rawSteps[0]?.text,
-				leanStepId: rawSteps[0]?.id,
-				hybridSpan: {
-					startLine: bodyStart,
-					startChar: 0,
-					endLine: bodyEndExcl - 1,
-					endChar: (rawLines[rawLines.length - 1] ?? '').length
-				}
-			});
+			const endChar = (rawLines[rawLines.length - 1] ?? '').length;
+			steps.push(
+				makeAuthoredNode({
+					id: stepId,
+					kind: rawSteps[0]?.kind ?? 'step',
+					language: 'lean',
+					status: deriveStepStatus(
+						errMsg, false, rawSteps.some((it) => Boolean(it.admitted)), vga
+					),
+					rawLines,
+					indent,
+					nestingDepth: 0,
+					englishLines: formatIndentedEnglish(rawSteps, indent),
+					verifiedGivenAdmitted: vga.length ? vga : undefined,
+					errorMessage: errMsg,
+					children: buildGeneratedChildren(rawSteps, stepId),
+					expanded: prev?.expanded ?? false,
+					richText: rawSteps[0]?.text,
+					leanStepId: rawSteps[0]?.id,
+					hybridSpan: { startLine: bodyStart, startChar: 0, endLine: bodyEndExcl - 1, endChar }
+				})
+			);
 		} else {
 			const buildLevel = (
 				levelItems: InteractiveStep[],
@@ -377,7 +379,7 @@ export function reconcileInspection(
 				const out: StepNode[] = [];
 				const groups: Array<{ startLine: number; endLine: number; items: InteractiveStep[] }> = [];
 				for (const is of levelItems) {
-					if (is.origin === 'generated' || is.folded || is.leanSpans.length === 0) continue;
+					if (!isAuthoredVisible(is) || is.leanSpans.length === 0) continue;
 					const sStart = Math.min(...is.leanSpans.map((sp) => sp.startLine));
 					const sEnd = Math.max(...is.leanSpans.map((sp) => sp.endLine));
 					if (sStart < rangeStart || sStart >= rangeEndExcl) continue;
@@ -403,7 +405,7 @@ export function reconcileInspection(
 						const g = groups[gi++];
 						const primary = g.items[0];
 						const rawAuthoredKids = g.items.flatMap((it) =>
-							(it.children ?? []).filter((c) => c.origin !== 'generated' && !c.folded)
+							(it.children ?? []).filter(isAuthoredVisible)
 						);
 						const minKidStart = minAuthoredSpanStart(rawAuthoredKids);
 						const subtreeEndExcl = Math.min(
@@ -417,12 +419,13 @@ export function reconcileInspection(
 						const rawLines =
 							ownEndExcl > g.startLine ? hybridLines.slice(g.startLine, ownEndExcl) : [];
 						const rawIndent = leadingWhitespace(hybridLines[g.startLine] ?? '') || '  ';
-						const displayIndent =
-							depth > 0 && rawIndent.length <= parentIndent.length ? `${parentIndent}  ` : rawIndent;
+						const needsDeep = depth > 0 && rawIndent.length <= parentIndent.length;
+						const displayIndent = needsDeep ? `${parentIndent}  ` : rawIndent;
 						const stepPath = [...parentPath, out.length];
 						const prev = matchPrevStep(declPrev, stepPath, primary.id, g.startLine, primary.kind);
 						const stepId = prev?.id ?? makeBlockId('step');
-						const errMsg = ownEndExcl > g.startLine ? findError(g.startLine, ownEndExcl) : undefined;
+						const errMsg =
+							ownEndExcl > g.startLine ? findError(g.startLine, ownEndExcl) : undefined;
 						const lastOwnLine = rawLines[rawLines.length - 1] ?? hybridLines[g.endLine] ?? '';
 						const lastLen = lastOwnLine.trimEnd().length;
 						const maxEndChar = g.items.reduce(
@@ -444,11 +447,9 @@ export function reconcileInspection(
 						const language: StepLanguage =
 							hasErr && prevLang
 								? prevLang
-								: primary.sourceMode === 'english'
-									? 'english'
-									: primary.sourceMode === 'lean'
-										? 'lean'
-										: (prevLang ?? headerLanguage);
+								: primary.sourceMode === 'english' || primary.sourceMode === 'lean'
+									? primary.sourceMode
+									: (prevLang ?? headerLanguage);
 
 						let leanLines: string[] | null = null;
 						let englishLines: string[] | null = null;
@@ -463,17 +464,11 @@ export function reconcileInspection(
 										? []
 										: null;
 						} else if (!hasErr) {
-							const eng = g.items.flatMap((m) =>
-								m.englishSource?.trim() && !m.englishSource.includes('sorryAx')
-									? m.englishSource.split('\n').map((l) => `${displayIndent}${l.trim()}`)
-									: []
-							);
+							const eng = formatIndentedEnglish(g.items, displayIndent, true);
 							if (eng.length > 0) englishLines = eng;
 						}
 
-						const vga = Array.from(
-							new Set(g.items.flatMap((it) => it.verifiedGivenAdmitted ?? []))
-						).sort((a, b) => a - b);
+						const vga = collectAdmittedDeps(g.items);
 						const authoredChildren =
 							rawAuthoredKids.length > 0
 								? buildLevel(
@@ -489,36 +484,36 @@ export function reconcileInspection(
 						const keepPrevGen = prevGen.some((c) => c.children.length > 0 || c.expanded);
 						const genChildren = keepPrevGen ? prevGen : buildGeneratedChildren(g.items, stepId);
 
-						out.push({
-							id: stepId,
-							origin: 'authored',
-							kind: primary.kind,
-							language,
-							status: deriveStepStatus(
-								errMsg,
-								partial,
-								Boolean(hasAdmittedStep(primary) || g.items.some(hasAdmittedStep)),
-								vga
-							),
-							rawLines,
-							indent: displayIndent,
-							nestingDepth: primary.nestingDepth ?? depth,
-							englishLines,
-							leanLines,
-							verifiedGivenAdmitted: vga.length ? vga : undefined,
-							errorMessage: errMsg,
-							children: [...authoredChildren, ...genChildren],
-							expanded: prev?.expanded ?? false,
-							richText: g.items.flatMap((it) => it.text ?? []),
-							leanStepId: primary.id,
-							hasExpansion: Boolean(primary.hasExpansion || g.items.some((it) => it.hasExpansion)),
-							hybridSpan: {
-								startLine: g.startLine,
-								startChar: 0,
-								endLine: Math.max(g.startLine, subtreeEndExcl - 1),
-								endChar: (hybridLines[Math.max(g.startLine, subtreeEndExcl - 1)] ?? '').length
-							}
-						});
+						const endLine = Math.max(g.startLine, subtreeEndExcl - 1);
+						const admitted = hasAdmittedStep(primary) || g.items.some(hasAdmittedStep);
+						out.push(
+							makeAuthoredNode({
+								id: stepId,
+								kind: primary.kind,
+								language,
+								status: deriveStepStatus(errMsg, partial, admitted, vga),
+								rawLines,
+								indent: displayIndent,
+								nestingDepth: primary.nestingDepth ?? depth,
+								englishLines,
+								leanLines,
+								verifiedGivenAdmitted: vga.length ? vga : undefined,
+								errorMessage: errMsg,
+								children: [...authoredChildren, ...genChildren],
+								expanded: prev?.expanded ?? false,
+								richText: g.items.flatMap((it) => it.text ?? []),
+								leanStepId: primary.id,
+								hasExpansion: Boolean(
+									primary.hasExpansion || g.items.some((it) => it.hasExpansion)
+								),
+								hybridSpan: {
+									startLine: g.startLine,
+									startChar: 0,
+									endLine,
+									endChar: (hybridLines[endLine] ?? '').length
+								}
+							})
+						);
 						cursor = subtreeEndExcl;
 					} else {
 						const lineText = hybridLines[cursor] ?? '';
@@ -526,27 +521,21 @@ export function reconcileInspection(
 							const stepPath = [...parentPath, out.length];
 							const prev = matchPrevStep(declPrev, stepPath, undefined, cursor);
 							const errMsg = findError(cursor, cursor + 1);
-							out.push({
-								id: prev?.id ?? makeBlockId('unres'),
-								origin: 'authored',
-								kind: prev?.kind ?? 'step',
-								language: prev?.language ?? prevLangByLine.get(cursor) ?? headerLanguage,
-								status: errMsg ? 'error' : 'unresolved',
-								rawLines: [lineText],
-								indent: leadingWhitespace(lineText) || '  ',
-								nestingDepth: prev?.nestingDepth ?? depth,
-								englishLines: null,
-								leanLines: null,
-								errorMessage: errMsg,
-								children: [],
-								expanded: false,
-								hybridSpan: {
-									startLine: cursor,
-									startChar: 0,
-									endLine: cursor,
-									endChar: lineText.length
-								}
-							});
+							out.push(
+								makeAuthoredNode({
+									id: prev?.id ?? makeBlockId('unres'),
+									kind: prev?.kind ?? 'step',
+									language: prev?.language ?? prevLangByLine.get(cursor) ?? headerLanguage,
+									status: errMsg ? 'error' : 'unresolved',
+									rawLines: [lineText],
+									indent: leadingWhitespace(lineText) || '  ',
+									nestingDepth: prev?.nestingDepth ?? depth,
+									errorMessage: errMsg,
+									hybridSpan: {
+										startLine: cursor, startChar: 0, endLine: cursor, endChar: lineText.length
+									}
+								})
+							);
 						}
 						cursor++;
 					}
@@ -614,17 +603,13 @@ function tokenizeStep(text?: string): Set<string> {
 	const out = new Set<string>();
 	if (!text) return out;
 	let start = -1;
-	const flush = (end: number) => {
-		if (start >= 0 && end > start) out.add(text.slice(start, end).toLowerCase());
-		start = -1;
-	};
-	for (let i = 0; i < text.length; i++) {
-		const ch = text[i];
-		const sep = ch <= ' ' || '.,;:()[]{}<>'.includes(ch);
-		if (sep) flush(i);
-		else if (start < 0) start = i;
+	for (let i = 0; i <= text.length; i++) {
+		const sep = i === text.length || text[i] <= ' ' || '.,;:()[]{}<>'.includes(text[i]);
+		if (sep) {
+			if (start >= 0 && i > start) out.add(text.slice(start, i).toLowerCase());
+			start = -1;
+		} else if (start < 0) start = i;
 	}
-	flush(text.length);
 	return out;
 }
 

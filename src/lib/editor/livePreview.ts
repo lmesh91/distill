@@ -129,11 +129,14 @@ export function renderRichTooltipContent(text: string): DocumentFragment {
 			frag.appendChild(document.createTextNode(text.slice(lastIdx, m.index)));
 		}
 		const tok = m[0];
-		if (tok.startsWith('$') && tok.endsWith('$')) {
+		const isMath = tok.startsWith('$') && tok.endsWith('$');
+		const inner = tok.slice(1, -1);
+		const isQuotedMath =
+			!isMath && inner.startsWith('$') && inner.endsWith('$') && inner.length > 2;
+		if (isMath || isQuotedMath) {
 			const span = document.createElement('span');
 			span.className = 'cm-distill-katex';
-			const rawMath = tok.slice(1, -1);
-			// If already LaTeX (contains \cmd), render directly; otherwise convert Unicode
+			const rawMath = isMath ? inner : inner.slice(1, -1);
 			const tex = /\\[a-zA-Z]+/.test(rawMath) ? rawMath : unicodeToLatex(rawMath);
 			try {
 				katex.render(tex, span, { throwOnError: false, displayMode: false, strict: false });
@@ -142,24 +145,10 @@ export function renderRichTooltipContent(text: string): DocumentFragment {
 			}
 			frag.appendChild(span);
 		} else if (tok.startsWith('`') && tok.endsWith('`')) {
-			const inner = tok.slice(1, -1);
-			if (inner.startsWith('$') && inner.endsWith('$') && inner.length > 2) {
-				const span = document.createElement('span');
-				span.className = 'cm-distill-katex';
-				const rawMath = inner.slice(1, -1);
-				const tex = /\\[a-zA-Z]+/.test(rawMath) ? rawMath : unicodeToLatex(rawMath);
-				try {
-					katex.render(tex, span, { throwOnError: false, displayMode: false, strict: false });
-				} catch {
-					span.textContent = rawMath;
-				}
-				frag.appendChild(span);
-			} else {
-				const code = document.createElement('code');
-				code.className = 'cm-distill-hover-inline-code';
-				code.textContent = inner;
-				frag.appendChild(code);
-			}
+			const code = document.createElement('code');
+			code.className = 'cm-distill-hover-inline-code';
+			code.textContent = inner;
+			frag.appendChild(code);
 		}
 		lastIdx = m.index + tok.length;
 	}

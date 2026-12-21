@@ -586,39 +586,24 @@ partial def elabClause (c : Syntax)
     introMemCore ⟨c[2]⟩ ⟨c[4]⟩
   else if c.isOfKind ``dcLetVar then
     let xId : Ident := ⟨c[2]⟩
-    if !c[3].isNone then
-      let tail := unwrapChoice c[3][0]
-      if tail.isOfKind ``dltTyped then
-        withMainContext do
-          let g ← getMainGoal
-          let (g, targetWhnf) ← unfoldEqViaExt g (← whnf (← g.getType))
-          if !targetWhnf.isForall then
-            let tgtPp ← ppExpr targetWhnf
-            throwError (
-              m!"cannot introduce '{xId.getId}': current goal '{tgtPp}' " ++
-              m!"is not universally quantified"
-            )
-          let expectedTy ← Tactic.elabTerm tail[1] none
-          if !(← isDefEq targetWhnf.bindingDomain! expectedTy) then
-            let domPp ← ppExpr targetWhnf.bindingDomain!
-            let gotPp ← ppExpr expectedTy
-            throwError m!"expected type '{domPp}', got '{gotPp}'"
-          let (_, g') ← g.intro xId.getId
-          replaceMainGoal [g']; recordLeanTactic s!"intro {xId.getId}"
-        return ()
-      else if tail.isOfKind ``dltElement && tail.getNumArgs >= 5 && !tail[4].isNone then
+    let tail? := if c[3].isNone then none else some (unwrapChoice c[3][0])
+    if let some tail := tail? then
+      if tail.isOfKind ``dltElement && tail.getNumArgs >= 5 && !tail[4].isNone then
         introMemCore xId ⟨tail[4][1]⟩; return ()
     withMainContext do
       let g ← getMainGoal
       let (g, targetWhnf) ← unfoldEqViaExt g (← whnf (← g.getType))
-      if targetWhnf.isForall then
-        let (_, g') ← g.intro xId.getId
-        replaceMainGoal [g']; recordLeanTactic s!"intro {xId.getId}"
-      else
+      if !targetWhnf.isForall then
         let tgtPp ← ppExpr targetWhnf
-        throwError (
-          m!"cannot introduce '{xId.getId}': goal '{tgtPp}' is not universally quantified"
-        )
+        throwError m!"cannot introduce '{xId.getId}': goal '{tgtPp}' is not universally quantified"
+      if let some tail := tail? then
+        if tail.isOfKind ``dltTyped then
+          let expectedTy ← Tactic.elabTerm tail[1] none
+          if !(← isDefEq targetWhnf.bindingDomain! expectedTy) then
+            let domPp ← ppExpr targetWhnf.bindingDomain!
+            throwError m!"expected type '{domPp}', got '{← ppExpr expectedTy}'"
+      let (_, g') ← g.intro xId.getId
+      replaceMainGoal [g']; recordLeanTactic s!"intro {xId.getId}" 
   else if c.isOfKind ``dcAssume then
     introLeadingAmbientBinders
     let propStx := c[4]
@@ -675,37 +660,35 @@ partial def elabClause (c : Syntax)
           else restoreState savedExt
         | _ => restoreState savedExt
       if !splitDirectly then
-        if ← isDefEq target newGoalType then
-          let g' ← g.replaceTargetDefEq newGoalType
-          if newGoalType.isAppOfArity ``And 2 then
-            let sgs ← g'.apply (← mkConstWithFreshMVarLevels ``And.intro)
-            recordSplitSubgoals sgs; replaceMainGoal sgs; recordLeanTactic "constructor"
-          else replaceMainGoal [g']
-        else
-          let hName ← mkFreshHypName "h"
-          let implMVar ← mkFreshExprSyntheticOpaqueMVar (mkForall hName .default newGoalType target)
-          let (hFVar, bodyMVar) ← implMVar.mvarId!.intro1P
-          let savedG ← getGoals; setGoals [bodyMVar]
-          let recProof ← try
-            let rp ← bodyMVar.withContext do
-              let hFact : ResolvedFact := {
-                stx := c, prop := newGoalType, pf := mkFVar hFVar, fvarIds := #[hFVar]
-              }
-              let res ← proveClaimWithAudit target (#[hFact] ++ resolvedExtra) effReason
-              bodyMVar.assign res.pf; pure res.recordedLean
-            setGoals savedG; pure rp
-          catch e => setGoals savedG; throw e
-          let pf ← instantiateMVars implMVar
-          let ngStr ← ppExprOneLine newGoalType
-          let newGoal ← mkFreshExprSyntheticOpaqueMVar newGoalType
-          g.assign (mkApp pf newGoal)
-          recordLeanTactic (match recProof with
-            | .inl t => s!"suffices {hName} : {ngStr} by exact ({t})"
-            | .inr tac => s!"suffices {hName} : {ngStr} by \{ {tac} }")
-          if newGoalType.isAppOfArity ``And 2 then
-            let sgs ← newGoal.mvarId!.apply (← mkConstWithFreshMVarLevels ``And.intro)
-            recordSplitSubgoals sgs; replaceMainGoal sgs; recordLeanTactic "constructor"
-          else replaceMainGoal [newGoal.mvarId!]
+        let goalId ←
+          if ← isDefEq target newGoalType then g.replaceTargetDefEq newGoalType
+          else
+            let hName ← mkFreshHypName "h"
+            let implTy := mkForall hName .default newGoalType target
+            let implMVar ← mkFreshExprSyntheticOpaqueMVar implTy
+            let (hFVar, bodyMVar) ← implMVar.mvarId!.intro1P
+            let savedG ← getGoals; setGoals [bodyMVar]
+            let recProof ← try
+              let rp ← bodyMVar.withContext do
+                let hFact : ResolvedFact := {
+                  stx := c, prop := newGoalType, pf := mkFVar hFVar, fvarIds := #[hFVar]
+                }
+                let res ← proveClaimWithAudit target (#[hFact] ++ resolvedExtra) effReason
+                bodyMVar.assign res.pf; pure res.recordedLean
+              setGoals savedG; pure rp
+            catch e => setGoals savedG; throw e
+            let pf ← instantiateMVars implMVar
+            let ngStr ← ppExprOneLine newGoalType
+            let newGoal ← mkFreshExprSyntheticOpaqueMVar newGoalType
+            g.assign (mkApp pf newGoal)
+            recordLeanTactic (match recProof with
+              | .inl t => s!"suffices {hName} : {ngStr} by exact ({t})"
+              | .inr tac => s!"suffices {hName} : {ngStr} by \{ {tac} }")
+            pure newGoal.mvarId!
+        if newGoalType.isAppOfArity ``And 2 then
+          let sgs ← goalId.apply (← mkConstWithFreshMVarLevels ``And.intro)
+          recordSplitSubgoals sgs; replaceMainGoal sgs; recordLeanTactic "constructor"
+        else replaceMainGoal [goalId]
     for fu in followUps do elabClause fu .none
   else if c.isOfKind ``dcSectionHeader then
     withMainContext do
