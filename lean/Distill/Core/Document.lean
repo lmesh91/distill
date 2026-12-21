@@ -242,6 +242,14 @@ structure RecordedLeanTactic where
   tactics : Array String
   deriving Inhabited, Repr, BEq, TypeName, FromJson, ToJson
 
+/-- Structural Lean wrapper recorded on an indented English section (`We show that P.`)
+so `Extract` can assemble the parent's Lean block from its children's per-step recorded
+tactics without diverting child recording into a mutable buffer. -/
+inductive RecordedSectionWrapper where
+  | cdot
+  | haveDecl (hypName : String) (propStr : String)
+  deriving Inhabited, Repr, BEq, TypeName
+
 /-- Registered notation and LaTeX rendering rule attached to a Lean declaration. -/
 structure NotationEntry where
   declName : String

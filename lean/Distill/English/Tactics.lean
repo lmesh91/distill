@@ -1009,8 +1009,6 @@ private def elabIndentedSection (headerRef propStx : Syntax) (childTacs : Array 
   let mut matchIdx? : Option Nat := none
   for i in [:goals.length] do
     if ← goals[i]!.withContext (isDefEq (← goals[i]!.getType) pTy) then matchIdx? := some i; break
-  let prevCap := (← getGoalTracking).capturedLeanTactics?
-  modifyGoalTracking fun gt => { gt with capturedLeanTactics? := some #[] }
   let runBlock : TacticM Unit := do
     for child in childTacs do evalTactic child
   match matchIdx? with
@@ -1023,21 +1021,12 @@ private def elabIndentedSection (headerRef propStx : Syntax) (childTacs : Array 
       let pStr ← focused.withContext (ppExprOneLine pTy)
       logErrorAt headerRef m!"this section doesn't finish proving '{pStr}'"
       for rem in (← getGoals) do rem.assign (← rem.withContext (mkSorry (← rem.getType) true))
-      recordLeanTactic "sorry -- incomplete section"
+      withRef headerRef (recordLeanTactic "sorry -- incomplete section")
     else recordGoalClosed focused
     setGoals rest
-    let cap := (← getGoalTracking).capturedLeanTactics?.getD #[]
-    modifyGoalTracking fun gt => { gt with capturedLeanTactics? := prevCap }
-    let bodyLines := cap.toList.map (·.replace "\n" "\n  ")
-    withRef headerRef do
-      match bodyLines with
-      | [] => recordLeanTactic "· skip"
-      | first :: more =>
-        let block := String.intercalate "\n" (("· " ++ first) :: more.map ("  " ++ ·))
-        recordLeanTactic block
+    withRef headerRef (recordSectionWrapper .cdot)
   | none =>
     if goals.isEmpty then
-      modifyGoalTracking fun gt => { gt with capturedLeanTactics? := prevCap }
       logWarningAt headerRef "This section has no effect because all goals are already closed."
       return ()
     let gOuter ← getMainGoal
@@ -1048,7 +1037,7 @@ private def elabIndentedSection (headerRef propStx : Syntax) (childTacs : Array 
       let pStr ← gOuter.withContext (ppExprOneLine pTy)
       logErrorAt headerRef m!"this section doesn't finish proving '{pStr}'"
       for rem in (← getGoals) do rem.assign (← rem.withContext (mkSorry (← rem.getType) true))
-      recordLeanTactic "sorry -- incomplete section"
+      withRef headerRef (recordLeanTactic "sorry -- incomplete section")
     let pf ← instantiateMVars subMVar
     setGoals goals
     let hypName ← gOuter.withContext (mkPropHypName pTy "h")
@@ -1056,11 +1045,7 @@ private def elabIndentedSection (headerRef propStx : Syntax) (childTacs : Array 
     let g1 ← gOuter.assert hypName pTy pf
     let (_, g2) ← g1.intro1P
     replaceMainGoal [g2]
-    let cap := (← getGoalTracking).capturedLeanTactics?.getD #[]
-    modifyGoalTracking fun gt => { gt with capturedLeanTactics? := prevCap }
-    let indented := cap.toList.map fun l => "  " ++ l.replace "\n" "\n  "
-    let body := String.intercalate "\n" indented
-    withRef headerRef (recordLeanTactic (s!"have {hypName} : {pStr} := by\n" ++ body))
+    withRef headerRef (recordSectionWrapper (.haveDecl (toString hypName) pStr))
 
 @[tactic dtRemark] def elabDtRemark : Tactic := fun stx => do
   let raw := (stx.reprint.getD "").trimAscii.toString

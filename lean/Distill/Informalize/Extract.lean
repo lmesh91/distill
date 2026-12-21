@@ -193,15 +193,75 @@ private def collectCustomInfo
     (α : Type) [TypeName α] (trees : PersistentArray InfoTree) : Array α :=
   trees.foldl (init := #[]) fun a c => collectCustomInfoTree α c a
 
-/-- Collect deduplicated generated child `InteractiveStep`s recorded inside a step's subtree. -/
-private def collectGeneratedChildren (trees : PersistentArray InfoTree) : Array InteractiveStep :=
-  (collectCustomInfo InteractiveStep trees).foldl (init := #[]) fun a d =>
+/-- Collect `CustomInfo` payloads of type `α` belonging to a step itself, stopping at any
+nested child step boundary whose canonical span is in `stopSpans`. -/
+private partial def collectOwnCustomInfoTree
+    (α : Type) [TypeName α] (fm : FileMap) (stopSpans : Std.HashSet (Nat × Nat × Nat × Nat))
+    (t : InfoTree) (acc : Array α := #[]) : Array α :=
+  match t with
+  | .context _ inner => collectOwnCustomInfoTree α fm stopSpans inner acc
+  | .node info cs =>
+    let isChildBoundary :=
+      if stopSpans.isEmpty then false
+      else
+        match info with
+        | .ofTacticInfo ti =>
+          match syntaxRpcSpan? fm ti.stx with
+          | some sp => stopSpans.contains (sp.startLine, sp.startChar, sp.endLine, sp.endChar)
+          | none => false
+        | _ => false
+    if isChildBoundary then acc
+    else
+      let acc :=
+        match info with
+        | .ofCustomInfo ci =>
+          match ci.value.get? α with
+          | some v => acc.push v
+          | none => acc
+        | _ => acc
+      cs.foldl (init := acc) fun a c => collectOwnCustomInfoTree α fm stopSpans c a
+  | .hole _ => acc
+
+private def collectOwnCustomInfo
+    (α : Type) [TypeName α] (fm : FileMap) (stopSpans : Std.HashSet (Nat × Nat × Nat × Nat))
+    (trees : PersistentArray InfoTree) : Array α :=
+  trees.foldl (init := #[]) fun a c => collectOwnCustomInfoTree α fm stopSpans c a
+
+/-- Collect deduplicated generated child `InteractiveStep`s recorded on this step itself. -/
+private def collectGeneratedChildren
+    (fm : FileMap) (stopSpans : Std.HashSet (Nat × Nat × Nat × Nat))
+    (trees : PersistentArray InfoTree) : Array InteractiveStep :=
+  (collectOwnCustomInfo InteractiveStep fm stopSpans trees).foldl (init := #[]) fun a d =>
     let dup := a.any fun x =>
       x.kind == d.kind && x.englishSource? == d.englishSource? && x.leanSource? == d.leanSource?
     if dup then a else a.push d
 
-private def collectRecordedLeanTactics (trees : PersistentArray InfoTree) : Array String :=
-  (collectCustomInfo RecordedLeanTactic trees).foldl (init := #[]) fun a r => a ++ r.tactics
+/-- Collect recorded Lean tactics for this step, assembling a compound `·` or `have ... := by`
+block from its children's per-step tactics when a `RecordedSectionWrapper` is present. -/
+private def collectRecordedLeanTactics
+    (fm : FileMap) (stopSpans : Std.HashSet (Nat × Nat × Nat × Nat))
+    (nestedChildren : Array ExtractedStep) (trees : PersistentArray InfoTree) : Array String :=
+  let own := (collectOwnCustomInfo RecordedLeanTactic fm stopSpans trees).foldl
+    (init := #[]) fun a r => a ++ r.tactics
+  let wrappers := collectOwnCustomInfo RecordedSectionWrapper fm stopSpans trees
+  match wrappers.back? with
+  | none => own
+  | some wrapper =>
+    let childTacs := nestedChildren.foldl (init := #[]) fun acc c =>
+      if !c.recordedLeanTactics.isEmpty then acc ++ c.recordedLeanTactics
+      else if c.sourceMode == .lean && !c.rawSource.isEmpty then acc.push c.rawSource
+      else acc
+    let allLines := (childTacs ++ own).toList
+    match wrapper with
+    | .cdot =>
+      let bodyLines := allLines.map (·.replace "\n" "\n  ")
+      match bodyLines with
+      | [] => #["· skip"]
+      | first :: more =>
+        #[String.intercalate "\n" (("· " ++ first) :: more.map ("  " ++ ·))]
+    | .haveDecl hypName pStr =>
+      let indented := allLines.map fun l => "  " ++ l.replace "\n" "\n  "
+      #[s!"have {hypName} : {pStr} := by\n" ++ String.intercalate "\n" indented]
 
 private def collectDistillDeclMetas (tree : InfoTree) : Array DistillDeclMeta :=
   collectCustomInfoTree DistillDeclMeta tree
@@ -405,8 +465,13 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
               let hasSorry :=
                 assignSorry || raw == "sorry" || raw == "admit" ||
                 raw.startsWith "sorry " || nestedChildren.any (·.hasSorry)
+              let childSpans := nestedChildren.foldl
+                (init := ({} : Std.HashSet (Nat × Nat × Nat × Nat))) fun acc c =>
+                  acc.insert (c.span.startLine, c.span.startChar, c.span.endLine, c.span.endChar)
               let recTactics :=
-                if mode == .english then collectRecordedLeanTactics children else #[]
+                if mode == .english then
+                  collectRecordedLeanTactics fm childSpans nestedChildren children
+                else #[]
               let cur ← outRef.get
               outRef.set (cur.push {
                 idx := cur.size
@@ -423,7 +488,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
                 usedConstants := consts
                 hasSorry
                 children := nestedChildren
-                generatedChildren := collectGeneratedChildren children
+                generatedChildren := collectGeneratedChildren fm childSpans children
                 recordedLeanTactics := recTactics
                 admittedDeps := collectAdmittedDeps children
                 hasTermInfo := hasTerm

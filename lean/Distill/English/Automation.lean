@@ -35,7 +35,6 @@ structure GoalTrackingState where
   inDetailValidation : Bool := false
   restatedFVars : Std.HashSet (FVarId × String) := {}
   suppressTacticRecording : Bool := false
-  capturedLeanTactics? : Option (Array String) := none
   deriving Inhabited
 
 initialize goalTrackingExt : EnvExtension GoalTrackingState ←
@@ -123,13 +122,18 @@ def recordLeanTactic (tac : String) : TacticM Unit := do
   if gt.suppressTacticRecording then return ()
   let t := tac.trimAscii.toString
   if !t.isEmpty then
-    if let some cap := gt.capturedLeanTactics? then
-      modifyGoalTracking fun st => { st with capturedLeanTactics? := some (cap.push t) }
-    else
-      Elab.pushInfoLeaf (.ofCustomInfo {
-        stx := ← getRef
-        value := Dynamic.mk (RecordedLeanTactic.mk #[t])
-      })
+    Elab.pushInfoLeaf (.ofCustomInfo {
+      stx := ← getRef
+      value := Dynamic.mk (RecordedLeanTactic.mk #[t])
+    })
+
+/-- Record the Lean section wrapper (`·` or `have ... := by`) on an indented English section. -/
+def recordSectionWrapper (w : RecordedSectionWrapper) : TacticM Unit := do
+  if (← getGoalTracking).suppressTacticRecording then return ()
+  Elab.pushInfoLeaf (.ofCustomInfo {
+    stx := ← getRef
+    value := Dynamic.mk w
+  })
 
 /-! ## 3. Proof Term Formatting & Cleaning -/
 

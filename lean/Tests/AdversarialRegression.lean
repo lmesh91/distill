@@ -2973,6 +2973,43 @@ set_option Elab.async false in
   for (lbl, body) in advPropCases do
     let _ ← assertFullEngRoundTrip lbl "open Distill Distill.Set Distill.English" body
 
+  -- Phase 2: Per-child Lean capture inside indented sections (focused ·, asserted have, nested)
+  let p2Src := String.intercalate "\n" [
+    "open Distill Distill.Set Distill.English",
+    "distill theorem phase2 nested capture",
+    "  Let A, B, and C be sets.",
+    "  Suppose that C ⊆ A and C ⊆ B.",
+    "  Then C ⊆ A ∩ B.",
+    "proof",
+    "  Let x ∈ C.",
+    "  We show that x ∈ A ∩ B.",
+    "    We show that x ∈ A.",
+    "      Because C ⊆ A and x ∈ C, we have that x ∈ A by the definition of subset.",
+    "    We show that x ∈ B.",
+    "      Because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset.",
+    "    Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection."
+  ]
+  let (p2Insp, p2Msgs) ← elabAndInspect p2Src "phase2_nested.lean"
+  if p2Msgs.hasErrors then throwError "[Phase 2] nested section elaboration failed"
+  let p2Steps := (p2Insp.declarations[0]!).steps
+  let outerGoal := p2Steps[1]!
+  if outerGoal.children.size != 3 then
+    throwError s!"[Phase 2] expected 3 direct authored children on outer goal, got {outerGoal.children.size}"
+  let innerA := outerGoal.children[0]!
+  let innerB := outerGoal.children[1]!
+  let closer := outerGoal.children[2]!
+  if innerA.leanSource?.isNone || !(hasSub (innerA.leanSource?.getD "") "have ") then
+    throwError s!"[Phase 2] innerA missing assembled have leanSource?: {repr innerA.leanSource?}"
+  if innerA.children.size != 1 || innerA.children[0]!.leanSource?.isNone then
+    throwError s!"[Phase 2] innerA child missing own leanSource?: {repr innerA.children}"
+  if innerB.children.size != 1 || innerB.children[0]!.leanSource?.isNone then
+    throwError s!"[Phase 2] innerB child missing own leanSource?: {repr innerB.children}"
+  if closer.leanSource?.isNone then
+    throwError s!"[Phase 2] closer child missing own leanSource?"
+  if !(hasSub (outerGoal.leanSource?.getD "") "· ") then
+    throwError s!"[Phase 2] outerGoal missing assembled cdot leanSource?: {repr outerGoal.leanSource?}"
+  IO.println "PHASE 2 PER-CHILD LEAN CAPTURE REGRESSION PASSED!"
+
   IO.println "PRE-MERGE FIX ROUND (ITEMS 1, 3), ADD-ONS B-D & AUTHORED GOAL-STEP ROUND-TRIP REGRESSION PASSED!"
 
 
