@@ -34,10 +34,22 @@ export type MathSpan = {
 const BOOTSTRAP_NOTATIONS: NotationEntry[] = [
 	{ declName: 'Membership.mem', symbol: '∈', latex: '\\in', fixity: 'infix', precedence: 50 },
 	{ declName: 'NotMem', symbol: '∉', latex: '\\notin', fixity: 'infix', precedence: 50 },
-	{ declName: 'HasSubset.Subset', symbol: '⊆', latex: '\\subseteq', fixity: 'infix', precedence: 50 },
+	{
+		declName: 'HasSubset.Subset',
+		symbol: '⊆',
+		latex: '\\subseteq',
+		fixity: 'infix',
+		precedence: 50
+	},
 	{ declName: 'Inter.inter', symbol: '∩', latex: '\\cap', fixity: 'infix', precedence: 70 },
 	{ declName: 'Union.union', symbol: '∪', latex: '\\cup', fixity: 'infix', precedence: 65 },
-	{ declName: 'EmptyCollection.emptyCollection', symbol: '∅', latex: '\\emptyset', fixity: 'constant', precedence: 100 },
+	{
+		declName: 'EmptyCollection.emptyCollection',
+		symbol: '∅',
+		latex: '\\emptyset',
+		fixity: 'constant',
+		precedence: 100
+	},
 	{ declName: 'SDiff.sdiff', symbol: '\\', latex: '\\setminus', fixity: 'infix', precedence: 70 },
 	{ declName: 'SDiff.sdiff', symbol: '∖', latex: '\\setminus', fixity: 'infix', precedence: 70 },
 	{ declName: 'Forall', symbol: '∀', latex: '\\forall', fixity: 'prefix', precedence: 10 },
@@ -63,12 +75,14 @@ function escapeRegex(s: string): string {
 	return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+/** Replace the active notation table used by LaTeX/math rendering and bump the registry version. */
 export function setActiveNotations(entries: NotationEntry[] | null | undefined): void {
 	if (!entries || entries.length === 0) return;
 	activeNotations = entries;
 	registryVersion++;
 }
 
+/** Store Lean-reported math spans for the current document so live preview avoids heuristic parsing. */
 export function setActiveMathSpans(spans: MathSpan[] | null | undefined): void {
 	const next = new Map<number, MathSpan[]>();
 	if (spans !== null && spans !== undefined) {
@@ -91,6 +105,7 @@ export function setActiveMathSpans(spans: MathSpan[] | null | undefined): void {
 	registryVersion++;
 }
 
+/** Monotonic counter incremented whenever active notations or math spans change. */
 export function getNotationRegistryVersion(): number {
 	return registryVersion;
 }
@@ -105,11 +120,20 @@ export function unicodeToLatex(expr: string, entries: NotationEntry[] = activeNo
 
 	// Handle template entries (#1 / #2) for custom infix/prefix notations (e.g. `a ⊞ b` -> `a \boxplus b`)
 	for (const entry of entries) {
-		if (!entry.symbol || !(entry.isTemplate || entry.latex.includes('#1') || entry.latex.includes('#2'))) continue;
+		if (
+			!entry.symbol ||
+			!(entry.isTemplate || entry.latex.includes('#1') || entry.latex.includes('#2'))
+		)
+			continue;
 		if (entry.latex.includes('#1') && entry.latex.includes('#2')) {
 			const symPat = escapeRegex(entry.symbol);
-			const re = new RegExp(`([A-Za-z0-9_.'\\\\]+|\\([^()]+\\))\\s*${symPat}\\s*([A-Za-z0-9_.'\\\\]+|\\([^()]+\\))`, 'g');
-			out = out.replace(re, (_m, a: string, b: string) => entry.latex.replace('#1', a).replace('#2', b));
+			const re = new RegExp(
+				`([A-Za-z0-9_.'\\\\]+|\\([^()]+\\))\\s*${symPat}\\s*([A-Za-z0-9_.'\\\\]+|\\([^()]+\\))`,
+				'g'
+			);
+			out = out.replace(re, (_m, a: string, b: string) =>
+				entry.latex.replace('#1', a).replace('#2', b)
+			);
 		}
 	}
 
@@ -134,13 +158,16 @@ export function unicodeToLatex(expr: string, entries: NotationEntry[] = activeNo
 	out = out.replace(/\\leftrightarrow\b/g, '\\iff');
 
 	// Mathlib-style subscripts (A1 -> A_{1}, x_1 -> x_{1}) and multi-char identifiers in \mathrm{...}
-	out = out.replace(/(\\[A-Za-z]+)|\b([A-Za-z][A-Za-z0-9_']*(?:\.[A-Za-z0-9_']+)*)\b/g, (m, cmd?: string, ident?: string) => {
-		if (cmd || !ident) return m;
-		if (ident.length <= 1) return ident;
-		const subMatch = ident.match(/^([A-Za-z])_?([0-9]+)('*)$/);
-		if (subMatch) return `${subMatch[1]}_{${subMatch[2]}}${subMatch[3]}`;
-		return `\\mathrm{${ident.replace(/_/g, '\\_')}}`;
-	});
+	out = out.replace(
+		/(\\[A-Za-z]+)|\b([A-Za-z][A-Za-z0-9_']*(?:\.[A-Za-z0-9_']+)*)\b/g,
+		(m, cmd?: string, ident?: string) => {
+			if (cmd || !ident) return m;
+			if (ident.length <= 1) return ident;
+			const subMatch = ident.match(/^([A-Za-z])_?([0-9]+)('*)$/);
+			if (subMatch) return `${subMatch[1]}_{${subMatch[2]}}${subMatch[3]}`;
+			return `\\mathrm{${ident.replace(/_/g, '\\_')}}`;
+		}
+	);
 
 	return out
 		.replace(/(\\mathrm\{[^{}]+\})\s+(?=\\mathrm\{|[A-Za-z])/g, '$1\\,')
@@ -188,20 +215,45 @@ export function findMathSpans(
 	// Never math-render inside quoted notation/LaTeX declarations
 	if (/^\s*(?:prefix\s+|postfix\s+)?(?:notation|symbol|LaTeX)\s+"/.test(text)) return [];
 
-	const infixSyms: string[] = ['=', '≠', '∈', '∉', '⊆', '⊂', '∩', '∪', '≤', '≥', '∧', '∨', '→', '↔'];
+	const infixSyms: string[] = [
+		'=',
+		'≠',
+		'∈',
+		'∉',
+		'⊆',
+		'⊂',
+		'∩',
+		'∪',
+		'≤',
+		'≥',
+		'∧',
+		'∨',
+		'→',
+		'↔'
+	];
 	const constSyms: string[] = [];
 	const prefixSyms: string[] = [];
 	for (const e of entries) {
 		if (!e.symbol) continue;
 		if (e.fixity === 'constant') constSyms.push(e.symbol);
 		else if (e.fixity === 'prefix' && !/^[A-Za-z0-9_]+$/.test(e.symbol)) prefixSyms.push(e.symbol);
-		else if (!/^[A-Za-z0-9_]+$/.test(e.symbol) && !infixSyms.includes(e.symbol)) infixSyms.push(e.symbol);
+		else if (!/^[A-Za-z0-9_]+$/.test(e.symbol) && !infixSyms.includes(e.symbol))
+			infixSyms.push(e.symbol);
 	}
 	if (infixSyms.length === 0 && constSyms.length === 0) return [];
 
-	const opAlt = infixSyms.sort((a, b) => b.length - a.length).map(escapeRegex).join('|');
-	const constAlt = constSyms.sort((a, b) => b.length - a.length).map(escapeRegex).join('|');
-	const prefAlt = prefixSyms.sort((a, b) => b.length - a.length).map(escapeRegex).join('|');
+	const opAlt = infixSyms
+		.sort((a, b) => b.length - a.length)
+		.map(escapeRegex)
+		.join('|');
+	const constAlt = constSyms
+		.sort((a, b) => b.length - a.length)
+		.map(escapeRegex)
+		.join('|');
+	const prefAlt = prefixSyms
+		.sort((a, b) => b.length - a.length)
+		.map(escapeRegex)
+		.join('|');
 	const baseAtom = constAlt
 		? `(?:\\{[^{}]*\\}|${constAlt}|[A-Za-z0-9_']+(?:\\.[A-Za-z0-9_']+)*)`
 		: `(?:\\{[^{}]*\\}|[A-Za-z0-9_']+(?:\\.[A-Za-z0-9_']+)*)`;
@@ -243,7 +295,10 @@ function findBoundedIndex(text: string, needle: string, start: number): number {
 		const idx = text.indexOf(needle, pos);
 		if (idx < 0) return -1;
 		const okL = !needL || idx === 0 || !/[A-Za-z0-9_']/.test(text[idx - 1]);
-		const okR = !needR || idx + needle.length >= text.length || !/[A-Za-z0-9_']/.test(text[idx + needle.length]);
+		const okR =
+			!needR ||
+			idx + needle.length >= text.length ||
+			!/[A-Za-z0-9_']/.test(text[idx + needle.length]);
 		if (okL && okR) return idx;
 		pos = idx + 1;
 	}
@@ -261,6 +316,7 @@ function collectRichTextMathStrings(parts: any[], out: string[]) {
 	}
 }
 
+/** Return all active Lean-reported math spans intersecting a 1-based source line. */
 export function getMathSpansForLine(
 	line1Based: number,
 	lineText: string,
@@ -282,7 +338,8 @@ export function getMathSpansForLine(
 		let searchFrom = 0;
 		for (const sp of leanSpans) {
 			const rawTrim = sp.raw.trim();
-			if (!rawTrim || /\bsorry(?:Ax)?\b/.test(rawTrim) || /\bsorry(?:Ax)?\b/.test(sp.latex ?? '')) continue;
+			if (!rawTrim || /\bsorry(?:Ax)?\b/.test(rawTrim) || /\bsorry(?:Ax)?\b/.test(sp.latex ?? ''))
+				continue;
 			let from = -1;
 			let to = -1;
 			if (
@@ -317,7 +374,8 @@ export function getMathSpansForLine(
 			while (pos < lineText.length) {
 				const idx = findBoundedIndex(lineText, raw, pos);
 				if (idx < 0) break;
-				const from = idx, to = idx + raw.length;
+				const from = idx,
+					to = idx + raw.length;
 				if (!verified.some((v) => v.from < to && from < v.to)) {
 					verified.push({ from, to, raw });
 					break;

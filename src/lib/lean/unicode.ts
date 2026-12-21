@@ -221,7 +221,29 @@ export interface AbbreviationMatch {
 }
 
 const ABBREV_CHARS = /^[A-Za-z0-9_^<>|-]+$/;
-const TRIGGER_CHARS = new Set([' ', '\t', '(', ')', '[', ']', '{', '}', ',', ';', ':', '.', '!', '?', '=', '<', '>', '+', '-', '/', '*']);
+const TRIGGER_CHARS = new Set([
+	' ',
+	'\t',
+	'(',
+	')',
+	'[',
+	']',
+	'{',
+	'}',
+	',',
+	';',
+	':',
+	'.',
+	'!',
+	'?',
+	'=',
+	'<',
+	'>',
+	'+',
+	'-',
+	'/',
+	'*'
+]);
 
 /**
  * Inspects the text immediately before `pos` on the current line to detect an active `\...`

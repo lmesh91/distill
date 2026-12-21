@@ -106,9 +106,11 @@ def distillPeriod : Parser where
   info := { firstTokens := .tokens ["."] }
 
 @[combinator_parenthesizer distillPeriod]
-def distillPeriod.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
+def distillPeriod.parenthesizer : PrettyPrinter.Parenthesizer :=
+  PrettyPrinter.Parenthesizer.visitToken
 @[combinator_formatter distillPeriod]
-def distillPeriod.formatter : PrettyPrinter.Formatter := PrettyPrinter.Formatter.visitAtom Name.anonymous
+def distillPeriod.formatter : PrettyPrinter.Formatter :=
+  PrettyPrinter.Formatter.visitAtom Name.anonymous
 
 /-- English stop-words that must terminate a Lean `term` inside a Distill proposition. -/
 private def distillTermStopWords : Array String := #[
@@ -124,7 +126,8 @@ private def distillTermStopWords : Array String := #[
 
 /-- Find the byte position of the first sentence-ending `.` (followed by whitespace or EOF)
 at bracket-depth 0 inside `[startPos, endPos)`, ignoring field projections like `h.1`. -/
-private partial def findSentenceDotPos (input : String) (startPos endPos : String.Pos.Raw) : String.Pos.Raw :=
+private partial def findSentenceDotPos (input : String) (startPos endPos : String.Pos.Raw) :
+    String.Pos.Raw :=
   let rec go (pos : String.Pos.Raw) (depth : Nat) (inStr esc : Bool) : String.Pos.Raw :=
     if pos < endPos then
       let ch := String.Pos.Raw.get input pos
@@ -135,8 +138,10 @@ private partial def findSentenceDotPos (input : String) (startPos endPos : Strin
         else if ch == '"' then go nextPos depth false false
         else go nextPos depth true false
       else if ch == '"' then go nextPos depth true false
-      else if ch == '(' || ch == '{' || ch == '[' || ch == '⟨' then go nextPos (depth + 1) false false
-      else if ch == ')' || ch == '}' || ch == ']' || ch == '⟩' then go nextPos (depth - 1) false false
+      else if ch == '(' || ch == '{' || ch == '[' || ch == '⟨' then
+        go nextPos (depth + 1) false false
+      else if ch == ')' || ch == '}' || ch == ']' || ch == '⟩' then
+        go nextPos (depth - 1) false false
       else if depth == 0 && ch == '.' then
         let nextIsWs := nextPos ≥ endPos ||
           let nc := String.Pos.Raw.get input nextPos
@@ -148,7 +153,8 @@ private partial def findSentenceDotPos (input : String) (startPos endPos : Strin
 
 /-- Find the first bracket-depth-0 English stop-word boundary after `startPos` so Lean's `term`
 parser cannot consume `A and B` or `x ∈ A by the definition of subset` as function application. -/
-private partial def findTermBoundary (input : String) (startPos endPos : String.Pos.Raw) : String.Pos.Raw :=
+private partial def findTermBoundary (input : String) (startPos endPos : String.Pos.Raw) :
+    String.Pos.Raw :=
   let rec go (pos : String.Pos.Raw) (depth : Nat) (inStr esc : Bool) : String.Pos.Raw :=
     if pos ≥ endPos then endPos
     else
@@ -166,7 +172,8 @@ private partial def findTermBoundary (input : String) (startPos endPos : String.
           pc == ' ' || pc == '\t' || pc == '\n' || pc == '\r'
         let isDistillParen := prevWs && Id.run do
           let mut q := nextPos
-          while q < endPos && (String.Pos.Raw.get input q == ' ' || String.Pos.Raw.get input q == '\t') do
+          while q < endPos &&
+              (String.Pos.Raw.get input q == ' ' || String.Pos.Raw.get input q == '\t') do
             q := String.Pos.Raw.next input q
           let wStart := q
           while q < endPos do
@@ -175,9 +182,11 @@ private partial def findTermBoundary (input : String) (startPos endPos : String.
           let w := String.Pos.Raw.extract input wStart q
           return w == "by" || w == "since" || w == "as" || w == "because" || w == "from" ||
                  w == "which" || w == "so" || w == "hence" || w == "thus" || w == "therefore" ||
-                 w == "whence" || w == "giving" || w == "yielding" || w == "proving" || w == "showing"
+                 w == "whence" || w == "giving" || w == "yielding" ||
+                 w == "proving" || w == "showing"
         if isDistillParen then pos else go nextPos (depth + 1) false false
-      else if ch == '(' || ch == '{' || ch == '[' || ch == '⟨' then go nextPos (depth + 1) false false
+      else if ch == '(' || ch == '{' || ch == '[' || ch == '⟨' then
+        go nextPos (depth + 1) false false
       else if ch == ')' || ch == '}' || ch == ']' || ch == '⟩' then
         if depth == 0 then pos else go nextPos (depth - 1) false false
       else if depth == 0 && ch == ';' then
@@ -213,9 +222,11 @@ def distillTerm : Parser where
   info := { firstTokens := .unknown }
 
 @[combinator_parenthesizer distillTerm]
-def distillTerm.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
+def distillTerm.parenthesizer : PrettyPrinter.Parenthesizer :=
+  PrettyPrinter.Parenthesizer.visitToken
 @[combinator_formatter distillTerm]
-def distillTerm.formatter : PrettyPrinter.Formatter := PrettyPrinter.Formatter.visitAtom Name.anonymous
+def distillTerm.formatter : PrettyPrinter.Formatter :=
+  PrettyPrinter.Formatter.visitAtom Name.anonymous
 
 /-- Textbook function-application notation `P(x)` (no space before `(`) inside `Distill.English`. -/
 scoped syntax:max (name := fnAppNoSpace) ident noWs "(" term,* ")" : term
@@ -251,7 +262,8 @@ private def formSimilarity (badTok firstWord form : String) : Nat :=
   else if (f.splitOn b).length > 1 then 40
   else (b.toList.filter (firstWord.toList.contains ·)).length * 4
 
-private def extractFailingFragment (input : String) (pos endPos : String.Pos.Raw) : String := Id.run do
+private def extractFailingFragment (input : String) (pos endPos : String.Pos.Raw) :
+    String := Id.run do
   let mut p := pos
   while p < endPos do
     let ch := String.Pos.Raw.get input p
@@ -289,23 +301,29 @@ private def formatParseErrorMsg (input : String) (errPos endPos : String.Pos.Raw
   let sugs := suggestClosestForms frag
   let sugPart :=
     if sugs.isEmpty then ""
-    else "; closest supported forms: " ++ String.intercalate " | " (sugs.toList.map fun x => s!"`{x}`")
+    else
+      "; closest supported forms: " ++
+      String.intercalate " | " (sugs.toList.map fun x => s!"`{x}`")
   match unexpected? with
-  | some u => if !u.isEmpty then s!"{u}: parse error near '{frag}'{sugPart}" else s!"parse error near '{frag}'{sugPart}"
+  | some u =>
+    if !u.isEmpty then s!"{u}: parse error near '{frag}'{sugPart}"
+    else s!"parse error near '{frag}'{sugPart}"
   | none => s!"parse error near '{frag}'{sugPart}"
 
 private def mkParseErrorNode (startPos stopPos : String.Pos.Raw) (msg : String)
-    (leading : Substring.Raw := "".toRawSubstring) (trailing : Substring.Raw := "".toRawSubstring) : Syntax :=
+    (leading : Substring.Raw := "".toRawSubstring)
+    (trailing : Substring.Raw := "".toRawSubstring) : Syntax :=
   let info := SourceInfo.original leading startPos trailing stopPos
   Syntax.node info `Distill.English.dsbError #[Syntax.mkStrLit msg (info := info)]
 
 /-! ## 4. Controlled English Surface Grammar (Supported Set Only) -/
 
 scoped syntax (name := dtwWord)
-  (atomic(ident noWs "-" noWs ident) <|> ident <|> &"of" <|> &"the" <|> &"a" <|> &"an" <|> "and" <|> "or"
-   <|> "for" <|> "by" <|> "in" <|> "with" <|> "from" <|> "to" <|> "if" <|> "then" <|> "implies"
-   <|> "have" <|> "sorry" <|> "match" <|> "exists" <|> "fun" <|> "let" <|> "else" <|> "do" <|> "admit"
-   <|> "theorem" <|> "lemma" <|> "axiom" <|> "def" <|> "structure" <|> "inductive") : distill_title_word
+  (atomic(ident noWs "-" noWs ident) <|> ident <|> &"of" <|> &"the" <|> &"a" <|> &"an"
+   <|> "and" <|> "or" <|> "for" <|> "by" <|> "in" <|> "with" <|> "from" <|> "to"
+   <|> "if" <|> "then" <|> "implies" <|> "have" <|> "sorry" <|> "match" <|> "exists"
+   <|> "fun" <|> "let" <|> "else" <|> "do" <|> "admit" <|> "theorem" <|> "lemma"
+   <|> "axiom" <|> "def" <|> "structure" <|> "inductive") : distill_title_word
 
 scoped syntax (name := dpwWord)
   (atomic(ident noWs "-" noWs ident) <|> ident <|> &"of" <|> &"the" <|> &"a" <|> &"an"
@@ -339,24 +357,33 @@ scoped syntax (name := dlwSimple)
    <|> &"giving" <|> &"yielding" <|> &"proving" <|> &"showing") : distill_link_word
 
 scoped syntax (name := dlwWhich)
-  atomic(&"which " (&"means" <|> &"gives" <|> &"yields" <|> &"implies" <|> &"shows" <|> &"proves" <|> &"establishes") (&" that")?) : distill_link_word
+  atomic(&"which "
+    (&"means" <|> &"gives" <|> &"yields" <|> &"implies" <|> &"shows"
+     <|> &"proves" <|> &"establishes")
+    (&" that")?) : distill_link_word
 
 scoped syntax (name := dlwFromWhich)
-  atomic("from " &"which " ((&"we " distill_adverb* (&"have" <|> &"get" <|> &"obtain" <|> &"conclude" <|> &"deduce" <|> &"see"))
+  atomic("from " &"which "
+    ((&"we " distill_adverb*
+      (&"have" <|> &"get" <|> &"obtain" <|> &"conclude" <|> &"deduce" <|> &"see"))
     <|> (&"it " &"follows")) (&" that")?) : distill_link_word
 
 scoped syntax (name := dchIffDir)
   atomic("(" ("⇒" <|> "⇐") ")") (":")? : distill_case_header
 
 scoped syntax (name := dchDir)
-  atomic("For " &"the " (&"forward " <|> &"reverse " <|> &"opposite " <|> &"first " <|> &"second " <|> &"other ")
-    (&"inclusion" <|> &"direction" <|> &"implication" <|> &"case") (":" <|> ", ")) : distill_case_header
+  atomic("For " &"the "
+    (&"forward " <|> &"reverse " <|> &"opposite " <|> &"first " <|> &"second " <|> &"other ")
+    (&"inclusion" <|> &"direction" <|> &"implication" <|> &"case")
+    (":" <|> ", ")) : distill_case_header
 
 scoped syntax (name := dchConverse)
-  atomic((&"For " &"the " (&"converse" <|> &"second" <|> &"first")) <|> &"Conversely") (":" <|> ", ") : distill_case_header
+  atomic((&"For " &"the " (&"converse" <|> &"second" <|> &"first")) <|> &"Conversely")
+    (":" <|> ", ") : distill_case_header
 
 scoped syntax (name := dparenReason) atomic("(" distill_reason ")") : distill_paren
-scoped syntax (name := dparenLink) atomic("(" distill_link_word distill_adverb* distill_subclause ")") : distill_paren
+scoped syntax (name := dparenLink)
+  atomic("(" distill_link_word distill_adverb* distill_subclause ")") : distill_paren
 scoped syntax (name := dparenWhich)
   atomic("(" &"which " ((&"is " (&"assumed" <|> &"given" <|> &"immediate"))
     <|> (&"holds" (distill_reason)?)
@@ -372,7 +399,9 @@ scoped syntax (name := dvlSingle) ident : distill_var_list
 
 scoped syntax (name := dflCons)
   atomic(distillTerm (" holds")?
-    (atomic(", " "and " notFollowedBy(&"therefore" <|> &"thus" <|> &"hence" <|> &"so" <|> &"let" <|> &"take" <|> &"fix" <|> &"suppose" <|> &"assume"))
+    (atomic(", " "and " notFollowedBy(
+      &"therefore" <|> &"thus" <|> &"hence" <|> &"so" <|> &"let"
+      <|> &"take" <|> &"fix" <|> &"suppose" <|> &"assume"))
      <|> " and " <|> " with "
      <|> atomic(", " lookahead(distillTerm ", "))))
   distill_fact_list : distill_fact_list
@@ -381,7 +410,8 @@ scoped syntax (name := dflSingle) (priority := low) distillTerm (" holds")? : di
 -- Propositions
 scoped syntax (name := dpIf) "if " distill_prop ", " ("then ")? distill_prop : distill_prop
 scoped syntax (name := dpForEveryTyped) (priority := high)
-  "for " atomic((&"every " <|> &"all " <|> &"any ") (&"two " <|> &"three ")? ident distill_var_list ", ")
+  "for " atomic((&"every " <|> &"all " <|> &"any ") (&"two " <|> &"three ")?
+    ident distill_var_list ", ")
   distill_prop : distill_prop
 scoped syntax (name := dpForEvery) (priority := high)
   "for " atomic((&"every " <|> &"all " <|> &"any ") distill_var_list ", ")
@@ -392,49 +422,71 @@ scoped syntax (name := dpExists)
 scoped syntax (name := dpImplies) atomic(distillTerm " implies ") distill_prop : distill_prop
 scoped syntax (name := dpWhenever) atomic(distillTerm " whenever ") distill_prop : distill_prop
 scoped syntax (name := dpAnd)
-  atomic(distillTerm (distill_paren)? (" holds")? (atomic(" and " &"that ") <|> " and ") notFollowedBy(&"therefore" <|> &"thus" <|> &"hence" <|> &"so"))
+  atomic(distillTerm (distill_paren)? (" holds")?
+    (atomic(" and " &"that ") <|> " and ")
+    notFollowedBy(&"therefore" <|> &"thus" <|> &"hence" <|> &"so"))
   distill_prop : distill_prop
-scoped syntax (name := dpOr) (&"either ")? atomic(distillTerm (distill_paren)? " or ") distill_prop : distill_prop
-scoped syntax (name := dpBothAnd) &"both " distillTerm (distill_paren)? (atomic(" and " &"that ") <|> " and ") distill_prop : distill_prop
-scoped syntax (name := dpBelongs) atomic(term:max (&" belongs " "to " <|> " in ")) term : distill_prop
-scoped syntax (name := dpNotBelongs) atomic(term:max &" does " &"not " &"belong " "to ") term : distill_prop
+scoped syntax (name := dpOr)
+  (&"either ")? atomic(distillTerm (distill_paren)? " or ") distill_prop : distill_prop
+scoped syntax (name := dpBothAnd)
+  &"both " distillTerm (distill_paren)?
+  (atomic(" and " &"that ") <|> " and ") distill_prop : distill_prop
+scoped syntax (name := dpBelongs)
+  atomic(term:max (&" belongs " "to " <|> " in ")) term : distill_prop
+scoped syntax (name := dpNotBelongs)
+  atomic(term:max &" does " &"not " &"belong " "to ") term : distill_prop
 scoped syntax (name := dpExistsIn)
-  atomic(&"there " "exists ") (&"an " <|> &"some " <|> &"a ")? (&"element ")? ident (" ∈ " <|> " in ") term
+  atomic(&"there " "exists ") (&"an " <|> &"some " <|> &"a ")? (&"element ")?
+  ident (" ∈ " <|> " in ") term
   (&" such " &"that " distill_prop)? : distill_prop
 scoped syntax (name := dpExistsBelongs)
-  atomic(&"there " "exists ") (&"an " <|> &"some " <|> &"a ")? &"element " &"belonging " "to " term : distill_prop
-scoped syntax (name := dpAndChain) atomic(distillTerm ", " distillTerm ", " "and ") distill_prop : distill_prop
+  atomic(&"there " "exists ") (&"an " <|> &"some " <|> &"a ")?
+  &"element " &"belonging " "to " term : distill_prop
+scoped syntax (name := dpAndChain)
+  atomic(distillTerm ", " distillTerm ", " "and ") distill_prop : distill_prop
 scoped syntax (name := dpTerm) (priority := low) distillTerm (" holds")? : distill_prop
 
 -- Justifications
-scoped syntax (name := drBy) "by " ((&"the ")? &"definition " &"of ")? distill_phrase_word+ : distill_reason
+scoped syntax (name := drBy)
+  "by " ((&"the ")? &"definition " &"of ")? distill_phrase_word+ : distill_reason
 
 -- Discourse prefixes
 scoped syntax (name := ddCaseHeader) distill_case_header : distill_discourse
 scoped syntax (name := ddAdverb) distill_lead_adverb (", ")? : distill_discourse
-scoped syntax (name := ddToShow) &"To " (&"show " <|> &"prove ") (distill_prop <|> distill_phrase_word+) (", ")? : distill_discourse
+scoped syntax (name := ddToShow)
+  &"To " (&"show " <|> &"prove ") (distill_prop <|> distill_phrase_word+) (", ")?
+  : distill_discourse
 scoped syntax (name := ddByReason)
-  atomic((&"By " <|> "by " <|> &"Using " <|> &"using " <|> &"Applying " <|> &"applying " <|> &"Unfolding " <|> &"unfolding ")
-  notFollowedBy(&"reflexivity" <|> &"induction" <|> &"this " <|> &"contradiction" <|> &"cases" <|> &"case " <|> &"rewriting"))
+  atomic(
+    (&"By " <|> "by " <|> &"Using " <|> &"using " <|> &"Applying " <|> &"applying "
+     <|> &"Unfolding " <|> &"unfolding ")
+    notFollowedBy(
+      &"reflexivity" <|> &"induction" <|> &"this " <|> &"contradiction"
+      <|> &"cases" <|> &"case " <|> &"rewriting"))
   ((&"the ")? &"definition " &"of ")? distill_phrase_word+ (", ")? : distill_discourse
 
 -- Core clauses (supported set only)
 scoped syntax (name := dltTyped) " : " term : distill_let_tail
-scoped syntax (name := dltElement) &" be " (&"an " <|> &"any ")? (&"arbitrary " <|> &"any ")? &"element" (&" of " term)? : distill_let_tail
+scoped syntax (name := dltElement)
+  &" be " (&"an " <|> &"any ")? (&"arbitrary " <|> &"any ")?
+  &"element" (&" of " term)? : distill_let_tail
 scoped syntax (name := damFirst) &"first " : distill_assume_mod
 
 scoped syntax (name := dcLetMem)
-  (&"Let " <|> &"let " <|> &"Take " <|> &"take " <|> &"Fix " <|> &"fix " <|> &"Consider " <|> &"consider ")
+  (&"Let " <|> &"let " <|> &"Take " <|> &"take "
+   <|> &"Fix " <|> &"fix " <|> &"Consider " <|> &"consider ")
   ((&"an " <|> &"any ")? (&"arbitrary " <|> &"any ")? (&"element ")?)?
   ident (" ∈ " <|> " in ") term : distill_clause
 
 scoped syntax (name := dcLetVar)
-  (&"Let " <|> &"let " <|> &"Take " <|> &"take " <|> &"Fix " <|> &"fix " <|> &"Consider " <|> &"consider ")
+  (&"Let " <|> &"let " <|> &"Take " <|> &"take "
+   <|> &"Fix " <|> &"fix " <|> &"Consider " <|> &"consider ")
   ((&"an " <|> &"any ")? (&"arbitrary " <|> &"any ")? (&"element ")?)?
   ident (distill_let_tail)? : distill_clause
 
 scoped syntax (name := dcAssume)
-  (&"Suppose " <|> &"suppose " <|> &"Assume " <|> &"assume ") (distill_assume_mod)? distill_adverb* (&"that ")?
+  (&"Suppose " <|> &"suppose " <|> &"Assume " <|> &"assume ")
+  (distill_assume_mod)? distill_adverb* (&"that ")?
   distill_prop : distill_clause
 
 scoped syntax (name := dcSuffices)
@@ -443,7 +495,8 @@ scoped syntax (name := dcSuffices)
 
 scoped syntax (name := dcSectionHeader)
   (atomic((&"We " <|> &"we ") distill_adverb* (&"show " <|> &"prove " <|> &"establish ") &"that ")
-   <|> atomic((&"It " <|> &"it ") &"remains " "to " (&"show " <|> &"prove " <|> &"establish ") (&"that ")?))
+   <|> atomic((&"It " <|> &"it ") &"remains " "to "
+     (&"show " <|> &"prove " <|> &"establish ") (&"that ")?))
   distill_prop (distill_paren)* : distill_clause
 
 scoped syntax (name := dcSplitDirections)
@@ -451,7 +504,8 @@ scoped syntax (name := dcSplitDirections)
   (&"both " (&"directions" <|> &"direction")) : distill_clause
 
 scoped syntax (name := dcSplitGoal)
-  (&"We " <|> &"we ") distill_adverb* (&"show " <|> &"prove " <|> &"establish " <|> &"check " <|> &"apply ")
+  (&"We " <|> &"we ") distill_adverb*
+  (&"show " <|> &"prove " <|> &"establish " <|> &"check " <|> &"apply ")
   notFollowedBy(&"both " (&"directions" <|> &"direction"))
   (atomic(term " and " term) <|> distill_phrase_word+) : distill_clause
 
@@ -469,22 +523,27 @@ scoped syntax (name := dcClaim)
   notFollowedBy(ident &"was ")
   distill_fact_list (", ")?
   ((&"we " distill_adverb*
-      (&"have " <|> &"get " <|> &"obtain " <|> &"conclude " <|> &"deduce " <|> &"know " <|> &"see " <|> &"find ") (&"that ")?)
+      (&"have " <|> &"get " <|> &"obtain " <|> &"conclude "
+       <|> &"deduce " <|> &"know " <|> &"see " <|> &"find ") (&"that ")?)
    <|> (&"it " &"follows " distill_adverb* (&"that ")?)
    <|> ((&"this " <|> &"it ")? distill_link_word))?
   distill_adverb* distill_prop distill_adverb* (distill_reason)? (distill_paren)* : distill_clause
 
 scoped syntax (name := dcSinceArb)
-  (&"Since " <|> &"Because " <|> &"As " <|> atomic(&"Given " (&"that ")?)) ident &"was " &"arbitrary" ", "
-  ("we " distill_adverb* (&"conclude " <|> &"have ") (&"that ")?)? distill_prop (distill_paren)* : distill_clause
+  (&"Since " <|> &"Because " <|> &"As " <|> atomic(&"Given " (&"that ")?))
+  ident &"was " &"arbitrary" ", "
+  ("we " distill_adverb* (&"conclude " <|> &"have ") (&"that ")?)?
+  distill_prop (distill_paren)* : distill_clause
 
 scoped syntax (name := dcConclude)
   ((&"Then" <|> &"then" <|> &"Thus" <|> &"thus" <|> &"So" <|> &"so"
     <|> &"Hence" <|> &"hence" <|> &"Therefore" <|> &"therefore"
     <|> &"Consequently" <|> &"consequently"
-    <|> ((&"Note " <|> &"note " <|> &"Notice " <|> &"notice " <|> &"Observe " <|> &"observe " <|> &"Recall " <|> &"recall " <|> &"Claim " <|> &"claim ") (&"that ")?)
+    <|> ((&"Note " <|> &"note " <|> &"Notice " <|> &"notice " <|> &"Observe " <|> &"observe "
+          <|> &"Recall " <|> &"recall " <|> &"Claim " <|> &"claim ") (&"that ")?)
     <|> (&"We " distill_adverb*
-          (&"have " <|> &"conclude " <|> &"obtain " <|> &"get " <|> &"know " <|> &"see " <|> &"note " <|> &"observe ") (&"that ")?)
+          (&"have " <|> &"conclude " <|> &"obtain " <|> &"get "
+           <|> &"know " <|> &"see " <|> &"note " <|> &"observe ") (&"that ")?)
     <|> ("we " distill_adverb*
           (&"have " <|> &"conclude " <|> &"obtain " <|> &"get ") (&"that ")?)) (", ")?)
   distill_adverb* distill_prop distill_adverb* (distill_reason)? (distill_paren)* : distill_clause
@@ -496,15 +555,19 @@ scoped syntax (name := dcGap) (&"Proof " <|> &"proof ") &"omitted" : distill_cla
 scoped syntax (name := dscClause) distill_clause : distill_subclause
 scoped syntax (name := dscBareClaim) (priority := low)
   notFollowedBy(&"Contradiction")
-  distill_adverb* distill_prop distill_adverb* (distill_reason)? (distill_paren)* : distill_subclause
+  distill_adverb* distill_prop distill_adverb*
+  (distill_reason)? (distill_paren)* : distill_subclause
 
 scoped syntax (name := dlSemi) "; " distill_adverb* : distill_link
 scoped syntax (name := dlColon) ": " distill_adverb* : distill_link
 scoped syntax (name := dlConseq) atomic((", ")? distill_link_word distill_adverb*) : distill_link
-scoped syntax (name := dlAnd) atomic((", ")? "and " (distill_link_word)? distill_adverb*) : distill_link
+scoped syntax (name := dlAnd)
+  atomic((", ")? "and " (distill_link_word)? distill_adverb*) : distill_link
 
-scoped syntax (name := dsbPrefixed) distill_discourse+ distill_subclause (distill_link distill_subclause)* : distill_sent_body
-scoped syntax (name := dsbPlain) distill_clause (distill_link distill_subclause)* : distill_sent_body
+scoped syntax (name := dsbPrefixed)
+  distill_discourse+ distill_subclause (distill_link distill_subclause)* : distill_sent_body
+scoped syntax (name := dsbPlain)
+  distill_clause (distill_link distill_subclause)* : distill_sent_body
 scoped syntax (name := dsbError) str : distill_sent_body
 scoped syntax (name := dsSentence) distill_sent_body distillPeriod : distill_sentence
 
@@ -549,7 +612,8 @@ private def isInlineAfterKeyword (input : String) (pos : String.Pos.Raw) : Bool 
   return false
 
 /-- Skip spaces, tabs, newlines, `--` line comments, and nested `/- -/` block comments. -/
-private partial def skipWsAndComments (input : String) (pos endPos : String.Pos.Raw) : String.Pos.Raw :=
+private partial def skipWsAndComments (input : String) (pos endPos : String.Pos.Raw) :
+    String.Pos.Raw :=
   let rec skipBlock (p : String.Pos.Raw) (depth : Nat) : String.Pos.Raw :=
     if p ≥ endPos || depth == 0 then p
     else
@@ -625,7 +689,8 @@ private def scanLine (input : String) (pos endPos : String.Pos.Raw) (initDepth :
     else if ch == '-' && p1 < endPos && String.Pos.Raw.get input p1 == '-' then
       -- Line comment runs to EOL
       let mut q := String.Pos.Raw.next input p1
-      while q < endPos && String.Pos.Raw.get input q != '\n' && String.Pos.Raw.get input q != '\r' do
+      while q < endPos &&
+          String.Pos.Raw.get input q != '\n' && String.Pos.Raw.get input q != '\r' do
         q := String.Pos.Raw.next input q
       return (q, depth, false)
     else if ch == '(' || ch == '[' || ch == '{' || ch == '⟨' then depth := depth + 1
@@ -701,7 +766,11 @@ private def sentBodyIsSectionHeader (body : Syntax) : Bool :=
       | none => x[0]
     else x
   let b := unwrap (some ``dsbPrefixed) body
-  let sub := unwrap none (if b.isOfKind ``dsbPrefixed then b[1] else if b.isOfKind ``dsbPlain then b[0] else b)
+  let rawBody :=
+    if b.isOfKind ``dsbPrefixed then b[1]
+    else if b.isOfKind ``dsbPlain then b[0]
+    else b
+  let sub := unwrap none rawBody
   let cl := unwrap (some ``dcSectionHeader) (if sub.isOfKind ``dscClause then sub[0] else sub)
   cl.isOfKind ``dcSectionHeader
 
@@ -786,7 +855,8 @@ private def mkTacticSeqNode (tacs : Array Syntax) : Syntax := Id.run do
   for i in [:tacs.size] do
     if i > 0 then sepArgs := sepArgs.push (Syntax.node .none `null #[])
     sepArgs := sepArgs.push tacs[i]!
-  let indented := Syntax.node .none ``Lean.Parser.Tactic.tacticSeq1Indented #[Syntax.node .none `null sepArgs]
+  let indented :=
+    Syntax.node .none ``Lean.Parser.Tactic.tacticSeq1Indented #[Syntax.node .none `null sepArgs]
   return Syntax.node .none ``Lean.Parser.Tactic.tacticSeq #[indented]
 
 /-- Recursively frame and dispatch all proof units in `[startPos, c.endPos)` with offside column `baseCol`. -/
@@ -829,11 +899,14 @@ private partial def frameProofUnits (c : ParserContext) (s : ParserState)
         let afterDot := String.Pos.Raw.next input cur
         let bodyStart := skipWsAndComments input afterDot unitEnd
         let dotTrail := Substring.Raw.mk input afterDot bodyStart
-        let cdotTk := Syntax.node .none `Lean.cdotTk #[Syntax.atom (.original "".toRawSubstring cur dotTrail afterDot) "·"]
+        let dotAtom := Syntax.atom (.original "".toRawSubstring cur dotTrail afterDot) "·"
+        let cdotTk := Syntax.node .none `Lean.cdotTk #[dotAtom]
         let bodyTacs :=
           if h : unitEnd ≤ c.endPos then
             let cB := c.setEndPos unitEnd (Nat.le_trans h c.endPos_valid)
-            let bodyCol := if bodyStart < unitEnd then (c.fileMap.toPosition bodyStart).column else unitCol + 1
+            let bodyCol :=
+              if bodyStart < unitEnd then (c.fileMap.toPosition bodyStart).column
+              else unitCol + 1
             (frameProofUnits cB s bodyStart bodyCol false).1
           else #[]
         tacs := tacs.push (Syntax.node .none `Lean.cdot #[cdotTk, mkTacticSeqNode bodyTacs])
@@ -863,7 +936,9 @@ private partial def frameProofUnits (c : ParserContext) (s : ParserState)
           let (childTacs, afterChildren) := frameProofUnits c s nextCur nextCol false
           for i in [:engTacs.size - 1] do tacs := tacs.push engTacs[i]!
           let headerSent := engTacs.back![0]
-          tacs := tacs.push (Syntax.node .none ``dtSentence #[headerSent, Syntax.node .none `null childTacs])
+          let sentNode :=
+            Syntax.node .none ``dtSentence #[headerSent, Syntax.node .none `null childTacs]
+          tacs := tacs.push sentNode
           cur := afterChildren
           continue
       tacs := tacs ++ engTacs
@@ -892,7 +967,8 @@ def distillProofBlockFn : ParserFn := fun c s =>
     if sBr.hasError then sBr
     else
       let brNode := sBr.stxStack.back
-      { sBr with stxStack := sBr.stxStack.pop }.pushSyntax (Syntax.node .none ``Lean.Parser.Tactic.tacticSeq #[brNode])
+      let seqNode := Syntax.node .none ``Lean.Parser.Tactic.tacticSeq #[brNode]
+      { sBr with stxStack := sBr.stxStack.pop }.pushSyntax seqNode
   else
     let startPos := sWs.pos
     if startPos ≥ c.endPos then
@@ -912,15 +988,18 @@ def distillProofBlock : Parser where
   info := { firstTokens := .unknown }
 
 @[combinator_parenthesizer distillProofBlock]
-def distillProofBlock.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
+def distillProofBlock.parenthesizer : PrettyPrinter.Parenthesizer :=
+  PrettyPrinter.Parenthesizer.visitToken
 @[combinator_formatter distillProofBlock]
-def distillProofBlock.formatter : PrettyPrinter.Formatter := PrettyPrinter.Formatter.visitAtom Name.anonymous
+def distillProofBlock.formatter : PrettyPrinter.Formatter :=
+  PrettyPrinter.Formatter.visitAtom Name.anonymous
 
 
 /-! ## 6. Statement Lines & `distill` Declaration Commands -/
 
 scoped syntax (name := dsLetType)
-  "Let " distill_var_list &" be " (&"a " <|> &"an ")? distill_title_word+ distillPeriod : distill_stmt_line
+  "Let " distill_var_list &" be " (&"a " <|> &"an ")?
+  distill_title_word+ distillPeriod : distill_stmt_line
 scoped syntax (name := dsLetTyped)
   "Let " distill_var_list " : " term distillPeriod : distill_stmt_line
 scoped syntax (name := dsSuppose)
@@ -928,9 +1007,15 @@ scoped syntax (name := dsSuppose)
 scoped syntax (name := dsThen)
   "Then " distill_prop distillPeriod : distill_stmt_line
 
-scoped syntax (name := dncInfix) "notation " str (" with " &"precedence " num)? (" in " &"LaTeX " str)? : distill_notation_clause
-scoped syntax (name := dncPrefix) &"prefix " "notation " str (" with " &"precedence " num)? (" in " &"LaTeX " str)? : distill_notation_clause
-scoped syntax (name := dncPostfix) &"postfix " "notation " str (" with " &"precedence " num)? (" in " &"LaTeX " str)? : distill_notation_clause
+scoped syntax (name := dncInfix)
+  "notation " str (" with " &"precedence " num)? (" in " &"LaTeX " str)?
+  : distill_notation_clause
+scoped syntax (name := dncPrefix)
+  &"prefix " "notation " str (" with " &"precedence " num)? (" in " &"LaTeX " str)?
+  : distill_notation_clause
+scoped syntax (name := dncPostfix)
+  &"postfix " "notation " str (" with " &"precedence " num)? (" in " &"LaTeX " str)?
+  : distill_notation_clause
 scoped syntax (name := dncConst) &"symbol " str (" in " &"LaTeX " str)? : distill_notation_clause
 scoped syntax (name := dncLatexOnly) &"LaTeX " str : distill_notation_clause
 
@@ -940,7 +1025,8 @@ scoped syntax (name := ddbWhere) " where " (ident ident* " := " term)+ : distill
 scoped syntax (name := ddbMatch) ("| " sepBy1(term, ", ") " => " term)+ : distill_def_body
 
 scoped syntax (name := dfdField) withPosition(ident " : " (colGt term)) : distill_field_decl
-scoped syntax (name := dcdCtor) "| " ident bracketedBinder* (" : " term)? distill_notation_clause* : distill_ctor_decl
+scoped syntax (name := dcdCtor)
+  "| " ident bracketedBinder* (" : " term)? distill_notation_clause* : distill_ctor_decl
 
 scoped syntax (name := distillTheoremCmd)
   "distill " "theorem " distill_title_word+ distill_stmt_line+ "proof" distillProofBlock : command
@@ -951,7 +1037,8 @@ scoped syntax (name := distillExampleCmd)
 
 scoped syntax (name := distillDefCmd)
   "distill " "def " distill_title_word+ bracketedBinder* distill_stmt_line*
-  distill_notation_clause* (" : " term)? distill_notation_clause* distill_def_body distill_notation_clause* : command
+  distill_notation_clause* (" : " term)? distill_notation_clause*
+  distill_def_body distill_notation_clause* : command
 
 scoped syntax (name := distillStructureCmd)
   "distill " "structure " distill_title_word+ bracketedBinder* distill_stmt_line*

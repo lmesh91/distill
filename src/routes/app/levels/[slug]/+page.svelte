@@ -64,14 +64,16 @@
 	const errorCount = $derived(leanDiagnostics.filter((d) => d.severity === 1).length);
 	const hasErrors = $derived(errorCount > 0);
 	const docStatus = $derived(
-		hasErrors ? 'Needs fix' : (status === 'Done' || status === 'Ready') ? 'Verified' : status
+		hasErrors ? 'Needs fix' : status === 'Done' || status === 'Ready' ? 'Verified' : status
 	);
 
 	function handleToggleExpand(stepId: string) {
 		hybrid = toggleStepExpanded(hybrid, stepId);
 	}
 
-	const previewMeta = $derived.by((): LivePreviewMeta => buildPreviewMeta(hybrid, englishProj, handleToggleExpand));
+	const previewMeta = $derived.by((): LivePreviewMeta =>
+		buildPreviewMeta(hybrid, englishProj, handleToggleExpand)
+	);
 
 	const leanHoverAtomsByLine = $derived.by((): Map<number, AtomInfo[]> => {
 		const map = new Map<number, AtomInfo[]>();
@@ -81,7 +83,10 @@
 			if (!block || block.kind !== 'declaration') continue;
 			if (owner.kind === 'header' && block.statementRichText) {
 				map.set(vl, extractAtomsFromRichText(block.statementRichText));
-			} else if ((owner.kind === 'step' || owner.kind === 'remark') && owner.stepIdx !== undefined) {
+			} else if (
+				(owner.kind === 'step' || owner.kind === 'remark') &&
+				owner.stepIdx !== undefined
+			) {
 				const st = block.steps[owner.stepIdx];
 				if (st?.richText) {
 					map.set(vl, extractAtomsFromRichText(st.richText));
@@ -282,10 +287,14 @@
 			const lp = projectView(hybrid, 'lean');
 			const curLines = current.split('\n');
 			let pref = 0;
-			while (pref < lp.lines.length && pref < curLines.length && lp.lines[pref] === curLines[pref]) pref++;
+			while (pref < lp.lines.length && pref < curLines.length && lp.lines[pref] === curLines[pref])
+				pref++;
 			let oEnd = lp.lines.length;
 			let nEnd = curLines.length;
-			while (oEnd > pref && nEnd > pref && lp.lines[oEnd - 1] === curLines[nEnd - 1]) { oEnd--; nEnd--; }
+			while (oEnd > pref && nEnd > pref && lp.lines[oEnd - 1] === curLines[nEnd - 1]) {
+				oEnd--;
+				nEnd--;
+			}
 			const op = mapViewChangeToOp(hybrid, 'lean', lp, {
 				fromLine: pref,
 				toLineExclusive: oEnd,
@@ -316,11 +325,7 @@
 <LevelLayout title={data.level.title} {langMode} help={proofHelp}>
 	{#snippet toolbar()}
 		<div class="mode-switch" role="group" aria-label="Language view">
-			<button
-				type="button"
-				class:active={langMode === 'both'}
-				onclick={() => (langMode = 'both')}
-			>
+			<button type="button" class:active={langMode === 'both'} onclick={() => (langMode = 'both')}>
 				Both
 			</button>
 			<button
@@ -330,11 +335,7 @@
 			>
 				English
 			</button>
-			<button
-				type="button"
-				class:active={langMode === 'lean'}
-				onclick={() => (langMode = 'lean')}
-			>
+			<button type="button" class:active={langMode === 'lean'} onclick={() => (langMode = 'lean')}>
 				Lean
 			</button>
 		</div>

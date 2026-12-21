@@ -95,10 +95,16 @@ def syntaxRpcSpan? (fm : FileMap) (stx : Syntax) : Option RpcSpan := do
 private partial def syntaxHasParseError (stx : Syntax) : Bool :=
   stx.getKind == `Distill.English.dsbError || stx.getArgs.any syntaxHasParseError
 
-/-- Clean source snippet of a syntax node. -/
+/-- Clean source snippet of a syntax node, stripping leading/trailing blank and `--` comment lines. -/
 def syntaxSourceString (stx : Syntax) : String :=
-  let isSkip (ln : String) := let t := ln.trimAscii.toString; t.isEmpty || t.startsWith "--"
-  let lines := (stx.reprint.getD "").trimAscii.toString.splitOn "\n" |>.dropWhile isSkip |>.reverse |>.dropWhile isSkip |>.reverse
+  let isSkip (ln : String) :=
+    let t := ln.trimAscii.toString
+    t.isEmpty || t.startsWith "--"
+  let lines := (stx.reprint.getD "").trimAscii.toString.splitOn "\n"
+    |>.dropWhile isSkip
+    |>.reverse
+    |>.dropWhile isSkip
+    |>.reverse
   (String.intercalate "\n" lines).trimAscii.toString
 
 /-- Determine whether a tactic `Syntax` node is a Distill English tactic (`Distill.English.dt*`). -/
@@ -116,9 +122,14 @@ private def syntaxSourceStringWithFile (fm : FileMap) (stx : Syntax) : String :=
     match stx.getPos? (canonicalOnly := true), stx.getTailPos? (canonicalOnly := true) with
     | some s, some e =>
       if s < e then
-        let isSkip (ln : String) := let t := ln.trimAscii.toString; t.isEmpty || t.startsWith "--"
+        let isSkip (ln : String) :=
+          let t := ln.trimAscii.toString
+          t.isEmpty || t.startsWith "--"
         let lines := (String.Pos.Raw.extract fm.source s e).trimAscii.toString.splitOn "\n"
-          |>.dropWhile isSkip |>.reverse |>.dropWhile isSkip |>.reverse
+          |>.dropWhile isSkip
+          |>.reverse
+          |>.dropWhile isSkip
+          |>.reverse
         (String.intercalate "\n" lines).trimAscii.toString
       else syntaxSourceString stx
     | _, _ => syntaxSourceString stx
@@ -163,22 +174,31 @@ def isContainerTacticKind (k : Name) : Bool :=
   k == ``Lean.Parser.Tactic.case'
 
 /-- Collect all `CustomInfo` payloads of type `α` from an `InfoTree` in pre-order. -/
-private partial def collectCustomInfoTree (α : Type) [TypeName α] (t : InfoTree) (acc : Array α := #[]) : Array α :=
+private partial def collectCustomInfoTree
+    (α : Type) [TypeName α] (t : InfoTree) (acc : Array α := #[]) : Array α :=
   match t with
   | .context _ inner => collectCustomInfoTree α inner acc
   | .node info cs =>
-    let acc := match info with
-      | .ofCustomInfo ci => match ci.value.get? α with | some v => acc.push v | none => acc
+    let acc :=
+      match info with
+      | .ofCustomInfo ci =>
+        match ci.value.get? α with
+        | some v => acc.push v
+        | none => acc
       | _ => acc
     cs.foldl (init := acc) fun a c => collectCustomInfoTree α c a
   | .hole _ => acc
 
-private def collectCustomInfo (α : Type) [TypeName α] (trees : PersistentArray InfoTree) : Array α :=
+private def collectCustomInfo
+    (α : Type) [TypeName α] (trees : PersistentArray InfoTree) : Array α :=
   trees.foldl (init := #[]) fun a c => collectCustomInfoTree α c a
 
+/-- Collect deduplicated generated child `InteractiveStep`s recorded inside a step's subtree. -/
 private def collectGeneratedChildren (trees : PersistentArray InfoTree) : Array InteractiveStep :=
   (collectCustomInfo InteractiveStep trees).foldl (init := #[]) fun a d =>
-    if a.any (fun x => x.kind == d.kind && x.englishSource? == d.englishSource? && x.leanSource? == d.leanSource?) then a else a.push d
+    let dup := a.any fun x =>
+      x.kind == d.kind && x.englishSource? == d.englishSource? && x.leanSource? == d.leanSource?
+    if dup then a else a.push d
 
 private def collectRecordedLeanTactics (trees : PersistentArray InfoTree) : Array String :=
   (collectCustomInfo RecordedLeanTactic trees).foldl (init := #[]) fun a r => a ++ r.tactics
@@ -204,16 +224,18 @@ private def findOuterByTacticSpan? (tree : InfoTree) (fm : FileMap) : Option (Rp
 /-- Recursively instantiate intermediate metavariables in `mctxAfter` up to the `goalsAfter` frontier,
 so multi-hop tactic elaborations (`intro ⟨...⟩`, `obtain`, `rcases`, `subst`, `have`) expose their
 actual proof-term constructors and eliminators. -/
-private def expandStepMVar (mctx : MetavarContext) (stopAt : Std.HashSet MVarId) : Nat → Expr → Expr
+private def expandStepMVar
+    (mctx : MetavarContext) (stopAt : Std.HashSet MVarId) : Nat → Expr → Expr
   | 0, e => e
   | fuel + 1, e =>
     e.replace fun
       | .mvar m =>
         if stopAt.contains m then none
         else
-          let next? := mctx.eAssignment.find? m <|>
-            (mctx.dAssignment.find? m).bind fun da =>
-              if stopAt.contains da.mvarIdPending then none else mctx.eAssignment.find? da.mvarIdPending
+          let delayed? := (mctx.dAssignment.find? m).bind fun da =>
+            if stopAt.contains da.mvarIdPending then none
+            else mctx.eAssignment.find? da.mvarIdPending
+          let next? := mctx.eAssignment.find? m <|> delayed?
           next?.map (expandStepMVar mctx stopAt fuel)
       | _ => none
 
@@ -221,9 +243,12 @@ private def expandStepMVar (mctx : MetavarContext) (stopAt : Std.HashSet MVarId)
 private def inspectStepAssignment (mctxAfter : MetavarContext) (mvarId : MVarId)
     (goalsAfter : List MVarId := []) : Option Expr × Array Name × Bool :=
   let stopAt : Std.HashSet MVarId := goalsAfter.foldl (init := {}) fun acc g => acc.insert g
-  let raw? := match mctxAfter.eAssignment.find? mvarId with
+  let raw? :=
+    match mctxAfter.eAssignment.find? mvarId with
     | some e => some e
-    | none => (mctxAfter.dAssignment.find? mvarId).bind fun da => mctxAfter.eAssignment.find? da.mvarIdPending
+    | none =>
+      (mctxAfter.dAssignment.find? mvarId).bind fun da =>
+        mctxAfter.eAssignment.find? da.mvarIdPending
   match raw? with
   | some e =>
     let exp := expandStepMVar mctxAfter stopAt 64 e
@@ -231,7 +256,7 @@ private def inspectStepAssignment (mctxAfter : MetavarContext) (mvarId : MVarId)
     (some exp, consts, exp.hasSorry || consts.contains ``sorryAx)
   | none => (none, #[], false)
 
-/-- Find the declaration name introduced by a command `InfoTree`. -/
+/-- Find the declaration names introduced by a command `InfoTree`. -/
 private def findCommandDeclNames (tree : InfoTree) (env : Environment) : Array Name :=
   let raw := tree.collectNodesBottomUp fun _ info _ acc =>
     match info with
@@ -246,8 +271,9 @@ private def findCommandDeclNames (tree : InfoTree) (env : Environment) : Array N
   raw.reverse.toArray
 
 private def collectAdmittedDeps (children : PersistentArray InfoTree) : Array Nat :=
-  ((collectCustomInfo AdmittedDependency children).foldl (init := #[]) fun a dep =>
-    dep.stepIndices.foldl (init := a) fun b n => if b.contains n then b else b.push n).qsort (· < ·)
+  let merged := (collectCustomInfo AdmittedDependency children).foldl (init := #[]) fun a dep =>
+    dep.stepIndices.foldl (init := a) fun b n => if b.contains n then b else b.push n
+  merged.qsort (· < ·)
 
 private def treeHasCitationWarning (tree : InfoTree) : Bool :=
   !(collectCustomInfoTree CitationWarning tree).isEmpty
@@ -262,8 +288,6 @@ private def treeHasOpenByGoals (tree : InfoTree) : Bool :=
     | _ => acc
   !openList.isEmpty
 
-/-- Collect all atomic `ExtractedStep`s from an `InfoTree` using container recursion and
-atomic-tactic pruning so internal macro expansions aren't duplicated. -/
 private def sortAndIndexSteps (steps : Array ExtractedStep) : Array ExtractedStep :=
   let sorted := (steps.toList.mergeSort fun a b =>
     a.span.startLine < b.span.startLine ||
@@ -271,14 +295,19 @@ private def sortAndIndexSteps (steps : Array ExtractedStep) : Array ExtractedSte
   sorted.mapIdx fun i s => { s with idx := i }
 
 private partial def treeHasInfo (pred : Info → Bool) (trees : PersistentArray InfoTree) : Bool :=
-  trees.any fun t => match t with
+  trees.any fun t =>
+    match t with
     | .context _ c => treeHasInfo pred (PersistentArray.empty.push c)
     | .node info cs => pred info || treeHasInfo pred cs
     | .hole _ => false
 
+/-- Collect all atomic `ExtractedStep`s from an `InfoTree` using container recursion and
+atomic-tactic pruning so internal macro expansions are not duplicated. -/
 partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array ExtractedStep) := do
   let seenRef ← IO.mkRef ({} : Std.HashSet (Nat × Nat × Nat × Nat))
-  let rec visitInto (outRef : IO.Ref (Array ExtractedStep)) (ctx? : Option ContextInfo) (t : InfoTree) : IO Unit := do
+  let rec visitInto
+      (outRef : IO.Ref (Array ExtractedStep))
+      (ctx? : Option ContextInfo) (t : InfoTree) : IO Unit := do
     match t with
     | .context pci child =>
       visitInto outRef (pci.mergeIntoOuter? ctx?) child
@@ -319,7 +348,8 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
               for c in children do visitInto outRef ctx? c
           else
             for c in children do visitInto outRef ctx? c
-        else if isContainerTacticKind k || (k.toString.endsWith "dtSentence" && children.any fun c =>
+        else if isContainerTacticKind k ||
+          (k.toString.endsWith "dtSentence" && children.any fun c =>
             match c with
             | .node (.ofTacticInfo cti) _ => isEnglishTacticKind cti.stx.getKind
             | .context _ (.node (.ofTacticInfo cti) _) => isEnglishTacticKind cti.stx.getKind
@@ -327,7 +357,10 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
           for c in children do visitInto outRef ctx? c
         else if let some span := syntaxRpcSpan? fm ti.stx then
           let raw := syntaxSourceStringWithFile fm ti.stx
-          if k == ``Lean.Parser.Term.byTactic || raw.isEmpty || raw == "by" || raw.startsWith "by " || raw.startsWith "by\n" || raw.startsWith "by\t" then
+          let isByWrapper :=
+            k == ``Lean.Parser.Term.byTactic || raw.isEmpty || raw == "by" ||
+            raw.startsWith "by " || raw.startsWith "by\n" || raw.startsWith "by\t"
+          if isByWrapper then
             for c in children do visitInto outRef ctx? c
           else
             let key := (span.startLine, span.startChar, span.endLine, span.endChar)
@@ -339,19 +372,41 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
                 match ti.goalsBefore.head? with
                 | some g => inspectStepAssignment ti.mctxAfter g ti.goalsAfter
                 | none => (none, #[], false)
-              -- For `have ... := by ...` steps, also collect nested sub-tactics into `children`
+              -- For `have ... := by ...` and English goal steps, also collect nested sub-tactics
+              -- into `children`.
               let mut nestedChildren : Array ExtractedStep := #[]
-              let hasNestedEnglish := mode == .english && treeHasInfo (fun
-                | .ofTacticInfo cti => isEnglishTacticKind cti.stx.getKind
+              let hasNestedEnglish :=
+                mode == .english &&
+                treeHasInfo (fun
+                  | .ofTacticInfo cti => isEnglishTacticKind cti.stx.getKind
+                  | _ => false) children
+              let hasNestedTac := treeHasInfo (fun
+                | .ofTacticInfo cti => cti.stx.getKind == `Lean.Parser.Term.byTactic
                 | _ => false) children
-              let hasNestedTac := treeHasInfo (fun | .ofTacticInfo cti => cti.stx.getKind == `Lean.Parser.Term.byTactic | _ => false) children
-              let hasSubTacticSeq := hasNestedTac || treeHasInfo (fun | .ofTacticInfo cti => cti.stx.getKind == ``Lean.Parser.Tactic.tacticSeq || cti.stx.getKind == ``Lean.Parser.Tactic.tacticSeq1Indented | _ => false) children
-              let hasTerm := treeHasInfo (fun | .ofTermInfo tmi => (tmi.stx.getPos? (canonicalOnly := true)).isSome | _ => false) children
-              if hasNestedEnglish || (mode == .lean && hasSubTacticSeq && (assigned?.map fun e => match e.consumeMData with | .app (.lam _ _ _ _) _ | .letE _ _ _ _ _ => true | _ => false).getD false) then
+              let hasSubTacticSeq :=
+                hasNestedTac ||
+                treeHasInfo (fun
+                  | .ofTacticInfo cti =>
+                    cti.stx.getKind == ``Lean.Parser.Tactic.tacticSeq ||
+                    cti.stx.getKind == ``Lean.Parser.Tactic.tacticSeq1Indented
+                  | _ => false) children
+              let hasTerm := treeHasInfo (fun
+                | .ofTermInfo tmi => (tmi.stx.getPos? (canonicalOnly := true)).isSome
+                | _ => false) children
+              let isHaveOrLetAssign :=
+                (assigned?.map fun e =>
+                  match e.consumeMData with
+                  | .app (.lam _ _ _ _) _ | .letE _ _ _ _ _ => true
+                  | _ => false).getD false
+              if hasNestedEnglish || (mode == .lean && hasSubTacticSeq && isHaveOrLetAssign) then
                 let childRef ← IO.mkRef (#[] : Array ExtractedStep)
                 for c in children do visitInto childRef ctx? c
                 nestedChildren := sortAndIndexSteps (← childRef.get)
-              let hasSorry := assignSorry || raw == "sorry" || raw == "admit" || raw.startsWith "sorry " || nestedChildren.any (·.hasSorry)
+              let hasSorry :=
+                assignSorry || raw == "sorry" || raw == "admit" ||
+                raw.startsWith "sorry " || nestedChildren.any (·.hasSorry)
+              let recTactics :=
+                if mode == .english then collectRecordedLeanTactics children else #[]
               let cur ← outRef.get
               outRef.set (cur.push {
                 idx := cur.size
@@ -369,7 +424,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
                 hasSorry
                 children := nestedChildren
                 generatedChildren := collectGeneratedChildren children
-                recordedLeanTactics := if mode == .english then collectRecordedLeanTactics children else #[]
+                recordedLeanTactics := recTactics
                 admittedDeps := collectAdmittedDeps children
                 hasTermInfo := hasTerm
                 hasNestedTactic := hasNestedTac
@@ -384,7 +439,8 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
   return sortAndIndexSteps (← rootRef.get)
 
 /-- Compute the 0-based `RpcSpan` of a declaration from `declRangeExt` or fallback to steps. -/
-private def declRpcSpan (env : Environment) (declName : Name) (steps : Array ExtractedStep) : RpcSpan :=
+private def declRpcSpan
+    (env : Environment) (declName : Name) (steps : Array ExtractedStep) : RpcSpan :=
   match declRangeExt.find? (asyncMode := .local) env declName with
   | some r =>
     { startLine := r.range.pos.line - 1
@@ -406,21 +462,29 @@ that should not be emitted as a standalone user declaration. -/
 private def isAuxiliaryDeclName (env : Environment) (declName : Name) : Bool :=
   let s := declName.toString
   let last := declName.getString!
+  let isDerivedInst :=
+    last.startsWith "instDecidable" || last.startsWith "instBEq" ||
+    last.startsWith "instRepr" || last.startsWith "instInhabited"
+  let isMacroDef :=
+    match env.find? declName with
+    | some (.defnInfo _) =>
+      -- Skip `@[app_unexpander]` / `Macro` / `TermElab` / `CommandElab` helper defs
+      let tyStr := toString (env.find? declName |>.map (·.type) |>.getD (mkSort Level.zero))
+      (tyStr.splitOn "Unexpander").length > 1 ||
+      (tyStr.splitOn "Macro").length > 1 ||
+      (tyStr.splitOn "ParserDescr").length > 1 ||
+      last.startsWith "unexpand" ||
+      Meta.isInstanceCore env declName
+    | _ => false
   s.startsWith "_" || last.startsWith "_" ||
   last == "mk" || last == "rec" || last == "recOn" || last == "casesOn" ||
   last == "noConfusion" || last == "noConfusionType" || last == "brecOn" ||
   last == "below" || last == "ibelow" || last == "binductionOn" ||
   last == "sizeOf_spec" || last == "inj" || last == "injEq" ||
   Meta.isInstanceCore env declName ||
-  (last.startsWith "instDecidable" || last.startsWith "instBEq" || last.startsWith "instRepr" || last.startsWith "instInhabited") ||
-  (env.isProjectionFn declName) ||
-  (match env.find? declName with
-   | some (.defnInfo _) =>
-     -- Skip `@[app_unexpander]` / `Macro` / `TermElab` / `CommandElab` helper defs
-     let tyStr := toString (env.find? declName |>.map (·.type) |>.getD (mkSort Level.zero))
-     (tyStr.splitOn "Unexpander").length > 1 || (tyStr.splitOn "Macro").length > 1 || (tyStr.splitOn "ParserDescr").length > 1 ||
-     last.startsWith "unexpand" || Meta.isInstanceCore env declName
-   | _ => false)
+  isDerivedInst ||
+  env.isProjectionFn declName ||
+  isMacroDef
 
 /-- Detect notations declared via standalone `notation`/`infix`/`infixl`/`infixr`/`prefix`/`postfix`
 commands or typeclass `instance` declarations in a command `InfoTree`. -/
@@ -442,10 +506,17 @@ def extractFileNotations (tree : InfoTree) : Array (Name × NotationEntry) := Id
     let raw := (stx.reprint.getD "").trimAscii.toString
     let fixity? : Option String :=
       if raw.startsWith "infixl" || raw.startsWith "infixr" || raw.startsWith "infix " ||
-         raw.startsWith "scoped infix" || raw.startsWith "local infix" then some "infix"
-      else if raw.startsWith "prefix" || raw.startsWith "scoped prefix" || raw.startsWith "local prefix" then some "prefix"
-      else if raw.startsWith "postfix" || raw.startsWith "scoped postfix" || raw.startsWith "local postfix" then some "postfix"
-      else if raw.startsWith "notation" || raw.startsWith "scoped notation" || raw.startsWith "local notation" then some "constant"
+         raw.startsWith "scoped infix" || raw.startsWith "local infix" then
+        some "infix"
+      else if raw.startsWith "prefix" || raw.startsWith "scoped prefix" ||
+              raw.startsWith "local prefix" then
+        some "prefix"
+      else if raw.startsWith "postfix" || raw.startsWith "scoped postfix" ||
+              raw.startsWith "local postfix" then
+        some "postfix"
+      else if raw.startsWith "notation" || raw.startsWith "scoped notation" ||
+              raw.startsWith "local notation" then
+        some "constant"
       else none
     if let some fixity := fixity? then
       -- Extract first quoted string literal as symbol and target constant after `=>`
@@ -470,24 +541,35 @@ def extractFileNotations (tree : InfoTree) : Array (Name × NotationEntry) := Id
             })
   return out
 
-/-- Extract all declarations (`theorem`, `lemma`, `example`, `def`, `structure`, `inductive`)
-and their atomic proof steps from one command `InfoTree`. -/
-private def resolveDeclSpan (meta? : Option DistillDeclMeta) (baseSpan : RpcSpan) (minStart : Bool) : RpcSpan :=
+/-- Combine `DistillDeclMeta` spans with `declRangeExt` fallback to obtain a declaration's full
+0-based `RpcSpan`. -/
+private def resolveDeclSpan
+    (meta? : Option DistillDeclMeta) (baseSpan : RpcSpan) (minStart : Bool) : RpcSpan :=
   match meta? with
   | some m =>
-    let endL := match m.bodySpan? with
+    let endL :=
+      match m.bodySpan? with
       | some bs => max m.headerSpan.endLine bs.endLine
       | none => max baseSpan.endLine m.headerSpan.endLine
-    let endC := match m.bodySpan? with | some bs => bs.endChar | none => baseSpan.endChar
-    { startLine := if minStart then min baseSpan.startLine m.headerSpan.startLine else m.headerSpan.startLine
+    let endC :=
+      match m.bodySpan? with
+      | some bs => bs.endChar
+      | none => baseSpan.endChar
+    let startL :=
+      if minStart then min baseSpan.startLine m.headerSpan.startLine else m.headerSpan.startLine
+    { startLine := startL
       startChar := m.headerSpan.startChar
       endLine := endL
       endChar := endC }
   | none => baseSpan
 
 private def stepsHaveOpenGoals (outerOpenGoals : Bool) (steps : Array ExtractedStep) : Bool :=
-  outerOpenGoals || match steps.back? with | some last => !last.goalsAfter.isEmpty | none => false
+  outerOpenGoals ||
+  match steps.back? with
+  | some last => !last.goalsAfter.isEmpty
+  | none => false
 
+/-- Determine header origin, header span, body span, and `isTermProof` flag for a declaration. -/
 private def resolveHeaderLayout (meta? : Option DistillDeclMeta)
     (outerBySpan? : Option (RpcSpan × RpcSpan)) (span : RpcSpan)
     (defaultTerm : Bool) : StepSourceMode × Option RpcSpan × Option RpcSpan × Bool :=
@@ -496,9 +578,12 @@ private def resolveHeaderLayout (meta? : Option DistillDeclMeta)
   | none =>
     match outerBySpan? with
     | some (bySp, seqSp) =>
-      (.lean, some { span with endLine := bySp.endLine, endChar := bySp.endChar }, some seqSp, false)
+      let hdrSpan := { span with endLine := bySp.endLine, endChar := bySp.endChar }
+      (.lean, some hdrSpan, some seqSp, false)
     | none => (.lean, some span, none, defaultTerm)
 
+/-- Extract all declarations (`theorem`, `lemma`, `example`, `def`, `structure`, `inductive`)
+and their atomic proof steps from one command `InfoTree`. -/
 def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
   let some ctx := commandContext? tree | return #[]
   let env := ctx.env
@@ -515,7 +600,8 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
       continue
     if let some cinfo := env.find? declName then
       let meta? := distillMetas.find? (·.declName == declName)
-      let role? : Option String := match meta?.bind (·.role?) with
+      let role? : Option String :=
+        match meta?.bind (·.role?) with
         | some r => some r
         | none =>
           match cinfo with
@@ -537,8 +623,9 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
               s.span.startLine ≥ span.startLine && s.span.endLine ≤ span.endLine + 1
           else #[]
         let activeSteps := if isProofRole && declSteps.isEmpty then steps else declSteps
+        let defaultTerm := if meta?.isSome then !isProofRole else activeSteps.isEmpty
         let (headerOrigin, headerSpan?, bodySpan?, isTermProof) :=
-          resolveHeaderLayout meta? outerBySpan? span (if meta?.isSome then !isProofRole else activeSteps.isEmpty)
+          resolveHeaderLayout meta? outerBySpan? span defaultTerm
         let (axioms, axiomsFailed) ←
           try
             let ax ← ctx.runMetaM {} (Lean.collectAxioms declName)
@@ -546,7 +633,8 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
           catch _ => pure (#[], true)
         let disallowedRaw := axioms.filter fun ax => ax != ``sorryAx && !isAllowedAxiom ax
         let disallowedRaw :=
-          if (cinfo matches .axiomInfo _) && !isAllowedAxiom declName && !disallowedRaw.contains declName then
+          if (cinfo matches .axiomInfo _) && !isAllowedAxiom declName &&
+             !disallowedRaw.contains declName then
             disallowedRaw.push declName
           else disallowedRaw
         let disallowedAxioms := disallowedRaw.map toString
@@ -556,7 +644,8 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
             let ho := stepsHaveOpenGoals outerOpenGoals activeSteps
             pure (hs, ho)
           else
-            let valSorry := match cinfo.value? (allowOpaque := true) with
+            let valSorry :=
+              match cinfo.value? (allowOpaque := true) with
               | some v => v.hasSorry
               | none => false
             let hs := axiomsFailed || axioms.contains ``sorryAx || valSorry
@@ -613,8 +702,12 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
         | some md =>
           try
             let hasUnknownMVar (e : Expr) : Bool :=
-              (e.find? fun sub => match sub with | .mvar id => !first.mctxBefore.decls.contains id | _ => false).isSome
-            let lctxSafe := md.lctx.decls.toList.all fun d? => match d? with
+              (e.find? fun sub =>
+                match sub with
+                | .mvar id => !first.mctxBefore.decls.contains id
+                | _ => false).isSome
+            let lctxSafe := md.lctx.decls.toList.all fun d? =>
+              match d? with
               | none => true
               | some ld => !hasUnknownMVar ld.type
             if hasUnknownMVar md.type || !lctxSafe then pure md.type
@@ -634,16 +727,21 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
       resolveHeaderLayout exMeta? outerBySpan? span false
     let (exDisallowed, exAxSorry) ← do
       let mut usedConsts : Std.HashSet Name := {}
-      let lastMctx := match steps.back? with | some last => last.mctxAfter | none => first.mctxAfter
+      let lastMctx :=
+        match steps.back? with
+        | some last => last.mctxAfter
+        | none => first.mctxAfter
       if let some g := first.goalsBefore.head? then
         try
-          let pf ← ({ first.ctx with mctx := lastMctx }).runMetaM {} (instantiateMVars (mkMVar g))
+          let ci := { first.ctx with mctx := lastMctx }
+          let pf ← ci.runMetaM {} (instantiateMVars (mkMVar g))
           for c in pf.getUsedConstants do usedConsts := usedConsts.insert c
         catch _ => pure ()
       for st in steps do
         for g in st.goalsBefore do
           try
-            let pf ← ({ st.ctx with mctx := st.mctxAfter }).runMetaM {} (instantiateMVars (mkMVar g))
+            let ci := { st.ctx with mctx := st.mctxAfter }
+            let pf ← ci.runMetaM {} (instantiateMVars (mkMVar g))
             for c in pf.getUsedConstants do usedConsts := usedConsts.insert c
           catch _ => pure ()
       let mut disallowed : Array String := #[]

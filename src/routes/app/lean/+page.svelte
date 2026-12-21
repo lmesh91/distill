@@ -204,7 +204,15 @@ open Distill Distill.English
 	const toolbarStatus = $derived(statusSummary.toolbarStatus);
 
 	// Build always-on preview metadata (per-step fold buttons + hover atoms) for Distill view
-	const previewMeta = $derived.by((): LivePreviewMeta => buildPreviewMeta(hybrid, englishProj, handleToggleExpand, handleToggleDetailExpand, handleResolveAtom));
+	const previewMeta = $derived.by((): LivePreviewMeta =>
+		buildPreviewMeta(
+			hybrid,
+			englishProj,
+			handleToggleExpand,
+			handleToggleDetailExpand,
+			handleResolveAtom
+		)
+	);
 
 	// Build always-on hover atoms for Lean view
 	const leanHoverAtomsByLine = $derived.by((): Map<number, AtomInfo[]> => {
@@ -215,7 +223,10 @@ open Distill Distill.English
 			if (!block || block.kind !== 'declaration') continue;
 			if (owner.kind === 'header' && block.statementRichText) {
 				map.set(vl, extractAtomsFromRichText(block.statementRichText));
-			} else if ((owner.kind === 'step' || owner.kind === 'remark') && owner.stepIdx !== undefined) {
+			} else if (
+				(owner.kind === 'step' || owner.kind === 'remark') &&
+				owner.stepIdx !== undefined
+			) {
 				const st = block.steps[owner.stepIdx];
 				if (st?.richText) {
 					map.set(vl, extractAtomsFromRichText(st.richText));
@@ -230,7 +241,9 @@ open Distill Distill.English
 		hoveredHybridLine !== null ? hoveredHybridLine : viewMode === 'split' ? cursorPos.line : null
 	);
 	const highlightedEnglishLines = $derived(
-		activeHighlightLine !== null ? (englishProj.hybridToViewLines.get(activeHighlightLine) ?? []) : []
+		activeHighlightLine !== null
+			? (englishProj.hybridToViewLines.get(activeHighlightLine) ?? [])
+			: []
 	);
 	const highlightedLeanSpans = $derived.by((): RpcSpan[] => {
 		if (activeHighlightLine === null) return [];
@@ -261,11 +274,13 @@ open Distill Distill.English
 		else goalTimer = setTimeout(() => void run(), 110);
 	}
 
-
 	let lastSentHybridSource = SAMPLES[initialSampleKey].code;
 	let lastInspectedSource = '';
 	let expectedInspectVersion = 0;
-	function syncToLean(src: string) { const v = leanEditor?.sendToLean(src); if (typeof v === 'number' && v > expectedInspectVersion) expectedInspectVersion = v; }
+	function syncToLean(src: string) {
+		const v = leanEditor?.sendToLean(src);
+		if (typeof v === 'number' && v > expectedInspectVersion) expectedInspectVersion = v;
+	}
 
 	function pushHybridAndSync(nextDoc: typeof hybrid) {
 		const nextSerialized = serializeBlocks(nextDoc);
@@ -325,7 +340,10 @@ open Distill Distill.English
 		syncToLean(lastSentHybridSource);
 	}
 
-	function mapExpandedStepsToDetails(steps: import('$lib/lean/client').InteractiveStep[], prefix: string): StepNode[] {
+	function mapExpandedStepsToDetails(
+		steps: import('$lib/lean/client').InteractiveStep[],
+		prefix: string
+	): StepNode[] {
 		return steps.map((s, idx) => ({
 			id: s.id || `${prefix}_exp_${idx}`,
 			origin: 'generated',
@@ -355,14 +373,25 @@ open Distill Distill.English
 				break;
 			}
 		}
-		if (targetStep && !targetStep.expanded && targetStep.hasExpansion && targetStep.children.length === 0 && targetStep.leanStepId && leanEditor) {
+		if (
+			targetStep &&
+			!targetStep.expanded &&
+			targetStep.hasExpansion &&
+			targetStep.children.length === 0 &&
+			targetStep.leanStepId &&
+			leanEditor
+		) {
 			const declName = targetDeclName;
 			const leanStepId = targetStep.leanStepId;
 			void leanEditor.expandStep(declName, leanStepId).then((expandedSteps) => {
 				if (expandedSteps.length > 0) {
 					history = {
 						...history,
-						present: setStepExpansionDetails(history.present, stepId, mapExpandedStepsToDetails(expandedSteps, stepId))
+						present: setStepExpansionDetails(
+							history.present,
+							stepId,
+							mapExpandedStepsToDetails(expandedSteps, stepId)
+						)
 					};
 				}
 			});
@@ -386,13 +415,24 @@ open Distill Distill.English
 				break;
 			}
 		}
-		if (targetDet && !targetDet.expanded && targetDet.hasExpansion && targetDet.children.length === 0 && leanEditor) {
+		if (
+			targetDet &&
+			!targetDet.expanded &&
+			targetDet.hasExpansion &&
+			targetDet.children.length === 0 &&
+			leanEditor
+		) {
 			const declName = targetDeclName;
 			void leanEditor.expandStep(declName, detailId).then((expandedSteps) => {
 				if (expandedSteps.length > 0) {
 					history = {
 						...history,
-						present: setStepExpansionDetails(history.present, stepId, mapExpandedStepsToDetails(expandedSteps, detailId), detailId)
+						present: setStepExpansionDetails(
+							history.present,
+							stepId,
+							mapExpandedStepsToDetails(expandedSteps, detailId),
+							detailId
+						)
 					};
 				}
 			});
@@ -410,7 +450,10 @@ open Distill Distill.English
 		return leanEditor.resolveAtom(atom.kind, atom.leanName, atom.title);
 	}
 
-	function findNearestMappedViewLine(map: Map<number, number[]>, hLine: number): number | undefined {
+	function findNearestMappedViewLine(
+		map: Map<number, number[]>,
+		hLine: number
+	): number | undefined {
 		const exact = map.get(hLine)?.[0];
 		if (exact !== undefined) return exact;
 		for (let d = 1; d <= 12; d++) {
@@ -445,7 +488,10 @@ open Distill Distill.English
 		clearTimeout(deferredInspectTimer);
 		const elapsed = lastEditAt > 0 ? Date.now() - lastEditAt : 9999;
 		if (elapsed < 250) {
-			deferredInspectTimer = setTimeout(() => handleInspection(nextInspection, version), 260 - elapsed);
+			deferredInspectTimer = setTimeout(
+				() => handleInspection(nextInspection, version),
+				260 - elapsed
+			);
 			return;
 		}
 		inspection = nextInspection;
@@ -556,11 +602,17 @@ open Distill Distill.English
 					...d,
 					range: {
 						start: { line: startLine, character: lead },
-						end: { line: startLine, character: Math.min(lineText.length, Math.max(lead + 1, lineText.trimEnd().length)) }
+						end: {
+							line: startLine,
+							character: Math.min(lineText.length, Math.max(lead + 1, lineText.trimEnd().length))
+						}
 					}
 				});
 			} else {
-				const endMapped = Math.max(startLine, d.range.end ? (map.get(d.range.end.line)?.[0] ?? startLine) : startLine);
+				const endMapped = Math.max(
+					startLine,
+					d.range.end ? (map.get(d.range.end.line)?.[0] ?? startLine) : startLine
+				);
 				out.push({
 					...d,
 					range: {
@@ -573,8 +625,12 @@ open Distill Distill.English
 		return out;
 	}
 
-	const mappedLeanDiagnostics = $derived(mapDiagnosticsToView(uniqueDiagnostics, leanProj.hybridToViewLines, leanProj.lines, false));
-	const mappedEnglishDiagnostics = $derived(mapDiagnosticsToView(uniqueDiagnostics, englishProj.hybridToViewLines, englishProj.lines, true));
+	const mappedLeanDiagnostics = $derived(
+		mapDiagnosticsToView(uniqueDiagnostics, leanProj.hybridToViewLines, leanProj.lines, false)
+	);
+	const mappedEnglishDiagnostics = $derived(
+		mapDiagnosticsToView(uniqueDiagnostics, englishProj.hybridToViewLines, englishProj.lines, true)
+	);
 
 	let leanViewTimer: ReturnType<typeof setTimeout> | undefined;
 	let lastDispatchedLeanViewText = '';
@@ -587,7 +643,9 @@ open Distill Distill.English
 			hybrid.structuredFromLean &&
 			declBlocks.length > 0 &&
 			(leanStatus === 'Done' || leanStatus === 'Ready') &&
-			!declBlocks.some((d) => d.steps.some((st) => st.language === 'english' && st.leanLines === null));
+			!declBlocks.some((d) =>
+				d.steps.some((st) => st.language === 'english' && st.leanLines === null)
+			);
 
 		clearTimeout(leanViewTimer);
 		if (!editorRef || !ready) {
@@ -714,7 +772,9 @@ open Distill Distill.English
 				class="toolbar-status"
 				class:verified={!hasErrors && toolbarStatus === 'Verified'}
 				class:error={hasErrors}
-				title={hasErrors ? `${errorCount} error${errorCount === 1 ? '' : 's'} — click Context to inspect` : toolbarStatus}
+				title={hasErrors
+					? `${errorCount} error${errorCount === 1 ? '' : 's'} — click Context to inspect`
+					: toolbarStatus}
 			>
 				{#if hasErrors}
 					✕ {errorCount > 0 ? `${errorCount} error${errorCount === 1 ? '' : 's'}` : 'Needs fix'}
@@ -784,41 +844,67 @@ open Distill Distill.English
 						Open live examples document →
 					</button>
 				</div>
-				<button type="button" class="guide-close" onclick={() => (showGuide = false)} aria-label="Close guide">×</button>
+				<button
+					type="button"
+					class="guide-close"
+					onclick={() => (showGuide = false)}
+					aria-label="Close guide">×</button
+				>
 			</div>
 			<div class="guide-grid">
 				<div>
 					<h4>Supported Lean → English</h4>
-					Explains <code>intro</code>, <code>exact</code>, <code>apply</code>, <code>have</code>, <code>ext</code>, and term-mode equivalents (<code>fun</code>, <code>let</code>, proof terms).<br/>
-					All other tactics/terms (<code>omega</code>, <code>by_cases</code>, <code>match</code>, <code>decide</code>, <code>simp</code>, <code>cases</code>, <code>induction</code>, <code>rw</code>, …) render honestly as opaque steps showing the goal before and after.
+					Explains<code>intro</code>, <code>exact</code>, <code>apply</code>, <code>have</code>,
+					<code>ext</code>, and term-mode equivalents (<code>fun</code>, <code>let</code>, proof
+					terms).<br />
+					All other tactics/terms (<code>omega</code>, <code>by_cases</code>, <code>match</code>,
+					<code>decide</code>, <code>simp</code>, <code>cases</code>, <code>induction</code>,
+					<code>rw</code>, …) render honestly as opaque steps showing the goal before and after.
 				</div>
 				<div>
 					<h4>Supported English → Lean</h4>
-					Introductions: <code>Let x.</code> · <code>Let x ∈ A.</code> · <code>Suppose that P.</code><br/>
-					Extensionality: <code>We show both inclusions.</code> · <code>We apply extensionality.</code> · <code>By extensionality, A = B.</code><br/>
-					Unsupported constructs (case splits, witnesses, induction, rewriting, contradiction, standalone reflexivity) give a parse error with suggestions.
+					Introductions:<code>Let x.</code> · <code>Let x ∈ A.</code> ·
+					<code>Suppose that P.</code><br />
+					Extensionality: <code>We show both inclusions.</code> ·
+					<code>We apply extensionality.</code>
+					· <code>By extensionality, A = B.</code><br />
+					Unsupported constructs (case splits, witnesses, induction, rewriting, contradiction, standalone
+					reflexivity) give a parse error with suggestions.
 				</div>
 				<div>
 					<h4>Claims, citations &amp; applying results</h4>
-					<code>Since P, Q by the definition of ...</code> · <code>Therefore Q by &lt;theorem&gt;.</code><br/>
-					<code>It suffices to show that P.</code> · <code>Applying this inclusion to (A, B) gives ...</code><br/>
-					Citations: any theorem a step uses—by English name if registered, otherwise by its math statement or "a lemma from the Lean library" (hover for Lean name &amp; statement).
+					<code>Since P, Q by the definition of ...</code> ·
+					<code>Therefore Q by &lt;theorem&gt;.</code><br />
+					<code>It suffices to show that P.</code> ·
+					<code>Applying this inclusion to (A, B) gives ...</code><br />
+					Citations: any theorem a step uses—by English name if registered, otherwise by its math statement
+					or "a lemma from the Lean library" (hover for Lean name &amp; statement).
 				</div>
 				<div>
 					<h4>Intermediate claims &amp; local lemmas</h4>
-					<code>We have that P.</code> · <code>Then P.</code> · <code>Observe that P : &lt;step1&gt;; &lt;step2&gt;.</code><br/>
-					Inclusion headers: <code>First, we show that A ⊆ B.</code> · <code>Next, we show that B ⊆ A.</code> · <code>Conversely,</code>
+					<code>We have that P.</code> · <code>Then P.</code> ·
+					<code>Observe that P : &lt;step1&gt;; &lt;step2&gt;.</code><br />
+					Inclusion headers: <code>First, we show that A ⊆ B.</code> ·
+					<code>Next, we show that B ⊆ A.</code>
+					· <code>Conversely,</code>
 				</div>
 				<div>
 					<h4>Adverbs, link words &amp; prose</h4>
-					Adverbs: <code>Clearly,</code> <code>Immediately,</code> … · Links: <code>so</code>, <code>hence</code>, <code>thus</code>, <code>whence</code>, <code>which means</code><br/>
-					Parentheticals: <code>(by the definition of ...)</code>, <code>(giving ...)</code><br/>
-					Prose between decls: <code># Heading</code>, <code>$x+y$</code> · Inside proof: <code>Remark: ...</code>
+					Adverbs:<code>Clearly,</code> <code>Immediately,</code> … · Links: <code>so</code>,
+					<code>hence</code>, <code>thus</code>, <code>whence</code>, <code>which means</code><br />
+					Parentheticals: <code>(by the definition of ...)</code>, <code>(giving ...)</code><br />
+					Prose between decls: <code># Heading</code>, <code>$x+y$</code> · Inside proof:
+					<code>Remark: ...</code>
 				</div>
 				<div>
 					<h4>Declarations &amp; Unicode shortcuts</h4>
-					<code>distill theorem &lt;title&gt;</code> · <code>distill def ... notation "⋅" with precedence 70 in LaTeX "#1 \\cdot #2"</code><br/>
-					<span class="guide-tip">Shortcuts: <code>\in</code> ∈, <code>\sub</code> ⊆, <code>\cap</code> ∩, <code>\cup</code> ∪, <code>\empty</code> ∅, <code>\not</code> ¬, <code>\exists</code> ∃</span>
+					<code>distill theorem &lt;title&gt;</code> ·
+					<code>distill def ... notation "⋅" with precedence 70 in LaTeX "#1 \\cdot #2"</code><br />
+					<span class="guide-tip"
+						>Shortcuts: <code>\in</code> ∈, <code>\sub</code> ⊆, <code>\cap</code> ∩,
+						<code>\cup</code>
+						∪, <code>\empty</code> ∅, <code>\not</code> ¬, <code>\exists</code> ∃</span
+					>
 				</div>
 			</div>
 		</div>
@@ -830,9 +916,7 @@ open Distill Distill.English
 			<div
 				class="pane lean-pane"
 				class:hidden={viewMode === 'document'}
-				style:flex={viewMode === 'split' && splitLeftWidth
-					? `0 0 ${splitLeftWidth}px`
-					: undefined}
+				style:flex={viewMode === 'split' && splitLeftWidth ? `0 0 ${splitLeftWidth}px` : undefined}
 				bind:this={leftPaneEl}
 			>
 				<LeanEditor
@@ -871,7 +955,10 @@ open Distill Distill.English
 						};
 					}}
 					onmove={(delta) => {
-						splitLeftWidth = Math.max(240, Math.min(splitStart.total - 280, splitStart.left + delta));
+						splitLeftWidth = Math.max(
+							240,
+							Math.min(splitStart.total - 280, splitStart.left + delta)
+						);
 					}}
 				/>
 			{/if}
@@ -950,10 +1037,21 @@ open Distill Distill.English
 					</div>
 					<div class="chrome-body">
 						<LeanResults
-							status={viewMode === 'code' ? (leanViewStatus === 'verified' ? 'Done' : leanViewStatus) : leanStatus}
-							diagnostics={viewMode === 'code' ? leanViewDiagnostics : uniqueDiagnostics.length > 0 ? uniqueDiagnostics : leanViewDiagnostics}
+							status={viewMode === 'code'
+								? leanViewStatus === 'verified'
+									? 'Done'
+									: leanViewStatus
+								: leanStatus}
+							diagnostics={viewMode === 'code'
+								? leanViewDiagnostics
+								: uniqueDiagnostics.length > 0
+									? uniqueDiagnostics
+									: leanViewDiagnostics}
 							onselect={(line, ch) => {
-								if (viewMode === 'code' || (uniqueDiagnostics.length === 0 && leanViewDiagnostics.length > 0)) {
+								if (
+									viewMode === 'code' ||
+									(uniqueDiagnostics.length === 0 && leanViewDiagnostics.length > 0)
+								) {
 									leanEditor?.goTo(line, ch);
 								} else if (viewMode === 'document') {
 									const vLines = englishProj.hybridToViewLines.get(line);
@@ -1019,7 +1117,6 @@ open Distill Distill.English
 	.toolbar-right {
 		justify-content: flex-end;
 	}
-
 
 	.sample-select {
 		font-family: var(--font-body);
@@ -1088,7 +1185,6 @@ open Distill Distill.English
 		border-color: var(--color-error, #b91c1c);
 		color: var(--color-error, #b91c1c);
 	}
-
 
 	.mode-switch {
 		display: inline-flex;
@@ -1259,7 +1355,10 @@ open Distill Distill.English
 		gap: 6px;
 		padding: 0;
 		color: var(--color-text-subtle);
-		transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+		transition:
+			background 120ms ease,
+			border-color 120ms ease,
+			color 120ms ease;
 	}
 
 	.context-hairline:hover {
@@ -1314,7 +1413,11 @@ open Distill Distill.English
 		gap: 12px;
 	}
 
-	:global([data-theme='dark']) .guide-examples-btn { color: #93c5fd; border-color: #60a5fa; background: rgba(96, 165, 250, 0.14); }
+	:global([data-theme='dark']) .guide-examples-btn {
+		color: #93c5fd;
+		border-color: #60a5fa;
+		background: rgba(96, 165, 250, 0.14);
+	}
 	.guide-examples-btn {
 		border: 1px solid var(--color-accent, #1d4ed8);
 		background: transparent;

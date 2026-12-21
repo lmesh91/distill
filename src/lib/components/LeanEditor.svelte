@@ -1,8 +1,24 @@
 <script lang="ts">
 	import { renderRichTooltipContent } from '$lib/editor/livePreview';
 	import { onMount, type Snippet } from 'svelte';
-	import { EditorSelection, EditorState, Prec, StateEffect, StateField, Text } from '@codemirror/state';
-	import { Decoration, EditorView, drawSelection, hoverTooltip, keymap, lineNumbers, type Tooltip, type ViewUpdate } from '@codemirror/view';
+	import {
+		EditorSelection,
+		EditorState,
+		Prec,
+		StateEffect,
+		StateField,
+		Text
+	} from '@codemirror/state';
+	import {
+		Decoration,
+		EditorView,
+		drawSelection,
+		hoverTooltip,
+		keymap,
+		lineNumbers,
+		type Tooltip,
+		type ViewUpdate
+	} from '@codemirror/view';
 	import type { ViewChange } from '$lib/document/hybridDocument';
 	import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 	import { indentUnit } from '@codemirror/language';
@@ -101,12 +117,25 @@
 			if (bEnd > maxNewToLine) maxNewToLine = bEnd;
 		});
 		const fullText = newDoc.toString();
-		if (maxToLine < 0) return { fromLine: 0, toLineExclusive: 0, replacementLines: [], fullText, oldLineCount: oldDoc.lines };
+		if (maxToLine < 0)
+			return {
+				fromLine: 0,
+				toLineExclusive: 0,
+				replacementLines: [],
+				fullText,
+				oldLineCount: oldDoc.lines
+			};
 		const replacementLines: string[] = [];
 		for (let ln = minNewFromLine + 1; ln <= maxNewToLine; ln++) {
 			replacementLines.push(newDoc.line(ln).text);
 		}
-		return { fromLine: minFromLine, toLineExclusive: maxToLine, replacementLines, fullText, oldLineCount: oldDoc.lines };
+		return {
+			fromLine: minFromLine,
+			toLineExclusive: maxToLine,
+			replacementLines,
+			fullText,
+			oldLineCount: oldDoc.lines
+		};
 	}
 
 	const id = $props.id();
@@ -258,44 +287,46 @@
 				locked,
 				keepLocked,
 				skipLocked,
-				Prec.highest(EditorView.domEventHandlers({
-					keydown(event) {
-						if (!(event.ctrlKey || event.metaKey) || event.altKey) return false;
-						const k = event.key.toLowerCase();
-						if (k === 'z' && event.shiftKey) {
-							if (onredo) {
-								event.preventDefault();
-								onredo();
-								return true;
+				Prec.highest(
+					EditorView.domEventHandlers({
+						keydown(event) {
+							if (!(event.ctrlKey || event.metaKey) || event.altKey) return false;
+							const k = event.key.toLowerCase();
+							if (k === 'z' && event.shiftKey) {
+								if (onredo) {
+									event.preventDefault();
+									onredo();
+									return true;
+								}
+							} else if (k === 'y' && !event.shiftKey) {
+								if (onredo) {
+									event.preventDefault();
+									onredo();
+									return true;
+								}
+							} else if (k === 'z' && !event.shiftKey) {
+								if (onundo) {
+									event.preventDefault();
+									onundo();
+									return true;
+								}
 							}
-						} else if (k === 'y' && !event.shiftKey) {
-							if (onredo) {
-								event.preventDefault();
-								onredo();
-								return true;
+							return false;
+						},
+						mousemove(event, edView) {
+							if (!onhoverline) return;
+							const pos = edView.posAtCoords({ x: event.clientX, y: event.clientY });
+							if (pos === null) {
+								onhoverline(null);
+								return;
 							}
-						} else if (k === 'z' && !event.shiftKey) {
-							if (onundo) {
-								event.preventDefault();
-								onundo();
-								return true;
-							}
+							onhoverline(edView.state.doc.lineAt(pos).number - 1);
+						},
+						mouseleave() {
+							onhoverline?.(null);
 						}
-						return false;
-					},
-					mousemove(event, edView) {
-						if (!onhoverline) return;
-						const pos = edView.posAtCoords({ x: event.clientX, y: event.clientY });
-						if (pos === null) {
-							onhoverline(null);
-							return;
-						}
-						onhoverline(edView.state.doc.lineAt(pos).number - 1);
-					},
-					mouseleave() {
-						onhoverline?.(null);
-					}
-				})),
+					})
+				),
 				hoverTooltip(
 					(edView, pos): Tooltip | null => {
 						const line = edView.state.doc.lineAt(pos);
@@ -309,8 +340,12 @@
 						while (we < lineText.length && /[A-Za-z0-9_'∈⊆∩∪∅\\]/.test(lineText[we])) we++;
 						const word = lineText.slice(ws, we).trim().toLowerCase();
 						const matched =
-							atoms.find((a) => word && (a.title.toLowerCase().includes(word) || (a.leanName ?? '').toLowerCase().includes(word))) ??
-							atoms.find((a) => word && (a.leanSignature ?? '').toLowerCase().includes(word));
+							atoms.find(
+								(a) =>
+									word &&
+									(a.title.toLowerCase().includes(word) ||
+										(a.leanName ?? '').toLowerCase().includes(word))
+							) ?? atoms.find((a) => word && (a.leanSignature ?? '').toLowerCase().includes(word));
 						if (!matched) return null;
 						return {
 							pos: line.from + ws,
@@ -594,13 +629,19 @@
 				</button>
 			{:else if leanViewStatus !== undefined}
 				{#if leanViewStatus === 'verified'}
-					<span class="status-pill ok" title="Generated Lean document checked with no errors">✓ Verified</span>
+					<span class="status-pill ok" title="Generated Lean document checked with no errors"
+						>✓ Verified</span
+					>
 				{:else if leanViewStatus === 'error'}
-					<span class="diag-pill has-error" title="Generated Lean document failed verification">Lean error</span>
+					<span class="diag-pill has-error" title="Generated Lean document failed verification"
+						>Lean error</span
+					>
 				{:else if leanViewStatus === 'checking'}
 					<span class="status-pill">Checking…</span>
 				{:else}
-					<span class="status-pill" title="Generated Lean document has not been verified yet">Unchecked</span>
+					<span class="status-pill" title="Generated Lean document has not been verified yet"
+						>Unchecked</span
+					>
 				{/if}
 			{:else if localStatus === 'Done'}
 				<span class="status-pill ok" title="Lean checked with no errors">✓ Ready</span>

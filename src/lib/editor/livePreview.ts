@@ -8,9 +8,20 @@ import {
 	type ViewUpdate,
 	WidgetType
 } from '@codemirror/view';
-import { Compartment, type Extension, RangeSetBuilder, StateEffect, StateField } from '@codemirror/state';
+import {
+	Compartment,
+	type Extension,
+	RangeSetBuilder,
+	StateEffect,
+	StateField
+} from '@codemirror/state';
 import katex from 'katex';
-import { findMathSpans, getMathSpansForLine, unicodeToLatex, getNotationRegistryVersion } from '../math/notationRegistry.ts';
+import {
+	findMathSpans,
+	getMathSpansForLine,
+	unicodeToLatex,
+	getNotationRegistryVersion
+} from '../math/notationRegistry.ts';
 export { findMathSpans, unicodeToLatex };
 import type { AtomInfo, TextPart } from '../lean/client.ts';
 import { findStepNode, type BlockDocument, type ProjectedView } from '../document/types.ts';
@@ -50,7 +61,15 @@ export type LineRole =
 	| { kind: 'proof_divider' }
 	| { kind: 'step_english' }
 	| { kind: 'step_lean' }
-	| { kind: 'detail'; stepId?: string; detailId?: string; depth?: number; hasExpansion?: boolean; expanded?: boolean; isUnavailable?: boolean }
+	| {
+			kind: 'detail';
+			stepId?: string;
+			detailId?: string;
+			depth?: number;
+			hasExpansion?: boolean;
+			expanded?: boolean;
+			isUnavailable?: boolean;
+	  }
 	| { kind: 'unresolved' };
 
 export interface LivePreviewMeta {
@@ -93,7 +112,6 @@ const highlightLinesField = StateField.define<number[]>({
 		return value;
 	}
 });
-
 
 /** Render markdown inline code (`...`) and inline KaTeX ($...$) safely into a DOM fragment for hover cards. */
 export function renderRichTooltipContent(text: string): DocumentFragment {
@@ -205,7 +223,9 @@ class TheoremHeaderWidget extends WidgetType {
 		this.role = role;
 		this.body = body;
 	}
-	eq(other: TheoremHeaderWidget): boolean { return other.title === this.title && other.role === this.role && other.body === this.body; }
+	eq(other: TheoremHeaderWidget): boolean {
+		return other.title === this.title && other.role === this.role && other.body === this.body;
+	}
 	toDOM(): HTMLElement {
 		const { label, isDef } = roleLabel(this.role);
 		const wrap = document.createElement('span');
@@ -218,7 +238,12 @@ class TheoremHeaderWidget extends WidgetType {
 		const titleEl = document.createElement('strong');
 		titleEl.textContent = this.title;
 		wrap.append(badge, titleEl);
-		if (this.body) { const b = document.createElement('span'); b.className = 'cm-distill-def-inline-body'; b.textContent = ' ' + this.body; wrap.append(b); }
+		if (this.body) {
+			const b = document.createElement('span');
+			b.className = 'cm-distill-def-inline-body';
+			b.textContent = ' ' + this.body;
+			wrap.append(b);
+		}
 		return wrap;
 	}
 	ignoreEvent(): boolean {
@@ -301,11 +326,13 @@ class ProofHeadingWidget extends WidgetType {
 	}
 }
 
-
 class AdmittedBadgeWidget extends WidgetType {
 	private readonly label: string;
 	private readonly tip: string;
-	constructor(label = 'Admitted (sorry)', tip = 'This claim failed verification and was admitted as sorry so later steps could be checked.') {
+	constructor(
+		label = 'Admitted (sorry)',
+		tip = 'This claim failed verification and was admitted as sorry so later steps could be checked.'
+	) {
 		super();
 		this.label = label;
 		this.tip = tip;
@@ -355,7 +382,12 @@ class StepFoldWidget extends WidgetType {
 	readonly expanded: boolean;
 	readonly count: number;
 	readonly onToggle?: (stepId: string) => void;
-	constructor(stepId: string, expanded: boolean, count: number, onToggle?: (stepId: string) => void) {
+	constructor(
+		stepId: string,
+		expanded: boolean,
+		count: number,
+		onToggle?: (stepId: string) => void
+	) {
 		super();
 		this.stepId = stepId;
 		this.expanded = expanded;
@@ -364,9 +396,7 @@ class StepFoldWidget extends WidgetType {
 	}
 	eq(other: StepFoldWidget): boolean {
 		return (
-			other.stepId === this.stepId &&
-			other.expanded === this.expanded &&
-			other.count === this.count
+			other.stepId === this.stepId && other.expanded === this.expanded && other.count === this.count
 		);
 	}
 	toDOM(): HTMLElement {
@@ -375,16 +405,24 @@ class StepFoldWidget extends WidgetType {
 		btn.className = 'cm-distill-fold-btn';
 		btn.setAttribute('aria-expanded', String(this.expanded));
 		btn.setAttribute('data-step-id', this.stepId);
-		btn.title = this.expanded ? 'Fold step details' : `Expand ${this.count} detail${this.count === 1 ? '' : 's'}`;
+		btn.title = this.expanded
+			? 'Fold step details'
+			: `Expand ${this.count} detail${this.count === 1 ? '' : 's'}`;
 		btn.textContent = this.expanded ? '▾' : '▸';
 		let handledDown = false;
 		btn.addEventListener('mousedown', (e) => {
-			e.preventDefault(); e.stopPropagation(); handledDown = true;
+			e.preventDefault();
+			e.stopPropagation();
+			handledDown = true;
 			this.onToggle?.(this.stepId);
 		});
 		btn.addEventListener('click', (e) => {
-			e.preventDefault(); e.stopPropagation();
-			if (handledDown) { handledDown = false; return; }
+			e.preventDefault();
+			e.stopPropagation();
+			if (handledDown) {
+				handledDown = false;
+				return;
+			}
 			this.onToggle?.(this.stepId);
 		});
 		return btn;
@@ -418,7 +456,11 @@ function addInlineMath(
 		const to = line.from + span.to;
 		if (from >= minFrom && !cursorInRange(view, from, to)) {
 			mathRanges.push({ from, to });
-			decos.push({ from, to, deco: Decoration.replace({ widget: new KaTeXInlineWidget(span.raw, span.latex) }) });
+			decos.push({
+				from,
+				to,
+				deco: Decoration.replace({ widget: new KaTeXInlineWidget(span.raw, span.latex) })
+			});
 		}
 	}
 	if (atoms && atoms.length > 0) {
@@ -473,14 +515,27 @@ function renderProseLineDecorations(
 	while ((m = mdRe.exec(sub)) !== null) {
 		const f = line.from + scanStart + m.index;
 		const t = f + m[0].length;
-		if (m[1]) decos.push({ from: f, to: t, deco: Decoration.replace({ widget: new KaTeXInlineWidget(m[0], m[1].trim()) }) });
+		if (m[1])
+			decos.push({
+				from: f,
+				to: t,
+				deco: Decoration.replace({ widget: new KaTeXInlineWidget(m[0], m[1].trim()) })
+			});
 		else if (m[2]) {
 			decos.push({ from: f, to: f + 2, deco: Decoration.replace({}) });
-			decos.push({ from: f + 2, to: t - 2, deco: Decoration.mark({ class: 'cm-distill-prose-bold' }) });
+			decos.push({
+				from: f + 2,
+				to: t - 2,
+				deco: Decoration.mark({ class: 'cm-distill-prose-bold' })
+			});
 			decos.push({ from: t - 2, to: t, deco: Decoration.replace({}) });
 		} else if (m[3]) {
 			decos.push({ from: f, to: f + 1, deco: Decoration.replace({}) });
-			decos.push({ from: f + 1, to: t - 1, deco: Decoration.mark({ class: 'cm-distill-prose-italic' }) });
+			decos.push({
+				from: f + 1,
+				to: t - 1,
+				deco: Decoration.mark({ class: 'cm-distill-prose-italic' })
+			});
 			decos.push({ from: t - 1, to: t, deco: Decoration.replace({}) });
 		}
 	}
@@ -504,8 +559,16 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 		const stepMeta = meta.lineSteps.get(zeroLine);
 		if (trimmed === '') continue;
 		if (!role) {
-			builder.add(line.from, line.from, Decoration.line({ class: `cm-distill-preamble-comment${hlClass}` }));
-			if (!trimmed.startsWith('--') && !trimmed.startsWith('import ') && !trimmed.startsWith('open ')) {
+			builder.add(
+				line.from,
+				line.from,
+				Decoration.line({ class: `cm-distill-preamble-comment${hlClass}` })
+			);
+			if (
+				!trimmed.startsWith('--') &&
+				!trimmed.startsWith('import ') &&
+				!trimmed.startsWith('open ')
+			) {
 				addInlineMath(builder, view, line, line.from, undefined);
 			}
 			continue;
@@ -519,17 +582,39 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 				renderProseLineDecorations(builder, view, line, hlClass);
 				break;
 			case 'remark':
-				builder.add(line.from, line.from, Decoration.line({ class: `cm-distill-remark-line${hlClass}` }));
-				addInlineMath(builder, view, line, line.from, hybridLine1, stepMeta?.richText ?? meta.lineRichText?.get(zeroLine), stepMeta?.atoms);
+				builder.add(
+					line.from,
+					line.from,
+					Decoration.line({ class: `cm-distill-remark-line${hlClass}` })
+				);
+				addInlineMath(
+					builder,
+					view,
+					line,
+					line.from,
+					hybridLine1,
+					stepMeta?.richText ?? meta.lineRichText?.get(zeroLine),
+					stepMeta?.atoms
+				);
 				break;
 			case 'callout_header': {
 				const isDef = roleLabel(role.role).isDef;
 				const hdrCls = isDef ? 'cm-distill-def-header' : 'cm-distill-callout-header';
 				builder.add(line.from, line.from, Decoration.line({ class: `${hdrCls}${hlClass}` }));
 				if (!cursorInRange(view, line.from, line.to)) {
-					builder.add(line.from, line.to, Decoration.replace({ widget: new TheoremHeaderWidget(role.title, role.role, role.defBody) }));
+					builder.add(
+						line.from,
+						line.to,
+						Decoration.replace({
+							widget: new TheoremHeaderWidget(role.title, role.role, role.defBody)
+						})
+					);
 				} else {
-					builder.add(line.from, line.from, Decoration.widget({ widget: new RoleBadgeWidget(role.role), side: -1 }));
+					builder.add(
+						line.from,
+						line.from,
+						Decoration.widget({ widget: new RoleBadgeWidget(role.role), side: -1 })
+					);
 				}
 				break;
 			}
@@ -544,34 +629,73 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 						Decoration.replace({ widget: new NotationLineWidget(role.symbol, role.latex) })
 					);
 				} else {
-					addInlineMath(builder, view, line, line.from, hybridLine1, meta.lineRichText?.get(zeroLine), meta.statementAtoms.get(zeroLine));
+					addInlineMath(
+						builder,
+						view,
+						line,
+						line.from,
+						hybridLine1,
+						meta.lineRichText?.get(zeroLine),
+						meta.statementAtoms.get(zeroLine)
+					);
 				}
 				break;
 			}
 			case 'callout_body': {
 				const bodyCls = role.isDef ? 'cm-distill-def-body' : 'cm-distill-callout-body';
 				builder.add(line.from, line.from, Decoration.line({ class: `${bodyCls}${hlClass}` }));
-				addInlineMath(builder, view, line, line.from, hybridLine1, meta.lineRichText?.get(zeroLine), meta.statementAtoms.get(zeroLine));
+				addInlineMath(
+					builder,
+					view,
+					line,
+					line.from,
+					hybridLine1,
+					meta.lineRichText?.get(zeroLine),
+					meta.statementAtoms.get(zeroLine)
+				);
 				break;
 			}
 			case 'proof_divider':
-				builder.add(line.from, line.from, Decoration.line({ class: `cm-distill-proof-divider${hlClass}` }));
+				builder.add(
+					line.from,
+					line.from,
+					Decoration.line({ class: `cm-distill-proof-divider${hlClass}` })
+				);
 				if (!cursorInRange(view, line.from, line.to)) {
 					builder.add(line.from, line.to, Decoration.replace({ widget: new ProofHeadingWidget() }));
 				}
 				break;
 			case 'lean_header':
-				builder.add(line.from, line.from, Decoration.line({ class: `cm-distill-step-lean${hlClass}` }));
+				builder.add(
+					line.from,
+					line.from,
+					Decoration.line({ class: `cm-distill-step-lean${hlClass}` })
+				);
 				break;
 			case 'unresolved':
-				builder.add(line.from, line.from, Decoration.line({ class: `cm-distill-unresolved-line${hlClass}` }));
-				addInlineMath(builder, view, line, line.from, hybridLine1, stepMeta?.richText ?? meta.lineRichText?.get(zeroLine), stepMeta?.atoms);
+				builder.add(
+					line.from,
+					line.from,
+					Decoration.line({ class: `cm-distill-unresolved-line${hlClass}` })
+				);
+				addInlineMath(
+					builder,
+					view,
+					line,
+					line.from,
+					hybridLine1,
+					stepMeta?.richText ?? meta.lineRichText?.get(zeroLine),
+					stepMeta?.atoms
+				);
 				break;
 			case 'detail': {
 				const indentLen = text.length - text.trimStart().length;
 				const isUnavail = Boolean(role.isUnavailable);
 				const depthCls = (role.depth ?? 1) > 1 ? ' cm-distill-implicit-detail-nested' : '';
-				const detailCls = (isUnavail ? 'cm-distill-implicit-detail cm-distill-implicit-detail-unavail' : 'cm-distill-implicit-detail') + depthCls;
+				const detailCls =
+					(isUnavail
+						? 'cm-distill-implicit-detail cm-distill-implicit-detail-unavail'
+						: 'cm-distill-implicit-detail') + depthCls;
 				builder.add(line.from, line.from, Decoration.line({ class: `${detailCls}${hlClass}` }));
 				const prefixStart = line.from + indentLen;
 				if (role.hasExpansion && role.stepId && role.detailId) {
@@ -581,7 +705,9 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 						prefixStart,
 						prefixStart,
 						Decoration.widget({
-							widget: new StepFoldWidget(did, Boolean(role.expanded), 1, () => meta.onToggleDetailExpand?.(sid, did)),
+							widget: new StepFoldWidget(did, Boolean(role.expanded), 1, () =>
+								meta.onToggleDetailExpand?.(sid, did)
+							),
 							side: -1
 						})
 					);
@@ -591,7 +717,16 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 					prefixStart,
 					Decoration.widget({ widget: new DetailPrefixWidget(isUnavail), side: -1 })
 				);
-				if (!isUnavail) addInlineMath(builder, view, line, prefixStart, undefined, meta.lineRichText?.get(zeroLine), meta.statementAtoms.get(zeroLine));
+				if (!isUnavail)
+					addInlineMath(
+						builder,
+						view,
+						line,
+						prefixStart,
+						undefined,
+						meta.lineRichText?.get(zeroLine),
+						meta.statementAtoms.get(zeroLine)
+					);
 				break;
 			}
 			case 'step_english':
@@ -602,7 +737,9 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 					: role.kind === 'step_english'
 						? 'cm-distill-step-english'
 						: 'cm-distill-step-lean';
-				const extra = (stepMeta?.unresolved ? ' cm-distill-step-unresolved' : '') + (stepMeta?.admitted ? ' cm-distill-step-admitted' : '');
+				const extra =
+					(stepMeta?.unresolved ? ' cm-distill-step-unresolved' : '') +
+					(stepMeta?.admitted ? ' cm-distill-step-admitted' : '');
 				builder.add(line.from, line.from, Decoration.line({ class: baseCls + extra + hlClass }));
 				if (stepMeta?.hasDetails) {
 					const widgetPos = line.from + (text.length - text.trimStart().length);
@@ -610,23 +747,58 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 						widgetPos,
 						widgetPos,
 						Decoration.widget({
-							widget: new StepFoldWidget(stepMeta.stepId, stepMeta.expanded, stepMeta.detailCount, meta.onToggleExpand),
+							widget: new StepFoldWidget(
+								stepMeta.stepId,
+								stepMeta.expanded,
+								stepMeta.detailCount,
+								meta.onToggleExpand
+							),
 							side: -1
 						})
 					);
 				}
-				if (role.kind === 'step_english') addInlineMath(builder, view, line, line.from, hybridLine1, stepMeta?.richText ?? meta.lineRichText?.get(zeroLine), stepMeta?.atoms);
+				if (role.kind === 'step_english')
+					addInlineMath(
+						builder,
+						view,
+						line,
+						line.from,
+						hybridLine1,
+						stepMeta?.richText ?? meta.lineRichText?.get(zeroLine),
+						stepMeta?.atoms
+					);
 				if (stepMeta?.admitted) {
-					builder.add(line.to, line.to, Decoration.widget({ widget: new AdmittedBadgeWidget(), side: 1 }));
+					builder.add(
+						line.to,
+						line.to,
+						Decoration.widget({ widget: new AdmittedBadgeWidget(), side: 1 })
+					);
 				} else if (stepMeta?.verifiedGivenAdmitted && stepMeta.verifiedGivenAdmitted.length > 0) {
 					const nums = stepMeta.verifiedGivenAdmitted;
-					const lbl = nums.length === 1 ? `verified given admitted step ${nums[0]}` : `verified given admitted steps ${nums.join(', ')}`;
-					builder.add(line.to, line.to, Decoration.widget({ widget: new AdmittedBadgeWidget(lbl, 'This step checked only because it relies on an earlier admitted step.'), side: 1 }));
+					const lbl =
+						nums.length === 1
+							? `verified given admitted step ${nums[0]}`
+							: `verified given admitted steps ${nums.join(', ')}`;
+					builder.add(
+						line.to,
+						line.to,
+						Decoration.widget({
+							widget: new AdmittedBadgeWidget(
+								lbl,
+								'This step checked only because it relies on an earlier admitted step.'
+							),
+							side: 1
+						})
+					);
 				}
 				break;
 			}
 			default:
-				builder.add(line.from, line.from, Decoration.line({ class: `cm-distill-preamble-comment${hlClass}` }));
+				builder.add(
+					line.from,
+					line.from,
+					Decoration.line({ class: `cm-distill-preamble-comment${hlClass}` })
+				);
 				break;
 		}
 	}
@@ -644,7 +816,10 @@ function readableDeclTitle(decl: { declName?: string; title?: string }): string 
 }
 
 function extractDefInlineBody(line: string): string | undefined {
-	const parts = line.trim().split(' ').filter((p) => p.length > 0);
+	const parts = line
+		.trim()
+		.split(' ')
+		.filter((p) => p.length > 0);
 	let i = 0;
 	if (parts[i] === 'distill') i++;
 	if (parts[i] === 'def' || parts[i] === 'inductive' || parts[i] === 'structure') {
@@ -700,7 +875,9 @@ export function buildPreviewMeta(
 				stepId: owner.stepId,
 				detailId: owner.detailId,
 				depth: owner.detailDepth ?? 1,
-				hasExpansion: Boolean(detNode?.hasExpansion || (detNode?.children && detNode.children.length > 0)),
+				hasExpansion: Boolean(
+					detNode?.hasExpansion || (detNode?.children && detNode.children.length > 0)
+				),
 				expanded: Boolean(detNode?.expanded),
 				isUnavailable: owner.detailKind === 'explanation_unavailable'
 			});
@@ -713,7 +890,9 @@ export function buildPreviewMeta(
 				lineRichText.set(vl, decl.statementRichText);
 			}
 			const isFirstHeaderLine =
-				vl === 0 || proj.owners[vl - 1]?.kind !== 'header' || proj.owners[vl - 1]?.blockId !== owner.blockId;
+				vl === 0 ||
+				proj.owners[vl - 1]?.kind !== 'header' ||
+				proj.owners[vl - 1]?.blockId !== owner.blockId;
 			if (decl.headerLanguage === 'english' || Boolean(decl.englishHeaderLines?.length)) {
 				const dRole = decl.role ?? 'theorem';
 				const isDef = roleLabel(dRole).isDef;
@@ -729,7 +908,12 @@ export function buildPreviewMeta(
 				} else {
 					const matchedNot = decl.attachedNotations?.find((n) => text.includes(`"${n.symbol}"`));
 					if (matchedNot) {
-						lineRoles.set(vl, { kind: 'notation_line', symbol: matchedNot.symbol, latex: matchedNot.latex, isDef });
+						lineRoles.set(vl, {
+							kind: 'notation_line',
+							symbol: matchedNot.symbol,
+							latex: matchedNot.latex,
+							isDef
+						});
 					} else {
 						lineRoles.set(vl, { kind: 'callout_body', isDef });
 					}
@@ -763,7 +947,10 @@ export function buildPreviewMeta(
 				lineRoles.set(vl, { kind: 'unresolved' });
 			} else {
 				lineRoles.set(vl, {
-					kind: st.language === 'english' || Boolean(st.englishLines?.length) ? 'step_english' : 'step_lean'
+					kind:
+						st.language === 'english' || Boolean(st.englishLines?.length)
+							? 'step_english'
+							: 'step_lean'
 				});
 			}
 		} else if (owner.kind === 'step' && decl.inlineTermEnglishLines?.length) {
@@ -823,7 +1010,9 @@ const distillAtomHoverExtension = hoverTooltip(
 		let tokEnd = offset;
 		const candidates: Array<{ atom: AtomInfo; from: number; to: number; score: number }> = [];
 		for (const a of atoms) {
-			const probes = [a.title, a.leanName?.split('.').pop() ?? ''].filter((s) => s.trim().length > 0);
+			const probes = [a.title, a.leanName?.split('.').pop() ?? ''].filter(
+				(s) => s.trim().length > 0
+			);
 			for (const rawProbe of probes) {
 				const probe = rawProbe.trim().toLowerCase();
 				let idx = lowerLine.indexOf(probe);
@@ -845,19 +1034,28 @@ const distillAtomHoverExtension = hoverTooltip(
 			tokEnd = candidates[0].to;
 		} else {
 			// KaTeX widget & math symbol fallback: when hovering a KaTeX span, pos may land at its boundary
-			const hybridLine1 = meta.viewToHybridLine?.[zeroLine] !== undefined ? meta.viewToHybridLine[zeroLine] + 1 : line.number;
-			const mSpans = getMathSpansForLine(line.number, lineText, hybridLine1, stepMeta?.richText ?? meta.lineRichText?.get(zeroLine));
+			const hybridLine1 =
+				meta.viewToHybridLine?.[zeroLine] !== undefined
+					? meta.viewToHybridLine[zeroLine] + 1
+					: line.number;
+			const mSpans = getMathSpansForLine(
+				line.number,
+				lineText,
+				hybridLine1,
+				stepMeta?.richText ?? meta.lineRichText?.get(zeroLine)
+			);
 			const hitSpan = mSpans.find((sp) => offset >= sp.from && offset <= sp.to);
 			if (hitSpan) {
 				const rawSpan = hitSpan.raw;
 				matched =
 					atoms.find((a) => a.title === rawSpan || (a.leanSignature ?? '').includes(rawSpan)) ??
 					atoms.find((a) => rawSpan.includes(a.title) && a.title.length >= 1) ??
-					atoms.find((a) => a.kind === 'hypothesis' || a.kind === 'variable' || a.kind === 'definition');
+					atoms.find(
+						(a) => a.kind === 'hypothesis' || a.kind === 'variable' || a.kind === 'definition'
+					);
 				tokStart = hitSpan.from;
 				tokEnd = hitSpan.to;
 			}
-
 		}
 		if (!matched) return null;
 		const resolveAtomCb = meta.onResolveAtom;
@@ -945,8 +1143,15 @@ const livePreviewTheme = EditorView.theme({});
 
 export const livePreviewCompartment = new Compartment();
 
+/** CodeMirror 6 extension rendering inline KaTeX/math live-preview widgets while keeping raw source editable. */
 export function livePreviewExtension(enabled = true): Extension {
 	return enabled
-		? [previewMetaField, highlightLinesField, livePreviewPlugin, distillAtomHoverExtension, livePreviewTheme]
+		? [
+				previewMetaField,
+				highlightLinesField,
+				livePreviewPlugin,
+				distillAtomHoverExtension,
+				livePreviewTheme
+			]
 		: [previewMetaField, highlightLinesField];
 }

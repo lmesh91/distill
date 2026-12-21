@@ -1,4 +1,9 @@
-import { setActiveNotations, setActiveMathSpans, type NotationEntry, type MathSpan } from '../math/notationRegistry.ts';
+import {
+	setActiveNotations,
+	setActiveMathSpans,
+	type NotationEntry,
+	type MathSpan
+} from '../math/notationRegistry.ts';
 export type { NotationEntry, MathSpan };
 
 export type Diagnostic = {
@@ -172,7 +177,10 @@ export interface DistillRpcContract {
 	'Distill.inspect': { params: Record<string, never>; result: DocumentInspection };
 	'Distill.translate': { params: Record<string, never>; result: LineTranslation[] };
 	'Distill.goalAt': { params: { line: number; character: number }; result: GoalAtResult };
-	'Distill.resolveAtom': { params: { kind: AtomKind; leanName: string; title: string }; result: AtomInfo };
+	'Distill.resolveAtom': {
+		params: { kind: AtomKind; leanName: string; title: string };
+		result: AtomInfo;
+	};
 	'Distill.expandStep': { params: { decl: string; stepId: string }; result: InteractiveStep[] };
 	'Distill.convertStep': {
 		params: { decl: string; stepId: string; targetMode: 'english' | 'lean' };
@@ -323,7 +331,8 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 			clearInterval(keepAlive);
 			keepAlive = setInterval(() => {
 				if (sessionId) send('$/lean/rpc/keepAlive', { uri, sessionId });
-				if (leanViewSessionId) send('$/lean/rpc/keepAlive', { uri: leanViewUri, sessionId: leanViewSessionId });
+				if (leanViewSessionId)
+					send('$/lean/rpc/keepAlive', { uri: leanViewUri, sessionId: leanViewSessionId });
 			}, keepAliveMs);
 			syncAfterCheck();
 		});
@@ -358,7 +367,8 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 					const insp = stripOptionKeys<DocumentInspection>(result);
 					const decls = insp.declarations ?? [];
 					const anyErr = hasErrDiag || decls.some((d) => d.verification?.status === 'error');
-					const allVerified = decls.length > 0 && decls.every((d) => d.verification?.status === 'verified');
+					const allVerified =
+						decls.length > 0 && decls.every((d) => d.verification?.status === 'verified');
 					callbacks.onleanviewstatus?.(anyErr ? 'error' : allVerified ? 'verified' : 'idle');
 				}
 			);
@@ -475,10 +485,7 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 		} else if (message.method === 'textDocument/publishDiagnostics') {
 			if (message.params.uri === uri && message.params.version === version) {
 				callbacks.ondiagnostics(message.params.diagnostics);
-			} else if (
-				message.params.uri === leanViewUri &&
-				message.params.version === leanViewVersion
-			) {
+			} else if (message.params.uri === leanViewUri && message.params.version === leanViewVersion) {
 				leanViewDiags = message.params.diagnostics ?? [];
 				callbacks.onleanviewdiagnostics?.(leanViewDiags);
 			}
@@ -511,7 +518,10 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 			callbacks.ondiagnostics([]);
 			if (!opened || socket.readyState !== WebSocket.OPEN) return version;
 			callbacks.onstatus('Checking…');
-			send('textDocument/didChange', { textDocument: { uri, version: ++version }, contentChanges: [{ text: code }] });
+			send('textDocument/didChange', {
+				textDocument: { uri, version: ++version },
+				contentChanges: [{ text: code }]
+			});
 			return version;
 		},
 		/** Independently elaborate the generated Lean view on its own virtual LSP URI (`file:///LeanView.lean`). */

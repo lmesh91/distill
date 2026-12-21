@@ -102,40 +102,40 @@ const diagnosticField = StateField.define<{
 
 const diagnosticHover = hoverTooltip(
 	(view, pos): Tooltip | null => {
-	const items = view.state.field(diagnosticField).resolved.filter((d) => {
-		if (d.to > d.from) return pos >= d.from && pos <= d.to;
-		return Math.abs(pos - d.from) <= 1;
-	});
-	if (items.length === 0) return null;
-	const first = items[0];
-	return {
-		pos: first.from,
-		end: first.to,
-		above: true,
-		create() {
-			const dom = document.createElement('div');
-			dom.className = 'cm-lean-diag-tooltip';
-			for (const item of items) {
-				const row = document.createElement('div');
-				row.className = `cm-lean-diag-row cm-lean-diag-${item.severity}`;
-				const header = document.createElement('div');
-				header.className = 'cm-lean-diag-header';
-				const badge = document.createElement('span');
-				badge.className = 'cm-lean-diag-badge';
-				badge.textContent = item.label;
-				const loc = document.createElement('span');
-				loc.className = 'cm-lean-diag-loc';
-				loc.textContent = `Line ${item.line + 1}, col ${item.character + 1}`;
-				header.append(badge, loc);
-				const msg = document.createElement('pre');
-				msg.className = 'cm-lean-diag-msg';
-				msg.textContent = item.message;
-				row.append(header, msg);
-				dom.append(row);
+		const items = view.state.field(diagnosticField).resolved.filter((d) => {
+			if (d.to > d.from) return pos >= d.from && pos <= d.to;
+			return Math.abs(pos - d.from) <= 1;
+		});
+		if (items.length === 0) return null;
+		const first = items[0];
+		return {
+			pos: first.from,
+			end: first.to,
+			above: true,
+			create() {
+				const dom = document.createElement('div');
+				dom.className = 'cm-lean-diag-tooltip';
+				for (const item of items) {
+					const row = document.createElement('div');
+					row.className = `cm-lean-diag-row cm-lean-diag-${item.severity}`;
+					const header = document.createElement('div');
+					header.className = 'cm-lean-diag-header';
+					const badge = document.createElement('span');
+					badge.className = 'cm-lean-diag-badge';
+					badge.textContent = item.label;
+					const loc = document.createElement('span');
+					loc.className = 'cm-lean-diag-loc';
+					loc.textContent = `Line ${item.line + 1}, col ${item.character + 1}`;
+					header.append(badge, loc);
+					const msg = document.createElement('pre');
+					msg.className = 'cm-lean-diag-msg';
+					msg.textContent = item.message;
+					row.append(header, msg);
+					dom.append(row);
+				}
+				return { dom };
 			}
-			return { dom };
-		}
-	};
+		};
 	},
 	{ hoverTime: 160 }
 );
@@ -143,8 +143,6 @@ const diagnosticHover = hoverTooltip(
 /** CodeMirror 6 extension rendering VS Code-style wavy squiggles + hover tooltips for Lean diagnostics. */
 export function leanDiagnostics(): Extension {
 	const tooltipLayer =
-		typeof document !== 'undefined'
-			? tooltips({ position: 'fixed', parent: document.body })
-			: [];
+		typeof document !== 'undefined' ? tooltips({ position: 'fixed', parent: document.body }) : [];
 	return [tooltipLayer, diagnosticField, diagnosticHover];
 }

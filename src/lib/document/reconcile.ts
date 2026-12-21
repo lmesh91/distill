@@ -1,4 +1,10 @@
-import type { Diagnostic, DocumentInspection, InteractiveDecl, InteractiveStep, TextPart } from '$lib/lean/client';
+import type {
+	Diagnostic,
+	DocumentInspection,
+	InteractiveDecl,
+	InteractiveStep,
+	TextPart
+} from '$lib/lean/client';
 import {
 	cloneBlockDocument,
 	leadingWhitespace,
@@ -21,7 +27,10 @@ function flattenBranchSteps(arr: InteractiveStep[]): InteractiveStep[] {
 		for (const s of items) {
 			const authoredKids = (s.children ?? []).filter((c) => c.origin !== 'generated');
 			if (
-				(s.kind === 'branch' || s.kind === 'split' || s.kind === 'induction' || (s.kind === 'goal' && s.sourceMode === 'english')) &&
+				(s.kind === 'branch' ||
+					s.kind === 'split' ||
+					s.kind === 'induction' ||
+					(s.kind === 'goal' && s.sourceMode === 'english')) &&
 				authoredKids.length
 			) {
 				if (s.englishSource?.trim()) out.push(s);
@@ -36,12 +45,21 @@ function flattenBranchSteps(arr: InteractiveStep[]): InteractiveStep[] {
 }
 
 const flattenTextParts = (parts: TextPart[]): string =>
-	parts.map((p) => (p.kind === 'text' ? p.text : p.kind === 'atom' ? flattenTextParts(p.children) : p.text)).join('');
+	parts
+		.map((p) =>
+			p.kind === 'text' ? p.text : p.kind === 'atom' ? flattenTextParts(p.children) : p.text
+		)
+		.join('');
 
 const hasAdmittedStep = (step: InteractiveStep): boolean =>
 	Boolean(step.admitted || step.kind === 'gap' || step.children?.some(hasAdmittedStep));
 
-function deriveStepStatus(errMsg: string | undefined, partial: boolean, admitted: boolean, vga: number[]): StepStatus {
+function deriveStepStatus(
+	errMsg: string | undefined,
+	partial: boolean,
+	admitted: boolean,
+	vga: number[]
+): StepStatus {
 	if (errMsg || partial) return 'error';
 	if (admitted) return 'admitted';
 	return vga.length > 0 ? 'verified_given_admitted' : 'verified';
@@ -57,9 +75,20 @@ function makeGeneratedDetail(
 	richText?: TextPart[]
 ): StepNode {
 	return {
-		id, origin: 'generated', kind, language: 'english', status: 'verified', rawLines: [], indent: '  ',
-		nestingDepth: 1, englishLines: [englishText], leanLines: leanTactic ? [leanTactic] : null,
-		children, expanded: false, hasExpansion, richText
+		id,
+		origin: 'generated',
+		kind,
+		language: 'english',
+		status: 'verified',
+		rawLines: [],
+		indent: '  ',
+		nestingDepth: 1,
+		englishLines: [englishText],
+		leanLines: leanTactic ? [leanTactic] : null,
+		children,
+		expanded: false,
+		hasExpansion,
+		richText
 	};
 }
 
@@ -70,8 +99,18 @@ function buildGeneratedChildren(steps: InteractiveStep[], parentId: string): Ste
 		const eng = (c.englishSource ?? '').trim() || flattenTextParts(c.text ?? []).trim();
 		const lean = (c.leanSource ?? '').trim();
 		if (!eng && !lean) return null;
-		const kids = (c.children ?? []).map((g, gi) => toNode(g, `${fid}_${gi}`)).filter((x): x is StepNode => x !== null);
-		return makeGeneratedDetail(c.id || fid, c.kind || 'detail', eng || lean, lean, kids, Boolean(c.hasExpansion || kids.length > 0), c.text);
+		const kids = (c.children ?? [])
+			.map((g, gi) => toNode(g, `${fid}_${gi}`))
+			.filter((x): x is StepNode => x !== null);
+		return makeGeneratedDetail(
+			c.id || fid,
+			c.kind || 'detail',
+			eng || lean,
+			lean,
+			kids,
+			Boolean(c.hasExpansion || kids.length > 0),
+			c.text
+		);
 	};
 	for (const st of steps) {
 		for (const c of st.children ?? []) {
@@ -90,10 +129,15 @@ function buildGeneratedChildren(steps: InteractiveStep[], parentId: string): Ste
 const NON_PROOF_ROLES = new Set(['definition', 'structure', 'inductive', 'axiom', 'opaque']);
 
 /** Reconcile Lean `Distill.inspect` + `diagnostics` into a typed `BlockDocument`. */
-export function reconcileInspection(doc: BlockDocument, inspection: DocumentInspection | null, diagnostics: Diagnostic[]): BlockDocument {
+export function reconcileInspection(
+	doc: BlockDocument,
+	inspection: DocumentInspection | null,
+	diagnostics: Diagnostic[]
+): BlockDocument {
 	const errorDiags = diagnostics.filter((d) => d.severity === 1);
 	const findError = (s: number, e: number): string | undefined =>
-		errorDiags.find((d) => d.range.start.line >= s && d.range.start.line < Math.max(s + 1, e))?.message;
+		errorDiags.find((d) => d.range.start.line >= s && d.range.start.line < Math.max(s + 1, e))
+			?.message;
 
 	const decls = inspection?.declarations ?? [];
 	if (!inspection || decls.length === 0) {
@@ -105,7 +149,10 @@ export function reconcileInspection(doc: BlockDocument, inspection: DocumentInsp
 			b.steps.forEach((st, si) => {
 				const sp = spans[bi].stepSpans![si];
 				const err = sp ? findError(sp.start, sp.end) : undefined;
-				if (err) { st.status = 'error'; st.errorMessage = err; }
+				if (err) {
+					st.status = 'error';
+					st.errorMessage = err;
+				}
 			});
 		});
 		return next;
@@ -127,16 +174,27 @@ export function reconcileInspection(doc: BlockDocument, inspection: DocumentInsp
 	}
 
 	const sortedDecls = [...decls].sort(
-		(a, b) => Math.min(a.span.startLine, a.headerSpan?.startLine ?? a.span.startLine) - Math.min(b.span.startLine, b.headerSpan?.startLine ?? b.span.startLine)
+		(a, b) =>
+			Math.min(a.span.startLine, a.headerSpan?.startLine ?? a.span.startLine) -
+			Math.min(b.span.startLine, b.headerSpan?.startLine ?? b.span.startLine)
 	);
 	const declStarts = sortedDecls.map((d) => {
-		let s = Math.max(0, Math.min(Math.min(d.span.startLine, d.headerSpan?.startLine ?? d.span.startLine), hybridLines.length));
+		let s = Math.max(
+			0,
+			Math.min(
+				Math.min(d.span.startLine, d.headerSpan?.startLine ?? d.span.startLine),
+				hybridLines.length
+			)
+		);
 		while (s > 0 && (hybridLines[s - 1] ?? '').trim().startsWith('@[')) s--;
 		return s;
 	});
 
 	const blocks: DocBlock[] = [];
-	if ((declStarts[0] ?? hybridLines.length) > 0) blocks.push(...parseTopLevelBlocks(hybridLines.slice(0, declStarts[0] ?? hybridLines.length), false));
+	if ((declStarts[0] ?? hybridLines.length) > 0)
+		blocks.push(
+			...parseTopLevelBlocks(hybridLines.slice(0, declStarts[0] ?? hybridLines.length), false)
+		);
 
 	for (let di = 0; di < sortedDecls.length; di++) {
 		const iDecl: InteractiveDecl = sortedDecls[di];
@@ -147,13 +205,22 @@ export function reconcileInspection(doc: BlockDocument, inspection: DocumentInsp
 		const isNonProof = NON_PROOF_ROLES.has(iDecl.role ?? '');
 		const inspectedSteps = flattenBranchSteps(iDecl.steps ?? []);
 
-		let headerEnd = iDecl.headerSpan ? iDecl.headerSpan.endLine : iDecl.bodySpan ? Math.max(declStart, iDecl.bodySpan.startLine - 1) : iDecl.span.startLine;
+		let headerEnd = iDecl.headerSpan
+			? iDecl.headerSpan.endLine
+			: iDecl.bodySpan
+				? Math.max(declStart, iDecl.bodySpan.startLine - 1)
+				: iDecl.span.startLine;
 		if (isTermProof && iDecl.span.endLine > declStart) {
-			headerEnd = (hybridLines[declStart] ?? '').trimEnd().endsWith(':=') ? declStart : iDecl.span.endLine;
+			headerEnd = (hybridLines[declStart] ?? '').trimEnd().endsWith(':=')
+				? declStart
+				: iDecl.span.endLine;
 		}
 		if (headerLanguage === 'lean' && !isTermProof) {
 			for (let ln = declStart; ln <= Math.min(headerEnd, nextDeclStart - 1); ln++) {
-				if ((hybridLines[ln] ?? '').includes(':= by')) { headerEnd = ln; break; }
+				if ((hybridLines[ln] ?? '').includes(':= by')) {
+					headerEnd = ln;
+					break;
+				}
 			}
 		}
 		if (isNonProof) {
@@ -166,16 +233,26 @@ export function reconcileInspection(doc: BlockDocument, inspection: DocumentInsp
 		}
 		headerEnd = Math.max(declStart, Math.min(headerEnd, nextDeclStart - 1));
 		const rawHeaderLines = hybridLines.slice(declStart, headerEnd + 1);
-		if (headerLanguage === 'english' && !rawHeaderLines.some((l) => l.trimStart().startsWith('distill '))) return doc;
+		if (
+			headerLanguage === 'english' &&
+			!rawHeaderLines.some((l) => l.trimStart().startsWith('distill '))
+		)
+			return doc;
 
 		const englishHeaderLines =
 			headerLanguage === 'lean' && iDecl.englishHeader
-				? isNonProof ? iDecl.englishHeader.split('\n') : [...iDecl.englishHeader.split('\n'), 'proof']
+				? isNonProof
+					? iDecl.englishHeader.split('\n')
+					: [...iDecl.englishHeader.split('\n'), 'proof']
 				: null;
-		const leanHeaderLines = headerLanguage === 'english' && iDecl.leanHeader ? iDecl.leanHeader.split('\n') : null;
+		const leanHeaderLines =
+			headerLanguage === 'english' && iDecl.leanHeader ? iDecl.leanHeader.split('\n') : null;
 
 		const bodyStart = headerEnd + 1;
-		const maxStepEnd = inspectedSteps.reduce((mx, s) => s.leanSpans.reduce((m, sp) => Math.max(m, sp.endLine), mx), iDecl.bodySpan?.endLine ?? iDecl.span.endLine);
+		const maxStepEnd = inspectedSteps.reduce(
+			(mx, s) => s.leanSpans.reduce((m, sp) => Math.max(m, sp.endLine), mx),
+			iDecl.bodySpan?.endLine ?? iDecl.span.endLine
+		);
 		let bodyEndExcl = Math.min(nextDeclStart, Math.max(bodyStart, maxStepEnd + 1));
 		for (let ln = bodyStart; ln < nextDeclStart; ln++) {
 			const l = hybridLines[ln] ?? '';
@@ -189,7 +266,12 @@ export function reconcileInspection(doc: BlockDocument, inspection: DocumentInsp
 
 		if (isTermProof && bodyStart >= bodyEndExcl) {
 			if (inspectedSteps.length > 0) {
-				inlineTermEnglishLines = inspectedSteps.flatMap((is) => (is.englishSource ?? '').split('\n').filter((l) => l.trim()).map((l) => `  ${l.trim()}`));
+				inlineTermEnglishLines = inspectedSteps.flatMap((is) =>
+					(is.englishSource ?? '')
+						.split('\n')
+						.filter((l) => l.trim())
+						.map((l) => `  ${l.trim()}`)
+				);
 				inlineTermRichText = inspectedSteps[0]?.text;
 			}
 		} else if (isTermProof && bodyStart < bodyEndExcl) {
@@ -197,17 +279,42 @@ export function reconcileInspection(doc: BlockDocument, inspection: DocumentInsp
 			const indent = leadingWhitespace(rawLines[0] ?? '') || '  ';
 			const prev = prevStepByKey.get(`${iDecl.declName}::${rawLines.join('\n')}`);
 			const errMsg = findError(bodyStart, bodyEndExcl);
-			const vga = Array.from(new Set(inspectedSteps.flatMap((it) => it.verifiedGivenAdmitted ?? []))).sort((a, b) => a - b);
+			const vga = Array.from(
+				new Set(inspectedSteps.flatMap((it) => it.verifiedGivenAdmitted ?? []))
+			).sort((a, b) => a - b);
 			const stepId = prev?.id ?? makeBlockId('term');
 			steps.push({
-				id: stepId, origin: 'authored', kind: inspectedSteps[0]?.kind ?? 'step', language: 'lean',
-				status: deriveStepStatus(errMsg, false, inspectedSteps.some((it) => Boolean(it.admitted)), vga),
-				rawLines, indent, nestingDepth: 0,
-				englishLines: inspectedSteps.flatMap((is) => (is.englishSource ?? '').split('\n').filter((l) => l.trim()).map((l) => `${indent}${l.trim()}`)),
-				leanLines: null, verifiedGivenAdmitted: vga.length ? vga : undefined, errorMessage: errMsg,
-				children: buildGeneratedChildren(inspectedSteps, stepId), expanded: prev?.expanded ?? false,
+				id: stepId,
+				origin: 'authored',
+				kind: inspectedSteps[0]?.kind ?? 'step',
+				language: 'lean',
+				status: deriveStepStatus(
+					errMsg,
+					false,
+					inspectedSteps.some((it) => Boolean(it.admitted)),
+					vga
+				),
+				rawLines,
+				indent,
+				nestingDepth: 0,
+				englishLines: inspectedSteps.flatMap((is) =>
+					(is.englishSource ?? '')
+						.split('\n')
+						.filter((l) => l.trim())
+						.map((l) => `${indent}${l.trim()}`)
+				),
+				leanLines: null,
+				verifiedGivenAdmitted: vga.length ? vga : undefined,
+				errorMessage: errMsg,
+				children: buildGeneratedChildren(inspectedSteps, stepId),
+				expanded: prev?.expanded ?? false,
 				richText: inspectedSteps[0]?.text,
-				hybridSpan: { startLine: bodyStart, startChar: 0, endLine: bodyEndExcl - 1, endChar: (rawLines[rawLines.length - 1] ?? '').length }
+				hybridSpan: {
+					startLine: bodyStart,
+					startChar: 0,
+					endLine: bodyEndExcl - 1,
+					endChar: (rawLines[rawLines.length - 1] ?? '').length
+				}
 			});
 		} else {
 			const groups: Array<{ startLine: number; endLine: number; items: InteractiveStep[] }> = [];
@@ -217,8 +324,16 @@ export function reconcileInspection(doc: BlockDocument, inspection: DocumentInsp
 				const sEnd = Math.max(...is.leanSpans.map((sp) => sp.endLine));
 				if (sStart < bodyStart || sStart >= nextDeclStart) continue;
 				const existing = groups.find((g) => sStart <= g.endLine && sEnd >= g.startLine);
-				if (existing) { existing.startLine = Math.min(existing.startLine, sStart); existing.endLine = Math.max(existing.endLine, sEnd); existing.items.push(is); }
-				else groups.push({ startLine: sStart, endLine: Math.min(sEnd, nextDeclStart - 1), items: [is] });
+				if (existing) {
+					existing.startLine = Math.min(existing.startLine, sStart);
+					existing.endLine = Math.max(existing.endLine, sEnd);
+					existing.items.push(is);
+				} else
+					groups.push({
+						startLine: sStart,
+						endLine: Math.min(sEnd, nextDeclStart - 1),
+						items: [is]
+					});
 			}
 			groups.sort((a, b) => a.startLine - b.startLine);
 
@@ -234,46 +349,89 @@ export function reconcileInspection(doc: BlockDocument, inspection: DocumentInsp
 					const stepId = prev?.id ?? makeBlockId('step');
 					const errMsg = findError(g.startLine, g.endLine + 1);
 					const lastLen = (rawLines[rawLines.length - 1] ?? '').trimEnd().length;
-					const maxEndChar = g.items.reduce((mx, it) => it.leanSpans.reduce((m, sp) => (sp.endLine === g.endLine ? Math.max(m, sp.endChar) : m), mx), 0);
-					const partial = errorDiags.length > 0 && primary.sourceMode !== 'english' && lastLen > 0 && maxEndChar < lastLen;
+					const maxEndChar = g.items.reduce(
+						(mx, it) =>
+							it.leanSpans.reduce(
+								(m, sp) => (sp.endLine === g.endLine ? Math.max(m, sp.endChar) : m),
+								mx
+							),
+						0
+					);
+					const partial =
+						errorDiags.length > 0 &&
+						primary.sourceMode !== 'english' &&
+						lastLen > 0 &&
+						maxEndChar < lastLen;
 					const hasErr = Boolean(errMsg) || partial;
 					const prevLang = prev?.language ?? prevLangByLine.get(g.startLine);
 					const language: StepLanguage =
 						hasErr && prevLang
 							? prevLang
-							: primary.sourceMode === 'english' ? 'english'
-								: primary.sourceMode === 'lean' ? 'lean'
-									: prevLang ?? headerLanguage;
+							: primary.sourceMode === 'english'
+								? 'english'
+								: primary.sourceMode === 'lean'
+									? 'lean'
+									: (prevLang ?? headerLanguage);
 
 					let leanLines: string[] | null = null;
 					let englishLines: string[] | null = null;
 					if (language === 'english') {
-						const ls = g.items.map((m) => m.leanSource).filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
-						leanLines = ls.length > 0 ? ls.flatMap((x) => x.split('\n').map((l) => `  ${l.trim()}`)) : !hasErr ? [] : null;
+						const ls = g.items
+							.map((m) => m.leanSource)
+							.filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
+						leanLines =
+							ls.length > 0
+								? ls.flatMap((x) => x.split('\n').map((l) => `  ${l.trim()}`))
+								: !hasErr
+									? []
+									: null;
 					} else if (!hasErr) {
 						const collectEng = (it: InteractiveStep, ind: string): string[] => {
 							const out: string[] = [];
 							if (it.englishSource?.trim() && !it.englishSource.includes('sorryAx')) {
 								out.push(...it.englishSource.split('\n').map((l) => `${ind}${l.trim()}`));
 							}
-							for (const ch of it.children ?? []) if (ch.origin !== 'generated') out.push(...collectEng(ch, `${ind}  `));
+							for (const ch of it.children ?? [])
+								if (ch.origin !== 'generated') out.push(...collectEng(ch, `${ind}  `));
 							return out;
 						};
 						const collected = g.items.flatMap((m) => collectEng(m, indent));
 						if (collected.length > 0) englishLines = collected;
 					}
 
-					const vga = Array.from(new Set(g.items.flatMap((it) => it.verifiedGivenAdmitted ?? []))).sort((a, b) => a - b);
+					const vga = Array.from(
+						new Set(g.items.flatMap((it) => it.verifiedGivenAdmitted ?? []))
+					).sort((a, b) => a - b);
 					const keepPrevChildren = prev?.children.some((c) => c.children.length > 0 || c.expanded);
 					steps.push({
-						id: stepId, origin: 'authored', kind: primary.kind, language,
-						status: deriveStepStatus(errMsg, partial, Boolean(hasAdmittedStep(primary) || g.items.some(hasAdmittedStep)), vga),
-						rawLines, indent, nestingDepth: primary.nestingDepth ?? 0, englishLines, leanLines,
-						verifiedGivenAdmitted: vga.length ? vga : undefined, errorMessage: errMsg,
+						id: stepId,
+						origin: 'authored',
+						kind: primary.kind,
+						language,
+						status: deriveStepStatus(
+							errMsg,
+							partial,
+							Boolean(hasAdmittedStep(primary) || g.items.some(hasAdmittedStep)),
+							vga
+						),
+						rawLines,
+						indent,
+						nestingDepth: primary.nestingDepth ?? 0,
+						englishLines,
+						leanLines,
+						verifiedGivenAdmitted: vga.length ? vga : undefined,
+						errorMessage: errMsg,
 						children: keepPrevChildren ? prev!.children : buildGeneratedChildren(g.items, stepId),
-						expanded: prev?.expanded ?? false, richText: g.items.flatMap((it) => it.text ?? []),
-						leanStepId: primary.id, hasExpansion: Boolean(primary.hasExpansion || g.items.some((it) => it.hasExpansion)),
-						hybridSpan: { startLine: g.startLine, startChar: 0, endLine: g.endLine, endChar: (rawLines[rawLines.length - 1] ?? '').length }
+						expanded: prev?.expanded ?? false,
+						richText: g.items.flatMap((it) => it.text ?? []),
+						leanStepId: primary.id,
+						hasExpansion: Boolean(primary.hasExpansion || g.items.some((it) => it.hasExpansion)),
+						hybridSpan: {
+							startLine: g.startLine,
+							startChar: 0,
+							endLine: g.endLine,
+							endChar: (rawLines[rawLines.length - 1] ?? '').length
+						}
 					});
 					cursor = g.endLine + 1;
 				} else {
@@ -282,11 +440,25 @@ export function reconcileInspection(doc: BlockDocument, inspection: DocumentInsp
 						const prev = prevStepByKey.get(`${iDecl.declName}::${lineText}`);
 						const errMsg = findError(cursor, cursor + 1);
 						steps.push({
-							id: prev?.id ?? makeBlockId('unres'), origin: 'authored', kind: prev?.kind ?? 'step',
+							id: prev?.id ?? makeBlockId('unres'),
+							origin: 'authored',
+							kind: prev?.kind ?? 'step',
 							language: prev?.language ?? prevLangByLine.get(cursor) ?? headerLanguage,
-							status: errMsg ? 'error' : 'unresolved', rawLines: [lineText], indent: leadingWhitespace(lineText) || '  ',
-							nestingDepth: prev?.nestingDepth ?? 0, englishLines: null, leanLines: null, errorMessage: errMsg,
-							children: [], expanded: false, hybridSpan: { startLine: cursor, startChar: 0, endLine: cursor, endChar: lineText.length }
+							status: errMsg ? 'error' : 'unresolved',
+							rawLines: [lineText],
+							indent: leadingWhitespace(lineText) || '  ',
+							nestingDepth: prev?.nestingDepth ?? 0,
+							englishLines: null,
+							leanLines: null,
+							errorMessage: errMsg,
+							children: [],
+							expanded: false,
+							hybridSpan: {
+								startLine: cursor,
+								startChar: 0,
+								endLine: cursor,
+								endChar: lineText.length
+							}
 						});
 					}
 					cursor++;
@@ -295,12 +467,24 @@ export function reconcileInspection(doc: BlockDocument, inspection: DocumentInsp
 		}
 
 		blocks.push({
-			id: iDecl.id || `decl_${di}_${iDecl.declName}`, kind: 'declaration', declName: iDecl.declName,
-			title: iDecl.title ?? undefined, role: iDecl.role ?? undefined, headerLanguage, rawHeaderLines,
-			englishHeaderLines, leanHeaderLines, isTermProof, attachedNotations: iDecl.attachedNotations,
-			statementRichText: iDecl.statement ?? undefined, inlineTermEnglishLines, inlineTermRichText, steps
+			id: iDecl.id || `decl_${di}_${iDecl.declName}`,
+			kind: 'declaration',
+			declName: iDecl.declName,
+			title: iDecl.title ?? undefined,
+			role: iDecl.role ?? undefined,
+			headerLanguage,
+			rawHeaderLines,
+			englishHeaderLines,
+			leanHeaderLines,
+			isTermProof,
+			attachedNotations: iDecl.attachedNotations,
+			statementRichText: iDecl.statement ?? undefined,
+			inlineTermEnglishLines,
+			inlineTermRichText,
+			steps
 		} satisfies DeclBlock);
-		if (bodyEndExcl < nextDeclStart) blocks.push(...parseTopLevelBlocks(hybridLines.slice(bodyEndExcl, nextDeclStart), false));
+		if (bodyEndExcl < nextDeclStart)
+			blocks.push(...parseTopLevelBlocks(hybridLines.slice(bodyEndExcl, nextDeclStart), false));
 	}
 
 	return { blocks, structuredFromLean: true };
@@ -332,7 +516,8 @@ export interface ReconciliationResult<T extends ReconcilableStep> {
 	nextCounter: number;
 }
 
-const exactKey = (s: ReconcilableStep) => `${s.parentGoalAnchor ?? ''}|${s.kind}|${s.anchorHash ?? ''}`;
+const exactKey = (s: ReconcilableStep) =>
+	`${s.parentGoalAnchor ?? ''}|${s.kind}|${s.anchorHash ?? ''}`;
 
 function tokenizeStep(text?: string): Set<string> {
 	const out = new Set<string>();
@@ -353,9 +538,11 @@ function tokenizeStep(text?: string): Set<string> {
 }
 
 function editSimilarity(prev: ReconcilableStep, next: ReconcilableStep): number {
-	if (prev.kind !== next.kind || (prev.parentGoalAnchor ?? '') !== (next.parentGoalAnchor ?? '')) return 0;
+	if (prev.kind !== next.kind || (prev.parentGoalAnchor ?? '') !== (next.parentGoalAnchor ?? ''))
+		return 0;
 	let score = 0;
-	if (prev.goalFingerprint && next.goalFingerprint && prev.goalFingerprint === next.goalFingerprint) score += 2.0;
+	if (prev.goalFingerprint && next.goalFingerprint && prev.goalFingerprint === next.goalFingerprint)
+		score += 2.0;
 	const a = tokenizeStep(prev.sourceText);
 	const b = tokenizeStep(next.sourceText);
 	if (a.size > 0 && b.size > 0) {
@@ -367,6 +554,7 @@ function editSimilarity(prev: ReconcilableStep, next: ReconcilableStep): number 
 	return score;
 }
 
+/** Reconcile newly inspected steps against existing `StepNode`s, preserving stable IDs, fold state, and authored sources. */
 export function reconcileSteps<T extends ReconcilableStep>(
 	declName: string,
 	prev: ReconciledStep<T>[],
@@ -403,13 +591,20 @@ export function reconcileSteps<T extends ReconcilableStep>(
 		for (let pi = 0; pi < prev.length; pi++) {
 			if (usedPrev.has(pi)) continue;
 			const sc = editSimilarity(prev[pi].step, next[ni]);
-			if (sc > bestScore) { bestScore = sc; bestPi = pi; }
+			if (sc > bestScore) {
+				bestScore = sc;
+				bestPi = pi;
+			}
 		}
 		if (bestPi >= 0 && bestScore >= 1.0) {
 			usedPrev.add(bestPi);
 			result[ni] = { stableId: prev[bestPi].stableId, step: next[ni], matchKind: 'edited' };
 		} else {
-			result[ni] = { stableId: `step:${declName}:r${counter++}`, step: next[ni], matchKind: 'inserted' };
+			result[ni] = {
+				stableId: `step:${declName}:r${counter++}`,
+				step: next[ni],
+				matchKind: 'inserted'
+			};
 		}
 	}
 
@@ -417,5 +612,13 @@ export function reconcileSteps<T extends ReconcilableStep>(
 	const surviving = new Set(steps.map((s) => s.stableId));
 	const expanded = new Set<string>();
 	for (const id of uiState.expanded) if (surviving.has(id)) expanded.add(id);
-	return { steps, uiState: { expanded, selectedId: uiState.selectedId && surviving.has(uiState.selectedId) ? uiState.selectedId : null }, nextCounter: counter };
+	return {
+		steps,
+		uiState: {
+			expanded,
+			selectedId:
+				uiState.selectedId && surviving.has(uiState.selectedId) ? uiState.selectedId : null
+		},
+		nextCounter: counter
+	};
 }

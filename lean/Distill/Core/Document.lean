@@ -17,6 +17,7 @@ open Lean
 
 /-! ## Rich Text & Hoverable Semantic Atoms -/
 
+/-- Semantic category of a hoverable atom in rendered English proof text. -/
 inductive AtomKind where
   | definition
   | theorem
@@ -46,6 +47,7 @@ instance : FromJson AtomKind where
     | "variable" => return .variable
     | other => throw s!"unknown AtomKind: {other}"
 
+/-- Hover-popup metadata attached to a semantic atom (definition, theorem, variable, etc.). -/
 structure AtomInfo where
   kind : AtomKind
   title : String
@@ -57,6 +59,8 @@ structure AtomInfo where
   doc? : Option String := none
   deriving Inhabited, Repr, BEq, FromJson, ToJson
 
+/-- Structured rich-text segment: plain prose, inline math, inline Lean code, or a hoverable
+semantic atom wrapping child segments. -/
 inductive TextPart where
   | text (val : String)
   | math (val : String)
@@ -64,6 +68,7 @@ inductive TextPart where
   | atom (info : AtomInfo) (children : Array TextPart)
   deriving Inhabited, Repr
 
+/-- Serialize a `TextPart` recursively to the RPC JSON wire format. -/
 partial def textPartToJson : TextPart → Json
   | .text s => Json.mkObj [("kind", "text"), ("text", s)]
   | .math s => Json.mkObj [("kind", "math"), ("text", s)]
@@ -75,6 +80,7 @@ partial def textPartToJson : TextPart → Json
       ("children", Json.arr (children.map textPartToJson))
     ]
 
+/-- Deserialize a `TextPart` recursively from the RPC JSON wire format. -/
 partial def textPartFromJson? (j : Json) : Except String TextPart := do
   let kind ← j.getObjValAs? String "kind"
   match kind with
@@ -91,6 +97,7 @@ partial def textPartFromJson? (j : Json) : Except String TextPart := do
 instance : ToJson TextPart := ⟨textPartToJson⟩
 instance : FromJson TextPart := ⟨textPartFromJson?⟩
 
+/-- Sequence of `TextPart` segments forming a rendered sentence, statement, or goal summary. -/
 abbrev RichText := Array TextPart
 
 /-! ## Source Spans, Provenance & Structural Identities -/
@@ -126,6 +133,7 @@ instance : FromJson StepSourceMode where
 
 /-! ## Verification Summary -/
 
+/-- Soundness status of a declaration, formally governed by `Distill.Core.Invariants`. -/
 inductive VerificationStatus where
   | verified
   | partial_
@@ -153,6 +161,7 @@ instance : FromJson VerificationStatus where
 def isAllowedAxiom (n : Name) : Bool :=
   n == ``propext || n == ``Classical.choice || n == ``Quot.sound
 
+/-- Full verification audit summary for one declaration. -/
 structure VerificationSummary where
   status : VerificationStatus
   statementVerified : Bool
@@ -164,6 +173,9 @@ structure VerificationSummary where
   skippedPasses : Array String := #[]
   deriving Inhabited, Repr, BEq, FromJson, ToJson
 
+/-- Construct a `VerificationSummary` from check outcomes. Kernel-checked theorems in
+`Distill.Core.Invariants` guarantee that `sorry`, open gaps, or disallowed axioms can never
+produce `.verified`. -/
 def VerificationSummary.fromCheck
     (stmtOk proofOk hasSorry hasGaps : Bool)
     (hasDisallowedAxiom : Bool := false)
@@ -196,6 +208,7 @@ def computeAnchorHash (kind roleOrSource goalFingerprint : String) : String :=
 
 /-! ## Proof Context & Interactive Document Tree -/
 
+/-- One local variable or hypothesis in a Lean goal state, with both Lean and English views. -/
 structure HypContext where
   name : String
   leanType : String
@@ -204,6 +217,7 @@ structure HypContext where
   value? : Option String := none
   deriving Inhabited, Repr, FromJson, ToJson
 
+/-- Grouped English presentation of one or more local variables/hypotheses in a goal context. -/
 structure EnglishContextItem where
   id : String
   text : RichText
@@ -211,6 +225,7 @@ structure EnglishContextItem where
   leanNames : Array String
   deriving Inhabited, Repr, FromJson, ToJson
 
+/-- Rendered Lean and English proof state for a single tactic goal (`MVarId`). -/
 structure GoalContext where
   tag : String
   hypotheses : Array HypContext
@@ -238,13 +253,18 @@ structure NotationEntry where
   isTemplate : Bool := false
   deriving Inhabited, Repr, BEq, FromJson, ToJson
 
+/-- `CustomInfo` marker recording 1-based step indices of admitted (`sorry`/gap) hypotheses
+that a downstream step's proof term depends on. -/
 structure AdmittedDependency where
   stepIndices : Array Nat
   deriving Inhabited, Repr, BEq, TypeName, FromJson, ToJson
 
+/-- `CustomInfo` marker recording an unused-citation warning inside an English proof step. -/
 structure CitationWarning where
   deriving Inhabited, Repr, BEq, TypeName
 
+/-- `CustomInfo` metadata emitted by `distill theorem`/`lemma`/`example`/`def`/`structure`/`inductive`
+elaborators so `Extract.lean` recovers exact header/body spans and origin without re-parsing. -/
 structure DistillDeclMeta where
   declName : Name
   headerOrigin : StepSourceMode
@@ -254,6 +274,8 @@ structure DistillDeclMeta where
   leanText? : Option String := none
   deriving Inhabited, Repr, BEq, TypeName, FromJson, ToJson
 
+/-- Recursive interactive proof step node shared by both authored sub-proofs and folded
+generated derivation details (`origin = "authored" | "generated"`). -/
 structure InteractiveStep where
   id : String
   anchorHash : String := ""
@@ -275,6 +297,8 @@ structure InteractiveStep where
   verifiedGivenAdmitted : Array Nat := #[]
   deriving Inhabited, Repr, TypeName, FromJson, ToJson
 
+/-- Structured representation of one top-level declaration (`theorem`, `lemma`, `example`, `def`,
+`structure`, `inductive`, `axiom`, `opaque`) returned by `Distill.inspect`. -/
 structure InteractiveDecl where
   id : String
   declName : String
@@ -293,11 +317,13 @@ structure InteractiveDecl where
   attachedNotations : Array NotationEntry := #[]
   deriving Inhabited, Repr, FromJson, ToJson
 
+/-- Legacy line-indexed English translation entry returned by `Distill.translate`. -/
 structure LineTranslation where
   line : Nat
   english : RichText
   deriving Inhabited, Repr, FromJson, ToJson
 
+/-- 0-based single-line semantic highlight token derived from Lean's `InfoTree`. -/
 structure SemanticToken where
   line : Nat
   startChar : Nat
@@ -306,6 +332,7 @@ structure SemanticToken where
   leanName? : Option String := none
   deriving Inhabited, Repr, BEq, FromJson, ToJson
 
+/-- 0-based elaborated math expression span with its registry-rendered LaTeX string. -/
 structure MathSpan where
   startLine : Nat
   startCol : Nat
@@ -315,6 +342,7 @@ structure MathSpan where
   latex : String
   deriving Inhabited, Repr, BEq, FromJson, ToJson
 
+/-- Top-level RPC response payload returned by `Distill.inspect` (`schemaVersion := 2`). -/
 structure DocumentInspection where
   schemaVersion : Nat := 2
   declarations : Array InteractiveDecl

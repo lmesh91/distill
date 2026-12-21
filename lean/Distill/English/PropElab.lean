@@ -36,9 +36,12 @@ partial def extractFactList (stx : Syntax) : Array Syntax :=
   else if s.isOfKind ``dflCons then #[s[0]] ++ extractFactList s[3]
   else #[]
 
-/-- Extract the space-joined phrase string from a null-node of `distill_phrase_word` / `distill_title_word` children. -/
+/-- Extract the space-joined phrase string from a null-node of `distill_phrase_word` /
+`distill_title_word` children. -/
 def phraseNodeToString (wordsNode : Syntax) : String :=
-  String.intercalate " " (wordsNode.getArgs.toList.map fun w => (w.reprint.getD "").trimAscii.toString)
+  let words := wordsNode.getArgs.toList.map fun w =>
+    (w.reprint.getD "").trimAscii.toString
+  String.intercalate " " words
 
 /-- Collect unbound atomic identifiers in `stx` (neither in `bound`, local context, nor global env)
 for auto-generalizing `if x ∈ C, x ∈ A ∩ B` into `∀ x, x ∈ C → x ∈ A ∩ B`. -/
@@ -61,12 +64,17 @@ private partial def collectUnboundIdents (stx : Syntax) (bound : Array Name := #
     if !resolved && !found.contains nm then found := found.push nm
   return found
 
+/-- Resolve a typed universal quantifier noun (e.g. `set` → `Set α`) from the active phrase
+registry, reusing an ambient carrier type variable when elaborating inside a tactic proof. -/
 private def resolveTypedForallType (typeWord : String) (inTactic : Bool) :
     TermElabM (Option (TSyntax `term)) := do
   let env ← getEnv
   let some entry := findByPhrase? env typeWord | return none
   let cId := mkIdent entry.declName
-  let needsArg := match env.find? entry.declName with | some info => info.type.isForall | none => false
+  let needsArg :=
+    match env.find? entry.declName with
+    | some info => info.type.isForall
+    | none => false
   if !needsArg then return some cId
   if inTactic then
     for ldecl in (← getLCtx) do
@@ -102,6 +110,8 @@ partial def distillPropToTerm (p : Syntax) (bound : Array Name := #[])
     unbound.reverse.foldlM (init := body) fun acc nm => do
       let id := mkIdent nm
       `(∀ $id, $acc)
+  -- Close an existential's scope before a conjoined existential that does not mention `xNm`,
+  -- so "there exists x such that P x and there exists y such that Q y" becomes `(∃ x, P x) ∧ (∃ y, Q y)`.
   let rec splitBeforeExists (xNm : Name) (s : Syntax) (b : Array Name) :
       TermElabM (TSyntax `term × Option (TSyntax `term)) := do
     let u := unwrapChoice s

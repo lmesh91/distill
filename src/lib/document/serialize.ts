@@ -1,24 +1,34 @@
-import { leadingWhitespace, makeBlockId, type BlockDocument, type DeclBlock, type DocBlock } from './types.ts';
+import {
+	leadingWhitespace,
+	makeBlockId,
+	type BlockDocument,
+	type DeclBlock,
+	type DocBlock
+} from './types.ts';
 
 /**
  * Single serialization and prose-escaping module for the typed block model.
  * Prose <-> `/-! ... -/` escaping lives ONLY here.
  */
 
+/** Escape `/-` and `-/` markers inside prose so it stays safe inside a Lean block comment. */
 export function escapeProseText(s: string): string {
 	return s.replace(/~/g, '~~').replace(/\/-/g, '/~-').replace(/-\//g, '-~/');
 }
 
+/** Inverse of `escapeProseText` when parsing a `/-! distill:prose` block back to plain text. */
 export function unescapeProseText(s: string): string {
 	return s.replace(/-\~\//g, '-/').replace(/\/\~-/g, '/-').replace(/~~/g, '~');
 }
 
+/** Wrap plain prose lines in a `/-! distill:prose ... -/` Lean comment block. */
 export function serializeProseBlock(lines: string[]): string[] {
 	if (lines.length === 0) return ['/-!', '-/'];
 	if (lines.length === 1) return [`/-! ${escapeProseText(lines[0])} -/`];
 	return ['/-!', ...lines.map(escapeProseText), '-/'];
 }
 
+/** Extract unescaped prose lines from a `/-! distill:prose ... -/` block, or `null` if not one. */
 export function parseProseBlock(leanLines: string[]): string[] | null {
 	if (leanLines.length === 0) return null;
 	const first = leanLines[0].trim();
@@ -26,39 +36,109 @@ export function parseProseBlock(leanLines: string[]): string[] | null {
 	if (leanLines.length === 1) {
 		if (!first.endsWith('-/') || first.length < 5) return null;
 		const inner = first.slice(3, -2);
-		const unpadded = inner.startsWith(' ') && inner.endsWith(' ') && inner.length >= 2 ? inner.slice(1, -1) : inner.trim();
+		const unpadded =
+			inner.startsWith(' ') && inner.endsWith(' ') && inner.length >= 2
+				? inner.slice(1, -1)
+				: inner.trim();
 		return [unescapeProseText(unpadded)];
 	}
 	const last = leanLines[leanLines.length - 1].trim();
 	if (last !== '-/') return null;
 	const firstRest = first.slice(3);
 	const body: string[] = [];
-	if (firstRest.length > 0) body.push(unescapeProseText(firstRest.startsWith(' ') ? firstRest.slice(1) : firstRest));
+	if (firstRest.length > 0)
+		body.push(unescapeProseText(firstRest.startsWith(' ') ? firstRest.slice(1) : firstRest));
 	for (let i = 1; i < leanLines.length - 1; i++) body.push(unescapeProseText(leanLines[i]));
 	return body;
 }
 
 const LEAN_TOP_LEVEL_WORDS = new Set([
-	'import', 'open', 'namespace', 'end', 'section', 'variable', 'universe', 'set_option', 'attribute',
-	'theorem', 'lemma', 'example', 'def', 'noncomputable', 'private', 'protected', 'abbrev', 'inductive',
-	'structure', 'class', 'instance', 'axiom', 'opaque', 'syntax', 'macro', 'elab', 'infix', 'infixl',
-	'infixr', 'prefix', 'postfix', 'notation', 'scoped', 'local', 'distill', 'proof', 'where', 'deriving',
-	'#check', '#eval', '#print', '#reduce'
+	'import',
+	'open',
+	'namespace',
+	'end',
+	'section',
+	'variable',
+	'universe',
+	'set_option',
+	'attribute',
+	'theorem',
+	'lemma',
+	'example',
+	'def',
+	'noncomputable',
+	'private',
+	'protected',
+	'abbrev',
+	'inductive',
+	'structure',
+	'class',
+	'instance',
+	'axiom',
+	'opaque',
+	'syntax',
+	'macro',
+	'elab',
+	'infix',
+	'infixl',
+	'infixr',
+	'prefix',
+	'postfix',
+	'notation',
+	'scoped',
+	'local',
+	'distill',
+	'proof',
+	'where',
+	'deriving',
+	'#check',
+	'#eval',
+	'#print',
+	'#reduce'
 ]);
-const DECL_START_WORDS = new Set(['distill', 'theorem', 'lemma', 'example', 'def', 'inductive', 'structure', 'axiom', 'abbrev']);
+const DECL_START_WORDS = new Set([
+	'distill',
+	'theorem',
+	'lemma',
+	'example',
+	'def',
+	'inductive',
+	'structure',
+	'axiom',
+	'abbrev'
+]);
 
 function firstWord(trimmed: string): string {
 	let i = 0;
-	while (i < trimmed.length && trimmed[i] !== ' ' && trimmed[i] !== '\t' && trimmed[i] !== ':' && trimmed[i] !== '(' && trimmed[i] !== '{' && trimmed[i] !== '[') i++;
+	while (
+		i < trimmed.length &&
+		trimmed[i] !== ' ' &&
+		trimmed[i] !== '\t' &&
+		trimmed[i] !== ':' &&
+		trimmed[i] !== '(' &&
+		trimmed[i] !== '{' &&
+		trimmed[i] !== '['
+	)
+		i++;
 	return trimmed.slice(0, i);
 }
 
 function isLeanCommandLine(line: string): boolean {
 	const t = line.trim();
-	if (!t || t.startsWith('--') || t.startsWith('/-') || t.startsWith('@[') || t.startsWith('|') || line[0] === ' ' || line[0] === '\t') return true;
+	if (
+		!t ||
+		t.startsWith('--') ||
+		t.startsWith('/-') ||
+		t.startsWith('@[') ||
+		t.startsWith('|') ||
+		line[0] === ' ' ||
+		line[0] === '\t'
+	)
+		return true;
 	return LEAN_TOP_LEVEL_WORDS.has(firstWord(t));
 }
 
+/** Partition a Lean/Distill source file into top-level `DocBlock`s (theorems, prose, preamble, code). */
 export function parseTopLevelBlocks(lines: string[], wrapBareProse = false): DocBlock[] {
 	const blocks: DocBlock[] = [];
 	let preludeBuf: string[] = [];
@@ -81,7 +161,12 @@ export function parseTopLevelBlocks(lines: string[], wrapBareProse = false): Doc
 				const parsed = parseProseBlock([line]);
 				if (parsed) {
 					flushPrelude();
-					blocks.push({ id: makeBlockId('prose'), kind: 'prose', lines: parsed, rawLeanLines: [line] });
+					blocks.push({
+						id: makeBlockId('prose'),
+						kind: 'prose',
+						lines: parsed,
+						rawLeanLines: [line]
+					});
 					i++;
 					continue;
 				}
@@ -93,7 +178,12 @@ export function parseTopLevelBlocks(lines: string[], wrapBareProse = false): Doc
 					const parsed = parseProseBlock(rawSlice);
 					if (parsed) {
 						flushPrelude();
-						blocks.push({ id: makeBlockId('prose'), kind: 'prose', lines: parsed, rawLeanLines: rawSlice });
+						blocks.push({
+							id: makeBlockId('prose'),
+							kind: 'prose',
+							lines: parsed,
+							rawLeanLines: rawSlice
+						});
 						i = end + 1;
 						continue;
 					}
@@ -115,7 +205,14 @@ export function parseTopLevelBlocks(lines: string[], wrapBareProse = false): Doc
 
 		if (wrapBareProse) {
 			if (inDecl) {
-				if (!t || line[0] === ' ' || line[0] === '\t' || t === 'proof' || t.startsWith('where') || t.startsWith('|')) {
+				if (
+					!t ||
+					line[0] === ' ' ||
+					line[0] === '\t' ||
+					t === 'proof' ||
+					t.startsWith('where') ||
+					t.startsWith('|')
+				) {
 					preludeBuf.push(line);
 					i++;
 					continue;
@@ -144,6 +241,7 @@ export function parseTopLevelBlocks(lines: string[], wrapBareProse = false): Doc
 	return blocks;
 }
 
+/** Return `true` if `open Distill.English` is already active in the file's top-level lines. */
 export function hasActiveDistillEnglishOpen(lines: string[]): boolean {
 	let inBlock = false;
 	for (const raw of lines) {
@@ -177,36 +275,60 @@ function serializeBlockToLines(block: DocBlock): string[] {
 	return [...block.rawHeaderLines, ...block.steps.flatMap((s) => s.rawLines)];
 }
 
+/** Serialize a `BlockDocument` back to canonical Lean/Distill source text without mutating stored steps. */
 export function serializeBlocks(doc: BlockDocument): string {
 	if (!doc.structuredFromLean) {
-		const rawLines = doc.blocks.flatMap((b) => (b.kind === 'prelude' ? b.rawLines : serializeBlockToLines(b)));
+		const rawLines = doc.blocks.flatMap((b) =>
+			b.kind === 'prelude' ? b.rawLines : serializeBlockToLines(b)
+		);
 		const out = parseTopLevelBlocks(rawLines, true).flatMap(serializeBlockToLines);
-		const hasDistill = out.some((l) => l.trim().startsWith('distill ') && DECL_START_WORDS.has(firstWord(l.trim().slice(8).trimStart())));
+		const hasDistill = out.some(
+			(l) =>
+				l.trim().startsWith('distill ') &&
+				DECL_START_WORDS.has(firstWord(l.trim().slice(8).trimStart()))
+		);
 		if (hasDistill) {
 			const hasImp = out.some((l) => l.trim().startsWith('import Distill'));
 			const hasOpen = hasActiveDistillEnglishOpen(out);
-			if (!hasImp) out.unshift(...(hasOpen ? ['import Distill', ''] : ['import Distill', 'open Distill Distill.English', '']));
-			else if (!hasOpen) out.splice(out.findIndex((l) => l.trim().startsWith('import Distill')) + 1, 0, 'open Distill Distill.English');
+			if (!hasImp)
+				out.unshift(
+					...(hasOpen
+						? ['import Distill', '']
+						: ['import Distill', 'open Distill Distill.English', ''])
+				);
+			else if (!hasOpen)
+				out.splice(
+					out.findIndex((l) => l.trim().startsWith('import Distill')) + 1,
+					0,
+					'open Distill Distill.English'
+				);
 		}
 		return out.join('\n');
 	}
 
 	const decls = doc.blocks.filter((b): b is DeclBlock => b.kind === 'declaration');
-	const needsOpen = decls.some((d) => d.headerLanguage === 'english' || d.steps.some((s) => s.language === 'english'));
+	const needsOpen = decls.some(
+		(d) => d.headerLanguage === 'english' || d.steps.some((s) => s.language === 'english')
+	);
 	const firstDeclIdx = doc.blocks.findIndex((b) => b.kind === 'declaration');
-	const out = (firstDeclIdx >= 0 ? doc.blocks.slice(0, firstDeclIdx) : doc.blocks).flatMap(serializeBlockToLines);
+	const out = (firstDeclIdx >= 0 ? doc.blocks.slice(0, firstDeclIdx) : doc.blocks).flatMap(
+		serializeBlockToLines
+	);
 
 	if (needsOpen && !hasActiveDistillEnglishOpen(out)) {
 		const openIdx = out.findIndex((l) => l.trim() === 'open Distill');
-		if (openIdx >= 0) out[openIdx] = `${leadingWhitespace(out[openIdx])}open Distill Distill.English`;
+		if (openIdx >= 0)
+			out[openIdx] = `${leadingWhitespace(out[openIdx])}open Distill Distill.English`;
 		else {
 			const impIdx = out.findIndex((l) => l.trim().startsWith('import '));
 			if (impIdx >= 0) out.splice(impIdx + 1, 0, 'open Distill Distill.English');
-			else if (out.length > 0 || decls.length > 0) out.unshift('import Distill', 'open Distill Distill.English', '');
+			else if (out.length > 0 || decls.length > 0)
+				out.unshift('import Distill', 'open Distill Distill.English', '');
 		}
 	}
 	if (firstDeclIdx >= 0) {
-		for (let i = firstDeclIdx; i < doc.blocks.length; i++) out.push(...serializeBlockToLines(doc.blocks[i]));
+		for (let i = firstDeclIdx; i < doc.blocks.length; i++)
+			out.push(...serializeBlockToLines(doc.blocks[i]));
 	}
 	return out.join('\n');
 }
@@ -219,6 +341,7 @@ export interface BlockLineSpan {
 	stepSpans?: Array<{ start: number; end: number }>;
 }
 
+/** Compute 1-based inclusive `[startLine, endLine]` spans for every block in serialized order. */
 export function computeBlockLineSpans(doc: BlockDocument): BlockLineSpan[] {
 	const spans: BlockLineSpan[] = [];
 	let cursor = 0;

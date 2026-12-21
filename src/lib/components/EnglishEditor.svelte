@@ -1,6 +1,14 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
-	import { drawSelection, EditorView, keymap, placeholder as cmPlaceholder, showTooltip, type Tooltip, type ViewUpdate } from '@codemirror/view';
+	import {
+		drawSelection,
+		EditorView,
+		keymap,
+		placeholder as cmPlaceholder,
+		showTooltip,
+		type Tooltip,
+		type ViewUpdate
+	} from '@codemirror/view';
 	import type { ViewChange } from '$lib/document/hybridDocument';
 	import { EditorState, Prec } from '@codemirror/state';
 	import { defaultKeymap } from '@codemirror/commands';
@@ -68,12 +76,25 @@
 			if (bEnd > maxNewToLine) maxNewToLine = bEnd;
 		});
 		const fullText = newDoc.toString();
-		if (maxToLine < 0) return { fromLine: 0, toLineExclusive: 0, replacementLines: [], fullText, oldLineCount: oldDoc.lines };
+		if (maxToLine < 0)
+			return {
+				fromLine: 0,
+				toLineExclusive: 0,
+				replacementLines: [],
+				fullText,
+				oldLineCount: oldDoc.lines
+			};
 		const replacementLines: string[] = [];
 		for (let ln = minNewFromLine + 1; ln <= maxNewToLine; ln++) {
 			replacementLines.push(newDoc.line(ln).text);
 		}
-		return { fromLine: minFromLine, toLineExclusive: maxToLine, replacementLines, fullText, oldLineCount: oldDoc.lines };
+		return {
+			fromLine: minFromLine,
+			toLineExclusive: maxToLine,
+			replacementLines,
+			fullText,
+			oldLineCount: oldDoc.lines
+		};
 	}
 
 	let host = $state<HTMLDivElement>();
@@ -82,7 +103,10 @@
 	let suppressScrollEmitUntil = 0;
 	let lastUserEditAt = 0;
 
-	const TEMPLATE_TRIGGERS: Record<string, { label: string; template: string; selectStart: number; selectEnd: number }> = {
+	const TEMPLATE_TRIGGERS: Record<
+		string,
+		{ label: string; template: string; selectStart: number; selectEnd: number }
+	> = {
 		theorem: {
 			label: 'Insert theorem template',
 			template: 'distill theorem <title>\n  <statement>\nproof\n  <proof>',
@@ -237,57 +261,59 @@
 			])
 		);
 
-		const hoverTracker = Prec.highest(EditorView.domEventHandlers({
-			keydown(event) {
-				if (readonly || !(event.ctrlKey || event.metaKey) || event.altKey) return false;
-				const k = event.key.toLowerCase();
-				if (k === 'z' && event.shiftKey) {
-					if (onredo) {
-						event.preventDefault();
-						onredo();
-						return true;
+		const hoverTracker = Prec.highest(
+			EditorView.domEventHandlers({
+				keydown(event) {
+					if (readonly || !(event.ctrlKey || event.metaKey) || event.altKey) return false;
+					const k = event.key.toLowerCase();
+					if (k === 'z' && event.shiftKey) {
+						if (onredo) {
+							event.preventDefault();
+							onredo();
+							return true;
+						}
+					} else if (k === 'y' && !event.shiftKey) {
+						if (onredo) {
+							event.preventDefault();
+							onredo();
+							return true;
+						}
+					} else if (k === 'z' && !event.shiftKey) {
+						if (onundo) {
+							event.preventDefault();
+							onundo();
+							return true;
+						}
 					}
-				} else if (k === 'y' && !event.shiftKey) {
-					if (onredo) {
-						event.preventDefault();
-						onredo();
-						return true;
+					return false;
+				},
+				mousemove(event, edView) {
+					if (!onhoverline) return;
+					const targetEl = event.target as HTMLElement | null;
+					const lineEl = targetEl?.closest?.('.cm-line') as HTMLElement | null;
+					let pos: number | null = null;
+					if (lineEl) {
+						try {
+							pos = edView.posAtDOM(lineEl);
+						} catch {
+							pos = null;
+						}
 					}
-				} else if (k === 'z' && !event.shiftKey) {
-					if (onundo) {
-						event.preventDefault();
-						onundo();
-						return true;
+					if (pos === null) {
+						pos = edView.posAtCoords({ x: event.clientX, y: event.clientY });
 					}
-				}
-				return false;
-			},
-			mousemove(event, edView) {
-				if (!onhoverline) return;
-				const targetEl = event.target as HTMLElement | null;
-				const lineEl = targetEl?.closest?.('.cm-line') as HTMLElement | null;
-				let pos: number | null = null;
-				if (lineEl) {
-					try {
-						pos = edView.posAtDOM(lineEl);
-					} catch {
-						pos = null;
+					if (pos === null) {
+						onhoverline(null);
+						return;
 					}
+					const ln = edView.state.doc.lineAt(pos).number - 1;
+					onhoverline(ln);
+				},
+				mouseleave() {
+					onhoverline?.(null);
 				}
-				if (pos === null) {
-					pos = edView.posAtCoords({ x: event.clientX, y: event.clientY });
-				}
-				if (pos === null) {
-					onhoverline(null);
-					return;
-				}
-				const ln = edView.state.doc.lineAt(pos).number - 1;
-				onhoverline(ln);
-			},
-			mouseleave() {
-				onhoverline?.(null);
-			}
-		}));
+			})
+		);
 
 		const templateTooltip = showTooltip.compute(['doc', 'selection'], (st): Tooltip | null => {
 			if (readonly) return null;
@@ -332,8 +358,8 @@
 				EditorView.updateListener.of((update) => {
 					if (update.docChanged && !applyingExternal && !readonly) {
 						lastUserEditAt = Date.now();
-					const change = extractViewChange(update);
-					onuseredit?.(change.fullText, change);
+						const change = extractViewChange(update);
+						onuseredit?.(change.fullText, change);
 					}
 					if (update.selectionSet || update.docChanged) {
 						const pos = update.state.selection.main.head;
@@ -366,9 +392,10 @@
 						borderLeftColor: 'var(--color-ink, var(--color-text))',
 						borderLeftWidth: '2px'
 					},
-					'&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground': {
-						backgroundColor: 'color-mix(in srgb, var(--color-brand, #2563eb) 22%, transparent)'
-					},
+					'&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground':
+						{
+							backgroundColor: 'color-mix(in srgb, var(--color-brand, #2563eb) 22%, transparent)'
+						},
 					'.cm-distill-template-tip': {
 						padding: '2px',
 						backgroundColor: 'var(--color-surface)',
@@ -404,10 +431,7 @@
 		};
 		view.scrollDOM.addEventListener('scroll', onScroll, { passive: true });
 		view.dispatch({
-			effects: [
-				setPreviewMetaEffect.of(previewMeta),
-				setHighlightLinesEffect.of(highlightedLines)
-			]
+			effects: [setPreviewMetaEffect.of(previewMeta), setHighlightLinesEffect.of(highlightedLines)]
 		});
 		return () => {
 			view?.scrollDOM.removeEventListener('scroll', onScroll);
@@ -450,7 +474,11 @@
 		<div class="chrome-header">
 			<div class="header-left">
 				<span class="title">Document</span>
-				<span class="status-pill" class:err={hasErrors} class:ok={!hasErrors && status === 'Verified'}>
+				<span
+					class="status-pill"
+					class:err={hasErrors}
+					class:ok={!hasErrors && status === 'Verified'}
+				>
 					{#if hasErrors}
 						Needs fix
 					{:else if status === 'Verified'}

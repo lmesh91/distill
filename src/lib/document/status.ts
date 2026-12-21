@@ -56,9 +56,7 @@ export function computeDocumentStatus(input: DocumentStatusInput): DocumentStatu
 	const hybridWarningCount = leanDiagnostics.filter((d) => d.severity === 2).length;
 
 	const declarations = inspection?.declarations ?? [];
-	const disallowedAxiomList = declarations.flatMap(
-		(d) => d.verification?.disallowedAxioms ?? []
-	);
+	const disallowedAxiomList = declarations.flatMap((d) => d.verification?.disallowedAxioms ?? []);
 
 	const hybridVerified =
 		hybridErrorCount === 0 &&

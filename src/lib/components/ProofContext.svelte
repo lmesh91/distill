@@ -49,7 +49,9 @@
 		return /\bsorryAx\b/.test(s) || /\bsorry\b/.test(s);
 	}
 
-	function sanitizeParts(parts: import('$lib/lean/client').TextPart[]): import('$lib/lean/client').TextPart[] {
+	function sanitizeParts(
+		parts: import('$lib/lean/client').TextPart[]
+	): import('$lib/lean/client').TextPart[] {
 		return parts.map((p) => {
 			if (p.kind === 'math' && hasSorryText(p.text)) {
 				return { kind: 'text', text: '⋯' };
@@ -239,21 +241,33 @@
 							{#if langMode === 'both'}
 								<div class="dual-columns">
 									<div class="dual-col">
-										<code class="lean-target">⊢ {goal.targetLean.replace(/\bsorryAx\b[^\s)]*/g, 'sorry')}</code>
+										<code class="lean-target"
+											>⊢ {goal.targetLean.replace(/\bsorryAx\b[^\s)]*/g, 'sorry')}</code
+										>
 									</div>
 									<div class="dual-col">
 										{#if goal.targetEnglish.length > 0}
 											<div class="english-target">
-												<RichText parts={sanitizeParts(goal.targetEnglish)} {resolveAtom} {theoremLevels} />
+												<RichText
+													parts={sanitizeParts(goal.targetEnglish)}
+													{resolveAtom}
+													{theoremLevels}
+												/>
 											</div>
 										{/if}
 									</div>
 								</div>
 							{:else if langMode === 'lean'}
-								<code class="lean-target">⊢ {goal.targetLean.replace(/\bsorryAx\b[^\s)]*/g, 'sorry')}</code>
+								<code class="lean-target"
+									>⊢ {goal.targetLean.replace(/\bsorryAx\b[^\s)]*/g, 'sorry')}</code
+								>
 							{:else if goal.targetEnglish.length > 0}
 								<div class="english-target">
-									<RichText parts={sanitizeParts(goal.targetEnglish)} {resolveAtom} {theoremLevels} />
+									<RichText
+										parts={sanitizeParts(goal.targetEnglish)}
+										{resolveAtom}
+										{theoremLevels}
+									/>
 								</div>
 							{/if}
 						</div>

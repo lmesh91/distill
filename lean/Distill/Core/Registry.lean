@@ -16,6 +16,7 @@ namespace Distill.Core
 
 open Lean Meta
 
+/-- Grammatical/semantic category of a registered mathematical concept. -/
 inductive ConceptKind where
   | type
   | structure_
@@ -26,6 +27,7 @@ inductive ConceptKind where
   | example_
   deriving Inhabited, Repr, BEq, DecidableEq
 
+/-- A single entry in `nameRegistryExt` mapping a Lean declaration to its English phrase. -/
 structure NameEntry where
   declName : Name
   phrase : String
@@ -33,6 +35,7 @@ structure NameEntry where
   kind : ConceptKind := .definition
   deriving Inhabited, Repr, BEq
 
+/-- Indexed state of `nameRegistryExt` (lookup by declaration name or normalized phrase). -/
 structure RegistryState where
   byDecl : Std.HashMap Name NameEntry := {}
   byPhrase : Std.HashMap String NameEntry := {}
@@ -63,7 +66,9 @@ initialize nameRegistryExt : SimpleScopedEnvExtension NameEntry RegistryState �
       let key := normalizePhrase entry.phrase
       -- Preserve the first registered phrase as the primary display phrase for `byDecl`,
       -- while indexing every alias in `byPhrase`.
-      let byDecl := if st.byDecl.contains entry.declName then st.byDecl else st.byDecl.insert entry.declName entry
+      let byDecl :=
+        if st.byDecl.contains entry.declName then st.byDecl
+        else st.byDecl.insert entry.declName entry
       let st := {
         byDecl
         byPhrase := st.byPhrase.insert key entry
@@ -85,7 +90,8 @@ initialize extRegistryExt : SimpleScopedEnvExtension Name (Array Name) ←
     addEntry := fun arr n => if arr.contains n then arr else arr.push n
   }
 
-initialize unfoldAliasExt : SimpleScopedEnvExtension (Name × Array Name) (Std.HashMap Name (Array Name)) ←
+initialize unfoldAliasExt :
+    SimpleScopedEnvExtension (Name × Array Name) (Std.HashMap Name (Array Name)) ←
   registerSimpleScopedEnvExtension {
     initial := {}
     addEntry := fun m (decl, heads) =>
@@ -99,7 +105,10 @@ def findByPhrase? (env : Environment) (phrase : String) : Option NameEntry :=
   let st := nameRegistryExt.getState env
   let key := normalizePhrase phrase
   let stripped := if key.startsWith "the " then (key.drop 4).toString else key
-  st.byPhrase[key]? <|> st.byPhrase[stripped]? <|> st.byPhrase[singularizeNoun key]? <|> st.byPhrase[singularizeNoun stripped]?
+  st.byPhrase[key]?
+    <|> st.byPhrase[stripped]?
+    <|> st.byPhrase[singularizeNoun key]?
+    <|> st.byPhrase[singularizeNoun stripped]?
 
 /-- Look up a registered entry by Lean declaration name. -/
 def findByDecl? (env : Environment) (declName : Name) : Option NameEntry :=
@@ -156,8 +165,10 @@ def registerDistillName (declName : Name) (phrase : String)
     let plKey := normalizePhrase pl
     if let some existing := st.byPhrase[plKey]? then
       if existing.declName != declName then
-        throwError "duplicate distill_name plural '{pl}': already registered for '{existing.declName}'"
-  let kind ← match kind? with
+        throwError
+          "duplicate distill_name plural '{pl}': already registered for '{existing.declName}'"
+  let kind ←
+    match kind? with
     | some k => pure k
     | none => classifyDeclKindM declName
   nameRegistryExt.add { declName, phrase := phrase.trimAscii.toString, plural?, kind }
@@ -165,13 +176,15 @@ def registerDistillName (declName : Name) (phrase : String)
 
 /-! ## Notation & LaTeX Registry -/
 
+/-- Indexed state of `notationRegistryExt`. -/
 structure NotationRegistryState where
   byDecl : Std.HashMap Name (Array NotationEntry) := {}
   bySymbol : Std.HashMap String NotationEntry := {}
   latexOverride : Std.HashMap Name String := {}
   deriving Inhabited
 
-/-- Derive default LaTeX from a Lean notation symbol when no explicit `@[distill_latex]` template is set. -/
+/-- Derive default LaTeX from a Lean notation symbol when no explicit `@[distill_latex]`
+template is set. -/
 def deriveDefaultLatex (sym : String) : String :=
   match sym.trimAscii.toString with
   | "∩" => "\\cap"
@@ -215,19 +228,24 @@ def deriveDefaultLatex (sym : String) : String :=
   | "ℂ" => "\\mathbb{C}"
   | s => s
 
+/-- True when a LaTeX template string contains positional argument placeholders (`#1` or `#2`). -/
 def hasTemplatePlaceholder (tpl : String) : Bool :=
   (tpl.splitOn "#1").length > 1 || (tpl.splitOn "#2").length > 1
 
-initialize notationRegistryExt : SimpleScopedEnvExtension (Name × NotationEntry) NotationRegistryState ←
+initialize notationRegistryExt :
+    SimpleScopedEnvExtension (Name × NotationEntry) NotationRegistryState ←
   registerSimpleScopedEnvExtension {
     initial := {}
     addEntry := fun st (declName, entry) =>
       let prev := st.byDecl.getD declName #[]
       let filtered := prev.filter (·.symbol != entry.symbol)
       let byDecl := st.byDecl.insert declName (filtered.push entry)
-      let bySymbol := if entry.symbol.isEmpty then st.bySymbol else st.bySymbol.insert entry.symbol entry
+      let bySymbol :=
+        if entry.symbol.isEmpty then st.bySymbol
+        else st.bySymbol.insert entry.symbol entry
       let latexOverride :=
-        if entry.isTemplate || entry.symbol.isEmpty then st.latexOverride.insert declName entry.latex
+        if entry.isTemplate || entry.symbol.isEmpty then
+          st.latexOverride.insert declName entry.latex
         else st.latexOverride
       { byDecl, bySymbol, latexOverride }
   }
@@ -238,7 +256,8 @@ def registerDistillNotation (declName : Name) (symbol : String)
     (precedence : Nat := 65) (headConst? : Option Name := none) : CoreM Unit := do
   let sym := symbol.trimAscii.toString
   let existingOverride := (notationRegistryExt.getState (← getEnv)).latexOverride[declName]?
-  let rawLatex := match latex? with
+  let rawLatex :=
+    match latex? with
     | some l => l
     | none => existingOverride.getD (deriveDefaultLatex sym)
   let entry : NotationEntry := {
@@ -252,18 +271,23 @@ def registerDistillNotation (declName : Name) (symbol : String)
   }
   notationRegistryExt.add (declName, entry)
 
-/-- Register an explicit LaTeX template override (e.g. `#1 \cap #2`, `\overline{#1}`, `\frac{#1}{#2}`)
-for `declName`. Updates any already-registered notation entries for `declName` as well. -/
+/-- Register an explicit LaTeX template override (e.g. `#1 \cap #2`, `\overline{#1}`,
+`\frac{#1}{#2}`) for `declName`. Updates any already-registered notation entries for `declName`
+as well. -/
 def registerDistillLatex (declName : Name) (latexTemplate : String) : CoreM Unit := do
   let env ← getEnv
   let st := notationRegistryExt.getState env
   let existing := st.byDecl.getD declName #[]
   if existing.isEmpty then
+    let fixity :=
+      if (latexTemplate.splitOn "#2").length > 1 then "infix"
+      else if (latexTemplate.splitOn "#1").length > 1 then "prefix"
+      else "constant"
     notationRegistryExt.add (declName, {
       declName := declName.toString
       symbol := ""
       latex := latexTemplate
-      fixity := if (latexTemplate.splitOn "#2").length > 1 then "infix" else if (latexTemplate.splitOn "#1").length > 1 then "prefix" else "constant"
+      fixity
       isTemplate := hasTemplatePlaceholder latexTemplate
     })
   else
@@ -296,16 +320,20 @@ def typeclassNotationSpec? (className : Name) : Option (String × String × Nat 
   | _ => none
 
 /-- Collect referenced user-defined constant names inside an instance value expression. -/
-private partial def collectInstanceTargets (env : Environment) (e : Expr) (acc : Array Name) : Array Name :=
+private partial def collectInstanceTargets
+    (env : Environment) (e : Expr) (acc : Array Name) : Array Name :=
   match e with
   | .const n _ =>
     let s := n.toString
-    if s.startsWith "Lean." || s.startsWith "Init." || n == `Inter.mk || n == `Union.mk ||
-       n == `HasSubset.mk || n == `SDiff.mk || n == `EmptyCollection.mk || n == `Membership.mk ||
-       n == `Add.mk || n == `HAdd.mk || n == `Mul.mk || n == `HMul.mk || n == `Sub.mk || n == `Div.mk ||
-       n == `LE.mk || n == `LT.mk || n == `Neg.mk || n == `Pow.mk || n == `HPow.mk then
-      acc
-    else if acc.contains n then acc else acc.push n
+    let isStdCtor :=
+      s.startsWith "Lean." || s.startsWith "Init." ||
+      n == `Inter.mk || n == `Union.mk || n == `HasSubset.mk || n == `SDiff.mk ||
+      n == `EmptyCollection.mk || n == `Membership.mk || n == `Add.mk || n == `HAdd.mk ||
+      n == `Mul.mk || n == `HMul.mk || n == `Sub.mk || n == `Div.mk ||
+      n == `LE.mk || n == `LT.mk || n == `Neg.mk || n == `Pow.mk || n == `HPow.mk
+    if isStdCtor then acc
+    else if acc.contains n then acc
+    else acc.push n
   | .app f a => collectInstanceTargets env a (collectInstanceTargets env f acc)
   | .lam _ _ b _ => collectInstanceTargets env b acc
   | .letE _ _ v b _ => collectInstanceTargets env b (collectInstanceTargets env v acc)
@@ -316,7 +344,8 @@ private partial def collectInstanceTargets (env : Environment) (e : Expr) (acc :
 /-- Inspect a Lean `instance` declaration and, if it implements a known notation typeclass
 (e.g. `Inter (Set α)`), return `(targetDeclName, NotationEntry)` attached to the underlying
 definition (`Set.Intersection`). -/
-def detectInstanceNotation? (env : Environment) (instDecl : Name) : Option (Name × NotationEntry) := do
+def detectInstanceNotation? (env : Environment) (instDecl : Name) :
+    Option (Name × NotationEntry) := do
   let info ← env.find? instDecl
   let rec targetClass : Expr → Name
     | .forallE _ _ b _ => targetClass b
@@ -325,10 +354,13 @@ def detectInstanceNotation? (env : Environment) (instDecl : Name) : Option (Name
   let (sym, fixity, prec, headConst) ← typeclassNotationSpec? cls
   let val ← info.value?
   let targets := collectInstanceTargets env val #[]
-  -- Prefer a non-projection `def` target (so `Set.Subset`/`Set.Union`/etc. beat the carrier type `Set`),
-  -- falling back to a registered structure/inductive (e.g. `Set` for `Membership`).
+  -- Prefer a non-projection `def` target (so `Set.Subset`/`Set.Union`/etc. beat the carrier
+  -- type `Set`), falling back to a registered structure/inductive (e.g. `Set` for `Membership`).
   let isUserDef (n : Name) : Bool :=
-    !env.isProjectionFn n && match env.find? n with | some (.defnInfo _) => true | _ => false
+    !env.isProjectionFn n &&
+    match env.find? n with
+    | some (.defnInfo _) => true
+    | _ => false
   let picked? :=
     targets.find? (fun n => isUserDef n && (findByDecl? env n).isSome)
     <|> targets.find? isUserDef
@@ -346,32 +378,39 @@ def detectInstanceNotation? (env : Environment) (instDecl : Name) : Option (Name
     isTemplate := hasTemplatePlaceholder latex
   })
 
+/-- Helper for concise `builtinLogicNotations` entries. -/
+private def mkBuiltinNot (declName symbol latex fixity : String) (precedence : Nat)
+    (headConst? : Option String := some declName) : NotationEntry :=
+  { declName, symbol, latex, fixity, precedence, headConst? }
+
 /-- Core logic/quantifier/relation notations that are always part of Lean's built-in notation layer. -/
 def builtinLogicNotations : Array NotationEntry := #[
-  { declName := "Not", symbol := "¬", latex := "\\neg", fixity := "prefix", precedence := 40, headConst? := some "Not" },
-  { declName := "And", symbol := "∧", latex := "\\land", fixity := "infix", precedence := 35, headConst? := some "And" },
-  { declName := "Or", symbol := "∨", latex := "\\lor", fixity := "infix", precedence := 30, headConst? := some "Or" },
-  { declName := "Iff", symbol := "↔", latex := "\\iff", fixity := "infix", precedence := 20, headConst? := some "Iff" },
-  { declName := "Imp", symbol := "→", latex := "\\Rightarrow", fixity := "infix", precedence := 25 },
-  { declName := "Ne", symbol := "≠", latex := "\\neq", fixity := "infix", precedence := 50, headConst? := some "Ne" },
-  { declName := "LE.le", symbol := "≤", latex := "\\le", fixity := "infix", precedence := 50, headConst? := some "LE.le" },
-  { declName := "GE.ge", symbol := "≥", latex := "\\ge", fixity := "infix", precedence := 50, headConst? := some "GE.ge" },
-  { declName := "Forall", symbol := "∀", latex := "\\forall", fixity := "prefix", precedence := 10 },
-  { declName := "Exists", symbol := "∃", latex := "\\exists", fixity := "prefix", precedence := 10, headConst? := some "Exists" },
-  { declName := "Membership.mem", symbol := "∈", latex := "\\in", fixity := "infix", precedence := 50, headConst? := some "Membership.mem" },
-  { declName := "NotMem", symbol := "∉", latex := "\\notin", fixity := "infix", precedence := 50 },
-  { declName := "HasSubset.Subset", symbol := "⊆", latex := "\\subseteq", fixity := "infix", precedence := 50, headConst? := some "HasSubset.Subset" },
-  { declName := "Inter.inter", symbol := "∩", latex := "\\cap", fixity := "infix", precedence := 70, headConst? := some "Inter.inter" },
-  { declName := "Union.union", symbol := "∪", latex := "\\cup", fixity := "infix", precedence := 65, headConst? := some "Union.union" },
-  { declName := "EmptyCollection.emptyCollection", symbol := "∅", latex := "\\emptyset", fixity := "constant", precedence := 100, headConst? := some "EmptyCollection.emptyCollection" },
-  { declName := "SDiff.sdiff", symbol := "\\", latex := "\\setminus", fixity := "infix", precedence := 70, headConst? := some "SDiff.sdiff" },
-  { declName := "Prod", symbol := "×", latex := "\\times", fixity := "infix", precedence := 35, headConst? := some "Prod" },
-  { declName := "Function.comp", symbol := "∘", latex := "\\circ", fixity := "infix", precedence := 90, headConst? := some "Function.comp" }
+  mkBuiltinNot "Not" "¬" "\\neg" "prefix" 40,
+  mkBuiltinNot "And" "∧" "\\land" "infix" 35,
+  mkBuiltinNot "Or" "∨" "\\lor" "infix" 30,
+  mkBuiltinNot "Iff" "↔" "\\iff" "infix" 20,
+  mkBuiltinNot "Imp" "→" "\\Rightarrow" "infix" 25 none,
+  mkBuiltinNot "Ne" "≠" "\\neq" "infix" 50,
+  mkBuiltinNot "LE.le" "≤" "\\le" "infix" 50,
+  mkBuiltinNot "GE.ge" "≥" "\\ge" "infix" 50,
+  mkBuiltinNot "Forall" "∀" "\\forall" "prefix" 10 none,
+  mkBuiltinNot "Exists" "∃" "\\exists" "prefix" 10,
+  mkBuiltinNot "Membership.mem" "∈" "\\in" "infix" 50,
+  mkBuiltinNot "NotMem" "∉" "\\notin" "infix" 50 none,
+  mkBuiltinNot "HasSubset.Subset" "⊆" "\\subseteq" "infix" 50,
+  mkBuiltinNot "Inter.inter" "∩" "\\cap" "infix" 70,
+  mkBuiltinNot "Union.union" "∪" "\\cup" "infix" 65,
+  mkBuiltinNot "EmptyCollection.emptyCollection" "∅" "\\emptyset" "constant" 100,
+  mkBuiltinNot "SDiff.sdiff" "\\" "\\setminus" "infix" 70,
+  mkBuiltinNot "Prod" "×" "\\times" "infix" 35,
+  mkBuiltinNot "Function.comp" "∘" "\\circ" "infix" 90
 ]
 
 /-- Collect all active notations for `DocumentInspection.notations` (built-in Lean logic +
-registered `notationRegistryExt` entries, with explicit `@[distill_latex]` overrides taking precedence). -/
-def collectAllNotations (env : Environment) (extra : Array NotationEntry := #[]) : Array NotationEntry := Id.run do
+registered `notationRegistryExt` entries, with explicit `@[distill_latex]` overrides taking
+precedence). -/
+def collectAllNotations
+    (env : Environment) (extra : Array NotationEntry := #[]) : Array NotationEntry := Id.run do
   let st := notationRegistryExt.getState env
   let mut bySym : Std.HashMap String NotationEntry := {}
   for e in builtinLogicNotations do
@@ -379,7 +418,8 @@ def collectAllNotations (env : Environment) (extra : Array NotationEntry := #[])
   for e in extra do
     if !e.symbol.isEmpty then
       let ov? := st.latexOverride[e.declName.toName]?
-      let e' := match ov? with
+      let e' :=
+        match ov? with
         | some tpl => { e with latex := tpl, isTemplate := hasTemplatePlaceholder tpl }
         | none => e
       bySym := bySym.insert e'.symbol e'
@@ -387,7 +427,8 @@ def collectAllNotations (env : Environment) (extra : Array NotationEntry := #[])
     for e in entries do
       if !e.symbol.isEmpty then
         bySym := bySym.insert e.symbol e
-  -- Also include any decl-only template overrides (e.g. `@[distill_latex "\overline{#1}"]` on a named function)
+  -- Also include any decl-only template overrides (e.g. `@[distill_latex "\overline{#1}"]`
+  -- on a named function).
   let mut out : Array NotationEntry := bySym.toList.toArray.map (·.2)
   for (_, entries) in st.byDecl.toList do
     for e in entries do
@@ -474,10 +515,11 @@ initialize registerBuiltinAttribute {
     | _ => throwError "invalid @[distill_unfold] attribute syntax"
 }
 
-
 initialize registerBuiltinAttribute {
   name := `distillLatexAttr
-  descr := "Register an explicit LaTeX template (e.g. `#1 \\cap #2`, `\\overline{#1}`) for a Distill definition."
+  descr :=
+    "Register an explicit LaTeX template (e.g. `#1 \\cap #2`, `\\overline{#1}`) " ++
+    "for a Distill definition."
   add := fun declName stx _kind => do
     match stx with
     | `(attr| distill_latex $s:str) =>
@@ -487,7 +529,8 @@ initialize registerBuiltinAttribute {
 
 initialize registerBuiltinAttribute {
   name := `distillNotationAttr
-  descr := "Register a notation symbol (and optional explicit LaTeX template) for a Distill definition."
+  descr :=
+    "Register a notation symbol (and optional explicit LaTeX template) for a Distill definition."
   add := fun declName stx _kind => do
     match stx with
     | `(attr| distill_notation $sym:str, $tpl:str) =>
@@ -504,12 +547,16 @@ private def escapeLatexIdent (s : String) : String :=
   let cs := s.toList
   let fallback :=
     let esc := s.replace "_" "\\_"
-    let isAsciiIdent := s.length > 1 && cs.all (fun ch => ch.isAlphanum || ch == '_' || ch == '.' || ch == '\'')
+    let isAsciiIdent :=
+      s.length > 1 && cs.all (fun ch => ch.isAlphanum || ch == '_' || ch == '.' || ch == '\'')
     if isAsciiIdent then s!"\\mathrm\{{esc}}" else esc
   match cs with
   | c :: rest =>
     if c.isAlpha && !rest.isEmpty then
-      let body := match rest with | '_' :: r => r | r => r
+      let body :=
+        match rest with
+        | '_' :: r => r
+        | r => r
       let digits := body.takeWhile (·.isDigit)
       let primes := body.drop digits.length
       if !digits.isEmpty && primes.all (· == '\'') then
@@ -527,7 +574,8 @@ private def applyLatexTemplate (tpl : String) (a1 : String) (a2 : String := "") 
     | [] => acc
   go tpl.toList ""
 
-private def findNotationForConst (notations : Array NotationEntry) (c : Name) : Option NotationEntry :=
+private def findNotationForConst
+    (notations : Array NotationEntry) (c : Name) : Option NotationEntry :=
   let s := toString c
   notations.find? (fun n => n.declName == s || n.headConst? == some s)
 
@@ -575,9 +623,10 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
       return escapeLatexIdent (toString short)
     | .forallE n ty body _ =>
       let isP ← try isProp ty catch _ => pure false
-      let bodyIsP ← try
-        withLocalDeclD n ty fun fv => isProp (body.instantiate1 fv)
-      catch _ => pure false
+      let bodyIsP ←
+        try
+          withLocalDeclD n ty fun fv => isProp (body.instantiate1 fv)
+        catch _ => pure false
       if !body.hasLooseBVar 0 then
         if isP && bodyIsP then
           if body.isConstOf `False then
@@ -636,24 +685,28 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
           return wrapPrec s!"{x} \\in {s}" 50 outerPrec
         if c == ``EmptyCollection.emptyCollection then
           return "\\emptyset"
-        if args.size >= 2 && (env.find? c |>.map (fun ci => ci matches .ctorInfo _) |>.getD false) then
+        let isCtor := (env.find? c |>.map (fun ci => ci matches .ctorInfo _) |>.getD false)
+        if args.size >= 2 && isCtor then
           if let .lam n ty body _ := args[args.size - 1]!.consumeMData then
-            let hasMem ← try
-              let _ ← synthInstance (← mkAppOptM ``Membership #[some ty, some (← inferType e)])
-              pure true
-            catch _ => pure false
+            let hasMem ←
+              try
+                let memApp ← mkAppOptM ``Membership #[some ty, some (← inferType e)]
+                let _ ← synthInstance memApp
+                pure true
+              catch _ => pure false
             if hasMem then
               let vName := escapeLatexIdent (toString n.eraseMacroScopes)
               return ← withLocalDeclD n ty fun fv => do
                 let b ← go (body.instantiate1 fv) 0
                 return s!"\\\{{vName} \\mid {b}\\}"
-        -- Check notation registry (handles custom templates, Sets.lean, user defs, typeclass heads)
+        -- Check notation registry (custom templates, Sets.lean, user defs, typeclass heads)
         if let some entry := findNotationForConst notations c then
           let exArgs ← try explicitArgsOf fn args catch _ => pure args
           if entry.fixity == "constant" then
             return entry.latex
           if entry.isTemplate || entry.latex.contains '#' then
-            if entry.latex.contains '#' && exArgs.size >= 2 && (entry.latex.splitOn "#2").length > 1 then
+            let hasArg2 := (entry.latex.splitOn "#2").length > 1
+            if entry.latex.contains '#' && exArgs.size >= 2 && hasArg2 then
               let a1 ← go exArgs[exArgs.size - 2]! entry.precedence
               let a2 ← go exArgs[exArgs.size - 1]! (entry.precedence + 1)
               return wrapPrec (applyLatexTemplate entry.latex a1 a2) entry.precedence outerPrec

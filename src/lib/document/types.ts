@@ -4,7 +4,8 @@ export type StepLanguage = 'english' | 'lean';
 export type StepOrigin = 'authored' | 'generated';
 
 /** Single authoritative verification status per step, taken from Lean. */
-export type StepStatus = 'verified' | 'verified_given_admitted' | 'admitted' | 'unresolved' | 'pending' | 'error';
+export type StepStatus =
+	'verified' | 'verified_given_admitted' | 'admitted' | 'unresolved' | 'pending' | 'error';
 
 /** Unified proof step node: authored steps, remarks, sections, and generated details. */
 export interface StepNode {
@@ -109,7 +110,14 @@ export type BlockOp =
 	| { op: 'replace_prose'; blockId: string; lines: string[] }
 	| { op: 'replace_prelude'; blockId: string; rawLines: string[] }
 	| { op: 'replace_decl_header'; blockId: string; language: StepLanguage; rawHeaderLines: string[] }
-	| { op: 'replace_steps'; blockId: string; startIdx: number; deleteCount: number; steps: StepNode[]; trailingPrelude?: string[] }
+	| {
+			op: 'replace_steps';
+			blockId: string;
+			startIdx: number;
+			deleteCount: number;
+			steps: StepNode[];
+			trailingPrelude?: string[];
+	  }
 	| { op: 'insert_steps'; blockId: string; index: number; steps: StepNode[] }
 	| { op: 'delete_steps'; blockId: string; startIdx: number; deleteCount: number }
 	| { op: 'replace_remark'; blockId: string; stepId: string; rawLines: string[] }
@@ -128,6 +136,7 @@ export interface BlockHistory {
 let nextUid = 1;
 export const makeBlockId = (prefix = 'b'): string => `${prefix}_${nextUid++}`;
 
+/** Return the leading spaces/tabs prefix of a single line. */
 export function leadingWhitespace(line: string): string {
 	let i = 0;
 	while (i < line.length && (line[i] === ' ' || line[i] === '\t')) i++;
@@ -148,9 +157,15 @@ export const cloneStepNode = (s: StepNode): StepNode => ({
 	hybridSpan: s.hybridSpan ? { ...s.hybridSpan } : undefined
 });
 
+/** Deep-clone a document block (including theorem step trees and nested children). */
 export function cloneBlock(b: DocBlock): DocBlock {
 	if (b.kind === 'prelude' || b.kind === 'remark') return { ...b, rawLines: [...b.rawLines] };
-	if (b.kind === 'prose') return { ...b, lines: [...b.lines], rawLeanLines: b.rawLeanLines ? [...b.rawLeanLines] : undefined };
+	if (b.kind === 'prose')
+		return {
+			...b,
+			lines: [...b.lines],
+			rawLeanLines: b.rawLeanLines ? [...b.rawLeanLines] : undefined
+		};
 	return {
 		...b,
 		rawHeaderLines: [...b.rawHeaderLines],
@@ -175,12 +190,14 @@ export const createBlockHistory = (initial: BlockDocument): BlockHistory => ({
 	future: []
 });
 
+/** Record a new document snapshot onto the undo stack and clear the redo stack. */
 export function pushBlockHistory(history: BlockHistory, next: BlockDocument): BlockHistory {
 	const past = [...history.past, cloneBlockDocument(history.present)];
 	if (past.length > 200) past.shift();
 	return { past, present: cloneBlockDocument(next), future: [] };
 }
 
+/** Step one snapshot backward in block history, or return `null` if at the oldest state. */
 export function undoBlockHistory(history: BlockHistory): BlockHistory | null {
 	if (history.past.length === 0) return null;
 	return {
@@ -190,6 +207,7 @@ export function undoBlockHistory(history: BlockHistory): BlockHistory | null {
 	};
 }
 
+/** Step one snapshot forward in block history, or return `null` if redo is empty. */
 export function redoBlockHistory(history: BlockHistory): BlockHistory | null {
 	if (history.future.length === 0) return null;
 	return {
@@ -199,6 +217,7 @@ export function redoBlockHistory(history: BlockHistory): BlockHistory | null {
 	};
 }
 
+/** Depth-first lookup of a `StepNode` by stable `id` across a step tree. */
 export function findStepNode(nodes: StepNode[], id: string): StepNode | undefined {
 	for (const n of nodes) {
 		if (n.id === id) return n;

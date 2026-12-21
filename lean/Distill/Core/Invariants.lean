@@ -15,16 +15,19 @@ with no `sorry`, no open gaps, and no disallowed axioms. -/
 theorem VerificationSummary.fromCheck_verified_iff
     (stmtOk proofOk hasSorry hasGaps hasDisallowedAxiom : Bool)
     (disallowed skipped : Array String) :
-    (VerificationSummary.fromCheck stmtOk proofOk hasSorry hasGaps hasDisallowedAxiom disallowed skipped).status = .verified ↔
-      stmtOk = true ∧ proofOk = true ∧ hasSorry = false ∧ hasGaps = false ∧ hasDisallowedAxiom = false := by
-  cases stmtOk <;> cases proofOk <;> cases hasSorry <;> cases hasGaps <;> cases hasDisallowedAxiom <;>
-    simp [VerificationSummary.fromCheck]
+    (VerificationSummary.fromCheck
+        stmtOk proofOk hasSorry hasGaps hasDisallowedAxiom disallowed skipped).status = .verified ↔
+      stmtOk = true ∧ proofOk = true ∧ hasSorry = false ∧ hasGaps = false ∧
+        hasDisallowedAxiom = false := by
+  cases stmtOk <;> cases proofOk <;> cases hasSorry <;> cases hasGaps <;>
+    cases hasDisallowedAxiom <;> simp [VerificationSummary.fromCheck]
 
 /-- Any proof containing `sorry` can never be marked `verified`. -/
 theorem VerificationSummary.fromCheck_sorry_not_verified
     (stmtOk proofOk hasGaps hasDisallowedAxiom : Bool)
     (disallowed skipped : Array String) :
-    (VerificationSummary.fromCheck stmtOk proofOk true hasGaps hasDisallowedAxiom disallowed skipped).status ≠ .verified := by
+    (VerificationSummary.fromCheck
+        stmtOk proofOk true hasGaps hasDisallowedAxiom disallowed skipped).status ≠ .verified := by
   cases stmtOk <;> cases proofOk <;> cases hasGaps <;> cases hasDisallowedAxiom <;>
     simp [VerificationSummary.fromCheck]
 
@@ -32,15 +35,18 @@ theorem VerificationSummary.fromCheck_sorry_not_verified
 theorem VerificationSummary.fromCheck_gaps_not_verified
     (stmtOk proofOk hasSorry hasDisallowedAxiom : Bool)
     (disallowed skipped : Array String) :
-    (VerificationSummary.fromCheck stmtOk proofOk hasSorry true hasDisallowedAxiom disallowed skipped).status ≠ .verified := by
+    (VerificationSummary.fromCheck
+        stmtOk proofOk hasSorry true hasDisallowedAxiom disallowed skipped).status ≠ .verified := by
   cases stmtOk <;> cases proofOk <;> cases hasSorry <;> cases hasDisallowedAxiom <;>
     simp [VerificationSummary.fromCheck]
 
-/-- Any proof depending (directly or transitively) on a disallowed axiom can never be marked `verified`. -/
+/-- Any proof depending (directly or transitively) on a disallowed axiom can never be marked
+`verified`. -/
 theorem VerificationSummary.fromCheck_disallowed_axiom_not_verified
     (stmtOk proofOk hasSorry hasGaps : Bool)
     (disallowed skipped : Array String) :
-    (VerificationSummary.fromCheck stmtOk proofOk hasSorry hasGaps true disallowed skipped).status ≠ .verified := by
+    (VerificationSummary.fromCheck
+        stmtOk proofOk hasSorry hasGaps true disallowed skipped).status ≠ .verified := by
   cases stmtOk <;> cases proofOk <;> cases hasSorry <;> cases hasGaps <;>
     simp [VerificationSummary.fromCheck]
 
@@ -58,7 +64,8 @@ theorem makeDocumentId_decl_ne_step (d1 d2 : String) (p : List Nat) (hp : p ≠ 
   | cons hd tl =>
     intro h
     have hchars := congrArg String.toList h
-    simp [makeDocumentId, String.toList_append] at hchars; cases hchars
+    simp [makeDocumentId, String.toList_append] at hchars
+    cases hchars
 
 /-- `computeAnchorHash` is deterministic and always starts with `'a'` (non-empty). -/
 theorem computeAnchorHash_nonempty (k r g : String) :

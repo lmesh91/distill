@@ -16,8 +16,12 @@ namespace Distill.English
 
 open Lean Meta Elab Command Distill.Core
 
+/-- Extract the space-joined title phrase from a null-node of `distill_title_word` children. -/
 private def extractTitlePhrase (stx : Syntax) : String :=
-  String.intercalate " " (stx.getArgs.toList.map (fun w => (w.reprint.getD "").trimAscii.toString) |>.filter (!·.isEmpty))
+  let words := stx.getArgs.toList
+    |>.map (fun w => (w.reprint.getD "").trimAscii.toString)
+    |>.filter (!·.isEmpty)
+  String.intercalate " " words
 
 /-- Convert an English title (`subset property of intersection`) into a valid Lean identifier. -/
 def titleToDeclName (title : String) (preserveSingleCase : Bool := false) : Name :=
@@ -28,38 +32,65 @@ def titleToDeclName (title : String) (preserveSingleCase : Bool := false) : Name
       (single.splitOn ".").foldl (init := Name.anonymous) fun acc seg =>
         if seg.isEmpty then acc else Name.str acc seg
     else if preserveSingleCase then
-      let clean := String.ofList (single.toList.filter fun c => c.isAlphanum || c == '_' || c == '\'')
+      let chars := single.toList.filter fun c => c.isAlphanum || c == '_' || c == '\''
+      let clean := String.ofList chars
       Name.mkSimple (if clean.isEmpty then "distill_decl" else clean)
     else
-      let clean := String.ofList (single.toLower.toList.filter fun c => c.isAlphanum || c == '_')
+      let chars := single.toLower.toList.filter fun c => c.isAlphanum || c == '_'
+      let clean := String.ofList chars
       Name.mkSimple (if clean.isEmpty then "distill_thm" else clean)
   | _ =>
-    let slug := String.intercalate "_" (words.map (fun w => String.ofList (w.toLower.toList.filter fun c => c.isAlphanum || c == '_')) |>.filter (!·.isEmpty))
+    let parts := words
+      |>.map (fun w => String.ofList (w.toLower.toList.filter fun c => c.isAlphanum || c == '_'))
+      |>.filter (!·.isEmpty)
+    let slug := String.intercalate "_" parts
     Name.mkSimple (if slug.isEmpty then "distill_thm" else slug)
 
+/-- Elaborate a statement-position `distill_prop` into a Lean `term` without auto-generalizing
+unbound variables (statement binders are declared explicitly by `Let ... be ...`). -/
 def stmtPropToTerm (p : Syntax) : CommandElabM (TSyntax `term) :=
   liftTermElabM (distillPropToTerm p #[] (autoGeneralize := false))
 
+/-- Extract a short alphanumeric tag (≤ 2 chars for atomic identifiers, ≤ 4 chars for binary
+relations) from a proposition syntax node to derive readable hypothesis names (e.g. `C ⊆ A` →
+`hCA`, `x ∈ A` → `hxA`). -/
 private partial def shortSyntaxTag? : Syntax → Option String
-  | .ident _ _ val _ => let s := val.eraseMacroScopes.toString; if !s.isEmpty && s.length <= 2 && s.toList.all Char.isAlphanum then some s else none
+  | .ident _ _ val _ =>
+    let s := val.eraseMacroScopes.toString
+    if !s.isEmpty && s.length <= 2 && s.toList.all Char.isAlphanum then some s else none
   | .node _ _ #[a] => shortSyntaxTag? a
   | .node _ _ #[.atom _ "(", inner, .atom _ ")"] => shortSyntaxTag? inner
-  | .node _ _ #[lhs, .atom _ _, rhs] => match shortSyntaxTag? lhs, shortSyntaxTag? rhs with | some a, some b => if (a ++ b).length <= 4 then some (a ++ b) else none | _, _ => none
+  | .node _ _ #[lhs, .atom _ _, rhs] =>
+    match shortSyntaxTag? lhs, shortSyntaxTag? rhs with
+    | some a, some b => if (a ++ b).length <= 4 then some (a ++ b) else none
+    | _, _ => none
   | _ => none
 
+/-- Derive a descriptive base hypothesis name from a `Suppose ...` fact syntax node. -/
 private partial def deriveHypBaseFromSyntax : Syntax → String
   | .node _ _ #[a] => deriveHypBaseFromSyntax a
   | .node _ _ #[.atom _ "(", inner, .atom _ ")"] => deriveHypBaseFromSyntax inner
-  | .node _ _ #[lhs, .atom _ _, rhs] => match shortSyntaxTag? lhs, shortSyntaxTag? rhs with | some a, some b => s!"h{a}{b}" | some a, none => s!"h{a}" | _, _ => "h"
-  | .node _ _ #[.atom _ "¬", inner] => (shortSyntaxTag? inner).map (s!"hn{·}") |>.getD "h"
-  | stx => (shortSyntaxTag? stx).map (s!"h{·}") |>.getD "h"
+  | .node _ _ #[lhs, .atom _ _, rhs] =>
+    match shortSyntaxTag? lhs, shortSyntaxTag? rhs with
+    | some a, some b => s!"h{a}{b}"
+    | some a, none => s!"h{a}"
+    | _, _ => "h"
+  | .node _ _ #[.atom _ "¬", inner] =>
+    (shortSyntaxTag? inner).map (s!"hn{·}") |>.getD "h"
+  | stx =>
+    (shortSyntaxTag? stx).map (s!"h{·}") |>.getD "h"
 
+/-- Pick a hypothesis name not already present in `used`, appending a numeric suffix on clash. -/
 private def freshHypName (base : String) (used : Array Name) : Name := Id.run do
   let n0 := Name.mkSimple base
   if base != "h" && !used.contains n0 then return n0
-  let mut idx := 1; while used.contains (Name.mkSimple s!"{base}{idx}") do idx := idx + 1
+  let mut idx := 1
+  while used.contains (Name.mkSimple s!"{base}{idx}") do
+    idx := idx + 1
   return Name.mkSimple s!"{base}{idx}"
 
+/-- Lower the `Let ...` / `Suppose ...` / `Then ...` statement lines of a `distill` declaration
+into Lean bracketed binders (merging variables that share a type) and an optional conclusion. -/
 private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Bool := false) :
     CommandElabM (Array (TSyntax `Lean.Parser.Term.bracketedBinder) × Option (TSyntax `term)) := do
   let env ← getEnv
@@ -68,14 +99,18 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
   let mut conclusion? : Option (TSyntax `term) := none
   let mut usedNames : Array Name := #[]
   let rec countLeadingTypeParams : Expr → Nat
-    | .forallE _ dom body _ => if dom.isSort && !dom.isProp then 1 + countLeadingTypeParams body else 0
+    | .forallE _ dom body _ =>
+      if dom.isSort && !dom.isProp then 1 + countLeadingTypeParams body else 0
     | _ => 0
   let typeParamArity (declName : Name) : Nat :=
-    match env.find? declName with | some info => countLeadingTypeParams info.type | none => 0
+    match env.find? declName with
+    | some info => countLeadingTypeParams info.type
+    | none => 0
   for line in lines do
     if line.isOfKind ``dsLetType then
       let nounStr := extractTitlePhrase line[4]
-      if nounStr.toLower == "element" || nounStr.toLower == "elements" then needsElemType := true
+      if nounStr.toLower == "element" || nounStr.toLower == "elements" then
+        needsElemType := true
       else if let some entry := findByPhrase? env nounStr then
         if typeParamArity entry.declName >= 1 then needsElemType := true
   if needsElemType then
@@ -90,7 +125,10 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
       let nounLow := nounStr.toLower
       if nounLow == "element" || nounLow == "elements" then
         let alphaId := mkIdent `α
-        binders := binders.push (← if explicitBinders then `(bracketedBinder| ($ids* : $alphaId)) else `(bracketedBinder| {$ids* : $alphaId}))
+        let b ←
+          if explicitBinders then `(bracketedBinder| ($ids* : $alphaId))
+          else `(bracketedBinder| {$ids* : $alphaId})
+        binders := binders.push b
         continue
       if nounLow == "natural number" || nounLow == "natural numbers" then
         binders := binders.push (← `(bracketedBinder| ($ids* : Nat)))
@@ -102,16 +140,21 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
         binders := binders.push (← `(bracketedBinder| ($ids* : Prop)))
         continue
       let some entry := findByPhrase? env nounStr
-        | throwErrorAt line[4] "unknown mathematical object type '{nounStr}' (register with @[distill_name])"
+        | throwErrorAt line[4]
+            "unknown mathematical object type '{nounStr}' (register with @[distill_name])"
       let arity := typeParamArity entry.declName
       let tyTerm : TSyntax `term ←
-        if arity == 0 then `($(mkIdent entry.declName))
+        if arity == 0 then
+          `($(mkIdent entry.declName))
         else
           let alphaId := mkIdent `α
           let mut t : TSyntax `term ← `($(mkIdent entry.declName) $alphaId)
           for _ in [1:arity] do t ← `($t _)
           pure t
-      binders := binders.push (← if explicitBinders then `(bracketedBinder| ($ids* : $tyTerm)) else `(bracketedBinder| {$ids* : $tyTerm}))
+      let b ←
+        if explicitBinders then `(bracketedBinder| ($ids* : $tyTerm))
+        else `(bracketedBinder| {$ids* : $tyTerm})
+      binders := binders.push b
     else if line.isOfKind ``dsLetTyped then
       let ids := extractVarList line[1]
       for id in ids do usedNames := usedNames.push id.getId
@@ -126,44 +169,70 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
         binders := binders.push (← `(bracketedBinder| ($hId : $itemTerm)))
     else if line.isOfKind ``dsThen then
       conclusion? := some (← stmtPropToTerm line[1])
-    else throwErrorAt line "unsupported statement line in `distill` declaration"
+    else
+      throwErrorAt line "unsupported statement line in `distill` declaration"
   return (binders, conclusion?)
 
+/-- Lower statement lines for a theorem/lemma/example, requiring a `Then ... .` conclusion. -/
 private def lowerStatementLines (lines : Array Syntax) :
     CommandElabM (Array (TSyntax `Lean.Parser.Term.bracketedBinder) × TSyntax `term) := do
   let (binders, concl?) ← lowerStatementLinesOpt lines
-  let some concl := concl? | throwError "`distill` theorem/lemma/example is missing a conclusion (`Then ... .`)"
+  let some concl := concl?
+    | throwError "`distill` theorem/lemma/example is missing a conclusion (`Then ... .`)"
   return (binders, concl)
 
 private def mkRpcSpan? (fm : FileMap) (startStx endStx : Syntax) : Option RpcSpan := do
   let s ← startStx.getPos? (canonicalOnly := true)
   let e ← endStx.getTailPos? (canonicalOnly := true)
   let (sp, ep) := (fm.toPosition s, fm.toPosition e)
-  return { startLine := sp.line - 1, startChar := sp.column, endLine := ep.line - 1, endChar := ep.column }
+  return {
+    startLine := sp.line - 1
+    startChar := sp.column
+    endLine := ep.line - 1
+    endChar := ep.column
+  }
 
+/-- Parse and elaborate a generated Lean command string, attributing parse errors to `stx`. -/
 private def elabCommandString (stx : Syntax) (src : String) : CommandElabM Unit := do
   match Parser.runParserCategory (← getEnv) `command src with
   | .error err => throwErrorAt stx "failed to elaborate generated Lean command `{src}`: {err}"
   | .ok cmdStx => elabCommand cmdStx
 
-private def elabNotationClauses (shortName fullName : Name) (clauses : Array Syntax) : CommandElabM (Array String) := do
+/-- Elaborate inline notation and LaTeX clauses attached to a `distill def`/`structure`/`inductive`
+declaration, registering them in `notationRegistryExt` and returning the corresponding Lean
+notation/attribute lines for the Lean view. -/
+private def elabNotationClauses
+    (shortName fullName : Name) (clauses : Array Syntax) : CommandElabM (Array String) := do
   let mut leanLines : Array String := #[]
-  let emit (cl : Syntax) (sym fixity cmdSrc : String) (prec : Nat) (latex? : Option String) (acc : Array String) : CommandElabM (Array String) := do
+  let emit (cl : Syntax) (sym fixity cmdSrc : String) (prec : Nat)
+      (latex? : Option String) (acc : Array String) : CommandElabM (Array String) := do
     elabCommandString cl cmdSrc
     liftCoreM (registerDistillNotation fullName sym latex? fixity prec (some fullName))
     let acc := acc.push (cmdSrc.replace fullName.toString shortName.toString)
     return match latex? with
-      | some tpl => acc.push s!"attribute [distill_latex \"{tpl.replace "\\" "\\\\"}\"] {shortName}"
+      | some tpl =>
+        let escTpl := tpl.replace "\\" "\\\\"
+        acc.push s!"attribute [distill_latex \"{escTpl}\"] {shortName}"
       | none => acc
   for cl in clauses do
     if cl.isOfKind ``dncInfix then
       let sym := (⟨cl[1]⟩ : TSyntax `str).getString.trimAscii.toString
-      let defaultPrec := if ["∈","∉","⊆","⊂","≤","≥","∣"].contains sym then 50 else if ["∩","*","×","\\"].contains sym then 70 else 65
-      let prec := if cl[2].getNumArgs > 0 then (cl[2][2].isNatLit?).getD defaultPrec else defaultPrec
-      let latex? := if cl[3].getNumArgs > 0 then some (⟨cl[3][2]⟩ : TSyntax `str).getString else none
+      let defaultPrec :=
+        if ["∈", "∉", "⊆", "⊂", "≤", "≥", "∣"].contains sym then 50
+        else if ["∩", "*", "×", "\\"].contains sym then 70
+        else 65
+      let prec :=
+        if cl[2].getNumArgs > 0 then (cl[2][2].isNatLit?).getD defaultPrec else defaultPrec
+      let latex? :=
+        if cl[3].getNumArgs > 0 then some (⟨cl[3][2]⟩ : TSyntax `str).getString else none
       let escSym := sym.replace "\\" "\\\\"
-      let expArity : Nat := match (← getEnv).find? fullName with
-        | some ci => let rec go : Expr → Nat | .forallE _ _ b bi => (if bi.isExplicit then 1 else 0) + go b | _ => 0; go ci.type
+      let expArity : Nat :=
+        match (← getEnv).find? fullName with
+        | some ci =>
+          let rec go : Expr → Nat
+            | .forallE _ _ b bi => (if bi.isExplicit then 1 else 0) + go b
+            | _ => 0
+          go ci.type
         | none => 2
       let (cmdSrc, fixity) :=
         if expArity == 0 then (s!"notation \"{escSym}\" => {fullName}", "constant")
@@ -173,22 +242,32 @@ private def elabNotationClauses (shortName fullName : Name) (clauses : Array Syn
     else if cl.isOfKind ``dncPrefix || cl.isOfKind ``dncPostfix then
       let isPre := cl.isOfKind ``dncPrefix
       let sym := (⟨cl[2]⟩ : TSyntax `str).getString.trimAscii.toString
-      let prec := if cl[3].getNumArgs > 0 then (cl[3][2].isNatLit?).getD (if isPre then 75 else 85) else (if isPre then 75 else 85)
-      let latex? := if cl[4].getNumArgs > 0 then some (⟨cl[4][2]⟩ : TSyntax `str).getString else none
+      let defPrec := if isPre then 75 else 85
+      let prec := if cl[3].getNumArgs > 0 then (cl[3][2].isNatLit?).getD defPrec else defPrec
+      let latex? :=
+        if cl[4].getNumArgs > 0 then some (⟨cl[4][2]⟩ : TSyntax `str).getString else none
       let kw := if isPre then "prefix" else "postfix"
-      leanLines ← emit cl sym kw s!"{kw}:{prec} \"{sym.replace "\\" "\\\\"}\" => {fullName}" prec latex? leanLines
+      let escSym := sym.replace "\\" "\\\\"
+      leanLines ← emit cl sym kw s!"{kw}:{prec} \"{escSym}\" => {fullName}" prec latex? leanLines
     else if cl.isOfKind ``dncConst then
       let sym := (⟨cl[1]⟩ : TSyntax `str).getString.trimAscii.toString
-      let latex? := if cl[2].getNumArgs > 0 then some (⟨cl[2][2]⟩ : TSyntax `str).getString else none
-      leanLines ← emit cl sym "constant" s!"notation \"{sym.replace "\\" "\\\\"}\" => {fullName}" 100 latex? leanLines
+      let latex? :=
+        if cl[2].getNumArgs > 0 then some (⟨cl[2][2]⟩ : TSyntax `str).getString else none
+      let escSym := sym.replace "\\" "\\\\"
+      let cmdSrc := s!"notation \"{escSym}\" => {fullName}"
+      leanLines ← emit cl sym "constant" cmdSrc 100 latex? leanLines
     else if cl.isOfKind ``dncLatexOnly then
       let ls := (⟨cl[1]⟩ : TSyntax `str).getString
       liftCoreM (registerDistillLatex fullName ls)
-      leanLines := leanLines.push s!"attribute [distill_latex \"{ls.replace "\\" "\\\\"}\"] {shortName}"
+      let escLs := ls.replace "\\" "\\\\"
+      leanLines := leanLines.push s!"attribute [distill_latex \"{escLs}\"] {shortName}"
   return leanLines
 
+/-- Build a `Lean.Parser.Term.byTactic` node carrying `proofKw`'s source info so downstream
+extraction and incremental tactic snapshots see the exact `proof` keyword position. -/
 private def mkByTerm (proofKw tacticSeqStx : Syntax) : TSyntax `term :=
-  ⟨Syntax.node proofKw.getHeadInfo ``Lean.Parser.Term.byTactic #[Syntax.atom proofKw.getHeadInfo "by", tacticSeqStx]⟩
+  let byAtom := Syntax.atom proofKw.getHeadInfo "by"
+  ⟨Syntax.node proofKw.getHeadInfo ``Lean.Parser.Term.byTactic #[byAtom, tacticSeqStx]⟩
 
 /-- Forward Lean's command snapshot bundle (`Command.Context.snap?`) through a synthesized
 declaration command so `elabDeclaration` and `MutualDef.mkTacTask` preserve tactic-level
@@ -227,19 +306,23 @@ private def elabExpandedIncremental (declTag : Name) (cmd : Syntax) : CommandEla
   else
     elabCommand cmd
 
-private def elabDistillTheoremLike (declTag : Name) (stx : Syntax) (role : String) (kind : ConceptKind) : CommandElabM Unit := do
+/-- Shared elaborator for `distill theorem` and `distill lemma`. Emits `DistillDeclMeta`
+custom info, elaborates the lowered Lean theorem incrementally, and registers the title phrase. -/
+private def elabDistillTheoremLike
+    (declTag : Name) (stx : Syntax) (role : String) (kind : ConceptKind) : CommandElabM Unit := do
   let titleWordsNode := stx[2]
   let title := extractTitlePhrase titleWordsNode
   let shortName := titleToDeclName title
   let fullName := (← getCurrNamespace) ++ shortName
-  if let some existing := (nameRegistryExt.getState (← getEnv)).byPhrase[normalizePhrase title]? then
-    throwErrorAt titleWordsNode "duplicate distill_name '{title}': already registered for '{existing.declName}'"
+  let byPhrase := (nameRegistryExt.getState (← getEnv)).byPhrase
+  if let some existing := byPhrase[normalizePhrase title]? then
+    throwErrorAt titleWordsNode
+      "duplicate distill_name '{title}': already registered for '{existing.declName}'"
   let fm ← getFileMap
   if let some hSpan := mkRpcSpan? fm stx stx[4] then
-    pushInfoLeaf (.ofCustomInfo {
-      stx
-      value := Dynamic.mk (DistillDeclMeta.mk fullName .english hSpan (mkRpcSpan? fm stx[5] stx[5]) (some role) none)
-    })
+    let metaVal := DistillDeclMeta.mk
+      fullName .english hSpan (mkRpcSpan? fm stx[5] stx[5]) (some role) none
+    pushInfoLeaf (.ofCustomInfo { stx, value := Dynamic.mk metaVal })
   -- Anchor synthetic header tokens to `stx[0]` (`"distill "`) so edits inside the proof body
   -- do not perturb header `SourceInfo` and invalidate `MutualDef` tactic snapshot reuse.
   let cmd ← withRef stx[0] do
@@ -250,26 +333,34 @@ private def elabDistillTheoremLike (declTag : Name) (stx : Syntax) (role : Strin
   elabExpandedIncremental declTag cmd
   liftCoreM (registerDistillName fullName title (kind? := some kind))
 
-@[command_elab distillTheoremCmd, incremental] def elabDistillTheorem : CommandElab := fun stx =>
+/-- Command elaborator for `distill theorem <title> ... proof ...`. -/
+@[command_elab distillTheoremCmd, incremental]
+def elabDistillTheorem : CommandElab := fun stx =>
   elabDistillTheoremLike ``distillTheoremCmd stx "theorem" .theorem
 
-@[command_elab distillLemmaCmd, incremental] def elabDistillLemma : CommandElab := fun stx =>
+/-- Command elaborator for `distill lemma <title> ... proof ...`. -/
+@[command_elab distillLemmaCmd, incremental]
+def elabDistillLemma : CommandElab := fun stx =>
   elabDistillTheoremLike ``distillLemmaCmd stx "lemma" .lemma_
 
-@[command_elab distillExampleCmd, incremental] def elabDistillExample : CommandElab := fun stx => do
+/-- Command elaborator for `distill example ... proof ...`. -/
+@[command_elab distillExampleCmd, incremental]
+def elabDistillExample : CommandElab := fun stx => do
   let fm ← getFileMap
   if let some hSpan := mkRpcSpan? fm stx stx[3] then
-    pushInfoLeaf (.ofCustomInfo {
-      stx
-      value := Dynamic.mk (DistillDeclMeta.mk `_example .english hSpan (mkRpcSpan? fm stx[4] stx[4]) (some "example") none)
-    })
+    let metaVal := DistillDeclMeta.mk
+      `_example .english hSpan (mkRpcSpan? fm stx[4] stx[4]) (some "example") none
+    pushInfoLeaf (.ofCustomInfo { stx, value := Dynamic.mk metaVal })
   let cmd ← withRef stx[0] do
     let (binders, concl) ← lowerStatementLines stx[2].getArgs
     let byTerm := mkByTerm stx[3] stx[4]
     `(command| example $binders* : $concl := $byTerm)
   elabExpandedIncremental ``distillExampleCmd cmd
 
-@[command_elab distillDefCmd] def elabDistillDef : CommandElab := fun stx => do
+/-- Command elaborator for `distill def <title> ...`, supporting term bodies, `defined as`,
+pattern-matching equations, and inline notation/LaTeX clauses. -/
+@[command_elab distillDefCmd]
+def elabDistillDef : CommandElab := fun stx => do
   let title := extractTitlePhrase stx[2]
   let shortName := titleToDeclName title (preserveSingleCase := true)
   let fullName := (← getCurrNamespace) ++ shortName
@@ -277,12 +368,14 @@ private def elabDistillTheoremLike (declTag : Name) (stx : Syntax) (role : Strin
   let (stmtBinders, _) ← lowerStatementLinesOpt stx[4].getArgs (explicitBinders := true)
   let allBinders := rawBinders ++ stmtBinders
   let notationClauses := stx[5].getArgs ++ stx[7].getArgs ++ stx[9].getArgs
-  let retTy? : Option (TSyntax `term) := if stx[6].getNumArgs >= 2 then some ⟨stx[6][1]⟩ else none
+  let retTy? : Option (TSyntax `term) :=
+    if stx[6].getNumArgs >= 2 then some ⟨stx[6][1]⟩ else none
   let bodyNode := stx[8]
   let declId := mkIdent shortName
   let cmd ←
     if bodyNode.isOfKind ``ddbTerm || bodyNode.isOfKind ``ddbDefinedAs then
-      let rhs : TSyntax `term := ⟨if bodyNode.isOfKind ``ddbTerm then bodyNode[1] else bodyNode[2]⟩
+      let rhsIdx := if bodyNode.isOfKind ``ddbTerm then 1 else 2
+      let rhs : TSyntax `term := ⟨bodyNode[rhsIdx]⟩
       match retTy? with
       | some rt => `(command| def $declId:ident $allBinders* : $rt := $rhs)
       | none => `(command| def $declId:ident $allBinders* := $rhs)
@@ -297,23 +390,27 @@ private def elabDistillTheoremLike (declTag : Name) (stx : Syntax) (role : Strin
       | none => `(command| def $declId:ident $allBinders* $alts:matchAlt*)
     else if bodyNode.isOfKind ``ddbWhere then
       throwErrorAt bodyNode "use `:=` or pattern equations `| pat => rhs` in `distill def` body"
-    else throwErrorAt bodyNode "unsupported `distill def` body"
+    else
+      throwErrorAt bodyNode "unsupported `distill def` body"
   elabCommand cmd
   liftCoreM (registerDistillName fullName title (kind? := some .definition))
   let notLines ← elabNotationClauses shortName fullName notationClauses
   if let some fullSpan := mkRpcSpan? (← getFileMap) stx stx then
     let rawDefStr := (cmd.raw.reprint.getD s!"def {shortName}").trimAscii.toString
-    let leanDefStr := String.intercalate "\n" (rawDefStr.splitOn "\n" |>.map fun ln =>
+    let normLines := rawDefStr.splitOn "\n" |>.map fun ln =>
       let trimmed := ln.trimAsciiStart.toString
       let indent := String.ofList (List.replicate (ln.length - trimmed.length) ' ')
-      indent ++ String.intercalate " " (trimmed.splitOn " " |>.filter (!·.isEmpty)))
-    let leanFull := String.intercalate "\n" ([s!"@[distill_name {title}]", leanDefStr] ++ notLines.toList)
-    pushInfoLeaf (.ofCustomInfo {
-      stx
-      value := Dynamic.mk (DistillDeclMeta.mk fullName .english fullSpan none (some "definition") (some leanFull))
-    })
+      indent ++ String.intercalate " " (trimmed.splitOn " " |>.filter (!·.isEmpty))
+    let leanDefStr := String.intercalate "\n" normLines
+    let leanFull :=
+      String.intercalate "\n" ([s!"@[distill_name {title}]", leanDefStr] ++ notLines.toList)
+    let metaVal := DistillDeclMeta.mk
+      fullName .english fullSpan none (some "definition") (some leanFull)
+    pushInfoLeaf (.ofCustomInfo { stx, value := Dynamic.mk metaVal })
 
-@[command_elab distillStructureCmd] def elabDistillStructure : CommandElab := fun stx => do
+/-- Command elaborator for `distill structure <title> ... where ...`. -/
+@[command_elab distillStructureCmd]
+def elabDistillStructure : CommandElab := fun stx => do
   let title := extractTitlePhrase stx[2]
   let shortName := titleToDeclName title (preserveSingleCase := true)
   let fullName := (← getCurrNamespace) ++ shortName
@@ -321,54 +418,73 @@ private def elabDistillTheoremLike (declTag : Name) (stx : Syntax) (role : Strin
   let (stmtBinders, _) ← lowerStatementLinesOpt stx[4].getArgs (explicitBinders := false)
   let allBinders := rawBinders ++ stmtBinders
   let fieldStrs := stx[7].getArgs.map fun f =>
-    s!"  {(f[0].reprint.getD "").trimAscii.toString} : {(f[2].reprint.getD "").trimAscii.toString}"
-  let binderStr := String.intercalate " " (allBinders.toList.map fun b => (b.raw.reprint.getD "").trimAscii.toString)
-  let hdr := if binderStr.isEmpty then s!"structure {shortName} where" else s!"structure {shortName} {binderStr} where"
+    let lhs := (f[0].reprint.getD "").trimAscii.toString
+    let rhs := (f[2].reprint.getD "").trimAscii.toString
+    s!"  {lhs} : {rhs}"
+  let binderParts := allBinders.toList.map fun b => (b.raw.reprint.getD "").trimAscii.toString
+  let binderStr := String.intercalate " " binderParts
+  let hdr :=
+    if binderStr.isEmpty then s!"structure {shortName} where"
+    else s!"structure {shortName} {binderStr} where"
   let src := hdr ++ "\n" ++ String.intercalate "\n" fieldStrs.toList
   elabCommandString stx src
   liftCoreM (registerDistillName fullName title (kind? := some .structure_))
   let notLines ← elabNotationClauses shortName fullName stx[5].getArgs
   if let some fullSpan := mkRpcSpan? (← getFileMap) stx stx then
-    let leanFull := String.intercalate "\n" ([s!"@[distill_name {title}]", src] ++ notLines.toList)
-    pushInfoLeaf (.ofCustomInfo {
-      stx
-      value := Dynamic.mk (DistillDeclMeta.mk fullName .english fullSpan none (some "structure") (some leanFull))
-    })
+    let leanFull :=
+      String.intercalate "\n" ([s!"@[distill_name {title}]", src] ++ notLines.toList)
+    let metaVal := DistillDeclMeta.mk
+      fullName .english fullSpan none (some "structure") (some leanFull)
+    pushInfoLeaf (.ofCustomInfo { stx, value := Dynamic.mk metaVal })
 
-@[command_elab distillInductiveCmd] def elabDistillInductive : CommandElab := fun stx => do
+/-- Command elaborator for `distill inductive <title> ... where ...`. -/
+@[command_elab distillInductiveCmd]
+def elabDistillInductive : CommandElab := fun stx => do
   let title := extractTitlePhrase stx[2]
   let shortName := titleToDeclName title (preserveSingleCase := true)
   let fullName := (← getCurrNamespace) ++ shortName
   let rawBinders : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := stx[3].getArgs.map (⟨·⟩)
   let (stmtBinders, _) ← lowerStatementLinesOpt stx[4].getArgs (explicitBinders := false)
   let allBinders := rawBinders ++ stmtBinders
-  let binderStr := String.intercalate " " (allBinders.toList.map fun b => (b.raw.reprint.getD "").trimAscii.toString)
-  let retStr := if stx[5].getNumArgs >= 2 then s!" : {(stx[5][1].reprint.getD "").trimAscii.toString}" else ""
+  let binderParts := allBinders.toList.map fun b => (b.raw.reprint.getD "").trimAscii.toString
+  let binderStr := String.intercalate " " binderParts
+  let retStr :=
+    if stx[5].getNumArgs >= 2 then s!" : {(stx[5][1].reprint.getD "").trimAscii.toString}"
+    else ""
   let mut ctorStrs : Array String := #[]
   let mut ctorNotations : Array (Name × Array Syntax) := #[]
   for c in stx[7].getArgs do
     if c.isOfKind ``dcdCtor then
       let ctorName := c[1].getId
-      let bParts := c[2].getArgs.toList.map (fun b => (b.reprint.getD "").trimAscii.toString) |>.filter (!·.isEmpty)
-      let cRet := if c[3].getNumArgs >= 2 then s!" : {(c[3][1].reprint.getD "").trimAscii.toString}" else ""
+      let bParts := c[2].getArgs.toList
+        |>.map (fun b => (b.reprint.getD "").trimAscii.toString)
+        |>.filter (!·.isEmpty)
+      let cRet :=
+        if c[3].getNumArgs >= 2 then s!" : {(c[3][1].reprint.getD "").trimAscii.toString}"
+        else ""
       let bStr := if bParts.isEmpty then "" else " " ++ String.intercalate " " bParts
       ctorStrs := ctorStrs.push s!"  | {ctorName}{bStr}{cRet}"
-      if !c[4].getArgs.isEmpty then ctorNotations := ctorNotations.push (ctorName, c[4].getArgs)
+      if !c[4].getArgs.isEmpty then
+        ctorNotations := ctorNotations.push (ctorName, c[4].getArgs)
     else
       let s := (c.reprint.getD "").trimAscii.toString
       if !s.isEmpty then ctorStrs := ctorStrs.push s!"  {s}"
-  let hdr := if binderStr.isEmpty then s!"inductive {shortName}{retStr} where" else s!"inductive {shortName} {binderStr}{retStr} where"
+  let hdr :=
+    if binderStr.isEmpty then s!"inductive {shortName}{retStr} where"
+    else s!"inductive {shortName} {binderStr}{retStr} where"
   let src := hdr ++ "\n" ++ String.intercalate "\n" ctorStrs.toList
   elabCommandString stx src
   liftCoreM (registerDistillName fullName title (kind? := some .inductive_))
   let mut notLines : Array String := #[]
   for (ctorName, clauses) in ctorNotations do
-    notLines := notLines ++ (← elabNotationClauses (shortName ++ ctorName) (fullName ++ ctorName) clauses)
+    let cn := shortName ++ ctorName
+    let fn := fullName ++ ctorName
+    notLines := notLines ++ (← elabNotationClauses cn fn clauses)
   if let some fullSpan := mkRpcSpan? (← getFileMap) stx stx then
-    let leanFull := String.intercalate "\n" ([s!"@[distill_name {title}]", src] ++ notLines.toList)
-    pushInfoLeaf (.ofCustomInfo {
-      stx
-      value := Dynamic.mk (DistillDeclMeta.mk fullName .english fullSpan none (some "inductive") (some leanFull))
-    })
+    let leanFull :=
+      String.intercalate "\n" ([s!"@[distill_name {title}]", src] ++ notLines.toList)
+    let metaVal := DistillDeclMeta.mk
+      fullName .english fullSpan none (some "inductive") (some leanFull)
+    pushInfoLeaf (.ofCustomInfo { stx, value := Dynamic.mk metaVal })
 
 end Distill.English
