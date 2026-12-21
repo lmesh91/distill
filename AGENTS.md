@@ -29,7 +29,7 @@ The Constitution takes precedence over implementation plans, architectural prefe
 - `relay/` — Local WebSocket-to-`lake serve` LSP/RPC relay (`relay/server.ts`).
 - `src/` — SvelteKit frontend and server routes.
   - `src/lib/lean/` — Lean LSP/RPC client, CodeMirror language/Unicode/diagnostic/semantic-highlight extensions.
-  - `src/lib/components/` — Shared interactive proof UI (`LeanEditor`, `ProofView`, `ProofContext`, `AtomHover`, `RichText`, `LevelLayout`).
+  - `src/lib/components/` — Shared interactive proof UI (`LeanEditor`, `ProofContext`, `AtomHover`, `RichText`, `LevelLayout`).
   - `src/routes/app/levels/[slug]/` — Curriculum level workspace.
   - `src/routes/app/lean/` — Standalone single-file Lean proof reader & sandbox.
 - `docs/` — Architecture, bidirectional specifications, informalizer docs, API docs, design system.
