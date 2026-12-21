@@ -1085,82 +1085,147 @@ private partial def annotateAdmittedSteps
     i := i + 1
   return (out, curMap)
 
-/-- Plan all steps of an `ExtractedDecl` (tactic-mode or term-mode). -/
-def planDecl (d : ExtractedDecl) : IO (Array PlannedStep) := do
-  if !d.steps.isEmpty then
-    let mut rawPlanned : Array PlannedStep := #[]
-    let mut pendingExtIntros : Array (String × Option PlannedStep) := #[]
-    let mut pendingCaseHyps : Array (Array String) := #[]
-    for s in d.steps do
-      for ps in (← planStep d.declName s) do
-        match ps.action with
-        | .opaqueStep _ _ afterTargets branchHyps =>
-          pendingExtIntros := #[]
-          let hasHyps := afterTargets.size >= 2 && branchHyps.any (!·.isEmpty)
-          pendingCaseHyps := if hasHyps then branchHyps else #[]
-          rawPlanned := rawPlanned.push ps
-        | .splitGoal subgoalStrs (some _) _ _ =>
-          pendingExtIntros := #[]
-          pendingCaseHyps := #[]
-          let lctxB :=
-            (s.goalsBefore.head?.bind fun g => s.mctxBefore.findDecl? g).map (·.lctx) |>.getD {}
-          let ciAfter : ContextInfo := { s.ctx with mctx := s.mctxAfter }
-          for i in [:s.goalsAfter.length] do
-            let lbl := subgoalStrs[i]?.getD ""
-            if let some md := s.mctxAfter.findDecl? s.goalsAfter[i]! then
+/-- Per-subgoal branch metadata keyed by `MVarId` so split/case steps pair with their exact
+target branch regardless of nesting, reordering (`case`/`swap`), or intervening steps. -/
+private structure BranchAnnotation where
+  label : String
+  extIntro? : Option PlannedStep := none
+  caseHyps : Array String := #[]
+  deriving Inhabited
+
+/-- Identify which pending `MVarId` a branch container (`·` or `case ... =>`) focuses. -/
+private def findFocusedBranchGoal?
+    (pending : Std.HashMap MVarId BranchAnnotation) (s : ExtractedStep) : Option MVarId :=
+  let discharged? := s.goalsBefore.find? fun g =>
+    pending.contains g &&
+    (!s.goalsAfter.contains g || s.mctxAfter.eAssignment.contains g || s.mctxAfter.dAssignment.contains g)
+  let firstChild? := s.children[0]?.bind fun c =>
+    c.goalsBefore.head?.bind fun g => if pending.contains g then some g else none
+  let head? := s.goalsBefore.head?.bind fun g => if pending.contains g then some g else none
+  discharged? <|> firstChild? <|> head?
+
+/-- Recursively pair split/case subgoals with their corresponding branch containers by `MVarId`,
+and merge `show P` steps with their focused `·` child block. -/
+private partial def pairBranchGoals
+    (steps : Array PlannedStep) (initPending : Std.HashMap MVarId BranchAnnotation) :
+    IO (Array PlannedStep × Std.HashMap MVarId BranchAnnotation) := do
+  let mut out : Array PlannedStep := #[]
+  let mut pending := initPending
+  for ps in steps do
+    match ps.action with
+    | .opaqueStep _ _ afterTargets branchHyps =>
+      if afterTargets.size >= 2 && branchHyps.any (!·.isEmpty) then
+        if let some s := ps.primaryStep? then
+          let numNew := max 1 (s.goalsAfter.length - (s.goalsBefore.length - 1))
+          let mut idx := 0
+          for g in s.goalsAfter.take numNew do
+            let hyps := branchHyps[idx]?.getD #[]
+            if !hyps.isEmpty then
+              pending := pending.insert g {
+                label := afterTargets[idx]?.getD ""
+                caseHyps := hyps
+              }
+            idx := idx + 1
+      let (kids, pNext) ← pairBranchGoals ps.children pending
+      pending := pNext
+      out := out.push { ps with children := kids }
+    | .splitGoal subgoalStrs (some _) _ _ =>
+      if let some s := ps.primaryStep? then
+        let lctxB :=
+          (s.goalsBefore.head?.bind fun g => s.mctxBefore.findDecl? g).map (·.lctx) |>.getD {}
+        let ciAfter : ContextInfo := { s.ctx with mctx := s.mctxAfter }
+        let numNew :=
+          if s.goalsBefore.isEmpty then s.goalsAfter.length
+          else max 1 (s.goalsAfter.length - (s.goalsBefore.length - 1))
+        for i in [:min numNew s.goalsAfter.length] do
+          let g := s.goalsAfter[i]!
+          let lbl := subgoalStrs[i]?.getD ""
+          let introOpt ←
+            if let some md := s.mctxAfter.findDecl? g then
               let added := newlyIntroducedDeclsPlan lctxB md.lctx
               if !added.isEmpty then
                 let (items, vs) ←
                   try ciAfter.runMetaM md.lctx (buildIntroItems added) catch _ => pure (#[], #[])
-                let introPs : PlannedStep := {
+                pure (some ({
                   idx := 0
                   action := .introduce items
                   sourceMode := .lean
                   spans := ps.spans
                   rawSource := s!"intro {String.intercalate " " vs.toList}"
-                }
-                pendingExtIntros := pendingExtIntros.push (lbl, some introPs)
-              else
-                pendingExtIntros := pendingExtIntros.push (lbl, none)
-          rawPlanned := rawPlanned.push ps
-        | .branchContainer lbl _ =>
-          if let some (lbl0, introOpt) := pendingExtIntros[0]? then
-            pendingExtIntros := pendingExtIntros.extract 1 pendingExtIntros.size
-            let newKids :=
-              match introOpt with
-              | some st => #[st] ++ ps.children
-              | none => ps.children
-            let act := if !lbl0.isEmpty then .branchContainer lbl0 else ps.action
-            rawPlanned := rawPlanned.push { ps with action := act, children := newKids }
-          else if let some ch := pendingCaseHyps[0]? then
-            pendingCaseHyps := pendingCaseHyps.extract 1 pendingCaseHyps.size
-            rawPlanned := rawPlanned.push { ps with action := .branchContainer lbl ch }
-          else if let some prev := rawPlanned.back? then
+                } : PlannedStep))
+              else pure none
+            else pure none
+          pending := pending.insert g { label := lbl, extIntro? := introOpt }
+      let (kids, pNext) ← pairBranchGoals ps.children pending
+      pending := pNext
+      out := out.push { ps with children := kids }
+    | .branchContainer lbl _ =>
+      match ps.primaryStep?.bind (findFocusedBranchGoal? pending) with
+      | some g =>
+        let ann := pending.get! g
+        pending := pending.erase g
+        let (kids, pNext) ← pairBranchGoals ps.children pending
+        pending := pNext
+        if !ann.caseHyps.isEmpty then
+          let newLbl := if !ann.label.isEmpty then ann.label else lbl
+          out := out.push { ps with action := .branchContainer newLbl ann.caseHyps, children := kids }
+        else
+          let newKids :=
+            match ann.extIntro? with
+            | some st => #[st] ++ kids
+            | none => kids
+          let act := if !ann.label.isEmpty then .branchContainer ann.label else ps.action
+          out := out.push { ps with action := act, children := newKids }
+      | none =>
+        let (kids, pNext) ← pairBranchGoals ps.children pending
+        pending := pNext
+        let merged? : Option PlannedStep :=
+          out.back?.bind fun prev =>
             let isShow :=
               prev.primaryStep?.map (·.stxKind == ``Lean.Parser.Tactic.show) == some true
-            if isShow && !ps.children.isEmpty then
+            let focusedGoal? := ps.primaryStep?.bind fun s =>
+              (s.goalsBefore.find? fun g =>
+                !s.goalsAfter.contains g ||
+                s.mctxAfter.eAssignment.contains g ||
+                s.mctxAfter.dAssignment.contains g) <|>
+              (s.children[0]?.bind (·.goalsBefore.head?))
+            let goalMatches :=
+              match prev.primaryStep?.bind (·.goalsAfter.head?), focusedGoal? with
+              | some g1, some g2 => g1 == g2
+              | _, _ => false
+            if isShow && goalMatches && !kids.isEmpty then
               let tgt :=
                 if !lbl.isEmpty then lbl
                 else
                   match prev.action with
                   | .opaqueStep _ b _ _ => b
                   | _ => ""
-              let merged : PlannedStep := {
+              some {
                 prev with
                 action := .goalStep tgt #[]
                 spans := prev.spans ++ ps.spans
                 rawSource := prev.rawSource ++ "\n" ++ ps.rawSource
-                children := ps.children
+                children := kids
                 isAdmitted := prev.isAdmitted || ps.isAdmitted
                 admittedDeps := mergeNatDeps prev.admittedDeps ps.admittedDeps
               }
-              rawPlanned := rawPlanned.set! (rawPlanned.size - 1) merged
-            else rawPlanned := rawPlanned.push ps
-          else rawPlanned := rawPlanned.push ps
-        | _ =>
-          pendingExtIntros := #[]
-          pendingCaseHyps := #[]
-          rawPlanned := rawPlanned.push ps
+            else none
+        match merged? with
+        | some merged => out := out.set! (out.size - 1) merged
+        | none => out := out.push { ps with children := kids }
+    | _ =>
+      let (kids, pNext) ← pairBranchGoals ps.children pending
+      pending := pNext
+      out := out.push { ps with children := kids }
+  return (out, pending)
+
+/-- Plan all steps of an `ExtractedDecl` (tactic-mode or term-mode). -/
+def planDecl (d : ExtractedDecl) : IO (Array PlannedStep) := do
+  if !d.steps.isEmpty then
+    let mut flatPlanned : Array PlannedStep := #[]
+    for s in d.steps do
+      flatPlanned := flatPlanned ++ (← planStep d.declName s)
+    let (rawPlanned, _) ← pairBranchGoals flatPlanned {}
     return (annotateAdmittedSteps (groupPlannedSteps rawPlanned) {}).1
   else if let some val := d.proofTerm? then
     let planned ←

@@ -3010,6 +3010,60 @@ set_option Elab.async false in
     throwError s!"[Phase 2] outerGoal missing assembled cdot leanSource?: {repr outerGoal.leanSource?}"
   IO.println "PHASE 2 PER-CHILD LEAN CAPTURE REGRESSION PASSED!"
 
+  -- Phase 3: MVarId-keyed goal-tree pairing (nested, reordered, and separated branches)
+  let p3NestedSrc := String.intercalate "\n" [
+    "open Distill Distill.Set",
+    "theorem p3_nested (A : Set α) : A = A := by",
+    "  apply Set.ext",
+    "  · intro x hx",
+    "    by_cases h : x ∈ A",
+    "    · exact h",
+    "    · exact hx",
+    "  · intro x hx",
+    "    exact hx"
+  ]
+  let (p3NestedInsp, p3NestedMsgs) ← elabAndInspect p3NestedSrc "p3_nested.lean"
+  if p3NestedMsgs.hasErrors then throwError "[Phase 3] nested branch proof failed"
+  let p3NestedSteps := (p3NestedInsp.declarations[0]!).steps
+  let firstExtBranch := p3NestedSteps[1]!
+  let nestedCaseBranches := firstExtBranch.children.filter (·.kind == .branch)
+  if nestedCaseBranches.size != 2 ||
+     !(hasSub (nestedCaseBranches[0]!.englishSource?.getD "") "Case x ∈ A holds.") ||
+     !(hasSub (nestedCaseBranches[1]!.englishSource?.getD "") "Case ¬x ∈ A holds.") then
+    throwError s!"[Phase 3] nested by_cases branches failed MVarId pairing: {nestedCaseBranches.map (·.englishSource?)}"
+
+  let p3ReorderSrc := String.intercalate "\n" [
+    "open Distill",
+    "theorem p3_reordered (P : Prop) : P ∨ ¬P := by",
+    "  by_cases h : P",
+    "  case neg => exact Or.inr h",
+    "  case pos => exact Or.inl h"
+  ]
+  let (p3ReorderInsp, p3ReorderMsgs) ← elabAndInspect p3ReorderSrc "p3_reordered.lean"
+  if p3ReorderMsgs.hasErrors then throwError "[Phase 3] reordered case proof failed"
+  let p3ReorderBranches := (p3ReorderInsp.declarations[0]!).steps.filter (·.kind == .branch)
+  if p3ReorderBranches.size != 2 ||
+     !(hasSub (p3ReorderBranches[0]!.englishSource?.getD "") "Case ¬P holds.") ||
+     !(hasSub (p3ReorderBranches[1]!.englishSource?.getD "") "Case P holds.") then
+    throwError s!"[Phase 3] reordered case branches swapped headers: {p3ReorderBranches.map (·.englishSource?)}"
+
+  let p3SepSrc := String.intercalate "\n" [
+    "open Distill",
+    "theorem p3_separated (P : Prop) : P ∨ ¬P := by",
+    "  by_cases h : P",
+    "  rotate_left 1",
+    "  · exact Or.inr h",
+    "  · exact Or.inl h"
+  ]
+  let (p3SepInsp, p3SepMsgs) ← elabAndInspect p3SepSrc "p3_separated.lean"
+  if p3SepMsgs.hasErrors then throwError "[Phase 3] separated/swapped branch proof failed"
+  let p3SepBranches := (p3SepInsp.declarations[0]!).steps.filter (·.kind == .branch)
+  if p3SepBranches.size != 2 ||
+     !(hasSub (p3SepBranches[0]!.englishSource?.getD "") "Case ¬P holds.") ||
+     !(hasSub (p3SepBranches[1]!.englishSource?.getD "") "Case P holds.") then
+    throwError s!"[Phase 3] separated/swapped branches lost MVarId pairing: {p3SepBranches.map (·.englishSource?)}"
+  IO.println "PHASE 3 MVARID GOAL-TREE PAIRING REGRESSION PASSED!"
+
   IO.println "PRE-MERGE FIX ROUND (ITEMS 1, 3), ADD-ONS B-D & AUTHORED GOAL-STEP ROUND-TRIP REGRESSION PASSED!"
 
 
