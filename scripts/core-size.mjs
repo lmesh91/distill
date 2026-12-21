@@ -22,27 +22,18 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 // Proposed re-based ceiling after adding Svelte <script> sections and excluding
 // comments/blank lines (maintainer to review and set final value).
-export const CEILING = 16500;
+export const CEILING = 17000;
 export const MAX_COLUMNS = 100;
 export const TAB_WIDTH = 2;
 
 export const LEAN_EXCLUDED_DIRS = new Set(['Definitions', 'Library', 'Levels']);
 
-export const TS_CORE_FILES = [
-	'src/lib/document/hybridDocument.ts',
-	'src/lib/document/types.ts',
-	'src/lib/document/serialize.ts',
-	'src/lib/document/reconcile.ts',
-	'src/lib/document/project.ts',
-	'src/lib/document/status.ts',
-	'src/lib/editor/livePreview.ts',
-	'src/lib/math/notationRegistry.ts',
-	'src/lib/lean/client.ts',
-	'src/lib/lean/diagnostics.ts',
-	'src/lib/lean/language.ts',
-	'src/lib/lean/results.ts',
-	'src/lib/lean/semanticHighlight.ts',
-	'src/lib/lean/unicode.ts'
+export const TS_CORE_DIRS = [
+	'src/lib/document',
+	'src/lib/editor',
+	'src/lib/math',
+	'src/lib/lean',
+	'src/lib/richText'
 ];
 
 export const SVELTE_CORE_DIRS = ['src/lib/components', 'src/routes/app'];
@@ -301,6 +292,16 @@ export function getLeanCoreFiles() {
 	return files.sort();
 }
 
+export function getTsCoreFiles() {
+	const files = [];
+	for (const dir of TS_CORE_DIRS) {
+		files.push(
+			...walkFiles(path.join(ROOT, dir), dir, '.ts').filter((f) => !f.endsWith('.test.ts'))
+		);
+	}
+	return files.sort();
+}
+
 export function getSvelteCoreFiles() {
 	const files = [];
 	for (const dir of SVELTE_CORE_DIRS) {
@@ -348,7 +349,7 @@ function printSection(title, files, kind) {
 
 function main() {
 	const lean = printSection('Lean Core', getLeanCoreFiles(), 'lean');
-	const ts = printSection('TypeScript Core', [...TS_CORE_FILES], 'ts');
+	const ts = printSection('TypeScript Core', getTsCoreFiles(), 'ts');
 	const svelte = printSection('Svelte Script Core', getSvelteCoreFiles(), 'svelte');
 
 	const total = lean.effectiveTotal + ts.effectiveTotal + svelte.effectiveTotal;
