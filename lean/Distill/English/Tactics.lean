@@ -17,12 +17,13 @@ namespace Distill.English
 
 open Lean Meta Elab Tactic Distill.Core
 
-/-- Elaborate `distillByTactic` (`"by " distillProofBlock`) as Lean's native `Term.byTactic`
-so `InfoTree` records the exact `byTactic` span and runs Lean's standard tactic elaborator. -/
-scoped syntax (name := distillByTactic) (priority := high) "by " distillProofBlock : term
-
-@[macro distillByTactic] def expandDistillByTactic : Macro := fun stx =>
-  return Syntax.node stx.getHeadInfo ``Lean.Parser.Term.byTactic #[stx[0], stx[1]]
+/-- Parse `"by " distillProofBlock` directly into Lean's native `Term.byTactic` syntax node
+(without an intermediate macro wrapper) so `MutualDef.mkTacTask` recognizes the `by` block
+and preserves Lean's snapshot-based incremental tactic reuse. -/
+@[scoped term_parser high]
+def distillByTactic : Lean.Parser.Parser :=
+  Lean.Parser.leadingNode ``Lean.Parser.Term.byTactic Lean.Parser.leadPrec
+    (Lean.Parser.ppAllowUngrouped >> Lean.Parser.symbol "by " >> distillProofBlock)
 
 /-! ## 1. Context & Goal Tracking Helpers -/
 

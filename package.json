@@ -32,7 +32,8 @@
 		"lint": "prettier --check . && eslint .",
 		"format": "prettier --write .",
 		"test:heldout": "node tests/heldout/runner.mjs --cmd \"node scripts/heldout-elab.mjs\"",
-		"test:sealed": "node tests/sealed/runner.mjs --cmd \"node scripts/heldout-elab.mjs\""
+		"test:sealed": "node tests/sealed/runner.mjs --cmd \"node scripts/heldout-elab.mjs\"",
+		"test:incremental": "python3 scripts/test-incremental-reuse.py"
 	},
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",
