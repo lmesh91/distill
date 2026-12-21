@@ -156,7 +156,44 @@ private def elabNotationClauses (shortName fullName : Name) (clauses : Array Syn
 private def mkByTerm (proofKw tacticSeqStx : Syntax) : TSyntax `term :=
   ⟨Syntax.node proofKw.getHeadInfo ``Lean.Parser.Term.byTactic #[Syntax.atom proofKw.getHeadInfo "by", tacticSeqStx]⟩
 
-private def elabDistillTheoremLike (stx : Syntax) (role : String) (kind : ConceptKind) : CommandElabM Unit := do
+/-- Forward Lean's command snapshot bundle (`Command.Context.snap?`) through a synthesized
+declaration command so `elabDeclaration` and `MutualDef.mkTacTask` preserve tactic-level
+incremental snapshot reuse inside `distill theorem` / `distill lemma` / `distill example`. -/
+private def elabExpandedIncremental (declTag : Name) (cmd : Syntax) : CommandElabM Unit := do
+  if let some snap := (← read).snap? then
+    let nextMacroScope := (← get).nextMacroScope
+    let hasTraces := (← getTraceState).traces.size > 0
+    let oldSnap? := do
+      let oldSnap ← snap.old?
+      let oldSnap ← oldSnap.val.get.toTyped? Command.MacroExpandedSnapshot
+      guard <| oldSnap.macroDecl == declTag && oldSnap.newNextMacroScope == nextMacroScope
+      guard <| !oldSnap.hasTraces && !hasTraces
+      return oldSnap
+    if snap.old?.isSome && oldSnap?.isNone then
+      snap.old?.forM (·.val.cancelRec)
+    let cmdPromise ← IO.Promise.new
+    let cancelTk? := (← read).cancelTk?
+    snap.new.resolve <| .ofTyped {
+      diagnostics := .empty
+      macroDecl := declTag
+      newStx := cmd
+      newNextMacroScope := nextMacroScope
+      hasTraces
+      next := #[{ stx? := some cmd, task := cmdPromise.resultD default, cancelTk? }]
+      : Command.MacroExpandedSnapshot
+    }
+    withReader ({ · with snap? := some {
+      new := cmdPromise
+      old? := do
+        let old ← oldSnap?
+        return { stx := old.newStx, val := (← old.next[0]?) }
+    } }) do
+      elabCommand cmd
+      cmdPromise.resolve default
+  else
+    elabCommand cmd
+
+private def elabDistillTheoremLike (declTag : Name) (stx : Syntax) (role : String) (kind : ConceptKind) : CommandElabM Unit := do
   let titleWordsNode := stx[2]
   let title := extractTitlePhrase titleWordsNode
   let shortName := titleToDeclName title
@@ -169,28 +206,34 @@ private def elabDistillTheoremLike (stx : Syntax) (role : String) (kind : Concep
       stx
       value := Dynamic.mk (DistillDeclMeta.mk fullName .english hSpan (mkRpcSpan? fm stx[5] stx[5]) (some role) none)
     })
-  let (binders, concl) ← lowerStatementLines stx[3].getArgs
-  let declId := mkIdent shortName
-  let byTerm := mkByTerm stx[4] stx[5]
-  elabCommand (← `(command| theorem $declId:ident $binders* : $concl := $byTerm))
+  -- Anchor synthetic header tokens to `stx[0]` (`"distill "`) so edits inside the proof body
+  -- do not perturb header `SourceInfo` and invalidate `MutualDef` tactic snapshot reuse.
+  let cmd ← withRef stx[0] do
+    let (binders, concl) ← lowerStatementLines stx[3].getArgs
+    let declId := mkIdent shortName
+    let byTerm := mkByTerm stx[4] stx[5]
+    `(command| theorem $declId:ident $binders* : $concl := $byTerm)
+  elabExpandedIncremental declTag cmd
   liftCoreM (registerDistillName fullName title (kind? := some kind))
 
-@[command_elab distillTheoremCmd] def elabDistillTheorem : CommandElab := fun stx =>
-  elabDistillTheoremLike stx "theorem" .theorem
+@[command_elab distillTheoremCmd, incremental] def elabDistillTheorem : CommandElab := fun stx =>
+  elabDistillTheoremLike ``distillTheoremCmd stx "theorem" .theorem
 
-@[command_elab distillLemmaCmd] def elabDistillLemma : CommandElab := fun stx =>
-  elabDistillTheoremLike stx "lemma" .lemma_
+@[command_elab distillLemmaCmd, incremental] def elabDistillLemma : CommandElab := fun stx =>
+  elabDistillTheoremLike ``distillLemmaCmd stx "lemma" .lemma_
 
-@[command_elab distillExampleCmd] def elabDistillExample : CommandElab := fun stx => do
+@[command_elab distillExampleCmd, incremental] def elabDistillExample : CommandElab := fun stx => do
   let fm ← getFileMap
   if let some hSpan := mkRpcSpan? fm stx stx[3] then
     pushInfoLeaf (.ofCustomInfo {
       stx
       value := Dynamic.mk (DistillDeclMeta.mk `_example .english hSpan (mkRpcSpan? fm stx[4] stx[4]) (some "example") none)
     })
-  let (binders, concl) ← lowerStatementLines stx[2].getArgs
-  let byTerm := mkByTerm stx[3] stx[4]
-  elabCommand (← `(command| example $binders* : $concl := $byTerm))
+  let cmd ← withRef stx[0] do
+    let (binders, concl) ← lowerStatementLines stx[2].getArgs
+    let byTerm := mkByTerm stx[3] stx[4]
+    `(command| example $binders* : $concl := $byTerm)
+  elabExpandedIncremental ``distillExampleCmd cmd
 
 @[command_elab distillDefCmd] def elabDistillDef : CommandElab := fun stx => do
   let title := extractTitlePhrase stx[2]
