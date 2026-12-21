@@ -190,7 +190,7 @@ def VerificationSummary.fromCheck
     proofVerified := proofOk && !hasSorry && !hasGaps && !hasDisallowedAxiom,
     hasSorry, hasGaps, hasDisallowedAxiom, disallowedAxioms, skippedPasses }
 
-/-! ## Structural Document IDs & Anchor Hashes (Condition 5) -/
+/-! ## Structural Document IDs & Anchor Hashes -/
 
 /-- Build a canonical structural document ID from declaration name and path indices. -/
 def makeDocumentId (declName : String) (path : List Nat) : String :=

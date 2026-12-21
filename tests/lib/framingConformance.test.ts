@@ -1,10 +1,10 @@
 /**
- * Phase 6 — Framing Conformance Test
+ * Framing conformance
  *
  * Verifies that TS offline/pre-inspection fallback framing (`frameFallbackDecls`)
  * produces identical declaration boundaries (`startLine`, `headerEnd`, `endLine`)
  * and step boundaries (`stepStartLines`) to Lean's authoritative `Distill.inspect`
- * spans across ALL 16 suite files (recorded, adversarial, sealed, dev, parity, guide).
+ * spans across every fixture.
  */
 
 import test from 'node:test';
@@ -31,10 +31,10 @@ interface GroundTruthCase {
 
 const GT_PATH = path.resolve(import.meta.dirname, 'framingGroundTruth.json');
 
-test('Phase 6: TS fallback framing matches Lean inspect spans across all 16 suites', () => {
+test('TS fallback framing matches Lean inspect spans across all fixtures', () => {
 	assert.ok(fs.existsSync(GT_PATH), `Missing framing ground truth fixture: ${GT_PATH}`);
 	const cases = JSON.parse(fs.readFileSync(GT_PATH, 'utf8')) as GroundTruthCase[];
-	assert.equal(cases.length, 16, 'Expected all 16 suite cases in framing ground truth');
+	assert.equal(cases.length, 16, 'Expected all 16 fixtures in framing ground truth');
 
 	let totalDecls = 0;
 	for (const entry of cases) {
@@ -72,5 +72,5 @@ test('Phase 6: TS fallback framing matches Lean inspect spans across all 16 suit
 			}
 		}
 	}
-	assert.equal(totalDecls, 100, 'Expected 100 declarations verified across all 16 suites');
+	assert.equal(totalDecls, 100, 'Expected 100 declarations verified across all fixtures');
 });

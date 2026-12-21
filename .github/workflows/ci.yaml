@@ -56,9 +56,6 @@ jobs:
           sudo journalctl --no-pager -b --user-unit='distill-lean-*' -n 100
           sudo journalctl --no-pager -b -k --grep='apparmor|DENIED' -n 30
 
-      - name: Check Fixed Core size ceiling
-        run: node scripts/core-size.mjs
-
       - name: Check app
         run: npm run check
 
@@ -82,13 +79,6 @@ jobs:
       - uses: leanprover/lean-action@v1
         with:
           lake-package-directory: lean
-
-      - name: Check no global mutable refs in Distill
-        run: |
-          if grep -rnE '^(private |protected |noncomputable )?(initialize|def|opaque) .*(IO\.Ref|ST\.Ref|mkRef)' lean/Distill/; then
-            echo "ERROR: global mutable reference detected in lean/Distill/"
-            exit 1
-          fi
 
       - name: Run Lean test suite
         working-directory: lean

@@ -15,7 +15,7 @@ import {
 	type BlockDocument
 } from './hybridDocument.ts';
 
-test('Iter1 F2a: English projection preserves induction and cases child steps', () => {
+test('English projection preserves induction and cases child steps', () => {
 	const raw = [
 		'theorem t_cases (P Q : Prop) (h : P ∨ Q) : Q ∨ P := by',
 		'  cases h with',
@@ -106,7 +106,7 @@ test('Iter1 F2a: English projection preserves induction and cases child steps', 
 	);
 });
 
-test('Iter1 F4c: multi-line Lean def does not emit duplicate opaque body step', () => {
+test('multi-line Lean def does not emit duplicate opaque body step', () => {
 	const raw = ['def powerSet (A : Nat) : Nat :=', '  A + 1'].join('\n');
 	const doc0 = createUnstructuredDocument(raw);
 	const doc1 = reconcileInspection(
@@ -144,7 +144,7 @@ test('Iter1 F4c: multi-line Lean def does not emit duplicate opaque body step', 
 	assert.ok(!eng.includes('⋯'), `multi-line def must not emit duplicate ⋯ line, got:\n${eng}`);
 });
 
-test('Iter4 F8: appending a new theorem in Code view preserves authored English prose of prior declarations', () => {
+test('appending a new theorem in Code view preserves authored English prose of prior declarations', () => {
 	const raw = [
 		'import Distill',
 		'open Distill Distill.English',
@@ -222,7 +222,7 @@ test('Iter4 F8: appending a new theorem in Code view preserves authored English 
 	);
 });
 
-test('Iter5 F5: error-free Lean step with trailing comment or bare bullet must not leak raw Lean in Document view', () => {
+test('error-free Lean step with trailing comment or bare bullet must not leak raw Lean in Document view', () => {
 	const raw = [
 		'theorem t (P Q : Prop) (hp : P) (hq : Q) : P ∧ Q := by',
 		'  refine ⟨?_, ?_⟩ -- two parts',
@@ -284,7 +284,7 @@ test('Iter5 F5: error-free Lean step with trailing comment or bare bullet must n
 	assert.ok(!eng.includes('⋯ ·'), 'raw bare bullet leaked into Document view:\n' + eng);
 });
 
-test('Iter6 F10: stale english-header inspection must NOT overwrite a replaced pure-Lean buffer', () => {
+test('stale english-header inspection must NOT overwrite a replaced pure-Lean buffer', () => {
 	const freshLean = [
 		'import Distill.English',
 		'',
@@ -553,7 +553,7 @@ test('S3 F7: cloneBlockDocument deep-copies verifiedGivenAdmitted array', () => 
 	);
 });
 
-test('Phase 5: identical lines in two branches keep separate state when editing or folding one', () => {
+test('identical lines in two branches keep separate state when editing or folding one', () => {
 	const src = [
 		'import Distill',
 		'open Distill Distill.English',
@@ -716,7 +716,7 @@ test('Phase 5: identical lines in two branches keep separate state when editing 
 	assert.equal(getStepAtPath(decl3.steps, [2, 1])!.id, b1Close.id);
 });
 
-test('Phase 5: folding, deleting, and editing a child at depth >= 2 in both views', () => {
+test('folding, deleting, and editing a child at depth >= 2 in both views', () => {
 	const src = [
 		'import Distill',
 		'open Distill Distill.English',
@@ -924,7 +924,7 @@ test('Phase 5: folding, deleting, and editing a child at depth >= 2 in both view
 	]);
 });
 
-test('Phase 5: editing one branch of a Lean-authored split from English view leaves sibling branch untouched', () => {
+test('editing one branch of a Lean-authored split from English view leaves sibling branch untouched', () => {
 	const src = [
 		'theorem or_em (P : Prop) : P ∨ ¬P := by',
 		'  by_cases h : P',

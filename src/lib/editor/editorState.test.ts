@@ -1,5 +1,5 @@
 /**
- * Unit tests for Phase 8 editor document state machine (`editorState.ts`).
+ * Unit tests for the editor document state machine (`editorState.ts`).
  */
 
 import test from 'node:test';

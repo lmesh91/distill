@@ -1,5 +1,5 @@
 /**
- * Explicit document editor state machine (Phase 8).
+ * Explicit document editor state machine.
  *
  * Centralizes document lifecycle transitions (`loading`, `inspecting`, `edited`,
  * `ready`, `offline`, `error`), `firstPaint`, `pendingAuthorView`, version-guarded

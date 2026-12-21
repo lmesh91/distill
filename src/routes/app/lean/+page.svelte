@@ -140,7 +140,7 @@ open Distill Distill.English
 	let showGuide = $state(false);
 	let syncScroll = $state(true);
 
-	// Single source of truth: explicit editor state machine (Phase 8)
+	// Single source of truth: explicit editor state machine
 	let editor = $state<EditorState>(createEditorState(SAMPLES[initialSampleKey].code));
 	function dispatch(event: EditorEvent) {
 		editor = reduceEditorState(editor, event);

@@ -30,7 +30,7 @@ function mulberry32(seed: number): () => number {
 	};
 }
 
-test('Property test: prose serialize -> parse is exact identity across 250 adversarial inputs', () => {
+test('Property test: prose serialize -> parse is exact identity across 250 varied inputs', () => {
 	const rng = mulberry32(0xdecafbad);
 	const tokens = [
 		'-/',

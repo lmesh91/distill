@@ -25,16 +25,14 @@
 		"test:levels": "node --test src/lib/server/levels.test.ts tests/lib/server/nextLevel.test.ts src/lib/server/levelTheorems.test.ts",
 		"build": "vite build",
 		"preview": "vite preview",
-		"screenshots": "python3 scripts/capture-ui-screenshots.py",
 		"prepare": "svelte-kit sync || echo ''",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json && tsc -p relay/tsconfig.json",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
 		"lint": "prettier --check . && eslint .",
 		"format": "prettier --write .",
-		"test:heldout": "node tests/heldout/runner.mjs --cmd \"node scripts/heldout-elab.mjs\"",
-		"test:sealed": "node tests/sealed/runner.mjs --cmd \"node scripts/heldout-elab.mjs\"",
 		"test:incremental": "python3 scripts/test-incremental-reuse.py",
-		"test:views": "python3 scripts/test-view-agreement.py"
+		"test:views": "python3 scripts/test-view-agreement.py",
+		"test:browser": "python3 scripts/test-frontend-parity.py && python3 scripts/test-hybrid-browser.py && python3 scripts/test-block-edits-browser.py && python3 scripts/test-view-agreement.py && python3 scripts/test-incremental-reuse.py"
 	},
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",

@@ -7,7 +7,7 @@ import Distill.English.Construct
 import Distill.English.Tactics
 
 /-!
-# Distill English Case Splits Construct Module (Phase 10 + Follow-up Items 1–2)
+# Distill English Case Splits
 
 Self-contained proof construct module for English case analysis:
 - `We consider two cases.` (excluded-middle framing header)

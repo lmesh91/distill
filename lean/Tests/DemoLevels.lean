@@ -4,7 +4,7 @@ import Distill.English
 import Distill.Translate
 
 /-!
-# Condition 3 Demo Parity & Semantic Round-Trip Verification
+# Demo levels in English
 
 Verifies `Distill.Informalize` across all 6 `/app/levels` demo theorems in `Distill/Levels/Demo.lean`
 (`subset_rfl`, `inter_subset_left`, `inter_subset_right`, `subset_inter`, `inter_subset_inter_comm`,
@@ -12,7 +12,7 @@ Verifies `Distill.Informalize` across all 6 `/app/levels` demo theorems in `Dist
 compiler) with 0 errors and 0 sorry.
 -/
 
-namespace Distill.Tests.InformalizerParity
+namespace Distill.Tests.DemoLevels
 
 open Lean Elab Distill.Core
 
@@ -56,18 +56,18 @@ private def collectInfoTreesFromSource (src : String) (fileName : String) :
 
   for (name, expectedSteps) in expectedDemos do
     let some decl := newDecls.find? (·.declName == name)
-      | throw <| IO.userError s!"PARITY FAILURE: missing demo theorem {name}"
+      | throw <| IO.userError s!"FAIL: missing demo theorem {name}"
     if decl.verification.status != .verified then
-      throw <| IO.userError s!"PARITY FAILURE: {name} status is {repr decl.verification.status}"
+      throw <| IO.userError s!"FAIL: {name} status is {repr decl.verification.status}"
     if decl.statement?.isNone then
-      throw <| IO.userError s!"PARITY FAILURE: {name} missing statement"
+      throw <| IO.userError s!"FAIL: {name} missing statement"
     if decl.steps.size != expectedSteps then
-      throw <| IO.userError s!"PARITY FAILURE: {name} expected {expectedSteps} steps, got {decl.steps.size}"
+      throw <| IO.userError s!"FAIL: {name} expected {expectedSteps} steps, got {decl.steps.size}"
     for s in decl.steps do
       if s.anchorHash.isEmpty then
-        throw <| IO.userError s!"PARITY FAILURE: {name} step {s.id} missing anchorHash"
+        throw <| IO.userError s!"FAIL: {name} step {s.id} missing anchorHash"
       if s.englishSource?.isNone then
-        throw <| IO.userError s!"PARITY FAILURE: {name} step {s.id} missing englishSource?"
+        throw <| IO.userError s!"FAIL: {name} step {s.id} missing englishSource?"
 
   -- Semantic Round-Trip Verification via standalone `lean` compiler
   for rtName in ["Distill.Levels.Demo.subset_rfl", "Distill.Levels.Demo.inter_subset_left",
@@ -86,7 +86,7 @@ private def collectInfoTreesFromSource (src : String) (fileName : String) :
     if res.exitCode != 0 then
       throw <| IO.userError s!"ROUND-TRIP FAILURE for {rtName}!\n{engBody}\n{res.stdout}\n{res.stderr}"
 
-  IO.println "DEMO PARITY & ROUND-TRIP SUITE PASSED (6/6 demos, 4/4 round-trips verified)."
+  IO.println "Demo level translations and round trips passed."
 
 
 /-- Flatten `RichText` to plain English string for semantic content checks (checking the English,
@@ -109,16 +109,16 @@ private partial def hasCodePart (parts : RichText) : Bool :=
 #eval show IO Unit from do
   unsafe enableInitializersExecution
   initSearchPath (← findSysroot) [".lake/build/lib/lean"]
-  let legacyParitySrc :=
+  let alternateStylesSrc :=
     "import Distill.Definitions.Sets\n" ++
     "open Distill\n\n" ++
-    "-- 1. Term-mode proofs (from legacy TermProofs.lean & EdgeCases.lean)\n" ++
+    "-- 1. Term-mode proofs\n" ++
     "theorem pure_term {α : Type} (A B : Set α) : A ∩ B ⊆ B ∩ A := fun _ hx => ⟨hx.2, hx.1⟩\n\n" ++
     "theorem l1_term_underscore {α : Type} (A : Set α) : A ⊆ A := fun _ h => h\n\n" ++
     "theorem add_zero_term (n : Nat) : n + 0 = n := rfl\n\n" ++
     "theorem have_in_term {α : Type} (A B : Set α) : A ∩ B ⊆ B :=\n" ++
     "  fun x hx => have h : x ∈ B := hx.2; h\n\n" ++
-    "-- 2. Edge cases (from legacy EdgeCases.lean)\n" ++
+    "-- 2. Edge cases\n" ++
     "theorem l1_anonymous {α : Type} (A : Set α) : A ⊆ A := by\n" ++
     "  intro _ _\n" ++
     "  assumption\n\n" ++
@@ -129,7 +129,7 @@ private partial def hasCodePart (parts : RichText) : Bool :=
     "theorem partial_sorry {α : Type} (A B : Set α) : A ∩ B ⊆ A := by\n" ++
     "  intro x hx\n" ++
     "  sorry\n\n" ++
-    "-- 3. Alternate styles & low-level step grouping (from legacy Alternates.lean)\n" ++
+    "-- 3. Alternate styles & low-level step grouping\n" ++
     "theorem subset_rfl_term_tactic {α : Type} (A : Set α) : A ⊆ A := by\n" ++
     "  exact fun x hx => hx\n\n" ++
     "theorem inter_subset_left_split_intro {α : Type} (A B : Set α) : A ∩ B ⊆ A := by\n" ++
@@ -140,7 +140,7 @@ private partial def hasCodePart (parts : RichText) : Bool :=
     "  intro x hx\n" ++
     "  exact ⟨hCA x hx, hCB x hx⟩\n"
 
-  let (trees, hasErrors) ← collectInfoTreesFromSource legacyParitySrc "LegacyParity.lean"
+  let (trees, hasErrors) ← collectInfoTreesFromSource alternateStylesSrc "LegacyParity.lean"
   if hasErrors then
     throw <| IO.userError "LegacyParity.lean failed to elaborate!"
 
@@ -151,17 +151,17 @@ private partial def hasCodePart (parts : RichText) : Bool :=
 
   let checkEnglish (name : String) (requiredSubstrs : List String) (allowCode : Bool := false) : IO InteractiveDecl := do
     let some d := declMap[name]?
-      | throw <| IO.userError s!"LEGACY PARITY FAILURE: missing {name}"
+      | throw <| IO.userError s!"FAIL: missing {name}"
     if d.steps.isEmpty then
-      throw <| IO.userError s!"LEGACY PARITY FAILURE: {name} produced 0 English steps!"
+      throw <| IO.userError s!"FAIL: {name} produced 0 English steps!"
     let joined := String.intercalate " " (d.steps.toList.map fun s => richTextPlain s.text)
     if joined.contains '✝' then
-      throw <| IO.userError s!"LEGACY PARITY FAILURE: {name} leaked inaccessible name '✝' in: {joined}"
+      throw <| IO.userError s!"FAIL: {name} leaked inaccessible name '✝' in: {joined}"
     if !allowCode && d.steps.any (fun s => hasCodePart s.text) then
-      throw <| IO.userError s!"LEGACY PARITY FAILURE: {name} leaked Lean code in English: {joined}"
+      throw <| IO.userError s!"FAIL: {name} leaked Lean code in English: {joined}"
     for sub in requiredSubstrs do
       if (joined.splitOn sub).length <= 1 then
-        throw <| IO.userError s!"LEGACY PARITY FAILURE: {name} English missing '{sub}'. Got: {joined}"
+        throw <| IO.userError s!"FAIL: {name} English missing '{sub}'. Got: {joined}"
     return d
 
   let _ ← checkEnglish "pure_term" ["Let x ∈ A ∩ B.", "x ∈ B ∩ A"]
@@ -173,15 +173,15 @@ private partial def hasCodePart (parts : RichText) : Bool :=
   let _ ← checkEnglish "l2_cases" ["Let x ∈ A ∩ B.", "This step is proved in Lean (by `cases`); no English explanation is available.", "Goal before: x ∈ A (closed)."] (allowCode := true)
   let dSorry ← checkEnglish "partial_sorry" ["Let x ∈ A ∩ B.", "Proof omitted"] (allowCode := true)
   if !dSorry.verification.hasSorry || dSorry.verification.status == .verified then
-    throw <| IO.userError "LEGACY PARITY FAILURE: partial_sorry must report hasSorry and non-verified status"
+    throw <| IO.userError "FAIL: partial_sorry must report hasSorry and non-verified status"
   let _ ← checkEnglish "subset_rfl_term_tactic" ["Let x ∈ A.", "We already know that x ∈ A, which is what we needed to show."]
   let dGrouped ← checkEnglish "inter_subset_left_split_intro" ["Let x ∈ A ∩ B.", "x ∈ A"]
   let some introStep := dGrouped.steps[0]?
-    | throw <| IO.userError "LEGACY PARITY FAILURE: inter_subset_left_split_intro missing intro step"
+    | throw <| IO.userError "FAIL: inter_subset_left_split_intro missing intro step"
   if !introStep.hasExpansion || introStep.children.size != 2 then
-    throw <| IO.userError s!"LEGACY PARITY FAILURE: expected intro x + intro hx grouped with 2 expandable children, got hasExpansion={introStep.hasExpansion}, children={introStep.children.size}"
+    throw <| IO.userError s!"FAIL: expected intro x + intro hx grouped with 2 expandable children, got hasExpansion={introStep.hasExpansion}, children={introStep.children.size}"
   let _ ← checkEnglish "subset_inter_direct" ["Let x ∈ C.", "x ∈ A ∩ B"]
 
-  IO.println "LEGACY INFORMALIZER PARITY BAR PASSED (10/10 term proofs, edge cases, alternate styles, and low-level step grouping verified)."
+  IO.println "Alternate proof styles passed."
 
-end Distill.Tests.InformalizerParity
+end Distill.Tests.DemoLevels

@@ -2,7 +2,7 @@ import Lean
 import Distill
 
 /-!
-# Recorded English→Lean Regression Suite (Item 2)
+# Recorded English→Lean Regression Suite
 
 Verifies that the Lean view built strictly from recorded `RecordedLeanTactic` info-tree data
 (zero candidate search, zero hardcoded simp lists) compiles cleanly through Lean 4 with 0 errors
@@ -146,7 +146,7 @@ private def assertRecordedLeanCompiles (env : Environment) (label : String)
     "  Let x.\n" ++
     "  Therefore, f x = f x.\n")
 
-  -- 10. Two-section extensionality proof (Group 7: goal splitting + indented sections -> 2 Lean · blocks)
+  -- 10. Two-section extensionality proof (goal splitting + indented sections -> 2 Lean · blocks)
   assertRecordedLeanCompiles env "two_section_extensionality" engPre leanPre (
     "distill theorem recorded two part ext\n" ++
     "  Let A and B be sets.\n" ++

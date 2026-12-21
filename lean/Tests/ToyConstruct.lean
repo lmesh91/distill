@@ -5,7 +5,7 @@ import Distill.English.Construct
 import Distill.English.Tactics
 
 /-!
-# Toy Construct Module (Follow-up Item 3 Extensibility Test)
+# A construct defined outside the core
 
 Standalone construct module proving that a brand-new proof construct with:
 1. Lean→English informalization (`@[distill_step_render toy_close]`)

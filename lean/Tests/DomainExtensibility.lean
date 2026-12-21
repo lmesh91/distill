@@ -11,7 +11,7 @@ Tests:
 1. Domain definitions + attributes (`injective`, `surjective`, `bijective`, `composition`, `funext`)
 2. 4 theorems proved in pure Distill English (`id_injective`, `comp_injective`,
    `bijective_injective`, `comp_id_left`) with 0 `sorry` and 0 spurious `must_use` warnings.
-3. Adversarial soundness: an invalid Functions proof (`Surjective f → Injective f`) is rejected.
+3. Soundness: an invalid Functions proof (`Surjective f → Injective f`) is rejected.
 4. Expandable implicit details: `Distill.inspectTrees` + `Distill.expandStepInTrees` surface
    the implicit `funext`/unfold automation steps as expandable children.
 -/
