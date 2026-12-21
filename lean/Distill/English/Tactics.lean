@@ -711,9 +711,22 @@ partial def elabClause (c : Syntax)
     withMainContext do
       let pTy ← elabDistillProp c[1]
       let goals ← getGoals
+      if goals.isEmpty then
+        logWarningAt c "All goals are already closed."
+        return ()
+      let mut matched := false
       for i in [:goals.length] do
         if ← goals[i]!.withContext (isDefEq (← goals[i]!.getType) pTy) then
-          setGoals (goals[i]! :: (goals.take i ++ goals.drop (i + 1))); break
+          setGoals (goals[i]! :: (goals.take i ++ goals.drop (i + 1)))
+          matched := true
+          break
+      if !matched then
+        let pStr ← goals[0]!.withContext (ppExprOneLine pTy)
+        if goals.length == 1 then
+          let gStr ← goals[0]!.withContext (ppExprOneLine (← goals[0]!.getType))
+          throwErrorAt c m!"The current goal is {gStr}, not {pStr}."
+        else
+          throwErrorAt c m!"No open goal matches {pStr}."
   else if c.isOfKind ``dcSplitDirections || c.isOfKind ``dcSplitGoal then
     introLeadingBindersAndArrows
     withMainContext do
@@ -998,6 +1011,13 @@ private def elabSentWithRecovery (refStx body : Syntax) : TacticM Unit := do
 
 
 
+/-- Format remaining unsolved goals in plain English without leaking internal goal tags. -/
+def formatRemainingGoals (prefixMsg : String) (remGoals : List MVarId) : MetaM MessageData := do
+  let parts ← remGoals.mapM fun rem => rem.withContext do ppExprOneLine (← rem.getType)
+  match parts with
+  | [remStr] => return m!"{prefixMsg}: the goal {remStr} remains."
+  | _ => return m!"{prefixMsg}: {parts.length} goals remain ({String.intercalate ", " parts})."
+
 /-- Elaborate an indented goal section (`We show that P.` followed by indented child steps),
 either focusing a matching open goal or asserting `have h : P := by ...`. -/
 def elabIndentedSection (headerRef propStx : Syntax) (childTacs : Array Syntax) :
@@ -1009,20 +1029,20 @@ def elabIndentedSection (headerRef propStx : Syntax) (childTacs : Array Syntax) 
   let mut matchIdx? : Option Nat := none
   for i in [:goals.length] do
     if ← goals[i]!.withContext (isDefEq (← goals[i]!.getType) pTy) then matchIdx? := some i; break
-  let runBlock : TacticM Unit := do
+  let runBlock : TacticM Bool := do
     for child in childTacs do evalTactic child
+    let remGoals ← getGoals
+    if remGoals.isEmpty then return true
+    logErrorAt headerRef (← formatRemainingGoals "This section does not finish" remGoals)
+    for rem in remGoals do rem.assign (← rem.withContext (mkSorry (← rem.getType) true))
+    withRef headerRef (recordLeanTactic "sorry -- incomplete section")
+    return false
   match matchIdx? with
   | some idx =>
     let focused := goals[idx]!
     let rest := goals.take idx ++ goals.drop (idx + 1)
     setGoals [focused]
-    runBlock
-    if !(← getGoals).isEmpty then
-      let pStr ← focused.withContext (ppExprOneLine pTy)
-      logErrorAt headerRef m!"this section doesn't finish proving '{pStr}'"
-      for rem in (← getGoals) do rem.assign (← rem.withContext (mkSorry (← rem.getType) true))
-      withRef headerRef (recordLeanTactic "sorry -- incomplete section")
-    else recordGoalClosed focused
+    if ← runBlock then recordGoalClosed focused
     setGoals rest
     withRef headerRef (recordSectionWrapper .cdot)
   | none =>
@@ -1032,12 +1052,7 @@ def elabIndentedSection (headerRef propStx : Syntax) (childTacs : Array Syntax) 
     let gOuter ← getMainGoal
     let subMVar ← gOuter.withContext (mkFreshExprSyntheticOpaqueMVar pTy)
     setGoals [subMVar.mvarId!]
-    runBlock
-    if !(← getGoals).isEmpty then
-      let pStr ← gOuter.withContext (ppExprOneLine pTy)
-      logErrorAt headerRef m!"this section doesn't finish proving '{pStr}'"
-      for rem in (← getGoals) do rem.assign (← rem.withContext (mkSorry (← rem.getType) true))
-      withRef headerRef (recordLeanTactic "sorry -- incomplete section")
+    let _ ← runBlock
     let pf ← instantiateMVars subMVar
     setGoals goals
     let hypName ← gOuter.withContext (mkPropHypName pTy "h")
@@ -1050,6 +1065,16 @@ def elabIndentedSection (headerRef propStx : Syntax) (childTacs : Array Syntax) 
 @[tactic dtRemark] def elabDtRemark : Tactic := fun stx => do
   let raw := (stx.reprint.getD "").trimAscii.toString
   if !raw.isEmpty then recordLeanTactic s!"-- {raw}"
+
+/-- Trailing check appended to English proof blocks so unfinished proofs report an English
+error on the last step or block instead of leaking `unsolved goals` onto the theorem header. -/
+@[tactic dtEndOfProofCheck] def elabDtEndOfProofCheck : Tactic := fun stx => do
+  let remGoals ← getGoals
+  if remGoals.isEmpty then return ()
+  logErrorAt stx (← formatRemainingGoals "This proof does not finish" remGoals)
+  for rem in remGoals do
+    rem.assign (← rem.withContext (mkSorry (← rem.getType) true))
+  setGoals []
 
 @[distill_indented_section dcSectionHeader]
 def elabSectionHeaderBlock : IndentedBlockElab := fun headerSent childTacs => do

@@ -575,6 +575,7 @@ scoped syntax (name := dsSentence) distill_sent_body distillPeriod : distill_sen
 syntax (name := dtRemark) str : distill_proof_step
 syntax (name := dtSentence) distill_sentence : distill_proof_step
 syntax (name := dtUnparseableLine) distill_sent_body : distill_proof_step
+syntax (name := dtEndOfProofCheck) "__distill_eop__" : distill_proof_step
 
 /-! ## 5. Line/Block Framing Proof Parser (`distillProofBlock`) -/
 
@@ -963,8 +964,21 @@ def distillProofBlockFn : ParserFn := fun c s =>
       if tacs.isEmpty then
         sWs.mkUnexpectedError "expected tactic or proof step"
       else
+        let hasEnglish := tacs.any fun t =>
+          t.isOfKind ``dtSentence || t.isOfKind ``dtRemark || t.isOfKind ``dtUnparseableLine
+        let tacsFinal :=
+          if hasEnglish then
+            let lastTac := tacs.back!
+            let anchor :=
+              if lastTac.isOfKind ``dtSentence && lastTac.getNumArgs >= 1 then lastTac[0]
+              else lastTac
+            let info := match anchor.getPos?, anchor.getTailPos? with
+              | some p1, some p2 => SourceInfo.synthetic p1 p2 (canonical := false)
+              | _, _ => .none
+            tacs.push (Syntax.node info ``dtEndOfProofCheck #[])
+          else tacs
         let sEnd := sWs.setPos finalPos
-        sEnd.pushSyntax (mkTacticSeqNode tacs)
+        sEnd.pushSyntax (mkTacticSeqNode tacsFinal)
 
 def distillProofBlock : Parser where
   fn := distillProofBlockFn

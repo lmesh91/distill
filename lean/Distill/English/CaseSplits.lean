@@ -85,8 +85,8 @@ def elabSinceConsiderTwoCases : ClauseElab := fun stx _reason => do
   g0.assign pf
   let (_, gLeft) ← mLeft.mvarId!.intro1P
   let (_, gRight) ← mRight.mvarId!.intro1P
-  gLeft.setTag `distill_case_branch
-  gRight.setTag `distill_case_branch
+  modifyGoalTracking fun st =>
+    { st with caseBranchGoals := (st.caseBranchGoals.insert gLeft).insert gRight }
   setGoals (gLeft :: gRight :: rest)
   withRef stx (recordLeanTactic s!"rcases {hNameStr} with {hLName} | {hRName}")
 
@@ -104,13 +104,14 @@ private def unwrapNegProp? (p : Expr) : MetaM (Option Expr) := do
     return some pw.bindingDomain!
   return none
 
-/-- Find an open `distill_case_branch` goal whose local context contains a hypothesis
+/-- Find an open tracked case-branch goal whose local context contains a hypothesis
 matching `pTy` (or matching `Q` when `pTy` is `¬¬Q`, returning `some fvarId` to bridge). -/
 private def findGoalWithHyp? (goals : List MVarId) (pTy : Expr) :
     TacticM (Option (Nat × Option FVarId)) := do
+  let branchGoals := (← getGoalTracking).caseBranchGoals
   for i in [:goals.length] do
     let g := goals[i]!
-    if (← g.getTag) != `distill_case_branch then continue
+    if !branchGoals.contains g then continue
     let found ← g.withContext do
       let lctx ← getLCtx
       let doubleNegInner? ← match ← unwrapNegProp? pTy with
@@ -131,15 +132,15 @@ private def findGoalWithHyp? (goals : List MVarId) (pTy : Expr) :
 
 /-- Run `childTacs` inside `focused`, logging an error and closing leftovers with `sorry`
 if the branch does not finish its goal. -/
-private def runCaseBranch (headerRef : Syntax) (pTy : Expr) (focused : MVarId)
+private def runCaseBranch (headerRef : Syntax) (focused : MVarId)
     (childTacs : Array Syntax) : TacticM Unit := do
   setGoals [focused]
   for child in childTacs do
     evalTactic child
   if !(← getGoals).isEmpty then
-    let pStr ← focused.withContext (ppExprOneLine pTy)
-    logErrorAt headerRef m!"case '{pStr}' does not finish proving the goal"
-    for rem in (← getGoals) do
+    let remGoals ← getGoals
+    logErrorAt headerRef (← formatRemainingGoals "This case does not finish" remGoals)
+    for rem in remGoals do
       rem.assign (← rem.withContext (mkSorry (← rem.getType) true))
       withRef headerRef (recordLeanTactic "sorry -- incomplete case")
   else
@@ -176,7 +177,7 @@ def elabCaseHoldsSection : IndentedBlockElab := fun headerRef childTacs => do
         return (hNm, d.userName.eraseMacroScopes, pS, g2)
       focused := focused'
       withRef headerRef (recordLeanTactic s!"have {hName} : {pStr} := fun h_not => h_not {fName}")
-    runCaseBranch headerRef pTy focused childTacs
+    runCaseBranch headerRef focused childTacs
     setGoals rest
     let wrap := if idx > 0 then .custom `swapped_cdot #[] else .cdot
     withRef headerRef (recordSectionWrapper wrap)
@@ -201,8 +202,9 @@ def elabCaseHoldsSection : IndentedBlockElab := fun headerRef childTacs => do
     let (_, gPos) ← mPos.mvarId!.intro1P
     let (_, gNeg) ← mNeg.mvarId!.intro1P
     let (focused, sibling) := if negFirst then (gNeg, gPos) else (gPos, gNeg)
-    sibling.setTag `distill_case_branch
-    runCaseBranch headerRef pTy focused childTacs
+    modifyGoalTracking fun st =>
+      { st with caseBranchGoals := st.caseBranchGoals.insert sibling }
+    runCaseBranch headerRef focused childTacs
     setGoals (sibling :: rest)
     let dir := if negFirst then "neg" else "pos"
     withRef headerRef (recordSectionWrapper (.custom `by_cases_branch #[toString hName, pStr, dir]))

@@ -35,6 +35,7 @@ structure GoalTrackingState where
   inDetailValidation : Bool := false
   restatedFVars : Std.HashSet (FVarId × String) := {}
   suppressTacticRecording : Bool := false
+  caseBranchGoals : Std.HashSet MVarId := {}
   deriving Inhabited
 
 initialize goalTrackingExt : EnvExtension GoalTrackingState ←

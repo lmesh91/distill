@@ -414,6 +414,102 @@ private def hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
     let errs ← liftIO <| leanMsgs13.toList.filter (·.severity == .error) |>.mapM (·.toString)
     throwError s!"[Item 2 #13] Reversed Or Lean view failed!\n{genLean13}\nErrors: {errs}"
 
+  -- 14. Follow-up Item 4: Unfinished `Case` reports English error at the Case block, never on header, no `distill_case_branch`
+  let checkErrPlacement (tag : String) (src fileName : String)
+      (expectedLine : Nat) (headerMaxLine : Nat) (expectedSub : String) : CommandElabM Unit := do
+    let (insp, msgs) ← liftIO <| elabAndInspect env src fileName
+    let errs := msgs.toList.filter (·.severity == .error)
+    if errs.isEmpty then
+      throwError s!"[{tag}] expected error, got none"
+    let mut sawExpected := false
+    for m in errs do
+      let txt ← liftIO m.toString
+      if m.pos.line ≤ headerMaxLine then
+        throwError s!"[{tag}] error leaked onto theorem header (line {m.pos.line}): {txt}"
+      if hasSub txt "distill_case_branch" || hasSub txt "unsolved goals" then
+        throwError s!"[{tag}] error leaked internal Lean text: {txt}"
+      if m.pos.line == expectedLine && hasSub txt expectedSub then
+        sawExpected := true
+    if !sawExpected then
+      let all ← liftIO <| errs.mapM fun m => do return s!"L{m.pos.line}: {← m.toString}"
+      throwError s!"[{tag}] missing expected '{expectedSub}' at line {expectedLine}; got: {all}"
+    if let some d := insp.declarations[0]? then
+      if d.verification.status != .error then
+        throwError s!"[{tag}] expected decl status .error, got {repr d.verification.status}"
+
+  let unfinCaseSrc := String.intercalate "\n" [
+    "open Distill Distill.Set Distill.English",
+    "distill theorem p4_unfinished_case",
+    "  Let A and B be sets.",
+    "  Then A ∪ B ⊆ A.",
+    "proof",
+    "  Let x ∈ A ∪ B.",
+    "  Since x ∈ A ∪ B, x ∈ A ∨ x ∈ B by the definition of union.",
+    "  Since x ∈ A ∨ x ∈ B, we consider two cases.",
+    "  Case x ∈ A holds.",
+    "    Since x ∈ A, x ∈ A.",
+    "  Case x ∈ B holds.",
+    "    Remark: stuck here."
+  ]
+  checkErrPlacement "Item 4 #14 unfinished case" unfinCaseSrc "p4_unfinished_case.lean"
+    11 5 "This case does not finish: the goal x ∈ A remains."
+
+  -- 15. Follow-up Item 4: Unfinished `We show that` block reports English error at the block, never on header
+  let unfinSecSrc := String.intercalate "\n" [
+    "open Distill Distill.Set Distill.English",
+    "distill theorem p4_unfinished_section",
+    "  Let A and B be sets.",
+    "  Then A ⊆ A.",
+    "proof",
+    "  Let x ∈ A.",
+    "  We show that x ∈ A.",
+    "    Remark: forgot to prove it."
+  ]
+  checkErrPlacement "Item 4 #15 unfinished We show that" unfinSecSrc "p4_unfinished_section.lean"
+    7 5 "This section does not finish: the goal x ∈ A remains."
+
+  -- 16. Follow-up Item 4: Flat `We show that P.` where P is not the goal reports error on that step
+  let wrongGoalFlatSrc := String.intercalate "\n" [
+    "open Distill Distill.Set Distill.English",
+    "distill theorem p4_wrong_goal_flat",
+    "  Let A and B be sets.",
+    "  Then A ⊆ A.",
+    "proof",
+    "  Let x ∈ A.",
+    "  We show that x ∈ B.",
+    "  Since x ∈ A, x ∈ A."
+  ]
+  checkErrPlacement "Item 4 #16 wrong goal flat" wrongGoalFlatSrc "p4_wrong_goal_flat.lean"
+    7 5 "The current goal is x ∈ A, not x ∈ B."
+
+  -- 17. Follow-up Item 4: Indented `We show that P.` where P is not the goal leaves outer goal at block
+  let wrongGoalBlkSrc := String.intercalate "\n" [
+    "open Distill Distill.Set Distill.English",
+    "distill theorem p4_wrong_goal_block",
+    "  Let A and B be sets.",
+    "  Then A ⊆ B.",
+    "proof",
+    "  Let x ∈ A.",
+    "  We show that x ∈ A.",
+    "    Since x ∈ A, x ∈ A."
+  ]
+  checkErrPlacement "Item 4 #17 wrong goal block" wrongGoalBlkSrc "p4_wrong_goal_block.lean"
+    7 5 "This proof does not finish: the goal x ∈ B remains."
+
+  -- 18. Follow-up Item 4: Missing sibling case reports at last block, never on header, no `distill_case_branch`
+  let missingCaseSrc := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "distill theorem p4_missing_case",
+    "  Let P be a proposition.",
+    "  Then P ∨ ¬P.",
+    "proof",
+    "  We consider two cases.",
+    "  Case P holds.",
+    "    Since P, P ∨ ¬P."
+  ]
+  checkErrPlacement "Item 4 #18 missing sibling case" missingCaseSrc "p4_missing_case.lean"
+    7 5 "This proof does not finish: the goal P ∨ ¬P remains."
+
   IO.println "PHASE 10 CASE SPLITS SUITE PASSED: English↔Lean round-trip, reversed cases, rcases Or, nested cases, and gap verified!"
 
 end Distill.Tests.CaseSplitsSuite
