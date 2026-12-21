@@ -9,27 +9,27 @@
 	import {
 		anyAuthoredStep,
 		applyBlockOp,
-		countAuthoredSteps,
-		createBlockHistory,
-		createUnstructuredDocument,
 		findStepNode,
 		flattenAuthoredSteps,
 		getDeclBlocks,
 		getStepAtPath,
 		mapViewChangeToOp,
 		projectView,
-		pushBlockHistory,
-		reconcileInspection,
-		redoBlockHistory,
 		serializeBlocks,
 		setStepExpansionDetails,
 		toggleDetailExpanded,
 		toggleStepExpanded,
-		undoBlockHistory,
-		type BlockHistory,
 		type StepNode,
 		type ViewChange
 	} from '$lib/document/hybridDocument';
+	import {
+		createEditorState,
+		inspectionDeferRemainingMs,
+		reduceEditorState,
+		type EditAuthorView,
+		type EditorEvent,
+		type EditorState
+	} from '$lib/editor/editorState';
 	import {
 		extractAtomsFromRichText,
 		buildPreviewMeta,
@@ -145,21 +145,23 @@ open Distill Distill.English
 	let showGuide = $state(false);
 	let syncScroll = $state(true);
 
-	// Single source of truth: BlockDocument with one shared undo/redo history
-	let history = $state<BlockHistory>(
-		createBlockHistory(createUnstructuredDocument(SAMPLES[initialSampleKey].code))
-	);
-	const hybrid = $derived(history.present);
+	// Single source of truth: explicit editor state machine (Phase 8)
+	let editor = $state<EditorState>(createEditorState(SAMPLES[initialSampleKey].code));
+	function dispatch(event: EditorEvent) {
+		editor = reduceEditorState(editor, event);
+	}
+	const history = $derived(editor.history);
+	const hybrid = $derived(editor.history.present);
 	const declBlocks = $derived(getDeclBlocks(hybrid));
 	const hybridSource = $derived(serializeBlocks(hybrid));
 	const englishProj = $derived(projectView(hybrid, 'english'));
 	const leanProj = $derived(projectView(hybrid, 'lean'));
 
-	let leanStatus = $state('Connecting…');
-	let leanDiagnostics = $state<Diagnostic[]>([]);
+	const leanStatus = $derived(editor.leanStatus);
+	const leanDiagnostics = $derived(editor.diagnostics);
 	let leanViewStatus = $state<LeanViewStatus>('idle');
 	let leanViewDiagnostics = $state<Diagnostic[]>([]);
-	let inspection = $state<DocumentInspection | null>(null);
+	const inspection = $derived(editor.inspection);
 	let goalAt = $state<GoalAtResult | null>(null);
 	let goalLoading = $state(false);
 	let cursorPos = $state<{ line: number; character: number }>({ line: 0, character: 0 });
@@ -178,7 +180,7 @@ open Distill Distill.English
 	let leftPaneEl = $state<HTMLDivElement>();
 	let contextPaneEl = $state<HTMLElement>();
 
-	let lastEditAt = $state(0);
+	const lastEditAt = $derived(editor.lastEditAt);
 	const statusSummary = $derived(
 		computeDocumentStatus({
 			leanDiagnostics,
@@ -278,72 +280,44 @@ open Distill Distill.English
 		else goalTimer = setTimeout(() => void run(), 110);
 	}
 
-	let lastSentHybridSource = SAMPLES[initialSampleKey].code;
-	let lastInspectedSource = '';
-	let expectedInspectVersion = 0;
 	function syncToLean(src: string) {
 		const v = leanEditor?.sendToLean(src);
-		if (typeof v === 'number' && v > expectedInspectVersion) expectedInspectVersion = v;
+		dispatch({ type: 'sourceSentToLean', version: v });
 	}
 
-	function pushHybridAndSync(nextDoc: typeof hybrid) {
-		const nextSerialized = serializeBlocks(nextDoc);
-		if (nextSerialized === lastSentHybridSource) {
-			return;
-		}
+	function pushHybridAndSync(nextDoc: typeof hybrid, view: EditAuthorView) {
 		clearTimeout(deferredInspectTimer);
-		lastSentHybridSource = nextSerialized;
-		const now = Date.now();
-		const nextDecls = getDeclBlocks(nextDoc);
-		const curDecls = getDeclBlocks(history.present);
-		// Coalesce rapid character-by-character typing (<350ms) when block & step counts are unchanged
-		if (
-			now - lastEditAt < 350 &&
-			history.past.length > 0 &&
-			nextDoc.blocks.length === history.present.blocks.length &&
-			nextDecls.length === curDecls.length &&
-			nextDecls.every(
-				(d, i) => countAuthoredSteps(d.steps) === countAuthoredSteps(curDecls[i]?.steps ?? [])
-			)
-		) {
-			history = { ...history, present: nextDoc, future: [] };
-		} else {
-			history = pushBlockHistory(history, nextDoc);
-		}
-		lastEditAt = now;
-		syncToLean(serializeBlocks(history.present));
+		const prevSeq = editor.editSeq;
+		dispatch({ type: 'userEdited', view, nextDoc, now: Date.now() });
+		if (editor.editSeq !== prevSeq) syncToLean(editor.lastSentSource);
 	}
 
 	function handleEnglishUserEdit(_nextEnglishText: string, change: ViewChange) {
 		const op = mapViewChangeToOp(hybrid, 'english', englishProj, change);
 		if (!op) return;
-		pushHybridAndSync(applyBlockOp(hybrid, op));
+		pushHybridAndSync(applyBlockOp(hybrid, op), 'english');
 	}
 
 	function handleLeanUserEdit(_nextLeanText: string, change: ViewChange) {
 		const op = mapViewChangeToOp(hybrid, 'lean', leanProj, change);
 		if (!op) return;
-		pushHybridAndSync(applyBlockOp(hybrid, op));
+		pushHybridAndSync(applyBlockOp(hybrid, op), 'lean');
 	}
 
 	function handleUndo() {
-		const prev = undoBlockHistory(history);
-		if (!prev) return;
-		lastEditAt = 0;
-		history = prev;
-		lastSentHybridSource = serializeBlocks(history.present);
-		englishEditor?.setDisplayedCode(projectView(history.present, 'english').text);
-		syncToLean(lastSentHybridSource);
+		const prevSeq = editor.editSeq;
+		dispatch({ type: 'undo' });
+		if (editor.editSeq === prevSeq) return;
+		englishEditor?.setDisplayedCode(projectView(editor.history.present, 'english').text);
+		syncToLean(editor.lastSentSource);
 	}
 
 	function handleRedo() {
-		const next = redoBlockHistory(history);
-		if (!next) return;
-		lastEditAt = 0;
-		history = next;
-		lastSentHybridSource = serializeBlocks(history.present);
-		englishEditor?.setDisplayedCode(projectView(history.present, 'english').text);
-		syncToLean(lastSentHybridSource);
+		const prevSeq = editor.editSeq;
+		dispatch({ type: 'redo' });
+		if (editor.editSeq === prevSeq) return;
+		englishEditor?.setDisplayedCode(projectView(editor.history.present, 'english').text);
+		syncToLean(editor.lastSentSource);
 	}
 
 	function mapExpandedStepsToDetails(
@@ -391,22 +365,19 @@ open Distill Distill.English
 			const leanStepId = targetStep.leanStepId;
 			void leanEditor.expandStep(declName, leanStepId).then((expandedSteps) => {
 				if (expandedSteps.length > 0) {
-					history = {
-						...history,
-						present: setStepExpansionDetails(
-							history.present,
+					dispatch({
+						type: 'docMutatedLocally',
+						nextDoc: setStepExpansionDetails(
+							editor.history.present,
 							stepId,
 							mapExpandedStepsToDetails(expandedSteps, stepId)
 						)
-					};
+					});
 				}
 			});
 		}
-		const nextPresent = toggleStepExpanded(history.present, stepId);
-		history = {
-			...history,
-			present: nextPresent
-		};
+		const nextPresent = toggleStepExpanded(editor.history.present, stepId);
+		dispatch({ type: 'docMutatedLocally', nextDoc: nextPresent });
 		englishEditor?.setDisplayedCode(projectView(nextPresent, 'english').text);
 	}
 
@@ -431,23 +402,20 @@ open Distill Distill.English
 			const declName = targetDeclName;
 			void leanEditor.expandStep(declName, detailId).then((expandedSteps) => {
 				if (expandedSteps.length > 0) {
-					history = {
-						...history,
-						present: setStepExpansionDetails(
-							history.present,
+					dispatch({
+						type: 'docMutatedLocally',
+						nextDoc: setStepExpansionDetails(
+							editor.history.present,
 							stepId,
 							mapExpandedStepsToDetails(expandedSteps, detailId),
 							detailId
 						)
-					};
+					});
 				}
 			});
 		}
-		const nextPresent = toggleDetailExpanded(history.present, stepId, detailId);
-		history = {
-			...history,
-			present: nextPresent
-		};
+		const nextPresent = toggleDetailExpanded(editor.history.present, stepId, detailId);
+		dispatch({ type: 'docMutatedLocally', nextDoc: nextPresent });
 		englishEditor?.setDisplayedCode(projectView(nextPresent, 'english').text);
 	}
 
@@ -490,34 +458,21 @@ open Distill Distill.English
 	let deferredInspectTimer: ReturnType<typeof setTimeout> | undefined;
 
 	function handleInspection(nextInspection: DocumentInspection | null, version?: number) {
-		if (typeof version === 'number' && version < expectedInspectVersion) return;
 		clearTimeout(deferredInspectTimer);
-		const elapsed = lastEditAt > 0 ? Date.now() - lastEditAt : 9999;
-		if (elapsed < 250) {
-			deferredInspectTimer = setTimeout(
-				() => handleInspection(nextInspection, version),
-				260 - elapsed
-			);
+		const deferMs = inspectionDeferRemainingMs(editor, Date.now());
+		if (deferMs > 0) {
+			deferredInspectTimer = setTimeout(() => handleInspection(nextInspection, version), deferMs);
 			return;
 		}
-		inspection = nextInspection;
-		lastInspectedSource = serializeBlocks(history.present);
-		const reconciled = reconcileInspection(history.present, nextInspection, leanDiagnostics);
-		history = { ...history, present: reconciled };
-		refreshGoalAt(cursorPos.line, cursorPos.character, true);
+		const prevEditor = editor;
+		dispatch({ type: 'inspectionArrived', inspection: nextInspection, version });
+		if (editor !== prevEditor) {
+			refreshGoalAt(cursorPos.line, cursorPos.character, true);
+		}
 	}
 
 	function handleDiagnostics(diags: Diagnostic[]) {
-		leanDiagnostics = diags;
-		// Only reconcile diagnostics without overwriting steps using a stale inspection
-		if (diags.length > 0 || inspection !== null) {
-			const reconciled = reconcileInspection(
-				history.present,
-				serializeBlocks(history.present) === lastInspectedSource ? inspection : null,
-				diags
-			);
-			history = { ...history, present: reconciled };
-		}
+		dispatch({ type: 'diagnosticsArrived', diagnostics: diags });
 	}
 
 	function handleEnglishCursor(pos: { line: number; character: number }) {
@@ -541,19 +496,15 @@ open Distill Distill.English
 	}
 
 	function loadSource(src: string, fromSample = false) {
+		clearTimeout(deferredInspectTimer);
 		if (!fromSample) selectedSample = 'custom';
-		lastEditAt = 0;
-		inspection = null;
-		lastInspectedSource = '';
 		goalAt = null;
-		leanDiagnostics = [];
 		leanViewStatus = 'idle';
 		leanViewDiagnostics = [];
 		lastDispatchedLeanViewText = '';
 		hoveredHybridLine = null;
-		history = createBlockHistory(createUnstructuredDocument(src));
-		lastSentHybridSource = serializeBlocks(history.present);
-		syncToLean(lastSentHybridSource);
+		dispatch({ type: 'sourceLoaded', source: src });
+		syncToLean(editor.lastSentSource);
 	}
 
 	function handleSampleChange() {
@@ -708,6 +659,7 @@ open Distill Distill.English
 	onDestroy(() => {
 		clearTimeout(goalTimer);
 		clearTimeout(leanViewTimer);
+		clearTimeout(deferredInspectTimer);
 	});
 </script>
 
@@ -934,7 +886,7 @@ open Distill Distill.English
 					mappedDiagnostics={mappedLeanDiagnostics}
 					{leanViewStatus}
 					{leanViewDiagnostics}
-					onstatus={(s) => (leanStatus = s)}
+					onstatus={(s) => dispatch({ type: 'leanStatusChanged', status: s })}
 					ondiagnostics={handleDiagnostics}
 					onleanviewstatus={(s) => (leanViewStatus = s)}
 					onleanviewdiagnostics={(d) => (leanViewDiagnostics = d)}
