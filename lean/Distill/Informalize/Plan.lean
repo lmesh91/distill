@@ -515,7 +515,8 @@ private partial def planStep (declName : Name) (step : ExtractedStep) : IO (Arra
   let lctxBefore := goalBefore?.map (·.lctx) |>.getD {}
   let lctxAfter := goalAfter?.map (·.lctx) |>.getD lctxBefore
   if step.sourceMode == .english then
-    return #[mkStep (if step.hasSorry && (raw == "Proof omitted." || raw == "proof omitted.") then .gap else .englishRaw raw) (sourceMode := .english)]
+    let kids ← step.children.foldlM (init := #[]) fun acc c => return acc ++ (← planStep declName c)
+    return #[mkStep (if step.hasSorry && (raw == "Proof omitted." || raw == "proof omitted.") then .gap else .englishRaw raw) (children := kids) (sourceMode := .english)]
   if !step.children.isEmpty && isBranchContainerKind step.stxKind then
     let kids ← step.children.foldlM (init := #[]) fun acc c => return acc ++ (← planStep declName c)
     return #[mkStep (.branchContainer (← ppGoalOpt ciBefore lctxBefore goalBefore?)) (children := kids)]
@@ -738,6 +739,20 @@ def planDecl (d : ExtractedDecl) : IO (Array PlannedStep) := do
           else if let some ch := pendingCaseHyps[0]? then
             pendingCaseHyps := pendingCaseHyps.extract 1 pendingCaseHyps.size
             rawPlanned := rawPlanned.push { ps with action := .branchContainer lbl ch }
+          else if let some prev := rawPlanned.back? then
+            if prev.primaryStep?.map (·.stxKind == ``Lean.Parser.Tactic.show) == some true && !ps.children.isEmpty then
+              let tgt := if !lbl.isEmpty then lbl else match prev.action with | .opaqueStep _ b _ _ => b | _ => ""
+              let merged : PlannedStep := {
+                prev with
+                action := .goalStep tgt #[]
+                spans := prev.spans ++ ps.spans
+                rawSource := prev.rawSource ++ "\n" ++ ps.rawSource
+                children := ps.children
+                isAdmitted := prev.isAdmitted || ps.isAdmitted
+                admittedDeps := mergeNatDeps prev.admittedDeps ps.admittedDeps
+              }
+              rawPlanned := rawPlanned.set! (rawPlanned.size - 1) merged
+            else rawPlanned := rawPlanned.push ps
           else rawPlanned := rawPlanned.push ps
         | _ => pendingExtIntros := #[]; pendingCaseHyps := #[]; rawPlanned := rawPlanned.push ps
     return (annotateAdmittedSteps (groupPlannedSteps rawPlanned) {}).1

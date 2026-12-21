@@ -841,6 +841,49 @@ proof
             page.screenshot(path=str(baseline_png), clip=clip)
             print(f"[PASS] 13. Add-on E: hover popup styled ({hover_styles['kindText']} '{hover_styles['nameText']}', bg={hover_styles['bg']}, border={hover_styles['border']}) + saved baseline {baseline_png.name}")
 
+
+            # ── 14. Authored goal step ("We show that P.") & Lean `show` + `· exact` edited from English view ──
+            LEAN_SHOW_DOC = """import Distill
+open Distill Distill.Set
+
+theorem lean_show_goal_edit {α : Type} {A B : Set α} : A ∩ B ⊆ A := by
+  intro x hx
+  show x ∈ A
+  · exact hx.left
+"""
+            page.evaluate("(src) => window.__distill.loadSource(src)", LEAN_SHOW_DOC)
+            wait_settled(page)
+            page.wait_for_function(
+                "() => window.__distill.getToolbarStatus() === 'Verified'",
+                timeout=30000,
+            )
+            page.get_by_role("button", name="Document", exact=True).click()
+            time.sleep(0.3)
+            eng_show_before = page.evaluate("() => window.__distill.getEnglishText()")
+            assert "We show that x ∈ A." in eng_show_before, f"Test 14 FAILED: missing goal header:\n{eng_show_before}"
+            assert "    Since x ∈ A ∩ B, x ∈ A by the definition of intersection." in eng_show_before, (
+                f"Test 14 FAILED: missing indented authored child:\n{eng_show_before}"
+            )
+            # Edit the child sentence from English view
+            child_line = page.locator(".english-editor .cm-line", has_text="definition of intersection").first
+            child_line.click()
+            page.keyboard.press("Home")
+            page.keyboard.press("Shift+End")
+            page.keyboard.insert_text("    Therefore, x ∈ A by the definition of intersection.")
+            time.sleep(0.4)
+            wait_settled(page)
+            page.wait_for_function(
+                "() => window.__distill.getToolbarStatus() === 'Verified' && window.__distill.getDiagnostics().filter(d => d.severity === 1).length === 0",
+                timeout=30000,
+            )
+            hybrid_show_after = page.evaluate("() => window.__distill.getHybridSource()")
+            assert "We show that x ∈ A." in hybrid_show_after, f"Test 14 FAILED: goal header lost:\n{hybrid_show_after}"
+            assert "Therefore, x ∈ A by the definition of intersection." in hybrid_show_after, (
+                f"Test 14 FAILED: edited child lost:\n{hybrid_show_after}"
+            )
+            assert "  intro x hx" in hybrid_show_after, f"Test 14 FAILED: untouched Lean intro step mutated:\n{hybrid_show_after}"
+            print("[PASS] 14. Lean `show` + `· exact` goal step renders indented child in Document view and verifies after editing from English view")
+
             browser.close()
         print("\nALL REALISTIC-TYPING SINGLE-BLOCK, CROSS-BLOCK & FIRST-PAINT BROWSER TESTS PASSED!")
     finally:

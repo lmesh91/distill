@@ -60,7 +60,30 @@ private def assertRecordedLeanCompiles (env : Environment) (label : String)
     throwError "[{label}] Generated Lean view FAILED to compile!\n--- Generated Lean ---\n{leanViewRenamed}\n--- Errors ---\n  {errs}"
   if (leanViewRenamed.splitOn "sorry").length > 1 then
     throwError "[{label}] Generated Lean view contains `sorry`!\n{leanViewRenamed}"
-  IO.println s!"  [PASS] {label} ({doc.declarations.size} decl(s), Lean view compiled cleanly)"
+  -- Property test: regenerated English -> re-formalize -> verify, and proof body equals stored English byte-for-byte
+  let extractProofBody (txt : String) : String :=
+    match txt.splitOn "\nproof\n" with
+    | [_, b] => b.trimAscii.toString
+    | _ =>
+      match txt.splitOn ":= by\n" with
+      | [_, b] => b.trimAscii.toString
+      | _ => txt.trimAscii.toString
+  let storedBody := extractProofBody engBody
+  let mut checkedRegen := false
+  for tree in engTrees do
+    for (decl, _, fullEng) in ← liftIO <| Distill.Informalize.informalizeTree tree do
+      if decl.role == "theorem" || decl.role == "lemma" then
+        checkedRegen := true
+        let (_, rtMsgs) ← liftIO <| elabWithEnv env (engPreamble ++ "\n" ++ fullEng) s!"{label}_regen_rt.lean"
+        if rtMsgs.hasErrors then
+          let errs := String.intercalate "\n  " (← liftIO <| rtMsgs.toList.filter (·.severity == .error) |>.mapM (·.toString))
+          throwError "[{label}] Regenerated English FAILED to re-formalize!\n--- Regenerated ---\n{fullEng}\n--- Errors ---\n  {errs}"
+        let regenBody := extractProofBody fullEng
+        if regenBody != storedBody then
+          throwError "[{label}] Regenerated English proof body differs from stored English!\n--- Stored ---\n{storedBody}\n--- Regenerated ---\n{regenBody}"
+  if !checkedRegen then
+    throwError "[{label}] Property test checked 0 theorem/lemma declarations"
+  IO.println s!"  [PASS] {label} ({doc.declarations.size} decl(s), Lean view + regenerated English byte-for-byte round-trip verified)"
 
 #eval show CommandElabM Unit from do
   let env ← getEnv

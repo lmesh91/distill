@@ -388,7 +388,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
         let introOnly := if targetSame then #[] else introduced.filter (·.value?.isNone)
         let leanEq? := if step.recordedLeanTactics.isEmpty then none else some (String.intercalate "\n" step.recordedLeanTactics.toList)
         let ui ← try ciB.runMetaM lctxB (renderEnglishStepRichText raw) catch _ => pure #[.text raw]
-        let k := if step.goalsAfter.isEmpty then "close" else if !introOnly.isEmpty && haveDecls.isEmpty then "intro" else if !haveDecls.isEmpty then "have" else "step"
+        let k := if !renderedChildren.isEmpty then "goal" else if step.goalsAfter.isEmpty then "close" else if !introOnly.isEmpty && haveDecls.isEmpty then "intro" else if !haveDecls.isEmpty then "have" else "step"
         pure (ui, leanEq?, k)
       | none => pure (#[.text raw], none, "step")
     return mkStep kind raw uiText (some raw) leanEq? .english allChildren (!allChildren.isEmpty) "1:1" #[pstep.idx] (some raw)
@@ -514,21 +514,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       else if afterTargets.isEmpty then (baseUi ++ #[.text " Goal before: ", .math beforeTarget, .text " (closed)."], s!"{baseEng} Goal before: {beforeTarget} (closed).")
       else if afterTargets.size == 1 then (baseUi ++ #[.text " Goal before: ", .math beforeTarget, .text ". Goal after: ", .math afterTargets[0]!, .text "."], s!"{baseEng} Goal before: {beforeTarget}. Goal after: {afterTargets[0]!}.")
       else if hasBranchHyps then
-        let (casesUi, casesEng) := Id.run do
-          let mut u : RichText := #[]
-          let mut e : Array String := #[]
-          for i in [:afterTargets.size] do
-            let hs := branchHyps[i]?.getD #[]
-            let tgt := afterTargets[i]?.getD ""
-            if !hs.isEmpty then
-              let verb := if hs.size == 1 then "holds" else "hold"
-              u := u ++ #[.text " Case "] ++ joinRichTextAnd (hs.toList.map hypAtomText) ++ #[.text s!" {verb}."]
-              e := e.push s!"Case {formatEnglishList hs.toList} {verb}."
-            else if !tgt.isEmpty then
-              u := u ++ #[.text " Case ", .math tgt, .text "."]
-              e := e.push s!"Case {tgt}."
-          return (u, String.intercalate " " e.toList)
-        (baseUi ++ #[.text " Goal before: ", .math beforeTarget, .text "."] ++ casesUi, s!"{baseEng} Goal before: {beforeTarget}. {casesEng}")
+        (baseUi ++ #[.text " Goal before: ", .math beforeTarget, .text "."], s!"{baseEng} Goal before: {beforeTarget}.")
       else (baseUi ++ #[.text " Goal before: ", .math beforeTarget, .text ". Goals after: "] ++ joinRichTextAnd (afterTargets.toList.map fun g => #[.math g]) ++ #[.text "."], s!"{baseEng} Goal before: {beforeTarget}. Goals after: {formatEnglishList afterTargets.toList}.")
     return mkStep "opaque" engText uiText (some engText) (some pstep.rawSource) (children := allChildren) (hasExpansion := !allChildren.isEmpty)
 

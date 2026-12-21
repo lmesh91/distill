@@ -19,9 +19,13 @@ function flattenBranchSteps(arr: InteractiveStep[]): InteractiveStep[] {
 	const out: InteractiveStep[] = [];
 	const walk = (items: InteractiveStep[]) => {
 		for (const s of items) {
-			if ((s.kind === 'branch' || s.kind === 'split' || s.kind === 'induction') && s.children?.length) {
+			const authoredKids = (s.children ?? []).filter((c) => c.origin !== 'generated');
+			if (
+				(s.kind === 'branch' || s.kind === 'split' || s.kind === 'induction' || (s.kind === 'goal' && s.sourceMode === 'english')) &&
+				authoredKids.length
+			) {
 				if (s.englishSource?.trim()) out.push(s);
-				walk(s.children);
+				walk(authoredKids);
 			} else {
 				out.push(s);
 			}

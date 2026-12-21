@@ -61,7 +61,8 @@ private partial def collectEngSteps (indent : String) (ps : PlannedStep) (st : I
   if st.origin == "generated" && !includeGen then return []
   let self := formatStepLines indent st
   if st.kind == "goal" && !st.children.isEmpty then
-    let kids ← collectEngStepPairs (indent ++ "  ") (ps.children.toList.zip st.children.toList) true
+    let hasAuthoredKids := st.children.any (·.origin != "generated")
+    let kids ← collectEngStepPairs (indent ++ "  ") (ps.children.toList.zip st.children.toList) (!hasAuthoredKids)
     return self ++ kids
   else if isInlinedHaveStep ps st then return self
   else if st.kind == "have" && !st.children.isEmpty then
@@ -71,7 +72,7 @@ private partial def collectEngSteps (indent : String) (ps : PlannedStep) (st : I
     if hasGap then return self ++ kids
     else if !kids.isEmpty && !hasScopedIntro then return kids else return self
   else
-    let childIndent := if st.kind == "branch" then indent else indent ++ "  "
+    let childIndent := if st.kind == "branch" && self.isEmpty then indent else indent ++ "  "
     let kids ← collectEngStepPairs childIndent (ps.children.toList.zip st.children.toList) includeGen
     return self ++ kids
 

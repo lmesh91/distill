@@ -2696,6 +2696,13 @@ set_option Elab.async false in
   ]) "ml_wrap_rt.lean"
   if mlRtMsgs.hasErrors then throwError "[Item 1] regenerated multi-line English failed to verify"
 
+  let elabSrc (src fileName : String) : CommandElabM (Array InfoTree × MessageLog) := do
+    let env ← getEnv
+    let inputCtx := Parser.mkInputContext src fileName
+    let cmdState := { Command.mkState env {} {} with infoState := { enabled := true } }
+    let st ← liftIO <| IO.processCommands inputCtx {} cmdState
+    return (st.commandState.infoState.trees.toArray, st.commandState.messages)
+
   -- Item 3: Readable output (by_cases branch hyps, Eq.symm, English binders in auto-details, merged statement binders)
   let i3Src := String.intercalate "\n" [
     "open Distill Distill.English",
@@ -2710,12 +2717,20 @@ set_option Elab.async false in
   if i3Msgs.hasErrors then throwError "[Item 3] i3_read failed to elaborate"
   let bcDecl := i3Insp.declarations.find? (·.declName == "i3_by_cases") |>.get!
   let bcEng := bcDecl.steps[0]!.englishSource?.getD ""
-  if !hasSub bcEng "Case P holds." || !hasSub bcEng "Case ¬P holds." then
-    throwError s!"[Item 3a] expected per-branch case hyps, got: '{bcEng}'"
+  if hasSub bcEng "Case P holds." || hasSub bcEng "Case ¬P holds." || hasSub bcEng "Goals after:" then
+    throwError s!"[Item 2 by_cases] opaque sentence must not repeat case headers or Goals after, got: '{bcEng}'"
   let bcBr0 := bcDecl.steps[1]!.englishSource?.getD ""
   let bcBr1 := bcDecl.steps[2]!.englishSource?.getD ""
   if bcBr0 != "Case P holds." || bcBr1 != "Case ¬P holds." then
-    throwError s!"[Item C4] expected by_cases branch headers 'Case P holds.'/'Case ¬P holds.', got: '{bcBr0}' / '{bcBr1}'"
+    throwError s!"[Item 2 by_cases] expected branch headers 'Case P holds.'/'Case ¬P holds.', got: '{bcBr0}' / '{bcBr1}'"
+  -- Check full regenerated English indents branch steps under each Case header
+  let (bcTrees, _) ← elabSrc "open Distill\ntheorem i3_bc_indent (P : Prop) : P ∨ ¬P := by\n  by_cases h : P\n  · exact Or.inl h\n  · exact Or.inr h\n" "i3_bc_indent.lean"
+  let mut bcFullEng := ""
+  for t in bcTrees do
+    for (d, _, e) in ← liftIO <| Distill.Informalize.informalizeTree t do
+      if d.declName == "i3_bc_indent" then bcFullEng := e
+  if !hasSub bcFullEng "  Case P holds.\n    Since P, P ∨ ¬P." || !hasSub bcFullEng "  Case ¬P holds.\n    Since ¬P, P ∨ ¬P." then
+    throwError s!"[Item 2 by_cases] branch steps not indented under Case headers:\n{bcFullEng}"
   let symDecl := i3Insp.declarations.find? (·.declName == "i3_symm") |>.get!
   let symEng := symDecl.steps[0]!.englishSource?.getD ""
   if symEng != "By Eq.symm, since a = b, b = a." then
@@ -2825,7 +2840,140 @@ set_option Elab.async false in
     if let some st := d.statement? then checkRichTextNoMathLeak d.declName st
     checkStepsNoMathLeak d.declName d.steps
 
-  IO.println "PRE-MERGE FIX ROUND (ITEMS 1, 3) & ADD-ONS B, C, D REGRESSION PASSED!"
+  -- Fix round Item 1: Authored goal steps ("We show that P.") golden tests (1 child, several children, nested goal step, Lean show+bullet) + property test
+  let assertFullEngRoundTrip (label : String) (pre : String) (stored : String) : CommandElabM DocumentInspection := do
+    let (trees, msgs) ← elabSrc (pre ++ "\n" ++ stored) s!"{label}.lean"
+    if msgs.hasErrors then
+      let errs ← liftIO <| msgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
+      throwError s!"[{label}] initial source failed to verify: {errs}"
+    let insp ← liftIO <| Distill.inspectTrees trees
+    let mut fullEng := ""
+    for t in trees do
+      for (d, _, e) in ← liftIO <| Distill.Informalize.informalizeTree t do
+        if d.role == "theorem" || d.role == "lemma" then fullEng := e
+    if fullEng.trimAscii.toString != stored.trimAscii.toString then
+      throwError s!"[{label}] regenerated English != stored English byte-for-byte!\n--- Stored ---\n{stored}\n--- Regenerated ---\n{fullEng}"
+    let (_, rtMsgs) ← elabSrc (pre ++ "\n" ++ fullEng) s!"{label}_rt.lean"
+    if rtMsgs.hasErrors then
+      let errs ← liftIO <| rtMsgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
+      throwError s!"[{label}] regenerated English failed to re-formalize: {errs}\n{fullEng}"
+    return insp
+
+  -- 1a. Exact repro: goal step with 1 authored child
+  let gsOneStored := String.intercalate "\n" [
+    "distill theorem goal step",
+    "  Let A and B be sets.",
+    "  Then A ∩ B ⊆ A.",
+    "proof",
+    "  Let x ∈ A ∩ B.",
+    "  We show that x ∈ A.",
+    "    Since x ∈ A ∩ B, x ∈ A by the definition of intersection."
+  ]
+  let gsOneInsp ← assertFullEngRoundTrip "goal_step_one_child" "open Distill Distill.Set Distill.English" gsOneStored
+  let gs1 := gsOneInsp.declarations[0]!.steps[1]!
+  if gs1.kind != "goal" || gs1.origin != "authored" || gs1.folded || gs1.children.size != 1 then
+    throwError s!"[goal_step_one_child] bad goal step: kind={gs1.kind} origin={gs1.origin} folded={gs1.folded} children={gs1.children.size}"
+  let gs1c := gs1.children[0]!
+  if gs1c.origin != "authored" || gs1c.folded || gs1c.englishSource?.getD "" != "Since x ∈ A ∩ B, x ∈ A by the definition of intersection." then
+    throwError s!"[goal_step_one_child] bad authored child: origin={gs1c.origin} folded={gs1c.folded} eng={gs1c.englishSource?}"
+
+  -- 1b. Authored goal step with several children
+  let gsMultiStored := String.intercalate "\n" [
+    "distill theorem goal step multi",
+    "  Let A, B, and C be sets.",
+    "  Suppose that C ⊆ A and C ⊆ B.",
+    "  Then C ⊆ A ∩ B.",
+    "proof",
+    "  Let x ∈ C.",
+    "  We show that x ∈ A ∩ B.",
+    "    Because C ⊆ A and x ∈ C, we have that x ∈ A by the definition of subset.",
+    "    Because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset.",
+    "    Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection."
+  ]
+  let gsMultiInsp ← assertFullEngRoundTrip "goal_step_multi_child" "open Distill Distill.Set Distill.English" gsMultiStored
+  let gsM := gsMultiInsp.declarations[0]!.steps[1]!
+  if gsM.kind != "goal" || gsM.children.size != 3 || !gsM.children.all (fun c => c.origin == "authored" && !c.folded) then
+    throwError s!"[goal_step_multi_child] expected 3 authored unfolded children, got {gsM.children.size}"
+
+  -- 1c. Nested authored goal step (goal step inside goal step)
+  let gsNestStored := String.intercalate "\n" [
+    "distill theorem goal step nested",
+    "  Let A, B, and C be sets.",
+    "  Suppose that C ⊆ A and C ⊆ B.",
+    "  Then C ⊆ A ∩ B.",
+    "proof",
+    "  Let x ∈ C.",
+    "  We show that x ∈ A ∩ B.",
+    "    We show that x ∈ A.",
+    "      Because C ⊆ A and x ∈ C, we have that x ∈ A by the definition of subset.",
+    "    We show that x ∈ B.",
+    "      Because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset.",
+    "    Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection."
+  ]
+  let gsNestInsp ← assertFullEngRoundTrip "goal_step_nested" "open Distill Distill.Set Distill.English" gsNestStored
+  let gsN := gsNestInsp.declarations[0]!.steps[1]!
+  if gsN.kind != "goal" || gsN.children.size != 3 || gsN.children[0]!.kind != "goal" || gsN.children[0]!.children.size != 1 || gsN.children[0]!.children[0]!.origin != "authored" || gsN.children[0]!.children[0]!.folded then
+    throwError s!"[goal_step_nested] nested authored goal tree mismatch"
+
+  -- 1d. Goal step authored in Lean view (`show` + `· exact ...`) informalizes & round-trips cleanly
+  let leanShowSrc := "open Distill Distill.Set\ntheorem lean_goal_rt {α : Type} {A B : Set α} : A ∩ B ⊆ A := by\n  intro x hx\n  show x ∈ A\n  · exact hx.left\n"
+  let (lsTrees, lsMsgs) ← elabSrc leanShowSrc "lean_goal_rt.lean"
+  if lsMsgs.hasErrors then throwError "[lean_goal_rt] Lean source failed"
+  let mut lsEng := ""
+  for t in lsTrees do
+    for (d, _, e) in ← liftIO <| Distill.Informalize.informalizeTree t do
+      if d.declName == "lean_goal_rt" then lsEng := e
+      let gSt := d.steps[1]!
+      if gSt.kind != "goal" || gSt.children.size != 1 || gSt.children[0]!.origin != "authored" || gSt.children[0]!.folded then
+        throwError s!"[lean_goal_rt] expected goal step with 1 authored child, got kind={gSt.kind} children={gSt.children.size}"
+  let (_, lsRtMsgs) ← elabSrc ("open Distill Distill.Set Distill.English\n" ++ lsEng) "lean_goal_rt_eng.lean"
+  if lsRtMsgs.hasErrors then throwError s!"[lean_goal_rt] regenerated English failed to verify:\n{lsEng}"
+
+  -- 1e. Property test across adversarial English proofs: regen -> re-formalize -> verify + byte-for-byte equality
+  let advPropCases : List (String × String) := [
+    ("adv_prop_subset", String.intercalate "\n" [
+      "distill theorem subset property of intersection",
+      "  Let A, B, and C be sets.",
+      "  Suppose that C ⊆ A and C ⊆ B.",
+      "  Then C ⊆ A ∩ B.",
+      "proof",
+      "  Let x ∈ C.",
+      "  Because C ⊆ A and x ∈ C, we have that x ∈ A by the definition of subset.",
+      "  Because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset.",
+      "  Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection."
+    ]),
+    ("adv_prop_multiline", String.intercalate "\n" [
+      "distill theorem multi line prop",
+      "  Let A, B, and C be sets.",
+      "  Suppose that C ⊆ A and C ⊆ B.",
+      "  Then C ⊆ A ∩ B.",
+      "proof",
+      "  Let x ∈ C.",
+      "  Because C ⊆ A and x ∈ C,",
+      "    we have that x ∈ A by the definition of subset.",
+      "  Because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset.",
+      "  Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection."
+    ]),
+    ("adv_prop_two_section", String.intercalate "\n" [
+      "distill theorem adv two sec",
+      "  Let A and B be sets.",
+      "  Then A ∩ B = B ∩ A.",
+      "proof",
+      "  By set extensionality, it suffices to show that A ∩ B ⊆ B ∩ A and B ∩ A ⊆ A ∩ B.",
+      "  First, we show that A ∩ B ⊆ B ∩ A.",
+      "    Let x ∈ A ∩ B.",
+      "    Then x ∈ A and x ∈ B by the definition of intersection.",
+      "    Hence x ∈ B ∩ A by the definition of intersection.",
+      "  We also show that B ∩ A ⊆ A ∩ B.",
+      "    Let x ∈ B ∩ A.",
+      "    Then x ∈ B and x ∈ A by the definition of intersection.",
+      "    Hence x ∈ A ∩ B by the definition of intersection."
+    ])
+  ]
+  for (lbl, body) in advPropCases do
+    let _ ← assertFullEngRoundTrip lbl "open Distill Distill.Set Distill.English" body
+
+  IO.println "PRE-MERGE FIX ROUND (ITEMS 1, 3), ADD-ONS B-D & AUTHORED GOAL-STEP ROUND-TRIP REGRESSION PASSED!"
 
 
 

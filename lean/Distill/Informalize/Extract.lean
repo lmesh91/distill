@@ -341,11 +341,9 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
                 | none => (none, #[], false)
               -- For `have ... := by ...` steps, also collect nested sub-tactics into `children`
               let mut nestedChildren : Array ExtractedStep := #[]
-              let hasNestedEnglish := mode == .english && children.any fun c =>
-                match c with
-                | .node (.ofTacticInfo cti) _ => isEnglishTacticKind cti.stx.getKind
-                | .context _ (.node (.ofTacticInfo cti) _) => isEnglishTacticKind cti.stx.getKind
-                | _ => false
+              let hasNestedEnglish := mode == .english && treeHasInfo (fun
+                | .ofTacticInfo cti => isEnglishTacticKind cti.stx.getKind
+                | _ => false) children
               let hasNestedTac := treeHasInfo (fun | .ofTacticInfo cti => cti.stx.getKind == `Lean.Parser.Term.byTactic | _ => false) children
               let hasSubTacticSeq := hasNestedTac || treeHasInfo (fun | .ofTacticInfo cti => cti.stx.getKind == ``Lean.Parser.Tactic.tacticSeq || cti.stx.getKind == ``Lean.Parser.Tactic.tacticSeq1Indented | _ => false) children
               let hasTerm := treeHasInfo (fun | .ofTermInfo tmi => (tmi.stx.getPos? (canonicalOnly := true)).isSome | _ => false) children
