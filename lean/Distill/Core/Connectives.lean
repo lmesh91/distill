@@ -1,0 +1,76 @@
+import Lean
+
+/-!
+# Distill.Core.Connectives
+
+Splits nested `Or`/`And` propositions into a requested number of parts. The English elaborator
+and the Lean→English informalizer both use this one rule, so a case count read back from English
+always produces the cases it was generated from.
+-/
+
+namespace Distill.Core
+
+open Lean Meta
+
+/-- A proposition viewed as nested applications of one binary connective. -/
+inductive ConnTree where
+  | leaf (ty : Expr)
+  | node (ty : Expr) (left right : ConnTree)
+  deriving Inhabited
+
+namespace ConnTree
+
+def ty : ConnTree → Expr
+  | leaf ty | node ty _ _ => ty
+
+def leaves : ConnTree → Array Expr
+  | leaf ty => #[ty]
+  | node _ l r => l.leaves ++ r.leaves
+
+/-- The two sides of `ty` when it is (or unfolds to) an application of `op`. -/
+private def sides? (op : Name) (ty : Expr) : MetaM (Option (Expr × Expr)) := do
+  let ty := (← instantiateMVars ty).consumeMData
+  let ty ← if ty.isAppOfArity op 2 then pure ty else whnf ty
+  match ty with
+  | .app (.app (.const c _) a) b => return if c == op then some (a, b) else none
+  | _ => return none
+
+/-- Split the rightmost part that `op` still applies to. -/
+private def splitLast? (op : Name) : ConnTree → MetaM (Option ConnTree)
+  | leaf ty => return (← sides? op ty).map fun (a, b) => node ty (leaf a) (leaf b)
+  | node ty l r => do
+    if let some r' ← splitLast? op r then return some (node ty l r')
+    return (← splitLast? op l).map (node ty · r)
+
+/-- Split `ty` into exactly `n` parts, or return `none` if it has fewer than `n`. -/
+def ofProp? (op : Name) (ty : Expr) (n : Nat) : MetaM (Option ConnTree) := do
+  let mut tree := leaf ty
+  for _ in [1:n] do
+    let some next ← splitLast? op tree | return none
+    tree := next
+  return some tree
+
+/-- Render as an `rcases` pattern body, taking leaf names from `names` in order. -/
+def pattern (sep opening closing : String) (tree : ConnTree) (names : Array Name) : String :=
+  (go tree 0).1
+where
+  go : ConnTree → Nat → String × Nat
+    | leaf _, i => (toString (names[i]?.getD `h), i + 1)
+    | node _ l r, i =>
+      let (ls, i) := go l i
+      let ls := if l matches node .. then s!"{opening}{ls}{closing}" else ls
+      let (rs, i) := go r i
+      (s!"{ls}{sep}{rs}", i)
+
+end ConnTree
+
+/-- Case counts Distill English can state, starting at two. -/
+private def caseCountWords : Array String := #["two", "three", "four", "five", "six"]
+
+def caseCountWord? (n : Nat) : Option String :=
+  if n < 2 then none else caseCountWords[n - 2]?
+
+def caseCountOfWord? (word : String) : Option Nat :=
+  (caseCountWords.findIdx? (· == word)).map (· + 2)
+
+end Distill.Core

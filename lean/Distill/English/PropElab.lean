@@ -125,7 +125,7 @@ partial def distillPropToTerm (p : Syntax) (bound : Array Name := #[])
     return (← distillPropToTerm s (b.push xNm) autoGeneralize, none)
   if p.isOfKind ``dpIf then
     let lhs ← distillPropToTerm p[1] bound autoGeneralize
-    let rhs ← distillPropToTerm p[4] bound autoGeneralize
+    let rhs ← distillPropToTerm p[3] bound autoGeneralize
     wrapGen (← `($lhs → $rhs))
   else if p.isOfKind ``dpForEveryTyped then
     let typeWord := (p[3].reprint.getD "").trimAscii.toString

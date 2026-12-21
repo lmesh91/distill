@@ -240,6 +240,8 @@ stored in Lean's `InfoTree` via `CustomInfo` so the Lean view is built by record
 rather than post-hoc candidate search. -/
 structure RecordedLeanTactic where
   tactics : Array String
+  /-- Inside an indented section, place these after the child steps rather than before them. -/
+  afterChildren : Bool := false
   deriving Inhabited, Repr, BEq, TypeName, FromJson, ToJson
 
 /-- Structural Lean wrapper recorded on an indented English section (`We show that P.`)
@@ -460,6 +462,8 @@ structure InteractiveDecl where
   verification : VerificationSummary
   steps : Array InteractiveStep
   attachedNotations : Array NotationEntry := #[]
+  /-- The English proof stops with goals still open, so its Lean rendering needs a final `sorry`. -/
+  endsUnfinished : Bool := false
   deriving Inhabited, Repr, FromJson, ToJson
 
 /-- Legacy line-indexed English translation entry returned by `Distill.translate`. -/
@@ -477,6 +481,13 @@ structure SemanticToken where
   leanName? : Option String := none
   deriving Inhabited, Repr, BEq, FromJson, ToJson
 
+/-- A symbol or variable shown in a formula, with the index of its explanation in
+`DocumentInspection.symbolAtoms`. -/
+structure SymbolRef where
+  symbol : String
+  atom : Nat
+  deriving Inhabited, Repr, BEq, FromJson, ToJson
+
 /-- 0-based elaborated math expression span with its registry-rendered LaTeX string. -/
 structure MathSpan where
   startLine : Nat
@@ -485,6 +496,7 @@ structure MathSpan where
   endCol : Nat
   raw : String
   latex : String
+  symbols : Array SymbolRef := #[]
   deriving Inhabited, Repr, BEq, FromJson, ToJson
 
 /-- Top-level RPC response payload returned by `Distill.inspect` (`schemaVersion := 2`). -/
@@ -495,6 +507,8 @@ structure DocumentInspection where
   lines : Array LineTranslation
   notations : Array NotationEntry := #[]
   mathSpans : Array MathSpan := #[]
+  /-- Hover explanations shared by the `symbols` of every math span. -/
+  symbolAtoms : Array AtomInfo := #[]
   deriving Inhabited, Repr, FromJson, ToJson
 
 /-- Input passed to registered `@[distill_step_render <key>]` handlers for Lean→English

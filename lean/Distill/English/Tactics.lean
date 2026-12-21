@@ -771,6 +771,7 @@ partial def elabClause (c : Syntax)
       try evalTactic (← `(tactic| assumption)); recordLeanTactic "assumption"
       catch _ => restoreState saved; evalTactic (← `(tactic| rfl)); recordLeanTactic "rfl"
   else if c.isOfKind ``dcGap then
+    logWarningAt c "This proof is omitted."
     evalTactic (← `(tactic| sorry)); recordLeanTactic "sorry"
   else if c.isOfKind ``dcConclude then
     elabClaimWithReason #[] c[3] c[5] c[6] prefixReason elabClause
@@ -952,10 +953,17 @@ private def recoverAfterSentenceError (body : Syntax) : TacticM Unit := do
       admitHypInRecovery (← elabDistillProp c[4]) "hadm" (splitAnd := true)
   catch _ => restoreState saved
 
+/-- Report an error in one step and remember it, so the enclosing block does not also warn that
+it is unfinished. -/
+def logStepErrorAt (ref : Syntax) (msg : MessageData) : TacticM Unit := do
+  logErrorAt ref msg
+  modifyGoalTracking fun gt => { gt with stepErrors := gt.stepErrors + 1 }
+
 private def elabSentBody (body : Syntax) : TacticM Unit := do
   let b := unwrapChoice body (some ``dsbPrefixed)
   if b.isOfKind ``dsbError then
-    logErrorAt b (if b.getNumArgs >= 1 then b[0].isStrLit?.getD "parse error" else "parse error")
+    logStepErrorAt b
+      (if b.getNumArgs >= 1 then b[0].isStrLit?.getD "parse error" else "parse error")
     return ()
   let (mainClause, linkedPairs, reason) ←
     if b.isOfKind ``dsbPrefixed then
@@ -989,7 +997,7 @@ private def elabSentWithRecovery (refStx body : Syntax) : TacticM Unit := do
   catch e =>
     let msg := e.toMessageData
     restoreState saved
-    logErrorAt refStx msg
+    logStepErrorAt refStx msg
     recoverAfterSentenceError body
 
 
@@ -1001,25 +1009,39 @@ def formatRemainingGoals (prefixMsg : String) (remGoals : List MVarId) : MetaM M
   | [remStr] => return m!"{prefixMsg}: the goal {remStr} remains."
   | _ => return m!"{prefixMsg}: {parts.length} goals remain ({String.intercalate ", " parts})."
 
+/-- Admit every open goal of an unfinished block. A block that contains a failed step already
+reports that error; otherwise warn at `ref`. The `sorry` keeps the declaration from ever being
+reported as verified. -/
+def admitUnfinishedGoals (ref : Syntax) (prefixMsg : String) (errorsBefore : Nat) :
+    TacticM Unit := do
+  let remGoals ← getGoals
+  if (← getGoalTracking).stepErrors == errorsBefore then
+    logWarningAt ref (← formatRemainingGoals prefixMsg remGoals)
+  for rem in remGoals do rem.admit
+  setGoals []
+
+/-- Run the steps of an indented block, returning whether they closed its goal. -/
+def runBlockOrAdmit (headerRef : Syntax) (prefixMsg : String) (childTacs : Array Syntax) :
+    TacticM Bool := do
+  let errorsBefore := (← getGoalTracking).stepErrors
+  for child in childTacs do evalTactic child
+  if (← getGoals).isEmpty then return true
+  for _ in ← getGoals do
+    withRef headerRef (recordLeanTactic "sorry" (afterChildren := true))
+  admitUnfinishedGoals headerRef prefixMsg errorsBefore
+  return false
+
 /-- Elaborate an indented goal section (`We show that P.` followed by indented child steps),
 either focusing a matching open goal or asserting `have h : P := by ...`. -/
 def elabIndentedSection (headerRef propStx : Syntax) (childTacs : Array Syntax) :
     TacticM Unit := do
   if ← syncGoalTrackingDecl then introLeadingBindersAndArrows
-  let pTy ← try (← getMainGoal).withContext (elabDistillProp propStx) catch e =>
-    logErrorAt headerRef e.toMessageData; return ()
+  let pTy ← (← getMainGoal).withContext (elabDistillProp propStx)
   let goals ← getGoals
   let mut matchIdx? : Option Nat := none
   for i in [:goals.length] do
     if ← goals[i]!.withContext (isDefEq (← goals[i]!.getType) pTy) then matchIdx? := some i; break
-  let runBlock : TacticM Bool := do
-    for child in childTacs do evalTactic child
-    let remGoals ← getGoals
-    if remGoals.isEmpty then return true
-    logErrorAt headerRef (← formatRemainingGoals "This section does not finish" remGoals)
-    for rem in remGoals do rem.assign (← rem.withContext (mkSorry (← rem.getType) true))
-    withRef headerRef (recordLeanTactic "sorry -- incomplete section")
-    return false
+  let runBlock := runBlockOrAdmit headerRef "This section does not finish" childTacs
   match matchIdx? with
   | some idx =>
     let focused := goals[idx]!
@@ -1049,20 +1071,23 @@ def elabIndentedSection (headerRef propStx : Syntax) (childTacs : Array Syntax) 
   let raw := (stx.reprint.getD "").trimAscii.toString
   if !raw.isEmpty then recordLeanTactic s!"-- {raw}"
 
-/-- Trailing check appended to English proof blocks so unfinished proofs report an English
-error on the last step or block instead of leaking `unsolved goals` onto the theorem header. -/
+/-- Trailing check appended to English proof blocks, so an unfinished (or empty) proof warns in
+English on its last step instead of leaking `unsolved goals` onto the theorem header. -/
 @[tactic dtEndOfProofCheck] def elabDtEndOfProofCheck : Tactic := fun stx => do
-  let remGoals ← getGoals
-  if remGoals.isEmpty then return ()
-  logErrorAt stx (← formatRemainingGoals "This proof does not finish" remGoals)
-  for rem in remGoals do
-    rem.assign (← rem.withContext (mkSorry (← rem.getType) true))
-  setGoals []
+  if (← getGoals).isEmpty then return ()
+  let _ ← syncGoalTrackingDecl
+  admitUnfinishedGoals stx "This proof does not finish" (errorsBefore := 0)
 
 @[distill_indented_section dcSectionHeader]
 def elabSectionHeaderBlock : IndentedBlockElab := fun headerSent childTacs => do
   let some c := (extractHeaderClauses headerSent[0]).find? (·.isOfKind ``dcSectionHeader) | return ()
   elabIndentedSection headerSent c[1] childTacs
+
+private def runSectionHandler (headerSent : Syntax) (handler : IndentedBlockElab)
+    (childTacs : Array Syntax) : TacticM Unit := do
+  let saved ← saveState
+  try withTacticInfoContext headerSent (handler headerSent childTacs)
+  catch e => restoreState saved; logStepErrorAt headerSent e.toMessageData
 
 /-- Tactic elaborator for a single English sentence (or any registered indented section). -/
 @[tactic dtSentence] def elabDtSentence : Tactic := fun stx => do
@@ -1070,13 +1095,22 @@ def elabSectionHeaderBlock : IndentedBlockElab := fun headerSent childTacs => do
     let headerSent := stx[0]
     let childTacs := stx[1].getArgs
     if let some (_, handler) := findIndentedSectionHandler? (← getEnv) headerSent[0] then
-      withTacticInfoContext headerSent (handler headerSent childTacs)
+      runSectionHandler headerSent handler childTacs
       return ()
-    elabSentWithRecovery headerSent headerSent[0]
+    withTacticInfoContext headerSent (elabSentWithRecovery headerSent headerSent[0])
+    if let some first := childTacs[0]? then
+      logStepErrorAt first
+        "This line is indented as if it were part of the step above. Align it with the other steps."
     for child in childTacs do evalTactic child
     return ()
   let sent := stx[0]
   let body := if sent.isOfKind ``dsSentence then sent[0] else sent
+  -- A block header with nothing under it yet (`Case P holds.`) is an unfinished block. The one
+  -- header that also means something on its own is `We show that P.`, which names the goal.
+  if let some (clause, handler) := findIndentedSectionHandler? (← getEnv) body then
+    if !clause.isOfKind ``dcSectionHeader then
+      runSectionHandler sent handler #[]
+      return ()
   elabSentWithRecovery stx body
 
 @[tactic dtUnparseableLine] def elabDtUnparseableLine : Tactic := fun stx => do

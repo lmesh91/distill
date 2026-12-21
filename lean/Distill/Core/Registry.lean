@@ -574,7 +574,7 @@ private def applyLatexTemplate (tpl : String) (a1 : String) (a2 : String := "") 
     | [] => acc
   go tpl.toList ""
 
-private def findNotationForConst
+def findNotationForConst
     (notations : Array NotationEntry) (c : Name) : Option NotationEntry :=
   let s := toString c
   notations.find? (fun n => n.declName == s || n.headConst? == some s)
@@ -645,8 +645,13 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
           let b ← go (body.instantiate1 fv) 0
           return wrapPrec s!"\\forall {vName}, {b}" 10 outerPrec
     | .app .. =>
+      if let some n := e.nat? then return toString n
       let fn := e.getAppFn.consumeMData
       let args := e.getAppArgs
+      if e.isAppOfArity ``OfNat.ofNat 3 then return ← go args[1]! outerPrec
+      if e.isAppOfArity ``Not 1 && args[0]!.isAppOfArity ``Membership.mem 5 then
+        let mem := args[0]!.getAppArgs
+        return wrapPrec s!"{← go mem[4]! 51} \\notin {← go mem[3]! 51}" 50 outerPrec
       if let .const c _ := fn then
         -- Built-in core logic & set/arithmetic operators
         if c == ``Eq && args.size >= 3 then

@@ -36,6 +36,8 @@ structure GoalTrackingState where
   restatedFVars : Std.HashSet (FVarId × String) := {}
   suppressTacticRecording : Bool := false
   caseBranchGoals : Std.HashSet MVarId := {}
+  /-- Failed steps reported so far, so unfinished blocks do not also warn about them. -/
+  stepErrors : Nat := 0
   deriving Inhabited
 
 initialize goalTrackingExt : EnvExtension GoalTrackingState ←
@@ -118,14 +120,14 @@ def recordAdmittedDependency (pf : Expr) : TacticM Unit := do
     })
 
 /-- Record a concrete Lean tactic string emitted while elaborating the current English step. -/
-def recordLeanTactic (tac : String) : TacticM Unit := do
+def recordLeanTactic (tac : String) (afterChildren := false) : TacticM Unit := do
   let gt ← getGoalTracking
   if gt.suppressTacticRecording then return ()
   let t := tac.trimAscii.toString
   if !t.isEmpty then
     Elab.pushInfoLeaf (.ofCustomInfo {
       stx := ← getRef
-      value := Dynamic.mk (RecordedLeanTactic.mk #[t])
+      value := Dynamic.mk (RecordedLeanTactic.mk #[t] afterChildren)
     })
 
 /-- Record the Lean section wrapper (`·` or `have ... := by`) on an indented English section. -/

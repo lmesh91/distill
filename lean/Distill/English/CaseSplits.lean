@@ -1,4 +1,5 @@
 import Lean
+import Distill.Core.Connectives
 import Distill.English.Syntax
 import Distill.English.PropElab
 import Distill.English.Automation
@@ -10,11 +11,12 @@ import Distill.English.Tactics
 
 Self-contained proof construct module for English case analysis:
 - `We consider two cases.` (excluded-middle framing header)
-- `Since P ∨ Q, we consider two cases.` (disjunction-elimination header)
+- `Since P ∨ Q, we consider two cases.` (disjunction-elimination header, up to six cases)
 - `Case P holds.` / `Case Q holds.` / `Case ¬P holds.` with indented branch proofs
+- `Case P and Q hold.` for a case whose hypothesis is a conjunction, giving both facts
 
 Excluded-middle splits elaborate to `Classical.byCases`; disjunction splits
-elaborate to `Or.elim` on the cited local hypothesis (recording `rcases h with hL | hR`).
+elaborate to `Or.elim` on the cited local hypothesis (recording the matching `rcases`).
 Branches are paired by proposition rather than position.
 -/
 
@@ -23,10 +25,11 @@ namespace Distill.English
 open Lean Meta Elab Tactic Distill.Core Distill.English
 
 scoped syntax (name := dscConsiderTwoCases) &"We" &"consider" &"two" &"cases" : distill_clause
-scoped syntax (name := dscSinceConsiderTwoCases) (priority := high)
-  (&"Since " <|> &"Because " <|> &"As ") distill_prop ", "
-  (&"we " <|> &"We ") &"consider" &"two" &"cases" : distill_clause
+scoped syntax (name := dscSinceConsiderCases) (priority := high)
+  (&"Since " <|> &"Because " <|> &"As ") distill_prop ", " (&"we " <|> &"We ") &"consider"
+  (&"two" <|> &"three" <|> &"four" <|> &"five" <|> &"six") &"cases" : distill_clause
 scoped syntax (name := dscCaseHolds) &"Case" distill_prop : distill_clause
+scoped syntax (name := dscCaseFactsHold) &"Case" distill_fact_list &"hold" : distill_clause
 
 /-- Framing clause `We consider two cases.` Ensures leading binders are introduced and
 an open goal exists before the following `Case P holds.` / `Case ¬P holds.` sections. -/
@@ -38,57 +41,57 @@ def elabConsiderTwoCases : ClauseElab := fun stx _reason => do
     return ()
   withRef stx (recordLeanTactic "-- case split")
 
-/-- Disjunction case-split clause `Since P ∨ Q, we consider two cases.`.
-Locates a local hypothesis matching `P ∨ Q`, eliminates it via `Or.elim` into two
-proposition-tagged branch goals (`P` and `Q`), and records `rcases h with hL | hR`. -/
-@[distill_clause dscSinceConsiderTwoCases]
-def elabSinceConsiderTwoCases : ClauseElab := fun stx _reason => do
+/-- Eliminate `h : tree.ty` in `g`, returning one goal per leaf with its hypothesis name.
+Intermediate disjunction hypotheses are cleared so the context matches the recorded `rcases`. -/
+private partial def elimDisjunction (g : MVarId) (h : Expr) (tree : ConnTree)
+    (used : Array Name := #[]) : MetaM (Array (MVarId × Name)) := do
+  let .node _ l r := tree | return #[(g, (← g.withContext h.fvarId!.getUserName))]
+  let goalTy ← g.getType
+  let mkBranch (side : ConnTree) (used : Array Name) : MetaM (Expr × Name) := g.withContext do
+    let name ← mkPropHypName side.ty "h" used
+    return (← mkFreshExprSyntheticOpaqueMVar (mkForall name .default side.ty goalTy), name)
+  let intoLeaves (m : Expr) (side : ConnTree) (used : Array Name) := do
+    let (fv, g') ← m.mvarId!.intro1P
+    let out ← elimDisjunction g' (mkFVar fv) side used
+    if side matches .leaf _ then return out
+    out.mapM fun (g'', name) => return (← g''.tryClear fv, name)
+  let (mLeft, _) ← mkBranch l used
+  let outL ← intoLeaves mLeft l used
+  let used := used ++ outL.map (·.2)
+  let (mRight, _) ← mkBranch r used
+  let outR ← intoLeaves mRight r used
+  g.assign (mkAppN (mkConst ``Or.elim) #[l.ty, r.ty, goalTy, h, mLeft, mRight])
+  return outL ++ outR
+
+/-- Disjunction case-split clause `Since P ∨ Q, we consider two cases.` (or three, four, ...).
+Eliminates a local hypothesis matching the cited disjunction into one tracked goal per case and
+records the equivalent `rcases`. -/
+@[distill_clause dscSinceConsiderCases]
+def elabSinceConsiderCases : ClauseElab := fun stx _reason => do
   if ← syncGoalTrackingDecl then introLeadingBindersAndArrows
-  let goals ← getGoals
-  let g0 :: rest := goals | do
+  let g0 :: rest := ← getGoals | do
     logWarningAt stx "This step has no effect because all goals are already closed."
     return ()
-  let propStx := stx[1]
-  let disjTy ← g0.withContext (elabDistillProp propStx)
-  let (pTy, qTy, hExpr, hNameStr) ← g0.withContext do
-    let dInst ← instantiateMVars disjTy
-    let orApp ←
-      if dInst.isAppOfArity ``Or 2 then pure dInst
-      else
-        let dw ← whnf dInst
-        if dw.isAppOfArity ``Or 2 then pure dw
-        else
-          let dStr ← ppExprOneLine dInst
+  let countWord := stx[5][0].getAtomVal.trimAscii.toString
+  let some count := caseCountOfWord? countWord | throwUnsupportedSyntax
+  let disjTy ← g0.withContext (elabDistillProp stx[1])
+  let (tree, hyp, hypName) ← g0.withContext do
+    let dStr ← ppExprOneLine disjTy
+    let some tree ← ConnTree.ofProp? ``Or disjTy count
+      | if (← ConnTree.ofProp? ``Or disjTy 2).isNone then
           throwError "cannot split into cases on '{dStr}': expected a disjunction (P ∨ Q)"
-    let pTy := orApp.appFn!.appArg!
-    let qTy := orApp.appArg!
-    let lctx ← getLCtx
-    let mut found? : Option (Expr × String) := none
-    for decl in lctx do
+        throwError "'{dStr}' does not split into {countWord} cases"
+    for decl in ← getLCtx do
       if !decl.isImplementationDetail then
-        if ← try withoutModifyingState (isDefEq decl.type dInst) catch _ => pure false then
-          found? := some (mkFVar decl.fvarId, toString decl.userName.eraseMacroScopes)
-          break
-    match found? with
-    | some (e, nm) => return (pTy, qTy, e, nm)
-    | none =>
-      let dStr ← ppExprOneLine dInst
-      throwError "cannot split into cases on '{dStr}': no hypothesis matches '{dStr}' in context"
-  let goalTy ← g0.getType
-  let hLName ← g0.withContext (mkPropHypName pTy "h")
-  let hRName ← g0.withContext (mkPropHypName qTy "h" #[hLName])
-  let leftTy := mkForall hLName .default pTy goalTy
-  let rightTy := mkForall hRName .default qTy goalTy
-  let mLeft ← g0.withContext (mkFreshExprSyntheticOpaqueMVar leftTy)
-  let mRight ← g0.withContext (mkFreshExprSyntheticOpaqueMVar rightTy)
-  let pf ← g0.withContext (mkAppM ``Or.elim #[hExpr, mLeft, mRight])
-  g0.assign pf
-  let (_, gLeft) ← mLeft.mvarId!.intro1P
-  let (_, gRight) ← mRight.mvarId!.intro1P
+        if ← try withoutModifyingState (isDefEq decl.type disjTy) catch _ => pure false then
+          return (tree, mkFVar decl.fvarId, decl.userName.eraseMacroScopes)
+    throwError "cannot split into cases on '{dStr}': no hypothesis matches '{dStr}' in context"
+  let branches ← elimDisjunction g0 hyp tree
   modifyGoalTracking fun st =>
-    { st with caseBranchGoals := (st.caseBranchGoals.insert gLeft).insert gRight }
-  setGoals (gLeft :: gRight :: rest)
-  withRef stx (recordLeanTactic s!"rcases {hNameStr} with {hLName} | {hRName}")
+    { st with caseBranchGoals := branches.foldl (·.insert ·.1) st.caseBranchGoals }
+  setGoals ((branches.map (·.1)).toList ++ rest)
+  let pat := tree.pattern " | " "(" ")" (branches.map (·.2))
+  withRef stx (recordLeanTactic s!"rcases {hypName} with {pat}")
 
 /-- If `p` is a negation (`¬Q`, `a ≠ b`, `x ∉ A`, or any alias unfolding to `Q → False`),
 return `some Q`. -/
@@ -99,11 +102,11 @@ private def unwrapNegProp? (p : Expr) : MetaM (Option Expr) := do
   if p.isAppOfArity ``Ne 3 then
     let eqConst := mkConst ``Eq p.getAppFn.constLevels!
     return some (mkApp3 eqConst p.appFn!.appFn!.appArg! p.appFn!.appArg! p.appArg!)
-  let pw ← whnf p
-  if pw.isArrow then
-    if (← whnf pw.bindingBody!).isConstOf ``False then
-      return some pw.bindingDomain!
-  return none
+  match ← whnf p with
+  | .forallE _ dom body _ =>
+    if body.hasLooseBVars then return none
+    return if (← whnf body).isConstOf ``False then some dom else none
+  | _ => return none
 
 /-- Find an open tracked case-branch goal whose local context contains a hypothesis
 matching `pTy` (or matching `Q` when `pTy` is `¬¬Q`, returning `some fvarId` to bridge). -/
@@ -131,21 +134,70 @@ private def findGoalWithHyp? (goals : List MVarId) (pTy : Expr) :
     if let some bridge? := found then return some (i, bridge?)
   return none
 
-/-- Run `childTacs` inside `focused`, logging an error and closing leftovers with `sorry`
-if the branch does not finish its goal. -/
+/-- Run `childTacs` inside `focused`, admitting the goal with a warning if they do not close it. -/
 private def runCaseBranch (headerRef : Syntax) (focused : MVarId)
     (childTacs : Array Syntax) : TacticM Unit := do
   setGoals [focused]
-  for child in childTacs do
-    evalTactic child
-  if !(← getGoals).isEmpty then
-    let remGoals ← getGoals
-    logErrorAt headerRef (← formatRemainingGoals "This case does not finish" remGoals)
-    for rem in remGoals do
-      rem.assign (← rem.withContext (mkSorry (← rem.getType) true))
-      withRef headerRef (recordLeanTactic "sorry -- incomplete case")
-  else
+  if ← runBlockOrAdmit headerRef "This case does not finish" childTacs then
     recordGoalClosed focused
+
+/-- Find an open case-branch goal with a hypothesis that is the conjunction of `facts`. -/
+private def findGoalWithConjunction? (goals : List MVarId) (facts : Array Expr) :
+    TacticM (Option (Nat × FVarId × ConnTree)) := do
+  let branchGoals := (← getGoalTracking).caseBranchGoals
+  for g in goals, i in [:goals.length] do
+    if !branchGoals.contains g then continue
+    let found? ← g.withContext do
+      for decl in ← getLCtx do
+        if decl.isImplementationDetail then continue
+        let some tree ← ConnTree.ofProp? ``And decl.type facts.size | continue
+        let same ← withoutModifyingState <|
+          (tree.leaves.zip facts).allM fun (a, b) => isDefEq a b
+        if same then return some (decl.fvarId, tree)
+      return none
+    if let some (fv, tree) := found? then return some (i, fv, tree)
+  return none
+
+/-- Replace `h : tree.ty` in `g` by one hypothesis per conjunct, returning their names. -/
+private partial def destructConjunction (g : MVarId) (h : FVarId) (tree : ConnTree) :
+    MetaM (MVarId × Array Name) := do
+  let rec projections (pf : Expr) : ConnTree → Array (Expr × Expr)
+    | .leaf ty => #[(ty, pf)]
+    | .node _ l r =>
+      projections (mkApp3 (mkConst ``And.left) l.ty r.ty pf) l ++
+        projections (mkApp3 (mkConst ``And.right) l.ty r.ty pf) r
+  let mut cur := g
+  let mut names := #[]
+  for (ty, pf) in projections (mkFVar h) tree do
+    let name ← cur.withContext (mkPropHypName ty "h" names)
+    let (_, next) ← (← cur.assert name ty pf).intro1P
+    names := names.push name
+    cur := next
+  return (← cur.tryClear h, names)
+
+/-- Section elaborator for `Case P and Q hold.`, a case whose hypothesis is a conjunction. -/
+@[distill_indented_section dscCaseFactsHold]
+def elabCaseFactsHoldSection : IndentedBlockElab := fun headerRef childTacs => do
+  if ← syncGoalTrackingDecl then introLeadingBindersAndArrows
+  let some clause := (extractHeaderClauses headerRef[0]).find? (·.isOfKind ``dscCaseFactsHold)
+    | return ()
+  let goals ← getGoals
+  if goals.isEmpty then
+    logWarningAt headerRef "This case has no effect because all goals are already closed."
+    return ()
+  let facts ← (← getMainGoal).withContext <| (extractFactList clause[1]).mapM fun f => do
+    instantiateMVars (← Tactic.elabTermEnsuringType f (mkSort Level.zero))
+  let some (idx, h, tree) ← findGoalWithConjunction? goals facts | do
+    let strs ← (← getMainGoal).withContext <| facts.mapM (ppExprOneLine ·)
+    throwErrorAt headerRef "no open case gives {" and ".intercalate strs.toList}"
+  let g := goals[idx]!
+  let hName ← g.withContext h.getUserName
+  let (g', names) ← destructConjunction g h tree
+  let pat := tree.pattern ", " "⟨" "⟩" names
+  withRef headerRef (recordLeanTactic s!"obtain ⟨{pat}⟩ := {hName.eraseMacroScopes}")
+  runCaseBranch headerRef g' childTacs
+  setGoals (goals.take idx ++ goals.drop (idx + 1))
+  withRef headerRef (recordSectionWrapper (if idx > 0 then .custom `swapped_cdot #[] else .cdot))
 
 /-- Indented section elaborator for `Case P holds.` / `Case ¬P holds.`.
 If an open goal already has a hypothesis matching `P`, focuses and proves that branch.
@@ -156,12 +208,11 @@ def elabCaseHoldsSection : IndentedBlockElab := fun headerRef childTacs => do
   if ← syncGoalTrackingDecl then introLeadingBindersAndArrows
   let some clause := (extractHeaderClauses headerRef[0]).find? (·.isOfKind ``dscCaseHolds) | return ()
   let propStx := clause[1]
-  let pTy ← try (← getMainGoal).withContext (elabDistillProp propStx) catch e =>
-    logErrorAt headerRef e.toMessageData; return ()
   let goals ← getGoals
   if goals.isEmpty then
     logWarningAt headerRef "This case has no effect because all goals are already closed."
     return ()
+  let pTy ← (← getMainGoal).withContext (elabDistillProp propStx)
   match ← findGoalWithHyp? goals pTy with
   | some (idx, bridge?) =>
     let mut focused := goals[idx]!
@@ -252,10 +303,12 @@ def renderByCasesStep : StepRenderFn := fun inp =>
 /-- Lean→English renderer for disjunction (`Or`) case splits (`rcases`/`cases`/`Or.elim`). -/
 @[distill_step_render any]
 def renderDisjSplitStep : StepRenderFn := fun inp =>
-  inp.splitDisj?.map fun disjStr => {
-    kind := .split
-    english := s!"Since {disjStr}, we consider two cases."
-    ui := #[.text "Since ", .math disjStr, .text ", we consider two cases."]
-  }
+  match inp.splitDisj?, caseCountWord? inp.afterTargets.size with
+  | some disjStr, some count => some {
+      kind := .split
+      english := s!"Since {disjStr}, we consider {count} cases."
+      ui := #[.text "Since ", .math disjStr, .text s!", we consider {count} cases."]
+    }
+  | _, _ => none
 
 end Distill.English

@@ -306,6 +306,23 @@ private def elabExpandedIncremental (declTag : Name) (cmd : Syntax) : CommandEla
   else
     elabCommand cmd
 
+/-- An unused hypothesis or variable in an English statement is not a mistake, and the linter's
+advice to rename it to `_x` means nothing in prose. -/
+@[unused_variables_ignore_fn]
+def ignoreUnusedInEnglish : Lean.Linter.IgnoreFunction := fun _ stack _ =>
+  stack.any fun (s, _) =>
+    s.isOfKind ``distillTheoremCmd || s.isOfKind ``distillLemmaCmd ||
+      s.isOfKind ``distillExampleCmd
+
+/-- Elaborate a lowered declaration whose English proof warns about unfinished work on the step
+where it happens, dropping Lean's extra "declaration uses `sorry`" on the header. A literal Lean
+`sorry` in the `body` has no such step warning, so Lean's own is kept for it. -/
+private def elabEnglishProofDecl (declTag : Name) (cmd body : Syntax) : CommandElabM Unit := do
+  let hasLeanSorry := (body.find? fun s =>
+    s.isOfKind ``Lean.Parser.Term.sorry || s.isOfKind ``Lean.Parser.Tactic.tacticSorry).isSome
+  withScope (fun sc => { sc with opts := warn.sorry.set sc.opts hasLeanSorry }) do
+    elabExpandedIncremental declTag cmd
+
 /-- Shared elaborator for `distill theorem` and `distill lemma`. Emits `DistillDeclMeta`
 custom info, elaborates the lowered Lean theorem incrementally, and registers the title phrase. -/
 private def elabDistillTheoremLike
@@ -330,7 +347,7 @@ private def elabDistillTheoremLike
     let declId := mkIdent shortName
     let byTerm := mkByTerm stx[4] stx[5]
     `(command| theorem $declId:ident $binders* : $concl := $byTerm)
-  elabExpandedIncremental declTag cmd
+  elabEnglishProofDecl declTag cmd stx[5]
   liftCoreM (registerDistillName fullName title (kind? := some kind))
 
 /-- Command elaborator for `distill theorem <title> ... proof ...`. -/
@@ -355,7 +372,7 @@ def elabDistillExample : CommandElab := fun stx => do
     let (binders, concl) ← lowerStatementLines stx[2].getArgs
     let byTerm := mkByTerm stx[3] stx[4]
     `(command| example $binders* : $concl := $byTerm)
-  elabExpandedIncremental ``distillExampleCmd cmd
+  elabEnglishProofDecl ``distillExampleCmd cmd stx[4]
 
 /-- Command elaborator for `distill def <title> ...`, supporting term bodies, `defined as`,
 pattern-matching equations, and inline notation/LaTeX clauses. -/

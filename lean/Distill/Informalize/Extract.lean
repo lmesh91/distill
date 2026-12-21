@@ -57,6 +57,7 @@ structure ExtractedDecl where
   bodySpan? : Option RpcSpan := none
   headerOrigin : StepSourceMode := .lean
   isTermProof : Bool := false
+  endsUnfinished : Bool := false
   ctx : ContextInfo
   declType : Expr
   proofTerm? : Option Expr := none
@@ -224,17 +225,17 @@ block from its children's per-step tactics when a `RecordedSectionWrapper` is pr
 private def collectRecordedLeanTactics
     (env : Environment) (fm : FileMap) (stopSpans : Std.HashSet (Nat × Nat × Nat × Nat))
     (nestedChildren : Array ExtractedStep) (trees : PersistentArray InfoTree) : Array String :=
-  let own := (collectOwnCustomInfo RecordedLeanTactic fm stopSpans trees).foldl
-    (init := #[]) fun a r => a ++ r.tactics
+  let own := collectOwnCustomInfo RecordedLeanTactic fm stopSpans trees
   let wrappers := collectOwnCustomInfo RecordedSectionWrapper fm stopSpans trees
   match wrappers.back? with
-  | none => own
+  | none => own.flatMap (·.tactics)
   | some wrapper =>
     let childTacs := nestedChildren.foldl (init := #[]) fun acc c =>
       if !c.recordedLeanTactics.isEmpty then acc ++ c.recordedLeanTactics
       else if c.sourceMode == .lean && !c.rawSource.isEmpty then acc.push c.rawSource
       else acc
-    let allLines := (childTacs ++ own).toList
+    let (after, before) := own.partition (·.afterChildren)
+    let allLines := (before.flatMap (·.tactics) ++ childTacs ++ after.flatMap (·.tactics)).toList
     match wrapper with
     | .cdot =>
       let bodyLines := allLines.map (·.replace "\n" "\n  ")
@@ -348,6 +349,30 @@ private partial def treeHasInfo (pred : Info → Bool) (trees : PersistentArray 
     | .node info cs => pred info || treeHasInfo pred cs
     | .hole _ => false
 
+/-- Kind of the check appended to every English proof block; it is not a step of its own. -/
+private def endOfProofCheckKind : SyntaxNodeKind := `Distill.English.dtEndOfProofCheck
+
+/-- Whether an English proof block reached its end with goals still open. -/
+private def treeEndsUnfinished (tree : InfoTree) : Bool :=
+  treeHasInfo (fun
+    | .ofTacticInfo ti => ti.stx.isOfKind endOfProofCheckKind && !ti.goalsBefore.isEmpty
+    | _ => false) (PersistentArray.empty.push tree)
+
+/-- The end-of-proof check as a step, standing in for the proof of an `example` with no steps so
+that it is still reported (as unfinished) rather than silently dropped. -/
+private def endOfProofAsStep? (tree : InfoTree) : Option ExtractedStep :=
+  (tree.collectNodesBottomUp fun ctx info _ acc =>
+    match info with
+    | .ofTacticInfo ti =>
+      if !ti.stx.isOfKind endOfProofCheckKind then acc
+      else
+        let span := (syntaxRpcSpan? ctx.fileMap ti.stx).getD
+          { startLine := 0, startChar := 0, endLine := 0, endChar := 0 }
+        { idx := 0, rawSource := "", stxKind := endOfProofCheckKind, span, sourceMode := .english
+          ctx, mctxBefore := ti.mctxBefore, mctxAfter := ti.mctxAfter
+          goalsBefore := ti.goalsBefore, goalsAfter := ti.goalsAfter } :: acc
+    | _ => acc).head?
+
 /-- Collect all atomic `ExtractedStep`s from an `InfoTree` using container recursion and
 atomic-tactic pruning so internal macro expansions are not duplicated. -/
 partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array ExtractedStep) := do
@@ -402,6 +427,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
             | .context _ (.node (.ofTacticInfo cti) _) => isEnglishTacticKind cti.stx.getKind
             | _ => false) then
           for c in children do visitInto outRef ctx? c
+        else if k == endOfProofCheckKind then pure ()
         else if let some span := syntaxRpcSpan? fm ti.stx then
           let raw := syntaxSourceStringWithFile fm ti.stx
           let isByWrapper :=
@@ -422,11 +448,12 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
               -- For `have ... := by ...` and English goal steps, also collect nested sub-tactics
               -- into `children`.
               let mut nestedChildren : Array ExtractedStep := #[]
+              -- The header of an indented section owns its steps, even when all of them are Lean.
               let hasNestedEnglish :=
-                mode == .english &&
+                mode == .english && (k == `Distill.English.dsSentence ||
                 treeHasInfo (fun
                   | .ofTacticInfo cti => isEnglishTacticKind cti.stx.getKind
-                  | _ => false) children
+                  | _ => false) children)
               let hasNestedTac := treeHasInfo (fun
                 | .ofTacticInfo cti => cti.stx.getKind == `Lean.Parser.Term.byTactic
                 | _ => false) children
@@ -693,7 +720,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
         let (hasSorry, hasOpenGoals) ←
           if isProofRole then
             let hs := axiomsFailed || axioms.contains ``sorryAx || activeSteps.any (·.hasSorry)
-            let ho := stepsHaveOpenGoals outerOpenGoals activeSteps
+            let ho := treeEndsUnfinished tree || stepsHaveOpenGoals outerOpenGoals activeSteps
             pure (hs, ho)
           else
             let valSorry :=
@@ -712,6 +739,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
           bodySpan?
           headerOrigin
           isTermProof
+          endsUnfinished := isProofRole && treeEndsUnfinished tree
           ctx
           declType := cinfo.type
           proofTerm? := cinfo.value? (allowOpaque := true)
@@ -739,7 +767,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
         }
   -- Fallback for `example` (which has steps but no named ConstantInfo in env)
   if out.isEmpty then
-   if let some first := steps[0]? then
+   if let some first := steps[0]? <|> endOfProofAsStep? tree then
     let exMeta? := distillMetas.find? (·.declName == `_example)
     let goalType ←
       match first.goalsBefore.head? with
@@ -767,7 +795,10 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
           catch _ => pure md.type
         | none => pure (mkSort Level.zero)
       | none => pure (mkSort Level.zero)
-    let baseSpan := declRpcSpan env `_example steps
+    let baseSpan :=
+      match exMeta?, steps with
+      | some m, #[] => m.headerSpan
+      | _, _ => declRpcSpan env `_example steps
     let span := resolveDeclSpan exMeta? baseSpan true
     let (headerOrigin, headerSpan?, bodySpan?, isTermProof) :=
       resolveHeaderLayout exMeta? outerBySpan? span false
@@ -807,7 +838,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
                 if !disallowed.contains cStr then disallowed := disallowed.push cStr
       pure (disallowed, sawSorry)
     let hasSorry := exAxSorry || steps.any (·.hasSorry)
-    let hasOpenGoals := stepsHaveOpenGoals outerOpenGoals steps
+    let hasOpenGoals := treeEndsUnfinished tree || stepsHaveOpenGoals outerOpenGoals steps
     out := out.push {
       declName := `_example
       title? := none
@@ -817,6 +848,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
       bodySpan?
       headerOrigin
       isTermProof
+      endsUnfinished := treeEndsUnfinished tree
       ctx
       declType := goalType
       steps

@@ -1,6 +1,7 @@
 import Lean
 import Distill.Core.Registry
 import Distill.Core.Document
+import Distill.Core.Connectives
 import Distill.Informalize.Extract
 
 /-!
@@ -768,10 +769,31 @@ private partial def planStep (declName : Name) (step : ExtractedStep) : IO (Arra
               else pure #[]
             hypsArr := hypsArr.push bHyps
         pure (arr, hypsArr)
-    let (splitDisj?, branchHyps') ←
+    -- Only claim a disjunction split when English can restate it: the branches must be exactly
+    -- the parts that `Since ..., we consider n cases.` would produce.
+    let casesMatchDisjunction (aTy bTy : Expr) (n : Nat) (hyps : Array (Array String)) :
+        IO Bool := do
+      let mut i := 0
+      for g in step.goalsAfter.take n do
+        let some md := step.mctxAfter.findDecl? g | return false
+        let shown := hyps[i]?.getD #[]
+        let ok ← ciAfter.runMetaM md.lctx do
+          let some cases ← ConnTree.ofProp? ``Or (mkApp2 (mkConst ``Or) aTy bTy) n | return false
+          if shown.isEmpty then return n == 2
+          let facts ← (newlyIntroducedDeclsPlan lctxBefore md.lctx).filterM (isProp ·.type)
+          if facts.size != shown.size then return false
+          let some parts ← ConnTree.ofProp? ``And (cases.leaves[i]?.getD default) facts.size
+            | return false
+          (parts.leaves.zip facts).allM fun (part, fact) => isDefEq part fact.type
+        if !ok then return false
+        i := i + 1
+      return i ≥ 2
+    let splitInfo : IO (Option String × Array (Array String)) := do
       match step.assignedExpr?.bind findOrElimInfo? with
       | some (aTy, bTy, _, _) =>
         try
+          if !(← casesMatchDisjunction aTy bTy afterStrs.size branchHyps) then
+            return (none, branchHyps)
           ciAfter.runMetaM lctxBefore do
             let disjStr ← ppExprPlan (mkApp2 (mkConst ``Or) aTy bTy)
             let bHyps ←
@@ -782,6 +804,7 @@ private partial def planStep (declName : Name) (step : ExtractedStep) : IO (Arra
             pure (some disjStr, bHyps)
         catch _ => pure (none, branchHyps)
       | none => pure (none, branchHyps)
+    let (splitDisj?, branchHyps') ← splitInfo
     return #[mkStep (.opaqueStep false beforeStr afterStrs branchHyps' splitDisj?)]
   -- Goal closed (`exact` / term proof)
   if step.goalsAfter.length < step.goalsBefore.length || step.goalsAfter.isEmpty then
@@ -1168,6 +1191,7 @@ def planDecl (d : ExtractedDecl) : IO (Array PlannedStep) := do
       flatPlanned := flatPlanned ++ (← planStep d.declName s)
     let (rawPlanned, _) ← pairBranchGoals flatPlanned {}
     return (annotateAdmittedSteps (groupPlannedSteps rawPlanned) {}).1
+  else if d.endsUnfinished then return #[]
   else if let some val := d.proofTerm? then
     let planned ←
       try

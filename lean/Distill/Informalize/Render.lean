@@ -147,7 +147,7 @@ private def formatFVarBinders (fvars : Array Expr) (respectImplicit : Bool := tr
         (types.extract (i + 1) types.size).any (·.containsFVar fv.fvarId!)
       if usedLater then continue
     let tyStr ← ppExprClean ty
-    let isImpl := respectImplicit && (ty.isSort || ld.binderInfo.isImplicit)
+    let isImpl := respectImplicit && ld.binderInfo.isImplicit
     match groups.back? with
     | some (prevImpl, prevTy, prevNms) =>
       if prevImpl == isImpl && prevTy == tyStr then

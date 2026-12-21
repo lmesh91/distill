@@ -2,6 +2,7 @@ import Lean.Server.Rpc.RequestHandling
 import Distill.Core.Document
 import Distill.Core.Invariants
 import Distill.Informalize
+import Distill.Informalize.Symbols
 import Distill.English
 
 /-!
@@ -138,8 +139,10 @@ private def isShortMathVar (raw : String) : Bool :=
 /-- Extract maximal non-overlapping elaborated term/prop math spans from an `InfoTree`, rendering
 each expression to LaTeX directly from Lean's elaborated `Expr` and the active notation registry.
 Line numbers in the returned `MathSpan`s are 0-based (matching LSP positions). -/
-def extractMathSpans (tree : InfoTree) : IO (Array MathSpan) := do
-  let some topCtx := commandContext? tree | return #[]
+def extractMathSpans (tree : InfoTree) (symbolTable : SymbolTable := {}) :
+    IO (Array MathSpan × SymbolTable) := do
+  let some topCtx := commandContext? tree | return (#[], symbolTable)
+  let mut table := symbolTable
   let fm := topCtx.fileMap
   let rawNodes := tree.collectNodesBottomUp fun ctx info _ acc =>
     match info with
@@ -195,6 +198,9 @@ def extractMathSpans (tree : InfoTree) : IO (Array MathSpan) := do
     if !e.hasSorry && !e.getUsedConstants.contains ``sorryAx then
       let latex ← try ctx.runMetaM ti.lctx (exprToLatex e) catch _ => pure raw
       if (latex.splitOn "sorry").length <= 1 then
+        let (symbols, table') ←
+          try ctx.runMetaM ti.lctx (collectSymbols e table) catch _ => pure (#[], table)
+        table := table'
         spans := spans.push {
           startLine := sl
           startCol := sc
@@ -202,8 +208,9 @@ def extractMathSpans (tree : InfoTree) : IO (Array MathSpan) := do
           endCol := ec
           raw
           latex
+          symbols
         }
-  return spans
+  return (spans, table)
 
 /-! ## Structured Document Inspection (`Distill.inspect`) -/
 
@@ -217,13 +224,15 @@ math spans). -/
 def inspectTreesWithStatus (entries : Array (InfoTree × Bool)) : IO DocumentInspection := do
   let mut tokens : Array SemanticToken := #[]
   let mut mathSpans : Array MathSpan := #[]
+  let mut symbolTable : SymbolTable := {}
   let mut extractedWithErr : Array (ExtractedDecl × Bool) := #[]
   let mut fileNotations : Array (Name × NotationEntry) := #[]
   let mut lastEnv? : Option Environment := none
   for (tree, hasErr) in entries do
     let t ← try extractSemanticTokens tree catch _ => pure #[]
     tokens := tokens ++ t
-    let ms ← try extractMathSpans tree catch _ => pure #[]
+    let (ms, table) ← try extractMathSpans tree symbolTable catch _ => pure (#[], symbolTable)
+    symbolTable := table
     mathSpans := mathSpans ++ ms
     if let some ctx := commandContext? tree then
       lastEnv? := some ctx.env
@@ -260,7 +269,8 @@ def inspectTreesWithStatus (entries : Array (InfoTree × Bool)) : IO DocumentIns
     semanticTokens := tokens
     lines := (lines.toList.mergeSort (·.line ≤ ·.line)).toArray
     notations := allNotations
-    mathSpans := mathSpans
+    mathSpans
+    symbolAtoms := symbolTable.atoms
   }
 
 /-- Compute the 0-based line range `[startLine, endLine]` covered by all canonical syntax nodes

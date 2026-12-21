@@ -114,7 +114,7 @@ def distillPeriod.formatter : PrettyPrinter.Formatter :=
 
 /-- English stop-words that must terminate a Lean `term` inside a Distill proposition. -/
 private def distillTermStopWords : Array String := #[
-  "and", "or", "by", "implies", "whenever", "holds", "belongs", "does",
+  "and", "or", "by", "implies", "whenever", "holds", "hold", "belongs", "does",
   "so", "hence", "thus", "therefore", "whence", "consequently",
   "gives", "yields", "proves", "shows", "giving", "yielding", "proving", "showing",
   "which", "from", "since", "because", "as", "then", "also", "still", "already",
@@ -408,7 +408,8 @@ scoped syntax (name := dflCons)
 scoped syntax (name := dflSingle) (priority := low) distillTerm (" holds")? : distill_fact_list
 
 -- Propositions
-scoped syntax (name := dpIf) "if " distill_prop ", " ("then ")? distill_prop : distill_prop
+scoped syntax (name := dpIf)
+  "if " distill_prop ((", " ("then ")?) <|> "then ") distill_prop : distill_prop
 scoped syntax (name := dpForEveryTyped) (priority := high)
   "for " atomic((&"every " <|> &"all " <|> &"any ") (&"two " <|> &"three ")?
     ident distill_var_list ", ")
@@ -943,8 +944,15 @@ private partial def frameProofUnits (c : ParserContext) (s : ParserState)
   return (tacs, cur)
 
 /-- Top-level proof-block parser: delegates `{ ... }` to Lean's `tacticSeqBracketed`,
-otherwise frames each proof line/block before dispatching to Lean or Distill English. -/
+otherwise frames each proof line/block before dispatching to Lean or Distill English. After the
+English keyword `proof`, an empty block parses as an unfinished proof anchored on that keyword. -/
 def distillProofBlockFn : ParserFn := fun c s =>
+  let emptyBlock (sWs : ParserState) : ParserState :=
+    match s.stxStack.back with
+    | .atom (.original _ p1 _ p2) "proof" =>
+      let info := SourceInfo.synthetic p1 p2 (canonical := false)
+      s.pushSyntax (mkTacticSeqNode #[Syntax.node info ``dtEndOfProofCheck #[]])
+    | _ => sWs.mkUnexpectedError "expected tactic or proof step"
   let sWs := whitespace c s
   if sWs.pos < c.endPos && String.Pos.Raw.get c.inputString sWs.pos == '{' then
     let sBr := Lean.Parser.Tactic.tacticSeqBracketed.fn c sWs
@@ -955,14 +963,12 @@ def distillProofBlockFn : ParserFn := fun c s =>
       { sBr with stxStack := sBr.stxStack.pop }.pushSyntax seqNode
   else
     let startPos := sWs.pos
-    if startPos ≥ c.endPos then
-      sWs.mkUnexpectedError "expected tactic or proof step"
+    if startPos ≥ c.endPos then emptyBlock sWs
     else
       let inlineMode := isInlineAfterKeyword c.inputString startPos
       let baseCol := (c.fileMap.toPosition startPos).column
       let (tacs, finalPos) := frameProofUnits c sWs startPos baseCol inlineMode
-      if tacs.isEmpty then
-        sWs.mkUnexpectedError "expected tactic or proof step"
+      if tacs.isEmpty then emptyBlock sWs
       else
         let hasEnglish := tacs.any fun t =>
           t.isOfKind ``dtSentence || t.isOfKind ``dtRemark || t.isOfKind ``dtUnparseableLine
