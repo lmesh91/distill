@@ -863,6 +863,11 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     let baseEng :=
       s!"This step is proved in Lean (by {tacHead}); no English explanation is available."
     let hasBranchHyps := afterTargets.size >= 2 && branchHyps.any (!·.isEmpty)
+    if !isTerm && hasBranchHyps && afterTargets.size == 2 &&
+       (tacHead == "by_cases" || tacHead == "rcases" || tacHead == "cases") then
+      let txt := "We consider two cases."
+      return mkStep .split txt #[.text txt] (some txt) (some pstep.rawSource)
+        (children := allChildren) (hasExpansion := !allChildren.isEmpty)
     let (uiText, engText) : RichText × String :=
       if beforeTarget.isEmpty then
         (baseUi, baseEng)

@@ -884,6 +884,45 @@ theorem lean_show_goal_edit {α : Type} {A B : Set α} : A ∩ B ⊆ A := by
             assert "  intro x hx" in hybrid_show_after, f"Test 14 FAILED: untouched Lean intro step mutated:\n{hybrid_show_after}"
             print("[PASS] 14. Lean `show` + `· exact` goal step renders indented child in Document view and verifies after editing from English view")
 
+
+            # ── 15. Phase 10: Typing an English case split in Document view ──
+            CASE_SPLIT_START = """import Distill
+open Distill Distill.English
+
+distill theorem browser case split
+  Let P be a proposition.
+  Then P ∨ ¬P.
+proof
+"""
+            page.evaluate("(src) => window.__distill.loadSource(src)", CASE_SPLIT_START)
+            wait_settled(page)
+            page.get_by_role("button", name="Document", exact=True).click()
+            time.sleep(0.25)
+            page.locator(".english-editor .cm-content").click()
+            page.keyboard.press("Control+End")
+            for ln in [
+                "  We consider two cases.",
+                "  Case P holds.",
+                "    Since P, P ∨ ¬P.",
+                "  Case ¬P holds.",
+                "    Since ¬P, P ∨ ¬P.",
+            ]:
+                page.keyboard.insert_text(ln)
+                page.keyboard.press("Enter")
+                page.keyboard.press("End")
+                page.keyboard.press("Shift+Home")
+                if page.evaluate("() => (window.getSelection()?.toString() || '').length > 0"):
+                    page.keyboard.press("Backspace")
+                time.sleep(0.08)
+            wait_settled(page)
+            page.wait_for_function(
+                "() => window.__distill.getToolbarStatus() === 'Verified' && window.__distill.getDiagnostics().filter(d => d.severity === 1).length === 0",
+                timeout=30000,
+            )
+            lean_case_view = page.evaluate("() => window.__distill.getLeanText()")
+            assert "by_cases" in lean_case_view, f"Test 15 FAILED: Lean view missing by_cases:\n{lean_case_view}"
+            print("[PASS] 15. Phase 10: typing English case split in Document view verifies cleanly and emits by_cases in Code view")
+
             browser.close()
         print("\nALL REALISTIC-TYPING SINGLE-BLOCK, CROSS-BLOCK & FIRST-PAINT BROWSER TESTS PASSED!")
     finally:

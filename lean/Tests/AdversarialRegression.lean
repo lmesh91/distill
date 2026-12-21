@@ -1286,8 +1286,8 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   if i4f1Msgs.hasErrors then throwError "[Iter4 F1] i4_f1 failed to elaborate"
   let i4f1St := i4f1Insp.declarations[0]!.steps[0]!
   let i4f1Eng := i4f1St.englishSource?.getD ""
-  if i4f1St.kind != .opaque || hasSub i4f1Eng "both parts" || !hasSub i4f1Eng "by by_cases" || !hasSub i4f1Eng "Goal before:" then
-    throwError s!"[Iter4 F1] by_cases did not render honest opaque fallback: '{i4f1Eng}'"
+  if i4f1St.kind != .split || hasSub i4f1Eng "both parts" || i4f1Eng != "We consider two cases." then
+    throwError s!"[Iter4 F1] by_cases did not render Phase 10 case split: '{i4f1Eng}'"
 
   -- Iter4 F2: `subst h` / `rcases ... rfl` must NOT leak raw Lean tactics/hyps/⟨...⟩ in UI text
   let i4f2Src := String.intercalate "\n" [
@@ -1432,8 +1432,8 @@ set_option Elab.async false in
   if i5f2Msgs.hasErrors then throwError "[Iter5 F2] i5_f2 failed to elaborate"
   let i5f2Split := i5f2Insp.declarations[0]!.steps[0]!
   let i5f2Ui := spanTxt i5f2Split.text
-  if i5f2Split.kind != .opaque || !hasSub i5f2Ui "by by_cases" || !hasSub i5f2Ui "Goal before:" then
-    throwError s!"[Iter5 F2] by_cases did not render honest opaque fallback: '{i5f2Ui}'"
+  if i5f2Split.kind != .split || i5f2Ui != "We consider two cases." then
+    throwError s!"[Iter5 F2] by_cases did not render Phase 10 case split: '{i5f2Ui}'"
 
   -- Iter5 F3a & F3b: `rcases` / `obtain` with `rfl` must introduce witness `x` and must NOT distort rewritten hyps
   let i5f3Src := String.intercalate "\n" [

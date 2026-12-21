@@ -248,6 +248,7 @@ tactics without diverting child recording into a mutable buffer. -/
 inductive RecordedSectionWrapper where
   | cdot
   | haveDecl (hypName : String) (propStr : String)
+  | byCasesBranch (hypName : String) (propStr : String)
   deriving Inhabited, Repr, BEq, TypeName
 
 /-- Registered notation and LaTeX rendering rule attached to a Lean declaration. -/
