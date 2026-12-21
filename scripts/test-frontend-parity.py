@@ -106,18 +106,19 @@ def run_tests(update_baselines: bool = False):
         time.sleep(2.5)
         wait_port("http://127.0.0.1:4194/e2e-lean", timeout=25)
         with sync_playwright() as p:
-            browser = p.chromium.launch()
+            # Full hinting keeps letter spacing the same on every machine, so the baselines match.
+            browser = p.chromium.launch(args=["--font-render-hinting=full"])
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             page.goto("http://127.0.0.1:4194/e2e-lean", wait_until="networkidle")
             wait_verified(page)
 
-            # ── 0. Default english-intersection: no Distill.Set.Subset leak + Group 5 clean toolbar chrome ──
+            # ── 0. Default english-intersection: no Distill.Set.Subset leak + clean toolbar chrome ──
             default_dom = page.locator(".english-editor .cm-content").inner_text()
             assert "Distill.Set.Subset" not in default_dom, f"Raw Distill.Set.Subset leaked into prose: {default_dom}"
-            assert page.locator(".toolbar button.theme-toggle").count() == 0, "Group 5: duplicate theme toggle in toolbar!"
-            assert page.locator(".toolbar .brand, .toolbar .toolbar-brand, .toolbar img[alt*='Distill']").count() == 0, "Group 5: duplicate Distill logo in toolbar!"
-            assert page.locator(".toolbar button:has-text('Context')").count() == 0, "Group 5: Context button should be hidden when drawer is closed!"
-            print("[PASS] 0. Clean prose & Group 5 page chrome (no duplicate logo, theme toggle, or closed-drawer Context button)")
+            assert page.locator(".toolbar button.theme-toggle").count() == 0, "duplicate theme toggle in toolbar!"
+            assert page.locator(".toolbar .brand, .toolbar .toolbar-brand, .toolbar img[alt*='Distill']").count() == 0, "duplicate Distill logo in toolbar!"
+            assert page.locator(".toolbar button:has-text('Context')").count() == 0, "Context button should be hidden when drawer is closed!"
+            print("[PASS] 0. Clean prose & page chrome (no duplicate logo, theme toggle, or closed-drawer Context button)")
 
             # ── 1. Load Guide examples & verify 0 errors in Document, Split, Code ──
             page.locator("select.sample-select").select_option("syntax-guide-examples")
@@ -333,24 +334,24 @@ theorem zero_add_peano (a : peano) : a ⊞ peano.zero = a := by
             page.keyboard.press("Enter")
             page.keyboard.press("Enter")
 
-            # 10a: Group 6 backslash abbreviations expand on Space/punctuation; unknown \foo and English words untouched
+            # 10a: backslash abbreviations expand on Space/punctuation; unknown \foo and English words untouched
             page.keyboard.type("\\in ", delay=15)
             time.sleep(0.15)
             eng_text = page.evaluate("() => window.__distill.getEnglishText()")
-            assert eng_text.endswith("∈ "), f"Group 6: \\in + Space did not expand to '∈ '! Tail: {eng_text[-20:]!r}"
+            assert eng_text.endswith("∈ "), f"\\in + Space did not expand to '∈ '! Tail: {eng_text[-20:]!r}"
             page.keyboard.type("\\cap,", delay=15)
             time.sleep(0.15)
             eng_text = page.evaluate("() => window.__distill.getEnglishText()")
-            assert eng_text.endswith("∩,"), f"Group 6: \\cap + comma did not expand to '∩,'! Tail: {eng_text[-20:]!r}"
+            assert eng_text.endswith("∩,"), f"\\cap + comma did not expand to '∩,'! Tail: {eng_text[-20:]!r}"
             page.keyboard.type(" \\foo ", delay=15)
             time.sleep(0.15)
             eng_text = page.evaluate("() => window.__distill.getEnglishText()")
-            assert eng_text.endswith(" \\foo "), f"Group 6: unknown \\foo was altered! Tail: {eng_text[-20:]!r}"
+            assert eng_text.endswith(" \\foo "), f"unknown \\foo was altered! Tail: {eng_text[-20:]!r}"
             for _ in range(10):
                 page.keyboard.press("Backspace")
-            print("[PASS] 10a. Group 6 backslash abbreviations (\\in -> ∈ , \\cap, -> ∩,, \\foo untouched)")
+            print("[PASS] 10a. backslash abbreviations (\\in -> ∈ , \\cap, -> ∩,, \\foo untouched)")
 
-            # 10b: Group 3 blank tabbable template on Tab after `theorem` (not pre-filled)
+            # 10b: blank tabbable template on Tab after `theorem` (not pre-filled)
             page.keyboard.type("theorem", delay=20)
             page.wait_for_selector(".cm-distill-template-tip", timeout=2000)
             eng_text = page.evaluate("() => window.__distill.getEnglishText()")
@@ -358,14 +359,14 @@ theorem zero_add_peano (a : peano) : a ⊞ peano.zero = a := by
             page.keyboard.press("Tab")
             time.sleep(0.2)
             eng_text = page.evaluate("() => window.__distill.getEnglishText()")
-            assert "my theorem" not in eng_text, f"Group 3: template should be blank, not pre-filled: {eng_text[-120:]!r}"
+            assert "my theorem" not in eng_text, f"template should be blank, not pre-filled: {eng_text[-120:]!r}"
             assert "distill theorem" in eng_text, f"Tab did not insert theorem template: {eng_text[-120:]!r}"
             # Fill title, Tab to statement, fill statement, Tab to proof, fill proof, checking zero sorryAx mid-typing
             page.keyboard.type("self subset", delay=12)
             page.keyboard.press("Tab")
             page.keyboard.type("Let A be a set.\n  Then A ⊆ A.", delay=10)
             dom_mid = page.locator(".english-editor .cm-content").inner_text()
-            assert "sorryAx" not in dom_mid, f"Group 3: sorryAx leaked mid-typing: {dom_mid}"
+            assert "sorryAx" not in dom_mid, f"sorryAx leaked mid-typing: {dom_mid}"
             page.keyboard.press("Tab")
             page.keyboard.type("Let x ∈ A. Then x ∈ A.", delay=10)
             page.wait_for_function(
@@ -402,7 +403,7 @@ theorem zero_add_peano (a : peano) : a ⊞ peano.zero = a := by
             )
             print(f"[PASS] 10b-10d. Theorem template, 2nd decl, and Control+z / Control+Shift+z / Control+y Undo/Redo verified ({decl_count} decls)")
 
-            # 10e: Post-inspection prose like "Distill.Set.Subset." or hyphenated words never render as math (Item 2)
+            # 10e: Post-inspection prose like "Distill.Set.Subset." or hyphenated words never render as math
             page.keyboard.press("Control+End")
             page.keyboard.press("Enter")
             page.keyboard.type("-- Note: Distill.Set.Subset. describes non-empty sets.", delay=12)
@@ -415,7 +416,7 @@ theorem zero_add_peano (a : peano) : a ⊞ peano.zero = a := by
             assert len(bad_katex) == 0, f"Prose/hyphenated words rendered as KaTeX post-inspection: {bad_katex}"
             print("[PASS] 10e. Post-inspection prose ('Distill.Set.Subset.') and hyphenated words never render as math")
 
-            # 10f: THEOREM badge stays visible while cursor is on a distill theorem header (Item 6)
+            # 10f: THEOREM badge stays visible while cursor is on a distill theorem header
             hdr_pos = page.evaluate("""() => {
                 const lines = Array.from(document.querySelectorAll('.english-editor .cm-line'));
                 for (const ln of lines) {
@@ -433,13 +434,13 @@ theorem zero_add_peano (a : peano) : a ⊞ peano.zero = a := by
             assert badge_while_editing >= 1, "THEOREM badge disappeared while editing theorem header!"
             print("[PASS] 10f. THEOREM badge stays visible while typing/editing header")
 
-            # ── 11. Group 2 & 4: Hover everywhere ("definition of", dotted underline, bottom-of-guide) & clean details ──
+            # ── 11. Hover everywhere ("definition of", dotted underline, bottom-of-guide) & clean details ──
             page.locator("select.sample-select").select_option("syntax-guide-examples")
             wait_verified(page)
             page.locator(".english-editor .cm-scroller").evaluate("el => { el.scrollTop = 0; }")
             time.sleep(0.25)
             hoverable_cnt = page.locator(".english-editor .cm-distill-hoverable").count()
-            assert hoverable_cnt >= 2, f"Group 2: expected dotted-underline hoverable spans, got {hoverable_cnt}"
+            assert hoverable_cnt >= 2, f"expected dotted-underline hoverable spans, got {hoverable_cnt}"
             def_of_pt = page.evaluate("""() => {
                 for (const ln of document.querySelectorAll('.english-editor .cm-line')) {
                     if ((ln.textContent || '').includes('definition of intersection')) {
@@ -481,11 +482,11 @@ theorem zero_add_peano (a : peano) : a ⊞ peano.zero = a := by
             fb.click()
             time.sleep(0.35)
             expanded_dom = page.locator(".english-editor .cm-content").inner_text()
-            assert "DETAIL" not in expanded_dom, "Group 4: 'DETAIL' badge still rendered in expanded details!"
-            assert "sorryAx" not in expanded_dom, "Group 3: sorryAx appeared in expanded details!"
-            print("[PASS] 11. Group 2 & 4: dotted-underline hoverables, 'definition of' hover, bottom-of-guide hover, and clean detail expansion (no DETAIL badge)")
+            assert "DETAIL" not in expanded_dom, "'DETAIL' badge still rendered in expanded details!"
+            assert "sorryAx" not in expanded_dom, "sorryAx appeared in expanded details!"
+            print("[PASS] 11. dotted-underline hoverables, 'definition of' hover, bottom-of-guide hover, and clean detail expansion (no DETAIL badge)")
 
-            # ── 12. Group 7: Two-section extensionality example in Document view -> 2 Lean · blocks ──
+            # ── 12. Two-section extensionality example in Document view -> 2 Lean · blocks ──
             two_sec_doc = (
                 "import Distill\n"
                 "open Distill Distill.English\n\n"
@@ -515,9 +516,9 @@ theorem zero_add_peano (a : peano) : a ⊞ peano.zero = a := by
                 timeout=35000,
             )
             lean_two_sec = page.evaluate("() => window.__distill.getLeanText()")
-            assert lean_two_sec.count("·") >= 2, f"Group 7: expected >= 2 Lean '·' blocks, got:\n{lean_two_sec}"
-            assert "sorryAx" not in lean_two_sec, f"Group 3: sorryAx in Lean output:\n{lean_two_sec}"
-            print("[PASS] 12. Group 7: two-section extensionality proof verifies and emits 2 Lean '·' blocks")
+            assert lean_two_sec.count("·") >= 2, f"expected >= 2 Lean '·' blocks, got:\n{lean_two_sec}"
+            assert "sorryAx" not in lean_two_sec, f"sorryAx in Lean output:\n{lean_two_sec}"
+            print("[PASS] 12. two-section extensionality proof verifies and emits 2 Lean '·' blocks")
 
             # ── 13. Comments as first-class prose: Markdown+LaTeX between declarations + Remark inside proof ──
             prose_doc = (
