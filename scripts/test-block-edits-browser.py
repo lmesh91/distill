@@ -923,6 +923,99 @@ proof
             assert "by_cases" in lean_case_view, f"Test 15 FAILED: Lean view missing by_cases:\n{lean_case_view}"
             print("[PASS] 15. Phase 10: typing English case split in Document view verifies cleanly and emits by_cases in Code view")
 
+            # ── 16. Disjunction case split: type to Verified, edit branch preserving sibling, unfinished case error on case line ──
+            DISJ_CASE_START = """import Distill
+open Distill Distill.English
+
+distill theorem browser disj cases
+  Let P and Q be propositions.
+  Suppose that P ∨ Q.
+  Then Q ∨ P.
+proof
+"""
+            page.evaluate("(src) => window.__distill.loadSource(src)", DISJ_CASE_START)
+            wait_settled(page)
+            page.get_by_role("button", name="Document", exact=True).click()
+            time.sleep(0.25)
+            page.locator(".english-editor .cm-content").click()
+            page.keyboard.press("Control+End")
+            for ln in [
+                "  Since P ∨ Q, we consider two cases.",
+                "  Case P holds.",
+                "    Since P, Q ∨ P.",
+                "  Case Q holds.",
+                "    Since Q, Q ∨ P.",
+            ]:
+                page.keyboard.insert_text(ln)
+                page.keyboard.press("Enter")
+                page.keyboard.press("End")
+                page.keyboard.press("Shift+Home")
+                if page.evaluate("() => (window.getSelection()?.toString() || '').length > 0"):
+                    page.keyboard.press("Backspace")
+                time.sleep(0.08)
+            wait_settled(page)
+            page.wait_for_function(
+                "() => window.__distill.getToolbarStatus() === 'Verified' && window.__distill.getDiagnostics().filter(d => d.severity === 1).length === 0",
+                timeout=30000,
+            )
+            lean_disj_view = page.evaluate("() => window.__distill.getLeanText()")
+            assert ("rcases" in lean_disj_view or "Or.elim" in lean_disj_view) and "by_cases" not in lean_disj_view, (
+                f"Test 16a FAILED: expected rcases/Or.elim (not by_cases) in Code view:\n{lean_disj_view}"
+            )
+            hybrid_disj_before = page.evaluate("() => window.__distill.getHybridSource()")
+            sibling_block = "  Case Q holds.\n    Since Q, Q ∨ P."
+            assert sibling_block in hybrid_disj_before, (
+                f"Test 16a FAILED: missing sibling block before edit:\n{hybrid_disj_before}"
+            )
+
+            # 16b. Edit Case P branch and confirm sibling Case Q source is byte-for-byte unchanged
+            eng_lines_16 = page.evaluate("() => window.__distill.getEnglishText()").splitlines()
+            branch_p_idx = next(i for i, l in enumerate(eng_lines_16) if "Since P, Q ∨ P." in l)
+            page.locator(".english-editor .cm-line").nth(branch_p_idx).click()
+            page.keyboard.press("Home")
+            page.keyboard.press("Shift+End")
+            page.keyboard.insert_text("    Therefore, Q ∨ P.")
+            time.sleep(0.3)
+            wait_settled(page)
+            page.wait_for_function(
+                "() => window.__distill.getToolbarStatus() === 'Verified' && window.__distill.getDiagnostics().filter(d => d.severity === 1).length === 0",
+                timeout=30000,
+            )
+            hybrid_disj_after_edit = page.evaluate("() => window.__distill.getHybridSource()")
+            assert "    Therefore, Q ∨ P." in hybrid_disj_after_edit, (
+                f"Test 16b FAILED: edited Case P branch missing:\n{hybrid_disj_after_edit}"
+            )
+            assert sibling_block in hybrid_disj_after_edit, (
+                f"Test 16b FAILED: sibling Case Q branch mutated after editing Case P:\n{hybrid_disj_after_edit}"
+            )
+
+            # 16c. Leave Case Q unfinished and confirm error shows on Case Q line, not header
+            eng_lines_16c = page.evaluate("() => window.__distill.getEnglishText()").splitlines()
+            branch_q_idx = next(i for i, l in enumerate(eng_lines_16c) if "Since Q, Q ∨ P." in l)
+            page.locator(".english-editor .cm-line").nth(branch_q_idx).click()
+            page.keyboard.press("Home")
+            page.keyboard.press("Shift+End")
+            page.keyboard.insert_text("    Remark: still working.")
+            time.sleep(0.3)
+            wait_settled(page)
+            page.wait_for_function(
+                "() => window.__distill.getDiagnostics().some(d => d.severity === 1 && (d.message || '').includes('This case does not finish:'))",
+                timeout=30000,
+            )
+            hybrid_unfin = page.evaluate("() => window.__distill.getHybridSource()")
+            diags_unfin = page.evaluate("() => window.__distill.getDiagnostics().filter(d => d.severity === 1)")
+            unfin_lines = hybrid_unfin.splitlines()
+            proof_hdr_idx = next(i for i, l in enumerate(unfin_lines) if l.strip() == "proof")
+            case_q_idx = next(i for i, l in enumerate(unfin_lines) if l.strip() == "Case Q holds.")
+            assert all(d["range"]["start"]["line"] > proof_hdr_idx for d in diags_unfin), (
+                f"Test 16c FAILED: error leaked onto theorem header (proof line={proof_hdr_idx}): {diags_unfin}"
+            )
+            assert any(
+                d["range"]["start"]["line"] == case_q_idx and "This case does not finish:" in d["message"]
+                for d in diags_unfin
+            ), f"Test 16c FAILED: expected 'This case does not finish:' on Case Q line {case_q_idx}, got {diags_unfin}"
+            print("[PASS] 16. Disjunction cases: typed to Verified, branch edit preserved sibling, unfinished case error anchored on Case Q line (not header)")
+
             browser.close()
         print("\nALL REALISTIC-TYPING SINGLE-BLOCK, CROSS-BLOCK & FIRST-PAINT BROWSER TESTS PASSED!")
     finally:
