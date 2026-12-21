@@ -92,7 +92,8 @@ private def hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
   if d2Rt.verification.status != .verified then
     throwError s!"[Phase 10 #2] Round-tripped decl not verified: {repr d2Rt.verification.status}"
 
-  -- 3. Lean-authored `rcases` on `Or` informalizes to `"We consider two cases."`
+  -- 3. Lean-authored `rcases` on `Or` informalizes to `"Since P ∨ Q, we consider two cases."`
+  --    (never excluded-middle `"We consider two cases."`) and round-trips to verified English
   let leanRcasesSrc := String.intercalate "\n" [
     "open Distill",
     "theorem p10_lean_rcases (P Q : Prop) (h : P ∨ Q) : Q ∨ P := by",
@@ -101,14 +102,20 @@ private def hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
     "  · exact Or.inl hQ"
   ]
   let (insp3, msgs3) ← liftIO <| elabAndInspect env leanRcasesSrc "p10_lean_rcases.lean"
-  if msgs3.hasErrors then throwError "[Phase 10 #3] Lean rcases failed"
+  if msgs3.hasErrors then throwError "[Item 2 #3] Lean rcases failed"
   let some d3 := insp3.declarations.find? (·.declName == "p10_lean_rcases")
-    | throwError "[Phase 10 #3] missing p10_lean_rcases"
+    | throwError "[Item 2 #3] missing p10_lean_rcases"
   let fullEng3 := d3.fullEnglish?.getD ""
-  if !hasSub fullEng3 "We consider two cases." ||
-     !hasSub fullEng3 "Case P holds." ||
-     !hasSub fullEng3 "Case Q holds." then
-    throwError s!"[Phase 10 #3] Lean rcases on Or informalization mismatch:\n{fullEng3}"
+  if !hasSub fullEng3 "  Since P ∨ Q, we consider two cases." ||
+     hasSub fullEng3 "  We consider two cases." ||
+     !hasSub fullEng3 "  Case P holds." ||
+     !hasSub fullEng3 "  Case Q holds." then
+    throwError s!"[Item 2 #3] Lean rcases on Or informalization mismatch:\n{fullEng3}"
+  let (insp3Rt, msgs3Rt) ← liftIO <|
+    elabAndInspect env ("open Distill Distill.English\n" ++ fullEng3) "p10_lean_rcases_rt.lean"
+  if msgs3Rt.hasErrors || (insp3Rt.declarations[0]?.map (·.verification.status)) != some .verified then
+    let errs ← liftIO <| msgs3Rt.toList.filter (·.severity == .error) |>.mapM (·.toString)
+    throwError s!"[Item 2 #3] Round-tripped rcases failed!\n{fullEng3}\nErrors: {errs}"
 
   -- 4. Nested English case splits
   let nestedSrc := String.intercalate "\n" [
@@ -261,6 +268,151 @@ private def hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
   let some d9Rt := insp9Rt.declarations[0]? | throwError "[Item 1 #9] missing rt decl"
   if d9Rt.verification.status != .verified then
     throwError s!"[Item 1 #9] Round-tripped by_cases ¬P not verified: {repr d9Rt.verification.status}"
+
+
+  -- 10. Follow-up Item 2: English `Since P ∨ Q, we consider two cases.` + Lean view + round-trip
+  let engOrSrc := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "distill theorem p10_eng_or",
+    "  Let P and Q be propositions.",
+    "  Suppose that P ∨ Q.",
+    "  Then Q ∨ P.",
+    "proof",
+    "  Since P ∨ Q, we consider two cases.",
+    "  Case P holds.",
+    "    Since P, Q ∨ P.",
+    "  Case Q holds.",
+    "    Since Q, Q ∨ P."
+  ]
+  let (insp10, msgs10) ← liftIO <| elabAndInspect env engOrSrc "p10_eng_or.lean"
+  if msgs10.hasErrors then
+    let errs ← liftIO <| msgs10.toList.filter (·.severity == .error) |>.mapM (·.toString)
+    throwError s!"[Item 2 #10] English Or split failed: {errs}"
+  let some d10 := insp10.declarations.find? (·.declName == "p10_eng_or")
+    | throwError "[Item 2 #10] missing p10_eng_or"
+  if d10.verification.status != .verified then
+    throwError s!"[Item 2 #10] p10_eng_or not verified: {repr d10.verification.status}"
+  let leanHeader10 := d10.leanHeader?.getD ""
+  let leanBody10 := String.intercalate "\n" <|
+    (d10.steps.toList.filterMap (·.leanSource?)).flatMap fun s =>
+      (s.splitOn "\n").map ("  " ++ ·)
+  let genLean10 := s!"open Distill\n{leanHeader10.replace "@[distill_name " "-- @[distill_name "}\n{leanBody10}\n"
+  let (insp10Lean, leanMsgs10) ← liftIO <| elabAndInspect env genLean10 "p10_eng_or_lean.lean"
+  if leanMsgs10.hasErrors || !hasSub genLean10 "rcases " then
+    let errs ← liftIO <| leanMsgs10.toList.filter (·.severity == .error) |>.mapM (·.toString)
+    throwError s!"[Item 2 #10] Generated Or Lean view failed!\n{genLean10}\nErrors: {errs}"
+  let rtEng10 := (insp10Lean.declarations[0]?.bind (·.fullEnglish?)).getD ""
+  if !hasSub rtEng10 "  Since P ∨ Q, we consider two cases." ||
+     hasSub rtEng10 "  We consider two cases." then
+    throwError s!"[Item 2 #10] Re-informalized Or Lean view mismatch:\n{rtEng10}"
+
+  -- 11. Follow-up Item 2: Lean `cases h`, `apply Or.elim h`, `exact Or.elim h` golden round-trips
+  let leanOrFormsSrc := String.intercalate "\n" [
+    "open Distill",
+    "theorem p10_lean_cases_or (P Q : Prop) (h : P ∨ Q) : Q ∨ P := by",
+    "  cases h",
+    "  case inl hP => exact Or.inr hP",
+    "  case inr hQ => exact Or.inl hQ",
+    "",
+    "theorem p10_lean_apply_orelim (P Q : Prop) (h : P ∨ Q) : Q ∨ P := by",
+    "  apply Or.elim h",
+    "  · intro hP; exact Or.inr hP",
+    "  · intro hQ; exact Or.inl hQ",
+    "",
+    "theorem p10_lean_exact_orelim (P Q : Prop) (h : P ∨ Q) : Q ∨ P := by",
+    "  exact Or.elim h (fun hP => Or.inr hP) (fun hQ => Or.inl hQ)"
+  ]
+  let (insp11, msgs11) ← liftIO <| elabAndInspect env leanOrFormsSrc "p10_lean_or_forms.lean"
+  if msgs11.hasErrors then throwError "[Item 2 #11] Lean Or forms failed"
+  for nm in ["p10_lean_cases_or", "p10_lean_apply_orelim", "p10_lean_exact_orelim"] do
+    let some d := insp11.declarations.find? (·.declName == nm)
+      | throwError s!"[Item 2 #11] missing {nm}"
+    let eng := d.fullEnglish?.getD ""
+    if !hasSub eng "  Since P ∨ Q, we consider two cases." ||
+       hasSub eng "  We consider two cases." ||
+       !hasSub eng "  Case P holds.\n    Since P, Q ∨ P." ||
+       !hasSub eng "  Case Q holds.\n    Since Q, Q ∨ P." then
+      throwError s!"[Item 2 #11] {nm} informalization mismatch:\n{eng}"
+    let (inspRt, msgsRt) ← liftIO <|
+      elabAndInspect env ("open Distill Distill.English\n" ++ eng) s!"{nm}_rt.lean"
+    if msgsRt.hasErrors || (inspRt.declarations[0]?.map (·.verification.status)) != some .verified then
+      let errs ← liftIO <| msgsRt.toList.filter (·.severity == .error) |>.mapM (·.toString)
+      throwError s!"[Item 2 #11] {nm} round-trip failed!\n{eng}\nErrors: {errs}"
+
+  -- 12. Follow-up Item 2: Nested disjunction case split (split inside a branch)
+  let nestedOrSrc := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "distill theorem p10_nested_or",
+    "  Let P, Q, and R be propositions.",
+    "  Suppose that (P ∨ Q) ∨ R.",
+    "  Then R ∨ (Q ∨ P).",
+    "proof",
+    "  Since (P ∨ Q) ∨ R, we consider two cases.",
+    "  Case P ∨ Q holds.",
+    "    Since P ∨ Q, we consider two cases.",
+    "    Case P holds.",
+    "      Since P, we have that Q ∨ P.",
+    "      Since Q ∨ P, R ∨ (Q ∨ P).",
+    "    Case Q holds.",
+    "      Since Q, we have that Q ∨ P.",
+    "      Since Q ∨ P, R ∨ (Q ∨ P).",
+    "  Case R holds.",
+    "    Since R, R ∨ (Q ∨ P)."
+  ]
+  let (insp12, msgs12) ← liftIO <| elabAndInspect env nestedOrSrc "p10_nested_or.lean"
+  if msgs12.hasErrors then
+    let errs ← liftIO <| msgs12.toList.filter (·.severity == .error) |>.mapM (·.toString)
+    throwError s!"[Item 2 #12] Nested Or split failed: {errs}"
+  let some d12 := insp12.declarations.find? (·.declName == "p10_nested_or")
+    | throwError "[Item 2 #12] missing p10_nested_or"
+  if d12.verification.status != .verified then
+    throwError s!"[Item 2 #12] p10_nested_or not verified: {repr d12.verification.status}"
+  let leanHeader12 := d12.leanHeader?.getD ""
+  let leanBody12 := String.intercalate "\n" <|
+    (d12.steps.toList.filterMap (·.leanSource?)).flatMap fun s =>
+      (s.splitOn "\n").map ("  " ++ ·)
+  let genLean12 := s!"open Distill\n{leanHeader12.replace "@[distill_name " "-- @[distill_name "}\n{leanBody12}\n"
+  let (insp12Lean, leanMsgs12) ← liftIO <| elabAndInspect env genLean12 "p10_nested_or_lean.lean"
+  if leanMsgs12.hasErrors then
+    let errs ← liftIO <| leanMsgs12.toList.filter (·.severity == .error) |>.mapM (·.toString)
+    throwError s!"[Item 2 #12] Nested Or Lean view failed!\n{genLean12}\nErrors: {errs}"
+  let rtEng12 := (insp12Lean.declarations[0]?.bind (·.fullEnglish?)).getD ""
+  if !hasSub rtEng12 "Since (P ∨ Q) ∨ R, we consider two cases." ||
+     !hasSub rtEng12 "Since P ∨ Q, we consider two cases." then
+    throwError s!"[Item 2 #12] Nested Or re-informalization mismatch:\n{rtEng12}"
+
+
+  -- 13. Follow-up Item 2 (adversarial fix): Reversed `Case Q holds.` before `Case P holds.` after `Since P ∨ Q`
+  let revOrSrc := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "distill theorem p10_rev_or",
+    "  Let P and Q be propositions.",
+    "  Suppose that P ∨ Q.",
+    "  Then Q ∨ P.",
+    "proof",
+    "  Since P ∨ Q, we consider two cases.",
+    "  Case Q holds.",
+    "    Since Q, Q ∨ P.",
+    "  Case P holds.",
+    "    Since P, Q ∨ P."
+  ]
+  let (insp13, msgs13) ← liftIO <| elabAndInspect env revOrSrc "p10_rev_or.lean"
+  if msgs13.hasErrors then
+    let errs ← liftIO <| msgs13.toList.filter (·.severity == .error) |>.mapM (·.toString)
+    throwError s!"[Item 2 #13] Reversed Or split failed: {errs}"
+  let some d13 := insp13.declarations.find? (·.declName == "p10_rev_or")
+    | throwError "[Item 2 #13] missing p10_rev_or"
+  if d13.verification.status != .verified then
+    throwError s!"[Item 2 #13] p10_rev_or not verified: {repr d13.verification.status}"
+  let leanHeader13 := d13.leanHeader?.getD ""
+  let leanBody13 := String.intercalate "\n" <|
+    (d13.steps.toList.filterMap (·.leanSource?)).flatMap fun s =>
+      (s.splitOn "\n").map ("  " ++ ·)
+  let genLean13 := s!"open Distill\n{leanHeader13.replace "@[distill_name " "-- @[distill_name "}\n{leanBody13}\n"
+  let (_, leanMsgs13) ← liftIO <| elabAndInspect env genLean13 "p10_rev_or_lean.lean"
+  if leanMsgs13.hasErrors then
+    let errs ← liftIO <| leanMsgs13.toList.filter (·.severity == .error) |>.mapM (·.toString)
+    throwError s!"[Item 2 #13] Reversed Or Lean view failed!\n{genLean13}\nErrors: {errs}"
 
   IO.println "PHASE 10 CASE SPLITS SUITE PASSED: English↔Lean round-trip, reversed cases, rcases Or, nested cases, and gap verified!"
 

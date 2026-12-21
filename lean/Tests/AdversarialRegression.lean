@@ -121,8 +121,15 @@ set_option Elab.async false in
     "theorem t_cases (P Q : Prop) (h : P ∨ Q) : Q ∨ P := by\n  cases h with\n  | inl hp => right; exact hp\n  | inr hq => left; exact hq\n" "t_cases.lean"
   if casesMsgs.hasErrors then throwError "[AdvR1] t_cases failed to elaborate"
   let casesSt := casesInsp.declarations[0]!.steps[0]!
-  if casesSt.kind != .opaque || (casesSt.englishSource?.getD "" |>.splitOn "by cases").length <= 1 || (casesSt.englishSource?.getD "" |>.splitOn "Goal before:").length <= 1 then
-    throwError "[AdvR1] t_cases did not render honest opaque fallback: {casesSt.kind} / {casesSt.englishSource?}"
+  if casesSt.kind != .split || casesSt.englishSource? != some "Since P ∨ Q, we consider two cases." then
+    throwError "[AdvR1] t_cases on Or did not render disjunction case split: {casesSt.kind} / {casesSt.englishSource?}"
+
+  let (casesBoolInsp, casesBoolMsgs) ← elabAndInspect
+    "theorem t_cases_bool (b : Bool) : b = true ∨ b = false := by\n  cases b\n  · right; rfl\n  · left; rfl\n" "t_cases_bool.lean"
+  if casesBoolMsgs.hasErrors then throwError "[AdvR1] t_cases_bool failed to elaborate"
+  let casesBoolSt := casesBoolInsp.declarations[0]!.steps[0]!
+  if casesBoolSt.kind != .opaque || (casesBoolSt.englishSource?.getD "" |>.splitOn "by cases").length <= 1 || (casesBoolSt.englishSource?.getD "" |>.splitOn "Goal before:").length <= 1 then
+    throwError "[AdvR1] t_cases_bool did not render honest opaque fallback: {casesBoolSt.kind} / {casesBoolSt.englishSource?}"
 
   let (simpInsp, simpMsgs) ← elabAndInspect
     "theorem t_simp (n : Nat) : n + 0 + 0 = n := by\n  simp\n" "t_simp.lean"

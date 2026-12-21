@@ -572,8 +572,13 @@ def elabClaimWithReason (facts : Array Syntax) (propStx trailReasonOpt parensNod
 
 partial def elabClause (c : Syntax)
     (prefixReason : ResolvedReason := .none) : TacticM Unit := do
-  let c := unwrapChoice c (some ``dcSectionHeader)
-  let handlers := distillClauseAttr.getValues (← getEnv) c.getKind
+  let env ← getEnv
+  let c :=
+    if c.isOfKind choiceKind && c.getNumArgs > 0 then
+      (c.getArgs.find? fun a => !(distillClauseAttr.getValues env a.getKind).isEmpty).getD
+        (unwrapChoice c (some ``dcSectionHeader))
+    else c
+  let handlers := distillClauseAttr.getValues env c.getKind
   if let some h := handlers.head? then
     h c prefixReason
     return ()

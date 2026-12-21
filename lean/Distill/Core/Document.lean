@@ -246,7 +246,7 @@ structure RecordedLeanTactic where
 so `Extract` can assemble the parent's Lean block from its children's per-step recorded
 tactics without diverting child recording into a mutable buffer. -/
 inductive RecordedSectionWrapper where
-  | cdot
+  | cdot (swapFirst : Bool := false)
   | haveDecl (hypName : String) (propStr : String)
   | byCasesBranch (hypName : String) (propStr : String) (negFirst : Bool := false)
   deriving Inhabited, Repr, BEq, TypeName

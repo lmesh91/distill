@@ -850,7 +850,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
         s!"exact {r}"
       else pstep.rawSource
     return mkStep .close engSrc uiText (some engSrc) (some leanSrc)
-  | .opaqueStep isTerm beforeTarget afterTargets branchHyps =>
+  | .opaqueStep isTerm beforeTarget afterTargets branchHyps splitDisj? =>
     let tacHead :=
       if isTerm then "term"
       else
@@ -863,8 +863,12 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     let baseEng :=
       s!"This step is proved in Lean (by {tacHead}); no English explanation is available."
     let hasBranchHyps := afterTargets.size >= 2 && branchHyps.any (!·.isEmpty)
-    if !isTerm && hasBranchHyps && afterTargets.size == 2 &&
-       (tacHead == "by_cases" || tacHead == "rcases" || tacHead == "cases") then
+    if let some disjStr := splitDisj? then
+      let txt := s!"Since {disjStr}, we consider two cases."
+      let ui : RichText := #[.text "Since ", .math disjStr, .text ", we consider two cases."]
+      return mkStep .split txt ui (some txt) (some pstep.rawSource)
+        (children := allChildren) (hasExpansion := !allChildren.isEmpty)
+    if !isTerm && hasBranchHyps && afterTargets.size == 2 && tacHead == "by_cases" then
       let txt := "We consider two cases."
       return mkStep .split txt #[.text txt] (some txt) (some pstep.rawSource)
         (children := allChildren) (hasExpansion := !allChildren.isEmpty)

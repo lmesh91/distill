@@ -6,16 +6,16 @@ import Distill.English.Construct
 import Distill.English.Tactics
 
 /-!
-# Distill English Case Splits Construct Module (Phase 10)
+# Distill English Case Splits Construct Module (Phase 10 + Follow-up Items 1–2)
 
 Self-contained proof construct module for English case analysis:
-- `We consider two cases.` (framing header sentence)
-- `Case P holds.` / `Case ¬P holds.` with indented branch proofs
+- `We consider two cases.` (excluded-middle framing header)
+- `Since P ∨ Q, we consider two cases.` (disjunction-elimination header)
+- `Case P holds.` / `Case Q holds.` / `Case ¬P holds.` with indented branch proofs
 
-Elaborates to `Classical.byCases` with each branch's hypothesis in scope,
-recording `by_cases h : P` + `· ...` (or `case neg => ...`) on the opening branch
-and `· ...` on subsequent branches so per-child Lean capture and Lean-view
-compilation work identically to `We show that P.`.
+Excluded-middle splits elaborate to `Classical.byCases`; disjunction splits
+elaborate to `Or.elim` on the cited local hypothesis (recording `rcases h with hL | hR`).
+Branches are paired by proposition rather than position.
 -/
 
 namespace Distill.English
@@ -23,6 +23,9 @@ namespace Distill.English
 open Lean Meta Elab Tactic Distill.Core Distill.English
 
 scoped syntax (name := dscConsiderTwoCases) &"We" &"consider" &"two" &"cases" : distill_clause
+scoped syntax (name := dscSinceConsiderTwoCases) (priority := high)
+  (&"Since " <|> &"Because " <|> &"As ") distill_prop ", "
+  (&"we " <|> &"We ") &"consider" &"two" &"cases" : distill_clause
 scoped syntax (name := dscCaseHolds) &"Case" distill_prop : distill_clause
 
 /-- Framing clause `We consider two cases.` Ensures leading binders are introduced and
@@ -34,6 +37,58 @@ def elabConsiderTwoCases : ClauseElab := fun stx _reason => do
     logWarningAt stx "This step has no effect because all goals are already closed."
     return ()
   withRef stx (recordLeanTactic "-- case split")
+
+/-- Disjunction case-split clause `Since P ∨ Q, we consider two cases.`.
+Locates a local hypothesis matching `P ∨ Q`, eliminates it via `Or.elim` into two
+proposition-tagged branch goals (`P` and `Q`), and records `rcases h with hL | hR`. -/
+@[distill_clause dscSinceConsiderTwoCases]
+def elabSinceConsiderTwoCases : ClauseElab := fun stx _reason => do
+  if ← syncGoalTrackingDecl then introLeadingBindersAndArrows
+  let goals ← getGoals
+  let g0 :: rest := goals | do
+    logWarningAt stx "This step has no effect because all goals are already closed."
+    return ()
+  let propStx := stx[1]
+  let disjTy ← g0.withContext (elabDistillProp propStx)
+  let (pTy, qTy, hExpr, hNameStr) ← g0.withContext do
+    let dInst ← instantiateMVars disjTy
+    let orApp ←
+      if dInst.isAppOfArity ``Or 2 then pure dInst
+      else
+        let dw ← whnf dInst
+        if dw.isAppOfArity ``Or 2 then pure dw
+        else
+          let dStr ← ppExprOneLine dInst
+          throwError "cannot split into cases on '{dStr}': expected a disjunction (P ∨ Q)"
+    let pTy := orApp.appFn!.appArg!
+    let qTy := orApp.appArg!
+    let lctx ← getLCtx
+    let mut found? : Option (Expr × String) := none
+    for decl in lctx do
+      if !decl.isImplementationDetail then
+        if ← try withoutModifyingState (isDefEq decl.type dInst) catch _ => pure false then
+          found? := some (mkFVar decl.fvarId, toString decl.userName.eraseMacroScopes)
+          break
+    match found? with
+    | some (e, nm) => return (pTy, qTy, e, nm)
+    | none =>
+      let dStr ← ppExprOneLine dInst
+      throwError "cannot split into cases on '{dStr}': no hypothesis matches '{dStr}' in context"
+  let goalTy ← g0.getType
+  let hLName ← g0.withContext (mkPropHypName pTy "h")
+  let hRName ← g0.withContext (mkPropHypName qTy "h" #[hLName])
+  let leftTy := mkForall hLName .default pTy goalTy
+  let rightTy := mkForall hRName .default qTy goalTy
+  let mLeft ← g0.withContext (mkFreshExprSyntheticOpaqueMVar leftTy)
+  let mRight ← g0.withContext (mkFreshExprSyntheticOpaqueMVar rightTy)
+  let pf ← g0.withContext (mkAppM ``Or.elim #[hExpr, mLeft, mRight])
+  g0.assign pf
+  let (_, gLeft) ← mLeft.mvarId!.intro1P
+  let (_, gRight) ← mRight.mvarId!.intro1P
+  gLeft.setTag `distill_case_branch
+  gRight.setTag `distill_case_branch
+  setGoals (gLeft :: gRight :: rest)
+  withRef stx (recordLeanTactic s!"rcases {hNameStr} with {hLName} | {hRName}")
 
 /-- If `p` is a negation (`¬Q`, `a ≠ b`, `x ∉ A`, or any alias unfolding to `Q → False`),
 return `some Q`. -/
@@ -123,7 +178,7 @@ def elabCaseHoldsSection : IndentedBlockElab := fun headerRef childTacs => do
       withRef headerRef (recordLeanTactic s!"have {hName} : {pStr} := fun h_not => h_not {fName}")
     runCaseBranch headerRef pTy focused childTacs
     setGoals rest
-    withRef headerRef (recordSectionWrapper .cdot)
+    withRef headerRef (recordSectionWrapper (.cdot (idx > 0)))
   | none =>
     let g0 :: rest := goals | return ()
     let goalTy ← g0.getType

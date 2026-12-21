@@ -253,12 +253,14 @@ private def collectRecordedLeanTactics
       else acc
     let allLines := (childTacs ++ own).toList
     match wrapper with
-    | .cdot =>
+    | .cdot swapFirst =>
       let bodyLines := allLines.map (·.replace "\n" "\n  ")
-      match bodyLines with
-      | [] => #["· skip"]
-      | first :: more =>
-        #[String.intercalate "\n" (("· " ++ first) :: more.map ("  " ++ ·))]
+      let blk :=
+        match bodyLines with
+        | [] => "· skip"
+        | first :: more =>
+          String.intercalate "\n" (("· " ++ first) :: more.map ("  " ++ ·))
+      #[if swapFirst then "rotate_left 1\n" ++ blk else blk]
     | .haveDecl hypName pStr =>
       let indented := allLines.map fun l => "  " ++ l.replace "\n" "\n  "
       #[s!"have {hypName} : {pStr} := by\n" ++ String.intercalate "\n" indented]

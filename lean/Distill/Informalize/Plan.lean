@@ -268,7 +268,7 @@ private def isReflProof (e : Expr) : Bool :=
   fn.isConstOf ``Eq.refl || fn.isConstOf ``rfl
 
 private def isProjectionProof (e : Expr) : Bool :=
-  let e := e.consumeMData
+  let e := e.consumeMData.headBeta
   let fn := e.getAppFn
   fn.isConstOf ``And.left || fn.isConstOf ``And.right ||
   match e with
@@ -325,6 +325,7 @@ inductive PlannedAction where
   | branchContainer (label : String) (caseHyps : Array String := #[])
   | opaqueStep (isTerm : Bool) (beforeTarget : String) (afterTargets : Array String)
       (branchHyps : Array (Array String) := #[])
+      (splitDisj? : Option String := none)
 
 /-- Planned intermediate step produced by `planDecl` and consumed by `renderPlannedStep`. -/
 structure PlannedStep where
@@ -597,7 +598,25 @@ private partial def planCompoundClose (env : Environment) (declName : Name)
     concludes? := some goalType
   }
 
-/-- Plan a term-mode proof (`fun`, `let`, `sorry`, leaf terms); unsupported terms fall back to
+/-- Detect `Or.elim` / `Or.casesOn` / `Or.rec` applied to a disjunction scrutinee,
+returning `(leftProp, rightProp, scrutinee, some (leftBranch, rightBranch))` when branches are
+present. -/
+private partial def findOrElimInfo? (e : Expr) :
+    Option (Expr × Expr × Expr × Option (Expr × Expr)) :=
+  let e := e.consumeMData.headBeta
+  let fn := e.getAppFn
+  let args := e.getAppArgs
+  if (fn.isConstOf ``Or.elim || fn.isConstOf ``Or.casesOn || fn.isConstOf ``Or.rec) &&
+     args.size >= 4 then
+    let branches? := if args.size >= 6 then some (args[4]!, args[5]!) else none
+    some (args[0]!, args[1]!, args[3]!, branches?)
+  else
+    match e with
+    | .letE _ _ _ b _ => findOrElimInfo? b
+    | _ => none
+
+/-- Decompose a term-mode proof (lambdas, `have`/`let`, `sorry`, applications) into structured
+`PlannedStep`s, falling back conservatively on unsupported constructs (induction, tactics) to
 `.opaqueStep`. -/
 private partial def planExprProof (env : Environment) (declName : Name) (span : RpcSpan)
     (goalType proofTerm : Expr) (startIdx : Nat := 0)
@@ -709,6 +728,40 @@ private partial def planExprProof (env : Environment) (declName : Name) (span : 
     }]
   let leafDeps := collectAdmittedDepsFor admittedFVars proofTerm
   let targetStr ← ppExprPlan goalType
+  if let some (aTy, bTy, _, some (fL, fR)) := findOrElimInfo? proofTerm then
+    let disjStr ← ppExprPlan (mkApp2 (mkConst ``Or) aTy bTy)
+    let aStr ← ppExprPlan aTy
+    let bStr ← ppExprPlan bTy
+    let planBranch (pTy fBr : Expr) (bIdx : Nat) : MetaM PlannedStep := do
+      let kids ←
+        if fBr.isLambda then
+          lambdaBoundedTelescope fBr 1 fun _ body =>
+            planExprProof env declName span goalType body 0 admittedFVars
+        else
+          withLocalDeclD `h pTy fun fv =>
+            planExprProof env declName span goalType (mkApp fBr fv) 0 admittedFVars
+      return {
+        idx := bIdx
+        action := .branchContainer targetStr #[← ppExprPlan pTy]
+        sourceMode := .lean
+        spans := #[span]
+        rawSource := rawTermStr
+        children := kids
+        admittedDeps := leafDeps
+        isAdmitted := kids.any (·.isAdmitted)
+      }
+    let brL ← planBranch aTy fL (startIdx + 1)
+    let brR ← planBranch bTy fR (startIdx + 2)
+    let splitStep : PlannedStep := {
+      idx := startIdx
+      action := .opaqueStep false targetStr #[targetStr, targetStr] #[#[aStr], #[bStr]]
+        (some disjStr)
+      sourceMode := .lean
+      spans := #[span]
+      rawSource := rawTermStr
+      admittedDeps := leafDeps
+    }
+    return #[splitStep, brL, brR]
   if isUnsupportedTerm env proofTerm || isReflProof proofTerm then
     return #[{
       idx := startIdx
@@ -819,12 +872,36 @@ private partial def planStep (declName : Name) (step : ExtractedStep) : IO (Arra
               else pure #[]
             hypsArr := hypsArr.push bHyps
         pure (arr, hypsArr)
-    return #[mkStep (.opaqueStep false beforeStr afterStrs branchHyps)]
+    let (splitDisj?, branchHyps') ←
+      match step.assignedExpr?.bind findOrElimInfo? with
+      | some (aTy, bTy, _, _) =>
+        try
+          ciAfter.runMetaM lctxBefore do
+            let disjStr ← ppExprPlan (mkApp2 (mkConst ``Or) aTy bTy)
+            let bHyps ←
+              if branchHyps.any (!·.isEmpty) then pure branchHyps
+              else if afterStrs.size == 2 then
+                pure #[#[← ppExprPlan aTy], #[← ppExprPlan bTy]]
+              else pure branchHyps
+            pure (some disjStr, bHyps)
+        catch _ => pure (none, branchHyps)
+      | none => pure (none, branchHyps)
+    return #[mkStep (.opaqueStep false beforeStr afterStrs branchHyps' splitDisj?)]
   -- Goal closed (`exact` / term proof)
   if step.goalsAfter.length < step.goalsBefore.length || step.goalsAfter.isEmpty then
     if step.hasNestedTactic || !step.hasTermInfo then return ← mkOpaque
     let some val := step.assignedExpr? | return ← mkOpaque
     let valClean := val.consumeMData
+    if let some (_, _, _, some _) := findOrElimInfo? valClean then
+      if let some md := goalBefore? then
+        let dec ←
+          try
+            ciBefore.runMetaM lctxBefore do
+              planExprProof env declName step.span md.type valClean step.idx
+          catch _ => pure #[]
+        if !dec.isEmpty then
+          return dec.mapIdx fun i ps =>
+            if i == 0 then { ps with primaryStep? := some step, rawSource := raw } else ps
     if isUnsupportedTerm env valClean || isReflProof valClean then return ← mkOpaque
     if valClean.isLambda then
       if let some md := goalBefore? then
@@ -1113,7 +1190,7 @@ private partial def pairBranchGoals
   let mut pending := initPending
   for ps in steps do
     match ps.action with
-    | .opaqueStep _ _ afterTargets branchHyps =>
+    | .opaqueStep _ _ afterTargets branchHyps _ =>
       if afterTargets.size >= 2 && branchHyps.any (!·.isEmpty) then
         if let some s := ps.primaryStep? then
           let numNew := max 1 (s.goalsAfter.length - (s.goalsBefore.length - 1))
@@ -1168,7 +1245,15 @@ private partial def pairBranchGoals
         pending := pNext
         if !ann.caseHyps.isEmpty then
           let newLbl := if !ann.label.isEmpty then ann.label else lbl
-          out := out.push { ps with action := .branchContainer newLbl ann.caseHyps, children := kids }
+          let kids' :=
+            match kids[0]? with
+            | some k0 =>
+              match k0.action with
+              | .introduce #[.prop _ pStr] =>
+                if ann.caseHyps.contains pStr then kids.extract 1 kids.size else kids
+              | _ => kids
+            | none => kids
+          out := out.push { ps with action := .branchContainer newLbl ann.caseHyps, children := kids' }
         else
           let newKids :=
             match ann.extIntro? with
@@ -1198,7 +1283,7 @@ private partial def pairBranchGoals
                 if !lbl.isEmpty then lbl
                 else
                   match prev.action with
-                  | .opaqueStep _ b _ _ => b
+                  | .opaqueStep _ b _ _ _ => b
                   | _ => ""
               some {
                 prev with
