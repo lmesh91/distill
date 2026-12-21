@@ -1,7 +1,7 @@
 name = "Distill"
 version = "0.1.0"
 defaultTargets = ["distill", "distill-verifier"]
-testDriver = "Tests"
+testDriver = "test_runner"
 
 [[lean_lib]]
 name = "Distill"
@@ -20,3 +20,7 @@ supportInterpreter = true
 [[lean_lib]]
 name = "Tests"
 globs = ["Tests.+"]
+
+[[lean_exe]]
+name = "test_runner"
+root = "TestRunner"

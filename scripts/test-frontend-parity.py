@@ -25,6 +25,7 @@ ENV = {
     **os.environ,
     "PATH": f"/home/spark/.local/node22/bin:{os.environ.get('HOME', '')}/.elan/toolchains/leanprover--lean4---v4.36.0/bin:{os.environ.get('HOME', '')}/.elan/bin:{os.environ.get('PATH', '')}",
     "LEAN_RELAY_PORT": "8081",
+    "LEAN_ABORT_ON_PANIC": "1",
 }
 
 
@@ -565,6 +566,9 @@ theorem zero_add_peano (a : peano) : a ⊞ peano.zero = a := by
         except Exception:
             relay.kill()
 
+        relay_out = relay.stdout.read().decode("utf-8", "replace") if relay.stdout else ""
+        if "PANIC" in relay_out:
+            raise AssertionError(f"PANIC detected in Lean relay output:\n{relay_out}")
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()

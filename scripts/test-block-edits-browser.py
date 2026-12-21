@@ -30,6 +30,7 @@ ENV = {
     **os.environ,
     "PATH": f"{NODE_BIN}:{ELAN_BIN}:{os.environ.get('PATH', '')}",
     "LEAN_RELAY_PORT": "8081",
+    "LEAN_ABORT_ON_PANIC": "1",
 }
 
 RNG = random.Random(20261220)
@@ -1024,6 +1025,9 @@ proof
         vite.wait(timeout=5)
         relay.wait(timeout=5)
 
+        relay_out = relay.stdout.read().decode("utf-8", "replace") if relay.stdout else ""
+        if "PANIC" in relay_out:
+            raise AssertionError(f"PANIC detected in Lean relay output:\n{relay_out}")
 
 if __name__ == "__main__":
     run_tests()
