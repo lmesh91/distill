@@ -435,6 +435,7 @@ structure InteractiveDecl where
   statement? : Option RichText := none
   englishHeader? : Option String := none
   leanHeader? : Option String := none
+  fullEnglish? : Option String := none
   verification : VerificationSummary
   steps : Array InteractiveStep
   attachedNotations : Array NotationEntry := #[]

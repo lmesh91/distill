@@ -49,7 +49,7 @@ private def assertRecordedLeanCompiles (env : Environment) (label : String)
   if engMsgs.hasErrors then
     let errs := String.intercalate "\n  " (← liftIO <| engMsgs.toList.filter (·.severity == .error) |>.mapM (·.toString))
     throwError "[{label}] English source failed to elaborate:\n  {errs}"
-  let doc ← liftIO <| Distill.inspectTrees engTrees
+  let doc ← liftIO <| Distill.inspectTreesWithMessages engTrees engMsgs
   if doc.declarations.isEmpty then
     throwError "[{label}] inspectTrees returned 0 declarations"
   let leanView := buildGeneratedLeanView leanPreamble doc
@@ -70,17 +70,17 @@ private def assertRecordedLeanCompiles (env : Environment) (label : String)
       | _ => txt.trimAscii.toString
   let storedBody := extractProofBody engBody
   let mut checkedRegen := false
-  for tree in engTrees do
-    for (decl, _, fullEng) in ← liftIO <| Distill.Informalize.informalizeTree tree do
-      if decl.role == "theorem" || decl.role == "lemma" then
-        checkedRegen := true
-        let (_, rtMsgs) ← liftIO <| elabWithEnv env (engPreamble ++ "\n" ++ fullEng) s!"{label}_regen_rt.lean"
-        if rtMsgs.hasErrors then
-          let errs := String.intercalate "\n  " (← liftIO <| rtMsgs.toList.filter (·.severity == .error) |>.mapM (·.toString))
-          throwError "[{label}] Regenerated English FAILED to re-formalize!\n--- Regenerated ---\n{fullEng}\n--- Errors ---\n  {errs}"
-        let regenBody := extractProofBody fullEng
-        if regenBody != storedBody then
-          throwError "[{label}] Regenerated English proof body differs from stored English!\n--- Stored ---\n{storedBody}\n--- Regenerated ---\n{regenBody}"
+  for decl in doc.declarations do
+    let fullEng := decl.fullEnglish?.getD ""
+    if decl.role == "theorem" || decl.role == "lemma" then
+      checkedRegen := true
+      let (_, rtMsgs) ← liftIO <| elabWithEnv env (engPreamble ++ "\n" ++ fullEng) s!"{label}_regen_rt.lean"
+      if rtMsgs.hasErrors then
+        let errs := String.intercalate "\n  " (← liftIO <| rtMsgs.toList.filter (·.severity == .error) |>.mapM (·.toString))
+        throwError "[{label}] Regenerated English FAILED to re-formalize!\n--- Regenerated ---\n{fullEng}\n--- Errors ---\n  {errs}"
+      let regenBody := extractProofBody fullEng
+      if regenBody != storedBody then
+        throwError "[{label}] Regenerated English proof body differs from stored English!\n--- Stored ---\n{storedBody}\n--- Regenerated ---\n{regenBody}"
   if !checkedRegen then
     throwError "[{label}] Property test checked 0 theorem/lemma declarations"
   IO.println s!"  [PASS] {label} ({doc.declarations.size} decl(s), Lean view + regenerated English byte-for-byte round-trip verified)"

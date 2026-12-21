@@ -1,7 +1,7 @@
 import Lean
 import Distill.Definitions.Sets
 import Distill.English
-import Distill.Informalize
+import Distill.Translate
 
 /-!
 # Condition 3 Demo Parity & Semantic Round-Trip Verification
@@ -47,12 +47,11 @@ private def collectInfoTreesFromSource (src : String) (fileName : String) :
   if hasErrors then
     throw <| IO.userError "Demo.lean failed to elaborate!"
 
-  let mut newDecls : Array InteractiveDecl := #[]
+  let insp ← Distill.inspectTrees trees
+  let newDecls := insp.declarations
   let mut newEngMap : Std.HashMap String String := {}
-  for t in trees do
-    let res ← Distill.Informalize.informalizeTree t
-    for (decl, _lines, fullEng) in res do
-      newDecls := newDecls.push decl
+  for decl in newDecls do
+    if let some fullEng := decl.fullEnglish? then
       newEngMap := newEngMap.insert decl.declName fullEng
 
   for (name, expectedSteps) in expectedDemos do
@@ -145,11 +144,10 @@ private partial def hasCodePart (parts : RichText) : Bool :=
   if hasErrors then
     throw <| IO.userError "LegacyParity.lean failed to elaborate!"
 
+  let insp2 ← Distill.inspectTrees trees
   let mut declMap : Std.HashMap String InteractiveDecl := {}
-  for t in trees do
-    let res ← Distill.Informalize.informalizeTree t
-    for (decl, _, _) in res do
-      declMap := declMap.insert decl.declName decl
+  for decl in insp2.declarations do
+    declMap := declMap.insert decl.declName decl
 
   let checkEnglish (name : String) (requiredSubstrs : List String) (allowCode : Bool := false) : IO InteractiveDecl := do
     let some d := declMap[name]?

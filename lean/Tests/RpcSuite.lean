@@ -151,10 +151,36 @@ open Lean Elab Command Frontend in
   let guideWarns ← s.commandState.messages.toList.filter (·.severity == .warning) |>.mapM (·.toString)
   if !guideErrs.isEmpty || !guideWarns.isEmpty then
     throwError s!"FAIL Item 5: syntax-guide-examples had {guideErrs.length} errors and {guideWarns.length} warnings: errs={guideErrs} warns={guideWarns}"
-  let insp ← liftM <| Distill.inspectTreesWithStatus (s.commandState.infoState.trees.toArray.map (·, s.commandState.messages.hasErrors))
+  let insp ← liftM <| Distill.inspectTreesWithMessages s.commandState.infoState.trees.toArray s.commandState.messages
   if !insp.mathSpans.any (fun sp => sp.raw == "guide_peano → guide_peano" && hasSub sp.latex "\\to" && !hasSub sp.latex "\\Rightarrow") then
     throwError s!"FAIL Item 5: guide_peano → guide_peano did not render with \\to"
   IO.println "GUIDE EXAMPLES SUITE PASSED: 0 errors, 0 warnings, type-directed arrows verified!"
+
+  -- Phase 7: Per-declaration error status via inspectTreesWithMessages (product inspect path)
+  let mixedSrc := String.intercalate "\n" [
+    "open Distill",
+    "theorem p7_ok {α : Type} (A : Set α) : A ⊆ A := by",
+    "  intro x hx",
+    "  exact hx",
+    "theorem p7_bad {α : Type} (A B : Set α) : A ⊆ B := by",
+    "  intro x hx",
+    "  exact hx"
+  ]
+  let mCtx := Lean.Parser.mkInputContext mixedSrc "p7_per_decl_status.lean"
+  let mCs := { Command.mkState env {} {} with infoState := { enabled := true } }
+  let ms ← liftM <| IO.processCommands mCtx {} mCs
+  let mInsp ← liftM <| Distill.inspectTreesWithMessages ms.commandState.infoState.trees.toArray ms.commandState.messages
+  let some dOk := mInsp.declarations.find? (·.declName == "p7_ok")
+    | throwError "FAIL Phase 7: missing p7_ok"
+  let some dBad := mInsp.declarations.find? (·.declName == "p7_bad")
+    | throwError "FAIL Phase 7: missing p7_bad"
+  if dOk.verification.status != .verified then
+    throwError s!"FAIL Phase 7: p7_ok should be verified, got {repr dOk.verification.status}"
+  if dBad.verification.status != .error then
+    throwError s!"FAIL Phase 7: p7_bad should be error, got {repr dBad.verification.status}"
+  if dOk.fullEnglish?.isNone then
+    throwError "FAIL Phase 7: p7_ok missing fullEnglish?"
+  IO.println "PHASE 7 PER-DECL STATUS TEST PASSED: p7_ok=verified, p7_bad=error via inspectTreesWithMessages!"
 
 end Distill.Tests.RpcSuite
 

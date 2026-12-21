@@ -82,7 +82,7 @@ set_option Elab.async false in
     let inputCtx := Parser.mkInputContext src fname
     let cs := { Command.mkState env {} {} with infoState := { enabled := true } }
     let s ← liftIO <| IO.processCommands inputCtx {} cs
-    let insp ← liftIO <| Distill.inspectTreesWithStatus (s.commandState.infoState.trees.toArray.map (·, s.commandState.messages.hasErrors))
+    let insp ← liftIO <| Distill.inspectTreesWithMessages s.commandState.infoState.trees.toArray s.commandState.messages
     return (insp, s.commandState.messages)
 
   let (doneInsp, doneMsgs) ← elabAndInspect
@@ -1398,7 +1398,7 @@ set_option Elab.async false in
     let inputCtx := Parser.mkInputContext src fname
     let cs := { Command.mkState env {} {} with infoState := { enabled := true } }
     let s ← liftIO <| IO.processCommands inputCtx {} cs
-    let insp ← liftIO <| Distill.inspectTreesWithStatus (s.commandState.infoState.trees.toArray.map (·, s.commandState.messages.hasErrors))
+    let insp ← liftIO <| Distill.inspectTreesWithMessages s.commandState.infoState.trees.toArray s.commandState.messages
     return (insp, s.commandState.messages)
   let hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
   let rec spanTxt (parts : Array TextPart) : String :=
@@ -1506,10 +1506,10 @@ set_option Elab.async false in
   let cs7 := { Command.mkState env7 {} {} with infoState := { enabled := true } }
   let s7 ← liftIO <| IO.processCommands inputCtx7 {} cs7
   if s7.commandState.messages.hasErrors then throwError "[Iter5 F7] i5_f7 failed to elaborate"
+  let insp7 ← liftIO <| Distill.inspectTreesWithMessages s7.commandState.infoState.trees.toArray s7.commandState.messages
   let mut fullEng7 := ""
-  for t in s7.commandState.infoState.trees do
-    for (_, _, eng) in (← liftIO <| Distill.Informalize.informalizeTree t) do
-      fullEng7 := fullEng7 ++ eng ++ "\n"
+  for d in insp7.declarations do
+    fullEng7 := fullEng7 ++ d.fullEnglish?.getD "" ++ "\n"
   if hasSub fullEng7 "Apply extensionality." || hasSub fullEng7 "Unfold the definition of" then
     throwError s!"[Iter5 F7] generated implicitDetail leaked into fullEnglish:\n{fullEng7}"
 
@@ -1541,7 +1541,7 @@ set_option Elab.async false in
     let inputCtx := Parser.mkInputContext src fname
     let cs := { Command.mkState env {} {} with infoState := { enabled := true } }
     let s ← liftIO <| IO.processCommands inputCtx {} cs
-    let insp ← liftIO <| Distill.inspectTreesWithStatus (s.commandState.infoState.trees.toArray.map (·, s.commandState.messages.hasErrors))
+    let insp ← liftIO <| Distill.inspectTreesWithMessages s.commandState.infoState.trees.toArray s.commandState.messages
     return (insp, s.commandState.messages)
   let hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
   let rec spanTxt (parts : Array TextPart) : String :=
@@ -1769,11 +1769,10 @@ set_option Elab.async false in
     let inputCtx := Parser.mkInputContext src fname
     let cs := { Command.mkState env {} {} with infoState := { enabled := true } }
     let s ← liftIO <| IO.processCommands inputCtx {} cs
-    let insp ← liftIO <| Distill.inspectTreesWithStatus (s.commandState.infoState.trees.toArray.map (·, s.commandState.messages.hasErrors))
+    let insp ← liftIO <| Distill.inspectTreesWithMessages s.commandState.infoState.trees.toArray s.commandState.messages
     let mut fullEng := ""
-    for t in s.commandState.infoState.trees do
-      for (_, _, eng) in (← liftIO <| Distill.Informalize.informalizeTree t s.commandState.messages.hasErrors) do
-        fullEng := fullEng ++ eng ++ "\n"
+    for d in insp.declarations do
+      fullEng := fullEng ++ d.fullEnglish?.getD "" ++ "\n"
     return (insp, s.commandState.messages, fullEng)
   let hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
   let rec spanTxt (parts : Array TextPart) : String :=
@@ -1928,11 +1927,10 @@ set_option Elab.async false in
     let inputCtx := Parser.mkInputContext src fname
     let cs := { Command.mkState env {} {} with infoState := { enabled := true } }
     let s ← liftIO <| IO.processCommands inputCtx {} cs
-    let insp ← liftIO <| Distill.inspectTreesWithStatus (s.commandState.infoState.trees.toArray.map (·, s.commandState.messages.hasErrors))
+    let insp ← liftIO <| Distill.inspectTreesWithMessages s.commandState.infoState.trees.toArray s.commandState.messages
     let mut fullEng := ""
-    for t in s.commandState.infoState.trees do
-      for (_, _, eng) in (← liftIO <| Distill.Informalize.informalizeTree t s.commandState.messages.hasErrors) do
-        fullEng := fullEng ++ eng ++ "\n"
+    for d in insp.declarations do
+      fullEng := fullEng ++ d.fullEnglish?.getD "" ++ "\n"
     return (insp, s.commandState.messages, fullEng)
   let hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
   let rec spanTxt (parts : Array TextPart) : String :=
@@ -2556,14 +2554,14 @@ set_option Elab.async false in
   let s2f5State := { Command.mkState env {} {} with infoState := { enabled := true } }
   let s2f5Res ← liftIO <| IO.processCommands s2f5Ctx {} s2f5State
   if s2f5Res.commandState.messages.hasErrors then throwError "[S2 F5] elaboration failed"
-  let mut s2f5Docs : List String := []
-  for t in s2f5Res.commandState.infoState.trees do
-    let items ← liftIO <| Distill.Informalize.informalizeTree t false
-    for (_, _, engDoc) in items do
-      if !engDoc.isEmpty then s2f5Docs := s2f5Docs ++ [engDoc]
+  let s2f5Insp ← liftIO <| Distill.inspectTreesWithMessages s2f5Res.commandState.infoState.trees.toArray s2f5Res.commandState.messages
+  let s2f5Docs : List String := s2f5Insp.declarations.toList.filterMap fun d =>
+    match d.fullEnglish? with
+    | some engDoc => if !engDoc.isEmpty then some engDoc else none
+    | none => none
   let s2f5Doc := String.intercalate "\n" s2f5Docs
   if !hasSub s2f5Doc "\n  Suppose that P S.\n  Let x." then
-    throwError s!"[S2 F5] multi-line englishSource? lost indentation in informalizeTree output: '{s2f5Doc}'"
+    throwError s!"[S2 F5] multi-line englishSource? lost indentation in inspect output: '{s2f5Doc}'"
 
   -- S2 F6: Lean tactic line with tab character yields to Lean's tab error rather than Distill parse error
   let s2f6Src := String.intercalate "\n" [
@@ -2725,10 +2723,10 @@ set_option Elab.async false in
     throwError s!"[Item 2 by_cases] expected branch headers 'Case P holds.'/'Case ¬P holds.', got: '{bcBr0}' / '{bcBr1}'"
   -- Check full regenerated English indents branch steps under each Case header
   let (bcTrees, _) ← elabSrc "open Distill\ntheorem i3_bc_indent (P : Prop) : P ∨ ¬P := by\n  by_cases h : P\n  · exact Or.inl h\n  · exact Or.inr h\n" "i3_bc_indent.lean"
+  let bcInsp ← liftIO <| Distill.inspectTrees bcTrees
   let mut bcFullEng := ""
-  for t in bcTrees do
-    for (d, _, e) in ← liftIO <| Distill.Informalize.informalizeTree t do
-      if d.declName == "i3_bc_indent" then bcFullEng := e
+  for d in bcInsp.declarations do
+    if d.declName == "i3_bc_indent" then bcFullEng := d.fullEnglish?.getD "" 
   if !hasSub bcFullEng "  Case P holds.\n    Since P, P ∨ ¬P." || !hasSub bcFullEng "  Case ¬P holds.\n    Since ¬P, P ∨ ¬P." then
     throwError s!"[Item 2 by_cases] branch steps not indented under Case headers:\n{bcFullEng}"
   let symDecl := i3Insp.declarations.find? (·.declName == "i3_symm") |>.get!
@@ -2848,9 +2846,8 @@ set_option Elab.async false in
       throwError s!"[{label}] initial source failed to verify: {errs}"
     let insp ← liftIO <| Distill.inspectTrees trees
     let mut fullEng := ""
-    for t in trees do
-      for (d, _, e) in ← liftIO <| Distill.Informalize.informalizeTree t do
-        if d.role == "theorem" || d.role == "lemma" then fullEng := e
+    for d in insp.declarations do
+      if d.role == "theorem" || d.role == "lemma" then fullEng := d.fullEnglish?.getD "" 
     if fullEng.trimAscii.toString != stored.trimAscii.toString then
       throwError s!"[{label}] regenerated English != stored English byte-for-byte!\n--- Stored ---\n{stored}\n--- Regenerated ---\n{fullEng}"
     let (_, rtMsgs) ← elabSrc (pre ++ "\n" ++ fullEng) s!"{label}_rt.lean"
@@ -2919,13 +2916,13 @@ set_option Elab.async false in
   let leanShowSrc := "open Distill Distill.Set\ntheorem lean_goal_rt {α : Type} {A B : Set α} : A ∩ B ⊆ A := by\n  intro x hx\n  show x ∈ A\n  · exact hx.left\n"
   let (lsTrees, lsMsgs) ← elabSrc leanShowSrc "lean_goal_rt.lean"
   if lsMsgs.hasErrors then throwError "[lean_goal_rt] Lean source failed"
+  let lsInsp ← liftIO <| Distill.inspectTrees lsTrees
   let mut lsEng := ""
-  for t in lsTrees do
-    for (d, _, e) in ← liftIO <| Distill.Informalize.informalizeTree t do
-      if d.declName == "lean_goal_rt" then lsEng := e
-      let gSt := d.steps[1]!
-      if gSt.kind != .goal || gSt.children.size != 1 || gSt.children[0]!.origin != .authored || gSt.children[0]!.folded then
-        throwError s!"[lean_goal_rt] expected goal step with 1 authored child, got kind={gSt.kind} children={gSt.children.size}"
+  for d in lsInsp.declarations do
+    if d.declName == "lean_goal_rt" then lsEng := d.fullEnglish?.getD "" 
+    let gSt := d.steps[1]!
+    if gSt.kind != .goal || gSt.children.size != 1 || gSt.children[0]!.origin != .authored || gSt.children[0]!.folded then
+      throwError s!"[lean_goal_rt] expected goal step with 1 authored child, got kind={gSt.kind} children={gSt.children.size}"
   let (_, lsRtMsgs) ← elabSrc ("open Distill Distill.Set Distill.English\n" ++ lsEng) "lean_goal_rt_eng.lean"
   if lsRtMsgs.hasErrors then throwError s!"[lean_goal_rt] regenerated English failed to verify:\n{lsEng}"
 

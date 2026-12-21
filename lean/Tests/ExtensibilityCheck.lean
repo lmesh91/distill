@@ -1,7 +1,7 @@
 import Lean
 import Distill.Definitions.Sets
 import Distill.English
-import Distill.Informalize
+import Distill.Translate
 
 /-!
 # Independent Extensibility Evaluation (`Set.Diff` & `Set.Empty`)
@@ -132,7 +132,7 @@ run_meta do
       throwError "Proof contains sorryAx in {leanName} or {engName}!"
   logInfo "CHECK (b) & (c) PASSED: All 4 Lean/English theorem pairs are isDefEq with 0 sorry."
 
-/-! ## 5. Check (d): Informalize Lean theorems via `Distill.Informalize.informalizeTree` -/
+/-! ## 5. Check (d): Informalize Lean theorems via `Distill.inspectTrees` -/
 
 private def collectInfoTreesFromSource (src : String) (fileName : String) :
     IO (Array InfoTree × Bool) := do
@@ -185,9 +185,10 @@ private def richTextToPlain (rt : RichText) : String :=
   let mut foundEmpty := false
   let mut diffConceptInSteps := false
   let mut emptyConceptInSteps := false
-  for t in trees do
-    let res ← Distill.Informalize.informalizeTree t
-    for (decl, _lines, fullEng) in res do
+  let insp ← Distill.inspectTrees trees
+  for decl in insp.declarations do
+    let fullEng := decl.fullEnglish?.getD ""
+    do
       if decl.declName == "diff_subset" then
         foundDiff := true
         if decl.title? != some "subset property of difference" then

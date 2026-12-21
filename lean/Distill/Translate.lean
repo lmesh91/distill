@@ -25,26 +25,7 @@ namespace Distill
 
 /-! ## Legacy Line-Oriented Compatibility (`Distill.translate`) -/
 
-/-- Empty parameter payload for `Distill.translate`. -/
-structure TranslateParams where
-  deriving FromJson, ToJson
 
-/-- Informalize one command `InfoTree` into legacy line-indexed translations. -/
-def translateTree (tree : InfoTree) : IO (Array LineTranslation) := do
-  let res ← informalizeTree tree
-  return res.flatMap (·.2.1)
-
-/-- Informalize an array of command `InfoTree`s and sort line translations ascending. -/
-def translateTrees (trees : Array InfoTree) : IO (Array LineTranslation) := do
-  let lines ← trees.flatMapM translateTree
-  return (lines.toList.mergeSort (·.line ≤ ·.line)).toArray
-
-/-- Legacy RPC endpoint returning line-by-line English translations for the current document. -/
-@[server_rpc_method]
-def translate (_ : TranslateParams) : RequestM (RequestTask (Array LineTranslation)) := do
-  let doc ← RequestM.readDoc
-  RequestM.mapTaskCostly doc.cmdSnaps.waitAll fun (snaps, _) =>
-    translateTrees (snaps.toArray.map (·.infoTree))
 
 /-! ## InfoTree Semantic Tokens -/
 
@@ -265,7 +246,7 @@ def inspectTreesWithStatus (entries : Array (InfoTree × Bool)) : IO DocumentIns
          tgtStr.endsWith s!".{ed.declName}" then
         some entry
       else none
-    let (d, l, _) ← informalizeDecl ed (hasErrors := hasErr) (extraNotations := extras)
+    let (d, l) ← informalizeDecl ed (hasErrors := hasErr) (extraNotations := extras)
     decls := decls.push d
     lines := lines ++ l
   let allNotations :=
@@ -281,6 +262,45 @@ def inspectTreesWithStatus (entries : Array (InfoTree × Bool)) : IO DocumentIns
     mathSpans := mathSpans
   }
 
+/-- Compute the 0-based line range `[startLine, endLine]` covered by all canonical syntax nodes
+(including enclosing command nodes, not just leaves) in a command `InfoTree`. -/
+private def treeLineRange? (tree : InfoTree) : Option (Nat × Nat) :=
+  match commandContext? tree with
+  | none => none
+  | some ctx =>
+    let fm := ctx.fileMap
+    tree.foldInfo (init := none) fun _ info acc =>
+      match info.stx.getPos? (canonicalOnly := true),
+            info.stx.getTailPos? (canonicalOnly := true) with
+      | some p, some q =>
+        let sp := fm.toPosition p
+        let ep := fm.toPosition q
+        let lo0 := if sp.line > 0 then sp.line - 1 else 0
+        let hi0 := if ep.line > 0 then ep.line - 1 else lo0
+        match acc with
+        | none => some (lo0, hi0)
+        | some (lo, hi) => some (min lo lo0, max hi hi0)
+      | _, _ => acc
+
+/-- Inspect command `InfoTree`s together with a `MessageLog`, matching each error message to the
+command `InfoTree` whose span contains it (matching `Distill.inspect`'s per-snapshot error status).
+Unlocated errors (`m.pos.line == 0`) conservatively mark all trees as errored. -/
+def inspectTreesWithMessages (trees : Array InfoTree) (msgs : MessageLog) : IO DocumentInspection := do
+  let hasUnlocatedErr := msgs.toArray.any fun m => m.severity == .error && m.pos.line == 0
+  let errLines : Array Nat :=
+    msgs.toArray.filterMap fun m =>
+      if m.severity == .error && m.pos.line > 0 then some (m.pos.line - 1) else none
+  let entries := trees.map fun t =>
+    let hasErr :=
+      if hasUnlocatedErr then true
+      else if errLines.isEmpty then false
+      else
+        match treeLineRange? t with
+        | some (lo, hi) => errLines.any fun ln => ln ≥ lo && ln ≤ hi
+        | none => true
+    (t, hasErr)
+  inspectTreesWithStatus entries
+
 /-- Inspect an array of error-free command `InfoTree`s into a `DocumentInspection`. -/
 def inspectTrees (trees : Array InfoTree) : IO DocumentInspection :=
   inspectTreesWithStatus (trees.map (·, false))
@@ -292,6 +312,21 @@ def inspect (_ : InspectParams) : RequestM (RequestTask DocumentInspection) := d
   let doc ← RequestM.readDoc
   RequestM.mapTaskCostly doc.cmdSnaps.waitAll fun (snaps, _) =>
     inspectTreesWithStatus (snaps.toArray.map fun s => (s.infoTree, s.msgLog.hasErrors))
+
+/-- Empty parameter payload for `Distill.translate`. -/
+structure TranslateParams where
+  deriving FromJson, ToJson
+
+/-- Informalize command `InfoTree`s into legacy line-indexed translations via `inspectTrees`. -/
+def translateTrees (trees : Array InfoTree) : IO (Array LineTranslation) := do
+  return (← inspectTrees trees).lines
+
+/-- Legacy RPC endpoint returning line-by-line English translations for the current document. -/
+@[server_rpc_method]
+def translate (_ : TranslateParams) : RequestM (RequestTask (Array LineTranslation)) := do
+  let doc ← RequestM.readDoc
+  RequestM.mapTaskCostly doc.cmdSnaps.waitAll fun (snaps, _) =>
+    translateTrees (snaps.toArray.map (·.infoTree))
 
 /-! ## On-Demand Proof Context (`Distill.goalAt`) -/
 

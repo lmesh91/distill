@@ -144,7 +144,7 @@ private partial def hasAnyAdmittedStep (arr : Array InteractiveStep) : Bool :=
 canonical formalizable `Distill.English` source text. -/
 def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
     (extraNotations : Array NotationEntry := #[]) :
-    IO (InteractiveDecl × Array LineTranslation × String) := do
+    IO (InteractiveDecl × Array LineTranslation) := do
   let attached :=
     Id.run do
       let mut out := d.attachedNotations
@@ -187,12 +187,13 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
       statement? := some stmtUi
       englishHeader? := some engSource
       leanHeader? := some leanSource
+      fullEnglish? := some engSource
       attachedNotations := attached
       verification
       steps := #[]
     }
     let lines : Array LineTranslation := #[{ line := d.span.startLine, english := stmtUi }]
-    return (decl, lines, engSource)
+    return (decl, lines)
   else
     let (stmtUi, engHeader) ←
       try d.ctx.runMetaM {} (renderStatement d.declName d.declType d.role)
@@ -236,6 +237,8 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
       statement? := some stmtUi
       englishHeader? := some engHeader
       leanHeader? := some leanHeader
+      fullEnglish? := some (s!"{engHeader}\nproof\n" ++
+        String.intercalate "\n" (← collectEngStepPairs "  " (planned.toList.zip steps.toList)))
       attachedNotations := attached
       verification
       steps
@@ -245,14 +248,6 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
     for s in steps do
       if let some sp := s.leanSpans[0]? then
         lines := lines.push { line := sp.startLine, english := s.text }
-    let engStepLines ← collectEngStepPairs "  " (planned.toList.zip steps.toList)
-    let fullEnglish := s!"{engHeader}\nproof\n" ++ String.intercalate "\n" engStepLines
-    return (decl, lines, fullEnglish)
-
-/-- Informalize all declarations in a command `InfoTree`. -/
-def informalizeTree (tree : InfoTree) (hasErrors : Bool := false) :
-    IO (Array (InteractiveDecl × Array LineTranslation × String)) := do
-  let decls ← extractTree tree
-  decls.mapM (informalizeDecl · (hasErrors := hasErrors))
+    return (decl, lines)
 
 end Distill.Informalize
