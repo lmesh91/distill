@@ -82,6 +82,16 @@ Rather than introducing a parallel mathematical IR that duplicates existing voca
 
 ---
 
+### ADR-04: Unfinished work is a warning; mistakes are errors
+
+- **Context:** An unfinished proof is a normal state while writing, but it must never look finished.
+- **Decision:** A proof, case, or section with goals left reports one warning on the step where it stops and admits the goals, so the declaration is `partial` and the UI says Incomplete. A step that fails reports only its own error. Lean's `declaration uses sorry` warning is turned off for English proofs, which already warn at the exact step. Lean-authored proofs keep Lean's own `unsolved goals` error. The Lean view closes an unfinished English proof with a `sorry` that belongs to no step, so it never enters the stored source.
+
+### ADR-05: One hover card, filled by providers
+
+- **Context:** Diagnostics, cited definitions, and symbols each had their own tooltip, and overlapping ones broke each other's styling.
+- **Decision:** `lib/editor/hoverCard.ts` owns a single card. Providers contribute ranked sections (errors, warnings, then definitions). Lean reports what every symbol in a formula means (`MathSpan.symbols` and `DocumentInspection.symbolAtoms`), resolving overloaded notation through its instance. The editor only works out which glyph is under the pointer. Code view registers diagnostics alone.
+
 ## 5. Phased Roadmap
 
 1. **Phase 1 (This Branch):** Versioned structured RPC, persistent `DocumentId`s, IR-backed hover atoms with on-demand resolution & level/module navigation, dual-language InfoView, expandable proof trees, bidirectional selection & semantic scroll sync, inline diagnostic squiggles, InfoTree semantic highlighting, Unicode backslash input, standalone single-file reader, and formal Lean invariants.

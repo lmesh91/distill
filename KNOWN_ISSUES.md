@@ -4,7 +4,10 @@ Tracked issues across the Phase 1–3 core refactor on `lmesh/bidirectional`.
 
 ## Open Issues
 
-None. All Phase 1–3 known issues (KI-1 through KI-6) are closed.
+- **KI-7** (titles): a `distill theorem` title cannot contain a Lean keyword (`open`, `end`, `where`, ...). The parse error names the token but does not say why.
+- **KI-8** (case splits): English states two to six cases, and each case may introduce facts but not new objects. `rcases h with ⟨x, hx⟩ | h` on an existential stays an opaque step.
+- **KI-9** (mixed sections): when an unfinished section mixes English and Lean steps, Code view shows and edits it as one block, so editing it there turns the whole section into Lean.
+- **KI-10** (visual baselines): the approved images depend on the fonts of the machine that made them. On another machine, regenerate references from `main` before comparing.
 
 ## Recently Closed (Phase 3 — English Subsystem Rewrite)
 

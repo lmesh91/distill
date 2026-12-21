@@ -17,7 +17,7 @@ An independent, frozen held-out test set covering the conceptual universe of `le
 
 ## Running
 
-From the repository root (`/home/spark/distill-rebuild`):
+From the repository root:
 
 ```bash
 # Default mode: verifies ReferenceProofs.lean and auto-detects an elaborator

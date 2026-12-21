@@ -23,8 +23,9 @@ ACTUALS_DIR = Path("/tmp/distill-visual-actuals")
 
 ENV = {
     **os.environ,
-    "PATH": f"/home/spark/.local/node22/bin:{os.environ.get('HOME', '')}/.elan/toolchains/leanprover--lean4---v4.36.0/bin:{os.environ.get('HOME', '')}/.elan/bin:{os.environ.get('PATH', '')}",
+    "PATH": f"{os.environ.get('HOME', '')}/.elan/toolchains/leanprover--lean4---v4.36.0/bin:{os.environ.get('HOME', '')}/.elan/bin:{os.environ.get('PATH', '')}",
     "LEAN_RELAY_PORT": "8081",
+    "DISTILL_E2E": "1",
     "LEAN_ABORT_ON_PANIC": "1",
 }
 

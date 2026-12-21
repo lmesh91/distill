@@ -36,3 +36,18 @@ Architectural and engineering lessons distilled from building, expanding, narrow
 ## 7. Keep Browser Suites and Visual Baselines Synchronized with Scope Changes
 
 - **Lesson:** Narrowing supported English constructs updated the Guide preset and Lean tests (`Tests/RecordedLeanSuite.lean`), but left `tests/visual-baselines/guide-*.png` and `scripts/test-hybrid-browser.py` Test `(g)` expecting pre-narrowing constructs (`If/Otherwise`, `Choose`). Always run browser parity, hybrid browser, and visual baseline suites after scope or frontend changes.
+
+## 8. Guards in Lean Do-Notation Do Not Short-Circuit Nested Actions
+
+- **Failure mode:** `if e.isArrow && (← whnf e.bindingBody!).isConstOf ...` panicked on valid proofs. The `(← ...)` is lifted in front of the whole condition, so it runs before the guard. In production `LEAN_ABORT_ON_PANIC=1` turns that into a crashed server.
+- **Rule:** Pattern match, or nest the `if`s. Every suite runs with abort-on-panic, so a panic fails the build.
+
+## 9. Check Both Views Against Each Other
+
+- **Failure mode:** Lean suites compiled the Lean recorded for each step, while the editor flattened its indentation, duplicated mixed blocks, and dropped `·` bullets. English said Verified and Code view had errors, and no test compared them.
+- **Rule:** Test through the app: when Document view is Verified, the Lean shown in Code view must verify on its own, including nested blocks and sections that mix English and Lean.
+
+## 10. A Softer Diagnostic Needs a Harder Status
+
+- **Failure mode:** Making unfinished proofs warnings removed the error that had been masking two gaps: an empty `distill example` was missing from the inspection, and `Verified` could be computed from the inspection of earlier text.
+- **Rule:** `Verified` requires a current inspection in which every declaration is reported and verified. Never rely on an error happening to be present.

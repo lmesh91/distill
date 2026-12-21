@@ -21,6 +21,7 @@ import random
 import subprocess
 import time
 from pathlib import Path
+from PIL import Image, ImageChops
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -30,6 +31,7 @@ ENV = {
     **os.environ,
     "PATH": f"{NODE_BIN}:{ELAN_BIN}:{os.environ.get('PATH', '')}",
     "LEAN_RELAY_PORT": "8081",
+    "DISTILL_E2E": "1",
     "LEAN_ABORT_ON_PANIC": "1",
 }
 
@@ -97,6 +99,59 @@ def wait_settled(page, timeout_ms: int = 30000):
         }""",
         timeout=timeout_ms,
     )
+
+
+def wait_incomplete(page):
+    """Wait for `Incomplete`, failing if an unfinished document is ever called `Verified`."""
+    status = page.wait_for_function(
+        """() => {
+            const s = window.__distill.getToolbarStatus();
+            return s === 'Incomplete' || s === 'Verified' ? s : false;
+        }""",
+        timeout=30000,
+    ).json_value()
+    assert status == "Incomplete", f"Unfinished document reported as {status}"
+
+
+def compare_with_baseline(page, name: str, clip: dict, max_diff_pct: float = 2.0):
+    approved = ROOT / "tests" / "visual-baselines" / f"{name}.png"
+    actual = approved.with_suffix(".actual.png")
+    page.screenshot(path=str(actual), clip=clip)
+    old, new = Image.open(approved).convert("RGB"), Image.open(actual).convert("RGB")
+    assert abs(old.width - new.width) <= 2 and abs(old.height - new.height) <= 2, (
+        f"{name}: size changed from {old.size} to {new.size}; review {actual}"
+    )
+    changed = sum(1 for px in ImageChops.difference(old, new.resize(old.size)).getdata() if max(px) > 24)
+    pct = 100 * changed / (old.width * old.height)
+    assert pct <= max_diff_pct, f"{name}: {pct:.2f}% of pixels changed; review {actual}"
+    actual.unlink()
+
+
+def hover_glyph(page, line_text: str, glyph: str, nth: int = 0) -> str:
+    """Hover one rendered KaTeX glyph on the Document-view line containing `line_text`; return the card."""
+    point = page.evaluate(
+        """([lineText, glyph, nth]) => {
+            for (const line of document.querySelectorAll('.english-editor .cm-line')) {
+                if (!line.textContent.includes(lineText)) continue;
+                const hits = [...line.querySelectorAll('.katex-html *')]
+                    .filter((e) => e.children.length === 0 && e.textContent.trim() === glyph);
+                if (!hits[nth]) continue;
+                const r = hits[nth].getBoundingClientRect();
+                return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+            }
+            return null;
+        }""",
+        [line_text, glyph, nth],
+    )
+    assert point, f"No glyph {glyph!r} on line {line_text!r}"
+    page.mouse.move(4, 4)
+    page.wait_for_selector(".cm-distill-hover-card", state="detached")
+    page.mouse.move(point["x"] - 1, point["y"])
+    page.mouse.move(point["x"], point["y"], steps=2)
+    page.wait_for_selector(".cm-distill-hover-card", timeout=4000)
+    cards = page.locator(".cm-distill-hover-card")
+    assert cards.count() == 1, f"Expected one card for {glyph!r}, got {cards.count()}"
+    return cards.first.inner_text()
 
 
 def type_realistic(page, text: str):
@@ -826,9 +881,8 @@ proof
             assert hover_styles["shadow"] != "none", f"Add-on E FAILED: missing box-shadow {hover_styles}"
             assert hover_styles["kindText"] != "", f"Add-on E FAILED: missing kind pill {hover_styles}"
 
-            # Save hover popup visual baseline PNG (cropped cleanly with context around the card)
-            baselines_dir = ROOT / "tests" / "visual-baselines"
-            baselines_dir.mkdir(parents=True, exist_ok=True)
+            # Compare with the approved image. A changed look needs the maintainer's approval: the new
+            # capture is written next to the approved one as `*.actual.png` for review.
             r = hover_styles["rect"]
             clip_x = max(0, r["x"] - 48)
             clip_y = max(0, r["y"] - 48)
@@ -838,10 +892,8 @@ proof
                 "width": min(1280 - clip_x, r["width"] + 96),
                 "height": min(800 - clip_y, r["height"] + 96),
             }
-            baseline_png = baselines_dir / "hover-popup-definition.png"
-            page.screenshot(path=str(baseline_png), clip=clip)
-            print(f"[PASS] 13. Add-on E: hover popup styled ({hover_styles['kindText']} '{hover_styles['nameText']}', bg={hover_styles['bg']}, border={hover_styles['border']}) + saved baseline {baseline_png.name}")
-
+            compare_with_baseline(page, "hover-popup-definition", clip)
+            print(f"[PASS] 13. Add-on E: hover popup styled ({hover_styles['kindText']}, bg={hover_styles['bg']}, border={hover_styles['border']}) and matches its baseline")
 
             # ── 14. Authored goal step ("We show that P.") & Lean `show` + `· exact` edited from English view ──
             LEAN_SHOW_DOC = """import Distill
@@ -990,32 +1042,140 @@ proof
                 f"Test 16b FAILED: sibling Case Q branch mutated after editing Case P:\n{hybrid_disj_after_edit}"
             )
 
-            # 16c. Leave Case Q unfinished and confirm error shows on Case Q line, not header
+            # 16c. Leave Case Q unfinished: one warning on the Case Q line, no errors
             eng_lines_16c = page.evaluate("() => window.__distill.getEnglishText()").splitlines()
             branch_q_idx = next(i for i, l in enumerate(eng_lines_16c) if "Since Q, Q ∨ P." in l)
             page.locator(".english-editor .cm-line").nth(branch_q_idx).click()
             page.keyboard.press("Home")
             page.keyboard.press("Shift+End")
             page.keyboard.insert_text("    Remark: still working.")
-            time.sleep(0.3)
-            wait_settled(page)
             page.wait_for_function(
-                "() => window.__distill.getDiagnostics().some(d => d.severity === 1 && (d.message || '').includes('This case does not finish:'))",
+                "() => window.__distill.getDiagnostics().some(d => (d.message || '').includes('This case does not finish:'))",
                 timeout=30000,
             )
-            hybrid_unfin = page.evaluate("() => window.__distill.getHybridSource()")
-            diags_unfin = page.evaluate("() => window.__distill.getDiagnostics().filter(d => d.severity === 1)")
-            unfin_lines = hybrid_unfin.splitlines()
-            proof_hdr_idx = next(i for i, l in enumerate(unfin_lines) if l.strip() == "proof")
+            wait_settled(page)
+            unfin_lines = page.evaluate("() => window.__distill.getHybridSource()").splitlines()
             case_q_idx = next(i for i, l in enumerate(unfin_lines) if l.strip() == "Case Q holds.")
-            assert all(d["range"]["start"]["line"] > proof_hdr_idx for d in diags_unfin), (
-                f"Test 16c FAILED: error leaked onto theorem header (proof line={proof_hdr_idx}): {diags_unfin}"
+            diags = page.evaluate("() => window.__distill.getDiagnostics()")
+            assert [(d["severity"], d["range"]["start"]["line"]) for d in diags] == [(2, case_q_idx)], (
+                f"Test 16c FAILED: expected one warning on line {case_q_idx}, got {diags}"
             )
-            assert any(
-                d["range"]["start"]["line"] == case_q_idx and "This case does not finish:" in d["message"]
-                for d in diags_unfin
-            ), f"Test 16c FAILED: expected 'This case does not finish:' on Case Q line {case_q_idx}, got {diags_unfin}"
-            print("[PASS] 16. Disjunction cases: typed to Verified, branch edit preserved sibling, unfinished case error anchored on Case Q line (not header)")
+            wait_incomplete(page)
+            print("[PASS] 16. Disjunction cases: typed to Verified, branch edit preserved sibling, unfinished case is one warning on its own line")
+
+            # ── 17. Unfinished proofs: Incomplete, `sorry` only in the generated Lean view ──
+            unfinished = """import Distill
+open Distill Distill.Set Distill.English
+
+distill theorem missing step
+  Let A and B be sets.
+  Then A ∩ B ⊆ A.
+proof
+  Let x ∈ A ∩ B.
+
+distill example
+  Let P be a proposition.
+  Then P ∨ ¬P.
+proof"""
+            page.evaluate("(src) => window.__distill.loadSource(src)", unfinished)
+            page.wait_for_function(
+                "() => window.__distill.getDiagnostics().filter(d => d.message.includes('does not finish')).length === 2",
+                timeout=30000,
+            )
+            wait_settled(page)
+            wait_incomplete(page)
+            assert "sorry" not in page.evaluate("() => window.__distill.getHybridSource()")
+            assert page.evaluate("() => window.__distill.getLeanText()").count("\n  sorry") == 2
+            page.get_by_role("button", name="Code", exact=True).click()
+            page.wait_for_function("() => window.__distill.getLeanViewStatus() === 'idle'", timeout=30000)
+            time.sleep(1.5)
+            errors = page.evaluate("() => window.__distill.getLeanViewDiagnostics().filter(d => d.severity === 1)")
+            assert errors == [], f"Test 17 FAILED: generated Lean has errors: {errors}"
+            wait_incomplete(page)
+            # Replacing the placeholder finishes the proof, and only then changes the source.
+            lean_lines = page.evaluate("() => window.__distill.getLeanText()").splitlines()
+            page.locator(".lean-editor .cm-line").nth(lean_lines.index("  sorry")).click()
+            page.keyboard.press("Home")
+            page.keyboard.press("Shift+End")
+            type_realistic(page, "exact hxAB.left")
+            page.wait_for_function(
+                "() => window.__distill.getDiagnostics().filter(d => d.message.includes('does not finish')).length === 1",
+                timeout=30000,
+            )
+            source = page.evaluate("() => window.__distill.getHybridSource()")
+            assert "  Let x ∈ A ∩ B.\n  exact hxAB.left" in source and "sorry" not in source, source
+            page.get_by_role("button", name="Document", exact=True).click()
+            print("[PASS] 17. Unfinished proofs: Incomplete in both views, placeholder never stored, replacing it finishes the proof")
+
+            # ── 18. Hover: formula symbols, stacked sections, both views ──
+            hover_doc = """import Distill
+open Distill Distill.Set Distill.English
+
+distill theorem hover demo
+  Let A₁ and B be sets.
+  Then A₁ ∩ B ⊆ B ∪ A₁.
+proof
+  Let x ∈ A₁ ∩ B.
+  Because x ∈ A₁ ∩ B, we have that x ∈ B by the definition of union.
+  Since x ∈ B, x ∉ A₁."""
+            page.evaluate("(src) => window.__distill.loadSource(src)", hover_doc)
+            page.wait_for_function(
+                "() => window.__distill.getDiagnostics().some(d => d.severity === 1) && window.__distill.getDiagnostics().some(d => d.severity === 2)",
+                timeout=30000,
+            )
+            wait_settled(page)
+            time.sleep(0.4)
+            for line, glyph, expected in [
+                ("Then", "⊆", "subset"),
+                ("Then", "∩", "intersection"),
+                ("Then", "∪", "union"),
+                ("Then", "B", "B : Set α"),
+                ("Then", "1", "A₁ : Set α"),
+            ]:
+                card = hover_glyph(page, line, glyph)
+                assert expected in card and "WARNING" not in card, f"{glyph}: {card}"
+            for line, glyph, first, second in [
+                ("Because", "∈", "WARNING", "belongs to"),
+                ("Since", "x", "ERROR", "x : α"),
+            ]:
+                card = hover_glyph(page, line, glyph)
+                assert card.index(first) < card.index(second), f"Stacked card out of order: {card}"
+                boxes = page.evaluate("""() => {
+                    const card = document.querySelector('.cm-distill-hover-card').getBoundingClientRect();
+                    const s = [...document.querySelectorAll('.cm-distill-hover-section')].map((e) => e.getBoundingClientRect());
+                    return { sections: s.length, stacked: s.every((r, i) => i === 0 || r.top >= s[i - 1].bottom),
+                             inside: s.every((r) => r.left >= card.left && r.right <= card.right + 1),
+                             onScreen: card.left >= 0 && card.top >= 0 && card.right <= innerWidth && card.bottom <= innerHeight };
+                }""")
+                assert boxes == {"sections": 2, "stacked": True, "inside": True, "onScreen": True}, boxes
+            # The card stays open while the pointer moves into it.
+            box = page.locator(".cm-distill-hover-card").bounding_box()
+            page.mouse.move(box["x"] + 20, box["y"] + 12, steps=4)
+            time.sleep(0.5)
+            assert page.locator(".cm-distill-hover-card").count() == 1, "Card closed when entered"
+            # Moving along one formula updates the card.
+            page.mouse.move(4, 4)
+            first = hover_glyph(page, "Then", "⊆")
+            r = page.evaluate("""() => {
+                const line = [...document.querySelectorAll('.english-editor .cm-line')].find((l) => l.textContent.includes('Then'));
+                const g = [...line.querySelectorAll('.katex-html *')].find((e) => !e.children.length && e.textContent.trim() === '∪').getBoundingClientRect();
+                return { x: g.x + g.width / 2, y: g.y + g.height / 2 };
+            }""")
+            page.mouse.move(r["x"], r["y"], steps=8)
+            page.wait_for_function(
+                "() => document.querySelector('.cm-distill-hover-card strong')?.textContent === 'union'", timeout=4000
+            )
+            assert "subset" in first
+            # Code view explains diagnostics only.
+            page.get_by_role("button", name="Code", exact=True).click()
+            time.sleep(1.5)
+            page.locator(".lean-editor .cm-line", has_text="theorem hover_demo").hover(position={"x": 120, "y": 8})
+            time.sleep(0.6)
+            assert page.locator(".cm-distill-hover-card").count() == 0, "Code view must not explain symbols"
+            page.locator(".lean-editor .cm-lean-squiggle").first.hover()
+            page.wait_for_selector(".cm-distill-hover-card .cm-lean-diag-row", timeout=4000)
+            assert page.locator(".cm-distill-hover-card .cm-distill-hover-kind").count() == 0
+            print("[PASS] 18. Hover: symbols resolve, diagnostics and definitions stack in one card, Code view shows diagnostics only")
 
             browser.close()
         print("\nALL REALISTIC-TYPING SINGLE-BLOCK, CROSS-BLOCK & FIRST-PAINT BROWSER TESTS PASSED!")

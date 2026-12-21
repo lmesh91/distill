@@ -34,6 +34,7 @@ ENV = {
     **os.environ,
     "PATH": f"{NODE_BIN}:{ELAN_BIN}:{os.environ.get('PATH', '')}",
     "LEAN_RELAY_PORT": "8081",
+    "DISTILL_E2E": "1",
     "LEAN_ABORT_ON_PANIC": "1",
 }
 
