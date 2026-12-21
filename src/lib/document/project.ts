@@ -1,401 +1,376 @@
 import {
-	cloneHybrid,
+	cloneBlock,
+	cloneBlockDocument,
+	findStepNode,
 	leadingWhitespace,
-	makeStepId,
-	type HybridDetail,
-	type HybridDocument,
-	type HybridStep,
+	makeBlockId,
+	type BlockDocument,
+	type BlockOp,
+	type DeclBlock,
+	type DocBlock,
 	type ProjectedView,
 	type StepLanguage,
+	type StepNode,
+	type ViewChange,
 	type ViewLineOwner
 } from './types.ts';
-import { unwrapDocCommentLines, wrapProseLinesForLean } from './prose.ts';
-import { computeHybridLineSpans } from './serialize.ts';
+import { computeBlockLineSpans, parseTopLevelBlocks, serializeProseBlock } from './serialize.ts';
 import { sanitizeEnglishText } from './reconcile.ts';
 
-const unstructuredDoc = (preambleLines: string[]): HybridDocument => ({
-	preambleLines,
-	declarations: [],
-	structuredFromLean: false
-});
-
-const makeAuthoredStep = (
+export const makeAuthoredStep = (
 	prefix: string,
-	origin: StepLanguage,
+	language: StepLanguage,
 	rawLine: string,
 	indent: string,
-	nestingDepth = 0
-): HybridStep => ({
-	id: makeStepId(prefix),
-	origin,
+	nestingDepth = 0,
+	kind = 'step'
+): StepNode => ({
+	id: makeBlockId(prefix),
+	origin: 'authored',
+	kind,
+	language,
+	status: 'pending',
 	rawLines: [rawLine],
 	indent,
 	nestingDepth,
 	englishLines: null,
 	leanLines: null,
-	unresolved: false,
-	details: [],
+	children: [],
 	expanded: false
 });
 
-const linesToAuthoredSteps = (lines: string[], prefix: string, origin: StepLanguage): HybridStep[] =>
+const linesToAuthoredSteps = (lines: string[], prefix: string, language: StepLanguage): StepNode[] =>
 	lines
 		.filter((l) => l.trim().length > 0)
-		.map((l) =>
-			makeAuthoredStep(
-				prefix,
-				origin,
-				l.startsWith(' ') || l.startsWith('\t') ? l : `  ${l}`,
-				leadingWhitespace(l) || '  '
-			)
-		);
+		.map((l) => makeAuthoredStep(prefix, language, l.startsWith(' ') || l.startsWith('\t') ? l : `  ${l}`, leadingWhitespace(l) || '  '));
 
-function expandOwnerRange(
-	owners: ViewLineOwner[],
-	start: number,
-	end: number,
-	pred: (o: ViewLineOwner) => boolean
-): [number, number] {
-	let s = start;
-	while (s > 0 && pred(owners[s - 1])) s--;
-	let e = end;
-	while (e < owners.length && pred(owners[e])) e++;
-	return [s, e];
-}
-
-function mutateStep(doc: HybridDocument, stepId: string, fn: (st: HybridStep) => void): HybridDocument {
-	const next = cloneHybrid(doc);
-	for (const decl of next.declarations) {
-		for (const st of decl.steps) {
-			if (st.id === stepId) {
-				fn(st);
-				return next;
-			}
-		}
-	}
-	return next;
-}
-
-function updateDetailTree(
-	details: HybridDetail[],
-	detailId: string,
-	fn: (d: HybridDetail) => void
-): boolean {
-	for (const d of details) {
-		if (d.id === detailId) {
-			fn(d);
-			return true;
-		}
-		if (d.children && updateDetailTree(d.children, detailId, fn)) return true;
-	}
-	return false;
-}
-
-export function projectView(doc: HybridDocument, view: StepLanguage): ProjectedView {
+/** Project a `BlockDocument` into either the English (Document) or Lean (Code) view. */
+export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedView {
 	const lines: string[] = [];
 	const owners: ViewLineOwner[] = [];
 	const viewToHybridLine: number[] = [];
 	const hybridToViewLines = new Map<number, number[]>();
 
 	const pushLine = (text: string, owner: ViewLineOwner) => {
-		const viewLine = lines.length;
+		const vl = lines.length;
 		lines.push(text);
 		owners.push(owner);
 		viewToHybridLine.push(owner.hybridLine);
 		const arr = hybridToViewLines.get(owner.hybridLine) ?? [];
-		arr.push(viewLine);
+		arr.push(vl);
 		hybridToViewLines.set(owner.hybridLine, arr);
 	};
 
-	const isUnstructured = !doc.structuredFromLean || doc.declarations.length === 0;
-	const preLines =
-		view === 'lean'
-			? wrapProseLinesForLean(doc.preambleLines, isUnstructured)
-			: unwrapDocCommentLines(doc.preambleLines);
-	for (let p = 0; p < preLines.length; p++) {
-		pushLine(preLines[p], { kind: 'preamble', hybridLine: p });
-	}
-	if (isUnstructured) {
+	if (!doc.structuredFromLean) {
+		const rawLines = doc.blocks.flatMap((b) => (b.kind === 'prelude' ? b.rawLines : b.kind === 'prose' ? b.lines : []));
+		let cursor = 0;
+		const parsed = parseTopLevelBlocks(rawLines, false);
+		for (let bi = 0; bi < parsed.length; bi++) {
+			const b = parsed[bi];
+			if (b.kind === 'prose') {
+				const out = view === 'lean' ? (b.rawLeanLines ?? serializeProseBlock(b.lines)) : b.lines;
+				out.forEach((l, li) => pushLine(l, { kind: 'prose', blockId: b.id, blockIdx: bi, lineOffset: li, hybridLine: cursor + li }));
+				cursor += (b.rawLeanLines ?? serializeProseBlock(b.lines)).length;
+			} else if (b.kind === 'prelude') {
+				b.rawLines.forEach((l, li) => pushLine(l, { kind: 'prelude', blockId: b.id, blockIdx: bi, lineOffset: li, hybridLine: cursor + li }));
+				cursor += b.rawLines.length;
+			}
+		}
 		return { view, text: lines.join('\n'), lines, owners, viewToHybridLine, hybridToViewLines };
 	}
 
-	const spans = computeHybridLineSpans(doc);
-	for (let di = 0; di < doc.declarations.length; di++) {
-		const decl = doc.declarations[di];
-		const dSpan = spans.declSpans[di];
-		const headerLines =
-			decl.headerOrigin === view
-				? decl.rawHeaderLines
-				: view === 'english'
-					? (decl.englishHeaderLines ?? decl.rawHeaderLines)
-					: (decl.leanHeaderLines ?? decl.rawHeaderLines);
-		for (const line of headerLines) {
-			pushLine(line, { kind: 'header', declIdx: di, hybridLine: dSpan.headerStart });
-		}
-		if (view === 'english' && decl.steps.length === 0 && decl.inlineTermEnglishLines?.length) {
-			const hLine = Math.max(dSpan.headerStart, dSpan.headerEnd - 1);
-			for (const line of decl.inlineTermEnglishLines) {
-				pushLine(line, { kind: 'step', declIdx: di, hybridLine: hLine });
+	const spans = computeBlockLineSpans(doc);
+	for (let bi = 0; bi < doc.blocks.length; bi++) {
+		const b = doc.blocks[bi];
+		const bSpan = spans[bi];
+		if (b.kind === 'prelude' || b.kind === 'remark') {
+			b.rawLines.forEach((l, li) => pushLine(l, { kind: b.kind, blockId: b.id, blockIdx: bi, lineOffset: li, hybridLine: bSpan.start + li }));
+		} else if (b.kind === 'prose') {
+			const out = view === 'lean' ? (b.rawLeanLines ?? serializeProseBlock(b.lines)) : b.lines;
+			out.forEach((l, li) =>
+				pushLine(l, { kind: 'prose', blockId: b.id, blockIdx: bi, lineOffset: li, hybridLine: Math.min(bSpan.start + li, Math.max(bSpan.start, bSpan.end - 1)) })
+			);
+		} else if (b.kind === 'declaration') {
+			const hStart = bSpan.headerStart ?? bSpan.start;
+			const hEnd = bSpan.headerEnd ?? hStart + b.rawHeaderLines.length;
+			const headerLines =
+				b.headerLanguage === view ? b.rawHeaderLines : view === 'english' ? (b.englishHeaderLines ?? b.rawHeaderLines) : (b.leanHeaderLines ?? b.rawHeaderLines);
+			headerLines.forEach((l, li) =>
+				pushLine(l, { kind: 'header', blockId: b.id, blockIdx: bi, lineOffset: li, hybridLine: Math.min(hStart + li, Math.max(hStart, hEnd - 1)) })
+			);
+			if (view === 'english' && b.steps.length === 0 && b.inlineTermEnglishLines?.length) {
+				const hLine = Math.max(hStart, hEnd - 1);
+				b.inlineTermEnglishLines.forEach((l, li) => pushLine(l, { kind: 'step', blockId: b.id, blockIdx: bi, lineOffset: li, hybridLine: hLine }));
 			}
-		}
-		for (let si = 0; si < decl.steps.length; si++) {
-			const st = decl.steps[si];
-			const stSpan = dSpan.stepSpans[si];
-			const snippet = (st.rawLines[0] ?? '').trim();
-			let stepLines: string[];
-			if (st.origin === view) {
-				stepLines = st.rawLines;
-			} else if (st.unresolved) {
-				stepLines =
-					view === 'lean'
-						? st.leanLines?.length
-							? st.leanLines
-							: [`${st.indent}sorry -- [unresolved] ${snippet}`]
-						: [`${st.indent}⋯ [unresolved] ${snippet}`];
-			} else if (view === 'english') {
-				stepLines = st.englishLines?.length ? st.englishLines : [`${st.indent}⋯ ${snippet}`];
-			} else {
-				stepLines = st.leanLines ?? [`${st.indent}-- [translating] ${snippet}`];
+			const stepSpans = bSpan.stepSpans ?? [];
+			for (let si = 0; si < b.steps.length; si++) {
+				const st = b.steps[si];
+				const stSpan = stepSpans[si] ?? { start: hEnd, end: hEnd };
+				const snippet = (st.rawLines[0] ?? '').trim();
+				const isUnresolved = st.status === 'error' || st.status === 'unresolved';
+				const stepLines =
+					st.language === view
+						? st.rawLines
+						: isUnresolved
+							? view === 'lean'
+								? st.leanLines?.length ? st.leanLines : [`${st.indent}sorry -- [unresolved] ${snippet}`]
+								: [`${st.indent}⋯ [unresolved] ${snippet}`]
+							: view === 'english'
+								? st.englishLines?.length ? st.englishLines : [`${st.indent}⋯ ${snippet}`]
+								: st.leanLines ?? [`${st.indent}-- [translating] ${snippet}`];
+				const ownerKind = st.kind === 'remark' ? 'remark' : 'step';
+				stepLines.forEach((l, li) => {
+					const hLine = Math.min(stSpan.start + li, Math.max(stSpan.start, stSpan.end - 1));
+					pushLine(view === 'english' ? sanitizeEnglishText(l) : l, { kind: ownerKind, blockId: b.id, blockIdx: bi, lineOffset: li, stepIdx: si, stepId: st.id, hybridLine: hLine });
+				});
+				if (view === 'english' && st.expanded) {
+					const emitGen = (nodes: StepNode[], depth: number) => {
+						const detailIndent = `${st.indent}${'  '.repeat(depth)}`;
+						for (const det of nodes) {
+							if (det.origin !== 'generated') continue;
+							const text =
+								det.kind === 'explanation_unavailable' && det.leanLines?.[0]
+									? `Lean evidence: ${det.leanLines[0]}`
+									: (det.englishLines?.[0] ?? '');
+							pushLine(`${detailIndent}${text}`, {
+								kind: 'detail', blockId: b.id, blockIdx: bi, lineOffset: 0, stepIdx: si, stepId: st.id,
+								detailId: det.id, detailDepth: depth, detailKind: det.kind, hybridLine: stSpan.start
+							});
+							if (det.expanded && det.children.length > 0) emitGen(det.children, depth + 1);
+						}
+					};
+					emitGen(st.children, 1);
+				}
 			}
-			for (let li = 0; li < stepLines.length; li++) {
-				const hLine = Math.min(stSpan.start + li, Math.max(stSpan.start, stSpan.end - 1));
-				const outLine = view === 'english' ? sanitizeEnglishText(stepLines[li]) : stepLines[li];
-				pushLine(outLine, { kind: 'step', declIdx: di, stepIdx: si, hybridLine: hLine, stepId: st.id });
-			}
-			if (view === 'english' && st.expanded && st.details.length > 0) {
-				const emitDetails = (details: HybridDetail[], depth: number) => {
-					const detailIndent = `${st.indent}${'  '.repeat(depth)}`;
-					for (let deti = 0; deti < details.length; deti++) {
-						const det = details[deti];
-						const detailLine =
-							det.kind === 'explanation_unavailable'
-								? `${detailIndent}-- [explanation unavailable] ${det.leanTactic ? `Lean evidence: ${det.leanTactic}` : det.summary}`
-								: `${detailIndent}-- [detail] ${det.englishText}`;
-						pushLine(detailLine, {
-							kind: 'detail',
-							declIdx: di,
-							stepIdx: si,
-							detailIdx: deti,
-							detailId: det.id,
-							detailDepth: depth,
-							hybridLine: stSpan.start,
-							stepId: st.id
-						});
-						if (det.expanded && det.children?.length) emitDetails(det.children, depth + 1);
-					}
-				};
-				emitDetails(st.details, 1);
-			}
-		}
-		const trailStart =
-			dSpan.stepSpans.length > 0 ? dSpan.stepSpans[dSpan.stepSpans.length - 1].end : dSpan.headerEnd;
-		const trailLines =
-			view === 'lean'
-				? wrapProseLinesForLean(decl.trailingLines, false)
-				: unwrapDocCommentLines(decl.trailingLines);
-		for (let ti = 0; ti < trailLines.length; ti++) {
-			pushLine(trailLines[ti], { kind: 'trailing', declIdx: di, hybridLine: trailStart + ti });
 		}
 	}
-
 	return { view, text: lines.join('\n'), lines, owners, viewToHybridLine, hybridToViewLines };
 }
 
-/** Toggle a specific step's expanded detail state in the hybrid document. */
-export const toggleStepExpanded = (doc: HybridDocument, stepId: string): HybridDocument =>
-	mutateStep(doc, stepId, (st) => {
-		st.expanded = !st.expanded;
+function updateStepInDoc(doc: BlockDocument, stepId: string, fn: (st: StepNode) => void): BlockDocument {
+	const next = cloneBlockDocument(doc);
+	for (const b of next.blocks) {
+		if (b.kind !== 'declaration') continue;
+		const st = b.steps.find((s) => s.id === stepId);
+		if (st) { fn(st); return next; }
+	}
+	return next;
+}
+
+export const toggleStepExpanded = (doc: BlockDocument, stepId: string): BlockDocument =>
+	updateStepInDoc(doc, stepId, (st) => { st.expanded = !st.expanded; });
+
+export const toggleDetailExpanded = (doc: BlockDocument, stepId: string, detailId: string): BlockDocument =>
+	updateStepInDoc(doc, stepId, (st) => {
+		const det = findStepNode(st.children, detailId);
+		if (det) det.expanded = !det.expanded;
 	});
 
-/** Toggle a nested detail node's expanded state. */
-export const toggleDetailExpanded = (
-	doc: HybridDocument,
-	stepId: string,
-	detailId: string
-): HybridDocument =>
-	mutateStep(doc, stepId, (st) => {
-		updateDetailTree(st.details, detailId, (d) => {
-			d.expanded = !d.expanded;
-		});
+export const setStepExpansionDetails = (doc: BlockDocument, stepId: string, children: StepNode[], detailId?: string): BlockDocument =>
+	updateStepInDoc(doc, stepId, (st) => {
+		if (!detailId) { if (children.length > 0) st.children = children; st.expanded = true; }
+		else { const det = findStepNode(st.children, detailId); if (det) { det.children = children; det.expanded = true; } }
 	});
 
-/** Attach lazily-fetched hierarchical expansion children from `Distill.expandStep`. */
-export const setStepExpansionDetails = (
-	doc: HybridDocument,
-	stepId: string,
-	children: HybridDetail[],
-	detailId?: string
-): HybridDocument =>
-	mutateStep(doc, stepId, (st) => {
-		if (!detailId) {
-			if (children.length > 0) st.details = children;
-			st.expanded = true;
-		} else {
-			updateDetailTree(st.details, detailId, (d) => {
-				d.children = children;
-				d.expanded = true;
+/** Execute a single typed `BlockOp` immutably, touching ONLY its target block. */
+export function applyBlockOp(doc: BlockDocument, op: BlockOp): BlockDocument {
+	const mapBlock = (id: string, fn: (b: DocBlock) => DocBlock): BlockDocument => ({
+		...doc,
+		blocks: doc.blocks.map((b) => (b.id === id ? fn(b) : b))
+	});
+	switch (op.op) {
+		case 'replace_unstructured':
+			return { structuredFromLean: false, blocks: [{ id: makeBlockId('pre'), kind: 'prelude', rawLines: [...op.rawLines] }] };
+		case 'insert_block': {
+			const blocks = [...doc.blocks];
+			blocks.splice(Math.max(0, Math.min(op.index, blocks.length)), 0, cloneBlock(op.block));
+			return { ...doc, blocks };
+		}
+		case 'delete_block':
+			return { ...doc, blocks: doc.blocks.filter((b) => b.id !== op.blockId) };
+		case 'replace_prose':
+			return mapBlock(op.blockId, (b) => (b.kind === 'prose' ? { ...b, lines: [...op.lines], rawLeanLines: undefined } : b));
+		case 'replace_prelude':
+			return mapBlock(op.blockId, (b) => (b.kind === 'prelude' ? { ...b, rawLines: [...op.rawLines] } : b));
+		case 'replace_decl_header':
+			return mapBlock(op.blockId, (b) =>
+				b.kind === 'declaration'
+					? { ...b, headerLanguage: op.language, rawHeaderLines: [...op.rawHeaderLines], englishHeaderLines: null, leanHeaderLines: null }
+					: b
+			);
+		case 'replace_remark':
+			return mapBlock(op.blockId, (b) => {
+				if (b.kind !== 'declaration') return b;
+				const decl = cloneBlock(b) as DeclBlock;
+				const st = decl.steps.find((s) => s.id === op.stepId);
+				if (st) { st.rawLines = [...op.rawLines]; st.leanLines = null; st.englishLines = null; st.status = 'pending'; }
+				return decl;
 			});
+		case 'promote_detail':
+			return mapBlock(op.blockId, (b) => {
+				if (b.kind !== 'declaration') return b;
+				const decl = cloneBlock(b) as DeclBlock;
+				const idx = decl.steps.findIndex((s) => s.id === op.stepId);
+				if (idx < 0) return decl;
+				const parent = decl.steps[idx];
+				const promoted = op.lines
+					.map((l) => l.trim())
+					.filter((l) => l.length > 0 && !l.startsWith('Lean evidence:'))
+					.map((t) => makeAuthoredStep('exp', 'english', `${parent.indent}${t}`, parent.indent, parent.nestingDepth));
+				if (promoted.length === 0) parent.expanded = false;
+				else decl.steps.splice(idx, 1, ...promoted);
+				return decl;
+			});
+		case 'insert_steps':
+			return mapBlock(op.blockId, (b) => {
+				if (b.kind !== 'declaration') return b;
+				const decl = cloneBlock(b) as DeclBlock;
+				decl.steps.splice(Math.max(0, Math.min(op.index, decl.steps.length)), 0, ...op.steps);
+				return decl;
+			});
+		case 'delete_steps':
+			return mapBlock(op.blockId, (b) => {
+				if (b.kind !== 'declaration') return b;
+				const decl = cloneBlock(b) as DeclBlock;
+				decl.steps.splice(op.startIdx, op.deleteCount);
+				return decl;
+			});
+		case 'replace_steps': {
+			const blocks = [...doc.blocks];
+			const bi = blocks.findIndex((b) => b.id === op.blockId && b.kind === 'declaration');
+			if (bi < 0) return doc;
+			const decl = cloneBlock(blocks[bi]) as DeclBlock;
+			decl.steps.splice(op.startIdx, op.deleteCount, ...op.steps);
+			blocks[bi] = decl;
+			if (op.trailingPrelude?.length) {
+				const next = blocks[bi + 1];
+				if (next && next.kind === 'prelude') {
+					blocks[bi + 1] = { ...next, rawLines: [...op.trailingPrelude, ...next.rawLines] };
+				} else {
+					blocks.splice(bi + 1, 0, { id: makeBlockId('pre'), kind: 'prelude', rawLines: [...op.trailingPrelude] });
+				}
+			}
+			return { ...doc, blocks };
 		}
-	});
+	}
+}
 
-/**
- * Apply a user edit made in `view` ('english' or 'lean') to `doc`, replacing ONLY the
- * affected steps in the hybrid document in `view`'s language.
- */
-export function applyViewEdit(
-	doc: HybridDocument,
-	view: StepLanguage,
+function sliceOwnedRange(
 	prevProj: ProjectedView,
-	nextText: string
-): HybridDocument {
-	const oldLines = prevProj.lines;
-	const newLines = nextText.split('\n');
-	if (oldLines.length === newLines.length && oldLines.every((l, idx) => l === newLines[idx])) {
-		return doc;
-	}
-	if (nextText.trim().length === 0) return unstructuredDoc(['']);
-	if (!doc.structuredFromLean || doc.declarations.length === 0) return unstructuredDoc(newLines);
+	newLines: string[],
+	deltaLines: number,
+	fromLine: number,
+	toLineExcl: number,
+	pred: (o: ViewLineOwner) => boolean
+): { start: number; slice: string[] } {
+	let s = fromLine;
+	while (s > 0 && pred(prevProj.owners[s - 1])) s--;
+	let e = Math.max(fromLine + 1, toLineExcl);
+	while (e < prevProj.owners.length && pred(prevProj.owners[e])) e++;
+	return { start: s, slice: newLines.slice(s, Math.min(newLines.length, Math.max(s, e + deltaLines))) };
+}
 
-	let prefix = 0;
-	const minLen = Math.min(oldLines.length, newLines.length);
-	while (prefix < minLen && oldLines[prefix] === newLines[prefix]) prefix++;
-	let suffix = 0;
-	while (
-		suffix < oldLines.length - prefix &&
-		suffix < newLines.length - prefix &&
-		oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]
-	) {
-		suffix++;
-	}
-	const oldEnd = oldLines.length - suffix;
-	const newEnd = newLines.length - suffix;
-	const deltaLines = newLines.length - oldLines.length;
-
-	const next = cloneHybrid(doc);
-	if (prefix >= oldLines.length && next.declarations.length > 0) {
-		next.declarations[next.declarations.length - 1].trailingLines.push(...newLines.slice(oldLines.length));
-		return next;
-	}
-	const touchedOwners =
-		oldEnd > prefix
-			? prevProj.owners.slice(prefix, oldEnd)
-			: prefix < prevProj.owners.length
-				? [prevProj.owners[prefix]]
-				: prefix > 0
-					? [prevProj.owners[prefix - 1]]
-					: [];
-	if (touchedOwners.length === 0) return unstructuredDoc(newLines);
-
-	// Case 1: User edited expanded detail line(s) of a single parent step -> promote to English steps
-	const detailOwner = touchedOwners.find((o) => o.kind === 'detail');
-	const isSameDetail = (o: ViewLineOwner) =>
-		detailOwner !== undefined &&
-		o.kind === 'detail' &&
-		o.declIdx === detailOwner.declIdx &&
-		o.stepIdx === detailOwner.stepIdx;
-	if (detailOwner?.declIdx !== undefined && detailOwner.stepIdx !== undefined && touchedOwners.every(isSameDetail)) {
-		const decl = next.declarations[detailOwner.declIdx];
-		const parentStep = decl?.steps[detailOwner.stepIdx];
-		if (decl && parentStep && parentStep.details.length > 0) {
-			const [detStart, detEnd] = expandOwnerRange(prevProj.owners, prefix, Math.max(prefix + 1, oldEnd), isSameDetail);
-			const sliceEnd = Math.min(newLines.length, Math.max(detStart, detEnd + deltaLines));
-			const replacementSteps = newLines
-				.slice(detStart, sliceEnd)
-				.map((l) => l.replace(/^\s*--\s*\[(?:detail|explanation unavailable)\]\s*/i, '').trim())
-				.filter((l) => l.length > 0 && !/^Lean evidence:/i.test(l))
-				.map((lineText) =>
-					makeAuthoredStep('exp', 'english', `${parentStep.indent}${lineText}`, parentStep.indent, parentStep.nestingDepth)
-				);
-			if (replacementSteps.length === 0) parentStep.expanded = false;
-			else decl.steps.splice(detailOwner.stepIdx, 1, ...replacementSteps);
-			return next;
-		}
+/** Map a CodeMirror `ViewChange` directly through `prevProj.owners` into a single typed `BlockOp`. */
+export function mapViewChangeToOp(doc: BlockDocument, view: StepLanguage, prevProj: ProjectedView, change: ViewChange): BlockOp | null {
+	if (change.fullText === prevProj.text) return null;
+	if (change.fullText.trim().length === 0) return { op: 'replace_unstructured', rawLines: [''] };
+	const newLines = change.fullText.split('\n');
+	if (!doc.structuredFromLean || (change.oldLineCount !== undefined && change.oldLineCount !== prevProj.lines.length)) {
+		return { op: 'replace_unstructured', rawLines: newLines };
 	}
 
-	// Case 2: All touched lines belong to proof steps inside a single declaration
-	const declIndices = new Set(
-		touchedOwners.map((o) => o.declIdx).filter((idx): idx is number => idx !== undefined)
+	const fromLine = Math.max(0, Math.min(change.fromLine, prevProj.owners.length));
+	const toLineExcl = Math.max(fromLine, Math.min(change.toLineExclusive, prevProj.owners.length));
+	const deltaLines = newLines.length - prevProj.lines.length;
+
+	if (fromLine >= prevProj.owners.length) {
+		return { op: 'insert_block', index: doc.blocks.length, block: { id: makeBlockId('pre'), kind: 'prelude', rawLines: newLines.slice(prevProj.lines.length) } };
+	}
+
+	const touched = toLineExcl > fromLine ? prevProj.owners.slice(fromLine, toLineExcl) : [prevProj.owners[Math.min(fromLine, prevProj.owners.length - 1)]];
+	const blockIds = new Set(touched.map((o) => o.blockId));
+	if (blockIds.size !== 1) return { op: 'replace_unstructured', rawLines: newLines };
+
+	const blockId = touched[0].blockId;
+	const target = doc.blocks.find((b) => b.id === blockId);
+	if (!target) return { op: 'replace_unstructured', rawLines: newLines };
+
+	if (target.kind === 'prose' && touched.every((o) => o.kind === 'prose')) {
+		if (view === 'lean') return { op: 'replace_unstructured', rawLines: newLines };
+		const { slice } = sliceOwnedRange(prevProj, newLines, deltaLines, fromLine, toLineExcl, (o) => o.blockId === blockId && o.kind === 'prose');
+		return { op: 'replace_prose', blockId, lines: slice };
+	}
+	if (target.kind === 'prelude' && touched.every((o) => o.kind === 'prelude')) {
+		const { slice } = sliceOwnedRange(prevProj, newLines, deltaLines, fromLine, toLineExcl, (o) => o.blockId === blockId && o.kind === 'prelude');
+		return { op: 'replace_prelude', blockId, rawLines: slice };
+	}
+	if (target.kind !== 'declaration') return { op: 'replace_unstructured', rawLines: newLines };
+
+	if (touched.every((o) => o.kind === 'detail') && touched[0].stepId && touched.every((o) => o.stepId === touched[0].stepId)) {
+		const stepId = touched[0].stepId;
+		const { slice } = sliceOwnedRange(prevProj, newLines, deltaLines, fromLine, toLineExcl, (o) => o.blockId === blockId && o.kind === 'detail' && o.stepId === stepId);
+		return { op: 'promote_detail', blockId, stepId, lines: slice };
+	}
+	if (touched.every((o) => o.kind === 'header')) {
+		const { slice } = sliceOwnedRange(prevProj, newLines, deltaLines, fromLine, toLineExcl, (o) => o.blockId === blockId && o.kind === 'header');
+		return { op: 'replace_decl_header', blockId, language: view, rawHeaderLines: slice };
+	}
+	if (touched.every((o) => o.kind === 'remark') && touched[0].stepId && touched.every((o) => o.stepId === touched[0].stepId)) {
+		const stepId = touched[0].stepId;
+		const { slice } = sliceOwnedRange(prevProj, newLines, deltaLines, fromLine, toLineExcl, (o) => o.blockId === blockId && o.kind === 'remark' && o.stepId === stepId);
+		const ind = target.steps.find((s) => s.id === stepId)?.indent ?? '  ';
+		return { op: 'replace_remark', blockId, stepId, rawLines: slice.map((l) => (l.startsWith(' ') || l.startsWith('\t') ? l : `${ind}${l}`)) };
+	}
+
+	const stepOwners = touched.filter((o) => (o.kind === 'step' || o.kind === 'remark') && o.stepIdx !== undefined);
+	if (stepOwners.length !== touched.length || stepOwners.length === 0) return { op: 'replace_unstructured', rawLines: newLines };
+
+	const minIdx = Math.min(...stepOwners.map((o) => o.stepIdx!));
+	const maxIdx = Math.max(...stepOwners.map((o) => o.stepIdx!));
+	const { start: sStart, slice: editedSlice } = sliceOwnedRange(
+		prevProj, newLines, deltaLines, fromLine, toLineExcl,
+		(o) => o.blockId === blockId && (o.kind === 'step' || o.kind === 'remark') && o.stepIdx !== undefined && o.stepIdx >= minIdx && o.stepIdx <= maxIdx
 	);
-	const DECL_START_RE = /^(?:@\[[^\]]+\]\s*)?(?:distill\s+)?(?:theorem|lemma|example|def|inductive|structure|class|instance)\b/;
-	const editedSliceHasNewDecl = newLines
-		.slice(prefix, newEnd)
-		.some((l) => l.length > 0 && leadingWhitespace(l).length === 0 && DECL_START_RE.test(l.trim()));
-	const allStepsOrInsertion =
-		!editedSliceHasNewDecl && touchedOwners.every((o) => o.kind === 'step' || o.kind === 'trailing');
 
-	if (declIndices.size === 1 && allStepsOrInsertion) {
-		const declIdx = [...declIndices][0];
-		const decl = next.declarations[declIdx];
-		if (oldEnd === prefix) {
-			const insertedLines = newLines.slice(prefix, newEnd);
-			let insertAt = decl.steps.length;
-			const atOwner = prevProj.owners[prefix];
-			const prevOwner = prefix > 0 ? prevProj.owners[prefix - 1] : undefined;
-			if (atOwner?.declIdx === declIdx && atOwner.stepIdx !== undefined) insertAt = atOwner.stepIdx;
-			else if (prevOwner?.declIdx === declIdx && prevOwner.stepIdx !== undefined) insertAt = prevOwner.stepIdx + 1;
-			if (insertAt === decl.steps.length && insertedLines.every((l) => l.trim().length === 0)) {
-				decl.trailingLines.push(...insertedLines);
-				return next;
+	// Split trailing blank or column-0 lines after the final step into a trailing PreludeBlock
+	let stepLines = editedSlice;
+	let trailingPrelude: string[] | undefined;
+	if (maxIdx === target.steps.length - 1) {
+		const col0Idx = editedSlice.findIndex((l, idx) => idx > 0 && l.length > 0 && leadingWhitespace(l).length === 0);
+		if (col0Idx > 0) {
+			stepLines = editedSlice.slice(0, col0Idx);
+			trailingPrelude = editedSlice.slice(col0Idx);
+			if (stepLines.length >= 1 && stepLines[0] === (prevProj.lines[sStart] ?? '')) {
+				const declIdx = doc.blocks.findIndex((b) => b.id === blockId);
+				return { op: 'insert_block', index: declIdx + 1, block: { id: makeBlockId('pre'), kind: 'prelude', rawLines: [...stepLines.slice(1), ...trailingPrelude] } };
 			}
-			decl.steps.splice(insertAt, 0, ...linesToAuthoredSteps(insertedLines, 'ins', view));
-			return next;
-		}
-		const stepOwners = touchedOwners.filter((o) => o.kind === 'step' && o.stepIdx !== undefined);
-		if (stepOwners.length > 0) {
-			const minStepIdx = Math.min(...stepOwners.map((o) => o.stepIdx!));
-			const maxStepIdx = Math.max(...stepOwners.map((o) => o.stepIdx!));
-			const [fullOldStart, fullOldEnd] = expandOwnerRange(
-				prevProj.owners,
-				prefix,
-				oldEnd,
-				(o) => o.kind === 'step' && o.declIdx === declIdx && o.stepIdx! >= minStepIdx && o.stepIdx! <= maxStepIdx
-			);
-			const fullNewEnd = Math.min(newLines.length, Math.max(fullOldStart, fullOldEnd + deltaLines));
-			const replacementSteps = linesToAuthoredSteps(newLines.slice(fullOldStart, fullNewEnd), 'ed', view);
-			const isHiddenInLean = (st: HybridStep) =>
-				view === 'lean' && st.origin === 'english' && st.leanLines !== null && st.leanLines.length === 0;
-			const sliceSteps = decl.steps.slice(minStepIdx, maxStepIdx + 1);
-			let leadCount = 0;
-			while (leadCount < sliceSteps.length && isHiddenInLean(sliceSteps[leadCount])) leadCount++;
-			let trailCount = 0;
-			while (trailCount < sliceSteps.length - leadCount && isHiddenInLean(sliceSteps[sliceSteps.length - 1 - trailCount])) {
-				trailCount++;
+		} else {
+			let trimEnd = editedSlice.length;
+			while (trimEnd > 0 && editedSlice[trimEnd - 1].trim().length === 0) trimEnd--;
+			if (trimEnd < editedSlice.length) {
+				stepLines = editedSlice.slice(0, trimEnd);
+				trailingPrelude = editedSlice.slice(trimEnd);
 			}
-			decl.steps.splice(
-				minStepIdx,
-				maxStepIdx - minStepIdx + 1,
-				...sliceSteps.slice(0, leadCount),
-				...replacementSteps,
-				...(trailCount > 0 ? sliceSteps.slice(sliceSteps.length - trailCount) : [])
-			);
-			return next;
 		}
 	}
 
-	// Case 3: Edit touched preamble — splice only the edited slice so untouched `/-! ... -/` lines stay intact
-	if (touchedOwners.every((o) => o.kind === 'preamble')) {
-		next.preambleLines.splice(prefix, Math.max(0, oldEnd - prefix), ...newLines.slice(prefix, newEnd));
-		return next;
-	}
+	const replacementSteps = linesToAuthoredSteps(stepLines, 'ed', view);
+	const isHiddenInLean = (st: StepNode) => view === 'lean' && st.language === 'english' && st.leanLines !== null && st.leanLines.length === 0;
+	const sliceSteps = target.steps.slice(minIdx, maxIdx + 1);
+	let lead = 0;
+	while (lead < sliceSteps.length && isHiddenInLean(sliceSteps[lead])) lead++;
+	let trail = 0;
+	while (trail < sliceSteps.length - lead && isHiddenInLean(sliceSteps[sliceSteps.length - 1 - trail])) trail++;
 
-	// Case 4 & 5: Edit touched a single declaration's header or trailing lines
-	if (declIndices.size === 1) {
-		const declIdx = [...declIndices][0];
-		const decl = next.declarations[declIdx];
-		if (touchedOwners.every((o) => o.kind === 'header')) {
-			const [hStart, hEnd] = expandOwnerRange(prevProj.owners, prefix, oldEnd, (o) => o.kind === 'header' && o.declIdx === declIdx);
-			decl.headerOrigin = view;
-			decl.rawHeaderLines = newLines.slice(hStart, Math.min(newLines.length, Math.max(hStart, hEnd + deltaLines)));
-			decl.englishHeaderLines = null;
-			decl.leanHeaderLines = null;
-			return next;
-		}
-		if (touchedOwners.every((o) => o.kind === 'trailing')) {
-			const [tStart, tEnd] = expandOwnerRange(prevProj.owners, prefix, oldEnd, (o) => o.kind === 'trailing' && o.declIdx === declIdx);
-			decl.trailingLines = newLines.slice(tStart, Math.min(newLines.length, Math.max(tStart, tEnd + deltaLines)));
-			return next;
-		}
+	if (replacementSteps.length === 0 && lead === 0 && trail === 0 && !trailingPrelude?.length) {
+		return { op: 'delete_steps', blockId, startIdx: minIdx, deleteCount: maxIdx - minIdx + 1 };
 	}
-
-	return unstructuredDoc(newLines);
+	return {
+		op: 'replace_steps',
+		blockId,
+		startIdx: minIdx,
+		deleteCount: maxIdx - minIdx + 1,
+		steps: [...sliceSteps.slice(0, lead), ...replacementSteps, ...(trail > 0 ? sliceSteps.slice(sliceSteps.length - trail) : [])],
+		trailingPrelude
+	};
 }

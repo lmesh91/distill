@@ -1,8 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-	cloneHybrid,
-	serializeHybrid, parseHybridDocument, reconcileInspection, projectView, applyViewEdit, reconcileSteps, type ReconcilableStep, type StepUIState } from './hybridDocument.ts';
+	applyBlockOp,
+	cloneBlockDocument,
+	createUnstructuredDocument,
+	getDeclBlocks,
+	mapViewChangeToOp,
+	projectView,
+	reconcileInspection,
+	reconcileSteps,
+	serializeBlocks,
+	type BlockDocument,
+	type ReconcilableStep,
+	type StepUIState
+} from './hybridDocument.ts';
 
 function mkStep(
 	idx: number,
@@ -202,7 +213,7 @@ test('Iter1 F2a: English projection preserves induction and cases child steps', 
 		'  | inl hp => right; exact hp',
 		'  | inr hq => left; exact hq'
 	].join('\n');
-	const doc0 = parseHybridDocument(raw);
+	const doc0 = createUnstructuredDocument(raw);
 	const doc1 = reconcileInspection(
 		doc0,
 		{
@@ -270,7 +281,7 @@ test('Iter1 F4c: multi-line Lean def does not emit duplicate opaque body step', 
 		'def powerSet (A : Nat) : Nat :=',
 		'  A + 1'
 	].join('\n');
-	const doc0 = parseHybridDocument(raw);
+	const doc0 = createUnstructuredDocument(raw);
 	const doc1 = reconcileInspection(
 		doc0,
 		{
@@ -313,7 +324,7 @@ test('Iter4 F8: appending a new theorem in Code view preserves authored English 
 		'  Similarly, because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset.',
 		'  Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection.'
 	].join('\n');
-	const initial = parseHybridDocument(raw);
+	const initial = createUnstructuredDocument(raw);
 	const fakeInspection: any = {
 		declarations: [
 			{
@@ -334,8 +345,16 @@ test('Iter4 F8: appending a new theorem in Code view preserves authored English 
 	};
 	const doc = reconcileInspection(initial, fakeInspection, []);
 	const leanProj = projectView(doc, 'lean');
-	const appendedLean = leanProj.text + '\n\ntheorem ui_extra (P : Prop) (hp : P) : P := by\n  exact hp';
-	const edited = applyViewEdit(doc, 'lean', leanProj, appendedLean);
+	const extraLines = ['', 'theorem ui_extra (P : Prop) (hp : P) : P := by', '  exact hp'];
+	const appendedLean = leanProj.text + '\n' + extraLines.join('\n');
+	const op = mapViewChangeToOp(doc, 'lean', leanProj, {
+		fromLine: leanProj.lines.length,
+		toLineExclusive: leanProj.lines.length,
+		replacementLines: extraLines,
+		fullText: appendedLean
+	});
+	assert.ok(op, 'expected a BlockOp');
+	const edited = applyBlockOp(doc, op!);
 	const engAfter = projectView(edited, 'english').text;
 	assert.ok(engAfter.includes('Similarly, because C ⊆ B'), 'Expected prior authored English prose to be preserved after appending in Code view, got:\n' + engAfter);
 });
@@ -348,7 +367,7 @@ test('Iter5 F5: error-free Lean step with trailing comment or bare bullet must n
 		'    exact hp',
 		'  · exact hq'
 	].join('\n');
-	const initial = parseHybridDocument(raw);
+	const initial = createUnstructuredDocument(raw);
 	const fakeInspection: any = {
 		declarations: [
 			{
@@ -385,7 +404,7 @@ test('Iter6 F10: stale english-header inspection must NOT overwrite a replaced p
 		'  exact hp',
 		'end UiAdv'
 	].join('\n');
-	const doc0 = parseHybridDocument(freshLean);
+	const doc0 = createUnstructuredDocument(freshLean);
 	// Simulate a stale inspection from an earlier English preset landing on line 3
 	const staleInspection: any = {
 		schemaVersion: 2,
@@ -420,7 +439,7 @@ test('S2 F3: parent have step with nested gap child is marked admitted', () => {
 		'    sorry',
 		'  exact ⟨hp, hq⟩'
 	].join('\n');
-	const doc0 = parseHybridDocument(raw);
+	const doc0 = createUnstructuredDocument(raw);
 	const fakeInspection: any = {
 		schemaVersion: 2,
 		semanticTokens: [],
@@ -475,9 +494,9 @@ test('S2 F3: parent have step with nested gap child is marked admitted', () => {
 		]
 	};
 	const doc1 = reconcileInspection(doc0, fakeInspection, []);
-	const decl = doc1.declarations[0];
+	const decl = getDeclBlocks(doc1)[0];
 	assert.ok(decl, 'declaration block expected');
-	assert.equal(decl.steps[0].admitted, true, 'parent have step with nested gap must have admitted=true');
+	assert.equal(decl.steps[0].status, 'admitted', 'parent have step with nested gap must have status=admitted');
 });
 
 test('S2 F4: mixed Lean step inside English distill theorem preserves origin=lean', () => {
@@ -489,7 +508,7 @@ test('S2 F4: mixed Lean step inside English distill theorem preserves origin=lea
 		'proof',
 		'  exact ‹P›'
 	].join('\n');
-	const doc0 = parseHybridDocument(raw);
+	const doc0 = createUnstructuredDocument(raw);
 	const fakeInspection: any = {
 		schemaVersion: 2,
 		semanticTokens: [],
@@ -523,21 +542,22 @@ test('S2 F4: mixed Lean step inside English distill theorem preserves origin=lea
 		]
 	};
 	const doc1 = reconcileInspection(doc0, fakeInspection, []);
-	const decl = doc1.declarations[0];
+	const decl = getDeclBlocks(doc1)[0];
 	assert.ok(decl, 'declaration block expected');
-	assert.equal(decl.steps[0].origin, 'lean', 'mixed Lean step inside distill theorem must have origin=lean');
+	assert.equal(decl.steps[0].language, 'lean', 'mixed Lean step inside distill theorem must have language=lean');
 });
 
-test('S3 F6: serializeHybrid injects open Distill.English even when commented out in preamble', () => {
-	const doc: any = {
-		preambleLines: ['import Distill', '-- open Distill.English', ''],
+test('S3 F6: serializeBlocks injects open Distill.English even when commented out in prelude', () => {
+	const doc: BlockDocument = {
 		structuredFromLean: true,
-		declarations: [
+		blocks: [
+			{ id: 'pre_0', kind: 'prelude', rawLines: ['import Distill', '-- open Distill.English', ''] },
 			{
 				id: 'decl:foo',
+				kind: 'declaration',
 				declName: 'foo',
 				role: 'theorem',
-				headerOrigin: 'english',
+				headerLanguage: 'english',
 				isTermProof: false,
 				rawHeaderLines: ['distill theorem foo', '  Then True.', 'proof'],
 				englishHeaderLines: ['distill theorem foo', '  Then True.', 'proof'],
@@ -545,35 +565,39 @@ test('S3 F6: serializeHybrid injects open Distill.English even when commented ou
 				steps: [
 					{
 						id: 's0',
-						stableId: 's0',
-						origin: 'english',
+						origin: 'authored',
+						kind: 'close',
+						language: 'english',
+						status: 'verified',
 						rawLines: ['  Therefore, True.'],
+						indent: '  ',
+						nestingDepth: 0,
 						englishLines: ['  Therefore, True.'],
 						leanLines: ['  exact trivial'],
-						details: []
+						children: [],
+						expanded: false
 					}
-				],
-				trailingLines: []
+				]
 			}
 		]
 	};
-	const serialized = serializeHybrid(doc);
+	const serialized = serializeBlocks(doc);
 	const hasUncommentedOpen = serialized
 		.split('\n')
-		.some((l) => /^\s*open\b.*\bDistill\.English\b/.test(l.split('--')[0]));
-	assert.equal(hasUncommentedOpen, true, 'serializeHybrid must inject active open Distill.English:\n' + serialized);
+		.some((l: string) => /^\s*open\b.*\bDistill\.English\b/.test(l.split('--')[0]));
+	assert.equal(hasUncommentedOpen, true, 'serializeBlocks must inject active open Distill.English:\n' + serialized);
 });
 
-test('S3 F7: cloneHybrid deep-copies verifiedGivenAdmitted array', () => {
-	const doc: any = {
-		preambleLines: [],
+test('S3 F7: cloneBlockDocument deep-copies verifiedGivenAdmitted array', () => {
+	const doc: BlockDocument = {
 		structuredFromLean: true,
-		declarations: [
+		blocks: [
 			{
 				id: 'decl:t',
+				kind: 'declaration',
 				declName: 't',
 				role: 'theorem',
-				headerOrigin: 'lean',
+				headerLanguage: 'lean',
 				isTermProof: false,
 				rawHeaderLines: ['theorem t : True := by'],
 				englishHeaderLines: null,
@@ -581,20 +605,28 @@ test('S3 F7: cloneHybrid deep-copies verifiedGivenAdmitted array', () => {
 				steps: [
 					{
 						id: 's0',
-						stableId: 's0',
-						origin: 'lean',
+						origin: 'authored',
+						kind: 'close',
+						language: 'lean',
+						status: 'verified_given_admitted',
 						rawLines: ['  trivial'],
+						indent: '  ',
+						nestingDepth: 0,
 						englishLines: null,
 						leanLines: null,
-						details: [],
+						children: [],
+						expanded: false,
 						verifiedGivenAdmitted: [1]
 					}
-				],
-				trailingLines: []
+				]
 			}
 		]
 	};
-	const cloned = cloneHybrid(doc);
-	cloned.declarations[0].steps[0].verifiedGivenAdmitted!.push(2);
-	assert.deepEqual(doc.declarations[0].steps[0].verifiedGivenAdmitted, [1], 'mutating clone must not mutate original');
+	const cloned = cloneBlockDocument(doc);
+	getDeclBlocks(cloned)[0].steps[0].verifiedGivenAdmitted!.push(2);
+	assert.deepEqual(
+		getDeclBlocks(doc)[0].steps[0].verifiedGivenAdmitted,
+		[1],
+		'mutating clone must not mutate original'
+	);
 });

@@ -2,7 +2,8 @@
 	import { renderRichTooltipContent } from '$lib/editor/livePreview';
 	import { onMount, type Snippet } from 'svelte';
 	import { EditorSelection, EditorState, Prec, StateEffect, StateField, Text } from '@codemirror/state';
-	import { Decoration, EditorView, drawSelection, hoverTooltip, keymap, lineNumbers, type Tooltip } from '@codemirror/view';
+	import { Decoration, EditorView, drawSelection, hoverTooltip, keymap, lineNumbers, type Tooltip, type ViewUpdate } from '@codemirror/view';
+	import type { ViewChange } from '$lib/document/hybridDocument';
 	import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 	import { indentUnit } from '@codemirror/language';
 	import {
@@ -68,7 +69,7 @@
 		oninspection?: (inspection: DocumentInspection | null, version: number) => void;
 		oncursor?: (pos: { line: number; character: number }) => void;
 		onscrollline?: (line: number) => void;
-		onuseredit?: (nextText: string) => void;
+		onuseredit?: (nextText: string, change: ViewChange) => void;
 		onhoverline?: (line: number | null) => void;
 		onundo?: () => void;
 		onredo?: () => void;
@@ -81,6 +82,32 @@
 		/** Optional initial document sent to Lean LSP (defaults to `value`). */
 		initialLspSource?: string;
 	} = $props();
+
+	function extractViewChange(update: ViewUpdate): ViewChange {
+		const oldDoc = update.startState.doc;
+		const newDoc = update.state.doc;
+		let minFromLine = oldDoc.lines;
+		let maxToLine = -1;
+		let minNewFromLine = newDoc.lines;
+		let maxNewToLine = -1;
+		update.changes.iterChanges((fromA, toA, fromB, toB) => {
+			const aStart = oldDoc.lineAt(fromA).number - 1;
+			const aEnd = oldDoc.lineAt(toA).number;
+			const bStart = newDoc.lineAt(fromB).number - 1;
+			const bEnd = newDoc.lineAt(toB).number;
+			if (aStart < minFromLine) minFromLine = aStart;
+			if (aEnd > maxToLine) maxToLine = aEnd;
+			if (bStart < minNewFromLine) minNewFromLine = bStart;
+			if (bEnd > maxNewToLine) maxNewToLine = bEnd;
+		});
+		const fullText = newDoc.toString();
+		if (maxToLine < 0) return { fromLine: 0, toLineExclusive: 0, replacementLines: [], fullText, oldLineCount: oldDoc.lines };
+		const replacementLines: string[] = [];
+		for (let ln = minNewFromLine + 1; ln <= maxNewToLine; ln++) {
+			replacementLines.push(newDoc.line(ln).text);
+		}
+		return { fromLine: minFromLine, toLineExclusive: maxToLine, replacementLines, fullText, oldLineCount: oldDoc.lines };
+	}
 
 	const id = $props.id();
 	let container: HTMLDivElement;
@@ -334,9 +361,10 @@
 				}),
 				EditorView.updateListener.of((update) => {
 					if (update.docChanged && !suppressLspEmit) {
-						const nextText = update.state.doc.toString();
+						const change = extractViewChange(update);
+						const nextText = change.fullText;
 						if (onuseredit) {
-							onuseredit(nextText);
+							onuseredit(nextText, change);
 						} else {
 							value = nextText;
 							client.update(nextText);

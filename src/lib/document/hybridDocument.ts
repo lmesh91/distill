@@ -1,18 +1,29 @@
 export * from './types.ts';
-export { isTopLevelProseLine } from './prose.ts';
-export { serializeHybrid, computeHybridLineSpans } from './serialize.ts';
+export {
+	escapeProseText,
+	unescapeProseText,
+	serializeProseBlock,
+	parseProseBlock,
+	parseTopLevelBlocks,
+	hasActiveDistillEnglishOpen,
+	serializeBlocks,
+	computeBlockLineSpans
+} from './serialize.ts';
 export {
 	reconcileInspection,
 	reconcileSteps,
+	sanitizeEnglishText,
 	type ReconcilableStep,
 	type ReconciledStep,
 	type StepUIState,
 	type ReconciliationResult
 } from './reconcile.ts';
 export {
+	makeAuthoredStep,
 	projectView,
+	applyBlockOp,
+	mapViewChangeToOp,
 	toggleStepExpanded,
 	toggleDetailExpanded,
-	setStepExpansionDetails,
-	applyViewEdit
+	setStepExpansionDetails
 } from './project.ts';

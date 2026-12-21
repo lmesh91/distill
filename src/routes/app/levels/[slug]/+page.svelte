@@ -13,12 +13,13 @@
 	import SaveStatus from '$lib/components/SaveStatus.svelte';
 	import ProofCheckStatus from '$lib/components/ProofCheckStatus.svelte';
 	import {
-		applyViewEdit,
-		parseHybridDocument,
+		applyBlockOp,
+		createUnstructuredDocument,
+		mapViewChangeToOp,
 		projectView,
 		reconcileInspection,
 		toggleStepExpanded,
-		type HybridDocument
+		type BlockDocument
 	} from '$lib/document/hybridDocument';
 	import {
 		extractAtomsFromRichText,
@@ -45,7 +46,7 @@
 
 	let { data }: PageProps = $props();
 	let code = $state(untrack(() => data.initialCode));
-	let hybrid = $state<HybridDocument>(untrack(() => parseHybridDocument(data.initialCode)));
+	let hybrid = $state<BlockDocument>(untrack(() => createUnstructuredDocument(data.initialCode)));
 	let langMode = $state<'both' | 'english' | 'lean'>('both');
 	let status = $state('Connecting…');
 	let leanDiagnostics = $state<Diagnostic[]>([]);
@@ -76,13 +77,12 @@
 		const map = new Map<number, AtomInfo[]>();
 		for (let vl = 0; vl < leanProj.owners.length; vl++) {
 			const owner = leanProj.owners[vl];
-			if (owner.declIdx === undefined) continue;
-			const decl = hybrid.declarations[owner.declIdx];
-			if (!decl) continue;
-			if (owner.kind === 'header' && decl.statementRichText) {
-				map.set(vl, extractAtomsFromRichText(decl.statementRichText));
-			} else if (owner.kind === 'step' && owner.stepIdx !== undefined) {
-				const st = decl.steps[owner.stepIdx];
+			const block = hybrid.blocks[owner.blockIdx];
+			if (!block || block.kind !== 'declaration') continue;
+			if (owner.kind === 'header' && block.statementRichText) {
+				map.set(vl, extractAtomsFromRichText(block.statementRichText));
+			} else if ((owner.kind === 'step' || owner.kind === 'remark') && owner.stepIdx !== undefined) {
+				const st = block.steps[owner.stepIdx];
 				if (st?.richText) {
 					map.set(vl, extractAtomsFromRichText(st.richText));
 				}
@@ -206,7 +206,7 @@
 	$effect.pre(() => {
 		syncClock(data.serverNow);
 		code = data.initialCode;
-		hybrid = parseHybridDocument(data.initialCode);
+		hybrid = createUnstructuredDocument(data.initialCode);
 		lastSeenCode = data.initialCode;
 		saveState = loadedSaveState(data.lastSavedAt);
 		status = 'Connecting…';
@@ -223,7 +223,7 @@
 	// starts the level over from its starter code
 	function retry() {
 		code = data.level.starterCode;
-		hybrid = parseHybridDocument(data.level.starterCode);
+		hybrid = createUnstructuredDocument(data.level.starterCode);
 		leanEditor?.goTo(0, 0);
 	}
 
@@ -279,8 +279,20 @@
 		untrack(() => {
 			if (current === lastSeenCode) return;
 			lastSeenCode = current;
-			const leanProj = projectView(hybrid, 'lean');
-			hybrid = applyViewEdit(hybrid, 'lean', leanProj, current);
+			const lp = projectView(hybrid, 'lean');
+			const curLines = current.split('\n');
+			let pref = 0;
+			while (pref < lp.lines.length && pref < curLines.length && lp.lines[pref] === curLines[pref]) pref++;
+			let oEnd = lp.lines.length;
+			let nEnd = curLines.length;
+			while (oEnd > pref && nEnd > pref && lp.lines[oEnd - 1] === curLines[nEnd - 1]) { oEnd--; nEnd--; }
+			const op = mapViewChangeToOp(hybrid, 'lean', lp, {
+				fromLine: pref,
+				toLineExclusive: oEnd,
+				replacementLines: curLines.slice(pref, nEnd),
+				fullText: current
+			});
+			if (op) hybrid = applyBlockOp(hybrid, op);
 			// A verdict applies only to the submitted text, including while waiting for Lean.
 			checker.cancel();
 			autosaver?.schedule(current);

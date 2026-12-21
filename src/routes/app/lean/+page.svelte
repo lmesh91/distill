@@ -6,20 +6,24 @@
 	import ProofContext from '$lib/components/ProofContext.svelte';
 	import ResizeHandle from '$lib/components/ResizeHandle.svelte';
 	import {
-		applyViewEdit,
-		createHybridHistory,
-		parseHybridDocument,
+		applyBlockOp,
+		createBlockHistory,
+		createUnstructuredDocument,
+		findStepNode,
+		getDeclBlocks,
+		mapViewChangeToOp,
 		projectView,
-	pushHybridHistory,
+		pushBlockHistory,
 		reconcileInspection,
-		redoHybridHistory,
-		serializeHybrid,
+		redoBlockHistory,
+		serializeBlocks,
 		setStepExpansionDetails,
 		toggleDetailExpanded,
 		toggleStepExpanded,
-		undoHybridHistory,
-		type HybridDetail,
-		type HybridHistory
+		undoBlockHistory,
+		type BlockHistory,
+		type StepNode,
+		type ViewChange
 	} from '$lib/document/hybridDocument';
 	import {
 		extractAtomsFromRichText,
@@ -136,12 +140,13 @@ open Distill Distill.English
 	let showGuide = $state(false);
 	let syncScroll = $state(true);
 
-	// Single source of truth: HybridDocument with one shared undo/redo history
-	let history = $state<HybridHistory>(
-		createHybridHistory(parseHybridDocument(SAMPLES[initialSampleKey].code))
+	// Single source of truth: BlockDocument with one shared undo/redo history
+	let history = $state<BlockHistory>(
+		createBlockHistory(createUnstructuredDocument(SAMPLES[initialSampleKey].code))
 	);
 	const hybrid = $derived(history.present);
-	const hybridSource = $derived(serializeHybrid(hybrid));
+	const declBlocks = $derived(getDeclBlocks(hybrid));
+	const hybridSource = $derived(serializeBlocks(hybrid));
 	const englishProj = $derived(projectView(hybrid, 'english'));
 	const leanProj = $derived(projectView(hybrid, 'lean'));
 
@@ -226,14 +231,14 @@ open Distill Distill.English
 		if (viewMode === 'code') {
 			if (leanViewVerified) return 'Verified';
 			if (leanViewStatus === 'checking') return 'Checking…';
-			return hybrid.declarations.length === 0 && (leanStatus === 'Done' || leanStatus === 'Ready')
+			return declBlocks.length === 0 && (leanStatus === 'Done' || leanStatus === 'Ready')
 				? 'Ready'
 				: 'Unchecked';
 		}
 		// Split mode: require BOTH hybrid and generated Lean view to verify cleanly
 		if (hybridVerified && leanViewVerified) return 'Verified';
 		if (leanStatus === 'Checking…' || leanViewStatus === 'checking') return 'Checking…';
-		return hybrid.declarations.length === 0 && (leanStatus === 'Done' || leanStatus === 'Ready')
+		return declBlocks.length === 0 && (leanStatus === 'Done' || leanStatus === 'Ready')
 			? 'Ready'
 			: 'Unchecked';
 	});
@@ -246,13 +251,12 @@ open Distill Distill.English
 		const map = new Map<number, AtomInfo[]>();
 		for (let vl = 0; vl < leanProj.owners.length; vl++) {
 			const owner = leanProj.owners[vl];
-			if (owner.declIdx === undefined) continue;
-			const decl = hybrid.declarations[owner.declIdx];
-			if (!decl) continue;
-			if (owner.kind === 'header' && decl.statementRichText) {
-				map.set(vl, extractAtomsFromRichText(decl.statementRichText));
-			} else if (owner.kind === 'step' && owner.stepIdx !== undefined) {
-				const st = decl.steps[owner.stepIdx];
+			const block = hybrid.blocks[owner.blockIdx];
+			if (!block || block.kind !== 'declaration') continue;
+			if (owner.kind === 'header' && block.statementRichText) {
+				map.set(vl, extractAtomsFromRichText(block.statementRichText));
+			} else if ((owner.kind === 'step' || owner.kind === 'remark') && owner.stepIdx !== undefined) {
+				const st = block.steps[owner.stepIdx];
 				if (st?.richText) {
 					map.set(vl, extractAtomsFromRichText(st.richText));
 				}
@@ -300,71 +304,81 @@ open Distill Distill.English
 	let lastEditAt = 0;
 
 	let lastSentHybridSource = SAMPLES[initialSampleKey].code;
+	let lastInspectedSource = '';
 	let expectedInspectVersion = 0;
 	function syncToLean(src: string) { const v = leanEditor?.sendToLean(src); if (typeof v === 'number' && v > expectedInspectVersion) expectedInspectVersion = v; }
 
 	function pushHybridAndSync(nextDoc: typeof hybrid) {
-		const nextSerialized = serializeHybrid(nextDoc);
+		const nextSerialized = serializeBlocks(nextDoc);
 		if (nextSerialized === lastSentHybridSource) {
 			return;
 		}
 		clearTimeout(deferredInspectTimer);
 		lastSentHybridSource = nextSerialized;
 		const now = Date.now();
-		// Coalesce rapid character-by-character typing (<350ms) when structure is unchanged
+		const nextDecls = getDeclBlocks(nextDoc);
+		const curDecls = getDeclBlocks(history.present);
+		// Coalesce rapid character-by-character typing (<350ms) when block & step counts are unchanged
 		if (
 			now - lastEditAt < 350 &&
 			history.past.length > 0 &&
-			nextDoc.declarations.length === history.present.declarations.length &&
-			nextDoc.declarations.every((d, i) => d.steps.length === history.present.declarations[i]?.steps.length)
+			nextDoc.blocks.length === history.present.blocks.length &&
+			nextDecls.length === curDecls.length &&
+			nextDecls.every((d, i) => d.steps.length === curDecls[i]?.steps.length)
 		) {
 			history = { ...history, present: nextDoc, future: [] };
 		} else {
-			history = pushHybridHistory(history, nextDoc);
+			history = pushBlockHistory(history, nextDoc);
 		}
 		lastEditAt = now;
-		syncToLean(serializeHybrid(history.present));
+		syncToLean(serializeBlocks(history.present));
 	}
 
-	function handleEnglishUserEdit(nextEnglishText: string) {
-		const nextDoc = applyViewEdit(hybrid, 'english', englishProj, nextEnglishText);
-		if (nextDoc === hybrid) return;
-		pushHybridAndSync(nextDoc);
+	function handleEnglishUserEdit(_nextEnglishText: string, change: ViewChange) {
+		const op = mapViewChangeToOp(hybrid, 'english', englishProj, change);
+		if (!op) return;
+		pushHybridAndSync(applyBlockOp(hybrid, op));
 	}
 
-	function handleLeanUserEdit(nextLeanText: string) {
-		const nextDoc = applyViewEdit(hybrid, 'lean', leanProj, nextLeanText);
-		if (nextDoc === hybrid) return;
-		pushHybridAndSync(nextDoc);
+	function handleLeanUserEdit(_nextLeanText: string, change: ViewChange) {
+		const op = mapViewChangeToOp(hybrid, 'lean', leanProj, change);
+		if (!op) return;
+		pushHybridAndSync(applyBlockOp(hybrid, op));
 	}
 
 	function handleUndo() {
-		const prev = undoHybridHistory(history);
+		const prev = undoBlockHistory(history);
 		if (!prev) return;
 		lastEditAt = 0;
 		history = prev;
-		lastSentHybridSource = serializeHybrid(history.present);
+		lastSentHybridSource = serializeBlocks(history.present);
 		englishEditor?.setDisplayedCode(projectView(history.present, 'english').text);
 		syncToLean(lastSentHybridSource);
 	}
 
 	function handleRedo() {
-		const next = redoHybridHistory(history);
+		const next = redoBlockHistory(history);
 		if (!next) return;
 		lastEditAt = 0;
 		history = next;
-		lastSentHybridSource = serializeHybrid(history.present);
+		lastSentHybridSource = serializeBlocks(history.present);
 		englishEditor?.setDisplayedCode(projectView(history.present, 'english').text);
 		syncToLean(lastSentHybridSource);
 	}
 
-	function mapExpandedStepsToDetails(steps: import('$lib/lean/client').InteractiveStep[], prefix: string): HybridDetail[] {
+	function mapExpandedStepsToDetails(steps: import('$lib/lean/client').InteractiveStep[], prefix: string): StepNode[] {
 		return steps.map((s, idx) => ({
 			id: s.id || `${prefix}_exp_${idx}`,
+			origin: 'generated',
 			kind: s.kind || 'detail',
-			summary: s.englishSource ?? '',
-			englishText: (s.englishSource ?? '').trim() || s.leanSource || '',
-			leanTactic: s.leanSource ?? '',
+			language: 'english',
+			status: 'verified',
+			rawLines: [],
+			indent: '  ',
+			nestingDepth: 1,
+			englishLines: [(s.englishSource ?? '').trim() || s.leanSource || ''],
+			leanLines: s.leanSource ? [s.leanSource] : null,
+			children: [],
 			hasExpansion: Boolean(s.hasExpansion),
 			expanded: false,
 			richText: s.text
@@ -373,8 +387,8 @@ open Distill Distill.English
 
 	function handleToggleExpand(stepId: string) {
 		let targetDeclName = '';
-		let targetStep: (typeof history.present.declarations)[number]['steps'][number] | undefined;
-		for (const d of history.present.declarations) {
+		let targetStep: StepNode | undefined;
+		for (const d of getDeclBlocks(history.present)) {
 			const found = d.steps.find((s) => s.id === stepId);
 			if (found) {
 				targetDeclName = d.declName;
@@ -382,7 +396,7 @@ open Distill Distill.English
 				break;
 			}
 		}
-		if (targetStep && !targetStep.expanded && targetStep.hasExpansion && targetStep.details.length === 0 && targetStep.leanStepId && leanEditor) {
+		if (targetStep && !targetStep.expanded && targetStep.hasExpansion && targetStep.children.length === 0 && targetStep.leanStepId && leanEditor) {
 			const declName = targetDeclName;
 			const leanStepId = targetStep.leanStepId;
 			void leanEditor.expandStep(declName, leanStepId).then((expandedSteps) => {
@@ -404,26 +418,16 @@ open Distill Distill.English
 
 	function handleToggleDetailExpand(stepId: string, detailId: string) {
 		let targetDeclName = '';
-		let targetDet: HybridDetail | undefined;
-		const findDet = (arr: HybridDetail[]): HybridDetail | undefined => {
-			for (const d of arr) {
-				if (d.id === detailId) return d;
-				if (d.children) {
-					const f = findDet(d.children);
-					if (f) return f;
-				}
-			}
-			return undefined;
-		};
-		for (const d of history.present.declarations) {
+		let targetDet: StepNode | undefined;
+		for (const d of getDeclBlocks(history.present)) {
 			const st = d.steps.find((s) => s.id === stepId);
 			if (st) {
 				targetDeclName = d.declName;
-				targetDet = findDet(st.details);
+				targetDet = findStepNode(st.children, detailId);
 				break;
 			}
 		}
-		if (targetDet && !targetDet.expanded && targetDet.hasExpansion && (!targetDet.children || targetDet.children.length === 0) && leanEditor) {
+		if (targetDet && !targetDet.expanded && targetDet.hasExpansion && targetDet.children.length === 0 && leanEditor) {
 			const declName = targetDeclName;
 			void leanEditor.expandStep(declName, detailId).then((expandedSteps) => {
 				if (expandedSteps.length > 0) {
@@ -486,6 +490,7 @@ open Distill Distill.English
 			return;
 		}
 		inspection = nextInspection;
+		lastInspectedSource = serializeBlocks(history.present);
 		const reconciled = reconcileInspection(history.present, nextInspection, leanDiagnostics);
 		history = { ...history, present: reconciled };
 		refreshGoalAt(cursorPos.line, cursorPos.character, true);
@@ -497,7 +502,7 @@ open Distill Distill.English
 		if (diags.length > 0 || inspection !== null) {
 			const reconciled = reconcileInspection(
 				history.present,
-				serializeHybrid(history.present) === lastSentHybridSource ? inspection : null,
+				serializeBlocks(history.present) === lastInspectedSource ? inspection : null,
 				diags
 			);
 			history = { ...history, present: reconciled };
@@ -528,14 +533,15 @@ open Distill Distill.English
 		if (!fromSample) selectedSample = 'custom';
 		lastEditAt = 0;
 		inspection = null;
+		lastInspectedSource = '';
 		goalAt = null;
 		leanDiagnostics = [];
 		leanViewStatus = 'idle';
 		leanViewDiagnostics = [];
 		lastDispatchedLeanViewText = '';
 		hoveredHybridLine = null;
-		history = createHybridHistory(parseHybridDocument(src));
-		lastSentHybridSource = serializeHybrid(history.present);
+		history = createBlockHistory(createUnstructuredDocument(src));
+		lastSentHybridSource = serializeBlocks(history.present);
 		syncToLean(lastSentHybridSource);
 	}
 
@@ -620,7 +626,7 @@ open Distill Distill.English
 		const leanText = leanProj.text;
 		const ready =
 			hybrid.structuredFromLean &&
-			hybrid.declarations.length > 0 &&
+			declBlocks.length > 0 &&
 			(leanStatus === 'Done' || leanStatus === 'Ready') &&
 			!leanText.includes('-- [translating]');
 
@@ -645,16 +651,19 @@ open Distill Distill.English
 	// Expose read-only inspection / undo hook for automated browser verification
 	onMount(() => {
 		(window as unknown as Record<string, unknown>).__distill = {
-			getHybridSource: () => serializeHybrid(history.present),
+			getHybridSource: () => serializeBlocks(history.present),
+			getBlocks: () => history.present.blocks,
 			getHybridSteps: () =>
-				history.present.declarations.flatMap((d) =>
+				getDeclBlocks(history.present).flatMap((d) =>
 					d.steps.map((s) => ({
 						id: s.id,
-						origin: s.origin,
+						origin: s.language,
+						status: s.status,
+						kind: s.kind,
 						rawLines: s.rawLines,
 						nestingDepth: s.nestingDepth,
-						unresolved: s.unresolved,
-						detailsCount: s.details.length,
+						unresolved: s.status === 'error' || s.status === 'unresolved',
+						detailsCount: s.children.filter((c) => c.origin === 'generated').length,
 						expanded: s.expanded
 					}))
 				),

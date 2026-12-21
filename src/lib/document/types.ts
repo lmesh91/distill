@@ -1,107 +1,89 @@
-import type {
-	Diagnostic,
-	DocumentInspection,
-	ImplicitDetail,
-	InteractiveDecl,
-	InteractiveStep,
-	TextPart,
-	RpcSpan
-} from '$lib/lean/client';
+import type { DocumentInspection, NotationEntry, RpcSpan, TextPart } from '$lib/lean/client';
 
 export type StepLanguage = 'english' | 'lean';
+export type StepOrigin = 'authored' | 'generated';
 
-export interface HybridDetail {
+/** Single authoritative verification status per step, taken from Lean. */
+export type StepStatus = 'verified' | 'verified_given_admitted' | 'admitted' | 'unresolved' | 'pending' | 'error';
+
+/** Unified proof step node: authored steps, remarks, sections, and generated details. */
+export interface StepNode {
 	id: string;
+	origin: StepOrigin;
 	kind: string;
-	summary: string;
-	englishText: string;
-	leanTactic: string;
-	hasExpansion?: boolean;
-	expanded?: boolean;
-	children?: HybridDetail[];
-	richText?: TextPart[];
-}
-
-export interface HybridStep {
-	id: string;
-	/** The language this step was authored in (derived from Lean syntax tree `sourceMode`). */
-	origin: StepLanguage;
-	/** Exact authored lines stored in the hybrid .lean source. */
+	language: StepLanguage;
+	status: StepStatus;
 	rawLines: string[];
-	/** Indentation prefix in the hybrid source (default "  "). */
 	indent: string;
-	/** Nesting depth from Lean's syntax/InfoTree hierarchy (`0` = top-level proof step). */
 	nestingDepth: number;
-	/** Generated English lines (populated from Lean inspect when origin === 'lean'). */
 	englishLines: string[] | null;
-	/** Generated Lean lines (populated from Lean inspect when origin === 'english').
-	 *  An empty array `[]` means the step is definitionally implicit in Lean (no tactic needed). */
 	leanLines: string[] | null;
-	/** True when the authored text failed to parse or elaborate cleanly. */
-	unresolved: boolean;
-	/** True when this step was admitted via sentence-level error recovery (`sorry -- admitted`). */
-	admitted?: boolean;
-	/** 1-based step indices of admitted hypotheses this step depends on. */
 	verifiedGivenAdmitted?: number[];
-	/** Optional error message for unresolved steps. */
 	errorMessage?: string;
-	/** Expandable detail lines generated automatically for this step (folded by default). */
-	details: HybridDetail[];
-	/** Whether the user has expanded this step's details in the Distill view. */
+	children: StepNode[];
 	expanded: boolean;
-	/** Rich text parts with hoverable atoms from Lean inspect. */
-	richText?: TextPart[];
-	/** Source spans in the hybrid .lean document (0-based lines). */
-	hybridSpan?: RpcSpan;
-	/** Step kind from Lean inspect (intro, have, close, step, gap, branch). */
-	kind?: string;
-	/** Lean-side step ID for `Distill.expandStep` RPC. */
-	leanStepId?: string;
-	/** Whether Lean reports hierarchical expansion children via `Distill.expandStep`. */
 	hasExpansion?: boolean;
+	richText?: TextPart[];
+	leanStepId?: string;
+	hybridSpan?: RpcSpan;
 }
 
-export interface HybridDecl {
+export interface PreludeBlock {
 	id: string;
+	kind: 'prelude';
+	rawLines: string[];
+}
+
+export interface ProseBlock {
+	id: string;
+	kind: 'prose';
+	lines: string[];
+	rawLeanLines?: string[];
+}
+
+export interface DeclBlock {
+	id: string;
+	kind: 'declaration';
 	declName: string;
 	title?: string;
 	role?: string;
-	headerOrigin: StepLanguage;
-	/** Exact authored header lines in the hybrid .lean source (from Lean's `headerSpan`). */
+	headerLanguage: StepLanguage;
 	rawHeaderLines: string[];
-	/** Generated English header lines (when headerOrigin === 'lean'). */
 	englishHeaderLines: string[] | null;
-	/** Generated Lean header lines (when headerOrigin === 'english'). */
 	leanHeaderLines: string[] | null;
-	/** Whether this declaration is a term-mode proof (from Lean's `isTermProof`). */
 	isTermProof: boolean;
-	/** Statement rich text (for hover atoms in header). */
+	attachedNotations?: NotationEntry[];
 	statementRichText?: TextPart[];
-	/** English lines for single-line term proofs (e.g. `theorem add_zero_eq (n : Nat) : n + 0 = n := rfl`). */
 	inlineTermEnglishLines?: string[];
 	inlineTermRichText?: TextPart[];
-	steps: HybridStep[];
-	trailingLines: string[];
+	steps: StepNode[];
 }
 
-export interface HybridDocument {
-	preambleLines: string[];
-	declarations: HybridDecl[];
-	/** True once declaration/step boundaries have been populated from Lean's `Distill.inspect` RPC. */
+export interface RemarkBlock {
+	id: string;
+	kind: 'remark';
+	rawLines: string[];
+	indent: string;
+}
+
+export type DocBlock = PreludeBlock | ProseBlock | DeclBlock | RemarkBlock;
+
+export interface BlockDocument {
+	blocks: DocBlock[];
 	structuredFromLean: boolean;
 }
 
 export interface ViewLineOwner {
-	kind: 'preamble' | 'header' | 'step' | 'detail' | 'trailing';
-	declIdx?: number;
+	kind: 'prelude' | 'prose' | 'header' | 'step' | 'remark' | 'detail';
+	blockId: string;
+	blockIdx: number;
+	lineOffset: number;
 	stepIdx?: number;
-	detailIdx?: number;
+	stepId?: string;
 	detailId?: string;
 	detailDepth?: number;
-	/** 0-based line index in the serialized hybrid .lean document. */
+	detailKind?: string;
 	hybridLine: number;
-	/** Exact step ID when kind === 'step' or 'detail'. */
-	stepId?: string;
 }
 
 export interface ProjectedView {
@@ -109,22 +91,41 @@ export interface ProjectedView {
 	text: string;
 	lines: string[];
 	owners: ViewLineOwner[];
-	/** Map from 0-based view line -> 0-based hybrid line. */
 	viewToHybridLine: number[];
-	/** Map from 0-based hybrid line -> 0-based view line(s). */
 	hybridToViewLines: Map<number, number[]>;
 }
 
-export interface HybridHistory {
-	past: HybridDocument[];
-	present: HybridDocument;
-	future: HybridDocument[];
+/** Exact line-range change reported by CodeMirror (no full-document diffing). */
+export interface ViewChange {
+	fromLine: number;
+	toLineExclusive: number;
+	replacementLines: string[];
+	fullText: string;
+	oldLineCount?: number;
 }
 
-let nextStepUid = 1;
-export function makeStepId(prefix = 's'): string {
-	return `${prefix}_${nextStepUid++}`;
+/** Typed block-level edit operations. Each touches only its target block. */
+export type BlockOp =
+	| { op: 'replace_prose'; blockId: string; lines: string[] }
+	| { op: 'replace_prelude'; blockId: string; rawLines: string[] }
+	| { op: 'replace_decl_header'; blockId: string; language: StepLanguage; rawHeaderLines: string[] }
+	| { op: 'replace_steps'; blockId: string; startIdx: number; deleteCount: number; steps: StepNode[]; trailingPrelude?: string[] }
+	| { op: 'insert_steps'; blockId: string; index: number; steps: StepNode[] }
+	| { op: 'delete_steps'; blockId: string; startIdx: number; deleteCount: number }
+	| { op: 'replace_remark'; blockId: string; stepId: string; rawLines: string[] }
+	| { op: 'promote_detail'; blockId: string; stepId: string; lines: string[] }
+	| { op: 'insert_block'; index: number; block: DocBlock }
+	| { op: 'delete_block'; blockId: string }
+	| { op: 'replace_unstructured'; rawLines: string[] };
+
+export interface BlockHistory {
+	past: BlockDocument[];
+	present: BlockDocument;
+	future: BlockDocument[];
 }
+
+let nextUid = 1;
+export const makeBlockId = (prefix = 'b'): string => `${prefix}_${nextUid++}`;
 
 export function leadingWhitespace(line: string): string {
 	let i = 0;
@@ -132,73 +133,83 @@ export function leadingWhitespace(line: string): string {
 	return line.slice(0, i);
 }
 
-/** Deep-clone a HybridDocument so undo snapshots are completely immutable. */
-export function cloneHybrid(doc: HybridDocument): HybridDocument {
+export const getDeclBlocks = (doc: BlockDocument): DeclBlock[] =>
+	doc.blocks.filter((b): b is DeclBlock => b.kind === 'declaration');
+
+export const cloneStepNode = (s: StepNode): StepNode => ({
+	...s,
+	rawLines: [...s.rawLines],
+	englishLines: s.englishLines ? [...s.englishLines] : null,
+	leanLines: s.leanLines ? [...s.leanLines] : null,
+	verifiedGivenAdmitted: s.verifiedGivenAdmitted ? [...s.verifiedGivenAdmitted] : undefined,
+	children: s.children.map(cloneStepNode),
+	richText: s.richText ? [...s.richText] : undefined,
+	hybridSpan: s.hybridSpan ? { ...s.hybridSpan } : undefined
+});
+
+export function cloneBlock(b: DocBlock): DocBlock {
+	if (b.kind === 'prelude' || b.kind === 'remark') return { ...b, rawLines: [...b.rawLines] };
+	if (b.kind === 'prose') return { ...b, lines: [...b.lines], rawLeanLines: b.rawLeanLines ? [...b.rawLeanLines] : undefined };
 	return {
-		preambleLines: [...doc.preambleLines],
-		structuredFromLean: doc.structuredFromLean,
-		declarations: doc.declarations.map((d) => ({
-			...d,
-			rawHeaderLines: [...d.rawHeaderLines],
-			englishHeaderLines: d.englishHeaderLines ? [...d.englishHeaderLines] : null,
-			leanHeaderLines: d.leanHeaderLines ? [...d.leanHeaderLines] : null,
-			statementRichText: d.statementRichText ? [...d.statementRichText] : undefined,
-			inlineTermEnglishLines: d.inlineTermEnglishLines ? [...d.inlineTermEnglishLines] : undefined,
-			inlineTermRichText: d.inlineTermRichText ? [...d.inlineTermRichText] : undefined,
-			steps: d.steps.map((s) => ({
-				...s,
-				rawLines: [...s.rawLines],
-				englishLines: s.englishLines ? [...s.englishLines] : null,
-				leanLines: s.leanLines ? [...s.leanLines] : null,
-				details: s.details.map((det) => ({ ...det })),
-				richText: s.richText ? [...s.richText] : undefined,
-				verifiedGivenAdmitted: s.verifiedGivenAdmitted ? [...s.verifiedGivenAdmitted] : undefined,
-				hybridSpan: s.hybridSpan ? { ...s.hybridSpan } : undefined
-			})),
-			trailingLines: [...d.trailingLines]
-		}))
+		...b,
+		rawHeaderLines: [...b.rawHeaderLines],
+		englishHeaderLines: b.englishHeaderLines ? [...b.englishHeaderLines] : null,
+		leanHeaderLines: b.leanHeaderLines ? [...b.leanHeaderLines] : null,
+		attachedNotations: b.attachedNotations?.map((n) => ({ ...n })),
+		statementRichText: b.statementRichText ? [...b.statementRichText] : undefined,
+		inlineTermEnglishLines: b.inlineTermEnglishLines ? [...b.inlineTermEnglishLines] : undefined,
+		inlineTermRichText: b.inlineTermRichText ? [...b.inlineTermRichText] : undefined,
+		steps: b.steps.map(cloneStepNode)
 	};
 }
 
-export function createHybridHistory(initial: HybridDocument): HybridHistory {
-	return { past: [], present: cloneHybrid(initial), future: [] };
-}
+export const cloneBlockDocument = (doc: BlockDocument): BlockDocument => ({
+	structuredFromLean: doc.structuredFromLean,
+	blocks: doc.blocks.map(cloneBlock)
+});
 
-export function pushHybridHistory(history: HybridHistory, next: HybridDocument): HybridHistory {
-	const past = [...history.past, cloneHybrid(history.present)];
+export const createBlockHistory = (initial: BlockDocument): BlockHistory => ({
+	past: [],
+	present: cloneBlockDocument(initial),
+	future: []
+});
+
+export function pushBlockHistory(history: BlockHistory, next: BlockDocument): BlockHistory {
+	const past = [...history.past, cloneBlockDocument(history.present)];
 	if (past.length > 200) past.shift();
-	return { past, present: cloneHybrid(next), future: [] };
+	return { past, present: cloneBlockDocument(next), future: [] };
 }
 
-export function undoHybridHistory(history: HybridHistory): HybridHistory | null {
+export function undoBlockHistory(history: BlockHistory): BlockHistory | null {
 	if (history.past.length === 0) return null;
-	const previous = history.past[history.past.length - 1];
 	return {
 		past: history.past.slice(0, -1),
-		present: cloneHybrid(previous),
-		future: [cloneHybrid(history.present), ...history.future]
+		present: cloneBlockDocument(history.past[history.past.length - 1]),
+		future: [cloneBlockDocument(history.present), ...history.future]
 	};
 }
 
-export function redoHybridHistory(history: HybridHistory): HybridHistory | null {
+export function redoBlockHistory(history: BlockHistory): BlockHistory | null {
 	if (history.future.length === 0) return null;
-	const next = history.future[0];
 	return {
-		past: [...history.past, cloneHybrid(history.present)],
-		present: cloneHybrid(next),
+		past: [...history.past, cloneBlockDocument(history.present)],
+		present: cloneBlockDocument(history.future[0]),
 		future: history.future.slice(1)
 	};
 }
 
-/**
- * Create an initial `HybridDocument` from raw source text before Lean's `Distill.inspect` RPC
- * has returned. Zero regex parsing: declaration boundaries, step boundaries, nesting, and
- * step languages are populated authoritatively by `reconcileInspection` from Lean's syntax tree.
- */
-export function parseHybridDocument(source: string): HybridDocument {
-	return {
-		preambleLines: source.split('\n'),
-		declarations: [],
-		structuredFromLean: false
-	};
+export function findStepNode(nodes: StepNode[], id: string): StepNode | undefined {
+	for (const n of nodes) {
+		if (n.id === id) return n;
+		const found = findStepNode(n.children, id);
+		if (found) return found;
+	}
+	return undefined;
 }
+
+export const createUnstructuredDocument = (source: string): BlockDocument => ({
+	structuredFromLean: false,
+	blocks: [{ id: makeBlockId('pre'), kind: 'prelude', rawLines: source.split('\n') }]
+});
+
+export type { DocumentInspection };

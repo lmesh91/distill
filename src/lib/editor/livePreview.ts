@@ -13,7 +13,7 @@ import katex from 'katex';
 import { findMathSpans, getMathSpansForLine, unicodeToLatex, getNotationRegistryVersion } from './notationRegistry.ts';
 export { findMathSpans, unicodeToLatex };
 import type { AtomInfo, TextPart } from '$lib/lean/client';
-import { isTopLevelProseLine } from '../document/hybridDocument';
+import { findStepNode, type BlockDocument, type ProjectedView } from '../document/types.ts';
 
 /**
  * Obsidian-style Live Preview extension for Distill's English Document editor:
@@ -41,13 +41,16 @@ export interface StepMeta {
 
 export type LineRole =
 	| { kind: 'preamble' }
-	| { kind: 'callout_header'; title: string; role?: string }
+	| { kind: 'prose' }
+	| { kind: 'remark' }
+	| { kind: 'callout_header'; title: string; role?: string; defBody?: string }
 	| { kind: 'callout_body'; isDef?: boolean }
+	| { kind: 'notation_line'; symbol: string; latex?: string; isDef?: boolean }
 	| { kind: 'lean_header' }
 	| { kind: 'proof_divider' }
 	| { kind: 'step_english' }
 	| { kind: 'step_lean' }
-	| { kind: 'detail'; stepId?: string; detailId?: string; depth?: number; hasExpansion?: boolean; expanded?: boolean }
+	| { kind: 'detail'; stepId?: string; detailId?: string; depth?: number; hasExpansion?: boolean; expanded?: boolean; isUnavailable?: boolean }
 	| { kind: 'unresolved' };
 
 export interface LivePreviewMeta {
@@ -426,6 +429,44 @@ function addInlineMath(
 	}
 }
 
+function renderProseLineDecorations(
+	builder: RangeSetBuilder<Decoration>,
+	view: EditorView,
+	line: { from: number; to: number; text: string },
+	hlClass: string
+) {
+	const text = line.text;
+	const hMatch = text.match(/^(#{1,3})\s+/);
+	const cls = hMatch ? `cm-distill-prose-h${hMatch[1].length}` : 'cm-distill-prose-body';
+	builder.add(line.from, line.from, Decoration.line({ class: `${cls}${hlClass}` }));
+	if (cursorInRange(view, line.from, line.to)) return;
+	const decos: Array<{ from: number; to: number; deco: Decoration }> = [];
+	let scanStart = 0;
+	if (hMatch) {
+		decos.push({ from: line.from, to: line.from + hMatch[0].length, deco: Decoration.replace({}) });
+		scanStart = hMatch[0].length;
+	}
+	const sub = text.slice(scanStart);
+	const mdRe = /\$([^$\n]+)\$|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*/g;
+	let m: RegExpExecArray | null;
+	while ((m = mdRe.exec(sub)) !== null) {
+		const f = line.from + scanStart + m.index;
+		const t = f + m[0].length;
+		if (m[1]) decos.push({ from: f, to: t, deco: Decoration.replace({ widget: new KaTeXInlineWidget(m[0], m[1].trim()) }) });
+		else if (m[2]) {
+			decos.push({ from: f, to: f + 2, deco: Decoration.replace({}) });
+			decos.push({ from: f + 2, to: t - 2, deco: Decoration.mark({ class: 'cm-distill-prose-bold' }) });
+			decos.push({ from: t - 2, to: t, deco: Decoration.replace({}) });
+		} else if (m[3]) {
+			decos.push({ from: f, to: f + 1, deco: Decoration.replace({}) });
+			decos.push({ from: f + 1, to: t - 1, deco: Decoration.mark({ class: 'cm-distill-prose-italic' }) });
+			decos.push({ from: t - 1, to: t, deco: Decoration.replace({}) });
+		}
+	}
+	decos.sort((a, b) => a.from - b.from || a.to - b.to);
+	for (const d of decos) builder.add(d.from, d.to, d.deco);
+}
+
 function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 	const builder = new RangeSetBuilder<Decoration>();
 	const doc = view.state.doc;
@@ -442,40 +483,7 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 		const stepMeta = meta.lineSteps.get(zeroLine);
 		if (trimmed === '') continue;
 		if (!role) {
-			if (isTopLevelProseLine(text)) {
-				const hMatch = text.match(/^(#{1,3})\s+/);
-				const cls = hMatch ? `cm-distill-prose-h${hMatch[1].length}` : 'cm-distill-prose-body';
-				builder.add(line.from, line.from, Decoration.line({ class: `${cls}${hlClass}` }));
-				if (!cursorInRange(view, line.from, line.to)) {
-					const decos: Array<{ from: number; to: number; deco: Decoration }> = [];
-					let scanStart = 0;
-					if (hMatch) {
-						decos.push({ from: line.from, to: line.from + hMatch[0].length, deco: Decoration.replace({}) });
-						scanStart = hMatch[0].length;
-					}
-					const sub = text.slice(scanStart);
-					const mdRe = /\$([^$\n]+)\$|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*/g;
-					let m: RegExpExecArray | null;
-					while ((m = mdRe.exec(sub)) !== null) {
-						const f = line.from + scanStart + m.index;
-						const t = f + m[0].length;
-						if (m[1]) decos.push({ from: f, to: t, deco: Decoration.replace({ widget: new KaTeXInlineWidget(m[0], m[1].trim()) }) });
-						else if (m[2]) {
-							decos.push({ from: f, to: f + 2, deco: Decoration.replace({}) });
-							decos.push({ from: f + 2, to: t - 2, deco: Decoration.mark({ class: 'cm-distill-prose-bold' }) });
-							decos.push({ from: t - 2, to: t, deco: Decoration.replace({}) });
-						} else if (m[3]) {
-							decos.push({ from: f, to: f + 1, deco: Decoration.replace({}) });
-							decos.push({ from: f + 1, to: t - 1, deco: Decoration.mark({ class: 'cm-distill-prose-italic' }) });
-							decos.push({ from: t - 1, to: t, deco: Decoration.replace({}) });
-						}
-					}
-					decos.sort((a, b) => a.from - b.from || a.to - b.to);
-					for (const d of decos) builder.add(d.from, d.to, d.deco);
-				}
-			} else {
-				builder.add(line.from, line.from, Decoration.line({ class: `cm-distill-preamble-comment${hlClass}` }));
-			}
+			builder.add(line.from, line.from, Decoration.line({ class: `cm-distill-preamble-comment${hlClass}` }));
 			continue;
 		}
 		const hybridLine1 =
@@ -483,32 +491,43 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 				? meta.viewToHybridLine[zeroLine] + 1
 				: line.number;
 		switch (role.kind) {
+			case 'prose':
+				renderProseLineDecorations(builder, view, line, hlClass);
+				break;
+			case 'remark':
+				builder.add(line.from, line.from, Decoration.line({ class: `cm-distill-remark-line${hlClass}` }));
+				addInlineMath(builder, view, line, line.from, hybridLine1, stepMeta?.richText ?? meta.lineRichText?.get(zeroLine), stepMeta?.atoms);
+				break;
 			case 'callout_header': {
 				const isDef = roleLabel(role.role).isDef;
 				const hdrCls = isDef ? 'cm-distill-def-header' : 'cm-distill-callout-header';
 				builder.add(line.from, line.from, Decoration.line({ class: `${hdrCls}${hlClass}` }));
 				if (!cursorInRange(view, line.from, line.to)) {
-					const defBody = isDef ? (trimmed.match(/^(?:distill\s+)?(?:def|inductive|structure)\s+\S+\s+(.+)$/)?.[1]?.trim() || undefined) : undefined;
-					builder.add(line.from, line.to, Decoration.replace({ widget: new TheoremHeaderWidget(role.title, role.role, defBody) }));
+					builder.add(line.from, line.to, Decoration.replace({ widget: new TheoremHeaderWidget(role.title, role.role, role.defBody) }));
 				} else {
 					builder.add(line.from, line.from, Decoration.widget({ widget: new RoleBadgeWidget(role.role), side: -1 }));
+				}
+				break;
+			}
+			case 'notation_line': {
+				const bodyCls = role.isDef ? 'cm-distill-def-body' : 'cm-distill-callout-body';
+				builder.add(line.from, line.from, Decoration.line({ class: `${bodyCls}${hlClass}` }));
+				if (!cursorInRange(view, line.from, line.to)) {
+					const indentLen = text.length - text.trimStart().length;
+					builder.add(
+						line.from + indentLen,
+						line.to,
+						Decoration.replace({ widget: new NotationLineWidget(role.symbol, role.latex) })
+					);
+				} else {
+					addInlineMath(builder, view, line, line.from, hybridLine1, meta.lineRichText?.get(zeroLine), meta.statementAtoms.get(zeroLine));
 				}
 				break;
 			}
 			case 'callout_body': {
 				const bodyCls = role.isDef ? 'cm-distill-def-body' : 'cm-distill-callout-body';
 				builder.add(line.from, line.from, Decoration.line({ class: `${bodyCls}${hlClass}` }));
-				const notMatch = trimmed.match(/^(?:(?:prefix|postfix)\s+)?(?:notation|symbol)\s+"([^"]+)"(?:.*?\bin\s+LaTeX\s+"([^"]+)")?/);
-				if (notMatch && !cursorInRange(view, line.from, line.to)) {
-					const indentLen = text.length - text.trimStart().length;
-					builder.add(
-						line.from + indentLen,
-						line.to,
-						Decoration.replace({ widget: new NotationLineWidget(notMatch[1], notMatch[2]?.replace(/\\\\/g, '\\')) })
-					);
-				} else {
-					addInlineMath(builder, view, line, line.from, hybridLine1, meta.lineRichText?.get(zeroLine), meta.statementAtoms.get(zeroLine));
-				}
+				addInlineMath(builder, view, line, line.from, hybridLine1, meta.lineRichText?.get(zeroLine), meta.statementAtoms.get(zeroLine));
 				break;
 			}
 			case 'proof_divider':
@@ -525,13 +544,11 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 				break;
 			case 'detail': {
 				const indentLen = text.length - text.trimStart().length;
-				const tagEndIdx = text.indexOf(']', indentLen);
-				const isUnavail = tagEndIdx >= 0 && text.slice(indentLen, tagEndIdx + 1).includes('explanation unavailable');
+				const isUnavail = Boolean(role.isUnavailable);
 				const depthCls = (role.depth ?? 1) > 1 ? ' cm-distill-implicit-detail-nested' : '';
 				const detailCls = (isUnavail ? 'cm-distill-implicit-detail cm-distill-implicit-detail-unavail' : 'cm-distill-implicit-detail') + depthCls;
 				builder.add(line.from, line.from, Decoration.line({ class: `${detailCls}${hlClass}` }));
 				const prefixStart = line.from + indentLen;
-				const prefixEnd = tagEndIdx >= 0 ? line.from + tagEndIdx + 1 : prefixStart;
 				if (role.hasExpansion && role.stepId && role.detailId) {
 					const sid = role.stepId;
 					const did = role.detailId;
@@ -544,19 +561,18 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 						})
 					);
 				}
-				if (prefixEnd > prefixStart && !cursorInRange(view, prefixStart, prefixEnd)) {
-					builder.add(prefixStart, prefixEnd, Decoration.replace({ widget: new DetailPrefixWidget(isUnavail) }));
-				}
-				if (!isUnavail) addInlineMath(builder, view, line, prefixEnd, undefined, meta.lineRichText?.get(zeroLine), meta.statementAtoms.get(zeroLine));
+				builder.add(
+					prefixStart,
+					prefixStart,
+					Decoration.widget({ widget: new DetailPrefixWidget(isUnavail), side: -1 })
+				);
+				if (!isUnavail) addInlineMath(builder, view, line, prefixStart, undefined, meta.lineRichText?.get(zeroLine), meta.statementAtoms.get(zeroLine));
 				break;
 			}
 			case 'step_english':
 			case 'step_lean': {
 				const isComment = trimmed.startsWith('--');
-				const isRemark = /^(?:Remark|Note):/.test(trimmed);
-				const baseCls = isRemark
-					? 'cm-distill-remark-line'
-					: isComment
+				const baseCls = isComment
 					? 'cm-distill-preamble-comment'
 					: role.kind === 'step_english'
 						? 'cm-distill-step-english'
@@ -593,87 +609,30 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 	return builder.finish();
 }
 
-/** Build structured `LivePreviewMeta` directly from a `HybridDocument` and its projected view. */
-function deriveReadableTitle(
-	decl: { declName?: string; title?: string; role?: string },
-	rawLine: string
-): string {
+function readableDeclTitle(decl: { declName?: string; title?: string }): string {
 	if (decl.title && decl.title.trim().length > 0) return decl.title.trim();
 	if (decl.declName && decl.declName !== '_example') {
 		const shortName = decl.declName.split('.').pop() ?? decl.declName;
-		return shortName.replace(/_/g, ' ');
+		return shortName.split('_').join(' ');
 	}
-	const stripped = rawLine
-		.trim()
-		.replace(/^(?:distill\s+)?(?:theorem|lemma|example|def|inductive|structure)\s+/i, '')
-		.replace(/\s*(?:\(|\{|:|\bwhere\b).*$/, '')
-		.trim();
-	return stripped ? stripped.replace(/_/g, ' ') : 'Untitled';
+	return 'Untitled';
 }
 
-function inferDeclRole(decl: { role?: string }, rawLine: string): string {
-	if (decl.role) return decl.role;
-	const m = rawLine.trim().match(/^(?:distill\s+)?(theorem|lemma|example|def|inductive|structure)\b/i);
-	if (!m) return 'theorem';
-	const kw = m[1].toLowerCase();
-	return kw === 'def' ? 'definition' : kw;
-}
-
-type DetailNodeLike = {
-	id: string;
-	hasExpansion?: boolean;
-	expanded?: boolean;
-	children?: DetailNodeLike[];
-	richText?: TextPart[];
-};
-
-function findDetailNode(details: DetailNodeLike[], detailId: string): DetailNodeLike | undefined {
-	for (const d of details) {
-		if (d.id === detailId) return d;
-		if (d.children) {
-			const found = findDetailNode(d.children, detailId);
-			if (found) return found;
-		}
+function extractDefInlineBody(line: string): string | undefined {
+	const parts = line.trim().split(' ').filter((p) => p.length > 0);
+	let i = 0;
+	if (parts[i] === 'distill') i++;
+	if (parts[i] === 'def' || parts[i] === 'inductive' || parts[i] === 'structure') {
+		i += 2;
+		if (i < parts.length) return parts.slice(i).join(' ');
 	}
 	return undefined;
 }
 
+/** Build structured `LivePreviewMeta` directly from a `BlockDocument` and its projected view. */
 export function buildPreviewMeta(
-	hybrid: {
-		declarations: Array<{
-			declName?: string;
-			title?: string;
-			role?: string;
-			headerOrigin?: string;
-			englishHeaderLines?: string[] | null;
-			statementRichText?: TextPart[];
-			steps: Array<{
-				id: string;
-				origin: string;
-				englishLines?: string[] | null;
-				details: DetailNodeLike[];
-				expanded: boolean;
-				hasExpansion?: boolean;
-				unresolved: boolean;
-				admitted?: boolean;
-				verifiedGivenAdmitted?: number[];
-				errorMessage?: string;
-				richText?: TextPart[];
-			}>;
-		}>;
-	},
-	proj: {
-		text: string;
-		viewToHybridLine?: number[];
-		owners: Array<{
-			kind: string;
-			declIdx?: number;
-			stepIdx?: number;
-			stepId?: string;
-			detailId?: string;
-			detailDepth?: number;
-		}>;
-	},
+	doc: BlockDocument,
+	proj: ProjectedView,
 	onToggleExpand?: (stepId: string) => void,
 	onToggleDetailExpand?: (stepId: string, detailId: string) => void,
 	onResolveAtom?: (atom: AtomInfo) => Promise<AtomInfo | null>
@@ -682,26 +641,31 @@ export function buildPreviewMeta(
 	const lineSteps = new Map<number, StepMeta>();
 	const statementAtoms = new Map<number, AtomInfo[]>();
 	const lineRichText = new Map<number, TextPart[]>();
-	const lines = proj.text.split('\n');
+	const lines = proj.lines;
 
 	for (let vl = 0; vl < proj.owners.length; vl++) {
 		const owner = proj.owners[vl];
 		const text = lines[vl] ?? '';
-		if (owner.kind === 'preamble') {
-			const t = text.trim();
-			if (!t || t.startsWith('import ') || t.startsWith('open ') || t.startsWith('--') || t.startsWith('/-')) {
-				lineRoles.set(vl, { kind: 'preamble' });
-			}
+		if (owner.kind === 'prose') {
+			lineRoles.set(vl, { kind: 'prose' });
 			continue;
 		}
-		if (owner.kind === 'proof_divider') {
-			lineRoles.set(vl, { kind: 'proof_divider' });
+		if (owner.kind === 'prelude') {
+			lineRoles.set(vl, { kind: 'preamble' });
 			continue;
 		}
+		const block = doc.blocks[owner.blockIdx];
+		if (!block) continue;
+		if (block.kind === 'remark') {
+			lineRoles.set(vl, { kind: 'remark' });
+			continue;
+		}
+		if (block.kind !== 'declaration') continue;
+		const decl = block;
+
 		if (owner.kind === 'detail') {
-			const decl = owner.declIdx !== undefined ? hybrid.declarations[owner.declIdx] : undefined;
-			const st = decl && owner.stepIdx !== undefined ? decl.steps[owner.stepIdx] : undefined;
-			const detNode = st && owner.detailId ? findDetailNode(st.details, owner.detailId) : undefined;
+			const st = owner.stepIdx !== undefined ? decl.steps[owner.stepIdx] : undefined;
+			const detNode = st && owner.detailId ? findStepNode(st.children, owner.detailId) : undefined;
 			if (detNode?.richText) {
 				statementAtoms.set(vl, extractAtomsFromRichText(detNode.richText));
 				lineRichText.set(vl, detNode.richText);
@@ -712,54 +676,78 @@ export function buildPreviewMeta(
 				detailId: owner.detailId,
 				depth: owner.detailDepth ?? 1,
 				hasExpansion: Boolean(detNode?.hasExpansion || (detNode?.children && detNode.children.length > 0)),
-				expanded: Boolean(detNode?.expanded)
+				expanded: Boolean(detNode?.expanded),
+				isUnavailable: owner.detailKind === 'explanation_unavailable'
 			});
 			continue;
 		}
-		if (owner.declIdx === undefined) continue;
-		const decl = hybrid.declarations[owner.declIdx];
-		if (!decl) continue;
+
 		if (owner.kind === 'header') {
 			if (decl.statementRichText) {
 				statementAtoms.set(vl, extractAtomsFromRichText(decl.statementRichText));
 				lineRichText.set(vl, decl.statementRichText);
 			}
-			const isFirstHeaderLine = vl === 0 || proj.owners[vl - 1]?.kind !== 'header' || proj.owners[vl - 1]?.declIdx !== owner.declIdx;
-			if (decl.headerOrigin === 'english' || Boolean(decl.englishHeaderLines?.length)) {
-				const dRole = inferDeclRole(decl, isFirstHeaderLine ? text : lines[vl - 1] ?? text);
+			const isFirstHeaderLine =
+				vl === 0 || proj.owners[vl - 1]?.kind !== 'header' || proj.owners[vl - 1]?.blockId !== owner.blockId;
+			if (decl.headerLanguage === 'english' || Boolean(decl.englishHeaderLines?.length)) {
+				const dRole = decl.role ?? 'theorem';
 				const isDef = roleLabel(dRole).isDef;
-				lineRoles.set(
-					vl,
-					text.trim() === 'proof'
-						? { kind: 'proof_divider' }
-						: isFirstHeaderLine
-							? { kind: 'callout_header', title: deriveReadableTitle(decl, text), role: dRole }
-							: { kind: 'callout_body', isDef }
-				);
+				if (text.trim() === 'proof') {
+					lineRoles.set(vl, { kind: 'proof_divider' });
+				} else if (isFirstHeaderLine) {
+					lineRoles.set(vl, {
+						kind: 'callout_header',
+						title: readableDeclTitle(decl),
+						role: dRole,
+						defBody: isDef ? extractDefInlineBody(text) : undefined
+					});
+				} else {
+					const matchedNot = decl.attachedNotations?.find((n) => text.includes(`"${n.symbol}"`));
+					if (matchedNot) {
+						lineRoles.set(vl, { kind: 'notation_line', symbol: matchedNot.symbol, latex: matchedNot.latex, isDef });
+					} else {
+						lineRoles.set(vl, { kind: 'callout_body', isDef });
+					}
+				}
 			} else {
 				lineRoles.set(vl, { kind: 'lean_header' });
 			}
-		} else if (owner.kind === 'step' && owner.stepIdx !== undefined) {
+			continue;
+		}
+
+		if ((owner.kind === 'step' || owner.kind === 'remark') && owner.stepIdx !== undefined) {
 			const st = decl.steps[owner.stepIdx];
 			if (!st) continue;
 			const isFirstLine = vl === 0 || proj.owners[vl - 1].stepId !== st.id;
+			const generatedDetails = st.children.filter((c) => c.origin === 'generated');
 			lineSteps.set(vl, {
 				stepId: st.id,
-				hasDetails: isFirstLine && (st.details.length > 0 || Boolean(st.hasExpansion)),
-				detailCount: Math.max(st.details.length, st.hasExpansion ? 1 : 0),
+				hasDetails: isFirstLine && (generatedDetails.length > 0 || Boolean(st.hasExpansion)),
+				detailCount: Math.max(generatedDetails.length, st.hasExpansion ? 1 : 0),
 				expanded: st.expanded,
-				unresolved: st.unresolved,
-				admitted: Boolean(st.admitted),
+				unresolved: st.status === 'error' || st.status === 'unresolved',
+				admitted: st.status === 'admitted',
 				verifiedGivenAdmitted: st.verifiedGivenAdmitted,
 				errorMessage: st.errorMessage,
 				atoms: extractAtomsFromRichText(st.richText),
 				richText: st.richText
 			});
-			if (text.trimStart().startsWith('⋯ [unresolved]')) {
+			if (owner.kind === 'remark') {
+				lineRoles.set(vl, { kind: 'remark' });
+			} else if (text.trimStart().startsWith('⋯ [unresolved]')) {
 				lineRoles.set(vl, { kind: 'unresolved' });
 			} else {
-				lineRoles.set(vl, { kind: st.origin === 'english' || Boolean(st.englishLines?.length) ? 'step_english' : 'step_lean' });
+				lineRoles.set(vl, {
+					kind: st.language === 'english' || Boolean(st.englishLines?.length) ? 'step_english' : 'step_lean'
+				});
 			}
+		} else if (owner.kind === 'step' && decl.inlineTermEnglishLines?.length) {
+			// Inline term-proof English summary
+			if (decl.inlineTermRichText) {
+				statementAtoms.set(vl, extractAtomsFromRichText(decl.inlineTermRichText));
+				lineRichText.set(vl, decl.inlineTermRichText);
+			}
+			lineRoles.set(vl, { kind: 'step_english' });
 		}
 	}
 

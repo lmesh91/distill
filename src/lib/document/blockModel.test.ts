@@ -1,0 +1,368 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+	applyBlockOp,
+	createBlockHistory,
+	getDeclBlocks,
+	mapViewChangeToOp,
+	parseProseBlock,
+	projectView,
+	pushBlockHistory,
+	redoBlockHistory,
+	serializeBlocks,
+	serializeProseBlock,
+	toggleStepExpanded,
+	undoBlockHistory,
+	type BlockDocument
+} from './hybridDocument.ts';
+
+function mulberry32(seed: number): () => number {
+	let a = seed >>> 0;
+	return () => {
+		a |= 0;
+		a = (a + 0x6d2b79f5) | 0;
+		let t = Math.imul(a ^ (a >>> 15), 1 | a);
+		t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+	};
+}
+
+test('Property test: prose serialize -> parse is exact identity across 250 adversarial inputs', () => {
+	const rng = mulberry32(0xdecafbad);
+	const tokens = [
+		'-/',
+		'/-',
+		'/-!',
+		'/-/',
+		'-/-',
+		'~',
+		'~~',
+		'/~-',
+		'-~/',
+		'$A \\cap B$',
+		'$$x^2 + y^2 = z^2$$',
+		'`code`',
+		'```lean',
+		'theorem foo (x : Nat) : x = x := by',
+		'import Distill',
+		'open Distill.English',
+		'def bar := 1',
+		'proof',
+		'where',
+		'end',
+		'distill theorem demo',
+		'-- comment',
+		'',
+		'   ',
+		'  indented line',
+		'\ttabbed line',
+		'# Heading 1',
+		'## Heading 2',
+		'**bold** and *italic*',
+		'trailing spaces   ',
+		'plain text'
+	];
+
+	const fixedCases: string[][] = [
+		['# Simple heading'],
+		['Contains -/ and /- and /-! and ~ and ~~ and /~- and -~/'],
+		['theorem at start', 'import Distill', 'def x := 1', '', '  indented $a + b$ with `ticks`'],
+		['', 'leading blank and trailing blank', ''],
+		['  leading space on single line'],
+		['trailing space on single line  '],
+		['-/-/-/-'],
+		['/-/-/-!'],
+		['~~~/-~~~-/~~~']
+	];
+
+	for (const lines of fixedCases) {
+		const serialized = serializeProseBlock(lines);
+		const parsed = parseProseBlock(serialized);
+		assert.deepEqual(parsed, lines, `fixed case round-trip failed for ${JSON.stringify(lines)} -> ${JSON.stringify(serialized)}`);
+	}
+
+	for (let iter = 0; iter < 250; iter++) {
+		const lineCount = 1 + Math.floor(rng() * 8);
+		const lines: string[] = [];
+		for (let li = 0; li < lineCount; li++) {
+			const r = rng();
+			if (r < 0.18) {
+				lines.push('');
+				continue;
+			}
+			const indent = r < 0.35 ? '  ' : r < 0.45 ? '\t' : '';
+			const partsCount = 1 + Math.floor(rng() * 4);
+			const parts: string[] = [];
+			for (let pi = 0; pi < partsCount; pi++) {
+				parts.push(tokens[Math.floor(rng() * tokens.length)]);
+			}
+			lines.push(indent + parts.join(' '));
+		}
+		const serialized = serializeProseBlock(lines);
+		// Verify serialized Lean doc-comment is balanced and never leaks an unescaped closing `-/` inside
+		assert.ok(serialized[0].startsWith('/-!'), `must open with /-!: ${JSON.stringify(serialized)}`);
+		assert.ok(serialized[serialized.length - 1].endsWith('-/'), `must close with -/: ${JSON.stringify(serialized)}`);
+		const parsed = parseProseBlock(serialized);
+		assert.deepEqual(parsed, lines, `iter ${iter} round-trip failed for ${JSON.stringify(lines)} -> ${JSON.stringify(serialized)}`);
+	}
+});
+
+function makeMultiBlockDoc(): BlockDocument {
+	return {
+		structuredFromLean: true,
+		blocks: [
+			{ id: 'pre_0', kind: 'prelude', rawLines: ['import Distill', 'open Distill Distill.English', ''] },
+			{
+				id: 'prose_0',
+				kind: 'prose',
+				lines: ['# Section 1', 'We study $A \\cap B$.'],
+				rawLeanLines: ['/-!', '# Section 1', 'We study $A \\cap B$.', '-/']
+			},
+			{ id: 'pre_1', kind: 'prelude', rawLines: [''] },
+			{
+				id: 'decl_0',
+				kind: 'declaration',
+				declName: 'thm_one',
+				title: 'first theorem',
+				role: 'theorem',
+				headerLanguage: 'english',
+				rawHeaderLines: ['distill theorem first theorem', '  Let P : Prop.', '  Suppose that P.', '  Then P.', 'proof'],
+				englishHeaderLines: ['distill theorem first theorem', '  Let P : Prop.', '  Suppose that P.', '  Then P.', 'proof'],
+				leanHeaderLines: ['theorem thm_one (P : Prop) (h : P) : P := by'],
+				isTermProof: false,
+				steps: [
+					{
+						id: 's_rem',
+						origin: 'authored',
+						kind: 'remark',
+						language: 'english',
+						status: 'verified',
+						rawLines: ['  Remark: keep this hypothesis.'],
+						indent: '  ',
+						nestingDepth: 0,
+						englishLines: ['  Remark: keep this hypothesis.'],
+						leanLines: ['  -- Remark: keep this hypothesis.'],
+						children: [],
+						expanded: false
+					},
+					{
+						id: 's_eng',
+						origin: 'authored',
+						kind: 'close',
+						language: 'english',
+						status: 'verified',
+						rawLines: ['  Therefore, P.'],
+						indent: '  ',
+						nestingDepth: 0,
+						englishLines: ['  Therefore, P.'],
+						leanLines: ['  exact h'],
+						children: [
+							{
+								id: 'det_0',
+								origin: 'generated',
+								kind: 'detail',
+								language: 'english',
+								status: 'verified',
+								rawLines: [],
+								indent: '    ',
+								nestingDepth: 1,
+								englishLines: ['By assumption h, we have P.'],
+								leanLines: ['exact h'],
+								children: [],
+								expanded: false
+							}
+						],
+						expanded: false
+					}
+				]
+			},
+			{ id: 'pre_2', kind: 'prelude', rawLines: [''] },
+			{
+				id: 'decl_1',
+				kind: 'declaration',
+				declName: 'thm_two',
+				title: 'second theorem',
+				role: 'theorem',
+				headerLanguage: 'lean',
+				rawHeaderLines: ['theorem thm_two (Q : Prop) (hq : Q) : Q := by'],
+				englishHeaderLines: ['distill theorem second theorem', '  Let Q : Prop.', '  Suppose that Q.', '  Then Q.', 'proof'],
+				leanHeaderLines: ['theorem thm_two (Q : Prop) (hq : Q) : Q := by'],
+				isTermProof: false,
+				steps: [
+					{
+						id: 's_lean',
+						origin: 'authored',
+						kind: 'close',
+						language: 'lean',
+						status: 'verified',
+						rawLines: ['  exact hq'],
+						indent: '  ',
+						nestingDepth: 0,
+						englishLines: ['  Therefore, Q.'],
+						leanLines: ['  exact hq'],
+						children: [],
+						expanded: false
+					}
+				]
+			}
+		]
+	};
+}
+
+test('Block operations touch only target block, preserve untouched blocks byte-identically, and undo/redo restores exact state', () => {
+	const initial = makeMultiBlockDoc();
+	const initialSrc = serializeBlocks(initial);
+	let hist = createBlockHistory(initial);
+
+	// 1. Edit prose block via Document view
+	const engProj0 = projectView(hist.present, 'english');
+	const proseLineIdx = engProj0.lines.indexOf('# Section 1');
+	const nextLines1 = [...engProj0.lines];
+	nextLines1[proseLineIdx] = '# Section 1 (Updated)';
+	const op1 = mapViewChangeToOp(hist.present, 'english', engProj0, {
+		fromLine: proseLineIdx,
+		toLineExclusive: proseLineIdx + 1,
+		replacementLines: ['# Section 1 (Updated)'],
+		fullText: nextLines1.join('\n')
+	});
+	assert.equal(op1?.op, 'replace_prose');
+	hist = pushBlockHistory(hist, applyBlockOp(hist.present, op1!));
+	const src1 = serializeBlocks(hist.present);
+	assert.ok(src1.includes('# Section 1 (Updated)'));
+	// Untouched decl_0 and decl_1 must be byte-identical
+	assert.ok(src1.includes('distill theorem first theorem\n  Let P : Prop.\n  Suppose that P.\n  Then P.\nproof\n  Remark: keep this hypothesis.\n  Therefore, P.'));
+	assert.ok(src1.includes('theorem thm_two (Q : Prop) (hq : Q) : Q := by\n  exact hq'));
+
+	// 2. Edit remark in Document view
+	const engProj1 = projectView(hist.present, 'english');
+	const remIdx = engProj1.lines.findIndex((l) => l.includes('Remark:'));
+	const nextLines2 = [...engProj1.lines];
+	nextLines2[remIdx] = '  Remark: updated note.';
+	const op2 = mapViewChangeToOp(hist.present, 'english', engProj1, {
+		fromLine: remIdx,
+		toLineExclusive: remIdx + 1,
+		replacementLines: ['  Remark: updated note.'],
+		fullText: nextLines2.join('\n')
+	});
+	assert.equal(op2?.op, 'replace_remark');
+	hist = pushBlockHistory(hist, applyBlockOp(hist.present, op2!));
+	assert.ok(serializeBlocks(hist.present).includes('  Remark: updated note.'));
+	assert.ok(serializeBlocks(hist.present).includes('theorem thm_two (Q : Prop) (hq : Q) : Q := by\n  exact hq'));
+
+	// 3. Edit Lean step in Code view
+	const leanProj2 = projectView(hist.present, 'lean');
+	const leanStepIdx = leanProj2.lines.indexOf('  exact hq');
+	const nextLean3 = [...leanProj2.lines];
+	nextLean3[leanStepIdx] = '  assumption';
+	const op3 = mapViewChangeToOp(hist.present, 'lean', leanProj2, {
+		fromLine: leanStepIdx,
+		toLineExclusive: leanStepIdx + 1,
+		replacementLines: ['  assumption'],
+		fullText: nextLean3.join('\n')
+	});
+	assert.equal(op3?.op, 'replace_steps');
+	hist = pushBlockHistory(hist, applyBlockOp(hist.present, op3!));
+	const src3 = serializeBlocks(hist.present);
+	assert.ok(src3.includes('  assumption'));
+	assert.ok(src3.includes('  Remark: updated note.'));
+
+	// 4. Promote generated detail to authored step (verify no `-- [detail]` prefix in projected view)
+	const expandedDoc = toggleStepExpanded(hist.present, 's_eng');
+	const engExp = projectView(expandedDoc, 'english');
+	assert.ok(!engExp.text.includes('-- [detail]'), 'detail line must not contain -- [detail] prefix');
+	const detIdx = engExp.lines.findIndex((l) => l.includes('By assumption h, we have P.'));
+	assert.ok(detIdx >= 0, 'expanded detail line should appear in Document view');
+	const nextExp = [...engExp.lines];
+	nextExp[detIdx] = '    By hypothesis h, we directly conclude P.';
+	const op4 = mapViewChangeToOp(expandedDoc, 'english', engExp, {
+		fromLine: detIdx,
+		toLineExclusive: detIdx + 1,
+		replacementLines: ['    By hypothesis h, we directly conclude P.'],
+		fullText: nextExp.join('\n')
+	});
+	assert.equal(op4?.op, 'promote_detail');
+	const promotedDoc = applyBlockOp(expandedDoc, op4!);
+	assert.equal(getDeclBlocks(promotedDoc)[0].steps[1].origin, 'authored');
+	assert.ok(serializeBlocks(promotedDoc).includes('  By hypothesis h, we directly conclude P.'));
+
+	// 5. Cross-view undo & redo restore byte-identical documents
+	const u1 = undoBlockHistory(hist)!;
+	assert.ok(serializeBlocks(u1.present).includes('  exact hq'));
+	const u2 = undoBlockHistory(u1)!;
+	assert.ok(serializeBlocks(u2.present).includes('  Remark: keep this hypothesis.'));
+	const u3 = undoBlockHistory(u2)!;
+	assert.equal(serializeBlocks(u3.present), initialSrc, '3 undos must restore initial source byte-for-byte');
+	const r1 = redoBlockHistory(u3)!;
+	assert.equal(serializeBlocks(r1.present), src1);
+	const r2 = redoBlockHistory(r1)!;
+	const r3 = redoBlockHistory(r2)!;
+	assert.equal(serializeBlocks(r3.present), src3, '3 redos must restore final source byte-for-byte');
+});
+
+test('Architecture guard: no regex classification of Lean source outside serialize.ts', () => {
+	const here = path.dirname(fileURLToPath(import.meta.url));
+	const docDir = here;
+	const livePreviewPath = path.resolve(here, '../editor/livePreview.ts');
+
+	// 1. No regex literals at all in src/lib/document/*.ts except serialize.ts and *.test.ts
+	const regexLiteralRe = /(^|[^\w$)\]'"`])\/(?![/*])(?:\\.|[^/\\\n])+\/[gimsuy]*/;
+	for (const entry of fs.readdirSync(docDir)) {
+		if (!entry.endsWith('.ts') || entry.endsWith('.test.ts') || entry === 'serialize.ts') continue;
+		const full = path.join(docDir, entry);
+		const lines = fs.readFileSync(full, 'utf8').split('\n');
+		for (let i = 0; i < lines.length; i++) {
+			const line = lines[i];
+			const trimmed = line.trim();
+			if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) continue;
+			assert.ok(
+				!regexLiteralRe.test(line),
+				`Forbidden regex literal in ${entry}:${i + 1}: ${trimmed}`
+			);
+			assert.ok(
+				!/\bnew\s+RegExp\b/.test(line),
+				`Forbidden RegExp constructor in ${entry}:${i + 1}: ${trimmed}`
+			);
+		}
+	}
+
+	// 2. Check forbidden legacy constructs across document/ and livePreview.ts
+	const forbiddenTokens = [
+		'LEAN_CMD_RE',
+		'DECL_HDR_RE',
+		'isTopLevelProseLine',
+		'applyViewEdit',
+		'-- [detail]',
+		'-- [explanation unavailable]'
+	];
+	const allChecked = [
+		...fs
+			.readdirSync(docDir)
+			.filter((e) => e.endsWith('.ts') && !e.endsWith('.test.ts'))
+			.map((e) => path.join(docDir, e)),
+		livePreviewPath
+	];
+	for (const file of allChecked) {
+		const content = fs.readFileSync(file, 'utf8');
+		for (const tok of forbiddenTokens) {
+			assert.ok(!content.includes(tok), `Forbidden legacy construct "${tok}" found in ${path.basename(file)}`);
+		}
+	}
+
+	// 3. Ensure livePreview.ts contains no Lean-keyword classification regexes (only Markdown/identifier regexes allowed)
+	const lpLines = fs.readFileSync(livePreviewPath, 'utf8').split('\n');
+	const leanClassifyRe = /(?:distill|theorem|lemma|inductive|structure|notation|Remark|Note|import|open|proof)/;
+	for (let i = 0; i < lpLines.length; i++) {
+		const trimmed = lpLines[i].trim();
+		if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) continue;
+		const m = regexLiteralRe.exec(lpLines[i]);
+		if (m) {
+			assert.ok(
+				!leanClassifyRe.test(m[0]),
+				`Forbidden Lean-classification regex in livePreview.ts:${i + 1}: ${m[0]}`
+			);
+		}
+	}
+});

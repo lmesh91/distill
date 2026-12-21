@@ -1,104 +1,244 @@
-import { leadingWhitespace, type HybridDocument } from './types.ts';
-import { hasActiveDistillEnglishOpen, wrapProseLinesForLean } from './prose.ts';
+import { leadingWhitespace, makeBlockId, type BlockDocument, type DeclBlock, type DocBlock } from './types.ts';
 
-/** Serialize the hybrid document into the single authoritative `.lean` file sent to Lean 4. */
-export function serializeHybrid(doc: HybridDocument): string {
-	if (!doc.structuredFromLean || doc.declarations.length === 0) {
-		const raw = wrapProseLinesForLean(doc.preambleLines, true).join('\n');
-		const hasDistillDecl = /^\s*distill\s+(theorem|lemma|example|def|structure|inductive)\b/m.test(raw);
-		if (hasDistillDecl && !/^\s*import\s+Distill\b/m.test(raw)) {
-			const needsOpen = !/^\s*open\s+.*Distill\.English\b/m.test(raw);
-			const prefix = needsOpen ? 'import Distill\nopen Distill Distill.English\n\n' : 'import Distill\n\n';
-			return prefix + raw;
+/**
+ * Single serialization and prose-escaping module for the typed block model.
+ * Prose <-> `/-! ... -/` escaping lives ONLY here.
+ */
+
+export function escapeProseText(s: string): string {
+	return s.replace(/~/g, '~~').replace(/\/-/g, '/~-').replace(/-\//g, '-~/');
+}
+
+export function unescapeProseText(s: string): string {
+	return s.replace(/-\~\//g, '-/').replace(/\/\~-/g, '/-').replace(/~~/g, '~');
+}
+
+export function serializeProseBlock(lines: string[]): string[] {
+	if (lines.length === 0) return ['/-!', '-/'];
+	if (lines.length === 1) return [`/-! ${escapeProseText(lines[0])} -/`];
+	return ['/-!', ...lines.map(escapeProseText), '-/'];
+}
+
+export function parseProseBlock(leanLines: string[]): string[] | null {
+	if (leanLines.length === 0) return null;
+	const first = leanLines[0].trim();
+	if (!first.startsWith('/-!')) return null;
+	if (leanLines.length === 1) {
+		if (!first.endsWith('-/') || first.length < 5) return null;
+		const inner = first.slice(3, -2);
+		const unpadded = inner.startsWith(' ') && inner.endsWith(' ') && inner.length >= 2 ? inner.slice(1, -1) : inner.trim();
+		return [unescapeProseText(unpadded)];
+	}
+	const last = leanLines[leanLines.length - 1].trim();
+	if (last !== '-/') return null;
+	const firstRest = first.slice(3);
+	const body: string[] = [];
+	if (firstRest.length > 0) body.push(unescapeProseText(firstRest.startsWith(' ') ? firstRest.slice(1) : firstRest));
+	for (let i = 1; i < leanLines.length - 1; i++) body.push(unescapeProseText(leanLines[i]));
+	return body;
+}
+
+const LEAN_TOP_LEVEL_WORDS = new Set([
+	'import', 'open', 'namespace', 'end', 'section', 'variable', 'universe', 'set_option', 'attribute',
+	'theorem', 'lemma', 'example', 'def', 'noncomputable', 'private', 'protected', 'abbrev', 'inductive',
+	'structure', 'class', 'instance', 'axiom', 'opaque', 'syntax', 'macro', 'elab', 'infix', 'infixl',
+	'infixr', 'prefix', 'postfix', 'notation', 'scoped', 'local', 'distill', 'proof', 'where', 'deriving',
+	'#check', '#eval', '#print', '#reduce'
+]);
+const DECL_START_WORDS = new Set(['distill', 'theorem', 'lemma', 'example', 'def', 'inductive', 'structure', 'axiom', 'abbrev']);
+
+function firstWord(trimmed: string): string {
+	let i = 0;
+	while (i < trimmed.length && trimmed[i] !== ' ' && trimmed[i] !== '\t' && trimmed[i] !== ':' && trimmed[i] !== '(' && trimmed[i] !== '{' && trimmed[i] !== '[') i++;
+	return trimmed.slice(0, i);
+}
+
+function isLeanCommandLine(line: string): boolean {
+	const t = line.trim();
+	if (!t || t.startsWith('--') || t.startsWith('/-') || t.startsWith('@[') || t.startsWith('|') || line[0] === ' ' || line[0] === '\t') return true;
+	return LEAN_TOP_LEVEL_WORDS.has(firstWord(t));
+}
+
+export function parseTopLevelBlocks(lines: string[], wrapBareProse = false): DocBlock[] {
+	const blocks: DocBlock[] = [];
+	let preludeBuf: string[] = [];
+	const flushPrelude = () => {
+		if (preludeBuf.length > 0) {
+			blocks.push({ id: makeBlockId('pre'), kind: 'prelude', rawLines: preludeBuf });
+			preludeBuf = [];
 		}
-		if (hasDistillDecl && !/^\s*open\s+.*Distill\.English\b/m.test(raw)) {
-			return raw.replace(/^(\s*import\s+Distill\b[^\n]*)/m, '$1\nopen Distill Distill.English');
+	};
+
+	let i = 0;
+	let inDecl = false;
+	while (i < lines.length) {
+		const line = lines[i];
+		const t = line.trim();
+
+		if (t.startsWith('/-!')) {
+			inDecl = false;
+			if (t.endsWith('-/') && t.length >= 5) {
+				const parsed = parseProseBlock([line]);
+				if (parsed) {
+					flushPrelude();
+					blocks.push({ id: makeBlockId('prose'), kind: 'prose', lines: parsed, rawLeanLines: [line] });
+					i++;
+					continue;
+				}
+			} else {
+				let end = i + 1;
+				while (end < lines.length && lines[end].trim() !== '-/') end++;
+				if (end < lines.length) {
+					const rawSlice = lines.slice(i, end + 1);
+					const parsed = parseProseBlock(rawSlice);
+					if (parsed) {
+						flushPrelude();
+						blocks.push({ id: makeBlockId('prose'), kind: 'prose', lines: parsed, rawLeanLines: rawSlice });
+						i = end + 1;
+						continue;
+					}
+				}
+			}
 		}
-		return raw;
+
+		if (t.startsWith('/-')) {
+			preludeBuf.push(line);
+			if (!t.includes('-/')) {
+				while (++i < lines.length) {
+					preludeBuf.push(lines[i]);
+					if (lines[i].includes('-/')) break;
+				}
+			}
+			i++;
+			continue;
+		}
+
+		if (wrapBareProse) {
+			if (inDecl) {
+				if (!t || line[0] === ' ' || line[0] === '\t' || t === 'proof' || t.startsWith('where') || t.startsWith('|')) {
+					preludeBuf.push(line);
+					i++;
+					continue;
+				}
+				inDecl = false;
+			}
+			if (DECL_START_WORDS.has(firstWord(t)) || t.startsWith('@[')) {
+				inDecl = true;
+				preludeBuf.push(line);
+				i++;
+				continue;
+			}
+			if (t && !isLeanCommandLine(line)) {
+				flushPrelude();
+				blocks.push({ id: makeBlockId('prose'), kind: 'prose', lines: [line] });
+				i++;
+				continue;
+			}
+		}
+
+		preludeBuf.push(line);
+		i++;
 	}
 
-	const out: string[] = [];
-	const needsEnglishOpen = doc.declarations.some(
-		(d) => d.headerOrigin === 'english' || d.steps.some((s) => s.origin === 'english')
-	);
+	flushPrelude();
+	return blocks;
+}
 
-	const wrappedPreamble = wrapProseLinesForLean(doc.preambleLines, false);
-	const hasDistillEnglishOpen = hasActiveDistillEnglishOpen(wrappedPreamble);
-	for (const line of wrappedPreamble) {
-		out.push(line);
-	}
-
-	// Ensure `open Distill.English` is active when hybrid contains English steps/headers
-	if (needsEnglishOpen && !hasDistillEnglishOpen) {
-		let injected = false;
-		for (let idx = 0; idx < out.length; idx++) {
-			if (out[idx].trim() === 'open Distill') {
-				const ind = leadingWhitespace(out[idx]);
-				out[idx] = `${ind}open Distill Distill.English`;
-				injected = true;
+export function hasActiveDistillEnglishOpen(lines: string[]): boolean {
+	let inBlock = false;
+	for (const raw of lines) {
+		let line = raw;
+		if (inBlock) {
+			const e = line.indexOf('-/');
+			if (e < 0) continue;
+			line = line.slice(e + 2);
+			inBlock = false;
+		}
+		for (let s = line.indexOf('/-'); s >= 0; s = line.indexOf('/-')) {
+			const e = line.indexOf('-/', s + 2);
+			if (e < 0) {
+				line = line.slice(0, s);
+				inBlock = true;
 				break;
 			}
+			line = line.slice(0, s) + line.slice(e + 2);
 		}
-		if (!injected) {
-			const insertAt = out.findIndex((l) => l.trim().startsWith('import '));
-			if (insertAt >= 0) {
-				out.splice(insertAt + 1, 0, 'open Distill Distill.English');
-			} else if (out.length > 0 || doc.declarations.length > 0) {
-				out.unshift('import Distill', 'open Distill Distill.English', '');
-			}
+		const c = line.indexOf('--');
+		if (c >= 0) line = line.slice(0, c);
+		const t = line.trim();
+		if (t.startsWith('open ') && t.split(/\s+/).includes('Distill.English')) return true;
+	}
+	return false;
+}
+
+function serializeBlockToLines(block: DocBlock): string[] {
+	if (block.kind === 'prelude' || block.kind === 'remark') return block.rawLines;
+	if (block.kind === 'prose') return block.rawLeanLines ?? serializeProseBlock(block.lines);
+	return [...block.rawHeaderLines, ...block.steps.flatMap((s) => s.rawLines)];
+}
+
+export function serializeBlocks(doc: BlockDocument): string {
+	if (!doc.structuredFromLean) {
+		const rawLines = doc.blocks.flatMap((b) => (b.kind === 'prelude' ? b.rawLines : serializeBlockToLines(b)));
+		const out = parseTopLevelBlocks(rawLines, true).flatMap(serializeBlockToLines);
+		const hasDistill = out.some((l) => l.trim().startsWith('distill ') && DECL_START_WORDS.has(firstWord(l.trim().slice(8).trimStart())));
+		if (hasDistill) {
+			const hasImp = out.some((l) => l.trim().startsWith('import Distill'));
+			const hasOpen = hasActiveDistillEnglishOpen(out);
+			if (!hasImp) out.unshift(...(hasOpen ? ['import Distill', ''] : ['import Distill', 'open Distill Distill.English', '']));
+			else if (!hasOpen) out.splice(out.findIndex((l) => l.trim().startsWith('import Distill')) + 1, 0, 'open Distill Distill.English');
 		}
+		return out.join('\n');
 	}
 
-	for (const decl of doc.declarations) {
-		for (const l of decl.rawHeaderLines) out.push(l);
-		for (const st of decl.steps) {
-			for (const l of st.rawLines) out.push(l);
-		}
-		for (const l of wrapProseLinesForLean(decl.trailingLines, false)) out.push(l);
-	}
+	const decls = doc.blocks.filter((b): b is DeclBlock => b.kind === 'declaration');
+	const needsOpen = decls.some((d) => d.headerLanguage === 'english' || d.steps.some((s) => s.language === 'english'));
+	const firstDeclIdx = doc.blocks.findIndex((b) => b.kind === 'declaration');
+	const out = (firstDeclIdx >= 0 ? doc.blocks.slice(0, firstDeclIdx) : doc.blocks).flatMap(serializeBlockToLines);
 
+	if (needsOpen && !hasActiveDistillEnglishOpen(out)) {
+		const openIdx = out.findIndex((l) => l.trim() === 'open Distill');
+		if (openIdx >= 0) out[openIdx] = `${leadingWhitespace(out[openIdx])}open Distill Distill.English`;
+		else {
+			const impIdx = out.findIndex((l) => l.trim().startsWith('import '));
+			if (impIdx >= 0) out.splice(impIdx + 1, 0, 'open Distill Distill.English');
+			else if (out.length > 0 || decls.length > 0) out.unshift('import Distill', 'open Distill Distill.English', '');
+		}
+	}
+	if (firstDeclIdx >= 0) {
+		for (let i = firstDeclIdx; i < doc.blocks.length; i++) out.push(...serializeBlockToLines(doc.blocks[i]));
+	}
 	return out.join('\n');
 }
 
-/** Compute 0-based hybrid line numbers for every declaration and step. */
-export function computeHybridLineSpans(doc: HybridDocument): {
-	preambleCount: number;
-	declSpans: Array<{
-		headerStart: number;
-		headerEnd: number;
-		stepSpans: Array<{ start: number; end: number }>;
-	}>;
-} {
-	if (!doc.structuredFromLean || doc.declarations.length === 0) {
-		return { preambleCount: doc.preambleLines.length, declSpans: [] };
-	}
-
-	const needsEnglishOpen = doc.declarations.some(
-		(d) => d.headerOrigin === 'english' || d.steps.some((s) => s.origin === 'english')
-	);
-	const hasDistillEnglishOpen = hasActiveDistillEnglishOpen(doc.preambleLines);
-	const hasPlainOpen = doc.preambleLines.some((l) => l.trim() === 'open Distill');
-	const hasImport = doc.preambleLines.some((l) => l.trim().startsWith('import '));
-	let extraPreamble = 0;
-	if (needsEnglishOpen && !hasDistillEnglishOpen && !hasPlainOpen) {
-		extraPreamble = hasImport ? 1 : doc.preambleLines.length > 0 || doc.declarations.length > 0 ? 3 : 0;
-	}
-
-	let cursor = doc.preambleLines.length + extraPreamble;
-	const declSpans = doc.declarations.map((decl) => {
-		const headerStart = cursor;
-		cursor += decl.rawHeaderLines.length;
-		const headerEnd = cursor;
-		const stepSpans = decl.steps.map((st) => {
-			const start = cursor;
-			cursor += st.rawLines.length;
-			return { start, end: cursor };
-		});
-		cursor += decl.trailingLines.length;
-		return { headerStart, headerEnd, stepSpans };
-	});
-
-	return { preambleCount: doc.preambleLines.length + extraPreamble, declSpans };
+export interface BlockLineSpan {
+	start: number;
+	end: number;
+	headerStart?: number;
+	headerEnd?: number;
+	stepSpans?: Array<{ start: number; end: number }>;
 }
 
-/** Flatten branch containers (`·`, `case`) into leaf steps while preserving nesting depth. */
+export function computeBlockLineSpans(doc: BlockDocument): BlockLineSpan[] {
+	const spans: BlockLineSpan[] = [];
+	let cursor = 0;
+	for (const b of doc.blocks) {
+		const start = cursor;
+		if (b.kind !== 'declaration') {
+			cursor += serializeBlockToLines(b).length;
+			spans.push({ start, end: cursor });
+		} else {
+			const headerStart = cursor;
+			cursor += b.rawHeaderLines.length;
+			const headerEnd = cursor;
+			const stepSpans: Array<{ start: number; end: number }> = [];
+			for (const st of b.steps) {
+				const ss = cursor;
+				cursor += st.rawLines.length;
+				stepSpans.push({ start: ss, end: cursor });
+			}
+			spans.push({ start, end: cursor, headerStart, headerEnd, stepSpans });
+		}
+	}
+	return spans;
+}

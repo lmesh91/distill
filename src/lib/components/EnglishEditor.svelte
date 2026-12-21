@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
-	import { drawSelection, EditorView, keymap, placeholder as cmPlaceholder, showTooltip, type Tooltip } from '@codemirror/view';
+	import { drawSelection, EditorView, keymap, placeholder as cmPlaceholder, showTooltip, type Tooltip, type ViewUpdate } from '@codemirror/view';
+	import type { ViewChange } from '$lib/document/hybridDocument';
 	import { EditorState, Prec } from '@codemirror/state';
 	import { defaultKeymap } from '@codemirror/commands';
 	import { leanUnicode } from '$lib/lean/unicode';
@@ -41,13 +42,39 @@
 		diagnostics?: Diagnostic[];
 		showHeader?: boolean;
 		placeholderText?: string;
-		onuseredit?: (nextCode: string) => void;
+		onuseredit?: (nextCode: string, change: ViewChange) => void;
 		oncursor?: (pos: { line: number; character: number }) => void;
 		onhoverline?: (line: number | null) => void;
 		onscrollline?: (line: number) => void;
 		onundo?: () => void;
 		onredo?: () => void;
 	} = $props();
+
+	function extractViewChange(update: ViewUpdate): ViewChange {
+		const oldDoc = update.startState.doc;
+		const newDoc = update.state.doc;
+		let minFromLine = oldDoc.lines;
+		let maxToLine = -1;
+		let minNewFromLine = newDoc.lines;
+		let maxNewToLine = -1;
+		update.changes.iterChanges((fromA, toA, fromB, toB) => {
+			const aStart = oldDoc.lineAt(fromA).number - 1;
+			const aEnd = oldDoc.lineAt(toA).number;
+			const bStart = newDoc.lineAt(fromB).number - 1;
+			const bEnd = newDoc.lineAt(toB).number;
+			if (aStart < minFromLine) minFromLine = aStart;
+			if (aEnd > maxToLine) maxToLine = aEnd;
+			if (bStart < minNewFromLine) minNewFromLine = bStart;
+			if (bEnd > maxNewToLine) maxNewToLine = bEnd;
+		});
+		const fullText = newDoc.toString();
+		if (maxToLine < 0) return { fromLine: 0, toLineExclusive: 0, replacementLines: [], fullText, oldLineCount: oldDoc.lines };
+		const replacementLines: string[] = [];
+		for (let ln = minNewFromLine + 1; ln <= maxNewToLine; ln++) {
+			replacementLines.push(newDoc.line(ln).text);
+		}
+		return { fromLine: minFromLine, toLineExclusive: maxToLine, replacementLines, fullText, oldLineCount: oldDoc.lines };
+	}
 
 	let host = $state<HTMLDivElement>();
 	let view: EditorView | undefined;
@@ -305,7 +332,8 @@
 				EditorView.updateListener.of((update) => {
 					if (update.docChanged && !applyingExternal && !readonly) {
 						lastUserEditAt = Date.now();
-					onuseredit?.(update.state.doc.toString());
+					const change = extractViewChange(update);
+					onuseredit?.(change.fullText, change);
 					}
 					if (update.selectionSet || update.docChanged) {
 						const pos = update.state.selection.main.head;

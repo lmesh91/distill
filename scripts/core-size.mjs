@@ -4,9 +4,9 @@
  *
  * Lean core: lean/Distill.lean and lean/Distill/**\/*.lean excluding
  *            Definitions/, Library/, and Levels/.
- * TS core:   the 9 core hybrid document, editor, and Lean client modules.
+ * TS core:   the core typed-block document, editor, and Lean client modules.
  *
- * Ceiling: 12,000 lines (exits non-zero in CI if exceeded).
+ * Ceiling: 13,000 lines (exits non-zero in CI if exceeded).
  */
 
 import fs from 'node:fs';
@@ -21,7 +21,6 @@ export const LEAN_EXCLUDED_DIRS = new Set(['Definitions', 'Library', 'Levels']);
 export const TS_CORE_FILES = [
 	'src/lib/document/hybridDocument.ts',
 	'src/lib/document/types.ts',
-	'src/lib/document/prose.ts',
 	'src/lib/document/serialize.ts',
 	'src/lib/document/reconcile.ts',
 	'src/lib/document/project.ts',

@@ -1,0 +1,326 @@
+#!/usr/bin/env python3
+"""
+Realistic-typing (50-150 ms/key) browser tests for Distill's typed block model.
+
+Covers editing each block kind in each view:
+  1. Prose block (Document view)
+  2. Theorem header (Document view & Code view)
+  3. English proof step (Document view)
+  4. Lean proof step (Code view)
+  5. Explicit Remark inside a proof (Document view)
+  6. Promoting a generated detail to authored steps (Document view)
+
+For every edit:
+  - Uses realistic randomized per-keystroke delays (50-150 ms).
+  - Verifies untouched blocks stay byte-for-byte identical in `getHybridSource()`.
+  - Verifies Undo (`Control+z`) and Redo (`Control+y`) restore the exact byte-identical state.
+"""
+
+import os
+import random
+import subprocess
+import time
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parent.parent
+NODE_BIN = str(Path.home() / ".local/node22/bin")
+ELAN_BIN = str(Path.home() / ".elan/bin")
+ENV = {
+    **os.environ,
+    "PATH": f"{NODE_BIN}:{ELAN_BIN}:{os.environ.get('PATH', '')}",
+    "LEAN_RELAY_PORT": "8081",
+}
+
+RNG = random.Random(20261220)
+
+MULTI_BLOCK_DOC = """import Distill
+open Distill Distill.Set Distill.English
+
+/-! # Chapter 1: Set Basics -/
+
+distill theorem first demo
+  Let A, B, and C be sets.
+  Suppose that C ⊆ A and C ⊆ B.
+  Then C ⊆ A ∩ B.
+proof
+  Remark: keep this hypothesis in mind.
+  Let x ∈ C.
+  Because C ⊆ A and x ∈ C, we have that x ∈ A by the definition of subset.
+  Similarly, because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset.
+  Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection.
+
+theorem second_demo {α : Type} (A B : Set α) : A ∩ B ⊆ B ∩ A := by
+  intro x hx
+  have hA : x ∈ A := hx.left
+  have hB : x ∈ B := hx.right
+  exact ⟨hB, hA⟩
+"""
+
+UNTOUCHED_PROSE = "/-! # Chapter 1: Set Basics -/"
+UNTOUCHED_DECL_1 = """distill theorem first demo
+  Let A, B, and C be sets.
+  Suppose that C ⊆ A and C ⊆ B.
+  Then C ⊆ A ∩ B.
+proof
+  Remark: keep this hypothesis in mind.
+  Let x ∈ C.
+  Because C ⊆ A and x ∈ C, we have that x ∈ A by the definition of subset.
+  Similarly, because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset.
+  Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection."""
+UNTOUCHED_DECL_2 = """theorem second_demo {α : Type} (A B : Set α) : A ∩ B ⊆ B ∩ A := by
+  intro x hx
+  have hA : x ∈ A := hx.left
+  have hB : x ∈ B := hx.right
+  exact ⟨hB, hA⟩"""
+
+
+def wait_port(url: str, timeout: float = 20.0):
+    import urllib.request
+
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(url, timeout=1):
+                return
+        except Exception:
+            time.sleep(0.25)
+    raise RuntimeError(f"Timed out waiting for {url}")
+
+
+def wait_settled(page, timeout_ms: int = 30000):
+    page.wait_for_function(
+        """() => {
+            const d = window.__distill;
+            return d && d.isStructuredFromLean() && (d.getStatus() === 'Done' || d.getStatus() === 'Ready') && d.getInspection() !== null;
+        }""",
+        timeout=timeout_ms,
+    )
+
+
+def type_realistic(page, text: str):
+    """Type character-by-character with realistic 50-150 ms human inter-key delays."""
+    for ch in text:
+        delay_ms = RNG.randint(50, 150)
+        page.keyboard.type(ch, delay=0)
+        time.sleep(delay_ms / 1000.0)
+
+
+def press_realistic(page, key: str, count: int = 1):
+    for _ in range(count):
+        page.keyboard.press(key)
+        time.sleep(RNG.randint(50, 110) / 1000.0)
+
+
+def goto_line_end(page, editor_sel: str, line_index_0: int):
+    """Focus the editor and move the caret to the end of 0-based `line_index_0`."""
+    page.locator(f"{editor_sel} .cm-content").click()
+    page.keyboard.press("Control+Home")
+    for _ in range(line_index_0):
+        page.keyboard.press("ArrowDown")
+    page.keyboard.press("End")
+    time.sleep(0.08)
+
+
+def assert_undo_redo_exact(page, before_src: str, after_src: str, label: str, max_undos: int = 6):
+    assert after_src != before_src, f"[{label}] edit did not change hybrid source"
+    # Undo until before_src is restored (handles multi-group edits cleanly)
+    undos = 0
+    for _ in range(max_undos):
+        page.keyboard.press("Control+z")
+        undos += 1
+        time.sleep(0.25)
+        cur = page.evaluate("() => window.__distill.getHybridSource()")
+        if cur == before_src:
+            break
+    cur = page.evaluate("() => window.__distill.getHybridSource()")
+    assert cur == before_src, f"[{label}] Undo did not restore exact source!\nExpected:\n{before_src}\nGot:\n{cur}"
+
+    # Redo the same number of times and verify exact after_src
+    for _ in range(undos):
+        page.keyboard.press("Control+y")
+        time.sleep(0.25)
+    cur_redo = page.evaluate("() => window.__distill.getHybridSource()")
+    assert cur_redo == after_src, f"[{label}] Redo did not restore exact edited source!\nExpected:\n{after_src}\nGot:\n{cur_redo}"
+
+    # Leave state restored to before_src for the next isolated block test
+    for _ in range(undos):
+        page.keyboard.press("Control+z")
+        time.sleep(0.2)
+    assert page.evaluate("() => window.__distill.getHybridSource()") == before_src
+    time.sleep(0.45)
+
+
+def run_tests():
+    relay = subprocess.Popen(
+        ["node", "--experimental-strip-types", "relay/server.ts"],
+        cwd=ROOT,
+        env=ENV,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+    vite = subprocess.Popen(
+        ["node", "./node_modules/vite/bin/vite.js", "preview", "--host", "127.0.0.1", "--port", "4196", "--strictPort"],
+        cwd=ROOT,
+        env=ENV,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+    try:
+        time.sleep(2.5)
+        wait_port("http://127.0.0.1:4196/e2e-lean", timeout=25)
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            page = browser.new_page(viewport={"width": 1280, "height": 840})
+            page.goto("http://127.0.0.1:4196/e2e-lean", wait_until="networkidle")
+            wait_settled(page)
+
+            # Load our multi-block test document
+            page.evaluate("(src) => window.__distill.loadSource(src)", MULTI_BLOCK_DOC)
+            wait_settled(page)
+            page.wait_for_function(
+                "() => window.__distill.getToolbarStatus() === 'Verified' && (window.__distill.getInspection()?.declarations || []).length === 2",
+                timeout=30000,
+            )
+            base_src = page.evaluate("() => window.__distill.getHybridSource()")
+            assert UNTOUCHED_PROSE in base_src
+            assert UNTOUCHED_DECL_1 in base_src
+            assert UNTOUCHED_DECL_2 in base_src
+            time.sleep(0.45)
+
+            # ── 1. Prose block edit (Document view) ──
+            eng_lines = page.evaluate("() => window.__distill.getEnglishText().split('\\n')")
+            prose_ln = next(i for i, l in enumerate(eng_lines) if "# Chapter 1: Set Basics" in l)
+            goto_line_end(page, ".english-editor", prose_ln)
+            type_realistic(page, " (Rev 2)")
+            time.sleep(0.35)
+            after_prose = page.evaluate("() => window.__distill.getHybridSource()")
+            assert "/-! # Chapter 1: Set Basics (Rev 2) -/" in after_prose, f"Prose edit missing: {after_prose}"
+            assert UNTOUCHED_DECL_1 in after_prose, "Decl 1 mutated when editing prose!"
+            assert UNTOUCHED_DECL_2 in after_prose, f"Decl 2 mutated when editing prose!\nBASE:\n{base_src!r}\nAFTER:\n{after_prose!r}"
+            assert_undo_redo_exact(page, base_src, after_prose, "Prose (Document)")
+            print("[PASS] 1. Prose block realistic typing (50-150 ms/key): untouched decls byte-identical + exact undo/redo")
+
+            # ── 2a. Theorem header edit (Document view) ──
+            eng_lines = page.evaluate("() => window.__distill.getEnglishText().split('\\n')")
+            hdr_ln = next(i for i, l in enumerate(eng_lines) if l.startswith("distill theorem first demo"))
+            goto_line_end(page, ".english-editor", hdr_ln)
+            type_realistic(page, " revised")
+            time.sleep(0.35)
+            after_hdr_eng = page.evaluate("() => window.__distill.getHybridSource()")
+            assert "distill theorem first demo revised" in after_hdr_eng, f"Header edit missing: {after_hdr_eng}"
+            assert UNTOUCHED_PROSE in after_hdr_eng, "Prose mutated when editing English header!"
+            assert UNTOUCHED_DECL_2 in after_hdr_eng, "Decl 2 mutated when editing English header!"
+            assert_undo_redo_exact(page, base_src, after_hdr_eng, "Header (Document)")
+            print("[PASS] 2a. English theorem header realistic typing: untouched blocks byte-identical + exact undo/redo")
+
+            # ── 2b. Theorem header edit (Code view) ──
+            page.get_by_role("button", name="Code", exact=True).click()
+            time.sleep(0.2)
+            lean_lines = page.evaluate("() => window.__distill.getLeanText().split('\\n')")
+            lean_hdr_ln = next(i for i, l in enumerate(lean_lines) if l.startswith("theorem second_demo"))
+            # Move to end of `second_demo` identifier
+            page.locator(".lean-editor .cm-content").click()
+            page.keyboard.press("Control+Home")
+            for _ in range(lean_hdr_ln):
+                page.keyboard.press("ArrowDown")
+            for _ in range(len("theorem second_demo")):
+                page.keyboard.press("ArrowRight")
+            time.sleep(0.08)
+            type_realistic(page, "_v2")
+            time.sleep(0.35)
+            after_hdr_lean = page.evaluate("() => window.__distill.getHybridSource()")
+            assert "theorem second_demo_v2" in after_hdr_lean, f"Lean header edit missing: {after_hdr_lean}"
+            assert UNTOUCHED_PROSE in after_hdr_lean, "Prose mutated when editing Lean header!"
+            assert UNTOUCHED_DECL_1 in after_hdr_lean, "Decl 1 mutated when editing Lean header!"
+            assert_undo_redo_exact(page, base_src, after_hdr_lean, "Header (Code)")
+            print("[PASS] 2b. Lean theorem header realistic typing: untouched blocks byte-identical + exact undo/redo")
+
+            # ── 3. Lean step edit (Code view) ──
+            lean_lines = page.evaluate("() => window.__distill.getLeanText().split('\\n')")
+            lean_step_ln = next(i for i, l in enumerate(lean_lines) if l.strip() == "exact ⟨hB, hA⟩")
+            goto_line_end(page, ".lean-editor", lean_step_ln)
+            type_realistic(page, " -- done")
+            time.sleep(0.35)
+            after_lean_step = page.evaluate("() => window.__distill.getHybridSource()")
+            assert "exact ⟨hB, hA⟩ -- done" in after_lean_step, f"Lean step edit missing: {after_lean_step}"
+            assert UNTOUCHED_PROSE in after_lean_step, "Prose mutated when editing Lean step!"
+            assert UNTOUCHED_DECL_1 in after_lean_step, "Decl 1 (English steps) mutated when editing Lean step!"
+            assert_undo_redo_exact(page, base_src, after_lean_step, "Lean step (Code)")
+            print("[PASS] 3. Lean step realistic typing (Code view): untouched blocks byte-identical + exact undo/redo")
+
+            # ── 4. English step edit (Document view) ──
+            page.get_by_role("button", name="Document", exact=True).click()
+            time.sleep(0.25)
+            eng_lines = page.evaluate("() => window.__distill.getEnglishText().split('\\n')")
+            eng_step_ln = next(i for i, l in enumerate(eng_lines) if "Let x ∈ C." in l)
+            goto_line_end(page, ".english-editor", eng_step_ln)
+            press_realistic(page, "Backspace", 1)
+            type_realistic(page, " be arbitrary.")
+            time.sleep(0.35)
+            after_eng_step = page.evaluate("() => window.__distill.getHybridSource()")
+            assert "Let x ∈ C be arbitrary." in after_eng_step, f"English step edit missing: {after_eng_step}"
+            assert UNTOUCHED_PROSE in after_eng_step, "Prose mutated when editing English step!"
+            assert "  Remark: keep this hypothesis in mind." in after_eng_step, "Remark mutated when editing English step!"
+            assert UNTOUCHED_DECL_2 in after_eng_step, "Decl 2 mutated when editing English step!"
+            assert_undo_redo_exact(page, base_src, after_eng_step, "English step (Document)")
+            print("[PASS] 4. English step realistic typing (Document view): untouched blocks byte-identical + exact undo/redo")
+
+            # ── 5. Remark edit inside proof (Document view) ──
+            eng_lines = page.evaluate("() => window.__distill.getEnglishText().split('\\n')")
+            rem_ln = next(i for i, l in enumerate(eng_lines) if "Remark: keep this hypothesis in mind." in l)
+            goto_line_end(page, ".english-editor", rem_ln)
+            press_realistic(page, "Backspace", 1)
+            type_realistic(page, " throughout.")
+            time.sleep(0.35)
+            after_rem = page.evaluate("() => window.__distill.getHybridSource()")
+            assert "  Remark: keep this hypothesis in mind throughout." in after_rem, f"Remark edit missing: {after_rem}"
+            assert UNTOUCHED_PROSE in after_rem, "Prose mutated when editing remark!"
+            assert "  Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection." in after_rem
+            assert UNTOUCHED_DECL_2 in after_rem, "Decl 2 mutated when editing remark!"
+            assert_undo_redo_exact(page, base_src, after_rem, "Remark (Document)")
+            print("[PASS] 5. Remark realistic typing (Document view): untouched blocks byte-identical + exact undo/redo")
+
+            # ── 6. Promoting a generated detail (Document view) ──
+            # Wait for fold button to be present and expand the first expandable step
+            wait_settled(page)
+            fold_btn = page.locator(".english-editor .cm-distill-fold-btn").first
+            fold_btn.wait_for(state="visible", timeout=10000)
+            fold_btn.click()
+            time.sleep(0.45)
+            eng_with_detail = page.evaluate("() => window.__distill.getEnglishText()")
+            assert "-- [detail]" not in eng_with_detail, "Legacy -- [detail] prefix leaked into Document view!"
+            detail_el = page.locator(".english-editor .cm-distill-implicit-detail").first
+            detail_el.wait_for(state="visible", timeout=5000)
+            # Find the expanded detail line index in projected English text
+            detail_lines = eng_with_detail.split("\n")
+            base_eng_lines = page.evaluate("() => window.__distill.getEnglishText().split('\\n')")
+            # Locate the line corresponding to the detail DOM element's text
+            det_dom_text = detail_el.inner_text().strip()
+            det_ln = next(
+                (i for i, l in enumerate(detail_lines) if det_dom_text and det_dom_text[:15] in l),
+                None,
+            )
+            assert det_ln is not None, f"Could not find expanded detail line for {det_dom_text!r}"
+            before_promote = page.evaluate("() => window.__distill.getHybridSource()")
+            goto_line_end(page, ".english-editor", det_ln)
+            type_realistic(page, " ")
+            time.sleep(0.35)
+            after_promote = page.evaluate("() => window.__distill.getHybridSource()")
+            assert after_promote != before_promote, "Editing expanded detail did not promote it into hybrid source!"
+            assert UNTOUCHED_PROSE in after_promote, "Prose mutated when promoting detail!"
+            assert UNTOUCHED_DECL_2 in after_promote, "Decl 2 mutated when promoting detail!"
+            assert_undo_redo_exact(page, before_promote, after_promote, "Promote detail (Document)")
+            print("[PASS] 6. Promoting generated detail with realistic typing: untouched blocks byte-identical + exact undo/redo")
+
+            browser.close()
+        print("\nALL REALISTIC-TYPING BLOCK MODEL BROWSER TESTS PASSED!")
+    finally:
+        vite.terminate()
+        relay.terminate()
+        vite.wait(timeout=5)
+        relay.wait(timeout=5)
+
+
+if __name__ == "__main__":
+    run_tests()
