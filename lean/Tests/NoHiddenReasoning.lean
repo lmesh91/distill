@@ -71,7 +71,7 @@ example (A B C D : Set α) (h1 : A ⊆ C) (h2 : B ⊆ D) : A ∩ B ⊆ C ∩ D :
   let src :=
     "open Lean Elab Tactic Distill Distill.English\n" ++
     "elab \"emit_unavail_detail_test\" : tactic => do\n" ++
-    "  recordValidatedEnglishDetail \"auto\" \"This is not valid Distill English syntax!!!\" \"exact trivial\" none\n" ++
+    "  recordValidatedEnglishDetail .detail \"This is not valid Distill English syntax!!!\" \"exact trivial\" none\n" ++
     "  evalTactic (← `(tactic| exact trivial))\n" ++
     "theorem unavail_detail_check : True := by\n" ++
     "  emit_unavail_detail_test\n"
@@ -84,7 +84,7 @@ example (A B C D : Set α) (h1 : A ⊆ C) (h2 : B ⊆ D) : A ∩ B ⊆ C ∩ D :
     for d in decls do
       if d.declName == `unavail_detail_check then
         for st in d.steps do
-          if st.generatedChildren.any (fun det => det.kind == "explanation_unavailable" && det.leanSource? == some "exact trivial") then
+          if st.generatedChildren.any (fun det => det.kind == .explanationUnavailable && det.leanSource? == some "exact trivial") then
             foundUnavail := true
   if !foundUnavail then
     throwError "Expected recordValidatedEnglishDetail to record kind == 'explanation_unavailable' with leanTactic == 'exact trivial'"

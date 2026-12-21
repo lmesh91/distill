@@ -119,8 +119,8 @@
 <li
 	class="step-item"
 	class:kind-branch={step.kind === 'branch'}
-	class:kind-claim={step.kind === 'claim'}
-	class:kind-sorry={step.kind === 'sorry'}
+	class:kind-claim={step.kind === 'have'}
+	class:kind-sorry={step.kind === 'gap'}
 	data-step-id={step.id}
 	data-stable-id={keyId}
 	data-lean-start-line={primarySpan?.startLine}

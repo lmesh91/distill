@@ -24,8 +24,8 @@ private def isInlinedHaveStep (ps : PlannedStep) (st : InteractiveStep) : Bool :
   match ps.action with
   | .derive .. =>
     !st.children.isEmpty && st.children.all fun c =>
-      c.kind != "opaque" && c.kind != "gap" && c.kind != "step" &&
-      (c.children.filter (·.origin != "generated")).isEmpty &&
+      c.kind.isInlinableChild &&
+      (c.children.filter (·.origin != .generated)).isEmpty &&
       c.englishSource?.isSome
   | _ => false
 
@@ -76,30 +76,45 @@ a Lean-authored goal step whose only children are generated derivation steps). -
 private partial def collectEngSteps
     (indent : String) (ps : PlannedStep) (st : InteractiveStep)
     (includeGen : Bool := false) : IO (List String) := do
-  if st.origin == "generated" && !includeGen then return []
+  match st.origin with
+  | .generated => if !includeGen then return []
+  | .authored => pure ()
   let self := formatStepLines indent st
-  if st.kind == "goal" && !st.children.isEmpty then
-    let hasAuthoredKids := st.children.any (·.origin != "generated")
-    let pairs := ps.children.toList.zip st.children.toList
-    let kids ← collectEngStepPairs (indent ++ "  ") pairs (!hasAuthoredKids)
-    return self ++ kids
-  else if isInlinedHaveStep ps st then
+  match st.kind with
+  | .goal =>
+    if !st.children.isEmpty then
+      let hasAuthoredKids := st.children.any (·.origin != .generated)
+      let pairs := ps.children.toList.zip st.children.toList
+      let kids ← collectEngStepPairs (indent ++ "  ") pairs (!hasAuthoredKids)
+      return self ++ kids
     return self
-  else if st.kind == "have" && !st.children.isEmpty then
-    let pairs := ps.children.toList.zip st.children.toList
-    let kids ← collectEngStepPairs indent pairs includeGen
-    let hasScopedIntro := ps.children.any fun c =>
-      match c.action with
-      | .introduce _ => true
-      | _ => false
-    let hasGap := st.children.any fun c => c.kind == "gap" || c.admitted
-    if hasGap then return self ++ kids
-    else if !kids.isEmpty && !hasScopedIntro then return kids
-    else return self
-  else
-    let childIndent := if st.kind == "branch" && self.isEmpty then indent else indent ++ "  "
+  | .«have» =>
+    if isInlinedHaveStep ps st then
+      return self
+    if !st.children.isEmpty then
+      let pairs := ps.children.toList.zip st.children.toList
+      let kids ← collectEngStepPairs indent pairs includeGen
+      let hasScopedIntro := ps.children.any fun c =>
+        match c.action with
+        | .introduce _ => true
+        | _ => false
+      let hasGap := st.children.any fun c => c.kind == .gap || c.admitted
+      if hasGap then return self ++ kids
+      else if !kids.isEmpty && !hasScopedIntro then return kids
+      else return self
+    return self
+  | .branch =>
+    let childIndent := if self.isEmpty then indent else indent ++ "  "
     let pairs := ps.children.toList.zip st.children.toList
     let kids ← collectEngStepPairs childIndent pairs includeGen
+    return self ++ kids
+  | .intro | .split | .unfold | .close | .gap | .opaque | .remark | .step
+  | .apply | .justification | .projection | .inferredFact | .unpack | .lemma
+  | .substep | .explanationUnavailable | .detail =>
+    if isInlinedHaveStep ps st then
+      return self
+    let pairs := ps.children.toList.zip st.children.toList
+    let kids ← collectEngStepPairs (indent ++ "  ") pairs includeGen
     return self ++ kids
 
 /-- Collect regenerated English lines for a sibling sequence, pruning a redundant trailing

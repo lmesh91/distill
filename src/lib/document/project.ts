@@ -9,6 +9,7 @@ import {
 	type DeclBlock,
 	type DocBlock,
 	type ProjectedView,
+	type StepKind,
 	type StepLanguage,
 	type StepNode,
 	type ViewChange,
@@ -23,7 +24,7 @@ export const makeAuthoredStep = (
 	rawLine: string,
 	indent: string,
 	nestingDepth = 0,
-	kind = 'step'
+	kind: StepKind = 'step'
 ): StepNode => ({
 	id: makeBlockId(prefix),
 	origin: 'authored',

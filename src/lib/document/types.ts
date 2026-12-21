@@ -1,7 +1,71 @@
 import type { DocumentInspection, NotationEntry, RpcSpan, TextPart } from '$lib/lean/client';
 
 export type StepLanguage = 'english' | 'lean';
-export type StepOrigin = 'authored' | 'generated';
+
+/** Canonical wire values for Lean's `StepOrigin` inductive (checked against Document.lean). */
+export const STEP_ORIGINS = ['authored', 'generated'] as const;
+export type StepOrigin = (typeof STEP_ORIGINS)[number];
+
+/** Canonical wire values for Lean's `StepKind` inductive (checked against Document.lean). */
+export const STEP_KINDS = [
+	'intro',
+	'have',
+	'goal',
+	'split',
+	'branch',
+	'unfold',
+	'close',
+	'gap',
+	'opaque',
+	'remark',
+	'step',
+	'apply',
+	'justification',
+	'projection',
+	'inferred_fact',
+	'unpack',
+	'lemma',
+	'substep',
+	'explanation_unavailable',
+	'detail'
+] as const;
+export type StepKind = (typeof STEP_KINDS)[number];
+
+/** Exhaustive check for whether a step kind flattens authored children during reconciliation. */
+export function isFlattenableContainerKind(
+	kind: StepKind,
+	sourceMode?: 'lean' | 'english' | 'mixed'
+): boolean {
+	switch (kind) {
+		case 'branch':
+		case 'split':
+			return true;
+		case 'goal':
+			return sourceMode === 'english';
+		case 'intro':
+		case 'have':
+		case 'unfold':
+		case 'close':
+		case 'gap':
+		case 'opaque':
+		case 'remark':
+		case 'step':
+		case 'apply':
+		case 'justification':
+		case 'projection':
+		case 'inferred_fact':
+		case 'unpack':
+		case 'lemma':
+		case 'substep':
+		case 'explanation_unavailable':
+		case 'detail':
+			return false;
+		default: {
+			const _exhaustive: never = kind;
+			return _exhaustive;
+		}
+	}
+}
 
 /** Single authoritative verification status per step, taken from Lean. */
 export type StepStatus =
@@ -11,7 +75,7 @@ export type StepStatus =
 export interface StepNode {
 	id: string;
 	origin: StepOrigin;
-	kind: string;
+	kind: StepKind;
 	language: StepLanguage;
 	status: StepStatus;
 	rawLines: string[];
@@ -83,7 +147,7 @@ export interface ViewLineOwner {
 	stepId?: string;
 	detailId?: string;
 	detailDepth?: number;
-	detailKind?: string;
+	detailKind?: StepKind;
 	hybridLine: number;
 }
 

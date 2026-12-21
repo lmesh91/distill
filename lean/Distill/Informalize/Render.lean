@@ -524,7 +524,7 @@ private def enrichGeneratedChildren (parentId : String) (span : RpcSpan)
     (raws : Array InteractiveStep) (st? : Option ExtractedStep) : IO (Array InteractiveStep) := do
   if raws.isEmpty then return #[]
   let enrichOne (g : InteractiveStep) (i : Nat) (rt : RichText) : InteractiveStep :=
-    let hash := computeAnchorHash g.kind (g.englishSource?.getD "") (g.leanSource?.getD "")
+    let hash := computeAnchorHash g.kind.toWire (g.englishSource?.getD "") (g.leanSource?.getD "")
     { g with id := s!"{parentId}:gen:{i}", leanSpans := #[span], text := rt, anchorHash := hash }
   let built ←
     match st? with
@@ -576,7 +576,8 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     match pstep.primaryStep? with
     | some st => s!"{st.goalsBefore.length}->{st.goalsAfter.length}"
     | none => "term"
-  let mkStep (kind anchorText : String) (text : RichText) (englishSource? : Option String)
+  let mkStep (kind : StepKind) (anchorText : String) (text : RichText)
+      (englishSource? : Option String)
       (leanSource? : Option String := some pstep.rawSource)
       (sourceMode : StepSourceMode := .lean)
       (children : Array InteractiveStep := #[])
@@ -585,7 +586,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       (nodeIds : Array Nat := #[])
       (tactic? : Option String := some pstep.rawSource) : InteractiveStep := {
     id := stepId
-    anchorHash := computeAnchorHash kind anchorText goalFp
+    anchorHash := computeAnchorHash kind.toWire anchorText goalFp
     kind
     text
     leanSpans := pstep.spans
@@ -639,18 +640,18 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
           else some (String.intercalate "\n" step.recordedLeanTactics.toList)
         let ui ←
           try ciB.runMetaM lctxB (renderEnglishStepRichText raw) catch _ => pure #[.text raw]
-        let k :=
-          if !renderedChildren.isEmpty then "goal"
-          else if step.goalsAfter.isEmpty then "close"
-          else if !introOnly.isEmpty && haveDecls.isEmpty then "intro"
-          else if !haveDecls.isEmpty then "have"
-          else "step"
+        let k : StepKind :=
+          if !renderedChildren.isEmpty then .goal
+          else if step.goalsAfter.isEmpty then .close
+          else if !introOnly.isEmpty && haveDecls.isEmpty then .intro
+          else if !haveDecls.isEmpty then .«have»
+          else .step
         pure (ui, leanEq?, k)
-      | none => pure (#[.text raw], none, "step")
+      | none => pure (#[.text raw], none, .step)
     return mkStep kind raw uiText (some raw) leanEq? .english
       allChildren (!allChildren.isEmpty) "1:1" #[pstep.idx] (some raw)
   | .gap =>
-    return mkStep "gap" "sorry" #[.text "Proof omitted (gap)."]
+    return mkStep .gap "sorry" #[.text "Proof omitted (gap)."]
       (some "Proof omitted.") (some "sorry") (sourceMode := pstep.sourceMode)
   | .branchContainer label caseHyps =>
     if !caseHyps.isEmpty then
@@ -658,7 +659,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       let ui := #[.text "Case "] ++ joinRichTextAnd (caseHyps.toList.map hypAtomText) ++
         #[.text s!" {verb}."]
       let eng := s!"Case {formatEnglishList caseHyps.toList} {verb}."
-      return mkStep "branch" eng ui (some eng)
+      return mkStep .branch eng ui (some eng)
         (children := allChildren) (hasExpansion := !allChildren.isEmpty)
         (originRelation := "1:N") (nodeIds := #[pstep.idx])
     let pfx :=
@@ -666,7 +667,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     let ui :=
       if label.isEmpty then #[.text "Subgoal:"] else #[.text pfx, .math label, .text "."]
     let eng? := if label.isEmpty then none else some s!"{pfx}{label}."
-    return mkStep "branch" label ui eng?
+    return mkStep .branch label ui eng?
       (children := allChildren) (hasExpansion := !allChildren.isEmpty)
       (originRelation := "1:N") (nodeIds := #[pstep.idx])
   | .introduce items =>
@@ -709,7 +710,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
             | .prop _ ps => acc ++ sep ++ #[.text "Suppose that ", .math ps, .text "."]
           (ui, eng)
     let rel := if !renderedGrouped.isEmpty then "N:1" else "1:1"
-    return mkStep "intro" engSrc uiText (some engSrc)
+    return mkStep .intro engSrc uiText (some engSrc)
       (children := allChildren) (hasExpansion := !allChildren.isEmpty)
       (originRelation := rel) (nodeIds := #[pstep.idx])
   | .goalStep targetStr citedThms =>
@@ -721,7 +722,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
         return (uiOut, s!"We show that {targetStr}.")
       else
         return (#[.text "We show that ", .math targetStr, .text "."], s!"We show that {targetStr}.")
-    return mkStep "goal" targetStr ui (some eng)
+    return mkStep .goal targetStr ui (some eng)
       (children := allChildren) (hasExpansion := !allChildren.isEmpty)
   | .derive claimStrs citedProps citedThms concept? isSimilar =>
     let (uiText, engSrc0) ← ctx.runMetaM {} do
@@ -741,8 +742,8 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     let canInlineKids :=
       !allChildren.isEmpty &&
       allChildren.all fun c =>
-        c.kind != "opaque" && c.kind != "gap" && c.kind != "step" &&
-        (c.children.filter (·.origin != "generated")).isEmpty &&
+        c.kind.isInlinableChild &&
+        (c.children.filter (·.origin != .generated)).isEmpty &&
         c.englishSource?.isSome
     let engSrc :=
       if canInlineKids then
@@ -755,7 +756,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
           s!"Observe that {claims} : {String.intercalate "; " subSteps}."
         else engSrc0
       else engSrc0
-    return mkStep "have" engSrc uiText (some engSrc)
+    return mkStep .«have» engSrc uiText (some engSrc)
       (children := allChildren) (hasExpansion := !allChildren.isEmpty)
   | .splitGoal subgoalStrs extDecl? citedThms allSubgoalsSubset =>
     let (uiText, engSrc) ← ctx.runMetaM {} do
@@ -793,7 +794,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
           if subgoalStrs.isEmpty then leadUi ++ #[.text "."]
           else leadUi ++ joinRichTextAnd numbered ++ #[.text "."]
         return (ui, s!"{leadEng}.")
-    return mkStep "split" engSrc uiText (some engSrc)
+    return mkStep .split engSrc uiText (some engSrc)
       (children := allChildren) (hasExpansion := !allChildren.isEmpty)
   | .reduce afterTarget citedThms concept? =>
     let (uiText, engSrc) ← ctx.runMetaM {} do
@@ -810,7 +811,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       else
         let ui := #[.text "It suffices to show that ", .math afterTarget, .text "."]
         return (ui, s!"It suffices to show that {afterTarget}.")
-    return mkStep "unfold" engSrc uiText (some engSrc)
+    return mkStep .unfold engSrc uiText (some engSrc)
   | .conclude targetStr citedProps citedThms concept? isAssumption isProjection =>
     let (uiText, engSrc) ← ctx.runMetaM {} do
       if isAssumption && citedThms.isEmpty && concept?.isNone then
@@ -848,7 +849,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
          !r.startsWith "exact " && !r.startsWith "apply " then
         s!"exact {r}"
       else pstep.rawSource
-    return mkStep "close" engSrc uiText (some engSrc) (some leanSrc)
+    return mkStep .close engSrc uiText (some engSrc) (some leanSrc)
   | .opaqueStep isTerm beforeTarget afterTargets branchHyps =>
     let tacHead :=
       if isTerm then "term"
@@ -882,7 +883,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
           .text ". Goals after: "] ++ afterUi ++ #[.text "."],
          let afterList := formatEnglishList afterTargets.toList
          s!"{baseEng} Goal before: {beforeTarget}. Goals after: {afterList}.")
-    return mkStep "opaque" engText uiText (some engText) (some pstep.rawSource)
+    return mkStep .opaque engText uiText (some engText) (some pstep.rawSource)
       (children := allChildren) (hasExpansion := !allChildren.isEmpty)
 
 private def renderEnglishVarGroup

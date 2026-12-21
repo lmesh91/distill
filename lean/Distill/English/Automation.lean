@@ -56,10 +56,11 @@ def modifyGoalTracking (f : GoalTrackingState → GoalTrackingState) : TacticM U
 /-! ## 2. InfoTree Recording (Implicit Details, Recorded Lean, Admitted Dependencies) -/
 
 /-- Append an implicit child step (unfold, projection, or justification) to the current step's trace. -/
-def recordImplicitDetail (kind summary leanTactic : String) (depth : Nat := 0) : TacticM Unit := do
+def recordImplicitDetail (kind : StepKind) (summary leanTactic : String)
+    (depth : Nat := 0) : TacticM Unit := do
   let step : InteractiveStep := {
     id := "", kind, text := #[.text summary], leanSpans := #[], nestingDepth := depth,
-    tactic? := some leanTactic, sourceMode := .english, origin := "generated", folded := true,
+    tactic? := some leanTactic, sourceMode := .english, origin := .generated, folded := true,
     englishSource? := some summary, leanSource? := some leanTactic
   }
   Elab.pushInfoLeaf (.ofCustomInfo { stx := ← getRef, value := Dynamic.mk step })
@@ -67,7 +68,7 @@ def recordImplicitDetail (kind summary leanTactic : String) (depth : Nat := 0) :
 /-- Parse and elaborate a generated Distill English detail sentence against `stateForValidation?`.
 If validation fails and a structured `fallbackSentence?` (e.g. without an unparsed reason clause)
 is supplied, validates that before falling back to `explanation_unavailable`. -/
-def recordValidatedEnglishDetail (kind engSentence leanTactic : String)
+def recordValidatedEnglishDetail (kind : StepKind) (engSentence leanTactic : String)
     (stateForValidation? : Option Tactic.SavedState := none)
     (fallbackSentence? : Option String := none) : TacticM Unit := do
   if (← getGoalTracking).inDetailValidation then return ()
@@ -99,7 +100,7 @@ def recordValidatedEnglishDetail (kind engSentence leanTactic : String)
     if ← tryValidate fb then
       recordImplicitDetail kind fb leanTactic
       return ()
-  recordImplicitDetail "explanation_unavailable"
+  recordImplicitDetail .explanationUnavailable
     s!"Explanation unavailable (Lean evidence: {leanTactic})" leanTactic
 
 /-- Mark the current step as depending on an admitted hypothesis if `pf` references any admitted fvar. -/
@@ -706,7 +707,7 @@ private def applyCitedReason (allFactExprs : Array Expr) (reason : ResolvedReaso
         catch _ => pure ()
     if didUnfold then
       let uList := String.intercalate ", " (unfoldNames.map toString)
-      recordImplicitDetail "unfold" s!"By the definition of {label}." s!"unfold {declName}"
+      recordImplicitDetail .unfold s!"By the definition of {label}." s!"unfold {declName}"
       return (#[s!"dsimp only [{uList}] at *"], unfoldNames.toArray)
     return (#[], #[])
   | .theoremRef _ declName =>
@@ -714,7 +715,7 @@ private def applyCitedReason (allFactExprs : Array Expr) (reason : ResolvedReaso
     let s ← saveState
     try
       let subgoals ← (← getMainGoal).apply (← mkConstWithFreshMVarLevels declName)
-      recordImplicitDetail "apply" s!"Apply {label}." s!"apply {declName}"
+      recordImplicitDetail .apply s!"Apply {label}." s!"apply {declName}"
       if subgoals.isEmpty then setGoals []; return (#[s!"exact {declName}"], #[declName])
       let mut closers : Array String := #[]
       for sg in subgoals do
@@ -740,7 +741,7 @@ private def applyCitedReason (allFactExprs : Array Expr) (reason : ResolvedReaso
           evalTactic (← `(tactic| rw [$dnId:ident]))
         let rwCloser? ← if (← getGoals).isEmpty then pure none else some <$> runConcreteCloser
         if (← getGoals).isEmpty then
-          recordImplicitDetail "apply" s!"Apply {label}." tacStr
+          recordImplicitDetail .apply s!"Apply {label}." tacStr
           let full := match rwCloser? with | none => tacStr | some c => s!"{tacStr}; {c}"
           return (#[full], #[declName])
         restoreState sRw
@@ -857,7 +858,7 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
                   else s!"apply {extName} <;> assumption"
                 recordedParts := recordedParts.push extTac
                 usedDefs := usedDefs.push extName
-                recordImplicitDetail "split" "We apply extensionality." s!"apply {extName}"
+                recordImplicitDetail .split "We apply extensionality." s!"apply {extName}"
                 closed := true
               catch _ => restoreState sExt
         if !closed then
@@ -930,7 +931,7 @@ def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason 
       let eng := formatDerivedDetailEnglish hypStrs claimStr (reasonInfo?.map (·.1)) true isDef
       let fb? := reasonInfo?.map fun _ => formatDerivedDetailEnglish hypStrs claimStr none true true
       let leanStep := s!"have : {claimStr} := {pfStr}"
-      recordValidatedEnglishDetail "justification" eng leanStep (some stateBefore) fb?
+      recordValidatedEnglishDetail .justification eng leanStep (some stateBefore) fb?
     let recordedLean ← finalizeRecordedProof pf recTac?
     return { pf := pf, usedFVars := exprFVarIds pf, usedDefs, recordedLean }
   let wrappedType := facts.reverse.foldl (init := claimType) fun acc f =>
@@ -990,7 +991,7 @@ def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason 
       let eng := formatDerivedDetailEnglish hypStrs claimStr (reasonInfo?.map (·.1)) true isDef
       let fb? := reasonInfo?.map fun _ => formatDerivedDetailEnglish hypStrs claimStr none true true
       let leanStep := s!"have : {claimStr} := {pfStr}"
-      recordValidatedEnglishDetail "justification" eng leanStep (some stateBefore) fb?
+      recordValidatedEnglishDetail .justification eng leanStep (some stateBefore) fb?
   let recordedLean ← finalizeRecordedProof finalPf recTac?
   return { pf := finalPf, usedFVars := usedFinal, usedDefs, recordedLean }
 
@@ -1027,7 +1028,7 @@ def resolveCitedFact (stx : Syntax) : TacticM ResolvedFact := withMainContext do
         let fb? := reasonInfo?.map fun _ =>
           formatDerivedDetailEnglish #[srcStr] propStr none true true
         let leanStep := s!"have : {propStr} := {pfStr}"
-        recordValidatedEnglishDetail "projection" eng leanStep (some stateBefore) fb?
+        recordValidatedEnglishDetail .projection eng leanStep (some stateBefore) fb?
     return { stx, prop, pf := pf, fvarIds := fvs }
   let s ← saveState
   try
@@ -1045,7 +1046,7 @@ def resolveCitedFact (stx : Syntax) : TacticM ResolvedFact := withMainContext do
         let fb? := reasonInfo?.map fun _ =>
           formatDerivedDetailEnglish hypStrs propStr none true true
         let leanStep := s!"have : {propStr} := {pfStr}"
-        recordValidatedEnglishDetail "inferred_fact" eng leanStep (some stateBefore) fb?
+        recordValidatedEnglishDetail .inferredFact eng leanStep (some stateBefore) fb?
       return { stx, prop, pf := pf, fvarIds := #[] }
     restoreState s
   catch _ => restoreState s

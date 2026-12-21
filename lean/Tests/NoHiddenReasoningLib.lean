@@ -164,8 +164,8 @@ def auditSource (env : Environment) (src : String) (fileName : String) :
         let hasErr := errLines.any fun l => l >= stepLine1 && l <= stepEnd1
         if st.sourceMode == .english && !st.hasSorry && !hasErr then
           verifiedSteps := verifiedSteps + 1
-          let hasUnavail := st.generatedChildren.any (·.kind == "explanation_unavailable")
-          let visibleDetails := st.generatedChildren.filter (·.kind != "explanation_unavailable") |>.map (·.englishSource?.getD "")
+          let hasUnavail := st.generatedChildren.any (·.kind == .explanationUnavailable)
+          let visibleDetails := st.generatedChildren.filter (·.kind != .explanationUnavailable) |>.map (·.englishSource?.getD "")
           let visible := st.rawSource ++ " " ++ String.intercalate " " visibleDetails.toList
           let mut missingHyps : Array String := #[]
           let mut missingConsts : Array String := #[]

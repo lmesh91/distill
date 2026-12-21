@@ -114,14 +114,14 @@ set_option Elab.async false in
     "theorem t_ind (n : Nat) : n + 0 = n := by\n  induction n with\n  | zero => rfl\n  | succ k ih => rw [Nat.add_succ, ih]\n" "t_ind.lean"
   if indMsgs.hasErrors then throwError "[AdvR1] t_ind failed to elaborate"
   let indSt := indInsp.declarations[0]!.steps[0]!
-  if indSt.kind != "opaque" || (indSt.englishSource?.getD "" |>.splitOn "by induction").length <= 1 || (indSt.englishSource?.getD "" |>.splitOn "Goal before:").length <= 1 then
+  if indSt.kind != .opaque || (indSt.englishSource?.getD "" |>.splitOn "by induction").length <= 1 || (indSt.englishSource?.getD "" |>.splitOn "Goal before:").length <= 1 then
     throwError "[AdvR1] t_ind did not render honest opaque fallback: {indSt.kind} / {indSt.englishSource?}"
 
   let (casesInsp, casesMsgs) ← elabAndInspect
     "theorem t_cases (P Q : Prop) (h : P ∨ Q) : Q ∨ P := by\n  cases h with\n  | inl hp => right; exact hp\n  | inr hq => left; exact hq\n" "t_cases.lean"
   if casesMsgs.hasErrors then throwError "[AdvR1] t_cases failed to elaborate"
   let casesSt := casesInsp.declarations[0]!.steps[0]!
-  if casesSt.kind != "opaque" || (casesSt.englishSource?.getD "" |>.splitOn "by cases").length <= 1 || (casesSt.englishSource?.getD "" |>.splitOn "Goal before:").length <= 1 then
+  if casesSt.kind != .opaque || (casesSt.englishSource?.getD "" |>.splitOn "by cases").length <= 1 || (casesSt.englishSource?.getD "" |>.splitOn "Goal before:").length <= 1 then
     throwError "[AdvR1] t_cases did not render honest opaque fallback: {casesSt.kind} / {casesSt.englishSource?}"
 
   let (simpInsp, simpMsgs) ← elabAndInspect
@@ -129,7 +129,7 @@ set_option Elab.async false in
   if simpMsgs.hasErrors then throwError "[AdvR1] t_simp failed to elaborate"
   let simpSt := simpInsp.declarations[0]!.steps[0]!
   let simpEng := simpSt.englishSource?.getD ""
-  if simpSt.kind != "opaque" || (simpEng.splitOn "by simp").length <= 1 || (simpEng.splitOn "of_eq_true").length > 1 then
+  if simpSt.kind != .opaque || (simpEng.splitOn "by simp").length <= 1 || (simpEng.splitOn "of_eq_true").length > 1 then
     throwError "[AdvR1] t_simp did not render honest opaque fallback: {simpEng}"
 
   -- 4m. Round 1 Adversarial P2 #12: `distill inductive` UI has no double pipe `| |`
@@ -635,7 +635,7 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
     throwError s!"FAIL AF.3 derivable cited fact should succeed, got: {es}"
   if let some decl := detInsp.declarations[0]? then
     let hasEngDetail := decl.steps.any fun st =>
-      st.children.any fun d => d.origin == "generated" && hasSub (d.englishSource?.getD "") "Since " && hasSub (d.englishSource?.getD "") "x ∈ B"
+      st.children.any fun d => d.origin == .generated && hasSub (d.englishSource?.getD "") "Since " && hasSub (d.englishSource?.getD "") "x ∈ B"
     if !hasEngDetail then
       let dbg := decl.steps.map fun st => st.children.map (·.englishSource?)
       throwError s!"FAIL AF.3 expected validated English detail for inferred cited fact, got: {dbg}"
@@ -738,7 +738,7 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   let extWarns ← extMsgs.toList.filter (·.severity == .warning) |>.mapM (·.toString)
   if !extWarns.isEmpty then
     throwError s!"FAIL Item 3: ext_detail_reg had unexpected warnings: {extWarns}"
-  let extSummaries := extInsp.declarations.flatMap fun d => d.steps.flatMap fun st => st.children.filter (·.origin == "generated") |>.map (·.englishSource?.getD "")
+  let extSummaries := extInsp.declarations.flatMap fun d => d.steps.flatMap fun st => st.children.filter (·.origin == .generated) |>.map (·.englishSource?.getD "")
   if extSummaries.any (fun sm => hasSub sm "A ∪ B = B ∪ A by the definition of union") then
     throwError s!"FAIL Item 3: extensionality detail wrongly cited union: {extSummaries}"
   if !extSummaries.any (fun sm => hasSub sm "by extensionality.") then
@@ -791,7 +791,7 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   if f1Msgs.hasErrors then throwError "[Iter1 F1] f1_ind_ctor failed to elaborate"
   let f1Ind := f1Insp.declarations[0]!.steps[0]!
   let f1Es := f1Ind.englishSource?.getD ""
-  if f1Ind.kind != "opaque" || !hasSub f1Es "by induction" || !hasSub f1Es "Goal before:" then
+  if f1Ind.kind != .opaque || !hasSub f1Es "by induction" || !hasSub f1Es "Goal before:" then
     throwError s!"[Iter1 F1] induction did not render honest opaque fallback: '{f1Es}'"
 
   -- Iter1 F2b: Case split with empty subgoalStrs must NOT render 'We consider two cases: .'
@@ -881,7 +881,7 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   if f5Msgs.hasErrors then throwError "[Iter1 F5] f5_exists failed to elaborate"
   let f5St := f5Insp.declarations[0]!.steps[0]!
   let f5Step0 := f5St.englishSource?.getD ""
-  if f5St.kind != "opaque" || !hasSub f5Step0 "by obtain" || !hasSub f5Step0 "Goal before:" then
+  if f5St.kind != .opaque || !hasSub f5Step0 "by obtain" || !hasSub f5Step0 "Goal before:" then
     throwError s!"[Iter1 F5] obtain did not render honest opaque fallback: '{f5Step0}'"
 
   -- Iter1 F6: Namespaced @[distill_name] structure + Membership round-trip does not rename type or attach ∈ to structure or double-prefix
@@ -1137,7 +1137,7 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   ]
   let (i3f3Insp, i3f3Msgs) ← elabAndInspect i3f3Src "i3_f3.lean"
   if i3f3Msgs.hasErrors then throwError "[Iter3 F3] i3_f3 failed to elaborate"
-  let i3f3Branches := i3f3Insp.declarations[0]!.steps.filter (·.kind == "branch")
+  let i3f3Branches := i3f3Insp.declarations[0]!.steps.filter (·.kind == .branch)
   if i3f3Branches.size < 2 || !hasSub (i3f3Branches[0]!.englishSource?.getD "") "First, we show that" then
     throwError s!"[Iter3 F3] first branch not labeled 'First, we show that': {i3f3Branches.map (·.englishSource?)}"
 
@@ -1286,7 +1286,7 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   if i4f1Msgs.hasErrors then throwError "[Iter4 F1] i4_f1 failed to elaborate"
   let i4f1St := i4f1Insp.declarations[0]!.steps[0]!
   let i4f1Eng := i4f1St.englishSource?.getD ""
-  if i4f1St.kind != "opaque" || hasSub i4f1Eng "both parts" || !hasSub i4f1Eng "by by_cases" || !hasSub i4f1Eng "Goal before:" then
+  if i4f1St.kind != .opaque || hasSub i4f1Eng "both parts" || !hasSub i4f1Eng "by by_cases" || !hasSub i4f1Eng "Goal before:" then
     throwError s!"[Iter4 F1] by_cases did not render honest opaque fallback: '{i4f1Eng}'"
 
   -- Iter4 F2: `subst h` / `rcases ... rfl` must NOT leak raw Lean tactics/hyps/⟨...⟩ in UI text
@@ -1300,7 +1300,7 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   if i4f2Msgs.hasErrors then throwError "[Iter4 F2] i4_f2 failed to elaborate"
   let i4f2St := i4f2Insp.declarations[0]!.steps[0]!
   let i4f2Ui := spanTxt i4f2St.text
-  if i4f2St.kind != "opaque" || !hasSub i4f2Ui "by `subst`" || !hasSub i4f2Ui "Goal before:" || !hasSub i4f2Ui "Goal after:" then
+  if i4f2St.kind != .opaque || !hasSub i4f2Ui "by `subst`" || !hasSub i4f2Ui "Goal before:" || !hasSub i4f2Ui "Goal after:" then
     throwError s!"[Iter4 F2] subst did not render honest opaque fallback: '{i4f2Ui}'"
 
   -- Iter4 F3: `List.Mem` must render as `∈`, NOT `List.Mem`
@@ -1332,7 +1332,7 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   let (i4f4Insp, i4f4Msgs) ← elabAndInspect i4f4Src "i4_f4.lean"
   if i4f4Msgs.hasErrors then throwError "[Iter4 F4] i4_f4 failed to elaborate"
   let i4f4Decl := i4f4Insp.declarations[0]!
-  if !i4f4Decl.steps.any (fun st => st.kind == "opaque" && hasSub (st.englishSource?.getD "") "by match") then
+  if !i4f4Decl.steps.any (fun st => st.kind == .opaque && hasSub (st.englishSource?.getD "") "by match") then
     throwError s!"[Iter4 F4a] match did not render honest opaque fallback: {i4f4Decl.steps.map (fun s => (s.kind, s.englishSource?))}"
   let i4f4Hdr := i4f4Decl.englishHeader?.getD ""
   if !hasSub i4f4Hdr "distill theorem match reordered" then
@@ -1432,7 +1432,7 @@ set_option Elab.async false in
   if i5f2Msgs.hasErrors then throwError "[Iter5 F2] i5_f2 failed to elaborate"
   let i5f2Split := i5f2Insp.declarations[0]!.steps[0]!
   let i5f2Ui := spanTxt i5f2Split.text
-  if i5f2Split.kind != "opaque" || !hasSub i5f2Ui "by by_cases" || !hasSub i5f2Ui "Goal before:" then
+  if i5f2Split.kind != .opaque || !hasSub i5f2Ui "by by_cases" || !hasSub i5f2Ui "Goal before:" then
     throwError s!"[Iter5 F2] by_cases did not render honest opaque fallback: '{i5f2Ui}'"
 
   -- Iter5 F3a & F3b: `rcases` / `obtain` with `rfl` must introduce witness `x` and must NOT distort rewritten hyps
@@ -1454,12 +1454,12 @@ set_option Elab.async false in
   let i5f3aDecl := i5f3Insp.declarations.find? (·.declName == "i5_rcases_rfl") |>.get!
   let i5f3aSt := i5f3aDecl.steps[0]!
   let i5f3aStep0 := i5f3aSt.englishSource?.getD ""
-  if i5f3aSt.kind != "opaque" || !hasSub i5f3aStep0 "by rcases" || !hasSub i5f3aStep0 "Goal before:" then
+  if i5f3aSt.kind != .opaque || !hasSub i5f3aStep0 "by rcases" || !hasSub i5f3aStep0 "Goal before:" then
     throwError s!"[Iter5 F3a] rcases did not render honest opaque fallback: '{i5f3aStep0}'"
   let i5f3bDecl := i5f3Insp.declarations.find? (·.declName == "i5_obtain_rfl") |>.get!
   let i5f3bSt := i5f3bDecl.steps[0]!
   let i5f3bStep0 := i5f3bSt.englishSource?.getD ""
-  if i5f3bSt.kind != "opaque" || !hasSub i5f3bStep0 "by obtain" || !hasSub i5f3bStep0 "Goal before:" then
+  if i5f3bSt.kind != .opaque || !hasSub i5f3bStep0 "by obtain" || !hasSub i5f3bStep0 "Goal before:" then
     throwError s!"[Iter5 F3b] obtain did not render honest opaque fallback: '{i5f3bStep0}'"
 
   -- Iter5 F4: Wrong definition citations on `Or.inr`, `Iff.mp`, and local hyp application
@@ -1560,7 +1560,7 @@ set_option Elab.async false in
   let i6f1Decl := i6f1Insp.declarations.find? (·.declName == "i6_exists_ctor") |>.get!
   let i6f1St0 := i6f1Decl.steps[0]!
   let i6f1Es0 := i6f1St0.englishSource?.getD ""
-  if i6f1St0.kind != "opaque" || hasSub i6f1Es0 "both parts" || !hasSub i6f1Es0 "by constructor" || !hasSub i6f1Es0 "Goal before:" then
+  if i6f1St0.kind != .opaque || hasSub i6f1Es0 "both parts" || !hasSub i6f1Es0 "by constructor" || !hasSub i6f1Es0 "Goal before:" then
     throwError s!"[Iter6 F1] constructor did not render honest opaque fallback: '{i6f1Es0}'"
 
   -- Iter6 F2: Custom inductive with 2 base cases must label branches by IH presence, not position
@@ -1583,7 +1583,7 @@ set_option Elab.async false in
   if i6f2Msgs.hasErrors then throwError "[Iter6 F2] i6_f2 failed to elaborate"
   let i6f2St0 := (i6f2Insp.declarations.find? (·.declName == "i6_size_nonneg") |>.get!).steps[0]!
   let i6f2Es0 := i6f2St0.englishSource?.getD ""
-  if i6f2St0.kind != "opaque" || !hasSub i6f2Es0 "by induction" || !hasSub i6f2Es0 "Goal before:" then
+  if i6f2St0.kind != .opaque || !hasSub i6f2Es0 "by induction" || !hasSub i6f2Es0 "Goal before:" then
     throwError s!"[Iter6 F2] induction did not render honest opaque fallback: '{i6f2Es0}'"
 
   -- Iter6 F3 & F4 & F9: Must NOT leak `eq_true`, `Decidable.byContradiction`, or `trivial`
@@ -1602,7 +1602,7 @@ set_option Elab.async false in
     if d.role == "theorem" then
       let st := d.steps[0]!
       let es := st.englishSource?.getD ""
-      if st.kind != "opaque" || hasSub es "eq_true" || hasSub es "byContradiction" || !hasSub es "no English explanation is available" then
+      if st.kind != .opaque || hasSub es "eq_true" || hasSub es "byContradiction" || !hasSub es "no English explanation is available" then
         throwError s!"[Iter6 F3/F4/F9] '{d.declName}' did not render honest opaque fallback: '{es}'"
 
   -- Iter6 F5: Prop-valued structure args referenced in conclusion must be introduced; no empty `we have that .` or `⋯ = ⋯`
@@ -1626,7 +1626,7 @@ set_option Elab.async false in
     let ui := spanTxt st.text
     if hasSub es "we have that ." || hasSub ui "we have that ." then
       throwError s!"[Iter6 F5b] empty claim in triple_ext: '{ui}' / '{es}'"
-  if i6f5Decl.steps[0]!.kind != "opaque" || !hasSub (i6f5Decl.steps[0]!.englishSource?.getD "") "by cases" then
+  if i6f5Decl.steps[0]!.kind != .opaque || !hasSub (i6f5Decl.steps[0]!.englishSource?.getD "") "by cases" then
     throwError s!"[Iter6 F5b] cases did not render honest opaque fallback"
 
   -- Iter6 F6: Nested theorem/projection citations (`R.trans` AND `R.symm`) must both be cited
@@ -1711,10 +1711,10 @@ set_option Elab.async false in
   if i6f9Msgs.hasErrors then throwError "[Iter6 F9] i6_f9 failed to elaborate"
   let i6FunextSt := (i6f9Insp.declarations.find? (·.declName == "i6_funext") |>.get!).steps[0]!
   let i6FunextEng := i6FunextSt.englishSource?.getD ""
-  if i6FunextSt.kind != "opaque" || !hasSub i6FunextEng "by funext" || !hasSub i6FunextEng "Goal before:" then
+  if i6FunextSt.kind != .opaque || !hasSub i6FunextEng "by funext" || !hasSub i6FunextEng "Goal before:" then
     throwError s!"[Iter6 F8b] funext did not render honest opaque fallback: '{i6FunextEng}'"
   let i6IffSteps := (i6f9Insp.declarations.find? (·.declName == "i6_iff_term") |>.get!).steps
-  if i6IffSteps.isEmpty || i6IffSteps[0]!.kind != "opaque" || !hasSub (i6IffSteps[0]!.englishSource?.getD "") "no English explanation is available" then
+  if i6IffSteps.isEmpty || i6IffSteps[0]!.kind != .opaque || !hasSub (i6IffSteps[0]!.englishSource?.getD "") "no English explanation is available" then
     throwError s!"[Iter6 F9a] term-mode Iff.intro did not render honest opaque fallback: {i6IffSteps.map (fun s => (s.kind, s.englishSource?))}"
   let i6BetaEng := (i6f9Insp.declarations.find? (·.declName == "i6_beta") |>.get!).steps[0]!.englishSource?.getD ""
   if hasSub i6BetaEng "fun y =>" then
@@ -1811,7 +1811,7 @@ set_option Elab.async false in
   if f2Msgs.hasErrors then throwError "[NI1 F2] ni1_f2 failed to elaborate"
   let f2St0 := (f2Insp.declarations.find? (·.declName == "ni1_apply_mvar") |>.get!).steps[0]!
   let f2Ui := spanTxt f2St0.text
-  if f2St0.kind != "opaque" || hasSub f2Ui "We prove both parts" then
+  if f2St0.kind != .opaque || hasSub f2Ui "We prove both parts" then
     throwError s!"[NI1 F2] apply with mvar/data subgoals must fall back to opaque, got kind={f2St0.kind}, ui='{f2Ui}'"
 
   -- NI1 F3: Term-mode `let y := x` + `∀ x, x ∈ A → x ∈ B` must not drop `y` or duplicate `Suppose that x ∈ A.`
@@ -1959,10 +1959,10 @@ set_option Elab.async false in
   let (f2Insp, f2Msgs, _) ← elabAndInspect f2Src "ni2_f2.lean"
   if f2Msgs.hasErrors then throwError "[NI2 F2/F5] ni2_f2 failed to elaborate"
   let f2ExSt := (f2Insp.declarations.find? (·.declName == "ni2_exists") |>.get!).steps[0]!
-  if f2ExSt.kind != "opaque" then
+  if f2ExSt.kind != .opaque then
     throwError s!"[NI2 F2] exact ⟨0, rfl⟩ should be opaque, got kind={f2ExSt.kind}, ui='{spanTxt f2ExSt.text}'"
   let f2RflSt := (f2Insp.declarations.find? (·.declName == "ni2_rfl") |>.get!).steps[0]!
-  if f2RflSt.kind != "opaque" then
+  if f2RflSt.kind != .opaque then
     throwError s!"[NI2 F5] exact rfl should be opaque, got kind={f2RflSt.kind}, ui='{spanTxt f2RflSt.text}'"
 
   -- NI2 F3: `ext` with bulleted branches preserves inner branch steps across L1 -> E -> L2 -> E
@@ -2109,7 +2109,7 @@ set_option Elab.async false in
   let (ni4f1Insp, ni4f1Msgs, _) ← elabAndInspect ni4f1Src "ni4_f1.lean"
   if ni4f1Msgs.hasErrors then throwError "[NI4 F1] ni4_funext_tac failed"
   let ni4f1St := (ni4f1Insp.declarations[0]!).steps[0]!
-  if ni4f1St.kind != "opaque" || !hasSub (spanTxt ni4f1St.text) "funext" then
+  if ni4f1St.kind != .opaque || !hasSub (spanTxt ni4f1St.text) "funext" then
     throwError s!"[NI4 F1] funext tactic should be opaque, got kind={ni4f1St.kind}, ui='{spanTxt ni4f1St.text}'"
 
   -- NI4 F2: Nested `have ... := by` tactic block round-trips Lean -> English -> Lean cleanly (0 errors, 0 warnings)
@@ -2259,7 +2259,7 @@ set_option Elab.async false in
   let (ni6f1Insp, ni6f1Msgs, _) ← elabAndInspect ni6f1Src "ni6_f1.lean"
   if ni6f1Msgs.hasErrors then throwError "[NI6 F1] ni6_by_omega failed"
   let ni6f1St := (ni6f1Insp.declarations[0]!).steps[0]!
-  if ni6f1St.kind != "opaque" || hasSub (spanTxt ni6f1St.text) "byContradiction" then
+  if ni6f1St.kind != .opaque || hasSub (spanTxt ni6f1St.text) "byContradiction" then
     throwError s!"[NI6 F1] exact (by omega) should be opaque, got kind={ni6f1St.kind}, ui='{spanTxt ni6f1St.text}'"
 
   -- NI6 F2: `have hC := by have hB := ...; exact ...; exact hC` keeps trailing `Therefore, x ∈ C.` after `Observe that`
@@ -2321,7 +2321,7 @@ set_option Elab.async false in
   ]
   let (ni6f5Insp, _, _) ← elabAndInspect ni6f5Src "ni6_f5.lean"
   let ni6f5St := (ni6f5Insp.declarations[0]!).steps[0]!
-  if ni6f5St.kind == "unfold" || hasSub (spanTxt ni6f5St.text) "it suffices to show" then
+  if ni6f5St.kind == .unfold || hasSub (spanTxt ni6f5St.text) "it suffices to show" then
     throwError s!"[NI6 F5] failing exact fabricated unfold prose: kind={ni6f5St.kind}, ui='{spanTxt ni6f5St.text}'"
 
   IO.println "NARROWED SCOPE ADVERSARIAL ITERATION 6 REGRESSION PASSED (F1-F5)!"
@@ -2428,9 +2428,9 @@ set_option Elab.async false in
   ]
   let (s1f2Insp, s1f2Msgs, _) ← elabAndInspect s1f2Src "s1_f2.lean"
   if s1f2Msgs.hasErrors then throwError "[S1 F2] elaboration failed"
-  if (s1f2Insp.declarations[0]!).steps[0]!.kind != "opaque" then
+  if (s1f2Insp.declarations[0]!).steps[0]!.kind != .opaque then
     throwError s!"[S1 F2] expected opaque for exact And.intro with Or.elim, got {(s1f2Insp.declarations[0]!).steps[0]!.kind}"
-  if (s1f2Insp.declarations[1]!).steps[0]!.kind != "opaque" then
+  if (s1f2Insp.declarations[1]!).steps[0]!.kind != .opaque then
     throwError s!"[S1 F2] expected opaque for have with Or.elim, got {(s1f2Insp.declarations[1]!).steps[0]!.kind}"
 
   -- S1 F3: `have ... := by <unsupported>` does not splice opaque disclaimer into `Observe that`
@@ -2456,7 +2456,7 @@ set_option Elab.async false in
   ]
   let (s1f4Insp, s1f4Msgs, _) ← elabAndInspect s1f4Src "s1_f4.lean"
   if s1f4Msgs.hasErrors then throwError "[S1 F4] elaboration failed"
-  if (s1f4Insp.declarations[0]!).steps[0]!.kind != "opaque" || (s1f4Insp.declarations[1]!).steps[0]!.kind != "opaque" then
+  if (s1f4Insp.declarations[0]!).steps[0]!.kind != .opaque || (s1f4Insp.declarations[1]!).steps[0]!.kind != .opaque then
     throwError "[S1 F4] expected opaque for term-mode rfl and have := rfl"
 
   -- S1 F5: `Suppose that P.` introduces only `P`, not subsequent implications
@@ -2485,7 +2485,7 @@ set_option Elab.async false in
     "  And.intro hp hq"
   ]
   let (s1f6Insp, _, _) ← elabAndInspect s1f6Src "s1_f6.lean"
-  if (s1f6Insp.declarations[0]!).steps[0]!.kind != "have" then
+  if (s1f6Insp.declarations[0]!).steps[0]!.kind != .«have» then
     throwError s!"[S1 F6a] expected have step preserved, got {(s1f6Insp.declarations[0]!).steps[0]!.kind}"
   if (s1f6Insp.declarations[1]!).steps.size < 2 then
     throwError s!"[S1 F6b] expected let+close steps preserved, got {(s1f6Insp.declarations[1]!).steps.size}"
@@ -2795,10 +2795,10 @@ set_option Elab.async false in
     if d.steps.size != 2 then throwError s!"[Add-on C] {nm}: expected 2 top-level steps, got {d.steps.size}"
     let s0 := d.steps[0]!; let s1 := d.steps[1]!
     if s0.englishSource?.getD "" != "Let x ∈ C." then throwError s!"[Add-on C] {nm} step 0: '{s0.englishSource?}'"
-    if s1.kind != "goal" || s1.englishSource?.getD "" != "We show that x ∈ A ∩ B." || !s1.hasExpansion || s1.folded then
+    if s1.kind != .goal || s1.englishSource?.getD "" != "We show that x ∈ A ∩ B." || !s1.hasExpansion || s1.folded then
       throwError s!"[Add-on C] {nm} step 1 mismatch: kind={s1.kind}, eng={s1.englishSource?}, exp={s1.hasExpansion}, folded={s1.folded}"
     if s1.children.size != 3 then throwError s!"[Add-on C] {nm} expected 3 children, got {s1.children.size}"
-    if !s1.children.all (fun c => c.origin == "generated" && c.folded) then
+    if !s1.children.all (fun c => c.origin == .generated && c.folded) then
       throwError s!"[Add-on C] {nm} expected all compound children to be generated+folded"
     let c0 := s1.children[0]!.englishSource?.getD ""
     let c1 := s1.children[1]!.englishSource?.getD ""
@@ -2825,15 +2825,15 @@ set_option Elab.async false in
   -- Check nested constructor (2-level goal tree + flatten verifies)
   let dNest := cInsp.declarations.find? (·.declName == "inter_sub_nested") |>.get!
   let nGoal := dNest.steps[1]!
-  if nGoal.kind != "goal" || nGoal.children.size != 3 || nGoal.children[0]!.kind != "goal" || nGoal.children[0]!.children.size != 3 then
+  if nGoal.kind != .goal || nGoal.children.size != 3 || nGoal.children[0]!.kind != .goal || nGoal.children[0]!.children.size != 3 then
     throwError s!"[Add-on C] nested constructor tree mismatch: {nGoal.children.map fun c => (c.kind, c.children.size)}"
   -- Check terse single-sentence goal has NO "We show that" wrapper
   let dTerse := cInsp.declarations.find? (·.declName == "inter_sub_terse") |>.get!
-  if dTerse.steps.size != 1 || dTerse.steps[0]!.kind != "close" || hasSub (dTerse.steps[0]!.englishSource?.getD "") "We show that" then
+  if dTerse.steps.size != 1 || dTerse.steps[0]!.kind != .close || hasSub (dTerse.steps[0]!.englishSource?.getD "") "We show that" then
     throwError s!"[Add-on C] terse goal wrongly wrapped: {dTerse.steps.map fun st => (st.kind, st.englishSource?)}"
   -- Check auto-unfold detail on `intro x hC` uses unified generated+folded child
   let dAuto := cInsp.declarations.find? (·.declName == "inter_sub") |>.get!
-  if dAuto.steps[0]!.children.isEmpty || !dAuto.steps[0]!.children[0]!.folded || dAuto.steps[0]!.children[0]!.origin != "generated" then
+  if dAuto.steps[0]!.children.isEmpty || !dAuto.steps[0]!.children[0]!.folded || dAuto.steps[0]!.children[0]!.origin != .generated then
     throwError s!"[Add-on C] auto-unfold detail not unified as folded generated child"
   -- Add-on D: walk all generated RichText across all Add-on C declarations
   for d in cInsp.declarations do
@@ -2871,10 +2871,10 @@ set_option Elab.async false in
   ]
   let gsOneInsp ← assertFullEngRoundTrip "goal_step_one_child" "open Distill Distill.Set Distill.English" gsOneStored
   let gs1 := gsOneInsp.declarations[0]!.steps[1]!
-  if gs1.kind != "goal" || gs1.origin != "authored" || gs1.folded || gs1.children.size != 1 then
+  if gs1.kind != .goal || gs1.origin != .authored || gs1.folded || gs1.children.size != 1 then
     throwError s!"[goal_step_one_child] bad goal step: kind={gs1.kind} origin={gs1.origin} folded={gs1.folded} children={gs1.children.size}"
   let gs1c := gs1.children[0]!
-  if gs1c.origin != "authored" || gs1c.folded || gs1c.englishSource?.getD "" != "Since x ∈ A ∩ B, x ∈ A by the definition of intersection." then
+  if gs1c.origin != .authored || gs1c.folded || gs1c.englishSource?.getD "" != "Since x ∈ A ∩ B, x ∈ A by the definition of intersection." then
     throwError s!"[goal_step_one_child] bad authored child: origin={gs1c.origin} folded={gs1c.folded} eng={gs1c.englishSource?}"
 
   -- 1b. Authored goal step with several children
@@ -2892,7 +2892,7 @@ set_option Elab.async false in
   ]
   let gsMultiInsp ← assertFullEngRoundTrip "goal_step_multi_child" "open Distill Distill.Set Distill.English" gsMultiStored
   let gsM := gsMultiInsp.declarations[0]!.steps[1]!
-  if gsM.kind != "goal" || gsM.children.size != 3 || !gsM.children.all (fun c => c.origin == "authored" && !c.folded) then
+  if gsM.kind != .goal || gsM.children.size != 3 || !gsM.children.all (fun c => c.origin == .authored && !c.folded) then
     throwError s!"[goal_step_multi_child] expected 3 authored unfolded children, got {gsM.children.size}"
 
   -- 1c. Nested authored goal step (goal step inside goal step)
@@ -2912,7 +2912,7 @@ set_option Elab.async false in
   ]
   let gsNestInsp ← assertFullEngRoundTrip "goal_step_nested" "open Distill Distill.Set Distill.English" gsNestStored
   let gsN := gsNestInsp.declarations[0]!.steps[1]!
-  if gsN.kind != "goal" || gsN.children.size != 3 || gsN.children[0]!.kind != "goal" || gsN.children[0]!.children.size != 1 || gsN.children[0]!.children[0]!.origin != "authored" || gsN.children[0]!.children[0]!.folded then
+  if gsN.kind != .goal || gsN.children.size != 3 || gsN.children[0]!.kind != .goal || gsN.children[0]!.children.size != 1 || gsN.children[0]!.children[0]!.origin != .authored || gsN.children[0]!.children[0]!.folded then
     throwError s!"[goal_step_nested] nested authored goal tree mismatch"
 
   -- 1d. Goal step authored in Lean view (`show` + `· exact ...`) informalizes & round-trips cleanly
@@ -2924,7 +2924,7 @@ set_option Elab.async false in
     for (d, _, e) in ← liftIO <| Distill.Informalize.informalizeTree t do
       if d.declName == "lean_goal_rt" then lsEng := e
       let gSt := d.steps[1]!
-      if gSt.kind != "goal" || gSt.children.size != 1 || gSt.children[0]!.origin != "authored" || gSt.children[0]!.folded then
+      if gSt.kind != .goal || gSt.children.size != 1 || gSt.children[0]!.origin != .authored || gSt.children[0]!.folded then
         throwError s!"[lean_goal_rt] expected goal step with 1 authored child, got kind={gSt.kind} children={gSt.children.size}"
   let (_, lsRtMsgs) ← elabSrc ("open Distill Distill.Set Distill.English\n" ++ lsEng) "lean_goal_rt_eng.lean"
   if lsRtMsgs.hasErrors then throwError s!"[lean_goal_rt] regenerated English failed to verify:\n{lsEng}"

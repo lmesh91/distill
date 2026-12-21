@@ -1,3 +1,5 @@
+import type { StepKind, StepOrigin } from '$lib/document/types';
+
 import {
 	setActiveNotations,
 	setActiveMathSpans,
@@ -60,11 +62,11 @@ export type StepSourceMode = 'lean' | 'english' | 'mixed';
 export type LeanViewStatus = 'idle' | 'checking' | 'verified' | 'error';
 
 export type InteractiveStep = {
-	origin?: 'authored' | 'generated';
+	origin?: StepOrigin;
 	folded?: boolean;
 	id: string;
 	anchorHash?: string;
-	kind: string;
+	kind: StepKind;
 	text: TextPart[];
 	leanSpans: RpcSpan[];
 	originRelation: string;

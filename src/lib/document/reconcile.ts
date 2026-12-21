@@ -7,11 +7,13 @@ import type {
 } from '$lib/lean/client';
 import {
 	cloneBlockDocument,
+	isFlattenableContainerKind,
 	leadingWhitespace,
 	makeBlockId,
 	type BlockDocument,
 	type DeclBlock,
 	type DocBlock,
+	type StepKind,
 	type StepLanguage,
 	type StepNode,
 	type StepStatus
@@ -26,13 +28,7 @@ function flattenBranchSteps(arr: InteractiveStep[]): InteractiveStep[] {
 	const walk = (items: InteractiveStep[]) => {
 		for (const s of items) {
 			const authoredKids = (s.children ?? []).filter((c) => c.origin !== 'generated');
-			if (
-				(s.kind === 'branch' ||
-					s.kind === 'split' ||
-					s.kind === 'induction' ||
-					(s.kind === 'goal' && s.sourceMode === 'english')) &&
-				authoredKids.length
-			) {
+			if (isFlattenableContainerKind(s.kind, s.sourceMode) && authoredKids.length) {
 				if (s.englishSource?.trim()) out.push(s);
 				walk(authoredKids);
 			} else {
@@ -67,7 +63,7 @@ function deriveStepStatus(
 
 function makeGeneratedDetail(
 	id: string,
-	kind: string,
+	kind: StepKind,
 	englishText: string,
 	leanTactic: string,
 	children: StepNode[],

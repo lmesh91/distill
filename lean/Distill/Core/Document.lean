@@ -274,12 +274,127 @@ structure DistillDeclMeta where
   leanText? : Option String := none
   deriving Inhabited, Repr, BEq, TypeName, FromJson, ToJson
 
+/-- Structural or derivation classification of an `InteractiveStep`. -/
+inductive StepKind where
+  | intro
+  | «have»
+  | goal
+  | split
+  | branch
+  | unfold
+  | close
+  | gap
+  | opaque
+  | remark
+  | step
+  | apply
+  | justification
+  | projection
+  | inferredFact
+  | unpack
+  | lemma
+  | substep
+  | explanationUnavailable
+  | detail
+  deriving Repr, BEq
+
+instance : Inhabited StepKind := ⟨.step⟩
+
+/-- Canonical JSON wire string for a `StepKind`. -/
+def StepKind.toWire : StepKind → String
+  | .intro => "intro"
+  | .«have» => "have"
+  | .goal => "goal"
+  | .split => "split"
+  | .branch => "branch"
+  | .unfold => "unfold"
+  | .close => "close"
+  | .gap => "gap"
+  | .opaque => "opaque"
+  | .remark => "remark"
+  | .step => "step"
+  | .apply => "apply"
+  | .justification => "justification"
+  | .projection => "projection"
+  | .inferredFact => "inferred_fact"
+  | .unpack => "unpack"
+  | .lemma => "lemma"
+  | .substep => "substep"
+  | .explanationUnavailable => "explanation_unavailable"
+  | .detail => "detail"
+
+/-- Parse a `StepKind` from its JSON wire string. -/
+def StepKind.fromWire? : String → Option StepKind
+  | "intro" => some .intro
+  | "have" => some .«have»
+  | "goal" => some .goal
+  | "split" => some .split
+  | "branch" => some .branch
+  | "unfold" => some .unfold
+  | "close" => some .close
+  | "gap" => some .gap
+  | "opaque" => some .opaque
+  | "remark" => some .remark
+  | "step" => some .step
+  | "apply" => some .apply
+  | "justification" => some .justification
+  | "projection" => some .projection
+  | "inferred_fact" => some .inferredFact
+  | "unpack" => some .unpack
+  | "lemma" => some .lemma
+  | "substep" => some .substep
+  | "explanation_unavailable" => some .explanationUnavailable
+  | "detail" => some .detail
+  | _ => none
+
+/-- True when a child step kind is concrete enough to inline under a parent `have` summary. -/
+def StepKind.isInlinableChild : StepKind → Bool
+  | .opaque | .gap | .step => false
+  | .intro | .«have» | .goal | .split | .branch | .unfold | .close | .remark
+  | .apply | .justification | .projection | .inferredFact | .unpack | .lemma
+  | .substep | .explanationUnavailable | .detail => true
+
+instance : ToString StepKind := ⟨StepKind.toWire⟩
+instance : ToJson StepKind := ⟨fun k => toJson k.toWire⟩
+instance : FromJson StepKind where
+  fromJson? j := do
+    let s ← fromJson? (α := String) j
+    match StepKind.fromWire? s with
+    | some k => return k
+    | none => throw s!"unknown StepKind: {s}"
+
+/-- Whether a step was directly authored in source or generated as a folded derivation detail. -/
+inductive StepOrigin where
+  | authored
+  | generated
+  deriving Repr, BEq, Inhabited
+
+/-- Canonical JSON wire string for a `StepOrigin`. -/
+def StepOrigin.toWire : StepOrigin → String
+  | .authored => "authored"
+  | .generated => "generated"
+
+/-- Parse a `StepOrigin` from its JSON wire string. -/
+def StepOrigin.fromWire? : String → Option StepOrigin
+  | "authored" => some .authored
+  | "generated" => some .generated
+  | _ => none
+
+instance : ToString StepOrigin := ⟨StepOrigin.toWire⟩
+instance : ToJson StepOrigin := ⟨fun o => toJson o.toWire⟩
+instance : FromJson StepOrigin where
+  fromJson? j := do
+    let s ← fromJson? (α := String) j
+    match StepOrigin.fromWire? s with
+    | some o => return o
+    | none => throw s!"unknown StepOrigin: {s}"
+
 /-- Recursive interactive proof step node shared by both authored sub-proofs and folded
-generated derivation details (`origin = "authored" | "generated"`). -/
+generated derivation details. -/
 structure InteractiveStep where
   id : String
   anchorHash : String := ""
-  kind : String
+  kind : StepKind
   text : RichText
   leanSpans : Array RpcSpan
   originRelation : String := "1:1"
@@ -287,7 +402,7 @@ structure InteractiveStep where
   nestingDepth : Nat := 0
   tactic? : Option String := none
   sourceMode : StepSourceMode := .lean
-  origin : String := "authored"
+  origin : StepOrigin := .authored
   folded : Bool := false
   englishSource? : Option String := none
   leanSource? : Option String := none

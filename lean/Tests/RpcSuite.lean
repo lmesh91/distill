@@ -92,7 +92,7 @@ private def sampleLean : String :=
   -- 4b. Hierarchical branch children & Distill.expandStepInTrees
   let some udecl := insp.declarations.find? (·.declName == "sample_union_comm")
     | throw <| IO.userError "sample_union_comm missing from inspectTrees"
-  let branchSteps := udecl.steps.filter (fun s => s.kind == "branch" && s.hasExpansion && !s.children.isEmpty)
+  let branchSteps := udecl.steps.filter (fun s => s.kind == .branch && s.hasExpansion && !s.children.isEmpty)
   if branchSteps.size != 2 then
     throw <| IO.userError s!"expected 2 expandable branch steps in sample_union_comm, got {branchSteps.size}"
   let expanded ← expandStepInTrees trees { decl := udecl.declName, stepId := branchSteps[0]!.id }

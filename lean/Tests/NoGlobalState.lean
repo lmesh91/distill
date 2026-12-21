@@ -141,7 +141,7 @@ private def elabAndExtract (env : Environment) (src : String) (targetDecl : Stri
     sourceMode := sourceModeToString st.sourceMode
     hasSorry := st.hasSorry
     admittedDeps := st.admittedDeps
-    details := st.generatedChildren.map fun det => (det.kind, det.englishSource?.getD "", det.leanSource?.getD "")
+    details := st.generatedChildren.map fun det => (det.kind.toWire, det.englishSource?.getD "", det.leanSource?.getD "")
     recordedLeanTactics := st.recordedLeanTactics
   }
   return {

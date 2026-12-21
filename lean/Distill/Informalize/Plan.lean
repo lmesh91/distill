@@ -331,7 +331,7 @@ structure PlannedStep where
   idx : Nat
   action : PlannedAction
   sourceMode : StepSourceMode
-  origin : String := "authored"
+  origin : StepOrigin := .authored
   folded : Bool := false
   spans : Array RpcSpan
   rawSource : String
@@ -534,7 +534,7 @@ private partial def planCompoundClose (env : Environment) (declName : Name)
         idx := children.size
         action := .derive #[aTyStr] cProps cThms conc? isSim
         sourceMode := .lean
-        origin := "generated"
+        origin := .generated
         folded := true
         spans := #[span]
         rawSource := s!"have _ : {aTyStr} := {aRaw}"
@@ -577,7 +577,7 @@ private partial def planCompoundClose (env : Environment) (declName : Name)
     idx := children.size
     action := concludeAction
     sourceMode := .lean
-    origin := "generated"
+    origin := .generated
     folded := true
     spans := #[span]
     rawSource := s!"exact {rawStr}"
@@ -588,7 +588,7 @@ private partial def planCompoundClose (env : Environment) (declName : Name)
     idx
     action := .goalStep targetStr allGoalThms
     sourceMode := .lean
-    origin := if isGen then "generated" else "authored"
+    origin := if isGen then .generated else .authored
     folded := isGen
     spans := #[span]
     rawSource := s!"exact {rawStr}"
@@ -952,7 +952,7 @@ private partial def planStep (declName : Name) (step : ExtractedStep) : IO (Arra
                 idx := 0
                 action := .reduce afterStr #[] (some (declNm, phrase))
                 sourceMode := .english
-                origin := "generated"
+                origin := .generated
                 folded := true
                 spans := #[step.span]
                 rawSource := s!"dsimp [{declNm}]"

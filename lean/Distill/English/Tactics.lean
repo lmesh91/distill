@@ -207,7 +207,7 @@ private def applyRegisteredExt (g : MVarId) : TacticM (Option (List MVarId)) := 
       let subgoals ← g.apply (← mkConstWithFreshMVarLevels extName)
       recordSplitSubgoals subgoals
       recordLeanTactic s!"apply {extName}"
-      recordImplicitDetail "split" "We apply extensionality." s!"apply {extName}"
+      recordImplicitDetail .split "We apply extensionality." s!"apply {extName}"
       return some subgoals
     catch _ => restoreState s
   return none
@@ -232,7 +232,7 @@ private def splitGoalExtOrIff : TacticM Unit := do
     else if tgtWhnf.isAppOfArity ``Iff 2 then
       let subgoals ← g.apply (← mkConstWithFreshMVarLevels ``Iff.intro)
       recordLeanTactic "constructor"
-      recordImplicitDetail "split" "Split biconditional into two directions." "constructor"
+      recordImplicitDetail .split "Split biconditional into two directions." "constructor"
       replaceMainGoal subgoals
     else
       throwError "cannot split goal '{← ppExpr tgtWhnf}' into mutual inclusions or directions"
@@ -263,7 +263,7 @@ private def introMemCore (xId : Ident) (setTerm : TSyntax `term) : TacticM Unit 
       if let some (phrase, defName) := concept? then
         let whnfStr ← try formatPropEnglish targetWhnf catch _ => pure ""
         let msg := s!"By the definition of {phrase}, it suffices to show that {whnfStr}."
-        recordImplicitDetail "unfold" msg s!"dsimp [{defName}]"
+        recordImplicitDetail .unfold msg s!"dsimp [{defName}]"
     let (_, g1) ← g.intro xId.getId
     g1.withContext do
       let t1 ← g1.getType
@@ -271,7 +271,7 @@ private def introMemCore (xId : Ident) (setTerm : TSyntax `term) : TacticM Unit 
       let (g1, t1Whnf, extraSubgoals, didSplitIff) ←
         if t1Whnf.isAppOfArity ``Iff 2 then
           let sgs ← g1.apply (← mkConstWithFreshMVarLevels ``Iff.intro)
-          recordImplicitDetail "split"
+          recordImplicitDetail .split
             "Split biconditional (↔) into forward and reverse implications." "constructor"
           match sgs with
           | gFwd :: rest => pure (gFwd, ← gFwd.withContext (whnf (← gFwd.getType)), rest, true)
@@ -620,7 +620,7 @@ private partial def elabClause (c : Syntax)
         replaceMainGoal (subgoals.toList.map (·.mvarId))
         recordLeanTactic s!"have ⟨{xId.getId}, {hNm}⟩ := {d.userName}"
         let msg := s!"Unpack existential witness {xId.getId} from assumption."
-        recordImplicitDetail "unpack" msg s!"have ⟨{xId.getId}, {hNm}⟩ := {d.userName}"
+        recordImplicitDetail .unpack msg s!"have ⟨{xId.getId}, {hNm}⟩ := {d.userName}"
         return true
       if !(← match introducedFv? with | some fv => unpackFVar fv | none => pure false) then
         for d in (← gNow.withContext getLCtx).decls.toList.reverse.filterMap id do
@@ -836,13 +836,13 @@ private def tryElabLocalLemma (mainClause : Syntax) (linkedPairs : Array Syntax)
     recordLeanTactic s!"have {hypName} : {tyStr} := {pfStr}"
     let rawSub := (linkedPairs[0]![1].reprint.getD "").trimAscii.toString
     if !rawSub.isEmpty then
-      recordImplicitDetail "lemma" s!"Prove the helper claim {tyStr}."
+      recordImplicitDetail .lemma s!"Prove the helper claim {tyStr}."
         s!"have {hypName} : {tyStr} := {pfStr}" (depth := 0)
       for pair in linkedPairs do
         if pair.getNumArgs >= 2 then
           let subStr := (pair[1].reprint.getD "").trimAscii.toString
           if !subStr.isEmpty then
-            recordImplicitDetail "substep" s!"{subStr}." s!"-- {subStr}" (depth := 1)
+            recordImplicitDetail .substep s!"{subStr}." s!"-- {subStr}" (depth := 1)
     return true
   catch e => restoreState savedOuter; throw e
 
