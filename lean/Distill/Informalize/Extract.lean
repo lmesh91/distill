@@ -262,12 +262,19 @@ private def collectRecordedLeanTactics
     | .haveDecl hypName pStr =>
       let indented := allLines.map fun l => "  " ++ l.replace "\n" "\n  "
       #[s!"have {hypName} : {pStr} := by\n" ++ String.intercalate "\n" indented]
-    | .byCasesBranch hypName pStr =>
+    | .byCasesBranch hypName pStr negFirst =>
       let bodyLines := allLines.map (·.replace "\n" "\n  ")
-      let cdotBlk := match bodyLines with
-        | [] => "· skip"
-        | first :: more => String.intercalate "\n" (("· " ++ first) :: more.map ("  " ++ ·))
-      #[s!"by_cases {hypName} : {pStr}\n{cdotBlk}"]
+      let blk :=
+        if negFirst then
+          let indented := allLines.map fun l => "  " ++ l.replace "\n" "\n  "
+          match indented with
+          | [] => "case neg => skip"
+          | _ => "case neg =>\n" ++ String.intercalate "\n" indented
+        else
+          match bodyLines with
+          | [] => "· skip"
+          | first :: more => String.intercalate "\n" (("· " ++ first) :: more.map ("  " ++ ·))
+      #[s!"by_cases {hypName} : {pStr}\n{blk}"]
 
 private def collectDistillDeclMetas (tree : InfoTree) : Array DistillDeclMeta :=
   collectCustomInfoTree DistillDeclMeta tree

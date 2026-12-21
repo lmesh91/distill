@@ -161,6 +161,107 @@ private def hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
   if d5.verification.status != .partial_ || !d5.verification.hasSorry then
     throwError s!"[Phase 10 #5] Expected partial_ with sorry, got {repr d5.verification}"
 
-  IO.println "PHASE 10 CASE SPLITS SUITE PASSED: English↔Lean round-trip, rcases Or, nested cases, and gap verified!"
+  -- 6. Follow-up Item 1: English `Case ¬P holds.` before `Case P holds.` + Lean view compiles
+  let revEngSrc := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "distill theorem p10_rev_eng",
+    "  Let P be a proposition.",
+    "  Then P ∨ ¬P.",
+    "proof",
+    "  We consider two cases.",
+    "  Case ¬P holds.",
+    "    Since ¬P, P ∨ ¬P.",
+    "  Case P holds.",
+    "    Since P, P ∨ ¬P."
+  ]
+  let (insp6, msgs6) ← liftIO <| elabAndInspect env revEngSrc "p10_rev_eng.lean"
+  if msgs6.hasErrors then
+    let errs ← liftIO <| msgs6.toList.filter (·.severity == .error) |>.mapM (·.toString)
+    throwError s!"[Item 1] Reversed English case split failed: {errs}"
+  let some d6 := insp6.declarations.find? (·.declName == "p10_rev_eng")
+    | throwError "[Item 1] missing p10_rev_eng"
+  if d6.verification.status != .verified then
+    throwError s!"[Item 1] p10_rev_eng not verified: {repr d6.verification.status}"
+  let leanHeader6 := d6.leanHeader?.getD ""
+  let leanBody6 := String.intercalate "\n" <|
+    (d6.steps.toList.filterMap (·.leanSource?)).flatMap fun s =>
+      (s.splitOn "\n").map ("  " ++ ·)
+  let genLean6 := s!"open Distill\n{leanHeader6.replace "@[distill_name " "-- @[distill_name "}\n{leanBody6}\n"
+  let (_, leanMsgs6) ← liftIO <| elabAndInspect env genLean6 "p10_rev_eng_lean.lean"
+  if leanMsgs6.hasErrors || !hasSub genLean6 "case neg =>" then
+    let errs ← liftIO <| leanMsgs6.toList.filter (·.severity == .error) |>.mapM (·.toString)
+    throwError s!"[Item 1] Generated reversed Lean view failed!\n{genLean6}\nErrors: {errs}"
+
+  -- 7. Follow-up Item 1: Golden round-trip Lean `by_cases h : P` with `case neg =>` before `case pos =>`
+  let leanRevBcSrc := String.intercalate "\n" [
+    "open Distill",
+    "theorem p10_lean_rev_bc (P : Prop) : P ∨ ¬P := by",
+    "  by_cases h : P",
+    "  case neg => exact Or.inr h",
+    "  case pos => exact Or.inl h"
+  ]
+  let (insp7, msgs7) ← liftIO <| elabAndInspect env leanRevBcSrc "p10_lean_rev_bc.lean"
+  if msgs7.hasErrors then throwError "[Item 1] Lean reversed by_cases failed"
+  let some d7 := insp7.declarations.find? (·.declName == "p10_lean_rev_bc")
+    | throwError "[Item 1] missing p10_lean_rev_bc"
+  let fullEng7 := d7.fullEnglish?.getD ""
+  if !hasSub fullEng7 "  We consider two cases." ||
+     !hasSub fullEng7 "  Case ¬P holds.\n    Since ¬P, P ∨ ¬P.\n  Case P holds.\n    Since P, P ∨ ¬P." then
+    throwError s!"[Item 1] Lean reversed by_cases informalization mismatch:\n{fullEng7}"
+  let (insp7Rt, msgs7Rt) ← liftIO <|
+    elabAndInspect env ("open Distill Distill.English\n" ++ fullEng7) "p10_lean_rev_bc_rt.lean"
+  if msgs7Rt.hasErrors then
+    let errs ← liftIO <| msgs7Rt.toList.filter (·.severity == .error) |>.mapM (·.toString)
+    throwError s!"[Item 1] Round-tripped reversed English failed!\n{fullEng7}\nErrors: {errs}"
+  let some d7Rt := insp7Rt.declarations[0]? | throwError "[Item 1] missing rt decl"
+  if d7Rt.verification.status != .verified then
+    throwError s!"[Item 1] Round-tripped reversed decl not verified: {repr d7Rt.verification.status}"
+
+
+  -- 8. Follow-up Item 1: `Case a ≠ b holds.` before `Case a = b holds.` (Ne negation)
+  let neRevSrc := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "distill theorem p10_ne_rev",
+    "  Let a and b be natural numbers.",
+    "  Then a = b ∨ a ≠ b.",
+    "proof",
+    "  We consider two cases.",
+    "  Case a ≠ b holds.",
+    "    Since a ≠ b, a = b ∨ a ≠ b.",
+    "  Case a = b holds.",
+    "    Since a = b, a = b ∨ a ≠ b."
+  ]
+  let (insp8, msgs8) ← liftIO <| elabAndInspect env neRevSrc "p10_ne_rev.lean"
+  if msgs8.hasErrors then
+    let errs ← liftIO <| msgs8.toList.filter (·.severity == .error) |>.mapM (·.toString)
+    throwError s!"[Item 1 #8] Ne reversed English case split failed: {errs}"
+  let some d8 := insp8.declarations.find? (·.declName == "p10_ne_rev")
+    | throwError "[Item 1 #8] missing p10_ne_rev"
+  if d8.verification.status != .verified then
+    throwError s!"[Item 1 #8] p10_ne_rev not verified: {repr d8.verification.status}"
+
+  -- 9. Follow-up Item 1: Lean `by_cases h : ¬P` (`case pos =>` then `case neg =>`) round-trips
+  let negPropBcSrc := String.intercalate "\n" [
+    "open Distill",
+    "theorem p10_bc_neg_prop (P : Prop) : ¬P ∨ ¬¬P := by",
+    "  by_cases h : ¬P",
+    "  case pos => exact Or.inl h",
+    "  case neg => exact Or.inr h"
+  ]
+  let (insp9, msgs9) ← liftIO <| elabAndInspect env negPropBcSrc "p10_bc_neg_prop.lean"
+  if msgs9.hasErrors then throwError "[Item 1 #9] Lean by_cases ¬P failed"
+  let some d9 := insp9.declarations.find? (·.declName == "p10_bc_neg_prop")
+    | throwError "[Item 1 #9] missing p10_bc_neg_prop"
+  let fullEng9 := d9.fullEnglish?.getD ""
+  let (insp9Rt, msgs9Rt) ← liftIO <|
+    elabAndInspect env ("open Distill Distill.English\n" ++ fullEng9) "p10_bc_neg_prop_rt.lean"
+  if msgs9Rt.hasErrors then
+    let errs ← liftIO <| msgs9Rt.toList.filter (·.severity == .error) |>.mapM (·.toString)
+    throwError s!"[Item 1 #9] Round-tripped by_cases ¬P failed!\n{fullEng9}\nErrors: {errs}"
+  let some d9Rt := insp9Rt.declarations[0]? | throwError "[Item 1 #9] missing rt decl"
+  if d9Rt.verification.status != .verified then
+    throwError s!"[Item 1 #9] Round-tripped by_cases ¬P not verified: {repr d9Rt.verification.status}"
+
+  IO.println "PHASE 10 CASE SPLITS SUITE PASSED: English↔Lean round-trip, reversed cases, rcases Or, nested cases, and gap verified!"
 
 end Distill.Tests.CaseSplitsSuite
