@@ -513,7 +513,7 @@ private def declRpcSpan
 that should not be emitted as a standalone user declaration. -/
 private def isAuxiliaryDeclName (env : Environment) (declName : Name) : Bool :=
   let s := declName.toString
-  let last := declName.getString!
+  let last := match declName with | .str _ str => str | _ => ""
   let isDerivedInst :=
     last.startsWith "instDecidable" || last.startsWith "instBEq" ||
     last.startsWith "instRepr" || last.startsWith "instInhabited"

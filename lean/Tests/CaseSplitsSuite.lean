@@ -23,6 +23,10 @@ private def elabAndInspect (env : Environment) (src fileName : String) :
   let inputCtx := Parser.mkInputContext src fileName
   let cs := { Command.mkState env {} {} with infoState := { enabled := true } }
   let s ← IO.processCommands inputCtx {} cs
+  for m in s.commandState.messages.toList do
+    let txt ← m.data.toString
+    if (txt.splitOn "PANIC").length > 1 then
+      throw <| IO.userError s!"PANIC detected in {fileName}: {txt}"
   let insp ← Distill.inspectTreesWithMessages
     s.commandState.infoState.trees.toArray s.commandState.messages
   return (insp, s.commandState.messages)

@@ -100,8 +100,9 @@ private def unwrapNegProp? (p : Expr) : MetaM (Option Expr) := do
     let eqConst := mkConst ``Eq p.getAppFn.constLevels!
     return some (mkApp3 eqConst p.appFn!.appFn!.appArg! p.appFn!.appArg! p.appArg!)
   let pw ← whnf p
-  if pw.isArrow && (← whnf pw.bindingBody!).isConstOf ``False then
-    return some pw.bindingDomain!
+  if pw.isArrow then
+    if (← whnf pw.bindingBody!).isConstOf ``False then
+      return some pw.bindingDomain!
   return none
 
 /-- Find an open tracked case-branch goal whose local context contains a hypothesis

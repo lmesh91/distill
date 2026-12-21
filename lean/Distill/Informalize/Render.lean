@@ -216,7 +216,7 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
           let art := if ["a", "e", "i", "o", "u"].any (ph.toLower.startsWith ·) then "an" else "a"
           s!"{art} {ph}"
         else pluralize ph
-      let varAtoms := vs.toList.map fun v => varAtomText v (dn.getString!).capitalize
+      let varAtoms := vs.toList.map fun v => varAtomText v (match dn with | .str _ s => s | _ => dn.toString).capitalize
       ui := addSep ui ++ #[.text "Let "] ++ joinRichTextAnd varAtoms ++
         #[.text " be "] ++ (← defAtomText dn noun) ++ #[.text "."]
       eng := eng.push s!"  Let {formatEnglishList vs.toList} be {noun}."
@@ -232,7 +232,7 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
       eng := eng.push s!"  Suppose that {formatEnglishList hyps.toList}."
     ui := addSep ui ++ #[.text "Then ", .math bodyStr, .text "."]
     eng := eng.push s!"  Then {bodyStr}."
-    let rawTitle := declName.getString!
+    let rawTitle := match declName with | .str _ s => s | _ => declName.toString
     let reserved := [
       "where", "proof", "class", "instance", "open", "namespace", "end", "import",
       "section", "variable", "universe", "return", "while", "try", "catch", "finally", "forall"
@@ -356,7 +356,7 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
         for cn in ind.ctors do
           if let some ci := env.find? cn then
             let ct ← forallBoundedTelescope ci.type (some ind.numParams) fun _ t => ppExprClean t
-            mls := mls.push s!"  | {cn.getString!} : {ct}"
+            mls := mls.push s!"  | {(match cn with | .str _ s => s | _ => cn.toString)} : {ct}"
       return (pStr, mls)
     let kw := if isStruct then "structure" else "inductive"
     let engHdr :=
