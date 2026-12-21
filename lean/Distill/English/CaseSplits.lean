@@ -178,7 +178,8 @@ def elabCaseHoldsSection : IndentedBlockElab := fun headerRef childTacs => do
       withRef headerRef (recordLeanTactic s!"have {hName} : {pStr} := fun h_not => h_not {fName}")
     runCaseBranch headerRef pTy focused childTacs
     setGoals rest
-    withRef headerRef (recordSectionWrapper (.cdot (idx > 0)))
+    let wrap := if idx > 0 then .custom `swapped_cdot #[] else .cdot
+    withRef headerRef (recordSectionWrapper wrap)
   | none =>
     let g0 :: rest := goals | return ()
     let goalTy ← g0.getType
@@ -203,6 +204,55 @@ def elabCaseHoldsSection : IndentedBlockElab := fun headerRef childTacs => do
     sibling.setTag `distill_case_branch
     runCaseBranch headerRef pTy focused childTacs
     setGoals (sibling :: rest)
-    withRef headerRef (recordSectionWrapper (.byCasesBranch (toString hName) pStr negFirst))
+    let dir := if negFirst then "neg" else "pos"
+    withRef headerRef (recordSectionWrapper (.custom `by_cases_branch #[toString hName, pStr, dir]))
+
+
+/-- Extract formatter for an opening `by_cases` branch (positive-first or negative-first). -/
+@[distill_section_extract by_cases_branch]
+def extractByCasesBranch : SectionExtractFn := fun args allLines =>
+  let hypName := args[0]?.getD "h"
+  let pStr := args[1]?.getD "_"
+  let negFirst := args[2]? == some "neg"
+  let blk :=
+    if negFirst then
+      let indented := allLines.map fun l => "  " ++ l.replace "\n" "\n  "
+      match indented with
+      | [] => "case neg => skip"
+      | _ => "case neg =>\n" ++ String.intercalate "\n" indented
+    else
+      let bodyLines := allLines.map (·.replace "\n" "\n  ")
+      match bodyLines with
+      | [] => "· skip"
+      | first :: more => String.intercalate "\n" (("· " ++ first) :: more.map ("  " ++ ·))
+  #[s!"by_cases {hypName} : {pStr}\n{blk}"]
+
+/-- Extract formatter for an out-of-order case branch (`rotate_left 1` + `· ...`). -/
+@[distill_section_extract swapped_cdot]
+def extractSwappedCdot : SectionExtractFn := fun _ allLines =>
+  let bodyLines := allLines.map (·.replace "\n" "\n  ")
+  let blk :=
+    match bodyLines with
+    | [] => "· skip"
+    | first :: more => String.intercalate "\n" (("· " ++ first) :: more.map ("  " ++ ·))
+  #["rotate_left 1\n" ++ blk]
+
+/-- Lean→English renderer for excluded-middle `by_cases` splits. -/
+@[distill_step_render by_cases]
+def renderByCasesStep : StepRenderFn := fun inp =>
+  let hasBranchHyps := inp.afterTargets.size >= 2 && inp.branchHyps.any (!·.isEmpty)
+  if !inp.isTerm && hasBranchHyps && inp.afterTargets.size == 2 then
+    let txt := "We consider two cases."
+    some { kind := .split, english := txt, ui := #[.text txt] }
+  else none
+
+/-- Lean→English renderer for disjunction (`Or`) case splits (`rcases`/`cases`/`Or.elim`). -/
+@[distill_step_render any]
+def renderDisjSplitStep : StepRenderFn := fun inp =>
+  inp.splitDisj?.map fun disjStr => {
+    kind := .split
+    english := s!"Since {disjStr}, we consider two cases."
+    ui := #[.text "Since ", .math disjStr, .text ", we consider two cases."]
+  }
 
 end Distill.English

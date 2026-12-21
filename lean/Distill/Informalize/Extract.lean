@@ -239,7 +239,7 @@ private def collectGeneratedChildren
 /-- Collect recorded Lean tactics for this step, assembling a compound `·` or `have ... := by`
 block from its children's per-step tactics when a `RecordedSectionWrapper` is present. -/
 private def collectRecordedLeanTactics
-    (fm : FileMap) (stopSpans : Std.HashSet (Nat × Nat × Nat × Nat))
+    (env : Environment) (fm : FileMap) (stopSpans : Std.HashSet (Nat × Nat × Nat × Nat))
     (nestedChildren : Array ExtractedStep) (trees : PersistentArray InfoTree) : Array String :=
   let own := (collectOwnCustomInfo RecordedLeanTactic fm stopSpans trees).foldl
     (init := #[]) fun a r => a ++ r.tactics
@@ -253,30 +253,19 @@ private def collectRecordedLeanTactics
       else acc
     let allLines := (childTacs ++ own).toList
     match wrapper with
-    | .cdot swapFirst =>
+    | .cdot =>
       let bodyLines := allLines.map (·.replace "\n" "\n  ")
-      let blk :=
-        match bodyLines with
-        | [] => "· skip"
-        | first :: more =>
-          String.intercalate "\n" (("· " ++ first) :: more.map ("  " ++ ·))
-      #[if swapFirst then "rotate_left 1\n" ++ blk else blk]
+      match bodyLines with
+      | [] => #["· skip"]
+      | first :: more =>
+        #[String.intercalate "\n" (("· " ++ first) :: more.map ("  " ++ ·))]
     | .haveDecl hypName pStr =>
       let indented := allLines.map fun l => "  " ++ l.replace "\n" "\n  "
       #[s!"have {hypName} : {pStr} := by\n" ++ String.intercalate "\n" indented]
-    | .byCasesBranch hypName pStr negFirst =>
-      let bodyLines := allLines.map (·.replace "\n" "\n  ")
-      let blk :=
-        if negFirst then
-          let indented := allLines.map fun l => "  " ++ l.replace "\n" "\n  "
-          match indented with
-          | [] => "case neg => skip"
-          | _ => "case neg =>\n" ++ String.intercalate "\n" indented
-        else
-          match bodyLines with
-          | [] => "· skip"
-          | first :: more => String.intercalate "\n" (("· " ++ first) :: more.map ("  " ++ ·))
-      #[s!"by_cases {hypName} : {pStr}\n{blk}"]
+    | .custom kind args =>
+      match (distillSectionExtractAttr.getValues env kind).head? with
+      | some fn => fn args allLines
+      | none => allLines.toArray
 
 private def collectDistillDeclMetas (tree : InfoTree) : Array DistillDeclMeta :=
   collectCustomInfoTree DistillDeclMeta tree
@@ -485,7 +474,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
                   acc.insert (c.span.startLine, c.span.startChar, c.span.endLine, c.span.endChar)
               let recTactics :=
                 if mode == .english then
-                  collectRecordedLeanTactics fm childSpans nestedChildren children
+                  collectRecordedLeanTactics ctx.env fm childSpans nestedChildren children
                 else #[]
               let cur ← outRef.get
               outRef.set (cur.push {

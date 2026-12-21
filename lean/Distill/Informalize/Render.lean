@@ -862,16 +862,17 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
         .text "); no English explanation is available."]
     let baseEng :=
       s!"This step is proved in Lean (by {tacHead}); no English explanation is available."
+    let renderInp : StepRenderInput := {
+      isTerm, tacHead, rawSource := pstep.rawSource,
+      beforeTarget, afterTargets, branchHyps, splitDisj?
+    }
+    let renderFns :=
+      distillStepRenderAttr.getValues ctx.env (Name.mkSimple tacHead) ++
+      distillStepRenderAttr.getValues ctx.env `any
+    if let some out := renderFns.findSome? (· renderInp) then
+      return mkStep out.kind out.english out.ui (some out.english) (some pstep.rawSource)
+        (children := allChildren) (hasExpansion := !allChildren.isEmpty)
     let hasBranchHyps := afterTargets.size >= 2 && branchHyps.any (!·.isEmpty)
-    if let some disjStr := splitDisj? then
-      let txt := s!"Since {disjStr}, we consider two cases."
-      let ui : RichText := #[.text "Since ", .math disjStr, .text ", we consider two cases."]
-      return mkStep .split txt ui (some txt) (some pstep.rawSource)
-        (children := allChildren) (hasExpansion := !allChildren.isEmpty)
-    if !isTerm && hasBranchHyps && afterTargets.size == 2 && tacHead == "by_cases" then
-      let txt := "We consider two cases."
-      return mkStep .split txt #[.text txt] (some txt) (some pstep.rawSource)
-        (children := allChildren) (hasExpansion := !allChildren.isEmpty)
     let (uiText, engText) : RichText × String :=
       if beforeTarget.isEmpty then
         (baseUi, baseEng)

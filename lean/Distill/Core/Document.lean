@@ -246,10 +246,30 @@ structure RecordedLeanTactic where
 so `Extract` can assemble the parent's Lean block from its children's per-step recorded
 tactics without diverting child recording into a mutable buffer. -/
 inductive RecordedSectionWrapper where
-  | cdot (swapFirst : Bool := false)
+  | cdot
   | haveDecl (hypName : String) (propStr : String)
-  | byCasesBranch (hypName : String) (propStr : String) (negFirst : Bool := false)
+  | custom (kind : Name) (args : Array String := #[])
   deriving Inhabited, Repr, BEq, TypeName
+
+/-- Formatter for a custom `RecordedSectionWrapper.custom kind args`, given `args` and the
+assembled child+own Lean tactic lines. -/
+abbrev SectionExtractFn := Array String → List String → Array String
+
+unsafe def mkDistillSectionExtractAttr : IO (KeyedDeclsAttribute SectionExtractFn) :=
+  KeyedDeclsAttribute.init {
+    builtinName := .anonymous
+    name := `distill_section_extract
+    descr := "Distill custom section wrapper Lean tactic formatter"
+    valueTypeName := ``Distill.Core.SectionExtractFn
+    evalKey := fun _ stx => return (← Attribute.Builtin.getIdent stx).getId
+  }
+
+@[implemented_by mkDistillSectionExtractAttr]
+opaque mkDistillSectionExtractAttrSafe : IO (KeyedDeclsAttribute SectionExtractFn)
+
+initialize distillSectionExtractAttr : KeyedDeclsAttribute SectionExtractFn ←
+  mkDistillSectionExtractAttrSafe
+
 
 /-- Registered notation and LaTeX rendering rule attached to a Lean declaration. -/
 structure NotationEntry where
@@ -476,5 +496,41 @@ structure DocumentInspection where
   notations : Array NotationEntry := #[]
   mathSpans : Array MathSpan := #[]
   deriving Inhabited, Repr, FromJson, ToJson
+
+/-- Input passed to registered `@[distill_step_render <key>]` handlers for Lean→English
+informalization of tactic/opaque steps. -/
+structure StepRenderInput where
+  isTerm : Bool
+  tacHead : String
+  rawSource : String
+  beforeTarget : String
+  afterTargets : Array String
+  branchHyps : Array (Array String)
+  splitDisj? : Option String := none
+  deriving Inhabited
+
+/-- Output returned by a registered `@[distill_step_render <key>]` handler. -/
+structure StepRenderOutput where
+  kind : StepKind
+  english : String
+  ui : RichText
+  deriving Inhabited
+
+abbrev StepRenderFn := StepRenderInput → Option StepRenderOutput
+
+unsafe def mkDistillStepRenderAttr : IO (KeyedDeclsAttribute StepRenderFn) :=
+  KeyedDeclsAttribute.init {
+    builtinName := .anonymous
+    name := `distill_step_render
+    descr := "Distill Lean→English step informalizer for custom constructs"
+    valueTypeName := ``Distill.Core.StepRenderFn
+    evalKey := fun _ stx => return (← Attribute.Builtin.getIdent stx).getId
+  }
+
+@[implemented_by mkDistillStepRenderAttr]
+opaque mkDistillStepRenderAttrSafe : IO (KeyedDeclsAttribute StepRenderFn)
+
+initialize distillStepRenderAttr : KeyedDeclsAttribute StepRenderFn ←
+  mkDistillStepRenderAttrSafe
 
 end Distill.Core

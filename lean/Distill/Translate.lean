@@ -2,6 +2,7 @@ import Lean.Server.Rpc.RequestHandling
 import Distill.Core.Document
 import Distill.Core.Invariants
 import Distill.Informalize
+import Distill.English
 
 /-!
 # Distill Structured Bidirectional RPC Interface
