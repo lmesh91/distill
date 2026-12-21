@@ -11,7 +11,7 @@ import Distill.English
 Exposes the Lean LSP RPC methods powering Distill's unified document editor:
 - `Distill.translate`: legacy line-oriented compatibility endpoint
 - `Distill.inspect`: structured `DocumentInspection` (`schemaVersion := 2`, backward-compatible
-  with v1) with persistent declaration/step IDs, `anchorHash` (Condition 5), `sourceMode`,
+  with v1) with persistent declaration/step IDs, `anchorHash`, `sourceMode`,
   `englishSource?`, `leanSource?`, hoverable semantic atoms, `VerificationSummary`, and
   `InfoTree`-derived `semanticTokens`
 - `Distill.goalAt`: on-demand Lean + English proof context at 0-based `{ line, character }`
@@ -188,7 +188,8 @@ def extractMathSpans (tree : InfoTree) (symbolTable : SymbolTable := {}) :
   let mut kept : Array (ContextInfo × TermInfo × Nat × Nat × Nat × Nat × String) := #[]
   for item in sorted do
     let (_, _, ln, sc, _, ec, _) := item
-    let covered := kept.any fun (_, _, kln, ksc, _, kec, _) =>
+    -- Kept spans on a line end further and further right, so only the last one can cover this.
+    let covered := kept.back?.any fun (_, _, kln, ksc, _, kec, _) =>
       kln == ln && ksc <= sc && ec <= kec
     if !covered then
       kept := kept.push item

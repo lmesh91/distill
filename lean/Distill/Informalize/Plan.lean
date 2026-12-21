@@ -19,6 +19,13 @@ open Lean Meta Elab Distill.Core
 /-- Sanitize hygienic/anonymous binder names in a `LocalContext` before pretty-printing so
 generated English never leaks `✝` or internal `_` names. -/
 def sanitizeLCtx (lctx : LocalContext) : MetaM LocalContext := do
+  let unclean (d : LocalDecl) : Bool :=
+    !d.isImplementationDetail && (d.userName.hasMacroScopes ||
+      match d.userName with
+      | .str .anonymous s => s.isEmpty || s.startsWith "_"
+      | n => n.isAnonymous)
+  -- Usually every name is clean already. This runs for each printed formula, so check that first.
+  if !lctx.any unclean then return lctx
   let mut out := lctx
   let declList := lctx.decls.toList.filterMap id
   let mut used : Std.HashSet String := declList.foldl (init := {}) fun acc d =>
