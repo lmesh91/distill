@@ -7,38 +7,23 @@ import type {
 } from '$lib/lean/client';
 import {
 	cloneBlockDocument,
-	isFlattenableContainerKind,
 	leadingWhitespace,
 	makeBlockId,
+	stepPathKey,
+	walkAuthoredSteps,
 	type BlockDocument,
 	type DeclBlock,
 	type DocBlock,
 	type StepKind,
 	type StepLanguage,
 	type StepNode,
+	type StepPath,
 	type StepStatus
 } from './types.ts';
 import { computeBlockLineSpans, parseTopLevelBlocks, serializeBlocks } from './serialize.ts';
 
 export const sanitizeEnglishText = (s: string): string =>
 	s.includes('sorryAx') ? 'Proof incomplete (sorry).' : s;
-
-function flattenBranchSteps(arr: InteractiveStep[]): InteractiveStep[] {
-	const out: InteractiveStep[] = [];
-	const walk = (items: InteractiveStep[]) => {
-		for (const s of items) {
-			const authoredKids = (s.children ?? []).filter((c) => c.origin !== 'generated');
-			if (isFlattenableContainerKind(s.kind, s.sourceMode) && authoredKids.length) {
-				if (s.englishSource?.trim()) out.push(s);
-				walk(authoredKids);
-			} else {
-				out.push(s);
-			}
-		}
-	};
-	walk(arr);
-	return out;
-}
 
 const flattenTextParts = (parts: TextPart[]): string =>
 	parts
@@ -49,6 +34,25 @@ const flattenTextParts = (parts: TextPart[]): string =>
 
 const hasAdmittedStep = (step: InteractiveStep): boolean =>
 	Boolean(step.admitted || step.kind === 'gap' || step.children?.some(hasAdmittedStep));
+
+function maxStepSpanEnd(steps: InteractiveStep[], init: number): number {
+	let mx = init;
+	for (const s of steps) {
+		if (s.origin === 'generated' || s.folded) continue;
+		for (const sp of s.leanSpans) mx = Math.max(mx, sp.endLine);
+		if (s.children?.length) mx = maxStepSpanEnd(s.children, mx);
+	}
+	return mx;
+}
+
+function minAuthoredSpanStart(steps: InteractiveStep[]): number | undefined {
+	let mn: number | undefined;
+	for (const s of steps) {
+		if (s.origin === 'generated' || s.folded) continue;
+		for (const sp of s.leanSpans) mn = mn === undefined ? sp.startLine : Math.min(mn, sp.startLine);
+	}
+	return mn;
+}
 
 function deriveStepStatus(
 	errMsg: string | undefined,
@@ -100,7 +104,7 @@ function buildGeneratedChildren(steps: InteractiveStep[], parentId: string): Ste
 			.filter((x): x is StepNode => x !== null);
 		return makeGeneratedDetail(
 			c.id || fid,
-			c.kind || 'detail',
+			c.kind,
 			eng || lean,
 			lean,
 			kids,
@@ -122,9 +126,53 @@ function buildGeneratedChildren(steps: InteractiveStep[], parentId: string): Ste
 	return out;
 }
 
+interface PrevDeclIndex {
+	byPath: Map<string, StepNode>;
+	byLeanStepId: Map<string, StepNode>;
+	entries: Array<{ node: StepNode; spanStart: number }>;
+	claimed: Set<string>;
+}
+
+/** Match a newly inspected step to its prior `StepNode` by structural path, Lean step id, or span proximity. */
+function matchPrevStep(
+	idx: PrevDeclIndex | undefined,
+	path: StepPath,
+	leanStepId: string | undefined,
+	startLine: number,
+	kind?: StepKind
+): StepNode | undefined {
+	if (!idx) return undefined;
+	const claim = (n: StepNode | undefined): StepNode | undefined => {
+		if (!n || idx.claimed.has(n.id)) return undefined;
+		idx.claimed.add(n.id);
+		return n;
+	};
+	const pk = stepPathKey(path);
+	const byPath = idx.byPath.get(pk);
+	const byId = leanStepId ? idx.byLeanStepId.get(leanStepId) : undefined;
+	const idHit = claim(byId);
+	if (idHit) return idHit;
+	if (byPath && (!byPath.leanStepId || !leanStepId || byPath.leanStepId === leanStepId)) {
+		const pathHit = claim(byPath);
+		if (pathHit) return pathHit;
+	}
+	let best: StepNode | undefined;
+	let bestDist = 3;
+	for (const e of idx.entries) {
+		if (idx.claimed.has(e.node.id)) continue;
+		const dist = Math.abs(e.spanStart - startLine);
+		const betterKind = dist === bestDist && kind && e.node.kind === kind && best?.kind !== kind;
+		if (dist < bestDist || betterKind) {
+			bestDist = dist;
+			best = e.node;
+		}
+	}
+	return claim(best);
+}
+
 const NON_PROOF_ROLES = new Set(['definition', 'structure', 'inductive', 'axiom', 'opaque']);
 
-/** Reconcile Lean `Distill.inspect` + `diagnostics` into a typed `BlockDocument`. */
+/** Reconcile Lean `Distill.inspect` + `diagnostics` into a typed recursive `BlockDocument`. */
 export function reconcileInspection(
 	doc: BlockDocument,
 	inspection: DocumentInspection | null,
@@ -141,9 +189,10 @@ export function reconcileInspection(
 		if (!next.structuredFromLean) return next;
 		const spans = computeBlockLineSpans(next);
 		next.blocks.forEach((b, bi) => {
-			if (b.kind !== 'declaration' || !spans[bi]?.stepSpans) return;
-			b.steps.forEach((st, si) => {
-				const sp = spans[bi].stepSpans![si];
+			const spanMap = spans[bi]?.stepSpanById;
+			if (b.kind !== 'declaration' || !spanMap) return;
+			walkAuthoredSteps(b.steps, (st) => {
+				const sp = spanMap.get(st.id);
 				const err = sp ? findError(sp.start, sp.end) : undefined;
 				if (err) {
 					st.status = 'error';
@@ -155,17 +204,29 @@ export function reconcileInspection(
 	}
 
 	const hybridLines = serializeBlocks(doc).split('\n');
-	const prevStepByKey = new Map<string, StepNode>();
+	const prevByDecl = new Map<string, PrevDeclIndex>();
 	const prevLangByLine = new Map<number, StepLanguage>();
 	if (doc.structuredFromLean) {
 		const prevSpans = computeBlockLineSpans(doc);
 		doc.blocks.forEach((b, bi) => {
 			if (b.kind !== 'declaration') return;
-			b.steps.forEach((ps, si) => {
-				prevStepByKey.set(`${b.declName}::${ps.rawLines.join('\n')}`, ps);
-				const sp = prevSpans[bi]?.stepSpans?.[si];
-				if (sp) for (let ln = sp.start; ln < sp.end; ln++) prevLangByLine.set(ln, ps.language);
+			const spanMap = prevSpans[bi]?.stepSpanById;
+			const idx: PrevDeclIndex = {
+				byPath: new Map(),
+				byLeanStepId: new Map(),
+				entries: [],
+				claimed: new Set()
+			};
+			walkAuthoredSteps(b.steps, (ps, path) => {
+				idx.byPath.set(stepPathKey(path), ps);
+				if (ps.leanStepId) idx.byLeanStepId.set(ps.leanStepId, ps);
+				const sp = spanMap?.get(ps.id);
+				idx.entries.push({ node: ps, spanStart: sp?.start ?? -100 });
+				if (sp) {
+					for (let ln = sp.start; ln < sp.ownEnd; ln++) prevLangByLine.set(ln, ps.language);
+				}
 			});
+			prevByDecl.set(b.declName, idx);
 		});
 	}
 
@@ -199,7 +260,8 @@ export function reconcileInspection(
 		const headerLanguage: StepLanguage = iDecl.headerOrigin === 'english' ? 'english' : 'lean';
 		const isTermProof = Boolean(iDecl.isTermProof);
 		const isNonProof = NON_PROOF_ROLES.has(iDecl.role ?? '');
-		const inspectedSteps = flattenBranchSteps(iDecl.steps ?? []);
+		const rawSteps = iDecl.steps ?? [];
+		const declPrev = prevByDecl.get(iDecl.declName);
 
 		let headerEnd = iDecl.headerSpan
 			? iDecl.headerSpan.endLine
@@ -245,10 +307,7 @@ export function reconcileInspection(
 			headerLanguage === 'english' && iDecl.leanHeader ? iDecl.leanHeader.split('\n') : null;
 
 		const bodyStart = headerEnd + 1;
-		const maxStepEnd = inspectedSteps.reduce(
-			(mx, s) => s.leanSpans.reduce((m, sp) => Math.max(m, sp.endLine), mx),
-			iDecl.bodySpan?.endLine ?? iDecl.span.endLine
-		);
+		const maxStepEnd = maxStepSpanEnd(rawSteps, iDecl.bodySpan?.endLine ?? iDecl.span.endLine);
 		let bodyEndExcl = Math.min(nextDeclStart, Math.max(bodyStart, maxStepEnd + 1));
 		for (let ln = bodyStart; ln < nextDeclStart; ln++) {
 			const l = hybridLines[ln] ?? '';
@@ -256,44 +315,44 @@ export function reconcileInspection(
 			if (l.trim().length > 0) bodyEndExcl = Math.max(bodyEndExcl, ln + 1);
 		}
 
-		const steps: StepNode[] = [];
+		let steps: StepNode[] = [];
 		let inlineTermEnglishLines: string[] | undefined;
 		let inlineTermRichText: TextPart[] | undefined;
 
 		if (isTermProof && bodyStart >= bodyEndExcl) {
-			if (inspectedSteps.length > 0) {
-				inlineTermEnglishLines = inspectedSteps.flatMap((is) =>
+			if (rawSteps.length > 0) {
+				inlineTermEnglishLines = rawSteps.flatMap((is) =>
 					(is.englishSource ?? '')
 						.split('\n')
 						.filter((l) => l.trim())
 						.map((l) => `  ${l.trim()}`)
 				);
-				inlineTermRichText = inspectedSteps[0]?.text;
+				inlineTermRichText = rawSteps[0]?.text;
 			}
 		} else if (isTermProof && bodyStart < bodyEndExcl) {
 			const rawLines = hybridLines.slice(bodyStart, bodyEndExcl);
 			const indent = leadingWhitespace(rawLines[0] ?? '') || '  ';
-			const prev = prevStepByKey.get(`${iDecl.declName}::${rawLines.join('\n')}`);
+			const prev = matchPrevStep(declPrev, [0], rawSteps[0]?.id, bodyStart, rawSteps[0]?.kind);
 			const errMsg = findError(bodyStart, bodyEndExcl);
 			const vga = Array.from(
-				new Set(inspectedSteps.flatMap((it) => it.verifiedGivenAdmitted ?? []))
+				new Set(rawSteps.flatMap((it) => it.verifiedGivenAdmitted ?? []))
 			).sort((a, b) => a - b);
 			const stepId = prev?.id ?? makeBlockId('term');
 			steps.push({
 				id: stepId,
 				origin: 'authored',
-				kind: inspectedSteps[0]?.kind ?? 'step',
+				kind: rawSteps[0]?.kind ?? 'step',
 				language: 'lean',
 				status: deriveStepStatus(
 					errMsg,
 					false,
-					inspectedSteps.some((it) => Boolean(it.admitted)),
+					rawSteps.some((it) => Boolean(it.admitted)),
 					vga
 				),
 				rawLines,
 				indent,
 				nestingDepth: 0,
-				englishLines: inspectedSteps.flatMap((is) =>
+				englishLines: rawSteps.flatMap((is) =>
 					(is.englishSource ?? '')
 						.split('\n')
 						.filter((l) => l.trim())
@@ -302,9 +361,10 @@ export function reconcileInspection(
 				leanLines: null,
 				verifiedGivenAdmitted: vga.length ? vga : undefined,
 				errorMessage: errMsg,
-				children: buildGeneratedChildren(inspectedSteps, stepId),
+				children: buildGeneratedChildren(rawSteps, stepId),
 				expanded: prev?.expanded ?? false,
-				richText: inspectedSteps[0]?.text,
+				richText: rawSteps[0]?.text,
+				leanStepId: rawSteps[0]?.id,
 				hybridSpan: {
 					startLine: bodyStart,
 					startChar: 0,
@@ -313,153 +373,195 @@ export function reconcileInspection(
 				}
 			});
 		} else {
-			const groups: Array<{ startLine: number; endLine: number; items: InteractiveStep[] }> = [];
-			for (const is of inspectedSteps) {
-				if (is.leanSpans.length === 0) continue;
-				const sStart = Math.min(...is.leanSpans.map((sp) => sp.startLine));
-				const sEnd = Math.max(...is.leanSpans.map((sp) => sp.endLine));
-				if (sStart < bodyStart || sStart >= nextDeclStart) continue;
-				const existing = groups.find((g) => sStart <= g.endLine && sEnd >= g.startLine);
-				if (existing) {
-					existing.startLine = Math.min(existing.startLine, sStart);
-					existing.endLine = Math.max(existing.endLine, sEnd);
-					existing.items.push(is);
-				} else
-					groups.push({
-						startLine: sStart,
-						endLine: Math.min(sEnd, nextDeclStart - 1),
-						items: [is]
-					});
-			}
-			groups.sort((a, b) => a.startLine - b.startLine);
-
-			let cursor = bodyStart;
-			let gi = 0;
-			while (cursor < bodyEndExcl) {
-				if (gi < groups.length && groups[gi].startLine === cursor) {
-					const g = groups[gi++];
-					const rawLines = hybridLines.slice(g.startLine, g.endLine + 1);
-					const indent = leadingWhitespace(rawLines[0] ?? '') || '  ';
-					const primary = g.items[0];
-					const prev = prevStepByKey.get(`${iDecl.declName}::${rawLines.join('\n')}`);
-					const stepId = prev?.id ?? makeBlockId('step');
-					const errMsg = findError(g.startLine, g.endLine + 1);
-					const lastLen = (rawLines[rawLines.length - 1] ?? '').trimEnd().length;
-					const maxEndChar = g.items.reduce(
-						(mx, it) =>
-							it.leanSpans.reduce(
-								(m, sp) => (sp.endLine === g.endLine ? Math.max(m, sp.endChar) : m),
-								mx
-							),
-						0
-					);
-					const partial =
-						errorDiags.length > 0 &&
-						primary.sourceMode !== 'english' &&
-						lastLen > 0 &&
-						maxEndChar < lastLen;
-					const hasErr = Boolean(errMsg) || partial;
-					const prevLang = prev?.language ?? prevLangByLine.get(g.startLine);
-					const language: StepLanguage =
-						hasErr && prevLang
-							? prevLang
-							: primary.sourceMode === 'english'
-								? 'english'
-								: primary.sourceMode === 'lean'
-									? 'lean'
-									: (prevLang ?? headerLanguage);
-
-					let leanLines: string[] | null = null;
-					let englishLines: string[] | null = null;
-					if (language === 'english') {
-						const ls = g.items
-							.map((m) => m.leanSource)
-							.filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
-						leanLines =
-							ls.length > 0
-								? ls.flatMap((x) => x.split('\n').map((l) => `  ${l.trim()}`))
-								: !hasErr
-									? []
-									: null;
-					} else if (!hasErr) {
-						const collectEng = (it: InteractiveStep, ind: string): string[] => {
-							const out: string[] = [];
-							if (it.englishSource?.trim() && !it.englishSource.includes('sorryAx')) {
-								out.push(...it.englishSource.split('\n').map((l) => `${ind}${l.trim()}`));
-							}
-							for (const ch of it.children ?? [])
-								if (ch.origin !== 'generated') out.push(...collectEng(ch, `${ind}  `));
-							return out;
-						};
-						const collected = g.items.flatMap((m) => collectEng(m, indent));
-						if (collected.length > 0) englishLines = collected;
-					}
-
-					const vga = Array.from(
-						new Set(g.items.flatMap((it) => it.verifiedGivenAdmitted ?? []))
-					).sort((a, b) => a - b);
-					const keepPrevChildren = prev?.children.some((c) => c.children.length > 0 || c.expanded);
-					steps.push({
-						id: stepId,
-						origin: 'authored',
-						kind: primary.kind,
-						language,
-						status: deriveStepStatus(
-							errMsg,
-							partial,
-							Boolean(hasAdmittedStep(primary) || g.items.some(hasAdmittedStep)),
-							vga
-						),
-						rawLines,
-						indent,
-						nestingDepth: primary.nestingDepth ?? 0,
-						englishLines,
-						leanLines,
-						verifiedGivenAdmitted: vga.length ? vga : undefined,
-						errorMessage: errMsg,
-						children: keepPrevChildren ? prev!.children : buildGeneratedChildren(g.items, stepId),
-						expanded: prev?.expanded ?? false,
-						richText: g.items.flatMap((it) => it.text ?? []),
-						leanStepId: primary.id,
-						hasExpansion: Boolean(primary.hasExpansion || g.items.some((it) => it.hasExpansion)),
-						hybridSpan: {
-							startLine: g.startLine,
-							startChar: 0,
-							endLine: g.endLine,
-							endChar: (rawLines[rawLines.length - 1] ?? '').length
-						}
-					});
-					cursor = g.endLine + 1;
-				} else {
-					const lineText = hybridLines[cursor] ?? '';
-					if (lineText.trim() && lineText.trim() !== '·') {
-						const prev = prevStepByKey.get(`${iDecl.declName}::${lineText}`);
-						const errMsg = findError(cursor, cursor + 1);
-						steps.push({
-							id: prev?.id ?? makeBlockId('unres'),
-							origin: 'authored',
-							kind: prev?.kind ?? 'step',
-							language: prev?.language ?? prevLangByLine.get(cursor) ?? headerLanguage,
-							status: errMsg ? 'error' : 'unresolved',
-							rawLines: [lineText],
-							indent: leadingWhitespace(lineText) || '  ',
-							nestingDepth: prev?.nestingDepth ?? 0,
-							englishLines: null,
-							leanLines: null,
-							errorMessage: errMsg,
-							children: [],
-							expanded: false,
-							hybridSpan: {
-								startLine: cursor,
-								startChar: 0,
-								endLine: cursor,
-								endChar: lineText.length
-							}
+			const buildLevel = (
+				levelItems: InteractiveStep[],
+				rangeStart: number,
+				rangeEndExcl: number,
+				parentPath: StepPath,
+				depth: number,
+				parentIndent: string
+			): StepNode[] => {
+				const out: StepNode[] = [];
+				const groups: Array<{ startLine: number; endLine: number; items: InteractiveStep[] }> = [];
+				for (const is of levelItems) {
+					if (is.origin === 'generated' || is.folded || is.leanSpans.length === 0) continue;
+					const sStart = Math.min(...is.leanSpans.map((sp) => sp.startLine));
+					const sEnd = Math.max(...is.leanSpans.map((sp) => sp.endLine));
+					if (sStart < rangeStart || sStart >= rangeEndExcl) continue;
+					const existing = groups.find((g) => sStart <= g.endLine && sEnd >= g.startLine);
+					if (existing) {
+						existing.startLine = Math.min(existing.startLine, sStart);
+						existing.endLine = Math.max(existing.endLine, sEnd);
+						existing.items.push(is);
+					} else {
+						groups.push({
+							startLine: sStart,
+							endLine: Math.min(sEnd, rangeEndExcl - 1),
+							items: [is]
 						});
 					}
-					cursor++;
 				}
-			}
+				groups.sort((a, b) => a.startLine - b.startLine);
+
+				let cursor = rangeStart;
+				let gi = 0;
+				while (cursor < rangeEndExcl) {
+					if (gi < groups.length && groups[gi].startLine === cursor) {
+						const g = groups[gi++];
+						const primary = g.items[0];
+						const rawAuthoredKids = g.items.flatMap((it) =>
+							(it.children ?? []).filter((c) => c.origin !== 'generated' && !c.folded)
+						);
+						const minKidStart = minAuthoredSpanStart(rawAuthoredKids);
+						const subtreeEndExcl = Math.min(
+							rangeEndExcl,
+							Math.max(g.endLine + 1, maxStepSpanEnd(rawAuthoredKids, g.endLine) + 1)
+						);
+						const ownEndExcl =
+							minKidStart !== undefined
+								? Math.max(g.startLine, Math.min(g.endLine + 1, minKidStart))
+								: g.endLine + 1;
+						const rawLines =
+							ownEndExcl > g.startLine ? hybridLines.slice(g.startLine, ownEndExcl) : [];
+						const rawIndent = leadingWhitespace(hybridLines[g.startLine] ?? '') || '  ';
+						const displayIndent =
+							depth > 0 && rawIndent.length <= parentIndent.length ? `${parentIndent}  ` : rawIndent;
+						const stepPath = [...parentPath, out.length];
+						const prev = matchPrevStep(declPrev, stepPath, primary.id, g.startLine, primary.kind);
+						const stepId = prev?.id ?? makeBlockId('step');
+						const errMsg = ownEndExcl > g.startLine ? findError(g.startLine, ownEndExcl) : undefined;
+						const lastOwnLine = rawLines[rawLines.length - 1] ?? hybridLines[g.endLine] ?? '';
+						const lastLen = lastOwnLine.trimEnd().length;
+						const maxEndChar = g.items.reduce(
+							(mx, it) =>
+								it.leanSpans.reduce(
+									(m, sp) => (sp.endLine === g.endLine ? Math.max(m, sp.endChar) : m),
+									mx
+								),
+							0
+						);
+						const partial =
+							errorDiags.length > 0 &&
+							primary.sourceMode !== 'english' &&
+							rawAuthoredKids.length === 0 &&
+							lastLen > 0 &&
+							maxEndChar < lastLen;
+						const hasErr = Boolean(errMsg) || partial;
+						const prevLang = prev?.language ?? prevLangByLine.get(g.startLine);
+						const language: StepLanguage =
+							hasErr && prevLang
+								? prevLang
+								: primary.sourceMode === 'english'
+									? 'english'
+									: primary.sourceMode === 'lean'
+										? 'lean'
+										: (prevLang ?? headerLanguage);
+
+						let leanLines: string[] | null = null;
+						let englishLines: string[] | null = null;
+						if (language === 'english') {
+							const ls = g.items
+								.map((m) => m.leanSource)
+								.filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
+							leanLines =
+								ls.length > 0
+									? ls.flatMap((x) => x.split('\n').map((l) => `  ${l.trim()}`))
+									: !hasErr
+										? []
+										: null;
+						} else if (!hasErr) {
+							const eng = g.items.flatMap((m) =>
+								m.englishSource?.trim() && !m.englishSource.includes('sorryAx')
+									? m.englishSource.split('\n').map((l) => `${displayIndent}${l.trim()}`)
+									: []
+							);
+							if (eng.length > 0) englishLines = eng;
+						}
+
+						const vga = Array.from(
+							new Set(g.items.flatMap((it) => it.verifiedGivenAdmitted ?? []))
+						).sort((a, b) => a - b);
+						const authoredChildren =
+							rawAuthoredKids.length > 0
+								? buildLevel(
+										rawAuthoredKids,
+										ownEndExcl,
+										subtreeEndExcl,
+										stepPath,
+										depth + 1,
+										displayIndent
+									)
+								: [];
+						const prevGen = prev?.children.filter((c) => c.origin === 'generated') ?? [];
+						const keepPrevGen = prevGen.some((c) => c.children.length > 0 || c.expanded);
+						const genChildren = keepPrevGen ? prevGen : buildGeneratedChildren(g.items, stepId);
+
+						out.push({
+							id: stepId,
+							origin: 'authored',
+							kind: primary.kind,
+							language,
+							status: deriveStepStatus(
+								errMsg,
+								partial,
+								Boolean(hasAdmittedStep(primary) || g.items.some(hasAdmittedStep)),
+								vga
+							),
+							rawLines,
+							indent: displayIndent,
+							nestingDepth: primary.nestingDepth ?? depth,
+							englishLines,
+							leanLines,
+							verifiedGivenAdmitted: vga.length ? vga : undefined,
+							errorMessage: errMsg,
+							children: [...authoredChildren, ...genChildren],
+							expanded: prev?.expanded ?? false,
+							richText: g.items.flatMap((it) => it.text ?? []),
+							leanStepId: primary.id,
+							hasExpansion: Boolean(primary.hasExpansion || g.items.some((it) => it.hasExpansion)),
+							hybridSpan: {
+								startLine: g.startLine,
+								startChar: 0,
+								endLine: Math.max(g.startLine, subtreeEndExcl - 1),
+								endChar: (hybridLines[Math.max(g.startLine, subtreeEndExcl - 1)] ?? '').length
+							}
+						});
+						cursor = subtreeEndExcl;
+					} else {
+						const lineText = hybridLines[cursor] ?? '';
+						if (lineText.trim() && lineText.trim() !== '·') {
+							const stepPath = [...parentPath, out.length];
+							const prev = matchPrevStep(declPrev, stepPath, undefined, cursor);
+							const errMsg = findError(cursor, cursor + 1);
+							out.push({
+								id: prev?.id ?? makeBlockId('unres'),
+								origin: 'authored',
+								kind: prev?.kind ?? 'step',
+								language: prev?.language ?? prevLangByLine.get(cursor) ?? headerLanguage,
+								status: errMsg ? 'error' : 'unresolved',
+								rawLines: [lineText],
+								indent: leadingWhitespace(lineText) || '  ',
+								nestingDepth: prev?.nestingDepth ?? depth,
+								englishLines: null,
+								leanLines: null,
+								errorMessage: errMsg,
+								children: [],
+								expanded: false,
+								hybridSpan: {
+									startLine: cursor,
+									startChar: 0,
+									endLine: cursor,
+									endChar: lineText.length
+								}
+							});
+						}
+						cursor++;
+					}
+				}
+				return out;
+			};
+
+			steps = buildLevel(rawSteps, bodyStart, bodyEndExcl, [], 0, '');
 		}
 
 		blocks.push({

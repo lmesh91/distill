@@ -7,11 +7,15 @@
 	import ResizeHandle from '$lib/components/ResizeHandle.svelte';
 	import { computeDocumentStatus } from '$lib/document/status';
 	import {
+		anyAuthoredStep,
 		applyBlockOp,
+		countAuthoredSteps,
 		createBlockHistory,
 		createUnstructuredDocument,
 		findStepNode,
+		flattenAuthoredSteps,
 		getDeclBlocks,
+		getStepAtPath,
 		mapViewChangeToOp,
 		projectView,
 		pushBlockHistory,
@@ -225,9 +229,9 @@ open Distill Distill.English
 				map.set(vl, extractAtomsFromRichText(block.statementRichText));
 			} else if (
 				(owner.kind === 'step' || owner.kind === 'remark') &&
-				owner.stepIdx !== undefined
+				owner.stepPath
 			) {
-				const st = block.steps[owner.stepIdx];
+				const st = getStepAtPath(block.steps, owner.stepPath);
 				if (st?.richText) {
 					map.set(vl, extractAtomsFromRichText(st.richText));
 				}
@@ -298,7 +302,9 @@ open Distill Distill.English
 			history.past.length > 0 &&
 			nextDoc.blocks.length === history.present.blocks.length &&
 			nextDecls.length === curDecls.length &&
-			nextDecls.every((d, i) => d.steps.length === curDecls[i]?.steps.length)
+			nextDecls.every(
+				(d, i) => countAuthoredSteps(d.steps) === countAuthoredSteps(curDecls[i]?.steps ?? [])
+			)
 		) {
 			history = { ...history, present: nextDoc, future: [] };
 		} else {
@@ -347,7 +353,7 @@ open Distill Distill.English
 		return steps.map((s, idx) => ({
 			id: s.id || `${prefix}_exp_${idx}`,
 			origin: 'generated',
-			kind: s.kind || 'detail',
+			kind: s.kind,
 			language: 'english',
 			status: 'verified',
 			rawLines: [],
@@ -366,7 +372,7 @@ open Distill Distill.English
 		let targetDeclName = '';
 		let targetStep: StepNode | undefined;
 		for (const d of getDeclBlocks(history.present)) {
-			const found = d.steps.find((s) => s.id === stepId);
+			const found = findStepNode(d.steps, stepId);
 			if (found) {
 				targetDeclName = d.declName;
 				targetStep = found;
@@ -408,7 +414,7 @@ open Distill Distill.English
 		let targetDeclName = '';
 		let targetDet: StepNode | undefined;
 		for (const d of getDeclBlocks(history.present)) {
-			const st = d.steps.find((s) => s.id === stepId);
+			const st = findStepNode(d.steps, stepId);
 			if (st) {
 				targetDeclName = d.declName;
 				targetDet = findStepNode(st.children, detailId);
@@ -644,7 +650,7 @@ open Distill Distill.English
 			declBlocks.length > 0 &&
 			(leanStatus === 'Done' || leanStatus === 'Ready') &&
 			!declBlocks.some((d) =>
-				d.steps.some((st) => st.language === 'english' && st.leanLines === null)
+				anyAuthoredStep(d.steps, (st) => st.language === 'english' && st.leanLines === null)
 			);
 
 		clearTimeout(leanViewTimer);
@@ -672,7 +678,7 @@ open Distill Distill.English
 			getBlocks: () => history.present.blocks,
 			getHybridSteps: () =>
 				getDeclBlocks(history.present).flatMap((d) =>
-					d.steps.map((s) => ({
+					flattenAuthoredSteps(d.steps).map(({ node: s }) => ({
 						id: s.id,
 						origin: s.language,
 						status: s.status,

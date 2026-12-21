@@ -1,9 +1,12 @@
 import {
+	anyAuthoredStep,
 	leadingWhitespace,
 	makeBlockId,
+	serializeStepTree,
 	type BlockDocument,
 	type DeclBlock,
-	type DocBlock
+	type DocBlock,
+	type StepNode
 } from './types.ts';
 
 /**
@@ -272,7 +275,7 @@ export function hasActiveDistillEnglishOpen(lines: string[]): boolean {
 function serializeBlockToLines(block: DocBlock): string[] {
 	if (block.kind === 'prelude' || block.kind === 'remark') return block.rawLines;
 	if (block.kind === 'prose') return block.rawLeanLines ?? serializeProseBlock(block.lines);
-	return [...block.rawHeaderLines, ...block.steps.flatMap((s) => s.rawLines)];
+	return [...block.rawHeaderLines, ...serializeStepTree(block.steps)];
 }
 
 /** Serialize a `BlockDocument` back to canonical Lean/Distill source text without mutating stored steps. */
@@ -308,7 +311,9 @@ export function serializeBlocks(doc: BlockDocument): string {
 
 	const decls = doc.blocks.filter((b): b is DeclBlock => b.kind === 'declaration');
 	const needsOpen = decls.some(
-		(d) => d.headerLanguage === 'english' || d.steps.some((s) => s.language === 'english')
+		(d) =>
+			d.headerLanguage === 'english' ||
+			anyAuthoredStep(d.steps, (s) => s.language === 'english')
 	);
 	const firstDeclIdx = doc.blocks.findIndex((b) => b.kind === 'declaration');
 	const out = (firstDeclIdx >= 0 ? doc.blocks.slice(0, firstDeclIdx) : doc.blocks).flatMap(
@@ -333,15 +338,21 @@ export function serializeBlocks(doc: BlockDocument): string {
 	return out.join('\n');
 }
 
+export interface StepLineSpan {
+	start: number;
+	ownEnd: number;
+	end: number;
+}
+
 export interface BlockLineSpan {
 	start: number;
 	end: number;
 	headerStart?: number;
 	headerEnd?: number;
-	stepSpans?: Array<{ start: number; end: number }>;
+	stepSpanById?: Map<string, StepLineSpan>;
 }
 
-/** Compute 1-based inclusive `[startLine, endLine]` spans for every block in serialized order. */
+/** Compute 0-based `[start, end)` line spans for every block and recursive step in serialized order. */
 export function computeBlockLineSpans(doc: BlockDocument): BlockLineSpan[] {
 	const spans: BlockLineSpan[] = [];
 	let cursor = 0;
@@ -354,13 +365,19 @@ export function computeBlockLineSpans(doc: BlockDocument): BlockLineSpan[] {
 			const headerStart = cursor;
 			cursor += b.rawHeaderLines.length;
 			const headerEnd = cursor;
-			const stepSpans: Array<{ start: number; end: number }> = [];
-			for (const st of b.steps) {
-				const ss = cursor;
-				cursor += st.rawLines.length;
-				stepSpans.push({ start: ss, end: cursor });
-			}
-			spans.push({ start, end: cursor, headerStart, headerEnd, stepSpans });
+			const stepSpanById = new Map<string, StepLineSpan>();
+			const walkSpan = (nodes: StepNode[]) => {
+				for (const st of nodes) {
+					if (st.origin !== 'authored') continue;
+					const ss = cursor;
+					cursor += st.rawLines.length;
+					const ownEnd = cursor;
+					walkSpan(st.children);
+					stepSpanById.set(st.id, { start: ss, ownEnd, end: Math.max(ownEnd, cursor) });
+				}
+			};
+			walkSpan(b.steps);
+			spans.push({ start, end: cursor, headerStart, headerEnd, stepSpanById });
 		}
 	}
 	return spans;

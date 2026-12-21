@@ -15,6 +15,7 @@
 	import {
 		applyBlockOp,
 		createUnstructuredDocument,
+		getStepAtPath,
 		mapViewChangeToOp,
 		projectView,
 		reconcileInspection,
@@ -85,9 +86,9 @@
 				map.set(vl, extractAtomsFromRichText(block.statementRichText));
 			} else if (
 				(owner.kind === 'step' || owner.kind === 'remark') &&
-				owner.stepIdx !== undefined
+				owner.stepPath
 			) {
-				const st = block.steps[owner.stepIdx];
+				const st = getStepAtPath(block.steps, owner.stepPath);
 				if (st?.richText) {
 					map.set(vl, extractAtomsFromRichText(st.richText));
 				}

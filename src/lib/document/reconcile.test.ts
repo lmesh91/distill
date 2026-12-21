@@ -5,11 +5,13 @@ import {
 	cloneBlockDocument,
 	createUnstructuredDocument,
 	getDeclBlocks,
+	getStepAtPath,
 	mapViewChangeToOp,
 	projectView,
 	reconcileInspection,
 	reconcileSteps,
 	serializeBlocks,
+	toggleStepExpanded,
 	type BlockDocument,
 	type ReconcilableStep,
 	type StepUIState
@@ -625,4 +627,473 @@ test('S3 F7: cloneBlockDocument deep-copies verifiedGivenAdmitted array', () => 
 		[1],
 		'mutating clone must not mutate original'
 	);
+});
+
+test('Phase 5: identical lines in two branches keep separate state when editing or folding one', () => {
+	const src = [
+		'distill theorem ext_symm',
+		'  Let A be a set.',
+		'  Then A = A.',
+		'proof',
+		'  By set extensionality, it suffices to show that A ⊆ A and A ⊆ A.',
+		'  First, we show that A ⊆ A.',
+		'    Let x ∈ A.',
+		'    exact hx',
+		'  Next, we show that A ⊆ A.',
+		'    Let x ∈ A.',
+		'    exact hx'
+	].join('\n');
+	const insp = {
+		declarations: [
+			{
+				id: 'd1',
+				declName: 'ext_symm',
+				role: 'theorem',
+				headerOrigin: 'english',
+				isTermProof: false,
+				span: { startLine: 0, startChar: 0, endLine: 10, endChar: 12 },
+				headerSpan: { startLine: 0, startChar: 0, endLine: 3, endChar: 5 },
+				bodySpan: { startLine: 4, startChar: 2, endLine: 10, endChar: 12 },
+				steps: [
+					{
+						id: 's_ext',
+						origin: 'authored',
+						kind: 'split',
+						sourceMode: 'english',
+						englishSource: 'By set extensionality, it suffices to show that A ⊆ A and A ⊆ A.',
+						leanSource: 'apply Distill.Set.ext',
+						leanSpans: [{ startLine: 4, startChar: 2, endLine: 4, endChar: 68 }],
+						children: []
+					},
+					{
+						id: 's_b0',
+						origin: 'authored',
+						kind: 'goal',
+						sourceMode: 'english',
+						englishSource: 'First, we show that A ⊆ A.',
+						leanSource: '· intro x hx\n  exact hx',
+						leanSpans: [{ startLine: 5, startChar: 2, endLine: 5, endChar: 28 }],
+						children: [
+							{
+								id: 's_b0_intro',
+								origin: 'authored',
+								kind: 'intro',
+								sourceMode: 'english',
+								englishSource: 'Let x ∈ A.',
+								leanSource: 'intro x hx',
+								leanSpans: [{ startLine: 6, startChar: 4, endLine: 6, endChar: 14 }],
+								children: [
+									{
+										id: 'g_b0_u',
+										origin: 'generated',
+										kind: 'unfold',
+										englishSource: 'By the definition of subset.',
+										leanSource: 'dsimp',
+										leanSpans: []
+									}
+								]
+							},
+							{
+								id: 's_b0_close',
+								origin: 'authored',
+								kind: 'close',
+								sourceMode: 'lean',
+								englishSource: 'Since x ∈ A, x ∈ A.',
+								leanSource: 'exact hx',
+								leanSpans: [{ startLine: 7, startChar: 4, endLine: 7, endChar: 12 }],
+								children: []
+							}
+						]
+					},
+					{
+						id: 's_b1',
+						origin: 'authored',
+						kind: 'goal',
+						sourceMode: 'english',
+						englishSource: 'Next, we show that A ⊆ A.',
+						leanSource: '· intro x hx\n  exact hx',
+						leanSpans: [{ startLine: 8, startChar: 2, endLine: 8, endChar: 27 }],
+						children: [
+							{
+								id: 's_b1_intro',
+								origin: 'authored',
+								kind: 'intro',
+								sourceMode: 'english',
+								englishSource: 'Let x ∈ A.',
+								leanSource: 'intro x hx',
+								leanSpans: [{ startLine: 9, startChar: 4, endLine: 9, endChar: 14 }],
+								children: [
+									{
+										id: 'g_b1_u',
+										origin: 'generated',
+										kind: 'unfold',
+										englishSource: 'By the definition of subset.',
+										leanSource: 'dsimp',
+										leanSpans: []
+									}
+								]
+							},
+							{
+								id: 's_b1_close',
+								origin: 'authored',
+								kind: 'close',
+								sourceMode: 'lean',
+								englishSource: 'Since x ∈ A, x ∈ A.',
+								leanSource: 'exact hx',
+								leanSpans: [{ startLine: 10, startChar: 4, endLine: 10, endChar: 12 }],
+								children: []
+							}
+						]
+					}
+				]
+			}
+		]
+	} as any;
+
+	let doc = reconcileInspection(createUnstructuredDocument(src), insp, []);
+	const decl0 = getDeclBlocks(doc)[0];
+	const b0Intro = getStepAtPath(decl0.steps, [1, 0])!;
+	const b1Intro = getStepAtPath(decl0.steps, [2, 0])!;
+	const b0Close = getStepAtPath(decl0.steps, [1, 1])!;
+	const b1Close = getStepAtPath(decl0.steps, [2, 1])!;
+	assert.notEqual(b0Intro.id, b1Intro.id);
+	assert.notEqual(b0Close.id, b1Close.id);
+
+	// Fold/expand only branch 0's `Let x ∈ A.` and re-reconcile
+	doc = toggleStepExpanded(doc, b0Intro.id);
+	const doc2 = reconcileInspection(doc, insp, []);
+	const decl2 = getDeclBlocks(doc2)[0];
+	assert.equal(getStepAtPath(decl2.steps, [1, 0])!.expanded, true);
+	assert.equal(getStepAtPath(decl2.steps, [2, 0])!.expanded, false);
+	assert.equal(getStepAtPath(decl2.steps, [1, 0])!.id, b0Intro.id);
+	assert.equal(getStepAtPath(decl2.steps, [2, 0])!.id, b1Intro.id);
+
+	// Edit branch 0's `exact hx` in Lean view; branch 1's `exact hx` stays untouched
+	const leanProj = projectView(doc2, 'lean');
+	const b0CloseLine = leanProj.owners.findIndex((o) => o.stepId === b0Close.id);
+	assert.ok(b0CloseLine >= 0);
+	const editedLines = [...leanProj.lines];
+	editedLines[b0CloseLine] = '    assumption';
+	const op = mapViewChangeToOp(doc2, 'lean', leanProj, {
+		fromLine: b0CloseLine,
+		toLineExclusive: b0CloseLine + 1,
+		replacementLines: ['    assumption'],
+		fullText: editedLines.join('\n'),
+		oldLineCount: leanProj.lines.length
+	});
+	assert.ok(op);
+	const doc3 = applyBlockOp(doc2, op!);
+	const decl3 = getDeclBlocks(doc3)[0];
+	assert.deepEqual(getStepAtPath(decl3.steps, [1, 1])!.rawLines, ['    assumption']);
+	assert.deepEqual(getStepAtPath(decl3.steps, [2, 1])!.rawLines, ['    exact hx']);
+	assert.equal(getStepAtPath(decl3.steps, [2, 1])!.id, b1Close.id);
+});
+
+test('Phase 5: folding, deleting, and editing a child at depth >= 2 in both views', () => {
+	const src = [
+		'import Distill',
+		'open Distill Distill.English',
+		'',
+		'distill theorem nested_goal',
+		'  Let A and B be sets.',
+		'  Then A ∩ B ⊆ A.',
+		'proof',
+		'  We show that A ∩ B ⊆ A.',
+		'    We show that x ∈ A.',
+		'      Since x ∈ A ∩ B, x ∈ A.'
+	].join('\n');
+	const insp = {
+		declarations: [
+			{
+				id: 'd_nest',
+				declName: 'nested_goal',
+				role: 'theorem',
+				headerOrigin: 'english',
+				isTermProof: false,
+				span: { startLine: 3, startChar: 0, endLine: 9, endChar: 29 },
+				headerSpan: { startLine: 3, startChar: 0, endLine: 6, endChar: 5 },
+				bodySpan: { startLine: 7, startChar: 2, endLine: 9, endChar: 29 },
+				steps: [
+					{
+						id: 'g0',
+						origin: 'authored',
+						kind: 'goal',
+						sourceMode: 'english',
+						englishSource: 'We show that A ∩ B ⊆ A.',
+						leanSource: '· exact hx.1',
+						leanSpans: [{ startLine: 7, startChar: 2, endLine: 7, endChar: 25 }],
+						children: [
+							{
+								id: 'g1',
+								origin: 'authored',
+								kind: 'goal',
+								sourceMode: 'english',
+								englishSource: 'We show that x ∈ A.',
+								leanSource: 'exact hx.1',
+								leanSpans: [{ startLine: 8, startChar: 4, endLine: 8, endChar: 23 }],
+								children: [
+									{
+										id: 'g2',
+										origin: 'authored',
+										kind: 'close',
+										sourceMode: 'english',
+										englishSource: 'Since x ∈ A ∩ B, x ∈ A.',
+										leanSource: 'exact hx.1',
+										leanSpans: [{ startLine: 9, startChar: 6, endLine: 9, endChar: 29 }],
+										children: [
+											{
+												id: 'det_g2',
+												origin: 'generated',
+												kind: 'justification',
+												englishSource: 'By left projection.',
+												leanSource: 'exact hx.1',
+												leanSpans: []
+											}
+										]
+									}
+								]
+							}
+						]
+					}
+				]
+			}
+		]
+	} as any;
+
+	let doc = reconcileInspection(createUnstructuredDocument(src), insp, []);
+	const leaf = getStepAtPath(getDeclBlocks(doc)[0].steps, [0, 0, 0])!;
+	assert.equal(leaf.nestingDepth, 2);
+
+	// 1. Fold/expand depth-2 child
+	doc = toggleStepExpanded(doc, leaf.id);
+	const engExpanded = projectView(doc, 'english');
+	assert.ok(engExpanded.lines.some((l) => l.includes('By left projection.')));
+	doc = toggleStepExpanded(doc, leaf.id);
+
+	// 2. Edit depth-2 child in English view
+	const engProj = projectView(doc, 'english');
+	const leafLine = engProj.owners.findIndex((o) => o.stepId === leaf.id);
+	assert.ok(leafLine >= 0);
+	const modLines = [...engProj.lines];
+	modLines[leafLine] = '      Therefore x ∈ A.';
+	const editOp = mapViewChangeToOp(doc, 'english', engProj, {
+		fromLine: leafLine,
+		toLineExclusive: leafLine + 1,
+		replacementLines: ['      Therefore x ∈ A.'],
+		fullText: modLines.join('\n'),
+		oldLineCount: engProj.lines.length
+	});
+	assert.ok(editOp && editOp.op === 'replace_steps');
+	const editedDoc = applyBlockOp(doc, editOp!);
+	assert.deepEqual(getStepAtPath(getDeclBlocks(editedDoc)[0].steps, [0, 0, 0])!.rawLines, [
+		'      Therefore x ∈ A.'
+	]);
+	assert.deepEqual(getStepAtPath(getDeclBlocks(editedDoc)[0].steps, [0, 0])!.rawLines, [
+		'    We show that x ∈ A.'
+	]);
+
+	// 3. Delete depth-2 child in English view
+	const delLines = [...engProj.lines];
+	delLines.splice(leafLine, 1);
+	const delOp = mapViewChangeToOp(doc, 'english', engProj, {
+		fromLine: leafLine,
+		toLineExclusive: leafLine + 1,
+		replacementLines: [],
+		fullText: delLines.join('\n'),
+		oldLineCount: engProj.lines.length
+	});
+	assert.ok(delOp && delOp.op === 'delete_steps');
+	const deletedDoc = applyBlockOp(doc, delOp!);
+	assert.equal(
+		getStepAtPath(getDeclBlocks(deletedDoc)[0].steps, [0, 0])!.children.filter(
+			(c) => c.origin === 'authored'
+		).length,
+		0
+	);
+
+	// 4. Edit and delete a depth-2 Lean-authored child in Lean view
+	const leanSrc = [
+		'theorem t : True := by',
+		'  constructor',
+		'  · constructor',
+		'    · exact trivial'
+	].join('\n');
+	const leanInsp = {
+		declarations: [
+			{
+				id: 'd_lean',
+				declName: 't',
+				role: 'theorem',
+				headerOrigin: 'lean',
+				isTermProof: false,
+				span: { startLine: 0, startChar: 0, endLine: 3, endChar: 19 },
+				headerSpan: { startLine: 0, startChar: 0, endLine: 0, endChar: 22 },
+				bodySpan: { startLine: 1, startChar: 2, endLine: 3, endChar: 19 },
+				steps: [
+					{
+						id: 'l0',
+						origin: 'authored',
+						kind: 'split',
+						sourceMode: 'lean',
+						englishSource: 'We prove both parts.',
+						leanSource: 'constructor',
+						leanSpans: [{ startLine: 1, startChar: 2, endLine: 1, endChar: 13 }],
+						children: [
+							{
+								id: 'l1',
+								origin: 'authored',
+								kind: 'branch',
+								sourceMode: 'lean',
+								englishSource: 'First part.',
+								leanSource: '· constructor',
+								leanSpans: [{ startLine: 2, startChar: 2, endLine: 3, endChar: 19 }],
+								children: [
+									{
+										id: 'l1a',
+										origin: 'authored',
+										kind: 'split',
+										sourceMode: 'lean',
+										englishSource: 'Split again.',
+										leanSource: 'constructor',
+										leanSpans: [{ startLine: 2, startChar: 4, endLine: 2, endChar: 15 }],
+										children: []
+									},
+									{
+										id: 'l2',
+										origin: 'authored',
+										kind: 'close',
+										sourceMode: 'lean',
+										englishSource: 'Trivial.',
+										leanSource: '· exact trivial',
+										leanSpans: [{ startLine: 3, startChar: 4, endLine: 3, endChar: 19 }],
+										children: []
+									}
+								]
+							}
+						]
+					}
+				]
+			}
+		]
+	} as any;
+	const leanDoc = reconcileInspection(createUnstructuredDocument(leanSrc), leanInsp, []);
+	const l2 = getStepAtPath(getDeclBlocks(leanDoc)[0].steps, [0, 0, 1])!;
+	const lp = projectView(leanDoc, 'lean');
+	const l2Line = lp.owners.findIndex((o) => o.stepId === l2.id);
+	assert.ok(l2Line >= 0);
+	const lMod = [...lp.lines];
+	lMod[l2Line] = '    · trivial';
+	const lEditOp = mapViewChangeToOp(leanDoc, 'lean', lp, {
+		fromLine: l2Line,
+		toLineExclusive: l2Line + 1,
+		replacementLines: ['    · trivial'],
+		fullText: lMod.join('\n'),
+		oldLineCount: lp.lines.length
+	});
+	assert.ok(lEditOp && lEditOp.op === 'replace_steps');
+	const leanEdited = applyBlockOp(leanDoc, lEditOp!);
+	assert.deepEqual(getStepAtPath(getDeclBlocks(leanEdited)[0].steps, [0, 0, 1])!.rawLines, [
+		'    · trivial'
+	]);
+});
+
+test('Phase 5: editing one branch of a Lean-authored split from English view leaves sibling branch untouched', () => {
+	const src = [
+		'theorem or_em (P : Prop) : P ∨ ¬P := by',
+		'  by_cases h : P',
+		'  · exact Or.inl h',
+		'  · exact Or.inr h'
+	].join('\n');
+	const insp = {
+		declarations: [
+			{
+				id: 'd_em',
+				declName: 'or_em',
+				role: 'theorem',
+				headerOrigin: 'lean',
+				isTermProof: false,
+				span: { startLine: 0, startChar: 0, endLine: 3, endChar: 18 },
+				headerSpan: { startLine: 0, startChar: 0, endLine: 0, endChar: 39 },
+				bodySpan: { startLine: 1, startChar: 2, endLine: 3, endChar: 18 },
+				steps: [
+					{
+						id: 'bc',
+						origin: 'authored',
+						kind: 'opaque',
+						sourceMode: 'lean',
+						englishSource: 'This step is proved in Lean (by by_cases).',
+						leanSource: 'by_cases h : P',
+						leanSpans: [{ startLine: 1, startChar: 2, endLine: 1, endChar: 16 }],
+						children: []
+					},
+					{
+						id: 'br0',
+						origin: 'authored',
+						kind: 'branch',
+						sourceMode: 'lean',
+						englishSource: 'Case P holds.',
+						leanSource: '· exact Or.inl h',
+						leanSpans: [{ startLine: 2, startChar: 2, endLine: 2, endChar: 18 }],
+						children: [
+							{
+								id: 'br0_c',
+								origin: 'authored',
+								kind: 'close',
+								sourceMode: 'lean',
+								englishSource: 'Since P, P ∨ ¬P.',
+								leanSource: 'exact Or.inl h',
+								leanSpans: [{ startLine: 2, startChar: 4, endLine: 2, endChar: 18 }],
+								children: []
+							}
+						]
+					},
+					{
+						id: 'br1',
+						origin: 'authored',
+						kind: 'branch',
+						sourceMode: 'lean',
+						englishSource: 'Case ¬P holds.',
+						leanSource: '· exact Or.inr h',
+						leanSpans: [{ startLine: 3, startChar: 2, endLine: 3, endChar: 18 }],
+						children: [
+							{
+								id: 'br1_c',
+								origin: 'authored',
+								kind: 'close',
+								sourceMode: 'lean',
+								englishSource: 'Since ¬P, P ∨ ¬P.',
+								leanSource: 'exact Or.inr h',
+								leanSpans: [{ startLine: 3, startChar: 4, endLine: 3, endChar: 18 }],
+								children: []
+							}
+						]
+					}
+				]
+			}
+		]
+	} as any;
+
+	const doc = reconcileInspection(createUnstructuredDocument(src), insp, []);
+	const engProj = projectView(doc, 'english');
+	const br0ChildLine = engProj.lines.findIndex((l) => l.includes('Since P, P ∨ ¬P.'));
+	assert.ok(br0ChildLine >= 0);
+
+	const mod = [...engProj.lines];
+	mod[br0ChildLine] = '    Therefore, P ∨ ¬P.';
+	const op = mapViewChangeToOp(doc, 'english', engProj, {
+		fromLine: br0ChildLine,
+		toLineExclusive: br0ChildLine + 1,
+		replacementLines: ['    Therefore, P ∨ ¬P.'],
+		fullText: mod.join('\n'),
+		oldLineCount: engProj.lines.length
+	});
+	assert.ok(op);
+	const next = applyBlockOp(doc, op!);
+	const decl = getDeclBlocks(next)[0];
+	assert.equal(getStepAtPath(decl.steps, [1, 0])!.language, 'english');
+	assert.deepEqual(getStepAtPath(decl.steps, [1, 0])!.rawLines, ['    Therefore, P ∨ ¬P.']);
+	// Sibling branch [2] and its child [2, 0] remain untouched Lean
+	assert.equal(getStepAtPath(decl.steps, [2])!.language, 'lean');
+	assert.equal(getStepAtPath(decl.steps, [2, 0])!.language, 'lean');
+	assert.deepEqual(getStepAtPath(decl.steps, [2, 0])!.rawLines, ['  · exact Or.inr h']);
 });

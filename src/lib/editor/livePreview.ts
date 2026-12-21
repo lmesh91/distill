@@ -24,7 +24,12 @@ import {
 } from '../math/notationRegistry.ts';
 export { findMathSpans, unicodeToLatex };
 import type { AtomInfo, TextPart } from '../lean/client.ts';
-import { findStepNode, type BlockDocument, type ProjectedView } from '../document/types.ts';
+import {
+	findStepNode,
+	getStepAtPath,
+	type BlockDocument,
+	type ProjectedView
+} from '../document/types.ts';
 
 /**
  * Obsidian-style Live Preview extension for Distill's English Document editor:
@@ -864,7 +869,7 @@ export function buildPreviewMeta(
 		const decl = block;
 
 		if (owner.kind === 'detail') {
-			const st = owner.stepIdx !== undefined ? decl.steps[owner.stepIdx] : undefined;
+			const st = owner.stepPath ? getStepAtPath(decl.steps, owner.stepPath) : undefined;
 			const detNode = st && owner.detailId ? findStepNode(st.children, owner.detailId) : undefined;
 			if (detNode?.richText) {
 				statementAtoms.set(vl, extractAtomsFromRichText(detNode.richText));
@@ -924,8 +929,8 @@ export function buildPreviewMeta(
 			continue;
 		}
 
-		if ((owner.kind === 'step' || owner.kind === 'remark') && owner.stepIdx !== undefined) {
-			const st = decl.steps[owner.stepIdx];
+		if ((owner.kind === 'step' || owner.kind === 'remark') && owner.stepPath) {
+			const st = getStepAtPath(decl.steps, owner.stepPath);
 			if (!st) continue;
 			const isFirstLine = vl === 0 || proj.owners[vl - 1].stepId !== st.id;
 			const generatedDetails = st.children.filter((c) => c.origin === 'generated');

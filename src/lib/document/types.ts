@@ -31,40 +31,16 @@ export const STEP_KINDS = [
 ] as const;
 export type StepKind = (typeof STEP_KINDS)[number];
 
-/** Exhaustive check for whether a step kind flattens authored children during reconciliation. */
-export function isFlattenableContainerKind(
-	kind: StepKind,
-	sourceMode?: 'lean' | 'english' | 'mixed'
-): boolean {
-	switch (kind) {
-		case 'branch':
-		case 'split':
-			return true;
-		case 'goal':
-			return sourceMode === 'english';
-		case 'intro':
-		case 'have':
-		case 'unfold':
-		case 'close':
-		case 'gap':
-		case 'opaque':
-		case 'remark':
-		case 'step':
-		case 'apply':
-		case 'justification':
-		case 'projection':
-		case 'inferred_fact':
-		case 'unpack':
-		case 'lemma':
-		case 'substep':
-		case 'explanation_unavailable':
-		case 'detail':
-			return false;
-		default: {
-			const _exhaustive: never = kind;
-			return _exhaustive;
-		}
-	}
+/** Structural path of child indices from `DeclBlock.steps` down to an authored `StepNode`. */
+export type StepPath = number[];
+
+export const stepPathKey = (path: StepPath): string => path.join('.');
+
+export function sameStepPath(a?: StepPath, b?: StepPath): boolean {
+	if (a === b) return true;
+	if (!a || !b || a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+	return true;
 }
 
 /** Single authoritative verification status per step, taken from Lean. */
@@ -143,8 +119,9 @@ export interface ViewLineOwner {
 	blockId: string;
 	blockIdx: number;
 	lineOffset: number;
-	stepIdx?: number;
+	stepPath?: StepPath;
 	stepId?: string;
+	coversSubtree?: boolean;
 	detailId?: string;
 	detailDepth?: number;
 	detailKind?: StepKind;
@@ -177,13 +154,20 @@ export type BlockOp =
 	| {
 			op: 'replace_steps';
 			blockId: string;
+			parentPath?: StepPath;
 			startIdx: number;
 			deleteCount: number;
 			steps: StepNode[];
 			trailingPrelude?: string[];
 	  }
-	| { op: 'insert_steps'; blockId: string; index: number; steps: StepNode[] }
-	| { op: 'delete_steps'; blockId: string; startIdx: number; deleteCount: number }
+	| { op: 'insert_steps'; blockId: string; parentPath?: StepPath; index: number; steps: StepNode[] }
+	| {
+			op: 'delete_steps';
+			blockId: string;
+			parentPath?: StepPath;
+			startIdx: number;
+			deleteCount: number;
+	  }
 	| { op: 'replace_remark'; blockId: string; stepId: string; rawLines: string[] }
 	| { op: 'promote_detail'; blockId: string; stepId: string; lines: string[] }
 	| { op: 'insert_block'; index: number; block: DocBlock }
@@ -209,6 +193,104 @@ export function leadingWhitespace(line: string): string {
 
 export const getDeclBlocks = (doc: BlockDocument): DeclBlock[] =>
 	doc.blocks.filter((b): b is DeclBlock => b.kind === 'declaration');
+
+/** Look up a `StepNode` by structural `StepPath` inside `DeclBlock.steps`. */
+export function getStepAtPath(steps: StepNode[], path: StepPath): StepNode | undefined {
+	let list = steps;
+	let cur: StepNode | undefined;
+	for (const idx of path) {
+		cur = list[idx];
+		if (!cur) return undefined;
+		list = cur.children;
+	}
+	return cur;
+}
+
+/** Return the owning child list and index for a non-empty `StepPath`. */
+export function getParentAndIndex(
+	steps: StepNode[],
+	path: StepPath
+): { list: StepNode[]; index: number } | undefined {
+	if (path.length === 0) return undefined;
+	if (path.length === 1) return { list: steps, index: path[0] };
+	const parent = getStepAtPath(steps, path.slice(0, -1));
+	return parent ? { list: parent.children, index: path[path.length - 1] } : undefined;
+}
+
+/** Depth-first lookup of a `StepNode` by stable `id` across a step tree. */
+export function findStepNode(nodes: StepNode[], id: string): StepNode | undefined {
+	for (const n of nodes) {
+		if (n.id === id) return n;
+		const found = findStepNode(n.children, id);
+		if (found) return found;
+	}
+	return undefined;
+}
+
+/** Depth-first lookup returning both the matching `StepNode` and its `StepPath`. */
+export function findStepWithPath(
+	nodes: StepNode[],
+	id: string,
+	prefix: StepPath = []
+): { node: StepNode; path: StepPath } | undefined {
+	for (let i = 0; i < nodes.length; i++) {
+		const n = nodes[i];
+		const path = [...prefix, i];
+		if (n.id === id) return { node: n, path };
+		const found = findStepWithPath(n.children, id, path);
+		if (found) return found;
+	}
+	return undefined;
+}
+
+/** Pre-order traversal over all authored steps in a recursive step tree. */
+export function walkAuthoredSteps(
+	nodes: StepNode[],
+	fn: (node: StepNode, path: StepPath) => void,
+	prefix: StepPath = []
+): void {
+	for (let i = 0; i < nodes.length; i++) {
+		const n = nodes[i];
+		if (n.origin !== 'authored') continue;
+		const path = [...prefix, i];
+		fn(n, path);
+		walkAuthoredSteps(n.children, fn, path);
+	}
+}
+
+/** Pre-order flat list of authored steps paired with their structural paths. */
+export function flattenAuthoredSteps(nodes: StepNode[]): Array<{ node: StepNode; path: StepPath }> {
+	const out: Array<{ node: StepNode; path: StepPath }> = [];
+	walkAuthoredSteps(nodes, (node, path) => out.push({ node, path }));
+	return out;
+}
+
+/** Count all authored steps recursively in a step tree. */
+export function countAuthoredSteps(nodes: StepNode[]): number {
+	let n = 0;
+	walkAuthoredSteps(nodes, () => {
+		n++;
+	});
+	return n;
+}
+
+/** Return `true` if any authored step in the tree satisfies `pred`. */
+export function anyAuthoredStep(nodes: StepNode[], pred: (s: StepNode) => boolean): boolean {
+	for (const s of nodes) {
+		if (s.origin !== 'authored') continue;
+		if (pred(s) || anyAuthoredStep(s.children, pred)) return true;
+	}
+	return false;
+}
+
+/** Serialize an authored step subtree in document order without duplicating child lines. */
+export function serializeStepTree(nodes: StepNode[]): string[] {
+	const out: string[] = [];
+	walkAuthoredSteps(nodes, (s) => {
+		if (s.rawLines.length > 0) out.push(...s.rawLines);
+	});
+	return out;
+}
 
 export const cloneStepNode = (s: StepNode): StepNode => ({
 	...s,
@@ -279,16 +361,6 @@ export function redoBlockHistory(history: BlockHistory): BlockHistory | null {
 		present: cloneBlockDocument(history.future[0]),
 		future: history.future.slice(1)
 	};
-}
-
-/** Depth-first lookup of a `StepNode` by stable `id` across a step tree. */
-export function findStepNode(nodes: StepNode[], id: string): StepNode | undefined {
-	for (const n of nodes) {
-		if (n.id === id) return n;
-		const found = findStepNode(n.children, id);
-		if (found) return found;
-	}
-	return undefined;
 }
 
 export const createUnstructuredDocument = (source: string): BlockDocument => ({
