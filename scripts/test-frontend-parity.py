@@ -61,6 +61,43 @@ def set_theme(page, theme: str):
     time.sleep(0.25)
 
 
+def changed_rows(diff) -> str:
+    """The vertical bands where an image differs, to tell a moved line from a changed one."""
+    mask = diff.convert("L").point(lambda v: 255 if v > 12 else 0)
+    rows = [mask.crop((0, y, mask.width, y + 1)).getbbox() for y in range(mask.height)]
+    bands: list[list[int]] = []
+    for y, box in enumerate(rows):
+        if not box:
+            continue
+        if bands and y - bands[-1][1] <= 6:
+            band = bands[-1]
+            bands[-1] = [band[0], y, min(band[2], box[0]), max(band[3], box[2])]
+        else:
+            bands.append([y, y, box[0], box[2]])
+    return ", ".join(f"y {t}-{b} (x {x0}-{x1})" for t, b, x0, x1 in bands)
+
+
+def system_fonts(page) -> str:
+    """Fonts the page did not bring itself, which can differ between machines."""
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("DOM.enable")
+    cdp.send("CSS.enable")
+    used: dict[str, set[str]] = {}
+
+    def visit(node):
+        text = "".join(c["nodeValue"].strip() for c in node.get("children", []) if c["nodeType"] == 3)
+        if text:
+            for font in cdp.send("CSS.getPlatformFontsForNode", {"nodeId": node["nodeId"]})["fonts"]:
+                if not font["isCustomFont"]:
+                    used.setdefault(font["familyName"], set()).add(text[:20])
+        for child in node.get("children", []):
+            if child["nodeName"] not in ("SCRIPT", "STYLE", "HEAD", "math"):
+                visit(child)
+
+    visit(cdp.send("DOM.getDocument", {"depth": -1})["root"])
+    return "; ".join(f"{name}: {sorted(texts)[:8]}" for name, texts in used.items()) or "none"
+
+
 def compare_or_save_baseline(page, name: str, update: bool, max_diff_pct: float = 2.0):
     BASELINES_DIR.mkdir(parents=True, exist_ok=True)
     ACTUALS_DIR.mkdir(parents=True, exist_ok=True)
@@ -78,7 +115,12 @@ def compare_or_save_baseline(page, name: str, update: bool, max_diff_pct: float 
     data = diff.getdata()
     changed = sum(1 for r, g, b in data if r > 12 or g > 12 or b > 12)
     pct = 100.0 * changed / (im_base.size[0] * im_base.size[1])
-    assert pct <= max_diff_pct, f"Visual diff for {name} too large: {pct:.2f}% > {max_diff_pct}%"
+    if pct > max_diff_pct:
+        raise AssertionError(
+            f"Visual diff for {name} too large: {pct:.2f}% > {max_diff_pct}%\n"
+            f"  changed rows: {changed_rows(diff)}\n"
+            f"  fonts taken from this machine: {system_fonts(page)}"
+        )
     print(f"  [VISUAL PASS] {name}: diff={pct:.3f}%")
 
 
