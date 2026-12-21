@@ -70,7 +70,6 @@ const LEAN_TOP_LEVEL_WORDS = new Set([
 	'example',
 	'def',
 	'noncomputable',
-	'private',
 	'protected',
 	'abbrev',
 	'inductive',
@@ -108,7 +107,16 @@ const DECL_START_WORDS = new Set([
 	'inductive',
 	'structure',
 	'axiom',
-	'abbrev'
+	'abbrev',
+	'class',
+	'instance',
+	'opaque',
+	'protected',
+	'noncomputable',
+	'scoped',
+	'local',
+	'partial',
+	'unsafe'
 ]);
 
 function firstWord(trimmed: string): string {
@@ -152,14 +160,15 @@ export function parseTopLevelBlocks(lines: string[], wrapBareProse = false): Doc
 		}
 	};
 
+	const declRanges = wrapBareProse ? frameFallbackDecls(lines) : [];
+	const isInFallbackDecl = (ln: number): boolean =>
+		declRanges.some((r) => ln >= r.startLine && ln <= r.endLine);
 	let i = 0;
-	let inDecl = false;
 	while (i < lines.length) {
 		const line = lines[i];
 		const t = line.trim();
 
 		if (t.startsWith('/-!')) {
-			inDecl = false;
 			if (t.endsWith('-/') && t.length >= 5) {
 				const parsed = parseProseBlock([line]);
 				if (parsed) {
@@ -207,23 +216,7 @@ export function parseTopLevelBlocks(lines: string[], wrapBareProse = false): Doc
 		}
 
 		if (wrapBareProse) {
-			if (inDecl) {
-				if (
-					!t ||
-					line[0] === ' ' ||
-					line[0] === '\t' ||
-					t === 'proof' ||
-					t.startsWith('where') ||
-					t.startsWith('|')
-				) {
-					preludeBuf.push(line);
-					i++;
-					continue;
-				}
-				inDecl = false;
-			}
-			if (DECL_START_WORDS.has(firstWord(t)) || t.startsWith('@[')) {
-				inDecl = true;
+			if (isInFallbackDecl(i)) {
 				preludeBuf.push(line);
 				i++;
 				continue;
@@ -381,4 +374,144 @@ export function computeBlockLineSpans(doc: BlockDocument): BlockLineSpan[] {
 		}
 	}
 	return spans;
+}
+
+export interface FallbackDeclFrame {
+	startLine: number;
+	headerEnd: number;
+	endLine: number;
+	stepStartLines: number[];
+}
+
+function advanceBlockComment(lines: string[], idx: number): number {
+	let depth = 0;
+	let i = idx;
+	while (i < lines.length) {
+		const s = lines[i];
+		for (let k = 0; k < s.length - 1; k++) {
+			if (s[k] === '/' && s[k + 1] === '-') {
+				depth++;
+				k++;
+			} else if (s[k] === '-' && s[k + 1] === '/') {
+				depth--;
+				k++;
+				if (depth <= 0) return i + 1;
+			}
+		}
+		i++;
+	}
+	return i;
+}
+
+/**
+ * Offline/pre-inspection fallback declaration & step framer.
+ * Lean `Distill.inspect` spans are authoritative once inspection arrives;
+ * this fallback is wired into `parseTopLevelBlocks` and verified against Lean
+ * framing across all 16 suites by `framingConformance.test.ts`.
+ */
+export function frameFallbackDecls(lines: string[]): FallbackDeclFrame[] {
+	const out: FallbackDeclFrame[] = [];
+	let i = 0;
+	while (i < lines.length) {
+		const raw = lines[i];
+		const t = raw.trim();
+		if (t.startsWith('/-!') || (t.startsWith('/-') && !t.startsWith('/--'))) {
+			i = advanceBlockComment(lines, i);
+			continue;
+		}
+		if (leadingWhitespace(raw).length > 0 || !t || t.startsWith('--')) {
+			i++;
+			continue;
+		}
+		const startLine = i;
+		let j = i;
+		while (j < lines.length) {
+			const jt = lines[j].trim();
+			if (jt.startsWith('/--')) {
+				j = advanceBlockComment(lines, j);
+			} else if (jt.startsWith('@[')) {
+				let d = 0;
+				while (j < lines.length) {
+					for (const ch of lines[j]) {
+						if (ch === '[') d++;
+						else if (ch === ']') d--;
+					}
+					j++;
+					if (d <= 0) break;
+				}
+			} else {
+				break;
+			}
+		}
+		if (j >= lines.length || !DECL_START_WORDS.has(firstWord(lines[j].trim()))) {
+			i = Math.max(i + 1, j);
+			continue;
+		}
+		const declLine = j;
+		const isDistill = firstWord(lines[declLine].trim()) === 'distill';
+		let endLine = declLine;
+		let headerEnd = declLine;
+		let inBody = false;
+		let compoundIndent = -1;
+		const stepStartLines: number[] = [];
+		while (j < lines.length) {
+			const ln = lines[j];
+			const lt = ln.trim();
+			const indent = leadingWhitespace(ln).length;
+			const isTopNew =
+				j > declLine &&
+				lt.length > 0 &&
+				indent === 0 &&
+				!/^proof(\s|$|--)/.test(lt) &&
+				!lt.startsWith('|') &&
+				!lt.startsWith('where') &&
+				!lt.startsWith('deriving');
+			if (isTopNew) break;
+			if (inBody && lt.startsWith('/-')) {
+				j = advanceBlockComment(lines, j);
+				continue;
+			}
+			if (lt.length > 0) {
+				if (!lt.startsWith('--')) endLine = j;
+				if (!inBody) {
+					const codePart = lt.split('--')[0].trimEnd();
+					if (
+						(isDistill && /^proof(\s|$)/.test(codePart)) ||
+						(!isDistill && /(^|\s):=\s*by(\s|$)/.test(codePart))
+					) {
+						headerEnd = j;
+						inBody = true;
+					} else {
+						headerEnd = j;
+					}
+				} else if (!lt.startsWith('--') && lt !== '·') {
+					if (!isDistill) {
+						const stripped = lt.startsWith('· ') ? lt.slice(2).trimStart() : lt;
+						const effIndent = lt.startsWith('· ') ? indent + 2 : indent;
+						if (compoundIndent >= 0) {
+							const isArm = stripped.startsWith('|') || stripped.startsWith('_');
+							if (
+								!lt.startsWith('· ') &&
+								(effIndent > compoundIndent || (effIndent === compoundIndent && isArm))
+							) {
+								j++;
+								continue;
+							}
+							compoundIndent = -1;
+						}
+						stepStartLines.push(j);
+						const opensSubBlock =
+							/^(case|show)\b/.test(stripped) || /(^|\s)by(\s|$)/.test(stripped);
+						if (!opensSubBlock) compoundIndent = effIndent;
+					} else {
+						stepStartLines.push(j);
+					}
+				}
+			}
+			j++;
+		}
+		out.push({ startLine, headerEnd, endLine, stepStartLines });
+		i = j;
+	}
+	return out;
 }

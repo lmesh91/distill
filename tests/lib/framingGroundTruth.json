@@ -1,0 +1,1444 @@
+[
+  {
+    "id": "adversarial/by_cases_and_symm",
+    "src": "open Distill Distill.English\ntheorem i3_by_cases (P : Prop) : P \u2228 \u00acP := by\n  by_cases h : P\n  \u00b7 exact Or.inl h\n  \u00b7 exact Or.inr h\ntheorem i3_symm (a b : Nat) (h : a = b) : b = a := by\n  exact Eq.symm h",
+    "decls": [
+      {
+        "declName": "i3_by_cases",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 1,
+        "headerEnd": 1,
+        "endLine": 4,
+        "stepStartLines": [
+          2,
+          3,
+          4
+        ]
+      },
+      {
+        "declName": "i3_symm",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 5,
+        "headerEnd": 5,
+        "endLine": 6,
+        "stepStartLines": [
+          6
+        ]
+      }
+    ]
+  },
+  {
+    "id": "adversarial/compound_terms",
+    "src": "open Distill\ntheorem inter_sub {\u03b1 : Type} {A B C : Set \u03b1} (hCA : C \u2286 A) (hCB : C \u2286 B) : C \u2286 A \u2229 B := by\n  intro x hC\n  exact \u27e8hCA x hC, hCB x hC\u27e9\ntheorem inter_sub_term {\u03b1 : Type} {A B C : Set \u03b1} (hCA : C \u2286 A) (hCB : C \u2286 B) : C \u2286 A \u2229 B :=\n  fun x hC => \u27e8hCA x hC, hCB x hC\u27e9\ntheorem inter_sub_nested {\u03b1 : Type} {A B C D : Set \u03b1} (hCA : C \u2286 A) (hCB : C \u2286 B) (hCD : C \u2286 D) : C \u2286 (A \u2229 B) \u2229 D := by\n  intro x hC\n  exact \u27e8\u27e8hCA x hC, hCB x hC\u27e9, hCD x hC\u27e9\ntheorem inter_sub_terse {\u03b1 : Type} {A B : Set \u03b1} {x : \u03b1} (hxA : x \u2208 A) (hxB : x \u2208 B) : x \u2208 A \u2229 B := by\n  exact \u27e8hxA, hxB\u27e9",
+    "decls": [
+      {
+        "declName": "inter_sub",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 1,
+        "headerEnd": 1,
+        "endLine": 3,
+        "stepStartLines": [
+          2,
+          3
+        ]
+      },
+      {
+        "declName": "inter_sub_term",
+        "role": "theorem",
+        "isTermProof": true,
+        "startLine": 4,
+        "headerEnd": 5,
+        "endLine": 5,
+        "stepStartLines": [
+          4
+        ]
+      },
+      {
+        "declName": "inter_sub_nested",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 6,
+        "headerEnd": 6,
+        "endLine": 8,
+        "stepStartLines": [
+          7,
+          8
+        ]
+      },
+      {
+        "declName": "inter_sub_terse",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 9,
+        "headerEnd": 9,
+        "endLine": 10,
+        "stepStartLines": [
+          10
+        ]
+      }
+    ]
+  },
+  {
+    "id": "adversarial/goal_step_nested",
+    "src": "open Distill Distill.Set Distill.English\ndistill theorem goal step nested\n  Let A, B, and C be sets.\n  Suppose that C \u2286 A and C \u2286 B.\n  Then C \u2286 A \u2229 B.\nproof\n  Let x \u2208 C.\n  We show that x \u2208 A \u2229 B.\n    We show that x \u2208 A.\n      Because C \u2286 A and x \u2208 C, we have that x \u2208 A by the definition of subset.\n    We show that x \u2208 B.\n      Because C \u2286 B and x \u2208 C, we have that x \u2208 B by the definition of subset.\n    Since x \u2208 A and x \u2208 B, x \u2208 A \u2229 B by the definition of intersection.",
+    "decls": [
+      {
+        "declName": "goal_step_nested",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 1,
+        "headerEnd": 5,
+        "endLine": 12,
+        "stepStartLines": [
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ]
+      }
+    ]
+  },
+  {
+    "id": "adversarial/goal_step_repro",
+    "src": "open Distill Distill.Set Distill.English\ndistill theorem goal step\n  Let A and B be sets.\n  Then A \u2229 B \u2286 A.\nproof\n  Let x \u2208 A \u2229 B.\n  We show that x \u2208 A.\n    Since x \u2208 A \u2229 B, x \u2208 A by the definition of intersection.",
+    "decls": [
+      {
+        "declName": "goal_step",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 1,
+        "headerEnd": 4,
+        "endLine": 7,
+        "stepStartLines": [
+          5,
+          6,
+          7
+        ]
+      }
+    ]
+  },
+  {
+    "id": "dev/ReferenceProofs",
+    "src": "\nopen Distill\n\nnamespace Distill.Heldout\n\nuniverse u\n\nvariable {\u03b1 : Type u}\n\n/-!\n# Held-Out Reference Proofs for Distill\n\nKernel-checked Lean 4.36.0 reference proofs for every valid theorem in\n`tests/heldout/cases.json`:\n- Section A: 16 diverse valid theorems covering the demo set-theory universe\n- Section B: 10 valid twins for the minimal-pair invalid-proof tests\n- Section C: 12 multi-style proofs (4 theorems \u00d7 3 distinct proof styles each)\n\nThis file is frozen alongside `cases.json` and verified with `lake env lean`.\n-/\n\n/-! ## Section A: Valid Theorems -/\n\n/-- A1: Transitivity of subset. -/\ntheorem subset_trans {A B C : Set \u03b1} (hAB : A \u2286 B) (hBC : B \u2286 C) : A \u2286 C := by\n  intro x hx\n  have hB : x \u2208 B := hAB x hx\n  exact hBC x hB\n\n/-- A2: Left inclusion into a union. -/\ntheorem subset_union_left (A B : Set \u03b1) : A \u2286 A \u222a B := by\n  intro x hx\n  exact Or.inl hx\n\n/-- A3: Right inclusion into a union. -/\ntheorem subset_union_right (A B : Set \u03b1) : B \u2286 A \u222a B := by\n  intro x hx\n  exact Or.inr hx\n\n/-- A4: Universal property of union (least upper bound). -/\ntheorem union_subset {A B C : Set \u03b1} (hAC : A \u2286 C) (hBC : B \u2286 C) : A \u222a B \u2286 C := by\n  intro x hx\n  cases hx with\n  | inl hA => exact hAC x hA\n  | inr hB => exact hBC x hB\n\n/-- A5: Commutativity of union. -/\ntheorem union_comm (A B : Set \u03b1) : A \u222a B = B \u222a A := by\n  ext\n  \u00b7 intro x hx\n    cases hx with\n    | inl hA => exact Or.inr hA\n    | inr hB => exact Or.inl hB\n  \u00b7 intro x hx\n    cases hx with\n    | inl hB => exact Or.inr hB\n    | inr hA => exact Or.inl hA\n\n/-- A6: Associativity of intersection. -/\ntheorem inter_assoc (A B C : Set \u03b1) : (A \u2229 B) \u2229 C = A \u2229 (B \u2229 C) := by\n  ext\n  \u00b7 intro x hx\n    exact \u27e8hx.left.left, \u27e8hx.left.right, hx.right\u27e9\u27e9\n  \u00b7 intro x hx\n    exact \u27e8\u27e8hx.left, hx.right.left\u27e9, hx.right.right\u27e9\n\n/-- A7: Associativity of union. -/\ntheorem union_assoc (A B C : Set \u03b1) : (A \u222a B) \u222a C = A \u222a (B \u222a C) := by\n  ext\n  \u00b7 intro x hx\n    cases hx with\n    | inl hAB =>\n      cases hAB with\n      | inl hA => exact Or.inl hA\n      | inr hB => exact Or.inr (Or.inl hB)\n    | inr hC => exact Or.inr (Or.inr hC)\n  \u00b7 intro x hx\n    cases hx with\n    | inl hA => exact Or.inl (Or.inl hA)\n    | inr hBC =>\n      cases hBC with\n      | inl hB => exact Or.inl (Or.inr hB)\n      | inr hC => exact Or.inr hC\n\n/-- A8: Idempotence of intersection. -/\ntheorem inter_self (A : Set \u03b1) : A \u2229 A = A := by\n  ext\n  \u00b7 intro x hx\n    exact hx.left\n  \u00b7 intro x hx\n    exact \u27e8hx, hx\u27e9\n\n/-- A9: Idempotence of union. -/\ntheorem union_self (A : Set \u03b1) : A \u222a A = A := by\n  ext\n  \u00b7 intro x hx\n    cases hx with\n    | inl hA => exact hA\n    | inr hA => exact hA\n  \u00b7 intro x hx\n    exact Or.inl hx\n\n/-- A10: Left distributivity of intersection over union. -/\ntheorem inter_union_distrib_left (A B C : Set \u03b1) : A \u2229 (B \u222a C) = (A \u2229 B) \u222a (A \u2229 C) := by\n  ext\n  \u00b7 intro x hx\n    have hA : x \u2208 A := hx.left\n    cases hx.right with\n    | inl hB => exact Or.inl \u27e8hA, hB\u27e9\n    | inr hC => exact Or.inr \u27e8hA, hC\u27e9\n  \u00b7 intro x hx\n    cases hx with\n    | inl hAB => exact \u27e8hAB.left, Or.inl hAB.right\u27e9\n    | inr hAC => exact \u27e8hAC.left, Or.inr hAC.right\u27e9\n\n/-- A11: Left distributivity of union over intersection. -/\ntheorem union_inter_distrib_left (A B C : Set \u03b1) : A \u222a (B \u2229 C) = (A \u222a B) \u2229 (A \u222a C) := by\n  ext\n  \u00b7 intro x hx\n    cases hx with\n    | inl hA => exact \u27e8Or.inl hA, Or.inl hA\u27e9\n    | inr hBC => exact \u27e8Or.inr hBC.left, Or.inr hBC.right\u27e9\n  \u00b7 intro x hx\n    cases hx.left with\n    | inl hA => exact Or.inl hA\n    | inr hB =>\n      cases hx.right with\n      | inl hA => exact Or.inl hA\n      | inr hC => exact Or.inr \u27e8hB, hC\u27e9\n\n/-- A12: Absorption law (union over intersection). -/\ntheorem union_inter_absorb (A B : Set \u03b1) : A \u222a (A \u2229 B) = A := by\n  ext\n  \u00b7 intro x hx\n    cases hx with\n    | inl hA => exact hA\n    | inr hAB => exact hAB.left\n  \u00b7 intro x hx\n    exact Or.inl hx\n\n/-- A13: Monotonicity of intersection. -/\ntheorem inter_subset_inter {A B C D : Set \u03b1} (hAC : A \u2286 C) (hBD : B \u2286 D) : A \u2229 B \u2286 C \u2229 D := by\n  intro x hx\n  exact \u27e8hAC x hx.left, hBD x hx.right\u27e9\n\n/-- A14: Monotonicity of union. -/\ntheorem union_subset_union {A B C D : Set \u03b1} (hAC : A \u2286 C) (hBD : B \u2286 D) : A \u222a B \u2286 C \u222a D := by\n  intro x hx\n  cases hx with\n  | inl hA => exact Or.inl (hAC x hA)\n  | inr hB => exact Or.inr (hBD x hB)\n\n/-- A15: Characterization of subset via union equality. -/\ntheorem subset_iff_union_eq_right {A B : Set \u03b1} : A \u2286 B \u2194 A \u222a B = B := by\n  constructor\n  \u00b7 intro hAB\n    ext\n    \u00b7 intro x hx\n      cases hx with\n      | inl hA => exact hAB x hA\n      | inr hB => exact hB\n    \u00b7 intro x hx\n      exact Or.inr hx\n  \u00b7 intro hEq x hA\n    have hUnion : x \u2208 A \u222a B := Or.inl hA\n    rw [hEq] at hUnion\n    exact hUnion\n\n/-- A16: Intersection of two set-builder sets equals set-builder of conjunction. -/\ntheorem set_builder_inter (P Q : \u03b1 \u2192 Prop) : {x | P x} \u2229 {x | Q x} = {x | P x \u2227 Q x} := by\n  ext\n  \u00b7 intro x hx\n    exact \u27e8hx.left, hx.right\u27e9\n  \u00b7 intro x hx\n    exact \u27e8hx.left, hx.right\u27e9\n\n/-- A17: Existential witness propagation along a subset. -/\ntheorem nonempty_of_subset {A B : Set \u03b1} (hAB : A \u2286 B) (hA : \u2203 x, x \u2208 A) : \u2203 x, x \u2208 B := by\n  cases hA with\n  | intro x hx => exact \u27e8x, hAB x hx\u27e9\n\n/-! ## Section B: Valid Twins for Invalid-Proof Minimal Pairs -/\n\n/-- B1 (valid twin): Intersection is a subset of its left factor. -/\ntheorem pair_flipped_subset_valid (A B : Set \u03b1) : A \u2229 B \u2286 A := by\n  intro x hx\n  exact hx.left\n\n/-- B2 (valid twin): Intersection is a subset of union. -/\ntheorem pair_and_or_valid (A B : Set \u03b1) : A \u2229 B \u2286 A \u222a B := by\n  intro x hx\n  exact Or.inl hx.left\n\n/-- B3 (valid twin): Union is a subset when both summands are subsets. -/\ntheorem pair_dropped_case_valid {A B C : Set \u03b1} (hAC : A \u2286 C) (hBC : B \u2286 C) : A \u222a B \u2286 C := by\n  intro x hx\n  cases hx with\n  | inl hA => exact hAC x hA\n  | inr hB => exact hBC x hB\n\n/-- B4 (valid twin): If A \u2286 B then A \u2229 B = A (both inclusions shown). -/\ntheorem pair_missing_direction_valid {A B : Set \u03b1} (hAB : A \u2286 B) : A \u2229 B = A := by\n  ext\n  \u00b7 intro x hx\n    exact hx.left\n  \u00b7 intro x hx\n    exact \u27e8hx, hAB x hx\u27e9\n\n/-- B5 (valid twin): Subset transitivity without circularity. -/\ntheorem pair_circular_valid {A B C : Set \u03b1} (hAB : A \u2286 B) (hBC : B \u2286 C) : A \u2286 C := by\n  intro x hx\n  have hB : x \u2208 B := hAB x hx\n  exact hBC x hB\n\n/-- B6 (valid twin): Monotonicity of intersection with correctly oriented hypotheses. -/\ntheorem pair_wrong_hypothesis_valid {A B C D : Set \u03b1} (hAB : A \u2286 B) (hCD : C \u2286 D) :\n    A \u2229 C \u2286 B \u2229 D := by\n  intro x hx\n  exact \u27e8hAB x hx.left, hCD x hx.right\u27e9\n\n/-- B7 (valid twin): If A \u222a B \u2286 C then A \u2286 C. -/\ntheorem pair_invalid_converse_valid {A B C : Set \u03b1} (h : A \u222a B \u2286 C) : A \u2286 C := by\n  intro x hx\n  exact h x (Or.inl hx)\n\n/-- B8 (valid twin): Nonempty intersection yields witnesses in both sets. -/\ntheorem pair_quantifier_swap_valid {A B : Set \u03b1} (h : \u2203 x, x \u2208 A \u2229 B) :\n    (\u2203 x, x \u2208 A) \u2227 (\u2203 x, x \u2208 B) := by\n  cases h with\n  | intro x hx => exact \u27e8\u27e8x, hx.left\u27e9, \u27e8x, hx.right\u27e9\u27e9\n\n/-- B9 (valid twin): Distributivity inclusion (A \u2229 B) \u222a (A \u2229 C) \u2286 A \u2229 (B \u222a C). -/\ntheorem pair_false_distrib_valid (A B C : Set \u03b1) : (A \u2229 B) \u222a (A \u2229 C) \u2286 A \u2229 (B \u222a C) := by\n  intro x hx\n  cases hx with\n  | inl hAB => exact \u27e8hAB.left, Or.inl hAB.right\u27e9\n  | inr hAC => exact \u27e8hAC.left, Or.inr hAC.right\u27e9\n\n/-- B10 (valid twin): Predicate implication induces subset on set-builder sets. -/\ntheorem pair_set_builder_valid {P Q : \u03b1 \u2192 Prop} (h : \u2200 x, P x \u2192 Q x) :\n    {x | P x} \u2286 {x | Q x} := by\n  intro x hx\n  exact h x hx\n\n/-! ## Section C: Multi-Style Proofs -/\n\n/-! ### Helper lemmas for algebraic styles -/\n\nprivate theorem subset_refl_aux (A : Set \u03b1) : A \u2286 A := fun _ hx => hx\n\nprivate theorem inter_left_aux (A B : Set \u03b1) : A \u2229 B \u2286 A := fun _ hx => hx.left\n\nprivate theorem inter_right_aux (A B : Set \u03b1) : A \u2229 B \u2286 B := fun _ hx => hx.right\n\nprivate theorem subset_inter_aux {A B C : Set \u03b1} (hCA : C \u2286 A) (hCB : C \u2286 B) : C \u2286 A \u2229 B :=\n  fun x hx => \u27e8hCA x hx, hCB x hx\u27e9\n\nprivate theorem union_subset_comm_aux (A B : Set \u03b1) : A \u222a B \u2286 B \u222a A := by\n  intro x hx\n  cases hx with\n  | inl hA => exact Or.inr hA\n  | inr hB => exact Or.inl hB\n\n/-! ### Multi-Style 1: Commutativity of Union (`A \u222a B = B \u222a A`) -/\n\n/-- C1 Style 1: Direct element-chasing on both inclusions. -/\ntheorem union_comm_style_element (A B : Set \u03b1) : A \u222a B = B \u222a A := by\n  ext\n  \u00b7 intro x hx\n    cases hx with\n    | inl hA => exact Or.inr hA\n    | inr hB => exact Or.inl hB\n  \u00b7 intro x hx\n    cases hx with\n    | inl hB => exact Or.inr hB\n    | inr hA => exact Or.inl hA\n\n/-- C1 Style 2: Symmetric helper lemma applied twice. -/\ntheorem union_comm_style_symmetry (A B : Set \u03b1) : A \u222a B = B \u222a A := by\n  exact Set.ext (union_subset_comm_aux A B) (union_subset_comm_aux B A)\n\n/-- C1 Style 3: Point-free algebraic proof via the universal property of union. -/\ntheorem union_comm_style_algebraic (A B : Set \u03b1) : A \u222a B = B \u222a A := by\n  ext\n  \u00b7 exact union_subset (subset_union_right B A) (subset_union_left B A)\n  \u00b7 exact union_subset (subset_union_right A B) (subset_union_left A B)\n\n/-! ### Multi-Style 2: Absorption Law (`A \u2229 (A \u222a B) = A`) -/\n\n/-- C2 Style 1: Direct double-inclusion element proof. -/\ntheorem inter_union_absorb_style_direct (A B : Set \u03b1) : A \u2229 (A \u222a B) = A := by\n  ext\n  \u00b7 intro x hx\n    exact hx.left\n  \u00b7 intro x hx\n    exact \u27e8hx, Or.inl hx\u27e9\n\n/-- C2 Style 2: Backward-chaining point-free proof via subset combinators. -/\ntheorem inter_union_absorb_style_backward (A B : Set \u03b1) : A \u2229 (A \u222a B) = A := by\n  apply Set.ext\n  \u00b7 exact inter_left_aux A (A \u222a B)\n  \u00b7 exact subset_inter_aux (subset_refl_aux A) (subset_union_left A B)\n\n/-- C2 Style 3: Equational chain using distributivity, idempotence, and dual absorption. -/\ntheorem inter_union_absorb_style_equational (A B : Set \u03b1) : A \u2229 (A \u222a B) = A := by\n  calc\n    A \u2229 (A \u222a B) = (A \u2229 A) \u222a (A \u2229 B) := inter_union_distrib_left A A B\n    _ = A \u222a (A \u2229 B) := by rw [inter_self]\n    _ = A := union_inter_absorb A B\n\n/-! ### Multi-Style 3: Associativity of Intersection (`(A \u2229 B) \u2229 C = A \u2229 (B \u2229 C)`) -/\n\n/-- C3 Style 1: Explicit step-by-step forward chaining. -/\ntheorem inter_assoc_style_forward (A B C : Set \u03b1) : (A \u2229 B) \u2229 C = A \u2229 (B \u2229 C) := by\n  ext\n  \u00b7 intro x hx\n    have hAB : x \u2208 A \u2229 B := hx.left\n    have hC : x \u2208 C := hx.right\n    have hA : x \u2208 A := hAB.left\n    have hB : x \u2208 B := hAB.right\n    have hBC : x \u2208 B \u2229 C := \u27e8hB, hC\u27e9\n    exact \u27e8hA, hBC\u27e9\n  \u00b7 intro x hx\n    have hA : x \u2208 A := hx.left\n    have hBC : x \u2208 B \u2229 C := hx.right\n    have hB : x \u2208 B := hBC.left\n    have hC : x \u2208 C := hBC.right\n    have hAB : x \u2208 A \u2229 B := \u27e8hA, hB\u27e9\n    exact \u27e8hAB, hC\u27e9\n\n/-- C3 Style 2: Simultaneous destructuring of nested conjunctions. -/\ntheorem inter_assoc_style_destructure (A B C : Set \u03b1) : (A \u2229 B) \u2229 C = A \u2229 (B \u2229 C) := by\n  ext\n  \u00b7 intro x \u27e8\u27e8hA, hB\u27e9, hC\u27e9\n    exact \u27e8hA, hB, hC\u27e9\n  \u00b7 intro x \u27e8hA, hB, hC\u27e9\n    exact \u27e8\u27e8hA, hB\u27e9, hC\u27e9\n\n/-- C3 Style 3: Point-free algebraic proof using subset combinators. -/\ntheorem inter_assoc_style_algebraic (A B C : Set \u03b1) : (A \u2229 B) \u2229 C = A \u2229 (B \u2229 C) := by\n  apply Set.ext\n  \u00b7 have hAB : (A \u2229 B) \u2229 C \u2286 A \u2229 B := inter_left_aux (A \u2229 B) C\n    have hA : (A \u2229 B) \u2229 C \u2286 A := subset_trans hAB (inter_left_aux A B)\n    have hB : (A \u2229 B) \u2229 C \u2286 B := subset_trans hAB (inter_right_aux A B)\n    have hC : (A \u2229 B) \u2229 C \u2286 C := inter_right_aux (A \u2229 B) C\n    exact subset_inter_aux hA (subset_inter_aux hB hC)\n  \u00b7 have hA : A \u2229 (B \u2229 C) \u2286 A := inter_left_aux A (B \u2229 C)\n    have hBC : A \u2229 (B \u2229 C) \u2286 B \u2229 C := inter_right_aux A (B \u2229 C)\n    have hB : A \u2229 (B \u2229 C) \u2286 B := subset_trans hBC (inter_left_aux B C)\n    have hC : A \u2229 (B \u2229 C) \u2286 C := subset_trans hBC (inter_right_aux B C)\n    exact subset_inter_aux (subset_inter_aux hA hB) hC\n\n/-! ### Multi-Style 4: Subset Characterization (`A \u2286 B \u2194 A \u2229 B = A`) -/\n\n/-- C4 Style 1: Direct element-chasing for both directions of the biconditional. -/\ntheorem subset_iff_inter_eq_style_direct {A B : Set \u03b1} : A \u2286 B \u2194 A \u2229 B = A := by\n  constructor\n  \u00b7 intro hAB\n    ext\n    \u00b7 intro x hx\n      exact hx.left\n    \u00b7 intro x hx\n      exact \u27e8hx, hAB x hx\u27e9\n  \u00b7 intro hEq x hA\n    have hAB : x \u2208 A \u2229 B := by\n      rw [hEq]\n      exact hA\n    exact hAB.right\n\n/-- C4 Style 2: Algebraic proof using subset combinators and equational rewriting. -/\ntheorem subset_iff_inter_eq_style_algebraic {A B : Set \u03b1} : A \u2286 B \u2194 A \u2229 B = A := by\n  constructor\n  \u00b7 intro hAB\n    exact Set.ext (inter_left_aux A B) (subset_inter_aux (subset_refl_aux A) hAB)\n  \u00b7 intro hEq\n    rw [\u2190 hEq]\n    exact inter_right_aux A B\n\n/-- C4 Style 3: Backward-chaining (\"it suffices to show\") proof. -/\ntheorem subset_iff_inter_eq_style_backward {A B : Set \u03b1} : A \u2286 B \u2194 A \u2229 B = A := by\n  apply Iff.intro\n  \u00b7 intro hAB\n    apply Set.ext\n    \u00b7 intro x hx\n      exact hx.left\n    \u00b7 intro x hx\n      apply And.intro\n      \u00b7 exact hx\n      \u00b7 exact hAB x hx\n  \u00b7 intro hEq\n    intro x hA\n    suffices hAB : x \u2208 A \u2229 B from hAB.right\n    rw [hEq]\n    exact hA\n\nend Distill.Heldout",
+    "decls": [
+      {
+        "declName": "Distill.Heldout.subset_trans",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 23,
+        "headerEnd": 24,
+        "endLine": 27,
+        "stepStartLines": [
+          25,
+          26,
+          27
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.subset_union_left",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 29,
+        "headerEnd": 30,
+        "endLine": 32,
+        "stepStartLines": [
+          31,
+          32
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.subset_union_right",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 34,
+        "headerEnd": 35,
+        "endLine": 37,
+        "stepStartLines": [
+          36,
+          37
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.union_subset",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 39,
+        "headerEnd": 40,
+        "endLine": 44,
+        "stepStartLines": [
+          41,
+          42
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.union_comm",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 46,
+        "headerEnd": 47,
+        "endLine": 56,
+        "stepStartLines": [
+          48,
+          49,
+          50,
+          53,
+          54
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.inter_assoc",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 58,
+        "headerEnd": 59,
+        "endLine": 64,
+        "stepStartLines": [
+          60,
+          61,
+          62,
+          63,
+          64
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.union_assoc",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 66,
+        "headerEnd": 67,
+        "endLine": 82,
+        "stepStartLines": [
+          68,
+          69,
+          70,
+          76,
+          77
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.inter_self",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 84,
+        "headerEnd": 85,
+        "endLine": 90,
+        "stepStartLines": [
+          86,
+          87,
+          88,
+          89,
+          90
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.union_self",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 92,
+        "headerEnd": 93,
+        "endLine": 100,
+        "stepStartLines": [
+          94,
+          95,
+          96,
+          99,
+          100
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.inter_union_distrib_left",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 102,
+        "headerEnd": 103,
+        "endLine": 113,
+        "stepStartLines": [
+          104,
+          105,
+          106,
+          107,
+          110,
+          111
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.union_inter_distrib_left",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 115,
+        "headerEnd": 116,
+        "endLine": 128,
+        "stepStartLines": [
+          117,
+          118,
+          119,
+          122,
+          123
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.union_inter_absorb",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 130,
+        "headerEnd": 131,
+        "endLine": 138,
+        "stepStartLines": [
+          132,
+          133,
+          134,
+          137,
+          138
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.inter_subset_inter",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 140,
+        "headerEnd": 141,
+        "endLine": 143,
+        "stepStartLines": [
+          142,
+          143
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.union_subset_union",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 145,
+        "headerEnd": 146,
+        "endLine": 150,
+        "stepStartLines": [
+          147,
+          148
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.subset_iff_union_eq_right",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 152,
+        "headerEnd": 153,
+        "endLine": 166,
+        "stepStartLines": [
+          154,
+          155,
+          156,
+          157,
+          158,
+          161,
+          162,
+          163,
+          164,
+          165,
+          166
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.set_builder_inter",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 168,
+        "headerEnd": 169,
+        "endLine": 174,
+        "stepStartLines": [
+          170,
+          171,
+          172,
+          173,
+          174
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.nonempty_of_subset",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 176,
+        "headerEnd": 177,
+        "endLine": 179,
+        "stepStartLines": [
+          178
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.pair_flipped_subset_valid",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 183,
+        "headerEnd": 184,
+        "endLine": 186,
+        "stepStartLines": [
+          185,
+          186
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.pair_and_or_valid",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 188,
+        "headerEnd": 189,
+        "endLine": 191,
+        "stepStartLines": [
+          190,
+          191
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.pair_dropped_case_valid",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 193,
+        "headerEnd": 194,
+        "endLine": 198,
+        "stepStartLines": [
+          195,
+          196
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.pair_missing_direction_valid",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 200,
+        "headerEnd": 201,
+        "endLine": 206,
+        "stepStartLines": [
+          202,
+          203,
+          204,
+          205,
+          206
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.pair_circular_valid",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 208,
+        "headerEnd": 209,
+        "endLine": 212,
+        "stepStartLines": [
+          210,
+          211,
+          212
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.pair_wrong_hypothesis_valid",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 214,
+        "headerEnd": 216,
+        "endLine": 218,
+        "stepStartLines": [
+          217,
+          218
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.pair_invalid_converse_valid",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 220,
+        "headerEnd": 221,
+        "endLine": 223,
+        "stepStartLines": [
+          222,
+          223
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.pair_quantifier_swap_valid",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 225,
+        "headerEnd": 227,
+        "endLine": 229,
+        "stepStartLines": [
+          228
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.pair_false_distrib_valid",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 231,
+        "headerEnd": 232,
+        "endLine": 236,
+        "stepStartLines": [
+          233,
+          234
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.pair_set_builder_valid",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 238,
+        "headerEnd": 240,
+        "endLine": 242,
+        "stepStartLines": [
+          241,
+          242
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.union_comm_style_element",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 265,
+        "headerEnd": 266,
+        "endLine": 275,
+        "stepStartLines": [
+          267,
+          268,
+          269,
+          272,
+          273
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.union_comm_style_symmetry",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 277,
+        "headerEnd": 278,
+        "endLine": 279,
+        "stepStartLines": [
+          279
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.union_comm_style_algebraic",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 281,
+        "headerEnd": 282,
+        "endLine": 285,
+        "stepStartLines": [
+          283,
+          284,
+          285
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.inter_union_absorb_style_direct",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 289,
+        "headerEnd": 290,
+        "endLine": 295,
+        "stepStartLines": [
+          291,
+          292,
+          293,
+          294,
+          295
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.inter_union_absorb_style_backward",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 297,
+        "headerEnd": 298,
+        "endLine": 301,
+        "stepStartLines": [
+          299,
+          300,
+          301
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.inter_union_absorb_style_equational",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 303,
+        "headerEnd": 304,
+        "endLine": 308,
+        "stepStartLines": [
+          305
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.inter_assoc_style_forward",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 312,
+        "headerEnd": 313,
+        "endLine": 328,
+        "stepStartLines": [
+          314,
+          315,
+          316,
+          317,
+          318,
+          319,
+          320,
+          321,
+          322,
+          323,
+          324,
+          325,
+          326,
+          327,
+          328
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.inter_assoc_style_destructure",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 330,
+        "headerEnd": 331,
+        "endLine": 336,
+        "stepStartLines": [
+          332,
+          333,
+          334,
+          335,
+          336
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.inter_assoc_style_algebraic",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 338,
+        "headerEnd": 339,
+        "endLine": 350,
+        "stepStartLines": [
+          340,
+          341,
+          342,
+          343,
+          344,
+          345,
+          346,
+          347,
+          348,
+          349,
+          350
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.subset_iff_inter_eq_style_direct",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 354,
+        "headerEnd": 355,
+        "endLine": 367,
+        "stepStartLines": [
+          356,
+          357,
+          358,
+          359,
+          360,
+          361,
+          362,
+          363,
+          364,
+          365,
+          366,
+          367
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.subset_iff_inter_eq_style_algebraic",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 369,
+        "headerEnd": 370,
+        "endLine": 376,
+        "stepStartLines": [
+          371,
+          372,
+          373,
+          374,
+          375,
+          376
+        ]
+      },
+      {
+        "declName": "Distill.Heldout.subset_iff_inter_eq_style_backward",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 378,
+        "headerEnd": 379,
+        "endLine": 393,
+        "stepStartLines": [
+          380,
+          381,
+          382,
+          383,
+          384,
+          385,
+          386,
+          387,
+          388,
+          389,
+          390,
+          391,
+          392,
+          393
+        ]
+      }
+    ]
+  },
+  {
+    "id": "guide/english-intersection",
+    "src": "open Distill Distill.English\n\ndistill theorem subset property of intersection\n  Let A, B, and C be sets.\n  Suppose that C \u2286 A and C \u2286 B.\n  Then C \u2286 A \u2229 B.\nproof\n  By the definition of subset, it suffices to show that if x \u2208 C, x \u2208 A \u2229 B.\n  Let x \u2208 C.\n  Because C \u2286 A and x \u2208 C, we have that x \u2208 A by the definition of subset.\n  Similarly, because C \u2286 B and x \u2208 C, we have that x \u2208 B by the definition of subset.\n  Since x \u2208 A and x \u2208 B, x \u2208 A \u2229 B by the definition of intersection.",
+    "decls": [
+      {
+        "declName": "subset_property_of_intersection",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 2,
+        "headerEnd": 6,
+        "endLine": 11,
+        "stepStartLines": [
+          7,
+          8,
+          9,
+          10,
+          11
+        ]
+      }
+    ]
+  },
+  {
+    "id": "guide/lean-subset-inter",
+    "src": "open Distill\n\n@[distill_name subset property of intersection]\ntheorem subset_inter {\u03b1 : Type _} {A B C : Set \u03b1} (hCA : C \u2286 A) (hCB : C \u2286 B) :\n    C \u2286 A \u2229 B := by\n  intro x hx\n  have hA : x \u2208 A := hCA x hx\n  have hB : x \u2208 B := hCB x hx\n  exact \u27e8hA, hB\u27e9",
+    "decls": [
+      {
+        "declName": "subset_inter",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 2,
+        "headerEnd": 4,
+        "endLine": 8,
+        "stepStartLines": [
+          5,
+          6,
+          7,
+          8
+        ]
+      }
+    ]
+  },
+  {
+    "id": "guide/syntax-guide-examples",
+    "src": "open Distill Distill.Set Distill.English\n\n-- 1. Introductions, justified claims, & extensionality\ndistill theorem intersection commutativity\n  Let A and B be sets.\n  Then A \u2229 B = B \u2229 A.\nproof\n  We show both inclusions.\n  (\u21d2) Let x \u2208 A \u2229 B. Clearly, x \u2208 A and x \u2208 B, whence x \u2208 B \u2229 A (by the definition of intersection).\n  Conversely, let x \u2208 B \u2229 A. Immediately, x \u2208 B and x \u2208 A, which means x \u2208 A \u2229 B.\n\n-- 2. Intermediate local claim & applying it\ndistill theorem intersection symmetry\n  Let A and B be sets.\n  Then A \u2229 B = B \u2229 A.\nproof\n  Observe that for any sets X and Y, X \u2229 Y \u2286 Y \u2229 X : let x \u2208 X \u2229 Y; then x \u2208 X and x \u2208 Y, so x \u2208 Y \u2229 X.\n  Applying this inclusion to (A, B) gives A \u2229 B \u2286 B \u2229 A.\n  Applying this inclusion to (B, A) gives B \u2229 A \u2286 A \u2229 B.\n  By extensionality, A \u2229 B = B \u2229 A.\n\n-- 3. Lean \u2192 English supported tactics (intro, have, exact, apply, ext)\ntheorem subset_inter_example {\u03b1 : Type} (A B : Set \u03b1) : A \u2229 B \u2286 B \u2229 A := by\n  intro x hx\n  have hA : x \u2208 A := hx.left\n  have hB : x \u2208 B := hx.right\n  exact \u27e8hB, hA\u27e9",
+    "decls": [
+      {
+        "declName": "intersection_commutativity",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 3,
+        "headerEnd": 6,
+        "endLine": 9,
+        "stepStartLines": [
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "declName": "intersection_symmetry",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 12,
+        "headerEnd": 15,
+        "endLine": 19,
+        "stepStartLines": [
+          16,
+          17,
+          18,
+          19
+        ]
+      },
+      {
+        "declName": "subset_inter_example",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 22,
+        "headerEnd": 22,
+        "endLine": 26,
+        "stepStartLines": [
+          23,
+          24,
+          25,
+          26
+        ]
+      }
+    ]
+  },
+  {
+    "id": "guide/term-proof",
+    "src": "open Distill\n\ntheorem inter_comm_subset {\u03b1 : Type} (A B : Set \u03b1) : A \u2229 B \u2286 B \u2229 A :=\n  fun _ hx => \u27e8hx.2, hx.1\u27e9\n\ntheorem add_zero_eq (n : Nat) : n + 0 = n := rfl",
+    "decls": [
+      {
+        "declName": "inter_comm_subset",
+        "role": "theorem",
+        "isTermProof": true,
+        "startLine": 2,
+        "headerEnd": 3,
+        "endLine": 3,
+        "stepStartLines": [
+          2
+        ]
+      },
+      {
+        "declName": "add_zero_eq",
+        "role": "theorem",
+        "isTermProof": true,
+        "startLine": 5,
+        "headerEnd": 5,
+        "endLine": 5,
+        "stepStartLines": [
+          5
+        ]
+      }
+    ]
+  },
+  {
+    "id": "parity/lean_show_goal",
+    "src": "open Distill Distill.Set\ntheorem lean_show_goal {\u03b1 : Type} {A B : Set \u03b1} : A \u2229 B \u2286 A := by\n  intro x hx\n  show x \u2208 A\n  \u00b7 exact hx.left",
+    "decls": [
+      {
+        "declName": "lean_show_goal",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 1,
+        "headerEnd": 1,
+        "endLine": 4,
+        "stepStartLines": [
+          2,
+          3,
+          4
+        ]
+      }
+    ]
+  },
+  {
+    "id": "recorded/VerbatimEnglish",
+    "src": "\nnamespace Distill.Tests.VerbatimEnglish\n\nopen Distill Distill.English\n\ndistill theorem subset property of intersection\n  Let A, B, and C be sets.\n  Suppose that C \u2286 A and C \u2286 B.\n  Then C \u2286 A \u2229 B.\nproof\n  By the definition of subset, it suffices to show that if x \u2208 C, x \u2208 A \u2229 B.\n  Let x \u2208 C.\n  Because C \u2286 A and x \u2208 C, we have that x \u2208 A by the definition of subset.\n  Similarly, because C \u2286 B and x \u2208 C, we have that x \u2208 B by the definition of subset.\n  Since x \u2208 A and x \u2208 B, x \u2208 A \u2229 B by the definition of intersection.\n\nend Distill.Tests.VerbatimEnglish",
+    "decls": [
+      {
+        "declName": "Distill.Tests.VerbatimEnglish.subset_property_of_intersection",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 5,
+        "headerEnd": 9,
+        "endLine": 14,
+        "stepStartLines": [
+          10,
+          11,
+          12,
+          13,
+          14
+        ]
+      }
+    ]
+  },
+  {
+    "id": "recorded/VerbatimLean",
+    "src": "\nnamespace Distill.Tests.VerbatimLean\n\nopen Distill\n\n@[distill_name subset property of intersection]\ntheorem subset_inter {A B C : Set \u03b1} (hCA : C \u2286 A) (hCB : C \u2286 B) : C \u2286 A \u2229 B := by\n  intro x hx\n  have ha : x \u2208 A := hCA x hx\n  have hb : x \u2208 B := hCB x hx\n  exact \u27e8ha, hb\u27e9\n\nend Distill.Tests.VerbatimLean",
+    "decls": [
+      {
+        "declName": "Distill.Tests.VerbatimLean.subset_inter",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 5,
+        "headerEnd": 6,
+        "endLine": 10,
+        "stepStartLines": [
+          7,
+          8,
+          9,
+          10
+        ]
+      }
+    ]
+  },
+  {
+    "id": "recorded/remark_inside_proof",
+    "src": "open Distill Distill.English\ndistill theorem recorded remark demo\n  Let A and B be sets.\n  Then A \u2229 B \u2286 A.\nproof\n  Remark: we unfold intersection and keep the left conjunct.\n  Let x \u2208 A \u2229 B.\n  Therefore, x \u2208 A by the definition of intersection.",
+    "decls": [
+      {
+        "declName": "recorded_remark_demo",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 1,
+        "headerEnd": 4,
+        "endLine": 7,
+        "stepStartLines": [
+          5,
+          6,
+          7
+        ]
+      }
+    ]
+  },
+  {
+    "id": "recorded/subset_inter",
+    "src": "open Distill Distill.English\ndistill theorem recorded subset inter\n  Let A, B, and C be sets.\n  Suppose that C \u2286 A and C \u2286 B.\n  Then C \u2286 A \u2229 B.\nproof\n  By the definition of subset, it suffices to show that if x \u2208 C, x \u2208 A \u2229 B.\n  Let x \u2208 C.\n  Because C \u2286 A and x \u2208 C, we have that x \u2208 A by the definition of subset.\n  Similarly, because C \u2286 B and x \u2208 C, we have that x \u2208 B by the definition of subset.\n  Since x \u2208 A and x \u2208 B, x \u2208 A \u2229 B by the definition of intersection.",
+    "decls": [
+      {
+        "declName": "recorded_subset_inter",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 1,
+        "headerEnd": 5,
+        "endLine": 10,
+        "stepStartLines": [
+          6,
+          7,
+          8,
+          9,
+          10
+        ]
+      }
+    ]
+  },
+  {
+    "id": "recorded/two_section_ext",
+    "src": "open Distill Distill.English\ndistill theorem recorded two part ext\n  Let A and B be sets.\n  Then A \u2229 B = B \u2229 A.\nproof\n  By set extensionality, it suffices to show that A \u2229 B \u2286 B \u2229 A and B \u2229 A \u2286 A \u2229 B.\n  First, we show that A \u2229 B \u2286 B \u2229 A.\n    Let x \u2208 A \u2229 B.\n    Then x \u2208 A and x \u2208 B by the definition of intersection.\n    Hence x \u2208 B \u2229 A by the definition of intersection.\n  We also show that B \u2229 A \u2286 A \u2229 B.\n    Let x \u2208 B \u2229 A.\n    Then x \u2208 B and x \u2208 A by the definition of intersection.\n    Hence x \u2208 A \u2229 B by the definition of intersection.",
+    "decls": [
+      {
+        "declName": "recorded_two_part_ext",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 1,
+        "headerEnd": 4,
+        "endLine": 13,
+        "stepStartLines": [
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13
+        ]
+      }
+    ]
+  },
+  {
+    "id": "sealed/ReferenceProofs",
+    "src": "open Distill\n\nnamespace SealedRefs\n\n-- =========================================================================\n-- 1. valid_theorems (18 theorems)\n-- =========================================================================\n\ntheorem vt_union_subset_iff_both {\u03b1 : Type} (A B C : Set \u03b1) :\n    A \u222a B \u2286 C \u2194 A \u2286 C \u2227 B \u2286 C := by\n  constructor\n  \u00b7 intro h\n    constructor\n    \u00b7 intro x hx\n      exact h x (Or.inl hx)\n    \u00b7 intro x hx\n      exact h x (Or.inr hx)\n  \u00b7 intro h x hx\n    cases hx with\n    | inl ha => exact h.1 x ha\n    | inr hb => exact h.2 x hb\n\ntheorem vt_inter_distrib_union {\u03b1 : Type} (A B C : Set \u03b1) :\n    A \u2229 (B \u222a C) = (A \u2229 B) \u222a (A \u2229 C) := by\n  apply Set.ext\n  \u00b7 intro x hx\n    cases hx.2 with\n    | inl hb => exact Or.inl \u27e8hx.1, hb\u27e9\n    | inr hc => exact Or.inr \u27e8hx.1, hc\u27e9\n  \u00b7 intro x hx\n    cases hx with\n    | inl hab => exact \u27e8hab.1, Or.inl hab.2\u27e9\n    | inr hac => exact \u27e8hac.1, Or.inr hac.2\u27e9\n\ntheorem vt_demorgan_diff_inter {\u03b1 : Type} (U A B : Set \u03b1) :\n    U \\ (A \u2229 B) = (U \\ A) \u222a (U \\ B) := by\n  apply Set.ext\n  \u00b7 intro x hx\n    exact Classical.byCases\n      (fun ha : x \u2208 A =>\n        Or.inr \u27e8hx.1, fun hb => hx.2 \u27e8ha, hb\u27e9\u27e9)\n      (fun hna : x \u2209 A =>\n        Or.inl \u27e8hx.1, hna\u27e9)\n  \u00b7 intro x hx\n    cases hx with\n    | inl h =>\n      exact \u27e8h.1, fun hab => h.2 hab.1\u27e9\n    | inr h =>\n      exact \u27e8h.1, fun hab => h.2 hab.2\u27e9\n\ntheorem vt_diff_diff_eq_inter {\u03b1 : Type} (A B : Set \u03b1) :\n    A \\ (A \\ B) = A \u2229 B := by\n  apply Set.ext\n  \u00b7 intro x hx\n    refine \u27e8hx.1, ?_\u27e9\n    exact Classical.byContradiction fun hnb => hx.2 \u27e8hx.1, hnb\u27e9\n  \u00b7 intro x hx\n    exact \u27e8hx.1, fun h => h.2 hx.2\u27e9\n\ntheorem vt_powerset_mono {\u03b1 : Type} (A B : Set \u03b1) (h : A \u2286 B) :\n    {S : Set \u03b1 | S \u2286 A} \u2286 {S : Set \u03b1 | S \u2286 B} := by\n  intro S hS x hx\n  exact h x (hS x hx)\n\ntheorem vt_complement_antitone {\u03b1 : Type} (U A B : Set \u03b1) (h : A \u2286 B) :\n    U \\ B \u2286 U \\ A := by\n  intro x hx\n  exact \u27e8hx.1, fun ha => hx.2 (h x ha)\u27e9\n\ntheorem vt_impl_distrib_and (P Q R : Prop) :\n    (P \u2192 Q \u2227 R) \u2194 (P \u2192 Q) \u2227 (P \u2192 R) := by\n  constructor\n  \u00b7 intro h\n    exact \u27e8fun hp => (h hp).1, fun hp => (h hp).2\u27e9\n  \u00b7 intro h hp\n    exact \u27e8h.1 hp, h.2 hp\u27e9\n\ntheorem vt_demorgan_forall_not {\u03b1 : Type} (P : \u03b1 \u2192 Prop) :\n    (\u00ac\u2203 x, P x) \u2194 \u2200 x, \u00acP x := by\n  constructor\n  \u00b7 intro h x hpx\n    exact h \u27e8x, hpx\u27e9\n  \u00b7 intro h hx\n    cases hx with\n    | intro x hpx => exact h x hpx\n\ntheorem vt_curry_uncurry (P Q R : Prop) :\n    ((P \u2227 Q) \u2192 R) \u2194 (P \u2192 Q \u2192 R) := by\n  constructor\n  \u00b7 intro h hp hq\n    exact h \u27e8hp, hq\u27e9\n  \u00b7 intro h hpq\n    exact h hpq.1 hpq.2\n\ntheorem vt_exists_unique_zero_add (a : Nat) :\n    \u2203 x : Nat, a + x = a \u2227 \u2200 y : Nat, a + y = a \u2192 y = x := by\n  refine \u27e80, Nat.add_zero a, ?_\u27e9\n  intro y hy\n  exact Nat.add_left_cancel (hy.trans (Nat.add_zero a).symm)\n\ntheorem vt_exists_swap_forall {\u03b1 \u03b2 : Type} (R : \u03b1 \u2192 \u03b2 \u2192 Prop)\n    (h : \u2203 x, \u2200 y, R x y) : \u2200 y, \u2203 x, R x y := by\n  cases h with\n  | intro x hx =>\n    intro y\n    exact \u27e8x, hx y\u27e9\n\ntheorem vt_double_neg_elim (P : Prop) (h : \u00ac\u00acP) : P := by\n  exact Classical.byContradiction h\n\ntheorem vt_contrapositive_imp (P Q : Prop) (h : \u00acQ \u2192 \u00acP) : P \u2192 Q := by\n  intro hp\n  exact Classical.byContradiction fun hnq => h hnq hp\n\ntheorem vt_comp_injective {\u03b1 \u03b2 \u03b3 : Type} (f : \u03b1 \u2192 \u03b2) (g : \u03b2 \u2192 \u03b3)\n    (hf : \u2200 x y, f x = f y \u2192 x = y)\n    (hg : \u2200 u v, g u = g v \u2192 u = v) :\n    \u2200 x y, g (f x) = g (f y) \u2192 x = y := by\n  intro x y h\n  exact hf x y (hg (f x) (f y) h)\n\ntheorem vt_comp_surjective {\u03b1 \u03b2 \u03b3 : Type} (f : \u03b1 \u2192 \u03b2) (g : \u03b2 \u2192 \u03b3)\n    (hf : \u2200 y, \u2203 x, f x = y)\n    (hg : \u2200 z, \u2203 y, g y = z) :\n    \u2200 z, \u2203 x, g (f x) = z := by\n  intro z\n  cases hg z with\n  | intro y hy =>\n    cases hf y with\n    | intro x hx =>\n      exact \u27e8x, by rw [hx, hy]\u27e9\n\ntheorem vt_right_inv_implies_surj {\u03b1 \u03b2 : Type} (f : \u03b1 \u2192 \u03b2) (g : \u03b2 \u2192 \u03b1)\n    (h : \u2200 y, f (g y) = y) : \u2200 y, \u2203 x, f x = y := by\n  intro y\n  exact \u27e8g y, h y\u27e9\n\ntheorem vt_even_or_odd (n : Nat) :\n    (\u2203 k, n = 2 * k) \u2228 (\u2203 k, n = 2 * k + 1) := by\n  induction n with\n  | zero =>\n    exact Or.inl \u27e80, rfl\u27e9\n  | succ m ih =>\n    cases ih with\n    | inl he =>\n      cases he with\n      | intro k hk =>\n        exact Or.inr \u27e8k, by rw [hk]\u27e9\n    | inr ho =>\n      cases ho with\n      | intro k hk =>\n        refine Or.inl \u27e8k + 1, ?_\u27e9\n        rw [hk, Nat.mul_succ]\n\ntheorem vt_dvd_linear_comb (d a b : Nat)\n    (ha : \u2203 k, a = d * k) (hb : \u2203 m, b = d * m) :\n    \u2203 r, a + b = d * r := by\n  cases ha with\n  | intro k hk =>\n    cases hb with\n    | intro m hm =>\n      refine \u27e8k + m, ?_\u27e9\n      rw [hk, hm, Nat.mul_add]\n\n-- =========================================================================\n-- 2. invalid_pairs:valid (10 theorems)\n-- =========================================================================\n\ntheorem ip_01_valid (P Q : Prop) (h : P \u2192 Q) : P \u2192 P \u2227 Q := by\n  intro hp\n  exact \u27e8hp, h hp\u27e9\n\ntheorem ip_02_valid {\u03b1 : Type} (A B : Set \u03b1) : A \u2229 B \u2286 A := by\n  intro x hx\n  exact hx.1\n\ntheorem ip_03_valid {\u03b1 \u03b2 : Type} (R : \u03b1 \u2192 \u03b2 \u2192 Prop)\n    (h : \u2203 x, \u2200 y, R x y) : \u2200 y, \u2203 x, R x y := by\n  cases h with\n  | intro x hx =>\n    intro y\n    exact \u27e8x, hx y\u27e9\n\ntheorem ip_04_valid (P Q R : Prop) (h : P \u2228 Q) (hp : P \u2192 R) (hq : Q \u2192 R) : R := by\n  cases h with\n  | inl p => exact hp p\n  | inr q => exact hq q\n\ntheorem ip_05_valid {\u03b1 : Type} (A B : Set \u03b1) : A \u2286 A \u222a B := by\n  intro x hx\n  exact Or.inl hx\n\ntheorem ip_06_valid (P Q : Prop) (hp : P) (hnq : \u00acQ) : \u00ac(P \u2192 Q) := by\n  intro h\n  exact hnq (h hp)\n\ntheorem ip_07_valid {\u03b1 \u03b2 \u03b3 : Type} (f : \u03b1 \u2192 \u03b2) (g : \u03b2 \u2192 \u03b3)\n    (h : \u2200 x y, g (f x) = g (f y) \u2192 x = y) :\n    \u2200 x y, f x = f y \u2192 x = y := by\n  intro x y hxy\n  exact h x y (congrArg g hxy)\n\ntheorem ip_08_valid {\u03b1 : Type} (A B : Set \u03b1) : A \\ B \u2286 A := by\n  intro x hx\n  exact hx.1\n\ntheorem ip_09_valid (d a b : Nat)\n    (ha : \u2203 k, a = d * k) (hb : \u2203 m, b = d * m) :\n    \u2203 r, a + b = d * r := by\n  cases ha with\n  | intro k hk =>\n    cases hb with\n    | intro m hm =>\n      exact \u27e8k + m, by rw [hk, hm, Nat.mul_add]\u27e9\n\ntheorem ip_10_valid {\u03b1 : Type} (A B C : Set \u03b1) (h1 : A \u2286 B) (h2 : B \u2286 C) :\n    A \u2286 C := by\n  intro x hx\n  exact h2 x (h1 x hx)\n\n-- =========================================================================\n-- 3. multi_style (12 theorem refs = 3 groups x 4 styles)\n-- =========================================================================\n\ntheorem ms_01_textbook {\u03b1 : Type} (A B C : Set \u03b1) (h : A \u2286 B) :\n    A \u2229 C \u2286 B \u2229 C := by\n  intro x hx\n  exact \u27e8h x hx.1, hx.2\u27e9\n\ntheorem ms_01_conversational {\u03b1 : Type} (A B C : Set \u03b1) (h : A \u2286 B) :\n    A \u2229 C \u2286 B \u2229 C := by\n  intro x hx\n  exact \u27e8h x hx.1, hx.2\u27e9\n\ntheorem ms_01_terse {\u03b1 : Type} (A B C : Set \u03b1) (h : A \u2286 B) :\n    A \u2229 C \u2286 B \u2229 C := by\n  intro x hx\n  exact \u27e8h x hx.1, hx.2\u27e9\n\ntheorem ms_01_verbose {\u03b1 : Type} (A B C : Set \u03b1) (h : A \u2286 B) :\n    A \u2229 C \u2286 B \u2229 C := by\n  intro x hx\n  exact \u27e8h x hx.1, hx.2\u27e9\n\ntheorem ms_02_textbook (P Q R : Prop) (h1 : P \u2192 Q) (h2 : Q \u2192 R) : P \u2192 R := by\n  intro hp\n  exact h2 (h1 hp)\n\ntheorem ms_02_conversational (P Q R : Prop) (h1 : P \u2192 Q) (h2 : Q \u2192 R) : P \u2192 R := by\n  intro hp\n  exact h2 (h1 hp)\n\ntheorem ms_02_terse (P Q R : Prop) (h1 : P \u2192 Q) (h2 : Q \u2192 R) : P \u2192 R := by\n  intro hp\n  exact h2 (h1 hp)\n\ntheorem ms_02_verbose (P Q R : Prop) (h1 : P \u2192 Q) (h2 : Q \u2192 R) : P \u2192 R := by\n  intro hp\n  exact h2 (h1 hp)\n\ntheorem ms_03_textbook {\u03b1 : Type} (f : \u03b1 \u2192 \u03b1) (h : \u2200 x, f (f x) = x) :\n    \u2200 y, \u2203 x, f x = y := by\n  intro y\n  exact \u27e8f y, h y\u27e9\n\ntheorem ms_03_conversational {\u03b1 : Type} (f : \u03b1 \u2192 \u03b1) (h : \u2200 x, f (f x) = x) :\n    \u2200 y, \u2203 x, f x = y := by\n  intro y\n  exact \u27e8f y, h y\u27e9\n\ntheorem ms_03_terse {\u03b1 : Type} (f : \u03b1 \u2192 \u03b1) (h : \u2200 x, f (f x) = x) :\n    \u2200 y, \u2203 x, f x = y := by\n  intro y\n  exact \u27e8f y, h y\u27e9\n\ntheorem ms_03_verbose {\u03b1 : Type} (f : \u03b1 \u2192 \u03b1) (h : \u2200 x, f (f x) = x) :\n    \u2200 y, \u2203 x, f x = y := by\n  intro y\n  exact \u27e8f y, h y\u27e9\n\nend SealedRefs",
+    "decls": [
+      {
+        "declName": "SealedRefs.vt_union_subset_iff_both",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 8,
+        "headerEnd": 9,
+        "endLine": 20,
+        "stepStartLines": [
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18
+        ]
+      },
+      {
+        "declName": "SealedRefs.vt_inter_distrib_union",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 22,
+        "headerEnd": 23,
+        "endLine": 32,
+        "stepStartLines": [
+          24,
+          25,
+          26,
+          29,
+          30
+        ]
+      },
+      {
+        "declName": "SealedRefs.vt_demorgan_diff_inter",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 34,
+        "headerEnd": 35,
+        "endLine": 48,
+        "stepStartLines": [
+          36,
+          37,
+          38,
+          43,
+          44
+        ]
+      },
+      {
+        "declName": "SealedRefs.vt_diff_diff_eq_inter",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 50,
+        "headerEnd": 51,
+        "endLine": 57,
+        "stepStartLines": [
+          52,
+          53,
+          54,
+          55,
+          56,
+          57
+        ]
+      },
+      {
+        "declName": "SealedRefs.vt_powerset_mono",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 59,
+        "headerEnd": 60,
+        "endLine": 62,
+        "stepStartLines": [
+          61,
+          62
+        ]
+      },
+      {
+        "declName": "SealedRefs.vt_complement_antitone",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 64,
+        "headerEnd": 65,
+        "endLine": 67,
+        "stepStartLines": [
+          66,
+          67
+        ]
+      },
+      {
+        "declName": "SealedRefs.vt_impl_distrib_and",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 69,
+        "headerEnd": 70,
+        "endLine": 75,
+        "stepStartLines": [
+          71,
+          72,
+          73,
+          74,
+          75
+        ]
+      },
+      {
+        "declName": "SealedRefs.vt_demorgan_forall_not",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 77,
+        "headerEnd": 78,
+        "endLine": 84,
+        "stepStartLines": [
+          79,
+          80,
+          81,
+          82,
+          83
+        ]
+      },
+      {
+        "declName": "SealedRefs.vt_curry_uncurry",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 86,
+        "headerEnd": 87,
+        "endLine": 92,
+        "stepStartLines": [
+          88,
+          89,
+          90,
+          91,
+          92
+        ]
+      },
+      {
+        "declName": "SealedRefs.vt_exists_unique_zero_add",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 94,
+        "headerEnd": 95,
+        "endLine": 98,
+        "stepStartLines": [
+          96,
+          97,
+          98
+        ]
+      },
+      {
+        "declName": "SealedRefs.vt_exists_swap_forall",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 100,
+        "headerEnd": 101,
+        "endLine": 105,
+        "stepStartLines": [
+          102
+        ]
+      },
+      {
+        "declName": "SealedRefs.vt_double_neg_elim",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 107,
+        "headerEnd": 107,
+        "endLine": 108,
+        "stepStartLines": [
+          108
+        ]
+      },
+      {
+        "declName": "SealedRefs.vt_contrapositive_imp",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 110,
+        "headerEnd": 110,
+        "endLine": 112,
+        "stepStartLines": [
+          111,
+          112
+        ]
+      },
+      {
+        "declName": "SealedRefs.vt_comp_injective",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 114,
+        "headerEnd": 117,
+        "endLine": 119,
+        "stepStartLines": [
+          118,
+          119
+        ]
+      },
+      {
+        "declName": "SealedRefs.vt_comp_surjective",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 121,
+        "headerEnd": 124,
+        "endLine": 130,
+        "stepStartLines": [
+          125,
+          126
+        ]
+      },
+      {
+        "declName": "SealedRefs.vt_right_inv_implies_surj",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 132,
+        "headerEnd": 133,
+        "endLine": 135,
+        "stepStartLines": [
+          134,
+          135
+        ]
+      },
+      {
+        "declName": "SealedRefs.vt_even_or_odd",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 137,
+        "headerEnd": 138,
+        "endLine": 152,
+        "stepStartLines": [
+          139
+        ]
+      },
+      {
+        "declName": "SealedRefs.vt_dvd_linear_comb",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 154,
+        "headerEnd": 156,
+        "endLine": 162,
+        "stepStartLines": [
+          157
+        ]
+      },
+      {
+        "declName": "SealedRefs.ip_01_valid",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 168,
+        "headerEnd": 168,
+        "endLine": 170,
+        "stepStartLines": [
+          169,
+          170
+        ]
+      },
+      {
+        "declName": "SealedRefs.ip_02_valid",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 172,
+        "headerEnd": 172,
+        "endLine": 174,
+        "stepStartLines": [
+          173,
+          174
+        ]
+      },
+      {
+        "declName": "SealedRefs.ip_03_valid",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 176,
+        "headerEnd": 177,
+        "endLine": 181,
+        "stepStartLines": [
+          178
+        ]
+      },
+      {
+        "declName": "SealedRefs.ip_04_valid",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 183,
+        "headerEnd": 183,
+        "endLine": 186,
+        "stepStartLines": [
+          184
+        ]
+      },
+      {
+        "declName": "SealedRefs.ip_05_valid",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 188,
+        "headerEnd": 188,
+        "endLine": 190,
+        "stepStartLines": [
+          189,
+          190
+        ]
+      },
+      {
+        "declName": "SealedRefs.ip_06_valid",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 192,
+        "headerEnd": 192,
+        "endLine": 194,
+        "stepStartLines": [
+          193,
+          194
+        ]
+      },
+      {
+        "declName": "SealedRefs.ip_07_valid",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 196,
+        "headerEnd": 198,
+        "endLine": 200,
+        "stepStartLines": [
+          199,
+          200
+        ]
+      },
+      {
+        "declName": "SealedRefs.ip_08_valid",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 202,
+        "headerEnd": 202,
+        "endLine": 204,
+        "stepStartLines": [
+          203,
+          204
+        ]
+      },
+      {
+        "declName": "SealedRefs.ip_09_valid",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 206,
+        "headerEnd": 208,
+        "endLine": 213,
+        "stepStartLines": [
+          209
+        ]
+      },
+      {
+        "declName": "SealedRefs.ip_10_valid",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 215,
+        "headerEnd": 216,
+        "endLine": 218,
+        "stepStartLines": [
+          217,
+          218
+        ]
+      },
+      {
+        "declName": "SealedRefs.ms_01_textbook",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 224,
+        "headerEnd": 225,
+        "endLine": 227,
+        "stepStartLines": [
+          226,
+          227
+        ]
+      },
+      {
+        "declName": "SealedRefs.ms_01_conversational",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 229,
+        "headerEnd": 230,
+        "endLine": 232,
+        "stepStartLines": [
+          231,
+          232
+        ]
+      },
+      {
+        "declName": "SealedRefs.ms_01_terse",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 234,
+        "headerEnd": 235,
+        "endLine": 237,
+        "stepStartLines": [
+          236,
+          237
+        ]
+      },
+      {
+        "declName": "SealedRefs.ms_01_verbose",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 239,
+        "headerEnd": 240,
+        "endLine": 242,
+        "stepStartLines": [
+          241,
+          242
+        ]
+      },
+      {
+        "declName": "SealedRefs.ms_02_textbook",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 244,
+        "headerEnd": 244,
+        "endLine": 246,
+        "stepStartLines": [
+          245,
+          246
+        ]
+      },
+      {
+        "declName": "SealedRefs.ms_02_conversational",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 248,
+        "headerEnd": 248,
+        "endLine": 250,
+        "stepStartLines": [
+          249,
+          250
+        ]
+      },
+      {
+        "declName": "SealedRefs.ms_02_terse",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 252,
+        "headerEnd": 252,
+        "endLine": 254,
+        "stepStartLines": [
+          253,
+          254
+        ]
+      },
+      {
+        "declName": "SealedRefs.ms_02_verbose",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 256,
+        "headerEnd": 256,
+        "endLine": 258,
+        "stepStartLines": [
+          257,
+          258
+        ]
+      },
+      {
+        "declName": "SealedRefs.ms_03_textbook",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 260,
+        "headerEnd": 261,
+        "endLine": 263,
+        "stepStartLines": [
+          262,
+          263
+        ]
+      },
+      {
+        "declName": "SealedRefs.ms_03_conversational",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 265,
+        "headerEnd": 266,
+        "endLine": 268,
+        "stepStartLines": [
+          267,
+          268
+        ]
+      },
+      {
+        "declName": "SealedRefs.ms_03_terse",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 270,
+        "headerEnd": 271,
+        "endLine": 273,
+        "stepStartLines": [
+          272,
+          273
+        ]
+      },
+      {
+        "declName": "SealedRefs.ms_03_verbose",
+        "role": "theorem",
+        "isTermProof": false,
+        "startLine": 275,
+        "headerEnd": 276,
+        "endLine": 278,
+        "stepStartLines": [
+          277,
+          278
+        ]
+      }
+    ]
+  }
+]

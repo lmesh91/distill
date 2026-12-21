@@ -263,31 +263,20 @@ export function reconcileInspection(
 		const rawSteps = iDecl.steps ?? [];
 		const declPrev = prevByDecl.get(iDecl.declName);
 
+		// Lean's headerSpan/bodySpan/span are authoritative for declaration framing.
 		let headerEnd = iDecl.headerSpan
-			? iDecl.headerSpan.endLine
+			? isNonProof
+				? Math.max(iDecl.headerSpan.endLine, iDecl.span.endLine)
+				: iDecl.headerSpan.endLine
 			: iDecl.bodySpan
 				? Math.max(declStart, iDecl.bodySpan.startLine - 1)
-				: iDecl.span.startLine;
-		if (isTermProof && iDecl.span.endLine > declStart) {
+				: isNonProof
+					? iDecl.span.endLine
+					: iDecl.span.startLine;
+		if (isTermProof && !iDecl.bodySpan && iDecl.span.endLine > declStart) {
 			headerEnd = (hybridLines[declStart] ?? '').trimEnd().endsWith(':=')
 				? declStart
 				: iDecl.span.endLine;
-		}
-		if (headerLanguage === 'lean' && !isTermProof) {
-			for (let ln = declStart; ln <= Math.min(headerEnd, nextDeclStart - 1); ln++) {
-				if ((hybridLines[ln] ?? '').includes(':= by')) {
-					headerEnd = ln;
-					break;
-				}
-			}
-		}
-		if (isNonProof) {
-			headerEnd = Math.max(headerEnd, iDecl.span.endLine);
-			for (let ln = headerEnd + 1; ln < nextDeclStart; ln++) {
-				const l = hybridLines[ln] ?? '';
-				if (l.trim().length > 0 && leadingWhitespace(l).length === 0) break;
-				if (l.trim().length > 0) headerEnd = ln;
-			}
 		}
 		headerEnd = Math.max(declStart, Math.min(headerEnd, nextDeclStart - 1));
 		const rawHeaderLines = hybridLines.slice(declStart, headerEnd + 1);
@@ -308,11 +297,15 @@ export function reconcileInspection(
 
 		const bodyStart = headerEnd + 1;
 		const maxStepEnd = maxStepSpanEnd(rawSteps, iDecl.bodySpan?.endLine ?? iDecl.span.endLine);
-		let bodyEndExcl = Math.min(nextDeclStart, Math.max(bodyStart, maxStepEnd + 1));
-		for (let ln = bodyStart; ln < nextDeclStart; ln++) {
-			const l = hybridLines[ln] ?? '';
-			if (l.trim().length > 0 && leadingWhitespace(l).length === 0) break;
-			if (l.trim().length > 0) bodyEndExcl = Math.max(bodyEndExcl, ln + 1);
+		let bodyEndExcl = isNonProof
+			? bodyStart
+			: Math.min(nextDeclStart, Math.max(bodyStart, maxStepEnd + 1));
+		if (!isNonProof) {
+			for (let ln = bodyEndExcl; ln < nextDeclStart; ln++) {
+				const l = hybridLines[ln] ?? '';
+				if (l.trim().length > 0 && leadingWhitespace(l).length === 0) break;
+				if (l.trim().length > 0) bodyEndExcl = ln + 1;
+			}
 		}
 
 		let steps: StepNode[] = [];

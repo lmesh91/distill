@@ -7,7 +7,9 @@ export {
 	parseTopLevelBlocks,
 	hasActiveDistillEnglishOpen,
 	serializeBlocks,
-	computeBlockLineSpans
+	computeBlockLineSpans,
+	frameFallbackDecls,
+	type FallbackDeclFrame
 } from './serialize.ts';
 export {
 	reconcileInspection,
