@@ -68,9 +68,11 @@ Run `npm run test` to run all tests. This requires Node 24 and `lake` on your PA
 
 The Lean side has its own tests: run `lake test` in `lean/`.
 
-The editor is also tested in a real browser, which needs Python with `playwright` and `pillow`. Screenshots are compared with approved images, so use the Playwright version from `.github/workflows/ci.yaml`. Build the app first:
+The editor is also tested in a real browser, which needs Python. Build the app first:
 
 ```sh
+pip install -r scripts/requirements-browser-tests.txt
+python3 -m playwright install chromium
 npm run build
 npm run test:browser
 ```

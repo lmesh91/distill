@@ -64,8 +64,7 @@ jobs:
 
       - name: Install Playwright for frontend parity tests
         run: |
-          # Pinned: each release brings its own Chrome, and a new Chrome can space text differently.
-          python3 -m pip install --quiet playwright==1.63.0 pillow
+          python3 -m pip install --quiet --only-binary :all: --require-hashes -r scripts/requirements-browser-tests.txt
           python3 -m playwright install --with-deps chromium
 
       - name: Run frontend parity & visual baseline tests
@@ -76,7 +75,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: visual-actuals
-          path: /tmp/distill-visual-actuals
+          path: tests/visual-baselines/*.actual.png
           if-no-files-found: ignore
 
   lean:

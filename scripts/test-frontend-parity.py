@@ -17,9 +17,10 @@ from pathlib import Path
 from PIL import Image, ImageChops
 from playwright.sync_api import sync_playwright
 
+from test_browser import launch_browser
+
 ROOT = Path(__file__).resolve().parent.parent
 BASELINES_DIR = ROOT / "tests" / "visual-baselines"
-ACTUALS_DIR = Path("/tmp/distill-visual-actuals")
 
 ENV = {
     **os.environ,
@@ -100,12 +101,12 @@ def system_fonts(page) -> str:
 
 def compare_or_save_baseline(page, name: str, update: bool, max_diff_pct: float = 2.0):
     BASELINES_DIR.mkdir(parents=True, exist_ok=True)
-    ACTUALS_DIR.mkdir(parents=True, exist_ok=True)
     baseline_path = BASELINES_DIR / f"{name}.png"
-    actual_path = ACTUALS_DIR / f"{name}.png"
+    actual_path = BASELINES_DIR / f"{name}.actual.png"
     page.screenshot(path=str(actual_path), full_page=False)
     if update or not baseline_path.exists():
         shutil.copy2(actual_path, baseline_path)
+        actual_path.unlink()
         print(f"  [BASELINE SAVED] {baseline_path.name}")
         return
     im_base = Image.open(baseline_path).convert("RGB")
@@ -121,6 +122,7 @@ def compare_or_save_baseline(page, name: str, update: bool, max_diff_pct: float 
             f"  changed rows: {changed_rows(diff)}\n"
             f"  fonts taken from this machine: {system_fonts(page)}"
         )
+    actual_path.unlink()
     print(f"  [VISUAL PASS] {name}: diff={pct:.3f}%")
 
 
@@ -148,8 +150,7 @@ def run_tests(update_baselines: bool = False):
         time.sleep(2.5)
         wait_port("http://127.0.0.1:4194/e2e-lean", timeout=25)
         with sync_playwright() as p:
-            # Full hinting keeps letter spacing the same whatever the system's font settings are.
-            browser = p.chromium.launch(args=["--font-render-hinting=full"])
+            browser = launch_browser(p)
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             page.goto("http://127.0.0.1:4194/e2e-lean", wait_until="networkidle")
             wait_verified(page)
