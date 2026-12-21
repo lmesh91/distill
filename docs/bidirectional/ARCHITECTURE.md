@@ -1,100 +1,117 @@
-# Bidirectional Distill Architecture
+# Architecture of the two-way editor
 
-This document records the architectural direction, established contracts, and tentative implementation decisions guiding Distill's evolution from the current Lean→English informalizer and interactivity layer into a full bidirectional English↔Lean system, under [`CONSTITUTION.md`](../../CONSTITUTION.md) and [`SPECIFICATION.md`](SPECIFICATION.md).
+Distill lets people write a proof in English, in Lean, or in both, and see it in either. This file explains how that works and why it was built this way. [SPECIFICATION.md](SPECIFICATION.md) has the rules it must keep.
 
----
+## The idea
 
-## 1. Core Architectural Direction: Evolving Presentation IR
+**There is one source text, and it is Lean.** English sentences are Lean syntax: `Let x ∈ A.` is parsed and elaborated by Lean like `intro x hx` is. A file can mix both.
 
-Rather than introducing a parallel mathematical IR that duplicates existing vocabulary, Distill's long-term bidirectional hub **evolves the existing `Presentation IR`** (`PresentedDecl`, `ProofStep`, `Block`, `Branch`, `Claim`, `MathObject`, `Reason`, `StepOrigin`, `Evidence`):
+```lean
+distill theorem intersection is a subset
+  Let A and B be sets.
+  Then A ∩ B ⊆ A.
+proof
+  Let x ∈ A ∩ B.
+  exact hxAB.left
+```
 
-- **Shared Mathematical IR (`Presentation IR`):** Captures scoped declarations, hierarchical proof steps, semantic references, dependencies, obligations (`gap`), and non-destructive detail expansions (`expansion?`). In future phases, `MathExpr` and `ProofStep` will generalize to hold both elaborated Lean `Expr` terms and unelaborated/ambiguous mathematical intentions.
-- **Formal Evidence Layer (`ProofIR` + `InfoTree` + `Verify`):** Remains distinct from mathematical reasoning. `ProofIR` records Lean-specific tactic execution, goal graphs, hypothesis lineage, and automation evidence; `Distill.Informalizer.verify` establishes formal agreement between `Presentation IR` and `ProofIR`.
-- **Contextual Elaboration:** Distill relies on Lean 4's existing elaboration, type inference, name resolution, and kernel verification rather than reimplementing a standalone type system.
-- **Non-Destructive Presentation:** Normalization passes and detail-level folding/expansion MUST preserve access to underlying mathematical steps (`expansion?`), formal evidence (`Evidence`), and many-to-many source correspondence (`StepOrigin` / `leanSpans`).
-- **Layered Automation:** Core representation, reversible canonical grammar, contextual elaboration, and interactive inspection are strictly deterministic. Optional AI systems may later propose interpretations or tactic fills behind the same kernel-verification and author-intent confirmation gates.
+A hypothesis introduced in English is named after what it says, so `x ∈ A ∩ B` is `hxAB`.
 
----
+The Document view (English) and the Code view (Lean) are two ways of showing that text. Each step remembers which language it was written in, and is translated for the other view. Editing a step in one view changes that step's source and nothing else.
 
-## 2. Existing Codebase Evaluation (Reuse vs. Extend)
+```mermaid
+flowchart TB
+    SRC[Source text, English and Lean] --> LS[Lean language server]
+    LS -- diagnostics --> DOC
+    LS -- Distill.inspect --> DOC[Block document in the browser]
+    DOC -- English --> DV[Document view]
+    DOC -- Lean --> CV[Code view]
+    DV -- edit one step --> DOC
+    CV -- edit one step --> DOC
+    DOC -- serialize --> SRC
+```
 
-| Existing Component | Location | Disposition |
-| --- | --- | --- |
-| `ProofIR` & `Extract` | `lean/Distill/Informalizer/IR/Proof.lean`, `Extract/` | **Reuse.** Provides formal evidence, tactic nodes, `SyntaxOrigin` spans, goal graph, and automation evidence. |
-| `Presentation IR` | `lean/Distill/Informalizer/IR/Presentation.lean` | **Extend.** Already models mathematical steps, hierarchy, `expansion?`, `StepOrigin`, and `Evidence`. |
-| `Text` tree | `lean/Distill/Informalizer/Text.lean` | **Extend.** Add `.atom (info : AtomInfo) (body : Text)` so semantic references originate from IR rather than string heuristics. |
-| `Render` & `@[distill_translator]` | `lean/Distill/Informalizer/Render/` | **Extend.** Add `RenderContext.interactive` to emit IR-backed `.atom` references while preserving plain markup tests. |
-| `Pipeline` & `Verify` | `lean/Distill/Informalizer/Pipeline.lean`, `Verify.lean` | **Reuse.** Enforces verification gate and honest fallback (`renderStatementOnly` / `renderQuoted`). |
-| `Distill.translate` RPC | `lean/Distill/Translate.lean` | **Keep for compatibility; supersede with versioned structured RPC (`Distill.inspect`, `Distill.goalAt`, `Distill.resolveAtom`, `Distill.expandStep`).** |
-| `relay/server.ts` | `relay/server.ts` | **Reuse.** Forwards LSP and `$/lean/rpc/*` transparently to `lake serve`. |
-| `src/lib/lean/client.ts` | `src/lib/lean/client.ts` | **Extend.** Add structured inspection, on-demand RPC methods, and version guards. |
-| `LeanEditor`, `RichText`, `LevelLayout` | `src/lib/components/` | **Extend & share** across `/app/levels/[slug]`, `/app/lean`, and future bidirectional authoring views. |
+## English to Lean
 
----
+Modules in `lean/Distill/English/`:
 
-## 3. Established Architectural Contracts vs. Tentative Implementation Decisions
+| Module       | Role                                                                                                                                                                                                             |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Syntax`     | The grammar. `distillProofBlock` first splits a proof into lines and blocks, then parses each as a Lean tactic or an English sentence. A line that is neither gets an error with the closest supported sentences |
+| `PropElab`   | Turns propositions such as "P and Q" into Lean                                                                                                                                                                   |
+| `Statement`  | `distill theorem`, `lemma`, `example`, `def`, `structure` and `inductive`                                                                                                                                        |
+| `Tactics`    | What each sentence does to the goal, and recovery after a mistake                                                                                                                                                |
+| `Automation` | Checks a claim against the reasons given                                                                                                                                                                         |
+| `CaseSplits` | Case analysis, written as an independent extension                                                                                                                                                               |
+| `Construct`  | How extensions register new sentences                                                                                                                                                                            |
 
-### Established Contracts (Normative in Phase 1+)
+A claim is checked in three steps: a direct match with a known fact, then the cited definition or theorem, then a small bounded search. If the search had to fill something in, it is recorded as a detail that can be expanded. A citation that was not needed gives a warning.
 
-1. **Versioned Document RPC (`schemaVersion: 1`):**
-   - `Distill.inspect` returns structured declarations (`InteractiveDecl`), recursive proof hierarchy (`InteractiveStep`), persistent `DocumentId`s, many-to-many 0-based `leanSpans`, `VerificationSummary`, `semanticTokens`, and compatibility `lines`.
-   - `Distill.goalAt` resolves proof contexts on demand at `{ line, character }` across nested proof blocks and multiple goals, returning both Lean and English contexts (before and after where available).
-   - `Distill.resolveAtom` resolves full hover metadata (English definition/statement, Lean signature, module, source line, docstring) on demand from Lean's `Environment` and translators.
-   - `Distill.expandStep` resolves detailed sub-steps on demand for steps with `hasExpansion = true`.
-2. **Persistent `DocumentId` vs. Ephemeral Lean IDs:**
-   - Document IDs are deterministic structural paths (`decl:<declName>/step:<path>`), independent of Lean's per-elaboration `MVarId`/`FVarId`s. Path injectivity is formally proved in `Distill.Informalizer.Invariants`.
-3. **IR-Originating Semantic Atoms:**
-   - Every hoverable definition, theorem, tactic, hypothesis, or variable in English/LaTeX is emitted as `Text.atom` during `Render` from `Presentation IR` / `ProofIR` / `Environment`, never inferred by regex over rendered text.
-4. **Honest Verification & Partiality:**
-   - `VerificationSummary.fromCheck` is formally proved in Lean never to report `status = .verified` when `statementVerified = false`, `proofVerified = false`, `hasSorry = true`, or `hasGaps = true`.
-   - Incomplete proofs, errors, and unsupported tactics still return partial structure, valid surrounding steps, and explicit `gap` / `untranslated` nodes.
-5. **Submission & Sandbox Isolation:**
-   - `POST /api/submissions`, `distill-verifier`, Bubblewrap isolation, `checkLevelCitations`, and scoring remain completely decoupled from interactive RPC state.
+As a sentence runs, it records the Lean tactics that do the same thing. The Code view is built from those records. It is also checked as a Lean file of its own, separately from the source.
 
-### Tentative Implementation Decisions (Reversible in Later Phases)
+### Supported sentences
 
-1. **Structural Path Format for `DocumentId`:** Currently encoded as slash-separated declaration + step-index paths (`decl:Foo/s:0/b:1/s:2`). When persistent authored English documents are stored in a database, this may be paired with content-addressed or UUID anchors mapped onto structural paths during reconciliation.
-2. **Client-Side Caching Strategy:** Currently caches `resolveAtom` and `expandStep` per LSP `docVersion` in memory on the frontend. Multi-file workspaces may later move declaration metadata caching to a shared workspace service.
-3. **Scroll Synchronization Anchor Granularity:** Currently aligns CodeMirror scroll line offsets with English step DOM elements using `leanSpans` interpolation (re-computed on expand/collapse). Future side-by-side inline editing may upgrade this to piecewise-linear anchor splines.
-4. **Single-File Standalone Reader (`/app/lean`):** Currently operates on a single editable/loadable `.lean` buffer via the existing `lake serve` relay. Multi-file project browsing and external Lake workspace mounting are deferred to later phases.
+| Purpose                                | Example                                                                                |
+| -------------------------------------- | -------------------------------------------------------------------------------------- |
+| Introduce                              | `Let x ∈ A.` `Suppose that P.`                                                         |
+| Claim                                  | `Since P, Q by the definition of subset.` `Because P, we have that Q.` `Therefore, P.` |
+| Use a theorem                          | `Applying <theorem> gives P.` `By extensionality, A = B.`                              |
+| Reduce the goal                        | `It suffices to show that P.` `We show both inclusions.`                               |
+| Prove a part, with an indented proof   | `We show that P.`                                                                      |
+| Cases, with an indented proof for each | `We consider two cases.` `Since P ∨ Q, we consider two cases.` `Case P holds.`         |
+| Leave out                              | `Proof omitted.`                                                                       |
+| Comment                                | `Remark: ...`                                                                          |
 
----
+## Lean to English
 
-## 4. Architectural Decision Records (ADRs)
+See [the informalizer docs](../informalization/README.md).
 
-### ADR-01: Evolve `Presentation IR` instead of creating a second semantic IR
-- **Decision:** Keep `Presentation IR` as the mathematical representation and build interactive document projection directly on it.
-- **Alternatives considered:** Building a separate `ProofGraph` IR with its own expression/step AST alongside `Presentation IR`.
-- **Rationale:** Duplicating mathematical vocabulary (`fix`, `assume`, `derive`, `split`, `calc`, `claim`, `gap`, `expansion?`) creates drift and double maintenance without adding capability. `Presentation IR` already separates mathematical reasoning from `ProofIR` tactics and carries `Evidence` + `StepOrigin`.
-- **Bidirectional implication:** Phase 2 can generalize `MathExpr` and `ProofStep` in place (adding optional unelaborated/ambiguous states) while keeping all existing normalization, verification, and rendering passes intact.
+## Talking to the browser
 
-### ADR-02: Split `Distill.inspect` (structural) from on-demand `resolveAtom` / `goalAt` / `expandStep`
-- **Decision:** Keep `Distill.inspect` lean (tree structure, lightweight `AtomInfo` refs, `hasExpansion` flags, spans, semantic tokens) and fetch full declaration hover details, cursor proof contexts, and step expansions on demand.
-- **Alternatives considered:** Eagerly computing every theorem's full English statement, docstring, every line's before/after English goal state, and every expansion inside a single `Distill.inspect` payload.
-- **Rationale:** Eager computation scales poorly on large proofs and degrades edit responsiveness during rapid typing. On-demand RPC calls with version guards and client-side caching keep typing latency low while providing instant detail when inspected.
-- **Bidirectional implication:** Natural fit for incremental localized re-elaboration and large multi-file developments.
+`relay/server.ts` connects the browser to `lake serve`. On top of the usual language server messages, `lean/Distill/Translate.lean` adds:
 
-### ADR-03: Replace separate "Lean output" panel with inline VS Code-style squiggles + dedicated Proof Context panel
-- **Decision:** Render LSP diagnostics as inline wavy underlines + hover tooltips in `LeanEditor`, move "Check proof" to the top-right toolbar, and dedicate the lower workspace pane to the dual-language `ProofContext` (InfoView).
-- **Alternatives considered:** Keeping a 4-pane layout with both a separate "Lean output" list and a new "Proof context" panel.
-- **Rationale:** Matches standard Lean/VS Code ergonomics, frees vertical space for rich Lean + English proof context inspection, and keeps diagnostics directly at the offending source span (with a compact title-bar diagnostic indicator for quick jumping).
-- **Bidirectional implication:** Gives proof obligations and local contexts a permanent first-class home as users edit or take over proofs in either language.
+| Method                | Returns                                                                                                   |
+| --------------------- | --------------------------------------------------------------------------------------------------------- |
+| `Distill.inspect`     | Every declaration and step in both languages, verification results, formulas, highlighting and hover data |
+| `Distill.goalAt`      | The goals before and after a position, in both languages                                                  |
+| `Distill.resolveAtom` | Full hover data for one definition or theorem                                                             |
+| `Distill.expandStep`  | The details of one step                                                                                   |
+| `Distill.convertStep` | One step in the other language, and what it replaces                                                      |
+| `Distill.translate`   | English line by line. Kept for older callers                                                              |
 
----
+Answers about an earlier version of the text are thrown away.
 
-### ADR-04: Unfinished work is a warning; mistakes are errors
+## In the browser
 
-- **Context:** An unfinished proof is a normal state while writing, but it must never look finished.
-- **Decision:** A proof, case, or section with goals left reports one warning on the step where it stops and admits the goals, so the declaration is `partial` and the UI says Incomplete. A step that fails reports only its own error. Lean's `declaration uses sorry` warning is turned off for English proofs, which already warn at the exact step. Lean-authored proofs keep Lean's own `unsolved goals` error. The Lean view closes an unfinished English proof with a `sorry` that belongs to no step, so it never enters the stored source.
+| Folder              | Role                                                                                                                                                                                            |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/lib/document/` | `reconcile.ts` builds the block document from an inspection, `project.ts` produces each view and applies edits, `serialize.ts` writes the source, and `status.ts` decides what the toolbar says |
+| `src/lib/editor/`   | `editorState.ts` tracks loading, edits and undo. `livePreview.ts` draws the Document view. `hoverCard.ts` owns the hover card                                                                   |
+| `src/lib/math/`     | LaTeX and the meaning of each symbol, as reported by Lean                                                                                                                                       |
+| `src/lib/lean/`     | The language server client, diagnostics, highlighting and Unicode input                                                                                                                         |
 
-### ADR-05: One hover card, filled by providers
+Before the first inspection arrives, or while offline, `frameFallbackDecls` splits the text into declarations without Lean. `tests/lib/framingConformance.test.ts` checks that it agrees with Lean.
 
-- **Context:** Diagnostics, cited definitions, and symbols each had their own tooltip, and overlapping ones broke each other's styling.
-- **Decision:** `lib/editor/hoverCard.ts` owns a single card. Providers contribute ranked sections (errors, warnings, then definitions). Lean reports what every symbol in a formula means (`MathSpan.symbols` and `DocumentInspection.symbolAtoms`), resolving overloaded notation through its instance. The editor only works out which glyph is under the pointer. Code view registers diagnostics alone.
+`/app/lean` is the editor. `/e2e-lean` is the same page without sign-in, for the browser tests, and returns 404 unless the server runs with `DISTILL_E2E=1`.
 
-## 5. Phased Roadmap
+## Decisions
 
-1. **Phase 1 (This Branch):** Versioned structured RPC, persistent `DocumentId`s, IR-backed hover atoms with on-demand resolution & level/module navigation, dual-language InfoView, expandable proof trees, bidirectional selection & semantic scroll sync, inline diagnostic squiggles, InfoTree semantic highlighting, Unicode backslash input, standalone single-file reader, and formal Lean invariants.
-2. **Phase 2 (Shared Mutable Document & Reversible Canonical Grammar):** Generalize `Presentation IR` for unelaborated/ambiguous states; introduce shared `@[distill_rule]` bidirectional grammar/vocabulary registrations; prove canonical round-trip soundness for the core fragment in Lean.
-3. **Phase 3 (Source-Preserving Bidirectional Editing & Takeover):** Localized edits from either English or Lean, explicit `Disagreement` surfacing, and obligation filling in either language.
-4. **Phase 4 (Optional AI Proposal Layer & Multi-File Projects):** Opt-in neuro-symbolic proposals strictly behind kernel verification and author-intent confirmation, plus multi-file Lean project exploration and independently checkable Lean exports.
+### One source text instead of a separate proof graph
+
+An earlier design kept proofs in a graph of their own, with English and Lean generated from it. It had to be kept in step with Lean's own state, which is incomplete whenever a proof has a mistake in it, and that is most of the time while typing. With one text, there is nothing to synchronize, the file is ordinary Lean, and undo and incremental checking work as usual.
+
+### The informalizer's steps are never stored
+
+They are rebuilt after every check. Storing them would create a second source of truth.
+
+### Steps are explained from proof terms
+
+An earlier version looked at tactic names and printed text. That breaks as soon as a tactic is used in another way: `intro ⟨hp, hq⟩` is not a plain introduction. See [pipeline.md](../informalization/pipeline.md#plan).
+
+### Unfinished work is a warning, mistakes are errors
+
+A proof, case or section with goals left gives one warning, on the step where it stops, and the document is Incomplete. A step that fails reports only its own error. Lean's `declaration uses sorry` warning is turned off for English proofs, since they already warn at the exact step. Proofs written in Lean keep Lean's own `unsolved goals` error. Code view ends an unfinished English proof with `sorry`, which belongs to no step and so is never saved.
+
+### One hover card
+
+Diagnostics, definitions and symbols used to have a tooltip each, and overlapping ones broke each other. Now `hoverCard.ts` has one card, and each source adds a section: errors first, then warnings, then definitions. Lean reports what every symbol means, and the editor only works out which one is under the pointer. Code view shows diagnostics only.

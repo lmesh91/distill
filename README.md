@@ -51,7 +51,7 @@ The browser talks to Lean's language server through a WebSocket relay, which sta
 npm run relay
 ```
 
-Then open `/app/lean` to try it.
+Then open `/app/lean` to try it. Proofs there can be written in English, in Lean, or in both: see [how the editor works](docs/bidirectional/ARCHITECTURE.md).
 
 Run `npm run test` to run all tests. This requires Node 24 and `lake` on your PATH. The individual tests are as follows:
 
@@ -67,6 +67,13 @@ Run `npm run test` to run all tests. This requires Node 24 and `lake` on your PA
 - `npm run test:admin`: checks administrator access rules for pages, form actions, and APIs, including rejection of unauthenticated and non-administrator users. Runs without Clerk or MongoDB.
 
 The Lean side has its own tests: run `lake test` in `lean/`.
+
+The editor is also tested in a real browser, which needs Python with `playwright` and `pillow`. Build the app first:
+
+```sh
+npm run build
+npm run test:browser
+```
 
 Submissions use Lean 4.36.0’s `lake comparator` to check the required theorem against a trusted level challenge. Level authors must configure the `verification` field described in the API documentation; existing levels without it return 503 when submitted. Code submissions use a separate HTTP API. See the [API documentation](docs/api/README.md)
 for setup, request and response formats, limits, and testing.

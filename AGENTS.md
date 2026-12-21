@@ -1,56 +1,53 @@
-# Distill Agent Guidelines
+# Distill agent guidelines
 
-All contributors and autonomous agents working in this repository **MUST** read and follow [`CONSTITUTION.md`](CONSTITUTION.md).
+Read [`CONSTITUTION.md`](CONSTITUTION.md) first. It takes precedence over this file and over any plan. When requirements conflict, keep the mathematics and the author's intent intact, show the limitation honestly, and ask a maintainer.
 
-The Constitution takes precedence over implementation plans, architectural preferences, benchmark targets, and any instructions in this file. When requirements conflict, preserve mathematical integrity and authorial intent, expose the limitation honestly, and seek maintainer resolution rather than silently weakening guarantees.
+## Where to read more
 
-## Required reading before making changes
+- [`docs/bidirectional/ARCHITECTURE.md`](docs/bidirectional/ARCHITECTURE.md): how the pieces fit together, and why.
+- [`docs/bidirectional/SPECIFICATION.md`](docs/bidirectional/SPECIFICATION.md): the rules the English and Lean views must keep.
+- [`docs/informalization/README.md`](docs/informalization/README.md): how Lean becomes English.
+- [`docs/api/README.md`](docs/api/README.md): sign-in, submissions, sandboxing and which theorems a level may cite.
+- [`KNOWN_ISSUES.md`](KNOWN_ISSUES.md): current limits.
 
-1. [`CONSTITUTION.md`](CONSTITUTION.md) — Governing mission, principles, and development governance.
-2. [`docs/bidirectional/SPECIFICATION.md`](docs/bidirectional/SPECIFICATION.md) — Normative invariants, trust boundaries, and enforcement mechanisms for the bidirectional Distill architecture.
-3. [`docs/bidirectional/ARCHITECTURE.md`](docs/bidirectional/ARCHITECTURE.md) — Concrete module layout, RPC contract, and phased roadmap.
-4. [`docs/informalization/README.md`](docs/informalization/README.md) — Current Lean informalization pipeline (`Extract → Present → Normalize → Verify → Render`).
-5. [`docs/api/README.md`](docs/api/README.md) — Auth, submission verification, sandboxing, and level theorem citation policies.
+## Rules
 
-## Core invariants (non-negotiable)
+- **Lean decides what is correct.** Never show a proof as verified if it has `sorry`, open goals, errors or disallowed axioms, including through a theorem it uses.
+- **Never weaken a test or a check to make a change pass.** That includes `#guard_msgs`, the theorems in `Distill.Core.Invariants`, submission checks, visual baselines and the benchmark's thresholds. Visual baselines are only replaced once a maintainer has approved the new image.
+- **Read meaning from proof terms and `InfoTree`s, not from text.** Do not decide what a step does from a tactic's name, printed output or the rendered English.
+- **Do not guess.** A step that cannot be explained is shown as Lean.
+- **The source text is the only thing that is stored.** Steps, translations and IDs are rebuilt from it. `MVarId` and `FVarId` change every time Lean runs, so never keep them.
+- **No global mutable state in `Distill.*`.** `Tests.NoGlobalState` enforces this. Use environment extensions, or notes in the `InfoTree`.
+- **The core works without an LLM.**
 
-- **Lean is the authority on formal correctness.** Never mark a proof verified if it contains `sorry`, unresolved goals/gaps, errors, or disallowed axioms (including transitive dependencies).
-- **Do not weaken verification or tests.** Never relax `#guard_msgs`, formal proofs in `Distill.Informalizer.Invariants`, submission checks, or evaluation benchmarks merely to make an implementation pass.
-- **Semantic references come from Lean's IR, not string heuristics.** Hover metadata, definition links, theorem citations, and source spans must originate from `InfoTree`, `ProofIR`, and `Presentation IR`.
-- **Distinguish persistent document IDs from ephemeral Lean IDs.** Never expose raw `MVarId`/`FVarId` elaboration identifiers as stable document keys across edits.
-- **Preserve honest partiality.** Incomplete proofs, errors, and unsupported constructs must still produce useful partial output without fabricating steps or showing stale revision data as current.
-- **Deterministic core first.** Core representation, translation, verification, and interactive inspection must work without an LLM.
+## Layout
 
-## Repository layout
+- `lean/`: the Lean 4.36.0 package.
+  - `Distill/Core/`: the shared document model, registry of names and notation, and proven invariants.
+  - `Distill/English/`: the English grammar and how sentences are elaborated.
+  - `Distill/Informalize/`: Lean to English.
+  - `Distill/Translate.lean`: what the editor can ask the language server.
+  - `Tests/`: run by `lake test`.
+- `relay/`: connects the browser to `lake serve`.
+- `src/`: the SvelteKit app.
+  - `src/lib/document/`: the document as blocks and steps, and its two views.
+  - `src/lib/editor/`, `src/lib/math/`: the Document view, hover cards and formulas.
+  - `src/lib/lean/`: the language server client and Lean editor extensions.
+  - `src/lib/components/`: shared components.
+- `scripts/`: browser tests, the benchmark and level tools.
 
-- `lean/` — Lean 4.36.0 package (`Distill`, `distill-verifier`, `Tests`).
-  - `lean/Distill/Informalizer/` — Extraction, Proof IR, Presentation IR, Normalization, Verification, Rendering, and formal `Invariants.lean`.
-  - `lean/Distill/Translate.lean` — LSP RPC methods (`Distill.inspect`, `Distill.goalAt`, `Distill.resolveAtom`, `Distill.expandStep`, and legacy `Distill.translate`).
-- `relay/` — Local WebSocket-to-`lake serve` LSP/RPC relay (`relay/server.ts`).
-- `src/` — SvelteKit frontend and server routes.
-  - `src/lib/lean/` — Lean LSP/RPC client, CodeMirror language/Unicode/diagnostic/semantic-highlight extensions.
-  - `src/lib/components/` — Shared interactive proof UI (`LeanEditor`, `ProofContext`, `AtomHover`, `RichText`, `LevelLayout`).
-  - `src/routes/app/levels/[slug]/` — Curriculum level workspace.
-  - `src/routes/app/lean/` — Standalone single-file Lean proof reader & sandbox.
-- `docs/` — Architecture, bidirectional specifications, informalizer docs, API docs, design system.
-
-## Verification commands
-
-Run all relevant checks before concluding a change:
+## Checks
 
 ```bash
-# Lean build, formal invariants, and test suite
-cd lean && lake test
-
-# TypeScript / Node unit tests
-npm run test
-
-# SvelteKit & Relay type checking
-npm run check
-
-# Production build
-npm run build
-
-# Formatting and linting
+cd lean && lake test          # Lean suites; a panic fails the run
+npm run test                  # TypeScript tests
+npm run check                 # Svelte and TypeScript types
 npm run lint
+npm run build && npm run test:browser   # browser suites, on the production build
 ```
+
+`npm run test:browser` needs Python with `playwright` and `pillow`. When the English or Lean of a proof changes, run `npm run test:views`: every proof that is verified in Document view must also compile as shown in Code view.
+
+## Lean pitfall
+
+`(← x)` inside a condition is lifted out and runs before the rest of it, so `if e.isArrow && (← whnf e.bindingBody!).isProp` calls `bindingBody!` even when `e` is not an arrow, and panics. In production a panic ends the server. Use a pattern match or nested `if`s.

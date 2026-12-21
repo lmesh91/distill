@@ -33,20 +33,6 @@ These never appear in any term, but the informalizer needs them to explain the "
 
 The chain for `x ∈ A ∩ B` is: `Membership.mem` → `instMembershipSet` → `Set.mem` → `Inter.inter` → `instInterSet` → `Set.Intersection` → `x ∈ A ∧ x ∈ B`.
 
-### Checked by `referencedConstants` (#89)
-
-`Distill.Informalizer.referencedConstants` (`lean/Distill/Informalizer/Constants.lean`) computes
-§1–2 per proof, and `lean/Tests/Informalization/Constants.lean` prints it for the demo levels.
-It agrees with the tables above, with these refinements:
-
-- Instances (`instMembershipSet`, …) and binder annotations (`outParam`) are left out, as is the
-  auto-bound `α`, which is not a constant.
-- `Set.Subset`, `Set.Intersection` and `Set.mem` are reported as _reached by unfolding_, in
-  levels 1–4 only (level 1 needs only `Set.Subset`). `Set.mk` is not reported: Lean never
-  unfolds it, it only reduces the projection `Set.mem` applied to it.
-- `And` is direct only where an `∧` is written or shown (level 2's `have`); in level 3 it occurs
-  only inside `And.right`'s own type.
-
 ## 3. Implicit unfoldings
 
 Lean accepts each of these because the two types are definitionally equal. The proof term contains no step for the unfolding.
@@ -70,37 +56,38 @@ Levels 5 and 6 have no unfoldings. Every type there matches exactly.
 
 ## 5. Tactic nodes in the `InfoTree`
 
-Using the node roles from the Proof IR:
+An `InfoTree` has a node for every tactic that ran. _Surface_ nodes are what the user wrote, _inner_ nodes come from expanding them, and _structural_ nodes only group others:
 
 - **Surface:** `Lean.Parser.Tactic.intro`, `Lean.Parser.Tactic.tacticHave__`, `Lean.Parser.Tactic.exact`, `Lean.Elab.Tactic.Ext.ext`.
 - **Inner:** `intro x hx` produces one child node per name. `have` expands to `refine_lift` → `focus` → `paren` → `refine` / `;` / `rotate_right`.
 - **Structural:** `by`, `byTactic`, `tacticSeq`.
 
-## How the translator handles these
+## How the informalizer handles these
 
-- **Unfoldings (§3).** Each one becomes an explicit "by definition" reason, read from the
-  constants in §2: `intro` on `A ⊆ B` says what being a subset means the first time it is used,
-  and a `have` whose annotation unfolds `∩` gives "by the definition of intersection". The
-  definitions' English is registered as concepts in `Distill/Informalizer/Render/Expr.lean`
-  (#94), and each is written out once per proof.
-- **Auto-bound `α` (§4).** Left out of the statement ("Let $A$ be a set"), and out of
-  `referencedConstants`.
-- **Unification (§4).** Citations use the instantiated arguments. Where they differ from the
-  theorem's own parameters, the English says so: "applied with $B$, $A$ and $A \cap B$ in place
-  of $A$, $B$ and $C$" (#95).
-- **`have` (§4).** The annotation from the `letE` type is the stated fact; a `have` without a
-  value (`have h : P` followed by its proof) is read the same way.
-- **`ext` (§4).** `Set.ext` is cited with its English description, and the two goals become
-  "it suffices to show … and …", followed by one paragraph per goal ("Next, we show that …").
-- **Tactic nodes (§5).** Translation is term-driven (see [pipeline.md](pipeline.md)): the
-  surface tactics only supply the source lines and the order, and the inner and structural nodes
-  are not translated on their own. `lean/Tests/Informalization/Coverage.lean` (#104) fails if
-  a construct the levels use has no translation.
+- **Unfoldings (§3).** `@[distill_unfold]` connects each notation to its definition, so a step that unfolds `∩` is explained "by the definition of intersection". When `intro` unfolds `⊆`, the step gets a detail that spells it out: "By the definition of subset, it suffices to show that for every x, if x ∈ A ∩ B then x ∈ A."
+- **Auto-bound `α` (§4).** Left out of the statement ("Let A be a set").
+- **Unification (§4).** The cited facts are shown as they are used, not with the lemma's own variables.
+- **`have` (§4).** The annotation is the stated fact.
+- **`ext` (§4).** `Set.ext` is registered with `@[distill_ext]`, and its two goals become "We show both inclusions."
+- **Tactic nodes (§5).** Only surface tactics become steps. See [extraction.md](extraction.md#steps).
 
-The expected English for every level is in `lean/Tests/Informalization/DemoLevels.lean`.
+## The levels in English
+
+This is the current output. `lean/Tests/DemoLevels.lean` checks it, and checks that the English compiles again.
+
+| Level                     | Proof in English                                                                                                                                                                                                                 |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `subset_rfl`              | Let x ∈ A. Therefore, x ∈ A.                                                                                                                                                                                                     |
+| `inter_subset_left`       | Let x ∈ A ∩ B. Because x ∈ A ∩ B, we have that x ∈ A ∧ x ∈ B. In particular, x ∈ A.                                                                                                                                              |
+| `inter_subset_right`      | Let x ∈ A ∩ B. Since x ∈ A ∩ B, x ∈ B by the definition of intersection.                                                                                                                                                         |
+| `subset_inter`            | Let x ∈ C. Because C ⊆ A and x ∈ C, we have that x ∈ A by the definition of subset. Because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset. Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection. |
+| `inter_subset_inter_comm` | We have that A ∩ B ⊆ A since ∀ (A B : Set α), A ∩ B ⊆ A. We have that A ∩ B ⊆ B since ∀ (A B : Set α), A ∩ B ⊆ B. By Distill.Levels.Demo.subset_inter, since A ∩ B ⊆ A and A ∩ B ⊆ B, A ∩ B ⊆ B ∩ A.                             |
+| `inter_comm`              | We show both inclusions. Therefore, A ∩ B ⊆ B ∩ A since ∀ (A B : Set α), A ∩ B ⊆ B ∩ A. Therefore, B ∩ A ⊆ A ∩ B since ∀ (A B : Set α), A ∩ B ⊆ B ∩ A.                                                                           |
+
+The last two cite earlier levels by their Lean statement or name, because those theorems have no `@[distill_name]`.
 
 ## Not needed for the demo
 
-- `Set.Union`, `instUnionSet` and `Or`.
+- `Set.Union`, `instUnionSet` and `Or`, which are supported but not used by these levels.
 - The set-builder syntax, `Set.mk` as written by users, and its unexpander.
-- The internals of `Set.ext`'s proof (`propext`, `funext`, `congr`). Translation can treat `Set.ext` as a cited fact.
+- The internals of `Set.ext`'s proof (`propext`, `funext`, `congr`). `Set.ext` is treated as a cited fact.
