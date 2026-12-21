@@ -99,10 +99,32 @@ def system_fonts(page) -> str:
     return "; ".join(f"{name}: {sorted(texts)[:8]}" for name, texts in used.items()) or "none"
 
 
+def scroll_positions(page):
+    return page.evaluate("() => [...document.querySelectorAll('.cm-scroller')].map((e) => Math.round(e.scrollTop))")
+
+
+def settle(page, scroll_to_top: bool):
+    """Wait until the page stops changing, with every editor scrolled to the top if asked."""
+    page.mouse.move(2, 2)
+    page.evaluate("() => document.fonts.ready.then(() => true)")
+    previous = None
+    for _ in range(20):
+        if scroll_to_top:
+            page.evaluate("() => document.querySelectorAll('.cm-scroller').forEach((e) => { e.scrollTop = 0; })")
+        time.sleep(0.25)
+        current = page.screenshot()
+        if current == previous and not (scroll_to_top and any(scroll_positions(page))):
+            return
+        previous = current
+    raise AssertionError(f"The page did not settle; scroll positions {scroll_positions(page)}")
+
+
 def compare_or_save_baseline(page, name: str, update: bool, max_diff_pct: float = 2.0):
     BASELINES_DIR.mkdir(parents=True, exist_ok=True)
     baseline_path = BASELINES_DIR / f"{name}.png"
     actual_path = BASELINES_DIR / f"{name}.actual.png"
+    # The Code images were approved where the scroll sync check leaves the editor.
+    settle(page, scroll_to_top=not name.startswith("guide-code"))
     page.screenshot(path=str(actual_path), full_page=False)
     if update or not baseline_path.exists():
         shutil.copy2(actual_path, baseline_path)
@@ -120,6 +142,7 @@ def compare_or_save_baseline(page, name: str, update: bool, max_diff_pct: float 
         raise AssertionError(
             f"Visual diff for {name} too large: {pct:.2f}% > {max_diff_pct}%\n"
             f"  changed rows: {changed_rows(diff)}\n"
+            f"  scroll positions: {scroll_positions(page)}\n"
             f"  fonts taken from this machine: {system_fonts(page)}"
         )
     actual_path.unlink()
