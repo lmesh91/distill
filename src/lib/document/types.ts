@@ -116,6 +116,7 @@ export type BlockOp =
 	| { op: 'promote_detail'; blockId: string; stepId: string; lines: string[] }
 	| { op: 'insert_block'; index: number; block: DocBlock }
 	| { op: 'delete_block'; blockId: string }
+	| { op: 'replace_block_range'; startIdx: number; deleteCount: number; blocks: DocBlock[] }
 	| { op: 'replace_unstructured'; rawLines: string[] };
 
 export interface BlockHistory {

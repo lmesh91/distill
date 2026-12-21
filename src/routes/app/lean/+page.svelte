@@ -191,7 +191,18 @@ open Distill Distill.English
 	);
 
 	// Document view status (strictly reflects the hybrid/English document's own verification)
+	let lastEditAt = $state(0);
 	const docHasErrors = $derived(hybridErrorCount > 0);
+	const awaitingInitialInspection = $derived(
+		!hybrid.structuredFromLean &&
+			inspection === null &&
+			lastEditAt === 0 &&
+			!docHasErrors &&
+			hybridSource.trim().length > 0 &&
+			leanStatus !== 'Disconnected' &&
+			leanStatus !== 'Error' &&
+			leanStatus !== 'Offline'
+	);
 	const hybridWarningCount = $derived(leanDiagnostics.filter((d) => d.severity === 2).length);
 	const hasIncompleteProof = $derived(
 		(inspection?.declarations ?? []).some(
@@ -301,7 +312,6 @@ open Distill Distill.English
 		else goalTimer = setTimeout(() => void run(), 110);
 	}
 
-	let lastEditAt = 0;
 
 	let lastSentHybridSource = SAMPLES[initialSampleKey].code;
 	let lastInspectedSource = '';
@@ -918,7 +928,22 @@ open Distill Distill.English
 			{/if}
 
 			{#if viewMode !== 'code'}
-				<div class="pane doc-pane" id="doc-pane" class:fullscreen={viewMode === 'document' && !showContext}>
+				<div
+					class="pane doc-pane"
+					id="doc-pane"
+					class:fullscreen={viewMode === 'document' && !showContext}
+					class:awaiting-inspection={awaitingInitialInspection}
+				>
+					{#if awaitingInitialInspection}
+						<div class="doc-loading-overlay" role="status" aria-live="polite">
+							<div class="doc-loading-inner">
+								<div class="doc-loading-bar title"></div>
+								<div class="doc-loading-bar"></div>
+								<div class="doc-loading-bar short"></div>
+								<span class="doc-loading-label">Loading document…</span>
+							</div>
+						</div>
+					{/if}
 					<EnglishEditor
 						bind:this={englishEditor}
 						code={englishProj.text}
@@ -1218,6 +1243,56 @@ open Distill Distill.English
 		flex: 1 1 0;
 		overflow: auto;
 		padding: var(--space-2) var(--space-3);
+	}
+
+	.doc-pane {
+		position: relative;
+	}
+
+	.doc-pane.awaiting-inspection :global(.english-editor) {
+		visibility: hidden;
+	}
+
+	.doc-loading-overlay {
+		position: absolute;
+		inset: 0;
+		z-index: 20;
+		background: var(--color-surface);
+		display: flex;
+		align-items: flex-start;
+		justify-content: center;
+		padding-top: 64px;
+	}
+
+	.doc-loading-inner {
+		width: min(560px, 82%);
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+	}
+
+	.doc-loading-bar {
+		height: 12px;
+		border-radius: 6px;
+		background: var(--color-surface-sunken);
+		opacity: 0.85;
+	}
+
+	.doc-loading-bar.title {
+		height: 18px;
+		width: 55%;
+		margin-bottom: 4px;
+	}
+
+	.doc-loading-bar.short {
+		width: 72%;
+	}
+
+	.doc-loading-label {
+		margin-top: 8px;
+		font-family: var(--font-body);
+		font-size: 0.82rem;
+		color: var(--color-text-subtle);
 	}
 
 	.context-hairline {

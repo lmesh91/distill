@@ -188,6 +188,11 @@ export function applyBlockOp(doc: BlockDocument, op: BlockOp): BlockDocument {
 		}
 		case 'delete_block':
 			return { ...doc, blocks: doc.blocks.filter((b) => b.id !== op.blockId) };
+		case 'replace_block_range': {
+			const blocks = [...doc.blocks];
+			blocks.splice(op.startIdx, op.deleteCount, ...op.blocks.map(cloneBlock));
+			return { ...doc, blocks };
+		}
 		case 'replace_prose':
 			return mapBlock(op.blockId, (b) => (b.kind === 'prose' ? { ...b, lines: [...op.lines], rawLeanLines: undefined } : b));
 		case 'replace_prelude':
@@ -289,7 +294,23 @@ export function mapViewChangeToOp(doc: BlockDocument, view: StepLanguage, prevPr
 
 	const touched = toLineExcl > fromLine ? prevProj.owners.slice(fromLine, toLineExcl) : [prevProj.owners[Math.min(fromLine, prevProj.owners.length - 1)]];
 	const blockIds = new Set(touched.map((o) => o.blockId));
-	if (blockIds.size !== 1) return { op: 'replace_unstructured', rawLines: newLines };
+	if (blockIds.size !== 1) {
+		const firstBlockIdx = Math.min(...touched.map((o) => o.blockIdx));
+		const lastBlockIdx = Math.max(...touched.map((o) => o.blockIdx));
+		if (firstBlockIdx === 0 && lastBlockIdx === doc.blocks.length - 1) {
+			return { op: 'replace_unstructured', rawLines: newLines };
+		}
+		const { slice } = sliceOwnedRange(
+			prevProj, newLines, deltaLines, fromLine, toLineExcl,
+			(o) => o.blockIdx >= firstBlockIdx && o.blockIdx <= lastBlockIdx
+		);
+		return {
+			op: 'replace_block_range',
+			startIdx: firstBlockIdx,
+			deleteCount: lastBlockIdx - firstBlockIdx + 1,
+			blocks: parseTopLevelBlocks(slice, view === 'english')
+		};
+	}
 
 	const blockId = touched[0].blockId;
 	const target = doc.blocks.find((b) => b.id === blockId);
@@ -298,10 +319,20 @@ export function mapViewChangeToOp(doc: BlockDocument, view: StepLanguage, prevPr
 	if (target.kind === 'prose' && touched.every((o) => o.kind === 'prose')) {
 		if (view === 'lean') return { op: 'replace_unstructured', rawLines: newLines };
 		const { slice } = sliceOwnedRange(prevProj, newLines, deltaLines, fromLine, toLineExcl, (o) => o.blockId === blockId && o.kind === 'prose');
+		const parsed = parseTopLevelBlocks(slice, true);
+		if (parsed.some((b) => b.kind === 'prelude' && b.rawLines.some((l) => l.trim().length > 0))) {
+			return { op: 'replace_block_range', startIdx: touched[0].blockIdx, deleteCount: 1, blocks: parsed };
+		}
 		return { op: 'replace_prose', blockId, lines: slice };
 	}
 	if (target.kind === 'prelude' && touched.every((o) => o.kind === 'prelude')) {
 		const { slice } = sliceOwnedRange(prevProj, newLines, deltaLines, fromLine, toLineExcl, (o) => o.blockId === blockId && o.kind === 'prelude');
+		if (view === 'english') {
+			const parsed = parseTopLevelBlocks(slice, true);
+			if (parsed.length !== 1 || parsed[0].kind !== 'prelude') {
+				return { op: 'replace_block_range', startIdx: touched[0].blockIdx, deleteCount: 1, blocks: parsed };
+			}
+		}
 		return { op: 'replace_prelude', blockId, rawLines: slice };
 	}
 	if (target.kind !== 'declaration') return { op: 'replace_unstructured', rawLines: newLines };
@@ -342,7 +373,8 @@ export function mapViewChangeToOp(doc: BlockDocument, view: StepLanguage, prevPr
 			trailingPrelude = editedSlice.slice(col0Idx);
 			if (stepLines.length >= 1 && stepLines[0] === (prevProj.lines[sStart] ?? '')) {
 				const declIdx = doc.blocks.findIndex((b) => b.id === blockId);
-				return { op: 'insert_block', index: declIdx + 1, block: { id: makeBlockId('pre'), kind: 'prelude', rawLines: [...stepLines.slice(1), ...trailingPrelude] } };
+				const parsed = parseTopLevelBlocks([...stepLines.slice(1), ...trailingPrelude], view === 'english');
+				return { op: 'replace_block_range', startIdx: declIdx + 1, deleteCount: 0, blocks: parsed };
 			}
 		} else {
 			let trimEnd = editedSlice.length;

@@ -172,8 +172,24 @@ def run_tests():
         with sync_playwright() as p:
             browser = p.chromium.launch()
             page = browser.new_page(viewport={"width": 1280, "height": 840})
-            page.goto("http://127.0.0.1:4196/e2e-lean", wait_until="networkidle")
+            # ── 0. First-paint neutral loading state (before first inspection lands) ──
+            page.goto("http://127.0.0.1:4196/e2e-lean", wait_until="domcontentloaded")
+            page.wait_for_selector("#doc-pane", timeout=5000)
+            time.sleep(0.08)
+            fp = page.evaluate("""() => ({
+                structured: Boolean(window.__distill?.isStructuredFromLean?.()),
+                overlayVisible: Boolean(document.querySelector('.doc-loading-overlay')),
+                visibleText: (document.querySelector('#doc-pane')?.innerText || '').trim()
+            })""")
+            if not fp["structured"]:
+                assert fp["overlayVisible"], f"Expected neutral loading overlay before first inspection, got: {fp}"
+                assert "distill theorem" not in fp["visibleText"], f"Raw distill theorem visible on first paint: {fp}"
+                assert "import Distill" not in fp["visibleText"], f"Raw import visible on first paint: {fp}"
+                assert "/-!" not in fp["visibleText"], f"Raw /-! prose visible on first paint: {fp}"
+                assert "Loading document" in fp["visibleText"], f"Expected Loading document label, got: {fp}"
             wait_settled(page)
+            assert page.locator(".doc-loading-overlay").count() == 0, "Loading overlay must disappear after first inspection"
+            print("[PASS] 0. First-paint neutral loading state verified (no raw source flash before inspection)")
 
             # Load our multi-block test document
             page.evaluate("(src) => window.__distill.loadSource(src)", MULTI_BLOCK_DOC)
@@ -313,8 +329,213 @@ def run_tests():
             assert_undo_redo_exact(page, before_promote, after_promote, "Promote detail (Document)")
             print("[PASS] 6. Promoting generated detail with realistic typing: untouched blocks byte-identical + exact undo/redo")
 
+            # ── Helper for multi-line realistic typing ──
+            def type_multiline_realistic(lines_to_type):
+                for idx, ln_txt in enumerate(lines_to_type):
+                    if idx > 0:
+                        press_realistic(page, "Enter", 1)
+                        # Clear only auto-inserted indentation on the new line, never the newline itself
+                        page.keyboard.press("End")
+                        page.keyboard.press("Shift+Home")
+                        if page.evaluate("() => (window.getSelection()?.toString() || '').length > 0"):
+                            page.keyboard.press("Backspace")
+                    type_realistic(page, ln_txt)
+
+            # ── 7a. Cross-block: Select all -> Delete -> Type new theorem from scratch (Document view) ──
+            page.get_by_role("button", name="Document", exact=True).click()
+            time.sleep(0.2)
+            wait_settled(page)
+            before_sel_all_doc = page.evaluate("() => window.__distill.getHybridSource()")
+            page.locator(".english-editor .cm-content").click()
+            time.sleep(0.1)
+            page.keyboard.press("Control+a")
+            time.sleep(0.08)
+            press_realistic(page, "Backspace", 1)
+            time.sleep(0.2)
+            type_multiline_realistic([
+                "distill theorem self subset",
+                "  Let A be a set.",
+                "  Then A ⊆ A.",
+                "proof",
+                "  Let x ∈ A.",
+                "  Therefore, x ∈ A.",
+            ])
+            wait_settled(page)
+            page.wait_for_function(
+                "() => window.__distill.getToolbarStatus() === 'Verified' && (window.__distill.getInspection()?.declarations || []).length === 1",
+                timeout=30000,
+            )
+            after_sel_all_doc = page.evaluate("() => window.__distill.getHybridSource()")
+            assert "distill theorem self subset" in after_sel_all_doc, f"New theorem missing: {after_sel_all_doc}"
+            assert_undo_redo_exact(page, before_sel_all_doc, after_sel_all_doc, "Select-all + retype (Document)", max_undos=20)
+            wait_settled(page)
+            print("[PASS] 7a. Select all -> delete -> type new theorem from scratch (Document view) + exact undo/redo")
+
+            # ── 7b. Cross-block: Select all -> Delete -> Type new theorem from scratch (Code view) ──
+            page.get_by_role("button", name="Code", exact=True).click()
+            time.sleep(0.25)
+            before_sel_all_code = page.evaluate("() => window.__distill.getHybridSource()")
+            page.locator(".lean-editor .cm-content").click()
+            time.sleep(0.1)
+            page.keyboard.press("Control+a")
+            time.sleep(0.08)
+            press_realistic(page, "Backspace", 1)
+            time.sleep(0.2)
+            type_multiline_realistic([
+                "import Distill",
+                "",
+                "theorem fresh_id (P : Prop) (h : P) : P := by",
+                "  exact h",
+            ])
+            wait_settled(page)
+            page.wait_for_function(
+                "() => (window.__distill.getInspection()?.declarations || []).length === 1 && window.__distill.getDiagnostics().filter(d => d.severity === 1).length === 0",
+                timeout=30000,
+            )
+            after_sel_all_code = page.evaluate("() => window.__distill.getHybridSource()")
+            assert "theorem fresh_id" in after_sel_all_code, f"New Lean theorem missing: {after_sel_all_code}"
+            assert_undo_redo_exact(page, before_sel_all_code, after_sel_all_code, "Select-all + retype (Code)", max_undos=20)
+            wait_settled(page)
+            print("[PASS] 7b. Select all -> delete -> type new theorem from scratch (Code view) + exact undo/redo")
+
+            # ── 8a. Cross-block: Paste prose + def + 2 theorems into middle of document (Document view) ──
+            page.get_by_role("button", name="Document", exact=True).click()
+            time.sleep(0.25)
+            wait_settled(page)
+            before_paste_doc = page.evaluate("() => window.__distill.getHybridSource()")
+            # Click the last step of Decl 1 in Live Preview, then ArrowDown once onto the blank line between Decl 1 and Decl 2
+            last_step_el = page.locator(".english-editor .cm-line", has_text="definition of intersection").first
+            last_step_el.click()
+            page.keyboard.press("End")
+            page.keyboard.press("ArrowDown")
+            time.sleep(0.08)
+            paste_doc_payload = (
+                "\n# Inserted Section\n\n"
+                "def myId {α : Type} (x : α) : α := x\n\n"
+                "distill theorem pasted one\n"
+                "  Let A be a set.\n"
+                "  Then A ⊆ A.\n"
+                "proof\n"
+                "  Let x ∈ A.\n"
+                "  Therefore, x ∈ A.\n\n"
+                "distill theorem pasted two\n"
+                "  Let A and B be sets.\n"
+                "  Then A ∩ B ⊆ A.\n"
+                "proof\n"
+                "  Let x ∈ A ∩ B.\n"
+                "  Since x ∈ A ∩ B, x ∈ A by the definition of intersection.\n"
+            )
+            page.keyboard.insert_text(paste_doc_payload)
+            time.sleep(0.4)
+            wait_settled(page)
+            page.wait_for_function(
+                "() => window.__distill.getToolbarStatus() === 'Verified' && (window.__distill.getInspection()?.declarations || []).length === 5",
+                timeout=30000,
+            )
+            after_paste_doc = page.evaluate("() => window.__distill.getHybridSource()")
+            assert "/-! # Inserted Section -/" in after_paste_doc, f"Pasted prose not wrapped: {after_paste_doc}"
+            assert UNTOUCHED_PROSE in after_paste_doc, "Prose 1 mutated on middle paste (Document)!"
+            assert UNTOUCHED_DECL_1 in after_paste_doc, "Decl 1 mutated on middle paste (Document)!"
+            assert UNTOUCHED_DECL_2 in after_paste_doc, "Decl 2 mutated on middle paste (Document)!"
+            assert_undo_redo_exact(page, before_paste_doc, after_paste_doc, "Paste multi-decl (Document)", max_undos=6)
+            wait_settled(page)
+            print("[PASS] 8a. Paste prose + def + 2 theorems into middle (Document view): untouched blocks byte-identical + 5 decls verified + exact undo/redo")
+
+            # ── 8b. Cross-block: Paste prose + def + 2 theorems into middle of document (Code view) ──
+            page.get_by_role("button", name="Code", exact=True).click()
+            time.sleep(0.25)
+            before_paste_code = page.evaluate("() => window.__distill.getHybridSource()")
+            lean_lines = page.evaluate("() => window.__distill.getLeanText()").split("\n")
+            blank_between_code = next(
+                i for i, l in enumerate(lean_lines)
+                if l == "" and i > 5 and i + 1 < len(lean_lines) and lean_lines[i + 1].startswith("theorem second_demo")
+            )
+            goto_line_end(page, ".lean-editor", blank_between_code)
+            paste_code_payload = (
+                "\n/-! # Code Inserted -/\n\n"
+                "def myIdCode {α : Type} (x : α) : α := x\n\n"
+                "theorem pasted_code_one {α : Type} (A : Set α) : A ⊆ A := by\n"
+                "  intro x hx\n"
+                "  exact hx\n\n"
+                "theorem pasted_code_two {α : Type} (A B : Set α) : A ∩ B ⊆ A := by\n"
+                "  intro x hx\n"
+                "  exact hx.left\n"
+            )
+            page.keyboard.insert_text(paste_code_payload)
+            time.sleep(0.4)
+            wait_settled(page)
+            page.wait_for_function(
+                "() => (window.__distill.getInspection()?.declarations || []).length === 5 && window.__distill.getDiagnostics().filter(d => d.severity === 1).length === 0",
+                timeout=30000,
+            )
+            after_paste_code = page.evaluate("() => window.__distill.getHybridSource()")
+            assert UNTOUCHED_PROSE in after_paste_code, "Prose 1 mutated on middle paste (Code)!"
+            assert UNTOUCHED_DECL_1 in after_paste_code, "Decl 1 (English) mutated on middle paste (Code)!"
+            assert UNTOUCHED_DECL_2 in after_paste_code, "Decl 2 mutated on middle paste (Code)!"
+            assert_undo_redo_exact(page, before_paste_code, after_paste_code, "Paste multi-decl (Code)", max_undos=6)
+            wait_settled(page)
+            print("[PASS] 8b. Paste prose + def + 2 theorems into middle (Code view): untouched blocks byte-identical + 5 decls verified + exact undo/redo")
+
+            # ── 9a & 9b. Cross-block: Cut selection spanning end of Decl 1 and start of Decl 2, keeping Prose 1 & Decl 3 byte-identical ──
+            UNTOUCHED_DECL_3 = """theorem third_untouched {α : Type} (A : Set α) : A ⊆ A := by
+  intro x hx
+  exact hx"""
+            THREE_DECL_DOC = MULTI_BLOCK_DOC + "\n" + UNTOUCHED_DECL_3 + "\n"
+            page.evaluate("(src) => window.__distill.loadSource(src)", THREE_DECL_DOC)
+            wait_settled(page)
+            page.wait_for_function(
+                "() => (window.__distill.getInspection()?.declarations || []).length === 3 && window.__distill.getDiagnostics().filter(d => d.severity === 1).length === 0",
+                timeout=30000,
+            )
+            time.sleep(0.35)
+            base_three = page.evaluate("() => window.__distill.getHybridSource()")
+            assert UNTOUCHED_PROSE in base_three and UNTOUCHED_DECL_3 in base_three
+
+            # 9a: Cut in Document view spanning end of Decl 1 -> start of Decl 2
+            page.get_by_role("button", name="Document", exact=True).click()
+            time.sleep(0.25)
+            last_step_el = page.locator(".english-editor .cm-line", has_text="definition of intersection").first
+            last_step_el.click()
+            page.keyboard.press("Home")
+            # Select across the blank line and into Decl 2's header
+            for _ in range(3):
+                page.keyboard.press("Shift+ArrowDown")
+            time.sleep(0.08)
+            page.keyboard.press("Control+x")
+            time.sleep(0.35)
+            after_cut_doc = page.evaluate("() => window.__distill.getHybridSource()")
+            assert after_cut_doc != base_three, "Cross-decl cut did not modify hybrid source (Document)"
+            assert UNTOUCHED_PROSE in after_cut_doc, "Prose 1 mutated on cross-decl cut (Document)!"
+            assert UNTOUCHED_DECL_3 in after_cut_doc, "Decl 3 (untouched Lean decl) mutated on cross-decl cut (Document)!"
+            assert_undo_redo_exact(page, base_three, after_cut_doc, "Cross-decl cut (Document)", max_undos=6)
+            wait_settled(page)
+            print("[PASS] 9a. Cut spanning end of Decl 1 -> start of Decl 2 (Document view): Prose 1 & Decl 3 byte-identical + exact undo/redo")
+
+            # 9b: Cut in Code view spanning end of Decl 1 -> start of Decl 2
+            page.get_by_role("button", name="Code", exact=True).click()
+            time.sleep(0.25)
+            lean_lines = page.evaluate("() => window.__distill.getLeanText()").split("\n")
+            cut_start_code = next(i for i, l in enumerate(lean_lines) if "theorem second_demo" in l) - 2
+            page.locator(".lean-editor .cm-content").click()
+            page.keyboard.press("Control+Home")
+            for _ in range(cut_start_code):
+                page.keyboard.press("ArrowDown")
+            page.keyboard.press("Home")
+            for _ in range(3):
+                page.keyboard.press("Shift+ArrowDown")
+            time.sleep(0.08)
+            page.keyboard.press("Control+x")
+            time.sleep(0.35)
+            after_cut_code = page.evaluate("() => window.__distill.getHybridSource()")
+            assert after_cut_code != base_three, "Cross-decl cut did not modify hybrid source (Code)"
+            assert UNTOUCHED_PROSE in after_cut_code, "Prose 1 mutated on cross-decl cut (Code)!"
+            assert UNTOUCHED_DECL_3 in after_cut_code, "Decl 3 mutated on cross-decl cut (Code)!"
+            assert_undo_redo_exact(page, base_three, after_cut_code, "Cross-decl cut (Code)", max_undos=6)
+            wait_settled(page)
+            print("[PASS] 9b. Cut spanning end of Decl 1 -> start of Decl 2 (Code view): Prose 1 & Decl 3 byte-identical + exact undo/redo")
+
             browser.close()
-        print("\nALL REALISTIC-TYPING BLOCK MODEL BROWSER TESTS PASSED!")
+        print("\nALL REALISTIC-TYPING SINGLE-BLOCK, CROSS-BLOCK & FIRST-PAINT BROWSER TESTS PASSED!")
     finally:
         vite.terminate()
         relay.terminate()
