@@ -757,23 +757,6 @@ private def frameOneUnit (c : ParserContext) (unitStart : String.Pos.Raw) (inlin
 private def reachedEndOfSlice (input : String) (pos endPos : String.Pos.Raw) : Bool :=
   skipWsAndComments input pos endPos ≥ endPos
 
-/-- Extract `dcSectionHeader` check on a parsed `distill_sent_body` node. -/
-private def sentBodyIsSectionHeader (body : Syntax) : Bool :=
-  let unwrap (pref? : Option Name) (x : Syntax) : Syntax :=
-    if x.isOfKind choiceKind && x.getNumArgs > 0 then
-      match pref? with
-      | some k => (x.getArgs.find? (·.isOfKind k)).getD x[0]
-      | none => x[0]
-    else x
-  let b := unwrap (some ``dsbPrefixed) body
-  let rawBody :=
-    if b.isOfKind ``dsbPrefixed then b[1]
-    else if b.isOfKind ``dsbPlain then b[0]
-    else b
-  let sub := unwrap none rawBody
-  let cl := unwrap (some ``dcSectionHeader) (if sub.isOfKind ``dscClause then sub[0] else sub)
-  cl.isOfKind ``dcSectionHeader
-
 /-- Try parsing a framed slice `[unitStart, unitEnd]` as Lean tactics via `tacticSeq1Indented`
 (with ZERO Distill parsers in `tactic`). Returns `some #[tac1, ...]` on complete, error-free match. -/
 private def tryParseLeanTactics (c : ParserContext) (s : ParserState)
@@ -924,13 +907,13 @@ private partial def frameProofUnits (c : ParserContext) (s : ParserState)
     -- 4. Try Distill's English sentence parser on the bounded slice `[cur, unitEnd]`
     match tryParseEnglishSentences c s cur unitEnd with
     | some engTacs =>
-      -- Check if the last parsed English sentence is a section header followed by indented lines
-      let lastIsHeader := match engTacs.back? with
+      -- If a `.`-terminated English sentence is followed by more-indented lines, group them
+      -- as child tactics so any `@[distill_indented_section]` construct can handle them.
+      let lastIsSent := match engTacs.back? with
         | some dt => dt.isOfKind ``dtSentence && dt.getNumArgs == 1 &&
-                     dt[0].isOfKind ``dsSentence && dt[0].getNumArgs >= 1 &&
-                     sentBodyIsSectionHeader dt[0][0]
+                     dt[0].isOfKind ``dsSentence && dt[0].getNumArgs >= 1
         | none => false
-      if lastIsHeader && !hitInlineStop && nextCur < endPos then
+      if lastIsSent && !hitInlineStop && nextCur < endPos then
         let nextCol := (c.fileMap.toPosition nextCur).column
         if nextCol > unitCol then
           let (childTacs, afterChildren) := frameProofUnits c s nextCur nextCol false
