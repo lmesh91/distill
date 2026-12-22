@@ -49,7 +49,7 @@ set_option Elab.async false in
     ["By simplification, since x < y, it suffices to show that p.", "Therefore, p."] (readsBack := false)
   -- What holds by definition says which one, if it has a name.
   explains "theorem t {α : Type} (A B : Set α) (x : α) : (x ∈ A ∩ B) = (x ∈ A ∧ x ∈ B) := rfl"
-    ["Therefore, (x ∈ A ∩ B) = (x ∈ A ∧ x ∈ B) by the definition of intersection."]
+    ["By the definition of intersection, (x ∈ A ∩ B) = (x ∈ A ∧ x ∈ B)."]
   explains "theorem t {α : Type} (A B : Set α) (x : α) (h : x ∈ A) (k : x ∈ B) : x ∈ A ∩ B := by
   show x ∈ A ∧ x ∈ B
   exact ⟨h, k⟩"
@@ -57,7 +57,7 @@ set_option Elab.async false in
       "Since x ∈ A and x ∈ B, x ∈ A ∧ x ∈ B."] (readsBack := false)
   explains "theorem t (f : Nat → Nat) (h : ∀ n, f n = n) : (fun n => f n) 2 = f 2 := rfl"
     ["Therefore, f 2 = f 2."]
-  explains "theorem t : 7 < 12 := by decide" ["Therefore, 7 < 12 by computation."]
+  explains "theorem t : 7 < 12 := by decide" ["By computation, 7 < 12."]
   -- A tactic without a name says what its proof uses, if that can be said.
   explains "theorem t (a b : Nat) (h : a = b) (p : Prop) (hp : p) : b = a ∧ p := ⟨by rw [h], hp⟩"
     ["We show that b = a ∧ p.", "  Because a = b, we have that b = a.",

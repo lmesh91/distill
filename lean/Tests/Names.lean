@@ -44,6 +44,8 @@ theorem is_self (n : Nat) : n = n := rfl"
   -- The namespace says which theorem it is, and an instance needs no name.
   unless title == "distill theorem Good.is_self" && (text.splitOn "inst").length == 1 do
     throwError "{title}\n{text}"
+  let (_, text) ← statementOf "theorem one {α β : Type} [Inhabited α] (h : α = β) : β = α := h.symm" "one"
+  unless text.startsWith "Let α be a type. Let β be a type. " do throwError "{text}"
   let (title, _) ← statementOf src "Here.is_self"
   unless title == "distill theorem is self" do throwError "{title}"
 

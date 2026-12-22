@@ -200,6 +200,8 @@ def Move.say : Move Formula Reason → MetaM Phrase
       if r.isLeanName then
         return Core.say (if facts.isEmpty then "By {names}, {claims}."
           else "By {names}, since {facts}, {claims}.") slots
+      -- "Therefore" follows on from something, and a method or a definition is a reason by itself.
+      if facts.isEmpty && reason.theorems.isEmpty && !reason.isNone then return r.before ++ slots[0]!.2 ++ "."
       return Core.say (if facts.isEmpty then "Therefore, {claims}{by}."
         else "Since {facts}, {claims}{by}.") slots
     let similarly := manner == .similarly

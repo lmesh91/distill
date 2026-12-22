@@ -112,7 +112,8 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
     let mut namedGroups : Array (Name × String × Array String) := #[]
     let mut otherGroups : Array (String × Array String) := #[]
     let mut hyps : Array Formula := #[]
-    let mut (unnamed, sorts) : Array String × Array String := (#[], #[])
+    let mut unnamed : Array String := #[]
+    let mut typeGroups : Array (Expr × String) := #[]
     -- Each with the type that it is about.
     let mut structures : Array (Phrase × String) := #[]
     for fv in fvars do
@@ -124,9 +125,7 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
         let isSeen ← objects.anyM fun d =>
           return d.type.containsFVar fv.fvarId! && (← isClass? d.type).isNone
         if isSeen then continue
-        let sort ← ppExprClean ty
-        if ty.isType then sorts := sorts.push sort
-        otherGroups := otherGroups.push (sort, #[nm])
+        typeGroups := typeGroups.push (ty, nm)
       else if (← isProp ty) && !body.containsFVar fv.fvarId! then
         hyps := hyps.push (← Formula.of ty)
       else
@@ -157,7 +156,15 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
             else match otherGroups.findIdx? (·.1 == tyStr) with
               | some i => let (t0, vs) := otherGroups[i]!; otherGroups.set! i (t0, vs.push nm)
               | none => otherGroups.push (tyStr, #[nm])
-    let mut sentences : Array Phrase := structures.map (·.1)
+    let mut sentences : Array Phrase := #[]
+    -- Everything else is about these. What a reader sees need not be Lean, unlike the source.
+    for (sort, x) in typeGroups do
+      let sentence := say "Let {x} : {type}." [("x", mathPhrase x), ("type", mathPhrase (← ppExprClean sort))]
+      let isSaid := structures.any (·.2 == x)
+      let words := say "Let {x} be a type." [("x", mathPhrase x)]
+      let text := if isSaid then #[] else if sort.isType then words.text else sentence.text
+      sentences := sentences.push { sentence with text }
+    sentences := sentences ++ structures.map (·.1)
     for (dn, ph, vs) in namedGroups do
       let noun ←
         if vs.size == 1 then
@@ -170,16 +177,8 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
     for (type, vs) in otherGroups do
       let sentence := say "Let {xs} : {type}."
         [("xs", listPhrases (vs.toList.map (variablePhrase · type))), ("type", mathPhrase type)]
-      -- What a reader sees need not be Lean, unlike the source.
-      let text ← do
-        if unnamed.contains type then
-          pure (say "Suppose that {type}." [("type", mathPhrase type)]).text
-        else if sorts.contains type then
-          let vs := vs.toList.filter fun v => !structures.any (·.2 == v)
-          let noun := if vs.length == 1 then "a type" else "types"
-          pure <| if vs.isEmpty then #[] else
-            (say "Let {xs} be {noun}." [("xs", listPhrases (vs.map mathPhrase)), ("noun", noun)]).text
-        else pure sentence.text
+      let text := if !unnamed.contains type then sentence.text
+        else (say "Suppose that {type}." [("type", mathPhrase type)]).text
       sentences := sentences.push { sentence with text }
     if !hyps.isEmpty then
       let facts ← hyps.toList.mapM (·.asFact)

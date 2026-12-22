@@ -78,30 +78,22 @@ private def groupOf (env : Environment) (isTerm : Bool) (source : String) : Stri
 private partial def allSteps (steps : Array InteractiveStep) : Array InteractiveStep :=
   steps.flatMap fun s => #[s] ++ allSteps s.children
 
-/-! ## Surveying with names
+/-! ## What the surveyed file knows
 
-The names of `DistillMathlib` cannot be imported into a file that they are about. They are written to
-a file once, and each survey adds the ones for declarations that the surveyed file can see. -/
+A reader who imports `DistillMathlib` sees its names and methods. A file of Mathlib cannot import it,
+because it is about that file, so the survey copies what the file can see. The traces of automation
+are not copied: they are details, and do not change what counts as explained. -/
 
-structure Names where
-  /-- The declaration, its phrase, and whether that names a type or a theorem. -/
-  names : Array (Name × String × String)
-  unfold : Array (Name × Array Name)
-  deriving ToJson, FromJson, Inhabited
-
-def Names.of (env : Environment) : Names where
-  names := (nameRegistryExt.getState env).byDecl.toArray.map fun (n, e) =>
-    (n, e.phrase, match e.kind with | .theorem => "theorem" | .type => "type" | _ => "definition")
-  unfold := (unfoldAliasExt.getState env).byDecl.toArray
-
-private def Names.addTo (names : Names) (env : Environment) : Environment := Id.run do
+/-- Add the names and methods of `library` to `env`. -/
+def addLibrary (library env : Environment) : Environment := Id.run do
   let mut env := env
-  for (declName, phrase, kind) in names.names do
-    if env.contains declName then
-      let kind := match kind with | "theorem" => .theorem | "type" => .type | _ => .definition
-      env := nameRegistryExt.addEntry env { declName, phrase, kind }
-  for entry in names.unfold do
+  for (declName, entry) in (nameRegistryExt.getState library).byDecl.toArray do
+    if env.contains declName then env := nameRegistryExt.addEntry env entry
+  for entry in (unfoldAliasExt.getState library).byDecl.toArray do
     if env.contains entry.1 then env := unfoldAliasExt.addEntry env entry
+  -- Only a claim without a reason looks for a method by its goal, and Lean has none of those.
+  for method in allMethods library do env := methodExt.addEntry env (method, #[])
+  for name in tacticInternalsExt.getState library do env := tacticInternalsExt.addEntry env name
   return env
 
 /-- Whether a text names a theorem in Lean, which is written as code. -/
@@ -140,7 +132,7 @@ private def writtenDecls (trees : Array InfoTree) : NameSet :=
       | some n => names.insert n
       | none => names
 
-def surveyFile (path : System.FilePath) (module : Name) (names : Names := default) :
+def surveyFile (path : System.FilePath) (module : Name) (library : Environment) :
     IO FileReport := do
   let inputCtx := Parser.mkInputContext (← IO.FS.readFile path) path.toString
   let (header, parserState, messages) ← Parser.parseHeader inputCtx
@@ -149,7 +141,7 @@ def surveyFile (path : System.FilePath) (module : Name) (names : Names := defaul
   let errorsIn (log : MessageLog) : IO (Array String) :=
     (log.toArray.filter (·.severity == .error)).mapM (·.toString)
   if messages.hasErrors then return { module := toString module, errors := ← errorsIn messages }
-  let state := { Command.mkState (names.addTo env) messages mathlibOptions with infoState := { enabled := true } }
+  let state := { Command.mkState (addLibrary library env) messages mathlibOptions with infoState := { enabled := true } }
   let start ← IO.monoMsNow
   let s ← IO.processCommands inputCtx parserState state
   let trees := (← IO.wait s.commandState.infoState.substituteLazy).trees.toArray

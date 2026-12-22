@@ -93,9 +93,10 @@ def conceptsOf (targetOrClaim : Expr) (usedConsts : Array Name)
   return found.foldl (init := #[]) fun out entry =>
     if !isConcept entry || out.any (·.declName == entry.declName) then out else out.push entry
 
-/-- Whether `proof` still proves `goal` if `definition` may not be unfolded. -/
+/-- Whether `proof` still proves `goal` if `definition` may not be unfolded. If that takes too long to
+find out, the definition is not named. -/
 def provesWithout (definition : Name) (proof goal : Expr) : MetaM Bool :=
-  withoutModifyingState do
+  withoutModifyingState <| withinLimit true do
     let allowed (config : Meta.Config) (info : ConstantInfo) : CoreM Bool :=
       if info.name == definition then return false else canUnfoldDefault config info
     try

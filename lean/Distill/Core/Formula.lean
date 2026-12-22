@@ -19,6 +19,15 @@ open Lean Meta
 
 /-! ## Printing -/
 
+/-- Limit how long `act` may take, to about a tenth of what Lean allows a declaration. Most formulas
+need a thousandth of this. -/
+def withPrintingLimit (act : MetaM α) : MetaM α :=
+  withCurrHeartbeats <| withTheReader Core.Context (fun c => { c with maxHeartbeats := 20000 * 1000 }) act
+
+/-- Do `act`, or give `otherwise` if it fails or takes too long. -/
+def withinLimit (otherwise : α) (act : MetaM α) : MetaM α :=
+  tryCatchRuntimeEx (withPrintingLimit act) fun _ => return otherwise
+
 /-- Whether a variable has a name that Lean made up, which must not be shown. -/
 def hasMadeUpName (d : LocalDecl) : Bool :=
   !d.isImplementationDetail && (d.userName.hasMacroScopes ||
@@ -97,11 +106,11 @@ def ppExprClean (e : Expr) : MetaM String := do
 /-- Whether `source` means `e` when Lean reads it here. -/
 private def readsAs (source : String) (e : Expr) : MetaM Bool := withoutModifyingState do
   let .ok stx := Parser.runParserCategory (← getEnv) `term source | return false
-  try
+  -- If it takes Lean too long to say, it has not said so.
+  withinLimit false do
     let read ← Elab.Term.TermElabM.run' <| Elab.Term.withoutErrToSorry do
       instantiateMVars (← Elab.Term.elabTermAndSynthesize stx (some (mkSort .zero)))
     return !read.hasExprMVar && (← isDefEq read e)
-  catch _ => return false
 
 /-- Print the claim of a statement so that it can be read back. A claim about an object `x : ℤ` says
 enough about its types, but `1 + 1 = 2` alone is about natural numbers. So a claim that is not about
@@ -244,29 +253,29 @@ def Formula.same (a b : Formula) : Bool := a.expr == b.expr
 def withoutRepeats (fs : Array Formula) : Array Formula :=
   fs.foldl (init := #[]) fun out f => if out.any f.same then out else out.push f
 
-/-- The formula in words if it asks for them, and otherwise as mathematics. Empty if Lean cannot
-print it. -/
-def Formula.phrase (f : Formula) : MetaM Phrase := do
+/-- Print something about the formula in its own scope. `default` if Lean cannot. -/
+private def Formula.printing [Inhabited α] (f : Formula) (print : MetaM α) : MetaM α := do
   -- Printing goes under binders and makes up variables for them. The formula's own variables may
   -- come from another run that made up the same ones, so use names that nothing else uses.
   let names ← getNGen
   setNGen { namePrefix := `_distill_print }
-  try
-    withMCtx f.mctx <| withLCtx f.lctx #[] do
-      if f.inWords then sayProp f.expr
-      else if ← isProp f.expr then return mathPhrase (← ppClaim f.expr)
-      else return mathPhrase (← ppExprClean f.expr)
-  catch _ => return {}
+  try withinLimit default <| withMCtx f.mctx <| withLCtx f.lctx #[] print
   finally setNGen names
+
+/-- The formula in words if it asks for them, and otherwise as mathematics. Empty if Lean cannot
+print it. -/
+def Formula.phrase (f : Formula) : MetaM Phrase := f.printing do
+  if f.inWords then sayProp f.expr
+  else if ← isProp f.expr then return mathPhrase (← ppClaim f.expr)
+  else return mathPhrase (← ppExprClean f.expr)
 
 /-- How the formula reads as Distill source. Empty if Lean cannot print it. -/
 def Formula.print (f : Formula) : MetaM String := return (← f.phrase).source
 
 /-- The symbol between the two sides of a formula such as `a = b`. -/
-def Formula.symbol? (f : Formula) : MetaM (Option String) :=
-  withMCtx f.mctx <| withLCtx f.lctx #[] do
-    let .node _ _ #[_, .atom _ symbol, _] := (← PrettyPrinter.delab f.expr).raw | return none
-    return some symbol.trimAscii.toString
+def Formula.symbol? (f : Formula) : MetaM (Option String) := f.printing do
+  let .node _ _ #[_, .atom _ symbol, _] := (← PrettyPrinter.delab f.expr).raw | return none
+  return some symbol.trimAscii.toString
 
 /-- The formula as a fact that the reader already knows, which can be hovered. -/
 def Formula.asFact (f : Formula) : MetaM Phrase := do
