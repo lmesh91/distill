@@ -25,7 +25,7 @@ inductive AtomKind where
   | tactic
   | hypothesis
   | variable
-  deriving Inhabited, Repr, BEq, DecidableEq
+  deriving Inhabited, Repr, BEq, Hashable, DecidableEq
 
 instance : ToJson AtomKind where
   toJson
@@ -57,7 +57,7 @@ structure AtomInfo where
   module? : Option String := none
   sourceLine? : Option Nat := none
   doc? : Option String := none
-  deriving Inhabited, Repr, BEq, FromJson, ToJson
+  deriving Inhabited, Repr, BEq, Hashable, FromJson, ToJson
 
 /-- Structured rich-text segment: plain prose, inline math, inline Lean code, or a hoverable
 semantic atom wrapping child segments. -/
@@ -595,7 +595,7 @@ def InteractiveDecl.shift (by_ : Int) (d : InteractiveDecl) : InteractiveDecl :=
     steps := d.steps.map (·.shift by_) }
 
 def CommandTranslation.shift (by_ : Int) (t : CommandTranslation) : CommandTranslation :=
-  { t with
+  if by_ == 0 then t else { t with
     declarations := t.declarations.map (·.shift by_)
     semanticTokens := t.semanticTokens.map fun k => { k with line := shiftLine by_ k.line }
     mathSpans := t.mathSpans.map fun m =>

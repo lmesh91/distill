@@ -90,13 +90,16 @@ unsafe def checkFile (distillEnv : Environment) (path : System.FilePath) : IO Ch
   -- The options that Lean's own build uses.
   let opts := Elab.async.set {} false
   let opts := opts.setBool `linter.all false |>.setBool `interpreter.prefer_native false
+  let imports := HeaderSyntax.imports header
   -- Each import turns this off again.
   enableInitializersExecution
   let (env, messages) ←
     if distillModule?.isSome then
       processHeader header opts messages input (mainModule := module)
+    else if imports.all (distillEnv.header.moduleNames.contains ·.module) then
+      -- Nothing is missing, and importing everything again takes long and a lot of memory.
+      pure (distillEnv.setMainModule module, messages)
     else
-      let imports := (HeaderSyntax.imports header).filter (·.module != `Distill)
       -- Distill does not use Lean's module system, so a file that imports it cannot either.
       processHeaderCore (HeaderSyntax.startPos header) (imports.push { module := `Distill }) (isModule := false)
         opts messages input (mainModule := module)

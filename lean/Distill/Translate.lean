@@ -80,7 +80,9 @@ def inspectTrees (trees : Array InfoTree) : IO DocumentInspection :=
   inspectTreesWithStatus (trees.map (·, false))
 
 structure InspectParams where
-  /-- The last version that this client was sent. Only what changed since then is translated. -/
+  /-- An earlier version that this client was sent. Only what changed since then is translated. It
+  must have arrived before the next edit: Lean stops checking a version when it gets a new one, and
+  then its translation can be of half a proof. -/
   base? : Option (WithRpcRef TranslatedDocument) := none
   /-- Send a reference to this version, to be the next `base?`. The client has to release it. -/
   keep? : Option Bool := none

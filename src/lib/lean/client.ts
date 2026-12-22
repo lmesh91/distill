@@ -198,7 +198,7 @@ function documentInspector(
 ) {
 	let session: { id: string; waiting: number; last?: RpcRef; unused: RpcRef[] } | undefined;
 
-	return (sessionId: string, onresponse: ResponseHandler) => {
+	return (sessionId: string, isCurrent: () => boolean, onresponse: ResponseHandler) => {
 		// References belong to a session, and are gone with it.
 		if (session?.id !== sessionId) session = { id: sessionId, waiting: 0, unused: [] };
 		const current = session;
@@ -215,9 +215,12 @@ function documentInspector(
 			(message) => {
 				current.waiting--;
 				const ref = (message.result as { document?: RpcRef } | null | undefined)?.document;
-				if (ref) {
+				if (ref && isCurrent()) {
 					if (current.last) current.unused.push(current.last);
 					current.last = ref;
+				} else if (ref) {
+					// Lean stops checking a version when the next one arrives, so this can be half done.
+					current.unused.push(ref);
 				}
 				// A request that is still under way may name an older reference.
 				if (current.waiting === 0 && current.unused.length > 0) {
@@ -407,26 +410,30 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 		const requestedVersion = leanViewVersion;
 		const runInspect = () => {
 			if (disposed || !leanViewSessionId || requestedVersion !== leanViewVersion) return;
-			inspectLeanView(leanViewSessionId, ({ result, error }) => {
-				if (disposed || requestedVersion !== leanViewVersion) return;
-				if (error?.code === rpcNeedsReconnect && retriesLeft > 0) {
-					leanViewSessionId = undefined;
-					inspectLeanViewAfterCheck(retriesLeft - 1);
-					return;
+			inspectLeanView(
+				leanViewSessionId,
+				() => requestedVersion === leanViewVersion,
+				({ result, error }) => {
+					if (disposed || requestedVersion !== leanViewVersion) return;
+					if (error?.code === rpcNeedsReconnect && retriesLeft > 0) {
+						leanViewSessionId = undefined;
+						inspectLeanViewAfterCheck(retriesLeft - 1);
+						return;
+					}
+					const hasErrDiag = leanViewDiags.some((d) => d.severity === 1);
+					if (error || !result) {
+						callbacks.onleanviewstatus?.(hasErrDiag ? 'error' : 'idle');
+						return;
+					}
+					leanViewCheckedVersion = requestedVersion;
+					const insp = stripOptionKeys<DocumentInspection>(result);
+					const decls = insp.declarations ?? [];
+					const anyErr = hasErrDiag || decls.some((d) => d.verification?.status === 'error');
+					const allVerified =
+						decls.length > 0 && decls.every((d) => d.verification?.status === 'verified');
+					callbacks.onleanviewstatus?.(anyErr ? 'error' : allVerified ? 'verified' : 'idle');
 				}
-				const hasErrDiag = leanViewDiags.some((d) => d.severity === 1);
-				if (error || !result) {
-					callbacks.onleanviewstatus?.(hasErrDiag ? 'error' : 'idle');
-					return;
-				}
-				leanViewCheckedVersion = requestedVersion;
-				const insp = stripOptionKeys<DocumentInspection>(result);
-				const decls = insp.declarations ?? [];
-				const anyErr = hasErrDiag || decls.some((d) => d.verification?.status === 'error');
-				const allVerified =
-					decls.length > 0 && decls.every((d) => d.verification?.status === 'verified');
-				callbacks.onleanviewstatus?.(anyErr ? 'error' : allVerified ? 'verified' : 'idle');
-			});
+			);
 		};
 		if (leanViewSessionId) {
 			runInspect();
@@ -449,22 +456,26 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 		if (!sessionId || checkedVersion !== version) return;
 		const requestedVersion = version;
 		if (callbacks.oninspection) {
-			inspectDocument(sessionId, ({ result, error }) => {
-				if (disposed || requestedVersion !== version) return;
-				if (error?.code === rpcNeedsReconnect) {
-					stopKeepAlive();
-					connectRpc();
-				} else if (error || !result) {
-					callbacks.oninspection?.(null, requestedVersion);
-					callbacks.ontranslation?.(null);
-				} else {
-					const inspection = stripOptionKeys<DocumentInspection>(result);
-					setActiveMathSpans(inspection.mathSpans ?? [], inspection.symbolAtoms ?? []);
-					if (inspection?.notations) setActiveNotations(inspection.notations);
-					callbacks.oninspection?.(inspection, requestedVersion);
-					callbacks.ontranslation?.(inspection.lines);
+			inspectDocument(
+				sessionId,
+				() => requestedVersion === version,
+				({ result, error }) => {
+					if (disposed || requestedVersion !== version) return;
+					if (error?.code === rpcNeedsReconnect) {
+						stopKeepAlive();
+						connectRpc();
+					} else if (error || !result) {
+						callbacks.oninspection?.(null, requestedVersion);
+						callbacks.ontranslation?.(null);
+					} else {
+						const inspection = stripOptionKeys<DocumentInspection>(result);
+						setActiveMathSpans(inspection.mathSpans ?? [], inspection.symbolAtoms ?? []);
+						if (inspection?.notations) setActiveNotations(inspection.notations);
+						callbacks.oninspection?.(inspection, requestedVersion);
+						callbacks.ontranslation?.(inspection.lines);
+					}
 				}
-			});
+			);
 		} else if (callbacks.ontranslation) {
 			request(
 				'$/lean/rpc/call',

@@ -206,14 +206,16 @@ test('Distill.inspect names the last translation as its base, and releases the o
 	check(3);
 	assert.deepEqual(calls()[1].params.params, { keep: true, base: { p: 1 } });
 	assert.deepEqual(calls()[2].params.params, { keep: true, base: { p: 1 } });
+	// The first answer is about a version that Lean may have stopped checking, so it is no base.
 	answer(1, 2);
 	assert.equal(released().length, 0);
 	answer(2, 3);
-	assert.deepEqual(released()[0].params.refs, [{ p: 1 }, { p: 2 }]);
+	assert.deepEqual(released()[0].params.refs, [{ p: 2 }, { p: 1 }]);
 
 	// A new session knows nothing of the references of the old one.
 	client.update('import Distill\n\n\n');
 	check(4);
+	assert.deepEqual(calls()[3].params.params, { keep: true, base: { p: 3 } });
 	receive({ id: calls()[3].id, error: { code: -32900, message: 'Outdated RPC session' } });
 	connect('sess-2');
 	assert.deepEqual(calls()[4].params.params, { keep: true });

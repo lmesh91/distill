@@ -303,15 +303,21 @@ the environment at the end of the document. -/
 def assembleInspection (commands : Array (CommandTranslation × Nat)) (env? : Option Environment)
     (fileNotations : Array (Name × NotationEntry)) : DocumentInspection := Id.run do
   let mut translations : Array CommandTranslation := #[]
+  -- The symbols of a formula refer to explanations by number. Many commands share an explanation.
   let mut symbolAtoms : Array AtomInfo := #[]
+  let mut numberOf : Std.HashMap AtomInfo Nat := {}
   for (translation, line) in commands do
-    -- The symbols of a formula refer to the explanations by number.
-    let first := symbolAtoms.size
     let t := translation.shift line
+    let mut numbers : Array Nat := #[]
+    for atom in t.symbolAtoms do
+      let number := numberOf.getD atom symbolAtoms.size
+      if number == symbolAtoms.size then
+        numberOf := numberOf.insert atom number
+        symbolAtoms := symbolAtoms.push atom
+      numbers := numbers.push number
     translations := translations.push { t with
       mathSpans := t.mathSpans.map fun m =>
-        { m with symbols := m.symbols.map fun s => { s with atom := first + s.atom } } }
-    symbolAtoms := symbolAtoms ++ t.symbolAtoms
+        { m with symbols := m.symbols.map fun s => { s with atom := numbers[s.atom]! } } }
   let declarations := translations.flatMap (·.declarations)
   let notations := match env? with
     | some env => collectAllNotations env (fileNotations.map (·.2))

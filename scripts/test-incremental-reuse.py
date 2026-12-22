@@ -225,8 +225,10 @@ def measure_toggle(
     trials: int,
     expected_decls: int,
     base: dict | None,
+    after_lean: bool = False,
 ) -> tuple[str, int, list[float], dict]:
-    """Make an edit and undo it, `trials` times in all. Without `base`, translate everything again."""
+    """Make an edit and undo it, `trials` times in all. Without `base`, translate everything again.
+    With `after_lean`, the time starts when Lean has checked the document."""
     cur_text = doc_text
     res = base
     times_ms: list[float] = []
@@ -249,6 +251,9 @@ def measure_toggle(
                 "contentChanges": [{"text": cur_text}],
             },
         )
+        if after_lean:
+            client.request("textDocument/waitForDiagnostics", {"uri": uri, "version": version})
+            t0 = time.perf_counter()
         res = client.inspect(uri, session_id, res if base else None)
         dt_ms = (time.perf_counter() - t0) * 1000.0
         decls = res.get("declarations", [])
@@ -415,7 +420,7 @@ def run_large_document(lean_dir: pathlib.Path, n_theorems: int, max_ratio: float
             for name, base in [("keeping", first), ("anew", None)]:
                 text_now, version, times, result = measure_toggle(
                     client, uri, session_id, text, version, before, after,
-                    trials=6, expected_decls=n_theorems, base=base,
+                    trials=6, expected_decls=n_theorems, base=base, after_lean=True,
                 )
                 assert text_now == text
                 medians_of[name] = statistics.median(times)
@@ -427,8 +432,8 @@ def run_large_document(lean_dir: pathlib.Path, n_theorems: int, max_ratio: float
             medians[place] = (medians_of["keeping"], medians_of["anew"])
         for place, (keeping, anew) in medians.items():
             print(
-                f"[incremental-reuse:{label}] edit of the {place} theorem: {keeping:.1f} ms, "
-                f"or {anew:.1f} ms when everything is translated again"
+                f"[incremental-reuse:{label}] edit of the {place} theorem: translated in "
+                f"{keeping:.1f} ms, or {anew:.1f} ms when everything is translated again"
             )
             if keeping > max_ratio * anew:
                 failures.append(
@@ -470,8 +475,8 @@ def main() -> int:
     parser.add_argument(
         "--max-kept-ratio",
         type=float,
-        default=0.7,
-        help="Upper bound for an edit of the large document, compared with translating all of it",
+        default=0.6,
+        help="Upper bound for the translation after an edit of the large document, compared with all of it",
     )
     args = parser.parse_args()
 
