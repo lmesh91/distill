@@ -166,4 +166,47 @@ run_cmd do
   Suppose that R.
   Therefore, ¬P." 2 "This step needs a proof that"
 
+/-! ## Cases -/
+
+run_cmd do
+  accept "a number" "theorem t (P : Nat → Prop) (n : Nat) (h : P 0) (k : ∀ m, P (m + 1)) : P n := by
+  We consider the cases of n.
+  Case n = 0:
+    Since n = 0 and P 0, P n.
+  Case n = m + 1 for some m:
+    We have that P (m + 1).
+    Since n = m + 1 and P (m + 1), P n." ["cases n with", "rcases"]
+  accept "three cases" "theorem t (P Q R S : Prop) (h : P ∨ Q ∨ R) (p : P → S) (q : Q → S) (r : R → S) : S := by
+  Since P ∨ Q ∨ R, we consider three cases.
+  Case P holds.
+    Therefore, S.
+  Case Q holds.
+    Therefore, S.
+  Case R holds.
+    Therefore, S."
+  accept "seven cases" "theorem t (P : Nat → Prop) (h : P 1 ∨ P 2 ∨ P 3 ∨ P 4 ∨ P 5 ∨ P 6 ∨ P 7) : ∃ n, P n := by
+  Since P 1 ∨ P 2 ∨ P 3 ∨ P 4 ∨ P 5 ∨ P 6 ∨ P 7, we consider seven cases.
+  Case P 1 holds.
+    We claim that n = 1 works.
+  Case P 2 holds.
+    We claim that n = 2 works.
+  Case P 3 holds.
+    We claim that n = 3 works.
+  Case P 4 holds.
+    We claim that n = 4 works.
+  Case P 5 holds.
+    We claim that n = 5 works.
+  Case P 6 holds.
+    We claim that n = 6 works.
+  Case P 7 holds.
+    We claim that n = 7 works."
+
+run_cmd do
+  reject "not known to be all" "theorem t (P Q R : Prop) (p : P → R) (q : Q → R) : R := by
+  Since P or Q, we consider two cases.
+  Case P holds.
+    Therefore, R.
+  Case Q holds.
+    Therefore, R." 2 "This step needs a proof that P ∨ Q."
+
 end Distill.Tests.AskingMoves

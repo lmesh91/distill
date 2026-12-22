@@ -694,6 +694,8 @@ private def runConcreteCloser : TacticM String := do
       let hId := mkIdent d.userName
       if ← tryTac `(tactic| rw [$hId:ident]) then return s!"rw [{d.userName}]"
       if ← tryTac `(tactic| rw [← $hId:ident]) then return s!"rw [← {d.userName}]"
+      if ← tryTac `(tactic| (rw [$hId:ident]; assumption)) then
+        return s!"rw [{d.userName}]; assumption"
   throwError "closing tactic failed"
 
 private def clearAdmittedHyps (mvarId : MVarId) : MetaM MVarId := do

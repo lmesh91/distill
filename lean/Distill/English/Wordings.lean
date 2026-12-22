@@ -115,9 +115,21 @@ scoped wording Move.contrapose "We use proof by (contraposition|contrapositive)"
 
 /-! ## Cases -/
 
-scoped wording Move.cases "We consider two cases"
-scoped wording (priority := high) Move.cases "(Since|Because|As) {claim}, we consider {count} cases"
-scoped wording Move.case "Case {claim}"
+scoped wording Move.cases "We ~ (consider|have) {count} cases"
+scoped wording Move.cases "There are {count} cases [to consider]"
+scoped wording Move.cases "We ~ (argue|proceed|split) by cases"
+scoped wording Move.cases "We ~ (consider|check) the possible cases"
+scoped wording (priority := high) Move.cases
+  "(Since|Because|As) {claim}, (we ~ (consider|have)|there are) ({count}|the possible) cases"
+scoped wording (priority := high) Move.cases "Either {claim}"
+scoped wording Move.cases
+  "We ~ (consider|check) (the|{count}) [possible] cases [(of|for)] {about}"
+scoped wording Move.cases "We ~ (argue|proceed|split) by cases on {about}"
+scoped wording Move.cases
+  "We ~ (consider|check) the cases !(of|for) {facts} [(separately|in turn)]"
+scoped wording Move.cases
+  "We ~ (consider|split into) [{count}] cases, [according to] whether {claim}"
+scoped wording Move.case "[In] [the] Case [({number} :)] [where] {claim}"
 scoped wording Move.case "Case {facts} hold"
 scoped wording (priority := high) Move.case "Case {facts} [hold] for some {objects}"
 

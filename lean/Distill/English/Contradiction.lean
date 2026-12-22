@@ -45,7 +45,7 @@ private def suppose : AskingElab := fun ref move _ steps => do
 /-! ## Reaching a contradiction -/
 
 /-- What is known, and the parts of it when it says "P and Q", with proofs and the Lean for them. -/
-private def knownParts : MetaM (Array (Expr × Expr × String)) := do
+private partial def knownParts : MetaM (Array (Expr × Expr × String)) := do
   let mut parts := #[]
   for d in ← getLCtx do
     if !d.isImplementationDetail && (← isProp d.type) then

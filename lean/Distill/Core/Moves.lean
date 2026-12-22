@@ -59,8 +59,9 @@ inductive Move (φ ρ : Type) where
   /-- The steps inside this one show `goal`. -/
   | prove (goal : φ) (reason : ρ)
   | split (parts : Array φ) (into : Parts) (reason : ρ)
-  /-- Consider the cases of `disjunction`, or whether some proposition holds. -/
-  | cases (disjunction : Option φ) (count : Nat)
+  /-- Consider the cases of `about`: a disjunction, another fact that can hold for different reasons,
+  or an object of an inductive type. Without it, the cases are whether something holds. -/
+  | cases (about : Option φ) (count : Option Nat)
   /-- The case that gives `facts`, about `objects`. -/
   | case (facts : Array φ) (objects : Array Name)
   /-- An existence statement gives `objects` with these `facts`. It is one of `sources`, or follows
@@ -235,11 +236,12 @@ def Move.say : Move Formula Reason → MetaM Phrase
     let numbered := ps.zipIdx.map fun (p, i) => (s!"({i + 1}) " : Phrase) ++ p
     let slots := [("by", r.before), ("parts", listPhrases ps), ("numbered", listPhrases numbered)]
     return { text := (Core.say shown slots).text, source }
-  | .cases disjunction count => do
-    let some words := caseCountWord? count | return ""
-    let some d := disjunction | return Core.say "We consider {n} cases." [("n", words)]
-    return Core.say "Since {disjunction}, we consider {n} cases."
-      [("disjunction", ← d.phrase), ("n", words)]
+  | .cases about count => do
+    let count := count.elim "the possible cases" fun n => s!"{caseCountWord n} cases"
+    let some about := about | return Core.say "We consider {cases}." [("cases", count)]
+    let slots := [("about", ← about.phrase), ("cases", (count : Phrase))]
+    if ← isProp about.expr then return Core.say "Since {about}, we consider {cases}." slots
+    return Core.say "We consider {cases} for {about}." slots
   | .case facts objects => do
     let objects := listPhrases <| objects.toList.map fun x =>
       { text := #[.math (toString x)], source := toString x }

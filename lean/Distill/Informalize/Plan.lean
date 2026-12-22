@@ -537,7 +537,7 @@ private partial def planExprProof (env : Environment) (declName : Name) (span : 
         (children := kids) (admittedDeps := leafDeps) (isAdmitted := kids.any (·.isAdmitted))
     let disjunction ← Formula.of (mkApp2 (mkConst ``Or) aTy bTy)
     return #[
-      mkLeanStep startIdx (.move (.cases disjunction 2)) span term (admittedDeps := leafDeps),
+      mkLeanStep startIdx (.move (.cases disjunction (some 2))) span term (admittedDeps := leafDeps),
       ← planBranch aTy fL (startIdx + 1), ← planBranch bTy fR (startIdx + 2)]
   if isUnsupportedTerm env proofTerm || isReflProof proofTerm then
     return #[mkLeanStep startIdx (.opaque true goal) span term (admittedDeps := leafDeps)]
@@ -655,7 +655,7 @@ private partial def planStep (declName : Name) (step : ExtractedStep) : IO (Arra
           return (← Formula.of (mkApp2 (mkConst ``Or) aTy bTy), ← Formula.of aTy, ← Formula.of bTy)
         if branches.all (·.gives.facts.isEmpty) then
           branches := branches.zipWith (fun br f => { br with gives.facts := #[f] }) #[a, b]
-        return #[mkStep (.move (.cases disjunction branches.size)) (branches := branches)]
+        return #[mkStep (.move (.cases disjunction (some branches.size))) (branches := branches)]
     return #[mkStep (.opaque false target?) (branches := branches)]
   -- Goal closed (`exact` / term proof)
   if step.goalsAfter.length < step.goalsBefore.length || step.goalsAfter.isEmpty then

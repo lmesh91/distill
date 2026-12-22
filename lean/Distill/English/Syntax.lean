@@ -134,7 +134,7 @@ private def distillTermStopWords : Array String := #[
   "indeed", "likewise", "similarly", "symmetrically", "moreover", "furthermore",
   "however", "plainly", "simply", "naturally", "trivially", "automatically",
   "unconditionally", "precisely", "equivalently", "easily", "readily", "always",
-  "be", "such", "that", "work", "works"
+  "be", "such", "that", "work", "works", "separately"
 ]
 
 /-- Find the byte position of the first sentence-ending `.` (followed by whitespace or EOF)
