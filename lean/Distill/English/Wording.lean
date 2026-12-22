@@ -50,7 +50,7 @@ syntax (name := Slot.object) ident : distill_slot
 syntax (name := Slot.objects) distill_var_list : distill_slot
 /-- Some terms: "x and y" or "(x, y)". -/
 syntax (name := Slot.terms)
-  (atomic("(" sepBy1(term, ", ") ")") <|> sepBy1(term, " and ")) : distill_slot
+  (atomic("(" sepBy1(term, ", ") ")") <|> sepBy1(distillTerm, " and ")) : distill_slot
 /-- A word that says that the values are what the goal asks for. -/
 syntax (name := Slot.works) (&"works" <|> &"work") : distill_slot
 /-- The type of an object. -/
@@ -214,6 +214,7 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
   | ``Move.inductionCase =>
     return .inductionCase (slots.contains `inductive) (slots.contains `closes)
   | ``Move.supposeFor => return .supposeFor (← slot `object)
+  | ``Move.wlog => return .wlog (← slot `claim)
   | ``Move.done => return .done
   | ``Move.omit => return .omit
   | _ => none

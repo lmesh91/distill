@@ -252,4 +252,20 @@ run_cmd do
   reject "on what" "theorem t (m n : Nat) : m + n = n + m := by
   We proceed by induction." 2 "Say what the induction is on"
 
+/-! ## Without loss of generality -/
+
+run_cmd do
+  let theorem_ := "theorem t {α : Type} (R S : α → α → Prop) (a b : α) (total : ∀ x y, ¬R x y → R y x) (symm : ∀ x y, S x y → S y x) (h : ∀ x y, R x y → S x y) : S a b := by
+"
+  accept "shown below" (theorem_ ++ "  Without loss of generality, suppose that R a b.
+    Then R b a.
+    Applying this claim to b and a gives S b a.
+    Hence S a b.
+  Therefore, S a b.") ["suffices", "intro a b"]
+  reject "not shown" (theorem_ ++ "  We may assume, without loss of generality, that R a b.
+  Therefore, S a b.") 2 "This step needs a proof that S a b, given that"
+  reject "about nothing" "theorem t (P Q : Prop) (h : Q) : Q := by
+  Without loss of generality, suppose that P.
+  Therefore, Q." 2 "This is not about any object"
+
 end Distill.Tests.AskingMoves

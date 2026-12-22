@@ -133,6 +133,13 @@ scoped wording Move.case "[In] [the] Case [({number} :)] [where] {claim}"
 scoped wording Move.case "Case {facts} hold"
 scoped wording (priority := high) Move.case "Case {facts} [hold] for some {objects}"
 
+/-! ## Without loss of generality -/
+
+scoped wording Move.wlog
+  "(Without loss of generality|WLOG) [,] [we (may|can)] (suppose|assume) [that] {claim}"
+scoped wording Move.wlog
+  "We (may|can) (suppose|assume) [,] without loss of generality [,] that {claim}"
+
 /-! ## Induction -/
 
 scoped wording Move.induct

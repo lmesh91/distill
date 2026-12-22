@@ -180,21 +180,22 @@ end IndRT
   if nngLeanMsgs.hasErrors then
     let errs := String.intercalate "\n  " (← liftIO <| nngLeanMsgs.toList.filter (·.severity == .error) |>.mapM (·.toString))
     throwError "[IndLeanRT] Generated Lean view for NNG induction proofs failed to compile!\n--- Generated Lean ---\n{nngLean}\n--- Errors ---\n  {errs}"
-  -- Boundary test: English induction & rewriting are outside the supported set and produce clear parse errors with suggestions
+  -- Boundary test: English induction is read, and a sentence that is not reports a parse error with suggestions
   let indBoundarySrc := "
 namespace IndBoundary
 open Distill.English
 distill inductive bnat where | zero : bnat | succ (n : bnat) : bnat
 theorem b_ind (n : bnat) : n = n := by
   By induction on n.
-  Base case: This holds by reflexivity.
-  Inductive step: Rewriting by bnat.
+  Base case: This is true by definition.
+  Inductive step: Rewriting with bnat twice.
 end IndBoundary
 "
   let (_, indBndMsgs) ← liftIO <| elabWithEnv env indBoundarySrc "IndBoundary.lean"
   let indBndErrs ← liftIO <| indBndMsgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
-  if !indBndErrs.any (fun e => (e.splitOn "parse error").length > 1 && (e.splitOn "closest supported forms").length > 1) then
-    throwError "[IndBoundary] Expected parse error with suggestions for removed induction/rewriting, got: {indBndErrs}"
+  if indBndErrs.length != 1 || !indBndErrs.all (fun e => (e.splitOn "IndBoundary.lean:8:").length > 1 &&
+      (e.splitOn "parse error").length > 1 && (e.splitOn "closest supported forms").length > 1) then
+    throwError "[IndBoundary] Expected one parse error with suggestions for the last sentence, got: {indBndErrs}"
   IO.println "  [PASS] distill inductive + recursive distill def + custom LaTeX template (#1 \\boxplus #2) + induction/rewrite boundary verified"
   IO.println "ALL SETS ROUND-TRIP & DECLARATION ACCEPTANCE TESTS PASSED"
 

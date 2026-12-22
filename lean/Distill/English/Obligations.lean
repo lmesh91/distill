@@ -73,7 +73,7 @@ private def solve? (claim : Expr) (solver : TacticM α) : TacticM (Option (Expr 
 /-- What the writer still has to show. -/
 private def Obligation.ask (o : Obligation) : MetaM MessageData := do
   let say (e : Expr) := return (← (← Formula.of e).phrase).source
-  let given ← o.given.toList.mapM fun (_, type) => say type
+  let given ← o.given.toList.mapM fun (_, type) => return (← (← Formula.of type true).phrase).source
   let given := if given.isEmpty then "" else s!", given that {" and that ".intercalate given}"
   let needed ← if o.claim.isConstOf ``False then pure "two facts that contradict each other"
     else pure s!"a proof that {← say o.claim}"
@@ -87,8 +87,10 @@ def Obligation.prove (o : Obligation) (ref : Syntax) (steps : Array Syntax) :
   let (pf, evidence) ← onOwnGoal o.statement do
     let (given, g) ← (← getMainGoal).introNP o.given.size
     setGoals [g]
-    given.forM recordLocalLemma
-    g.withContext (meet g)
+    g.withContext do
+      for h in given do
+        if (← h.getType).isForall then recordLocalLemma h
+      meet g
   return (pf, evidence)
 where
   meet (g : MVarId) : TacticM Evidence := do

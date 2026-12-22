@@ -84,6 +84,8 @@ inductive Move (φ ρ : Type) where
   | inductionCase (isStep closes : Bool)
   /-- Suppose that what we show by induction holds for `object`. -/
   | supposeFor (object : φ)
+  /-- Suppose `fact` without loss of generality. That the other case follows is to be shown. -/
+  | wlog (fact : φ)
   /-- Nothing is left to show. -/
   | done
   /-- The proof is left out. -/
@@ -304,6 +306,8 @@ def Move.say : Move Formula Reason → MetaM Phrase
     | true, true => "The inductive step is clear."
   | .supposeFor object => do
     return Core.say "Suppose that the claim holds for {object}." [("object", ← object.phrase)]
+  | .wlog fact => do
+    return Core.say "Without loss of generality, suppose that {fact}." [("fact", ← fact.phrase)]
   | .done => return "We are done."
   | .omit => return { text := #[.text "Proof omitted (gap)."], source := "Proof omitted." }
 

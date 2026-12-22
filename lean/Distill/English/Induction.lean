@@ -73,7 +73,9 @@ private def inductionCase : AskingElab := fun ref move _ steps => do
   let .inductionCase isStep closes := move | throwUnsupportedSyntax
   let goals ← getGoals
   let parts := (← getGoalTracking).inductionGoals.filter (·.2.1 == isStep)
-  let some i := goals.findIdx? fun g => parts.any (·.1 == g)
+  -- In a Lean `induction`, the goal is the case that the sentence is about.
+  let isLean := (← getGoalTracking).inductionGoals.isEmpty && !goals.isEmpty
+  let some i := if isLean then some 0 else goals.findIdx? fun g => parts.any (·.1 == g)
     | throwErrorAt ref s!"There is no {if isStep then "inductive step" else "base case"} left to show."
   if i > 0 then recordLeanTactic s!"rotate_left {i}" .above
   let rest := goals.drop (i + 1) ++ goals.take i
@@ -89,7 +91,17 @@ def elabInductionCaseWithSteps := inductionCase.section
 @[distill_clause Move.supposeFor]
 def elabSupposeFor : ClauseElab := onMove fun ref move _ => do
   let .supposeFor object := move | throwUnsupportedSyntax
-  unless ← nameInductionObject object.getId do
+  if ← nameInductionObject object.getId then return ()
+  -- The goal can also say it: `∀ k, P k → P (k + 1)`.
+  let name := object.getId
+  let g ← getMainGoal
+  let .forallE _ _ (.forallE _ claim _ _) _ := ← g.withContext do whnfR (← g.getType)
+    | throwErrorAt ref "This is not the step of an induction, so say what is supposed."
+  unless claim.hasLooseBVars do
     throwErrorAt ref "This is not the step of an induction, so say what is supposed."
+  let (_, g) ← g.intro name
+  let h ← g.withContext (mkFreshHypName "ih")
+  replaceMainGoal [(← g.intro h).2]
+  recordLeanTactic s!"intro {name} {h}"
 
 end Distill.English

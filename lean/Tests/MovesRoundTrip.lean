@@ -34,6 +34,7 @@ private def describe (show_ : φ → String) : Move φ ρ → String
   | .induct object => s!"induct {object.elim "" show_}"
   | .inductionCase isStep closes => s!"induction case {isStep} {closes}"
   | .supposeFor object => s!"suppose for {show_ object}"
+  | .wlog fact => s!"wlog {show_ fact}"
   | .done => "done"
   | .omit => "omit"
 where list (xs : Array φ) := " | ".intercalate (xs.toList.map show_)
@@ -61,7 +62,7 @@ private def formulasOf : Move Formula Reason → Array Formula
   | .case facts _ => facts
   | .obtain objects facts sources _ | .exist objects facts sources _ => objects ++ facts ++ sources
   | .witness objects values _ => objects ++ values
-  | .suppose fact => #[fact]
+  | .suppose fact | .wlog fact => #[fact]
   | .contradiction facts _ => facts
   | .contrapose goal => goal.toArray
   | .induct object => object.toArray
@@ -95,7 +96,7 @@ private def samples : MetaM (Array (Move Formula Reason)) := do
       .obtain #[x] #[] #[] {}, .exist #[x] #[P] #[] {}, .exist #[x] #[P, Q] #[R] {},
       .witness #[x] #[x] true, .witness #[x] #[x] false, .suppose P, .contradiction #[] {},
       .contradiction #[P] {}, .contrapose none, .contrapose (some P), .induct none,
-      .induct (some x), .supposeFor x, .inductionCase false false, .inductionCase true false,
+      .induct (some x), .supposeFor x, .wlog P, .inductionCase false false, .inductionCase true false,
       .inductionCase false true, .inductionCase true true]
     for facts in [#[], #[P], #[P, Q], #[P, Q, R]] do
       for reason in [{}, subset, ext] do
