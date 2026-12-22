@@ -86,8 +86,8 @@ private def parseBlock (topic objects : String) (lines : Array (Nat × String)) 
     return { block with body := .claim (first.drop 6).toString sentences }
   if first.startsWith "step " then
     if outcomes.any (·.isEmpty) then throw s!"line {line}: a step has a `leaves` line"
-    let outcomes := outcomes.map (·.filter (· != "nothing"))
-    return { block with body := .step (first.drop 5).toString outcomes sentences }
+    let goals := outcomes.map (·.filter (· != "nothing"))
+    return { block with body := .step (first.drop 5).toString goals sentences }
   if first.startsWith "proof " then
     if proof.isEmpty then throw s!"line {line}: a proof has a `by` part"
     return { block with body := .proof (first.drop 6).toString ("\n".intercalate statement.toList) proof }

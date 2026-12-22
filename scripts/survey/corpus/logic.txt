@@ -110,7 +110,7 @@ by
   Then Q.
   This is a contradiction.
 
-proof (h : P → Q) (k : Q → R) : P → R
+proof (P Q R : Prop) (h : P → Q) (k : Q → R) : P → R
 needs claim
 says
   If P implies Q and Q implies R, then P implies R.
@@ -140,7 +140,7 @@ by
   Case Q holds.
     We are done.
 
-proof : P ∧ (Q ∨ R) → P ∧ Q ∨ P ∧ R
+proof (P Q R : Prop) : P ∧ (Q ∨ R) → P ∧ Q ∨ P ∧ R
 needs cases
 says
   Let P, Q, and R be propositions. If P and either Q or R, then either P and Q, or P and R.
