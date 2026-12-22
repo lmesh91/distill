@@ -256,6 +256,12 @@ def Formula.phrase (f : Formula) : MetaM Phrase := do
 /-- How the formula reads as Distill source. Empty if Lean cannot print it. -/
 def Formula.print (f : Formula) : MetaM String := return (← f.phrase).source
 
+/-- The symbol between the two sides of a formula such as `a = b`. -/
+def Formula.symbol? (f : Formula) : MetaM (Option String) :=
+  withMCtx f.mctx <| withLCtx f.lctx #[] do
+    let .node _ _ #[_, .atom _ symbol, _] := (← PrettyPrinter.delab f.expr).raw | return none
+    return some symbol.trimAscii.toString
+
 /-- The formula as a fact that the reader already knows, which can be hovered. -/
 def Formula.asFact (f : Formula) : MetaM Phrase := do
   let said ← f.phrase

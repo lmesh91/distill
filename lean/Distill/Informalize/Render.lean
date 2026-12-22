@@ -473,6 +473,13 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
   -- Formulas are printed where the step was elaborated.
   let ctx := (pstep.primaryStep?.map (·.ctx)).getD ctx
   let source ← ctx.runMetaM {} pstep.source.print
+  let traced ← pstep.trace.mapIdxM fun i m => do
+    let phrase ← ctx.runMetaM {} m.say
+    return {
+      id := makeDocumentId (toString declName) (path ++ [98, i]), kind := .detail, text := phrase.text
+      anchorHash := computeAnchorHash StepKind.detail.toWire phrase.source goalFp
+      leanSpans := pstep.spans, nestingDepth := path.length, origin := .generated, folded := true
+      englishSource? := some phrase.source : InteractiveStep }
   let mkStep (kind : StepKind) (phrase : Phrase) (leanSource? : Option String := some source)
       (englishSource? : Option String := some phrase.source)
       (sourceMode : StepSourceMode := .lean)
@@ -484,7 +491,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     leanSpans := pstep.spans, originRelation, nodeIds, nestingDepth := pathPrefix.length
     tactic? := some tactic
     sourceMode, origin := pstep.origin, folded := pstep.folded, englishSource?, leanSource?
-    children, hasExpansion := !children.isEmpty, verifiedGivenAdmitted := pstep.admittedDeps
+    children := children ++ traced, hasExpansion := !(children ++ traced).isEmpty, verifiedGivenAdmitted := pstep.admittedDeps
     admitted := pstep.isAdmitted || children.any (·.admitted)
   }
   match pstep.action with
@@ -548,6 +555,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     | .split .. | .cases .. => return mkStep .split phrase
     | .case .. => return mkStep .branch phrase (originRelation := "1:N") (nodeIds := #[pstep.idx])
     | .reduce .. => return mkStep .unfold phrase (children := #[])
+    | .calculate .. => return mkStep .close phrase
     | .apply .. => return mkStep .«have» phrase
     | .done => return mkStep .close phrase (children := #[])
     | .claim claims _ _ _ closes =>

@@ -31,7 +31,7 @@ proof_method (cite_only) (priority := 900) (explains := of_decide_eq_true) "comp
 
 proof_method (cite_only) "associativity and commutativity" := ac_rfl
 
-proof_method (cite_only) "simplification" :=
+proof_method (cite_only) (explains := of_eq_true) "simplification" :=
   simp | simp [facts] | simpa using facts | simp at facts | simp_all
 
 /-- Lean's general search. It combines cases, equalities and arithmetic, so it has no better name. -/

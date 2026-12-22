@@ -48,6 +48,14 @@ inductive Parts where
   | extensional
   deriving Inhabited, BEq
 
+/-- A link of a calculation: `claim` is `a = right`, where `a` is what the last link ended with. -/
+structure Link (φ ρ : Type) where
+  claim : φ
+  right : φ
+  facts : Array φ
+  reason : ρ
+  deriving Inhabited
+
 /-- One step of a proof. `φ` is the type of its formulas, and `ρ` the type of its reasons. -/
 inductive Move (φ ρ : Type) where
   | introduce (items : Array (Intro φ))
@@ -68,6 +76,8 @@ inductive Move (φ ρ : Type) where
   | done
   /-- The proof is left out. -/
   | omit
+  /-- "a = b (since …) = c (by …)", or the same with other relations. Not all of it, if it is long. -/
+  | calculate (start : φ) (links : Array (Link φ ρ)) (isWhole : Bool)
   deriving Inhabited
 
 /-! ## Reasons -/
@@ -134,8 +144,10 @@ private def Reason.say (r : Reason) : MetaM SaidReason := do
   if let some m := r.method? then
     return { after := s!" by {m.name}", before := s!"By {m.name}, ", names := m.name }
   let some d := r.definition? | return {}
+  let name ← definitionPhrase d.declName s!"definition of {d.phrase}"
   return {
-    after := " by the " ++ (← definitionPhrase d.declName s!"definition of {d.phrase}")
+    names := "the " ++ name
+    after := " by the " ++ name
     before := "By the definition of " ++ (← definitionPhrase d.declName d.phrase) ++ ", " }
 
 /-! ## Moves in words -/
@@ -244,5 +256,23 @@ def Move.say : Move Formula Reason → MetaM Phrase
       [("facts", ← listFormulas facts Formula.asFact), ("verb", verb), ("objects", objects)]
   | .done => return "We are done."
   | .omit => return { text := #[.text "Proof omitted (gap)."], source := "Proof omitted." }
+  | .calculate start links isWhole => do
+    let mut chain ← start.phrase
+    for link in links do
+      let some symbol := ← link.claim.symbol? | return {}
+      chain := chain ++ " " ++ mathPhrase symbol ++ " " ++ (← link.right.phrase)
+      let facts ← listFormulas link.facts Formula.asFact
+      let r ← link.reason.say
+      let slots := [("facts", facts), ("by", r.names), ("definition", r.after)]
+      if link.facts.any link.claim.same then
+        chain := chain ++ " (by assumption)"
+        continue
+      chain := chain ++ match link.facts.isEmpty, r.names.source.isEmpty with
+        | true, true => ""
+        | false, true => Core.say " (since {facts})" slots
+        | true, false => Core.say " (by {by})" slots
+        | false, false => Core.say " (by {by}, since {facts})" slots
+    return Core.say (if isWhole then "We have {chain}."
+      else "We have {chain}, and so on. The rest of this calculation is not shown.") [("chain", chain)]
 
 end Distill.Core
