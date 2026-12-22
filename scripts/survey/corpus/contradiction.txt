@@ -1,0 +1,54 @@
+topic contradiction: Proofs by contradiction
+with (a b n : ℤ)
+
+step ⊢ ¬∃ m : ℤ, ∀ k : ℤ, k ≤ m
+leaves (m : ℤ) (h : ∀ k : ℤ, k ≤ m) ⊢ False
+needs contradiction, obtain
+- Suppose that there is an integer m with k ≤ m for every integer k.
+- Suppose, for contradiction, that there exists an integer m such that k ≤ m for all k.
+- Assume there is such an integer m.
+
+step (h : a < b) (k : b < a) ⊢ False
+leaves nothing
+needs arithmetic, contradiction
+- This is impossible.
+- Then a < a, which is absurd.
+- But we cannot have both a < b and b < a.
+- These two inequalities contradict each other.
+
+proof : ¬∃ m : ℤ, ∀ k : ℤ, k ≤ m
+needs contradiction, obtain, arithmetic
+says
+  There is no largest integer.
+by
+  Suppose for contradiction that there is a largest integer m.
+  Then m + 1 is an integer, so m + 1 ≤ m.
+  This is a contradiction.
+
+proof : ¬∃ a b : ℤ, 2 * a + 4 * b = 1
+needs contradiction, obtain, arithmetic
+says
+  There are no integers a and b such that 2 * a + 4 * b = 1.
+by
+  Suppose that there are integers a and b with 2 * a + 4 * b = 1.
+  The left side equals 2 * (a + 2 * b), which is even.
+  But 1 is odd, a contradiction.
+
+proof (n : ℤ) (h : Even n) : ¬Odd n
+needs contradiction, obtain, arithmetic
+says
+  No integer n is both even and odd.
+by
+  Assume, for the sake of contradiction, that n is odd.
+  Then n = 2 * k for some integer k, and n = 2 * m + 1 for some integer m.
+  So 2 * k = 2 * m + 1, which is impossible.
+
+proof (A B : Set α) (h : Disjoint A B) (x : α) (k : x ∈ A) : x ∉ B
+needs contradiction, definition
+says
+  Suppose that A and B are disjoint and x ∈ A. Then x ∉ B.
+by
+  Suppose x ∈ B.
+  Then x ∈ A ∩ B.
+  But A ∩ B = ∅ since A and B are disjoint.
+  This is a contradiction.

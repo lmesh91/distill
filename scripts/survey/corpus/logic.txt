@@ -1,0 +1,156 @@
+topic logic: Statements, connectives and quantifiers
+with (P Q R : Prop)
+
+claim P → Q
+needs conditional
+- If P, then Q.
+- If P then Q.
+- P implies Q.
+- Q if P.
+- Q whenever P.
+- P only if Q.
+- P is a sufficient condition for Q.
+- Q is necessary for P.
+- Whenever P, Q.
+- Q, provided that P.
+- Suppose P; then Q.
+
+claim P ↔ Q
+needs biconditional
+- P if and only if Q.
+- P ↔ Q.
+- P is equivalent to Q.
+- P is necessary and sufficient for Q.
+- P exactly when Q.
+- If P then Q, and conversely.
+- P iff Q.
+
+claim P ∧ Q
+needs connectives
+- P and Q.
+- Both P and Q.
+- P and Q both hold.
+- P, but also Q.
+
+claim P ∨ Q
+needs connectives
+- P or Q.
+- Either P or Q.
+- Either P or Q holds.
+- At least one of P and Q is true.
+
+claim ¬P
+needs negation
+- P is false.
+- It is not the case that P.
+- P does not hold.
+- Not P.
+- It is false that P.
+
+claim ¬(P ∧ Q)
+needs negation
+- P and Q are not both true.
+- It is not true that P and Q.
+- P and Q cannot both hold.
+
+claim P ∧ Q → R
+needs connectives
+- If P and Q, then R.
+- If both P and Q hold, then R.
+- P and Q together imply R.
+
+claim P → Q ∨ R
+needs connectives
+- If P, then Q or R.
+- If P, then either Q or R.
+
+claim ∀ x : ℤ, x < x + 1
+needs quantifiers
+- For every integer x, x < x + 1.
+- For all integers x, x < x + 1.
+- For any integer x, we have x < x + 1.
+- For each x ∈ ℤ, x < x + 1.
+- Every integer x satisfies x < x + 1.
+- x < x + 1 for every integer x.
+- For all x in ℤ, x < x + 1.
+
+claim ∃ x : ℤ, x + x = 6
+needs quantifiers
+- There exists an integer x such that x + x = 6.
+- There is an integer x with x + x = 6.
+- There is an integer x for which x + x = 6.
+- For some integer x, x + x = 6.
+- x + x = 6 for some integer x.
+- We can find an integer x such that x + x = 6.
+
+claim ∀ x : ℤ, ∃ y : ℤ, x + y = 0
+needs quantifiers
+- For every integer x, there exists an integer y such that x + y = 0.
+- For every integer x there is an integer y with x + y = 0.
+- Every integer x has an integer y with x + y = 0.
+- Given any integer x, there is an integer y such that x + y = 0.
+
+claim ¬∃ x : ℤ, x * x = 2
+needs quantifiers
+- There is no integer x such that x * x = 2.
+- There does not exist an integer x with x * x = 2.
+- No integer x satisfies x * x = 2.
+
+claim ∃ x : ℤ, x = 3 ∧ ∀ y : ℤ, y = 3 → y = x
+needs quantifiers
+- There is a unique integer equal to 3.
+- There exists exactly one integer x such that x = 3.
+
+proof (h : P → Q) (k : ¬Q) : ¬P
+needs contradiction
+says
+  Suppose that P implies Q and that Q is false. Then P is false.
+by
+  Suppose P.
+  Then Q.
+  This is a contradiction.
+
+proof (h : P → Q) (k : Q → R) : P → R
+needs claim
+says
+  If P implies Q and Q implies R, then P implies R.
+by
+  Suppose P. Then Q. Hence R.
+
+proof : ¬(P ∨ Q) ↔ ¬P ∧ ¬Q
+needs both directions, contradiction
+says
+  Let P and Q be propositions. Then ¬(P ∨ Q) ↔ ¬P ∧ ¬Q.
+by
+  We prove both directions.
+  First, suppose that P ∨ Q is false.
+  If P were true, then P ∨ Q would be true, which is impossible. So P is false.
+  In the same way, Q is false.
+  Conversely, suppose that P and Q are both false.
+  If P ∨ Q, then P or Q holds, and both are impossible.
+
+proof (h : P ∨ Q) (k : ¬P) : Q
+needs cases, contradiction
+says
+  Suppose that P ∨ Q and ¬P. Then Q.
+by
+  Since P ∨ Q, we consider two cases.
+  Case P holds.
+    This contradicts ¬P.
+  Case Q holds.
+    We are done.
+
+proof : P ∧ (Q ∨ R) → P ∧ Q ∨ P ∧ R
+needs cases
+says
+  Let P, Q, and R be propositions. If P and either Q or R, then either P and Q, or P and R.
+by
+  Suppose P ∧ (Q ∨ R).
+  Then P, and Q ∨ R.
+  Since Q ∨ R, we consider two cases.
+  Case Q holds.
+    Then P ∧ Q.
+    Hence P ∧ Q ∨ P ∧ R.
+  Case R holds.
+    Then P ∧ R.
+    Hence P ∧ Q ∨ P ∧ R.

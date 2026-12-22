@@ -1,0 +1,64 @@
+topic iff: If-and-only-if proofs, existence and uniqueness
+with (A B : Set α) (n : ℤ)
+
+claim A ⊆ B ↔ A ∩ B = A
+needs biconditional
+- A ⊆ B if and only if A ∩ B = A.
+- A ⊆ B ↔ A ∩ B = A.
+- A is a subset of B if and only if A ∩ B = A.
+- A ⊆ B is equivalent to A ∩ B = A.
+
+step ⊢ A ⊆ B ↔ A ∩ B = A
+leaves (h : A ⊆ B) ⊢ A ∩ B = A
+leaves ⊢ A ∩ B = A → A ⊆ B
+or
+leaves (h : A ⊆ B) ⊢ A ∩ B = A
+needs both directions
+- First, suppose that A ⊆ B.
+- For the forward direction, suppose A ⊆ B.
+- (⇒) Suppose A ⊆ B.
+- Suppose first that A ⊆ B.
+
+step ⊢ A ∩ B = A → A ⊆ B
+leaves (h : A ∩ B = A) ⊢ A ⊆ B
+needs both directions
+- Conversely, suppose A ∩ B = A.
+- Conversely, suppose that A ∩ B = A.
+- For the converse, assume A ∩ B = A.
+- Now suppose A ∩ B = A.
+- (⇐) Suppose A ∩ B = A.
+- Next, assume that A ∩ B = A.
+
+proof (A B : Set α) : A ⊆ B ↔ A ∩ B = A
+needs both directions, both inclusions
+says
+  Let A and B be sets. Then A ⊆ B if and only if A ∩ B = A.
+by
+  First, suppose that A ⊆ B. We show that A ∩ B = A.
+  Clearly A ∩ B ⊆ A. If x ∈ A, then x ∈ B, so x ∈ A ∩ B. Hence A ⊆ A ∩ B.
+  Conversely, suppose that A ∩ B = A. Let x ∈ A. Then x ∈ A ∩ B, so x ∈ B.
+
+proof (A B : Set α) (x : α) : x ∈ A ∩ B ↔ x ∈ B ∩ A
+needs both directions
+says
+  Let A and B be sets. Then x ∈ A ∩ B if and only if x ∈ B ∩ A.
+by
+  We show both directions.
+  · Suppose x ∈ A ∩ B. Then x ∈ B ∩ A.
+  · Suppose x ∈ B ∩ A. Then x ∈ A ∩ B.
+
+proof (a : ℤ) : Even a ↔ Even (a + 2)
+needs both directions, obtain, arithmetic, witness
+says
+  An integer a is even if and only if a + 2 is even.
+by
+  (⇒) Suppose a is even, say a = 2 * k. Then a + 2 = 2 * (k + 1), so a + 2 is even.
+  (⇐) Suppose a + 2 is even, say a + 2 = 2 * k. Then a = 2 * (k - 1), so a is even.
+
+proof : ∃ x : ℤ, x + 4 = 1 ∧ ∀ y : ℤ, y + 4 = 1 → y = x
+needs witness, uniqueness, arithmetic
+says
+  There is a unique integer x such that x + 4 = 1.
+by
+  Take x = -3. Then x + 4 = 1.
+  For uniqueness, suppose that y + 4 = 1. Then y = -3.

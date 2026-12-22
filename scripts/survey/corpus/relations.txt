@@ -1,0 +1,75 @@
+topic relations: Relations and equivalence relations
+with (R : α → α → Prop) (x y z : α)
+
+claim Reflexive R
+needs adjective
+- R is reflexive.
+- The relation R is reflexive.
+- R is a reflexive relation.
+- R x x for every x.
+
+claim Symmetric R ∧ Transitive R
+needs adjective
+- R is symmetric and transitive.
+- R is both symmetric and transitive.
+- R is a symmetric and transitive relation.
+
+claim Equivalence R
+needs noun
+- R is an equivalence relation.
+- The relation R is an equivalence relation.
+
+claim ¬Symmetric R
+needs adjective, negation
+- R is not symmetric.
+- The relation R fails to be symmetric.
+
+step (h : Symmetric R) (k : R x y) ⊢ R y x ∧ R x y
+leaves (h' : R y x) ⊢ R y x ∧ R x y
+needs definition, adjective
+- Since R is symmetric, R y x.
+- By symmetry, R y x.
+- Because R is symmetric and R x y, we have R y x.
+- As R is symmetric, it follows that R y x.
+
+step (h : Transitive R) (k : R x y) (l : R y z) ⊢ R x z
+leaves nothing
+needs definition, adjective
+- By transitivity, R x z.
+- Since R is transitive, R x z.
+- Since R x y and R y z, transitivity gives R x z.
+
+proof (R : α → α → Prop) (h : Symmetric R) (k : Transitive R) (x y : α) (hxy : R x y) : R x x
+needs definition, adjective
+says
+  Let R be a symmetric and transitive relation. If R x y, then R x x.
+by
+  Since R is symmetric, R y x.
+  Since R x y and R y x, we have R x x by transitivity.
+
+proof (n : ℤ) : Reflexive (Congruent n)
+needs definition, witness, arithmetic
+says
+  Let n be an integer. Congruence modulo n is reflexive.
+by
+  Let a be an integer.
+  Then a - a = 0, and n divides 0.
+  Hence a ≡ a (mod n).
+
+proof (n : ℤ) : Symmetric (Congruent n)
+needs definition, obtain, arithmetic
+says
+  Let n be an integer. If a ≡ b (mod n), then b ≡ a (mod n).
+by
+  Suppose that a ≡ b (mod n). Then a - b = n * k for some integer k.
+  So b - a = n * (-k).
+  Therefore n ∣ b - a, that is, b ≡ a (mod n).
+
+proof (R S : α → α → Prop) (h : Reflexive R) (k : Reflexive S) : Reflexive (fun x y => R x y ∧ S x y)
+needs definition, adjective
+says
+  Suppose that R and S are reflexive relations on a set. Then their intersection is reflexive.
+by
+  Let x be arbitrary.
+  Since R is reflexive, R x x. Since S is reflexive, S x x.
+  So R x x and S x x.
