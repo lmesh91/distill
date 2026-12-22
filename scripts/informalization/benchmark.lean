@@ -205,6 +205,7 @@ unsafe def main (args : List String) : IO UInt32 := do
   let bigEnv ← IO.FS.withTempDir fun dir => do
     writeModule libraryEnv (dir / "BenchmarkLibrary.olean")
     searchPathRef.modify (dir :: ·)
+    enableInitializersExecution
     importModules (imports.push { module := `BenchmarkLibrary }) {} (loadExts := true)
   let mut libraryChecks := #[#[], #[]]
   let mut libraryTranslations := #[#[], #[]]

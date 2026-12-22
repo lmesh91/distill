@@ -56,6 +56,17 @@ def sanitizeLCtx (lctx : LocalContext) : MetaM LocalContext := do
       out := out.setUserName d.fvarId (Name.mkSimple cand)
   return out
 
+/-- What decides how `e` is printed. Two formulas that differ only in the identity of their
+variables, such as `x ∈ A` before and after `A` is introduced again, have the same key. -/
+private def formulaKey (lctx : LocalContext) (e : Expr) : Expr × Array (Name × Expr) :=
+  let decls := (relevantLCtx lctx e).decls.toArray.filterMap id
+  let index : Std.HashMap FVarId Nat :=
+    decls.zipIdx.foldl (init := {}) fun m (d, i) => m.insert d.fvarId i
+  let anonymize (e : Expr) : Expr := if !e.hasFVar then e else e.replace fun
+    | .fvar id => index[id]?.map fun i => .fvar ⟨.num `_distill_key i⟩
+    | _ => none
+  (anonymize e, decls.map fun d => (d.userName, anonymize d.type))
+
 /-- Pretty-print an `Expr` without universe, explicit-arg, or hygienic `✝` noise. -/
 def ppExprClean (e : Expr) : MetaM String := do
   let e ← instantiateMVars e
@@ -74,7 +85,7 @@ def ppExprClean (e : Expr) : MetaM String := do
           return .continue)
         return (← ppExpr e).pretty
   if rename || e.hasExprMVar then print
-  else cached (·.formulas) (e, vars.map fun id => ((lctx.find? id).map (·.userName)).getD .anonymous) print
+  else cached (·.formulas) (formulaKey lctx e) print
 
 /-- Normalize a binder `Name` into a clean display name, inventing `h1`/`x` for anonymous or
 hygienic names. -/

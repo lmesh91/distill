@@ -13,9 +13,9 @@ namespace Distill.Core
 open Lean Elab
 
 structure RenderCache where
-  /-- Printed formulas of one command, with the names their variables had. Another command can
-  reuse an `FVarId`, so each command starts empty. -/
-  formulas : IO.Ref (Std.HashMap (Expr × Array Name) String)
+  /-- Printed formulas of one command, with the names and types of their variables. The next command
+  can have other notation, so each command starts empty. -/
+  formulas : IO.Ref (Std.HashMap (Expr × Array (Name × Expr)) String)
   /-- Explanations of imported definitions, with or without their signature. They are the same
   throughout a document. -/
   constants : IO.Ref (Std.HashMap (Name × Bool) AtomInfo)
