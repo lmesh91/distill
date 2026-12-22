@@ -265,10 +265,10 @@ def introMemCore (xId : Ident) (setTerm : TSyntax `term) : TacticM Unit := do
         m!"is not a universal statement or subset inclusion"
       )
     if !target.isForall && !target.isAppOfArity ``Eq 3 then
-      if let some { phrase, declName, .. } ← resolveOverload? target then
-        let whnfStr ← try formatPropEnglish targetWhnf catch _ => pure ""
-        let msg := s!"By the definition of {phrase}, it suffices to show that {whnfStr}."
-        recordImplicitDetail .unfold msg s!"dsimp [{declName}]"
+      if let some concept ← resolveOverload? target then
+        let goal ← Formula.of targetWhnf (inWords := true)
+        let unfolded : Move Formula Reason := .reduce goal { definition? := concept }
+        recordImplicitDetail .unfold (← unfolded.say).oneLine s!"dsimp [{concept.declName}]"
     let (_, g1) ← g.intro xId.getId
     g1.withContext do
       let t1 ← g1.getType
@@ -614,7 +614,8 @@ private def introduceFact (propStx : Syntax) : TacticM Unit := do
       let subgoals ← gNow.cases fv #[{ explicit := true, varNames := [xId.getId, hNm] }]
       replaceMainGoal (subgoals.toList.map (·.mvarId))
       recordLeanTactic s!"have ⟨{xId.getId}, {hNm}⟩ := {d.userName}"
-      let msg := s!"Unpack existential witness {xId.getId} from assumption."
+      let msg := say "Unpack existential witness {x} from assumption."
+        [("x", mathPhrase (toString xId.getId))]
       recordImplicitDetail .unpack msg s!"have ⟨{xId.getId}, {hNm}⟩ := {d.userName}"
       return true
     if !(← match introducedFv? with | some fv => unpackFVar fv | none => pure false) then
@@ -840,13 +841,15 @@ private def tryElabLocalLemma (mainClause : Syntax) (linkedPairs : Array Syntax)
     recordLeanTactic s!"have {hypName} : {tyStr} := {pfStr}"
     let rawSub := (linkedPairs[0]![1].reprint.getD "").trimAscii.toString
     if !rawSub.isEmpty then
-      recordImplicitDetail .lemma s!"Prove the helper claim {tyStr}."
+      let claim ← g.withContext do (← Formula.of claimType).phrase
+      recordImplicitDetail .lemma (say "Prove the helper claim {claim}." [("claim", claim.oneLine)])
         s!"have {hypName} : {tyStr} := {pfStr}" (depth := 0)
       for pair in linkedPairs do
         if pair.getNumArgs >= 2 then
           let subStr := (pair[1].reprint.getD "").trimAscii.toString
           if !subStr.isEmpty then
-            recordImplicitDetail .substep s!"{subStr}." s!"-- {subStr}" (depth := 1)
+            let said := { text := markFormulas (← getEnv) (← getFileMap).source pair[1], source := subStr }
+            recordImplicitDetail .substep (said ++ ".") s!"-- {subStr}" (depth := 1)
     return true
   catch e => restoreState savedOuter; throw e
 

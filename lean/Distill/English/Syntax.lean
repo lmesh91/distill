@@ -32,6 +32,7 @@ declare_syntax_cat distill_fact_list (behavior := both)
 declare_syntax_cat distill_prop (behavior := both)
 declare_syntax_cat distill_reason
 declare_syntax_cat distill_stmt_line
+declare_syntax_cat distill_claim_line
 declare_syntax_cat distill_notation_clause (behavior := both)
 declare_syntax_cat distill_def_body
 declare_syntax_cat distill_field_decl
@@ -414,16 +415,16 @@ scoped syntax (name := dflSingle) (priority := low) distillTerm (" holds")? : di
 
 -- Propositions
 scoped syntax (name := dpIf)
-  "if " distill_prop ((", " ("then ")?) <|> "then ") distill_prop : distill_prop
+  ("if " <|> &"If ") distill_prop ((", " ("then ")?) <|> "then ") distill_prop : distill_prop
 scoped syntax (name := dpForEveryTyped) (priority := high)
-  "for " atomic((&"every " <|> &"all " <|> &"any ") (&"two " <|> &"three ")?
-    ident distill_var_list ", ")
+  ("for " <|> &"For ") atomic((&"every " <|> &"all " <|> &"any ") (&"two " <|> &"three ")?
+    distill_phrase_word distill_var_list ", ")
   distill_prop : distill_prop
 scoped syntax (name := dpForEvery) (priority := high)
-  "for " atomic((&"every " <|> &"all " <|> &"any ") distill_var_list ", ")
+  ("for " <|> &"For ") atomic((&"every " <|> &"all " <|> &"any ") distill_var_list ", ")
   distill_prop : distill_prop
 scoped syntax (name := dpExists)
-  atomic(&"there " "exists ") (&"an " <|> &"some " <|> &"a ")? (&"element ")? ident
+  atomic((&"there " <|> &"There ") "exists ") (&"an " <|> &"some " <|> &"a ")? (&"element ")? ident
   &"such " &"that " distill_prop : distill_prop
 scoped syntax (name := dpImplies) atomic(distillTerm " implies ") distill_prop : distill_prop
 scoped syntax (name := dpWhenever) atomic(distillTerm " whenever ") distill_prop : distill_prop
@@ -442,11 +443,11 @@ scoped syntax (name := dpBelongs)
 scoped syntax (name := dpNotBelongs)
   atomic(term:max &" does " &"not " &"belong " "to ") term : distill_prop
 scoped syntax (name := dpExistsIn)
-  atomic(&"there " "exists ") (&"an " <|> &"some " <|> &"a ")? (&"element ")?
+  atomic((&"there " <|> &"There ") "exists ") (&"an " <|> &"some " <|> &"a ")? (&"element ")?
   ident (" ∈ " <|> " in ") term
   (&" such " &"that " distill_prop)? : distill_prop
 scoped syntax (name := dpExistsBelongs)
-  atomic(&"there " "exists ") (&"an " <|> &"some " <|> &"a ")?
+  atomic((&"there " <|> &"There ") "exists ") (&"an " <|> &"some " <|> &"a ")?
   &"element " &"belonging " "to " term : distill_prop
 scoped syntax (name := dpAndChain)
   atomic(distillTerm ", " distillTerm ", " "and ") distill_prop : distill_prop
@@ -930,6 +931,8 @@ scoped syntax (name := dsSuppose)
   ("Suppose " <|> "Assume ") (&"that ")? distill_fact_list distillPeriod : distill_stmt_line
 scoped syntax (name := dsThen)
   "Then " distill_prop distillPeriod : distill_stmt_line
+/-- What a theorem says, without "Then": `1 + 1 = 2.` A definition cannot have such a line. -/
+scoped syntax (name := dsClaim) distill_prop distillPeriod : distill_claim_line
 
 scoped syntax (name := dncInfix)
   "notation " str (" with " &"precedence " num)? (" in " &"LaTeX " str)?
@@ -953,11 +956,14 @@ scoped syntax (name := dcdCtor)
   "| " ident bracketedBinder* (" : " term)? distill_notation_clause* : distill_ctor_decl
 
 scoped syntax (name := distillTheoremCmd)
-  "distill " "theorem " englishTitleWord+ distill_stmt_line+ "proof" distillProofBlock : command
+  "distill " "theorem " englishTitleWord+
+  (distill_stmt_line <|> distill_claim_line)+ "proof" distillProofBlock : command
 scoped syntax (name := distillLemmaCmd)
-  "distill " "lemma " englishTitleWord+ distill_stmt_line+ "proof" distillProofBlock : command
+  "distill " "lemma " englishTitleWord+
+  (distill_stmt_line <|> distill_claim_line)+ "proof" distillProofBlock : command
 scoped syntax (name := distillExampleCmd)
-  "distill " "example" distill_stmt_line+ "proof" distillProofBlock : command
+  "distill " "example"
+  (distill_stmt_line <|> distill_claim_line)+ "proof" distillProofBlock : command
 
 scoped syntax (name := distillDefCmd)
   "distill " "def " distill_title_word+ bracketedBinder* distill_stmt_line*

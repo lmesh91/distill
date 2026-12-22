@@ -893,13 +893,13 @@ private partial def groupPlannedSteps (steps : Array PlannedStep) : Array Planne
     i := i + 1
   return out
 
-/-- Count the leading explicit/named binders of a declaration type, stopping before trailing
+/-- Count the leading named and instance binders of a declaration type, stopping before trailing
 non-hypothesis universal quantifiers that belong inside the conclusion. -/
 partial def countExplicitBindersM (e : Expr) (seenProp : Bool := false) : MetaM Nat := do
   match e with
-  | .forallE n d b _ =>
+  | .forallE n d b info =>
     let c := n.eraseMacroScopes
-    if b.hasLooseBVar 0 || (!c.isAnonymous && !n.hasMacroScopes) then
+    if b.hasLooseBVar 0 || info.isInstImplicit || (!c.isAnonymous && !n.hasMacroScopes) then
       let isP ← try isProp d catch _ => pure false
       if !isP && seenProp then return 0
       withLocalDeclD (if c.isAnonymous then `x else c) d fun fv =>

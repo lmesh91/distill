@@ -14,6 +14,60 @@ test('findMathSpans isolates math formulas without swallowing English prose', ()
 	assert.deepEqual(spans, ['C ⊆ A', 'x ∈ C', 'x ∈ A']);
 });
 
+test('findMathSpans never takes a word of the sentence into a formula', () => {
+	const cases: Array<[string, string[]]> = [
+		['for every x, if x ∈ C then x ∈ A and x ∈ B', ['x ∈ C', 'x ∈ A', 'x ∈ B']],
+		['If x = 1 then not y = 2 iff z ≤ 3 or w ≥ 4', ['x = 1', 'y = 2', 'z ≤ 3', 'w ≥ 4']],
+		['there exists x such that ¬P ∧ Q', ['¬P ∧ Q']],
+		['n is ≤ 3 and ∩ is an operation', []],
+		['x ∈ A ∪ if', ['x ∈ A']],
+		['iffy = 1 and forall2 = 3', ['iffy = 1', 'forall2 = 3']]
+	];
+	for (const [text, expected] of cases)
+		assert.deepEqual(
+			findMathSpans(text).map((s) => s.raw),
+			expected
+		);
+});
+
+test('a line that Lean wrote is typeset exactly as Lean marked it', () => {
+	setActiveMathSpans([]);
+	const text = (t: string) => ({ kind: 'text' as const, text: t });
+	const math = (t: string) => ({ kind: 'math' as const, text: t });
+	const parts = [
+		text('It suffices to show that for every '),
+		math('a'),
+		text(', if '),
+		math('P a'),
+		text(' then '),
+		math('Q a → R'),
+		text('.')
+	];
+	const line = '    It suffices to show that for every a, if P a then Q a → R.';
+	assert.deepEqual(
+		getMathSpansForLine(1, line, undefined, parts).map((s) => [s.raw, line.slice(s.from, s.to)]),
+		[
+			['a', 'a'],
+			['P a', 'P a'],
+			['Q a → R', 'Q a → R']
+		]
+	);
+	assert.equal(getMathSpansForLine(1, line, undefined, parts)[0].from, line.indexOf(' a,') + 1);
+	// One line of a longer statement.
+	const statement = [text('Let '), math('A'), text(' be a set. Then '), math('A ⊆ A'), text('.')];
+	assert.deepEqual(
+		getMathSpansForLine(2, '  Then A ⊆ A.', undefined, statement).map((s) => s.raw),
+		['A ⊆ A']
+	);
+	// A formula that is being typed is no longer what Lean said.
+	assert.deepEqual(
+		getMathSpansForLine(1, 'Since x ∈ A', undefined, [text('Since '), math('x ∈ A ∩ B')]).map(
+			(s) => s.raw
+		),
+		['x ∈ A']
+	);
+});
+
 test('findMathSpans handles set-builder notation and escapes braces in unicodeToLatex', () => {
 	const line = '  Let x ∈ {y | y ∈ A}.';
 	const spans = findMathSpans(line).map((s) => s.raw);

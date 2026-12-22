@@ -175,18 +175,22 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
         usedNames := usedNames.push hNm
         let hId := mkIdent hNm
         binders := binders.push (← `(bracketedBinder| ($hId : $itemTerm)))
-    else if line.isOfKind ``dsThen then
-      conclusion? := some (← stmtPropToTerm line[1])
+    else if line.isOfKind ``dsThen || line.isOfKind ``dsClaim then
+      if conclusion?.isSome then
+        throwErrorAt line "a statement has one conclusion. Join two with 'and', or start the first \
+          with 'Suppose that' if it is an assumption"
+      let claim := if line.isOfKind ``dsThen then line[1] else line[0]
+      conclusion? := some (← stmtPropToTerm claim)
     else
       throwErrorAt line "unsupported statement line in `distill` declaration"
   return (binders, conclusion?)
 
-/-- Lower statement lines for a theorem/lemma/example, requiring a `Then ... .` conclusion. -/
+/-- Lower statement lines for a theorem, lemma or example, which must have a conclusion. -/
 private def lowerStatementLines (lines : Array Syntax) :
     CommandElabM (Array (TSyntax `Lean.Parser.Term.bracketedBinder) × TSyntax `term) := do
   let (binders, concl?) ← lowerStatementLinesOpt lines
   let some concl := concl?
-    | throwError "`distill` theorem/lemma/example is missing a conclusion (`Then ... .`)"
+    | throwError "this statement has no conclusion, such as `Then P.`"
   return (binders, concl)
 
 private def mkRpcSpan? (fm : FileMap) (startStx endStx : Syntax) : Option RpcSpan := do

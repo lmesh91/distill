@@ -1,6 +1,7 @@
 import Lean
 import Distill.Core.Registry
 import Distill.Core.Document
+import Distill.Core.Formula
 
 /-!
 # Distill.Informalize.Extract
@@ -23,6 +24,8 @@ open Lean Meta Elab Distill.Core
 structure ExtractedStep where
   idx : Nat
   rawSource : String
+  /-- An English step as it was written, with its formulas marked. -/
+  written : RichText := #[]
   stxKind : Name
   span : RpcSpan
   sourceMode : StepSourceMode
@@ -144,6 +147,12 @@ private def syntaxSourceStringWithFile (fm : FileMap) (stx : Syntax) : String :=
         (String.intercalate "\n" lines).trimAscii.toString
       else syntaxSourceString stx
     | _, _ => syntaxSourceString stx
+
+/-- The text `raw` of an English step with its formulas marked. A step that has comments between its
+lines is left as plain text. -/
+private def writtenText (env : Environment) (fm : FileMap) (stx : Syntax) (raw : String) : RichText :=
+  let text := markFormulas env fm.source stx
+  if String.join (text.toList.map (·.plain)) == raw then text else #[.text raw]
 
 /-- Find the tail byte position of the first `declId` syntax node inside a declaration command. -/
 partial def findDeclIdTailPos? (stx : Syntax) : Option String.Pos.Raw :=
@@ -500,6 +509,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
               outRef.set (cur.push {
                 idx := cur.size
                 rawSource := raw
+                written := if mode == .english then writtenText ctx.env fm ti.stx raw else #[]
                 stxKind := k
                 span
                 sourceMode := mode

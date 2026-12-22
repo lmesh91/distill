@@ -14,7 +14,7 @@ run_cmd do
   let env ← getEnv
   let printing : NameSet := NameSet.ofList [
     ``Meta.ppExpr, ``Meta.ppGoal, ``PrettyPrinter.ppExpr, ``Distill.Core.ppExprClean,
-    ``Distill.Core.ppInWords, ``Distill.Core.Formula.print, ``Distill.Core.Formula.phrase,
+    ``Distill.Core.sayProp, ``Distill.Core.Formula.print, ``Distill.Core.Formula.phrase,
     ``Distill.Core.Formula.asFact, ``Distill.Core.listFormulas, ``Distill.Core.Move.say]
   let some plan := env.getModuleIdx? `Distill.Informalize.Plan | throwError "no such module"
   let mut checked : Nat := 0

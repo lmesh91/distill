@@ -100,6 +100,18 @@ instance : FromJson TextPart := ⟨textPartFromJson?⟩
 /-- Sequence of `TextPart` segments forming a rendered sentence, statement, or goal summary. -/
 abbrev RichText := Array TextPart
 
+/-- The characters of `part`, without saying which of them are mathematics. -/
+partial def TextPart.plain : TextPart → String
+  | .text s | .math s | .code s => s
+  | .atom _ children => String.join (children.toList.map TextPart.plain)
+
+/-- Change the words, and leave formulas, code and hovers as they are. -/
+def RichText.mapWords {m : Type → Type} [Monad m] (text : Array TextPart)
+    (f : String → m (Array TextPart)) : m (Array TextPart) :=
+  text.foldlM (init := #[]) fun out part => return out ++ (← match part with
+    | .text s => f s
+    | part => pure #[part])
+
 /-! ## Source Spans, Provenance & Structural Identities -/
 
 /-- 0-based line/character range for RPC wire serialization. -/
