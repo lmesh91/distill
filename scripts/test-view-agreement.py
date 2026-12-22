@@ -39,7 +39,36 @@ OR_COMM = """distill theorem sample
 proof
 """
 
+EXISTS_OR = """distill theorem the open and closed-open sets where nothing ends
+  Let A and B be sets.
+  Let P be a proposition.
+  Suppose that (∃ x, x ∈ A ∧ x ∈ B) ∨ P.
+  Then P ∨ ∃ y, y ∈ B.
+proof
+  Since (∃ x, x ∈ A ∧ x ∈ B) ∨ P, we consider two cases.
+"""
+
 VERIFIED = {
+    "cases that give an object, and a title with Lean's own words": EXISTS_OR
+    + """  Case x ∈ A and x ∈ B hold for some x.
+    Since x ∈ B, ∃ y, y ∈ B.
+    Therefore, P ∨ ∃ y, y ∈ B.
+  Case P holds.
+    Therefore, P ∨ ∃ y, y ∈ B.""",
+    "the same cases, out of order": EXISTS_OR
+    + """  Case P holds.
+    Therefore, P ∨ ∃ y, y ∈ B.
+  Case z ∈ A and z ∈ B for some z.
+    have h : ∃ y, y ∈ B := ⟨z, hzB⟩
+    Therefore, P ∨ ∃ y, y ∈ B.""",
+    "numbers, and sets of numbers": """distill theorem numbers
+  Let A : Set Nat.
+  Suppose that 2 ∈ A.
+  Then ∃ n, n ∈ A ∧ n = 2.
+proof
+  We have that 2 = 2.
+  Since 2 ∈ A and 2 = 2, 2 ∈ A ∧ 2 = 2.
+  Therefore, ∃ n, n ∈ A ∧ n = 2.""",
     "plain steps": SUBSETS
     + """  Because C ⊆ A and x ∈ C, we have that x ∈ A by the definition of subset.
   Similarly, because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset.
@@ -125,6 +154,11 @@ INCOMPLETE = {
     "missing case": OR_COMM + "  Since P ∨ Q, we consider two cases.\n  Case P holds.\n    Since P, Q ∨ P.",
     "empty case": OR_COMM + "  Since P ∨ Q, we consider two cases.\n  Case P holds.\n  Case Q holds.\n    Since Q, Q ∨ P.",
     "unfinished section": SUBSETS + "  We show that x ∈ A ∩ B.\n    Remark: not yet.",
+    "unfinished case that gives an object": EXISTS_OR
+    + """  Case x ∈ A and x ∈ B hold for some x.
+    have h : x ∈ B := hxB
+  Case P holds.
+    Therefore, P ∨ ∃ y, y ∈ B.""",
     "empty example": "distill example\n  Let P be a proposition.\n  Then P ∨ ¬P.\nproof",
 }
 
@@ -173,6 +207,16 @@ def main():
             page.wait_for_function(
                 "() => window.__distill?.isStructuredFromLean()", timeout=60000
             )
+            # Lean must survive a statement that it cannot make sense of.
+            page.evaluate(
+                "(src) => window.__distill.loadSource(src)",
+                HEADER + "theorem t (q : Prop) (h : (∃ x, True) ∨ q) : q := by\n  exact h.elim id id",
+            )
+            page.wait_for_function(
+                "() => window.__distill.getInspection() && window.__distill.getDiagnostics().some((d) => d.severity === 1)",
+                timeout=30000,
+            )
+            print("[PASS] Lean survives a statement with a hole")
             for expected, documents in (("Verified", VERIFIED), ("Incomplete", INCOMPLETE)):
                 for name, body in documents.items():
                     source = HEADER + body

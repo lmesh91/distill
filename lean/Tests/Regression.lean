@@ -1936,16 +1936,16 @@ set_option Elab.async false in
   if !hasSub f1Eng "∀" || hasSub f1Eng "since P." then
     throwError s!"universal quantifier stripped from citation: '{f1Eng}'"
 
-  -- `exact ⟨0, rfl⟩` and `exact rfl` fall back honestly to opaque steps
+  -- `exact ⟨0, rfl⟩` says what it shows about `0`; `exact rfl` falls back honestly to an opaque step
   let f2Src := String.intercalate "\n" [
     "theorem ni2_exists : ∃ n : Nat, n = 0 := by exact ⟨0, rfl⟩",
     "theorem ni2_rfl (a : Nat) : a = a := by exact rfl"
   ]
   let (f2Insp, f2Msgs, _) ← elabAndInspect f2Src "ni2_f2.lean"
   if f2Msgs.hasErrors then throwError "ni2_f2 failed to elaborate"
-  let f2ExSt := (f2Insp.declarations.find? (·.declName == "ni2_exists") |>.get!).steps[0]!
-  if f2ExSt.kind != .opaque then
-    throwError s!"exact ⟨0, rfl⟩ should be opaque, got kind={f2ExSt.kind}, ui='{spanTxt f2ExSt.text}'"
+  let f2Ex := (f2Insp.declarations.find? (·.declName == "ni2_exists") |>.get!).fullEnglish?.getD ""
+  if !hasSub f2Ex "We have that 0 = 0.\n    Since 0 = 0, ∃ n, n = 0." then
+    throwError s!"exact ⟨0, rfl⟩ should name its example, got: {f2Ex}"
   let f2RflSt := (f2Insp.declarations.find? (·.declName == "ni2_rfl") |>.get!).steps[0]!
   if f2RflSt.kind != .opaque then
     throwError s!"exact rfl should be opaque, got kind={f2RflSt.kind}, ui='{spanTxt f2RflSt.text}'"

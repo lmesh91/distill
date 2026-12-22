@@ -186,6 +186,22 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
       else if ty.isConstOf ``Int then some (``Int, "integer")
       else if ty.isProp then some (`Prop, "proposition")
       else none
+    -- `Let A be a set.` says `A : Set α`, so say it only of a type that means the same.
+    let types ← fvars.mapM (·.fvarId!.getDecl)
+    let typeVars := types.filter fun d => d.type.isSort && !d.type.isProp
+    let namedConst? (ty : Expr) := ty.getAppFn.constName?.bind (findByDecl? env)
+    let objects ← types.filterM fun d => return !d.type.isSort && !(← isProp d.type)
+    let quantifiesOver (v : Expr) (e : Expr) : Bool :=
+      (e.find? fun e => e.isForall && e.bindingDomain! == v).isSome
+    let isShown (v : Expr) : Bool :=
+      objects.any (fun d => (namedConst? d.type).isNone && d.type.containsFVar v.fvarId!) ||
+      types.any (quantifiesOver v ·.type) || quantifiesOver v body
+    let saysSameType (ty : Expr) : Bool :=
+      match ty.getAppArgs[0]? with
+      | none => true
+      | some arg => match typeVars.find? (arg == .fvar ·.fvarId) with
+        | none => false
+        | some v => v.userName.eraseMacroScopes == `α || typeVars.size == 1 && !isShown arg
     let mut namedGroups : Array (Name × String × Array String) := #[]
     let mut otherGroups : Array (String × Array String) := #[]
     let mut hyps : Array String := #[]
@@ -199,7 +215,8 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
         hyps := hyps.push (← ppExprClean ty)
       else
         let regPhrase? :=
-          (ty.getAppFn.constName?.bind (findByDecl? env)).map fun e => (e.declName, e.phrase)
+          if !saysSameType ty then none
+          else (namedConst? ty).map fun e => (e.declName, e.phrase)
         match regPhrase? <|> builtinTypePhrase? ty with
         | some (dn, ph) =>
           namedGroups := match namedGroups.findIdx? (·.1 == dn) with
@@ -239,14 +256,7 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
     ui := addSep ui ++ #[.text "Then ", .math bodyStr, .text "."]
     eng := eng.push s!"  Then {bodyStr}."
     let rawTitle := match declName with | .str _ s => s | _ => declName.toString
-    let reserved := [
-      "where", "proof", "class", "instance", "open", "namespace", "end", "import",
-      "section", "variable", "universe", "return", "while", "try", "catch", "finally", "forall"
-    ]
-    let fallback :=
-      if (rawTitle.splitOn "_").any (fun w => reserved.contains w.toLower) then rawTitle
-      else rawTitle.replace "_" " "
-    let title := (findByDecl? env declName).map (·.phrase) |>.getD fallback
+    let title := (findByDecl? env declName).map (·.phrase) |>.getD (rawTitle.replace "_" " ")
     let hdr :=
       if role == "example" then "distill example"
       else s!"distill {if role == "lemma" then "lemma" else "theorem"} {title}"
@@ -607,11 +617,16 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     return mkStep .gap "sorry" #[.text "Proof omitted (gap)."]
       (some "Proof omitted.") (some "sorry") pstep.sourceMode #[]
   | .branchContainer label caseHyps =>
-    if !caseHyps.isEmpty then
-      let verb := if caseHyps.size == 1 then "holds" else "hold"
-      let ui := #[.text "Case "] ++ joinRichTextAnd (caseHyps.toList.map hypAtomText) ++
-        #[.text s!" {verb}."]
-      let eng := s!"Case {formatEnglishList caseHyps.toList} {verb}."
+    if !caseHyps.facts.isEmpty then
+      let verb := if caseHyps.facts.size == 1 then "holds" else "hold"
+      let (forSomeUi, forSome) : RichText × String :=
+        if caseHyps.objects.isEmpty then (#[], "")
+        else
+          (#[.text " for some "] ++ joinRichTextAnd (caseHyps.objects.toList.map (#[.math ·])),
+            s!" for some {formatEnglishList caseHyps.objects.toList}")
+      let ui := #[.text "Case "] ++ joinRichTextAnd (caseHyps.facts.toList.map hypAtomText) ++
+        #[.text s!" {verb}"] ++ forSomeUi ++ #[.text "."]
+      let eng := s!"Case {formatEnglishList caseHyps.facts.toList} {verb}{forSome}."
       return mkStep .branch eng ui (some eng) (originRelation := "1:N") (nodeIds := #[pstep.idx])
     let pfx :=
       if isFirstBranch || pstep.idx == 0 then "First, we show that " else "Next, we show that "
@@ -805,14 +820,14 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       s!"This step is proved in Lean (by {tacHead}); no English explanation is available."
     let renderInp : StepRenderInput := {
       isTerm, tacHead, rawSource := pstep.rawSource,
-      beforeTarget, afterTargets, branchHyps, splitDisj?
+      beforeTarget, afterTargets, branchHyps := branchHyps.map (·.facts), splitDisj?
     }
     let renderFns :=
       distillStepRenderAttr.getValues ctx.env (Name.mkSimple tacHead) ++
       distillStepRenderAttr.getValues ctx.env `any
     if let some out := renderFns.findSome? (· renderInp) then
       return mkStep out.kind out.english out.ui (some out.english)
-    let hasBranchHyps := afterTargets.size >= 2 && branchHyps.any (!·.isEmpty)
+    let hasBranchHyps := afterTargets.size >= 2 && branchHyps.any (!·.facts.isEmpty)
     let (uiText, engText) : RichText × String :=
       if beforeTarget.isEmpty then (baseUi, baseEng)
       else

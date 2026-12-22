@@ -71,6 +71,16 @@ structure ExtractedDecl where
   /-- Source slice after the declaration identifier (`declId`), extracted purely from Lean syntax spans. -/
   declBodyText? : Option String := none
 
+/-- When Lean gives up on a hole in a statement (`∃ x, True`), the hole stays in the declaration
+after everything known about it is gone, and looking it up panics. Show it as `_` instead. -/
+private def withoutLostHoles (ctx : ContextInfo) (e : Expr) : Expr :=
+  if !e.hasExprMVar then e else
+    e.replace fun
+      | .mvar id =>
+        if (ctx.mctx.findDecl? id).isSome || ctx.mctx.eAssignment.contains id then none
+        else some (mkConst `_)
+      | _ => none
+
 /-- Extract the top-level `ContextInfo` of a command `InfoTree`. -/
 partial def commandContext? : InfoTree → Option ContextInfo
   | .context (.commandCtx info) _ => PartialContextInfo.mergeIntoOuter? (.commandCtx info) none
@@ -741,8 +751,8 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
           isTermProof
           endsUnfinished := isProofRole && treeEndsUnfinished tree
           ctx
-          declType := cinfo.type
-          proofTerm? := cinfo.value? (allowOpaque := true)
+          declType := withoutLostHoles ctx cinfo.type
+          proofTerm? := (cinfo.value? (allowOpaque := true)).map (withoutLostHoles ctx)
           steps := activeSteps
           hasSorry
           hasOpenGoals
@@ -850,7 +860,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
       isTermProof
       endsUnfinished := treeEndsUnfinished tree
       ctx
-      declType := goalType
+      declType := withoutLostHoles ctx goalType
       steps
       hasSorry
       hasOpenGoals

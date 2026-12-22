@@ -14,6 +14,8 @@ Self-contained proof construct module for English case analysis:
 - `Since P ∨ Q, we consider two cases.` (disjunction-elimination header, up to six cases)
 - `Case P holds.` / `Case Q holds.` / `Case ¬P holds.` with indented branch proofs
 - `Case P and Q hold.` for a case whose hypothesis is a conjunction, giving both facts
+- `Case x ∈ A and P x hold for some x.` for a case whose hypothesis says that something exists,
+  giving the object and the facts about it
 
 Excluded-middle splits elaborate to `Classical.byCases`; disjunction splits
 elaborate to `Or.elim` on the cited local hypothesis (recording the matching `rcases`).
@@ -30,6 +32,8 @@ scoped syntax (name := dscSinceConsiderCases) (priority := high)
   (&"two" <|> &"three" <|> &"four" <|> &"five" <|> &"six") &"cases" : distill_clause
 scoped syntax (name := dscCaseHolds) &"Case" distill_prop : distill_clause
 scoped syntax (name := dscCaseFactsHold) &"Case" distill_fact_list &"hold" : distill_clause
+scoped syntax (name := dscCaseForSome) (priority := high)
+  &"Case" distill_fact_list (&"hold")? "for" &"some" distill_var_list : distill_clause
 
 /-- Framing clause `We consider two cases.` Ensures leading binders are introduced and
 an open goal exists before the following `Case P holds.` / `Case ¬P holds.` sections. -/
@@ -141,63 +145,74 @@ private def runCaseBranch (headerRef : Syntax) (focused : MVarId)
   if ← runBlockOrAdmit headerRef "This case does not finish" childTacs then
     recordGoalClosed focused
 
-/-- Find an open case-branch goal with a hypothesis that is the conjunction of `facts`. -/
-private def findGoalWithConjunction? (goals : List MVarId) (facts : Array Expr) :
-    TacticM (Option (Nat × FVarId × ConnTree)) := do
+/-- Find an open case-branch goal with a hypothesis that says `facts`, for some `objects` that the
+facts can mention. Returns its position, the hypothesis, and an `obtain` pattern for its parts. -/
+private def findGoalWithFacts? (goals : List MVarId) (facts : Array Syntax) (objects : Array Name) :
+    TacticM (Option (Nat × FVarId × String)) := do
   let branchGoals := (← getGoalTracking).caseBranchGoals
   for g in goals, i in [:goals.length] do
     if !branchGoals.contains g then continue
     let found? ← g.withContext do
       for decl in ← getLCtx do
-        if decl.isImplementationDetail then continue
-        let some tree ← ConnTree.ofProp? ``And decl.type facts.size | continue
-        let same ← withoutModifyingState <|
-          (tree.leaves.zip facts).allM fun (a, b) => isDefEq a b
-        if same then return some (decl.fvarId, tree)
+        if decl.isImplementationDetail || !(← isProp decl.type) then continue
+        let pattern? ← withoutModifyingState <| Term.withoutErrToSorry <|
+          ConnTree.withExistsParts? decl.type objects facts.size fun _ tree => do
+            let same ← (tree.leaves.zip facts).allM fun (part, fact) => do
+              try
+                isDefEq part (← Tactic.elabTermEnsuringType fact (mkSort Level.zero))
+              catch _ => pure false
+            if !same then return none
+            let mut names := #[]
+            for part in tree.leaves do names := names.push (← mkPropHypName part "h" names)
+            let objects := String.join (objects.toList.map (s!"{·}, "))
+            return some s!"⟨{objects}{tree.pattern ", " "⟨" "⟩" names}⟩"
+        if let some pattern := pattern? then return some (decl.fvarId, pattern)
       return none
-    if let some (fv, tree) := found? then return some (i, fv, tree)
+    if let some (fv, pattern) := found? then return some (i, fv, pattern)
   return none
 
-/-- Replace `h : tree.ty` in `g` by one hypothesis per conjunct, returning their names. -/
-private partial def destructConjunction (g : MVarId) (h : FVarId) (tree : ConnTree) :
-    MetaM (MVarId × Array Name) := do
-  let rec projections (pf : Expr) : ConnTree → Array (Expr × Expr)
-    | .leaf ty => #[(ty, pf)]
-    | .node _ l r =>
-      projections (mkApp3 (mkConst ``And.left) l.ty r.ty pf) l ++
-        projections (mkApp3 (mkConst ``And.right) l.ty r.ty pf) r
-  let mut cur := g
-  let mut names := #[]
-  for (ty, pf) in projections (mkFVar h) tree do
-    let name ← cur.withContext (mkPropHypName ty "h" names)
-    let (_, next) ← (← cur.assert name ty pf).intro1P
-    names := names.push name
-    cur := next
-  return (← cur.tryClear h, names)
-
-/-- Section elaborator for `Case P and Q hold.`, a case whose hypothesis is a conjunction. -/
-@[distill_indented_section dscCaseFactsHold]
-def elabCaseFactsHoldSection : IndentedBlockElab := fun headerRef childTacs => do
+/-- Section elaborator for a case whose hypothesis is taken apart: `Case P and Q hold.` and
+`Case P and Q hold for some x.` -/
+private def elabCaseWithParts (headerRef factList : Syntax) (objects : Array Name)
+    (childTacs : Array Syntax) : TacticM Unit := do
   if ← syncGoalTrackingDecl then introLeadingBindersAndArrows
-  let some clause := (extractHeaderClauses headerRef[0]).find? (·.isOfKind ``dscCaseFactsHold)
-    | return ()
   let goals ← getGoals
   if goals.isEmpty then
     logWarningAt headerRef "This case has no effect because all goals are already closed."
     return ()
-  let facts ← (← getMainGoal).withContext <| (extractFactList clause[1]).mapM fun f => do
-    instantiateMVars (← Tactic.elabTermEnsuringType f (mkSort Level.zero))
-  let some (idx, h, tree) ← findGoalWithConjunction? goals facts | do
-    let strs ← (← getMainGoal).withContext <| facts.mapM (ppExprOneLine ·)
-    throwErrorAt headerRef "no open case gives {" and ".intercalate strs.toList}"
+  let facts := extractFactList factList
+  let some (idx, h, pattern) ← findGoalWithFacts? goals facts objects | do
+    let strs := facts.toList.map fun f => (f.reprint.getD "").trimAscii.toString
+    let forSome := if objects.isEmpty then "" else
+      s!" for some {" and ".intercalate (objects.toList.map toString)}"
+    throwErrorAt headerRef "no open case gives {" and ".intercalate strs}{forSome}"
   let g := goals[idx]!
-  let hName ← g.withContext h.getUserName
-  let (g', names) ← destructConjunction g h tree
-  let pat := tree.pattern ", " "⟨" "⟩" names
-  withRef headerRef (recordLeanTactic s!"obtain ⟨{pat}⟩ := {hName.eraseMacroScopes}")
-  runCaseBranch headerRef g' childTacs
+  let lean := s!"obtain {pattern} := {(← g.withContext h.getUserName).eraseMacroScopes}"
+  let tac ← match Parser.runParserCategory (← getEnv) `tactic lean with
+    | .ok tac => pure tac
+    | .error e => throwErrorAt headerRef e
+  setGoals [g]
+  withEnableInfoTree false <| withoutRecover <| evalTactic tac
+  -- The facts can now be read where they hold, which is what hovering over them needs.
+  withMainContext do
+    for fact in facts do discard <| Tactic.elabTermEnsuringType fact (mkSort Level.zero)
+  withRef headerRef (recordLeanTactic lean)
+  runCaseBranch headerRef (← getMainGoal) childTacs
   setGoals (goals.take idx ++ goals.drop (idx + 1))
   withRef headerRef (recordSectionWrapper (if idx > 0 then .custom `swapped_cdot #[] else .cdot))
+
+@[distill_indented_section dscCaseFactsHold]
+def elabCaseFactsHoldSection : IndentedBlockElab := fun headerRef childTacs => do
+  let some clause := (extractHeaderClauses headerRef[0]).find? (·.isOfKind ``dscCaseFactsHold)
+    | return ()
+  elabCaseWithParts headerRef clause[1] #[] childTacs
+
+@[distill_indented_section dscCaseForSome]
+def elabCaseForSomeSection : IndentedBlockElab := fun headerRef childTacs => do
+  let some clause := (extractHeaderClauses headerRef[0]).find? (·.isOfKind ``dscCaseForSome)
+    | return ()
+  let objects := (extractVarList clause[5]).map (·.getId.eraseMacroScopes)
+  elabCaseWithParts headerRef clause[1] objects childTacs
 
 /-- Indented section elaborator for `Case P holds.` / `Case ¬P holds.`.
 If an open goal already has a hypothesis matching `P`, focuses and proves that branch.

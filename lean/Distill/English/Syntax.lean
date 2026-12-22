@@ -1,4 +1,5 @@
 import Lean
+import Distill.Core.Registry
 
 /-!
 # Distill English Syntax & Line/Block Framing Parser Boundary
@@ -20,6 +21,7 @@ proof steps, separated from Lean's tactic parser by an explicit **line/block fra
 namespace Distill.English
 
 open Lean Parser
+open Distill.Core (englishWord englishTitleWord englishDefTitleWord)
 
 /-! ## 1. Syntax Categories -/
 
@@ -53,10 +55,21 @@ declare_syntax_cat distill_proof_step
 /-! ## 2. Sentence Period & English Term Boundary Helpers -/
 
 /-- Strip a rightmost `Lean.Parser.Term.completion #[inner, dotAtom]` node (produced when Lean's
-`term` parser consumes a sentence-final `.` right after an identifier or projection). -/
+`term` parser consumes a sentence-final `.` right after an identifier or projection), or the `.`
+of a number that ends a sentence, which Lean reads as the decimal `5.`. -/
 partial def stripRightmostCompletion (stx : Syntax) : Option (Syntax × Syntax) :=
   match stx with
   | .node _ `Lean.Parser.Term.completion #[inner, dotAtom] => some (inner, dotAtom)
+  | .node info `scientific #[.atom atomInfo val] =>
+    if !val.endsWith "." then none else
+      let digits := (val.dropEnd 1).toString
+      let (digitsInfo, dotInfo) := match atomInfo with
+        | .original lead pos trail stop =>
+          let dot := pos + digits
+          let gap := { trail with startPos := dot, stopPos := dot }
+          (SourceInfo.original lead pos gap dot, SourceInfo.original gap dot trail stop)
+        | _ => (atomInfo, atomInfo)
+      some (.node info `num #[.atom digitsInfo digits], .atom dotInfo ".")
   | .node info `choice args =>
     let results := args.map stripRightmostCompletion
     if results.any (·.isSome) then
@@ -114,7 +127,7 @@ def distillPeriod.formatter : PrettyPrinter.Formatter :=
 
 /-- English stop-words that must terminate a Lean `term` inside a Distill proposition. -/
 private def distillTermStopWords : Array String := #[
-  "and", "or", "by", "implies", "whenever", "holds", "hold", "belongs", "does",
+  "and", "or", "by", "implies", "whenever", "holds", "hold", "belongs", "does", "for",
   "so", "hence", "thus", "therefore", "whence", "consequently",
   "gives", "yields", "proves", "shows", "giving", "yielding", "proving", "showing",
   "which", "from", "since", "because", "as", "then", "also", "still", "already",
@@ -319,16 +332,10 @@ private def mkParseErrorNode (startPos stopPos : String.Pos.Raw) (msg : String)
 /-! ## 4. Controlled English Surface Grammar (Supported Set Only) -/
 
 scoped syntax (name := dtwWord)
-  (atomic(ident noWs "-" noWs ident) <|> ident <|> &"of" <|> &"the" <|> &"a" <|> &"an"
-   <|> "and" <|> "or" <|> "for" <|> "by" <|> "in" <|> "with" <|> "from" <|> "to"
-   <|> "if" <|> "then" <|> "implies" <|> "have" <|> "sorry" <|> "match" <|> "exists"
-   <|> "fun" <|> "let" <|> "else" <|> "do" <|> "admit" <|> "theorem" <|> "lemma"
-   <|> "axiom" <|> "def" <|> "structure" <|> "inductive") : distill_title_word
+  (atomic(ident notFollowedBy(noWs "-")) <|> englishDefTitleWord) : distill_title_word
 
 scoped syntax (name := dpwWord)
-  (atomic(ident noWs "-" noWs ident) <|> ident <|> &"of" <|> &"the" <|> &"a" <|> &"an"
-   <|> "and" <|> "or" <|> "for" <|> "by" <|> "in" <|> "with" <|> "from" <|> "to"
-   <|> "if" <|> "then" <|> "notation" <|> "inductive" <|> "mutual") : distill_phrase_word
+  (atomic(ident notFollowedBy(noWs "-")) <|> englishWord) : distill_phrase_word
 
 scoped syntax (name := daWord)
   (&"certainly" <|> &"clearly" <|> &"immediately" <|> &"again" <|> &"directly"
@@ -449,7 +456,7 @@ scoped syntax (name := dpTerm) (priority := low) distillTerm (" holds")? : disti
 
 -- Justifications
 scoped syntax (name := drBy)
-  "by " ((&"the ")? &"definition " &"of ")? distill_phrase_word+ : distill_reason
+  "by " atomic((&"the ")? &"definition " &"of ")? distill_phrase_word+ : distill_reason
 
 -- Discourse prefixes
 scoped syntax (name := ddCaseHeader) distill_case_header : distill_discourse
@@ -464,7 +471,7 @@ scoped syntax (name := ddByReason)
     notFollowedBy(
       &"reflexivity" <|> &"induction" <|> &"this " <|> &"contradiction"
       <|> &"cases" <|> &"case " <|> &"rewriting"))
-  ((&"the ")? &"definition " &"of ")? distill_phrase_word+ (", ")? : distill_discourse
+  atomic((&"the ")? &"definition " &"of ")? distill_phrase_word+ (", ")? : distill_discourse
 
 -- Core clauses (supported set only)
 scoped syntax (name := dltTyped) " : " term : distill_let_tail
@@ -1032,9 +1039,9 @@ scoped syntax (name := dcdCtor)
   "| " ident bracketedBinder* (" : " term)? distill_notation_clause* : distill_ctor_decl
 
 scoped syntax (name := distillTheoremCmd)
-  "distill " "theorem " distill_title_word+ distill_stmt_line+ "proof" distillProofBlock : command
+  "distill " "theorem " englishTitleWord+ distill_stmt_line+ "proof" distillProofBlock : command
 scoped syntax (name := distillLemmaCmd)
-  "distill " "lemma " distill_title_word+ distill_stmt_line+ "proof" distillProofBlock : command
+  "distill " "lemma " englishTitleWord+ distill_stmt_line+ "proof" distillProofBlock : command
 scoped syntax (name := distillExampleCmd)
   "distill " "example" distill_stmt_line+ "proof" distillProofBlock : command
 

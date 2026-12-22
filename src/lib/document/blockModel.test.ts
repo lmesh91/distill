@@ -16,7 +16,8 @@ import {
 	serializeProseBlock,
 	toggleStepExpanded,
 	undoBlockHistory,
-	type BlockDocument
+	type BlockDocument,
+	type StepNode
 } from './hybridDocument.ts';
 
 function mulberry32(seed: number): () => number {
@@ -573,4 +574,101 @@ test('typing over the closing sorry of an unfinished proof adds a step and chang
 	const next = applyBlockOp(doc, retype('  exact em P')!);
 	assert.deepEqual(projectView(next, 'lean').lines, [lean.lines[0], '  exact em P']);
 	assert.ok(serializeBlocks(next).endsWith('proof\n  exact em P'));
+});
+
+test('an unfinished section with Lean steps is shown and edited one step at a time', () => {
+	const step = (fields: Partial<StepNode>): StepNode => ({
+		id: 's',
+		origin: 'authored',
+		kind: 'step',
+		language: 'lean',
+		status: 'verified',
+		rawLines: [],
+		indent: '    ',
+		nestingDepth: 1,
+		englishLines: null,
+		leanLines: null,
+		children: [],
+		expanded: false,
+		...fields
+	});
+	const doc: BlockDocument = {
+		structuredFromLean: true,
+		blocks: [
+			{
+				id: 'd',
+				kind: 'declaration',
+				declName: 't',
+				headerLanguage: 'lean',
+				rawHeaderLines: ['theorem t : A ⊆ B := by'],
+				englishHeaderLines: null,
+				leanHeaderLines: null,
+				isTermProof: false,
+				steps: [
+					step({
+						id: 'show',
+						language: 'english',
+						rawLines: ['  We show that A ⊆ B.'],
+						indent: '  ',
+						leanSection: { opener: ['  have h : A ⊆ B := by'], unfinished: '    sorry' },
+						children: [
+							step({ id: 'a', rawLines: ['    intro x hx'] }),
+							step({
+								id: 'b',
+								language: 'english',
+								rawLines: ['    We have that x ∈ A.'],
+								leanLines: ['    have hA : x ∈ A := hx']
+							})
+						]
+					}),
+					step({ id: 'end', rawLines: ['  exact h'], indent: '  ', nestingDepth: 0 })
+				]
+			}
+		]
+	};
+	const source = (d: BlockDocument) => serializeBlocks(d).replace(/^import[^]*?\n\n/, '');
+	const shown = [
+		'theorem t : A ⊆ B := by',
+		'  have h : A ⊆ B := by',
+		'    intro x hx',
+		'    have hA : x ∈ A := hx',
+		'    sorry',
+		'  exact h'
+	];
+	const edit = (from: BlockDocument, line: number, lines: string[]): BlockDocument | null => {
+		const view = projectView(from, 'lean');
+		const fullText = view.lines.toSpliced(line, 1, ...lines).join('\n');
+		const op = mapViewChangeToOp(from, 'lean', view, {
+			fromLine: line,
+			toLineExclusive: line + 1,
+			replacementLines: lines,
+			fullText,
+			oldLineCount: view.lines.length
+		});
+		if (!op) return null;
+		const next = applyBlockOp(from, op);
+		assert.equal(projectView(next, 'lean').text, fullText, 'the view must show what was typed');
+		return next;
+	};
+	assert.deepEqual(projectView(doc, 'lean').lines, shown);
+	const stored = [
+		'theorem t : A ⊆ B := by',
+		'  We show that A ⊆ B.',
+		'    intro x hx',
+		'    We have that x ∈ A.',
+		'  exact h'
+	];
+	assert.equal(source(doc), stored.join('\n'));
+
+	// Over the `sorry`: a step is added inside the section, and typing goes on there.
+	assert.equal(edit(doc, 4, ['    ']), null);
+	const typed = edit(edit(doc, 4, ['    e'])!, 4, ['    exact h2 hA'])!;
+	assert.equal(source(typed), stored.toSpliced(4, 0, '    exact h2 hA').join('\n'));
+	assert.deepEqual(projectView(doc, 'lean').lines, shown, 'the original document must not change');
+
+	// A step before it: only that step changes, over several edits, and nothing leaves the theorem.
+	const renamed = edit(edit(doc, 2, ['    intro y hx'])!, 2, ['    intro y hy'])!;
+	assert.equal(source(renamed), stored.toSpliced(2, 1, '    intro y hy').join('\n'));
+	const split = edit(doc, 3, ['    have hA : x ∈ A := hx', '    skip'])!;
+	assert.equal(source(split), stored.toSpliced(4, 0, '    skip').join('\n'));
 });

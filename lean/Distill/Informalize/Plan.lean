@@ -258,7 +258,7 @@ private def isSubsetExpr (e : Expr) : Bool :=
 
 private def unsupportedConsts : Array Name := #[
   ``Or.elim, ``Or.rec, ``Or.casesOn, ``Empty.elim, ``Empty.rec,
-  ``Exists.intro, ``Exists.elim, ``Exists.rec, ``Iff.intro, ``dite, ``ite,
+  ``Exists.elim, ``Exists.rec, ``Iff.intro, ``dite, ``ite,
   ``Decidable.byCases, ``Classical.byCases, ``Decidable.byContradiction,
   ``Classical.byContradiction, ``Decidable.decide, ``of_decide_eq_true,
   ``Eq.rec, ``Eq.ndrec, ``Eq.mp, ``Eq.mpr, ``congrArg, ``congrFun, ``of_eq_true, ``eq_true
@@ -317,6 +317,12 @@ inductive IntroItem where
   | prop (propExpr : Expr) (propStr : String)
   deriving Inhabited
 
+/-- What a case of a split gives: some facts, and any objects that they are about. -/
+structure CaseFacts where
+  facts : Array String := #[]
+  objects : Array String := #[]
+  deriving Inhabited
+
 /-- Semantic action for the supported core set (`intro`, `exact`, `apply`, `have`, `ext`,
 goal steps, branches, gaps, and opaque fallback). -/
 inductive PlannedAction where
@@ -334,9 +340,9 @@ inductive PlannedAction where
   | conclude (targetStr : String) (citedProps : Array String)
       (citedThms : Array CitedThm) (concept? : Option (Name × String))
       (isAssumption : Bool := false) (isProjection : Bool := false)
-  | branchContainer (label : String) (caseHyps : Array String := #[])
+  | branchContainer (label : String) (caseHyps : CaseFacts := {})
   | opaqueStep (isTerm : Bool) (beforeTarget : String) (afterTargets : Array String)
-      (branchHyps : Array (Array String) := #[])
+      (branchHyps : Array CaseFacts := #[])
       (splitDisj? : Option String := none)
 
 /-- Planned intermediate step produced by `planDecl` and consumed by `renderPlannedStep`. -/
@@ -685,10 +691,11 @@ private partial def planExprProof (env : Environment) (declName : Name) (span : 
         else
           withLocalDeclD `h pTy fun fv =>
             planExprProof env declName span goalType (mkApp fBr fv) 0 admittedFVars
-      return mkLeanStep bIdx (.branchContainer targetStr #[← ppExprPlan pTy]) span rawTermStr
+      let gives : CaseFacts := { facts := #[← ppExprPlan pTy] }
+      return mkLeanStep bIdx (.branchContainer targetStr gives) span rawTermStr
         (children := kids) (admittedDeps := leafDeps) (isAdmitted := kids.any (·.isAdmitted))
     let splitAct := PlannedAction.opaqueStep false targetStr #[targetStr, targetStr]
-      #[#[aStr], #[bStr]] (some disjStr)
+      #[{ facts := #[aStr] }, { facts := #[bStr] }] (some disjStr)
     return #[mkLeanStep startIdx splitAct span rawTermStr (admittedDeps := leafDeps),
       ← planBranch aTy fL (startIdx + 1), ← planBranch bTy fR (startIdx + 2)]
   if isUnsupportedTerm env proofTerm || isReflProof proofTerm then
@@ -766,7 +773,7 @@ private partial def planStep (declName : Name) (step : ExtractedStep) : IO (Arra
       else do
         let numNew := max 1 (step.goalsAfter.length - (step.goalsBefore.length - 1))
         let mut arr : Array String := #[]
-        let mut hypsArr : Array (Array String) := #[]
+        let mut hypsArr : Array CaseFacts := #[]
         for g in step.goalsAfter.take numNew do
           if let some md := step.mctxAfter.findDecl? g then
             let s ← try ciAfter.runMetaM md.lctx (ppExprPlan md.type) catch _ => pure ""
@@ -776,36 +783,46 @@ private partial def planStep (declName : Name) (step : ExtractedStep) : IO (Arra
                 let added := newlyIntroducedDeclsPlan lctxBefore md.lctx
                 try
                   ciAfter.runMetaM md.lctx do
-                    let mut hs : Array String := #[]
+                    let mut facts : Array String := #[]
+                    let mut objects : Array String := #[]
                     for d in added do
                       if ← isProp d.type then
                         let pStr ← ppExprPlan d.type
-                        if !pStr.isEmpty && !hs.contains pStr then hs := hs.push pStr
-                    pure hs
-                catch _ => pure #[]
-              else pure #[]
+                        if !pStr.isEmpty && !facts.contains pStr then facts := facts.push pStr
+                      else if !hasMadeUpName d then objects := objects.push (toString d.userName)
+                    pure { facts, objects }
+                catch _ => pure {}
+              else pure {}
             hypsArr := hypsArr.push bHyps
         pure (arr, hypsArr)
     -- Only claim a disjunction split when English can restate it: the branches must be exactly
     -- the parts that `Since ..., we consider n cases.` would produce.
-    let casesMatchDisjunction (aTy bTy : Expr) (n : Nat) (hyps : Array (Array String)) :
+    let casesMatchDisjunction (aTy bTy : Expr) (n : Nat) (hyps : Array CaseFacts) :
         IO Bool := do
       let mut i := 0
       for g in step.goalsAfter.take n do
         let some md := step.mctxAfter.findDecl? g | return false
-        let shown := hyps[i]?.getD #[]
+        let shown := hyps[i]?.getD {}
         let ok ← ciAfter.runMetaM md.lctx do
           let some cases ← ConnTree.ofProp? ``Or (mkApp2 (mkConst ``Or) aTy bTy) n | return false
-          if shown.isEmpty then return n == 2
-          let facts ← (newlyIntroducedDeclsPlan lctxBefore md.lctx).filterM (isProp ·.type)
-          if facts.size != shown.size then return false
-          let some parts ← ConnTree.ofProp? ``And (cases.leaves[i]?.getD default) facts.size
-            | return false
-          (parts.leaves.zip facts).allM fun (part, fact) => isDefEq part fact.type
+          if shown.facts.isEmpty then return n == 2
+          let added := newlyIntroducedDeclsPlan lctxBefore md.lctx
+          let facts ← added.filterM (isProp ·.type)
+          let objects ← added.filterM fun d => return !(← isProp d.type)
+          if facts.size != shown.facts.size || objects.size != shown.objects.size then return false
+          let some case := cases.leaves[i]? | return false
+          let same? ← ConnTree.withExistsParts? case (objects.map (·.userName)) facts.size
+            fun vars parts => do
+              for (var, object) in vars.zip objects do
+                if !(← isDefEq (← inferType var) object.type) then return some false
+              let vars' := objects.map (mkFVar ·.fvarId)
+              return some <| ← (parts.leaves.zip facts).allM fun (part, fact) =>
+                isDefEq (part.replaceFVars vars vars') fact.type
+          return same? == some true
         if !ok then return false
         i := i + 1
       return i ≥ 2
-    let splitInfo : IO (Option String × Array (Array String)) := do
+    let splitInfo : IO (Option String × Array CaseFacts) := do
       match step.assignedExpr?.bind findOrElimInfo? with
       | some (aTy, bTy, _, _) =>
         try
@@ -814,9 +831,9 @@ private partial def planStep (declName : Name) (step : ExtractedStep) : IO (Arra
           ciAfter.runMetaM lctxBefore do
             let disjStr ← ppExprPlan (mkApp2 (mkConst ``Or) aTy bTy)
             let bHyps ←
-              if branchHyps.any (!·.isEmpty) then pure branchHyps
+              if branchHyps.any (!·.facts.isEmpty) then pure branchHyps
               else if afterStrs.size == 2 then
-                pure #[#[← ppExprPlan aTy], #[← ppExprPlan bTy]]
+                pure #[{ facts := #[← ppExprPlan aTy] }, { facts := #[← ppExprPlan bTy] }]
               else pure branchHyps
             pure (some disjStr, bHyps)
         catch _ => pure (none, branchHyps)
@@ -1093,7 +1110,7 @@ target branch regardless of nesting, reordering (`case`/`swap`), or intervening 
 private structure BranchAnnotation where
   label : String
   extIntro? : Option PlannedStep := none
-  caseHyps : Array String := #[]
+  caseHyps : CaseFacts := {}
   deriving Inhabited
 
 /-- Identify the `MVarId` focused/discharged by a branch container (`·` or `case ... =>`),
@@ -1122,13 +1139,13 @@ private partial def pairBranchGoals
     let mut matchedAnn? : Option BranchAnnotation := none
     match ps.action with
     | .opaqueStep _ _ afterTargets branchHyps _ =>
-      if afterTargets.size >= 2 && branchHyps.any (!·.isEmpty) then
+      if afterTargets.size >= 2 && branchHyps.any (!·.facts.isEmpty) then
         if let some s := ps.primaryStep? then
           let numNew := max 1 (s.goalsAfter.length - (s.goalsBefore.length - 1))
           let mut idx := 0
           for g in s.goalsAfter.take numNew do
-            let hyps := branchHyps[idx]?.getD #[]
-            if !hyps.isEmpty then
+            let hyps := branchHyps[idx]?.getD {}
+            if !hyps.facts.isEmpty then
               pending := pending.insert g { label := afterTargets[idx]?.getD "", caseHyps := hyps }
             idx := idx + 1
     | .splitGoal subgoalStrs (some _) _ _ =>
@@ -1162,12 +1179,12 @@ private partial def pairBranchGoals
     pending := pNext
     match ps.action, matchedAnn? with
     | .branchContainer lbl _, some ann =>
-      if !ann.caseHyps.isEmpty then
+      if !ann.caseHyps.facts.isEmpty then
         let newLbl := if !ann.label.isEmpty then ann.label else lbl
         let kids' :=
           match (kids[0]?.map (·.action) : Option PlannedAction) with
           | some (.introduce #[.prop _ pStr]) =>
-            if ann.caseHyps.contains pStr then kids.extract 1 kids.size else kids
+            if ann.caseHyps.facts.contains pStr then kids.extract 1 kids.size else kids
           | _ => kids
         out := out.push
           { ps with action := .branchContainer newLbl ann.caseHyps, children := kids' }

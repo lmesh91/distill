@@ -1,5 +1,4 @@
 import {
-	anyAuthoredStep,
 	cloneBlock,
 	cloneBlockDocument,
 	findStepNode,
@@ -64,33 +63,6 @@ const linesToAuthoredSteps = (
 				nestingDepth
 			)
 		);
-
-/** The non-blank Lean lines of an authored step and everything under it, without indentation. */
-function leanTextOf(st: StepNode): string[] {
-	const own = st.language === 'lean' ? st.rawLines : (st.leanLines ?? []);
-	const lines = own.map((l) => l.trim()).filter((l) => l.length > 0);
-	if (st.language === 'english') return lines;
-	return [...lines, ...st.children.filter((c) => c.origin === 'authored').flatMap(leanTextOf)];
-}
-
-/**
- * The Lean lines that open an English section with Lean steps inside it (`·`, `have h : P := by`),
- * so the steps can be shown on their own lines and edited one at a time. Undefined when every step
- * is English, or when Lean's block is more than an opener followed by its steps; the block is then
- * shown and edited as a whole.
- */
-function leanSectionOpener(st: StepNode, steps: StepNode[]): string[] | undefined {
-	if (!anyAuthoredStep(steps, (c) => c.language === 'lean')) return undefined;
-	const block = st.leanLines ?? [];
-	const inner = steps.flatMap(leanTextOf);
-	const split = block.length - inner.length;
-	if (inner.length === 0 || split < 0) return undefined;
-	const first = block[split].trim();
-	const isBullet = first === `· ${inner[0]}`;
-	const matches = inner.every((l, i) => (i === 0 && isBullet) || block[split + i].trim() === l);
-	if (!matches) return undefined;
-	return isBullet ? [...block.slice(0, split), `${st.indent}·`] : block.slice(0, split);
-}
 
 /** Project a `BlockDocument` into either the English (Document) or Lean (Code) view. */
 export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedView {
@@ -182,8 +154,8 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 
 				const isLeanSection =
 					view === 'lean' && st.language === 'english' && authoredKids.length > 0;
-				const opener = isLeanSection ? leanSectionOpener(st, authoredKids) : undefined;
-				if (isLeanSection && !opener && st.leanLines?.length) {
+				const leanSection = isLeanSection ? st.leanSection : undefined;
+				if (isLeanSection && !leanSection && st.leanLines?.length) {
 					st.leanLines.forEach((l, li) => {
 						const hLine = Math.min(stSpan.start + li, Math.max(stSpan.start, stSpan.end - 1));
 						pushLine(l, {
@@ -217,7 +189,7 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 									: st.rawLines.length
 										? [`${st.indent}⋯ ${snippet}`]
 										: []
-								: (opener ?? st.leanLines ?? st.rawLines);
+								: (leanSection?.opener ?? st.leanLines ?? st.rawLines);
 
 				stepLines.forEach((l, li) => {
 					const hLine = Math.min(stSpan.start + li, Math.max(stSpan.start, stSpan.ownEnd - 1));
@@ -261,6 +233,16 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 
 				for (let ci = 0; ci < st.children.length; ci++) {
 					if (st.children[ci].origin === 'authored') emitStep(st.children[ci], [...path, ci]);
+				}
+				if (leanSection?.unfinished !== undefined) {
+					pushLine(leanSection.unfinished, {
+						kind: 'step',
+						blockId: b.id,
+						blockIdx: bi,
+						lineOffset: 0,
+						stepId: st.id,
+						hybridLine: Math.max(stSpan.start, stSpan.end - 1)
+					});
 				}
 			};
 			for (let si = 0; si < b.steps.length; si++) emitStep(b.steps[si], [si]);
@@ -419,8 +401,10 @@ export function applyBlockOp(doc: BlockDocument, op: BlockOp): BlockDocument {
 				const list = resolveStepList(decl, op.parentPath);
 				if (list) list.splice(Math.max(0, Math.min(op.index, list.length)), 0, ...op.steps);
 				// New steps at the end take the place of the `sorry` shown there.
-				if (list === decl.steps && op.index >= decl.steps.length - op.steps.length)
-					decl.endsUnfinished = false;
+				if (list?.slice(op.index + op.steps.length).some((st) => st.origin === 'authored')) return;
+				if (list === decl.steps) decl.endsUnfinished = false;
+				const section = op.parentPath && getStepAtPath(decl.steps, op.parentPath)?.leanSection;
+				if (section) section.unfinished = undefined;
 			});
 		case 'delete_steps':
 			return mapDecl(op.blockId, (decl) => {
@@ -755,15 +739,26 @@ export function mapViewChangeToOp(
 		};
 	}
 
-	// Typing over the closing `sorry` of an unfinished proof adds steps to it. Until there is
-	// something to add, the document is unchanged.
+	// Typing over the closing `sorry` of an unfinished proof or section adds steps to it. Until there
+	// is something to add, the document is unchanged.
 	const isPlaceholder = (o: ViewLineOwner) =>
-		view === 'lean' && o.blockId === blockId && o.kind === 'step' && !o.stepPath;
-	if (target.endsUnfinished && touched.every(isPlaceholder)) {
-		const steps = linesToAuthoredSteps(sliceOwned(isPlaceholder).slice, 'ins', 'lean');
-		return steps.length > 0
-			? { op: 'insert_steps', blockId, index: target.steps.length, steps }
-			: null;
+		view === 'lean' &&
+		o.blockId === blockId &&
+		o.kind === 'step' &&
+		!o.stepPath &&
+		o.stepId === touched[0].stepId;
+	if (touched.every(isPlaceholder)) {
+		const section = touched[0].stepId && findStepWithPath(target.steps, touched[0].stepId);
+		const parentPath = section ? section.path : [];
+		const steps = linesToAuthoredSteps(
+			sliceOwned(isPlaceholder).slice,
+			'ins',
+			'lean',
+			parentPath.length
+		);
+		const siblings = section ? section.node.children : target.steps;
+		const index = siblings.filter((st) => st.origin === 'authored').length;
+		return steps.length > 0 ? { op: 'insert_steps', blockId, parentPath, index, steps } : null;
 	}
 
 	const isStepOwner = (o: ViewLineOwner) =>
@@ -843,10 +838,7 @@ export function mapViewChangeToOp(
 		break;
 	}
 
-	const isLastInDecl =
-		sEnd >= prevProj.owners.length ||
-		prevProj.owners[sEnd].blockId !== blockId ||
-		(isStepOwner(prevProj.owners[sEnd]) && !prevProj.owners[sEnd].stepPath);
+	const isLastInDecl = !prevProj.owners.slice(sEnd).some((o) => o.blockId === blockId && o.stepId);
 
 	// If a column-0 declaration/prose line was pasted in the middle of a declaration,
 	// route through replace_block_range while preserving untouched steps before and after.

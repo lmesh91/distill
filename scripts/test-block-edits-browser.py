@@ -743,7 +743,44 @@ theorem mixed_second {α : Type} {A B : Set α} (h : A ⊆ B) : A ⊆ B := by
             time.sleep(0.4)
             print("[PASS] 11a. both views: cross-decl cut on mixed English+Lean decl preserves every untouched step sourceMode & source byte-for-byte")
 
-            # 11b. Paste into middle of a Lean-authored declaration from Document view
+            # 11b. An unfinished section that mixes English and Lean is edited one step at a time in Code view
+            page.evaluate("(src) => window.__distill.loadSource(src)", """import Distill
+open Distill Distill.Set Distill.English
+
+distill theorem mixed_section
+  Let A, B, and C be sets.
+  Suppose that A ⊆ B and B ⊆ C.
+  Then A ⊆ C ∧ A ⊆ B.
+proof
+  We show that A ⊆ C.
+    intro x hx
+    Since A ⊆ B and x ∈ A, x ∈ B.
+  Since A ⊆ C and A ⊆ B, A ⊆ C ∧ A ⊆ B.
+""")
+            wait_settled(page)
+            wait_incomplete(page)
+            page.get_by_role("button", name="Code", exact=True).click()
+            time.sleep(0.25)
+            before_section = page.evaluate("() => window.__distill.getHybridSource()")
+            code = page.evaluate("() => window.__distill.getLeanText()").split("\n")
+            closing = code.index("    sorry")
+            assert code[closing - 2] == "    intro x hx", f"(mixed section) steps are not on their own lines: {code}"
+            goto_line_end(page, ".lean-editor", closing)
+            page.keyboard.press("Shift+Home")
+            for ch in "exact hBC x (hAB x hx)":
+                page.keyboard.type(ch, delay=0)
+                time.sleep(0.05)
+            page.wait_for_function("() => window.__distill.getToolbarStatus() === 'Verified'", timeout=30000)
+            after_section = page.evaluate("() => window.__distill.getHybridSource()")
+            expected_section = before_section.replace(
+                "x ∈ A, x ∈ B.\n", "x ∈ A, x ∈ B.\n    exact hBC x (hAB x hx)\n"
+            )
+            assert after_section == expected_section, f"(mixed section) other steps changed:\n{after_section}"
+            assert_undo_redo_exact(page, before_section, after_section, "Mixed section", max_undos=30)
+            wait_settled(page)
+            print("[PASS] 11b. Code view: typing over the sorry of a mixed section adds one Lean step to it and changes nothing else")
+
+            # 11c. Paste into middle of a Lean-authored declaration from Document view
             LEAN_ONLY_DOC = """import Distill
 open Distill Distill.Set
 
@@ -772,7 +809,7 @@ theorem lean_mid_paste {α : Type} {A B C : Set α} (hCA : C ⊆ A) (hCB : C ⊆
             assert ("lean", "intro x hx") in step_pairs_paste, f"(mid-paste) lost Lean step 1: {step_pairs_paste}"
             assert ("lean", "have hA : x ∈ A := hCA x hx") in step_pairs_paste, f"(mid-paste) lost Lean step 2: {step_pairs_paste}"
             assert ("lean", "exact ⟨hA, hCB x hx⟩") in step_pairs_paste, f"(mid-paste) lost Lean step 3: {step_pairs_paste}"
-            print("[PASS] 11b. Document view: paste into middle of Lean-authored decl keeps all untouched steps Lean-authored byte-for-byte")
+            print("[PASS] 11c. Document view: paste into middle of Lean-authored decl keeps all untouched steps Lean-authored byte-for-byte")
 
             # ── 12. Live LaTeX while typing an unfinished sentence ──
             LIVE_LATEX_DOC = """import Distill

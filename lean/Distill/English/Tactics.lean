@@ -176,7 +176,8 @@ private partial def introLeadingAmbientBinders : TacticM Unit := do
   if (← getGoals).isEmpty then return ()
   let g ← getMainGoal
   let name? ← g.withContext do
-    let tw ← whnf (← g.getType)
+    -- Only what the goal itself says "for all" about: `A ⊆ B` unfolds to a `∀` too.
+    let tw ← whnfR (← g.getType)
     if tw.isForall && !tw.isArrow then
       let dom ← whnf tw.bindingDomain!
       let isAmbient := dom.isSort || (← membershipElemType? dom).isSome ||

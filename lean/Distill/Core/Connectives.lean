@@ -50,6 +50,23 @@ def ofProp? (op : Name) (ty : Expr) (n : Nat) : MetaM (Option ConnTree) := do
     tree := next
   return some tree
 
+/-- Look inside `∃ x₁ ... xₖ, P₁ ∧ ... ∧ Pₙ`, or a proposition that unfolds to one: call `k` with
+the parts, after naming the objects in it. Returns `none` if it has another form. -/
+partial def withExistsParts? {m α} [Monad m] [MonadControlT MetaM m] [MonadLiftT MetaM m]
+    (ty : Expr) (objects : Array Name) (count : Nat)
+    (k : Array Expr → ConnTree → m (Option α)) : m (Option α) :=
+  go ty 0 #[]
+where
+  go (ty : Expr) (i : Nat) (vars : Array Expr) : m (Option α) := do
+    let some name := objects[i]? | do
+      let some tree ← ofProp? ``And ty count | return none
+      k vars tree
+    let ty ← (instantiateMVars ty : MetaM Expr)
+    let ty ← if ty.isAppOfArity ``Exists 2 then pure ty else (whnf ty : MetaM Expr)
+    if !ty.isAppOfArity ``Exists 2 then return none
+    withLocalDeclD name ty.appFn!.appArg! fun x =>
+      go (mkApp ty.appArg! x).headBeta (i + 1) (vars.push x)
+
 /-- Render as an `rcases` pattern body, taking leaf names from `names` in order. -/
 def pattern (sep opening closing : String) (tree : ConnTree) (names : Array Name) : String :=
   (go tree 0).1

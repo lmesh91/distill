@@ -444,25 +444,52 @@ def getNotationsForDecl (env : Environment) (declName : Name) : Array NotationEn
 def getLatexOverride? (env : Environment) (declName : Name) : Option String :=
   (notationRegistryExt.getState env).latexOverride[declName]?
 
-/-- Syntax for multi-word unquoted `@[distill_name subset property of intersection]`.
-Only already-reserved Lean keywords are listed alongside `ident`; ordinary English words
-(`a`, `the`, `of`, etc.) stay non-reserved so they never shadow variable names. -/
+/-- One word of ordinary English, whatever Lean uses it for: `open`, `closed-open` and `Hölder's`
+are not Lean identifiers. The words in `except` are left for what follows. -/
+def englishWordFn (sameLine : Bool) (except : List String) : Parser.ParserFn := fun c s => Id.run do
+  let isWordChar (ch : Char) : Bool :=
+    isIdRest ch || (0xC0 ≤ ch.val && ch.val ≤ 0x24F && ch != '×' && ch != '÷')
+  let start := s.pos
+  let mut pos := start
+  while pos < c.endPos do
+    let ch := c.get pos
+    let next := c.next pos
+    if isWordChar ch || (ch == '-' && start < pos && next < c.endPos && isWordChar (c.get next)) then
+      pos := next
+    else break
+  let word := c.extract start pos
+  if word.isEmpty || word == "_" || except.contains word then
+    return s.mkError "word"
+  if sameLine then
+    let mut before := start
+    while before.byteIdx > 0 do
+      before := c.prev before
+      let ch := c.get before
+      if ch == '\n' then return s.mkError "word"
+      if !ch.isWhitespace then break
+  return Parser.rawFn (fun _ s => s.setPos pos) (trailingWs := true) c s
+
+/-- See `englishWordFn`. The word may be on the next line. -/
+def englishWord : Parser.Parser := { fn := englishWordFn false [] }
+/-- See `englishWordFn`, for a title that takes up the rest of its line. -/
+def englishTitleWord : Parser.Parser := { fn := englishWordFn true [] }
+/-- See `englishWordFn`, for the title of a definition, which other parts can follow. -/
+def englishDefTitleWord : Parser.Parser :=
+  { fn := englishWordFn true ["where", "notation", "prefix", "postfix", "symbol", "LaTeX"] }
+
+open PrettyPrinter in
+@[combinator_parenthesizer englishWord, combinator_parenthesizer englishTitleWord,
+  combinator_parenthesizer englishDefTitleWord]
+def englishWord.parenthesizer : Parenthesizer := Parenthesizer.visitToken
+open PrettyPrinter in
+@[combinator_formatter englishWord, combinator_formatter englishTitleWord,
+  combinator_formatter englishDefTitleWord]
+def englishWord.formatter : Formatter := Formatter.visitAtom Name.anonymous
+
+/-- A word of `@[distill_name subset property of intersection]`. -/
 declare_syntax_cat distill_attr_word
 syntax ident : distill_attr_word
-syntax "in" : distill_attr_word
-syntax "for" : distill_attr_word
-syntax "by" : distill_attr_word
-syntax "with" : distill_attr_word
-syntax "from" : distill_attr_word
-syntax "to" : distill_attr_word
-syntax "if" : distill_attr_word
-syntax "then" : distill_attr_word
-syntax "where" : distill_attr_word
-syntax "do" : distill_attr_word
-syntax "notation" : distill_attr_word
-syntax "or" : distill_attr_word
-syntax "and" : distill_attr_word
-syntax "implies" : distill_attr_word
+syntax englishWord : distill_attr_word
 
 syntax (name := distillNameAttr) "distill_name " distill_attr_word+ : attr
 syntax (name := distillLemmaAttr) "distill_lemma" : attr

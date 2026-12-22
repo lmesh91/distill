@@ -1,5 +1,5 @@
 # Known issues
 
-- **Titles:** a `distill theorem` title cannot contain a Lean keyword (`open`, `end`, `where`, ...). The parse error names the word but does not say why it is not allowed.
-- **Case splits:** English can state two to six cases, and a case can introduce facts but not new objects. `rcases h with ⟨x, hx⟩ | h` on an existential stays an opaque step.
-- **Mixed sections:** when an unfinished section mixes English and Lean steps, Code view shows and edits it as one block. Editing it there turns the whole section into Lean.
+- **Obtaining an object:** `obtain ⟨x, hx⟩ := h` is only explained as part of a case split. By itself it is shown as Lean, although English can do the same with `Suppose there exists x such that x ∈ A.`
+- **Case splits:** English can state two to six cases. A case can be taken apart into objects and facts, but no further: `rcases h with ⟨x, hx | hx⟩` is shown as Lean.
+- **Titles:** the title of a theorem can use any word, but no punctuation other than hyphens and apostrophes.

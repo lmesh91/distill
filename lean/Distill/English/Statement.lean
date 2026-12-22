@@ -46,6 +46,14 @@ def titleToDeclName (title : String) (preserveSingleCase : Bool := false) : Name
     let slug := String.intercalate "_" parts
     Name.mkSimple (if slug.isEmpty then "distill_thm" else slug)
 
+/-- `titleToDeclName`, avoiding names that Lean would not read back: `open`, `2nd_theorem`. -/
+private def declNameOfTitle (title : String) (preserveSingleCase : Bool := false) :
+    CommandElabM Name := do
+  let name := titleToDeclName title preserveSingleCase
+  let .str .anonymous s := name | return name
+  if (Parser.getTokenTable (← getEnv)).find? s |>.isSome then return Name.mkSimple s!"{s}_"
+  return if s.front.isDigit then Name.mkSimple s!"thm_{s}" else name
+
 /-- Elaborate a statement-position `distill_prop` into a Lean `term` without auto-generalizing
 unbound variables (statement binders are declared explicitly by `Let ... be ...`). -/
 def stmtPropToTerm (p : Syntax) : CommandElabM (TSyntax `term) :=
@@ -329,7 +337,7 @@ private def elabDistillTheoremLike
     (declTag : Name) (stx : Syntax) (role : String) (kind : ConceptKind) : CommandElabM Unit := do
   let titleWordsNode := stx[2]
   let title := extractTitlePhrase titleWordsNode
-  let shortName := titleToDeclName title
+  let shortName ← declNameOfTitle title
   let fullName := (← getCurrNamespace) ++ shortName
   let byPhrase := (nameRegistryExt.getState (← getEnv)).byPhrase
   if let some existing := byPhrase[normalizePhrase title]? then
@@ -379,7 +387,7 @@ pattern-matching equations, and inline notation/LaTeX clauses. -/
 @[command_elab distillDefCmd]
 def elabDistillDef : CommandElab := fun stx => do
   let title := extractTitlePhrase stx[2]
-  let shortName := titleToDeclName title (preserveSingleCase := true)
+  let shortName ← declNameOfTitle title (preserveSingleCase := true)
   let fullName := (← getCurrNamespace) ++ shortName
   let rawBinders : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := stx[3].getArgs.map (⟨·⟩)
   let (stmtBinders, _) ← lowerStatementLinesOpt stx[4].getArgs (explicitBinders := true)
@@ -429,7 +437,7 @@ def elabDistillDef : CommandElab := fun stx => do
 @[command_elab distillStructureCmd]
 def elabDistillStructure : CommandElab := fun stx => do
   let title := extractTitlePhrase stx[2]
-  let shortName := titleToDeclName title (preserveSingleCase := true)
+  let shortName ← declNameOfTitle title (preserveSingleCase := true)
   let fullName := (← getCurrNamespace) ++ shortName
   let rawBinders : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := stx[3].getArgs.map (⟨·⟩)
   let (stmtBinders, _) ← lowerStatementLinesOpt stx[4].getArgs (explicitBinders := false)
@@ -458,7 +466,7 @@ def elabDistillStructure : CommandElab := fun stx => do
 @[command_elab distillInductiveCmd]
 def elabDistillInductive : CommandElab := fun stx => do
   let title := extractTitlePhrase stx[2]
-  let shortName := titleToDeclName title (preserveSingleCase := true)
+  let shortName ← declNameOfTitle title (preserveSingleCase := true)
   let fullName := (← getCurrNamespace) ++ shortName
   let rawBinders : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := stx[3].getArgs.map (⟨·⟩)
   let (stmtBinders, _) ← lowerStatementLinesOpt stx[4].getArgs (explicitBinders := false)

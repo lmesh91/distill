@@ -51,16 +51,16 @@ As a sentence runs, it records the Lean tactics that do the same thing. The Code
 
 ### Supported sentences
 
-| Purpose                                | Example                                                                                |
-| -------------------------------------- | -------------------------------------------------------------------------------------- |
-| Introduce                              | `Let x ∈ A.` `Suppose that P.`                                                         |
-| Claim                                  | `Since P, Q by the definition of subset.` `Because P, we have that Q.` `Therefore, P.` |
-| Use a theorem                          | `Applying <theorem> gives P.` `By extensionality, A = B.`                              |
-| Reduce the goal                        | `It suffices to show that P.` `We show both inclusions.`                               |
-| Prove a part, with an indented proof   | `We show that P.`                                                                      |
-| Cases, with an indented proof for each | `We consider two cases.` `Since P ∨ Q, we consider two cases.` `Case P holds.`         |
-| Leave out                              | `Proof omitted.`                                                                       |
-| Comment                                | `Remark: ...`                                                                          |
+| Purpose                                | Example                                                                                                       |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Introduce                              | `Let x ∈ A.` `Suppose that P.`                                                                                |
+| Claim                                  | `Since P, Q by the definition of subset.` `Because P, we have that Q.` `Therefore, P.`                        |
+| Use a theorem                          | `Applying <theorem> gives P.` `By extensionality, A = B.`                                                     |
+| Reduce the goal                        | `It suffices to show that P.` `We show both inclusions.`                                                      |
+| Prove a part, with an indented proof   | `We show that P.`                                                                                             |
+| Cases, with an indented proof for each | `We consider two cases.` `Since P ∨ Q, we consider two cases.` `Case P holds.` `Case x ∈ A holds for some x.` |
+| Leave out                              | `Proof omitted.`                                                                                              |
+| Comment                                | `Remark: ...`                                                                                                 |
 
 ## Lean to English
 
@@ -110,7 +110,7 @@ An earlier version looked at tactic names and printed text. That breaks as soon 
 
 ### Unfinished work is a warning, mistakes are errors
 
-A proof, case or section with goals left gives one warning, on the step where it stops, and the document is Incomplete. A step that fails reports only its own error. Lean's `declaration uses sorry` warning is turned off for English proofs, since they already warn at the exact step. Proofs written in Lean keep Lean's own `unsolved goals` error. Code view ends an unfinished English proof with `sorry`, which belongs to no step and so is never saved.
+A proof, case or section with goals left gives one warning, on the step where it stops, and the document is Incomplete. A step that fails reports only its own error. Lean's `declaration uses sorry` warning is turned off for English proofs, since they already warn at the exact step. Proofs written in Lean keep Lean's own `unsolved goals` error. Code view ends an unfinished English proof with `sorry`, which belongs to no step and so is never saved. An unfinished section that mixes English and Lean ends the same way.
 
 ### One hover card
 

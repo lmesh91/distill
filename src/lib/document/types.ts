@@ -47,6 +47,13 @@ export function sameStepPath(a?: StepPath, b?: StepPath): boolean {
 export type StepStatus =
 	'verified' | 'verified_given_admitted' | 'admitted' | 'unresolved' | 'pending' | 'error';
 
+export interface LeanSection {
+	/** The lines before the first step (`have h : P := by`, `·`). */
+	opener: string[];
+	/** The `sorry` that closes an unfinished section. It is shown, but it is not in the document. */
+	unfinished?: string;
+}
+
 /** Unified proof step node: authored steps, remarks, sections, and generated details. */
 export interface StepNode {
 	id: string;
@@ -59,6 +66,8 @@ export interface StepNode {
 	nestingDepth: number;
 	englishLines: string[] | null;
 	leanLines: string[] | null;
+	/** Lean around the steps of this section, when they are shown and edited one at a time in Code. */
+	leanSection?: LeanSection;
 	verifiedGivenAdmitted?: number[];
 	errorMessage?: string;
 	children: StepNode[];
@@ -123,6 +132,7 @@ export interface ViewLineOwner {
 	lineOffset: number;
 	stepPath?: StepPath;
 	stepId?: string;
+	/** The line shows the whole step, with the steps inside it. */
 	coversSubtree?: boolean;
 	detailId?: string;
 	detailDepth?: number;
@@ -300,6 +310,7 @@ export const cloneStepNode = (s: StepNode): StepNode => ({
 	englishLines: s.englishLines ? [...s.englishLines] : null,
 	leanLines: s.leanLines ? [...s.leanLines] : null,
 	verifiedGivenAdmitted: s.verifiedGivenAdmitted ? [...s.verifiedGivenAdmitted] : undefined,
+	leanSection: s.leanSection && { ...s.leanSection },
 	children: s.children.map(cloneStepNode),
 	richText: s.richText ? [...s.richText] : undefined,
 	hybridSpan: s.hybridSpan ? { ...s.hybridSpan } : undefined

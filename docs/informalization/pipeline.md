@@ -6,24 +6,25 @@ This file describes the two stages after [extraction](extraction.md), what happe
 
 `planDecl` turns extracted steps into `PlannedStep`s. Each has an _action_:
 
-| Action            | Lean that produces it                                   | English                                                        |
-| ----------------- | ------------------------------------------------------- | -------------------------------------------------------------- |
-| `introduce`       | `intro x hx`, `fun x hx => …`                           | "Let x ∈ A." / "Suppose that P."                               |
-| `derive`          | `have h : P := e`                                       | "Because P and Q, we have that R by the definition of subset." |
-| `conclude`        | `exact e`                                               | "Since P and Q, R by the definition of intersection."          |
-| `reduce`          | `apply e` with one goal left                            | "It suffices to show that P."                                  |
-| `splitGoal`       | `ext`, `constructor`, `apply e` with several goals left | "We show both inclusions."                                     |
-| `goalStep`        | a compound proof term                                   | "We show that P." with the parts as indented steps             |
-| `branchContainer` | `·`, `case`                                             | the steps of that branch, indented                             |
-| `gap`             | `sorry`                                                 | "Proof omitted."                                               |
-| `englishRaw`      | an English sentence                                     | the sentence as it was written                                 |
-| `opaqueStep`      | anything else                                           | the Lean itself (see [Fallback](#fallback))                    |
+| Action            | Lean that produces it                                   | English                                                           |
+| ----------------- | ------------------------------------------------------- | ----------------------------------------------------------------- |
+| `introduce`       | `intro x hx`, `fun x hx => …`                           | "Let x ∈ A." / "Suppose that P."                                  |
+| `derive`          | `have h : P := e`                                       | "Because P and Q, we have that R by the definition of subset."    |
+| `conclude`        | `exact e`                                               | "Since P and Q, R by the definition of intersection."             |
+| `reduce`          | `apply e` with one goal left                            | "It suffices to show that P."                                     |
+| `splitGoal`       | `ext`, `constructor`, `apply e` with several goals left | "We show both inclusions."                                        |
+| `goalStep`        | a compound proof term                                   | "We show that P." with the parts as indented steps                |
+| `branchContainer` | `·`, `case`                                             | "Case x ∈ A holds for some x." with that branch's steps, indented |
+| `gap`             | `sorry`                                                 | "Proof omitted."                                                  |
+| `englishRaw`      | an English sentence                                     | the sentence as it was written                                    |
+| `opaqueStep`      | anything else                                           | the Lean itself (see [Fallback](#fallback))                       |
 
 **The action is chosen from the proof term and the change in goals, never from the tactic's name or printed text.** `intro x hx` and `fun x hx =>` read the same because they build the same term, and `intro ⟨hp, hq⟩` is not mistaken for a plain introduction.
 
 A few steps are then combined or paired:
 
 - `intro x` followed by `intro hx`, where `hx : x ∈ A`, becomes one "Let x ∈ A."
+- A branch of `rcases` is described by what it introduces: the facts, and the objects they are about.
 - Branches are paired with goals by goal ID, so `swap`, `case` and nesting do not mix them up.
 - A step that uses an unproved fact is marked with the step it depends on.
 
@@ -47,6 +48,13 @@ Reasons are read from the proof term too:
 `renderStatement` and `renderNonProofDecl` do the same for statements and for definitions. Formulas are turned into LaTeX by `exprToLatex` in `Distill.Core.Registry`, from the registered notation.
 
 `Symbols.collectSymbols` finds what each symbol in a formula refers to. Overloaded notation is resolved through its instance, so `⊆` between sets means `Distill.Set.Subset` and not the `HasSubset` class.
+
+### Speed
+
+Translating a proof takes about as long as building it, however long the proof is. Two rules keep it that way, and [benchmark.md](benchmark.md) checks the result:
+
+- **Start from what a step uses, never from everything in scope.** `Distill/Core/Context.lean` finds the variables that a formula mentions, so a step costs the same at the end of a long proof as at the start.
+- **Print a formula once.** `Distill/Core/RenderCache.lean` keeps printed formulas for the length of one inspection.
 
 ## Example
 
@@ -80,7 +88,7 @@ A step that cannot be explained is shown as Lean, never guessed at:
 
 > This step is proved in Lean (by simp_all); no English explanation is available. Goal before: q ∧ p (closed).
 
-This is what happens with automation (`simp`, `omega`, `grind`), `rfl`, induction, and splits that English cannot restate. The rest of the proof is still translated.
+This is what happens with automation (`simp`, `omega`, `grind`), `rfl`, induction, `obtain` outside a case split, and splits that English cannot restate. The rest of the proof is still translated.
 
 ## Verification
 

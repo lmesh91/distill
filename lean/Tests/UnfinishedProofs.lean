@@ -6,6 +6,7 @@ import Distill
 - Unfinished work is one warning where it happens and never verifies; mistakes stay errors.
 - Compound disjunctions read the same in both directions, or fall back to an opaque step.
 - Formula symbols resolve to the definition they stand for.
+- Titles can use any word, and statements say which type they are about.
 -/
 
 namespace Distill.Tests.UnfinishedProofs
@@ -109,7 +110,16 @@ run_cmd do
       "Case P and Q hold."),
     ("sets", ["theorem t {α : Type} {A B C : Set α} : (A ∩ B) ∪ C ⊆ B ∪ C := by", "  intro x hx",
       "  rcases hx with ⟨hA, hB⟩ | hC", "  · exact Or.inl hB", "  · exact Or.inr hC"],
-      "Case x ∈ A and x ∈ B hold.")]
+      "Case x ∈ A and x ∈ B hold."),
+    ("one object", ["theorem t (A B : Set Nat) (P : Prop) (h : (∃ x, x ∈ A ∧ x ∈ B) ∨ P) :",
+      "    P ∨ ∃ x, x ∈ B := by", "  rcases h with ⟨x, hA, hB⟩ | hP", "  · exact Or.inr ⟨x, hB⟩",
+      "  · exact Or.inl hP"], "Case x ∈ A and x ∈ B hold for some x."),
+    ("two objects", ["theorem t (A B : Set Nat) (P : Prop) (h : P ∨ ∃ x y, x ∈ A ∧ y ∈ B) :",
+      "    P ∨ ∃ y, y ∈ B := by", "  rcases h with hP | ⟨x, y, hA, hB⟩", "  · exact Or.inl hP",
+      "  · exact Or.inr ⟨y, hB⟩"], "Case x ∈ A and y ∈ B hold for some x and y."),
+    ("objects in every case", ["theorem t {A B : Set α} (h : (∃ x, x ∈ A) ∨ ∃ y, y ∈ B) :",
+      "    (∃ y, y ∈ B) ∨ ∃ x, x ∈ A := by", "  rcases h with ⟨x, hx⟩ | ⟨y, hy⟩",
+      "  · exact Or.inr ⟨x, hx⟩", "  · exact Or.inl ⟨y, hy⟩"], "Case y ∈ B holds for some y.")]
   for (tag, lean, phrase) in proofs do
     let first ← run env lean
     expect (statuses first == #[.verified]) s!"[{tag}] Lean proof: {first.errors}"
@@ -127,13 +137,62 @@ run_cmd do
     let third ← run env (header ++ body.map ("  " ++ ·))
     expect (third.errors.isEmpty) s!"[{tag}] generated Lean fails: {third.errors}\n{body}"
 
+-- A case that no open case gives is an error at the case.
+run_cmd do
+  let o ← run (← getEnv) ["distill theorem t", "  Let A be a set.", "  Let P be a proposition.",
+    "  Suppose that (∃ x, x ∈ A) ∨ P.", "  Then P ∨ ∃ x, x ∈ A.", "proof",
+    "  Since (∃ x, x ∈ A) ∨ P, we consider two cases.", "  Case x ∉ A holds for some x.",
+    "    Proof omitted.", "  Case P holds.", "    Therefore, P ∨ ∃ x, x ∈ A."]
+  expect (o.errors == [(9, "no open case gives x ∉ A for some x")]) s!"wrong case: {o.errors}"
+
 -- A pattern English cannot restate stays an honest opaque step.
 run_cmd do
-  let o ← run (← getEnv) ["theorem t (P : Nat → Prop) (R : Prop) (h : (∃ n, P n) ∨ R) :",
-    "    R ∨ ∃ n, P n := by", "  rcases h with ⟨n, hn⟩ | hR", "  · exact Or.inr ⟨n, hn⟩",
+  let o ← run (← getEnv) ["theorem t (P : Nat → Prop) (R : Prop) (h : (∃ n, P n) ∧ R ∨ R) :",
+    "    R ∨ ∃ n, P n := by", "  rcases h with ⟨⟨n, hn⟩, _⟩ | hR", "  · exact Or.inr ⟨n, hn⟩",
     "  · exact Or.inl hR"]
   let steps := o.inspection.declarations[0]!.steps
-  expect (steps[0]!.kind == .opaque) s!"existential case must be opaque, got {repr steps[0]!.kind}"
+  expect (steps[0]!.kind == .opaque) s!"a case taken apart deeper than English can say must be opaque, got {repr steps[0]!.kind}"
+
+-- A statement about sets of one particular type says so, and a number can end a sentence.
+run_cmd do
+  let env ← getEnv
+  for (lean, phrase) in [
+      ("theorem t (A : Set Nat) (h : 2 ∈ A) : ∃ n, n ∈ A ∧ n = 2 := ⟨2, h, rfl⟩", "Let A : Set Nat."),
+      ("theorem t {β : Type} (A : Set β) (x : β) (h : x ∈ A) : x ∈ A := h", "Let A : Set β."),
+      ("theorem t {β : Type} (A : Set β) : A ⊆ A := fun _ h => h", "Let A be a set."),
+      ("theorem t (A B : Set (Set α)) (h : A ⊆ B) : A ⊆ B := h", "Let A and B : Set (Set α).")] do
+    let english := ((← run env [lean]).inspection.declarations[0]!.fullEnglish?).getD ""
+    expect ((english.splitOn phrase).length > 1) s!"missing '{phrase}' in:\n{english}"
+    let again ← run env (english.splitOn "\n")
+    expect (statuses again == #[.verified]) s!"does not verify: {again.errors}\n{english}"
+
+-- A hole that Lean gave up on in a statement is an error, never a crash.
+run_cmd do
+  let o ← run (← getEnv) ["theorem t (q : Prop) (h : (∃ x, True) ∨ q) : q := by", "  exact h.elim id id",
+    "example (h : ∃ x, True) : True := trivial"]
+  expect (!o.errors.isEmpty && !(statuses o).contains .verified) s!"lost holes: {repr (statuses o)}"
+
+-- A title can use any word, and be cited.
+run_cmd do
+  let env ← getEnv
+  for (title, name) in [("the end of an open set", "the_end_of_an_open_set"), ("open", "open_"),
+      ("Hölder's 2nd inequality where try meets catch",
+        "hlders_2nd_inequality_where_try_meets_catch"), ("2nd", "thm_2nd"),
+      ("closed-open sets", "closedopen_sets"), ("Let it be a proof", "let_it_be_a_proof")] do
+    let theoremNamed (title : String) := [s!"distill theorem {title}", "  Let A be a set.",
+      "  Then A ⊆ A.", "proof"]
+    let proof := ["  Let x ∈ A.", "  Therefore, x ∈ A."]
+    let o ← run env <| theoremNamed title ++ proof ++ theoremNamed "citing" ++
+      [s!"  By {title}, A ⊆ A."]
+    expect (statuses o == #[.verified, .verified]) s!"title '{title}': {o.errors}"
+    let d := o.inspection.declarations[0]!
+    expect (d.declName == name) s!"title '{title}' gives {d.declName}"
+    -- The title survives a trip through Lean.
+    let header := (d.leanHeader?.getD "").splitOn "\n"
+    let body := (d.steps.toList.filterMap (·.leanSource?)).flatMap (·.splitOn "\n")
+    let lean ← run env (header ++ body.map ("  " ++ ·))
+    let english := (lean.inspection.declarations[0]?.bind (·.fullEnglish?)).getD ""
+    expect (english.startsWith s!"distill theorem {title}\n") s!"title '{title}' became:\n{english}"
 
 -- Symbols resolve through instances to the definition the reader knows.
 run_cmd do

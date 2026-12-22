@@ -6,6 +6,7 @@ import type {
 	TextPart
 } from '$lib/lean/client';
 import {
+	anyAuthoredStep,
 	cloneBlockDocument,
 	leadingWhitespace,
 	makeBlockId,
@@ -14,6 +15,7 @@ import {
 	type BlockDocument,
 	type DeclBlock,
 	type DocBlock,
+	type LeanSection,
 	type StepKind,
 	type StepLanguage,
 	type StepNode,
@@ -185,6 +187,41 @@ const makeAuthoredNode = (
 	expanded: false,
 	...fields
 });
+
+/** The non-blank Lean lines of an authored step and everything under it, without indentation. */
+function leanTextOf(st: StepNode): string[] {
+	const own = st.language === 'lean' ? st.rawLines : (st.leanLines ?? []);
+	const lines = own.map((l) => l.trim()).filter((l) => l.length > 0);
+	if (st.language === 'english') return lines;
+	return [...lines, ...st.children.filter((c) => c.origin === 'authored').flatMap(leanTextOf)];
+}
+
+/**
+ * Splits the Lean block of an English section with Lean steps inside it into what is around the
+ * steps and the steps themselves. Undefined when every step is English, or when the block has
+ * anything else in it; the block is then shown and edited as a whole.
+ */
+function leanSectionOf(st: StepNode): LeanSection | undefined {
+	const steps = st.children.filter((c) => c.origin === 'authored');
+	if (st.language !== 'english' || !anyAuthoredStep(steps, (c) => c.language === 'lean'))
+		return undefined;
+	const inner = steps.flatMap(leanTextOf);
+	const block = st.leanLines ?? [];
+	const split = (body: string[]): string[] | undefined => {
+		const start = body.length - inner.length;
+		if (inner.length === 0 || start < 0) return undefined;
+		const isBullet = body[start].trim() === `· ${inner[0]}`;
+		const matches = inner.every((l, i) => (i === 0 && isBullet) || body[start + i].trim() === l);
+		if (!matches) return undefined;
+		return isBullet ? [...body.slice(0, start), `${st.indent}·`] : body.slice(0, start);
+	};
+	const opener = split(block);
+	if (opener) return { opener };
+	const last = block.at(-1);
+	if (last?.trim() !== 'sorry') return undefined;
+	const unfinishedOpener = split(block.slice(0, -1));
+	return unfinishedOpener && { opener: unfinishedOpener, unfinished: last };
+}
 
 const collectAdmittedDeps = (items: InteractiveStep[]): number[] =>
 	Array.from(new Set(items.flatMap((it) => it.verifiedGivenAdmitted ?? []))).sort((a, b) => a - b);
@@ -489,34 +526,32 @@ export function reconcileInspection(
 
 						const endLine = Math.max(g.startLine, subtreeEndExcl - 1);
 						const admitted = hasAdmittedStep(primary) || g.items.some(hasAdmittedStep);
-						out.push(
-							makeAuthoredNode({
-								id: stepId,
-								kind: primary.kind,
-								language,
-								status: deriveStepStatus(errMsg, partial, admitted, vga),
-								rawLines,
-								indent: displayIndent,
-								nestingDepth: primary.nestingDepth ?? depth,
-								englishLines,
-								leanLines,
-								verifiedGivenAdmitted: vga.length ? vga : undefined,
-								errorMessage: errMsg,
-								children: [...authoredChildren, ...genChildren],
-								expanded: prev?.expanded ?? false,
-								richText: g.items.flatMap((it) => it.text ?? []),
-								leanStepId: primary.id,
-								hasExpansion: Boolean(
-									primary.hasExpansion || g.items.some((it) => it.hasExpansion)
-								),
-								hybridSpan: {
-									startLine: g.startLine,
-									startChar: 0,
-									endLine,
-									endChar: (hybridLines[endLine] ?? '').length
-								}
-							})
-						);
+						const node = makeAuthoredNode({
+							id: stepId,
+							kind: primary.kind,
+							language,
+							status: deriveStepStatus(errMsg, partial, admitted, vga),
+							rawLines,
+							indent: displayIndent,
+							nestingDepth: primary.nestingDepth ?? depth,
+							englishLines,
+							leanLines,
+							verifiedGivenAdmitted: vga.length ? vga : undefined,
+							errorMessage: errMsg,
+							children: [...authoredChildren, ...genChildren],
+							expanded: prev?.expanded ?? false,
+							richText: g.items.flatMap((it) => it.text ?? []),
+							leanStepId: primary.id,
+							hasExpansion: Boolean(primary.hasExpansion || g.items.some((it) => it.hasExpansion)),
+							hybridSpan: {
+								startLine: g.startLine,
+								startChar: 0,
+								endLine,
+								endChar: (hybridLines[endLine] ?? '').length
+							}
+						});
+						node.leanSection = leanSectionOf(node);
+						out.push(node);
 						cursor = subtreeEndExcl;
 					} else {
 						const lineText = hybridLines[cursor] ?? '';
