@@ -94,3 +94,21 @@ example : ∀ x y : ℕ, x = y → y = x := by
 ### 11. Types and instances
 
 "Let inst : Lattice α" is in more than half of all statements, and `s : Set α` is only sometimes "a set". With the nouns of DESIGN.md these become "Let α be a lattice". Until then, `inst` could be left out of the text, and "Let α and β be types" could be read.
+
+## 12. Type-class arguments are proved as if they were steps
+
+`h.add k` for limits of real sequences starts with "We show that ContinuousAdd ℝ. We show that
+IsSemitopologicalSemiring ℝ…", and `DifferentiableAt.continuousAt` has 16 such lines. Lean finds these
+arguments itself and no book mentions them. Suggested fix: an argument whose binder is `[…]` is neither a
+step nor a fact that a reason lists.
+
+## 13. "by the definition of absolute value" for a step that has nothing to do with it
+
+In the same proofs: "IsSemitopologicalRing ℝ by the definition of absolute value", and for `mul_mem hx hy`,
+"x * y ∈ f.ker by the definition of kernel". The reason names a definition that occurs in the step, not one
+that the step unfolds.
+
+## 14. Internal details shown to readers
+
+`autoParam s.Finite Set.ncard_union_eq._auto_1` for a hypothesis with a default proof, `✝` after names out
+of reach, and `?m` for unknowns.
