@@ -478,6 +478,11 @@ scoped syntax (name := ddByReason)
       <|> &"cases" <|> &"case " <|> &"rewriting"))
   atomic((&"the ")? &"definition " &"of ")? distill_phrase_word+ (", ")? : distill_discourse
 
+/-- The part of an induction that a sentence is about: "For the base case, f 0 = 0." -/
+scoped syntax (name := ddInductionCase)
+  atomic(&"For " &"the " lookahead(&"base " <|> &"inductive " <|> &"induction ") distill_clause ", ")
+  : distill_discourse
+
 -- The clauses themselves are in `Distill.English.Wordings`.
 
 -- Subclauses, linkers, and sentences

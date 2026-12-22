@@ -34,8 +34,10 @@ private def leanView (d : InteractiveDecl) : String :=
   "\n".intercalate (header :: lines)
 
 /-- The proof checks, and so do the Lean and the English that Distill writes for it. The Lean has
-all of `contains` in it. -/
-private def accept (name src : String) (contains : List String := []) : CommandElabM Unit := do
+all of `contains` in it. The English of a statement whose last variable comes after an assumption says
+"for every" about it, so its proof cannot be compared: `inEnglish := false`. -/
+private def accept (name src : String) (contains : List String := []) (inEnglish := true) :
+    CommandElabM Unit := do
   let o ← run src
   unless o.problems.isEmpty do throwError "[{name}] {o.problems}\n{src}"
   let some d := o.inspection.declarations[0]? | throwError "[{name}] has no declaration"
@@ -45,6 +47,7 @@ private def accept (name src : String) (contains : List String := []) : CommandE
   unless again.problems.isEmpty do throwError "[{name}] the Lean view: {again.problems}\n{lean}"
   for part in contains do
     unless lean.contains part do throwError "[{name}] the Lean view has no '{part}':\n{lean}"
+  unless inEnglish do return ()
   let english := d.fullEnglish?.getD ""
   let again ← run english
   unless again.problems.isEmpty do throwError "[{name}] in English: {again.problems}\n{english}\n{lean}"
@@ -105,10 +108,10 @@ run_cmd do
   accept "by contradiction" "theorem t (P : Prop) (h : ¬¬P) : P := by
   Suppose, for contradiction, that ¬P.
   This is a contradiction." ["Classical.byContradiction"]
-  accept "a negation" "theorem t {α : Type} (A : Set α) (x : α) (h : A ⊆ ∅) : x ∉ A := by
+  accept "a negation" "theorem t {α : Type} (A : Set α) (h : A ⊆ ∅) (x : α) : x ∉ A := by
   Assume to the contrary that x ∈ A.
   Since A ⊆ ∅ and x ∈ A, we have that x ∈ ∅.
-  This is a contradiction." ["intro hxA"]
+  This is a contradiction." ["intro hxA"] (inEnglish := false)
   accept "a plain assumption" "theorem t (P Q : Prop) (h : ¬Q → ¬P) : P → Q := by
   Suppose P.
   Assume that ¬Q.
@@ -208,5 +211,45 @@ run_cmd do
     Therefore, R.
   Case Q holds.
     Therefore, R." 2 "This step needs a proof that P ∨ Q."
+
+/-! ## Induction -/
+
+run_cmd do
+  accept "with sections" "theorem t (P : Nat → Prop) (z : P 0) (s : ∀ n, P n → P (n + 1)) (n : Nat) : P n := by
+  We proceed by induction on n.
+  Base case:
+    Therefore, P 0.
+  Inductive step:
+    Suppose that P k.
+    Then P (k + 1)." ["induction n with\n    | zero => ?_\n    | succ k ih => ?_"]
+    (inEnglish := false)
+  accept "in sentences" "theorem t (P : Nat → Prop) (z : P 0) (s : ∀ n, P n → P (n + 1)) : ∀ n, P n := by
+  The proof is by induction on n.
+  For the base case, P 0.
+  Suppose that the claim holds for m.
+  By the inductive hypothesis, P m.
+  Hence P (m + 1)." ["intro n", "rename Nat => m"]
+  accept "indented, and the step first" "theorem t (P : Nat → Prop) (n : Nat) (z : P 0) (s : ∀ n, P n → P (n + 1)) : P n := by
+  We prove this by induction on n:
+    Inductive step: P (k + 1).
+    The base case is clear."
+  accept "a list" "theorem t {α : Type} (P : List α → Prop) (l : List α) (z : P []) (s : ∀ x l, P l → P (x :: l)) : P l := by
+  We use induction on l.
+  Base case: P [].
+  Inductive step:
+    Since P tail, P (head :: tail)."
+
+run_cmd do
+  reject "no more base cases" "theorem t (P : Nat → Prop) (z : P 0) (s : ∀ n, P n → P (n + 1)) (n : Nat) : P n := by
+  We proceed by induction on n.
+  Base case: P 0.
+  Base case: P 0.
+  Inductive step: P (k + 1)." 4 "There is no base case left to show."
+  reject "a step that does not follow" "theorem t (P : Nat → Prop) (z : P 0) (n : Nat) : P n := by
+  We proceed by induction on n.
+  Base case: P 0.
+  Inductive step: P (k + 1)." 4 "Distill could not verify this step"
+  reject "on what" "theorem t (m n : Nat) : m + n = n + m := by
+  We proceed by induction." 2 "Say what the induction is on"
 
 end Distill.Tests.AskingMoves

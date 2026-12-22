@@ -76,6 +76,13 @@ structure ExtractedDecl where
   /-- Source slice after the declaration identifier (`declId`), extracted purely from Lean syntax spans. -/
   declBodyText? : Option String := none
 
+/-- How many variables and assumptions the proof begins with, if it is made of steps. -/
+def ExtractedDecl.arity? (d : ExtractedDecl) : Option Nat := do
+  let first ← d.steps[0]?
+  guard (first.sourceMode == .english)
+  let goal ← first.mctxBefore.findDecl? (← first.goalsBefore.head?)
+  return goal.lctx.foldl (init := 0) fun n x => if x.isImplementationDetail then n else n + 1
+
 /-- When Lean gives up on a hole in a statement (`∃ x, True`), the hole stays in the declaration
 after everything known about it is gone, and looking it up panics. Show it as `_` instead. -/
 private def withoutLostHoles (ctx : ContextInfo) (e : Expr) : Expr :=

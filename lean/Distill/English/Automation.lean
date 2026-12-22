@@ -38,6 +38,9 @@ structure GoalTrackingState where
   restatedFVars : Std.HashSet (FVarId × String) := {}
   suppressTacticRecording : Bool := false
   caseBranchGoals : Std.HashSet MVarId := {}
+  /-- The goals of an induction, with whether each is a step rather than a base case, and with the
+  objects that Distill has named in it. -/
+  inductionGoals : Array (MVarId × Bool × Array FVarId) := #[]
   /-- Failed steps reported so far, so unfinished blocks do not also warn about them. -/
   stepErrors : Nat := 0
   /-- Declarations that `dataVariables` has looked at, and those of them that are not facts. -/
@@ -322,7 +325,9 @@ def resolveReasonPhrase (stx : Syntax) (phrase : String) (isDef : Bool) :
   let env ← getEnv
   let pLow := normalizePhrase phrase
   if pLow == "assumption" || pLow == "the assumption" || pLow == "hypothesis" ||
-     pLow == "the hypothesis" || pLow == "our assumption" || pLow == "our hypothesis" then
+     pLow == "the hypothesis" || pLow == "the inductive hypothesis" ||
+     pLow == "the induction hypothesis" || pLow == "induction hypothesis" ||
+     pLow == "inductive hypothesis" || pLow == "our assumption" || pLow == "our hypothesis" then
     return .none
   let entries := findByPhrase env phrase
   let entry? ← if entries.size ≤ 1 then pure entries[0]? else pickMeaning entries

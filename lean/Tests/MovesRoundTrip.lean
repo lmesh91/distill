@@ -31,6 +31,9 @@ private def describe (show_ : φ → String) : Move φ ρ → String
   | .suppose fact => s!"suppose {show_ fact}"
   | .contradiction facts _ => s!"contradiction {list facts}"
   | .contrapose goal => s!"contrapose {goal.elim "" show_}"
+  | .induct object => s!"induct {object.elim "" show_}"
+  | .inductionCase isStep closes => s!"induction case {isStep} {closes}"
+  | .supposeFor object => s!"suppose for {show_ object}"
   | .done => "done"
   | .omit => "omit"
 where list (xs : Array φ) := " | ".intercalate (xs.toList.map show_)
@@ -38,7 +41,7 @@ where list (xs : Array φ) := " | ".intercalate (xs.toList.map show_)
 /-- Read a sentence as a proof does, leaving out words such as "Similarly," at the start. -/
 private def readSentence (sentence : String) : MetaM String := do
   let env ← getEnv
-  let body ← match Parser.runParserCategory env `distill_sent_body (sentence.dropSuffix ".").toString with
+  let body ← match Parser.runParserCategory env `distill_sent_body ((sentence.dropSuffix ".").dropSuffix ":").toString with
     | .ok stx => pure stx
     | .error e => throwError "cannot read '{sentence}': {e}"
   let clause := clauseOf env (mainClause body)
@@ -61,7 +64,9 @@ private def formulasOf : Move Formula Reason → Array Formula
   | .suppose fact => #[fact]
   | .contradiction facts _ => facts
   | .contrapose goal => goal.toArray
-  | .done | .omit => #[]
+  | .induct object => object.toArray
+  | .supposeFor object => #[object]
+  | .inductionCase .. | .done | .omit => #[]
 
 /-- The words of a description. "P holds" says the same as "P". -/
 private def words (s : String) : List String :=
@@ -89,7 +94,9 @@ private def samples : MetaM (Array (Move Formula Reason)) := do
       .obtain #[x] #[P, Q] #[] {}, .obtain #[x] #[xInA] #[P] {}, .obtain #[x] #[xInA, P] #[] {},
       .obtain #[x] #[] #[] {}, .exist #[x] #[P] #[] {}, .exist #[x] #[P, Q] #[R] {},
       .witness #[x] #[x] true, .witness #[x] #[x] false, .suppose P, .contradiction #[] {},
-      .contradiction #[P] {}, .contrapose none, .contrapose (some P)]
+      .contradiction #[P] {}, .contrapose none, .contrapose (some P), .induct none,
+      .induct (some x), .supposeFor x, .inductionCase false false, .inductionCase true false,
+      .inductionCase false true, .inductionCase true true]
     for facts in [#[], #[P], #[P, Q], #[P, Q, R]] do
       for reason in [{}, subset, ext] do
         for closes in [true, false] do

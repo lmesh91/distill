@@ -99,7 +99,7 @@ private def splitInto (ref about : Syntax) (count : Option Nat) (steps : Array S
     setGoals goals
     let (h, name) ← addFact statement (← instantiateMVars goal)
     recordLeanTactic (s!"have {name} : {← withMainContext (ppExprOneLine statement)} := by\n  " ++
-      lean.replace "\n" "\n  ") .below
+      lean.replace "\n" "\n  ") (if steps.isEmpty then .above else .below)
     known? := some (statement, h, name)
     tree? := some (.ofVisible ``Or statement)
   let (some (_, h, name), some tree) := (known?, tree?) | return ()
@@ -113,7 +113,7 @@ private def splitInto (ref about : Syntax) (count : Option Nat) (steps : Array S
     { st with caseBranchGoals := branches.foldl (·.insert ·.1) st.caseBranchGoals }
   setGoals ((branches.map (·.1)).toList ++ rest)
   let pattern := tree.pattern " | " "(" ")" (branches.map (·.2))
-  recordLeanTactic s!"rcases {name} with {pattern}" .below
+  recordLeanTactic s!"rcases {name} with {pattern}" (if steps.isEmpty then .above else .below)
 
 /-- `We consider two cases.` only says what the `Case P holds.` after it will do. -/
 private def considerCases : AskingElab := fun ref move _ steps => do
@@ -121,10 +121,19 @@ private def considerCases : AskingElab := fun ref move _ steps => do
   if ← syncGoalTrackingDecl then introLeadingBindersAndArrows
   if (← getGoals).isEmpty then
     logWarningAt ref "This step has no effect because all goals are already closed."
-  else match about? with
+  else
+    -- The steps under the sentence are the cases themselves, or show that there are no others.
+    let env ← getEnv
+    let isCase (step : Syntax) := (readHeader? env step[0] fun
+      | m@(.case ..) => some m
+      | _ => none).isSome
+    let (cases, steps) := if steps[0]?.any isCase then (steps, #[]) else (#[], steps)
+    match about? with
     | some about => splitInto ref about count steps
     | none =>
-      if steps.isEmpty then recordLeanTactic "-- case split" else elabStrayIndent ref steps
+      if !steps.isEmpty then return ← elabStrayIndent ref steps
+      recordLeanTactic "-- case split" .above
+    if !cases.isEmpty then runCases cases
 
 @[distill_clause Move.cases] def elabCases := considerCases.clause
 @[distill_indented_section Move.cases] def elabCasesWithSteps := considerCases.section

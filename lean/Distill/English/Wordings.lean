@@ -133,6 +133,16 @@ scoped wording Move.case "[In] [the] Case [({number} :)] [where] {claim}"
 scoped wording Move.case "Case {facts} hold"
 scoped wording (priority := high) Move.case "Case {facts} [hold] for some {objects}"
 
+/-! ## Induction -/
+
+scoped wording Move.induct
+  "We ~ (proceed|argue|prove (this|it|the claim)) by [mathematical] induction [on {about}]"
+scoped wording Move.induct "We ~ (use induction|induct) [on {about}]"
+scoped wording Move.induct "(The proof is by|By) [mathematical] induction [on {about}]"
+scoped wording Move.inductionCase "[The] (Base case|{inductive}) [{closes}]"
+scoped wording (priority := high) Move.supposeFor
+  "(Suppose|Assume) [that] the (claim|statement|result) (holds|is true) for [some] {object}"
+
 /-! ## Finishing -/
 
 scoped wording Move.done "We are done"

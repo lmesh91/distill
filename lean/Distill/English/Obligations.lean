@@ -111,7 +111,8 @@ where
       if let some (pf, lean, how) ← solve? o.claim solver then
         recordImplicitDetail .justification how lean
         return ← finish pf (.tactic lean)
-    logWarningAt ref (← o.ask)
+    -- What is needed is only known if the sentence makes sense, which has its own error.
+    unless o.statement.hasSorry do logWarningAt ref (← o.ask)
     finish (← mkSorry o.claim true) .missing
 
 /-- Record a Lean tactic such as `have h : P` or `obtain ⟨x, hx⟩ : ∃ x, P x` with its proof. -/
@@ -119,7 +120,7 @@ def Obligation.record (o : Obligation) (statement : String) (evidence : Evidence
   if evidence matches .steps then
     return ← recordSectionWrapper (.custom `proved_below (#[statement] ++ o.introduction))
   let intros := String.join (o.introduction.toList.map (· ++ "; "))
-  recordLeanTactic <| statement ++ match evidence with
+  recordLeanTactic (place := .above) <| statement ++ match evidence with
     | .term lean => if o.given.isEmpty then s!" := {lean}" else s!" := by {intros}exact {lean}"
     | .tactic lean => s!" := by {intros}{lean}"
     | _ => " := by sorry"
@@ -166,6 +167,12 @@ def AskingElab.section (run : AskingElab) : IndentedBlockElab := fun ref steps =
     | throwUnsupportedSyntax
   introduceForSentence ref[0]
   run ref move .none steps
+
+/-- Run the steps under a sentence that made several goals, such as the cases of a split. In Lean they
+are not indented. -/
+def runCases (steps : Array Syntax) : TacticM Unit := do
+  for step in steps do evalStep step
+  recordSectionWrapper (.custom .anonymous)
 
 /-- Run tactics that were written as text, so that what is recorded is what happened. -/
 def runWritten (ref : Syntax) (lean : String) : TacticM Unit := do

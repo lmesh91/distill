@@ -67,6 +67,12 @@ syntax (name := Slot.count)
    <|> &"ten" <|> num) : distill_slot
 /-- What the cases or the induction are about. -/
 syntax (name := Slot.about) distillTerm : distill_slot
+/-- What the step of an induction is called, unlike the base case. -/
+syntax (name := Slot.inductive) (&"inductive " <|> &"Inductive " <|> &"induction " <|> &"Induction ")
+  (&"step" <|> &"case") : distill_slot
+/-- Words that say that a goal needs nothing more. -/
+syntax (name := Slot.closes) &"is "
+  (&"clear" <|> &"trivial" <|> &"immediate" <|> &"obvious" <|> &"true") : distill_slot
 /-- The number of a case. -/
 syntax (name := Slot.number) num : distill_slot
 /-- A word that leads to a conclusion: "gives", "so", "which means that". -/
@@ -204,6 +210,10 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
   | ``Move.suppose => return .suppose (← slot `claim)
   | ``Move.contradiction => return .contradiction facts reason
   | ``Move.contrapose => return .contrapose (slot `goal)
+  | ``Move.induct => return .induct (slot `about)
+  | ``Move.inductionCase =>
+    return .inductionCase (slots.contains `inductive) (slots.contains `closes)
+  | ``Move.supposeFor => return .supposeFor (← slot `object)
   | ``Move.done => return .done
   | ``Move.omit => return .omit
   | _ => none

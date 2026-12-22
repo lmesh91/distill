@@ -569,7 +569,7 @@ def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
 
 /-! ## 6. Discourse, Clauses, Local Lemmas & Indented Sections -/
 
-private def elabDiscourse (d : Syntax) : TacticM ResolvedReason := do
+private partial def elabDiscourse (d : Syntax) : TacticM ResolvedReason := do
   if d.isOfKind ``ddByReason then
     resolveReasonPhrase d[2] (phraseNodeToString d[2]) (!d[1].isNone)
   else if d.isOfKind ``ddToShow then
@@ -581,6 +581,9 @@ private def elabDiscourse (d : Syntax) : TacticM ResolvedReason := do
           pure !(← g.withContext (isDefEq tgtWhnf (← elabDistillProp d[2])))
         catch _ => pure true
         if shouldSplit then try splitGoalExtOrIff catch _ => pure ()
+    return .none
+  else if d.isOfKind ``ddInductionCase then
+    elabClause d[2]
     return .none
   else if d.isOfKind ``ddCaseHeader then
     let hdr := d[0]
@@ -638,7 +641,25 @@ def elabClaim : ClauseElab := onMove fun _ move prefixReason => do
   let .claim #[claim] facts reason _ _ := move | throwUnsupportedSyntax
   claimWithReason facts claim reason prefixReason
 
+/-- In the step of an induction, call the object that the author has not named yet `name`. Returns
+whether there is one. -/
+def nameInductionObject (name : Name) : TacticM Bool := withMainContext do
+  let some h := (← getUnassignedInductionObjects)[0]? | return false
+  let old ← h.getUserName
+  if old != name then
+    let g ← (← getMainGoal).rename h name
+    replaceMainGoal [g]
+    recordLeanTactic s!"rename {← ppExprOneLine (← h.getType)} => {name}"
+  modifyGoalTracking fun gt => { gt with inductionGoals := gt.inductionGoals.map fun (g, isStep, objects) =>
+    (g, isStep, objects.filter (· != h)) }
+  return true
+where
+  getUnassignedInductionObjects : TacticM (Array FVarId) := do
+    let lctx ← getLCtx
+    return (← getGoalTracking).inductionGoals.flatMap (·.2.2) |>.filter lctx.contains
+
 private def introduceObject (xId : Ident) (type? : Option Syntax) : TacticM Unit := do
+  if ← nameInductionObject xId.getId then return ()
   withMainContext do
     let g ← getMainGoal
     let (g, targetWhnf) ← unfoldEqViaExt g (← whnf (← g.getType))
@@ -1107,7 +1128,7 @@ private def finishFromParts (headerRef : Syntax) : TacticM Unit := do
 
 /-- Run a step of a block. If a Lean tactic fails, report it there and go on with the next step, as
 after an English sentence that fails. -/
-private def evalStep (step : Syntax) : TacticM Unit := do
+def evalStep (step : Syntax) : TacticM Unit := do
   let goals ← getGoals
   let saved ← saveState
   -- `try` in `TacticM` would also undo the errors that the tactic has reported.

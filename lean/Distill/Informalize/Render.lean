@@ -162,11 +162,16 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
     return (ui, hdr ++ String.join (sentences.toList.map ("\n  " ++ ·.source)))
 
 /-- Render the canonical Lean 4 declaration header (`@[distill_name ...]\ntheorem ... := by`)
-corresponding to a proof declaration. -/
+corresponding to a proof declaration. The first `arity` of its variables and assumptions come before
+the colon, because its proof begins with them. -/
 def renderLeanHeader (declName : Name) (declType : Expr) (title? : Option String := none)
-    (role : String := "theorem") (currNs : Name := .anonymous) : MetaM String := do
+    (role : String := "theorem") (currNs : Name := .anonymous) (arity? : Option Nat := none) :
+    MetaM String := do
   let localName := declName.replacePrefix currNs .anonymous
-  forallBoundedTelescope declType (some (← countExplicitBindersM declType)) fun fvars body => do
+  let arity ← match arity? with
+    | some arity => pure arity
+    | none => countExplicitBindersM declType
+  forallBoundedTelescope declType (some arity) fun fvars body => do
     let bStr ← formatFVarBinders fvars true (some body) true
     let bodyStr ← ppClaim body
     if role == "example" then return s!"example{bStr} : {bodyStr} := by"
@@ -540,7 +545,10 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     let phrase ← ctx.runMetaM {} m.say
     match m with
     | .omit => return mkStep .gap phrase (some "sorry") (sourceMode := pstep.sourceMode) (children := #[])
-    | .suppose .. => return mkStep .intro phrase
+    | .suppose .. | .supposeFor .. => return mkStep .intro phrase
+    | .induct .. => return mkStep .split phrase
+    | .inductionCase _ closes =>
+      return mkStep (if closes then .close else .branch) phrase
     | .contradiction .. => return mkStep .close phrase
     | .contrapose .. => return mkStep .unfold phrase
     | .introduce items =>

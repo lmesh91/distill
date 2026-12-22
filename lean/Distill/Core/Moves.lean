@@ -78,6 +78,12 @@ inductive Move (φ ρ : Type) where
   | contradiction (facts : Array φ) (reason : ρ)
   /-- Prove the contrapositive, which is `goal`. -/
   | contrapose (goal : Option φ)
+  /-- Show the goal by induction on `object`, or on the only thing in it that this makes sense for. -/
+  | induct (object : Option φ)
+  /-- The base case of an induction, or its step. `closes` if there is nothing to say about it. -/
+  | inductionCase (isStep closes : Bool)
+  /-- Suppose that what we show by induction holds for `object`. -/
+  | supposeFor (object : φ)
   /-- Nothing is left to show. -/
   | done
   /-- The proof is left out. -/
@@ -240,7 +246,8 @@ def Move.say : Move Formula Reason → MetaM Phrase
     let count := count.elim "the possible cases" fun n => s!"{caseCountWord n} cases"
     let some about := about | return Core.say "We consider {cases}." [("cases", count)]
     let slots := [("about", ← about.phrase), ("cases", (count : Phrase))]
-    if ← isProp about.expr then return Core.say "Since {about}, we consider {cases}." slots
+    let isFact ← withMCtx about.mctx <| withLCtx about.lctx {} <| isProp about.expr
+    if isFact then return Core.say "Since {about}, we consider {cases}." slots
     return Core.say "We consider {cases} for {about}." slots
   | .case facts objects => do
     let objects := listPhrases <| objects.toList.map fun x =>
@@ -287,6 +294,16 @@ def Move.say : Move Formula Reason → MetaM Phrase
   | .contrapose none => return "We prove the contrapositive."
   | .contrapose (some goal) => do
     return Core.say "We prove the contrapositive: {goal}." [("goal", ← goal.phrase)]
+  | .induct none => return "We proceed by induction."
+  | .induct (some object) => do
+    return Core.say "We proceed by induction on {object}." [("object", ← object.phrase)]
+  | .inductionCase isStep closes => return match isStep, closes with
+    | false, false => "Base case:"
+    | true, false => "Inductive step:"
+    | false, true => "The base case is clear."
+    | true, true => "The inductive step is clear."
+  | .supposeFor object => do
+    return Core.say "Suppose that the claim holds for {object}." [("object", ← object.phrase)]
   | .done => return "We are done."
   | .omit => return { text := #[.text "Proof omitted (gap)."], source := "Proof omitted." }
 
