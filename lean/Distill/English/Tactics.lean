@@ -1033,11 +1033,29 @@ private def finishFromParts (headerRef : Syntax) : TacticM Unit := do
       recordLeanTactic s!"exact {term}" (afterChildren := true)
       recordImplicitDetail .detail summary s!"exact {term}"
 
+/-- Run a step of a block. If a Lean tactic fails, report it there and go on with the next step, as
+after an English sentence that fails. -/
+private def evalStep (step : Syntax) : TacticM Unit := do
+  let goals ← getGoals
+  let saved ← saveState
+  -- `try` in `TacticM` would also undo the errors that the tactic has reported.
+  let failure? : Option Exception ← fun ctx state => do
+    try evalTactic step ctx state; return none catch e => return some e
+  let some failure := failure? | return ()
+  match failure with
+  | .internal id _ =>
+    unless isAbortExceptionId id do throw failure
+    setGoals goals
+    modifyGoalTracking fun gt => { gt with stepErrors := gt.stepErrors + 1 }
+  | .error .. =>
+    restoreState saved
+    logStepErrorAt step failure.toMessageData
+
 /-- Run the steps of an indented block, returning whether they closed its goal. -/
 def runBlockOrAdmit (headerRef : Syntax) (prefixMsg : String) (childTacs : Array Syntax) :
     TacticM Bool := do
   let errorsBefore := (← getGoalTracking).stepErrors
-  for child in childTacs do evalTactic child
+  for child in childTacs do evalStep child
   finishFromParts headerRef
   if (← getGoals).isEmpty then return true
   for _ in ← getGoals do

@@ -6,7 +6,7 @@ import {
 	type BlockDocument,
 	type DeclBlock,
 	type DocBlock,
-	type LineAuthor,
+	type StepLanguage,
 	type StepNode
 } from './types.ts';
 
@@ -152,24 +152,24 @@ function isLeanCommandLine(line: string): boolean {
 
 /**
  * Partition a Lean/Distill source file into top-level `DocBlock`s (theorems, prose, preamble, code).
- * `authors` says who wrote each line, if anyone has.
+ * `typedIn` says which view each line was typed in.
  */
 export function parseTopLevelBlocks(
 	lines: string[],
 	wrapBareProse = false,
-	authors: (LineAuthor | undefined)[] = []
+	typedIn: (StepLanguage | undefined)[] = []
 ): DocBlock[] {
 	const blocks: DocBlock[] = [];
 	let preludeBuf: string[] = [];
 	// The lines before `i` that are not in a block yet are the ones in `preludeBuf`.
 	const flushPrelude = () => {
 		if (preludeBuf.length === 0) return;
-		const written = authors.slice(i - preludeBuf.length, i);
+		const views = typedIn.slice(i - preludeBuf.length, i);
 		blocks.push({
 			id: makeBlockId('pre'),
 			kind: 'prelude',
 			rawLines: preludeBuf,
-			...(written.some(Boolean) && { authors: written })
+			...(views.some(Boolean) && { typedIn: views })
 		});
 		preludeBuf = [];
 	};
@@ -282,7 +282,8 @@ export function hasActiveDistillEnglishOpen(lines: string[]): boolean {
 /** One line of the source, with what the document knows about it. */
 export interface SourceLine {
 	text: string;
-	author?: LineAuthor;
+	/** The view that shows the line as written. */
+	language?: StepLanguage;
 	/** The authored step that the line belongs to, and its place in the step's own lines. */
 	step?: StepNode;
 	offset: number;
@@ -292,7 +293,7 @@ function linesOfBlock(block: DocBlock): SourceLine[] {
 	if (block.kind === 'prelude')
 		return block.rawLines.map((text, offset) => ({
 			text,
-			author: block.authors?.[offset],
+			language: block.typedIn?.[offset],
 			offset
 		}));
 	if (block.kind === 'remark') return block.rawLines.map((text, offset) => ({ text, offset }));
@@ -301,15 +302,15 @@ function linesOfBlock(block: DocBlock): SourceLine[] {
 			text,
 			offset
 		}));
-	const header = { language: block.headerLanguage, typed: Boolean(block.headerTyped) };
 	const out: SourceLine[] = block.rawHeaderLines.map((text, offset) => ({
 		text,
-		author: header,
+		language: block.headerLanguage,
 		offset
 	}));
 	walkAuthoredSteps(block.steps, (step) => {
-		const author = { language: step.language, typed: Boolean(step.typed) };
-		step.rawLines.forEach((text, offset) => out.push({ text, author, step, offset }));
+		step.rawLines.forEach((text, offset) =>
+			out.push({ text, language: step.language, step, offset })
+		);
 	});
 	return out;
 }
@@ -326,7 +327,7 @@ export function sourceLines(doc: BlockDocument): SourceLine[] {
 		const parsed = parseTopLevelBlocks(
 			textOf(raw),
 			true,
-			raw.map((l) => l.author)
+			raw.map((l) => l.language)
 		);
 		const out = parsed.flatMap(linesOfBlock);
 		const hasDistill = out.some(
@@ -368,8 +369,7 @@ export function sourceLines(doc: BlockDocument): SourceLine[] {
 			};
 		else {
 			const impIdx = out.findIndex((l) => l.text.trim().startsWith('import '));
-			if (impIdx >= 0)
-				out.splice(impIdx + 1, 0, ...generatedLines('open Distill Distill.English'));
+			if (impIdx >= 0) out.splice(impIdx + 1, 0, ...generatedLines('open Distill Distill.English'));
 			else if (out.length > 0 || decls.length > 0)
 				out.unshift(...generatedLines('import Distill', 'open Distill Distill.English', ''));
 		}

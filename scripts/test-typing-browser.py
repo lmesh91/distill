@@ -15,7 +15,9 @@ Pass part of a case's name to run only the cases that contain it. KEEP_GOING=1 r
 failure instead of stopping at the first.
 """
 
+import difflib
 import os
+import re
 import subprocess
 import sys
 import time
@@ -144,7 +146,8 @@ CASES_TO_RUN = [
     ("document lean middle", LEAN, "document", "have that x ∈ A|x ∈ A", "below", "  ", SENTENCE),
     ("document lean over", LEAN, "document", "x ∈ A ∩ B by|x ∈ A ∩ B.", "over", "  ", SENTENCE),
     ("split document lean middle", LEAN, "split-document", "x ∈ A by|x ∈ A.", "below", "  ", SENTENCE),
-    ("code sentence in lean", LEAN, "code", "have hA", "below", "  ", SENTENCE),
+    # A whole sentence that checks is shown as Lean in Code view, so this one stops before the end.
+    ("code sentence in lean", LEAN, "code", "have hA", "below", "  ", SENTENCE.removesuffix("|.")),
 ]
 
 EDITOR = {
@@ -282,7 +285,9 @@ def run_case(page, name, source, view, anchor, how, indent, text):
         others = [l for i, l in enumerate(state["lines"]) if i != row]
         bad = [l for l in others if any(p in l for p in PLACEHOLDERS) and l not in base]
         assert not bad, f"{where}: other steps became placeholders: {bad}\n{shown}"
-        lost = [l for l in kept if l.strip() and l not in others and l.strip() != "sorry"]
+        # The Lean for an English step can change with the steps before it (`hA`, or the proof itself).
+        is_translated = view in ("code", "split") and "distill theorem" in source
+        lost = [] if is_translated else [l for l in kept if l.strip() and l not in others and l.strip() != "sorry"]
         assert not lost, f"{where}: other lines changed: {lost}\n{shown}"
         # The source has the typed line and is otherwise the same.
         source_now = source_of(page).split("\n")
@@ -290,12 +295,15 @@ def run_case(page, name, source, view, anchor, how, indent, text):
         rows = [i for i, l in enumerate(source_now) if l in (typed, stored)]
         assert rows, f"{where}: the source lost it:\n" + "\n".join(source_now)
         if how == "over" and base[at].strip() != "sorry":
-            assert len(source_now) == len(base_source), f"{where}: other steps changed in the source"
-            changed = [i for i, l in enumerate(source_now) if l != base_source[i]]
-            assert len(changed) == 1, f"{where}: other steps changed in the source:\n" + "\n".join(source_now)
+            # Only the step that was typed over is gone, with the steps inside it.
+            diff = [l for l in difflib.ndiff(base_source, source_now) if l[0] in "+-"]
+            added = [l for l in diff if l[0] == "+"]
+            gone = [l for l in diff if l[0] == "-"]
+            assert len(added) == 1 and len(gone) <= 2, f"{where}: other steps changed:\n" + "\n".join(diff)
         else:
             rest = any(source_now[:i] + source_now[i + 1 :] == base_source for i in rows)
-            assert rest, f"{where}: other steps changed in the source:\n" + "\n".join(source_now)
+            diff = [l for l in difflib.ndiff(base_source, source_now) if l[0] in "+-"]
+            assert rest, f"{where}: other steps changed in the source:\n" + "\n".join(diff)
 
 
 def run_empty(page, view: str, lines: list[str]):
@@ -326,7 +334,8 @@ def run_empty(page, view: str, lines: list[str]):
             assert (state["line"], state["column"]) == (first + n, len(typed)), (
                 f"[{view} empty] the cursor moved to {state['line']}:{state['column']} after {typed!r}"
             )
-            assert "\n".join(want) in source_of(page), f"[{view} empty] the source lost text:\n{source_of(page)}"
+            # Text outside of a theorem is stored as a comment.
+            assert "\n".join(want) in re.sub(r"/-! (.*) -/", r"\1", source_of(page)), f"[{view} empty] the source lost text:\n{source_of(page)}"
     page.wait_for_function(
         "() => window.__distill.getDiagnostics().length === 0 && window.__distill.getInspection()?.declarations?.[0]?.verification?.status === 'verified'",
         timeout=30000,
@@ -341,6 +350,62 @@ EMPTY_CASES = [
         ["distill theorem typed", "  Let P be a proposition.", "  Suppose that P.", "  Then P.", "proof", "  Therefore, P."],
     ),
 ]
+
+
+def take_screenshot(page, name: str):
+    """For looking at the result: set SCREENSHOTS to a folder."""
+    if folder := os.environ.get("SCREENSHOTS"):
+        page.screenshot(path=f"{folder}/{name}.png")
+
+
+INDENT_START = """distill theorem indented by hand
+  Let A, B, and C be sets.
+  Suppose that C ⊆ A and C ⊆ B.
+  Then C ⊆ A ∩ B.
+proof
+  Let x ∈ C."""
+
+
+def run_indentation(page):
+    """Indent steps by hand in the Document view, as the proof of the step above them."""
+    view = "document"
+    page.evaluate("(code) => window.__distill.setSource(code)", HEADER + INDENT_START)
+    page.get_by_role("button", name="Document", exact=True).click()
+    wait_answer(page)
+    put_cursor(page, view, len(editor_state(page, view)["lines"]) - 1)
+    keys = [
+        "Enter", "We show that x ∈ A and x ∈ B.", None,
+        "Enter", "Tab", None, "Since C ⊆ A and x ∈ C, x ∈ A.", None,
+        "Enter", "Since C ⊆ B and x ∈ C, x ∈ B.", None,
+        "Enter", None, "Backspace", None, "Since x ∈ A and x ∈ B, x ∈ A ∩ B.", None,
+    ]  # fmt: skip
+    for key in keys:
+        if key is None:
+            wait_answer(page)
+        elif key in ("Enter", "Tab", "Backspace"):
+            page.keyboard.press(key)
+        else:
+            type_text(page, key)
+    want = """  We show that x ∈ A and x ∈ B.
+    Since C ⊆ A and x ∈ C, x ∈ A.
+    Since C ⊆ B and x ∈ C, x ∈ B.
+  Since x ∈ A and x ∈ B, x ∈ A ∩ B."""
+    source = source_of(page)
+    assert want in source, f"the steps are not indented as typed:\n{source}"
+    status = page.evaluate("() => window.__distill.getStatus()")
+    errors = page.locator(".cm-lintRange-error").count()
+    assert status == "Done" and errors == 0, f"the indented proof does not check: {status}, {errors}"
+    take_screenshot(page, "indented-document")
+    # Shift-Tab takes a line out, and Tab puts it back.
+    put_cursor(page, view, editor_state(page, view)["line"] - 1)
+    page.keyboard.press("Shift+Tab")
+    assert "\n  Since C ⊆ B" in source_of(page)
+    page.keyboard.press("Tab")
+    wait_answer(page)
+    assert source_of(page) == source, "Shift-Tab and Tab must cancel out"
+    page.get_by_role("button", name="Split", exact=True).click()
+    wait_answer(page)
+    take_screenshot(page, "indented-split")
 
 
 def run_tests(only: str):
@@ -363,6 +428,7 @@ def run_tests(only: str):
             wait_answer(page)
             jobs = [(c[0], lambda c=c: run_case(page, *c)) for c in CASES_TO_RUN]
             jobs += [(n, lambda v=v, ls=ls: run_empty(page, v, ls)) for n, v, ls in EMPTY_CASES]
+            jobs.append(("indentation", lambda: run_indentation(page)))
             for name, job in jobs:
                 if only not in name:
                     continue
