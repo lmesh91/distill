@@ -6,7 +6,7 @@ import Distill.English
 # Step 2 Acceptance Test: Declarations, Notation/LaTeX Registry, and `Sets.lean` Round-Trip
 
 Tests:
-1. `Distill/Definitions/Sets.lean` inspection: verifies all declarations (`Set`, `Set.Subset`,
+1. `Distill/Library/Sets.lean` inspection: verifies all declarations (`Set`, `Set.Subset`,
    `Set.ext`, `Set.Union`, `Set.Intersection`, `Set.Empty`, `Set.Diff`) are extracted and
    notations from typeclass `instance`s (`∈`, `⊆`, `∪`, `∩`, `∅`, `\`) are detected and
    attached to their target definitions with derived LaTeX.
@@ -32,8 +32,8 @@ private def elabWithEnv (env : Environment) (src : String) (fileName : String) :
 #eval show CommandElabM Unit from do
   let env ← getEnv
 
-  -- 1. Elaborate Distill/Definitions/Sets.lean verbatim in a clean Registry-only env and inspect it
-  let setsRaw ← liftIO <| IO.FS.readFile "Distill/Definitions/Sets.lean"
+  -- 1. Elaborate Distill/Library/Sets.lean verbatim in a clean Registry-only env and inspect it
+  let setsRaw ← liftIO <| IO.FS.readFile "Distill/Library/Sets.lean"
   let setsSrc := setsRaw.replace "import Distill.Core.Registry" ""
   let (setsTrees, setsMsgs) ← liftIO <| elabWithEnv env setsSrc "Sets.lean"
   if setsMsgs.hasErrors then

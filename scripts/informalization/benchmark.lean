@@ -143,7 +143,7 @@ unsafe def main (args : List String) : IO UInt32 := do
   -- Imported once: every import keeps its memory until the process ends.
   enableInitializersExecution
   initSearchPath (← findSysroot)
-  let imports : Array Import := #[{ module := `Distill.Definitions.Sets }, { module := `Distill.Translate }]
+  let imports : Array Import := #[{ module := `Distill.Library.Sets }, { module := `Distill.Translate }]
   let env ← importModules imports {} (loadExts := true)
   let demoPath := "Distill/Levels/Demo.lean"
   let demo ← IO.FS.readFile demoPath

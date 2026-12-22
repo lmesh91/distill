@@ -112,7 +112,7 @@ A translation is not trusted by itself. Each declaration has a `VerificationSumm
 
 ## Extending
 
-A library can do all of this without changing Distill. The set library, `Distill/Definitions/Sets.lean`, is built this way.
+A library can do all of this without changing Distill. The set library, `Distill/Library/Sets.lean`, is built this way.
 
 | Attribute                                                       | Goes on                     | Effect                                                  |
 | --------------------------------------------------------------- | --------------------------- | ------------------------------------------------------- |

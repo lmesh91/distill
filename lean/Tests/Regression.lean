@@ -1,5 +1,5 @@
 import Distill.Core.Registry
-import Distill.Definitions.Sets
+import Distill.Library.Sets
 import Distill.English.Statement
 import Distill.Translate
 

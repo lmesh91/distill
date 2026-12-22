@@ -1,10 +1,11 @@
--- Root module for the Distill bidirectional English ↔ Lean library.
 import Distill.Basic
-import Distill.Core.Registry
-import Distill.Core.Document
-import Distill.Core.Invariants
-import Distill.Definitions.Sets
-import Distill.English
-import Distill.Informalize
+import Distill.Engine
+import Distill.Library.Base
+import Distill.Library.Sets
 import Distill.Levels.Demo
-import Distill.Translate
+
+/-!
+# Distill, with the library that the levels use
+
+See `Distill.Engine` for the part without mathematics.
+-/

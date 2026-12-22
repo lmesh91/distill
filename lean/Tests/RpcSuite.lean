@@ -2,7 +2,7 @@ import Lean
 import Distill.Translate
 import Distill.English
 import Distill.Core.Invariants
-import Distill.Definitions.Sets
+import Distill.Library.Sets
 
 /-!
 # Bidirectional RPC & Invariants Test Suite
@@ -21,7 +21,7 @@ namespace Distill.Tests.RpcSuite
 open Lean Elab Distill Distill.Core
 
 private def sampleLean : String :=
-  "import Distill.Definitions.Sets\n" ++
+  "import Distill.Library.Sets\n" ++
   "open Distill\n\n" ++
   "theorem sample_subset_inter {A B C : Set α} (hCA : C ⊆ A) (hCB : C ⊆ B) : C ⊆ A ∩ B := by\n" ++
   "  intro x hx\n" ++

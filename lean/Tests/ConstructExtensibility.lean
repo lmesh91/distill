@@ -1,6 +1,6 @@
 import Lean
 import Distill.English
-import Distill.Definitions.Sets
+import Distill.Library.Sets
 import Distill.Translate
 import Tests.ToyConstruct
 

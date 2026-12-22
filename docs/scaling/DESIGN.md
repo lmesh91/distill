@@ -1,0 +1,88 @@
+# Design for scaling Distill
+
+How Distill grows from sets to undergraduate mathematics and Mathlib without new machinery for every subject. Read [ARCHITECTURE.md](../bidirectional/ARCHITECTURE.md) first.
+
+The rule behind everything here: **a subject is data**. A library says what its concepts are called, which sentences they appear in, and which tactics prove its routine facts. The core turns that data into both directions. If a subject needs code, the core is missing something general.
+
+## 1. Packages
+
+| Module                                   | Contents                                                           |
+| ---------------------------------------- | ------------------------------------------------------------------ |
+| `Distill.Engine`                         | Moves, wordings, the registry and both translators. No mathematics |
+| `Distill.Library.Base`                   | Names for the mathematics that comes with Lean                     |
+| `Distill.Library.Sets`, `Distill.Levels` | What the levels use                                                |
+| `Distill`                                | All of the above. Stored levels import this                        |
+| `DistillMathlib` (in `lean/mathlib/`)    | Names, automation and tactics from Mathlib                         |
+
+## 2. Methods: automation that a library brings
+
+A method is a tactic with an English name, declared in one line:
+
+```lean
+proof_method "arithmetic" := omega
+proof_method (cite_only) "simplification" := simp
+```
+
+It works in both directions:
+
+- "x < y + 1 by arithmetic" runs `omega`.
+- A Lean step `omega` is a claim with the reason "by arithmetic", and the facts it used are read from the proof term.
+- A claim without a reason may be proved by a method, unless it is `cite_only`. Then the reason is shown as a detail (specification 4.3), so nothing is hidden.
+
+Methods are tried in order of priority, after the cheap checks, and only when their `for` pattern matches the goal, if they have one. A document can turn off uncited methods.
+
+A library can also prefer a tactic for a move, so that Code view shows `by_contra! h` or `use 3`.
+
+## 3. Concepts: nouns, adjectives and sentences
+
+English mathematics has a small grammar (it is close to ForTheL, the language of Naproche):
+
+- A **noun** names a kind of object: "set", "group", "subset of B", "function from A to B". It may have slots.
+- An **adjective** restricts a noun: "finite", "closed", "even".
+- A **sentence** relates objects: "A is a subset of B", "f is continuous at x", "a divides b".
+
+```lean
+noun Set "set"
+noun "subset of {B}" (A : Set α) := A ⊆ B
+adjective Set.Finite "finite"
+phrase Function.Injective "{f} is injective"
+phrase Dvd.dvd "{a} divides {b}"
+```
+
+A noun phrase is: article, adjectives, noun, names, "such that". It is used wherever an object is introduced ("Let X be a closed, bounded set", "for every even integer n", "there exists a prime p such that …"), and "X is a closed set" is a claim. "is not", "are", plurals and "both … and" are handled once by the grammar, not by each entry.
+
+What a noun or adjective becomes in Lean depends on what it is attached to: a type, an instance (`[Group G]`, `[CompactSpace X]`), or a hypothesis (`IsCompact K`). The declaration's own type says which.
+
+Phrases are found by an index from their words, so parsing does not slow down as libraries grow, and they add no keywords to Lean. If several readings parse, the one that type-checks is used. If several do, Distill lists them.
+
+The informalizer uses the same entries: consecutive hypotheses about a new object are gathered into one noun phrase, and a formula without notation is said with its phrase.
+
+## 4. Moves, and asking the writer
+
+New moves: `obtain`, `contradict`, `induct`, `rewrite` (chains of equalities), `wlog`, and `cases` for any inductive type.
+
+A move can need something that the writer did not say: that the other case is symmetric, that a set is not empty, that a denominator is not zero. This is an **obligation**. For every move alike:
+
+1. The obligation is stated in English.
+2. Distill tries to prove it: facts in scope, then methods, then a solver that the move brings.
+3. If that works, it is a detail of the step. If not, the step is Incomplete and says what to show, and the writer proves it in indented steps under it.
+
+A claim whose proof is not found is the simplest case of this: its obligation is the claim itself.
+
+## 5. Declarations
+
+Theorems, lemmas and examples have proofs. Definitions, abbreviations, structures, classes, instances, inductive types, axioms, `variable`, `section`, `namespace` and `notation` also need to read as mathematics: "Definition. Let f : A → B. We say that f is injective if …". A definition with an `adjective`, `noun` or `phrase` is read with it.
+
+## 6. Large files
+
+Each declaration's translation is cached with Lean's snapshot of it. An edit translates and sends only what changed. `lake exe distill <module or file>` writes the translation of a whole file.
+
+## 7. Reading and writing at different levels
+
+- **Step size** is a setting of a document (`set_option distill.stepSize`): how much Distill may fill in by itself, and what it says when it does.
+- **Outline**: each proof has main claims. Routine steps are folded, and unproved steps never are.
+- **Suggested readings**: for a sentence that cannot be read, Distill offers the closest one that can, and changes the text only when the writer accepts it.
+
+## 8. Measuring
+
+`lake exe survey` reports how much of Lean's own library is fully explained, and how many sentences from a corpus are read and proved. CI fails when either gets worse.

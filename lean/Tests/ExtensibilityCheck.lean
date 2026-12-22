@@ -1,5 +1,5 @@
 import Lean
-import Distill.Definitions.Sets
+import Distill.Library.Sets
 import Distill.English
 import Distill.Translate
 
@@ -17,7 +17,7 @@ open Lean Meta Elab Command Distill Distill.Core Distill.English
 
 /-! ## 1. Brand-new definitions registered with `@[distill_name ...]` (14 lines total) -/
 
--- Using Distill.Set.Diff and Distill.Set.Empty from Distill.Definitions.Sets
+-- Using Distill.Set.Diff and Distill.Set.Empty from Distill.Library.Sets
 
 /-! ## 2. Check (a): Registry lookup for both new `@[distill_name]` concepts -/
 
@@ -165,7 +165,7 @@ private def richTextToPlain (rt : RichText) : String :=
   unsafe enableInitializersExecution
   initSearchPath (← findSysroot) [".lake/build/lib/lean"]
   let testSrc :=
-    "import Distill.Definitions.Sets\n" ++
+    "import Distill.Library.Sets\n" ++
     "import Distill.English\n" ++
     "open Distill Distill.English\n\n" ++
 
