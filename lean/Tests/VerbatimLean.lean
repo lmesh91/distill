@@ -1,4 +1,4 @@
-import Distill.Definitions.Sets
+import Distill.Library.Sets
 import Distill.Core.Registry
 
 namespace Distill.Tests.VerbatimLean

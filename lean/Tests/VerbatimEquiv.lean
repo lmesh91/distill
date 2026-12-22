@@ -1,5 +1,5 @@
 import Lean
-import Distill.Definitions.Sets
+import Distill.Library.Sets
 import Distill.English.Statement
 import Tests.VerbatimLean
 import Tests.VerbatimEnglish

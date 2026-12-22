@@ -321,23 +321,12 @@ private def renderEnglishStepRichText (raw : String) (used : Array Name) : MetaM
   let stops : List Char := [',', '.', ';', ')', ']', ':']
   let enrichPlain (seg : String) : MetaM RichText := do
     if seg.isEmpty then return #[]
-    let extPats := [
-      ("set extensionality", "extensionality",
-        "Prove set equality by showing mutual inclusion (both subsets).",
-        "apply Distill.Set.ext"),
-      ("extensionality", "extensionality",
-        "Prove equality by showing both objects have the same elements or inclusions.",
-        "apply Distill.Set.ext")
-    ]
-    for (pat, title, summ, sig) in extPats do
-      let info : AtomInfo := {
-        kind := .tactic
-        title
-        summary? := some summ
-        leanSignature? := some sig
-      }
-      if let some rt := splitReplaceAtom seg pat #[.atom info #[.text pat]] then
-        return rt
+    -- "extensionality" is the name of a lemma, and is not always after "by".
+    for e in used.filterMap (findByDecl? env) do
+      if isExtLemma env e.declName then
+        for word in [e.phrase, "extensionality"] do
+          if let some rt := splitReplaceAtom seg word (← theoremPhrase e.declName word).text then
+            return rt
     for phrase in ["this inclusion", "this lemma", "this result", "this claim"] do
       if (seg.splitOn phrase).length > 1 then
         for d in lctx.decls.toList.reverse.filterMap id do

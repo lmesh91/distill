@@ -1,5 +1,5 @@
 import Lean
-import Distill.Definitions.Sets
+import Distill.Library.Sets
 import Distill.English
 import Distill.Translate
 
@@ -75,7 +75,7 @@ private def collectInfoTreesFromSource (src : String) (fileName : String) :
     let some engBody := newEngMap[rtName]?
       | throw <| IO.userError s!"Round-trip missing English for {rtName}"
     let rtSrc :=
-      "import Distill.Definitions.Sets\n" ++
+      "import Distill.Library.Sets\n" ++
       "import Distill.English\n" ++
       "open Distill Distill.English\n\n" ++
       engBody ++ "\n"
@@ -110,7 +110,7 @@ private partial def hasCodePart (parts : RichText) : Bool :=
   unsafe enableInitializersExecution
   initSearchPath (← findSysroot) [".lake/build/lib/lean"]
   let alternateStylesSrc :=
-    "import Distill.Definitions.Sets\n" ++
+    "import Distill.Library.Sets\n" ++
     "open Distill\n\n" ++
     "-- 1. Term-mode proofs\n" ++
     "theorem pure_term {α : Type} (A B : Set α) : A ∩ B ⊆ B ∩ A := fun _ hx => ⟨hx.2, hx.1⟩\n\n" ++

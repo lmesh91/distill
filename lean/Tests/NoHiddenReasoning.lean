@@ -1,6 +1,6 @@
 import Lean
 import Distill
-import Distill.Definitions.Sets
+import Distill.Library.Sets
 import Distill.English.Automation
 import Tests.NoHiddenReasoningLib
 

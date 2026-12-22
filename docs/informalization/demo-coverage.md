@@ -1,6 +1,6 @@
 # Demo Coverage
 
-This file lists everything the informalizer has to support to translate the six demo levels in [`lean/Distill/Levels/Demo.lean`](../../lean/Distill/Levels/Demo.lean), which use the definitions in [`lean/Distill/Definitions/Sets.lean`](../../lean/Distill/Definitions/Sets.lean).
+This file lists everything the informalizer has to support to translate the six demo levels in [`lean/Distill/Levels/Demo.lean`](../../lean/Distill/Levels/Demo.lean), which use the definitions in [`lean/Distill/Library/Sets.lean`](../../lean/Distill/Library/Sets.lean).
 
 It was produced by elaborating `Demo.lean` and walking its `InfoTree`s: every tactic's goals and hypotheses, every elaborated term, and every final proof term. So it reflects what the informalizer actually receives, not what the source looks like. Regenerate it whenever the levels or definitions change.
 
