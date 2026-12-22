@@ -84,8 +84,8 @@ private def hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
     | throwError "missing p10_lean_bc"
   let fullEng2 := d2.fullEnglish?.getD ""
   if !hasSub fullEng2 "  We consider two cases." ||
-     !hasSub fullEng2 "  Case P holds.\n    Since P, P ∨ ¬P." ||
-     !hasSub fullEng2 "  Case ¬P holds.\n    Since ¬P, P ∨ ¬P." then
+     !hasSub fullEng2 "  Case P holds.\n    Since P, P or ¬P." ||
+     !hasSub fullEng2 "  Case ¬P holds.\n    Since ¬P, P or ¬P." then
     throwError s!"Lean by_cases informalization mismatch:\n{fullEng2}"
   let (insp2Rt, msgs2Rt) ← liftIO <|
     elabAndInspect env ("open Distill Distill.English\n" ++ fullEng2) "p10_lean_bc_rt.lean"
@@ -110,7 +110,7 @@ private def hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
   let some d3 := insp3.declarations.find? (·.declName == "p10_lean_rcases")
     | throwError "missing p10_lean_rcases"
   let fullEng3 := d3.fullEnglish?.getD ""
-  if !hasSub fullEng3 "  Since P ∨ Q, we consider two cases." ||
+  if !hasSub fullEng3 "  Since P or Q, we consider two cases." ||
      hasSub fullEng3 "  We consider two cases." ||
      !hasSub fullEng3 "  Case P holds." ||
      !hasSub fullEng3 "  Case Q holds." then
@@ -217,7 +217,7 @@ private def hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
     | throwError "missing p10_lean_rev_bc"
   let fullEng7 := d7.fullEnglish?.getD ""
   if !hasSub fullEng7 "  We consider two cases." ||
-     !hasSub fullEng7 "  Case ¬P holds.\n    Since ¬P, P ∨ ¬P.\n  Case P holds.\n    Since P, P ∨ ¬P." then
+     !hasSub fullEng7 "  Case ¬P holds.\n    Since ¬P, P or ¬P.\n  Case P holds.\n    Since P, P or ¬P." then
     throwError s!"Lean reversed by_cases informalization mismatch:\n{fullEng7}"
   let (insp7Rt, msgs7Rt) ← liftIO <|
     elabAndInspect env ("open Distill Distill.English\n" ++ fullEng7) "p10_lean_rev_bc_rt.lean"
@@ -306,7 +306,7 @@ private def hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
     let errs ← liftIO <| leanMsgs10.toList.filter (·.severity == .error) |>.mapM (·.toString)
     throwError s!"Generated Or Lean view failed!\n{genLean10}\nErrors: {errs}"
   let rtEng10 := (insp10Lean.declarations[0]?.bind (·.fullEnglish?)).getD ""
-  if !hasSub rtEng10 "  Since P ∨ Q, we consider two cases." ||
+  if !hasSub rtEng10 "  Since P or Q, we consider two cases." ||
      hasSub rtEng10 "  We consider two cases." then
     throwError s!"Re-informalized Or Lean view mismatch:\n{rtEng10}"
 
@@ -332,10 +332,10 @@ private def hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
     let some d := insp11.declarations.find? (·.declName == nm)
       | throwError s!"missing {nm}"
     let eng := d.fullEnglish?.getD ""
-    if !hasSub eng "  Since P ∨ Q, we consider two cases." ||
+    if !hasSub eng "  Since P or Q, we consider two cases." ||
        hasSub eng "  We consider two cases." ||
-       !hasSub eng "  Case P holds.\n    Since P, Q ∨ P." ||
-       !hasSub eng "  Case Q holds.\n    Since Q, Q ∨ P." then
+       !hasSub eng "  Case P holds.\n    Since P, Q or P." ||
+       !hasSub eng "  Case Q holds.\n    Since Q, Q or P." then
       throwError s!"{nm} informalization mismatch:\n{eng}"
     let (inspRt, msgsRt) ← liftIO <|
       elabAndInspect env ("open Distill Distill.English\n" ++ eng) s!"{nm}_rt.lean"
@@ -382,7 +382,7 @@ private def hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
     throwError s!"Nested Or Lean view failed!\n{genLean12}\nErrors: {errs}"
   let rtEng12 := (insp12Lean.declarations[0]?.bind (·.fullEnglish?)).getD ""
   if !hasSub rtEng12 "Since (P ∨ Q) ∨ R, we consider two cases." ||
-     !hasSub rtEng12 "Since P ∨ Q, we consider two cases." then
+     !hasSub rtEng12 "Since P or Q, we consider two cases." then
     throwError s!"Nested Or re-informalization mismatch:\n{rtEng12}"
 
 

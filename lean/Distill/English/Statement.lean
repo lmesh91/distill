@@ -175,6 +175,10 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
         usedNames := usedNames.push hNm
         let hId := mkIdent hNm
         binders := binders.push (← `(bracketedBinder| ($hId : $itemTerm)))
+    else if line.isOfKind ``dsSupposeThat then
+      let h := freshHypName "h" usedNames
+      usedNames := usedNames.push h
+      binders := binders.push (← `(bracketedBinder| ($(mkIdent h) : $(← stmtPropToTerm line[2]))))
     else if line.isOfKind ``dsThen || line.isOfKind ``dsClaim then
       if conclusion?.isSome then
         throwErrorAt line "a statement has one conclusion. Join two with 'and', or start the first \

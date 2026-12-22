@@ -968,6 +968,9 @@ scoped syntax (name := dsLetTyped)
   "Let " distill_var_list " : " term distillPeriod : distill_stmt_line
 scoped syntax (name := dsSuppose)
   ("Suppose " <|> "Assume ") (&"that ")? distill_fact_list distillPeriod : distill_stmt_line
+/-- One assumption in words: "Suppose that for every x, if P then Q." -/
+scoped syntax (name := dsSupposeThat) (priority := low)
+  ("Suppose " <|> "Assume ") (&"that ")? distill_prop distillPeriod : distill_stmt_line
 scoped syntax (name := dsThen)
   "Then " distill_prop distillPeriod : distill_stmt_line
 /-- What a theorem says, without "Then": `1 + 1 = 2.` A definition cannot have such a line. -/

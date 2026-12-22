@@ -146,7 +146,7 @@ def Move.say : Move Formula Reason → MetaM Phrase
       | .object x (some type) =>
         return (true, Core.say "{x} : {type}" [("x", ← x.phrase), ("type", ← type.phrase)])
       | .member f => return (true, ← f.phrase)
-      | .fact f => return (false, ← f.phrase)
+      | .fact f => return (false, ← f.asClaim)
     let sayOne := fun (isObject, p) =>
       Core.say (if isObject then "Let {it}." else "Suppose that {it}.") [("it", p)]
     let sentences := introduced.map sayOne
@@ -158,7 +158,8 @@ def Move.say : Move Formula Reason → MetaM Phrase
     let hasMember := items.any fun | .member _ => true | _ => false
     let shown :=
       if items.isEmpty then Core.say "Introduce the goal variables."
-      else if !inOrder || (hasMember && items.size > 1) then
+      else if !inOrder || (hasMember && items.size > 1) ||
+          (facts.length > 1 && facts.any (·.2.hasWords)) then
         joinSentences sentences
       else if facts.isEmpty then Core.say "Let {objects}." slots
       else if objects.isEmpty then Core.say "Suppose that {facts}." slots
@@ -166,16 +167,18 @@ def Move.say : Move Formula Reason → MetaM Phrase
     return { text := shown.text, source }
   | .claim claims facts reason manner closes => do
     let r ← reason.say
-    let slots := [("claims", ← listFormulas claims), ("facts", ← listFormulas facts Formula.asFact),
+    -- "Since P and Q, P and Q" would say everything twice.
+    let facts := if claims.size == 1 && facts.size > 1 && facts.map (·.expr) == claims[0]!.conjuncts then #[] else facts
+    let slots := [("claims", ← sayClaims claims), ("facts", ← listFormulas facts Formula.asFact),
       ("by", r.after), ("names", r.names)]
     if closes then
       if manner == .known then
-        let known := [("claims", ← listFormulas claims Formula.asFact)]
+        let known := [("claims", ← listFormulas claims (Formula.asFact · (allInWords := claims.size == 1)))]
         return {
           text := (Core.say "We already know that {claims}, which is what we needed to show." known).text
           source := (Core.say "Therefore, {claims}." slots).source }
       if manner == .inParticular then
-        return Core.say "In particular, {claims}." [("claims", ← listFormulas claims Formula.asFact)]
+        return Core.say "In particular, {claims}." [("claims", ← listFormulas claims (Formula.asFact · (allInWords := claims.size == 1)))]
       if r.isLeanName then
         return Core.say (if facts.isEmpty then "By {names}, {claims}."
           else "By {names}, since {facts}, {claims}.") slots
@@ -189,15 +192,15 @@ def Move.say : Move Formula Reason → MetaM Phrase
       | false, false => "Because {facts}, we have that {claims}{by}.") slots
   | .apply objects result reason => do
     return Core.say "Applying this claim to {objects} gives {claim}{by}."
-      [("objects", ← listFormulas objects), ("claim", ← result.phrase), ("by", (← reason.say).after)]
+      [("objects", ← listFormulas objects), ("claim", ← result.asClaim), ("by", (← reason.say).after)]
   | .reduce goal reason => do
     let r ← reason.say
-    let slots := [("goal", ← goal.phrase), ("by", r.before)]
+    let slots := [("goal", ← goal.asClaim), ("by", r.before)]
     return Core.say (if reason.isNone then "It suffices to show that {goal}."
       else "{by}it suffices to show that {goal}.") slots
   | .prove goal reason => do
     let r ← reason.say
-    let goal := [("goal", ← goal.phrase)]
+    let goal := [("goal", ← goal.asClaim)]
     let sentence := Core.say "We show that {goal}." goal
     if reason.theorems.isEmpty then return sentence
     -- The steps inside give the reason in the source.
@@ -225,7 +228,7 @@ def Move.say : Move Formula Reason → MetaM Phrase
     let some words := caseCountWord? count | return ""
     let some d := disjunction | return Core.say "We consider {n} cases." [("n", words)]
     return Core.say "Since {disjunction}, we consider {n} cases."
-      [("disjunction", ← d.phrase), ("n", words)]
+      [("disjunction", ← d.asClaim), ("n", words)]
   | .case facts objects => do
     let objects := listPhrases <| objects.toList.map fun x =>
       { text := #[.math (toString x)], source := toString x }

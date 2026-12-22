@@ -1028,10 +1028,10 @@ private def finishFromParts (headerRef : Syntax) : TacticM Unit := do
   let [g] ← getGoals | return ()
   g.withContext do
     let some (pf, term, parts) ← fromParts? (← g.getType) | return ()
-    let shown ← parts.mapM fun part => ppExprOneLine part
+    let shown ← parts.mapM fun part => do (← Formula.of part).asClaim
     g.assign pf
     setGoals []
-    let summary := s!"This was shown one part at a time: {", ".intercalate shown.toList}."
+    let summary := say "This was shown one part at a time: {parts}." [("parts", listPhrases shown.toList)]
     withRef headerRef do
       recordLeanTactic s!"exact {term}" (afterChildren := true)
       recordImplicitDetail .detail summary s!"exact {term}"
