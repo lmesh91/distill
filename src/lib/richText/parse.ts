@@ -1,5 +1,5 @@
 import type { AtomInfo, TextPart } from '../lean/client.ts';
-import { findMathSpans, unicodeToLatex } from '../math/notationRegistry.ts';
+import { unicodeToLatex } from '../math/notationRegistry.ts';
 
 export type Segment =
 	| { kind: 'text'; text: string }
@@ -70,7 +70,7 @@ function trimInlineCode(code: string) {
 	return /^ .*[^ ].* $/s.test(code) ? code.slice(1, -1) : code;
 }
 
-/** segments for Lean's translated text, which already marks its math, code, and semantic atoms */
+/** segments for Lean's translated text, which marks its math, code, and semantic atoms; the rest is words */
 export function segmentsFromParts(parts: TextPart[]): Segment[] {
 	const out: Segment[] = [];
 	for (const part of parts) {
@@ -84,25 +84,8 @@ export function segmentsFromParts(parts: TextPart[]): Segment[] {
 			case 'atom':
 				out.push({ kind: 'atom', atom: part.atom, children: segmentsFromParts(part.children) });
 				break;
-			default: {
-				const spans = findMathSpans(part.text);
-				if (spans.length === 0) {
-					out.push({ kind: 'text', text: part.text });
-				} else {
-					let cursor = 0;
-					for (const sp of spans) {
-						if (sp.from > cursor) {
-							out.push({ kind: 'text', text: part.text.slice(cursor, sp.from) });
-						}
-						out.push({ kind: 'math', tex: unicodeToLatex(sp.raw), display: false });
-						cursor = sp.to;
-					}
-					if (cursor < part.text.length) {
-						out.push({ kind: 'text', text: part.text.slice(cursor) });
-					}
-				}
-				break;
-			}
+			default:
+				out.push({ kind: 'text', text: part.text });
 		}
 	}
 	return out;

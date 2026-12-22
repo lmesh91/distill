@@ -5,10 +5,11 @@ import {
 	findStepWithPath,
 	getParentAndIndex,
 	getStepAtPath,
+	isBlankStep,
 	leadingWhitespace,
 	makeBlockId,
 	sameStepPath,
-	serializeStepTree,
+	walkAuthoredSteps,
 	type BlockDocument,
 	type BlockOp,
 	type DeclBlock,
@@ -50,15 +51,16 @@ const linesToAuthoredSteps = (
 	lines: string[],
 	prefix: string,
 	language: StepLanguage,
-	nestingDepth = 0
+	nestingDepth = 0,
+	keepBlank = true
 ): StepNode[] =>
 	lines
-		.filter((l) => l.trim().length > 0)
+		.filter((l) => l.trim().length > 0 || keepBlank)
 		.map((l) =>
 			makeAuthoredStep(
 				prefix,
 				language,
-				l.startsWith(' ') || l.startsWith('\t') ? l : `  ${l}`,
+				!l.trim() || l.startsWith(' ') || l.startsWith('\t') ? l : `  ${l}`,
 				leadingWhitespace(l) || '  ',
 				nestingDepth
 			)
@@ -71,7 +73,18 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 	const viewToHybridLine: number[] = [];
 	const hybridToViewLines = new Map<number, number[]>();
 
-	const pushLine = (text: string, owner: ViewLineOwner) => {
+	// The bullet of a section that has just been opened goes over the indentation of the next line.
+	let bullet: { text: string; section: ViewLineOwner } | undefined;
+	const pushLine = (line: string, lineOwner: ViewLineOwner) => {
+		let [text, owner] = [line, lineOwner];
+		if (bullet) {
+			const pending = bullet;
+			bullet = undefined;
+			if (leadingWhitespace(line).length >= pending.text.length) {
+				text = pending.text + line.slice(pending.text.length);
+				owner = { ...lineOwner, bullet: pending.text };
+			} else pushLine(pending.text.trimEnd(), pending.section);
+		}
 		const vl = lines.length;
 		lines.push(text);
 		owners.push(owner);
@@ -104,8 +117,15 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 		const rawLines = doc.blocks.flatMap((b) =>
 			b.kind === 'prelude' ? b.rawLines : b.kind === 'prose' ? b.lines : []
 		);
+		const typedIn = doc.blocks.flatMap((b) =>
+			b.kind === 'prelude'
+				? b.rawLines.map((_, i) => b.typedIn?.[i])
+				: b.kind === 'prose'
+					? b.lines.map(() => undefined)
+					: []
+		);
 		let cursor = 0;
-		const parsed = parseTopLevelBlocks(rawLines, false);
+		const parsed = parseTopLevelBlocks(rawLines, false, typedIn);
 		for (let bi = 0; bi < parsed.length; bi++) {
 			const b = parsed[bi];
 			if (b.kind === 'prose') {
@@ -114,6 +134,9 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 				cursor += lean.length;
 			} else if (b.kind === 'prelude') {
 				pushOwned(b.rawLines, 'prelude', b.id, bi, cursor);
+				b.typedIn?.forEach((lang, i) => {
+					owners[owners.length - b.rawLines.length + i].typedIn = lang;
+				});
 				cursor += b.rawLines.length;
 			}
 		}
@@ -126,6 +149,10 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 		const bSpan = spans[bi];
 		if (b.kind === 'prelude' || b.kind === 'remark') {
 			pushOwned(b.rawLines, b.kind, b.id, bi, bSpan.start);
+			if (b.kind === 'prelude')
+				b.typedIn?.forEach((lang, i) => {
+					owners[owners.length - b.rawLines.length + i].typedIn = lang;
+				});
 		} else if (b.kind === 'prose') {
 			const out = view === 'lean' ? (b.rawLeanLines ?? serializeProseBlock(b.lines)) : b.lines;
 			pushOwned(out, 'prose', b.id, bi, bSpan.start, Math.max(bSpan.start, bSpan.end - 1));
@@ -177,9 +204,9 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 						? `${st.indent}sorry -- [unresolved] ${snippet}`
 						: `${st.indent}⋯ [unresolved] ${snippet}`;
 				const stepLines =
-					st.language === view
+					st.language === view || isBlankStep(st)
 						? st.rawLines
-						: isUnresolved
+						: isUnresolved && !(view === 'lean' ? st.leanLines : st.englishLines)?.length
 							? st.rawLines.length > 0 || authoredKids.length === 0
 								? [unresLine]
 								: []
@@ -203,6 +230,21 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 						hybridLine: hLine
 					});
 				});
+
+				if (leanSection?.bullet)
+					bullet = {
+						text: `${bullet?.text ?? ''}${st.indent.slice((bullet?.text ?? '').length)}· `,
+						section: {
+							kind: ownerKind,
+							blockId: b.id,
+							blockIdx: bi,
+							lineOffset: 0,
+							stepPath: path,
+							stepId: st.id,
+							coversSubtree: true,
+							hybridLine: stSpan.start
+						}
+					};
 
 				if (view === 'english' && st.expanded) {
 					const emitGen = (nodes: StepNode[], depth: number) => {
@@ -234,16 +276,16 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 				for (let ci = 0; ci < st.children.length; ci++) {
 					if (st.children[ci].origin === 'authored') emitStep(st.children[ci], [...path, ci]);
 				}
-				if (leanSection?.unfinished !== undefined) {
-					pushLine(leanSection.unfinished, {
+				leanSection?.closer.forEach((l, li) =>
+					pushLine(l, {
 						kind: 'step',
 						blockId: b.id,
 						blockIdx: bi,
-						lineOffset: 0,
+						lineOffset: li,
 						stepId: st.id,
 						hybridLine: Math.max(stSpan.start, stSpan.end - 1)
-					});
-				}
+					})
+				);
 			};
 			for (let si = 0; si < b.steps.length; si++) emitStep(b.steps[si], [si]);
 			// View-only: owned by no step, so it never reaches the stored source unless edited.
@@ -332,7 +374,14 @@ export function applyBlockOp(doc: BlockDocument, op: BlockOp): BlockDocument {
 		case 'replace_unstructured':
 			return {
 				structuredFromLean: false,
-				blocks: [{ id: makeBlockId('pre'), kind: 'prelude', rawLines: [...op.rawLines] }]
+				blocks: [
+					{
+						id: makeBlockId('pre'),
+						kind: 'prelude',
+						rawLines: [...op.rawLines],
+						typedIn: op.typedIn
+					}
+				]
 			};
 		case 'insert_block': {
 			const blocks = [...doc.blocks];
@@ -352,7 +401,7 @@ export function applyBlockOp(doc: BlockDocument, op: BlockOp): BlockDocument {
 			);
 		case 'replace_prelude':
 			return mapBlock(op.blockId, (b) =>
-				b.kind === 'prelude' ? { ...b, rawLines: [...op.rawLines] } : b
+				b.kind === 'prelude' ? { ...b, rawLines: [...op.rawLines], typedIn: op.typedIn } : b
 			);
 		case 'replace_decl_header':
 			return mapBlock(op.blockId, (b) =>
@@ -400,11 +449,10 @@ export function applyBlockOp(doc: BlockDocument, op: BlockOp): BlockDocument {
 			return mapDecl(op.blockId, (decl) => {
 				const list = resolveStepList(decl, op.parentPath);
 				if (list) list.splice(Math.max(0, Math.min(op.index, list.length)), 0, ...op.steps);
-				// New steps at the end take the place of the `sorry` shown there.
-				if (list?.slice(op.index + op.steps.length).some((st) => st.origin === 'authored')) return;
+				if (!op.overSorry) return;
 				if (list === decl.steps) decl.endsUnfinished = false;
 				const section = op.parentPath && getStepAtPath(decl.steps, op.parentPath)?.leanSection;
-				if (section) section.unfinished = undefined;
+				if (section) section.closer = [];
 			});
 		case 'delete_steps':
 			return mapDecl(op.blockId, (decl) => {
@@ -455,19 +503,33 @@ interface AtomicViewUnit {
 	coversSubtree?: boolean;
 }
 
-function rawLinesForUnit(doc: BlockDocument, u: AtomicViewUnit): string[] {
-	if (u.kind === 'detail') return [];
+/** Some lines of the source, and the view that each was typed in. */
+interface TypedLines {
+	lines: string[];
+	typedIn: (StepLanguage | undefined)[];
+}
+
+const inOneView = (lines: string[], language?: StepLanguage): TypedLines => ({
+	lines,
+	typedIn: lines.map(() => language)
+});
+
+function rawLinesForUnit(doc: BlockDocument, u: AtomicViewUnit): TypedLines {
+	const none = inOneView([]);
+	if (u.kind === 'detail') return none;
 	const b = doc.blocks[u.blockIdx];
-	if (!b) return [];
-	if (b.kind === 'prelude' || b.kind === 'remark') return b.rawLines;
-	if (b.kind === 'prose') return b.rawLeanLines ?? serializeProseBlock(b.lines);
-	if (u.kind === 'header') return b.rawHeaderLines;
-	if ((u.kind === 'step' || u.kind === 'remark') && u.stepPath) {
-		const st = getStepAtPath(b.steps, u.stepPath);
-		if (!st) return [];
-		return u.coversSubtree ? serializeStepTree([st]) : st.rawLines;
-	}
-	return [];
+	if (!b) return none;
+	if (b.kind === 'prelude')
+		return { lines: b.rawLines, typedIn: b.rawLines.map((_, i) => b.typedIn?.[i]) };
+	if (b.kind === 'remark') return inOneView(b.rawLines);
+	if (b.kind === 'prose') return inOneView(b.rawLeanLines ?? serializeProseBlock(b.lines));
+	if (u.kind === 'header') return inOneView(b.rawHeaderLines, b.headerLanguage);
+	const st = u.stepPath && getStepAtPath(b.steps, u.stepPath);
+	if (!st) return none;
+	if (!u.coversSubtree) return inOneView(st.rawLines, st.language);
+	const parts: TypedLines[] = [];
+	walkAuthoredSteps([st], (c) => parts.push(inOneView(c.rawLines, c.language)));
+	return { lines: parts.flatMap((p) => p.lines), typedIn: parts.flatMap((p) => p.typedIn) };
 }
 
 function linesEqual(
@@ -498,7 +560,7 @@ function reconstructRangePreservingUntouched(
 	toLineExcl: number,
 	firstBlockIdx: number,
 	lastBlockIdx: number
-): string[] {
+): TypedLines {
 	let s = fromLine;
 	while (
 		s > 0 &&
@@ -579,14 +641,18 @@ function reconstructRangePreservingUntouched(
 		}
 	}
 
-	const out: string[] = [];
+	const out = inOneView([]);
+	const add = (part: TypedLines) => {
+		out.lines.push(...part.lines);
+		out.typedIn.push(...part.typedIn);
+	};
 	for (const u of units) {
-		if (u.end <= editStart) out.push(...rawLinesForUnit(doc, u));
+		if (u.end <= editStart) add(rawLinesForUnit(doc, u));
 	}
 	const midEnd = Math.min(newLines.length, Math.max(editStart, editEnd + deltaLines));
-	out.push(...newLines.slice(editStart, midEnd));
+	add(inOneView(newLines.slice(editStart, midEnd), prevProj.view));
 	for (const u of units) {
-		if (u.start >= editEnd) out.push(...rawLinesForUnit(doc, u));
+		if (u.start >= editEnd) add(rawLinesForUnit(doc, u));
 	}
 	return out;
 }
@@ -609,26 +675,90 @@ function sliceOwnedRange(
 	};
 }
 
+/** The view and its edited lines without the bullets of sections, which are not part of any step. */
+function withoutBullets(
+	proj: ProjectedView,
+	edited: string[],
+	change: ViewChange
+): { prevProj: ProjectedView; newLines: string[] } {
+	if (!proj.owners.some((o) => o.bullet)) return { prevProj: proj, newLines: edited };
+	const strip = (line: string, bullet: string) =>
+		line.startsWith(bullet) ? ' '.repeat(bullet.length) + line.slice(bullet.length) : line;
+	const lines = proj.lines.map((l, i) => strip(l, proj.owners[i].bullet ?? ''));
+	const added = edited.length - proj.lines.length;
+	const newLines = [...edited];
+	proj.owners.forEach(({ bullet }, i) => {
+		const at = i < change.toLineExclusive ? i : i + added;
+		if (bullet && newLines[at] !== undefined) newLines[at] = strip(newLines[at], bullet);
+	});
+	return { prevProj: { ...proj, lines, text: lines.join('\n') }, newLines };
+}
+
+/** The lines of `before` between `from` and `to` that are different in `after`, as `[start, end)`. */
+function changedRange(
+	before: string[],
+	after: string[],
+	from: number,
+	to: number
+): [number, number] {
+	const added = after.length - before.length;
+	let start = from;
+	let end = Math.max(from, to);
+	while (start < end && start < end + added && before[start] === after[start]) start++;
+	while (end > start && end + added > start && before[end - 1] === after[end + added - 1]) end--;
+	return [start, end];
+}
+
 /** Map a CodeMirror `ViewChange` directly through `prevProj.owners` into a single typed `BlockOp`. */
 export function mapViewChangeToOp(
 	doc: BlockDocument,
 	view: StepLanguage,
-	prevProj: ProjectedView,
+	shownProj: ProjectedView,
 	change: ViewChange
 ): BlockOp | null {
-	if (change.fullText === prevProj.text) return null;
+	if (change.fullText === shownProj.text) return null;
 	if (change.fullText.trim().length === 0) return { op: 'replace_unstructured', rawLines: [''] };
-	const newLines = change.fullText.split('\n');
-	if (
-		!doc.structuredFromLean ||
-		(change.oldLineCount !== undefined && change.oldLineCount !== prevProj.lines.length)
-	) {
-		return { op: 'replace_unstructured', rawLines: newLines };
-	}
+	const { prevProj, newLines } = withoutBullets(shownProj, change.fullText.split('\n'), change);
 
-	const fromLine = Math.max(0, Math.min(change.fromLine, prevProj.owners.length));
-	const toLineExcl = Math.max(fromLine, Math.min(change.toLineExclusive, prevProj.owners.length));
+	const isStale =
+		change.oldLineCount !== undefined && change.oldLineCount !== prevProj.lines.length;
+	const total = prevProj.owners.length;
+	// Pressing Enter at the end of a line does not change that line.
+	const [fromLine, toLineExcl] = changedRange(
+		prevProj.lines,
+		newLines,
+		isStale ? 0 : Math.max(0, Math.min(change.fromLine, total)),
+		isStale ? total : Math.max(0, Math.min(change.toLineExclusive, total))
+	);
 	const deltaLines = newLines.length - prevProj.lines.length;
+	const { bullet, blockId: sectionBlock, stepPath } = prevProj.owners[fromLine] ?? {};
+	if (fromLine === toLineExcl && bullet && sectionBlock && stepPath) {
+		// A new line above a `·` is not in the section that the `·` opens, but above it.
+		const section = stepPath.slice(0, -(bullet.split('·').length - 1));
+		return {
+			op: 'insert_steps',
+			blockId: sectionBlock,
+			parentPath: section.slice(0, -1),
+			index: section.at(-1)!,
+			steps: linesToAuthoredSteps(newLines.slice(fromLine, fromLine + deltaLines), 'ed', view),
+			overSorry: false
+		};
+	}
+	// The new lines were typed in this view, and the others stay as they were.
+	const typedInRange = (start: number, count: number) =>
+		Array.from({ length: count }, (_, i): StepLanguage | undefined => {
+			const line = start + i;
+			if (line < fromLine) return prevProj.owners[line]?.typedIn;
+			if (line >= toLineExcl + deltaLines) return prevProj.owners[line - deltaLines]?.typedIn;
+			return view;
+		});
+	if (!doc.structuredFromLean) {
+		return {
+			op: 'replace_unstructured',
+			rawLines: newLines,
+			typedIn: typedInRange(0, newLines.length)
+		};
+	}
 	const sliceOwned = (pred: (o: ViewLineOwner) => boolean) =>
 		sliceOwnedRange(prevProj, newLines, deltaLines, fromLine, toLineExcl, pred);
 	const replaceRange = (first: number, last: number): BlockOp => {
@@ -646,7 +776,7 @@ export function mapViewChangeToOp(
 			op: 'replace_block_range',
 			startIdx: first,
 			deleteCount: last - first + 1,
-			blocks: parseTopLevelBlocks(slice, view === 'english')
+			blocks: parseTopLevelBlocks(slice.lines, view === 'english', slice.typedIn)
 		};
 	};
 
@@ -657,7 +787,8 @@ export function mapViewChangeToOp(
 			block: {
 				id: makeBlockId('pre'),
 				kind: 'prelude',
-				rawLines: newLines.slice(prevProj.lines.length)
+				rawLines: newLines.slice(prevProj.lines.length),
+				typedIn: newLines.slice(prevProj.lines.length).map(() => view)
 			}
 		};
 	}
@@ -700,12 +831,13 @@ export function mapViewChangeToOp(
 		return { op: 'replace_prose', blockId, lines: slice };
 	}
 	if (target.kind === 'prelude' && touched.every((o) => o.kind === 'prelude')) {
-		const { slice } = sliceOwned((o) => o.blockId === blockId && o.kind === 'prelude');
+		const { start, slice } = sliceOwned((o) => o.blockId === blockId && o.kind === 'prelude');
+		const typedIn = typedInRange(start, slice.length);
 		if (view === 'english') {
-			const parsed = parseTopLevelBlocks(slice, true);
+			const parsed = parseTopLevelBlocks(slice, true, typedIn);
 			if (parsed.length !== 1 || parsed[0].kind !== 'prelude') return replaceThisBlock(parsed);
 		}
-		return { op: 'replace_prelude', blockId, rawLines: slice };
+		return { op: 'replace_prelude', blockId, rawLines: slice, typedIn };
 	}
 	if (target.kind !== 'declaration') return { op: 'replace_unstructured', rawLines: newLines };
 
@@ -750,15 +882,20 @@ export function mapViewChangeToOp(
 	if (touched.every(isPlaceholder)) {
 		const section = touched[0].stepId && findStepWithPath(target.steps, touched[0].stepId);
 		const parentPath = section ? section.path : [];
+		// The rest of the closing lines stay as they are.
+		const isInsertion = fromLine === toLineExcl;
 		const steps = linesToAuthoredSteps(
-			sliceOwned(isPlaceholder).slice,
+			newLines.slice(fromLine, toLineExcl + deltaLines),
 			'ins',
 			'lean',
-			parentPath.length
+			parentPath.length,
+			isInsertion
 		);
 		const siblings = section ? section.node.children : target.steps;
 		const index = siblings.filter((st) => st.origin === 'authored').length;
-		return steps.length > 0 ? { op: 'insert_steps', blockId, parentPath, index, steps } : null;
+		return steps.length > 0
+			? { op: 'insert_steps', blockId, parentPath, index, steps, overSorry: !isInsertion }
+			: null;
 	}
 
 	const isStepOwner = (o: ViewLineOwner) =>
@@ -858,9 +995,11 @@ export function mapViewChangeToOp(
 			trailingPrelude = editedSlice.slice(col0Idx);
 			if (stepLines.length >= 1 && stepLines[0] === (prevProj.lines[sStart] ?? '')) {
 				const declIdx = doc.blocks.findIndex((b) => b.id === blockId);
+				const added = [...stepLines.slice(1), ...trailingPrelude];
 				const parsed = parseTopLevelBlocks(
-					[...stepLines.slice(1), ...trailingPrelude],
-					view === 'english'
+					added,
+					view === 'english',
+					added.map(() => view)
 				);
 				return { op: 'replace_block_range', startIdx: declIdx + 1, deleteCount: 0, blocks: parsed };
 			}
