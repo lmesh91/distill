@@ -32,9 +32,9 @@ def cached {κ α : Type} [BEq κ] [Hashable κ] (part : RenderCache → IO.Ref 
   (part cache).modify (·.insert key a)
   return a
 
-/-- A cache for one document. -/
-def RenderCache.new : BaseIO RenderCache :=
-  return { formulas := ← IO.mkRef {}, constants := ← IO.mkRef {} }
+/-- A cache for one inspection, which can start from the explanations that an earlier one found. -/
+def RenderCache.new (constants : Std.HashMap (Name × Bool) AtomInfo := {}) : BaseIO RenderCache :=
+  return { formulas := ← IO.mkRef {}, constants := ← IO.mkRef constants }
 
 /-- Let everything rendered from `tree` use the cache. -/
 partial def RenderCache.attach (cache : RenderCache) (tree : InfoTree) : BaseIO InfoTree := do

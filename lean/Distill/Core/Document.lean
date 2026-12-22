@@ -499,6 +499,67 @@ structure MathSpan where
   symbols : Array SymbolRef := #[]
   deriving Inhabited, Repr, BEq, FromJson, ToJson
 
+/-- English for a declaration's statement and each of its steps, by line. -/
+def InteractiveDecl.lines (d : InteractiveDecl) : Array LineTranslation :=
+  #[{ line := d.span.startLine, english := d.statement?.getD #[] }] ++
+    d.steps.filterMap fun s =>
+      s.leanSpans[0]?.map fun span => { line := span.startLine, english := s.text }
+
+/-! ## One command at a time
+
+A document is translated command by command. The lines in a `CommandTranslation` count from the first
+line of the command, so that it stays the same when the text above the command changes. -/
+
+/-- Everything that the editor shows for one top-level command. -/
+structure CommandTranslation where
+  declarations : Array InteractiveDecl := #[]
+  semanticTokens : Array SemanticToken := #[]
+  mathSpans : Array MathSpan := #[]
+  /-- Hover explanations shared by the `symbols` of this command's math spans. -/
+  symbolAtoms : Array AtomInfo := #[]
+  deriving Inhabited, Repr, FromJson, ToJson
+
+/-- Move a line down by `by_`, or up if it is negative. -/
+def shiftLine (by_ : Int) (line : Nat) : Nat := (line + by_).toNat
+
+def RpcSpan.shift (by_ : Int) (s : RpcSpan) : RpcSpan :=
+  { s with startLine := shiftLine by_ s.startLine, endLine := shiftLine by_ s.endLine }
+
+partial def InteractiveStep.shift (by_ : Int) (s : InteractiveStep) : InteractiveStep :=
+  { s with leanSpans := s.leanSpans.map (·.shift by_), children := s.children.map (·.shift by_) }
+
+def InteractiveDecl.shift (by_ : Int) (d : InteractiveDecl) : InteractiveDecl :=
+  { d with
+    span := d.span.shift by_
+    headerSpan? := d.headerSpan?.map (·.shift by_)
+    bodySpan? := d.bodySpan?.map (·.shift by_)
+    steps := d.steps.map (·.shift by_) }
+
+def CommandTranslation.shift (by_ : Int) (t : CommandTranslation) : CommandTranslation :=
+  { t with
+    declarations := t.declarations.map (·.shift by_)
+    semanticTokens := t.semanticTokens.map fun k => { k with line := shiftLine by_ k.line }
+    mathSpans := t.mathSpans.map fun m =>
+      { m with startLine := shiftLine by_ m.startLine, endLine := shiftLine by_ m.endLine } }
+
+/-- An atom without what the editor can ask for when the pointer is over it (`Distill.resolveAtom`).
+Local variables have no global name to ask about, so they keep their explanation. -/
+def AtomInfo.brief (a : AtomInfo) : AtomInfo :=
+  if a.leanName?.isNone then a
+  else { kind := a.kind, title := a.title, leanName? := a.leanName? }
+
+partial def TextPart.brief : TextPart → TextPart
+  | .atom info children => .atom info.brief (children.map brief)
+  | part => part
+
+partial def InteractiveStep.brief (s : InteractiveStep) : InteractiveStep :=
+  { s with text := s.text.map (·.brief), children := s.children.map (·.brief) }
+
+/-- What the editor needs of a declaration. -/
+def InteractiveDecl.brief (d : InteractiveDecl) : InteractiveDecl :=
+  { d with fullEnglish? := none, statement? := d.statement?.map (·.map (·.brief))
+           steps := d.steps.map (·.brief) }
+
 /-- Top-level RPC response payload returned by `Distill.inspect` (`schemaVersion := 2`). -/
 structure DocumentInspection where
   schemaVersion : Nat := 2

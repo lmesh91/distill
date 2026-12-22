@@ -66,6 +66,8 @@ structure ExtractedDecl where
   hasOpenGoals : Bool
   hasCitationWarning : Bool := false
   disallowedAxioms : Array String := #[]
+  /-- Every axiom it depends on, or `none` if they could not be found. -/
+  axioms? : Option (Array Name) := none
   attachedNotations : Array NotationEntry := #[]
   leanText? : Option String := none
   /-- Source slice after the declaration identifier (`declId`), extracted purely from Lean syntax spans. -/
@@ -315,7 +317,7 @@ private def inspectStepAssignment (mctxAfter : MetavarContext) (mvarId : MVarId)
   | none => (none, #[], false)
 
 /-- Find the declaration names introduced by a command `InfoTree`. -/
-private def findCommandDeclNames (tree : InfoTree) (env : Environment) : Array Name :=
+def findCommandDeclNames (tree : InfoTree) (env : Environment) : Array Name :=
   let raw := tree.collectNodesBottomUp fun _ info _ acc =>
     match info with
     | .ofTermInfo ti =>
@@ -758,6 +760,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
           hasOpenGoals
           hasCitationWarning := outerCitationWarn
           disallowedAxioms
+          axioms? := if axiomsFailed then none else some axioms
           attachedNotations
           leanText? := meta?.bind (·.leanText?) <|> (
             if !isProofRole then
