@@ -610,7 +610,11 @@ test('an unfinished section with Lean steps is shown and edited one step at a ti
 						language: 'english',
 						rawLines: ['  We show that A ⊆ B.'],
 						indent: '  ',
-						leanSection: { opener: ['  have h : A ⊆ B := by'], unfinished: '    sorry' },
+						leanSection: {
+							opener: ['  have h : A ⊆ B := by'],
+							bullet: false,
+							closer: ['    sorry']
+						},
 						children: [
 							step({ id: 'a', rawLines: ['    intro x hx'] }),
 							step({

@@ -1,0 +1,39 @@
+topic disproof: Counterexamples
+with (n : ℤ)
+
+step ⊢ ¬∀ n : ℤ, n * n = n
+with (x : ℤ)
+leaves nothing
+or
+leaves ⊢ ¬(2 : ℤ) * 2 = 2
+needs counterexample
+- Take n = 2.
+- This fails for n = 2.
+- The integer n = 2 is a counterexample.
+- For a counterexample, let n = 2.
+
+step ⊢ ¬∀ n : ℤ, n * n = n
+with (x : ℤ)
+leaves ⊢ ∃ n : ℤ, n * n ≠ n
+needs counterexample
+- We give a counterexample.
+- We need to find an integer n with n * n ≠ n.
+- It suffices to find an integer n such that n * n ≠ n.
+
+proof : ¬∀ a b c : ℤ, a ∣ b * c → a ∣ b ∨ a ∣ c
+needs counterexample, arithmetic
+says
+  It is not true that for all integers a, b and c, if a divides b * c, then a divides b or a divides c.
+by
+  Take a = 4, b = 2, and c = 2.
+  Then b * c = 4, so a divides b * c.
+  But 4 does not divide 2.
+
+proof : ¬∀ A B C : Set ℕ, A ∩ B = A ∩ C → B = C
+needs counterexample
+says
+  There are sets A, B and C with A ∩ B = A ∩ C but B ≠ C.
+by
+  Let A = ∅, B = {n | n = 1}, and C = ∅.
+  Then A ∩ B = ∅ and A ∩ C = ∅.
+  However, 1 ∈ B and 1 ∉ C. So B ≠ C.

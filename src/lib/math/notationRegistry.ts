@@ -239,6 +239,10 @@ export function latexToUnicode(src: string, entries: NotationEntry[] = activeNot
 		.trim();
 }
 
+/** English words that join formulas, and so are never part of one. */
+const PROSE_WORDS =
+	'for every all any some each there exists such that if then and or not iff is are be since because thus so hence therefore by we have let suppose assume case holds';
+
 /**
  * Minimal offline/pre-RPC fallback matching only spans containing registered non-ASCII
  * math symbols or set difference (`\`). No ASCII prose heuristics; live editor spans
@@ -290,9 +294,8 @@ export function findMathSpans(
 		.sort((a, b) => b.length - a.length)
 		.map(escapeRegex)
 		.join('|');
-	const baseAtom = constAlt
-		? `(?:\\{[^{}]*\\}|${constAlt}|[A-Za-z0-9_'₀-₉]+(?:\\.[A-Za-z0-9_'₀-₉]+)*)`
-		: `(?:\\{[^{}]*\\}|[A-Za-z0-9_'₀-₉]+(?:\\.[A-Za-z0-9_'₀-₉]+)*)`;
+	const name = `(?<![A-Za-z0-9_'₀-₉])(?!(?:${PROSE_WORDS.replaceAll(' ', '|')})(?![A-Za-z0-9_'₀-₉]))[A-Za-z0-9_'₀-₉]+(?:\\.[A-Za-z0-9_'₀-₉]+)*`;
+	const baseAtom = constAlt ? `(?:\\{[^{}]*\\}|${constAlt}|${name})` : `(?:\\{[^{}]*\\}|${name})`;
 	const prefPrefix = prefAlt ? `(?:(?:${prefAlt})\\s*)?` : '';
 	// Support 1 level of parenthesized subexpressions like `A ∩ (A ∪ B) = A` or `(A ∩ B) ∪ (A ∩ C)`
 	const parenAtom = `\\(${prefPrefix}${baseAtom}(?:\\s*(?:${opAlt})\\s*${prefPrefix}${baseAtom})*\\)`;
@@ -301,7 +304,7 @@ export function findMathSpans(
 	if (opAlt) parts.push(`${atom}(?:\\s*(?:${opAlt})\\s*${atom})+`);
 	if (constAlt) parts.push(constAlt);
 
-	const re = new RegExp(parts.join('|'), 'g');
+	const re = new RegExp(parts.join('|'), 'gi');
 	const spans: Array<{ from: number; to: number; raw: string; latex?: string }> = [];
 	let m: RegExpExecArray | null;
 	while ((m = re.exec(text)) !== null) {
@@ -339,6 +342,42 @@ function findBoundedIndex(text: string, needle: string, start: number): number {
 		pos = idx + 1;
 	}
 	return -1;
+}
+
+/**
+ * The formulas of `lineText` if it is part of what Lean said, which marks every formula. Returns
+ * null if the line says something else, as it does while it is being edited.
+ */
+function spansFromRichText(
+	lineText: string,
+	richText: TextPart[]
+): Array<{ from: number; to: number; raw: string }> | null {
+	let said = '';
+	const formulas: Array<{ from: number; to: number; raw: string }> = [];
+	const walk = (parts: TextPart[]) => {
+		for (const part of parts) {
+			if (part.kind === 'atom') {
+				walk(part.children);
+				continue;
+			}
+			if (part.kind === 'math' && part.text)
+				formulas.push({ from: said.length, to: said.length + part.text.length, raw: part.text });
+			said += part.text;
+		}
+	};
+	walk(richText);
+	const line = lineText.trim();
+	const start = line ? said.indexOf(line) : -1;
+	if (start < 0 || said.indexOf(line, start + 1) >= 0) return null;
+	const end = start + line.length;
+	const isCut = formulas.some(
+		(f) => (f.from < start && start < f.to) || (f.from < end && end < f.to)
+	);
+	if (isCut || /\S/.test(said[start - 1] ?? ' ')) return null;
+	const shift = lineText.indexOf(line) - start;
+	return formulas
+		.filter((f) => f.from >= start && f.to <= end)
+		.map((f) => ({ from: f.from + shift, to: f.to + shift, raw: f.raw }));
 }
 
 function collectRichTextMathStrings(parts: TextPart[], out: string[]) {
@@ -383,6 +422,34 @@ export function getMathSpansForLine(
 		verified.push({ from, to: from + raw.length, raw, latex });
 		return from + raw.length;
 	};
+
+	/** Lean's LaTeX for a formula, or for the parts of it that Lean reported by themselves. */
+	const latexOf = (f: { from: number; to: number; raw: string }): string | undefined => {
+		const whole = usable.find((sp) => sp.raw === f.raw);
+		if (whole) return whole.latex;
+		const parts = usable.filter(
+			(sp) =>
+				sp.startCol >= f.from &&
+				sp.endCol <= f.to &&
+				lineText.slice(sp.startCol, sp.endCol) === sp.raw
+		);
+		if (parts.length === 0) return undefined;
+		const out: string[] = [];
+		let at = f.from;
+		for (const sp of parts) {
+			out.push(unicodeToLatex(lineText.slice(at, sp.startCol)), sp.latex);
+			at = sp.endCol;
+		}
+		out.push(unicodeToLatex(lineText.slice(at, f.to)));
+		return out.filter(Boolean).join(' ');
+	};
+
+	const said = richText ? spansFromRichText(lineText, richText) : null;
+	if (said) {
+		return said
+			.filter((f) => f.raw.trim() && !isPlaceholder(f.raw))
+			.map((f) => ({ ...f, latex: latexOf(f) }));
+	}
 
 	// Spans still at the exact position Lean reported.
 	const moved = usable.filter((sp) => {

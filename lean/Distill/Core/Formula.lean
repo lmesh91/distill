@@ -9,7 +9,8 @@ A `Formula` is a piece of mathematics together with what is in scope where it oc
 formulas as Lean expressions for as long as it reasons about them, and prints them last.
 
 A `Phrase` is some English: the text shown to the reader, and the same words as Distill source.
-`say` fills a sentence's slots with phrases.
+`say` fills a sentence's slots with phrases. The text says which parts are words and which are
+mathematics, so that words are never typeset as a formula.
 -/
 
 namespace Distill.Core
@@ -87,6 +88,36 @@ def ppExprClean (e : Expr) : MetaM String := do
   if rename || e.hasExprMVar then print
   else cached (·.formulas) (formulaKey lctx e) print
 
+/-- Whether `source` means `e` when Lean reads it here. -/
+private def readsAs (source : String) (e : Expr) : MetaM Bool := withoutModifyingState do
+  let .ok stx := Parser.runParserCategory (← getEnv) `term source | return false
+  try
+    let read ← Elab.Term.TermElabM.run' <| Elab.Term.withoutErrToSorry do
+      instantiateMVars (← Elab.Term.elabTermAndSynthesize stx (some (mkSort .zero)))
+    return !read.hasExprMVar && (← isDefEq read e)
+  catch _ => return false
+
+/-- Print the claim of a statement so that it can be read back. A claim about an object `x : ℤ` says
+enough about its types, but `1 + 1 = 2` alone is about natural numbers. So a claim that is not about
+any object gets as many types as Lean needs to read it as the same claim. -/
+def ppClaim (e : Expr) : MetaM String := do
+  let plain ← ppExprClean e
+  let isAboutObject ← (collectFVars {} e).fvarIds.anyM fun id => do
+    let type ← id.getType
+    return !type.isSort && (← isClass? type).isNone
+  if isAboutObject then return plain
+  let withTypes (left : Bool) : MetaM String :=
+    withOptions (·.setBool `pp.funBinderTypes true) do
+      let leftSide := SubExpr.Pos.root.pushAppFn.pushAppArg
+      let options := if left then ({} : SubExpr.PosMap Options).insert leftSide
+          (({} : Options).setBool `pp.analysis.needsType true) else {}
+      return (← PrettyPrinter.ppExprWithInfos e (optsPerPos := options)).fmt.pretty
+  if ← readsAs plain e then return plain
+  for left in [false, true] do
+    let source ← withTypes left
+    if ← readsAs source e then return source
+  return plain
+
 /-- Normalize a binder `Name` into a clean display name, inventing `h1`/`x` for anonymous or
 hygienic names. -/
 def cleanBinderName (n : Name) (isPropTy : Bool) (idx : Nat := 0) : String :=
@@ -94,71 +125,6 @@ def cleanBinderName (n : Name) (isPropTy : Bool) (idx : Nat := 0) : String :=
   if raw.isEmpty || raw == "_" || raw.startsWith "_" || n.hasMacroScopes then
     if isPropTy then s!"h{idx + 1}" else if idx == 0 then "x" else s!"x{idx + 1}"
   else raw
-
-/-- Format a proposition `Expr` using English binders (`for every x, if P then Q`), never raw
-`∀ (x : α),`. -/
-partial def ppInWords
-    (e : Expr) (firstVar? : Option String := none) (idx : Nat := 0) : MetaM String := do
-  let finish (vars : Array String) (bodyStr : String) : String :=
-    if vars.isEmpty then bodyStr
-    else
-      let vList :=
-        match vars.toList with
-        | [a] => a
-        | [a, b] => s!"{a} and {b}"
-        | xs => String.intercalate ", " xs.dropLast ++ s!", and {xs.getLast!}"
-      s!"for every {vList}, {bodyStr}"
-  let fmtArrow (cur : Expr) : MetaM String := do
-    match cur.consumeMData with
-    | .forallE _ dom body _ =>
-      if !body.hasLooseBVar 0 && (← try isProp dom catch _ => pure false) then
-        return s!"if {← ppExprClean dom} then {← ppExprClean body}"
-    | _ => pure ()
-    ppExprClean cur
-  let rec peelForalls (cur : Expr) (vars : Array String) (k : Nat) : MetaM String := do
-    match cur.consumeMData with
-    | .forallE bn dom body _ =>
-      if body.hasLooseBVar 0 then
-        let nm :=
-          if k == 0 then firstVar?.getD (cleanBinderName bn false k) else cleanBinderName bn false k
-        withLocalDeclD (Name.mkSimple nm) dom fun fv =>
-          peelForalls (body.instantiate1 fv) (vars.push nm) (k + 1)
-      else return finish vars (← fmtArrow cur)
-    | _ => return finish vars (← fmtArrow (← whnf cur))
-  peelForalls (← instantiateMVars e) #[] idx
-
-/-! ## Formulas -/
-
-/-- A formula in a proof, with what is in scope there. -/
-structure Formula where
-  expr : Expr
-  lctx : LocalContext := {}
-  mctx : MetavarContext := {}
-  /-- Say "for every x, if P then Q" instead of `∀ x, P → Q`. -/
-  inWords : Bool := false
-  deriving Inhabited
-
-/-- The formula `e`, where we are now. -/
-def Formula.of (e : Expr) (inWords : Bool := false) : MetaM Formula :=
-  return { expr := ← instantiateMVars e, lctx := ← getLCtx, mctx := ← getMCtx, inWords }
-
-/-- Two formulas of one proof are the same if they are the same expression. -/
-def Formula.same (a b : Formula) : Bool := a.expr == b.expr
-
-/-- `fs` without the formulas that occur earlier in it. -/
-def withoutRepeats (fs : Array Formula) : Array Formula :=
-  fs.foldl (init := #[]) fun out f => if out.any f.same then out else out.push f
-
-/-- How the formula reads. Empty if Lean cannot print it. -/
-def Formula.print (f : Formula) : MetaM String := do
-  -- Printing goes under binders and makes up variables for them. The formula's own variables may
-  -- come from another run that made up the same ones, so use names that nothing else uses.
-  let names ← getNGen
-  setNGen { namePrefix := `_distill_print }
-  try
-    withMCtx f.mctx <| withLCtx f.lctx #[] <| if f.inWords then ppInWords f.expr else ppExprClean f.expr
-  catch _ => return ""
-  finally setNGen names
 
 /-! ## Phrases -/
 
@@ -180,6 +146,9 @@ instance : Append Phrase where
         a.text.pop.push (TextPart.text (s ++ t)) ++ b.text.extract 1
       | _, _ => a.text ++ b.text
     { text, source := a.source ++ b.source }
+
+/-- A formula or a variable, which is shown as mathematics. -/
+def mathPhrase (s : String) : Phrase := { text := if s.isEmpty then #[] else #[.math s], source := s }
 
 /-- Fill the slots of a sentence: `say "Since {facts}, {claim}." [("facts", …), ("claim", …)]`. -/
 def say (sentence : String) (slots : List (String × Phrase) := []) : Phrase :=
@@ -205,20 +174,93 @@ def joinSentences : List Phrase → Phrase
   | [] => {}
   | first :: more => more.foldl (init := first) fun (out p : Phrase) => out ++ " " ++ p
 
-/-- The formula as mathematics. -/
+/-- The phrase on one line, for formulas that Lean prints on several. -/
+def Phrase.oneLine (p : Phrase) : Phrase :=
+  { text := p.text.map go, source := join p.source }
+where
+  join (s : String) : String := if !s.contains '\n' then s else
+    " ".intercalate ((s.split Char.isWhitespace).toStringList.filter (!·.isEmpty))
+  go : TextPart → TextPart
+    | .text s => .text s
+    | .math s => .math (join s)
+    | .code s => .code s
+    | .atom info children => .atom info (children.map fun
+      | .math s => .math (join s)
+      | part => part)
+
+/-! ## Propositions in words -/
+
+/-- Say a proposition in words: "for every x, if P then Q" instead of `∀ x, P → Q`. This is the only
+place that does so. The words are text, and only what they are about is mathematics. -/
+partial def sayProp (e : Expr) : MetaM Phrase := do
+  go (← instantiateMVars e) []
+where
+  go (e : Expr) (vars : List Phrase) : MetaM Phrase := do
+    let formula (e : Expr) : MetaM Phrase := return mathPhrase (← ppExprClean e)
+    let forEvery (body : Phrase) : Phrase :=
+      if vars.isEmpty then body
+      else say "for every {vars}, {body}" [("vars", listPhrases vars), ("body", body)]
+    match e.consumeMData with
+    | .forallE x type body _ =>
+      if body.hasLooseBVar 0 then
+        let name := cleanBinderName x false vars.length
+        withLocalDeclD (.mkSimple name) type fun v =>
+          go (body.instantiate1 v) (vars ++ [mathPhrase name])
+      else if ← isProp type then
+        return forEvery (say "if {p} then {q}" [("p", ← formula type), ("q", ← formula body)])
+      else return forEvery (← formula e)
+    | _ => return forEvery (← formula e)
+
+/-! ## Formulas -/
+
+/-- A formula in a proof, with what is in scope there. -/
+structure Formula where
+  expr : Expr
+  lctx : LocalContext := {}
+  mctx : MetavarContext := {}
+  /-- Say "for every x, if P then Q" instead of `∀ x, P → Q`. -/
+  inWords : Bool := false
+  deriving Inhabited
+
+/-- The formula `e`, where we are now. -/
+def Formula.of (e : Expr) (inWords : Bool := false) : MetaM Formula :=
+  return { expr := ← instantiateMVars e, lctx := ← getLCtx, mctx := ← getMCtx, inWords }
+
+/-- Two formulas of one proof are the same if they are the same expression. -/
+def Formula.same (a b : Formula) : Bool := a.expr == b.expr
+
+/-- `fs` without the formulas that occur earlier in it. -/
+def withoutRepeats (fs : Array Formula) : Array Formula :=
+  fs.foldl (init := #[]) fun out f => if out.any f.same then out else out.push f
+
+/-- The formula in words if it asks for them, and otherwise as mathematics. Empty if Lean cannot
+print it. -/
 def Formula.phrase (f : Formula) : MetaM Phrase := do
-  let s ← f.print
-  return { text := #[.math s], source := s }
+  -- Printing goes under binders and makes up variables for them. The formula's own variables may
+  -- come from another run that made up the same ones, so use names that nothing else uses.
+  let names ← getNGen
+  setNGen { namePrefix := `_distill_print }
+  try
+    withMCtx f.mctx <| withLCtx f.lctx #[] <|
+      if f.inWords then sayProp f.expr else return mathPhrase (← ppExprClean f.expr)
+  catch _ => return {}
+  finally setNGen names
+
+/-- How the formula reads as Distill source. Empty if Lean cannot print it. -/
+def Formula.print (f : Formula) : MetaM String := return (← f.phrase).source
 
 /-- The formula as a fact that the reader already knows, which can be hovered. -/
 def Formula.asFact (f : Formula) : MetaM Phrase := do
-  let s ← f.print
+  let said ← f.phrase
+  let marked := String.join <| said.text.toList.map fun
+    | .math s => s!"`${s}$`"
+    | part => part.plain
   let info : AtomInfo := {
     kind := .hypothesis
     title := "hypothesis"
-    summary? := some s!"Hypothesis: `${s}$`"
-    leanSignature? := some s }
-  return { text := #[.atom info #[.math s]], source := s }
+    summary? := some s!"Hypothesis: {marked}"
+    leanSignature? := some (← { f with inWords := false }.print) }
+  return { said with text := #[.atom info said.text] }
 
 /-- A list of formulas. Two that read the same are said once. -/
 def listFormulas (fs : Array Formula) (phrase : Formula → MetaM Phrase := Formula.phrase) :
@@ -226,5 +268,49 @@ def listFormulas (fs : Array Formula) (phrase : Formula → MetaM Phrase := Form
   let ps ← fs.toList.mapM phrase
   return listPhrases (ps.foldl (init := []) fun out p =>
     if out.any (·.source == p.source) then out else out ++ [p])
+
+/-! ## Sentences that the author wrote -/
+
+/-- The formulas in a sentence, from left to right: the parts that are Lean terms. The words of a
+name, as in "the empty set", are not formulas. -/
+partial def formulasIn (env : Environment) (stx : Syntax) : Array Syntax :=
+  let categories := (Parser.parserExtension.getState env).categories
+  let isOneOf (kind : SyntaxNodeKind) (category : Name) : Bool :=
+    (categories.find? category).any (·.kinds.contains kind)
+  let rec go (stx : Syntax) : Array Syntax :=
+    match stx with
+    | .ident .. => #[stx]
+    | .node _ kind args =>
+      if isOneOf kind `distill_phrase_word || isOneOf kind `distill_title_word then #[]
+      else if isOneOf kind `term || (kind == choiceKind && args.any (isOneOf ·.getKind `term)) then
+        #[stx]
+      else args.flatMap go
+    | _ => #[]
+  go stx
+
+/-- What the author wrote for `stx`, with its formulas marked as mathematics. Formulas with only a
+symbol between them are one, as in "Let x ∈ A". -/
+def markFormulas (env : Environment) (file : String) (stx : Syntax) : RichText := Id.run do
+  let some start := stx.getPos? | return #[]
+  let some stop := stx.getTailPos? | return #[]
+  let mut out : RichText := #[]
+  let mut pos := start
+  for formula in formulasIn env stx do
+    let (some a, some b) := (formula.getPos?, formula.getTailPos?) | continue
+    if a < pos || b <= a then continue
+    let between := pos.extract file a
+    let symbol := between.trimAscii.toString
+    let isSymbol := !symbol.isEmpty && symbol.toList.all fun c =>
+      !c.isAlphanum && !",.;:()".contains c
+    match out.back? with
+    | some (.math before) =>
+      if isSymbol then out := out.pop.push (.math (before ++ between ++ a.extract file b))
+      else out := out ++ #[.text between, .math (a.extract file b)]
+    | _ =>
+      if pos < a then out := out.push (.text between)
+      out := out.push (.math (a.extract file b))
+    pos := b
+  if pos < stop then out := out.push (.text (pos.extract file stop))
+  return out
 
 end Distill.Core

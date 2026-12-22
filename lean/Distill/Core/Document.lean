@@ -100,6 +100,18 @@ instance : FromJson TextPart := ⟨textPartFromJson?⟩
 /-- Sequence of `TextPart` segments forming a rendered sentence, statement, or goal summary. -/
 abbrev RichText := Array TextPart
 
+/-- The characters of `part`, without saying which of them are mathematics. -/
+partial def TextPart.plain : TextPart → String
+  | .text s | .math s | .code s => s
+  | .atom _ children => String.join (children.toList.map TextPart.plain)
+
+/-- Change the words, and leave formulas, code and hovers as they are. -/
+def RichText.mapWords {m : Type → Type} [Monad m] (text : Array TextPart)
+    (f : String → m (Array TextPart)) : m (Array TextPart) :=
+  text.foldlM (init := #[]) fun out part => return out ++ (← match part with
+    | .text s => f s
+    | part => pure #[part])
+
 /-! ## Source Spans, Provenance & Structural Identities -/
 
 /-- 0-based line/character range for RPC wire serialization. -/
@@ -272,6 +284,44 @@ opaque mkDistillSectionExtractAttrSafe : IO (KeyedDeclsAttribute SectionExtractF
 initialize distillSectionExtractAttr : KeyedDeclsAttribute SectionExtractFn ←
   mkDistillSectionExtractAttrSafe
 
+/-- The Lean around the steps of an indented English section, line by line. Code view shows it with
+the steps in between, so each step can be edited on its own. -/
+structure SectionFrame where
+  /-- The lines above the first step (`have h : P := by`). -/
+  opener : Array String
+  /-- The first step is on the line of a `·`. -/
+  bullet : Bool
+  /-- The lines below the last step: a `sorry` for each goal that is still open. -/
+  closer : Array String
+  deriving Inhabited, Repr, BEq, FromJson, ToJson
+
+/-- The Lean block of a section around the Lean tactics in it. -/
+def RecordedSectionWrapper.wrap (env : Environment) (wrapper : RecordedSectionWrapper)
+    (tactics : List String) : Array String :=
+  match wrapper with
+  | .cdot =>
+    match tactics.map (·.replace "\n" "\n  ") with
+    | [] => #["· skip"]
+    | first :: more => #[String.intercalate "\n" (("· " ++ first) :: more.map ("  " ++ ·))]
+  | .haveDecl hypName pStr =>
+    let indented := tactics.map fun l => "  " ++ l.replace "\n" "\n  "
+    #[s!"have {hypName} : {pStr} := by\n" ++ String.intercalate "\n" indented]
+  | .custom kind args =>
+    match (distillSectionExtractAttr.getValues env kind).head? with
+    | some fn => fn args tactics
+    | none => tactics.toArray
+
+/-- What `wrap` puts around the steps, found by wrapping a mark in their place. There is none when
+the wrapper does more with a step than indent it. -/
+def RecordedSectionWrapper.frame? (env : Environment) (wrapper : RecordedSectionWrapper)
+    (before after : Array String) : Option SectionFrame := do
+  let mark := "⟨the steps⟩"
+  let block := wrapper.wrap env (before.toList ++ mark :: after.toList)
+  let lines := (String.intercalate "\n" block.toList).splitOn "\n" |>.toArray
+  let at_ ← lines.findIdx? fun line => (line.splitOn mark).length > 1
+  let line := lines[at_]!.trimAscii.toString
+  guard (line == mark || line == "· " ++ mark)
+  return { opener := lines.take at_, bullet := line != mark, closer := lines.drop (at_ + 1) }
 
 /-- Registered notation and LaTeX rendering rule attached to a Lean declaration. -/
 structure NotationEntry where
@@ -437,6 +487,7 @@ structure InteractiveStep where
   folded : Bool := false
   englishSource? : Option String := none
   leanSource? : Option String := none
+  leanFrame? : Option SectionFrame := none
   children : Array InteractiveStep := #[]
   hasExpansion : Bool := false
   admitted : Bool := false

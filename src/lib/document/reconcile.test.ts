@@ -599,6 +599,7 @@ test('identical lines in two branches keep separate state when editing or foldin
 						sourceMode: 'english',
 						englishSource: 'First, we show that A ⊆ A.',
 						leanSource: '· intro x hx\n  exact hx',
+						leanFrame: { opener: [], bullet: true, closer: [] },
 						leanSpans: [{ startLine: 8, startChar: 2, endLine: 8, endChar: 28 }],
 						children: [
 							{
@@ -639,6 +640,7 @@ test('identical lines in two branches keep separate state when editing or foldin
 						sourceMode: 'english',
 						englishSource: 'Next, we show that A ⊆ A.',
 						leanSource: '· intro x hx\n  exact hx',
+						leanFrame: { opener: [], bullet: true, closer: [] },
 						leanSpans: [{ startLine: 11, startChar: 2, endLine: 11, endChar: 27 }],
 						children: [
 							{
@@ -697,6 +699,13 @@ test('identical lines in two branches keep separate state when editing or foldin
 
 	// Edit branch 0's `exact hx` in Lean view; branch 1's `exact hx` stays untouched
 	const leanProj = projectView(doc2, 'lean');
+	const proofLines = leanProj.lines.slice(-4);
+	assert.deepEqual(proofLines, [
+		'  · intro x hx',
+		'    exact hx',
+		'  · intro x hx',
+		'    exact hx'
+	]);
 	const b0CloseLine = leanProj.owners.findIndex((o) => o.stepId === b0Close.id);
 	assert.ok(b0CloseLine >= 0);
 	const editedLines = [...leanProj.lines];
@@ -714,6 +723,22 @@ test('identical lines in two branches keep separate state when editing or foldin
 	assert.deepEqual(getStepAtPath(decl3.steps, [1, 1])!.rawLines, ['    assumption']);
 	assert.deepEqual(getStepAtPath(decl3.steps, [2, 1])!.rawLines, ['    exact hx']);
 	assert.equal(getStepAtPath(decl3.steps, [2, 1])!.id, b1Close.id);
+
+	// The bullet belongs to the section, so editing the step behind it changes only the step.
+	const bulletLine = leanProj.lines.indexOf('  · intro x hx');
+	const retyped = leanProj.lines.toSpliced(bulletLine, 1, '  · intro y hy');
+	const op4 = mapViewChangeToOp(doc2, 'lean', leanProj, {
+		fromLine: bulletLine,
+		toLineExclusive: bulletLine + 1,
+		replacementLines: ['  · intro y hy'],
+		fullText: retyped.join('\n'),
+		oldLineCount: leanProj.lines.length
+	});
+	const doc4 = applyBlockOp(doc2, op4!);
+	assert.equal(projectView(doc4, 'lean').text, retyped.join('\n'));
+	const decl4 = getDeclBlocks(doc4)[0];
+	assert.deepEqual(getStepAtPath(decl4.steps, [1, 0])!.rawLines, ['    intro y hy']);
+	assert.deepEqual(getStepAtPath(decl4.steps, [1])!.rawLines, ['  First, we show that A ⊆ A.']);
 });
 
 test('folding, deleting, and editing a child at depth >= 2 in both views', () => {

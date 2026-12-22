@@ -2,6 +2,7 @@ import Lean
 import Distill.Core.Registry
 import Distill.Core.Context
 import Distill.Core.Document
+import Distill.Core.Formula
 import Distill.English.Syntax
 
 /-!
@@ -62,21 +63,21 @@ def modifyGoalTracking (f : GoalTrackingState → GoalTrackingState) : TacticM U
 /-! ## 2. InfoTree Recording (Implicit Details, Recorded Lean, Admitted Dependencies) -/
 
 /-- Append an implicit child step (unfold, projection, or justification) to the current step's trace. -/
-def recordImplicitDetail (kind : StepKind) (summary leanTactic : String)
+def recordImplicitDetail (kind : StepKind) (summary : Phrase) (leanTactic : String)
     (depth : Nat := 0) : TacticM Unit := do
   let step : InteractiveStep := {
-    id := "", kind, text := #[.text summary], leanSpans := #[], nestingDepth := depth,
+    id := "", kind, text := summary.text, leanSpans := #[], nestingDepth := depth,
     tactic? := some leanTactic, sourceMode := .english, origin := .generated, folded := true,
-    englishSource? := some summary, leanSource? := some leanTactic
+    englishSource? := some summary.source, leanSource? := some leanTactic
   }
   Elab.pushInfoLeaf (.ofCustomInfo { stx := ← getRef, value := Dynamic.mk step })
 
 /-- Parse and elaborate a generated Distill English detail sentence against `stateForValidation?`.
 If validation fails and a structured `fallbackSentence?` (e.g. without an unparsed reason clause)
 is supplied, validates that before falling back to `explanation_unavailable`. -/
-def recordValidatedEnglishDetail (kind : StepKind) (engSentence leanTactic : String)
-    (stateForValidation? : Option Tactic.SavedState := none)
-    (fallbackSentence? : Option String := none) : TacticM Unit := do
+def recordValidatedEnglishDetail (kind : StepKind) (engSentence : Phrase)
+    (leanTactic : String) (stateForValidation? : Option Tactic.SavedState := none)
+    (fallbackSentence? : Option Phrase := none) : TacticM Unit := do
   if (← getGoalTracking).inDetailValidation then return ()
   let env ← getEnv
   let saved ← saveState
@@ -99,11 +100,11 @@ def recordValidatedEnglishDetail (kind : StepKind) (engSentence leanTactic : Str
         restoreState saved
         setInfoState savedInfo
         Core.setMessageLog savedMsgs
-  if ← tryValidate engSentence then
+  if ← tryValidate engSentence.source then
     recordImplicitDetail kind engSentence leanTactic
     return ()
   if let some fb := fallbackSentence? then
-    if ← tryValidate fb then
+    if ← tryValidate fb.source then
       recordImplicitDetail kind fb leanTactic
       return ()
   recordImplicitDetail .explanationUnavailable
@@ -185,41 +186,6 @@ partial def formatCleanProofTerm (e : Expr) : MetaM String := do
     let args := e.getAppArgs
     return s!"⟨{← formatCleanProofTerm args[2]!}, {← formatCleanProofTerm args[3]!}⟩"
   ppExprOneLine e
-
-/-- Format a proposition `Expr` with English binders (`for every x, if P then Q`) instead of raw `∀ (x : α),`. -/
-partial def formatPropEnglish (e : Expr) (idx : Nat := 0) : MetaM String := do
-  let e ← instantiateMVars e
-  let rec peelForalls (cur : Expr) (vars : Array String) (k : Nat) : MetaM String := do
-    match cur.consumeMData with
-    | .forallE bn dom body _ =>
-      if body.hasLooseBVar 0 then
-        let raw := toString bn.eraseMacroScopes
-        let nm := if raw.isEmpty || raw == "_" || bn.hasMacroScopes then
-          if k == 0 then "x" else s!"x{k + 1}" else raw
-        withLocalDeclD (Name.mkSimple nm) dom fun fv =>
-          peelForalls (body.instantiate1 fv) (vars.push nm) (k + 1)
-      else
-        let bodyStr ←
-          if ← try isProp dom catch _ => pure false then
-            pure s!"if {← ppExprOneLine dom} then {← ppExprOneLine body}"
-          else ppExprOneLine cur
-        if vars.isEmpty then return bodyStr
-        let vList := match vars.toList with
-          | [] => ""
-          | [a] => a
-          | [a, b] => s!"{a} and {b}"
-          | xs => String.intercalate ", " xs.dropLast ++ s!", and {xs.getLast!}"
-        return s!"for every {vList}, {bodyStr}"
-    | _ =>
-      let bodyStr ← ppExprOneLine cur
-      if vars.isEmpty then return bodyStr
-      let vList := match vars.toList with
-        | [] => ""
-        | [a] => a
-        | [a, b] => s!"{a} and {b}"
-        | xs => String.intercalate ", " xs.dropLast ++ s!", and {xs.getLast!}"
-      return s!"for every {vList}, {bodyStr}"
-  peelForalls e #[] idx
 
 private def isGrindOrClassicalConst (c : Name) : Bool :=
   c.getRoot == `Classical || (c.getRoot == `Lean && c.components.contains `Grind)
@@ -483,35 +449,36 @@ def inferUsedReason? (reason : ResolvedReason) (exprs : Array Expr) (claimType p
         if ← isDefUsedInProof dn pf claimType then return some (phrase, true)
   return none
 
-private def joinEnglishProps : List String → String
-  | [] => ""
-  | [a] => a
-  | [a, b] => s!"{a} and {b}"
-  | xs => String.intercalate ", " xs.dropLast ++ s!", and {xs.getLast!}"
-
-/-- Render a derived implicit detail sentence from its used premises, claim, and optional reason phrase. -/
-def formatDerivedDetailEnglish (usedProps : Array String) (claimStr : String)
-    (concept? : Option String) (isHave : Bool := true) (isDef : Bool := true) : String :=
-  let head := if isHave then s!"we have that {claimStr}" else claimStr
-  let body :=
-    if usedProps.isEmpty then
-      if isHave then s!"We have that {claimStr}" else s!"Therefore, {claimStr}"
-    else s!"Since {joinEnglishProps usedProps.toList}, {head}"
-  match concept? with
-  | some c => if isDef then s!"{body} by the definition of {c}." else s!"{body} by {c}."
-  | none => s!"{body}."
-
-/-- Return pretty-printed proposition strings and types for all propositional local hypotheses used in `pf`. -/
-def usedPropStrings (pf : Expr) : MetaM (Array String × Array Expr) := do
-  let mut strs : Array String := #[]
-  let mut tys : Array Expr := #[]
+/-- The hypotheses used in `pf`, by what they say. Each is given once. -/
+def usedFacts (pf : Expr) : MetaM (Array Formula) := do
+  let mut facts : Array Formula := #[]
+  let mut said : Array String := #[]
   for ld in usedDecls (← getLCtx) (← instantiateMVars pf) do
-    if !ld.isImplementationDetail then
-      if (← try isProp ld.type catch _ => pure false) then
-        let pStr ← try ppExprOneLine ld.type catch _ => pure ""
-        if !pStr.isEmpty && !strs.contains pStr then
-          strs := strs.push pStr; tys := tys.push ld.type
-  return (strs, tys)
+    if !ld.isImplementationDetail && (← try isProp ld.type catch _ => pure false) then
+      let fact ← Formula.of ld.type
+      let source ← fact.print
+      if !source.isEmpty && !said.contains source then
+        said := said.push source
+        facts := facts.push fact
+  return facts
+
+/-- Record how `claim` follows from `facts` as a detail of the current step. -/
+def recordDerivation (kind : StepKind) (facts : Array Formula) (claim pf : Expr)
+    (reason : ResolvedReason) (stateBefore : Tactic.SavedState) : TacticM Unit := do
+  let said ← (← Formula.of claim).phrase
+  if said.source.isEmpty then return
+  let known ← listFormulas facts
+  let sentence (by_ : String) : Phrase := Phrase.oneLine <|
+    say (if facts.isEmpty then "We have that {claim}{by}." else "Since {facts}, we have that {claim}{by}.")
+      [("facts", known), ("claim", said), ("by", by_)]
+  let reason? ← inferUsedReason? reason ((facts.map (·.expr)).push claim) claim pf
+  let term ← try formatCleanProofTerm pf catch _ => pure "assumption"
+  let lean := s!"have : {← ppExprOneLine claim} := {term}"
+  match reason? with
+  | none => recordValidatedEnglishDetail kind (sentence "") lean (some stateBefore)
+  | some (name, isDef) =>
+    let by_ := if isDef then s!" by the definition of {name}" else s!" by {name}"
+    recordValidatedEnglishDetail kind (sentence by_) lean (some stateBefore) (some (sentence ""))
 
 /-! ## 5. Layer 1: Direct Match & Projection -/
 
@@ -993,16 +960,8 @@ def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason 
     let (pf, recTac?, usedDefs) ← justifyGoal ctxFacts reason mvar.mvarId!
     auditReason claimType reason pf
     recordAdmittedDependency pf
-    let (hypStrs, hypTys) ← usedPropStrings pf
-    let claimStr ← try ppExprOneLine claimType catch _ => pure ""
-    let pfStr ← try formatCleanProofTerm pf catch _ => pure "assumption"
-    let reasonInfo? ← inferUsedReason? reason (hypTys.push claimType) claimType pf
-    if !hypStrs.isEmpty && !claimStr.isEmpty then
-      let isDef := (reasonInfo?.map (·.2)).getD true
-      let eng := formatDerivedDetailEnglish hypStrs claimStr (reasonInfo?.map (·.1)) true isDef
-      let fb? := reasonInfo?.map fun _ => formatDerivedDetailEnglish hypStrs claimStr none true true
-      let leanStep := s!"have : {claimStr} := {pfStr}"
-      recordValidatedEnglishDetail .justification eng leanStep (some stateBefore) fb?
+    let used ← usedFacts pf
+    if !used.isEmpty then recordDerivation .justification used claimType pf reason stateBefore
     let recordedLean ← finalizeRecordedProof pf recTac?
     return { pf := pf, usedFVars := exprFVarIds pf, usedDefs, recordedLean }
   let wrappedType := facts.reverse.foldl (init := claimType) fun acc f =>
@@ -1045,16 +1004,8 @@ def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason 
     if !ld.isImplementationDetail && !citedFvs.contains ld.fvarId then
       if ← isProp ld.type then hasUncitedHyp := true
   if hasUncitedHyp then
-    let (hypStrs, hypTys) ← usedPropStrings finalPf
-    let claimStr ← try ppExprOneLine claimType catch _ => pure ""
-    let pfStr ← try formatCleanProofTerm finalPf catch _ => pure "assumption"
-    let reasonInfo? ← inferUsedReason? reason (hypTys.push claimType) claimType finalPf
-    if !hypStrs.isEmpty && !claimStr.isEmpty then
-      let isDef := (reasonInfo?.map (·.2)).getD true
-      let eng := formatDerivedDetailEnglish hypStrs claimStr (reasonInfo?.map (·.1)) true isDef
-      let fb? := reasonInfo?.map fun _ => formatDerivedDetailEnglish hypStrs claimStr none true true
-      let leanStep := s!"have : {claimStr} := {pfStr}"
-      recordValidatedEnglishDetail .justification eng leanStep (some stateBefore) fb?
+    let used ← usedFacts finalPf
+    if !used.isEmpty then recordDerivation .justification used claimType finalPf reason stateBefore
   let recordedLean ← finalizeRecordedProof finalPf recTac?
   return { pf := finalPf, usedFVars := usedFinal, usedDefs, recordedLean }
 
@@ -1081,17 +1032,7 @@ def resolveCitedFact (stx : Syntax) : TacticM ResolvedFact := withMainContext do
   if let some (pf, fvs, projSrc?) := matched? then
     let pf ← instantiateMVars pf
     if let some srcTy := projSrc? then
-      let srcStr ← try ppExprOneLine srcTy catch _ => pure ""
-      let propStr ← try ppExprOneLine prop catch _ => pure ""
-      let pfStr ← try formatCleanProofTerm pf catch _ => pure "assumption"
-      let reasonInfo? ← inferUsedReason? .none #[srcTy, prop] prop pf
-      if !srcStr.isEmpty && !propStr.isEmpty then
-        let isDef := (reasonInfo?.map (·.2)).getD true
-        let eng := formatDerivedDetailEnglish #[srcStr] propStr (reasonInfo?.map (·.1)) true isDef
-        let fb? := reasonInfo?.map fun _ =>
-          formatDerivedDetailEnglish #[srcStr] propStr none true true
-        let leanStep := s!"have : {propStr} := {pfStr}"
-        recordValidatedEnglishDetail .projection eng leanStep (some stateBefore) fb?
+      recordDerivation .projection #[← Formula.of srcTy] prop pf .none stateBefore
     return { stx, prop, pf := pf, fvarIds := fvs }
   let s ← saveState
   try
@@ -1099,17 +1040,7 @@ def resolveCitedFact (stx : Syntax) : TacticM ResolvedFact := withMainContext do
     let (pf, _, _) ← justifyGoal #[] .none m.mvarId!
     let pf ← instantiateMVars pf
     if !pf.hasExprMVar && !pf.hasSorry then
-      let (hypStrs, hypTys) ← usedPropStrings pf
-      let propStr ← try ppExprOneLine prop catch _ => pure ""
-      let pfStr ← try formatCleanProofTerm pf catch _ => pure "assumption"
-      let reasonInfo? ← inferUsedReason? .none (hypTys.push prop) prop pf
-      if !propStr.isEmpty then
-        let isDef := (reasonInfo?.map (·.2)).getD true
-        let eng := formatDerivedDetailEnglish hypStrs propStr (reasonInfo?.map (·.1)) true isDef
-        let fb? := reasonInfo?.map fun _ =>
-          formatDerivedDetailEnglish hypStrs propStr none true true
-        let leanStep := s!"have : {propStr} := {pfStr}"
-        recordValidatedEnglishDetail .inferredFact eng leanStep (some stateBefore) fb?
+      recordDerivation .inferredFact (← usedFacts pf) prop pf .none stateBefore
       return { stx, prop, pf := pf, fvarIds := #[] }
     restoreState s
   catch _ => restoreState s

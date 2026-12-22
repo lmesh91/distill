@@ -1,0 +1,121 @@
+topic functions: Injective, surjective and inverse functions
+with (f : α → β) (g : β → γ) (a b : α)
+
+claim Function.Injective f
+needs adjective
+- f is injective.
+- f is one-to-one.
+- The function f is injective.
+- f is an injective function.
+- f is an injection.
+- If f(a) = f(b), then a = b.
+
+claim Bijective f
+needs adjective
+- f is bijective.
+- f is a bijection.
+- f is a bijection from α to β.
+
+claim Function.Injective f ∧ Function.Surjective g
+needs adjective
+- f is injective and g is surjective.
+- f is an injection and g is a surjection.
+
+claim ∀ y, ∃ x, f x = y
+needs quantifiers
+- For every y, there exists x such that f x = y.
+- For every y there is an x with f(x) = y.
+- Every y is f(x) for some x.
+
+step ⊢ Function.Injective f
+with (f : α → β)
+leaves (a b : α) (h : f a = f b) ⊢ a = b
+needs definition, introduce
+- Suppose f(a) = f(b).
+- Suppose that f(a) = f(b) for some a and b.
+- Let a and b be such that f(a) = f(b).
+- Let a and b be elements of α with f(a) = f(b).
+- To show that f is injective, suppose f(a) = f(b).
+- Assume f a = f b.
+
+step ⊢ Function.Surjective f
+leaves (y : β) ⊢ ∃ x, f x = y
+needs definition, introduce
+- Let y ∈ β.
+- Let y be an element of β.
+- Let y be arbitrary.
+- To show that f is surjective, let y ∈ β.
+
+step (h : Function.Injective f) (k : f a = f b) ⊢ a = b
+leaves nothing
+needs definition, adjective
+- Since f is injective, a = b.
+- Hence a = b, because f is injective.
+- By injectivity of f, a = b.
+- As f is injective, this gives a = b.
+
+step (h : Function.Surjective f) (y : β) ⊢ ∃ x, f x = y
+leaves (x : α) (h' : f x = y) ⊢ ∃ x, f x = y
+needs obtain, adjective
+- Since f is surjective, there exists x such that f x = y.
+- Since f is surjective, f(x) = y for some x.
+- As f is surjective, we can choose x with f x = y.
+- By surjectivity of f, there is an x with f(x) = y.
+
+proof (f : α → β) (g : β → γ) (h : Function.Injective f) (k : Function.Injective g) : Function.Injective (g ∘ f)
+needs definition, adjective
+says
+  If f : α → β and g : β → γ are injective, then g ∘ f is injective.
+by
+  Suppose that (g ∘ f)(a) = (g ∘ f)(b).
+  Then g(f(a)) = g(f(b)).
+  Since g is injective, f(a) = f(b).
+  Since f is injective, a = b.
+
+proof (f : α → β) (g : β → γ) (h : Function.Surjective f) (k : Function.Surjective g) : Function.Surjective (g ∘ f)
+needs definition, adjective, obtain, witness
+says
+  The composition of two surjective functions f and g is surjective.
+by
+  Let z ∈ γ. Since g is surjective, there is some y ∈ β with g(y) = z.
+  Since f is surjective, there is some x ∈ α with f(x) = y.
+  Then g(f(x)) = g(y) = z.
+  So g ∘ f is surjective.
+
+proof (f : α → β) (g : β → γ) (h : Function.Injective (g ∘ f)) : Function.Injective f
+needs definition, rewrite
+says
+  Suppose that g ∘ f is injective. Then f is injective.
+by
+  Suppose f(a) = f(b).
+  Applying g to both sides, g(f(a)) = g(f(b)).
+  Since g ∘ f is injective, it follows that a = b.
+
+proof : Function.Injective (fun x : ℤ => 3 * x + 1)
+needs definition, arithmetic
+says
+  The function f : ℤ → ℤ given by f(x) = 3 * x + 1 is injective.
+by
+  Suppose 3 * a + 1 = 3 * b + 1.
+  Subtracting 1 gives 3 * a = 3 * b.
+  Dividing by 3, we get a = b.
+
+proof (f : α → β) (A B : Set α) : Image f (A ∩ B) ⊆ Image f A ∩ Image f B
+needs definition, obtain, witness
+says
+  Let f be a function and let A and B be subsets of its domain. Then f(A ∩ B) ⊆ f(A) ∩ f(B).
+by
+  Let y be in the image of A ∩ B.
+  Then there is some x ∈ A ∩ B with f x = y.
+  Since x ∈ A, y is in the image of A. Since x ∈ B, y is in the image of B.
+  Therefore y ∈ Image f A ∩ Image f B.
+
+proof (f : α → β) (A B : Set β) (h : A ⊆ B) : Preimage f A ⊆ Preimage f B
+needs definition
+says
+  If A ⊆ B, then the preimage of A is a subset of the preimage of B.
+by
+  Let x ∈ Preimage f A.
+  Then f x ∈ A by the definition of preimage.
+  Since A ⊆ B, f x ∈ B.
+  Hence x ∈ Preimage f B by the definition of preimage.
