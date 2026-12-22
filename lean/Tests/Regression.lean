@@ -1703,8 +1703,9 @@ set_option Elab.async false in
   if i6FunextSt.kind != .opaque || !hasSub i6FunextEng "by funext" || !hasSub i6FunextEng "Goal before:" then
     throwError s!"funext did not render honest opaque fallback: '{i6FunextEng}'"
   let i6IffSteps := (i6f9Insp.declarations.find? (·.declName == "i6_iff_term") |>.get!).steps
-  if i6IffSteps.isEmpty || i6IffSteps[0]!.kind != .opaque || !hasSub (i6IffSteps[0]!.englishSource?.getD "") "no English explanation is available" then
-    throwError s!"term-mode Iff.intro did not render honest opaque fallback: {i6IffSteps.map (fun s => (s.kind, s.englishSource?))}"
+  if i6IffSteps.map (·.kind) != #[.split, .branch, .branch] ||
+      i6IffSteps[0]!.englishSource? != some "We show both directions." then
+    throwError s!"term-mode Iff.intro is not explained as two directions: {i6IffSteps.map (fun s => (s.kind, s.englishSource?))}"
   let i6BetaEng := (i6f9Insp.declarations.find? (·.declName == "i6_beta") |>.get!).steps[0]!.englishSource?.getD ""
   if hasSub i6BetaEng "fun y =>" then
     throwError s!"unreduced beta-redex leaked into English: '{i6BetaEng}'"

@@ -21,7 +21,7 @@ structure Rewrite where
   part : Expr
   deriving Inhabited
 
-/-- A proof by rewriting is read up to here. A longer one is shown as shortened. -/
+/-- A proof with more rewrites is not read. -/
 private def maxRewrites := 60
 /-- As much of a calculation as a reader is shown. -/
 private def maxLinks := 8
@@ -30,7 +30,7 @@ private abbrev RewriteM := StateT (Array Rewrite) MetaM
 
 /-- Collect the rewrites in `proof : a = b`, where `wrap a` is the whole expression. -/
 private partial def visit (proof : Expr) (wrap : Expr → MetaM Expr) : RewriteM Unit := do
-  if (← get).size > maxRewrites then return
+  if (← get).size > maxRewrites then throwError "too long"
   let proof := proof.consumeMData.headBeta
   let app (f a : Expr) := (mkApp f a).headBeta
   match proof.getAppFnArgs with
@@ -127,13 +127,16 @@ private def link (declName : Name) (claim right : Expr) (proofs : Array Expr) :
   return { claim := ← Formula.of claim, right := ← Formula.of right
            facts := ← facts.mapM (Formula.of ·), reason }
 
-private def calculate (start : Expr) (links : Array (Link Formula Reason)) (isWhole : Bool) :
-    MetaM (Move Formula Reason) :=
-  return .calculate (← Formula.of start) (links.extract 0 maxLinks) (isWhole && links.size ≤ maxLinks)
+/-- A chain, or the start of one that is too long. -/
+private def calculate (start : Expr) (links : Array (Link Formula Reason)) :
+    MetaM (Array (Move Formula Reason)) := do
+  let start ← Formula.of start
+  if links.size ≤ maxLinks then return #[.calculate start links]
+  return #[.calculate start (links.extract 0 maxLinks), .shortened]
 
 /-- `l = … = r` from rewrites of `l = r` until both sides are the same, or are equal by `rest?`. -/
 private def equation? (declName : Name) (goal : Expr) (r : Rewriting) :
-    MetaM (Option (Move Formula Reason)) := do
+    MetaM (Option (Array (Move Formula Reason))) := do
   let some (_, l, right) := goal.eq? | return none
   if ← isProp l then return none
   let mut (left, right) := (l, right)
@@ -159,11 +162,11 @@ private def equation? (declName : Name) (goal : Expr) (r : Rewriting) :
     if closing.isMVar || !(← isDefEq (← inferType closing) claim) then return none
     fromLeft := fromLeft.push (← link declName claim right #[closing])
   let links := fromLeft ++ fromRight.reverse
-  return some (← calculate l links (r.rewrites.size ≤ maxRewrites))
+  return some (← calculate l links)
 
 /-- `p ↔ p₁ ↔ p₂` from rewrites of the proposition `start`. -/
-private def equivalence? (declName : Name) (start : Expr) (r : Rewriting) :
-    MetaM (Option (Move Formula Reason)) := do
+private def equivalence (declName : Name) (start : Expr) (r : Rewriting) :
+    MetaM (Array (Move Formula Reason)) := do
   let mut links := #[]
   let mut state := start
   let mut proofs := #[]
@@ -172,14 +175,18 @@ private def equivalence? (declName : Name) (start : Expr) (r : Rewriting) :
     if isTidying start rewrite.after || rewrite.after == state then continue
     links := links.push (← link declName (mkIff state rewrite.after) rewrite.after proofs)
     (state, proofs) := (rewrite.after, #[])
-  if links.isEmpty then return none
-  return some (← calculate start links (r.rewrites.size ≤ maxRewrites))
+  if links.isEmpty then return #[]
+  calculate start links
 
-/-- The steps of a `calc`: what each says, and its proof. -/
+/-- The steps of a `calc`, or of proofs joined by `.trans`: what each says, and its proof. -/
 partial def calcSteps (claim proof : Expr) : Array (Expr × Expr) :=
   match proof.consumeMData.getAppFnArgs with
   | (``Trans.trans, #[_, _, _, r, s, _, _, a, b, c, p, q]) =>
     calcSteps (mkApp2 r a b).headBeta p ++ calcSteps (mkApp2 s b c).headBeta q
+  | (``Eq.trans, #[α, a, b, c, p, q]) =>
+    let eq := mkApp3 (.const ``Eq proof.consumeMData.getAppFn.constLevels!) α
+    calcSteps (eq a b) p ++ calcSteps (eq b c) q
+  | (``Iff.trans, #[a, b, c, p, q]) => calcSteps (mkIff a b) p ++ calcSteps (mkIff b c) q
   | _ => #[(claim, proof)]
 
 /-- `a = b ≤ c` from a `calc`. A step whose proof has no words gets no reason here. -/
@@ -194,17 +201,17 @@ def calcChain (declName : Name) (steps : Array (Expr × Expr)) :
     let proofs := if isOpaqueProof (← getEnv) proof then #[] else #[proof]
     links := links.push (← link declName claim claim.appArg! proofs)
   let some start := start? | return none
-  return some <| .calculate (← Formula.of start) links true
+  return some <| .calculate (← Formula.of start) links
 
 /-- The calculation in a proof of `claim` by rewriting. -/
-def calculation? (declName : Name) (claim proof : Expr) :
-    MetaM (Option (Move Formula Reason)) := do
-  let some r := ← rewriting? proof | return none
+def calculation (declName : Name) (claim proof : Expr) :
+    MetaM (Array (Move Formula Reason)) := do
+  let some r := ← rewriting? proof | return #[]
   if r.forward then
-    let some fact := r.rest? | return none
-    return ← equivalence? declName (← instantiateMVars (← inferType fact)) r
+    let some fact := r.rest? | return #[]
+    return ← equivalence declName (← instantiateMVars (← inferType fact)) r
   let claim := claim.consumeMData
-  if let some chain ← equation? declName claim r then return some chain
-  equivalence? declName claim r
+  if let some chain ← equation? declName claim r then return chain
+  equivalence declName claim r
 
 end Distill.Informalize

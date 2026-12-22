@@ -13,6 +13,8 @@ accept that English as a complete proof of the same statement.
 If English that is only read, not written back, is good enough for now, `explain (one_way) in` skips
 the second check. `explain (partial) in` allows steps in Lean as well. Both fail when they are no
 longer needed, so that a test cannot stay weaker than what works.
+
+`explain (opened) in` logs only the proof, with what automation did inside its steps.
 -/
 
 namespace DistillMathlib
@@ -22,6 +24,10 @@ open Lean Meta Elab Command Distill Distill.Core
 private partial def hasLeanStep (steps : Array InteractiveStep) : Bool :=
   steps.any fun s =>
     s.kind == .opaque || s.kind == .explanationUnavailable || hasLeanStep s.children
+
+private partial def opened (steps : Array InteractiveStep) (indent := "") : List String :=
+  steps.toList.flatMap fun s =>
+    (indent ++ s.englishSource?.getD "") :: opened s.children (indent ++ "  ")
 
 /-- Run `cmd` by itself, then `k` on its InfoTrees and errors while what it declared still exists.
 Nothing of it remains afterwards, not even its messages. -/
@@ -89,16 +95,19 @@ def readBack? (english : String) (statement : Expr) : CommandElabM (Option Strin
       return some "it states something else"
     return none
 
-syntax (name := explainCmd) "explain " ("(" (&"one_way" <|> &"partial") ")")? "in" ppLine command : command
+syntax (name := explainCmd) "explain " ("(" (&"one_way" <|> &"partial" <|> &"opened") ")")? "in" ppLine command : command
 
 @[command_elab explainCmd] def elabExplain : CommandElab := fun stx => do
-  let allowed := (["one_way", "partial"].find? fun w => (stx[1].find? (·.isToken w)).isSome).getD ""
+  let allowed := (["one_way", "partial", "opened"].find? fun w => (stx[1].find? (·.isToken w)).isSome).getD ""
   let cmd := stx[3]
   let (decl, statement) ← withElabAlone cmd fun trees errors => do
     if let some e := (errors[0]? : Option String) then throwErrorAt cmd e
     let some decl := ← writtenDecl? trees
       | throwErrorAt cmd "there is no declaration to explain"
     return (decl, (← getConstInfo decl.declName.toName).type)
+  if allowed == "opened" then
+    logInfo ("\n".intercalate (opened decl.steps))
+    return ← elabCommand cmd
   let english : String := decl.fullEnglish?.getD ""
   logInfo english
   if hasLeanStep decl.steps || decl.steps.isEmpty then

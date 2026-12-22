@@ -38,3 +38,5 @@ proof_method (cite_only) (explains := of_eq_true) "simplification" :=
 proof_method (cite_only) (priority := 100) "automation" := grind
 
 end Distill.Library
+
+tactic_internals Lean.Omega Lean.Grind Int.Linear Nat.Linear

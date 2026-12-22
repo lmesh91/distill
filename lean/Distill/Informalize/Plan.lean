@@ -3,7 +3,7 @@ import Distill.Core.Registry
 import Distill.Core.StepRender
 import Distill.Core.Document
 import Distill.Core.Connectives
-import Distill.Informalize.Calculate
+import Distill.Informalize.Trace
 
 /-!
 # Distill.Informalize.Plan
@@ -119,29 +119,35 @@ private partial def planCompoundClose (env : Environment) (declName : Name)
     (idx : Nat := 0) (isGen : Bool := false)
     (admittedDeps : Array Nat := #[]) : MetaM (Option PlannedStep) := do
   let val ← instantiateMVars val
-  if isTacticProof val then return none
+  if (methodOfProof? env val).isSome then return none
   let valClean := val.consumeMData
   if !valClean.isApp || isReflProof valClean then return none
   let origin := if isGen then .generated else .authored
+  let trace (claim proof : Expr) : MetaM (Array (Move Formula Reason)) := do
+    if (methodOfProof? env proof).isNone then return #[]
+    try traceProof { declName, claim, proof } catch _ => return #[]
   let calcSteps := calcSteps goalType valClean
   if calcSteps.size ≥ 2 then
     let some chain ← calcChain declName calcSteps | return none
     -- A step that needs a proof of its own has it inside.
     let mut children := #[]
+    let mut traces := #[]
     for (claim, proof) in calcSteps do
+      traces := traces ++ (← trace claim proof)
       if let some inside ← planCompoundClose env declName lctxBefore span claim proof children.size true then
         children := children.push inside
       else if isOpaqueProof env proof && !isReflProof proof then
         children := children.push <| mkLeanStep children.size (.opaque true (← Formula.of claim)) span
           (.term (← Formula.of proof)) (origin := .generated)
-    return some <| mkLeanStep idx (.move chain) span (.exact (← Formula.of valClean)) children
+    let step := mkLeanStep idx (.move chain) span (.exact (← Formula.of valClean)) children
       (origin := origin) (admittedDeps := admittedDeps) (concludes? := some goalType)
+    return some { step with trace := traces }
   if isRewriting valClean then
     if isUnsupportedTerm env valClean then return none
-    let some chain ← calculation? declName goalType valClean | return none
-    let .calculate _ links true := chain | return none
+    let chain ← calculation declName goalType valClean
+    let #[.calculate start links] := chain | return none
     if goalType.eq?.isNone || links.size < 2 then return none
-    return some <| mkLeanStep idx (.move chain) span (.exact (← Formula.of valClean))
+    return some <| mkLeanStep idx (.move (.calculate start links)) span (.exact (← Formula.of valClean))
       (origin := origin) (folded := isGen) (admittedDeps := admittedDeps) (concludes? := some goalType)
   let proofArgs ← collectDirectProofArgs valClean
   let steps ← proofArgs.filterM fun (a, _) => return !(← isTrivialProofArg a)
@@ -173,9 +179,9 @@ private partial def planCompoundClose (env : Environment) (declName : Name)
       let claim ← Formula.of aTy
       let action := .move <| .claim #[claim] (← cited.mapM (Formula.of ·)) reason
         (if isSimilar then .similarly else .plain) (closes := false)
-      children := children.push <| mkLeanStep children.size action span
-        (.have "_" claim (← Formula.of a))
+      let step := mkLeanStep children.size action span (.have "_" claim (← Formula.of a))
         (origin := .generated) (folded := true) (concludes? := some aTy)
+      children := children.push { step with trace := ← trace aTy a }
   let (cited, outerReason) ← analyzeProofTerm declName lctxBefore goalType outer
   let manner := if isProjectionProof valClean && outerReason.isNone then .inParticular else .plain
   let conclude := .move <| .claim #[goal] (← cited.mapM (Formula.of ·)) outerReason manner
@@ -295,6 +301,17 @@ private partial def planExprProof (env : Environment) (declName : Name) (span : 
     return #[
       mkLeanStep startIdx (.move (.cases disjunction 2)) span term (admittedDeps := leafDeps),
       ← planBranch aTy fL (startIdx + 1), ← planBranch bTy fR (startIdx + 2)]
+  if let (``Iff.intro, #[p, q, there, back]) := proofTerm.consumeMData.getAppFnArgs then
+    let direction (idx : Nat) (a b proof : Expr) : MetaM PlannedStep := do
+      let goal ← mkArrow a b
+      let kids ← planExprProof env declName span goal proof.consumeMData 0 admittedFVars
+      return mkLeanStep idx (.branch (← Formula.of goal)) span term (children := kids)
+        (admittedDeps := leafDeps) (isAdmitted := kids.any (·.isAdmitted))
+    let first ← direction (startIdx + 1) p q there
+    let second ← direction (startIdx + 2) q p back
+    let parts := #[← Formula.of (← mkArrow p q), ← Formula.of (← mkArrow q p)]
+    return #[mkLeanStep startIdx (.move (.split parts .directions {})) span term
+      (admittedDeps := leafDeps), first, second]
   let comp? ←
     planCompoundClose env declName (← getLCtx) span goalType proofTerm startIdx false leafDeps
   if let some comp := comp? then
@@ -373,6 +390,14 @@ where
     let definition? ← unfoldedConcept? (← mkFreshExprMVar newType) type newType.getUsedConstants
     return { definition?, method? := if definition?.isSome then none else method }
 
+/-- Whether a proof puts a statement together from its parts, and leaves all of them to be shown. -/
+private def leavesParts (env : Environment) (proof : Expr) : Bool := Id.run do
+  let proof := proof.consumeMData
+  let some (.ctorInfo info) := proof.getAppFn.constName?.bind env.find? | return false
+  let isProp := (env.find? info.induct).any (resultSort? ·.type == some .zero)
+  let parts := proof.getAppArgs.extract info.numParams proof.getAppNumArgs
+  return isProp && isStructure env info.induct && parts.size ≥ 2 && parts.all (·.consumeMData.isMVar)
+
 /-- What a step by automation did, if that says more than the step itself. -/
 private def traceStep (declName : Name) (step : ExtractedStep) (planned : PlannedStep) :
     IO (Array (Move Formula Reason)) := do
@@ -384,11 +409,9 @@ private def traceStep (declName : Name) (step : ExtractedStep) (planned : Planne
     let proof ← instantiateMVars proof
     let made := extractHaveProof? proof
     let proof := made.getD proof
-    let type ← instantiateMVars (← if made.isSome then inferType proof else pure before.type)
-    let some chain ← calculation? declName type proof | return #[]
-    let .calculate _ links _ := chain | return #[chain]
-    let saysMore := links.size ≥ 2 || links.any (!·.reason.theorems.isEmpty)
-    return if saysMore then #[chain] else #[]
+    let claim ← instantiateMVars (← if made.isSome then inferType proof else pure before.type)
+    let proof := if isTacticProof proof then proof else markMethod step.stxKind proof
+    traceProof { declName, claim, proof }
 
 mutual
 
@@ -397,6 +420,7 @@ private partial def planStep (declName : Name) (step : ExtractedStep) : IO (Arra
   try
     let steps ← planKnownStep declName step
     let #[one] := steps | return steps
+    if !one.trace.isEmpty then return steps
     return #[{ one with trace := ← try traceStep declName step one catch _ => pure #[] }]
   catch _ =>
     let goal? := step.goalsBefore.head?.bind (goalFormula? step.mctxBefore)
@@ -478,6 +502,10 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
           branches := branches.zipWith (fun br f => { br with gives.facts := #[f] }) #[a, b]
         return #[mkStep (.move (.cases disjunction branches.size)) (branches := branches)]
     return #[mkStep (.opaque false target?) (branches := branches)]
+  -- An instance such as `Decidable p` is not proved, although there can be proofs in it.
+  if step.goalsBefore == [termGoal] then
+    if let some goal := goalBefore? then
+      if !(← ciBefore.runMetaM lctxBefore (isProp goal.type)) then return #[]
   if let some method := methodExplaining? env step.stxKind then
     match ← planMethodStep declName step method with
     | some (action, concludes?) => return #[mkStep action (concludes? := concludes?)]
@@ -494,12 +522,13 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
           planExprProof env declName step.span md.type valClean step.idx
         catch _ => pure #[]
       | none => pure #[]
-    if let some (_, _, _, some _) := findOrElimInfo? valClean then
+    let hasCases := (findOrElimInfo? valClean).any (·.2.2.2.isSome)
+    if hasCases || valClean.isAppOfArity ``Iff.intro 4 then
       let dec ← planViaExpr
       if !dec.isEmpty then
         return dec.mapIdx fun i ps =>
           if i == 0 then { ps with primaryStep? := some step, source := .written raw } else ps
-    if valClean.isLambda && !isUnsupportedTerm env valClean then
+    if valClean.isLambda then
       let dec ← planViaExpr
       if !dec.isEmpty then
         return dec.mapIdx fun i ps =>
@@ -543,7 +572,8 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
   -- Goal split (`ext` / `apply`)
   if step.goalsAfter.length > step.goalsBefore.length then
     let ext? := step.usedConstants.find? (isExtLemma env)
-    if ext?.isNone then
+    let splits := step.assignedExpr?.any (leavesParts env)
+    if ext?.isNone && !splits then
       if step.hasNestedTactic || !step.hasTermInfo then return ← mkOpaque
       let some val := step.assignedExpr? | return ← mkOpaque
       if isUnsupportedTerm env val then return ← mkOpaque
@@ -594,6 +624,9 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
         catch _ => return { goal }
       let branches := branches.mapIdx fun i (b : Branch) => { b with goal := parts[i]?.getD b.goal }
       return #[mkStep (.move (.split parts into reason)) (branches := branches)]
+    if splits then
+      let isIff := step.assignedExpr?.any (·.consumeMData.isAppOf ``Iff.intro)
+      return #[mkStep (.move (.split parts (if isIff then .directions else .parts) {}))]
     let reason ←
       match step.assignedExpr?, goalBefore? with
       | some val, some md =>
@@ -669,9 +702,9 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
     let kids ← if isRewrite then pure #[] else planKids
     let some primary := claims.back? | return kids
     -- `have : P := by omega` is one step, not a step with another one inside.
-    if let #[{ action := .move (.claim _ facts reason@{ method? := some _, .. } _ true), .. }] := kids then
-      return #[mkStep (.move (.claim claims facts reason .plain (closes := false)))
-        (concludes? := primary.expr)]
+    if let #[{ action := .move (.claim _ facts reason@{ method? := some _, .. } _ true), trace, .. }] := kids then
+      return #[{ mkStep (.move (.claim claims facts reason .plain (closes := false)))
+        (concludes? := primary.expr) with trace }]
     return #[mkStep (.move (.claim claims cited reason .plain (closes := false))) (children := kids)
       (concludes? := primary.expr)]
   let some val := step.assignedExpr? | return ← mkOpaque

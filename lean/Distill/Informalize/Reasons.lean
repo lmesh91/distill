@@ -154,12 +154,11 @@ def unsupportedConsts : Array Name := #[
 
 partial def isUnsupportedTerm (env : Environment) (e : Expr) : Bool :=
   if (methodOfProof? env e).isSome then false
-  else if isTacticProof e then true
   else match e.consumeMData with
   | .const c _ =>
     if substitutions.contains c then false else
     -- An induction or a case split, which needs its own words.
-    Term.elabAsElim.hasTag env c || unsupportedConsts.contains c || Lean.isRecCore env c || Lean.isAuxRecursor env c ||
+    Term.elabAsElim.hasTag env c || isTacticInternal env c || unsupportedConsts.contains c || Lean.isRecCore env c || Lean.isAuxRecursor env c ||
     Lean.isNoConfusion env c || Lean.Meta.isMatcherCore env c
   | .app f a => isUnsupportedTerm env f || isUnsupportedTerm env a
   | .lam _ _ b _ => isUnsupportedTerm env b
@@ -228,6 +227,9 @@ def isTidying (claim e : Expr) : Bool :=
   let mentions (e : Expr) := (e.find? fun e => e.isConstOf ``True || e.isConstOf ``False).isSome
   mentions e && !mentions claim
 
+/-- Lemmas that say nothing to a reader: equal things can take each other's place. -/
+def congruences : Array Name := #[``congrArg, ``congrFun, ``congr, ``ne_eq]
+
 /-- Which arguments Lean found by instance resolution. One that is a variable was given to it. -/
 def foundByLean (fn : Expr) (args : Array Expr) : MetaM (Array Bool) := do
   let info ← try pure (← getFunInfoNArgs fn args.size).paramInfo catch _ => pure #[]
@@ -250,12 +252,13 @@ partial def supportOf (e : Expr) (found : Array Expr := #[]) : MetaM (Array Expr
   let closed (xs found : Array Expr) := found.filterMap fun e =>
     if !e.hasAnyFVar (xs.contains <| .fvar ·) then some e
     else if e.getAppFn.isConst then some e.getAppFn else none
+  -- The theorems that a method uses are its own business. The facts are the reader's.
+  let onlyFacts (inside : Array Expr) := inside.foldl (init := found) fun found e =>
+    if e.isFVar && !found.contains e then found.push e else found
   match e with
   | .mdata _ inner =>
-    if !isTacticProof e then return ← supportOf inner found
-    -- The theorems that a tactic uses are its own business. The facts are the reader's.
-    return (← supportOf inner).foldl (init := found) fun found e =>
-      if e.isFVar && !found.contains e then found.push e else found
+    if (methodOfProof? (← getEnv) e).isNone then return ← supportOf inner found
+    return onlyFacts (← supportOf inner)
   | .proj _ _ e => supportOf e found
   | .fvar _ | .mvar _ => return add e
   | .const .. | .app .. =>
@@ -263,6 +266,8 @@ partial def supportOf (e : Expr) (found : Array Expr := #[]) : MetaM (Array Expr
     if original != e then return ← supportOf original found
     let fn := e.getAppFn
     let args := e.getAppArgs
+    if fn.constName?.any (isTacticInternal (← getEnv)) then
+      return onlyFacts (← args.foldlM (init := #[]) fun found arg => supportOf arg found)
     let mut found ← if fn.isConst then pure (add e) else supportOf fn found
     for arg in args, isFound in ← foundByLean fn args do
       if !isFound then found ← supportOf arg found
@@ -287,10 +292,12 @@ def nameTheorem (declName : Name) (used claim : Expr) : MetaM TheoremName := do
 def cite? (declName : Name) (used claim : Expr) : MetaM (Option Citation) := do
   let env ← getEnv
   let some c := used.getAppFn.constName? | return none
+  if (findByDecl? env c).isNone && congruences.contains c then return none
   if let some (definition, _) := declFromEqLikeName env c then
+    if definition == ``Ne then return none
     let phrase := (findByDecl? env definition).elim (toString <| privateToUserName definition) (·.phrase)
     return some { declName := definition, name := .named s!"the definition of {phrase}" }
-  if !isCitableConst env declName c || reflProofs.contains c then return none
+  if isTacticInternal env c || !isCitableConst env declName c || reflProofs.contains c then return none
   let isProof ←
     match env.find? c with
     | some (.thmInfo _) | some (.axiomInfo _) => isProof used
@@ -336,7 +343,7 @@ def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (claim val : 
 
 /-- Whether a proof needs no step of its own: a fact, or a theorem that is used without any. -/
 def isTrivialProofArg (e : Expr) : MetaM Bool := do
-  if isTacticProof e then return false
+  if (methodOfProof? (← getEnv) e).isSome then return false
   let e := e.consumeMData
   if e.isFVar || e.isConst then return true
   -- What holds by definition says which example `⟨0, rfl⟩` is about.

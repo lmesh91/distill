@@ -76,8 +76,12 @@ inductive Move (φ ρ : Type) where
   | done
   /-- The proof is left out. -/
   | omit
-  /-- "a = b (since …) = c (by …)", or the same with other relations. Not all of it, if it is long. -/
-  | calculate (start : φ) (links : Array (Link φ ρ)) (isWhole : Bool)
+  /-- "a = b (since …) = c (by …)", or the same with other relations. -/
+  | calculate (start : φ) (links : Array (Link φ ρ))
+  /-- Inequalities and equations, each with what it is multiplied by, whose sum is false. -/
+  | addUp (terms : Array (Option φ × φ))
+  /-- What automation did goes on, but is too long to show. -/
+  | shortened
   deriving Inhabited
 
 /-! ## Reasons -/
@@ -256,7 +260,7 @@ def Move.say : Move Formula Reason → MetaM Phrase
       [("facts", ← listFormulas facts Formula.asFact), ("verb", verb), ("objects", objects)]
   | .done => return "We are done."
   | .omit => return { text := #[.text "Proof omitted (gap)."], source := "Proof omitted." }
-  | .calculate start links isWhole => do
+  | .calculate start links => do
     let mut chain ← start.phrase
     for link in links do
       let some symbol := ← link.claim.symbol? | return {}
@@ -272,7 +276,14 @@ def Move.say : Move Formula Reason → MetaM Phrase
         | false, true => Core.say " (since {facts})" slots
         | true, false => Core.say " (by {by})" slots
         | false, false => Core.say " (by {by}, since {facts})" slots
-    return Core.say (if isWhole then "We have {chain}."
-      else "We have {chain}, and so on. The rest of this calculation is not shown.") [("chain", chain)]
+    return Core.say "We have {chain}." [("chain", chain)]
+  | .addUp terms => do
+    let terms ← terms.toList.mapM fun (times?, term) => do
+      let term ← term.asFact
+      let some times := times? | return term
+      return Core.say "{times} times {term}" [("times", ← times.phrase), ("term", term)]
+    return Core.say (if terms.length == 1 then "This contradicts {terms}."
+      else "Adding {terms} gives a contradiction.") [("terms", listPhrases terms)]
+  | .shortened => return "The rest is long and is not shown."
 
 end Distill.Core

@@ -20,3 +20,5 @@ proof_method (cite_only) "monotonicity" := gcongr
 proof_method (cite_only) "logic" := tauto
 /-- Mathlib's general search. It has no better name, like `grind`. -/
 proof_method (cite_only) (priority := 90) "automation" := aesop
+
+tactic_internals Mathlib.Tactic Mathlib.Meta

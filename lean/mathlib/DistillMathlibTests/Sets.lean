@@ -89,9 +89,9 @@ theorem compl_reverses_subset {α : Type*} {A B : Set α} (h : A ⊆ B) : Bᶜ �
   Let A and B be sets.
   Then A ∪ B ⊆ B ∪ A.
 proof
-  This step is proved in Lean (by rw); no English explanation is available. Goal before: A ∪ B ⊆ B ∪ A (closed). -/
+  Therefore, A ∪ B ⊆ B ∪ A by commutativity of union and reflexivity of the order. -/
 #guard_msgs (info, drop warning) in
-explain (partial) in
+explain in
 theorem union_subset_comm {α : Type*} (A B : Set α) : A ∪ B ⊆ B ∪ A := by
   rw [Set.union_comm]
 
@@ -124,7 +124,7 @@ proof
   This step is proved in Lean (by obtain); no English explanation is available. Goal before: ∃ a, (g ∘ f) a = z. Goal after: ∃ a, (g ∘ f) a = z.
   This step is proved in Lean (by obtain); no English explanation is available. Goal before: ∃ a, (g ∘ f) a = z. Goal after: ∃ a, (g ∘ f) a = z.
   We show that ∃ a, (g ∘ f) a = z.
-    This step is proved in Lean (by term); no English explanation is available. Goal before: (g ∘ f) x = z (closed).
+    Because g y = z and f x = y, we have that (g ∘ f) x = z by simplification.
     Since (g ∘ f) x = z, ∃ a, (g ∘ f) a = z. -/
 #guard_msgs (info, drop warning) in
 explain (partial) in

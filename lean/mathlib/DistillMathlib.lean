@@ -10,5 +10,6 @@ import DistillMathlib.Names.Sequences
 import DistillMathlib.Names.Sets
 import DistillMathlib.Names.Topology
 import DistillMathlib.Testing
+import DistillMathlib.Traces
 
 /-! # Distill for Mathlib -/

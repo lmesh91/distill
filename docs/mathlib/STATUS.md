@@ -9,11 +9,11 @@ Branch `lmesh/scaling-mathlib`, 2026-12-22. Owns `lean/Distill/Informalize/`, th
 - Methods, in both directions: `proof_method "arithmetic" := omega`. A tactic with a name is explained as a claim, a derived fact or "it suffices to show", with the facts it used, also inside a term. `rfl` too. Mathlib's are in `DistillMathlib/Methods.lean`.
 - A proof that is a term with tactics inside is explained as a whole. Before, only the tactics were shown.
 
-`lmesh/scaling-methods-wip` is merged here and can be deleted.
+- `rw` and `calc` are calculations: "We have a * c = b * c (since a = b) = c * b (by Nat.mul_comm)." For a proposition, "Since a = b, it suffices to show that …". Read from the proof term (`Informalize/Calculate.lean`).
+- A step by automation can be opened: the rewrites of `simp`, the bounds that `omega` derived, what `linarith` added up, the sum of products that `ring` compared, and else the theorems used. Long ones are shortened, and say so. A library adds its own with `@[distill_trace tactic]` (`Informalize/Trace.lean`). About 7 ms for a step.
 
-**Next**, in this order
-2. Readable traces for simp, omega, linarith, ring and norm_num.
-3. `rw`, `calc` and `simp` as chains of equalities.
-4. Inaccessible names (`✝`), titles with apostrophes, types and instances.
+**Next**
+- Inaccessible names (`✝`), titles with apostrophes, types and instances.
+- Numbers for all of Mathlib in coverage.md are from before `rw` and `calc`.
 
 No more concept names until nouns and adjectives land. What we need from the core is in [REQUESTS.md](REQUESTS.md).

@@ -5,6 +5,7 @@ import Distill.Core.Invariants
 import Distill.Informalize.Extract
 import Distill.Informalize.Reasons
 import Distill.Informalize.Plan
+import Distill.Informalize.TraceOmega
 import Distill.Informalize.Render
 
 /-!

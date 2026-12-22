@@ -89,6 +89,22 @@ def methodsFor (goal : Expr) : MetaM (Array Method) := do
 /-- Every method, the highest priority first. -/
 def allMethods (env : Environment) : Array Method := (methodExt.getState env).all
 
+/-! ## What tactics use inside -/
+
+initialize tacticInternalsExt : SimplePersistentEnvExtension Name (Array Name) ←
+  registerSimplePersistentEnvExtension {
+    addEntryFn := Array.push
+    addImportedFn := fun entries => entries.flatten }
+
+/-- `tactic_internals Lean.Omega` says that the theorems in this namespace belong to a tactic. They
+mean nothing to a reader, so they are never cited. -/
+elab "tactic_internals " names:ident+ : command => do
+  for name in names do
+    modifyEnv (tacticInternalsExt.addEntry · name.getId)
+
+def isTacticInternal (env : Environment) (declName : Name) : Bool :=
+  (tacticInternalsExt.getState env).any (·.isPrefixOf declName)
+
 /-! ## Marking proofs
 
 Extraction knows which tactic proved each part of a proof. It leaves a mark on the proof term, so
@@ -104,6 +120,13 @@ def markMethod (tactic : Name) (proof : Expr) : Expr :=
 def isTacticProof : Expr → Bool
   | .mdata data inner => (data.find methodKey).isSome || isTacticProof inner
   | _ => false
+
+/-- The kind of the tactic that made this proof. -/
+def tacticOfProof? : Expr → Option Name
+  | .mdata data inner => match data.find methodKey with
+    | some (.ofName tactic) => some tactic
+    | _ => tacticOfProof? inner
+  | _ => none
 
 /-- The method that a proof uses, from its mark or from the theorem that it starts with. -/
 def methodOfProof? (env : Environment) (proof : Expr) : Option Method :=

@@ -10,18 +10,6 @@ These say something untrue, so they matter more than coverage.
 
 ## Blocking most proofs
 
-### 6. `rw`
-
-With `simp`, the largest group of unexplained steps, and often the only one in its proof. Lean records the goal after every rule, and the motive in the proof term says what was replaced. DESIGN.md has a `rewrite` move already; these are the cases to cover:
-
-```lean
-theorem r1 (a b c : ℕ) (h : a = b) : a * c = c * b := by rw [h, Nat.mul_comm]          -- closes the goal
-theorem r2 (a b : ℕ) (h : a = b) (k : a = 1) : b = 1 := by rw [h] at k; exact k        -- in a fact
-theorem r3 (A B : Set α) (x : α) (h : x ∈ A) : x ∈ A ∪ B := by rw [Set.mem_union]; exact .inl h  -- ↔
-```
-
-For an equality the natural English is a chain, "a * c = b * c = c * b". For a proposition it is `reduce`: "It suffices to show that x ∈ A or x ∈ B."
-
 ### 7. `obtain` and `rintro` with a pattern
 
 `obtain ⟨x, hx⟩ := h` outside a case split, and `rintro ⟨x, hx, rfl⟩`. Also in DESIGN.md (`obtain`). In Mathlib the pattern `rfl` is common, and it must be said: "Let y ∈ f '' A, so that y = f x for some x ∈ A."
@@ -59,7 +47,16 @@ of reach, and `?m` for unknowns.
   x ∈ A ∧ x ∈ B." does not finish it ("2 goals remain"). Distill writes this for
   `show x ∈ A ∧ x ∈ B; exact ⟨h, k⟩`. Accept a claim of the whole goal, or split only when a part is shown.
 - **Facts before "it suffices".** "By simplification, since x < y, it suffices to show that p." is what Distill
-  writes for `simp [h]` that leaves a goal. `Move.reduce` has a new last part, `facts`.
+  writes for `simp [h]` that leaves a goal. `Move.reduce` has a new last part, `facts`. A `rw` that leaves a goal
+  is written the same way: "Since a = b, it suffices to show that p b."
+- **Calculations.** `rw` and `calc` are now written as `Move.calculate`: "We have a * c = b * c (since a = b) = c * b
+  (by Nat.mul_comm)." After each part comes nothing, "(since facts)", "(by reason)", "(by reason, since facts)" or
+  "(by assumption)". The relations can differ (`=`, `≤`, `<`, `↔`). Lean can check it as a `calc`, one step for each
+  part. When it can be read, add it to the samples in `Tests/MovesRoundTrip.lean`.
+- **Lean's `calc` while `Distill.English` is open.** "parse error near 'calc a *'".
+
+Only for readers, never in the English source: `Move.addUp` ("Adding 2 times x < y and y < 3 gives a contradiction.")
+and `Move.shortened`. They describe what a tactic did.
 - **By a theorem and by facts.** "By Nat.lt_of_lt_of_le and foo, since a < b and b ≤ c, a < c." A theorem can
   now always be cited by its Lean name, and there can be more than three.
 

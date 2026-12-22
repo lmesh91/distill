@@ -12,7 +12,8 @@ open Lean Elab Command Distill.Core
 namespace Distill.Tests.Methods
 
 private partial def withChildren (indent : String) (steps : Array InteractiveStep) : List String :=
-  steps.toList.flatMap fun s =>
+  -- What the tactic did inside is tested in `Tests.Traces`.
+  (steps.filter (·.kind != .detail)).toList.flatMap fun s =>
     (indent ++ s.englishSource?.getD "") :: withChildren (indent ++ "  ") s.children
 
 /-- The theorem has these steps, and reads back as a complete proof. -/
@@ -57,8 +58,12 @@ set_option Elab.async false in
   explains "theorem t (f : Nat → Nat) (h : ∀ n, f n = n) : (fun n => f n) 2 = f 2 := rfl"
     ["Therefore, f 2 = f 2."]
   explains "theorem t : 7 < 12 := by decide" ["Therefore, 7 < 12 by computation."]
-  -- A tactic without a name is shown as it is, and does not hide the rest.
+  -- A tactic without a name says what its proof uses, if that can be said.
   explains "theorem t (a b : Nat) (h : a = b) (p : Prop) (hp : p) : b = a ∧ p := ⟨by rw [h], hp⟩"
+    ["We show that b = a ∧ p.", "  Because a = b, we have that b = a.",
+      "  Since p and b = a, b = a ∧ p."] (readsBack := false)
+  -- Else it is shown as it is, and does not hide the rest.
+  explains "theorem t (a b : Nat) (h : a = b) (p : Prop) (hp : p) : b = a ∧ p := ⟨by cases h; rfl, hp⟩"
     ["We show that b = a ∧ p.",
       "  This step is proved in Lean (by term); no English explanation is available. Goal before: b = a (closed).",
       "  Since p and b = a, b = a ∧ p."] (readsBack := false)
