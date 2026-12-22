@@ -267,7 +267,7 @@ function updateStepInDoc(
 		const st = findStepNode(b.steps, stepId);
 		if (st) {
 			fn(st);
-			return next;
+			break;
 		}
 	}
 	return next;
