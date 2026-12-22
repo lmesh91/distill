@@ -1,0 +1,36 @@
+topic cardinality: Sizes of sets
+with (α β : Type)
+
+claim SameSize α β
+needs phrase
+- α and β have the same cardinality.
+- There is a bijection from α to β.
+- There exists a bijection f : α → β.
+- α has the same cardinality as β.
+
+proof (α : Type) : SameSize α α
+needs definition, witness
+says
+  Every set has the same cardinality as itself.
+by
+  The identity function is a bijection from α to α.
+
+proof (α : Type) (f : α → α → Prop) : ¬∀ p : α → Prop, ∃ a, f a = p
+needs contradiction, obtain, definition
+says
+  There is no surjection from a set to its power set.
+by
+  Suppose that there is one.
+  Let D x mean that f x x is false.
+  Then there is some a with f a = D.
+  If f a a, then D a, so f a a is false. If f a a is false, then D a, so f a a holds.
+  Either way, we have a contradiction.
+
+proof : SameSize ℕ { n : ℕ // n > 0 }
+needs definition, witness, arithmetic
+says
+  The set of natural numbers and the set of positive natural numbers have the same cardinality.
+by
+  Define f(n) = n + 1. We claim that f is a bijection.
+  If f(m) = f(n), then m + 1 = n + 1, so m = n. Hence f is injective.
+  If n > 0, then f(n - 1) = n. Hence f is surjective.

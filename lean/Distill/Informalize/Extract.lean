@@ -2,6 +2,7 @@ import Lean
 import Distill.Core.Registry
 import Distill.Core.Methods
 import Distill.Core.Document
+import Distill.Core.Formula
 
 /-!
 # Distill.Informalize.Extract
@@ -24,6 +25,8 @@ open Lean Meta Elab Distill.Core
 structure ExtractedStep where
   idx : Nat
   rawSource : String
+  /-- An English step as it was written, with its formulas marked. -/
+  written : RichText := #[]
   stxKind : Name
   span : RpcSpan
   sourceMode : StepSourceMode
@@ -44,6 +47,8 @@ structure ExtractedStep where
   generatedChildren : Array InteractiveStep := #[]
   /-- Exact Lean tactic syntax recorded during elaboration of an English step (`RecordedLeanTactic`). -/
   recordedLeanTactics : Array String := #[]
+  /-- The Lean around the steps of an indented English section. -/
+  leanFrame? : Option SectionFrame := none
   admittedDeps : Array Nat := #[]
   hasTermInfo : Bool := false
   hasNestedTactic : Bool := false
@@ -146,6 +151,12 @@ private def syntaxSourceStringWithFile (fm : FileMap) (stx : Syntax) : String :=
       else syntaxSourceString stx
     | _, _ => syntaxSourceString stx
 
+/-- The text `raw` of an English step with its formulas marked. A step that has comments between its
+lines is left as plain text. -/
+private def writtenText (env : Environment) (fm : FileMap) (stx : Syntax) (raw : String) : RichText :=
+  let text := markFormulas env fm.source stx
+  if String.join (text.toList.map (·.plain)) == raw then text else #[.text raw]
+
 /-- Find the tail byte position of the first `declId` syntax node inside a declaration command. -/
 partial def findDeclIdTailPos? (stx : Syntax) : Option String.Pos.Raw :=
   if stx.getKind == ``Lean.Parser.Command.declId then
@@ -232,35 +243,23 @@ private def collectGeneratedChildren
     if dup then a else a.push d
 
 /-- Collect recorded Lean tactics for this step, assembling a compound `·` or `have ... := by`
-block from its children's per-step tactics when a `RecordedSectionWrapper` is present. -/
+block from its children's per-step tactics when a `RecordedSectionWrapper` is present. Also returns
+what is around the children in that block. -/
 private def collectRecordedLeanTactics
     (env : Environment) (fm : FileMap) (stopSpans : Std.HashSet (Nat × Nat × Nat × Nat))
-    (nestedChildren : Array ExtractedStep) (trees : PersistentArray InfoTree) : Array String :=
+    (nestedChildren : Array ExtractedStep) (trees : PersistentArray InfoTree) :
+    Array String × Option SectionFrame :=
   let own := collectOwnCustomInfo RecordedLeanTactic fm stopSpans trees
-  let wrappers := collectOwnCustomInfo RecordedSectionWrapper fm stopSpans trees
-  match wrappers.back? with
-  | none => own.flatMap (·.tactics)
+  match (collectOwnCustomInfo RecordedSectionWrapper fm stopSpans trees).back? with
+  | none => (own.flatMap (·.tactics), none)
   | some wrapper =>
     let childTacs := nestedChildren.foldl (init := #[]) fun acc c =>
       if !c.recordedLeanTactics.isEmpty then acc ++ c.recordedLeanTactics
       else if c.sourceMode == .lean && !c.rawSource.isEmpty then acc.push c.rawSource
       else acc
     let (after, before) := own.partition (·.afterChildren)
-    let allLines := (before.flatMap (·.tactics) ++ childTacs ++ after.flatMap (·.tactics)).toList
-    match wrapper with
-    | .cdot =>
-      let bodyLines := allLines.map (·.replace "\n" "\n  ")
-      match bodyLines with
-      | [] => #["· skip"]
-      | first :: more =>
-        #[String.intercalate "\n" (("· " ++ first) :: more.map ("  " ++ ·))]
-    | .haveDecl hypName pStr =>
-      let indented := allLines.map fun l => "  " ++ l.replace "\n" "\n  "
-      #[s!"have {hypName} : {pStr} := by\n" ++ String.intercalate "\n" indented]
-    | .custom kind args =>
-      match (distillSectionExtractAttr.getValues env kind).head? with
-      | some fn => fn args allLines
-      | none => allLines.toArray
+    let (after, before) := (after.flatMap (·.tactics), before.flatMap (·.tactics))
+    (wrapper.wrap env (before ++ childTacs ++ after).toList, wrapper.frame? env before after)
 
 private def collectDistillDeclMetas (tree : InfoTree) : Array DistillDeclMeta :=
   collectCustomInfoTree DistillDeclMeta tree
@@ -521,14 +520,15 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
               let childSpans := nestedChildren.foldl
                 (init := ({} : Std.HashSet (Nat × Nat × Nat × Nat))) fun acc c =>
                   acc.insert (c.span.startLine, c.span.startChar, c.span.endLine, c.span.endChar)
-              let recTactics :=
+              let (recTactics, leanFrame?) :=
                 if mode == .english then
                   collectRecordedLeanTactics ctx.env fm childSpans nestedChildren children
-                else #[]
+                else (#[], none)
               let cur ← outRef.get
               outRef.set (cur.push {
                 idx := cur.size
                 rawSource := raw
+                written := if mode == .english then writtenText ctx.env fm ti.stx raw else #[]
                 stxKind := k
                 span
                 sourceMode := mode
@@ -543,6 +543,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
                 children := nestedChildren
                 generatedChildren := collectGeneratedChildren fm childSpans children
                 recordedLeanTactics := recTactics
+                leanFrame?
                 admittedDeps := collectAdmittedDeps children
                 hasTermInfo := hasTerm
                 hasNestedTactic := hasNestedTac

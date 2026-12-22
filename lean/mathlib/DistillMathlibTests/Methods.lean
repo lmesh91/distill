@@ -33,9 +33,9 @@ explain in
 theorem square_of_sum {x y : ℝ} : (x + y) ^ 2 = x ^ 2 + 2 * x * y + y ^ 2 := by ring
 
 /-- info: distill theorem two thirds
-  Then (2 : ℝ) / 3 < 1.
+  (2 / 3 : ℝ) < 1.
 proof
-  Therefore, (2 : ℝ) / 3 < 1 by numerical computation. -/
+  Therefore, (2 / 3 : ℝ) < 1 by numerical computation. -/
 #guard_msgs (info, drop warning) in
 explain in
 theorem two_thirds : (2 : ℝ) / 3 < 1 := by norm_num

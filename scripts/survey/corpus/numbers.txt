@@ -1,0 +1,78 @@
+topic numbers: A first course in number theory
+with (a b c n : ℤ) (p q : ℕ)
+
+claim Prime p
+needs adjective
+- p is prime.
+- p is a prime number.
+- p is a prime.
+
+claim ∃ p : ℕ, Prime p ∧ p ∣ q
+needs noun phrase
+- There exists a prime p such that p divides q.
+- There is a prime p dividing q.
+- Some prime p divides q.
+- q has a prime factor.
+
+claim a ≡ b (mod n)
+needs notation
+- a ≡ b (mod n).
+- a is congruent to b modulo n.
+- a and b are congruent modulo n.
+
+claim Nat.gcd p q = 1
+needs phrase
+- p and q are coprime.
+- p and q are relatively prime.
+- The greatest common divisor of p and q is 1.
+- gcd(p, q) = 1.
+
+claim 0 ≤ a
+needs adjective
+- a is nonnegative.
+- a is at least 0.
+- a ≥ 0.
+
+step (h : a ≡ b (mod n)) ⊢ b ≡ a (mod n)
+leaves (h' : n ∣ a - b) ⊢ b ≡ a (mod n)
+needs definition
+- Then n divides a - b.
+- By definition, n ∣ a - b.
+- This means that n divides a - b.
+- So a - b is divisible by n.
+
+proof (n : ℤ) (h : a ≡ b (mod n)) (k : b ≡ c (mod n)) : a ≡ c (mod n)
+needs definition, obtain, arithmetic
+says
+  If a ≡ b (mod n) and b ≡ c (mod n), then a ≡ c (mod n).
+by
+  By hypothesis, n divides a - b and b - c.
+  So n divides their sum, which is a - c.
+  Thus a ≡ c (mod n).
+
+proof (a b c d n : ℤ) (h : a ≡ b (mod n)) (k : c ≡ d (mod n)) : a + c ≡ b + d (mod n)
+needs definition, obtain, arithmetic
+says
+  Suppose a is congruent to b and c is congruent to d modulo n. Then a + c is congruent to b + d.
+by
+  Write a - b = n * k and c - d = n * m.
+  Then (a + c) - (b + d) = n * (k + m).
+  Hence a + c ≡ b + d (mod n).
+
+proof (p : ℕ) (h : Prime p) (k : Even (p : ℤ)) : p = 2
+needs definition, adjective, arithmetic
+says
+  The only even prime is 2.
+by
+  Let p be an even prime. Then 2 divides p.
+  Since p is prime, 2 = 1 or 2 = p.
+  The first is false, so p = 2.
+
+proof (a b : ℕ) (h : a ∣ b) (k : b ∣ a) : a = b
+needs phrase, arithmetic
+says
+  If two natural numbers a and b divide each other, then they are equal.
+by
+  If a = 0, then b = 0, since a divides b. If b = 0, then a = 0 in the same way.
+  Otherwise, a ≤ b because a divides b, and b ≤ a because b divides a.
+  Therefore a = b.

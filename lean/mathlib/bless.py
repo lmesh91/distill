@@ -12,12 +12,15 @@ import subprocess
 import sys
 
 for path in sys.argv[1:]:
-    source = open(path).read()
+    original = source = open(path).read()
     # Without the old expectations, so that Lean reports every message.
     source = re.sub(r"(?:/-- info:(?:(?!-/).)*-/\n)?#guard_msgs(?: \([^)]*\))? in\n(?=explain)", "", source, flags=re.S)
     open(path, "w").write(source)
     run = subprocess.run(["lake", "env", "lean", "--json", path], capture_output=True, text=True)
     messages = [json.loads(line) for line in run.stdout.splitlines() if line.startswith("{")]
+    if not any(m["severity"] == "information" for m in messages):
+        open(path, "w").write(original)
+        sys.exit(f"{path} says nothing, so it is left as it was: {run.stdout[:300]}")
     lines = source.split("\n")
     starts = [i for i, line in enumerate(lines) if line.startswith("explain")]
     for m in messages:
