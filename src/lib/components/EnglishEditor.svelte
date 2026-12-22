@@ -11,7 +11,7 @@
 	} from '@codemirror/view';
 	import type { ViewChange } from '$lib/document/hybridDocument';
 	import { EditorState, Prec } from '@codemirror/state';
-	import { defaultKeymap } from '@codemirror/commands';
+	import { defaultKeymap, indentLess, indentMore } from '@codemirror/commands';
 	import { leanUnicode } from '$lib/lean/unicode';
 	import { leanDiagnostics, setDiagnostics } from '$lib/lean/diagnostics';
 	import type { Diagnostic } from '$lib/lean/client';
@@ -178,6 +178,15 @@
 	const NESTED_OPEN_RE =
 		/^\s*(?:proof|distill\s+theorem\b.*|Case\b.*|We\s+show\s+both\s+inclusions\.|We\s+consider\s+two\s+cases\.|We\s+prove\s+both\b.*|First,\s+we\s+show\s+that\b.*|Next,\s+we\s+show\s+that\b.*|To\s+prove\b.*)$/i;
 
+	/** Backspace before the text of an indented line takes the line out one level. */
+	function outdentOnBackspace(edView: EditorView): boolean {
+		const { empty, head } = edView.state.selection.main;
+		const line = edView.state.doc.lineAt(head);
+		const before = line.text.slice(0, head - line.from);
+		if (!empty || before.length < 2 || before.trim()) return false;
+		return indentLess(edView);
+	}
+
 	/** Automatic indentation on Enter: continues at proof depth and auto-indents nested structures. */
 	function handleSmartEnter(edView: EditorView): boolean {
 		const sel = edView.state.selection.main;
@@ -186,7 +195,8 @@
 		const text = line.text;
 		const currentIndent = text.match(/^(\s*)/)?.[1] ?? '';
 		let nextIndent = currentIndent;
-		if (NESTED_OPEN_RE.test(text)) {
+		const beforeCursor = text.slice(0, sel.from - line.from).trimEnd();
+		if (NESTED_OPEN_RE.test(text) || (beforeCursor.trim() && beforeCursor.endsWith(':'))) {
 			nextIndent = currentIndent + '  ';
 		} else if (text.trim() === '' && currentIndent.length >= 2) {
 			nextIndent = currentIndent.slice(0, -2);
@@ -254,8 +264,11 @@
 			keymap.of([
 				{
 					key: 'Tab',
-					run: (v) => (readonly ? false : applyTemplateTrigger(v) || jumpToNextPlaceholder(v))
+					run: (v) =>
+						!readonly && (applyTemplateTrigger(v) || jumpToNextPlaceholder(v) || indentMore(v)),
+					shift: (v) => !readonly && indentLess(v)
 				},
+				{ key: 'Backspace', run: (v) => !readonly && outdentOnBackspace(v) },
 				{
 					key: 'Enter',
 					run: (v) => (readonly ? false : applyTemplateTrigger(v) || handleSmartEnter(v))

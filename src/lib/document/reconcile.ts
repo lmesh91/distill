@@ -6,11 +6,9 @@ import type {
 	TextPart
 } from '$lib/lean/client';
 import {
-	anyAuthoredStep,
 	cloneBlockDocument,
 	leadingWhitespace,
 	makeBlockId,
-	stepPathKey,
 	walkAuthoredSteps,
 	type BlockDocument,
 	type DeclBlock,
@@ -22,7 +20,7 @@ import {
 	type StepPath,
 	type StepStatus
 } from './types.ts';
-import { computeBlockLineSpans, parseTopLevelBlocks, serializeBlocks } from './serialize.ts';
+import { computeBlockLineSpans, parseTopLevelBlocks, sourceLines } from './serialize.ts';
 
 export const sanitizeEnglishText = (s: string): string =>
 	s.includes('sorryAx') ? 'Proof incomplete (sorry).' : s;
@@ -130,50 +128,6 @@ function buildGeneratedChildren(steps: InteractiveStep[], parentId: string): Ste
 	return out;
 }
 
-interface PrevDeclIndex {
-	byPath: Map<string, StepNode>;
-	byLeanStepId: Map<string, StepNode>;
-	entries: Array<{ node: StepNode; spanStart: number }>;
-	claimed: Set<string>;
-}
-
-/** Match a newly inspected step to its prior `StepNode` by structural path, Lean step id, or span proximity. */
-function matchPrevStep(
-	idx: PrevDeclIndex | undefined,
-	path: StepPath,
-	leanStepId: string | undefined,
-	startLine: number,
-	kind?: StepKind
-): StepNode | undefined {
-	if (!idx) return undefined;
-	const claim = (n: StepNode | undefined): StepNode | undefined => {
-		if (!n || idx.claimed.has(n.id)) return undefined;
-		idx.claimed.add(n.id);
-		return n;
-	};
-	const pk = stepPathKey(path);
-	const byPath = idx.byPath.get(pk);
-	const byId = leanStepId ? idx.byLeanStepId.get(leanStepId) : undefined;
-	const idHit = claim(byId);
-	if (idHit) return idHit;
-	if (byPath && (!byPath.leanStepId || !leanStepId || byPath.leanStepId === leanStepId)) {
-		const pathHit = claim(byPath);
-		if (pathHit) return pathHit;
-	}
-	let best: StepNode | undefined;
-	let bestDist = 3;
-	for (const e of idx.entries) {
-		if (idx.claimed.has(e.node.id)) continue;
-		const dist = Math.abs(e.spanStart - startLine);
-		const betterKind = dist === bestDist && kind && e.node.kind === kind && best?.kind !== kind;
-		if (dist < bestDist || betterKind) {
-			bestDist = dist;
-			best = e.node;
-		}
-	}
-	return claim(best);
-}
-
 const NON_PROOF_ROLES = new Set(['definition', 'structure', 'inductive', 'axiom', 'opaque']);
 
 const makeAuthoredNode = (
@@ -188,40 +142,18 @@ const makeAuthoredNode = (
 	...fields
 });
 
-/** The non-blank Lean lines of an authored step and everything under it, without indentation. */
-function leanTextOf(st: StepNode): string[] {
-	const own = st.language === 'lean' ? st.rawLines : (st.leanLines ?? []);
-	const lines = own.map((l) => l.trim()).filter((l) => l.length > 0);
-	if (st.language === 'english') return lines;
-	return [...lines, ...st.children.filter((c) => c.origin === 'authored').flatMap(leanTextOf)];
-}
-
-/**
- * Splits the Lean block of an English section with Lean steps inside it into what is around the
- * steps and the steps themselves. Undefined when every step is English, or when the block has
- * anything else in it; the block is then shown and edited as a whole.
- */
-function leanSectionOf(st: StepNode): LeanSection | undefined {
-	const steps = st.children.filter((c) => c.origin === 'authored');
-	if (st.language !== 'english' || !anyAuthoredStep(steps, (c) => c.language === 'lean'))
-		return undefined;
-	const inner = steps.flatMap(leanTextOf);
-	const block = st.leanLines ?? [];
-	const split = (body: string[]): string[] | undefined => {
-		const start = body.length - inner.length;
-		if (inner.length === 0 || start < 0) return undefined;
-		const isBullet = body[start].trim() === `· ${inner[0]}`;
-		const matches = inner.every((l, i) => (i === 0 && isBullet) || body[start + i].trim() === l);
-		if (!matches) return undefined;
-		return isBullet ? [...body.slice(0, start), `${st.indent}·`] : body.slice(0, start);
-	};
-	const opener = split(block);
-	if (opener) return { opener };
-	const last = block.at(-1);
-	if (last?.trim() !== 'sorry') return undefined;
-	const unfinishedOpener = split(block.slice(0, -1));
-	return unfinishedOpener && { opener: unfinishedOpener, unfinished: last };
-}
+/** The Lean around the steps of an English section, indented to where the section is. */
+const leanSectionOf = (items: InteractiveStep[], indent: string): LeanSection | undefined => {
+	const frame = items.length === 1 ? items[0].leanFrame : undefined;
+	const indented = (lines: string[]) => lines.map((l) => `${indent}${l}`);
+	return (
+		frame && {
+			opener: indented(frame.opener),
+			bullet: frame.bullet,
+			closer: indented(frame.closer)
+		}
+	);
+};
 
 const collectAdmittedDeps = (items: InteractiveStep[]): number[] =>
 	Array.from(new Set(items.flatMap((it) => it.verifiedGivenAdmitted ?? []))).sort((a, b) => a - b);
@@ -271,32 +203,15 @@ export function reconcileInspection(
 		return next;
 	}
 
-	const hybridLines = serializeBlocks(doc).split('\n');
-	const prevByDecl = new Map<string, PrevDeclIndex>();
-	const prevLangByLine = new Map<number, StepLanguage>();
-	if (doc.structuredFromLean) {
-		const prevSpans = computeBlockLineSpans(doc);
-		doc.blocks.forEach((b, bi) => {
-			if (b.kind !== 'declaration') return;
-			const spanMap = prevSpans[bi]?.stepSpanById;
-			const idx: PrevDeclIndex = {
-				byPath: new Map(),
-				byLeanStepId: new Map(),
-				entries: [],
-				claimed: new Set()
-			};
-			walkAuthoredSteps(b.steps, (ps, path) => {
-				idx.byPath.set(stepPathKey(path), ps);
-				if (ps.leanStepId) idx.byLeanStepId.set(ps.leanStepId, ps);
-				const sp = spanMap?.get(ps.id);
-				idx.entries.push({ node: ps, spanStart: sp?.start ?? -100 });
-				if (sp) {
-					for (let ln = sp.start; ln < sp.ownEnd; ln++) prevLangByLine.set(ln, ps.language);
-				}
-			});
-			prevByDecl.set(b.declName, idx);
-		});
-	}
+	// What the document knows about each line. Lean's answer is about exactly these lines.
+	const source = sourceLines(doc);
+	const hybridLines = source.map((l) => l.text);
+	/** The step that starts on a line, from before this answer. */
+	const prevStepAt = (line: number): StepNode | undefined =>
+		source[line]?.offset === 0 ? source[line].step : undefined;
+	/** What a step was translated to, if it has not changed since. */
+	const translationOf = (prev: StepNode | undefined, rawLines: string[]): StepNode | undefined =>
+		prev && prev.rawLines.join('\n') === rawLines.join('\n') ? prev : undefined;
 
 	const declStartLine = (d: InteractiveDecl) =>
 		Math.min(d.span.startLine, d.headerSpan?.startLine ?? d.span.startLine);
@@ -321,7 +236,6 @@ export function reconcileInspection(
 		const isTermProof = Boolean(iDecl.isTermProof);
 		const isNonProof = NON_PROOF_ROLES.has(iDecl.role ?? '');
 		const rawSteps = iDecl.steps ?? [];
-		const declPrev = prevByDecl.get(iDecl.declName);
 
 		// Lean's headerSpan/bodySpan/span are authoritative for declaration framing.
 		let headerEnd = iDecl.headerSpan
@@ -380,7 +294,7 @@ export function reconcileInspection(
 		} else if (isTermProof && bodyStart < bodyEndExcl) {
 			const rawLines = hybridLines.slice(bodyStart, bodyEndExcl);
 			const indent = leadingWhitespace(rawLines[0] ?? '') || '  ';
-			const prev = matchPrevStep(declPrev, [0], rawSteps[0]?.id, bodyStart, rawSteps[0]?.kind);
+			const prev = prevStepAt(bodyStart);
 			const errMsg = findError(bodyStart, bodyEndExcl);
 			const vga = collectAdmittedDeps(rawSteps);
 			const stepId = prev?.id ?? makeBlockId('term');
@@ -464,7 +378,7 @@ export function reconcileInspection(
 						const needsDeep = depth > 0 && rawIndent.length <= parentIndent.length;
 						const displayIndent = needsDeep ? `${parentIndent}  ` : rawIndent;
 						const stepPath = [...parentPath, out.length];
-						const prev = matchPrevStep(declPrev, stepPath, primary.id, g.startLine, primary.kind);
+						const prev = prevStepAt(g.startLine);
 						const stepId = prev?.id ?? makeBlockId('step');
 						const errMsg =
 							ownEndExcl > g.startLine ? findError(g.startLine, ownEndExcl) : undefined;
@@ -485,7 +399,7 @@ export function reconcileInspection(
 							lastLen > 0 &&
 							maxEndChar < lastLen;
 						const hasErr = Boolean(errMsg) || partial;
-						const prevLang = prev?.language ?? prevLangByLine.get(g.startLine);
+						const prevLang = source[g.startLine]?.language;
 						const language: StepLanguage =
 							hasErr && prevLang
 								? prevLang
@@ -506,6 +420,13 @@ export function reconcileInspection(
 						} else if (!hasErr) {
 							const eng = formatIndentedEnglish(g.items, displayIndent, true);
 							if (eng.length > 0) englishLines = eng;
+						}
+
+						if (hasErr) {
+							// While a step does not check, the other view keeps what it showed for it.
+							const before = translationOf(prev, rawLines);
+							leanLines ??= before?.leanLines ?? null;
+							englishLines ??= before?.englishLines ?? null;
 						}
 
 						const vga = collectAdmittedDeps(g.items);
@@ -550,25 +471,39 @@ export function reconcileInspection(
 								endChar: (hybridLines[endLine] ?? '').length
 							}
 						});
-						node.leanSection = leanSectionOf(node);
+						if (language === 'english') node.leanSection = leanSectionOf(g.items, displayIndent);
 						out.push(node);
 						cursor = subtreeEndExcl;
 					} else {
 						const lineText = hybridLines[cursor] ?? '';
-						if (lineText.trim() && lineText.trim() !== '·') {
-							const stepPath = [...parentPath, out.length];
-							const prev = matchPrevStep(declPrev, stepPath, undefined, cursor);
+						if (!lineText.trim()) {
+							// A blank line is part of what the author wrote.
+							out.push(
+								makeAuthoredNode({
+									id: makeBlockId('blank'),
+									kind: 'step',
+									language: source[cursor]?.language ?? headerLanguage,
+									status: 'verified',
+									rawLines: [lineText],
+									indent: lineText,
+									nestingDepth: depth
+								})
+							);
+						} else if (lineText.trim() !== '·') {
+							const prev = prevStepAt(cursor);
 							const errMsg = findError(cursor, cursor + 1);
 							out.push(
 								makeAuthoredNode({
 									id: prev?.id ?? makeBlockId('unres'),
 									kind: prev?.kind ?? 'step',
-									language: prev?.language ?? prevLangByLine.get(cursor) ?? headerLanguage,
+									language: source[cursor]?.language ?? headerLanguage,
 									status: errMsg ? 'error' : 'unresolved',
 									rawLines: [lineText],
 									indent: leadingWhitespace(lineText) || '  ',
 									nestingDepth: prev?.nestingDepth ?? depth,
 									errorMessage: errMsg,
+									leanLines: translationOf(prev, [lineText])?.leanLines ?? null,
+									englishLines: translationOf(prev, [lineText])?.englishLines ?? null,
 									hybridSpan: {
 										startLine: cursor,
 										startChar: 0,

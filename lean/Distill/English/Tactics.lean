@@ -1006,11 +1006,60 @@ def admitUnfinishedGoals (ref : Syntax) (prefixMsg : String) (errorsBefore : Nat
   for rem in remGoals do rem.admit
   setGoals []
 
+/-- A proof of `P ∧ Q` from hypotheses that say `P` and `Q`, with the names of the hypotheses as an
+anonymous constructor and what each of them says. -/
+private partial def fromParts? (claim : Expr) : MetaM (Option (Expr × String × Array Expr)) := do
+  let claim := (← instantiateMVars claim).consumeMData
+  let_expr And p q := claim | return none
+  let some (hp, pName, ps) ← part? p | return none
+  let some (hq, qName, qs) ← part? q | return none
+  return some (mkApp4 (mkConst ``And.intro) p q hp hq, s!"⟨{pName}, {qName}⟩", ps ++ qs)
+where
+  part? (p : Expr) : MetaM (Option (Expr × String × Array Expr)) := do
+    for decl in (← getLCtx).decls.toList.reverse.filterMap id do
+      if decl.isImplementationDetail then continue
+      if ← withReducibleAndInstances (isDefEq decl.type p) then
+        return some (mkFVar decl.fvarId, toString decl.userName.eraseMacroScopes, #[p])
+    fromParts? p
+
+/-- To show `P and Q` it is enough to show each of them, without repeating both at the end. When the
+steps of a block did that, finish it, and record how. -/
+private def finishFromParts (headerRef : Syntax) : TacticM Unit := do
+  let [g] ← getGoals | return ()
+  g.withContext do
+    let some (pf, term, parts) ← fromParts? (← g.getType) | return ()
+    let shown ← parts.mapM fun part => ppExprOneLine part
+    g.assign pf
+    setGoals []
+    let summary := s!"This was shown one part at a time: {", ".intercalate shown.toList}."
+    withRef headerRef do
+      recordLeanTactic s!"exact {term}" (afterChildren := true)
+      recordImplicitDetail .detail summary s!"exact {term}"
+
+/-- Run a step of a block. If a Lean tactic fails, report it there and go on with the next step, as
+after an English sentence that fails. -/
+private def evalStep (step : Syntax) : TacticM Unit := do
+  let goals ← getGoals
+  let saved ← saveState
+  -- `try` in `TacticM` would also undo the errors that the tactic has reported.
+  let failure? : Option Exception ← fun ctx state => do
+    try evalTactic step ctx state; return none catch e => return some e
+  let some failure := failure? | return ()
+  match failure with
+  | .internal id _ =>
+    unless isAbortExceptionId id do throw failure
+    setGoals goals
+    modifyGoalTracking fun gt => { gt with stepErrors := gt.stepErrors + 1 }
+  | .error .. =>
+    restoreState saved
+    logStepErrorAt step failure.toMessageData
+
 /-- Run the steps of an indented block, returning whether they closed its goal. -/
 def runBlockOrAdmit (headerRef : Syntax) (prefixMsg : String) (childTacs : Array Syntax) :
     TacticM Bool := do
   let errorsBefore := (← getGoalTracking).stepErrors
-  for child in childTacs do evalTactic child
+  for child in childTacs do evalStep child
+  finishFromParts headerRef
   if (← getGoals).isEmpty then return true
   for _ in ← getGoals do
     withRef headerRef (recordLeanTactic "sorry" (afterChildren := true))
@@ -1025,8 +1074,11 @@ def elabIndentedSection (headerRef propStx : Syntax) (childTacs : Array Syntax) 
   let pTy ← (← getMainGoal).withContext (elabDistillProp propStx)
   let goals ← getGoals
   let mut matchIdx? : Option Nat := none
+  -- What says the same as a goal only after unfolding definitions is another claim: from
+  -- `x ∈ A and x ∈ B` the author still concludes `x ∈ A ∩ B`.
   for i in [:goals.length] do
-    if ← goals[i]!.withContext (isDefEq (← goals[i]!.getType) pTy) then matchIdx? := some i; break
+    if ← goals[i]!.withContext <| withReducibleAndInstances <|
+        isDefEq (← goals[i]!.getType) pTy then matchIdx? := some i; break
   let runBlock := runBlockOrAdmit headerRef "This section does not finish" childTacs
   match matchIdx? with
   | some idx =>
@@ -1071,6 +1123,33 @@ def elabSectionHeaderBlock : IndentedBlockElab := fun headerSent childTacs => do
     | _ => none) | return ()
   elabIndentedSection headerSent goal childTacs
 
+/-- Steps that are indented under a sentence that has no use for them: report the first one, and
+carry on as if they were not indented. -/
+private def elabStrayIndent (headerSent : Syntax) (childTacs : Array Syntax) (message : String) :
+    TacticM Unit := do
+  withTacticInfoContext headerSent (elabSentWithRecovery headerSent headerSent[0])
+  if let some first := childTacs[0]? then logStepErrorAt first message
+  for child in childTacs do evalTactic child
+
+/-- `We have that P.` with an indented proof. The steps say why it holds, so the sentence does not. -/
+@[distill_indented_section Move.claim, distill_indented_section dscBareClaim]
+def elabClaimSection : IndentedBlockElab := fun headerSent childTacs => do
+  let env ← getEnv
+  let body := unwrapChoice headerSent[0] (some ``dsbPrefixed)
+  let isPrefixed := body.isOfKind ``dsbPrefixed
+  let clause := clauseOf env (mainClause body)
+  let some claim := claimOf? env clause | throwErrorAt headerSent "unsupported Distill proof clause"
+  let hasReason := match readMove? env clause with
+    | some (.claim _ facts reason _ _) => !facts.isEmpty || reason.given?.isSome || !reason.notes.isEmpty
+    | _ => clause.isOfKind ``dscBareClaim && (clause[3].getNumArgs > 0 || clause[4].getNumArgs > 0)
+  let hasReason := hasReason ||
+    (isPrefixed && body[0].getArgs.any fun d => (unwrapChoice d).isOfKind ``ddByReason)
+  let goesOn := if isPrefixed then body[2].getNumArgs > 0 else body[1].getNumArgs > 0
+  if hasReason || goesOn then
+    elabStrayIndent headerSent childTacs <| "This line is indented as if it proved the step above, " ++
+      "which already says why it holds. Align it with the other steps, or leave out the reason above."
+  else elabIndentedSection headerSent claim childTacs
+
 private def runSectionHandler (headerSent : Syntax) (handler : IndentedBlockElab)
     (childTacs : Array Syntax) : TacticM Unit := do
   let saved ← saveState
@@ -1085,18 +1164,16 @@ private def runSectionHandler (headerSent : Syntax) (handler : IndentedBlockElab
     if let some (_, handler) := findIndentedSectionHandler? (← getEnv) headerSent[0] then
       runSectionHandler headerSent handler childTacs
       return ()
-    withTacticInfoContext headerSent (elabSentWithRecovery headerSent headerSent[0])
-    if let some first := childTacs[0]? then
-      logStepErrorAt first
-        "This line is indented as if it were part of the step above. Align it with the other steps."
-    for child in childTacs do evalTactic child
+    elabStrayIndent headerSent childTacs
+      "This line is indented as if it were part of the step above. Align it with the other steps."
     return ()
   let sent := stx[0]
   let body := if sent.isOfKind ``dsSentence then sent[0] else sent
-  -- A block header with nothing under it yet (`Case P holds.`) is an unfinished block. The one
-  -- header that also means something on its own is `We show that P.`, which names the goal.
-  if let some (key, handler) := findIndentedSectionHandler? (← getEnv) body then
-    if key != ``Move.prove then
+  -- A block header with nothing under it yet (`Case P holds.`) is an unfinished block, unless the
+  -- sentence also means something on its own: `We show that P.` names the goal.
+  let env ← getEnv
+  if let some (key, handler) := findIndentedSectionHandler? env body then
+    if (distillClauseAttr.getValues env key).isEmpty then
       runSectionHandler sent handler #[]
       return ()
   elabSentWithRecovery stx body
