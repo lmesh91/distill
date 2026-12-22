@@ -222,6 +222,58 @@ test('appending a new theorem in Code view preserves authored English prose of p
 	);
 });
 
+test('a heading pasted between two theorems in Document view becomes text', () => {
+	const src = [
+		'import Distill',
+		'',
+		'theorem a (P : Prop) (h : P) : P := by',
+		'  exact h',
+		'',
+		'theorem b (P : Prop) (h : P) : P := by',
+		'  exact h'
+	];
+	const declaration = (name: string, startLine: number) => ({
+		id: name,
+		declName: name,
+		role: 'theorem',
+		sourceMode: 'lean',
+		span: { startLine, startChar: 0, endLine: startLine + 1, endChar: 9 },
+		englishHeader: `distill theorem ${name}\nproof`,
+		leanHeader: src[startLine],
+		steps: [
+			{
+				id: `${name}0`,
+				kind: 'close',
+				sourceMode: 'lean',
+				text: 'This is assumed.',
+				leanSource: 'exact h',
+				leanSpans: [{ startLine: startLine + 1, startChar: 2, endLine: startLine + 1, endChar: 9 }],
+				children: []
+			}
+		]
+	});
+	const inspection: any = { declarations: [declaration('a', 2), declaration('b', 5)] };
+	const doc = reconcileInspection(createUnstructuredDocument(src.join('\n')), inspection, []);
+	const view = projectView(doc, 'english');
+	const end = view.owners.findIndex((o) => o.kind === 'step');
+	for (const at of [end, end + 1]) {
+		const pasted = ['', '# Heading', '', 'def c := 1'];
+		const lines = [...view.lines.slice(0, at + 1), ...pasted, ...view.lines.slice(at + 1)];
+		const op = mapViewChangeToOp(doc, 'english', view, {
+			fromLine: at,
+			toLineExclusive: at + 1,
+			replacementLines: [view.lines[at], ...pasted],
+			fullText: lines.join('\n'),
+			oldLineCount: view.lines.length
+		});
+		const after = serializeBlocks(applyBlockOp(doc, op!));
+		assert.match(after, /^\/-! # Heading -\/$/m);
+		assert.match(after, /^def c := 1$/m);
+		assert.ok(after.startsWith(src.slice(0, 4).join('\n')));
+		assert.ok(after.endsWith(src.slice(5).join('\n')));
+	}
+});
+
 test('error-free Lean step with trailing comment or bare bullet must not leak raw Lean in Document view', () => {
 	const raw = [
 		'theorem t (P Q : Prop) (hp : P) (hq : Q) : P ∧ Q := by',

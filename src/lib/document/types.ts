@@ -182,7 +182,8 @@ export type BlockOp =
 			startIdx: number;
 			deleteCount: number;
 			steps: StepNode[];
-			trailingPrelude?: string[];
+			/** What comes after the declaration, if the last lines of the edit are not part of it. */
+			trailing?: DocBlock[];
 	  }
 	| {
 			op: 'insert_steps';

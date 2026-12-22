@@ -13,6 +13,7 @@ import {
 	type BlockDocument,
 	type BlockOp,
 	type DeclBlock,
+	type PreludeBlock,
 	type DocBlock,
 	type ProjectedView,
 	type StepKind,
@@ -357,6 +358,13 @@ function resolveStepList(decl: DeclBlock, parentPath?: StepPath): StepNode[] | u
 	return getStepAtPath(decl.steps, parentPath)?.children;
 }
 
+/** `a` directly above `b`. */
+const joinPreludes = (a: PreludeBlock, b: PreludeBlock): PreludeBlock => ({
+	...b,
+	rawLines: [...a.rawLines, ...b.rawLines],
+	typedIn: [a, b].flatMap((p) => p.rawLines.map((_, i) => p.typedIn?.[i]))
+});
+
 /** Execute a single typed `BlockOp` immutably, touching ONLY its target block. */
 export function applyBlockOp(doc: BlockDocument, op: BlockOp): BlockDocument {
 	const mapBlock = (id: string, fn: (b: DocBlock) => DocBlock): BlockDocument => ({
@@ -477,17 +485,15 @@ export function applyBlockOp(doc: BlockDocument, op: BlockOp): BlockDocument {
 				}
 			}
 			blocks[bi] = decl;
-			if (op.trailingPrelude?.length) {
+			if (op.trailing?.length) {
 				const next = blocks[bi + 1];
-				if (next && next.kind === 'prelude') {
-					blocks[bi + 1] = { ...next, rawLines: [...op.trailingPrelude, ...next.rawLines] };
-				} else {
-					blocks.splice(bi + 1, 0, {
-						id: makeBlockId('pre'),
-						kind: 'prelude',
-						rawLines: [...op.trailingPrelude]
-					});
-				}
+				const last = op.trailing.at(-1)!;
+				const isOnePrelude = last.kind === 'prelude' && next?.kind === 'prelude';
+				blocks.splice(
+					bi + 1,
+					isOnePrelude ? 1 : 0,
+					...(isOnePrelude ? [...op.trailing.slice(0, -1), joinPreludes(last, next)] : op.trailing)
+				);
 			}
 			return { ...doc, blocks };
 		}
@@ -724,13 +730,21 @@ export function mapViewChangeToOp(
 		change.oldLineCount !== undefined && change.oldLineCount !== prevProj.lines.length;
 	const total = prevProj.owners.length;
 	// Pressing Enter at the end of a line does not change that line.
-	const [fromLine, toLineExcl] = changedRange(
+	const [changedFrom, toLineExcl] = changedRange(
 		prevProj.lines,
 		newLines,
 		isStale ? 0 : Math.max(0, Math.min(change.fromLine, total)),
 		isStale ? total : Math.max(0, Math.min(change.toLineExclusive, total))
 	);
 	const deltaLines = newLines.length - prevProj.lines.length;
+	// New lines between two blocks go on from the block above, not into the header below.
+	const above = prevProj.owners[changedFrom - 1];
+	const isBetweenBlocks =
+		changedFrom === toLineExcl &&
+		above !== undefined &&
+		changedFrom < total &&
+		above.blockId !== prevProj.owners[changedFrom].blockId;
+	const fromLine = isBetweenBlocks && above.kind !== 'header' ? changedFrom - 1 : changedFrom;
 	const { bullet, blockId: sectionBlock, stepPath } = prevProj.owners[fromLine] ?? {};
 	if (fromLine === toLineExcl && bullet && sectionBlock && stepPath) {
 		// A new line above a `·` is not in the section that the `·` opens, but above it.
@@ -790,6 +804,21 @@ export function mapViewChangeToOp(
 				rawLines: newLines.slice(prevProj.lines.length),
 				typedIn: newLines.slice(prevProj.lines.length).map(() => view)
 			}
+		};
+	}
+
+	const newBlocks = (lines: string[]) =>
+		parseTopLevelBlocks(
+			lines,
+			view === 'english',
+			lines.map(() => view)
+		);
+	if (isBetweenBlocks && above.kind === 'header') {
+		return {
+			op: 'replace_block_range',
+			startIdx: above.blockIdx + 1,
+			deleteCount: 0,
+			blocks: newBlocks(newLines.slice(fromLine, fromLine + deltaLines))
 		};
 	}
 
@@ -983,32 +1012,32 @@ export function mapViewChangeToOp(
 		return replaceRange(touched[0].blockIdx, touched[0].blockIdx);
 	}
 
-	// Split trailing blank or column-0 lines after the final step into a trailing PreludeBlock
+	// Split trailing blank or column-0 lines after the final step into blocks of their own
 	let stepLines = editedSlice;
-	let trailingPrelude: string[] | undefined;
+	let trailing: string[] = [];
 	if (isLastInDecl) {
 		const col0Idx = editedSlice.findIndex(
 			(l, idx) => idx > 0 && l.length > 0 && leadingWhitespace(l).length === 0
 		);
 		if (col0Idx > 0) {
 			stepLines = editedSlice.slice(0, col0Idx);
-			trailingPrelude = editedSlice.slice(col0Idx);
+			trailing = editedSlice.slice(col0Idx);
 			if (stepLines.length >= 1 && stepLines[0] === (prevProj.lines[sStart] ?? '')) {
 				const declIdx = doc.blocks.findIndex((b) => b.id === blockId);
-				const added = [...stepLines.slice(1), ...trailingPrelude];
-				const parsed = parseTopLevelBlocks(
-					added,
-					view === 'english',
-					added.map(() => view)
-				);
-				return { op: 'replace_block_range', startIdx: declIdx + 1, deleteCount: 0, blocks: parsed };
+				const added = [...stepLines.slice(1), ...trailing];
+				return {
+					op: 'replace_block_range',
+					startIdx: declIdx + 1,
+					deleteCount: 0,
+					blocks: newBlocks(added)
+				};
 			}
 		} else {
 			let trimEnd = editedSlice.length;
 			while (trimEnd > 0 && editedSlice[trimEnd - 1].trim().length === 0) trimEnd--;
 			if (trimEnd < editedSlice.length) {
 				stepLines = editedSlice.slice(0, trimEnd);
-				trailingPrelude = editedSlice.slice(trimEnd);
+				trailing = editedSlice.slice(trimEnd);
 			}
 		}
 	}
@@ -1048,7 +1077,7 @@ export function mapViewChangeToOp(
 	}
 
 	const opParent = parentPath.length > 0 ? parentPath : undefined;
-	if (finalSteps.length === 0 && !trailingPrelude?.length) {
+	if (finalSteps.length === 0 && !trailing.length) {
 		return {
 			op: 'delete_steps',
 			blockId,
@@ -1064,6 +1093,6 @@ export function mapViewChangeToOp(
 		startIdx: minIdx,
 		deleteCount: maxIdx - minIdx + 1,
 		steps: finalSteps,
-		trailingPrelude
+		trailing: trailing.length ? newBlocks(trailing) : undefined
 	};
 }
