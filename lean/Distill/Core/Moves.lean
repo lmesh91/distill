@@ -1,4 +1,5 @@
 import Distill.Core.Hover
+import Distill.Core.Methods
 import Distill.Core.Connectives
 
 /-!

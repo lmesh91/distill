@@ -105,13 +105,16 @@ initialize unfoldAliasExt : SimpleScopedEnvExtension (Name × Array Name) Unfold
         { byDecl := add st.byDecl decl head, byHead := add st.byHead head decl }
   }
 
+/-- What to look a phrase up with: as it is, without "the", and as a singular. -/
+def phraseKeys (phrase : String) : List String :=
+  let key := normalizePhrase phrase
+  let stripped := if key.startsWith "the " then (key.drop 4).toString else key
+  [key, stripped, singularizeNoun key, singularizeNoun stripped]
+
 /-- Everything a phrase can mean, trying it without "the" and as a singular if needed. -/
 def findByPhrase (env : Environment) (phrase : String) : Array NameEntry :=
   let st := nameRegistryExt.getState env
-  let key := normalizePhrase phrase
-  let stripped := if key.startsWith "the " then (key.drop 4).toString else key
-  let keys := [key, stripped, singularizeNoun key, singularizeNoun stripped]
-  let found := (keys.findSome? (st.byPhrase[·]?)).getD #[]
+  let found := ((phraseKeys phrase).findSome? (st.byPhrase[·]?)).getD #[]
   -- What this file names comes before what it imports.
   let here := found.filter fun e => (env.getModuleIdxFor? e.declName).isNone
   if here.isEmpty then found else here

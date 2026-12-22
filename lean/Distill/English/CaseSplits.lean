@@ -71,7 +71,7 @@ private def considerCasesOf (stx disjunction : Syntax) (count : Nat) : TacticM U
     { st with caseBranchGoals := branches.foldl (·.insert ·.1) st.caseBranchGoals }
   setGoals ((branches.map (·.1)).toList ++ rest)
   let pat := tree.pattern " | " "(" ")" (branches.map (·.2))
-  withRef stx (recordLeanTactic s!"rcases {hypName} with {pat}")
+  withRef stx (recordMove `cases [("fact", toString hypName), ("pattern", pat)])
 
 /-- `We consider two cases.` only says what the `Case P holds.` after it will do. -/
 @[distill_clause Move.cases]
