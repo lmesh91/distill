@@ -49,6 +49,24 @@ scoped wording Move.split "We ~ (show|prove|establish|check) both (directions|di
 scoped wording Move.split
   "We ~ (show|prove|establish|check|apply) !(that|both (directions|direction)) {parts}"
 
+/-! ## Objects that exist -/
+
+scoped wording Move.obtain
+  "[(Since|Because|As|From) {sources} ,]
+   (Choose|Pick|We [(can|may|now)] ~ (choose|pick|take|fix|obtain|get|find))
+   [(a|an|some)] [element] {object} (∈|in) {set} [(such that|with|so that) {facts}]"
+scoped wording Move.obtain
+  "[(Since|Because|As|From) {sources} ,]
+   (Choose|Pick|We [(can|may|now)] ~ (choose|pick|take|fix|obtain|get|find))
+   [(a|an|some)] [element] {objects} (such that|with|so that) {facts}"
+scoped wording Move.obtain "(Choose|Pick|Take|Fix) such (a|an) [element] {object}"
+scoped wording Move.obtain "(Let|Take|Fix) {objects} be such that {facts}"
+scoped wording Move.obtain "(Let|Take|Fix) {object} be such an element"
+scoped wording Move.obtain "(Let|Take|Fix) {object} (∈|in) {set} [be] such that {facts}"
+scoped wording Move.obtain "(Let|Write) {claim} for some {objects}"
+scoped wording Move.witness "(Take|Choose|Let|Consider|Set) {values}"
+scoped wording Move.witness "[(We claim that|We show that)] {values} {works}"
+
 /-! ## Cases -/
 
 scoped wording Move.cases "We consider two cases"

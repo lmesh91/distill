@@ -1090,10 +1090,10 @@ private def runSectionHandler (headerSent : Syntax) (handler : IndentedBlockElab
     return ()
   let sent := stx[0]
   let body := if sent.isOfKind ``dsSentence then sent[0] else sent
-  -- A block header with nothing under it yet (`Case P holds.`) is an unfinished block. The one
-  -- header that also means something on its own is `We show that P.`, which names the goal.
+  -- A block header with nothing under it yet (`Case P holds.`) is an unfinished block, unless it
+  -- also means something on its own. `We show that P.` names the goal.
   if let some (key, handler) := findIndentedSectionHandler? (← getEnv) body then
-    if key != ``Move.prove then
+    if (distillClauseAttr.getValues (← getEnv) key).isEmpty then
       runSectionHandler sent handler #[]
       return ()
   elabSentWithRecovery stx body

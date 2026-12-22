@@ -964,7 +964,7 @@ private def justifyGoal (factExprs : Array Expr) (reason : ResolvedReason)
 
 /-! ## 7. Public Entrypoints (`proveClaimWithAudit` & `resolveCitedFact`) -/
 
-private def auditReason (claimType : Expr) (reason : ResolvedReason) (pf : Expr) :
+def auditReason (claimType : Expr) (reason : ResolvedReason) (pf : Expr) :
     TacticM Unit := do
   match reason with
   | .none => pure ()

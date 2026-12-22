@@ -4,5 +4,7 @@ import Distill.English.PropElab
 import Distill.English.Automation
 import Distill.English.Construct
 import Distill.English.Tactics
+import Distill.English.Obligations
+import Distill.English.Existence
 import Distill.English.Statement
 import Distill.English.CaseSplits

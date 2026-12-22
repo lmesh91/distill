@@ -27,6 +27,11 @@ open Lean Elab Command Parser Parser.Command Distill.Core
 
 declare_syntax_cat distill_slot (behavior := both)
 
+declare_syntax_cat distill_value_list (behavior := both)
+
+syntax (name := valueList)
+  sepBy1(atomic(ident " = " distillTerm), ", ", (atomic(", " &"and ") <|> ", " <|> " and ")) : distill_value_list
+
 /-- Facts: "A ⊆ B and x ∈ A". -/
 syntax (name := Slot.facts) distill_fact_list : distill_slot
 /-- A proposition. -/
@@ -46,10 +51,16 @@ syntax (name := Slot.objects) distill_var_list : distill_slot
 /-- Some terms: "x and y" or "(x, y)". -/
 syntax (name := Slot.terms)
   (atomic("(" sepBy1(term, ", ") ")") <|> sepBy1(term, " and ")) : distill_slot
+/-- A word that says that the values are what the goal asks for. -/
+syntax (name := Slot.works) (&"works" <|> &"work") : distill_slot
 /-- The type of an object. -/
 syntax (name := Slot.type) term : distill_slot
 /-- The set that an object is in. -/
-syntax (name := Slot.set) term : distill_slot
+syntax (name := Slot.set) distillTerm : distill_slot
+/-- Facts that something else follows from, when the sentence also has `facts`. -/
+syntax (name := Slot.sources) distill_fact_list : distill_slot
+/-- Values for some objects: "x = 3 and y = 5". -/
+syntax (name := Slot.values) distill_value_list : distill_slot
 /-- "two" to "six" -/
 syntax (name := Slot.count) (&"two" <|> &"three" <|> &"four" <|> &"five" <|> &"six") : distill_slot
 /-- A word that leads to a conclusion: "gives", "so", "which means that". -/
@@ -169,6 +180,16 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
     let objects := (slot `objects).elim #[] extractVarList
     let facts := (slot `claim).elim facts (#[·])
     return .case facts (objects.map (·.getId.eraseMacroScopes))
+  | ``Move.obtain =>
+    let facts := facts ++ (slot `claim).toArray
+    let sources := (slot `sources).elim #[] extractFactList
+    if let some x := slot `object then
+      let member := (slot `set).toArray.map fun set => Unhygienic.run `($(⟨x⟩) ∈ $(⟨set⟩))
+      return .obtain #[x] (member ++ facts) sources reason
+    return .obtain ((slot `objects).elim #[] (extractVarList · |>.map (·.raw))) facts sources reason
+  | ``Move.witness =>
+    let values := (← slot `values)[0].getSepArgs
+    return .witness (values.map (·[0])) (values.map (·[2])) !(slot `works).isNone
   | ``Move.done => return .done
   | ``Move.omit => return .omit
   | _ => none
