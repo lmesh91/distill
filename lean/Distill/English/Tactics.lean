@@ -1,0 +1,1184 @@
+import Lean
+import Distill.Core.Registry
+import Distill.English.Syntax
+import Distill.English.PropElab
+import Distill.English.Automation
+import Distill.English.Construct
+
+/-!
+# Distill English Step Elaboration
+
+Elaborates framed Distill proof steps (`dtSentence`, `dtRemark`, `dtUnparseableLine`) and
+`distillByTactic` directly inside Lean's `TacticM`, covering only the supported set:
+introductions, justified claims, applying a theorem or local hypothesis, intermediate claims
+and indented sections, extensionality/splitting, gaps, and remarks.
+-/
+
+namespace Distill.English
+
+open Lean Meta Elab Tactic Distill.Core
+
+/-- Parse `"by " distillProofBlock` directly into Lean's native `Term.byTactic` syntax node
+(without an intermediate macro wrapper) so `MutualDef.mkTacTask` recognizes the `by` block
+and preserves Lean's snapshot-based incremental tactic reuse. -/
+@[scoped term_parser high]
+def distillByTactic : Lean.Parser.Parser :=
+  Lean.Parser.leadingNode ``Lean.Parser.Term.byTactic Lean.Parser.leadPrec
+    (Lean.Parser.ppAllowUngrouped >> Lean.Parser.symbol "by " >> distillProofBlock)
+
+/-! ## 1. Context & Goal Tracking Helpers -/
+
+private def withCleanLCtx (k : MetaM α) : MetaM α := do
+  let mut lctx ← getLCtx
+  let mut used : Std.HashSet String := {}
+  for d in lctx.decls.toList.reverse.filterMap id do
+    if !d.isImplementationDetail then
+      let raw := d.userName.toString
+      if d.userName.hasMacroScopes || raw.contains '✝' || used.contains raw then
+        let b := (d.userName.eraseMacroScopes.toString.replace "✝" "").trimAscii.toString
+        let b := if b.isEmpty then "x" else b
+        let mut cand := b; let mut i := 1
+        while used.contains cand do cand := s!"{b}{i}"; i := i + 1
+        used := used.insert cand; lctx := lctx.setUserName d.fvarId (Name.mkSimple cand)
+      else used := used.insert raw
+  withLCtx lctx (← getLocalInstances) k
+
+def syncGoalTrackingDecl : TacticM Bool := do
+  let curDecl? ← Term.getDeclName?
+  let st ← getGoalTracking
+  let mctx ← getMCtx
+  let rootValid := st.rootGoal?.map (fun g => (mctx.findDecl? g).isSome) |>.getD false
+  let lastValid := st.lastClosedGoal?.map (fun g => (mctx.findDecl? g).isSome) |>.getD true
+  if curDecl? != st.declName? || !rootValid || !lastValid then
+    setGoalTracking { declName? := curDecl?, rootGoal? := (← getGoals).head? }
+    return true
+  return false
+
+def recordLocalLemma (fv : FVarId) : TacticM Unit := do
+  let _ ← syncGoalTrackingDecl
+  modifyGoalTracking fun st =>
+    if st.localLemmas.contains fv then st else { st with localLemmas := st.localLemmas.push fv }
+
+def recordSplitSubgoals (sgs : List MVarId) : TacticM Unit := do
+  let _ ← syncGoalTrackingDecl
+  let mut arr := (← getGoalTracking).pendingSubgoals
+  for sg in sgs do arr := arr.push (sg, ← sg.withContext (instantiateMVars (← sg.getType)))
+  modifyGoalTracking fun st => { st with pendingSubgoals := arr }
+
+def recordGoalClosed (g : MVarId) : TacticM Unit := do
+  let _ ← syncGoalTrackingDecl
+  let st ← getGoalTracking
+  let mut stillPending : Array (MVarId × Expr) := #[]
+  let mut closed := st.closedSubgoalTypes
+  for (sg, ty) in st.pendingSubgoals do
+    if ← sg.isAssigned then closed := closed.push (sg, ty)
+    else stillPending := stillPending.push (sg, ty)
+  setGoalTracking {
+    st with
+    lastClosedGoal? := some g
+    pendingSubgoals := stillPending
+    closedSubgoalTypes := closed
+  }
+
+private def matchesClosedSubgoal (claimType : Expr) : TacticM Bool := do
+  let _ ← syncGoalTrackingDecl
+  let mctx ← getMCtx
+  for (sg, ty) in (← getGoalTracking).closedSubgoalTypes.reverse do
+    if (mctx.findDecl? sg).isSome && (← sg.isAssigned) then
+      if (← try isDefEq claimType ty catch _ => pure false) then return true
+  return false
+
+def resolveReasonOpt (reasonOpt : Syntax) : TacticM ResolvedReason := do
+  if reasonOpt.isNone then return .none
+  let r := reasonOpt[0]
+  if r.isOfKind ``drBy then resolveReasonPhrase r (phraseNodeToString r[2]) (!r[1].isNone)
+  else return .none
+
+/-! ## 2. Readable Hypothesis Naming & Leading Binder/Arrow Helpers -/
+
+def mkFreshHypName (base : String := "h") (avoid : Array Name := #[]) : MetaM Name := do
+  let lctx ← getLCtx
+  let isTaken (nm : Name) : Bool := lctx.usesUserName nm || avoid.contains nm
+  if base != "h" && !isTaken (Name.mkSimple base) then return Name.mkSimple base
+  let isTakenAt (i : Nat) : Bool := isTaken (Name.mkSimple s!"{base}{i}")
+  -- A long proof has `h1`, `h2`, ... up to its length, so search for where the numbers stop.
+  let mut low := if base == "h" then 1 else 2
+  if !isTakenAt low then return Name.mkSimple s!"{base}{low}"
+  let mut step := 1
+  while isTakenAt (low + step) do
+    low := low + step
+    step := step * 2
+  let mut high := low + step
+  while low + 1 < high do
+    let mid := (low + high) / 2
+    if isTakenAt mid then low := mid else high := mid
+  return Name.mkSimple s!"{base}{high}"
+
+private partial def shortTag? (e : Expr) : MetaM (Option String) := do
+  match e.consumeMData with
+  | .fvar fv =>
+    if let some ld := (← getLCtx).find? fv then
+      let raw := ld.userName.eraseMacroScopes.toString
+      if !raw.isEmpty && raw.length <= 3 && raw.toList.all Char.isAlphanum then return some raw
+    return none
+  | .const c _ =>
+    let raw := c.eraseMacroScopes.toString
+    if !raw.isEmpty && raw.length <= 2 && raw.toList.all Char.isAlphanum then return some raw
+    return none
+  | .app .. =>
+    if let .const c _ := e.getAppFn.consumeMData then
+      let args := e.getAppArgs
+      if (c == ``Inter.inter || c == ``Union.union) && args.size >= 4 then
+        if let (some a, some b) := (← shortTag? args[2]!, ← shortTag? args[3]!) then
+          if (a ++ b).length <= 4 then return some (a ++ b)
+    return none
+  | _ => return none
+
+/-- Derive a readable hypothesis name from a proposition (e.g. `C ⊆ A` -> `hCA`, `x ∈ A` -> `hxA`),
+avoiding collisions with local declarations and `avoid`. -/
+def mkPropHypName (prop : Expr) (fallback : String := "h")
+    (avoid : Array Name := #[]) : MetaM Name := do
+  let p := (← instantiateMVars prop).consumeMData
+  let derived? : Option String ←
+    if let .const c _ := p.getAppFn.consumeMData then
+      let args := p.getAppArgs
+      if c == ``Membership.mem && args.size >= 5 then
+        match ← shortTag? args[4]!, ← shortTag? args[3]! with
+        | some xT, some sT => pure (some s!"h{xT}{sT}")
+        | some xT, none => pure (some s!"h{xT}")
+        | _, _ => pure none
+      else if c == ``HasSubset.Subset && args.size >= 4 then
+        match ← shortTag? args[2]!, ← shortTag? args[3]! with
+        | some aT, some bT => pure (some s!"h{aT}{bT}")
+        | _, _ => pure none
+      else if c == ``Eq && args.size >= 3 then
+        match ← shortTag? args[1]!, ← shortTag? args[2]! with
+        | some aT, some bT => pure (some s!"h{aT}{bT}")
+        | _, _ => pure none
+      else if (c == ``And || c == ``Or) && args.size >= 2 then
+        match ← shortTag? args[0]!, ← shortTag? args[1]! with
+        | some pT, some qT => pure (some s!"h{pT}{qT}")
+        | _, _ => pure none
+      else pure none
+    else pure none
+  mkFreshHypName (derived?.getD fallback) avoid
+
+private def membershipElemType? (ty : Expr) : MetaM (Option Expr) := do
+  try
+    let u ← mkFreshLevelMVar
+    let elemM ← mkFreshExprMVar (some (mkSort (.succ u)))
+    let _ ← synthInstance (← mkAppM ``Membership #[elemM, ty])
+    let elemTy ← instantiateMVars elemM
+    return if elemTy.hasExprMVar then none else some elemTy
+  catch _ => return none
+
+private partial def introLeadingAmbientBinders : TacticM Unit := do
+  if (← getGoals).isEmpty then return ()
+  let g ← getMainGoal
+  let name? ← g.withContext do
+    -- Only what the goal itself says "for all" about: `A ⊆ B` unfolds to a `∀` too.
+    let tw ← whnfR (← g.getType)
+    if tw.isForall && !tw.isArrow then
+      let dom ← whnf tw.bindingDomain!
+      let isAmbient := dom.isSort || (← membershipElemType? dom).isSome ||
+        (dom.isForall && (dom.bindingBody!.isProp || dom.bindingBody!.isSort))
+      pure (if isAmbient then some tw.bindingName! else none)
+    else pure none
+  if let some nm := name? then
+    let (_, g') ← g.intro nm
+    replaceMainGoal [g']
+    recordLeanTactic s!"intro {nm}"
+    introLeadingAmbientBinders
+
+private partial def introLeadingPropArrows : TacticM Unit := do
+  if (← getGoals).isEmpty then return ()
+  let g ← getMainGoal
+  let dom? ← g.withContext do
+    let tw ← whnf (← g.getType)
+    if tw.isArrow then
+      if !(← whnf tw.bindingBody!.consumeMData).isConstOf ``False then
+        if ← isProp tw.bindingDomain! then pure (some tw.bindingDomain!) else pure none
+      else pure none
+    else pure none
+  if let some dom := dom? then
+    let hName ← g.withContext (mkPropHypName dom "h")
+    let (_, g') ← g.intro hName
+    replaceMainGoal [g']
+    recordLeanTactic s!"intro {hName}"
+    introLeadingPropArrows
+
+def introLeadingBindersAndArrows : TacticM Unit := do
+  introLeadingAmbientBinders; introLeadingPropArrows
+
+/-! ## 3. Extensionality & Splitting -/
+
+private def applyRegisteredExt (g : MVarId) : TacticM (Option (List MVarId)) := do
+  let lemmas ← g.withContext do extLemmasFor (← whnf (← g.getType))
+  for extName in lemmas do
+    let s ← saveState
+    try
+      let subgoals ← g.apply (← mkConstWithFreshMVarLevels extName)
+      recordSplitSubgoals subgoals
+      recordLeanTactic s!"apply {extName}"
+      recordImplicitDetail .split "We apply extensionality." s!"apply {extName}"
+      return some subgoals
+    catch _ => restoreState s
+  return none
+
+private def unfoldEqViaExt (g : MVarId) (targetWhnf : Expr) : TacticM (MVarId × Expr) := do
+  if targetWhnf.isAppOfArity ``Eq 3 then
+    if let some subgoals ← applyRegisteredExt g then
+      replaceMainGoal subgoals
+      let g0 ← getMainGoal
+      return (g0, ← g0.withContext (whnf (← g0.getType)))
+  return (g, targetWhnf)
+
+def splitGoalExtOrIff : TacticM Unit := do
+  introLeadingBindersAndArrows
+  withMainContext do
+    let g ← getMainGoal
+    let tgtWhnf ← whnf (← g.getType)
+    if tgtWhnf.isAppOfArity ``Eq 3 then
+      match ← applyRegisteredExt g with
+      | some subgoals => replaceMainGoal subgoals
+      | none => throwError "no registered extensionality lemma applies to '{← ppExpr tgtWhnf}'"
+    else if tgtWhnf.isAppOfArity ``Iff 2 then
+      let subgoals ← g.apply (← mkConstWithFreshMVarLevels ``Iff.intro)
+      recordLeanTactic "constructor"
+      recordImplicitDetail .split "Split biconditional into two directions." "constructor"
+      replaceMainGoal subgoals
+    else
+      throwError "cannot split goal '{← ppExpr tgtWhnf}' into mutual inclusions or directions"
+
+/-! ## 4. Introductions (`Let x ∈ A`, `Suppose P`) -/
+
+def introMemCore (xId : Ident) (setTerm : TSyntax `term) : TacticM Unit := do
+  introLeadingBindersAndArrows
+  withMainContext do
+    let g ← getMainGoal
+    let target ← g.getType
+    let (g, targetWhnf) ← unfoldEqViaExt g (← whnf target)
+    if !targetWhnf.isForall then
+      let tgtPp ← ppExpr target
+      throwError (
+        m!"cannot introduce '{xId.getId} ∈ ...': current goal '{tgtPp}' " ++
+        m!"is not a universal statement or subset inclusion"
+      )
+    if !target.isForall && !target.isAppOfArity ``Eq 3 then
+      if let some concept ← resolveOverload? target then
+        let goal ← Formula.of targetWhnf (inWords := true)
+        let unfolded : Move Formula Reason := .reduce goal { definition? := concept }
+        recordImplicitDetail .unfold (← unfolded.say).oneLine s!"dsimp [{concept.declName}]"
+    let (_, g1) ← g.intro xId.getId
+    g1.withContext do
+      let t1 ← g1.getType
+      let t1Whnf ← whnf t1
+      let (g1, t1Whnf, extraSubgoals, didSplitIff) ←
+        if t1Whnf.isAppOfArity ``Iff 2 then
+          let sgs ← g1.apply (← mkConstWithFreshMVarLevels ``Iff.intro)
+          recordImplicitDetail .split
+            "Split biconditional (↔) into forward and reverse implications." "constructor"
+          match sgs with
+          | gFwd :: rest => pure (gFwd, ← gFwd.withContext (whnf (← gFwd.getType)), rest, true)
+          | [] => pure (g1, t1Whnf, [], true)
+        else pure (g1, t1Whnf, [], false)
+      if !t1Whnf.isArrow then
+        let t1Pp ← ppExpr t1
+        throwError (
+          m!"cannot assume membership: goal after introducing '{xId.getId}' is '{t1Pp}', " ++
+          m!"not an implication"
+        )
+      let dom := t1Whnf.bindingDomain!
+      let expectedSetTy? : Option Expr ←
+        if dom.isAppOf ``Membership.mem && dom.getAppNumArgs >= 4 then
+          try some <$> inferType dom.getAppArgs[3]! catch _ => pure none
+        else pure none
+      let expectedMem ←
+        match expectedSetTy? with
+        | some setTy =>
+          let sExpr ← Tactic.elabTermEnsuringType setTerm setTy
+          let xFVar ← Term.elabTerm xId none
+          instantiateMVars (← mkAppM ``Membership.mem #[sExpr, xFVar])
+        | none =>
+          let setSrc := (setTerm.raw.reprint.getD "").trimAscii.toString
+          let memSrc := s!"{xId.getId} ∈ {setSrc}"
+          let memStx ← match Parser.runParserCategory (← getEnv) `term memSrc with
+            | .ok st => pure st | .error _ => `($xId ∈ $setTerm)
+          instantiateMVars (← Tactic.elabTermEnsuringType memStx (mkSort Level.zero))
+      if !expectedMem.hasSorry && !dom.hasSorry && !(← isDefEq dom expectedMem) then
+        let (dStr, eStr) ← withCleanLCtx do pure (← ppExprOneLine dom, ← ppExprOneLine expectedMem)
+        throwError "expected membership assumption '{dStr}', but proof wrote '{eStr}'"
+      let p1? := xId.raw.getPos? (canonicalOnly := true)
+      let p2? := setTerm.raw.getTailPos? (canonicalOnly := true)
+      if let (some p1, some p2) := (p1?, p2?) then
+        let spanInfo := SourceInfo.original "".toRawSubstring p1 "".toRawSubstring p2
+        let spanStx := Syntax.node spanInfo `term_mem_span #[]
+        Elab.pushInfoLeaf (.ofTermInfo {
+          elaborator := `Distill.mathSpan, lctx := ← getLCtx
+          expectedType? := some (mkSort Level.zero), expr := expectedMem, stx := spanStx
+        })
+      let hypName ← mkPropHypName expectedMem s!"h{xId.getId}"
+      let (_, g2) ← g1.intro hypName
+      replaceMainGoal (g2 :: extraSubgoals)
+      if didSplitIff then
+        recordLeanTactic s!"intro {xId.getId}"
+        recordLeanTactic "constructor"
+        recordLeanTactic s!"intro {hypName}"
+      else recordLeanTactic s!"intro {xId.getId} {hypName}"
+
+private def findContextHypId? (expected : Expr) : MetaM (Option FVarId) := do
+  for d in (← getLCtx).decls.toList.reverse.filterMap id do
+    if !d.isImplementationDetail then
+      if ← isDefEq d.type expected then return some d.fvarId
+      let tyW ← whnf d.type
+      if tyW.isAppOfArity ``And 2 then
+        if (← isDefEq tyW.appFn!.appArg! expected) || (← isDefEq tyW.appArg! expected) then
+          return some d.fvarId
+  return none
+
+private def formatContextAssumptions : MetaM String := withCleanLCtx do
+  let mut ps : Array String := #[]
+  for d in (← getLCtx).decls.toList.filterMap id do
+    if !d.isImplementationDetail && (← isProp d.type) then
+      let s ← ppExprOneLine d.type
+      if !ps.contains s then ps := ps.push s
+  return String.intercalate ", " ps.toList
+
+private partial def assumeOneProp (item : Syntax) (expected : Expr) :
+    TacticM (Option FVarId) := withMainContext do
+  let g ← getMainGoal
+  let tWhnf ← whnf (← g.getType)
+  let expWhnf ← whnf expected
+  let checkExisting : TacticM Bool := do
+    if let some fv ← findContextHypId? expected then
+      let key := (fv, ← ppExprOneLine expected)
+      if (← getGoalTracking).restatedFVars.contains key then
+        logWarningAt item m!"assumption '{← ppExpr expected}' was already introduced"
+      else modifyGoalTracking fun gt => { gt with restatedFVars := gt.restatedFVars.insert key }
+      return true
+    return false
+  if !tWhnf.isArrow then
+    if expWhnf.isAppOfArity ``And 2 then
+      let _ ← assumeOneProp item expWhnf.appFn!.appArg!
+      let _ ← assumeOneProp item expWhnf.appArg!
+      return none
+    if ← checkExisting then return none
+    let avail ← formatContextAssumptions
+    let expPp ← ppExpr expected
+    if avail.isEmpty then
+      throwErrorAt item (
+        m!"no matching assumption '{expPp}' in context " ++
+        m!"(no assumptions are currently in context)"
+      )
+    else
+      throwErrorAt item (
+        m!"no matching assumption '{expPp}' in context (available assumptions: {avail})"
+      )
+  let dom := tWhnf.bindingDomain!
+  if ← isDefEq dom expected then
+    let hypName ← mkPropHypName expected
+    let (fv, g') ← g.intro hypName
+    replaceMainGoal [g']
+    let key := (fv, ← ppExprOneLine expected)
+    modifyGoalTracking fun gt => { gt with restatedFVars := gt.restatedFVars.insert key }
+    recordLeanTactic s!"intro {hypName}"
+    return some fv
+  if expWhnf.isAppOfArity ``And 2 then
+    let (lhs, rhs) := (expWhnf.appFn!.appArg!, expWhnf.appArg!)
+    if ← isDefEq dom rhs then
+      let _ ← assumeOneProp item rhs; let _ ← assumeOneProp item lhs
+    else
+      let _ ← assumeOneProp item lhs; let _ ← assumeOneProp item rhs
+    return none
+  if ← checkExisting then return none
+  if !expected.hasSorry && !dom.hasSorry then
+    throwErrorAt item "expected assumption '{← ppExpr dom}', but proof wrote '{← ppExpr expected}'"
+  return none
+
+/-! ## 5. Forward Claims & Post-Close Verification -/
+
+def applyOrAssertClaim (claimType : Expr) (res : JustificationResult) : TacticM Unit := do
+  let g ← getMainGoal
+  if ← isDefEq claimType (← g.getType) then
+    g.assign res.pf
+    replaceMainGoal []
+    recordGoalClosed g
+    recordLeanTactic (match res.recordedLean with | .inl t => s!"exact {t}" | .inr tac => tac)
+  else
+    let hypName ← mkPropHypName claimType
+    let tyStr ← ppExprOneLine claimType
+    let g1 ← g.assert hypName claimType res.pf
+    let (_, g2) ← g1.intro1P
+    replaceMainGoal [g2]
+    recordLeanTactic (match res.recordedLean with
+      | .inl t => s!"have {hypName} : {tyStr} := {t}"
+      | .inr tac => s!"have {hypName} : {tyStr} := by \{ {tac} }")
+
+private def verifyPostCloseRestatement (propStx : Syntax) (reason : ResolvedReason) :
+    TacticM Unit := do
+  let term ← distillPropToTerm propStx
+  let claimType ← instantiateMVars (← Tactic.elabTermEnsuringType term (mkSort Level.zero))
+  let mvar ← mkFreshExprSyntheticOpaqueMVar claimType
+  let savedGoals ← getGoals
+  setGoals [mvar.mvarId!]
+  try
+    let _ ← proveClaimWithAudit claimType #[] reason
+    setGoals savedGoals
+  catch _ =>
+    setGoals [mvar.mvarId!]
+    try
+      let closeOne (g0 : MVarId) : TacticM Unit := do
+        let g0 ← dsimpGoalWithRegistry g0
+        let t0 ← g0.withContext (whnf (← g0.getType))
+        let mut gU ← g0.replaceTargetDefEq t0
+        if t0.isForall then
+          let (_, g1) ← gU.intro1
+          let t1 ← g1.withContext (whnf (← g1.getType))
+          if t1.isArrow then gU := (← g1.intro1).2 else gU := g1
+        setGoals [gU]
+        evalTactic (← `(tactic|
+          first | grind | assumption | rfl
+                | (left; assumption) | (right; assumption)
+                | (constructor <;> assumption)))
+      let cur ← getMainGoal
+      if (← cur.withContext (whnf (← cur.getType))).isAppOfArity ``Eq 3 then
+        match ← applyRegisteredExt cur with
+        | some sgs => for sg in sgs do closeOne sg; setGoals []
+        | none => closeOne cur
+      else closeOne cur
+      let pf ← instantiateMVars mvar
+      if pf.hasExprMVar || pf.hasSorry then throwError "unverified"
+      setGoals savedGoals
+    catch _ =>
+      setGoals savedGoals
+      throwErrorAt propStx "post-close conclusion '{← ppExpr claimType}' could not be verified"
+
+def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
+    (reason : ResolvedReason) (allowPostClose : Bool := false) : TacticM Unit := do
+  let tryVerifyInLastClosed : TacticM Bool := do
+    if !allowPostClose then return false
+    let some closedG ← (return (← getGoalTracking).lastClosedGoal?) | return false
+    let savedCoreMsgs := (← getThe Core.State).messages
+    let ok ← closedG.withContext do
+      try
+        let term ← distillPropToTerm propStx
+        let claim ← instantiateMVars (← Tactic.elabTermEnsuringType term (mkSort Level.zero))
+        if ← isDefEq claim (← closedG.getType) then return true
+        let m ← mkFreshExprSyntheticOpaqueMVar claim
+        let savedG ← getGoals; setGoals [m.mvarId!]
+        let ok ← try
+          replaceMainGoal [← dsimpGoalWithRegistry m.mvarId!]
+          evalTactic (← `(tactic|
+            first | assumption | rfl | (constructor <;> assumption) | grind (splits := 0)))
+          pure true
+        catch _ => pure false
+        setGoals savedG; return ok
+      catch _ => return false
+    modifyThe Core.State fun st => { st with messages := savedCoreMsgs }
+    return ok
+  if (← getGoals).isEmpty then
+    if allowPostClose && factStxs.isEmpty then
+      if ← tryVerifyInLastClosed then
+        logWarningAt propStx "This step restates an already-closed goal and has no effect."
+        return ()
+      verifyPostCloseRestatement propStx reason
+      return ()
+    else throwError "no goals to be solved"
+  introLeadingAmbientBinders
+  if !factStxs.isEmpty then introLeadingPropArrows
+  withMainContext do
+    let savedMsgs := (← getThe Core.State).messages
+    let (resolvedFacts, claimType) ←
+      try
+        let rf ← factStxs.mapM fun fStx => resolveCitedFact (unwrapChoice fStx)
+        let ct ← elabDistillProp propStx
+        let curMsgs := (← getThe Core.State).messages
+        if curMsgs.toList.length > savedMsgs.toList.length &&
+           curMsgs.hasErrors && factStxs.isEmpty then
+          if ← tryVerifyInLastClosed then
+            modifyThe Core.State fun st => { st with messages := savedMsgs }
+            return ()
+        pure (rf, ct)
+      catch e =>
+        if factStxs.isEmpty then
+          if ← tryVerifyInLastClosed then
+            modifyThe Core.State fun st => { st with messages := savedMsgs }
+            return ()
+        throw e
+    if allowPostClose && factStxs.isEmpty && (← matchesClosedSubgoal claimType) then return ()
+    let res ← proveClaimWithAudit claimType resolvedFacts reason
+    applyOrAssertClaim claimType res
+
+/-! ## 6. Discourse, Clauses, Local Lemmas & Indented Sections -/
+
+private def elabDiscourse (d : Syntax) : TacticM ResolvedReason := do
+  if d.isOfKind ``ddByReason then
+    resolveReasonPhrase d[2] (phraseNodeToString d[2]) (!d[1].isNone)
+  else if d.isOfKind ``ddToShow then
+    if !(← getGoals).isEmpty then
+      let g ← getMainGoal
+      let tgtWhnf ← g.withContext (whnf (← g.getType))
+      if tgtWhnf.isAppOfArity ``Eq 3 || tgtWhnf.isAppOfArity ``Iff 2 then
+        let shouldSplit ← try
+          pure !(← g.withContext (isDefEq tgtWhnf (← elabDistillProp d[2])))
+        catch _ => pure true
+        if shouldSplit then try splitGoalExtOrIff catch _ => pure ()
+    return .none
+  else if d.isOfKind ``ddCaseHeader then
+    let hdr := d[0]
+    let isDir := hdr.isOfKind ``dchIffDir || hdr.isOfKind ``dchDir || hdr.isOfKind ``dchConverse
+    if isDir && !(← getGoals).isEmpty then
+      let tgtWhnf ← (← getMainGoal).withContext (whnf (← (← getMainGoal).getType))
+      if tgtWhnf.isAppOfArity ``Iff 2 || tgtWhnf.isAppOfArity ``Eq 3 then
+        try splitGoalExtOrIff catch _ => pure ()
+    return .none
+  else return .none
+
+/-- What the parentheses after a clause add: a reason, more facts, and further clauses. -/
+def inspectParens (parens : Array Syntax) (baseReason : ResolvedReason) :
+    TacticM (ResolvedReason × Array Syntax × Array Syntax) := do
+  let mut effReason := baseReason
+  let mut extraFacts : Array Syntax := #[]
+  let mut followUps : Array Syntax := #[]
+  for p in parens do
+    if p.isOfKind ``dparenReason then
+      match ← resolveReasonOpt (Syntax.node .none `null #[p[1]]) with
+      | .none => pure () | r => effReason := r
+    else if p.isOfKind ``dparenWhich && p.getNumArgs >= 3 then
+      let body := p[2]
+      if body.getNumArgs >= 3 then
+        let last := body[body.getNumArgs - 1]
+        if last.isOfKind ``dflSingle || last.isOfKind ``dflCons || last.isOfKind choiceKind then
+          extraFacts := extraFacts ++ extractFactList last
+      else if body.getNumArgs == 2 && body[1].getNumArgs >= 1 then
+        match ← resolveReasonOpt body[1] with | .none => pure () | r => effReason := r
+    else if p.isOfKind ``dparenLink then followUps := followUps.push p[3]
+    else if p.isOfKind ``dparenClause then followUps := followUps.push p[1]
+  return (effReason, extraFacts, followUps)
+
+/-! ### What each move does -/
+
+/-- A claim, with the facts and the reason that the sentence gives for it. -/
+private def claimWithReason (facts : Array Syntax) (claim : Syntax) (reason : SaidReason)
+    (prefixReason : ResolvedReason) : TacticM Unit := do
+  let base ← match reason.given? with
+    | some given => match ← resolveReasonOpt (mkNullNode #[given]) with
+      | .none => pure prefixReason
+      | r => pure r
+    | none => pure prefixReason
+  let (reason, extraFacts, followUps) ← inspectParens reason.notes base
+  elabForwardStep (facts ++ extraFacts) claim reason (allowPostClose := true)
+  followUps.forM elabClause
+
+/-- A claim without any words that lead to it: "x ∈ A by the definition of intersection". -/
+@[distill_clause dscBareClaim]
+def elabBareClaim : ClauseElab := fun c prefixReason =>
+  claimWithReason #[] c[1] { given? := c[3][0]?, notes := c[4].getArgs } prefixReason
+
+@[distill_clause Move.claim]
+def elabClaim : ClauseElab := onMove fun _ move prefixReason => do
+  let .claim #[claim] facts reason _ _ := move | throwUnsupportedSyntax
+  claimWithReason facts claim reason prefixReason
+
+private def introduceObject (xId : Ident) (type? : Option Syntax) : TacticM Unit := do
+  withMainContext do
+    let g ← getMainGoal
+    let (g, targetWhnf) ← unfoldEqViaExt g (← whnf (← g.getType))
+    if !targetWhnf.isForall then
+      let tgtPp ← ppExpr targetWhnf
+      throwError m!"cannot introduce '{xId.getId}': goal '{tgtPp}' is not universally quantified"
+    if let some type := type? then
+      let expectedTy ← Tactic.elabTerm type none
+      if !(← isDefEq targetWhnf.bindingDomain! expectedTy) then
+        let domPp ← ppExpr targetWhnf.bindingDomain!
+        throwError m!"expected type '{domPp}', got '{← ppExpr expectedTy}'"
+    let (_, g') ← g.intro xId.getId
+    replaceMainGoal [g']; recordLeanTactic s!"intro {xId.getId}" 
+
+private def introduceFact (propStx : Syntax) : TacticM Unit := do
+  introLeadingAmbientBinders
+  let termStx ← distillPropToTerm propStx
+  let expected ← elabDistillProp propStx
+  let introducedFv? ← assumeOneProp termStx.raw expected
+  let propInner := unwrapChoice propStx
+  if propInner.isOfKind ``dpExists then
+    let xId : Ident := ⟨propInner[4]⟩
+    let gNow ← getMainGoal
+    let unpackFVar (fv : FVarId) : TacticM Bool := do
+      let isEx ← gNow.withContext do
+        let dWhnf ← whnf (← fv.getDecl).type
+        pure (dWhnf.isAppOf ``Exists && (← isDefEq dWhnf (← whnf expected)))
+      if !isEx then return false
+      let d ← gNow.withContext fv.getDecl
+      let hNm ← gNow.withContext (mkFreshHypName s!"h{xId.getId}")
+      let subgoals ← gNow.cases fv #[{ explicit := true, varNames := [xId.getId, hNm] }]
+      replaceMainGoal (subgoals.toList.map (·.mvarId))
+      recordLeanTactic s!"have ⟨{xId.getId}, {hNm}⟩ := {d.userName}"
+      let msg := say "Unpack existential witness {x} from assumption."
+        [("x", mathPhrase (toString xId.getId))]
+      recordImplicitDetail .unpack msg s!"have ⟨{xId.getId}, {hNm}⟩ := {d.userName}"
+      return true
+    if !(← match introducedFv? with | some fv => unpackFVar fv | none => pure false) then
+      for d in (← gNow.withContext getLCtx).decls.toList.reverse.filterMap id do
+        if !d.isImplementationDetail && (← unpackFVar d.fvarId) then break
+
+@[distill_clause Move.introduce]
+def elabIntroduce : ClauseElab := onMove fun _ move _ => do
+  let .introduce items := move | throwUnsupportedSyntax
+  for item in items do
+    match item with
+    | .object x type? => introduceObject ⟨x⟩ type?
+    | .member fact =>
+      let `($x:ident ∈ $set) := fact | throwUnsupportedSyntax
+      introMemCore x set
+    | .fact fact => introduceFact fact
+
+@[distill_clause Move.reduce]
+def elabReduce : ClauseElab := onMove fun ref move prefixReason => do
+  let .reduce goalStx reason := move | throwUnsupportedSyntax
+  let (effReason, extraFacts, followUps) ← inspectParens reason.notes prefixReason
+  withMainContext do
+    let newGoalType ← elabDistillProp goalStx
+    let newGoalWhnf ← whnf newGoalType
+    let resolvedExtra ← extraFacts.mapM resolveCitedFact
+    let g ← getMainGoal
+    let target ← g.getType
+    let targetWhnf ← whnf target
+    let mut splitDirectly := false
+    let isSplitTarget := targetWhnf.isAppOfArity ``Eq 3 || targetWhnf.isAppOfArity ``Iff 2
+    if newGoalWhnf.isAppOfArity ``And 2 && isSplitTarget then
+      let (pTy, qTy) := (newGoalWhnf.appFn!.appArg!, newGoalWhnf.appArg!)
+      let savedExt ← saveState
+      let sgs? ←
+        if targetWhnf.isAppOfArity ``Eq 3 then applyRegisteredExt g
+        else try
+          let sgs ← g.apply (← mkConstWithFreshMVarLevels ``Iff.intro)
+          recordSplitSubgoals sgs; recordLeanTactic "constructor"; pure (some sgs)
+        catch _ => pure none
+      match sgs? with
+      | some [g1, g2] =>
+        let ok1 ← g1.withContext (isDefEq (← g1.getType) pTy)
+        let ok2 ← g2.withContext (isDefEq (← g2.getType) qTy)
+        if ok1 && ok2 then
+          replaceMainGoal [← g1.replaceTargetDefEq pTy, ← g2.replaceTargetDefEq qTy]
+          splitDirectly := true
+        else restoreState savedExt
+      | _ => restoreState savedExt
+    if !splitDirectly then
+      let goalId ←
+        if ← isDefEq target newGoalType then g.replaceTargetDefEq newGoalType
+        else
+          let hName ← mkFreshHypName "h"
+          let implTy := mkForall hName .default newGoalType target
+          let implMVar ← mkFreshExprSyntheticOpaqueMVar implTy
+          let (hFVar, bodyMVar) ← implMVar.mvarId!.intro1P
+          let savedG ← getGoals; setGoals [bodyMVar]
+          let recProof ← try
+            let rp ← bodyMVar.withContext do
+              let hFact : ResolvedFact := {
+                stx := ref, prop := newGoalType, pf := mkFVar hFVar, fvarIds := #[hFVar]
+              }
+              let res ← proveClaimWithAudit target (#[hFact] ++ resolvedExtra) effReason
+              bodyMVar.assign res.pf; pure res.recordedLean
+            setGoals savedG; pure rp
+          catch e => setGoals savedG; throw e
+          let pf ← instantiateMVars implMVar
+          let ngStr ← ppExprOneLine newGoalType
+          let newGoal ← mkFreshExprSyntheticOpaqueMVar newGoalType
+          g.assign (mkApp pf newGoal)
+          recordLeanTactic (match recProof with
+            | .inl t => s!"suffices {hName} : {ngStr} by exact ({t})"
+            | .inr tac => s!"suffices {hName} : {ngStr} by \{ {tac} }")
+          pure newGoal.mvarId!
+      if newGoalType.isAppOfArity ``And 2 then
+        let sgs ← goalId.apply (← mkConstWithFreshMVarLevels ``And.intro)
+        recordSplitSubgoals sgs; replaceMainGoal sgs; recordLeanTactic "constructor"
+      else replaceMainGoal [goalId]
+  followUps.forM elabClause
+
+/-- Name the goal, moving to it if it is not the first. -/
+@[distill_clause Move.prove]
+def elabProve : ClauseElab := onMove fun c move _ => do
+  let .prove goalStx _ := move | throwUnsupportedSyntax
+  withMainContext do
+    let pTy ← elabDistillProp goalStx
+    let goals ← getGoals
+    if goals.isEmpty then
+      logWarningAt c "All goals are already closed."
+      return ()
+    let mut matched := false
+    for i in [:goals.length] do
+      if ← goals[i]!.withContext (isDefEq (← goals[i]!.getType) pTy) then
+        setGoals (goals[i]! :: (goals.take i ++ goals.drop (i + 1)))
+        matched := true
+        break
+    if !matched then
+      let pStr ← goals[0]!.withContext (ppExprOneLine pTy)
+      if goals.length == 1 then
+        let gStr ← goals[0]!.withContext (ppExprOneLine (← goals[0]!.getType))
+        throwErrorAt c m!"The current goal is {gStr}, not {pStr}."
+      else
+        throwErrorAt c m!"No open goal matches {pStr}."
+
+@[distill_clause Move.split]
+def elabSplit : ClauseElab := onMove fun c move _ => do
+  let .split _ into _ := move | throwUnsupportedSyntax
+  introLeadingBindersAndArrows
+  withMainContext do
+    let g ← getMainGoal
+    let tgtWhnf ← whnf (← g.getType)
+    if into == .directions &&
+       !(tgtWhnf.isAppOfArity ``Eq 3 || tgtWhnf.isAppOfArity ``Iff 2) then
+      let tgtPp ← ppExpr tgtWhnf
+      throwErrorAt c (
+        m!"'both directions' requires an '↔' or equality goal, not '{tgtPp}' " ++
+        m!"(use 'We prove both parts.' for a conjunction)"
+      )
+    if tgtWhnf.isAppOfArity ``Eq 3 || tgtWhnf.isAppOfArity ``Iff 2 then splitGoalExtOrIff
+    else if tgtWhnf.isAppOfArity ``And 2 then
+      replaceMainGoal (← g.apply (← mkConstWithFreshMVarLevels ``And.intro))
+      recordLeanTactic "constructor"
+    else throwError "cannot split goal '{← ppExpr tgtWhnf}'"
+
+@[distill_clause Move.apply]
+def elabApply : ClauseElab := onMove fun c move prefixReason => do
+  let .apply objects claim reason := move | throwUnsupportedSyntax
+  let (effReason, extraFacts, followUps) ← inspectParens reason.notes prefixReason
+  withMainContext do
+    let _ ← syncGoalTrackingDecl
+    let lctx ← getLCtx
+    let mut lemFv? : Option FVarId :=
+      (← getGoalTracking).localLemmas.reverse.find? (lctx.find? · |>.isSome)
+    if lemFv?.isNone then
+      for d in lctx.decls.toList.reverse.filterMap id do
+        if !d.isImplementationDetail && (← isProp d.type) && (← whnf d.type).isForall then
+          lemFv? := some d.fvarId; break
+    let some lemFv := lemFv? | throwErrorAt c "no local lemma in scope to apply"
+    let mut instExpr := mkFVar lemFv
+    for aStx in objects do instExpr := mkApp instExpr (← Tactic.elabTerm aStx none)
+    let instTy ← instantiateMVars (← inferType instExpr)
+    let claimType ← elabDistillProp claim
+    let extraResolved ← extraFacts.mapM resolveCitedFact
+    let lemFact : ResolvedFact := {
+      stx := c, prop := instTy, pf := instExpr, fvarIds := #[lemFv]
+    }
+    let res ← proveClaimWithAudit claimType (#[lemFact] ++ extraResolved) effReason
+    applyOrAssertClaim claimType res
+  followUps.forM elabClause
+
+@[distill_clause Move.done]
+def elabDone : ClauseElab := fun c _ => do
+  if (← getGoals).isEmpty then
+    logWarningAt c "This step has no effect because the goal is already closed."
+  else
+    let saved ← saveState
+    try evalTactic (← `(tactic| assumption)); recordLeanTactic "assumption"
+    catch _ => restoreState saved; evalTactic (← `(tactic| rfl)); recordLeanTactic "rfl"
+
+@[distill_clause Move.omit]
+def elabOmit : ClauseElab := fun c _ => do
+  logWarningAt c "This proof is omitted."
+  evalTactic (← `(tactic| sorry)); recordLeanTactic "sorry"
+
+private def runLinkedPairs (linkedPairs : Array Syntax) (prevGoal? : Option MVarId)
+    (prevGoalCount : Nat) : TacticM Unit := do
+  let mut lastGoal? := prevGoal?
+  let mut lastCount := prevGoalCount
+  for pair in linkedPairs do
+    if pair.getNumArgs >= 2 then
+      let sub := pair[1]
+      let curGoals ← getGoals
+      if curGoals.length < lastCount then
+        let closedG? := (← (return (← getGoalTracking).lastClosedGoal?)) <|> lastGoal?
+        if let (some closedG, some propStx) := (closedG?, claimOf? (← getEnv) sub) then
+          let ok ← closedG.withContext do
+            try
+              let term ← distillPropToTerm propStx
+              let claim ← instantiateMVars (← Tactic.elabTermEnsuringType term (mkSort Level.zero))
+              isDefEq claim (← closedG.getType)
+            catch _ => pure false
+          if ok then continue
+      lastGoal? := curGoals.head?; lastCount := curGoals.length
+      elabClause sub .none
+
+private def tryElabLocalLemma (mainClause : Syntax) (linkedPairs : Array Syntax)
+    (reason : ResolvedReason) : TacticM Bool := do
+  if linkedPairs.isEmpty || linkedPairs[0]!.getNumArgs < 2 ||
+     !linkedPairs[0]![0].isOfKind ``dlColon then
+    return false
+  let some propStx := claimOf? (← getEnv) mainClause | return false
+  if (← getGoals).isEmpty then return false
+  let savedOuter ← saveState
+  let claimType ← elabDistillProp propStx
+  let outerGoals ← getGoals
+  let gOuter ← getMainGoal
+  let lemMVar ← gOuter.withContext (mkFreshExprSyntheticOpaqueMVar claimType)
+  setGoals [lemMVar.mvarId!]
+  let prevSuppress := (← getGoalTracking).suppressTacticRecording
+  modifyGoalTracking fun gt => { gt with suppressTacticRecording := true }
+  try
+    let autoVars : Array Name :=
+      if propStx.isOfKind ``dpForEveryTyped then (extractVarList propStx[4]).map (·.getId)
+      else if propStx.isOfKind ``dpForEvery then (extractVarList propStx[2]).map (·.getId)
+      else #[]
+    if !autoVars.isEmpty then
+      let (_, g1) ← (← getMainGoal).introNP autoVars.size
+      replaceMainGoal [g1]
+    elabClause linkedPairs[0]![1] reason
+    runLinkedPairs (linkedPairs.extract 1 linkedPairs.size) (some lemMVar.mvarId!) 1
+    if !(← getGoals).isEmpty then throwError "local lemma proof left open subgoals"
+    let pf ← instantiateMVars lemMVar
+    if pf.hasExprMVar || pf.hasSorry then throwError "local lemma proof is incomplete"
+    setGoals outerGoals
+    let g ← getMainGoal
+    let hypName ← g.withContext (mkFreshHypName "hlem")
+    let tyStr ← g.withContext (ppExprOneLine claimType)
+    let g1 ← g.assert hypName claimType pf
+    let (lemFv, g2) ← g1.intro1P
+    replaceMainGoal [g2]; recordLocalLemma lemFv
+    modifyGoalTracking fun gt => { gt with suppressTacticRecording := prevSuppress }
+    let pfStr ← g.withContext (formatCleanProofTerm pf)
+    recordLeanTactic s!"have {hypName} : {tyStr} := {pfStr}"
+    let rawSub := (linkedPairs[0]![1].reprint.getD "").trimAscii.toString
+    if !rawSub.isEmpty then
+      let claim ← g.withContext do (← Formula.of claimType).phrase
+      recordImplicitDetail .lemma (say "Prove the helper claim {claim}." [("claim", claim.oneLine)])
+        s!"have {hypName} : {tyStr} := {pfStr}" (depth := 0)
+      for pair in linkedPairs do
+        if pair.getNumArgs >= 2 then
+          let subStr := (pair[1].reprint.getD "").trimAscii.toString
+          if !subStr.isEmpty then
+            let said := { text := markFormulas (← getEnv) (← getFileMap).source pair[1], source := subStr }
+            recordImplicitDetail .substep (said ++ ".") s!"-- {subStr}" (depth := 1)
+    return true
+  catch e => restoreState savedOuter; throw e
+
+/-! ## 7. Error Recovery & Framed Proof-Step Entrypoints -/
+
+private def isCleanExpr (e : Expr) : MetaM Bool := do
+  let e ← instantiateMVars e
+  return !e.hasSorry && !e.hasExprMVar && !e.getUsedConstants.contains ``sorryAx
+
+private partial def admitHypInRecovery (ty : Expr) (baseName : String := "hadm")
+    (splitAnd : Bool := false) : TacticM Unit := do
+  if (← getGoals).isEmpty then return ()
+  let g ← getMainGoal
+  if !(← g.withContext (isCleanExpr ty)) then return ()
+  let tyW ← g.withContext (whnf ty)
+  if splitAnd && tyW.isAppOfArity ``And 2 then
+    admitHypInRecovery tyW.appFn!.appArg! baseName true
+    admitHypInRecovery tyW.appArg! baseName true
+    return ()
+  let hypName ← g.withContext (mkFreshHypName baseName)
+  let tyStr ← g.withContext (ppExprOneLine ty)
+  let g1 ← g.assert hypName ty (← g.withContext (mkSorry ty true))
+  let (fv, g2) ← g1.intro1P
+  let stepNum := (← getGoalTracking).currentStepIdx
+  modifyGoalTracking fun gt => { gt with admittedFVars := gt.admittedFVars.insert fv stepNum }
+  replaceMainGoal [g2]
+  recordLeanTactic s!"have {hypName} : {tyStr} := by sorry -- admitted after error"
+
+private def admitIntroVarInRecovery (xId : Ident) (setTerm? : Option (TSyntax `term))
+    (tyStx? : Option Syntax) : TacticM Unit := do
+  if (← getGoals).isEmpty then return ()
+  let g ← getMainGoal
+  if !(← g.withContext do return (← getLCtx).findFromUserName? xId.getId |>.isSome) then
+    let varTy? : Option Expr ← g.withContext do
+      if let some st := setTerm? then
+        try
+          let stTy ← whnf (← inferType (← Tactic.elabTerm st none))
+          if let some elemTy ← membershipElemType? stTy then return some elemTy
+        catch _ => pure ()
+      if let some ts := tyStx? then
+        try return some (← Tactic.elabTerm ts none) catch _ => pure ()
+      for d in (← getLCtx).decls.toList.reverse.filterMap id do
+        if !d.isImplementationDetail then
+          let dt ← whnf d.type
+          if let some elemTy ← membershipElemType? dt then return some elemTy
+          if dt.isSort then return some (mkFVar d.fvarId)
+      return none
+    if let some varTy := varTy? then
+      let tyStr ← g.withContext (ppExprOneLine varTy)
+      let g1 ← g.assert xId.getId varTy (← g.withContext (mkSorry varTy true))
+      let (fv, g2) ← g1.intro1P
+      let stepNum := (← getGoalTracking).currentStepIdx
+      modifyGoalTracking fun gt => { gt with admittedFVars := gt.admittedFVars.insert fv stepNum }
+      replaceMainGoal [g2]
+      recordLeanTactic s!"have {xId.getId} : {tyStr} := by sorry -- admitted after error"
+  if let some st := setTerm? then
+    let memTerm ← `($xId ∈ $st)
+    let memTy ← (← getMainGoal).withContext do
+      Tactic.elabTermEnsuringType memTerm (mkSort Level.zero)
+    admitHypInRecovery memTy s!"h{xId.getId}"
+
+private def recoverAfterSentenceError (body : Syntax) : TacticM Unit := do
+  if (← getGoals).isEmpty then return ()
+  let saved ← saveState
+  let msgsBefore := (← getThe Core.State).messages.toList.length
+  try
+    let clause := mainClause body
+    let env ← getEnv
+    if let some propStx := claimOf? env clause then
+      let claimType ← elabDistillProp propStx
+      if (← getThe Core.State).messages.toList.length > msgsBefore then
+        restoreState saved
+        return ()
+      if !(← (← getMainGoal).withContext (isCleanExpr claimType)) then restoreState saved; return ()
+      let g ← getMainGoal
+      let target ← g.withContext g.getType
+      if ← g.withContext (isDefEq claimType target) then
+        g.assign (← g.withContext (mkSorry target true))
+        setGoals (← getGoals).tail!
+        recordLeanTactic "sorry -- admitted after error"
+      else admitHypInRecovery claimType
+      return ()
+    let some (.introduce items) := readMove? env (clauseOf env clause) | return ()
+    for item in items do
+      match item with
+      | .member fact =>
+        if let `($x:ident ∈ $set) := fact then admitIntroVarInRecovery x (some set) none
+      | .object x type? => admitIntroVarInRecovery ⟨x⟩ none type?
+      | .fact fact =>
+        introLeadingAmbientBinders
+        admitHypInRecovery (← elabDistillProp fact) "hadm" (splitAnd := true)
+  catch _ => restoreState saved
+
+/-- Report an error in one step and remember it, so the enclosing block does not also warn that
+it is unfinished. -/
+def logStepErrorAt (ref : Syntax) (msg : MessageData) : TacticM Unit := do
+  logErrorAt ref msg
+  modifyGoalTracking fun gt => { gt with stepErrors := gt.stepErrors + 1 }
+
+private def elabSentBody (body : Syntax) : TacticM Unit := do
+  let b := unwrapChoice body (some ``dsbPrefixed)
+  if b.isOfKind ``dsbError then
+    logStepErrorAt b
+      (if b.getNumArgs >= 1 then b[0].isStrLit?.getD "parse error" else "parse error")
+    return ()
+  let (mainClause, linkedPairs, reason) ←
+    if b.isOfKind ``dsbPrefixed then
+      let mut r : ResolvedReason := .none
+      for d in b[0].getArgs do
+        let dr ← elabDiscourse d
+        if !(dr matches .none) then r := dr
+      pure (b[1], b[2].getArgs, r)
+    else if b.isOfKind ``dsbPlain then pure (b[0], b[1].getArgs, .none)
+    else return ()
+  if ← tryElabLocalLemma mainClause linkedPairs reason then return ()
+  let beforeGoals ← getGoals
+  elabClause mainClause reason
+  runLinkedPairs linkedPairs beforeGoals.head? beforeGoals.length
+
+private def startsWithAssumption (env : Environment) (body : Syntax) : Bool :=
+  readMove? env (clauseOf env (mainClause body)) matches some (.introduce #[.fact _])
+
+private def elabSentWithRecovery (refStx body : Syntax) : TacticM Unit := do
+  if ← syncGoalTrackingDecl then
+    introLeadingAmbientBinders
+    if !startsWithAssumption (← getEnv) body then introLeadingPropArrows
+  modifyGoalTracking fun gt => { gt with currentStepIdx := gt.currentStepIdx + 1 }
+  let saved ← saveState
+  -- Each sentence has its own time limit, so a long proof is not cut off part way.
+  try withCurrHeartbeats (withRef refStx (elabSentBody body))
+  catch e =>
+    let msg := e.toMessageData
+    restoreState saved
+    logStepErrorAt refStx msg
+    recoverAfterSentenceError body
+
+
+
+/-- Format remaining unsolved goals in plain English without leaking internal goal tags. -/
+def formatRemainingGoals (prefixMsg : String) (remGoals : List MVarId) : MetaM MessageData := do
+  let parts ← remGoals.mapM fun rem => rem.withContext do ppExprOneLine (← rem.getType)
+  match parts with
+  | [remStr] => return m!"{prefixMsg}: the goal {remStr} remains."
+  | _ => return m!"{prefixMsg}: {parts.length} goals remain ({String.intercalate ", " parts})."
+
+/-- Admit every open goal of an unfinished block. A block that contains a failed step already
+reports that error; otherwise warn at `ref`. The `sorry` keeps the declaration from ever being
+reported as verified. -/
+def admitUnfinishedGoals (ref : Syntax) (prefixMsg : String) (errorsBefore : Nat) :
+    TacticM Unit := do
+  let remGoals ← getGoals
+  if (← getGoalTracking).stepErrors == errorsBefore then
+    logWarningAt ref (← formatRemainingGoals prefixMsg remGoals)
+  for rem in remGoals do rem.admit
+  setGoals []
+
+/-- A proof of `P ∧ Q` from hypotheses that say `P` and `Q`, with the names of the hypotheses as an
+anonymous constructor and what each of them says. -/
+private partial def fromParts? (claim : Expr) : MetaM (Option (Expr × String × Array Expr)) := do
+  let claim := (← instantiateMVars claim).consumeMData
+  let_expr And p q := claim | return none
+  let some (hp, pName, ps) ← part? p | return none
+  let some (hq, qName, qs) ← part? q | return none
+  return some (mkApp4 (mkConst ``And.intro) p q hp hq, s!"⟨{pName}, {qName}⟩", ps ++ qs)
+where
+  part? (p : Expr) : MetaM (Option (Expr × String × Array Expr)) := do
+    for decl in (← getLCtx).decls.toList.reverse.filterMap id do
+      if decl.isImplementationDetail then continue
+      if ← withReducibleAndInstances (isDefEq decl.type p) then
+        return some (mkFVar decl.fvarId, toString decl.userName.eraseMacroScopes, #[p])
+    fromParts? p
+
+/-- To show `P and Q` it is enough to show each of them, without repeating both at the end. When the
+steps of a block did that, finish it, and record how. -/
+private def finishFromParts (headerRef : Syntax) : TacticM Unit := do
+  let [g] ← getGoals | return ()
+  g.withContext do
+    let some (pf, term, parts) ← fromParts? (← g.getType) | return ()
+    let shown ← parts.mapM fun part => do (← Formula.of part).asClaim
+    g.assign pf
+    setGoals []
+    let summary := say "This was shown one part at a time: {parts}." [("parts", listPhrases shown.toList)]
+    withRef headerRef do
+      recordLeanTactic s!"exact {term}" (afterChildren := true)
+      recordImplicitDetail .detail summary s!"exact {term}"
+
+/-- Run a step of a block. If a Lean tactic fails, report it there and go on with the next step, as
+after an English sentence that fails. -/
+private def evalStep (step : Syntax) : TacticM Unit := do
+  let goals ← getGoals
+  let saved ← saveState
+  -- `try` in `TacticM` would also undo the errors that the tactic has reported.
+  let failure? : Option Exception ← fun ctx state => do
+    try evalTactic step ctx state; return none catch e => return some e
+  let some failure := failure? | return ()
+  match failure with
+  | .internal id _ =>
+    unless isAbortExceptionId id do throw failure
+    setGoals goals
+    modifyGoalTracking fun gt => { gt with stepErrors := gt.stepErrors + 1 }
+  | .error .. =>
+    restoreState saved
+    logStepErrorAt step failure.toMessageData
+
+/-- Run the steps of an indented block, returning whether they closed its goal. -/
+def runBlockOrAdmit (headerRef : Syntax) (prefixMsg : String) (childTacs : Array Syntax) :
+    TacticM Bool := do
+  let errorsBefore := (← getGoalTracking).stepErrors
+  for child in childTacs do evalStep child
+  finishFromParts headerRef
+  if (← getGoals).isEmpty then return true
+  for _ in ← getGoals do
+    withRef headerRef (recordLeanTactic "sorry" (afterChildren := true))
+  admitUnfinishedGoals headerRef prefixMsg errorsBefore
+  return false
+
+/-- Elaborate an indented goal section (`We show that P.` followed by indented child steps),
+either focusing a matching open goal or asserting `have h : P := by ...`. -/
+def elabIndentedSection (headerRef propStx : Syntax) (childTacs : Array Syntax) :
+    TacticM Unit := do
+  if ← syncGoalTrackingDecl then introLeadingBindersAndArrows
+  let pTy ← (← getMainGoal).withContext (elabDistillProp propStx)
+  let goals ← getGoals
+  let mut matchIdx? : Option Nat := none
+  -- What says the same as a goal only after unfolding definitions is another claim: from
+  -- `x ∈ A and x ∈ B` the author still concludes `x ∈ A ∩ B`.
+  for i in [:goals.length] do
+    if ← goals[i]!.withContext <| withReducibleAndInstances <|
+        isDefEq (← goals[i]!.getType) pTy then matchIdx? := some i; break
+  let runBlock := runBlockOrAdmit headerRef "This section does not finish" childTacs
+  match matchIdx? with
+  | some idx =>
+    let focused := goals[idx]!
+    let rest := goals.take idx ++ goals.drop (idx + 1)
+    setGoals [focused]
+    if ← runBlock then recordGoalClosed focused
+    setGoals rest
+    withRef headerRef (recordSectionWrapper .cdot)
+  | none =>
+    if goals.isEmpty then
+      logWarningAt headerRef "This section has no effect because all goals are already closed."
+      return ()
+    let gOuter ← getMainGoal
+    let subMVar ← gOuter.withContext (mkFreshExprSyntheticOpaqueMVar pTy)
+    setGoals [subMVar.mvarId!]
+    let _ ← runBlock
+    let pf ← instantiateMVars subMVar
+    setGoals goals
+    let hypName ← gOuter.withContext (mkPropHypName pTy "h")
+    let pStr ← gOuter.withContext (ppExprOneLine pTy)
+    let g1 ← gOuter.assert hypName pTy pf
+    let (_, g2) ← g1.intro1P
+    replaceMainGoal [g2]
+    withRef headerRef (recordSectionWrapper (.haveDecl (toString hypName) pStr))
+
+@[tactic dtRemark] def elabDtRemark : Tactic := fun stx => do
+  let raw := (stx.reprint.getD "").trimAscii.toString
+  if !raw.isEmpty then recordLeanTactic s!"-- {raw}"
+
+/-- Trailing check appended to English proof blocks, so an unfinished (or empty) proof warns in
+English on its last step instead of leaking `unsolved goals` onto the theorem header. -/
+@[tactic dtEndOfProofCheck] def elabDtEndOfProofCheck : Tactic := fun stx => do
+  if (← getGoals).isEmpty then return ()
+  let _ ← syncGoalTrackingDecl
+  admitUnfinishedGoals stx "This proof does not finish" (errorsBefore := 0)
+
+@[distill_indented_section Move.prove]
+def elabSectionHeaderBlock : IndentedBlockElab := fun headerSent childTacs => do
+  let some goal := readHeader? (← getEnv) headerSent (fun
+    | .prove goal _ => some goal
+    | _ => none) | return ()
+  elabIndentedSection headerSent goal childTacs
+
+/-- Steps that are indented under a sentence that has no use for them: report the first one, and
+carry on as if they were not indented. -/
+private def elabStrayIndent (headerSent : Syntax) (childTacs : Array Syntax) (message : String) :
+    TacticM Unit := do
+  withTacticInfoContext headerSent (elabSentWithRecovery headerSent headerSent[0])
+  if let some first := childTacs[0]? then logStepErrorAt first message
+  for child in childTacs do evalTactic child
+
+/-- `We have that P.` with an indented proof. The steps say why it holds, so the sentence does not. -/
+@[distill_indented_section Move.claim, distill_indented_section dscBareClaim]
+def elabClaimSection : IndentedBlockElab := fun headerSent childTacs => do
+  let env ← getEnv
+  let body := unwrapChoice headerSent[0] (some ``dsbPrefixed)
+  let isPrefixed := body.isOfKind ``dsbPrefixed
+  let clause := clauseOf env (mainClause body)
+  let some claim := claimOf? env clause | throwErrorAt headerSent "unsupported Distill proof clause"
+  let hasReason := match readMove? env clause with
+    | some (.claim _ facts reason _ _) => !facts.isEmpty || reason.given?.isSome || !reason.notes.isEmpty
+    | _ => clause.isOfKind ``dscBareClaim && (clause[3].getNumArgs > 0 || clause[4].getNumArgs > 0)
+  let hasReason := hasReason ||
+    (isPrefixed && body[0].getArgs.any fun d => (unwrapChoice d).isOfKind ``ddByReason)
+  let goesOn := if isPrefixed then body[2].getNumArgs > 0 else body[1].getNumArgs > 0
+  if hasReason || goesOn then
+    elabStrayIndent headerSent childTacs <| "This line is indented as if it proved the step above, " ++
+      "which already says why it holds. Align it with the other steps, or leave out the reason above."
+  else elabIndentedSection headerSent claim childTacs
+
+private def runSectionHandler (headerSent : Syntax) (handler : IndentedBlockElab)
+    (childTacs : Array Syntax) : TacticM Unit := do
+  let saved ← saveState
+  try withTacticInfoContext headerSent (handler headerSent childTacs)
+  catch e => restoreState saved; logStepErrorAt headerSent e.toMessageData
+
+/-- Tactic elaborator for a single English sentence (or any registered indented section). -/
+@[tactic dtSentence] def elabDtSentence : Tactic := fun stx => do
+  if stx.getNumArgs == 2 && stx[0].isOfKind ``dsSentence then
+    let headerSent := stx[0]
+    let childTacs := stx[1].getArgs
+    if let some (_, handler) := findIndentedSectionHandler? (← getEnv) headerSent[0] then
+      runSectionHandler headerSent handler childTacs
+      return ()
+    elabStrayIndent headerSent childTacs
+      "This line is indented as if it were part of the step above. Align it with the other steps."
+    return ()
+  let sent := stx[0]
+  let body := if sent.isOfKind ``dsSentence then sent[0] else sent
+  -- A block header with nothing under it yet (`Case P holds.`) is an unfinished block, unless the
+  -- sentence also means something on its own: `We show that P.` names the goal.
+  let env ← getEnv
+  if let some (key, handler) := findIndentedSectionHandler? env body then
+    if (distillClauseAttr.getValues env key).isEmpty then
+      runSectionHandler sent handler #[]
+      return ()
+  elabSentWithRecovery stx body
+
+@[tactic dtUnparseableLine] def elabDtUnparseableLine : Tactic := fun stx => do
+  elabSentWithRecovery stx stx[0]
+
+end Distill.English

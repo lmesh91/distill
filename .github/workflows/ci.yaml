@@ -62,6 +62,22 @@ jobs:
       - name: Build app
         run: npm run build
 
+      - name: Install Playwright for frontend parity tests
+        run: |
+          python3 -m pip install --quiet --only-binary :all: --require-hashes -r scripts/requirements-browser-tests.txt
+          python3 -m playwright install --with-deps chromium
+
+      - name: Run frontend parity & visual baseline tests
+        run: python3 scripts/test-frontend-parity.py
+
+      - name: Keep the screenshots when a visual test fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-actuals
+          path: tests/visual-baselines/*.actual.png
+          if-no-files-found: ignore
+
   lean:
     runs-on: ubuntu-latest
 
@@ -71,3 +87,7 @@ jobs:
       - uses: leanprover/lean-action@v1
         with:
           lake-package-directory: lean
+
+      - name: Run Lean test suite
+        working-directory: lean
+        run: lake test

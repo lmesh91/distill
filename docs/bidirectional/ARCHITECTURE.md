@@ -1,0 +1,125 @@
+# Architecture of the two-way editor
+
+Distill lets people write a proof in English, in Lean, or in both, and see it in either. This file explains how that works and why it was built this way. [SPECIFICATION.md](SPECIFICATION.md) has the rules it must keep.
+
+## The idea
+
+**There is one source text, and it is Lean.** English sentences are Lean syntax: `Let x ∈ A.` is parsed and elaborated by Lean like `intro x hx` is. A file can mix both.
+
+```lean
+distill theorem intersection is a subset
+  Let A and B be sets.
+  Then A ∩ B ⊆ A.
+proof
+  Let x ∈ A ∩ B.
+  exact hxAB.left
+```
+
+A hypothesis introduced in English is named after what it says, so `x ∈ A ∩ B` is `hxAB`.
+
+The Document view (English) and the Code view (Lean) are two ways of showing that text. Each step remembers which language it was written in, and is translated for the other view. Editing a step in one view changes that step's source and nothing else.
+
+```mermaid
+flowchart TB
+    SRC[Source text, English and Lean] --> LS[Lean language server]
+    LS -- diagnostics --> DOC
+    LS -- Distill.inspect --> DOC[Block document in the browser]
+    DOC -- English --> DV[Document view]
+    DOC -- Lean --> CV[Code view]
+    DV -- edit one step --> DOC
+    CV -- edit one step --> DOC
+    DOC -- serialize --> SRC
+```
+
+## English to Lean
+
+Modules in `lean/Distill/English/`:
+
+| Module       | Role                                                                                                                                                                                                                                                 |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Wording`    | The `wording` command, which says that a form of sentence makes a certain move, and reading a sentence as a move                                                                                                                                     |
+| `Wordings`   | Every sentence that Distill can read, one per line                                                                                                                                                                                                   |
+| `Syntax`     | The parts of sentences, and how a proof is read. `distillProofBlock` first splits a proof into lines and blocks, then parses each as a Lean tactic or an English sentence. A line that is neither gets an error with the closest supported sentences |
+| `PropElab`   | Turns propositions such as "P and Q" into Lean                                                                                                                                                                                                       |
+| `Statement`  | `distill theorem`, `lemma`, `example`, `def`, `structure` and `inductive`                                                                                                                                                                            |
+| `Construct`  | How the code for a move is registered, and for sentences that extensions add                                                                                                                                                                         |
+| `Tactics`    | What each move does to the goal, and recovery after a mistake                                                                                                                                                                                        |
+| `CaseSplits` | The moves for case analysis                                                                                                                                                                                                                          |
+| `Automation` | Checks a claim against the reasons given                                                                                                                                                                                                             |
+
+A sentence is first read as a `Move`, one of the few kinds of step in `Distill/Core/Moves.lean`, and what happens next depends only on the move. The informalizer explains Lean with the same moves, so the two directions cannot drift apart: `Tests.MovesRoundTrip` checks that everything one writes is read by the other as the same move.
+
+A claim is checked in three steps: a direct match with a known fact, then the cited definition or theorem, then a small bounded search. If the search had to fill something in, it is recorded as a detail that can be expanded. A citation that was not needed gives a warning.
+
+As a sentence runs, it records the Lean tactics that do the same thing. The Code view is built from those records. It is also checked as a Lean file of its own, separately from the source.
+
+### Supported sentences
+
+| Purpose                                | Example                                                                                                       |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Introduce                              | `Let x ∈ A.` `Suppose that P.`                                                                                |
+| Claim                                  | `Since P, Q by the definition of subset.` `Because P, we have that Q.` `Therefore, P.`                        |
+| Use a theorem                          | `Applying <theorem> gives P.` `By extensionality, A = B.`                                                     |
+| Reduce the goal                        | `It suffices to show that P.` `We show both inclusions.`                                                      |
+| Prove a part, with an indented proof   | `We show that P.`                                                                                             |
+| Cases, with an indented proof for each | `We consider two cases.` `Since P ∨ Q, we consider two cases.` `Case P holds.` `Case x ∈ A holds for some x.` |
+| Leave out                              | `Proof omitted.`                                                                                              |
+| Comment                                | `Remark: ...`                                                                                                 |
+
+## Lean to English
+
+See [the informalizer docs](../informalization/README.md).
+
+## Talking to the browser
+
+`relay/server.ts` connects the browser to `lake serve`. On top of the usual language server messages, `lean/Distill/Translate.lean` adds:
+
+| Method                | Returns                                                                                                   |
+| --------------------- | --------------------------------------------------------------------------------------------------------- |
+| `Distill.inspect`     | Every declaration and step in both languages, verification results, formulas, highlighting and hover data |
+| `Distill.goalAt`      | The goals before and after a position, in both languages                                                  |
+| `Distill.resolveAtom` | Full hover data for one definition or theorem                                                             |
+| `Distill.expandStep`  | The details of one step                                                                                   |
+| `Distill.convertStep` | One step in the other language, and what it replaces                                                      |
+| `Distill.translate`   | English line by line. Kept for older callers                                                              |
+
+Answers about an earlier version of the text are thrown away.
+
+## In the browser
+
+| Folder              | Role                                                                                                                                                                                            |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/lib/document/` | `reconcile.ts` builds the block document from an inspection, `project.ts` produces each view and applies edits, `serialize.ts` writes the source, and `status.ts` decides what the toolbar says |
+| `src/lib/editor/`   | `editorState.ts` tracks loading, edits and undo. `livePreview.ts` draws the Document view. `hoverCard.ts` owns the hover card                                                                   |
+| `src/lib/math/`     | LaTeX and the meaning of each symbol, as reported by Lean                                                                                                                                       |
+| `src/lib/lean/`     | The language server client, diagnostics, highlighting and Unicode input                                                                                                                         |
+
+Before the first inspection arrives, or while offline, `frameFallbackDecls` splits the text into declarations without Lean. `tests/lib/framingConformance.test.ts` checks that it agrees with Lean.
+
+`/app/lean` is the editor. `/e2e-lean` is the same page without sign-in, for the browser tests, and returns 404 unless the server runs with `DISTILL_E2E=1`.
+
+## Decisions
+
+### One source text instead of a separate proof graph
+
+An earlier design kept proofs in a graph of their own, with English and Lean generated from it. It had to be kept in step with Lean's own state, which is incomplete whenever a proof has a mistake in it, and that is most of the time while typing. With one text, there is nothing to synchronize, the file is ordinary Lean, and undo and incremental checking work as usual.
+
+### The informalizer's steps are never stored
+
+They are rebuilt after every check. Storing them would create a second source of truth.
+
+### Steps are explained from proof terms
+
+An earlier version looked at tactic names and printed text. That breaks as soon as a tactic is used in another way: `intro ⟨hp, hq⟩` is not a plain introduction. See [pipeline.md](../informalization/pipeline.md#plan).
+
+### One list of moves for both directions
+
+English used to have a grammar rule and some code for each sentence, and the informalizer had its own list of actions that were already text. Every new sentence had to be handled in several places, and the two lists disagreed in small ways. Now sentences are data, moves are shared, and formulas stay Lean expressions until they are shown.
+
+### Unfinished work is a warning, mistakes are errors
+
+A proof, case or section with goals left gives one warning, on the step where it stops, and the document is Incomplete. A step that fails reports only its own error. Lean's `declaration uses sorry` warning is turned off for English proofs, since they already warn at the exact step. Proofs written in Lean keep Lean's own `unsolved goals` error. Code view ends an unfinished English proof with `sorry`, which belongs to no step and so is never saved. An unfinished section that mixes English and Lean ends the same way.
+
+### One hover card
+
+Diagnostics, definitions and symbols used to have a tooltip each, and overlapping ones broke each other. Now `hoverCard.ts` has one card, and each source adds a section: errors first, then warnings, then definitions. Lean reports what every symbol means, and the editor only works out which one is under the pointer. Code view shows diagnostics only.

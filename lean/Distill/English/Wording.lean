@@ -1,0 +1,176 @@
+import Distill.Core.Moves
+import Distill.English.PropElab
+
+/-!
+# Wordings
+
+`wording move "..."` says that a sentence of a certain form makes a certain `Move`. For example,
+
+    wording Move.reduce "It suffices to (show|prove) [that] {goal} {notes}"
+
+accepts "It suffices to prove that x ∈ A". A form is made of
+
+- words, where a capital means that a sentence can start there (so `It` is "It" or "it");
+- `(a|b)` for a choice, `[a]` for something that can be left out, and `!(a)` for something that must
+  not come next;
+- `~` for adverbs such as "clearly", if any;
+- `{slot}` for a part that the move needs. `Slot` below lists them.
+
+What the sentence does depends only on its move, so nothing else has to change to add a wording.
+-/
+
+namespace Distill.English
+
+open Lean Elab Command Parser Parser.Command Distill.Core
+
+/-! ## Slots -/
+
+declare_syntax_cat distill_slot (behavior := both)
+
+/-- Facts: "A ⊆ B and x ∈ A". -/
+syntax (name := Slot.facts) distill_fact_list : distill_slot
+/-- A proposition. -/
+syntax (name := Slot.claim) distill_prop : distill_slot
+/-- What is left to show. -/
+syntax (name := Slot.goal) distill_prop : distill_slot
+/-- What a goal is split into, as formulas or in words. -/
+syntax (name := Slot.parts) (atomic(term " and " term) <|> distill_phrase_word+) : distill_slot
+/-- "by the definition of subset" -/
+syntax (name := Slot.reason) distill_reason : distill_slot
+/-- Remarks in parentheses, if any. -/
+syntax (name := Slot.notes) distill_paren* : distill_slot
+/-- The name of an object. -/
+syntax (name := Slot.object) ident : distill_slot
+/-- The names of some objects: "x, y, and z". -/
+syntax (name := Slot.objects) distill_var_list : distill_slot
+/-- Some terms: "x and y" or "(x, y)". -/
+syntax (name := Slot.terms)
+  (atomic("(" sepBy1(term, ", ") ")") <|> sepBy1(term, " and ")) : distill_slot
+/-- The type of an object. -/
+syntax (name := Slot.type) term : distill_slot
+/-- The set that an object is in. -/
+syntax (name := Slot.set) term : distill_slot
+/-- "two" to "six" -/
+syntax (name := Slot.count) (&"two" <|> &"three" <|> &"four" <|> &"five" <|> &"six") : distill_slot
+/-- A word that leads to a conclusion: "gives", "so", "which means that". -/
+syntax (name := Slot.link) distill_link_word : distill_slot
+
+/-! ## The `wording` command -/
+
+/-- The move that each wording makes, by the kind of its syntax. -/
+initialize wordingExt : SimpleScopedEnvExtension (SyntaxNodeKind × Name) (NameMap Name) ←
+  registerSimpleScopedEnvExtension {
+    initial := {}
+    addEntry := fun m (kind, move) => m.insert kind move
+  }
+
+private def isWordChar (c : Char) : Bool := c.isAlphanum || c == '\''
+
+/-- Translate a form to the notation of Lean's `syntax` command. Returns what comes after it. -/
+private partial def compileForm (cs : List Char) (out : String := "") :
+    Except String (String × List Char) := do
+  let group (cs : List Char) (closing : Char) : Except String (String × List Char) := do
+    let rec go (cs : List Char) (choices : List String) : Except String (List String × List Char) := do
+      match ← compileForm cs with
+      | (form, '|' :: rest) => go rest (s!"atomic({form})" :: choices)
+      | (form, c :: rest) =>
+        if c == closing then return ((s!"atomic({form})" :: choices).reverse, rest)
+        throw s!"expected '{closing}', got '{c}'"
+      | (_, []) => throw s!"missing '{closing}'"
+    let (choices, rest) ← go cs []
+    return ("(" ++ " <|> ".intercalate choices ++ ")", rest)
+  match cs with
+  | [] => return (out, [])
+  | ' ' :: cs | '\n' :: cs => compileForm cs out
+  | '~' :: cs => compileForm cs (out ++ " distill_adverb*")
+  | '(' :: cs => let (g, cs) ← group cs ')'; compileForm cs s!"{out} {g}"
+  | '[' :: cs => let (g, cs) ← group cs ']'; compileForm cs s!"{out} ({g})?"
+  | '!' :: '(' :: cs => let (g, cs) ← group cs ')'; compileForm cs s!"{out} notFollowedBy({g})"
+  | '{' :: cs =>
+    let slot := cs.takeWhile (· != '}')
+    compileForm (cs.drop (slot.length + 1)) s!"{out} Distill.English.Slot.{String.ofList slot}"
+  | c :: rest =>
+    if c == '|' || c == ')' || c == ']' then return (out, cs)
+    if !isWordChar c then return ← compileForm rest s!"{out} \" {c} \""
+    let word := String.ofList (cs.takeWhile isWordChar)
+    let lower := word.decapitalize
+    let parser := if lower == word then s!"&\"{word}\"" else s!"(&\"{word}\" <|> &\"{lower}\")"
+    compileForm (cs.dropWhile isWordChar) s!"{out} {parser}"
+
+/-- Accept sentences of a certain form for a move. `wording (priority := high) ...` prefers it to
+other wordings that fit equally well. See `Distill.English.Wordings`. -/
+syntax (name := wordingCmd) (docComment)? ("scoped ")? "wording " (namedPrio)? ident str : command
+
+@[command_elab wordingCmd] def elabWording : CommandElab := fun stx => do
+  let move ← liftCoreM (realizeGlobalConstNoOverloadWithInfo stx[4])
+  unless move.getPrefix == ``Move do throwErrorAt stx[4] "expected one of the moves in `Distill.Core.Move`"
+  let some form := stx[5].isStrLit? | throwUnsupportedSyntax
+  let form ← match compileForm form.toList with
+    | .ok (form, []) => pure form
+    | .ok (_, rest) => throwErrorAt stx[5] "unexpected '{String.ofList rest}'"
+    | .error e => throwErrorAt stx[5] e
+  let known := (wordingExt.getState (← getEnv)).foldl (init := 0) fun n _ m => if m == move then n + 1 else n
+  let name := s!"{move.getString!}Wording{known + 1}"
+  let visibility := if stx[1].isNone then "" else "scoped "
+  let priority := if stx[3].isNone then "" else (stx[3].reprint.getD "").trimAscii.toString
+  let command := s!"{visibility}syntax (name := {name}) {priority} {form} : distill_clause"
+  match runParserCategory (← getEnv) `command command with
+  | .error e => throwErrorAt stx[5] "{e}\n{command}"
+  | .ok command => withRef stx[5] (elabCommand command)
+  let kind := (← getCurrNamespace) ++ Name.mkSimple name
+  if stx[1].isNone then wordingExt.add (kind, move) else liftCoreM (wordingExt.add (kind, move) .scoped)
+
+/-! ## Reading a sentence -/
+
+/-- The reason that a sentence gives: "by ...", and remarks in parentheses. -/
+structure SaidReason where
+  given? : Option Syntax := none
+  notes : Array Syntax := #[]
+  deriving Inhabited
+
+/-- The slots of a clause, by name. -/
+private partial def slotsOf (stx : Syntax) (found : NameMap Syntax := {}) : NameMap Syntax :=
+  stx.getArgs.foldl (init := found) fun found arg =>
+    if arg.getKind.getPrefix == `Distill.English.Slot then found.insert (.mkSimple arg.getKind.getString!) arg
+    else slotsOf arg found
+
+/-- The move that a kind of clause makes, if it is a wording for one. -/
+def moveOfKind? (env : Environment) (kind : SyntaxNodeKind) : Option Name :=
+  (wordingExt.getState env).find? kind
+
+/-- Read a clause as the move that it makes. -/
+def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidReason) := do
+  let move ← moveOfKind? env clause.getKind
+  let slots := slotsOf clause
+  let slot (name : Name) : Option Syntax := (slots.find? name).map (·[0])
+  let facts := (slot `facts).elim #[] extractFactList
+  let reason : SaidReason := {
+    given? := slot `reason
+    notes := (slot `notes).elim #[] (·.getArgs) }
+  match move with
+  | ``Move.introduce =>
+    if let some fact := slot `claim then return .introduce #[.fact fact]
+    let x : Ident := ⟨← slot `object⟩
+    if let some set := slot `set then
+      return .introduce #[.member (Unhygienic.run `($x ∈ $(⟨set⟩)))]
+    return .introduce #[.object x (slot `type)]
+  | ``Move.claim => return .claim #[← slot `claim] facts reason .plain false
+  | ``Move.apply =>
+    let terms ← slot `terms
+    let terms := if terms.getNumArgs == 3 && terms[0].isAtom then terms[1] else terms
+    return .apply terms.getSepArgs (← slot `claim) reason
+  | ``Move.reduce => return .reduce (← slot `goal) reason
+  | ``Move.prove => return .prove (← slot `goal) reason
+  | ``Move.split => return .split #[] (if (slot `parts).isNone then .directions else .parts) reason
+  | ``Move.cases =>
+    let word := (slot `count).elim "two" fun n => (n.reprint.getD "").trimAscii.toString
+    return .cases (slot `claim) (← caseCountOfWord? word)
+  | ``Move.case =>
+    let objects := (slot `objects).elim #[] extractVarList
+    let facts := (slot `claim).elim facts (#[·])
+    return .case facts (objects.map (·.getId.eraseMacroScopes))
+  | ``Move.done => return .done
+  | ``Move.omit => return .omit
+  | _ => none
+
+end Distill.English

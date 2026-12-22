@@ -1,0 +1,565 @@
+import Lean
+
+/-!
+# Distill Core Document Model
+
+Single source of truth for Distill's bidirectional document representation shared between
+`Distill.Informalize`, `Distill.English`, `Distill.Translate` (RPC), and the frontend.
+
+All structures derive `ToJson` / `FromJson` with wire compatibility for the interactive RPC
+protocol (`Distill.inspect`, `Distill.goalAt`, `Distill.resolveAtom`, `Distill.expandStep`,
+and `Distill.convertStep`).
+-/
+
+namespace Distill.Core
+
+open Lean
+
+/-! ## Rich Text & Hoverable Semantic Atoms -/
+
+/-- Semantic category of a hoverable atom in rendered English proof text. -/
+inductive AtomKind where
+  | definition
+  | theorem
+  | axiom
+  | tactic
+  | hypothesis
+  | variable
+  deriving Inhabited, Repr, BEq, DecidableEq
+
+instance : ToJson AtomKind where
+  toJson
+    | .definition => "definition"
+    | .theorem => "theorem"
+    | .axiom => "axiom"
+    | .tactic => "tactic"
+    | .hypothesis => "hypothesis"
+    | .variable => "variable"
+
+instance : FromJson AtomKind where
+  fromJson? j := do
+    match ← j.getStr? with
+    | "definition" => return .definition
+    | "theorem" => return .theorem
+    | "axiom" => return .axiom
+    | "tactic" => return .tactic
+    | "hypothesis" => return .hypothesis
+    | "variable" => return .variable
+    | other => throw s!"unknown AtomKind: {other}"
+
+/-- Hover-popup metadata attached to a semantic atom (definition, theorem, variable, etc.). -/
+structure AtomInfo where
+  kind : AtomKind
+  title : String
+  leanName? : Option String := none
+  summary? : Option String := none
+  leanSignature? : Option String := none
+  module? : Option String := none
+  sourceLine? : Option Nat := none
+  doc? : Option String := none
+  deriving Inhabited, Repr, BEq, FromJson, ToJson
+
+/-- Structured rich-text segment: plain prose, inline math, inline Lean code, or a hoverable
+semantic atom wrapping child segments. -/
+inductive TextPart where
+  | text (val : String)
+  | math (val : String)
+  | code (val : String)
+  | atom (info : AtomInfo) (children : Array TextPart)
+  deriving Inhabited, Repr
+
+/-- Serialize a `TextPart` recursively to the RPC JSON wire format. -/
+partial def textPartToJson : TextPart → Json
+  | .text s => Json.mkObj [("kind", "text"), ("text", s)]
+  | .math s => Json.mkObj [("kind", "math"), ("text", s)]
+  | .code s => Json.mkObj [("kind", "code"), ("text", s)]
+  | .atom info children =>
+    Json.mkObj [
+      ("kind", "atom"),
+      ("atom", toJson info),
+      ("children", Json.arr (children.map textPartToJson))
+    ]
+
+/-- Deserialize a `TextPart` recursively from the RPC JSON wire format. -/
+partial def textPartFromJson? (j : Json) : Except String TextPart := do
+  let kind ← j.getObjValAs? String "kind"
+  match kind with
+  | "text" => return .text (← j.getObjValAs? String "text")
+  | "math" => return .math (← j.getObjValAs? String "text")
+  | "code" => return .code (← j.getObjValAs? String "text")
+  | "atom" =>
+    let info ← j.getObjValAs? AtomInfo "atom"
+    let rawChildren ← j.getObjValAs? (Array Json) "children"
+    let children ← rawChildren.mapM textPartFromJson?
+    return .atom info children
+  | other => throw s!"unknown TextPart kind: {other}"
+
+instance : ToJson TextPart := ⟨textPartToJson⟩
+instance : FromJson TextPart := ⟨textPartFromJson?⟩
+
+/-- Sequence of `TextPart` segments forming a rendered sentence, statement, or goal summary. -/
+abbrev RichText := Array TextPart
+
+/-- The characters of `part`, without saying which of them are mathematics. -/
+partial def TextPart.plain : TextPart → String
+  | .text s | .math s | .code s => s
+  | .atom _ children => String.join (children.toList.map TextPart.plain)
+
+/-- Change the words, and leave formulas, code and hovers as they are. -/
+def RichText.mapWords {m : Type → Type} [Monad m] (text : Array TextPart)
+    (f : String → m (Array TextPart)) : m (Array TextPart) :=
+  text.foldlM (init := #[]) fun out part => return out ++ (← match part with
+    | .text s => f s
+    | part => pure #[part])
+
+/-! ## Source Spans, Provenance & Structural Identities -/
+
+/-- 0-based line/character range for RPC wire serialization. -/
+structure RpcSpan where
+  startLine : Nat
+  startChar : Nat
+  endLine : Nat
+  endChar : Nat
+  deriving Inhabited, Repr, BEq, DecidableEq, FromJson, ToJson
+
+/-- Which language authored a given proof step. -/
+inductive StepSourceMode where
+  | lean
+  | english
+  | mixed
+  deriving Inhabited, Repr, BEq, DecidableEq
+
+instance : ToJson StepSourceMode where
+  toJson
+    | .lean => "lean"
+    | .english => "english"
+    | .mixed => "mixed"
+
+instance : FromJson StepSourceMode where
+  fromJson? j := do
+    match ← j.getStr? with
+    | "lean" => return .lean
+    | "english" => return .english
+    | "mixed" => return .mixed
+    | other => throw s!"unknown StepSourceMode: {other}"
+
+/-! ## Verification Summary -/
+
+/-- Soundness status of a declaration, formally governed by `Distill.Core.Invariants`. -/
+inductive VerificationStatus where
+  | verified
+  | partial_
+  | unverified
+  | error
+  deriving Inhabited, Repr, BEq, DecidableEq
+
+instance : ToJson VerificationStatus where
+  toJson
+    | .verified => "verified"
+    | .partial_ => "partial"
+    | .unverified => "unverified"
+    | .error => "error"
+
+instance : FromJson VerificationStatus where
+  fromJson? j := do
+    match ← j.getStr? with
+    | "verified" => return .verified
+    | "partial" => return .partial_
+    | "unverified" => return .unverified
+    | "error" => return .error
+    | other => throw s!"unknown VerificationStatus: {other}"
+
+/-- Only the three standard Lean kernel axioms are permitted for full verification. -/
+def isAllowedAxiom (n : Name) : Bool :=
+  n == ``propext || n == ``Classical.choice || n == ``Quot.sound
+
+/-- Full verification audit summary for one declaration. -/
+structure VerificationSummary where
+  status : VerificationStatus
+  statementVerified : Bool
+  proofVerified : Bool
+  hasSorry : Bool
+  hasGaps : Bool
+  hasDisallowedAxiom : Bool := false
+  disallowedAxioms : Array String := #[]
+  skippedPasses : Array String := #[]
+  deriving Inhabited, Repr, BEq, FromJson, ToJson
+
+/-- Construct a `VerificationSummary` from check outcomes. Kernel-checked theorems in
+`Distill.Core.Invariants` guarantee that `sorry`, open gaps, or disallowed axioms can never
+produce `.verified`. -/
+def VerificationSummary.fromCheck
+    (stmtOk proofOk hasSorry hasGaps : Bool)
+    (hasDisallowedAxiom : Bool := false)
+    (disallowedAxioms : Array String := #[])
+    (skippedPasses : Array String := #[]) : VerificationSummary :=
+  let status :=
+    if !stmtOk || !proofOk then .error
+    else if hasDisallowedAxiom then .unverified
+    else if hasSorry || hasGaps then .partial_
+    else .verified
+  { status, statementVerified := stmtOk,
+    proofVerified := proofOk && !hasSorry && !hasGaps && !hasDisallowedAxiom,
+    hasSorry, hasGaps, hasDisallowedAxiom, disallowedAxioms, skippedPasses }
+
+/-! ## Structural Document IDs & Anchor Hashes -/
+
+/-- Build a canonical structural document ID from declaration name and path indices. -/
+def makeDocumentId (declName : String) (path : List Nat) : String :=
+  if path.isEmpty then s!"decl:{declName}"
+  else
+    let suffix := String.intercalate "." (path.map toString)
+    s!"step:{declName}:{suffix}"
+
+/-- Deterministic 64-bit FNV-1a-style anchor hash for step reconciliation across edits. -/
+def computeAnchorHash (kind roleOrSource goalFingerprint : String) : String :=
+  let payload := s!"{kind}|{roleOrSource.trimAscii.toString}|{goalFingerprint.trimAscii.toString}"
+  let h : UInt64 := payload.foldl (init := 14695981039346656037) fun acc c =>
+    (acc ^^^ c.toNat.toUInt64) * 1099511628211
+  s!"a{h.toNat}"
+
+/-! ## Proof Context & Interactive Document Tree -/
+
+/-- One local variable or hypothesis in a Lean goal state, with both Lean and English views. -/
+structure HypContext where
+  name : String
+  leanType : String
+  english : RichText
+  isProp : Bool
+  value? : Option String := none
+  deriving Inhabited, Repr, FromJson, ToJson
+
+/-- Grouped English presentation of one or more local variables/hypotheses in a goal context. -/
+structure EnglishContextItem where
+  id : String
+  text : RichText
+  isProp : Bool
+  leanNames : Array String
+  deriving Inhabited, Repr, FromJson, ToJson
+
+/-- Rendered Lean and English proof state for a single tactic goal (`MVarId`). -/
+structure GoalContext where
+  tag : String
+  hypotheses : Array HypContext
+  englishItems : Array EnglishContextItem
+  targetLean : String
+  targetEnglish : RichText
+  englishSummary : RichText
+  deriving Inhabited, Repr, FromJson, ToJson
+
+/-- Lean tactic syntax actually executed during elaboration of an English proof step,
+stored in Lean's `InfoTree` via `CustomInfo` so the Lean view is built by recording
+rather than post-hoc candidate search. -/
+structure RecordedLeanTactic where
+  tactics : Array String
+  /-- Inside an indented section, place these after the child steps rather than before them. -/
+  afterChildren : Bool := false
+  deriving Inhabited, Repr, BEq, TypeName, FromJson, ToJson
+
+/-- Structural Lean wrapper recorded on an indented English section (`We show that P.`)
+so `Extract` can assemble the parent's Lean block from its children's per-step recorded
+tactics without diverting child recording into a mutable buffer. -/
+inductive RecordedSectionWrapper where
+  | cdot
+  | haveDecl (hypName : String) (propStr : String)
+  | custom (kind : Name) (args : Array String := #[])
+  deriving Inhabited, Repr, BEq, TypeName
+
+/-- Formatter for a custom `RecordedSectionWrapper.custom kind args`, given `args` and the
+assembled child+own Lean tactic lines. -/
+abbrev SectionExtractFn := Array String → List String → Array String
+
+unsafe def mkDistillSectionExtractAttr : IO (KeyedDeclsAttribute SectionExtractFn) :=
+  KeyedDeclsAttribute.init {
+    builtinName := .anonymous
+    name := `distill_section_extract
+    descr := "Distill custom section wrapper Lean tactic formatter"
+    valueTypeName := ``Distill.Core.SectionExtractFn
+    evalKey := fun _ stx => return (← Attribute.Builtin.getIdent stx).getId
+  }
+
+@[implemented_by mkDistillSectionExtractAttr]
+opaque mkDistillSectionExtractAttrSafe : IO (KeyedDeclsAttribute SectionExtractFn)
+
+initialize distillSectionExtractAttr : KeyedDeclsAttribute SectionExtractFn ←
+  mkDistillSectionExtractAttrSafe
+
+/-- The Lean around the steps of an indented English section, line by line. Code view shows it with
+the steps in between, so each step can be edited on its own. -/
+structure SectionFrame where
+  /-- The lines above the first step (`have h : P := by`). -/
+  opener : Array String
+  /-- The first step is on the line of a `·`. -/
+  bullet : Bool
+  /-- The lines below the last step: a `sorry` for each goal that is still open. -/
+  closer : Array String
+  deriving Inhabited, Repr, BEq, FromJson, ToJson
+
+/-- The Lean block of a section around the Lean tactics in it. -/
+def RecordedSectionWrapper.wrap (env : Environment) (wrapper : RecordedSectionWrapper)
+    (tactics : List String) : Array String :=
+  match wrapper with
+  | .cdot =>
+    match tactics.map (·.replace "\n" "\n  ") with
+    | [] => #["· skip"]
+    | first :: more => #[String.intercalate "\n" (("· " ++ first) :: more.map ("  " ++ ·))]
+  | .haveDecl hypName pStr =>
+    let indented := tactics.map fun l => "  " ++ l.replace "\n" "\n  "
+    #[s!"have {hypName} : {pStr} := by\n" ++ String.intercalate "\n" indented]
+  | .custom kind args =>
+    match (distillSectionExtractAttr.getValues env kind).head? with
+    | some fn => fn args tactics
+    | none => tactics.toArray
+
+/-- What `wrap` puts around the steps, found by wrapping a mark in their place. There is none when
+the wrapper does more with a step than indent it. -/
+def RecordedSectionWrapper.frame? (env : Environment) (wrapper : RecordedSectionWrapper)
+    (before after : Array String) : Option SectionFrame := do
+  let mark := "⟨the steps⟩"
+  let block := wrapper.wrap env (before.toList ++ mark :: after.toList)
+  let lines := (String.intercalate "\n" block.toList).splitOn "\n" |>.toArray
+  let at_ ← lines.findIdx? fun line => (line.splitOn mark).length > 1
+  let line := lines[at_]!.trimAscii.toString
+  guard (line == mark || line == "· " ++ mark)
+  return { opener := lines.take at_, bullet := line != mark, closer := lines.drop (at_ + 1) }
+
+/-- Registered notation and LaTeX rendering rule attached to a Lean declaration. -/
+structure NotationEntry where
+  declName : String
+  symbol : String
+  latex : String
+  fixity : String := "infix"
+  precedence : Nat := 65
+  headConst? : Option String := none
+  isTemplate : Bool := false
+  deriving Inhabited, Repr, BEq, FromJson, ToJson
+
+/-- `CustomInfo` marker recording 1-based step indices of admitted (`sorry`/gap) hypotheses
+that a downstream step's proof term depends on. -/
+structure AdmittedDependency where
+  stepIndices : Array Nat
+  deriving Inhabited, Repr, BEq, TypeName, FromJson, ToJson
+
+/-- `CustomInfo` marker recording an unused-citation warning inside an English proof step. -/
+structure CitationWarning where
+  deriving Inhabited, Repr, BEq, TypeName
+
+/-- `CustomInfo` metadata emitted by `distill theorem`/`lemma`/`example`/`def`/`structure`/`inductive`
+elaborators so `Extract.lean` recovers exact header/body spans and origin without re-parsing. -/
+structure DistillDeclMeta where
+  declName : Name
+  headerOrigin : StepSourceMode
+  headerSpan : RpcSpan
+  bodySpan? : Option RpcSpan := none
+  role? : Option String := none
+  leanText? : Option String := none
+  deriving Inhabited, Repr, BEq, TypeName, FromJson, ToJson
+
+/-- Structural or derivation classification of an `InteractiveStep`. -/
+inductive StepKind where
+  | intro
+  | «have»
+  | goal
+  | split
+  | branch
+  | unfold
+  | close
+  | gap
+  | opaque
+  | remark
+  | step
+  | apply
+  | justification
+  | projection
+  | inferredFact
+  | unpack
+  | lemma
+  | substep
+  | explanationUnavailable
+  | detail
+  deriving Repr, BEq
+
+instance : Inhabited StepKind := ⟨.step⟩
+
+/-- Canonical JSON wire string for a `StepKind`. -/
+def StepKind.toWire : StepKind → String
+  | .intro => "intro"
+  | .«have» => "have"
+  | .goal => "goal"
+  | .split => "split"
+  | .branch => "branch"
+  | .unfold => "unfold"
+  | .close => "close"
+  | .gap => "gap"
+  | .opaque => "opaque"
+  | .remark => "remark"
+  | .step => "step"
+  | .apply => "apply"
+  | .justification => "justification"
+  | .projection => "projection"
+  | .inferredFact => "inferred_fact"
+  | .unpack => "unpack"
+  | .lemma => "lemma"
+  | .substep => "substep"
+  | .explanationUnavailable => "explanation_unavailable"
+  | .detail => "detail"
+
+/-- Parse a `StepKind` from its JSON wire string. -/
+def StepKind.fromWire? : String → Option StepKind
+  | "intro" => some .intro
+  | "have" => some .«have»
+  | "goal" => some .goal
+  | "split" => some .split
+  | "branch" => some .branch
+  | "unfold" => some .unfold
+  | "close" => some .close
+  | "gap" => some .gap
+  | "opaque" => some .opaque
+  | "remark" => some .remark
+  | "step" => some .step
+  | "apply" => some .apply
+  | "justification" => some .justification
+  | "projection" => some .projection
+  | "inferred_fact" => some .inferredFact
+  | "unpack" => some .unpack
+  | "lemma" => some .lemma
+  | "substep" => some .substep
+  | "explanation_unavailable" => some .explanationUnavailable
+  | "detail" => some .detail
+  | _ => none
+
+/-- True when a child step kind is concrete enough to inline under a parent `have` summary. -/
+def StepKind.isInlinableChild : StepKind → Bool
+  | .opaque | .gap | .step => false
+  | .intro | .«have» | .goal | .split | .branch | .unfold | .close | .remark
+  | .apply | .justification | .projection | .inferredFact | .unpack | .lemma
+  | .substep | .explanationUnavailable | .detail => true
+
+instance : ToString StepKind := ⟨StepKind.toWire⟩
+instance : ToJson StepKind := ⟨fun k => toJson k.toWire⟩
+instance : FromJson StepKind where
+  fromJson? j := do
+    let s ← fromJson? (α := String) j
+    match StepKind.fromWire? s with
+    | some k => return k
+    | none => throw s!"unknown StepKind: {s}"
+
+/-- Whether a step was directly authored in source or generated as a folded derivation detail. -/
+inductive StepOrigin where
+  | authored
+  | generated
+  deriving Repr, BEq, Inhabited
+
+/-- Canonical JSON wire string for a `StepOrigin`. -/
+def StepOrigin.toWire : StepOrigin → String
+  | .authored => "authored"
+  | .generated => "generated"
+
+/-- Parse a `StepOrigin` from its JSON wire string. -/
+def StepOrigin.fromWire? : String → Option StepOrigin
+  | "authored" => some .authored
+  | "generated" => some .generated
+  | _ => none
+
+instance : ToString StepOrigin := ⟨StepOrigin.toWire⟩
+instance : ToJson StepOrigin := ⟨fun o => toJson o.toWire⟩
+instance : FromJson StepOrigin where
+  fromJson? j := do
+    let s ← fromJson? (α := String) j
+    match StepOrigin.fromWire? s with
+    | some o => return o
+    | none => throw s!"unknown StepOrigin: {s}"
+
+/-- Recursive interactive proof step node shared by both authored sub-proofs and folded
+generated derivation details. -/
+structure InteractiveStep where
+  id : String
+  anchorHash : String := ""
+  kind : StepKind
+  text : RichText
+  leanSpans : Array RpcSpan
+  originRelation : String := "1:1"
+  nodeIds : Array Nat := #[]
+  nestingDepth : Nat := 0
+  tactic? : Option String := none
+  sourceMode : StepSourceMode := .lean
+  origin : StepOrigin := .authored
+  folded : Bool := false
+  englishSource? : Option String := none
+  leanSource? : Option String := none
+  leanFrame? : Option SectionFrame := none
+  children : Array InteractiveStep := #[]
+  hasExpansion : Bool := false
+  admitted : Bool := false
+  verifiedGivenAdmitted : Array Nat := #[]
+  deriving Inhabited, Repr, TypeName, FromJson, ToJson
+
+/-- Structured representation of one top-level declaration (`theorem`, `lemma`, `example`, `def`,
+`structure`, `inductive`, `axiom`, `opaque`) returned by `Distill.inspect`. -/
+structure InteractiveDecl where
+  id : String
+  declName : String
+  title? : Option String := none
+  role : String
+  span : RpcSpan
+  headerSpan? : Option RpcSpan := none
+  bodySpan? : Option RpcSpan := none
+  headerOrigin : StepSourceMode := .lean
+  isTermProof : Bool := false
+  statement? : Option RichText := none
+  englishHeader? : Option String := none
+  leanHeader? : Option String := none
+  fullEnglish? : Option String := none
+  verification : VerificationSummary
+  steps : Array InteractiveStep
+  attachedNotations : Array NotationEntry := #[]
+  /-- The English proof stops with goals still open, so its Lean rendering needs a final `sorry`. -/
+  endsUnfinished : Bool := false
+  deriving Inhabited, Repr, FromJson, ToJson
+
+/-- Legacy line-indexed English translation entry returned by `Distill.translate`. -/
+structure LineTranslation where
+  line : Nat
+  english : RichText
+  deriving Inhabited, Repr, FromJson, ToJson
+
+/-- 0-based single-line semantic highlight token derived from Lean's `InfoTree`. -/
+structure SemanticToken where
+  line : Nat
+  startChar : Nat
+  length : Nat
+  tokenType : String
+  leanName? : Option String := none
+  deriving Inhabited, Repr, BEq, FromJson, ToJson
+
+/-- A symbol or variable shown in a formula, with the index of its explanation in
+`DocumentInspection.symbolAtoms`. -/
+structure SymbolRef where
+  symbol : String
+  atom : Nat
+  deriving Inhabited, Repr, BEq, FromJson, ToJson
+
+/-- 0-based elaborated math expression span with its registry-rendered LaTeX string. -/
+structure MathSpan where
+  startLine : Nat
+  startCol : Nat
+  endLine : Nat
+  endCol : Nat
+  raw : String
+  latex : String
+  symbols : Array SymbolRef := #[]
+  deriving Inhabited, Repr, BEq, FromJson, ToJson
+
+/-- Top-level RPC response payload returned by `Distill.inspect` (`schemaVersion := 2`). -/
+structure DocumentInspection where
+  schemaVersion : Nat := 2
+  declarations : Array InteractiveDecl
+  semanticTokens : Array SemanticToken
+  lines : Array LineTranslation
+  notations : Array NotationEntry := #[]
+  mathSpans : Array MathSpan := #[]
+  /-- Hover explanations shared by the `symbols` of every math span. -/
+  symbolAtoms : Array AtomInfo := #[]
+  deriving Inhabited, Repr, FromJson, ToJson
+
+end Distill.Core

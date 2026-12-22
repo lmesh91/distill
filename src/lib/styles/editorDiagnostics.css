@@ -1,0 +1,123 @@
+/* Diagnostic underlines and the hover card, shared by the Document and Code editors (see
+   lib/lean/diagnostics.ts and lib/editor/hoverCard.ts). */
+
+.cm-lean-squiggle {
+	text-decoration: underline wavy 1.5px;
+	text-underline-offset: 2px;
+}
+
+.cm-lean-squiggle-error {
+	text-decoration-color: var(--color-error);
+}
+
+.cm-lean-squiggle-warning {
+	text-decoration-color: var(--color-warning);
+}
+
+.cm-lean-squiggle-info {
+	text-decoration-color: var(--color-brand);
+}
+
+/* The card draws its own surface, so CodeMirror's container stays invisible around it. */
+.cm-tooltip.cm-tooltip-hover:has(.cm-distill-hover-card) {
+	z-index: 120;
+	border: none;
+	background: transparent;
+	box-shadow: none;
+}
+
+.cm-distill-hover-card {
+	box-sizing: border-box;
+	max-width: min(380px, calc(100vw - 24px));
+	max-height: min(340px, 50vh);
+	overflow-y: auto;
+	padding: 10px 12px;
+	border-radius: 8px;
+	border: 1px solid var(--color-border);
+	background-color: var(--color-surface);
+	color: var(--color-text);
+	box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+	font-family: var(--font-reading);
+	font-size: 0.88rem;
+	line-height: 1.45;
+}
+
+.cm-distill-hover-section + .cm-distill-hover-section {
+	margin-top: 10px;
+	padding-top: 10px;
+	border-top: 1px solid color-mix(in srgb, var(--color-border) 25%, transparent);
+}
+
+.cm-distill-hover-inline-code {
+	font-family: var(--font-mono);
+	font-size: 0.84em;
+	padding: 1px 4px;
+	border-radius: 3px;
+	background-color: var(--color-surface-sunken);
+}
+
+.cm-distill-hover-header,
+.cm-lean-diag-header {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin-bottom: 4px;
+}
+
+.cm-distill-hover-kind,
+.cm-lean-diag-badge {
+	padding: 1px 6px;
+	border-radius: 999px;
+	font-family: var(--font-body);
+	font-size: 0.68rem;
+	font-weight: 700;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+}
+
+.cm-distill-hover-kind,
+.cm-lean-diag-info .cm-lean-diag-badge {
+	background-color: color-mix(in srgb, var(--color-brand, #2563eb) 14%, transparent);
+	color: var(--color-brand, #2563eb);
+}
+
+.cm-lean-diag-error .cm-lean-diag-badge {
+	background: var(--color-error-soft);
+	color: var(--color-error);
+}
+
+.cm-lean-diag-warning .cm-lean-diag-badge {
+	background: var(--color-warning-soft);
+	color: var(--color-warning);
+}
+
+.cm-distill-hover-sig {
+	margin: 4px 0;
+	padding: 5px 7px;
+	border-radius: 4px;
+	background-color: var(--color-surface-sunken);
+	font-family: var(--font-mono);
+	font-size: 0.78rem;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.cm-distill-hover-summary {
+	color: var(--color-text-muted);
+	font-size: 0.84rem;
+}
+
+.cm-lean-diag-loc {
+	font-family: var(--font-body);
+	font-size: var(--text-xs);
+	color: var(--color-text-muted);
+}
+
+.cm-lean-diag-msg {
+	margin: 0;
+	font-family: var(--font-mono);
+	font-size: var(--text-xs);
+	line-height: 1.45;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}

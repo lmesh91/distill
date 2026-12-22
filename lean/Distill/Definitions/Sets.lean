@@ -1,5 +1,6 @@
 -- Definitions for Sets in Distill
 -- Based on Lean's Mathlib library, with some simplifications
+import Distill.Core.Registry
 
 namespace Distill
 
@@ -8,6 +9,7 @@ Membership is defined by a predicate that takes an element of type `α` and
 returns a proposition indicating whether the element belongs to the set, i.e.
 a proposition that `x ∈ A`.
 -/
+@[distill_name set, distill_name set builder notation]
 structure Set (α : Type u) where
   mem : α → Prop
 
@@ -33,6 +35,7 @@ instance : Membership α (Set α) where
 /-- We say that a set `A` is a subset of a set `B` (written `A ⊆ B`) if
 every element of `A` is also an element of `B`.
 -/
+@[distill_name subset, distill_unfold HasSubset.Subset]
 def Set.Subset (A B : Set α) : Prop :=
   ∀ x, x ∈ A → x ∈ B
 
@@ -44,7 +47,7 @@ instance : HasSubset (Set α) where
 -- `=` is Lean's built-in equality and can't be redefined, so instead we prove
 -- that it agrees with the classical definition of set equality.
 -- The `ext` tactic then turns a goal `A = B` into `A ⊆ B` and `B ⊆ A`.
-@[ext (iff := false)]
+@[ext (iff := false), distill_name extensionality, distill_name set extensionality, distill_ext]
 theorem Set.ext {A B : Set α} (h₁ : A ⊆ B) (h₂ : B ⊆ A) : A = B := by
   cases A; cases B
   congr
@@ -54,6 +57,7 @@ theorem Set.ext {A B : Set α} (h₁ : A ⊆ B) (h₂ : B ⊆ A) : A = B := by
 /-- We define the union of two sets `A` and `B` (written `A ∪ B`) to be
 the set of all elements that belong to either `A` or `B`.
 -/
+@[distill_name union, distill_unfold Union.union Membership.mem]
 def Set.Union (A B : Set α) : Set α where
   mem x := x ∈ A ∨ x ∈ B
 
@@ -64,9 +68,31 @@ instance : Union (Set α) where
 /-- We define the intersection of two sets `A` and `B` (written `A ∩ B`) to be
 the set of all elements that belong to both `A` and `B`.
 -/
+@[distill_name intersection, distill_unfold Inter.inter Membership.mem]
 def Set.Intersection (A B : Set α) : Set α where
   mem x := x ∈ A ∧ x ∈ B
 
 -- Intersection notation, A ∩ B
 instance : Inter (Set α) where
   inter := Set.Intersection
+
+/-- The empty set `∅` is the set containing no elements. -/
+@[distill_name empty set, distill_unfold EmptyCollection.emptyCollection Membership.mem]
+def Set.Empty : Set α where
+  mem _ := False
+
+-- Empty set notation, ∅
+@[default_instance]
+instance : EmptyCollection (Set α) where
+  emptyCollection := Set.Empty
+
+/-- We define the set difference `A \ B` to be the set of all elements that belong to `A`
+and do not belong to `B`.
+-/
+@[distill_name difference, distill_name set difference, distill_unfold SDiff.sdiff Membership.mem]
+def Set.Diff (A B : Set α) : Set α where
+  mem x := x ∈ A ∧ x ∉ B
+
+-- Set difference notation, A \ B
+instance : SDiff (Set α) where
+  sdiff := Set.Diff

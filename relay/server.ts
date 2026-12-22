@@ -19,6 +19,7 @@ const wss = new WebSocketServer({
 wss.on('connection', (ws) => {
 	const lean = spawn('lake', ['serve'], {
 		cwd: new URL('../lean/', import.meta.url),
+		env: { ...process.env, LEAN_ABORT_ON_PANIC: process.env.LEAN_ABORT_ON_PANIC ?? '1' },
 		stdio: ['pipe', 'pipe', 'inherit']
 	});
 	const reader = new StreamMessageReader(lean.stdout);

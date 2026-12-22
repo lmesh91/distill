@@ -1,37 +1,244 @@
+import type { StepKind, StepOrigin } from '$lib/document/types';
+
+import {
+	setActiveNotations,
+	setActiveMathSpans,
+	type NotationEntry,
+	type MathSpan
+} from '../math/notationRegistry.ts';
+export type { NotationEntry, MathSpan };
+
 export type Diagnostic = {
 	severity: number;
 	message: string;
-	range: { start: { line: number; character: number } };
+	range: {
+		start: { line: number; character: number };
+		end?: { line: number; character: number };
+	};
 };
 
-/** A piece of translated text: words, a LaTeX formula (without delimiters) or Lean code. */
-export type TextPart = { kind: 'text' | 'math' | 'code'; text: string };
+export type AtomKind = 'definition' | 'theorem' | 'axiom' | 'tactic' | 'hypothesis' | 'variable';
+
+export type AtomInfo = {
+	kind: AtomKind;
+	title: string;
+	leanName?: string | null;
+	summary?: string | null;
+	leanSignature?: string | null;
+	module?: string | null;
+	sourceLine?: number | null;
+	doc?: string | null;
+};
+
+/** A piece of translated text: words, a LaTeX formula, Lean code, or an interactive atom. */
+export type TextPart =
+	| { kind: 'text' | 'math' | 'code'; text: string }
+	| { kind: 'atom'; atom: AtomInfo; children: TextPart[] };
+
 export type LineTranslation = { line: number; english: TextPart[] };
+
+export type RpcSpan = {
+	startLine: number;
+	startChar: number;
+	endLine: number;
+	endChar: number;
+};
+
+export type VerificationStatus = 'verified' | 'partial' | 'unverified' | 'error';
+
+export type VerificationSummary = {
+	status: VerificationStatus;
+	statementVerified: boolean;
+	proofVerified: boolean;
+	hasSorry: boolean;
+	hasGaps: boolean;
+	hasDisallowedAxiom?: boolean;
+	disallowedAxioms?: string[];
+	skippedPasses: string[];
+};
+
+export type StepSourceMode = 'lean' | 'english' | 'mixed';
+
+export type LeanViewStatus = 'idle' | 'checking' | 'verified' | 'error';
+
+export type InteractiveStep = {
+	origin?: StepOrigin;
+	folded?: boolean;
+	id: string;
+	anchorHash?: string;
+	kind: StepKind;
+	text: TextPart[];
+	leanSpans: RpcSpan[];
+	originRelation: string;
+	nodeIds: number[];
+	nestingDepth?: number;
+	tactic?: string | null;
+	sourceMode?: StepSourceMode;
+	englishSource?: string | null;
+	leanSource?: string | null;
+	/** The Lean around the steps of an indented English section. */
+	leanFrame?: { opener: string[]; bullet: boolean; closer: string[] };
+	children: InteractiveStep[];
+	hasExpansion: boolean;
+	admitted?: boolean;
+	verifiedGivenAdmitted?: number[];
+};
+
+export type ConvertStepResult = {
+	ok: boolean;
+	span?: RpcSpan | null;
+	replacement?: string | null;
+	reason?: string | null;
+};
+
+export type InteractiveDecl = {
+	id: string;
+	declName: string;
+	title?: string | null;
+	role: string;
+	span: RpcSpan;
+	headerSpan?: RpcSpan | null;
+	bodySpan?: RpcSpan | null;
+	headerOrigin?: StepSourceMode;
+	isTermProof?: boolean;
+	endsUnfinished?: boolean;
+	statement?: TextPart[] | null;
+	englishHeader?: string | null;
+	leanHeader?: string | null;
+	attachedNotations?: NotationEntry[];
+	verification: VerificationSummary;
+	steps: InteractiveStep[];
+};
+
+export type SemanticToken = {
+	line: number;
+	startChar: number;
+	length: number;
+	tokenType: string;
+	leanName?: string | null;
+};
+
+export type DocumentInspection = {
+	schemaVersion: number;
+	declarations: InteractiveDecl[];
+	semanticTokens: SemanticToken[];
+	lines: LineTranslation[];
+	notations?: NotationEntry[];
+	mathSpans?: MathSpan[];
+	symbolAtoms?: AtomInfo[];
+};
+
+export type HypContext = {
+	name: string;
+	leanType: string;
+	english: TextPart[];
+	isProp: boolean;
+	value?: string | null;
+};
+
+export type EnglishContextItem = {
+	id: string;
+	text: TextPart[];
+	isProp: boolean;
+	leanNames: string[];
+};
+
+export type GoalContext = {
+	tag: string;
+	hypotheses: HypContext[];
+	englishItems: EnglishContextItem[];
+	targetLean: string;
+	targetEnglish: TextPart[];
+	englishSummary: TextPart[];
+};
+
+export type GoalAtResult = {
+	found: boolean;
+	line: number;
+	character: number;
+	tactic?: string | null;
+	goalsBefore: GoalContext[];
+	goalsAfter: GoalContext[];
+};
 
 type Callbacks = {
 	onstatus: (status: string) => void;
 	ondiagnostics: (diagnostics: Diagnostic[]) => void;
-	/** `null` when Lean could not translate, e.g. the document doesn't `import Distill` */
+	/** Legacy flat line translation (`null` when Lean could not translate). */
 	ontranslation?: (lines: LineTranslation[] | null) => void;
+	/** Structured, versioned document inspection (`Distill.inspect`). */
+	oninspection?: (inspection: DocumentInspection | null, version: number) => void;
+	/** Independent verification status for the generated Lean view (`file:///LeanView.lean`). */
+	onleanviewstatus?: (status: LeanViewStatus) => void;
+	/** Independent diagnostics for the generated Lean view (`file:///LeanView.lean`). */
+	onleanviewdiagnostics?: (diagnostics: Diagnostic[]) => void;
 };
 
 // Lean drops RPC sessions that receive no keep-alive for 30 seconds.
 const keepAliveMs = 10_000;
 const rpcNeedsReconnect = -32900;
 
+/** Typed JSON-RPC contract for every `Distill.*` Lean server method. */
+export interface DistillRpcContract {
+	'Distill.inspect': { params: Record<string, never>; result: DocumentInspection };
+	'Distill.translate': { params: Record<string, never>; result: LineTranslation[] };
+	'Distill.goalAt': { params: { line: number; character: number }; result: GoalAtResult };
+	'Distill.resolveAtom': {
+		params: { kind: AtomKind; leanName: string; title: string };
+		result: AtomInfo;
+	};
+	'Distill.expandStep': { params: { decl: string; stepId: string }; result: InteractiveStep[] };
+	'Distill.convertStep': {
+		params: { decl: string; stepId: string; targetMode: 'english' | 'lean' };
+		result: ConvertStepResult;
+	};
+}
+
+/** Recursively strip Lean's `?` suffix from `Option` JSON fields (e.g. `leanName?` -> `leanName`). */
+function stripOptionKeys<T>(val: unknown): T {
+	if (Array.isArray(val)) return val.map((v) => stripOptionKeys(v)) as unknown as T;
+	if (val && typeof val === 'object') {
+		const out: Record<string, unknown> = {};
+		for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+			const cleanKey = k.endsWith('?') ? k.slice(0, -1) : k;
+			out[cleanKey] = stripOptionKeys(v);
+		}
+		return out as T;
+	}
+	return val as T;
+}
+
 // Each editor has its own relay connection and therefore its own Lean document.
 export function connectLean(socket: WebSocket, initialCode: string, callbacks: Callbacks) {
 	const uri = 'file:///Scratch.lean';
+	const leanViewUri = 'file:///LeanView.lean';
 	let code = initialCode;
 	let version = 1;
 	let opened = false;
 	let disposed = false;
 	let nextId = 1;
+	// Independent background verification state for the generated Lean view
+	let leanViewCode: string | null = null;
+	let leanViewVersion = 0;
+	let leanViewOpened = false;
+	let leanViewDiags: Diagnostic[] = [];
+	let pendingLeanViewText: string | null = null;
+	let leanViewSessionId: string | undefined;
+	let leanViewCheckedVersion = 0;
+
 	// Lean sends session ids as strings because they don't fit in a JavaScript number.
 	let sessionId: string | undefined;
 	let keepAlive: ReturnType<typeof setInterval> | undefined;
+	let diagnostics: Diagnostic[] = [];
 	let checkedVersion = 0;
-	const pending = new Map<number, (message: { result?: unknown; error?: { code: number; message: string } }) => void>();
+	const pending = new Map<
+		number,
+		(message: { result?: unknown; error?: { code: number; message: string } }) => void
+	>();
+	const atomCache = new Map<string, AtomInfo>();
+	const expansionCache = new Map<string, InteractiveStep[]>();
+
+	const needsRpc = Boolean(callbacks.ontranslation || callbacks.oninspection);
 
 	function send(method: string, params: unknown, id?: number) {
 		if (socket.readyState === WebSocket.OPEN) {
@@ -49,6 +256,81 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 		clearInterval(keepAlive);
 		keepAlive = undefined;
 		sessionId = undefined;
+		leanViewSessionId = undefined;
+	}
+
+	function sendLeanViewCheck(nextLeanText: string) {
+		if (disposed || !opened || socket.readyState !== WebSocket.OPEN) {
+			pendingLeanViewText = nextLeanText;
+			return;
+		}
+		if (leanViewOpened && leanViewCode === nextLeanText) {
+			// Already checked, but the page may have reset its state since: report the result again.
+			if (leanViewCheckedVersion === leanViewVersion) {
+				callbacks.onleanviewdiagnostics?.(leanViewDiags);
+				inspectLeanViewAfterCheck();
+			}
+			return;
+		}
+		leanViewCode = nextLeanText;
+		leanViewDiags = [];
+		callbacks.onleanviewdiagnostics?.([]);
+		callbacks.onleanviewstatus?.('checking');
+		if (!leanViewOpened) {
+			leanViewOpened = true;
+			leanViewVersion = 1;
+			send('textDocument/didOpen', {
+				textDocument: {
+					uri: leanViewUri,
+					languageId: 'lean4',
+					version: leanViewVersion,
+					text: leanViewCode
+				}
+			});
+		} else {
+			send('textDocument/didChange', {
+				textDocument: { uri: leanViewUri, version: ++leanViewVersion },
+				contentChanges: [{ text: leanViewCode }]
+			});
+		}
+	}
+
+	function rpcCall<M extends keyof DistillRpcContract>(
+		method: M,
+		params: DistillRpcContract[M]['params']
+	): Promise<DistillRpcContract[M]['result'] | null> {
+		return new Promise((resolve) => {
+			if (disposed || !sessionId || socket.readyState !== WebSocket.OPEN) {
+				resolve(null);
+				return;
+			}
+			const requestedVersion = version;
+			request(
+				'$/lean/rpc/call',
+				{
+					textDocument: { uri },
+					position: { line: 0, character: 0 },
+					sessionId,
+					method,
+					params
+				},
+				({ result, error }) => {
+					if (disposed || requestedVersion !== version) {
+						resolve(null);
+						return;
+					}
+					if (error?.code === rpcNeedsReconnect) {
+						stopKeepAlive();
+						connectRpc();
+						resolve(null);
+					} else if (error) {
+						resolve(null);
+					} else {
+						resolve(stripOptionKeys<DistillRpcContract[M]['result']>(result));
+					}
+				}
+			);
+		});
 	}
 
 	function connectRpc() {
@@ -56,50 +338,136 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 			if (disposed) return;
 			if (error) {
 				callbacks.ontranslation?.(null);
+				callbacks.oninspection?.(null, version);
 				return;
 			}
 			sessionId = (result as { sessionId: string }).sessionId;
 			clearInterval(keepAlive);
-			keepAlive = setInterval(() => send('$/lean/rpc/keepAlive', { uri, sessionId }), keepAliveMs);
-			translate();
+			keepAlive = setInterval(() => {
+				if (sessionId) send('$/lean/rpc/keepAlive', { uri, sessionId });
+				if (leanViewSessionId)
+					send('$/lean/rpc/keepAlive', { uri: leanViewUri, sessionId: leanViewSessionId });
+			}, keepAliveMs);
+			syncAfterCheck();
 		});
 	}
 
-	// Translate once Lean has finished checking the current version, so a real translator can use
-	// the elaborated proof.
-	function translate() {
-		if (!callbacks.ontranslation || !sessionId || checkedVersion !== version) return;
-		const requestedVersion = version;
-		request(
-			'$/lean/rpc/call',
-			{
-				textDocument: { uri },
-				position: { line: 0, character: 0 },
-				sessionId,
-				method: 'Distill.translate',
-				params: {}
-			},
-			({ result, error }) => {
-				if (disposed || requestedVersion !== version) return;
-				if (error?.code === rpcNeedsReconnect) {
-					stopKeepAlive();
-					connectRpc();
-				} else {
-					callbacks.ontranslation?.(error ? null : (result as LineTranslation[]));
+	function inspectLeanViewAfterCheck(retriesLeft = 1) {
+		const requestedVersion = leanViewVersion;
+		const runInspect = () => {
+			if (disposed || !leanViewSessionId || requestedVersion !== leanViewVersion) return;
+			request(
+				'$/lean/rpc/call',
+				{
+					textDocument: { uri: leanViewUri },
+					position: { line: 0, character: 0 },
+					sessionId: leanViewSessionId,
+					method: 'Distill.inspect',
+					params: {}
+				},
+				({ result, error }) => {
+					if (disposed || requestedVersion !== leanViewVersion) return;
+					if (error?.code === rpcNeedsReconnect && retriesLeft > 0) {
+						leanViewSessionId = undefined;
+						inspectLeanViewAfterCheck(retriesLeft - 1);
+						return;
+					}
+					const hasErrDiag = leanViewDiags.some((d) => d.severity === 1);
+					if (error || !result) {
+						callbacks.onleanviewstatus?.(hasErrDiag ? 'error' : 'idle');
+						return;
+					}
+					leanViewCheckedVersion = requestedVersion;
+					const insp = stripOptionKeys<DocumentInspection>(result);
+					const decls = insp.declarations ?? [];
+					const anyErr = hasErrDiag || decls.some((d) => d.verification?.status === 'error');
+					const allVerified =
+						decls.length > 0 && decls.every((d) => d.verification?.status === 'verified');
+					callbacks.onleanviewstatus?.(anyErr ? 'error' : allVerified ? 'verified' : 'idle');
 				}
-			}
-		);
+			);
+		};
+		if (leanViewSessionId) {
+			runInspect();
+		} else {
+			request('$/lean/rpc/connect', { uri: leanViewUri }, ({ result, error }) => {
+				if (disposed || requestedVersion !== leanViewVersion) return;
+				if (error || !result) {
+					const hasErrDiag = leanViewDiags.some((d) => d.severity === 1);
+					callbacks.onleanviewstatus?.(hasErrDiag ? 'error' : 'idle');
+					return;
+				}
+				leanViewSessionId = (result as { sessionId: string }).sessionId;
+				runInspect();
+			});
+		}
+	}
+
+	// Translate/inspect once Lean has finished checking the current version.
+	function syncAfterCheck() {
+		if (!sessionId || checkedVersion !== version) return;
+		const requestedVersion = version;
+		if (callbacks.oninspection) {
+			request(
+				'$/lean/rpc/call',
+				{
+					textDocument: { uri },
+					position: { line: 0, character: 0 },
+					sessionId,
+					method: 'Distill.inspect',
+					params: {}
+				},
+				({ result, error }) => {
+					if (disposed || requestedVersion !== version) return;
+					if (error?.code === rpcNeedsReconnect) {
+						stopKeepAlive();
+						connectRpc();
+					} else if (error || !result) {
+						callbacks.oninspection?.(null, requestedVersion);
+						callbacks.ontranslation?.(null);
+					} else {
+						const inspection = stripOptionKeys<DocumentInspection>(result);
+						setActiveMathSpans(inspection.mathSpans ?? [], inspection.symbolAtoms ?? []);
+						if (inspection?.notations) setActiveNotations(inspection.notations);
+						callbacks.oninspection?.(inspection, requestedVersion);
+						callbacks.ontranslation?.(inspection.lines);
+					}
+				}
+			);
+		} else if (callbacks.ontranslation) {
+			request(
+				'$/lean/rpc/call',
+				{
+					textDocument: { uri },
+					position: { line: 0, character: 0 },
+					sessionId,
+					method: 'Distill.translate',
+					params: {}
+				},
+				({ result, error }) => {
+					if (disposed || requestedVersion !== version) return;
+					if (error?.code === rpcNeedsReconnect) {
+						stopKeepAlive();
+						connectRpc();
+					} else {
+						callbacks.ontranslation?.(error ? null : (result as LineTranslation[]));
+					}
+				}
+			);
+		}
 	}
 
 	callbacks.onstatus('Connecting…');
 	socket.onopen = () => send('initialize', { processId: null, rootUri: null, capabilities: {} }, 0);
 	socket.onclose = (event) => {
 		opened = false;
+		leanViewOpened = false;
 		stopKeepAlive();
 		pending.clear();
 		callbacks.onstatus(
 			event.reason ? `Disconnected: ${event.reason}` : 'Disconnected. Is the relay running?'
 		);
+		callbacks.onleanviewstatus?.('idle');
 	};
 	socket.onerror = () => callbacks.onstatus('Unable to connect to Lean. Is the relay running?');
 	socket.onmessage = (event) => {
@@ -115,7 +483,12 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 			});
 			opened = true;
 			callbacks.onstatus('Checking…');
-			if (callbacks.ontranslation) connectRpc();
+			if (needsRpc) connectRpc();
+			if (pendingLeanViewText !== null) {
+				const pendingText = pendingLeanViewText;
+				pendingLeanViewText = null;
+				sendLeanViewCheck(pendingText);
+			}
 		} else if (!message.method && pending.has(message.id)) {
 			const onresponse = pending.get(message.id)!;
 			pending.delete(message.id);
@@ -125,7 +498,11 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 			socket.send(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: null }));
 		} else if (message.method === 'textDocument/publishDiagnostics') {
 			if (message.params.uri === uri && message.params.version === version) {
-				callbacks.ondiagnostics(message.params.diagnostics);
+				diagnostics = message.params.diagnostics ?? [];
+				callbacks.ondiagnostics(diagnostics);
+			} else if (message.params.uri === leanViewUri && message.params.version === leanViewVersion) {
+				leanViewDiags = message.params.diagnostics ?? [];
+				callbacks.onleanviewdiagnostics?.(leanViewDiags);
 			}
 		} else if (message.method === '$/lean/fileProgress') {
 			const document = message.params.textDocument;
@@ -134,30 +511,97 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 				callbacks.onstatus(done ? 'Done' : 'Checking…');
 				if (done && checkedVersion !== version) {
 					checkedVersion = version;
-					translate();
+					syncAfterCheck();
+				}
+			} else if (document.uri === leanViewUri && document.version === leanViewVersion) {
+				const done = message.params.processing.length === 0;
+				if (!done) {
+					callbacks.onleanviewstatus?.('checking');
+				} else if (leanViewCheckedVersion !== leanViewVersion) {
+					inspectLeanViewAfterCheck();
 				}
 			}
 		}
 	};
 
 	return {
-		update(nextCode: string) {
-			if (disposed || nextCode === code) return;
+		update(nextCode: string): number {
+			if (disposed) return version;
+			if (nextCode === code) {
+				// Already checked, but the page may have reset its state since (e.g. the same document
+				// was loaded again): report the result again rather than leaving it waiting.
+				if (checkedVersion === version) {
+					callbacks.ondiagnostics(diagnostics);
+					syncAfterCheck();
+				}
+				return version;
+			}
 			code = nextCode;
-			callbacks.ondiagnostics([]);
-			if (!opened || socket.readyState !== WebSocket.OPEN) return;
+			atomCache.clear();
+			expansionCache.clear();
+			diagnostics = [];
+			callbacks.ondiagnostics(diagnostics);
+			if (!opened || socket.readyState !== WebSocket.OPEN) return version;
 			callbacks.onstatus('Checking…');
 			send('textDocument/didChange', {
 				textDocument: { uri, version: ++version },
 				contentChanges: [{ text: code }]
 			});
+			return version;
+		},
+		/** Independently elaborate the generated Lean view on its own virtual LSP URI (`file:///LeanView.lean`). */
+		verifyLeanView(nextLeanText: string) {
+			sendLeanViewCheck(nextLeanText);
+		},
+		/** On-demand Lean + English proof context at 0-based `(line, character)`. */
+		async goalAt(line: number, character: number): Promise<GoalAtResult | null> {
+			if (!sessionId && opened && socket.readyState === WebSocket.OPEN) {
+				connectRpc();
+				return null;
+			}
+			return rpcCall('Distill.goalAt', { line, character });
+		},
+		/** On-demand hover resolution for a definition, theorem, or tactic atom (cached per version). */
+		async resolveAtom(kind: AtomKind, leanName: string, title: string): Promise<AtomInfo | null> {
+			const key = `${version}:${kind}:${leanName}`;
+			const cached = atomCache.get(key);
+			if (cached) return cached;
+			const resolved = await rpcCall('Distill.resolveAtom', { kind, leanName, title });
+			if (!resolved) return null;
+			atomCache.set(key, resolved);
+			return resolved;
+		},
+		/** On-demand proof step expansion for steps with `hasExpansion = true` (cached per version). */
+		async expandStep(decl: string, stepId: string): Promise<InteractiveStep[]> {
+			const key = `${version}:${decl}:${stepId}`;
+			const cached = expansionCache.get(key);
+			if (cached) return cached;
+			const steps = await rpcCall('Distill.expandStep', { decl, stepId });
+			if (!Array.isArray(steps)) return [];
+			expansionCache.set(key, steps);
+			return steps;
+		},
+		/** Per-step bidirectional conversion (`english` or `lean`) via `Distill.convertStep`. */
+		async convertStep(
+			decl: string,
+			stepId: string,
+			targetMode: 'english' | 'lean'
+		): Promise<ConvertStepResult | null> {
+			return rpcCall('Distill.convertStep', { decl, stepId, targetMode });
 		},
 		dispose() {
 			if (disposed) return;
 			disposed = true;
 			stopKeepAlive();
 			pending.clear();
-			if (opened) send('textDocument/didClose', { textDocument: { uri } });
+			atomCache.clear();
+			expansionCache.clear();
+			if (opened) {
+				send('textDocument/didClose', { textDocument: { uri } });
+				if (leanViewOpened) {
+					send('textDocument/didClose', { textDocument: { uri: leanViewUri } });
+				}
+			}
 			socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null;
 			socket.close();
 		}

@@ -159,3 +159,133 @@ test('allows editing after a disconnect without sending to a closed socket', () 
 	assert.equal(session.statuses.at(-1), 'Disconnected: Lean exited');
 	session.client.dispose();
 });
+
+test('Distill.inspect normalizes structured declarations, atoms, and rejects stale versions on rapid edits', async () => {
+	const sent: { id?: number; method: string; params: Record<string, unknown> }[] = [];
+	const inspections: unknown[] = [];
+	const socket = {
+		readyState: WebSocket.OPEN,
+		send: (data: string) => sent.push(JSON.parse(data)),
+		close: () => {}
+	} as unknown as WebSocket;
+
+	const client = connectLean(socket, 'import Distill\nexample : True := by trivial', {
+		onstatus: () => {},
+		ondiagnostics: () => {},
+		oninspection: (doc, version) => inspections.push({ doc, version })
+	});
+
+	const receive = (message: unknown) =>
+		socket.onmessage?.call(socket, new MessageEvent('message', { data: JSON.stringify(message) }));
+
+	socket.onopen?.call(socket, new Event('open'));
+	receive({ id: 0, result: {} });
+	const rpcConnect = sent.find((m) => m.method === '$/lean/rpc/connect')!;
+	receive({ id: rpcConnect.id, result: { sessionId: 'sess-1' } });
+
+	// Version 1 finishes checking -> triggers Distill.inspect
+	receive({
+		method: '$/lean/fileProgress',
+		params: { textDocument: { uri: 'file:///Scratch.lean', version: 1 }, processing: [] }
+	});
+	const inspectReqV1 = sent.find(
+		(m) => m.method === '$/lean/rpc/call' && m.params.method === 'Distill.inspect'
+	)!;
+	assert.ok(inspectReqV1);
+
+	// Rapid edit arrives BEFORE version 1's Distill.inspect response returns
+	client.update('import Distill\nexample : 1 = 1 := by rfl');
+	// Stale version 1 response arrives late -> MUST be ignored
+	receive({
+		id: inspectReqV1.id,
+		result: { schemaVersion: 1, declarations: [], semanticTokens: [], lines: [] }
+	});
+	assert.equal(inspections.length, 0);
+
+	// Version 2 finishes checking
+	receive({
+		method: '$/lean/fileProgress',
+		params: { textDocument: { uri: 'file:///Scratch.lean', version: 2 }, processing: [] }
+	});
+	const inspectCalls = sent.filter(
+		(m) => m.method === '$/lean/rpc/call' && m.params.method === 'Distill.inspect'
+	);
+	const inspectReqV2 = inspectCalls[inspectCalls.length - 1];
+	receive({
+		id: inspectReqV2.id,
+		result: {
+			schemaVersion: 1,
+			declarations: [
+				{
+					id: 'decl:1',
+					declName: '_example',
+					role: 'Example',
+					span: { startLine: 1, startChar: 0, endLine: 1, endChar: 25 },
+					'statement?': [{ kind: 'math', text: '1 = 1' }],
+					verification: {
+						status: 'verified',
+						statementVerified: true,
+						proofVerified: true,
+						hasSorry: false,
+						hasGaps: false,
+						skippedPasses: []
+					},
+					steps: [
+						{
+							id: 'step:1',
+							kind: 'step',
+							text: [
+								{
+									kind: 'atom',
+									atom: { kind: 'tactic', title: 'rfl', 'leanName?': 'Lean.Parser.Tactic.rfl' },
+									children: [{ kind: 'text', text: 'by reflexivity' }]
+								}
+							],
+							leanSpans: [{ startLine: 1, startChar: 22, endLine: 1, endChar: 25 }],
+							originRelation: 'direct',
+							nodeIds: [0],
+							'tactic?': 'rfl',
+							children: [],
+							hasExpansion: false
+						}
+					]
+				}
+			],
+			semanticTokens: [
+				{ line: 1, startChar: 22, length: 3, tokenType: 'tactic', 'leanName?': null }
+			],
+			lines: [{ line: 1, english: [{ kind: 'text', text: 'by reflexivity' }] }]
+		}
+	});
+
+	assert.equal(inspections.length, 1);
+	const got = inspections[0] as {
+		doc: { declarations: { steps: { text: unknown[] }[] }[] };
+		version: number;
+	};
+	assert.equal(got.version, 2);
+	assert.equal(got.doc.declarations.length, 1);
+
+	// On-demand resolveAtom caches within the same version and invalidates on edit
+	const p1 = client.resolveAtom('theorem', 'Distill.subset_rfl', 'subset_rfl');
+	const resolveReq = sent.find(
+		(m) => m.method === '$/lean/rpc/call' && m.params.method === 'Distill.resolveAtom'
+	)!;
+	receive({
+		id: resolveReq.id,
+		result: {
+			kind: 'theorem',
+			title: 'subset_rfl',
+			'leanName?': 'Distill.subset_rfl',
+			'summary?': 'Every set is a subset of itself.'
+		}
+	});
+	const r1 = await p1;
+	assert.equal(r1?.summary, 'Every set is a subset of itself.');
+	const countBeforeCache = sent.length;
+	const r2 = await client.resolveAtom('theorem', 'Distill.subset_rfl', 'subset_rfl');
+	assert.equal(r2?.summary, 'Every set is a subset of itself.');
+	assert.equal(sent.length, countBeforeCache);
+
+	client.dispose();
+});

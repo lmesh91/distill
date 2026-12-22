@@ -1,0 +1,332 @@
+/* Distill Live Preview editor theme styles */
+
+.english-editor .cm-editor {
+	font-family: var(--font-reading);
+}
+
+.english-editor .cm-editor .cm-content {
+	font-family: var(--font-reading);
+}
+
+.english-editor .cm-editor .cm-distill-preamble-comment {
+	font-family: var(--font-mono);
+	font-size: 0.82em;
+	color: var(--color-text-subtle);
+	opacity: 0.62;
+	font-style: italic;
+}
+
+.english-editor .cm-editor .cm-distill-callout-header {
+	background-color: color-mix(in srgb, var(--color-brand, #2563eb) 9%, transparent);
+	border-left: 3px solid var(--color-brand, #2563eb);
+	padding-left: 14px;
+	padding-top: 7px;
+	padding-bottom: 5px;
+	margin-top: 6px;
+	border-top-right-radius: 6px;
+	font-family: var(--font-reading);
+}
+
+.english-editor .cm-editor .cm-distill-callout-body {
+	background-color: color-mix(in srgb, var(--color-brand, #2563eb) 4.5%, transparent);
+	border-left: 3px solid var(--color-brand, #2563eb);
+	padding-left: 14px;
+	padding-top: 2px;
+	padding-bottom: 2px;
+	font-family: var(--font-reading);
+	font-size: 1.05em;
+	line-height: 1.7;
+}
+
+.english-editor .cm-editor .cm-distill-theorem-title {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	font-family: var(--font-reading);
+	color: var(--color-text);
+	font-size: 1.05em;
+}
+
+.english-editor .cm-editor .cm-distill-def-header {
+	background-color: color-mix(in srgb, #0d9488 10%, transparent);
+	border-left: 3px solid #0d9488;
+	padding-left: 14px;
+	padding-top: 7px;
+	padding-bottom: 5px;
+	margin-top: 6px;
+	border-top-right-radius: 6px;
+	font-family: var(--font-reading);
+}
+
+.english-editor .cm-editor .cm-distill-def-body {
+	background-color: color-mix(in srgb, #0d9488 4.5%, transparent);
+	border-left: 3px solid #0d9488;
+	padding-left: 14px;
+	padding-top: 2px;
+	padding-bottom: 2px;
+	font-family: var(--font-mono);
+	font-size: 0.9em;
+	line-height: 1.65;
+}
+
+.english-editor .cm-editor .cm-distill-callout-badge {
+	display: inline-block;
+	white-space: nowrap;
+	flex-shrink: 0;
+	padding: 1px 7px;
+	border-radius: 999px;
+	font-family: var(--font-body);
+	font-size: 0.7rem;
+	font-weight: 700;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	background-color: color-mix(in srgb, var(--color-brand, #2563eb) 16%, transparent);
+	color: var(--color-brand, #2563eb);
+}
+
+.english-editor .cm-editor .cm-distill-callout-badge-def {
+	background-color: color-mix(in srgb, #0d9488 18%, transparent);
+	color: #0d9488;
+}
+
+.english-editor .cm-editor .cm-distill-notation-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 1px 8px 1px 4px;
+	border-radius: 999px;
+	background-color: color-mix(in srgb, #0d9488 12%, transparent);
+	font-family: var(--font-reading);
+	font-size: 0.88em;
+}
+
+.english-editor .cm-editor .cm-distill-notation-badge {
+	font-family: var(--font-body);
+	font-size: 0.68rem;
+	font-weight: 700;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	color: #0d9488;
+	padding: 0 4px;
+}
+
+.english-editor .cm-editor .cm-distill-notation-sym {
+	color: var(--color-text);
+}
+
+.english-editor .cm-editor .cm-distill-proof-divider {
+	padding-top: 12px;
+	padding-bottom: 4px;
+	font-family: var(--font-reading);
+}
+
+.english-editor .cm-editor .cm-distill-proof-heading {
+	font-family: var(--font-reading);
+	font-style: italic;
+	font-weight: 600;
+	font-size: 1.05em;
+	color: var(--color-text-muted);
+}
+
+.english-editor .cm-editor .cm-distill-step-english {
+	font-family: var(--font-reading);
+	font-size: 1.05em;
+	line-height: 1.7;
+	padding-left: 30px;
+}
+
+.english-editor .cm-editor .cm-distill-step-lean {
+	font-family: var(--font-mono);
+	font-size: 0.9em;
+	background-color: color-mix(in srgb, var(--color-surface-sunken) 45%, transparent);
+	border-radius: 3px;
+	padding-left: 8px;
+}
+
+.english-editor .cm-editor .cm-distill-step-admitted {
+	background-color: color-mix(in srgb, #d97706 11%, transparent);
+	border-left: 3px solid #d97706;
+	padding-left: 8px;
+}
+
+.english-editor .cm-editor .cm-distill-admitted-badge {
+	display: inline-block;
+	margin-left: 8px;
+	padding: 1px 7px;
+	border-radius: 999px;
+	font-family: var(--font-body);
+	font-size: 0.68rem;
+	font-weight: 700;
+	text-transform: uppercase;
+	letter-spacing: 0.03em;
+	background-color: color-mix(in srgb, #d97706 18%, transparent);
+	color: #b45309;
+	vertical-align: middle;
+}
+
+.english-editor .cm-editor .cm-distill-step-unresolved {
+	text-decoration: underline wavy var(--color-error, #dc2626);
+	text-underline-offset: 3px;
+}
+
+.english-editor .cm-editor .cm-distill-unresolved-line {
+	font-family: var(--font-reading);
+	font-style: italic;
+	color: var(--color-error, #dc2626);
+	background-color: color-mix(in srgb, var(--color-error, #dc2626) 8%, transparent);
+	border-left: 2px solid var(--color-error, #dc2626);
+	padding-left: 8px;
+}
+
+.english-editor .cm-editor .cm-distill-hover-hl {
+	background-color: color-mix(in srgb, var(--color-brand, #2563eb) 13%, transparent) !important;
+	border-radius: 3px;
+}
+
+.english-editor .cm-editor .cm-distill-fold-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 18px;
+	height: 18px;
+	margin-left: -22px;
+	margin-right: 4px;
+	padding: 0;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--color-text-muted);
+	cursor: pointer;
+	font-size: 0.8em;
+	vertical-align: middle;
+}
+
+.english-editor .cm-editor .cm-distill-fold-btn:hover {
+	background-color: color-mix(in srgb, var(--color-brand, #2563eb) 14%, transparent);
+	color: var(--color-brand, #2563eb);
+}
+
+.english-editor .cm-editor .cm-distill-unavail-badge {
+	background-color: color-mix(in srgb, #d97706 16%, transparent);
+	color: #b45309;
+}
+
+.english-editor .cm-editor .cm-distill-implicit-detail-unavail {
+	font-family: var(--font-mono);
+	font-size: 0.84em;
+	border-left: 2px solid #d97706;
+	padding-left: 8px;
+}
+
+.english-editor .cm-editor .cm-distill-implicit-detail {
+	font-family: var(--font-reading);
+	font-size: 0.92em;
+	line-height: 1.6;
+	color: var(--color-text-muted);
+	background-color: color-mix(in srgb, var(--color-surface-sunken) 65%, transparent);
+	border-left: 2px solid color-mix(in srgb, var(--color-brand, #2563eb) 38%, var(--color-border));
+	margin-left: 22px;
+	padding-left: 10px;
+	padding-top: 3px;
+	padding-bottom: 3px;
+	border-radius: 0;
+}
+
+.english-editor .cm-editor .cm-distill-implicit-detail-nested {
+	margin-left: 40px;
+	border-left-color: color-mix(in srgb, #0d9488 45%, var(--color-border));
+}
+
+.english-editor .cm-editor .cm-distill-implicit-badge {
+	display: inline-block;
+	margin-right: 6px;
+	padding: 0px 5px;
+	border-radius: 4px;
+	font-family: var(--font-body);
+	font-size: 0.72em;
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: 0.03em;
+	background-color: color-mix(in srgb, var(--color-brand, #2563eb) 14%, transparent);
+	color: var(--color-brand, #2563eb);
+}
+
+.english-editor .cm-editor .cm-distill-callout-badge-editing {
+	margin-right: 8px;
+	vertical-align: middle;
+}
+
+.english-editor .cm-editor .cm-distill-hoverable {
+	border-bottom: 1px dotted color-mix(in srgb, var(--accent-blue, #3b82f6) 55%, transparent);
+	cursor: help;
+}
+
+.english-editor .cm-editor .cm-distill-implicit-marker {
+	display: inline-block;
+	width: 0px;
+}
+
+.english-editor .cm-editor .cm-distill-katex {
+	display: inline;
+	vertical-align: baseline;
+	margin: 0;
+	padding: 0;
+}
+
+.english-editor .cm-editor .cm-distill-katex .katex {
+	font-size: 1.05em;
+	line-height: 1;
+}
+
+.english-editor .cm-editor .cm-distill-prose-h1 {
+	font-family: var(--font-reading);
+	font-size: 1.55em;
+	font-weight: 700;
+	line-height: 1.35;
+	padding-top: 10px;
+	padding-bottom: 4px;
+	color: var(--color-text);
+}
+
+.english-editor .cm-editor .cm-distill-prose-h2 {
+	font-family: var(--font-reading);
+	font-size: 1.25em;
+	font-weight: 700;
+	line-height: 1.4;
+	padding-top: 8px;
+	padding-bottom: 3px;
+	color: var(--color-text);
+}
+
+.english-editor .cm-editor .cm-distill-prose-h3 {
+	font-family: var(--font-reading);
+	font-size: 1.08em;
+	font-weight: 600;
+	line-height: 1.45;
+	padding-top: 6px;
+	color: var(--color-text);
+}
+
+.english-editor .cm-editor .cm-distill-prose-body {
+	font-family: var(--font-reading);
+	font-size: 1.02em;
+	line-height: 1.72;
+	color: var(--color-text);
+}
+
+.english-editor .cm-editor .cm-distill-prose-bold {
+	font-weight: 700;
+}
+
+.english-editor .cm-editor .cm-distill-prose-italic {
+	font-style: italic;
+}
+
+.english-editor .cm-editor .cm-distill-remark-line {
+	font-family: var(--font-reading);
+	font-style: italic;
+	color: var(--color-text-subtle);
+	font-size: 0.96em;
+	line-height: 1.65;
+}

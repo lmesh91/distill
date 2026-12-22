@@ -1,9 +1,11 @@
-import type { TextPart } from '$lib/lean/client';
+import type { AtomInfo, TextPart } from '../lean/client.ts';
+import { unicodeToLatex } from '../math/notationRegistry.ts';
 
 export type Segment =
 	| { kind: 'text'; text: string }
 	| { kind: 'math'; tex: string; display: boolean }
-	| { kind: 'code'; code: string; lang: string; block: boolean };
+	| { kind: 'code'; code: string; lang: string; block: boolean }
+	| { kind: 'atom'; atom: AtomInfo; children: Segment[] };
 
 export const defaultCodeLang = 'lean4';
 
@@ -68,16 +70,23 @@ function trimInlineCode(code: string) {
 	return /^ .*[^ ].* $/s.test(code) ? code.slice(1, -1) : code;
 }
 
-/** segments for Lean's translated text, which already marks its math and code */
+/** segments for Lean's translated text, which marks its math, code, and semantic atoms; the rest is words */
 export function segmentsFromParts(parts: TextPart[]): Segment[] {
-	return parts.map((part): Segment => {
+	const out: Segment[] = [];
+	for (const part of parts) {
 		switch (part.kind) {
 			case 'math':
-				return { kind: 'math', tex: part.text, display: false };
+				out.push({ kind: 'math', tex: unicodeToLatex(part.text), display: false });
+				break;
 			case 'code':
-				return { kind: 'code', code: part.text, lang: defaultCodeLang, block: false };
+				out.push({ kind: 'code', code: part.text, lang: defaultCodeLang, block: false });
+				break;
+			case 'atom':
+				out.push({ kind: 'atom', atom: part.atom, children: segmentsFromParts(part.children) });
+				break;
 			default:
-				return { kind: 'text', text: part.text };
+				out.push({ kind: 'text', text: part.text });
 		}
-	});
+	}
+	return out;
 }

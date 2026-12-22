@@ -1,0 +1,4 @@
+# Chrome rounds letter widths differently between versions, and the approved images were made with
+# the one in this release (158). Changing it means approving new images.
+playwright==1.65.0
+pillow

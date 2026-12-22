@@ -53,8 +53,9 @@
 	--font-display:
 		'Jersey 10', 'Space Grotesk Variable', system-ui, sans-serif; /* pixel font: 24px and up only */
 	--font-body: 'Space Grotesk Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
-	/* level text and English translations; a serif that sits well next to KaTeX math */
-	--font-reading: 'Source Serif 4 Variable', Georgia, 'Times New Roman', serif;
+	/* level text and English translations; a serif that sits well next to KaTeX math,
+	   whose font supplies symbols such as ⇒ so that text wraps the same everywhere */
+	--font-reading: 'Source Serif 4 Variable', 'KaTeX_Main', Georgia, 'Times New Roman', serif;
 	/* Departure Mono plus the Lean symbols it was missing (src/lib/assets/fonts/README.md) */
 	--font-mono: 'Distill Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
