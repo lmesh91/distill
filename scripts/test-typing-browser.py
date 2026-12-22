@@ -358,7 +358,10 @@ def take_screenshot(page, name: str):
         page.screenshot(path=f"{folder}/{name}.png")
 
 
-INDENT_START = """distill theorem indented by hand
+INDENT_START = """import Distill
+open Distill Distill.English
+
+distill theorem indented by hand
   Let A, B, and C be sets.
   Suppose that C ⊆ A and C ⊆ B.
   Then C ⊆ A ∩ B.
@@ -369,7 +372,7 @@ proof
 def run_indentation(page):
     """Indent steps by hand in the Document view, as the proof of the step above them."""
     view = "document"
-    page.evaluate("(code) => window.__distill.setSource(code)", HEADER + INDENT_START)
+    page.evaluate("(code) => window.__distill.setSource(code)", INDENT_START)
     page.get_by_role("button", name="Document", exact=True).click()
     wait_answer(page)
     put_cursor(page, view, len(editor_state(page, view)["lines"]) - 1)
