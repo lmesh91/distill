@@ -11,15 +11,18 @@ open Lean Elab Command Distill.Core
 
 namespace Distill.Tests.Reasons
 
-/-- The English of the steps of each declaration in `src`, by name. -/
-def stepsOf (src : String) : CommandElabM (String → List String) := do
+def inspect (src : String) : CommandElabM DocumentInspection := do
   let input := Parser.mkInputContext src "reasons.lean"
   let state := { Command.mkState (← getEnv) {} {} with infoState := { enabled := true } }
   let s ← IO.processCommands input {} state
   let s := s.commandState
   if s.messages.hasErrors then
-    throwError "{← s.messages.toList.mapM (·.toString)}"
-  let doc ← Distill.inspectTreesWithMessages s.infoState.trees.toArray s.messages
+    throwError "{← s.messages.toList.mapM (·.toString)}\n{src}"
+  Distill.inspectTreesWithMessages s.infoState.trees.toArray s.messages
+
+/-- The English of the steps of each declaration in `src`, by name. -/
+def stepsOf (src : String) : CommandElabM (String → List String) := do
+  let doc ← inspect src
   return fun name => ((doc.declarations.find? (·.declName == name)).map fun d =>
     d.steps.toList.map (·.englishSource?.getD "")).getD ["no such declaration"]
 

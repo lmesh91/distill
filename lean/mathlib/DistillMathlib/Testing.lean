@@ -52,7 +52,9 @@ private def follows (known goal : Expr) : MetaM Bool := do
   forallTelescope (← anyLevels goal) fun _ conclusion => do
     let (args, _, result) ← forallMetaTelescope known
     unless ← isDefEq result conclusion do return false
-    for arg in args do
+    -- Assumptions say which objects are meant, so match them first.
+    let (assumptions, objects) := (← args.mapM fun a => return (a, ← isProof a)).partition (·.2)
+    for (arg, _) in assumptions ++ objects do
       let arg := arg.mvarId!
       unless ← arg.isAssigned do
         unless ← arg.assumptionCore <||> synthesized arg do return false

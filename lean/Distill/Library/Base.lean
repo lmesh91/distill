@@ -21,18 +21,18 @@ proof_method "arithmetic"
   := omega
 
 /-- Both sides are the same once definitions are unfolded. -/
-proof_method (cite_only) (unfolds) (priority := 900)
+proof_method (cite_only) (unfolds)
   (explains := rfl Eq.refl Iff.rfl Iff.refl HEq.rfl HEq.refl Lean.Parser.Tactic.dsimp
     Lean.Parser.Tactic.unfold)
   "definition" := rfl
 
 /-- Lean evaluates a procedure that decides the statement, such as comparing two numbers. -/
-proof_method (cite_only) (explains := of_decide_eq_true) "computation" := decide | rfl
+proof_method (cite_only) (priority := 900) (explains := of_decide_eq_true) "computation" := decide | rfl
 
 proof_method (cite_only) "associativity and commutativity" := ac_rfl
 
-proof_method (cite_only) (explains := Lean.Parser.Tactic.simpAll) "simplification" :=
-  simp | simp [facts] | simpa using facts | simp at facts
+proof_method (cite_only) "simplification" :=
+  simp | simp [facts] | simpa using facts | simp at facts | simp_all
 
 /-- Lean's general search. It combines cases, equalities and arithmetic, so it has no better name. -/
 proof_method (cite_only) (priority := 100) "automation" := grind

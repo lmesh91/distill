@@ -20,7 +20,7 @@ private def describe (show_ : φ → String) : Move φ ρ → String
     | .member f | .fact f => show_ f)
   | .claim claims facts _ _ _ => s!"claim {list claims} from {list facts}"
   | .apply objects claim _ => s!"apply {list objects} {show_ claim}"
-  | .reduce goal _ => s!"reduce {show_ goal}"
+  | .reduce goal _ _ => s!"reduce {show_ goal}"
   | .prove goal _ => s!"prove {show_ goal}"
   | .split .. => "split"
   | .cases d count => s!"cases {d.elim "" show_} {count}"
@@ -46,7 +46,7 @@ private def formulasOf : Move Formula Reason → Array Formula
     | .member f | .fact f => #[f]
   | .claim claims facts _ _ _ => claims ++ facts
   | .apply objects claim _ => objects.push claim
-  | .reduce goal _ | .prove goal _ => #[goal]
+  | .reduce goal _ _ | .prove goal _ => #[goal]
   | .split parts _ _ => parts
   | .cases d _ => d.toArray
   | .case facts _ => facts

@@ -1,0 +1,22 @@
+import Distill.Library.Base
+import Mathlib.Tactic
+
+/-!
+# Methods that Mathlib brings
+
+Tactics that prove routine facts, and what a proof on paper calls them. `Distill.Core.Methods`
+explains the options. A method without `for` has to be named: it can prove more than a reader would
+take as routine.
+-/
+
+proof_method (cite_only) "linear arithmetic" := linarith | linarith [facts]
+proof_method (cite_only) "nonlinear arithmetic" := nlinarith | nlinarith [facts]
+proof_method (cite_only) "positivity" := positivity
+proof_method (cite_only) (explains := Mathlib.Tactic.RingNF.ringNF) "algebra" := ring
+proof_method (cite_only) "clearing denominators" := field_simp
+proof_method (cite_only) "numerical computation" := norm_num | norm_num [facts] | norm_num at facts
+/-- Both sides are built in the same way from parts that compare. -/
+proof_method (cite_only) "monotonicity" := gcongr
+proof_method (cite_only) "logic" := tauto
+/-- Mathlib's general search. It has no better name, like `grind`. -/
+proof_method (cite_only) (priority := 90) "automation" := aesop

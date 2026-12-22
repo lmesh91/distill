@@ -100,6 +100,11 @@ private def methodKey : Name := `distill.method
 def markMethod (tactic : Name) (proof : Expr) : Expr :=
   .mdata (KVMap.empty.insert methodKey (.ofName tactic)) proof
 
+/-- Whether a tactic made this proof. -/
+def isTacticProof : Expr → Bool
+  | .mdata data inner => (data.find methodKey).isSome || isTacticProof inner
+  | _ => false
+
 /-- The method that a proof uses, from its mark or from the theorem that it starts with. -/
 def methodOfProof? (env : Environment) (proof : Expr) : Option Method :=
   match proof with

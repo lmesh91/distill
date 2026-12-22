@@ -641,7 +641,7 @@ def elabIntroduce : ClauseElab := onMove fun _ move _ => do
 
 @[distill_clause Move.reduce]
 def elabReduce : ClauseElab := onMove fun ref move prefixReason => do
-  let .reduce goalStx reason := move | throwUnsupportedSyntax
+  let .reduce goalStx reason _ := move | throwUnsupportedSyntax
   let (effReason, extraFacts, followUps) ← inspectParens reason.notes prefixReason
   withMainContext do
     let newGoalType ← elabDistillProp goalStx

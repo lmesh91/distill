@@ -108,6 +108,10 @@ private def provesWithout (definition : Name) (proof goal : Expr) : MetaM Bool :
         isDefEq (← inferType proof) goal
     catch _ => return false
 
+/-- Whether two statements are the same without unfolding anything but instances. -/
+private def readsTheSame (a b : Expr) : MetaM Bool :=
+  try withReducibleAndInstances (isDefEq a b) catch _ => return false
+
 /-- The definition that `proof` works by unfolding: without it, it does not prove `goal`. -/
 private def unfoldedConcept? (proof goal : Expr) (usedConsts : Array Name)
     (citedTypes : Array Expr := #[]) : MetaM (Option NameEntry) := do
@@ -144,9 +148,12 @@ private def unsupportedConsts : Array Name := #[
 ]
 
 private partial def isUnsupportedTerm (env : Environment) (e : Expr) : Bool :=
-  match e.consumeMData with
+  if (methodOfProof? env e).isSome then false
+  else if isTacticProof e then true
+  else match e.consumeMData with
   | .const c _ =>
-    unsupportedConsts.contains c || Lean.isRecCore env c || Lean.isAuxRecursor env c ||
+    -- An induction or a case split, which needs its own words.
+    Term.elabAsElim.hasTag env c || unsupportedConsts.contains c || Lean.isRecCore env c || Lean.isAuxRecursor env c ||
     Lean.isNoConfusion env c || Lean.Meta.isMatcherCore env c
   | .app f a => isUnsupportedTerm env f || isUnsupportedTerm env a
   | .lam _ _ b _ => isUnsupportedTerm env b
@@ -157,6 +164,10 @@ private partial def isUnsupportedTerm (env : Environment) (e : Expr) : Bool :=
 private def isReflProof (e : Expr) : Bool :=
   let fn := e.consumeMData.getAppFn
   fn.isConstOf ``Eq.refl || fn.isConstOf ``rfl
+
+/-- Whether Distill has no words for a proof. -/
+private def isOpaqueProof (env : Environment) (e : Expr) : Bool :=
+  isUnsupportedTerm env e || (isReflProof e && (methodOfProof? env e).isNone)
 
 private def isProjectionProof (e : Expr) : Bool :=
   let e := e.consumeMData.headBeta
@@ -288,7 +299,11 @@ private partial def supportOf (e : Expr) (found : Array Expr := #[]) : MetaM (Ar
     if !e.hasAnyFVar (xs.contains <| .fvar ·) then some e
     else if e.getAppFn.isConst then some e.getAppFn else none
   match e with
-  | .mdata _ e => supportOf e found
+  | .mdata _ inner =>
+    if !isTacticProof e then return ← supportOf inner found
+    -- The theorems that a tactic uses are its own business. The facts are the reader's.
+    return (← supportOf inner).foldl (init := found) fun found e =>
+      if e.isFVar && !found.contains e then found.push e else found
   | .proj _ _ e => supportOf e found
   | .fvar _ | .mvar _ | .const .. => return add e
   | .app .. =>
@@ -327,14 +342,13 @@ private def cite? (declName : Name) (used claim : Expr) : MetaM (Option Citation
   if !isProof then return none
   return some { declName := c, name := ← nameTheorem c used claim }
 
-/-- Read from a proof of `claim` which facts it uses and the reason to give: the theorems in it, or
-else the definition that it unfolds. -/
-private def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (claim val : Expr) :
-    MetaM (Array Expr × Reason) := do
+/-- Read from a proof of `claim` which facts it uses and the reason to give: the method that made it,
+the theorems in it, or else the definition that it unfolds. -/
+private def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (claim val : Expr)
+    (method? : Option Method := none) : MetaM (Array Expr × Reason) := do
   let val ← instantiateMVars val
-  let val := match val.consumeMData with
-    | .app (.lam _ _ _ _) arg => arg.consumeMData
-    | _ => val
+  let val := (extractHaveProof? val).getD val
+  let method? := method? <|> methodOfProof? (← getEnv) val
   let support ← supportOf val
   let mut facts : Array LocalDecl := #[]
   let mut claims : Array Expr := #[]
@@ -344,6 +358,7 @@ private def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (clai
       if !d.isImplementationDetail && (← isProp d.type) then facts := facts.push d
     else if used.isMVar then
       if ← isProof used then claims := claims.push (← inferType used)
+    else if method?.isSome then continue
     else if let some citation ← cite? declName used claim then
       if !theorems.any (·.declName == citation.declName) then theorems := theorems.push citation
   let types := (facts.qsort (·.index < ·.index)).map (·.type) ++ claims
@@ -351,8 +366,13 @@ private def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (clai
     let type ← instantiateMVars type
     return if out.contains type then out else out.push type
   let definition? ← if !theorems.isEmpty then pure none else
+    if method?.any (!·.unfolds) then pure none else
     unfoldedConcept? val claim (support.filterMap (·.getAppFn.constName?)) cited
-  return (cited, { theorems, definition? })
+  let method? ← method?.filterM fun m => do
+    if !m.unfolds then return true
+    -- "x = x" needs no reason.
+    return definition?.isNone && !(← readsTheSame (← inferType val) claim)
+  return (cited, { theorems, definition?, method? })
 
 private def mergeNatDeps (a b : Array Nat) : Array Nat :=
   let dedup := (a ++ b).foldl (init := #[]) fun acc n =>
@@ -368,6 +388,7 @@ private def collectAdmittedDepsFor
 
 /-- Whether a proof needs no step of its own: a fact, or a theorem that is used without any. -/
 private def isTrivialProofArg (e : Expr) : MetaM Bool := do
+  if isTacticProof e then return false
   let e := e.consumeMData
   if e.isFVar || e.isConst then return true
   -- What holds by definition says which example `⟨0, rfl⟩` is about.
@@ -399,11 +420,20 @@ private partial def planCompoundClose (env : Environment) (declName : Name)
     (lctxBefore : LocalContext) (span : RpcSpan) (goalType val : Expr)
     (idx : Nat := 0) (isGen : Bool := false)
     (admittedDeps : Array Nat := #[]) : MetaM (Option PlannedStep) := do
-  let valClean := (← instantiateMVars val).consumeMData
-  if !valClean.isApp || isUnsupportedTerm env valClean || isReflProof valClean then return none
+  let val ← instantiateMVars val
+  if isTacticProof val then return none
+  let valClean := val.consumeMData
+  if !valClean.isApp || isReflProof valClean then return none
   let proofArgs ← collectDirectProofArgs valClean
   let steps ← proofArgs.filterM fun (a, _) => return !(← isTrivialProofArg a)
   if steps.isEmpty then return none
+  -- What is left uses the claims of these steps, which stand for their proofs.
+  let rest ← valClean.getAppArgs.mapM fun a => do
+    match steps.find? (·.1 == a) with
+    | some (_, aTy) => mkFreshExprMVar aTy
+    | none => return a
+  let outer := mkAppN valClean.getAppFn rest
+  if isUnsupportedTerm env outer then return none
   let goal ← Formula.of goalType
   let mut children : Array PlannedStep := #[]
   let mut prevShape? : Option (Option Name × Array Name × Nat) := none
@@ -411,6 +441,10 @@ private partial def planCompoundClose (env : Environment) (declName : Name)
     let nested? ← planCompoundClose env declName lctxBefore span aTy a children.size true
     if let some nested := nested? then
       children := children.push nested
+      prevShape? := none
+    else if isUnsupportedTerm env a then
+      children := children.push <| mkLeanStep children.size (.opaque true (← Formula.of aTy)) span
+        (.term (← Formula.of a)) (origin := .generated)
       prevShape? := none
     else
       let (cited, reason) ← analyzeProofTerm declName lctxBefore aTy a
@@ -423,12 +457,7 @@ private partial def planCompoundClose (env : Environment) (declName : Name)
       children := children.push <| mkLeanStep children.size action span
         (.have "_" claim (← Formula.of a))
         (origin := .generated) (folded := true) (concludes? := some aTy)
-  -- What is left uses the claims of these steps, which stand for their proofs.
-  let rest ← valClean.getAppArgs.mapM fun a => do
-    match steps.find? (·.1 == a) with
-    | some (_, aTy) => mkFreshExprMVar aTy
-    | none => return a
-  let (cited, outerReason) ← analyzeProofTerm declName lctxBefore goalType (mkAppN valClean.getAppFn rest)
+  let (cited, outerReason) ← analyzeProofTerm declName lctxBefore goalType outer
   let manner := if isProjectionProof valClean && outerReason.isNone then .inParticular else .plain
   let conclude := .move <| .claim #[goal] (← cited.mapM (Formula.of ·)) outerReason manner
     (closes := true)
@@ -439,7 +468,9 @@ private partial def planCompoundClose (env : Environment) (declName : Name)
   -- A preview of the reasons inside, if there are few.
   let preview := if allReasons.theorems.size ≤ 3 then allReasons.theorems else #[]
   return some <| mkLeanStep idx (.move (.prove goal { theorems := preview })) span source
-    (children := children) (origin := if isGen then .generated else .authored) (folded := isGen)
+    (children := children) (origin := if isGen then .generated else .authored)
+    -- A part without an explanation is never out of sight.
+    (folded := isGen && children.all (·.folded))
     (admittedDeps := admittedDeps) (concludes? := some goalType)
 
 /-- Detect `Or.elim` / `Or.casesOn` / `Or.rec` applied to a disjunction scrutinee,
@@ -510,7 +541,7 @@ private partial def planExprProof (env : Environment) (declName : Name) (span : 
         let gapChild := mkLeanStep 0 (.move .omit) span (.written "sorry") (isAdmitted := true)
         pure <| mkLeanStep startIdx (derive #[] {}) span source
           (children := #[gapChild]) (concludes? := some t) (isAdmitted := true)
-      else if isUnsupportedTerm env v || isReflProof v then
+      else if isOpaqueProof env v then
         let opChild := mkLeanStep 0 (.opaque true claim) span (.term (← Formula.of v))
         pure <| mkLeanStep startIdx (derive #[] {}) span source
           (children := #[opChild]) (admittedDeps := vDeps) (concludes? := some t)
@@ -545,12 +576,12 @@ private partial def planExprProof (env : Environment) (declName : Name) (span : 
     return #[
       mkLeanStep startIdx (.move (.cases disjunction 2)) span term (admittedDeps := leafDeps),
       ← planBranch aTy fL (startIdx + 1), ← planBranch bTy fR (startIdx + 2)]
-  if isUnsupportedTerm env proofTerm || isReflProof proofTerm then
-    return #[mkLeanStep startIdx (.opaque true goal) span term (admittedDeps := leafDeps)]
   let comp? ←
     planCompoundClose env declName (← getLCtx) span goalType proofTerm startIdx false leafDeps
   if let some comp := comp? then
     return #[comp]
+  if isOpaqueProof env proofTerm then
+    return #[mkLeanStep startIdx (.opaque true goal) span term (admittedDeps := leafDeps)]
   let (cited, reason) ← analyzeProofTerm declName (← getLCtx) goalType proofTerm
   let isAssump := proofTerm.consumeMData.isFVar
   let action ← concludeWith goal cited reason isAssump (isProjectionProof proofTerm)
@@ -590,9 +621,54 @@ private def casesMatchDisjunction (ctx : ContextInfo) (lctxBefore : LocalContext
     if !ok then return false
   return count ≥ 2
 
+/-- A step by a tactic that a library has a name for, from what it does: it proves the goal, derives
+a fact, or changes the goal. -/
+private def planMethodStep (declName : Name) (step : ExtractedStep) (method : Method) :
+    IO (Option (PlannedAction × Option Expr)) := do
+  let some proof := step.assignedExpr? | return none
+  let goal :: rest := step.goalsBefore | return none
+  let some before := step.mctxBefore.findDecl? goal | return none
+  ({ step.ctx with mctx := step.mctxAfter }).runMetaM before.lctx do
+    let type ← instantiateMVars before.type
+    let (facts, reason) ← analyzeProofTerm declName before.lctx type proof method
+    let goalsLeft ← step.goalsAfter.mapM fun (g : MVarId) => do instantiateMVars (← g.getType)
+    let facts ← (facts.filter (!goalsLeft.contains ·)).mapM (Formula.of ·)
+    if step.goalsAfter.length == rest.length then
+      return some (.move (.claim #[← Formula.of type] facts reason .plain (closes := true)), type)
+    let after? : Option MetavarDecl := step.goalsAfter.head?.bind (step.mctxAfter.findDecl? ·)
+    let some after := after? | return none
+    if step.goalsAfter.length != rest.length + 1 then return none
+    let newType ← instantiateMVars after.type
+    let added : Array LocalDecl := newlyIntroducedDeclsPlan before.lctx after.lctx
+    withLCtx after.lctx after.localInstances do
+      if added.isEmpty then
+        if newType == type then return none
+        return some (.move (.reduce (← Formula.of newType) (← changedGoalReason type newType) facts), none)
+      if newType != type || !(← added.allM (isProp <| LocalDecl.type ·)) then return none
+      let claims ← added.mapM (Formula.of <| LocalDecl.type ·)
+      return some (.move (.claim claims facts { method? := method } .plain (closes := false)),
+        added.back?.map LocalDecl.type)
+where
+  changedGoalReason (type newType : Expr) : MetaM Reason := do
+    if !method.unfolds then return { method? := method }
+    let definition? ← unfoldedConcept? (← mkFreshExprMVar newType) type newType.getUsedConstants
+    return { definition?, method? := if definition?.isSome then none else method }
+
+mutual
+
+/-- Plan a step, or show it as it is if that fails: one step must not hide the others. -/
+private partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array PlannedStep) := do
+  try planKnownStep declName step
+  catch _ =>
+    let goal? := step.goalsBefore.head?.bind (goalFormula? step.mctxBefore)
+    return #[{
+      idx := step.idx, action := .opaque false goal?, sourceMode := step.sourceMode
+      spans := #[step.span], source := .written step.rawSource, primaryStep? := some step
+      admittedDeps := step.admittedDeps, isAdmitted := step.hasSorry }]
+
 /-- Classify one atomic `ExtractedStep` into zero or more `PlannedStep`s based on its goal
 delta, introduced local declarations, and elaborated proof term. -/
-private partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array PlannedStep) := do
+private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO (Array PlannedStep) := do
   let raw := step.rawSource.trimAscii.toString
   let mkStep (action : PlannedAction) (children : Array PlannedStep := #[])
       (sourceMode : StepSourceMode := .lean)
@@ -663,9 +739,13 @@ private partial def planStep (declName : Name) (step : ExtractedStep) : IO (Arra
           branches := branches.zipWith (fun br f => { br with gives.facts := #[f] }) #[a, b]
         return #[mkStep (.move (.cases disjunction branches.size)) (branches := branches)]
     return #[mkStep (.opaque false target?) (branches := branches)]
+  if let some method := methodExplaining? env step.stxKind then
+    match ← planMethodStep declName step method with
+    | some (action, concludes?) => return #[mkStep action (concludes? := concludes?)]
+    | none => return ← mkOpaque
   -- Goal closed (`exact` / term proof)
   if step.goalsAfter.length < step.goalsBefore.length || step.goalsAfter.isEmpty then
-    if step.hasNestedTactic || !step.hasTermInfo then return ← mkOpaque
+    if !step.hasTermInfo then return ← mkOpaque
     let some val := step.assignedExpr? | return ← mkOpaque
     let valClean := val.consumeMData
     let planViaExpr : IO (Array PlannedStep) :=
@@ -680,8 +760,7 @@ private partial def planStep (declName : Name) (step : ExtractedStep) : IO (Arra
       if !dec.isEmpty then
         return dec.mapIdx fun i ps =>
           if i == 0 then { ps with primaryStep? := some step, source := .written raw } else ps
-    if isUnsupportedTerm env valClean || isReflProof valClean then return ← mkOpaque
-    if valClean.isLambda then
+    if valClean.isLambda && !isUnsupportedTerm env valClean then
       let dec ← planViaExpr
       if !dec.isEmpty then
         return dec.mapIdx fun i ps =>
@@ -705,6 +784,7 @@ private partial def planStep (declName : Name) (step : ExtractedStep) : IO (Arra
           source := .written raw
           generatedChildren := step.generatedChildren
         }]
+    if isOpaqueProof env val then return ← mkOpaque
     let (mdType, action, isTrivial) ←
       ciAfter.runMetaM lctxBefore do
         let mdType ← instantiateMVars (goalBefore?.map (·.type) |>.getD (mkSort Level.zero))
@@ -778,7 +858,7 @@ private partial def planStep (declName : Name) (step : ExtractedStep) : IO (Arra
     let reason ←
       match step.assignedExpr?, goalBefore? with
       | some val, some md =>
-        try ciBefore.runMetaM lctxBefore do
+        try ciAfter.runMetaM lctxBefore do
           return { theorems := (← analyzeProofTerm declName lctxBefore md.type val).2.theorems }
         catch _ => pure {}
       | _, _ => pure {}
@@ -834,9 +914,7 @@ private partial def planStep (declName : Name) (step : ExtractedStep) : IO (Arra
       return ← mkOpaque
     if step.children.isEmpty then
       if let some val := haveVal? then
-        let vc := val.consumeMData
-        if step.hasNestedTactic || isUnsupportedTerm env vc || isReflProof vc then
-          return ← mkOpaque
+        if isOpaqueProof env val then return ← mkOpaque
     let (claims, cited, reason) ← ciAfter.runMetaM lctxAfter do
       let claims ← (← introduced.filterM (isProp ·.type)).mapM (Formula.of ·.type)
       let primaryType := (claims.back?.map (·.expr)).getD (mkSort Level.zero)
@@ -849,6 +927,10 @@ private partial def planStep (declName : Name) (step : ExtractedStep) : IO (Arra
         return (claims, #[], {})
     let kids ← planKids
     let some primary := claims.back? | return kids
+    -- `have : P := by omega` is one step, not a step with another one inside.
+    if let #[{ action := .move (.claim _ facts reason@{ method? := some _, .. } _ true), .. }] := kids then
+      return #[mkStep (.move (.claim claims facts reason .plain (closes := false)))
+        (concludes? := primary.expr)]
     return #[mkStep (.move (.claim claims cited reason .plain (closes := false))) (children := kids)
       (concludes? := primary.expr)]
   let some val := step.assignedExpr? | return ← mkOpaque
@@ -861,11 +943,13 @@ private partial def planStep (declName : Name) (step : ExtractedStep) : IO (Arra
   let reason ←
     match goalBefore? with
     | some md =>
-      try ciBefore.runMetaM lctxBefore do
+      try ciAfter.runMetaM lctxBefore do
         return (← analyzeProofTerm declName lctxBefore md.type val).2
       catch _ => pure {}
     | none => pure {}
   return #[mkStep (.move (.reduce goalAfter reason))]
+
+end
 
 /-- Merge adjacent Lean-authored `intro x` + `intro hx` pairs (where `hx : x ∈ S`) into a single
 `Let x ∈ S.` introduction step while preserving the original pair in `groupedChildren`. -/

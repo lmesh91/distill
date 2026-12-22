@@ -67,6 +67,17 @@ private def formulaKey (lctx : LocalContext) (e : Expr) : Expr × Array (Name ×
     | _ => none
   (anonymize e, decls.map fun d => (d.userName, anonymize d.type))
 
+/-- `2 / 3 < 1` is false for natural numbers. If nothing else in a formula says which numbers it is
+about, show that at one of them: `(2 : ℝ) / 3 < 1`. -/
+private def showNumbers (e : Expr) : Expr :=
+  let isNumber (sub : Expr) := sub.isAppOfArity ``OfNat.ofNat 3
+  match e.find? isNumber with
+  | none => e
+  | some number =>
+    if (number.getArg! 0).isConstOf ``Nat || (e.find? fun e => e.isFVar || e.isBinding).isSome then e
+    else e.replace fun sub =>
+      if sub == number then some (.mdata (KVMap.empty.setBool `pp.numericTypes true) sub) else none
+
 /-- Pretty-print an `Expr` without universe, explicit-arg, or hygienic `✝` noise. -/
 def ppExprClean (e : Expr) : MetaM String := do
   let e ← instantiateMVars e
@@ -83,7 +94,7 @@ def ppExprClean (e : Expr) : MetaM String := do
             try return .done (← mkAppM ``Membership.mem #[sub.appArg!, sub.appFn!.appArg!])
             catch _ => return .continue
           return .continue)
-        return (← ppExpr e).pretty
+        return (← ppExpr (showNumbers e)).pretty
   if rename || e.hasExprMVar then print
   else cached (·.formulas) (formulaKey lctx e) print
 

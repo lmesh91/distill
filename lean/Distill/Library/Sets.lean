@@ -1,6 +1,6 @@
 -- Definitions for Sets in Distill
 -- Based on Lean's Mathlib library, with some simplifications
-import Distill.Library.Base
+import Distill.Core.Registry
 
 namespace Distill
 

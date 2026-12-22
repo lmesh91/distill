@@ -55,8 +55,8 @@ inductive Move (φ ρ : Type) where
   | claim (claims facts : Array φ) (reason : ρ) (manner : Manner) (closes : Bool)
   /-- `claim` follows from the last general claim, for these particular `objects`. -/
   | apply (objects : Array φ) (claim : φ) (reason : ρ)
-  /-- It suffices to show `goal`. -/
-  | reduce (goal : φ) (reason : ρ)
+  /-- With these facts, it suffices to show `goal`. -/
+  | reduce (goal : φ) (reason : ρ) (facts : Array φ := #[])
   /-- The steps inside this one show `goal`. -/
   | prove (goal : φ) (reason : ρ)
   | split (parts : Array φ) (into : Parts) (reason : ρ)
@@ -85,13 +85,16 @@ structure Citation where
   name : TheoremName
   deriving Inhabited
 
-/-- Why a step holds: theorems, or else unfolding a definition. -/
+/-- Why a step holds: theorems, or else unfolding a definition or a method. -/
 structure Reason where
   theorems : Array Citation := #[]
   definition? : Option NameEntry := none
+  /-- A tactic that a library has a name for, such as "arithmetic". -/
+  method? : Option Method := none
   deriving Inhabited
 
-def Reason.isNone (r : Reason) : Bool := r.theorems.isEmpty && r.definition?.isNone
+def Reason.isNone (r : Reason) : Bool :=
+  r.theorems.isEmpty && r.definition?.isNone && r.method?.isNone
 
 /-- A theorem by its name in English, or else in Lean. -/
 private def Citation.byName (c : Citation) : MetaM Phrase := do
@@ -128,6 +131,8 @@ private def Reason.say (r : Reason) : MetaM SaidReason := do
     let names := listPhrases (← r.theorems.toList.mapM (·.byName))
     let isLeanName := r.theorems.any fun c => !(c.name matches .named _)
     return { after := " by " ++ names, before := "By " ++ names ++ ", ", names, isLeanName }
+  if let some m := r.method? then
+    return { after := s!" by {m.name}", before := s!"By {m.name}, ", names := m.name }
   let some d := r.definition? | return {}
   return {
     after := " by the " ++ (← definitionPhrase d.declName s!"definition of {d.phrase}")
@@ -190,11 +195,15 @@ def Move.say : Move Formula Reason → MetaM Phrase
   | .apply objects result reason => do
     return Core.say "Applying this claim to {objects} gives {claim}{by}."
       [("objects", ← listFormulas objects), ("claim", ← result.phrase), ("by", (← reason.say).after)]
-  | .reduce goal reason => do
+  | .reduce goal reason facts => do
     let r ← reason.say
-    let slots := [("goal", ← goal.phrase), ("by", r.before)]
-    return Core.say (if reason.isNone then "It suffices to show that {goal}."
-      else "{by}it suffices to show that {goal}.") slots
+    let slots := [("goal", ← goal.phrase), ("by", r.before),
+      ("facts", ← listFormulas facts Formula.asFact)]
+    return Core.say (match reason.isNone, facts.isEmpty with
+      | true, true => "It suffices to show that {goal}."
+      | true, false => "Since {facts}, it suffices to show that {goal}."
+      | false, true => "{by}it suffices to show that {goal}."
+      | false, false => "{by}since {facts}, it suffices to show that {goal}.") slots
   | .prove goal reason => do
     let r ← reason.say
     let goal := [("goal", ← goal.phrase)]

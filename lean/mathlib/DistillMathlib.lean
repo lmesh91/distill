@@ -1,3 +1,4 @@
+import DistillMathlib.Methods
 import DistillMathlib.Names.Calculus
 import DistillMathlib.Names.Functions
 import DistillMathlib.Names.Groups

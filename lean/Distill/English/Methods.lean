@@ -62,12 +62,23 @@ private partial def fillFacts (stx : Syntax) (facts : Array Ident) (commas := tr
 
 /-! ## Running -/
 
-/-- Run a tactic that must close the goal, without leaving any messages behind. -/
+/-- The goal without the declaration that is being proved. A proof cannot use it, and `grind` does not
+expect it in the contexts that Distill makes. -/
+private def withoutAuxDecls (g : MVarId) : MetaM MVarId := g.withContext do
+  let auxiliary := (← getLCtx).decls.toArray.filterMap fun d? =>
+    d?.bind fun d => if d.isAuxDecl then some d.fvarId else none
+  g.tryClearMany auxiliary
+
+/-- Run a tactic that must close the goal, without leaving any messages or information behind. -/
 private def closesGoal (tactic : Syntax) (heartbeats? : Option Nat) : TacticM Bool := do
   let saved ← saveState
   let run : TacticM Bool := do
+    replaceMainGoal [← withoutAuxDecls (← getMainGoal)]
     let messages ← Core.getMessageLog
-    Elab.withEnableInfoTree false <| Term.withoutErrToSorry <| withoutRecover <| evalTactic tactic
+    -- Mathlib's `ring` does nothing if information is turned off, so drop it afterwards.
+    let info ← getInfoState
+    Term.withoutErrToSorry <| withoutRecover <| evalTactic tactic
+    setInfoState info
     Core.setMessageLog messages
     return (← getGoals).isEmpty
   let limited : TacticM Bool := match heartbeats? with

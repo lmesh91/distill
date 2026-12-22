@@ -2385,7 +2385,7 @@ set_option Elab.async false in
   if s1f1Insp.declarations.size != 4 then
     throwError s!"expected 4 declarations, got {s1f1Insp.declarations.size}"
 
-  -- Nested unsupported eliminator inside `And.intro` / `have` / `let` falls back to opaque
+  -- A nested unsupported eliminator is an opaque part of `And.intro`, and makes `have` opaque
   let s1f2Src := String.intercalate "\n" [
     "open Distill",
     "theorem s1_f2a (P Q : Prop) (h : P ∨ Q) : (P ∨ Q) ∧ (Q ∨ P) := by",
@@ -2396,8 +2396,9 @@ set_option Elab.async false in
   ]
   let (s1f2Insp, s1f2Msgs, _) ← elabAndInspect s1f2Src "s1_f2.lean"
   if s1f2Msgs.hasErrors then throwError "elaboration failed"
-  if (s1f2Insp.declarations[0]!).steps[0]!.kind != .opaque then
-    throwError s!"expected opaque for exact And.intro with Or.elim, got {(s1f2Insp.declarations[0]!).steps[0]!.kind}"
+  let s1f2Step := (s1f2Insp.declarations[0]!).steps[0]!
+  if s1f2Step.children.map (·.kind) != #[.opaque, .close] || s1f2Step.children[0]!.folded then
+    throwError s!"expected an unfolded opaque part for Or.elim inside And.intro, got {s1f2Step.children.map (·.kind)}"
   if (s1f2Insp.declarations[1]!).steps[0]!.kind != .opaque then
     throwError s!"expected opaque for have with Or.elim, got {(s1f2Insp.declarations[1]!).steps[0]!.kind}"
 

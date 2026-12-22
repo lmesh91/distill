@@ -10,16 +10,6 @@ These say something untrue, so they matter more than coverage.
 
 ## Blocking most proofs
 
-### 5. `rfl` as a proof
-
-Nearly every tenth proof in `Data/Set` and `Logic` is just `rfl`, which is shown as Lean. The same goes for the tactic `rfl`. `Iff.rfl` is explained already.
-
-```lean
-theorem two : 1 + 1 = 2 := rfl
-```
-
-Fix: a claim, with the definitions that differ between the two sides as the reason ("by the definition of intersection"), or "by definition" if none has a name.
-
 ### 6. `rw`
 
 With `simp`, the largest group of unexplained steps, and often the only one in its proof. Lean records the goal after every rule, and the motive in the proof term says what was replaced. DESIGN.md has a `rewrite` move already; these are the cases to cover:
@@ -65,8 +55,16 @@ of reach, and `?m` for unknowns.
 - **A theorem's statement among the facts.** "Since x ∈ A ∪ B ↔ x ∈ A ∨ x ∈ B and x ∈ A, x ∈ A ∪ B." The
   first fact is not in scope: it is what a theorem says about these objects. Find it by unification among
   the library's theorems, or by a small search. `CitationWarning` should not fire for it.
+- **A goal `P ∧ Q` after "It suffices to show that".** It is split at once, so "Since x ∈ A and x ∈ B,
+  x ∈ A ∧ x ∈ B." does not finish it ("2 goals remain"). Distill writes this for
+  `show x ∈ A ∧ x ∈ B; exact ⟨h, k⟩`. Accept a claim of the whole goal, or split only when a part is shown.
+- **Facts before "it suffices".** "By simplification, since x < y, it suffices to show that p." is what Distill
+  writes for `simp [h]` that leaves a goal. `Move.reduce` has a new last part, `facts`.
 - **By a theorem and by facts.** "By Nat.lt_of_lt_of_le and foo, since a < b and b ≤ c, a < c." A theorem can
   now always be cited by its Lean name, and there can be more than three.
 
 `src/routes/app/lean/+page.svelte:798` still tells readers about "a lemma from the Lean library". Distill no
 longer writes that: a theorem without an English name is cited by its Lean name, with its statement on hover.
+
+**A name with several meanings.** "by triangle inequality" fails with "can mean norm_add_le or abs_add_le or
+dist_triangle", though only one of them proves the claim. Try each.
