@@ -100,9 +100,19 @@ def mkFreshHypName (base : String := "h") (avoid : Array Name := #[]) : MetaM Na
   let lctx ← getLCtx
   let isTaken (nm : Name) : Bool := lctx.usesUserName nm || avoid.contains nm
   if base != "h" && !isTaken (Name.mkSimple base) then return Name.mkSimple base
-  let mut idx := if base == "h" then 1 else 2
-  while isTaken (Name.mkSimple s!"{base}{idx}") do idx := idx + 1
-  return Name.mkSimple s!"{base}{idx}"
+  let isTakenAt (i : Nat) : Bool := isTaken (Name.mkSimple s!"{base}{i}")
+  -- A long proof has `h1`, `h2`, ... up to its length, so search for where the numbers stop.
+  let mut low := if base == "h" then 1 else 2
+  if !isTakenAt low then return Name.mkSimple s!"{base}{low}"
+  let mut step := 1
+  while isTakenAt (low + step) do
+    low := low + step
+    step := step * 2
+  let mut high := low + step
+  while low + 1 < high do
+    let mid := (low + high) / 2
+    if isTakenAt mid then low := mid else high := mid
+  return Name.mkSimple s!"{base}{high}"
 
 private partial def shortTag? (e : Expr) : MetaM (Option String) := do
   match e.consumeMData with
@@ -993,7 +1003,8 @@ private def elabSentWithRecovery (refStx body : Syntax) : TacticM Unit := do
     if !bodyStartsWithAssume body then introLeadingPropArrows
   modifyGoalTracking fun gt => { gt with currentStepIdx := gt.currentStepIdx + 1 }
   let saved ← saveState
-  try withRef refStx (elabSentBody body)
+  -- Each sentence has its own time limit, so a long proof is not cut off part way.
+  try withCurrHeartbeats (withRef refStx (elabSentBody body))
   catch e =>
     let msg := e.toMessageData
     restoreState saved

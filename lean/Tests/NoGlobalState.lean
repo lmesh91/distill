@@ -10,8 +10,13 @@ open Lean Meta Elab Command Distill Distill.Core Distill.Informalize
 namespace Distill.Tests.NoGlobalState
 
 /-- Explicit allowlist for any global mutable reference in `Distill.*`.
-Starts EMPTY. Any future entry MUST include a written justification. -/
-def allowedMutableRefs : Array (Name × String) := #[]
+Any entry MUST include a written justification. -/
+def allowedMutableRefs : Array (Name × String) := #[
+  (``Distill.Core.RenderCache.formulas,
+    "A field, not a global: each inspection creates its own cache and drops it when it is done."),
+  (``Distill.Core.RenderCache.constants,
+    "A field, not a global: each inspection creates its own cache and drops it when it is done.")
+]
 
 private partial def exprContainsRefType : Expr → Bool
   | .const c _ =>

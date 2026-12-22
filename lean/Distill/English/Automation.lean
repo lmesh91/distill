@@ -1,5 +1,6 @@
 import Lean
 import Distill.Core.Registry
+import Distill.Core.Context
 import Distill.Core.Document
 import Distill.English.Syntax
 
@@ -38,6 +39,9 @@ structure GoalTrackingState where
   caseBranchGoals : Std.HashSet MVarId := {}
   /-- Failed steps reported so far, so unfinished blocks do not also warn about them. -/
   stepErrors : Nat := 0
+  /-- Declarations that `dataVariables` has looked at, and those of them that are not facts. -/
+  knownDecls : FVarIdSet := {}
+  dataVars : Array FVarId := #[]
   deriving Inhabited
 
 initialize goalTrackingExt : EnvExtension GoalTrackingState ←
@@ -169,8 +173,9 @@ partial def stripDistillCites (e : Expr) : Expr :=
 
 /-- Pretty-print an expression on a single collapsed line with Distill's user-facing PP options. -/
 def ppExprOneLine (e : Expr) : MetaM String := do
-  let fmt ← withOptions (fun o => o.setBool `pp.unicode.fun true) do
-    ppExpr (← instantiateMVars e)
+  let e ← instantiateMVars e
+  let fmt ← withLCtx (relevantLCtx (← getLCtx) e) #[] do
+    withOptions (fun o => o.setBool `pp.unicode.fun true) (ppExpr e)
   let parts := (fmt.pretty 1000).replace "\n" " " |>.splitOn " " |>.filter (!·.isEmpty)
   return String.intercalate " " parts
 
@@ -317,6 +322,33 @@ structure JustificationResult where
 def exprFVarIds (e : Expr) : FVarIdSet :=
   (Lean.collectFVars {} e).fvarSet
 
+/-- The variables of the current context that are not facts, such as `x` and `A`. Every
+declaration is only looked at once per proof: new ones come last, so stop at the first known one. -/
+private def dataVariables : TacticM (Array FVarId) := do
+  let lctx ← getLCtx
+  let known := (← getGoalTracking).knownDecls
+  let mut new : Array LocalDecl := #[]
+  let mut i := lctx.decls.size
+  while i > 0 do
+    i := i - 1
+    if let some d := lctx.decls[i]! then
+      if known.contains d.fvarId then break
+      new := new.push d
+  let isData ← new.filterM fun d => return d.isImplementationDetail || !(← isProp d.type)
+  modifyGoalTracking fun gt => { gt with
+    knownDecls := new.foldl (·.insert ·.fvarId) gt.knownDecls
+    dataVars := gt.dataVars ++ isData.reverse.map (·.fvarId) }
+  return (← getGoalTracking).dataVars.filter lctx.contains
+
+/-- The goal `g` without the facts that are neither in `keep` nor mentioned by what is left. -/
+private def clearUncited (g : MVarId) (keep : Array FVarId) : TacticM MVarId := g.withContext do
+  let target ← instantiateMVars (← g.getType)
+  let lctx := relevantLCtx (← getLCtx) target (keep ++ (← dataVariables))
+  let insts := (← getLocalInstances).filter (lctx.contains ·.fvar.fvarId!)
+  let g' ← mkFreshExprMVarAt lctx insts target .syntheticOpaque (← g.getTag)
+  g.assign g'
+  return g'.mvarId!
+
 /-- Resolve a user-written "by the definition of X" or "by Y" phrase via the name registry or environment. -/
 def resolveReasonPhrase (stx : Syntax) (phrase : String) (isDef : Bool) :
     TacticM ResolvedReason := do
@@ -448,11 +480,10 @@ def formatDerivedDetailEnglish (usedProps : Array String) (claimStr : String)
 
 /-- Return pretty-printed proposition strings and types for all propositional local hypotheses used in `pf`. -/
 def usedPropStrings (pf : Expr) : MetaM (Array String × Array Expr) := do
-  let usedFvs := exprFVarIds (← instantiateMVars pf)
   let mut strs : Array String := #[]
   let mut tys : Array Expr := #[]
-  for ld in (← getLCtx).decls.toList.filterMap id do
-    if !ld.isImplementationDetail && usedFvs.contains ld.fvarId then
+  for ld in usedDecls (← getLCtx) (← instantiateMVars pf) do
+    if !ld.isImplementationDetail then
       if (← try isProp ld.type catch _ => pure false) then
         let pStr ← try ppExprOneLine ld.type catch _ => pure ""
         if !pStr.isEmpty && !strs.contains pStr then
@@ -485,6 +516,11 @@ and non-admitted over admitted hypotheses. -/
 private def findLocalMatch (target : Expr) :
     MetaM (Option (Expr × Array FVarId × Option Expr)) := do
   let admMap := (← getGoalTracking).admittedFVars
+  let target ← instantiateMVars target
+  -- Usually the fact was stated in the same words, which is much cheaper to check.
+  let sameWords := (← getLCtx).findDeclRev? fun d =>
+    if d.type == target && !d.isImplementationDetail && !admMap.contains d.fvarId then some d else none
+  if let some d := sameWords then return some (mkFVar d.fvarId, #[d.fvarId], none)
   let decls := (← getLCtx).decls.toList.reverse.filterMap id |>.filter (!·.isImplementationDetail)
   let groups := [decls.filter (!admMap.contains ·.fvarId), decls.filter (admMap.contains ·.fvarId)]
   for group in groups do
@@ -954,13 +990,7 @@ def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason 
   let (pfInner, recTac?, usedDefs) ← do
     let saved ← saveState
     try
-      let restricted ← curGoal.withContext do
-        let mut gTmp := curGoal
-        for d in (← getLCtx).decls.toList.reverse.filterMap id do
-          if !d.isImplementationDetail && !freshIds.contains d.fvarId && (← isProp d.type) then
-            try gTmp ← gTmp.clear d.fvarId catch _ => pure ()
-        pure gTmp
-      justifyGoal freshExprs reason restricted
+      justifyGoal freshExprs reason (← clearUncited curGoal freshIds)
     catch _ =>
       restoreState saved
       justifyGoal freshExprs reason curGoal
@@ -983,10 +1013,8 @@ def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason 
     if f.pf.isFVar then a.insert f.pf.fvarId! else a
   let usedFinal := exprFVarIds finalPf
   let mut hasUncitedHyp := false
-  for ld in (← getLCtx).decls.toList.filterMap id do
-    let uncited := !ld.isImplementationDetail && usedFinal.contains ld.fvarId &&
-      !citedFvs.contains ld.fvarId
-    if uncited then
+  for ld in usedDecls (← getLCtx) finalPf do
+    if !ld.isImplementationDetail && !citedFvs.contains ld.fvarId then
       if ← isProp ld.type then hasUncitedHyp := true
   if hasUncitedHyp then
     let (hypStrs, hypTys) ← usedPropStrings finalPf

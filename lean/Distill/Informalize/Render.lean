@@ -24,15 +24,21 @@ abbrev ppExprClean := ppExprPlan
 
 /-- Build rich hover metadata (`AtomInfo`) for a global constant (definition, theorem, axiom,
 or type), including its signature, definition body, docstring, source location, and notations. -/
-def constHoverInfo (kind : AtomKind) (title : String) (declName : Name) : MetaM AtomInfo := do
-  let env ← getEnv
+def constHoverInfo (kind : AtomKind) (title : String) (declName : Name)
+    (withSignature : Bool := true) : MetaM AtomInfo := do
+  let info ←
+    if ((← getEnv).getModuleIdxFor? declName).isSome then
+      cached (·.constants) (declName, withSignature) (build (← getEnv))
+    else build (← getEnv)
+  return { info with kind, title }
+where build (env : Environment) : MetaM AtomInfo := do
   let module? := (env.getModuleIdxFor? declName).bind fun i =>
     env.header.moduleNames[i.toNat]?.map toString
   let sourceLine? := (declRangeExt.find? (asyncMode := .local) env declName).map (·.range.pos.line)
   let doc? ← findDocString? env declName
   let mut sig? : Option String := none
   let mut summary? : Option String := doc?
-  if let some ci := env.find? declName then
+  if let some ci := env.find? declName then if withSignature then
     let tyStr ← ppExprClean ci.type
     match ci with
     | .defnInfo di =>

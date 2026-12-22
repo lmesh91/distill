@@ -142,7 +142,9 @@ Line numbers in the returned `MathSpan`s are 0-based (matching LSP positions). -
 def extractMathSpans (tree : InfoTree) (symbolTable : SymbolTable := {}) :
     IO (Array MathSpan × SymbolTable) := do
   let some topCtx := commandContext? tree | return (#[], symbolTable)
-  let mut table := symbolTable
+  let mut table := { symbolTable with types := {} }
+  -- Long proofs repeat the same formulas, and rendering one is the slow part.
+  let mut rendered : Std.HashMap Expr (String × Array SymbolRef) := {}
   let fm := topCtx.fileMap
   let rawNodes := tree.collectNodesBottomUp fun ctx info _ acc =>
     match info with
@@ -197,11 +199,16 @@ def extractMathSpans (tree : InfoTree) (symbolTable : SymbolTable := {}) :
   for (ctx, ti, sl, sc, el, ec, raw) in kept do
     let e := ti.expr.consumeMData
     if !e.hasSorry && !e.getUsedConstants.contains ``sorryAx then
-      let latex ← try ctx.runMetaM ti.lctx (exprToLatex e) catch _ => pure raw
+      let (latex, symbols) ← match rendered[e]? with
+        | some r => pure r
+        | none => do
+          let latex ← try ctx.runMetaM ti.lctx (exprToLatex e) catch _ => pure raw
+          let (symbols, table') ←
+            try ctx.runMetaM ti.lctx (collectSymbols e table) catch _ => pure (#[], table)
+          table := table'
+          rendered := rendered.insert e (latex, symbols)
+          pure (latex, symbols)
       if (latex.splitOn "sorry").length <= 1 then
-        let (symbols, table') ←
-          try ctx.runMetaM ti.lctx (collectSymbols e table) catch _ => pure (#[], table)
-        table := table'
         spans := spans.push {
           startLine := sl
           startCol := sc
@@ -229,7 +236,9 @@ def inspectTreesWithStatus (entries : Array (InfoTree × Bool)) : IO DocumentIns
   let mut extractedWithErr : Array (ExtractedDecl × Bool) := #[]
   let mut fileNotations : Array (Name × NotationEntry) := #[]
   let mut lastEnv? : Option Environment := none
+  let cache ← RenderCache.new
   for (tree, hasErr) in entries do
+    let tree ← cache.attach tree
     let t ← try extractSemanticTokens tree catch _ => pure #[]
     tokens := tokens ++ t
     let (ms, table) ← try extractMathSpans tree symbolTable catch _ => pure (#[], symbolTable)

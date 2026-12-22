@@ -1,5 +1,7 @@
 import Lean
 import Distill.Core.Registry
+import Distill.Core.Context
+import Distill.Core.RenderCache
 import Distill.Core.Document
 import Distill.Core.Connectives
 import Distill.Informalize.Extract
@@ -16,16 +18,16 @@ namespace Distill.Informalize
 
 open Lean Meta Elab Distill.Core
 
+/-- Whether a variable has a name that Lean made up, which must not be shown. -/
+private def hasMadeUpName (d : LocalDecl) : Bool :=
+  !d.isImplementationDetail && (d.userName.hasMacroScopes ||
+    match d.userName with
+    | .str .anonymous s => s.isEmpty || s.startsWith "_"
+    | n => n.isAnonymous)
+
 /-- Sanitize hygienic/anonymous binder names in a `LocalContext` before pretty-printing so
 generated English never leaks `✝` or internal `_` names. -/
 def sanitizeLCtx (lctx : LocalContext) : MetaM LocalContext := do
-  let unclean (d : LocalDecl) : Bool :=
-    !d.isImplementationDetail && (d.userName.hasMacroScopes ||
-      match d.userName with
-      | .str .anonymous s => s.isEmpty || s.startsWith "_"
-      | n => n.isAnonymous)
-  -- Usually every name is clean already. This runs for each printed formula, so check that first.
-  if !lctx.any unclean then return lctx
   let mut out := lctx
   let declList := lctx.decls.toList.filterMap id
   let mut used : Std.HashSet String := declList.foldl (init := {}) fun acc d =>
@@ -56,15 +58,23 @@ def sanitizeLCtx (lctx : LocalContext) : MetaM LocalContext := do
 
 /-- Pretty-print an `Expr` without universe, explicit-arg, or hygienic `✝` noise. -/
 def ppExprPlan (e : Expr) : MetaM String := do
-  withLCtx (← sanitizeLCtx (← getLCtx)) (← getLocalInstances) do
-    withOptions (fun o => o.setBool `pp.universes false |>.setBool `pp.explicit false) do
-      let e ← Meta.transform (← instantiateMVars e) (pre := fun sub => do
-        if sub.isApp && sub.getAppFn.isLambda then return .visit sub.headBeta
-        if sub.isAppOfArity ``List.Mem 3 then
-          try return .done (← mkAppM ``Membership.mem #[sub.appArg!, sub.appFn!.appArg!])
-          catch _ => return .continue
-        return .continue)
-      return (← ppExpr e).pretty
+  let e ← instantiateMVars e
+  let lctx ← getLCtx
+  let vars := (collectFVars {} e).fvarIds
+  -- Renaming looks at every hypothesis, so only do it for a formula that needs it.
+  let rename := vars.any fun id => (lctx.find? id).any hasMadeUpName
+  let print : MetaM String := do
+    withLCtx (← if rename then sanitizeLCtx lctx else pure (relevantLCtx lctx e)) #[] do
+      withOptions (fun o => o.setBool `pp.universes false |>.setBool `pp.explicit false) do
+        let e ← Meta.transform e (pre := fun sub => do
+          if sub.isApp && sub.getAppFn.isLambda then return .visit sub.headBeta
+          if sub.isAppOfArity ``List.Mem 3 then
+            try return .done (← mkAppM ``Membership.mem #[sub.appArg!, sub.appFn!.appArg!])
+            catch _ => return .continue
+          return .continue)
+        return (← ppExpr e).pretty
+  if rename || e.hasExprMVar then print
+  else cached (·.formulas) (e, vars.map fun id => ((lctx.find? id).map (·.userName)).getD .anonymous) print
 
 /-- Normalize a binder `Name` into a clean display name, inventing `h1`/`x` for anonymous or
 hygienic names. -/
@@ -228,14 +238,15 @@ private def inferConceptDeclPlan? (env : Environment) (targetOrClaim : Expr)
 /-- Return all non-implementation-detail `LocalDecl`s present in `lctxAfter` that were not in
 `lctxBefore`, in declaration order. -/
 def newlyIntroducedDeclsPlan (lctxBefore lctxAfter : LocalContext) : Array LocalDecl := Id.run do
-  let beforeDecls := lctxBefore.decls.toList.filterMap id
-  let beforeIds := beforeDecls.foldl (init := ({} : Std.HashSet FVarId)) fun s d =>
-    s.insert d.fvarId
+  -- Lean adds new declarations after all the ones it keeps, so stop at the first one it kept.
   let mut added : Array LocalDecl := #[]
-  for d in lctxAfter.decls.toList.filterMap id do
-    if !d.isImplementationDetail && !beforeIds.contains d.fvarId then
-      added := added.push d
-  return added
+  let mut i := lctxAfter.decls.size
+  while i > 0 do
+    i := i - 1
+    if let some d := lctxAfter.decls[i]! then
+      if lctxBefore.contains d.fvarId then break
+      if !d.isImplementationDetail then added := added.push d
+  return added.reverse
 
 /-- True when `e` is a membership proposition `fv ∈ S` whose left-hand element is `fv`. -/
 def isMemOfFVar (e : Expr) (fv : FVarId) : Bool :=
@@ -428,11 +439,10 @@ private def analyzeProofTerm (env : Environment) (declName : Name) (lctxBefore :
     match val0.consumeMData with
     | .app (.lam _ _ _ _) arg => arg.consumeMData
     | _ => val0
-  let fvSet := (Lean.collectFVars {} val).fvarSet
   let mut citedProps : Array String := #[]
   let mut citedTypes : Array Expr := #[]
-  for ld in lctxBefore.decls.toList.filterMap id do
-    if !ld.isImplementationDetail && fvSet.contains ld.fvarId && (← isProp ld.type) then
+  for ld in usedDecls lctxBefore val do
+    if !ld.isImplementationDetail && (← isProp ld.type) then
       let pStr ← ppExprPlan ld.type
       if !citedProps.contains pStr then
         citedProps := citedProps.push pStr

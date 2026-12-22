@@ -19,12 +19,15 @@ open Lean Meta Distill.Core
 structure SymbolTable where
   atoms : Array AtomInfo := #[]
   index : Std.HashMap String Nat := {}
+  /-- Printed types of variables, which appear in one formula after another. Only for one command,
+  since another command can reuse an `FVarId`. -/
+  types : Std.HashMap FVarId String := {}
 
 private def SymbolTable.intern (table : SymbolTable) (key : String) (atom : MetaM AtomInfo) :
     MetaM (Nat × SymbolTable) := do
   if let some i := table.index[key]? then return (i, table)
   let atoms := table.atoms.push (← atom)
-  return (atoms.size - 1, { atoms, index := table.index.insert key (atoms.size - 1) })
+  return (atoms.size - 1, { table with atoms, index := table.index.insert key (atoms.size - 1) })
 
 /-- The definition that overloaded notation stands for at this type, when it is a named one. -/
 private def resolveOverload (e : Expr) (head : Name) : MetaM Name := do
@@ -44,8 +47,9 @@ private def coreTitles : List (Name × String) := [
 private def constAtom (declName : Name) : MetaM AtomInfo := do
   if let some entry := findByDecl? (← getEnv) declName then
     return ← constHoverInfo .definition entry.phrase declName
-  let title := (coreTitles.lookup declName).getD (toString declName)
-  let atom ← constHoverInfo .definition title declName
+  let title? := coreTitles.lookup declName
+  let atom ← constHoverInfo .definition (title?.getD (toString declName)) declName
+    (withSignature := title?.isNone)
   -- Core signatures are typeclass plumbing, and core docstrings go on to naming conventions and
   -- proof advice; the first paragraph is the part that explains the symbol.
   return { atom with
@@ -83,7 +87,12 @@ def collectSymbols (e : Expr) (table : SymbolTable) : MetaM (Array SymbolRef × 
       let decl ← id.getDecl
       let name := decl.userName
       if name.hasMacroScopes || decl.binderInfo.isInstImplicit then return
-      let type ← ppExprClean decl.type
+      let type ← match (← state.get).2.types[id]? with
+        | some type => pure type
+        | none => do
+          let type ← ppExprClean decl.type
+          state.modify fun (refs, table) => (refs, { table with types := table.types.insert id type })
+          pure type
       add (toString name) s!"var {name} : {type}" do
         return variableAtom decl (toString name) type (← isProp decl.type)
     | .forallE _ dom body _ =>

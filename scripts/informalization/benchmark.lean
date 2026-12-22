@@ -1,20 +1,23 @@
 import Distill
 
 /-!
-The informalizer benchmark (#105). From `lean/`:
+The translation benchmark (#105). From `lean/`:
 
-    lake env lean --run ../scripts/informalization/benchmark.lean [--write ../docs/informalization/benchmark.md]
+    lake exe benchmark [--write ../docs/informalization/benchmark.md]
 
 It measures, as the median of 5 runs:
 
 1. **Demo levels.** The time to elaborate `Distill/Levels/Demo.lean` (its commands, after the
-   imports are loaded), and for each level the time to translate it: everything after
-   elaboration, i.e. what `Distill.inspect` does with the level's InfoTree (extraction, planning,
-   rendering, highlighting and formula spans).
-   Threshold: each level's translation takes no longer than elaborating the file.
-2. **Long proofs.** The translation time of a generated proof of about 500 tactic steps and of
-   one twice as long. Threshold: doubling the length at most about doubles the time, which is
-   checked as a ratio of at most 2.5.
+   imports are loaded), and to translate each level: everything after elaboration, i.e. what
+   `Distill.inspect` does with the level's InfoTree (extraction, planning, rendering,
+   highlighting and formula spans).
+2. **Long proofs.** The same for a generated Lean proof of about 500 steps, and one twice as long.
+3. **Long English proofs.** The same for proofs written in English, along with the time to check
+   the Lean that they turn into.
+
+Thresholds: translating takes no longer than elaborating, checking English takes at most 2.5 times
+as long as checking its Lean, and doubling the length at most about doubles every time (a ratio of
+at most 2.5).
 
 It prints the results, writes them as Markdown with `--write`, and exits with code 1 if a
 threshold is not met.
@@ -25,6 +28,9 @@ open Lean Elab Distill Distill.Core Distill.Informalize
 def runs := 5
 /-- "At most about doubles". -/
 def maxRatio : Float := 2.5
+
+/-- How much longer checking English may take than checking the Lean it turns into. -/
+def maxEnglishCost : Float := 2.5
 
 def median (xs : Array Float) : Float :=
   let s := xs.qsort (· < ·)
@@ -74,6 +80,36 @@ def longProof (n : Nat) : String := Id.run do
   out := out ++ s!"  exact {prev}\n"
   return out
 
+/-- The Lean that Code view shows for the English proofs in `trees`. -/
+def leanVersion (trees : Array InfoTree) : IO String := do
+  let mut out := "open Distill\n"
+  for d in (← inspectTrees trees).declarations do
+    out := out ++ s!"\n{d.leanHeader?.getD ""}\n"
+    for step in d.steps do
+      out := out ++ String.join (((step.leanSource?.getD "").splitOn "\n").map (s!"  {·}\n"))
+  return out
+
+/-- An English proof of `n` claims, up to 1035. Each is about one or two of 45 sets, so none repeats. -/
+def longEnglishProof (n : Nat) : String := Id.run do
+  let set (i : Nat) : String :=
+    "S" ++ String.ofList ((toString i).toList.map fun c => Char.ofNat (c.toNat - '0'.toNat + '₀'.toNat))
+  let k := 45
+  let sets := (List.range k).map set
+  let mut out := "open Distill Distill.English\n\ndistill theorem long english\n" ++
+    s!"  Let T, {String.intercalate ", " sets}, and U be sets.\n  Suppose that T ⊆ U.\n"
+  for s in sets do out := out ++ s!"  Suppose that T ⊆ {s}.\n"
+  out := out ++ "  Then T ⊆ U.\nproof\n  Let x ∈ T.\n"
+  let mut claims := 0
+  for i in [0:k] do
+    if claims < n then
+      out := out ++ s!"  Because T ⊆ {set i} and x ∈ T, we have that x ∈ {set i} by the definition of subset.\n"
+      claims := claims + 1
+    for j in [0:i] do
+      if claims < n then
+        out := out ++ s!"  Because x ∈ {set i} and x ∈ {set j}, we have that x ∈ {set i} ∩ {set j} by the definition of intersection.\n"
+        claims := claims + 1
+  return out ++ "  Because T ⊆ U and x ∈ T, x ∈ U by the definition of subset.\n"
+
 structure LevelResult where
   name : Name
   translate : Float
@@ -82,38 +118,64 @@ structure LevelResult where
 unsafe def main (args : List String) : IO UInt32 := do
   -- Imported once: every import keeps its memory until the process ends.
   enableInitializersExecution
+  initSearchPath (← findSysroot)
   let env ← importModules #[{ module := `Distill.Definitions.Sets }, { module := `Distill.Translate }] {}
     (loadExts := true)
   let demoPath := "Distill/Levels/Demo.lean"
   let demo ← IO.FS.readFile demoPath
   -- 1. Demo levels.
   let mut elabTimes := #[]
+  let mut fileTimes := #[]
   let mut levelTimes : Std.HashMap Name (Array Float) := {}
   let mut order := #[]
   for _ in [0:runs] do
     let (trees, t) ← elaborate env demo demoPath
     elabTimes := elabTimes.push t
+    fileTimes := fileTimes.push (← translateTime trees).1
     for (name, tree) in ← proofTrees trees do
       unless order.contains name do order := order.push name
       let (tt, _) ← translateTime #[tree]
       levelTimes := levelTimes.insert name ((levelTimes.getD name #[]).push tt)
   let elabTime := median elabTimes
   let levels := order.map fun n => ({ name := n, translate := median (levelTimes.getD n #[]) } : LevelResult)
-  let levelsOk := levels.all (·.translate ≤ elabTime)
+  let allLevels := median fileTimes
+  let levelsOk := allLevels ≤ elabTime
   -- 2. Long proofs.
   let lengths := #[500, 1000]
-  let mut longResults := #[]
-  for n in lengths do
-    let (trees, _) ← elaborate env (longProof n) s!"long{n}.lean"
-    let mut times := #[]
-    let mut lineCount := 0
-    for _ in [0:runs] do
-      let (t, lines) ← translateTime trees
-      times := times.push t
-      lineCount := lines
-    longResults := longResults.push (n, median times, lineCount)
+  let mut builds := lengths.map fun _ => #[]
+  -- Take turns between the lengths, so that a slow moment of the machine affects both.
+  let mut times := lengths.map fun _ => #[]
+  let mut steps := lengths.map fun _ => 0
+  for _ in [0:runs] do
+    for i in [0:lengths.size] do
+      let (trees, build) ← elaborate env (longProof lengths[i]!) s!"long{lengths[i]!}.lean"
+      builds := builds.modify i (·.push build)
+      let (t, count) ← translateTime trees
+      times := times.modify i (·.push t)
+      steps := steps.set! i count
+  let longResults := (lengths.zip (times.map median)).zip steps |>.map fun ((n, t), count) => (n, t, count)
   let ratio := longResults[1]!.2.1 / longResults[0]!.2.1
-  let longOk := ratio ≤ maxRatio
+  let buildTimes := builds.map median
+  let longOk := ratio ≤ maxRatio && (longResults.zip buildTimes).all fun ((_, t, _), build) => t ≤ build
+  -- 3. Long English proofs.
+  let mut checks := lengths.map fun _ => #[]
+  let mut translations := lengths.map fun _ => #[]
+  let mut leanChecks := lengths.map fun _ => #[]
+  for _ in [0:runs] do
+    for i in [0:lengths.size] do
+      let (trees, check) ← elaborate env (longEnglishProof lengths[i]!) s!"english{lengths[i]!}.lean"
+      checks := checks.modify i (·.push check)
+      let (t, _) ← translateTime trees
+      translations := translations.modify i (·.push t)
+      let (_, build) ← elaborate env (← leanVersion trees) s!"english{lengths[i]!} in Lean.lean"
+      leanChecks := leanChecks.modify i (·.push build)
+  let english := (lengths.zip (checks.map median)).zip (translations.map median)
+    |>.map fun ((n, check), t) => (n, check, t)
+  let (_, check₁, translate₁) := english[0]!
+  let (_, check₂, translate₂) := english[1]!
+  let leanTimes := leanChecks.map median
+  let englishOk := check₂ / check₁ ≤ maxRatio && translate₂ / translate₁ ≤ maxRatio &&
+    (english.zip leanTimes).all fun ((_, check, t), lean) => t ≤ check && check ≤ maxEnglishCost * lean
   -- Report.
   -- One decimal, or two for numbers below 10.
   let fmt (x : Float) : String :=
@@ -122,26 +184,37 @@ unsafe def main (args : List String) : IO UInt32 := do
     let n := (x * scale).round.toUInt64.toNat
     let frac := toString (n % scale.toUInt64.toNat)
     s!"{n / scale.toUInt64.toNat}.{"".pushn '0' (digits - frac.length) ++ frac}"
-  let mut md := "# Informalizer benchmark\n\n" ++
+  let mut md := "# Translation benchmark\n\n" ++
     "Generated by `scripts/informalization/benchmark.lean` (run it from `lean/` with " ++
-    "`lake env lean --run ../scripts/informalization/benchmark.lean --write " ++
+    "`lake exe benchmark --write " ++
     "../docs/informalization/benchmark.md`). Times are the median of " ++ s!"{runs} runs, in milliseconds.\n\n" ++
     "## Demo levels\n\n" ++
     s!"Elaborating `Distill/Levels/Demo.lean` (its commands, imports already loaded): **{fmt elabTime} ms**.\n\n" ++
     "Translation is everything after elaboration that `Distill.inspect` does for the level. " ++
-    "Threshold: no longer than elaborating the file.\n\n" ++
-    "| Level | Translation (ms) | Within threshold |\n| --- | --- | --- |\n"
+    "Threshold: the whole file, translated at once as in the editor, takes no longer than elaborating the file.\n\n" ++
+    "| Level | Translation (ms) |\n| --- | --- |\n"
   for l in levels do
-    md := md ++ s!"| `{l.name}` | {fmt l.translate} | {if l.translate ≤ elabTime then "yes" else "NO"} |\n"
+    md := md ++ s!"| `{l.name}` | {fmt l.translate} |\n"
+  md := md ++ s!"| Whole file | {fmt allLevels} ({if levelsOk then "within" else "NOT within"} the threshold) |\n"
   md := md ++ "\n## Long proofs\n\n" ++
     "A generated proof alternating `have p : x ∈ A ∩ B := ⟨h, k⟩` and `have h : x ∈ A := p.left`. " ++
-    s!"Threshold: doubling the length at most about doubles the translation time (ratio at most {fmt maxRatio}).\n\n" ++
-    "| Steps | Translation (ms) | Steps of English |\n| --- | --- | --- |\n"
-  for (n, t, lines) in longResults do
-    md := md ++ s!"| {n} | {fmt t} | {lines} |\n"
+    s!"Threshold: doubling the length at most about doubles the translation time (ratio at most {fmt maxRatio}), and translating takes no longer than building.\n\n" ++
+    "| Steps | Building (ms) | Translation (ms) | Steps of English |\n| --- | --- | --- | --- |\n"
+  for ((n, t, lines), build) in longResults.zip buildTimes do
+    md := md ++ s!"| {n} | {fmt build} | {fmt t} | {lines} |\n"
   md := md ++ s!"\nRatio 1000 / 500: **{fmt ratio}** ({if longOk then "within" else "NOT within"} the threshold).\n"
-  md := md ++ s!"\n## Result\n\n{if levelsOk && longOk then "Both thresholds are met." else "A threshold is NOT met."}\n"
+  md := md ++ "\n## Long English proofs\n\n" ++
+    "A generated proof of claims such as `Because x ∈ S₂ and x ∈ S₁, we have that x ∈ S₂ ∩ S₁ by the " ++
+    "definition of intersection.` The same thresholds apply, and checking the English takes at most " ++
+    s!"{fmt maxEnglishCost} times as long as checking the Lean it turns into.\n\n" ++
+    "| Sentences | Checking (ms) | Checking it in Lean (ms) | Translation (ms) |\n| --- | --- | --- | --- |\n"
+  for ((n, check, t), lean) in english.zip leanTimes do
+    md := md ++ s!"| {n} | {fmt check} | {fmt lean} | {fmt t} |\n"
+  md := md ++ s!"\nRatios 1000 / 500: **{fmt (check₂ / check₁)}** and **{fmt (translate₂ / translate₁)}** " ++
+    s!"({if englishOk then "within" else "NOT within"} the threshold).\n"
+  let ok := levelsOk && longOk && englishOk
+  md := md ++ s!"\n## Result\n\n{if ok then "Every threshold is met." else "A threshold is NOT met."}\n"
   IO.println md
   if let ["--write", path] := args then
     IO.FS.writeFile path md
-  return if levelsOk && longOk then 0 else 1
+  return if ok then 0 else 1
