@@ -17,7 +17,7 @@ private def describe (show_ : φ → String) : Move φ ρ → String
   | .introduce items => "introduce " ++ " | ".intercalate (items.toList.map fun
     | .object x none => show_ x
     | .object x (some t) => s!"{show_ x} : {show_ t}"
-    | .member f | .fact f => show_ f)
+    | .member f | .fact f | .described _ f => show_ f)
   | .claim claims facts _ _ _ => s!"claim {list claims} from {list facts}"
   | .apply objects claim _ => s!"apply {list objects} {show_ claim}"
   | .reduce goal _ => s!"reduce {show_ goal}"
@@ -43,7 +43,7 @@ private def readSentence (sentence : String) : MetaM String := do
 private def formulasOf : Move Formula Reason → Array Formula
   | .introduce items => items.flatMap fun
     | .object x t => #[x] ++ t.toArray
-    | .member f | .fact f => #[f]
+    | .member f | .fact f | .described _ f => #[f]
   | .claim claims facts _ _ _ => claims ++ facts
   | .apply objects claim _ => objects.push claim
   | .reduce goal _ | .prove goal _ => #[goal]

@@ -3,7 +3,7 @@ import Distill.Core.Registry
 import Distill.Core.Context
 import Distill.Core.Document
 import Distill.Core.Formula
-import Distill.English.Syntax
+import Distill.English.PropElab
 
 /-!
 # Distill English Automation & Justification Interface
@@ -1013,7 +1013,7 @@ def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason 
 or bounded closer). -/
 def resolveCitedFact (stx : Syntax) : TacticM ResolvedFact := withMainContext do
   let stateBefore ← saveState
-  let prop ← Term.elabTermEnsuringType stx (some (mkSort Level.zero))
+  let prop ← Term.elabTermEnsuringType (← distillPropToTerm stx) (some (mkSort Level.zero))
   if prop.hasSorry then return { stx, prop, pf := ← mkSorry prop true, fvarIds := #[] }
   let mut matched? ← findLocalMatch prop
   if matched?.isNone then

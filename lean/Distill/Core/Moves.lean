@@ -25,6 +25,8 @@ inductive Intro (φ : Type) where
   /-- An object given by a fact about it: `Let x ∈ A.` -/
   | member (fact : φ)
   | fact (fact : φ)
+  /-- Objects with what is said of them, in one phrase: `Let n be an even integer.` -/
+  | described (names : Array φ) (phrase : φ)
   deriving Inhabited
 
 /-- How a claim relates to the steps before it. -/
@@ -147,6 +149,7 @@ def Move.say : Move Formula Reason → MetaM Phrase
         return (true, Core.say "{x} : {type}" [("x", ← x.phrase), ("type", ← type.phrase)])
       | .member f => return (true, ← f.phrase)
       | .fact f => return (false, ← f.phrase)
+      | .described _ f => return (true, ← f.phrase)
     let sayOne := fun (isObject, p) =>
       Core.say (if isObject then "Let {it}." else "Suppose that {it}.") [("it", p)]
     let sentences := introduced.map sayOne

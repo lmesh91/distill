@@ -794,6 +794,7 @@ private partial def planStep (declName : Name) (step : ExtractedStep) : IO (Arra
       let firstName? := (introduced.find? fun d => items.any fun
         | .object x _ => x.expr == .fvar d.fvarId
         | .member f => isMemOfFVar f.expr d.fvarId
+        | .described xs _ => xs.any (·.expr == .fvar d.fvarId)
         | .fact _ => false).map (cleanBinderName ·.userName false)
       let autoChildren ←
         if !step.generatedChildren.isEmpty then

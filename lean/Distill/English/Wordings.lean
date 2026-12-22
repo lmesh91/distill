@@ -14,11 +14,9 @@ open Distill.Core
 /-! ## Introducing objects and assumptions -/
 
 scoped wording Move.introduce
-  "(Let|Take|Fix|Consider) [(an|any)] [(arbitrary|any)] [element] {object} (∈|in) {set}"
+  "(Let|Take|Fix|Consider|Choose|Pick|Given) [(an|a|any|some|two)] {described} [be (arbitrary|given)]"
 scoped wording Move.introduce
-  "(Let|Take|Fix|Consider) [(an|any)] [(arbitrary|any)] [element] {object} [: {type}]"
-scoped wording Move.introduce
-  "(Let|Take|Fix|Consider) {object} be [(an|any)] [(arbitrary|any)] element [of {set}]"
+  "(Let|Take|Fix) {objects} (be|to be|denote) [any] {description}"
 scoped wording Move.introduce "(Suppose|Assume) [first] ~ [that] {claim}"
 
 /-! ## Claims -/
