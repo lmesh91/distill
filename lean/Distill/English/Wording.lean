@@ -46,10 +46,10 @@ syntax (name := Slot.objects) distill_var_list : distill_slot
 /-- Some terms: "x and y" or "(x, y)". -/
 syntax (name := Slot.terms)
   (atomic("(" sepBy1(term, ", ") ")") <|> sepBy1(term, " and ")) : distill_slot
-/-- The type of an object. -/
-syntax (name := Slot.type) term : distill_slot
-/-- The set that an object is in. -/
-syntax (name := Slot.set) term : distill_slot
+/-- Objects with what is said of them: "x ∈ A", "an even integer n". -/
+syntax (name := Slot.described) objectsParser : distill_slot
+/-- What is said of objects that have been named: "an element of A". -/
+syntax (name := Slot.description) (&"an " <|> &"a ")? descriptionParser : distill_slot
 /-- "two" to "six" -/
 syntax (name := Slot.count) (&"two" <|> &"three" <|> &"four" <|> &"five" <|> &"six") : distill_slot
 /-- A word that leads to a conclusion: "gives", "so", "which means that". -/
@@ -150,10 +150,10 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
   match move with
   | ``Move.introduce =>
     if let some fact := slot `claim then return .introduce #[.fact fact]
-    let x : Ident := ⟨← slot `object⟩
-    if let some set := slot `set then
-      return .introduce #[.member (Unhygienic.run `($x ∈ $(⟨set⟩)))]
-    return .introduce #[.object x (slot `type)]
+    if let some phrase := slot `described then
+      return .introduce #[(plainIntro? phrase).getD (.described #[] phrase)]
+    let names := extractVarList (← slot `objects)
+    return .introduce #[.described (names.map (·.raw)) (← slots.find? `description)[1]]
   | ``Move.claim => return .claim #[← slot `claim] facts reason .plain false
   | ``Move.apply =>
     let terms ← slot `terms

@@ -104,6 +104,12 @@ private def assertRecordedLeanCompiles (env : Environment) (label : String)
     "  Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection.\n")
 
   -- 2-7. Boundary tests: removed English constructs (case splits, witnesses, contradiction) MUST produce clear parse errors with suggestions
+  let assertErrorBoundary (label expected body : String) : CommandElabM Unit := do
+    let (_, msgs) ← liftIO <| elabWithEnv env (engPre ++ "\n" ++ body) s!"{label}_boundary.lean"
+    let errs ← liftIO <| msgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
+    if !errs.any (fun e => (e.splitOn expected).length > 1) then
+      throwError "[{label}] Expected '{expected}', got: {errs}"
+
   let assertParseErrorBoundary (label : String) (body : String) : CommandElabM Unit := do
     let (_, msgs) ← liftIO <| elabWithEnv env (engPre ++ "\n" ++ body) s!"{label}_boundary.lean"
     let errs ← liftIO <| msgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
@@ -121,7 +127,8 @@ private def assertRecordedLeanCompiles (env : Environment) (label : String)
     "  If x ∈ A, then x ∈ B by the definition of subset, so x ∈ B ∪ C by the definition of union.\n" ++
     "  Otherwise, x ∈ C, so x ∈ B ∪ C by the definition of union.\n")
 
-  assertParseErrorBoundary "existential_witness_choose" (
+  -- "Choose" introduces an object from the goal, and here the goal has none.
+  assertErrorBoundary "existential_witness_choose" "cannot introduce 'x'" (
     "theorem recorded_ex_proj {α : Type} {P Q : α → Prop} (h : ∃ x, P x ∧ Q x) : ∃ x, Q x := by\n" ++
     "  Choose x such that P x ∧ Q x.\n" ++
     "  Because P x ∧ Q x, we have that Q x.\n")

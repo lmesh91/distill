@@ -561,22 +561,6 @@ syntax (name := distillUnfoldAttr) "distill_unfold " ident+ : attr
 syntax (name := distillLatexAttr) "distill_latex " str : attr
 syntax (name := distillNotationAttr) "distill_notation " str ("," str)? : attr
 
-private def attrWordToString (stx : Syntax) : String :=
-  let raw := stx.reprint.getD ""
-  raw.trimAscii.toString
-
-initialize registerBuiltinAttribute {
-  name := `distillNameAttr
-  descr := "Register an English mathematical name for a Lean definition, type, or theorem."
-  add := fun declName stx _kind => do
-    match stx with
-    | `(attr| distill_name $words*) =>
-      let parts := words.map (fun w => attrWordToString w.raw)
-      let phrase := String.intercalate " " parts.toList
-      registerDistillName declName phrase
-    | _ => throwError "invalid @[distill_name] attribute syntax"
-}
-
 initialize registerBuiltinAttribute {
   name := `distillExtAttr
   descr := "Register a domain extensionality/splitting lemma for Distill."

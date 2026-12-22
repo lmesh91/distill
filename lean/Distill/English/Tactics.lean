@@ -490,7 +490,7 @@ def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
     let savedMsgs := (← getThe Core.State).messages
     let (resolvedFacts, claimType) ←
       try
-        let rf ← factStxs.mapM fun fStx => resolveCitedFact (unwrapChoice fStx)
+        let rf ← (← chooseFacts factStxs).mapM resolveCitedFact
         let ct ← elabDistillProp propStx
         let curMsgs := (← getThe Core.State).messages
         if curMsgs.toList.length > savedMsgs.toList.length &&
@@ -548,7 +548,7 @@ def inspectParens (parens : Array Syntax) (baseReason : ResolvedReason) :
       let body := p[2]
       if body.getNumArgs >= 3 then
         let last := body[body.getNumArgs - 1]
-        if last.isOfKind ``dflSingle || last.isOfKind ``dflCons || last.isOfKind choiceKind then
+        if last.isOfKind ``dflFacts then
           extraFacts := extraFacts ++ extractFactList last
       else if body.getNumArgs == 2 && body[1].getNumArgs >= 1 then
         match ← resolveReasonOpt body[1] with | .none => pure () | r => effReason := r
@@ -600,9 +600,8 @@ private def introduceFact (propStx : Syntax) : TacticM Unit := do
   let termStx ← distillPropToTerm propStx
   let expected ← elabDistillProp propStx
   let introducedFv? ← assumeOneProp termStx.raw expected
-  let propInner := unwrapChoice propStx
-  if propInner.isOfKind ``dpExists then
-    let xId : Ident := ⟨propInner[4]⟩
+  if (mainReading propStx).isOfKind dpExists then
+    let some xId := (← namesIntroduced propStx)[0]? | return
     let gNow ← getMainGoal
     let unpackFVar (fv : FVarId) : TacticM Bool := do
       let isEx ← gNow.withContext do
@@ -622,16 +621,26 @@ private def introduceFact (propStx : Syntax) : TacticM Unit := do
       for d in (← gNow.withContext getLCtx).decls.toList.reverse.filterMap id do
         if !d.isImplementationDetail && (← unpackFVar d.fvarId) then break
 
+/-- Take phrases such as "an even integer n" apart into objects and facts. -/
+private def introductions (items : Array (Intro Syntax)) : TermElabM (Array (Intro Syntax)) :=
+  items.flatMapM fun
+    | .described names phrase => do
+      let d ← introduced (names.map (⟨·⟩)) phrase
+      if let some c := d.structure? then throwErrorAt c "introduce a type in the statement of a theorem"
+      return d.names.map (.object ·.raw (d.type?.map (·.raw))) ++ d.conditions.map (.fact ·.raw)
+    | item => return #[item]
+
 @[distill_clause Move.introduce]
 def elabIntroduce : ClauseElab := onMove fun _ move _ => do
   let .introduce items := move | throwUnsupportedSyntax
-  for item in items do
+  for item in ← withMainContext (introductions items) do
     match item with
     | .object x type? => introduceObject ⟨x⟩ type?
     | .member fact =>
       let `($x:ident ∈ $set) := fact | throwUnsupportedSyntax
       introMemCore x set
     | .fact fact => introduceFact fact
+    | .described .. => pure ()
 
 @[distill_clause Move.reduce]
 def elabReduce : ClauseElab := onMove fun ref move prefixReason => do
@@ -817,10 +826,9 @@ private def tryElabLocalLemma (mainClause : Syntax) (linkedPairs : Array Syntax)
   let prevSuppress := (← getGoalTracking).suppressTacticRecording
   modifyGoalTracking fun gt => { gt with suppressTacticRecording := true }
   try
-    let autoVars : Array Name :=
-      if propStx.isOfKind ``dpForEveryTyped then (extractVarList propStx[4]).map (·.getId)
-      else if propStx.isOfKind ``dpForEvery then (extractVarList propStx[2]).map (·.getId)
-      else #[]
+    let autoVars ← do
+      if (mainReading propStx).isOfKind dpForEvery then pure ((← namesIntroduced propStx).map (·.getId))
+      else pure #[]
     if !autoVars.isEmpty then
       let (_, g1) ← (← getMainGoal).introNP autoVars.size
       replaceMainGoal [g1]
@@ -933,8 +941,9 @@ private def recoverAfterSentenceError (body : Syntax) : TacticM Unit := do
       else admitHypInRecovery claimType
       return ()
     let some (.introduce items) := readMove? env (clauseOf env clause) | return ()
-    for item in items do
+    for item in ← introductions items do
       match item with
+      | .described .. => pure ()
       | .member fact =>
         if let `($x:ident ∈ $set) := fact then admitIntroVarInRecovery x (some set) none
       | .object x type? => admitIntroVarInRecovery ⟨x⟩ none type?
