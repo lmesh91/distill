@@ -26,6 +26,8 @@ def relevantLCtx (lctx : LocalContext) (e : Expr) (also : Array FVarId := #[]) :
       used := collectFVars used d.type
       if let some v := d.value? (allowNondep := true) then used := collectFVars used v
     i := i + 1
-  return (used.fvarIds.filterMap lctx.find? |>.qsort (·.index < ·.index)).foldl (·.addDecl ·) {}
+  -- A variable can be collected twice. Printed from a context that has it twice, it looks hidden.
+  return (used.fvarIds.filterMap lctx.find? |>.qsort (·.index < ·.index)).foldl (init := {})
+    fun out d => if out.contains d.fvarId then out else out.addDecl d
 
 end Distill.Core

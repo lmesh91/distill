@@ -198,7 +198,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
     return (decl, lines)
   else
     let (stmtUi, engHeader) ←
-      try d.ctx.runMetaM {} (renderStatement d.declName d.declType d.role)
+      try d.ctx.runMetaM {} (renderStatement d.declName d.declType d.role d.ctx.currNamespace)
       catch _ => pure (#[.text (toString d.declName)], s!"distill {d.role} {d.declName}")
     let leanHeader ←
       try

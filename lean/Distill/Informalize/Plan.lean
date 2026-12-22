@@ -87,19 +87,6 @@ private def buildIntroItems (decls : Array LocalDecl) : MetaM (Array (Intro Form
       object? := some d.fvarId
   return items
 
-private def cleanLocalDecls
-    (lctx : LocalContext) (decls : Array LocalDecl) : MetaM LocalContext := do
-  let mut out := lctx
-  let mut vIdx := 0
-  let mut pIdx := 0
-  for d in decls do
-    if d.type.isSort then continue
-    let isP ← isProp d.type
-    let nm := cleanBinderName d.userName isP (if isP then pIdx else vIdx)
-    if isP then pIdx := pIdx + 1 else vIdx := vIdx + 1
-    out := out.setUserName d.fvarId (Name.mkSimple nm)
-  return out
-
 private def mergeNatDeps (a b : Array Nat) : Array Nat :=
   let dedup := (a ++ b).foldl (init := #[]) fun acc n =>
     if acc.contains n then acc else acc.push n
@@ -234,7 +221,7 @@ private partial def planExprProof (env : Environment) (declName : Name) (span : 
   if proofTerm.isLambda then
     return ← lambdaTelescope proofTerm fun fvars body => do
       let decls ← fvars.mapM (·.fvarId!.getDecl)
-      let lctxClean ← cleanLocalDecls (← getLCtx) decls
+      let lctxClean ← withReadableNames (← getLCtx)
       withLCtx lctxClean (← getLocalInstances) do
         let cleanDecls := decls.map fun d => lctxClean.get! d.fvarId
         let items ← buildIntroItems cleanDecls
@@ -619,8 +606,9 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
         try
           ciAfter.runMetaM goal.lctx do
             let objects ← added.filterM fun d => return !d.type.isSort && !(← isProp d.type)
+            let names ← withReadableNames goal.lctx
             return { goal, intro := ← buildIntroItems added
-                     introNames := objects.map (·.userName.eraseMacroScopes), introSpan := step.span }
+                     introNames := objects.map (names.get! ·.fvarId |>.userName), introSpan := step.span }
         catch _ => return { goal }
       let branches := branches.mapIdx fun i (b : Branch) => { b with goal := parts[i]?.getD b.goal }
       return #[mkStep (.move (.split parts into reason)) (branches := branches)]
@@ -644,14 +632,14 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
         !isUnsupportedTerm env val && (extractHaveProof? val).isNone && (isPureLambdaToMVar val || isExtLambdaToMVar env val)
       | none => false
     if isPureIntro then
+      let lctxClean ← ciAfter.runMetaM lctxAfter (withReadableNames lctxAfter)
       let items ← ciAfter.runMetaM lctxAfter do
-        let lctxClean ← cleanLocalDecls lctxAfter introduced
         withLCtx lctxClean (← getLocalInstances) do
           buildIntroItems (introduced.map fun d => lctxClean.get! d.fvarId)
       let firstName? := (introduced.find? fun d => items.any fun
         | .object x _ => x.expr == .fvar d.fvarId
         | .member f => isMemOfFVar f.expr d.fvarId
-        | .fact _ => false).map (cleanBinderName ·.userName false)
+        | .fact _ => false).map fun d => toString (lctxClean.get! d.fvarId).userName
       let autoChildren ←
         if !step.generatedChildren.isEmpty then
           pure #[]

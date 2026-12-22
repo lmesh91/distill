@@ -82,8 +82,8 @@ theorem div_self_real {x : ℝ} (h : x ≠ 0) : x / x = 1 := by field_simp
 -- Not read back yet: "triangle inequality" has several meanings, and only one of them fits.
 
 /-- info: distill theorem dist two
-  Let r be a real number.
   Let inst : MetricSpace X.
+  Let r be a real number.
   Let x, y, and z : X.
   Suppose that dist x y < r and dist y z < r.
   Then dist x z < 2 * r.
