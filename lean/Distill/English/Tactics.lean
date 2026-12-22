@@ -847,6 +847,10 @@ private def runLinkedPairs (linkedPairs : Array Syntax) (prevGoal? : Option MVar
       let sub := pair[1]
       let curGoals ← getGoals
       if curGoals.length < lastCount then
+        -- "x ∈ A, as required" and "..., which is a contradiction" are about the goal that is closed.
+        let env ← getEnv
+        if readMove? env (clauseOf env sub) matches some .done | some (.contradiction #[] _) then
+          continue
         let closedG? := (← (return (← getGoalTracking).lastClosedGoal?)) <|> lastGoal?
         if let (some closedG, some propStx) := (closedG?, claimOf? (← getEnv) sub) then
           let ok ← closedG.withContext do

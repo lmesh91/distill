@@ -44,10 +44,38 @@ private def suppose : AskingElab := fun ref move _ steps => do
 
 /-! ## Reaching a contradiction -/
 
-/-- Two facts in scope that say opposite things. -/
-private def byContradictingFacts : TacticM String := do
+/-- What is known, and the parts of it when it says "P and Q", with proofs and the Lean for them. -/
+private def knownParts : MetaM (Array (Expr × Expr × String)) := do
+  let mut parts := #[]
+  for d in ← getLCtx do
+    if !d.isImplementationDetail && (← isProp d.type) then
+      parts := parts ++ partsOf (← instantiateMVars d.type) (mkFVar d.fvarId) (toString d.userName)
+  return parts
+where
+  partsOf (type pf : Expr) (lean : String) : Array (Expr × Expr × String) :=
+    match_expr type with
+    | And P Q => partsOf P (mkApp3 (mkConst ``And.left) P Q pf) s!"{lean}.left" ++
+        partsOf Q (mkApp3 (mkConst ``And.right) P Q pf) s!"{lean}.right"
+    | _ => #[(type, pf, lean)]
+
+/-- A known fact says `¬P`, and `P` is also known or takes one step to show. -/
+private def byContradictingFacts : TacticM (String × Phrase) := withMainContext do
+  for (type, pf, refutation) in ← knownParts do
+    if !(type.isAppOf ``Not || type.isAppOf ``Ne) then continue
+    let some P ← negated? type | continue
+    let saved ← saveState
+    try
+      let found ← proveClaimWithAudit P #[] .none
+      (← getMainGoal).assign (mkApp pf found.pf)
+      replaceMainGoal []
+      let lean := match found.recordedLean with
+        | .inl lean => s!"exact {refutation} ({lean})"
+        | .inr lean => s!"exact {refutation} (by {lean})"
+      let facts ← #[P, type].mapM fun fact => do (← Formula.of fact).phrase
+      return (lean, say "We have both {P} and {Q}." [("P", facts[0]!), ("Q", facts[1]!)])
+    catch _ => restoreState saved
   evalTactic (← `(tactic| contradiction))
-  return "contradiction"
+  return ("contradiction", "Two of the facts say opposite things.")
 
 private def contradiction : AskingElab := fun ref move prefixReason steps => do
   let .contradiction facts said := move | throwUnsupportedSyntax

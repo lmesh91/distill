@@ -134,7 +134,7 @@ private def distillTermStopWords : Array String := #[
   "indeed", "likewise", "similarly", "symmetrically", "moreover", "furthermore",
   "however", "plainly", "simply", "naturally", "trivially", "automatically",
   "unconditionally", "precisely", "equivalently", "easily", "readily", "always",
-  "be", "such", "work", "works"
+  "be", "such", "that", "work", "works"
 ]
 
 /-- Find the byte position of the first sentence-ending `.` (followed by whitespace or EOF)
@@ -263,7 +263,12 @@ private def supportedSentenceForms : Array (String × String) := #[
   ("observe", "Observe that P : <proof>."),
   ("we", "We show both inclusions."),
   ("by", "By extensionality, A = B."),
-  ("it", "It suffices to show that P.")
+  ("it", "It suffices to show that P."),
+  ("suppose", "Suppose, for contradiction, that P."),
+  ("this", "This is a contradiction."),
+  ("we", "We prove the contrapositive."),
+  ("choose", "Choose x such that P."),
+  ("take", "Take x = a.")
 ]
 
 private def formSimilarity (badTok firstWord form : String) : Nat :=
@@ -352,7 +357,7 @@ scoped syntax (name := dlaWord)
   (&"Certainly" <|> &"Clearly" <|> &"Immediately" <|> &"Again" <|> &"Directly"
    <|> &"Automatically" <|> &"Evidently" <|> &"Obviously" <|> &"Indeed"
    <|> &"Likewise" <|> &"Similarly" <|> &"Symmetrically" <|> &"Moreover"
-   <|> &"Also" <|> &"Furthermore" <|> &"However" <|> &"Here" <|> &"Now"
+   <|> &"Also" <|> &"But" <|> &"Furthermore" <|> &"However" <|> &"Here" <|> &"Now"
    <|> &"Next" <|> &"Finally" <|> &"First" <|> &"Second" <|> &"Third"
    <|> &"Unconditionally" <|> &"Trivially" <|> &"Plainly" <|> &"Simply"
    <|> &"Naturally" <|> &"Precisely" <|> &"Equivalently"
@@ -466,7 +471,7 @@ scoped syntax (name := ddToShow)
   : distill_discourse
 scoped syntax (name := ddByReason)
   atomic(
-    (&"By " <|> "by " <|> &"Using " <|> &"using " <|> &"Applying " <|> &"applying "
+    (atomic(&"By " notFollowedBy(&"way ")) <|> "by " <|> &"Using " <|> &"using " <|> &"Applying " <|> &"applying "
      <|> &"Unfolding " <|> &"unfolding ")
     notFollowedBy(
       &"reflexivity" <|> &"induction" <|> &"this " <|> &"contradiction"
@@ -485,6 +490,11 @@ scoped syntax (name := dscBareClaim) (priority := low)
 scoped syntax (name := dlSemi) "; " distill_adverb* : distill_link
 scoped syntax (name := dlColon) ": " distill_adverb* : distill_link
 scoped syntax (name := dlConseq) atomic((", ")? distill_link_word distill_adverb*) : distill_link
+/-- A remark on the claim before it: "x ∈ A, a contradiction" or "x ∈ A, as required". -/
+scoped syntax (name := dlRemark)
+  atomic(", " lookahead((&"a " &"contradiction") <|> &"contradicting" <|> &"as "
+    <|> (&"which " (&"is " <|> &"contradicts " <|> &"completes " <|> &"finishes " <|> &"concludes "))))
+  : distill_link
 scoped syntax (name := dlAnd)
   atomic((", ")? "and " (distill_link_word)? distill_adverb*) : distill_link
 

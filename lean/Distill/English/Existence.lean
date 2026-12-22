@@ -77,14 +77,31 @@ private def knownFacts : TacticM (Array LocalDecl) := do
   let decls := (← getLCtx).decls.toArray.filterMap id
   (decls.filter (!·.isImplementationDetail)).reverse.filterM (isProp ·.type)
 
+/-- `∃ x y, P ∧ Q` for the objects `x`, `y` and the facts `P`, `Q`. -/
+private def existence (objects : Array Name) (facts : Array Syntax) : TacticM Expr := do
+  let conjunction ← facts.pop.foldrM (init := (⟨facts.back!⟩ : Term)) fun fact rest =>
+    `($(⟨fact⟩) ∧ $rest)
+  let statement ← objects.foldrM (init := conjunction) fun x body => `(∃ $(mkIdent x):ident, $body)
+  instantiateMVars (← Tactic.elabTermEnsuringType statement (mkSort .zero))
+
+/-- Name objects that exist. The sentence can also be a claim that they do, which may be the goal. -/
 private def obtain : AskingElab := fun ref move prefixReason steps => do
-  let .obtain objects facts sources said := move | throwUnsupportedSyntax
+  let (objects, facts, sources, said, isClaim) ← match move with
+    | .obtain objects facts sources said => pure (objects, facts, sources, said, false)
+    | .exist objects facts sources said => pure (objects, facts, sources, said, true)
+    | _ => throwUnsupportedSyntax
   let given ← match said.given? with
     | some given => resolveReasonOpt (mkNullNode #[given])
     | none => pure prefixReason
   let (reason, extra, followUps) ← inspectParens said.notes given
   let names := objects.map (·.getId.eraseMacroScopes)
   let resolved ← (sources ++ extra).mapM resolveCitedFact
+  if isClaim then
+    let isGoal ← withMainContext do isDefEq (← existence names facts) (← getMainTarget)
+    if isGoal then
+      let needed : Obligation := { claim := ← getMainTarget, facts := resolved, reason }
+      needed.closeGoal ref steps
+      return ← followUps.forM elabClause
   withMainContext do
     let before ← getLCtx
     let finish : TacticM Unit := do
@@ -108,10 +125,13 @@ private def obtain : AskingElab := fun ref move prefixReason steps => do
           return ← finish
     if facts.isEmpty then
       throwErrorAt ref "nothing before this says that there is such an element"
+    if !isClaim && steps.isEmpty && resolved.isEmpty then
+      -- "Choose an element x of A" also begins a proof about every element of `A`.
+      if let #[fact] := facts then
+        if (← whnfR (← getMainTarget)).isForall || (← whnf (← getMainTarget)).isForall then
+          if let `($x:ident ∈ $set) := fact then return ← introMemCore x set
     -- Otherwise it has to be shown that there is something like it.
-    let conjunction ← facts.pop.foldrM (init := (⟨facts.back!⟩ : Term)) fun fact rest => `($(⟨fact⟩) ∧ $rest)
-    let statement ← names.foldrM (init := conjunction) fun x body => `(∃ $(mkIdent x):ident, $body)
-    let claim ← instantiateMVars (← Tactic.elabTermEnsuringType statement (mkSort .zero))
+    let claim ← existence names facts
     let needed : Obligation := { claim, facts := resolved, reason }
     let (pf, evidence) ← needed.prove ref steps
     let some u ← unpacking? claim names facts | throwErrorAt ref "this does not say what to choose"
@@ -124,6 +144,8 @@ private def obtain : AskingElab := fun ref move prefixReason steps => do
 
 @[distill_clause Move.obtain] def elabObtain := obtain.clause
 @[distill_indented_section Move.obtain] def elabObtainWithSteps := obtain.section
+@[distill_clause Move.exist] def elabExist := obtain.clause
+@[distill_indented_section Move.exist] def elabExistWithSteps := obtain.section
 
 /-! ## Saying what exists -/
 

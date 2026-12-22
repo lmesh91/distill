@@ -542,7 +542,7 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   mustFail "r9_false_cited_fact"
     "open Distill Distill.English\ntheorem r9_false_cite {α : Type} (A B D : Set α) (h : A ⊆ B) : A ⊆ D := by\n  Let x ∈ A.\n  Since x ∈ D, we have x ∈ D."
 
-  -- 9.3 Boundary test: English contradiction syntax is outside the supported set -> parse error with suggestions
+  -- 9.3 A proof by contradiction that begins with what the theorem assumes is read and checked
   let autoIntroNegSrc := String.intercalate "\n" [
     "open Distill Distill.English",
     "example : ∀ {α : Type} (A B : Set α), A ⊆ B → ¬ (∃ x, x ∈ A ∧ x ∉ B) := by",
@@ -550,9 +550,9 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
     "  This is a contradiction."
   ]
   let (_, autoNegMsgs) ← elabAndInspect autoIntroNegSrc "r9_auto_neg.lean"
-  let autoNegErrs ← autoNegMsgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
-  if !autoNegErrs.any (fun e => hasSub e "parse error" && hasSub e "closest supported forms") then
-    throwError s!"FAIL: .3 expected parse error with suggestions for removed contradiction syntax, got: {autoNegErrs}"
+  let autoNegProblems ← autoNegMsgs.toList.filter (·.severity != .information) |>.mapM (·.toString)
+  if !autoNegProblems.isEmpty then
+    throwError s!"FAIL: .3 proof by contradiction: {autoNegProblems}"
 
   -- 9.4 Admitted intro & claim emit real Lean proof holes (`:= by sorry`), never bare comments
   if let some decl := recIntroInsp.declarations[0]? then

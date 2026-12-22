@@ -27,9 +27,9 @@ structure Obligation where
   /-- What the writer said about why it holds. -/
   facts : Array ResolvedFact := #[]
   reason : ResolvedReason := .none
-  /-- What the move knows about proving it. This closes the main goal and returns the Lean that
-  does the same. -/
-  solver? : Option (TacticM String) := none
+  /-- What the move knows about proving it. This closes the main goal. It returns the Lean that does
+  the same, and how it goes in words. -/
+  solver? : Option (TacticM (String × Phrase)) := none
 
 /-- How an obligation was met, for writing it in Lean. -/
 inductive Evidence where
@@ -59,13 +59,13 @@ private def onOwnGoal (claim : Expr) (x : TacticM α) : TacticM (Expr × α) := 
   return (← instantiateMVars goal, a)
 
 /-- Run a solver, or undo everything that it did. -/
-private def solve? (claim : Expr) (solver : TacticM String) : TacticM (Option (Expr × String)) := do
+private def solve? (claim : Expr) (solver : TacticM α) : TacticM (Option (Expr × α)) := do
   let saved ← saveState
   try
-    let (pf, lean) ← onOwnGoal claim <|
+    let (pf, a) ← onOwnGoal claim <|
       Elab.withEnableInfoTree false <| Term.withoutErrToSorry <| withoutRecover solver
     if pf.hasExprMVar || pf.hasSorry then throwError "the proof does not finish"
-    return some (pf, lean)
+    return some (pf, a)
   catch _ =>
     restoreState saved
     return none
@@ -108,9 +108,8 @@ where
         | .inr lean => .tactic lean
     catch _ => restoreState saved
     if let some solver := o.solver? then
-      if let some (pf, lean) ← solve? o.claim solver then
-        let said ← (← Formula.of o.claim).phrase
-        recordImplicitDetail .justification (say "We have that {claim}." [("claim", said)]) lean
+      if let some (pf, lean, how) ← solve? o.claim solver then
+        recordImplicitDetail .justification how lean
         return ← finish pf (.tactic lean)
     logWarningAt ref (← o.ask)
     finish (← mkSorry o.claim true) .missing

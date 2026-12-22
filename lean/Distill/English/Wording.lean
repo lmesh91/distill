@@ -180,13 +180,14 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
     let objects := (slot `objects).elim #[] extractVarList
     let facts := (slot `claim).elim facts (#[·])
     return .case facts (objects.map (·.getId.eraseMacroScopes))
-  | ``Move.obtain =>
+  | ``Move.obtain | ``Move.exist =>
+    let make := if move == ``Move.exist then Move.exist else Move.obtain
     let facts := facts ++ (slot `claim).toArray
     let sources := (slot `sources).elim #[] extractFactList
     if let some x := slot `object then
       let member := (slot `set).toArray.map fun set => Unhygienic.run `($(⟨x⟩) ∈ $(⟨set⟩))
-      return .obtain #[x] (member ++ facts) sources reason
-    return .obtain ((slot `objects).elim #[] (extractVarList · |>.map (·.raw))) facts sources reason
+      return make #[x] (member ++ facts) sources reason
+    return make ((slot `objects).elim #[] (extractVarList · |>.map (·.raw))) facts sources reason
   | ``Move.witness =>
     let values := (← slot `values)[0].getSepArgs
     return .witness (values.map (·[0])) (values.map (·[2])) !(slot `works).isNone

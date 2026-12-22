@@ -66,6 +66,9 @@ inductive Move (φ ρ : Type) where
   /-- An existence statement gives `objects` with these `facts`. It is one of `sources`, or follows
   from them, or is the last one mentioned. -/
   | obtain (objects facts sources : Array φ) (reason : ρ)
+  /-- There are `objects` with these `facts`, because of `sources`. This is either what was to be
+  shown, or a claim that names the objects. -/
+  | exist (objects facts sources : Array φ) (reason : ρ)
   /-- What the goal says exists: these `values` for `objects`. `works` if nothing is left to show. -/
   | witness (objects values : Array φ) (works : Bool)
   /-- Suppose, for contradiction, that `fact` holds. A contradiction is left to show. -/
@@ -253,12 +256,20 @@ def Move.say : Move Formula Reason → MetaM Phrase
     let slots := [("objects", ← listFormulas named), ("facts", ← listFormulas facts),
       ("sources", ← listFormulas sources Formula.asFact), ("by", r.before)]
     let such := if facts.isEmpty then "" else " such that {facts}"
+    if sources.isEmpty && facts.isEmpty && !isMember then
+      return Core.say "Let {objects} be such an element." slots
     if sources.isEmpty && r.before.source.isEmpty then
       return Core.say (if isMember then s!"Choose \{objects}{such}." else s!"Let \{objects} be{such}.") slots
     let since := if sources.isEmpty then "" else "Since {sources}, "
     let sentence := Core.say s!"\{by}{since}we can choose \{objects}{such}." slots
     return if r.before.source.isEmpty then sentence else
       Core.say (s!"\{by}{since.decapitalize}we can choose \{objects}{such}.") slots
+  | .exist objects facts sources reason => do
+    let r ← reason.say
+    let slots := [("objects", ← listFormulas objects), ("facts", ← listFormulas facts),
+      ("sources", ← listFormulas sources Formula.asFact), ("by", r.after)]
+    return Core.say (if sources.isEmpty then "Then there exists {objects} such that {facts}{by}."
+      else "Since {sources}, there exists {objects} such that {facts}{by}.") slots
   | .witness objects values works => do
     let given ← (objects.zip values).toList.mapM fun (x, v) => do
       return Core.say "{x} = {v}" [("x", ← x.phrase), ("v", ← v.phrase)]

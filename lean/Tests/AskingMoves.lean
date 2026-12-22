@@ -81,6 +81,15 @@ run_cmd do
   We claim that n = 3 works."
 
 run_cmd do
+  accept "a claim that names" "theorem t {α : Type} (A B : Set α) (h : A ⊆ B) (k : ∃ x, x ∈ A) : ∃ x, x ∈ B := by
+  Then there exists y such that y ∈ A.
+  Since A ⊆ B and y ∈ A, we have that y ∈ B.
+  Therefore, there exists x such that x ∈ B." ["obtain ⟨y, hyA⟩ := k"]
+  accept "every element" "theorem t {α : Type} (A B : Set α) (h : A ⊆ B) : A ⊆ B := by
+  Choose an element x of A.
+  Then x ∈ B, since A ⊆ B, as required."
+
+run_cmd do
   reject "nothing exists" "theorem t (P : Nat → Prop) (h : ∀ n, P n) : P 1 := by
   Choose k such that ¬ P k.
   Therefore, P 1." 2 "This step needs a proof that"
