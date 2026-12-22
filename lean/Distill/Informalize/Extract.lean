@@ -681,6 +681,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
   let outerOpenGoals := treeHasOpenByGoals tree
   let outerCitationWarn := treeHasCitationWarning tree
   let declNames := findCommandDeclNames tree env
+  let provenHere := steps.filterMap (·.ctx.parentDecl?)
   let distillMetas := collectDistillDeclMetas tree
   let outerBySpan? := findOuterByTacticSpan? tree fm
   let mut out : Array ExtractedDecl := #[]
@@ -706,12 +707,16 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
         let baseSpan := declRpcSpan env declName steps
         let span := resolveDeclSpan meta? baseSpan false
         let isProofRole := role == "theorem" || role == "lemma" || role == "example"
+        -- `@[to_additive]` makes a theorem without a proof of its own: the steps are for another one.
+        let isGenerated := !provenHere.isEmpty && !provenHere.any fun proven =>
+          proven == declName || declName.isPrefixOf proven || proven.isPrefixOf declName
         let declSteps :=
-          if isProofRole || !steps.isEmpty then
+          if isGenerated then #[]
+          else if isProofRole || !steps.isEmpty then
             steps.filter fun s =>
               s.span.startLine ≥ span.startLine && s.span.endLine ≤ span.endLine + 1
           else #[]
-        let activeSteps := if isProofRole && declSteps.isEmpty then steps else declSteps
+        let activeSteps := if isProofRole && declSteps.isEmpty && !isGenerated then steps else declSteps
         let defaultTerm := if meta?.isSome then !isProofRole else activeSteps.isEmpty
         let (headerOrigin, headerSpan?, bodySpan?, isTermProof) :=
           resolveHeaderLayout meta? outerBySpan? span defaultTerm

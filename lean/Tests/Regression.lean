@@ -1731,20 +1731,20 @@ set_option Elab.async false in
     throwError "[Rule 3] named theorem missing hover atom"
   let r3ShortSt := (r3Insp.declarations.find? (·.declName == "r3_use_short") |>.get!).steps[0]!
   let r3ShortEng := r3ShortSt.englishSource?.getD ""
-  if !hasSub r3ShortEng "since " || !hasSub r3ShortEng "⊆" || hasSub r3ShortEng "r3_short_unnamed" then
-    throwError s!"[Rule 3] short unnamed theorem should cite statement as math: '{r3ShortEng}'"
+  if r3ShortEng != "By r3_short_unnamed, A ∩ B ⊆ B." then
+    throwError s!"[Rule 3] a theorem that says just what the step claims should be cited by name: '{r3ShortEng}'"
   if !hasAtomWith r3ShortSt.text "r3_short_unnamed" then
     throwError "[Rule 3] short unnamed theorem missing hover atom"
   let r3LongSt := (r3Insp.declarations.find? (·.declName == "r3_use_long") |>.get!).steps[0]!
   let r3LongEng := r3LongSt.englishSource?.getD ""
-  if !hasSub r3LongEng "a lemma from the Lean library" || hasSub r3LongEng "r3_long_unnamed" then
-    throwError s!"[Rule 3] long unnamed theorem should fall back to generic library phrase: '{r3LongEng}'"
+  if !r3LongEng.startsWith "By r3_long_unnamed, " then
+    throwError s!"[Rule 3] long unnamed theorem should be cited by its Lean name: '{r3LongEng}'"
   if !hasAtomWith r3LongSt.text "r3_long_unnamed" then
     throwError "[Rule 3] long unnamed theorem missing hover atom"
   let r3CoreSt := (r3Insp.declarations.find? (·.declName == "r3_use_core") |>.get!).steps[0]!
   let r3CoreEng := r3CoreSt.englishSource?.getD ""
-  if !hasSub r3CoreEng "since " || hasSub r3CoreEng "Nat.add_comm" || hasSub r3CoreEng "add_comm" then
-    throwError s!"[Rule 3] Lean core theorem should cite math statement without Lean ident: '{r3CoreEng}'"
+  if r3CoreEng != "By Nat.add_comm, n + m = m + n." then
+    throwError s!"[Rule 3] Lean core theorem should be cited by its Lean name: '{r3CoreEng}'"
   if !hasAtomWith r3CoreSt.text "Nat.add_comm" then
     throwError "[Rule 3] Lean core theorem missing hover atom for Nat.add_comm"
 
@@ -1933,8 +1933,8 @@ set_option Elab.async false in
   ]
   let (f1Insp, _, _) ← elabAndInspect f1Src "ni2_f1.lean"
   let f1Eng := (f1Insp.declarations.find? (·.declName == "ni2_uses_ax") |>.get!).steps[0]!.englishSource?.getD ""
-  if !hasSub f1Eng "∀" || hasSub f1Eng "since P." then
-    throwError s!"universal quantifier stripped from citation: '{f1Eng}'"
+  if f1Eng != "By ni2_bad_ax, A ⊆ B." then
+    throwError s!"an axiom should be cited by its name: '{f1Eng}'"
 
   -- `exact ⟨0, rfl⟩` says what it shows about `0`; `exact rfl` falls back honestly to an opaque step
   let f2Src := String.intercalate "\n" [
@@ -2600,8 +2600,8 @@ set_option Elab.async false in
   let (s3f4Insp, _) ← elabAndInspect s3f4Src "s3_f4.lean"
   let s3f4Decl := s3f4Insp.declarations.find? (·.declName == "s3_use_pq") |>.get!
   let s3f4Eng := s3f4Decl.steps[0]!.englishSource?.getD ""
-  if !hasSub s3f4Eng "by a lemma from the Lean library" || hasSub s3f4Eng "∀" then
-    throwError s!"expected fallback to 'a lemma from the Lean library' for p_1/q_2 citation, got: '{s3f4Eng}'"
+  if s3f4Eng != "By s3_my_pq, since s3_p_1 k, s3_q_2 k." then
+    throwError s!"expected the Lean name for the p_1/q_2 citation, got: '{s3f4Eng}'"
 
   -- Line starting with `) nonsense` gets Distill's parse error with suggestions
   let s3f5Src := String.intercalate "\n" [

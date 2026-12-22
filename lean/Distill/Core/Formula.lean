@@ -138,9 +138,14 @@ structure Formula where
   inWords : Bool := false
   deriving Inhabited
 
+/-- `e` without the marks for arguments that Lean can fill in, which are not mathematics. -/
+private def withoutDefaults (e : Expr) : Expr :=
+  if (e.find? fun e => e.isAutoParam || e.isOptParam).isNone then e
+  else e.replace fun e => if e.isAutoParam || e.isOptParam then some e.appFn!.appArg! else none
+
 /-- The formula `e`, where we are now. -/
 def Formula.of (e : Expr) (inWords : Bool := false) : MetaM Formula :=
-  return { expr := ← instantiateMVars e, lctx := ← getLCtx, mctx := ← getMCtx, inWords }
+  return { expr := withoutDefaults (← instantiateMVars e), lctx := ← getLCtx, mctx := ← getMCtx, inWords }
 
 /-- Two formulas of one proof are the same if they are the same expression. -/
 def Formula.same (a b : Formula) : Bool := a.expr == b.expr
@@ -220,11 +225,16 @@ def Formula.asFact (f : Formula) : MetaM Phrase := do
     leanSignature? := some s }
   return { text := #[.atom info #[.math s]], source := s }
 
+/-- Several formulas in words, without repeating any. -/
+def formulaPhrases (fs : Array Formula) (phrase : Formula → MetaM Phrase := Formula.phrase) :
+    MetaM (List Phrase) := do
+  let ps ← fs.toList.mapM phrase
+  return ps.foldl (init := []) fun out p =>
+    if out.any (·.source == p.source) then out else out ++ [p]
+
 /-- A list of formulas. Two that read the same are said once. -/
 def listFormulas (fs : Array Formula) (phrase : Formula → MetaM Phrase := Formula.phrase) :
     MetaM Phrase := do
-  let ps ← fs.toList.mapM phrase
-  return listPhrases (ps.foldl (init := []) fun out p =>
-    if out.any (·.source == p.source) then out else out ++ [p])
+  return listPhrases (← formulaPhrases fs phrase)
 
 end Distill.Core

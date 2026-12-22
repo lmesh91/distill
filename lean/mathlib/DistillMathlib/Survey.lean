@@ -32,7 +32,7 @@ structure ProofReport where
   steps : Nat
   unexplained : Nat
   isTerm : Bool
-  /-- It cites a theorem that Distill has neither a name nor a short statement for. -/
+  /-- It cites a theorem by its name in Lean, because it has none in English. -/
   citesUnnamed : Bool
   /-- Not written in the file but made from another theorem, as by `@[to_additive]`. -/
   generated : Bool
@@ -104,8 +104,11 @@ private def Names.addTo (names : Names) (env : Environment) : Environment := Id.
     if env.contains entry.1 then env := unfoldAliasExt.addEntry env entry
   return env
 
-/-- What Distill writes for a theorem that it cannot name. -/
-private def unnamedTheorem := "a lemma from the Lean library"
+/-- Whether a text names a theorem in Lean, which is written as code. -/
+private partial def namesInLean (text : RichText) : Bool :=
+  text.any fun
+    | .atom info inner => info.kind == .theorem && inner.any (· matches .code _) || namesInLean inner
+    | _ => false
 
 private def reportProof (env : Environment) (written : NameSet) (d : InteractiveDecl) :
     ProofReport × Array Unexplained :=
@@ -123,7 +126,7 @@ private def reportProof (env : Environment) (written : NameSet) (d : Interactive
   let english := d.fullEnglish?.getD ""
   ({ declName := d.declName, line, steps := steps.size, unexplained := unexplained.size
      isTerm := d.isTermProof, english
-     citesUnnamed := (english.splitOn unnamedTheorem).length > 1
+     citesUnnamed := steps.any (namesInLean ·.text)
      generated := d.role != "example" && !written.contains d.declName.toName }, unexplained)
 
 private def isProof (d : InteractiveDecl) : Bool :=

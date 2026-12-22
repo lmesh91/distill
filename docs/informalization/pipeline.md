@@ -37,8 +37,8 @@ A few steps are then combined or paired:
 Reasons are read from the proof term too:
 
 - **Facts** are the local hypotheses the term uses, named by their statement.
-- **Theorems** are cited by their `@[distill_name]` ("by extensionality") or, without one, by their statement.
-- **Definitions** are cited when no theorem is and the step works by unfolding one that is registered.
+- **Theorems** are cited by their `@[distill_name]` ("by extensionality"). Without one, a theorem is cited by what it says about the objects of the proof, if that is short and not the claim itself, and otherwise by its Lean name. What Lean found by instance resolution is not cited.
+- **Definitions** are cited when no theorem is and the step works by unfolding one that is registered: the proof no longer type-checks if that definition cannot be unfolded.
 
 ## Render
 

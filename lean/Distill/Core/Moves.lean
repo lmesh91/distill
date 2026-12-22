@@ -75,9 +75,8 @@ inductive Move (φ ρ : Type) where
 inductive TheoremName where
   | named (phrase : String)
   | leanName
-  /-- By what it says, if that is short. -/
+  /-- By what it says about the objects of the proof, if that is short. -/
   | statement (f : Formula)
-  | unnamed
   deriving Inhabited
 
 structure Citation where
@@ -93,23 +92,18 @@ structure Reason where
 
 def Reason.isNone (r : Reason) : Bool := r.theorems.isEmpty && r.definition?.isNone
 
-private structure SaidCitation where
-  phrase : Phrase
-  isStatement := false
-  isLeanName := false
+/-- A theorem by its name in English, or else in Lean. -/
+private def Citation.byName (c : Citation) : MetaM Phrase := do
+  if let .named phrase := c.name then return ← theoremPhrase c.declName phrase
+  let name := toString (privateToUserName c.declName)
+  theoremPhrase c.declName name (.code name)
 
-private def Citation.say (c : Citation) : MetaM SaidCitation := do
-  let unnamed := theoremPhrase c.declName "a lemma from the Lean library"
-  match c.name with
-  | .named phrase => return { phrase := ← theoremPhrase c.declName phrase }
-  | .leanName =>
-    let name := toString c.declName
-    return { phrase := ← theoremPhrase c.declName name (.code name), isLeanName := true }
-  | .unnamed => return { phrase := ← unnamed }
-  | .statement f =>
-    let s ← f.print
-    if s.isEmpty || s.length > 60 || s.contains '\n' then return { phrase := ← unnamed }
-    return { phrase := ← theoremPhrase c.declName s (.math s), isStatement := true }
+/-- What a theorem says, if that is short enough to be a reason. -/
+private def Citation.statement? (c : Citation) : MetaM (Option Phrase) := do
+  let .statement f := c.name | return none
+  let s ← f.print
+  if s.isEmpty || s.length > 60 || s.contains '\n' then return none
+  return some (← theoremPhrase c.declName s (.math s))
 
 /-- The reason in three grammatical forms. -/
 private structure SaidReason where
@@ -118,18 +112,21 @@ private structure SaidReason where
   /-- Before one: "By extensionality, ", or nothing. -/
   before : Phrase := ""
   names : Phrase := ""
+  /-- What the theorems say, if that is the reason. A sentence with facts puts these first. -/
+  statements : List Phrase := []
   /-- It has a name that only Lean uses, which reads better at the start of a sentence. -/
   isLeanName := false
 
 private def Reason.say (r : Reason) : MetaM SaidReason := do
   if !r.theorems.isEmpty then
-    let cited ← r.theorems.toList.mapM (·.say)
-    let names := listPhrases (cited.map (·.phrase))
-    let isStatement := cited.all (·.isStatement)
-    return {
-      after := (if isStatement then " since " else " by ") ++ names
-      before := (if isStatement then "Since " else "By ") ++ names ++ ", "
-      names, isLeanName := cited.any (·.isLeanName) }
+    let statements ← r.theorems.toList.mapM (·.statement?)
+    if statements.all (·.isSome) then
+      let statements := statements.filterMap id
+      let names := listPhrases statements
+      return { statements, after := " since " ++ names, before := "Since " ++ names ++ ", ", names }
+    let names := listPhrases (← r.theorems.toList.mapM (·.byName))
+    let isLeanName := r.theorems.any fun c => !(c.name matches .named _)
+    return { after := " by " ++ names, before := "By " ++ names ++ ", ", names, isLeanName }
   let some d := r.definition? | return {}
   return {
     after := " by the " ++ (← definitionPhrase d.declName s!"definition of {d.phrase}")
@@ -166,8 +163,10 @@ def Move.say : Move Formula Reason → MetaM Phrase
     return { text := shown.text, source }
   | .claim claims facts reason manner closes => do
     let r ← reason.say
-    let slots := [("claims", ← listFormulas claims), ("facts", ← listFormulas facts Formula.asFact),
-      ("by", r.after), ("names", r.names)]
+    let factsFirst := facts.isEmpty || r.statements.isEmpty
+    let slots := [("claims", ← listFormulas claims),
+      ("facts", listPhrases ((if factsFirst then [] else r.statements) ++ (← formulaPhrases facts Formula.asFact))),
+      ("by", if factsFirst then r.after else ""), ("names", r.names)]
     if closes then
       if manner == .known then
         let known := [("claims", ← listFormulas claims Formula.asFact)]

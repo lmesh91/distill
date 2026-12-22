@@ -85,7 +85,7 @@ def row(name, s):
 
 
 HEADER = [
-    "| {} | Files | Definitions | Proofs | Fully explained | …and every theorem has a name |",
+    "| {} | Files | Definitions | Proofs | Fully explained | …and every theorem has an English name |",
     "| --- | ---: | ---: | ---: | ---: | ---: |",
 ]
 
@@ -106,8 +106,8 @@ def report(areas):
         "the function behind `Distill.inspect`, without any of the names in `DistillMathlib`.",
         "",
         "A proof is **fully explained** if none of its steps is shown as Lean. That only says that Distill found",
-        "words, not that they read well. The last column leaves out proofs that cite “a lemma from the Lean",
-        "library”, which tells a reader little. Theorems made by `@[to_additive]` and `@[to_dual]`",
+        "words, not that they read well. The last column leaves out proofs that cite a theorem by its Lean",
+        "name, because it has none in English. Theorems made by `@[to_additive]` and `@[to_dual]`",
         f"({total['generated']} here) are not counted, since nobody wrote their proofs.",
         "",
         HEADER[0].format("Area"),
