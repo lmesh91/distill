@@ -88,7 +88,7 @@ private partial def compileForm (cs : List Char) (out : String := "") :
   | '!' :: '(' :: cs => let (g, cs) ← group cs ')'; compileForm cs s!"{out} notFollowedBy({g})"
   | '{' :: cs =>
     let slot := cs.takeWhile (· != '}')
-    compileForm (cs.drop (slot.length + 1)) s!"{out} Slot.{String.ofList slot}"
+    compileForm (cs.drop (slot.length + 1)) s!"{out} Distill.English.Slot.{String.ofList slot}"
   | c :: rest =>
     if c == '|' || c == ')' || c == ']' then return (out, cs)
     if !isWordChar c then return ← compileForm rest s!"{out} \" {c} \""

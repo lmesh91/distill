@@ -471,8 +471,8 @@ private def builtinNotationOf : Std.HashMap String NotationEntry :=
     let m := m.insertIfNew e.declName e
     e.headConst?.elim m (m.insertIfNew · e)
 
-/-- The notations that the browser needs: one for each symbol, and the named functions with a LaTeX
-template. `extra` holds the ones that the document itself defines. -/
+/-- The notations that the browser needs, one for each symbol. `extra` holds the ones that the
+document itself defines. -/
 def collectAllNotations
     (env : Environment) (extra : Array NotationEntry := #[]) : Array NotationEntry := Id.run do
   let st := notationRegistryExt.getState env
@@ -485,10 +485,7 @@ def collectAllNotations
         | some tpl => { e with latex := tpl, isTemplate := hasTemplatePlaceholder tpl }
         | none => e
       bySym := bySym.insert e'.symbol e'
-  bySym := st.bySymbol.fold (·.insert) bySym
-  let templates := st.latexOverride.fold (init := #[]) fun out declName _ =>
-    out ++ (st.byDecl.getD declName #[]).filter (·.symbol.isEmpty)
-  return bySym.toArray.map (·.2) ++ templates
+  return (st.bySymbol.fold (·.insert) bySym).toArray.map (·.2)
 
 /-- The notation of the constant at the head of `e`: its own, or for an overloaded constant that of
 the definition it stands for in `e`. -/

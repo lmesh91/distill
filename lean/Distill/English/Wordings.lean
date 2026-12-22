@@ -31,6 +31,9 @@ scoped wording Move.claim
   "(Then|Thus|So|Hence|Therefore|Consequently|(Note|Notice|Observe|Recall|Claim) [that]
     |We ~ (have|conclude|obtain|get|know|see|note|observe) [that]) [,]
    ~ {claim} ~ [{reason}] {notes}"
+scoped wording Move.claim "It follows ~ [that] {claim} ~ [{reason}] {notes}"
+scoped wording Move.claim
+  "We ~ (have|get|know|see) [that] {claim} [,] (since|because|as) {facts} {notes}"
 scoped wording Move.claim
   "(Since|Because|As|Given [that]) {object} was arbitrary, [we ~ (conclude|have) [that]] {claim} {notes}"
 scoped wording Move.apply
@@ -41,9 +44,10 @@ scoped wording Move.apply
 scoped wording Move.reduce "It suffices to (show|prove|establish) [that] {goal} {notes}"
 scoped wording Move.prove "We ~ (show|prove|establish) that {goal} {notes}"
 scoped wording Move.prove "It remains to (show|prove|establish) [that] {goal} {notes}"
+scoped wording Move.prove "We ~ (need|have) to (show|prove|establish) [that] {goal} {notes}"
 scoped wording Move.split "We ~ (show|prove|establish|check) both (directions|direction)"
 scoped wording Move.split
-  "We ~ (show|prove|establish|check|apply) !(both (directions|direction)) {parts}"
+  "We ~ (show|prove|establish|check|apply) !(that|both (directions|direction)) {parts}"
 
 /-! ## Cases -/
 

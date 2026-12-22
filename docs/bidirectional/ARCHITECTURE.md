@@ -35,15 +35,19 @@ flowchart TB
 
 Modules in `lean/Distill/English/`:
 
-| Module       | Role                                                                                                                                                                                                             |
-| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Syntax`     | The grammar. `distillProofBlock` first splits a proof into lines and blocks, then parses each as a Lean tactic or an English sentence. A line that is neither gets an error with the closest supported sentences |
-| `PropElab`   | Turns propositions such as "P and Q" into Lean                                                                                                                                                                   |
-| `Statement`  | `distill theorem`, `lemma`, `example`, `def`, `structure` and `inductive`                                                                                                                                        |
-| `Tactics`    | What each sentence does to the goal, and recovery after a mistake                                                                                                                                                |
-| `Automation` | Checks a claim against the reasons given                                                                                                                                                                         |
-| `CaseSplits` | Case analysis, written as an independent extension                                                                                                                                                               |
-| `Construct`  | How extensions register new sentences                                                                                                                                                                            |
+| Module       | Role                                                                                                                                                                                                                                                 |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Wording`    | The `wording` command, which says that a form of sentence makes a certain move, and reading a sentence as a move                                                                                                                                     |
+| `Wordings`   | Every sentence that Distill can read, one per line                                                                                                                                                                                                   |
+| `Syntax`     | The parts of sentences, and how a proof is read. `distillProofBlock` first splits a proof into lines and blocks, then parses each as a Lean tactic or an English sentence. A line that is neither gets an error with the closest supported sentences |
+| `PropElab`   | Turns propositions such as "P and Q" into Lean                                                                                                                                                                                                       |
+| `Statement`  | `distill theorem`, `lemma`, `example`, `def`, `structure` and `inductive`                                                                                                                                                                            |
+| `Construct`  | How the code for a move is registered, and for sentences that extensions add                                                                                                                                                                         |
+| `Tactics`    | What each move does to the goal, and recovery after a mistake                                                                                                                                                                                        |
+| `CaseSplits` | The moves for case analysis                                                                                                                                                                                                                          |
+| `Automation` | Checks a claim against the reasons given                                                                                                                                                                                                             |
+
+A sentence is first read as a `Move`, one of the few kinds of step in `Distill/Core/Moves.lean`, and what happens next depends only on the move. The informalizer explains Lean with the same moves, so the two directions cannot drift apart: `Tests.MovesRoundTrip` checks that everything one writes is read by the other as the same move.
 
 A claim is checked in three steps: a direct match with a known fact, then the cited definition or theorem, then a small bounded search. If the search had to fill something in, it is recorded as a detail that can be expanded. A citation that was not needed gives a warning.
 
@@ -107,6 +111,10 @@ They are rebuilt after every check. Storing them would create a second source of
 ### Steps are explained from proof terms
 
 An earlier version looked at tactic names and printed text. That breaks as soon as a tactic is used in another way: `intro ⟨hp, hq⟩` is not a plain introduction. See [pipeline.md](../informalization/pipeline.md#plan).
+
+### One list of moves for both directions
+
+English used to have a grammar rule and some code for each sentence, and the informalizer had its own list of actions that were already text. Every new sentence had to be handled in several places, and the two lists disagreed in small ways. Now sentences are data, moves are shared, and formulas stay Lean expressions until they are shown.
 
 ### Unfinished work is a warning, mistakes are errors
 

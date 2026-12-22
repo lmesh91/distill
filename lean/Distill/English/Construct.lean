@@ -57,18 +57,18 @@ opaque mkDistillIndentedSectionAttrSafe : IO (KeyedDeclsAttribute IndentedBlockE
 initialize distillIndentedSectionAttr : KeyedDeclsAttribute IndentedBlockElab ←
   mkDistillIndentedSectionAttrSafe
 
+/-- The main clause of a sentence, after words such as "Similarly," and before "so ...". -/
+def mainClause (body : Syntax) : Syntax :=
+  let b := unwrapChoice body (some ``dsbPrefixed)
+  if b.isOfKind ``dsbPrefixed then b[1] else if b.isOfKind ``dsbPlain then b[0] else b
+
 /-- Collect all candidate inner clause syntax nodes from a `dsSentence` body, preserving
 `choice` alternatives so `@[distill_indented_section]` dispatch finds registered headers even
 when a flat clause also parses the same prefix. -/
 def extractHeaderClauses (body : Syntax) : Array Syntax :=
   let expand (s : Syntax) : Array Syntax :=
     if s.getKind == choiceKind then s.getArgs else #[s]
-  let b := unwrapChoice body (some ``dsbPrefixed)
-  let rawBody :=
-    if b.isOfKind ``dsbPrefixed then b[1]
-    else if b.isOfKind ``dsbPlain then b[0]
-    else b
-  (expand rawBody).foldl (init := #[]) fun acc sub =>
+  (expand (mainClause body)).foldl (init := #[]) fun acc sub =>
     let inner := if sub.isOfKind ``dscClause then sub[0] else sub
     (expand inner).foldl (init := acc) fun a c => if c.isMissing then a else a.push c
 
@@ -90,15 +90,23 @@ def readHeader? (env : Environment) (header : Syntax)
   (extractHeaderClauses header[0]).findSome? fun c => (readMove? env c).bind select
 
 /-- The clause inside a clause that was only written after a "so" or an "and", and the best of
-several ways to read it: what an extension reads, then showing something, then the first. -/
+several ways to read it: what an extension reads, or else the first. -/
 partial def clauseOf (env : Environment) (c : Syntax) : Syntax :=
   if c.isOfKind ``dscClause then clauseOf env c[0]
   else if c.isOfKind choiceKind then
     let choices := c.getArgs
     let isExtension (c : Syntax) := (moveOfKind? env c.getKind).isNone &&
       !(distillClauseAttr.getValues env c.getKind).isEmpty
-    (choices.find? isExtension <|> choices.find? (clauseKey env · == ``Move.prove)).getD c[0]
+    (choices.find? isExtension).getD c[0]
   else c
+
+/-- What a clause claims, if that is what it does. -/
+def claimOf? (env : Environment) (c : Syntax) : Option Syntax :=
+  let c := clauseOf env c
+  if c.isOfKind ``dscBareClaim then some c[1] else
+  match readMove? env c with
+  | some (.claim #[claim] ..) | some (.apply _ claim _) => some claim
+  | _ => none
 
 /-- Carry out one clause of a sentence. -/
 def elabClause (c : Syntax) (prefixReason : ResolvedReason := .none) : TacticM Unit := do

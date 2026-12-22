@@ -534,14 +534,6 @@ private def elabDiscourse (d : Syntax) : TacticM ResolvedReason := do
     return .none
   else return .none
 
-/-- What a clause claims. -/
-private def claimOf? (env : Environment) (c : Syntax) : Option Syntax :=
-  let c := clauseOf env c
-  if c.isOfKind ``dscBareClaim then some c[1] else
-  match readMove? env c with
-  | some (.claim #[claim] ..) | some (.apply _ claim _) => some claim
-  | _ => none
-
 /-- What the parentheses after a clause add: a reason, more facts, and further clauses. -/
 def inspectParens (parens : Array Syntax) (baseReason : ResolvedReason) :
     TacticM (ResolvedReason × Array Syntax × Array Syntax) := do
@@ -921,13 +913,9 @@ private def recoverAfterSentenceError (body : Syntax) : TacticM Unit := do
   let saved ← saveState
   let msgsBefore := (← getThe Core.State).messages.toList.length
   try
-    let b := unwrapChoice body (some ``dsbPrefixed)
-    let rawBody :=
-      if b.isOfKind ``dsbPrefixed then b[1]
-      else if b.isOfKind ``dsbPlain then b[0]
-      else b
+    let clause := mainClause body
     let env ← getEnv
-    if let some propStx := claimOf? env rawBody then
+    if let some propStx := claimOf? env clause then
       let claimType ← elabDistillProp propStx
       if (← getThe Core.State).messages.toList.length > msgsBefore then
         restoreState saved
@@ -941,7 +929,7 @@ private def recoverAfterSentenceError (body : Syntax) : TacticM Unit := do
         recordLeanTactic "sorry -- admitted after error"
       else admitHypInRecovery claimType
       return ()
-    let some (.introduce items) := readMove? env (clauseOf env rawBody) | return ()
+    let some (.introduce items) := readMove? env (clauseOf env clause) | return ()
     for item in items do
       match item with
       | .member fact =>
@@ -979,9 +967,7 @@ private def elabSentBody (body : Syntax) : TacticM Unit := do
   runLinkedPairs linkedPairs beforeGoals.head? beforeGoals.length
 
 private def startsWithAssumption (env : Environment) (body : Syntax) : Bool :=
-  let b := unwrapChoice body
-  let first := if b.isOfKind ``dsbPlain then b[0] else if b.isOfKind ``dsbPrefixed then b[1] else b
-  readMove? env (clauseOf env first) matches some (.introduce #[.fact _])
+  readMove? env (clauseOf env (mainClause body)) matches some (.introduce #[.fact _])
 
 private def elabSentWithRecovery (refStx body : Syntax) : TacticM Unit := do
   if ← syncGoalTrackingDecl then

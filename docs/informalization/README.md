@@ -11,11 +11,13 @@ flowchart LR
     I --> E[English, Lean and hover data]
 ```
 
-| Stage   | Module                                  | What it decides                                           |
-| ------- | --------------------------------------- | --------------------------------------------------------- |
-| Extract | `Distill.Informalize.Extract`           | What was proved, step by step                             |
-| Plan    | `Distill.Informalize.Plan`              | What each step means mathematically                       |
-| Render  | `Distill.Informalize.Render`, `Symbols` | How it is worded, and what each word and symbol refers to |
+| Stage   | Module                                                        | What it decides                                           |
+| ------- | ------------------------------------------------------------- | --------------------------------------------------------- |
+| Extract | `Distill.Informalize.Extract`                                 | What was proved, step by step                             |
+| Plan    | `Distill.Informalize.Plan`                                    | What each step means mathematically                       |
+| Render  | `Distill.Core.Moves`, `Distill.Informalize.Render`, `Symbols` | How it is worded, and what each word and symbol refers to |
+
+The plan is made of _moves_, such as claiming something or reducing the goal, and holds formulas as Lean expressions. English sentences are read as the same moves.
 
 `informalizeDecl` in `Distill.Informalize` runs the stages on one declaration, and `Distill.inspectTrees` (`Distill/Translate.lean`) runs them on a whole file.
 

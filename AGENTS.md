@@ -15,6 +15,7 @@ Read [`CONSTITUTION.md`](CONSTITUTION.md) first. It takes precedence over this f
 - **Lean decides what is correct.** Never show a proof as verified if it has `sorry`, open goals, errors or disallowed axioms, including through a theorem it uses.
 - **Never weaken a test or a check to make a change pass.** That includes `#guard_msgs`, the theorems in `Distill.Core.Invariants`, submission checks, visual baselines and the benchmark's thresholds. Visual baselines are only replaced once a maintainer has approved the new image.
 - **Read meaning from proof terms and `InfoTree`s, not from text.** Do not decide what a step does from a tactic's name, printed output or the rendered English.
+- **Keep formulas as expressions.** Print them only in `Move.say` and the renderer. A new way of saying something is one line in `Wordings.lean`, not new code.
 - **Do not guess.** A step that cannot be explained is shown as Lean.
 - **The source text is the only thing that is stored.** Steps, translations and IDs are rebuilt from it. `MVarId` and `FVarId` change every time Lean runs, so never keep them.
 - **No global mutable state in `Distill.*`.** `Tests.NoGlobalState` enforces this. Use environment extensions, or notes in the `InfoTree`.
@@ -23,8 +24,8 @@ Read [`CONSTITUTION.md`](CONSTITUTION.md) first. It takes precedence over this f
 ## Layout
 
 - `lean/`: the Lean 4.36.0 package.
-  - `Distill/Core/`: the shared document model, registry of names and notation, and proven invariants.
-  - `Distill/English/`: the English grammar and how sentences are elaborated.
+  - `Distill/Core/`: the shared document model, the moves that proofs are made of and their wording, the registry of names and notation, and proven invariants.
+  - `Distill/English/`: the sentences that can be read (`Wordings.lean`) and what each move does.
   - `Distill/Informalize/`: Lean to English.
   - `Distill/Translate.lean`: what the editor can ask the language server.
   - `Tests/`: run by `lake test`.

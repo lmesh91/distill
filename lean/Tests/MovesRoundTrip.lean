@@ -1,0 +1,103 @@
+import Distill
+
+/-!
+# Distill can read what it writes
+
+Every move that the informalizer makes is put in words by `Move.say`. Those words must be read back
+as the same move, with the same formulas.
+-/
+
+namespace Distill.Tests.MovesRoundTrip
+
+open Lean Meta Elab Command Distill Distill.Core Distill.English
+
+/-- A move with its formulas written out, for comparing. Manners and reasons only change the words
+around a claim, so they are left out. -/
+private def describe (show_ : φ → String) : Move φ ρ → String
+  | .introduce items => "introduce " ++ " | ".intercalate (items.toList.map fun
+    | .object x none => show_ x
+    | .object x (some t) => s!"{show_ x} : {show_ t}"
+    | .member f | .fact f => show_ f)
+  | .claim claims facts _ _ _ => s!"claim {list claims} from {list facts}"
+  | .apply objects claim _ => s!"apply {list objects} {show_ claim}"
+  | .reduce goal _ => s!"reduce {show_ goal}"
+  | .prove goal _ => s!"prove {show_ goal}"
+  | .split .. => "split"
+  | .cases d count => s!"cases {d.elim "" show_} {count}"
+  | .case facts objects => s!"case {list facts} {objects}"
+  | .done => "done"
+  | .omit => "omit"
+where list (xs : Array φ) := " | ".intercalate (xs.toList.map show_)
+
+/-- Read a sentence as a proof does, leaving out words such as "Similarly," at the start. -/
+private def readSentence (sentence : String) : MetaM String := do
+  let env ← getEnv
+  let body ← match Parser.runParserCategory env `distill_sent_body (sentence.dropSuffix ".").toString with
+    | .ok stx => pure stx
+    | .error e => throwError "cannot read '{sentence}': {e}"
+  let clause := clauseOf env (mainClause body)
+  let some move := readMove? env clause <|> (claimOf? env clause).map (.claim #[·] #[] {} .plain true)
+    | throwError "'{sentence}' is not one of the moves"
+  return describe (fun f => (f.reprint.getD "").trimAscii.toString) move
+
+private def formulasOf : Move Formula Reason → Array Formula
+  | .introduce items => items.flatMap fun
+    | .object x t => #[x] ++ t.toArray
+    | .member f | .fact f => #[f]
+  | .claim claims facts _ _ _ => claims ++ facts
+  | .apply objects claim _ => objects.push claim
+  | .reduce goal _ | .prove goal _ => #[goal]
+  | .split parts _ _ => parts
+  | .cases d _ => d.toArray
+  | .case facts _ => facts
+  | .done | .omit => #[]
+
+/-- The words of a description. "P holds" says the same as "P". -/
+private def words (s : String) : List String :=
+  (s.split Char.isWhitespace).toStringList.filter fun w => w != "" && w != "holds"
+
+private def samples : MetaM (Array (Move Formula Reason)) := do
+  let prop := mkSort .zero
+  withLocalDeclD `P prop fun P => withLocalDeclD `Q prop fun Q => withLocalDeclD `R prop fun R =>
+  withLocalDeclD `A (mkApp (mkConst ``Set [.zero]) (mkConst ``Nat)) fun A =>
+  withLocalDeclD `x (mkConst ``Nat) fun x => do
+    let [P, Q, R, PorQ, x, xInA] ←
+        [P, Q, R, mkOr P Q, x, ← mkAppM ``Membership.mem #[A, x]].mapM (Formula.of ·)
+      | throwError "unreachable"
+    let subset : Reason := { definition? := findByDecl? (← getEnv) ``Set.Subset }
+    let ext : Reason := { theorems := #[{ declName := ``Set.ext, name := .named "extensionality" }] }
+    let byName : Reason := { theorems := #[{ declName := ``Or.symm, name := .leanName }] }
+    let mut moves := #[
+      .introduce #[.object x], .introduce #[.member xInA], .introduce #[.fact P],
+      .reduce P {}, .reduce P subset, .reduce P ext, .prove P {}, .prove P ext,
+      .split #[P, Q] .parts {}, .split #[P, Q] .parts ext, .split #[P, Q] .inclusions ext,
+      .split #[P, Q] .extensional ext, .split #[P, Q, R] .parts {}, .split #[P] .extensional ext,
+      .cases none 2, .cases (some PorQ) 2, .case #[P] #[], .case #[P, Q] #[], .case #[xInA] #[`x],
+      .case #[xInA, P] #[`x], .done, .omit]
+    for facts in [#[], #[P], #[P, Q], #[P, Q, R]] do
+      for reason in [{}, subset, ext] do
+        for closes in [true, false] do
+          moves := moves.push (.claim #[xInA] facts reason .plain closes)
+      moves := moves.push (.claim #[xInA] facts {} .similarly false)
+    return moves ++ #[.claim #[P] #[] {} .known true, .claim #[P] #[Q] {} .known true,
+      .claim #[P] #[] {} .inParticular true, .claim #[R] #[] byName .plain true]
+
+run_cmd liftTermElabM do
+  let moves ← samples
+  for move in moves do
+    let said ← move.say
+    if said.source.isEmpty then throwError "a move has no words"
+    let read ← readSentence said.source
+    -- A claim that repeats what is known does not say how.
+    let expected ← match move with
+      | .claim claims _ r .known c | .claim claims _ r .inParticular c =>
+        pure (Move.claim claims #[] r .plain c)
+      | m => pure m
+    -- Printing is monadic, so print first and then describe.
+    let table ← formulasOf expected |>.mapM fun f => return (f.expr, ← f.print)
+    let expected := describe (fun f => (table.toList.lookup f.expr).getD "?") expected
+    if words read != words expected then
+      throwError "'{said.source}' was written for\n  {expected}\nbut is read as\n  {read}"
+  logInfo m!"{moves.size} moves read back"
+
+end Distill.Tests.MovesRoundTrip

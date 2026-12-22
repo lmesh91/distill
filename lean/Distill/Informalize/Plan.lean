@@ -462,7 +462,7 @@ private def concludeWith (goal : Formula) (cited : Array Expr) (reason : Reason)
 
 /-- Decompose a term-mode proof (lambdas, `have`/`let`, `sorry`, applications) into structured
 `PlannedStep`s, falling back conservatively on unsupported constructs (induction, tactics) to
-`.opaqueStep`. -/
+`.opaque`. -/
 private partial def planExprProof (env : Environment) (declName : Name) (span : RpcSpan)
     (goalType proofTerm : Expr) (startIdx : Nat := 0)
     (admittedFVars : Std.HashMap FVarId (Array Nat) := {}) : MetaM (Array PlannedStep) := do

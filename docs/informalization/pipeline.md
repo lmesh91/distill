@@ -4,22 +4,26 @@ This file describes the two stages after [extraction](extraction.md), what happe
 
 ## Plan
 
-`planDecl` turns extracted steps into `PlannedStep`s. Each has an _action_:
+`planDecl` turns extracted steps into `PlannedStep`s. Most of them are a _move_: one of the few kinds of step that a proof is made of, listed in `Distill/Core/Moves.lean`. English sentences are read as the same moves.
 
-| Action            | Lean that produces it                                   | English                                                           |
-| ----------------- | ------------------------------------------------------- | ----------------------------------------------------------------- |
-| `introduce`       | `intro x hx`, `fun x hx => …`                           | "Let x ∈ A." / "Suppose that P."                                  |
-| `derive`          | `have h : P := e`                                       | "Because P and Q, we have that R by the definition of subset."    |
-| `conclude`        | `exact e`                                               | "Since P and Q, R by the definition of intersection."             |
-| `reduce`          | `apply e` with one goal left                            | "It suffices to show that P."                                     |
-| `splitGoal`       | `ext`, `constructor`, `apply e` with several goals left | "We show both inclusions."                                        |
-| `goalStep`        | a compound proof term                                   | "We show that P." with the parts as indented steps                |
-| `branchContainer` | `·`, `case`                                             | "Case x ∈ A holds for some x." with that branch's steps, indented |
-| `gap`             | `sorry`                                                 | "Proof omitted."                                                  |
-| `englishRaw`      | an English sentence                                     | the sentence as it was written                                    |
-| `opaqueStep`      | anything else                                           | the Lean itself (see [Fallback](#fallback))                       |
+| Move        | Lean that produces it                                   | English                                                        |
+| ----------- | ------------------------------------------------------- | -------------------------------------------------------------- |
+| `introduce` | `intro x hx`, `fun x hx => …`                           | "Let x ∈ A." / "Suppose that P."                               |
+| `claim`     | `have h : P := e`, `exact e`                            | "Because P and Q, we have that R by the definition of subset." |
+| `reduce`    | `apply e` with one goal left                            | "It suffices to show that P."                                  |
+| `prove`     | a compound proof term                                   | "We show that P." with the parts as indented steps             |
+| `split`     | `ext`, `constructor`, `apply e` with several goals left | "We show both inclusions."                                     |
+| `cases`     | `rcases`, `by_cases`                                    | "Since P ∨ Q, we consider two cases."                          |
+| `case`      | one branch of those                                     | "Case x ∈ A holds for some x." with its steps, indented        |
+| `omit`      | `sorry`                                                 | "Proof omitted."                                               |
 
-**The action is chosen from the proof term and the change in goals, never from the tactic's name or printed text.** `intro x hx` and `fun x hx =>` read the same because they build the same term, and `intro ⟨hp, hq⟩` is not mistaken for a plain introduction.
+`apply` and `done` ("Applying this to x gives P.", "We are done.") are only read from English so far.
+
+The other actions are `branch`, the steps for one of several goals; `english`, a sentence that is already English; and `opaque`, anything else, which is shown as Lean (see [Fallback](#fallback)).
+
+**The move is chosen from the proof term and the change in goals, never from the tactic's name or printed text.** `intro x hx` and `fun x hx =>` read the same because they build the same term, and `intro ⟨hp, hq⟩` is not mistaken for a plain introduction.
+
+**A plan holds expressions, not text.** Every formula in it is a `Formula`: a Lean expression and what is in scope there. So the plan can compare, combine or take apart what a step says, and a renderer can decide how to put it. `Tests.PlanKeepsExpressions` fails if anything in the module prints a formula.
 
 A few steps are then combined or paired:
 
@@ -38,7 +42,9 @@ Reasons are read from the proof term too:
 
 ## Render
 
-`renderPlannedStep` turns a planned step into an `InteractiveStep` with:
+`Move.say` holds the words for every move. It fills the slots of a sentence, as in `say "It suffices to show that {goal}{by}."`, with phrases that have two versions: the text shown to the reader, with hovers, and the same words as Distill source. This is where formulas are printed.
+
+`renderPlannedStep` then turns a planned step into an `InteractiveStep` with:
 
 - `text`, the sentence with hover data on its definitions, theorems, facts and variables;
 - `englishSource?`, the sentence as Distill source;
@@ -51,9 +57,10 @@ Reasons are read from the proof term too:
 
 ### Speed
 
-Translating a proof takes about as long as building it, however long the proof is. Two rules keep it that way, and [benchmark.md](benchmark.md) checks the result:
+Translating a proof takes about as long as building it, however long the proof is. Three rules keep it that way, and [benchmark.md](benchmark.md) checks the result:
 
 - **Start from what a step uses, never from everything in scope.** `Distill/Core/Context.lean` finds the variables that a formula mentions, so a step costs the same at the end of a long proof as at the start.
+- **Look names up, never go through all of them.** The registry is indexed by phrase, by declaration and by notation, so the size of the library does not matter.
 - **Print a formula once.** `Distill/Core/RenderCache.lean` keeps printed formulas for the length of one inspection.
 
 ## Example
@@ -115,7 +122,23 @@ A library can do all of this without changing Distill. The set library, `Distill
 | `@[distill_notation "⊞"]`, `@[distill_latex "#1 \\boxplus #2"]` | definition                  | its symbol and LaTeX                                    |
 | `@[distill_step_render myTactic]`                               | `StepRenderFn`              | the English for a tactic that would otherwise be opaque |
 
-New English sentences are added the same way:
+Two definitions can have the same English name, as "bounded" might for sets and for functions. Distill then picks the one that fits the types in the sentence, and prefers a definition of the file itself over an imported one. If several fit, it says so and does not guess.
+
+`StepRenderFn` gets the goals of the step as `Formula`s, and returns a `Phrase`, usually made with `say`.
+
+### Another way to say something
+
+A new sentence for an existing move takes one line, in Distill or in a library:
+
+```lean
+wording Move.claim "Owing to {facts}, one has {claim} [{reason}] {notes}"
+```
+
+`(a|b)` is a choice, `[a]` can be left out, and `~` allows adverbs such as "clearly". `Distill/English/Wording.lean` explains the notation and lists the slots, and `Wordings.lean` has all of Distill's own. The sentence then works everywhere that the move does: in indented proofs, after "Similarly,", in Code view and in recovery after a mistake. `lean/Tests/NewWordings.lean` tests this from outside Distill.
+
+### A new kind of sentence
+
+A sentence that is not one of the moves needs its own syntax and code:
 
 | Attribute                              | Goes on             | Effect                                          |
 | -------------------------------------- | ------------------- | ----------------------------------------------- |
@@ -131,6 +154,8 @@ Run `lake test` in `lean/`. A panic fails the run. The suites closest to the inf
 
 - `DemoLevels`: every demo level in English, and back again.
 - `Regression`: one check per bug that was fixed.
+- `MovesRoundTrip`: every sentence that `Move.say` writes is read back as the same move.
+- `SharedNames`: two libraries that use the same English name.
 - `NoHiddenReasoning`: every constant a proof uses is cited or shown as a detail.
 - `RecordedLeanSuite`: the Lean generated for English proofs compiles.
 - `CaseSplitsSuite` and `UnfinishedProofs`: case analysis, and proofs that stop early.

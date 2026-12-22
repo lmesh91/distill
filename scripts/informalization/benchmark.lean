@@ -5,7 +5,7 @@ The translation benchmark (#105). From `lean/`:
 
     lake exe benchmark [--write ../docs/informalization/benchmark.md]
 
-It measures, as the median of 5 runs:
+It measures, as the median of 5 runs (25 for the demo levels):
 
 1. **Demo levels.** The time to elaborate `Distill/Levels/Demo.lean` (its commands, after the
    imports are loaded), and to translate each level: everything after elaboration, i.e. what
@@ -14,10 +14,11 @@ It measures, as the median of 5 runs:
 2. **Long proofs.** The same for a generated Lean proof of about 500 steps, and one twice as long.
 3. **Long English proofs.** The same for proofs written in English, along with the time to check
    the Lean that they turn into.
+4. **A large library.** The same English proof, when many other definitions have English names too.
 
 Thresholds: translating takes no longer than elaborating, checking English takes at most 2.5 times
 as long as checking its Lean, and doubling the length at most about doubles every time (a ratio of
-at most 2.5).
+at most 2.5). Names that a proof does not use make it take at most 1.5 times as long.
 
 It prints the results, writes them as Markdown with `--write`, and exits with code 1 if a
 threshold is not met.
@@ -26,11 +27,19 @@ threshold is not met.
 open Lean Elab Distill Distill.Core Distill.Informalize
 
 def runs := 5
+/-- The demo levels take milliseconds, so a busy machine would easily disturb a few runs. -/
+def demoRuns := 25
 /-- "At most about doubles". -/
 def maxRatio : Float := 2.5
 
 /-- How much longer checking English may take than checking the Lean it turns into. -/
 def maxEnglishCost : Float := 2.5
+
+/-- How much longer an English proof may take because of names that it does not use. -/
+def maxLibraryCost : Float := 1.5
+
+/-- How many of those there are. -/
+def librarySize := 2000
 
 def median (xs : Array Float) : Float :=
   let s := xs.qsort (· < ·)
@@ -40,7 +49,8 @@ def ms (nanos : Nat) : Float := nanos.toFloat / 1e6
 
 /-- Elaborates the commands of `source` in `env`, which already has its imports. Returns their
 InfoTrees and how long that took. -/
-def elaborate (env : Environment) (source fileName : String) : IO (Array InfoTree × Float) := do
+def elaborate' (env : Environment) (source fileName : String) :
+    IO (Array InfoTree × Float × Environment) := do
   let inputCtx := Parser.mkInputContext source fileName
   let (_, parserState, messages) ← Parser.parseHeader inputCtx
   let opts := Elab.async.set {} false
@@ -50,7 +60,11 @@ def elaborate (env : Environment) (source fileName : String) : IO (Array InfoTre
   let infoState ← IO.wait s.commandState.infoState.substituteLazy
   let stop ← IO.monoNanosNow
   if s.commandState.messages.hasErrors then throw <| IO.userError s!"{fileName} has errors"
-  return (infoState.trees.toArray, ms (stop - start))
+  return (infoState.trees.toArray, ms (stop - start), s.commandState.env)
+
+def elaborate (env : Environment) (source fileName : String) : IO (Array InfoTree × Float) := do
+  let (trees, time, _) ← elaborate' env source fileName
+  return (trees, time)
 
 /-- How long translating `trees` takes, and how many steps of English it gives. -/
 def translateTime (trees : Array InfoTree) : IO (Float × Nat) := do
@@ -110,6 +124,16 @@ def longEnglishProof (n : Nat) : String := Id.run do
         claims := claims + 1
   return out ++ "  Because T ⊆ U and x ∈ T, x ∈ U by the definition of subset.\n"
 
+/-- Definitions with English names, LaTeX, notation to unfold and an extensionality lemma. -/
+def largeLibrary (n : Nat) : String :=
+  "open Distill\nclass Relates (α : Type) where relates : α → α → Prop\n" ++
+  String.join ((List.range n).map fun i =>
+    s!"\nstructure Kind{i} where\n  value : Nat\n" ++
+    s!"\n@[distill_name notion{i}, distill_latex \"#1 \\\\sim_\{{i}} #2\", distill_unfold Relates.relates]\n" ++
+    s!"def Notion{i} (a b : Kind{i}) : Prop := a.value = b.value\n" ++
+    s!"\n@[distill_ext] theorem ext{i} \{a b : Kind{i}} (h : a.value = b.value) : a = b := by\n" ++
+    "  cases a; cases b; cases h; rfl\n")
+
 structure LevelResult where
   name : Name
   translate : Float
@@ -119,8 +143,8 @@ unsafe def main (args : List String) : IO UInt32 := do
   -- Imported once: every import keeps its memory until the process ends.
   enableInitializersExecution
   initSearchPath (← findSysroot)
-  let env ← importModules #[{ module := `Distill.Definitions.Sets }, { module := `Distill.Translate }] {}
-    (loadExts := true)
+  let imports : Array Import := #[{ module := `Distill.Definitions.Sets }, { module := `Distill.Translate }]
+  let env ← importModules imports {} (loadExts := true)
   let demoPath := "Distill/Levels/Demo.lean"
   let demo ← IO.FS.readFile demoPath
   -- 1. Demo levels.
@@ -128,7 +152,7 @@ unsafe def main (args : List String) : IO UInt32 := do
   let mut fileTimes := #[]
   let mut levelTimes : Std.HashMap Name (Array Float) := {}
   let mut order := #[]
-  for _ in [0:runs] do
+  for _ in [0:demoRuns] do
     let (trees, t) ← elaborate env demo demoPath
     elabTimes := elabTimes.push t
     fileTimes := fileTimes.push (← translateTime trees).1
@@ -176,6 +200,22 @@ unsafe def main (args : List String) : IO UInt32 := do
   let leanTimes := leanChecks.map median
   let englishOk := check₂ / check₁ ≤ maxRatio && translate₂ / translate₁ ≤ maxRatio &&
     (english.zip leanTimes).all fun ((_, check, t), lean) => t ≤ check && check ≤ maxEnglishCost * lean
+  -- 4. A large library. Taking turns again.
+  let (_, _, libraryEnv) ← elaborate' env (largeLibrary librarySize) "library.lean"
+  let bigEnv ← IO.FS.withTempDir fun dir => do
+    writeModule libraryEnv (dir / "BenchmarkLibrary.olean")
+    searchPathRef.modify (dir :: ·)
+    importModules (imports.push { module := `BenchmarkLibrary }) {} (loadExts := true)
+  let mut libraryChecks := #[#[], #[]]
+  let mut libraryTranslations := #[#[], #[]]
+  for _ in [0:runs] do
+    for i in [0:2] do
+      let (trees, check) ← elaborate (if i == 0 then env else bigEnv) (longEnglishProof lengths[0]!) "library-user.lean"
+      libraryChecks := libraryChecks.modify i (·.push check)
+      libraryTranslations := libraryTranslations.modify i (·.push (← translateTime trees).1)
+  let library := (libraryChecks.zip libraryTranslations).map fun (c, t) => (median c, median t)
+  let libraryRatios := (library[1]!.1 / library[0]!.1, library[1]!.2 / library[0]!.2)
+  let libraryOk := libraryRatios.1 ≤ maxLibraryCost && libraryRatios.2 ≤ maxLibraryCost
   -- Report.
   -- One decimal, or two for numbers below 10.
   let fmt (x : Float) : String :=
@@ -187,7 +227,7 @@ unsafe def main (args : List String) : IO UInt32 := do
   let mut md := "# Translation benchmark\n\n" ++
     "Generated by `scripts/informalization/benchmark.lean` (run it from `lean/` with " ++
     "`lake exe benchmark --write " ++
-    "../docs/informalization/benchmark.md`). Times are the median of " ++ s!"{runs} runs, in milliseconds.\n\n" ++
+    "../docs/informalization/benchmark.md`). Times are the median of " ++ s!"{runs} runs ({demoRuns} for the demo levels), in milliseconds.\n\n" ++
     "## Demo levels\n\n" ++
     s!"Elaborating `Distill/Levels/Demo.lean` (its commands, imports already loaded): **{fmt elabTime} ms**.\n\n" ++
     "Translation is everything after elaboration that `Distill.inspect` does for the level. " ++
@@ -212,7 +252,15 @@ unsafe def main (args : List String) : IO UInt32 := do
     md := md ++ s!"| {n} | {fmt check} | {fmt lean} | {fmt t} |\n"
   md := md ++ s!"\nRatios 1000 / 500: **{fmt (check₂ / check₁)}** and **{fmt (translate₂ / translate₁)}** " ++
     s!"({if englishOk then "within" else "NOT within"} the threshold).\n"
-  let ok := levelsOk && longOk && englishOk
+  md := md ++ "\n## A large library\n\n" ++
+    s!"The English proof of {lengths[0]!} sentences, when there are {librarySize} more definitions with English names that it does not use. " ++
+    s!"Threshold: it takes at most {fmt maxLibraryCost} times as long.\n\n" ++
+    "| Other names | Checking (ms) | Translation (ms) |\n| --- | --- | --- |\n"
+  for (count, check, t) in #[0, librarySize].zip library do
+    md := md ++ s!"| {count} | {fmt check} | {fmt t} |\n"
+  md := md ++ s!"\nRatios: **{fmt libraryRatios.1}** and **{fmt libraryRatios.2}** " ++
+    s!"({if libraryOk then "within" else "NOT within"} the threshold).\n"
+  let ok := levelsOk && longOk && englishOk && libraryOk
   md := md ++ s!"\n## Result\n\n{if ok then "Every threshold is met." else "A threshold is NOT met."}\n"
   IO.println md
   if let ["--write", path] := args then

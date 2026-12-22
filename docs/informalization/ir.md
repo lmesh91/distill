@@ -107,22 +107,22 @@ where `?g1` and `?g2` are the goals left after the step.
 
 ## Planned steps
 
-Defined in `Distill/Informalize/Plan.lean`. A `PlannedStep` has an `action` along with the extracted step it came from, its children, and any unproved facts it relies on. Some of the actions:
+Defined in `Distill/Informalize/Plan.lean`. A `PlannedStep` has an `action` along with the extracted step it came from, its children, and any unproved facts it relies on. The action is usually a `Move`, which is defined in `Distill/Core/Moves.lean`. Some of the moves:
 
 ```lean
-inductive PlannedAction where
-  | introduce (items : Array IntroItem)
-  | derive (claimStrs : Array String) (citedProps : Array String)
-      (citedThms : Array CitedThm) (concept? : Option (Name × String)) …
-  | conclude (targetStr : String) (citedProps : Array String)
-      (citedThms : Array CitedThm) (concept? : Option (Name × String)) …
-  | gap
-  | opaqueStep (isTerm : Bool) (beforeTarget : String) (afterTargets : Array String) …
+inductive Move (φ ρ : Type) where
+  | introduce (items : Array (Intro φ))
+  | claim (claims facts : Array φ) (reason : ρ) (manner : Manner) (closes : Bool)
+  | reduce (goal : φ) (reason : ρ)
+  | prove (goal : φ) (reason : ρ)
+  …
 ```
 
-`citedProps`, `citedThms` and `concept?` are the reasons: facts, theorems and a definition. [pipeline.md](pipeline.md#plan) lists all the actions.
+`φ` is the type of formulas and `ρ` the type of reasons, because both directions use moves. The informalizer plans a `Move Formula Reason`, and an English sentence is read as a `Move Syntax SaidReason`.
 
-For our example, the plan is to introduce `x` with `A x ∧ C x`, to derive `B x`, and to conclude `B x ∧ C x`.
+A `Formula` is a Lean expression with what is in scope where it occurs. It is only printed when the step is put into words. A `Reason` has the theorems that a step uses, or else the definition that it unfolds.
+
+For our example, the plan is to introduce `x` with `A x ∧ C x`, to claim `B x`, and to claim `B x ∧ C x`, which closes the goal. [pipeline.md](pipeline.md#plan) lists all the moves.
 
 ## The result
 
