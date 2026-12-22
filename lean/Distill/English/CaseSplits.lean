@@ -84,21 +84,6 @@ def elabCases : ClauseElab := onMove fun stx move _ => do
     | some disjunction => considerCasesOf stx disjunction count
     | none => withRef stx (recordLeanTactic "-- case split")
 
-/-- If `p` is a negation (`¬Q`, `a ≠ b`, `x ∉ A`, or any alias unfolding to `Q → False`),
-return `some Q`. -/
-private def unwrapNegProp? (p : Expr) : MetaM (Option Expr) := do
-  let p ← instantiateMVars p
-  if p.isAppOfArity ``Not 1 then
-    return some p.appArg!
-  if p.isAppOfArity ``Ne 3 then
-    let eqConst := mkConst ``Eq p.getAppFn.constLevels!
-    return some (mkApp3 eqConst p.appFn!.appFn!.appArg! p.appFn!.appArg! p.appArg!)
-  match ← whnf p with
-  | .forallE _ dom body _ =>
-    if body.hasLooseBVars then return none
-    return if (← whnf body).isConstOf ``False then some dom else none
-  | _ => return none
-
 /-- Find an open tracked case-branch goal whose local context contains a hypothesis
 matching `pTy` (or matching `Q` when `pTy` is `¬¬Q`, returning `some fvarId` to bridge). -/
 private def findGoalWithHyp? (goals : List MVarId) (pTy : Expr) :
@@ -109,8 +94,8 @@ private def findGoalWithHyp? (goals : List MVarId) (pTy : Expr) :
     if !branchGoals.contains g then continue
     let found ← g.withContext do
       let lctx ← getLCtx
-      let doubleNegInner? ← match ← unwrapNegProp? pTy with
-        | some inner => unwrapNegProp? inner
+      let doubleNegInner? ← match ← negated? pTy with
+        | some inner => negated? inner
         | none => pure none
       let mut bridge? : Option FVarId := none
       for decl in lctx do
@@ -224,7 +209,7 @@ private def elabCaseHolds (headerRef propStx : Syntax) (childTacs : Array Syntax
     -- If the opening case is a negation `¬Q` (including `a ≠ b`, `x ∉ A`, or aliases),
     -- split on `Q` and pair the opening block with the negative branch.
     let (baseProp, negFirst) ← g0.withContext do
-      match ← unwrapNegProp? pTy with
+      match ← negated? pTy with
       | some q => return (q, true)
       | none => return (← instantiateMVars pTy, false)
     let hName ← g0.withContext (mkPropHypName baseProp "h")

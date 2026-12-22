@@ -68,6 +68,12 @@ inductive Move (φ ρ : Type) where
   | obtain (objects facts sources : Array φ) (reason : ρ)
   /-- What the goal says exists: these `values` for `objects`. `works` if nothing is left to show. -/
   | witness (objects values : Array φ) (works : Bool)
+  /-- Suppose, for contradiction, that `fact` holds. A contradiction is left to show. -/
+  | suppose (contrary : φ)
+  /-- This is a contradiction. It is one with `facts`, if there are any. -/
+  | contradiction (facts : Array φ) (reason : ρ)
+  /-- Prove the contrapositive, which is `goal`. -/
+  | contrapose (goal : Option φ)
   /-- Nothing is left to show. -/
   | done
   /-- The proof is left out. -/
@@ -259,6 +265,15 @@ def Move.say : Move Formula Reason → MetaM Phrase
     return Core.say (if !works then "Take {given}."
       else if given.length == 1 then "We claim that {given} works." else "We claim that {given} work.")
       [("given", listPhrases given)]
+  | .suppose contrary => do
+    return Core.say "Suppose, for contradiction, that {fact}." [("fact", ← contrary.phrase)]
+  | .contradiction facts reason => do
+    if facts.isEmpty then return Core.say "This is a contradiction{by}." [("by", (← reason.say).after)]
+    return Core.say "This contradicts the fact that {facts}{by}."
+      [("facts", ← listFormulas facts Formula.asFact), ("by", (← reason.say).after)]
+  | .contrapose none => return "We prove the contrapositive."
+  | .contrapose (some goal) => do
+    return Core.say "We prove the contrapositive: {goal}." [("goal", ← goal.phrase)]
   | .done => return "We are done."
   | .omit => return { text := #[.text "Proof omitted (gap)."], source := "Proof omitted." }
 

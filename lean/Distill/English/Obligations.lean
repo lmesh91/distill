@@ -115,28 +115,58 @@ where
     logWarningAt ref (← o.ask)
     finish (← mkSorry o.claim true) .missing
 
-/-- Record a Lean tactic such as `have h : P` or `obtain ⟨x, hx⟩ : ∃ x, P x` with its proof, and
-the tactics that come `after` it. -/
-def Obligation.record (o : Obligation) (statement : String) (evidence : Evidence)
-    (after : Array String := #[]) : TacticM Unit := do
+/-- Record a Lean tactic such as `have h : P` or `obtain ⟨x, hx⟩ : ∃ x, P x` with its proof. -/
+def Obligation.record (o : Obligation) (statement : String) (evidence : Evidence) : TacticM Unit := do
   if evidence matches .steps then
-    let args := #[statement, "\n".intercalate o.introduction.toList, "\n".intercalate after.toList]
-    return ← recordSectionWrapper (.custom `proved_below args)
+    return ← recordSectionWrapper (.custom `proved_below (#[statement] ++ o.introduction))
   let intros := String.join (o.introduction.toList.map (· ++ "; "))
   recordLeanTactic <| statement ++ match evidence with
-    | .term lean =>
-      if o.given.isEmpty then s!" := {lean}" else s!" := by {intros}exact {lean}"
+    | .term lean => if o.given.isEmpty then s!" := {lean}" else s!" := by {intros}exact {lean}"
     | .tactic lean => s!" := by {intros}{lean}"
     | _ => " := by sorry"
-  for lean in after do recordLeanTactic lean
 
-/-- A statement with its proof under it, and the tactics that come next. -/
+/-- A statement with its proof under it, which can start with an `intro`. -/
 @[distill_section_extract proved_below]
 def extractProvedBelow : SectionExtractFn := fun args lines =>
-  let lines := (args[1]?.getD "" :: lines).filter (!·.isEmpty)
+  let lines := (args.extract 1).toList ++ lines
   let lines := if lines.isEmpty then ["skip"] else lines
-  let below := "\n".intercalate (lines.map fun l => "  " ++ l.replace "\n" "\n  ")
-  #[s!"{args[0]!} := by\n{below}", args[2]?.getD ""].filter (!·.isEmpty)
+  let below := lines.map fun l => "  " ++ l.replace "\n" "\n  "
+  #[s!"{args[0]!} := by\n" ++ "\n".intercalate below]
+
+/-- Prove the goal, which is `o.claim`, or say what is still to be shown. -/
+def Obligation.closeGoal (o : Obligation) (ref : Syntax) (steps : Array Syntax) : TacticM Unit := do
+  let g ← getMainGoal
+  let (pf, evidence) ← o.prove ref steps
+  g.assign pf
+  replaceMainGoal []
+  if !pf.hasSorry then recordGoalClosed g
+  match evidence with
+  | .term lean => recordLeanTactic s!"exact {lean}"
+  | .tactic lean => recordLeanTactic lean
+  | .steps => recordSectionWrapper .cdot
+  | .missing => recordLeanTactic "sorry"
+
+/-- Remember that `h` was not proved, so that the steps that use it are marked. -/
+def markUnproved (h : FVarId) : TacticM Unit := do
+  let step := (← getGoalTracking).currentStepIdx
+  modifyGoalTracking fun gt => { gt with admittedFVars := gt.admittedFVars.insert h step }
+
+/-- Carries out a move that can have indented steps under it, which show what it needs. -/
+abbrev AskingElab :=
+  Syntax → Move Syntax SaidReason → ResolvedReason → (steps : Array Syntax) → TacticM Unit
+
+/-- The move without steps under it. -/
+def AskingElab.clause (run : AskingElab) : ClauseElab :=
+  onMove fun ref move reason => run ref move reason #[]
+
+/-- The move with steps under it. -/
+def AskingElab.section (run : AskingElab) : IndentedBlockElab := fun ref steps => do
+  let env ← getEnv
+  let isAsking (c : Syntax) := !(distillIndentedSectionAttr.getValues env (clauseKey env c)).isEmpty
+  let some move := ((extractHeaderClauses ref[0]).find? isAsking).bind (readMove? env)
+    | throwUnsupportedSyntax
+  introduceForSentence ref[0]
+  run ref move .none steps
 
 /-- Run tactics that were written as text, so that what is recorded is what happened. -/
 def runWritten (ref : Syntax) (lean : String) : TacticM Unit := do

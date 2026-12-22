@@ -19,7 +19,7 @@ private structure Outcome where
   problems : List (Nat × String)
 
 private def run (src : String) (opened := "Distill Distill.English") : CommandElabM Outcome := do
-  let input := Parser.mkInputContext s!"open {opened}\n{src}" "moves.lean"
+  let input := Parser.mkInputContext s!"open {opened} set_option linter.unusedVariables false\n{src}" "moves.lean"
   let start := { Command.mkState (← getEnv) {} {} with infoState := { enabled := true } }
   let s := (← IO.processCommands input {} start).commandState
   let problems ← s.messages.toList.filter (·.severity != .information) |>.mapM fun m =>
@@ -89,5 +89,72 @@ run_cmd do
   reject "no such goal" "theorem t (P : Prop) (h : P) : P := by
   Take n = 4.
   Therefore, P." 2 "the goal P does not say that something exists"
+
+/-! ## Contradiction and contraposition -/
+
+run_cmd do
+  accept "by contradiction" "theorem t (P : Prop) (h : ¬¬P) : P := by
+  Suppose, for contradiction, that ¬P.
+  This is a contradiction." ["Classical.byContradiction"]
+  accept "a negation" "theorem t {α : Type} (A : Set α) (x : α) (h : A ⊆ ∅) : x ∉ A := by
+  Assume to the contrary that x ∈ A.
+  Since A ⊆ ∅ and x ∈ A, we have that x ∈ ∅.
+  This is a contradiction." ["intro hxA"]
+  accept "a plain assumption" "theorem t (P Q : Prop) (h : ¬Q → ¬P) : P → Q := by
+  Suppose P.
+  Assume that ¬Q.
+  Since ¬Q → ¬P and ¬Q, we have that ¬P.
+  This contradicts the fact that P."
+  accept "in other words" "theorem t (P Q : Prop) (h : ¬P → Q) (k : ¬Q) : P := by
+  Suppose, for contradiction, that Q.
+  This contradicts the fact that ¬Q."
+  accept "in other words, shown below" "theorem t (P Q R : Prop) (f : ¬P → R) (h : R → Q) (k : ¬Q) : P := by
+  Suppose, for contradiction, that Q.
+    Since ¬P, we have that R.
+    Since R, Q.
+  This contradicts the fact that ¬Q."
+  accept "the contrapositive" "theorem t (P Q : Prop) (h : ¬Q → ¬P) : P → Q := by
+  We prove the contrapositive.
+  Suppose that ¬Q.
+  Therefore, ¬P." ["suffices h1 : ¬Q → ¬P from"]
+  accept "of negations" "theorem t {α : Type} (A B : Set α) (x : α) (h : A ⊆ B) : x ∉ B → x ∉ A := by
+  We prove the contrapositive.
+  Suppose that x ∈ A.
+  Since A ⊆ B, x ∈ B." ["suffices h1 : x ∈ A → x ∈ B from"]
+  accept "of an assumption" "distill theorem t
+  Let P and Q be propositions.
+  Suppose that ¬Q → ¬P.
+  Suppose that P.
+  Then Q.
+proof
+  We prove the contrapositive: if ¬Q, then ¬P.
+  Suppose that ¬Q.
+  Therefore, ¬P." ["revert"]
+  accept "in other words again" "theorem t (P Q R : Prop) (h : ¬Q → R) (k : R → ¬P) : P → Q := by
+  We prove the contrapositive: if R, then ¬P.
+    We show that ¬Q → ¬P.
+      Suppose that ¬Q.
+      Since ¬Q → R, we have that R.
+      Therefore, ¬P.
+    Suppose that P.
+    Assume that ¬Q.
+    This is a contradiction.
+  Suppose that R.
+  Therefore, ¬P."
+
+run_cmd do
+  reject "no contradiction" "theorem t (P Q : Prop) (h : Q) : P := by
+  Suppose, for contradiction, that ¬P.
+  This is a contradiction." 3 "This step needs two facts that contradict each other."
+  reject "another assumption" "theorem t (P Q : Prop) (h : P) : P := by
+  Suppose, for contradiction, that ¬Q.
+  This is a contradiction." 2 "This step needs a proof that ¬Q."
+  reject "which assumption" "theorem t (P Q R : Prop) (h : P) (k : Q) (l : P → R) : R := by
+  We prove the contrapositive.
+  Therefore, R." 2 "It is not clear which assumption this is about."
+  reject "not enough" "theorem t (P Q R : Prop) (l : R → ¬P) : P → Q := by
+  We prove the contrapositive: if R, then ¬P.
+  Suppose that R.
+  Therefore, ¬P." 2 "This step needs a proof that"
 
 end Distill.Tests.AskingMoves

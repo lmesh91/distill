@@ -190,6 +190,9 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
   | ``Move.witness =>
     let values := (← slot `values)[0].getSepArgs
     return .witness (values.map (·[0])) (values.map (·[2])) !(slot `works).isNone
+  | ``Move.suppose => return .suppose (← slot `claim)
+  | ``Move.contradiction => return .contradiction facts reason
+  | ``Move.contrapose => return .contrapose (slot `goal)
   | ``Move.done => return .done
   | ``Move.omit => return .omit
   | _ => none

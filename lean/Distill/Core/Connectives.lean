@@ -81,6 +81,19 @@ where
 
 end ConnTree
 
+/-- What `p` says is false: `Q` when `p` is `¬Q`, `a ≠ b`, `x ∉ A`, or unfolds to `Q → False`. -/
+def negated? (p : Expr) : MetaM (Option Expr) := do
+  let p ← instantiateMVars p
+  match_expr p with
+  | Not q => return some q
+  | Ne α a b => return some (mkApp3 (mkConst ``Eq p.getAppFn.constLevels!) α a b)
+  | _ =>
+    let .forallE _ q body _ ← whnf p | return none
+    return if !body.hasLooseBVars && (← whnf body).isConstOf ``False then some q else none
+
+/-- The opposite of `p`, without a double negation. -/
+def opposite (p : Expr) : MetaM Expr := return (← negated? p).getD (mkNot p)
+
 /-- Case counts Distill English can state, starting at two. -/
 private def caseCountWords : Array String := #["two", "three", "four", "five", "six"]
 

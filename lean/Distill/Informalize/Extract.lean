@@ -256,9 +256,11 @@ private def collectRecordedLeanTactics
       if !c.recordedLeanTactics.isEmpty then acc ++ c.recordedLeanTactics
       else if c.sourceMode == .lean && !c.rawSource.isEmpty then acc.push c.rawSource
       else acc
-    let (after, before) := own.partition (·.afterChildren)
-    let (after, before) := (after.flatMap (·.tactics), before.flatMap (·.tactics))
-    (wrapper.wrap env (before ++ childTacs ++ after).toList, wrapper.frame? env before after)
+    let at_ (place : TacticPlace) := (own.filter (·.place == place)).flatMap (·.tactics)
+    let (above, first, last, below) := (at_ .above, at_ .first, at_ .last, at_ .below)
+    let frame? := (wrapper.frame? env first last).map fun frame =>
+      { frame with opener := above ++ frame.opener, closer := frame.closer ++ below }
+    (above ++ wrapper.wrap env (first ++ childTacs ++ last).toList ++ below, frame?)
 
 private def collectDistillDeclMetas (tree : InfoTree) : Array DistillDeclMeta :=
   collectCustomInfoTree DistillDeclMeta tree

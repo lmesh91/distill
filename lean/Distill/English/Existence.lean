@@ -77,8 +77,7 @@ private def knownFacts : TacticM (Array LocalDecl) := do
   let decls := (← getLCtx).decls.toArray.filterMap id
   (decls.filter (!·.isImplementationDetail)).reverse.filterM (isProp ·.type)
 
-private def elabObtainWith (ref : Syntax) (move : Move Syntax SaidReason)
-    (prefixReason : ResolvedReason) (steps : Array Syntax) : TacticM Unit := do
+private def obtain : AskingElab := fun ref move prefixReason steps => do
   let .obtain objects facts sources said := move | throwUnsupportedSyntax
   let given ← match said.given? with
     | some given => resolveReasonOpt (mkNullNode #[given])
@@ -118,24 +117,13 @@ private def elabObtainWith (ref : Syntax) (move : Move Syntax SaidReason)
     let some u ← unpacking? claim names facts | throwErrorAt ref "this does not say what to choose"
     unpackProof ref u pf
     if pf.hasSorry then
-      let step := (← getGoalTracking).currentStepIdx
       for d in ← withMainContext getLCtx do
-        if !before.contains d.fvarId then
-          modifyGoalTracking fun gt => { gt with admittedFVars := gt.admittedFVars.insert d.fvarId step }
+        if !before.contains d.fvarId then markUnproved d.fvarId
     needed.record s!"obtain {u.pattern} : {← ppExprOneLine claim}" evidence
     finish
 
-@[distill_clause Move.obtain]
-def elabObtain : ClauseElab := onMove fun ref move prefixReason =>
-  elabObtainWith ref move prefixReason #[]
-
-@[distill_indented_section Move.obtain]
-def elabObtainWithProof : IndentedBlockElab := fun ref steps => do
-  let some move := readHeader? (← getEnv) ref (fun
-    | m@(.obtain ..) => some m
-    | _ => none) | return ()
-  if ← syncGoalTrackingDecl then introLeadingBindersAndArrows
-  elabObtainWith ref move .none steps
+@[distill_clause Move.obtain] def elabObtain := obtain.clause
+@[distill_indented_section Move.obtain] def elabObtainWithSteps := obtain.section
 
 /-! ## Saying what exists -/
 
@@ -162,37 +150,14 @@ private def takeValue (x value : Syntax) : TacticM Unit := withMainContext do
     replaceMainGoal [rest.mvarId!]
   recordLeanTactic s!"refine ⟨{name}, ?_⟩"
 
-private def elabWitnessWith (ref : Syntax) (move : Move Syntax SaidReason) (steps : Array Syntax) :
-    TacticM Unit := do
+private def witness : AskingElab := fun ref move _ steps => do
   let .witness objects values works := move | throwUnsupportedSyntax
   for (x, v) in objects.zip values do takeValue x v
-  if !works && steps.isEmpty then return ()
-  let g ← getMainGoal
-  g.withContext do
-    if steps.isEmpty then
-      let (pf, evidence) ← { claim := ← g.getType : Obligation }.prove ref steps
-      g.assign pf
-      replaceMainGoal []
-      recordGoalClosed g
-      recordLeanTactic <| match evidence with
-        | .term lean => s!"exact {lean}"
-        | .tactic lean => lean
-        | _ => "sorry"
-    else
-      let rest := (← getGoals).tail
-      setGoals [g]
-      if ← runBlockOrAdmit ref "This section does not finish" steps then recordGoalClosed g
-      setGoals rest
+  if works || !steps.isEmpty then
+    let claim ← (← getMainGoal).getType
+    { claim : Obligation }.closeGoal ref steps
 
-@[distill_clause Move.witness]
-def elabWitness : ClauseElab := onMove fun ref move _ => elabWitnessWith ref move #[]
-
-@[distill_indented_section Move.witness]
-def elabWitnessWithProof : IndentedBlockElab := fun ref steps => do
-  let some move := readHeader? (← getEnv) ref (fun
-    | m@(.witness ..) => some m
-    | _ => none) | return ()
-  if ← syncGoalTrackingDecl then introLeadingBindersAndArrows
-  elabWitnessWith ref move steps
+@[distill_clause Move.witness] def elabWitness := witness.clause
+@[distill_indented_section Move.witness] def elabWitnessWithSteps := witness.section
 
 end Distill.English

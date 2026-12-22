@@ -187,7 +187,7 @@ private partial def introLeadingAmbientBinders : TacticM Unit := do
   if let some nm := name? then
     let (_, g') ← g.intro nm
     replaceMainGoal [g']
-    recordLeanTactic s!"intro {nm}"
+    recordLeanTactic s!"intro {nm}" .above
     introLeadingAmbientBinders
 
 private partial def introLeadingPropArrows : TacticM Unit := do
@@ -204,7 +204,7 @@ private partial def introLeadingPropArrows : TacticM Unit := do
     let hName ← g.withContext (mkPropHypName dom "h")
     let (_, g') ← g.intro hName
     replaceMainGoal [g']
-    recordLeanTactic s!"intro {hName}"
+    recordLeanTactic s!"intro {hName}" .above
     introLeadingPropArrows
 
 def introLeadingBindersAndArrows : TacticM Unit := do
@@ -344,6 +344,62 @@ private def formatContextAssumptions : MetaM String := withCleanLCtx do
       if !ps.contains s then ps := ps.push s
   return String.intercalate ", " ps.toList
 
+/-- To show `P → Q`, it is enough to show `contrary → opposite P`, where `contrary` is the opposite
+of `Q`. Returns a proof of `P → Q` from a proof `h` of that. -/
+def fromContrapositive (P Q contrary h : Expr) : MetaM Expr :=
+  withLocalDeclD `h P fun p => do withLocalDeclD `h contrary fun q => do
+    let contradiction := match ← negated? P with
+      | some _ => mkApp p (mkApp h q)
+      | none => mkApp2 h q p
+    let refute ← mkLambdaFVars #[q] contradiction
+    mkLambdaFVars #[p] (← if (← negated? Q).isSome then pure refute
+      else mkAppOptM ``Classical.byContradiction #[Q, refute])
+
+/-- The Lean for `fromContrapositive`. -/
+def fromContrapositiveLean (P Q : Expr) (h : Name) : MetaM String := do
+  let refutation := if (← negated? P).isSome then s!"p ({h} q)" else s!"{h} q p"
+  return if (← negated? Q).isSome then s!"fun p q => {refutation}"
+    else s!"fun p => Classical.byContradiction fun q => {refutation}"
+
+/-- Replace the goal `P → Q` by its contrapositive. -/
+def contrapose (g : MVarId) (P Q : Expr) : TacticM MVarId := g.withContext do
+  let contrary ← opposite Q
+  let new ← mkArrow contrary (← opposite P)
+  let rest ← mkFreshExprSyntheticOpaqueMVar new
+  g.assign (← fromContrapositive P Q contrary rest)
+  let h ← mkFreshHypName
+  recordLeanTactic
+    s!"suffices {h} : {← ppExprOneLine new} from {← fromContrapositiveLean P Q h}"
+  return rest.mvarId!
+
+/-- Suppose `contrary`, the opposite of what is to be shown, by contradiction. -/
+def supposeContrary (g : MVarId) (contrary : Expr) : TacticM MVarId := g.withContext do
+  let h ← mkPropHypName contrary
+  let target ← g.getType
+  if let some refuted ← negated? target then
+    if ← isDefEq contrary refuted then
+      recordLeanTactic s!"intro {h}" .above
+      return (← g.intro h).2
+  let rest ← mkFreshExprSyntheticOpaqueMVar (mkForall h .default contrary (mkConst ``False))
+  g.assign (← mkAppOptM ``Classical.byContradiction #[target, rest])
+  recordLeanTactic s!"refine Classical.byContradiction fun {h} => ?_" .above
+  return (← rest.mvarId!.intro1P).2
+
+/-- "Suppose that P" when `P` is not what the goal assumes, but the opposite of what it says. Then
+the author argues by contradiction, or by contraposition when the goal is an implication. -/
+private def supposeOpposite? (g : MVarId) (fact : Expr) : TacticM Bool := g.withContext do
+  let target ← instantiateMVars (← g.getType)
+  if fact.hasSorry || target.hasSorry then return false
+  if ← pure target.isArrow <&&> isDefEq fact (← opposite target.bindingBody!) then
+    let (h, rest) ← (← contrapose g target.bindingDomain! target.bindingBody!).intro
+      (← mkPropHypName fact)
+    recordLeanTactic s!"intro {← rest.withContext h.getUserName}"
+    replaceMainGoal [rest]
+    return true
+  if !(← isDefEq fact (mkNot target)) then return false
+  replaceMainGoal [← supposeContrary g fact]
+  return true
+
 private partial def assumeOneProp (item : Syntax) (expected : Expr) :
     TacticM (Option FVarId) := withMainContext do
   let g ← getMainGoal
@@ -363,6 +419,7 @@ private partial def assumeOneProp (item : Syntax) (expected : Expr) :
       let _ ← assumeOneProp item expWhnf.appArg!
       return none
     if ← checkExisting then return none
+    if ← supposeOpposite? g expected then return none
     let avail ← formatContextAssumptions
     let expPp ← ppExpr expected
     if avail.isEmpty then
@@ -391,6 +448,7 @@ private partial def assumeOneProp (item : Syntax) (expected : Expr) :
       let _ ← assumeOneProp item lhs; let _ ← assumeOneProp item rhs
     return none
   if ← checkExisting then return none
+  if ← supposeOpposite? g expected then return none
   if !expected.hasSorry && !dom.hasSorry then
     throwErrorAt item "expected assumption '{← ppExpr dom}', but proof wrote '{← ppExpr expected}'"
   return none
@@ -595,7 +653,7 @@ private def introduceObject (xId : Ident) (type? : Option Syntax) : TacticM Unit
     let (_, g') ← g.intro xId.getId
     replaceMainGoal [g']; recordLeanTactic s!"intro {xId.getId}" 
 
-private def introduceFact (propStx : Syntax) : TacticM Unit := do
+def introduceFact (propStx : Syntax) : TacticM Unit := do
   introLeadingAmbientBinders
   let termStx ← distillPropToTerm propStx
   let expected ← elabDistillProp propStx
@@ -969,13 +1027,20 @@ private def elabSentBody (body : Syntax) : TacticM Unit := do
   elabClause mainClause reason
   runLinkedPairs linkedPairs beforeGoals.head? beforeGoals.length
 
-private def startsWithAssumption (env : Environment) (body : Syntax) : Bool :=
-  readMove? env (clauseOf env (mainClause body)) matches some (.introduce #[.fact _])
+/-- Whether a sentence is about the goal as it is stated, with what it assumes. -/
+private def needsWholeGoal (env : Environment) (body : Syntax) : Bool :=
+  match readMove? env (clauseOf env (mainClause body)) with
+  | some (.introduce #[.fact _]) | some (.contrapose _) => true
+  | _ => false
 
-private def elabSentWithRecovery (refStx body : Syntax) : TacticM Unit := do
+/-- At the start of a proof, introduce what the goal assumes, unless the sentence is about that. -/
+def introduceForSentence (body : Syntax) : TacticM Unit := do
   if ← syncGoalTrackingDecl then
     introLeadingAmbientBinders
-    if !startsWithAssumption (← getEnv) body then introLeadingPropArrows
+    if !needsWholeGoal (← getEnv) body then introLeadingPropArrows
+
+private def elabSentWithRecovery (refStx body : Syntax) : TacticM Unit := do
+  introduceForSentence body
   modifyGoalTracking fun gt => { gt with currentStepIdx := gt.currentStepIdx + 1 }
   let saved ← saveState
   -- Each sentence has its own time limit, so a long proof is not cut off part way.
@@ -1033,7 +1098,7 @@ private def finishFromParts (headerRef : Syntax) : TacticM Unit := do
     setGoals []
     let summary := s!"This was shown one part at a time: {", ".intercalate shown.toList}."
     withRef headerRef do
-      recordLeanTactic s!"exact {term}" (afterChildren := true)
+      recordLeanTactic s!"exact {term}" (place := .last)
       recordImplicitDetail .detail summary s!"exact {term}"
 
 /-- Run a step of a block. If a Lean tactic fails, report it there and go on with the next step, as
@@ -1062,7 +1127,7 @@ def runBlockOrAdmit (headerRef : Syntax) (prefixMsg : String) (childTacs : Array
   finishFromParts headerRef
   if (← getGoals).isEmpty then return true
   for _ in ← getGoals do
-    withRef headerRef (recordLeanTactic "sorry" (afterChildren := true))
+    withRef headerRef (recordLeanTactic "sorry" (place := .last))
   admitUnfinishedGoals headerRef prefixMsg errorsBefore
   return false
 
@@ -1125,8 +1190,9 @@ def elabSectionHeaderBlock : IndentedBlockElab := fun headerSent childTacs => do
 
 /-- Steps that are indented under a sentence that has no use for them: report the first one, and
 carry on as if they were not indented. -/
-private def elabStrayIndent (headerSent : Syntax) (childTacs : Array Syntax) (message : String) :
-    TacticM Unit := do
+def elabStrayIndent (headerSent : Syntax) (childTacs : Array Syntax)
+    (message := "This line is indented as if it were part of the step above. " ++
+      "Align it with the other steps.") : TacticM Unit := do
   withTacticInfoContext headerSent (elabSentWithRecovery headerSent headerSent[0])
   if let some first := childTacs[0]? then logStepErrorAt first message
   for child in childTacs do evalTactic child
@@ -1165,7 +1231,6 @@ private def runSectionHandler (headerSent : Syntax) (handler : IndentedBlockElab
       runSectionHandler headerSent handler childTacs
       return ()
     elabStrayIndent headerSent childTacs
-      "This line is indented as if it were part of the step above. Align it with the other steps."
     return ()
   let sent := stx[0]
   let body := if sent.isOfKind ``dsSentence then sent[0] else sent

@@ -124,15 +124,16 @@ def recordAdmittedDependency (pf : Expr) : TacticM Unit := do
       value := Dynamic.mk (AdmittedDependency.mk (deps.qsort (· < ·)))
     })
 
-/-- Record a concrete Lean tactic string emitted while elaborating the current English step. -/
-def recordLeanTactic (tac : String) (afterChildren := false) : TacticM Unit := do
+/-- Record a concrete Lean tactic string emitted while elaborating the current English step. `place`
+matters for a step with an indented section under it. -/
+def recordLeanTactic (tac : String) (place : TacticPlace := .first) : TacticM Unit := do
   let gt ← getGoalTracking
   if gt.suppressTacticRecording then return ()
   let t := tac.trimAscii.toString
   if !t.isEmpty then
     Elab.pushInfoLeaf (.ofCustomInfo {
       stx := ← getRef
-      value := Dynamic.mk (RecordedLeanTactic.mk #[t] afterChildren)
+      value := Dynamic.mk (RecordedLeanTactic.mk #[t] place)
     })
 
 /-- Record the Lean section wrapper (`·` or `have ... := by`) on an indented English section. -/

@@ -47,7 +47,7 @@ scoped wording Move.prove "It remains to (show|prove|establish) [that] {goal} {n
 scoped wording Move.prove "We ~ (need|have) to (show|prove|establish) [that] {goal} {notes}"
 scoped wording Move.split "We ~ (show|prove|establish|check) both (directions|direction)"
 scoped wording Move.split
-  "We ~ (show|prove|establish|check|apply) !(that|both (directions|direction)) {parts}"
+  "We ~ (show|prove|establish|check|apply) !(that|both (directions|direction)|the contrapositive) {parts}"
 
 /-! ## Objects that exist -/
 
@@ -66,6 +66,27 @@ scoped wording Move.obtain "(Let|Take|Fix) {object} (∈|in) {set} [be] such tha
 scoped wording Move.obtain "(Let|Write) {claim} for some {objects}"
 scoped wording Move.witness "(Take|Choose|Let|Consider|Set) {values}"
 scoped wording Move.witness "[(We claim that|We show that)] {values} {works}"
+
+/-! ## Contradiction and contraposition -/
+
+scoped wording Move.suppose
+  "(Suppose|Assume) [,] (for [the sake of] [a] contradiction|(to|on) the contrary|by way of contradiction)
+   [,] [that] {claim}"
+scoped wording Move.suppose
+  "(For [the sake of] [a] contradiction|(To|On) the contrary|By way of contradiction
+    |Aiming for a contradiction) [,] (suppose|assume) [that] {claim}"
+scoped wording Move.contradiction
+  "((This|Which) is (a contradiction|absurd|impossible)|(A contradiction|Contradiction|Contradicting)
+    |We ~ (have|get|obtain) a contradiction|We have (reached|obtained|derived|found) a contradiction)
+   [[,] (with|to|since|because|as)] [{facts}] {notes}"
+scoped wording Move.contradiction
+  "((This|It|Which) contradicts|Contradicting) [the fact that|(the|our) (assumption|hypothesis) that|that]
+   {facts} {notes}"
+scoped wording (priority := high) Move.contrapose
+  "(We ~ (prove|show|establish|use)|It suffices to (prove|show|establish)) the contrapositive
+   [(: |,) [that]] [{goal}]"
+scoped wording Move.contrapose "We ~ (argue|proceed|prove (this|it)) by (contraposition|contrapositive)"
+scoped wording Move.contrapose "We use proof by (contraposition|contrapositive)"
 
 /-! ## Cases -/
 

@@ -1,0 +1,138 @@
+import Distill.English.Obligations
+
+/-!
+# Contradiction and contraposition
+
+- `Suppose, for contradiction, that P.` assumes the opposite of the goal. If `P` says it in other
+  words, that `P` follows from the opposite is an obligation.
+- `This is a contradiction.` ends such a proof.
+- `We prove the contrapositive.` turns "if P, then Q" around. The writer can say what that gives, and
+  if it is said in other words, that it is enough is an obligation.
+-/
+
+namespace Distill.English
+
+open Lean Meta Elab Tactic Distill.Core
+
+private def suppose : AskingElab := fun ref move _ steps => do
+  let .suppose contrary := move | throwUnsupportedSyntax
+  let g ← getMainGoal
+  g.withContext do
+    let target ← instantiateMVars (← g.getType)
+    let fact ← elabDistillProp contrary
+    let isDirect ← withoutModifyingState do
+      if ← isDefEq fact (mkNot target) then return true
+      let some refuted ← negated? target | return false
+      isDefEq fact refuted
+    if isDirect && steps.isEmpty then return ← introduceFact contrary
+    if isDirect then
+      return ← elabStrayIndent ref steps
+    let opposite ← opposite target
+    let g ← supposeContrary g opposite
+    replaceMainGoal [g]
+    g.withContext do
+      let needed : Obligation := { claim := fact }
+      let (pf, evidence) ← needed.prove ref steps
+      let h ← mkPropHypName fact
+      let (fvar, g) ← (← g.assert h fact pf).intro1P
+      replaceMainGoal [g]
+      if pf.hasSorry then markUnproved fvar
+      needed.record s!"have {h} : {← ppExprOneLine fact}" evidence
+
+@[distill_clause Move.suppose] def elabSuppose := suppose.clause
+@[distill_indented_section Move.suppose] def elabSupposeWithSteps := suppose.section
+
+/-! ## Reaching a contradiction -/
+
+/-- Two facts in scope that say opposite things. -/
+private def byContradictingFacts : TacticM String := do
+  evalTactic (← `(tactic| contradiction))
+  return "contradiction"
+
+private def contradiction : AskingElab := fun ref move prefixReason steps => do
+  let .contradiction facts said := move | throwUnsupportedSyntax
+  if (← getGoals).isEmpty then
+    -- `x ∈ ∅` is already a contradiction, and saying so is not a mistake.
+    if let some closed := (← getGoalTracking).lastClosedGoal? then
+      if (← closed.withContext do whnfR (← closed.getType)).isConstOf ``False then return ()
+    return ← logWarningAt ref "This step has no effect because all goals are already closed."
+  let (reason, extra, followUps) ← inspectParens said.notes prefixReason
+  let facts ← (facts ++ extra).mapM resolveCitedFact
+  let g ← getMainGoal
+  if !(← g.withContext do whnfR (← g.getType)).isConstOf ``False then
+    replaceMainGoal [← g.exfalso]
+    recordLeanTactic "exfalso" .above
+  let needed : Obligation :=
+    { claim := mkConst ``False, facts, reason, solver? := some byContradictingFacts }
+  needed.closeGoal ref steps
+  followUps.forM elabClause
+
+@[distill_clause Move.contradiction] def elabContradiction := contradiction.clause
+@[distill_indented_section Move.contradiction]
+def elabContradictionWithSteps := contradiction.section
+
+/-! ## Contraposition -/
+
+/-- Introduce everything before the last implication `P → Q` of the goal. If the goal is not an
+implication, `P` is a fact that is known already, and it is assumed again: the only one there is, or
+the one that `goal?` is about. -/
+private partial def exposeImplication (ref : Syntax) (goal? : Option Expr) :
+    TacticM (Expr × Expr) := withMainContext do
+  let g ← getMainGoal
+  let target ← whnfR (← g.getType)
+  let intro (name : Name) := do
+    let (_, g) ← g.intro name
+    replaceMainGoal [g]
+    recordLeanTactic s!"intro {name}" .above
+    exposeImplication ref goal?
+  if let .forallE name P Q _ := target then
+    if Q.hasLooseBVars || !(← isProp P) then return ← intro name.eraseMacroScopes
+    if !(← whnfR Q).isConstOf ``False then
+      if (← whnfR Q).isForall && (← negated? Q).isNone then return ← intro (← mkPropHypName P)
+      return (P, Q)
+  let mut candidates := #[]
+  for d in ← getLCtx do
+    if d.isImplementationDetail || !(← isProp d.type) then continue
+    let isMeant ← match goal? with
+      | some goal => do isDefEq goal (← mkArrow (← opposite target) (← opposite d.type))
+      | none => pure true
+    if isMeant then candidates := candidates.push d
+  match candidates with
+  | #[d] =>
+    let (_, g) ← g.revert #[d.fvarId]
+    replaceMainGoal [g]
+    recordLeanTactic s!"revert {d.userName}" .above
+    return (d.type, target)
+  | _ => throwErrorAt ref ("It is not clear which assumption this is about. Say what the " ++
+      "contrapositive is, as in \"We prove the contrapositive: if x ∉ B, then x ∉ A.\"" : String)
+
+private def contraposition : AskingElab := fun ref move _ steps => do
+  let .contrapose goal? := move | throwUnsupportedSyntax
+  let said? ← goal?.mapM fun goal => withMainContext (elabDistillProp goal)
+  let (P, Q) ← exposeImplication ref said?
+  let g ← getMainGoal
+  g.withContext do
+    let exact ← mkArrow (← opposite Q) (← opposite P)
+    let isExact ← match said? with
+      | some said => isDefEq said exact
+      | none => pure true
+    if isExact then
+      if !steps.isEmpty then
+        return ← elabStrayIndent ref steps
+      return ← replaceMainGoal [← contrapose g P Q]
+    let some said := said? | return ()
+    -- What the writer says is not the contrapositive word for word, so it has to be enough.
+    let h ← mkPropHypName said
+    let needed : Obligation := { claim := ← g.getType, given := #[(h, said)] }
+    let (pf, evidence) ← needed.prove ref steps
+    let rest ← mkFreshExprSyntheticOpaqueMVar said
+    g.assign (mkApp pf rest)
+    replaceMainGoal [rest.mvarId!]
+    let enough ← mkFreshHypName "enough"
+    needed.record s!"have {enough} : {← ppExprOneLine needed.statement}" evidence
+    recordLeanTactic s!"refine {enough} ?_" .below
+
+@[distill_clause Move.contrapose] def elabContrapose := contraposition.clause
+@[distill_indented_section Move.contrapose] def elabContraposeWithSteps := contraposition.section
+
+end Distill.English

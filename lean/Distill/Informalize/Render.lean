@@ -540,6 +540,9 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     let phrase ← ctx.runMetaM {} m.say
     match m with
     | .omit => return mkStep .gap phrase (some "sorry") (sourceMode := pstep.sourceMode) (children := #[])
+    | .suppose .. => return mkStep .intro phrase
+    | .contradiction .. => return mkStep .close phrase
+    | .contrapose .. => return mkStep .unfold phrase
     | .introduce items =>
       let phrase := if items.isEmpty then { phrase with source } else phrase
       return mkStep .intro phrase (nodeIds := #[pstep.idx])
