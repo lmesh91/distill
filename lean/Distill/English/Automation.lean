@@ -3,6 +3,8 @@ import Distill.Core.Registry
 import Distill.Core.Context
 import Distill.Core.Document
 import Distill.English.Syntax
+import Distill.English.LeanForms
+import Distill.English.Methods
 
 /-!
 # Distill English Automation & Justification Interface
@@ -10,8 +12,11 @@ import Distill.English.Syntax
 Domain-agnostic, bounded proof-step justification in three clean layers:
 1. **Direct match / projection** from context or cited facts (`tryDirectMatch`).
 2. **Explicitly cited definition unfolding / theorem application** (`applyCitedReason`).
-3. **Bounded closer** (`runBoundedCloser`: registry-tracked `dsimp`, concrete closing tactics,
-   local universal lemmas, registered `@[distill_ext]`).
+3. **Bounded closer** (registry-tracked `dsimp`, concrete closing tactics, local universal lemmas,
+   registered `@[distill_ext]`).
+4. **Methods** that a library brings (`Distill.English.Methods`), if none was cited.
+
+A reason that names a method runs that method instead of all this.
 
 Returns `JustificationResult` (proof `Expr`, used `FVarId`s, used definitions, and derived
 recorded Lean term/tactic), enforcing `must_use` citation checks and rollback-safe tracking.
@@ -133,6 +138,10 @@ def recordLeanTactic (tac : String) (afterChildren := false) : TacticM Unit := d
       stx := ← getRef
       value := Dynamic.mk (RecordedLeanTactic.mk #[t] afterChildren)
     })
+
+/-- Record the Lean for a move. See `Distill.Core.LeanForms`. -/
+def recordMove (form : Name) (slots : List (String × String) := []) : TacticM Unit := do
+  recordLeanTactic (writeLean (← getEnv) form slots)
 
 /-- Record the Lean section wrapper (`·` or `have ... := by`) on an indented English section. -/
 def recordSectionWrapper (w : RecordedSectionWrapper) : TacticM Unit := do
@@ -303,12 +312,28 @@ structure ResolvedFact where
   fvarIds : Array FVarId
   deriving Inhabited
 
-/-- The resolved target of an English "by ..." clause: none, a registered definition, or a theorem. -/
+/-- What the words after "by" refer to. -/
 inductive ResolvedReason where
   | none
   | definition (stx : Syntax) (declName : Name)
   | theoremRef (stx : Syntax) (declName : Name)
+  /-- A method such as arithmetic. Several can have the same name, and are tried in turn. -/
+  | method (stx : Syntax) (phrase : String) (methods : Array Method)
+  /-- "by the definition of subset and arithmetic" -/
+  | several (parts : Array ResolvedReason)
   deriving Inhabited, BEq
+
+partial def ResolvedReason.parts : ResolvedReason → Array ResolvedReason
+  | .none => #[]
+  | .several parts => parts.flatMap (·.parts)
+  | r => #[r]
+
+/-- The method that the reason names, and where. -/
+def ResolvedReason.method? (r : ResolvedReason) : Option (Syntax × String × Array Method) :=
+  r.parts.findSome? fun | .method stx phrase ms => some (stx, phrase, ms) | _ => Option.none
+
+def ResolvedReason.theorems (r : ResolvedReason) : Array Name :=
+  r.parts.filterMap fun | .theoremRef _ n => some n | _ => Option.none
 
 /-- Output of the justification engine: kernel-checked proof term, facts/defs used,
 and the derived Lean source (`Sum.inl termStr` or `Sum.inr tacticScript`). -/
@@ -349,34 +374,50 @@ private def clearUncited (g : MVarId) (keep : Array FVarId) : TacticM MVarId := 
   g.assign g'
   return g'.mvarId!
 
-/-- Resolve a user-written "by the definition of X" or "by Y" phrase via the name registry or environment. -/
-def resolveReasonPhrase (stx : Syntax) (phrase : String) (isDef : Bool) :
+/-- Resolve a user-written "by the definition of X" or "by Y" phrase: a name in the registry, a
+method, a Lean name, or several of these joined by "and". -/
+partial def resolveReasonPhrase (stx : Syntax) (phrase : String) (isDef : Bool) :
     TacticM ResolvedReason := do
-  let env ← getEnv
   let pLow := normalizePhrase phrase
   if pLow == "assumption" || pLow == "the assumption" || pLow == "hypothesis" ||
      pLow == "the hypothesis" || pLow == "our assumption" || pLow == "our hypothesis" then
     return .none
-  let entries := findByPhrase env phrase
-  let entry? ← if entries.size ≤ 1 then pure entries[0]? else pickMeaning entries
-  if let some entry := entry? then
-    addConstInfo stx entry.declName
-    if isDef then return .definition stx entry.declName
-    return match entry.kind with
-      | .theorem => .theoremRef stx entry.declName
-      | _ => .definition stx entry.declName
-  let trimmed := phrase.trimAscii.toString
-  if !trimmed.contains ' ' then
-    try
-      let resolved ← resolveGlobalConstNoOverload (mkIdent trimmed.toName)
-      addConstInfo stx resolved
-      if isDef then return .definition stx resolved
-      return match ← classifyDeclKindM resolved with
-        | .theorem => .theoremRef stx resolved
-        | _ => .definition stx resolved
-    catch _ => pure ()
+  if let some reason ← resolveOne? phrase isDef then return reason
+  -- A name can have "and" in it, so look for the longest name first.
+  let parts := phrase.splitOn " and "
+  for i in (List.range parts.length).drop 1 |>.reverse do
+    let first := " and ".intercalate (parts.take i)
+    if let some first ← resolveOne? first isDef then
+      let rest := " and ".intercalate (parts.drop i)
+      let name := ["the definition of ", "definition of "].findSome? (rest.dropPrefix? ·)
+      let rest ← resolveReasonPhrase stx ((name.map (·.toString)).getD rest) name.isSome
+      return .several (first.parts ++ rest.parts)
   throwErrorAt stx "unknown Distill concept or theorem '{phrase}'"
 where
+  resolveOne? (phrase : String) (isDef : Bool) : TacticM (Option ResolvedReason) := do
+    let env ← getEnv
+    let entries := findByPhrase env phrase
+    let entry? ← if entries.size ≤ 1 then pure entries[0]? else pickMeaning entries
+    if let some entry := entry? then
+      addConstInfo stx entry.declName
+      if isDef then return some (.definition stx entry.declName)
+      return match entry.kind with
+        | .theorem => some (.theoremRef stx entry.declName)
+        | _ => some (.definition stx entry.declName)
+    if !isDef then
+      let methods := methodsNamed env phrase
+      if !methods.isEmpty then return some (.method stx phrase methods)
+    let trimmed := phrase.trimAscii.toString
+    if !trimmed.contains ' ' then
+      try
+        let resolved ← resolveGlobalConstNoOverload (mkIdent trimmed.toName)
+        addConstInfo stx resolved
+        if isDef then return some (.definition stx resolved)
+        return match ← classifyDeclKindM resolved with
+          | .theorem => some (.theoremRef stx resolved)
+          | _ => some (.definition stx resolved)
+      catch _ => pure ()
+    return none
   /-- Of several things with the same name, the one that the goal and the known facts are about. -/
   pickMeaning (entries : Array NameEntry) : TacticM (Option NameEntry) := do
     let env ← getEnv
@@ -456,7 +497,7 @@ def inferUsedReason? (reason : ResolvedReason) (exprs : Array Expr) (claimType p
   | .definition _ dn =>
     if ← isDefUsedInProof dn pf claimType then
       if let some e := findByDecl? env dn then return some (e.phrase, true)
-  | .none => pure ()
+  | _ => pure ()
   for c in pfConsts do
     if let some e := findByDecl? env c then
       if e.kind == .theorem then return some (e.phrase, false)
@@ -738,11 +779,19 @@ private def clearAdmittedHyps (mvarId : MVarId) : MetaM MVarId := do
   return g
 
 /-- Layer 2: Unfold an explicitly cited definition or apply/rewrite an explicitly cited theorem. -/
-private def applyCitedReason (allFactExprs : Array Expr) (reason : ResolvedReason) :
+private partial def applyCitedReason (allFactExprs : Array Expr) (reason : ResolvedReason) :
     TacticM (Array String × Array Name) := do
   let env ← getEnv
   match reason with
-  | .none => return (#[], #[])
+  | .none | .method .. => return (#[], #[])
+  | .several parts =>
+    -- Unfold the definitions first, so that a theorem can be applied to what they mean.
+    let mut done := (#[], #[])
+    for part in parts.filter (· matches .definition ..) ++ parts.filter (· matches .theoremRef ..) do
+      if (← getGoals).isEmpty then break
+      let (steps, defs) ← applyCitedReason allFactExprs part
+      done := (done.1 ++ steps, done.2 ++ defs)
+    return done
   | .definition _ declName =>
     let label := (findByDecl? env declName).map (·.phrase) |>.getD (toString declName)
     let unfoldNames := expandUnfoldNames env declName
@@ -818,16 +867,41 @@ private def applyCitedReason (allFactExprs : Array Expr) (reason : ResolvedReaso
       catch _ => restoreState sRw
     return (#[], #[])
 
+/-- A proof, and how it was found. -/
+private structure Justified where
+  pf : Expr
+  /-- The tactics that find it again, before the method if there is one. -/
+  script : Array String := #[]
+  defs : Array Name := #[]
+  method? : Option MethodRun := none
+
+/-- Prove a goal with the method that the reason names. -/
+private def justifyByMethod (factExprs : Array Expr) (reason : ResolvedReason) (mvarId : MVarId) :
+    TacticM (Option Justified) := do
+  let some (stx, phrase, methods) := reason.method? | return none
+  setGoals [mvarId]
+  let definitions := reason.parts.filter (· matches .definition ..)
+  let (script, defs) ← applyCitedReason factExprs (.several definitions)
+  for method in methods do
+    if let some run ← runMethod? method (factExprs.filterMap (·.fvarId?)) reason.theorems then
+      return some { pf := ← instantiateMVars (.mvar mvarId), script, defs, method? := run }
+  let claim ← mvarId.withContext do ppExprOneLine (← mvarId.getType)
+  throwErrorAt stx "'{claim}' does not follow by {phrase} from the facts given here. Say which \
+    facts it needs with \"since\", or add a step before it."
+
 /-- Three-layer justification engine on a single metavariable `mvarId`. -/
 private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
-    (mvarId : MVarId) : TacticM (Expr × Option String × Array Name) := do
+    (mvarId : MVarId) : TacticM Justified := do
   let savedGoals ← getGoals
   setGoals [mvarId]
   try
+    if let some byMethod ← justifyByMethod factExprs reason mvarId then
+      setGoals savedGoals
+      return byMethod
     -- Layer 1a: Direct match using cited facts
     if ← tryDirectMatch factExprs reason mvarId then
       let pf ← instantiateMVars (.mvar mvarId)
-      if !pf.hasExprMVar && !pf.hasSorry then setGoals savedGoals; return (pf, none, #[])
+      if !pf.hasExprMVar && !pf.hasSorry then setGoals savedGoals; return { pf }
     -- Collect ambient Prop hypotheses (non-admitted first)
     let admMap := (← getGoalTracking).admittedFVars
     let ambient := (← mvarId.withContext getLCtx).decls.toList.reverse.filterMap id
@@ -845,7 +919,7 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
     -- Layer 1b: Direct match using cited + ambient facts
     if ← tryDirectMatch allFactExprs reason mvarId then
       let pf ← instantiateMVars (.mvar mvarId)
-      if !pf.hasExprMVar && !pf.hasSorry then setGoals savedGoals; return (pf, none, #[])
+      if !pf.hasExprMVar && !pf.hasSorry then setGoals savedGoals; return { pf }
     -- Layer 1c: Direct registered @[distill_ext] closure for Eq goals
     let goal ← mvarId.withContext (whnf (← mvarId.getType))
     if goal.isAppOfArity ``Eq 3 then
@@ -860,7 +934,7 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
             let pf ← instantiateMVars (.mvar mvarId)
             if !pf.hasExprMVar && !pf.hasSorry then
               setGoals savedGoals
-              return (pf, none, #[extName])
+              return { pf, defs := #[extName] }
           restoreState sExt
         catch _ => restoreState sExt
     -- Layer 2: Explicitly cited definition unfolding or theorem application
@@ -868,6 +942,7 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
     let (rec0, defs0) ← applyCitedReason allFactExprs reason
     let mut recordedParts := rec0
     let mut usedDefs := defs0
+    let mut method? : Option MethodRun := none
     -- Layer 3: Bounded closer
     if !(← getGoals).isEmpty then
       if ← tryDirectMatch factExprs .none (← getMainGoal) then
@@ -932,6 +1007,11 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
                 recordImplicitDetail .split "We apply extensionality." s!"apply {extName}"
                 closed := true
               catch _ => restoreState sExt
+        -- 4: a method that a library brings
+        if !closed then
+          let run? ← runUncitedMethod? (allFactExprs.filterMap (·.fvarId?))
+          method? := run?
+          closed := run?.isSome
         if !closed then
           throwError (
             "Distill could not verify this step from the current context; " ++
@@ -940,17 +1020,14 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
     let pf ← instantiateMVars (.mvar mvarId)
     if pf.hasExprMVar || pf.hasSorry then throwError "proof step left unresolved goals"
     setGoals savedGoals
-    let recTac? :=
-      if recordedParts.isEmpty then none
-      else some (String.intercalate "; " recordedParts.toList)
-    return (pf, recTac?, usedDefs)
+    return { pf, script := recordedParts, defs := usedDefs, method? }
   catch e =>
     setGoals savedGoals
     throw e
 
 /-- Prefer non-admitted hypotheses first; fall back to admitted hypotheses only when needed. -/
 private def justifyGoal (factExprs : Array Expr) (reason : ResolvedReason)
-    (mvarId : MVarId) : TacticM (Expr × Option String × Array Name) := do
+    (mvarId : MVarId) : TacticM Justified := do
   let admMap := (← getGoalTracking).admittedFVars
   let citedUsesAdm := factExprs.any fun fe =>
     let fvs := exprFVarIds fe
@@ -966,8 +1043,7 @@ private def justifyGoal (factExprs : Array Expr) (reason : ResolvedReason)
 
 private def auditReason (claimType : Expr) (reason : ResolvedReason) (pf : Expr) :
     TacticM Unit := do
-  match reason with
-  | .none => pure ()
+  for part in reason.parts do match part with
   | .theoremRef rStx declName =>
     if !pf.getUsedConstants.contains declName then
       Elab.pushInfoLeaf (.ofCustomInfo { stx := rStx, value := Dynamic.mk CitationWarning.mk })
@@ -978,6 +1054,62 @@ private def auditReason (claimType : Expr) (reason : ResolvedReason) (pf : Expr)
       Elab.pushInfoLeaf (.ofCustomInfo { stx := rStx, value := Dynamic.mk CitationWarning.mk })
       let claimPp ← ppExpr claimType
       logWarningAt rStx m!"cited definition '{declName}' was not used to justify '{claimPp}'"
+  | _ => pure ()
+
+/-- The Lean text for a proof. `facts` are the ones that the sentence cites: the proof was found
+with other names for them, and those that are not in scope as they are said have to be stated. -/
+private def Justified.lean (just : Justified) (facts : Array (FVarId × Name × ResolvedFact) := #[]) :
+    TacticM (Sum String String) := do
+  let some run := just.method? | do
+    let script? := if just.script.isEmpty then none else some ("; ".intercalate just.script.toList)
+    finalizeRecordedProof just.pf script?
+  let mut rename : List (Name × Name) := []
+  let mut stated : Array String := #[]
+  let mut avoid : Array Name := #[]
+  for (name, fact) in facts.map (·.2) do
+    let known? ← fact.pf.fvarId?.mapM (·.getUserName)
+    if let some known := known? then rename := (name, known) :: rename
+    else
+      let mut i := 1
+      while (← getLCtx).usesUserName (.mkSimple s!"h{i}") || avoid.contains (.mkSimple s!"h{i}") do
+        i := i + 1
+      let new := Name.mkSimple s!"h{i}"
+      avoid := avoid.push new
+      rename := (name, new) :: rename
+      stated := stated.push <| writeLean (← getEnv) `claim [("name", toString new),
+        ("type", ← ppExprOneLine fact.prop), ("proof", ← formatCleanProofTerm fact.pf)]
+  return .inr <| "; ".intercalate (stated ++ just.script ++ [← run.print rename]).toList
+
+/-- What a detail gives as the reason for a proof, and whether it is "the definition of" that. -/
+private def Justified.reason? (just : Justified) (cited : ResolvedReason) (exprs : Array Expr)
+    (claimType : Expr) : MetaM (Option (String × Bool)) := do
+  let env ← getEnv
+  let some run := just.method? | inferUsedReason? cited exprs claimType just.pf
+  let some (_, phrase, _) := cited.method? | return some (run.method.name, false)
+  let names := (cited.parts.filterMap fun
+    | .definition _ n => (findByDecl? env n).map (·.phrase, true)
+    | .theoremRef _ n => (findByDecl? env n).map (·.phrase, false)
+    | _ => none).push (phrase, false)
+  let words := names.mapIdx fun i (name, isDef) => if isDef && i > 0 then s!"the definition of {name}" else name
+  return some (" and ".intercalate words.toList, names[0]!.2)
+
+/-- Show what a proof used that the sentence does not say, as a detail of the step. -/
+private def recordUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedReason)
+    (claimType : Expr) (stateBefore : Tactic.SavedState) (lean : Sum String String) :
+    TacticM Unit := do
+  let (hypStrs, hypTys) ← usedPropStrings just.pf
+  let claimStr ← try ppExprOneLine claimType catch _ => pure ""
+  if claimStr.isEmpty then return
+  let reasonInfo? ← just.reason? cited (hypTys.push claimType) claimType
+  let isDef := (reasonInfo?.map (·.2)).getD true
+  let eng := formatDerivedDetailEnglish hypStrs claimStr (reasonInfo?.map (·.1)) true isDef
+  -- Say it without the reason if that is not a sentence, but never leave out a method.
+  let fb? := if just.method?.isSome then none else
+    reasonInfo?.map fun _ => formatDerivedDetailEnglish hypStrs claimStr none true true
+  let found ← match just.method?, lean with
+    | some _, .inr tactic => pure s!"by {tactic}"
+    | _, _ => try formatCleanProofTerm just.pf catch _ => pure "assumption"
+  recordValidatedEnglishDetail kind eng s!"have : {claimStr} := {found}" (some stateBefore) fb?
 
 /-- Synthesize a proof of `claimType` from `facts` and `reason`, enforcing `must_use` warnings,
 admitted-dependency tracking, validated detail recording, and derived Lean recording. -/
@@ -990,39 +1122,36 @@ def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason 
     for d in (← getLCtx).decls.toList.reverse.filterMap id do
       if !d.isImplementationDetail && (← isProp d.type) then
         ctxFacts := ctxFacts.push (mkFVar d.fvarId)
-    let (pf, recTac?, usedDefs) ← justifyGoal ctxFacts reason mvar.mvarId!
+    let just ← justifyGoal ctxFacts reason mvar.mvarId!
+    let pf := just.pf
     auditReason claimType reason pf
     recordAdmittedDependency pf
-    let (hypStrs, hypTys) ← usedPropStrings pf
-    let claimStr ← try ppExprOneLine claimType catch _ => pure ""
-    let pfStr ← try formatCleanProofTerm pf catch _ => pure "assumption"
-    let reasonInfo? ← inferUsedReason? reason (hypTys.push claimType) claimType pf
-    if !hypStrs.isEmpty && !claimStr.isEmpty then
-      let isDef := (reasonInfo?.map (·.2)).getD true
-      let eng := formatDerivedDetailEnglish hypStrs claimStr (reasonInfo?.map (·.1)) true isDef
-      let fb? := reasonInfo?.map fun _ => formatDerivedDetailEnglish hypStrs claimStr none true true
-      let leanStep := s!"have : {claimStr} := {pfStr}"
-      recordValidatedEnglishDetail .justification eng leanStep (some stateBefore) fb?
-    let recordedLean ← finalizeRecordedProof pf recTac?
-    return { pf := pf, usedFVars := exprFVarIds pf, usedDefs, recordedLean }
+    let recordedLean ← just.lean
+    let usesFacts := !(← usedPropStrings pf).1.isEmpty
+    if usesFacts || (just.method?.isSome && reason.method?.isNone) then
+      recordUnsaid .justification just reason claimType stateBefore recordedLean
+    return { pf := pf, usedFVars := exprFVarIds pf, usedDefs := just.defs, recordedLean }
   let wrappedType := facts.reverse.foldl (init := claimType) fun acc f =>
     mkForall `_distill_cite .default f.prop acc
   let outerMVar ← mkFreshExprSyntheticOpaqueMVar wrappedType
   let mut curGoal := outerMVar.mvarId!
   let mut freshIds : Array FVarId := #[]
+  let mut freshNames : Array Name := #[]
   for i in [:facts.size] do
-    let (fid, nextGoal) ← curGoal.intro (Name.mkSimple s!"_distill_cite_{i}")
+    let name := Name.mkSimple s!"_distill_cite_{i}"
+    let (fid, nextGoal) ← curGoal.intro name
     freshIds := freshIds.push fid
+    freshNames := freshNames.push name
     curGoal := nextGoal
   let freshExprs := freshIds.map mkFVar
-  let (pfInner, recTac?, usedDefs) ← do
+  let just ← do
     let saved ← saveState
     try
       justifyGoal freshExprs reason (← clearUncited curGoal freshIds)
     catch _ =>
       restoreState saved
       justifyGoal freshExprs reason curGoal
-  let usedInner := exprFVarIds pfInner
+  let usedInner := exprFVarIds just.pf
   for i in [:facts.size] do
     let f := facts[i]!
     let fid := freshIds[i]!
@@ -1034,6 +1163,8 @@ def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason 
       logWarningAt f.stx m!"cited fact '{factPp}' was not used to justify '{claimPp}'"
   let finalPf ← instantiateMVars (mkAppN (← instantiateMVars outerMVar) (facts.map (·.pf)))
   if finalPf.hasExprMVar || finalPf.hasSorry then throwError "proof step left unresolved goals"
+  let cited := (freshIds.zip (freshNames.zip facts)).filter (usedInner.contains ·.1)
+  let just := { just with pf := finalPf }
   auditReason claimType reason finalPf
   recordAdmittedDependency finalPf
   let citedFvs : FVarIdSet := facts.foldl (init := {}) fun acc f =>
@@ -1044,19 +1175,10 @@ def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason 
   for ld in usedDecls (← getLCtx) finalPf do
     if !ld.isImplementationDetail && !citedFvs.contains ld.fvarId then
       if ← isProp ld.type then hasUncitedHyp := true
-  if hasUncitedHyp then
-    let (hypStrs, hypTys) ← usedPropStrings finalPf
-    let claimStr ← try ppExprOneLine claimType catch _ => pure ""
-    let pfStr ← try formatCleanProofTerm finalPf catch _ => pure "assumption"
-    let reasonInfo? ← inferUsedReason? reason (hypTys.push claimType) claimType finalPf
-    if !hypStrs.isEmpty && !claimStr.isEmpty then
-      let isDef := (reasonInfo?.map (·.2)).getD true
-      let eng := formatDerivedDetailEnglish hypStrs claimStr (reasonInfo?.map (·.1)) true isDef
-      let fb? := reasonInfo?.map fun _ => formatDerivedDetailEnglish hypStrs claimStr none true true
-      let leanStep := s!"have : {claimStr} := {pfStr}"
-      recordValidatedEnglishDetail .justification eng leanStep (some stateBefore) fb?
-  let recordedLean ← finalizeRecordedProof finalPf recTac?
-  return { pf := finalPf, usedFVars := usedFinal, usedDefs, recordedLean }
+  let recordedLean ← just.lean cited
+  if hasUncitedHyp || (just.method?.isSome && reason.method?.isNone) then
+    recordUnsaid .justification just reason claimType stateBefore recordedLean
+  return { pf := finalPf, usedFVars := usedFinal, usedDefs := just.defs, recordedLean }
 
 /-- Resolve a cited fact in the current local context (direct match, conjunction/projection,
 or bounded closer). -/
@@ -1096,20 +1218,10 @@ def resolveCitedFact (stx : Syntax) : TacticM ResolvedFact := withMainContext do
   let s ← saveState
   try
     let m ← mkFreshExprSyntheticOpaqueMVar prop
-    let (pf, _, _) ← justifyGoal #[] .none m.mvarId!
-    let pf ← instantiateMVars pf
+    let just ← justifyGoal #[] .none m.mvarId!
+    let pf ← instantiateMVars just.pf
     if !pf.hasExprMVar && !pf.hasSorry then
-      let (hypStrs, hypTys) ← usedPropStrings pf
-      let propStr ← try ppExprOneLine prop catch _ => pure ""
-      let pfStr ← try formatCleanProofTerm pf catch _ => pure "assumption"
-      let reasonInfo? ← inferUsedReason? .none (hypTys.push prop) prop pf
-      if !propStr.isEmpty then
-        let isDef := (reasonInfo?.map (·.2)).getD true
-        let eng := formatDerivedDetailEnglish hypStrs propStr (reasonInfo?.map (·.1)) true isDef
-        let fb? := reasonInfo?.map fun _ =>
-          formatDerivedDetailEnglish hypStrs propStr none true true
-        let leanStep := s!"have : {propStr} := {pfStr}"
-        recordValidatedEnglishDetail .inferredFact eng leanStep (some stateBefore) fb?
+      recordUnsaid .inferredFact { just with pf } .none prop stateBefore (← just.lean)
       return { stx, prop, pf := pf, fvarIds := #[] }
     restoreState s
   catch _ => restoreState s

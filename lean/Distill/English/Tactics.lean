@@ -187,7 +187,7 @@ private partial def introLeadingAmbientBinders : TacticM Unit := do
   if let some nm := name? then
     let (_, g') ← g.intro nm
     replaceMainGoal [g']
-    recordLeanTactic s!"intro {nm}"
+    recordMove `intro [("names", toString nm)]
     introLeadingAmbientBinders
 
 private partial def introLeadingPropArrows : TacticM Unit := do
@@ -204,7 +204,7 @@ private partial def introLeadingPropArrows : TacticM Unit := do
     let hName ← g.withContext (mkPropHypName dom "h")
     let (_, g') ← g.intro hName
     replaceMainGoal [g']
-    recordLeanTactic s!"intro {hName}"
+    recordMove `intro [("names", toString hName)]
     introLeadingPropArrows
 
 def introLeadingBindersAndArrows : TacticM Unit := do
@@ -219,7 +219,7 @@ private def applyRegisteredExt (g : MVarId) : TacticM (Option (List MVarId)) := 
     try
       let subgoals ← g.apply (← mkConstWithFreshMVarLevels extName)
       recordSplitSubgoals subgoals
-      recordLeanTactic s!"apply {extName}"
+      recordMove `extensionality [("lemma", toString extName)]
       recordImplicitDetail .split "We apply extensionality." s!"apply {extName}"
       return some subgoals
     catch _ => restoreState s
@@ -244,7 +244,7 @@ def splitGoalExtOrIff : TacticM Unit := do
       | none => throwError "no registered extensionality lemma applies to '{← ppExpr tgtWhnf}'"
     else if tgtWhnf.isAppOfArity ``Iff 2 then
       let subgoals ← g.apply (← mkConstWithFreshMVarLevels ``Iff.intro)
-      recordLeanTactic "constructor"
+      recordMove `split
       recordImplicitDetail .split "Split biconditional into two directions." "constructor"
       replaceMainGoal subgoals
     else
@@ -321,10 +321,10 @@ def introMemCore (xId : Ident) (setTerm : TSyntax `term) : TacticM Unit := do
       let (_, g2) ← g1.intro hypName
       replaceMainGoal (g2 :: extraSubgoals)
       if didSplitIff then
-        recordLeanTactic s!"intro {xId.getId}"
-        recordLeanTactic "constructor"
-        recordLeanTactic s!"intro {hypName}"
-      else recordLeanTactic s!"intro {xId.getId} {hypName}"
+        recordMove `intro [("names", toString xId.getId)]
+        recordMove `split
+        recordMove `intro [("names", toString hypName)]
+      else recordMove `intro [("names", s!"{xId.getId} {hypName}")]
 
 private def findContextHypId? (expected : Expr) : MetaM (Option FVarId) := do
   for d in (← getLCtx).decls.toList.reverse.filterMap id do
@@ -381,7 +381,7 @@ private partial def assumeOneProp (item : Syntax) (expected : Expr) :
     replaceMainGoal [g']
     let key := (fv, ← ppExprOneLine expected)
     modifyGoalTracking fun gt => { gt with restatedFVars := gt.restatedFVars.insert key }
-    recordLeanTactic s!"intro {hypName}"
+    recordMove `intro [("names", toString hypName)]
     return some fv
   if expWhnf.isAppOfArity ``And 2 then
     let (lhs, rhs) := (expWhnf.appFn!.appArg!, expWhnf.appArg!)
@@ -397,22 +397,27 @@ private partial def assumeOneProp (item : Syntax) (expected : Expr) :
 
 /-! ## 5. Forward Claims & Post-Close Verification -/
 
+/-- Tactics to go after `by`, in braces if there are several. -/
+private def tacticBlock (tactics : String) : String :=
+  if tactics.contains ';' then s!"\{ {tactics} }" else tactics
+
 def applyOrAssertClaim (claimType : Expr) (res : JustificationResult) : TacticM Unit := do
   let g ← getMainGoal
   if ← isDefEq claimType (← g.getType) then
     g.assign res.pf
     replaceMainGoal []
     recordGoalClosed g
-    recordLeanTactic (match res.recordedLean with | .inl t => s!"exact {t}" | .inr tac => tac)
+    match res.recordedLean with
+    | .inl t => recordMove `exact [("proof", t)]
+    | .inr tac => recordLeanTactic tac
   else
     let hypName ← mkPropHypName claimType
     let tyStr ← ppExprOneLine claimType
     let g1 ← g.assert hypName claimType res.pf
     let (_, g2) ← g1.intro1P
     replaceMainGoal [g2]
-    recordLeanTactic (match res.recordedLean with
-      | .inl t => s!"have {hypName} : {tyStr} := {t}"
-      | .inr tac => s!"have {hypName} : {tyStr} := by \{ {tac} }")
+    let found := match res.recordedLean with | .inl t => t | .inr tac => s!"by {tacticBlock tac}"
+    recordMove `claim [("name", toString hypName), ("type", tyStr), ("proof", found)]
 
 private def verifyPostCloseRestatement (propStx : Syntax) (reason : ResolvedReason) :
     TacticM Unit := do
@@ -437,7 +442,7 @@ private def verifyPostCloseRestatement (propStx : Syntax) (reason : ResolvedReas
           if t1.isArrow then gU := (← g1.intro1).2 else gU := g1
         setGoals [gU]
         evalTactic (← `(tactic|
-          first | grind | assumption | rfl
+          first | assumption | rfl
                 | (left; assumption) | (right; assumption)
                 | (constructor <;> assumption)))
       let cur ← getMainGoal
@@ -469,7 +474,7 @@ def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
         let ok ← try
           replaceMainGoal [← dsimpGoalWithRegistry m.mvarId!]
           evalTactic (← `(tactic|
-            first | assumption | rfl | (constructor <;> assumption) | grind (splits := 0)))
+            first | assumption | rfl | (constructor <;> assumption)))
           pure true
         catch _ => pure false
         setGoals savedG; return ok
@@ -541,7 +546,9 @@ def inspectParens (parens : Array Syntax) (baseReason : ResolvedReason) :
   let mut extraFacts : Array Syntax := #[]
   let mut followUps : Array Syntax := #[]
   for p in parens do
-    if p.isOfKind ``dparenReason then
+    if p.isOfKind ``dparenSince then
+      extraFacts := extraFacts ++ extractFactList p[2]
+    else if p.isOfKind ``dparenReason then
       match ← resolveReasonOpt (Syntax.node .none `null #[p[1]]) with
       | .none => pure () | r => effReason := r
     else if p.isOfKind ``dparenWhich && p.getNumArgs >= 3 then
@@ -593,7 +600,7 @@ private def introduceObject (xId : Ident) (type? : Option Syntax) : TacticM Unit
         let domPp ← ppExpr targetWhnf.bindingDomain!
         throwError m!"expected type '{domPp}', got '{← ppExpr expectedTy}'"
     let (_, g') ← g.intro xId.getId
-    replaceMainGoal [g']; recordLeanTactic s!"intro {xId.getId}" 
+    replaceMainGoal [g']; recordMove `intro [("names", toString xId.getId)]
 
 private def introduceFact (propStx : Syntax) : TacticM Unit := do
   introLeadingAmbientBinders
@@ -613,7 +620,7 @@ private def introduceFact (propStx : Syntax) : TacticM Unit := do
       let hNm ← gNow.withContext (mkFreshHypName s!"h{xId.getId}")
       let subgoals ← gNow.cases fv #[{ explicit := true, varNames := [xId.getId, hNm] }]
       replaceMainGoal (subgoals.toList.map (·.mvarId))
-      recordLeanTactic s!"have ⟨{xId.getId}, {hNm}⟩ := {d.userName}"
+      recordMove `obtain [("names", s!"{xId.getId}, {hNm}"), ("proof", toString d.userName)]
       let msg := s!"Unpack existential witness {xId.getId} from assumption."
       recordImplicitDetail .unpack msg s!"have ⟨{xId.getId}, {hNm}⟩ := {d.userName}"
       return true
@@ -652,7 +659,7 @@ def elabReduce : ClauseElab := onMove fun ref move prefixReason => do
         if targetWhnf.isAppOfArity ``Eq 3 then applyRegisteredExt g
         else try
           let sgs ← g.apply (← mkConstWithFreshMVarLevels ``Iff.intro)
-          recordSplitSubgoals sgs; recordLeanTactic "constructor"; pure (some sgs)
+          recordSplitSubgoals sgs; recordMove `split; pure (some sgs)
         catch _ => pure none
       match sgs? with
       | some [g1, g2] =>
@@ -685,13 +692,12 @@ def elabReduce : ClauseElab := onMove fun ref move prefixReason => do
           let ngStr ← ppExprOneLine newGoalType
           let newGoal ← mkFreshExprSyntheticOpaqueMVar newGoalType
           g.assign (mkApp pf newGoal)
-          recordLeanTactic (match recProof with
-            | .inl t => s!"suffices {hName} : {ngStr} by exact ({t})"
-            | .inr tac => s!"suffices {hName} : {ngStr} by \{ {tac} }")
+          let tactic := match recProof with | .inl t => s!"exact ({t})" | .inr tac => tacticBlock tac
+          recordMove `reduce [("name", toString hName), ("type", ngStr), ("tactic", tactic)]
           pure newGoal.mvarId!
       if newGoalType.isAppOfArity ``And 2 then
         let sgs ← goalId.apply (← mkConstWithFreshMVarLevels ``And.intro)
-        recordSplitSubgoals sgs; replaceMainGoal sgs; recordLeanTactic "constructor"
+        recordSplitSubgoals sgs; replaceMainGoal sgs; recordMove `split
       else replaceMainGoal [goalId]
   followUps.forM elabClause
 
@@ -736,7 +742,7 @@ def elabSplit : ClauseElab := onMove fun c move _ => do
     if tgtWhnf.isAppOfArity ``Eq 3 || tgtWhnf.isAppOfArity ``Iff 2 then splitGoalExtOrIff
     else if tgtWhnf.isAppOfArity ``And 2 then
       replaceMainGoal (← g.apply (← mkConstWithFreshMVarLevels ``And.intro))
-      recordLeanTactic "constructor"
+      recordMove `split
     else throwError "cannot split goal '{← ppExpr tgtWhnf}'"
 
 @[distill_clause Move.apply]
@@ -969,6 +975,13 @@ private def elabSentBody (body : Syntax) : TacticM Unit := do
 private def startsWithAssumption (env : Environment) (body : Syntax) : Bool :=
   readMove? env (clauseOf env (mainClause body)) matches some (.introduce #[.fact _])
 
+/-- The part of a sentence that an error is about, or else the whole sentence. -/
+private def partOf (sentence part : Syntax) : Syntax :=
+  match sentence.getRange?, part.getRange? (canonicalOnly := true) with
+  | some whole, some range =>
+    if whole.start ≤ range.start && range.stop ≤ whole.stop then part else sentence
+  | _, _ => sentence
+
 private def elabSentWithRecovery (refStx body : Syntax) : TacticM Unit := do
   if ← syncGoalTrackingDecl then
     introLeadingAmbientBinders
@@ -978,9 +991,8 @@ private def elabSentWithRecovery (refStx body : Syntax) : TacticM Unit := do
   -- Each sentence has its own time limit, so a long proof is not cut off part way.
   try withCurrHeartbeats (withRef refStx (elabSentBody body))
   catch e =>
-    let msg := e.toMessageData
     restoreState saved
-    logStepErrorAt refStx msg
+    logStepErrorAt (partOf refStx e.getRef) e.toMessageData
     recoverAfterSentenceError body
 
 
