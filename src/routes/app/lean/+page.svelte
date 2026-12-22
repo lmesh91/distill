@@ -601,6 +601,8 @@ open Distill Distill.English
 					}))
 				),
 			isStructuredFromLean: () => hybrid.structuredFromLean,
+			/** Whether Lean's last answer is about the text as it is now. */
+			isCurrent: () => editor.inspectedVersion >= editor.docVersion,
 			getEnglishText: () => englishProj.text,
 			getLeanText: () => leanProj.text,
 			getStatus: () => leanStatus,

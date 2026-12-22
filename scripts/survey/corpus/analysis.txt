@@ -1,0 +1,97 @@
+topic analysis: A first course in analysis
+with (a b : ℕ → ℚ) (f : ℚ → ℚ) (S : Set ℚ) (L M x y ε : ℚ)
+
+claim ConvergesTo a L
+needs phrase
+- a converges to L.
+- The sequence a converges to L.
+- The limit of a is L.
+- a tends to L.
+
+claim ∀ ε, 0 < ε → ∃ N, ∀ n, N ≤ n → a n < ε
+needs quantifiers
+- For every ε > 0, there exists N such that for all n ≥ N, a n < ε.
+- For every ε > 0 there is a natural number N such that a n < ε whenever n ≥ N.
+- Given ε > 0, there exists N such that a n < ε for all n ≥ N.
+- For all ε > 0, there exists N such that if n ≥ N, then a n < ε.
+
+claim BoundedAbove S
+needs adjective
+- S is bounded above.
+- S has an upper bound.
+- The set S is bounded above.
+
+claim UpperBound S x
+needs phrase
+- x is an upper bound for S.
+- x is an upper bound of S.
+- S is bounded above by x.
+- Every element of S is at most x.
+
+claim Increasing f
+needs adjective
+- f is increasing.
+- f is an increasing function.
+- f(x) < f(y) whenever x < y.
+
+step ⊢ ∀ ε : ℚ, 0 < ε → ∃ N, ∀ n, N ≤ n → a n < ε
+with (a : ℕ → ℚ)
+leaves (ε : ℚ) (h : 0 < ε) ⊢ ∃ N, ∀ n, N ≤ n → a n < ε
+needs introduce
+- Let ε > 0.
+- Let ε > 0 be given.
+- Fix ε > 0.
+- Suppose ε > 0.
+- Let ε be a positive number.
+- Let ε be positive.
+
+step (h : ConvergesTo a L) (k : 0 < ε) ⊢ BoundedAbove S
+leaves (N : ℕ) (h' : ∀ n, N ≤ n → -ε < a n - L ∧ a n - L < ε) ⊢ BoundedAbove S
+needs obtain, definition
+- Since a converges to L, there exists N such that for all n ≥ N, -ε < a n - L and a n - L < ε.
+- Choose N such that -ε < a n - L and a n - L < ε for all n ≥ N.
+- By definition of convergence, there is an N such that -ε < a n - L < ε whenever n ≥ N.
+
+proof (S : Set ℚ) (x y : ℚ) (h : UpperBound S x) (k : x ≤ y) : UpperBound S y
+needs definition, arithmetic
+says
+  If x is an upper bound for S and x ≤ y, then y is an upper bound for S.
+by
+  Let s ∈ S.
+  Since x is an upper bound for S, s ≤ x.
+  Hence s ≤ y.
+
+proof (f g : ℚ → ℚ) (h : Increasing f) (k : Increasing g) : Increasing (g ∘ f)
+needs definition, adjective
+says
+  The composition of two increasing functions is increasing.
+by
+  Suppose that x < y.
+  Since f is increasing, f x < f y.
+  Since g is increasing, g (f x) < g (f y).
+
+proof (c : ℚ) : ConvergesTo (fun _ => c) c
+needs definition, witness, arithmetic
+says
+  A constant sequence converges to its value.
+by
+  Let ε > 0. Take N = 0.
+  For every n ≥ N, c - c = 0, and -ε < 0 < ε.
+
+proof (a b : ℕ → ℚ) (L M : ℚ) (h : ConvergesTo a L) (k : ConvergesTo b M) : ConvergesTo (fun n => a n + b n) (L + M)
+needs definition, obtain, witness, arithmetic
+says
+  If a converges to L and b converges to M, then a + b converges to L + M.
+by
+  Let ε > 0. Then ε / 2 > 0.
+  Since a converges to L, there exists N such that a n is within ε / 2 of L for all n ≥ N.
+  Since b converges to M, there exists K such that b n is within ε / 2 of M for all n ≥ K.
+  Let n ≥ max(N, K). Then a n + b n is within ε / 2 + ε / 2 = ε of L + M.
+
+proof (x : ℚ) (h : ∀ ε : ℚ, 0 < ε → x < ε) : x ≤ 0
+needs contradiction, arithmetic
+says
+  Let x be a rational number such that x < ε for every ε > 0. Then x ≤ 0.
+by
+  Suppose for contradiction that x > 0.
+  Applying the hypothesis with ε = x, we get x < x, a contradiction.

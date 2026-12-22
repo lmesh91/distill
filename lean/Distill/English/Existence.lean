@@ -48,21 +48,15 @@ where
     | .leaf type => type
     | .node _ left right => mkAnd (conjunction left) (conjunction right)
 
-/-- Run a tactic that was written as text, so that what is recorded is what happened. -/
-private def runWritten (ref : Syntax) (lean : String) : TacticM Unit := do
-  match Parser.runParserCategory (← getEnv) `tactic lean with
-  | .ok tactic => withEnableInfoTree false <| withoutRecover <| evalTactic tactic
-  | .error e => throwErrorAt ref e
-
 /-- The facts can now be read where they hold, which is what hovering over them needs. -/
 private def showFacts (facts : Array Syntax) : TacticM Unit := withMainContext do
   for fact in facts do discard <| Tactic.elabTermEnsuringType fact (mkSort .zero)
 
 /-- Take apart a proof of `u.statement`, which `h` is the only new hypothesis for. -/
-private def unpackProof (ref : Syntax) (u : Unpacking) (proof : Expr) : TacticM Unit := do
+private def unpackProof (ref : Syntax) (u : Unpacking) (pf : Expr) : TacticM Unit := do
   let g ← getMainGoal
   let name := `_distill_exists
-  let (_, g) ← (← g.assert name u.statement proof).intro1P
+  let (_, g) ← (← g.assert name u.statement pf).intro1P
   replaceMainGoal [g]
   runWritten ref s!"obtain {u.pattern} := {name}"
 
@@ -101,16 +95,17 @@ private def elabObtainWith (ref : Syntax) (move : Move Syntax SaidReason)
     if steps.isEmpty && reason matches .none then
       -- Usually the sentence takes apart something that is already known.
       let known ← if resolved.isEmpty then
-          return (← knownFacts).map fun d => (d.type, mkFVar d.fvarId)
+          pure ((← knownFacts).map fun d => (d.type, mkFVar d.fvarId))
         else pure (resolved.map fun f => (f.prop, f.pf))
-      for (type, proof) in known do
+      for (type, pf) in known do
         if let some u ← unpacking? type names facts then
-          let lean ← formatCleanProofTerm proof
-          unpackProof ref u proof
+          let lean ← formatCleanProofTerm pf
+          unpackProof ref u pf
           let isExplicit := (← instantiateMVars type).consumeMData == u.statement
-          recordAdmittedDependency proof
-          recordLeanTactic <| if isExplicit then s!"obtain {u.pattern} := {lean}"
-            else s!"have {u.pattern} : {← ppExprOneLine u.statement} := {lean}"
+          recordAdmittedDependency pf
+          let stated ← ppExprOneLine u.statement
+          let type := if isExplicit then "" else s!" : {stated}"
+          recordLeanTactic s!"obtain {u.pattern}{type} := {lean}"
           return ← finish
     if facts.isEmpty then
       throwErrorAt ref "nothing before this says that there is such an element"
@@ -118,15 +113,16 @@ private def elabObtainWith (ref : Syntax) (move : Move Syntax SaidReason)
     let conjunction ← facts.pop.foldrM (init := (⟨facts.back!⟩ : Term)) fun fact rest => `($(⟨fact⟩) ∧ $rest)
     let statement ← names.foldrM (init := conjunction) fun x body => `(∃ $(mkIdent x):ident, $body)
     let claim ← instantiateMVars (← Tactic.elabTermEnsuringType statement (mkSort .zero))
-    let (proof, evidence) ← { claim, facts := resolved, reason : Obligation }.prove ref steps
+    let needed : Obligation := { claim, facts := resolved, reason }
+    let (pf, evidence) ← needed.prove ref steps
     let some u ← unpacking? claim names facts | throwErrorAt ref "this does not say what to choose"
-    unpackProof ref u proof
-    if proof.hasSorry then
+    unpackProof ref u pf
+    if pf.hasSorry then
       let step := (← getGoalTracking).currentStepIdx
       for d in ← withMainContext getLCtx do
         if !before.contains d.fvarId then
           modifyGoalTracking fun gt => { gt with admittedFVars := gt.admittedFVars.insert d.fvarId step }
-    recordWithEvidence s!"obtain {u.pattern} : {← ppExprOneLine claim}" evidence
+    needed.record s!"obtain {u.pattern} : {← ppExprOneLine claim}" evidence
     finish
 
 @[distill_clause Move.obtain]
@@ -154,8 +150,8 @@ private def takeValue (x value : Syntax) : TacticM Unit := withMainContext do
   let type := target.appFn!.appArg!
   let v ← instantiateMVars (← Tactic.elabTermEnsuringType value type)
   let lean ← ppExprOneLine v
-  let isNew := !v.isFVar || (← v.fvarId!.getUserName) != name
-  let (v, g) ← if isNew then
+  let isSame ← if v.isFVar then pure ((← v.fvarId!.getUserName) == name) else pure false
+  let (v, g) ← if !isSame then
       let (fvar, g) ← (← g.define name type v).intro1P
       recordLeanTactic s!"let {name} : {← ppExprOneLine type} := {lean}"
       pure (mkFVar fvar, g)
@@ -174,8 +170,8 @@ private def elabWitnessWith (ref : Syntax) (move : Move Syntax SaidReason) (step
   let g ← getMainGoal
   g.withContext do
     if steps.isEmpty then
-      let (proof, evidence) ← { claim := ← g.getType : Obligation }.prove ref steps
-      g.assign proof
+      let (pf, evidence) ← { claim := ← g.getType : Obligation }.prove ref steps
+      g.assign pf
       replaceMainGoal []
       recordGoalClosed g
       recordLeanTactic <| match evidence with

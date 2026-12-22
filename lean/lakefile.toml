@@ -33,3 +33,15 @@ name = "benchmark"
 root = "benchmark"
 srcDir = "../scripts/informalization"
 supportInterpreter = true
+
+# `lake exe survey`: how much of Lean's library is explained, and how much ordinary English is read
+[[lean_lib]]
+name = "Survey"
+globs = ["Survey.+"]
+srcDir = "../scripts/survey"
+
+[[lean_exe]]
+name = "survey"
+root = "Survey"
+srcDir = "../scripts/survey"
+supportInterpreter = true

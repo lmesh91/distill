@@ -32,6 +32,7 @@ declare_syntax_cat distill_fact_list (behavior := both)
 declare_syntax_cat distill_prop (behavior := both)
 declare_syntax_cat distill_reason
 declare_syntax_cat distill_stmt_line
+declare_syntax_cat distill_claim_line
 declare_syntax_cat distill_notation_clause (behavior := both)
 declare_syntax_cat distill_def_body
 declare_syntax_cat distill_field_decl
@@ -415,16 +416,16 @@ scoped syntax (name := dflSingle) (priority := low) distillTerm (" holds")? : di
 
 -- Propositions
 scoped syntax (name := dpIf)
-  "if " distill_prop ((", " ("then ")?) <|> "then ") distill_prop : distill_prop
+  ("if " <|> &"If ") distill_prop ((", " ("then ")?) <|> "then ") distill_prop : distill_prop
 scoped syntax (name := dpForEveryTyped) (priority := high)
-  "for " atomic((&"every " <|> &"all " <|> &"any ") (&"two " <|> &"three ")?
-    ident distill_var_list ", ")
+  ("for " <|> &"For ") atomic((&"every " <|> &"all " <|> &"any ") (&"two " <|> &"three ")?
+    distill_phrase_word distill_var_list ", ")
   distill_prop : distill_prop
 scoped syntax (name := dpForEvery) (priority := high)
-  "for " atomic((&"every " <|> &"all " <|> &"any ") distill_var_list ", ")
+  ("for " <|> &"For ") atomic((&"every " <|> &"all " <|> &"any ") distill_var_list ", ")
   distill_prop : distill_prop
 scoped syntax (name := dpExists)
-  atomic(&"there " "exists ") (&"an " <|> &"some " <|> &"a ")? (&"element ")? ident
+  atomic((&"there " <|> &"There ") "exists ") (&"an " <|> &"some " <|> &"a ")? (&"element ")? ident
   &"such " &"that " distill_prop : distill_prop
 scoped syntax (name := dpImplies) atomic(distillTerm " implies ") distill_prop : distill_prop
 scoped syntax (name := dpWhenever) atomic(distillTerm " whenever ") distill_prop : distill_prop
@@ -443,11 +444,11 @@ scoped syntax (name := dpBelongs)
 scoped syntax (name := dpNotBelongs)
   atomic(term:max &" does " &"not " &"belong " "to ") term : distill_prop
 scoped syntax (name := dpExistsIn)
-  atomic(&"there " "exists ") (&"an " <|> &"some " <|> &"a ")? (&"element ")?
+  atomic((&"there " <|> &"There ") "exists ") (&"an " <|> &"some " <|> &"a ")? (&"element ")?
   ident (" ∈ " <|> " in ") term
   (&" such " &"that " distill_prop)? : distill_prop
 scoped syntax (name := dpExistsBelongs)
-  atomic(&"there " "exists ") (&"an " <|> &"some " <|> &"a ")?
+  atomic((&"there " <|> &"There ") "exists ") (&"an " <|> &"some " <|> &"a ")?
   &"element " &"belonging " "to " term : distill_prop
 scoped syntax (name := dpAndChain)
   atomic(distillTerm ", " distillTerm ", " "and ") distill_prop : distill_prop
@@ -756,6 +757,28 @@ private def tryParseEnglishSentences (c : ParserContext) (s : ParserState)
     cur := skipWsAndComments input dotEnd unitEnd
   return some out
 
+/-- Parse `[start, colon)` as one sentence that is written with a ":" instead of a "." because its
+steps follow (`We show that P:`). `next` is where they start. -/
+private def tryParseColonHeader (c : ParserContext) (s : ParserState)
+    (start colon next : String.Pos.Raw) : Option Syntax :=
+  if h : colon ≤ c.endPos then
+    let input := c.inputString
+    let cB := c.setEndPos colon (Nat.le_trans h c.endPos_valid)
+    let s0 := { s with pos := start, stxStack := SyntaxStack.empty, errorMsg := none }
+    let s1 := (categoryParser `distill_sent_body 0).fn cB s0
+    if !s1.hasError && reachedEndOfSlice input s1.pos colon && s1.stxStack.size == 1 then
+      let colonEnd := String.Pos.Raw.next input colon
+      let trail := Substring.Raw.mk input colonEnd next
+      let atom := Syntax.atom (.original "".toRawSubstring colon trail colonEnd) ":"
+      some (Syntax.node .none ``dsSentence #[s1.stxStack.back, atom])
+    else none
+  else none
+
+/-- Whether a unit is one sentence that goes on after the ":" at the end of its first line, as in
+`Observe that P : let x ∈ X; then Q.` It then goes on in lower case, unlike the steps of a proof. -/
+private def isOneSentence (units : Array Syntax) (input : String) (next : String.Pos.Raw) : Bool :=
+  units.size == 1 && units[0]!.isOfKind ``dtSentence && (String.Pos.Raw.get input next).isLower
+
 /-- Build a `Lean.Parser.Tactic.tacticSeq` node from an array of tactic/proof-step syntax nodes. -/
 private def mkTacticSeqNode (tacs : Array Syntax) : Syntax := Id.run do
   let mut sepArgs : Array Syntax := #[]
@@ -829,7 +852,24 @@ private partial def frameProofUnits (c : ParserContext) (s : ParserState)
       continue
     | none => pure ()
     -- 4. Try Distill's English sentence parser on the bounded slice `[cur, unitEnd]`
-    match tryParseEnglishSentences c s cur unitEnd with
+    let sentences? := tryParseEnglishSentences c s cur unitEnd
+    -- A line that ends with ":" opens a section with the steps that are indented under it.
+    let lineEnd := (scanLine input cur unitEnd 0 false).1
+    let line := stripTrailingLineComment (String.Pos.Raw.extract input cur lineEnd)
+    if line.endsWith ":" && !hitInlineStop then
+      let colon := String.Pos.Raw.mk (cur.byteIdx + line.utf8ByteSize - 1)
+      let next := skipWsAndComments input lineEnd endPos
+      if !(sentences?.any (isOneSentence · input next)) then
+        if let some header := tryParseColonHeader c s cur colon next then
+          let nextCol := (c.fileMap.toPosition next).column
+          let (steps, afterSteps) :=
+            if next < endPos && nextCol > unitCol then frameProofUnits c s next nextCol false
+            else (#[], next)
+          let steps := if steps.isEmpty then #[] else #[Syntax.node .none `null steps]
+          tacs := tacs.push (Syntax.node .none ``dtSentence (#[header] ++ steps))
+          cur := afterSteps
+          continue
+    match sentences? with
     | some engTacs =>
       -- If a `.`-terminated English sentence is followed by more-indented lines, group them
       -- as child tactics so any `@[distill_indented_section]` construct can handle them.
@@ -931,6 +971,8 @@ scoped syntax (name := dsSuppose)
   ("Suppose " <|> "Assume ") (&"that ")? distill_fact_list distillPeriod : distill_stmt_line
 scoped syntax (name := dsThen)
   "Then " distill_prop distillPeriod : distill_stmt_line
+/-- What a theorem says, without "Then": `1 + 1 = 2.` A definition cannot have such a line. -/
+scoped syntax (name := dsClaim) distill_prop distillPeriod : distill_claim_line
 
 scoped syntax (name := dncInfix)
   "notation " str (" with " &"precedence " num)? (" in " &"LaTeX " str)?
@@ -954,11 +996,14 @@ scoped syntax (name := dcdCtor)
   "| " ident bracketedBinder* (" : " term)? distill_notation_clause* : distill_ctor_decl
 
 scoped syntax (name := distillTheoremCmd)
-  "distill " "theorem " englishTitleWord+ distill_stmt_line+ "proof" distillProofBlock : command
+  "distill " "theorem " englishTitleWord+
+  (distill_stmt_line <|> distill_claim_line)+ "proof" distillProofBlock : command
 scoped syntax (name := distillLemmaCmd)
-  "distill " "lemma " englishTitleWord+ distill_stmt_line+ "proof" distillProofBlock : command
+  "distill " "lemma " englishTitleWord+
+  (distill_stmt_line <|> distill_claim_line)+ "proof" distillProofBlock : command
 scoped syntax (name := distillExampleCmd)
-  "distill " "example" distill_stmt_line+ "proof" distillProofBlock : command
+  "distill " "example"
+  (distill_stmt_line <|> distill_claim_line)+ "proof" distillProofBlock : command
 
 scoped syntax (name := distillDefCmd)
   "distill " "def " distill_title_word+ bracketedBinder* distill_stmt_line*

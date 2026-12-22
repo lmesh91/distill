@@ -1,0 +1,69 @@
+topic algebra: A first course in group theory
+with {G : Type} [Group G] (H K : Set G) (a b c e : G)
+
+claim Abelian G
+needs adjective
+- G is abelian.
+- G is an abelian group.
+- The group G is abelian.
+- a * b = b * a for all a, b ∈ G.
+
+claim Subgroup H
+needs noun phrase
+- H is a subgroup of G.
+- H is a subgroup.
+
+step ⊢ a⁻¹ * (a * b) = b
+leaves nothing
+needs rewrite
+- We have a⁻¹ * (a * b) = (a⁻¹ * a) * b = 1 * b = b.
+- By associativity, a⁻¹ * (a * b) = (a⁻¹ * a) * b = b.
+- This follows from associativity.
+
+step (h : a * b = a * c) ⊢ b = c
+leaves (h' : a⁻¹ * (a * b) = a⁻¹ * (a * c)) ⊢ b = c
+needs rewrite
+- Multiplying both sides on the left by a⁻¹ gives a⁻¹ * (a * b) = a⁻¹ * (a * c).
+- Then a⁻¹ * (a * b) = a⁻¹ * (a * c).
+- Multiply both sides by a⁻¹ on the left.
+
+step (h : Subgroup H) (k : a ∈ H) (l : b ∈ H) ⊢ a * b ∈ H
+leaves nothing
+needs noun phrase, definition
+- Since H is a subgroup, a * b ∈ H.
+- Hence a * b ∈ H, because H is closed under multiplication.
+- Because H is a subgroup and a, b ∈ H, we have a * b ∈ H.
+
+proof {G : Type} [Group G] (a b c : G) (h : a * b = a * c) : b = c
+needs rewrite
+says
+  Let G be a group and let a, b, c ∈ G. If a * b = a * c, then b = c.
+by
+  Multiplying both sides on the left by a⁻¹ gives a⁻¹ * (a * b) = a⁻¹ * (a * c).
+  By associativity, (a⁻¹ * a) * b = (a⁻¹ * a) * c.
+  So 1 * b = 1 * c, and therefore b = c.
+
+proof {G : Type} [Group G] (e : G) (h : ∀ a : G, e * a = a) : e = 1
+needs rewrite
+says
+  Let G be a group, and let e be an element of G such that e * a = a for every a in G. Then e = 1.
+by
+  We have e = e * 1 = 1.
+
+proof {G : Type} [Group G] (H K : Set G) (h : Subgroup H) (k : Subgroup K) : Subgroup (H ∩ K)
+needs noun phrase, definition
+says
+  The intersection of two subgroups H and K of G is a subgroup of G.
+by
+  Since 1 ∈ H and 1 ∈ K, 1 ∈ H ∩ K.
+  Let a and b be elements of H ∩ K. Then a * b ∈ H and a * b ∈ K, so a * b ∈ H ∩ K.
+  Finally, if a ∈ H ∩ K, then a⁻¹ ∈ H and a⁻¹ ∈ K, so a⁻¹ ∈ H ∩ K.
+
+proof {G : Type} [Group G] (h : ∀ a : G, a * a = 1) : Abelian G
+needs definition, rewrite
+says
+  Let G be a group in which a * a = 1 for every a. Then G is abelian.
+by
+  Let a and b be elements of G.
+  Since a * a = 1, a is its own inverse. The same holds for b and for a * b.
+  Hence a * b = (a * b)⁻¹ = b⁻¹ * a⁻¹ = b * a.

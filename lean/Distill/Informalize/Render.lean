@@ -27,8 +27,6 @@ private def variablePhrase (name type : String) : Phrase :=
   }
   { text := #[.atom info #[.math name]], source := name }
 
-private def math (s : String) : Phrase := { text := #[.math s], source := s }
-
 /-- Format a sequence of telescope `FVar`s into merged Lean binder groups (e.g. `{A B C : Set α}`).
 When `omitAutoTypes := true`, implicit universe/type variables that Lean auto-binds are omitted
 if they appear in a later binder or the body. -/
@@ -38,7 +36,7 @@ private def formatFVarBinders (fvars : Array Expr) (respectImplicit : Bool := tr
   let mut types : Array Expr := #[]
   for fv in fvars do
     types := types.push (← instantiateMVars (← fv.fvarId!.getDecl).type)
-  let mut groups : Array (Bool × String × Array String) := #[]
+  let mut groups : Array (BinderInfo × String × Array String) := #[]
   for i in [:fvars.size] do
     let fv := fvars[i]!
     let ld ← fv.fvarId!.getDecl
@@ -52,18 +50,21 @@ private def formatFVarBinders (fvars : Array Expr) (respectImplicit : Bool := tr
         (types.extract (i + 1) types.size).any (·.containsFVar fv.fvarId!)
       if usedLater then continue
     let tyStr ← ppExprClean ty
-    let isImpl := respectImplicit && ld.binderInfo.isImplicit
+    let info := if respectImplicit then ld.binderInfo else .default
     match groups.back? with
-    | some (prevImpl, prevTy, prevNms) =>
-      if prevImpl == isImpl && prevTy == tyStr then
-        groups := groups.set! (groups.size - 1) (prevImpl, prevTy, prevNms.push nm)
+    | some (prevInfo, prevTy, prevNms) =>
+      if prevInfo == info && prevTy == tyStr && !info.isInstImplicit then
+        groups := groups.set! (groups.size - 1) (prevInfo, prevTy, prevNms.push nm)
       else
-        groups := groups.push (isImpl, tyStr, #[nm])
+        groups := groups.push (info, tyStr, #[nm])
     | none =>
-      groups := groups.push (isImpl, tyStr, #[nm])
-  let bs := groups.map fun (isImpl, tyStr, nms) =>
+      groups := groups.push (info, tyStr, #[nm])
+  let bs := groups.map fun (info, tyStr, nms) =>
     let nmStr := String.intercalate " " nms.toList
-    if isImpl then s!"\{{nmStr} : {tyStr}}" else s!"({nmStr} : {tyStr})"
+    match info with
+    | .instImplicit => s!"[{nmStr} : {tyStr}]"
+    | .default => s!"({nmStr} : {tyStr})"
+    | _ => s!"\{{nmStr} : {tyStr}}"
   return if bs.isEmpty then "" else " " ++ String.intercalate " " bs.toList
 
 private def pluralize (phrase : String) : String :=
@@ -109,7 +110,11 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
       let nm := toString ld.userName.eraseMacroScopes
       let ty ← instantiateMVars ld.type
       if ty.isSort && !ty.isProp then
-        continue
+        -- Lean works out a type from the objects of that type. If there are none, say it.
+        let isSeen ← objects.anyM fun d =>
+          return d.type.containsFVar fv.fvarId! && (← isClass? d.type).isNone
+        if isSeen then continue
+        otherGroups := otherGroups.push (← ppExprClean ty, #[nm])
       else if (← isProp ty) && !body.containsFVar fv.fvarId! then
         hyps := hyps.push (← Formula.of ty)
       else
@@ -128,7 +133,6 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
             else match otherGroups.findIdx? (·.1 == tyStr) with
               | some i => let (t0, vs) := otherGroups[i]!; otherGroups.set! i (t0, vs.push nm)
               | none => otherGroups.push (tyStr, #[nm])
-    let bodyStr ← ppExprClean body
     let mut sentences : Array Phrase := #[]
     for (dn, ph, vs) in namedGroups do
       let noun ←
@@ -142,11 +146,13 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
          ("noun", ← definitionPhrase dn noun)]
     for (type, vs) in otherGroups do
       sentences := sentences.push <| say "Let {xs} : {type}."
-        [("xs", listPhrases (vs.toList.map (variablePhrase · type))), ("type", math type)]
+        [("xs", listPhrases (vs.toList.map (variablePhrase · type))), ("type", mathPhrase type)]
     if !hyps.isEmpty then
       let facts ← hyps.toList.mapM (·.asFact)
       sentences := sentences.push <| say "Suppose that {facts}." [("facts", listPhrases facts)]
-    sentences := sentences.push <| say "Then {claim}." [("claim", math bodyStr)]
+    -- "Then" follows on from something. A claim by itself is stated by itself.
+    let claim := say "{claim}." [("claim", mathPhrase (← ppClaim body))]
+    sentences := sentences.push (if sentences.isEmpty then claim else "Then " ++ claim)
     let ui := (joinSentences sentences.toList).text
     let rawTitle := match declName with | .str _ s => s | _ => declName.toString
     let title := (findByDecl? env declName).map (·.phrase) |>.getD (rawTitle.replace "_" " ")
@@ -162,7 +168,7 @@ def renderLeanHeader (declName : Name) (declType : Expr) (title? : Option String
   let localName := declName.replacePrefix currNs .anonymous
   forallBoundedTelescope declType (some (← countExplicitBindersM declType)) fun fvars body => do
     let bStr ← formatFVarBinders fvars true (some body) true
-    let bodyStr ← ppExprClean body
+    let bodyStr ← ppClaim body
     if role == "example" then return s!"example{bStr} : {bodyStr} := by"
     let attr := title?.map (s!"@[distill_name {·}]\n") |>.getD ""
     return s!"{attr}theorem {localName}{bStr} : {bodyStr} := by"
@@ -308,10 +314,10 @@ private def splitReplaceAtom (seg pat : String) (atom : RichText) : Option RichT
   | hd :: tl =>
     some (tl.foldl (init := #[.text hd]) fun acc t => acc ++ atom ++ #[.text t])
 
-/-- Enrich an English-authored proof sentence with hoverable `AtomInfo` nodes for referenced
+/-- Enrich the words of an English-authored proof sentence with hoverable `AtomInfo` nodes for referenced
 definitions (`definition of ...`), theorems (`by ...`), local claims (`this lemma`), and
 extensionality tactics. -/
-private def renderEnglishStepRichText (raw : String) (used : Array Name) : MetaM RichText := do
+private def renderEnglishStepRichText (text : RichText) (used : Array Name) : MetaM RichText := do
   let env ← getEnv
   -- Of several things with the same name, the one that the step used.
   let meaningOf (phrase : String) : Option NameEntry :=
@@ -367,22 +373,23 @@ private def renderEnglishStepRichText (raw : String) (used : Array Name) : MetaM
       return acc
     | _ => return #[.text seg]
   let marker := "definition of "
-  match raw.splitOn marker with
-  | [_] | [] => enrichPlain raw
-  | hd :: tl =>
-    let mut out ← enrichPlain hd
-    for seg in tl do
-      let cs := seg.toList
-      let pChars := cs.takeWhile (!stops.contains ·)
-      let phrase := (String.ofList pChars).trimAscii.toString
-      let rest := String.ofList (cs.drop pChars.length)
-      let atomRt ←
-        match meaningOf phrase with
-        | some e => (·.text) <$> definitionPhrase e.declName (marker ++ phrase)
-        | none => pure #[.text (marker ++ phrase)]
-      out := out ++ atomRt
-      if !rest.isEmpty then out := out ++ (← enrichPlain rest)
-    return out
+  RichText.mapWords text fun raw => do
+    match raw.splitOn marker with
+    | [_] | [] => enrichPlain raw
+    | hd :: tl =>
+      let mut out ← enrichPlain hd
+      for seg in tl do
+        let cs := seg.toList
+        let pChars := cs.takeWhile (!stops.contains ·)
+        let phrase := (String.ofList pChars).trimAscii.toString
+        let rest := String.ofList (cs.drop pChars.length)
+        let atomRt ←
+          match meaningOf phrase with
+          | some e => (·.text) <$> definitionPhrase e.declName (marker ++ phrase)
+          | none => pure #[.text (marker ++ phrase)]
+        out := out ++ atomRt
+        if !rest.isEmpty then out := out ++ (← enrichPlain rest)
+      return out
 
 /-- Attach persistent IDs, spans, anchor hashes, and hoverable `RichText` to generated child
 steps recorded during elaboration of a parent step, nesting depth-1 children under their
@@ -400,7 +407,7 @@ private def enrichGeneratedChildren (parentId : String) (span : RpcSpan)
         (st.goalsBefore.head?.bind fun g => st.mctxBefore.findDecl? g).map (·.lctx) |>.getD {}
       try ({ st.ctx with mctx := st.mctxBefore }).runMetaM lctxB do
         raws.mapIdxM fun i (g : InteractiveStep) =>
-          return enrichOne g i (← renderEnglishStepRichText (g.englishSource?.getD "") st.usedConstants)
+          return enrichOne g i (← renderEnglishStepRichText g.text st.usedConstants)
       catch _ => pure fallback
     | none => pure fallback
   let mut roots : Array InteractiveStep := #[]
@@ -502,7 +509,8 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
           if step.recordedLeanTactics.isEmpty then none
           else some (String.intercalate "\n" step.recordedLeanTactics.toList)
         let ui ←
-          try ciB.runMetaM lctxB (renderEnglishStepRichText raw step.usedConstants) catch _ => pure #[.text raw]
+          try ciB.runMetaM lctxB (renderEnglishStepRichText step.written step.usedConstants)
+          catch _ => pure step.written
         let k : StepKind :=
           if !renderedChildren.isEmpty then .goal
           else if step.goalsAfter.isEmpty then .close
@@ -511,8 +519,9 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
           else .step
         pure (ui, leanEq?, k)
       | none => pure (#[.text raw], none, .step)
-    return mkStep kind { text := uiText, source := raw } leanEq? (sourceMode := .english)
+    let step := mkStep kind { text := uiText, source := raw } leanEq? (sourceMode := .english)
       (originRelation := "1:1") (nodeIds := #[pstep.idx]) (tactic := raw)
+    return { step with leanFrame? := pstep.primaryStep?.bind (·.leanFrame?) }
   | .branch goal? =>
     let goal : Phrase ← ctx.runMetaM {} do goal?.elim (pure {}) (·.phrase)
     if goal.source.isEmpty then
@@ -539,7 +548,8 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     | .split .. | .cases .. => return mkStep .split phrase
     | .case .. => return mkStep .branch phrase (originRelation := "1:N") (nodeIds := #[pstep.idx])
     | .reduce .. => return mkStep .unfold phrase (children := #[])
-    | .apply .. => return mkStep .«have» phrase
+    | .apply .. | .obtain .. => return mkStep .«have» phrase
+    | .witness _ _ works => return mkStep (if works then .close else .unfold) phrase
     | .done => return mkStep .close phrase (children := #[])
     | .claim claims _ _ _ closes =>
       if closes then
@@ -571,7 +581,7 @@ private def renderEnglishVarGroup
   let env ← getEnv
   let ty ← instantiateMVars ty
   let s := names.size == 1
-  let varsMath := (listPhrases (names.toList.map math)).text
+  let varsMath := (listPhrases (names.toList.map mathPhrase)).text
   let builtIn? : Option (String × String) :=
     if ty.isProp then some (" is a proposition", " are propositions")
     else if ty.isConstOf ``Nat then some (" is a natural number", " are natural numbers")

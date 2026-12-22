@@ -22,6 +22,8 @@ open Lean Meta Elab Tactic Distill.Core
 /-- Something that a step needs. -/
 structure Obligation where
   claim : Expr
+  /-- What can be used for it, besides what is known already: names and statements. -/
+  given : Array (Name × Expr) := #[]
   /-- What the writer said about why it holds. -/
   facts : Array ResolvedFact := #[]
   reason : ResolvedReason := .none
@@ -38,76 +40,108 @@ inductive Evidence where
   /-- Not at all. -/
   | missing
 
-/-- Run a solver on a goal of its own, or undo everything it did. -/
+/-- The claim together with what is given for it. -/
+def Obligation.statement (o : Obligation) : Expr :=
+  o.given.foldr (init := o.claim) fun (name, type) rest => mkForall name .default type rest
+
+/-- The tactic that introduces what is given, if anything is. -/
+def Obligation.introduction (o : Obligation) : Array String :=
+  if o.given.isEmpty then #[] else #[s!"intro {" ".intercalate (o.given.toList.map (toString ·.1))}"]
+
+/-- Run `x` on a goal of its own that says `claim`. Returns its proof. -/
+private def onOwnGoal (claim : Expr) (x : TacticM α) : TacticM (Expr × α) := do
+  let goals ← getGoals
+  let goal ← mkFreshExprSyntheticOpaqueMVar claim
+  setGoals [goal.mvarId!]
+  let a ← x
+  if !(← getGoals).isEmpty then throwError "the proof does not finish"
+  setGoals goals
+  return (← instantiateMVars goal, a)
+
+/-- Run a solver, or undo everything that it did. -/
 private def solve? (claim : Expr) (solver : TacticM String) : TacticM (Option (Expr × String)) := do
   let saved ← saveState
-  let goals ← getGoals
   try
-    let goal ← mkFreshExprSyntheticOpaqueMVar claim
-    setGoals [goal.mvarId!]
-    let lean ← Elab.withEnableInfoTree false <| Term.withoutErrToSorry <| withoutRecover solver
-    let proof ← instantiateMVars goal
-    if !(← getGoals).isEmpty || proof.hasExprMVar || proof.hasSorry then
-      restoreState saved
-      return none
-    setGoals goals
-    return some (proof, lean)
+    let (pf, lean) ← onOwnGoal claim <|
+      Elab.withEnableInfoTree false <| Term.withoutErrToSorry <| withoutRecover solver
+    if pf.hasExprMVar || pf.hasSorry then throwError "the proof does not finish"
+    return some (pf, lean)
   catch _ =>
     restoreState saved
     return none
 
+/-- What the writer still has to show. -/
+private def Obligation.ask (o : Obligation) : MetaM MessageData := do
+  let say (e : Expr) := return (← (← Formula.of e).phrase).source
+  let given ← o.given.toList.mapM fun (_, type) => say type
+  let given := if given.isEmpty then "" else s!", given that {" and that ".intercalate given}"
+  let needed ← if o.claim.isConstOf ``False then pure "two facts that contradict each other"
+    else pure s!"a proof that {← say o.claim}"
+  return m!"This step needs {needed}{given}. Show this in indented steps under the sentence."
+
 /-- Prove an obligation: with the `steps` under the sentence `ref` if there are any, and otherwise
-without help. Whatever happens, the step goes on with a proof, so that the rest is still checked. -/
+without help. Whatever happens, the step goes on with a proof of `o.statement`, so that the rest is
+still checked. -/
 def Obligation.prove (o : Obligation) (ref : Syntax) (steps : Array Syntax) :
     TacticM (Expr × Evidence) := withMainContext do
-  if !steps.isEmpty then
-    let goals ← getGoals
-    let goal ← mkFreshExprSyntheticOpaqueMVar o.claim
-    setGoals [goal.mvarId!]
-    let _ ← runBlockOrAdmit ref "This section does not finish" steps
-    let proof ← instantiateMVars goal
-    setGoals goals
-    auditReason o.claim o.reason proof
-    return (proof, .steps)
-  let saved ← saveState
-  try
-    let found ← proveClaimWithAudit o.claim o.facts o.reason
-    return (found.pf, match found.recordedLean with | .inl t => .term t | .inr t => .tactic t)
-  catch _ => restoreState saved
-  let claim ← formatPropEnglish o.claim
-  if let some solver := o.solver? then
-    if let some (proof, lean) ← solve? o.claim solver then
-      recordImplicitDetail .justification s!"We have that {claim}." lean
-      return (proof, .tactic lean)
-  logWarningAt ref
-    m!"This step needs a proof that {claim}. Give it in indented steps under this sentence."
-  return (← mkSorry o.claim true, .missing)
+  let (pf, evidence) ← onOwnGoal o.statement do
+    let (given, g) ← (← getMainGoal).introNP o.given.size
+    setGoals [g]
+    given.forM recordLocalLemma
+    g.withContext (meet g)
+  return (pf, evidence)
+where
+  meet (g : MVarId) : TacticM Evidence := do
+    let finish (pf : Expr) (evidence : Evidence) := do
+      g.assign pf
+      setGoals []
+      return evidence
+    if !steps.isEmpty then
+      let _ ← runBlockOrAdmit ref "This section does not finish" steps
+      auditReason o.claim o.reason (← instantiateMVars (mkMVar g))
+      return .steps
+    let saved ← saveState
+    try
+      let found ← proveClaimWithAudit o.claim o.facts o.reason
+      return ← finish found.pf <| match found.recordedLean with
+        | .inl lean => .term lean
+        | .inr lean => .tactic lean
+    catch _ => restoreState saved
+    if let some solver := o.solver? then
+      if let some (pf, lean) ← solve? o.claim solver then
+        let said ← (← Formula.of o.claim).phrase
+        recordImplicitDetail .justification (say "We have that {claim}." [("claim", said)]) lean
+        return ← finish pf (.tactic lean)
+    logWarningAt ref (← o.ask)
+    finish (← mkSorry o.claim true) .missing
 
-/-- Record a Lean tactic such as `have h : P` or `obtain ⟨x, hx⟩ : ∃ x, P x` with its proof. -/
-def recordWithEvidence (statement : String) : Evidence → TacticM Unit
-  | .term lean => recordLeanTactic s!"{statement} := {lean}"
-  | .tactic lean => recordLeanTactic s!"{statement} := by {lean}"
-  | .missing => recordLeanTactic s!"{statement} := by sorry"
-  | .steps => recordSectionWrapper (.custom `proved_below #[statement])
+/-- Record a Lean tactic such as `have h : P` or `obtain ⟨x, hx⟩ : ∃ x, P x` with its proof, and
+the tactics that come `after` it. -/
+def Obligation.record (o : Obligation) (statement : String) (evidence : Evidence)
+    (after : Array String := #[]) : TacticM Unit := do
+  if evidence matches .steps then
+    let args := #[statement, "\n".intercalate o.introduction.toList, "\n".intercalate after.toList]
+    return ← recordSectionWrapper (.custom `proved_below args)
+  let intros := String.join (o.introduction.toList.map (· ++ "; "))
+  recordLeanTactic <| statement ++ match evidence with
+    | .term lean =>
+      if o.given.isEmpty then s!" := {lean}" else s!" := by {intros}exact {lean}"
+    | .tactic lean => s!" := by {intros}{lean}"
+    | _ => " := by sorry"
+  for lean in after do recordLeanTactic lean
 
-/-- A statement with its proof under it. -/
+/-- A statement with its proof under it, and the tactics that come next. -/
 @[distill_section_extract proved_below]
 def extractProvedBelow : SectionExtractFn := fun args lines =>
-  let proof := if lines.isEmpty then ["skip"] else lines
-  #[s!"{args[0]!} := by\n" ++ "\n".intercalate (proof.map fun l => "  " ++ l.replace "\n" "\n  ")]
+  let lines := (args[1]?.getD "" :: lines).filter (!·.isEmpty)
+  let lines := if lines.isEmpty then ["skip"] else lines
+  let below := "\n".intercalate (lines.map fun l => "  " ++ l.replace "\n" "\n  ")
+  #[s!"{args[0]!} := by\n{below}", args[2]?.getD ""].filter (!·.isEmpty)
 
-/-- A claim whose proof is under it. Its facts and its reason have to be right as well. -/
-@[distill_indented_section Move.claim]
-def elabClaimWithProof : IndentedBlockElab := fun ref steps => do
-  let some (claim, facts, reason) := readHeader? (← getEnv) ref (fun
-    | .claim #[claim] facts reason _ _ => some (claim, facts, reason)
-    | _ => none) | return ()
-  if (← getGoals).isEmpty then
-    logWarningAt ref "This step has no effect because all goals are already closed."
-    return ()
-  for fact in facts do discard <| withMainContext <| resolveCitedFact fact
-  if let some given := reason.given? then
-    withMainContext <| discard <| resolveReasonOpt (mkNullNode #[given])
-  elabIndentedSection ref claim steps
+/-- Run tactics that were written as text, so that what is recorded is what happened. -/
+def runWritten (ref : Syntax) (lean : String) : TacticM Unit := do
+  match Parser.runParserCategory (← getEnv) `tactic s!"({lean})" with
+  | .ok tactic => withEnableInfoTree false <| withoutRecover <| evalTactic tactic
+  | .error e => throwErrorAt ref e
 
 end Distill.English

@@ -76,6 +76,8 @@ export type InteractiveStep = {
 	sourceMode?: StepSourceMode;
 	englishSource?: string | null;
 	leanSource?: string | null;
+	/** The Lean around the steps of an indented English section. */
+	leanFrame?: { opener: string[]; bullet: boolean; closer: string[] };
 	children: InteractiveStep[];
 	hasExpansion: boolean;
 	admitted?: boolean;
