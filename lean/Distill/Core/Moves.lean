@@ -1,0 +1,232 @@
+import Distill.Core.Hover
+import Distill.Core.Connectives
+
+/-!
+# The moves of a proof
+
+A proof is made of few kinds of step, whatever language and words it is written in. `Move` lists
+them. Both directions of Distill go through it:
+
+- `Distill.English` reads a sentence as a `Move` whose formulas are still syntax, and carries it out.
+- `Distill.Informalize` finds the `Move` that a Lean step makes, and `Move.say` puts it in words.
+
+So a new kind of step is added here, and new words for one are not: they go in
+`Distill.English.Wordings`, or in `Move.say` below.
+-/
+
+namespace Distill.Core
+
+open Lean Meta
+
+/-- What `Let` and `Suppose` introduce. -/
+inductive Intro (φ : Type) where
+  /-- An object: `Let x.` -/
+  | object (x : φ)
+  /-- An object given by a fact about it: `Let x ∈ A.` -/
+  | member (fact : φ)
+  | fact (fact : φ)
+  deriving Inhabited
+
+/-- How a claim relates to the steps before it. -/
+inductive Manner where
+  | plain
+  /-- It follows in the same way as the last claim did. -/
+  | similarly
+  /-- It is a fact that we already have. -/
+  | known
+  /-- It is a part of a fact that we already have. -/
+  | inParticular
+  deriving Inhabited, BEq
+
+/-- What a goal is split into. -/
+inductive Parts where
+  | inclusions
+  | directions
+  | parts
+  /-- The goals of an extensionality lemma, which is the reason. -/
+  | extensional
+  deriving Inhabited, BEq
+
+/-- One step of a proof. `φ` is the type of its formulas, and `ρ` the type of its reasons. -/
+inductive Move (φ ρ : Type) where
+  | introduce (items : Array (Intro φ))
+  /-- `claims` follow from `facts`. `closes` if the claim is what we had to show. -/
+  | claim (claims facts : Array φ) (reason : ρ) (manner : Manner) (closes : Bool)
+  /-- It suffices to show `goal`. -/
+  | reduce (goal : φ) (reason : ρ)
+  /-- The steps inside this one show `goal`. -/
+  | prove (goal : φ) (reason : ρ)
+  | split (parts : Array φ) (into : Parts) (reason : ρ)
+  /-- Consider the cases of `disjunction`, or whether some proposition holds. -/
+  | cases (disjunction : Option φ) (count : Nat)
+  /-- The case that gives `facts`, about `objects`. -/
+  | case (facts : Array φ) (objects : Array Name)
+  /-- Nothing is left to show. -/
+  | done
+  /-- The proof is left out. -/
+  | omit
+  deriving Inhabited
+
+/-! ## Reasons -/
+
+/-- How to refer to a theorem. -/
+inductive TheoremName where
+  | named (phrase : String)
+  | leanName
+  /-- By what it says, if that is short. -/
+  | statement (f : Formula)
+  | unnamed
+  deriving Inhabited
+
+structure Citation where
+  declName : Name
+  name : TheoremName
+  deriving Inhabited
+
+/-- Why a step holds: theorems, or else unfolding a definition. -/
+structure Reason where
+  theorems : Array Citation := #[]
+  definition? : Option NameEntry := none
+  deriving Inhabited
+
+def Reason.isNone (r : Reason) : Bool := r.theorems.isEmpty && r.definition?.isNone
+
+private structure SaidCitation where
+  phrase : Phrase
+  isStatement := false
+  isLeanName := false
+
+private def Citation.say (c : Citation) : MetaM SaidCitation := do
+  let unnamed := theoremPhrase c.declName "a lemma from the Lean library"
+  match c.name with
+  | .named phrase => return { phrase := ← theoremPhrase c.declName phrase }
+  | .leanName =>
+    let name := toString c.declName
+    return { phrase := ← theoremPhrase c.declName name (.code name), isLeanName := true }
+  | .unnamed => return { phrase := ← unnamed }
+  | .statement f =>
+    let s ← f.print
+    if s.isEmpty || s.length > 60 || s.contains '\n' then return { phrase := ← unnamed }
+    return { phrase := ← theoremPhrase c.declName s (.math s), isStatement := true }
+
+/-- The reason in three grammatical forms. -/
+private structure SaidReason where
+  /-- After a claim: " by extensionality", or nothing. -/
+  after : Phrase := ""
+  /-- Before one: "By extensionality, ", or nothing. -/
+  before : Phrase := ""
+  names : Phrase := ""
+  /-- It has a name that only Lean uses, which reads better at the start of a sentence. -/
+  isLeanName := false
+
+private def Reason.say (r : Reason) : MetaM SaidReason := do
+  if !r.theorems.isEmpty then
+    let cited ← r.theorems.toList.mapM (·.say)
+    let names := listPhrases (cited.map (·.phrase))
+    let isStatement := cited.all (·.isStatement)
+    return {
+      after := (if isStatement then " since " else " by ") ++ names
+      before := (if isStatement then "Since " else "By ") ++ names ++ ", "
+      names, isLeanName := cited.any (·.isLeanName) }
+  let some d := r.definition? | return {}
+  return {
+    after := " by the " ++ (← definitionPhrase d.declName s!"definition of {d.phrase}")
+    before := "By the definition of " ++ (← definitionPhrase d.declName d.phrase) ++ ", " }
+
+/-! ## Moves in words -/
+
+/-- The words for a move. Everything that Distill writes about a proof is here, and
+`Tests.MovesRoundTrip` checks that it can read all of it back as the same move. -/
+def Move.say : Move Formula Reason → MetaM Phrase
+  | .introduce items => do
+    let introduced ← items.toList.mapM fun
+      | .object x => return (true, ← x.phrase)
+      | .member f => return (true, ← f.phrase)
+      | .fact f => return (false, ← f.phrase)
+    let sayOne := fun (isObject, p) =>
+      Core.say (if isObject then "Let {it}." else "Suppose that {it}.") [("it", p)]
+    let sentences := introduced.map sayOne
+    -- Distill source has a sentence for each, and the reader sees them joined.
+    let source := "\n".intercalate (sentences.map (·.source))
+    let (objects, facts) := (introduced.filter (·.1), introduced.filter (!·.1))
+    let slots := [("objects", listPhrases (objects.map (·.2))), ("facts", listPhrases (facts.map (·.2)))]
+    let inOrder := (introduced.dropWhile (·.1)).all (!·.1)
+    let hasMember := items.any fun | .member _ => true | _ => false
+    let shown :=
+      if items.isEmpty then Core.say "Introduce the goal variables."
+      else if !inOrder || (hasMember && items.size > 1) then
+        joinSentences sentences
+      else if facts.isEmpty then Core.say "Let {objects}." slots
+      else if objects.isEmpty then Core.say "Suppose that {facts}." slots
+      else Core.say "Let {objects} and suppose that {facts}." slots
+    return { text := shown.text, source }
+  | .claim claims facts reason manner closes => do
+    let r ← reason.say
+    let slots := [("claims", ← listFormulas claims), ("facts", ← listFormulas facts Formula.asFact),
+      ("by", r.after), ("names", r.names)]
+    if closes then
+      if manner == .known then
+        let known := [("claims", ← listFormulas claims Formula.asFact)]
+        return {
+          text := (Core.say "We already know that {claims}, which is what we needed to show." known).text
+          source := (Core.say "Therefore, {claims}." slots).source }
+      if manner == .inParticular then
+        return Core.say "In particular, {claims}." [("claims", ← listFormulas claims Formula.asFact)]
+      if r.isLeanName then
+        return Core.say (if facts.isEmpty then "By {names}, {claims}."
+          else "By {names}, since {facts}, {claims}.") slots
+      return Core.say (if facts.isEmpty then "Therefore, {claims}{by}."
+        else "Since {facts}, {claims}{by}.") slots
+    let similarly := manner == .similarly
+    return Core.say (match facts.isEmpty, similarly with
+      | true, true => "Similarly, we have that {claims}{by}."
+      | true, false => "We have that {claims}{by}."
+      | false, true => "Similarly, because {facts}, we have that {claims}{by}."
+      | false, false => "Because {facts}, we have that {claims}{by}.") slots
+  | .reduce goal reason => do
+    let r ← reason.say
+    let slots := [("goal", ← goal.phrase), ("by", r.before)]
+    return Core.say (if reason.isNone then "It suffices to show that {goal}."
+      else "{by}it suffices to show that {goal}.") slots
+  | .prove goal reason => do
+    let r ← reason.say
+    let goal := [("goal", ← goal.phrase)]
+    let sentence := Core.say "We show that {goal}." goal
+    if reason.theorems.isEmpty then return sentence
+    -- The steps inside give the reason in the source.
+    return { sentence with
+      text := (Core.say "We show that {goal} (by {names})." (("names", r.names) :: goal)).text }
+  | .split parts into reason => do
+    let r ← reason.say
+    let ps ← parts.toList.mapM (·.phrase)
+    let two := parts.size == 2
+    let (source, shown) := match into with
+      | .inclusions => ("We show both inclusions.", "{by}we show both inclusions: {parts}.")
+      | .directions => ("We show both directions.", "{by}we show both directions: {parts}.")
+      | .extensional =>
+        if two then ("We prove both parts.", "{by}we show both parts: {parts}.")
+        else ("We apply extensionality.", "{by}we apply extensionality.")
+      | .parts =>
+        let done := if two then "We prove both parts." else "We prove all parts."
+        (if reason.isNone then done else r.before.source ++ done.decapitalize,
+          if reason.isNone then "It suffices to show {numbered}."
+          else "{by}it suffices to show {numbered}.")
+    let numbered := ps.zipIdx.map fun (p, i) => (s!"({i + 1}) " : Phrase) ++ p
+    let slots := [("by", r.before), ("parts", listPhrases ps), ("numbered", listPhrases numbered)]
+    return { text := (Core.say shown slots).text, source }
+  | .cases disjunction count => do
+    let some words := caseCountWord? count | return ""
+    let some d := disjunction | return Core.say "We consider {n} cases." [("n", words)]
+    return Core.say "Since {disjunction}, we consider {n} cases."
+      [("disjunction", ← d.phrase), ("n", words)]
+  | .case facts objects => do
+    let objects := listPhrases <| objects.toList.map fun x =>
+      { text := #[.math (toString x)], source := toString x }
+    let verb := if (withoutRepeats facts).size == 1 then "holds" else "hold"
+    return Core.say (if objects.source.isEmpty then "Case {facts} {verb}."
+      else "Case {facts} {verb} for some {objects}.")
+      [("facts", ← listFormulas facts Formula.asFact), ("verb", verb), ("objects", objects)]
+  | .done => return "We are done."
+  | .omit => return { text := #[.text "Proof omitted (gap)."], source := "Proof omitted." }
+
+end Distill.Core

@@ -1,5 +1,5 @@
 import Lean
-import Distill.Core.Connectives
+import Distill.Core.StepRender
 import Distill.English.Syntax
 import Distill.English.PropElab
 import Distill.English.Automation
@@ -306,24 +306,10 @@ def extractSwappedCdot : SectionExtractFn := fun _ allLines =>
     | first :: more => String.intercalate "\n" (("· " ++ first) :: more.map ("  " ++ ·))
   #["rotate_left 1\n" ++ blk]
 
-/-- Lean→English renderer for excluded-middle `by_cases` splits. -/
+/-- `by_cases h : P` leaves two goals, one with `P` and one with `¬P`. -/
 @[distill_step_render by_cases]
-def renderByCasesStep : StepRenderFn := fun inp =>
-  let hasBranchHyps := inp.afterTargets.size >= 2 && inp.branchHyps.any (!·.isEmpty)
-  if !inp.isTerm && hasBranchHyps && inp.afterTargets.size == 2 then
-    let txt := "We consider two cases."
-    some { kind := .split, english := txt, ui := #[.text txt] }
-  else none
-
-/-- Lean→English renderer for disjunction (`Or`) case splits (`rcases`/`cases`/`Or.elim`). -/
-@[distill_step_render any]
-def renderDisjSplitStep : StepRenderFn := fun inp =>
-  match inp.splitDisj?, caseCountWord? inp.afterTargets.size with
-  | some disjStr, some count => some {
-      kind := .split
-      english := s!"Since {disjStr}, we consider {count} cases."
-      ui := #[.text "Since ", .math disjStr, .text s!", we consider {count} cases."]
-    }
-  | _, _ => none
+def renderByCasesStep : StepRenderFn := fun step => do
+  if step.branches.size != 2 || step.branches.all (·.gives.facts.isEmpty) then return none
+  return some { kind := .split, phrase := ← Move.say (.cases none 2) }
 
 end Distill.English

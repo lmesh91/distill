@@ -22,7 +22,7 @@ open Lean Meta Elab Distill.Core
 that can be elided in favor of the parent's single-line English summary. -/
 private def isInlinedHaveStep (ps : PlannedStep) (st : InteractiveStep) : Bool :=
   match ps.action with
-  | .derive .. =>
+  | .move (.claim (closes := false) ..) =>
     !st.children.isEmpty && st.children.all fun c =>
       c.kind.isInlinableChild &&
       (c.children.filter (·.origin != .generated)).isEmpty &&
@@ -96,7 +96,7 @@ private partial def collectEngSteps
       let kids ← collectEngStepPairs indent pairs includeGen
       let hasScopedIntro := ps.children.any fun c =>
         match c.action with
-        | .introduce _ => true
+        | .move (.introduce _) => true
         | _ => false
       let hasGap := st.children.any fun c => c.kind == .gap || c.admitted
       if hasGap then return self ++ kids
@@ -210,7 +210,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
     for ps in planned do
       let isBr :=
         match ps.action with
-        | .branchContainer _ _ => true
+        | .branch _ | .move (.case ..) => true
         | _ => false
       let rendered ← renderPlannedStep d.declName d.ctx ps [] (isFirstBranch := isBr && !seenBr)
       rawSteps := rawSteps.push rendered

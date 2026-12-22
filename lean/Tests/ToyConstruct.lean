@@ -1,5 +1,5 @@
 import Lean
-import Distill.Core.Document
+import Distill.Core.StepRender
 import Distill.English.Syntax
 import Distill.English.Construct
 import Distill.English.Tactics
@@ -24,15 +24,10 @@ macro "toy_close" : tactic => `(tactic| rfl)
 
 /-- Lean→English informalizer for `toy_close`, registered via `@[distill_step_render]`. -/
 @[distill_step_render toy_close]
-def renderToyClose : StepRenderFn := fun inp =>
-  if !inp.isTerm && !inp.beforeTarget.isEmpty then
-    let txt := s!"By our toy reflexivity rule, {inp.beforeTarget}."
-    some {
-      kind := .close
-      english := txt
-      ui := #[.text "By our toy reflexivity rule, ", .math inp.beforeTarget, .text "."]
-    }
-  else none
+def renderToyClose : StepRenderFn := fun step => do
+  let some goal := step.goal? | return none
+  let phrase := say "By our toy reflexivity rule, {goal}." [("goal", ← goal.phrase)]
+  return some { kind := .close, phrase }
 
 /-- Toy English indented section header `Toy block for <prop>.` -/
 scoped syntax (name := dcToyBlock) &"Toy" &"block" &"for" distill_prop : distill_clause

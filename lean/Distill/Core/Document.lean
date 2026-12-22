@@ -511,40 +511,4 @@ structure DocumentInspection where
   symbolAtoms : Array AtomInfo := #[]
   deriving Inhabited, Repr, FromJson, ToJson
 
-/-- Input passed to registered `@[distill_step_render <key>]` handlers for Lean→English
-informalization of tactic/opaque steps. -/
-structure StepRenderInput where
-  isTerm : Bool
-  tacHead : String
-  rawSource : String
-  beforeTarget : String
-  afterTargets : Array String
-  branchHyps : Array (Array String)
-  splitDisj? : Option String := none
-  deriving Inhabited
-
-/-- Output returned by a registered `@[distill_step_render <key>]` handler. -/
-structure StepRenderOutput where
-  kind : StepKind
-  english : String
-  ui : RichText
-  deriving Inhabited
-
-abbrev StepRenderFn := StepRenderInput → Option StepRenderOutput
-
-unsafe def mkDistillStepRenderAttr : IO (KeyedDeclsAttribute StepRenderFn) :=
-  KeyedDeclsAttribute.init {
-    builtinName := .anonymous
-    name := `distill_step_render
-    descr := "Distill Lean→English step informalizer for custom constructs"
-    valueTypeName := ``Distill.Core.StepRenderFn
-    evalKey := fun _ stx => return (← Attribute.Builtin.getIdent stx).getId
-  }
-
-@[implemented_by mkDistillStepRenderAttr]
-opaque mkDistillStepRenderAttrSafe : IO (KeyedDeclsAttribute StepRenderFn)
-
-initialize distillStepRenderAttr : KeyedDeclsAttribute StepRenderFn ←
-  mkDistillStepRenderAttrSafe
-
 end Distill.Core
