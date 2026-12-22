@@ -494,6 +494,14 @@ structure InteractiveStep where
   verifiedGivenAdmitted : Array Nat := #[]
   deriving Inhabited, Repr, TypeName, FromJson, ToJson
 
+/-- The steps, with those inside them. -/
+partial def allSteps (steps : Array InteractiveStep) : Array InteractiveStep :=
+  steps.flatMap fun s => #[s] ++ allSteps s.children
+
+/-- The step is shown as Lean, because Distill cannot explain it. -/
+def InteractiveStep.isUnexplained (s : InteractiveStep) : Bool :=
+  s.kind == .opaque || s.kind == .explanationUnavailable
+
 /-- Structured representation of one top-level declaration (`theorem`, `lemma`, `example`, `def`,
 `structure`, `inductive`, `axiom`, `opaque`) returned by `Distill.inspect`. -/
 structure InteractiveDecl where
@@ -592,24 +600,6 @@ def CommandTranslation.shift (by_ : Int) (t : CommandTranslation) : CommandTrans
     semanticTokens := t.semanticTokens.map fun k => { k with line := shiftLine by_ k.line }
     mathSpans := t.mathSpans.map fun m =>
       { m with startLine := shiftLine by_ m.startLine, endLine := shiftLine by_ m.endLine } }
-
-/-- An atom without what the editor can ask for when the pointer is over it (`Distill.resolveAtom`).
-Local variables have no global name to ask about, so they keep their explanation. -/
-def AtomInfo.brief (a : AtomInfo) : AtomInfo :=
-  if a.leanName?.isNone then a
-  else { kind := a.kind, title := a.title, leanName? := a.leanName? }
-
-partial def TextPart.brief : TextPart → TextPart
-  | .atom info children => .atom info.brief (children.map brief)
-  | part => part
-
-partial def InteractiveStep.brief (s : InteractiveStep) : InteractiveStep :=
-  { s with text := s.text.map (·.brief), children := s.children.map (·.brief) }
-
-/-- What the editor needs of a declaration. -/
-def InteractiveDecl.brief (d : InteractiveDecl) : InteractiveDecl :=
-  { d with fullEnglish? := none, statement? := d.statement?.map (·.map (·.brief))
-           steps := d.steps.map (·.brief) }
 
 /-- Top-level RPC response payload returned by `Distill.inspect` (`schemaVersion := 2`). -/
 structure DocumentInspection where

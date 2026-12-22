@@ -118,7 +118,7 @@ def syntaxSourceString (stx : Syntax) : String :=
   let isSkip (ln : String) :=
     let t := ln.trimAscii.toString
     t.isEmpty || t.startsWith "--"
-  let lines := (stx.reprint.getD "").trimAscii.toString.splitOn "\n"
+  let lines := (stx.unsetTrailing.reprint.getD "").trimAscii.toString.splitOn "\n"
     |>.dropWhile isSkip
     |>.reverse
     |>.dropWhile isSkip
@@ -578,6 +578,10 @@ private def isAuxiliaryDeclName (env : Environment) (declName : Name) : Bool :=
   env.isProjectionFn declName ||
   isMacroDef
 
+/-- The text of a command, without the comments below it, which are not part of it. -/
+private def commandText (stx : Syntax) : String :=
+  (stx.unsetTrailing.reprint.getD "").trimAscii.toString
+
 /-- Detect notations declared via standalone `notation`/`infix`/`infixl`/`infixr`/`prefix`/`postfix`
 commands or typeclass `instance` declarations in a command `InfoTree`. -/
 def extractFileNotations (tree : InfoTree) : Array (Name × NotationEntry) := Id.run do
@@ -595,7 +599,7 @@ def extractFileNotations (tree : InfoTree) : Array (Name × NotationEntry) := Id
     | .ofCommandInfo ci => ci.stx :: acc
     | _ => acc
   for stx in cmdNodes do
-    let raw := (stx.reprint.getD "").trimAscii.toString
+    let raw := commandText stx
     let fixity? : Option String :=
       if raw.startsWith "infixl" || raw.startsWith "infixr" || raw.startsWith "infix " ||
          raw.startsWith "scoped infix" || raw.startsWith "local infix" then
@@ -767,7 +771,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
             if !isProofRole then
               (tree.collectNodesBottomUp fun _ info _ acc => match info with
                 | .ofCommandInfo ci =>
-                  let s := (ci.stx.reprint.getD "").trimAscii.toString
+                  let s := commandText ci.stx
                   if !s.isEmpty then s :: acc else acc
                 | _ => acc).head?
             else none)

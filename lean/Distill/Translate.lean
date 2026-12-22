@@ -1,17 +1,14 @@
 import Lean.Server.Rpc.RequestHandling
-import Distill.Core.Document
 import Distill.Core.Invariants
 import Distill.English
-import Distill.Translation.Document
+import Distill.Translation.File
 
 /-!
 # Distill Structured Bidirectional RPC Interface
 
 Exposes the Lean LSP RPC methods powering Distill's unified document editor:
 - `Distill.translate`: legacy line-oriented compatibility endpoint
-- `Distill.changes`: what changed in the document since the client last asked, command by command.
-  This is what the editor uses
-- `Distill.inspect`: the whole document at once, as a structured `DocumentInspection` (`schemaVersion := 2`, backward-compatible
+- `Distill.inspect`: structured `DocumentInspection` (`schemaVersion := 2`, backward-compatible
   with v1) with persistent declaration/step IDs, `anchorHash`, `sourceMode`,
   `englishSource?`, `leanSource?`, hoverable semantic atoms, `VerificationSummary`, and
   `InfoTree`-derived `semanticTokens`
@@ -28,27 +25,6 @@ namespace Distill
 
 /-! ## A whole document at once (`Distill.inspect`) -/
 
-/-- Empty parameter payload for `Distill.inspect`. -/
-structure InspectParams where
-  deriving FromJson, ToJson
-
-/-- Put the translations of a document's commands, in order, into one `DocumentInspection`. -/
-def assembleInspection (commands : Array CommandTranslation) (notations : Array NotationEntry) :
-    DocumentInspection := Id.run do
-  let mut mathSpans := #[]
-  let mut symbolAtoms := #[]
-  for c in commands do
-    let first := symbolAtoms.size
-    mathSpans := mathSpans ++ c.mathSpans.map fun m =>
-      { m with symbols := m.symbols.map fun s => { s with atom := first + s.atom } }
-    symbolAtoms := symbolAtoms ++ c.symbolAtoms
-  let declarations := commands.flatMap (·.declarations)
-  return {
-    declarations := (declarations.toList.mergeSort (·.span.startLine ≤ ·.span.startLine)).toArray
-    semanticTokens := commands.flatMap (·.semanticTokens)
-    lines := (declarations.flatMap (·.lines) |>.toList.mergeSort (·.line ≤ ·.line)).toArray
-    notations, mathSpans, symbolAtoms }
-
 /-- Inspect an array of `(InfoTree, hasErrors)` command snapshots into a complete
 `DocumentInspection` (declarations, semantic tokens, line translations, active notations, and
 math spans). -/
@@ -56,11 +32,9 @@ def inspectTreesWithStatus (entries : Array (InfoTree × Bool)) : IO DocumentIns
   let cache ← RenderCache.new
   let fileNotations := entries.flatMap (extractFileNotations ·.1)
   let commands ← entries.mapM fun (tree, hasErrors) =>
-    return (← translateCommand cache tree hasErrors (notationsFor fileNotations)).translation
-  let notations := match entries.reverse.findSome? (commandContext? ·.1) with
-    | some ctx => collectAllNotations ctx.env (fileNotations.map (·.2))
-    | none => builtinLogicNotations
-  return assembleInspection commands notations
+    return ((← translateCommand cache tree hasErrors (notationsFor fileNotations)).translation, 0)
+  let env? := (entries.reverse.findSome? (commandContext? ·.1)).map (·.env)
+  return assembleInspection commands env? fileNotations
 
 /-- Compute the 0-based line range `[startLine, endLine]` covered by all canonical syntax nodes
 (including enclosing command nodes, not just leaves) in a command `InfoTree`. -/
@@ -105,86 +79,40 @@ def inspectTreesWithMessages (trees : Array InfoTree) (msgs : MessageLog) : IO D
 def inspectTrees (trees : Array InfoTree) : IO DocumentInspection :=
   inspectTreesWithStatus (trees.map (·, false))
 
-/-- Primary RPC endpoint returning the full structured `DocumentInspection` for the current
-document, propagating per-snapshot error flags into each declaration's `VerificationSummary`. -/
-@[server_rpc_method]
-def inspect (_ : InspectParams) : RequestM (RequestTask DocumentInspection) := do
-  let doc ← RequestM.readDoc
-  RequestM.mapTaskCostly doc.cmdSnaps.waitAll fun (snaps, _) =>
-    inspectTreesWithStatus (snaps.toArray.map fun s => (s.infoTree, s.msgLog.hasErrors))
-
-/-! ## Following a document as it is edited (`Distill.changes`) -/
-
-/-- Which document `Distill.changes` compares with, and how much to say about it. -/
-structure ChangesParams where
-  /-- The last document that this client was sent. Without it, everything is new. -/
+structure InspectParams where
+  /-- The last version that this client was sent. Only what changed since then is translated. -/
   base? : Option (WithRpcRef TranslatedDocument) := none
-  /-- Leave out everything but which declarations there are and whether they are verified. -/
-  verdictsOnly? : Option Bool := none
+  /-- Send a reference to this version, to be the next `base?`. The client has to release it. -/
+  keep? : Option Bool := none
   deriving RpcEncodable
 
-/-- What changed in a document since `ChangesParams.base?`. -/
-structure DocumentChanges where
-  /-- The document that this leads to, to compare with next time. The client releases it then. -/
-  document : WithRpcRef TranslatedDocument
-  /-- Every command is up to date. Until then, nothing may be said about the document as a whole. -/
-  complete : Bool
-  /-- How many commands are up to date. Those after it are from an earlier version of the text. -/
-  current : Nat
-  parts : Array DocumentPart
-  /-- The active notation, if it is different. -/
-  notations? : Option (Array NotationEntry)
-  deriving RpcEncodable
+/-- A `DocumentInspection`, with the reference that `InspectParams.keep?` asks for. -/
+structure InspectResult where
+  inspection : DocumentInspection
+  document? : Option (WithRpcRef TranslatedDocument) := none
 
-/-- How long to collect translated commands before sending them. -/
-private def batchMs : Nat := 100
+/-- The reference is one more field of the inspection. -/
+instance : RpcEncodable InspectResult where
+  rpcEncode r := do
+    let inspection := toJson r.inspection
+    let some document := r.document? | return inspection
+    return inspection.setObjVal! "document" (← rpcEncode document)
+  rpcDecode j := do
+    let document? ← match j.getObjVal? "document" with
+      | .ok ref => some <$> rpcDecode ref
+      | .error _ => pure none
+    return { inspection := ← fromJson? j, document? }
 
-/-- A task that ends when Lean has checked the first command that `base` does not have yet, or when
-there are no more commands. `i` is the number of the first of `snaps`. -/
-private partial def somethingNew (base : TranslatedDocument) (known : Nat)
-    (snaps : AsyncList IO.Error Snapshots.Snapshot) (i : Nat := 0) : BaseIO (ServerTask Unit) := do
-  match snaps with
-  | .nil => return .pure ()
-  | .cons snap rest =>
-    if i < known || (← base.hasKept i snap) then somethingNew base known rest (i + 1)
-    else return .pure ()
-  | .delayed task =>
-    let continue_ : Except IO.Error (AsyncList IO.Error Snapshots.Snapshot) →
-        BaseIO (ServerTask Unit)
-      | .ok rest => somethingNew base known rest i
-      | .error _ => return .pure ()
-    if ← task.hasFinished then continue_ (← task.wait)
-    else ServerTask.BaseIO.bindTaskCheap task continue_
-
-private def verdictOnly : DocumentPart → DocumentPart
-  | .add line c =>
-    .add line { declarations := c.declarations.map fun d =>
-      { id := d.id, declName := d.declName, role := d.role, span := d.span, steps := #[],
-        verification := d.verification } }
-  | part => part
-
-/-- What changed since the client last asked. It answers as soon as there is something new, while
-Lean is still checking the rest, so the client asks again until the answer is `complete`. -/
+/-- Primary RPC endpoint returning the full structured `DocumentInspection` for the current
+document, with the errors of each command in its declarations' `VerificationSummary`. -/
 @[server_rpc_method]
-def changes (params : ChangesParams) : RequestM (RequestTask DocumentChanges) := do
+def inspect (params : InspectParams) : RequestM (RequestTask InspectResult) := do
   let doc ← RequestM.readDoc
   let base := (params.base?.map (·.val)).getD {}
-  let version : Int := doc.meta.version
-  let known := if version == base.version then base.current else 0
-  RequestM.mapTaskCostly (← somethingNew base known doc.cmdSnaps) fun _ => do
-    RequestM.checkCancelled
-    let start ← IO.monoMsNow
-    let cancelled := (← read).cancelTk.wasCancelledByCancelRequest
-    let (snaps, _, isAll) ← doc.cmdSnaps.getFinishedPrefixWithTimeout (batchMs / 2).toUInt32
-    let (document, parts) ← base.advance version doc.meta.text snaps.toArray isAll do
-      return (← cancelled) || (← IO.monoMsNow) - start > batchMs
-    RequestM.checkCancelled
-    return {
-      document := ← WithRpcRef.mk document
-      complete := document.complete
-      current := document.current
-      parts := if params.verdictsOnly?.getD false then parts.map verdictOnly else parts
-      notations? := if document.notations == base.notations then none else some document.notations }
+  RequestM.mapTaskCostly doc.cmdSnaps.waitAll fun (snaps, _) => do
+    let document ← base.update (snaps.toArray.map fun s => .of doc.meta.text s.stx s.cmdState)
+    let document? ← if params.keep?.getD false then some <$> WithRpcRef.mk document else pure none
+    return { inspection := document.inspection, document? }
 
 /-- Empty parameter payload for `Distill.translate`. -/
 structure TranslateParams where
@@ -293,7 +221,9 @@ def resolveAtomInTrees (trees : Array InfoTree) (params : ResolveAtomParams) : I
   let some ctx := trees.reverse.findSome? commandContext? |
     return { kind := params.kind, title := params.title, leanName? := some params.leanName }
   try
-    ctx.runMetaM {} (constHoverInfo params.kind params.title params.leanName.toName)
+    let name := params.leanName.toName
+    let info ← ctx.runMetaM {} (constHoverInfo params.kind params.title name)
+    return { info with sourceLine? := sourceLineOf? ctx.env name }
   catch _ =>
     return { kind := params.kind, title := params.title, leanName? := some params.leanName }
 

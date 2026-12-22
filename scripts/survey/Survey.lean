@@ -132,12 +132,9 @@ def readNumbers (text : String) : List (String × Nat) :=
 end Survey
 
 unsafe def main (args : List String) : IO UInt32 := do
-  enableInitializersExecution
-  initSearchPath (← findSysroot)
-  let env ← importModules #[{ module := `Distill }] {} (loadExts := true)
+  let env ← importDistill
   let (flags, names) := args.partition (·.startsWith "--")
   let list := flags.contains "--list"
-  enableInitializersExecution
   match names with
   | "sentences" :: topics => IO.println (← surveySentences env topics list).text; return 0
   | "library" :: files => IO.println (← surveyLibrary env files list).text; return 0
