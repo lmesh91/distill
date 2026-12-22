@@ -26,25 +26,6 @@ namespace Distill.English
 
 open Lean Meta Elab Tactic Distill.Core Distill.English
 
-scoped syntax (name := dscConsiderTwoCases) &"We" &"consider" &"two" &"cases" : distill_clause
-scoped syntax (name := dscSinceConsiderCases) (priority := high)
-  (&"Since " <|> &"Because " <|> &"As ") distill_prop ", " (&"we " <|> &"We ") &"consider"
-  (&"two" <|> &"three" <|> &"four" <|> &"five" <|> &"six") &"cases" : distill_clause
-scoped syntax (name := dscCaseHolds) &"Case" distill_prop : distill_clause
-scoped syntax (name := dscCaseFactsHold) &"Case" distill_fact_list &"hold" : distill_clause
-scoped syntax (name := dscCaseForSome) (priority := high)
-  &"Case" distill_fact_list (&"hold")? "for" &"some" distill_var_list : distill_clause
-
-/-- Framing clause `We consider two cases.` Ensures leading binders are introduced and
-an open goal exists before the following `Case P holds.` / `Case ¬P holds.` sections. -/
-@[distill_clause dscConsiderTwoCases]
-def elabConsiderTwoCases : ClauseElab := fun stx _reason => do
-  if ← syncGoalTrackingDecl then introLeadingBindersAndArrows
-  if (← getGoals).isEmpty then
-    logWarningAt stx "This step has no effect because all goals are already closed."
-    return ()
-  withRef stx (recordLeanTactic "-- case split")
-
 /-- Eliminate `h : tree.ty` in `g`, returning one goal per leaf with its hypothesis name.
 Intermediate disjunction hypotheses are cleared so the context matches the recorded `rcases`. -/
 private partial def elimDisjunction (g : MVarId) (h : Expr) (tree : ConnTree)
@@ -70,15 +51,10 @@ private partial def elimDisjunction (g : MVarId) (h : Expr) (tree : ConnTree)
 /-- Disjunction case-split clause `Since P ∨ Q, we consider two cases.` (or three, four, ...).
 Eliminates a local hypothesis matching the cited disjunction into one tracked goal per case and
 records the equivalent `rcases`. -/
-@[distill_clause dscSinceConsiderCases]
-def elabSinceConsiderCases : ClauseElab := fun stx _reason => do
-  if ← syncGoalTrackingDecl then introLeadingBindersAndArrows
-  let g0 :: rest := ← getGoals | do
-    logWarningAt stx "This step has no effect because all goals are already closed."
-    return ()
-  let countWord := stx[5][0].getAtomVal.trimAscii.toString
-  let some count := caseCountOfWord? countWord | throwUnsupportedSyntax
-  let disjTy ← g0.withContext (elabDistillProp stx[1])
+private def considerCasesOf (stx disjunction : Syntax) (count : Nat) : TacticM Unit := do
+  let g0 :: rest ← getGoals | return ()
+  let some countWord := caseCountWord? count | throwUnsupportedSyntax
+  let disjTy ← g0.withContext (elabDistillProp disjunction)
   let (tree, hyp, hypName) ← g0.withContext do
     let dStr ← ppExprOneLine disjTy
     let some tree ← ConnTree.ofProp? ``Or disjTy count
@@ -96,6 +72,17 @@ def elabSinceConsiderCases : ClauseElab := fun stx _reason => do
   setGoals ((branches.map (·.1)).toList ++ rest)
   let pat := tree.pattern " | " "(" ")" (branches.map (·.2))
   withRef stx (recordLeanTactic s!"rcases {hypName} with {pat}")
+
+/-- `We consider two cases.` only says what the `Case P holds.` after it will do. -/
+@[distill_clause Move.cases]
+def elabCases : ClauseElab := onMove fun stx move _ => do
+  let .cases disjunction? count := move | throwUnsupportedSyntax
+  if ← syncGoalTrackingDecl then introLeadingBindersAndArrows
+  if (← getGoals).isEmpty then
+    logWarningAt stx "This step has no effect because all goals are already closed."
+  else match disjunction? with
+    | some disjunction => considerCasesOf stx disjunction count
+    | none => withRef stx (recordLeanTactic "-- case split")
 
 /-- If `p` is a negation (`¬Q`, `a ≠ b`, `x ∉ A`, or any alias unfolding to `Q → False`),
 return `some Q`. -/
@@ -173,14 +160,13 @@ private def findGoalWithFacts? (goals : List MVarId) (facts : Array Syntax) (obj
 
 /-- Section elaborator for a case whose hypothesis is taken apart: `Case P and Q hold.` and
 `Case P and Q hold for some x.` -/
-private def elabCaseWithParts (headerRef factList : Syntax) (objects : Array Name)
+private def elabCaseWithParts (headerRef : Syntax) (facts : Array Syntax) (objects : Array Name)
     (childTacs : Array Syntax) : TacticM Unit := do
   if ← syncGoalTrackingDecl then introLeadingBindersAndArrows
   let goals ← getGoals
   if goals.isEmpty then
     logWarningAt headerRef "This case has no effect because all goals are already closed."
     return ()
-  let facts := extractFactList factList
   let some (idx, h, pattern) ← findGoalWithFacts? goals facts objects | do
     let strs := facts.toList.map fun f => (f.reprint.getD "").trimAscii.toString
     let forSome := if objects.isEmpty then "" else
@@ -201,28 +187,12 @@ private def elabCaseWithParts (headerRef factList : Syntax) (objects : Array Nam
   setGoals (goals.take idx ++ goals.drop (idx + 1))
   withRef headerRef (recordSectionWrapper (if idx > 0 then .custom `swapped_cdot #[] else .cdot))
 
-@[distill_indented_section dscCaseFactsHold]
-def elabCaseFactsHoldSection : IndentedBlockElab := fun headerRef childTacs => do
-  let some clause := (extractHeaderClauses headerRef[0]).find? (·.isOfKind ``dscCaseFactsHold)
-    | return ()
-  elabCaseWithParts headerRef clause[1] #[] childTacs
-
-@[distill_indented_section dscCaseForSome]
-def elabCaseForSomeSection : IndentedBlockElab := fun headerRef childTacs => do
-  let some clause := (extractHeaderClauses headerRef[0]).find? (·.isOfKind ``dscCaseForSome)
-    | return ()
-  let objects := (extractVarList clause[5]).map (·.getId.eraseMacroScopes)
-  elabCaseWithParts headerRef clause[1] objects childTacs
-
 /-- Indented section elaborator for `Case P holds.` / `Case ¬P holds.`.
 If an open goal already has a hypothesis matching `P`, focuses and proves that branch.
 Otherwise splits the main goal with `Classical.byCases`, proves the matching branch
 using the indented children, and leaves the sibling branch open for the next `Case`. -/
-@[distill_indented_section dscCaseHolds]
-def elabCaseHoldsSection : IndentedBlockElab := fun headerRef childTacs => do
+private def elabCaseHolds (headerRef propStx : Syntax) (childTacs : Array Syntax) : TacticM Unit := do
   if ← syncGoalTrackingDecl then introLeadingBindersAndArrows
-  let some clause := (extractHeaderClauses headerRef[0]).find? (·.isOfKind ``dscCaseHolds) | return ()
-  let propStx := clause[1]
   let goals ← getGoals
   if goals.isEmpty then
     logWarningAt headerRef "This case has no effect because all goals are already closed."
@@ -276,6 +246,15 @@ def elabCaseHoldsSection : IndentedBlockElab := fun headerRef childTacs => do
     let dir := if negFirst then "neg" else "pos"
     withRef headerRef (recordSectionWrapper (.custom `by_cases_branch #[toString hName, pStr, dir]))
 
+
+@[distill_indented_section Move.case]
+def elabCase : IndentedBlockElab := fun headerRef childTacs => do
+  let some (facts, objects) := readHeader? (← getEnv) headerRef (fun
+    | .case facts objects => some (facts, objects)
+    | _ => none) | return ()
+  match facts, objects with
+  | #[fact], #[] => elabCaseHolds headerRef fact childTacs
+  | _, _ => elabCaseWithParts headerRef facts objects childTacs
 
 /-- Extract formatter for an opening `by_cases` branch (positive-first or negative-first). -/
 @[distill_section_extract by_cases_branch]

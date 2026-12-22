@@ -1,22 +1,21 @@
 import Lean
-import Distill.English.PropElab
+import Distill.English.Wordings
 import Distill.English.Automation
 
 /-!
-# Distill English Construct Registry
+# What each move does
 
-Extensible `KeyedDeclsAttribute`-based dispatch for English proof constructs:
-- `@[distill_clause <syntaxKind>]` registers a `ClauseElab` handler for a single proof clause.
-- `@[distill_indented_section <syntaxKind>]` registers an `IndentedBlockElab` handler for a
-  header sentence followed by an indented block of child steps (e.g. `We show that P.` or
-  case-split branches).
+- `@[distill_clause Move.claim]` marks the function that carries out a move in a proof.
+- `@[distill_indented_section Move.prove]` marks the one for a move with an indented block of steps
+  under it.
 
-New constructs can live in their own modules without editing `Distill.English.Tactics`.
+A sentence that is not a wording for any `Move` can be added too: give the attribute the name of its
+`syntax` instead. Everything needed for that can be in a module of its own.
 -/
 
 namespace Distill.English
 
-open Lean Elab Tactic
+open Lean Elab Tactic Distill.Core
 
 /-- Elaborator for a single English proof clause, given the clause syntax and any prefix reason. -/
 abbrev ClauseElab := Syntax → ResolvedReason → TacticM Unit
@@ -33,8 +32,7 @@ unsafe def mkDistillClauseAttr : IO (KeyedDeclsAttribute ClauseElab) :=
     descr := "Distill English proof clause elaborator"
     valueTypeName := ``Distill.English.ClauseElab
     evalKey := fun _ stx => do
-      let id ← Attribute.Builtin.getIdent stx
-      realizeGlobalConstNoOverload id
+      realizeGlobalConstNoOverload (← Attribute.Builtin.getIdent stx)
   }
 
 @[implemented_by mkDistillClauseAttr]
@@ -50,8 +48,7 @@ unsafe def mkDistillIndentedSectionAttr : IO (KeyedDeclsAttribute IndentedBlockE
     descr := "Distill English indented section elaborator"
     valueTypeName := ``Distill.English.IndentedBlockElab
     evalKey := fun _ stx => do
-      let id ← Attribute.Builtin.getIdent stx
-      realizeGlobalConstNoOverload id
+      realizeGlobalConstNoOverload (← Attribute.Builtin.getIdent stx)
   }
 
 @[implemented_by mkDistillIndentedSectionAttr]
@@ -75,11 +72,46 @@ def extractHeaderClauses (body : Syntax) : Array Syntax :=
     let inner := if sub.isOfKind ``dscClause then sub[0] else sub
     (expand inner).foldl (init := acc) fun a c => if c.isMissing then a else a.push c
 
+/-- What a clause is registered under: its move, or else its own syntax kind. -/
+def clauseKey (env : Environment) (clause : Syntax) : Name :=
+  (moveOfKind? env clause.getKind).getD clause.getKind
+
 /-- Find the first registered `@[distill_indented_section]` handler matching a `dsSentence` body,
-returning `(matchedClauseStx, handler)`. -/
+returning the clause with the name that the handler is registered under. -/
 def findIndentedSectionHandler? (env : Environment) (body : Syntax) :
-    Option (Syntax × IndentedBlockElab) :=
+    Option (Name × IndentedBlockElab) :=
   (extractHeaderClauses body).findSome? fun c =>
-    (distillIndentedSectionAttr.getValues env c.getKind).head?.map (c, ·)
+    let key := clauseKey env c
+    (distillIndentedSectionAttr.getValues env key).head?.map (key, ·)
+
+/-- The move that a header sentence makes, if `select` accepts it. -/
+def readHeader? (env : Environment) (header : Syntax)
+    (select : Move Syntax SaidReason → Option α) : Option α :=
+  (extractHeaderClauses header[0]).findSome? fun c => (readMove? env c).bind select
+
+/-- The clause inside a clause that was only written after a "so" or an "and", and the best of
+several ways to read it: what an extension reads, then showing something, then the first. -/
+partial def clauseOf (env : Environment) (c : Syntax) : Syntax :=
+  if c.isOfKind ``dscClause then clauseOf env c[0]
+  else if c.isOfKind choiceKind then
+    let choices := c.getArgs
+    let isExtension (c : Syntax) := (moveOfKind? env c.getKind).isNone &&
+      !(distillClauseAttr.getValues env c.getKind).isEmpty
+    (choices.find? isExtension <|> choices.find? (clauseKey env · == ``Move.prove)).getD c[0]
+  else c
+
+/-- Carry out one clause of a sentence. -/
+def elabClause (c : Syntax) (prefixReason : ResolvedReason := .none) : TacticM Unit := do
+  let env ← getEnv
+  let c := clauseOf env c
+  let some handler := (distillClauseAttr.getValues env (clauseKey env c)).head?
+    | throwErrorAt c "unsupported Distill proof clause"
+  handler c prefixReason
+
+/-- Carry out a move. `run` gets the clause it was read from, for reporting errors. -/
+def onMove (run : Syntax → Move Syntax SaidReason → ResolvedReason → TacticM Unit) : ClauseElab :=
+  fun c prefixReason => do
+    let some move := readMove? (← getEnv) c | throwErrorAt c "unsupported Distill proof clause"
+    run c move prefixReason
 
 end Distill.English

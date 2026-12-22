@@ -792,7 +792,7 @@ private partial def planStep (declName : Name) (step : ExtractedStep) : IO (Arra
         withLCtx lctxClean (← getLocalInstances) do
           buildIntroItems (introduced.map fun d => lctxClean.get! d.fvarId)
       let firstName? := (introduced.find? fun d => items.any fun
-        | .object x => x.expr == .fvar d.fvarId
+        | .object x _ => x.expr == .fvar d.fvarId
         | .member f => isMemOfFVar f.expr d.fvarId
         | .fact _ => false).map (cleanBinderName ·.userName false)
       let autoChildren ←
@@ -872,7 +872,7 @@ private partial def groupPlannedSteps (steps : Array PlannedStep) : Array Planne
     if h2 : i + 1 < steps.size then
       let nxt := steps[i + 1]
       match cur.action, nxt.action with
-      | .move (.introduce #[.object x]), .move (.introduce #[.fact fact]) =>
+      | .move (.introduce #[.object x _]), .move (.introduce #[.fact fact]) =>
         if cur.sourceMode == .lean && nxt.sourceMode == .lean &&
             x.expr.isFVar && isMemOfFVar fact.expr x.expr.fvarId! then
           out := out.push {

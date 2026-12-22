@@ -20,8 +20,8 @@ open Lean Meta
 
 /-- What `Let` and `Suppose` introduce. -/
 inductive Intro (φ : Type) where
-  /-- An object: `Let x.` -/
-  | object (x : φ)
+  /-- An object: `Let x.` or `Let x : T.` -/
+  | object (x : φ) (type : Option φ := none)
   /-- An object given by a fact about it: `Let x ∈ A.` -/
   | member (fact : φ)
   | fact (fact : φ)
@@ -52,6 +52,8 @@ inductive Move (φ ρ : Type) where
   | introduce (items : Array (Intro φ))
   /-- `claims` follow from `facts`. `closes` if the claim is what we had to show. -/
   | claim (claims facts : Array φ) (reason : ρ) (manner : Manner) (closes : Bool)
+  /-- `claim` follows from the last general claim, for these particular `objects`. -/
+  | apply (objects : Array φ) (claim : φ) (reason : ρ)
   /-- It suffices to show `goal`. -/
   | reduce (goal : φ) (reason : ρ)
   /-- The steps inside this one show `goal`. -/
@@ -140,7 +142,9 @@ private def Reason.say (r : Reason) : MetaM SaidReason := do
 def Move.say : Move Formula Reason → MetaM Phrase
   | .introduce items => do
     let introduced ← items.toList.mapM fun
-      | .object x => return (true, ← x.phrase)
+      | .object x none => return (true, ← x.phrase)
+      | .object x (some type) =>
+        return (true, Core.say "{x} : {type}" [("x", ← x.phrase), ("type", ← type.phrase)])
       | .member f => return (true, ← f.phrase)
       | .fact f => return (false, ← f.phrase)
     let sayOne := fun (isObject, p) =>
@@ -183,6 +187,9 @@ def Move.say : Move Formula Reason → MetaM Phrase
       | true, false => "We have that {claims}{by}."
       | false, true => "Similarly, because {facts}, we have that {claims}{by}."
       | false, false => "Because {facts}, we have that {claims}{by}.") slots
+  | .apply objects result reason => do
+    return Core.say "Applying this claim to {objects} gives {claim}{by}."
+      [("objects", ← listFormulas objects), ("claim", ← result.phrase), ("by", (← reason.say).after)]
   | .reduce goal reason => do
     let r ← reason.say
     let slots := [("goal", ← goal.phrase), ("by", r.before)]

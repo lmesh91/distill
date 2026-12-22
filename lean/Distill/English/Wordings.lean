@@ -1,0 +1,61 @@
+import Distill.English.Wording
+
+/-!
+# The words for each move
+
+Every clause that Distill can read. `Distill.English.Wording` explains the notation. To accept
+another way of saying something, add a line.
+-/
+
+namespace Distill.English
+
+open Distill.Core
+
+/-! ## Introducing objects and assumptions -/
+
+scoped wording Move.introduce
+  "(Let|Take|Fix|Consider) [(an|any)] [(arbitrary|any)] [element] {object} (∈|in) {set}"
+scoped wording Move.introduce
+  "(Let|Take|Fix|Consider) [(an|any)] [(arbitrary|any)] [element] {object} [: {type}]"
+scoped wording Move.introduce
+  "(Let|Take|Fix|Consider) {object} be [(an|any)] [(arbitrary|any)] element [of {set}]"
+scoped wording Move.introduce "(Suppose|Assume) [first] ~ [that] {claim}"
+
+/-! ## Claims -/
+
+scoped wording Move.claim
+  "(Because|Since|As|Given [that]|From|Combining|Together with) !({object} was) {facts} [,]
+   [(we ~ (have|get|obtain|conclude|deduce|know|see|find) [that]|it follows ~ [that]|[(this|it)] {link})]
+   ~ {claim} ~ [{reason}] {notes}"
+scoped wording Move.claim
+  "(Then|Thus|So|Hence|Therefore|Consequently|(Note|Notice|Observe|Recall|Claim) [that]
+    |We ~ (have|conclude|obtain|get|know|see|note|observe) [that]) [,]
+   ~ {claim} ~ [{reason}] {notes}"
+scoped wording Move.claim
+  "(Since|Because|As|Given [that]) {object} was arbitrary, [we ~ (conclude|have) [that]] {claim} {notes}"
+scoped wording Move.apply
+  "Applying (this|the) [(inclusion|lemma|result|fact|claim)] to {terms} {link} ~ {claim} {notes}"
+
+/-! ## What is left to show -/
+
+scoped wording Move.reduce "It suffices to (show|prove|establish) [that] {goal} {notes}"
+scoped wording Move.prove "We ~ (show|prove|establish) that {goal} {notes}"
+scoped wording Move.prove "It remains to (show|prove|establish) [that] {goal} {notes}"
+scoped wording Move.split "We ~ (show|prove|establish|check) both (directions|direction)"
+scoped wording Move.split
+  "We ~ (show|prove|establish|check|apply) !(both (directions|direction)) {parts}"
+
+/-! ## Cases -/
+
+scoped wording Move.cases "We consider two cases"
+scoped wording (priority := high) Move.cases "(Since|Because|As) {claim}, we consider {count} cases"
+scoped wording Move.case "Case {claim}"
+scoped wording Move.case "Case {facts} hold"
+scoped wording (priority := high) Move.case "Case {facts} [hold] for some {objects}"
+
+/-! ## Finishing -/
+
+scoped wording Move.done "We are done"
+scoped wording Move.omit "Proof omitted"
+
+end Distill.English

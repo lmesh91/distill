@@ -550,6 +550,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     | .split .. | .cases .. => return mkStep .split phrase
     | .case .. => return mkStep .branch phrase (originRelation := "1:N") (nodeIds := #[pstep.idx])
     | .reduce .. => return mkStep .unfold phrase (children := #[])
+    | .apply .. => return mkStep .«have» phrase
     | .done => return mkStep .close phrase (children := #[])
     | .claim claims _ _ _ closes =>
       if closes then

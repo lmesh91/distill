@@ -43,8 +43,6 @@ declare_syntax_cat distill_link_word (behavior := both)
 declare_syntax_cat distill_case_header (behavior := both)
 declare_syntax_cat distill_paren (behavior := both)
 declare_syntax_cat distill_discourse (behavior := both)
-declare_syntax_cat distill_let_tail (behavior := both)
-declare_syntax_cat distill_assume_mod
 declare_syntax_cat distill_clause (behavior := symbol)
 declare_syntax_cat distill_subclause (behavior := both)
 declare_syntax_cat distill_link (behavior := both)
@@ -53,6 +51,11 @@ declare_syntax_cat distill_sentence (behavior := both)
 declare_syntax_cat distill_proof_step
 
 /-! ## 2. Sentence Period & English Term Boundary Helpers -/
+
+/-- Whether `stx` stands for something that was left out. -/
+private partial def isBlank : Syntax → Bool
+  | .node _ _ args => args.all isBlank
+  | _ => false
 
 /-- Strip a rightmost `Lean.Parser.Term.completion #[inner, dotAtom]` node (produced when Lean's
 `term` parser consumes a sentence-final `.` right after an identifier or projection), or the `.`
@@ -81,12 +84,9 @@ partial def stripRightmostCompletion (stx : Syntax) : Option (Syntax × Syntax) 
     let rec go : Nat → Option (Syntax × Syntax)
       | 0 => none
       | k + 1 =>
-        match args[k]! with
-        | .node _ `null #[] => go k
-        | child =>
-          match stripRightmostCompletion child with
-          | some (cleanChild, dotAtom) => some (.node info kind (args.set! k cleanChild), dotAtom)
-          | none => none
+        if isBlank args[k]! then go k else
+          (stripRightmostCompletion args[k]!).map fun (cleanChild, dotAtom) =>
+            (.node info kind (args.set! k cleanChild), dotAtom)
     go args.size
   | _ => none
 
@@ -103,9 +103,7 @@ def distillPeriodFn : ParserFn := fun c s =>
         else
           let top := st.back
           let st' := st.pop
-          match top with
-          | .node _ `null #[] => popAndUnwrap fuel st' (top :: saved)
-          | _ =>
+          if isBlank top then popAndUnwrap fuel st' (top :: saved) else
             match stripRightmostCompletion top with
             | some (clean, dotAtom) =>
               some ((clean :: saved).foldl (init := st') (·.push ·), dotAtom)
@@ -473,91 +471,7 @@ scoped syntax (name := ddByReason)
       <|> &"cases" <|> &"case " <|> &"rewriting"))
   atomic((&"the ")? &"definition " &"of ")? distill_phrase_word+ (", ")? : distill_discourse
 
--- Core clauses (supported set only)
-scoped syntax (name := dltTyped) " : " term : distill_let_tail
-scoped syntax (name := dltElement)
-  &" be " (&"an " <|> &"any ")? (&"arbitrary " <|> &"any ")?
-  &"element" (&" of " term)? : distill_let_tail
-scoped syntax (name := damFirst) &"first " : distill_assume_mod
-
-scoped syntax (name := dcLetMem)
-  (&"Let " <|> &"let " <|> &"Take " <|> &"take "
-   <|> &"Fix " <|> &"fix " <|> &"Consider " <|> &"consider ")
-  ((&"an " <|> &"any ")? (&"arbitrary " <|> &"any ")? (&"element ")?)?
-  ident (" ∈ " <|> " in ") term : distill_clause
-
-scoped syntax (name := dcLetVar)
-  (&"Let " <|> &"let " <|> &"Take " <|> &"take "
-   <|> &"Fix " <|> &"fix " <|> &"Consider " <|> &"consider ")
-  ((&"an " <|> &"any ")? (&"arbitrary " <|> &"any ")? (&"element ")?)?
-  ident (distill_let_tail)? : distill_clause
-
-scoped syntax (name := dcAssume)
-  (&"Suppose " <|> &"suppose " <|> &"Assume " <|> &"assume ")
-  (distill_assume_mod)? distill_adverb* (&"that ")?
-  distill_prop : distill_clause
-
-scoped syntax (name := dcSuffices)
-  (&"It " <|> &"it ") &"suffices " "to " (&"show " <|> &"prove " <|> &"establish ") (&"that ")?
-  distill_prop (distill_paren)* : distill_clause
-
-scoped syntax (name := dcSectionHeader)
-  (atomic((&"We " <|> &"we ") distill_adverb* (&"show " <|> &"prove " <|> &"establish ") &"that ")
-   <|> atomic((&"It " <|> &"it ") &"remains " "to "
-     (&"show " <|> &"prove " <|> &"establish ") (&"that ")?))
-  distill_prop (distill_paren)* : distill_clause
-
-scoped syntax (name := dcSplitDirections)
-  (&"We " <|> &"we ") distill_adverb* (&"show " <|> &"prove " <|> &"establish " <|> &"check ")
-  (&"both " (&"directions" <|> &"direction")) : distill_clause
-
-scoped syntax (name := dcSplitGoal)
-  (&"We " <|> &"we ") distill_adverb*
-  (&"show " <|> &"prove " <|> &"establish " <|> &"check " <|> &"apply ")
-  notFollowedBy(&"both " (&"directions" <|> &"direction"))
-  (atomic(term " and " term) <|> distill_phrase_word+) : distill_clause
-
-scoped syntax (name := dcApplyLocal)
-  (&"Applying " <|> &"applying ") (&"this " <|> &"the ")
-  (&"inclusion " <|> &"lemma " <|> &"result " <|> &"fact " <|> &"claim ")?
-  "to " (atomic("(" sepBy1(term, ", ") ")") <|> sepBy1(term, " and "))
-  distill_link_word distill_adverb* distill_prop (distill_paren)* : distill_clause
-
-scoped syntax (name := dcClaim)
-  (&"Because " <|> &"because " <|> &"Since " <|> &"since " <|> &"As " <|> &"as "
-   <|> atomic(&"Given " (&"that ")?) <|> atomic(&"given " (&"that ")?)
-   <|> &"From " <|> &"from " <|> &"Combining " <|> &"combining "
-   <|> atomic(&"Together " "with ") <|> atomic(&"together " "with "))
-  notFollowedBy(ident &"was ")
-  distill_fact_list (", ")?
-  ((&"we " distill_adverb*
-      (&"have " <|> &"get " <|> &"obtain " <|> &"conclude "
-       <|> &"deduce " <|> &"know " <|> &"see " <|> &"find ") (&"that ")?)
-   <|> (&"it " &"follows " distill_adverb* (&"that ")?)
-   <|> ((&"this " <|> &"it ")? distill_link_word))?
-  distill_adverb* distill_prop distill_adverb* (distill_reason)? (distill_paren)* : distill_clause
-
-scoped syntax (name := dcSinceArb)
-  (&"Since " <|> &"Because " <|> &"As " <|> atomic(&"Given " (&"that ")?))
-  ident &"was " &"arbitrary" ", "
-  ("we " distill_adverb* (&"conclude " <|> &"have ") (&"that ")?)?
-  distill_prop (distill_paren)* : distill_clause
-
-scoped syntax (name := dcConclude)
-  ((&"Then" <|> &"then" <|> &"Thus" <|> &"thus" <|> &"So" <|> &"so"
-    <|> &"Hence" <|> &"hence" <|> &"Therefore" <|> &"therefore"
-    <|> &"Consequently" <|> &"consequently"
-    <|> ((&"Note " <|> &"note " <|> &"Notice " <|> &"notice " <|> &"Observe " <|> &"observe "
-          <|> &"Recall " <|> &"recall " <|> &"Claim " <|> &"claim ") (&"that ")?)
-    <|> (&"We " distill_adverb*
-          (&"have " <|> &"conclude " <|> &"obtain " <|> &"get "
-           <|> &"know " <|> &"see " <|> &"note " <|> &"observe ") (&"that ")?)
-    <|> ("we " distill_adverb*
-          (&"have " <|> &"conclude " <|> &"obtain " <|> &"get ") (&"that ")?)) (", ")?)
-  distill_adverb* distill_prop distill_adverb* (distill_reason)? (distill_paren)* : distill_clause
-
-scoped syntax (name := dcDone) (&"We " <|> &"we ") &"are " &"done" : distill_clause
-scoped syntax (name := dcGap) (&"Proof " <|> &"proof ") &"omitted" : distill_clause
+-- The clauses themselves are in `Distill.English.Wordings`.
 
 -- Subclauses, linkers, and sentences
 scoped syntax (name := dscClause) distill_clause : distill_subclause
