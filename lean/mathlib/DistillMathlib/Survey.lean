@@ -1,6 +1,4 @@
-import Distill.English
-import Distill.Informalize
-import Distill.Translate
+import Distill.Engine
 
 /-!
 # How much of a Lean file does Distill explain?
@@ -53,15 +51,16 @@ structure FileReport where
   inspectMs : Nat := 0
   deriving ToJson, FromJson, Inhabited
 
-/-- Mathlib's own options (`mathlibLeanOptions` in its lakefile), without its style linters. -/
+/-- Mathlib's own options (`mathlibLeanOptions` in its lakefile), without its style linters. Proofs
+are elaborated in the background, as `lake build` does. Without that, a few private theorems cannot
+be found by the theorems after them. -/
 def mathlibOptions : Options :=
-  let opts := ({} : Options)
+  ({} : Options)
     |>.setBool `pp.unicode.fun true
     |>.setBool `autoImplicit false
     |>.set `maxSynthPendingDepth 3
     |>.setBool `linter.all false
-  -- The trees are read when the file is done, so nothing may still be running.
-  Elab.async.set opts false
+    |>.setBool `Elab.async true
 
 private def isShownAsLean (s : InteractiveStep) : Bool :=
   s.kind == .opaque || s.kind == .explanationUnavailable
@@ -78,6 +77,32 @@ private def groupOf (env : Environment) (isTerm : Bool) (source : String) : Stri
 /-- All steps, with the ones inside other steps. -/
 private partial def allSteps (steps : Array InteractiveStep) : Array InteractiveStep :=
   steps.flatMap fun s => #[s] ++ allSteps s.children
+
+/-! ## Surveying with names
+
+The names of `DistillMathlib` cannot be imported into a file that they are about. They are written to
+a file once, and each survey adds the ones for declarations that the surveyed file can see. -/
+
+structure Names where
+  /-- The declaration, its phrase, and whether that names a type or a theorem. -/
+  names : Array (Name × String × String)
+  unfold : Array (Name × Array Name)
+  deriving ToJson, FromJson, Inhabited
+
+def Names.of (env : Environment) : Names where
+  names := (nameRegistryExt.getState env).byDecl.toArray.map fun (n, e) =>
+    (n, e.phrase, match e.kind with | .theorem => "theorem" | .type => "type" | _ => "definition")
+  unfold := (unfoldAliasExt.getState env).byDecl.toArray
+
+private def Names.addTo (names : Names) (env : Environment) : Environment := Id.run do
+  let mut env := env
+  for (declName, phrase, kind) in names.names do
+    if env.contains declName then
+      let kind := match kind with | "theorem" => .theorem | "type" => .type | _ => .definition
+      env := nameRegistryExt.addEntry env { declName, phrase, kind }
+  for entry in names.unfold do
+    if env.contains entry.1 then env := unfoldAliasExt.addEntry env entry
+  return env
 
 /-- What Distill writes for a theorem that it cannot name. -/
 private def unnamedTheorem := "a lemma from the Lean library"
@@ -112,7 +137,8 @@ private def writtenDecls (trees : Array InfoTree) : NameSet :=
       | some n => names.insert n
       | none => names
 
-def surveyFile (path : System.FilePath) (module : Name) : IO FileReport := do
+def surveyFile (path : System.FilePath) (module : Name) (names : Names := default) :
+    IO FileReport := do
   let inputCtx := Parser.mkInputContext (← IO.FS.readFile path) path.toString
   let (header, parserState, messages) ← Parser.parseHeader inputCtx
   let (env, messages) ←
@@ -120,7 +146,7 @@ def surveyFile (path : System.FilePath) (module : Name) : IO FileReport := do
   let errorsIn (log : MessageLog) : IO (Array String) :=
     (log.toArray.filter (·.severity == .error)).mapM (·.toString)
   if messages.hasErrors then return { module := toString module, errors := ← errorsIn messages }
-  let state := { Command.mkState env messages mathlibOptions with infoState := { enabled := true } }
+  let state := { Command.mkState (names.addTo env) messages mathlibOptions with infoState := { enabled := true } }
   let start ← IO.monoMsNow
   let s ← IO.processCommands inputCtx parserState state
   let trees := (← IO.wait s.commandState.infoState.substituteLazy).trees.toArray

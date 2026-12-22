@@ -6,23 +6,33 @@ the function behind `Distill.inspect`, without any of the names in `DistillMathl
 A proof is **fully explained** if none of its steps is shown as Lean. That only says that Distill found
 words, not that they read well. The last column leaves out proofs that cite “a lemma from the Lean
 library”, which tells a reader little. Theorems made by `@[to_additive]` and `@[to_dual]`
-(306 here) are not counted, since nobody wrote their proofs.
+(8352 here) are not counted, since nobody wrote their proofs.
 
 | Area | Files | Definitions | Proofs | Fully explained | …and every theorem has a name |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `Data/Set` | 59 | 129 | 3157 | 1467 (46.5%) | 334 (10.6%) |
+| `Order` | 335 | 1806 | 13697 | 6020 (44.0%) | 1558 (11.4%) |
 | `Logic` | 47 | 453 | 1582 | 585 (37.0%) | 153 (9.7%) |
-| **Total** | 106 | 582 | 4739 | 2052 (43.3%) | 487 (10.3%) |
+| `Data/Nat` | 89 | 130 | 1893 | 456 (24.1%) | 61 (3.2%) |
+| `Algebra/Group` | 163 | 1245 | 6028 | 2549 (42.3%) | 505 (8.4%) |
+| `Topology` | 539 | 2524 | 14190 | 5490 (38.7%) | 894 (6.3%) |
+| **Total** | 1232 | 6287 | 40547 | 16567 (40.9%) | 3505 (8.6%) |
 
 ## Robustness and speed
 
-- Crashed or timed out: 0. Panicked: 0. Did not elaborate cleanly: 0.
-- Elaborating took 46 s and explaining 21 s, added over all files. The slowest to explain:
-  - `Mathlib.Data.Set.Function`: 1.6 s, after 1.6 s of elaboration
-  - `Mathlib.Data.Set.Card`: 1.1 s, after 3.2 s of elaboration
-  - `Mathlib.Data.Set.Image`: 1.0 s, after 2.5 s of elaboration
-  - `Mathlib.Data.Set.Prod`: 0.9 s, after 2.7 s of elaboration
-  - `Mathlib.Data.Set.Basic`: 0.8 s, after 1.0 s of elaboration
+- Crashed or timed out: 0. Panicked: 0. Did not elaborate cleanly: 6.
+  - `Mathlib.Order.BooleanAlgebra.Basic`: /home/coding-agent/distill/lean/mathlib/.lake/packages/mathlib/Mathlib/Order/BooleanAlgebr
+  - `Mathlib.Algebra.Group.End`: /home/coding-agent/distill/lean/mathlib/.lake/packages/mathlib/Mathlib/Algebra/Group/End.l
+  - `Mathlib.Topology.ExtremallyDisconnected`: /home/coding-agent/distill/lean/mathlib/.lake/packages/mathlib/Mathlib/Topology/Extremally
+  - `Mathlib.Topology.MetricSpace.GromovHausdorff`: /home/coding-agent/distill/lean/mathlib/.lake/packages/mathlib/Mathlib/Topology/MetricSpac
+  - `Mathlib.Topology.MetricSpace.GromovHausdorffRealized`: /home/coding-agent/distill/lean/mathlib/.lake/packages/mathlib/Mathlib/Topology/MetricSpac
+  - `Mathlib.Topology.MetricSpace.Pseudo.Defs`: /home/coding-agent/distill/lean/mathlib/.lake/packages/mathlib/Mathlib/Topology/MetricSpac
+- Elaborating took 729 s and explaining 359 s, added over all files. The slowest to explain:
+  - `Mathlib.Topology.EMetricSpace.BoundedVariation`: 2.7 s, after 6.0 s of elaboration
+  - `Mathlib.Topology.CWComplex.Classical.Basic`: 2.6 s, after 2.7 s of elaboration
+  - `Mathlib.Topology.MetricSpace.GromovHausdorff`: 2.4 s, after 3.0 s of elaboration
+  - `Mathlib.Algebra.Group.Submonoid.Operations`: 2.3 s, after 2.7 s of elaboration
+  - `Mathlib.Topology.Algebra.InfiniteSum.Basic`: 2.2 s, after 2.0 s of elaboration
 
 ## Steps shown as Lean
 
@@ -31,56 +41,56 @@ nothing else is unexplained: explaining that group would complete them.
 
 | Group | Steps | | Alone | Examples |
 | --- | ---: | ---: | ---: | --- |
-| `simp` | 700 | 18.5% | 392 | `simp only [subset_def, not_imp_not]`<br>`simp only [iUnion_eq_univ_iff, mem_iUnion]`<br>`simp only [Shrink.rec, eqRec_eq_cast, cast_eq_iff_heq]` |
-| `rw` | 586 | 15.5% | 321 | `rw [he i hi, mem_empty_iff_false] at hx`<br>`rw [nonempty_subtype, not_exists, eq_empty_iff_forall_notMem]`<br>`rw [piecewise_eq_of_mem s f g hx, piecewise_eq_of_notMem s f g hy]` |
-| `term: ident` | 491 | 12.9% | 491 | `rfl` |
-| `grind` | 224 | 5.9% | 193 | `grind` |
-| `ext` | 177 | 4.7% | 22 | `ext`<br>`ext a`<br>`ext x` |
-| `term: app` | 126 | 3.3% | 126 | `congrArg Set.Mem h`<br>`Eq.refl ((ea.pprodProd eb).symm x)`<br>`Iff.trans mem_decode₂' (and_iff_right_of_imp fun e ↦ e ▸ encodek a)` |
-| `term: structInst` | 124 | 3.3% | 124 | `{ mp := SetCoe.ext, mpr := fun h ↦ h ▸ rfl }`<br>`{ mp := BijOn.symm h, mpr := BijOn.symm (InvOn.symm h) }`<br>`{ mp := fun h ↦ small_map e.symm, mpr := fun h ↦ small_map e }` |
-| `obtain` | 118 | 3.1% | 14 | `obtain ⟨a, ha⟩ := h b`<br>`obtain ⟨x, hxt⟩ := ht`<br>`obtain ⟨x, hx, rfl⟩ := h hz` |
-| `rintro` | 115 | 3.0% | 14 | `rintro ⟨x, hx⟩`<br>`rintro ⟨j, hj, haj⟩`<br>`rintro _ ⟨h₁, ⟨x, h, rfl⟩⟩` |
-| `simpa` | 112 | 3.0% | 70 | `simpa using h₂`<br>`simpa [ssubset_univ_iff]`<br>`simpa using! nonempty_iff_ne_empty` |
-| `refine` | 101 | 2.7% | 4 | `refine ⟨fun h ↦ ?_, ?_⟩`<br>`refine ⟨fun h ↦ ?_, fun h ↦ ?_⟩`<br>`refine and_congr Iff.rfl (and_congr Iff.rfl <\| forall₄_congr fun x hx y hy => ?_)` |
-| `simp_rw` | 97 | 2.6% | 72 | `simp_rw [compl_iInter]`<br>`simp_rw [inter_nonempty]`<br>`simp_rw [union_distrib_iInter_left]` |
-| `term: match` | 76 | 2.0% | 76 | `match hα with`<br>`match hs with`<br>`match s, t, H', H, x with` |
-| `rcases` | 64 | 1.7% | 8 | `rcases ha with ⟨_, ha, rfl⟩`<br>`rcases hd m n with ⟨p, mp, np⟩`<br>`rcases isEmpty_or_nonempty α with ⟨⟩` |
-| `exact` | 57 | 1.5% | 2 | `exact ha ∘ (· ▸ hx)`<br>`exact fun h => hi (h ▸ hj)`<br>`exact eq_univ_of_forall fun y => by rwa [Subsingleton.elim y x]` |
-| `induction` | 51 | 1.3% | 40 | `induction n with`<br>`induction s, h using Set.Finite.induction_on with`<br>`induction ab with grind [→ cases_head, Relator.RightUnique]` |
-| `cases` | 49 | 1.3% | 6 | `cases e`<br>`cases h with`<br>`cases hs : sel s` |
-| `rfl` | 49 | 1.3% | 9 | `rfl` |
-| `rwa` | 46 | 1.2% | 16 | `rwa [sSup_range]`<br>`rwa [mem_singleton.1 h]`<br>`rwa [nonempty_iff_ne_empty, Ne, ← encard_eq_zero]` |
-| `other` | 45 | 1.2% | 5 | `]` |
-| `constructor` | 36 | 0.9% | 1 | `constructor` |
-| `classical` | 32 | 0.8% | 24 | `classical` |
-| `aesop` | 32 | 0.8% | 23 | `aesop`<br>`aesop (add simp graphOn)` |
-| `by_cases` | 29 | 0.8% | 7 | `by_cases h : 1 = 0`<br>`by_cases hy : y = x`<br>`by_cases h : a == b <;> simp [h] <;> simpa [I.eq_iff] using h` |
-| `term: subst` | 24 | 0.6% | 23 | `h hx ▸ h₁ hx`<br>`Eq.symm hx ▸ h`<br>`Eq.symm (Surjective.range_eq h) ▸ subset_univ s` |
-| `subst` | 17 | 0.4% | 0 | `subst hα`<br>`subst hv`<br>`subst hsk` |
-| `suffices` | 14 | 0.4% | 0 | `suffices decodeSum n = none by`<br>`suffices h : b = (∑ i ∈ s, f i) / #s by`<br>`suffices Function.Injective (hf.restrict f) by` |
-| `convert` | 13 | 0.3% | 2 | `convert cutExpand_add_left t using 2 <;> apply add_comm`<br>`convert encard_coe_eq_coe_finsetCard (Finset.range k) using 1`<br>`convert (Finset.range n).finite_toSet.biUnion fun i _ ↦ finite_length_eq α i` |
-| `infer_instance` | 11 | 0.3% | 1 | `infer_instance` |
-| `contrapose!` | 10 | 0.3% | 5 | `contrapose!`<br>`contrapose! h`<br>`contrapose! hc` |
-| `tauto` | 10 | 0.3% | 0 | `tauto` |
-| `by_contra!` | 10 | 0.3% | 3 | `by_contra!`<br>`by_contra! h`<br>`by_contra! H` |
-| `convert!` | 10 | 0.3% | 1 | `convert! ha`<br>`convert! x.prop`<br>`convert! le_iSup₂ (α := α) i hj.1` |
-| `to_encard_tac` | 9 | 0.2% | 0 | `to_encard_tac` |
-| `split_ifs` | 8 | 0.2% | 6 | `split_ifs <;> grind`<br>`split_ifs <;> simp_all`<br>`split_ifs with h <;> simp [h]` |
-| `grw` | 7 | 0.2% | 6 | `grw [← f_inj.encard_image, hf.image_subset]`<br>`grw [← encard_singleton x, inter_subset_left]`<br>`grw [inter_comm, image2_inter_union_subset_union, image2_comm hf, union_self]` |
-| `lift` | 7 | 0.2% | 1 | `lift t to Finset α using ht`<br>`lift s to Finset α using hs`<br>`lift f to α → β using trivial` |
-| `congr` | 7 | 0.2% | 2 | `congr`<br>`congr with x` |
-| `gcongr` | 6 | 0.2% | 6 | `gcongr` |
-| `simp_all` | 6 | 0.2% | 2 | `simp_all` |
-| `lia` | 5 | 0.1% | 1 | `lia` |
-| `have` | 5 | 0.1% | 0 | `have ⟨f, hf⟩ := h fun _ ↦ c`<br>`have ⟨b₀, hb⟩ := not_forall.mp not_surj`<br>`have hn : t.ncard = u.ncard := congrArg Cardinal.toNat hctu` |
-| `by_contra` | 5 | 0.1% | 0 | `by_contra`<br>`by_contra H`<br>`by_contra h'` |
-| `let` | 5 | 0.1% | 0 | `let ⟨a₂, a₂'⟩ := aa'`<br>`let ⟨y, hy, hya⟩ := H`<br>`let ⟨x, hs, hx⟩ := hf hy` |
-| `by_cases!` | 3 | 0.1% | 0 | `by_cases! h : ∀ y ∈ s, f x ≤ f y`<br>`by_cases! h : ∀ a ∈ s, f a = b + 1`<br>`by_cases! h : ∀ i ∈ t, (s i).Finite` |
-| `apply` | 3 | 0.1% | 1 | `apply and_congr ?_ (by aesop)`<br>`apply piecewise_le <;> intros <;> simp [*]`<br>`apply Finset.le_card_of_inj_on_range <;> simpa` |
-| `match` | 3 | 0.1% | 2 | `match n with`<br>`match @decode s (Countable.toEncodable h) n with` |
-| `symm` | 3 | 0.1% | 0 | `symm` |
-| `intro` | 3 | 0.1% | 0 | `intro ⟨s, hs⟩`<br>`intro x ⟨⟨y, ys, hy⟩, ⟨z, zt, hz⟩⟩`<br>`intro _ ⟨_, ⟨⟨⟨_, ha⟩, rfl⟩, _, ⟨_, rfl⟩, _⟩⟩` |
-| `term: anonymousCtor` | 3 | 0.1% | 3 | `⟨mapsTo_image h (BijOn.mapsTo ha),`<br>`⟨MapsTo.inter_inter (BijOn.mapsTo h₁) h₂,`<br>`⟨fun x y h' ↦ Subtype.ext (BijOn.injOn h x.property y.property (Subtype.ext_iff.mp h')), f` |
+| `rw` | 7286 | 17.7% | 2936 | `rw [← h x, hg, h]`<br>`rw [Filter.map_comm h_comm]`<br>`rw [nonempty_subtype, not_exists, eq_empty_iff_forall_notMem]` |
+| `simp` | 7254 | 17.6% | 3266 | `simp [Set.image_inter hf]`<br>`simp only [subset_def, not_imp_not]`<br>`simp only [Set.subset_def, mem_closure_iff]` |
+| `term: ident` | 4868 | 11.8% | 4868 | `rfl` |
+| `simpa` | 1936 | 4.7% | 1041 | `simpa using! nonempty_iff_ne_empty`<br>`simpa using card_type (α := PEmpty)`<br>`simpa [OrderDual.exists] using hs (ofDual b') hb'` |
+| `obtain` | 1760 | 4.3% | 162 | `obtain ⟨b, hb⟩ := hs.2`<br>`obtain ⟨x, rfl⟩ := hf y`<br>`obtain hs \| hs := s.infinite_or_finite` |
+| `refine` | 1682 | 4.1% | 52 | `refine ⟨fun h ↦ ?_, ?_⟩`<br>`refine atTop_le_cobounded.antisymm' fun s ↦ ?_`<br>`refine ⟨fun H ↦ continuous_mk_symm.comp_continuousOn H, fun H ↦ ?_⟩` |
+| `rcases` | 1329 | 3.2% | 119 | `rcases hn with ⟨hf, hn⟩`<br>`rcases s.finite_or_infinite with hs \| hs`<br>`rcases fiber_decomp t' ht' with htu \| htv` |
+| `ext` | 1299 | 3.1% | 63 | `ext`<br>`ext x`<br>`ext <;> simp` |
+| `rintro` | 1153 | 2.8% | 98 | `rintro ⟨x, y⟩`<br>`rintro ⟨x, hx⟩`<br>`rintro ⟨j, hj, h⟩` |
+| `simp_rw` | 984 | 2.4% | 455 | `simp_rw [inter_nonempty]`<br>`simp_rw [Prod.map_apply, e1]`<br>`simp_rw [ContinuousAt, map_zero, (Valued.hasBasis_nhds_zero _ _).tendsto_iff` |
+| `exact` | 901 | 2.2% | 30 | `exact ⟨⋃ i, v i, isOpen_iUnion hv, by simp_all [iUnion_inter]⟩`<br>`exact eq_univ_of_forall fun y => by rwa [Subsingleton.elim y x]`<br>`exact ⟨a.2, fun b x y ↦ by simpa [h (show ⟨b, y⟩ ≤ a by exact x) ma]⟩` |
+| `term: structInst` | 871 | 2.1% | 871 | `{ mp := SetCoe.ext, mpr := fun h ↦ h ▸ rfl }`<br>`{ mp := units_inv_symm_left, mpr := units_inv_symm_left }`<br>`{ mp := fun hs ↦ symm_preimage_eq' h ▸ isOpen_inter_preimage e.symm hs,` |
+| `term: app` | 642 | 1.6% | 641 | `le_antisymm`<br>`congrArg Set.Mem h`<br>`sInf_le fun _x x_1 ↦` |
+| `other` | 617 | 1.5% | 54 | `]` |
+| `cases` | 578 | 1.4% | 152 | `cases e`<br>`cases x`<br>`cases hs : sel s` |
+| `grind` | 504 | 1.2% | 326 | `grind` |
+| `rfl` | 502 | 1.2% | 61 | `rfl` |
+| `rwa` | 500 | 1.2% | 127 | `rwa [compl_compl]`<br>`rwa [e.subtypeRestr_source] at this`<br>`rwa [nonempty_iff_ne_empty, Ne, ← encard_eq_zero]` |
+| `induction` | 457 | 1.1% | 274 | `induction n with`<br>`induction n using binaryRec with`<br>`induction s, h using Set.Finite.induction_on with` |
+| `constructor` | 452 | 1.1% | 19 | `constructor` |
+| `term: match` | 364 | 0.9% | 363 | `match h1 with`<br>`match ht with`<br>`match hl with` |
+| `by_cases` | 350 | 0.8% | 33 | `by_cases h : 1 = 0`<br>`by_cases ha : IsMin a`<br>`by_cases hbot : L.NeBot` |
+| `classical` | 261 | 0.6% | 187 | `classical`<br>`classical simp_rw [← mulHom_image_iff ⟨f, mul⟩ f.inj', Finset.map_eq_image]; rfl` |
+| `suffices` | 259 | 0.6% | 11 | `suffices closure s = I by rw [this]; rfl`<br>`suffices Function.Injective (hf.restrict f) by`<br>`suffices Epi f ↔ Epi ((forget TopCat).map f) by` |
+| `convert` | 219 | 0.5% | 35 | `convert hasProd_one`<br>`convert inf_mem_subalgebra_closure A f g`<br>`convert encard_coe_eq_coe_finsetCard (Finset.range k) using 1` |
+| `have` | 211 | 0.5% | 9 | `have ⟨b₀, hb⟩ := not_forall.mp not_surj`<br>`have : f x ∈ t := (h x hx).symm ▸ mem_of_mem_nhds ht`<br>`have hdir : Directed (· ≥ ·) fun i => 𝓟 (A \ U i) :=` |
+| `congr` | 208 | 0.5% | 8 | `congr`<br>`congr 1`<br>`congr with x` |
+| `term: subst` | 173 | 0.4% | 171 | `Eq.symm hx ▸ h`<br>`Eq.symm hf.eq_induced ▸ map_nhdsSet_induced_eq s`<br>`univ_inter a ▸ isClopen_inter_of_disjoint_cover_clopen isClopen_univ cover ha hb hab` |
+| `fun_prop` | 169 | 0.4% | 45 | `fun_prop` |
+| `apply` | 164 | 0.4% | 20 | `apply Continuous.comp'`<br>`apply le_infEDist.mpr fun y hy ↦ ?_`<br>`apply (Ne.ite_eq_left_iff _).trans <;> simp` |
+| `convert!` | 163 | 0.4% | 18 | `convert! ha`<br>`convert! nhds_basis_opens x using 2`<br>`convert! v.subgroups_basis.hasBasis_nhds_zero.comap _` |
+| `simp_all` | 162 | 0.4% | 41 | `simp_all`<br>`simp_all [InvImage]` |
+| `aesop` | 161 | 0.4% | 69 | `aesop`<br>`aesop (add safe forward [le_antisymm, le_of_lt])` |
+| `contrapose!` | 140 | 0.3% | 36 | `contrapose!`<br>`contrapose! h`<br>`contrapose! hxy` |
+| `split_ifs` | 122 | 0.3% | 18 | `split_ifs with hs`<br>`split_ifs <;> simp_all`<br>`split_ifs <;> simp [*]` |
+| `lia` | 117 | 0.3% | 34 | `lia` |
+| `infer_instance` | 115 | 0.3% | 8 | `infer_instance` |
+| `calc` | 105 | 0.3% | 11 | `calc`<br>`calc edist (f x) (f y)` |
+| `filter_upwards` | 105 | 0.3% | 3 | `filter_upwards [self_mem_nhdsWithin] with y hy`<br>`filter_upwards [tendsto_atTop.1 hf (n * max b 0)] with x hx`<br>`filter_upwards [L.eventually_le_support] with a using by grind` |
+| `gcongr` | 103 | 0.2% | 41 | `gcongr` |
+| `lift` | 102 | 0.2% | 9 | `lift x to α using hx`<br>`lift a to ↥(U i) using hi`<br>`lift s to Finset α using hs` |
+| `dsimp` | 94 | 0.2% | 9 | `dsimp`<br>`dsimp only` |
+| `subst` | 84 | 0.2% | 9 | `subst v'`<br>`subst hsk`<br>`subst h h2` |
+| `by_contra` | 82 | 0.2% | 6 | `by_contra`<br>`by_contra h`<br>`by_contra hx'` |
+| `by_contra!` | 73 | 0.2% | 6 | `by_contra! H`<br>`by_contra! h'`<br>`by_contra! hx'` |
+| `let` | 67 | 0.2% | 8 | `let ⟨C, hC, _⟩ := h`<br>`let ⟨x, hs, hx⟩ := hf hy`<br>`let s' : SaturatedSubmonoid M :=` |
+| `tauto` | 66 | 0.2% | 15 | `tauto` |
+| `intro` | 58 | 0.1% | 0 | `intro _ ⟨aA, aB⟩`<br>`intro ⟨x, hx⟩ ⟨y, hy⟩ h`<br>`intro ⟨⟨b, _, hb⟩, ⟨a, _, ha⟩⟩` |
+| `norm_cast` | 54 | 0.1% | 1 | `norm_cast`<br>`norm_cast at h` |
+| `congrm` | 48 | 0.1% | 2 | `congrm $h x`<br>`congrm s.domRestrict $(map_add φ x y)` |
 
 ## Files
 
@@ -150,6 +160,348 @@ nothing else is unexplained: explaining that group would complete them.
 
 </details>
 
+<details><summary><code>Order</code></summary>
+
+| File | Files | Definitions | Proofs | Fully explained | …and every theorem has a name |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `Order.Antichain` | 1 | 4 | 92 | 66 (71.7%) | 20 (21.7%) |
+| `Order.Antisymmetrization` | 1 | 10 | 67 | 53 (79.1%) | 35 (52.2%) |
+| `Order.Atoms.Finite` | 1 | 0 | 8 | 1 (12.5%) | 0 (0.0%) |
+| `Order.Atoms` | 1 | 20 | 125 | 47 (37.6%) | 21 (16.8%) |
+| `Order.Basic` | 1 | 14 | 170 | 100 (58.8%) | 91 (53.5%) |
+| `Order.Birkhoff` | 1 | 9 | 19 | 1 (5.3%) | 0 (0.0%) |
+| `Order.BooleanAlgebra.Basic` | 1 | 5 | 105 | 35 (33.3%) | 5 (4.8%) |
+| `Order.BooleanAlgebra.Defs` | 1 | 3 | 4 | 0 (0.0%) | 0 (0.0%) |
+| `Order.BooleanAlgebra.Set` | 1 | 1 | 235 | 184 (78.3%) | 59 (25.1%) |
+| `Order.BooleanGenerators` | 1 | 5 | 8 | 2 (25.0%) | 1 (12.5%) |
+| `Order.BooleanSubalgebra` | 1 | 8 | 103 | 54 (52.4%) | 10 (9.7%) |
+| `Order.Booleanisation` | 1 | 6 | 29 | 1 (3.4%) | 0 (0.0%) |
+| `Order.BoundedOrder.Basic` | 1 | 12 | 92 | 53 (57.6%) | 4 (4.3%) |
+| `Order.BoundedOrder.Lattice` | 1 | 0 | 17 | 9 (52.9%) | 0 (0.0%) |
+| `Order.BoundedOrder.Monotone` | 1 | 0 | 17 | 10 (58.8%) | 10 (58.8%) |
+| `Order.Bounds.Basic` | 1 | 11 | 203 | 112 (55.2%) | 52 (25.6%) |
+| `Order.Bounds.Defs` | 1 | 16 | 0 | 0 (–) | 0 (–) |
+| `Order.Bounds.Image` | 1 | 0 | 52 | 30 (57.7%) | 0 (0.0%) |
+| `Order.Bounds.Lattice` | 1 | 0 | 5 | 2 (40.0%) | 0 (0.0%) |
+| `Order.Bounds.OrderIso` | 1 | 0 | 7 | 1 (14.3%) | 0 (0.0%) |
+| `Order.BourbakiWitt` | 1 | 5 | 18 | 4 (22.2%) | 0 (0.0%) |
+| `Order.Category.BddDistLat` | 1 | 10 | 20 | 2 (10.0%) | 0 (0.0%) |
+| `Order.Category.BddLat` | 1 | 12 | 18 | 2 (11.1%) | 0 (0.0%) |
+| `Order.Category.BddOrd` | 1 | 9 | 19 | 2 (10.5%) | 0 (0.0%) |
+| `Order.Category.BoolAlg` | 1 | 10 | 19 | 2 (10.5%) | 0 (0.0%) |
+| `Order.Category.CompleteLat` | 1 | 4 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Category.DistLat` | 1 | 9 | 18 | 2 (11.1%) | 0 (0.0%) |
+| `Order.Category.FinBddDistLat` | 1 | 10 | 17 | 2 (11.8%) | 0 (0.0%) |
+| `Order.Category.FinBoolAlg` | 1 | 6 | 3 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Category.FinPartOrd` | 1 | 6 | 8 | 1 (12.5%) | 0 (0.0%) |
+| `Order.Category.Frm` | 1 | 6 | 17 | 2 (11.8%) | 0 (0.0%) |
+| `Order.Category.HeytAlg` | 1 | 7 | 17 | 2 (11.8%) | 0 (0.0%) |
+| `Order.Category.Lat` | 1 | 9 | 18 | 2 (11.1%) | 0 (0.0%) |
+| `Order.Category.LinOrd` | 1 | 7 | 18 | 2 (11.1%) | 0 (0.0%) |
+| `Order.Category.NonemptyFinLinOrd` | 1 | 9 | 13 | 1 (7.7%) | 0 (0.0%) |
+| `Order.Category.OmegaCompletePartialOrder` | 1 | 7 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Category.PartOrd` | 1 | 12 | 18 | 2 (11.1%) | 0 (0.0%) |
+| `Order.Category.PartOrdEmb` | 1 | 17 | 24 | 5 (20.8%) | 0 (0.0%) |
+| `Order.Category.Preord` | 1 | 9 | 17 | 2 (11.8%) | 0 (0.0%) |
+| `Order.Category.Semilat` | 1 | 7 | 6 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Circular.ZMod` | 1 | 0 | 4 | 4 (100.0%) | 4 (100.0%) |
+| `Order.Circular` | 1 | 12 | 36 | 31 (86.1%) | 4 (11.1%) |
+| `Order.Closure` | 1 | 18 | 63 | 48 (76.2%) | 2 (3.2%) |
+| `Order.Cofinal` | 1 | 0 | 33 | 10 (30.3%) | 5 (15.2%) |
+| `Order.CompactlyGenerated.Basic` | 1 | 4 | 70 | 16 (22.9%) | 5 (7.1%) |
+| `Order.CompactlyGenerated.Intervals` | 1 | 0 | 3 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Comparable` | 1 | 2 | 30 | 19 (63.3%) | 15 (50.0%) |
+| `Order.Compare` | 1 | 2 | 33 | 13 (39.4%) | 0 (0.0%) |
+| `Order.CompleteBooleanAlgebra` | 1 | 26 | 67 | 20 (29.9%) | 3 (4.5%) |
+| `Order.CompleteLattice.Basic` | 1 | 3 | 172 | 74 (43.0%) | 28 (16.3%) |
+| `Order.CompleteLattice.Chain` | 1 | 2 | 9 | 2 (22.2%) | 2 (22.2%) |
+| `Order.CompleteLattice.Defs` | 1 | 10 | 32 | 14 (43.8%) | 1 (3.1%) |
+| `Order.CompleteLattice.Finset` | 1 | 0 | 36 | 20 (55.6%) | 4 (11.1%) |
+| `Order.CompleteLattice.Group` | 1 | 0 | 4 | 3 (75.0%) | 2 (50.0%) |
+| `Order.CompleteLattice.Lemmas` | 1 | 0 | 26 | 15 (57.7%) | 1 (3.8%) |
+| `Order.CompleteLattice.MulticoequalizerDiagram` | 1 | 4 | 6 | 1 (16.7%) | 0 (0.0%) |
+| `Order.CompleteLattice.PiLex` | 1 | 0 | 16 | 11 (68.8%) | 2 (12.5%) |
+| `Order.CompleteLattice.SetLike` | 1 | 0 | 15 | 5 (33.3%) | 5 (33.3%) |
+| `Order.CompleteLatticeIntervals` | 1 | 3 | 29 | 5 (17.2%) | 0 (0.0%) |
+| `Order.CompletePartialOrder` | 1 | 2 | 6 | 5 (83.3%) | 0 (0.0%) |
+| `Order.CompleteSublattice` | 1 | 8 | 25 | 6 (24.0%) | 2 (8.0%) |
+| `Order.Completion` | 1 | 7 | 36 | 9 (25.0%) | 0 (0.0%) |
+| `Order.Concept` | 1 | 16 | 92 | 55 (59.8%) | 9 (9.8%) |
+| `Order.ConditionallyCompleteLattice.Basic` | 1 | 0 | 82 | 60 (73.2%) | 0 (0.0%) |
+| `Order.ConditionallyCompleteLattice.Defs` | 1 | 8 | 0 | 0 (–) | 0 (–) |
+| `Order.ConditionallyCompleteLattice.Finset` | 1 | 0 | 35 | 10 (28.6%) | 0 (0.0%) |
+| `Order.ConditionallyCompleteLattice.Group` | 1 | 0 | 8 | 8 (100.0%) | 4 (50.0%) |
+| `Order.ConditionallyCompleteLattice.Indexed` | 1 | 0 | 72 | 30 (41.7%) | 2 (2.8%) |
+| `Order.ConditionallyCompleteLattice.WithTop` | 1 | 0 | 39 | 6 (15.4%) | 4 (10.3%) |
+| `Order.ConditionallyCompletePartialOrder.Basic` | 1 | 0 | 22 | 19 (86.4%) | 1 (4.5%) |
+| `Order.ConditionallyCompletePartialOrder.Defs` | 1 | 3 | 5 | 5 (100.0%) | 0 (0.0%) |
+| `Order.ConditionallyCompletePartialOrder.Indexed` | 1 | 0 | 33 | 15 (45.5%) | 0 (0.0%) |
+| `Order.Copy` | 1 | 15 | 0 | 0 (–) | 0 (–) |
+| `Order.CountableDenseLinearOrder` | 1 | 6 | 5 | 0 (0.0%) | 0 (0.0%) |
+| `Order.CountableSupClosed` | 1 | 4 | 55 | 22 (40.0%) | 1 (1.8%) |
+| `Order.Cover` | 1 | 0 | 156 | 64 (41.0%) | 44 (28.2%) |
+| `Order.Defs.Lattice` | 1 | 5 | 59 | 32 (54.2%) | 0 (0.0%) |
+| `Order.Defs.LinearOrder` | 1 | 4 | 50 | 28 (56.0%) | 9 (18.0%) |
+| `Order.Defs.PartialOrder` | 1 | 6 | 35 | 28 (80.0%) | 28 (80.0%) |
+| `Order.Defs.Prop` | 1 | 0 | 2 | 1 (50.0%) | 1 (50.0%) |
+| `Order.Defs.Unbundled` | 1 | 21 | 66 | 34 (51.5%) | 32 (48.5%) |
+| `Order.DirSupClosed` | 1 | 4 | 73 | 22 (30.1%) | 8 (11.0%) |
+| `Order.Directed` | 1 | 5 | 54 | 27 (50.0%) | 12 (22.2%) |
+| `Order.DirectedInverseSystem` | 1 | 25 | 32 | 12 (37.5%) | 2 (6.2%) |
+| `Order.Disjoint` | 1 | 6 | 112 | 61 (54.5%) | 35 (31.2%) |
+| `Order.Disjointed` | 1 | 1 | 31 | 11 (35.5%) | 6 (19.4%) |
+| `Order.Extension.Linear` | 1 | 2 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Extension.Well` | 1 | 3 | 2 | 2 (100.0%) | 0 (0.0%) |
+| `Order.Filter.AtTopBot.Archimedean` | 1 | 0 | 35 | 9 (25.7%) | 0 (0.0%) |
+| `Order.Filter.AtTopBot.Basic` | 1 | 0 | 64 | 28 (43.8%) | 0 (0.0%) |
+| `Order.Filter.AtTopBot.BigOperators` | 1 | 0 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Filter.AtTopBot.CompleteLattice` | 1 | 0 | 12 | 8 (66.7%) | 0 (0.0%) |
+| `Order.Filter.AtTopBot.CountablyGenerated` | 1 | 0 | 14 | 3 (21.4%) | 0 (0.0%) |
+| `Order.Filter.AtTopBot.Defs` | 1 | 2 | 13 | 6 (46.2%) | 1 (7.7%) |
+| `Order.Filter.AtTopBot.Disjoint` | 1 | 0 | 4 | 3 (75.0%) | 0 (0.0%) |
+| `Order.Filter.AtTopBot.Field` | 1 | 0 | 47 | 12 (25.5%) | 0 (0.0%) |
+| `Order.Filter.AtTopBot.Finite` | 1 | 0 | 10 | 1 (10.0%) | 0 (0.0%) |
+| `Order.Filter.AtTopBot.Finset` | 1 | 0 | 17 | 4 (23.5%) | 0 (0.0%) |
+| `Order.Filter.AtTopBot.Floor` | 1 | 0 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Filter.AtTopBot.Group` | 1 | 0 | 30 | 22 (73.3%) | 0 (0.0%) |
+| `Order.Filter.AtTopBot.Interval` | 1 | 0 | 12 | 8 (66.7%) | 0 (0.0%) |
+| `Order.Filter.AtTopBot.Map` | 1 | 0 | 7 | 1 (14.3%) | 0 (0.0%) |
+| `Order.Filter.AtTopBot.ModEq` | 1 | 0 | 5 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Filter.AtTopBot.Monoid` | 1 | 0 | 24 | 21 (87.5%) | 0 (0.0%) |
+| `Order.Filter.AtTopBot.Prod` | 1 | 0 | 9 | 1 (11.1%) | 0 (0.0%) |
+| `Order.Filter.AtTopBot.Ring` | 1 | 0 | 14 | 8 (57.1%) | 0 (0.0%) |
+| `Order.Filter.AtTopBot.Tendsto` | 1 | 0 | 21 | 14 (66.7%) | 0 (0.0%) |
+| `Order.Filter.Bases.Basic` | 1 | 10 | 122 | 50 (41.0%) | 7 (5.7%) |
+| `Order.Filter.Bases.Finite` | 1 | 1 | 12 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Filter.Basic` | 1 | 4 | 306 | 177 (57.8%) | 35 (11.4%) |
+| `Order.Filter.CardinalInter` | 1 | 5 | 41 | 23 (56.1%) | 4 (9.8%) |
+| `Order.Filter.Cocardinal` | 1 | 2 | 14 | 7 (50.0%) | 2 (14.3%) |
+| `Order.Filter.Cofinite` | 1 | 1 | 51 | 25 (49.0%) | 2 (3.9%) |
+| `Order.Filter.CountableInter` | 1 | 5 | 34 | 18 (52.9%) | 2 (5.9%) |
+| `Order.Filter.CountableSeparatingOn` | 1 | 1 | 18 | 8 (44.4%) | 1 (5.6%) |
+| `Order.Filter.CountablyGenerated` | 1 | 4 | 20 | 6 (30.0%) | 0 (0.0%) |
+| `Order.Filter.Curry` | 1 | 0 | 8 | 5 (62.5%) | 2 (25.0%) |
+| `Order.Filter.Defs` | 1 | 33 | 30 | 17 (56.7%) | 12 (40.0%) |
+| `Order.Filter.ENNReal` | 1 | 0 | 34 | 9 (26.5%) | 0 (0.0%) |
+| `Order.Filter.EventuallyConst` | 1 | 2 | 46 | 32 (69.6%) | 3 (6.5%) |
+| `Order.Filter.Extr` | 1 | 6 | 143 | 116 (81.1%) | 36 (25.2%) |
+| `Order.Filter.FilterProduct` | 1 | 0 | 12 | 4 (33.3%) | 0 (0.0%) |
+| `Order.Filter.Finite` | 1 | 0 | 60 | 33 (55.0%) | 0 (0.0%) |
+| `Order.Filter.Germ.Basic` | 1 | 19 | 82 | 22 (26.8%) | 5 (6.1%) |
+| `Order.Filter.Germ.OrderedMonoid` | 1 | 0 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Filter.IndicatorFunction` | 1 | 0 | 19 | 14 (73.7%) | 0 (0.0%) |
+| `Order.Filter.Interval` | 1 | 1 | 14 | 7 (50.0%) | 0 (0.0%) |
+| `Order.Filter.IsBounded` | 1 | 0 | 71 | 32 (45.1%) | 2 (2.8%) |
+| `Order.Filter.Ker` | 1 | 2 | 19 | 11 (57.9%) | 3 (15.8%) |
+| `Order.Filter.Lift` | 1 | 0 | 70 | 38 (54.3%) | 5 (7.1%) |
+| `Order.Filter.ListTraverse` | 1 | 0 | 3 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Filter.Map` | 1 | 2 | 189 | 73 (38.6%) | 20 (10.6%) |
+| `Order.Filter.NAry` | 1 | 1 | 50 | 22 (44.0%) | 2 (4.0%) |
+| `Order.Filter.Partial` | 1 | 9 | 25 | 10 (40.0%) | 6 (24.0%) |
+| `Order.Filter.Pi` | 1 | 1 | 45 | 16 (35.6%) | 0 (0.0%) |
+| `Order.Filter.Pointwise` | 1 | 49 | 240 | 172 (71.7%) | 9 (3.8%) |
+| `Order.Filter.Prod` | 1 | 0 | 98 | 31 (31.6%) | 0 (0.0%) |
+| `Order.Filter.Ring` | 1 | 0 | 4 | 4 (100.0%) | 0 (0.0%) |
+| `Order.Filter.SmallSets` | 1 | 1 | 32 | 18 (56.2%) | 0 (0.0%) |
+| `Order.Filter.Subsingleton` | 1 | 1 | 12 | 4 (33.3%) | 0 (0.0%) |
+| `Order.Filter.Tendsto` | 1 | 0 | 64 | 38 (59.4%) | 11 (17.2%) |
+| `Order.Filter.TendstoCofinite` | 1 | 4 | 11 | 2 (18.2%) | 0 (0.0%) |
+| `Order.Filter.Ultrafilter.Basic` | 1 | 1 | 17 | 7 (41.2%) | 0 (0.0%) |
+| `Order.Filter.Ultrafilter.Cardinality` | 1 | 0 | 6 | 1 (16.7%) | 0 (0.0%) |
+| `Order.Filter.Ultrafilter.Defs` | 1 | 8 | 60 | 31 (51.7%) | 4 (6.7%) |
+| `Order.Filter.ZeroAndBoundedAtFilter` | 1 | 6 | 15 | 7 (46.7%) | 0 (0.0%) |
+| `Order.Fin.Basic` | 1 | 12 | 71 | 36 (50.7%) | 7 (9.9%) |
+| `Order.Fin.Clamp` | 1 | 0 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Fin.Finset` | 1 | 3 | 6 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Fin.InsertNth` | 1 | 0 | 6 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Fin.Prod` | 1 | 0 | 3 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Fin.SuccAboveOrderIso` | 1 | 1 | 0 | 0 (–) | 0 (–) |
+| `Order.Fin.Tuple` | 1 | 7 | 28 | 9 (32.1%) | 0 (0.0%) |
+| `Order.FixedPoints` | 1 | 4 | 37 | 30 (81.1%) | 0 (0.0%) |
+| `Order.GaloisConnection.Basic` | 1 | 24 | 41 | 21 (51.2%) | 4 (9.8%) |
+| `Order.GaloisConnection.Defs` | 1 | 13 | 31 | 23 (74.2%) | 14 (45.2%) |
+| `Order.GameAdd` | 1 | 4 | 19 | 8 (42.1%) | 2 (10.5%) |
+| `Order.Grade` | 1 | 15 | 24 | 13 (54.2%) | 4 (16.7%) |
+| `Order.Height` | 1 | 1 | 22 | 8 (36.4%) | 1 (4.5%) |
+| `Order.Heyting.Basic` | 1 | 20 | 175 | 75 (42.9%) | 6 (3.4%) |
+| `Order.Heyting.Boundary` | 1 | 1 | 20 | 7 (35.0%) | 0 (0.0%) |
+| `Order.Heyting.Hom` | 1 | 15 | 57 | 12 (21.1%) | 0 (0.0%) |
+| `Order.Heyting.Regular` | 1 | 6 | 25 | 10 (40.0%) | 4 (16.0%) |
+| `Order.Hom.Basic` | 1 | 78 | 201 | 54 (26.9%) | 11 (5.5%) |
+| `Order.Hom.Bounded` | 1 | 23 | 68 | 11 (16.2%) | 0 (0.0%) |
+| `Order.Hom.BoundedLattice` | 1 | 22 | 85 | 7 (8.2%) | 0 (0.0%) |
+| `Order.Hom.CompleteLattice` | 1 | 31 | 92 | 16 (17.4%) | 0 (0.0%) |
+| `Order.Hom.Lattice` | 1 | 28 | 96 | 9 (9.4%) | 2 (2.1%) |
+| `Order.Hom.Lex` | 1 | 9 | 18 | 4 (22.2%) | 0 (0.0%) |
+| `Order.Hom.Order` | 1 | 0 | 10 | 2 (20.0%) | 0 (0.0%) |
+| `Order.Hom.PowersetCard` | 1 | 4 | 5 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Hom.Set` | 1 | 14 | 28 | 17 (60.7%) | 0 (0.0%) |
+| `Order.Hom.WithTopBot` | 1 | 30 | 48 | 18 (37.5%) | 0 (0.0%) |
+| `Order.Ideal` | 1 | 10 | 71 | 31 (43.7%) | 10 (14.1%) |
+| `Order.InitialSeg` | 1 | 26 | 80 | 34 (42.5%) | 0 (0.0%) |
+| `Order.Int.ConditionallyCompleteOrder` | 1 | 0 | 9 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Int.LeastGreatest` | 1 | 2 | 6 | 2 (33.3%) | 0 (0.0%) |
+| `Order.Interval.Basic` | 1 | 15 | 69 | 30 (43.5%) | 8 (11.6%) |
+| `Order.Interval.Finset.Basic` | 1 | 2 | 262 | 97 (37.0%) | 4 (1.5%) |
+| `Order.Interval.Finset.Box` | 1 | 1 | 12 | 1 (8.3%) | 0 (0.0%) |
+| `Order.Interval.Finset.Defs` | 1 | 31 | 115 | 44 (38.3%) | 0 (0.0%) |
+| `Order.Interval.Finset.DenselyOrdered` | 1 | 0 | 3 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Interval.Finset.Fin` | 1 | 0 | 181 | 68 (37.6%) | 12 (6.6%) |
+| `Order.Interval.Finset.Floor` | 1 | 0 | 17 | 1 (5.9%) | 0 (0.0%) |
+| `Order.Interval.Finset.Gaps` | 1 | 3 | 12 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Interval.Finset.Nat` | 1 | 0 | 45 | 8 (17.8%) | 0 (0.0%) |
+| `Order.Interval.Finset.SuccPred` | 1 | 0 | 45 | 3 (6.7%) | 0 (0.0%) |
+| `Order.Interval.Lex` | 1 | 0 | 4 | 4 (100.0%) | 0 (0.0%) |
+| `Order.Interval.Multiset` | 1 | 8 | 55 | 23 (41.8%) | 0 (0.0%) |
+| `Order.Interval.Set.Basic` | 1 | 0 | 225 | 105 (46.7%) | 32 (14.2%) |
+| `Order.Interval.Set.Card` | 1 | 0 | 18 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Interval.Set.Defs` | 1 | 9 | 18 | 8 (44.4%) | 8 (44.4%) |
+| `Order.Interval.Set.Disjoint` | 1 | 0 | 59 | 26 (44.1%) | 7 (11.9%) |
+| `Order.Interval.Set.Fin` | 1 | 0 | 180 | 46 (25.6%) | 0 (0.0%) |
+| `Order.Interval.Set.Final` | 1 | 0 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Interval.Set.Image` | 1 | 0 | 90 | 78 (86.7%) | 3 (3.3%) |
+| `Order.Interval.Set.Infinite` | 1 | 0 | 12 | 12 (100.0%) | 0 (0.0%) |
+| `Order.Interval.Set.InitialSeg` | 1 | 5 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Interval.Set.IsoIoo` | 1 | 1 | 0 | 0 (–) | 0 (–) |
+| `Order.Interval.Set.Limit` | 1 | 0 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Interval.Set.LinearOrder` | 1 | 0 | 147 | 59 (40.1%) | 26 (17.7%) |
+| `Order.Interval.Set.Monotone` | 1 | 0 | 43 | 41 (95.3%) | 0 (0.0%) |
+| `Order.Interval.Set.Nat` | 1 | 0 | 7 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Interval.Set.OrdConnected` | 1 | 0 | 40 | 13 (32.5%) | 1 (2.5%) |
+| `Order.Interval.Set.OrdConnectedComponent` | 1 | 5 | 25 | 11 (44.0%) | 1 (4.0%) |
+| `Order.Interval.Set.OrdConnectedLinear` | 1 | 0 | 5 | 1 (20.0%) | 0 (0.0%) |
+| `Order.Interval.Set.OrderEmbedding` | 1 | 0 | 10 | 4 (40.0%) | 0 (0.0%) |
+| `Order.Interval.Set.OrderIso` | 1 | 2 | 16 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Interval.Set.Pi` | 1 | 0 | 47 | 23 (48.9%) | 1 (2.1%) |
+| `Order.Interval.Set.ProjIcc` | 1 | 6 | 67 | 32 (47.8%) | 0 (0.0%) |
+| `Order.Interval.Set.SuccOrder` | 1 | 0 | 4 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Interval.Set.SuccPred` | 1 | 0 | 24 | 10 (41.7%) | 0 (0.0%) |
+| `Order.Interval.Set.SurjOn` | 1 | 0 | 8 | 2 (25.0%) | 0 (0.0%) |
+| `Order.Interval.Set.Union` | 1 | 0 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Interval.Set.UnorderedInterval` | 1 | 3 | 88 | 44 (50.0%) | 0 (0.0%) |
+| `Order.Interval.Set.WithBotTop` | 1 | 0 | 41 | 16 (39.0%) | 0 (0.0%) |
+| `Order.Irreducible` | 1 | 4 | 37 | 21 (56.8%) | 13 (35.1%) |
+| `Order.IsNormal` | 1 | 1 | 30 | 11 (36.7%) | 1 (3.3%) |
+| `Order.Iterate` | 1 | 0 | 22 | 9 (40.9%) | 0 (0.0%) |
+| `Order.JordanHolder` | 1 | 4 | 39 | 1 (2.6%) | 0 (0.0%) |
+| `Order.KonigLemma` | 1 | 0 | 5 | 0 (0.0%) | 0 (0.0%) |
+| `Order.KrullDimension` | 1 | 4 | 141 | 34 (24.1%) | 0 (0.0%) |
+| `Order.Lattice.Congruence` | 1 | 3 | 3 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Lattice.Nat` | 1 | 0 | 36 | 16 (44.4%) | 0 (0.0%) |
+| `Order.Lattice` | 1 | 19 | 79 | 24 (30.4%) | 1 (1.3%) |
+| `Order.LatticeIntervals` | 1 | 0 | 28 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Lex` | 1 | 6 | 16 | 4 (25.0%) | 4 (25.0%) |
+| `Order.LiminfLimsup` | 1 | 10 | 125 | 29 (23.2%) | 0 (0.0%) |
+| `Order.Max` | 1 | 8 | 52 | 33 (63.5%) | 29 (55.8%) |
+| `Order.MinMax` | 1 | 0 | 28 | 18 (64.3%) | 0 (0.0%) |
+| `Order.Minimal` | 1 | 8 | 120 | 72 (60.0%) | 48 (40.0%) |
+| `Order.ModularLattice` | 1 | 10 | 38 | 16 (42.1%) | 3 (7.9%) |
+| `Order.Monotone.Basic` | 1 | 0 | 109 | 65 (59.6%) | 34 (31.2%) |
+| `Order.Monotone.Defs` | 1 | 9 | 100 | 79 (79.0%) | 71 (71.0%) |
+| `Order.Monotone.Extension` | 1 | 0 | 2 | 1 (50.0%) | 0 (0.0%) |
+| `Order.Monotone.Monovary` | 1 | 4 | 88 | 80 (90.9%) | 62 (70.5%) |
+| `Order.Monotone.MonovaryOrder` | 1 | 1 | 9 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Monotone.Odd` | 1 | 0 | 4 | 2 (50.0%) | 0 (0.0%) |
+| `Order.Monotone.Union` | 1 | 0 | 8 | 4 (50.0%) | 0 (0.0%) |
+| `Order.Nat` | 1 | 0 | 3 | 2 (66.7%) | 0 (0.0%) |
+| `Order.NonemptyFiniteChains` | 1 | 4 | 4 | 2 (50.0%) | 2 (50.0%) |
+| `Order.Northcott` | 1 | 1 | 4 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Notation` | 1 | 7 | 0 | 0 (–) | 0 (–) |
+| `Order.Nucleus` | 1 | 6 | 36 | 8 (22.2%) | 4 (11.1%) |
+| `Order.OmegaCompletePartialOrder` | 1 | 25 | 82 | 26 (31.7%) | 3 (3.7%) |
+| `Order.OrdContinuous` | 1 | 4 | 21 | 9 (42.9%) | 2 (9.5%) |
+| `Order.OrderDual` | 1 | 9 | 36 | 13 (36.1%) | 9 (25.0%) |
+| `Order.OrderIsoNat` | 1 | 6 | 29 | 8 (27.6%) | 2 (6.9%) |
+| `Order.PFilter` | 1 | 5 | 16 | 14 (87.5%) | 4 (25.0%) |
+| `Order.PSigma` | 1 | 0 | 12 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Part` | 1 | 1 | 6 | 0 (0.0%) | 0 (0.0%) |
+| `Order.PartialSups` | 1 | 2 | 32 | 12 (37.5%) | 0 (0.0%) |
+| `Order.Partition.Basic` | 1 | 9 | 80 | 35 (43.8%) | 12 (15.0%) |
+| `Order.Partition.Equipartition` | 1 | 1 | 15 | 4 (26.7%) | 0 (0.0%) |
+| `Order.Partition.Finpartition` | 1 | 22 | 75 | 17 (22.7%) | 0 (0.0%) |
+| `Order.PiLex` | 1 | 1 | 32 | 9 (28.1%) | 0 (0.0%) |
+| `Order.Preorder.Chain` | 1 | 8 | 68 | 36 (52.9%) | 8 (11.8%) |
+| `Order.Preorder.Finite` | 1 | 0 | 19 | 6 (31.6%) | 1 (5.3%) |
+| `Order.Preorder.Finsupp` | 1 | 2 | 10 | 7 (70.0%) | 6 (60.0%) |
+| `Order.Preorder.PairwiseChain` | 1 | 0 | 4 | 4 (100.0%) | 0 (0.0%) |
+| `Order.PrimeIdeal` | 1 | 5 | 17 | 6 (35.3%) | 0 (0.0%) |
+| `Order.PrimeSeparator` | 1 | 0 | 3 | 1 (33.3%) | 0 (0.0%) |
+| `Order.Prod.Lex.Basic` | 1 | 0 | 27 | 11 (40.7%) | 1 (3.7%) |
+| `Order.Prod.Lex.Hom` | 1 | 1 | 0 | 0 (–) | 0 (–) |
+| `Order.PropInstances` | 1 | 1 | 13 | 3 (23.1%) | 1 (7.7%) |
+| `Order.Quotient` | 1 | 0 | 10 | 3 (30.0%) | 2 (20.0%) |
+| `Order.Radical` | 1 | 1 | 3 | 1 (33.3%) | 1 (33.3%) |
+| `Order.Rel.GaloisConnection` | 1 | 5 | 5 | 2 (40.0%) | 0 (0.0%) |
+| `Order.RelClasses` | 1 | 18 | 115 | 103 (89.6%) | 85 (73.9%) |
+| `Order.RelIso.Basic` | 1 | 63 | 122 | 39 (32.0%) | 5 (4.1%) |
+| `Order.RelIso.Set` | 1 | 5 | 14 | 6 (42.9%) | 1 (7.1%) |
+| `Order.RelSeries` | 1 | 34 | 116 | 24 (20.7%) | 4 (3.4%) |
+| `Order.Restriction` | 1 | 4 | 15 | 3 (20.0%) | 0 (0.0%) |
+| `Order.SaddlePoint` | 1 | 1 | 6 | 2 (33.3%) | 2 (33.3%) |
+| `Order.ScottContinuity.Complete` | 1 | 0 | 4 | 0 (0.0%) | 0 (0.0%) |
+| `Order.ScottContinuity.Prod` | 1 | 0 | 3 | 0 (0.0%) | 0 (0.0%) |
+| `Order.ScottContinuity` | 1 | 2 | 24 | 5 (20.8%) | 2 (8.3%) |
+| `Order.SemiconjSup` | 1 | 1 | 10 | 6 (60.0%) | 2 (20.0%) |
+| `Order.Set` | 1 | 0 | 2 | 2 (100.0%) | 0 (0.0%) |
+| `Order.SetAccumulate` | 1 | 1 | 17 | 5 (29.4%) | 0 (0.0%) |
+| `Order.SetDissipate` | 1 | 1 | 15 | 4 (26.7%) | 0 (0.0%) |
+| `Order.SetIsMax` | 1 | 0 | 2 | 2 (100.0%) | 2 (100.0%) |
+| `Order.SetNotation` | 1 | 10 | 8 | 2 (25.0%) | 2 (25.0%) |
+| `Order.Setoid.Basic` | 1 | 22 | 72 | 36 (50.0%) | 12 (16.7%) |
+| `Order.Setoid.Partition.Card` | 1 | 0 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Setoid.Partition` | 1 | 18 | 53 | 25 (47.2%) | 4 (7.5%) |
+| `Order.Shrink` | 1 | 1 | 9 | 2 (22.2%) | 0 (0.0%) |
+| `Order.Sigma.Lex` | 1 | 1 | 15 | 4 (26.7%) | 0 (0.0%) |
+| `Order.Sigma` | 1 | 2 | 19 | 2 (10.5%) | 0 (0.0%) |
+| `Order.Std` | 1 | 6 | 1 | 1 (100.0%) | 0 (0.0%) |
+| `Order.Sublattice` | 1 | 13 | 95 | 51 (53.7%) | 11 (11.6%) |
+| `Order.Sublocale` | 1 | 6 | 29 | 9 (31.0%) | 6 (20.7%) |
+| `Order.SuccPred.Archimedean` | 1 | 4 | 36 | 9 (25.0%) | 2 (5.6%) |
+| `Order.SuccPred.Basic` | 1 | 12 | 152 | 77 (50.7%) | 0 (0.0%) |
+| `Order.SuccPred.CompleteLinearOrder` | 1 | 0 | 23 | 10 (43.5%) | 0 (0.0%) |
+| `Order.SuccPred.ENat` | 1 | 0 | 26 | 19 (73.1%) | 3 (11.5%) |
+| `Order.SuccPred.Fin` | 1 | 0 | 12 | 0 (0.0%) | 0 (0.0%) |
+| `Order.SuccPred.InitialSeg` | 1 | 0 | 12 | 9 (75.0%) | 0 (0.0%) |
+| `Order.SuccPred.Int` | 1 | 0 | 5 | 0 (0.0%) | 0 (0.0%) |
+| `Order.SuccPred.IntervalSucc` | 1 | 0 | 17 | 7 (41.2%) | 0 (0.0%) |
+| `Order.SuccPred.Limit` | 1 | 14 | 122 | 58 (47.5%) | 7 (5.7%) |
+| `Order.SuccPred.LinearLocallyFinite` | 1 | 8 | 32 | 13 (40.6%) | 6 (18.8%) |
+| `Order.SuccPred.Nat` | 1 | 0 | 13 | 4 (30.8%) | 1 (7.7%) |
+| `Order.SuccPred.PNat` | 1 | 0 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Order.SuccPred.Relation` | 1 | 0 | 7 | 4 (57.1%) | 0 (0.0%) |
+| `Order.SuccPred.Tree` | 1 | 8 | 19 | 4 (21.1%) | 2 (10.5%) |
+| `Order.SuccPred.WithBot` | 1 | 2 | 16 | 2 (12.5%) | 0 (0.0%) |
+| `Order.Sum.Lattice` | 1 | 2 | 5 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Sum.Order` | 1 | 15 | 97 | 37 (38.1%) | 13 (13.4%) |
+| `Order.SupClosed` | 1 | 8 | 94 | 47 (50.0%) | 12 (12.8%) |
+| `Order.SupIndep` | 1 | 3 | 62 | 15 (24.2%) | 7 (11.3%) |
+| `Order.Sym2` | 1 | 3 | 4 | 0 (0.0%) | 0 (0.0%) |
+| `Order.SymmDiff` | 1 | 2 | 151 | 47 (31.1%) | 11 (7.3%) |
+| `Order.TeichmullerTukey` | 1 | 1 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Order.TransfiniteIteration` | 1 | 3 | 17 | 8 (47.1%) | 0 (0.0%) |
+| `Order.TypeTags` | 1 | 6 | 4 | 0 (0.0%) | 0 (0.0%) |
+| `Order.Types.Arithmetic` | 1 | 3 | 10 | 1 (10.0%) | 0 (0.0%) |
+| `Order.Types.Defs` | 1 | 8 | 31 | 17 (54.8%) | 3 (9.7%) |
+| `Order.ULift` | 1 | 0 | 16 | 4 (25.0%) | 4 (25.0%) |
+| `Order.UpperLower.Basic` | 1 | 0 | 50 | 33 (66.0%) | 18 (36.0%) |
+| `Order.UpperLower.Closure` | 1 | 8 | 75 | 32 (42.7%) | 6 (8.0%) |
+| `Order.UpperLower.CompleteLattice` | 1 | 7 | 109 | 44 (40.4%) | 22 (20.2%) |
+| `Order.UpperLower.Fibration` | 1 | 0 | 8 | 4 (50.0%) | 0 (0.0%) |
+| `Order.UpperLower.Hom` | 1 | 4 | 8 | 0 (0.0%) | 0 (0.0%) |
+| `Order.UpperLower.LocallyFinite` | 1 | 0 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Order.UpperLower.Principal` | 1 | 4 | 38 | 21 (55.3%) | 4 (10.5%) |
+| `Order.UpperLower.Prod` | 1 | 2 | 44 | 30 (68.2%) | 4 (9.1%) |
+| `Order.UpperLower.Relative` | 1 | 0 | 38 | 26 (68.4%) | 16 (42.1%) |
+| `Order.WellFounded` | 1 | 10 | 57 | 37 (64.9%) | 8 (14.0%) |
+| `Order.WellFoundedSet` | 1 | 8 | 120 | 66 (55.0%) | 7 (5.8%) |
+| `Order.WellQuasiOrder` | 1 | 2 | 19 | 6 (31.6%) | 2 (10.5%) |
+| `Order.WithBot` | 1 | 22 | 223 | 45 (20.2%) | 4 (1.8%) |
+| `Order.WithBotTop` | 1 | 4 | 11 | 1 (9.1%) | 0 (0.0%) |
+| `Order.Zorn` | 1 | 0 | 15 | 6 (40.0%) | 1 (6.7%) |
+| `Order.ZornAtoms` | 1 | 0 | 2 | 1 (50.0%) | 0 (0.0%) |
+
+</details>
+
 <details><summary><code>Logic</code></summary>
 
 | File | Files | Definitions | Proofs | Fully explained | …and every theorem has a name |
@@ -201,5 +553,817 @@ nothing else is unexplained: explaining that group would complete them.
 | `Logic.Small.Defs` | 1 | 3 | 10 | 3 (30.0%) | 3 (30.0%) |
 | `Logic.Small.List` | 1 | 0 | 1 | 1 (100.0%) | 0 (0.0%) |
 | `Logic.Small.Set` | 1 | 0 | 10 | 6 (60.0%) | 4 (40.0%) |
+
+</details>
+
+<details><summary><code>Data/Nat</code></summary>
+
+| File | Files | Definitions | Proofs | Fully explained | …and every theorem has a name |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `Data.Nat.Basic` | 1 | 0 | 15 | 4 (26.7%) | 1 (6.7%) |
+| `Data.Nat.BinaryRec` | 1 | 5 | 26 | 1 (3.8%) | 0 (0.0%) |
+| `Data.Nat.BitIndices` | 1 | 1 | 17 | 4 (23.5%) | 0 (0.0%) |
+| `Data.Nat.Bits` | 1 | 6 | 43 | 9 (20.9%) | 0 (0.0%) |
+| `Data.Nat.Bitwise` | 1 | 0 | 39 | 9 (23.1%) | 0 (0.0%) |
+| `Data.Nat.Cast.Basic` | 1 | 2 | 23 | 8 (34.8%) | 0 (0.0%) |
+| `Data.Nat.Cast.Commute` | 1 | 0 | 18 | 13 (72.2%) | 0 (0.0%) |
+| `Data.Nat.Cast.Defs` | 1 | 7 | 17 | 3 (17.6%) | 0 (0.0%) |
+| `Data.Nat.Cast.Field` | 1 | 0 | 3 | 0 (0.0%) | 0 (0.0%) |
+| `Data.Nat.Cast.NeZero` | 1 | 0 | 4 | 2 (50.0%) | 2 (50.0%) |
+| `Data.Nat.Cast.Order.Basic` | 1 | 1 | 26 | 15 (57.7%) | 1 (3.8%) |
+| `Data.Nat.Cast.Order.Field` | 1 | 0 | 11 | 4 (36.4%) | 0 (0.0%) |
+| `Data.Nat.Cast.Order.Ring` | 1 | 0 | 12 | 9 (75.0%) | 1 (8.3%) |
+| `Data.Nat.Cast.Pi` | 1 | 0 | 3 | 1 (33.3%) | 0 (0.0%) |
+| `Data.Nat.Cast.Prod` | 1 | 0 | 5 | 0 (0.0%) | 0 (0.0%) |
+| `Data.Nat.Cast.SetInterval` | 1 | 0 | 9 | 1 (11.1%) | 0 (0.0%) |
+| `Data.Nat.Cast.Synonym` | 1 | 0 | 0 | 0 (–) | 0 (–) |
+| `Data.Nat.Cast.WithTop` | 1 | 0 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Data.Nat.ChineseRemainder` | 1 | 3 | 8 | 0 (0.0%) | 0 (0.0%) |
+| `Data.Nat.Choose.Basic` | 1 | 3 | 58 | 11 (19.0%) | 2 (3.4%) |
+| `Data.Nat.Choose.Bounds` | 1 | 0 | 12 | 2 (16.7%) | 0 (0.0%) |
+| `Data.Nat.Choose.Cast` | 1 | 0 | 3 | 0 (0.0%) | 0 (0.0%) |
+| `Data.Nat.Choose.Central` | 1 | 1 | 18 | 6 (33.3%) | 1 (5.6%) |
+| `Data.Nat.Choose.Consecutive` | 1 | 0 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Data.Nat.Choose.Dvd` | 1 | 0 | 4 | 1 (25.0%) | 0 (0.0%) |
+| `Data.Nat.Choose.Factorization` | 1 | 0 | 24 | 3 (12.5%) | 0 (0.0%) |
+| `Data.Nat.Choose.Lucas` | 1 | 0 | 16 | 0 (0.0%) | 0 (0.0%) |
+| `Data.Nat.Choose.Multinomial` | 1 | 6 | 40 | 2 (5.0%) | 0 (0.0%) |
+| `Data.Nat.Choose.Sum` | 1 | 0 | 22 | 1 (4.5%) | 0 (0.0%) |
+| `Data.Nat.Choose.Vandermonde` | 1 | 0 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Data.Nat.Count` | 1 | 2 | 25 | 6 (24.0%) | 1 (4.0%) |
+| `Data.Nat.Digits.Defs` | 1 | 5 | 61 | 6 (9.8%) | 1 (1.6%) |
+| `Data.Nat.Digits.Div` | 1 | 0 | 9 | 0 (0.0%) | 0 (0.0%) |
+| `Data.Nat.Digits.Lemmas` | 1 | 3 | 59 | 8 (13.6%) | 0 (0.0%) |
+| `Data.Nat.Dist` | 1 | 1 | 21 | 0 (0.0%) | 0 (0.0%) |
+| `Data.Nat.DvdSequence` | 1 | 3 | 12 | 7 (58.3%) | 3 (25.0%) |
+| `Data.Nat.EvenOddRec` | 1 | 2 | 3 | 0 (0.0%) | 0 (0.0%) |
+| `Data.Nat.Factorial.Basic` | 1 | 6 | 70 | 7 (10.0%) | 0 (0.0%) |
+| `Data.Nat.Factorial.BigOperators` | 1 | 0 | 9 | 3 (33.3%) | 0 (0.0%) |
+| `Data.Nat.Factorial.Cast` | 1 | 0 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Data.Nat.Factorial.DoubleFactorial` | 1 | 2 | 9 | 0 (0.0%) | 0 (0.0%) |
+| `Data.Nat.Factorial.NatCast` | 1 | 0 | 7 | 1 (14.3%) | 0 (0.0%) |
+| `Data.Nat.Factorial.SuperFactorial` | 1 | 1 | 9 | 0 (0.0%) | 0 (0.0%) |
+| `Data.Nat.Factorization.Basic` | 1 | 0 | 81 | 15 (18.5%) | 1 (1.2%) |
+| `Data.Nat.Factorization.Defs` | 1 | 4 | 41 | 5 (12.2%) | 0 (0.0%) |
+| `Data.Nat.Factorization.Divisors` | 1 | 0 | 8 | 4 (50.0%) | 2 (25.0%) |
+| `Data.Nat.Factorization.Induction` | 1 | 4 | 4 | 0 (0.0%) | 0 (0.0%) |
+| `Data.Nat.Factorization.LCM` | 1 | 0 | 10 | 0 (0.0%) | 0 (0.0%) |
+| `Data.Nat.Factorization.PrimePow` | 1 | 1 | 18 | 1 (5.6%) | 0 (0.0%) |
+| `Data.Nat.Factorization.Root` | 1 | 2 | 22 | 2 (9.1%) | 0 (0.0%) |
+| `Data.Nat.Factors` | 1 | 1 | 38 | 6 (15.8%) | 0 (0.0%) |
+| `Data.Nat.Fib.Basic` | 1 | 3 | 33 | 3 (9.1%) | 0 (0.0%) |
+| `Data.Nat.Fib.Zeckendorf` | 1 | 4 | 18 | 6 (33.3%) | 2 (11.1%) |
+| `Data.Nat.Find` | 1 | 3 | 33 | 12 (36.4%) | 0 (0.0%) |
+| `Data.Nat.GCD.Basic` | 1 | 0 | 54 | 12 (22.2%) | 2 (3.7%) |
+| `Data.Nat.GCD.BigOperators` | 1 | 0 | 8 | 0 (0.0%) | 0 (0.0%) |
+| `Data.Nat.GCD.Prime` | 1 | 0 | 3 | 2 (66.7%) | 0 (0.0%) |
+| `Data.Nat.Hyperoperation` | 1 | 1 | 10 | 6 (60.0%) | 6 (60.0%) |
+| `Data.Nat.Init` | 1 | 10 | 43 | 17 (39.5%) | 5 (11.6%) |
+| `Data.Nat.Lattice` | 1 | 0 | 0 | 0 (–) | 0 (–) |
+| `Data.Nat.Log` | 1 | 4 | 71 | 25 (35.2%) | 2 (2.8%) |
+| `Data.Nat.MaxPowDiv` | 1 | 3 | 10 | 2 (20.0%) | 0 (0.0%) |
+| `Data.Nat.MaxPrimeFac` | 1 | 1 | 16 | 3 (18.8%) | 0 (0.0%) |
+| `Data.Nat.ModEq` | 1 | 3 | 109 | 30 (27.5%) | 8 (7.3%) |
+| `Data.Nat.Multiplicity` | 1 | 0 | 21 | 5 (23.8%) | 0 (0.0%) |
+| `Data.Nat.Notation` | 1 | 0 | 0 | 0 (–) | 0 (–) |
+| `Data.Nat.Nth` | 1 | 2 | 78 | 37 (47.4%) | 1 (1.3%) |
+| `Data.Nat.NthRoot.Defs` | 1 | 2 | 0 | 0 (–) | 0 (–) |
+| `Data.Nat.Order.Lemmas` | 1 | 0 | 3 | 0 (0.0%) | 0 (0.0%) |
+| `Data.Nat.PSub` | 1 | 3 | 14 | 2 (14.3%) | 0 (0.0%) |
+| `Data.Nat.PadicValNat` | 1 | 1 | 38 | 14 (36.8%) | 11 (28.9%) |
+| `Data.Nat.Pairing` | 1 | 3 | 21 | 5 (23.8%) | 0 (0.0%) |
+| `Data.Nat.Periodic` | 1 | 0 | 6 | 4 (66.7%) | 1 (16.7%) |
+| `Data.Nat.Prime.Basic` | 1 | 0 | 50 | 23 (46.0%) | 2 (4.0%) |
+| `Data.Nat.Prime.Defs` | 1 | 5 | 60 | 22 (36.7%) | 4 (6.7%) |
+| `Data.Nat.Prime.Factorial` | 1 | 0 | 4 | 0 (0.0%) | 0 (0.0%) |
+| `Data.Nat.Prime.Infinite` | 1 | 0 | 3 | 2 (66.7%) | 0 (0.0%) |
+| `Data.Nat.Prime.Int` | 1 | 0 | 6 | 3 (50.0%) | 0 (0.0%) |
+| `Data.Nat.Prime.Nth` | 1 | 0 | 5 | 5 (100.0%) | 0 (0.0%) |
+| `Data.Nat.Prime.Pow` | 1 | 0 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Data.Nat.PrimeFin` | 1 | 1 | 27 | 12 (44.4%) | 1 (3.7%) |
+| `Data.Nat.Set` | 1 | 0 | 5 | 0 (0.0%) | 0 (0.0%) |
+| `Data.Nat.Size` | 1 | 0 | 17 | 3 (17.6%) | 0 (0.0%) |
+| `Data.Nat.Sqrt` | 1 | 0 | 34 | 9 (26.5%) | 0 (0.0%) |
+| `Data.Nat.Squarefree` | 1 | 3 | 38 | 7 (18.4%) | 0 (0.0%) |
+| `Data.Nat.SuccPred` | 1 | 0 | 0 | 0 (–) | 0 (–) |
+| `Data.Nat.Totient` | 1 | 2 | 44 | 4 (9.1%) | 0 (0.0%) |
+| `Data.Nat.Upto` | 1 | 4 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Data.Nat.WithBot` | 1 | 0 | 9 | 1 (11.1%) | 0 (0.0%) |
+
+</details>
+
+<details><summary><code>Algebra/Group</code></summary>
+
+| File | Files | Definitions | Proofs | Fully explained | …and every theorem has a name |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `Algebra.Group.Action.Basic` | 1 | 11 | 22 | 16 (72.7%) | 0 (0.0%) |
+| `Algebra.Group.Action.Defs` | 1 | 26 | 75 | 26 (34.7%) | 10 (13.3%) |
+| `Algebra.Group.Action.End` | 1 | 9 | 12 | 2 (16.7%) | 1 (8.3%) |
+| `Algebra.Group.Action.Equidecomp` | 1 | 7 | 21 | 7 (33.3%) | 0 (0.0%) |
+| `Algebra.Group.Action.Faithful` | 1 | 2 | 10 | 1 (10.0%) | 1 (10.0%) |
+| `Algebra.Group.Action.FunLike` | 1 | 2 | 3 | 0 (0.0%) | 0 (0.0%) |
+| `Algebra.Group.Action.Hom` | 1 | 8 | 3 | 1 (33.3%) | 0 (0.0%) |
+| `Algebra.Group.Action.Opposite` | 1 | 0 | 6 | 4 (66.7%) | 1 (16.7%) |
+| `Algebra.Group.Action.Option` | 1 | 0 | 9 | 0 (0.0%) | 0 (0.0%) |
+| `Algebra.Group.Action.Pi` | 1 | 0 | 8 | 2 (25.0%) | 0 (0.0%) |
+| `Algebra.Group.Action.Pointwise.Finset` | 1 | 4 | 54 | 34 (63.0%) | 0 (0.0%) |
+| `Algebra.Group.Action.Pointwise.Set.Basic` | 1 | 4 | 68 | 38 (55.9%) | 0 (0.0%) |
+| `Algebra.Group.Action.Pointwise.Set.Finite` | 1 | 0 | 6 | 6 (100.0%) | 0 (0.0%) |
+| `Algebra.Group.Action.Pretransitive` | 1 | 2 | 6 | 3 (50.0%) | 1 (16.7%) |
+| `Algebra.Group.Action.Prod` | 1 | 6 | 7 | 3 (42.9%) | 0 (0.0%) |
+| `Algebra.Group.Action.Sigma` | 1 | 0 | 8 | 1 (12.5%) | 0 (0.0%) |
+| `Algebra.Group.Action.Sum` | 1 | 0 | 13 | 0 (0.0%) | 0 (0.0%) |
+| `Algebra.Group.Action.TransferInstance` | 1 | 3 | 4 | 0 (0.0%) | 0 (0.0%) |
+| `Algebra.Group.Action.TypeTags` | 1 | 0 | 4 | 0 (0.0%) | 0 (0.0%) |
+| `Algebra.Group.Action.Units` | 1 | 1 | 14 | 3 (21.4%) | 0 (0.0%) |
+| `Algebra.Group.AddChar` | 1 | 11 | 86 | 15 (17.4%) | 0 (0.0%) |
+| `Algebra.Group.Basic` | 1 | 0 | 272 | 56 (20.6%) | 24 (8.8%) |
+| `Algebra.Group.Center` | 1 | 6 | 58 | 18 (31.0%) | 6 (10.3%) |
+| `Algebra.Group.Commutator` | 1 | 2 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Algebra.Group.Commute.Basic` | 1 | 0 | 32 | 26 (81.2%) | 9 (28.1%) |
+| `Algebra.Group.Commute.Defs` | 1 | 0 | 37 | 19 (51.4%) | 17 (45.9%) |
+| `Algebra.Group.Commute.Hom` | 1 | 0 | 8 | 2 (25.0%) | 0 (0.0%) |
+| `Algebra.Group.Commute.Units` | 1 | 8 | 31 | 18 (58.1%) | 2 (6.5%) |
+| `Algebra.Group.Conj` | 1 | 15 | 41 | 9 (22.0%) | 4 (9.8%) |
+| `Algebra.Group.ConjFinite` | 1 | 0 | 0 | 0 (–) | 0 (–) |
+| `Algebra.Group.Defs` | 1 | 4 | 28 | 2 (7.1%) | 0 (0.0%) |
+| `Algebra.Group.DivInvMonoid` | 1 | 20 | 29 | 16 (55.2%) | 4 (13.8%) |
+| `Algebra.Group.Embedding` | 1 | 4 | 5 | 0 (0.0%) | 0 (0.0%) |
+| `Algebra.Group.End` | 1 | 22 | 144 | 62 (43.1%) | 2 (1.4%) |
+| `Algebra.Group.Equiv.Basic` | 1 | 20 | 34 | 1 (2.9%) | 0 (0.0%) |
+| `Algebra.Group.Equiv.Defs` | 1 | 30 | 116 | 60 (51.7%) | 0 (0.0%) |
+| `Algebra.Group.Equiv.Finite` | 1 | 0 | 0 | 0 (–) | 0 (–) |
+| `Algebra.Group.Equiv.Opposite` | 1 | 34 | 7 | 1 (14.3%) | 0 (0.0%) |
+| `Algebra.Group.Equiv.TypeTags` | 1 | 22 | 12 | 12 (100.0%) | 0 (0.0%) |
+| `Algebra.Group.Even` | 1 | 2 | 35 | 18 (51.4%) | 15 (42.9%) |
+| `Algebra.Group.EvenFunction` | 1 | 2 | 24 | 5 (20.8%) | 3 (12.5%) |
+| `Algebra.Group.Ext` | 1 | 0 | 26 | 14 (53.8%) | 0 (0.0%) |
+| `Algebra.Group.Fin.Basic` | 1 | 1 | 16 | 1 (6.2%) | 0 (0.0%) |
+| `Algebra.Group.Fin.Tuple` | 1 | 0 | 34 | 10 (29.4%) | 0 (0.0%) |
+| `Algebra.Group.Finsupp` | 1 | 11 | 61 | 15 (24.6%) | 0 (0.0%) |
+| `Algebra.Group.ForwardDiff` | 1 | 3 | 28 | 6 (21.4%) | 2 (7.1%) |
+| `Algebra.Group.FunLike` | 1 | 43 | 16 | 4 (25.0%) | 0 (0.0%) |
+| `Algebra.Group.Graph` | 1 | 4 | 15 | 3 (20.0%) | 3 (20.0%) |
+| `Algebra.Group.Hom.Basic` | 1 | 12 | 54 | 0 (0.0%) | 0 (0.0%) |
+| `Algebra.Group.Hom.CompTypeclasses` | 1 | 2 | 8 | 1 (12.5%) | 1 (12.5%) |
+| `Algebra.Group.Hom.Defs` | 1 | 49 | 172 | 67 (39.0%) | 5 (2.9%) |
+| `Algebra.Group.Hom.End` | 1 | 0 | 3 | 0 (0.0%) | 0 (0.0%) |
+| `Algebra.Group.Hom.Instances` | 1 | 14 | 26 | 5 (19.2%) | 0 (0.0%) |
+| `Algebra.Group.Ideal` | 1 | 6 | 14 | 8 (57.1%) | 0 (0.0%) |
+| `Algebra.Group.Idempotent` | 1 | 1 | 15 | 5 (33.3%) | 5 (33.3%) |
+| `Algebra.Group.Indicator` | 1 | 2 | 33 | 15 (45.5%) | 0 (0.0%) |
+| `Algebra.Group.InjSurj` | 1 | 60 | 3 | 1 (33.3%) | 0 (0.0%) |
+| `Algebra.Group.Int.Defs` | 1 | 0 | 13 | 0 (0.0%) | 0 (0.0%) |
+| `Algebra.Group.Int.Even` | 1 | 0 | 23 | 2 (8.7%) | 1 (4.3%) |
+| `Algebra.Group.Int.TypeTags` | 1 | 0 | 3 | 3 (100.0%) | 2 (66.7%) |
+| `Algebra.Group.Int.Units` | 1 | 0 | 17 | 5 (29.4%) | 4 (23.5%) |
+| `Algebra.Group.Invertible.Basic` | 1 | 10 | 10 | 4 (40.0%) | 1 (10.0%) |
+| `Algebra.Group.Invertible.Defs` | 1 | 9 | 31 | 15 (48.4%) | 0 (0.0%) |
+| `Algebra.Group.Irreducible.Defs` | 1 | 2 | 7 | 0 (0.0%) | 0 (0.0%) |
+| `Algebra.Group.Irreducible.Indecomposable` | 1 | 4 | 13 | 3 (23.1%) | 1 (7.7%) |
+| `Algebra.Group.Irreducible.Lemmas` | 1 | 0 | 11 | 2 (18.2%) | 1 (9.1%) |
+| `Algebra.Group.IsApply` | 1 | 17 | 38 | 18 (47.4%) | 17 (44.7%) |
+| `Algebra.Group.IsCommutative` | 1 | 0 | 0 | 0 (–) | 0 (–) |
+| `Algebra.Group.MinimalAxioms` | 1 | 4 | 0 | 0 (–) | 0 (–) |
+| `Algebra.Group.ModEq` | 1 | 1 | 54 | 15 (27.8%) | 0 (0.0%) |
+| `Algebra.Group.Monoid` | 1 | 39 | 51 | 12 (23.5%) | 5 (9.8%) |
+| `Algebra.Group.Nat.Defs` | 1 | 0 | 8 | 0 (0.0%) | 0 (0.0%) |
+| `Algebra.Group.Nat.Even` | 1 | 0 | 23 | 3 (13.0%) | 1 (4.3%) |
+| `Algebra.Group.Nat.Hom` | 1 | 4 | 13 | 1 (7.7%) | 0 (0.0%) |
+| `Algebra.Group.Nat.Range` | 1 | 0 | 3 | 0 (0.0%) | 0 (0.0%) |
+| `Algebra.Group.Nat.TypeTags` | 1 | 0 | 2 | 2 (100.0%) | 1 (50.0%) |
+| `Algebra.Group.Nat.Units` | 1 | 0 | 4 | 4 (100.0%) | 2 (50.0%) |
+| `Algebra.Group.NatPowAssoc` | 1 | 1 | 12 | 3 (25.0%) | 3 (25.0%) |
+| `Algebra.Group.Opposite` | 1 | 0 | 41 | 8 (19.5%) | 0 (0.0%) |
+| `Algebra.Group.PNatPowAssoc` | 1 | 1 | 9 | 2 (22.2%) | 2 (22.2%) |
+| `Algebra.Group.PUnit` | 1 | 0 | 7 | 0 (0.0%) | 0 (0.0%) |
+| `Algebra.Group.Pi.Basic` | 1 | 2 | 32 | 7 (21.9%) | 2 (6.2%) |
+| `Algebra.Group.Pi.Hom` | 1 | 24 | 15 | 13 (86.7%) | 0 (0.0%) |
+| `Algebra.Group.Pi.Lemmas` | 1 | 10 | 60 | 30 (50.0%) | 7 (11.7%) |
+| `Algebra.Group.Pi.Torsion` | 1 | 0 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Algebra.Group.Pi.Units` | 1 | 2 | 4 | 1 (25.0%) | 1 (25.0%) |
+| `Algebra.Group.Pointwise.Finset.Basic` | 1 | 40 | 314 | 175 (55.7%) | 17 (5.4%) |
+| `Algebra.Group.Pointwise.Finset.BigOperators` | 1 | 0 | 6 | 6 (100.0%) | 0 (0.0%) |
+| `Algebra.Group.Pointwise.Finset.Density` | 1 | 0 | 4 | 0 (0.0%) | 0 (0.0%) |
+| `Algebra.Group.Pointwise.Finset.Interval` | 1 | 0 | 11 | 0 (0.0%) | 0 (0.0%) |
+| `Algebra.Group.Pointwise.Finset.Scalar` | 1 | 6 | 105 | 94 (89.5%) | 0 (0.0%) |
+| `Algebra.Group.Pointwise.Finset.SelfInv` | 1 | 0 | 5 | 2 (40.0%) | 0 (0.0%) |
+| `Algebra.Group.Pointwise.Set.Basic` | 1 | 35 | 242 | 115 (47.5%) | 25 (10.3%) |
+| `Algebra.Group.Pointwise.Set.BigOperators` | 1 | 0 | 17 | 7 (41.2%) | 0 (0.0%) |
+| `Algebra.Group.Pointwise.Set.Card` | 1 | 0 | 18 | 2 (11.1%) | 0 (0.0%) |
+| `Algebra.Group.Pointwise.Set.Finite` | 1 | 0 | 20 | 16 (80.0%) | 0 (0.0%) |
+| `Algebra.Group.Pointwise.Set.Lattice` | 1 | 0 | 72 | 71 (98.6%) | 0 (0.0%) |
+| `Algebra.Group.Pointwise.Set.ListOfFn` | 1 | 0 | 4 | 0 (0.0%) | 0 (0.0%) |
+| `Algebra.Group.Pointwise.Set.Scalar` | 1 | 6 | 94 | 87 (92.6%) | 3 (3.2%) |
+| `Algebra.Group.Pointwise.Set.SelfInv` | 1 | 0 | 30 | 14 (46.7%) | 1 (3.3%) |
+| `Algebra.Group.Pointwise.Set.Small` | 1 | 0 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Algebra.Group.PowIterate` | 1 | 1 | 3 | 2 (66.7%) | 1 (33.3%) |
+| `Algebra.Group.Prod` | 1 | 48 | 109 | 23 (21.1%) | 0 (0.0%) |
+| `Algebra.Group.SelfInv` | 1 | 2 | 16 | 7 (43.8%) | 3 (18.8%) |
+| `Algebra.Group.Semiconj.Basic` | 1 | 0 | 12 | 3 (25.0%) | 0 (0.0%) |
+| `Algebra.Group.Semiconj.Defs` | 1 | 0 | 16 | 3 (18.8%) | 3 (18.8%) |
+| `Algebra.Group.Semiconj.Units` | 1 | 0 | 15 | 4 (26.7%) | 1 (6.7%) |
+| `Algebra.Group.Semigroup` | 1 | 23 | 37 | 26 (70.3%) | 20 (54.1%) |
+| `Algebra.Group.Shrink` | 1 | 2 | 16 | 2 (12.5%) | 0 (0.0%) |
+| `Algebra.Group.Subgroup.Actions` | 1 | 0 | 4 | 0 (0.0%) | 0 (0.0%) |
+| `Algebra.Group.Subgroup.Basic` | 1 | 26 | 157 | 63 (40.1%) | 13 (8.3%) |
+| `Algebra.Group.Subgroup.Defs` | 1 | 26 | 112 | 44 (39.3%) | 23 (20.5%) |
+| `Algebra.Group.Subgroup.Even` | 1 | 6 | 16 | 6 (37.5%) | 6 (37.5%) |
+| `Algebra.Group.Subgroup.Finite` | 1 | 0 | 36 | 26 (72.2%) | 0 (0.0%) |
+| `Algebra.Group.Subgroup.Finsupp` | 1 | 0 | 5 | 0 (0.0%) | 0 (0.0%) |
+| `Algebra.Group.Subgroup.Ker` | 1 | 14 | 136 | 52 (38.2%) | 8 (5.9%) |
+| `Algebra.Group.Subgroup.Lattice` | 1 | 10 | 115 | 45 (39.1%) | 17 (14.8%) |
+| `Algebra.Group.Subgroup.Map` | 1 | 22 | 119 | 58 (48.7%) | 8 (6.7%) |
+| `Algebra.Group.Subgroup.MulOpposite` | 1 | 14 | 28 | 16 (57.1%) | 4 (14.3%) |
+| `Algebra.Group.Subgroup.MulOppositeLemmas` | 1 | 0 | 39 | 27 (69.2%) | 1 (2.6%) |
+| `Algebra.Group.Subgroup.Order` | 1 | 0 | 10 | 5 (50.0%) | 2 (20.0%) |
+| `Algebra.Group.Subgroup.Pointwise` | 1 | 2 | 97 | 30 (30.9%) | 1 (1.0%) |
+| `Algebra.Group.Subgroup.ZPowers.Basic` | 1 | 2 | 37 | 16 (43.2%) | 2 (5.4%) |
+| `Algebra.Group.Subgroup.ZPowers.Lemmas` | 1 | 1 | 15 | 0 (0.0%) | 0 (0.0%) |
+| `Algebra.Group.Submonoid.Basic` | 1 | 10 | 55 | 22 (40.0%) | 3 (5.5%) |
+| `Algebra.Group.Submonoid.BigOperators` | 1 | 0 | 22 | 14 (63.6%) | 0 (0.0%) |
+| `Algebra.Group.Submonoid.Defs` | 1 | 16 | 79 | 34 (43.0%) | 24 (30.4%) |
+| `Algebra.Group.Submonoid.DistribMulAction` | 1 | 0 | 0 | 0 (–) | 0 (–) |
+| `Algebra.Group.Submonoid.Finite` | 1 | 0 | 4 | 0 (0.0%) | 0 (0.0%) |
+| `Algebra.Group.Submonoid.Finsupp` | 1 | 0 | 6 | 1 (16.7%) | 0 (0.0%) |
+| `Algebra.Group.Submonoid.Membership` | 1 | 7 | 70 | 15 (21.4%) | 2 (2.9%) |
+| `Algebra.Group.Submonoid.MulAction` | 1 | 0 | 4 | 0 (0.0%) | 0 (0.0%) |
+| `Algebra.Group.Submonoid.MulOpposite` | 1 | 14 | 54 | 38 (70.4%) | 4 (7.4%) |
+| `Algebra.Group.Submonoid.Operations` | 1 | 53 | 217 | 117 (53.9%) | 23 (10.6%) |
+| `Algebra.Group.Submonoid.Pointwise` | 1 | 7 | 54 | 33 (61.1%) | 4 (7.4%) |
+| `Algebra.Group.Submonoid.Saturation` | 1 | 8 | 43 | 27 (62.8%) | 9 (20.9%) |
+| `Algebra.Group.Submonoid.Support` | 1 | 8 | 36 | 26 (72.2%) | 10 (27.8%) |
+| `Algebra.Group.Submonoid.Units` | 1 | 18 | 63 | 43 (68.3%) | 12 (19.0%) |
+| `Algebra.Group.Subsemigroup.Basic` | 1 | 6 | 42 | 22 (52.4%) | 3 (7.1%) |
+| `Algebra.Group.Subsemigroup.Defs` | 1 | 12 | 49 | 22 (44.9%) | 14 (28.6%) |
+| `Algebra.Group.Subsemigroup.Lemmas` | 1 | 0 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Algebra.Group.Subsemigroup.Membership` | 1 | 0 | 17 | 1 (5.9%) | 0 (0.0%) |
+| `Algebra.Group.Subsemigroup.MulOpposite` | 1 | 8 | 50 | 38 (76.0%) | 4 (8.0%) |
+| `Algebra.Group.Subsemigroup.Operations` | 1 | 42 | 115 | 80 (69.6%) | 13 (11.3%) |
+| `Algebra.Group.Support` | 1 | 0 | 8 | 6 (75.0%) | 1 (12.5%) |
+| `Algebra.Group.Torsion` | 1 | 0 | 32 | 14 (43.8%) | 3 (9.4%) |
+| `Algebra.Group.TransferInstance` | 1 | 28 | 13 | 3 (23.1%) | 0 (0.0%) |
+| `Algebra.Group.Translate` | 1 | 1 | 17 | 1 (5.9%) | 0 (0.0%) |
+| `Algebra.Group.TypeTags.Basic` | 1 | 6 | 56 | 18 (32.1%) | 18 (32.1%) |
+| `Algebra.Group.TypeTags.Finite` | 1 | 0 | 4 | 2 (50.0%) | 0 (0.0%) |
+| `Algebra.Group.TypeTags.Hom` | 1 | 10 | 11 | 2 (18.2%) | 0 (0.0%) |
+| `Algebra.Group.TypeTags.Pointwise` | 1 | 0 | 4 | 0 (0.0%) | 0 (0.0%) |
+| `Algebra.Group.ULift` | 1 | 2 | 12 | 0 (0.0%) | 0 (0.0%) |
+| `Algebra.Group.UniqueProds.Basic` | 1 | 6 | 37 | 4 (10.8%) | 1 (2.7%) |
+| `Algebra.Group.UniqueProds.VectorSpace` | 1 | 0 | 0 | 0 (–) | 0 (–) |
+| `Algebra.Group.Units.Basic` | 1 | 0 | 96 | 33 (34.4%) | 15 (15.6%) |
+| `Algebra.Group.Units.Defs` | 1 | 18 | 117 | 41 (35.0%) | 10 (8.5%) |
+| `Algebra.Group.Units.Equiv` | 1 | 18 | 34 | 17 (50.0%) | 2 (5.9%) |
+| `Algebra.Group.Units.Hom` | 1 | 12 | 45 | 11 (24.4%) | 3 (6.7%) |
+| `Algebra.Group.Units.Opposite` | 1 | 2 | 10 | 0 (0.0%) | 0 (0.0%) |
+| `Algebra.Group.WithOne.Basic` | 1 | 8 | 26 | 10 (38.5%) | 1 (3.8%) |
+| `Algebra.Group.WithOne.Defs` | 1 | 10 | 34 | 10 (29.4%) | 0 (0.0%) |
+| `Algebra.Group.WithOne.Map` | 1 | 4 | 15 | 2 (13.3%) | 0 (0.0%) |
+
+</details>
+
+<details><summary><code>Topology</code></summary>
+
+| File | Files | Definitions | Proofs | Fully explained | …and every theorem has a name |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `Topology.AlexandrovDiscrete` | 1 | 1 | 39 | 18 (46.2%) | 4 (10.3%) |
+| `Topology.Algebra.Affine` | 1 | 0 | 18 | 3 (16.7%) | 0 (0.0%) |
+| `Topology.Algebra.AffineSubspace` | 1 | 3 | 7 | 2 (28.6%) | 0 (0.0%) |
+| `Topology.Algebra.Algebra.Equiv` | 1 | 8 | 63 | 32 (50.8%) | 0 (0.0%) |
+| `Topology.Algebra.Algebra.Rat` | 1 | 0 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.Algebra` | 1 | 22 | 82 | 31 (37.8%) | 3 (3.7%) |
+| `Topology.Algebra.AsymptoticCone` | 1 | 2 | 38 | 7 (18.4%) | 1 (2.6%) |
+| `Topology.Algebra.Category.ProfiniteGrp.Basic` | 1 | 34 | 32 | 5 (15.6%) | 1 (3.1%) |
+| `Topology.Algebra.Category.ProfiniteGrp.Completion` | 1 | 24 | 9 | 3 (33.3%) | 1 (11.1%) |
+| `Topology.Algebra.Category.ProfiniteGrp.Limits` | 1 | 18 | 5 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.ClopenNhdofOne` | 1 | 0 | 3 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.ConstMulAction` | 1 | 7 | 97 | 70 (72.2%) | 2 (2.1%) |
+| `Topology.Algebra.Constructions.DomMulAct` | 1 | 2 | 26 | 22 (84.6%) | 0 (0.0%) |
+| `Topology.Algebra.Constructions` | 1 | 2 | 27 | 23 (85.2%) | 1 (3.7%) |
+| `Topology.Algebra.ContinuousAffineEquiv` | 1 | 16 | 63 | 26 (41.3%) | 0 (0.0%) |
+| `Topology.Algebra.ContinuousAffineMap.Topology` | 1 | 7 | 29 | 7 (24.1%) | 0 (0.0%) |
+| `Topology.Algebra.ContinuousAffineMap` | 1 | 13 | 79 | 8 (10.1%) | 0 (0.0%) |
+| `Topology.Algebra.ContinuousMonoidHom` | 1 | 48 | 80 | 29 (36.2%) | 0 (0.0%) |
+| `Topology.Algebra.Equicontinuity` | 1 | 0 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.Field` | 1 | 4 | 14 | 6 (42.9%) | 3 (21.4%) |
+| `Topology.Algebra.FilterBasis` | 1 | 14 | 27 | 12 (44.4%) | 1 (3.7%) |
+| `Topology.Algebra.Group.AddTorsor` | 1 | 0 | 0 | 0 (–) | 0 (–) |
+| `Topology.Algebra.Group.Basic` | 1 | 6 | 61 | 30 (49.2%) | 11 (18.0%) |
+| `Topology.Algebra.Group.ClosedSubgroup` | 1 | 2 | 3 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.Group.Compact` | 1 | 0 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.Group.CompactOpen` | 1 | 4 | 11 | 7 (63.6%) | 1 (9.1%) |
+| `Topology.Algebra.Group.ContinuousDiv` | 1 | 4 | 29 | 7 (24.1%) | 0 (0.0%) |
+| `Topology.Algebra.Group.ContinuousInv` | 1 | 2 | 50 | 35 (70.0%) | 13 (26.0%) |
+| `Topology.Algebra.Group.Defs` | 1 | 6 | 35 | 34 (97.1%) | 15 (42.9%) |
+| `Topology.Algebra.Group.DiscontinuousSubgroup` | 1 | 0 | 6 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.Group.Extension` | 1 | 2 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.Group.GroupTopology` | 1 | 4 | 19 | 6 (31.6%) | 2 (10.5%) |
+| `Topology.Algebra.Group.Matrix` | 1 | 0 | 23 | 14 (60.9%) | 1 (4.3%) |
+| `Topology.Algebra.Group.Neighborhood` | 1 | 2 | 28 | 4 (14.3%) | 0 (0.0%) |
+| `Topology.Algebra.Group.OpenMapping` | 1 | 0 | 3 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.Group.Order` | 1 | 0 | 28 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.Group.Pointwise` | 1 | 0 | 54 | 15 (27.8%) | 6 (11.1%) |
+| `Topology.Algebra.Group.Quotient` | 1 | 0 | 17 | 9 (52.9%) | 0 (0.0%) |
+| `Topology.Algebra.Group.Subgroup` | 1 | 6 | 14 | 6 (42.9%) | 5 (35.7%) |
+| `Topology.Algebra.Group.SubmonoidClosure` | 1 | 0 | 13 | 1 (7.7%) | 0 (0.0%) |
+| `Topology.Algebra.Group.TopologicalAbelianization` | 1 | 1 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.Group.Torsor` | 1 | 7 | 14 | 9 (64.3%) | 0 (0.0%) |
+| `Topology.Algebra.Group.Units` | 1 | 9 | 13 | 7 (53.8%) | 0 (0.0%) |
+| `Topology.Algebra.Group.ZPow` | 1 | 0 | 21 | 19 (90.5%) | 7 (33.3%) |
+| `Topology.Algebra.GroupCompletion` | 1 | 3 | 20 | 10 (50.0%) | 0 (0.0%) |
+| `Topology.Algebra.GroupWithZero` | 1 | 5 | 49 | 29 (59.2%) | 6 (12.2%) |
+| `Topology.Algebra.Indicator` | 1 | 0 | 4 | 2 (50.0%) | 0 (0.0%) |
+| `Topology.Algebra.InfiniteSum.Basic` | 1 | 0 | 137 | 60 (43.8%) | 12 (8.8%) |
+| `Topology.Algebra.InfiniteSum.ConditionalInt` | 1 | 4 | 17 | 3 (17.6%) | 0 (0.0%) |
+| `Topology.Algebra.InfiniteSum.Constructions` | 1 | 0 | 49 | 30 (61.2%) | 0 (0.0%) |
+| `Topology.Algebra.InfiniteSum.ContinuousEval` | 1 | 0 | 3 | 3 (100.0%) | 0 (0.0%) |
+| `Topology.Algebra.InfiniteSum.Defs` | 1 | 6 | 26 | 9 (34.6%) | 3 (11.5%) |
+| `Topology.Algebra.InfiniteSum.DiscreteConvolution` | 1 | 10 | 39 | 7 (17.9%) | 0 (0.0%) |
+| `Topology.Algebra.InfiniteSum.ENNReal` | 1 | 0 | 107 | 48 (44.9%) | 0 (0.0%) |
+| `Topology.Algebra.InfiniteSum.Field` | 1 | 0 | 3 | 1 (33.3%) | 0 (0.0%) |
+| `Topology.Algebra.InfiniteSum.Group` | 1 | 0 | 56 | 22 (39.3%) | 4 (7.1%) |
+| `Topology.Algebra.InfiniteSum.GroupCompletion` | 1 | 0 | 4 | 3 (75.0%) | 0 (0.0%) |
+| `Topology.Algebra.InfiniteSum.Module` | 1 | 4 | 22 | 13 (59.1%) | 0 (0.0%) |
+| `Topology.Algebra.InfiniteSum.NatInt` | 1 | 0 | 56 | 25 (44.6%) | 0 (0.0%) |
+| `Topology.Algebra.InfiniteSum.Nonarchimedean` | 1 | 0 | 8 | 3 (37.5%) | 0 (0.0%) |
+| `Topology.Algebra.InfiniteSum.Order` | 1 | 1 | 97 | 56 (57.7%) | 7 (7.2%) |
+| `Topology.Algebra.InfiniteSum.Real` | 1 | 0 | 16 | 6 (37.5%) | 0 (0.0%) |
+| `Topology.Algebra.InfiniteSum.Ring` | 1 | 0 | 40 | 14 (35.0%) | 3 (7.5%) |
+| `Topology.Algebra.InfiniteSum.SummationFilter` | 1 | 9 | 21 | 2 (9.5%) | 0 (0.0%) |
+| `Topology.Algebra.InfiniteSum.TsumUniformlyOn` | 1 | 0 | 6 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.InfiniteSum.UniformOn` | 1 | 16 | 63 | 38 (60.3%) | 11 (17.5%) |
+| `Topology.Algebra.IntermediateField` | 1 | 0 | 0 | 0 (–) | 0 (–) |
+| `Topology.Algebra.IsOpenUnits` | 1 | 1 | 4 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.IsUniformGroup.Basic` | 1 | 6 | 50 | 24 (48.0%) | 2 (4.0%) |
+| `Topology.Algebra.IsUniformGroup.Constructions` | 1 | 0 | 7 | 2 (28.6%) | 0 (0.0%) |
+| `Topology.Algebra.IsUniformGroup.Defs` | 1 | 10 | 67 | 21 (31.3%) | 14 (20.9%) |
+| `Topology.Algebra.IsUniformGroup.DiscreteSubgroup` | 1 | 2 | 7 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.IsUniformGroup.Order` | 1 | 0 | 2 | 1 (50.0%) | 0 (0.0%) |
+| `Topology.Algebra.LinearMapCompletion` | 1 | 3 | 10 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.LinearTopology` | 1 | 1 | 23 | 10 (43.5%) | 1 (4.3%) |
+| `Topology.Algebra.Localization` | 1 | 1 | 0 | 0 (–) | 0 (–) |
+| `Topology.Algebra.MetricSpace.Lipschitz` | 1 | 0 | 4 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.Module.Alternating.Basic` | 1 | 23 | 56 | 22 (39.3%) | 0 (0.0%) |
+| `Topology.Algebra.Module.Alternating.Topology` | 1 | 10 | 23 | 14 (60.9%) | 0 (0.0%) |
+| `Topology.Algebra.Module.Basic` | 1 | 3 | 29 | 17 (58.6%) | 7 (24.1%) |
+| `Topology.Algebra.Module.Cardinality` | 1 | 0 | 7 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.Module.ClosedSubmodule` | 1 | 5 | 57 | 13 (22.8%) | 9 (15.8%) |
+| `Topology.Algebra.Module.Compact` | 1 | 0 | 3 | 2 (66.7%) | 0 (0.0%) |
+| `Topology.Algebra.Module.Complement` | 1 | 8 | 80 | 32 (40.0%) | 0 (0.0%) |
+| `Topology.Algebra.Module.ContinuousLinearMap.Basic` | 1 | 20 | 139 | 61 (43.9%) | 1 (0.7%) |
+| `Topology.Algebra.Module.ContinuousLinearMap.Extend` | 1 | 1 | 3 | 1 (33.3%) | 0 (0.0%) |
+| `Topology.Algebra.Module.ContinuousLinearMap.Idempotent` | 1 | 0 | 7 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.Module.ContinuousLinearMap.Invertible` | 1 | 2 | 33 | 5 (15.2%) | 2 (6.1%) |
+| `Topology.Algebra.Module.ContinuousLinearMap.PiProd` | 1 | 15 | 51 | 13 (25.5%) | 0 (0.0%) |
+| `Topology.Algebra.Module.ContinuousLinearMap.Positive` | 1 | 5 | 29 | 5 (17.2%) | 0 (0.0%) |
+| `Topology.Algebra.Module.ContinuousLinearMap.Quotient` | 1 | 2 | 8 | 2 (25.0%) | 0 (0.0%) |
+| `Topology.Algebra.Module.ContinuousLinearMap.Restrict` | 1 | 6 | 30 | 8 (26.7%) | 0 (0.0%) |
+| `Topology.Algebra.Module.ContinuousLinearMap.RestrictScalars` | 1 | 2 | 9 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.Module.Determinant` | 1 | 1 | 4 | 2 (50.0%) | 0 (0.0%) |
+| `Topology.Algebra.Module.EmbeddingOfLocal` | 1 | 0 | 4 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.Module.Equiv.Basic` | 1 | 28 | 105 | 46 (43.8%) | 0 (0.0%) |
+| `Topology.Algebra.Module.Equiv.Pi` | 1 | 10 | 4 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.Module.Equiv.Prod` | 1 | 6 | 20 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.Module.Equiv.Submodule` | 1 | 5 | 7 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.Module.Equiv` | 1 | 0 | 0 | 0 (–) | 0 (–) |
+| `Topology.Algebra.Module.FiniteDimension` | 1 | 7 | 65 | 25 (38.5%) | 6 (9.2%) |
+| `Topology.Algebra.Module.FiniteDimensionBilinear` | 1 | 3 | 3 | 1 (33.3%) | 0 (0.0%) |
+| `Topology.Algebra.Module.IsWeak` | 1 | 2 | 11 | 2 (18.2%) | 1 (9.1%) |
+| `Topology.Algebra.Module.LinearMap` | 1 | 0 | 0 | 0 (–) | 0 (–) |
+| `Topology.Algebra.Module.LinearMapPiProd` | 1 | 0 | 0 | 0 (–) | 0 (–) |
+| `Topology.Algebra.Module.LinearPMap` | 1 | 4 | 17 | 3 (17.6%) | 1 (5.9%) |
+| `Topology.Algebra.Module.LocallyConvex` | 1 | 1 | 19 | 6 (31.6%) | 1 (5.3%) |
+| `Topology.Algebra.Module.ModuleTopology` | 1 | 2 | 34 | 22 (64.7%) | 5 (14.7%) |
+| `Topology.Algebra.Module.Multilinear.Basic` | 1 | 25 | 55 | 25 (45.5%) | 0 (0.0%) |
+| `Topology.Algebra.Module.Multilinear.Bounded` | 1 | 0 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.Module.Multilinear.Topology` | 1 | 8 | 29 | 14 (48.3%) | 3 (10.3%) |
+| `Topology.Algebra.Module.PerfectPairing` | 1 | 2 | 3 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.Module.PerfectSpace` | 1 | 0 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.Module.Simple` | 1 | 0 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.Module.Spaces.CharacterSpace` | 1 | 5 | 14 | 2 (14.3%) | 0 (0.0%) |
+| `Topology.Algebra.Module.Spaces.CompactConvergenceCLM` | 1 | 6 | 8 | 2 (25.0%) | 0 (0.0%) |
+| `Topology.Algebra.Module.Spaces.ContinuousLinearMap` | 1 | 13 | 42 | 22 (52.4%) | 1 (2.4%) |
+| `Topology.Algebra.Module.Spaces.PointwiseConvergenceCLM` | 1 | 9 | 8 | 4 (50.0%) | 0 (0.0%) |
+| `Topology.Algebra.Module.Spaces.UniformConvergenceCLM` | 1 | 8 | 42 | 18 (42.9%) | 1 (2.4%) |
+| `Topology.Algebra.Module.Spaces.WeakBilin` | 1 | 2 | 8 | 4 (50.0%) | 0 (0.0%) |
+| `Topology.Algebra.Module.Spaces.WeakDual` | 1 | 7 | 20 | 8 (40.0%) | 0 (0.0%) |
+| `Topology.Algebra.Module.Star` | 1 | 5 | 9 | 4 (44.4%) | 0 (0.0%) |
+| `Topology.Algebra.Module.TopDualPairing` | 1 | 0 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.Module.TransferInstance` | 1 | 3 | 4 | 1 (25.0%) | 0 (0.0%) |
+| `Topology.Algebra.Module.UniformConvergence` | 1 | 0 | 3 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.Monoid.AddChar` | 1 | 0 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.Monoid.Defs` | 1 | 4 | 42 | 41 (97.6%) | 20 (47.6%) |
+| `Topology.Algebra.Monoid.FunOnFinite` | 1 | 0 | 2 | 1 (50.0%) | 0 (0.0%) |
+| `Topology.Algebra.Monoid` | 1 | 22 | 124 | 69 (55.6%) | 24 (19.4%) |
+| `Topology.Algebra.MulAction` | 1 | 2 | 40 | 25 (62.5%) | 0 (0.0%) |
+| `Topology.Algebra.MvPolynomial` | 1 | 0 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.NonUnitalAlgebra` | 1 | 4 | 13 | 10 (76.9%) | 4 (30.8%) |
+| `Topology.Algebra.NonUnitalStarAlgebra` | 1 | 4 | 15 | 12 (80.0%) | 4 (26.7%) |
+| `Topology.Algebra.Nonarchimedean.AdicTopology` | 1 | 8 | 17 | 2 (11.8%) | 0 (0.0%) |
+| `Topology.Algebra.Nonarchimedean.Bases` | 1 | 13 | 10 | 3 (30.0%) | 3 (30.0%) |
+| `Topology.Algebra.Nonarchimedean.Basic` | 1 | 3 | 5 | 1 (20.0%) | 0 (0.0%) |
+| `Topology.Algebra.Nonarchimedean.Completion` | 1 | 0 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.Nonarchimedean.TotallyDisconnected` | 1 | 0 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.OpenSubgroup` | 1 | 14 | 72 | 34 (47.2%) | 16 (22.2%) |
+| `Topology.Algebra.Order.Archimedean` | 1 | 0 | 3 | 1 (33.3%) | 0 (0.0%) |
+| `Topology.Algebra.Order.ArchimedeanDiscrete` | 1 | 0 | 14 | 8 (57.1%) | 2 (14.3%) |
+| `Topology.Algebra.Order.Field` | 1 | 0 | 46 | 14 (30.4%) | 0 (0.0%) |
+| `Topology.Algebra.Order.Floor` | 1 | 0 | 33 | 18 (54.5%) | 0 (0.0%) |
+| `Topology.Algebra.Order.Group` | 1 | 0 | 17 | 12 (70.6%) | 2 (11.8%) |
+| `Topology.Algebra.Order.LiminfLimsup` | 1 | 0 | 16 | 2 (12.5%) | 0 (0.0%) |
+| `Topology.Algebra.Order.Module` | 1 | 0 | 0 | 0 (–) | 0 (–) |
+| `Topology.Algebra.Order.Polynomial` | 1 | 0 | 31 | 5 (16.1%) | 3 (9.7%) |
+| `Topology.Algebra.Order.Support` | 1 | 0 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.Order.UpperLower` | 1 | 1 | 8 | 5 (62.5%) | 4 (50.0%) |
+| `Topology.Algebra.Polynomial` | 1 | 0 | 21 | 12 (57.1%) | 0 (0.0%) |
+| `Topology.Algebra.PontryaginDual` | 1 | 3 | 8 | 4 (50.0%) | 0 (0.0%) |
+| `Topology.Algebra.Projectivization` | 1 | 0 | 7 | 6 (85.7%) | 0 (0.0%) |
+| `Topology.Algebra.ProperAction.AddTorsor` | 1 | 0 | 0 | 0 (–) | 0 (–) |
+| `Topology.Algebra.ProperAction.Basic` | 1 | 2 | 14 | 2 (14.3%) | 0 (0.0%) |
+| `Topology.Algebra.ProperAction.CompactlyGenerated` | 1 | 0 | 4 | 2 (50.0%) | 0 (0.0%) |
+| `Topology.Algebra.ProperAction.Torsor` | 1 | 0 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.ProperConstSMul` | 1 | 2 | 2 | 2 (100.0%) | 1 (50.0%) |
+| `Topology.Algebra.RestrictedProduct.Basic` | 1 | 17 | 54 | 15 (27.8%) | 2 (3.7%) |
+| `Topology.Algebra.RestrictedProduct.TopologicalSpace` | 1 | 2 | 41 | 13 (31.7%) | 0 (0.0%) |
+| `Topology.Algebra.RestrictedProduct.Units` | 1 | 3 | 5 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.Ring.Basic` | 1 | 19 | 30 | 25 (83.3%) | 22 (73.3%) |
+| `Topology.Algebra.Ring.Compact` | 1 | 0 | 9 | 5 (55.6%) | 0 (0.0%) |
+| `Topology.Algebra.Ring.Ideal` | 1 | 2 | 6 | 4 (66.7%) | 0 (0.0%) |
+| `Topology.Algebra.Ring.Real` | 1 | 0 | 9 | 3 (33.3%) | 0 (0.0%) |
+| `Topology.Algebra.Semigroup` | 1 | 0 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.SeparationQuotient.Basic` | 1 | 5 | 17 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.SeparationQuotient.FiniteDimensional` | 1 | 0 | 0 | 0 (–) | 0 (–) |
+| `Topology.Algebra.SeparationQuotient.Hom` | 1 | 2 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.SeparationQuotient.Section` | 1 | 1 | 10 | 6 (60.0%) | 0 (0.0%) |
+| `Topology.Algebra.Star.LinearMap` | 1 | 0 | 14 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.Star.Real` | 1 | 0 | 0 | 0 (–) | 0 (–) |
+| `Topology.Algebra.Star.Unitary` | 1 | 0 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.Star` | 1 | 2 | 21 | 17 (81.0%) | 3 (14.3%) |
+| `Topology.Algebra.StarSubalgebra` | 1 | 4 | 25 | 15 (60.0%) | 4 (16.0%) |
+| `Topology.Algebra.Support` | 1 | 6 | 74 | 38 (51.4%) | 11 (14.9%) |
+| `Topology.Algebra.TopologicallyNilpotent` | 1 | 2 | 11 | 4 (36.4%) | 3 (27.3%) |
+| `Topology.Algebra.UniformConvergence` | 1 | 0 | 52 | 2 (3.8%) | 0 (0.0%) |
+| `Topology.Algebra.UniformFaithfulSMul` | 1 | 0 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.UniformField` | 1 | 2 | 9 | 1 (11.1%) | 0 (0.0%) |
+| `Topology.Algebra.UniformFilterBasis` | 1 | 1 | 2 | 1 (50.0%) | 0 (0.0%) |
+| `Topology.Algebra.UniformMulAction` | 1 | 2 | 21 | 14 (66.7%) | 3 (14.3%) |
+| `Topology.Algebra.UniformRing` | 1 | 7 | 18 | 5 (27.8%) | 0 (0.0%) |
+| `Topology.Algebra.ValuativeRel.Completion` | 1 | 3 | 35 | 8 (22.9%) | 1 (2.9%) |
+| `Topology.Algebra.ValuativeRel.ValuativeTopology` | 1 | 1 | 41 | 8 (19.5%) | 0 (0.0%) |
+| `Topology.Algebra.Valued.LocallyCompact` | 1 | 0 | 25 | 8 (32.0%) | 1 (4.0%) |
+| `Topology.Algebra.Valued.NormedValued` | 1 | 6 | 20 | 2 (10.0%) | 0 (0.0%) |
+| `Topology.Algebra.Valued.ValuationTopology` | 1 | 2 | 26 | 7 (26.9%) | 0 (0.0%) |
+| `Topology.Algebra.Valued.ValuativeRel` | 1 | 0 | 4 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.Valued.ValuedField` | 1 | 7 | 18 | 1 (5.6%) | 0 (0.0%) |
+| `Topology.Algebra.Valued.WithVal` | 1 | 16 | 87 | 14 (16.1%) | 2 (2.3%) |
+| `Topology.Algebra.Valued.WithZeroMulInt` | 1 | 0 | 3 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Algebra.WithZeroTopology` | 1 | 0 | 22 | 7 (31.8%) | 0 (0.0%) |
+| `Topology.ApproximateUnit` | 1 | 1 | 5 | 1 (20.0%) | 0 (0.0%) |
+| `Topology.Baire.Absorbent` | 1 | 0 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Baire.BaireMeasurable` | 1 | 3 | 25 | 18 (72.0%) | 5 (20.0%) |
+| `Topology.Baire.CompleteMetrizable` | 1 | 0 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Baire.Lemmas` | 1 | 0 | 32 | 10 (31.2%) | 1 (3.1%) |
+| `Topology.Baire.LocallyCompactRegular` | 1 | 0 | 3 | 1 (33.3%) | 0 (0.0%) |
+| `Topology.Bases` | 1 | 7 | 128 | 42 (32.8%) | 5 (3.9%) |
+| `Topology.Basic` | 1 | 1 | 42 | 20 (47.6%) | 1 (2.4%) |
+| `Topology.Bornology.Absorbs` | 1 | 3 | 37 | 19 (51.4%) | 7 (18.9%) |
+| `Topology.Bornology.Basic` | 1 | 7 | 47 | 31 (66.0%) | 9 (19.1%) |
+| `Topology.Bornology.BoundedOperation` | 1 | 3 | 14 | 2 (14.3%) | 2 (14.3%) |
+| `Topology.Bornology.Constructions` | 1 | 1 | 23 | 10 (43.5%) | 0 (0.0%) |
+| `Topology.Bornology.Hom` | 1 | 7 | 16 | 5 (31.2%) | 0 (0.0%) |
+| `Topology.Bornology.Real` | 1 | 0 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.CWComplex.Abstract.Basic` | 1 | 3 | 0 | 0 (–) | 0 (–) |
+| `Topology.CWComplex.Classical.Basic` | 1 | 15 | 103 | 35 (34.0%) | 2 (1.9%) |
+| `Topology.CWComplex.Classical.Finite` | 1 | 7 | 8 | 5 (62.5%) | 5 (62.5%) |
+| `Topology.CWComplex.Classical.Graph` | 1 | 1 | 5 | 2 (40.0%) | 1 (20.0%) |
+| `Topology.CWComplex.Classical.Subcomplex` | 1 | 0 | 12 | 4 (33.3%) | 0 (0.0%) |
+| `Topology.CantorBendixson` | 1 | 4 | 35 | 24 (68.6%) | 13 (37.1%) |
+| `Topology.Category.Born` | 1 | 2 | 0 | 0 (–) | 0 (–) |
+| `Topology.Category.CompHaus.Basic` | 1 | 10 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Category.CompHaus.EffectiveEpi` | 1 | 0 | 3 | 1 (33.3%) | 0 (0.0%) |
+| `Topology.Category.CompHaus.Frm` | 1 | 1 | 0 | 0 (–) | 0 (–) |
+| `Topology.Category.CompHaus.Limits` | 1 | 2 | 0 | 0 (–) | 0 (–) |
+| `Topology.Category.CompHaus.Projective` | 1 | 1 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Category.CompHausLike.Basic` | 1 | 14 | 12 | 1 (8.3%) | 0 (0.0%) |
+| `Topology.Category.CompHausLike.Cartesian` | 1 | 5 | 0 | 0 (–) | 0 (–) |
+| `Topology.Category.CompHausLike.EffectiveEpi` | 1 | 1 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Category.CompHausLike.Limits` | 1 | 17 | 19 | 7 (36.8%) | 1 (5.3%) |
+| `Topology.Category.CompHausLike.SigmaComparison` | 1 | 1 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Category.CompactlyGenerated` | 1 | 9 | 0 | 0 (–) | 0 (–) |
+| `Topology.Category.Compactum` | 1 | 12 | 19 | 1 (5.3%) | 1 (5.3%) |
+| `Topology.Category.DeltaGenerated` | 1 | 7 | 0 | 0 (–) | 0 (–) |
+| `Topology.Category.FinTopCat` | 1 | 3 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Category.LightProfinite.AsLimit` | 1 | 12 | 8 | 2 (25.0%) | 0 (0.0%) |
+| `Topology.Category.LightProfinite.Basic` | 1 | 23 | 7 | 4 (57.1%) | 1 (14.3%) |
+| `Topology.Category.LightProfinite.Cartesian` | 1 | 0 | 0 | 0 (–) | 0 (–) |
+| `Topology.Category.LightProfinite.EffectiveEpi` | 1 | 0 | 2 | 1 (50.0%) | 0 (0.0%) |
+| `Topology.Category.LightProfinite.Extend` | 1 | 11 | 2 | 1 (50.0%) | 0 (0.0%) |
+| `Topology.Category.LightProfinite.Injective` | 1 | 0 | 5 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Category.LightProfinite.Limits` | 1 | 1 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Category.LightProfinite.Sequence` | 1 | 2 | 2 | 1 (50.0%) | 0 (0.0%) |
+| `Topology.Category.Locale` | 1 | 4 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Category.Profinite.AsLimit` | 1 | 7 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Category.Profinite.Basic` | 1 | 15 | 4 | 2 (50.0%) | 2 (50.0%) |
+| `Topology.Category.Profinite.CofilteredLimit` | 1 | 0 | 5 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Category.Profinite.EffectiveEpi` | 1 | 1 | 3 | 1 (33.3%) | 0 (0.0%) |
+| `Topology.Category.Profinite.Extend` | 1 | 11 | 3 | 1 (33.3%) | 0 (0.0%) |
+| `Topology.Category.Profinite.Limits` | 1 | 1 | 0 | 0 (–) | 0 (–) |
+| `Topology.Category.Profinite.Nobeling.Basic` | 1 | 23 | 42 | 10 (23.8%) | 0 (0.0%) |
+| `Topology.Category.Profinite.Nobeling.Induction` | 1 | 2 | 7 | 2 (28.6%) | 0 (0.0%) |
+| `Topology.Category.Profinite.Nobeling.Span` | 1 | 3 | 13 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Category.Profinite.Nobeling.Successor` | 1 | 15 | 38 | 9 (23.7%) | 0 (0.0%) |
+| `Topology.Category.Profinite.Nobeling.ZeroLimit` | 1 | 5 | 15 | 1 (6.7%) | 1 (6.7%) |
+| `Topology.Category.Profinite.Product` | 1 | 8 | 4 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Category.Profinite.Projective` | 1 | 1 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Category.Sequential` | 1 | 8 | 0 | 0 (–) | 0 (–) |
+| `Topology.Category.Stonean.Adjunctions` | 1 | 4 | 0 | 0 (–) | 0 (–) |
+| `Topology.Category.Stonean.Basic` | 1 | 15 | 10 | 1 (10.0%) | 1 (10.0%) |
+| `Topology.Category.Stonean.EffectiveEpi` | 1 | 1 | 3 | 1 (33.3%) | 0 (0.0%) |
+| `Topology.Category.Stonean.Limits` | 1 | 0 | 3 | 1 (33.3%) | 0 (0.0%) |
+| `Topology.Category.TopCat.Adjunctions` | 1 | 2 | 0 | 0 (–) | 0 (–) |
+| `Topology.Category.TopCat.Basic` | 1 | 13 | 28 | 6 (21.4%) | 3 (10.7%) |
+| `Topology.Category.TopCat.EffectiveEpi` | 1 | 1 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Category.TopCat.EpiMono` | 1 | 0 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Category.TopCat.GrothendieckTopology` | 1 | 3 | 6 | 2 (33.3%) | 1 (16.7%) |
+| `Topology.Category.TopCat.Limits.Basic` | 1 | 12 | 15 | 3 (20.0%) | 0 (0.0%) |
+| `Topology.Category.TopCat.Limits.Cofiltered` | 1 | 0 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Category.TopCat.Limits.Konig` | 1 | 1 | 4 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Category.TopCat.Limits.Products` | 1 | 15 | 16 | 1 (6.2%) | 0 (0.0%) |
+| `Topology.Category.TopCat.Limits.Pullbacks` | 1 | 6 | 31 | 3 (9.7%) | 0 (0.0%) |
+| `Topology.Category.TopCat.Monoidal` | 1 | 5 | 32 | 1 (3.1%) | 0 (0.0%) |
+| `Topology.Category.TopCat.OpenNhds` | 1 | 12 | 17 | 2 (11.8%) | 1 (5.9%) |
+| `Topology.Category.TopCat.Opens` | 1 | 23 | 56 | 5 (8.9%) | 1 (1.8%) |
+| `Topology.Category.TopCat.Sphere` | 1 | 6 | 4 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Category.TopCat.ULift` | 1 | 4 | 4 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Category.TopCat.Yoneda` | 1 | 2 | 3 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Category.TopCommRingCat` | 1 | 2 | 3 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Category.TopPair` | 1 | 25 | 7 | 5 (71.4%) | 1 (14.3%) |
+| `Topology.Category.UniformSpace` | 1 | 13 | 16 | 1 (6.2%) | 0 (0.0%) |
+| `Topology.Clopen` | 1 | 0 | 31 | 23 (74.2%) | 5 (16.1%) |
+| `Topology.ClopenBox` | 1 | 0 | 5 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Closure` | 1 | 1 | 138 | 65 (47.1%) | 27 (19.6%) |
+| `Topology.ClusterPt` | 1 | 0 | 73 | 36 (49.3%) | 3 (4.1%) |
+| `Topology.Coherent` | 1 | 0 | 9 | 2 (22.2%) | 0 (0.0%) |
+| `Topology.CompactOpen` | 1 | 11 | 66 | 30 (45.5%) | 1 (1.5%) |
+| `Topology.Compactification.OnePoint.Basic` | 1 | 13 | 80 | 32 (40.0%) | 1 (1.2%) |
+| `Topology.Compactification.OnePoint.ProjectiveLine` | 1 | 2 | 16 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Compactification.OnePoint.Sphere` | 1 | 2 | 0 | 0 (–) | 0 (–) |
+| `Topology.Compactification.StoneCech` | 1 | 8 | 30 | 11 (36.7%) | 0 (0.0%) |
+| `Topology.Compactness.Bases` | 1 | 0 | 3 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Compactness.Compact` | 1 | 1 | 165 | 40 (24.2%) | 6 (3.6%) |
+| `Topology.Compactness.CompactSystem` | 1 | 1 | 22 | 4 (18.2%) | 1 (4.5%) |
+| `Topology.Compactness.CompactlyCoherentSpace` | 1 | 4 | 24 | 6 (25.0%) | 1 (4.2%) |
+| `Topology.Compactness.CompactlyGeneratedSpace` | 1 | 3 | 27 | 7 (25.9%) | 0 (0.0%) |
+| `Topology.Compactness.CountablyCompact` | 1 | 2 | 38 | 13 (34.2%) | 4 (10.5%) |
+| `Topology.Compactness.DeltaGeneratedSpace` | 1 | 2 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Compactness.Lindelof` | 1 | 7 | 99 | 34 (34.3%) | 5 (5.1%) |
+| `Topology.Compactness.LocallyCompact` | 1 | 0 | 23 | 7 (30.4%) | 1 (4.3%) |
+| `Topology.Compactness.LocallyFinite` | 1 | 1 | 3 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Compactness.NhdsKer` | 1 | 0 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Compactness.Paracompact` | 1 | 1 | 11 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Compactness.SigmaCompact` | 1 | 8 | 51 | 24 (47.1%) | 1 (2.0%) |
+| `Topology.Connected.Basic` | 1 | 6 | 98 | 44 (44.9%) | 16 (16.3%) |
+| `Topology.Connected.CardComponents` | 1 | 0 | 3 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Connected.Clopen` | 1 | 4 | 56 | 16 (28.6%) | 1 (1.8%) |
+| `Topology.Connected.HausdorffMeasure` | 1 | 0 | 10 | 5 (50.0%) | 0 (0.0%) |
+| `Topology.Connected.LocPathConnected` | 1 | 0 | 0 | 0 (–) | 0 (–) |
+| `Topology.Connected.LocallyConnected` | 1 | 1 | 19 | 4 (21.1%) | 3 (15.8%) |
+| `Topology.Connected.LocallyPathConnected` | 1 | 3 | 46 | 20 (43.5%) | 9 (19.6%) |
+| `Topology.Connected.PathComponentOne` | 1 | 2 | 0 | 0 (–) | 0 (–) |
+| `Topology.Connected.PathConnected` | 1 | 17 | 99 | 39 (39.4%) | 23 (23.2%) |
+| `Topology.Connected.Separation` | 1 | 0 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Connected.TotallyDisconnected` | 1 | 7 | 42 | 19 (45.2%) | 3 (7.1%) |
+| `Topology.Constructible` | 1 | 3 | 69 | 36 (52.2%) | 3 (4.3%) |
+| `Topology.Constructions.SumProd` | 1 | 14 | 182 | 93 (51.1%) | 4 (2.2%) |
+| `Topology.Constructions` | 1 | 8 | 246 | 150 (61.0%) | 28 (11.4%) |
+| `Topology.Continuous` | 1 | 3 | 65 | 43 (66.2%) | 11 (16.9%) |
+| `Topology.ContinuousMap.Algebra` | 1 | 29 | 78 | 7 (9.0%) | 0 (0.0%) |
+| `Topology.ContinuousMap.Basic` | 1 | 31 | 43 | 11 (25.6%) | 2 (4.7%) |
+| `Topology.ContinuousMap.Bounded.ArzelaAscoli` | 1 | 0 | 3 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.ContinuousMap.Bounded.Basic` | 1 | 22 | 86 | 42 (48.8%) | 0 (0.0%) |
+| `Topology.ContinuousMap.Bounded.Normed` | 1 | 12 | 89 | 36 (40.4%) | 0 (0.0%) |
+| `Topology.ContinuousMap.Bounded.Star` | 1 | 1 | 5 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.ContinuousMap.BoundedCompactlySupported` | 1 | 2 | 9 | 4 (44.4%) | 0 (0.0%) |
+| `Topology.ContinuousMap.CocompactMap` | 1 | 7 | 15 | 6 (40.0%) | 0 (0.0%) |
+| `Topology.ContinuousMap.Compact` | 1 | 5 | 61 | 30 (49.2%) | 0 (0.0%) |
+| `Topology.ContinuousMap.CompactlySupported` | 1 | 19 | 74 | 15 (20.3%) | 4 (5.4%) |
+| `Topology.ContinuousMap.ContinuousMapZero` | 1 | 13 | 44 | 6 (13.6%) | 1 (2.3%) |
+| `Topology.ContinuousMap.ContinuousSqrt` | 1 | 0 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.ContinuousMap.Defs` | 1 | 6 | 15 | 7 (46.7%) | 0 (0.0%) |
+| `Topology.ContinuousMap.Ideals` | 1 | 6 | 21 | 4 (19.0%) | 0 (0.0%) |
+| `Topology.ContinuousMap.Interval` | 1 | 6 | 8 | 2 (25.0%) | 0 (0.0%) |
+| `Topology.ContinuousMap.Lattice` | 1 | 0 | 4 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.ContinuousMap.LocallyConstant` | 1 | 4 | 3 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.ContinuousMap.LocallyConvex` | 1 | 0 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.ContinuousMap.Ordered` | 1 | 1 | 12 | 4 (33.3%) | 2 (16.7%) |
+| `Topology.ContinuousMap.Periodic` | 1 | 0 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.ContinuousMap.Polynomial` | 1 | 5 | 10 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.ContinuousMap.SecondCountableSpace` | 1 | 0 | 3 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.ContinuousMap.Sigma` | 1 | 1 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.ContinuousMap.Star` | 1 | 4 | 6 | 2 (33.3%) | 0 (0.0%) |
+| `Topology.ContinuousMap.StarOrdered` | 1 | 1 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.ContinuousMap.StoneWeierstrass` | 1 | 1 | 36 | 3 (8.3%) | 0 (0.0%) |
+| `Topology.ContinuousMap.T0Sierpinski` | 1 | 1 | 4 | 1 (25.0%) | 0 (0.0%) |
+| `Topology.ContinuousMap.Units` | 1 | 3 | 10 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.ContinuousMap.Weierstrass` | 1 | 0 | 5 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.ContinuousMap.ZeroAtInfty` | 1 | 10 | 42 | 7 (16.7%) | 0 (0.0%) |
+| `Topology.ContinuousMap.ZeroAtInftyUnitization` | 1 | 15 | 54 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.ContinuousOn` | 1 | 0 | 174 | 93 (53.4%) | 25 (14.4%) |
+| `Topology.Convenient.Category` | 1 | 26 | 7 | 1 (14.3%) | 1 (14.3%) |
+| `Topology.Convenient.ContinuousMapGeneratedBy` | 1 | 7 | 9 | 1 (11.1%) | 1 (11.1%) |
+| `Topology.Convenient.GeneratedBy` | 1 | 5 | 24 | 6 (25.0%) | 1 (4.2%) |
+| `Topology.Convenient.HomSpace` | 1 | 4 | 9 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Convenient.Localization` | 1 | 1 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Convenient.OpenClosed` | 1 | 0 | 4 | 2 (50.0%) | 0 (0.0%) |
+| `Topology.Covering.AddCircle` | 1 | 0 | 7 | 3 (42.9%) | 0 (0.0%) |
+| `Topology.Covering.Basic` | 1 | 7 | 59 | 27 (45.8%) | 7 (11.9%) |
+| `Topology.Covering.Deck` | 1 | 1 | 3 | 2 (66.7%) | 1 (33.3%) |
+| `Topology.Covering.FundamentalGroupCircle` | 1 | 3 | 3 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Covering.Quotient` | 1 | 8 | 33 | 10 (30.3%) | 1 (3.0%) |
+| `Topology.Defs.Basic` | 1 | 23 | 3 | 3 (100.0%) | 0 (0.0%) |
+| `Topology.Defs.Filter` | 1 | 27 | 0 | 0 (–) | 0 (–) |
+| `Topology.Defs.Induced` | 1 | 10 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Defs.Sequences` | 1 | 7 | 1 | 1 (100.0%) | 1 (100.0%) |
+| `Topology.Defs.Ultrafilter` | 1 | 1 | 0 | 0 (–) | 0 (–) |
+| `Topology.DenseEmbedding` | 1 | 5 | 52 | 38 (73.1%) | 4 (7.7%) |
+| `Topology.DerivedSet` | 1 | 2 | 17 | 5 (29.4%) | 2 (11.8%) |
+| `Topology.DiscreteQuotient` | 1 | 11 | 53 | 26 (49.1%) | 4 (7.5%) |
+| `Topology.DiscreteSubset` | 1 | 2 | 80 | 14 (17.5%) | 1 (1.2%) |
+| `Topology.EMetricSpace.Basic` | 1 | 1 | 36 | 11 (30.6%) | 2 (5.6%) |
+| `Topology.EMetricSpace.BoundedVariation` | 1 | 3 | 84 | 16 (19.0%) | 3 (3.6%) |
+| `Topology.EMetricSpace.Defs` | 1 | 20 | 108 | 44 (40.7%) | 6 (5.6%) |
+| `Topology.EMetricSpace.Diam` | 1 | 1 | 24 | 11 (45.8%) | 0 (0.0%) |
+| `Topology.EMetricSpace.Lipschitz` | 1 | 4 | 75 | 41 (54.7%) | 14 (18.7%) |
+| `Topology.EMetricSpace.MulOpposite` | 1 | 0 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.EMetricSpace.PairReduction` | 1 | 7 | 31 | 1 (3.2%) | 0 (0.0%) |
+| `Topology.EMetricSpace.Paracompact` | 1 | 0 | 2 | 1 (50.0%) | 1 (50.0%) |
+| `Topology.EMetricSpace.Pi` | 1 | 0 | 6 | 3 (50.0%) | 0 (0.0%) |
+| `Topology.EMetricSpace.VariationOnFromTo` | 1 | 1 | 38 | 3 (7.9%) | 1 (2.6%) |
+| `Topology.EMetricSpace.Weak` | 1 | 2 | 25 | 1 (4.0%) | 0 (0.0%) |
+| `Topology.ExtendFrom` | 1 | 1 | 5 | 3 (60.0%) | 0 (0.0%) |
+| `Topology.ExtremallyDisconnected` | 1 | 3 | 13 | 1 (7.7%) | 1 (7.7%) |
+| `Topology.FiberBundle.Basic` | 1 | 20 | 60 | 28 (46.7%) | 7 (11.7%) |
+| `Topology.FiberBundle.Constructions` | 1 | 6 | 14 | 2 (14.3%) | 2 (14.3%) |
+| `Topology.FiberBundle.IsHomeomorphicTrivialBundle` | 1 | 1 | 7 | 4 (57.1%) | 2 (28.6%) |
+| `Topology.FiberBundle.Trivialization` | 1 | 38 | 103 | 53 (51.5%) | 0 (0.0%) |
+| `Topology.FiberPartition` | 1 | 3 | 3 | 1 (33.3%) | 0 (0.0%) |
+| `Topology.Filter` | 1 | 0 | 38 | 14 (36.8%) | 0 (0.0%) |
+| `Topology.GDelta.Basic` | 1 | 4 | 47 | 10 (21.3%) | 3 (6.4%) |
+| `Topology.GDelta.MetrizableSpace` | 1 | 0 | 3 | 1 (33.3%) | 0 (0.0%) |
+| `Topology.Germ` | 1 | 9 | 15 | 6 (40.0%) | 0 (0.0%) |
+| `Topology.Gluing` | 1 | 8 | 20 | 5 (25.0%) | 0 (0.0%) |
+| `Topology.Hom.ContinuousEval` | 1 | 1 | 6 | 5 (83.3%) | 0 (0.0%) |
+| `Topology.Hom.ContinuousEvalConst` | 1 | 1 | 12 | 11 (91.7%) | 1 (8.3%) |
+| `Topology.Hom.Open` | 1 | 5 | 15 | 4 (26.7%) | 0 (0.0%) |
+| `Topology.Homeomorph.Defs` | 1 | 18 | 106 | 52 (49.1%) | 0 (0.0%) |
+| `Topology.Homeomorph.Lemmas` | 1 | 30 | 60 | 25 (41.7%) | 0 (0.0%) |
+| `Topology.Homeomorph.Quotient` | 1 | 7 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Homeomorph.TransferInstance` | 1 | 2 | 0 | 0 (–) | 0 (–) |
+| `Topology.Homotopy.Affine` | 1 | 1 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Homotopy.Basic` | 1 | 30 | 62 | 41 (66.1%) | 13 (21.0%) |
+| `Topology.Homotopy.Contractible` | 1 | 2 | 15 | 5 (33.3%) | 1 (6.7%) |
+| `Topology.Homotopy.Equiv` | 1 | 9 | 7 | 1 (14.3%) | 0 (0.0%) |
+| `Topology.Homotopy.HSpaces` | 1 | 6 | 15 | 2 (13.3%) | 0 (0.0%) |
+| `Topology.Homotopy.HomotopyGroup` | 1 | 32 | 38 | 9 (23.7%) | 0 (0.0%) |
+| `Topology.Homotopy.Lifting` | 1 | 12 | 66 | 22 (33.3%) | 0 (0.0%) |
+| `Topology.Homotopy.LocallyContractible` | 1 | 2 | 7 | 2 (28.6%) | 0 (0.0%) |
+| `Topology.Homotopy.Path` | 1 | 21 | 39 | 22 (56.4%) | 8 (20.5%) |
+| `Topology.Homotopy.Product` | 1 | 10 | 9 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Homotopy.TopCat.Basic` | 1 | 6 | 7 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Homotopy.TopCat.Path` | 1 | 2 | 0 | 0 (–) | 0 (–) |
+| `Topology.Homotopy.TopCat.ToSSet` | 1 | 1 | 0 | 0 (–) | 0 (–) |
+| `Topology.Homotopy.TopCat.ZerothHomotopy` | 1 | 3 | 7 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.IndicatorConstPointwise` | 1 | 0 | 7 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.InductiveDimension.Classes` | 1 | 3 | 22 | 10 (45.5%) | 4 (18.2%) |
+| `Topology.InductiveDimension.Functions` | 1 | 1 | 16 | 9 (56.2%) | 1 (6.2%) |
+| `Topology.Inseparable` | 1 | 6 | 158 | 96 (60.8%) | 33 (20.9%) |
+| `Topology.Instances.AddCircle.Defs` | 1 | 12 | 94 | 22 (23.4%) | 1 (1.1%) |
+| `Topology.Instances.AddCircle.DenseSubgroup` | 1 | 0 | 4 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Instances.AddCircle.Real` | 1 | 3 | 7 | 2 (28.6%) | 0 (0.0%) |
+| `Topology.Instances.CantorSet` | 1 | 9 | 26 | 7 (26.9%) | 4 (15.4%) |
+| `Topology.Instances.Complex` | 1 | 0 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Instances.Discrete` | 1 | 0 | 4 | 1 (25.0%) | 1 (25.0%) |
+| `Topology.Instances.ENNReal.ENatENNReal` | 1 | 0 | 2 | 1 (50.0%) | 0 (0.0%) |
+| `Topology.Instances.ENNReal.Lemmas` | 1 | 4 | 131 | 47 (35.9%) | 0 (0.0%) |
+| `Topology.Instances.ENat` | 1 | 0 | 18 | 7 (38.9%) | 0 (0.0%) |
+| `Topology.Instances.EReal.Lemmas` | 1 | 1 | 77 | 26 (33.8%) | 2 (2.6%) |
+| `Topology.Instances.Int` | 1 | 0 | 13 | 2 (15.4%) | 0 (0.0%) |
+| `Topology.Instances.Irrational` | 1 | 0 | 9 | 4 (44.4%) | 0 (0.0%) |
+| `Topology.Instances.Matrix` | 1 | 0 | 74 | 65 (87.8%) | 9 (12.2%) |
+| `Topology.Instances.NNReal.Lemmas` | 1 | 3 | 43 | 19 (44.2%) | 1 (2.3%) |
+| `Topology.Instances.Nat` | 1 | 0 | 12 | 2 (16.7%) | 0 (0.0%) |
+| `Topology.Instances.PNat` | 1 | 0 | 5 | 1 (20.0%) | 0 (0.0%) |
+| `Topology.Instances.Rat` | 1 | 0 | 22 | 5 (22.7%) | 0 (0.0%) |
+| `Topology.Instances.RatLemmas` | 1 | 0 | 8 | 4 (50.0%) | 1 (12.5%) |
+| `Topology.Instances.Real.Lemmas` | 1 | 0 | 20 | 5 (25.0%) | 0 (0.0%) |
+| `Topology.Instances.RealVectorSpace` | 1 | 2 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Instances.Shrink` | 1 | 1 | 0 | 0 (–) | 0 (–) |
+| `Topology.Instances.Sign` | 1 | 0 | 4 | 1 (25.0%) | 0 (0.0%) |
+| `Topology.Instances.TrivSqZeroExt` | 1 | 4 | 19 | 18 (94.7%) | 1 (5.3%) |
+| `Topology.Instances.ZMod` | 1 | 0 | 0 | 0 (–) | 0 (–) |
+| `Topology.Instances.ZMultiples` | 1 | 0 | 4 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Irreducible` | 1 | 7 | 62 | 24 (38.7%) | 5 (8.1%) |
+| `Topology.IsClosedRestrict` | 1 | 2 | 10 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.IsLocalHomeomorph` | 1 | 4 | 38 | 19 (50.0%) | 5 (13.2%) |
+| `Topology.JacobsonSpace` | 1 | 2 | 17 | 3 (17.6%) | 1 (5.9%) |
+| `Topology.KrullDimension` | 1 | 2 | 8 | 3 (37.5%) | 0 (0.0%) |
+| `Topology.List` | 1 | 0 | 23 | 5 (21.7%) | 0 (0.0%) |
+| `Topology.LocalAtTarget` | 1 | 0 | 25 | 2 (8.0%) | 0 (0.0%) |
+| `Topology.LocallyClosed` | 1 | 0 | 47 | 15 (31.9%) | 0 (0.0%) |
+| `Topology.LocallyConstant.Algebra` | 1 | 32 | 22 | 4 (18.2%) | 0 (0.0%) |
+| `Topology.LocallyConstant.Basic` | 1 | 19 | 74 | 38 (51.4%) | 10 (13.5%) |
+| `Topology.LocallyFinite` | 1 | 1 | 31 | 13 (41.9%) | 0 (0.0%) |
+| `Topology.LocallyFinsupp.Pushforward` | 1 | 1 | 3 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.LocallyFinsupp` | 1 | 19 | 79 | 15 (19.0%) | 2 (2.5%) |
+| `Topology.Maps.Basic` | 1 | 0 | 161 | 69 (42.9%) | 5 (3.1%) |
+| `Topology.Maps.OpenQuotient` | 1 | 0 | 17 | 10 (58.8%) | 0 (0.0%) |
+| `Topology.Maps.Proper.Basic` | 1 | 1 | 33 | 17 (51.5%) | 3 (9.1%) |
+| `Topology.Maps.Proper.CompactlyGenerated` | 1 | 0 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Maps.Proper.UniversallyClosed` | 1 | 0 | 3 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Maps.Strict.Basic` | 1 | 3 | 22 | 12 (54.5%) | 1 (4.5%) |
+| `Topology.Maps.Strict.Group` | 1 | 2 | 5 | 1 (20.0%) | 0 (0.0%) |
+| `Topology.Maps.Strict.Module` | 1 | 1 | 5 | 4 (80.0%) | 0 (0.0%) |
+| `Topology.MetricSpace.Algebra` | 1 | 5 | 22 | 9 (40.9%) | 2 (9.1%) |
+| `Topology.MetricSpace.Antilipschitz` | 1 | 2 | 37 | 19 (51.4%) | 2 (5.4%) |
+| `Topology.MetricSpace.Basic` | 1 | 10 | 26 | 5 (19.2%) | 0 (0.0%) |
+| `Topology.MetricSpace.Bilipschitz` | 1 | 0 | 3 | 3 (100.0%) | 1 (33.3%) |
+| `Topology.MetricSpace.Bounded` | 1 | 2 | 105 | 53 (50.5%) | 1 (1.0%) |
+| `Topology.MetricSpace.BundledFun` | 1 | 2 | 23 | 5 (21.7%) | 2 (8.7%) |
+| `Topology.MetricSpace.CantorScheme` | 1 | 5 | 7 | 2 (28.6%) | 2 (28.6%) |
+| `Topology.MetricSpace.CauSeqFilter` | 1 | 0 | 5 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.MetricSpace.Cauchy` | 1 | 0 | 10 | 6 (60.0%) | 0 (0.0%) |
+| `Topology.MetricSpace.Closeds` | 1 | 1 | 28 | 14 (50.0%) | 0 (0.0%) |
+| `Topology.MetricSpace.Completion` | 1 | 2 | 20 | 10 (50.0%) | 0 (0.0%) |
+| `Topology.MetricSpace.Congruence` | 1 | 1 | 18 | 6 (33.3%) | 5 (27.8%) |
+| `Topology.MetricSpace.Contracting` | 1 | 4 | 37 | 19 (51.4%) | 3 (8.1%) |
+| `Topology.MetricSpace.Cover` | 1 | 1 | 27 | 6 (22.2%) | 0 (0.0%) |
+| `Topology.MetricSpace.CoveringExponent` | 1 | 1 | 3 | 1 (33.3%) | 0 (0.0%) |
+| `Topology.MetricSpace.CoveringNumbers` | 1 | 5 | 46 | 11 (23.9%) | 10 (21.7%) |
+| `Topology.MetricSpace.Defs` | 1 | 5 | 26 | 5 (19.2%) | 0 (0.0%) |
+| `Topology.MetricSpace.Dilation` | 1 | 10 | 65 | 26 (40.0%) | 1 (1.5%) |
+| `Topology.MetricSpace.DilationEquiv` | 1 | 10 | 41 | 15 (36.6%) | 0 (0.0%) |
+| `Topology.MetricSpace.Equicontinuity` | 1 | 0 | 8 | 5 (62.5%) | 0 (0.0%) |
+| `Topology.MetricSpace.Gluing` | 1 | 15 | 33 | 5 (15.2%) | 0 (0.0%) |
+| `Topology.MetricSpace.GromovHausdorff` | 1 | 7 | 17 | 3 (17.6%) | 0 (0.0%) |
+| `Topology.MetricSpace.GromovHausdorffRealized` | 1 | 8 | 24 | 7 (29.2%) | 3 (12.5%) |
+| `Topology.MetricSpace.GromovProduct` | 1 | 1 | 10 | 6 (60.0%) | 6 (60.0%) |
+| `Topology.MetricSpace.HausdorffAlexandroff` | 1 | 2 | 6 | 2 (33.3%) | 0 (0.0%) |
+| `Topology.MetricSpace.HausdorffDimension` | 1 | 1 | 68 | 22 (32.4%) | 0 (0.0%) |
+| `Topology.MetricSpace.HausdorffDistance` | 1 | 5 | 112 | 25 (22.3%) | 3 (2.7%) |
+| `Topology.MetricSpace.Holder` | 1 | 2 | 60 | 39 (65.0%) | 9 (15.0%) |
+| `Topology.MetricSpace.HolderNorm` | 1 | 3 | 37 | 12 (32.4%) | 4 (10.8%) |
+| `Topology.MetricSpace.Infsep` | 1 | 2 | 80 | 26 (32.5%) | 0 (0.0%) |
+| `Topology.MetricSpace.IsometricSMul` | 1 | 14 | 95 | 59 (62.1%) | 9 (9.5%) |
+| `Topology.MetricSpace.Isometry` | 1 | 19 | 126 | 65 (51.6%) | 12 (9.5%) |
+| `Topology.MetricSpace.Kuratowski` | 1 | 3 | 6 | 1 (16.7%) | 0 (0.0%) |
+| `Topology.MetricSpace.Lipschitz` | 1 | 1 | 50 | 19 (38.0%) | 0 (0.0%) |
+| `Topology.MetricSpace.MetricSeparated` | 1 | 2 | 28 | 15 (53.6%) | 1 (3.6%) |
+| `Topology.MetricSpace.PartitionOfUnity` | 1 | 0 | 8 | 1 (12.5%) | 0 (0.0%) |
+| `Topology.MetricSpace.Perfect` | 1 | 0 | 4 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.MetricSpace.PiNat` | 1 | 22 | 75 | 10 (13.3%) | 2 (2.7%) |
+| `Topology.MetricSpace.Polish` | 1 | 4 | 24 | 8 (33.3%) | 1 (4.2%) |
+| `Topology.MetricSpace.ProperSpace.Lemmas` | 1 | 0 | 8 | 2 (25.0%) | 0 (0.0%) |
+| `Topology.MetricSpace.ProperSpace.Real` | 1 | 0 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.MetricSpace.ProperSpace` | 1 | 1 | 8 | 3 (37.5%) | 0 (0.0%) |
+| `Topology.MetricSpace.Pseudo.Basic` | 1 | 0 | 28 | 9 (32.1%) | 0 (0.0%) |
+| `Topology.MetricSpace.Pseudo.Constructions` | 1 | 3 | 45 | 10 (22.2%) | 0 (0.0%) |
+| `Topology.MetricSpace.Pseudo.Defs` | 1 | 15 | 217 | 89 (41.0%) | 20 (9.2%) |
+| `Topology.MetricSpace.Pseudo.Lemmas` | 1 | 0 | 23 | 8 (34.8%) | 0 (0.0%) |
+| `Topology.MetricSpace.Pseudo.Pi` | 1 | 0 | 25 | 3 (12.0%) | 0 (0.0%) |
+| `Topology.MetricSpace.Pseudo.Real` | 1 | 0 | 6 | 1 (16.7%) | 0 (0.0%) |
+| `Topology.MetricSpace.Sequences` | 1 | 0 | 2 | 2 (100.0%) | 0 (0.0%) |
+| `Topology.MetricSpace.ShrinkingLemma` | 1 | 0 | 6 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.MetricSpace.Similarity` | 1 | 1 | 28 | 9 (32.1%) | 2 (7.1%) |
+| `Topology.MetricSpace.Snowflaking` | 1 | 6 | 47 | 9 (19.1%) | 0 (0.0%) |
+| `Topology.MetricSpace.ThickenedIndicator` | 1 | 2 | 29 | 6 (20.7%) | 1 (3.4%) |
+| `Topology.MetricSpace.Thickening` | 1 | 2 | 96 | 31 (32.3%) | 2 (2.1%) |
+| `Topology.MetricSpace.TransferInstance` | 1 | 3 | 0 | 0 (–) | 0 (–) |
+| `Topology.MetricSpace.Ultra.Basic` | 1 | 1 | 17 | 6 (35.3%) | 1 (5.9%) |
+| `Topology.MetricSpace.Ultra.ContinuousMaps` | 1 | 0 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.MetricSpace.Ultra.Pi` | 1 | 0 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.MetricSpace.Ultra.TotallySeparated` | 1 | 0 | 1 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.MetricSpace.UniformConvergence` | 1 | 0 | 37 | 10 (27.0%) | 1 (2.7%) |
+| `Topology.Metrizable.Basic` | 1 | 3 | 10 | 5 (50.0%) | 0 (0.0%) |
+| `Topology.Metrizable.CompletelyMetrizable` | 1 | 8 | 14 | 3 (21.4%) | 1 (7.1%) |
+| `Topology.Metrizable.ContinuousMap` | 1 | 0 | 0 | 0 (–) | 0 (–) |
+| `Topology.Metrizable.Real` | 1 | 0 | 0 | 0 (–) | 0 (–) |
+| `Topology.Metrizable.Uniformity` | 1 | 5 | 7 | 1 (14.3%) | 1 (14.3%) |
+| `Topology.Metrizable.Urysohn` | 1 | 0 | 2 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.NatEmbedding` | 1 | 0 | 3 | 0 (0.0%) | 0 (0.0%) |
+| `Topology.Neighborhoods` | 1 | 0 | 77 | 37 (48.1%) | 7 (9.1%) |
+| `Topology.NhdsKer` | 1 | 0 | 31 | 9 (29.0%) | 5 (16.1%) |
+| `Topology.NhdsSet` | 1 | 0 | 46 | 20 (43.5%) | 8 (17.4%) |
+| `Topology.NhdsWithin` | 1 | 0 | 138 | 61 (44.2%) | 7 (5.1%) |
+| `Topology.NoetherianSpace` | 1 | 1 | 23 | 11 (47.8%) | 0 (0.0%) |
+| `Topology.OmegaCompletePartialOrder` | 1 | 2 | 7 | 3 (42.9%) | 0 (0.0%) |
+| `Topology.OpenPartialHomeomorph.Basic` | 1 | 8 | 40 | 18 (45.0%) | 1 (2.5%) |
+| `Topology.OpenPartialHomeomorph.Composition` | 1 | 3 | 34 | 16 (47.1%) | 0 (0.0%) |
+| `Topology.OpenPartialHomeomorph.Constructions` | 1 | 8 | 34 | 4 (11.8%) | 0 (0.0%) |
+| `Topology.OpenPartialHomeomorph.Continuity` | 1 | 0 | 28 | 11 (39.3%) | 0 (0.0%) |
+| `Topology.OpenPartialHomeomorph.Defs` | 1 | 9 | 44 | 25 (56.8%) | 0 (0.0%) |
+| `Topology.OpenPartialHomeomorph.IsImage` | 1 | 6 | 66 | 37 (56.1%) | 8 (12.1%) |
+| `Topology.Order.AtTopBotIxx` | 1 | 0 | 26 | 8 (30.8%) | 0 (0.0%) |
+| `Topology.Order.Bornology` | 1 | 2 | 21 | 12 (57.1%) | 1 (4.8%) |
+| `Topology.Order.Category.AlexDisc` | 1 | 4 | 4 | 0 (0.0%) | 0 (0.0%) |
 
 </details>
