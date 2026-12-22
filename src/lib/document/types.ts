@@ -47,11 +47,24 @@ export function sameStepPath(a?: StepPath, b?: StepPath): boolean {
 export type StepStatus =
 	'verified' | 'verified_given_admitted' | 'admitted' | 'unresolved' | 'pending' | 'error';
 
+/** The Lean around the steps of an English section, as `leanFrame` in Lean's answer. */
 export interface LeanSection {
-	/** The lines before the first step (`have h : P := by`, `·`). */
+	/** The lines before the first step (`have h : P := by`). */
 	opener: string[];
-	/** The `sorry` that closes an unfinished section. It is shown, but it is not in the document. */
-	unfinished?: string;
+	/** The first step is on the line of a `·`. */
+	bullet?: boolean;
+	/** The lines after the last step (`sorry`). They are shown, but they are not in the document. */
+	closer?: string[];
+}
+
+/**
+ * The language that a line of the source was written in. A line typed in a view stays in the
+ * language of that view, whatever Lean makes of it. Otherwise Lean decides, and `language` is only
+ * used where Lean cannot read the line.
+ */
+export interface LineAuthor {
+	language: StepLanguage;
+	typed: boolean;
 }
 
 /** Unified proof step node: authored steps, remarks, sections, and generated details. */
@@ -59,13 +72,20 @@ export interface StepNode {
 	id: string;
 	origin: StepOrigin;
 	kind: StepKind;
+	/** The view that shows this step as written. The other view shows a translation. */
 	language: StepLanguage;
+	/** It was typed in that view, so Lean's answer never changes `language`. See `LineAuthor`. */
+	typed?: boolean;
+	/** The language that Lean read the step as. */
+	readAs?: StepLanguage;
 	status: StepStatus;
 	rawLines: string[];
 	indent: string;
 	nestingDepth: number;
 	englishLines: string[] | null;
 	leanLines: string[] | null;
+	/** The translation from before the step stopped checking. It is shown until it checks again. */
+	lastTranslation?: string[];
 	/** Lean around the steps of this section, when they are shown and edited one at a time in Code. */
 	leanSection?: LeanSection;
 	verifiedGivenAdmitted?: number[];
@@ -82,6 +102,8 @@ export interface PreludeBlock {
 	id: string;
 	kind: 'prelude';
 	rawLines: string[];
+	/** Who wrote each line, for lines that Lean has not placed in a declaration yet. */
+	authors?: (LineAuthor | undefined)[];
 }
 
 export interface ProseBlock {
@@ -98,6 +120,9 @@ export interface DeclBlock {
 	title?: string;
 	role?: string;
 	headerLanguage: StepLanguage;
+	/** As for steps. */
+	headerTyped?: boolean;
+	headerReadAs?: StepLanguage;
 	rawHeaderLines: string[];
 	englishHeaderLines: string[] | null;
 	leanHeaderLines: string[] | null;
@@ -134,6 +159,11 @@ export interface ViewLineOwner {
 	stepId?: string;
 	/** The line shows the whole step, with the steps inside it. */
 	coversSubtree?: boolean;
+	/** The bullets at the start of the line, in place of the step's indentation. */
+	bullets?: { text: string; sectionIds: string[] };
+	/** Set on lines that are shown but belong to no step: the end of an unfinished section or proof. */
+	closer?: boolean;
+	author?: LineAuthor;
 	detailId?: string;
 	detailDepth?: number;
 	detailKind?: StepKind;
@@ -156,13 +186,26 @@ export interface ViewChange {
 	replacementLines: string[];
 	fullText: string;
 	oldLineCount?: number;
+	/** The text was pasted. Lean then decides its language, unlike for typed text. */
+	pasted?: boolean;
 }
 
 /** Typed block-level edit operations. Each touches only its target block. */
 export type BlockOp =
 	| { op: 'replace_prose'; blockId: string; lines: string[] }
-	| { op: 'replace_prelude'; blockId: string; rawLines: string[] }
-	| { op: 'replace_decl_header'; blockId: string; language: StepLanguage; rawHeaderLines: string[] }
+	| {
+			op: 'replace_prelude';
+			blockId: string;
+			rawLines: string[];
+			authors?: (LineAuthor | undefined)[];
+	  }
+	| {
+			op: 'replace_decl_header';
+			blockId: string;
+			language: StepLanguage;
+			typed?: boolean;
+			rawHeaderLines: string[];
+	  }
 	| {
 			op: 'replace_steps';
 			blockId: string;
@@ -170,9 +213,7 @@ export type BlockOp =
 			startIdx: number;
 			deleteCount: number;
 			steps: StepNode[];
-			trailingPrelude?: string[];
 	  }
-	| { op: 'insert_steps'; blockId: string; parentPath?: StepPath; index: number; steps: StepNode[] }
 	| {
 			op: 'delete_steps';
 			blockId: string;
@@ -182,10 +223,12 @@ export type BlockOp =
 	  }
 	| { op: 'replace_remark'; blockId: string; stepId: string; rawLines: string[] }
 	| { op: 'promote_detail'; blockId: string; stepId: string; lines: string[] }
-	| { op: 'insert_block'; index: number; block: DocBlock }
-	| { op: 'delete_block'; blockId: string }
 	| { op: 'replace_block_range'; startIdx: number; deleteCount: number; blocks: DocBlock[] }
-	| { op: 'replace_unstructured'; rawLines: string[] };
+	| {
+			op: 'replace_unstructured';
+			rawLines: string[];
+			authors?: (LineAuthor | undefined)[];
+	  };
 
 export interface BlockHistory {
 	past: BlockDocument[];
@@ -277,6 +320,10 @@ export function flattenAuthoredSteps(nodes: StepNode[]): Array<{ node: StepNode;
 	return out;
 }
 
+/** A blank line of a proof. Both views show it, and it has no language. */
+export const isBlankStep = (st: StepNode): boolean =>
+	st.origin === 'authored' && st.rawLines.length > 0 && st.rawLines.every((l) => !l.trim());
+
 /** Count all authored steps recursively in a step tree. */
 export function countAuthoredSteps(nodes: StepNode[]): number {
 	let n = 0;
@@ -290,7 +337,7 @@ export function countAuthoredSteps(nodes: StepNode[]): number {
 export function anyAuthoredStep(nodes: StepNode[], pred: (s: StepNode) => boolean): boolean {
 	for (const s of nodes) {
 		if (s.origin !== 'authored') continue;
-		if (pred(s) || anyAuthoredStep(s.children, pred)) return true;
+		if ((!isBlankStep(s) && pred(s)) || anyAuthoredStep(s.children, pred)) return true;
 	}
 	return false;
 }
@@ -310,6 +357,7 @@ export const cloneStepNode = (s: StepNode): StepNode => ({
 	englishLines: s.englishLines ? [...s.englishLines] : null,
 	leanLines: s.leanLines ? [...s.leanLines] : null,
 	verifiedGivenAdmitted: s.verifiedGivenAdmitted ? [...s.verifiedGivenAdmitted] : undefined,
+	lastTranslation: s.lastTranslation && [...s.lastTranslation],
 	leanSection: s.leanSection && { ...s.leanSection },
 	children: s.children.map(cloneStepNode),
 	richText: s.richText ? [...s.richText] : undefined,
@@ -318,7 +366,9 @@ export const cloneStepNode = (s: StepNode): StepNode => ({
 
 /** Deep-clone a document block (including theorem step trees and nested children). */
 export function cloneBlock(b: DocBlock): DocBlock {
-	if (b.kind === 'prelude' || b.kind === 'remark') return { ...b, rawLines: [...b.rawLines] };
+	if (b.kind === 'prelude')
+		return { ...b, rawLines: [...b.rawLines], authors: b.authors && [...b.authors] };
+	if (b.kind === 'remark') return { ...b, rawLines: [...b.rawLines] };
 	if (b.kind === 'prose')
 		return {
 			...b,

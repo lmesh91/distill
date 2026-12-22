@@ -755,6 +755,28 @@ private def tryParseEnglishSentences (c : ParserContext) (s : ParserState)
     cur := skipWsAndComments input dotEnd unitEnd
   return some out
 
+/-- Parse `[start, colon)` as one sentence that is written with a ":" instead of a "." because its
+steps follow (`We show that P:`). `next` is where they start. -/
+private def tryParseColonHeader (c : ParserContext) (s : ParserState)
+    (start colon next : String.Pos.Raw) : Option Syntax :=
+  if h : colon ≤ c.endPos then
+    let input := c.inputString
+    let cB := c.setEndPos colon (Nat.le_trans h c.endPos_valid)
+    let s0 := { s with pos := start, stxStack := SyntaxStack.empty, errorMsg := none }
+    let s1 := (categoryParser `distill_sent_body 0).fn cB s0
+    if !s1.hasError && reachedEndOfSlice input s1.pos colon && s1.stxStack.size == 1 then
+      let colonEnd := String.Pos.Raw.next input colon
+      let trail := Substring.Raw.mk input colonEnd next
+      let atom := Syntax.atom (.original "".toRawSubstring colon trail colonEnd) ":"
+      some (Syntax.node .none ``dsSentence #[s1.stxStack.back, atom])
+    else none
+  else none
+
+/-- Whether a unit is one sentence that goes on after the ":" at the end of its first line, as in
+`Observe that P : let x ∈ X; then Q.` It then goes on in lower case, unlike the steps of a proof. -/
+private def isOneSentence (units : Array Syntax) (input : String) (next : String.Pos.Raw) : Bool :=
+  units.size == 1 && units[0]!.isOfKind ``dtSentence && (String.Pos.Raw.get input next).isLower
+
 /-- Build a `Lean.Parser.Tactic.tacticSeq` node from an array of tactic/proof-step syntax nodes. -/
 private def mkTacticSeqNode (tacs : Array Syntax) : Syntax := Id.run do
   let mut sepArgs : Array Syntax := #[]
@@ -828,7 +850,24 @@ private partial def frameProofUnits (c : ParserContext) (s : ParserState)
       continue
     | none => pure ()
     -- 4. Try Distill's English sentence parser on the bounded slice `[cur, unitEnd]`
-    match tryParseEnglishSentences c s cur unitEnd with
+    let sentences? := tryParseEnglishSentences c s cur unitEnd
+    -- A line that ends with ":" opens a section with the steps that are indented under it.
+    let lineEnd := (scanLine input cur unitEnd 0 false).1
+    let line := stripTrailingLineComment (String.Pos.Raw.extract input cur lineEnd)
+    if line.endsWith ":" && !hitInlineStop then
+      let colon := String.Pos.Raw.mk (cur.byteIdx + line.utf8ByteSize - 1)
+      let next := skipWsAndComments input lineEnd endPos
+      if !(sentences?.any (isOneSentence · input next)) then
+        if let some header := tryParseColonHeader c s cur colon next then
+          let nextCol := (c.fileMap.toPosition next).column
+          let (steps, afterSteps) :=
+            if next < endPos && nextCol > unitCol then frameProofUnits c s next nextCol false
+            else (#[], next)
+          let steps := if steps.isEmpty then #[] else #[Syntax.node .none `null steps]
+          tacs := tacs.push (Syntax.node .none ``dtSentence (#[header] ++ steps))
+          cur := afterSteps
+          continue
+    match sentences? with
     | some engTacs =>
       -- If a `.`-terminated English sentence is followed by more-indented lines, group them
       -- as child tactics so any `@[distill_indented_section]` construct can handle them.

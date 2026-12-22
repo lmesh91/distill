@@ -2,10 +2,11 @@ import {
 	anyAuthoredStep,
 	leadingWhitespace,
 	makeBlockId,
-	serializeStepTree,
+	walkAuthoredSteps,
 	type BlockDocument,
 	type DeclBlock,
 	type DocBlock,
+	type LineAuthor,
 	type StepNode
 } from './types.ts';
 
@@ -149,15 +150,28 @@ function isLeanCommandLine(line: string): boolean {
 	return LEAN_TOP_LEVEL_WORDS.has(firstWord(t));
 }
 
-/** Partition a Lean/Distill source file into top-level `DocBlock`s (theorems, prose, preamble, code). */
-export function parseTopLevelBlocks(lines: string[], wrapBareProse = false): DocBlock[] {
+/**
+ * Partition a Lean/Distill source file into top-level `DocBlock`s (theorems, prose, preamble, code).
+ * `authors` says who wrote each line, if anyone has.
+ */
+export function parseTopLevelBlocks(
+	lines: string[],
+	wrapBareProse = false,
+	authors: (LineAuthor | undefined)[] = []
+): DocBlock[] {
 	const blocks: DocBlock[] = [];
 	let preludeBuf: string[] = [];
+	// The lines before `i` that are not in a block yet are the ones in `preludeBuf`.
 	const flushPrelude = () => {
-		if (preludeBuf.length > 0) {
-			blocks.push({ id: makeBlockId('pre'), kind: 'prelude', rawLines: preludeBuf });
-			preludeBuf = [];
-		}
+		if (preludeBuf.length === 0) return;
+		const written = authors.slice(i - preludeBuf.length, i);
+		blocks.push({
+			id: makeBlockId('pre'),
+			kind: 'prelude',
+			rawLines: preludeBuf,
+			...(written.some(Boolean) && { authors: written })
+		});
+		preludeBuf = [];
 	};
 
 	const declRanges = wrapBareProse ? frameFallbackDecls(lines) : [];
@@ -265,41 +279,74 @@ export function hasActiveDistillEnglishOpen(lines: string[]): boolean {
 	return false;
 }
 
-function serializeBlockToLines(block: DocBlock): string[] {
-	if (block.kind === 'prelude' || block.kind === 'remark') return block.rawLines;
-	if (block.kind === 'prose') return block.rawLeanLines ?? serializeProseBlock(block.lines);
-	return [...block.rawHeaderLines, ...serializeStepTree(block.steps)];
+/** One line of the source, with what the document knows about it. */
+export interface SourceLine {
+	text: string;
+	author?: LineAuthor;
+	/** The authored step that the line belongs to, and its place in the step's own lines. */
+	step?: StepNode;
+	offset: number;
 }
 
-/** Serialize a `BlockDocument` back to canonical Lean/Distill source text without mutating stored steps. */
-export function serializeBlocks(doc: BlockDocument): string {
+function linesOfBlock(block: DocBlock): SourceLine[] {
+	if (block.kind === 'prelude')
+		return block.rawLines.map((text, offset) => ({
+			text,
+			author: block.authors?.[offset],
+			offset
+		}));
+	if (block.kind === 'remark') return block.rawLines.map((text, offset) => ({ text, offset }));
+	if (block.kind === 'prose')
+		return (block.rawLeanLines ?? serializeProseBlock(block.lines)).map((text, offset) => ({
+			text,
+			offset
+		}));
+	const header = { language: block.headerLanguage, typed: Boolean(block.headerTyped) };
+	const out: SourceLine[] = block.rawHeaderLines.map((text, offset) => ({
+		text,
+		author: header,
+		offset
+	}));
+	walkAuthoredSteps(block.steps, (step) => {
+		const author = { language: step.language, typed: Boolean(step.typed) };
+		step.rawLines.forEach((text, offset) => out.push({ text, author, step, offset }));
+	});
+	return out;
+}
+
+const generatedLines = (...texts: string[]): SourceLine[] =>
+	texts.map((text) => ({ text, offset: 0 }));
+
+/** The source of a document, line by line. */
+export function sourceLines(doc: BlockDocument): SourceLine[] {
+	const isImport = (l: SourceLine) => l.text.trim().startsWith('import Distill');
+	const textOf = (ls: SourceLine[]) => ls.map((l) => l.text);
 	if (!doc.structuredFromLean) {
-		const rawLines = doc.blocks.flatMap((b) =>
-			b.kind === 'prelude' ? b.rawLines : serializeBlockToLines(b)
+		const raw = doc.blocks.flatMap(linesOfBlock);
+		const parsed = parseTopLevelBlocks(
+			textOf(raw),
+			true,
+			raw.map((l) => l.author)
 		);
-		const out = parseTopLevelBlocks(rawLines, true).flatMap(serializeBlockToLines);
+		const out = parsed.flatMap(linesOfBlock);
 		const hasDistill = out.some(
-			(l) =>
-				l.trim().startsWith('distill ') &&
-				DECL_START_WORDS.has(firstWord(l.trim().slice(8).trimStart()))
+			({ text }) =>
+				text.trim().startsWith('distill ') &&
+				DECL_START_WORDS.has(firstWord(text.trim().slice(8).trimStart()))
 		);
 		if (hasDistill) {
-			const hasImp = out.some((l) => l.trim().startsWith('import Distill'));
-			const hasOpen = hasActiveDistillEnglishOpen(out);
-			if (!hasImp)
+			const hasOpen = hasActiveDistillEnglishOpen(textOf(out));
+			const importIdx = out.findIndex(isImport);
+			if (importIdx < 0)
 				out.unshift(
 					...(hasOpen
-						? ['import Distill', '']
-						: ['import Distill', 'open Distill Distill.English', ''])
+						? generatedLines('import Distill', '')
+						: generatedLines('import Distill', 'open Distill Distill.English', ''))
 				);
 			else if (!hasOpen)
-				out.splice(
-					out.findIndex((l) => l.trim().startsWith('import Distill')) + 1,
-					0,
-					'open Distill Distill.English'
-				);
+				out.splice(importIdx + 1, 0, ...generatedLines('open Distill Distill.English'));
 		}
-		return out.join('\n');
+		return out;
 	}
 
 	const decls = doc.blocks.filter((b): b is DeclBlock => b.kind === 'declaration');
@@ -309,26 +356,33 @@ export function serializeBlocks(doc: BlockDocument): string {
 	);
 	const firstDeclIdx = doc.blocks.findIndex((b) => b.kind === 'declaration');
 	const out = (firstDeclIdx >= 0 ? doc.blocks.slice(0, firstDeclIdx) : doc.blocks).flatMap(
-		serializeBlockToLines
+		linesOfBlock
 	);
 
-	if (needsOpen && !hasActiveDistillEnglishOpen(out)) {
-		const openIdx = out.findIndex((l) => l.trim() === 'open Distill');
+	if (needsOpen && !hasActiveDistillEnglishOpen(textOf(out))) {
+		const openIdx = out.findIndex((l) => l.text.trim() === 'open Distill');
 		if (openIdx >= 0)
-			out[openIdx] = `${leadingWhitespace(out[openIdx])}open Distill Distill.English`;
+			out[openIdx] = {
+				...out[openIdx],
+				text: `${leadingWhitespace(out[openIdx].text)}open Distill Distill.English`
+			};
 		else {
-			const impIdx = out.findIndex((l) => l.trim().startsWith('import '));
-			if (impIdx >= 0) out.splice(impIdx + 1, 0, 'open Distill Distill.English');
+			const impIdx = out.findIndex((l) => l.text.trim().startsWith('import '));
+			if (impIdx >= 0)
+				out.splice(impIdx + 1, 0, ...generatedLines('open Distill Distill.English'));
 			else if (out.length > 0 || decls.length > 0)
-				out.unshift('import Distill', 'open Distill Distill.English', '');
+				out.unshift(...generatedLines('import Distill', 'open Distill Distill.English', ''));
 		}
 	}
-	if (firstDeclIdx >= 0) {
-		for (let i = firstDeclIdx; i < doc.blocks.length; i++)
-			out.push(...serializeBlockToLines(doc.blocks[i]));
-	}
-	return out.join('\n');
+	if (firstDeclIdx >= 0) out.push(...doc.blocks.slice(firstDeclIdx).flatMap(linesOfBlock));
+	return out;
 }
+
+/** Serialize a `BlockDocument` back to canonical Lean/Distill source text without mutating stored steps. */
+export const serializeBlocks = (doc: BlockDocument): string =>
+	sourceLines(doc)
+		.map((l) => l.text)
+		.join('\n');
 
 export interface StepLineSpan {
 	start: number;
@@ -351,7 +405,7 @@ export function computeBlockLineSpans(doc: BlockDocument): BlockLineSpan[] {
 	for (const b of doc.blocks) {
 		const start = cursor;
 		if (b.kind !== 'declaration') {
-			cursor += serializeBlockToLines(b).length;
+			cursor += linesOfBlock(b).length;
 			spans.push({ start, end: cursor });
 		} else {
 			const headerStart = cursor;

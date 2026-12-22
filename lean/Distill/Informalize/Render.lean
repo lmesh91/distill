@@ -522,8 +522,9 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
           else .step
         pure (ui, leanEq?, k)
       | none => pure (#[.text raw], none, .step)
-    return mkStep kind { text := uiText, source := raw } leanEq? (sourceMode := .english)
+    let step := mkStep kind { text := uiText, source := raw } leanEq? (sourceMode := .english)
       (originRelation := "1:1") (nodeIds := #[pstep.idx]) (tactic := raw)
+    return { step with leanFrame? := pstep.primaryStep?.bind (·.leanFrame?) }
   | .branch goal? =>
     let goal : Phrase ← ctx.runMetaM {} do goal?.elim (pure {}) (·.phrase)
     if goal.source.isEmpty then
