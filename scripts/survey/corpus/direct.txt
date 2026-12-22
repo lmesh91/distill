@@ -1,0 +1,153 @@
+topic direct: Direct proofs about integers
+with (a b c n x y : ℤ)
+
+claim Even n
+needs adjective
+- n is even.
+- n is an even integer.
+- The integer n is even.
+- n is an even number.
+
+claim ∀ n : ℤ, Even n → Even (n * n)
+needs noun phrase
+- For every even integer n, n * n is even.
+- If n is even, then n * n is even.
+- The square of every even integer n is even.
+- For all integers n, if n is even then n * n is even.
+- n * n is even whenever n is even.
+- Every even integer has an even square.
+
+claim Odd a ∧ Odd b
+needs adjective
+- a and b are odd.
+- a and b are both odd.
+- Both a and b are odd.
+- a is odd and b is odd.
+- a and b are odd integers.
+
+claim a ∣ b
+needs phrase
+- a divides b.
+- a ∣ b.
+- b is a multiple of a.
+- b is divisible by a.
+- a is a divisor of b.
+- a is a factor of b.
+
+claim ¬ a ∣ b
+needs phrase, negation
+- a does not divide b.
+- b is not divisible by a.
+- a ∤ b.
+
+step (h : Even n) ⊢ Even (n * n)
+leaves (k : ℤ) (h' : n = 2 * k) ⊢ Even (n * n)
+needs obtain
+- Then n = 2 * k for some integer k.
+- Let n = 2k for some integer k.
+- Write n = 2 * k for some k ∈ ℤ.
+- By definition of even, there exists an integer k such that n = 2 * k.
+- Since n is even, there is an integer k with n = 2 * k.
+- Since n is even, n = 2 * k for some integer k.
+- So there exists k such that n = 2 * k.
+- As n is even, we can write n = 2 * k, where k is an integer.
+- Let k be an integer such that n = 2 * k.
+- Because n is even, we may write n = 2 * k for some integer k.
+
+step ⊢ Even n → Even (n * n)
+leaves (h : Even n) ⊢ Even (n * n)
+needs adjective
+- Suppose n is even.
+- Suppose that n is an even integer.
+- Assume n is even.
+- Let n be even.
+
+step (k : ℤ) (h : n = 2 * k) ⊢ Even (n * n)
+leaves (h' : n * n = 2 * (2 * k * k)) ⊢ Even (n * n)
+needs arithmetic
+- Then n * n = 2 * (2 * k * k).
+- Then n * n = (2 * k) * (2 * k) = 2 * (2 * k * k).
+- Squaring both sides gives n * n = 2 * (2 * k * k).
+- So n * n = 2(2kk).
+- Thus n * n = 4 * k * k = 2 * (2 * k * k).
+
+step (h : a < b) (k : b < c) ⊢ a < c
+leaves nothing
+needs arithmetic
+- Therefore a < c.
+- Hence a < c by transitivity.
+- Since a < b and b < c, we have a < c.
+- We have a < b < c, so a < c.
+
+step (h : x + 3 = 5) ⊢ x = 2
+leaves nothing
+needs arithmetic
+- Subtracting 3 from both sides, we get x = 2.
+- Therefore x = 2.
+- Solving for x gives x = 2.
+- So x = 5 - 3 = 2.
+
+proof (n : ℤ) (h : Even n) : Even (n * n)
+needs obtain, arithmetic, witness
+says
+  If n is an even integer, then n * n is even.
+by
+  Since n is even, there is an integer k with n = 2 * k.
+  Then n * n = 2 * (2 * k * k).
+  Hence n * n is even.
+
+proof (a b : ℤ) (h : Even a) (k : Even b) : Even (a + b)
+needs obtain, arithmetic, witness
+says
+  Let a and b be even integers. Then a + b is even.
+by
+  By definition, a = 2 * m and b = 2 * n for some integers m and n.
+  So a + b = 2 * m + 2 * n = 2 * (m + n).
+  Therefore a + b is even.
+
+proof (a b : ℤ) (h : Odd a) (k : Odd b) : Even (a + b)
+needs obtain, arithmetic, witness
+says
+  The sum of two odd integers a and b is even.
+by
+  Suppose a and b are odd.
+  Then a = 2 * m + 1 for some integer m, and b = 2 * n + 1 for some integer n.
+  Consequently, a + b = 2 * (m + n + 1).
+  So a + b is twice an integer, that is, a + b is even.
+
+proof (n : ℤ) (h : Odd n) : Odd (n * n)
+needs obtain, arithmetic, witness
+says
+  Let n be an odd integer. Then n * n is odd.
+by
+  There exists an integer k such that n = 2 * k + 1.
+  We have n * n = 2 * (2 * k * k + 2 * k) + 1.
+  Thus n * n is odd.
+
+proof (a b c : ℤ) (h : a ∣ b) (k : b ∣ c) : a ∣ c
+needs obtain, arithmetic, witness
+says
+  Let a, b and c be integers. If a divides b and b divides c, then a divides c.
+by
+  Since a ∣ b, there is an integer m with b = a * m.
+  Since b ∣ c, there is an integer n with c = b * n.
+  Then c = a * m * n = a * (m * n).
+  So a divides c.
+
+proof (a b c : ℤ) (h : a ∣ b) (k : a ∣ c) : a ∣ b + c
+needs obtain, arithmetic, witness
+says
+  Suppose a divides both b and c. Then a divides b + c.
+by
+  Choose integers m and n such that b = a * m and c = a * n.
+  Then b + c = a * (m + n), so a ∣ b + c.
+
+proof (n : ℤ) : Even (n * (n + 1))
+needs cases, arithmetic, witness
+says
+  For every integer n, n * (n + 1) is even.
+by
+  Every integer is even or odd, so there are two cases.
+  Case 1. Suppose n is even. Then n = 2 * k for some integer k, and n * (n + 1) = 2 * (k * (n + 1)).
+  Case 2. Suppose n is odd. Then n = 2 * k + 1 for some integer k, and n * (n + 1) = 2 * (n * (k + 1)).
+  In both cases, n * (n + 1) is even.

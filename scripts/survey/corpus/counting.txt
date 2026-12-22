@@ -1,0 +1,39 @@
+topic counting: Counting and finite collections
+with (l : List α) (n k : ℕ)
+
+claim l.length = 3
+needs finite sets
+- l has 3 elements.
+- l has exactly 3 elements.
+- There are 3 elements in l.
+- The number of elements of l is 3.
+- The length of l is 3.
+
+claim l.length ≤ n
+needs finite sets
+- l has at most n elements.
+- There are at most n elements in l.
+
+claim n + k ≥ 1
+needs notation
+- n + k ≥ 1.
+- n + k is at least 1.
+- The sum of n and k is at least 1.
+
+proof (l m : List α) : (l ++ m).length = l.length + m.length
+needs induction, rewrite
+says
+  The length of l ++ m is the sum of the lengths of l and m.
+by
+  We proceed by induction on l.
+  If l is empty, both sides equal the length of m.
+  Suppose the claim holds for l, and let a be an element.
+  Then (a :: l ++ m).length = (l ++ m).length + 1 = l.length + m.length + 1.
+
+proof (a b c d : ℕ) (h : a + b + c + d > 4) : a > 1 ∨ b > 1 ∨ c > 1 ∨ d > 1
+needs contradiction, arithmetic
+says
+  If more than 4 objects are placed in 4 boxes, then some box has more than one object.
+by
+  Suppose not. Then a ≤ 1, b ≤ 1, c ≤ 1, and d ≤ 1.
+  Hence a + b + c + d ≤ 4, contradicting the hypothesis.

@@ -1,0 +1,250 @@
+-- The sentences that hold a proof together, whatever it is about.
+
+topic moves: Sentences found in every proof
+with (A B C : Set α) (x : α)
+
+step ⊢ A ⊆ B
+with (A B : Set α)
+leaves (x : α) (h : x ∈ A) ⊢ x ∈ B
+needs introduce
+- Let x be an arbitrary element of A.
+- Let x ∈ A be arbitrary.
+- Let x ∈ A.
+- Take x ∈ A.
+- Take any x ∈ A.
+- Let x be an element of A.
+- Let x be in A.
+- Choose x ∈ A.
+- Choose an arbitrary x ∈ A.
+- Pick any element x of A.
+- Suppose x ∈ A.
+- Suppose x is any element of A.
+- Assume that x is an element of A.
+- Fix an element x of A.
+- Consider an arbitrary element x ∈ A.
+- Let x be any member of A.
+- Suppose that x belongs to A.
+- Let x denote an arbitrary element of A.
+- Fix x ∈ A.
+- Given x ∈ A.
+
+step ⊢ ∀ x y, x ∈ A → y ∈ A → x = y
+with (A : Set α)
+leaves (x y : α) (h : x ∈ A) (k : y ∈ A) ⊢ x = y
+needs introduce
+- Let x and y be elements of A.
+- Let x, y ∈ A.
+- Suppose x ∈ A and y ∈ A.
+- Take two elements x and y of A.
+- Let x and y be arbitrary elements of A.
+
+step ⊢ x ∈ A ∩ B → x ∈ A
+leaves (h : x ∈ A ∩ B) ⊢ x ∈ A
+needs introduce
+- Suppose x ∈ A ∩ B.
+- Assume x ∈ A ∩ B.
+- Suppose that x is in A ∩ B.
+- Assume that x belongs to A ∩ B.
+- Let us suppose that x ∈ A ∩ B.
+- We assume that x ∈ A ∩ B.
+- Now suppose that x ∈ A ∩ B.
+- So suppose x ∈ A ∩ B.
+- Say x ∈ A ∩ B.
+
+step ⊢ x ∈ A
+leaves (h : x ∉ A) ⊢ False
+needs contradiction
+- Suppose, for contradiction, that x ∉ A.
+- Suppose for the sake of contradiction that x ∉ A.
+- Assume, to the contrary, that x ∉ A.
+- Suppose to the contrary that x is not in A.
+- Assume that x ∉ A.
+- Assume for contradiction that x ∉ A.
+- Suppose this is false, so x ∉ A.
+- Aiming for a contradiction, suppose x ∉ A.
+- By way of contradiction, assume that x ∉ A.
+- Suppose x ∉ A, and let us derive a contradiction.
+
+step (h : x ∈ A) (k : x ∉ A) ⊢ False
+leaves nothing
+needs contradiction
+- This is a contradiction.
+- Contradiction.
+- This contradicts the fact that x ∈ A.
+- This contradicts x ∈ A.
+- But x ∈ A, a contradiction.
+- But this contradicts our assumption that x ∉ A.
+- We have reached a contradiction.
+- Thus x ∈ A and x ∉ A, which is a contradiction.
+- This is impossible, since x ∈ A.
+- This is absurd.
+
+step (h : x ∈ A ∩ B) ⊢ x ∈ B ∩ C
+leaves (h : x ∈ A ∧ x ∈ B) ⊢ x ∈ B ∩ C
+or
+leaves (h : x ∈ A) (k : x ∈ B) ⊢ x ∈ B ∩ C
+needs claim
+- Then x ∈ A and x ∈ B.
+- So x ∈ A and x ∈ B.
+- By definition of intersection, x ∈ A and x ∈ B.
+- By the definition of intersection, we have x ∈ A and x ∈ B.
+- This means that x ∈ A and x ∈ B.
+- It follows that x is in both A and B.
+- Hence x ∈ A and also x ∈ B.
+- In other words, x ∈ A and x ∈ B.
+- We know that x ∈ A and x ∈ B.
+- Then x is an element of A and of B.
+- Consequently, x ∈ A and x ∈ B.
+- That is, x ∈ A and x ∈ B.
+
+step (h : A ⊆ B) (k : x ∈ A) ⊢ x ∈ B ∩ C
+leaves (h' : x ∈ B) ⊢ x ∈ B ∩ C
+needs claim
+- Since A ⊆ B, we have x ∈ B.
+- Since A ⊆ B, it follows that x ∈ B.
+- Because x is in A and A is a subset of B, x is in B.
+- As A ⊆ B, x ∈ B.
+- We have x ∈ B since A ⊆ B.
+- We have x ∈ B because A ⊆ B.
+- Then x ∈ B, since A ⊆ B.
+- Hence x ∈ B, because A ⊆ B.
+- It follows from A ⊆ B that x ∈ B.
+- From x ∈ A and A ⊆ B, we get x ∈ B.
+- Note that x ∈ B.
+- Observe that x ∈ B.
+- Clearly x ∈ B.
+- Similarly, x ∈ B.
+- Now x ∈ B by hypothesis.
+- By assumption, x ∈ B.
+- We see that x ∈ B.
+- We can conclude that x ∈ B.
+- But A ⊆ B, so x ∈ B.
+- Now A ⊆ B, and therefore x ∈ B.
+- Using A ⊆ B, we obtain x ∈ B.
+- This implies x ∈ B.
+- This implies that x ∈ B.
+- This gives x ∈ B.
+- Since x ∈ A, it must be the case that x ∈ B.
+- Since x ∈ A and A ⊆ B, x ∈ B.
+- Given that x ∈ A, x ∈ B.
+- We conclude x ∈ B.
+- We deduce that x ∈ B.
+
+step (h : A ⊆ B) (k : x ∈ A) ⊢ x ∈ B
+leaves nothing
+needs claim
+- Hence x ∈ B.
+- Thus x ∈ B, as desired.
+- So x ∈ B, as required.
+- Therefore x ∈ B, which is what we wanted to show.
+- So x ∈ B, and we are done.
+- Therefore x is an element of B.
+- Then x ∈ B, which completes the proof.
+- It follows that x ∈ B.
+- Therefore, x must be in B.
+- We conclude that x ∈ B.
+
+step (h : x ∈ A) ⊢ x ∈ A
+leaves nothing
+needs finish
+- We are done.
+- This completes the proof.
+- This proves the claim.
+- This is what we wanted to show.
+- This is true by assumption.
+- This is clear.
+- The result follows.
+- This holds by hypothesis.
+- There is nothing left to prove.
+
+step ⊢ A ⊆ B
+leaves ⊢ A ⊆ B
+needs goal
+- We must show that A ⊆ B.
+- We need to show that A ⊆ B.
+- We want to show that A ⊆ B.
+- We wish to prove that A ⊆ B.
+- Our goal is to show that A ⊆ B.
+- We will show that A ⊆ B.
+- We shall prove that A ⊆ B.
+- We claim that A ⊆ B.
+- It remains to show that A ⊆ B.
+- We have to prove that A is a subset of B.
+
+step (h : x ∈ B) ⊢ x ∈ A ∪ B
+leaves (h : x ∈ B) ⊢ x ∈ B
+needs reduce
+- It suffices to show that x ∈ B.
+- It is enough to show that x ∈ B.
+- It suffices to prove x ∈ B.
+- So it is sufficient to prove that x ∈ B.
+- We only need to show that x ∈ B.
+- We just need x ∈ B.
+- By definition of union, it is enough to show that x ∈ B.
+
+step ⊢ x ∈ A ↔ x ∈ B
+leaves ⊢ x ∈ A → x ∈ B
+leaves ⊢ x ∈ B → x ∈ A
+needs both directions
+- We show both directions.
+- We prove both directions.
+- We prove each direction separately.
+- There are two directions to prove.
+- We prove the two implications in turn.
+
+step (h : x ∈ A ∨ x ∈ B) ⊢ x ∈ B ∪ A
+leaves (k : x ∈ A) ⊢ x ∈ B ∪ A
+leaves (k : x ∈ B) ⊢ x ∈ B ∪ A
+needs cases
+- We consider two cases.
+- There are two cases.
+- There are two cases to consider.
+- We argue by cases.
+- We consider the cases x ∈ A and x ∈ B separately.
+- Since x ∈ A or x ∈ B, we consider two cases.
+- Either x ∈ A or x ∈ B.
+- We split into two cases, according to whether x ∈ A or x ∈ B.
+
+step ⊢ ∃ y, y ∈ A → x ∈ A
+leaves nothing
+or
+leaves ⊢ x ∈ A → x ∈ A
+needs witness
+- Take y = x.
+- Let y = x.
+- Choose y = x.
+- We can take y to be x.
+- The element x works.
+- Setting y = x works.
+
+step (h : ∃ y, y ∈ A) ⊢ A ≠ ∅
+leaves (y : α) (k : y ∈ A) ⊢ A ≠ ∅
+needs obtain
+- Then there is some y ∈ A.
+- Choose y ∈ A.
+- Let y be such an element.
+- Pick such a y.
+- So there exists y ∈ A.
+- Let y ∈ A.
+- Fix some y with y ∈ A.
+- We can pick an element y of A.
+- Hence y ∈ A for some y.
+- By assumption, there exists an element y such that y ∈ A.
+
+step ⊢ x ∈ A → x ∈ B
+leaves ⊢ x ∉ B → x ∉ A
+needs contrapositive
+- We prove the contrapositive.
+- We show the contrapositive.
+- We argue by contraposition.
+- We will prove the contrapositive.
+- We use proof by contrapositive.
+
+step (h : ∀ y, y ∈ A → y ∈ B) ⊢ A ⊆ B
+leaves nothing
+needs unfold
+- By the definition of subset, A ⊆ B.
+- This is the definition of A ⊆ B.
+- Hence A ⊆ B by definition.
+- Since every element of A is in B, A ⊆ B.
+- Therefore A is a subset of B.
