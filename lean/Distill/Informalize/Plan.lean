@@ -208,32 +208,30 @@ private partial def formatPropEnglishPlan
     | _ => return finish vars (← fmtArrow (← whnf cur))
   peelForalls (← instantiateMVars e) #[] idx
 
-private partial def headConceptConsts (e : Expr) : Array Name :=
+/-- The parts of a statement whose definition a step can be about: `x ∉ A ∩ B` gives itself,
+`x ∈ A ∩ B` and `A ∩ B`. -/
+private partial def conceptParts (e : Expr) : Array Expr :=
   let e := e.consumeMData
-  let headArr := e.getAppFn.constName?.map (#[·]) |>.getD #[]
-  let memArr :=
-    if e.isAppOfArity ``Membership.mem 5 then
-      e.appFn!.appArg!.consumeMData.getAppFn.constName?.map (#[·]) |>.getD #[]
-    else #[]
-  let out := headArr ++ memArr
-  if e.isAppOfArity ``Not 1 then out ++ headConceptConsts e.appArg! else out
+  let sets := if e.isAppOfArity ``Membership.mem 5 then #[e.appFn!.appArg!.consumeMData] else #[]
+  let inner := if e.isAppOfArity ``Not 1 then conceptParts e.appArg! else #[]
+  #[e] ++ sets ++ inner
 
-private def inferConceptDeclPlan? (env : Environment) (targetOrClaim : Expr)
-    (usedConsts : Array Name) (citedTypes : Array Expr := #[]) : Option (Name × String) := Id.run do
-  let citedConsts := citedTypes.foldl (init := #[]) fun a ty => a ++ headConceptConsts ty
-  let allConsts := headConceptConsts targetOrClaim ++ citedConsts ++ usedConsts
-  for c in allConsts do
-    if let some e := findByDecl? env c then
-      let isTypeCtor :=
-        match env.find? c with
-        | some ci => endsInSort false ci.type
-        | none => false
-      if e.kind == .definition && !isTypeCtor then return some (c, e.phrase)
-  if let .const head _ := targetOrClaim.getAppFn then
-    if let some r := findDeclByUnfoldHead? env head then return some r
-  for c in allConsts do
-    if let some r := findDeclByUnfoldHead? env c then return some r
-  return none
+/-- The definition that a step works by unfolding, looking first at what it proves, then at the
+facts it cites, then at the rest of its proof. -/
+private def inferConcept? (targetOrClaim : Expr) (usedConsts : Array Name)
+    (citedTypes : Array Expr := #[]) : MetaM (Option (Name × String)) := do
+  let env ← getEnv
+  let ofEntry (entry? : Option NameEntry) : Option (Name × String) := do
+    let entry ← entry?
+    let isTypeCtor := (env.find? entry.declName).any (endsInSort false ·.type)
+    guard (entry.kind == .definition && !isTypeCtor)
+    return (entry.declName, entry.phrase)
+  let parts := conceptParts targetOrClaim ++ citedTypes.flatMap conceptParts
+  let consts := parts.filterMap (·.getAppFn.constName?) ++ usedConsts
+  if let some concept := consts.findSome? (ofEntry <| findByDecl? env ·) then return concept
+  for part in parts do
+    if let some concept := ofEntry (← resolveOverload? part) then return concept
+  return usedConsts.findSome? (ofEntry <| instanceConcept? env ·)
 
 /-- Return all non-implementation-detail `LocalDecl`s present in `lctxAfter` that were not in
 `lctxBefore`, in declaration order. -/
@@ -300,7 +298,7 @@ private def isExtLambdaToMVar (env : Environment) (e : Expr) : Bool :=
   let e := e.consumeMData
   match e.getAppFn.consumeMData.constName? with
   | some c =>
-    (getDistillExtLemmas env).contains c &&
+    isExtLemma env c &&
     e.getAppArgs.any (fun a => a.consumeMData.isLambda && isPureLambdaToMVar a)
   | none => false
 
@@ -472,28 +470,19 @@ private def analyzeProofTerm (env : Environment) (declName : Name) (lctxBefore :
     else try isDefEq ty targetOrClaim catch _ => pure false
   let isTargetIntro :=
     vFn.isConstOf ``Or.inl || vFn.isConstOf ``Or.inr || vFn.isConstOf ``And.intro
-  let hypHeadConcept? : Option (Name × String) :=
-    if vFn.isFVar then
-      match lctxBefore.find? vFn.fvarId! with
-      | some ld =>
-        match ld.type.consumeMData.getAppFn.constName? with
-        | some c =>
-          let reg? := (findByDecl? env c).bind fun e =>
-            if e.kind == .definition then some (c, e.phrase) else none
-          reg? <|> findDeclByUnfoldHead? env c
-        | none => none
-      | none => none
-    else none
-  let concept? :=
+  let concept? ←
     if citedThms.isEmpty && !targetMatchesCited then
-      if isHypApp then hypHeadConcept?
+      if isHypApp then
+        match vFn.fvarId?.bind lctxBefore.find? with
+        | some ld =>
+          let entry? ← resolveOverload? ld.type.consumeMData
+          pure <| (entry?.filter (·.kind == .definition)).map fun e => (e.declName, e.phrase)
+        | none => pure none
       else if isProjectionProof vClean || isExFalso then
-        citedTypes.findSome? fun ty => inferConceptDeclPlan? env ty #[] #[]
-      else
-        let constArg := if isTargetIntro then #[] else allConsts
-        let typeArg := if isTargetIntro then #[] else citedTypes
-        inferConceptDeclPlan? env targetOrClaim constArg typeArg
-    else none
+        citedTypes.findSomeM? (inferConcept? · #[])
+      else if isTargetIntro then inferConcept? targetOrClaim #[]
+      else inferConcept? targetOrClaim allConsts citedTypes
+    else pure none
   return (citedProps, citedTypes, citedThms, concept?)
 
 private def mergeNatDeps (a b : Array Nat) : Array Nat :=
@@ -582,10 +571,10 @@ private partial def planCompoundClose (env : Environment) (declName : Name)
           outerTypes := #[ld.type] ++ outerTypes
   let isTargetIntro :=
     fn.isConstOf ``Or.inl || fn.isConstOf ``Or.inr || fn.isConstOf ``And.intro
-  let outerConcept? :=
+  let outerConcept? ←
     if outerThms.isEmpty && !fn.isFVar then
-      inferConceptDeclPlan? env goalType #[] (if isTargetIntro then #[] else outerTypes)
-    else none
+      inferConcept? goalType #[] (if isTargetIntro then #[] else outerTypes)
+    else pure none
   let rawStr ← ppExprPlan valClean
   let concludeAction :=
     PlannedAction.conclude targetStr outerProps outerThms outerConcept? false
@@ -900,7 +889,7 @@ private partial def planStep (declName : Name) (step : ExtractedStep) : IO (Arra
       (isTrivialConclude := isAssump && cThms.isEmpty && conc?.isNone)]
   -- Goal split (`ext` / `apply`)
   if step.goalsAfter.length > step.goalsBefore.length then
-    let extDecl? := (step.usedConstants.find? (getDistillExtLemmas env).contains).map fun c =>
+    let extDecl? := (step.usedConstants.find? (isExtLemma env)).map fun c =>
       (c, (findByDecl? env c).map (·.phrase) |>.getD "extensionality")
     if extDecl?.isNone then
       if step.hasNestedTactic || !step.hasTermInfo then return ← mkOpaque
@@ -963,12 +952,12 @@ private partial def planStep (declName : Name) (step : ExtractedStep) : IO (Arra
         if !step.generatedChildren.isEmpty then
           pure #[]
         else
-          let unfoldHit? := goalBefore?.bind fun mdB =>
-            mdB.type.getAppFn.constName?.bind fun h =>
-              let reg? := (findByDecl? env h).map fun e => (e.declName, e.phrase)
-              (reg? <|> findDeclByUnfoldHead? env h).map (mdB, ·)
-          match unfoldHit? with
-          | some (mdB, declNm, phrase) =>
+          let entry? ← match goalBefore? with
+            | some mdB =>
+              try ciBefore.runMetaM lctxBefore (resolveOverload? mdB.type) catch _ => pure none
+            | none => pure none
+          match goalBefore?, entry? with
+          | some mdB, some { declName := declNm, phrase, .. } =>
             try
               let afterStr ← ciBefore.runMetaM lctxBefore do
                 formatPropEnglishPlan (← whnf mdB.type) firstVar?
@@ -982,7 +971,7 @@ private partial def planStep (declName : Name) (step : ExtractedStep) : IO (Arra
                 rawSource := s!"dsimp [{declNm}]"
               }]
             catch _ => pure #[]
-          | none => pure #[]
+          | _, _ => pure #[]
       return #[mkStep (.introduce items) (children := autoChildren)]
     let haveVal? :=
       introduced.back?.bind (·.value?) <|> (step.assignedExpr?.bind extractHaveProof?)
@@ -1007,7 +996,7 @@ private partial def planStep (declName : Name) (step : ExtractedStep) : IO (Arra
           analyzeProofTerm env declName lctxBefore primaryType val step.usedConstants
         return (primaryType?, claims, cp, ct, co)
       | none =>
-        let co := inferConceptDeclPlan? env primaryType step.usedConstants
+        let co ← inferConcept? primaryType step.usedConstants
         return (primaryType?, claims, #[], #[], co)
     let kids ← planKids
     if claimStrs.isEmpty then return kids

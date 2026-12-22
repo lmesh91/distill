@@ -418,8 +418,12 @@ private def splitReplaceAtom (seg pat : String) (atom : RichText) : Option RichT
 /-- Enrich an English-authored proof sentence with hoverable `AtomInfo` nodes for referenced
 definitions (`definition of ...`), theorems (`by ...`), local claims (`this lemma`), and
 extensionality tactics. -/
-private def renderEnglishStepRichText (raw : String) : MetaM RichText := do
+private def renderEnglishStepRichText (raw : String) (used : Array Name) : MetaM RichText := do
   let env ← getEnv
+  -- Of several things with the same name, the one that the step used.
+  let meaningOf (phrase : String) : Option NameEntry :=
+    let entries := findByPhrase env phrase
+    entries.find? (used.contains ·.declName) <|> entries[0]?
   let lctx ← getLCtx
   let stops : List Char := [',', '.', ';', ')', ']', ':']
   let enrichPlain (seg : String) : MetaM RichText := do
@@ -472,7 +476,7 @@ private def renderEnglishStepRichText (raw : String) : MetaM RichText := do
         let rawSeg := String.ofList pChars
         let phrase := rawSeg.trimAscii.toString
         let rest := String.ofList (cs.drop pChars.length)
-        if let some e := findByPhrase? env phrase then
+        if let some e := meaningOf phrase then
           acc := acc ++ (← thmAtomText e.declName phrase)
           if rawSeg.endsWith " " then acc := acc.push (.text " ")
         else
@@ -491,7 +495,7 @@ private def renderEnglishStepRichText (raw : String) : MetaM RichText := do
       let phrase := (String.ofList pChars).trimAscii.toString
       let rest := String.ofList (cs.drop pChars.length)
       let atomRt ←
-        match findByPhrase? env phrase with
+        match meaningOf phrase with
         | some e => defAtomText e.declName (marker ++ phrase)
         | none => pure #[.text (marker ++ phrase)]
       out := out ++ atomRt
@@ -514,7 +518,7 @@ private def enrichGeneratedChildren (parentId : String) (span : RpcSpan)
         (st.goalsBefore.head?.bind fun g => st.mctxBefore.findDecl? g).map (·.lctx) |>.getD {}
       try ({ st.ctx with mctx := st.mctxBefore }).runMetaM lctxB do
         raws.mapIdxM fun i (g : InteractiveStep) =>
-          return enrichOne g i (← renderEnglishStepRichText (g.englishSource?.getD ""))
+          return enrichOne g i (← renderEnglishStepRichText (g.englishSource?.getD "") st.usedConstants)
       catch _ => pure fallback
     | none => pure fallback
   let mut roots : Array InteractiveStep := #[]
@@ -602,7 +606,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
           if step.recordedLeanTactics.isEmpty then none
           else some (String.intercalate "\n" step.recordedLeanTactics.toList)
         let ui ←
-          try ciB.runMetaM lctxB (renderEnglishStepRichText raw) catch _ => pure #[.text raw]
+          try ciB.runMetaM lctxB (renderEnglishStepRichText raw step.usedConstants) catch _ => pure #[.text raw]
         let k : StepKind :=
           if !renderedChildren.isEmpty then .goal
           else if step.goalsAfter.isEmpty then .close

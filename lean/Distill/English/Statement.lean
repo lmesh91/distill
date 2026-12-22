@@ -119,7 +119,7 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
       let nounStr := extractTitlePhrase line[4]
       if nounStr.toLower == "element" || nounStr.toLower == "elements" then
         needsElemType := true
-      else if let some entry := findByPhrase? env nounStr then
+      else if let some entry ← withRef line[4] (liftCoreM (findTypeNamed? nounStr)) then
         if typeParamArity entry.declName >= 1 then needsElemType := true
   if needsElemType then
     let alphaId := mkIdent `α
@@ -147,7 +147,7 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
       if nounLow == "proposition" || nounLow == "propositions" then
         binders := binders.push (← `(bracketedBinder| ($ids* : Prop)))
         continue
-      let some entry := findByPhrase? env nounStr
+      let some entry ← liftCoreM (findTypeNamed? nounStr)
         | throwErrorAt line[4]
             "unknown mathematical object type '{nounStr}' (register with @[distill_name])"
       let arity := typeParamArity entry.declName
@@ -339,10 +339,7 @@ private def elabDistillTheoremLike
   let title := extractTitlePhrase titleWordsNode
   let shortName ← declNameOfTitle title
   let fullName := (← getCurrNamespace) ++ shortName
-  let byPhrase := (nameRegistryExt.getState (← getEnv)).byPhrase
-  if let some existing := byPhrase[normalizePhrase title]? then
-    throwErrorAt titleWordsNode
-      "duplicate distill_name '{title}': already registered for '{existing.declName}'"
+  withRef titleWordsNode <| liftCoreM <| registerDistillName.checkPhraseIsNew .anonymous "" title
   let fm ← getFileMap
   if let some hSpan := mkRpcSpan? fm stx stx[4] then
     let metaVal := DistillDeclMeta.mk

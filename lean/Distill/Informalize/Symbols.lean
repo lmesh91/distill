@@ -29,13 +29,9 @@ private def SymbolTable.intern (table : SymbolTable) (key : String) (atom : Meta
   let atoms := table.atoms.push (← atom)
   return (atoms.size - 1, { table with atoms, index := table.index.insert key (atoms.size - 1) })
 
-/-- The definition that overloaded notation stands for at this type, when it is a named one. -/
-private def resolveOverload (e : Expr) (head : Name) : MetaM Name := do
-  let unfolded ← try withTransparency .instances (whnf e) catch _ => pure e
-  match unfolded.getAppFn with
-  | .const c _ =>
-    if c != head && (findByDecl? (← getEnv) c).isSome then return c else return head
-  | _ => return head
+/-- The definition that overloaded notation stands for in `e`, or `head` if it has no name. -/
+private def meaningOf (e : Expr) (head : Name) : MetaM Name :=
+  return ((← resolveOverload? e).map (·.declName)).getD head
 
 /-- Plain names for notation from Lean's core library, which has no Distill concept name. -/
 private def coreTitles : List (Name × String) := [
@@ -74,7 +70,6 @@ private def arrowAtom (dom body : Expr) : MetaM (String × AtomInfo) := do
 
 /-- The displayed symbols and variables of `e`, each with an index into the returned table. -/
 def collectSymbols (e : Expr) (table : SymbolTable) : MetaM (Array SymbolRef × SymbolTable) := do
-  let notations := collectAllNotations (← getEnv)
   let state ← IO.mkRef (#[], table)
   let add (symbol key : String) (atom : MetaM AtomInfo) : MetaM Unit := do
     let (refs, table) ← state.get
@@ -101,11 +96,11 @@ def collectSymbols (e : Expr) (table : SymbolTable) : MetaM (Array SymbolRef × 
     | _ =>
       let .const head _ := sub.getAppFn | return
       if sub.isAppOfArity ``Not 1 && sub.appArg!.isAppOfArity ``Membership.mem 5 then
-        let target ← resolveOverload sub.appArg! ``Membership.mem
+        let target ← meaningOf sub.appArg! ``Membership.mem
         add "∉" (toString target) (constAtom target)
-      let some entry := findNotationForConst notations head | return
+      let some entry ← findNotation? sub | return
       if entry.symbol.isEmpty then return
-      let target ← resolveOverload sub head
+      let target ← meaningOf sub head
       add entry.symbol (toString target) (constAtom target)
   state.get
 

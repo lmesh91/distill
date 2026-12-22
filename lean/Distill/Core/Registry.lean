@@ -2,7 +2,7 @@ import Lean
 import Distill.Core.Document
 
 /-!
-# Distill Core Registry (`@[distill_name]`, `@[distill_lemma]`)
+# Distill Core Registry (`@[distill_name]`, `@[distill_unfold]`, `@[distill_ext]`)
 
 Shared bidirectional registry backed by `SimpleScopedEnvExtension`, mapping Lean declarations
 to human-readable mathematical English phrases (and back), plus domain lemmas for controlled
@@ -35,10 +35,11 @@ structure NameEntry where
   kind : ConceptKind := .definition
   deriving Inhabited, Repr, BEq
 
-/-- Indexed state of `nameRegistryExt` (lookup by declaration name or normalized phrase). -/
+/-- Indexed state of `nameRegistryExt` (lookup by declaration name or normalized phrase). A phrase
+can mean several things: a set and a space can both be compact. -/
 structure RegistryState where
   byDecl : Std.HashMap Name NameEntry := {}
-  byPhrase : Std.HashMap String NameEntry := {}
+  byPhrase : Std.HashMap String (Array NameEntry) := {}
   deriving Inhabited
 
 /-- Normalize an English phrase for case-insensitive, whitespace-collapsed lookup. -/
@@ -63,80 +64,117 @@ initialize nameRegistryExt : SimpleScopedEnvExtension NameEntry RegistryState �
   registerSimpleScopedEnvExtension {
     initial := {}
     addEntry := fun st entry =>
-      let key := normalizePhrase entry.phrase
-      -- Preserve the first registered phrase as the primary display phrase for `byDecl`,
-      -- while indexing every alias in `byPhrase`.
-      let byDecl :=
-        if st.byDecl.contains entry.declName then st.byDecl
-        else st.byDecl.insert entry.declName entry
-      let st := {
-        byDecl
-        byPhrase := st.byPhrase.insert key entry
-      }
-      match entry.plural? with
-      | some pl => { st with byPhrase := st.byPhrase.insert (normalizePhrase pl) entry }
-      | none => st
+      let index (m : Std.HashMap String (Array NameEntry)) (phrase : String) :=
+        m.alter (normalizePhrase phrase) fun es? =>
+          some <| (es?.getD #[]).filter (·.declName != entry.declName) |>.push entry
+      -- The first phrase given to a declaration is the one used to display it.
+      { byDecl := st.byDecl.insertIfNew entry.declName entry
+        byPhrase := entry.plural?.toList.foldl index (index st.byPhrase entry.phrase) }
   }
 
-initialize lemmaRegistryExt : SimpleScopedEnvExtension Name (Array Name) ←
-  registerSimpleScopedEnvExtension {
-    initial := #[]
-    addEntry := fun arr n => arr.push n
-  }
+/-- State of `extRegistryExt`: the lemmas, by the kind of goal that each applies to. -/
+structure ExtLemmaState where
+  all : NameSet := {}
+  byGoal : Std.HashMap Name (Array Name) := {}
+  deriving Inhabited
 
-initialize extRegistryExt : SimpleScopedEnvExtension Name (Array Name) ←
-  registerSimpleScopedEnvExtension {
-    initial := #[]
-    addEntry := fun arr n => if arr.contains n then arr else arr.push n
-  }
-
-initialize unfoldAliasExt :
-    SimpleScopedEnvExtension (Name × Array Name) (Std.HashMap Name (Array Name)) ←
+initialize extRegistryExt : SimpleScopedEnvExtension (Name × Name) ExtLemmaState ←
   registerSimpleScopedEnvExtension {
     initial := {}
-    addEntry := fun m (decl, heads) =>
-      let prev := m.getD decl #[]
-      let merged := heads.foldl (fun acc h => if acc.contains h then acc else acc.push h) prev
-      m.insert decl merged
+    addEntry := fun st (goal, n) => {
+      all := st.all.insert n
+      byGoal := st.byGoal.alter goal fun ns? =>
+        let ns := ns?.getD #[]
+        some (if ns.contains n then ns else ns.push n) }
   }
 
-/-- Look up a registered entry by normalized English phrase (trying singularization as fallback). -/
-def findByPhrase? (env : Environment) (phrase : String) : Option NameEntry :=
+/-- State of `unfoldAliasExt`: the notation that stands for each definition, and the reverse. -/
+structure UnfoldAliasState where
+  byDecl : Std.HashMap Name (Array Name) := {}
+  byHead : Std.HashMap Name (Array Name) := {}
+  deriving Inhabited
+
+initialize unfoldAliasExt : SimpleScopedEnvExtension (Name × Array Name) UnfoldAliasState ←
+  registerSimpleScopedEnvExtension {
+    initial := {}
+    addEntry := fun st (decl, heads) =>
+      let add (m : Std.HashMap Name (Array Name)) (k v : Name) := m.alter k fun vs? =>
+        let vs := vs?.getD #[]
+        some (if vs.contains v then vs else vs.push v)
+      heads.foldl (init := st) fun st head =>
+        { byDecl := add st.byDecl decl head, byHead := add st.byHead head decl }
+  }
+
+/-- Everything a phrase can mean, trying it without "the" and as a singular if needed. -/
+def findByPhrase (env : Environment) (phrase : String) : Array NameEntry :=
   let st := nameRegistryExt.getState env
   let key := normalizePhrase phrase
   let stripped := if key.startsWith "the " then (key.drop 4).toString else key
-  st.byPhrase[key]?
-    <|> st.byPhrase[stripped]?
-    <|> st.byPhrase[singularizeNoun key]?
-    <|> st.byPhrase[singularizeNoun stripped]?
+  let keys := [key, stripped, singularizeNoun key, singularizeNoun stripped]
+  let found := (keys.findSome? (st.byPhrase[·]?)).getD #[]
+  -- What this file names comes before what it imports.
+  let here := found.filter fun e => (env.getModuleIdxFor? e.declName).isNone
+  if here.isEmpty then found else here
 
 /-- Look up a registered entry by Lean declaration name. -/
 def findByDecl? (env : Environment) (declName : Name) : Option NameEntry :=
   (nameRegistryExt.getState env).byDecl[declName]?
 
-/-- Return all domain extensionality/splitting lemmas registered with `@[distill_ext]`. -/
-def getDistillExtLemmas (env : Environment) : Array Name :=
-  extRegistryExt.getState env
+private def goalKeyOf (goal : Expr) : MetaM Name := do
+  let goal ← instantiateMVars goal
+  let subject := if goal.isAppOfArity ``Eq 3 then goal.getArg! 0 else goal
+  let subject ← whnfR subject
+  return if subject.isForall then `«forall» else subject.getAppFn.constName?.getD .anonymous
+
+/-- The lemmas registered with `@[distill_ext]` that can apply to `goal`. -/
+def extLemmasFor (goal : Expr) : MetaM (Array Name) := do
+  let st := extRegistryExt.getState (← getEnv)
+  let key ← goalKeyOf goal
+  let general := st.byGoal.getD .anonymous #[]
+  return if key.isAnonymous then general else st.byGoal.getD key #[] ++ general
+
+/-- Whether `declName` is registered with `@[distill_ext]`. -/
+def isExtLemma (env : Environment) (declName : Name) : Bool :=
+  (extRegistryExt.getState env).all.contains declName
 
 /-- Return all notation/typeclass heads registered to unfold alongside `declName`. -/
 def getUnfoldAliases (env : Environment) (declName : Name) : Array Name :=
-  (unfoldAliasExt.getState env).getD declName #[]
+  (unfoldAliasExt.getState env).byDecl.getD declName #[]
 
-/-- Reverse-lookup a registered `@[distill_name]` definition from a notation/typeclass head
-(e.g. `HasSubset.Subset` → `Distill.Set.Subset`, `Inter.inter` → `Distill.Set.Intersection`,
-`SDiff.sdiff` → `Distill.Set.Diff`), ignoring overly generic heads like `Membership.mem`. -/
-def findDeclByUnfoldHead? (env : Environment) (head : Name) : Option (Name × String) :=
-  if head == `Membership.mem then none
-  else
-    let m := unfoldAliasExt.getState env
-    let found := m.fold (init := #[]) fun acc declName heads =>
-      if heads.contains head then
-        match findByDecl? env declName with
-        | some e => acc.push (e.declName, e.phrase)
-        | none => acc
-      else acc
-    let sorted := found.qsort fun a b => a.1.toString < b.1.toString
-    sorted[0]?
+/-- The definition that overloaded notation stands for in `e`, if it has a name. `A ⊆ B` between
+sets is `Distill.Set.Subset`, and between lists is something else. -/
+def resolveOverload? (e : Expr) : MetaM (Option NameEntry) := do
+  let env ← getEnv
+  let .const head _ := e.getAppFn | return none
+  if let some entry := findByDecl? env head then return entry
+  let unfolded ← try withTransparency .instances (whnf e) catch _ => return none
+  let .const c _ := unfolded.getAppFn | return none
+  return if c == head then none else findByDecl? env c
+
+/-- The named definition that an instance such as `instInterSet` gives a meaning to. -/
+def instanceConcept? (env : Environment) (inst : Name) : Option NameEntry := do
+  guard (Lean.Meta.isInstanceCore env inst)
+  let value ← (← env.find? inst).value?
+  value.getUsedConstants.findSome? fun c =>
+    (findByDecl? env c).filter (·.kind == .definition)
+
+/-- The registered definitions that unfolding `es` can reach. It starts from what `es` mention, so
+it does not depend on how many definitions are registered. -/
+def reachableConcepts (env : Environment) (es : Array Expr) : Array Name := Id.run do
+  let mut found := #[]
+  let mut seen : NameSet := {}
+  let mut work := es.flatMap (·.getUsedConstants)
+  while !work.isEmpty do
+    let c := work.back!
+    work := work.pop
+    if seen.contains c then continue
+    seen := seen.insert c
+    let isConcept := (findByDecl? env c).any (·.kind == .definition)
+    if isConcept then found := found.push c
+    if isConcept || Lean.Meta.isInstanceCore env c then
+      if let some value := (env.find? c).bind (·.value?) then
+        work := work ++ value.getUsedConstants
+  return found
 
 /-- Classify a Lean declaration into `ConceptKind` using `Meta.isProp` for axioms. -/
 def classifyDeclKindM (declName : Name) : CoreM ConceptKind := do
@@ -151,27 +189,42 @@ def classifyDeclKindM (declName : Name) : CoreM ConceptKind := do
     if isP then return .theorem else return .definition
   | _ => return .definition
 
-/-- Register a `distill_name` entry, throwing an error if the phrase (or optional plural)
-is already registered for a different declaration in the current environment. -/
+/-- Register a `distill_name` entry. Different files can use one phrase for different things, but
+using it twice in a file is an error. -/
 def registerDistillName (declName : Name) (phrase : String)
     (plural? : Option String := none) (kind? : Option ConceptKind := none) : CoreM Unit := do
-  let env ← getEnv
-  let st := nameRegistryExt.getState env
-  let key := normalizePhrase phrase
-  if let some existing := st.byPhrase[key]? then
-    if existing.declName != declName then
-      throwError "duplicate distill_name '{phrase}': already registered for '{existing.declName}'"
-  if let some pl := plural? then
-    let plKey := normalizePhrase pl
-    if let some existing := st.byPhrase[plKey]? then
-      if existing.declName != declName then
-        throwError
-          "duplicate distill_name plural '{pl}': already registered for '{existing.declName}'"
+  checkPhraseIsNew declName "" phrase
+  if let some pl := plural? then checkPhraseIsNew declName " plural" pl
   let kind ←
     match kind? with
     | some k => pure k
     | none => classifyDeclKindM declName
   nameRegistryExt.add { declName, phrase := phrase.trimAscii.toString, plural?, kind }
+where
+  checkPhraseIsNew (declName : Name) (what phrase : String) : CoreM Unit := do
+    let env ← getEnv
+    let entries := (nameRegistryExt.getState env).byPhrase.getD (normalizePhrase phrase) #[]
+    for e in entries do
+      if e.declName != declName && (env.getModuleIdxFor? e.declName).isNone then
+        throwError "duplicate distill_name{what} '{phrase}': already registered for '{e.declName}'"
+
+/-- The type that a noun such as "set" names. -/
+def findTypeNamed? (noun : String) : CoreM (Option NameEntry) := do
+  let env ← getEnv
+  let entries := findByPhrase env noun
+  if entries.size ≤ 1 then return entries[0]?
+  let isType (e : NameEntry) : Bool :=
+    let rec endsInSort : Expr → Bool
+      | .sort _ => true
+      | .forallE _ _ b _ => endsInSort b
+      | _ => false
+    e.kind != .theorem && (env.find? e.declName).any (endsInSort ·.type)
+  match entries.filter isType with
+  | #[] => return none
+  | #[e] => return e
+  | es =>
+    let names := " or ".intercalate (es.toList.map (toString ·.declName))
+    throwError "'{noun}' can mean {names}. Say which one, as in `Let X : {es[0]!.declName}.`"
 
 
 /-! ## Notation & LaTeX Registry -/
@@ -179,6 +232,8 @@ def registerDistillName (declName : Name) (phrase : String)
 /-- Indexed state of `notationRegistryExt`. -/
 structure NotationRegistryState where
   byDecl : Std.HashMap Name (Array NotationEntry) := {}
+  /-- The declarations whose notation belongs to an overloaded constant such as `Inter.inter`. -/
+  byHead : Std.HashMap Name (Array Name) := {}
   bySymbol : Std.HashMap String NotationEntry := {}
   latexOverride : Std.HashMap Name String := {}
   deriving Inhabited
@@ -247,7 +302,12 @@ initialize notationRegistryExt :
         if entry.isTemplate || entry.symbol.isEmpty then
           st.latexOverride.insert declName entry.latex
         else st.latexOverride
-      { byDecl, bySymbol, latexOverride }
+      let byHead := match entry.headConst? with
+        | none => st.byHead
+        | some head => st.byHead.alter head.toName fun ds? =>
+          let ds := ds?.getD #[]
+          some (if ds.contains declName then ds else ds.push declName)
+      { byDecl, byHead, bySymbol, latexOverride }
   }
 
 /-- Register a notation (and optional explicit LaTeX template) for `declName`. -/
@@ -406,9 +466,13 @@ def builtinLogicNotations : Array NotationEntry := #[
   mkBuiltinNot "Function.comp" "∘" "\\circ" "infix" 90
 ]
 
-/-- Collect all active notations for `DocumentInspection.notations` (built-in Lean logic +
-registered `notationRegistryExt` entries, with explicit `@[distill_latex]` overrides taking
-precedence). -/
+private def builtinNotationOf : Std.HashMap String NotationEntry :=
+  builtinLogicNotations.foldl (init := {}) fun m e =>
+    let m := m.insertIfNew e.declName e
+    e.headConst?.elim m (m.insertIfNew · e)
+
+/-- The notations that the browser needs: one for each symbol, and the named functions with a LaTeX
+template. `extra` holds the ones that the document itself defines. -/
 def collectAllNotations
     (env : Environment) (extra : Array NotationEntry := #[]) : Array NotationEntry := Id.run do
   let st := notationRegistryExt.getState env
@@ -417,24 +481,27 @@ def collectAllNotations
     bySym := bySym.insert e.symbol e
   for e in extra do
     if !e.symbol.isEmpty then
-      let ov? := st.latexOverride[e.declName.toName]?
-      let e' :=
-        match ov? with
+      let e' := match st.latexOverride[e.declName.toName]? with
         | some tpl => { e with latex := tpl, isTemplate := hasTemplatePlaceholder tpl }
         | none => e
       bySym := bySym.insert e'.symbol e'
-  for (_, entries) in st.byDecl.toList do
-    for e in entries do
-      if !e.symbol.isEmpty then
-        bySym := bySym.insert e.symbol e
-  -- Also include any decl-only template overrides (e.g. `@[distill_latex "\overline{#1}"]`
-  -- on a named function).
-  let mut out : Array NotationEntry := bySym.toList.toArray.map (·.2)
-  for (_, entries) in st.byDecl.toList do
-    for e in entries do
-      if e.symbol.isEmpty then
-        out := out.push e
-  out
+  bySym := st.bySymbol.fold (·.insert) bySym
+  let templates := st.latexOverride.fold (init := #[]) fun out declName _ =>
+    out ++ (st.byDecl.getD declName #[]).filter (·.symbol.isEmpty)
+  return bySym.toArray.map (·.2) ++ templates
+
+/-- The notation of the constant at the head of `e`: its own, or for an overloaded constant that of
+the definition it stands for in `e`. -/
+def findNotation? (e : Expr) : MetaM (Option NotationEntry) := do
+  let env ← getEnv
+  let .const c _ := e.getAppFn | return none
+  let st := notationRegistryExt.getState env
+  let of (declName : Name) := (st.byDecl.getD declName #[]).back?
+  if let some n := of c then return n
+  let decls := st.byHead.getD c #[]
+  if decls.size > 1 then
+    if let some n := (← resolveOverload? e).bind (of ·.declName) then return n
+  return decls[0]?.bind of <|> builtinNotationOf[toString c]?
 
 /-- Look up all registered notations attached to a specific declaration. -/
 def getNotationsForDecl (env : Environment) (declName : Name) : Array NotationEntry :=
@@ -492,7 +559,6 @@ syntax ident : distill_attr_word
 syntax englishWord : distill_attr_word
 
 syntax (name := distillNameAttr) "distill_name " distill_attr_word+ : attr
-syntax (name := distillLemmaAttr) "distill_lemma" : attr
 syntax (name := distillExtAttr) "distill_ext" : attr
 syntax (name := distillUnfoldAttr) "distill_unfold " ident+ : attr
 syntax (name := distillLatexAttr) "distill_latex " str : attr
@@ -515,17 +581,13 @@ initialize registerBuiltinAttribute {
 }
 
 initialize registerBuiltinAttribute {
-  name := `distillLemmaAttr
-  descr := "Register a domain lemma for Distill's controlled proof automation."
-  add := fun declName _stx _kind => do
-    lemmaRegistryExt.add declName
-}
-
-initialize registerBuiltinAttribute {
   name := `distillExtAttr
   descr := "Register a domain extensionality/splitting lemma for Distill."
   add := fun declName _stx _kind => do
-    extRegistryExt.add declName
+    let goal ← MetaM.run' do
+      let (_, _, goal) ← forallMetaTelescope (← getConstInfo declName).type
+      goalKeyOf goal
+    extRegistryExt.add (goal, declName)
 }
 
 initialize registerBuiltinAttribute {
@@ -601,11 +663,6 @@ private def applyLatexTemplate (tpl : String) (a1 : String) (a2 : String := "") 
     | [] => acc
   go tpl.toList ""
 
-def findNotationForConst
-    (notations : Array NotationEntry) (c : Name) : Option NotationEntry :=
-  let s := toString c
-  notations.find? (fun n => n.declName == s || n.headConst? == some s)
-
 private def explicitArgsOf (fn : Expr) (args : Array Expr) : MetaM (Array Expr) := do
   let fnTy ← inferType fn
   let mut ty := fnTy
@@ -629,7 +686,6 @@ private def wrapPrec (s : String) (innerPrec outerPrec : Nat) : String :=
 partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
   let e ← instantiateMVars e
   let env ← getEnv
-  let notations := collectAllNotations env
   let rec go (e : Expr) (outerPrec : Nat) : MetaM String := do
     let e := e.consumeMData
     match e with
@@ -641,7 +697,7 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
     | .lit (.strVal s) => return "\\text{" ++ s ++ "}"
     | .const c _ =>
       if c == ``sorryAx then return "\\text{?}"
-      if let some entry := findNotationForConst notations c then
+      if let some entry ← findNotation? e then
         if entry.fixity == "constant" || (!entry.isTemplate && !entry.latex.isEmpty) then
           return entry.latex
       let short := c.eraseMacroScopes
@@ -732,7 +788,7 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
                 let b ← go (body.instantiate1 fv) 0
                 return s!"\\\{{vName} \\mid {b}\\}"
         -- Check notation registry (custom templates, Sets.lean, user defs, typeclass heads)
-        if let some entry := findNotationForConst notations c then
+        if let some entry ← findNotation? e then
           let exArgs ← try explicitArgsOf fn args catch _ => pure args
           if entry.fixity == "constant" then
             return entry.latex

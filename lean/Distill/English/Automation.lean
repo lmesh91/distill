@@ -357,7 +357,9 @@ def resolveReasonPhrase (stx : Syntax) (phrase : String) (isDef : Bool) :
   if pLow == "assumption" || pLow == "the assumption" || pLow == "hypothesis" ||
      pLow == "the hypothesis" || pLow == "our assumption" || pLow == "our hypothesis" then
     return .none
-  if let some entry := findByPhrase? env phrase then
+  let entries := findByPhrase env phrase
+  let entry? ← if entries.size ≤ 1 then pure entries[0]? else pickMeaning entries
+  if let some entry := entry? then
     addConstInfo stx entry.declName
     if isDef then return .definition stx entry.declName
     return match entry.kind with
@@ -374,6 +376,27 @@ def resolveReasonPhrase (stx : Syntax) (phrase : String) (isDef : Bool) :
         | _ => .definition stx resolved
     catch _ => pure ()
   throwErrorAt stx "unknown Distill concept or theorem '{phrase}'"
+where
+  /-- Of several things with the same name, the one that the goal and the known facts are about. -/
+  pickMeaning (entries : Array NameEntry) : TacticM (Option NameEntry) := do
+    let env ← getEnv
+    let known ← match ← getGoals with
+      | [] => pure #[]
+      | g :: _ => g.withContext do
+        let facts := (← getLCtx).decls.toArray.filterMap (·.map (·.type))
+        (facts.push (← g.getType)).mapM (instantiateMVars ·)
+    let concepts := reachableConcepts env known
+    let constants := known.flatMap (·.getUsedConstants)
+    let isRelevant (e : NameEntry) : Bool :=
+      if e.kind == .theorem || e.kind == .lemma_ then
+        let about := (env.find? e.declName).elim #[] fun ci => reachableConcepts env #[ci.type]
+        about.all concepts.contains
+      else concepts.contains e.declName || constants.contains e.declName
+    match entries.filter isRelevant with
+    | #[e] => return e
+    | _ =>
+      let names := " or ".intercalate (entries.toList.map (toString ·.declName))
+      throwErrorAt stx "'{phrase}' can mean {names}. Write that name to say which one."
 
 private def expandUnfoldNames (env : Environment) (declName : Name) : List Name :=
   ((getUnfoldAliases env declName).toList ++ [declName]).eraseDups
@@ -453,7 +476,7 @@ def inferUsedReason? (reason : ResolvedReason) (exprs : Array Expr) (claimType p
             endsInSort ci.type
           | none => false
         if e.kind == .definition && !isTypeCtor then some (c, e.phrase) else none
-      | none => findDeclByUnfoldHead? env c
+      | none => (instanceConcept? env c).map fun e => (e.declName, e.phrase)
     if let some (dn, phrase) := cand? then
       if !seen.contains dn then
         seen := seen.push dn
@@ -646,13 +669,17 @@ termination_by fuel
 /-- Run `dsimp` on the goal target and propositional hypotheses using registered definitions, returning unfolded names. -/
 def dsimpGoalWithRegistryTracked (g : MVarId) : TacticM (MVarId × Array Name) := do
   let env ← getEnv
-  let reg := nameRegistryExt.getState env
+  let mentioned ← g.withContext do
+    let facts ← (← getLCtx).decls.toArray.filterMapM fun d? => do
+      let some d := d? | return none
+      return if !d.isImplementationDetail && (← isProp d.type) then some d.type else none
+    (facts.push (← g.getType)).mapM (instantiateMVars ·)
   let mut simpThms : SimpTheorems := {}
   let mut allUnfold : Array Name := #[]
-  for (_, entry) in reg.byDecl.toList do
-    if entry.kind == .definition then
-      for u in expandUnfoldNames env entry.declName do
-        if !allUnfold.contains u then allUnfold := allUnfold.push u
+  for concept in reachableConcepts env mentioned do
+    for u in expandUnfoldNames env concept do
+      if !allUnfold.contains u then
+        allUnfold := allUnfold.push u
         try simpThms ← simpThms.addDeclToUnfold u catch _ => pure ()
   let ctx ← Simp.mkContext (config := {}) (simpTheorems := #[simpThms])
     (congrTheorems := ← getSimpCongrTheorems)
@@ -796,7 +823,6 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
     (mvarId : MVarId) : TacticM (Expr × Option String × Array Name) := do
   let savedGoals ← getGoals
   setGoals [mvarId]
-  let env ← getEnv
   try
     -- Layer 1a: Direct match using cited facts
     if ← tryDirectMatch factExprs reason mvarId then
@@ -821,8 +847,9 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
       let pf ← instantiateMVars (.mvar mvarId)
       if !pf.hasExprMVar && !pf.hasSorry then setGoals savedGoals; return (pf, none, #[])
     -- Layer 1c: Direct registered @[distill_ext] closure for Eq goals
-    if (← mvarId.withContext (whnf (← mvarId.getType))).isAppOfArity ``Eq 3 then
-      for extName in getDistillExtLemmas env do
+    let goal ← mvarId.withContext (whnf (← mvarId.getType))
+    if goal.isAppOfArity ``Eq 3 then
+      for extName in ← mvarId.withContext (extLemmasFor goal) do
         let sExt ← saveState
         try
           let sgs ← mvarId.apply (← mkConstWithFreshMVarLevels extName)
@@ -885,7 +912,8 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
                 catch _ => restoreState sLoc
         -- 3c: Registered @[distill_ext] fallback (only when subgoals already hold in context)
         if !closed then
-          for extName in getDistillExtLemmas env do
+          let cur ← getMainGoal
+          for extName in ← cur.withContext (cur.getType >>= (extLemmasFor ·)) do
             if !closed then
               let sExt ← saveState
               try

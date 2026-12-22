@@ -23,14 +23,14 @@ open Lean Meta Elab Command Distill Distill.Core Distill.English
 
 run_meta do
   let env ← getEnv
-  let some diffByPhrase := findByPhrase? env "difference"
+  let some diffByPhrase := (findByPhrase env "difference")[0]?
     | throwError "Registry failed to resolve phrase 'difference'"
   let some diffByDecl := findByDecl? env ``Set.Diff
     | throwError "Registry failed to resolve decl ``Set.Diff"
   if diffByPhrase.declName != ``Set.Diff || diffByDecl.phrase != "difference" then
     throwError "Registry mismatch for Set.Diff"
 
-  let some emptyByPhrase := findByPhrase? env "empty set"
+  let some emptyByPhrase := (findByPhrase env "empty set")[0]?
     | throwError "Registry failed to resolve phrase 'empty set'"
   let some emptyByDecl := findByDecl? env ``Set.Empty
     | throwError "Registry failed to resolve decl ``Set.Empty"

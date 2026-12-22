@@ -213,7 +213,8 @@ def introLeadingBindersAndArrows : TacticM Unit := do
 /-! ## 3. Extensionality & Splitting -/
 
 private def applyRegisteredExt (g : MVarId) : TacticM (Option (List MVarId)) := do
-  for extName in getDistillExtLemmas (← getEnv) do
+  let lemmas ← g.withContext do extLemmasFor (← whnf (← g.getType))
+  for extName in lemmas do
     let s ← saveState
     try
       let subgoals ← g.apply (← mkConstWithFreshMVarLevels extName)
@@ -264,18 +265,10 @@ def introMemCore (xId : Ident) (setTerm : TSyntax `term) : TacticM Unit := do
         m!"is not a universal statement or subset inclusion"
       )
     if !target.isForall && !target.isAppOfArity ``Eq 3 then
-      let env ← getEnv
-      let concept? : Option (String × String) :=
-        match target.getAppFn.constName? with
-        | some c =>
-          match findByDecl? env c with
-          | some e => some (e.phrase, toString c)
-          | none => (findDeclByUnfoldHead? env c).map fun (d, p) => (p, toString d)
-        | none => none
-      if let some (phrase, defName) := concept? then
+      if let some { phrase, declName, .. } ← resolveOverload? target then
         let whnfStr ← try formatPropEnglish targetWhnf catch _ => pure ""
         let msg := s!"By the definition of {phrase}, it suffices to show that {whnfStr}."
-        recordImplicitDetail .unfold msg s!"dsimp [{defName}]"
+        recordImplicitDetail .unfold msg s!"dsimp [{declName}]"
     let (_, g1) ← g.intro xId.getId
     g1.withContext do
       let t1 ← g1.getType

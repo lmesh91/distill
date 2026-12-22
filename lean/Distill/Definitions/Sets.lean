@@ -47,7 +47,7 @@ instance : HasSubset (Set α) where
 -- `=` is Lean's built-in equality and can't be redefined, so instead we prove
 -- that it agrees with the classical definition of set equality.
 -- The `ext` tactic then turns a goal `A = B` into `A ⊆ B` and `B ⊆ A`.
-@[ext (iff := false), distill_name extensionality, distill_name set extensionality, distill_ext, distill_lemma]
+@[ext (iff := false), distill_name extensionality, distill_name set extensionality, distill_ext]
 theorem Set.ext {A B : Set α} (h₁ : A ⊆ B) (h₂ : B ⊆ A) : A = B := by
   cases A; cases B
   congr

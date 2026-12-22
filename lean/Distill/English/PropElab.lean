@@ -69,7 +69,7 @@ registry, reusing an ambient carrier type variable when elaborating inside a tac
 private def resolveTypedForallType (typeWord : String) (inTactic : Bool) :
     TermElabM (Option (TSyntax `term)) := do
   let env ← getEnv
-  let some entry := findByPhrase? env typeWord | return none
+  let some entry ← findTypeNamed? typeWord | return none
   let cId := mkIdent entry.declName
   let needsArg :=
     match env.find? entry.declName with
