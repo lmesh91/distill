@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { findMathSpans, unicodeToLatex } from './livePreview.ts';
+import type { TextPart } from '../lean/client.ts';
 import {
 	setActiveNotations,
 	setActiveMathSpans,
