@@ -52,6 +52,15 @@ where
     let some (_, a, b) := e.eq? | return false
     withReducible (isDefEq a b)
 
+/-- A proof of `claim`, for `exact …`. If it takes several lines, it is stated first, and this is its name. -/
+private def nameLongProof (claim : Expr) (said : String) : Sum String String → TacticM String
+  | .inl term => return s!"({term} : {said})"
+  | .inr tactics => do
+    unless tactics.contains '\n' do return s!"({byBlock tactics} : {said})"
+    let name ← mkPropHypName claim
+    recordMove `claim [("name", toString name), ("type", said), ("proof", byBlock tactics)]
+    return toString name
+
 partial def applyOrAssertClaim (claimType : Expr) (res : JustificationResult) : TacticM Unit := do
   let g ← getMainGoal
   if ← isDefEq claimType (← g.getType) then
@@ -69,18 +78,14 @@ partial def applyOrAssertClaim (claimType : Expr) (res : JustificationResult) : 
       | "2" => mkAppM ``And.right #[pf]
       | _ => return pf
     let said ← ppExprOneLine claimType
-    let found := match res.recordedLean with
-      | .inl t => s!"({t} : {said})"
-      | .inr tac => s!"({byBlock tac 4} : {said})"
+    let found ← nameLongProof claimType said res.recordedLean
     applyOrAssertClaim (← g.getType) { res with pf := part, recordedLean := .inl (found ++ path) }
   else if let some closed ← closesNextGoals? claimType res.pf then
     let said ← ppExprOneLine claimType
-    let found := match res.recordedLean with
-      | .inl t => s!"({t} : {said})"
-      | .inr tac => s!"({byBlock tac 4} : {said})"
     let goals ← getGoals
     for (g, pf, part) in closed do
       g.assign pf
+      let found ← nameLongProof claimType said res.recordedLean
       recordLeanTactic s!"exact {found}{part}"
     setGoals (goals.drop closed.size)
     closed.forM (recordGoalClosed ·.1)
