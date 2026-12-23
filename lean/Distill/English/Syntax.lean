@@ -327,7 +327,7 @@ scoped syntax (name := dvlMore)
 scoped syntax (name := dvlSingle) ident : distill_var_list
 
 /-- "P, Q, and R", "P with Q" -/
-scoped syntax (name := dflFacts) propositionParser (" with " propositionParser)* : distill_fact_list
+scoped syntax (name := dflFacts) factsParser (" with " factsParser)* : distill_fact_list
 
 /-- A proposition: see `Distill.English.Grammar`. -/
 scoped syntax (name := dpProposition) propositionParser : distill_prop

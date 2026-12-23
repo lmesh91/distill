@@ -101,6 +101,7 @@ private def considerCases : AskingElab := fun ref move _ steps => do
     | some about => splitInto ref about count steps
     | none =>
       if !steps.isEmpty then return ← elabStrayIndent ref steps
+      modifyGoalTracking fun gt => { gt with caseCount? := count }
       recordLeanTactic "-- case split" .above
     if !cases.isEmpty then runCases cases
 

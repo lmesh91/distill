@@ -187,6 +187,8 @@ private structure Context where
   concepts : ConceptState
   /-- What is read ends here at the latest. -/
   limit : String.Pos.Raw
+  /-- These are facts, and what follows from them comes after: "since P, x ∈ A" is not about `P, x ∈ A`. -/
+  areFacts : Bool := false
 
 private structure Memo where
   formulas : Std.HashMap (Nat × Nat) (Array Reading) := {}
@@ -934,7 +936,9 @@ where
         unless isMembership f.stx do continue
         let node (condition : Syntax) := mkNode dpObjects #[mkNode dnpDescribed
           #[noWords, noWords, mkNullNode xs.stx.getArgs.pop, mkNullNode #[f.stx], noWords, condition]]
-        if isPlural then found := found.push { f with stx := node noWords, cost := f.cost + 1 }
+        let goesOn := (← sign? f.stop ",").isSome || ["and", "we"].contains (← wordAt f.stop)
+        if isPlural && (goesOn || !(← read).areFacts) then
+          found := found.push { f with stx := node noWords, cost := f.cost + 1 }
         for v in ← predicate f.stop isPlural do
           unless v.stx[0].getNumArgs == 0 do
             found := found.push { v with stx := node (mkNullNode #[noWords, v.stx]), cost := f.cost + v.cost + 1 }
@@ -1208,11 +1212,15 @@ where
     flat <$> (← described quantifier.stop (named := true)).mapM fun d => do
       let one := about a for_ quantifier d
       -- "P for some x, and Q for some y" is two claims.
-      let comma? ← sign? d.stop ","
-      let some and_ ← words? (comma?.elim d.stop (·.stop)) ["and"] | return #[one]
+      let some comma ← sign? d.stop "," | return #[one]
+      let some and_ ← words? comma.stop ["and"] | return #[one]
       if stepWords.contains (← wordAt and_.stop) then return #[one]
-      let separator := joined (comma?.toArray.map (·.stx) ++ #[and_.stx])
-      let more := (← proposition and_.stop).filter fun r => !mentions (namesOf d.stx) r.stx
+      let separator := joined #[comma.stx, and_.stx]
+      -- "for some x, and y > x" and "for some x, and y > 3" can also be about two objects.
+      let isObject (stx : Syntax) :=
+        let first := if stx.isOfKind dpAnd then stx[0] else stx
+        first.isOfKind dpTerm && isRelation first[0]
+      let more := (← proposition and_.stop).filter fun r => !mentions (namesOf d.stx) r.stx && !isObject r.stx
       return more.map (fun r => { r with
         stx := mkList dpAnd #[one.stx, separator, r.stx], cost := one.cost + r.cost + 1 }) |>.push one
   about (a for_ quantifier d : Reading) : Reading :=
@@ -1295,10 +1303,10 @@ private def best (rs : Array Reading) : Array Reading :=
   let distinct := longest.foldl (init := #[]) fun out r => if out.any (·.stx == r.stx) then out else out.push r
   distinct.insertionSort (·.cost < ·.cost)
 
-private def readWith (what : String) (kind : SyntaxNodeKind) (reader : String.Pos.Raw → ReadM (Array Reading)) :
-    ParserFn := fun c s =>
+private def readWith (what : String) (kind : SyntaxNodeKind) (reader : String.Pos.Raw → ReadM (Array Reading))
+    (areFacts := false) : ParserFn := fun c s =>
   let limit := sentenceEnd c.inputString s.pos c.endPos
-  let context : Context := { parser := c, state := s, concepts := getConcepts c.env, limit }
+  let context : Context := { parser := c, state := s, concepts := getConcepts c.env, limit, areFacts }
   let (readings, memo) := (reader s.pos).run context |>.run {}
   let readings := best readings
   match readings.toList, memo.problem? with
@@ -1329,6 +1337,11 @@ where
 /-- A proposition in English. -/
 def propositionParser : Parser where
   fn := readWith "a proposition" dpProp proposition
+  info := { firstTokens := .unknown }
+
+/-- Facts that something follows from, after "since". -/
+def factsParser : Parser where
+  fn := readWith "a proposition" dpProp proposition (areFacts := true)
   info := { firstTokens := .unknown }
 
 /-- What comes after "Let X be a": "compact set", "finite subset of B", "function from A to B". -/
@@ -1406,12 +1419,12 @@ def calculationParser : Parser where
   info := { firstTokens := .unknown }
 
 open PrettyPrinter in
-@[combinator_parenthesizer propositionParser, combinator_parenthesizer descriptionParser,
+@[combinator_parenthesizer propositionParser, combinator_parenthesizer factsParser, combinator_parenthesizer descriptionParser,
   combinator_parenthesizer objectsParser, combinator_parenthesizer formulaParser,
   combinator_parenthesizer calculationParser]
 def propositionParser.parenthesizer : Parenthesizer := Parenthesizer.visitToken
 open PrettyPrinter in
-@[combinator_formatter propositionParser, combinator_formatter descriptionParser,
+@[combinator_formatter propositionParser, combinator_formatter factsParser, combinator_formatter descriptionParser,
   combinator_formatter objectsParser, combinator_formatter formulaParser,
   combinator_formatter calculationParser]
 def propositionParser.formatter : Formatter := Formatter.visitAtom Name.anonymous

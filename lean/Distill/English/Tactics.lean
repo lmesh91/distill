@@ -707,6 +707,10 @@ def openCases (claim : Expr) : TacticM Bool := withMainContext do
     let tree := ConnTree.ofVisible ``Or (← instantiateMVars d.type)
     if tree matches .leaf _ then continue
     if ← tree.leaves.anyM fun leaf => withReducible (isDefEq leaf claim) then
+      let count := tree.leaves.size
+      if let some said := (← getGoalTracking).caseCount? then
+        if said != count then throwError "there are {caseCountWord count} cases, not {caseCountWord said}"
+      modifyGoalTracking fun gt => { gt with caseCount? := none }
       splitDisjunction d.toExpr d.userName tree .above
       return true
   return false
@@ -1516,30 +1520,31 @@ def admitUnfinishedGoals (ref : Syntax) (prefixMsg : String) (errorsBefore : Nat
 
 /-- A proof of `P ∧ Q` from hypotheses that say `P` and `Q`, or of `P ∨ Q` from one that says one of them.
 Returns the Lean for it, and what each hypothesis says. -/
-private partial def fromParts? (claim : Expr) : MetaM (Option (Expr × String × Array Expr)) := do
+private partial def fromParts? (claim : Expr) (before : LocalContext) : MetaM (Option (Expr × String × Array Expr)) := do
   let claim := (← instantiateMVars claim).consumeMData
   if let .app (.app (.const ``Or _) p) q := claim then
-    if let some (h, name, said) ← part? p then return some (mkApp3 (mkConst ``Or.inl) p q h, s!"(.inl {name})", said)
-    if let some (h, name, said) ← part? q then return some (mkApp3 (mkConst ``Or.inr) p q h, s!"(.inr {name})", said)
+    if let some (h, name, said) ← part? p true then return some (mkApp3 (mkConst ``Or.inl) p q h, s!"(.inl {name})", said)
+    if let some (h, name, said) ← part? q true then return some (mkApp3 (mkConst ``Or.inr) p q h, s!"(.inr {name})", said)
     return none
   let_expr And p q := claim | return none
   let some (hp, pName, ps) ← part? p | return none
   let some (hq, qName, qs) ← part? q | return none
   return some (mkApp4 (mkConst ``And.intro) p q hp hq, s!"⟨{pName}, {qName}⟩", ps ++ qs)
 where
-  part? (p : Expr) : MetaM (Option (Expr × String × Array Expr)) := do
+  part? (p : Expr) (isNew := false) : MetaM (Option (Expr × String × Array Expr)) := do
     for decl in (← getLCtx).decls.toList.reverse.filterMap id do
-      if decl.isImplementationDetail then continue
+      -- For "P or Q", the steps have to say which one holds.
+      if decl.isImplementationDetail || (isNew && before.contains decl.fvarId) then continue
       if ← withReducibleAndInstances (isDefEq decl.type p) then
         return some (mkFVar decl.fvarId, toString decl.userName.eraseMacroScopes, #[p])
-    fromParts? p
+    fromParts? p before
 
 /-- To show `P and Q` it is enough to show each of them, and to show `P or Q` one of them, without
 repeating the whole at the end. When the steps of a block did that, finish it, and record how. -/
-private def finishFromParts (headerRef : Syntax) : TacticM Unit := do
+private def finishFromParts (headerRef : Syntax) (before : LocalContext) : TacticM Unit := do
   let [g] ← getGoals | return ()
   g.withContext do
-    let some (pf, term, parts) ← fromParts? (← g.getType) | return ()
+    let some (pf, term, parts) ← fromParts? (← g.getType) before | return ()
     let shown ← parts.mapM fun part => do (← Formula.of part).asClaim
     g.assign pf
     setGoals []
@@ -1572,8 +1577,9 @@ def evalStep (step : Syntax) : TacticM Unit := do
 def runBlockOrAdmit (headerRef : Syntax) (prefixMsg : String) (childTacs : Array Syntax) :
     TacticM Bool := do
   let errorsBefore := (← getGoalTracking).stepErrors
+  let before ← if (← getGoals).isEmpty then getLCtx else withMainContext getLCtx
   for child in childTacs do evalStep child
-  finishFromParts headerRef
+  finishFromParts headerRef before
   if (← getGoals).isEmpty then return true
   for _ in ← getGoals do
     withRef headerRef (recordLeanTactic "sorry" (place := .last))
@@ -1630,8 +1636,6 @@ English on its last step instead of leaking `unsolved goals` onto the theorem he
 @[tactic dtEndOfProofCheck] def elabDtEndOfProofCheck : Tactic := fun stx => do
   if (← getGoals).isEmpty then return ()
   let _ ← syncGoalTrackingDecl
-  finishFromParts stx
-  if (← getGoals).isEmpty then return ()
   admitUnfinishedGoals stx "This proof does not finish" (errorsBefore := 0)
 
 @[distill_indented_section Move.prove]

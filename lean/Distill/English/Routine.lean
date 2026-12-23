@@ -91,7 +91,7 @@ private def asExistence (e : Expr) : MetaM Expr := do
   let e := (← instantiateMVars e).consumeMData
   if !(e.isAppOf ``Dvd.dvd || e.isAppOf ``Membership.mem) then return e
   let e' ← whnf e
-  return if e'.isAppOfArity ``Exists 2 || e'.isAppOfArity ``And 2 then e' else e
+  return if e'.isAppOfArity ``Exists 2 then e' else e
 
 /-- The facts that say that something exists, or say two things. -/
 private def composite? (g : MVarId) : MetaM (Option LocalDecl) := g.withContext do
@@ -164,15 +164,22 @@ private def productsOf (type : Expr) (vars : Array Expr) : MetaM (Array Expr) :=
     for b in vars.extract (i + 1) vars.size do found := found.push (← mkAppM ``HMul.hMul #[a, b])
   return found
 
+/-- The parts of "there are y and z such that P and Q", for any `y` and `z`. -/
+private partial def partsOf (e : Expr) : MetaM (Array Expr) := do
+  if e.isAppOfArity ``Exists 2 then
+    return ← partsOf (mkApp e.appArg! (← mkFreshExprMVar e.appFn!.appArg!)).headBeta
+  if let some (p, q) := e.and? then return (← partsOf p) ++ (← partsOf q)
+  return #[e]
+
 /-- What `x` could be, so that `body` holds: the likeliest first. -/
 private def candidates (type : Expr) (body : Expr → MetaM Expr) : MetaM (Array Expr) := do
   let facts := (← getLCtx).decls.toArray.filterMap id |>.filter (!·.isImplementationDetail)
   let mut found := #[]
   -- What makes a part of the claim one of the facts.
   let x ← mkFreshExprMVar type
-  let parts := (ConnTree.ofVisible ``And (← body x)).leaves
-  for part in parts do
-    if part.isAppOf ``Exists then continue
+  for part in ← partsOf (← body x) do
+    -- A part that does not mention the object says nothing about what it is.
+    if (part.find? (· == x)).isNone then continue
     for d in facts do
       let saved ← saveState
       if ← (withReducible (isDefEq part d.type)) then

@@ -47,6 +47,8 @@ structure GoalTrackingState where
   restatedFVars : Std.HashSet (FVarId × String) := {}
   suppressTacticRecording : Bool := false
   caseBranchGoals : Std.HashSet MVarId := {}
+  /-- How many cases the last "We consider two cases." said, until the first of them. -/
+  caseCount? : Option Nat := none
   /-- The goals of an induction, with whether each is a step rather than a base case, and with the
   objects that Distill has named in it. -/
   inductionGoals : Array (MVarId × Bool × Array FVarId) := #[]
