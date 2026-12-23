@@ -19,6 +19,8 @@ inductive PlannedAction where
   | english (raw : String)
   /-- The steps for one of several goals. -/
   | branch (goal? : Option Formula)
+  /-- The proof was made from the one of another theorem, by exchanging words such as "≤" and "≥". -/
+  | sameAs (theoremName : Name)
   /-- A step without an explanation. -/
   | opaque (isTerm : Bool) (goal? : Option Formula)
 
@@ -62,6 +64,9 @@ structure PlannedStep where
 def goalFormula? (mctx : MetavarContext) (g : MVarId) : Option Formula :=
   (mctx.findDecl? g).map fun md =>
     { expr := (instantiateMVarsCore mctx md.type).1, lctx := md.lctx, mctx }
+
+partial def PlannedStep.isExplained (step : PlannedStep) : Bool :=
+  !(step.action matches .opaque ..) && step.children.all (·.isExplained)
 
 def hasSorryExpr (e : Expr) : Bool :=
   e.hasSorry || e.getUsedConstants.contains ``sorryAx

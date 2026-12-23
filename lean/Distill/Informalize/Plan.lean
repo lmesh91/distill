@@ -423,7 +423,10 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
           source := .written raw
           generatedChildren := step.generatedChildren
         }]
-    if isOpaqueProof env val then return ← mkOpaque
+    if isOpaqueProof env val then
+      let steps ← if step.hasTermInfo then planViaExpr else pure #[]
+      if steps.size < 2 then return ← mkOpaque
+      return steps.mapIdx fun i s => if i == 0 then { s with primaryStep? := some step, source := .written raw } else s
     let (mdType, action, isTrivial) ←
       ciAfter.runMetaM lctxBefore do
         let mdType ← instantiateMVars (goalBefore?.map (·.type) |>.getD (mkSort Level.zero))
@@ -837,6 +840,9 @@ def planDecl (d : ExtractedDecl) : IO (Array PlannedStep) := do
             let steps ← planExprProof d.ctx.env d.declName d.span bodyTy proof 0
             return findOrigins (← fvars.mapM fun x => do instantiateMVars (← inferType x)) (tidy steps)
       catch _ => pure #[]
+    -- The proof of the other theorem is on the page, in the words of its author.
+    if let some original := d.madeFrom? then if !planned.all (·.isExplained) then
+      return #[mkLeanStep 0 (.sameAs original) d.span (.term { expr := val })]
     return groupPlannedSteps planned
   else return #[]
 

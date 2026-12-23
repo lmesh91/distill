@@ -69,6 +69,8 @@ structure ExtractedDecl where
   ctx : ContextInfo
   declType : Expr
   proofTerm? : Option Expr := none
+  /-- The theorem in the same command that this one was made from, as by `@[to_additive]`. -/
+  madeFrom? : Option Name := none
   steps : Array ExtractedStep
   hasSorry : Bool
   hasOpenGoals : Bool
@@ -1033,6 +1035,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
           ctx
           declType := withoutLostHoles ctx cinfo.type
           proofTerm? := (cinfo.value? (allowOpaque := true)).map (withoutLostHoles ctx)
+          madeFrom? := if isGenerated then provenHere[0]? else none
           steps := activeSteps
           hasSorry
           hasOpenGoals

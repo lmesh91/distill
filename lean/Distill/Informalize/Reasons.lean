@@ -146,6 +146,16 @@ partial def isRewriting (e : Expr) : Bool :=
   e.isAppOf ``Eq.mpr || e.isAppOf ``Eq.mp || e.isAppOf ``of_eq_true || substitutions.any e.isAppOf ||
     (e.isAppOfArity ``id 2 && isRewriting e.appArg!)
 
+/-- The proof that a rewriting proof starts from, below all that is rewritten: `h` for `rw [e₁, e₂]; exact h`. -/
+partial def rewrittenProof? (e : Expr) : Option Expr := do
+  let e := e.consumeMData
+  let inner ← match e.getAppFnArgs with
+    | (``Eq.mpr, #[_, _, _, p]) | (``Eq.mp, #[_, _, _, p]) => some p
+    | (``Eq.rec, #[_, _, _, p, _, _]) | (``Eq.ndrec, #[_, _, _, p, _, _]) | (``Eq.recOn, #[_, _, _, _, _, p]) => some p
+    | (``id, #[_, p]) => if isRewriting p then some p else none
+    | _ => none
+  return (rewrittenProof? inner).getD inner
+
 def unsupportedConsts : Array Name := #[
   ``Or.elim, ``Or.rec, ``Or.casesOn, ``Empty.elim, ``Empty.rec,
   ``Exists.elim, ``Exists.rec, ``Iff.intro, ``dite, ``ite,

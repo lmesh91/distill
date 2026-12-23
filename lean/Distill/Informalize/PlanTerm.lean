@@ -189,9 +189,9 @@ partial def planExprProof (env : Environment) (declName : Name) (span : RpcSpan)
         pure <| mkLeanStep startIdx (derive #[] {}) span source
           (children := #[gapChild]) (concludes? := some t) (isAdmitted := true)
       else if isOpaqueProof env v then
-        let opChild := mkLeanStep 0 (.opaque true claim) span (.term (← Formula.of v))
-        pure <| mkLeanStep startIdx (derive #[] {}) span source
-          (children := #[opChild]) (admittedDeps := vDeps) (concludes? := some t)
+        let inside ← planExprProof env declName span t v
+        pure <| mkLeanStep startIdx (if inside.size ≥ 2 then .move (.prove claim {}) else derive #[] {}) span source
+          (children := inside) (admittedDeps := vDeps) (concludes? := some t)
       else
         let (cited, reason) ← analyzeProofTerm declName lctxBefore t v
         pure <| mkLeanStep startIdx (derive (← cited.mapM (Formula.of ·)) reason) span source
@@ -232,12 +232,34 @@ partial def planExprProof (env : Environment) (declName : Name) (span : RpcSpan)
   if let some comp := comp? then
     return #[comp]
   if isOpaqueProof env proofTerm then
+    if let some steps ← planOuter env declName span goalType proofTerm startIdx admittedFVars then
+      return steps.map fun s => { s with admittedDeps := leafDeps }
     return #[mkLeanStep startIdx (.opaque true goal) span term (admittedDeps := leafDeps)]
   let (cited, reason) ← analyzeProofTerm declName (← getLCtx) goalType proofTerm
   let isAssump := proofTerm.consumeMData.isFVar
   let action ← concludeWith goal cited reason isAssump (isProjectionProof proofTerm)
   return #[mkLeanStep startIdx action span term (admittedDeps := leafDeps)
     (concludes? := some goalType) (isTrivialConclude := isAssump && reason.isNone)]
+
+/-- The first step of a proof that is too long for one sentence, when what comes after it is a proof of
+its own: a contradiction, or a goal that is rewritten. -/
+partial def planOuter (env : Environment) (declName : Name) (span : RpcSpan) (goalType proof : Expr)
+    (startIdx : Nat) (admittedFVars : Std.HashMap FVarId (Array Nat)) : MetaM (Option (Array PlannedStep)) := do
+  let proof := proof.consumeMData
+  if let (some c, some refutation) := (proof.getAppFn.constName?, proof.getAppArgs.back?) then
+    if contradictions.contains c && refutation.isLambda then
+      return some (← planExprProof env declName span (← inferType refutation) refutation startIdx admittedFVars)
+  let some inner := rewrittenProof? proof | return none
+  let innerGoal := (← instantiateMVars (← inferType inner)).headBeta
+  let stands ← mkFreshExprMVar innerGoal
+  let outer := proof.replace fun e => if e == inner then some stands else none
+  if isUnsupportedTerm env outer then return none
+  let (cited, reason) ← analyzeProofTerm declName (← getLCtx) goalType outer
+  if reason.theorems.size > 3 then return none
+  let facts ← (cited.filter (· != innerGoal)).mapM (Formula.of ·)
+  let reduce := mkLeanStep startIdx (.move (.reduce (← Formula.of innerGoal) reason facts)) span (.written "")
+  let start := if ← readsTheSame innerGoal goalType then #[] else #[reduce]
+  return some (start ++ (← planExprProof env declName span innerGoal inner (startIdx + start.size) admittedFVars))
 
 /-- "Take x = a", and that this has the property that is asked for. -/
 partial def planWitness (env : Environment) (declName : Name) (span : RpcSpan)

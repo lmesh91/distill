@@ -51,6 +51,9 @@ def readCase (targets : Array Expr) (a : Alternative) (added : Array LocalDecl) 
     if ← isProp d.type then case_ := { case_ with facts := case_.facts.push (← Formula.of d.type) }
     else if !d.type.isSort then
       case_ := { case_ with objects := case_.objects.push (← Formula.of d.toExpr), names := case_.names.push d.userName }
+  -- "0 < x and p x" does not have to be said next to its parts.
+  let said := case_.facts.map (·.expr)
+  case_ := { case_ with facts := case_.facts.filter fun f => f.conjuncts.size < 2 || !f.conjuncts.all said.contains }
   if fields.size != (a.isHypothesis.filter (!·)).size then return case_
   let mut equations := #[]
   for target in targets, value in a.values do
