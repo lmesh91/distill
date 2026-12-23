@@ -203,7 +203,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
     let leanHeader ←
       try
         d.ctx.runMetaM {} do
-          renderLeanHeader d.declName d.declType d.title? d.role d.ctx.currNamespace
+          renderLeanHeader d.declName d.declType d.title? d.role d.ctx.currNamespace d.arity?
       catch _ =>
         pure s!"{d.role} {d.declName} := by"
     let planned ← planDecl d

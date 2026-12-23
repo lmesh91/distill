@@ -247,13 +247,24 @@ structure GoalContext where
   englishSummary : RichText
   deriving Inhabited, Repr, FromJson, ToJson
 
+/-- Where a tactic of an indented English section goes in its Lean block. -/
+inductive TacticPlace where
+  /-- Before the block. -/
+  | above
+  /-- In the block, before the steps of the section. -/
+  | first
+  /-- In the block, after them. -/
+  | last
+  /-- After the block. -/
+  | below
+  deriving Inhabited, Repr, BEq, FromJson, ToJson
+
 /-- Lean tactic syntax actually executed during elaboration of an English proof step,
 stored in Lean's `InfoTree` via `CustomInfo` so the Lean view is built by recording
 rather than post-hoc candidate search. -/
 structure RecordedLeanTactic where
   tactics : Array String
-  /-- Inside an indented section, place these after the child steps rather than before them. -/
-  afterChildren : Bool := false
+  place : TacticPlace := .first
   deriving Inhabited, Repr, BEq, TypeName, FromJson, ToJson
 
 /-- Structural Lean wrapper recorded on an indented English section (`We show that P.`)

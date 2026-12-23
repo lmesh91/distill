@@ -18,14 +18,14 @@ Of the sentences in `scripts/survey/corpus`, **88 of 528 (16%)** are understood 
 | counting | 1 of 10 (10%) |
 | direct | 4 of 51 (7%) |
 | disproof | 0 of 7 (0%) |
-| functions | 1 of 32 (3%) |
-| iff | 9 of 14 (64%) |
-| induction | 0 of 23 (0%) |
-| logic | 12 of 61 (19%) |
-| moves | 42 of 170 (24%) |
-| numbers | 2 of 21 (9%) |
-| relations | 0 of 18 (0%) |
-| sets | 16 of 58 (27%) |
+| functions | 20 of 32 (62%) |
+| iff | 12 of 14 (85%) |
+| induction | 15 of 23 (65%) |
+| logic | 48 of 61 (78%) |
+| moves | 132 of 170 (77%) |
+| numbers | 13 of 21 (61%) |
+| relations | 11 of 18 (61%) |
+| sets | 41 of 58 (70%) |
 
 | What a sentence needs | Sentences |
 | --- | --- |
@@ -49,18 +49,18 @@ Of the sentences in `scripts/survey/corpus`, **88 of 528 (16%)** are understood 
 | biconditional | 2 of 11 (18%) |
 | conditional | 4 of 11 (36%) |
 | both inclusions | 5 of 11 (45%) |
-| goal | 3 of 10 (30%) |
-| finish | 1 of 9 (11%) |
-| cases | 1 of 8 (12%) |
+| goal | 10 of 10 (100%) |
+| finish | 9 of 9 (100%) |
+| cases | 4 of 8 (50%) |
 | reduce | 0 of 7 (0%) |
 | finite sets | 0 of 7 (0%) |
 | counterexample | 0 of 7 (0%) |
-| notation | 2 of 6 (33%) |
+| notation | 5 of 6 (83%) |
 | rewrite | 1 of 6 (16%) |
-| witness | 0 of 6 (0%) |
-| unfold | 1 of 5 (20%) |
-| equality | 1 of 5 (20%) |
-| operations in words | 1 of 3 (33%) |
+| witness | 4 of 6 (66%) |
+| unfold | 3 of 5 (60%) |
+| equality | 3 of 5 (60%) |
+| operations in words | 2 of 3 (66%) |
 | noun | 0 of 2 (0%) |
 
 ## Lean that is explained

@@ -63,6 +63,15 @@ run_cmd do
     expect (o.warnings == [(line, text)]) s!"[{tag}] wrong warnings: {o.warnings}"
     expect (statuses o == #[.partial_]) s!"[{tag}] wrong status: {repr (statuses o)}"
 
+-- Cases that nobody knows to be all of them: what is needed is asked for where it is needed.
+run_cmd do
+  let o ← run (← getEnv) (propGoal "asked" ++ ["  Since Q ∨ Q, we consider two cases.",
+    "  Case Q holds.", "    Since Q, Q ∨ P.", "  Case Q holds.", "    Since Q, Q ∨ P."])
+  expect o.errors.isEmpty s!"asked: unexpected errors {o.errors}"
+  expect (o.warnings.length == 1 && o.warnings.all fun (line, text) =>
+    line == 7 && text.startsWith "This step needs a proof that Q ∨ Q.") s!"asked: {o.warnings}"
+  expect (statuses o == #[.partial_]) s!"asked: wrong status {repr (statuses o)}"
+
 -- An empty example is still reported, and at its own position.
 run_cmd do
   let o ← run (← getEnv) ["distill example", "  Let P be a proposition.", "  Then P ∨ ¬P.", "proof",
@@ -83,7 +92,7 @@ run_cmd do
   let mistakes : List (String × List String) := [
     ("unproved claim", ["  Since P ∨ Q, we consider two cases.", "  Case P holds.",
       "    Since P, Q.", "  Case Q holds.", "    Since Q, Q ∨ P."]),
-    ("unknown fact", ["  Since Q ∨ Q, we consider two cases."]),
+    ("unknown fact", ["  Since Q ∨ Q, we have P."]),
     ("wrong count", ["  Since P ∨ Q, we consider three cases."]),
     ("wrong goal", ["  We show that P."]),
     ("stray indent", ["  Since P ∨ Q, P ∨ Q.", "    Since P ∨ Q, P ∨ Q."]),

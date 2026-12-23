@@ -482,10 +482,14 @@ end
 
 /-! ## Uses in statements and proofs -/
 
+/-- The likeliest reading of a noun phrase. Readings differ in where a formula ends. -/
+def mainPhrase (phrase : Syntax) : Syntax :=
+  let phrase := if phrase.isOfKind `Distill.English.dnpDescription then phrase[0] else phrase
+  if phrase.isOfKind choiceKind then phrase[0][0] else phrase
+
 /-- The objects of a phrase that only names one, as in `Let x.`, `Let x : T.` and `Let x ∈ A.` -/
 def plainIntro? (phrase : Syntax) : Option (Intro Syntax) := do
-  let phrase := if phrase.isOfKind `Distill.English.dnpDescription then phrase[0] else phrase
-  let phrase := if phrase.isOfKind choiceKind then phrase[0][0] else phrase
+  let phrase := mainPhrase phrase
   guard <| phrase[0].getNumArgs == 0 && phrase[1].getNumArgs == 0 && phrase[4].getNumArgs == 0 &&
     phrase[5].getNumArgs == 0
   match phrase[2].getArgs, phrase[3].getArgs with
@@ -499,10 +503,7 @@ def plainIntro? (phrase : Syntax) : Option (Intro Syntax) := do
 /-- What a phrase such as "an even integer n" introduces. `names` are the objects, if the phrase does
 not name them. -/
 def introduced (names : Array Ident) (phrase : Syntax) : TermElabM Described := do
-  let phrase := if phrase.isOfKind `Distill.English.dnpDescription then phrase[0] else phrase
-  -- Readings differ in where a formula ends. The likeliest one is first.
-  let phrase := if phrase.isOfKind choiceKind then phrase[0][0] else phrase
-  describe phrase (if names.isEmpty then none else some names)
+  describe (mainPhrase phrase) (if names.isEmpty then none else some names)
 
 /-- The likeliest reading of a proposition, for what does not depend on types. -/
 def mainReading (p : Syntax) : Syntax :=
@@ -515,7 +516,7 @@ def mainReading (p : Syntax) : Syntax :=
 private def isRanked (p : Syntax) : Bool := p.isOfKind choiceKind && p[0].getKind matches .num _ _
 
 /-- A node of the grammar, and not a term that was made from one. -/
-private def isGrammarNode (p : Syntax) : Bool :=
+def isGrammarNode (p : Syntax) : Bool :=
   [dpProp, dpTerm, dpAnd, dpOr, dpImplies, dpWhenever, dpIff, dpIf, dpForEvery, dpExists, dpNot,
     dpNeither, dpSame, dpSays, dpSaysOf, dpFor].any p.isOfKind
 
@@ -564,6 +565,13 @@ def namesIntroduced (p : Syntax) : TermElabM (Array Ident) := do
   let ds := if p.isOfKind dpForEvery then p[1].getArgs.filter (·.isOfKind dnpDescribed)
     else if p.isOfKind dpExists then #[p[1]] else #[]
   ds.flatMapM fun d => return (← describe d).names
+
+/-- The proposition that one of these facts holds. -/
+def anyOf (facts : Array Syntax) : Syntax :=
+  let facts := facts.map fun fact =>
+    if isRanked fact || isGrammarNode fact then fact else mkNode dpTerm #[fact, mkNullNode]
+  mkNode dpProp #[mkNode dpOr (facts.foldl (init := #[]) fun items fact =>
+    if items.isEmpty then #[fact] else items ++ #[mkNullNode, fact])]
 
 /-- The facts that are listed: "P, Q, and R" are three. -/
 partial def extractFactList (stx : Syntax) : Array Syntax :=

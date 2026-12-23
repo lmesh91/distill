@@ -77,6 +77,13 @@ structure ExtractedDecl where
   /-- Source slice after the declaration identifier (`declId`), extracted purely from Lean syntax spans. -/
   declBodyText? : Option String := none
 
+/-- How many variables and assumptions the proof begins with, if it is made of steps. -/
+def ExtractedDecl.arity? (d : ExtractedDecl) : Option Nat := do
+  let first ← d.steps[0]?
+  guard (first.sourceMode == .english)
+  let goal ← first.mctxBefore.findDecl? (← first.goalsBefore.head?)
+  return goal.lctx.foldl (init := 0) fun n x => if x.isImplementationDetail then n else n + 1
+
 /-- When Lean gives up on a hole in a statement (`∃ x, True`), the hole stays in the declaration
 after everything known about it is gone, and looking it up panics. Show it as `_` instead. -/
 private def withoutLostHoles (ctx : ContextInfo) (e : Expr) : Expr :=
@@ -257,9 +264,11 @@ private def collectRecordedLeanTactics
       if !c.recordedLeanTactics.isEmpty then acc ++ c.recordedLeanTactics
       else if c.sourceMode == .lean && !c.rawSource.isEmpty then acc.push c.rawSource
       else acc
-    let (after, before) := own.partition (·.afterChildren)
-    let (after, before) := (after.flatMap (·.tactics), before.flatMap (·.tactics))
-    (wrapper.wrap env (before ++ childTacs ++ after).toList, wrapper.frame? env before after)
+    let at_ (place : TacticPlace) := (own.filter (·.place == place)).flatMap (·.tactics)
+    let (above, first, last, below) := (at_ .above, at_ .first, at_ .last, at_ .below)
+    let frame? := (wrapper.frame? env first last).map fun frame =>
+      { frame with opener := above ++ frame.opener, closer := frame.closer ++ below }
+    (above ++ wrapper.wrap env (first ++ childTacs ++ last).toList ++ below, frame?)
 
 private def collectDistillDeclMetas (tree : InfoTree) : Array DistillDeclMeta :=
   collectCustomInfoTree DistillDeclMeta tree

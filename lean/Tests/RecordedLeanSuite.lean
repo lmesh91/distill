@@ -11,7 +11,7 @@ and 0 `sorry` for every English test proof category, including:
 2. Union monotonicity (2-set case split via `If ... Otherwise ...`)
 3. Union monotonicity (4-set case split)
 4. Union commutativity (extensionality + two inclusions + case splits)
-5. Existential witness elimination & introduction (`Choose x such that ...`)
+5. Existential witness elimination & introduction (`Choose x such that ...`, `Take p = x.`)
 6. Existential assumption unpacking (`Suppose that there exists ...`)
 7. Proof by contradiction (`Suppose for contradiction that ...`, `This is a contradiction.`)
 8. Set difference (`A \ B ⊆ A`)
@@ -103,18 +103,12 @@ private def assertRecordedLeanCompiles (env : Environment) (label : String)
     "  Similarly, because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset.\n" ++
     "  Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection.\n")
 
-  -- 2-7. Boundary tests: removed English constructs (case splits, witnesses, contradiction) MUST produce clear parse errors with suggestions
-  let assertErrorBoundary (label expected body : String) : CommandElabM Unit := do
-    let (_, msgs) ← liftIO <| elabWithEnv env (engPre ++ "\n" ++ body) s!"{label}_boundary.lean"
-    let errs ← liftIO <| msgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
-    if !errs.any (fun e => (e.splitOn expected).length > 1) then
-      throwError "[{label}] Expected '{expected}', got: {errs}"
-
+  -- 2-4. Boundary tests: English that Distill does not have (case splits in one sentence) MUST produce clear parse errors with suggestions
   let assertParseErrorBoundary (label : String) (body : String) : CommandElabM Unit := do
     let (_, msgs) ← liftIO <| elabWithEnv env (engPre ++ "\n" ++ body) s!"{label}_boundary.lean"
     let errs ← liftIO <| msgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
     if !errs.any (fun e => (e.splitOn "parse error").length > 1 && (e.splitOn "closest supported forms").length > 1) then
-      throwError "[{label}] Expected parse error with suggestions for removed construct, got: {errs}"
+      throwError "[{label}] Expected parse error with suggestions for unsupported construct, got: {errs}"
     IO.println s!"  [PASS] {label} (honest parse-error boundary verified)"
 
   assertParseErrorBoundary "union_monotonicity_if_otherwise" (
@@ -127,14 +121,14 @@ private def assertRecordedLeanCompiles (env : Environment) (label : String)
     "  If x ∈ A, then x ∈ B by the definition of subset, so x ∈ B ∪ C by the definition of union.\n" ++
     "  Otherwise, x ∈ C, so x ∈ B ∪ C by the definition of union.\n")
 
-  -- "Choose" introduces an object from the goal, and here the goal has none.
-  assertErrorBoundary "existential_witness_choose" "cannot introduce 'x'" (
+  assertRecordedLeanCompiles env "existential_witness_choose" engPre leanPre (
     "theorem recorded_ex_proj {α : Type} {P Q : α → Prop} (h : ∃ x, P x ∧ Q x) : ∃ x, Q x := by\n" ++
     "  Choose x such that P x ∧ Q x.\n" ++
-    "  Because P x ∧ Q x, we have that Q x.\n")
+    "  Because P x ∧ Q x, we have that Q x.\n" ++
+    "  Therefore, ∃ x, Q x.\n")
 
-  assertParseErrorBoundary "contradiction_empty" (
-    "theorem recorded_contra_empty {α : Type} {A : Set α} (h : A ⊆ ∅) (x : α) : ¬(x ∈ A) := by\n" ++
+  assertRecordedLeanCompiles env "contradiction_empty" engPre leanPre (
+    "theorem recorded_contra_empty {α : Type} {A : Set α} (x : α) (h : A ⊆ ∅) : ¬(x ∈ A) := by\n" ++
     "  Suppose for contradiction that x ∈ A.\n" ++
     "  This is a contradiction.\n")
 
@@ -184,8 +178,8 @@ private def assertRecordedLeanCompiles (env : Environment) (label : String)
     throwError "[bad_prose_in_proof] Expected error for unparseable text inside proof without Remark:"
   IO.println "  [PASS] unparseable_in_proof_rejected (errors as required)"
 
-  -- 12. Boundary test: `Take p = x.` (witness assignment) is outside the supported set -> parse error with suggestions
-  assertParseErrorBoundary "take_witness_assign" (
+  -- 12. `Take p = x.` says what exists, and `x` is then what is left to show
+  assertRecordedLeanCompiles env "take_witness_assign" engPre leanPre (
     "distill theorem zero is even or implies self\n" ++
     "  Let x : Prop.\n" ++
     "  Suppose that x.\n" ++

@@ -3,7 +3,7 @@ import Distill.Core.Concepts
 import Distill.Core.Document
 import Distill.English.Syntax
 import Distill.English.PropElab
-import Distill.English.Tactics
+import Distill.English.Existence
 
 /-!
 # Distill English Declaration Commands

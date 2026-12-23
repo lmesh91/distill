@@ -299,7 +299,7 @@ private partial def planExprProof (env : Environment) (declName : Name) (span : 
         (children := kids) (admittedDeps := leafDeps) (isAdmitted := kids.any (·.isAdmitted))
     let disjunction ← Formula.of (mkApp2 (mkConst ``Or) aTy bTy)
     return #[
-      mkLeanStep startIdx (.move (.cases disjunction 2)) span term (admittedDeps := leafDeps),
+      mkLeanStep startIdx (.move (.cases disjunction (some 2))) span term (admittedDeps := leafDeps),
       ← planBranch aTy fL (startIdx + 1), ← planBranch bTy fR (startIdx + 2)]
   if let (``Iff.intro, #[p, q, there, back]) := proofTerm.consumeMData.getAppFnArgs then
     let direction (idx : Nat) (a b proof : Expr) : MetaM PlannedStep := do
@@ -500,7 +500,7 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
           return (← Formula.of (mkApp2 (mkConst ``Or) aTy bTy), ← Formula.of aTy, ← Formula.of bTy)
         if branches.all (·.gives.facts.isEmpty) then
           branches := branches.zipWith (fun br f => { br with gives.facts := #[f] }) #[a, b]
-        return #[mkStep (.move (.cases disjunction branches.size)) (branches := branches)]
+        return #[mkStep (.move (.cases disjunction (some branches.size))) (branches := branches)]
     return #[mkStep (.opaque false target?) (branches := branches)]
   -- An instance such as `Decidable p` is not proved, although there can be proofs in it.
   if step.goalsBefore == [termGoal] then

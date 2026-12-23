@@ -57,7 +57,7 @@ private def sentenceWords : Std.HashSet String := .ofList [
   "also", "still", "already", "clearly", "certainly", "immediately", "directly", "obviously",
   "evidently", "indeed", "likewise", "similarly", "symmetrically", "moreover", "furthermore",
   "however", "plainly", "simply", "naturally", "trivially", "automatically", "unconditionally",
-  "equivalently", "easily", "readily", "always"]
+  "equivalently", "easily", "readily", "always", "separately", "be"]
 
 /-- Words that start a remark in parentheses after a formula: "x ∈ A (by assumption)". -/
 private def remarkWords : Std.HashSet String := .ofList [
@@ -66,7 +66,7 @@ private def remarkWords : Std.HashSet String := .ofList [
 
 /-- Words after "and" that start another step instead of another proposition. -/
 private def stepWords : Std.HashSet String := .ofList [
-  "therefore", "thus", "hence", "so", "let", "take", "fix", "suppose", "assume"]
+  "therefore", "thus", "hence", "so", "let", "take", "fix", "suppose", "assume", "we"]
 
 /-- Words that start a proposition, and so are not the name of a function in `every x`. -/
 private def openingWords : Std.HashSet String := .ofList [
@@ -348,10 +348,12 @@ private def isRelation (stx : Syntax) : Bool :=
     | _ => false
   relates stx || (stx.isOfKind choiceKind && stx.getArgs.any relates)
 
-/-- "g a function" in "Let f be a function from A to B and g a function from B to C". -/
+/-- Whether another object or step begins here instead of the next item of a list: "g a function" in
+"Let f be a function from A to B and g a function from B to C", or "we are done". -/
 private def introducesAnother (p : String.Pos.Raw) : ReadM Bool := do
   let word ← wordAt p
   if word.isEmpty then return false
+  if stepWords.contains word then return true
   return ["a", "an", "be"].contains (← wordAt (← skipSpace (p + word)))
 
 /-! ### Concepts -/
