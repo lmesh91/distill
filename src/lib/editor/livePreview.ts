@@ -26,7 +26,9 @@ import type { AtomInfo, TextPart } from '../lean/client.ts';
 import {
 	findStepNode,
 	getStepAtPath,
+	isOpenAt,
 	leadingWhitespace,
+	lineOfDetail,
 	type BlockDocument,
 	type DeclBlock,
 	type ProjectedView
@@ -54,6 +56,8 @@ import { renderSegments } from '../richText/render.ts';
 
 export interface StepMeta {
 	stepId: string;
+	/** Which line of the step it is, from 0. */
+	line: number;
 	hasDetails: boolean;
 	detailCount: number;
 	expanded: boolean;
@@ -109,7 +113,7 @@ export interface LivePreviewMeta {
 	/** What Lean said on each 0-based view line, with its formulas and explained words. */
 	lineRichText?: Map<number, TextPart[]>;
 	/** Callback when user clicks a step's fold/expand disclosure button. */
-	onToggleExpand?: (stepId: string) => void;
+	onToggleExpand?: (stepId: string, line: number) => void;
 	/** Callback when user clicks a nested detail's fold/expand button. */
 	onToggleDetailExpand?: (stepId: string, detailId: string) => void;
 	/** Block line ranges (0-based hybrid lines) that symbol hovers may take meanings from. */
@@ -141,6 +145,9 @@ const highlightLinesField = StateField.define<number[]>({
 	}
 });
 
+/** Punctuation that belongs to what is before it. */
+const CLOSING = /^[.,;:)]/;
+
 /** Formulas of up to this many characters are never broken into two rows. */
 const SHORT_FORMULA = 16;
 
@@ -159,14 +166,14 @@ class KaTeXInlineWidget extends WidgetType {
 	}
 	toDOM(): HTMLElement {
 		const span = document.createElement('span');
-		const isShort = this.raw.length <= SHORT_FORMULA;
-		span.className = `cm-distill-katex${isShort ? ' cm-distill-katex-short' : ''}`;
+		span.className = 'cm-distill-katex';
 		try {
 			katex.render(this.latex ?? unicodeToLatex(this.raw), span, {
 				throwOnError: false,
 				displayMode: false,
 				strict: false
 			});
+			allowBreaks(span);
 		} catch {
 			span.textContent = this.raw;
 		}
@@ -200,6 +207,28 @@ function roleLabel(role?: string): { label: string; isDef: boolean } {
 export const namedAtoms = (parts: TextPart[]): AtomInfo[] =>
 	extractAtomsFromRichText(parts).filter((a) => a.kind !== 'variable' && a.kind !== 'hypothesis');
 
+/** A long formula can go on in the next row after a relation or an operation, and nowhere else. */
+function allowBreaks(formula: HTMLElement) {
+	const length = formula.querySelector('.katex-html')?.textContent?.length ?? 0;
+	if (length <= SHORT_FORMULA) return;
+	for (const part of formula.querySelectorAll('.katex-html > .katex-base:not(:last-child)'))
+		part.after(document.createElement('wbr'));
+}
+
+/** Puts the punctuation after each formula in one piece with it, so that no row starts with a full stop. */
+function keepPunctuation(root: HTMLElement) {
+	for (const formula of root.querySelectorAll<HTMLElement>('.cm-distill-katex')) {
+		allowBreaks(formula);
+		const next = formula.nextSibling;
+		if (!(next instanceof Text) || !CLOSING.test(next.data)) continue;
+		next.splitText(1);
+		const both = document.createElement('span');
+		both.className = 'cm-distill-keep';
+		formula.replaceWith(both);
+		both.append(formula, next);
+	}
+}
+
 /** What Lean says about a line, in place of the line. */
 class SaidWidget extends WidgetType {
 	readonly parts: TextPart[];
@@ -225,7 +254,14 @@ class SaidWidget extends WidgetType {
 				element.dataset.atom = String(count++);
 			})
 		);
-		return span;
+		keepPunctuation(span);
+		if (!this.isIntro) return span;
+		// The row below the sentence starts left of the ones that it wraps to.
+		const above = document.createElement('span');
+		const start = document.createElement('span');
+		start.className = 'cm-distill-row-start';
+		above.append(span, start);
+		return above;
 	}
 	ignoreEvent(): boolean {
 		return false;
@@ -496,7 +532,7 @@ function addInlineMath(
 				to,
 				deco: Decoration.replace({ widget: new KaTeXInlineWidget(span.raw, span.latex) })
 			});
-			if (/^[.,;:)]/.test(line.text.slice(span.to)))
+			if (CLOSING.test(line.text.slice(span.to)))
 				decos.push({
 					from,
 					to: to + 1,
@@ -518,13 +554,14 @@ function addInlineMath(
 
 /**
  * A line with its class. Its indentation gets a width that does not depend on the font, and the rows
- * that the line wraps to start below its text (see `.cm-distill-hang`).
+ * that the line wraps to start a little right of its text (see `.cm-distill-hang`). `depth` is how far a
+ * detail is inside the others.
  */
 function addHangingLine(
 	builder: RangeSetBuilder<Decoration>,
 	line: { from: number; text: string },
 	cls: string,
-	above?: WidgetType
+	{ above, depth }: { above?: WidgetType; depth?: number } = {}
 ) {
 	const indent = leadingWhitespace(line.text).length;
 	builder.add(
@@ -532,7 +569,7 @@ function addHangingLine(
 		line.from,
 		Decoration.line({
 			class: `${cls} cm-distill-hang`,
-			attributes: { style: `--indent: ${indent}` }
+			attributes: { style: `--indent: ${indent}${depth ? `; --depth: ${depth}` : ''}` }
 		})
 	);
 	if (above) builder.add(line.from, line.from, Decoration.widget({ widget: above, side: -1 }));
@@ -702,12 +739,9 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 						? ' cm-distill-member'
 						: ' cm-distill-member-intro'
 					: '';
-				addHangingLine(
-					builder,
-					line,
-					`${bodyCls}${codeCls}${memberCls}${hlClass}`,
-					role.intro && new SaidWidget(role.intro, true)
-				);
+				addHangingLine(builder, line, `${bodyCls}${codeCls}${memberCls}${hlClass}`, {
+					above: role.intro && new SaidWidget(role.intro, true)
+				});
 				if (isSaid) {
 					const indentLen = text.length - text.trimStart().length;
 					builder.add(
@@ -758,12 +792,10 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 			case 'detail': {
 				const indentLen = text.length - text.trimStart().length;
 				const isUnavail = Boolean(role.isUnavailable);
-				const depthCls = (role.depth ?? 1) > 1 ? ' cm-distill-implicit-detail-nested' : '';
-				const detailCls =
-					(isUnavail
-						? 'cm-distill-implicit-detail cm-distill-implicit-detail-unavail'
-						: 'cm-distill-implicit-detail') + depthCls;
-				addHangingLine(builder, line, `${detailCls}${hlClass}`);
+				const detailCls = isUnavail
+					? 'cm-distill-implicit-detail cm-distill-implicit-detail-unavail'
+					: 'cm-distill-implicit-detail';
+				addHangingLine(builder, line, `${detailCls}${hlClass}`, { depth: role.depth ?? 1 });
 				const prefixStart = line.from + indentLen;
 				if (role.hasExpansion && role.stepId && role.detailId) {
 					const sid = role.stepId;
@@ -817,7 +849,7 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 								stepMeta.stepId,
 								stepMeta.expanded,
 								stepMeta.detailCount,
-								meta.onToggleExpand
+								(id) => meta.onToggleExpand?.(id, stepMeta.line)
 							),
 							side: -1
 						})
@@ -890,7 +922,7 @@ const headerLinesOf = (decl: DeclBlock): string[] =>
 export function buildPreviewMeta(
 	doc: BlockDocument,
 	proj: ProjectedView,
-	onToggleExpand?: (stepId: string) => void,
+	onToggleExpand?: (stepId: string, line: number) => void,
 	onToggleDetailExpand?: (stepId: string, detailId: string) => void,
 	onResolveAtom?: (atom: AtomInfo) => Promise<AtomInfo | null>
 ): LivePreviewMeta {
@@ -1026,16 +1058,19 @@ export function buildPreviewMeta(
 		if ((owner.kind === 'step' || owner.kind === 'remark') && owner.stepPath) {
 			const st = getStepAtPath(decl.steps, owner.stepPath);
 			if (!st) continue;
-			const isFirstLine = vl === 0 || proj.owners[vl - 1].stepId !== st.id;
-			const generatedDetails = st.children.filter((c) => c.origin === 'generated');
+			const line = owner.lineOffset;
+			const details = st.children.filter(
+				(c) => c.origin === 'generated' && lineOfDetail(st, c) === line
+			);
 			lineSteps.set(vl, {
 				stepId: st.id,
+				line,
 				// Steps that are on the page already are nothing to unfold.
 				hasDetails:
-					isFirstLine &&
-					(generatedDetails.length > 0 || (Boolean(st.hasExpansion) && st.children.length === 0)),
-				detailCount: Math.max(generatedDetails.length, st.hasExpansion ? 1 : 0),
-				expanded: st.expanded,
+					details.length > 0 ||
+					(line === 0 && Boolean(st.hasExpansion) && st.children.length === 0),
+				detailCount: Math.max(details.length, st.hasExpansion ? 1 : 0),
+				expanded: isOpenAt(st, line),
 				unresolved: st.status === 'error' || st.status === 'unresolved',
 				admitted: st.status === 'admitted',
 				verifiedGivenAdmitted: st.verifiedGivenAdmitted,

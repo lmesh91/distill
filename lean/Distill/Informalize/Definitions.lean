@@ -92,7 +92,11 @@ def sayConceptMade? (c : Concept) : MetaM (Option (Array Phrase × String)) := d
     let introductions ← sayIntroductions fvars inaccessible body (inOrder := true)
     let sentence ← if c.sense == .value then
         pure (say "We define the {it} to be {value}." [("it", said.one), ("value", ← formulaPhrase body)])
-      else pure (say "We say that {it} if {claim}." [("it", ← said.claim), ("claim", ← sayClaim body)])
+      else do
+        -- The words for the body can be the ones that are being explained.
+        let (it, claim) := (← said.claim, ← sayClaim body)
+        let claim ← if claim.source == it.source then formulaPhrase body else pure claim
+        pure (say "We say that {it} if {claim}." [("it", it), ("claim", claim)])
     let (keyword, form) := c.written
     let binders ← formatFVarBinders fvars (omitAutoTypes := true)
     return some (introductions.push sentence, s!"distill {keyword} \"{form}\"{binders} := {← ppExprClean body}")

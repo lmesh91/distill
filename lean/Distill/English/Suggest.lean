@@ -14,7 +14,7 @@ open Lean Distill.Core
 
 /-- Words of sentences that are not in a wording. -/
 private def commonWords : List String := [
-  "a", "an", "all", "and", "are", "as", "because", "by", "definition", "every", "exists", "exist", "for", "from", "hence",
+  "a", "an", "all", "be", "been", "were", "was", "has", "have", "can", "no", "on", "at", "any", "each", "both", "either", "when", "and", "are", "as", "because", "by", "definition", "every", "exists", "exist", "for", "from", "hence",
   "if", "in", "is", "it", "let", "not", "of", "only", "or", "our", "since", "so", "some", "such", "suppose", "that",
   "the", "then", "there", "therefore", "this", "thus", "to", "we", "which", "with", "contradiction", "assume"]
 
@@ -63,17 +63,30 @@ def suggestReadings (env : Environment) (sentence : String) (known : String → 
   let respelled := changeOneWord parts fun word =>
     if known word || words.contains word.toLower then [] else
       let near := (words.filterMap fun w => if w.length < 3 then none else
-        (Lean.EditDistance.levenshtein word.toLower w (if word.length > 4 then 2 else 1)).map (·, w)).mergeSort (·.1 ≤ ·.1)
+        -- In a short word, a second mistake makes it any other word.
+        let limit := if word.length < 3 then 0 else if word.length > 4 then 2 else 1
+        (Lean.EditDistance.levenshtein word.toLower w limit).bind fun d => if d ≤ limit then some (d, w) else none).mergeSort (·.1 ≤ ·.1)
       (near.take 2).map fun (_, w) => some (if word.front.isUpper then w.capitalize else w)
   let near := (similarWords env [.noun, .adjective, .verb, .operation] · |>.toList)
   let renamed := changeOneWord parts fun word =>
     if known word || words.contains word.toLower then [] else ((near word).filter (!·.contains ' ')).take 2 |>.map some
-  -- Words that say nothing.
-  let shorter := changeOneWord parts fun word => if known word then [] else [none]
-  for candidate in respelled ++ renamed ++ shorter.filter (keepsNeededWords parts) do
+  -- Words that say nothing, alone or with those around them: "Because of the fact that P, Q".
+  let isNamed (word : String) := (similarWords env [.noun, .adjective, .verb, .operation] word).any fun form =>
+    (form.splitOn " ").contains word
+  let isExtra (part : String) := isWord part && !known part && !commonWords.contains part.toLower && !isNamed part.toLower
+  let isUnknown (part : String) := isExtra part && !words.contains part.toLower
+  let isPlain (part : String) := !part.isEmpty && part.toList.all Char.isAlpha && !known part
+  let shorter := changeOneWord parts fun word => if isExtra word then [none] else []
+  let shorterByMore := (List.range parts.length).flatMap fun i => [2, 3, 4].filterMap fun n =>
+    let run := (parts.drop i).take n
+    if i > 0 && !parts[i - 1]!.endsWith ":" && run.length == n && run.all isPlain && run.any isUnknown then some (parts.take i ++ parts.drop (i + n)) else none
+  -- The first of these leaves out the fewest words before the rest of the sentence.
+  let shorterByMore := (shorterByMore.filter (keepsNeededWords parts)).find? fun candidate =>
+    isRead (" ".intercalate candidate).capitalize
+  for candidate in respelled ++ renamed ++ shorter.filter (keepsNeededWords parts) ++ shorterByMore.toList do
     if tries > 80 || found.size ≥ limit then break
     tries := tries + 1
-    let s := " ".intercalate candidate
+    let s := (" ".intercalate candidate).capitalize
     if isRead s && !found.contains (s ++ ".") then found := found.push (s ++ ".")
   if !found.isEmpty then return (found, none)
   -- Two sentences: "P, so Q" and "P, which means that Q".
@@ -88,7 +101,9 @@ def suggestReadings (env : Environment) (sentence : String) (known : String → 
     let rest := parts.drop i
     if tries > 120 || !keepsNeededWords parts rest then break
     tries := tries + 1
-    if beforeAnObject.contains parts[i - 1]!.toLower then continue
+    -- A claim starts after a word, and not in the middle of a formula.
+    let before := parts[i - 1]!
+    if beforeAnObject.contains before.toLower || !(before.toList.all fun c => c.isAlpha || c == ',') then continue
     let claim := " ".intercalate rest
     if let .ok read := Parser.runParserCategory env `distill_prop claim then
       let openings := ["Therefore, ", "Suppose that "].filter fun opening => isRead (opening ++ claim)

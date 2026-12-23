@@ -115,7 +115,19 @@ private def planTargets (declName : Name) (step : ExtractedStep) (before : Metav
       let goal : Formula := { expr := goals[0]!.type, lctx := goals[0]!.lctx, mctx := ← getMCtx }
       return some (intros ++ moves, if step.hasAlternatives then #[{ goal, isOnly := true }] else #[])
   if !elimination.isInduction && cases.any (·.2.isEmpty) then return none
-  let start := intros ++ (← beforeCases declName targets types elimination.isInduction goals.size (← isStrongInduction (cases.map (·.2))))
+  let isStrong ← isStrongInduction (cases.map (·.2))
+  let start := intros ++ (← beforeCases declName targets types elimination.isInduction goals.size isStrong)
+  -- "We proceed by strong induction on n. Suppose that P m for every m < n." There is only this step, and `n` is still `n`.
+  if elimination.isInduction && isStrong then if let #[(goal, only)] := cases then
+    let known ← targets.filterMapM fun t => match t.consumeMData with
+      | .fvar x => some <$> x.getUserName
+      | _ => return none
+    let only := { only with objects := only.objects.filter fun x => match x.expr.consumeMData with
+      | .fvar x => !(goal.lctx.find? x).any fun (d : LocalDecl) => known.contains d.userName
+      | _ => true }
+    let goal : Formula := { expr := goal.type, lctx := goal.lctx, mctx := ← getMCtx }
+    return some (start ++ #[.introduce (only.objects.map (Intro.object ·) ++ only.hypotheses.map (Intro.fact ·))],
+      if step.hasAlternatives then #[{ goal, isOnly := true }] else #[])
   if elimination.isInduction && !step.hasAlternatives then if let #[(_, only)] := cases then
     return some (start ++ (only.asBranch true (← Formula.of before.type)).2, #[])
   let general ← Formula.of before.type

@@ -60,13 +60,16 @@ private def introduceNamed (names : Array Name) : TacticM Bool := withMainContex
     | .forallE x _ body _ => names.contains x.eraseMacroScopes || isAbout body
     | _ => false
   unless isAbout (← whnfR (← getMainTarget)) do return false
+  -- Without anything new, the sentence would fail in the same way again.
+  let mut isNew := false
   repeat
     let .forallE x T .. ← withMainContext do whnfR (← getMainTarget) | break
     if ← withMainContext (isProp T) then break
     let x := x.eraseMacroScopes
     replaceMainGoal [(← (← getMainGoal).intro x).2]
     recordMove `intro [("names", toString x)] .above
-  return true
+    isNew := true
+  return isNew
 
 /-- Choose what a sentence mentions, or go to the case that it is about. Returns whether there was any. -/
 private def takeForGranted (body : Syntax) : TacticM Bool := do

@@ -28,11 +28,27 @@ where
     let lctx ← getLCtx
     return (← getGoalTracking).inductionGoals.flatMap (·.2.2) |>.filter lctx.contains
 
+/-- "We proceed by strong induction on n. Let k be a natural number, and suppose that P m for every m < k." -/
+private def nameStrongObject (name : Name) (type? : Option Syntax) : TacticM Bool := withMainContext do
+  let lctx ← getLCtx
+  let some x := (← getGoalTracking).strongObjects.reverse.find? lctx.contains | return false
+  if lctx.usesUserName name then return false
+  if let some type := type? then
+    unless ← isDefEq (← x.getType) (← Term.withoutErrToSorry <| Tactic.elabTerm type none) do return false
+  replaceMainGoal [← (← getMainGoal).rename x name]
+  recordLeanTactic s!"rename {← ppExprOneLine (← x.getType)} => {name}"
+  modifyGoalTracking fun gt => { gt with strongObjects := gt.strongObjects.filter (· != x) }
+  return true
+
 private def introduceObject (xId : Ident) (type? : Option Syntax) : TacticM Unit := do
   if ← nameInductionObject xId.getId then return ()
   withMainContext do
     let g ← getMainGoal
     let goal := g
+    -- "Let n ≥ 2", where `n` is known and the goal assumes that: `n` is no new object.
+    if let .forallE _ T _ _ := (← instantiateMVars (← g.getType)).consumeMData then
+      if let some d := (← getLCtx).findFromUserName? xId.getId then
+        if (← isProp T) && !(← isProp d.type) then return ()
     let (g, targetWhnf) ← unfoldEqViaExt g (← whnf (← g.getType))
     if !targetWhnf.isForall then
       -- "Let p be an even prime", when `p` is known: what is said of it has to be known too.
@@ -41,6 +57,7 @@ private def introduceObject (xId : Ident) (type? : Option Syntax) : TacticM Unit
           | some type => isDefEq d.type (← Term.withoutErrToSorry <| Tactic.elabTerm type none)
           | none => pure true
         if isSame && !(← isProp d.type) then return ()
+      if ← nameStrongObject xId.getId type? then return ()
       let tgtPp ← ppExpr targetWhnf
       throwError m!"cannot introduce '{xId.getId}': goal '{tgtPp}' is not universally quantified"
     if let some type := type? then
@@ -179,6 +196,10 @@ def introduce (items : Array (Intro Syntax)) : TacticM Unit := do
       introMemCore x set
     | .fact fact => introduceFact fact
     | .described .. => pure ()
+
+/-- "…, and b an odd integer" -/
+@[distill_clause dscObjects] def elabObjects : ClauseElab := fun clause _ => do
+  introduce #[.described (listItems clause[0][0]) clause[3]]
 
 @[distill_clause Move.introduce]
 def elabIntroduce : ClauseElab := onMove fun _ move _ => do

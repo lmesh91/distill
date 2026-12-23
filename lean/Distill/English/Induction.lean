@@ -58,7 +58,9 @@ private def strongInduction (ref : Syntax) (object : Name) : TacticM Unit := wit
   runWritten ref lean
   recordLeanTactic lean .above
   let g ← getMainGoal
-  modifyGoalTracking fun gt => { gt with inductionGoals := #[(g, true, #[])] ++ gt.inductionGoals }
+  let some x ← g.withContext do return (← getLCtx).findFromUserName? object | return
+  modifyGoalTracking fun gt => { gt with
+    inductionGoals := #[(g, true, #[])] ++ gt.inductionGoals, strongObjects := gt.strongObjects.push x.fvarId }
 
 private def induct : AskingElab := fun ref move _ steps => do
   let .induct object? isStrong := move | throwUnsupportedSyntax

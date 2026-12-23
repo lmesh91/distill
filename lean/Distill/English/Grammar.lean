@@ -1002,7 +1002,10 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
     let some is ← words? object.stop ["is"] | continue
     let not? ← words? is.stop ["not"]
     for f in ← formulas (not?.elim is.stop (·.stop)) do
-      let equation := mkNode dpTerm #[mkNode ``«term_=_» #[object.stx, is.stx[0], f.stx], noWords]
+      let same (value : Syntax) := mkNode dpTerm #[mkNode ``«term_=_» #[object.stx, is.stx[0], value], noWords]
+      -- "Their sum is 2 * j + 2 * k = 2 * (j + k)"
+      let equation : Syntax := if f.stx.isOfKind ``«term_=_» then mkNode dpAnd #[same f.stx[0], noWords, mkNode dpTerm #[f.stx, noWords]]
+        else same f.stx
       found := found.push { f with
         stx := match not? with | some not_ => mkNode dpNot #[not_.stx, equation] | none => equation
         cost := object.cost + f.cost + 1 }
@@ -1573,6 +1576,11 @@ def descriptionParser : Parser where
   fn := readWith "a description" `Distill.English.dnpDescription (described · (named := false))
   info := { firstTokens := .unknown }
 
+/-- Names of variables such as "b" or "x and y", and no words. -/
+def variablesParser : Parser where
+  fn := readWith "the name of an object" dpProp fun p => return (← names p).filter fun r => (listItems r.stx).all looksLikeVariable
+  info := { firstTokens := .unknown }
+
 /-- What comes after "Let" or "for every": "x ∈ A", "an even integer n". -/
 def objectsParser : Parser where
   fn := readWith "an object" `Distill.English.dnpDescription (described · (named := true))
@@ -1644,12 +1652,12 @@ def calculationParser : Parser where
 
 open PrettyPrinter in
 @[combinator_parenthesizer propositionParser, combinator_parenthesizer factsParser, combinator_parenthesizer descriptionParser,
-  combinator_parenthesizer objectsParser, combinator_parenthesizer formulaParser, combinator_parenthesizer predicateParser, combinator_parenthesizer nounParser,
+  combinator_parenthesizer objectsParser, combinator_parenthesizer formulaParser, combinator_parenthesizer predicateParser, combinator_parenthesizer variablesParser, combinator_parenthesizer nounParser,
   combinator_parenthesizer calculationParser]
 def propositionParser.parenthesizer : Parenthesizer := Parenthesizer.visitToken
 open PrettyPrinter in
 @[combinator_formatter propositionParser, combinator_formatter factsParser, combinator_formatter descriptionParser,
-  combinator_formatter objectsParser, combinator_formatter formulaParser, combinator_formatter predicateParser, combinator_formatter nounParser,
+  combinator_formatter objectsParser, combinator_formatter formulaParser, combinator_formatter predicateParser, combinator_formatter variablesParser, combinator_formatter nounParser,
   combinator_formatter calculationParser]
 def propositionParser.formatter : Formatter := Formatter.visitAtom Name.anonymous
 

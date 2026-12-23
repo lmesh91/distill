@@ -85,9 +85,14 @@ private partial def lastSubjects (env : Environment) (clause : Syntax) (isWhich 
     else if isWhich then (links.back?.map (·.right)).toArray else #[start]
   | _ => (claimOf? env clause).elim #[] (ofProp <| mainReading ·)
 where
+  isEquation (p : Syntax) : Bool := p.isOfKind dpTerm && p[0].isOfKind ``«term_=_»
   ofProp (p : Syntax) : Array Syntax :=
     if p.isOfKind dpFor || p.isOfKind dpProp then ofProp p[0]
     else if p.isOfKind dpSame then ofProp p[1]
+    -- "a = b = c" is about `a` and `c`.
+    else if p.isOfKind dpAnd && p.getNumArgs > 2 && (listItems p).all isEquation &&
+        p.getArgs.all (fun s => !s.isOfKind nullKind || s.getNumArgs == 0) then
+      #[p[0][0][0], p.getArgs.back![0][2]]
     else if p.isOfKind dpAnd || p.isOfKind dpIf || p.isOfKind dpForEvery then ofProp p.getArgs.back!
     else if p.isOfKind dpTerm then
       match p[0] with
@@ -106,6 +111,7 @@ partial def pairOf? (env : Environment) (clause : Syntax) : Option (Syntax × Sy
     two names
   | some (.introduce #[.fact claim]) => ofProp (mainReading claim)
   | some (.obtain #[a, b] facts _ _) => (ofFacts facts).orElse fun _ => some (a, b)
+  | some (.obtain _ #[fact] _ _) => ofProp (mainReading fact)
   | some (.obtain _ facts _ _) => ofFacts facts
   | some (.claim #[claim] ..) => ofProp (mainReading claim)
   | _ => (claimOf? env clause).bind (ofProp <| mainReading ·)

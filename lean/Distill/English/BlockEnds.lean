@@ -114,6 +114,7 @@ def leaveFlatCase : TacticM Unit := do
   let others := (← getGoals).drop 1
   setGoals [g]
   finishFromParts ref before
+  if ← endsWithClaim then withRef ref finishKnownGoal
   settleInOtherWords ref
   let left ← getGoals
   setGoals (others ++ left)

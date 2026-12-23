@@ -67,7 +67,6 @@ private def conditionalsBefore : TacticM (Array (FVarId × Syntax)) := withMainC
 /-- Finish the case `P` of the main goal with the fact `h : P → Q`, or leave it, and go on where `P` is false. -/
 private def leaveCaseOf (h : FVarId) (ref : Syntax) : TacticM Unit := withMainContext do
   let some (P, _) := (← instantiateMVars (← h.getType)).consumeMData.arrow? | return
-  let goal ← getMainTarget
   let before := (← getGoals).tail
   let name ← withRef ref (openCaseWhere P)
   modifyGoalTracking fun gt => { gt with flatCase? := none }
@@ -77,19 +76,18 @@ private def leaveCaseOf (h : FVarId) (ref : Syntax) : TacticM Unit := withMainCo
   inCase.withContext do
     let pf := mkApp (mkFVar h) (mkFVar p)
     let claim ← instantiateMVars (← inferType pf)
-    let fact : ResolvedFact := { stx := ref, prop := claim, pf, fvarIds := #[h, p] }
-    let saved ← saveState
-    let messages ← Core.getMessageLog
-    try
-      applyOrAssertClaim goal (← proveClaimWithAudit goal #[fact] .none)
-      if (← getGoals).contains inCase then throwError "not finished"
-    catch _ =>
-      undo saved
-      Core.setMessageLog messages
-      let left := (← getGoals).filter (· != inCase)
-      setGoals (left ++ [inCase])
+    let some hName := (← getLCtx).find? h |>.map (·.userName) | return
+    let others := (← getGoals).tail
+    setGoals [inCase]
+    -- What the sentence says has to be the goal, or say the same.
+    applyOrAssertClaim claim { pf, usedFVars := exprFVarIds pf, usedDefs := #[], recordedLean := .inl s!"{hName} {name}" }
+    unless (← getGoals).isEmpty do withRef ref finishKnownGoal
+    unless (← getGoals).isEmpty do settleInOtherWords ref
+    let left ← getGoals
+    setGoals (others ++ left)
+    unless left.isEmpty do
       recordLeanTactic "rotate_left"
-      modifyGoalTracking fun gt => { gt with leftCases := gt.leftCases.push (inCase, ref) }
+      modifyGoalTracking fun gt => { gt with leftCases := gt.leftCases ++ left.toArray.map (·, ref) }
   let goals ← getGoals
   if let some i := goals.idxOf? rest then goToGoal i
 

@@ -163,12 +163,15 @@ set_option Elab.async false in
       ("@[distill_name upper bound] def upper_bound (S : Set Nat) (m : Nat) : Prop := ∀ x, x ∈ S → x ≤ m",
         "upper bound", "distill def upper bound"),
       ("@[distill_name doubling] def twice (n : Nat) : Nat := n + n", "doubling", "distill def doubling"),
+      -- The words that are explained do not explain themselves.
+      ("distill phrase \"{a} and {b} are equally even\" (a b : Nat) := 2 ∣ a + b", "equally even",
+        "distill phrase\n  Let a and b be natural numbers.\n  We say that a and b are equally even if 2 ∣ a + b."),
       ("distill adjective \"inhabited\" (A : Set α) := ∃ x, x ∈ A", "inhabited", "distill phrase"),
       ("distill operation \"double of {n}\" (n : Nat) := n + n", "double", "distill phrase")] do
     let doc ← Reasons.inspect s!"open Distill Distill.English\n{lean}"
     let some d := doc.declarations[0]? | throwError "nothing to say about {lean}"
     let english := d.fullEnglish?.getD ""
-    unless d.title? == some title && english.startsWith s!"{first}\n" do
+    unless d.title? == some title && (english ++ "\n").startsWith s!"{first}\n" do
       throwError "{lean}\n\nis called {d.title?} and said as\n\n{english}"
     if (english.splitOn "attribute").length > 1 then throwError "{english}\n\nhas Lean in it"
     let state ← liftIO <| IO.processCommands (Parser.mkInputContext s!"open Distill Distill.English\n{english}" "words.lean") {}

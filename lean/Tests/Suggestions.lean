@@ -34,4 +34,22 @@ example (A B : Set α) (h : A ⊆ B) (x : α) (hx : x ∈ A) : x ∈ B := by
 example (A B : Set α) (h : A ⊆ B) (x : α) (hx : x ∈ A) : x ∈ B := by
   Banana 5 5.
 
+/-! A noun that nobody knows is an error wherever it is. Lean must not take the sentence for a remark about types. -/
+
+/-- error: 'blorp' is not a kind of object that is known here -/
+#guard_msgs in
+example (n : Nat) (h : 2 < n) : 1 < n := by
+  We have that n is a blorp.
+  Therefore, 1 < n.
+
+/-- error: 'blorp of' is not a kind of object that is known here -/
+#guard_msgs in
+example (A B : Set α) (h : A ⊆ B) (x : α) (hx : x ∈ A) : x ∈ B := by
+  Since A is a blorp of B, x ∈ B.
+
+/-- error: 'blorp' is not a kind of object that is known here -/
+#guard_msgs in
+example (n : Nat) (h : 2 < n) : 1 < n := by
+  Therefore, n is a blorp.
+
 end Distill.Tests.Suggestions

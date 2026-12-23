@@ -79,6 +79,8 @@ structure GoalTrackingState where
   flatCase? : Option (Syntax × Nat × LocalContext) := none
   /-- The facts "if P, then Q" that sentences gave, with the numbers of these sentences, for "otherwise". -/
   conditionals : Array (FVarId × Nat × Syntax) := #[]
+  /-- What a strong induction is on. The sentence after it can give that another name. -/
+  strongObjects : Array FVarId := #[]
   /-- What each induction is on, and what that is in the base cases. -/
   inductionObjects : Array (Name × Array String) := #[]
   /-- Failed steps reported so far, so unfinished blocks do not also warn about them. -/

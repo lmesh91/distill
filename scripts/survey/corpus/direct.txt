@@ -179,3 +179,47 @@ by
   Write 2 * a = 3 * k.
   Hence a = 3 * a - 2 * a = 3 * (a - k).
   Therefore 3 divides a.
+
+claim ∀ a b : ℤ, Odd a → Odd b → Even (a + b)
+needs noun phrase, operations in words
+- The sum of two odd integers is even.
+- The sum of any two odd integers is even.
+
+claim ∀ a : ℤ, Even a → ∀ b : ℤ, Odd b → Even (a * b)
+needs noun phrase, operations in words
+- The product of an even integer and an odd integer is even.
+
+claim ∀ n : ℤ, Even n → Even (n * n)
+needs noun phrase, operations in words
+- The square of an even integer is even.
+- The square of any even integer is even.
+
+step (h : Odd a) (k : Odd b) (h' : Odd (a * a)) ⊢ Odd (a * a) ∧ Odd (b * b)
+leaves nothing
+needs claim
+- a * a is odd, and the same holds for b.
+
+proof (a b : ℤ) (h : Odd a) (k : Odd b) : Odd (a * b)
+needs obtain, adjective, arithmetic
+says
+  The product of two odd integers is odd.
+by
+  Then there exist integers j and k such that a = 2 * j + 1 and b = 2 * k + 1.
+  It follows that a * b = 4 * j * k + 2 * j + 2 * k + 1 = 2 * (2 * j * k + j + k) + 1 is odd.
+
+proof (m n : ℤ) (h : Even m) (k : Even n) : Even (m * n) ∧ Even (m + n)
+needs obtain, operations in words
+says
+  Let m and n be even integers. Then m * n and m + n are even.
+by
+  Write m = 2 * a and n = 2 * b with a, b ∈ ℤ.
+  Then their product is 2 * (2 * a * b), and their sum is 2 * (a + b).
+  Hence both are even.
+
+proof (n : ℤ) : Even (n * n + n)
+needs cases, obtain
+says
+  For every integer n, n * n + n is even.
+by
+  If n is even, then n = 2 * k for some integer k. Then n * n + n = 2 * (2 * k * k + k), which is even.
+  Otherwise, n = 2 * k + 1 for some integer k. Then n * n + n = 2 * (2 * k * k + 3 * k + 1), which is even.

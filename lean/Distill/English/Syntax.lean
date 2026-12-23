@@ -440,6 +440,9 @@ scoped syntax (name := dscBareClaim) (priority := low)
   notFollowedBy(&"Contradiction")
   distill_adverb* distill_prop distill_adverb*
   (distill_reason)? (distill_paren)* (atomic((", ")? (&"since " <|> &"because ")) distill_fact_list)? : distill_subclause
+/-- "Let a be an even integer and b an odd integer": the second part is introduced too. -/
+scoped syntax (name := dscObjects)
+  atomic(variablesParser (&"be ")? (&"an " <|> &"a ")) descriptionParser : distill_subclause
 /-- Something said of the last subject: "…, which is even" and "… and is therefore odd". -/
 scoped syntax (name := dscPredicate)
   atomic((&"which ")? predicateParser) distill_adverb* (distill_reason)? (distill_paren)* : distill_subclause
@@ -680,6 +683,23 @@ private def tryParseLeanTactics (c : ParserContext) (s : ParserState)
     else none
   else none
 
+/-- What comes after `stx`, up to `next`, belongs to it. The slice that it was parsed in ends before that, but
+`calc` and `have` look for the line break there. -/
+private def withTrailing (input : String) (next : String.Pos.Raw) (stx : Syntax) : Syntax :=
+  match stx.getTailInfo with
+  | .original leading pos _ stop => stx.setTailInfo (.original leading pos (Substring.Raw.mk input stop next) stop)
+  | _ => stx
+
+/-- The Lean tactics at `start`, if something else follows on the same line, as in `if h : p then by simp else 0`.
+Also returns where they end. -/
+private def leanTacticsBefore? (c : ParserContext) (s : ParserState) (start : String.Pos.Raw) :
+    Option (Array Syntax × String.Pos.Raw) :=
+  let s1 := Lean.Parser.Tactic.tacticSeq1Indented.fn c { s with pos := start, stxStack := SyntaxStack.empty, errorMsg := none }
+  if s1.hasError || s1.pos ≤ start || s1.stxStack.size != 1 then none
+  else
+    let args := s1.stxStack.back[0].getArgs
+    some ((Array.range args.size).filterMap fun i => if i % 2 == 0 then args[i]? else none, s1.pos)
+
 /-- Parse one or more `.`-terminated Distill English sentences inside `[unitStart, unitEnd]`.
 Returns `some #[dtSentence, ...]` when the entire slice parses as English sentences (with per-sentence
 `dsbError` recovery if at least one sentence period `.` is present and another fails). -/
@@ -755,13 +775,13 @@ private def isOneSentence (units : Array Syntax) (input : String) (next : String
   units.size == 1 && units[0]!.isOfKind ``dtSentence && (String.Pos.Raw.get input next).isLower
 
 /-- Build a `Lean.Parser.Tactic.tacticSeq` node from an array of tactic/proof-step syntax nodes. -/
-private def mkTacticSeqNode (tacs : Array Syntax) : Syntax := Id.run do
+private def mkTacticSeqNode (tacs : Array Syntax) (after : Array Syntax := #[]) : Syntax := Id.run do
   let mut sepArgs : Array Syntax := #[]
   for i in [:tacs.size] do
     if i > 0 then sepArgs := sepArgs.push (Syntax.node .none `null #[])
     sepArgs := sepArgs.push tacs[i]!
   let indented :=
-    Syntax.node .none ``Lean.Parser.Tactic.tacticSeq1Indented #[Syntax.node .none `null sepArgs]
+    Syntax.node .none ``Lean.Parser.Tactic.tacticSeq1Indented #[Syntax.node .none `null (sepArgs ++ after)]
   return Syntax.node .none ``Lean.Parser.Tactic.tacticSeq #[indented]
 
 /-- Recursively frame and dispatch all proof units in `[startPos, c.endPos)` with offside column `baseCol`. -/
@@ -821,11 +841,14 @@ private partial def frameProofUnits (c : ParserContext) (s : ParserState)
     -- 3. Try Lean's pure `tacticSeq1Indented` on the bounded slice `[cur, unitEnd]`
     match tryParseLeanTactics c s cur unitEnd with
     | some leanTacs =>
-      tacs := tacs ++ leanTacs
+      tacs := tacs ++ leanTacs.modify (leanTacs.size - 1) (withTrailing input nextCur)
       cur := nextCur
       if hitInlineStop then break
       continue
     | none => pure ()
+    if inlineMode && tacs.isEmpty && !endsWithSentenceDot (stripTrailingLineComment (String.Pos.Raw.extract input cur unitEnd)) then
+      if let some (leanTacs, stop) := leanTacticsBefore? c s cur then
+        return (leanTacs, stop)
     -- 4. Try Distill's English sentence parser on the bounded slice `[cur, unitEnd]`
     let sentences? := tryParseEnglishSentences c s cur unitEnd
     -- A line that ends with ":" opens a section with the steps that are indented under it.
@@ -920,8 +943,12 @@ def distillProofBlockFn : ParserFn := fun c s =>
               | _, _ => .none
             tacs.push (Syntax.node info ``dtEndOfProofCheck #[])
           else tacs
+        -- After English, an empty separator has the line break that `have` and `calc` look for after a proof.
+        let after : Array Syntax := if !hasEnglish then #[] else
+          let stop := (tacs.back!.getTailPos?).getD finalPos
+          #[.node .none `null #[.atom (.original "".toRawSubstring stop (Substring.Raw.mk c.inputString stop finalPos) stop) ""]]
         let sEnd := sWs.setPos finalPos
-        sEnd.pushSyntax (mkTacticSeqNode tacsFinal)
+        sEnd.pushSyntax (mkTacticSeqNode tacsFinal after)
 
 def distillProofBlock : Parser where
   fn := distillProofBlockFn
@@ -950,8 +977,8 @@ scoped syntax (name := functionPhrase)
   formulaParser (&"for " (&"all " <|> &"every " <|> &"each ") ident)? : distill_function
 scoped syntax (name := dsFunction) distill_function distillPeriod : distill_stmt_line
 /-- "Let ε > 0 be a natural number." -/
-scoped syntax (name := dsLetWithKind)
-  "Let " objectsParser " be " (&"a " <|> &"an ")? descriptionParser distillPeriod : distill_stmt_line
+scoped syntax (name := dsLetWithKind) (priority := low)
+  "Let " objectsParser &"be " (&"a " <|> &"an ")? descriptionParser distillPeriod : distill_stmt_line
 /-- "Let x ∈ A." -/
 scoped syntax (name := dsLet) "Let " objectsParser distillPeriod : distill_stmt_line
 scoped syntax (name := dsSuppose)

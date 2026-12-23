@@ -73,3 +73,8 @@ by
   Let x be arbitrary.
   Since R is reflexive, R x x. Since S is reflexive, S x x.
   So R x x and S x x.
+
+proof (R : α → α → Prop) (hs : Symmetric R) (ht : Transitive R) (a b c : α) (h : R a b) (k : R c b) : R a c
+needs claim
+by
+  Since R c b, symmetry gives R b c. Since R a b and R b c, transitivity gives R a c.

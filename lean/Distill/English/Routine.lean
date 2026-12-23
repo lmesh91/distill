@@ -1,6 +1,7 @@
 import Distill.Core.Connectives
 import Distill.Core.Phrase
 import Distill.English.Methods
+import Distill.English.Polynomial
 
 /-!
 # Routine steps
@@ -178,6 +179,18 @@ private def solved? (x : Expr) (equation : Expr) : MetaM (Option Expr) := do
   let top ← if ← withReducible (isDefEq rest zero) then pure l else mkAppM ``HSub.hSub #[l, rest]
   return some (← mkAppM ``HDiv.hDiv #[top, c])
 
+/-- What `x` has to be in `l = c * x + r`, as a sum of products: `2 * k * k + 2 * k` for `a * a = 2 * x + 1`, where
+`a = 2 * k + 1`. -/
+private def solvedByAlgebra? (x : Expr) (equation : Expr) : MetaM (Option Expr) := do
+  let some (type, l, r) := equation.eq? | return none
+  unless type.isConstOf ``Int || type.isConstOf ``Nat do return none
+  if l.containsFVar x.fvarId! then return none
+  let some product := r.find? fun s => s.isAppOfArity ``HMul.hMul 6 && (s.appArg! == x || s.appFn!.appArg! == x)
+    | return none
+  let c := if product.appArg! == x then product.appFn!.appArg! else product.appArg!
+  if c.containsFVar x.fvarId! then return none
+  polynomialQuotient? type l (r.replaceFVar x (← mkNumeral type 0)) c
+
 /-- The products of two objects that facts name: `c = m * n * a` from `b = m * a` and `c = n * b`. -/
 private def productsOf (type : Expr) (vars : Array Expr) : MetaM (Array Expr) := do
   unless type.isConstOf ``Int || type.isConstOf ``Nat do return #[]
@@ -213,6 +226,10 @@ private def candidates (type : Expr) (body : Expr → MetaM Expr) : MetaM (Array
     let first := (ConnTree.ofVisible ``And (← body x)).leaves[0]!
     let some v ← solved? x first | return none
     return if v.containsFVar x.fvarId! then none else some v
+  let algebra? ← withLocalDeclD `x type fun x => do
+    let first := (ConnTree.ofVisible ``And (← body x)).leaves[0]!
+    let some v ← solvedByAlgebra? x first | return none
+    return if v.containsFVar x.fvarId! then none else some v
   let mut others := #[]
   for d in facts.reverse do
     if ← isProp d.type then others := others ++ (← termsOf type (← instantiateMVars d.type))
@@ -222,7 +239,7 @@ private def candidates (type : Expr) (body : Expr → MetaM Expr) : MetaM (Array
   -- `n ∣ 0`, because `0 = n * 0`, and `n ∣ n`
   if type.isConstOf ``Int || type.isConstOf ``Nat then
     others := others ++ #[← mkNumeral type 0, ← mkNumeral type 1]
-  let all := found ++ equation?.toArray ++ others
+  let all := found ++ equation?.toArray ++ algebra?.toArray ++ others
   return (all.filter (!·.hasExprMVar)).foldl (init := #[]) fun out e => if out.contains e then out else out.push e
 
 /-- A general fact, such as `∀ x y, R x y → R y x`, for the facts that are known. -/
@@ -258,13 +275,17 @@ where
   substitutions (goal : Expr) : MetaM (List String) := do
     let isProperty (e : Expr) := !e.isConstOf ``False && (e.getAppFn.isFVar || e.getAppFn.isConst) &&
       ![``Eq, ``Ne, ``LE.le, ``LT.lt, ``GE.ge, ``GT.gt, ``Dvd.dvd, ``Not, ``And, ``Or, ``Exists].any e.isAppOf
-    unless isProperty goal do return []
+    -- `f n = f (k + 1) + f k` for `n = k + 2` is about a function, and arithmetic does not know what `f n` is.
+    let isAboutValue (x : FVarId) := (goal.find? fun e => e.isApp && e.getAppFn.isFVar && e.containsFVar x).isSome
+    unless isProperty goal || goal.eq?.isSome do return []
+    let general := ((← generalFacts goal).take 3).map (s!" | ({·})")
     let mut found := []
     for d in ← getLCtx do
       if d.isImplementationDetail then continue
       let some (_, a, b) := (← instantiateMVars d.type).consumeMData.eq? | continue
-      if (a.isFVar && goal.containsFVar a.fvarId!) || (b.isFVar && goal.containsFVar b.fvarId!) then
-        found := s!"(subst {d.userName}; first | assumption | rfl)" :: found
+      let isHere (e : Expr) := e.isFVar && goal.containsFVar e.fvarId! && (isProperty goal || isAboutValue e.fvarId!)
+      if isHere a || isHere b then
+        found := s!"(subst {d.userName}; first | assumption | rfl{String.join general})" :: found
     return found
   /-- From `P (n - 2 + 2)` to `P n`, where `omega` shows that the numbers are the same. -/
   sameUpToArithmetic (goal : Expr) : MetaM (List String) := do

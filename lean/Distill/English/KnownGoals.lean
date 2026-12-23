@@ -131,12 +131,28 @@ where
     let some d := (← getLCtx).find? h | return none
     let goal ← whnf (← g.getType)
     unless goal.isAppOfArity ``Exists 2 do return none
+    -- "Then p ∣ n", where `p` is known to be prime, and a prime divisor of `n` is asked for.
+    let facts := (← factParts).reverse
+    let last := (ConnTree.ofVisible ``And (← instantiateMVars d.type)).leaves
+    let rec shown? : ConnTree → MetaM (Option (Expr × String))
+      | .leaf type => do
+        for (known, pf, lean) in facts do
+          if ← withReducible (isDefEq type known) then return some (pf, lean)
+        return none
+      | .node _ l r => do
+        let some (p, lean) ← shown? l | return none
+        let some (q, lean') ← shown? r | return none
+        return some (← mkAppM ``And.intro #[p, q], s!"⟨{lean}, {lean'}⟩")
     let x ← mkFreshExprMVar goal.appFn!.appArg!
-    unless ← withReducible (isDefEq (mkApp goal.appArg! x).headBeta d.type) do return none
+    let tree := ConnTree.ofVisible ``And (mkApp goal.appArg! x).headBeta
+    unless ← tree.leaves.anyM fun leaf => last.anyM fun said => withReducible (isDefEq leaf said) do return none
     let x ← instantiateMVars x
     if x.hasExprMVar then return none
-    g.assign (mkApp4 (mkConst ``Exists.intro goal.getAppFn.constLevels!) goal.appFn!.appArg! goal.appArg! x d.toExpr)
-    return some s!"exact Exists.intro _ {d.userName}"
+    let some (pf, lean) ← shown? (.ofVisible ``And (mkApp goal.appArg! x).headBeta) | return none
+    g.assign (mkApp4 (mkConst ``Exists.intro goal.getAppFn.constLevels!) goal.appFn!.appArg! goal.appArg! x pf)
+    unless tree matches .leaf _ do
+      recordImplicitDetail .detail (say "This is what was to be shown for {x}." [("x", ← (← Formula.of x).phrase)]) "-- found"
+    return some s!"exact Exists.intro _ {lean}"
   known? (g : MVarId) : TacticM (Option String) := do
     if let some h ← fact? g then return some s!"exact {h}"
     if let some lean ← cases? g then return some lean

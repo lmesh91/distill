@@ -6,7 +6,9 @@ import {
 	getParentAndIndex,
 	getStepAtPath,
 	isBlankStep,
+	isOpenAt,
 	leadingWhitespace,
+	lineOfDetail,
 	makeBlockId,
 	sameStepPath,
 	walkAuthoredSteps,
@@ -219,8 +221,8 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 										: []
 								: (leanSection?.opener ?? st.leanLines ?? st.rawLines);
 
-				const emitGen = (nodes: StepNode[], depth: number) => {
-					const detailIndent = `${st.indent}${'  '.repeat(depth)}`;
+				const emitGen = (nodes: StepNode[], depth: number, base = st.indent) => {
+					const detailIndent = `${base}${'  '.repeat(depth)}`;
 					for (const det of nodes) {
 						if (det.origin !== 'generated') continue;
 						const text =
@@ -239,10 +241,13 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 							detailKind: det.kind,
 							hybridLine: stSpan.start
 						});
-						if (det.expanded && det.children.length > 0) emitGen(det.children, depth + 1);
+						if (det.expanded && det.children.length > 0) emitGen(det.children, depth + 1, base);
 					}
 				};
-				const details = view === 'english' && st.expanded ? st.children : [];
+				const details =
+					view === 'english' ? st.children.filter((d) => isOpenAt(st, lineOfDetail(st, d))) : [];
+				const isShownAt = (d: StepNode, line: number, isLast: boolean) =>
+					isLast ? lineOfDetail(st, d) >= line : lineOfDetail(st, d) === line;
 
 				stepLines.forEach((l, li) => {
 					const hLine = Math.min(stSpan.start + li, Math.max(stSpan.start, stSpan.ownEnd - 1));
@@ -255,12 +260,16 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 						stepId: st.id,
 						hybridLine: hLine
 					});
-					// A detail comes below the line that it explains.
+					// A detail comes below the sentence that it explains.
 					const isLast = li === stepLines.length - 1;
-					emitGen(
-						details.filter((d) => (isLast ? (d.afterLine ?? li) >= li : d.afterLine === li)),
-						1
-					);
+					const isSentence = st.language !== 'english' || isLast;
+					const line = st.language === 'english' ? 0 : li;
+					if (isSentence)
+						emitGen(
+							details.filter((d) => isShownAt(d, line, isLast)),
+							1,
+							leadingWhitespace(stepLines[line])
+						);
 				});
 				if (stepLines.length === 0) emitGen(details, 1);
 
@@ -321,9 +330,15 @@ function updateStepInDoc(
 	return next;
 }
 
-export const toggleStepExpanded = (doc: BlockDocument, stepId: string): BlockDocument =>
+/** Fold or unfold the details of one line of a step. */
+export const toggleStepExpanded = (doc: BlockDocument, stepId: string, line = 0): BlockDocument =>
 	updateStepInDoc(doc, stepId, (st) => {
-		st.expanded = !st.expanded;
+		const lines = new Set([line]);
+		for (const c of st.children) if (c.origin === 'generated') lines.add(lineOfDetail(st, c));
+		const open = [...lines].filter((l) => isOpenAt(st, l) !== (l === line));
+		st.expanded = open.length > 0;
+		st.openLines = open.length === lines.size ? undefined : open;
+		st.isToggled = true;
 	});
 
 export const toggleDetailExpanded = (
@@ -333,7 +348,9 @@ export const toggleDetailExpanded = (
 ): BlockDocument =>
 	updateStepInDoc(doc, stepId, (st) => {
 		const det = findStepNode(st.children, detailId);
-		if (det) det.expanded = !det.expanded;
+		if (!det) return;
+		det.expanded = !det.expanded;
+		det.isToggled = true;
 	});
 
 export const setStepExpansionDetails = (

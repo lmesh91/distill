@@ -34,6 +34,8 @@ scoped wording Move.claim
     |This ~ (means|implies|gives|shows|yields) [that]|(In other words|That is),) [,]
    ~ {claim} ~ [{reason}] [[,] (since|because|as !(desired|required|claimed|needed|wanted|well|follows)) {facts}] {notes}"
 scoped wording Move.claim
+  "[(Then|Thus|So|Hence|Also|Now) [,]] [(Because|Since|As) {facts} [,]] {property} (gives|yields|implies|shows) [that] {claim} {notes}"
+scoped wording Move.claim
   "(Substituting|Plugging|Putting) {sources} into {facts} [,]
    [(we ~ (have|get|obtain|conclude|deduce|see|find) [that]|{link})] ~ {claim} {notes}"
 scoped wording (priority := low) Move.claim "{opening} {claim} ~ [{reason}] [[,] (since|because|as !(desired|required|claimed|needed|wanted|well|follows)) {facts}] {notes}"
@@ -104,6 +106,7 @@ scoped wording (priority := high) Move.obtain
 scoped wording (priority := high) Move.obtain "(Choose|Pick|Take|Fix) such (a|an) [element] {object}"
 scoped wording (priority := high) Move.obtain "(Let|Take|Fix) {object} be such an element"
 scoped wording (priority := low) Move.obtain "(Let|Write|Say) {claim}"
+scoped wording (priority := low) Move.obtain "(Let|Write|Say) {claim} (for|with) {described}"
 scoped wording (priority := high) Move.witness "(Take|Choose|Consider) {values}"
 scoped wording (priority := high + 1) Move.define "(Let|Set|Put|Define|Where) {values}"
 scoped wording (priority := high) Move.witness

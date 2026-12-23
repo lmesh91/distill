@@ -52,6 +52,9 @@ Modules in `lean/Distill/English/`:
 | `Values`                               | "Take n = 2" and "Let c = a + b"                                                                                                                                                                                                                     |
 | `Subjects`                             | What "it", "which", "both sides" and "the statement" are                                                                                                                                                                                             |
 | `ForGranted`                           | What a sentence takes for granted, before it is read once more                                                                                                                                                                                       |
+| `Otherwise`                            | "If P, then …. Otherwise, …"                                                                                                                                                                                                                         |
+| `Functions`                            | "Define f : ℤ → ℤ by f(n) = n + 1"                                                                                                                                                                                                                   |
+| `Polynomial`                           | Finds the number that a claim about odd or divisible numbers needs                                                                                                                                                                                   |
 | `Splitting`, `KnownGoals`, `BlockEnds` | Splitting goals, closing those that the facts settle, and the end of a block or case                                                                                                                                                                 |
 | `GoalTracking`, `HypothesisNames`      | What a step knows about the steps before it, and names such as `hxA`                                                                                                                                                                                 |
 | `Recovery`                             | Going on after a mistake                                                                                                                                                                                                                             |
@@ -80,11 +83,20 @@ As a sentence runs, it records the Lean tactics that do the same thing. The Code
 | Counterexample                         | `Take a = 2 and b = 6.` `The integer 3 is a counterexample.` `This fails for n = 2.`                          |
 | The same to both sides                 | `Subtracting 3 from both sides gives x = 2.`                                                                  |
 | The last subject                       | `Then n * n = 2 * k, which is even.` `Since n is not even, it is odd.`                                        |
+| Otherwise                              | `If n = 0, then P n. Otherwise, n ≥ 1.` `If not, x ∈ B.`                                                      |
+| Strong induction                       | `We proceed by strong induction on n. Suppose that P m for every m < n.`                                      |
+| A part of what a definition says       | `Injective: Suppose f a = f b.` `To see that f is surjective, let y ∈ B.`                                     |
+| Define a function                      | `Define f : ℤ → ℤ by f(n) = n + 1.`                                                                           |
+| Objects without a name                 | `The sum of two odd integers is even.`                                                                        |
+| Two objects, or the same again         | `Then their sum is even.` `Hence both are odd.` `The same holds for b.`                                       |
+| A property as the reason               | `Since R a b, symmetry gives R b a.`                                                                          |
 
 ### What a writer leaves out
 
 - **Routine steps** (`English/Routine.lean`): when nothing else proves a claim, Distill unfolds the definitions that it is about, takes apart what the facts say, tries the few objects that they mention, and closes each part with a tactic. The step shows a detail that says "by routine steps", and Code view shows the tactics that were found.
 - **What a sentence takes for granted** (`ForGranted.lean`): "there is an x such that P" and "if P, then Q" are facts, and a writer goes on as if `x` had been chosen or `P` supposed. If a sentence is not understood or does not follow, it is read once more after that, and a detail says what was done. An implication opens a case only if its assumption is one of the cases of a known fact.
+- **Which case it is** (`Otherwise.lean`): "If P, then …. Otherwise, …" splits the goal by `P`. What the first sentence says has to finish its case. If a sentence goes on with an object that only exists under `P`, the rest is about the case `P`, and the other case has to come later.
+- **Terms that only algebra finds** (`Polynomial.lean`): that `a * b` is odd if `a` and `b` are needs a number, which is found by dividing a sum of products. Lean's tactics then show that it is right.
 - **How far an assumption goes** (`underAssumption` in `Sentences.lean`): in "If P, then Q, so R", `R` can be said under `P`. The step is then the claim "if P, then R" with its proof.
 - **The end of a proof**: that a counterexample is one, that the cases add up, or that the last claim says the goal in other words, is done at the end if it is routine, and only after a claim. It is a detail of the last step.
 - **The same in other words**: "Suppose a and b are odd" can stand for "neither is even", if each follows from the other in a routine step.
