@@ -673,15 +673,13 @@ private def tryDirectMatch (factExprs : Array Expr) (reason : ResolvedReason) (g
     if let some (_, a, b) := target.eq? then
       if ← withReducible (isDefEq a b) then g.assign (← mkEqRefl a); return true
     if factExprs.size >= 2 then
-      for i in [:factExprs.size] do
-        for j in [:factExprs.size] do
-          if i != j then
-            let s ← saveState
-            try
-              let conj ← mkAppM ``And.intro #[factExprs[i]!, factExprs[j]!]
-              if ← isDefEq (← inferType conj) target then g.assign conj; return true
-            catch _ => pure ()
-            restoreState s
+      -- "P and Q" from a fact for each part.
+      if let some (p, q) := (← whnf target).and? then
+        let factFor? (part : Expr) : TacticM (Option Expr) := factExprs.findM? fun fe => do isDefEq (← inferType fe) part
+        if let some hp ← factFor? p then
+          if let some hq ← factFor? q then
+            g.assign (mkApp4 (mkConst ``And.intro) p q hp hq)
+            return true
       for f1 in factExprs do
         let f1Ty ← whnf (← inferType f1)
         if f1Ty.isForall then
