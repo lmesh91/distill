@@ -298,10 +298,14 @@ where
     for part in s.topDown do if part.isIdent then names := names.push part.getId
     return names
 
-/-- The type in `x ∈ ℤ`. -/
+/-- The type in `x ∈ ℤ`. A set `s` is not one, also if a library lets Lean turn it into a type. -/
 def typeOfMember? (relation : Syntax) : TermElabM (Option Term) := do
   let `($_ ∈ $s) := relation | return none
-  match ← attempt (Term.elabType s) with
+  let type := do
+    let e ← Term.elabTerm s none
+    unless (← whnf (← inferType e)).isSort do throwError "not a type"
+    return e
+  match ← attempt type with
   | .ok _ => return some s
   | .error _ => return none
 

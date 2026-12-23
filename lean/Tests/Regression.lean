@@ -2237,7 +2237,7 @@ set_option Elab.async false in
   let (ni6f1Insp, ni6f1Msgs, _) ← elabAndInspect ni6f1Src "ni6_f1.lean"
   if ni6f1Msgs.hasErrors then throwError "ni6_by_omega failed"
   let ni6f1St := (ni6f1Insp.declarations[0]!).steps[0]!
-  if ni6f1St.englishSource? != some "Therefore, n + 1 > n by arithmetic." then
+  if ni6f1St.englishSource? != some "By arithmetic, n + 1 > n." then
     throwError s!"exact (by omega) is arithmetic, got kind={ni6f1St.kind}, ui='{spanTxt ni6f1St.text}'"
 
   -- `have hC := by have hB := ...; exact ...; exact hC` keeps trailing `Therefore, x ∈ C.` after `Observe that`
@@ -2408,7 +2408,7 @@ set_option Elab.async false in
   let s1f2Split := s1f2Step.children[0]!
   if s1f2Step.children.map (·.kind) != #[.goal, .close] || s1f2Split.folded ||
       s1f2Split.children.toList.map (·.englishSource?.getD "") !=
-        ["Since P ∨ Q, we consider two cases.", "Case P holds.", "Case Q holds."] ||
+        ["Since P or Q, we consider two cases.", "Case P holds.", "Case Q holds."] ||
       s1f2Split.children.any (·.children.any (·.kind == .opaque)) then
     throwError s!"Or.elim inside And.intro is not explained: {s1f2Split.children.map (·.englishSource?)}"
   let s1f2Rec := (s1f2Insp.declarations[2]!).steps[0]!

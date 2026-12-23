@@ -18,8 +18,10 @@ distill noun "statement" := Prop
 distill noun Nat "natural number"
 distill noun Int "integer"
 distill noun Rat "rational number"
-distill noun "function[ from {α} to {β}]" (α : Type u) (β : Type v) := α → β
+-- Before "function", which these are too.
 distill noun "relation[ on {α}]" (α : Type u) := α → α → Prop
+distill noun "predicate[ on {α}]" (α : Type u) := α → Prop
+distill noun "function[ from {α} to {β}]" (α : Type u) (β : Type v) := α → β
 distill noun List "list[ of {1}]"
 distill noun "type" := Type
 distill noun "element of {α}" (α : Type u) := α

@@ -5,7 +5,7 @@ import DistillMathlib
 open Distill.English
 
 /-- info: distill theorem ub mono
-  Let inst be a partial order.
+  Let α be a partially ordered set.
   Let A and B be sets.
   Let b : α.
   Suppose that A ⊆ B and b ∈ upperBounds B.
@@ -23,9 +23,8 @@ theorem ub_mono {α : Type*} [PartialOrder α] {A B : Set α} {b : α} (h : A �
   exact hb (h hx)
 
 /-- info: distill theorem ker mul
-  Let inst : Group G.
-  Let inst' : Group H.
-  Let f : G →* H.
+  Let G and H be groups.
+  Let f be a homomorphism from G to H.
   Let x and y : G.
   Suppose that x ∈ f.ker and y ∈ f.ker.
   Then x * y ∈ f.ker.
@@ -38,7 +37,7 @@ theorem ker_mul {G H : Type*} [Group G] [Group H] (f : G →* H) {x y : G} (hx :
   exact mul_mem hx hy
 
 /-- info: distill theorem center comm
-  Let inst : Group G.
+  Let G be a group.
   Let z and g : G.
   Suppose that z ∈ Subgroup.center G.
   Then g * z = z * g.
@@ -51,8 +50,8 @@ theorem center_comm {G : Type*} [Group G] {z g : G} (hz : z ∈ Subgroup.center 
   exact Subgroup.mem_center_iff.mp hz g
 
 /-- info: distill theorem lim sum
+  Let a and b be functions from ℕ to ℝ.
   Let L and M be real numbers.
-  Let a and b : ℕ → ℝ.
   Suppose that Filter.Tendsto a Filter.atTop (nhds L) and Filter.Tendsto b Filter.atTop (nhds M).
   Then Filter.Tendsto (fun n => a n + b n) Filter.atTop (nhds (L + M)).
 proof
@@ -65,12 +64,12 @@ theorem lim_sum {a b : ℕ → ℝ} {L M : ℝ} (h : Filter.Tendsto a Filter.atT
   exact h.add k
 
 /-- info: distill theorem deriv cont
+  Let f be a function from ℝ to ℝ.
   Let x be a real number.
-  Let f : ℝ → ℝ.
   Suppose that DifferentiableAt ℝ f x.
-  Then ContinuousAt f x.
+  Then f is continuous at x.
 proof
-  By DifferentiableAt.continuousAt, since DifferentiableAt ℝ f x, ContinuousAt f x. -/
+  By DifferentiableAt.continuousAt, since DifferentiableAt ℝ f x, f is continuous at x. -/
 #guard_msgs (info, drop warning) in
 explain in
 theorem deriv_cont {f : ℝ → ℝ} {x : ℝ} (h : DifferentiableAt ℝ f x) : ContinuousAt f x := by

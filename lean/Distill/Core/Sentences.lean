@@ -169,7 +169,8 @@ where
     if e.isAppOfArity ``Not 1 && e.appArg!.isAppOfArity ``Membership.mem 5 then
       let member := e.appArg!
       return mathPhrase s!"{← ppExprClean member.appArg!} ∉ {← ppExprClean member.appFn!.appArg!}"
-    return mathPhrase (← ppExprClean e)
+    -- With the types that Lean needs, since `2 / 3 < 1` is about natural numbers.
+    return mathPhrase (← if ← isProp e then ppClaim e else ppExprClean e)
   /-- A proposition without connectives. -/
   simple (e : Expr) : MetaM Phrase := do
     let e := e.consumeMData

@@ -39,6 +39,7 @@ attribute [distill_name associated] Associated
 
 attribute [distill_name subring] Subring
 attribute [distill_name ideal] Ideal
+distill noun Ideal "ideal of {1}"
 attribute [distill_name generated ideal] Ideal.span
 attribute [distill_name prime ideal] Ideal.IsPrime
 attribute [distill_name maximal ideal] Ideal.IsMaximal
@@ -47,8 +48,8 @@ attribute [distill_name radical] Ideal.radical
 
 /-! ## Homomorphisms and polynomials -/
 
-attribute [distill_name ring homomorphism] RingHom
-attribute [distill_name ring isomorphism] RingEquiv
+distill noun RingHom "ring homomorphism from {1} to {2}"
+distill noun RingEquiv "ring isomorphism from {1} to {2}"
 attribute [distill_name kernel] RingHom.ker
 attribute [distill_name polynomial] Polynomial
 attribute [distill_name degree] Polynomial.natDegree

@@ -16,7 +16,7 @@ right for both.
 
 /-! ## Spaces and subspaces -/
 
-attribute [distill_name module] Module
+distill noun Module "module over {1}"
 attribute [distill_name subspace, distill_name submodule] Submodule
 attribute [distill_name span] Submodule.span
 attribute [distill_name linearly independent, distill_name linear independence] LinearIndependent

@@ -174,7 +174,8 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
       let mut listed := []
       for h in hyps do
         let said ← h.asClaim
-        if said.hasWords then
+        -- "f is injective and g is injective" is as clear as a list of formulas.
+        if said.hasWords && !h.isListed then
           unless listed.isEmpty do sentences := sentences.push (suppose listed)
           listed := []
           sentences := sentences.push (suppose [said])

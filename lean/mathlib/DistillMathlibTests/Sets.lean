@@ -56,7 +56,7 @@ theorem subset_of_both {α : Type*} {A B C : Set α} (h : A ⊆ B) (k : A ⊆ C)
   Then A ∪ B ⊆ C.
 proof
   Let x ∈ A ∪ B.
-  Since x ∈ A ∨ x ∈ B, we consider two cases.
+  Since x ∈ A or x ∈ B, we consider two cases.
   Case x ∈ A holds.
     Since A ⊆ C and x ∈ A, x ∈ C by the definition of subset.
   Case x ∈ B holds.
@@ -96,17 +96,17 @@ theorem union_subset_comm {α : Type*} (A B : Set α) : A ∪ B ⊆ B ∪ A := b
   rw [Set.union_comm]
 
 /-- info: distill theorem comp inj
-  Let g : β → γ.
-  Let f : α → β.
-  Suppose that Function.Injective g and Function.Injective f.
-  Then Function.Injective (g ∘ f).
+  Let g be a function from β to γ.
+  Let f be a function from α to β.
+  Suppose that g is injective and f is injective.
+  Then g ∘ f is injective.
 proof
   Let x.
   Let y.
   Suppose that (g ∘ f) x = (g ∘ f) y.
   We show that x = y.
-    Because Function.Injective g and (g ∘ f) x = (g ∘ f) y, we have that f x = f y by the definition of injective.
-    Since Function.Injective f and f x = f y, x = y by the definition of injective. -/
+    Because g is injective and (g ∘ f) x = (g ∘ f) y, we have that f x = f y by the definition of injective.
+    Since f is injective and f x = f y, x = y by the definition of injective. -/
 #guard_msgs (info, drop warning) in
 explain in
 theorem comp_inj {α β γ : Type*} {g : β → γ} {f : α → β} (hg : Function.Injective g)
@@ -115,17 +115,17 @@ theorem comp_inj {α β γ : Type*} {g : β → γ} {f : α → β} (hg : Functi
   exact hf (hg h)
 
 /-- info: distill theorem comp surj
-  Let g : β → γ.
-  Let f : α → β.
-  Suppose that Function.Surjective g and Function.Surjective f.
-  Then Function.Surjective (g ∘ f).
+  Let g be a function from β to γ.
+  Let f be a function from α to β.
+  Suppose that g is surjective and f is surjective.
+  Then g ∘ f is surjective.
 proof
   Let z.
-  This step is proved in Lean (by obtain); no English explanation is available. Goal before: ∃ a, (g ∘ f) a = z. Goal after: ∃ a, (g ∘ f) a = z.
-  This step is proved in Lean (by obtain); no English explanation is available. Goal before: ∃ a, (g ∘ f) a = z. Goal after: ∃ a, (g ∘ f) a = z.
-  We show that ∃ a, (g ∘ f) a = z.
+  This step is proved in Lean (by obtain); no English explanation is available. Goal before: there exists a such that (g ∘ f) a = z. Goal after: ∃ a, (g ∘ f) a = z.
+  This step is proved in Lean (by obtain); no English explanation is available. Goal before: there exists a such that (g ∘ f) a = z. Goal after: ∃ a, (g ∘ f) a = z.
+  We show that there exists a such that (g ∘ f) a = z.
     Because g y = z and f x = y, we have that (g ∘ f) x = z by simplification.
-    Since (g ∘ f) x = z, ∃ a, (g ∘ f) a = z. -/
+    Since (g ∘ f) x = z, there exists a such that (g ∘ f) a = z. -/
 #guard_msgs (info, drop warning) in
 explain (partial) in
 theorem comp_surj {α β γ : Type*} {g : β → γ} {f : α → β} (hg : Function.Surjective g)
@@ -136,18 +136,18 @@ theorem comp_surj {α β γ : Type*} {g : β → γ} {f : α → β} (hg : Funct
   exact ⟨x, by simp [hx, hy]⟩
 
 /-- info: distill theorem image preserves subset
+  Let f be a function from α to β.
   Let A and B be sets.
-  Let f : α → β.
   Suppose that A ⊆ B.
   Then f '' A ⊆ f '' B.
 proof
   This step is proved in Lean (by rintro); no English explanation is available. Goal before: f '' A ⊆ f '' B. Goal after: f x ∈ f '' B.
   We show that f x ∈ f '' B.
-    We show that x ∈ B ∧ f x = f x.
+    We show that x ∈ B and f x = f x.
       Because A ⊆ B and x ∈ A, we have that x ∈ B by the definition of subset.
       We have that f x = f x.
-      Since x ∈ B and f x = f x, x ∈ B ∧ f x = f x.
-    Since x ∈ B ∧ f x = f x, f x ∈ f '' B by the definition of image. -/
+      Therefore, x ∈ B and f x = f x.
+    Since x ∈ B and f x = f x, f x ∈ f '' B by the definition of image. -/
 #guard_msgs (info, drop warning) in
 explain (partial) in
 theorem image_preserves_subset {α β : Type*} {f : α → β} {A B : Set α} (h : A ⊆ B) : f '' A ⊆ f '' B := by
@@ -159,12 +159,12 @@ English, extensionality for sets means both inclusions. -/
 
 /-- info: distill theorem ext sets
   Let s and t be sets.
-  Suppose that ∀ (x : α), x ∈ s ↔ x ∈ t.
+  Suppose that for every x, x ∈ s if and only if x ∈ t.
   Then s = t.
 proof
-  By extensionality, it suffices to show that ∀ (x : α), x ∈ s ↔ x ∈ t.
+  By extensionality, it suffices to show that for every y, y ∈ s if and only if y ∈ t.
   Let y.
-  Since ∀ (x : α), x ∈ s ↔ x ∈ t, y ∈ s ↔ y ∈ t. -/
+  Since for every x, x ∈ s if and only if x ∈ t, y ∈ s if and only if y ∈ t. -/
 #guard_msgs (info, drop warning) in
 explain (one_way) in
 theorem ext_sets {α} (s t : Set α) (h : ∀ x, x ∈ s ↔ x ∈ t) : s = t := by
@@ -174,25 +174,25 @@ theorem ext_sets {α} (s t : Set α) (h : ∀ x, x ∈ s ↔ x ∈ t) : s = t :=
 /-! An argument that is a proof of several steps is explained step by step. -/
 
 /-- info: distill theorem every and self
-  Let p and q : ℕ → Prop.
-  Suppose that ∀ (n : ℕ), p n ↔ q n.
-  Then (∀ (n : ℕ), p n ↔ q n) ∧ ∀ (n : ℕ), p n ↔ q n.
+  Let p and q be predicates on ℕ.
+  Suppose that for every n, p n if and only if q n.
+  Then (∀ n, p n ↔ q n) ∧ ∀ n, p n ↔ q n.
 proof
-  We show that (∀ (n : ℕ), p n ↔ q n) ∧ ∀ (n : ℕ), p n ↔ q n.
-    We show that ∀ (n : ℕ), p n ↔ q n.
+  We show that (∀ n, p n ↔ q n) ∧ ∀ n, p n ↔ q n.
+    We show that for every n, p n if and only if q n.
       Let n.
       We show both directions.
-      First, we show that p n → q n.
+      First, we show that if p n then q n.
         Suppose that p n.
         We show that q n.
-          Because ∀ (n : ℕ), p n ↔ q n, we have that p n ↔ q n.
+          Because for every y, p y if and only if q y, we have that p n if and only if q n.
           Since p n and p n ↔ q n, q n.
-      Next, we show that q n → p n.
+      Next, we show that if q n then p n.
         Suppose that q n.
         We show that p n.
-          Because ∀ (n : ℕ), p n ↔ q n, we have that p n ↔ q n.
+          Because for every y, p y if and only if q y, we have that p n if and only if q n.
           Since q n and p n ↔ q n, p n.
-    Since ∀ (n : ℕ), p n ↔ q n, (∀ (n : ℕ), p n ↔ q n) ∧ ∀ (n : ℕ), p n ↔ q n. -/
+    Since for every n, p n if and only if q n, (∀ n, p n ↔ q n) ∧ ∀ n, p n ↔ q n. -/
 #guard_msgs (info, drop warning) in
 explain (one_way) in
 theorem every_and_self {p q : ℕ → Prop} (h : ∀ n, p n ↔ q n) :

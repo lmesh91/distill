@@ -16,7 +16,7 @@ import Mathlib.Topology.UrysohnsLemma
 
 /-! ## Topological spaces -/
 
-attribute [distill_name topology] TopologicalSpace
+attribute [distill_name topological space, distill_name topology] TopologicalSpace
 attribute [distill_name open, distill_name open set] IsOpen
 attribute [distill_name closed, distill_name closed set] IsClosed
 attribute [distill_name neighborhood filter] nhds
@@ -27,7 +27,7 @@ attribute [distill_name dense] Dense
 attribute [distill_name continuous, distill_name continuity] Continuous
 attribute [distill_name continuity at a point, distill_name continuous at a point] ContinuousAt
 attribute [distill_name continuity on a set, distill_name continuous on a set] ContinuousOn
-attribute [distill_name homeomorphism] Homeomorph
+distill noun Homeomorph "homeomorphism from {1} to {2}"
 attribute [distill_name Hausdorff, distill_name Hausdorff space] T2Space
 attribute [distill_name compact] IsCompact
 attribute [distill_name compact space] CompactSpace
@@ -38,7 +38,7 @@ attribute [distill_name path connected space] PathConnectedSpace
 
 /-! ## Metric spaces -/
 
-attribute [distill_name metric] MetricSpace
+attribute [distill_name metric space] MetricSpace
 attribute [distill_name distance, distill_latex "d(#1, #2)"] dist
 attribute [distill_name open ball, distill_name ball, distill_latex "B(#1, #2)"] Metric.ball
 attribute [distill_name closed ball, distill_latex "\\overline{B}(#1, #2)"] Metric.closedBall
