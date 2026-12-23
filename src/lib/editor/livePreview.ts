@@ -30,7 +30,7 @@ import {
 	type DeclBlock,
 	type ProjectedView
 } from '../document/types.ts';
-import { codeDefinition } from '../document/serialize.ts';
+import { codeDefinition, writtenTitle } from '../document/serialize.ts';
 
 /**
  * Obsidian-style Live Preview extension for Distill's English Document editor:
@@ -740,8 +740,10 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 	return builder.finish();
 }
 
-function readableDeclTitle(decl: { declName?: string; title?: string }): string {
-	if (decl.title && decl.title.trim().length > 0) return decl.title.trim();
+function readableDeclTitle(decl: DeclBlock): string {
+	const written = decl.headerLanguage === 'english' ? writtenTitle(decl.rawHeaderLines) : '';
+	const title = written || decl.title?.trim();
+	if (title) return title;
 	if (decl.declName && decl.declName !== '_example') {
 		const shortName = decl.declName.split('.').pop() ?? decl.declName;
 		return shortName.split('_').join(' ');

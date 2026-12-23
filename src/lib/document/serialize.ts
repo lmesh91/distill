@@ -105,6 +105,7 @@ const DECL_START_WORDS = new Set([
 	'lemma',
 	'example',
 	'def',
+	'phrase',
 	'inductive',
 	'structure',
 	'axiom',
@@ -145,6 +146,13 @@ export function codeDefinition(header: string[]): { binders: string } | null {
 		/^(?:distill )?(?:inductive|structure)\b/.test(lines[0] ?? '') ||
 		lines.some((l) => l.includes(':=') || l.startsWith('|'));
 	return isCode ? { binders: /\s([([{:].*)$/.exec(lines[0])?.[1] ?? '' } : null;
+}
+
+/** The title in an English header: "upper bound" in `distill def upper bound`. */
+export function writtenTitle(header: string[]): string {
+	const title = /^\s*distill\s+\S+\s+(.*)$/.exec(header[0] ?? '')?.[1] ?? '';
+	const binders = codeDefinition(header)?.binders ?? '';
+	return title.slice(0, title.length - binders.length).trim();
 }
 
 function isLeanCommandLine(line: string): boolean {

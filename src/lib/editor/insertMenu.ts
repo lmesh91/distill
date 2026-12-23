@@ -23,6 +23,7 @@ interface Template {
 	text: string;
 }
 
+const DEFINED = 'distill def <title>\n  Let <objects>.\n';
 const PROVED = '\n  <statement>\nproof\n  <proof>';
 
 export const TEMPLATES: Template[] = [
@@ -30,8 +31,28 @@ export const TEMPLATES: Template[] = [
 	{ words: ['lemma'], label: 'Lemma', text: `distill lemma <title>${PROVED}` },
 	{
 		words: ['definition', 'def'],
-		label: 'Definition',
-		text: 'distill def <title>\n  Let <objects>.\n  We say that <new property> if <meaning>.'
+		label: 'Definition of a property',
+		text: `${DEFINED}  We say that <new property> if <meaning>.`
+	},
+	{
+		words: ['noun'],
+		label: 'Definition of a kind of object',
+		text: `${DEFINED}  A <new kind> is a <known kind> <name> such that <meaning>.`
+	},
+	{
+		words: ['operation'],
+		label: 'Definition of an object',
+		text: `${DEFINED}  We define the <new object> to be <value>.`
+	},
+	{
+		words: ['function'],
+		label: 'Definition of a function',
+		text: 'distill def <title>\n  We define a function <name> from <domain> to <codomain> by <equations>.'
+	},
+	{
+		words: ['phrase'],
+		label: 'New words for a property',
+		text: 'distill phrase\n  Let <objects>.\n  We say that <new property> if <meaning>.'
 	},
 	{ words: ['example'], label: 'Example', text: `distill example${PROVED}` }
 ];

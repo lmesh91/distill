@@ -420,7 +420,10 @@ def run_insert_menu(page):
     line = len(EMPTY.split("\n")) - 1
     put_cursor(page, "document", line)
     page.keyboard.press("Tab")
-    assert menu.get_by_role("option").all_inner_texts() == ["Theorem", "Lemma", "Definition", "Example"]
+    assert menu.get_by_role("option").all_inner_texts() == [
+        "Theorem", "Lemma", "Definition of a property", "Definition of a kind of object", "Definition of an object",
+        "Definition of a function", "New words for a property", "Example",
+    ]
     page.keyboard.press("Escape")
     assert menu.count() == 0 and source_of(page) == EMPTY, "Escape must close the menu and change nothing"
     page.keyboard.press("Tab")
@@ -480,6 +483,54 @@ def run_hover_words(page):
         assert "Even" in card.inner_text()
 
 
+DEFINITIONS = HEAD + """@[distill_name even number, distill_adjective "even"]
+def even_number (n : Int) : Prop := ∃ k, n = 2 * k
+
+@[distill_operation "square of {n}"]
+def square (n : Int) : Int := n * n
+
+@[distill_name factorial]
+def fact : Nat → Nat
+  | 0 => 1
+  | n + 1 => (n + 1) * fact n
+
+@[distill_name upper bound, distill_noun "upper bound of {S}"]
+def upper_bound (S : Set Nat) (m : Nat) : Prop := ∀ x, x ∈ S → x ≤ m
+
+@[distill_name doubling]
+def double (n : Nat) : Nat := n + n
+
+def Small (n : Nat) : Prop := n ≤ 10
+
+distill phrase "{a} and {b} are equally even" (a b : Nat) := 2 ∣ a + b
+
+distill adjective "inhabited" (A : Set α) := ∃ x, x ∈ A
+"""
+
+
+def run_definitions(page):
+    """Every form of definition reads as sentences, and stays so while it is edited."""
+    page.evaluate("(code) => window.__distill.loadSource(code)", DEFINITIONS)
+    page.get_by_role("button", name="Document", exact=True).click()
+    wait_answer(page)
+    lines = editor_state(page, "document")["lines"]
+    assert page.locator(".cm-distill-callout-badge-def").count() == 8, "\n".join(lines)
+    ends = [i for i, line in enumerate(lines) if line.startswith("  We ")]
+    assert len(ends) == 8, "\n".join(lines)
+    for i in ends:
+        put_cursor(page, "document", i)
+        for key in ["Backspace", "."]:
+            page.keyboard.press(key)
+            wait_answer(page)
+            shown = editor_state(page, "document")["lines"]
+            want = [*lines[:i], lines[i][:-1] if key == "Backspace" else lines[i], *lines[i + 1 :]]
+            assert shown == want, "\n".join(difflib.ndiff(want, shown))
+    assert not re.search(r":=|@\[|=>", "\n".join(lines)), "\n".join(lines)
+    page.wait_for_function("() => window.__distill.getToolbarStatus() === 'Verified'", timeout=15000)
+    source = source_of(page)
+    assert not re.search(r"^def |@\[", source, re.M), f"not all definitions became English:\n{source}"
+
+
 def run_tests(only: str):
     relay = subprocess.Popen(
         ["node", "--experimental-strip-types", "relay/server.ts"],
@@ -502,6 +553,7 @@ def run_tests(only: str):
             jobs += [(n, lambda v=v, ls=ls: run_empty(page, v, ls)) for n, v, ls in EMPTY_CASES]
             jobs.append(("indentation", lambda: run_indentation(page)))
             jobs.append(("insert menu", lambda: run_insert_menu(page)))
+            jobs.append(("definitions", lambda: run_definitions(page)))
             jobs.append(("hover words", lambda: run_hover_words(page)))
             for name, job in jobs:
                 if only not in name:

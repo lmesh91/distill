@@ -18,13 +18,26 @@ const words = (state: EditorState) => insertionAt(state)?.templates.map((t) => t
 
 test('Templates are offered on empty lines outside of proofs, and for their own word', () => {
 	const all = TEMPLATES.map((t) => t.words[0]);
-	assert.deepEqual(all, ['theorem', 'lemma', 'definition', 'example']);
+	assert.deepEqual(all, [
+		'theorem',
+		'lemma',
+		'definition',
+		'noun',
+		'operation',
+		'function',
+		'phrase',
+		'example'
+	]);
 	assert.deepEqual(words(stateAt('', 1)), all);
 	assert.deepEqual(words(stateAt('open Distill\n', 2, { kind: 'preamble' })), all);
 	assert.equal(words(stateAt('proof\n', 2, { kind: 'step_english' })), undefined);
 	assert.equal(words(stateAt('some text', 1)), undefined);
 	assert.deepEqual(words(stateAt('Lemma', 1)), ['lemma']);
 	assert.deepEqual(words(stateAt('def', 1)), ['definition']);
+});
+
+test('Every template has a placeholder to start with', () => {
+	for (const { text } of TEMPLATES) assert.ok(nextPlaceholder(text), text);
 });
 
 test('Placeholders are found one after the other, and formulas are not placeholders', () => {
