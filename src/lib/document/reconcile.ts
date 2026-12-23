@@ -215,12 +215,15 @@ export function reconcileInspection(
 
 	const declStartLine = (d: InteractiveDecl) =>
 		Math.min(d.span.startLine, d.headerSpan?.startLine ?? d.span.startLine);
-	const sortedDecls = [...decls].sort((a, b) => declStartLine(a) - declStartLine(b));
-	const declStarts = sortedDecls.map((d) => {
-		let s = Math.max(0, Math.min(declStartLine(d), hybridLines.length));
-		while (s > 0 && (hybridLines[s - 1] ?? '').trim().startsWith('@[')) s--;
-		return s;
-	});
+	// Lean counts attributes and the docstring as part of a declaration. Some declarations are made by
+	// another one (`@[to_additive]`) and have its lines: those lines are shown once.
+	const sortedDecls: InteractiveDecl[] = [];
+	for (const d of [...decls].sort((a, b) => declStartLine(a) - declStartLine(b))) {
+		const last = sortedDecls.at(-1);
+		if (!last || declStartLine(last) < declStartLine(d)) sortedDecls.push(d);
+		else if (!last.steps?.length && d.steps?.length) sortedDecls[sortedDecls.length - 1] = d;
+	}
+	const declStarts = sortedDecls.map((d) => Math.min(declStartLine(d), hybridLines.length));
 
 	const blocks: DocBlock[] = [];
 	if ((declStarts[0] ?? hybridLines.length) > 0)

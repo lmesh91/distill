@@ -1101,3 +1101,73 @@ test('editing one branch of a Lean-authored split from English view leaves sibli
 	assert.equal(getStepAtPath(decl.steps, [2, 0])!.language, 'lean');
 	assert.deepEqual(getStepAtPath(decl.steps, [2, 0])!.rawLines, ['  · exact Or.inr h']);
 });
+
+const checked = {
+	status: 'verified',
+	statementVerified: true,
+	proofVerified: true,
+	hasSorry: false,
+	hasGaps: false,
+	skippedPasses: []
+};
+const lineSpan = (startLine: number, endLine = startLine) => ({
+	startLine,
+	startChar: 0,
+	endLine,
+	endChar: 200
+});
+
+test('Declarations on neighbouring lines are shown once, and edited one at a time', () => {
+	const lines = [
+		'import Distill',
+		'@[distill_adjective "even"] def Even (n : ℤ) : Prop := ∃ k, n = 2 * k',
+		'@[distill_phrase "{1} and {2} are disjoint"] def Disjoint (A B : Set α) : Prop := A ∩ B = ∅',
+		'@[simp]',
+		'theorem even_iff (n : ℤ) : Even n ↔ ∃ k, n = 2 * k := Iff.rfl'
+	];
+	const decl = (declName: string, role: string, span: ReturnType<typeof lineSpan>) => ({
+		id: `decl:${declName}`,
+		declName,
+		role,
+		span,
+		headerSpan: span,
+		isTermProof: true,
+		verification: checked,
+		steps: []
+	});
+	const doc = reconcileInspection(
+		createUnstructuredDocument(lines.join('\n')),
+		{
+			schemaVersion: 2,
+			semanticTokens: [],
+			lines: [],
+			declarations: [
+				decl('Even', 'definition', lineSpan(1)),
+				decl('Disjoint', 'definition', lineSpan(2)),
+				decl('even_iff', 'theorem', lineSpan(3, 4)),
+				// `@[to_additive]` and the like: another declaration made by the same lines.
+				decl('even_iff_made', 'theorem', lineSpan(3, 4))
+			]
+		} as any,
+		[]
+	);
+	assert.equal(serializeBlocks(doc), lines.join('\n'));
+	const code = projectView(doc, 'lean');
+	assert.deepEqual(code.lines, lines);
+	assert.deepEqual(
+		getDeclBlocks(doc).map((d) => d.declName),
+		['Even', 'Disjoint', 'even_iff']
+	);
+	for (const line of [1, 2, 3]) {
+		const edited = lines.with(line, `${lines[line]} -- edited`);
+		const op = mapViewChangeToOp(doc, 'lean', code, {
+			fromLine: line,
+			toLineExclusive: line + 1,
+			replacementLines: [edited[line]],
+			fullText: edited.join('\n'),
+			oldLineCount: lines.length
+		});
+		assert.ok(op, `an edit of line ${line} is understood`);
+		assert.equal(serializeBlocks(applyBlockOp(doc, op)), edited.join('\n'));
+	}
+});
