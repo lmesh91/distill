@@ -135,6 +135,12 @@ def readsAs (source : String) (e : Expr) (type? : Option Expr := some (mkSort .z
     -- Two ways to the same instance are the same, but nobody reads a definition as what it unfolds to.
     return !read.hasMVar && (← withReducibleAndInstances (isDefEq read e))
 
+/-- `⟨2, h⟩ : Fin 3` is the number 2. -/
+private def finLiteral? (e : Expr) : MetaM (Option Expr) := do
+  let (``Fin.mk, #[size, value, _]) := e.getAppFnArgs | return none
+  let (some _, some n) := (size.nat?, value.nat? <|> value.rawNatLit?) | return none
+  try some <$> mkNumeral (mkApp (mkConst ``Fin) size) n catch _ => return none
+
 /-- Pretty-print an `Expr` without universe, explicit-arg, or hygienic `✝` noise. -/
 def ppExprClean (e : Expr) : MetaM String := do
   let e ← instantiateMVars e
@@ -148,6 +154,7 @@ def ppExprClean (e : Expr) : MetaM String := do
         let e ← Meta.transform e (pre := fun sub => do
           if sub.isApp && sub.getAppFn.isLambda then return .visit sub.headBeta
           if let some part := partOfPair? (← getEnv) sub then return .visit part
+          if let some value ← finLiteral? sub then return .done value
           if sub.isBinding && sub.bindingName!.hasMacroScopes then
             return .continue (withReadableBinder sub)
           if sub.isAppOfArity ``List.Mem 3 then

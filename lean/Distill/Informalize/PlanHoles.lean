@@ -92,6 +92,9 @@ private def joinReduce (goal : Formula) (facts : Array Formula) (reason : Reason
     else some (#[.reduce goal' { reason' with theorems } (facts ++ facts'.filter fun f => !facts.any f.same)], rest.extract 1)
   | _ => some (#[.reduce goal reason facts], rest)
 
+/-- `congr` uses congruence lemmas that Lean makes up on the spot, which are functions without a name. -/
+private def isMadeUpLemma (proof : Expr) : Bool := proof.isLambda && !proof.hasFVar && !proof.hasMVar
+
 private partial def planHole (input : HoleInput) (goal proof : Expr) : MetaM (Option HolePlan) := do
   let proof := proof.consumeMData
   if let some (type, value, body) := named? proof then
@@ -104,7 +107,7 @@ private partial def planHole (input : HoleInput) (goal proof : Expr) : MetaM (Op
       let some rest ← planHole input type value | return none
       return some { rest with steps := why ++ #[input.move (.reduce (← Formula.of type) {})] ++ rest.steps }
     if input.isOpen value || !(← isProof value) then return none
-    let shown ← showKnown input type value
+    let shown ← if isMadeUpLemma value then pure #[] else showKnown input type value
     let some rest ← planHole input goal rest | return none
     return some { rest with steps := shown ++ rest.steps }
   if let some g := input.goalAt? proof then return some { left := #[g] }
@@ -160,13 +163,13 @@ private partial def planHole (input : HoleInput) (goal proof : Expr) : MetaM (Op
     let known ← showKnown input claim inner
     let left ← input.goals.mapM fun g => do
       let decl ← g.getDecl
-      withLCtx decl.lctx decl.localInstances do return (g, ← Formula.of (← instantiateMVars decl.type))
-    if let #[(g, claim)] := left then
+      withLCtx decl.lctx decl.localInstances do return (g, ← Formula.of (← instantiateMVars decl.type), #[])
+    if let #[(g, claim, _)] := left then
       return some { steps := known.push (input.move (.reduce claim {})), left := #[g] }
-    let split ← splitGoals left .parts {}
+    let split ← splitGoals left .enough {}
     return some { split with steps := known ++ split.steps }
   -- A theorem, applied to what is shown and what is left.
-  if !proof.getAppFn.isConst && !proof.getAppFn.isFVar then return none
+  if !proof.getAppFn.isConst && !proof.getAppFn.isFVar && !isMadeUpLemma proof.getAppFn then return none
   let mut left := #[]
   let mut open_ := #[]
   let mut outer := proof
@@ -192,47 +195,37 @@ private partial def planHole (input : HoleInput) (goal proof : Expr) : MetaM (Op
     let some rest ← planHole input claim a | return none
     let some (start, more) := joinReduce (← Formula.of claim) facts reason rest.steps | return none
     return some { rest with steps := start.map input.move ++ more }
-  splitInto left .parts reason
+  splitInto left (if reason.isNone then .enough else .parts) reason
 where
   /-- `have h : P := value; body`, with the variable for `h` loose in the body. -/
   named? : Expr → Option (Expr × Expr × Expr)
     | .letE _ type value body _ | .app (.lam _ type body _) value => some (type, value, body)
     | _ => none
-  /-- Several parts are left, and each has one goal in it, perhaps with variables before it. -/
+  /-- Several parts are left, and each has one goal in it, perhaps with some steps before it. -/
   splitInto (parts : Array (Expr × Expr)) (into : Parts) (reason : Reason) : MetaM (Option HolePlan) := do
-    let mut found : Array (MVarId × Formula) := #[]
-    let mut reason := reason
+    let mut found : Array (MVarId × Formula × Array PlannedStep) := #[]
     for (claim, p) in parts do
       let some { steps, left := #[g] } ← planHole input claim p | return none
-      let isIntro (s : PlannedStep) := s.action matches .move (.introduce _) | .move (.suppose _)
-      if steps.all isIntro then
-        found := found.push (g, ← Formula.of claim)
-        continue
-      -- Theorems that lead on to what is left are cited with the others: "by S and T, we show that …".
-      for s in steps do
-        if isIntro s then continue
-        let .move (.reduce _ { theorems, definition? := none, method? := none, .. } #[]) := s.action | return none
-        let new := theorems.filter fun c => !reason.theorems.any (·.declName == c.declName)
-        reason := { reason with theorems := reason.theorems ++ new }
-      if reason.theorems.size > maxTheorems then return none
-      let decl ← g.getDecl
-      let new := newlyIntroducedDeclsPlan (← getLCtx) decl.lctx
-      found := found.push (g, ← withLCtx decl.lctx decl.localInstances do
-        Formula.of (← mkForallFVars (new.map (·.toExpr)) (← instantiateMVars decl.type)))
+      unless steps.all (·.action matches .move _) && steps.all (·.children.isEmpty) do return none
+      found := found.push (g, ← Formula.of claim, steps)
     -- The goals come in this order.
     let inOrder := input.goals.filterMap fun g => found.find? (·.1 == g)
     if inOrder.size != found.size then return none
     return some (← splitGoals inOrder into reason)
-  splitGoals (inOrder : Array (MVarId × Formula)) (into : Parts) (reason : Reason) : MetaM HolePlan := do
+  splitGoals (inOrder : Array (MVarId × Formula × Array PlannedStep)) (into : Parts) (reason : Reason) : MetaM HolePlan := do
     let before ← getLCtx
-    let branches ← inOrder.mapM fun (g, claim) => do
+    let branches ← inOrder.mapM fun (g, claim, steps) => do
+      let onlyIntroduces := steps.all (·.action matches .move (.introduce _) | .move (.suppose _))
+      if !onlyIntroduces then
+        let moves := steps.filterMap fun s => match s.action with | .move m => some m | _ => none
+        return { goal := claim, moves, introSpan := input.span : Branch }
       let decl ← g.getDecl
       let new := newlyIntroducedDeclsPlan before decl.lctx
       withLCtx (← withLCtx decl.lctx decl.localInstances (withReadableNames decl.lctx)) decl.localInstances do
         let new ← new.mapM (·.fvarId.getDecl)
         return { goal := claim, intro := ← buildIntroItems new, introSpan := input.span
                  introNames := (new.filter (!·.type.isSort)).map (·.userName.eraseMacroScopes) : Branch }
-    let split := input.move (.split (inOrder.map (·.2)) into reason)
+    let split := input.move (.split (inOrder.map (·.2.1)) into reason)
     return { steps := #[{ split with branches }], left := inOrder.map (·.1) }
 
 /-- What a step does whose proof leaves `goals`, or nothing if there are no words for it. -/

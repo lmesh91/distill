@@ -115,3 +115,142 @@ explain in
 theorem rewrite_term {A B : Set ℝ} (h : ∀ x, x ∈ A ↔ x ∈ B) (hB : ∃ x ∈ B, 0 < x) : A = B ∧ ∃ x ∈ A, 0 < x :=
   have e : A = B := Set.ext h
   ⟨e, e ▸ hB.elim fun x ⟨hx, k⟩ => ⟨x, hx, k⟩⟩
+
+-- `congr` leaves the parts that differ.
+/-- info: distill theorem congr parts
+  Let a, b, c, and d be real numbers.
+  Suppose that d = c and b + 0 = a.
+  Then (a - 1) * c + 3 = (b - 1) * d + 3.
+proof
+  It suffices to show that (a - 1) * c = (b - 1) * d.
+  We prove both parts.
+  First, we show that a - 1 = b - 1.
+    We have a - 1 = b + 0 - 1 (since b + 0 = a) = b - 1.
+  Next, we show that c = d.
+    Since d = c, c = d. -/
+#guard_msgs (info, drop warning) in
+explain (one_way) in
+theorem congr_parts {a b c d : ℝ} (h : d = c) (k : b + 0 = a) : (a - 1) * c + 3 = (b - 1) * d + 3 := by
+  congr 2
+  · rw [← k, add_zero]
+  · exact h.symm
+
+-- `swap` says nothing, and `rintro rfl` says which assumption it uses.
+/-- info: distill theorem swap rfl
+  Let n be a natural number.
+  Then (n = 3 → n < 5) ∧ (n = 4 → 2 < n).
+proof
+  We prove both parts.
+  First, we show that if n = 4 then 2 < n.
+    Suppose that n = 4.
+    Since n = 4, it suffices to show that 2 < 4.
+    By numerical computation, 2 < 4.
+  Next, we show that if n = 3 then n < 5.
+    Suppose that n = 3.
+    Since n = 3, it suffices to show that 3 < 5.
+    By numerical computation, 3 < 5. -/
+#guard_msgs (info, drop warning) in
+explain (one_way) in
+theorem swap_rfl {n : ℕ} : (n = 3 → n < 5) ∧ (n = 4 → 2 < n) := by
+  constructor
+  swap
+  · rintro rfl
+    norm_num
+  · rintro rfl
+    norm_num
+
+-- `fin_cases` goes through the values of a finite type, one by one or all at once.
+/-- info: distill theorem fin two
+  Let p be a predicate on Fin 2.
+  Suppose that p 0 and p 1.
+  Then for every i, p i.
+proof
+  Let i be an element of Fin 2.
+  We consider two cases.
+  In the case where i = 0:
+    Therefore, p 0.
+  In the case where i = 1:
+    Therefore, p 1. -/
+#guard_msgs (info, drop warning) in
+explain (one_way) in
+theorem fin_two {p : Fin 2 → Prop} (h₀ : p 0) (h₁ : p 1) : ∀ i, p i := by
+  intro i
+  fin_cases i
+  · exact h₀
+  · exact h₁
+
+/-- info: distill theorem fin pairs
+  Let p be a relation on Fin 2.
+  Suppose that for every i and j, p j i.
+  Then for every i and j, p i j.
+proof
+  Let i and j be elements of Fin 2.
+  Since p z y for every y and z, p i j by checking every case. -/
+#guard_msgs (info, drop warning) in
+explain (one_way) in
+theorem fin_pairs {p : Fin 2 → Fin 2 → Prop} (h : ∀ i j, p j i) : ∀ i j, p i j := by
+  intro i j
+  fin_cases i <;> fin_cases j <;> simp [h]
+
+-- Different steps before each goal.
+/-- info: distill theorem swap quantifiers
+  Let A and B be relations on ℝ.
+  Then ((∀ v, A v v) ∧ ∀ w x, B w x) ↔ (∀ v, A v v) ∧ ∀ x w, B w x.
+proof
+  We show both directions.
+  First, we show that if (∀ v, A v v) ∧ ∀ w x, B w x, then (∀ v, A v v) ∧ ∀ x w, B w x.
+    Suppose that (∀ v, A v v) ∧ ∀ w x, B w x.
+    It suffices to show that for every x and w, B w x.
+    Let x and w be real numbers.
+    In particular, B w x.
+  Next, we show that if (∀ v, A v v) ∧ ∀ x w, B w x, then (∀ v, A v v) ∧ ∀ w x, B w x.
+    Suppose that (∀ v, A v v) ∧ ∀ x w, B w x.
+    It suffices to show that for every w and x, B w x.
+    Let w and x be real numbers.
+    In particular, B w x. -/
+#guard_msgs (info, drop warning) in
+explain in
+theorem swap_quantifiers {A B : ℝ → ℝ → Prop} :
+    (∀ v, A v v) ∧ (∀ w x, B w x) ↔ (∀ v, A v v) ∧ (∀ x w, B w x) := by
+  refine ⟨fun h => ⟨h.1, fun x w => ?_⟩, fun h => ⟨h.1, fun w x => ?_⟩⟩
+  · exact h.2 w x
+  · exact h.2 x w
+
+-- Goals without a block of their own.
+/-- info: distill theorem eq of forall
+  Let s and t be sets of real numbers.
+  Suppose that for every x, x ∈ s if and only if x ∈ t.
+  Then s = t.
+proof
+  We prove both parts.
+  Let x be a real number.
+  Suppose that x ∈ s.
+  We show that x ∈ t.
+    Because for every y, y ∈ s if and only if y ∈ t, we have that x ∈ s if and only if x ∈ t.
+    Since x ∈ s, and x ∈ s if and only if x ∈ t, x ∈ t.
+  Let y be a real number.
+  Suppose that y ∈ t.
+  We show that y ∈ s.
+    Because for every x, x ∈ s if and only if x ∈ t, we have that y ∈ s if and only if y ∈ t.
+    Since y ∈ t, and y ∈ s if and only if y ∈ t, y ∈ s. -/
+#guard_msgs (info, drop warning) in
+explain (one_way) in
+theorem eq_of_forall {s t : Set ℝ} (h : ∀ x, x ∈ s ↔ x ∈ t) : s = t := by
+  refine Set.Subset.antisymm (fun x hx => ?_) fun y hy => ?_
+  exact (h x).1 hx
+  exact (h y).2 hy
+
+-- A structure with two fields, as a term.
+/-- info: distill theorem equivalence same
+  Let f be a function from ℝ to ℝ.
+  Then fun a b => f a = f b is an equivalence relation.
+proof
+  We show that fun a b => f a = f b is an equivalence relation.
+    We have that for every x, f x = f x.
+    We have that for every x and x2, if f x = f x2 then f x2 = f x.
+    We have that for every x, x2, and x3, if f x = f x2, then if f x2 = f x3 then f x = f x3.
+    Since for every x, f x = f x, and for every x and x2, if f x = f x2 then f x2 = f x, and for every x, x2, and x3, if f x = f x2, then if f x2 = f x3 then f x = f x3, fun a b => f a = f b is an equivalence relation. -/
+#guard_msgs (info, drop warning) in
+explain in
+theorem equivalence_same (f : ℝ → ℝ) : Equivalence fun a b => f a = f b :=
+  { refl := fun _ => rfl, symm := fun h => h.symm, trans := fun h k => h.trans k }

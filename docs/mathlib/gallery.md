@@ -3664,7 +3664,7 @@ Let $X$ be a topological space. Let $A$ and $B$ be sets. Then $\overline{A} \cup
 
 *Proof.*
 
-- We show both parts.
+- It suffices to show (1) $\overline{A} \subseteq \overline{A \cup B}$ and (2) $\overline{B} \subseteq \overline{A \cup B}$.
 - First, we show that $\overline{A} \subseteq \overline{A \cup B}$.
   - As a larger set has a larger closure, $\overline{A} \subseteq \overline{A \cup B}$.
 - Next, we show that $\overline{B} \subseteq \overline{A \cup B}$.

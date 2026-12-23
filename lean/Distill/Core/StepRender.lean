@@ -25,6 +25,8 @@ structure Branch where
   intro : Array (Intro Formula) := #[]
   introNames : Array Name := #[]
   introSpan : RpcSpan := default
+  /-- What else leads from the claim of this part to the goal, after `intro`. -/
+  moves : Array (Move Formula Reason) := #[]
   /-- There is no other case, so it needs no heading. -/
   isOnly : Bool := false
   /-- In a proof by induction, whether this is the step and not a base case. -/

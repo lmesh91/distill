@@ -157,10 +157,23 @@ private def planOneGoal (step : ExtractedStep) :
     if [``Classical.byContradiction, ``Decidable.byContradiction].any proof.consumeMData.isAppOf then
       if news.isEmpty then return some #[.reduce (← Formula.of new) {}]
     if (proof.find? fun e => substitutions.any e.isAppOf).isSome then
+      if let some moves ← substituting proof before.lctx after new then return some moves
       if let some moves ← replacing before.lctx after old new then return some moves
     -- `intro` by itself also says which definition it unfolds.
     return none
 where
+  /-- `rintro rfl` uses an assumption `x = a` at once, so that is the only place where it can be seen. -/
+  substituting (proof : Expr) (lctx : LocalContext) (after : MetavarDecl) (new : Expr) : MetaM (Option (Array (Move Formula Reason))) := do
+    if !proof.consumeMData.isLambda then return none
+    lambdaTelescope proof.consumeMData fun xs body => do
+      if !substitutions.any body.consumeMData.headBeta.isAppOf then return none
+      withLCtx (← withReadableNames (← getLCtx)) (← getLocalInstances) do
+        let decls ← xs.mapM (·.fvarId!.getDecl)
+        let equations := decls.filter (·.type.isAppOfArity ``Eq 3)
+        let isNamed (d : LocalDecl) := decls.any (·.userName == d.userName) || lctx.usesUserName d.userName
+        if equations.isEmpty || !(newlyIntroducedDeclsPlan lctx after.lctx).all isNamed then return none
+        let goal ← withLCtx after.lctx after.localInstances <| Formula.of new
+        return some ((← introMoves decls false).push (.reduce goal {} (← equations.mapM (Formula.of ·.type))))
   /-- `subst` replaces a variable by what it is equal to, in the goal and in the facts. -/
   replacing (lctx : LocalContext) (after : MetavarDecl) (old new : Expr) : MetaM (Option (Array (Move Formula Reason))) := do
     let gone := lctx.foldl (init := #[]) fun out d =>
@@ -294,6 +307,9 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
   let ciBefore : ContextInfo := { step.ctx with mctx := step.mctxBefore }
   let ciAfter : ContextInfo := { step.ctx with mctx := step.mctxAfter }
   let env := step.ctx.env
+  -- `swap` and `rotate_left` only say which goal comes next.
+  if step.sourceMode != .english && step.goalsBefore.length == step.goalsAfter.length &&
+      step.goalsBefore != step.goalsAfter && step.goalsBefore.all step.goalsAfter.contains then return #[]
   let goalBefore? := step.goalsBefore.head?.bind fun g => step.mctxBefore.findDecl? g
   let target? := step.goalsBefore.head?.bind (goalFormula? step.mctxBefore)
   let goalAfter? := step.goalsAfter.head?.bind fun g => step.mctxAfter.findDecl? g
@@ -756,6 +772,12 @@ private partial def pairBranchGoals
   let mut pending := initPending
   for ps in steps do
     let mut matched? : Option Branch := none
+    -- A goal without a block of its own starts here, unless the step only names or reorders goals.
+    if !(ps.action matches .branch _) then
+      if let some g := ps.primaryStep?.bind (·.goalsBefore.head?) then if let some b := pending[g]? then
+        if b.gives.facts.isEmpty && b.induction?.isNone && !b.isOnly then
+          out := out ++ opening b
+          pending := pending.erase g
     match ps.action with
     | .branch _ =>
       if let some g := ps.primaryStep?.bind (findFocusedGoal? · pending.contains true) then
@@ -763,7 +785,7 @@ private partial def pairBranchGoals
         pending := pending.erase g
     | _ =>
       -- Several goals that differ only in what is left to show are not cases of anything.
-      if ps.branches.any fun b => b.isOnly || !b.gives.facts.isEmpty || !b.intro.isEmpty || b.induction?.isSome then
+      if ps.branches.any fun b => b.isOnly || !b.gives.facts.isEmpty || !b.intro.isEmpty || !b.moves.isEmpty || b.induction?.isSome then
         let goals := (ps.primaryStep?.map (·.goalsAfter)).getD []
         for (g, b) in goals.toArray.zip ps.branches do pending := pending.insert g b
     let (kids, pNext) := pairBranchGoals ps.children pending
@@ -785,10 +807,7 @@ private partial def pairBranchGoals
           action := .move (.case b.gives.facts b.gives.objects)
           children := if restates then kids.extract 1 kids.size else kids }
       else
-        let intro : Array PlannedStep := if b.intro.isEmpty then #[] else #[{
-          idx := 0, action := .move (.introduce b.intro), sourceMode := .lean, spans := #[b.introSpan]
-          source := .intro b.introNames }]
-        out := out.push { ps with action := .branch b.goal, children := intro ++ kids }
+        out := out.push { ps with action := .branch b.goal, children := opening b ++ kids }
     | .branch goal?, none =>
       let merged? : Option PlannedStep :=
         out.back?.bind fun prev =>
@@ -810,6 +829,13 @@ private partial def pairBranchGoals
       | none => out := out.push { ps with children := kids }
     | _, _ => out := out.push { ps with children := kids }
   return (out, pending)
+where
+  /-- What leads from the claim of a part to its goal. -/
+  opening (b : Branch) : Array PlannedStep :=
+    let step (m : Move Formula Reason) (source : StepSource) : PlannedStep :=
+      { idx := 0, action := .move m, sourceMode := .lean, spans := #[b.introSpan], source }
+    (if b.intro.isEmpty then #[] else #[step (.introduce b.intro) (.intro b.introNames)]) ++
+      b.moves.map (step · (.written ""))
 
 /-- Plan all steps of an `ExtractedDecl` (tactic-mode or term-mode). -/
 def planDecl (d : ExtractedDecl) : IO (Array PlannedStep) := do

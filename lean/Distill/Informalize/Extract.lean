@@ -778,7 +778,8 @@ private def isAuxiliaryDeclName (env : Environment) (declName : Name) : Bool :=
   last == "noConfusion" || last == "noConfusionType" || last == "brecOn" ||
   last == "below" || last == "ibelow" || last == "binductionOn" ||
   last == "sizeOf_spec" || last == "inj" || last == "injEq" ||
-  Meta.isInstanceCore env declName ||
+  -- `instance : IsTrans α r` is a theorem, although nobody has given it a name.
+  (Meta.isInstanceCore env declName && !(env.find? declName matches some (.thmInfo _))) ||
   isDerivedInst ||
   env.isProjectionFn declName ||
   isMacroDef
@@ -1067,7 +1068,8 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
             | _, _ => #[]
         }
   -- Fallback for `example` (which has steps but no named ConstantInfo in env)
-  if out.isEmpty then
+  -- An instance that is not a theorem is not one either.
+  if out.isEmpty && !declNames.any (Meta.isInstanceCore env) then
    if let some first := steps[0]? <|> endOfProofAsStep? tree then
     let exMeta? := distillMetas.find? (·.declName == `_example)
     let goalType ←

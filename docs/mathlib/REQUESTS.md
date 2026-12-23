@@ -44,6 +44,10 @@ Also shown with `Phrase.shownAs`: "Let p = lpf(N! + 1)" (the source says "Let p 
 
 On `lmesh/scaling` at 9a7cbdc, `lake exe benchmark` stops with "english1000.lean has errors": the 1000 sentences need more than Lean's 200000 heartbeats, which also happens without our changes. With the limit lifted (one run), checking takes 33 s for 500 sentences and 318 s for 1000, where `benchmark.md` has 1.7 s and 3.8 s. So a step costs more the more facts are known. Translating is as fast as before.
 
+### 18. A panic while a sentence is checked
+
+Reading back "By checking every case, !![a, 0; 0, a] i j = (a • 1) i j." (from `ext i j; fin_cases i <;> fin_cases j <;> simp`) prints "PANIC at Lean.instantiateLCtxMVars … Invalid auxiliary declaration found in local context". It comes from `grobner`, which cannot have the theorem itself among its hypotheses. The step could clear auxiliary declarations before it runs `grind` or `grobner`.
+
 ## Done on the English side (2026-12-23)
 
 Please merge `lmesh/scaling`, and drop the marks `(one_way)` that are no longer needed.

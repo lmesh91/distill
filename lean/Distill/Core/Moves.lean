@@ -47,6 +47,8 @@ inductive Parts where
   | inclusions
   | directions
   | parts
+  /-- What is enough for the goal, which does not say so itself. -/
+  | enough
   /-- The parts that are left after some have been shown. -/
   | others
   /-- The goals of an extensionality lemma, which is the reason. -/
@@ -463,6 +465,7 @@ where go : Move Formula Reason → MetaM Phrase
         if two then ("We prove both parts.", "{by}we show both parts: {parts}.")
         else ("We apply extensionality.", "{by}we apply extensionality.")
       | .others => (if two then "We prove both parts." else "We prove all parts.", "{by}we show the other parts.")
+      | .enough => (if two then "We prove both parts." else "We prove all parts.", "{by}it suffices to show {numbered}.")
       | .parts =>
         let done := if two then "We prove both parts." else "We prove all parts."
         (if reason.isNone then done else "{by}" ++ done.decapitalize,
