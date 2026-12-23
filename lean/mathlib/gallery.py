@@ -12,7 +12,7 @@ import subprocess
 
 HERE = pathlib.Path(__file__).resolve().parent
 RESULT = HERE / ".lake/gallery.json"
-FILES = ["Gallery"] + [f"Gallery/{part}" for part in ("Numbers", "Sets", "Analysis", "Algebra", "Topology")]
+FILES = ["Gallery"] + [f"Gallery/{part}" for part in ("Numbers", "Sets", "Analysis", "Algebra", "Topology", "Courses")]
 
 path = subprocess.run(["lake", "env", "printenv", "LEAN_PATH"], cwd=HERE, capture_output=True, text=True, check=True)
 

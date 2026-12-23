@@ -2,7 +2,7 @@
 
 Written by `lean/mathlib/gallery.py` from `DistillMathlib/Gallery.lean` and `DistillMathlib/Gallery/`;
 do not edit. The Lean is what a person wrote, and the English is what Distill shows for it.
-168 of 168 are explained in full.
+183 of 185 are explained in full.
 
 ## Numbers
 
@@ -3941,3 +3941,500 @@ Let $X$ and $Y$ be metric spaces. Let $f$ be a function from $X$ to $Y$. Suppose
 - Then $d(x, y) = 0$ by assumption, as every point has the distance $0$ from itself.
   - We have $d(x, y)$ $=$ $d(f(x), f(y))$ (since $d(f(z), f(w)) = d(z, w)$ for every $z$ and $w$) $=$ $d(f(y), f(y))$ (since $f(x) = f(y)$) $=$ $0$ (as every point has the distance $0$ from itself).
 - Therefore, $x = y$, as only equal points have the distance $0$.
+
+## Homework in analysis
+
+### upper_bound_in_set
+
+```lean
+theorem upper_bound_in_set {A : Set ℝ} {a : ℝ} (ha : a ∈ A) (h : a ∈ upperBounds A) : IsLUB A a := by
+  constructor
+  · exact h
+  · intro b hb
+    exact hb ha
+```
+
+Let $A$ be a set of real numbers. Let $a$ be a real number. Suppose that $a \in A$ and $a$ is an upper bound of $A$. Then $a$ is the least upper bound of $A$.
+
+*Proof.*
+
+- We show both parts.
+- First, we show that $a$ is an upper bound of $A$.
+  - We already know that $a$ is an upper bound of $A$, which is what we needed to show.
+- Next, we show that $a$ is a lower bound of $\mathrm{upperBounds}(A)$.
+  - Let $b \in \mathrm{upperBounds}(A)$.
+  - Since $a \in A$ and $b$ is an upper bound of $A$, $a \le b$ by the definition of upper bound.
+
+### bound_from_larger_sup
+
+```lean
+theorem bound_from_larger_sup {A B : Set ℝ} {s t : ℝ} (hA : IsLUB A s) (hB : IsLUB B t) (hst : s < t) :
+    ∃ b ∈ B, b ∈ upperBounds A := by
+  by_contra h
+  push_neg at h
+  have hs : s ∈ upperBounds B := by
+    intro b hb
+    by_contra hsb
+    push_neg at hsb
+    apply h b hb
+    intro a ha
+    have : a ≤ s := hA.1 ha
+    linarith
+  have : t ≤ s := hB.2 hs
+  linarith
+```
+
+Let $A$ and $B$ be sets of real numbers. Let $s$ and $t$ be real numbers. Suppose that $s$ is the least upper bound of $A$, $t$ is the least upper bound of $B$, and $s < t$. Then there exists $b \in B$ such that $b$ is an upper bound of $A$.
+
+*Proof.*
+
+- Suppose, for contradiction, that there is no $b \in B$ such that $b$ is an upper bound of $A$.
+- Then for every $b \in B$, $b$ is not an upper bound of $A$.
+  - We have that there is no $b \in B$ such that $b$ is an upper bound of $A$ if and only if for every $x$, it is not the case that $x \in B$ and $x$ is an upper bound of $A$, if and only if for every $b \in B$, $b$ is not an upper bound of $A$.
+- We show that $s$ is an upper bound of $B$.
+  - Let $b \in B$.
+  - Suppose, for contradiction, that $b > s$.
+  - Then $s < b$.
+  - Since $b \in B$, and for every $y \in B$, $y$ is not an upper bound of $A$, it suffices to show that $b$ is an upper bound of $A$.
+  - Let $a \in A$.
+  - Because $s$ is the least upper bound of $A$ and $a \in A$, we have that $a \le s$ by the definition of least upper bound.
+  - Since $s < b$ and $a \le s$, $a \le b$ by linear arithmetic.
+    - Suppose that $b < a$.
+    - Adding $s < b$, $a \le s$, and $b < a$ gives a contradiction.
+- Because $t$ is the least upper bound of $B$ and $s$ is an upper bound of $B$, we have that $t \le s$ by the definition of least upper bound.
+- This contradicts the fact that $s < t$ by linear arithmetic.
+  - Adding $s < t$ and $t \le s$ gives a contradiction.
+
+### sup_of_rationals
+
+```lean
+theorem sup_of_rationals {a b : ℝ} (hab : a < b) : IsLUB {x : ℝ | (∃ q : ℚ, (q : ℝ) = x) ∧ a ≤ x ∧ x ≤ b} b := by
+  constructor
+  · rintro x ⟨-, -, hx⟩
+    exact hx
+  · intro c hc
+    by_contra hcb
+    push_neg at hcb
+    obtain ⟨q, hq₁, hq₂⟩ := exists_rat_btwn (max_lt hab hcb)
+    have haq : a < q := lt_of_le_of_lt (le_max_left a c) hq₁
+    have hcq : c < q := lt_of_le_of_lt (le_max_right a c) hq₁
+    have : (q : ℝ) ≤ c := hc ⟨⟨q, rfl⟩, haq.le, hq₂.le⟩
+    linarith
+```
+
+Let $a$ and $b$ be real numbers. Suppose that $a < b$. Then $b$ is the least upper bound of $\{x \mid (\exists q, q = x) \land a \le x \land x \le b\}$.
+
+*Proof.*
+
+- We show both parts.
+- First, we show that $b$ is an upper bound of $\{x \mid (\exists q, q = x) \land a \le x \land x \le b\}$.
+  - Let $x \in \{x \mid (\exists q, q = x) \land a \le x \land x \le b\}$.
+  - Then $x \le b$.
+- Next, we show that $b$ is a lower bound of $\mathrm{upperBounds}(\{x \mid (\exists q, q = x) \land a \le x \land x \le b\})$.
+  - Let $c \in \mathrm{upperBounds}(\{x \mid (\exists q, q = x) \land a \le x \land x \le b\})$.
+  - Suppose, for contradiction, that $b > c$.
+  - Then $c < b$.
+  - By `exists_rat_btwn`, since $a < b$ and $c < b$, we can choose $q$ such that $\max(a, c) < q$ and $q < b$.
+  - Because $\max(a, c) < q$, we have that $a < q$.
+  - Because $\max(a, c) < q$, we have that $c < q$.
+  - Because $q < b$ and $a < q$, and $c$ is an upper bound of $\{x \mid (\exists q, q = x) \land a \le x \land x \le b\}$, we have that $q \le c$ by the definition of upper bound.
+  - This contradicts the fact that $c < q$ by linear arithmetic.
+    - Adding $c < q$ and $q \le c$ gives a contradiction.
+
+### root_sequence_bounded
+
+```lean
+theorem root_sequence_bounded {x : ℕ → ℝ} (h₀ : x 0 = 0) (h : ∀ n, x (n + 1) = √(2 + x n)) (n : ℕ) :
+    0 ≤ x n ∧ x n ≤ 2 := by
+  induction n with
+  | zero =>
+    rw [h₀]
+    norm_num
+  | succ n ih =>
+    obtain ⟨h₁, h₂⟩ := ih
+    rw [h n]
+    constructor
+    · exact Real.sqrt_nonneg _
+    · rw [Real.sqrt_le_left (by norm_num)]
+      linarith
+```
+
+Let $x$ be a function from $\mathbb{N}$ to $\mathbb{R}$. Suppose that $x(0) = 0$. Suppose that for every $y$, $x(y + 1) = \sqrt{2 + x(y)}$. Let $n$ be a natural number. Then $0 \le x(n)$ and $x(n) \le 2$.
+
+*Proof.*
+
+- We proceed by induction on $n$.
+- Base case:
+  - Since $x(0) = 0$, it suffices to show that $0 \le 0$ and $0 \le 2$.
+  - By numerical computation, $0 \le 0$ and $0 \le 2$.
+- Inductive step:
+  - Suppose that the claim holds for $n$.
+  - Since $x(y + 1) = \sqrt{2 + x(y)}$ for every $y$, it suffices to show that $0 \le \sqrt{2 + x(n)}$ and $\sqrt{2 + x(n)} \le 2$.
+  - We show both parts.
+  - First, we show that $0 \le \sqrt{2 + x(n)}$.
+    - As a square root is never negative, $0 \le \sqrt{2 + x(n)}$.
+  - Next, we show that $\sqrt{2 + x(n)} \le 2$.
+    - This step is proved in Lean (by `rw`); no English explanation is available. Goal before: $\sqrt{2 + x(n)} \le 2$. Goal after: $2 + x(n) \le 2^{2}$.
+    - Since $x(n) \le 2$, $2 + x(n) \le 2^{2}$ by linear arithmetic.
+      - Suppose that $2^{2} < 2 + x(n)$.
+      - Adding $x(n) \le 2$ and $2^{2} < 2 + x(n)$ gives a contradiction.
+
+### root_sequence_increasing
+
+```lean
+theorem root_sequence_increasing {x : ℕ → ℝ} (h : ∀ n, x (n + 1) = √(2 + x n)) (hx : ∀ n, 0 ≤ x n ∧ x n ≤ 2) :
+    Monotone x := by
+  apply monotone_nat_of_le_succ
+  intro n
+  obtain ⟨h₁, h₂⟩ := hx n
+  rw [h n]
+  apply Real.le_sqrt_of_sq_le
+  nlinarith
+```
+
+Let $x$ be a function from $\mathbb{N}$ to $\mathbb{R}$. Suppose that for every $n$, $x(n + 1) = \sqrt{2 + x(n)}$. Suppose that for every $n$, $0 \le x(n)$ and $x(n) \le 2$. Then $x$ is monotone.
+
+*Proof.*
+
+- By `monotone_nat_of_le_succ`, it suffices to show that for every $n$, $x(n) \le x(n + 1)$.
+- Let $n$ be a natural number.
+- Because for every $y$, $0 \le x(y)$ and $x(y) \le 2$, we have that $0 \le x(n)$ and $x(n) \le 2$.
+- Since $x(y + 1) = \sqrt{2 + x(y)}$ for every $y$, it suffices to show that $x(n) \le \sqrt{2 + x(n)}$.
+- By `Real.le_sqrt_of_sq_le`, it suffices to show that $x(n)^{2} \le 2 + x(n)$.
+- Since $0 \le x(n)$ and $x(n) \le 2$, $x(n)^{2} \le 2 + x(n)$ by nonlinear arithmetic.
+  - Suppose that $2 + x(n) < x(n)^{2}$.
+  - Adding $x(n) \le 2$, $2 + x(n) < x(n)^{2}$, and $0 \le (0 - x(n)) (x(n) - 2)$ gives a contradiction.
+
+### subsequence_converges
+
+```lean
+theorem subsequence_converges {a : ℕ → ℝ} {L : ℝ} (h : ∀ ε > 0, ∃ N, ∀ n ≥ N, |a n - L| < ε)
+    {φ : ℕ → ℕ} (hφ : StrictMono φ) : ∀ ε > 0, ∃ N, ∀ n ≥ N, |a (φ n) - L| < ε := by
+  intro ε hε
+  obtain ⟨N, hN⟩ := h ε hε
+  use N
+  intro n hn
+  apply hN
+  calc φ n ≥ n := hφ.id_le n
+    _ ≥ N := hn
+```
+
+Let $a$ be a function from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ be a real number. Suppose that for every $ε > 0$, there exists $N$ such that for every $n \ge N$, $|a(n) - L| < ε$. Let $φ$ be a function from $\mathbb{N}$ to $\mathbb{N}$. Suppose that $φ$ is strictly increasing. Then for every $ε > 0$, there exists $N$ such that for every $n \ge N$, $|a(φ(n)) - L| < ε$.
+
+*Proof.*
+
+- Let $ε > 0$ be a real number.
+- By assumption, since $ε > 0$, we can choose $N$ such that for every $n \ge N$, $|a(n) - L| < ε$.
+- Take $N$.
+- Let $n \ge N$ be a natural number.
+- By the choice of $N$, it suffices to show that $φ(n) \ge N$.
+- We have $φ(n)$ $\ge$ $n$ (by `StrictMono.id_le`, since $φ$ is strictly increasing) $\ge$ $N$ (by assumption).
+
+## Homework in algebra
+
+### dvd_refl'
+
+```lean
+theorem dvd_refl' (a : ℤ) : a ∣ a := by
+  use 1
+  ring
+```
+
+Let $a$ be an integer. Then $a \mid a$.
+
+*Proof.*
+
+- By the definition of divisibility, it suffices to show that $a = a \cdot 1$.
+- By algebra, $a = a \cdot 1$.
+
+### dvd_not_symmetric
+
+```lean
+theorem dvd_not_symmetric : ¬ ∀ a b : ℤ, a ∣ b → b ∣ a := by
+  intro h
+  have h₁ : (1 : ℤ) ∣ 2 := by
+    use 2
+    norm_num
+  have h₂ : (2 : ℤ) ∣ 1 := h 1 2 h₁
+  omega
+```
+
+It is not the case that for all integers $a$ and $b$, if $a \mid b$ then $b \mid a$.
+
+*Proof.*
+
+- Suppose, for contradiction, that for every $a$ and $b$, if $a \mid b$ then $b \mid a$.
+- We show that $1 \mid 2$.
+  - By the definition of divisibility, it suffices to show that $2 = 1 \cdot 2$.
+  - By numerical computation, $2 = 1 \cdot 2$.
+- Because $1 \mid 2$, and for every $a$ and $b$, if $a \mid b$ then $b \mid a$, we have that $2 \mid 1$.
+- This is a contradiction by arithmetic.
+
+### trivial_of_coprime_powers
+
+```lean
+theorem trivial_of_coprime_powers {g : G} {m n : ℕ} (hm : g ^ m = 1) (hn : g ^ n = 1) (h : m.Coprime n) : g = 1 := by
+  have h₁ : orderOf g ∣ m := orderOf_dvd_of_pow_eq_one hm
+  have h₂ : orderOf g ∣ n := orderOf_dvd_of_pow_eq_one hn
+  have h₃ : orderOf g ∣ m.gcd n := Nat.dvd_gcd h₁ h₂
+  rw [h] at h₃
+  rw [← orderOf_eq_one_iff]
+  exact Nat.dvd_one.mp h₃
+
+/-- The elements that commute with `a` form a subgroup. -/
+```
+
+Let $G$ be a group. Let $g$ be an element of $G$. Let $m$ and $n$ be natural numbers. Suppose that $g^{m} = 1$, $g^{n} = 1$, and $m$ and $n$ are coprime. Then $g = 1$.
+
+*Proof.*
+
+- Because $g^{m} = 1$, we have that $|g| \mid m$, as the order of an element divides every exponent that gives $1$.
+- Because $g^{n} = 1$, we have that $|g| \mid n$, as the order of an element divides every exponent that gives $1$.
+- Because $|g| \mid m$ and $|g| \mid n$, we have that $|g| \mid \gcd(m, n)$, as a common divisor of $a$ and $b$ divides $\gcd(a, b)$.
+- Because $m$ and $n$ are coprime and $|g| \mid \gcd(m, n)$, we have that $|g| \mid 1$.
+- By `orderOf_eq_one_iff`, it suffices to show that $|g| = 1$.
+  - We have that $g = 1$ if and only if $|g| = 1$ (by `orderOf_eq_one_iff`).
+- Since $|g| \mid 1$, $|g| = 1$, as only $1$ divides $1$.
+
+### centralizer_closed
+
+```lean
+theorem centralizer_closed (a : G) :
+    a * 1 = 1 * a ∧ (∀ x y, a * x = x * a → a * y = y * a → a * (x * y) = x * y * a) ∧
+      ∀ x, a * x = x * a → a * x⁻¹ = x⁻¹ * a := by
+  refine ⟨by simp, ?_, ?_⟩
+  · intro x y hx hy
+    calc a * (x * y) = a * x * y := by rw [mul_assoc]
+      _ = x * a * y := by rw [hx]
+      _ = x * (a * y) := by rw [mul_assoc]
+      _ = x * (y * a) := by rw [hy]
+      _ = x * y * a := by rw [mul_assoc]
+  · intro x hx
+    calc a * x⁻¹ = x⁻¹ * (x * a) * x⁻¹ := by group
+      _ = x⁻¹ * (a * x) * x⁻¹ := by rw [hx]
+      _ = x⁻¹ * a := by group
+```
+
+Let $G$ be a group. Let $a$ be an element of $G$. Then $a \cdot 1 = 1 a \land (\forall x, \forall y, a x = x a \Rightarrow a y = y a \Rightarrow a (x y) = x y a) \land (\forall x, a x = x a \Rightarrow a x^{-1} = x^{-1} a)$.
+
+*Proof.*
+
+- This step is proved in Lean (by `refine`); no English explanation is available. Goal before: $a \cdot 1 = 1 a \land (\forall x, \forall y, a x = x a \Rightarrow a y = y a \Rightarrow a (x y) = x y a) \land (\forall x, a x = x a \Rightarrow a x^{-1} = x^{-1} a)$. Goals after: for every $x$ and $y$, if $a x = x a$ and $a y = y a$, then $a (x y) = x y a$ and for every $x$, if $a x = x a$ then $a x^{-1} = x^{-1} a$.
+- First, we show that for every $x$ and $y$, if $a x = x a$ and $a y = y a$, then $a (x y) = x y a$.
+  - Let $x$ and $y$ be elements of $G$ and suppose that $a x = x a$ and $a y = y a$.
+  - We have $a (x y)$ $=$ $a x y$ (by associativity) $=$ $x a y$ (since $a x = x a$) $=$ $x (a y)$ (by associativity) $=$ $x (y a)$ (since $a y = y a$) $=$ $x y a$ (by associativity).
+- Next, we show that for every $x$, if $a x = x a$ then $a x^{-1} = x^{-1} a$.
+  - Let $x$ be an element of $G$ and suppose that $a x = x a$.
+  - We have $a x^{-1}$ $=$ $x^{-1} (x a) x^{-1}$ (by the group axioms) $=$ $x^{-1} (a x) x^{-1}$ (since $a x = x a$) $=$ $x^{-1} a$ (by the group axioms).
+    - We have $a x^{-1}$ $=$ $1 a x^{-1}$ $=$ $x^{0} a x^{-1}$ $=$ $x^{-1 + 1} a x^{-1}$ $=$ $x^{-1} x a x^{-1}$ $=$ $x^{-1} (x a) x^{-1}$ (by associativity).
+    - We have $x^{-1} (a x) x^{-1}$ $=$ $x^{-1} a x x^{-1}$ (by associativity) $=$ $x^{-1} a x^{-1 + 1}$ $=$ $x^{-1} a x^{0}$ $=$ $x^{-1} a \cdot 1$ $=$ $x^{-1} a$.
+
+### cyclic_inter_trivial
+
+```lean
+theorem cyclic_inter_trivial {a b : G} (h : (orderOf a).Coprime (orderOf b)) :
+    Subgroup.zpowers a ⊓ Subgroup.zpowers b = ⊥ := by
+  rw [Subgroup.eq_bot_iff_forall]
+  intro x hx
+  have h₁ : orderOf x ∣ orderOf a := orderOf_dvd_of_mem_zpowers hx.1
+  have h₂ : orderOf x ∣ orderOf b := orderOf_dvd_of_mem_zpowers hx.2
+  have h₃ : orderOf x ∣ (orderOf a).gcd (orderOf b) := Nat.dvd_gcd h₁ h₂
+  rw [h] at h₃
+  exact orderOf_eq_one_iff.mp (Nat.dvd_one.mp h₃)
+```
+
+Let $G$ be a group. Let $a$ and $b$ be elements of $G$. Suppose that $|a|$ and $|b|$ are coprime. Then $\langle a \rangle \cap \langle b \rangle = \{1\}$.
+
+*Proof.*
+
+- By `Subgroup.eq_bot_iff_forall`, it suffices to show that for every $x \in \langle a \rangle \cap \langle b \rangle$, $x = 1$.
+  - We have that $\langle a \rangle \cap \langle b \rangle = \{1\}$ if and only if for every $x \in \langle a \rangle \cap \langle b \rangle$, $x = 1$ (by `Subgroup.eq_bot_iff_forall`).
+- Let $x \in \langle a \rangle \cap \langle b \rangle$.
+- Then $|x| \mid |a|$ by `orderOf_dvd_of_mem_zpowers`.
+- Because $x \in \langle a \rangle \cap \langle b \rangle$, we have that $|x| \mid |b|$ by `orderOf_dvd_of_mem_zpowers`.
+- Because $|x| \mid |a|$ and $|x| \mid |b|$, we have that $|x| \mid \gcd(|a|, |b|)$, as a common divisor of $a$ and $b$ divides $\gcd(a, b)$.
+- Because $|a|$ and $|b|$ are coprime and $|x| \mid \gcd(|a|, |b|)$, we have that $|x| \mid 1$.
+- We show that $x = 1$.
+  - Because $|x| \mid 1$, we have that $|x| = 1$, as only $1$ divides $1$.
+  - Therefore, $x = 1$ by `orderOf_eq_one_iff`.
+
+## Homework in linear algebra
+
+### trace_add'
+
+```lean
+theorem trace_add' (A B : Matrix (Fin n) (Fin n) ℝ) : (A + B).trace = A.trace + B.trace := by
+  calc (A + B).trace = ∑ i, (A i i + B i i) := rfl
+    _ = ∑ i, A i i + ∑ i, B i i := Finset.sum_add_distrib
+    _ = A.trace + B.trace := rfl
+```
+
+Let $n$ be a natural number. Let $A$ and $B$ be matrixes. Then $\operatorname{tr} (A + B) = \operatorname{tr} A + \operatorname{tr} B$.
+
+*Proof.*
+
+- We have $\operatorname{tr} (A + B)$ $=$ $\sum_{i} (A(i, i) + B(i, i))$ $=$ $\sum_{i} A(i, i) + \sum_{i} B(i, i)$ (as sums can be added term by term) $=$ $\operatorname{tr} A + \operatorname{tr} B$.
+
+### trace_comm
+
+```lean
+theorem trace_comm (A B : Matrix (Fin n) (Fin n) ℝ) : (A * B).trace = (B * A).trace := by
+  calc (A * B).trace = ∑ i, ∑ j, A i j * B j i := rfl
+    _ = ∑ j, ∑ i, A i j * B j i := Finset.sum_comm
+    _ = ∑ j, ∑ i, B j i * A i j := by simp only [mul_comm]
+    _ = (B * A).trace := rfl
+
+variable {K V : Type*} [Field K] [AddCommGroup V] [Module K V]
+```
+
+Let $n$ be a natural number. Let $A$ and $B$ be matrixes. Then $\operatorname{tr} (A B) = \operatorname{tr} (B A)$.
+
+*Proof.*
+
+- We have $\operatorname{tr} (A B)$ $=$ $\sum_{i} \sum_{j} A(i, j) B(j, i)$ $=$ $\sum_{j} \sum_{i} A(i, j) B(j, i)$ (by `Finset.sum_comm`) $=$ $\sum_{j} \sum_{i} B(j, i) A(i, j)$ (by simplification) $=$ $\operatorname{tr} (B A)$.
+  - We have $\sum_{j} \sum_{i} A(i, j) B(j, i)$ $=$ $\sum_{j} \sum_{i} B(j, i) A(i, j)$ (by commutativity).
+
+### subspace_criterion
+
+```lean
+theorem subspace_criterion {S : Set V} (hne : S.Nonempty) (h : ∀ x ∈ S, ∀ y ∈ S, ∀ c : K, c • x + y ∈ S) :
+    (0 : V) ∈ S ∧ (∀ x ∈ S, ∀ y ∈ S, x + y ∈ S) ∧ ∀ x ∈ S, ∀ c : K, c • x ∈ S := by
+  obtain ⟨v, hv⟩ := hne
+  have h₀ : (0 : V) ∈ S := by
+    have := h v hv v hv (-1)
+    rwa [neg_one_smul, neg_add_cancel] at this
+  refine ⟨h₀, ?_, ?_⟩
+  · intro x hx y hy
+    have := h x hx y hy 1
+    rwa [one_smul] at this
+  · intro x hx c
+    have := h x hx 0 h₀ c
+    rwa [add_zero] at this
+```
+
+Let $K$ be a field. Let $V$ be a vector space over $K$. Let $S$ be a set of elements of $V$. Suppose that $S$ is nonempty. Suppose that for every $x \in V$, if $x \in S$, then for every $y \in V$, if $y \in S$, then for every $c \in K$, $c x + y \in S$. Then $0 \in S$, and $x + y \in S$ for every $x \in S$ and every $y \in S$, and for every $x \in V$, if $x \in S$, then $c x \in S$ for every $c \in K$.
+
+*Proof.*
+
+- Since $S$ is nonempty, we can choose $v \in S$.
+- We show that $0 \in S$.
+  - Because $v \in S$, we have that $(-1) v + v \in S$ by assumption.
+  - Therefore, $-v + v \in S$ by `neg_one_smul`.
+  - Therefore, $0 \in S$.
+- We show both parts.
+- First, we show that for every $x \in S$ and every $y \in S$, $x + y \in S$.
+  - Let $x \in S$. Let $y \in S$.
+  - Because $x \in S$ and $y \in S$, we have that $1 x + y \in S$ by assumption.
+  - Therefore, $x + y \in S$.
+- Next, we show that for every $x \in V$, if $x \in S$, then for every $c \in K$, $c x \in S$.
+  - Let $x \in S$. Let $c$.
+  - Because $0 \in S$ and $x \in S$, we have that $c x + 0 \in S$ by assumption.
+  - Therefore, $c x \in S$.
+
+## Homework in discrete mathematics
+
+### odd_product_iff
+
+```lean
+theorem odd_product_iff (a b : ℤ) : Odd (a * b) ↔ Odd a ∧ Odd b := by
+  constructor
+  · intro h
+    by_contra hab
+    rw [not_and_or, Int.not_odd_iff_even, Int.not_odd_iff_even] at hab
+    rcases hab with ha | hb
+    · have : Even (a * b) := ha.mul_right b
+      exact Int.not_even_iff_odd.mpr h this
+    · have : Even (a * b) := hb.mul_left a
+      exact Int.not_even_iff_odd.mpr h this
+  · rintro ⟨⟨k, hk⟩, ⟨l, hl⟩⟩
+    use 2 * k * l + k + l
+    rw [hk, hl]
+    ring
+```
+
+Let $a$ and $b$ be integers. Then $a b$ is odd if and only if $a$ and $b$ are odd.
+
+*Proof.*
+
+- We show both directions.
+- First, we show that if $a b$ is odd then $a$ and $b$ are odd.
+  - Suppose that $a b$ is odd.
+  - Suppose, for contradiction, that it is not the case that $a$ and $b$ are odd.
+  - Because it is not the case that $a$ and $b$ are odd, if and only if $a$ is not odd or $b$ is not odd and it is not the case that $a$ and $b$ are odd, we have that $a$ is even or $b$ is even.
+    - We have that it is not the case that $a$ and $b$ are odd if and only if $a$ is not odd or $b$ is not odd (by `not_and_or`), if and only if $a$ is even or $b$ is not odd, if and only if $a$ is even or $b$ is even.
+  - We consider two cases.
+  - In the case where $a$ is even:
+    - Because $a$ is even, we have that $a b$ is even, as a multiple of an even number is even.
+    - This contradicts the fact that $a b$ is odd.
+  - In the case where $b$ is even:
+    - Because $b$ is even, we have that $a b$ is even, as a multiple of an even number is even.
+    - This contradicts the fact that $a b$ is odd.
+- Next, we show that if $a$ and $b$ are odd then $a b$ is odd.
+  - Suppose that $a$ and $b$ are odd.
+  - Then we can choose $k$ and $l$ such that $a = 2 k + 1$ and $b = 2 l + 1$.
+  - By the definition of odd, it suffices to show that $a b = 2 (2 k l + k + l) + 1$.
+  - Since $a = 2 k + 1$ and $b = 2 l + 1$, it suffices to show that $(2 k + 1) (2 l + 1) = 2 (2 k l + k + l) + 1$.
+    - We have that $a b = 2 (2 k l + k + l) + 1$ if and only if $(2 k + 1) b = 2 (2 k l + k + l) + 1$ (since $a = 2 k + 1$), if and only if $(2 k + 1) (2 l + 1) = 2 (2 k l + k + l) + 1$ (since $b = 2 l + 1$).
+  - By algebra, $(2 k + 1) (2 l + 1) = 2 (2 k l + k + l) + 1$.
+    - We have $(2 k + 1) (2 l + 1)$ $=$ $1 + k \cdot 2 + k l \cdot 4 + l \cdot 2$ $=$ $2 (2 k l + k + l) + 1$.
+
+### irrational_add_rational
+
+```lean
+theorem irrational_add_rational {x y : ℝ} (hx : Irrational x) (hy : ¬ Irrational y) : Irrational (x + y) := by
+  intro h
+  rw [irrational_iff_ne_rational] at hy
+  push_neg at hy
+  obtain ⟨a, b, hb, hy⟩ := hy
+  obtain ⟨q, hq⟩ := h
+  apply hx
+  use q - a / b
+  push_cast
+  linarith
+```
+
+Let $x$ and $y$ be real numbers. Suppose that $x$ is irrational and $y$ is not irrational. Then $x + y$ is irrational.
+
+*Proof.*
+
+- Suppose, for contradiction, that $x + y \in \mathrm{cast}(\mathbb{Q})$.
+- Because $y$ is not irrational, we have that it is not the case that for all integers $a$ and $b$, if $b \neq 0$ then $y \neq \frac{a}{b}$ by `irrational_iff_ne_rational`.
+- Therefore, there exist integers $a$ and $b$ such that $b \neq 0$ and $y = \frac{a}{b}$.
+  - We have that it is not the case that for all integers $a$ and $b$, if $b \neq 0$ then $y \neq \frac{a}{b}$ if and only if there exists an integer $z$ such that it is not the case that for every integer $b$, if $b \neq 0$ then $y \neq \frac{z}{b}$, if and only if there exist integers $a$ and $z$ such that it is not the case that if $z \neq 0$ then $y \neq \frac{a}{z}$, if and only if there exist integers $a$ and $b$ such that $b \neq 0$ and $\neg (y \neq \frac{a}{b})$, if and only if there exist integers $a$ and $b$ such that $b \neq 0$ and $y = \frac{a}{b}$.
+- Let $a$ and $b$ be such that $b \neq 0$ and $y = \frac{a}{b}$.
+- Since $x + y \in \mathrm{cast}(\mathbb{Q})$, we can choose $q$ such that $q = x + y$.
+- Since $x$ is irrational, it suffices to show that $x \in \mathrm{cast}(\mathbb{Q})$.
+- Take $q - \frac{a}{b}$.
+- By simplification, it suffices to show that $q - \frac{a}{b} = x$.
+- Since $y = \frac{a}{b}$ and $q = x + y$, $q - \frac{a}{b} = x$ by linear arithmetic.
+  - Suppose that $q - \frac{a}{b} < x$.
+  - Adding $y = \frac{a}{b}$, $q = x + y$, and $q - \frac{a}{b} < x$ gives a contradiction.
+  - Suppose that $x < q - \frac{a}{b}$.
+  - Adding $y = \frac{a}{b}$, $q = x + y$, and $x < q - \frac{a}{b}$ gives a contradiction.
+
+### sum_of_squares
+
+```lean
+theorem sum_of_squares (n : ℕ) : 6 * ∑ i ∈ Finset.range (n + 1), i ^ 2 = n * (n + 1) * (2 * n + 1) := by
+  induction n with
+  | zero => simp
+  | succ n ih =>
+    rw [Finset.sum_range_succ, mul_add, ih]
+    ring
+```
+
+Let $n$ be a natural number. Then $6 \sum_{i = 0}^{n} i^{2} = n (n + 1) (2 n + 1)$.
+
+*Proof.*
+
+- We proceed by induction on $n$.
+- Base case:
+  - By simplification, $6 \sum_{i = 0}^{0} i^{2} = 0 (0 + 1) (2 \cdot 0 + 1)$.
+    - We have $6 \sum_{i = 0}^{0} i^{2}$ $=$ $6 \sum_{x \in \{ 0 \}} x^{2}$ $=$ $6 \cdot 0^{2}$ (as a sum with one term is that term) $=$ $6 \cdot 0$ $=$ $0$ $=$ $0 \cdot 1$ $=$ $0 (0 + 1)$ $=$ $0 (2 \cdot 0 + 1)$.
+    - The rest is long and is not shown.
+- Inductive step:
+  - Suppose that the claim holds for $n$.
+  - By left distributivity, and as the last term can be taken out of the sum, since $6 \sum_{i = 0}^{n} i^{2} = n (n + 1) (2 n + 1)$, it suffices to show that $n (n + 1) (2 n + 1) + 6 (n + 1)^{2} = (n + 1) (n + 1 + 1) (2 (n + 1) + 1)$.
+    - We have that $6 \sum_{i = 0}^{n + 1} i^{2} = (n + 1) (n + 1 + 1) (2 (n + 1) + 1)$ if and only if $6 (\sum_{x = 0}^{n} x^{2} + (n + 1)^{2}) = (n + 1) (n + 1 + 1) (2 (n + 1) + 1)$ (as the last term can be taken out of the sum), if and only if $6 \sum_{x = 0}^{n} x^{2} + 6 (n + 1)^{2} = (n + 1) (n + 1 + 1) (2 (n + 1) + 1)$ (by left distributivity), if and only if $n (n + 1) (2 n + 1) + 6 (n + 1)^{2} = (n + 1) (n + 1 + 1) (2 (n + 1) + 1)$ (since $6 \sum_{i = 0}^{n} i^{2} = n (n + 1) (2 n + 1)$).
+  - By algebra, $n (n + 1) (2 n + 1) + 6 (n + 1)^{2} = (n + 1) (n + 1 + 1) (2 (n + 1) + 1)$.
+    - We have $n (n + 1) (2 n + 1) + 6 (n + 1)^{2}$ $=$ $6 + n \cdot 13 + n^{2} \cdot 9 + n^{3} \cdot 2$ $=$ $(n + 1) (n + 1 + 1) (2 (n + 1) + 1)$.
