@@ -64,7 +64,7 @@ distill obvious Set.mem_univ Set.mem_image Set.mem_image_of_mem Set.mem_preimage
   MonoidHom.mem_ker LinearMap.mem_ker RingHom.mem_ker Subgroup.mem_bot Subgroup.mem_top Submodule.mem_bot
   IsCompl.symm Equiv.symm_apply_apply Equiv.apply_symm_apply Set.toFinite Finset.finite_toSet
 
-distill obvious not_and_or not_or not_imp neg_one_smul one_pos lt_of_le_of_ne' even_two_mul neg_sub le_of_max_le_left le_of_max_le_right abs_zero zpow_neg_one zpow_add_one zpow_zero zpow_one_add
+distill obvious Filter.mp_mem Filter.univ_mem' not_and_or not_or not_imp neg_one_smul one_pos lt_of_le_of_ne' even_two_mul neg_sub le_of_max_le_left le_of_max_le_right abs_zero zpow_neg_one zpow_add_one zpow_zero zpow_one_add
   Right.add_pos_of_nonneg_of_pos OfNat.ofNat_ne_zero zero_pow Nat.le_succ_of_le add_le_iff_nonpos_right nonpos_iff_eq_zero Fintype.card_fin even_iff_two_dvd
   Set.diff_eq continuousOn_id continuousOn_const div_lt_iff₀ lt_div_iff₀ div_le_iff₀ le_div_iff₀ SMulCommClass.smul_comm
   congrFun' Eq.trans propext

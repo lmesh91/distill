@@ -2,7 +2,7 @@ import Lean
 import Distill.Core.Registry
 import Distill.Core.Document
 import Distill.Informalize.Origins
-import Distill.Informalize.PlanCases
+import Distill.Informalize.PlanHoles
 import Distill.Informalize.Tidy
 
 /-!
@@ -86,6 +86,10 @@ private def leavesParts (env : Environment) (proof : Expr) : Bool := Id.run do
   let parts := proof.getAppArgs.extract info.numParams proof.getAppNumArgs
   return isProp && isStructure env info.induct && parts.size ≥ 2 && parts.all (·.consumeMData.isMVar)
 
+/-- `⟨x, h⟩`, `Or.inl h` -/
+private def startsWithConstructor (env : Environment) (proof : Expr) : Bool :=
+  proof.consumeMData.headBeta.getAppFn.constName?.any env.isConstructor
+
 /-- What a step by automation did, if that says more than the step itself. -/
 private def traceStep (declName : Name) (step : ExtractedStep) (planned : PlannedStep) :
     IO (Array (Move Formula Reason)) := do
@@ -155,8 +159,6 @@ private def planOneGoal (declName : Name) (step : ExtractedStep) :
     if (proof.find? fun e => substitutions.any e.isAppOf).isSome then
       if let some moves ← replacing before.lctx after old new then return some moves
     -- `intro` by itself also says which definition it unfolds.
-    if isPureLambdaToMVar proof then return none
-    if let some moves ← planPartial declName old proof then if !moves.isEmpty then return some moves
     return none
 where
   /-- `subst` replaces a variable by what it is equal to, in the goal and in the facts. -/
@@ -315,8 +317,17 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
       let planned := mkStep (.move m) (branches := if i + 1 == moves.size then branches else #[])
         (generatedChildren := if i == 0 then step.generatedChildren else #[])
       if i == 0 then planned else { planned with source := .written "" }
+  let asHoles : IO (Option (Array PlannedStep)) := do
+    let (some proof, some before) := (step.assignedExpr?, goalBefore?) | return none
+    let steps? ← try ciAfter.runMetaM lctxBefore do
+        planHoles declName step.span step.newGoals.toArray (← instantiateMVars before.type) proof
+      catch _ => pure none
+    return steps?.map fun steps => steps.mapIdx fun i planned =>
+      let planned := { planned with idx := step.idx, primaryStep? := some step, admittedDeps := step.admittedDeps }
+      if i == 0 then { planned with source := .written raw, generatedChildren := step.generatedChildren } else planned
   let mkOpaque := do
     if let some moves ← planRestated declName step then return asSteps moves
+    if let some steps ← asHoles then return steps
     let mut branches : Array Branch := #[]
     if step.goalsAfter.length ≥ step.goalsBefore.length then
       let numNew := max 1 (step.goalsAfter.length - (step.goalsBefore.length - 1))
@@ -351,6 +362,9 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
   if (methodExplaining? env step.stxKind).isNone then
     if let some (moves, branches) ← planCases declName step then return asSteps moves branches
     if let some moves ← planOneGoal declName step then return asSteps moves
+    -- `use x` and `refine ⟨h, ?_⟩` show the goal in part.
+    if step.newGoals.length == 1 && step.assignedExpr?.any (startsWithConstructor env) then
+      if let some steps ← asHoles then return steps
   if let some method := methodExplaining? env step.stxKind then
     match ← planMethodStep declName step method with
     | some (action, concludes?) => return #[mkStep action (concludes? := concludes?)]
@@ -436,11 +450,9 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
   -- Goal split (`ext` / `apply`)
   if step.goalsAfter.length > step.goalsBefore.length then
     let ext? := step.usedConstants.find? (isExtLemma env) <|> leanExt?
-    let known ← match step.assignedExpr?, goalBefore? with
-      | some val, some md => try ciAfter.runMetaM lctxBefore (knownParts declName md.type val) catch _ => pure #[]
-      | _, _ => pure #[]
-    let splits := !known.isEmpty || step.assignedExpr?.any (leavesParts env)
+    let splits := step.assignedExpr?.any (leavesParts env)
     if ext?.isNone && !splits then
+      if let some steps ← asHoles then return steps
       if !step.hasTermInfo then return ← mkOpaque
       let some val := step.assignedExpr? | return ← mkOpaque
       if isUnsupportedTerm env val then return ← mkOpaque
@@ -491,7 +503,6 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
         catch _ => return { goal }
       let branches := branches.mapIdx fun i (b : Branch) => { b with goal := parts[i]?.getD b.goal }
       return #[mkStep (.move (.split parts into reason)) (branches := branches)]
-    if !known.isEmpty then return asSteps (known.push (.split parts .others {}))
     if splits then
       let isIff := step.assignedExpr?.any (·.consumeMData.isAppOf ``Iff.intro)
       return #[mkStep (.move (.split parts (if isIff then .directions else .parts) {}))]
@@ -515,6 +526,9 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
       | some val =>
         !isUnsupportedTerm env val && (extractHaveProof? val).isNone && (isPureLambdaToMVar val || isExtLambdaToMVar env val)
       | none => false
+    -- `refine Subset.antisymm h fun x hx => ?_` is by a theorem that `ext` knows, too.
+    if isPureIntro && step.hasTermInfo && !step.assignedExpr?.any isPureLambdaToMVar then
+      if let some steps ← asHoles then return steps
     if isPureIntro then
       let lctxClean ← ciAfter.runMetaM lctxAfter (withReadableNames lctxAfter)
       let items ← ciAfter.runMetaM lctxAfter do

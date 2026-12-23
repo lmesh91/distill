@@ -256,10 +256,10 @@ Let $A$, $B$, and $C$ be sets. Then $A \cap (B \cup C) = A \cap B \cup A \cap C$
   - Suppose that $x \in A \cap (B \cup C)$.
   - We consider two cases.
   - In the case where $x \in A$ and $x \in B$:
-    - It suffices to show that $x \in A \cap B$.
+    - By the definition of union, it suffices to show that $x \in A \cap B$.
     - Since $x \in A$ and $x \in B$, $x \in A \cap B$ by the definition of intersection.
   - In the case where $x \in A$ and $x \in C$:
-    - It suffices to show that $x \in A \cap C$.
+    - By the definition of union, it suffices to show that $x \in A \cap C$.
     - Since $x \in A$ and $x \in C$, $x \in A \cap C$ by the definition of intersection.
 - Next, we show that if $x \in A \cap B \cup A \cap C$ then $x \in A \cap (B \cup C)$.
   - Suppose that $x \in A \cap B \cup A \cap C$.
@@ -1496,6 +1496,7 @@ Let $x$ and $y$ be real numbers. Suppose that $x < y$. Then there exists $z$ suc
 
 *Proof.*
 
+- Take $z = \frac{x + y}{2}$.
 - We show both parts.
 - First, we show that $x < \frac{x + y}{2}$.
   - Since $x < y$, $x < \frac{x + y}{2}$ by linear arithmetic.
@@ -1544,6 +1545,7 @@ Let $a$ and $b$ be real numbers. Suppose that $a \neq 0$. Then there is exactly 
 
 *Proof.*
 
+- Take $x = \frac{-b}{a}$.
 - We show both parts.
 - First, we show that $a \frac{-b}{a} + b = 0$.
   - By clearing denominators, since $a \neq 0$, it suffices to show that $b (-1 + 1) = 0$.
@@ -1737,7 +1739,7 @@ Let $A$, $B$, and $C$ be sets. Suppose that $A \subseteq B$. Then $A \subseteq B
 
 - Let $x \in A$.
   - By the definition of subset, it suffices to show that for every $x \in A$, $x \in B \cup C$.
-- It suffices to show that $x \in B$.
+- By the definition of union, it suffices to show that $x \in B$.
 - Since $A \subseteq B$ and $x \in A$, $x \in B$ by the definition of subset.
 
 ### union_subset'
@@ -4315,7 +4317,7 @@ Let $K$ be a field. Let $V$ be a vector space over $K$. Let $S$ be a set of elem
   - Because $v \in S$, we have that $(-1) v + v \in S$ by assumption.
   - Therefore, $-v + v \in S$.
   - Therefore, $0 \in S$.
-- We show both parts.
+- We show the other parts.
 - First, we show that for every $x \in S$ and every $y \in S$, $x + y \in S$.
   - Let $x \in S$. Let $y \in S$.
   - Because $x \in S$ and $y \in S$, we have that $1 x + y \in S$ by assumption.

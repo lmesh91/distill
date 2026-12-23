@@ -162,7 +162,8 @@ def isUnsupportedTerm (env : Environment) (e : Expr) : Bool :=
       Lean.Meta.isMatcherCore env c)
   -- `findExt?` looks once at a part that occurs often.
   (e.findExt? fun
-    | .const c _ => if isUnsupported c && (methodOfProof? env (.const c [])).isNone then .found else .done
+    -- An `if` that is no proof is a part of what is shown.
+    | .const c us => if isUnsupported c && !([``ite, ``dite].contains c && us != [.zero]) && (methodOfProof? env (.const c [])).isNone then .found else .done
     | .forallE .. => .done
     | e => if (methodOfProof? env e).isSome then .done else .visit).isSome
 
