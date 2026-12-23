@@ -33,6 +33,10 @@ private def means : List (String × String) := [
   ("if P implies Q and R, then S", "(P → Q ∧ R) → S"),
   ("if u is a natural number, then u is nonnegative", "∀ (u : Nat), 0 ≤ u"),
   ("x and y are elements of A with x ≠ y", "x ∈ A ∧ y ∈ A ∧ x ≠ y"),
+  ("the square of m = 9", "m * m = 9"),
+  ("the square of m + 1 ≤ 9 and P", "(m + 1) * (m + 1) ≤ 9 ∧ P"),
+  ("the sum of m and n = k", "m + n = k"),
+  ("P and not P", "P ∧ ¬P"),
   ("the sum of m and n is not 5", "¬m + n = 5"),
   ("every element of the union of A and B is in C", "∀ (w : α), w ∈ A ∪ B → w ∈ C"),
   ("x cannot be in A", "¬x ∈ A"),
@@ -341,6 +345,19 @@ run_cmd do
       unless ← isDefEq type expected do
         throwError "'{statement}' is read as {type}"
     set saved
+
+-- Proof steps read the same propositions.
+example (P Q : Prop) (h : P) (k : ¬P) : Q := by
+  Since P and not P, we have a contradiction.
+
+example (P Q : Prop) (h : P → Q) (k : ¬Q) : ¬P := by
+  Suppose that P.
+  Then Q.
+  Since Q and not Q, we have a contradiction.
+
+example (P : Prop) : ¬P → ¬P := by
+  Suppose that not P.
+  Then not P.
 
 -- A long sentence takes about as long as its parts, and is still read.
 run_cmd withObjects do

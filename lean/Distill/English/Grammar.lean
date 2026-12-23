@@ -532,6 +532,15 @@ private def unknownWords (p : String.Pos.Raw) : ReadM (Array Reading) := do
 private def adjective (p : String.Pos.Raw) : ReadM (Array Reading) :=
   return (← concept .adjective p).map (·.1)
 
+/-- Lean reads "the square of 3 = 9" with `3 = 9` in the slot. This is the square of `3`, and then `= 9`. -/
+private def relationOutOfSlot? (operation : Syntax) : Option Syntax := do
+  let concept := operation[1]
+  let slot ← concept.getArgs.back?
+  guard (slot.isOfKind dcSlot)
+  let .node _ _ #[left, .atom .., _] := slot.getArgs.back! | none
+  let value := concept.setArgs (concept.getArgs.pop.push (slot.setArgs (slot.getArgs.pop.push left)))
+  return slot.getArgs.back!.setArg 0 (operation.setArg 1 value)
+
 /-- An adjective in a list, which can have its own "not": "in A but not in B". -/
 private def adjectiveInList (p : String.Pos.Raw) : ReadM (Array Reading) := do
   let some not_ ← words? p ["not"] | adjective p
@@ -833,6 +842,8 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
               stx := mkNode dpSame #[opening.stx, r.stx, closing.stx], stop := closing.stop }
   -- "The sum of m and n is 5"
   for object in ← theOperation p do
+    if let some equation := relationOutOfSlot? object.stx then
+      found := found.push { object with stx := mkNode dpTerm #[equation, noWords], cost := object.cost + 1 }
     let some is ← words? object.stop ["is"] | continue
     let not? ← words? is.stop ["not"]
     for f in ← formulas (not?.elim is.stop (·.stop)) do
