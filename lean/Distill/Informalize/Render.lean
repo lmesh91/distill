@@ -191,7 +191,7 @@ private def titleOf (env : Environment) (declName currNs : Name) : String :=
 
 /-- Render a theorem's statement into UI `RichText` and canonical `Distill.English` header lines. -/
 def renderStatement (declName : Name) (declType : Expr) (role : String := "theorem")
-    (currNs : Name := .anonymous) (arity? : Option Nat := none) : MetaM (RichText × String) := do
+    (currNs : Name := .anonymous) (arity? : Option Nat := none) : MetaM (Phrase × String) := do
   forallBoundedTelescope declType (some (← arity?.getDM (countExplicitBindersM declType))) fun fvars body => do
   withShownNames fvars fun inaccessible => do
     let introductions ← sayIntroductions fvars inaccessible body
@@ -204,7 +204,7 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
     let hdr :=
       if role == "example" then "distill example"
       else s!"distill {if role == "lemma" then "lemma" else "theorem"} {title}"
-    return ((joinSentences sentences.toList).text,
+    return (joinSentences sentences.toList,
       hdr ++ String.join (sentences.toList.map ("\n  " ++ ·.source)))
 
 /-- Render the canonical Lean 4 declaration header (`@[distill_name ...]\ntheorem ... := by`)

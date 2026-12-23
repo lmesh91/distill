@@ -537,6 +537,8 @@ structure InteractiveDecl where
   headerOrigin : StepSourceMode := .lean
   isTermProof : Bool := false
   statement? : Option RichText := none
+  /-- The words of `englishHeader?`, if `statement?` says it in another way. -/
+  statementSource? : Option RichText := none
   englishHeader? : Option String := none
   leanHeader? : Option String := none
   fullEnglish? : Option String := none

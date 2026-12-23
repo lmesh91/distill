@@ -147,6 +147,8 @@ export type InteractiveDecl = {
 	isTermProof?: boolean;
 	endsUnfinished?: boolean;
 	statement?: TextPart[] | null;
+	/** The words of `englishHeader`, if `statement` says it in another way. */
+	statementSource?: TextPart[] | null;
 	englishHeader?: string | null;
 	leanHeader?: string | null;
 	attachedNotations?: NotationEntry[];

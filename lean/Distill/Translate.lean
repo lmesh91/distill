@@ -230,7 +230,7 @@ def resolveAtomInTrees (trees : Array InfoTree) (params : ResolveAtomParams) : I
     let some (.thmInfo info) := (← getEnv).find? name | return explanation
     if explanation.doc?.isSome then return explanation
     let statement? ← try some <$> renderStatement name info.type catch _ => pure none
-    return { explanation with meaning? := statement?.map (·.1) }
+    return { explanation with meaning? := statement?.map (·.1.text) }
   catch _ => return unknown
 
 /-- RPC endpoint resolving full hover metadata for a clicked or hovered semantic atom. -/

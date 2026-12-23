@@ -646,7 +646,7 @@ export function reconcileInspection(
 			endsUnfinished: Boolean(iDecl.endsUnfinished),
 			isVerified: iDecl.verification?.status === 'verified',
 			attachedNotations: iDecl.attachedNotations,
-			statementRichText: iDecl.statement ?? undefined,
+			statementRichText: iDecl.statementSource ?? iDecl.statement ?? undefined,
 			members: iDecl.members,
 			inlineTermEnglishLines,
 			inlineTermRichText,

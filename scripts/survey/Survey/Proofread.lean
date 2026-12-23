@@ -171,6 +171,9 @@ def proofread (file : String) (own : List String) (d : InteractiveDecl) : Array 
       if d.role == "inductive" && kind == "Lean name in a formula" then continue
       found := found.push (finding kind (said text))
   -- The document shows the source, with these words and formulas.
+  if let some written := d.statementSource? then
+    for kind in (checkText own written).eraseDups.filter ["formula is not typeset", "symbols among the words"].contains do
+      found := found.push (finding kind ("on the page: " ++ said written))
   for s in steps do
     let some written := s.sourceText? | continue
     let shown := "on the page: " ++ said written

@@ -204,7 +204,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
   else
     let (stmtUi, engHeader) ←
       try d.ctx.runMetaM {} (withPrintingLimit <| renderStatement d.declName d.declType d.role d.ctx.currNamespace d.binderCount?)
-      catch _ => pure (#[.code (toString d.declName), .text " (Distill cannot show this statement.)"], s!"distill {d.role} {d.declName}")
+      catch _ => pure ({ text := #[.code (toString d.declName), .text " (Distill cannot show this statement.)"] }, s!"distill {d.role} {d.declName}")
     let leanHeader ←
       try
         d.ctx.runMetaM {} <| withPrintingLimit do
@@ -242,7 +242,8 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
       headerOrigin := d.headerOrigin
       isTermProof := d.isTermProof
       endsUnfinished := d.endsUnfinished
-      statement? := some stmtUi
+      statement? := some stmtUi.text
+      statementSource? := stmtUi.sourceText?
       englishHeader? := some engHeader
       leanHeader? := some leanHeader
       fullEnglish? := some (s!"{engHeader}\nproof\n" ++
