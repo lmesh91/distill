@@ -231,7 +231,7 @@ private def closers (goal : Expr) : MetaM (List String) := do
       let some P ← negated? (← instantiateMVars d.type) | continue
       if (← instantiateMVars d.type).isForall then continue
       for lean in ← generalFacts P do refuting := s!"(refine {d.userName} ?_; {lean})" :: refuting
-  return ["assumption", "rfl", "omega", "contradiction"] ++ refuting ++ (if isEquation then ["grobner"] else []) ++ general ++
+  return ["assumption", "rfl", "omega"] ++ (if goal.isConstOf ``False then ["contradiction"] else []) ++ refuting ++ (if isEquation then ["grobner"] else []) ++ general ++
     (if isOrder then ["grind"] else []) ++ equations
 where
   /-- Putting equal things in place of each other: from `A ∩ B = A` and `x ∈ A` to `x ∈ A ∩ B`, or from
@@ -280,8 +280,10 @@ private def throughMeanings (g : MVarId) : TacticM (MVarId × Array String) := d
       if let some [g'] ← run? g lean then g := g'; script := script.push lean
   return (g, script)
 
-/-- Add what follows from the facts by "if P, then Q", where `P` is known, and by "for every x with P x, Q x". -/
-private partial def applyKnown (g : MVarId) (fuel : Nat := 6) : TacticM (MVarId × Array String) := do
+/-- Add what follows from the facts by "if P, then Q", where `P` is known, and by "for every x with P x, Q x". What
+is added is not used for more: a chain of such steps is for the writer to say. -/
+private partial def applyKnown (g : MVarId) (fuel : Nat := 6) (added : Array Name := #[]) :
+    TacticM (MVarId × Array String) := do
   if fuel == 0 then return (g, #[])
   let decls ← g.withContext do return (← getLCtx).decls.toArray.filterMap id |>.filter (!·.isImplementationDetail)
   for d in decls do
@@ -293,7 +295,7 @@ private partial def applyKnown (g : MVarId) (fuel : Nat := 6) : TacticM (MVarId 
       let #[premise] := premises | return none
       unless args.back? == some premise do return none
       for h in decls do
-        if h.fvarId == d.fvarId || !(← isProp h.type) then continue
+        if h.fvarId == d.fvarId || added.contains h.userName || !(← isProp h.type) then continue
         let saved ← saveState
         let fits ← withReducible (isDefEq (← inferType premise) h.type)
         let new ← instantiateMVars conclusion
@@ -301,11 +303,11 @@ private partial def applyKnown (g : MVarId) (fuel : Nat := 6) : TacticM (MVarId 
         if !fits || new.hasExprMVar then continue
         if ← decls.anyM fun k => withReducible (isDefEq k.type new) then continue
         let name := (← getLCtx).getUnusedName `h
-        return some s!"have {name} := {d.userName}{String.join (List.replicate (args.size - 1) " _")} {h.userName}"
+        return some <| (name, ·) s!"have {name} := {d.userName}{String.join (List.replicate (args.size - 1) " _")} {h.userName}"
       return none
-    if let some lean := lean? then
+    if let some (name, lean) := lean? then
       if let some [g'] ← run? g lean then
-        let (g', more) ← applyKnown g' (fuel - 1)
+        let (g', more) ← applyKnown g' (fuel - 1) (added.push name)
         return (g', #[lean] ++ more)
   return (g, #[])
 
@@ -425,6 +427,8 @@ private partial def closeInCases? (g : MVarId) (fuel : Nat) : TacticM (Option St
     let split := s!"rcases {d.userName} with {d.userName} | {d.userName}"
     let inCase (g : MVarId) : TacticM (Option String) := do
       let (g, parts) ← takeApart g
+      -- This case cannot be, as for `P` in "P or Q", when `P` is false.
+      if ← closes g "contradiction" then return some ("; ".intercalate (parts.push "contradiction").toList)
       let some last ← closeInCases? g (fuel - 1) | return none
       return some ("; ".intercalate (parts.push last).toList)
     if let some [left, right] ← run? g split then
@@ -445,6 +449,13 @@ partial def routine? (g : MVarId) : TacticM (Option String) := do
     restoreState start
     return none
 where search (g : MVarId) : TacticM (Option String) := do
+  -- From facts that contradict each other everything follows, but the writer does not mean that.
+  let goal ← g.withContext do whnfR (← instantiateMVars (← g.getType))
+  unless goal.isConstOf ``False do
+    let start ← saveState
+    let isAbsurd ← closes g "(exfalso; contradiction)"
+    restoreState start
+    if isAbsurd then return none
   let saved ← saveState
   let goals ← getGoals
   let g ← withoutAuxDecls g
