@@ -23,9 +23,9 @@ attribute [distill_name partition] Setoid.IsPartition
 
 /-! ## Kinds of orders. Mathlib has the order of a type, and the property of being such a relation. -/
 
-attribute [distill_name preorder] Preorder
-attribute [distill_name partial order] PartialOrder
-attribute [distill_name linear order, distill_name total order] LinearOrder
+attribute [distill_name preordered set, distill_name preorder] Preorder
+attribute [distill_name partially ordered set, distill_name partial order] PartialOrder
+attribute [distill_name linearly ordered set, distill_name linear order, distill_name total order] LinearOrder
 attribute [distill_name preorder relation] IsPreorder
 attribute [distill_name partial order relation] IsPartialOrder
 attribute [distill_name linear order relation, distill_name total order relation] IsLinearOrder

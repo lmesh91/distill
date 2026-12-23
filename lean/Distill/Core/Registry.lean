@@ -1,5 +1,6 @@
 import Lean
 import Distill.Core.Document
+import Distill.Core.LatexRules
 
 /-!
 # Distill Core Registry (`@[distill_name]`, `@[distill_unfold]`, `@[distill_ext]`)
@@ -827,6 +828,28 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
               return ← withLocalDeclD n ty fun fv => do
                 let b ← go (body.instantiate1 fv) 0
                 return s!"\\\{{vName} \\mid {b}\\}"
+        -- `distill latex` says how it is written with these arguments.
+        if (latexRuleExt.getState env).contains c then
+          let exArgs ← try explicitArgsOf fn args catch _ => pure #[]
+          let entry? ← findNotation? e
+          let precedence := match operatorOf[toString c]? with
+            | some (_, p) => p
+            | none => entry?.elim 100 (·.precedence)
+          let isOperator := operatorOf.contains (toString c) || entry?.any (·.fixity == "infix")
+          let level (i : Nat) := if isOperator then precedence + i else 0
+          let sides? ← match exArgs with
+            | #[a] => pure (some ((a, ← go a (level 0)), (a, "")))
+            | #[a, b] => pure (some ((a, ← go a (level 0)), (b, ← go b (level 1))))
+            | _ => pure none
+          if let some (left, right) := sides? then
+            if let some rule := latexRule? env c left right then
+              -- Between braces, as in `\\frac{#1}{#2}`, nothing needs parentheses.
+              let inBraces (slot : String) := (rule.template.splitOn s!"\{{slot}}").length > 1
+              let said (side : Expr × String) (slot : String) : MetaM String :=
+                if inBraces slot then go side.1 0 else pure side.2
+              let isClosed := inBraces "#1" && (exArgs.size == 1 || inBraces "#2")
+              return wrapPrec (applyLatexTemplate rule.template (← said left "#1") (← said right "#2"))
+                (if isClosed then 100 else precedence) outerPrec
         -- Check notation registry (custom templates, Sets.lean, user defs, typeclass heads)
         if let some entry ← findNotation? e then
           let exArgs ← try explicitArgsOf fn args catch _ => pure args

@@ -38,6 +38,7 @@ attribute [distill_name p-group] IsPGroup
 /-! ## Subgroups and quotients -/
 
 attribute [distill_name subgroup] Subgroup
+distill noun Subgroup "subgroup of {1}"
 attribute [distill_name normal, distill_name normal subgroup] Subgroup.Normal
 attribute [distill_name index] Subgroup.index
 attribute [distill_name relative index] Subgroup.relIndex
@@ -52,8 +53,8 @@ attribute [distill_name Sylow subgroup] Sylow
 
 /-! ## Homomorphisms -/
 
-attribute [distill_name homomorphism, distill_name group homomorphism] MonoidHom
-attribute [distill_name isomorphism, distill_name group isomorphism] MulEquiv
+distill noun MonoidHom "homomorphism from {1} to {2}"
+distill noun MulEquiv "isomorphism from {1} to {2}"
 attribute [distill_name kernel, distill_unfold Membership.mem] MonoidHom.ker
 attribute [distill_name image, distill_unfold Membership.mem] MonoidHom.range
 attribute [distill_name image of a subgroup, distill_unfold Membership.mem] Subgroup.map
@@ -62,7 +63,7 @@ attribute [distill_name preimage, distill_name preimage of a subgroup,
 
 /-! ## Actions -/
 
-attribute [distill_name action, distill_name group action] MulAction
+distill noun MulAction "type with an action of {1}"
 attribute [distill_name orbit, distill_unfold Membership.mem] MulAction.orbit
 attribute [distill_name stabilizer, distill_unfold Membership.mem] MulAction.stabilizer
 attribute [distill_name fixed points, distill_unfold Membership.mem] MulAction.fixedPoints

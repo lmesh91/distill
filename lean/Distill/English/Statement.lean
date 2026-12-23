@@ -133,7 +133,8 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
   let mut conclusion? : Option (TSyntax `term) := none
   let mut usedNames : Array Name := #[]
   -- All sets in a statement are sets of the same type, unless it says something else.
-  if introductions.any fun (_, d?) => d?.any (·.isOpenType) then
+  if introductions.any (fun (_, d?) => d?.any (·.isOpenType)) &&
+      !introductions.any (fun (_, d?) => d?.any (·.names.any (·.getId == `α))) then
     usedNames := usedNames.push `α
     binders := binders.push (← `(bracketedBinder| {$(mkIdent `α) : Type _}))
   for (line, d?) in introductions do

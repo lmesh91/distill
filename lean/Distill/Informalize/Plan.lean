@@ -99,6 +99,32 @@ private def collectAdmittedDepsFor
     | some ds => mergeNatDeps acc ds
     | none => acc
 
+/-- Detect `Or.elim` / `Or.casesOn` / `Or.rec` applied to a disjunction scrutinee,
+returning `(leftProp, rightProp, scrutinee, some (leftBranch, rightBranch))` when branches are
+present. -/
+private partial def findOrElimInfo? (e : Expr) :
+    Option (Expr × Expr × Expr × Option (Expr × Expr)) :=
+  let e := e.consumeMData.headBeta
+  let fn := e.getAppFn
+  let args := e.getAppArgs
+  if (fn.isConstOf ``Or.elim || fn.isConstOf ``Or.casesOn || fn.isConstOf ``Or.rec) &&
+     args.size >= 4 then
+    let branches? := if args.size >= 6 then some (args[4]!, args[5]!) else none
+    some (args[0]!, args[1]!, args[3]!, branches?)
+  else
+    match e with
+    | .letE _ _ _ b _ => findOrElimInfo? b
+    | _ => none
+
+/-- The step that finishes a goal with a proof that uses `cited` and `reason`. -/
+private def concludeWith (goal : Formula) (cited : Array Expr) (reason : Reason)
+    (isAssumption isProjection : Bool) : MetaM PlannedAction := do
+  let manner := if !reason.isNone then .plain
+    else if isAssumption then .known else if isProjection then .inParticular else .plain
+  return .move (.claim #[goal] (← cited.mapM (Formula.of ·)) reason manner (closes := true))
+
+mutual
+
 /-- Walk a compound proof term `Expr` and unfold nontrivial proof subterms into folded child steps
 under a structural `We show that P.` goal step; returns `none` for simple single-sentence proofs. -/
 private partial def planCompoundClose (env : Environment) (declName : Name)
@@ -155,8 +181,14 @@ private partial def planCompoundClose (env : Environment) (declName : Name)
       children := children.push nested
       prevShape? := none
     else if isUnsupportedTerm env a then
-      children := children.push <| mkLeanStep children.size (.opaque true (← Formula.of aTy)) span
-        (.term (← Formula.of a)) (origin := .generated)
+      let (claim, term) := (← Formula.of aTy, StepSource.term (← Formula.of a))
+      -- It can be a proof of several steps, such as `fun x hx => ⟨f x, …⟩`.
+      let inside ← planExprProof env declName span aTy a
+      let isExplained := inside.any fun p => !(p.action matches .opaque .. | .move (.introduce _))
+      children := children.push <| if isExplained then
+          mkLeanStep children.size (.move (.prove claim {})) span term inside (origin := .generated)
+            (concludes? := some aTy) (isAdmitted := inside.any (·.isAdmitted))
+        else mkLeanStep children.size (.opaque true claim) span term (origin := .generated)
       prevShape? := none
     else
       let (cited, reason) ← analyzeProofTerm declName lctxBefore aTy a
@@ -184,30 +216,6 @@ private partial def planCompoundClose (env : Environment) (declName : Name)
     -- A part without an explanation is never out of sight.
     (folded := isGen && children.all (·.folded))
     (admittedDeps := admittedDeps) (concludes? := some goalType)
-
-/-- Detect `Or.elim` / `Or.casesOn` / `Or.rec` applied to a disjunction scrutinee,
-returning `(leftProp, rightProp, scrutinee, some (leftBranch, rightBranch))` when branches are
-present. -/
-private partial def findOrElimInfo? (e : Expr) :
-    Option (Expr × Expr × Expr × Option (Expr × Expr)) :=
-  let e := e.consumeMData.headBeta
-  let fn := e.getAppFn
-  let args := e.getAppArgs
-  if (fn.isConstOf ``Or.elim || fn.isConstOf ``Or.casesOn || fn.isConstOf ``Or.rec) &&
-     args.size >= 4 then
-    let branches? := if args.size >= 6 then some (args[4]!, args[5]!) else none
-    some (args[0]!, args[1]!, args[3]!, branches?)
-  else
-    match e with
-    | .letE _ _ _ b _ => findOrElimInfo? b
-    | _ => none
-
-/-- The step that finishes a goal with a proof that uses `cited` and `reason`. -/
-private def concludeWith (goal : Formula) (cited : Array Expr) (reason : Reason)
-    (isAssumption isProjection : Bool) : MetaM PlannedAction := do
-  let manner := if !reason.isNone then .plain
-    else if isAssumption then .known else if isProjection then .inParticular else .plain
-  return .move (.claim #[goal] (← cited.mapM (Formula.of ·)) reason manner (closes := true))
 
 /-- Decompose a term-mode proof (lambdas, `have`/`let`, `sorry`, applications) into structured
 `PlannedStep`s, falling back conservatively on unsupported constructs (induction, tactics) to
@@ -310,6 +318,8 @@ private partial def planExprProof (env : Environment) (declName : Name) (span : 
   let action ← concludeWith goal cited reason isAssump (isProjectionProof proofTerm)
   return #[mkLeanStep startIdx action span term (admittedDeps := leafDeps)
     (concludes? := some goalType) (isTrivialConclude := isAssump && reason.isNone)]
+
+end
 
 /-- What the goal `g` asks for. -/
 private def goalFormula? (mctx : MetavarContext) (g : MVarId) : Option Formula :=
@@ -556,9 +566,16 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
         return (mdType, action, isAssumption && reason.isNone)
     return #[mkStep action (concludes? := if goalBefore?.isSome then some mdType else none)
       (isTrivialConclude := isTrivial)]
+  let leanExt? ← match step.assignedExpr?, goalBefore? with
+    | some val, some md =>
+      try ciAfter.runMetaM lctxBefore (extTheoremUsed? md.type val) catch _ => pure none
+    | _, _ => pure none
+  let byExtensionality (ext : Name) : Reason :=
+    { theorems := #[{ declName := ext, name := .named <|
+        (findByDecl? env ext).map (·.phrase) |>.getD "extensionality" }] }
   -- Goal split (`ext` / `apply`)
   if step.goalsAfter.length > step.goalsBefore.length then
-    let ext? := step.usedConstants.find? (isExtLemma env)
+    let ext? := step.usedConstants.find? (isExtLemma env) <|> leanExt?
     let splits := step.assignedExpr?.any (leavesParts env)
     if ext?.isNone && !splits then
       if step.hasNestedTactic || !step.hasTermInfo then return ← mkOpaque
@@ -596,9 +613,8 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
       return (bad, allSub, parts)
     if bad then return ← mkOpaque
     if let some ext := ext? then
-      let name := (findByDecl? env ext).map (·.phrase) |>.getD "extensionality"
       let into := if parts.size == 2 && allSub then .inclusions else .extensional
-      let reason : Reason := { theorems := #[{ declName := ext, name := .named name }] }
+      let reason := byExtensionality ext
       -- Each goal starts with the objects that the lemma introduces.
       let branches ← step.goalsAfter.toArray.mapM fun g => do
         let goal := (goalFormula? step.mctxAfter g).getD default
@@ -669,6 +685,19 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
             catch _ => pure #[]
           | _, _ => pure #[]
       return #[mkStep (.move (.introduce items)) (children := autoChildren)]
+    -- `ext x` says first what is to be shown for all `x`, since the goal did not say it.
+    if let (some ext, some goal) := (leanExt?, goalAfter?) then
+      let (forAll, items) ← ciAfter.runMetaM lctxAfter do
+        withLCtx (← withReadableNames lctxAfter) (← getLocalInstances) do
+          let decls ← introduced.mapM (·.fvarId.getDecl)
+          let forAll ← mkForallFVars (introduced.map (·.toExpr)) (← instantiateMVars goal.type)
+          -- It is said before the objects are there.
+          return ({ ← Formula.of forAll with lctx := lctxBefore }, ← buildIntroItems decls)
+      let names := (introduced.filter (!·.type.isSort)).map (·.userName.eraseMacroScopes)
+      return #[
+        { mkStep (.move (.reduce forAll (byExtensionality ext))) (generatedChildren := #[]) with
+          source := .written s!"apply {ext}" },
+        { mkStep (.move (.introduce items)) with source := .intro names }]
     let haveVal? :=
       introduced.back?.bind (·.value?) <|> (step.assignedExpr?.bind extractHaveProof?)
     if haveVal?.isNone && step.children.isEmpty then
@@ -750,16 +779,20 @@ private partial def groupPlannedSteps (steps : Array PlannedStep) : Array Planne
   return out
 
 /-- Count the leading named and instance binders of a declaration type, stopping before trailing
-non-hypothesis universal quantifiers that belong inside the conclusion. -/
-partial def countExplicitBindersM (e : Expr) (seenProp : Bool := false) : MetaM Nat := do
+universal quantifiers that belong inside the conclusion: `∀ x, …` after a hypothesis. A variable in
+braces, as in `(h : 0 < x) {y : Nat}`, is not one of those. `hypotheses` are the ones before `e`. -/
+partial def countExplicitBindersM (e : Expr) (hypotheses : Array Expr := #[]) : MetaM Nat := do
   match e with
   | .forallE n d b info =>
     let c := n.eraseMacroScopes
     if b.hasLooseBVar 0 || info.isInstImplicit || (!c.isAnonymous && !n.hasMacroScopes) then
       let isP ← try isProp d catch _ => pure false
-      if !isP && seenProp then return 0
+      -- Objects are said before the hypotheses, so they cannot be about one.
+      if !isP && !hypotheses.isEmpty && (info.isExplicit ||
+        hypotheses.any fun h => d.containsFVar h.fvarId!) then return 0
       withLocalDeclD (if c.isAnonymous then `x else c) d fun fv =>
-        return 1 + (← countExplicitBindersM (b.instantiate1 fv) (seenProp || isP))
+        return 1 + (← countExplicitBindersM (b.instantiate1 fv)
+          (if isP && !info.isInstImplicit then hypotheses.push fv else hypotheses))
     else return 0
   | _ => return 0
 
