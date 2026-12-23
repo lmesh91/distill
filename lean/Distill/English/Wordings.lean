@@ -25,7 +25,7 @@ scoped wording Move.introduce
 
 scoped wording Move.claim
   "[(Then|Thus|So|Hence|Therefore|Also|Now) [,]] (Because|Since|As|Given [that]|From|Combining|Together with) !({object} was) {facts} [,]
-   [(we ~ (have|get|obtain|conclude|deduce|know|see|find) [that]|it follows ~ [that]|[(this|it)] {link})]
+   [(we ~ (have|get|obtain|conclude|deduce|know|see|find) [that]|we (can|may) ~ write|it follows ~ [that]|[(this|it)] {link})]
    ~ {claim} ~ [{reason}] {notes}"
 scoped wording Move.claim
   "(Then|Thus|So|Hence|Therefore|Consequently|(Note|Notice|Observe|Recall|Claim) [that]

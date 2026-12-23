@@ -66,6 +66,11 @@ As a sentence runs, it records the Lean tactics that do the same thing. The Code
 | Leave out                              | `Proof omitted.`                                                                                              |
 | Comment                                | `Remark: ...`                                                                                                 |
 
+### What a writer leaves out
+
+- **Routine steps** (`English/Routine.lean`): when nothing else proves a claim, Distill unfolds the definitions that it is about, takes apart what the facts say, tries the few objects that they mention, and closes each part with a tactic. The step shows a detail that says "by routine steps", and Code view shows the tactics that were found.
+- **What a sentence takes for granted** (`Tactics.lean`): "there is an x such that P" and "if P, then Q" are facts, and a writer goes on as if `x` had been chosen or `P` supposed. If a sentence is not understood or does not follow, it is read once more after that, and a detail says what was done. An implication opens a case only if its assumption is one of the cases of a known fact.
+
 ## Lean to English
 
 See [the informalizer docs](../informalization/README.md).

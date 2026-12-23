@@ -492,9 +492,9 @@ private partial def assumeOneProp (item : Syntax) (expected : Expr) :
 
 /-! ## 5. Forward Claims & Post-Close Verification -/
 
-/-- Tactics to go after `by`, in braces if there are several. -/
+/-- Tactics to go after `by`, in parentheses if there are several. -/
 def tacticBlock (tactics : String) : String :=
-  if tactics.contains ';' then s!"\{ {tactics} }" else tactics
+  if tactics.contains ';' && !tactics.startsWith "(" then s!"({tactics})" else tactics
 
 /-- If the parts of `claim` are the next goals, each of these with its proof from `pf`, a proof of `claim`,
 and how Lean writes the part: "P and Q" after "It suffices to show that P and Q". -/
@@ -1687,10 +1687,12 @@ def elabClaimSection : IndentedBlockElab := fun headerSent childTacs => do
 private def runSectionHandler (headerSent : Syntax) (handler : IndentedBlockElab)
     (childTacs : Array Syntax) : TacticM Unit := do
   let saved ← saveState
-  let run := withTacticInfoContext headerSent (handler headerSent childTacs)
-  try run catch e =>
-    restoreState saved
-    unless ← withRef headerSent (againForGranted headerSent[0] run) do logStepErrorAt headerSent e.toMessageData
+  let run := handler headerSent childTacs
+  let failure? ← withTacticInfoContext headerSent do
+    try run; return none catch e =>
+      restoreState saved
+      return if ← withRef headerSent (againForGranted headerSent[0] run) then none else some e
+  if let some e := failure? then logStepErrorAt headerSent e.toMessageData
 
 /-- Tactic elaborator for a single English sentence (or any registered indented section). -/
 @[tactic dtSentence] def elabDtSentence : Tactic := fun stx => do
