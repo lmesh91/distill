@@ -123,6 +123,11 @@ attribute [distill_name commutativity of addition] Nat.add_comm Int.add_comm Rat
 attribute [distill_name associativity of multiplication] Nat.mul_assoc Int.mul_assoc Rat.mul_assoc
 attribute [distill_name commutativity of multiplication] Nat.mul_comm Int.mul_comm Rat.mul_comm
 
+/-- Any integer can be divided by a positive one, with a remainder. -/
+@[distill_name division algorithm]
+theorem division_algorithm (a b : Int) (h : 0 < b) : ∃ q r, a = b * q + r ∧ 0 ≤ r ∧ r < b :=
+  ⟨a / b, a % b, (Int.mul_ediv_add_emod a b).symm, Int.emod_nonneg _ (by omega), Int.emod_lt_of_pos _ h⟩
+
 /-! ## Theorems that have no name -/
 
 distill obvious Nat.zero_add Nat.add_zero Nat.mul_one Nat.one_mul Nat.mul_zero Nat.zero_mul Nat.succ_pos
@@ -169,6 +174,14 @@ proof_method (cite_only) (unfolds)
 proof_method (cite_only) (priority := 900) (explains := of_decide_eq_true) "computation" := decide | rfl
 
 proof_method (cite_only) "associativity and commutativity" := ac_rfl
+
+proof_method "arithmetic" for (_ : Rat) < _, (_ : Rat) ≤ _, (_ : Rat) ≥ _, (_ : Rat) > _ := grind
+
+/-- Multiplying out and collecting terms, and putting equal things in place of each other. -/
+proof_method "algebra" for (_ : Int) = _, (_ : Nat) = _, (_ : Rat) = _ := grobner
+
+/-- Unfold definitions, name what the facts say exists, and say which object shows that something does. -/
+proof_method (cite_only) "routine steps" := distill_routine
 
 proof_method (cite_only) (explains := of_eq_true Lean.Parser.Tactic.pushCast) "simplification" :=
   simp | simp [facts] | simpa using facts | simp at facts | simp_all

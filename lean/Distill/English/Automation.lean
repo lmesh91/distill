@@ -6,6 +6,7 @@ import Distill.Core.Formula
 import Distill.English.PropElab
 import Distill.English.LeanForms
 import Distill.English.Methods
+import Distill.English.Routine
 import Distill.English.Suggest
 
 /-!
@@ -37,6 +38,8 @@ structure GoalTrackingState where
   lastClosedGoal? : Option MVarId := none
   pendingSubgoals : Array (MVarId × Expr) := #[]
   closedSubgoalTypes : Array (MVarId × Expr) := #[]
+  /-- Goals about all objects, before a step introduced them. -/
+  generalGoals : Array MVarId := #[]
   localLemmas : Array FVarId := #[]
   admittedFVars : Std.HashMap FVarId Nat := {}
   currentStepIdx : Nat := 0
@@ -44,6 +47,8 @@ structure GoalTrackingState where
   restatedFVars : Std.HashSet (FVarId × String) := {}
   suppressTacticRecording : Bool := false
   caseBranchGoals : Std.HashSet MVarId := {}
+  /-- How many cases the last "We consider two cases." said, until the first of them. -/
+  caseCount? : Option Nat := none
   /-- The goals of an induction, with whether each is a step rather than a base case, and with the
   objects that Distill has named in it. -/
   inductionGoals : Array (MVarId × Bool × Array FVarId) := #[]
@@ -384,6 +389,13 @@ partial def resolveReasonPhrase (stx : Syntax) (phrase : String) (isDef : Bool) 
      pLow == "inductive hypothesis" || pLow == "our assumption" || pLow == "our hypothesis" then
     return .none
   if let some reason ← resolveOne? phrase isDef then return reason
+  -- "The definition of an odd number" is the definition of "odd", and says what is odd.
+  if isDef then
+    let words := phrase.splitOn " " |>.filter (!·.isEmpty)
+    let words := if words.head?.any ["a", "an", "the"].contains then words.drop 1 else words
+    if words.getLast?.any (endsNoun (← getEnv) ·) then
+      if let some reason ← resolveOne? (" ".intercalate words.dropLast) isDef then return reason
+    if let some reason ← resolveOne? (" ".intercalate words) isDef then return reason
   -- A name can have "and" in it, so look for the longest name first.
   let parts := phrase.splitOn " and "
   for i in (List.range parts.length).drop 1 |>.reverse do
@@ -452,9 +464,6 @@ where
     do
       let names := " or ".intercalate (entries.toList.map (toString ·.declName))
       throwErrorAt stx "'{phrase}' can mean {names}. Write that name to say which one."
-
-private def expandUnfoldNames (env : Environment) (declName : Name) : List Name :=
-  ((getUnfoldAliases env declName).toList ++ [declName]).eraseDups
 
 /-- Check whether `declName` was actually unfolded/used by `pf : claimType`. -/
 private partial def stripIdAndBeta (e : Expr) : Expr :=
@@ -762,43 +771,6 @@ termination_by fuel
 
 /-! ## 6. Layer 2 & Layer 3: Cited Unfolding/Theorem + Bounded Closer -/
 
-/-- Run `dsimp` on the goal target and propositional hypotheses using registered definitions, returning unfolded names. -/
-def dsimpGoalWithRegistryTracked (g : MVarId) : TacticM (MVarId × Array Name) := do
-  let env ← getEnv
-  let mentioned ← g.withContext do
-    let facts ← (← getLCtx).decls.toArray.filterMapM fun d? => do
-      let some d := d? | return none
-      return if !d.isImplementationDetail && (← isProp d.type) then some d.type else none
-    (facts.push (← g.getType)).mapM (instantiateMVars ·)
-  let mut simpThms : SimpTheorems := {}
-  let mut allUnfold : Array Name := #[]
-  for concept in reachableConcepts env mentioned do
-    for u in expandUnfoldNames env concept do
-      if !allUnfold.contains u then
-        allUnfold := allUnfold.push u
-        try simpThms ← simpThms.addDeclToUnfold u catch _ => pure ()
-  let ctx ← Simp.mkContext (config := {}) (simpTheorems := #[simpThms])
-    (congrTheorems := ← getSimpCongrTheorems)
-  let (tgt', stats0) ← g.withContext (Meta.dsimp (← g.getType) ctx)
-  let mut stats := stats0
-  let mut cur ← g.replaceTargetDefEq tgt'
-  for decl in (← cur.withContext getLCtx).decls.toList.filterMap id do
-    if !decl.isImplementationDetail && (← cur.withContext (isProp decl.type)) then
-      let (ty', st') ← cur.withContext (Meta.dsimp decl.type ctx #[] stats)
-      stats := st'
-      try cur ← cur.replaceLocalDeclDefEq decl.fvarId ty' catch _ => pure ()
-  let tgtWhnf ← cur.withContext (whnf (← cur.getType))
-  if tgtWhnf.isAppOfArity ``And 2 || tgtWhnf.isAppOfArity ``Or 2 ||
-     tgtWhnf.isAppOfArity ``Exists 2 || tgtWhnf.isForall || tgtWhnf.isConstOf ``False then
-    try cur ← cur.replaceTargetDefEq tgtWhnf catch _ => pure ()
-  let mut usedUnfolds : Array Name := #[]
-  for orig in stats.usedTheorems.toArray do
-    if let .decl d _ _ := orig then
-      for u in allUnfold do
-        if (d == u || d.getPrefix == u) && !usedUnfolds.contains u then
-          usedUnfolds := usedUnfolds.push u
-  return (cur, usedUnfolds)
-
 /-- Run `dsimpGoalWithRegistryTracked` and discard the list of unfolded definition names. -/
 def dsimpGoalWithRegistry (g : MVarId) : TacticM MVarId :=
   return (← dsimpGoalWithRegistryTracked g).1
@@ -906,7 +878,13 @@ private partial def applyCitedReason (allFactExprs : Array Expr) (reason : Resol
         if ← tryDirectMatch allFactExprs .none sg then
           if !closers.contains "assumption" then closers := closers.push "assumption"
         else
-          let c ← runConcreteCloser
+          let c ← try runConcreteCloser catch e =>
+            let some run ← runUncitedMethod? (allFactExprs.filterMap (·.fvarId?)) | throw e
+            let lean ← run.print
+            let needed ← sg.withContext do (← Formula.of (← sg.getType)).asClaim
+            recordImplicitDetail .justification
+              (say "This needs that {claim}, which holds by {method}." [("claim", needed), ("method", run.method.name)]) lean
+            pure lean
           if !closers.contains c then closers := closers.push c
       setGoals []
       let chain := if closers.isEmpty then "assumption"
@@ -947,7 +925,15 @@ private def justifyByMethod (factExprs : Array Expr) (reason : ResolvedReason) (
   let definitions := reason.parts.filter (· matches .definition ..)
   let (script, defs) ← applyCitedReason factExprs (.several definitions)
   for method in methods do
+    if method.tactics.any (·.isOfKind ``routineTactic) then
+      if let some run ← runRoutine? mvarId then
+        return some { pf := ← instantiateMVars (.mvar mvarId), script, defs, method? := run }
+      continue
     if let some run ← runMethod? method (factExprs.filterMap (·.fvarId?)) reason.theorems then
+      return some { pf := ← instantiateMVars (.mvar mvarId), script, defs, method? := run }
+  -- "By definition" does not say of what, so it can be any that the claim and the facts are about.
+  if methods.any (·.unfolds) then
+    if let some run ← runRoutine? mvarId then
       return some { pf := ← instantiateMVars (.mvar mvarId), script, defs, method? := run }
   let claim ← mvarId.withContext do ppExprOneLine (← mvarId.getType)
   throwErrorAt stx "'{claim}' does not follow by {phrase} from the facts given here. Say which \
@@ -1074,6 +1060,11 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
         -- 4: a method that a library brings
         if !closed then
           let run? ← runUncitedMethod? (allFactExprs.filterMap (·.fvarId?))
+          method? := run?
+          closed := run?.isSome
+        -- 5: definitions, objects that are known to exist, and algebra
+        if !closed && distill.uncitedMethods.get (← getOptions) then
+          let run? ← runRoutine? (← getMainGoal)
           method? := run?
           closed := run?.isSome
         if !closed then
@@ -1348,7 +1339,7 @@ def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason 
 or bounded closer). -/
 def resolveCitedFact (stx : Syntax) : TacticM ResolvedFact := withMainContext do
   let stateBefore ← saveState
-  let prop ← Term.elabTermEnsuringType (← distillPropToTerm stx) (some (mkSort Level.zero))
+  let prop ← Term.withoutErrToSorry <| Term.elabTermEnsuringType (← distillPropToTerm stx) (some (mkSort Level.zero))
   if prop.hasSorry then return { stx, prop, pf := ← mkSorry prop true, fvarIds := #[] }
   let mut matched? ← findLocalMatch prop
   if matched?.isNone then

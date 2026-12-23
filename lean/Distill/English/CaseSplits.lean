@@ -24,28 +24,6 @@ namespace Distill.English
 
 open Lean Meta Elab Tactic Distill.Core Distill.English
 
-/-- Eliminate `h : tree.ty` in `g`, returning one goal per leaf with its hypothesis name.
-Intermediate disjunction hypotheses are cleared so the context matches the recorded `rcases`. -/
-private partial def elimDisjunction (g : MVarId) (h : Expr) (tree : ConnTree)
-    (used : Array Name := #[]) : MetaM (Array (MVarId × Name)) := do
-  let .node _ l r := tree | return #[(g, (← g.withContext h.fvarId!.getUserName))]
-  let goalTy ← g.getType
-  let mkBranch (side : ConnTree) (used : Array Name) : MetaM (Expr × Name) := g.withContext do
-    let name ← mkPropHypName side.ty "h" used
-    return (← mkFreshExprSyntheticOpaqueMVar (mkForall name .default side.ty goalTy), name)
-  let intoLeaves (m : Expr) (side : ConnTree) (used : Array Name) := do
-    let (fv, g') ← m.mvarId!.intro1P
-    let out ← elimDisjunction g' (mkFVar fv) side used
-    if side matches .leaf _ then return out
-    out.mapM fun (g'', name) => return (← g''.tryClear fv, name)
-  let (mLeft, _) ← mkBranch l used
-  let outL ← intoLeaves mLeft l used
-  let used := used ++ outL.map (·.2)
-  let (mRight, _) ← mkBranch r used
-  let outR ← intoLeaves mRight r used
-  g.assign (mkAppN (mkConst ``Or.elim) #[l.ty, r.ty, goalTy, h, mLeft, mRight])
-  return outL ++ outR
-
 /-- The hypothesis that says `type`, if there is one. -/
 private def hypothesis? (type : Expr) : MetaM (Option LocalDecl) := do
   for decl in ← getLCtx do
@@ -104,14 +82,7 @@ private def splitInto (ref about : Syntax) (count : Option Nat) (steps : Array S
   if let some count := count then
     if tree.leaves.size != count then
       throwErrorAt ref "there are {caseCountWord tree.leaves.size} cases, not {caseCountWord count}"
-  let g ← getMainGoal
-  let rest := (← getGoals).tail
-  let branches ← elimDisjunction g h tree
-  modifyGoalTracking fun st =>
-    { st with caseBranchGoals := branches.foldl (·.insert ·.1) st.caseBranchGoals }
-  setGoals ((branches.map (·.1)).toList ++ rest)
-  let pattern := tree.pattern " | " "(" ")" (branches.map (·.2))
-  recordMove `cases [("fact", toString name), ("pattern", pattern)] (if steps.isEmpty then .above else .below)
+  splitDisjunction h name tree (if steps.isEmpty then .above else .below)
 
 /-- `We consider two cases.` only says what the `Case P holds.` after it will do. -/
 private def considerCases : AskingElab := fun ref move _ steps => do
@@ -130,6 +101,7 @@ private def considerCases : AskingElab := fun ref move _ steps => do
     | some about => splitInto ref about count steps
     | none =>
       if !steps.isEmpty then return ← elabStrayIndent ref steps
+      modifyGoalTracking fun gt => { gt with caseCount? := count }
       recordLeanTactic "-- case split" .above
     if !cases.isEmpty then runCases cases
 
@@ -235,7 +207,12 @@ private def elabCaseHolds (headerRef propStx : Syntax) (childTacs : Array Syntax
     logWarningAt headerRef "This case has no effect because all goals are already closed."
     return ()
   let pTy ← (← getMainGoal).withContext (elabDistillProp propStx)
-  match ← findGoalWithHyp? goals pTy with
+  let mut found? ← findGoalWithHyp? goals pTy
+  -- "Case P" is one of the cases of a fact "P or Q", if there is one.
+  if found?.isNone then
+    if ← withRef headerRef (openCases pTy) then found? ← findGoalWithHyp? (← getGoals) pTy
+  let goals ← getGoals
+  match found? with
   | some (idx, bridge?) =>
     let mut focused := goals[idx]!
     let rest := goals.take idx ++ goals.drop (idx + 1)

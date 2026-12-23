@@ -126,6 +126,11 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
     CommandElabM (Array (TSyntax `Lean.Parser.Term.bracketedBinder) × Option (TSyntax `term)) := do
   let mut introductions : Array (Syntax × Option Described) := #[]
   let mut earlier : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := #[]
+  -- "Suppose P and Q" is two lines, if one of them says what kind some objects are.
+  let lines := lines.flatMap fun line =>
+    if !line.isOfKind ``dsSuppose then #[line] else
+      let facts := extractFactList (mainReading line[2][0])
+      if facts.any (fun f => (saysWhatKind? (mainReading f)).isSome) then facts.map (line.setArg 2 ·) else #[line]
   for line in lines do
     let phrases ← if line.isOfKind ``dsLetBe then
         let more ← line[5].getArgs.mapM fun next => do
@@ -137,7 +142,14 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
       else if line.isOfKind ``dsSuppose then
         -- "Suppose A and B are sets with A ⊆ B" says what `A` and `B` are, unless that is known.
         let known := introductions.flatMap fun (_, d?) => d?.elim #[] (·.names.map (·.getId))
-        match saysWhatKind? (mainReading line[2][0]) with
+        let before := earlier
+        let kind? ← if let #[fact] := extractFactList line[2] then
+            let fact := mainReading fact
+            if fact.isOfKind ``«term_∈_» then
+              runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders before fun _ => saysWhatKindHere? fact
+            else pure (saysWhatKind? fact)
+          else pure none
+        match kind? with
         | some (names, phrase) => pure (if names.any (known.contains ·.getId) then #[] else #[(names, phrase)])
         | none => pure #[]
       else pure #[]

@@ -64,7 +64,7 @@ private partial def fillFacts (stx : Syntax) (facts : Array Ident) (commas := tr
 
 /-- The goal without the declaration that is being proved. A proof cannot use it, and `grind` does not
 expect it in the contexts that Distill makes. -/
-private def withoutAuxDecls (g : MVarId) : MetaM MVarId := g.withContext do
+def withoutAuxDecls (g : MVarId) : MetaM MVarId := g.withContext do
   let auxiliary := (← getLCtx).decls.toArray.filterMap fun d? =>
     d?.bind fun d => if d.isAuxDecl then some d.fvarId else none
   g.tryClearMany auxiliary

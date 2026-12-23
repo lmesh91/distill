@@ -174,7 +174,9 @@ def AskingElab.section (run : AskingElab) : IndentedBlockElab := fun ref steps =
 def readReason (sources : Array Syntax) (said : SaidReason) (prefixReason : ResolvedReason) :
     TacticM (Array ResolvedFact × ResolvedReason × Array Syntax) := withMainContext do
   let given ← match said.given? with
-    | some given => resolveReasonOpt (mkNullNode #[given])
+    | some given => match ← resolveReasonOpt (mkNullNode #[given]) with
+      | .none => pure prefixReason
+      | reason => pure reason
     | none => pure prefixReason
   let (reason, extra, followUps) ← inspectParens said.notes given
   return (← ((← chooseFacts sources) ++ extra).mapM resolveCitedFact, reason, followUps)

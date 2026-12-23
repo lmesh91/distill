@@ -235,6 +235,11 @@ initialize conceptExt : SimpleScopedEnvExtension Concept ConceptState ←
 
 def getConcepts (env : Environment) : ConceptState := conceptExt.getState env
 
+/-- Whether `word` is the last word in the name of a kind of objects: "number" in "natural number". -/
+def endsNoun (env : Environment) (word : String) : Bool :=
+  (getConcepts env).byId.any fun _ c => c.wordClass == .noun &&
+    ((c.singular.takeWhile (· matches .word _)).back?.any (· == .word word))
+
 /-- The concepts that are said with the words and slots in `key`. What this file names comes before
 what it imports. -/
 def conceptsSaid (env : Environment) (key : String) : Array Concept :=

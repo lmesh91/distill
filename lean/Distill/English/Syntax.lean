@@ -30,6 +30,7 @@ declare_syntax_cat distill_title_word (behavior := both)
 declare_syntax_cat distill_phrase_word (behavior := both)
 declare_syntax_cat distill_var_list
 declare_syntax_cat distill_fact_list (behavior := both)
+declare_syntax_cat distill_assumptions (behavior := both)
 declare_syntax_cat distill_prop (behavior := both)
 declare_syntax_cat distill_reason
 declare_syntax_cat distill_stmt_line
@@ -327,27 +328,36 @@ scoped syntax (name := dvlMore)
 scoped syntax (name := dvlSingle) ident : distill_var_list
 
 /-- "P, Q, and R", "P with Q" -/
-scoped syntax (name := dflFacts) propositionParser (" with " propositionParser)* : distill_fact_list
+scoped syntax (name := dflFacts) factsParser (" with " factsParser)* : distill_fact_list
+/-- The same after "Suppose that", where nothing follows them: "x, y ∈ ℤ" is one of them. -/
+scoped syntax (name := dflAssumptions) propositionParser (" with " propositionParser)* : distill_assumptions
 
 /-- A proposition: see `Distill.English.Grammar`. -/
 scoped syntax (name := dpProposition) propositionParser : distill_prop
 
 -- Justifications
 scoped syntax (name := drBy)
-  "by " atomic((&"the ")? &"definition " &"of ")? distill_phrase_word+ : distill_reason
+  atomic((", ")? "by ") atomic((&"the ")? &"definition " &"of ")? distill_phrase_word+ : distill_reason
 
 -- Discourse prefixes
+/-- "Letting b = a + 1, …" gives a name to something for what comes after it. -/
+scoped syntax (name := ddLetting)
+  (&"Letting " <|> &"letting " <|> &"Setting " <|> &"setting ")
+  sepBy1(atomic(ident " = " formulaParser), ", ", (atomic(", " &"and ") <|> ", " <|> " and ")) (", ")? : distill_discourse
 scoped syntax (name := ddCaseHeader) distill_case_header : distill_discourse
 scoped syntax (name := ddAdverb) distill_lead_adverb (", ")? : distill_discourse
 scoped syntax (name := ddToShow)
   &"To " (&"show " <|> &"prove ") (distill_prop <|> distill_phrase_word+) (", ")?
   : distill_discourse
+/-- "By definition a ∣ b": the reason has no name after it. -/
+scoped syntax (name := ddByDefinition)
+  atomic((&"By " <|> "by ") &"definition" notFollowedBy(&"of " <|> &"and ")) (", ")? : distill_discourse
 scoped syntax (name := ddByReason)
   atomic(
     (atomic(&"By " notFollowedBy(&"way ")) <|> "by " <|> &"Using " <|> &"using " <|> &"Applying " <|> &"applying "
      <|> &"Unfolding " <|> &"unfolding ")
     notFollowedBy(
-      &"reflexivity" <|> &"induction" <|> &"this " <|> &"contradiction"
+      atomic(&"definition" notFollowedBy(&"of " <|> &"and ")) <|> &"reflexivity" <|> &"induction" <|> &"this " <|> &"contradiction"
       <|> &"cases" <|> &"case " <|> &"rewriting"))
   atomic((&"the ")? &"definition " &"of ")? distill_phrase_word+ (", ")? : distill_discourse
 
@@ -365,6 +375,8 @@ scoped syntax (name := dscBareClaim) (priority := low)
   distill_adverb* distill_prop distill_adverb*
   (distill_reason)? (distill_paren)* : distill_subclause
 
+/-- A name for something in the claim before it: "… = 2 * c + 1 where c = a + b". -/
+scoped syntax (name := dlWhere) atomic((", ")? lookahead(&"where ")) : distill_link
 scoped syntax (name := dlSemi) "; " distill_adverb* : distill_link
 scoped syntax (name := dlColon) ": " distill_adverb* : distill_link
 scoped syntax (name := dlConseq) atomic((", ")? distill_link_word distill_adverb*) : distill_link
@@ -858,7 +870,7 @@ scoped syntax (name := dsLetBe)
 /-- "Let x ∈ A." -/
 scoped syntax (name := dsLet) "Let " objectsParser distillPeriod : distill_stmt_line
 scoped syntax (name := dsSuppose)
-  ("Suppose " <|> "Assume ") (&"that ")? distill_fact_list distillPeriod : distill_stmt_line
+  ("Suppose " <|> "Assume ") (&"that ")? distill_assumptions distillPeriod : distill_stmt_line
 scoped syntax (name := dsThen)
   "Then " distill_prop distillPeriod : distill_stmt_line
 /-- What a theorem says, without "Then": `1 + 1 = 2.` A definition cannot have such a line. -/

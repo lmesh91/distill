@@ -1,12 +1,12 @@
 # Coverage
 
-<!-- baseline: sentences = 427, statements = 31, proofs = 17, theorems explained = 2608, declarations stated = 121, gallery sentences without a mistake = 489 -->
+<!-- baseline: sentences = 441, statements = 31, proofs = 24, theorems explained = 2608, declarations stated = 121, gallery sentences without a mistake = 484 -->
 
 Made by `lake exe survey --write` in `lean/`. CI runs `lake exe survey --check`, which fails when one of these numbers gets worse.
 
 ## English that is read
 
-Of the sentences in `scripts/survey/corpus`, **427 of 528 (80%)** are understood as their author meant them, and 0 are misread. 31 of 71 (43%) of the theorems can be stated in the author's words, and 17 of 71 (23%) of their proofs check without a change.
+Of the sentences in `scripts/survey/corpus`, **441 of 528 (83%)** are understood as their author meant them, and 0 are misread. 31 of 71 (43%) of the theorems can be stated in the author's words, and 24 of 71 (33%) of their proofs check without a change.
 
 | Topic          | Sentences        |
 | -------------- | ---------------- |
@@ -14,34 +14,34 @@ Of the sentences in `scripts/survey/corpus`, **427 of 528 (80%)** are understood
 | analysis       | 22 of 27 (81%)   |
 | cardinality    | 2 of 4 (50%)     |
 | contradiction  | 4 of 7 (57%)     |
-| contrapositive | 6 of 10 (60%)    |
+| contrapositive | 8 of 10 (80%)    |
 | counting       | 4 of 10 (40%)    |
-| direct         | 33 of 51 (64%)   |
+| direct         | 37 of 51 (72%)   |
 | disproof       | 0 of 7 (0%)      |
-| functions      | 26 of 32 (81%)   |
-| iff            | 12 of 14 (85%)   |
-| induction      | 19 of 23 (82%)   |
+| functions      | 27 of 32 (84%)   |
+| iff            | 14 of 14 (100%)  |
+| induction      | 20 of 23 (86%)   |
 | logic          | 53 of 61 (86%)   |
-| moves          | 158 of 170 (92%) |
-| numbers        | 19 of 21 (90%)   |
-| relations      | 14 of 18 (77%)   |
+| moves          | 160 of 170 (94%) |
+| numbers        | 20 of 21 (95%)   |
+| relations      | 15 of 18 (83%)   |
 | sets           | 50 of 58 (86%)   |
 
 | What a sentence needs | Sentences       |
 | --------------------- | --------------- |
-| adjective             | 60 of 73 (82%)  |
+| adjective             | 63 of 73 (86%)  |
 | claim                 | 50 of 51 (98%)  |
-| introduce             | 45 of 50 (90%)  |
+| introduce             | 47 of 50 (94%)  |
 | quantifiers           | 35 of 38 (92%)  |
-| definition            | 19 of 31 (61%)  |
-| arithmetic            | 14 of 30 (46%)  |
-| obtain                | 21 of 30 (70%)  |
+| definition            | 22 of 31 (70%)  |
+| arithmetic            | 19 of 30 (63%)  |
+| obtain                | 22 of 30 (73%)  |
 | contradiction         | 22 of 27 (81%)  |
 | phrase                | 17 of 25 (68%)  |
-| induction             | 19 of 23 (82%)  |
+| induction             | 20 of 23 (86%)  |
 | negation              | 17 of 18 (94%)  |
 | connectives           | 15 of 16 (93%)  |
-| both directions       | 13 of 15 (86%)  |
+| both directions       | 15 of 15 (100%) |
 | noun phrase           | 9 of 15 (60%)   |
 | contrapositive        | 11 of 12 (91%)  |
 | subset                | 12 of 12 (100%) |
@@ -58,7 +58,7 @@ Of the sentences in `scripts/survey/corpus`, **427 of 528 (80%)** are understood
 | notation              | 6 of 6 (100%)   |
 | rewrite               | 1 of 6 (16%)    |
 | witness               | 4 of 6 (66%)    |
-| unfold                | 3 of 5 (60%)    |
+| unfold                | 4 of 5 (80%)    |
 | equality              | 4 of 5 (80%)    |
 | operations in words   | 3 of 3 (100%)   |
 | noun                  | 2 of 2 (100%)   |
@@ -69,21 +69,21 @@ Of the theorems in these files of Lean's own library, **2608 of 3068 (85%)** hav
 
 | File                           | Theorems explained | Other declarations stated | Lean (ms) | Distill (ms) |
 | ------------------------------ | ------------------ | ------------------------- | --------- | ------------ |
-| `Init/Core.lean`               | 177 of 191 (92%)   | 69 of 178 (38%)           | 2443      | 1805         |
-| `Init/PropLemmas.lean`         | 201 of 258 (77%)   | 1 of 10 (10%)             | 1333      | 2888         |
-| `Init/Classical.lean`          | 28 of 31 (90%)     | 0 of 13 (0%)              | 260       | 337          |
-| `Init/Data/Function.lean`      | 22 of 23 (95%)     | 8 of 8 (100%)             | 237       | 228          |
-| `Init/Data/Prod.lean`          | 13 of 13 (100%)    | 3 of 3 (100%)             | 173       | 1004         |
-| `Init/Data/Nat/Basic.lean`     | 266 of 299 (88%)   | 7 of 32 (21%)             | 1920      | 2799         |
-| `Init/Data/Nat/Dvd.lean`       | 33 of 37 (89%)     | 0 of 1 (0%)               | 341       | 457          |
-| `Init/Data/Nat/Gcd.lean`       | 91 of 104 (87%)    | 1 of 6 (16%)              | 745       | 1139         |
-| `Init/Data/Int/Lemmas.lean`    | 122 of 144 (84%)   | 0 of 7 (0%)               | 1350      | 4346         |
-| `Init/Data/Int/Order.lean`     | 349 of 372 (93%)   | 2 of 13 (15%)             | 3303      | 9054         |
-| `Init/Data/Option/Lemmas.lean` | 289 of 414 (69%)   | 6 of 10 (60%)             | 4699      | 15439        |
-| `Init/Data/List/Sublist.lean`  | 200 of 231 (86%)   | 0 of 10 (0%)              | 3417      | 11501        |
-| `Init/Data/List/Pairwise.lean` | 53 of 66 (80%)     | 0 of 0 (0%)               | 1294      | 3823         |
-| `Init/Data/Array/Lemmas.lean`  | 707 of 823 (85%)   | 2 of 5 (40%)              | 13943     | 56638        |
-| `Init/Data/Order/Lemmas.lean`  | 57 of 62 (91%)     | 22 of 43 (51%)            | 1263      | 3294         |
+| `Init/Core.lean`               | 177 of 191 (92%)   | 69 of 178 (38%)           | 2553      | 1967         |
+| `Init/PropLemmas.lean`         | 201 of 258 (77%)   | 1 of 10 (10%)             | 1460      | 3150         |
+| `Init/Classical.lean`          | 28 of 31 (90%)     | 0 of 13 (0%)              | 383       | 391          |
+| `Init/Data/Function.lean`      | 22 of 23 (95%)     | 8 of 8 (100%)             | 246       | 258          |
+| `Init/Data/Prod.lean`          | 13 of 13 (100%)    | 3 of 3 (100%)             | 215       | 1018         |
+| `Init/Data/Nat/Basic.lean`     | 266 of 299 (88%)   | 7 of 32 (21%)             | 2222      | 3289         |
+| `Init/Data/Nat/Dvd.lean`       | 33 of 37 (89%)     | 0 of 1 (0%)               | 398       | 542          |
+| `Init/Data/Nat/Gcd.lean`       | 91 of 104 (87%)    | 1 of 6 (16%)              | 969       | 1440         |
+| `Init/Data/Int/Lemmas.lean`    | 122 of 144 (84%)   | 0 of 7 (0%)               | 1626      | 4963         |
+| `Init/Data/Int/Order.lean`     | 349 of 372 (93%)   | 2 of 13 (15%)             | 4131      | 9651         |
+| `Init/Data/Option/Lemmas.lean` | 289 of 414 (69%)   | 6 of 10 (60%)             | 4884      | 16307        |
+| `Init/Data/List/Sublist.lean`  | 200 of 231 (86%)   | 0 of 10 (0%)              | 3457      | 12587        |
+| `Init/Data/List/Pairwise.lean` | 53 of 66 (80%)     | 0 of 0 (0%)               | 1299      | 4125         |
+| `Init/Data/Array/Lemmas.lean`  | 707 of 823 (85%)   | 2 of 5 (40%)              | 15612     | 59625        |
+| `Init/Data/Order/Lemmas.lean`  | 57 of 62 (91%)     | 22 of 43 (51%)            | 1356      | 3695         |
 
 The 647 steps that are shown as Lean:
 
@@ -117,7 +117,10 @@ The 647 steps that are shown as Lean:
 
 ## What a reader would stumble over
 
-Of the 489 statements and steps that Distill shows for `scripts/survey/gallery`, 0 have something that is not mathematical English.
+Of the 490 statements and steps that Distill shows for `scripts/survey/gallery`, 6 have something that is not mathematical English.
 
-| Mistake | Times |
-| ------- | ----- |
+| Mistake                | Times |
+| ---------------------- | ----- |
+| formula is not typeset | 3     |
+| Lean name in a formula | 3     |
+| no full stop           | 3     |

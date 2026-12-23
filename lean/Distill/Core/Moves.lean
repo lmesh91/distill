@@ -82,6 +82,10 @@ inductive Move (φ ρ : Type) where
   | obtain (objects facts sources : Array φ) (reason : ρ)
   /-- What the goal says exists: these `values` for `objects`. `works` if nothing is left to show. -/
   | witness (objects values : Array φ) (works : Bool)
+  /-- Call these `values` by the names `objects` from now on. -/
+  | define (objects values : Array φ)
+  /-- The case where `fact` holds goes in the same way as the case before it. -/
+  | sameCase (fact : φ)
   /-- Suppose, for contradiction, that `fact` holds. A contradiction is left to show. -/
   | suppose (contrary : φ)
   /-- This is a contradiction. It is one with `facts`, if there are any. -/
@@ -304,6 +308,20 @@ private def Move.byOrigin (move : Move Formula Reason) : Move Formula Reason :=
 private def isRenamed (x : Formula) (shown : String) : Bool :=
   ((x.expr.fvarId?.bind x.lctx.find?).map fun d => toString d.userName != shown).getD false
 
+
+/-- "x = 3" for each object with its value. -/
+private def givenValues (objects values : Array Formula) : MetaM (List Phrase) :=
+  (objects.zip values).toList.mapM fun (x, v) => do
+    let x' := x
+    let (x, v) := (← x.phrase, ← v.phrase)
+    let source := s!"{x.source} = {v.source}"
+    let latex? (p : Phrase) := match p.text with | #[.math _ latex?] => latex? | _ => none
+    let latex := do return s!"{← latex? x} = {← latex? v}"
+    let both : Phrase :=
+      { source, text := if latex.isSome then #[.math source latex] else joinFormulas (x.text ++ #[.math " = "] ++ v.text) source }
+    -- If the name is taken, it means something else to the reader.
+    return if x.source == v.source || isRenamed x' x.source then both.shownAs v else both
+
 /-- The words for a move. Everything that Distill writes about a proof is here, and
 `Tests.MovesRoundTrip` checks that it can read all of it back as the same move. -/
 def Move.say (move : Move Formula Reason) : MetaM Phrase := do
@@ -473,17 +491,10 @@ where go : Move Formula Reason → MetaM Phrase
     let sentence := Core.say s!"\{by}{since}we can choose \{objects}{such}." slots
     return if r.before.source.isEmpty then sentence else
       Core.say (s!"\{by}{since.decapitalize}we can choose \{objects}{such}.") slots
+  | .define objects values => return Core.say "Let {given}." [("given", listPhrases (← givenValues objects values))]
+  | .sameCase fact => return Core.say "The same argument works if {fact}." [("fact", ← fact.asClaim)]
   | .witness objects values works => do
-    let given ← (objects.zip values).toList.mapM fun (x, v) => do
-      let x' := x
-      let (x, v) := (← x.phrase, ← v.phrase)
-      let source := s!"{x.source} = {v.source}"
-      let latex? (p : Phrase) := match p.text with | #[.math _ latex?] => latex? | _ => none
-      let latex := do return s!"{← latex? x} = {← latex? v}"
-      let both : Phrase :=
-        { source, text := if latex.isSome then #[.math source latex] else joinFormulas (x.text ++ #[.math " = "] ++ v.text) source }
-      -- If the name is taken, it means something else to the reader.
-      return if x.source == v.source || isRenamed x' x.source then both.shownAs v else both
+    let given ← givenValues objects values
     return Core.say (if !works then "Take {given}."
       else if given.length == 1 then "We claim that {given} works." else "We claim that {given} work.")
       [("given", listPhrases given)]
