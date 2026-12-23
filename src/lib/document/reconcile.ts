@@ -32,6 +32,13 @@ const flattenTextParts = (parts: TextPart[]): string =>
 		)
 		.join('');
 
+/** What Lean says in several steps, one below the other. */
+const joinTexts = (steps: InteractiveStep[]): TextPart[] =>
+	steps.flatMap((s, i) => [
+		...(i ? [{ kind: 'text' as const, text: '\n' }] : []),
+		...(s.text ?? [])
+	]);
+
 const hasAdmittedStep = (step: InteractiveStep): boolean =>
 	Boolean(step.admitted || step.kind === 'gap' || step.children?.some(hasAdmittedStep));
 
@@ -292,7 +299,7 @@ export function reconcileInspection(
 		if (isTermProof && bodyStart >= bodyEndExcl) {
 			if (rawSteps.length > 0) {
 				inlineTermEnglishLines = formatIndentedEnglish(rawSteps, '  ');
-				inlineTermRichText = rawSteps[0]?.text;
+				inlineTermRichText = joinTexts(rawSteps);
 			}
 		} else if (isTermProof && bodyStart < bodyEndExcl) {
 			const rawLines = hybridLines.slice(bodyStart, bodyEndExcl);
@@ -321,7 +328,7 @@ export function reconcileInspection(
 					errorMessage: errMsg,
 					children: buildGeneratedChildren(rawSteps, stepId),
 					expanded: prev?.expanded ?? false,
-					richText: rawSteps[0]?.text,
+					richText: joinTexts(rawSteps),
 					leanStepId: rawSteps[0]?.id,
 					hybridSpan: { startLine: bodyStart, startChar: 0, endLine: bodyEndExcl - 1, endChar }
 				})
@@ -464,7 +471,7 @@ export function reconcileInspection(
 							errorMessage: errMsg,
 							children: [...authoredChildren, ...genChildren],
 							expanded: prev?.expanded ?? false,
-							richText: g.items.flatMap((it) => it.text ?? []),
+							richText: joinTexts(g.items),
 							leanStepId: primary.id,
 							hasExpansion: Boolean(primary.hasExpansion || g.items.some((it) => it.hasExpansion)),
 							hybridSpan: {

@@ -571,6 +571,16 @@ structure MathSpan where
   symbols : Array SymbolRef := #[]
   deriving Inhabited, Repr, BEq, FromJson, ToJson
 
+/-- Words of an English sentence that name something, with the index of its explanation in
+`DocumentInspection.symbolAtoms`. The line and the columns are 0-based. -/
+structure WordSpan where
+  line : Nat
+  startCol : Nat
+  endCol : Nat
+  raw : String
+  atom : Nat
+  deriving Inhabited, Repr, BEq, FromJson, ToJson
+
 /-- English for a declaration's statement and each of its steps, by line. -/
 def InteractiveDecl.lines (d : InteractiveDecl) : Array LineTranslation :=
   #[{ line := d.span.startLine, english := d.statement?.getD #[] }] ++
@@ -587,7 +597,8 @@ structure CommandTranslation where
   declarations : Array InteractiveDecl := #[]
   semanticTokens : Array SemanticToken := #[]
   mathSpans : Array MathSpan := #[]
-  /-- Hover explanations shared by the `symbols` of this command's math spans. -/
+  wordSpans : Array WordSpan := #[]
+  /-- Hover explanations shared by this command's `wordSpans` and the `symbols` of its math spans. -/
   symbolAtoms : Array AtomInfo := #[]
   deriving Inhabited, Repr, FromJson, ToJson
 
@@ -612,7 +623,8 @@ def CommandTranslation.shift (by_ : Int) (t : CommandTranslation) : CommandTrans
     declarations := t.declarations.map (·.shift by_)
     semanticTokens := t.semanticTokens.map fun k => { k with line := shiftLine by_ k.line }
     mathSpans := t.mathSpans.map fun m =>
-      { m with startLine := shiftLine by_ m.startLine, endLine := shiftLine by_ m.endLine } }
+      { m with startLine := shiftLine by_ m.startLine, endLine := shiftLine by_ m.endLine }
+    wordSpans := t.wordSpans.map fun w => { w with line := shiftLine by_ w.line } }
 
 /-- Top-level RPC response payload returned by `Distill.inspect` (`schemaVersion := 2`). -/
 structure DocumentInspection where
@@ -622,7 +634,8 @@ structure DocumentInspection where
   lines : Array LineTranslation
   notations : Array NotationEntry := #[]
   mathSpans : Array MathSpan := #[]
-  /-- Hover explanations shared by the `symbols` of every math span. -/
+  wordSpans : Array WordSpan := #[]
+  /-- Hover explanations shared by `wordSpans` and the `symbols` of every math span. -/
   symbolAtoms : Array AtomInfo := #[]
   deriving Inhabited, Repr, FromJson, ToJson
 

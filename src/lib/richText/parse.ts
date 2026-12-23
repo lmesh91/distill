@@ -76,7 +76,7 @@ export function segmentsFromParts(parts: TextPart[]): Segment[] {
 	for (const part of parts) {
 		switch (part.kind) {
 			case 'math':
-				out.push({ kind: 'math', tex: unicodeToLatex(part.text), display: false });
+				out.push({ kind: 'math', tex: part.latex ?? unicodeToLatex(part.text), display: false });
 				break;
 			case 'code':
 				out.push({ kind: 'code', code: part.text, lang: defaultCodeLang, block: false });
@@ -89,4 +89,28 @@ export function segmentsFromParts(parts: TextPart[]): Segment[] {
 		}
 	}
 	return out;
+}
+
+const withoutAtoms = (parts: TextPart[]): TextPart[] =>
+	parts.flatMap((p) => (p.kind === 'atom' ? withoutAtoms(p.children) : [p]));
+
+/** Text that Lean wrote for a hover card: `$…$` is a formula in Lean's notation. */
+function parseLeanText(source: string): Segment[] {
+	const formula = (raw: string): Segment => ({
+		kind: 'math',
+		tex: /\\[a-zA-Z]+/.test(raw) ? raw : unicodeToLatex(raw),
+		display: false
+	});
+	return parseRichText(source).map((s) => {
+		if (s.kind === 'math') return formula(s.tex);
+		const quoted = s.kind === 'code' && !s.block ? /^\$(.+)\$$/s.exec(s.code) : null;
+		return quoted ? formula(quoted[1]) : s;
+	});
+}
+
+/** What a hover card says about an atom: what it means, and then what its author wrote about it. */
+export function explanationOf(atom: AtomInfo): Segment[][] {
+	const meaning = atom.meaning?.length ? segmentsFromParts(withoutAtoms(atom.meaning)) : null;
+	const note = meaning ? atom.doc : (atom.summary ?? atom.doc);
+	return [...(meaning ? [meaning] : []), ...(note ? [parseLeanText(note)] : [])];
 }

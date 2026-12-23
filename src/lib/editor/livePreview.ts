@@ -17,6 +17,7 @@ import katex from 'katex';
 import {
 	findMathSpans,
 	getMathSpansForLine,
+	getWordsForLine,
 	unicodeToLatex,
 	getNotationRegistryVersion
 } from '../math/notationRegistry.ts';
@@ -48,8 +49,6 @@ export interface StepMeta {
 	admitted?: boolean;
 	verifiedGivenAdmitted?: number[];
 	errorMessage?: string;
-	atoms: AtomInfo[];
-	richText?: TextPart[];
 }
 
 export type LineRole =
@@ -81,8 +80,7 @@ export interface LivePreviewMeta {
 	viewToHybridLine?: number[];
 	/** Map from 0-based view line number -> step metadata (for fold toggle & hover). */
 	lineSteps: Map<number, StepMeta>;
-	/** Statement atoms keyed by 0-based view line number. */
-	statementAtoms: Map<number, AtomInfo[]>;
+	/** What Lean said on each 0-based view line, with its formulas and explained words. */
 	lineRichText?: Map<number, TextPart[]>;
 	/** Callback when user clicks a step's fold/expand disclosure button. */
 	onToggleExpand?: (stepId: string) => void;
@@ -98,7 +96,7 @@ export const setPreviewMetaEffect = StateEffect.define<LivePreviewMeta>();
 export const setHighlightLinesEffect = StateEffect.define<number[]>();
 
 export const previewMetaField = StateField.define<LivePreviewMeta>({
-	create: () => ({ lineSteps: new Map(), statementAtoms: new Map() }),
+	create: () => ({ lineSteps: new Map() }),
 	update(value, tr) {
 		for (const e of tr.effects) {
 			if (e.is(setPreviewMetaEffect)) return e.value;
@@ -399,16 +397,13 @@ function addInlineMath(
 	line: { number: number; from: number; text: string },
 	minFrom = line.from,
 	hybridLine1Based?: number,
-	richText?: TextPart[],
-	atoms?: AtomInfo[]
+	richText?: TextPart[]
 ) {
 	const decos: Array<{ from: number; to: number; deco: Decoration }> = [];
-	const mathRanges: Array<{ from: number; to: number }> = [];
 	for (const span of getMathSpansForLine(line.number, line.text, hybridLine1Based, richText)) {
 		const from = line.from + span.from;
 		const to = line.from + span.to;
 		if (from >= minFrom && !cursorInRange(view, from, to)) {
-			mathRanges.push({ from, to });
 			decos.push({
 				from,
 				to,
@@ -416,30 +411,13 @@ function addInlineMath(
 			});
 		}
 	}
-	if (atoms && atoms.length > 0) {
-		const lowerLine = line.text.toLowerCase();
-		const markedRanges: Array<{ from: number; to: number }> = [];
-		for (const a of atoms) {
-			const probe = a.title.trim().toLowerCase();
-			if (probe.length < 2) continue;
-			let idx = lowerLine.indexOf(probe);
-			while (idx >= 0) {
-				const end = idx + probe.length;
-				const from = line.from + idx;
-				const to = line.from + end;
-				const leftOk = idx === 0 || !/[a-z0-9_]/i.test(line.text[idx - 1]);
-				const rightOk = end >= line.text.length || !/[a-z0-9_]/i.test(line.text[end]);
-				const overlapsMath = mathRanges.some((m) => m.from < to && from < m.to);
-				const overlapsMark = markedRanges.some((m) => m.from < to && from < m.to);
-				if (leftOk && rightOk && from >= minFrom && !overlapsMath && !overlapsMark) {
-					markedRanges.push({ from, to });
-					decos.push({ from, to, deco: Decoration.mark({ class: 'cm-distill-hoverable' }) });
-				}
-				idx = lowerLine.indexOf(probe, idx + 1);
-			}
-		}
+	for (const words of getWordsForLine(line.text, hybridLine1Based, richText)) {
+		const from = line.from + words.from;
+		const to = line.from + words.to;
+		if (from >= minFrom)
+			decos.push({ from, to, deco: Decoration.mark({ class: 'cm-distill-hoverable' }) });
 	}
-	decos.sort((a, b) => a.from - b.from || a.to - b.to);
+	decos.sort((a, b) => a.from - b.from || a.deco.startSide - b.deco.startSide);
 	for (const d of decos) {
 		builder.add(d.from, d.to, d.deco);
 	}
@@ -546,8 +524,7 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 					line,
 					line.from,
 					hybridLine1,
-					stepMeta?.richText ?? meta.lineRichText?.get(zeroLine),
-					stepMeta?.atoms
+					meta.lineRichText?.get(zeroLine)
 				);
 				break;
 			case 'callout_header': {
@@ -588,8 +565,7 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 						line,
 						line.from,
 						hybridLine1,
-						meta.lineRichText?.get(zeroLine),
-						meta.statementAtoms.get(zeroLine)
+						meta.lineRichText?.get(zeroLine)
 					);
 				}
 				break;
@@ -603,8 +579,7 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 					line,
 					line.from,
 					hybridLine1,
-					meta.lineRichText?.get(zeroLine),
-					meta.statementAtoms.get(zeroLine)
+					meta.lineRichText?.get(zeroLine)
 				);
 				break;
 			}
@@ -637,8 +612,7 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 					line,
 					line.from,
 					hybridLine1,
-					stepMeta?.richText ?? meta.lineRichText?.get(zeroLine),
-					stepMeta?.atoms
+					meta.lineRichText?.get(zeroLine)
 				);
 				break;
 			case 'detail': {
@@ -677,8 +651,7 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 						line,
 						prefixStart,
 						undefined,
-						meta.lineRichText?.get(zeroLine),
-						meta.statementAtoms.get(zeroLine)
+						meta.lineRichText?.get(zeroLine)
 					);
 				break;
 			}
@@ -717,8 +690,7 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 						line,
 						line.from,
 						hybridLine1,
-						stepMeta?.richText ?? meta.lineRichText?.get(zeroLine),
-						stepMeta?.atoms
+						meta.lineRichText?.get(zeroLine)
 					);
 				if (stepMeta?.admitted) {
 					builder.add(
@@ -792,7 +764,6 @@ export function buildPreviewMeta(
 ): LivePreviewMeta {
 	const lineRoles = new Map<number, LineRole>();
 	const lineSteps = new Map<number, StepMeta>();
-	const statementAtoms = new Map<number, AtomInfo[]>();
 	const lineRichText = new Map<number, TextPart[]>();
 	const lines = proj.lines;
 	const rangeOfBlock = new Map<number, [number, number]>();
@@ -829,7 +800,6 @@ export function buildPreviewMeta(
 			const st = owner.stepPath ? getStepAtPath(decl.steps, owner.stepPath) : undefined;
 			const detNode = st && owner.detailId ? findStepNode(st.children, owner.detailId) : undefined;
 			if (detNode?.richText) {
-				statementAtoms.set(vl, extractAtomsFromRichText(detNode.richText));
 				lineRichText.set(vl, detNode.richText);
 			}
 			lineRoles.set(vl, {
@@ -848,7 +818,6 @@ export function buildPreviewMeta(
 
 		if (owner.kind === 'header') {
 			if (decl.statementRichText) {
-				statementAtoms.set(vl, extractAtomsFromRichText(decl.statementRichText));
 				lineRichText.set(vl, decl.statementRichText);
 			}
 			const isFirstHeaderLine =
@@ -899,10 +868,9 @@ export function buildPreviewMeta(
 				unresolved: st.status === 'error' || st.status === 'unresolved',
 				admitted: st.status === 'admitted',
 				verifiedGivenAdmitted: st.verifiedGivenAdmitted,
-				errorMessage: st.errorMessage,
-				atoms: extractAtomsFromRichText(st.richText),
-				richText: st.richText
+				errorMessage: st.errorMessage
 			});
+			if (st.richText) lineRichText.set(vl, st.richText);
 			if (owner.kind === 'remark') {
 				lineRoles.set(vl, { kind: 'remark' });
 			} else if (text.trimStart().startsWith('⋯ [unresolved]')) {
@@ -918,7 +886,6 @@ export function buildPreviewMeta(
 		} else if (owner.kind === 'step' && decl.inlineTermEnglishLines?.length) {
 			// Inline term-proof English summary
 			if (decl.inlineTermRichText) {
-				statementAtoms.set(vl, extractAtomsFromRichText(decl.inlineTermRichText));
 				lineRichText.set(vl, decl.inlineTermRichText);
 			}
 			lineRoles.set(vl, { kind: 'step_english' });
@@ -929,7 +896,6 @@ export function buildPreviewMeta(
 		lineRoles,
 		viewToHybridLine: proj.viewToHybridLine,
 		lineSteps,
-		statementAtoms,
 		lineRichText,
 		blockLines: new Map(proj.owners.map((o, vl) => [vl, rangeOfBlock.get(o.blockIdx)!])),
 		onToggleExpand,

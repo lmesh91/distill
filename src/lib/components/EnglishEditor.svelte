@@ -31,7 +31,7 @@
 		status = 'Ready',
 		hasErrors = false,
 		readonly = false,
-		previewMeta = { lineSteps: new Map(), statementAtoms: new Map() },
+		previewMeta = { lineSteps: new Map() },
 		highlightedLines = [],
 		diagnostics = [],
 		showHeader = true,

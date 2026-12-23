@@ -20,10 +20,11 @@
 	background-color: color-mix(in srgb, var(--color-brand, #2563eb) 9%, transparent);
 	border-left: 3px solid var(--color-brand, #2563eb);
 	padding-left: 14px;
-	padding-top: 7px;
+	padding-top: 13px;
 	padding-bottom: 5px;
-	margin-top: 6px;
-	border-top-right-radius: 6px;
+	/* The space above a card. CodeMirror finds the line under the pointer from the heights of the
+	   lines, and does not know about their margins. */
+	clip-path: inset(6px 0 0 round 0 6px 0 0);
 	font-family: var(--font-reading);
 }
 
@@ -52,10 +53,11 @@
 	background-color: color-mix(in srgb, #0d9488 10%, transparent);
 	border-left: 3px solid #0d9488;
 	padding-left: 14px;
-	padding-top: 7px;
+	padding-top: 13px;
 	padding-bottom: 5px;
-	margin-top: 6px;
-	border-top-right-radius: 6px;
+	/* The space above a card. CodeMirror finds the line under the pointer from the heights of the
+	   lines, and does not know about their margins. */
+	clip-path: inset(6px 0 0 round 0 6px 0 0);
 	font-family: var(--font-reading);
 }
 

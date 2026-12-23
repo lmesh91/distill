@@ -157,10 +157,11 @@ private def onlyOne? (xs : Array (TermElabM Expr)) (tooMany : Array Expr → Ter
 
 /-- Show the definition of a word when the reader points at it. -/
 private def addConceptInfo (node : Syntax) (c : Concept) : TermElabM Unit := do
-  let some decl := c.decl? | return
   for part in node.getArgs do
     if part.isAtom then
-      try Term.addTermInfo' part (← mkConstWithFreshMVarLevels decl) catch _ => pure ()
+      pushInfoLeaf (.ofCustomInfo { stx := part, value := Dynamic.mk ({ id := c.id } : ConceptUse) })
+      if let some decl := c.decl? then
+        try Term.addTermInfo' part (← mkConstWithFreshMVarLevels decl) catch _ => pure ()
 
 private def elabConcept (node : Syntax) (subjects : Array Syntax) : TermElabM Expr := withRef node do
   let env ← getEnv

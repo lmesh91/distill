@@ -77,7 +77,14 @@ structure Concept where
   /-- Without the subject, an article or "is": `subset of {B}`, `injective`, `divides {b}`. -/
   singular : Array FormPart
   plural : Array FormPart
+  /-- What the author says about it. -/
+  doc? : Option String := none
   deriving Inhabited
+
+/-- Left at the words of a concept that was read, for showing what they mean. -/
+structure ConceptUse where
+  id : Name
+  deriving Inhabited, TypeName
 
 /-- What has been read of a form so far. -/
 structure FormNode where
@@ -292,7 +299,8 @@ private def resolveSlots (xs : Array Expr) (names : Array Name) : MetaM (Array N
 
 /-- Add the words `form` for `value`. `sentence` if the form includes its subject and verb. -/
 def registerConcept (wordClass? : Option WordClass) (form : String) (decl? : Option Name)
-    (value : Expr) (levelParams : List Name) (plural? : Option String := none) : MetaM Unit := do
+    (value : Expr) (levelParams : List Name) (plural? : Option String := none)
+    (doc? : Option String := none) : MetaM Unit := do
   let ofExcept {α} : Except String α → MetaM α
     | .ok a => return a
     | .error e => throwError e
@@ -347,7 +355,7 @@ def registerConcept (wordClass? : Option WordClass) (form : String) (decl? : Opt
         .mkSimple s!"{wordClass.key} {form}" ++ .num .anonymous (hash value).toNat
       let isOpen := sense == .type &&
         (decls.filter fun d => d.type.isSort && !d.type.isProp && !resolved.contains d.userName).size == 1
-      return { id, wordClass, sense, decl?, isOpen, value, levelParams, subjects, singular := said, plural : Concept }
+      return { id, wordClass, sense, decl?, isOpen, value, levelParams, subjects, singular := said, plural, doc? : Concept }
     conceptExt.add concept
 where
   isClassApp (e : Expr) : MetaM Bool := return (← isClass? e).isSome
@@ -362,10 +370,10 @@ where
 
 /-- Add words for a declaration. -/
 def registerConceptOf (wordClass? : Option WordClass) (form : String) (decl : Name)
-    (plural? : Option String := none) : MetaM Unit := do
+    (plural? : Option String := none) (doc? : Option String := none) : MetaM Unit := do
   let info ← getConstInfo decl
   registerConcept wordClass? form (some decl) (.const decl (info.levelParams.map .param))
-    info.levelParams plural?
+    info.levelParams plural? doc?
   -- So that "by the definition of injective" can be said too.
   if (findByDecl? (← getEnv) decl).isNone && info.isDefinition && !info.type.isSort then
     let isProperty ← forallTelescope info.type fun _ t => return t.isProp
@@ -415,6 +423,8 @@ private def wordClassOf (keyword : String) : Option WordClass :=
   let wordClass? := wordClassOf ((stx[2].reprint.getD "").trimAscii.toString)
   let some form := stx[4].isStrLit? | throwUnsupportedSyntax
   let plural? := stx[5][0][2].isStrLit?
+  let doc? ← stx[0].getOptional?.mapM fun doc => getDocStringText ⟨doc⟩
+  let doc? := doc?.map (·.trimAscii.toString)
   let binders := stx[6].getArgs
   withRef stx[4] do
   if stx[7].isNone then
@@ -422,7 +432,7 @@ private def wordClassOf (keyword : String) : Option WordClass :=
       throwError "say what this means: name a definition before it, or add `(x : T) := …` after it"
     if !binders.isEmpty then throwErrorAt stx[6] "parameters need a meaning: add `:= …`"
     let decl ← liftCoreM (realizeGlobalConstNoOverloadWithInfo stx[3][0])
-    liftTermElabM (registerConceptOf wordClass? form decl plural?)
+    liftTermElabM (registerConceptOf wordClass? form decl plural? doc?)
   else
     if !stx[3].isNone then throwErrorAt stx[3] "leave out either the name or the meaning"
     let (value, levelParams) ← runTermElabM fun _ => withoutErrToSorry <|
@@ -433,7 +443,7 @@ private def wordClassOf (keyword : String) : Option WordClass :=
         let value ← levelMVarToParam (← instantiateMVars (← mkLambdaFVars xs (← instantiateMVars body)))
         return (value, (collectLevelParams {} value).params.toList)
     if value.hasExprMVar then throwErrorAt stx[7] "Lean cannot tell what this means"
-    liftTermElabM (registerConcept wordClass? form none value levelParams plural?)
+    liftTermElabM (registerConcept wordClass? form none value levelParams plural? doc?)
 
 /-- `@[distill_noun "set"]`: see `Distill.Core.Concepts`. -/
 syntax (name := distillNounAttr) "distill_noun " str (conceptPlural)? : attr

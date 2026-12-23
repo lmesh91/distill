@@ -207,6 +207,37 @@ def extractMathSpans (tree : InfoTree) (symbolTable : SymbolTable := {}) :
         }
   return (spans, table)
 
+/-- The words of concepts in the English that the command was written in. -/
+def extractWordSpans (tree : InfoTree) (table : SymbolTable) : IO (Array WordSpan × SymbolTable) := do
+  let some ctx := commandContext? tree | return (#[], table)
+  let fm := ctx.fileMap
+  let uses := tree.collectNodesBottomUp fun _ info _ acc => Id.run do
+    let .ofCustomInfo { stx, value } := info | return acc
+    let some use := value.get? ConceptUse | return acc
+    let some range := stx.getRange? (canonicalOnly := true) | return acc
+    return (range, use.id) :: acc
+  let uses := uses.eraseDupsBy (·.1 == ·.1) |>.mergeSort (·.1.start ≤ ·.1.start)
+  -- "subset of" is one name. Lean has a token for each word.
+  let mut names : Array (Syntax.Range × Name) := #[]
+  for (range, id) in uses do
+    if let some (before, id') := names.back? then
+      let between := String.Pos.Raw.extract fm.source before.stop range.start
+      if id == id' && between.all (· == ' ') then
+        names := names.pop.push ({ before with stop := range.stop }, id)
+        continue
+    names := names.push (range, id)
+  let mut spans := #[]
+  let mut table := table
+  for (range, id) in names do
+    let some c := (getConcepts ctx.env).byId.get? id | continue
+    let start := fm.toPosition range.start
+    let raw := String.Pos.Raw.extract fm.source range.start range.stop
+    let (atom, table') ← ctx.runMetaM {} (table.intern s!"{id} as {raw}" (c.hoverInfo raw))
+    table := table'
+    spans := spans.push { line := start.line - 1, startCol := start.column
+                          endCol := start.column + raw.length, raw, atom : WordSpan }
+  return (spans, table)
+
 /-- A `notation` command or an instance gives a symbol to a definition, which can be anywhere else in
 the file. `true` if `target`, as written there, is the definition `declName`. -/
 private def notationIsFor (target declName : Name) : Bool :=
@@ -235,11 +266,12 @@ def translateCommand (cache : RenderCache) (tree : InfoTree) (hasErrors : Bool)
   let tree ← cache.attach tree
   let semanticTokens ← try extractSemanticTokens tree catch _ => pure #[]
   let (mathSpans, symbols) ← try extractMathSpans tree catch _ => pure (#[], {})
+  let (wordSpans, symbols) ← try extractWordSpans tree symbols catch _ => pure (#[], symbols)
   let extracted ← extractTree tree
   let declarations ← extracted.mapM fun d =>
     informalizeDecl d (hasErrors := hasErrors) (extraNotations := extraNotations d.declName)
   let translation : CommandTranslation :=
-    { declarations, semanticTokens, mathSpans, symbolAtoms := symbols.atoms }
+    { declarations, semanticTokens, mathSpans, wordSpans, symbolAtoms := symbols.atoms }
   return { translation := translation.shift (-line), extracted, notations }
 
 end Distill
