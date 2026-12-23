@@ -154,6 +154,14 @@ example (P : Nat → Prop) (h : P 2) : ∃ n : Nat, n = 2 ∧ P n := by
   Take n = 2.
   Then P n.
 
+-- What `n` is need not be shown, but can be said.
+#guard_msgs in
+example (A : Set Nat) (h : 2 ∈ A) : ∃ n, n ∈ A ∧ n = 2 := by
+  Take n = 2.
+  We show that 2 ∈ A and 2 = 2.
+  We have that 2 = 2.
+  Therefore, 2 ∈ A and 2 = 2.
+
 example : ∃ n : Nat, n = 2 ∧ 0 < n := by
   We claim that n = 2 works.
 

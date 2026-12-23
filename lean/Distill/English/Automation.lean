@@ -1212,7 +1212,9 @@ def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason 
       return ((← Formula.of d.type).conjuncts).contains (← instantiateMVars f.prop)
     let isUsed := usedInner.contains fid || usedOrig || usedInConjunction
     -- What a library says is no claim of the writer, and Lean may know it in another way.
-    if !isUsed && !(f.fvarIds.isEmpty && !f.pf.isFVar && (← statedInLibrary? f.prop).isSome) then
+    if isUsed then continue
+    let isTheorem ← if f.fvarIds.isEmpty && !f.pf.isFVar then pure (← statedInLibrary? f.prop).isSome else pure false
+    if !isTheorem then
       Elab.pushInfoLeaf (.ofCustomInfo { stx := f.stx, value := Dynamic.mk CitationWarning.mk })
       let factPp ← ppExpr f.prop
       let claimPp ← ppExpr claimType

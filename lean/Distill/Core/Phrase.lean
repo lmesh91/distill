@@ -55,20 +55,53 @@ def withReadableNames (lctx : LocalContext) : MetaM LocalContext := do
 
 /-- Whether `withReadableNames` gives a variable another name. This is quick to see for most. -/
 private def needsName (lctx : LocalContext) (d : LocalDecl) : Bool :=
-  hasMadeUpName d || lctx.any fun other => !other.isImplementationDetail && other.index < d.index &&
-    (other.userName == d.userName ||
+  -- Only look at what comes before it. A proof can have hundreds of facts after its objects.
+  hasMadeUpName d || (List.range d.index).any fun i => (lctx.decls[i]?.join).any fun other =>
+    !other.isImplementationDetail && (other.userName == d.userName ||
       hasMadeUpName other && other.userName.eraseMacroScopes == d.userName)
 
-/-- What decides how `e` is printed. Two formulas that differ only in the identity of their
-variables, such as `x ∈ A` before and after `A` is introduced again, have the same key. -/
-private def formulaKey (lctx : LocalContext) (e : Expr) : Expr × Array (Name × Expr) :=
+/-- The names that `e` gives to objects inside it, and those that `sayProp` may give them. -/
+private def innerNames (e : Expr) : List Name := Id.run do
+  let binder? := e.find? fun e => e.isBinding
+  if binder?.isNone then return []
+  let mut names : NameSet := .ofList [`x, `y, `z, `w, `u, `v]
+  let mut left := #[e]
+  repeat
+    let some e := left.back? | break
+    left := left.pop
+    match e with
+    | .forallE x a b _ | .lam x a b _ => names := names.insert x.eraseMacroScopes; left := left ++ #[a, b]
+    | .app f a => left := left ++ #[f, a]
+    | .mdata _ e | .proj _ _ e => left := left.push e
+    | .letE x a v b _ => names := names.insert x.eraseMacroScopes; left := left ++ #[a, v, b]
+    | _ => pure ()
+  return names.toList.flatMap fun x => [x, x.appendAfter "'"]
+
+/-- What decides how `e` is shown when `mode` is done with it, or `none` if too much does. Two formulas
+that differ only in the identity of their variables, such as `x ∈ A` before and after `A` is introduced
+again, have the same key. -/
+private def formulaKey? (mode : String) (e : Expr) : MetaM (Option FormulaKey) := do
+  if e.hasMVar || (renderCacheExt.getState (← getEnv)).isNone then return none
+  let lctx ← getLCtx
+  -- Such a name depends on everything in scope.
+  if (collectFVars {} e).fvarIds.any fun id => (lctx.find? id).any (needsName lctx) then return none
   let decls := (relevantLCtx lctx e).decls.toArray.filterMap id
   let index : Std.HashMap FVarId Nat :=
     decls.zipIdx.foldl (init := {}) fun m (d, i) => m.insert d.fvarId i
   let anonymize (e : Expr) : Expr := if !e.hasFVar then e else e.replace fun
     | .fvar id => index[id]?.map fun i => .fvar ⟨.num `_distill_key i⟩
     | _ => none
-  (anonymize e, decls.map fun d => (d.userName, anonymize d.type))
+  let options ← getOptions
+  let types := [`pp.funBinderTypes, `pp.piBinderTypes].map fun o => (options.get? o : Option Bool)
+  return some {
+    mode := s!"{mode} {types}", formula := anonymize e
+    variables := decls.map fun d => (d.userName, anonymize d.type)
+    taken := (innerNames e).filter lctx.usesUserName }
+
+/-- `compute` for the formula `e`, or what it was before. -/
+def cachedString (mode : String) (e : Expr) (compute : MetaM String) : MetaM String := do
+  let some key ← formulaKey? mode e | compute
+  cached (·.formulas) key compute
 
 /-- Lean's printer chooses another name if this one is taken inside. -/
 private def withReadableBinder : Expr → Expr
@@ -120,12 +153,21 @@ def ppExprClean (e : Expr) : MetaM String := do
     if !source.contains '↑' then return source
     let plain := source.replace "↑" ""
     return if ← readsAs plain e (some (← inferType e)) then plain else source
-  if rename || e.hasExprMVar then printOnce else cached (·.formulas) (formulaKey lctx e) printOnce
+  if rename then printOnce else cachedString "print" e printOnce
+
+/-- Whether `e` is only arithmetic with natural numbers, such as `1 + 1 = 2`. That is what Lean takes
+numerals for if nobody says otherwise, so there is no need to try. -/
+private def isAboutNat (e : Expr) : MetaM Bool := do
+  let env ← getEnv
+  let isArithmetic (c : Name) : Bool := [``Nat, ``Eq, ``Ne, ``LE.le, ``LT.lt, ``GE.ge, ``GT.gt, ``Dvd.dvd, ``HAdd.hAdd,
+    ``HMul.hMul, ``HSub.hSub, ``HDiv.hDiv, ``HMod.hMod, ``HPow.hPow, ``OfNat.ofNat, ``And, ``Not].contains c || Meta.isInstanceCore env c
+  return e.getUsedConstants.all isArithmetic && e.getUsedConstants.contains ``Nat &&
+    (← (collectFVars {} e).fvarIds.allM fun x => return (← x.getType).isConstOf ``Nat)
 
 /-- Print the claim of a statement so that it can be read back. A claim about an object `x : ℤ` says
 enough about its types, but `1 + 1 = 2` alone is about natural numbers, and `1 ^ n = 1` says only what
 `n` is. So a claim that is not about an object of its type gets as many types as Lean needs to read it as the same claim. -/
-def ppClaim (e : Expr) : MetaM String := do
+def ppClaim (e : Expr) : MetaM String := cachedString "claim" e do
   let plain ← ppExprClean e
   if e.isFVar then return plain
   -- The type that a relation such as `=` or `≤` is about.
@@ -134,7 +176,7 @@ def ppClaim (e : Expr) : MetaM String := do
     let type ← id.getType
     if type.isSort || (← isClass? type).isSome then return false
     return !(type?.any (·.isConst)) || some type == type?
-  if isAboutObject then return plain
+  if isAboutObject || (← isAboutNat e) then return plain
   let withTypes (left : Bool) : MetaM String :=
     withOptions (·.setBool `pp.funBinderTypes true) do
       let leftSide := SubExpr.Pos.root.pushAppFn.pushAppArg
@@ -181,8 +223,18 @@ instance : Append Phrase where
 /-- A formula or a variable, which is shown as mathematics. -/
 def mathPhrase (s : String) : Phrase := { text := if s.isEmpty then #[] else #[.math s], source := s }
 
+/-- `compute` for the formula `e`, or what it was before. -/
+def cachedPhrase (mode : String) (e : Expr) (compute : MetaM Phrase) : MetaM Phrase := do
+  let some key ← formulaKey? mode e | compute
+  let (text, source) ← cached (·.phrases) key do
+    let p ← compute
+    -- Only whole sentences have another text for the reader, and they are not remembered.
+    return (p.text, p.source)
+  return { text, source }
+
 /-- The formula `e`, typeset from the expression and not from what Lean prints. -/
-def formulaPhrase (e : Expr) (source? : Option String := none) : MetaM Phrase := do
+def formulaPhrase (e : Expr) (source? : Option String := none) : MetaM Phrase :=
+  cachedPhrase s!"formula {source?}" e do
   let source ← source?.getDM (ppExprClean e)
   if source.isEmpty then return {}
   -- Lean cannot say how some things are written. Then the source is what there is.
