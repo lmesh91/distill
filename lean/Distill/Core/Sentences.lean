@@ -292,7 +292,11 @@ where
     let name ← if ← isTaken name then
         pure ((← ["y", "z", "w", "u", "v", s!"{name}'"].findM? fun n => return !(← isTaken n)).getD name)
       else pure name
-    let noun? ← if needsTypes then typeNoun? type else pure none
+    -- "for every n > 0" says too little about `n` for a formula such as `n ^ i`.
+    let isAboutNumeral := type.isConstOf ``Nat && match body.consumeMData with
+      | .forallE _ p _ _ => p.getAppNumArgs == 4 && !p.appArg!.hasLooseBVars && !p.appArg!.hasFVar && !(p.isAppOf ``Membership.mem)
+      | _ => false
+    let noun? ← if needsTypes || isAboutNumeral then typeNoun? type else pure none
     let mut shown := mathPhrase name
     if needsTypes && noun?.isNone then
       let type_ ← ppExprClean type

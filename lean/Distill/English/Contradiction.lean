@@ -84,8 +84,7 @@ private def contradiction : AskingElab := fun ref move prefixReason steps => do
     if let some closed := (← getGoalTracking).lastClosedGoal? then
       if (← closed.withContext do whnfR (← closed.getType)).isConstOf ``False then return ()
     return ← logWarningAt ref "This step has no effect because all goals are already closed."
-  let (reason, extra, followUps) ← inspectParens said.notes prefixReason
-  let facts ← withMainContext do ((← chooseFacts facts) ++ extra).mapM resolveCitedFact
+  let (facts, reason, followUps) ← readReason facts said prefixReason
   let g ← getMainGoal
   if !(← g.withContext do whnfR (← g.getType)).isConstOf ``False then
     replaceMainGoal [← g.exfalso]

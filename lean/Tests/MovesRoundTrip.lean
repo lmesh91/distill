@@ -12,8 +12,8 @@ namespace Distill.Tests.MovesRoundTrip
 open Lean Meta Elab Command Distill Distill.Core Distill.English
 
 /-- A move with its formulas written out, for comparing. Manners and reasons only change the words
-around a claim, so they are left out. Calculations and sums are not in the samples until English
-proofs can have them (docs/mathlib/REQUESTS.md). -/
+around a claim, so they are left out. Sums are not in the samples until English proofs can have them
+(docs/mathlib/REQUESTS.md). -/
 private def describe (show_ : φ → String) : Move φ ρ → String
   | .introduce items => "introduce " ++ " | ".intercalate (items.toList.map fun
     | .object x none => show_ x
@@ -21,7 +21,7 @@ private def describe (show_ : φ → String) : Move φ ρ → String
     | .member f | .fact f | .described _ f => show_ f)
   | .claim claims facts _ _ _ => s!"claim {list claims} from {list facts}"
   | .apply objects claim _ => s!"apply {list objects} {show_ claim}"
-  | .reduce goal _ _ => s!"reduce {show_ goal}"
+  | .reduce goal _ facts => s!"reduce {show_ goal} from {list facts}"
   | .prove goal _ => s!"prove {show_ goal}"
   | .split .. => "split"
   | .cases d count => s!"cases {d.elim "" show_} {count}"
@@ -59,7 +59,8 @@ private def formulasOf : Move Formula Reason → Array Formula
     | .member f | .fact f | .described _ f => #[f]
   | .claim claims facts _ _ _ => claims ++ facts
   | .apply objects claim _ => objects.push claim
-  | .reduce goal _ _ | .prove goal _ => #[goal]
+  | .reduce goal _ facts => facts.push goal
+  | .prove goal _ => #[goal]
   | .split parts _ _ => parts
   | .cases d _ => d.toArray
   | .case facts _ => facts
@@ -91,7 +92,7 @@ private def samples : MetaM (Array (Move Formula Reason)) := do
     let byName : Reason := { theorems := #[{ declName := ``Or.symm, name := .leanName }] }
     let mut moves := #[
       .introduce #[.object x], .introduce #[.member xInA], .introduce #[.fact P],
-      .reduce P {}, .reduce P subset, .reduce P ext, .prove P {}, .prove P ext,
+      .reduce P {} #[Q], .reduce P ext #[Q, R], .reduce P {}, .reduce P subset, .reduce P ext, .prove P {}, .prove P ext,
       .split #[P, Q] .parts {}, .split #[P, Q] .parts ext, .split #[P, Q] .inclusions ext,
       .split #[P, Q] .extensional ext, .split #[P, Q, R] .parts {}, .split #[P] .extensional ext,
       .cases none (some 2), .cases (some PorQ) (some 2),
@@ -103,6 +104,17 @@ private def samples : MetaM (Array (Move Formula Reason)) := do
       .contradiction #[P] {}, .contradiction #[P, Q] {}, .contradiction #[P, Q] byName, .contrapose none, .contrapose (some P), .induct none,
       .induct (some x), .supposeFor x, .wlog P, .inductionCase false false, .inductionCase true false,
       .inductionCase false true, .inductionCase true true]
+    let calculation (symbol : Expr → Expr → MetaM Expr) (ends : List Expr) : MetaM (Move Formula Reason) := do
+      let mut links := #[]
+      let reasons : List (Array Formula × Reason) := [(#[], {}), (#[P], {}), (#[], subset), (#[P, Q], ext), (#[P], byName)]
+      for (a, b) in ends.zip (ends.drop 1), (facts, reason) in reasons do
+        links := links.push { claim := ← Formula.of (← symbol a b), right := ← Formula.of b, facts, reason }
+      return .calculate (← Formula.of ends.head!) links
+    let sum (n : Nat) : MetaM Expr := mkAppM ``HAdd.hAdd #[x.expr, mkNatLit n]
+    let numbers ← [1, 2, 3, 4, 5, 6].mapM sum
+    moves := moves ++ #[← calculation mkEq numbers, ← calculation (mkAppM ``LE.le #[·, ·]) numbers,
+      ← calculation (mkAppM ``LT.lt #[·, ·]) (numbers.take 3), ← calculation (fun P Q => return mkIff P Q) [P.expr, Q.expr, R.expr],
+      ← calculation (mkAppM ``HasSubset.Subset #[·, ·]) [A, A, A]]
     for facts in [#[], #[P], #[P, Q], #[P, Q, R], #[P, PorQ]] do
       for reason in [{}, subset, ext] do
         for closes in [true, false] do

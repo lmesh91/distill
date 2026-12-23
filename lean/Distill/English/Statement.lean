@@ -39,13 +39,16 @@ def titleToDeclName (title : String) (preserveSingleCase : Bool := false) : Name
     else
       let chars := single.toLower.toList.filter fun c => c.isAlphanum || c == '_'
       let clean := String.ofList chars
-      Name.mkSimple (if clean.isEmpty then "distill_thm" else clean)
+      Name.mkSimple (if clean.isEmpty then "distill_thm" else clean ++ primes)
   | _ =>
     let parts := words
       |>.map (fun w => String.ofList (w.toLower.toList.filter fun c => c.isAlphanum || c == '_'))
       |>.filter (!·.isEmpty)
     let slug := String.intercalate "_" parts
-    Name.mkSimple (if slug.isEmpty then "distill_thm" else slug)
+    Name.mkSimple (if slug.isEmpty then "distill_thm" else slug ++ primes)
+where
+  /-- `foo'` is another name than `foo`. An apostrophe inside a title, as in "Cantor's theorem", is not. -/
+  primes : String := String.ofList (title.trimAscii.toString.toList.reverse.takeWhile (· == '\''))
 
 /-- `titleToDeclName`, avoiding names that Lean would not read back: `open`, `2nd_theorem`. -/
 def declNameOfTitle (title : String) (preserveSingleCase : Bool := false) :
@@ -105,6 +108,17 @@ private def objectBinder (d : Described) (x : Ident) :
   else match d.type? with
     | some type => `(bracketedBinder| ($x : $type))
     | none => `(bracketedBinder| {$x : _})
+
+/-- "element of G" is about a type or a set, and only the objects before it say which. -/
+private def needsObjects (env : Environment) (p : Syntax) : Bool :=
+  (p.find? fun s => s.isOfKind dcNoun &&
+    (let senses := (conceptsOf env s).map (·.sense); senses.contains .type && senses.any (· != .type))).isSome
+
+/-- `stmtPropToTerm` after what `binders` introduce. -/
+private def propAfter (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder)) (p : Syntax) :
+    CommandElabM (TSyntax `term) := do
+  if !needsObjects (← getEnv) p then return ← stmtPropToTerm p
+  runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders binders fun _ => distillPropToTerm p
 
 /-- Turn the lines of a statement ("Let …", "Suppose that …", "Then …") into binders and a
 conclusion, if there is one. -/
@@ -172,7 +186,7 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
       let facts ← if !listed.any hasReadings then pure listed else
         runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders known fun _ => chooseFacts listed
       for item in facts do
-        let itemTerm ← stmtPropToTerm item
+        let itemTerm ← propAfter known item
         let hNm := freshHypName (deriveHypBaseFromSyntax itemTerm.raw) usedNames
         usedNames := usedNames.push hNm
         let hId := mkIdent hNm
@@ -182,7 +196,7 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
         throwErrorAt line "a statement has one conclusion. Join two with 'and', or start the first \
           with 'Suppose that' if it is an assumption"
       let claim := if line.isOfKind ``dsThen then line[1] else line[0]
-      conclusion? := some (← stmtPropToTerm claim)
+      conclusion? := some (← propAfter binders claim)
     else
       throwErrorAt line "unsupported statement line in `distill` declaration"
   return (binders, conclusion?)

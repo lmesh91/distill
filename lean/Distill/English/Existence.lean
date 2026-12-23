@@ -128,15 +128,6 @@ private def nameObjects (ref : Syntax) (e : Existence) (claim? : Option Expr)
   needed.record s!"obtain {u.pattern} : {← ppExprOneLine claim}" evidence
   recordUnsaid before e.facts
 
-/-- The reason and the sources that a sentence gives, and the clauses in its remarks. -/
-private def readReason (sources : Array Syntax) (said : SaidReason) (prefixReason : ResolvedReason) :
-    TacticM (Array ResolvedFact × ResolvedReason × Array Syntax) := withMainContext do
-  let given ← match said.given? with
-    | some given => resolveReasonOpt (mkNullNode #[given])
-    | none => pure prefixReason
-  let (reason, extra, followUps) ← inspectParens said.notes given
-  return (← ((← chooseFacts sources) ++ extra).mapM resolveCitedFact, reason, followUps)
-
 private def obtain : AskingElab := fun ref move prefixReason steps => do
   let .obtain objects facts sources said := move | throwUnsupportedSyntax
   let e ← Existence.of objects facts
@@ -232,12 +223,45 @@ private def takeValue (x value : Syntax) : TacticM Unit := withMainContext do
     replaceMainGoal [rest.mvarId!]
   recordLeanTactic s!"refine ⟨{name}, ?_⟩"
 
+/-- After "Take n = 2", a part `n = 2` of what is left holds because of what `n` is. -/
+private partial def dropKnownParts : TacticM Unit := withMainContext do
+  let g ← getMainGoal
+  let some (p, q) := (← instantiateMVars (← g.getType)).and? | return
+  let isKnown (e : Expr) : MetaM Bool := do
+    let some (_, a, b) := (← zetaDeltaFVars e (← localValues e)).eq? | return false
+    return a == b
+  let (isLeft, isRight) := (← isKnown p, ← isKnown q)
+  unless isLeft || isRight do return
+  let rfl_ (e : Expr) : MetaM Expr := do
+    let some (_, a, _) := e.eq? | unreachable!
+    mkExpectedTypeHint (← mkEqRefl a) e
+  let rest ← mkFreshExprSyntheticOpaqueMVar (if isLeft then q else p)
+  if isLeft && isRight then
+    g.assign (← mkAppM ``And.intro #[← rfl_ p, ← rfl_ q])
+    replaceMainGoal []
+    recordGoalClosed g
+    return ← recordLeanTactic "exact ⟨rfl, rfl⟩"
+  g.assign (← if isLeft then mkAppM ``And.intro #[← rfl_ p, rest] else mkAppM ``And.intro #[rest, ← rfl_ q])
+  replaceMainGoal [rest.mvarId!]
+  recordLeanTactic (if isLeft then "refine ⟨rfl, ?_⟩" else "refine ⟨?_, rfl⟩")
+  dropKnownParts
+where
+  localValues (e : Expr) : MetaM (Array FVarId) :=
+    (collectFVars {} e).fvarIds.filterM fun x => return (← x.getDecl).isLet
+
+/-- "We claim that n = 2 works": each part of the goal holds for these values. -/
+private def eachPartHolds : TacticM (String × Phrase) := do
+  let lean := "and_intros <;> first | rfl | assumption | decide | omega"
+  runWritten .missing lean
+  return (lean, "Each part holds for this choice.")
+
 private def witness : AskingElab := fun ref move _ steps => do
   let .witness objects values works := move | throwUnsupportedSyntax
   for (x, v) in objects.zip values do takeValue x v
+  if !works && steps.isEmpty then dropKnownParts
   if works || !steps.isEmpty then
     let claim ← (← getMainGoal).getType
-    { claim : Obligation }.closeGoal ref steps
+    { claim, solver? := some eachPartHolds : Obligation }.closeGoal ref steps
 
 @[distill_clause Move.witness] def elabWitness := witness.clause
 @[distill_indented_section Move.witness] def elabWitnessWithSteps := witness.section

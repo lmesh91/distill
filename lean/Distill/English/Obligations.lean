@@ -170,6 +170,15 @@ def AskingElab.section (run : AskingElab) : IndentedBlockElab := fun ref steps =
   introduceForSentence ref[0]
   run ref move .none steps
 
+/-- The reason and the sources that a sentence gives, and the clauses in its remarks. -/
+def readReason (sources : Array Syntax) (said : SaidReason) (prefixReason : ResolvedReason) :
+    TacticM (Array ResolvedFact × ResolvedReason × Array Syntax) := withMainContext do
+  let given ← match said.given? with
+    | some given => resolveReasonOpt (mkNullNode #[given])
+    | none => pure prefixReason
+  let (reason, extra, followUps) ← inspectParens said.notes given
+  return (← ((← chooseFacts sources) ++ extra).mapM resolveCitedFact, reason, followUps)
+
 /-- Run the steps under a sentence that made several goals, such as the cases of a split. In Lean they
 are not indented. -/
 def runCases (steps : Array Syntax) : TacticM Unit := do

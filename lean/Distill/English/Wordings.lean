@@ -41,6 +41,15 @@ scoped wording Move.claim
   "We ~ (have|get|know|see) [that] {claim} [,] (since|because|as) {facts} {notes}"
 scoped wording Move.claim
   "(Since|Because|As|Given [that]) {object} was arbitrary, [we ~ (conclude|have) [that]] {claim} {notes}"
+/-! ## Calculations -/
+
+scoped wording (priority := high) Move.calculate
+  "[(Then|Thus|So|Hence|Therefore|Consequently|(Note|Observe) [that]
+    |We ~ [can] ~ (have|conclude|obtain|get|know|see|note|observe|deduce) [that]
+    |This ~ (means|implies|gives|shows|yields) [that]|(In other words|That is),) [,] ~] {calculation}"
+scoped wording (priority := high) Move.calculate
+  "(Since|Because|As) {facts}, [we ~ (have|get|obtain|see) [that]] {calculation}"
+
 scoped wording Move.apply
   "Applying (this|the) [(inclusion|lemma|result|fact|claim)] to {terms} {link} ~ {claim} {notes}"
 
@@ -48,6 +57,9 @@ scoped wording Move.apply
 
 scoped wording Move.reduce
   "It ~ (suffices|is (enough|sufficient)) to (show|prove|establish) [that] {goal} {notes}"
+scoped wording Move.reduce
+  "(Since|Because|As) {facts} [,] it ~ (suffices|is (enough|sufficient)) to (show|prove|establish) [that] {goal}
+   {notes}"
 scoped wording Move.reduce "We (only|just) need [to (show|prove) [that]] {goal} {notes}"
 scoped wording Move.prove "We ~ [(will|shall)] ~ (show|prove|establish|claim) that {goal} {notes}"
 scoped wording Move.prove "We ~ (derive|reach|show) a contradiction"
@@ -94,12 +106,12 @@ scoped wording Move.suppose
 scoped wording Move.contradiction
   "((This|Which) is (a contradiction|absurd|impossible)|(A contradiction|Contradiction|Contradicting)
     |We ~ (have|get|obtain) a contradiction|We have (reached|obtained|derived|found) a contradiction)
-   ~ [{reason}] [[,] (with|to|since|because|as)] [{facts}] {notes}"
+   [[,] (with|to|since|because|as)] [{facts}] [{reason}] {notes}"
 scoped wording Move.contradiction
   "((This|It|Which) contradicts|Contradicting) [the fact that|(the|our) (assumption|hypothesis) that|that]
-   {facts} ~ [{reason}] {notes}"
+   {facts} [{reason}] {notes}"
 scoped wording (priority := high) Move.contradiction
-  "(Since|Because|As) {facts}, (we ~ (have|get|obtain|reach)|this is) a contradiction ~ [{reason}] {notes}"
+  "(Since|Because|As) {facts}, (we ~ (have|get|obtain|reach)|this is) a contradiction [{reason}] {notes}"
 scoped wording (priority := high) Move.contrapose
   "(We ~ [(will|shall)] ~ (prove|show|establish|use)|It suffices to (prove|show|establish)) the contrapositive
    [(: |,) [that]] [{goal}]"

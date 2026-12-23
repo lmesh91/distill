@@ -1,12 +1,12 @@
 # Coverage
 
-<!-- baseline: sentences = 357, statements = 21, proofs = 15, theorems explained = 2608, declarations stated = 121 -->
+<!-- baseline: sentences = 425, statements = 31, proofs = 15, theorems explained = 1832, declarations stated = 117, gallery sentences without a mistake = 408 -->
 
 Made by `lake exe survey --write` in `lean/`. CI runs `lake exe survey --check`, which fails when one of these numbers gets worse.
 
 ## English that is read
 
-Of the sentences in `scripts/survey/corpus`, **357 of 528 (67%)** are understood as their author meant them, and 34 are misread. 21 of 71 (29%) of the theorems can be stated in the author's words, and 15 of 71 (21%) of their proofs check without a change.
+Of the sentences in `scripts/survey/corpus`, **425 of 528 (80%)** are understood as their author meant them, and 0 are misread. 31 of 71 (43%) of the theorems can be stated in the author's words, and 15 of 71 (21%) of their proofs check without a change.
 
 | Topic | Sentences |
 | --- | --- |

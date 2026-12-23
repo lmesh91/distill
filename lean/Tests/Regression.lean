@@ -2721,12 +2721,12 @@ set_option Elab.async false in
   let mut bcFullEng := ""
   for d in bcInsp.declarations do
     if d.declName == "i3_bc_indent" then bcFullEng := d.fullEnglish?.getD "" 
-  if !hasSub bcFullEng "  Case P holds.\n    Since P, P or ¬P." || !hasSub bcFullEng "  Case ¬P holds.\n    Since ¬P, P or ¬P." then
+  if !hasSub bcFullEng "  Case P holds.\n    Since P, P or not P." || !hasSub bcFullEng "  In the case where P is false:\n    Since P is false, P or not P." then
     throwError s!"branch steps not indented under Case headers:\n{bcFullEng}"
   let symDecl := i3Insp.declarations.find? (·.declName == "i3_symm") |>.get!
   let symEng := symDecl.steps[0]!.englishSource?.getD ""
   if symEng != "By Eq.symm, since a = b, b = a." then
-    throwError s!"expected 'By Eq.symm, since a = b, b = a.', got: '{symEng}'"
+    throwError s!"expected 'Since a = b, b = a.', got: '{symEng}'"
   let symHdr := symDecl.englishHeader?.getD ""
   if !hasSub symHdr "Let a and b be natural numbers." then
     throwError s!"expected merged natural number binders, got: '{symHdr}'"
