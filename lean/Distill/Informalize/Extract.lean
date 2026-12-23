@@ -883,9 +883,25 @@ private def stepsHaveOpenGoals (outerOpenGoals : Bool) (steps : Array ExtractedS
   | some last => !last.goalsAfter.isEmpty
   | none => false
 
+/-- Where `:=` is and the term after it, for a declaration in `span`. A header, its proof and other
+commands can be on one line, so whoever edits the header has to know where it ends. -/
+private partial def termProofSpans? (tree : InfoTree) (fm : FileMap) (span : RpcSpan) : Option (RpcSpan × RpcSpan) := do
+  let commands := tree.collectNodesBottomUp fun _ info _ acc => match info with
+    | .ofCommandInfo ci => ci.stx :: acc
+    | _ => acc
+  commands.firstM find
+where
+  find (stx : Syntax) : Option (RpcSpan × RpcSpan) := do
+    if stx.isOfKind ``Parser.Command.declValSimple then
+      let assign ← syntaxRpcSpan? fm stx[0]
+      let term ← syntaxRpcSpan? fm stx[1]
+      guard (RpcSpan.contains span assign && RpcSpan.contains span term)
+      return (assign, term)
+    stx.getArgs.firstM find
+
 /-- Determine header origin, header span, body span, and `isTermProof` flag for a declaration. -/
 private def resolveHeaderLayout (meta? : Option DistillDeclMeta)
-    (outerBySpan? : Option (RpcSpan × RpcSpan)) (span : RpcSpan)
+    (outerBySpan? termSpans? : Option (RpcSpan × RpcSpan)) (span : RpcSpan)
     (defaultTerm : Bool) : StepSourceMode × Option RpcSpan × Option RpcSpan × Bool :=
   match meta? with
   | some m => (.english, some m.headerSpan, m.bodySpan?, defaultTerm)
@@ -894,7 +910,9 @@ private def resolveHeaderLayout (meta? : Option DistillDeclMeta)
     | some (bySp, seqSp) =>
       let hdrSpan := { span with endLine := bySp.endLine, endChar := bySp.endChar }
       (.lean, some hdrSpan, some seqSp, false)
-    | none => (.lean, some span, none, defaultTerm)
+    | none => match termSpans? with
+      | some (assign, term) => (.lean, some { span with endLine := assign.endLine, endChar := assign.endChar }, some term, defaultTerm)
+      | none => (.lean, some span, none, defaultTerm)
 
 /-- `intro; rename_i n` introduces `n`: a variable without a name of its own has the first one that a
 later step gives it, from the start. -/
@@ -1011,7 +1029,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
         let activeSteps := if isProofRole && declSteps.isEmpty && !isGenerated then steps else declSteps
         let defaultTerm := if meta?.isSome then !isProofRole else activeSteps.isEmpty
         let (headerOrigin, headerSpan?, bodySpan?, isTermProof) :=
-          resolveHeaderLayout meta? outerBySpan? span defaultTerm
+          resolveHeaderLayout meta? outerBySpan? (if isProofRole then termProofSpans? tree fm span else none) span defaultTerm
         let (axioms, axiomsFailed) ←
           try
             let ax ← ctx.runMetaM {} (Lean.collectAxioms declName)
@@ -1116,7 +1134,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
       | _, _ => declRpcSpan env `_example steps
     let span := resolveDeclSpan exMeta? baseSpan true
     let (headerOrigin, headerSpan?, bodySpan?, isTermProof) :=
-      resolveHeaderLayout exMeta? outerBySpan? span false
+      resolveHeaderLayout exMeta? outerBySpan? (termProofSpans? tree fm span) span false
     let (exDisallowed, exAxSorry) ← do
       let mut usedConsts : Std.HashSet Name := {}
       let lastMctx :=
