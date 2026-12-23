@@ -662,7 +662,8 @@ function reconstructRangePreservingUntouched(
 		prevProj.owners[s - 1].blockIdx <= lastBlockIdx
 	)
 		s--;
-	let e = Math.max(fromLine + 1, toLineExcl);
+	// New lines at the end of the document have no line of the view under them.
+	let e = Math.min(prevProj.owners.length, Math.max(fromLine + 1, toLineExcl));
 	while (
 		e < prevProj.owners.length &&
 		prevProj.owners[e].blockIdx >= firstBlockIdx &&

@@ -1,7 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { changeTo, createShownTexts } from './viewText.ts';
-import { projectView, serializeBlocks } from '../document/hybridDocument.ts';
+import { EditorState } from '@codemirror/state';
+import type { ViewUpdate } from '@codemirror/view';
+import { changeTo, createShownTexts, viewChangeOf } from './viewText.ts';
+import {
+	createUnstructuredDocument,
+	projectView,
+	serializeBlocks,
+	type BlockDocument
+} from '../document/hybridDocument.ts';
 import { leanStep, proofDocument } from '../document/proofFixture.ts';
 
 test('the smallest change between two texts', () => {
@@ -64,4 +71,91 @@ test('an edit in a text that nobody knows is not guessed at', () => {
 	const change = { fromLine: 0, toLineExclusive: 1, replacementLines: ['x'], fullText: 'x' };
 	assert.equal(texts.edit({ ...change, shownText: 'something else' }, serializeBlocks(doc)), null);
 	assert.equal(texts.edit(change, 'another source'), null);
+});
+
+const typingSources = [
+	'',
+	'import Distill\nopen Distill Distill.English\n\ntheorem t : True := by\n  trivial',
+	'import Distill\nopen Distill Distill.English\n\n/-! Prose -/\n\ntheorem t : True := by\n  trivial\n',
+	'import Distill\nopen Distill Distill.English\n\n/-!\nTwo lines\nof prose\n-/\n',
+	'import Distill\nopen Distill Distill.English\n\ndistill theorem self\n  Let A be a set.\n  Then A ⊆ A.\nproof\n  Let x ∈ A.\n  Therefore, x ∈ A.'
+];
+
+/**
+ * An editor whose text only comes from the keys, as while somebody types. Each edit has to arrive in the
+ * document, or the next one is made in a text that the document does not know, and is taken back.
+ */
+function typist(doc: BlockDocument, view: 'english' | 'lean') {
+	const shown = createShownTexts();
+	let state = EditorState.create({ doc: projectView(doc, view).text });
+	return {
+		text: () => state.doc.toString(),
+		length: () => state.doc.length,
+		projected: () => projectView(doc, view).text,
+		replace(from: number, to: number, insert: string) {
+			const source = serializeBlocks(doc);
+			shown.remember(doc, projectView(doc, view), source);
+			const transaction = state.update({ changes: { from, to, insert } });
+			const change = viewChangeOf({
+				startState: state,
+				state: transaction.state,
+				changes: transaction.changes
+			} as ViewUpdate);
+			const next = shown.edit(change, source);
+			assert.ok(next, `the edit is not taken back: ${JSON.stringify(insert)}`);
+			doc = next;
+			state = transaction.state;
+		}
+	};
+}
+
+/** Without the spaces at the ends of lines, and a document of empty lines is empty. */
+const lineEndsTrimmed = (text: string) =>
+	text.trim() === '' ? '' : text.replace(/[^\S\n]+$/gm, '');
+
+test('a new line at the end stays when its indentation is deleted', () => {
+	for (const view of ['english', 'lean'] as const)
+		for (const source of typingSources.filter(Boolean)) {
+			const typed = typist(createUnstructuredDocument(source), view);
+			const start = typed.text();
+			typed.replace(typed.length(), typed.length(), '\n  ');
+			typed.replace(typed.length() - 2, typed.length(), '');
+			assert.equal(typed.projected(), `${start}\n`);
+			typed.replace(typed.length(), typed.length(), 'x');
+			assert.equal(typed.projected(), `${start}\nx`);
+		}
+});
+
+test('what is typed is what the document has, for any keys at any place', () => {
+	let seed = 7;
+	const below = (n: number) => {
+		seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+		return (seed >>> 8) % n;
+	};
+	const keys = ['a', ' ', '\n', '\n  ', '  ', '-', 'Let B be a set.', '∈', '/-', '-/'];
+	const runs = Number(process.env.RUNS ?? 400);
+	for (let run = 0; run < runs; run++) {
+		const view = below(2) ? 'english' : 'lean';
+		const typed = typist(
+			createUnstructuredDocument(typingSources[below(typingSources.length)]),
+			view
+		);
+		const done: string[] = [];
+		let at = below(2) ? typed.length() : below(typed.length() + 1);
+		for (let k = 0; k < 12; k++) {
+			const isDeletion = below(3) === 0 && at > 0;
+			const from = isDeletion ? Math.max(0, at - 1 - below(3)) : at;
+			const insert = isDeletion ? '' : keys[below(keys.length)];
+			done.push(JSON.stringify([from, at, insert]));
+			typed.replace(from, at, insert);
+			at = from + insert.length;
+			// While a sign of a comment is typed, the lines after it are shown as they are written.
+			if (view === 'english' && typed.text().includes('/-')) continue;
+			assert.equal(
+				lineEndsTrimmed(typed.projected()),
+				lineEndsTrimmed(typed.text()),
+				`run ${run}, ${view}: ${done.join(' ')}`
+			);
+		}
+	}
 });

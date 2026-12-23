@@ -8,6 +8,8 @@ import type { ViewUpdate } from '@codemirror/view';
 import {
 	applyBlockOp,
 	mapViewChangeToOp,
+	projectView,
+	serializeBlocks,
 	type BlockDocument,
 	type ProjectedView,
 	type ViewChange
@@ -50,11 +52,31 @@ export function changeTo(text: string, next: string): { from: number; to: number
 	return { from, to: text.length - same, insert: next.slice(from, next.length - same) };
 }
 
+/** The lines that differ between two texts, as one change. */
+function lineChange(text: string, next: string): ViewChange {
+	const [lines, nextLines] = [text.split('\n'), next.split('\n')];
+	const shorter = Math.min(lines.length, nextLines.length);
+	let from = 0;
+	while (from < shorter && lines[from] === nextLines[from]) from++;
+	let same = 0;
+	while (same < shorter - from && lines.at(-1 - same) === nextLines.at(-1 - same)) same++;
+	return {
+		fromLine: from,
+		toLineExclusive: lines.length - same,
+		replacementLines: nextLines.slice(from, nextLines.length - same),
+		fullText: next,
+		oldLineCount: lines.length,
+		shownText: text
+	};
+}
+
 const maxRemembered = 12;
 
 /** The last few texts that one view can be showing, with the documents that they are of. */
 export function createShownTexts() {
 	let shown: { doc: BlockDocument; proj: ProjectedView; source: string }[] = [];
+	/** What the author's last edit made of the text, and of the document. */
+	let typed: { doc: BlockDocument; source: string; text: string } | undefined;
 	return {
 		remember(doc: BlockDocument, proj: ProjectedView, source: string) {
 			if (shown[0]?.proj === proj) return;
@@ -65,12 +87,22 @@ export function createShownTexts() {
 		 * translations can differ between texts of the same source, and Lean gives them again.
 		 */
 		edit(change: ViewChange, source: string): BlockDocument | null {
-			const base = shown.find(
-				(s) => s.source === source && (change.shownText ?? shown[0].proj.text) === s.proj.text
-			);
+			if (shown.length === 0) return null;
+			const text = change.shownText ?? shown[0].proj.text;
+			let base = shown.find((s) => s.source === source && s.proj.text === text);
+			let made = change;
+			if (!base && typed?.source === source && typed.text === text) {
+				// The document does not write all that was typed as it was typed, and the author goes on in that
+				// text. So what is new is all that differs from what the document has.
+				const proj = projectView(typed.doc, shown[0].proj.view);
+				base = { doc: typed.doc, proj, source };
+				made = lineChange(proj.text, change.fullText);
+			}
 			if (!base) return null;
-			const op = mapViewChangeToOp(base.doc, base.proj.view, base.proj, change);
-			return op ? applyBlockOp(base.doc, op) : base.doc;
+			const op = mapViewChangeToOp(base.doc, base.proj.view, base.proj, made);
+			const doc = op ? applyBlockOp(base.doc, op) : base.doc;
+			typed = { doc, source: serializeBlocks(doc), text: change.fullText };
+			return doc;
 		}
 	};
 }

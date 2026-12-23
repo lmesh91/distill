@@ -81,8 +81,14 @@ export function editProse(raw: string[], lines: string[]): string[] {
 					: null;
 		return kept?.text ?? escapeProseText(line);
 	});
-	edited[0] = slots[0].before + edited[0];
-	edited[edited.length - 1] += slots[slots.length - 1].after;
+	const { before } = slots[0];
+	const { after } = slots[slots.length - 1];
+	// An empty line next to a sign of the comment would not be a line of its text.
+	const isEmpty = (line: string) => line.trim() === '';
+	if (after && isEmpty(edited[edited.length - 1])) edited.push(after.trim());
+	else edited[edited.length - 1] += after;
+	if (before && isEmpty(edited[0])) edited.unshift(before.trim());
+	else edited[0] = before + edited[0];
 	return [...raw.slice(0, first), ...edited, ...raw.slice(last + 1)];
 }
 

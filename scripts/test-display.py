@@ -418,7 +418,8 @@ def unfold(page) -> None:
 
 def show(page, view: str, width: int, theme: str) -> list[dict]:
     """The lines of Document view after the page has changed."""
-    page.set_viewport_size({"width": width, "height": 12000})
+    # The editor draws only the lines in the window, and narrow lines are more rows.
+    page.set_viewport_size({"width": width, "height": 12000 if width > 600 else 30000})
     page.evaluate("(theme) => document.documentElement.setAttribute('data-theme', theme)", theme)
     page.get_by_role("button", name=view, exact=True).click()
     page.mouse.move(2, 2)
@@ -730,8 +731,13 @@ def check_file(page, path: Path, is_quick: bool) -> list[str]:
             "() => document.documentElement.scrollWidth > innerWidth"
         ):
             problems.append(f"{where}: the page is wider than the window")
-        if [shown(l) for l in there] != [shown(l) for l in lines]:
-            problems.append(f"{where}: the text is not the same")
+        here, elsewhere = [shown(l) for l in lines], [shown(l) for l in there]
+        if here != elsewhere:
+            one, other = next(
+                ((a, b) for a, b in zip(here, elsewhere) if a != b),
+                (f"{len(here)} lines", f"{len(elsewhere)} lines"),
+            )
+            problems.append(f"{where}: the text is not the same: {one!r} is {other!r} there")
     show(page, "Document", 1100, "light")
     problems += check_outline(page, lines, from_lean)
     if not is_quick:
