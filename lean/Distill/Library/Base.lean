@@ -113,6 +113,11 @@ attribute [distill_name commutativity of addition] Nat.add_comm Int.add_comm Rat
 attribute [distill_name associativity of multiplication] Nat.mul_assoc Int.mul_assoc Rat.mul_assoc
 attribute [distill_name commutativity of multiplication] Nat.mul_comm Int.mul_comm Rat.mul_comm
 
+/-- Any integer can be divided by a positive one, with a remainder. -/
+@[distill_name division algorithm]
+theorem division_algorithm (a b : Int) (h : 0 < b) : ∃ q r, a = b * q + r ∧ 0 ≤ r ∧ r < b :=
+  ⟨a / b, a % b, (Int.mul_ediv_add_emod a b).symm, Int.emod_nonneg _ (by omega), Int.emod_lt_of_pos _ h⟩
+
 /-! ## Notation
 
 `2k`, but `2 ⋅ 2` and `n ⋅ n`. -/

@@ -385,6 +385,13 @@ partial def resolveReasonPhrase (stx : Syntax) (phrase : String) (isDef : Bool) 
      pLow == "inductive hypothesis" || pLow == "our assumption" || pLow == "our hypothesis" then
     return .none
   if let some reason ← resolveOne? phrase isDef then return reason
+  -- "The definition of an odd number" is the definition of "odd", and says what is odd.
+  if isDef then
+    let words := phrase.splitOn " " |>.filter (!·.isEmpty)
+    let words := if words.head?.any ["a", "an", "the"].contains then words.drop 1 else words
+    if words.getLast?.any (endsNoun (← getEnv) ·) then
+      if let some reason ← resolveOne? (" ".intercalate words.dropLast) isDef then return reason
+    if let some reason ← resolveOne? (" ".intercalate words) isDef then return reason
   -- A name can have "and" in it, so look for the longest name first.
   let parts := phrase.splitOn " and "
   for i in (List.range parts.length).drop 1 |>.reverse do
@@ -867,7 +874,13 @@ private partial def applyCitedReason (allFactExprs : Array Expr) (reason : Resol
         if ← tryDirectMatch allFactExprs .none sg then
           if !closers.contains "assumption" then closers := closers.push "assumption"
         else
-          let c ← runConcreteCloser
+          let c ← try runConcreteCloser catch e =>
+            let some run ← runUncitedMethod? (allFactExprs.filterMap (·.fvarId?)) | throw e
+            let lean ← run.print
+            let needed ← sg.withContext do (← Formula.of (← sg.getType)).asClaim
+            recordImplicitDetail .justification
+              (say "This needs that {claim}, which holds by {method}." [("claim", needed), ("method", run.method.name)]) lean
+            pure lean
           if !closers.contains c then closers := closers.push c
       setGoals []
       let chain := if closers.isEmpty then "assumption"

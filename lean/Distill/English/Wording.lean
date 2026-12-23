@@ -38,6 +38,9 @@ syntax (name := Slot.facts) distill_fact_list : distill_slot
 syntax (name := Slot.claim) distill_prop : distill_slot
 /-- "a = b (since P) = c (by Q)" -/
 syntax (name := Slot.calculation) calculationParser : distill_slot
+/-- A word that begins a statement with no other word before it: "If P, then Q." -/
+syntax (name := Slot.opening) lookahead(&"If " <|> &"There " <|> &"Every " <|> &"Each " <|> &"All " <|> &"No " <|> &"For "
+  <|> &"Both " <|> &"Neither ") : distill_slot
 /-- What is left to show. -/
 syntax (name := Slot.goal) distill_prop : distill_slot
 /-- What a goal is split into, as formulas or in words. -/
@@ -197,7 +200,9 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
       return .introduce #[(plainIntro? phrase).getD (.described #[] phrase)]
     let names := extractVarList (← slot `objects)
     return .introduce #[.described (names.map (·.raw)) (← slots.find? `description)[1]]
-  | ``Move.claim => return .claim #[← slot `claim] facts reason .plain false
+  | ``Move.claim =>
+    let facts := (slot `sources).elim #[] extractFactList ++ facts
+    return .claim #[← slot `claim] facts reason .plain false
   | ``Move.calculate =>
     let chain ← slot `calculation
     -- What the sentence gives is for the links that do not say why they hold.
@@ -239,6 +244,10 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
   | ``Move.witness =>
     let values := (← slot `values)[0].getSepArgs
     return .witness (values.map (·[0])) (values.map (·[2])) !(slot `works).isNone
+  | ``Move.define =>
+    let values := (← slot `values)[0].getSepArgs
+    return .define (values.map (·[0])) (values.map (·[2]))
+  | ``Move.sameCase => return .sameCase (← slot `claim)
   | ``Move.suppose => return .suppose (← slot `claim)
   | ``Move.contradiction => return .contradiction facts reason
   | ``Move.contrapose => return .contrapose (slot `goal)

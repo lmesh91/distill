@@ -30,6 +30,8 @@ private def describe (show_ : φ → String) : Move φ ρ → String
   | .shortened => "shortened"
   | .obtain objects facts sources _ => s!"obtain {list objects} with {list facts} from {list sources}"
   | .witness objects values works => s!"witness {list objects} = {list values} {works}"
+  | .define objects values => s!"define {list objects} = {list values}"
+  | .sameCase fact => s!"same case {show_ fact}"
   | .suppose fact => s!"suppose {show_ fact}"
   | .contradiction facts _ => s!"contradiction {list facts}"
   | .contrapose goal => s!"contrapose {goal.elim "" show_}"
@@ -68,7 +70,8 @@ private def formulasOf : Move Formula Reason → Array Formula
   | .addUp terms => terms.flatMap fun (times?, term) => times?.toArray.push term
   | .obtain objects facts sources _ => objects ++ facts ++ sources
   | .witness objects values _ => objects ++ values
-  | .suppose fact | .wlog fact => #[fact]
+  | .define objects values => objects ++ values
+  | .suppose fact | .sameCase fact | .wlog fact => #[fact]
   | .contradiction facts _ => facts
   | .contrapose goal => goal.toArray
   | .induct object => object.toArray
@@ -100,7 +103,7 @@ private def samples : MetaM (Array (Move Formula Reason)) := do
       .case #[xInA, P] #[`x], .done, .omit,
       .obtain #[x] #[P, Q] #[] {}, .obtain #[x] #[xInA] #[P] {}, .obtain #[x] #[xInA, P] #[] {},
       .obtain #[x] #[] #[] {},
-      .witness #[x] #[x] true, .witness #[x] #[x] false, .suppose P, .contradiction #[] {},
+      .witness #[x] #[x] true, .witness #[x] #[x] false, .define #[x] #[x], .sameCase P, .suppose P, .contradiction #[] {},
       .contradiction #[P] {}, .contradiction #[P, Q] {}, .contradiction #[P, Q] byName, .contrapose none, .contrapose (some P), .induct none,
       .induct (some x), .supposeFor x, .wlog P, .inductionCase false false, .inductionCase true false,
       .inductionCase false true, .inductionCase true true]

@@ -473,6 +473,8 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     | .reduce .. => return mkStep .unfold phrase (children := #[])
     | .calculate .. | .addUp .. | .shortened => return mkStep .close phrase
     | .apply .. | .obtain .. => return mkStep .«have» phrase
+    | .define .. => return mkStep .intro phrase
+    | .sameCase .. => return mkStep .close phrase
     | .witness _ _ works => return mkStep (if works then .close else .unfold) phrase
     | .done => return mkStep .close phrase (children := #[])
     | .claim claims _ _ _ closes =>

@@ -19,12 +19,12 @@ scoped wording Move.introduce
   "(Let|Take|Fix) {objects} (be|to be|denote) [any] {description}"
 scoped wording Move.introduce "(Suppose|Assume|We assume|Let us (suppose|assume)) [first] ~ [that] {claim}"
 scoped wording Move.introduce
-  "(For|To (show|prove)) the contrapositive, (suppose|assume) [that] {claim}"
+  "(For|To (show|prove)|By [way of]) (the contrapositive|contraposition) [,] (suppose|assume) [that] {claim}"
 
 /-! ## Claims -/
 
 scoped wording Move.claim
-  "(Because|Since|As|Given [that]|From|Combining|Together with) !({object} was) {facts} [,]
+  "[(Then|Thus|So|Hence|Therefore|Also|Now) [,]] (Because|Since|As|Given [that]|From|Combining|Together with) !({object} was) {facts} [,]
    [(we ~ (have|get|obtain|conclude|deduce|know|see|find) [that]|it follows ~ [that]|[(this|it)] {link})]
    ~ {claim} ~ [{reason}] {notes}"
 scoped wording Move.claim
@@ -32,6 +32,10 @@ scoped wording Move.claim
     |We ~ [can] ~ (have|conclude|obtain|get|know|see|note|observe|deduce) [that]
     |This ~ (means|implies|gives|shows|yields) [that]|(In other words|That is),) [,]
    ~ {claim} ~ [{reason}] [[,] (since|because) {facts}] {notes}"
+scoped wording Move.claim
+  "(Substituting|Plugging|Putting) {sources} into {facts} [,]
+   [(we ~ (have|get|obtain|conclude|deduce|see|find) [that]|{link})] ~ {claim} {notes}"
+scoped wording (priority := low) Move.claim "{opening} {claim} ~ [{reason}] {notes}"
 scoped wording Move.claim "It follows ~ [that] {claim} ~ [{reason}] {notes}"
 scoped wording Move.claim "It follows ~ from {facts} that {claim} {notes}"
 scoped wording Move.claim
@@ -91,7 +95,8 @@ scoped wording (priority := high) Move.obtain
 scoped wording (priority := high) Move.obtain "(Choose|Pick|Take|Fix) such (a|an) [element] {object}"
 scoped wording (priority := high) Move.obtain "(Let|Take|Fix) {object} be such an element"
 scoped wording (priority := low) Move.obtain "(Let|Write) {claim}"
-scoped wording (priority := high) Move.witness "(Take|Choose|Let|Consider|Set) {values}"
+scoped wording (priority := high) Move.witness "(Take|Choose|Consider) {values}"
+scoped wording (priority := high) Move.define "(Let|Set|Put|Define|Where) {values}"
 scoped wording (priority := high) Move.witness
   "[(We claim that|We show that|Setting)] {values} {works}"
 
@@ -126,7 +131,7 @@ scoped wording Move.cases "We ~ (argue|proceed|split) by cases"
 scoped wording Move.cases "We ~ (consider|check) the possible cases"
 scoped wording (priority := high) Move.cases
   "(Since|Because|As) {claim}, (we ~ (consider|have)|there are) ({count}|the possible) cases"
-scoped wording (priority := high) Move.cases "Either {claim}"
+scoped wording (priority := high) Move.cases "!(either) Either {claim}"
 scoped wording Move.cases
   "We ~ (consider|check) (the|{count}) [possible] cases [(of|for)] {about}"
 scoped wording Move.cases "We ~ (argue|proceed|split) by cases on {about}"
@@ -134,7 +139,9 @@ scoped wording Move.cases
   "We ~ (consider|check) the cases !(of|for) {facts} [(separately|in turn)]"
 scoped wording Move.cases
   "We ~ (consider|split into) [{count}] cases, [according to] whether {claim}"
-scoped wording Move.case "[In] [the] Case [({number} :)] [where] {claim}"
+scoped wording Move.case "[In] [the] Case [({number} :)] [(where|(Suppose|Assume) [that])] {claim}"
+scoped wording Move.sameCase
+  "The same (argument|logic|reasoning|proof) ~ (applies|works|holds) (if|when|for the case (that|where)) {claim}"
 scoped wording Move.case "Case {facts} hold"
 scoped wording (priority := high) Move.case "Case {facts} [hold] for some {objects}"
 

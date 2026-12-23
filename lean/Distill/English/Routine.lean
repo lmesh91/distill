@@ -86,12 +86,12 @@ private def closes (g : MVarId) (lean : String) : TacticM Bool := do
   if !done then restoreState saved
   return done
 
-/-- `e`, where `a ∣ b` says that `b = a * k` for some `k`. -/
+/-- `e`, where `a ∣ b` says that `b = a * k` for some `k`, and `y ∈ {f x | x ∈ A}` that there is such an `x`. -/
 private def asExistence (e : Expr) : MetaM Expr := do
   let e := (← instantiateMVars e).consumeMData
-  if !e.isAppOfArity ``Dvd.dvd 4 then return e
+  if !(e.isAppOf ``Dvd.dvd || e.isAppOf ``Membership.mem) then return e
   let e' ← whnf e
-  return if e'.isAppOfArity ``Exists 2 then e' else e
+  return if e'.isAppOfArity ``Exists 2 || e'.isAppOfArity ``And 2 then e' else e
 
 /-- The facts that say that something exists, or say two things. -/
 private def composite? (g : MVarId) : MetaM (Option LocalDecl) := g.withContext do
@@ -201,7 +201,7 @@ private def closers (goal : Expr) : MetaM (List String) := do
     if !d.isImplementationDetail && (← isProp d.type) then
       let type := (← instantiateMVars d.type).consumeMData
       if type.isForall && type.getForallBody.getAppFn == goal.getAppFn then
-        general := s!"apply {d.userName} <;> assumption" :: general
+        general := s!"apply {d.userName} <;> first | assumption | (and_intros <;> assumption)" :: general
   return ["assumption", "rfl", "omega"] ++ (if isEquation then ["grobner"] else []) ++ general
 
 /-- Find a script that closes `g`. -/
@@ -209,7 +209,7 @@ private partial def close? (g : MVarId) (fuel : Nat) : TacticM (Option String) :
   let given ← g.getType
   let goal ← asExistence given
   if goal.isAppOfArity ``Exists 2 then
-    if given.isAppOf ``Dvd.dvd then
+    if !given.isAppOf ``Exists then
       for lean in ["assumption", "omega"] do if ← closes g lean then return some lean
     if fuel == 0 then return none
     let type := goal.appFn!.appArg!
@@ -286,6 +286,14 @@ def routine? (g : MVarId) : TacticM (Option String) := do
   let g ← withoutAuxDecls g
   let close (g : MVarId) (script : Array String) : TacticM (Option String) := do
     let mut (g, script) := (g, script)
+    -- "If P, then Q" and "every x ∈ A is in B" are shown for the objects and facts that they start with.
+    while (← g.getType).consumeMData.isForall do
+      let name ← g.withContext do
+        let .forallE x T .. := (← g.getType).consumeMData | return `h
+        let base := if ← isProp T then `h else x.eraseMacroScopes
+        return (← getLCtx).getUnusedName base
+      let some [g'] ← run? g s!"intro {name}" | break
+      (g, script) := (g', script.push s!"intro {name}")
     let negations := "simp only [not_or, not_exists, not_and, Classical.not_not] at *"
     if let some [g'] ← run? g negations then (g, script) := (g', script.push negations)
     let (g₁, parts) ← takeApart g

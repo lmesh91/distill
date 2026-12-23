@@ -334,20 +334,27 @@ scoped syntax (name := dpProposition) propositionParser : distill_prop
 
 -- Justifications
 scoped syntax (name := drBy)
-  "by " atomic((&"the ")? &"definition " &"of ")? distill_phrase_word+ : distill_reason
+  atomic((", ")? "by ") atomic((&"the ")? &"definition " &"of ")? distill_phrase_word+ : distill_reason
 
 -- Discourse prefixes
+/-- "Letting b = a + 1, …" gives a name to something for what comes after it. -/
+scoped syntax (name := ddLetting)
+  (&"Letting " <|> &"letting " <|> &"Setting " <|> &"setting ")
+  sepBy1(atomic(ident " = " formulaParser), ", ", (atomic(", " &"and ") <|> ", " <|> " and ")) (", ")? : distill_discourse
 scoped syntax (name := ddCaseHeader) distill_case_header : distill_discourse
 scoped syntax (name := ddAdverb) distill_lead_adverb (", ")? : distill_discourse
 scoped syntax (name := ddToShow)
   &"To " (&"show " <|> &"prove ") (distill_prop <|> distill_phrase_word+) (", ")?
   : distill_discourse
+/-- "By definition a ∣ b": the reason has no name after it. -/
+scoped syntax (name := ddByDefinition)
+  atomic((&"By " <|> "by ") &"definition" notFollowedBy(&"of " <|> &"and ")) (", ")? : distill_discourse
 scoped syntax (name := ddByReason)
   atomic(
     (atomic(&"By " notFollowedBy(&"way ")) <|> "by " <|> &"Using " <|> &"using " <|> &"Applying " <|> &"applying "
      <|> &"Unfolding " <|> &"unfolding ")
     notFollowedBy(
-      &"reflexivity" <|> &"induction" <|> &"this " <|> &"contradiction"
+      atomic(&"definition" notFollowedBy(&"of " <|> &"and ")) <|> &"reflexivity" <|> &"induction" <|> &"this " <|> &"contradiction"
       <|> &"cases" <|> &"case " <|> &"rewriting"))
   atomic((&"the ")? &"definition " &"of ")? distill_phrase_word+ (", ")? : distill_discourse
 
@@ -365,6 +372,8 @@ scoped syntax (name := dscBareClaim) (priority := low)
   distill_adverb* distill_prop distill_adverb*
   (distill_reason)? (distill_paren)* : distill_subclause
 
+/-- A name for something in the claim before it: "… = 2 * c + 1 where c = a + b". -/
+scoped syntax (name := dlWhere) atomic((", ")? lookahead(&"where ")) : distill_link
 scoped syntax (name := dlSemi) "; " distill_adverb* : distill_link
 scoped syntax (name := dlColon) ": " distill_adverb* : distill_link
 scoped syntax (name := dlConseq) atomic((", ")? distill_link_word distill_adverb*) : distill_link

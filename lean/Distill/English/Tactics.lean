@@ -92,7 +92,7 @@ private def matchesClosedSubgoal (claimType : Expr) : TacticM Bool := do
 def resolveReasonOpt (reasonOpt : Syntax) : TacticM ResolvedReason := do
   if reasonOpt.isNone then return .none
   let r := reasonOpt[0]
-  if r.isOfKind ``drBy then resolveReasonPhrase r (phraseNodeToString r[2]) (!r[1].isNone)
+  if r.isOfKind ``drBy then resolveReasonPhrase r (phraseNodeToString r[3]) (!r[2].isNone)
   else return .none
 
 /-! ## 2. Readable Hypothesis Naming & Leading Binder/Arrow Helpers -/
@@ -402,8 +402,28 @@ private def supposeOpposite? (g : MVarId) (fact : Expr) : TacticM Bool := g.with
   replaceMainGoal [← supposeContrary g fact]
   return true
 
+/-- Go on with another goal. Those before it are left for later. -/
+def goToGoal (i : Nat) : TacticM Unit := do
+  if i == 0 then return
+  setGoals ((← getGoals).rotateLeft i)
+  recordLeanTactic (if i == 1 then "rotate_left" else s!"rotate_left {i}")
+
+/-- If the goal is `P ↔ Q`, supposing `P` or `Q` begins the proof of that direction. The other is left for
+later. Returns whether that is so. -/
+private def supposeOneSide? (fact : Expr) : TacticM Bool := do
+  let g ← getMainGoal
+  let some (P, Q) := (← instantiateMVars (← whnfR (← g.getType))).iff? | return false
+  let isForward ← withReducible (isDefEq fact P)
+  unless isForward || (← withReducible (isDefEq fact Q)) do return false
+  splitGoalExtOrIff
+  if !isForward then goToGoal 1
+  return true
+
 private partial def assumeOneProp (item : Syntax) (expected : Expr) :
     TacticM (Option FVarId) := withMainContext do
+  -- "Suppose x ∈ ℤ" for an integer `x` has been checked already.
+  if expected.isConstOf ``True then return none
+  if ← supposeOneSide? expected then return ← assumeOneProp item expected
   let g ← getMainGoal
   let tWhnf ← whnf (← g.getType)
   let expWhnf ← whnf expected
@@ -630,11 +650,139 @@ def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
     let res ← proveClaimWithAudit claimType resolvedFacts reason
     applyOrAssertClaim claimType res
 
+/-! ### Cases of a disjunction -/
+
+/-- Eliminate `h : tree.ty` in `g`, returning one goal per leaf with its hypothesis name.
+Intermediate disjunction hypotheses are cleared so the context matches the recorded `rcases`. -/
+private partial def elimDisjunction (g : MVarId) (h : Expr) (tree : ConnTree)
+    (used : Array Name := #[]) : MetaM (Array (MVarId × Name)) := do
+  let .node _ l r := tree | return #[(g, (← g.withContext h.fvarId!.getUserName))]
+  let goalTy ← g.getType
+  let mkBranch (side : ConnTree) (used : Array Name) : MetaM (Expr × Name) := g.withContext do
+    let name ← mkPropHypName side.ty "h" used
+    return (← mkFreshExprSyntheticOpaqueMVar (mkForall name .default side.ty goalTy), name)
+  let intoLeaves (m : Expr) (side : ConnTree) (used : Array Name) := do
+    let (fv, g') ← m.mvarId!.intro1P
+    let out ← elimDisjunction g' (mkFVar fv) side used
+    if side matches .leaf _ then return out
+    out.mapM fun (g'', name) => return (← g''.tryClear fv, name)
+  let (mLeft, _) ← mkBranch l used
+  let outL ← intoLeaves mLeft l used
+  let used := used ++ outL.map (·.2)
+  let (mRight, _) ← mkBranch r used
+  let outR ← intoLeaves mRight r used
+  g.assign (mkAppN (mkConst ``Or.elim) #[l.ty, r.ty, goalTy, h, mLeft, mRight])
+  return outL ++ outR
+
+/-- Split the goal into the cases of `h : tree.ty`. -/
+def splitDisjunction (h : Expr) (name : Name) (tree : ConnTree) (place : TacticPlace) : TacticM Unit := do
+  let rest := (← getGoals).tail
+  let branches ← elimDisjunction (← getMainGoal) h tree
+  modifyGoalTracking fun st =>
+    { st with caseBranchGoals := branches.foldl (·.insert ·.1) st.caseBranchGoals }
+  setGoals ((branches.map (·.1)).toList ++ rest)
+  let pattern := tree.pattern " | " "(" ")" (branches.map (·.2))
+  recordMove `cases [("fact", toString name), ("pattern", pattern)] place
+
+/-- If a fact says that `claim` or something else holds, split the goal into these cases. -/
+def openCases (claim : Expr) : TacticM Bool := withMainContext do
+  for d in (← getLCtx).decls.toArray.reverse.filterMap id do
+    if d.isImplementationDetail then continue
+    let tree := ConnTree.ofVisible ``Or (← instantiateMVars d.type)
+    if tree matches .leaf _ then continue
+    if ← tree.leaves.anyM fun leaf => withReducible (isDefEq leaf claim) then
+      splitDisjunction d.toExpr d.userName tree .above
+      return true
+  return false
+
+/-! ### Names for objects -/
+
+/-- `x = 3` for a goal `∃ x, P x`. `x` is an abbreviation, so what is left can be said about `x` or
+about `3`. -/
+def takeValue (x value : Syntax) : TacticM Unit := withMainContext do
+  let name := x.getId.eraseMacroScopes
+  let g ← getMainGoal
+  let target ← whnf (← g.getType)
+  if !target.isAppOfArity ``Exists 2 then
+    throwErrorAt x "the goal {← ppExprOneLine (← g.getType)} does not say that something exists"
+  let type := target.appFn!.appArg!
+  let v ← instantiateMVars (← Tactic.elabTermEnsuringType value type)
+  let lean ← ppExprOneLine v
+  let isSame ← if v.isFVar then pure ((← v.fvarId!.getUserName) == name) else pure false
+  let (v, g) ← if !isSame then
+      let (fvar, g) ← (← g.define name type v).intro1P
+      recordLeanTactic s!"let {name} : {← ppExprOneLine type} := {lean}"
+      pure (mkFVar fvar, g)
+    else pure (v, g)
+  g.withContext do
+    let rest ← mkFreshExprSyntheticOpaqueMVar (mkApp target.appArg! v).headBeta
+    g.assign (mkApp4 (mkConst ``Exists.intro target.getAppFn.constLevels!) type target.appArg! v rest)
+    replaceMainGoal [rest.mvarId!]
+  recordLeanTactic s!"refine ⟨{name}, ?_⟩"
+
+/-- After "Take n = 2", a part `n = 2` of what is left holds because of what `n` is. -/
+partial def dropKnownParts : TacticM Unit := withMainContext do
+  let g ← getMainGoal
+  let some (p, q) := (← instantiateMVars (← g.getType)).and? | return
+  let isKnown (e : Expr) : MetaM Bool := do
+    let some (_, a, b) := (← zetaDeltaFVars e (← localValues e)).eq? | return false
+    return a == b
+  let (isLeft, isRight) := (← isKnown p, ← isKnown q)
+  unless isLeft || isRight do return
+  let rfl_ (e : Expr) : MetaM Expr := do
+    let some (_, a, _) := e.eq? | unreachable!
+    mkExpectedTypeHint (← mkEqRefl a) e
+  let rest ← mkFreshExprSyntheticOpaqueMVar (if isLeft then q else p)
+  if isLeft && isRight then
+    g.assign (← mkAppM ``And.intro #[← rfl_ p, ← rfl_ q])
+    replaceMainGoal []
+    recordGoalClosed g
+    return ← recordLeanTactic "exact ⟨rfl, rfl⟩"
+  g.assign (← if isLeft then mkAppM ``And.intro #[← rfl_ p, rest] else mkAppM ``And.intro #[rest, ← rfl_ q])
+  replaceMainGoal [rest.mvarId!]
+  recordLeanTactic (if isLeft then "refine ⟨rfl, ?_⟩" else "refine ⟨?_, rfl⟩")
+  dropKnownParts
+where
+  localValues (e : Expr) : MetaM (Array FVarId) :=
+    (collectFVars {} e).fvarIds.filterM fun x => return (← x.getDecl).isLet
+
+/-- "Let c = a + b" gives `a + b` a name. If the goal says that there is something, that is its value. -/
+def defineObjects (objects values : Array Syntax) : TacticM Unit := do
+  for (x, value) in objects.zip values do defineObject x value
+where
+  defineObject (x value : Syntax) : TacticM Unit := withMainContext do
+    if (← whnfR (← getMainTarget)).isAppOfArity ``Exists 2 then
+      takeValue x value
+      return ← dropKnownParts
+    let name := x.getId.eraseMacroScopes
+    if (← getLCtx).usesUserName name then throwErrorAt x "'{name}' is the name of something else already"
+    let (value, type?) := match value with
+      | `($v ∈ $T) => (v.raw, some T.raw)
+      | _ => (value, none)
+    let v ← Term.withoutErrToSorry <| Term.withSynthesize do
+      let type? ← type?.mapM fun T => Term.elabType T
+      Term.elabTermEnsuringType value type?
+    let v := (← instantiateMVars v).consumeMData
+    let type ← inferType v
+    let h ← mkFreshHypName s!"h{name}"
+    let statement ← withLocalDeclD name type fun x => do
+      mkAppM ``Exists #[← mkLambdaFVars #[x] (← mkEq x v)]
+    let pf ← mkAppOptM ``Exists.intro #[none, statement.appArg!, v, ← mkEqRefl v]
+    let (fvar, g) ← (← (← getMainGoal).assert h statement pf).intro1P
+    let goals ← g.cases fvar #[{ explicit := true, varNames := [name, h] }]
+    replaceMainGoal (goals.toList.map (·.mvarId))
+    recordLeanTactic s!"obtain ⟨{name}, {h}⟩ : {← ppExprOneLine statement} := ⟨_, rfl⟩"
+
 /-! ## 6. Discourse, Clauses, Local Lemmas & Indented Sections -/
 
 private partial def elabDiscourse (d : Syntax) : TacticM ResolvedReason := do
   if d.isOfKind ``ddByReason then
     resolveReasonPhrase d[2] (phraseNodeToString d[2]) (!d[1].isNone)
+  else if d.isOfKind ``ddByDefinition then resolveReasonPhrase d[0] "definition" false
+  else if d.isOfKind ``ddLetting then
+    let values := d[1].getSepArgs
+    defineObjects (values.map (·[0])) (values.map (·[2]))
+    return .none
   else if d.isOfKind ``ddToShow then
     if !(← getGoals).isEmpty then
       let g ← getMainGoal
@@ -794,15 +942,29 @@ def introduceFact (propStx : Syntax) : TacticM Unit := do
 /-- Take phrases such as "an even integer n" apart into objects and facts. -/
 private def introductions (items : Array (Intro Syntax)) : TermElabM (Array (Intro Syntax)) :=
   items.flatMapM fun
-    | .described names phrase => do
-      let d ← introducedByName (names.map (⟨·⟩)) phrase
-      if let some c := d.structure? then throwErrorAt c "introduce a type in the statement of a theorem"
-      return d.names.map (.object ·.raw (d.type?.map (·.raw))) ++ d.conditions.map (.fact ·.raw)
+    | .described names phrase => described (names.map (⟨·⟩)) phrase
+    | .fact fact => do
+      let facts := extractFactList (mainReading fact)
+      let kinds ← facts.mapM newObjects?
+      if kinds.all (·.isNone) then return #[.fact fact]
+      (facts.zip kinds).flatMapM fun (fact, kind?) => do
+        let some (names, phrase) := kind? | return #[.fact fact]
+        described names phrase
     | .member fact => do
       -- `y ∈ β` for a type `β` only names an object.
       let `($y:ident ∈ $_) := fact | return #[.member fact]
       return #[match ← typeOfMember? fact with | some t => .object y (some t) | none => .member fact]
     | item => return #[item]
+where
+  described (names : Array Ident) (phrase : Syntax) : TermElabM (Array (Intro Syntax)) := do
+    let d ← introducedByName names phrase
+    if let some c := d.structure? then throwErrorAt c "introduce a type in the statement of a theorem"
+    return d.names.map (.object ·.raw (d.type?.map (·.raw))) ++ d.conditions.map (.fact ·.raw)
+  /-- "x and y are even integers" introduces `x` and `y`, unless they are known. -/
+  newObjects? (fact : Syntax) : TermElabM (Option (Array Ident × Syntax)) := do
+    let some (names, phrase) ← saysWhatKindHere? (mainReading fact) | return none
+    let lctx ← getLCtx
+    return if names.any fun x => lctx.usesUserName x.getId then none else some (names, phrase)
 
 def introduce (items : Array (Intro Syntax)) : TacticM Unit := do
   for item in ← withMainContext (introductions items) do
@@ -1172,6 +1334,9 @@ private def elabSentBody (body : Syntax) : TacticM Unit := do
       pure (b[1], b[2].getArgs, r)
     else if b.isOfKind ``dsbPlain then pure (b[0], b[1].getArgs, .none)
     else return ()
+  -- "P where c = a + b" uses the name before it says what it is for.
+  let (names, linkedPairs) := linkedPairs.partition (·[0].isOfKind ``dlWhere)
+  for pair in names do elabClause pair[1] .none
   if ← tryElabLocalLemma mainClause linkedPairs reason then return ()
   let beforeGoals ← getGoals
   elabClause mainClause reason
@@ -1196,6 +1361,109 @@ def introduceForSentence (body : Syntax) : TacticM Unit := do
     introLeadingAmbientBinders
     if !needsWholeGoal (← getEnv) body then introLeadingPropArrows
 
+/-! ### What a sentence can take for granted
+
+"There is an `x` such that P" and "If P, then Q" are facts, and a writer goes on as if `x` had been
+chosen, or as if `P` were supposed. So if a sentence makes no sense or does not follow, it is read again
+after that. What was done is a detail of the step. -/
+
+/-- The names in a sentence that nothing has. -/
+private def unknownWords (body : Syntax) : TacticM (Array Name) := withMainContext do
+  let lctx ← getLCtx
+  let mut found := #[]
+  for x in body.topDown do
+    if !x.isIdent then continue
+    -- `p.1` is about `p`.
+    let name := x.getId.eraseMacroScopes.getRoot
+    unless lctx.usesUserName name || found.contains name do found := found.push name
+  return found
+
+/-- A pattern that takes "there is an x such that P and Q" apart and keeps the names in it. -/
+private partial def patternOf (type : Expr) (used : Array Name) : MetaM (String × Array Name) := do
+  let type := (← instantiateMVars type).consumeMData
+  if type.isAppOfArity ``Exists 2 then
+    let .lam x T body _ := type.appArg!.consumeMData | return ("_", used)
+    return ← withLocalDeclD x T fun v => do
+      let (rest, used) ← patternOf (body.instantiate1 v) used
+      return (s!"⟨{x}, {rest}⟩", used)
+  if let some (p, q) := type.and? then
+    let (first, used) ← patternOf p used
+    let (second, used) ← patternOf q used
+    return (s!"⟨{first}, {second}⟩", used)
+  let h ← mkPropHypName type "h" used
+  return (toString h, used.push h)
+
+/-- Whether `type` says that there is an object with one of these names. -/
+private partial def namesOneOf (type : Expr) (names : Array Name) : Bool :=
+  type.isAppOfArity ``Exists 2 && match type.appArg!.consumeMData with
+    | .lam x _ body _ => names.contains x.eraseMacroScopes || namesOneOf body.consumeMData names
+    | _ => false
+
+private def takeApart (type : Expr) (lean : String) (ref : Syntax) : TacticM Unit := do
+  let (pattern, _) ← withMainContext (patternOf type #[])
+  let tactic := s!"have {pattern} := {lean}"
+  let .ok stx := Parser.runParserCategory (← getEnv) `tactic tactic | throwErrorAt ref "cannot take this fact apart"
+  withEnableInfoTree false <| withoutRecover <| evalTactic stx
+  recordLeanTactic tactic
+  let fact ← withMainContext do (← Formula.of type).asFact
+  recordImplicitDetail .unpack (say "Here we use that {fact}." [("fact", fact)]) tactic
+
+/-- If the goal is about all objects, and a sentence mentions some of them by their names, introduce them. -/
+private def introduceNamed (names : Array Name) : TacticM Bool := withMainContext do
+  let rec isAbout : Expr → Bool
+    | .forallE x _ body _ => names.contains x.eraseMacroScopes || isAbout body
+    | _ => false
+  unless isAbout (← whnfR (← getMainTarget)) do return false
+  repeat
+    let .forallE x T .. ← withMainContext do whnfR (← getMainTarget) | break
+    if ← withMainContext (isProp T) then break
+    let x := x.eraseMacroScopes
+    replaceMainGoal [(← (← getMainGoal).intro x).2]
+    recordMove `intro [("names", toString x)] .above
+  return true
+
+/-- Choose what a sentence mentions, or go to the case that it is about. Returns whether there was any. -/
+private def takeForGranted (body : Syntax) : TacticM Bool := do
+  if (← getGoals).isEmpty then return false
+  let names ← unknownWords body
+  if ← introduceNamed names then return true
+  withMainContext do
+    let facts ← (← getLCtx).decls.toArray.reverse.filterMap id |>.filterM fun d =>
+      if d.isImplementationDetail then return false else isProp d.type
+    for d in facts do
+      let type := (← instantiateMVars d.type).consumeMData
+      if namesOneOf type names then
+        takeApart type (toString d.userName) body
+        return true
+    -- The last "If P, then Q", where P is one of the cases of a fact.
+    for d in facts do
+      let type := (← instantiateMVars d.type).consumeMData
+      let some (P, Q) := type.arrow? | continue
+      unless ← openCases P do continue
+      for g in ← getGoals, i in [0:(← getGoals).length] do
+        let some h ← g.withContext do (← getLCtx).findDeclRevM? fun h => do
+            return if !h.isImplementationDetail && (← withReducible (isDefEq h.type P)) then some h.userName else none
+          | continue
+        goToGoal i
+        let fact ← g.withContext do (← Formula.of P).asClaim
+        recordImplicitDetail .split (say "Here we consider the case where {fact}." [("fact", fact)]) s!"-- {h}"
+        takeApart Q s!"{d.userName} {h}" body
+        return true
+    return false
+
+/-- Run `x` again, after what `body` takes for granted. Returns whether that worked. -/
+private partial def againForGranted (body : Syntax) (x : TacticM Unit) : TacticM Bool := do
+  let saved ← saveState
+  let known ← try takeForGranted body catch _ => pure false
+  if known then
+    try
+      withCurrHeartbeats x
+      return true
+    catch _ =>
+      if ← againForGranted body x then return true
+  restoreState saved
+  return false
+
 private def elabSentWithRecovery (refStx body : Syntax) : TacticM Unit := do
   introduceForSentence body
   modifyGoalTracking fun gt => { gt with currentStepIdx := gt.currentStepIdx + 1 }
@@ -1204,6 +1472,7 @@ private def elabSentWithRecovery (refStx body : Syntax) : TacticM Unit := do
   try withCurrHeartbeats (withRef refStx (elabSentBody body))
   catch e =>
     restoreState saved
+    if e matches .error .. then if ← withRef refStx (againForGranted body (elabSentBody body)) then return
     logStepErrorAt (partOf refStx e.getRef) e.toMessageData
     recoverAfterSentenceError body
 
@@ -1227,10 +1496,14 @@ def admitUnfinishedGoals (ref : Syntax) (prefixMsg : String) (errorsBefore : Nat
   for rem in remGoals do rem.admit
   setGoals []
 
-/-- A proof of `P ∧ Q` from hypotheses that say `P` and `Q`, with the names of the hypotheses as an
-anonymous constructor and what each of them says. -/
+/-- A proof of `P ∧ Q` from hypotheses that say `P` and `Q`, or of `P ∨ Q` from one that says one of them.
+Returns the Lean for it, and what each hypothesis says. -/
 private partial def fromParts? (claim : Expr) : MetaM (Option (Expr × String × Array Expr)) := do
   let claim := (← instantiateMVars claim).consumeMData
+  if let .app (.app (.const ``Or _) p) q := claim then
+    if let some (h, name, said) ← part? p then return some (mkApp3 (mkConst ``Or.inl) p q h, s!"(.inl {name})", said)
+    if let some (h, name, said) ← part? q then return some (mkApp3 (mkConst ``Or.inr) p q h, s!"(.inr {name})", said)
+    return none
   let_expr And p q := claim | return none
   let some (hp, pName, ps) ← part? p | return none
   let some (hq, qName, qs) ← part? q | return none
@@ -1243,8 +1516,8 @@ where
         return some (mkFVar decl.fvarId, toString decl.userName.eraseMacroScopes, #[p])
     fromParts? p
 
-/-- To show `P and Q` it is enough to show each of them, without repeating both at the end. When the
-steps of a block did that, finish it, and record how. -/
+/-- To show `P and Q` it is enough to show each of them, and to show `P or Q` one of them, without
+repeating the whole at the end. When the steps of a block did that, finish it, and record how. -/
 private def finishFromParts (headerRef : Syntax) : TacticM Unit := do
   let [g] ← getGoals | return ()
   g.withContext do
@@ -1252,7 +1525,9 @@ private def finishFromParts (headerRef : Syntax) : TacticM Unit := do
     let shown ← parts.mapM fun part => do (← Formula.of part).asClaim
     g.assign pf
     setGoals []
-    let summary := say "This was shown one part at a time: {parts}." [("parts", listPhrases shown.toList)]
+    let parts := listPhrases shown.toList
+    let summary := if shown.size == 1 then say "This holds because {part}." [("part", parts)]
+      else say "This was shown one part at a time: {parts}." [("parts", parts)]
     withRef headerRef do
       recordLeanTactic s!"exact {term}" (place := .last)
       recordImplicitDetail .detail summary s!"exact {term}"
@@ -1337,6 +1612,8 @@ English on its last step instead of leaking `unsolved goals` onto the theorem he
 @[tactic dtEndOfProofCheck] def elabDtEndOfProofCheck : Tactic := fun stx => do
   if (← getGoals).isEmpty then return ()
   let _ ← syncGoalTrackingDecl
+  finishFromParts stx
+  if (← getGoals).isEmpty then return ()
   admitUnfinishedGoals stx "This proof does not finish" (errorsBefore := 0)
 
 @[distill_indented_section Move.prove]
@@ -1377,8 +1654,10 @@ def elabClaimSection : IndentedBlockElab := fun headerSent childTacs => do
 private def runSectionHandler (headerSent : Syntax) (handler : IndentedBlockElab)
     (childTacs : Array Syntax) : TacticM Unit := do
   let saved ← saveState
-  try withTacticInfoContext headerSent (handler headerSent childTacs)
-  catch e => restoreState saved; logStepErrorAt headerSent e.toMessageData
+  let run := withTacticInfoContext headerSent (handler headerSent childTacs)
+  try run catch e =>
+    restoreState saved
+    unless ← withRef headerSent (againForGranted headerSent[0] run) do logStepErrorAt headerSent e.toMessageData
 
 /-- Tactic elaborator for a single English sentence (or any registered indented section). -/
 @[tactic dtSentence] def elabDtSentence : Tactic := fun stx => do
