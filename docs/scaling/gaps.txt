@@ -51,9 +51,7 @@ contradiction: But we cannot have both a < b and b < a.
 contradiction: These two inequalities contradict each other.
 contradiction: document with (n : ℤ) (h : Even n) : ¬Odd n
 contrapositive: We show that if n is not even, then n * n is not even.
-contrapositive: document with (P Q : Prop) (h : ¬Q → ¬P) : P → Q
 contrapositive: document with (a b : ℤ) (h : a + b > 10) : a > 5 ∨ b > 5
-contrapositive: statement of (P Q : Prop) (h : ¬Q → ¬P) : P → Q
 contrapositive: statement of (a b : ℤ) (h : a + b > 10) : a > 5 ∨ b > 5
 counting: The number of elements of l is 3.
 counting: There are 3 elements in l.

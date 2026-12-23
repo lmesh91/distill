@@ -141,3 +141,39 @@ distill theorem assumption before the conclusion
   Then x is positive.
 proof
   Therefore, x is positive.
+
+/-! ## Claims, and names that sentences share
+
+"If P, then Q" is about claims, and not about the elements of a type `P`. What two sentences name is the same
+object, and "if n is even, …" by itself is about every `n`. -/
+
+distill theorem chain of claims
+  If P implies Q and Q implies R, then P implies R.
+proof
+  Proof omitted.
+
+example : ∀ P Q R : Prop, (P → Q) ∧ (Q → R) → P → R := chain_of_claims
+
+distill theorem contrapositive of claims
+  Suppose that ¬Q implies ¬P. Then P implies Q.
+proof
+  Proof omitted.
+
+example : ∀ P Q : Prop, (¬Q → ¬P) → P → Q := fun _ _ => contrapositive_of_claims
+
+distill theorem claims in symbols
+  Suppose P → Q and Q → R.
+  Then P → R.
+proof
+  Proof omitted.
+
+example : ∀ P Q R : Prop, (P → Q) → (Q → R) → P → R := fun _ _ _ => claims_in_symbols
+
+distill theorem about every object
+  Let A and B be sets.
+  Suppose that if x ∈ A, then x ∈ B.
+  Then A ⊆ B.
+proof
+  Proof omitted.
+
+example : ∀ {α : Type} (A B : Distill.Set α), (∀ x, x ∈ A → x ∈ B) → A ⊆ B := @about_every_object

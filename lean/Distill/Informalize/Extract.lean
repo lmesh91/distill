@@ -885,7 +885,8 @@ private def stepsHaveOpenGoals (outerOpenGoals : Bool) (steps : Array ExtractedS
   | some last => !last.goalsAfter.isEmpty
   | none => false
 
-/-- Where `:=` is and the term after it, for a declaration in `span`. A header, its proof and other
+/-- Where `:=` is and the term after it, for a declaration in `span` that a term proves. A term can have `by` in
+it, and is still not a proof with steps. A header, its proof and other
 commands can be on one line, so whoever edits the header has to know where it ends. -/
 private partial def termProofSpans? (tree : InfoTree) (fm : FileMap) (span : RpcSpan) : Option (RpcSpan × RpcSpan) := do
   let commands := tree.collectNodesBottomUp fun _ info _ acc => match info with
@@ -895,6 +896,7 @@ private partial def termProofSpans? (tree : InfoTree) (fm : FileMap) (span : Rpc
 where
   find (stx : Syntax) : Option (RpcSpan × RpcSpan) := do
     if stx.isOfKind ``Parser.Command.declValSimple then
+      guard !(stx[1].isOfKind ``Parser.Term.byTactic)
       let assign ← syntaxRpcSpan? fm stx[0]
       let term ← syntaxRpcSpan? fm stx[1]
       guard (RpcSpan.contains span assign && RpcSpan.contains span term)
@@ -954,13 +956,12 @@ private def resolveHeaderLayout (meta? : Option DistillDeclMeta)
   match meta? with
   | some m => (.english, some m.headerSpan, m.bodySpan?, defaultTerm)
   | none =>
-    match outerBySpan? with
-    | some (bySp, seqSp) =>
-      let hdrSpan := { span with endLine := bySp.endLine, endChar := bySp.endChar }
-      (.lean, some hdrSpan, some seqSp, false)
-    | none => match termSpans? with
-      | some (assign, term) => (.lean, some { span with endLine := assign.endLine, endChar := assign.endChar }, some term, defaultTerm)
-      | none => (.lean, some span, none, defaultTerm)
+    match termSpans?, outerBySpan? with
+    | some (assign, term), _ =>
+      (.lean, some { span with endLine := assign.endLine, endChar := assign.endChar }, some term, true)
+    | none, some (bySp, seqSp) =>
+      (.lean, some { span with endLine := bySp.endLine, endChar := bySp.endChar }, some seqSp, false)
+    | none, none => (.lean, some span, none, defaultTerm)
 
 /-- `intro; rename_i n` introduces `n`: a variable without a name of its own has the first one that a
 later step gives it, from the start. -/

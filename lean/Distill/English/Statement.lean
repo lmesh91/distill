@@ -59,10 +59,10 @@ def declNameOfTitle (title : String) (preserveSingleCase : Bool := false) :
   if (Parser.getTokenTable (← getEnv)).find? s |>.isSome then return Name.mkSimple s!"{s}_"
   return if s.front.isDigit then Name.mkSimple s!"thm_{s}" else name
 
-/-- Elaborate a statement-position `distill_prop` into a Lean `term` without auto-generalizing
-unbound variables (statement binders are declared explicitly by `Let ... be ...`). -/
-def stmtPropToTerm (p : Syntax) : CommandElabM (TSyntax `term) :=
-  liftTermElabM (distillPropToTerm p)
+/-- Elaborate a statement-position `distill_prop` into a Lean `term`. With `autoGeneralize`, "if n is even, …" is about every `n`;
+otherwise a name that nothing introduces is an object of the theorem. -/
+def stmtPropToTerm (p : Syntax) (autoGeneralize : Bool := true) : CommandElabM (TSyntax `term) :=
+  liftTermElabM (distillPropToTerm p autoGeneralize)
 
 /-- Extract a short alphanumeric tag (≤ 2 chars for atomic identifiers, ≤ 4 chars for binary
 relations) from a proposition syntax node to derive readable hypothesis names (e.g. `C ⊆ A` →
@@ -116,10 +116,11 @@ private def needsObjects (env : Environment) (p : Syntax) : Bool :=
     (let senses := (conceptsOf env s).map (·.sense); senses.contains .type && senses.any (· != .type))).isSome
 
 /-- `stmtPropToTerm` after what `binders` introduce. -/
-private def propAfter (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder)) (p : Syntax) :
+private def propAfter (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder)) (p : Syntax)
+    (autoGeneralize : Bool := true) :
     CommandElabM (TSyntax `term) := do
-  if !needsObjects (← getEnv) p then return ← stmtPropToTerm p
-  runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders binders fun _ => distillPropToTerm p
+  if !needsObjects (← getEnv) p then return ← stmtPropToTerm p autoGeneralize
+  runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders binders fun _ => distillPropToTerm p autoGeneralize
 
 /-- "Let f : ℤ → ℤ be given by f(n) = 2 * n" says what kind of object `f` is, and what its values are. Other lines
 stay as they are. -/
@@ -188,6 +189,20 @@ private def assumptionsFirst (lines : Array Syntax) : CommandElabM Unit := do
   liftCoreM <| offerReading (mkNullNode rest) (written (supposed ++ claims)) "Put the assumptions before the conclusion"
   throwErrorAt late "This comes after the conclusion, so it is not clear whether the theorem assumes it. \
     Put it before the conclusion if it does"
+
+/-- Whether another line names something that this one does. "Suppose that ¬Q implies ¬P. Then P implies Q" is
+about the same `P` and `Q`, and by itself "if n is even, then n + 1 is odd" is about every `n`. -/
+private def sharesNames (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder)) (lines : Array Syntax)
+    (line claim : Syntax) : CommandElabM Bool := do
+  let namesIn (stx : Syntax) : Array Name := Id.run do
+    let mut names := #[]
+    for part in stx.topDown do if part.isIdent then names := names.push part.getId
+    return names
+  let others := (lines.filter (· != line)).flatMap namesIn
+  if !(namesIn claim).any others.contains then return false
+  -- Words such as "even" are names, too, but they are known.
+  let unknown ← runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders binders fun _ => unknownNames claim
+  return unknown.any others.contains
 
 /-- Turn the lines of a statement ("Let …", "Suppose that …", "Then …") into binders and a
 conclusion, if there is one. -/
@@ -269,7 +284,7 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
       let facts ← if !listed.any hasReadings then pure listed else
         runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders known fun _ => chooseFacts listed
       for item in ← facts.flatMapM (oneForEach known) do
-        let itemTerm ← propAfter known item
+        let itemTerm ← propAfter known item (autoGeneralize := !(← sharesNames known lines line item))
         let hNm := freshHypName (deriveHypBaseFromSyntax itemTerm.raw) usedNames
         usedNames := usedNames.push hNm
         let hId := mkIdent hNm
@@ -279,7 +294,7 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
         throwErrorAt line "a statement has one conclusion. Join two with 'and', or start the first \
           with 'Suppose that' if it is an assumption"
       let claim := if line.isOfKind ``dsThen then line[1] else line[0]
-      conclusion? := some (← propAfter binders claim)
+      conclusion? := some (← propAfter binders claim (autoGeneralize := !(← sharesNames binders lines line claim)))
     else
       throwErrorAt line "unsupported statement line in `distill` declaration"
   return (binders, conclusion?)
