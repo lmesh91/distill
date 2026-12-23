@@ -26,7 +26,6 @@ private def describe (show_ : φ → String) : Move φ ρ → String
   | .cases d count => s!"cases {d.elim "" show_} {count}"
   | .case facts objects => s!"case {list facts} {objects}"
   | .obtain objects facts sources _ => s!"obtain {list objects} with {list facts} from {list sources}"
-  | .exist objects facts sources _ => s!"exist {list objects} with {list facts} from {list sources}"
   | .witness objects values works => s!"witness {list objects} = {list values} {works}"
   | .suppose fact => s!"suppose {show_ fact}"
   | .contradiction facts _ => s!"contradiction {list facts}"
@@ -60,7 +59,7 @@ private def formulasOf : Move Formula Reason → Array Formula
   | .split parts _ _ => parts
   | .cases d _ => d.toArray
   | .case facts _ => facts
-  | .obtain objects facts sources _ | .exist objects facts sources _ => objects ++ facts ++ sources
+  | .obtain objects facts sources _ => objects ++ facts ++ sources
   | .witness objects values _ => objects ++ values
   | .suppose fact | .wlog fact => #[fact]
   | .contradiction facts _ => facts
@@ -93,7 +92,7 @@ private def samples : MetaM (Array (Move Formula Reason)) := do
       .cases (some PorQ) none, .cases (some x) none, .cases (some x) (some 2), .cases none none, .case #[P] #[], .case #[P, Q] #[], .case #[xInA] #[`x],
       .case #[xInA, P] #[`x], .done, .omit,
       .obtain #[x] #[P, Q] #[] {}, .obtain #[x] #[xInA] #[P] {}, .obtain #[x] #[xInA, P] #[] {},
-      .obtain #[x] #[] #[] {}, .exist #[x] #[P] #[] {}, .exist #[x] #[P, Q] #[R] {},
+      .obtain #[x] #[] #[] {},
       .witness #[x] #[x] true, .witness #[x] #[x] false, .suppose P, .contradiction #[] {},
       .contradiction #[P] {}, .contrapose none, .contrapose (some P), .induct none,
       .induct (some x), .supposeFor x, .wlog P, .inductionCase false false, .inductionCase true false,

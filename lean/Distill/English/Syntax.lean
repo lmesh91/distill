@@ -934,9 +934,11 @@ def distillProofBlock.formatter : PrettyPrinter.Formatter :=
 
 /-! ## 6. Statement Lines & `distill` Declaration Commands -/
 
-/-- "Let A, B, and C be sets." -/
+/-- "Let A, B, and C be sets.", "Let n be an integer and m a natural number." -/
 scoped syntax (name := dsLetBe)
-  atomic("Let " distill_var_list &" be ") (&"a " <|> &"an ")? descriptionParser distillPeriod : distill_stmt_line
+  atomic("Let " distill_var_list &" be ") (&"a " <|> &"an ")? descriptionParser
+  (atomic((", ")? " and " (&"let ")? distill_var_list ((&"be " (&"a " <|> &"an ")?) <|> &"a " <|> &"an ")) descriptionParser)*
+  distillPeriod : distill_stmt_line
 /-- "Let x ∈ A." -/
 scoped syntax (name := dsLet) "Let " objectsParser distillPeriod : distill_stmt_line
 scoped syntax (name := dsSuppose)

@@ -77,11 +77,7 @@ scoped wording (priority := high) Move.obtain
   "(Choose|Pick|Fix) (a|an|some) [element] {objects} (with|such that) {facts}"
 scoped wording (priority := high) Move.obtain "(Choose|Pick|Take|Fix) such (a|an) [element] {object}"
 scoped wording (priority := high) Move.obtain "(Let|Take|Fix) {object} be such an element"
-scoped wording (priority := high) Move.obtain "(Let|Write) {claim} for some {objects}"
-scoped wording Move.exist
-  "(Then|Thus|So|Hence|Therefore) [,] ~ ({facts} for some {objects}) [{reason}] {notes}"
-scoped wording Move.exist
-  "(Since|Because|As) {sources}, ~ [we have] ({facts} for some {objects}) [{reason}] {notes}"
+scoped wording (priority := low) Move.obtain "(Let|Write) {claim}"
 scoped wording (priority := high) Move.witness "(Take|Choose|Let|Consider|Set) {values}"
 scoped wording (priority := high) Move.witness
   "[(We claim that|We show that|Setting)] {values} {works}"

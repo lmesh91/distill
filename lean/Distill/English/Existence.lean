@@ -162,18 +162,13 @@ private def claimExistence (ref : Syntax) (e : Existence) (claim : Expr) (source
   else nameObjects ref e claim sources reason steps
   followUps.forM elabClause
 
-private def exist : AskingElab := fun ref move prefixReason steps => do
-  let .exist objects facts sources said := move | throwUnsupportedSyntax
-  let e ← Existence.of objects facts
-  claimExistence ref e (← e.claim) sources said prefixReason steps
-
-@[distill_clause Move.exist] def elabExist := exist.clause
-@[distill_indented_section Move.exist] def elabExistWithSteps := exist.section
-
-/-- The objects that a claim names, if it says "there exists an x such that P" in words. -/
+/-- The objects that a claim names, if it says "there exists an x such that P" or "P for some x". -/
 private def existenceIn? (claim : Syntax) : TacticM (Option (Existence × Expr)) := do
-  if (← getGoals).isEmpty || !(mainReading claim).isOfKind dpExists then return none
-  let e ← Existence.of #[] #[(mainReading claim)[1]]
+  if (← getGoals).isEmpty then return none
+  let e ← if let some (facts, names) := factsAboutSome? claim then
+      Existence.of (names.map (mkIdent ·)) facts
+    else if (mainReading claim).isOfKind dpExists then Existence.of #[] #[(mainReading claim)[1]]
+    else return none
   let isNamed (x : Ident) := (claim.find? fun s => s.isIdent && s.getId == x.getId).isSome
   let lctx ← withMainContext getLCtx
   if e.facts.isEmpty || !e.objects.all isNamed || e.names.any lctx.usesUserName then return none

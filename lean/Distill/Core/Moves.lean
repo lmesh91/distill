@@ -70,9 +70,6 @@ inductive Move (φ ρ : Type) where
   from them, or is the last one mentioned. Without `objects`, `facts` is one phrase that names them:
   "an even integer n". -/
   | obtain (objects facts sources : Array φ) (reason : ρ)
-  /-- There are `objects` with these `facts`, because of `sources`. This is either what was to be
-  shown, or a claim that names the objects. -/
-  | exist (objects facts sources : Array φ) (reason : ρ)
   /-- What the goal says exists: these `values` for `objects`. `works` if nothing is left to show. -/
   | witness (objects values : Array φ) (works : Bool)
   /-- Suppose, for contradiction, that `fact` holds. A contradiction is left to show. -/
@@ -279,12 +276,6 @@ def Move.say : Move Formula Reason → MetaM Phrase
     let sentence := Core.say s!"\{by}{since}we can choose \{objects}{such}." slots
     return if r.before.source.isEmpty then sentence else
       Core.say (s!"\{by}{since.decapitalize}we can choose \{objects}{such}.") slots
-  | .exist objects facts sources reason => do
-    let r ← reason.say
-    let slots := [("objects", ← listFormulas objects), ("facts", ← listFormulas facts),
-      ("sources", ← listFormulas sources Formula.asFact), ("by", r.after)]
-    return Core.say (if sources.isEmpty then "Then {facts} for some {objects}{by}."
-      else "Since {sources}, {facts} for some {objects}{by}.") slots
   | .witness objects values works => do
     let given ← (objects.zip values).toList.mapM fun (x, v) => do
       return Core.say "{x} = {v}" [("x", ← x.phrase), ("v", ← v.phrase)]

@@ -174,6 +174,9 @@ private def elabConcept (node : Syntax) (subjects : Array Syntax) : TermElabM Ex
     let ps ← subjectGroups.flatMapM fun s => forms.mapM (applyConcept c s)
     addConceptInfo node c
     if ps.size == 1 then return ps[0]! else return mkConjunction ps
+  -- As a type, a word only has the meanings that are types.
+  let concepts := if node.isOfKind dcNoun && subjects.isEmpty then concepts.filter (·.sense == .type) else
+    concepts.filter (·.sense != .type)
   if concepts.isEmpty then throwError "'{wordsOf node}' is not a word that is known here"
   if h : concepts.size = 1 then return ← apply concepts[0]
   -- The types decide between the meanings, so wait until they are known.
@@ -220,9 +223,10 @@ where
     first? := first? <|> errors[0]?
   throw (first?.getD (.error stx "This sentence has no meaning in Lean"))
 
-/-- Elaborate `P`, and bind the names in it that are not known. -/
+/-- Elaborate `P`, and bind the names in it that are not known. Only what looks like a variable is one:
+a longer word is a mistake, and Lean says so. -/
 private partial def elabGeneral (body : Syntax) : TermElabM Expr := do
-  withOptions (fun o => relaxedAutoImplicit.set (autoImplicit.set o true) true) <|
+  withOptions (fun o => relaxedAutoImplicit.set (autoImplicit.set o true) false) <|
     Term.withoutErrToSorry <| Term.withAutoBoundImplicit do
       let e ← Term.withSynthesize (Term.elabType body)
       let xs := ((← read).autoBoundImplicitContext.map (·.boundVariables.toArray)).getD #[]
@@ -250,6 +254,10 @@ structure Described where
 
 private def term (stx : Syntax) : Term := ⟨stx⟩
 
+/-- An object that a sentence talks about without naming it: "every element of A is in B". -/
+private def unnamed : Name := `Distill.unnamed
+private def otherUnnamed : Name := `Distill.otherUnnamed
+
 def says (concept : Syntax) (subjects : Array Term) : Term :=
   term (mkNode ``conceptTerm #[concept, mkNullNode (subjects.map (·.raw))])
 
@@ -257,6 +265,18 @@ private def conjunction (ps : Array Term) : MacroM Term :=
   match ps.back? with
   | none => `(True)
   | some p => ps.pop.foldrM (init := p) fun p q => `($p ∧ $q)
+
+/-- Give the objects without a name letters that nothing else in `stx` or in context has. -/
+private def nameObjects (stx : Term) : TermElabM Term := do
+  let mut stx := stx
+  for name in [unnamed, otherUnnamed] do
+    if (stx.raw.find? (·.getId == name)).isNone then continue
+    let current := stx
+    let isFree (x : Name) : TermElabM Bool :=
+      return (current.raw.find? (·.getId == x)).isNone && !(← getLCtx).usesUserName x
+    let letter := (← [`x, `y, `z, `w, `u, `v].findM? isFree).getD (← mkFreshUserName `x)
+    stx := ⟨← current.raw.replaceM fun s => return if s.getId == name then some (mkIdentFrom s letter) else none⟩
+  return stx
 
 /-- In "there exists x such that P and there exists y such that Q", `Q` says nothing about `x`, so it
 is a second claim. Returns the first noun phrase without it, and the second claim. -/
@@ -278,6 +298,13 @@ where
     for part in s.topDown do if part.isIdent then names := names.push part.getId
     return names
 
+/-- The type in `x ∈ ℤ`. -/
+def typeOfMember? (relation : Syntax) : TermElabM (Option Term) := do
+  let `($_ ∈ $s) := relation | return none
+  match ← attempt (Term.elabType s) with
+  | .ok _ => return some s
+  | .error _ => return none
+
 mutual
 
 /-- Take a noun phrase apart. `subjects?` are the objects it is said of, if they have names already. -/
@@ -292,7 +319,7 @@ partial def describe (stx : Syntax) (names? : Option (Array Ident) := none) : Te
   let relationName? := if isTyped then none else relation?.bind (·.find? (·.isIdent))
   let names := named ++ listItems stx[2] ++ relationName?.toArray
   let names : Array Ident := names?.getD (names.map (⟨·⟩))
-  let names := if names.isEmpty then #[mkIdent `x] else names
+  let names := if names.isEmpty then #[mkIdent unnamed] else names
   let adjectives := (stx[0].getArgs ++ stx[4].getArgs).filter fun a =>
     a.isOfKind dcAdjective || a.isOfKind dcUnknown
   let mut conditions := #[]
@@ -301,16 +328,27 @@ partial def describe (stx : Syntax) (names? : Option (Array Ident) := none) : Te
   let mut isOpenType := false
   if let some noun := noun? then
     let concepts := conceptsOf env noun
-    if concepts.isEmpty || concepts.any (·.sense == .type) then
+    -- "element of ℤ" is about a type, and "element of A" about a set.
+    let isType ← if !(concepts.any (·.sense == .type) && concepts.any (·.sense != .type)) then
+        pure (concepts.isEmpty || concepts.any (·.sense == .type))
+      else match ← attempt (Term.elabType (mkNode ``conceptType #[noun])) with
+        | .ok _ => pure true
+        | .error _ => pure false
+    if isType then
       type? := some (term (mkNode ``conceptType #[noun]))
       isOpenType := concepts.any (·.isOpen)
     else if concepts.any (·.sense == .ofType) then structure? := some noun
     else conditions := names.map (says noun #[·])
   for a in adjectives do
+    -- "x in A" is `x ∈ A`.
+    if wordsOf a == "in" then if let #[x] := names then
+      let member ← `($x:ident ∈ $(term (a.getArgs.find? (·.isOfKind dcSlot)).get![0]))
+      if let some t ← typeOfMember? member then type? := type? <|> some t; continue
     if (conceptsOf env a).any (·.subjects.size == names.size && names.size > 1) then
       conditions := conditions.push (says a names)
     else conditions := conditions ++ names.map (says a #[·])
-  if let some r := relation? then if !isTyped then conditions := conditions.push (term r)
+  if let some r := relation? then if !isTyped then
+    if let some t ← typeOfMember? r then type? := type? <|> some t else conditions := conditions.push (term r)
   if stx[5].getNumArgs > 0 then
     conditions := conditions.push (← propToTerm stx[5][1] false)
   return { names, type?, structure?, conditions, isOpenType }
@@ -349,10 +387,16 @@ partial def propToTerm (p : Syntax) (general : Bool) : TermElabM Term := withRef
       return ← `($(← propToTerm (p.setArg 1 first) general) ∧ $(← propToTerm rest general))
     let words := p[0].getArgs.toList.map (·.getAtomVal)
     let d ← describe p[1]
-    if words.getLast? == some "no" then `(¬ $(← thereIs d))
+    if words.getLast? == some "no" || words.contains "not" then `(¬ $(← thereIs d))
     else if words.contains "unique" || words.contains "one" && !words.contains "least" then thereIsOne d
     else thereIs d
-  | ``dpSays => said p[1] ((listItems p[0]).map term)
+  | ``dpFor =>
+    let ds ← (p[2].getArgs.filter (·.isOfKind dnpDescribed)).mapM (describe ·)
+    let body ← sub 0
+    if p[1].getArgs.back?.any (·.getAtomVal == "some") then
+      ds.foldrM (init := body) fun d body => thereIs { d with conditions := d.conditions.push body }
+    else ds.foldrM (init := body) forEvery
+  | ``dpSays => said p[1] (← (listItems p[0]).mapM subject)
   | ``dpSaysOf =>
     let d ← describe p[1]
     let body ← said p[2] (d.names.map (⟨·.raw⟩))
@@ -362,11 +406,29 @@ partial def propToTerm (p : Syntax) (general : Bool) : TermElabM Term := withRef
     | _ => forEvery d body
   | kind => throwErrorAt p "this is not a proposition ({kind})"
 
+/-- "the integer n" is `n`, and Lean checks that it is an integer. -/
+partial def subject (stx : Syntax) : TermElabM Term := do
+  if !stx.isOfKind dsThe then return term stx
+  let x := term stx[2]
+  if (conceptsOf (← getEnv) stx[1]).any (·.sense == .type) then `(($x : $(term (mkNode ``conceptType #[stx[1]]))))
+  else return x
+
 /-- What a predicate says of some objects. -/
 partial def said (predicate : Syntax) (subjects : Array Term) : TermElabM Term := do
   let isNegated := predicate[0].getArgs.any fun | .atom _ "not" => true | _ => false
   let body ← match predicate.getKind with
     | ``dvVerb => pure (says predicate[1] subjects)
+    | ``dvHas =>
+      let words := predicate[0].getArgs.toList.map (·.getAtomVal)
+      let ps ← subjects.mapM fun s => do
+        let of_ ← predicate[1].replaceM fun part =>
+          return if part.isIdent && part.getId == theSubject then some s.raw else none
+        let d ← describe of_
+        if words.contains "no" then `(¬ $(← thereIs d))
+        else if words.contains "unique" || words.contains "exactly" then thereIsOne d
+        else thereIs d
+      liftMacroM (conjunction ps)
+    | ``dvSatisfies => propToTerm predicate[1] false
     | ``dvAdjectives =>
       let adjectives := listItems predicate[1]
       let isOr := predicate[1].getArgs.any fun s => s.getArgs.any fun | .atom _ "or" => true | _ => false
@@ -409,7 +471,7 @@ partial def thereIs (d : Described) : TermElabM Term := do
 /-- Lean's core has no word for this, so it is written out, as Mathlib's `∃!` is. -/
 partial def thereIsOne (d : Described) : TermElabM Term := do
   let #[x] := d.names | throwError "say this for one object"
-  let y := mkIdentFrom x (x.getId.appendAfter "'")
+  let y := mkIdentFrom x (if x.getId == unnamed then otherUnnamed else x.getId.appendAfter "'")
   let body ← liftMacroM (conjunction d.conditions)
   let other : Term := ⟨← body.raw.replaceM fun s =>
     return if s.isIdent && s.getId == x.getId then some y.raw else none⟩
@@ -456,13 +518,13 @@ private def isRanked (p : Syntax) : Bool := p.isOfKind choiceKind && p[0].getKin
 /-- A node of the grammar, and not a term that was made from one. -/
 def isGrammarNode (p : Syntax) : Bool :=
   [dpProp, dpTerm, dpAnd, dpOr, dpImplies, dpWhenever, dpIff, dpIf, dpForEvery, dpExists, dpNot,
-    dpNeither, dpSame, dpSays, dpSaysOf].any p.isOfKind
+    dpNeither, dpSame, dpSays, dpSaysOf, dpFor].any p.isOfKind
 
 /-- Translate a proposition in English to a Lean term. With `autoGeneralize` (in proof steps), names
 that are not known in "if P, then Q" stand for any object. -/
 def distillPropToTerm (p : Syntax) (autoGeneralize : Bool := true) : TermElabM Term := do
-  if p.isOfKind ``dpProposition then propToTerm p[0] autoGeneralize
-  else if isRanked p || isGrammarNode p then propToTerm p autoGeneralize
+  if p.isOfKind ``dpProposition then nameObjects (← propToTerm p[0] autoGeneralize)
+  else if isRanked p || isGrammarNode p then nameObjects (← propToTerm p autoGeneralize)
   else return ⟨p⟩
 
 /-- Elaborate a proposition in the current tactic context. -/
@@ -482,6 +544,20 @@ def chooseReading (p : Syntax) : TermElabM Syntax := do
   for r in readings.getArgs do
     if let .ok _ ← attempt (do Term.elabType (← propToTerm r[0] true)) then return r[0]
   return p
+
+/-- The names in a proposition that nothing in context has, in the order in which they occur. -/
+partial def unknownNames (p : Syntax) : TermElabM (Array Name) := do
+  let body ← distillPropToTerm p (autoGeneralize := false)
+  withoutModifyingState do
+    try
+      withOptions (fun o => relaxedAutoImplicit.set (autoImplicit.set o true) true) <|
+        Term.withoutErrToSorry <| Term.withAutoBoundImplicit do
+          -- What fails for another reason than a name is reported where the proposition is used.
+          try discard <| Term.withSynthesize (Term.elabType body)
+          catch e => if (isAutoBoundImplicitLocalException? e).isSome then throw e
+          let xs := ((← read).autoBoundImplicitContext.map (·.boundVariables.toArray)).getD #[]
+          xs.mapM fun x => return (← x.fvarId!.getDecl).userName
+    catch _ => return #[]
 
 /-- The names that "for every" or "there exists" introduces. -/
 def namesIntroduced (p : Syntax) : TermElabM (Array Ident) := do
@@ -513,6 +589,7 @@ partial def extractFactList (stx : Syntax) : Array Syntax :=
         let readings := lists.map fun (rank, facts) => mkNode rank #[facts[i]!]
         if readings.all (·[0] == readings[0]![0]) then readings[0]![0] else mkNode choiceKind readings
     else extractFactList s[0]
+  else if s.isOfKind dpSame then extractFactList s[1]
   else if s.isOfKind dpAnd then (listItems s).flatMap extractFactList
   else if s.isOfKind dpTerm then #[s[0]]
   else #[s]
@@ -523,5 +600,14 @@ def chooseFacts (facts : Array Syntax) : TermElabM (Array Syntax) :=
   facts.flatMapM fun fact => do
     let reading ← chooseReading fact
     return if reading == fact then #[fact] else extractFactList reading
+
+/-- "P and Q for some x and y" as its facts and the names of its objects, if nothing else is said of
+the objects. -/
+def factsAboutSome? (p : Syntax) : Option (Array Syntax × Array Name) := do
+  let p := mainReading p
+  guard <| p.isOfKind dpFor && p[1].getArgs.back?.any (·.getAtomVal == "some")
+  let objects := p[2][0]
+  guard <| (List.range 6).all fun i => i == 2 || objects[i].getNumArgs == 0
+  return (extractFactList p[0], (listItems objects[2]).map (·.getId.eraseMacroScopes))
 
 end Distill.English

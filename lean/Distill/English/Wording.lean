@@ -200,18 +200,22 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
     return .cases (slot `claim <|> slot `about) count
   | ``Move.case =>
     let objects := (slot `objects).elim #[] extractVarList
-    let facts := (slot `claim).elim facts (#[·])
+    let facts := (slot `claim).elim facts extractFactList
+    if objects.isEmpty then if let #[fact] := facts then if let some (facts, names) := factsAboutSome? fact then
+      return .case facts names
     return .case facts (objects.map (·.getId.eraseMacroScopes))
-  | ``Move.obtain | ``Move.exist =>
-    let make := if move == ``Move.exist then Move.exist else Move.obtain
+  | ``Move.obtain =>
     let sources := (slot `sources).elim #[] extractFactList
+    if let some claim := slot `claim then
+      let (facts, names) ← factsAboutSome? claim
+      return .obtain (names.map (mkIdent ·)) facts sources reason
     -- A phrase such as "an even integer n" names the objects itself.
     if let some phrase := slot `described then
       let (objects, facts) := (plainObject? phrase).getD (#[], #[phrase])
-      return make objects facts sources reason
+      return .obtain objects facts sources reason
     let objects := (slot `object).toArray ++
       (slot `objects).elim #[] (extractVarList · |>.map (·.raw))
-    return make objects (facts ++ (slot `claim).toArray) sources reason
+    return .obtain objects facts sources reason
   | ``Move.witness =>
     let values := (← slot `values)[0].getSepArgs
     return .witness (values.map (·[0])) (values.map (·[2])) !(slot `works).isNone
