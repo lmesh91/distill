@@ -211,25 +211,6 @@ where
       if e.declName != declName && (env.getModuleIdxFor? e.declName).isNone then
         throwError "duplicate distill_name{what} '{phrase}': already registered for '{e.declName}'"
 
-/-- The type that a noun such as "set" names. -/
-def findTypeNamed? (noun : String) : CoreM (Option NameEntry) := do
-  let env ← getEnv
-  let entries := findByPhrase env noun
-  if entries.size ≤ 1 then return entries[0]?
-  let isType (e : NameEntry) : Bool :=
-    let rec endsInSort : Expr → Bool
-      | .sort _ => true
-      | .forallE _ _ b _ => endsInSort b
-      | _ => false
-    e.kind != .theorem && (env.find? e.declName).any (endsInSort ·.type)
-  match entries.filter isType with
-  | #[] => return none
-  | #[e] => return e
-  | es =>
-    let names := " or ".intercalate (es.toList.map (toString ·.declName))
-    throwError "'{noun}' can mean {names}. Say which one, as in `Let X : {es[0]!.declName}.`"
-
-
 /-! ## Notation & LaTeX Registry -/
 
 /-- Indexed state of `notationRegistryExt`. -/

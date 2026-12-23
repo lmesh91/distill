@@ -30,7 +30,7 @@ declare_syntax_cat distill_slot (behavior := both)
 declare_syntax_cat distill_value_list (behavior := both)
 
 syntax (name := valueList)
-  sepBy1(atomic(ident " = " distillTerm), ", ", (atomic(", " &"and ") <|> ", " <|> " and ")) : distill_value_list
+  sepBy1(atomic(ident " = " formulaParser), ", ", (atomic(", " &"and ") <|> ", " <|> " and ")) : distill_value_list
 
 /-- Facts: "A ⊆ B and x ∈ A". -/
 syntax (name := Slot.facts) distill_fact_list : distill_slot
@@ -50,7 +50,7 @@ syntax (name := Slot.object) ident : distill_slot
 syntax (name := Slot.objects) distill_var_list : distill_slot
 /-- Some terms: "x and y" or "(x, y)". -/
 syntax (name := Slot.terms)
-  (atomic("(" sepBy1(term, ", ") ")") <|> sepBy1(distillTerm, " and ")) : distill_slot
+  (atomic("(" sepBy1(term, ", ") ")") <|> sepBy1(formulaParser, " and ")) : distill_slot
 /-- A word that says that the values are what the goal asks for. -/
 syntax (name := Slot.works) (&"works" <|> &"work") : distill_slot
 /-- Objects with what is said of them: "x ∈ A", "an even integer n". -/
@@ -66,7 +66,7 @@ syntax (name := Slot.count)
   (&"two" <|> &"three" <|> &"four" <|> &"five" <|> &"six" <|> &"seven" <|> &"eight" <|> &"nine"
    <|> &"ten" <|> num) : distill_slot
 /-- What the cases or the induction are about. -/
-syntax (name := Slot.about) distillTerm : distill_slot
+syntax (name := Slot.about) formulaParser : distill_slot
 /-- What the step of an induction is called, unlike the base case. -/
 syntax (name := Slot.inductive) (&"inductive " <|> &"Inductive " <|> &"induction " <|> &"Induction ")
   (&"step" <|> &"case") : distill_slot

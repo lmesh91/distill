@@ -64,7 +64,7 @@ private def sentenceWords : Std.HashSet String := .ofList [
   "also", "still", "already", "clearly", "certainly", "immediately", "directly", "obviously",
   "evidently", "indeed", "likewise", "similarly", "symmetrically", "moreover", "furthermore",
   "however", "plainly", "simply", "naturally", "trivially", "automatically", "unconditionally",
-  "equivalently", "easily", "readily", "always", "separately", "be"]
+  "equivalently", "easily", "readily", "always", "separately", "be", "work", "works"]
 
 /-- Words that start a remark in parentheses after a formula: "x ∈ A (by assumption)". -/
 private def remarkWords : Std.HashSet String := .ofList [
@@ -1261,13 +1261,24 @@ def objectsParser : Parser where
   fn := readWith "an object" `Distill.English.dnpDescription (described · (named := true))
   info := { firstTokens := .unknown }
 
+/-- A formula in a sentence, up to the first word that cannot belong to it: `x + 1` in "Take y = x + 1 and …". -/
+def formulaParser : Parser where
+  fn := fun c s =>
+    let context : Context := { parser := c, state := s, concepts := {}, limit := sentenceEnd c.inputString s.pos c.endPos }
+    let (found, _) := (formulas s.pos).run context |>.run {}
+    match found.foldl (init := none) fun (best? : Option Reading) r =>
+        if best?.any (·.stop ≥ r.stop) then best? else some r with
+    | some r => { s with pos := r.stop, stxStack := s.stxStack.push r.stx }
+    | none => s.mkError "a formula"
+  info := { firstTokens := .unknown }
+
 open PrettyPrinter in
 @[combinator_parenthesizer propositionParser, combinator_parenthesizer descriptionParser,
-  combinator_parenthesizer objectsParser]
+  combinator_parenthesizer objectsParser, combinator_parenthesizer formulaParser]
 def propositionParser.parenthesizer : Parenthesizer := Parenthesizer.visitToken
 open PrettyPrinter in
 @[combinator_formatter propositionParser, combinator_formatter descriptionParser,
-  combinator_formatter objectsParser]
+  combinator_formatter objectsParser, combinator_formatter formulaParser]
 def propositionParser.formatter : Formatter := Formatter.visitAtom Name.anonymous
 
 end Distill.English

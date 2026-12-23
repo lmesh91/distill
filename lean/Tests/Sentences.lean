@@ -320,6 +320,28 @@ run_cmd withObjects do
     let said ← try pure s!"it means {← ppExpr (← read sentence)}" catch e => e.toMessageData.toString
     unless said == message do throwError "'{sentence}' should say:\n  {message}\nand not:\n  {said}"
 
+/-! ## Statements -/
+
+run_cmd do
+  for (statement, meaning) in [
+      ("Suppose A, B and C are sets with A ⊆ B and B ⊆ C. Then A ⊆ C.",
+        "∀ {α : Type} {A B C : Set α}, A ⊆ B ∧ B ⊆ C → A ⊆ C"),
+      ("For any sets A and B, A ∩ B ⊆ A.", "∀ {α : Type} (A B : Set α), A ∩ B ⊆ A"),
+      ("If n is a natural number, then n is nonnegative.", "∀ n : Nat, 0 ≤ n")] do
+    let saved ← get
+    let .ok stx := Parser.runParserCategory (← getEnv) `command
+        s!"distill theorem said\n  {statement}\nproof\n  Proof omitted." | throwError "'{statement}' cannot be read"
+    elabCommand stx
+    if let some m := (← get).messages.toList.find? (·.severity == .error) then
+      throwError "'{statement}' is not understood: {m.data}"
+    liftTermElabM do
+      let some info := (← getEnv).find? ((← getCurrNamespace) ++ `said) | throwError "'{statement}' states nothing"
+      let type := info.type.instantiateLevelParams info.levelParams (info.levelParams.map fun _ => .zero)
+      let expected ← Term.withSynthesize <| Term.elabType (← parse `term meaning)
+      unless ← isDefEq type expected do
+        throwError "'{statement}' is read as {type}"
+    set saved
+
 -- A long sentence takes about as long as its parts, and is still read.
 run_cmd withObjects do
   let long (n : Nat) (part joiner : String) := joiner.intercalate (List.replicate n part)
