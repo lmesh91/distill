@@ -249,6 +249,14 @@ function checkEdit(doc: BlockDocument, view: StepLanguage, r: Random, seed: stri
 	return next;
 }
 
+test('a sentence in a file that opens other parts of Distill gets the line that lets Lean read it', () => {
+	for (const opened of ['open Distill.Set', 'open Distill Distill.Set', 'open Nat Distill.Graph']) {
+		const source = ['import Distill', opened, '', 'distill theorem t', '  Then 1 = 1.'].join('\n');
+		const added = source.replace(opened, `open Distill Distill.English\n${opened}`);
+		assert.equal(serializeBlocks(createUnstructuredDocument(source)), added);
+	}
+});
+
 test('while the lines at the top are edited, nothing is added next to them', () => {
 	const { source, inspection } = randomSource(randomFrom(12));
 	const lines = source.split('\n');
@@ -257,6 +265,9 @@ test('while the lines at the top are edited, nothing is added next to them', () 
 		[0, 'import Distil'],
 		[0, 'i mport Distill'],
 		[1, 'open Distill Distill.Englis'],
+		[1, 'open Distill Distill.Eglish'],
+		[1, 'open Distill Distill.'],
+		[1, 'open Distill Dis'],
 		[1, 'ope Distill Distill.English']
 	] as const) {
 		for (const view of ['lean', 'english'] as const) {

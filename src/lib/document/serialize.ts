@@ -409,14 +409,33 @@ export function hasActiveDistillEnglishOpen(lines: string[]): boolean {
 	return false;
 }
 
+const ENGLISH = 'Distill.English';
+
+/** Whether `word` is `Distill.English` with a part missing or changed, as while somebody types it. */
+function isAlmostEnglish(word: string): boolean {
+	if (word.length >= 'Distill.'.length && ENGLISH.startsWith(word)) return true;
+	const shorter = Math.min(word.length, ENGLISH.length);
+	let start = 0;
+	while (start < shorter && word[start] === ENGLISH[start]) start++;
+	let end = 0;
+	while (end < shorter - start && word.at(-1 - end) === ENGLISH.at(-1 - end)) end++;
+	return start + end >= 11;
+}
+
 /**
  * Whether the author has a line of their own for what the document opens, even if it is not right at the
- * moment. While somebody edits it, no second one is added.
+ * moment. While somebody edits it, no second one is added. `open Distill.Set` is not such a line.
  */
 const hasOwnOpen = (lines: string[]): boolean =>
 	lines.some((l) => {
-		const t = l.trim();
-		return !t.startsWith('import ') && !t.startsWith('--') && t.includes('Distill.');
+		const words = l.trim().split(/\s+/);
+		if (words[0] === 'import' || l.trim().startsWith('--')) return false;
+		const last = words[words.length - 1];
+		const isBegun = words[0] === 'open' && words.indexOf('Distill') < words.length - 1;
+		return (
+			words.some(isAlmostEnglish) ||
+			(isBegun && words.includes('Distill') && last.length > 0 && ENGLISH.startsWith(last))
+		);
 	});
 
 /** The same for `import Distill`. */
