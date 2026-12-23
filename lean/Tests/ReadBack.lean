@@ -45,4 +45,42 @@ example (α : Type) (A B : Set α) (x : α) (h : x ∈ A) (k : A ⊆ B) : x ∈ 
 example (a b c : Nat) (h : a = b) : a = c := by
   We have a = b (since a = b) = c (by arithmetic).
 
+/-! ## What is left to show -/
+
+example (P : Nat → Prop) (a b : Nat) (h : a = b) (k : P b) : P a := by
+  Since a = b, it suffices to show that P b.
+  Therefore, P b.
+
+example (P : Prop) (x y : Nat) (h : x < y) (k : P) : x < y ∧ P := by
+  By simplification, since x < y, it suffices to show that P.
+  Therefore, P.
+
+example (P Q R : Prop) (h : P) (k : Q) (l : R) : P ∧ Q ∧ R := by
+  It suffices to show that P and Q and R.
+  Since P and Q and R, P and Q and R.
+
+example (P Q : Prop) (h : P) (k : P → Q) : P ∧ Q := by
+  It suffices to show that P and Q.
+  Then P.
+  Then Q.
+
+example (α : Type) (A B : Set α) (h : A ⊆ B) (k : B ⊆ A) : A = B := by
+  By extensionality, it suffices to show that A ⊆ B and B ⊆ A.
+  Therefore, A ⊆ B and B ⊆ A.
+
+/-! ## Names -/
+
+distill theorem same'
+  1 = 1.
+proof
+  Then 1 = 1.
+
+distill theorem Cantor's little theorem''
+  1 = 1.
+proof
+  Then 1 = 1.
+
+example : 1 = 1 := same'
+example : 1 = 1 := cantors_little_theorem''
+
 end Distill.Tests.ReadBack

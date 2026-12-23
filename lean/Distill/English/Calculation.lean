@@ -50,7 +50,7 @@ private def join? (first second : Shown) : MetaM (Option (Expr × Expr)) := do
 /-- `a = b := h`, and `_ = c := k` for the links after the first. -/
 private def calcStep (link : Link Syntax SaidReason) (shown : Shown) (isFirst : Bool) : TacticM String := do
   let step ← if isFirst then ppExprOneLine shown.claim
-    else return s!"_ {link.claim[1].getAtomVal} {← ppExprOneLine (rightOf shown.claim)}"
+    else pure s!"_ {link.claim[1].getAtomVal} {← ppExprOneLine (rightOf shown.claim)}"
   return s!"  {step} := {shown.lean.replace "\n" "\n    "}"
 
 @[distill_clause Move.calculate]

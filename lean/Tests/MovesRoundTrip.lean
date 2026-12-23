@@ -21,7 +21,7 @@ private def describe (show_ : φ → String) : Move φ ρ → String
     | .member f | .fact f | .described _ f => show_ f)
   | .claim claims facts _ _ _ => s!"claim {list claims} from {list facts}"
   | .apply objects claim _ => s!"apply {list objects} {show_ claim}"
-  | .reduce goal _ _ => s!"reduce {show_ goal}"
+  | .reduce goal _ facts => s!"reduce {show_ goal} from {list facts}"
   | .prove goal _ => s!"prove {show_ goal}"
   | .split .. => "split"
   | .cases d count => s!"cases {d.elim "" show_} {count}"
@@ -59,7 +59,8 @@ private def formulasOf : Move Formula Reason → Array Formula
     | .member f | .fact f | .described _ f => #[f]
   | .claim claims facts _ _ _ => claims ++ facts
   | .apply objects claim _ => objects.push claim
-  | .reduce goal _ _ | .prove goal _ => #[goal]
+  | .reduce goal _ facts => facts.push goal
+  | .prove goal _ => #[goal]
   | .split parts _ _ => parts
   | .cases d _ => d.toArray
   | .case facts _ => facts
@@ -91,7 +92,7 @@ private def samples : MetaM (Array (Move Formula Reason)) := do
     let byName : Reason := { theorems := #[{ declName := ``Or.symm, name := .leanName }] }
     let mut moves := #[
       .introduce #[.object x], .introduce #[.member xInA], .introduce #[.fact P],
-      .reduce P {}, .reduce P subset, .reduce P ext, .prove P {}, .prove P ext,
+      .reduce P {} #[Q], .reduce P ext #[Q, R], .reduce P {}, .reduce P subset, .reduce P ext, .prove P {}, .prove P ext,
       .split #[P, Q] .parts {}, .split #[P, Q] .parts ext, .split #[P, Q] .inclusions ext,
       .split #[P, Q] .extensional ext, .split #[P, Q, R] .parts {}, .split #[P] .extensional ext,
       .cases none (some 2), .cases (some PorQ) (some 2),

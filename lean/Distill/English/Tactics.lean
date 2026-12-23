@@ -460,6 +460,25 @@ private partial def assumeOneProp (item : Syntax) (expected : Expr) :
 def tacticBlock (tactics : String) : String :=
   if tactics.contains ';' then s!"\{ {tactics} }" else tactics
 
+/-- If the parts of `claim` are the next goals, each of these with its proof from `pf`, a proof of `claim`,
+and how Lean writes the part: "P and Q" after "It suffices to show that P and Q". -/
+private partial def closesNextGoals? (claim pf : Expr) : TacticM (Option (Array (MVarId × Expr × String))) := do
+  let some (found, _) ← go claim pf "" (← getGoals) | return none
+  return if found.size > 1 then some found else none
+where
+  go (claim pf : Expr) (part : String) : List MVarId →
+      TacticM (Option (Array (MVarId × Expr × String) × List MVarId))
+    | [] => return none
+    | goals@(g :: rest) => do
+      let isThis ← g.withContext do
+        let lctx ← getLCtx
+        return (exprFVarIds pf).toList.all lctx.contains && (← withReducible (isDefEq (← g.getType) claim))
+      if isThis then return some (#[(g, pf, part)], rest)
+      let some (left, right) := claim.and? | return none
+      let some (found, goals) ← go left (← mkAppM ``And.left #[pf]) (part ++ ".1") goals | return none
+      let some (more, goals) ← go right (← mkAppM ``And.right #[pf]) (part ++ ".2") goals | return none
+      return some (found ++ more, goals)
+
 def applyOrAssertClaim (claimType : Expr) (res : JustificationResult) : TacticM Unit := do
   let g ← getMainGoal
   if ← isDefEq claimType (← g.getType) then
@@ -469,6 +488,17 @@ def applyOrAssertClaim (claimType : Expr) (res : JustificationResult) : TacticM 
     match res.recordedLean with
     | .inl t => recordMove `exact [("proof", t)]
     | .inr tac => recordLeanTactic tac
+  else if let some closed ← closesNextGoals? claimType res.pf then
+    let said ← ppExprOneLine claimType
+    let found := match res.recordedLean with
+      | .inl t => s!"({t} : {said})"
+      | .inr tac => s!"(by {tacticBlock tac} : {said})"
+    let goals ← getGoals
+    for (g, pf, part) in closed do
+      g.assign pf
+      recordLeanTactic s!"exact {found}{part}"
+    setGoals (goals.drop closed.size)
+    closed.forM (recordGoalClosed ·.1)
   else
     let hypName ← mkPropHypName claimType
     let tyStr ← ppExprOneLine claimType
@@ -764,12 +794,12 @@ def elabIntroduce : ClauseElab := onMove fun _ move _ => do
 
 @[distill_clause Move.reduce]
 def elabReduce : ClauseElab := onMove fun ref move prefixReason => do
-  let .reduce goalStx reason _ := move | throwUnsupportedSyntax
+  let .reduce goalStx reason facts := move | throwUnsupportedSyntax
   let (effReason, extraFacts, followUps) ← inspectParens reason.notes prefixReason
   withMainContext do
     let newGoalType ← elabDistillProp goalStx
     let newGoalWhnf ← whnf newGoalType
-    let resolvedExtra ← extraFacts.mapM resolveCitedFact
+    let resolvedExtra ← ((← chooseFacts facts) ++ extraFacts).mapM resolveCitedFact
     let g ← getMainGoal
     let target ← g.getType
     let targetWhnf ← whnf target

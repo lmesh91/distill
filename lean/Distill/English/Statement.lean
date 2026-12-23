@@ -39,13 +39,16 @@ def titleToDeclName (title : String) (preserveSingleCase : Bool := false) : Name
     else
       let chars := single.toLower.toList.filter fun c => c.isAlphanum || c == '_'
       let clean := String.ofList chars
-      Name.mkSimple (if clean.isEmpty then "distill_thm" else clean)
+      Name.mkSimple (if clean.isEmpty then "distill_thm" else clean ++ primes)
   | _ =>
     let parts := words
       |>.map (fun w => String.ofList (w.toLower.toList.filter fun c => c.isAlphanum || c == '_'))
       |>.filter (!·.isEmpty)
     let slug := String.intercalate "_" parts
-    Name.mkSimple (if slug.isEmpty then "distill_thm" else slug)
+    Name.mkSimple (if slug.isEmpty then "distill_thm" else slug ++ primes)
+where
+  /-- `foo'` is another name than `foo`. An apostrophe inside a title, as in "Cantor's theorem", is not. -/
+  primes : String := String.ofList (title.trimAscii.toString.toList.reverse.takeWhile (· == '\''))
 
 /-- `titleToDeclName`, avoiding names that Lean would not read back: `open`, `2nd_theorem`. -/
 def declNameOfTitle (title : String) (preserveSingleCase : Bool := false) :
