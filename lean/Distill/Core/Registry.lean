@@ -679,14 +679,18 @@ private def operatorOf : Std.HashMap String (String × Nat) := .ofList [
   ("SDiff.sdiff", "\\setminus", 70), ("Prod", "\\times", 35), ("HAppend.hAppend", "\\mathbin{+\\!\\!+}", 65),
   ("Function.comp", "\\circ", 90), ("List.cons", "::", 67)]
 
+/-- The letter for a set of numbers. -/
+def numbersToLatex? : Name → Option String
+  | ``Nat => some "\\mathbb{N}"
+  | ``Int => some "\\mathbb{Z}"
+  | ``Rat => some "\\mathbb{Q}"
+  | _ => none
+
 /-- The last part of a name says enough: `length`, not `List.length`. -/
 private def nameToLatex (c : Name) : String :=
-  match c with
-  | ``Nat => "\\mathbb{N}"
-  | ``Int => "\\mathbb{Z}"
-  | ``Rat => "\\mathbb{Q}"
-  | .str _ s => escapeLatexIdent s
-  | _ => escapeLatexIdent (toString c)
+  (numbersToLatex? c).getD <| escapeLatexIdent <| match c with
+    | .str _ s => s
+    | _ => toString c
 
 /-- Whether Lean shows this by applying a function, as `f x` or `x.f`. -/
 private partial def isApplication (stx : Syntax) : Bool :=

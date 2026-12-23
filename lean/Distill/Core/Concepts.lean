@@ -86,6 +86,11 @@ structure ConceptUse where
   id : Name
   deriving Inhabited, TypeName
 
+/-- Left where a concept that is not about a definition gets its words. -/
+structure ConceptMade where
+  id : Name
+  deriving Inhabited, TypeName
+
 /-- What has been read of a form so far. -/
 structure FormNode where
   /-- The concepts whose form ends here, and whether it is in the plural. -/
@@ -221,12 +226,13 @@ def conceptsSaid (env : Environment) (key : String) : Array Concept :=
 def Concept.isLocal (env : Environment) (c : Concept) : Bool :=
   c.decl?.any fun d => (env.getModuleIdxFor? d).isNone
 
-/-- The words of a concept without what fills its slots: "subset of". -/
+/-- What a concept is called, without what fills its slots: "upper bound" for "upper bound of S". -/
 def Concept.words (c : Concept) : String :=
-  let words := c.singular.toList.map fun
-    | FormPart.word w => w
-    | .slot _ => "…"
-  " ".intercalate (match words.getLast? with | some "…" => words.dropLast | _ => words)
+  let words := c.singular.toList.filterMap fun
+    | FormPart.word w => some w
+    | .slot _ => none
+  let name := (words.reverse.dropWhile (prepositions.contains ·)).reverse
+  " ".intercalate (if name.isEmpty then words else name)
 
 /-- The registered first words that are spelled most like `word`. -/
 def similarWords (env : Environment) (classes : List WordClass) (word : String) : Array String :=
@@ -360,6 +366,8 @@ def registerConcept (wordClass? : Option WordClass) (form : String) (decl? : Opt
         (decls.filter fun d => d.type.isSort && !d.type.isProp && !resolved.contains d.userName).size == 1
       return { id, wordClass, sense, decl?, isOpen, value, levelParams, subjects, singular := said, plural, doc? : Concept }
     conceptExt.add concept
+    if decl?.isNone then
+      pushInfoLeaf (.ofCustomInfo { stx := ← getRef, value := Dynamic.mk ({ id := concept.id } : ConceptMade) })
 where
   isClassApp (e : Expr) : MetaM Bool := return (← isClass? e).isSome
   inflect (wordClass : WordClass) (form : Array FormPart) : Array FormPart :=
@@ -396,17 +404,23 @@ def registerName (decl : Name) (phrase : String) (kind? : Option ConceptKind := 
 def conceptsFor (env : Environment) (decl : Name) : List Concept :=
   (getConcepts env).byId.toList.filterMap fun (_, c) => if c.decl? == some decl then some c else none
 
-/-- The attributes that give a declaration its words, for showing it in Lean. -/
-def conceptAttributes (env : Environment) (decl : Name) : List String :=
-  let write (form : Array FormPart) := " ".intercalate <| form.toList.map fun
+/-- The words of a concept as an attribute or a command writes them: `adjective "even"`. -/
+def Concept.written (c : Concept) : String × String :=
+  let form := " ".intercalate <| c.singular.toList.map fun
     | .word w => w
     | .slot n => s!"\{{n}}"
-  let written := (conceptsFor env decl).map fun c => match c.wordClass, c.subjects.toList with
-    | .noun, _ => s!"distill_noun \"{write c.singular}\""
-    | .operation, _ => s!"distill_operation \"{write c.singular}\""
-    | .adjective, [x, y] => s!"distill_phrase \"\{{x}} and \{{y}} are {write c.singular}\""
-    | .adjective, _ => s!"distill_adjective \"{write c.singular}\""
-    | .verb, xs => s!"distill_phrase \"\{{(xs[0]?).getD .anonymous}} {write c.singular}\""
+  match c.wordClass, c.subjects.toList with
+  | .noun, _ => ("noun", form)
+  | .operation, _ => ("operation", form)
+  | .adjective, [x, y] => ("phrase", s!"\{{x}} and \{{y}} are {form}")
+  | .adjective, _ => ("adjective", form)
+  | .verb, xs => ("phrase", s!"\{{(xs[0]?).getD .anonymous}} {form}")
+
+/-- The attributes that give a declaration its words, for showing it in Lean. -/
+def conceptAttributes (env : Environment) (decl : Name) : List String :=
+  let written := (conceptsFor env decl).map fun c =>
+    let (keyword, form) := c.written
+    s!"distill_{keyword} \"{form}\""
   written.mergeSort
 
 /-! ## Commands and attributes -/
