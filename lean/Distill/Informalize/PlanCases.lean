@@ -138,7 +138,8 @@ private def planTargets (declName : Name) (step : ExtractedStep) (before : Metav
     return {
       goal, induction? := some !case_.hypotheses.isEmpty, introSpan := step.span
       intro := start.flatMap fun | .introduce items => items | _ => #[]
-      hypothesisFor? := start.findSome? fun | .supposeFor x => some x | _ => none }
+      hypothesisFor? := start.findSome? fun | .supposeFor x _ => some x | _ => none
+      hypothesis? := start.findSome? fun | .supposeFor _ fact? => fact? | _ => none }
   return some (start, branches)
 
 /-- The moves of a tactic that takes something apart, with its cases. `none` if it is another tactic,

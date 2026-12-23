@@ -2,11 +2,14 @@
  * What the author has written, kept in the browser until it is saved to a file.
  *
  * Every document that is edited has a draft of its own, and opening another one does not touch it. The tab
- * remembers which draft it has open, so a reload goes on with it. Storage can be full or not allowed, and
- * then the author has to know.
+ * remembers which draft it has open, so a reload goes on with it. Two tabs can have the same draft open, so
+ * each version has a name, and a tab only replaces the version that it knows. Drafts belong to an account,
+ * and only the author deletes them: if there is no room for another one, the author has to know.
  */
 export interface Draft {
 	id: string;
+	/** The name of this version. Every write gives a new one. */
+	revision: string;
 	/** What the author sees in the list. */
 	title: string;
 	source: string;
@@ -15,26 +18,47 @@ export interface Draft {
 	/** How the file ends its lines, if not with a line feed. */
 	crlf?: boolean;
 	savedAt: number;
+	/** The draft that this one was a version of, before two tabs changed it. */
+	versionOf?: string;
 }
 
-type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>;
 
-const draftsKey = 'distill:drafts';
-const openKey = 'distill:open-draft';
-const maxDrafts = 30;
+/** `full` can be helped by deleting drafts, and `unavailable` cannot. */
+export type SaveResult =
+	| { kind: 'saved'; draft: Draft }
+	| { kind: 'conflict'; other: Draft }
+	| { kind: 'full' }
+	| { kind: 'unavailable' };
 
-function isDraft(d: unknown): d is Draft {
-	const draft = d as Draft | null;
-	return (
-		typeof draft?.id === 'string' &&
-		typeof draft.source === 'string' &&
-		typeof draft.title === 'string' &&
-		typeof draft.savedAt === 'number'
-	);
+function readDraft(text: string | null): Draft | undefined {
+	if (text === null) return undefined;
+	try {
+		const draft = JSON.parse(text) as Draft | null;
+		const isDraft =
+			typeof draft?.id === 'string' &&
+			typeof draft.revision === 'string' &&
+			typeof draft.source === 'string' &&
+			typeof draft.title === 'string' &&
+			typeof draft.savedAt === 'number';
+		return isDraft ? draft : undefined;
+	} catch {
+		return undefined;
+	}
 }
+
+const isFull = (e: unknown) =>
+	/QuotaExceeded|NS_ERROR_DOM_QUOTA/.test(e instanceof Error ? `${e.name} ${e.message}` : '');
 
 /** `lasting` is shared by all tabs, and `tab` belongs to this one. Each can be missing. */
-export function createDrafts(lasting: () => Store, tab: () => Store) {
+export function createDrafts(
+	lasting: () => Store,
+	tab: () => Pick<Store, 'getItem' | 'setItem' | 'removeItem'>,
+	owner: string,
+	newRevision: () => string = () => crypto.randomUUID()
+) {
+	const prefix = `distill:draft:${encodeURIComponent(owner)}:`;
+	const openKey = `distill:open-draft:${encodeURIComponent(owner)}`;
 	const attempt = <T>(what: () => T, otherwise: T): T => {
 		try {
 			return what();
@@ -42,48 +66,115 @@ export function createDrafts(lasting: () => Store, tab: () => Store) {
 			return otherwise;
 		}
 	};
-	const all = (): Draft[] =>
-		attempt(() => {
-			const found: unknown = JSON.parse(lasting().getItem(draftsKey) ?? '[]');
-			return Array.isArray(found) ? found.filter(isDraft) : [];
-		}, []).sort((a, b) => b.savedAt - a.savedAt);
+	const get = (id: string): Draft | undefined =>
+		attempt(() => readDraft(lasting().getItem(prefix + id)), undefined);
+	const open = (id: string): void => attempt(() => tab().setItem(openKey, id), undefined);
 
 	return {
 		/** The newest first. */
-		all,
+		all: (): Draft[] =>
+			attempt(() => {
+				const store = lasting();
+				const keys = Array.from({ length: store.length }, (_, i) => store.key(i));
+				return keys
+					.filter((k): k is string => k !== null && k.startsWith(prefix))
+					.flatMap((k) => readDraft(store.getItem(k)) ?? []);
+			}, []).sort((a, b) => b.savedAt - a.savedAt),
+		get,
+		/** The draft that another tab has just written, from a `storage` event. */
+		written(event: Pick<StorageEvent, 'key' | 'newValue'>): Draft | undefined {
+			return event.key?.startsWith(prefix) ? readDraft(event.newValue) : undefined;
+		},
 		/** The draft that this tab had open before it was loaded again. */
 		reopened(): Draft | undefined {
 			const id = attempt(() => tab().getItem(openKey), null);
-			return id ? all().find((d) => d.id === id) : undefined;
+			return id ? get(id) : undefined;
 		},
-		/** Whether the draft is safe now. If there is no room, the oldest ones go, but never without need. */
-		save(draft: Draft): boolean {
-			let others = all()
-				.filter((d) => d.id !== draft.id)
-				.slice(0, maxDrafts - 1);
-			for (;;) {
-				const kept = [draft, ...others];
-				const isSaved = attempt(() => {
-					lasting().setItem(draftsKey, JSON.stringify(kept));
-					return true;
-				}, false);
-				if (isSaved) {
-					attempt(() => tab().setItem(openKey, draft.id), undefined);
-					return true;
-				}
-				if (others.length === 0) return false;
-				others = others.slice(0, -1);
-			}
-		},
+		/** A reload of this tab goes on with this draft. */
+		open,
 		/** This tab has something open that is no draft. The drafts stay. */
-		close(): void {
-			attempt(() => tab().removeItem(openKey), undefined);
+		close: (): void => attempt(() => tab().removeItem(openKey), undefined),
+		/** Write a new version in place of `known`, unless another tab has replaced that. */
+		save(draft: Omit<Draft, 'revision'>, known?: string): SaveResult {
+			const other = get(draft.id);
+			if (other && other.revision !== known) return { kind: 'conflict', other };
+			const next: Draft = { ...draft, revision: newRevision() };
+			try {
+				lasting().setItem(prefix + draft.id, JSON.stringify(next));
+			} catch (e) {
+				return { kind: isFull(e) ? 'full' : 'unavailable' };
+			}
+			open(draft.id);
+			return { kind: 'saved', draft: next };
 		},
-		remove(id: string): void {
-			attempt(() => {
-				lasting().setItem(draftsKey, JSON.stringify(all().filter((d) => d.id !== id)));
-			}, undefined);
+		/** Delete a draft, or only the version `known` of it. */
+		remove(id: string, known?: string): void {
+			if (known !== undefined && get(id)?.revision !== known) return;
+			attempt(() => lasting().removeItem(prefix + id), undefined);
 		}
+	};
+}
+export type Drafts = ReturnType<typeof createDrafts>;
+
+/** A document that is open in this tab, and what the tab knows of its draft. */
+export interface OpenDocument {
+	draftId: string;
+	fileName?: string;
+	crlf?: boolean;
+	/** The text that the author did not write, or that is in a file already. */
+	saved: string;
+	/** The author saved it to a file. That can be lost, so its draft stays. */
+	isDownloaded?: boolean;
+	/** The version of the draft that this tab read or wrote last. */
+	known?: Pick<Draft, 'revision' | 'source'>;
+	versionOf?: string;
+}
+
+export interface Kept {
+	document: OpenDocument;
+	problem?: 'full' | 'unavailable';
+	/** Another tab changed the draft as well. That version stays, and this one has a draft of its own. */
+	other?: Draft;
+}
+
+/**
+ * Keep `source`, which is what the author has in `document` now.
+ *
+ * Text that is as it was opened needs no draft, and one that was made in between is out of date. A tab where
+ * nothing has changed since its last version writes nothing, because another tab can be further.
+ */
+export function keepDraft(
+	drafts: Drafts,
+	document: OpenDocument,
+	source: string,
+	{
+		isSample = false,
+		now = Date.now(),
+		newId = () => crypto.randomUUID() as string
+	}: { isSample?: boolean; now?: number; newId?: () => string } = {}
+): Kept {
+	const { draftId, fileName, crlf, known, versionOf } = document;
+	const isOriginal = isSample || (source === document.saved && !document.isDownloaded);
+	if (isOriginal || (!known && source.trim() === '')) {
+		if (known) drafts.remove(draftId, known.revision);
+		drafts.close();
+		return { document: { ...document, known: undefined } };
+	}
+	if (known?.source === source) {
+		drafts.open(draftId);
+		return { document };
+	}
+	const draft = { title: titleOf(source), source, fileName, crlf, savedAt: now };
+	const written = (id: string, from: string | undefined, result: SaveResult): Kept =>
+		result.kind === 'saved'
+			? { document: { ...document, draftId: id, known: result.draft, versionOf: from } }
+			: { document, problem: result.kind === 'full' ? 'full' : 'unavailable' };
+	const result = drafts.save({ ...draft, id: draftId, versionOf }, known?.revision);
+	if (result.kind !== 'conflict') return written(draftId, versionOf, result);
+	const id = newId();
+	return {
+		...written(id, draftId, drafts.save({ ...draft, id, versionOf: draftId })),
+		other: result.other
 	};
 }
 

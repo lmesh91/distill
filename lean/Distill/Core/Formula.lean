@@ -23,6 +23,8 @@ inductive FactOrigin where
   | choice (objects : Array Expr)
   /-- It was supposed at the start: "by assumption". -/
   | assumption
+  /-- It is what an induction supposes: "by the inductive hypothesis". -/
+  | inductiveHypothesis
   /-- The sentence before says it, as a claim or as something to suppose: "Therefore, …", "Then …". -/
   | justSaid (isClaim : Bool)
   deriving Inhabited
@@ -138,6 +140,7 @@ def Formula.sayOrigin (f : Formula) : MetaM Phrase := do
   | none => return ""
   | some (.justSaid _) => return ""
   | some .assumption => Formula.asFact.withHover f "assumption"
+  | some .inductiveHypothesis => Formula.asFact.withHover f "the inductive hypothesis"
   | some (.choice objects) =>
     let objects ← objects.toList.mapM fun x => { f with expr := x, inWords := false }.phrase
     Formula.asFact.withHover f ("the choice of " ++ listPhrases objects)

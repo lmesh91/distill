@@ -37,7 +37,7 @@ private def describe (show_ : φ → String) : Move φ ρ → String
   | .contrapose goal => s!"contrapose {goal.elim "" show_}"
   | .induct object isStrong => s!"induct {isStrong} {object.elim "" show_}"
   | .inductionCase isStep closes => s!"induction case {isStep} {closes}"
-  | .supposeFor object => s!"suppose for {show_ object}"
+  | .supposeFor object _ => s!"suppose for {show_ object}"
   | .wlog fact => s!"wlog {show_ fact}"
   | .done => "done"
   | .omit => "omit"
@@ -75,7 +75,7 @@ private def formulasOf : Move Formula Reason → Array Formula
   | .contradiction facts _ => facts
   | .contrapose goal => goal.toArray
   | .induct object _ => object.toArray
-  | .supposeFor object => #[object]
+  | .supposeFor object _ => #[object]
   | .inductionCase .. | .done | .omit | .shortened => #[]
 
 /-- The words of a description. "P holds" says the same as "P". -/

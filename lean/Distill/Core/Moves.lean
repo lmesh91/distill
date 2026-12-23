@@ -101,8 +101,8 @@ inductive Move (φ ρ : Type) where
   | induct (object : Option φ) (isStrong : Bool)
   /-- The base case of an induction, or its step. `closes` if there is nothing to say about it. -/
   | inductionCase (isStep closes : Bool)
-  /-- Suppose that what we show by induction holds for `object`. -/
-  | supposeFor (object : φ)
+  /-- Suppose that what we show by induction holds for `object`. This is `fact`, if Lean says it. -/
+  | supposeFor (object : φ) (fact? : Option φ := none)
   /-- Suppose `fact` without loss of generality. That the other case follows is to be shown. -/
   | wlog (fact : φ)
   /-- Nothing is left to show. -/
@@ -302,7 +302,7 @@ private def Move.reasons : Move φ ρ → Array ρ
 /-- The same move, without the facts that have an origin among what it rests on: the reason has them. -/
 private def Move.byOrigin (move : Move Formula Reason) : Move Formula Reason :=
   let split (facts : Array Formula) (r : Reason) : Array Formula × Reason :=
-    let (known, facts) := facts.partition fun f => f.origin? matches some (.choice _) | some .assumption
+    let (known, facts) := facts.partition fun f => f.origin? matches some (.choice _) | some .assumption | some .inductiveHypothesis
     (facts, { r with known })
   match move with
   | .claim claims facts r manner closes => let (facts, r) := split facts r; .claim claims facts r manner closes
@@ -482,6 +482,8 @@ where go : Move Formula Reason → MetaM Phrase
     let isFact ← withMCtx about.mctx <| withLCtx about.lctx {} <| isProp about.expr
     if isFact then
       let said := Core.say "Since {about}, we consider {cases}." slots
+      if about.origin? matches some .inductiveHypothesis then
+        return said.shownAs (Core.say "By {origin}, we consider {cases}." (("origin", ← about.sayOrigin) :: slots))
       return if (followsWord? #[about]).isSome then said.shownAs (Core.say "We consider {cases}." slots) else said
     return Core.say "We consider {cases} for {about}." slots
   | .case facts objects => do
@@ -557,7 +559,7 @@ where go : Move Formula Reason → MetaM Phrase
     | true, false => "Inductive step:"
     | false, true => "The base case is clear."
     | true, true => "The inductive step is clear."
-  | .supposeFor object => do
+  | .supposeFor object _ => do
     return Core.say "Suppose that the claim holds for {object}." [("object", ← object.phrase)]
   | .wlog fact => do
     return Core.say "Without loss of generality, suppose that {fact}." [("fact", ← fact.asClaim)]

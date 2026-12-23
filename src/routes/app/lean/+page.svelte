@@ -31,11 +31,15 @@
 	import {
 		createDrafts,
 		fileNameOf,
+		keepDraft,
 		readText,
 		titleOf,
 		writeText,
-		type Draft
+		type Draft,
+		type Drafts,
+		type OpenDocument
 	} from '$lib/editor/drafts';
+	import { createLeanViewCheck } from '$lib/editor/leanViewCheck';
 	import { createGoalTracker } from '$lib/editor/goalTracker';
 	import { createShownTexts } from '$lib/editor/viewText';
 	import { outlinesOf } from '$lib/editor/outline';
@@ -142,6 +146,9 @@ open Distill Distill.English
 		}
 	};
 
+	/** Drafts belong to the account that is signed in. */
+	let { data }: { data: { userId: string | null } } = $props();
+
 	const initialSampleKey = 'english-intersection';
 
 	// Default to fullscreen Obsidian-style Document view (Proof context hidden with hairline)
@@ -155,24 +162,26 @@ open Distill Distill.English
 	function dispatch(event: EditorEvent) {
 		editor = reduceEditorState(editor, event);
 	}
-	const drafts = createDrafts(
-		() => localStorage,
-		() => sessionStorage
+	const drafts: Drafts = $derived(
+		createDrafts(
+			() => localStorage,
+			() => sessionStorage,
+			data.userId ?? 'guest'
+		)
 	);
 	let recentDrafts = $state<Draft[]>([]);
-	let draftProblem = $state(false);
+	let draftProblem = $state<'full' | 'unavailable' | undefined>();
 	let restored = $state<Draft | null>(null);
+	/** What another tab made of the open document. `isSeparate`: this tab has gone on, so there are two. */
+	let elsewhere = $state<{ draft: Draft; isSeparate: boolean } | null>(null);
+	let draftToDelete = $state('');
 	let showFileMenu = $state(false);
 	let draftTimer: ReturnType<typeof setTimeout> | undefined;
 
-	/** What is open: its draft, and the file that it came from. */
-	interface OpenDocument extends Pick<Draft, 'id' | 'fileName' | 'crlf'> {
-		/** The text that the author did not write, or that is in a file already. */
-		saved: string;
-	}
+	/** What is open, by the name that undo knows it by. */
 	const opened = new SvelteMap<string, OpenDocument>();
 	const openDocument = $derived(
-		opened.get(editor.openId) ?? { id: '', saved: SAMPLES[initialSampleKey].code }
+		opened.get(editor.openId) ?? { draftId: '', saved: SAMPLES[initialSampleKey].code }
 	);
 
 	const history = $derived(editor.history);
@@ -532,53 +541,57 @@ open Distill Distill.English
 		Object.entries(SAMPLES).find(([, sample]) => sample.code === hybridSource)?.[0] ?? 'custom'
 	);
 
-	function keepDraft(source: string): boolean {
-		const { id, fileName, crlf } = openDocument;
-		return drafts.save({
-			id,
-			fileName,
-			crlf,
-			title: titleOf(source),
-			source,
-			savedAt: Date.now()
-		});
-	}
-
-	/** Keep what the author wrote. Text that is a sample, or in a file, needs no draft. */
+	/** Keep what the author has now, or forget the draft of a document that is as it was opened. */
 	function saveDraft() {
 		clearTimeout(draftTimer);
 		draftTimer = undefined;
-		const source = serializeBlocks(editor.history.present);
-		if (source === openDocument.saved || selectedSample !== 'custom' || !source.trim()) return;
-		draftProblem = !keepDraft(source);
+		if (!opened.has(editor.openId)) return;
+		const kept = keepDraft(drafts, openDocument, serializeBlocks(editor.history.present), {
+			isSample: selectedSample !== 'custom'
+		});
+		draftProblem = kept.problem;
+		if (kept.document !== openDocument) opened.set(editor.openId, kept.document);
+		if (kept.other) elsewhere = { draft: kept.other, isSeparate: true };
 	}
 
 	$effect(() => {
-		if (hybridSource === openDocument.saved) return;
+		void hybridSource;
 		untrack(() => {
 			clearTimeout(draftTimer);
 			draftTimer = setTimeout(saveDraft, 400);
 		});
 	});
 
+	/** Another tab wrote a newer version of what is open here. */
+	function handleStorage(event: StorageEvent) {
+		const draft = drafts.written(event);
+		if (draft?.id !== openDocument.draftId || draft.revision === openDocument.known?.revision)
+			return;
+		elsewhere = { draft, isSeparate: false };
+	}
+
 	/** Open another document. The one that was open stays a draft, and undo goes back to it, too. */
 	function openSource(source: string, from: Omit<Partial<Draft>, 'source'> = {}) {
 		saveDraft();
 		clearTimeout(deferredInspectTimer);
-		drafts.close();
-		const id = from.id ?? crypto.randomUUID();
+		// A draft that was open before is the same document for undo.
+		const before = [...opened].find(([, d]) => d.draftId === from.id)?.[0];
+		const id = before ?? crypto.randomUUID();
 		opened.set(id, {
-			id,
+			draftId: from.id ?? crypto.randomUUID(),
 			fileName: from.fileName,
 			crlf: from.crlf,
 			// A draft is in no file yet, so it stays one.
-			saved: from.savedAt === undefined ? source : ''
+			saved: from.revision === undefined ? source : '',
+			known: from.revision === undefined ? undefined : { revision: from.revision, source },
+			versionOf: from.versionOf
 		});
+		if (from.revision === undefined) drafts.close();
+		else drafts.open(opened.get(id)!.draftId);
 		restored = null;
+		elsewhere = null;
 		showFileMenu = false;
-		leanViewStatus = 'idle';
-		leanViewDiagnostics = [];
-		lastDispatchedLeanViewText = '';
+		leanViewCheck.reset();
 		hoveredHybridLine = null;
 		dispatch({ type: 'sourceLoaded', source, openId: id });
 		syncToLean(editor.lastSentSource);
@@ -588,9 +601,28 @@ open Distill Distill.English
 		openSource(source);
 	}
 
+	/** Open the newest version of a draft. */
 	function openDraft(draft: Draft) {
-		openSource(draft.source, draft);
-		drafts.save(draft);
+		// What is open here can be another version of it.
+		saveDraft();
+		const newest = drafts.get(draft.id) ?? draft;
+		openSource(newest.source, newest);
+	}
+
+	function deleteDraft(draft: Draft) {
+		if (draftToDelete !== draft.id) {
+			draftToDelete = draft.id;
+			return;
+		}
+		drafts.remove(draft.id);
+		draftToDelete = '';
+		if (elsewhere?.draft.id === draft.id) elsewhere = null;
+		saveDraft();
+		listDrafts();
+	}
+
+	function listDrafts() {
+		recentDrafts = drafts.all().filter((d) => d.id !== openDocument.draftId);
 	}
 
 	function openGuideExamples() {
@@ -630,9 +662,14 @@ open Distill Distill.English
 	function saveFile() {
 		const name = openDocument.fileName ?? fileNameOf(titleOf(hybridSource));
 		download(name, writeText(hybridSource, openDocument.crlf));
-		opened.set(openDocument.id, { ...openDocument, fileName: name, saved: hybridSource });
 		// A file that was downloaded can be lost, so the draft stays as well.
-		if (selectedSample === 'custom') keepDraft(hybridSource);
+		opened.set(editor.openId, {
+			...openDocument,
+			fileName: name,
+			saved: hybridSource,
+			isDownloaded: true
+		});
+		saveDraft();
 		showFileMenu = false;
 	}
 
@@ -645,26 +682,31 @@ open Distill Distill.English
 
 	function toggleFileMenu() {
 		saveDraft();
-		recentDrafts = drafts.all().filter((d) => d.id !== openDocument.id);
+		listDrafts();
+		draftToDelete = '';
 		showFileMenu = !showFileMenu;
 	}
 
 	onMount(() => {
 		// The document that is there from the start gets a name for its draft.
-		const first = { ...openDocument, id: crypto.randomUUID() };
-		opened.set(first.id, first);
-		editor = { ...editor, openId: first.id };
+		const openId = crypto.randomUUID();
+		opened.set(openId, { ...openDocument, draftId: crypto.randomUUID() });
+		editor = { ...editor, openId };
 		const last = drafts.reopened();
 		if (last && last.source !== hybridSource) {
-			openDraft(last);
+			openSource(last.source, last);
 			restored = last;
+			const other = last.versionOf ? drafts.get(last.versionOf) : undefined;
+			if (other) elsewhere = { draft: other, isSeparate: true };
 		}
 		const keep = () => saveDraft();
 		window.addEventListener('pagehide', keep);
+		window.addEventListener('storage', handleStorage);
 		document.addEventListener('visibilitychange', keep);
 		return () => {
 			keep();
 			window.removeEventListener('pagehide', keep);
+			window.removeEventListener('storage', handleStorage);
 			document.removeEventListener('visibilitychange', keep);
 		};
 	});
@@ -741,37 +783,26 @@ open Distill Distill.English
 
 	const outlines = $derived(outlinesOf(hybrid, englishProj, mappedEnglishDiagnostics));
 
-	let leanViewTimer: ReturnType<typeof setTimeout> | undefined;
-	let lastDispatchedLeanViewText = '';
+	const leanViewCheck = createLeanViewCheck({
+		verify: (leanText) => leanEditor?.verifyLeanView(leanText),
+		setStatus(status) {
+			leanViewStatus = status;
+			if (status === 'idle') leanViewDiagnostics = [];
+		}
+	});
 
-	// Independently elaborate the generated Lean view in the background whenever it settles
+	// Check the Lean of Code view by itself whenever it settles.
 	$effect(() => {
-		const editorRef = leanEditor;
 		const leanText = leanProj.text;
-		const ready =
+		const isReady =
+			leanEditor !== undefined &&
 			hybrid.structuredFromLean &&
 			declBlocks.length > 0 &&
 			(leanStatus === 'Done' || leanStatus === 'Ready') &&
 			!declBlocks.some((d) =>
 				anyAuthoredStep(d.steps, (st) => st.language === 'english' && st.leanLines === null)
 			);
-
-		clearTimeout(leanViewTimer);
-		if (!editorRef || !ready) {
-			if (leanText !== lastDispatchedLeanViewText || !hybrid.structuredFromLean) {
-				leanViewStatus = 'idle';
-				leanViewDiagnostics = [];
-			}
-			return;
-		}
-		if (leanText === lastDispatchedLeanViewText && leanViewStatus !== 'idle') {
-			return;
-		}
-		leanViewStatus = 'checking';
-		leanViewTimer = setTimeout(() => {
-			lastDispatchedLeanViewText = leanText;
-			editorRef.verifyLeanView(leanText);
-		}, 140);
+		untrack(() => leanViewCheck.show(leanText, isReady));
 	});
 
 	// Expose read-only inspection / undo hook for automated browser verification
@@ -812,7 +843,7 @@ open Distill Distill.English
 
 	onDestroy(() => {
 		goalTracker.dispose();
-		clearTimeout(leanViewTimer);
+		leanViewCheck.dispose();
 		clearTimeout(deferredInspectTimer);
 		clearTimeout(draftTimer);
 	});
@@ -881,12 +912,25 @@ open Distill Distill.English
 							Export as Lean<small>What Code view shows, for other Lean projects</small>
 						</button>
 						{#if recentDrafts.length > 0}
-							<h3>Drafts in this browser</h3>
+							<h3>Drafts in this browser, until you delete them</h3>
 							<div class="drafts">
 								{#each recentDrafts as draft (draft.id)}
-									<button type="button" onclick={() => openDraft(draft)}>
-										{draft.title}<small>{new Date(draft.savedAt).toLocaleString()}</small>
-									</button>
+									<div class="draft">
+										<button type="button" onclick={() => openDraft(draft)}>
+											{draft.title}<small
+												>{new Date(draft.savedAt).toLocaleString()}{draft.versionOf
+													? ', a separate version'
+													: ''}</small
+											>
+										</button>
+										<button
+											type="button"
+											class="delete-draft"
+											aria-label={`Delete the draft ${draft.title}`}
+											onclick={() => deleteDraft(draft)}
+											>{draftToDelete === draft.id ? 'Really delete?' : 'Delete'}</button
+										>
+									</div>
 								{/each}
 							</div>
 						{/if}
@@ -991,23 +1035,42 @@ open Distill Distill.English
 		</div>
 	</header>
 
-	{#if draftProblem || fileProblem || restored}
+	{#if draftProblem || fileProblem || elsewhere || restored}
 		<p class="notice" class:problem={draftProblem || fileProblem} role="status">
 			{#if fileProblem}
 				{fileProblem}
+			{:else if draftProblem === 'full'}
+				This browser has no more room for drafts, so your last changes are not kept. Delete drafts
+				that you do not need in the File menu, or save the document to a file.
 			{:else if draftProblem}
 				This browser cannot keep a draft. Save the document to a file so that it is not lost.
+			{:else if elsewhere?.isSeparate}
+				This document was changed in another tab, too. Both versions are kept, and this one is a
+				draft of its own.
+			{:else if elsewhere}
+				There is a newer version of this document from another tab.
 			{:else if restored}
 				This is your draft from {new Date(restored.savedAt).toLocaleString()}.
 			{/if}
-			<button
-				type="button"
-				onclick={() => {
-					fileProblem = '';
-					restored = null;
-				}}
-				aria-label="Close this message">×</button
-			>
+			{#if elsewhere && !fileProblem && !draftProblem}
+				<button
+					type="button"
+					class="tool-btn"
+					onclick={() => elsewhere && openDraft(elsewhere.draft)}>Show the other version</button
+				>
+			{/if}
+			{#if !draftProblem || fileProblem}
+				<button
+					type="button"
+					class="close-notice"
+					onclick={() => {
+						if (fileProblem) fileProblem = '';
+						else if (elsewhere) elsewhere = null;
+						else restored = null;
+					}}
+					aria-label="Close this message">×</button
+				>
+			{/if}
 		</p>
 	{/if}
 
@@ -1391,7 +1454,23 @@ open Distill Distill.English
 		color: var(--color-error);
 	}
 
-	.notice button {
+	.draft {
+		display: flex;
+		align-items: center;
+	}
+
+	.file-popover .delete-draft {
+		width: auto;
+		flex: none;
+		color: var(--color-text-muted);
+		font-weight: 400;
+	}
+
+	.close-notice {
+		margin-left: auto;
+	}
+
+	.notice .close-notice {
 		border: none;
 		background: transparent;
 		color: inherit;
