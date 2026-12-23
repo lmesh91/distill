@@ -117,7 +117,9 @@ private def hypAccountedFor (visible : String) (userName : Name) (tyStr : String
         tyClean.replace "∨" "or",
         tyClean.replace "¬" "not ",
         tyClean.replace "∃ " "there exists "
-      ]
+      ] ++ match tyClean.splitOn " → " with
+        | [p, q] => [s!"if {p} then {q}", s!"if {p}, then {q}"]
+        | _ => []
       variants.any (hasSubCI vis ·)
 
 private def constAccountedFor (env : Environment) (visible : String) (c : Name) : Bool :=
