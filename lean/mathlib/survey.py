@@ -2,7 +2,7 @@
 """Surveys how much of Mathlib Distill explains. From lean/mathlib/:
 
     lake build survey
-    python3 survey.py run [-j 5] [--redo] [Data/Set Order ...]
+    python3 survey.py run [-j 3] [--redo] [Data/Set Order ...]
     python3 survey.py report            # writes docs/mathlib/coverage.md
 
 Every file runs in a process of its own (DistillMathlib/Survey.lean), so a crash, a panic or a loop
@@ -17,6 +17,8 @@ import os
 import pathlib
 import re
 import subprocess
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -25,6 +27,8 @@ RESULTS = HERE / ".lake/survey"
 REPORT = HERE / "../../docs/mathlib/coverage.md"
 AREAS = ["Data/Set", "Order", "Logic", "Data/Nat", "Algebra/Group", "Topology", "Analysis", "LinearAlgebra"]
 TIMEOUT = 600
+# In GB. One file can take this much, and running out of memory ends more than the survey.
+MEMORY = 4
 
 
 def modules(area):
@@ -33,7 +37,24 @@ def modules(area):
     return [".".join(f.relative_to(MATHLIB).with_suffix("").parts) for f in files]
 
 
+def available_memory():
+    fields = dict(line.split(":") for line in pathlib.Path("/proc/meminfo").read_text().splitlines())
+    return int(fields["MemAvailable"].split()[0]) / 2**20
+
+
+starting = threading.Lock()
+
+
+def wait_for_memory():
+    """One file at a time, so that the last one has grown before the next one looks."""
+    with starting:
+        while available_memory() < MEMORY:
+            time.sleep(1)
+        time.sleep(1)
+
+
 def survey(module, env):
+    wait_for_memory()
     out = RESULTS / f"{module}.json"
     command = [HERE / ".lake/build/bin/survey", MATHLIB, module, out]
     try:
@@ -167,7 +188,7 @@ def report(areas):
 parser = argparse.ArgumentParser()
 parser.add_argument("action", choices=["run", "report"])
 parser.add_argument("areas", nargs="*", default=AREAS)
-parser.add_argument("-j", "--jobs", type=int, default=5)
+parser.add_argument("-j", "--jobs", type=int, default=3)
 parser.add_argument("--redo", action="store_true", help="survey files again that already have a result")
 args = parser.parse_args()
 if args.action == "run":

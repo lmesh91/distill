@@ -93,10 +93,9 @@ def conceptsOf (targetOrClaim : Expr) (usedConsts : Array Name)
   return found.foldl (init := #[]) fun out entry =>
     if !isConcept entry || out.any (·.declName == entry.declName) then out else out.push entry
 
-/-- Whether `proof` still proves `goal` if `definition` may not be unfolded. If that takes too long to
-find out, the definition is not named. -/
+/-- Whether `proof` still proves `goal` if `definition` may not be unfolded. -/
 def provesWithout (definition : Name) (proof goal : Expr) : MetaM Bool :=
-  withoutModifyingState <| withinLimit true do
+  withoutModifyingState do
     let allowed (config : Meta.Config) (info : ConstantInfo) : CoreM Bool :=
       if info.name == definition then return false else canUnfoldDefault config info
     try
@@ -109,11 +108,13 @@ def provesWithout (definition : Name) (proof goal : Expr) : MetaM Bool :=
 def readsTheSame (a b : Expr) : MetaM Bool :=
   try withReducibleAndInstances (isDefEq a b) catch _ => return false
 
-/-- The definition that `proof` works by unfolding: without it, it does not prove `goal`. -/
+/-- The definition that `proof` works by unfolding: without it, it does not prove `goal`. None is
+named if that takes too long to find out. -/
 def unfoldedConcept? (proof goal : Expr) (usedConsts : Array Name)
-    (citedTypes : Array Expr := #[]) : MetaM (Option NameEntry) := do
-  (← conceptsOf goal usedConsts citedTypes).findM? fun concept =>
-    return !(← provesWithout concept.declName proof goal)
+    (citedTypes : Array Expr := #[]) : MetaM (Option NameEntry) :=
+  withinLimit none do
+    (← conceptsOf goal usedConsts citedTypes).findM? fun concept =>
+      return !(← provesWithout concept.declName proof goal)
 
 /-- Return all non-implementation-detail `LocalDecl`s present in `lctxAfter` that were not in
 `lctxBefore`, in declaration order. -/
@@ -153,19 +154,17 @@ def unsupportedConsts : Array Name := #[
   ``of_eq_true, ``eq_true
 ]
 
-partial def isUnsupportedTerm (env : Environment) (e : Expr) : Bool :=
-  if (methodOfProof? env e).isSome then false
-  else match e.consumeMData with
-  | .const c _ =>
-    if substitutions.contains c then false else
+def isUnsupportedTerm (env : Environment) (e : Expr) : Bool :=
+  let isUnsupported (c : Name) : Bool := !substitutions.contains c &&
     -- An induction or a case split, which needs its own words.
-    Term.elabAsElim.hasTag env c || isTacticInternal env c || unsupportedConsts.contains c || Lean.isRecCore env c || Lean.isAuxRecursor env c ||
-    Lean.isNoConfusion env c || Lean.Meta.isMatcherCore env c
-  | .app f a => isUnsupportedTerm env f || isUnsupportedTerm env a
-  | .lam _ _ b _ => isUnsupportedTerm env b
-  | .letE _ _ v b _ => isUnsupportedTerm env v || isUnsupportedTerm env b
-  | .proj _ _ s => isUnsupportedTerm env s
-  | _ => false
+    (Term.elabAsElim.hasTag env c || isTacticInternal env c || unsupportedConsts.contains c ||
+      Lean.isRecCore env c || Lean.isAuxRecursor env c || Lean.isNoConfusion env c ||
+      Lean.Meta.isMatcherCore env c)
+  -- `findExt?` looks once at a part that occurs often.
+  (e.findExt? fun
+    | .const c _ => if isUnsupported c && (methodOfProof? env (.const c [])).isNone then .found else .done
+    | .forallE .. => .done
+    | e => if (methodOfProof? env e).isSome then .done else .visit).isSome
 
 def isReflProof (e : Expr) : Bool :=
   let fn := e.consumeMData.getAppFn
@@ -251,39 +250,53 @@ def withoutSimpCopy (e : Expr) : MetaM Expr := do
   let levels := ((← getEnv).find? c).elim [] (·.levelParams)
   return (value.instantiateLevelParams levels us).beta e.getAppArgs
 
+/-- What `supportOf` found so far. -/
+structure Support where
+  found : Array Expr := #[]
+  visited : Std.HashSet Expr := {}
+
 /-- What a proof rests on: the facts and theorems in it, each theorem with the arguments that it is
 used with. What Lean found by instance resolution is left out, unless it was given. -/
-partial def supportOf (e : Expr) (found : Array Expr := #[]) : MetaM (Array Expr) := do
-  let add (e : Expr) := if found.contains e then found else found.push e
-  -- Outside a binder, its variable means nothing, so a theorem that is used with it stands alone.
-  let closed (xs found : Array Expr) := found.filterMap fun e =>
-    if !e.hasAnyFVar (xs.contains <| .fvar ·) then some e
-    else if e.getAppFn.isConst then some e.getAppFn else none
-  -- The theorems that a method uses are its own business. The facts are the reader's.
-  let onlyFacts (inside : Array Expr) := inside.foldl (init := found) fun found e =>
-    if e.isFVar && !found.contains e then found.push e else found
-  match e with
-  | .mdata _ inner =>
-    if (methodOfProof? (← getEnv) e).isNone then return ← supportOf inner found
-    return onlyFacts (← supportOf inner)
-  | .proj _ _ e => supportOf e found
-  | .fvar _ | .mvar _ => return add e
-  | .const .. | .app .. =>
-    let original ← withoutSimpCopy e
-    if original != e then return ← supportOf original found
-    let fn := e.getAppFn
-    let args := e.getAppArgs
-    if fn.constName?.any (isTacticInternal (← getEnv)) then
-      return onlyFacts (← args.foldlM (init := #[]) fun found arg => supportOf arg found)
-    let mut found ← if fn.isConst then pure (add e) else supportOf fn found
-    for arg in args, isFound in ← foundByLean fn args do
-      if !isFound then found ← supportOf arg found
-    return found
-  | .lam .. => lambdaTelescope e fun xs body => return closed xs (← supportOf body found)
-  | .letE n t v b _ =>
-    let found ← supportOf v found
-    withLetDecl n t v fun x => return closed #[x] (← supportOf (b.instantiate1 x) found)
-  | _ => return found
+partial def supportOf (e : Expr) : MetaM (Array Expr) :=
+  return (← (visit e).run {}).2.found
+where
+  /-- Look at `e` only once, since a proof uses many parts again and again. -/
+  visit (e : Expr) : StateRefT Support MetaM Unit := do
+    if (← get).visited.contains e then return
+    modify fun s => { s with visited := s.visited.insert e }
+    look e
+  add (e : Expr) : StateRefT Support MetaM Unit :=
+    modify fun s => if s.found.contains e then s else { s with found := s.found.push e }
+  /-- The theorems that a method uses are its own business. The facts are the reader's. -/
+  onlyFacts (inside : StateRefT Support MetaM Unit) : StateRefT Support MetaM Unit := do
+    let (_, inside) ← inside.run {}
+    for e in inside.found do if e.isFVar then add e
+  look (e : Expr) : StateRefT Support MetaM Unit := do
+    match e with
+    | .mdata _ inner =>
+      if (methodOfProof? (← getEnv) e).isNone then visit inner else onlyFacts (visit inner)
+    | .proj _ _ e => visit e
+    | .fvar _ | .mvar _ => add e
+    | .const .. | .app .. =>
+      let original ← withoutSimpCopy e
+      if original != e then return ← visit original
+      let fn := e.getAppFn
+      let args := e.getAppArgs
+      if fn.constName?.any (isTacticInternal (← getEnv)) then return ← onlyFacts (args.forM visit)
+      if fn.isConst then add e else visit fn
+      for arg in args, isFound in ← foundByLean fn args do
+        if !isFound then visit arg
+    | .lam .. => lambdaTelescope e fun xs body => do visit body; close xs
+    | .letE n t v b _ =>
+      visit v
+      withLetDecl n t v fun x => do visit (b.instantiate1 x); close #[x]
+    | _ => return
+  /-- Outside a binder, its variable means nothing, so a theorem that is used with it stands alone. -/
+  close (xs : Array Expr) : StateRefT Support MetaM Unit := do
+    let found := (← get).found.filterMap fun e =>
+      if !e.hasAnyFVar (xs.contains <| .fvar ·) then some e
+      else if e.getAppFn.isConst then some e.getAppFn else none
+    modify fun s => { s with found }
 
 /-- How to name a theorem in the reason for `claim`: in English, by what it says about these
 objects, or in Lean. What it says is no reason if it is the claim itself. -/

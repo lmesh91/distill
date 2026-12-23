@@ -12,7 +12,7 @@ unsafe def main (args : List String) : IO UInt32 := do
   enableInitializersExecution
   match args with
   | [root, module, output] =>
-    let library ← importModules #[{ module := `DistillMathlib }] {} (loadExts := true)
+    let library := Library.of (← importModules #[{ module := `DistillMathlib }] {} (loadExts := true))
     -- Each import needs this again.
     enableInitializersExecution
     let name := module.toName
