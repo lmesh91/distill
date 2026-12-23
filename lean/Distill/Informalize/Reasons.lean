@@ -164,6 +164,17 @@ def unsupportedConsts : Array Name := #[
   ``of_eq_true, ``eq_true
 ]
 
+/-- Whether `match`, `casesOn` or the like, with these levels, makes an object and proves nothing: it is a part
+of what is said, such as `fun (a, b) => a < b`. -/
+private def makesObject (env : Environment) (c : Name) (levels : List Level) : Bool :=
+  let sort? := match Lean.Meta.Match.Extension.getMatcherInfo? env c with
+    | some info => info.uElimPos?.bind (levels[·]?)
+    | none =>
+      -- A recursor that can make objects has the level of what it makes before the ones of the type.
+      let own := (env.find? c.getPrefix).elim levels.length (·.levelParams.length)
+      if levels.length > own then levels.head? else none
+  sort?.any (!·.isZero)
+
 def isUnsupportedTerm (env : Environment) (e : Expr) : Bool :=
   let isUnsupported (c : Name) : Bool := !substitutions.contains c &&
     -- An induction or a case split, which needs its own words.
@@ -173,7 +184,7 @@ def isUnsupportedTerm (env : Environment) (e : Expr) : Bool :=
   -- `findExt?` looks once at a part that occurs often.
   (e.findExt? fun
     -- An `if` that is no proof is a part of what is shown.
-    | .const c us => if isUnsupported c && !([``ite, ``dite].contains c && us != [.zero]) && (methodOfProof? env (.const c [])).isNone then .found else .done
+    | .const c us => if isUnsupported c && !([``ite, ``dite].contains c && us != [.zero]) && !makesObject env c us && (methodOfProof? env (.const c [])).isNone then .found else .done
     | .forallE .. => .done
     | e => if (methodOfProof? env e).isSome then .done else .visit).isSome
 

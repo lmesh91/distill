@@ -9,17 +9,21 @@ explains the options. A method without `for` has to be named: it can prove more 
 take as routine.
 -/
 
-proof_method (cite_only) "linear arithmetic" := linarith | linarith [facts]
+-- Where a proof has several tactics in one step, only the theorem that it starts with tells which it was.
+proof_method (cite_only) (explains := Mathlib.Tactic.Linarith.lt_irrefl)
+  "linear arithmetic" := linarith | linarith [facts]
 proof_method (cite_only) "nonlinear arithmetic" := nlinarith | nlinarith [facts]
 -- `gcongr` and others call it for their side conditions, so the lemmas that it starts with count too.
 proof_method (cite_only) (explains := Mathlib.Meta.Positivity.abs_pos_of_ne_zero
     Mathlib.Meta.Positivity.pos_of_isNat Mathlib.Meta.Positivity.nonneg_of_isNat
-    Mathlib.Meta.Positivity.pos_of_isNNRat Mathlib.Meta.Positivity.nonneg_of_isNNRat)
+    Mathlib.Meta.Positivity.div_nonneg_of_nonneg_of_pos Mathlib.Meta.Positivity.pos_of_isNNRat Mathlib.Meta.Positivity.nonneg_of_isNNRat)
   "positivity" := positivity
 /-- Multiplying out and collecting terms, in whatever structure there is. `linear_combination` also says
 which multiples of the facts to add, and that is a detail of the calculation. -/
 proof_method (cite_only) (explains := Mathlib.Tactic.RingNF.ringNF
-    Mathlib.Tactic.LinearCombination.linearCombination)
+    Mathlib.Tactic.LinearCombination.linearCombination Mathlib.Tactic.LinearCombination.eq_of_eq
+    Mathlib.Tactic.LinearCombination.le_of_le Mathlib.Tactic.Ring.of_eq
+    Mathlib.Tactic.Module.NF.eq_of_eval_eq_eval)
   "algebra" := ring | noncomm_ring | abel | module | field
 proof_method (cite_only) "comparing coefficients" := match_scalars
 proof_method (cite_only) "clearing denominators" := field_simp
@@ -29,6 +33,8 @@ proof_method (cite_only) "the group axioms" := group
 proof_method (cite_only) (priority := 800) (explains := Fintype.complete) "checking every case" := decide
 /-- Both sides are built in the same way from parts that compare. -/
 proof_method (cite_only) "monotonicity" := gcongr
+/-- `fun x => sin (f x) * x ^ 2` is continuous, differentiable or measurable since its parts are. -/
+proof_method (cite_only) "the rules for composed functions" := fun_prop
 proof_method (cite_only) "logic" := tauto
 /-- Mathlib's general search. It has no better name, like `grind`. -/
 proof_method (cite_only) (priority := 90) "automation" := aesop

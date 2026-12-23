@@ -3090,9 +3090,10 @@ Let $x$ and $y$ be real numbers. Suppose that for every $ε > 0$, $x \le y + ε$
 
 - Suppose, for contradiction, that $x > y$.
 - Then $y < x$.
-- Therefore, $x \le y + \frac{x - y}{2}$ by linear arithmetic.
-  - Suppose, for contradiction, that $\frac{x - y}{2} \le 0$.
-  - Adding $y < x$ and $2$ times $\frac{x - y}{2} \le 0$ gives a contradiction.
+- Because $y < x$, and for every $ε > 0$, $x \le y + ε$, we have that $x \le y + \frac{x - y}{2}$.
+  - Since $y < x$, $\frac{x - y}{2} > 0$ by linear arithmetic.
+    - Suppose, for contradiction, that $\frac{x - y}{2} \le 0$.
+    - Adding $y < x$ and $2$ times $\frac{x - y}{2} \le 0$ gives a contradiction.
 - This contradicts the fact that $y < x$ by linear arithmetic.
   - Adding $y < x$ and $2$ times $x \le y + \frac{x - y}{2}$ gives a contradiction.
 

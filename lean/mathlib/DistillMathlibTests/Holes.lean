@@ -326,11 +326,7 @@ theorem combined (p : Prop) [Decidable p] (f : ℕ → ℕ) (h : ∀ n, f n = n)
   Suppose that a + b = 1.
   Then a • (x + y) + b • (x + y) = x + y.
 proof
-  We prove both parts.
-  First, we show that a + b = 1.
-    Since a + b = 1, a + b = 1 by simplification.
-  Next, we show that a + b = 1.
-    Since a + b = 1, a + b = 1 by simplification. -/
+  Since a + b = 1, a • (x + y) + b • (x + y) = x + y by algebra. -/
 #guard_msgs (info, drop warning) in
 explain (one_way) in
 theorem coefficients {V : Type} [AddCommGroup V] [Module ℝ V] (x y : V) (a b : ℝ) (h : a + b = 1) :

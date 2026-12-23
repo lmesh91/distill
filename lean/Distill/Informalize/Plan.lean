@@ -273,7 +273,7 @@ private def planRestated (declName : Name) (step : ExtractedStep) :
     let used : Array LocalDecl ← used.filterM fun (d : LocalDecl) => return after.lctx.contains d.fvarId && !d.isImplementationDetail && (← isProp d.type)
     was := was ++ (← used.mapM fun (d : LocalDecl) => do Formula.of (← instantiateMVars d.type))
     let facts : Move Formula Reason := .claim is was reason .plain (closes := false)
-    if old == new then return some #[facts]
+    if ← pure (old == new) <||> readsTheSame old new then return some #[facts]
     return some #[facts, .reduce (← formula new) {}]
 
 /-- `let x := a` and `set x := a with h` give a name to something. -/
@@ -695,7 +695,8 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
     let kids ← if isRewrite then pure #[] else planKids
     let some primary := claims.back? | return kids
     -- `have : P := by omega` is one step, not a step with another one inside.
-    if let #[{ action := .move (.claim _ facts reason@{ method? := some _, .. } _ true), trace, .. }] := kids then
+    -- In `k n (by omega)`, what `omega` proves is something else.
+    if let #[{ action := .move (.claim #[inner] facts reason@{ method? := some _, .. } _ true), trace, .. }] := kids then if inner.same primary then
       return #[{ mkStep (.move (.claim claims facts reason .plain (closes := false)))
         (concludes? := primary.expr) with trace }]
     -- A proof of several steps is announced. The steps give the reason.
@@ -834,6 +835,7 @@ private partial def pairBranchGoals
     Array PlannedStep × PendingBranches := Id.run do
   let mut out : Array PlannedStep := #[]
   let mut pending := initPending
+  let steps := blocksForCases initPending steps
   for ps in steps do
     let mut matched? : Option Branch := none
     -- A goal without a block of its own starts here, unless the step only names or reorders goals.
@@ -894,6 +896,31 @@ private partial def pairBranchGoals
     | _, _ => out := out.push { ps with children := kids }
   return (out, pending)
 where
+  /-- In `rcases h with h | h; · simp; exact k h`, the second case has no block, but a reader has to know that
+  the steps are in it. This puts them in a block. -/
+  blocksForCases (pending : PendingBranches) (steps : Array PlannedStep) : Array PlannedStep := Id.run do
+    let mut cases : Std.HashSet MVarId := pending.fold (init := {}) fun out g b => if isCase b then out.insert g else out
+    let mut out := #[]
+    let mut rest := steps.toList
+    while !rest.isEmpty do
+      let ps :: more := rest | break
+      rest := more
+      if let some step := ps.primaryStep? then
+        for (g, b) in step.goalsAfter.toArray.zip ps.branches do if isCase b then cases := cases.insert g
+        if let some g := step.goalsBefore.head? then
+          if cases.contains g && ps.sourceMode == .lean && !(ps.action matches .branch _) then
+            cases := cases.erase g
+            -- The goals that were there before are for the steps after this case.
+            let (inside, after) := more.span fun s =>
+              s.primaryStep?.all (·.goalsBefore.length ≥ step.goalsBefore.length)
+            rest := after
+            out := out.push { ps with
+              action := .branch (goalFormula? step.mctxBefore g), source := .written "", children := (ps :: inside).toArray
+              generatedChildren := #[], trace := #[], branches := #[], concludes? := none, isTrivialConclude := false }
+            continue
+      out := out.push ps
+    return out
+  isCase (b : Branch) : Bool := !b.gives.facts.isEmpty && b.induction?.isNone && !b.isOnly
   /-- What leads from the claim of a part to its goal. -/
   opening (b : Branch) : Array PlannedStep :=
     let step (m : Move Formula Reason) (source : StepSource) : PlannedStep :=

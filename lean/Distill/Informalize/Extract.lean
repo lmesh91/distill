@@ -46,7 +46,7 @@ structure ExtractedStep where
   children : Array ExtractedStep := #[]
   /-- `t <;> s`: the step `t`, and then `s` once for each goal that `t` leaves. -/
   parts : Array ExtractedStep := #[]
-  /-- The steps of each `by` in a term, one after the other. -/
+  /-- The steps of each `by` in a term, one after the other, if they are not in `children`. -/
   nested : Array ExtractedStep := #[]
   /-- Implicit automation steps recorded via `CustomInfo` inside this step's `InfoTree` subtree. -/
   generatedChildren : Array InteractiveStep := #[]
@@ -62,8 +62,9 @@ structure ExtractedStep where
 
 /-- The steps of the `by` in this step that proves `goal`. -/
 def ExtractedStep.stepsFor (step : ExtractedStep) (goal : MVarId) : Array ExtractedStep := Id.run do
-  let some start := step.nested.findIdx? (·.goalsBefore == [goal]) | return #[]
-  let rest := step.nested.extract start
+  let steps := if step.nested.isEmpty then step.children else step.nested
+  let some start := steps.findIdx? (·.goalsBefore == [goal]) | return #[]
+  let rest := steps.extract start
   let some last := rest.findIdx? (·.goalsAfter.isEmpty) | return #[]
   return rest.extract 0 (last + 1)
 
@@ -369,6 +370,64 @@ private partial def expandStepMVar (mctx : MetavarContext) (stopAt : Std.HashSet
     let n := da.fvars.size
     return mkAppRange ((value.abstract da.fvars).instantiateRev (args.extract 0 n)) n args.size args
 
+/-! ## Proofs under binders
+
+In `fun x => by simp`, the goal of `by` has a free variable for `x`. In the finished proof that is a bound
+variable, so the proof of the goal is found there by its shape. -/
+
+/-- A goal that tactics proved, with the kind of the tactic and the proof. -/
+private structure ProvedGoal where
+  goal : MVarId
+  kind : Name
+  proof : Expr
+
+/-- Whether `e` is `proof` with bound variables, of binders around `e`, in place of free variables. -/
+private partial def isUnderBinders (e proof : Expr) : Bool :=
+  ((go 0 e proof).run {}).isSome
+where
+  go (depth : Nat) (e proof : Expr) : StateT (Std.HashMap Nat FVarId) Option Unit := do
+    match e, proof with
+    | .mdata _ e, p | e, .mdata _ p => go depth e p
+    | .bvar i, .bvar j => guard (i == j)
+    | .bvar i, .fvar x =>
+      guard (i ≥ depth)
+      match (← get)[i - depth]? with
+      | some y => guard (x == y)
+      | none => modify (·.insert (i - depth) x)
+    | .app f a, .app g b => go depth f g; go depth a b
+    | .lam _ t b _, .lam _ t' b' _ | .forallE _ t b _, .forallE _ t' b' _ => go depth t t'; go (depth + 1) b b'
+    | .letE _ t v b _, .letE _ t' v' b' _ => go depth t t'; go depth v v'; go (depth + 1) b b'
+    | .proj s i a, .proj s' i' b => do guard (s == s' && i == i'); go depth a b
+    | e, p => guard (e == p)
+
+/-- The shape of an expression, which forgets which variable is where, and the expression itself with the
+`proved` parts marked. They are looked up by their shape. -/
+private partial def markUnderBinders (proved : Std.HashMap Expr (Array ProvedGoal)) (e : Expr) :
+    StateM (Std.HashMap Expr (Expr × Expr)) (Expr × Expr) := do
+  if let some known := (← get)[e]? then return known
+  let visit := markUnderBinders proved
+  let (shape, marked) ← match e with
+    | .bvar _ | .fvar _ => pure (.bvar 0, e)
+    | .mdata data b => do let (s, m) ← visit b; pure (s, .mdata data m)
+    | .app f a => do let ((s, m), (s', m')) := (← visit f, ← visit a); pure (.app s s', .app m m')
+    | .lam n t b i => do let ((s, _), (s', m')) := (← visit t, ← visit b); pure (.lam .anonymous s s' .default, .lam n t m' i)
+    | .forallE _ t b _ => do let ((s, _), (s', _)) := (← visit t, ← visit b); pure (.forallE .anonymous s s' .default, e)
+    | .letE n t v b nonDep => do
+      let ((s, _), (s', m'), (s'', m'')) := (← visit t, ← visit v, ← visit b)
+      pure (.letE .anonymous s s' s'' false, .letE n t m' m'' nonDep)
+    | .proj t i a => do let (s, m) ← visit a; pure (.proj t i s, .proj t i m)
+    | _ => pure (e, e)
+  let found := if isTacticProof e then #[] else
+    (proved[shape]?.getD #[]).filter (isUnderBinders e ·.proof)
+  let marked := match found with
+    | #[one] => markMethod one.kind marked one.goal
+    -- Nobody can tell which of them this is, only how it was proved.
+    | _ => match found[0]? with
+      | some one => if found.all (·.kind == one.kind) then markMethod one.kind marked else marked
+      | none => marked
+  modify (·.insert e (shape, marked))
+  return (shape, marked)
+
 /-- Expand a proof and mark every part that a tactic proved. `calc` puts the proofs of its steps in
 place itself, so those are found by what they are. -/
 private partial def expandProof (mctx : MetavarContext) (stopAt : Std.HashSet MVarId)
@@ -379,8 +438,17 @@ private partial def expandProof (mctx : MetavarContext) (stopAt : Std.HashSet MV
     let some value := mctx.eAssignment.find? goal | continue
     let value := (instantiateMVarsCore mctx value).1
     if value.isApp && !value.hasExprMVar then byTactic := byTactic.insert value (kind, goal)
-  if byTactic.isEmpty then return e
-  return mark byTactic e
+  let e := if byTactic.isEmpty then e else mark byTactic e
+  let mut proved : Std.HashMap Expr (Array ProvedGoal) := {}
+  for (goal, kind) in tactics do
+    let some value := mctx.eAssignment.find? goal | continue
+    let proof := (instantiateMVarsCore mctx value).1
+    if !(proof.isApp || proof.isLambda) || proof.hasExprMVar || !proof.hasFVar then continue
+    if (e.find? (goalOfProof? · == some goal)).isSome then continue
+    let ((shape, _), _) := (markUnderBinders {} proof).run {}
+    proved := proved.insert shape ((proved[shape]?.getD #[]).push { goal, kind, proof })
+  if proved.isEmpty then return e
+  return ((markUnderBinders proved e).run {}).1.2
 where
   /-- What several tactics proved has more parts by tactics inside. -/
   mark (byTactic : Std.HashMap Expr (Name × MVarId)) (e : Expr) : Expr := e.replace fun e =>

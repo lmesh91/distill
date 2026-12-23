@@ -2,7 +2,7 @@
 """Surveys how much of Mathlib Distill explains. From lean/mathlib/:
 
     lake build survey
-    python3 survey.py run [-j 2] [--redo] [Data/Set Order ...]
+    python3 survey.py run [-j 2] [--redo] [--limit 500] [Data/Set Order ...]
     python3 survey.py report            # writes docs/mathlib/coverage.md
 
 Every file runs in a process of its own (DistillMathlib/Survey.lean), so a crash, a panic or a loop
@@ -81,13 +81,14 @@ def survey(module, env):
     return module, failure, panics
 
 
-def run(areas, jobs, redo):
+def run(areas, jobs, redo, limit=None):
     RESULTS.mkdir(parents=True, exist_ok=True)
     path = subprocess.run(["lake", "env", "printenv", "LEAN_PATH"], cwd=HERE, capture_output=True, text=True, check=True)
     env = os.environ | {"LEAN_PATH": path.stdout.strip()}
     todo = [m for a in areas for m in modules(a) if redo or not (RESULTS / f"{m}.json").exists()]
     # In no order, so that a part of the survey says something about all of it. It is the same every time.
     random.Random(0).shuffle(todo)
+    todo = todo[:limit]
     with ThreadPoolExecutor(jobs) as pool:
         for i, (module, failure, panics) in enumerate(pool.map(lambda m: survey(m, env), todo), 1):
             if failure or panics or i % 100 == 0:
@@ -199,13 +200,15 @@ def report(areas):
     print("\n".join(out[10:80]))
 
 
-parser = argparse.ArgumentParser()
-parser.add_argument("action", choices=["run", "report"])
-parser.add_argument("areas", nargs="*", default=AREAS)
-parser.add_argument("-j", "--jobs", type=int, default=2)
-parser.add_argument("--redo", action="store_true", help="survey files again that already have a result")
-args = parser.parse_args()
-if args.action == "run":
-    run(args.areas, args.jobs, args.redo)
-else:
-    report(args.areas)
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("action", choices=["run", "report"])
+    parser.add_argument("areas", nargs="*", default=AREAS)
+    parser.add_argument("-j", "--jobs", type=int, default=2)
+    parser.add_argument("--redo", action="store_true", help="survey files again that already have a result")
+    parser.add_argument("--limit", type=int, help="stop after so many files")
+    args = parser.parse_args()
+    if args.action == "run":
+        run(args.areas, args.jobs, args.redo, args.limit)
+    else:
+        report(args.areas)
