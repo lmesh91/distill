@@ -30,7 +30,14 @@ import {
 	type DeclBlock,
 	type ProjectedView
 } from '../document/types.ts';
-import { codeDefinition, writtenTitle } from '../document/serialize.ts';
+import {
+	codeDefinition,
+	frameEnglish,
+	headerKeywords,
+	writtenTitle,
+	type EnglishLine
+} from '../document/serialize.ts';
+import { placeholdersIn } from './templates.ts';
 
 /**
  * Obsidian-style Live Preview extension for Distill's English Document editor:
@@ -191,7 +198,10 @@ class TheoremHeaderWidget extends WidgetType {
 			: 'cm-distill-callout-badge';
 		badge.textContent = label;
 		const titleEl = document.createElement('strong');
-		titleEl.textContent = this.title;
+		// A title that is still to be filled in is shown without its brackets.
+		const isToFill = placeholdersIn(this.title).some((p) => p.to - p.from === this.title.length);
+		titleEl.textContent = isToFill ? this.title.slice(1, -1) : this.title;
+		if (isToFill) titleEl.className = 'cm-distill-placeholder';
 		wrap.append(badge, titleEl);
 		if (this.body) {
 			const b = document.createElement('span');
@@ -404,10 +414,12 @@ function addInlineMath(
 	richText?: TextPart[]
 ) {
 	const decos: Array<{ from: number; to: number; deco: Decoration }> = [];
+	const placeholders = placeholdersIn(line.text);
 	for (const span of getMathSpansForLine(line.number, line.text, hybridLine1Based, richText)) {
 		const from = line.from + span.from;
 		const to = line.from + span.to;
-		if (from >= minFrom && !cursorInRange(view, from, to)) {
+		const isToFill = placeholders.some((p) => p.from < span.to && span.from < p.to);
+		if (from >= minFrom && !isToFill && !cursorInRange(view, from, to)) {
 			decos.push({
 				from,
 				to,
@@ -544,10 +556,15 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 						})
 					);
 				} else {
+					// The badge stands for `distill theorem`, also while the title is edited.
+					const keywords = headerKeywords(text).length;
+					const badge = new RoleBadgeWidget(role.role);
 					builder.add(
 						line.from,
-						line.from,
-						Decoration.widget({ widget: new RoleBadgeWidget(role.role), side: -1 })
+						line.from + keywords,
+						keywords
+							? Decoration.replace({ widget: badge })
+							: Decoration.widget({ widget: badge, side: -1 })
 					);
 				}
 				break;
@@ -777,6 +794,27 @@ export function buildPreviewMeta(
 		}
 	}
 
+	const unread = frameEnglish(
+		lines.map((line, vl) => (proj.owners[vl]?.kind === 'prelude' ? line : '--'))
+	);
+	const roleOfUnread = (line: EnglishLine | null): LineRole => {
+		if (!line) return { kind: 'preamble' };
+		if (line.part === 'proof') return { kind: 'proof_divider' };
+		if (line.part === 'step') return { kind: 'step_english' };
+		const { role, start } = line;
+		const header = lines.filter((_, vl) => unread[vl]?.start === start);
+		const { isDef } = roleLabel(role);
+		const code = isDef ? codeDefinition(header) : null;
+		return line.part === 'header'
+			? {
+					kind: 'callout_header',
+					title: writtenTitle(header),
+					role,
+					defBody: code?.binders || undefined
+				}
+			: { kind: 'callout_body', isDef, isCode: code !== null };
+	};
+
 	for (let vl = 0; vl < proj.owners.length; vl++) {
 		const owner = proj.owners[vl];
 		const text = lines[vl] ?? '';
@@ -785,7 +823,7 @@ export function buildPreviewMeta(
 			continue;
 		}
 		if (owner.kind === 'prelude') {
-			lineRoles.set(vl, { kind: 'preamble' });
+			lineRoles.set(vl, roleOfUnread(unread[vl]));
 			continue;
 		}
 		const block = doc.blocks[owner.blockIdx];
@@ -952,13 +990,21 @@ const livePreviewPlugin = ViewPlugin.fromClass(
 	}
 );
 
-const livePreviewTheme = EditorView.theme({});
+/** The keywords of a header are deleted and passed as one, since the reader sees a badge for them. */
+const headerIsOnePiece = EditorView.atomicRanges.of((view) => {
+	const line = view.state.doc.lineAt(view.state.selection.main.head);
+	const role = view.state.field(previewMetaField).lineRoles?.get(line.number - 1);
+	const length = role?.kind === 'callout_header' ? headerKeywords(line.text).length : 0;
+	return length
+		? Decoration.set(Decoration.mark({}).range(line.from, line.from + length))
+		: Decoration.none;
+});
 
 export const livePreviewCompartment = new Compartment();
 
 /** CodeMirror 6 extension rendering inline KaTeX/math live-preview widgets while keeping raw source editable. */
 export function livePreviewExtension(enabled = true): Extension {
 	return enabled
-		? [previewMetaField, highlightLinesField, livePreviewPlugin, livePreviewTheme]
+		? [previewMetaField, highlightLinesField, livePreviewPlugin, headerIsOnePiece]
 		: [previewMetaField, highlightLinesField];
 }

@@ -429,6 +429,10 @@ def run_insert_menu(page):
     page.keyboard.press("Tab")
     page.keyboard.press("ArrowDown")
     page.keyboard.press("Enter")
+    wait_answer(page)
+    assert page.locator(".cm-distill-placeholder").all_inner_texts() == ["title", "statement", "proof"]
+    shown = page.locator(".english-editor .cm-content").inner_text()
+    assert "distill" not in shown.split("English", 1)[1], f"the template is shown as code:\n{shown}"
     texts = ["subsets of themselves", "Let A be a set.\nThen A ⊆ A.", "Let x be an element of A."]
     for n, text in enumerate(texts):
         if n > 0:

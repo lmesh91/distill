@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EditorState } from '@codemirror/state';
-import { insertionAt, nextPlaceholder, TEMPLATES } from './insertMenu.ts';
+import { insertionAt } from './insertMenu.ts';
+import { placeholdersIn, TEMPLATES } from './templates.ts';
 import { previewMetaField, setPreviewMetaEffect, type LineRole } from './livePreview.ts';
 
 const stateAt = (doc: string, line: number, role?: LineRole) => {
@@ -37,14 +38,12 @@ test('Templates are offered on empty lines outside of proofs, and for their own 
 });
 
 test('Every template has a placeholder to start with', () => {
-	for (const { text } of TEMPLATES) assert.ok(nextPlaceholder(text), text);
+	for (const { text } of TEMPLATES) assert.ok(placeholdersIn(text).length > 0, text);
 });
 
 test('Placeholders are found one after the other, and formulas are not placeholders', () => {
 	const { text } = TEMPLATES.find((t) => t.words.includes('definition'))!;
-	const found: string[] = [];
-	for (let at = nextPlaceholder(text); at; at = nextPlaceholder(text, at.to))
-		found.push(text.slice(at.from, at.to));
+	const found = placeholdersIn(text).map((p) => text.slice(p.from, p.to));
 	assert.deepEqual(found, ['<title>', '<objects>', '<new property>', '<meaning>']);
-	assert.equal(nextPlaceholder('  Suppose that a <b and c> d.'), null);
+	assert.deepEqual(placeholdersIn('  Suppose that a <b and c> d.'), []);
 });

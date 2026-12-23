@@ -1242,3 +1242,36 @@ test('A definition is shown and edited in English like a theorem statement', () 
 		'only the definition that was edited becomes English'
 	);
 });
+
+test('Declarations that Lean cannot read yet are still shown as cards', () => {
+	const lines = [
+		'open Distill',
+		'',
+		'distill def <title>',
+		'  Let <objects>.',
+		'',
+		'distill lemma <title>',
+		'  <statement>',
+		'proof',
+		'  <proof>',
+		'distill phrase "{a} divides {b}" (a b : Nat) := a ∣ b',
+		'  not a part of anything'
+	];
+	const doc = createUnstructuredDocument(lines.join('\n'));
+	const view = projectView(doc, 'english');
+	const roles = buildPreviewMeta(doc, view).lineRoles!;
+	const at = (text: string, from = 0) => roles.get(view.lines.indexOf(text, from));
+	assert.deepEqual(at('distill def <title>'), {
+		kind: 'callout_header',
+		title: '<title>',
+		role: 'definition',
+		defBody: undefined
+	});
+	assert.deepEqual(at('  Let <objects>.'), { kind: 'callout_body', isDef: true, isCode: false });
+	assert.equal(at('  <statement>')?.kind, 'callout_body');
+	assert.equal(at('proof')?.kind, 'proof_divider');
+	assert.equal(at('  <proof>')?.kind, 'step_english');
+	assert.equal(at(lines[9])?.kind, 'preamble');
+	assert.equal(at(lines[10])?.kind, 'preamble');
+	assert.equal(at('open Distill')?.kind, 'preamble');
+});

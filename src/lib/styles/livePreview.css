@@ -338,3 +338,13 @@
 	font-size: 0.96em;
 	line-height: 1.65;
 }
+
+.english-editor .cm-editor .cm-distill-placeholder {
+	padding: 0 4px;
+	border: 1px dashed var(--color-text-muted);
+	border-radius: 4px;
+	color: var(--color-text-muted);
+	font-family: var(--font-reading);
+	font-style: italic;
+	font-weight: 400;
+}

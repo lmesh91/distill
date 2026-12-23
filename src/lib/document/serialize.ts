@@ -155,6 +155,48 @@ export function writtenTitle(header: string[]): string {
 	return title.slice(0, title.length - binders.length).trim();
 }
 
+/** `distill def ` in `distill def upper bound`. */
+export const headerKeywords = (line: string): string => /^distill \S+ ?/.exec(line)?.[0] ?? '';
+
+/** What a line of an English declaration is. */
+export interface EnglishLine {
+	part: 'header' | 'statement' | 'proof' | 'step';
+	role: string;
+	/** Where its header is. */
+	start: number;
+}
+
+const ENGLISH_ROLES: Record<string, string> = {
+	theorem: 'theorem',
+	lemma: 'lemma',
+	example: 'example',
+	def: 'definition',
+	phrase: 'definition',
+	inductive: 'inductive',
+	structure: 'structure'
+};
+
+/** The parts of the English declarations in `lines`, for as long as Lean cannot read them. */
+export function frameEnglish(lines: string[]): (EnglishLine | null)[] {
+	let open: EnglishLine | null = null;
+	return lines.map((line, start) => {
+		const [distill, keyword, ...rest] = line.trimEnd().split(/\s+/);
+		if (!line.trim()) return null;
+		if (distill === 'distill') {
+			// `distill phrase "…" := …` is a command, and has no sentences.
+			const role = keyword === 'phrase' && rest.length ? undefined : ENGLISH_ROLES[keyword];
+			open = role ? { part: 'statement', role, start } : null;
+			return open && { ...open, part: 'header' };
+		}
+		if (open && line.trim() === 'proof') {
+			open = { ...open, part: 'step' };
+			return { ...open, part: 'proof' };
+		}
+		if (leadingWhitespace(line).length === 0) open = null;
+		return open;
+	});
+}
+
 function isLeanCommandLine(line: string): boolean {
 	const t = line.trim();
 	if (

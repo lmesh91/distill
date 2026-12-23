@@ -13,59 +13,18 @@ import {
 	StateField,
 	type Extension
 } from '@codemirror/state';
-import { EditorView, keymap, showTooltip, type Tooltip } from '@codemirror/view';
+import {
+	Decoration,
+	EditorView,
+	keymap,
+	showTooltip,
+	ViewPlugin,
+	type DecorationSet,
+	type Tooltip,
+	type ViewUpdate
+} from '@codemirror/view';
 import { previewMetaField } from './livePreview.ts';
-
-interface Template {
-	/** Typing one of these offers the template. The first one is its name. */
-	words: string[];
-	label: string;
-	text: string;
-}
-
-const DEFINED = 'distill def <title>\n  Let <objects>.\n';
-const PROVED = '\n  <statement>\nproof\n  <proof>';
-
-export const TEMPLATES: Template[] = [
-	{ words: ['theorem'], label: 'Theorem', text: `distill theorem <title>${PROVED}` },
-	{ words: ['lemma'], label: 'Lemma', text: `distill lemma <title>${PROVED}` },
-	{
-		words: ['definition', 'def'],
-		label: 'Definition of a property',
-		text: `${DEFINED}  We say that <new property> if <meaning>.`
-	},
-	{
-		words: ['noun'],
-		label: 'Definition of a kind of object',
-		text: `${DEFINED}  A <new kind> is a <known kind> <name> such that <meaning>.`
-	},
-	{
-		words: ['operation'],
-		label: 'Definition of an object',
-		text: `${DEFINED}  We define the <new object> to be <value>.`
-	},
-	{
-		words: ['function'],
-		label: 'Definition of a function',
-		text: 'distill def <title>\n  We define a function <name> from <domain> to <codomain> by <equations>.'
-	},
-	{
-		words: ['phrase'],
-		label: 'New words for a property',
-		text: 'distill phrase\n  Let <objects>.\n  We say that <new property> if <meaning>.'
-	},
-	{ words: ['example'], label: 'Example', text: `distill example${PROVED}` }
-];
-
-const PLACEHOLDERS = [...new Set(TEMPLATES.flatMap((t) => t.text.match(/<[^<>]+>/g) ?? []))];
-
-/** The first placeholder in `text` from `start` on. */
-export function nextPlaceholder(text: string, start = 0): { from: number; to: number } | null {
-	const found = PLACEHOLDERS.map((p) => ({ from: text.indexOf(p, start), length: p.length }))
-		.filter((p) => p.from >= 0)
-		.sort((a, b) => a.from - b.from)[0];
-	return found ? { from: found.from, to: found.from + found.length } : null;
-}
+import { placeholdersIn, TEMPLATES, type Template } from './templates.ts';
 
 interface MenuState {
 	focused: boolean;
@@ -107,7 +66,7 @@ function insert(view: EditorView, template: Template): boolean {
 	if (!place) return false;
 	const { doc } = view.state;
 	const below = doc.lineAt(place.to).number < doc.lines ? doc.lineAt(place.to + 1).text : '';
-	const first = nextPlaceholder(template.text)!;
+	const [first] = placeholdersIn(template.text);
 	view.dispatch({
 		changes: {
 			from: place.from,
@@ -123,7 +82,7 @@ function insert(view: EditorView, template: Template): boolean {
 
 function goToNextPlaceholder(view: EditorView): boolean {
 	const { state } = view;
-	const next = nextPlaceholder(state.doc.toString(), state.selection.main.to);
+	const next = placeholdersIn(state.doc.toString()).find((p) => p.from >= state.selection.main.to);
 	if (!next) return false;
 	view.dispatch({ selection: { anchor: next.from, head: next.to }, scrollIntoView: true });
 	return true;
@@ -212,8 +171,33 @@ function menuTooltip(state: EditorState): Tooltip | null {
 	};
 }
 
+/** A placeholder looks like something to fill in. Its brackets are only in the text. */
+function placeholderDecorations(view: EditorView): DecorationSet {
+	return Decoration.set(
+		placeholdersIn(view.state.doc.toString()).flatMap(({ from, to }) => [
+			Decoration.replace({}).range(from, from + 1),
+			Decoration.mark({ class: 'cm-distill-placeholder' }).range(from + 1, to - 1),
+			Decoration.replace({}).range(to - 1, to)
+		])
+	);
+}
+
+const placeholders = ViewPlugin.fromClass(
+	class {
+		decorations: DecorationSet;
+		constructor(view: EditorView) {
+			this.decorations = placeholderDecorations(view);
+		}
+		update(update: ViewUpdate) {
+			if (update.docChanged) this.decorations = placeholderDecorations(update.view);
+		}
+	},
+	{ decorations: (v) => v.decorations }
+);
+
 export const insertMenu: Extension = [
 	menuField,
+	placeholders,
 	EditorView.focusChangeEffect.of((_, focused) => setMenu.of({ focused, open: false })),
 	showTooltip.compute(['doc', 'selection', previewMetaField, menuField], menuTooltip),
 	EditorView.contentAttributes.compute([menuField], (state): Record<string, string> => {
