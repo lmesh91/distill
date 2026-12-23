@@ -16,12 +16,12 @@ open Lean Meta
 
 /-- Limit how long `act` may take, to about a tenth of what Lean allows a declaration. Most formulas
 need a thousandth of this. -/
-def withPrintingLimit (act : MetaM α) : MetaM α :=
-  withCurrHeartbeats <| withTheReader Core.Context (fun c => { c with maxHeartbeats := 20000 * 1000 }) act
+def withPrintingLimit (act : MetaM α) (heartbeats := 20000) : MetaM α :=
+  withCurrHeartbeats <| withTheReader Core.Context (fun c => { c with maxHeartbeats := heartbeats * 1000 }) act
 
 /-- Do `act`, or give `otherwise` if it fails or takes too long. -/
-def withinLimit (otherwise : α) (act : MetaM α) : MetaM α :=
-  tryCatchRuntimeEx (withPrintingLimit act) fun _ => return otherwise
+def withinLimit (otherwise : α) (act : MetaM α) (heartbeats := 20000) : MetaM α :=
+  tryCatchRuntimeEx (withPrintingLimit act heartbeats) fun _ => return otherwise
 
 /-- Whether a variable has a name that Lean made up, which must not be shown. -/
 def hasMadeUpName (d : LocalDecl) : Bool :=
@@ -96,10 +96,11 @@ private def partOfPair? (env : Environment) (e : Expr) : Option Expr := do
 def readsAs (source : String) (e : Expr) (type? : Option Expr := some (mkSort .zero)) : MetaM Bool := withoutModifyingState do
   let .ok stx := Parser.runParserCategory (← getEnv) `term source | return false
   -- If it takes Lean too long to say, it has not said so.
-  withinLimit false do
+  withinLimit false (heartbeats := 2000) do
     let read ← Elab.Term.TermElabM.run' <| Elab.Term.withoutErrToSorry do
       instantiateMVars (← Elab.Term.elabTermAndSynthesize stx type?)
-    return !read.hasMVar && (← isDefEq read e)
+    -- Two ways to the same instance are the same, but nobody reads a definition as what it unfolds to.
+    return !read.hasMVar && (← withReducibleAndInstances (isDefEq read e))
 
 /-- Pretty-print an `Expr` without universe, explicit-arg, or hygienic `✝` noise. -/
 def ppExprClean (e : Expr) : MetaM String := do
@@ -142,6 +143,11 @@ def ppClaim (e : Expr) : MetaM String := do
     if type.isSort || (← isClass? type).isSome then return false
     return !(type?.any (·.isConst)) || some type == type?
   if isAboutObject then return plain
+  -- To find out takes much longer than to print, so remember it, apart from how the formula alone is printed.
+  let mark := KVMap.empty.insert `distill.claim (.ofBool ((← getOptions).getBool `pp.piBinderTypes true))
+  let addTypes := addTypes plain
+  if e.hasExprMVar then addTypes else cached (·.formulas) (formulaKey (← getLCtx) (.mdata mark e)) addTypes
+where addTypes (plain : String) : MetaM String := do
   let withTypes (left : Bool) : MetaM String :=
     withOptions (·.setBool `pp.funBinderTypes true) do
       let leftSide := SubExpr.Pos.root.pushAppFn.pushAppArg

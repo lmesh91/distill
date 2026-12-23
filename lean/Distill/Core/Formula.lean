@@ -94,7 +94,10 @@ def Formula.comparedVariable? (f : Formula) : MetaM (Option Phrase) := f.printin
   if e.appArg!.isFVar then return some (← formulaPhrase e.appArg!) else return none
 
 /-- How the formula reads as Distill source. Empty if Lean cannot print it. -/
-def Formula.print (f : Formula) : MetaM String := return (← f.phrase).source
+def Formula.print (f : Formula) : MetaM String := do
+  if f.inWords then return (← f.phrase).source
+  -- A proof can be long, and typesetting it takes much longer than printing it.
+  f.printing do if ← isProp f.expr then ppClaim f.expr else ppExprClean f.expr
 
 /-- The symbol between the two sides of a formula such as `a = b`. -/
 def Formula.symbol? (f : Formula) : MetaM (Option String) := f.printing do

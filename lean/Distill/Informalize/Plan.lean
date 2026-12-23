@@ -136,7 +136,7 @@ private def justify (declName : Name) (step : ExtractedStep) : IO (Option (Move 
 
 /-- A step that leaves one goal, if it shows the goal in part, argues by contradiction, or changes
 nothing that a reader sees. -/
-private def planOneGoal (declName : Name) (step : ExtractedStep) :
+private def planOneGoal (step : ExtractedStep) :
     IO (Option (Array (Move Formula Reason))) := do
   let [goal] := step.newGoals | return none
   let some proof := step.assignedExpr? | return none
@@ -361,7 +361,7 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
   if !(distillStepRenderAttr.getValues env (Name.mkSimple word)).isEmpty then return ← mkOpaque
   if (methodExplaining? env step.stxKind).isNone then
     if let some (moves, branches) ← planCases declName step then return asSteps moves branches
-    if let some moves ← planOneGoal declName step then return asSteps moves
+    if let some moves ← planOneGoal step then return asSteps moves
     -- `use x` and `refine ⟨h, ?_⟩` show the goal in part.
     if step.newGoals.length == 1 && step.assignedExpr?.any (startsWithConstructor env) then
       if let some steps ← asHoles then return steps
