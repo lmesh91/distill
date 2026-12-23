@@ -68,6 +68,42 @@ example (α : Type) (A B : Set α) (h : A ⊆ B) (k : B ⊆ A) : A = B := by
   By extensionality, it suffices to show that A ⊆ B and B ⊆ A.
   Therefore, A ⊆ B and B ⊆ A.
 
+/-! ## Theorems among the facts -/
+
+axiom Good : Nat → Prop
+axiom Fine : Nat → Prop
+axiom good_iff (n m : Nat) : Good (n + m) ↔ Fine n ∧ Fine m
+
+#guard_msgs in
+example (x y : Nat) (h : Good (x + y)) : Fine x := by
+  Since Good (x + y) ↔ Fine x ∧ Fine y and Good (x + y), Fine x.
+
+#guard_msgs in
+example (x y : Nat) (h : Fine x) (k : Fine y) : Good (x + y) := by
+  Since Good (x + y) ↔ Fine x ∧ Fine y and Fine x and Fine y, Good (x + y).
+
+#guard_msgs in
+example (n m : Nat) (h : n < m) : n + 1 ≤ m := by
+  Since n + 1 ≤ m ↔ n < m and n < m, n + 1 ≤ m.
+
+/-- warning: cited fact 'n = n' was not used to justify 'n < m' -/
+#guard_msgs in
+example (n m : Nat) (h : n < m) : n < m := by
+  Since n = n and n < m, n < m.
+
+/-! ## Contradictions -/
+
+#guard_msgs in
+example (n : Nat) (h : n < 3) (k : 3 < n) : False := by
+  This is a contradiction by arithmetic.
+
+#guard_msgs in
+example (n : Nat) (h : n < 3) (k : 3 < n) : False := by
+  This contradicts the fact that n < 3 by arithmetic.
+
+example (n : Nat) (h : n < 3) (k : 3 < n) : False := by
+  Since n < 3 and 3 < n, we have a contradiction by arithmetic.
+
 /-! ## Names -/
 
 distill theorem same'

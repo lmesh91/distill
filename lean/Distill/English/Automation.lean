@@ -1113,6 +1113,46 @@ private def recordUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedR
     | _, _ => try formatCleanProofTerm just.pf catch _ => pure "assumption"
   recordDetail kind facts claimType reason? derivation stateBefore (needsReason := just.method?.isSome)
 
+/-- What facts such as `P ↔ Q` add to the others: `Q` if `P` is one of them, and `Q → P`. -/
+private partial def throughEquivalences (facts : Array Expr) : MetaM (Array Expr) := do
+  let mut found := #[]
+  let mut ways := #[]
+  for h in facts do
+    let some (p, q) := (← instantiateMVars (← inferType h)).iff? | continue
+    for (way, needed) in [(← mkAppM ``Iff.mp #[h], p), (← mkAppM ``Iff.mpr #[h], q)] do
+      ways := ways.push way
+      if let some pf ← known? needed then found := found.push (mkApp way pf)
+  return found ++ ways
+where
+  /-- `needed` as one of the facts, or as "P and Q" from two of them. -/
+  known? (needed : Expr) : MetaM (Option Expr) := do
+    for fact in facts do
+      if ← withReducible (isDefEq (← inferType fact) needed) then return some fact
+    let some (p, q) := needed.and? | return none
+    let some hp ← known? p | return none
+    let some hq ← known? q | return none
+    return some (← mkAppM ``And.intro #[hp, hq])
+
+/-- The theorem that says `prop`, applied to the objects in it: "x ∈ A ∪ B ↔ x ∈ A ∨ x ∈ B" is
+`Set.mem_union x A B`. Nothing is left to show, so `prop` is an instance of what the theorem says. -/
+def statedInLibrary? (prop : Expr) : MetaM (Option Expr) := do
+  let saved ← saveState
+  try
+    let goal ← mkFreshExprSyntheticOpaqueMVar prop
+    -- `a = a` is not worth a theorem.
+    if ← withReducible <| (observing? goal.mvarId!.refl) <&> (·.isSome) then
+      saved.restore
+      return none
+    let whole (goals : List MVarId) : MetaM (List MVarId) := do
+      unless goals.isEmpty do throwError "the theorem says something else"
+      return []
+    if (← LibrarySearch.librarySearch goal.mvarId! whole (includeStar := false)).isNone then
+      let pf ← instantiateMVars goal
+      if !pf.hasExprMVar && !pf.hasSorry then return some pf
+  catch _ => pure ()
+  saved.restore
+  return none
+
 /-- Synthesize a proof of `claimType` from `facts` and `reason`, enforcing `must_use` warnings,
 admitted-dependency tracking, validated detail recording, and derived Lean recording. -/
 def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason : ResolvedReason) :
@@ -1152,7 +1192,11 @@ def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason 
       justifyGoal freshExprs reason (← clearUncited curGoal freshIds)
     catch _ =>
       restoreState saved
-      justifyGoal freshExprs reason curGoal
+      try justifyGoal freshExprs reason curGoal catch e =>
+        let more ← curGoal.withContext (throughEquivalences freshExprs)
+        if more.isEmpty then throw e
+        restoreState saved
+        justifyGoal (more ++ freshExprs) reason curGoal
   let usedInner := exprFVarIds just.pf
   for i in [:facts.size] do
     let f := facts[i]!
@@ -1163,7 +1207,9 @@ def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason 
       -- Facts that were only introduced for this proof are not in context here.
       let some d := (← getLCtx).find? fv | return false
       return ((← Formula.of d.type).conjuncts).contains (← instantiateMVars f.prop)
-    if !usedInner.contains fid && !usedOrig && !usedInConjunction then
+    let isUsed := usedInner.contains fid || usedOrig || usedInConjunction
+    -- What a library says is no claim of the writer, and Lean may know it in another way.
+    if !isUsed && !(f.fvarIds.isEmpty && !f.pf.isFVar && (← statedInLibrary? f.prop).isSome) then
       Elab.pushInfoLeaf (.ofCustomInfo { stx := f.stx, value := Dynamic.mk CitationWarning.mk })
       let factPp ← ppExpr f.prop
       let claimPp ← ppExpr claimType
@@ -1224,6 +1270,9 @@ def resolveCitedFact (stx : Syntax) : TacticM ResolvedFact := withMainContext do
       return { stx, prop, pf := pf, fvarIds := #[] }
     restoreState s
   catch _ => restoreState s
+  if let some pf ← statedInLibrary? prop then
+    recordAdmittedDependency pf
+    return { stx, prop, pf, fvarIds := #[] }
   throwErrorAt stx "cited fact '{← ppExpr prop}' is not established in the current proof context"
 
 end Distill.English

@@ -128,15 +128,6 @@ private def nameObjects (ref : Syntax) (e : Existence) (claim? : Option Expr)
   needed.record s!"obtain {u.pattern} : {← ppExprOneLine claim}" evidence
   recordUnsaid before e.facts
 
-/-- The reason and the sources that a sentence gives, and the clauses in its remarks. -/
-private def readReason (sources : Array Syntax) (said : SaidReason) (prefixReason : ResolvedReason) :
-    TacticM (Array ResolvedFact × ResolvedReason × Array Syntax) := withMainContext do
-  let given ← match said.given? with
-    | some given => resolveReasonOpt (mkNullNode #[given])
-    | none => pure prefixReason
-  let (reason, extra, followUps) ← inspectParens said.notes given
-  return (← ((← chooseFacts sources) ++ extra).mapM resolveCitedFact, reason, followUps)
-
 private def obtain : AskingElab := fun ref move prefixReason steps => do
   let .obtain objects facts sources said := move | throwUnsupportedSyntax
   let e ← Existence.of objects facts

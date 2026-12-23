@@ -106,12 +106,12 @@ scoped wording Move.suppose
 scoped wording Move.contradiction
   "((This|Which) is (a contradiction|absurd|impossible)|(A contradiction|Contradiction|Contradicting)
     |We ~ (have|get|obtain) a contradiction|We have (reached|obtained|derived|found) a contradiction)
-   [[,] (with|to|since|because|as)] [{facts}] {notes}"
+   [[,] (with|to|since|because|as)] [{facts}] [{reason}] {notes}"
 scoped wording Move.contradiction
   "((This|It|Which) contradicts|Contradicting) [the fact that|(the|our) (assumption|hypothesis) that|that]
-   {facts} {notes}"
+   {facts} [{reason}] {notes}"
 scoped wording (priority := high) Move.contradiction
-  "(Since|Because|As) {facts}, (we ~ (have|get|obtain|reach)|this is) a contradiction {notes}"
+  "(Since|Because|As) {facts}, (we ~ (have|get|obtain|reach)|this is) a contradiction [{reason}] {notes}"
 scoped wording (priority := high) Move.contrapose
   "(We ~ [(will|shall)] ~ (prove|show|establish|use)|It suffices to (prove|show|establish)) the contrapositive
    [(: |,) [that]] [{goal}]"
