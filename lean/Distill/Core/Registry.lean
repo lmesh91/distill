@@ -678,6 +678,9 @@ private def operatorOf : Std.HashMap String (String × Nat) := .ofList [
 /-- The last part of a name says enough: `length`, not `List.length`. -/
 private def nameToLatex (c : Name) : String :=
   match c with
+  | ``Nat => "\\mathbb{N}"
+  | ``Int => "\\mathbb{Z}"
+  | ``Rat => "\\mathbb{Q}"
   | .str _ s => escapeLatexIdent s
   | _ => escapeLatexIdent (toString c)
 
@@ -719,8 +722,8 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
         if entry.fixity == "constant" || (!entry.isTemplate && !entry.latex.isEmpty) then
           return entry.latex
       let short := c.eraseMacroScopes
-      if short == `False then return "\\bot"
-      if short == `True then return "\\top"
+      if short == `False then return "\\text{False}"
+      if short == `True then return "\\text{True}"
       return nameToLatex short
     | .forallE n ty body _ =>
       let isP ← try isProp ty catch _ => pure false
@@ -808,6 +811,12 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
         -- Check notation registry (custom templates, Sets.lean, user defs, typeclass heads)
         if let some entry ← findNotation? e then
           let exArgs ← try explicitArgsOf fn args catch _ => pure args
+          -- `(g ∘ f) a`: the operator only has the first two.
+          let arity := if entry.fixity == "infix" then 2 else if entry.fixity == "constant" then 0 else exArgs.size
+          if arity > 0 && exArgs.size > arity then
+            let head := mkAppN fn (args.extract 0 (args.size - (exArgs.size - arity)))
+            let rest ← (exArgs.extract arity).mapM (go · 0)
+            return wrapPrec s!"({← go head 0})({", ".intercalate rest.toList})" 85 outerPrec
           if entry.fixity == "constant" then
             return entry.latex
           if entry.isTemplate || entry.latex.contains '#' then

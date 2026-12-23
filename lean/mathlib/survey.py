@@ -103,7 +103,7 @@ def report(areas):
         "# How much of Mathlib does Distill explain?",
         "",
         "Written by `lean/mathlib/survey.py`; do not edit. Each file of Mathlib v4.36.0 is elaborated and given to",
-        "the function behind `Distill.inspect`, without any of the names in `DistillMathlib`.",
+        "the function behind `Distill.inspect`, with the names and methods of `DistillMathlib`.",
         "",
         "A proof is **fully explained** if none of its steps is shown as Lean. That only says that Distill found",
         "words, not that they read well. The last column leaves out proofs that cite a theorem by its Lean",

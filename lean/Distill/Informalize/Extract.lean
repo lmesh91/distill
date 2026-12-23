@@ -87,13 +87,19 @@ def ExtractedDecl.arity? (d : ExtractedDecl) : Option Nat := do
   return goal.lctx.foldl (init := 0) fun n x => if x.isImplementationDetail then n else n + 1
 
 /-- When Lean gives up on a hole in a statement (`∃ x, True`), the hole stays in the declaration
-after everything known about it is gone, and looking it up panics. Show it as `_` instead. -/
+after everything known about it is gone, and looking it up panics. The same happens to universes.
+Show them as `_` instead. -/
 private def withoutLostHoles (ctx : ContextInfo) (e : Expr) : Expr :=
-  if !e.hasExprMVar then e else
+  if !e.hasMVar then e else
+    let known (u : Level) : Level := u.replace fun
+      | .mvar id => if (ctx.mctx.findLevelDepth? id).isSome then none else some (.param `_)
+      | _ => none
     e.replace fun
       | .mvar id =>
         if (ctx.mctx.findDecl? id).isSome || ctx.mctx.eAssignment.contains id then none
         else some (mkConst `_)
+      | .const c us => some (.const c (us.map known))
+      | .sort u => some (.sort (known u))
       | _ => none
 
 /-- Extract the top-level `ContextInfo` of a command `InfoTree`. -/

@@ -27,16 +27,11 @@ example : ∀ x y : ℕ, x = y → y = x := by
 
 ### 10. Titles drop the apostrophe
 
-`theorem foo'` becomes "distill theorem foo'", which is read back as `foo`. Mathlib has thousands of primed names, and usually the unprimed one exists too. The namespace is also lost: `Set.union_comm` and `Finset.union_comm` are both "union comm".
+"distill theorem foo'" is read back as `foo`. Mathlib has thousands of primed names, and usually the unprimed one exists too. `titleToDeclName` could keep a title that is one word and a Lean name as it is. (A title with a namespace, such as "distill theorem Set.union_comm", is now written with dots and is read back exactly.)
 
 ### 11. Types and instances
 
-"Let inst : Lattice α" is in more than half of all statements, and `s : Set α` is only sometimes "a set". With the nouns of DESIGN.md these become "Let α be a lattice". Until then, `inst` could be left out of the text, and "Let α and β be types" could be read.
-
-## 14. Internal details shown to readers
-
-`✝` after names out
-of reach, and `?m` for unknowns.
+The reader now sees "Let α be a lattice." and "Let α be a type.", but the source still says "Let inst be a lattice." and "Let α : Type.", because that is what can be read. When "Let α be a lattice" and "Let α and β be types" can be read, make the source the same as the text in `renderStatement`.
 
 ## What the parser must learn to read
 

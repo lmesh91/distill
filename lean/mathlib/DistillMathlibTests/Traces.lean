@@ -18,14 +18,14 @@ theorem below_four {x y : ℝ} (h : x < y) (k : 2 * y < 3) : x < 4 := by linarit
 explain (opened) in
 theorem half {x : ℝ} (h : 2 * x = 6) : x = 3 := by linarith
 
-/-- info: Therefore, 2 * x * y ≤ x ^ 2 + y ^ 2 by nonlinear arithmetic.
+/-- info: By nonlinear arithmetic, 2 * x * y ≤ x ^ 2 + y ^ 2.
   Suppose that x ^ 2 + y ^ 2 < 2 * x * y.
   Adding 0 ≤ (x - y) ^ 2 and x ^ 2 + y ^ 2 < 2 * x * y gives a contradiction. -/
 #guard_msgs (info, drop warning) in
 explain (opened) in
 theorem two_squares {x y : ℝ} : 2 * x * y ≤ x ^ 2 + y ^ 2 := by nlinarith [sq_nonneg (x - y)]
 
-/-- info: Therefore, (x + y) ^ 2 = x ^ 2 + 2 * x * y + y ^ 2 by algebra.
+/-- info: By algebra, (x + y) ^ 2 = x ^ 2 + 2 * x * y + y ^ 2.
   We have (x + y) ^ 2 = x * y * 2 + x ^ 2 + y ^ 2 = x ^ 2 + 2 * x * y + y ^ 2. -/
 #guard_msgs (info, drop warning) in
 explain (opened) in
@@ -37,7 +37,7 @@ theorem square_of_sum {x y : ℝ} : (x + y) ^ 2 = x ^ 2 + 2 * x * y + y ^ 2 := b
 explain (opened) in
 theorem sum_nonneg {x y : ℝ} (h : 0 ≤ x) (k : 0 < y) : 0 ≤ x * y + y ^ 2 := by positivity
 
-/-- info: Therefore, (a * b)⁻¹ * a = b⁻¹ by simplification.
+/-- info: By simplification, (a * b)⁻¹ * a = b⁻¹.
   We have (a * b)⁻¹ * a = b⁻¹ * a⁻¹ * a (by mul_inv_rev) = b⁻¹ * (a⁻¹ * a) (by associativity) = b⁻¹ * 1 (by inv_mul_cancel) = b⁻¹ (by mul_one). -/
 #guard_msgs (info, drop warning) in
 explain (opened) in
@@ -72,7 +72,7 @@ theorem inter_within {α : Type*} {s t u : Set α} (h : s ⊆ t) : s ∩ u ⊆ t
 
 -- A tactic that no reader knows keeps its secrets out of the text.
 /-- info: By clearing denominators, since x ≠ 0, it suffices to show that (1 + 1 : ℝ) = 2.
-Therefore, (1 + 1 : ℝ) = 2 by numerical computation. -/
+By numerical computation, (1 + 1 : ℝ) = 2. -/
 #guard_msgs (info, drop warning) in
 explain (opened) in
 theorem cleared {x : ℝ} (h : x ≠ 0) : x / x + 1 = 2 := by
