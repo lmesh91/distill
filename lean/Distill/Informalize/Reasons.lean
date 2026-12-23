@@ -218,7 +218,7 @@ partial def extractHaveProof? (e : Expr) : Option Expr :=
   | _ => none
 
 /-- Proofs that say only that something is true by definition, which is not a theorem to cite. -/
-def reflProofs : Array Name := #[``trivial, ``True.intro, ``rfl, ``Eq.refl, ``Iff.rfl,
+def reflProofs : Array Name := #[``trivial, ``Eq.symm, ``Iff.symm, ``Ne.symm, ``True.intro, ``rfl, ``Eq.refl, ``Iff.rfl,
   ``Iff.refl, ``HEq.refl, ``HEq.rfl]
 
 /-- What `rw`, `simp` and `▸` use to move a fact or a theorem to its place. -/
@@ -303,9 +303,15 @@ objects, or in Lean. What it says is no reason if it is the claim itself. -/
 def nameTheorem (declName : Name) (used claim : Expr) : MetaM TheoremName := do
   let env ← getEnv
   if let some entry := findByDecl? env declName then return .named entry.phrase
+  -- A theorem of this file is called what its title says: "injective comp" for `injective_comp`.
+  let lean : TheoremName ← do
+    let .str _ last := privateToUserName declName | pure .leanName
+    let isShown := (env.getModuleIdxFor? declName).isNone && last.contains '_'
+    let found ← if isShown then try resolveGlobalConst (mkIdent (.mkSimple last)) catch _ => pure [] else pure []
+    pure (if found == [declName] then .named (last.replace "_" " ") else .leanName)
   let says ← instantiateMVars (← inferType used)
-  if says.hasMVar || says.isForall || exprHasRawLeanConst env says then return .leanName
-  if ← withReducible (isDefEq says claim) then return .leanName
+  if says.hasMVar || says.isForall || exprHasRawLeanConst env says then return lean
+  if ← withReducible (isDefEq says claim) then return lean
   return .statement (← Formula.of says)
 
 /-- The theorem that `used` is an application of, if a reader should hear about it. -/

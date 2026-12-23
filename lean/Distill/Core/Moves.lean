@@ -302,7 +302,10 @@ where go : Move Formula Reason → MetaM Phrase
   | .case facts objects => do
     let objects := listPhrases <| objects.toList.map fun x =>
       { text := #[.math (toString x)], source := toString x }
-    let verb := if (withoutRepeats facts).size == 1 then "holds" else "hold"
+    let several := (withoutRepeats facts).size != 1
+    if !several && objects.source.isEmpty then
+      return Core.say "In the case where {fact}:" [("fact", ← facts[0]!.asClaim)]
+    let verb := if several then "hold" else "holds"
     return Core.say (if objects.source.isEmpty then "Case {facts} {verb}."
       else "Case {facts} {verb} for some {objects}.")
       [("facts", ← sayFacts facts), ("verb", verb), ("objects", objects)]

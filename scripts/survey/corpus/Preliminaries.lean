@@ -83,7 +83,6 @@ distill phrase "{α} and {β} have the same cardinality" (α β : Type) := SameS
 distill adjective Reflexive "reflexive"
 distill adjective Symmetric "symmetric"
 distill adjective Transitive "transitive"
-distill noun "equivalence relation" (R : α → α → Prop) := Reflexive R ∧ Symmetric R ∧ Transitive R
 distill noun UpperBound "upper bound of {S}"
 distill noun UpperBound "upper bound for {S}"
 distill adjective BoundedAbove "bounded above"

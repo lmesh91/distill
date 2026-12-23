@@ -56,9 +56,12 @@ def checkFormula (own : List String) (latex : String) (isTypeset : Bool) : List 
   let isVariable := latex.length ≤ 3 && latex.toList.all fun c => c.isAlphanum || c == '\'' || c == '_' || c.val > 0x370
   if !isTypeset && !isVariable && !own.contains latex then found := "formula is not typeset" :: found
   if latex.trimAscii.isEmpty then found := "empty formula" :: found
-  if (namesIn latex).any fun n => !own.contains (n.replace "\\_" "_") then found := "Lean name in a formula" :: found
+  if (namesIn latex).any fun n => !own.contains (n.replace "\\_" "_") && n != "id" then found := "Lean name in a formula" :: found
   if ["↑", "✝", "[anonymous]", "?m", ":=", "=>", "\\text{?}"].any (has latex) then found := "Lean syntax in a formula" :: found
-  if ["\\forall", "\\exists", "\\land", "\\lor", "\\Rightarrow", "\\iff", "\\neg"].any (has latex) then
+  -- `P ∧ (Q ∨ R)` and `{x | ∃ y, …}` are clearer than any words.
+  let isMixed := (["\\land", "\\lor", "\\Rightarrow", "\\iff"].filter (has latex)).length > 1 &&
+    !["\\forall", "\\exists"].any (has latex)
+  if !isMixed && !has latex "\\mid" && ["\\forall", "\\exists", "\\land", "\\lor", "\\Rightarrow", "\\iff", "\\neg"].any (has latex) then
     found := "logic in symbols" :: found
   if ["\\text{False}", "\\text{True}"].any (has latex) then found := "True or False in a formula" :: found
   return found

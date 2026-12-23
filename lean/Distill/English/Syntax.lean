@@ -126,19 +126,6 @@ def distillPeriod.parenthesizer : PrettyPrinter.Parenthesizer :=
 def distillPeriod.formatter : PrettyPrinter.Formatter :=
   PrettyPrinter.Formatter.visitAtom Name.anonymous
 
-/-- English stop-words that must terminate a Lean `term` inside a Distill proposition. -/
-private def distillTermStopWords : Array String := #[
-  "and", "or", "by", "implies", "whenever", "holds", "hold", "belongs", "does", "for",
-  "so", "hence", "thus", "therefore", "whence", "consequently",
-  "gives", "yields", "proves", "shows", "giving", "yielding", "proving", "showing",
-  "which", "from", "since", "because", "as", "then", "also", "still", "already",
-  "clearly", "certainly", "immediately", "directly", "obviously", "evidently",
-  "indeed", "likewise", "similarly", "symmetrically", "moreover", "furthermore",
-  "however", "plainly", "simply", "naturally", "trivially", "automatically",
-  "unconditionally", "precisely", "equivalently", "easily", "readily", "always",
-  "be", "such", "that", "work", "works", "separately"
-]
-
 /-- Find the byte position of the first sentence-ending `.` (followed by whitespace or EOF)
 at bracket-depth 0 inside `[startPos, endPos)`, ignoring field projections like `h.1`. -/
 private partial def findSentenceDotPos (input : String) (startPos endPos : String.Pos.Raw) :
@@ -165,83 +152,6 @@ private partial def findSentenceDotPos (input : String) (startPos endPos : Strin
       else go nextPos depth false false
     else endPos
   go startPos 0 false false
-
-/-- Find the first bracket-depth-0 English stop-word boundary after `startPos` so Lean's `term`
-parser cannot consume `A and B` or `x ∈ A by the definition of subset` as function application. -/
-private partial def findTermBoundary (input : String) (startPos endPos : String.Pos.Raw) :
-    String.Pos.Raw :=
-  let rec go (pos : String.Pos.Raw) (depth : Nat) (inStr esc : Bool) : String.Pos.Raw :=
-    if pos ≥ endPos then endPos
-    else
-      let ch := String.Pos.Raw.get input pos
-      let nextPos := String.Pos.Raw.next input pos
-      if inStr then
-        if esc then go nextPos depth true false
-        else if ch == '\\' then go nextPos depth true true
-        else if ch == '"' then go nextPos depth false false
-        else go nextPos depth true false
-      else if ch == '"' then go nextPos depth true false
-      else if ch == '(' && depth == 0 && pos > startPos then
-        let prevWs :=
-          let pc := String.Pos.Raw.get input (String.Pos.Raw.prev input pos)
-          pc == ' ' || pc == '\t' || pc == '\n' || pc == '\r'
-        let isDistillParen := prevWs && Id.run do
-          let mut q := nextPos
-          while q < endPos &&
-              (String.Pos.Raw.get input q == ' ' || String.Pos.Raw.get input q == '\t') do
-            q := String.Pos.Raw.next input q
-          let wStart := q
-          while q < endPos do
-            let wc := String.Pos.Raw.get input q
-            if wc.isAlphanum || wc == '_' then q := String.Pos.Raw.next input q else break
-          let w := String.Pos.Raw.extract input wStart q
-          return w == "by" || w == "since" || w == "as" || w == "because" || w == "from" ||
-                 w == "which" || w == "so" || w == "hence" || w == "thus" || w == "therefore" ||
-                 w == "whence" || w == "giving" || w == "yielding" ||
-                 w == "proving" || w == "showing"
-        if isDistillParen then pos else go nextPos (depth + 1) false false
-      else if ch == '(' || ch == '{' || ch == '[' || ch == '⟨' then
-        go nextPos (depth + 1) false false
-      else if ch == ')' || ch == '}' || ch == ']' || ch == '⟩' then
-        if depth == 0 then pos else go nextPos (depth - 1) false false
-      else if depth == 0 && ch == ';' then
-        if pos > startPos then pos else go nextPos depth false false
-      else if depth == 0 && ch.isAlpha then
-        let prevWs := pos ≤ startPos ||
-          let pc := String.Pos.Raw.get input (String.Pos.Raw.prev input pos)
-          pc == ' ' || pc == '\t' || pc == '\n' || pc == '\r'
-        let wEnd := Id.run do
-          let mut q := nextPos
-          while q < endPos do
-            let wc := String.Pos.Raw.get input q
-            if wc.isAlphanum || wc == '_' then q := String.Pos.Raw.next input q else break
-          return q
-        let w := String.Pos.Raw.extract input pos wEnd
-        if prevWs && pos > startPos && distillTermStopWords.contains w then pos
-        else go wEnd depth false false
-      else go nextPos depth false false
-  go startPos 0 false false
-
-/-- Term parser bounded to the next English connective/stop-word at bracket-depth 0. -/
-def distillTermFn : ParserFn := fun c s =>
-  let bound := findTermBoundary c.inputString s.pos c.endPos
-  let sOut :=
-    if h : bound ≤ c.endPos then
-      let cB := c.setEndPos bound (Nat.le_trans h c.endPos_valid)
-      termParser.fn cB s
-    else termParser.fn c s
-  if sOut.hasError then sOut else whitespace c sOut
-
-def distillTerm : Parser where
-  fn := distillTermFn
-  info := { firstTokens := .unknown }
-
-@[combinator_parenthesizer distillTerm]
-def distillTerm.parenthesizer : PrettyPrinter.Parenthesizer :=
-  PrettyPrinter.Parenthesizer.visitToken
-@[combinator_formatter distillTerm]
-def distillTerm.formatter : PrettyPrinter.Formatter :=
-  PrettyPrinter.Formatter.visitAtom Name.anonymous
 
 /-- Textbook function-application notation `P(x)` (no space before `(`) inside `Distill.English`. -/
 scoped syntax:max (name := fnAppNoSpace) ident noWs "(" term,* ")" : term
@@ -979,14 +889,14 @@ scoped syntax (name := ddbSay)
   distill_prop distillPeriod : distill_def_body
 /-- "We define the square of n to be n * n." -/
 scoped syntax (name := ddbDefine)
-  atomic("We " &"define " distill_defined_word+ &"to " &"be ") distillTerm distillPeriod : distill_def_body
+  atomic("We " &"define " distill_defined_word+ &"to " &"be ") formulaParser distillPeriod : distill_def_body
 /-- "We define Even n to mean that there exists k such that n = 2 * k." -/
 scoped syntax (name := ddbMean)
   atomic("We " &"define " distill_defined_word+ &"to " &"mean ") (&"that ")? distill_prop distillPeriod : distill_def_body
 /-- "We define a function f from ℕ to ℕ by f 0 = 1 and f (n + 1) = (n + 1) * f n." -/
 scoped syntax (name := ddbFunction)
   atomic("We " &"define " (&"a " <|> &"the ") objectsParser &"by ")
-  sepBy1(distillTerm, ", ", (atomic(", " &"and ") <|> ", " <|> &"and ")) distillPeriod : distill_def_body
+  sepBy1(formulaParser, ", ", (atomic(", " &"and ") <|> ", " <|> &"and ")) distillPeriod : distill_def_body
 /-- "A subset of B is a set A such that A ⊆ B." -/
 scoped syntax (name := ddbNoun)
   atomic((&"A " <|> &"An ") (notFollowedBy(&"is ") distill_defined_word)+ &"is ") (&"an " <|> &"a ") objectsParser distillPeriod : distill_def_body

@@ -83,7 +83,7 @@ def readsAs (source : String) (e : Expr) (type? : Option Expr := some (mkSort .z
   withinLimit false do
     let read ← Elab.Term.TermElabM.run' <| Elab.Term.withoutErrToSorry do
       instantiateMVars (← Elab.Term.elabTermAndSynthesize stx type?)
-    return !read.hasExprMVar && (← isDefEq read e)
+    return !read.hasMVar && (← isDefEq read e)
 
 /-- Pretty-print an `Expr` without universe, explicit-arg, or hygienic `✝` noise. -/
 def ppExprClean (e : Expr) : MetaM String := do
@@ -113,13 +113,17 @@ def ppExprClean (e : Expr) : MetaM String := do
   if rename || e.hasExprMVar then printOnce else cached (·.formulas) (formulaKey lctx e) printOnce
 
 /-- Print the claim of a statement so that it can be read back. A claim about an object `x : ℤ` says
-enough about its types, but `1 + 1 = 2` alone is about natural numbers. So a claim that is not about
-any object gets as many types as Lean needs to read it as the same claim. -/
+enough about its types, but `1 + 1 = 2` alone is about natural numbers, and `1 ^ n = 1` says only what
+`n` is. So a claim that is not about an object of its type gets as many types as Lean needs to read it as the same claim. -/
 def ppClaim (e : Expr) : MetaM String := do
   let plain ← ppExprClean e
+  if e.isFVar then return plain
+  -- The type that a relation such as `=` or `≤` is about.
+  let type? := e.getAppArgs[0]?
   let isAboutObject ← (collectFVars {} e).fvarIds.anyM fun id => do
     let type ← id.getType
-    return !type.isSort && (← isClass? type).isNone
+    if type.isSort || (← isClass? type).isSome then return false
+    return !(type?.any (·.isConst)) || some type == type?
   if isAboutObject then return plain
   let withTypes (left : Bool) : MetaM String :=
     withOptions (·.setBool `pp.funBinderTypes true) do

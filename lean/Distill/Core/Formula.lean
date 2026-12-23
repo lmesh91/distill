@@ -119,14 +119,16 @@ def Formula.isFalse (f : Formula) : MetaM Bool :=
   return (← instantiateMVars f.expr).consumeMData.isConstOf ``False
 
 /-- The facts in "Since …". One that needs words, such as "for every x, if P then Q", goes on as far as
-it can, so it is the last one, and there is only one. `before` are statements of theorems, in words. -/
+it can, so such facts come last. `before` are statements of theorems, in words. -/
 def sayFacts (fs : Array Formula) (before : List Phrase := []) : MetaM Phrase := do
   if fs.size == 1 && before.isEmpty then return ← fs[0]!.asFact (allInWords := true)
-  let some i := fs.findIdx? (·.isLong) | return listPhrases (before ++ (← formulaPhrases fs Formula.asFact))
-  let long ← fs[i]!.asFact (allInWords := true)
-  let rest := before ++ (← formulaPhrases (fs.eraseIdxIfInBounds i) Formula.asFact)
-  if rest.isEmpty then return long
-  return listPhrases rest ++ ", and " ++ long
+  let (long, short) := fs.partition (·.isLong)
+  let rest := before ++ (← formulaPhrases short Formula.asFact)
+  let long ← formulaPhrases long (Formula.asFact · (allInWords := true))
+  let first := if rest.isEmpty then [] else [listPhrases rest]
+  match first ++ long with
+  | [] => return ""
+  | p :: ps => return ps.foldl (init := p) fun out p => out ++ ", and " ++ p
 
 /-- What a sentence claims. One claim is said in words, and a list is easier to read as formulas. -/
 def sayClaims (fs : Array Formula) : MetaM Phrase :=
