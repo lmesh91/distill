@@ -39,6 +39,7 @@
 		type Drafts,
 		type OpenDocument
 	} from '$lib/editor/drafts';
+	import { createLeanViewCheck } from '$lib/editor/leanViewCheck';
 	import { createGoalTracker } from '$lib/editor/goalTracker';
 	import { createShownTexts } from '$lib/editor/viewText';
 	import { outlinesOf } from '$lib/editor/outline';
@@ -590,9 +591,7 @@ open Distill Distill.English
 		restored = null;
 		elsewhere = null;
 		showFileMenu = false;
-		leanViewStatus = 'idle';
-		leanViewDiagnostics = [];
-		lastDispatchedLeanViewText = '';
+		leanViewCheck.reset();
 		hoveredHybridLine = null;
 		dispatch({ type: 'sourceLoaded', source, openId: id });
 		syncToLean(editor.lastSentSource);
@@ -784,37 +783,26 @@ open Distill Distill.English
 
 	const outlines = $derived(outlinesOf(hybrid, englishProj, mappedEnglishDiagnostics));
 
-	let leanViewTimer: ReturnType<typeof setTimeout> | undefined;
-	let lastDispatchedLeanViewText = '';
+	const leanViewCheck = createLeanViewCheck({
+		verify: (leanText) => leanEditor?.verifyLeanView(leanText),
+		setStatus(status) {
+			leanViewStatus = status;
+			if (status === 'idle') leanViewDiagnostics = [];
+		}
+	});
 
-	// Independently elaborate the generated Lean view in the background whenever it settles
+	// Check the Lean of Code view by itself whenever it settles.
 	$effect(() => {
-		const editorRef = leanEditor;
 		const leanText = leanProj.text;
-		const ready =
+		const isReady =
+			leanEditor !== undefined &&
 			hybrid.structuredFromLean &&
 			declBlocks.length > 0 &&
 			(leanStatus === 'Done' || leanStatus === 'Ready') &&
 			!declBlocks.some((d) =>
 				anyAuthoredStep(d.steps, (st) => st.language === 'english' && st.leanLines === null)
 			);
-
-		clearTimeout(leanViewTimer);
-		if (!editorRef || !ready) {
-			if (leanText !== lastDispatchedLeanViewText || !hybrid.structuredFromLean) {
-				leanViewStatus = 'idle';
-				leanViewDiagnostics = [];
-			}
-			return;
-		}
-		if (leanText === lastDispatchedLeanViewText && leanViewStatus !== 'idle') {
-			return;
-		}
-		leanViewStatus = 'checking';
-		leanViewTimer = setTimeout(() => {
-			lastDispatchedLeanViewText = leanText;
-			editorRef.verifyLeanView(leanText);
-		}, 140);
+		untrack(() => leanViewCheck.show(leanText, isReady));
 	});
 
 	// Expose read-only inspection / undo hook for automated browser verification
@@ -855,7 +843,7 @@ open Distill Distill.English
 
 	onDestroy(() => {
 		goalTracker.dispose();
-		clearTimeout(leanViewTimer);
+		leanViewCheck.dispose();
 		clearTimeout(deferredInspectTimer);
 		clearTimeout(draftTimer);
 	});

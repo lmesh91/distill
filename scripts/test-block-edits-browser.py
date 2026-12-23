@@ -22,12 +22,11 @@ import subprocess
 import time
 from pathlib import Path
 from PIL import Image, ImageChops
-from playwright.sync_api import TimeoutError as PlaywrightTimeout
 from playwright.sync_api import sync_playwright
 
 from free_ports import require_free_ports
 
-from test_browser import launch_browser
+from test_browser import launch_browser, press_to_change, press_until, show_view, wait_settled
 
 ROOT = Path(__file__).resolve().parent.parent
 NODE_BIN = str(Path.home() / ".local/node22/bin")
@@ -94,24 +93,6 @@ def wait_port(url: str, timeout: float = 20.0):
         except Exception:
             time.sleep(0.25)
     raise RuntimeError(f"Timed out waiting for {url}")
-
-
-def wait_settled(page, timeout_ms: int = 30000):
-    try:
-        page.wait_for_function(
-            """() => {
-                const d = window.__distill;
-                return d && d.isStructuredFromLean() && (d.getStatus() === 'Done' || d.getStatus() === 'Ready') && d.getInspection() !== null;
-            }""",
-            timeout=timeout_ms,
-        )
-    except PlaywrightTimeout:
-        state = page.evaluate(
-            """() => { const d = window.__distill; return {
-                status: d?.getStatus(), structured: d?.isStructuredFromLean(), inspected: d?.getInspection() !== null,
-                toolbar: d?.getToolbarStatus(), source: d?.getHybridSource() }; }"""
-        )
-        raise AssertionError(f"The document did not settle: {state}") from None
 
 
 def wait_incomplete(page):
@@ -195,29 +176,22 @@ def assert_undo_redo_exact(page, before_src: str, after_src: str, label: str, ma
     assert after_src != before_src, f"[{label}] edit did not change hybrid source"
     # Undo until before_src is restored (handles multi-group edits cleanly)
     undos = 0
-    for _ in range(max_undos):
-        page.keyboard.press("Control+z")
+    source = page.evaluate("() => window.__distill.getHybridSource()")
+    while source != before_src:
+        assert undos < max_undos, f"[{label}] Undo did not restore exact source!\nExpected:\n{before_src}\nGot:\n{source}"
+        source = press_to_change(page, "Control+z")
         undos += 1
-        time.sleep(0.25)
-        cur = page.evaluate("() => window.__distill.getHybridSource()")
-        if cur == before_src:
-            break
-    cur = page.evaluate("() => window.__distill.getHybridSource()")
-    assert cur == before_src, f"[{label}] Undo did not restore exact source!\nExpected:\n{before_src}\nGot:\n{cur}"
 
     # Redo the same number of times and verify exact after_src
     for _ in range(undos):
-        page.keyboard.press("Control+y")
-        time.sleep(0.25)
-    cur_redo = page.evaluate("() => window.__distill.getHybridSource()")
-    assert cur_redo == after_src, f"[{label}] Redo did not restore exact edited source!\nExpected:\n{after_src}\nGot:\n{cur_redo}"
+        source = press_to_change(page, "Control+y")
+    assert source == after_src, f"[{label}] Redo did not restore exact edited source!\nExpected:\n{after_src}\nGot:\n{source}"
 
     # Leave state restored to before_src for the next isolated block test
     for _ in range(undos):
-        page.keyboard.press("Control+z")
-        time.sleep(0.2)
-    assert page.evaluate("() => window.__distill.getHybridSource()") == before_src
-    time.sleep(0.45)
+        source = press_to_change(page, "Control+z")
+    assert source == before_src
+    wait_settled(page)
 
 
 def run_tests():
@@ -301,8 +275,7 @@ def run_tests():
             print("[PASS] 2a. English theorem header realistic typing: untouched blocks byte-identical + exact undo/redo")
 
             # ── 2b. Theorem header edit (Code view) ──
-            page.get_by_role("button", name="Code", exact=True).click()
-            time.sleep(0.2)
+            show_view(page, "Code")
             lean_lines = page.evaluate("() => window.__distill.getLeanText().split('\\n')")
             lean_hdr_ln = next(i for i, l in enumerate(lean_lines) if l.startswith("theorem second_demo"))
             # Move to end of `second_demo` identifier
@@ -336,8 +309,7 @@ def run_tests():
             print("[PASS] 3. Lean step realistic typing (Code view): untouched blocks byte-identical + exact undo/redo")
 
             # ── 4. English step edit (Document view) ──
-            page.get_by_role("button", name="Document", exact=True).click()
-            time.sleep(0.25)
+            show_view(page, "Document")
             eng_lines = page.evaluate("() => window.__distill.getEnglishText().split('\\n')")
             eng_step_ln = next(i for i, l in enumerate(eng_lines) if "Let x ∈ C." in l)
             goto_line_end(page, ".english-editor", eng_step_ln)
@@ -412,8 +384,7 @@ def run_tests():
                     type_realistic(page, ln_txt)
 
             # ── 7a. Cross-block: Select all -> Delete -> Type new theorem from scratch (Document view) ──
-            page.get_by_role("button", name="Document", exact=True).click()
-            time.sleep(0.2)
+            show_view(page, "Document")
             wait_settled(page)
             before_sel_all_doc = page.evaluate("() => window.__distill.getHybridSource()")
             page.locator(".english-editor .cm-content").click()
@@ -442,8 +413,7 @@ def run_tests():
             print("[PASS] 7a. Select all -> delete -> type new theorem from scratch (Document view) + exact undo/redo")
 
             # ── 7b. Cross-block: Select all -> Delete -> Type new theorem from scratch (Code view) ──
-            page.get_by_role("button", name="Code", exact=True).click()
-            time.sleep(0.25)
+            show_view(page, "Code")
             before_sel_all_code = page.evaluate("() => window.__distill.getHybridSource()")
             page.locator(".lean-editor .cm-content").click()
             time.sleep(0.1)
@@ -469,8 +439,7 @@ def run_tests():
             print("[PASS] 7b. Select all -> delete -> type new theorem from scratch (Code view) + exact undo/redo")
 
             # ── 8a. Cross-block: Paste prose + def + 2 theorems into middle of document (Document view) ──
-            page.get_by_role("button", name="Document", exact=True).click()
-            time.sleep(0.25)
+            show_view(page, "Document")
             wait_settled(page)
             before_paste_doc = page.evaluate("() => window.__distill.getHybridSource()")
             # Click the last step of Decl 1 in Live Preview, then ArrowDown once onto the blank line between Decl 1 and Decl 2
@@ -512,8 +481,7 @@ def run_tests():
             print("[PASS] 8a. Paste prose + def + 2 theorems into middle (Document view): untouched blocks byte-identical + 5 decls verified + exact undo/redo")
 
             # ── 8b. Cross-block: Paste prose + def + 2 theorems into middle of document (Code view) ──
-            page.get_by_role("button", name="Code", exact=True).click()
-            time.sleep(0.25)
+            show_view(page, "Code")
             before_paste_code = page.evaluate("() => window.__distill.getHybridSource()")
             lean_lines = page.evaluate("() => window.__distill.getLeanText()").split("\n")
             blank_between_code = next(
@@ -557,22 +525,18 @@ def run_tests():
                 "() => (window.__distill.getInspection()?.declarations || []).length === 3 && window.__distill.getDiagnostics().filter(d => d.severity === 1).length === 0",
                 timeout=30000,
             )
-            time.sleep(0.35)
             base_three = page.evaluate("() => window.__distill.getHybridSource()")
             assert UNTOUCHED_PROSE in base_three and UNTOUCHED_DECL_3 in base_three
 
             # 9a: Cut in Document view spanning end of Decl 1 -> start of Decl 2
-            page.get_by_role("button", name="Document", exact=True).click()
-            time.sleep(0.25)
+            show_view(page, "Document")
             last_step_el = page.locator(".english-editor .cm-line", has_text="definition of intersection").first
             last_step_el.click()
             page.keyboard.press("Home")
             # Select across the blank line and into Decl 2's header
             for _ in range(3):
                 page.keyboard.press("Shift+ArrowDown")
-            time.sleep(0.08)
-            page.keyboard.press("Control+x")
-            time.sleep(0.35)
+            press_to_change(page, "Control+x")
             after_cut_doc = page.evaluate("() => window.__distill.getHybridSource()")
             assert after_cut_doc != base_three, "Cross-decl cut did not modify hybrid source (Document)"
             assert UNTOUCHED_PROSE in after_cut_doc, "Prose 1 mutated on cross-decl cut (Document)!"
@@ -582,8 +546,7 @@ def run_tests():
             print("[PASS] 9a. Cut spanning end of Decl 1 -> start of Decl 2 (Document view): Prose 1 & Decl 3 byte-identical + exact undo/redo")
 
             # 9b: Cut in Code view spanning end of Decl 1 -> start of Decl 2
-            page.get_by_role("button", name="Code", exact=True).click()
-            time.sleep(0.25)
+            show_view(page, "Code")
             lean_lines = page.evaluate("() => window.__distill.getLeanText()").split("\n")
             cut_start_code = next(i for i, l in enumerate(lean_lines) if "theorem second_demo" in l) - 2
             page.locator(".lean-editor .cm-content").click()
@@ -593,9 +556,7 @@ def run_tests():
             page.keyboard.press("Home")
             for _ in range(3):
                 page.keyboard.press("Shift+ArrowDown")
-            time.sleep(0.08)
-            page.keyboard.press("Control+x")
-            time.sleep(0.35)
+            press_to_change(page, "Control+x")
             after_cut_code = page.evaluate("() => window.__distill.getHybridSource()")
             assert after_cut_code != base_three, "Cross-decl cut did not modify hybrid source (Code)"
             assert UNTOUCHED_PROSE in after_cut_code, "Prose 1 mutated on cross-decl cut (Code)!"
@@ -614,8 +575,7 @@ theorem addon_a_typing {α : Type} {A B C : Set α} (hCA : C ⊆ A) (hCB : C ⊆
 """
             page.evaluate("(src) => window.__distill.loadSource(src)", ADDON_A_DOC)
             wait_settled(page)
-            page.get_by_role("button", name="Code", exact=True).click()
-            time.sleep(0.25)
+            show_view(page, "Code")
             page.locator(".lean-editor .cm-content").click()
             page.keyboard.press("Control+End")
             page.keyboard.press("Enter")
@@ -696,20 +656,17 @@ theorem mixed_second {α : Type} {A B : Set α} (h : A ⊆ B) : A ⊆ B := by
                 "() => (window.__distill.getInspection()?.declarations || []).length === 2 && window.__distill.getDiagnostics().filter(d => d.severity === 1).length === 0",
                 timeout=30000,
             )
-            time.sleep(0.35)
             base_mixed = page.evaluate("() => window.__distill.getHybridSource()")
 
             # 11a-i: Document view cross-decl cut
-            page.get_by_role("button", name="Document", exact=True).click()
-            time.sleep(0.25)
+            show_view(page, "Document")
             last_mixed_el = page.locator(".english-editor .cm-line", has_text="definition of intersection").first
             last_mixed_el.click()
             page.keyboard.press("Home")
             for _ in range(3):
                 page.keyboard.press("Shift+ArrowDown")
-            time.sleep(0.08)
-            page.keyboard.press("Control+x")
-            time.sleep(0.35)
+            press_to_change(page, "Control+x")
+            wait_settled(page)
             steps_after_doc_cut = page.evaluate("() => window.__distill.getHybridSteps()")
             step_pairs_doc = [(s["origin"], "\n".join(s["rawLines"]).strip()) for s in steps_after_doc_cut]
             assert ("lean", "intro x hx") in step_pairs_doc, f"(Doc cut) lost Lean step 1: {step_pairs_doc}"
@@ -721,13 +678,11 @@ theorem mixed_second {α : Type} {A B : Set α} (h : A ⊆ B) : A ⊆ B := by
             assert "  exact h x hx" in hybrid_after_doc_cut and "Therefore, x ∈ B." not in hybrid_after_doc_cut, (
                 f"(Doc cut) did not preserve Decl 2 untouched Lean step byte-for-byte:\n{hybrid_after_doc_cut}"
             )
-            page.keyboard.press("Control+z")
-            time.sleep(0.4)
-            assert page.evaluate("() => window.__distill.getHybridSource()") == base_mixed, "(Doc cut) undo mismatch"
+            press_until(page, "Control+z", lambda now: now == base_mixed, "(Doc cut) undo mismatch")
+            wait_settled(page)
 
             # 11a-ii: Code view cross-decl cut
-            page.get_by_role("button", name="Code", exact=True).click()
-            time.sleep(0.25)
+            show_view(page, "Code")
             lean_mixed_lines = page.evaluate("() => window.__distill.getLeanText()").split("\n")
             cut_idx = next(i for i, l in enumerate(lean_mixed_lines) if "theorem mixed_second" in l) - 2
             page.locator(".lean-editor .cm-content").click()
@@ -737,9 +692,8 @@ theorem mixed_second {α : Type} {A B : Set α} (h : A ⊆ B) : A ⊆ B := by
             page.keyboard.press("Home")
             for _ in range(3):
                 page.keyboard.press("Shift+ArrowDown")
-            time.sleep(0.08)
-            page.keyboard.press("Control+x")
-            time.sleep(0.35)
+            press_to_change(page, "Control+x")
+            wait_settled(page)
             steps_after_code_cut = page.evaluate("() => window.__distill.getHybridSteps()")
             step_pairs_code = [(s["origin"], "\n".join(s["rawLines"]).strip()) for s in steps_after_code_cut]
             assert ("lean", "intro x hx") in step_pairs_code, f"(Code cut) lost Lean step 1: {step_pairs_code}"
@@ -751,8 +705,8 @@ theorem mixed_second {α : Type} {A B : Set α} (h : A ⊆ B) : A ⊆ B := by
             assert "  exact h x hx" in hybrid_after_code_cut and "Therefore, x ∈ B." not in hybrid_after_code_cut, (
                 f"(Code cut) did not preserve Decl 2 untouched Lean step byte-for-byte:\n{hybrid_after_code_cut}"
             )
-            page.keyboard.press("Control+z")
-            time.sleep(0.4)
+            press_until(page, "Control+z", lambda now: now == base_mixed, "(Code cut) undo mismatch")
+            wait_settled(page)
             print("[PASS] 11a. both views: cross-decl cut on mixed English+Lean decl preserves every untouched step sourceMode & source byte-for-byte")
 
             # 11b. An unfinished section that mixes English and Lean is edited one step at a time in Code view
@@ -771,8 +725,7 @@ proof
 """)
             wait_settled(page)
             wait_incomplete(page)
-            page.get_by_role("button", name="Code", exact=True).click()
-            time.sleep(0.25)
+            show_view(page, "Code")
             before_section = page.evaluate("() => window.__distill.getHybridSource()")
             code = page.evaluate("() => window.__distill.getLeanText()").split("\n")
             closing = code.index("    sorry")
@@ -808,8 +761,7 @@ theorem lean_mid_paste {α : Type} {A B C : Set α} (hCA : C ⊆ A) (hCB : C ⊆
                 "() => window.__distill.getToolbarStatus() === 'Verified'",
                 timeout=30000,
             )
-            page.get_by_role("button", name="Document", exact=True).click()
-            time.sleep(0.25)
+            show_view(page, "Document")
             step1_el = page.locator(".english-editor .cm-line", has_text="Let").nth(1)
             step1_el.click()
             page.keyboard.press("End")
@@ -837,8 +789,7 @@ proof
 """
             page.evaluate("(src) => window.__distill.loadSource(src)", LIVE_LATEX_DOC)
             wait_settled(page)
-            page.get_by_role("button", name="Document", exact=True).click()
-            time.sleep(0.25)
+            show_view(page, "Document")
             let_line = page.locator(".english-editor .cm-line", has_text="Let").first
             let_line.click()
             page.keyboard.press("End")
@@ -883,8 +834,7 @@ proof
                 "() => window.__distill.getToolbarStatus() === 'Verified'",
                 timeout=30000,
             )
-            page.get_by_role("button", name="Document", exact=True).click()
-            time.sleep(0.3)
+            show_view(page, "Document")
             # Hover over 'intersection' token (definition hoverable) using real mouse movement
             hover_pt = page.evaluate("""() => {
                 const lines = document.querySelectorAll('.english-editor .cm-line');
@@ -961,8 +911,7 @@ theorem lean_show_goal_edit {α : Type} {A B : Set α} : A ∩ B ⊆ A := by
                 "() => window.__distill.getToolbarStatus() === 'Verified'",
                 timeout=30000,
             )
-            page.get_by_role("button", name="Document", exact=True).click()
-            time.sleep(0.3)
+            show_view(page, "Document")
             eng_show_before = page.evaluate("() => window.__distill.getEnglishText()")
             assert "We show that x ∈ A." in eng_show_before, f"Test 14 FAILED: missing goal header:\n{eng_show_before}"
             assert "    Since x ∈ A ∩ B, x ∈ A by the definition of intersection." in eng_show_before, (
@@ -1000,8 +949,7 @@ proof
 """
             page.evaluate("(src) => window.__distill.loadSource(src)", CASE_SPLIT_START)
             wait_settled(page)
-            page.get_by_role("button", name="Document", exact=True).click()
-            time.sleep(0.25)
+            show_view(page, "Document")
             page.locator(".english-editor .cm-content").click()
             page.keyboard.press("Control+End")
             for ln in [
@@ -1039,8 +987,7 @@ proof
 """
             page.evaluate("(src) => window.__distill.loadSource(src)", DISJ_CASE_START)
             wait_settled(page)
-            page.get_by_role("button", name="Document", exact=True).click()
-            time.sleep(0.25)
+            show_view(page, "Document")
             page.locator(".english-editor .cm-content").click()
             page.keyboard.press("Control+End")
             for ln in [
@@ -1137,7 +1084,7 @@ proof"""
             wait_incomplete(page)
             assert "sorry" not in page.evaluate("() => window.__distill.getHybridSource()")
             assert page.evaluate("() => window.__distill.getLeanText()").count("\n  sorry") == 2
-            page.get_by_role("button", name="Code", exact=True).click()
+            show_view(page, "Code")
             page.wait_for_function("() => window.__distill.getLeanViewStatus() === 'idle'", timeout=30000)
             time.sleep(1.5)
             errors = page.evaluate("() => window.__distill.getLeanViewDiagnostics().filter(d => d.severity === 1)")
@@ -1155,7 +1102,7 @@ proof"""
             )
             source = page.evaluate("() => window.__distill.getHybridSource()")
             assert "  Let x ∈ A ∩ B.\n  exact hxAB.left" in source and "sorry" not in source, source
-            page.get_by_role("button", name="Document", exact=True).click()
+            show_view(page, "Document")
             print("[PASS] 17. Unfinished proofs: Incomplete in both views, placeholder never stored, replacing it finishes the proof")
 
             # ── 18. Hover: formula symbols, stacked sections, both views ──
@@ -1175,7 +1122,6 @@ proof
                 timeout=30000,
             )
             wait_settled(page)
-            time.sleep(0.4)
             for line, glyph, expected in [
                 ("Then", "⊆", "subset"),
                 ("Then", "∩", "intersection"),
@@ -1218,8 +1164,7 @@ proof
             )
             assert "subset" in first
             # Code view explains diagnostics only.
-            page.get_by_role("button", name="Code", exact=True).click()
-            time.sleep(1.5)
+            show_view(page, "Code")
             page.locator(".lean-editor .cm-line", has_text="theorem hover_demo").hover(position={"x": 120, "y": 8})
             time.sleep(0.6)
             assert page.locator(".cm-distill-hover-card").count() == 0, "Code view must not explain symbols"
@@ -1229,7 +1174,7 @@ proof
             print("[PASS] 18. Hover: symbols resolve, diagnostics and definitions stack in one card, Code view shows diagnostics only")
 
             # ── 19. The stacked card is shown whole, and matches its approved images ──
-            page.get_by_role("button", name="Document", exact=True).click()
+            show_view(page, "Document")
             page.evaluate("(src) => window.__distill.loadSource(src)", """import Distill
 open Distill Distill.Set Distill.English
 
