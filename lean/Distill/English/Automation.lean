@@ -6,6 +6,7 @@ import Distill.Core.Formula
 import Distill.English.PropElab
 import Distill.English.LeanForms
 import Distill.English.Methods
+import Distill.English.Routine
 import Distill.English.Suggest
 
 /-!
@@ -453,9 +454,6 @@ where
       let names := " or ".intercalate (entries.toList.map (toString ·.declName))
       throwErrorAt stx "'{phrase}' can mean {names}. Write that name to say which one."
 
-private def expandUnfoldNames (env : Environment) (declName : Name) : List Name :=
-  ((getUnfoldAliases env declName).toList ++ [declName]).eraseDups
-
 /-- Check whether `declName` was actually unfolded/used by `pf : claimType`. -/
 private partial def stripIdAndBeta (e : Expr) : Expr :=
   let e := e.headBeta
@@ -762,43 +760,6 @@ termination_by fuel
 
 /-! ## 6. Layer 2 & Layer 3: Cited Unfolding/Theorem + Bounded Closer -/
 
-/-- Run `dsimp` on the goal target and propositional hypotheses using registered definitions, returning unfolded names. -/
-def dsimpGoalWithRegistryTracked (g : MVarId) : TacticM (MVarId × Array Name) := do
-  let env ← getEnv
-  let mentioned ← g.withContext do
-    let facts ← (← getLCtx).decls.toArray.filterMapM fun d? => do
-      let some d := d? | return none
-      return if !d.isImplementationDetail && (← isProp d.type) then some d.type else none
-    (facts.push (← g.getType)).mapM (instantiateMVars ·)
-  let mut simpThms : SimpTheorems := {}
-  let mut allUnfold : Array Name := #[]
-  for concept in reachableConcepts env mentioned do
-    for u in expandUnfoldNames env concept do
-      if !allUnfold.contains u then
-        allUnfold := allUnfold.push u
-        try simpThms ← simpThms.addDeclToUnfold u catch _ => pure ()
-  let ctx ← Simp.mkContext (config := {}) (simpTheorems := #[simpThms])
-    (congrTheorems := ← getSimpCongrTheorems)
-  let (tgt', stats0) ← g.withContext (Meta.dsimp (← g.getType) ctx)
-  let mut stats := stats0
-  let mut cur ← g.replaceTargetDefEq tgt'
-  for decl in (← cur.withContext getLCtx).decls.toList.filterMap id do
-    if !decl.isImplementationDetail && (← cur.withContext (isProp decl.type)) then
-      let (ty', st') ← cur.withContext (Meta.dsimp decl.type ctx #[] stats)
-      stats := st'
-      try cur ← cur.replaceLocalDeclDefEq decl.fvarId ty' catch _ => pure ()
-  let tgtWhnf ← cur.withContext (whnf (← cur.getType))
-  if tgtWhnf.isAppOfArity ``And 2 || tgtWhnf.isAppOfArity ``Or 2 ||
-     tgtWhnf.isAppOfArity ``Exists 2 || tgtWhnf.isForall || tgtWhnf.isConstOf ``False then
-    try cur ← cur.replaceTargetDefEq tgtWhnf catch _ => pure ()
-  let mut usedUnfolds : Array Name := #[]
-  for orig in stats.usedTheorems.toArray do
-    if let .decl d _ _ := orig then
-      for u in allUnfold do
-        if (d == u || d.getPrefix == u) && !usedUnfolds.contains u then
-          usedUnfolds := usedUnfolds.push u
-  return (cur, usedUnfolds)
-
 /-- Run `dsimpGoalWithRegistryTracked` and discard the list of unfolded definition names. -/
 def dsimpGoalWithRegistry (g : MVarId) : TacticM MVarId :=
   return (← dsimpGoalWithRegistryTracked g).1
@@ -949,6 +910,10 @@ private def justifyByMethod (factExprs : Array Expr) (reason : ResolvedReason) (
   for method in methods do
     if let some run ← runMethod? method (factExprs.filterMap (·.fvarId?)) reason.theorems then
       return some { pf := ← instantiateMVars (.mvar mvarId), script, defs, method? := run }
+  -- "By definition" does not say of what, so it can be any that the claim and the facts are about.
+  if methods.any (·.unfolds) then
+    if let some lean ← routine? mvarId then
+      return some { pf := ← instantiateMVars (.mvar mvarId), script := script.push lean, defs }
   let claim ← mvarId.withContext do ppExprOneLine (← mvarId.getType)
   throwErrorAt stx "'{claim}' does not follow by {phrase} from the facts given here. Say which \
     facts it needs with \"since\", or add a step before it."
@@ -1076,6 +1041,11 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
           let run? ← runUncitedMethod? (allFactExprs.filterMap (·.fvarId?))
           method? := run?
           closed := run?.isSome
+        -- 5: definitions, objects that are known to exist, and algebra
+        if !closed && distill.uncitedMethods.get (← getOptions) then
+          if let some script ← routine? (← getMainGoal) then
+            recordedParts := recordedParts.push script
+            closed := true
         if !closed then
           throwError (
             "Distill could not verify this step from the current context; " ++
