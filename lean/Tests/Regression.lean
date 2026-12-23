@@ -2220,7 +2220,7 @@ set_option Elab.async false in
   let (ni5f4Insp, ni5f4Msgs, _) ← elabAndInspect ni5f4Src "ni5_f4.lean"
   if ni5f4Msgs.hasErrors then throwError "ni5_f4 failed"
   let ni5f4Hdr := (ni5f4Insp.declarations.find? (·.declName == "ni5_scope") |>.get!).englishHeader?.getD ""
-  if hasSub ni5f4Hdr "Let x :" || !hasSub ni5f4Hdr "Then for every x ∈ A, if x ∈ B then False." then
+  if hasSub ni5f4Hdr "Let x :" || !hasSub ni5f4Hdr "Then for every x ∈ A, x ∉ B." then
     throwError s!"conclusion-bound ∀ x was hoisted before hypothesis: '{ni5f4Hdr}'"
 
   -- `verifiedGivenAdmitted` tracks Lean `have ... := by sorry` dependencies on downstream steps
@@ -3034,7 +3034,7 @@ set_option Elab.async false in
   if p3ReorderMsgs.hasErrors then throwError "reordered case proof failed"
   let p3ReorderBranches := (p3ReorderInsp.declarations[0]!).steps.filter (·.kind == .branch)
   if p3ReorderBranches.size != 2 ||
-     !(hasSub (p3ReorderBranches[0]!.englishSource?.getD "") "Case ¬P holds.") ||
+     !(hasSub (p3ReorderBranches[0]!.englishSource?.getD "") "In the case where P is false:") ||
      !(hasSub (p3ReorderBranches[1]!.englishSource?.getD "") "Case P holds.") then
     throwError s!"reordered case branches swapped headers: {p3ReorderBranches.map (·.englishSource?)}"
 

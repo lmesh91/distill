@@ -26,7 +26,7 @@ set_option Elab.async false in
   -- `rw` closes an equation: the calculation is the proof.
   opens "theorem t (a b c : Nat) (h : a = b) : a * c + 0 = c * b := by
   rw [h, Nat.mul_comm, Nat.add_zero]"
-    ["We have a * c + 0 = b * c + 0 (since a = b) = c * b + 0 (by commutativity of multiplication) = c * b (by Nat.add_zero)."]
+    ["We have a * c + 0 = b * c + 0 (since a = b) = c * b + 0 (by commutativity of multiplication) = c * b (by properties of zero and one)."]
   opens "def dbl (n : Nat) := n + n
 theorem t (n : Nat) : dbl n = 2 * n := by rw [dbl, Nat.two_mul]"
     ["We have dbl n = n + n (by the definition of dbl) = 2 * n (by Nat.two_mul)."]
