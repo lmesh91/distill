@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { parseTopLevelBlocks } from './serialize.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -675,4 +676,11 @@ test('an unfinished section with Lean steps is shown and edited one step at a ti
 	assert.equal(source(renamed), stored.toSpliced(2, 1, '    intro y hy').join('\n'));
 	const split = edit(doc, 3, ['    have hA : x ∈ A := hx', '    skip'])!;
 	assert.equal(source(split), stored.toSpliced(4, 0, '    skip').join('\n'));
+});
+
+test('text that ends on the line of its last words is still text', () => {
+	const lines = ['/-! # Sets', '', 'Some facts. -/', 'theorem t : True := trivial'];
+	const [prose] = parseTopLevelBlocks(lines);
+	assert.deepEqual(prose.kind === 'prose' && prose.lines, ['# Sets', '', 'Some facts.']);
+	assert.deepEqual(prose.kind === 'prose' && prose.rawLeanLines, lines.slice(0, 3));
 });

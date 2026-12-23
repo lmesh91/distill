@@ -8,7 +8,8 @@ what is on screen with what Lean said:
 - Every formula is typeset the way Lean typesets it, without errors, and with no name of Lean in it.
 - Words are in the text font, and nothing that belongs to Lean stands among them.
 - Titles are the titles in the source, and no word is repeated or lost.
-- Steps come in the order of the proof.
+- Steps come in the order of the proof. Those of one depth start at one place, and no row of a line
+  starts left of it.
 - Nothing is cut off, lies over something else, or is too faint: in both themes, in Split view, and in
   a window as narrow as a phone.
 - The outline of a proof has only lines of the proof, and leaves the source alone.
@@ -82,10 +83,37 @@ const readPieces = (root) => {
       return;
     }
     if (node.matches('[class*=badge], [class*=marker]')) return;
+    // The sentence above the first line of a structure is a line of its own.
+    if (node !== root && node.matches('.cm-distill-said-intro, .cm-distill-title-below')) return;
     node.childNodes.forEach(walk);
   };
   walk(root);
   return pieces;
+};
+// Where the first row of a line starts, and the row that starts furthest to the left.
+const startsOf = (root) => {
+  const boxes = [];
+  const walk = (node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      if (!node.textContent.trim()) return;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      boxes.push(...range.getClientRects());
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE || node.matches('button, .katex-mathml, .cm-distill-indent')) return;
+    if (node !== root && node.matches('.cm-distill-said-intro, .cm-distill-title-below')) return;
+    if (node.matches('.katex-html')) { node.querySelectorAll('.base, .katex-base').forEach((b) => boxes.push(b.getBoundingClientRect())); return; }
+    node.childNodes.forEach(walk);
+  };
+  walk(root);
+  const seen = boxes.filter((b) => b.width > 1);
+  if (seen.length === 0) return {};
+  // A tall formula reaches above the words beside it, so a row is all that has its middle within the tallest box.
+  const highest = seen.reduce((a, b) => (b.top < a.top ? b : a));
+  const top = seen.filter((b) => b.top < highest.top + 4).reduce((a, b) => (b.bottom > a.bottom ? b : a));
+  const first = seen.filter((b) => (b.top + b.bottom) / 2 < top.bottom);
+  return { start: Math.min(...first.map((b) => b.left)), furthest: Math.min(...seen.map((b) => b.left)) };
 };
 """
 
@@ -95,14 +123,16 @@ READ_PAGE = "() => {" + READ_PIECES + r"""
   const content = document.querySelector('.english-editor .cm-content');
   const { view } = content.cmTile ?? content.cmView;
   const lines = [];
-  for (const el of content.querySelectorAll('.cm-line, .cm-distill-theorem-title')) {
+  for (const el of content.querySelectorAll('.cm-line, .cm-distill-theorem-title, .cm-distill-title-below, .cm-distill-said-intro')) {
     if (el.matches('.cm-line') && el.querySelector('.cm-distill-theorem-title')) continue;
     const pieces = readPieces(el);
     const box = el.getBoundingClientRect();
     let source = '';
     if (el.matches('.cm-line')) { try { source = view.state.doc.lineAt(view.posAtDOM(el)).text; } catch {} }
     lines.push({
-      pieces, source, kind: el.className, isSaid: el.querySelector('.cm-distill-said') !== null,
+      pieces, source, kind: el.className, isSaid: el.matches('.cm-distill-said') || el.querySelector('.cm-distill-said:not(.cm-distill-said-intro)') !== null,
+      title: el.querySelector('strong')?.textContent ?? '',
+      badge: Math.min(99, ...[...el.querySelectorAll('[class*=badge]')].map(contrastOf)), ...startsOf(el),
       isCutOff: el.scrollWidth > el.clientWidth + 2 || pieces.some((p) => p.right > box.right + 2),
       top: box.top, bottom: box.bottom, left: box.left, right: box.right,
     });
@@ -252,7 +282,7 @@ def prose_of(pieces: list[dict]) -> str:
 
 
 def check(line: dict, from_lean: set[str]) -> list[str]:
-    is_title = "title" in line["kind"]
+    is_title = "theorem-title" in line["kind"]
     if "[unresolved]" in shown(line) or "unresolved" in line["kind"]:
         return ["an unresolved step, though Lean accepts the proof"]
     if shown(line).startswith("⋯"):
@@ -260,6 +290,12 @@ def check(line: dict, from_lean: set[str]) -> list[str]:
     if not (is_prose(line) or line["isSaid"] or is_title):
         return ["code in a card"] if "def-body" in line["kind"] and line["source"].strip() else []
     problems = check_text(line["pieces"], from_lean, is_title)
+    if is_title and shown(line) != line["title"].strip():
+        problems.append("more than a title in the title bar")
+    if line["badge"] < 4.45:
+        problems.append(f"a label that is hard to read: contrast {line['badge']:.1f}")
+    if not is_title and line.get("furthest", 0) < line.get("start", 0) - 1:
+        problems.append(f"a row that starts {line['start'] - line['furthest']:.0f} px left of its line")
     if not (is_title or line["isSaid"]) and not prose_of(line["pieces"]).endswith((".", ":")):
         problems.append("no full stop")
     if line["isCutOff"]:
@@ -335,8 +371,20 @@ def check_lines(lines: list[dict], from_lean: set[str]) -> list[str]:
     problems = [f"{problem}\n    in: {shown(line)}" for line in lines for problem in check(line, from_lean)]
     if len(lines) < 5:
         problems.append("nothing is on screen")
+    # Steps of one depth start at one place, whatever is the matter with them.
+    first_at = {}
+    for line in lines:
+        kind = re.search(r"cm-distill-(step|callout-body|implicit-detail)", line["kind"])
+        if not kind or "start" not in line or not line["source"].strip():
+            continue
+        depth = len(line["source"]) - len(line["source"].lstrip())
+        first = first_at.setdefault((kind.group(1), depth), line)
+        if abs(first["start"] - line["start"]) > 1.5:
+            problems.append(
+                f"{line['start'] - first['start']:+.0f} px from another step of its depth\n    in: {shown(line)}\n    and: {shown(first)}"
+            )
     # Lines that lie over each other.
-    placed = sorted((l for l in lines if l["bottom"] > l["top"] and "title" not in l["kind"]), key=lambda l: l["top"])
+    placed = sorted((l for l in lines if l["bottom"] > l["top"] and not re.search("title|intro", l["kind"])), key=lambda l: l["top"])
     for above, below in zip(placed, placed[1:]):
         if above["bottom"] > below["top"] + 3 and above["left"] < below["right"] and below["left"] < above["right"]:
             problems.append(f"one line lies over another\n    in: {shown(below)}")
@@ -454,8 +502,10 @@ def check_outline(page, lines: list[dict], from_lean: set[str]) -> list[str]:
 READ_ERROR = "() => {" + READ_PIECES + r"""
   const box = document.querySelector('.cm-distill-hover-card').getBoundingClientRect();
   return {
+    // Sentences are in the font for reading. What they quote is code.
+    hasProseInMono: readPieces(document.querySelector('.cm-lean-diag-msg')).some((p) => /mono/i.test((p.font ?? '').split(',')[0])),
     contrast: Math.min(...[...document.querySelectorAll('.cm-lean-diag-msg, .cm-lean-fix')].map(contrastOf)),
-    isInside: box.left >= 0 && box.right <= innerWidth + 1 && box.bottom <= innerHeight + 1,
+    isInside: box.left >= 4 && box.right <= innerWidth - 4 && box.bottom <= innerHeight + 1,
   };
 }"""
 
@@ -504,6 +554,8 @@ def check_suggestions(page) -> list[str]:
         card = page.evaluate(READ_ERROR)
         if card["contrast"] < 3 or not card["isInside"]:
             problems.append(f"{name}: the card is hard to read or cut off: {card}")
+        if card["hasProseInMono"]:
+            problems.append(f"{name}: the message is in the font for code")
         if buttons.first.get_attribute("aria-label") != f"Write: {want}" or not buttons.first.locator(".katex").count():
             problems.append(f"{name}: the button does not show {want!r} like the document")
         if want in page.locator(".cm-lean-diag-msg").first.inner_text():
@@ -536,7 +588,7 @@ def check_file(page, path: Path, is_quick: bool) -> list[str]:
     if not out_of_order(lines[::-1], said):
         problems.append("the check of the order would not notice a page that is upside down")
     source = page.evaluate("() => window.__distill.getHybridSource()")
-    on_screen = [shown(l) for l in lines if "title" in l["kind"]]
+    on_screen = [shown(l) for l in lines if "theorem-title" in l["kind"]]
     for title in titles(source):
         if not any(seen.startswith(title) or seen.endswith(title) for seen in on_screen):
             problems.append(f"the title {title!r} is not on screen. There is {on_screen}")

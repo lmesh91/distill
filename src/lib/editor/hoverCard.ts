@@ -151,7 +151,19 @@ function openCard(view: EditorView): boolean {
 
 /** The shared hover card. Safe to include from several extensions; CodeMirror keeps one copy. */
 export const hoverCard: Extension = [
-	typeof document !== 'undefined' ? tooltips({ position: 'fixed', parent: document.body }) : [],
+	typeof document !== 'undefined'
+		? tooltips({
+				position: 'fixed',
+				parent: document.body,
+				// The card keeps clear of the sides of the window.
+				tooltipSpace: () => ({
+					top: 0,
+					left: 8,
+					bottom: document.documentElement.clientHeight,
+					right: document.documentElement.clientWidth - 8
+				})
+			})
+		: [],
 	pointerTracker,
 	cardTooltip,
 	pinnedCard,

@@ -26,6 +26,7 @@ import type { AtomInfo, TextPart } from '../lean/client.ts';
 import {
 	findStepNode,
 	getStepAtPath,
+	leadingWhitespace,
 	type BlockDocument,
 	type DeclBlock,
 	type ProjectedView
@@ -71,10 +72,17 @@ export type LineRole =
 			title: string;
 			role?: string;
 			defBody?: string;
-			/** What Lean says in words about a line that is not a sentence itself. */
-			said?: TextPart[];
+			/** The statement of an axiom, which is on the line of its name. */
+			below?: TextPart[];
 	  }
-	| { kind: 'callout_body'; isDef?: boolean; isCode?: boolean; said?: TextPart[] }
+	| {
+			kind: 'callout_body';
+			isDef?: boolean;
+			isCode?: boolean;
+			said?: TextPart[];
+			/** The sentence that this line and the ones below it complete, on a row above it. */
+			intro?: TextPart[];
+	  }
 	| { kind: 'notation_line'; symbol: string; latex?: string; isDef?: boolean }
 	| { kind: 'lean_header' }
 	| { kind: 'proof_divider' }
@@ -133,6 +141,9 @@ const highlightLinesField = StateField.define<number[]>({
 	}
 });
 
+/** Formulas of up to this many characters are never broken into two rows. */
+const SHORT_FORMULA = 16;
+
 class KaTeXInlineWidget extends WidgetType {
 	readonly raw: string;
 	readonly latex?: string;
@@ -148,7 +159,8 @@ class KaTeXInlineWidget extends WidgetType {
 	}
 	toDOM(): HTMLElement {
 		const span = document.createElement('span');
-		span.className = 'cm-distill-katex';
+		const isShort = this.raw.length <= SHORT_FORMULA;
+		span.className = `cm-distill-katex${isShort ? ' cm-distill-katex-short' : ''}`;
 		try {
 			katex.render(this.latex ?? unicodeToLatex(this.raw), span, {
 				throwOnError: false,
@@ -192,19 +204,19 @@ export const namedAtoms = (parts: TextPart[]): AtomInfo[] =>
 class SaidWidget extends WidgetType {
 	readonly parts: TextPart[];
 	readonly key: string;
-	readonly isMember: boolean;
-	constructor(parts: TextPart[], isMember = false) {
+	readonly isIntro: boolean;
+	constructor(parts: TextPart[], isIntro = false) {
 		super();
 		this.parts = parts;
-		this.isMember = isMember;
+		this.isIntro = isIntro;
 		this.key = JSON.stringify(parts);
 	}
 	eq(other: SaidWidget): boolean {
-		return other.key === this.key && other.isMember === this.isMember;
+		return other.key === this.key && other.isIntro === this.isIntro;
 	}
 	toDOM(): HTMLElement {
 		const span = document.createElement('span');
-		span.className = this.isMember ? 'cm-distill-said cm-distill-said-member' : 'cm-distill-said';
+		span.className = this.isIntro ? 'cm-distill-said cm-distill-said-intro' : 'cm-distill-said';
 		let count = 0;
 		span.append(
 			renderSegments(segmentsFromParts(this.parts), (element, { kind }) => {
@@ -223,19 +235,23 @@ class SaidWidget extends WidgetType {
 class TheoremHeaderWidget extends WidgetType {
 	readonly title: string;
 	readonly role: string;
-	readonly body?: string | SaidWidget;
-	constructor(title: string, role = 'theorem', body?: string | SaidWidget) {
+	readonly body?: string;
+	/** A statement that is on the line of the title, for a row of its own. */
+	readonly below?: SaidWidget;
+	constructor(title: string, role = 'theorem', body?: string, below?: SaidWidget) {
 		super();
+		this.below = below;
 		this.title = title;
 		this.role = role;
 		this.body = body;
 	}
 	eq(other: TheoremHeaderWidget): boolean {
-		const isSameBody =
-			this.body instanceof SaidWidget && other.body instanceof SaidWidget
-				? this.body.eq(other.body)
-				: this.body === other.body;
-		return other.title === this.title && other.role === this.role && isSameBody;
+		return (
+			other.title === this.title &&
+			other.role === this.role &&
+			other.body === this.body &&
+			other.below?.key === this.below?.key
+		);
 	}
 	toDOM(): HTMLElement {
 		const { label, isDef } = roleLabel(this.role);
@@ -255,9 +271,14 @@ class TheoremHeaderWidget extends WidgetType {
 		if (this.body) {
 			const b = document.createElement('span');
 			b.className = 'cm-distill-def-inline-body';
-			if (this.body instanceof SaidWidget) b.append(this.body.toDOM());
-			else b.textContent = ' ' + this.body;
+			b.textContent = ' ' + this.body;
 			wrap.append(b);
+		}
+		if (this.below) {
+			const row = document.createElement('span');
+			row.className = 'cm-distill-title-below';
+			row.append(this.below.toDOM());
+			wrap.append(row);
 		}
 		return wrap;
 	}
@@ -475,6 +496,12 @@ function addInlineMath(
 				to,
 				deco: Decoration.replace({ widget: new KaTeXInlineWidget(span.raw, span.latex) })
 			});
+			if (/^[.,;:)]/.test(line.text.slice(span.to)))
+				decos.push({
+					from,
+					to: to + 1,
+					deco: Decoration.mark({ class: 'cm-distill-keep', inclusiveStart: true })
+				});
 		}
 	}
 	for (const words of getWordsForLine(line.text, hybridLine1Based, richText)) {
@@ -487,6 +514,30 @@ function addInlineMath(
 	for (const d of decos) {
 		builder.add(d.from, d.to, d.deco);
 	}
+}
+
+/**
+ * A line with its class. Its indentation gets a width that does not depend on the font, and the rows
+ * that the line wraps to start below its text (see `.cm-distill-hang`).
+ */
+function addHangingLine(
+	builder: RangeSetBuilder<Decoration>,
+	line: { from: number; text: string },
+	cls: string,
+	above?: WidgetType
+) {
+	const indent = leadingWhitespace(line.text).length;
+	builder.add(
+		line.from,
+		line.from,
+		Decoration.line({
+			class: `${cls} cm-distill-hang`,
+			attributes: { style: `--indent: ${indent}` }
+		})
+	);
+	if (above) builder.add(line.from, line.from, Decoration.widget({ widget: above, side: -1 }));
+	if (indent > 0)
+		builder.add(line.from, line.from + indent, Decoration.mark({ class: 'cm-distill-indent' }));
 }
 
 function renderProseLineDecorations(
@@ -579,11 +630,7 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 				renderProseLineDecorations(builder, view, line, hlClass);
 				break;
 			case 'remark':
-				builder.add(
-					line.from,
-					line.from,
-					Decoration.line({ class: `cm-distill-remark-line${hlClass}` })
-				);
+				addHangingLine(builder, line, `cm-distill-remark-line${hlClass}`);
 				addInlineMath(
 					builder,
 					view,
@@ -605,7 +652,8 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 							widget: new TheoremHeaderWidget(
 								role.title,
 								role.role,
-								role.said ? new SaidWidget(role.said) : role.defBody
+								role.defBody,
+								role.below && new SaidWidget(role.below)
 							)
 						})
 					);
@@ -625,7 +673,7 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 			}
 			case 'notation_line': {
 				const bodyCls = role.isDef ? 'cm-distill-def-body' : 'cm-distill-callout-body';
-				builder.add(line.from, line.from, Decoration.line({ class: `${bodyCls}${hlClass}` }));
+				addHangingLine(builder, line, `${bodyCls}${hlClass}`);
 				if (!cursorInRange(view, line.from, line.to)) {
 					const indentLen = text.length - text.trimStart().length;
 					builder.add(
@@ -649,17 +697,23 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 				const bodyCls = role.isDef ? 'cm-distill-def-body' : 'cm-distill-callout-body';
 				const isSaid = role.said && !cursorInRange(view, line.from, line.to);
 				const codeCls = role.isCode && !isSaid ? ' cm-distill-code-body' : '';
-				builder.add(
-					line.from,
-					line.from,
-					Decoration.line({ class: `${bodyCls}${codeCls}${hlClass}` })
+				const memberCls = role.said
+					? leadingWhitespace(text)
+						? ' cm-distill-member'
+						: ' cm-distill-member-intro'
+					: '';
+				addHangingLine(
+					builder,
+					line,
+					`${bodyCls}${codeCls}${memberCls}${hlClass}`,
+					role.intro && new SaidWidget(role.intro, true)
 				);
 				if (isSaid) {
 					const indentLen = text.length - text.trimStart().length;
 					builder.add(
 						line.from + indentLen,
 						line.to,
-						Decoration.replace({ widget: new SaidWidget(role.said!, indentLen > 0) })
+						Decoration.replace({ widget: new SaidWidget(role.said!) })
 					);
 					break;
 				}
@@ -691,11 +745,7 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 				);
 				break;
 			case 'unresolved':
-				builder.add(
-					line.from,
-					line.from,
-					Decoration.line({ class: `cm-distill-unresolved-line${hlClass}` })
-				);
+				addHangingLine(builder, line, `cm-distill-unresolved-line${hlClass}`);
 				addInlineMath(
 					builder,
 					view,
@@ -713,7 +763,7 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 					(isUnavail
 						? 'cm-distill-implicit-detail cm-distill-implicit-detail-unavail'
 						: 'cm-distill-implicit-detail') + depthCls;
-				builder.add(line.from, line.from, Decoration.line({ class: `${detailCls}${hlClass}` }));
+				addHangingLine(builder, line, `${detailCls}${hlClass}`);
 				const prefixStart = line.from + indentLen;
 				if (role.hasExpansion && role.stepId && role.detailId) {
 					const sid = role.stepId;
@@ -756,7 +806,7 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 				const extra =
 					(stepMeta?.unresolved ? ' cm-distill-step-unresolved' : '') +
 					(stepMeta?.admitted ? ' cm-distill-step-admitted' : '');
-				builder.add(line.from, line.from, Decoration.line({ class: baseCls + extra + hlClass }));
+				addHangingLine(builder, line, baseCls + extra + hlClass);
 				if (stepMeta?.hasDetails) {
 					const widgetPos = line.from + (text.length - text.trimStart().length);
 					builder.add(
@@ -931,7 +981,10 @@ export function buildPreviewMeta(
 				const dRole = decl.role ?? 'theorem';
 				const isDef = roleLabel(dRole).isDef;
 				const code = isDef ? codeDefinition(headerLinesOf(decl)) : null;
-				const said = decl.members?.find((m) => m.line === owner.lineOffset)?.text;
+				const memberOn = (line: number) => decl.members?.find((m) => m.line === line)?.text;
+				const said = memberOn(owner.lineOffset);
+				// `where` can be on the line of the title. The title bar has only the title.
+				const intro = owner.lineOffset === 1 ? memberOn(0) : undefined;
 				if (text.trim() === 'proof') {
 					lineRoles.set(vl, { kind: 'proof_divider' });
 				} else if (isFirstHeaderLine) {
@@ -941,7 +994,9 @@ export function buildPreviewMeta(
 						role: dRole,
 						// With members, a sentence introduces the parameters.
 						defBody: decl.members?.length ? undefined : code?.binders || undefined,
-						...(said && { said })
+						...(dRole === 'axiom' && {
+							below: decl.statementRichText?.filter((p) => p.kind === 'math')
+						})
 					});
 				} else {
 					const matchedNot = decl.attachedNotations?.find((n) => text.includes(`"${n.symbol}"`));
@@ -957,7 +1012,8 @@ export function buildPreviewMeta(
 							kind: 'callout_body',
 							isDef,
 							isCode: code !== null,
-							...(said && { said })
+							...(said && { said }),
+							...(intro && { intro })
 						});
 					}
 				}
@@ -974,7 +1030,10 @@ export function buildPreviewMeta(
 			const generatedDetails = st.children.filter((c) => c.origin === 'generated');
 			lineSteps.set(vl, {
 				stepId: st.id,
-				hasDetails: isFirstLine && (generatedDetails.length > 0 || Boolean(st.hasExpansion)),
+				// Steps that are on the page already are nothing to unfold.
+				hasDetails:
+					isFirstLine &&
+					(generatedDetails.length > 0 || (Boolean(st.hasExpansion) && st.children.length === 0)),
 				detailCount: Math.max(generatedDetails.length, st.hasExpansion ? 1 : 0),
 				expanded: st.expanded,
 				unresolved: st.status === 'error' || st.status === 'unresolved',

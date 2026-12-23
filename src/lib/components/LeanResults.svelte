@@ -1,5 +1,7 @@
 <script lang="ts">
+	import RichText from '$lib/components/RichText.svelte';
 	import type { Diagnostic } from '$lib/lean/client';
+	import { messageSegments } from '$lib/lean/messages';
 	import { summarizeLeanResults } from '$lib/lean/results';
 
 	let {
@@ -36,7 +38,7 @@
 						<span class="badge">{item.label}</span>
 						Line {item.line + 1}, col {item.character + 1}
 					</button>
-					<pre class="message">{item.message}</pre>
+					<div class="message"><RichText segments={messageSegments(item.message)} /></div>
 				</li>
 			{/each}
 		</ul>
@@ -163,7 +165,7 @@
 		margin: 0;
 		padding: var(--space-2) var(--space-3);
 		overflow-x: auto;
-		font: var(--text-code-sm) / 1.6 var(--font-mono);
+		font: 0.94rem / 1.5 var(--font-reading);
 		white-space: pre-wrap;
 	}
 </style>
