@@ -19,7 +19,7 @@
 }
 
 /* The card draws its own surface, so CodeMirror's container stays invisible around it. */
-.cm-tooltip.cm-tooltip-hover:has(.cm-distill-hover-card) {
+.cm-tooltip.cm-tooltip:has(.cm-distill-hover-card) {
 	z-index: 120;
 	border: none;
 	background: transparent;

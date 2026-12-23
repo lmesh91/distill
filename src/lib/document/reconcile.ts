@@ -16,6 +16,7 @@ import {
 	type LeanSection,
 	type StepKind,
 	type StepLanguage,
+	type SaidPart,
 	type StepNode,
 	type StepPath,
 	type StepStatus
@@ -104,6 +105,8 @@ function makeGeneratedDetail(
 /** Steps of Lean that are said on the lines of one node, each with the last line that says it. */
 interface SaidStep {
 	step: InteractiveStep;
+	depth: number;
+	firstLine: number;
 	lastLine: number;
 }
 
@@ -116,8 +119,9 @@ function sayInOrder(
 ): { lines: string[]; said: SaidStep[] } {
 	const lines: string[] = [];
 	const said = steps.map(({ step, depth }) => {
+		const firstLine = lines.length;
 		lines.push(...formatIndentedEnglish([step], indent + '  '.repeat(depth), true));
-		return { step, lastLine: lines.length - 1 };
+		return { step, depth, firstLine, lastLine: lines.length - 1 };
 	});
 	return { lines, said };
 }
@@ -132,6 +136,22 @@ const inOrder = (
 		.flatMap((step) => [{ step, depth }, ...inOrder(step.children ?? [], depth + 1)]);
 
 const isEnglishStep = (step: InteractiveStep): boolean => step.sourceMode === 'english';
+
+/** The step is not proved, or Distill cannot explain it. */
+const isOpenStep = (step: InteractiveStep): boolean =>
+	hasAdmittedStep(step) || UNEXPLAINED.has(step.kind);
+
+const partsOf = (said: SaidStep[]): SaidPart[] | undefined =>
+	said.some((s) => s.depth > 0)
+		? said
+				.filter((s) => s.lastLine >= s.firstLine)
+				.map((s) => ({
+					from: s.firstLine,
+					to: s.lastLine,
+					depth: s.depth,
+					isOpen: isOpenStep(s.step)
+				}))
+		: undefined;
 
 const startLineOf = (step: InteractiveStep): number =>
 	Math.min(...step.leanSpans.map((sp) => sp.startLine));
@@ -170,6 +190,9 @@ function buildGeneratedChildren(said: SaidStep[], parentId: string): StepNode[] 
 	}
 	return out;
 }
+
+/** Kinds of steps that are shown as Lean. */
+export const UNEXPLAINED: ReadonlySet<StepKind> = new Set(['opaque', 'explanation_unavailable']);
 
 const NON_PROOF_ROLES = new Set(['definition', 'structure', 'inductive', 'axiom', 'opaque']);
 
@@ -524,6 +547,7 @@ export function reconcileInspection(
 							nestingDepth: primary.nestingDepth ?? depth,
 							englishLines,
 							leanLines,
+							parts: language === 'lean' && !hasErr ? partsOf(said) : undefined,
 							verifiedGivenAdmitted: vga.length ? vga : undefined,
 							errorMessage: errMsg,
 							children: [...authoredChildren, ...genChildren],
@@ -620,6 +644,7 @@ export function reconcileInspection(
 			leanHeaderLines,
 			isTermProof,
 			endsUnfinished: Boolean(iDecl.endsUnfinished),
+			isVerified: iDecl.verification?.status === 'verified',
 			attachedNotations: iDecl.attachedNotations,
 			statementRichText: iDecl.statement ?? undefined,
 			members: iDecl.members,

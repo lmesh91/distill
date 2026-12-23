@@ -15,6 +15,7 @@ import {
 	type BlockDocument
 } from './hybridDocument.ts';
 import { buildPreviewMeta } from '../editor/livePreview.ts';
+import { checked, detailOf, leanStep, lineSpan, proofDocument } from './proofFixture.ts';
 
 test('English projection preserves induction and cases child steps', () => {
 	const raw = [
@@ -1103,21 +1104,6 @@ test('editing one branch of a Lean-authored split from English view leaves sibli
 	assert.deepEqual(getStepAtPath(decl.steps, [2, 0])!.rawLines, ['  · exact Or.inr h']);
 });
 
-const checked = {
-	status: 'verified',
-	statementVerified: true,
-	proofVerified: true,
-	hasSorry: false,
-	hasGaps: false,
-	skippedPasses: []
-};
-const lineSpan = (startLine: number, endLine = startLine) => ({
-	startLine,
-	startChar: 0,
-	endLine,
-	endChar: 200
-});
-
 test('Declarations on neighbouring lines are shown once, and edited one at a time', () => {
 	const lines = [
 		'import Distill',
@@ -1276,52 +1262,9 @@ test('Declarations that Lean cannot read yet are still shown as cards', () => {
 	assert.equal(at('open Distill')?.kind, 'preamble');
 });
 
-/** A step of Lean on some lines, with others inside it. */
-const leanStep = (
-	id: string,
-	english: string,
-	lines: [number, number],
-	...children: any[]
-): any => ({
-	id,
-	kind: 'step',
-	text: [{ kind: 'text', text: english }],
-	leanSpans: [lineSpan(...lines)],
-	sourceMode: 'lean',
-	origin: 'authored',
-	englishSource: english,
-	originRelation: 'direct',
-	nodeIds: [],
-	hasExpansion: children.length > 0,
-	children
-});
-const detailOf = (step: any) => ({ ...step, origin: 'generated', folded: true });
-
-/** The document with a theorem that has these steps. */
+/** The document with a theorem that has these steps, which must not change the source. */
 const checkedProof = (lines: string[], steps: any[]) => {
-	const doc = reconcileInspection(
-		createUnstructuredDocument(lines.join('\n')),
-		{
-			schemaVersion: 2,
-			semanticTokens: [],
-			lines: [],
-			declarations: [
-				{
-					id: 'decl:t',
-					declName: 't',
-					role: 'theorem',
-					span: lineSpan(0, lines.length - 1),
-					headerSpan: lineSpan(0),
-					bodySpan: lineSpan(1, lines.length - 1),
-					headerOrigin: 'lean',
-					englishHeader: 'distill theorem t\n  Then P.',
-					verification: checked,
-					steps
-				}
-			]
-		} as any,
-		[]
-	);
+	const doc = proofDocument(lines, steps);
 	assert.equal(serializeBlocks(doc), lines.join('\n'), 'the source stays as it is');
 	assert.deepEqual(projectView(doc, 'lean').lines, lines, 'Code view shows all of it');
 	return doc;

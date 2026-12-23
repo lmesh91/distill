@@ -11,6 +11,8 @@ what is on screen with what Lean said:
 - Steps come in the order of the proof.
 - Nothing is cut off, lies over something else, or is too faint: in both themes, in Split view, and in
   a window as narrow as a phone.
+- The outline of a proof has only lines of the proof, and leaves the source alone.
+- A sentence that cannot be read has buttons for sentences that can.
 - The card of every word that can be pointed at explains it, and the goals read like the proof.
 
 `python3 scripts/test-display.py [file.lean …]` checks other files. `--quick` leaves out the cards and the
@@ -402,6 +404,97 @@ def check_goals(page) -> list[str]:
     return problems
 
 
+def check_outline(page, lines: list[dict], from_lean: set[str]) -> list[str]:
+    """Fold the proofs inside the steps, open one of them, and unfold them all."""
+    unpressed = page.locator('.cm-distill-outline-btn[aria-pressed="false"]')
+    folded = page.locator('.cm-distill-outline-btn[aria-expanded="false"]')
+    before = page.evaluate("() => window.__distill.getHybridSource()")
+    proofs = unpressed.count()
+    if proofs == 0:
+        return []
+    for _ in range(proofs):
+        unpressed.first.click()
+    problems = []
+    everything = [shown(l) for l in lines]
+    for width in [1100, 420]:
+        there = show(page, "Document", width, "light")
+        texts = [shown(l) for l in there]
+        problems += [f"outline, {width} px: {p}" for p in check_lines(there, from_lean)]
+        rest = iter(everything)
+        if not all(text in rest for text in texts):
+            problems.append(f"outline, {width} px: it has lines that the proof does not have")
+        if folded.count() == 0 or len(texts) >= len(everything):
+            problems.append(f"outline, {width} px: nothing is folded")
+    folded.first.click()
+    if len(page.evaluate(READ_PAGE)) <= len(texts):
+        problems.append("outline: a part does not open by itself")
+    pressed = page.locator('.cm-distill-outline-btn[aria-pressed="true"]')
+    for _ in range(proofs):
+        pressed.first.click()
+    if [shown(l) for l in show(page, "Document", 1100, "light")] != everything:
+        problems.append("outline: the proof is not the same after it was folded")
+    if page.evaluate("() => window.__distill.getHybridSource()") != before:
+        problems.append("outline: the source has changed")
+    return problems
+
+
+MISSPELLED = suite.HEAD + """distill theorem subsets are transitive
+  Let A, B, and C be sets.
+  Suppose that A ⊆ B and B ⊆ C.
+  Then A ⊆ C.
+proof
+  Let x ∈ A.
+  Sinse A ⊆ B and x ∈ A, x ∈ B.
+  Since B ⊆ C and x ∈ B, x ∈ C.
+"""
+
+
+def check_suggestions(page) -> list[str]:
+    """A sentence that cannot be read has buttons for what can, which change the text only if pressed."""
+    page.set_viewport_size({"width": 1100, "height": 800})
+    page.evaluate("(source) => window.__distill.loadSource(source)", MISSPELLED)
+    suite.wait_answer(page)
+    want = "Since A ⊆ B and x ∈ A, x ∈ B."
+    buttons = page.locator(".cm-distill-hover-card .cm-lean-fix")
+    line = suite.editor_state(page, "document")["lines"].index("  Sinse A ⊆ B and x ∈ A, x ∈ B.")
+    source = "() => window.__distill.getHybridSource()"
+
+    def by_mouse():
+        page.mouse.move(2, 2)
+        box = page.locator(".english-editor .cm-lean-squiggle-error").first.bounding_box()
+        page.mouse.move(box["x"] + 4, box["y"] + 10)
+        page.mouse.move(box["x"] + 8, box["y"] + 10, steps=3)
+        buttons.first.wait_for(timeout=5000)
+
+    def by_keyboard():
+        suite.put_cursor(page, "document", line)
+        page.keyboard.press("Control+.")
+        buttons.first.wait_for(timeout=5000)
+
+    problems = []
+    for name, open_card, press in [
+        ("mouse", by_mouse, lambda: buttons.first.click()),
+        ("keyboard", by_keyboard, lambda: page.keyboard.press("Enter")),
+    ]:
+        open_card()
+        if buttons.first.get_attribute("aria-label") != f"Write: {want}" or not buttons.first.locator(".katex").count():
+            problems.append(f"{name}: the button does not show {want!r} like the document")
+        if want in page.locator(".cm-lean-diag-msg").first.inner_text():
+            problems.append(f"{name}: the suggestion is in the message too")
+        if page.evaluate(source) != MISSPELLED:
+            problems.append(f"{name}: the text changed before a button was pressed")
+        press()
+        suite.wait_answer(page)
+        if page.evaluate(source) != MISSPELLED.replace("Sinse", "Since"):
+            problems.append(f"{name}: the button did not write the sentence:\n{page.evaluate(source)}")
+        page.locator(".english-editor .cm-content").focus()
+        page.keyboard.press("Control+z")
+        suite.wait_answer(page)
+        if page.evaluate(source) != MISSPELLED:
+            problems.append(f"{name}: undo does not bring the old sentence back")
+    return [f"suggestions, {p}" for p in problems]
+
+
 def check_file(page, path: Path, is_quick: bool) -> list[str]:
     page.evaluate("(source) => window.__distill.loadSource(source)", path.read_text())
     show(page, "Document", 1100, "light")
@@ -432,8 +525,9 @@ def check_file(page, path: Path, is_quick: bool) -> list[str]:
             problems.append(f"{where}: the page is wider than the window")
         if [shown(l) for l in there] != [shown(l) for l in lines]:
             problems.append(f"{where}: the text is not the same")
+    show(page, "Document", 1100, "light")
+    problems += check_outline(page, lines, from_lean)
     if not is_quick:
-        show(page, "Document", 1100, "light")
         problems += check_hovers(page) + check_goals(page)
     print(f"{path.name}: {len(lines)} lines, {len(problems)} problems", flush=True)
     return [f"{path.name}: {problem}" for problem in problems]
@@ -451,6 +545,7 @@ def main() -> int:
         suite.wait_answer(page)
         for file in files:
             problems += check_file(page, file, is_quick)
+        problems += check_suggestions(page)
         browser.close()
     print("\n".join(problems))
     print("PASS" if not problems else f"FAIL: {len(problems)} problems")

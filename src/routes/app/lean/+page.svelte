@@ -29,6 +29,7 @@
 		type EditorEvent,
 		type EditorState
 	} from '$lib/editor/editorState';
+	import { outlinesOf } from '$lib/editor/outline';
 	import { buildPreviewMeta, type LivePreviewMeta } from '$lib/editor/livePreview';
 	import type {
 		AtomInfo,
@@ -569,6 +570,8 @@ open Distill Distill.English
 		mapDiagnosticsToView(uniqueDiagnostics, englishProj.hybridToViewLines, englishProj.lines, true)
 	);
 
+	const outlines = $derived(outlinesOf(hybrid, englishProj, mappedEnglishDiagnostics));
+
 	let leanViewTimer: ReturnType<typeof setTimeout> | undefined;
 	let lastDispatchedLeanViewText = '';
 
@@ -927,6 +930,7 @@ open Distill Distill.English
 						{previewMeta}
 						highlightedLines={highlightedEnglishLines}
 						diagnostics={mappedEnglishDiagnostics}
+						{outlines}
 						{suggestionsFor}
 						showHeader={false}
 						onuseredit={handleEnglishUserEdit}

@@ -23,6 +23,7 @@
 	import 'katex/dist/katex.min.css';
 	import '$lib/styles/livePreview.css';
 	import '$lib/styles/editorDiagnostics.css';
+	import { outline, setOutlines, shownAgain, type ProofOutline } from '$lib/editor/outline';
 	import { insertMenu } from '$lib/editor/insertMenu';
 	import { atomHover } from '$lib/editor/atomHover';
 
@@ -34,6 +35,7 @@
 		previewMeta = { lineSteps: new Map() },
 		highlightedLines = [],
 		diagnostics = [],
+		outlines = [],
 		showHeader = true,
 		placeholderText = 'Write a theorem and proof in English (e.g. "distill theorem ...")…',
 		suggestionsFor,
@@ -51,6 +53,8 @@
 		previewMeta?: LivePreviewMeta;
 		highlightedLines?: number[];
 		diagnostics?: Diagnostic[];
+		/** The parts of each proof that can be folded. */
+		outlines?: ProofOutline[];
 		showHeader?: boolean;
 		placeholderText?: string;
 		/** What the author can write instead, with places in this view. */
@@ -183,6 +187,7 @@
 		view.dispatch({
 			changes: { from: 0, to: cur.length, insert: next },
 			selection: { anchor, head },
+			annotations: shownAgain.of(true),
 			scrollIntoView: false
 		});
 		view.scrollDOM.scrollTop = savedScrollTop;
@@ -294,6 +299,7 @@
 			extensions: [
 				drawSelection(),
 				insertMenu,
+				outline,
 				sharedHistoryKeymap,
 				keymap.of(defaultKeymap),
 				EditorView.lineWrapping,
@@ -419,6 +425,11 @@
 	$effect(() => {
 		if (!view) return;
 		view.dispatch({ effects: setPreviewMetaEffect.of(previewMeta) });
+	});
+
+	$effect(() => {
+		const next = outlines;
+		view?.dispatch({ effects: setOutlines.of(next) });
 	});
 
 	$effect(() => {
