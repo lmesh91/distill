@@ -243,7 +243,7 @@ private partial def Reason.say (r : Reason) : MetaM SaidReason := do
     before := "By the definition of " ++ (← definitionPhrase d.declName d.phrase) ++ ", " }
 
 /-- Formulas next to each other as one. -/
-private def joinedLatex (text : RichText) : String :=
+def joinedLatex (text : RichText) : String :=
   String.join <| text.toList.map fun
     | .math s latex? => latex?.getD s
     | part => part.plain
@@ -383,6 +383,8 @@ where go : Move Formula Reason → MetaM Phrase
       return Core.say (if facts.isEmpty then "Therefore, {claims}{by}."
         else "Since {facts}, {claims}{by}.") slots
     let similarly := manner == .similarly
+    -- "Because P and Q, we have that P" tells the reader nothing.
+    if !closes && facts.size == 1 && reason.isNone && claims.all (fun c => facts[0]!.conjuncts.contains c.expr) then return {}
     -- Two ways to write the same, such as `¬ 0 ≤ x` and `x < 0`, or the same with a cast.
     if ← facts.anyM fun f => return joinedLatex (← f.asClaim).text == joinedLatex slots[0]!.2.text then return {}
     let said := Core.say (match facts.isEmpty, similarly with

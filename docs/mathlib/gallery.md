@@ -2,7 +2,7 @@
 
 Written by `lean/mathlib/gallery.py` from `DistillMathlib/Gallery.lean` and `DistillMathlib/Gallery/`;
 do not edit. The Lean is what a person wrote, and the English is what Distill shows for it.
-167 of 168 are explained in full.
+168 of 168 are explained in full.
 
 ## Numbers
 
@@ -1146,10 +1146,10 @@ Let $n$ be a natural number. Suppose that $n \neq 1$. Then there exists $p$ such
 
 *Proof.*
 
-- Take $p = \operatorname{minFac}(n)$.
-- We show that $\operatorname{minFac}(n)$ is prime and $\operatorname{minFac}(n) \mid n$.
-  - Because $n \neq 1$, we have that $\operatorname{minFac}(n)$ is prime, as every natural number other than $1$ has a smallest prime factor.
-  - Therefore, $\operatorname{minFac}(n)$ is prime and $\operatorname{minFac}(n) \mid n$, as the smallest prime factor of a number divides it.
+- Take $p = \operatorname{lpf}(n)$.
+- We show that $\operatorname{lpf}(n)$ is prime and $\operatorname{lpf}(n) \mid n$.
+  - Because $n \neq 1$, we have that $\operatorname{lpf}(n)$ is prime, as every natural number other than $1$ has a smallest prime factor.
+  - Therefore, $\operatorname{lpf}(n)$ is prime and $\operatorname{lpf}(n) \mid n$, as the smallest prime factor of a number divides it.
 
 ### infinitely_many_primes
 
@@ -1173,7 +1173,7 @@ Let $N$ be a natural number. Then there exists $p$ such that $N \le p$ and $p$ i
 
 *Proof.*
 
-- Let $p = \operatorname{minFac}(N! + 1)$.
+- Let $p = \operatorname{lpf}(N! + 1)$.
 - We show that $p$ is prime.
   - As every natural number other than $1$ has a smallest prime factor, it suffices to show that $N! + 1 \neq 1$.
   - We have that $0 < N!$, as factorials are positive.
@@ -1195,23 +1195,14 @@ Let $N$ be a natural number. Then there exists $p$ such that $N \le p$ and $p$ i
 
 ```lean
 theorem prime_dvd_square {p a : ℕ} (hp : p.Prime) (h : p ∣ a ^ 2) : p ∣ a := by
-  rw [pow_two] at h
-  rcases hp.dvd_mul.mp h with h | h
-  · exact h
-  · exact h
+  exact hp.dvd_of_dvd_pow h
 ```
 
 Let $p$ and $a$ be natural numbers. Suppose that $p$ is prime and $p \mid a^{2}$. Then $p \mid a$.
 
 *Proof.*
 
-- Because $p \mid a^{2}$, we have that $p \mid a \cdot a$.
-- Because $p$ is prime and $p \mid a \cdot a$, we have that $p \mid a$ or $p \mid a$ by Euclid's lemma.
-- We consider two cases.
-- In the case where $p \mid a$:
-  - We already know that $p \mid a$, which is what we needed to show.
-- In the case where $p \mid a$:
-  - We already know that $p \mid a$, which is what we needed to show.
+- Since $p$ is prime and $p \mid a^{2}$, $p \mid a$, as a prime that divides a power of a number divides the number.
 
 ### sqrt_two_not_rational
 
@@ -1232,7 +1223,7 @@ There are no $a$ and $b$ such that $b \neq 0$, $a$ and $b$ are coprime, and $a^{
 *Proof.*
 
 - Suppose, for contradiction, that there exist $a$ and $b$ such that $b \neq 0$, $a$ and $b$ are coprime, and $a^{2} = 2 b^{2}$.
-- Let $a$ and $b$ be such that $b \neq 0$, $\gcd(a, b) = 1$, and $a^{2} = 2 b^{2}$.
+- Let $a$ and $b$ be such that $b \neq 0$, $a$ and $b$ are coprime, and $a^{2} = 2 b^{2}$.
 - Because $a^{2} = 2 b^{2}$, we have that $2 \mid a$, as a prime that divides a power of a number divides the number and $2$ is prime.
 - Therefore, we can choose $c$ such that $a = 2 c$.
 - Because $(2 c)^{2} = 2 b^{2}$, we have that $b^{2} = 2 c^{2}$ by nonlinear arithmetic.
@@ -2774,12 +2765,12 @@ theorem monotone_converges {a : ℕ → ℝ} (ha : Monotone a) (hb : BddAbove (r
   exact tendsto_atTop_ciSup ha hb
 ```
 
-Let $a$ be a function from $\mathbb{N}$ to $\mathbb{R}$. Suppose that $a$ is monotone and $\operatorname{im} a$ is bounded above. Then there exists $L$ such that $a$ converges to $L$.
+Let $a$ be a function from $\mathbb{N}$ to $\mathbb{R}$. Suppose that $a$ is monotone and bounded above. Then there exists $L$ such that $a$ converges to $L$.
 
 *Proof.*
 
 - Take $L = \sup_{n} a(n)$.
-- Since $a$ is monotone and $\operatorname{im} a$ is bounded above, $a$ converges to $\sup_{n} a(n)$ by the monotone convergence theorem.
+- Since $a$ is monotone and bounded above, $a$ converges to $\sup_{n} a(n)$ by the monotone convergence theorem.
 
 ## Continuity
 
@@ -2867,7 +2858,7 @@ Let $f$ be a function from $\mathbb{R}$ to $\mathbb{R}$. Suppose that $f$ is con
     - Since $0 \le f(0)$, $0 \le f(0) - 0$ by linear arithmetic.
       - Suppose that $f(0) - 0 < 0$.
       - Adding $0 \le f(0)$ and $f(0) - 0 < 0$ gives a contradiction.
-- By `intermediate_value_Icc'`, since the function $x \mapsto f(x) - x$ is continuous on $[0, 1]$ and $0 \in [f(1) - 1, f(0) - 0]$, we can choose $x \in [0, 1]$ such that $f(x) - x = 0$.
+- By the intermediate value theorem, since the function $x \mapsto f(x) - x$ is continuous on $[0, 1]$ and $0 \in [f(1) - 1, f(0) - 0]$, we can choose $x \in [0, 1]$ such that $f(x) - x = 0$.
 - Take $x$.
 - It suffices to show that $f(x) = x$.
 - Since $f(x) - x = 0$, $f(x) = x$ by linear arithmetic.
@@ -3231,7 +3222,8 @@ Let $G$ and $H$ be groups. Let $f$ be a homomorphism from $G$ to $H$. Let $k$ be
 
 *Proof.*
 
-- This step is proved in Lean (by `rw`); no English explanation is available. Goal before: $g k g^{-1} \in \ker f$. Goal after: $f(g k g^{-1}) = 1$.
+- Because $k \in \ker f$, we have that $f(k) = 1$.
+- It suffices to show that $f(g k g^{-1}) = 1$.
 - We have $f(g k g^{-1})$ $=$ $f(g) f(k) (f(g))^{-1}$ (as homomorphisms preserve products and inverses) $=$ $f(g) (f(g))^{-1}$ (since $f(k) = 1$) $=$ $1$.
   - We have $f(g k g^{-1})$ $=$ $f(g k) f(g^{-1})$ (as homomorphisms preserve products) $=$ $f(g) f(k) f(g^{-1})$ (as homomorphisms preserve products) $=$ $f(g) f(k) (f(g))^{-1}$ (as homomorphisms preserve inverses).
   - We have $f(g) f(k) (f(g))^{-1}$ $=$ $f(g) \cdot 1 (f(g))^{-1}$ (since $f(k) = 1$) $=$ $f(g) (f(g))^{-1}$.
@@ -3306,9 +3298,7 @@ Let $G$ be a group. Let $S$ be a set of elements of $G$. Suppose that $S$ is non
 - Since $S$ is nonempty, we can choose $a \in S$.
 - We show that $1 \in S$.
   - Because $a \in S$, we have that $a a^{-1} \in S$ by assumption.
-  - We show that $1 \in S$.
-    - Because $a a^{-1} \in S$, we have that $1 \in S$.
-    - Therefore, $1 \in S$.
+  - Therefore, $1 \in S$.
 - It suffices to show that for every $x \in S$, $x^{-1} \in S$.
 - Let $x \in S$.
 - Because $1 \in S$ and $x \in S$, we have that $1 x^{-1} \in S$ by assumption.
@@ -3438,10 +3428,8 @@ Let $R$ be a commutative ring. Let $I$ and $J$ be ideals of $R$. Let $x$ and $r$
 
 - We show that $r x \in I$ and $r x \in J$.
   - We show that $r x \in I$.
-    - Because $x \in I$ and $x \in J$, we have that $x \in I$.
     - Therefore, $r x \in I$, as an ideal contains the multiples of its elements.
   - We show that $r x \in J$.
-    - Because $x \in I$ and $x \in J$, we have that $x \in J$.
     - Therefore, $r x \in J$, as an ideal contains the multiples of its elements.
   - Therefore, $r x \in I$ and $r x \in J$.
 
@@ -3651,7 +3639,7 @@ Let $X$ be a topological space. Let $A$ be a set of elements of $X$. Suppose tha
 - As a set is open if and only if it is a neighborhood of each of its points, it suffices to show that for every $x \in A$, $A$ is a neighborhood of $x$.
   - We have that $A$ is open if and only if for every $x \in A$, $A$ is a neighborhood of $x$ (as a set is open if and only if it is a neighborhood of each of its points).
 - Let $x \in A$.
-- By assumption, since $x \in A$, we can choose $U$ such that $\mathrm{IsOpen}(U)$, $x \in U$, and $U \subseteq A$.
+- By assumption, since $x \in A$, we can choose $U$ such that $U$ is open, $x \in U$, and $U \subseteq A$.
 - We show that $A$ is a neighborhood of $x$.
   - Because $U$ is open and $x \in U$, we have that $U$ is a neighborhood of $x$, as an open set is a neighborhood of each of its points.
   - Since $U \subseteq A$ and $U$ is a neighborhood of $x$, $A$ is a neighborhood of $x$.

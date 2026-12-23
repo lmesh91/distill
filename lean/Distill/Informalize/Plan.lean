@@ -187,7 +187,9 @@ private def planRestated (declName : Name) (step : ExtractedStep) :
       -- A fact that says the same by definition is still the same one to Lean.
       let same? := before.lctx.find? d.fvarId
       let some old := same? <|> before.lctx.findFromUserName? d.userName | return none
-      if same?.isNone && (after.lctx.contains old.fvarId || !(← isProp old.type)) then return none
+      if same?.isNone && after.lctx.contains old.fvarId then return none
+      -- An object between the facts can get a new identity, too.
+      if !(← isProp old.type) then if d.value? == old.value? then continue else return none
       let (oldType, type) := (← instantiateMVars old.type, ← instantiateMVars d.type)
       if oldType != type then (was, is) := (was.push (← Formula.of oldType), is.push (← formula type))
     let (old, new) := (← instantiateMVars before.type, ← instantiateMVars after.type)

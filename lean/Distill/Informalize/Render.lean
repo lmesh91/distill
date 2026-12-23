@@ -323,6 +323,8 @@ private def enrichGeneratedChildren (parentId : String) (span : RpcSpan)
   if raws.isEmpty then return #[]
   -- If only one detail says why the claim holds, it is about the whole claim.
   let isWhy (g : InteractiveStep) := g.kind == .justification || g.kind == .explanationUnavailable
+  -- "Since P, we have that P" is not a reason, and `Move.say` has no words for it.
+  let raws := if justification?.any (·.text.isEmpty) && (raws.filter isWhy).size == 1 then raws.filter (!isWhy ·) else raws
   let justification? := justification?.filter fun why => !why.text.isEmpty && (raws.filter isWhy).size == 1
   let enrichOne (g : InteractiveStep) (i : Nat) (rt : RichText) : InteractiveStep :=
     let hash := computeAnchorHash g.kind.toWire (g.englishSource?.getD "") (g.leanSource?.getD "")
@@ -360,6 +362,12 @@ def StepSource.print : StepSource → MetaM String
   | .term proof => proof.print
   | .both first second => return s!"{← first.print}\n{← second.print}"
 
+/-- Whether a step tells the reader something after the steps `before`. A tactic such as `rwa` proves the
+same thing twice, for Lean, by two ways to write it that look the same. -/
+def _root_.Distill.Core.InteractiveStep.isNews (step : InteractiveStep) (before : Array InteractiveStep) : Bool :=
+  let repeats := before.back?.any fun last => joinedLatex last.text == joinedLatex step.text
+  !step.text.isEmpty && !(step.children.isEmpty && repeats)
+
 /-- Say honestly that a step has no explanation, and what it does to the goal. -/
 private def sayUnexplained (tactic : String) (goal? : Option Formula) (branches : Array Branch) :
     MetaM Phrase := do
@@ -389,8 +397,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       | .branch _ | .move (.case ..) => true
       | _ => false
     let rc ← renderPlannedStep declName ctx c path (isFirstBranch := isBr && !seenBr)
-    -- It says nothing that the reader does not know already.
-    if rc.text.isEmpty then continue
+    if !rc.isNews renderedChildren then continue
     renderedChildren := renderedChildren.push rc
     if isBr then seenBr := true
   let renderedGrouped ← pstep.groupedChildren.mapM fun c =>

@@ -49,6 +49,12 @@ private def withoutEcho (steps : Array PlannedStep) : Array PlannedStep := Id.ru
   return steps.pop.pop.push { last with
     action := .move (.claim #[goal] facts reason manner true), trace := before.trace }
 
+/-- "We show that P" does not end with a step that says "We show that P", but with the parts of it. -/
+private def withoutSecondStart (step : PlannedStep) : Array PlannedStep := Id.run do
+  let (.move (.prove goal _), some last) := (step.action, step.children.back?) | return step.children
+  let .move (.prove again _) := last.action | return step.children
+  if isSame goal again && !last.children.isEmpty then step.children.pop ++ inPlaceOf last else step.children
+
 /-- Whether a single step shows the goal. -/
 private def closesAlone (goal : Formula) (steps : Array PlannedStep) : Bool :=
   steps.size == 1 && steps.any fun step => match step.action with
@@ -70,7 +76,7 @@ partial def tidy (steps : Array PlannedStep) (goal? : Option Formula := none) : 
   let mut out : Array PlannedStep := #[]
   let mut said : Said := { goal? }
   for step in withoutDetour steps do
-    let children := withoutEcho step.children
+    let children := withoutEcho (withoutSecondStart step)
     let isShorter := children.size < step.children.size
     let step := { step with children }
     let mut new := #[step]

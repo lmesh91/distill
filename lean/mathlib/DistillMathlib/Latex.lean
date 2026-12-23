@@ -65,7 +65,7 @@ end
 distill latex (Set α) "\\mathcal{P}(#α)"
 distill latex (Set.image f A) "#f(#A)"
 distill latex (Set.preimage f A) "#f^{-1}(#A)"
-distill latex (Set.range f) "\\operatorname{im} #f"
+distill latex (Set.range (f : α → β)) "#f(#α)"
 distill latex (Set.univ (α := α)) "#α"
 distill latex (compl A) "#A^{c}"
 section
@@ -171,7 +171,8 @@ distill latex (Submodule.span R B) "\\operatorname{span}(#B)"
 end
 distill latex (orderOf a) "|#a|"
 distill latex (ExistsUnique P) "\\exists! \\, #x, #P"
-distill latex (Nat.minFac n) "\\operatorname{minFac}(#n)"
+-- The least prime factor.
+distill latex (Nat.minFac n) "\\operatorname{lpf}(#n)"
 distill latex (Nat.Coprime a b) "\\gcd(#a, #b) = 1"
 distill latex (nhds a) "\\mathcal{N}(#a)"
 distill latex (Subgroup.closure A) "\\langle #A \\rangle"

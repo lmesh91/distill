@@ -131,10 +131,7 @@ theorem infinitely_many_primes (N : ℕ) : ∃ p, N ≤ p ∧ p.Prime := by
   exact hp.one_lt.ne' (Nat.dvd_one.mp h₃)
 
 theorem prime_dvd_square {p a : ℕ} (hp : p.Prime) (h : p ∣ a ^ 2) : p ∣ a := by
-  rw [pow_two] at h
-  rcases hp.dvd_mul.mp h with h | h
-  · exact h
-  · exact h
+  exact hp.dvd_of_dvd_pow h
 
 theorem sqrt_two_not_rational : ¬ ∃ a b : ℕ, b ≠ 0 ∧ a.Coprime b ∧ a ^ 2 = 2 * b ^ 2 := by
   rintro ⟨a, b, hb, hab, h⟩

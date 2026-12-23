@@ -181,7 +181,7 @@ goes on as far as it can is said at the end: "δ > 0 and for every x, …". -/
 def sayClaims (fs : Array Formula) : MetaM Phrase := do
   if fs.size == 1 then return ← fs[0]!.asClaim
   let (long, short) := fs.partition (·.isLong)
-  let short ← short.toList.mapM fun f => return (← f.phrase, ← f.printing (saidOfOne? f.expr))
+  let short ← short.toList.mapM fun f => return (← f.asClaim, ← f.printing (saidOfOne? f.expr))
   let first := if short.isEmpty then [] else [listPhrases (joinSaid short)]
   let said ← listFormulas fs
   let p :: ps := first ++ (← formulaPhrases long Formula.asClaim) | return said

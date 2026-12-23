@@ -211,8 +211,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
         | .branch _ | .move (.case ..) => true
         | _ => false
       let rendered ← renderOrShowAsLean d ps (isBr && !seenBr)
-      -- It says nothing that the reader does not know already.
-      if rendered.text.isEmpty then continue
+      if !rendered.isNews rawSteps then continue
       rawSteps := rawSteps.push rendered
       if isBr then seenBr := true
     let steps := rawSteps

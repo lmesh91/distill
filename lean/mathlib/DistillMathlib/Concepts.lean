@@ -89,6 +89,9 @@ distill adjective Monotone "monotone"
 distill adjective Antitone "antitone"
 distill adjective StrictMono "strictly increasing"
 distill adjective StrictAnti "strictly decreasing"
+-- A function is bounded if its values are.
+distill adjective "bounded above" [LE β] (f : α → β) := BddAbove (Set.range f)
+distill adjective "bounded below" [LE β] (f : α → β) := BddBelow (Set.range f)
 distill adjective BddAbove "bounded above"
 distill adjective BddBelow "bounded below"
 distill noun "upper bound of {A}" [LE α] (A : Set α) (b : α) := b ∈ upperBounds A
