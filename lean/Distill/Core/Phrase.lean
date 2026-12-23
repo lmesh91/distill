@@ -55,9 +55,27 @@ def withReadableNames (lctx : LocalContext) : MetaM LocalContext := do
 
 /-- Whether `withReadableNames` gives a variable another name. This is quick to see for most. -/
 private def needsName (lctx : LocalContext) (d : LocalDecl) : Bool :=
-  hasMadeUpName d || lctx.any fun other => !other.isImplementationDetail && other.index < d.index &&
-    (other.userName == d.userName ||
+  -- Only look at what comes before it. A proof can have hundreds of facts after its objects.
+  hasMadeUpName d || (List.range d.index).any fun i => (lctx.decls[i]?.join).any fun other =>
+    !other.isImplementationDetail && (other.userName == d.userName ||
       hasMadeUpName other && other.userName.eraseMacroScopes == d.userName)
+
+/-- The names that `e` gives to objects inside it, and those that `sayProp` may give them. -/
+private def innerNames (e : Expr) : List Name := Id.run do
+  let binder? := e.find? fun e => e.isBinding
+  if binder?.isNone then return []
+  let mut names : NameSet := .ofList [`x, `y, `z, `w, `u, `v]
+  let mut left := #[e]
+  repeat
+    let some e := left.back? | break
+    left := left.pop
+    match e with
+    | .forallE x a b _ | .lam x a b _ => names := names.insert x.eraseMacroScopes; left := left ++ #[a, b]
+    | .app f a => left := left ++ #[f, a]
+    | .mdata _ e | .proj _ _ e => left := left.push e
+    | .letE x a v b _ => names := names.insert x.eraseMacroScopes; left := left ++ #[a, v, b]
+    | _ => pure ()
+  return names.toList.flatMap fun x => [x, x.appendAfter "'"]
 
 /-- Do `act` where the variables of `e` have names that can be shown. Renaming looks at every
 hypothesis, so this is only done for a formula that needs it. -/
@@ -66,16 +84,31 @@ private def withNamesFor (e : Expr) (act : MetaM α) : MetaM α := do
   let rename := (collectFVars {} e).fvarIds.any fun id => (lctx.find? id).any (needsName lctx)
   if rename then withReader ({ · with lctx := ← withReadableNames lctx }) act else act
 
-/-- What decides how `e` is printed. Two formulas that differ only in the identity of their
-variables, such as `x ∈ A` before and after `A` is introduced again, have the same key. -/
-private def formulaKey (lctx : LocalContext) (e : Expr) : Expr × Array (Name × Expr) :=
+/-- What decides how `e` is shown when `mode` is done with it, or `none` if too much does. Two formulas
+that differ only in the identity of their variables, such as `x ∈ A` before and after `A` is introduced
+again, have the same key. -/
+private def formulaKey? (mode : String) (e : Expr) : MetaM (Option FormulaKey) := do
+  if e.hasMVar || (renderCacheExt.getState (← getEnv)).isNone then return none
+  let lctx ← getLCtx
+  -- Such a name depends on everything in scope.
+  if (collectFVars {} e).fvarIds.any fun id => (lctx.find? id).any (needsName lctx) then return none
   let decls := (relevantLCtx lctx e).decls.toArray.filterMap id
   let index : Std.HashMap FVarId Nat :=
     decls.zipIdx.foldl (init := {}) fun m (d, i) => m.insert d.fvarId i
   let anonymize (e : Expr) : Expr := if !e.hasFVar then e else e.replace fun
     | .fvar id => index[id]?.map fun i => .fvar ⟨.num `_distill_key i⟩
     | _ => none
-  (anonymize e, decls.map fun d => (d.userName, anonymize d.type))
+  let options ← getOptions
+  let types := [`pp.funBinderTypes, `pp.piBinderTypes].map fun o => (options.get? o : Option Bool)
+  return some {
+    mode := s!"{mode} {types}", formula := anonymize e
+    variables := decls.map fun d => (d.userName, anonymize d.type)
+    taken := (innerNames e).filter lctx.usesUserName }
+
+/-- `compute` for the formula `e`, or what it was before. -/
+def cachedString (mode : String) (e : Expr) (compute : MetaM String) : MetaM String := do
+  let some key ← formulaKey? mode e | compute
+  cached (·.formulas) key compute
 
 /-- Lean's printer chooses another name if this one is taken inside. -/
 private def withReadableBinder : Expr → Expr
@@ -128,12 +161,21 @@ def ppExprClean (e : Expr) : MetaM String := do
     if !source.contains '↑' then return source
     let plain := source.replace "↑" ""
     return if ← readsAs plain e (some (← inferType e)) then plain else source
-  if rename || e.hasExprMVar then printOnce else cached (·.formulas) (formulaKey lctx e) printOnce
+  if rename then printOnce else cachedString "print" e printOnce
+
+/-- Whether `e` is only arithmetic with natural numbers, such as `1 + 1 = 2`. That is what Lean takes
+numerals for if nobody says otherwise, so there is no need to try. -/
+private def isAboutNat (e : Expr) : MetaM Bool := do
+  let env ← getEnv
+  let isArithmetic (c : Name) : Bool := [``Nat, ``Eq, ``Ne, ``LE.le, ``LT.lt, ``GE.ge, ``GT.gt, ``Dvd.dvd, ``HAdd.hAdd,
+    ``HMul.hMul, ``HSub.hSub, ``HDiv.hDiv, ``HMod.hMod, ``HPow.hPow, ``OfNat.ofNat, ``And, ``Not].contains c || Meta.isInstanceCore env c
+  return e.getUsedConstants.all isArithmetic && e.getUsedConstants.contains ``Nat &&
+    (← (collectFVars {} e).fvarIds.allM fun x => return (← x.getType).isConstOf ``Nat)
 
 /-- Print the claim of a statement so that it can be read back. A claim about an object `x : ℤ` says
 enough about its types, but `1 + 1 = 2` alone is about natural numbers, and `1 ^ n = 1` says only what
 `n` is. So a claim that is not about an object of its type gets as many types as Lean needs to read it as the same claim. -/
-def ppClaim (e : Expr) : MetaM String := do
+def ppClaim (e : Expr) : MetaM String := cachedString "claim" e do
   let plain ← ppExprClean e
   if e.isFVar then return plain
   -- The type that a relation such as `=` or `≤` is about.
@@ -142,12 +184,7 @@ def ppClaim (e : Expr) : MetaM String := do
     let type ← id.getType
     if type.isSort || (← isClass? type).isSome then return false
     return !(type?.any (·.isConst)) || some type == type?
-  if isAboutObject then return plain
-  -- To find out takes much longer than to print, so remember it, apart from how the formula alone is printed.
-  let mark := KVMap.empty.insert `distill.claim (.ofBool ((← getOptions).getBool `pp.piBinderTypes true))
-  let addTypes := addTypes plain
-  if e.hasExprMVar then addTypes else cached (·.formulas) (formulaKey (← getLCtx) (.mdata mark e)) addTypes
-where addTypes (plain : String) : MetaM String := do
+  if isAboutObject || (← isAboutNat e) then return plain
   let withTypes (left : Bool) : MetaM String :=
     withOptions (·.setBool `pp.funBinderTypes true) do
       let leftSide := SubExpr.Pos.root.pushAppFn.pushAppArg
@@ -176,24 +213,40 @@ structure Phrase where
   text : RichText := #[]
   /-- The same as Distill source. -/
   source : String := ""
+  /-- The words of `source`, if the reader sees something shorter in `text`. -/
+  sourceText? : Option RichText := none
   deriving Inhabited
 
 /-- Words that mean nothing by themselves. -/
 instance : Coe String Phrase := ⟨fun s => { text := if s.isEmpty then #[] else #[.text s], source := s }⟩
 
+/-- The words and formulas of `source`. -/
+def Phrase.written (p : Phrase) : RichText := p.sourceText?.getD p.text
+
 instance : Append Phrase where
   append a b :=
-    let text := match a.text.back?, b.text[0]? with
-      | some (TextPart.text s), some (TextPart.text t) =>
-        a.text.pop.push (TextPart.text (s ++ t)) ++ b.text.extract 1
-      | _, _ => a.text ++ b.text
-    { text, source := a.source ++ b.source }
+    let join (a b : RichText) : RichText := match a.back?, b[0]? with
+      | some (TextPart.text s), some (TextPart.text t) => a.pop.push (TextPart.text (s ++ t)) ++ b.extract 1
+      | _, _ => a ++ b
+    { text := join a.text b.text, source := a.source ++ b.source
+      sourceText? := if a.sourceText?.isSome || b.sourceText?.isSome then some (join a.written b.written) else none }
 
 /-- A formula or a variable, which is shown as mathematics. -/
-def mathPhrase (s : String) : Phrase := { text := if s.isEmpty then #[] else #[.math s], source := s }
+def mathPhrase (s : String) : Phrase :=
+  let isName := s.toList.all fun c => isIdRest c || c == '.'
+  { text := if s.isEmpty then #[] else #[.math s (if isName then some (escapeLatexIdent s) else none)], source := s }
+
+/-- `compute` for the formula `e`, or what it was before. -/
+def cachedPhrase (mode : String) (e : Expr) (compute : MetaM Phrase) : MetaM Phrase := do
+  let some key ← formulaKey? mode e | compute
+  let (text, source, sourceText?) ← cached (·.phrases) key do
+    let p ← compute
+    return (p.text, p.source, p.sourceText?)
+  return { text, source, sourceText? }
 
 /-- The formula `e`, typeset from the expression and not from what Lean prints. -/
-def formulaPhrase (e : Expr) (source? : Option String := none) : MetaM Phrase := do
+def formulaPhrase (e : Expr) (source? : Option String := none) : MetaM Phrase :=
+  cachedPhrase s!"formula {source?}" e do
   let source ← source?.getDM (ppExprClean e)
   if source.isEmpty then return {}
   -- Lean cannot say how some things are written. Then the source is what there is.
@@ -221,25 +274,33 @@ def listPhrases (ps : List Phrase) (word : String := "and") : Phrase :=
       more.getLast!
 
 /-- The same source, but shown to the reader in better words than Distill can read. -/
-def Phrase.shownAs (p shown : Phrase) : Phrase := { p with text := shown.text }
+def Phrase.shownAs (p shown : Phrase) : Phrase := { p with text := shown.text, sourceText? := some p.written }
 
 /-- One sentence after another. -/
-def joinSentences : List Phrase → Phrase
+def joinSentences (ps : List Phrase) (between : String := " ") : Phrase :=
+  match ps with
   | [] => {}
   | first :: more => more.foldl (init := first) fun (out p : Phrase) =>
     -- A sentence can be there only for Lean.
-    let both := out ++ " " ++ p
+    let both := out ++ between ++ p
     if p.text.isEmpty then both.shownAs out else if out.text.isEmpty then both.shownAs p else both
 
 /-- The phrase as the start of a sentence. -/
 def Phrase.capitalize (p : Phrase) : Phrase :=
-  match p.text[0]? with
-  | some (TextPart.text s) => { text := p.text.set! 0 (.text s.capitalize), source := p.source.capitalize }
-  | _ => p
+  let first (text : RichText) : RichText := match text[0]? with
+    | some (TextPart.text s) => text.set! 0 (.text s.capitalize)
+    | _ => text
+  -- A formula stays as it is.
+  let source := if p.written[0]? matches some (TextPart.text _) then p.source.capitalize else p.source
+  { p with text := first p.text, source, sourceText? := p.sourceText?.map first }
+
+/-- `text` for the reader, and `source` for what is written. -/
+def Phrase.writtenAs (text source : Phrase) : Phrase :=
+  { text := text.text, source := source.source, sourceText? := some source.written }
 
 /-- The phrase on one line, for formulas that Lean prints on several. -/
 def Phrase.oneLine (p : Phrase) : Phrase :=
-  { text := p.text.map go, source := join p.source }
+  { text := p.text.map go, source := join p.source, sourceText? := p.sourceText?.map (·.map go) }
 where
   join (s : String) : String := if !s.contains '\n' then s else
     " ".intercalate ((s.split Char.isWhitespace).toStringList.filter (!·.isEmpty))

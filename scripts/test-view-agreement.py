@@ -13,6 +13,8 @@ import time
 import urllib.request
 from pathlib import Path
 
+from free_ports import require_free_ports
+
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -185,6 +187,7 @@ def settle(page, expected: str) -> dict:
 
 
 def main():
+    require_free_ports(8081, 4194)
     relay = subprocess.Popen(
         ["node", "--experimental-strip-types", "relay/server.ts"],
         cwd=ROOT, env=ENV, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

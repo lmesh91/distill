@@ -33,6 +33,11 @@ distill def cube
   We define cube n to be n * n * n.
 example : cube = fun n => n * n * n := rfl
 
+distill def one letter
+  Let n be a natural number.
+  We define h n to be n + 1.
+example : h = fun n => n + 1 := rfl
+
 distill def Big
   Let n be a natural number.
   We define Big n to mean that n > 100 and n ≠ 200.
@@ -102,11 +107,11 @@ distill def unknown word
 /-- Lean definitions, with what is said about each. -/
 def samples : List (String × String) := [
   ("@[distill_adjective \"twofold\"]\ndef Twofold (n : Int) : Prop := ∃ k, n = 2 * k",
-   "  Let n be an integer.\n  We say that n is twofold if there exists k such that n = 2 * k."),
+   "  Let n be an integer.\n  We say that n is twofold if there exists an integer k such that n = 2 * k."),
   ("def Odd' (n : Int) : Prop := ∃ k, n = 2 * k + 1",
-   "  Let n be an integer.\n  We define Odd' n to mean that there exists k such that n = 2 * k + 1."),
+   "  Let n be an integer.\n  We define Odd' n to mean that there exists an integer k such that n = 2 * k + 1."),
   ("@[distill_phrase \"{a} splits {b}\"]\ndef Splits (a b : Int) : Prop := ∃ c, b = a * c",
-   "  Let a and b be integers.\n  We say that a splits b if there exists c such that b = a * c."),
+   "  Let a and b be integers.\n  We say that a splits b if there exists an integer c such that b = a * c."),
   ("@[distill_operation \"tesseract of {n}\"]\ndef tess (n : Nat) : Nat := n ^ 4",
    "  Let n be a natural number.\n  We define the tesseract of n to be n ^ 4."),
   ("def fib : Nat → Nat\n  | 0 => 0\n  | 1 => 1\n  | n + 2 => fib n + fib (n + 1)",
@@ -148,5 +153,30 @@ set_option Elab.async false in
     let doc ← Reasons.inspect s!"open Distill\n{lean}"
     let english := (doc.declarations[0]?.bind (·.fullEnglish?)).getD ""
     if (english.splitOn "We ").length > 1 then throwError "{lean}\n\nis not\n\n{english}"
+
+-- The title, and the sentences of a command that only gives words.
+set_option Elab.async false in
+#eval show CommandElabM Unit from do
+  for (lean, title, first) in [
+      ("@[distill_noun \"upper bound of {S}\"] def Bound (S : Set Nat) (m : Nat) : Prop := ∀ x, x ∈ S → x ≤ m",
+        "upper bound", "distill def Bound"),
+      ("@[distill_name upper bound] def upper_bound (S : Set Nat) (m : Nat) : Prop := ∀ x, x ∈ S → x ≤ m",
+        "upper bound", "distill def upper bound"),
+      ("@[distill_name doubling] def twice (n : Nat) : Nat := n + n", "doubling", "distill def doubling"),
+      -- The words that are explained do not explain themselves.
+      ("distill phrase \"{a} and {b} are equally even\" (a b : Nat) := 2 ∣ a + b", "equally even",
+        "distill phrase\n  Let a and b be natural numbers.\n  We say that a and b are equally even if 2 ∣ a + b."),
+      ("distill adjective \"inhabited\" (A : Set α) := ∃ x, x ∈ A", "inhabited", "distill phrase"),
+      ("distill operation \"double of {n}\" (n : Nat) := n + n", "double", "distill phrase")] do
+    let doc ← Reasons.inspect s!"open Distill Distill.English\n{lean}"
+    let some d := doc.declarations[0]? | throwError "nothing to say about {lean}"
+    let english := d.fullEnglish?.getD ""
+    unless d.title? == some title && (english ++ "\n").startsWith s!"{first}\n" do
+      throwError "{lean}\n\nis called {d.title?} and said as\n\n{english}"
+    if (english.splitOn "attribute").length > 1 then throwError "{english}\n\nhas Lean in it"
+    let state ← liftIO <| IO.processCommands (Parser.mkInputContext s!"open Distill Distill.English\n{english}" "words.lean") {}
+      (Command.mkState (← getEnv) {} {})
+    for m in state.commandState.messages.toList do
+      if m.severity == .error then throwError "{english}\n\n{m.data}"
 
 end Distill.Tests.Definitions

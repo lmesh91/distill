@@ -8,7 +8,7 @@ Tests bidirectional English ↔ Lean case splits via `Distill.English.CaseSplits
 1. English-authored `We consider two cases.` / `Case P holds.` / `Case ¬P holds.` compiles,
    generates a compiling Lean `by_cases` view, and round-trips byte-for-byte.
 2. Lean-authored `by_cases` informalizes to `"We consider two cases."` + `"Case P holds."` +
-   `"Case ¬P holds."` and re-elaborates cleanly in English (0 errors, 0 sorry).
+   `"In the case where P is false:"` and re-elaborates cleanly in English (0 errors, 0 sorry).
 3. Lean-authored `rcases` on `Or` informalizes to `"We consider two cases."` with branch cases.
 4. Nested English case splits (`Case P holds.` containing `Case Q holds.` / `Case ¬Q holds.`).
 5. Case split with an explicit gap (`Proof omitted.`): status `.partial_`, 0 errors.

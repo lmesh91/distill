@@ -603,7 +603,7 @@ initialize registerBuiltinAttribute {
 /-! ## Expression-to-LaTeX Renderer (Registry-Driven) -/
 
 /-- `N₁`, `x1` and `x_1` are a letter with an index, and `x'` is a letter with a prime. Longer names are words. -/
-private def escapeLatexIdent (s : String) : String := Id.run do
+def escapeLatexIdent (s : String) : String := Id.run do
   let isGreek (c : Char) : Bool := 'Α' ≤ c && c ≤ 'ω'
   let digit? (c : Char) : Option Char :=
     if c.isDigit then some c
@@ -661,14 +661,18 @@ private def negatedRelation : Std.HashMap String String := .ofList [
   ("Eq", "\\neq"), ("LE.le", "\\nleq"), ("LT.lt", "\\nless"), ("GE.ge", "\\ngeq"), ("GT.gt", "\\ngtr"),
   ("Dvd.dvd", "\\nmid"), ("HasSubset.Subset", "\\nsubseteq")]
 
+/-- The letter for a set of numbers. -/
+def numbersToLatex? : Name → Option String
+  | ``Nat => some "\\mathbb{N}"
+  | ``Int => some "\\mathbb{Z}"
+  | ``Rat => some "\\mathbb{Q}"
+  | _ => none
+
 /-- The last part of a name says enough: `length`, not `List.length`. -/
 private def nameToLatex (c : Name) : String :=
-  match c with
-  | ``Nat => "\\mathbb{N}"
-  | ``Int => "\\mathbb{Z}"
-  | ``Rat => "\\mathbb{Q}"
-  | .str _ s => escapeLatexIdent s
-  | _ => escapeLatexIdent (toString c)
+  (numbersToLatex? c).getD <| escapeLatexIdent <| match c with
+    | .str _ s => s
+    | _ => toString c
 
 /-- Whether Lean shows this by applying a function, as `f x` or `x.f`. -/
 private partial def isApplication (stx : Syntax) : Bool :=
@@ -770,6 +774,8 @@ private def fillTemplate (go : Expr → Nat → MetaM String) (template : String
 (including `#1`/`#2` templates, infix/prefix/postfix/constant notations, and built-in connectives). -/
 partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
   let e ← instantiateMVars e
+  -- As a part of a sentence: "if P then we have a contradiction".
+  if e.consumeMData.isConstOf ``False then return "\\text{we have a contradiction}"
   let env ← getEnv
   let rec go (e : Expr) (outerPrec : Nat) : MetaM String := do
     let e := e.consumeMData
@@ -787,7 +793,7 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
         if entry.fixity == "constant" || (!entry.isTemplate && !entry.latex.isEmpty) then
           return entry.latex
       let short := c.eraseMacroScopes
-      if short == `False then return "\\text{False}"
+      if short == `False then return "\\bot"
       if short == `True then return "\\text{True}"
       return nameToLatex short
     | .forallE n ty body _ =>
@@ -815,6 +821,7 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
           return wrapPrec s!"\\forall {vName}, {b}" 10 outerPrec
     | .app .. =>
       if let some n := e.nat? then return toString n
+      if e.isAppOfArity ``Nat.succ 1 then return ← go (mkNatAdd e.appArg! (mkNatLit 1)) outerPrec
       let fn := e.getAppFn.consumeMData
       let args := e.getAppArgs
       if e.isAppOfArity ``OfNat.ofNat 3 then return ← go args[1]! outerPrec
@@ -839,7 +846,7 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
           if given > 2 then
             let head := mkAppN fn (args.extract 0 (args.size - (given - 2)))
             let rest ← (args.extract (args.size - (given - 2)) args.size).mapM (go · 0)
-            return wrapPrec s!"{← go head 86}({", ".intercalate rest.toList})" 85 outerPrec
+            return wrapPrec s!"{← go head 100}({", ".intercalate rest.toList})" 85 outerPrec
         -- Built-in core logic & set/arithmetic operators
         if c == ``Eq && args.size >= 3 then
           let l ← go args[1]! 51
@@ -947,8 +954,14 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
               let a1 ← go exArgs[exArgs.size - 1]! entry.precedence
               return wrapPrec (applyLatexTemplate entry.latex a1) entry.precedence outerPrec
           else if entry.fixity == "infix" && exArgs.size >= 2 then
-            let a1 ← go exArgs[exArgs.size - 2]! entry.precedence
-            let a2 ← go exArgs[exArgs.size - 1]! (entry.precedence + 1)
+            -- "(A \ B) ∪ C": Lean ranks these operations, and readers do not.
+            let ofSets := [``Union.union, ``Inter.inter, ``SDiff.sdiff]
+            let isOtherOfSets (side : Expr) : Bool :=
+              ofSets.any e.isAppOf && ofSets.any side.consumeMData.isAppOf && side.consumeMData.getAppFn.constName? != fn.constName?
+            let level (side : Expr) (level : Nat) := if isOtherOfSets side then 100 else level
+            let (left, right) := (exArgs[exArgs.size - 2]!, exArgs[exArgs.size - 1]!)
+            let a1 ← go left (level left entry.precedence)
+            let a2 ← go right (level right (entry.precedence + 1))
             return wrapPrec s!"{a1} {entry.latex} {a2}" entry.precedence outerPrec
           else if entry.fixity == "prefix" && exArgs.size >= 1 then
             let a1 ← go exArgs[exArgs.size - 1]! entry.precedence

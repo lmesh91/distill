@@ -70,7 +70,7 @@ theorem underivable_cited_fact_rejected {A B C : Set α} (h : A ⊆ B) : A ⊆ B
   Because x ∈ C, we have that x ∈ B.
 
 -- 4. Cited fact that is present in context but unused emits a WARNING
-/-- warning: cited fact 'C ⊆ B' was not used to justify 'x ∈ A' -/
+/-- warning: The cited fact 'C ⊆ B' was not used to justify 'x ∈ A'. -/
 #guard_msgs in
 theorem unused_fact_warns {A B C : Set α} (hCA : C ⊆ A) (_hCB : C ⊆ B) : C ⊆ A := by
   Let x ∈ C.

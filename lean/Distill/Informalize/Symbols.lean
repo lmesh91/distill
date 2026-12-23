@@ -23,7 +23,8 @@ structure SymbolTable where
   since another command can reuse an `FVarId`. -/
   types : Std.HashMap FVarId String := {}
 
-private def SymbolTable.intern (table : SymbolTable) (key : String) (atom : MetaM AtomInfo) :
+/-- The number of the explanation called `key`, which is made if the table does not have it. -/
+def SymbolTable.intern (table : SymbolTable) (key : String) (atom : MetaM AtomInfo) :
     MetaM (Nat × SymbolTable) := do
   if let some i := table.index[key]? then return (i, table)
   let atoms := table.atoms.push (← atom)

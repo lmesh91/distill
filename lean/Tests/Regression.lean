@@ -754,7 +754,7 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   ]
   let (_, badCiteMsgs) ← elabAndInspect badUnionCiteSrc "bad_union_cite.lean"
   let badCiteWarns ← badCiteMsgs.toList.filter (·.severity == .warning) |>.mapM (·.toString)
-  if !badCiteWarns.any (fun w => hasSub w "Distill.Set.Union" && hasSub w "was not used") then
+  if !badCiteWarns.any (fun w => hasSub w "cited definition 'union'" && hasSub w "was not used") then
     throwError s!"FAIL: unused definition Union did not warn, got: {badCiteWarns}"
 
   -- Type-directed arrow rendering (Prop → Prop => \Rightarrow, non-Prop fn type => \to)
@@ -2102,7 +2102,8 @@ set_option Elab.async false in
   let (ni4f1Insp, ni4f1Msgs, _) ← elabAndInspect ni4f1Src "ni4_f1.lean"
   if ni4f1Msgs.hasErrors then throwError "ni4_funext_tac failed"
   let ni4f1Said := (ni4f1Insp.declarations[0]!).steps.toList.map (spanTxt ·.text)
-  if ni4f1Said.take 2 != ["By extensionality, it suffices to show that for every x, f x = g x.", "Let x be a natural number."] then
+  -- A bound number is called `n` unless it has a name in the source.
+  if ni4f1Said.take 2 != ["By extensionality, it suffices to show that for every n, f n = g n.", "Let x be a natural number."] then
     throwError s!"funext tactic does not say what it does: {ni4f1Said}"
 
   -- Nested `have ... := by` tactic block round-trips Lean -> English -> Lean cleanly (0 errors, 0 warnings)
@@ -2220,7 +2221,7 @@ set_option Elab.async false in
   let (ni5f4Insp, ni5f4Msgs, _) ← elabAndInspect ni5f4Src "ni5_f4.lean"
   if ni5f4Msgs.hasErrors then throwError "ni5_f4 failed"
   let ni5f4Hdr := (ni5f4Insp.declarations.find? (·.declName == "ni5_scope") |>.get!).englishHeader?.getD ""
-  if hasSub ni5f4Hdr "Let x :" || !hasSub ni5f4Hdr "Then for every x ∈ A, if x ∈ B then False." then
+  if hasSub ni5f4Hdr "Let x :" || !hasSub ni5f4Hdr "Then for every x ∈ A, x ∉ B." then
     throwError s!"conclusion-bound ∀ x was hoisted before hypothesis: '{ni5f4Hdr}'"
 
   -- `verifiedGivenAdmitted` tracks Lean `have ... := by sorry` dependencies on downstream steps
@@ -2559,7 +2560,7 @@ set_option Elab.async false in
     | some engDoc => if !engDoc.isEmpty then some engDoc else none
     | none => none
   let s2f5Doc := String.intercalate "\n" s2f5Docs
-  if !hasSub s2f5Doc "\n  Suppose that P S.\n  Let x be a natural number." then
+  if !hasSub s2f5Doc "\n  Suppose that P S.\n  Let x" then
     throwError s!"multi-line englishSource? lost indentation in inspect output: '{s2f5Doc}'"
 
   -- Lean tactic line with tab character yields to Lean's tab error rather than Distill parse error

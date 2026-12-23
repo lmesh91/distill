@@ -46,13 +46,15 @@ export function parseProseBlock(leanLines: string[]): string[] | null {
 				: inner.trim();
 		return [unescapeProseText(unpadded)];
 	}
-	const last = leanLines[leanLines.length - 1].trim();
-	if (last !== '-/') return null;
+	const last = leanLines[leanLines.length - 1].trimEnd();
+	if (!last.endsWith('-/')) return null;
 	const firstRest = first.slice(3);
 	const body: string[] = [];
 	if (firstRest.length > 0)
 		body.push(unescapeProseText(firstRest.startsWith(' ') ? firstRest.slice(1) : firstRest));
 	for (let i = 1; i < leanLines.length - 1; i++) body.push(unescapeProseText(leanLines[i]));
+	const lastText = last.slice(0, -2).trimEnd();
+	if (lastText) body.push(unescapeProseText(lastText));
 	return body;
 }
 
@@ -105,6 +107,7 @@ const DECL_START_WORDS = new Set([
 	'lemma',
 	'example',
 	'def',
+	'phrase',
 	'inductive',
 	'structure',
 	'axiom',
@@ -133,6 +136,67 @@ function firstWord(trimmed: string): string {
 	)
 		i++;
 	return trimmed.slice(0, i);
+}
+
+/**
+ * Whether the header of a definition is written like Lean (`distill def Even (n : ℤ)` with its value
+ * after `:=`), and not in sentences. `binders` is what comes after the title in its first line.
+ */
+export function codeDefinition(header: string[]): { binders: string } | null {
+	const lines = header.map((l) => l.trim());
+	const isCode =
+		/^(?:distill )?(?:inductive|structure)\b/.test(lines[0] ?? '') ||
+		lines.some((l) => l.includes(':=') || l.startsWith('|'));
+	return isCode ? { binders: /\s((?:[([{:]|where\b).*)$/.exec(lines[0])?.[1] ?? '' } : null;
+}
+
+/** The title in an English header: "upper bound" in `distill def upper bound`. */
+export function writtenTitle(header: string[]): string {
+	const title = /^\s*distill\s+\S+\s+(.*)$/.exec(header[0] ?? '')?.[1] ?? '';
+	const binders = codeDefinition(header)?.binders ?? '';
+	return title.slice(0, title.length - binders.length).trim();
+}
+
+/** `distill def ` in `distill def upper bound`. */
+export const headerKeywords = (line: string): string => /^distill \S+ ?/.exec(line)?.[0] ?? '';
+
+/** What a line of an English declaration is. */
+export interface EnglishLine {
+	part: 'header' | 'statement' | 'proof' | 'step';
+	role: string;
+	/** Where its header is. */
+	start: number;
+}
+
+const ENGLISH_ROLES: Record<string, string> = {
+	theorem: 'theorem',
+	lemma: 'lemma',
+	example: 'example',
+	def: 'definition',
+	phrase: 'definition',
+	inductive: 'inductive',
+	structure: 'structure'
+};
+
+/** The parts of the English declarations in `lines`, for as long as Lean cannot read them. */
+export function frameEnglish(lines: string[]): (EnglishLine | null)[] {
+	let open: EnglishLine | null = null;
+	return lines.map((line, start) => {
+		const [distill, keyword, ...rest] = line.trimEnd().split(/\s+/);
+		if (!line.trim()) return null;
+		if (distill === 'distill') {
+			// `distill phrase "…" := …` is a command, and has no sentences.
+			const role = keyword === 'phrase' && rest.length ? undefined : ENGLISH_ROLES[keyword];
+			open = role ? { part: 'statement', role, start } : null;
+			return open && { ...open, part: 'header' };
+		}
+		if (open && line.trim() === 'proof') {
+			open = { ...open, part: 'step' };
+			return { ...open, part: 'proof' };
+		}
+		if (leadingWhitespace(line).length === 0) open = null;
+		return open;
+	});
 }
 
 function isLeanCommandLine(line: string): boolean {
@@ -198,7 +262,7 @@ export function parseTopLevelBlocks(
 				}
 			} else {
 				let end = i + 1;
-				while (end < lines.length && lines[end].trim() !== '-/') end++;
+				while (end < lines.length && !lines[end].trimEnd().endsWith('-/')) end++;
 				if (end < lines.length) {
 					const rawSlice = lines.slice(i, end + 1);
 					const parsed = parseProseBlock(rawSlice);

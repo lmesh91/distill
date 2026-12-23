@@ -1,4 +1,10 @@
-import type { DocumentInspection, NotationEntry, RpcSpan, TextPart } from '$lib/lean/client';
+import type {
+	DocumentInspection,
+	MemberLine,
+	NotationEntry,
+	RpcSpan,
+	TextPart
+} from '$lib/lean/client';
 
 export type StepLanguage = 'english' | 'lean';
 
@@ -31,6 +37,19 @@ export const STEP_KINDS = [
 ] as const;
 export type StepKind = (typeof STEP_KINDS)[number];
 
+/**
+ * The line of `step` that `detail` explains, which has the triangle for it. What the author wrote in
+ * English is one sentence, however many lines it takes.
+ */
+export const lineOfDetail = (step: StepNode, detail: StepNode): number =>
+	step.language === 'english'
+		? 0
+		: Math.min(detail.afterLine ?? 0, Math.max(0, (step.englishLines?.length ?? 1) - 1));
+
+/** Whether the details of a line of `step` are shown. */
+export const isOpenAt = (step: StepNode, line: number): boolean =>
+	step.expanded && (step.openLines?.includes(line) ?? true);
+
 /** Structural path of child indices from `DeclBlock.steps` down to an authored `StepNode`. */
 export type StepPath = number[];
 
@@ -54,6 +73,16 @@ export interface LeanSection {
 	closer: string[];
 }
 
+/** One of several steps of Lean that a node says, on its lines `from` to `to`. */
+export interface SaidPart {
+	from: number;
+	to: number;
+	/** How far it is inside the first step of the node. */
+	depth: number;
+	/** It is not proved, or Distill cannot explain it. */
+	isOpen: boolean;
+}
+
 /** Unified proof step node: authored steps, remarks, sections, and generated details. */
 export interface StepNode {
 	id: string;
@@ -73,7 +102,15 @@ export interface StepNode {
 	errorMessage?: string;
 	children: StepNode[];
 	expanded: boolean;
+	/** The lines of the step whose details are shown, if it is not all of them. */
+	openLines?: number[];
+	/** The reader has folded or unfolded it. Until then, Lean's steps decide. */
+	isToggled?: boolean;
 	hasExpansion?: boolean;
+	/** The steps that this node says, if some of them are inside others. */
+	parts?: SaidPart[];
+	/** For a detail: the line of its step that it explains, if the step has several. */
+	afterLine?: number;
 	richText?: TextPart[];
 	leanStepId?: string;
 	hybridSpan?: RpcSpan;
@@ -105,10 +142,14 @@ export interface DeclBlock {
 	englishHeaderLines: string[] | null;
 	leanHeaderLines: string[] | null;
 	isTermProof: boolean;
+	/** Lean accepts all of it, so its warnings are only about style. */
+	isVerified?: boolean;
 	/** English proof with goals still open at the end: the Lean view closes it with `sorry`. */
 	endsUnfinished?: boolean;
 	attachedNotations?: NotationEntry[];
 	statementRichText?: TextPart[];
+	/** For a structure or an inductive type: what to show for each line of the English header. */
+	members?: MemberLine[];
 	inlineTermEnglishLines?: string[];
 	inlineTermRichText?: TextPart[];
 	steps: StepNode[];

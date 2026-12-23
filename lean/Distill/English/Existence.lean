@@ -29,9 +29,9 @@ private def unpacking? (type : Expr) (objects : Array Name) (facts : Array Term)
       ConnTree.withExistsParts? type objects count fun vars tree => do
         for fact in facts do
           let some fact ← observing? (elabFact fact) | return none
-          if ← tree.leaves.anyM (isDefEq · fact) then continue
+          if ← tree.leaves.anyM (says · fact) then continue
           for said in (ConnTree.ofVisible ``And fact).leaves do
-            unless ← tree.leaves.anyM (isDefEq · said) do return none
+            unless ← tree.leaves.anyM (says · said) do return none
         let mut names := #[]
         for part in tree.leaves do names := names.push (← mkPropHypName part "h" names)
         let vars' := String.join (objects.toList.map (s!"{·}, "))
@@ -42,6 +42,10 @@ private def unpacking? (type : Expr) (objects : Array Name) (facts : Array Term)
     if let some found := found? then return some found
   return none
 where
+  /-- Two equations are compared as they are written, since computing with their numbers can take long. -/
+  says (part fact : Expr) : MetaM Bool :=
+    let sameRelation := part.isAppOf ``Eq && fact.isAppOf ``Eq
+    (if sameRelation then withReducibleAndInstances else id) (isDefEq part fact)
   /-- What the parts say together. They can come from unfolding something. -/
   conjunction : ConnTree → Expr
     | .leaf type => type
@@ -75,9 +79,28 @@ private structure Existence where
 /-- Read the objects and facts of a move. Without objects, the only fact is a phrase with both. -/
 private def Existence.of (objects facts : Array Syntax) : TacticM Existence := withMainContext do
   if let (#[], #[phrase]) := (objects, facts) then
+    if !isDescription phrase then return ← named phrase
     let d ← introduced #[] phrase
     return { objects := d.names, type? := d.type?, facts := d.conditions }
   return { objects := objects.map (⟨·⟩), facts := ← facts.mapM (distillPropToTerm ·) }
+where
+  /-- The names that nothing has. A reader does not see the names of facts, so those can be used again. -/
+  newNames (claim : Syntax) : TacticM (Array Name) := do
+    let isFact (x : Name) : TacticM Bool := do
+      let some d := (← getLCtx).findFromUserName? x | return false
+      isProp d.type
+    let mut names ← unknownNames claim
+    for x in claim.topDown do
+      if x.isIdent && !names.contains x.getId then if ← isFact x.getId then names := names.push x.getId
+    return names
+  /-- "n = 2 * k for some integer k" and "a = 2 * k and b = 2 * m" name what is new in them. -/
+  named (claim : Syntax) : TacticM Existence := do
+    if let some (phrase, facts) := saidOfSome? claim then
+      let d := (← introduced #[] phrase).saying (← facts.mapM (distillPropToTerm ·))
+      return { objects := d.names, type? := d.type?, facts := d.conditions }
+    let names ← newNames claim
+    if names.isEmpty then throwErrorAt claim "this does not name anything new"
+    return { objects := names.map (mkIdent ·), facts := ← (extractFactList claim).mapM (distillPropToTerm ·) }
 
 private def Existence.names (e : Existence) : Array Name := e.objects.map (·.getId.eraseMacroScopes)
 
@@ -128,22 +151,19 @@ private def nameObjects (ref : Syntax) (e : Existence) (claim? : Option Expr)
   needed.record s!"obtain {u.pattern} : {← ppExprOneLine claim}" evidence
   recordUnsaid before e.facts
 
-/-- The reason and the sources that a sentence gives, and the clauses in its remarks. -/
-private def readReason (sources : Array Syntax) (said : SaidReason) (prefixReason : ResolvedReason) :
-    TacticM (Array ResolvedFact × ResolvedReason × Array Syntax) := withMainContext do
-  let given ← match said.given? with
-    | some given => resolveReasonOpt (mkNullNode #[given])
-    | none => pure prefixReason
-  let (reason, extra, followUps) ← inspectParens said.notes given
-  return (← ((← chooseFacts sources) ++ extra).mapM resolveCitedFact, reason, followUps)
-
 private def obtain : AskingElab := fun ref move prefixReason steps => do
   let .obtain objects facts sources said := move | throwUnsupportedSyntax
   let e ← Existence.of objects facts
   let (sources, reason, followUps) ← readReason sources said prefixReason
+  if let (true, #[], #[claim]) := (← withMainContext do return (← whnf (← getMainTarget)).isForall, objects, facts) then
+    -- "Suppose P, and let a ∈ A"
+    if !isDescription claim && sources.isEmpty && steps.isEmpty then
+      if let `($x:ident ∈ $_) := (mainReading claim)[0] then
+        if !(← withMainContext getLCtx).usesUserName x.getId then
+          return ← introduce #[.member (mainReading claim)[0]]
   -- "Choose an element x of A" also begins a proof about every element of `A`.
   let isUniversal ← withMainContext do return (← whnf (← getMainTarget)).isForall
-  if isUniversal && facts.size == 1 && sources.isEmpty && steps.isEmpty then
+  if isUniversal && facts.size == 1 && (!objects.isEmpty || isDescription facts[0]!) && sources.isEmpty && steps.isEmpty then
     let isKnown ← withMainContext do
       (← knownFacts).anyM fun d => return (← unpacking? d.type e.names e.facts).isSome
     if !isKnown then
@@ -177,11 +197,15 @@ private def claimExistence (ref : Syntax) (e : Existence) (claim : Expr) (source
 /-- The objects that a claim names, if it says "there exists an x such that P" or "P for some x". -/
 private def existenceIn? (claim : Syntax) : TacticM (Option (Existence × Expr)) := do
   if (← getGoals).isEmpty then return none
+  -- In "for some x, y ∈ ℤ, P" only the types show that `y ∈ ℤ` is not the claim.
+  let claim ← if hasReadings claim && [dpFor, dpExists].any (mainReading claim).isOfKind then
+      withMainContext (chooseReading claim) else pure claim
   let e ← if let some (facts, names) := factsAboutSome? claim then
       Existence.of (names.map (mkIdent ·)) facts
     else if let some (phrase, facts) := saidOfSome? claim then
-      let some ⟨objects, type?, about⟩ ← observing? (Existence.of #[] #[phrase]) | return none
-      pure { objects, type?, facts := about ++ (← facts.mapM (distillPropToTerm ·)) }
+      let some d ← observing? (withMainContext (introduced #[] phrase)) | return none
+      let d := d.saying (← facts.mapM (distillPropToTerm ·))
+      pure { objects := d.names, type? := d.type?, facts := d.conditions }
     else if (mainReading claim).isOfKind dpExists && (mainReading claim).getNumArgs == 2 then
       Existence.of #[] #[(mainReading claim)[1]]
     else return none
@@ -193,6 +217,21 @@ private def existenceIn? (claim : Syntax) : TacticM (Option (Existence × Expr))
 
 private def claim (ref : Syntax) (facts : Array Syntax) (claim : Syntax) (said : SaidReason)
     (prefixReason : ResolvedReason) : TacticM Unit := do
+  -- "x = 2 * a for some a, and y = 2 * b for some b" is two claims that each name something.
+  let reading := mainReading claim
+  if reading.isOfKind dpAnd && !(← getGoals).isEmpty then
+    let parts := listItems reading
+    let isGoal ← withMainContext do
+      let goal ← getMainTarget
+      return (← observing? do isDefEq (← elabDistillProp claim) goal).getD false
+    if !isGoal && (← parts.anyM fun part => return (← existenceIn? part).isSome) then
+      for part in parts do claimOne ref facts part said prefixReason
+      return
+  claimOne ref facts claim said prefixReason
+where claimOne (ref : Syntax) (facts : Array Syntax) (claim : Syntax) (said : SaidReason)
+    (prefixReason : ResolvedReason) : TacticM Unit := do
+  -- "Then m + 1 is an integer, so m + 1 ≤ m."
+  if !(← getGoals).isEmpty then if ← onlySaysType claim then return
   match ← existenceIn? claim with
   | some (e, type) => claimExistence ref e type facts said prefixReason #[]
   | none => claimWithReason facts claim said prefixReason
@@ -205,39 +244,128 @@ def elabClaim : ClauseElab := onMove fun ref move prefixReason => do
 /-- A claim without any words that lead to it: "x ∈ A by the definition of intersection". -/
 @[distill_clause dscBareClaim]
 def elabBareClaim : ClauseElab := fun c prefixReason =>
-  claim c #[] c[1] { given? := c[3][0]?, notes := c[4].getArgs } prefixReason
+  claim c (if c[5].getNumArgs == 0 then #[] else (c[5].getArgs.back?.elim #[] extractFactList)) c[1] { given? := c[3][0]?, notes := c[4].getArgs } prefixReason
+
+/-! ## Counterexamples -/
+
+/-- "We give a counterexample." says that something exists for which the claim fails. -/
+scoped syntax (name := dcCounterexample)
+  ((((&"Here " &"is ") <|> (&"There " &"is ") <|> (&"We " distill_adverb* (&"give " <|> &"provide " <|> &"present " <|> &"exhibit " <|> &"construct ")))
+    &"a " &"counterexample")
+  <|> ((&"This " <|> (&"The " (&"statement " <|> &"claim "))) &"is " (&"false" <|> (&"not " &"true")))) : distill_clause
+
+@[distill_clause dcCounterexample] def elabCounterexample : ClauseElab := fun ref _ => withMainContext do
+  let g ← getMainGoal
+  let target ← instantiateMVars (← g.getType)
+  let some all ← negated? target | throwErrorAt ref "the goal does not say that something is false"
+  let .forallE _ T _ _ ← whnfR all | throwErrorAt ref "the goal does not say that something is false for some object"
+  if ← isProp T then throwErrorAt ref "the goal does not say that something is false for some object"
+  -- `∃ x y, P ∧ ¬Q` for `¬∀ x y, P → Q`
+  let claim? ← forallTelescope (← whnfR all) fun xs Q => do
+    let mut body := mkNot Q
+    for x in xs.reverse do
+      let type ← inferType x
+      if ← isProp type then
+        if body.containsFVar x.fvarId! then return none
+        body := mkAnd type body
+      else body ← mkAppM ``Exists #[← mkLambdaFVars #[x] body]
+    return some body
+  let some claim := claim? | throwErrorAt ref "say what the counterexample is"
+  let h ← mkFreshHypName "counterexample"
+  let new ← mkFreshExprSyntheticOpaqueMVar claim
+  let lean := "intro all; " ++ (← takeApartLean claim h.toString)
+  let enough ← mkFreshExprSyntheticOpaqueMVar (mkForall h .default claim target)
+  let goals ← getGoals
+  setGoals [enough.mvarId!]
+  runWritten ref s!"intro {h}; {lean}"
+  setGoals goals
+  g.assign (mkApp (← instantiateMVars enough) new)
+  replaceMainGoal [new.mvarId!]
+  recordLeanTactic s!"suffices {h} : {← ppExprOneLine claim} from (by {lean})"
+where
+  /-- `obtain ⟨x, y, p, q⟩ := h; exact q (all x y p)` -/
+  takeApartLean (claim : Expr) (h : String) : MetaM String := do
+    let mut e := claim
+    let mut objects := #[]
+    repeat
+      if let some (_, rest) := e.and? then e := rest
+      else if e.isAppOfArity ``Exists 2 then
+        let .lam _ _ body _ := e.appArg! | break
+        e := body
+      else break
+      objects := objects.push s!"x{objects.size + 1}"
+    let all := objects
+    return s!"obtain ⟨{", ".intercalate (all.push "q").toList}⟩ := {h}; exact q (all {" ".intercalate all.toList})"
 
 /-! ## Saying what exists -/
 
-/-- `Take x = 3.` for a goal `∃ x, P x`. `x` is an abbreviation, so what is left can be said about
-`x` or about `3`. -/
-private def takeValue (x value : Syntax) : TacticM Unit := withMainContext do
-  let name := x.getId.eraseMacroScopes
-  let g ← getMainGoal
-  let target ← whnf (← g.getType)
-  if !target.isAppOfArity ``Exists 2 then
-    throwErrorAt x "the goal {← ppExprOneLine (← g.getType)} does not say that something exists"
-  let type := target.appFn!.appArg!
-  let v ← instantiateMVars (← Tactic.elabTermEnsuringType value type)
-  let lean ← ppExprOneLine v
-  let isSame ← if v.isFVar then pure ((← v.fvarId!.getUserName) == name) else pure false
-  let (v, g) ← if !isSame then
-      let (fvar, g) ← (← g.define name type v).intro1P
-      recordLeanTactic s!"let {name} : {← ppExprOneLine type} := {lean}"
-      pure (mkFVar fvar, g)
-    else pure (v, g)
-  g.withContext do
-    let rest ← mkFreshExprSyntheticOpaqueMVar (mkApp target.appArg! v).headBeta
-    g.assign (mkApp4 (mkConst ``Exists.intro target.getAppFn.constLevels!) type target.appArg! v rest)
-    replaceMainGoal [rest.mvarId!]
-  recordLeanTactic s!"refine ⟨{name}, ?_⟩"
+/-- "We claim that n = 2 works": each part of the goal holds for these values. -/
+private def eachPartHolds : TacticM (String × Phrase) := do
+  let lean := "and_intros <;> first | rfl | assumption | decide | omega"
+  runWritten .missing lean
+  return (lean, "Each part holds for this choice.")
+
+@[distill_clause Move.define] def elabDefine : ClauseElab := onMove fun _ move _ => do
+  let .define objects values := move | throwUnsupportedSyntax
+  defineObjects objects values
+
+/-- "The same argument works if P": in the goal that has `P`, everything else is as before. -/
+private def sameCase : AskingElab := fun ref move _ steps => do
+  let .sameCase fact := move | throwUnsupportedSyntax
+  if (← getGoals).isEmpty then
+    -- What came before can have shown this case as well. It still has to be one.
+    let some closed := (← getGoalTracking).lastClosedGoal? | throwErrorAt ref "there is no case left to show"
+    let isCase ← closed.withContext do
+      let P ← instantiateMVars (← Term.withoutErrToSorry <| Tactic.elabTermEnsuringType (← distillPropToTerm fact) (mkSort .zero))
+      return (← (← getLCtx).findDeclRevM? fun d => do
+        if d.isImplementationDetail then return none
+        let tree := ConnTree.ofVisible ``Or (← instantiateMVars d.type)
+        if tree matches .leaf _ then return none
+        return if ← tree.leaves.anyM fun leaf => withReducible (isDefEq leaf P) then some d else none).isSome
+    if isCase then return
+    throwErrorAt ref "there is no case left to show"
+  let P ← withMainContext (elabDistillProp fact)
+  let hasFact (g : MVarId) : TacticM Bool := g.withContext do
+    return (← (← getLCtx).findDeclRevM? fun d => do
+      return if !d.isImplementationDetail && (← withReducible (isDefEq d.type P)) then some d else none).isSome
+  let goals ← getGoals
+  let some g ← goals.findM? hasFact | throwErrorAt ref "there is no case left where {← withMainContext (ppExprOneLine P)}"
+  goToGoal (goals.idxOf g)
+  let needed : Obligation := { claim := ← g.withContext (do instantiateMVars (← g.getType)) }
+  needed.closeGoal ref steps
+
+@[distill_clause Move.sameCase] def elabSameCase := sameCase.clause
+@[distill_indented_section Move.sameCase] def elabSameCaseWithSteps := sameCase.section
 
 private def witness : AskingElab := fun ref move _ steps => do
   let .witness objects values works := move | throwUnsupportedSyntax
   for (x, v) in objects.zip values do takeValue x v
+  if ← openCounterexample then
+    if works || !steps.isEmpty then
+      let claim ← getMainTarget
+      { claim : Obligation }.closeGoal ref steps
+    return
+  -- "n = 5 works", when `n` has to be the only one, only says that it is one.
+  if works && steps.isEmpty then
+    let g ← getMainGoal
+    let isUnique ← g.withContext do
+      let some (p, q) := (← instantiateMVars (← g.getType)).and? | return none
+      return if q.isForall then some (p, q) else none
+    if let some (p, q) := isUnique then
+      let needed : Obligation := { claim := p, solver? := some eachPartHolds }
+      let (pf, evidence) ← needed.prove ref steps
+      let h ← g.withContext (mkFreshHypName)
+      needed.record s!"have {h} : {← g.withContext (ppExprOneLine p)}" evidence
+      let rest ← g.withContext (mkFreshExprSyntheticOpaqueMVar q)
+      g.assign (← g.withContext (mkAppM ``And.intro #[pf, rest]))
+      replaceMainGoal [rest.mvarId!]
+      modifyGoalTracking fun gt => { gt with owed := gt.owed.push q }
+      recordLeanTactic s!"refine ⟨{h}, ?_⟩"
+      return
+  if !works && steps.isEmpty then dropKnownParts
   if works || !steps.isEmpty then
     let claim ← (← getMainGoal).getType
-    { claim : Obligation }.closeGoal ref steps
+    { claim, solver? := some eachPartHolds : Obligation }.closeGoal ref steps
 
 @[distill_clause Move.witness] def elabWitness := witness.clause
 @[distill_indented_section Move.witness] def elabWitnessWithSteps := witness.section

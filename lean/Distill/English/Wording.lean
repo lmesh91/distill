@@ -36,8 +36,15 @@ syntax (name := valueList)
 syntax (name := Slot.facts) distill_fact_list : distill_slot
 /-- A proposition. -/
 syntax (name := Slot.claim) distill_prop : distill_slot
+/-- "a = b (since P) = c (by Q)" -/
+syntax (name := Slot.calculation) calculationParser : distill_slot
+/-- A word that begins a statement with no other word before it: "If P, then Q." -/
+syntax (name := Slot.opening) lookahead(&"If " <|> &"There " <|> &"Every " <|> &"Each " <|> &"All " <|> &"No " <|> &"For "
+  <|> &"Both " <|> &"Neither " <|> &"When " <|> &"Whenever " <|> &"Not " <|> &"The ") : distill_slot
 /-- What is left to show. -/
 syntax (name := Slot.goal) distill_prop : distill_slot
+/-- A formula such as `A ⊆ B`, without "that" before it. -/
+syntax (name := Slot.relation) atomic(notFollowedBy(&"that " <|> &"both " <|> &"the ") formulaParser) : distill_slot
 /-- What a goal is split into, as formulas or in words. -/
 syntax (name := Slot.parts) (atomic(term " and " term) <|> distill_phrase_word+) : distill_slot
 /-- "by the definition of subset" -/
@@ -61,6 +68,11 @@ syntax (name := Slot.description) (&"an " <|> &"a ")? descriptionParser : distil
 syntax (name := Slot.sources) distill_fact_list : distill_slot
 /-- Values for some objects: "x = 3 and y = 5". -/
 syntax (name := Slot.values) distill_value_list : distill_slot
+/-- One value, which the sentence does not name: "3 is a counterexample". -/
+syntax (name := Slot.value)
+  atomic(formulaParser lookahead(&"is " &"a " &"counterexample")) : distill_slot
+/-- What kind of object a value is, in "the integer 3". -/
+syntax (name := Slot.kind) nounParser : distill_slot
 /-- "two", "three", ..., "ten", or digits -/
 syntax (name := Slot.count)
   (&"two" <|> &"three" <|> &"four" <|> &"five" <|> &"six" <|> &"seven" <|> &"eight" <|> &"nine"
@@ -79,6 +91,13 @@ syntax (name := Slot.number) num : distill_slot
 syntax (name := Slot.link) distill_link_word : distill_slot
 
 /-! ## The `wording` command -/
+
+/-- The words in all wordings, to recognize one that is misspelled. -/
+initialize wordingWordsExt : SimplePersistentEnvExtension String (Std.HashSet String) ←
+  registerSimplePersistentEnvExtension {
+    addEntryFn := (·.insert ·)
+    addImportedFn := fun words => words.foldl (·.insertMany ·) {}
+  }
 
 /-- The move that each wording makes, by the kind of its syntax. -/
 initialize wordingExt : SimpleScopedEnvExtension (SyntaxNodeKind × Name) (NameMap Name) ←
@@ -141,6 +160,8 @@ syntax (name := wordingCmd) (docComment)? ("scoped ")? "wording " (namedPrio)? i
   | .error e => throwErrorAt stx[5] "{e}\n{command}"
   | .ok command => withRef stx[5] (elabCommand command)
   let kind := (← getCurrNamespace) ++ Name.mkSimple name
+  let words := (stx[5].isStrLit?.getD "").split (!·.isAlpha) |>.toStringList
+  for word in words do if word.length > 2 then modifyEnv (wordingWordsExt.addEntry · word.toLower)
   if stx[1].isNone then wordingExt.add (kind, move) else liftCoreM (wordingExt.add (kind, move) .scoped)
 
 /-! ## Reading a sentence -/
@@ -186,14 +207,29 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
       return .introduce #[(plainIntro? phrase).getD (.described #[] phrase)]
     let names := extractVarList (← slot `objects)
     return .introduce #[.described (names.map (·.raw)) (← slots.find? `description)[1]]
-  | ``Move.claim => return .claim #[← slot `claim] facts reason .plain false
+  | ``Move.claim =>
+    let facts := (slot `sources).elim #[] extractFactList ++ facts
+    return .claim #[← slot `claim] facts reason .plain false
+  | ``Move.calculate =>
+    let chain ← slot `calculation
+    -- What the sentence gives is for the links that do not say why they hold.
+    let links := (chain.getArgs.extract 1 chain.getNumArgs).map fun link =>
+      { claim := link[0], right := link[0][2]
+        facts := if link[1].getNumArgs == 0 then facts else #[]
+        reason := { notes := link[1].getArgs } }
+    return .calculate chain[0] links
   | ``Move.apply =>
     let terms ← slot `terms
     let terms := if terms.getNumArgs == 3 && terms[0].isAtom then terms[1] else terms
     return .apply terms.getSepArgs (← slot `claim) reason
-  | ``Move.reduce => return .reduce (← slot `goal) reason
+  | ``Move.reduce =>
+    -- "It suffices to find an x such that P"
+    if let some phrase := slot `described then
+      let there := mkNullNode #[mkAtom "there", mkAtom "is", mkAtom "a"]
+      return .reduce (mkNode dpProp #[mkNode dpExists #[there, mainPhrase phrase]]) reason facts
+    return .reduce (← slot `goal) reason facts
   -- "We derive a contradiction" has no slot for its goal.
-  | ``Move.prove => return .prove ((slot `goal).getD (mkIdent ``False)) reason
+  | ``Move.prove => return .prove ((slot `goal <|> slot `relation).getD (mkIdent ``False)) reason
   | ``Move.split => return .split #[] (if (slot `parts).isNone then .directions else .parts) reason
   | ``Move.cases =>
     let count := (slot `count).bind fun n => caseCountOfWord? (n.reprint.getD "").trimAscii.toString
@@ -208,7 +244,8 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
   | ``Move.obtain =>
     let sources := (slot `sources).elim #[] extractFactList
     if let some claim := slot `claim then
-      let (facts, names) ← factsAboutSome? claim
+      -- "Write n = 2 * k" names what is new in it.
+      let some (facts, names) := factsAboutSome? claim | return .obtain #[] #[claim] sources reason
       return .obtain (names.map (mkIdent ·)) facts sources reason
     -- A phrase such as "an even integer n" names the objects itself.
     if let some phrase := slot `described then
@@ -218,8 +255,13 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
       (slot `objects).elim #[] (extractVarList · |>.map (·.raw))
     return .obtain objects facts sources reason
   | ``Move.witness =>
+    if let some value := slot `value then return .witness #[mkIdent .anonymous] #[value] false
     let values := (← slot `values)[0].getSepArgs
     return .witness (values.map (·[0])) (values.map (·[2])) !(slot `works).isNone
+  | ``Move.define =>
+    let values := (← slot `values)[0].getSepArgs
+    return .define (values.map (·[0])) (values.map (·[2]))
+  | ``Move.sameCase => return .sameCase (← slot `claim)
   | ``Move.suppose => return .suppose (← slot `claim)
   | ``Move.contradiction => return .contradiction facts reason
   | ``Move.contrapose => return .contrapose (slot `goal)

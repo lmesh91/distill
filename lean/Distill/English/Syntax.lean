@@ -30,9 +30,10 @@ declare_syntax_cat distill_title_word (behavior := both)
 declare_syntax_cat distill_phrase_word (behavior := both)
 declare_syntax_cat distill_var_list
 declare_syntax_cat distill_fact_list (behavior := both)
+declare_syntax_cat distill_assumptions (behavior := both)
 declare_syntax_cat distill_prop (behavior := both)
 declare_syntax_cat distill_reason
-declare_syntax_cat distill_stmt_line
+declare_syntax_cat distill_stmt_line (behavior := both)
 declare_syntax_cat distill_claim_line
 declare_syntax_cat distill_notation_clause (behavior := both)
 declare_syntax_cat distill_def_body (behavior := both)
@@ -155,10 +156,44 @@ private partial def findSentenceDotPos (input : String) (startPos endPos : Strin
 
 /-- Textbook function-application notation `P(x)` (no space before `(`) inside `Distill.English`. -/
 scoped syntax:max (name := fnAppNoSpace) ident noWs "(" term,* ")" : term
+/-- `(g ∘ f)(a)` is `g ∘ f` applied to `a`, and `(k + 1)(k + 2)` is a product. The type of the first part
+says which. -/
+scoped syntax:max (name := juxtaposed) "(" term ")" noWs "(" term,+ ")" : term
+/-- `2k` and `2(k + 1)` are products, and `2k^2` is `2 * k^2`. -/
+scoped syntax:70 (name := numeralTimes) num noWs notFollowedBy(num) term:71 : term
+macro_rules
+  | `(numeralTimes| $n:num$x:term) => `($n * $x)
 macro_rules
   | `($f:ident($args:term,*)) => do
     let argsArr := args.getElems
     if argsArr.isEmpty then `($f ()) else `($f $argsArr*)
+
+/-- A formula up to one of these words: `7` in "7 to both sides". -/
+private partial def formulaUpToFn (words : List String) : ParserFn := fun c s =>
+  let input := c.inputString
+  let rec find (p : String.Pos.Raw) (depth : Nat) : String.Pos.Raw :=
+    if !(p < c.endPos) then c.endPos else
+    let ch := p.get input
+    let next := p.next input
+    if "([{⟨".contains ch then find next (depth + 1)
+    else if ")]}⟩".contains ch then if depth == 0 then p else find next (depth - 1)
+    else if depth == 0 && (ch == ',' || (ch == ' ' && words.any fun w => next.extract input (next + w) == w)) then p
+    else find next depth
+  let stop := find s.pos 0
+  if h : stop ≤ c.endPos then
+    let s' := (categoryParser `term 0).fn (c.setEndPos stop (Nat.le_trans h c.endPos_valid)) s
+    if s'.hasError || s'.pos < stop then s.mkError "a formula" else whitespace c s'
+  else s.mkError "a formula"
+
+/-- See `formulaUpToFn`. -/
+def operandParser : Parser where
+  fn := formulaUpToFn ["to ", "from ", "on ", "gives ", "yields ", "we ", "and "]
+  info := { firstTokens := .unknown }
+
+@[combinator_parenthesizer operandParser]
+def operandParser.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
+@[combinator_formatter operandParser]
+def operandParser.formatter : PrettyPrinter.Formatter := PrettyPrinter.Formatter.visitAtom Name.anonymous
 
 /-! ## 3. Grammar-Derived Parse Error Suggestions -/
 
@@ -263,7 +298,10 @@ scoped syntax (name := daWord)
    <|> &"unconditionally" <|> &"trivially" <|> &"plainly" <|> &"simply"
    <|> &"naturally" <|> &"precisely" <|> &"equivalently" <|> &"conversely"
    <|> &"must" <|> &"still" <|> &"already" <|> &"easily" <|> &"readily" <|> &"always"
-   <|> atomic(&"in " &"particular") <|> atomic(&"as " &"well")) : distill_adverb
+   <|> atomic(&"in " &"particular") <|> atomic(&"as " &"well")
+   <|> atomic(&"in " (&"both " <|> &"either " <|> &"each " <|> &"all " <|> &"any " <|> &"every ") (&"cases" <|> &"case") (", ")?)
+   <|> atomic(&"either " &"way") <|> atomic(&"in " &"the " &"same " &"way") <|> atomic(&"in " &"fact")
+   <|> atomic(&"by " &"the " &"same " (&"argument" <|> &"reasoning"))) : distill_adverb
 
 scoped syntax (name := dlaWord)
   (&"Certainly" <|> &"Clearly" <|> &"Immediately" <|> &"Again" <|> &"Directly"
@@ -273,7 +311,10 @@ scoped syntax (name := dlaWord)
    <|> &"Next" <|> &"Finally" <|> &"First" <|> &"Second" <|> &"Third"
    <|> &"Unconditionally" <|> &"Trivially" <|> &"Plainly" <|> &"Simply"
    <|> &"Naturally" <|> &"Precisely" <|> &"Equivalently"
-   <|> atomic(&"In " &"particular")) : distill_lead_adverb
+   <|> atomic(&"In " &"particular")
+   <|> atomic(&"In " (&"both " <|> &"either " <|> &"each " <|> &"all " <|> &"any " <|> &"every ") (&"cases" <|> &"case"))
+   <|> atomic(&"Either " &"way") <|> atomic(&"In " &"the " &"same " &"way") <|> atomic(&"In " &"fact")
+   <|> atomic(&"By " &"the " &"same " (&"argument" <|> &"reasoning"))) : distill_lead_adverb
 
 scoped syntax (name := dlwSimple)
   (&"so" <|> &"hence" <|> &"thus" <|> &"therefore" <|> &"whence" <|> &"consequently"
@@ -305,7 +346,15 @@ scoped syntax (name := dchConverse)
   atomic((&"For " &"the " (&"converse" <|> &"second" <|> &"first")) <|> &"Conversely")
     (":" <|> ", ") : distill_case_header
 
+/-- "For uniqueness, …", "Existence: …": which part of "there is exactly one" this is. -/
+scoped syntax (name := dchUnique)
+  (atomic((&"For " <|> (&"To " (&"show " <|> &"prove "))) (&"the ")? (&"existence" <|> &"uniqueness") (":" <|> ", "))
+    <|> atomic((&"Existence" <|> &"Uniqueness") ":")) : distill_case_header
+
 scoped syntax (name := dparenReason) atomic("(" distill_reason ")") : distill_paren
+/-- "(by monotonicity, since a ≤ b)" -/
+scoped syntax (name := dparenReasonSince)
+  atomic("(" distill_reason ", " (&"since " <|> &"because " <|> &"as ") distill_fact_list ")") : distill_paren
 scoped syntax (name := dparenSince)
   atomic("(" (&"since " <|> &"because " <|> &"as ") distill_fact_list ")") : distill_paren
 scoped syntax (name := dparenLink)
@@ -324,34 +373,58 @@ scoped syntax (name := dvlMore)
 scoped syntax (name := dvlSingle) ident : distill_var_list
 
 /-- "P, Q, and R", "P with Q" -/
-scoped syntax (name := dflFacts) propositionParser (" with " propositionParser)* : distill_fact_list
+scoped syntax (name := dflFacts) factsParser (" with " factsParser)* : distill_fact_list
+/-- The same after "Suppose that", where nothing follows them: "x, y ∈ ℤ" is one of them. -/
+scoped syntax (name := dflAssumptions) propositionParser (" with " propositionParser)* : distill_assumptions
 
 /-- A proposition: see `Distill.English.Grammar`. -/
 scoped syntax (name := dpProposition) propositionParser : distill_prop
 
 -- Justifications
 scoped syntax (name := drBy)
-  "by " atomic((&"the ")? &"definition " &"of ")? distill_phrase_word+ : distill_reason
+  atomic((", ")? "by ") atomic((&"the ")? &"definition " &"of ")? distill_phrase_word+ : distill_reason
 
 -- Discourse prefixes
+/-- "Letting b = a + 1, …" gives a name to something for what comes after it. -/
+scoped syntax (name := ddLetting)
+  (&"Letting " <|> &"letting " <|> &"Setting " <|> &"setting ")
+  sepBy1(atomic(ident " = " formulaParser), ", ", (atomic(", " &"and ") <|> ", " <|> " and ")) (", ")? : distill_discourse
 scoped syntax (name := ddCaseHeader) distill_case_header : distill_discourse
 scoped syntax (name := ddAdverb) distill_lead_adverb (", ")? : distill_discourse
+/-- "Multiplying out, a * b = …": what the writer did to get what comes next. -/
+scoped syntax (name := ddAlgebra)
+  atomic((&"Simplifying" <|> &"Rearranging" <|> (&"Expanding" (&" the " &"product")?) <|> &"Factoring" <|> (&"Multiplying" (&" out")?)
+    <|> &"Substituting" <|> &"Combining") ", ") : distill_discourse
 scoped syntax (name := ddToShow)
   &"To " (&"show " <|> &"prove ") (distill_prop <|> distill_phrase_word+) (", ")?
   : distill_discourse
+/-- "By definition a ∣ b": the reason has no name after it. -/
+scoped syntax (name := ddByDefinition)
+  atomic((&"By " <|> "by ") &"definition" notFollowedBy(&"of " <|> &"and ")) (", ")? : distill_discourse
+/-- "Symmetric: …" begins the proof of one part of what is to be shown. -/
+scoped syntax (name := ddPart)
+  notFollowedBy(&"Existence" <|> &"Uniqueness" <|> &"Conversely") atomic(ident ": ") : distill_discourse
 scoped syntax (name := ddByReason)
   atomic(
     (atomic(&"By " notFollowedBy(&"way ")) <|> "by " <|> &"Using " <|> &"using " <|> &"Applying " <|> &"applying "
      <|> &"Unfolding " <|> &"unfolding ")
     notFollowedBy(
-      &"reflexivity" <|> &"induction" <|> &"this " <|> &"contradiction"
-      <|> &"cases" <|> &"case " <|> &"rewriting"))
+      atomic(&"definition" notFollowedBy(&"of " <|> &"and ")) <|> &"reflexivity" <|> &"induction" <|> &"this " <|> &"contradiction"
+      <|> &"cases" <|> &"case " <|> &"rewriting"
+      -- "Applying f to both sides" is `Distill.English.dcBothSides`.
+      <|> atomic(operandParser &"to " (&"both " <|> &"each "))))
   atomic((&"the ")? &"definition " &"of ")? distill_phrase_word+ (", ")? : distill_discourse
 
 /-- The part of an induction that a sentence is about: "For the base case, f 0 = 0." -/
 scoped syntax (name := ddInductionCase)
   atomic(&"For " &"the " lookahead(&"base " <|> &"inductive " <|> &"induction ") distill_clause ", ")
   : distill_discourse
+
+/-- What `Case 1: Suppose P.` and `Case 1. Suppose P.` do without steps that are indented under them. Nobody
+writes this: it stands for either of them. -/
+scoped syntax (name := dcOpenCase) "__distill_case__ " distill_prop : distill_clause
+/-- "Case 1." before the sentence that says what is supposed. -/
+scoped syntax (name := dcCaseNumber) &"Case " num : distill_clause
 
 -- The clauses themselves are in `Distill.English.Wordings`.
 
@@ -360,16 +433,27 @@ scoped syntax (name := dscClause) distill_clause : distill_subclause
 scoped syntax (name := dscBareClaim) (priority := low)
   notFollowedBy(&"Contradiction")
   distill_adverb* distill_prop distill_adverb*
-  (distill_reason)? (distill_paren)* : distill_subclause
+  (distill_reason)? (distill_paren)* (atomic((", ")? (&"since " <|> &"because ")) distill_fact_list)? : distill_subclause
+/-- Something said of the last subject: "…, which is even" and "… and is therefore odd". -/
+scoped syntax (name := dscPredicate)
+  atomic((&"which ")? predicateParser) distill_adverb* (distill_reason)? (distill_paren)* : distill_subclause
 
+/-- A name for something in the claim before it: "… = 2 * c + 1 where c = a + b". -/
+scoped syntax (name := dlWhere) atomic((", ")? lookahead(&"where ")) : distill_link
 scoped syntax (name := dlSemi) "; " distill_adverb* : distill_link
 scoped syntax (name := dlColon) ": " distill_adverb* : distill_link
 scoped syntax (name := dlConseq) atomic((", ")? distill_link_word distill_adverb*) : distill_link
 /-- A remark on the claim before it: "x ∈ A, a contradiction" or "x ∈ A, as required". -/
 scoped syntax (name := dlRemark)
   atomic(", " lookahead((&"a " &"contradiction") <|> &"contradicting" <|> &"as "
-    <|> (&"which " (&"is " <|> &"contradicts " <|> &"completes " <|> &"finishes " <|> &"concludes "))))
+    <|> &"which " <|> &"say "))
   : distill_link
+/-- "a = b = c is even": a calculation that goes on with what is said of its value. -/
+scoped syntax (name := dlIs) lookahead(&"is ") : distill_link
+/-- "n ∣ b - a, that is, b ≡ a (mod n)": the same in other words. -/
+scoped syntax (name := dlThatIs) atomic(", " ((&"that " &"is") <|> (&"in " &"other " &"words")) ", ") : distill_link
+/-- "3 is a counterexample, because 3 is not even": the reason is a claim of its own. -/
+scoped syntax (name := dlBecause) atomic((", ")? (&"since " <|> &"because ")) distill_adverb* : distill_link
 scoped syntax (name := dlAnd)
   atomic((", ")? "and " (distill_link_word)? distill_adverb*) : distill_link
 
@@ -590,6 +674,23 @@ private def tryParseLeanTactics (c : ParserContext) (s : ParserState)
     else none
   else none
 
+/-- What comes after `stx`, up to `next`, belongs to it. The slice that it was parsed in ends before that, but
+`calc` and `have` look for the line break there. -/
+private def withTrailing (input : String) (next : String.Pos.Raw) (stx : Syntax) : Syntax :=
+  match stx.getTailInfo with
+  | .original leading pos _ stop => stx.setTailInfo (.original leading pos (Substring.Raw.mk input stop next) stop)
+  | _ => stx
+
+/-- The Lean tactics at `start`, if something else follows on the same line, as in `if h : p then by simp else 0`.
+Also returns where they end. -/
+private def leanTacticsBefore? (c : ParserContext) (s : ParserState) (start : String.Pos.Raw) :
+    Option (Array Syntax × String.Pos.Raw) :=
+  let s1 := Lean.Parser.Tactic.tacticSeq1Indented.fn c { s with pos := start, stxStack := SyntaxStack.empty, errorMsg := none }
+  if s1.hasError || s1.pos ≤ start || s1.stxStack.size != 1 then none
+  else
+    let args := s1.stxStack.back[0].getArgs
+    some ((Array.range args.size).filterMap fun i => if i % 2 == 0 then args[i]? else none, s1.pos)
+
 /-- Parse one or more `.`-terminated Distill English sentences inside `[unitStart, unitEnd]`.
 Returns `some #[dtSentence, ...]` when the entire slice parses as English sentences (with per-sentence
 `dsbError` recovery if at least one sentence period `.` is present and another fails). -/
@@ -665,13 +766,13 @@ private def isOneSentence (units : Array Syntax) (input : String) (next : String
   units.size == 1 && units[0]!.isOfKind ``dtSentence && (String.Pos.Raw.get input next).isLower
 
 /-- Build a `Lean.Parser.Tactic.tacticSeq` node from an array of tactic/proof-step syntax nodes. -/
-private def mkTacticSeqNode (tacs : Array Syntax) : Syntax := Id.run do
+private def mkTacticSeqNode (tacs : Array Syntax) (after : Array Syntax := #[]) : Syntax := Id.run do
   let mut sepArgs : Array Syntax := #[]
   for i in [:tacs.size] do
     if i > 0 then sepArgs := sepArgs.push (Syntax.node .none `null #[])
     sepArgs := sepArgs.push tacs[i]!
   let indented :=
-    Syntax.node .none ``Lean.Parser.Tactic.tacticSeq1Indented #[Syntax.node .none `null sepArgs]
+    Syntax.node .none ``Lean.Parser.Tactic.tacticSeq1Indented #[Syntax.node .none `null (sepArgs ++ after)]
   return Syntax.node .none ``Lean.Parser.Tactic.tacticSeq #[indented]
 
 /-- Recursively frame and dispatch all proof units in `[startPos, c.endPos)` with offside column `baseCol`. -/
@@ -731,11 +832,14 @@ private partial def frameProofUnits (c : ParserContext) (s : ParserState)
     -- 3. Try Lean's pure `tacticSeq1Indented` on the bounded slice `[cur, unitEnd]`
     match tryParseLeanTactics c s cur unitEnd with
     | some leanTacs =>
-      tacs := tacs ++ leanTacs
+      tacs := tacs ++ leanTacs.modify (leanTacs.size - 1) (withTrailing input nextCur)
       cur := nextCur
       if hitInlineStop then break
       continue
     | none => pure ()
+    if inlineMode && tacs.isEmpty && !endsWithSentenceDot (stripTrailingLineComment (String.Pos.Raw.extract input cur unitEnd)) then
+      if let some (leanTacs, stop) := leanTacticsBefore? c s cur then
+        return (leanTacs, stop)
     -- 4. Try Distill's English sentence parser on the bounded slice `[cur, unitEnd]`
     let sentences? := tryParseEnglishSentences c s cur unitEnd
     -- A line that ends with ":" opens a section with the steps that are indented under it.
@@ -830,8 +934,12 @@ def distillProofBlockFn : ParserFn := fun c s =>
               | _, _ => .none
             tacs.push (Syntax.node info ``dtEndOfProofCheck #[])
           else tacs
+        -- After English, an empty separator has the line break that `have` and `calc` look for after a proof.
+        let after : Array Syntax := if !hasEnglish then #[] else
+          let stop := (tacs.back!.getTailPos?).getD finalPos
+          #[.node .none `null #[.atom (.original "".toRawSubstring stop (Substring.Raw.mk c.inputString stop finalPos) stop) ""]]
         let sEnd := sWs.setPos finalPos
-        sEnd.pushSyntax (mkTacticSeqNode tacsFinal)
+        sEnd.pushSyntax (mkTacticSeqNode tacsFinal after)
 
 def distillProofBlock : Parser where
   fn := distillProofBlockFn
@@ -852,10 +960,16 @@ scoped syntax (name := dsLetBe)
   atomic("Let " distill_var_list &" be ") (&"a " <|> &"an ")? descriptionParser
   (atomic((", ")? " and " (&"let ")? distill_var_list ((&"be " (&"a " <|> &"an ")?) <|> &"a " <|> &"an ")) descriptionParser)*
   distillPeriod : distill_stmt_line
+/-- "Let f : ℤ → ℤ be the function given by f(n) = 2 * n + 1." -/
+scoped syntax (name := dsFunction)
+  atomic(("Let " <|> &"Define " <|> (&"Consider " (&"the " &"function ")?)) ident " : " formulaParser
+    ((&"be " (&"the " <|> &"a ")? ((&"function " (&"with " <|> ((&"given " <|> &"defined ") &"by "))) <|> ((&"given " <|> &"defined ") &"by ")))
+      <|> ((&"given " <|> &"defined ") &"by ") <|> "by "))
+  formulaParser (&"for " (&"all " <|> &"every " <|> &"each ") ident)? distillPeriod : distill_stmt_line
 /-- "Let x ∈ A." -/
 scoped syntax (name := dsLet) "Let " objectsParser distillPeriod : distill_stmt_line
 scoped syntax (name := dsSuppose)
-  ("Suppose " <|> "Assume ") (&"that ")? distill_fact_list distillPeriod : distill_stmt_line
+  ("Suppose " <|> "Assume ") (&"that ")? distill_assumptions distillPeriod : distill_stmt_line
 scoped syntax (name := dsThen)
   "Then " distill_prop distillPeriod : distill_stmt_line
 /-- What a theorem says, without "Then": `1 + 1 = 2.` A definition cannot have such a line. -/

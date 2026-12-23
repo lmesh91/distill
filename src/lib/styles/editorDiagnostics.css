@@ -42,9 +42,16 @@
 	line-height: 1.45;
 }
 
+/* A card that the keyboard opened is CodeMirror's container itself. */
+.cm-tooltip.cm-distill-hover-card.cm-distill-hover-card {
+	z-index: 120;
+	border: 1px solid var(--color-border);
+	background-color: var(--color-surface);
+}
+
 .cm-distill-hover-section + .cm-distill-hover-section {
-	margin-top: 10px;
-	padding-top: 10px;
+	margin-top: 8px;
+	padding-top: 7px;
 	border-top: 1px solid color-mix(in srgb, var(--color-border) 25%, transparent);
 }
 
@@ -115,9 +122,36 @@
 
 .cm-lean-diag-msg {
 	margin: 0;
-	font-family: var(--font-mono);
-	font-size: var(--text-xs);
-	line-height: 1.45;
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
+}
+
+.cm-distill-hover-card:focus {
+	outline: none;
+}
+
+.cm-lean-fixes {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin-top: 8px;
+}
+
+.cm-lean-fix {
+	padding: 5px 10px;
+	border: 1px solid var(--color-border-subtle);
+	border-radius: 6px;
+	background: var(--color-surface);
+	color: var(--color-text);
+	font-family: var(--font-reading);
+	font-size: 0.98rem;
+	text-align: left;
+	cursor: pointer;
+}
+
+.cm-lean-fix:hover,
+.cm-lean-fix:focus-visible {
+	border-color: var(--color-brand);
+	outline: none;
+	background: var(--color-brand-soft);
 }

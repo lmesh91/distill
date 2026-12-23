@@ -39,13 +39,16 @@ def titleToDeclName (title : String) (preserveSingleCase : Bool := false) : Name
     else
       let chars := single.toLower.toList.filter fun c => c.isAlphanum || c == '_'
       let clean := String.ofList chars
-      Name.mkSimple (if clean.isEmpty then "distill_thm" else clean)
+      Name.mkSimple (if clean.isEmpty then "distill_thm" else clean ++ primes)
   | _ =>
     let parts := words
       |>.map (fun w => String.ofList (w.toLower.toList.filter fun c => c.isAlphanum || c == '_'))
       |>.filter (!·.isEmpty)
     let slug := String.intercalate "_" parts
-    Name.mkSimple (if slug.isEmpty then "distill_thm" else slug)
+    Name.mkSimple (if slug.isEmpty then "distill_thm" else slug ++ primes)
+where
+  /-- `foo'` is another name than `foo`. An apostrophe inside a title, as in "Cantor's theorem", is not. -/
+  primes : String := String.ofList (title.trimAscii.toString.toList.reverse.takeWhile (· == '\''))
 
 /-- `titleToDeclName`, avoiding names that Lean would not read back: `open`, `2nd_theorem`. -/
 def declNameOfTitle (title : String) (preserveSingleCase : Bool := false) :
@@ -106,12 +109,49 @@ private def objectBinder (d : Described) (x : Ident) :
     | some type => `(bracketedBinder| ($x : $type))
     | none => `(bracketedBinder| {$x : _})
 
+/-- "element of G" is about a type or a set, and only the objects before it say which. -/
+private def needsObjects (env : Environment) (p : Syntax) : Bool :=
+  (p.find? fun s => s.isOfKind dcNoun &&
+    (let senses := (conceptsOf env s).map (·.sense); senses.contains .type && senses.any (· != .type))).isSome
+
+/-- `stmtPropToTerm` after what `binders` introduce. -/
+private def propAfter (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder)) (p : Syntax) :
+    CommandElabM (TSyntax `term) := do
+  if !needsObjects (← getEnv) p then return ← stmtPropToTerm p
+  runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders binders fun _ => distillPropToTerm p
+
+/-- "Let f : ℤ → ℤ be given by f(n) = 2 * n" says what kind of object `f` is, and what its values are. Other lines
+stay as they are. -/
+private def functionLines (line : Syntax) : CommandElabM (Array Syntax) := do
+  if !line.isOfKind ``dsFunction then return #[line]
+  let parts := line.getArgs.flatMap fun s => if s.isOfKind groupKind then s.getArgs else #[s]
+  let some i := parts.findIdx? fun s => (s matches .atom ..) && s.getAtomVal.trimAscii.toString == ":"
+    | throwErrorAt line "say what kind of function this is"
+  let (f, type) := (parts[i - 1]!, parts[i + 1]!)
+  let equation : Term := ⟨line[line.getNumArgs - 3]!⟩
+  let `($left = $_) := equation | throwErrorAt equation "say what the values of the function are with an equation"
+  let mut arguments : Array Ident := #[]
+  for x in left.raw.topDown do
+    if x.isIdent && x.getId != f.getId then arguments := arguments.push ⟨x⟩
+  if arguments.isEmpty then throwErrorAt left "say what the function is for any argument"
+  let object := mkNode ``dnpDescribed
+    #[mkNullNode, mkNullNode, mkNullNode #[f], mkNullNode #[parts[i]!, type], mkNullNode, mkNullNode]
+  let values ← arguments.foldrM (init := equation) fun x body => `(∀ $x:ident, $body)
+  return #[(mkNode ``dsLet #[mkAtom "Let ", object, mkAtom "."]).raw,
+    (mkNode ``dsSuppose #[mkAtom "Suppose ", mkNullNode, values, mkAtom "."]).raw]
+
 /-- Turn the lines of a statement ("Let …", "Suppose that …", "Then …") into binders and a
 conclusion, if there is one. -/
 private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Bool := false) :
     CommandElabM (Array (TSyntax `Lean.Parser.Term.bracketedBinder) × Option (TSyntax `term)) := do
   let mut introductions : Array (Syntax × Option Described) := #[]
   let mut earlier : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := #[]
+  let lines ← lines.flatMapM functionLines
+  -- "Suppose P and Q" is two lines, if one of them says what kind some objects are.
+  let lines := lines.flatMap fun line =>
+    if !line.isOfKind ``dsSuppose then #[line] else
+      let facts := extractFactList (mainReading line[2][0])
+      if facts.any (fun f => (saysWhatKind? (mainReading f)).isSome) then facts.map (line.setArg 2 ·) else #[line]
   for line in lines do
     let phrases ← if line.isOfKind ``dsLetBe then
         let more ← line[5].getArgs.mapM fun next => do
@@ -123,7 +163,14 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
       else if line.isOfKind ``dsSuppose then
         -- "Suppose A and B are sets with A ⊆ B" says what `A` and `B` are, unless that is known.
         let known := introductions.flatMap fun (_, d?) => d?.elim #[] (·.names.map (·.getId))
-        match saysWhatKind? (mainReading line[2][0]) with
+        let before := earlier
+        let kind? ← if let #[fact] := extractFactList line[2] then
+            let fact := mainReading fact
+            if fact.isOfKind ``«term_∈_» then
+              runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders before fun _ => saysWhatKindHere? fact
+            else pure (saysWhatKind? fact)
+          else pure none
+        match kind? with
         | some (names, phrase) => pure (if names.any (known.contains ·.getId) then #[] else #[(names, phrase)])
         | none => pure #[]
       else pure #[]
@@ -172,7 +219,7 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
       let facts ← if !listed.any hasReadings then pure listed else
         runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders known fun _ => chooseFacts listed
       for item in facts do
-        let itemTerm ← stmtPropToTerm item
+        let itemTerm ← propAfter known item
         let hNm := freshHypName (deriveHypBaseFromSyntax itemTerm.raw) usedNames
         usedNames := usedNames.push hNm
         let hId := mkIdent hNm
@@ -182,7 +229,7 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
         throwErrorAt line "a statement has one conclusion. Join two with 'and', or start the first \
           with 'Suppose that' if it is an assumption"
       let claim := if line.isOfKind ``dsThen then line[1] else line[0]
-      conclusion? := some (← stmtPropToTerm claim)
+      conclusion? := some (← propAfter binders claim)
     else
       throwErrorAt line "unsupported statement line in `distill` declaration"
   return (binders, conclusion?)

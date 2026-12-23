@@ -14,6 +14,8 @@ import {
 	toggleStepExpanded,
 	type BlockDocument
 } from './hybridDocument.ts';
+import { buildPreviewMeta } from '../editor/livePreview.ts';
+import { checked, detailOf, leanStep, lineSpan, proofDocument } from './proofFixture.ts';
 
 test('English projection preserves induction and cases child steps', () => {
 	const raw = [
@@ -1100,4 +1102,350 @@ test('editing one branch of a Lean-authored split from English view leaves sibli
 	assert.equal(getStepAtPath(decl.steps, [2])!.language, 'lean');
 	assert.equal(getStepAtPath(decl.steps, [2, 0])!.language, 'lean');
 	assert.deepEqual(getStepAtPath(decl.steps, [2, 0])!.rawLines, ['  · exact Or.inr h']);
+});
+
+test('Declarations on neighbouring lines are shown once, and edited one at a time', () => {
+	const lines = [
+		'import Distill',
+		'@[distill_adjective "even"] def Even (n : ℤ) : Prop := ∃ k, n = 2 * k',
+		'@[distill_phrase "{1} and {2} are disjoint"] def Disjoint (A B : Set α) : Prop := A ∩ B = ∅',
+		'@[simp]',
+		'theorem even_iff (n : ℤ) : Even n ↔ ∃ k, n = 2 * k := Iff.rfl'
+	];
+	const decl = (declName: string, role: string, span: ReturnType<typeof lineSpan>) => ({
+		id: `decl:${declName}`,
+		declName,
+		role,
+		span,
+		headerSpan: span,
+		isTermProof: true,
+		verification: checked,
+		steps: []
+	});
+	const doc = reconcileInspection(
+		createUnstructuredDocument(lines.join('\n')),
+		{
+			schemaVersion: 2,
+			semanticTokens: [],
+			lines: [],
+			declarations: [
+				decl('Even', 'definition', lineSpan(1)),
+				decl('Disjoint', 'definition', lineSpan(2)),
+				decl('even_iff', 'theorem', lineSpan(3, 4)),
+				// `@[to_additive]` and the like: another declaration made by the same lines.
+				decl('even_iff_made', 'theorem', lineSpan(3, 4))
+			]
+		} as any,
+		[]
+	);
+	assert.equal(serializeBlocks(doc), lines.join('\n'));
+	const code = projectView(doc, 'lean');
+	assert.deepEqual(code.lines, lines);
+	assert.deepEqual(
+		getDeclBlocks(doc).map((d) => d.declName),
+		['Even', 'Disjoint', 'even_iff']
+	);
+	for (const line of [1, 2, 3]) {
+		const edited = lines.with(line, `${lines[line]} -- edited`);
+		const op = mapViewChangeToOp(doc, 'lean', code, {
+			fromLine: line,
+			toLineExclusive: line + 1,
+			replacementLines: [edited[line]],
+			fullText: edited.join('\n'),
+			oldLineCount: lines.length
+		});
+		assert.ok(op, `an edit of line ${line} is understood`);
+		assert.equal(serializeBlocks(applyBlockOp(doc, op)), edited.join('\n'));
+	}
+});
+
+test('A definition is shown and edited in English like a theorem statement', () => {
+	const lean = [
+		'/-- Twice another integer. -/',
+		'@[distill_adjective "even"]',
+		'def Even (n : ℤ) : Prop := ∃ k, n = 2 * k',
+		'distill adjective "inhabited" (A : Set α) := ∃ x, x ∈ A'
+	];
+	const even = [
+		'distill def even number',
+		'  Let n be an integer.',
+		'  We say that n is even if there exists k such that n = 2 * k.'
+	];
+	const inhabited = [
+		'distill def inhabited',
+		'  Let A be a set.',
+		'  We say that A is inhabited if there exists x such that x ∈ A.'
+	];
+	const decl = (declName: string, startLine: number, endLine: number, english: string[]) => ({
+		id: `decl:${declName}`,
+		declName,
+		title: english[0].slice('distill def '.length),
+		role: 'definition',
+		span: lineSpan(startLine, endLine),
+		headerSpan: lineSpan(startLine, endLine),
+		headerOrigin: 'lean',
+		isTermProof: true,
+		englishHeader: english.join('\n'),
+		statement: [{ kind: 'text', text: english.slice(1).join(' ').replaceAll('  ', ' ').trim() }],
+		verification: checked,
+		steps: []
+	});
+	const doc = reconcileInspection(
+		createUnstructuredDocument(lean.join('\n')),
+		{
+			schemaVersion: 2,
+			semanticTokens: [],
+			lines: [],
+			declarations: [decl('Even', 0, 2, even), decl('inhabited', 3, 3, inhabited)]
+		} as any,
+		[]
+	);
+	assert.deepEqual(projectView(doc, 'lean').lines, lean);
+	const view = projectView(doc, 'english');
+	assert.deepEqual(view.lines, [...even, ...inhabited], 'no attributes and no commands');
+	assert.deepEqual(
+		view.lines.map((_, i) => buildPreviewMeta(doc, view).lineRoles?.get(i)),
+		['even number', 'inhabited'].flatMap((title) => [
+			{ kind: 'callout_header', title, role: 'definition', defBody: undefined },
+			{ kind: 'callout_body', isDef: true, isCode: false },
+			{ kind: 'callout_body', isDef: true, isCode: false }
+		])
+	);
+
+	const line = '  Let m be an integer.';
+	const op = mapViewChangeToOp(doc, 'english', view, {
+		fromLine: 1,
+		toLineExclusive: 2,
+		replacementLines: [line],
+		fullText: view.lines.with(1, line).join('\n'),
+		oldLineCount: view.lines.length
+	});
+	assert.ok(op);
+	const edited = applyBlockOp(doc, op);
+	assert.deepEqual(projectView(edited, 'english').lines, [...even.with(1, line), ...inhabited]);
+	assert.ok(
+		serializeBlocks(edited).endsWith([...even.with(1, line), lean[3]].join('\n')),
+		'only the definition that was edited becomes English'
+	);
+});
+
+test('Declarations that Lean cannot read yet are still shown as cards', () => {
+	const lines = [
+		'open Distill',
+		'',
+		'distill def <title>',
+		'  Let <objects>.',
+		'',
+		'distill lemma <title>',
+		'  <statement>',
+		'proof',
+		'  <proof>',
+		'distill phrase "{a} divides {b}" (a b : Nat) := a ∣ b',
+		'  not a part of anything'
+	];
+	const doc = createUnstructuredDocument(lines.join('\n'));
+	const view = projectView(doc, 'english');
+	const roles = buildPreviewMeta(doc, view).lineRoles!;
+	const at = (text: string, from = 0) => roles.get(view.lines.indexOf(text, from));
+	assert.deepEqual(at('distill def <title>'), {
+		kind: 'callout_header',
+		title: '<title>',
+		role: 'definition',
+		defBody: undefined
+	});
+	assert.deepEqual(at('  Let <objects>.'), { kind: 'callout_body', isDef: true, isCode: false });
+	assert.equal(at('  <statement>')?.kind, 'callout_body');
+	assert.equal(at('proof')?.kind, 'proof_divider');
+	assert.equal(at('  <proof>')?.kind, 'step_english');
+	assert.equal(at(lines[9])?.kind, 'preamble');
+	assert.equal(at(lines[10])?.kind, 'preamble');
+	assert.equal(at('open Distill')?.kind, 'preamble');
+});
+
+/** The document with a theorem that has these steps, which must not change the source. */
+const checkedProof = (lines: string[], steps: any[]) => {
+	const doc = proofDocument(lines, steps);
+	assert.equal(serializeBlocks(doc), lines.join('\n'), 'the source stays as it is');
+	assert.deepEqual(projectView(doc, 'lean').lines, lines, 'Code view shows all of it');
+	return doc;
+};
+const proofOf = (doc: BlockDocument) => projectView(doc, 'english').lines.slice(3);
+
+/** Type `line` over the line `old` of Document view. */
+const typeOver = (doc: BlockDocument, old: string, line: string) => {
+	const view = projectView(doc, 'english');
+	const at = view.lines.indexOf(old);
+	assert.ok(at >= 0, `${old} is shown`);
+	const op = mapViewChangeToOp(doc, 'english', view, {
+		fromLine: at,
+		toLineExclusive: at + 1,
+		replacementLines: [line],
+		fullText: view.lines.with(at, line).join('\n'),
+		oldLineCount: view.lines.length
+	});
+	return serializeBlocks(applyBlockOp(doc, op!)).split('\n').slice(-10);
+};
+
+test('Steps on one line of Lean are said in order, each inside its own part', () => {
+	const doc = checkedProof(
+		['theorem t : P ↔ Q := by', '  exact ⟨fun p => f p, fun q => g q⟩'],
+		[
+			leanStep('0', 'We show both directions.', [1, 1]),
+			leanStep(
+				'1',
+				'First, we show P.',
+				[1, 1],
+				leanStep('1.0', 'Suppose that P.', [1, 1]),
+				leanStep('1.1', 'Then Q.', [1, 1], detailOf(leanStep('1.1.0', 'Because f.', [1, 1])))
+			),
+			leanStep('2', 'Next, we show Q.', [1, 1], leanStep('2.0', 'Suppose that Q.', [1, 1]))
+		]
+	);
+	const said = [
+		'  We show both directions.',
+		'  First, we show P.',
+		'    Suppose that P.',
+		'    Then Q.',
+		'  Next, we show Q.',
+		'    Suppose that Q.'
+	];
+	assert.deepEqual(proofOf(doc), said);
+	const open = toggleStepExpanded(doc, getDeclBlocks(doc)[0].steps[0].id, 3);
+	assert.deepEqual(proofOf(open), said.toSpliced(4, 0, '      Because f.'));
+	// The line of Lean becomes these sentences, without the detail.
+	for (const [i, line] of said.entries())
+		assert.deepEqual(typeOver(open, line, `${line} Yes.`).slice(-6), said.with(i, `${line} Yes.`));
+});
+
+test('Details stand below their own sentence, and each sentence folds alone', () => {
+	const doc = checkedProof(
+		['theorem t : P := by', '  intro a b h; exact f h'],
+		[
+			leanStep('0', 'Let a.\nLet b.', [1, 1], detailOf(leanStep('0.0', 'By definition.', [1, 1]))),
+			leanStep('1', 'Then P.', [1, 1], detailOf(leanStep('1.0', 'Because f.', [1, 1])))
+		]
+	);
+	const { id } = getDeclBlocks(doc)[0].steps[0];
+	assert.deepEqual(proofOf(doc), ['  Let a.', '  Let b.', '  Then P.']);
+	const first = toggleStepExpanded(doc, id, 0);
+	assert.deepEqual(proofOf(first), ['  Let a.', '    By definition.', '  Let b.', '  Then P.']);
+	const both = toggleStepExpanded(first, id, 2);
+	assert.deepEqual(proofOf(both), [
+		'  Let a.',
+		'    By definition.',
+		'  Let b.',
+		'  Then P.',
+		'    Because f.'
+	]);
+	assert.deepEqual(proofOf(toggleStepExpanded(both, id, 0)).slice(1), [
+		'  Let b.',
+		'  Then P.',
+		'    Because f.'
+	]);
+});
+
+test('A step that only announces something shows its reasons until the reader folds it', () => {
+	const lines = ['theorem t : P := by', '  exact f'];
+	const reason = detailOf(leanStep('0.0', 'Because f.', [1, 1]));
+	const goal = { ...leanStep('0', 'We show that P.', [1, 1], reason), kind: 'goal' as const };
+	const doc = checkedProof(lines, [goal]);
+	assert.deepEqual(proofOf(doc), ['  We show that P.', '    Because f.']);
+	const folded = toggleStepExpanded(doc, getDeclBlocks(doc)[0].steps[0].id);
+	assert.deepEqual(proofOf(folded), ['  We show that P.']);
+	const again = proofDocument(lines, [goal], checked, folded);
+	assert.deepEqual(proofOf(again), ['  We show that P.']);
+	// A complete sentence keeps its reasons to itself.
+	assert.deepEqual(proofOf(checkedProof(lines, [leanStep('0', 'Then P.', [1, 1], reason)])), [
+		'  Then P.'
+	]);
+});
+
+test('Lines that Lean says nothing about belong to the step that uses them', () => {
+	const lines = [
+		'theorem t (h : P ∧ Q) : Q ∧ P := by',
+		'  obtain ⟨hp, hq⟩ := h',
+		'',
+		'  exact ⟨hq, hp⟩',
+		'  -- That was all.',
+		'  done'
+	];
+	const doc = checkedProof(lines, [leanStep('0', 'Therefore, Q and P.', [3, 3])]);
+	assert.deepEqual(proofOf(doc), ['  Therefore, Q and P.', '  -- That was all.', '  ⋯ done']);
+	const edited = typeOver(doc, '  Therefore, Q and P.', '  Hence, Q and P.');
+	assert.deepEqual(edited.slice(-3), ['  Hence, Q and P.', ...lines.slice(4)]);
+});
+
+test('A hypothesis from the first line of an induction is said in its case', () => {
+	const lines = [
+		'theorem t (n : Nat) : P n := by',
+		'  induction n with',
+		'  | zero => simp',
+		'  | succ k ih =>',
+		'    exact f ih'
+	];
+	const doc = checkedProof(lines, [
+		leanStep('0', 'We proceed by induction on n.', [1, 1]),
+		leanStep('1', 'Base case:', [2, 2], leanStep('1.0', 'Then P 0.', [2, 2])),
+		leanStep(
+			'2',
+			'Inductive step:',
+			[3, 3],
+			leanStep('2.0', 'Suppose that P k.', [1, 1]),
+			leanStep('2.1', 'Then P (k + 1).', [4, 4])
+		)
+	]);
+	assert.deepEqual(proofOf(doc), [
+		'  We proceed by induction on n.',
+		'  Base case:',
+		'    Then P 0.',
+		'  Inductive step:',
+		'    Suppose that P k.',
+		'    Then P (k + 1).'
+	]);
+});
+
+test('A structure is shown in words, and as it is written while a line is edited', () => {
+	const lines = ['structure Point where', '  x : Nat', '  y : Nat'];
+	const said = ['It consists of', 'a natural number x and', 'a natural number y.'];
+	const doc = reconcileInspection(
+		createUnstructuredDocument(lines.join('\n')),
+		{
+			schemaVersion: 2,
+			semanticTokens: [],
+			lines: [],
+			declarations: [
+				{
+					id: 'decl:Point',
+					declName: 'Point',
+					role: 'structure',
+					span: lineSpan(0, 2),
+					headerSpan: lineSpan(0, 2),
+					headerOrigin: 'lean',
+					isTermProof: true,
+					englishHeader: ['distill structure Point', 'where', ...lines.slice(1)].join('\n'),
+					members: said.map((text, i) => ({ line: i + 1, text: [{ kind: 'text', text }] })),
+					verification: checked,
+					steps: []
+				}
+			]
+		} as any,
+		[]
+	);
+	const view = projectView(doc, 'english');
+	const roles = buildPreviewMeta(doc, view).lineRoles!;
+	assert.deepEqual(
+		view.lines.map((_, i) => (roles.get(i) as any).said?.[0].text),
+		[undefined, ...said]
+	);
+	const op = mapViewChangeToOp(doc, 'english', view, {
+		fromLine: 2,
+		toLineExclusive: 3,
+		replacementLines: ['  x : Int'],
+		fullText: view.lines.with(2, '  x : Int').join('\n'),
+		oldLineCount: view.lines.length
+	});
+	const edited = applyBlockOp(doc, op!);
+	const now = projectView(edited, 'english');
+	assert.deepEqual(now.lines, view.lines.with(2, '  x : Int'));
+	assert.equal((buildPreviewMeta(edited, now).lineRoles!.get(2) as any).said, undefined);
 });

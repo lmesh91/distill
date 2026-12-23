@@ -1,7 +1,21 @@
-import { StateEffect, StateField, type Extension, type Text } from '@codemirror/state';
+import { Facet, StateEffect, StateField, type Extension, type Text } from '@codemirror/state';
 import { Decoration, EditorView, type DecorationSet } from '@codemirror/view';
 import { hoverCard, hoverProvider } from '../editor/hoverCard.ts';
+import { renderSegments } from '../richText/render.ts';
+import type { Segment } from '../richText/parse.ts';
 import type { Diagnostic } from './client';
+import { messageSegments } from './messages.ts';
+
+/** Something that the author can write instead, and what writes it. */
+export interface Fix {
+	title: string;
+	/** The title as the document would show it. */
+	shown: Segment[];
+	apply(): void;
+}
+
+/** Finds the fixes for a problem. An editor that has none leaves this out. */
+export const fixProvider = Facet.define<(diagnostic: Diagnostic) => Promise<Fix[]>>();
 
 export interface ResolvedDiagnostic {
 	from: number;
@@ -11,6 +25,7 @@ export interface ResolvedDiagnostic {
 	message: string;
 	line: number;
 	character: number;
+	diagnostic: Diagnostic;
 }
 
 export const setDiagnostics = StateEffect.define<Diagnostic[]>();
@@ -53,7 +68,8 @@ export function resolveDiagnostics(doc: Text, diagnostics: Diagnostic[]): Resolv
 			label: severity === 'error' ? 'Error' : severity === 'warning' ? 'Warning' : 'Info',
 			message: d.message.trim(),
 			line: d.range.start.line,
-			character: d.range.start.character
+			character: d.range.start.character,
+			diagnostic: d
 		});
 	}
 	return out;
@@ -96,7 +112,30 @@ const diagnosticField = StateField.define<{
 
 const SEVERITY_RANK = { error: 0, warning: 1, info: 2 } as const;
 
-function renderDiagnostic(item: ResolvedDiagnostic): HTMLElement {
+/** The message without the lines that are on buttons below it. */
+export const withoutFixes = (message: string, fixes: Array<{ title: string }>): string =>
+	message
+		.split('\n')
+		.filter((line) => !fixes.some((f) => f.title === line.trim()))
+		.join('\n')
+		.trimEnd();
+
+function renderFixes(fixes: Fix[]): HTMLElement {
+	const list = document.createElement('div');
+	list.className = 'cm-lean-fixes';
+	for (const fix of fixes) {
+		const button = document.createElement('button');
+		button.type = 'button';
+		button.className = 'cm-lean-fix';
+		button.setAttribute('aria-label', `Write: ${fix.title}`);
+		button.append(renderSegments(fix.shown));
+		button.addEventListener('click', () => fix.apply());
+		list.append(button);
+	}
+	return list;
+}
+
+function renderDiagnostic(item: ResolvedDiagnostic, view: EditorView): HTMLElement {
 	const row = document.createElement('div');
 	row.className = `cm-lean-diag-row cm-lean-diag-${item.severity}`;
 	const header = document.createElement('div');
@@ -108,10 +147,20 @@ function renderDiagnostic(item: ResolvedDiagnostic): HTMLElement {
 	loc.className = 'cm-lean-diag-loc';
 	loc.textContent = `Line ${item.line + 1}, col ${item.character + 1}`;
 	header.append(badge, loc);
-	const msg = document.createElement('pre');
+	const msg = document.createElement('div');
 	msg.className = 'cm-lean-diag-msg';
-	msg.textContent = item.message;
+	msg.append(renderSegments(messageSegments(item.message)));
 	row.append(header, msg);
+	for (const find of view.state.facet(fixProvider))
+		void find(item.diagnostic).then((fixes) => {
+			if (!fixes.length || !row.isConnected) return;
+			msg.replaceChildren(renderSegments(messageSegments(withoutFixes(item.message, fixes))));
+			const list = renderFixes(fixes);
+			row.append(list);
+			// The card was opened with the keyboard, and waits for the first button.
+			if (document.activeElement?.contains(row) && document.activeElement !== document.body)
+				list.querySelector('button')?.focus();
+		});
 	return row;
 }
 
@@ -126,7 +175,7 @@ const diagnosticHover = hoverProvider.of((view, pos) =>
 			to: d.to,
 			rank: SEVERITY_RANK[d.severity],
 			key: `${d.severity}:${d.message}`,
-			render: () => renderDiagnostic(d)
+			render: () => renderDiagnostic(d, view)
 		}))
 );
 

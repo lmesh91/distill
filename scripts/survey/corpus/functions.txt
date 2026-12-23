@@ -119,3 +119,13 @@ by
   Then f x ∈ A by the definition of preimage.
   Since A ⊆ B, f x ∈ B.
   Hence x ∈ Preimage f B by the definition of preimage.
+
+proof (f : ℤ → ℤ) (h : ∀ n, f n = 5 * n - 7) : Function.Injective f
+needs definition, arithmetic, rewrite
+says
+  Let f : ℤ → ℤ be the function given by f(n) = 5 * n - 7. Then f is injective.
+by
+  Suppose f(m) = f(n) for some integers m and n.
+  Then 5 * m - 7 = 5 * n - 7.
+  Adding 7 to both sides gives 5 * m = 5 * n.
+  Dividing both sides by 5 gives m = n.

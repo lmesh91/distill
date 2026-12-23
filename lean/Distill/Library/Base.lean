@@ -12,25 +12,35 @@ namespace Distill
 
 /-! ## Kinds of objects -/
 
+/-- One of the things that a set or a type is made of. -/
 distill noun "element" (α : Type u) := α
+/-- Anything that mathematics is about. -/
 distill noun "object" (α : Type u) := α
+/-- A statement, which is true or false. -/
 distill noun "proposition" := Prop
+/-- A proposition, which is true or false. -/
 distill noun "statement" := Prop
 distill noun Nat "natural number"
 distill noun Int "integer"
 distill noun Rat "rational number"
 -- Before "function", which these are too.
+/-- Something that two objects can have to do with each other, such as being equal. -/
 distill noun "relation[ on {α}]" (α : Sort u) := α → α → Prop
+/-- Something that can be said of an object, such as that it is even. -/
 distill noun "predicate[ on {α}]" (α : Sort u) := α → Prop
+/-- It gives one object of the second kind for each object of the first kind. -/
 distill noun "function[ from {α} to {β}]" (α : Sort u) (β : Sort v) := α → β
 distill noun List "list[ of {1}]"
+/-- A kind of object, such as the natural numbers. -/
 distill noun "type" := Type
+/-- One of the things that a type is made of. -/
 distill noun "element of {α}" (α : Sort u) := α
 
 /-! ## Membership and containment -/
 
 distill noun "element of {A}" [Membership α γ] (A : γ) (x : α) := x ∈ A
 distill noun "member of {A}" [Membership α γ] (A : γ) (x : α) := x ∈ A
+/-- Every element of the first set is an element of the second. -/
 distill noun "subset of {B}" [HasSubset γ] (A B : γ) := A ⊆ B
 distill adjective "in {A}" [Membership α γ] (A : γ) (x : α) := x ∈ A
 distill adjective "contained in {B}" [HasSubset γ] (A B : γ) := A ⊆ B
@@ -60,11 +70,14 @@ distill adjective "nonzero" [OfNat α 0] (x : α) := x ≠ 0
 
 /-! ## Divisibility -/
 
+/-- The second number is a multiple of the first: it is `a * c` for some `c`. -/
 distill phrase "{a} divides {b}" [Dvd α] (a b : α) := a ∣ b
 distill adjective "divisible by {a}" [Dvd α] (b a : α) := a ∣ b
 distill noun "multiple of {a}" [Dvd α] (b a : α) := a ∣ b
 distill noun "divisor of {b}" [Dvd α] (a b : α) := a ∣ b
+/-- No number greater than 1 divides both. -/
 distill phrase "{a} and {b} are coprime" (a b : Nat) := Nat.Coprime a b
+/-- No number greater than 1 divides both. -/
 distill phrase "{a} and {b} are relatively prime" (a b : Nat) := Nat.Coprime a b
 distill noun "factor of {b}" [Dvd α] (a b : α) := a ∣ b
 
@@ -96,11 +109,24 @@ attribute [distill_name associativity of addition] Nat.add_assoc Int.add_assoc R
 attribute [distill_name distributivity] Nat.mul_add Nat.add_mul Int.mul_add Int.add_mul
 attribute [distill_name monotonicity of multiplication]
   Int.mul_le_mul_of_nonneg_left Int.mul_le_mul_of_nonneg_right Nat.mul_le_mul_left Nat.mul_le_mul_right Nat.mul_le_mul
-attribute [distill_name rule of signs] Int.mul_nonneg Int.mul_nonneg_of_nonpos_of_nonpos Int.mul_pos
+attribute [distill_name properties of zero and one]
+  Nat.zero_add Nat.add_zero Nat.zero_mul Nat.mul_zero Nat.one_mul Nat.mul_one
+  Int.zero_add Int.add_zero Int.zero_mul Int.mul_zero Int.one_mul Int.mul_one
+attribute [distill_name positivity] Nat.succ_pos Nat.zero_lt_succ Nat.pos_of_ne_zero
+attribute [distill_name trichotomy] Nat.lt_trichotomy Int.lt_trichotomy
+attribute [distill_name totality of the order] Nat.le_total Int.le_total
+attribute [distill_name transitivity of the order] Nat.le_trans Nat.lt_trans Nat.lt_of_lt_of_le Nat.lt_of_le_of_lt
+  Int.le_trans Int.lt_trans Int.lt_of_lt_of_le Int.lt_of_le_of_lt
+attribute [distill_name rule of signs] Nat.mul_pos Int.mul_nonneg Int.mul_nonneg_of_nonpos_of_nonpos Int.mul_pos
   Int.mul_nonpos_of_nonneg_of_nonpos Int.mul_nonpos_of_nonpos_of_nonneg
 attribute [distill_name commutativity of addition] Nat.add_comm Int.add_comm Rat.add_comm
 attribute [distill_name associativity of multiplication] Nat.mul_assoc Int.mul_assoc Rat.mul_assoc
 attribute [distill_name commutativity of multiplication] Nat.mul_comm Int.mul_comm Rat.mul_comm
+
+/-- Any integer can be divided by a positive one, with a remainder. -/
+@[distill_name division algorithm]
+theorem division_algorithm (a b : Int) (h : 0 < b) : ∃ q r, a = b * q + r ∧ 0 ≤ r ∧ r < b :=
+  ⟨a / b, a % b, (Int.mul_ediv_add_emod a b).symm, Int.emod_nonneg _ (by omega), Int.emod_lt_of_pos _ h⟩
 
 /-! ## Theorems that have no name -/
 
@@ -148,6 +174,14 @@ proof_method (cite_only) (unfolds)
 proof_method (cite_only) (priority := 900) (explains := of_decide_eq_true) "computation" := decide | rfl
 
 proof_method (cite_only) "associativity and commutativity" := ac_rfl
+
+proof_method "arithmetic" for (_ : Rat) < _, (_ : Rat) ≤ _, (_ : Rat) ≥ _, (_ : Rat) > _ := grind
+
+/-- Multiplying out and collecting terms, and putting equal things in place of each other. -/
+proof_method "algebra" for (_ : Int) = _, (_ : Nat) = _, (_ : Rat) = _ := grobner
+
+/-- Unfold definitions, name what the facts say exists, and say which object shows that something does. -/
+proof_method (cite_only) "routine steps" := distill_routine
 
 proof_method (cite_only) (explains := of_eq_true Lean.Parser.Tactic.pushCast) "simplification" :=
   simp | simp [facts] | simpa using facts | simp at facts | simp_all

@@ -218,20 +218,24 @@ structure ResolveAtomParams where
   title : String
   deriving FromJson, ToJson, Repr
 
-/-- Resolve rich hover metadata (signature, body, and English explanation) for an atom in `trees`. -/
-def resolveAtomInTrees (trees : Array InfoTree) (params : ResolveAtomParams) : IO AtomInfo := do
-  let some ctx := trees.reverse.findSome? commandContext? |
-    return { kind := params.kind, title := params.title, leanName? := some params.leanName }
-  try
-    let name := params.leanName.toName
-    let info ← ctx.runMetaM {} (constHoverInfo params.kind params.title name)
-    return { info with sourceLine? := sourceLineOf? ctx.env name }
-  catch _ =>
-    return { kind := params.kind, title := params.title, leanName? := some params.leanName }
+/-- Explain an atom of `trees`: what it means in words, its docstring and its Lean signature. -/
+def resolveAtomInTrees (trees : Array InfoTree) (params : ResolveAtomParams) : IO Explanation := do
+  let unknown : Explanation :=
+    { kind := params.kind, title := params.title, leanName? := some params.leanName }
+  let some ctx := trees.reverse.findSome? commandContext? | return unknown
+  let name := params.leanName.toName
+  try ctx.runMetaM {} do
+    let explanation ← explain params.kind params.title name
+    -- What a theorem says, unless its author has said it better.
+    let some (.thmInfo info) := (← getEnv).find? name | return explanation
+    if explanation.doc?.isSome then return explanation
+    let statement? ← try some <$> renderStatement name info.type catch _ => pure none
+    return { explanation with meaning? := statement?.map (·.1.text) }
+  catch _ => return unknown
 
 /-- RPC endpoint resolving full hover metadata for a clicked or hovered semantic atom. -/
 @[server_rpc_method]
-def resolveAtom (params : ResolveAtomParams) : RequestM (RequestTask AtomInfo) := do
+def resolveAtom (params : ResolveAtomParams) : RequestM (RequestTask Explanation) := do
   let doc ← RequestM.readDoc
   let name := params.leanName.toName
   let (checked, _) ← doc.cmdSnaps.getFinishedPrefix

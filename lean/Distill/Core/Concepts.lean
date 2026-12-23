@@ -72,6 +72,9 @@ structure Concept where
   levelParams : List Name
   /-- What it is said of. There are two in "A and B are disjoint", and none for a type. -/
   subjects : Array Name := #[]
+  /-- These words leave out something that the reader finds in the context: "the image of A", if there is only
+  one function. They are read, but never written. -/
+  leavesOut : Bool := false
   /-- It is a type with one parameter for another type that the words do not mention: "set". -/
   isOpen : Bool := false
   /-- It is about a certain kind of a relation, such as "b is an upper bound of A" for `b ∈ upperBounds A`.
@@ -80,7 +83,19 @@ structure Concept where
   /-- Without the subject, an article or "is": `subset of {B}`, `injective`, `divides {b}`. -/
   singular : Array FormPart
   plural : Array FormPart
+  /-- What the author says about it. -/
+  doc? : Option String := none
   deriving Inhabited
+
+/-- Left at the words of a concept that was read, for showing what they mean. -/
+structure ConceptUse where
+  id : Name
+  deriving Inhabited, TypeName
+
+/-- Left where a concept that is not about a definition gets its words. -/
+structure ConceptMade where
+  id : Name
+  deriving Inhabited, TypeName
 
 /-- What has been read of a form so far. -/
 structure FormNode where
@@ -106,6 +121,9 @@ structure ConceptState where
 /-- Words that end the head of a noun: the plural of "subset of" is "subsets of". -/
 def prepositions : Array String :=
   #["of", "from", "to", "in", "on", "at", "over", "under", "with", "between", "by", "for", "modulo"]
+
+/-- Words worth pointing at: not the "to" in "function from A to B". -/
+def areTelling (words : List String) : Bool := words.any (!prepositions.contains ·)
 
 def pluralize (word : String) : String :=
   let endsIn (s : List String) := s.any (word.endsWith ·)
@@ -206,7 +224,7 @@ initialize conceptExt : SimpleScopedEnvExtension Concept ConceptState ←
     addEntry := fun st c =>
       let st := { st with
         byId := st.byId.insert c.id c
-        byHead := st.byHead.alter (valueHead c.value) fun ids? =>
+        byHead := if c.leavesOut then st.byHead else st.byHead.alter (valueHead c.value) fun ids? =>
           let ids := ids?.getD #[]
           some (if ids.contains c.id then ids else ids.push c.id)
         starts := match c.singular[0]? with
@@ -224,6 +242,11 @@ initialize conceptExt : SimpleScopedEnvExtension Concept ConceptState ←
 
 def getConcepts (env : Environment) : ConceptState := conceptExt.getState env
 
+/-- Whether `word` is the last word in the name of a kind of objects: "number" in "natural number". -/
+def endsNoun (env : Environment) (word : String) : Bool :=
+  (getConcepts env).byId.any fun _ c => c.wordClass == .noun &&
+    ((c.singular.takeWhile (· matches .word _)).back?.any (· == .word word))
+
 /-- The concepts that are said with the words and slots in `key`. What this file names comes before
 what it imports. -/
 def conceptsSaid (env : Environment) (key : String) : Array Concept :=
@@ -234,9 +257,13 @@ def conceptsSaid (env : Environment) (key : String) : Array Concept :=
 def Concept.isLocal (env : Environment) (c : Concept) : Bool :=
   c.decl?.any fun d => (env.getModuleIdxFor? d).isNone
 
-/-- The words of a concept without what fills its slots: "subset of". -/
+/-- What a concept is called, without what fills its slots: "upper bound" for "upper bound of S". -/
 def Concept.words (c : Concept) : String :=
-  (c.wordsAndSlots.dropSuffix " …").toString
+  let words := c.singular.toList.filterMap fun
+    | FormPart.word w => some w
+    | .slot _ => none
+  let name := (words.reverse.dropWhile (prepositions.contains ·)).reverse
+  " ".intercalate (if name.isEmpty then words else name)
 
 /-- The registered forms whose first word is spelled most like `word`. -/
 def similarWords (env : Environment) (classes : List WordClass) (word : String) : Array String :=
@@ -313,12 +340,14 @@ private def resolveSlots (xs : Array Expr) (names : Array Name) : MetaM (Array N
 
 /-- Add the words `form` for `value`. `sentence` if the form includes its subject and verb. -/
 def registerConcept (wordClass? : Option WordClass) (form : String) (decl? : Option Name)
-    (value : Expr) (levelParams : List Name) (plural? : Option String := none) : MetaM Unit := do
+    (value : Expr) (levelParams : List Name) (plural? : Option String := none)
+    (doc? : Option String := none) : MetaM Unit := do
   let ofExcept {α} : Except String α → MetaM α
     | .ok a => return a
     | .error e => throwError e
   let plurals ← plural?.elim (pure []) (ofExcept ∘ expandOptional)
-  for (form, i) in (← ofExcept (expandOptional form)).zipIdx do
+  let forms ← ofExcept (expandOptional form)
+  for (form, i) in forms.zipIdx do
     let parts ← ofExcept (readForm form)
     let (wordClass, subjects, said) ← match wordClass? with
       | some c => pure (c, #[], parts)
@@ -343,7 +372,12 @@ def registerConcept (wordClass? : Option WordClass) (form : String) (decl? : Opt
         let some subject := (free.find? (·.binderInfo.isExplicit)) <|> free.back?
           | throwError "nothing is left for what '{form}' is said of. Leave one parameter out of the slots"
         subjects := #[subject.userName]
+      -- "image of A[ under f]" can leave out `f`.
+      let isSaidElsewhere (x : Name) : Bool := wordClass == .operation &&
+        forms.any fun f => (f.splitOn s!"\{{x.eraseMacroScopes}}").length > 1
+      let mut leavesOut := false
       for d in decls do
+        if isSaidElsewhere d.userName && !resolved.contains d.userName then leavesOut := true; continue
         if d.binderInfo.isExplicit && !isType && !(subjects ++ resolved).contains d.userName then
           throwError "'{form}' does not say what '{d.userName.eraseMacroScopes}' is. Add a slot for it"
       let sense ← match subjects[0]? with
@@ -370,8 +404,10 @@ def registerConcept (wordClass? : Option WordClass) (form : String) (decl? : Opt
         (decls.filter fun d => d.type.isSort && !d.type.isProp && !resolved.contains d.userName).size == 1
       let info := (← getFunInfoNArgs body.getAppFn body.getAppNumArgs).paramInfo
       let isSpecific := (body.getAppArgs.zip info).any fun (a, p) => p.isExplicit && a.isApp && !a.isAppOf ``OfNat.ofNat
-      return { id, wordClass, sense, decl?, isOpen, isSpecific, value, levelParams, subjects, singular := said, plural : Concept }
+      return { id, wordClass, sense, decl?, isOpen, isSpecific, leavesOut, value, levelParams, subjects, singular := said, plural, doc? : Concept }
     conceptExt.add concept
+    if decl?.isNone then
+      pushInfoLeaf (.ofCustomInfo { stx := ← getRef, value := Dynamic.mk ({ id := concept.id } : ConceptMade) })
 where
   isClassApp (e : Expr) : MetaM Bool := return (← isClass? e).isSome
   inflect (wordClass : WordClass) (form : Array FormPart) : Array FormPart :=
@@ -385,10 +421,10 @@ where
 
 /-- Add words for a declaration. -/
 def registerConceptOf (wordClass? : Option WordClass) (form : String) (decl : Name)
-    (plural? : Option String := none) : MetaM Unit := do
+    (plural? : Option String := none) (doc? : Option String := none) : MetaM Unit := do
   let info ← getConstInfo decl
   registerConcept wordClass? form (some decl) (.const decl (info.levelParams.map .param))
-    info.levelParams plural?
+    info.levelParams plural? doc?
   -- So that "by the definition of injective" can be said too.
   if (findByDecl? (← getEnv) decl).isNone && info.isDefinition && !info.type.isSort then
     let isProperty ← forallTelescope info.type fun _ t => return t.isProp
@@ -408,17 +444,23 @@ def registerName (decl : Name) (phrase : String) (kind? : Option ConceptKind := 
 def conceptsFor (env : Environment) (decl : Name) : List Concept :=
   (getConcepts env).byId.toList.filterMap fun (_, c) => if c.decl? == some decl then some c else none
 
-/-- The attributes that give a declaration its words, for showing it in Lean. -/
-def conceptAttributes (env : Environment) (decl : Name) : List String :=
-  let write (form : Array FormPart) := " ".intercalate <| form.toList.map fun
+/-- The words of a concept as an attribute or a command writes them: `adjective "even"`. -/
+def Concept.written (c : Concept) : String × String :=
+  let form := " ".intercalate <| c.singular.toList.map fun
     | .word w => w
     | .slot n => s!"\{{n}}"
-  let written := (conceptsFor env decl).map fun c => match c.wordClass, c.subjects.toList with
-    | .noun, _ => s!"distill_noun \"{write c.singular}\""
-    | .operation, _ => s!"distill_operation \"{write c.singular}\""
-    | .adjective, [x, y] => s!"distill_phrase \"\{{x}} and \{{y}} are {write c.singular}\""
-    | .adjective, _ => s!"distill_adjective \"{write c.singular}\""
-    | .verb, xs => s!"distill_phrase \"\{{(xs[0]?).getD .anonymous}} {write c.singular}\""
+  match c.wordClass, c.subjects.toList with
+  | .noun, _ => ("noun", form)
+  | .operation, _ => ("operation", form)
+  | .adjective, [x, y] => ("phrase", s!"\{{x}} and \{{y}} are {form}")
+  | .adjective, _ => ("adjective", form)
+  | .verb, xs => ("phrase", s!"\{{(xs[0]?).getD .anonymous}} {form}")
+
+/-- The attributes that give a declaration its words, for showing it in Lean. -/
+def conceptAttributes (env : Environment) (decl : Name) : List String :=
+  let written := (conceptsFor env decl).map fun c =>
+    let (keyword, form) := c.written
+    s!"distill_{keyword} \"{form}\""
   written.mergeSort
 
 /-! ## Commands and attributes -/
@@ -440,6 +482,8 @@ private def wordClassOf (keyword : String) : Option WordClass :=
   let wordClass? := wordClassOf ((stx[2].reprint.getD "").trimAscii.toString)
   let some form := stx[4].isStrLit? | throwUnsupportedSyntax
   let plural? := stx[5][0][2].isStrLit?
+  let doc? ← stx[0].getOptional?.mapM fun doc => getDocStringText ⟨doc⟩
+  let doc? := doc?.map (·.trimAscii.toString)
   let binders := stx[6].getArgs
   withRef stx[4] do
   if stx[7].isNone then
@@ -447,7 +491,7 @@ private def wordClassOf (keyword : String) : Option WordClass :=
       throwError "say what this means: name a definition before it, or add `(x : T) := …` after it"
     if !binders.isEmpty then throwErrorAt stx[6] "parameters need a meaning: add `:= …`"
     let decl ← liftCoreM (realizeGlobalConstNoOverloadWithInfo stx[3][0])
-    liftTermElabM (registerConceptOf wordClass? form decl plural?)
+    liftTermElabM (registerConceptOf wordClass? form decl plural? doc?)
   else
     if !stx[3].isNone then throwErrorAt stx[3] "leave out either the name or the meaning"
     let (value, levelParams) ← runTermElabM fun _ => withoutErrToSorry <|
@@ -458,7 +502,7 @@ private def wordClassOf (keyword : String) : Option WordClass :=
         let value ← levelMVarToParam (← instantiateMVars (← mkLambdaFVars xs (← instantiateMVars body)))
         return (value, (collectLevelParams {} value).params.toList)
     if value.hasExprMVar then throwErrorAt stx[7] "Lean cannot tell what this means"
-    liftTermElabM (registerConcept wordClass? form none value levelParams plural?)
+    liftTermElabM (registerConcept wordClass? form none value levelParams plural? doc?)
 
 /-- `@[distill_noun "set"]`: see `Distill.Core.Concepts`. -/
 syntax (name := distillNounAttr) "distill_noun " str (conceptPlural)? : attr

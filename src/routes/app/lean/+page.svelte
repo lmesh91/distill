@@ -29,6 +29,7 @@
 		type EditorEvent,
 		type EditorState
 	} from '$lib/editor/editorState';
+	import { outlinesOf } from '$lib/editor/outline';
 	import { buildPreviewMeta, type LivePreviewMeta } from '$lib/editor/livePreview';
 	import type {
 		AtomInfo,
@@ -36,7 +37,8 @@
 		DocumentInspection,
 		GoalAtResult,
 		LeanViewStatus,
-		RpcSpan
+		RpcSpan,
+		Suggestion
 	} from '$lib/lean/client';
 
 	const SAMPLES: Record<string, { label: string; code: string }> = {
@@ -309,7 +311,7 @@ open Distill Distill.English
 		}));
 	}
 
-	function handleToggleExpand(stepId: string) {
+	function handleToggleExpand(stepId: string, line = 0) {
 		let targetDeclName = '';
 		let targetStep: StepNode | undefined;
 		for (const d of getDeclBlocks(history.present)) {
@@ -343,7 +345,7 @@ open Distill Distill.English
 				}
 			});
 		}
-		const nextPresent = toggleStepExpanded(editor.history.present, stepId);
+		const nextPresent = toggleStepExpanded(editor.history.present, stepId, line);
 		dispatch({ type: 'docMutatedLocally', nextDoc: nextPresent });
 		englishEditor?.setDisplayedCode(projectView(nextPresent, 'english').text);
 	}
@@ -389,6 +391,25 @@ open Distill Distill.English
 	async function handleResolveAtom(atom: AtomInfo): Promise<AtomInfo | null> {
 		if (!leanEditor || !atom.leanName) return null;
 		return leanEditor.resolveAtom(atom.kind, atom.leanName, atom.title);
+	}
+
+	/** What Lean suggests for a problem, for the lines that Document view shows as they are written. */
+	async function suggestionsFor(diagnostic: Diagnostic): Promise<Suggestion[]> {
+		if (!leanEditor || !diagnostic.sourceRange) return [];
+		const suggestions = await leanEditor.suggestionsFor(diagnostic.sourceRange);
+		const source = editor.lastSentSource.split('\n');
+		return suggestions.flatMap((s) => {
+			const first = englishProj.hybridToViewLines.get(s.range.start.line)?.[0];
+			if (first === undefined) return [];
+			const count = s.range.end.line - s.range.start.line;
+			for (let i = 0; i <= count; i++)
+				if (englishProj.lines[first + i] !== source[s.range.start.line + i]) return [];
+			const toView = (p: Suggestion['range']['start']) => ({
+				...p,
+				line: p.line - s.range.start.line + first
+			});
+			return [{ ...s, range: { start: toView(s.range.start), end: toView(s.range.end) } }];
+		});
 	}
 
 	function findNearestMappedViewLine(
@@ -516,6 +537,7 @@ open Distill Distill.English
 				const lead = lineText.length - lineText.trimStart().length;
 				out.push({
 					...d,
+					sourceRange: d.range,
 					range: {
 						start: { line: startLine, character: lead },
 						end: {
@@ -547,6 +569,8 @@ open Distill Distill.English
 	const mappedEnglishDiagnostics = $derived(
 		mapDiagnosticsToView(uniqueDiagnostics, englishProj.hybridToViewLines, englishProj.lines, true)
 	);
+
+	const outlines = $derived(outlinesOf(hybrid, englishProj, mappedEnglishDiagnostics));
 
 	let leanViewTimer: ReturnType<typeof setTimeout> | undefined;
 	let lastDispatchedLeanViewText = '';
@@ -796,8 +820,8 @@ open Distill Distill.English
 					<code>Therefore Q by &lt;theorem&gt;.</code><br />
 					<code>It suffices to show that P.</code> ·
 					<code>Applying this inclusion to (A, B) gives ...</code><br />
-					Citations: any theorem a step uses—by English name if registered, otherwise by its math statement
-					or "a lemma from the Lean library" (hover for Lean name &amp; statement).
+					Citations: any theorem that a step uses, by its name in English or in Lean. Hover it to see
+					what it says.
 				</div>
 				<div>
 					<h4>Intermediate claims &amp; local lemmas</h4>
@@ -906,6 +930,8 @@ open Distill Distill.English
 						{previewMeta}
 						highlightedLines={highlightedEnglishLines}
 						diagnostics={mappedEnglishDiagnostics}
+						{outlines}
+						{suggestionsFor}
 						showHeader={false}
 						onuseredit={handleEnglishUserEdit}
 						oncursor={handleEnglishCursor}
@@ -945,6 +971,8 @@ open Distill Distill.English
 					<ProofContext
 						{goalAt}
 						loading={goalLoading}
+						resolveAtom={(kind, leanName, title) =>
+							leanEditor?.resolveAtom(kind, leanName, title) ?? Promise.resolve(null)}
 						langMode={viewMode === 'document' ? 'english' : viewMode === 'code' ? 'lean' : 'both'}
 					/>
 				</section>
@@ -1036,6 +1064,24 @@ open Distill Distill.English
 		justify-content: flex-end;
 	}
 
+	@media (max-width: 1100px) {
+		.toolbar {
+			display: flex;
+			flex-wrap: wrap;
+			justify-content: space-between;
+		}
+
+		.toolbar-right {
+			flex: 1 1 auto;
+			flex-wrap: wrap;
+		}
+
+		.toolbar-left,
+		.sample-select {
+			min-width: 0;
+		}
+	}
+
 	.sample-select {
 		font-family: var(--font-body);
 		font-size: 0.84rem;
@@ -1047,6 +1093,7 @@ open Distill Distill.English
 	}
 
 	.tool-btn {
+		white-space: nowrap;
 		font-family: var(--font-body);
 		font-size: 0.82rem;
 		font-weight: 600;
@@ -1086,6 +1133,14 @@ open Distill Distill.English
 		border-radius: 999px;
 		background: var(--color-surface-sunken);
 		color: var(--color-text-muted);
+		/* A long status is cut short, and its title has all of it. The buttons keep their room. */
+		width: 0;
+		min-width: 4rem;
+		max-width: max-content;
+		flex: 1 1 0;
+		overflow: hidden;
+		text-align: center;
+		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
 

@@ -80,6 +80,11 @@ structure ExtractedDecl where
   leanText? : Option String := none
   /-- Source slice after the declaration identifier (`declId`), extracted purely from Lean syntax spans. -/
   declBodyText? : Option String := none
+  /-- For a structure or an inductive type in English: where `where` and the members are, counted in
+  lines from its first one. -/
+  memberLines : Array (String × Nat) := #[]
+  /-- The statement as the author wrote it in English, a sentence on each line, with its formulas marked. -/
+  writtenStatement? : Option RichText := none
 
 /-- How many variables and assumptions the proof begins with, if it is made of steps. -/
 def ExtractedDecl.binderCount? (d : ExtractedDecl) : Option Nat := do
@@ -441,7 +446,11 @@ private def endOfProofCheckKind : SyntaxNodeKind := `Distill.English.dtEndOfProo
 /-- Whether an English proof block reached its end with goals still open. -/
 private def treeEndsUnfinished (tree : InfoTree) : Bool :=
   treeHasInfo (fun
-    | .ofTacticInfo ti => ti.stx.isOfKind endOfProofCheckKind && !ti.goalsBefore.isEmpty
+    -- What is routine at the end is proved there, and what is not is left out with `sorry`.
+    | .ofTacticInfo ti => ti.stx.isOfKind endOfProofCheckKind &&
+      ti.goalsBefore.any fun g =>
+        let pf := (instantiateMVarsCore ti.mctxAfter (.mvar g)).1
+        pf.hasSorry || pf.hasExprMVar
     | _ => false) (PersistentArray.empty.push tree)
 
 /-- The end-of-proof check as a step, standing in for the proof of an `example` with no steps so
@@ -532,7 +541,17 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
             | .context _ (.node (.ofTacticInfo cti) _) => isEnglishTacticKind cti.stx.getKind
             | _ => false) then
           for c in children do visitInto outRef ctx? c
-        else if k == endOfProofCheckKind then pure ()
+        else if k == endOfProofCheckKind then
+          -- What the end of a proof adds, such as why a counterexample is one, belongs to the last step.
+          let more := (collectOwnCustomInfo RecordedLeanTactic fm {} children).flatMap (·.tactics)
+          let details := collectGeneratedChildren fm {} children
+          unless more.isEmpty && details.isEmpty do
+            outRef.modify fun steps => match steps.back? with
+              | some last => steps.pop.push { last with
+                  recordedLeanTactics := last.recordedLeanTactics ++ more
+                  generatedChildren := last.generatedChildren ++ details
+                  mctxAfter := ti.mctxAfter, goalsAfter := ti.goalsAfter }
+              | none => steps
         else if let some span := syntaxRpcSpan? fm ti.stx then
           let raw := syntaxSourceStringWithFile fm ti.stx
           let isByWrapper :=
@@ -894,6 +913,39 @@ where
       mctxBefore := fix s.goalsBefore s.mctxBefore, mctxAfter := fix (s.goalsBefore ++ s.goalsAfter) s.mctxAfter
       children := s.children.map (rename names) }
 
+/-- The sentences of a statement that is written in English, with their formulas marked. -/
+private partial def writtenStatement? (tree : InfoTree) (fm : FileMap) (env : Environment) : Option RichText := do
+  let commands := tree.collectNodesBottomUp fun _ info _ acc => match info with
+    | .ofCommandInfo ci => ci.stx :: acc
+    | _ => acc
+  let categories := (Parser.parserExtension.getState env).categories
+  let isSentence (stx : Syntax) := [`distill_stmt_line, `distill_claim_line].any fun category =>
+    (categories.find? category).any (·.kinds.contains stx.getKind)
+  let rec sentences (stx : Syntax) : Array Syntax :=
+    if isSentence stx then #[stx] else match stx with
+      | .node _ kind args => (if kind == choiceKind then args.extract 0 1 else args).flatMap sentences
+      | _ => #[]
+  let first :: more := (sentences (← commands.head?)).toList | none
+  let marked (stx : Syntax) := markFormulas env fm.source stx
+  return more.foldl (init := marked first) fun out stx => out.push (.text "\n") ++ marked stx
+
+/-- The line where each of `words` first is in a command, counted from the first line of the command. A
+member can only be mentioned after it has been declared. -/
+private def linesOfWords (tree : InfoTree) (fm : FileMap) (words : Array String) : Array (String × Nat) :=
+  let commands := tree.collectNodesBottomUp fun _ info _ acc => match info with
+    | .ofCommandInfo ci => ci.stx :: acc
+    | _ => acc
+  let found := do
+    let stx ← commands.head?
+    let first := (fm.toPosition (← stx.getPos? (canonicalOnly := true))).line
+    return words.filterMap fun word => do
+      let token ← stx.find? fun
+        | .atom _ s => s.trimAscii.toString == word
+        | .ident _ _ n _ => n.eraseMacroScopes.toString == word
+        | _ => false
+      return (word, (fm.toPosition (← token.getPos? (canonicalOnly := true))).line - first)
+  found.getD #[]
+
 /-- Extract all declarations (`theorem`, `lemma`, `example`, `def`, `structure`, `inductive`)
 and their atomic proof steps from one command `InfoTree`. -/
 def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
@@ -1003,6 +1055,13 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
                   match extractDeclBodyText? fm ci.stx with | some b => b :: acc | none => acc
                 | _ => acc).head?
             else none
+          writtenStatement? := if headerOrigin == .english then writtenStatement? tree fm env else none
+          memberLines := match headerOrigin, cinfo with
+            | .english, .inductInfo ind =>
+              let members := if isStructure env declName then getStructureFields env declName else
+                ind.ctors.toArray.map fun c => .mkSimple c.getString!
+              linesOfWords tree fm (#["where"] ++ members.map toString)
+            | _, _ => #[]
         }
   -- Fallback for `example` (which has steps but no named ConstantInfo in env)
   if out.isEmpty then

@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { findMathSpans, unicodeToLatex } from './livePreview.ts';
+import type { TextPart } from '../lean/client.ts';
 import {
 	setActiveNotations,
 	setActiveMathSpans,
 	getMathSpansForLine,
+	getWordsForLine,
 	latexToUnicode
 } from '../math/notationRegistry.ts';
 
@@ -179,4 +181,41 @@ test('livePreview falls back to local notation math spans while typing an unfini
 		spans.some((sp) => sp.raw.includes('x ∈ C')),
 		`expected x ∈ C span, got ${JSON.stringify(spans)}`
 	);
+});
+
+test('formulas are set as Lean typesets them, and words are found where Lean says they are', () => {
+	const even = { kind: 'definition' as const, title: 'even', leanName: 'Even' };
+	const variable = { kind: 'variable' as const, title: 'f' };
+	const said: TextPart[] = [
+		{ kind: 'text', text: 'Since ' },
+		{ kind: 'math', text: 'f a = b', latex: 'f(a) = b' },
+		{ kind: 'text', text: ', ' },
+		{ kind: 'atom', atom: variable, children: [{ kind: 'math', text: 'f a', latex: 'f(a)' }] },
+		{ kind: 'text', text: ' is ' },
+		{ kind: 'atom', atom: even, children: [{ kind: 'text', text: 'even' }] },
+		{ kind: 'text', text: '.' }
+	];
+	const line = '    Since f a = b, f a is even.';
+	assert.deepEqual(
+		getMathSpansForLine(9, line, undefined, said).map((s) => s.latex),
+		['f(a) = b', 'f(a)']
+	);
+	const wordAt = (from: number, text: string) => [from, from + text.length, 'Even'];
+	const found = (text: string, hybridLine?: number, parts?: TextPart[]) =>
+		getWordsForLine(text, hybridLine, parts).map((w) => [w.from, w.to, w.atom.leanName]);
+	assert.deepEqual(found(line, undefined, said), [wordAt(line.indexOf('even'), 'even')]);
+
+	// Two steps on one line, after a mark that Lean does not repeat.
+	const steps: TextPart[] = [{ kind: 'text', text: 'Let n be odd.\n' }, ...said];
+	const both = '  (⇒) Let n be odd. Since f a = b, f a is even.';
+	assert.deepEqual(found(both, undefined, steps), [wordAt(both.indexOf('even'), 'even')]);
+
+	// What the author wrote: Lean says where the words are in the source.
+	const authored = '  Suppose that n is even.';
+	const at = authored.indexOf('even');
+	setActiveMathSpans([], [even], [{ line: 4, startCol: at, endCol: at + 4, raw: 'even', atom: 0 }]);
+	assert.deepEqual(found(authored, 5), [wordAt(at, 'even')]);
+	assert.deepEqual(found(authored, 6), []);
+	assert.deepEqual(found('  Suppose that n is odd.', 5), [], 'not while the line says other words');
+	setActiveMathSpans([]);
 });

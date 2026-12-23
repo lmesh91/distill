@@ -24,28 +24,6 @@ namespace Distill.English
 
 open Lean Meta Elab Tactic Distill.Core Distill.English
 
-/-- Eliminate `h : tree.ty` in `g`, returning one goal per leaf with its hypothesis name.
-Intermediate disjunction hypotheses are cleared so the context matches the recorded `rcases`. -/
-private partial def elimDisjunction (g : MVarId) (h : Expr) (tree : ConnTree)
-    (used : Array Name := #[]) : MetaM (Array (MVarId × Name)) := do
-  let .node _ l r := tree | return #[(g, (← g.withContext h.fvarId!.getUserName))]
-  let goalTy ← g.getType
-  let mkBranch (side : ConnTree) (used : Array Name) : MetaM (Expr × Name) := g.withContext do
-    let name ← mkPropHypName side.ty "h" used
-    return (← mkFreshExprSyntheticOpaqueMVar (mkForall name .default side.ty goalTy), name)
-  let intoLeaves (m : Expr) (side : ConnTree) (used : Array Name) := do
-    let (fv, g') ← m.mvarId!.intro1P
-    let out ← elimDisjunction g' (mkFVar fv) side used
-    if side matches .leaf _ then return out
-    out.mapM fun (g'', name) => return (← g''.tryClear fv, name)
-  let (mLeft, _) ← mkBranch l used
-  let outL ← intoLeaves mLeft l used
-  let used := used ++ outL.map (·.2)
-  let (mRight, _) ← mkBranch r used
-  let outR ← intoLeaves mRight r used
-  g.assign (mkAppN (mkConst ``Or.elim) #[l.ty, r.ty, goalTy, h, mLeft, mRight])
-  return outL ++ outR
-
 /-- The hypothesis that says `type`, if there is one. -/
 private def hypothesis? (type : Expr) : MetaM (Option LocalDecl) := do
   for decl in ← getLCtx do
@@ -104,14 +82,7 @@ private def splitInto (ref about : Syntax) (count : Option Nat) (steps : Array S
   if let some count := count then
     if tree.leaves.size != count then
       throwErrorAt ref "there are {caseCountWord tree.leaves.size} cases, not {caseCountWord count}"
-  let g ← getMainGoal
-  let rest := (← getGoals).tail
-  let branches ← elimDisjunction g h tree
-  modifyGoalTracking fun st =>
-    { st with caseBranchGoals := branches.foldl (·.insert ·.1) st.caseBranchGoals }
-  setGoals ((branches.map (·.1)).toList ++ rest)
-  let pattern := tree.pattern " | " "(" ")" (branches.map (·.2))
-  recordMove `cases [("fact", toString name), ("pattern", pattern)] (if steps.isEmpty then .above else .below)
+  splitDisjunction h name tree (if steps.isEmpty then .above else .below)
 
 /-- `We consider two cases.` only says what the `Case P holds.` after it will do. -/
 private def considerCases : AskingElab := fun ref move _ steps => do
@@ -130,6 +101,7 @@ private def considerCases : AskingElab := fun ref move _ steps => do
     | some about => splitInto ref about count steps
     | none =>
       if !steps.isEmpty then return ← elabStrayIndent ref steps
+      modifyGoalTracking fun gt => { gt with caseCount? := count }
       recordLeanTactic "-- case split" .above
     if !cases.isEmpty then runCases cases
 
@@ -235,7 +207,12 @@ private def elabCaseHolds (headerRef propStx : Syntax) (childTacs : Array Syntax
     logWarningAt headerRef "This case has no effect because all goals are already closed."
     return ()
   let pTy ← (← getMainGoal).withContext (elabDistillProp propStx)
-  match ← findGoalWithHyp? goals pTy with
+  let mut found? ← findGoalWithHyp? goals pTy
+  -- "Case P" is one of the cases of a fact "P or Q", if there is one.
+  if found?.isNone then
+    if ← withRef headerRef (openCases pTy) then found? ← findGoalWithHyp? (← getGoals) pTy
+  let goals ← getGoals
+  match found? with
   | some (idx, bridge?) =>
     let mut focused := goals[idx]!
     let rest := goals.take idx ++ goals.drop (idx + 1)
@@ -284,8 +261,86 @@ private def elabCaseHolds (headerRef propStx : Syntax) (childTacs : Array Syntax
     withRef headerRef (recordSectionWrapper (.custom `by_cases_branch #[toString hName, pStr, dir]))
 
 
+/-! ### Cases without indentation
+
+"Case 1: n is even. Then …" goes on until the next case, or until the goal is shown. -/
+
+@[distill_clause dcCaseNumber] def elabCaseNumber : ClauseElab := fun _ _ => do
+  modifyGoalTracking fun gt => { gt with caseOpens? := some gt.currentStepIdx }
+
+/-- Begin the case where `fact` holds. The steps after it are about this case. -/
+@[distill_clause dcOpenCase] def elabOpenCase : ClauseElab := fun ref _ => do
+  leaveFlatCase
+  if ← syncGoalTrackingDecl then introLeadingBindersAndArrows
+  if (← getGoals).isEmpty then
+    return ← logWarningAt ref "This case has no effect because all goals are already closed."
+  let P ← elabDistillProp ref[1]
+  let mut found? ← findGoalWithHyp? (← getGoals) P
+  if found?.isNone then
+    if ← openCases P then found? ← findGoalWithHyp? (← getGoals) P
+  match found? with
+  | some (i, none) => goToGoal i
+  | _ =>
+    let branches := (← getGoalTracking).caseBranchGoals
+    -- After "Case 1: n is even", the other case is that `n` is not even, which can be said in other words.
+    if let some i := (← getGoals).findIdx? branches.contains then
+      goToGoal i
+      if ← sayInOtherWords P then return ← remember (← getRef)
+    let (Q, isNegative) := match ← withMainContext (negated? P) with
+      | some Q => (Q, true)
+      | none => (P, false)
+    let g ← getMainGoal
+    let h ← g.withContext (mkPropHypName Q)
+    let said ← g.withContext (ppExprOneLine Q)
+    let goals := (← getGoals).tail
+    let (yes, no) ← g.withContext do
+      let goal ← g.getType
+      let yes ← mkFreshExprSyntheticOpaqueMVar (mkForall h .default Q goal)
+      let no ← mkFreshExprSyntheticOpaqueMVar (mkForall h .default (mkNot Q) goal)
+      g.assign (← mkAppM ``Classical.byCases #[yes, no])
+      return ((← yes.mvarId!.intro1P).2, (← no.mvarId!.intro1P).2)
+    setGoals (yes :: no :: goals)
+    modifyGoalTracking fun gt => { gt with caseBranchGoals := (gt.caseBranchGoals.insert yes).insert no }
+    recordLeanTactic s!"by_cases {h} : {said}"
+    if isNegative then goToGoal 1
+  remember (← getRef)
+where
+  remember (ref : Syntax) : TacticM Unit := do
+    let count := (← getGoals).length
+    let before ← withMainContext getLCtx
+    modifyGoalTracking fun gt => { gt with flatCase? := some (ref, count, before), lastClaim? := none }
+  /-- Conclude `P` from what is known in this case. -/
+  sayInOtherWords (P : Expr) : TacticM Bool := withMainContext do
+    let saved ← saveState
+    try
+      let found ← proveClaimWithAudit P #[] .none
+      applyOrAssertClaim P found
+      return true
+    catch _ =>
+      undo saved
+      return false
+
+@[distill_clause Move.case] def elabFlatCase : ClauseElab := onMove fun ref move _ => do
+  let .case facts objects := move | throwUnsupportedSyntax
+  if objects.isEmpty then
+    let fact := if facts.size == 1 then facts[0]! else
+      mkNode dpProp #[mkNode dpAnd (facts.foldl (init := #[]) fun items fact =>
+        let fact := if isGrammarNode fact then fact else mkNode dpTerm #[fact, mkNullNode]
+        if items.isEmpty then #[fact] else items ++ #[mkNullNode, fact])]
+    withRef ref (elabClause (mkNode ``dcOpenCase #[mkAtom "", fact]))
+  else
+    leaveFlatCase
+    let goals ← getGoals
+    let some (i, h, pattern) ← findGoalWithFacts? goals facts objects
+      | throwErrorAt ref "there is no case like this"
+    goToGoal i
+    let lean ← withMainContext do return s!"obtain {pattern} := {(← h.getUserName).eraseMacroScopes}"
+    runWritten ref lean
+    recordLeanTactic lean
+
 @[distill_indented_section Move.case]
 def elabCase : IndentedBlockElab := fun headerRef childTacs => do
+  leaveFlatCase
   let some (facts, objects) := readHeader? (← getEnv) headerRef (fun
     | .case facts objects => some (facts, objects)
     | _ => none) | return ()

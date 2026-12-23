@@ -188,6 +188,18 @@ private def assertRecordedLeanCompiles (env : Environment) (label : String)
     "  Take p = x.\n" ++
     "  Then x.\n")
 
+  -- 14. A calculation is a `calc`, and a claim of all that is left closes every goal
+  assertRecordedLeanCompiles env "calculation" engPre leanPre (
+    "distill theorem recorded calculation\n" ++
+    "  Let a, b, c, and d be natural numbers.\n" ++
+    "  Suppose that a = b and b ≤ c and c < d.\n" ++
+    "  Then a < d and a ≤ c.\n" ++
+    "proof\n" ++
+    "  We have a = b (since a = b) ≤ c (by arithmetic, since b ≤ c).\n" ++
+    "  We have a ≤ c (by assumption) < d (since c < d).\n" ++
+    "  It suffices to show that a < d and a ≤ c.\n" ++
+    "  Therefore, a < d and a ≤ c.\n")
+
   -- 13. Supported: local eq congruence (`rhs_congr3`) compiles cleanly
   let p3Pre := "open Distill Distill.English\n"
   let p3Defs := "distill inductive N3 where\n  | zero\n  | succ (n : N3)\n" ++

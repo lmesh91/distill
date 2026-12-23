@@ -4,9 +4,10 @@ import {
 	setActiveNotations,
 	setActiveMathSpans,
 	type NotationEntry,
-	type MathSpan
+	type MathSpan,
+	type WordSpan
 } from '../math/notationRegistry.ts';
-export type { NotationEntry, MathSpan };
+export type { NotationEntry, MathSpan, WordSpan };
 
 export type Diagnostic = {
 	severity: number;
@@ -15,7 +16,39 @@ export type Diagnostic = {
 		start: { line: number; character: number };
 		end?: { line: number; character: number };
 	};
+	/** Where it is in the source, if `range` is a place in a view. */
+	sourceRange?: Diagnostic['range'];
 };
+
+/** A change to the source that Lean offers, such as a sentence that it can read. */
+export type Suggestion = {
+	title: string;
+	range: { start: { line: number; character: number }; end: { line: number; character: number } };
+	newText: string;
+};
+
+type CodeAction = {
+	title: string;
+	kind?: string;
+	edit?: {
+		documentChanges?: Array<{
+			textDocument?: { uri: string };
+			edits?: Array<Omit<Suggestion, 'title'>>;
+		}>;
+	};
+};
+
+/** The quick fixes among Lean's answers that make one change to the document `uri`. */
+export function suggestionsFrom(actions: unknown, uri: string): Suggestion[] {
+	if (!Array.isArray(actions)) return [];
+	return (actions as Array<CodeAction | null>).flatMap((action) => {
+		if (action?.kind !== 'quickfix') return [];
+		const [change, ...others] = action.edit?.documentChanges ?? [];
+		if (others.length || change?.textDocument?.uri !== uri || change.edits?.length !== 1) return [];
+		const { range, newText } = change.edits[0];
+		return [{ title: action.title, range, newText }];
+	});
+}
 
 export type AtomKind = 'definition' | 'theorem' | 'axiom' | 'tactic' | 'hypothesis' | 'variable';
 
@@ -28,11 +61,17 @@ export type AtomInfo = {
 	module?: string | null;
 	sourceLine?: number | null;
 	doc?: string | null;
+	/** What it means, in words. Only an atom that was resolved has it. */
+	meaning?: TextPart[] | null;
 };
 
-/** A piece of translated text: words, a LaTeX formula, Lean code, or an interactive atom. */
+/**
+ * A piece of translated text: words, a formula, Lean code, or an interactive atom. A formula is as
+ * Lean writes it, and `latex` is how Lean typesets it.
+ */
 export type TextPart =
-	| { kind: 'text' | 'math' | 'code'; text: string }
+	| { kind: 'text' | 'code'; text: string }
+	| { kind: 'math'; text: string; latex?: string | null }
 	| { kind: 'atom'; atom: AtomInfo; children: TextPart[] };
 
 export type LineTranslation = { line: number; english: TextPart[] };
@@ -75,6 +114,8 @@ export type InteractiveStep = {
 	tactic?: string | null;
 	sourceMode?: StepSourceMode;
 	englishSource?: string | null;
+	/** The words of `englishSource`, if `text` says it in another way. */
+	sourceText?: TextPart[] | null;
 	leanSource?: string | null;
 	/** The Lean around the steps of an indented English section. */
 	leanFrame?: { opener: string[]; bullet: boolean; closer: string[] };
@@ -91,6 +132,9 @@ export type ConvertStepResult = {
 	reason?: string | null;
 };
 
+/** What to show for a line of a structure or an inductive type, counted from its first line. */
+export type MemberLine = { line: number; text: TextPart[] };
+
 export type InteractiveDecl = {
 	id: string;
 	declName: string;
@@ -103,9 +147,12 @@ export type InteractiveDecl = {
 	isTermProof?: boolean;
 	endsUnfinished?: boolean;
 	statement?: TextPart[] | null;
+	/** The words of `englishHeader`, if `statement` says it in another way. */
+	statementSource?: TextPart[] | null;
 	englishHeader?: string | null;
 	leanHeader?: string | null;
 	attachedNotations?: NotationEntry[];
+	members?: MemberLine[];
 	verification: VerificationSummary;
 	steps: InteractiveStep[];
 };
@@ -125,6 +172,7 @@ export type DocumentInspection = {
 	lines: LineTranslation[];
 	notations?: NotationEntry[];
 	mathSpans?: MathSpan[];
+	wordSpans?: WordSpan[];
 	symbolAtoms?: AtomInfo[];
 };
 
@@ -469,7 +517,11 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 						callbacks.ontranslation?.(null);
 					} else {
 						const inspection = stripOptionKeys<DocumentInspection>(result);
-						setActiveMathSpans(inspection.mathSpans ?? [], inspection.symbolAtoms ?? []);
+						setActiveMathSpans(
+							inspection.mathSpans ?? [],
+							inspection.symbolAtoms ?? [],
+							inspection.wordSpans ?? []
+						);
 						if (inspection?.notations) setActiveNotations(inspection.notations);
 						callbacks.oninspection?.(inspection, requestedVersion);
 						callbacks.ontranslation?.(inspection.lines);
@@ -605,13 +657,30 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 		},
 		/** On-demand hover resolution for a definition, theorem, or tactic atom (cached per version). */
 		async resolveAtom(kind: AtomKind, leanName: string, title: string): Promise<AtomInfo | null> {
-			const key = `${version}:${kind}:${leanName}`;
+			const key = `${version}:${kind}:${leanName}:${title}`;
 			const cached = atomCache.get(key);
 			if (cached) return cached;
 			const resolved = await rpcCall('Distill.resolveAtom', { kind, leanName, title });
 			if (!resolved) return null;
 			atomCache.set(key, resolved);
 			return resolved;
+		},
+		/** The changes that Lean offers for a problem in the source. */
+		suggestionsFor(range: Diagnostic['range']): Promise<Suggestion[]> {
+			const asked = version;
+			return new Promise((resolve) => {
+				if (disposed || !opened) return resolve([]);
+				request(
+					'textDocument/codeAction',
+					{
+						textDocument: { uri },
+						range: { start: range.start, end: range.end ?? range.start },
+						context: { diagnostics: [] }
+					},
+					({ result, error }) =>
+						resolve(error || asked !== version ? [] : suggestionsFrom(result, uri))
+				);
+			});
 		},
 		/** On-demand proof step expansion for steps with `hasExpansion = true` (cached per version). */
 		async expandStep(decl: string, stepId: string): Promise<InteractiveStep[]> {

@@ -64,7 +64,7 @@ private partial def fillFacts (stx : Syntax) (facts : Array Ident) (commas := tr
 
 /-- The goal without the declaration that is being proved. A proof cannot use it, and `grind` does not
 expect it in the contexts that Distill makes. -/
-private def withoutAuxDecls (g : MVarId) : MetaM MVarId := g.withContext do
+def withoutAuxDecls (g : MVarId) : MetaM MVarId := g.withContext do
   let auxiliary := (← getLCtx).decls.toArray.filterMap fun d? =>
     d?.bind fun d => if d.isAuxDecl then some d.fvarId else none
   g.tryClearMany auxiliary
@@ -83,8 +83,9 @@ private def closesGoal (tactic : Syntax) (heartbeats? : Option Nat) : TacticM Bo
     return (← getGoals).isEmpty
   let limited : TacticM Bool := match heartbeats? with
     | none => run
+    -- Lean counts in thousandths of what `maxHeartbeats` says, and a method says thousands.
     | some n => withCurrHeartbeats <|
-      withTheReader Core.Context (fun c => { c with maxHeartbeats := n * 1000 }) run
+      withTheReader Core.Context (fun c => { c with maxHeartbeats := n * 1000 * 1000 }) run
   -- A tactic that takes too long has only failed, too.
   let ok ← tryCatchRuntimeEx limited fun _ => return false
   if !ok then restoreState saved

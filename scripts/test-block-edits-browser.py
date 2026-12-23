@@ -24,6 +24,8 @@ from pathlib import Path
 from PIL import Image, ImageChops
 from playwright.sync_api import sync_playwright
 
+from free_ports import require_free_ports
+
 from test_browser import launch_browser
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -210,6 +212,7 @@ def assert_undo_redo_exact(page, before_src: str, after_src: str, label: str, ma
 
 
 def run_tests():
+    require_free_ports(8081, 4194)
     relay = subprocess.Popen(
         ["node", "--experimental-strip-types", "relay/server.ts"],
         cwd=ROOT,

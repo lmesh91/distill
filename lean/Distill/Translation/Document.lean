@@ -322,7 +322,8 @@ def assembleInspection (commands : Array (CommandTranslation × Nat)) (env? : Op
       numbers := numbers.push number
     translations := translations.push { t with
       mathSpans := t.mathSpans.map fun m =>
-        { m with symbols := m.symbols.map fun s => { s with atom := numbers[s.atom]! } } }
+        { m with symbols := m.symbols.map fun s => { s with atom := numbers[s.atom]! } }
+      wordSpans := t.wordSpans.map fun w => { w with atom := numbers[w.atom]! } }
   let declarations := translations.flatMap (·.declarations)
   let notations := match env? with
     | some env => collectAllNotations env (fileNotations.map (·.2))
@@ -333,6 +334,7 @@ def assembleInspection (commands : Array (CommandTranslation × Nat)) (env? : Op
     lines := (declarations.flatMap (·.lines) |>.toList.mergeSort (·.line ≤ ·.line)).toArray
     notations
     mathSpans := translations.flatMap (·.mathSpans)
+    wordSpans := translations.flatMap (·.wordSpans)
     symbolAtoms }
 
 def TranslatedDocument.inspection (document : TranslatedDocument) : DocumentInspection :=

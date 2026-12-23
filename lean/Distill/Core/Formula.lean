@@ -124,7 +124,7 @@ where
       title := "hypothesis"
       summary? := some s!"Hypothesis: `${formula}$`"
       leanSignature? := some formula }
-    return { said with text := #[.atom info said.text] }
+    return { said with text := #[.atom info said.text], sourceText? := said.sourceText?.map (#[.atom info ·]) }
 
 /-- "Therefore," or "Then", if the sentence before says all of these facts. -/
 def followsWord? (facts : Array Formula) : Option String := do
@@ -177,7 +177,7 @@ def sayFacts (fs : Array Formula) (before : List Phrase := []) : MetaM Phrase :=
   let rest := before ++ said
   -- "f and g are injective"
   let together ← joinFacts short said
-  let rest := if together.length < said.length then [(listPhrases rest).shownAs (listPhrases (before ++ together))] else rest
+  let rest := if together.length < said.length then [listPhrases (before ++ together)] else rest
   let long ← formulaPhrases long (Formula.asFact · (allInWords := true) (isAlone := false))
   let first := if rest.isEmpty then [] else [listPhrases rest]
   match first ++ long with
@@ -191,6 +191,8 @@ def sayClaims (fs : Array Formula) : MetaM Phrase := do
   let (long, short) := fs.partition (·.isLong)
   let shown ← joinFacts short (← formulaPhrases short Formula.asClaim)
   let first := if short.isEmpty then [] else [listPhrases shown]
+  -- "f and g are injective"
+  if long.isEmpty && shown.length < short.size then return listPhrases shown
   let said ← listFormulas fs
   let p :: ps := first ++ (← formulaPhrases long Formula.asClaim) | return said
   return said.shownAs (ps.foldl (init := p) fun out p => out ++ (if short.size > 1 || long.size > 1 then ", and " else " and ") ++ p)
@@ -203,13 +205,22 @@ partial def formulasIn (env : Environment) (stx : Syntax) : Array Syntax :=
   let categories := (Parser.parserExtension.getState env).categories
   let isOneOf (kind : SyntaxNodeKind) (category : Name) : Bool :=
     (categories.find? category).any (·.kinds.contains kind)
+  -- "the square of n is even" can be read as an equation, which is not how it is meant if there are other ways.
+  let saysIs (stx : Syntax) : Bool := (stx.find? fun s => s.isOfKind ``«term_=_» && s[1].isToken "is").isSome
+  let isPhrase (stx : Syntax) : Bool :=
+    (stx.find? fun s => s.getKind == `Distill.English.conceptTerm).isSome || saysIs stx
   let rec go (stx : Syntax) : Array Syntax :=
     match stx with
     | .ident .. => #[stx]
     | .node _ kind args =>
       if isOneOf kind `distill_phrase_word || isOneOf kind `distill_title_word then #[]
       else if isOneOf kind `term || (kind == choiceKind && args.any (isOneOf ·.getKind `term)) then
-        #[stx]
+        if isPhrase stx then args.flatMap go else #[stx]
+      else if kind == choiceKind then
+        let likely := args.filter (!saysIs ·)
+        ((likely[0]?).orElse fun _ => args[0]?).elim #[] fun a => match a with
+          | .node _ _ inside => inside.flatMap go
+          | a => #[a]
       else args.flatMap go
     | _ => #[]
   go stx
@@ -223,7 +234,14 @@ def markFormulas (env : Environment) (file : String) (stx : Syntax) : RichText :
   let mut pos := start
   for formula in formulasIn env stx do
     let (some a, some b) := (formula.getPos?, formula.getTailPos?) | continue
-    if a < pos || b <= a then continue
+    if a < pos then
+      -- Each link of "a = b = c" is a formula, and starts with the end of the one before it.
+      if let some (.math before ..) := out.back? then
+        if pos < b then
+          out := out.pop.push (.math (before ++ pos.extract file b))
+          pos := b
+      continue
+    if b <= a then continue
     let between := pos.extract file a
     let symbol := between.trimAscii.toString
     let isSymbol := !symbol.isEmpty && symbol.toList.all fun c =>

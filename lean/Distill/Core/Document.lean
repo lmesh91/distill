@@ -499,6 +499,8 @@ structure InteractiveStep where
   origin : StepOrigin := .authored
   folded : Bool := false
   englishSource? : Option String := none
+  /-- The words of `englishSource?`, if `text` says it in another way. -/
+  sourceText? : Option RichText := none
   leanSource? : Option String := none
   leanFrame? : Option SectionFrame := none
   children : Array InteractiveStep := #[]
@@ -515,6 +517,13 @@ partial def allSteps (steps : Array InteractiveStep) : Array InteractiveStep :=
 def InteractiveStep.isUnexplained (s : InteractiveStep) : Bool :=
   s.kind == .opaque || s.kind == .explanationUnavailable
 
+/-- What the reader sees in place of a line of a structure or an inductive type, as in "a natural number
+n," for `n : Nat`. The line is counted from the first line of the English header. -/
+structure MemberLine where
+  line : Nat
+  text : RichText
+  deriving Inhabited, Repr, FromJson, ToJson
+
 /-- Structured representation of one top-level declaration (`theorem`, `lemma`, `example`, `def`,
 `structure`, `inductive`, `axiom`, `opaque`) returned by `Distill.inspect`. -/
 structure InteractiveDecl where
@@ -528,11 +537,14 @@ structure InteractiveDecl where
   headerOrigin : StepSourceMode := .lean
   isTermProof : Bool := false
   statement? : Option RichText := none
+  /-- The words of `englishHeader?`, if `statement?` says it in another way. -/
+  statementSource? : Option RichText := none
   englishHeader? : Option String := none
   leanHeader? : Option String := none
   fullEnglish? : Option String := none
   verification : VerificationSummary
   steps : Array InteractiveStep
+  members : Array MemberLine := #[]
   attachedNotations : Array NotationEntry := #[]
   /-- The English proof stops with goals still open, so its Lean rendering needs a final `sorry`. -/
   endsUnfinished : Bool := false
@@ -571,6 +583,16 @@ structure MathSpan where
   symbols : Array SymbolRef := #[]
   deriving Inhabited, Repr, BEq, FromJson, ToJson
 
+/-- Words of an English sentence that name something, with the index of its explanation in
+`DocumentInspection.symbolAtoms`. The line and the columns are 0-based. -/
+structure WordSpan where
+  line : Nat
+  startCol : Nat
+  endCol : Nat
+  raw : String
+  atom : Nat
+  deriving Inhabited, Repr, BEq, FromJson, ToJson
+
 /-- English for a declaration's statement and each of its steps, by line. -/
 def InteractiveDecl.lines (d : InteractiveDecl) : Array LineTranslation :=
   #[{ line := d.span.startLine, english := d.statement?.getD #[] }] ++
@@ -587,7 +609,8 @@ structure CommandTranslation where
   declarations : Array InteractiveDecl := #[]
   semanticTokens : Array SemanticToken := #[]
   mathSpans : Array MathSpan := #[]
-  /-- Hover explanations shared by the `symbols` of this command's math spans. -/
+  wordSpans : Array WordSpan := #[]
+  /-- Hover explanations shared by this command's `wordSpans` and the `symbols` of its math spans. -/
   symbolAtoms : Array AtomInfo := #[]
   deriving Inhabited, Repr, FromJson, ToJson
 
@@ -612,7 +635,8 @@ def CommandTranslation.shift (by_ : Int) (t : CommandTranslation) : CommandTrans
     declarations := t.declarations.map (·.shift by_)
     semanticTokens := t.semanticTokens.map fun k => { k with line := shiftLine by_ k.line }
     mathSpans := t.mathSpans.map fun m =>
-      { m with startLine := shiftLine by_ m.startLine, endLine := shiftLine by_ m.endLine } }
+      { m with startLine := shiftLine by_ m.startLine, endLine := shiftLine by_ m.endLine }
+    wordSpans := t.wordSpans.map fun w => { w with line := shiftLine by_ w.line } }
 
 /-- Top-level RPC response payload returned by `Distill.inspect` (`schemaVersion := 2`). -/
 structure DocumentInspection where
@@ -622,7 +646,8 @@ structure DocumentInspection where
   lines : Array LineTranslation
   notations : Array NotationEntry := #[]
   mathSpans : Array MathSpan := #[]
-  /-- Hover explanations shared by the `symbols` of every math span. -/
+  wordSpans : Array WordSpan := #[]
+  /-- Hover explanations shared by `wordSpans` and the `symbols` of every math span. -/
   symbolAtoms : Array AtomInfo := #[]
   deriving Inhabited, Repr, FromJson, ToJson
 

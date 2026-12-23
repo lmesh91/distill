@@ -23,6 +23,8 @@ import sys
 import time
 from pathlib import Path
 
+from free_ports import require_free_ports
+
 from playwright.sync_api import sync_playwright
 
 from test_browser import launch_browser
@@ -411,7 +413,133 @@ def run_indentation(page):
     take_screenshot(page, "indented-split")
 
 
+def run_insert_menu(page):
+    """Write a theorem without typing any code: from the menu, with the keyboard and with the mouse."""
+    menu = page.get_by_role("listbox", name="Insert")
+    page.evaluate("(code) => window.__distill.loadSource(code)", EMPTY)
+    page.get_by_role("button", name="Document", exact=True).click()
+    wait_answer(page)
+    line = len(EMPTY.split("\n")) - 1
+    put_cursor(page, "document", line)
+    page.keyboard.press("Tab")
+    assert menu.get_by_role("option").all_inner_texts() == [
+        "Theorem", "Lemma", "Definition of a property", "Definition of a kind of object", "Definition of an object",
+        "Definition of a function", "New words for a property", "Example",
+    ]
+    page.keyboard.press("Escape")
+    assert menu.count() == 0 and source_of(page) == EMPTY, "Escape must close the menu and change nothing"
+    page.keyboard.press("Tab")
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("Enter")
+    wait_answer(page)
+    assert page.locator(".cm-distill-placeholder").all_inner_texts() == ["title", "statement", "proof"]
+    shown = page.locator(".english-editor .cm-content").inner_text()
+    assert "distill" not in shown.split("English", 1)[1], f"the template is shown as code:\n{shown}"
+    texts = ["subsets of themselves", "Let A be a set.\nThen A ⊆ A.", "Let x be an element of A."]
+    for n, text in enumerate(texts):
+        if n > 0:
+            page.keyboard.press("Tab")
+        page.keyboard.type(text, delay=10)
+    wait_answer(page)
+    want = """distill lemma subsets of themselves
+  Let A be a set.
+  Then A ⊆ A.
+proof
+  Let x be an element of A."""
+    assert want in source_of(page), f"the filled template is wrong:\n{source_of(page)}"
+    # With the mouse, above what is there.
+    put_cursor(page, "document", line)
+    page.keyboard.press("Home")
+    page.keyboard.press("Enter")
+    page.keyboard.press("ArrowUp")
+    page.get_by_role("button", name="Insert… (Tab)").click()
+    menu.get_by_role("option", name="Example").click()
+    assert "distill example\n  <statement>\nproof\n  <proof>\n\ndistill lemma" in source_of(page), source_of(page)
+
+
+WORDS = HEAD + """@[distill_adjective "even"] def Even (n : Int) : Prop := ∃ k, n = 2 * k
+@[distill_phrase "{1} and {2} are disjoint"] def Disjoint (A B : Set α) : Prop := A ∩ B = ∅
+theorem from_lean (n : Int) (h : Even n) : Even n := by
+  exact h
+
+distill theorem from english
+  Let n be an even integer.
+  Then n is even.
+proof
+  Therefore, n is even.
+"""
+
+
+def run_hover_words(page):
+    """The words of concepts are explained in statements, steps and goals, whoever wrote them."""
+    page.evaluate("(code) => window.__distill.loadSource(code)", WORDS)
+    page.get_by_role("button", name="Document", exact=True).click()
+    wait_answer(page)
+    words = page.locator(".cm-distill-hoverable", has_text="even")
+    # Once in the definition, then in the theorems: two statements and two proofs.
+    lines = page.locator(".cm-line:has(.cm-distill-hoverable)").all_inner_texts()
+    assert words.count() == 7, f"lines with words that can be hovered: {lines}"
+    for n in range(words.count()):
+        page.mouse.move(4, 4)
+        page.wait_for_selector(".cm-distill-hover-card", state="detached")
+        box = words.nth(n).bounding_box()
+        page.mouse.move(box["x"] + 8, box["y"] + box["height"] / 2)
+        page.mouse.move(box["x"] + 10, box["y"] + box["height"] / 2, steps=3)
+        card = page.locator(".cm-distill-hover-card", has_text="if there exists")
+        card.wait_for(timeout=5000)
+        assert "Even" in card.inner_text()
+
+
+DEFINITIONS = HEAD + """@[distill_name even number, distill_adjective "even"]
+def even_number (n : Int) : Prop := ∃ k, n = 2 * k
+
+@[distill_operation "square of {n}"]
+def square (n : Int) : Int := n * n
+
+@[distill_name factorial]
+def fact : Nat → Nat
+  | 0 => 1
+  | n + 1 => (n + 1) * fact n
+
+@[distill_name upper bound, distill_noun "upper bound of {S}"]
+def upper_bound (S : Set Nat) (m : Nat) : Prop := ∀ x, x ∈ S → x ≤ m
+
+@[distill_name doubling]
+def double (n : Nat) : Nat := n + n
+
+def Small (n : Nat) : Prop := n ≤ 10
+
+distill phrase "{a} and {b} are equally even" (a b : Nat) := 2 ∣ a + b
+
+distill adjective "inhabited" (A : Set α) := ∃ x, x ∈ A
+"""
+
+
+def run_definitions(page):
+    """Every form of definition reads as sentences, and stays so while it is edited."""
+    page.evaluate("(code) => window.__distill.loadSource(code)", DEFINITIONS)
+    page.get_by_role("button", name="Document", exact=True).click()
+    wait_answer(page)
+    lines = editor_state(page, "document")["lines"]
+    assert page.locator(".cm-distill-callout-badge-def").count() == 8, "\n".join(lines)
+    ends = [i for i, line in enumerate(lines) if line.startswith("  We ")]
+    assert len(ends) == 8, "\n".join(lines)
+    for i in ends:
+        put_cursor(page, "document", i)
+        for key in ["Backspace", "."]:
+            page.keyboard.press(key)
+            wait_answer(page)
+            shown = editor_state(page, "document")["lines"]
+            want = [*lines[:i], lines[i][:-1] if key == "Backspace" else lines[i], *lines[i + 1 :]]
+            assert shown == want, "\n".join(difflib.ndiff(want, shown))
+    assert not re.search(r":=|@\[|=>", "\n".join(lines)), "\n".join(lines)
+    page.wait_for_function("() => window.__distill.getToolbarStatus() === 'Verified'", timeout=15000)
+    source = source_of(page)
+    assert not re.search(r"^def |@\[", source, re.M), f"not all definitions became English:\n{source}"
+
+
 def run_tests(only: str):
+    require_free_ports(8081, 4194)
     relay = subprocess.Popen(
         ["node", "--experimental-strip-types", "relay/server.ts"],
         cwd=ROOT, env=ENV, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -432,6 +560,9 @@ def run_tests(only: str):
             jobs = [(c[0], lambda c=c: run_case(page, *c)) for c in CASES_TO_RUN]
             jobs += [(n, lambda v=v, ls=ls: run_empty(page, v, ls)) for n, v, ls in EMPTY_CASES]
             jobs.append(("indentation", lambda: run_indentation(page)))
+            jobs.append(("insert menu", lambda: run_insert_menu(page)))
+            jobs.append(("definitions", lambda: run_definitions(page)))
+            jobs.append(("hover words", lambda: run_hover_words(page)))
             for name, job in jobs:
                 if only not in name:
                     continue

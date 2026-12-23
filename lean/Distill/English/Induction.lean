@@ -63,7 +63,13 @@ private def induct : AskingElab := fun ref move _ steps => do
         if !known.contains d.fvarId && !d.isImplementationDetail && !(← isProp d.type) then
           objects := objects.push d.fvarId
       return (g, isStep, if isStep then objects else #[])
-    modifyGoalTracking fun gt => { gt with inductionGoals := goals ++ gt.inductionGoals }
+    let bases := alternatives.filterMap fun (pattern, isStep) => if isStep then none else some pattern
+    -- The name of the constructor is only enough in a pattern.
+    let type := (← whnf (← inferType e)).getAppFn.constName?.getD .anonymous
+    let bases := bases.map fun c => if type == ``Nat then "0" else if c.contains ' ' then c else s!"{type}.{c}"
+    modifyGoalTracking fun gt => { gt with
+      inductionGoals := goals ++ gt.inductionGoals
+      inductionObjects := gt.inductionObjects.push (object.getId.eraseMacroScopes, bases) }
   if !steps.isEmpty then runCases steps
 
 @[distill_clause Move.induct] def elabInduct := induct.clause
@@ -87,6 +93,20 @@ private def inductionCase : AskingElab := fun ref move _ steps => do
 @[distill_clause Move.inductionCase] def elabInductionCase := inductionCase.clause
 @[distill_indented_section Move.inductionCase]
 def elabInductionCaseWithSteps := inductionCase.section
+
+/-- "By induction, the result holds for all n." comes after both parts are shown. -/
+scoped syntax (name := dcByInduction)
+  (&"By " <|> &"by ") (&"the " &"principle " &"of ")? (&"mathematical ")? &"induction" notFollowedBy(&"on ") (", ")?
+  ((&"the " (&"result" <|> &"claim" <|> &"statement" <|> &"theorem" <|> &"formula" <|> &"proposition")
+      (&"holds" <|> (&"is " &"true") <|> &"follows")
+      (&"for " (&"all " <|> &"every ") ((&"natural " (&"numbers " <|> &"number ")) <|> &"integers " <|> &"integer ")? formulaParser)?)
+    <|> distill_prop) : distill_clause
+
+@[distill_clause dcByInduction] def elabByInduction : ClauseElab := fun ref _ => do
+  if !(← getGoals).isEmpty then
+    throwErrorAt ref "the induction is not finished: {← (← getMainGoal).withContext (do ppExprOneLine (← getMainTarget))} is left to show"
+  let said := ref.getArgs.back!
+  if said.isOfKind ``dpProposition then elabForwardStep #[] said .none (allowPostClose := true)
 
 @[distill_clause Move.supposeFor]
 def elabSupposeFor : ClauseElab := onMove fun ref move _ => do

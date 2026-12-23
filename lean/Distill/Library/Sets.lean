@@ -14,8 +14,13 @@ structure Set (α : Type u) where
   mem : α → Prop
 
 distill noun Set "set of {1}"
+/-- A set whose elements are all from this type. -/
+distill noun "subset of {α}" (α : Type u) := Set α
 -- In a formula, the type of sets is the power set.
 distill latex (Set α) "\\mathcal{P}(#α)"
+
+/-! The type of sets, in "a function from ℕ to 𝒫(α)". -/
+distill latex Set "\\mathcal{P}(#1)"
 
 -- Set builder notation, {x | p x}
 -- Only where `Distill` is open: other libraries have a notation of their own that looks the same.
@@ -45,6 +50,8 @@ def Set.Subset (A B : Set α) : Prop :=
   ∀ x, x ∈ A → x ∈ B
 
 -- Subset notation, A ⊆ B
+-- These are default instances: `A ⊆ B` is about sets, unless something says what `A` and `B` are.
+@[default_instance]
 instance : HasSubset (Set α) where
   Subset := Set.Subset
 
@@ -67,6 +74,7 @@ def Set.Union (A B : Set α) : Set α where
   mem x := x ∈ A ∨ x ∈ B
 
 -- Union notation, A ∪ B
+@[default_instance]
 instance : Union (Set α) where
   union := Set.Union
 
@@ -78,6 +86,7 @@ def Set.Intersection (A B : Set α) : Set α where
   mem x := x ∈ A ∧ x ∈ B
 
 -- Intersection notation, A ∩ B
+@[default_instance]
 instance : Inter (Set α) where
   inter := Set.Intersection
 
@@ -91,6 +100,8 @@ def Set.Empty : Set α where
 instance : EmptyCollection (Set α) where
   emptyCollection := Set.Empty
 
+distill operation "empty set" := (∅ : Set α)
+
 /-- We define the set difference `A \ B` to be the set of all elements that belong to `A`
 and do not belong to `B`.
 -/
@@ -99,5 +110,6 @@ def Set.Diff (A B : Set α) : Set α where
   mem x := x ∈ A ∧ x ∉ B
 
 -- Set difference notation, A \ B
+@[default_instance]
 instance : SDiff (Set α) where
   sdiff := Set.Diff

@@ -42,6 +42,36 @@ private def suppose : AskingElab := fun ref move _ steps => do
 @[distill_clause Move.suppose] def elabSuppose := suppose.clause
 @[distill_indented_section Move.suppose] def elabSupposeWithSteps := suppose.section
 
+scoped syntax (name := dcByContradiction)
+  ((&"We " distill_adverb* (&"argue " <|> &"proceed " <|> (&"prove " (&"this " <|> &"it ")))) <|> (&"The " &"proof " &"is "))
+  &"by " &"contradiction" : distill_clause
+
+/-- "We argue by contradiction." says what the next sentence does. -/
+@[distill_clause dcByContradiction] def elabByContradiction : ClauseElab := fun ref _ => do
+  if (← getGoals).isEmpty then throwErrorAt ref "nothing is left to show"
+  recordLeanTactic "-- by contradiction"
+
+/-- "Suppose not." assumes the opposite of the goal without saying what that is, and so does "Assume to the
+contrary that such integers exist." -/
+scoped syntax (name := dcSupposeNot)
+  (&"Suppose " <|> &"suppose " <|> &"Assume " <|> &"assume ")
+  (atomic((&"for " (&"a ")? &"contradiction ") <|> (&"to " &"the " &"contrary ")))? (&"that ")?
+  (&"not" <|> &"otherwise" <|> (&"the " &"contrary")
+    <|> (&"such " nounParser &"exist") <|> (&"such " (&"a " <|> &"an ") nounParser &"exists")
+    <|> ((&"this " <|> &"it " <|> (&"the " (&"claim " <|> &"statement " <|> &"theorem " <|> &"result " <|> &"conclusion ")))
+      &"is " (&"false" <|> (&"not " (&"true" <|> (&"the " &"case")))))) : distill_clause
+
+@[distill_clause dcSupposeNot] def elabSupposeNot : ClauseElab := fun ref _ => do
+  let g ← getMainGoal
+  g.withContext do
+    let target ← instantiateMVars (← g.getType)
+    if (← whnfR target).isConstOf ``False then
+      throwErrorAt ref "the goal is a contradiction already, so say what is supposed"
+    let contrary ← opposite target
+    if (ref.find? fun s => s matches .atom _ "such" | .atom _ "such ").isSome && !contrary.isAppOf ``Exists then
+      throwErrorAt ref "nothing here says which objects these are"
+    replaceMainGoal [← supposeContrary g contrary]
+
 /-! ## Reaching a contradiction -/
 
 /-- What is known, and the parts of it when it says "P and Q", with proofs and the Lean for them. -/
@@ -84,8 +114,7 @@ private def contradiction : AskingElab := fun ref move prefixReason steps => do
     if let some closed := (← getGoalTracking).lastClosedGoal? then
       if (← closed.withContext do whnfR (← closed.getType)).isConstOf ``False then return ()
     return ← logWarningAt ref "This step has no effect because all goals are already closed."
-  let (reason, extra, followUps) ← inspectParens said.notes prefixReason
-  let facts ← withMainContext do ((← chooseFacts facts) ++ extra).mapM resolveCitedFact
+  let (facts, reason, followUps) ← readReason facts said prefixReason
   let g ← getMainGoal
   if !(← g.withContext do whnfR (← g.getType)).isConstOf ``False then
     replaceMainGoal [← g.exfalso]

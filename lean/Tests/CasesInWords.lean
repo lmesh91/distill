@@ -26,7 +26,7 @@ set_option Elab.async false in
   obtain ⟨x, hx, rfl⟩ := h
   exact hx" ["Let x be such that P x and y = x + 1.", "Therefore, P (x + 1 - 1)."]
   says "theorem t (P Q : Nat → Prop) (k : ∀ x, P x → Q x) : (∃ x, P x) → ∃ y, Q y :=
-  fun ⟨x, hx⟩ => ⟨x, k x hx⟩" ["Suppose that there exists x such that P x.", "Let x be such an element.",
+  fun ⟨x, hx⟩ => ⟨x, k x hx⟩" ["Suppose that there exists a natural number x such that P x.", "Let x be such an element.",
     "Take y = x.", "Since P x, and for every y, if P y then Q y, Q x."]
   -- An object of an inductive type.
   says "theorem t (P : Nat → Prop) (z : P 0) (s : ∀ n, P (n + 1)) (n : Nat) : P n := by
@@ -62,7 +62,7 @@ set_option Elab.async false in
   says "theorem t (P Q : Prop) (h : ¬P → Q) (k : ¬Q) : P := by
   apply Classical.byContradiction
   intro hp
-  exact k (h hp)" ["It suffices to show that if P is false then False.", "Suppose, for contradiction, that P is false.",
+  exact k (h hp)" ["It suffices to show that it is not the case that P is false.", "Suppose, for contradiction, that P is false.",
     "Because P is false, and if P is false then Q, we have that Q.", "This contradicts the fact that Q is false."]
   -- "It is not the case that P x for every x" would say something else.
   says "theorem t (P : Nat → Prop) (Q : Prop) (h : ¬ ∀ x, P x) (k : (¬ ∀ x, P x) → Q) : Q := by

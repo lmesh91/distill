@@ -61,7 +61,7 @@ example : 2 + 2 = 4 := by rfl"
 /-- What the statements above say. -/
 private def expected : List (String × String) := [
   ("sum", "⟦1 + 1 = 2⟧."),
-  ("witness", "There exists ⟦n⟧ such that ⟦n = 0⟧."),
+  ("witness", "There exists a natural number ⟦n⟧ such that ⟦n = 0⟧."),
   ("integers", "⟦(1 + 1 : Int) = 2⟧."),
   ("integer", "There exists an integer ⟦n⟧ such that ⟦n = 0⟧."),
   ("increasing", "There exists a function ⟦f⟧ from ⟦Nat⟧ to ⟦Nat⟧ such that for every natural number ⟦n⟧, ⟦f n > n⟧."),

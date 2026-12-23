@@ -57,8 +57,8 @@
 		hasErrors ? 'Needs fix' : status === 'Done' || status === 'Ready' ? 'Verified' : status
 	);
 
-	function handleToggleExpand(stepId: string) {
-		hybrid = toggleStepExpanded(hybrid, stepId);
+	function handleToggleExpand(stepId: string, line: number) {
+		hybrid = toggleStepExpanded(hybrid, stepId, line);
 	}
 
 	const previewMeta = $derived.by((): LivePreviewMeta =>

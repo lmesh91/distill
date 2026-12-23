@@ -47,19 +47,20 @@ The rules that the English and Lean views must keep. [`CONSTITUTION.md`](../../C
 
 ## How the rules are enforced
 
-| Rules    | Checked by                                                                                            |
-| -------- | ----------------------------------------------------------------------------------------------------- |
-| 1.2      | Proofs in `Distill.Core.Invariants`; `Tests.Regression`, `Tests.UnfinishedProofs`                     |
-| 1.3      | `src/lib/document/status.test.ts`, `scripts/test-view-agreement.py`                                   |
-| 1.5      | `npm run test:submissions`, `npm run test:levels`                                                     |
-| 2.2, 2.3 | `src/lib/document/*.test.ts`, `scripts/test-block-edits-browser.py`, `scripts/test-hybrid-browser.py` |
-| 2.4      | `scripts/test-view-agreement.py`, `Tests.RecordedLeanSuite`                                           |
-| 2.5      | `Tests.DemoLevels`, `Tests.SetsRoundTrip`, `Tests.CaseSplitsSuite`                                    |
-| 2.6, 5.2 | `Tests.UnfinishedProofs`, `scripts/test-block-edits-browser.py`                                       |
-| 2.7, 2.8 | `scripts/test-typing-browser.py`, `Tests.IndentedProofs`                                              |
-| 2.9      | `Tests.WordsAndFormulas`                                                                              |
-| 3.1      | `Tests.RpcSuite`                                                                                      |
-| 3.2      | `src/lib/lean/client.test.ts`, `src/lib/editor/editorState.test.ts`                                   |
-| 4.2, 5.1 | `Tests.Regression`                                                                                    |
-| 4.3      | `Tests.NoHiddenReasoning`                                                                             |
-| 6.1      | `Tests.ConstructExtensibility`, `Tests.DomainExtensibility`, `Tests.ExtensibilityCheck`               |
+| Rules    | Checked by                                                                                               |
+| -------- | -------------------------------------------------------------------------------------------------------- |
+| 1.2      | Proofs in `Distill.Core.Invariants`; `Tests.Regression`, `Tests.UnfinishedProofs`                        |
+| 1.3      | `src/lib/document/status.test.ts`, `scripts/test-view-agreement.py`                                      |
+| 1.5      | `npm run test:submissions`, `npm run test:levels`                                                        |
+| 2.2, 2.3 | `src/lib/document/*.test.ts`, `scripts/test-block-edits-browser.py`, `scripts/test-hybrid-browser.py`    |
+| 2.4      | `scripts/test-view-agreement.py`, `Tests.RecordedLeanSuite`                                              |
+| 2.5      | `Tests.DemoLevels`, `Tests.SetsRoundTrip`, `Tests.CaseSplitsSuite`, `Tests.SayAndRead`, `Tests.ReadBack` |
+| 2.6, 5.2 | `Tests.UnfinishedProofs`, `scripts/test-block-edits-browser.py`                                          |
+| 2.7, 2.8 | `scripts/test-typing-browser.py`, `Tests.IndentedProofs`                                                 |
+| 2.9      | `Tests.WordsAndFormulas`, `Tests.Typesetting`, `scripts/test-display.py`, `lake exe survey proofread`    |
+| 3.1      | `Tests.RpcSuite`                                                                                         |
+| 3.2      | `src/lib/lean/client.test.ts`, `src/lib/editor/editorState.test.ts`                                      |
+| 4.1      | `Tests.HoverableWords`, `src/lib/editor/livePreview.test.ts`                                             |
+| 4.2, 5.1 | `Tests.Regression`                                                                                       |
+| 4.3      | `Tests.NoHiddenReasoning`                                                                                |
+| 6.1      | `Tests.ConstructExtensibility`, `Tests.DomainExtensibility`, `Tests.ExtensibilityCheck`                  |

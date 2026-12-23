@@ -12,10 +12,24 @@ namespace Distill.Core
 
 open Lean Elab
 
+/-- What decides how a formula is shown: the formula, and the names and types of its variables. -/
+structure FormulaKey where
+  /-- What is done with it, and with which options. -/
+  mode : String
+  formula : Expr
+  variables : Array (Name × Expr)
+  /-- Names that something else in scope has, so that no object inside the formula can be called so. -/
+  taken : List Name := []
+  deriving BEq, Hashable
+
 structure RenderCache where
-  /-- Printed formulas of one command, with the names and types of their variables. The next command
-  can have other notation, so each command starts empty. -/
-  formulas : IO.Ref (Std.HashMap (Expr × Array (Name × Expr)) String)
+  /-- Printed formulas of one command. The next command can have other notation, so each command starts
+  empty. -/
+  formulas : IO.Ref (Std.HashMap FormulaKey String)
+  /-- Formulas and propositions in words, of one command: what the reader sees, and Distill source. -/
+  phrases : IO.Ref (Std.HashMap FormulaKey (RichText × String × Option RichText))
+  /-- Whether a constant with so many arguments has a notation, in one command. -/
+  notations : IO.Ref (Std.HashMap (Name × Nat) Bool)
   /-- Explanations of imported definitions, with or without their signature. They are the same
   throughout a document. -/
   constants : IO.Ref (Std.HashMap (Name × Bool) AtomInfo)
@@ -34,11 +48,11 @@ def cached {κ α : Type} [BEq κ] [Hashable κ] (part : RenderCache → IO.Ref 
 
 /-- A cache for one inspection. -/
 def RenderCache.new : BaseIO RenderCache :=
-  return { formulas := ← IO.mkRef {}, constants := ← IO.mkRef {} }
+  return { formulas := ← IO.mkRef {}, phrases := ← IO.mkRef {}, notations := ← IO.mkRef {}, constants := ← IO.mkRef {} }
 
 /-- Let everything rendered from `tree` use the cache. -/
 partial def RenderCache.attach (cache : RenderCache) (tree : InfoTree) : BaseIO InfoTree := do
-  let cache := { cache with formulas := ← IO.mkRef {} }
+  let cache := { ← RenderCache.new with constants := cache.constants }
   let rec go : InfoTree → InfoTree
     | .context (.commandCtx info) t =>
       .context (.commandCtx { info with env := renderCacheExt.setState info.env (some cache) }) (go t)

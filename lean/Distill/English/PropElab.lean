@@ -67,8 +67,15 @@ syntax (name := ifNewTerm) "distill_ifNewTerm% " term : term
 syntax (name := untypedTerm) "distill_untypedTerm% " term : term
 /-- `[[message]]`: a reading that makes no sense. -/
 syntax (name := failedTerm) "distill_failedTerm% " term : term
+/-- `[P, T, x, …]`: `P`, where the sentence also says that `x` is an object of type `T`. -/
+syntax (name := ofKindTerm) "distill_ofKindTerm% " term : term
+/-- `[[number]]`: the facts that were found last, joined. -/
+syntax (name := previousTerm) "distill_previousTerm% " term : term
 /-- `[P]`: `P` for all names in it that are not known. -/
 syntax (name := generalTerm) "distill_generalTerm% " term : term
+
+/-- `[name]`: a side of the equation that the sentence is about, or what is to be shown. See `leftSide`. -/
+syntax (name := goalWordTerm) "distill_goalWord% " ident : term
 
 /-- The concepts whose words are in this node. -/
 def conceptsOf (env : Environment) (node : Syntax) : Array Concept := Id.run do
@@ -93,6 +100,11 @@ private def slotsOf (node : Syntax) : Array Syntax := node.getArgs.filter (·.is
 /-- What fills a slot: a term, or a noun that names a type. -/
 private def elabFiller (stx : Syntax) (type : Expr) : TermElabM Expr :=
   if stx.isOfKind dcNoun then Term.elabTermEnsuringType (mkNode ``conceptType #[stx]) type
+  else if type.isSort then do
+    -- "An element of the empty set": Lean would also try to turn a set into a type.
+    let e ← Term.elabTerm stx type
+    unless ← isDefEq (← inferType e) type do throwErrorAt stx "{e} is not a type"
+    return e
   else Term.elabTermEnsuringType stx type
 
 /-- The type variable that a set is a set of, when nobody says it: the first one in context. -/
@@ -137,6 +149,18 @@ private def applyConcept (c : Concept) (subjects fillers : Array Syntax) : TermE
       -- What is known to fail has to fail here, so that another meaning can be tried.
       if !type.hasExprMVar then a.mvarId!.assign (← synthInstance type)
       else Term.registerSyntheticMVarWithCurrRef a.mvarId! (.typeClass none)
+    else if c.wordClass == .operation then
+      -- "The image of A" is under the only function that there is.
+      let type ← instantiateMVars (← inferType a)
+      let known := (← getLCtx).decls.toArray.filterMap id |>.filter fun d => !d.isImplementationDetail
+      let fitting ← known.filterM fun d => withoutModifyingState do
+        return !(← Meta.isProp d.type) && !(← whnf d.type).isSort && (← isDefEq type d.type)
+      if type.isSort then continue
+      if h : fitting.size = 1 then
+        discard <| isDefEq type fitting[0].type
+        a.mvarId!.assign fitting[0].toExpr
+      else if fitting.size > 1 && type.getAppFn.isMVar == false then
+        throwError "'{c.words}' can be about {MessageData.orList (fitting.toList.map fun d => m!"{d.toExpr}")}. Say which"
     else if c.sense == .type then
       if let some x ← ambientType? (← instantiateMVars (← inferType a)) then a.mvarId!.assign x
   instantiateMVars (mkAppN value args).headBeta
@@ -203,10 +227,11 @@ private def onlyOne? (xs : Array (TermElabM Expr)) (tooMany : Array Expr → Ter
 
 /-- Show the definition of a word when the reader points at it. -/
 private def addConceptInfo (node : Syntax) (c : Concept) : TermElabM Unit := do
-  let some decl := c.decl? | return
   for part in node.getArgs do
     if part.isAtom then
-      try Term.addTermInfo' part (← mkConstWithFreshMVarLevels decl) catch _ => pure ()
+      pushInfoLeaf (.ofCustomInfo { stx := part, value := Dynamic.mk ({ id := c.id } : ConceptUse) })
+      if let some decl := c.decl? then
+        try Term.addTermInfo' part (← mkConstWithFreshMVarLevels decl) catch _ => pure ()
 
 private def elabConcept (node : Syntax) (subjects : Array Syntax) : TermElabM Expr := withRef node do
   let env ← getEnv
@@ -218,7 +243,7 @@ private def elabConcept (node : Syntax) (subjects : Array Syntax) : TermElabM Ex
     throwError "'{tooFew[0].words}' is about {tooFew[0].subjects.size} objects"
   let apply (c : Concept) : TermElabM Expr := do
     let subjectGroups ←
-      if c.subjects.size == subjects.size || c.subjects.isEmpty then pure #[subjects]
+      if c.subjects.size == subjects.size || c.subjects.isEmpty || c.wordClass == .operation then pure #[subjects]
       else if c.subjects.size == 1 then pure (subjects.map (#[·]))
       else throwError "'{c.words}' is about {c.subjects.size} objects"
     let ps ← subjectGroups.mapM fun s => withFillers slots.toList (applyConcept c s)
@@ -294,6 +319,18 @@ private def isCalled (noun : Syntax) (type : Expr) : TermElabM Bool := do
   unless ← isCalled stx[0] written do throwErrorAt stx[1] "{written} is not the type of '{wordsOf stx[0]}'"
   return written
 
+/-- `(g ∘ f)(a)` applies a function, and `(k + 1)(k + 2)` is a product. -/
+@[term_elab Distill.English.juxtaposed] def elabJuxtaposed : Term.TermElab := fun stx type? => do
+  let (first, others) := ((⟨stx[1]⟩ : Term), stx[4].getSepArgs.map fun a => (⟨a⟩ : Term))
+  let e : Expr ← withoutModifyingState do
+    let e ← Term.elabTerm first none
+    Term.synthesizeSyntheticMVars (postpone := .yes)
+    whnf (← instantiateMVars (← inferType e))
+  if e.getAppFn.isMVar then Term.tryPostpone
+  if e.isForall then Term.elabTerm (← `(($first) $others*)) type?
+  else if let #[other] := others then Term.elabTerm (← `(($first) * ($other))) type?
+  else throwErrorAt first "this is not a function"
+
 /-- Whether an error is a way for Lean to ask for another try, and not a mistake. -/
 private def isRequest (e : Exception) : Bool :=
   e matches .internal .. || (isAutoBoundImplicitLocalException? e).isSome
@@ -326,6 +363,20 @@ private def isRequest (e : Exception) : Bool :=
 @[term_elab Distill.English.ifNewTerm] def elabIfNewTerm : Term.TermElab := fun stx type? => do
   let isNew ← stx[0].getArgs.allM fun x => return !(← getLCtx).usesUserName x.getId
   Term.elabTerm (if isNew then stx[1] else stx[2]) type?
+
+@[term_elab Distill.English.ofKindTerm] def elabOfKindTerm : Term.TermElab := fun stx type? => do
+  let type ← Term.elabType stx[1]
+  for x in stx.getArgs.extract 2 stx.getNumArgs do discard <| Term.elabTermEnsuringType x type
+  Term.elabTerm stx[0] type?
+
+@[term_elab Distill.English.previousTerm] def elabPreviousTerm : Term.TermElab := fun stx _ => do
+  let count := (stx[0][0].getAtomVal.toNat?).getD 1
+  let mut facts : Array Expr := #[]
+  for d in (← getLCtx).decls.toArray.reverse.filterMap id do
+    if facts.size == count then break
+    if !d.isImplementationDetail then if ← isProp d.type then facts := facts.push d.type
+  if facts.size < count then throwErrorAt stx[0] "there are not {count} facts before this"
+  return joinWith false facts.reverse
 
 @[term_elab Distill.English.failedTerm] def elabFailedTerm : Term.TermElab := fun stx _ =>
   throwErrorAt stx[0] stx[0][0].getAtomVal
@@ -368,12 +419,29 @@ private partial def untypedObject? (e : Expr) : Option Name :=
     unless first?.any isRequest do throwErrorAt p[0] p[0][0].getAtomVal
   throw (first?.getD (.error stx "This sentence has no meaning in Lean"))
 
+/-- Put a variable for each type in `e` that nothing says. The names in `e` are still free. -/
+private def forAnyType (e : Expr) : TermElabM Expr := do
+  let xs := ((← read).autoBoundImplicitContext.map (·.boundVariables.toArray)).getD #[]
+  let mut unknown ← getMVars e
+  for x in xs do unknown := unknown ++ (← getMVars (← inferType x))
+  for m in unknown do
+    if ← m.isAssigned then continue
+    let type ← whnf (← instantiateMVars (← m.getType))
+    unless type.isSort do continue
+    match ← ambientType? type with
+    | some α => m.assign α
+    -- Lean starts again with a type of this name.
+    | none => throwAutoBoundImplicitLocal `α
+  instantiateMVars e
+
 /-- Elaborate `P`, and bind the names in it that are not known. Only what looks like a variable is one:
 a longer word is a mistake, and Lean says so. -/
 private partial def elabGeneral (body : Syntax) : TermElabM Expr := do
   withOptions (fun o => relaxedAutoImplicit.set (autoImplicit.set o true) false) <|
     Term.withoutErrToSorry <| Term.withAutoBoundImplicit do
-      let e ← Term.withSynthesize (Term.elabType body)
+      let e ← instantiateMVars (← Term.withSynthesize (Term.elabType body))
+      -- "If A ⊆ C, then A ∪ B ⊆ C" does not say what these are sets of, so it is about sets of anything.
+      let e ← forAnyType e
       let xs := ((← read).autoBoundImplicitContext.map (·.boundVariables.toArray)).getD #[]
       let e ← mkForallFVars xs (← instantiateMVars e) (usedOnly := true)
       return e.updateForallBinderInfos (xs.toList.map fun _ => some .default)
@@ -393,9 +461,15 @@ structure Described where
   structure? : Option Syntax
   /-- What is said of the objects, one after another. -/
   conditions : Array Term
+  /-- How many of these come from the words themselves, and not from "such that P" after them. -/
+  own : Nat := conditions.size
   /-- Some words are a type that leaves open what it is made of, such as "set". -/
   isOpenType : Bool
   deriving Inhabited
+
+/-- "P for some x ∈ A with Q" says `x ∈ A`, `P` and `Q`, in this order. -/
+def Described.saying (d : Described) (facts : Array Term) : Described := { d with
+  conditions := d.conditions.extract 0 d.own ++ facts ++ d.conditions.extract d.own d.conditions.size }
 
 private def term (stx : Syntax) : Term := ⟨stx⟩
 
@@ -471,15 +545,28 @@ private def isRanked (p : Syntax) : Bool := p.isOfKind choiceKind && p[0].getKin
 /-- A node of the grammar, and not a term that was made from one. -/
 def isGrammarNode (p : Syntax) : Bool :=
   [dpProp, dpTerm, dpAnd, dpOr, dpImplies, dpWhenever, dpIff, dpIf, dpForEvery, dpExists, dpNot,
-    dpUnless, dpNeither, dpSame, dpSays, dpSaysOf, dpFor].any p.isOfKind
+    dpUnless, dpNeither, dpSame, dpSays, dpSaysOf, dpFor, dpObjects, dpPrevious].any p.isOfKind
 
-/-- "n is an integer" and "A and B are sets with A ⊆ B", which say what kind of objects these are. Returns
+/-- "n is an integer", "x, y ∈ ℤ" and "A and B are sets with A ⊆ B", which say what kind of objects these are. Returns
 their names and the noun phrase. -/
 def saysWhatKind? (p : Syntax) : Option (Array Ident × Syntax) := do
+  if p.isOfKind dpObjects then return ((namesInRelation p[0]).map (⟨·⟩), p[0])
   guard <| p.isOfKind dpSays && p[1].isOfKind dvNoun && !hasWord p[1][0] ["not"]
   let objects := listItems p[0]
   guard <| objects.all (·.isIdent) && p[1][1][1].getNumArgs > 0 && !p[1][1][1][0].isOfKind dcUnknown
   return (objects.map (⟨·⟩), p[1][1])
+
+/-- `saysWhatKind?`, also for "n ∈ ℤ". In "n ∈ A" for a set `A`, that is a fact like others. -/
+def saysWhatKindHere? (p : Syntax) : TermElabM (Option (Array Ident × Syntax)) := do
+  let formula := if p.isOfKind dpTerm then p[0] else p
+  if let `($x:ident ∈ $_) := formula then
+    if (← typeOfMember? formula).isNone then return none
+    return some (#[x], mkNode dnpDescribed #[mkNullNode, mkNullNode, mkNullNode, mkNullNode #[formula], mkNullNode, mkNullNode])
+  return saysWhatKind? p
+
+/-- `P`, where the sentence also says that these objects have this type. -/
+private def ofKind (P type : Term) (objects : Array Term) : Term :=
+  term (mkNode ``ofKindTerm (#[P.raw, type.raw] ++ objects.map (·.raw)))
 
 /-- Mark `body`, which is what `p` means, if `p` does not say the type of every object. -/
 private def untyped (p : Syntax) (body : Term) : Term :=
@@ -523,7 +610,16 @@ partial def describe (stx : Syntax) (names? : Option (Array Ident) := none) : Te
       else match ← attempt (Term.elabType (mkNode ``conceptType #[noun])) with
         | .ok _ => pure true
         -- A name that nothing introduced can only be a type, which Lean then adds: "element of α".
-        | .error e => pure (isAutoBoundImplicitLocalException? e).isSome
+        | .error e =>
+          -- In "A is a subset of B" both are the same kind of thing, so `B` is a set as well.
+          let ofOneKind ← concepts.anyM fun c => do
+            if c.sense == .type then return false
+            lambdaTelescope c.value fun xs _ => do
+              let types ← xs.filterMapM fun x => do
+                let d ← x.fvarId!.getDecl
+                return if d.binderInfo.isExplicit then some d.type else none
+              return types.size == 2 && types[0]! == types[1]!
+          pure ((isAutoBoundImplicitLocalException? e).isSome && !ofOneKind)
     if isType then
       type? := some (term (mkNode ``conceptType (#[noun] ++ (type?.map (·.raw)).toArray)))
       isOpenType := concepts.any (·.isOpen)
@@ -539,12 +635,13 @@ partial def describe (stx : Syntax) (names? : Option (Array Ident) := none) : Te
     else conditions := conditions ++ names.map (says a #[·])
   if let some r := relation? then if !isTyped then
     if let some t ← typeOfMember? r then type? := type? <|> some t else conditions := conditions ++ related
+  let own := conditions.size
   if stx[5].getNumArgs > 0 then
     let isPredicate := [dvAdjectives, dvNoun, dvHas, dvVerb, dvSatisfies].any stx[5][1].isOfKind
     conditions := conditions.push <| ←
       -- A name that is new in "such that a n < ε whenever n ≥ N" is any number.
       if isPredicate then said stx[5][1] (names.map (⟨·.raw⟩)) else propToTerm stx[5][1] true
-  return { names, type?, structure?, conditions, isOpenType }
+  return { names, type?, structure?, conditions, own, isOpenType }
 
 /-- The meaning of a node of the grammar. With `general`, names that are not known in "if P, then Q"
 stand for any object. -/
@@ -552,7 +649,7 @@ partial def propToTerm (p : Syntax) (general : Bool) : TermElabM Term := withRef
   let args := p.getArgs
   let sub (i : Nat) (general := general) : TermElabM Term := propToTerm p[i] general
   let implication (a b : Nat) : TermElabM Term := do
-    if let some (names, phrase) := saysWhatKind? p[a] then
+    if let some (names, phrase) ← saysWhatKindHere? p[a] then
       -- "If n is an integer, then …" is about every integer, unless `n` is known already.
       let every ← forEvery (← describe phrase (some names)) (← sub b)
       let known ← try `($(← sub a false) → $(← sub b false)) catch _ => sub b false
@@ -569,12 +666,27 @@ partial def propToTerm (p : Syntax) (general : Bool) : TermElabM Term := withRef
         let message := Syntax.atom (e.getRef.getHeadInfo) (← e.toMessageData.toString)
         return r.setArg 0 (mkNode ``failedTerm #[mkNode dpFailed #[message]])))
   | ``dpProblem => return term p
-  | ``dpTerm => return formula p[0]
+  | ``dpTerm => meaning p[0]
+  | ``dpObjects =>
+    let d ← describe p[0]
+    let P ← liftMacroM (conjunction d.conditions)
+    return d.type?.elim P fun type => ofKind P type (d.names.map (⟨·.raw⟩))
+  | ``dpPrevious =>
+    let words := p[0].getArgs.toList.map (·.getAtomVal)
+    let count := [("two", 2), ("three", 3), ("four", 4), ("five", 5)].findSome? fun (w, n) => if words.contains w then some n else none
+    return term (mkNode ``previousTerm #[mkNullNode #[mkAtomFrom p[0] (toString (count.getD 1))]])
   | ``dpSame => propToTerm p[1] general
   | ``dpAnd | ``dpOr =>
     let items ← (listItems p).mapM fun item =>
       -- "x ∈ A and B": say that `B` is not a statement.
-      if item.isOfKind dpTerm then return term (mkNode ``formulaTerm #[item[0]]) else propToTerm item general
+      if item.isOfKind dpTerm then meaning item[0] (hasWords := true) else propToTerm item general
+    -- "x = 2 * a and a ∈ ℤ" says one thing about `x`, and what `a` is.
+    let isKind (t : Term) := t.raw.isOfKind ``ofKindTerm && t.raw[0].isIdent && t.raw[0].getId.eraseMacroScopes == `True
+    let (kinds, facts) := if p.isOfKind dpAnd then items.partition isKind else (#[], items)
+    let items := if facts.isEmpty then items else facts
+    if !kinds.isEmpty && !facts.isEmpty then
+      let P ← liftMacroM (conjunction items)
+      return kinds.foldl (init := P) fun P kind => term (kind.raw.setArg 0 P)
     let join (a b : Term) := if p.getKind == ``dpAnd then `($a ∧ $b) else `($a ∨ $b)
     items.pop.foldrM (init := items.back!) join
   | ``dpIf => implication 1 3
@@ -598,7 +710,7 @@ partial def propToTerm (p : Syntax) (general : Bool) : TermElabM Term := withRef
   | ``dpFor =>
     let isSome := p[1].getArgs.back?.any (·.getAtomVal == "some")
     quantified p[2] (some (← sub 0)) fun d body? => do
-      if isSome then thereIs { d with conditions := d.conditions ++ body?.toArray }
+      if isSome then thereIs (d.saying body?.toArray)
       else forEvery d (← body?.getDM `(True))
   | ``dpSays =>
     let subjects ← (listItems p[0]).mapM subject
@@ -613,6 +725,12 @@ partial def propToTerm (p : Syntax) (general : Bool) : TermElabM Term := withRef
     | "some" => thereIs { d with conditions := d.conditions.push body }
     | _ => forEvery d body
   | kind => throwErrorAt p "this is not a proposition ({kind})"
+
+/-- What a formula means as a proposition. "n ∈ ℤ" only says what kind of object `n` is. -/
+partial def meaning (stx : Syntax) (hasWords := false) : TermElabM Term := do
+  if let `($x ∈ $_) := stx then
+    if let some type ← typeOfMember? stx then return ofKind (← `(True)) type #[x]
+  return if hasWords then term (mkNode ``formulaTerm #[stx]) else formula stx
 
 /-- `make` for each noun phrase in a list, around `body?`. -/
 partial def quantified (phrases : Syntax) (body? : Option Term)
@@ -640,7 +758,7 @@ partial def subject (stx : Syntax) : TermElabM Term := do
 partial def said (predicate : Syntax) (subjects : Array Term) : TermElabM Term := do
   let isNegated := hasWord predicate[0] ["not"]
   -- "A and B are not empty" says it of each. "are not both" and "are not equal" are about all of them.
-  if isNegated && subjects.size > 1 && !hasWord predicate[0] ["both"] then
+  if isNegated && subjects.size > 1 && !hasWord predicate[0] ["both", "all", "each"] then
     let env ← getEnv
     let isAbout (s : Syntax) := [dcAdjective, dcNoun, dcVerb].any s.isOfKind && isAboutAll env s subjects.size
     if (predicate[1].find? isAbout).isNone then
@@ -730,6 +848,9 @@ def mainPhrase (phrase : Syntax) : Syntax :=
   let phrase := if phrase.isOfKind `Distill.English.dnpDescription then phrase[0] else phrase
   if phrase.isOfKind choiceKind then phrase[0][0] else phrase
 
+/-- Whether this is a noun phrase, and not a proposition. -/
+def isDescription (phrase : Syntax) : Bool := (mainPhrase phrase).isOfKind dnpDescribed
+
 /-- The objects of a phrase that only names one, as in `Let x.`, `Let x : T.` and `Let x ∈ A.` -/
 def plainIntro? (phrase : Syntax) : Option (Intro Syntax) := do
   let phrase := mainPhrase phrase
@@ -757,17 +878,18 @@ def introducedByName (names : Array Ident) (phrase : Syntax) : TermElabM Describ
   return d
 
 /-- The likeliest reading of a proposition, for what does not depend on types. -/
-def mainReading (p : Syntax) : Syntax :=
+def mainReading (p : Syntax) : Syntax := Id.run do
+  if isRanked p then return p[0][0]
   let p := unwrapChoice p
   let p := if p.isOfKind ``dpProposition then p[0] else p
   let p := if p.isOfKind dpProp then p[0] else p
-  if p.isOfKind choiceKind then p[0][0] else p
+  return if p.isOfKind choiceKind then p[0][0] else p
 
 /-- Translate a proposition in English to a Lean term. With `autoGeneralize` (in proof steps), names
 that are not known in "if P, then Q" stand for any object. -/
 def distillPropToTerm (p : Syntax) (autoGeneralize : Bool := true) : TermElabM Term := do
   let p := if p.isOfKind ``dpProposition then p[0] else p
-  if !(isRanked p || isGrammarNode p) then return formula p
+  if !(isRanked p || isGrammarNode p) then return ← meaning p
   return untyped p (← nameObjects (← propToTerm p autoGeneralize))
 
 /-- Elaborate a proposition in the current tactic context. -/
@@ -777,6 +899,7 @@ def elabDistillProp (stx : Syntax) : TacticM Expr := withMainContext do
   instantiateMVars prop
 
 private def readings? (p : Syntax) : Option Syntax :=
+  let p := if p.isOfKind ``dpProposition then p[0] else p
   if isRanked p then some p else if p.isOfKind dpProp && isRanked p[0] then some p[0] else none
 
 /-- A proposition that can be read in several ways. -/
@@ -820,7 +943,7 @@ def anyOf (facts : Array Syntax) : Syntax :=
 /-- The facts that are listed: "P, Q, and R" are three. -/
 partial def extractFactList (stx : Syntax) : Array Syntax :=
   let s := if isRanked stx then stx else unwrapChoice stx
-  if s.isOfKind ``dflFacts then
+  if s.isOfKind ``dflFacts || s.isOfKind ``dflAssumptions then
     extractFactList s[0] ++ s[1].getArgs.flatMap fun more => extractFactList more[1]
   else if s.isOfKind ``dpProposition then extractFactList s[0]
   else if s.isOfKind dpProp then

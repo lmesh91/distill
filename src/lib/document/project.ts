@@ -6,7 +6,9 @@ import {
 	getParentAndIndex,
 	getStepAtPath,
 	isBlankStep,
+	isOpenAt,
 	leadingWhitespace,
+	lineOfDetail,
 	makeBlockId,
 	sameStepPath,
 	walkAuthoredSteps,
@@ -219,6 +221,34 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 										: []
 								: (leanSection?.opener ?? st.leanLines ?? st.rawLines);
 
+				const emitGen = (nodes: StepNode[], depth: number, base = st.indent) => {
+					const detailIndent = `${base}${'  '.repeat(depth)}`;
+					for (const det of nodes) {
+						if (det.origin !== 'generated') continue;
+						const text =
+							det.kind === 'explanation_unavailable' && det.leanLines?.[0]
+								? `Lean evidence: ${det.leanLines[0]}`
+								: (det.englishLines?.[0] ?? '');
+						pushLine(`${detailIndent}${text}`, {
+							kind: 'detail',
+							blockId: b.id,
+							blockIdx: bi,
+							lineOffset: 0,
+							stepPath: path,
+							stepId: st.id,
+							detailId: det.id,
+							detailDepth: depth,
+							detailKind: det.kind,
+							hybridLine: stSpan.start
+						});
+						if (det.expanded && det.children.length > 0) emitGen(det.children, depth + 1, base);
+					}
+				};
+				const details =
+					view === 'english' ? st.children.filter((d) => isOpenAt(st, lineOfDetail(st, d))) : [];
+				const isShownAt = (d: StepNode, line: number, isLast: boolean) =>
+					isLast ? lineOfDetail(st, d) >= line : lineOfDetail(st, d) === line;
+
 				stepLines.forEach((l, li) => {
 					const hLine = Math.min(stSpan.start + li, Math.max(stSpan.start, stSpan.ownEnd - 1));
 					pushLine(view === 'english' ? sanitizeEnglishText(l) : l, {
@@ -230,7 +260,18 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 						stepId: st.id,
 						hybridLine: hLine
 					});
+					// A detail comes below the sentence that it explains.
+					const isLast = li === stepLines.length - 1;
+					const isSentence = st.language !== 'english' || isLast;
+					const line = st.language === 'english' ? 0 : li;
+					if (isSentence)
+						emitGen(
+							details.filter((d) => isShownAt(d, line, isLast)),
+							1,
+							leadingWhitespace(stepLines[line])
+						);
 				});
+				if (stepLines.length === 0) emitGen(details, 1);
 
 				if (leanSection?.bullet)
 					bullet = {
@@ -246,33 +287,6 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 							hybridLine: stSpan.start
 						}
 					};
-
-				if (view === 'english' && st.expanded) {
-					const emitGen = (nodes: StepNode[], depth: number) => {
-						const detailIndent = `${st.indent}${'  '.repeat(depth)}`;
-						for (const det of nodes) {
-							if (det.origin !== 'generated') continue;
-							const text =
-								det.kind === 'explanation_unavailable' && det.leanLines?.[0]
-									? `Lean evidence: ${det.leanLines[0]}`
-									: (det.englishLines?.[0] ?? '');
-							pushLine(`${detailIndent}${text}`, {
-								kind: 'detail',
-								blockId: b.id,
-								blockIdx: bi,
-								lineOffset: 0,
-								stepPath: path,
-								stepId: st.id,
-								detailId: det.id,
-								detailDepth: depth,
-								detailKind: det.kind,
-								hybridLine: stSpan.start
-							});
-							if (det.expanded && det.children.length > 0) emitGen(det.children, depth + 1);
-						}
-					};
-					emitGen(st.children, 1);
-				}
 
 				for (let ci = 0; ci < st.children.length; ci++) {
 					if (st.children[ci].origin === 'authored') emitStep(st.children[ci], [...path, ci]);
@@ -316,9 +330,15 @@ function updateStepInDoc(
 	return next;
 }
 
-export const toggleStepExpanded = (doc: BlockDocument, stepId: string): BlockDocument =>
+/** Fold or unfold the details of one line of a step. */
+export const toggleStepExpanded = (doc: BlockDocument, stepId: string, line = 0): BlockDocument =>
 	updateStepInDoc(doc, stepId, (st) => {
-		st.expanded = !st.expanded;
+		const lines = new Set([line]);
+		for (const c of st.children) if (c.origin === 'generated') lines.add(lineOfDetail(st, c));
+		const open = [...lines].filter((l) => isOpenAt(st, l) !== (l === line));
+		st.expanded = open.length > 0;
+		st.openLines = open.length === lines.size ? undefined : open;
+		st.isToggled = true;
 	});
 
 export const toggleDetailExpanded = (
@@ -328,7 +348,9 @@ export const toggleDetailExpanded = (
 ): BlockDocument =>
 	updateStepInDoc(doc, stepId, (st) => {
 		const det = findStepNode(st.children, detailId);
-		if (det) det.expanded = !det.expanded;
+		if (!det) return;
+		det.expanded = !det.expanded;
+		det.isToggled = true;
 	});
 
 export const setStepExpansionDetails = (
@@ -419,7 +441,8 @@ export function applyBlockOp(doc: BlockDocument, op: BlockOp): BlockDocument {
 							headerLanguage: op.language,
 							rawHeaderLines: [...op.rawHeaderLines],
 							englishHeaderLines: null,
-							leanHeaderLines: null
+							leanHeaderLines: null,
+							members: undefined
 						}
 					: b
 			);
@@ -715,6 +738,49 @@ function changedRange(
 	return [start, end];
 }
 
+/**
+ * The change without the details that are unfolded between the lines of a changed step, so that the
+ * lines of the step follow each other. They are in the view only.
+ */
+function withoutDetailsBetween(
+	proj: ProjectedView,
+	change: ViewChange
+): { proj: ProjectedView; change: ViewChange } | null {
+	const edited = change.fullText.split('\n');
+	const added = edited.length - proj.lines.length;
+	const [from, to] = changedRange(proj.lines, edited, 0, proj.lines.length);
+	const changed = proj.owners.slice(from, Math.max(to, from + 1));
+	const isInTwo = (stepId?: string) => {
+		const kinds = proj.owners.filter((o) => o.stepId === stepId).map((o) => o.kind);
+		const detail = kinds.indexOf('detail');
+		return detail >= 0 && kinds.lastIndexOf('step') > detail;
+	};
+	if (changed.some((o) => o.kind !== 'step') || !changed.some((o) => isInTwo(o.stepId)))
+		return null;
+	const kept = (i: number) => proj.owners[i]?.kind !== 'detail';
+	const lines = proj.lines.filter((_, i) => kept(i));
+	const newLines = edited.filter(
+		(_, i) => (i >= from && i < to + added) || kept(i < from ? i : i - added)
+	);
+	const before = proj.owners.slice(0, from).filter((o) => o.kind === 'detail').length;
+	return {
+		proj: {
+			...proj,
+			lines,
+			text: lines.join('\n'),
+			owners: proj.owners.filter((_, i) => kept(i)),
+			viewToHybridLine: proj.viewToHybridLine.filter((_, i) => kept(i))
+		},
+		change: {
+			fromLine: from - before,
+			toLineExclusive: to - before,
+			replacementLines: edited.slice(from, to + added),
+			fullText: newLines.join('\n'),
+			oldLineCount: lines.length
+		}
+	};
+}
+
 /** Map a CodeMirror `ViewChange` directly through `prevProj.owners` into a single typed `BlockOp`. */
 export function mapViewChangeToOp(
 	doc: BlockDocument,
@@ -724,6 +790,8 @@ export function mapViewChangeToOp(
 ): BlockOp | null {
 	if (change.fullText === shownProj.text) return null;
 	if (change.fullText.trim().length === 0) return { op: 'replace_unstructured', rawLines: [''] };
+	const apart = withoutDetailsBetween(shownProj, change);
+	if (apart) return mapViewChangeToOp(doc, view, apart.proj, apart.change);
 	const { prevProj, newLines } = withoutBullets(shownProj, change.fullText.split('\n'), change);
 
 	const isStale =

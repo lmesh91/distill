@@ -14,6 +14,10 @@ Any entry MUST include a written justification. -/
 def allowedMutableRefs : Array (Name × String) := #[
   (``Distill.Core.RenderCache.formulas,
     "A field, not a global: each inspection creates its own cache and drops it when it is done."),
+  (``Distill.Core.RenderCache.phrases,
+    "A field, not a global: each inspection creates its own cache and drops it when it is done."),
+  (``Distill.Core.RenderCache.notations,
+    "A field, not a global: each inspection creates its own cache and drops it when it is done."),
   (``Distill.Core.RenderCache.constants,
     "A field, not a global: each inspection creates its own cache and drops it when it is done.")
 ]
