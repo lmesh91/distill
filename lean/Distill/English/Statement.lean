@@ -109,6 +109,17 @@ private def objectBinder (d : Described) (x : Ident) :
     | some type => `(bracketedBinder| ($x : $type))
     | none => `(bracketedBinder| {$x : _})
 
+/-- "element of G" is about a type or a set, and only the objects before it say which. -/
+private def needsObjects (env : Environment) (p : Syntax) : Bool :=
+  (p.find? fun s => s.isOfKind dcNoun &&
+    (let senses := (conceptsOf env s).map (·.sense); senses.contains .type && senses.any (· != .type))).isSome
+
+/-- `stmtPropToTerm` after what `binders` introduce. -/
+private def propAfter (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder)) (p : Syntax) :
+    CommandElabM (TSyntax `term) := do
+  if !needsObjects (← getEnv) p then return ← stmtPropToTerm p
+  runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders binders fun _ => distillPropToTerm p
+
 /-- Turn the lines of a statement ("Let …", "Suppose that …", "Then …") into binders and a
 conclusion, if there is one. -/
 private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Bool := false) :
@@ -175,7 +186,7 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
       let facts ← if !listed.any hasReadings then pure listed else
         runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders known fun _ => chooseFacts listed
       for item in facts do
-        let itemTerm ← stmtPropToTerm item
+        let itemTerm ← propAfter known item
         let hNm := freshHypName (deriveHypBaseFromSyntax itemTerm.raw) usedNames
         usedNames := usedNames.push hNm
         let hId := mkIdent hNm
@@ -185,7 +196,7 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
         throwErrorAt line "a statement has one conclusion. Join two with 'and', or start the first \
           with 'Suppose that' if it is an assumption"
       let claim := if line.isOfKind ``dsThen then line[1] else line[0]
-      conclusion? := some (← stmtPropToTerm claim)
+      conclusion? := some (← propAfter binders claim)
     else
       throwErrorAt line "unsupported statement line in `distill` declaration"
   return (binders, conclusion?)

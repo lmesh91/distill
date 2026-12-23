@@ -615,6 +615,9 @@ private def tryDirectMatch (factExprs : Array Expr) (reason : ResolvedReason) (g
       if ← isDefEq ty target then g.assign fe; return true
       if (← whnf ty).isConstOf ``False then
         g.assign (← mkAppOptM ``False.elim #[some target, some fe]); return true
+    -- The part `f x = f x` of a fact with a witness holds without a reason.
+    if let some (_, a, b) := target.eq? then
+      if ← withReducible (isDefEq a b) then g.assign (← mkEqRefl a); return true
     if factExprs.size >= 2 then
       for i in [:factExprs.size] do
         for j in [:factExprs.size] do

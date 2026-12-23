@@ -104,6 +104,54 @@ example (n : Nat) (h : n < 3) (k : 3 < n) : False := by
 example (n : Nat) (h : n < 3) (k : 3 < n) : False := by
   Since n < 3 and 3 < n, we have a contradiction by arithmetic.
 
+/-! ## Elements of a type -/
+
+class Grp (G : Type u) extends Mul G where
+  one : G
+  mul_one : ∀ a : G, a * one = a
+
+distill noun Grp "group"
+attribute [distill_name mul one] Grp.mul_one
+
+distill theorem grp one
+  Let G be a group.
+  Let a be an element of G.
+  Then a * Grp.one = a.
+proof
+  Then a * Grp.one = a by mul one.
+
+distill theorem grp three
+  Let G be a group.
+  Let a, b ∈ G.
+  If a = b, then b = a.
+proof
+  Suppose that a = b.
+  Then b = a.
+
+distill theorem grp four
+  Let G be a group. For every element a of G, a * Grp.one = a.
+proof
+  Let a be an element of G.
+  Then a * Grp.one = a by mul one.
+
+/-! ## Values that show that something exists -/
+
+@[distill_name image] def Img {α β : Type} (f : α → β) (A : Set α) : Set β := { y | ∃ x, x ∈ A ∧ f x = y }
+
+example (α β : Type) (f : α → β) (B : Set α) (x : α) (h : x ∈ B) : f x ∈ Img f B := by
+  Since x ∈ B, f x ∈ Img f B by the definition of image.
+
+example : ∃ n : Nat, n = 2 ∧ n * n = 4 := by
+  Take n = 2.
+  Then n * n = 4 by computation.
+
+example (P : Nat → Prop) (h : P 2) : ∃ n : Nat, n = 2 ∧ P n := by
+  Take n = 2.
+  Then P n.
+
+example : ∃ n : Nat, n = 2 ∧ 0 < n := by
+  We claim that n = 2 works.
+
 /-! ## Names -/
 
 distill theorem same'
