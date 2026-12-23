@@ -224,7 +224,7 @@ def calcChain (declName : Name) (steps : Array (Expr × Expr)) :
     let proofs := if isOpaqueProof (← getEnv) proof then #[] else #[proof]
     links := links.push (← link declName claim claim.appArg! proofs)
   let some start := start? | return none
-  return some <| .calculate (← Formula.of start) links
+  return some <| .calculate (← Formula.of start) (withoutInternals (← getEnv) links)
 
 /-- The calculation in a proof of `claim` by rewriting. -/
 def calculation (declName : Name) (claim proof : Expr) :

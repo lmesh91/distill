@@ -32,7 +32,7 @@ explain (opened) in
 theorem square_of_sum {x y : ℝ} : (x + y) ^ 2 = x ^ 2 + 2 * x * y + y ^ 2 := by ring
 
 /-- info: Since 0 ≤ x and 0 < y, 0 ≤ x * y + y ^ 2 by positivity.
-  By Right.add_pos_of_nonneg_of_pos, mul_nonneg, and pow_pos, since 0 ≤ x and 0 < y, 0 ≤ x * y + y ^ 2. -/
+  By mul_nonneg and pow_pos, since 0 ≤ x and 0 < y, 0 ≤ x * y + y ^ 2. -/
 #guard_msgs (info, drop warning) in
 explain (opened) in
 theorem sum_nonneg {x y : ℝ} (h : 0 ≤ x) (k : 0 < y) : 0 ≤ x * y + y ^ 2 := by positivity

@@ -130,13 +130,6 @@ private def hasNotation (e : Expr) : MetaM Bool := do
   let stx ← PrettyPrinter.delab e
   return !(stx.raw.isIdent || [``Parser.Term.app, ``Parser.Term.proj, ``Parser.Term.explicit].any stx.raw.isOfKind)
 
-/-- Whether the words are about a certain kind of `P`, such as "b is an upper bound of A" for
-`b ∈ upperBounds A`. Then they say more than the notation of `P` does. -/
-private def SaidConcept.isSpecific (c : SaidConcept) : MetaM Bool :=
-  lambdaTelescope c.concept.value fun _ body => do
-    let info := (← getFunInfoNArgs body.getAppFn body.getAppNumArgs).paramInfo
-    return (body.getAppArgs.zip info).any fun (a, p) => p.isExplicit && a.isApp && !a.isAppOf ``OfNat.ofNat
-
 /-- What a sentence is about. It does not start with a bare `x ↦ x²`, but with "the function x ↦ x²". -/
 def sayAbout (e : Expr) : MetaM Phrase := do
   let said ← formulaPhrase e
@@ -148,8 +141,8 @@ def sayAbout (e : Expr) : MetaM Phrase := do
 /-- "n is even", "A and B are disjoint", "a divides b", or that it is not so. -/
 private def sayConcept? (e : Expr) (isNegated : Bool) : MetaM (Option Phrase) := do
   if !(← conceptKeyKnown e) then return none
-  let some said ← conceptOf? e [.property, .ofType] | return none
-  if (← hasNotation e) && !(← said.isSpecific) then return none
+  let isWritten ← hasNotation e
+  let some said ← conceptOf? e [.property, .ofType] (fun c => c.isSpecific || !isWritten) | return none
   let subjects ← said.subjects.toList.mapM sayAbout
   let isPlural := subjects.length > 1
   let is := (if isPlural then " are " else " is ") ++ (if isNegated then "not " else "")
@@ -165,14 +158,24 @@ where
   conceptKeyKnown (e : Expr) : MetaM Bool :=
     return (getConcepts (← getEnv)).byHead.contains (headKey e)
 
+/-- Whether an adjective is known for what `e` says, which is quick to see. -/
+def hasAdjective (env : Environment) (e : Expr) : Bool :=
+  let concepts := getConcepts env
+  (concepts.byHead.getD (headKey e) #[]).any fun id => (concepts.byId.get? id).any (·.wordClass == .adjective)
+
 /-- What `e` says of its only subject with an adjective: "f" and "injective". -/
 def saidOfOne? (e : Expr) : MetaM (Option (Phrase × Phrase)) := do
   let e := e.consumeMData
-  if !(getConcepts (← getEnv)).byHead.contains (headKey e) then return none
-  let some said ← conceptOf? e [.property, .ofType] | return none
-  if (← hasNotation e) && !(← said.isSpecific) then return none
+  if !hasAdjective (← getEnv) e then return none
+  let isAdjective (c : Concept) := c.wordClass == .adjective && c.subjects.size == 1
+  let concepts := getConcepts (← getEnv)
+  let found := (concepts.byHead.getD (headKey e) #[]).filterMap concepts.byId.get? |>.filter isAdjective
+  if found.isEmpty then return none
+  let isWritten ← hasNotation e
+  if isWritten && !found.any (·.isSpecific) then return none
+  let some said ← conceptOf? e [.property, .ofType] (fun c => c.isSpecific || !isWritten) | return none
   let #[subject] := said.subjects | return none
-  if said.concept.wordClass != .adjective then return none
+  if !isAdjective said.concept then return none
   return some (← sayAbout subject, said.one)
 
 /-- Several facts, each with what it says of one subject. Those that share the adjective or the subject
@@ -436,7 +439,7 @@ where
     let (more, claim) ← premises q
     return (parts ``And p ++ more, claim)
   /-- "P x for every x, and Q y for every y": here the commas show what every object is about. -/
-  universals? (needsTypes : Bool) (ps : List Expr) : MetaM (Option Phrase) := do
+  universals? (ps : List Expr) : MetaM (Option Phrase) := do
     let isClear (p : Expr) : MetaM Bool := do
       if (← shapeOf? p).isNone then return true
       forallTelescope p fun xs claim => do
@@ -449,6 +452,15 @@ where
     if !(← ps.allM isClear) then return none
     let said ← ps.mapM fun p => sayProp p (objectsLast := true)
     return some (said.tail.foldl (init := said.head!) fun (out p : Phrase) => out ++ ", and " ++ p)
+  /-- Words for a part of "if …, then …" that is put together itself, where the commas say where it ends. -/
+  inside? (needsTypes : Bool) (e : Expr) : MetaM (Option Phrase) := do
+    match ← shapeOf? e, e.consumeMData with
+    | some .and, _ => if ← (parts ``And e).dropLast.allM isSimple then return none else universals? (parts ``And e)
+    | some .or, _ => if ← (parts ``Or e).dropLast.allM isSimple then return none else return some (← go needsTypes e)
+    | some .implies, .forallE _ p q _ =>
+      if q.hasLooseBVars || p.isAppOf ``Not || q.isAppOf ``Not || q.isConstOf ``False || !(← isSimple p) || !(← isSimple q) then return none
+      return some ((← simple p) ++ " implies " ++ (← simple q))
+    | _, _ => return none
   go (needsTypes : Bool) (e : Expr) (scope : Scope := .nothing)
       (vars : List SaidObject := []) : MetaM Phrase := do
     let e := e.consumeMData
@@ -469,17 +481,15 @@ where
       -- "if there exists x such that P, then Q": the comma ends the first part.
       let goesOn := (← shapeOf? p) matches some .exists_ | some .forEvery | some .not
       let said? ← if isFlat || goesOn then pure none else
-        match ← shapeOf? p with
-        | some .and => universals? needsTypes (parts ``And p)
-        | some .or => pure (some (← go needsTypes p))
-        | _ => pure none
+        if (← shapeOf? p) == some .or then some <$> go needsTypes p else inside? needsTypes p
+      let q? ← if (← shapeOf? q) == some .implies then pure none else inside? needsTypes q
       let goesOn := goesOn || said?.isSome
       let p ← if let some said := said? then pure ((← formula p).shownAs said)
         else if isFlat then go needsTypes p else if goesOn then go needsTypes p (.if_ scope.objects) else formula p
       -- "if P, then if Q, then R" is easier to follow with commas.
-      let isNested := goesOn || (← shapeOf? q) == some .implies || q.isForall
+      let isNested := goesOn || q?.isSome || (← shapeOf? q) == some .implies || q.isForall
       let said := say (if isNested then "if {p}, then {q}" else "if {p} then {q}")
-        [("p", p), ("q", ← go needsTypes q (.if_ scope.objects))]
+        [("p", p), ("q", ← if let some said := q? then (·.shownAs said) <$> formula q else go needsTypes q (.if_ scope.objects))]
       if q.isForall then
         let (ps, claim) ← premises e
         -- "If P, then if Q then R" asks for Q too late.
@@ -517,7 +527,7 @@ where
       unless ← ps.dropLast.allM isSimple do
         let said ← formula e
         if shape == .and && vars.isEmpty && !(scope matches .if_ _) then
-          if let some all ← universals? needsTypes ps then return said.shownAs all
+          if let some all ← universals? ps then return said.shownAs all
         let isClear ← ps.allM fun p => return (← shapeOf? p) matches none | some .exists_
         if shape != .or || !isClear || scope matches .if_ _ then return forEvery said
         -- "either … or" says where the first part starts, and the comma where it ends.

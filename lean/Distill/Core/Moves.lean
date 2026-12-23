@@ -386,7 +386,9 @@ where go : Move Formula Reason → MetaM Phrase
     -- "Because P and Q, we have that P" tells the reader nothing.
     if !closes && facts.size == 1 && reason.isNone && claims.all (fun c => facts[0]!.conjuncts.contains c.expr) then return {}
     -- Two ways to write the same, such as `¬ 0 ≤ x` and `x < 0`, or the same with a cast.
-    if ← facts.anyM fun f => return joinedLatex (← f.asClaim).text == joinedLatex slots[0]!.2.text then return {}
+    let about (f : Formula) := (collectFVars {} f.expr).fvarIds.qsort (·.name.quickLt ·.name)
+    let mayBeSame (f : Formula) := claims.size == 1 && about f == about claims[0]!
+    if ← (facts.filter mayBeSame).anyM fun f => return joinedLatex (← f.asClaim).text == joinedLatex slots[0]!.2.text then return {}
     let said := Core.say (match facts.isEmpty, similarly with
       | true, true => "Similarly, we have that {claims}{by}."
       | true, false => "We have that {claims}{by}."

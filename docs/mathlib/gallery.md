@@ -2297,7 +2297,7 @@ Let $P$ and $Q$ be propositions. Then $P \Rightarrow Q \iff \neg P \lor Q$.
 *Proof.*
 
 - We show both directions.
-- First, we show that if $P \Rightarrow Q$ then $P$ is false or $Q$.
+- First, we show that if $P$ implies $Q$, then $P$ is false or $Q$.
   - Suppose that if $P$ then $Q$.
   - We consider two cases.
   - In the case where $P$:
@@ -2331,7 +2331,7 @@ Let $P$ and $Q$ be predicates on $α$. Then there exists $x$ such that $P(x)$ or
 *Proof.*
 
 - We show both directions.
-- First, we show that if there exists $x$ such that $P(x)$ or $Q(x)$, then $(\exists x, P(x)) \lor (\exists x, Q(x))$.
+- First, we show that if there exists $x$ such that $P(x)$ or $Q(x)$, then either there exists $x$ such that $P(x)$, or there exists $x$ such that $Q(x)$.
   - Suppose that there exists $x$ such that $P(x)$ or $Q(x)$.
   - We consider two cases.
   - In the case where $P(x)$ for some $x$:
@@ -2368,7 +2368,7 @@ Let $P$ and $Q$ be predicates on $α$. Then for every $x$, $P(x)$ and $Q(x)$, if
 *Proof.*
 
 - We show both directions.
-- First, we show that if for every $x$, $P(x)$ and $Q(x)$, then $(\forall x, P(x)) \land (\forall x, Q(x))$.
+- First, we show that if for every $x$, $P(x)$ and $Q(x)$, then $P(x)$ for every $x$, and $Q(x)$ for every $x$.
   - Suppose that for every $x$, $P(x)$ and $Q(x)$.
   - We show that $P(x)$ for every $x$, and $Q(x)$ for every $x$.
     - Because for every $x$, $P(x)$ and $Q(x)$, we have that for every $x$, $P(x)$.
@@ -3398,7 +3398,6 @@ Let $R$ be a commutative ring. Let $a$ and $b$ be elements of $R$. Then $(a - b)
 *Proof.*
 
 - By algebra, $(a - b) (a + b) = a^{2} - b^{2}$.
-  - We have $(a - b) (a + b)$ $=$ $a^{2} \cdot 1 - b^{2} \, \mathrm{rawCast}(1) + 0$ $=$ $a^{2} - b^{2}$.
 
 ### ideal_with_one
 

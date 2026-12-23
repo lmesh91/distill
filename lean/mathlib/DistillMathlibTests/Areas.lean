@@ -8,13 +8,13 @@ open Distill.English
   Let α be a partially ordered set.
   Let A and B be sets.
   Let b be an element of α.
-  Suppose that A ⊆ B and b ∈ upperBounds B.
-  Then b ∈ upperBounds A.
+  Suppose that A ⊆ B and b is an upper bound of B.
+  Then b is an upper bound of A.
 proof
   Let x ∈ A.
   We show that x ≤ b.
     Because A ⊆ B and x ∈ A, we have that x ∈ B by the definition of subset.
-    Since b ∈ upperBounds B and x ∈ B, x ≤ b by the definition of upper bound. -/
+    Since b is an upper bound of B and x ∈ B, x ≤ b by the definition of upper bound. -/
 #guard_msgs (info, drop warning) in
 explain in
 theorem ub_mono {α : Type*} [PartialOrder α] {A B : Set α} {b : α} (h : A ⊆ B)
@@ -53,10 +53,10 @@ theorem center_comm {G : Type*} [Group G] {z g : G} (hz : z ∈ Subgroup.center 
 /-- info: distill theorem lim sum
   Let a and b be functions from ℕ to ℝ.
   Let L and M be real numbers.
-  Suppose that Filter.Tendsto a Filter.atTop (nhds L) and Filter.Tendsto b Filter.atTop (nhds M).
-  Then Filter.Tendsto (fun n => a n + b n) Filter.atTop (nhds (L + M)).
+  Suppose that a converges to L and b converges to M.
+  Then fun n => a n + b n converges to L + M.
 proof
-  Since Filter.Tendsto a Filter.atTop (nhds L) and Filter.Tendsto b Filter.atTop (nhds M), Filter.Tendsto (fun n => a n + b n) Filter.atTop (nhds (L + M)) by sum rule for limits. -/
+  Since a converges to L and b converges to M, fun n => a n + b n converges to L + M by sum rule for limits. -/
 #guard_msgs (info, drop warning) in
 explain in
 theorem lim_sum {a b : ℕ → ℝ} {L M : ℝ} (h : Filter.Tendsto a Filter.atTop (nhds L))
@@ -67,10 +67,10 @@ theorem lim_sum {a b : ℕ → ℝ} {L M : ℝ} (h : Filter.Tendsto a Filter.atT
 /-- info: distill theorem deriv cont
   Let f be a function from ℝ to ℝ.
   Let x be a real number.
-  Suppose that DifferentiableAt ℝ f x.
+  Suppose that f is differentiable at x.
   Then f is continuous at x.
 proof
-  By DifferentiableAt.continuousAt, since DifferentiableAt ℝ f x, f is continuous at x. -/
+  By DifferentiableAt.continuousAt, since f is differentiable at x, f is continuous at x. -/
 #guard_msgs (info, drop warning) in
 explain in
 theorem deriv_cont {f : ℝ → ℝ} {x : ℝ} (h : DifferentiableAt ℝ f x) : ContinuousAt f x := by
