@@ -43,12 +43,18 @@ private def plainEliminators : List (Name × Positions) :=
   [(``Or.elim, ⟨2, #[3]⟩), (``Exists.elim, ⟨2, #[3]⟩), (``And.elim, ⟨2, #[4]⟩),
    (``dite, ⟨0, #[]⟩), (``Decidable.byCases, ⟨1, #[]⟩), (``Classical.byCases, ⟨1, #[]⟩)]
 
+private def hasBinder (name : Name) : Expr → Bool
+  | .forallE x _ b _ => x.eraseMacroScopes == name || hasBinder name b
+  | _ => false
+
 private def positions? (c : Name) : MetaM (Option Positions) := do
   let env ← getEnv
   if let some p := plainEliminators.lookup c then return some p
   if let some info ← getMatcherInfo? c then
     return some { motive := info.numParams, targets := (Array.range info.numDiscrs).map (info.getFirstDiscrPos + ·) }
-  unless isCasesOnRecursor env c || isRecCore env c || Term.elabAsElim.hasTag env c ||
+  -- For `cases n using e`, nothing marks `e`, but it has a `motive`, as every eliminator of Lean does.
+  let hasMotive := (env.find? c).any fun info => info.type.getForallBody.getAppFn.isBVar && hasBinder `motive info.type
+  unless hasMotive || isCasesOnRecursor env c || isRecCore env c || Term.elabAsElim.hasTag env c ||
       (← getCustomEliminators).map.toList.any (·.2 == c) do return none
   -- A substitution takes an equation apart, which has words of its own.
   if substitutions.contains c || c.getPrefix == ``Eq || c.getPrefix == ``HEq then return none

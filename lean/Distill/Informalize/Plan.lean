@@ -379,9 +379,11 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
   let ciBefore : ContextInfo := { step.ctx with mctx := step.mctxBefore }
   let ciAfter : ContextInfo := { step.ctx with mctx := step.mctxAfter }
   let env := step.ctx.env
-  -- `swap` and `rotate_left` only say which goal comes next.
-  if step.sourceMode != .english && step.goalsBefore.length == step.goalsAfter.length &&
-      step.goalsBefore != step.goalsAfter && step.goalsBefore.all step.goalsAfter.contains then return #[]
+  -- `swap` and `rotate_left` only say which goal comes next, and `skip` does nothing.
+  -- `show x ∈ A` can leave the goal, too, but it says something.
+  if step.sourceMode != .english && !step.hasSorry && step.goalsBefore.length == step.goalsAfter.length &&
+      (step.goalsBefore != step.goalsAfter || !step.hasTermInfo) &&
+      step.goalsBefore.all step.goalsAfter.contains then return #[]
   let goalBefore? := step.goalsBefore.head?.bind fun g => step.mctxBefore.findDecl? g
   let target? := step.goalsBefore.head?.bind (goalFormula? step.mctxBefore)
   let goalAfter? := step.goalsAfter.head?.bind fun g => step.mctxAfter.findDecl? g

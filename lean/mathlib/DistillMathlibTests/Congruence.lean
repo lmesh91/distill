@@ -131,3 +131,41 @@ theorem one_case_left {α : Type*} [LinearOrder α] (a b c : α) (h : a ⊓ b = 
   refine (min_choice a b).elim (fun e => ?_) (fun e => e.le.trans k)
   rw [e]
   exact h e
+
+-- `skip` does nothing, and nothing marks `Nat.bitCasesOn` as an eliminator.
+/-- info: distill theorem bits
+  Let n be a natural number.
+  Then n % 2 = n.bodd.toNat.
+proof
+  Let b and m be such that n = Nat.bit b m.
+  We consider two cases for b.
+  In the case where b = false:
+    By simplification, Nat.bit false m % 2 = (Nat.bit false m).bodd.toNat.
+  In the case where b = true:
+    By simplification, Nat.bit true m % 2 = (Nat.bit true m).bodd.toNat. -/
+#guard_msgs (info, drop warning) in
+explain (one_way) in
+theorem bits (n : ℕ) : n % 2 = n.bodd.toNat := by
+  skip
+  cases n using Nat.bitCasesOn with
+  | bit b m => cases b <;> simp
+
+-- The induction hypothesis is used by a method.
+/-- info: distill theorem by equations
+  For every n, n.bodd = (1 &&& n != 0).
+proof
+  Let n be a natural number.
+  We proceed by induction on n.
+  Base case:
+    By definition, Nat.bodd 0 = (1 &&& 0 != 0).
+  Base case:
+    By definition, Nat.bodd 1 = (1 &&& 1 != 0).
+  Inductive step:
+    Suppose that the claim holds for n'.
+    Since n'.bodd = (1 &&& n' != 0), (n' + 2).bodd = (1 &&& n' + 2 != 0) by simplification. -/
+#guard_msgs (info, drop warning) in
+explain (one_way) in
+theorem by_equations : ∀ n, Nat.bodd n = (1 &&& n != 0)
+  | 0 => rfl
+  | 1 => rfl
+  | n + 2 => by simpa using by_equations n

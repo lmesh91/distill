@@ -89,16 +89,17 @@ private partial def partsOfProof? (proof : Expr) : MetaM (Option (Array (Expr ×
     if !(← fields.allM isProof) then return none
     return some (← fields.mapM fun p => return ((← instantiateMVars (← inferType p)).headBeta, p))
 
-/-- "By T, it suffices to show that P" after "by S, it suffices to show Q" is one step by S and T. -/
+/-- "By T, it suffices to show that P" after "by S, it suffices to show Q" is one step by S and T, if
+that is not too much for one. -/
 private def joinReduce (goal : Formula) (facts : Array Formula) (reason : Reason) (rest : Array PlannedStep) :
-    Option (Array (Move Formula Reason) × Array PlannedStep) :=
+    Array (Move Formula Reason) × Array PlannedStep :=
   match (rest[0]?.map (·.action) : Option PlannedAction) with
   | some (.move (.reduce goal' reason' facts')) =>
     let new := reason'.theorems.filter fun c => !reason.theorems.any (·.declName == c.declName)
     let theorems := reason.theorems ++ new
-    if theorems.size > maxTheorems then none
-    else some (#[.reduce goal' { reason' with theorems } (facts ++ facts'.filter fun f => !facts.any f.same)], rest.extract 1)
-  | _ => some (#[.reduce goal reason facts], rest)
+    if theorems.size > maxTheorems then (#[.reduce goal reason facts], rest)
+    else (#[.reduce goal' { reason' with theorems } (facts ++ facts'.filter fun f => !facts.any f.same)], rest.extract 1)
+  | _ => (#[.reduce goal reason facts], rest)
 
 private partial def planHole (input : HoleInput) (goal proof : Expr) : MetaM (Option HolePlan) := do
   let proof := proof.consumeMData
@@ -194,15 +195,11 @@ private partial def planHole (input : HoleInput) (goal proof : Expr) : MetaM (Op
   let mut left := #[]
   let mut open_ := #[]
   let mut outer := proof
-  let mut shown := #[]
-  for a in proof.getAppArgs do
+  let mut known := #[]
+  let (fn, args) := (proof.getAppFn, proof.getAppArgs)
+  for a in args, isFound in ← saysNothing fn args, isFilled in ← filledByTactic fn args do
     if !input.isOpen a then
-      -- A part with a long proof is shown first, and then it is a fact.
-      if !isRewriting proof && (← isProof a) && isUnsupportedTerm (← getEnv) a then
-        let claim := (← instantiateMVars (← inferType a)).headBeta
-        shown := shown ++ (← showKnown input claim a)
-        let stands ← mkFreshExprMVar claim
-        outer := outer.replace fun e => if e == a then some stands else none
+      if !isFound && !isFilled && !isRewriting proof && !a.consumeMData.isFVar && (← isProof a) then known := known.push a
       continue
     if !(← isProof a) then return none
     let claim := (← instantiateMVars (← inferType a)).headBeta
@@ -210,9 +207,17 @@ private partial def planHole (input : HoleInput) (goal proof : Expr) : MetaM (Op
     open_ := open_.push claim
     let stands ← mkFreshExprMVar claim
     outer := outer.replace fun e => if e == a then some stands else none
-  if left.isEmpty || isUnsupportedTerm (← getEnv) outer then return none
-  let (cited, reason) ← analyzeProofTerm input.declName (← getLCtx) goal outer
-  if reason.theorems.size > maxTheorems then return none
+  if left.isEmpty then return none
+  -- A part with a long proof is shown first, and then it is a fact. So are all, if there is too much in them.
+  let env ← getEnv
+  let (long, short) := known.partition (isUnsupportedTerm env ·)
+  let mut shown := #[]
+  for a in long do (shown, outer) ← showFirst a shown outer
+  if isUnsupportedTerm env outer then return none
+  let mut (cited, reason) ← analyzeProofTerm input.declName (← getLCtx) goal outer
+  if reason.theorems.size > maxTheorems then
+    for a in short do (shown, outer) ← showFirst a shown outer
+    (cited, reason) ← analyzeProofTerm input.declName (← getLCtx) goal outer
   let facts := cited.filter (!open_.contains ·)
   let facts ← facts.mapM (Formula.of ·)
   if let #[(claim, a)] := left then
@@ -222,11 +227,16 @@ private partial def planHole (input : HoleInput) (goal proof : Expr) : MetaM (Op
       | _ => (claim, a)
     let claim := (← claimOfHole? input a).getD claim
     let some rest ← planHole input claim a | return none
-    let some (start, more) := joinReduce (← sayClaim input claim a) facts reason rest.steps | return none
+    let (start, more) := joinReduce (← sayClaim input claim a) facts reason rest.steps
     return some { rest with steps := shown ++ start.map input.move ++ more }
   let some all ← splitInto left (if reason.isNone then .enough else .parts) reason | return none
   return some { all with steps := shown ++ all.steps }
 where
+  /-- Show the part `a` after what is `shown` already, and put something that stands for it in `outer`. -/
+  showFirst (a : Expr) (shown : Array PlannedStep) (outer : Expr) : MetaM (Array PlannedStep × Expr) := do
+    let claim := (← instantiateMVars (← inferType a)).headBeta
+    let stands ← mkFreshExprMVar claim
+    return (shown ++ (← showKnown input claim a), outer.replace fun e => if e == a then some stands else none)
   /-- `have h : P := value; body`, with the variable for `h` loose in the body. -/
   named? : Expr → Option (Expr × Expr × Expr)
     | .letE _ type value body _ | .app (.lam _ type body _) value => some (type, value, body)
