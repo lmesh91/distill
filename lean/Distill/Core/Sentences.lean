@@ -138,7 +138,7 @@ private def SaidConcept.isSpecific (c : SaidConcept) : MetaM Bool :=
     return (body.getAppArgs.zip info).any fun (a, p) => p.isExplicit && a.isApp && !a.isAppOf ``OfNat.ofNat
 
 /-- What a sentence is about. It does not start with a bare `x ↦ x²`, but with "the function x ↦ x²". -/
-private def sayAbout (e : Expr) : MetaM Phrase := do
+def sayAbout (e : Expr) : MetaM Phrase := do
   let said ← formulaPhrase e
   let .lam _ type _ _ := e.consumeMData | return said
   let isRelation ← lambdaTelescope e fun _ body => isProp body

@@ -171,6 +171,45 @@ where
       let some old := before.find? d.fvarId | return (← isClass? d.type).isSome
       return (← instantiateMVars old.type) == (← instantiateMVars d.type)
 
+/-- What `rw … at *`, `simp at h` or `push_neg at h` left: the facts that say something else now, and
+the goal if it changed. `none` if the step did anything else. -/
+private def planRestated (declName : Name) (step : ExtractedStep) :
+    IO (Option (Array (Move Formula Reason))) := do
+  let [goal] := step.newGoals | return none
+  let some proof := step.assignedExpr? | return none
+  let some before := step.goalsBefore.head?.bind step.mctxBefore.findDecl? | return none
+  let some after := step.mctxAfter.findDecl? goal | return none
+  ({ step.ctx with mctx := step.mctxAfter }).runMetaM before.lctx do
+    let formula (e : Expr) : MetaM Formula := withLCtx after.lctx after.localInstances <| Formula.of e
+    let mut (was, is) : Array Formula × Array Formula := (#[], #[])
+    for d in newlyIntroducedDeclsPlan before.lctx after.lctx do
+      let some old := before.lctx.findFromUserName? d.userName | return none
+      if after.lctx.contains old.fvarId || !(← isProp old.type) then return none
+      let (oldType, type) := (← instantiateMVars old.type, ← instantiateMVars d.type)
+      if oldType != type then (was, is) := (was.push (← Formula.of oldType), is.push (← formula type))
+    let (old, new) := (← instantiateMVars before.type, ← instantiateMVars after.type)
+    if is.isEmpty then return none
+    let theorems : Array Citation ← (← supportOf (← instantiateMVars proof)).filterMapM fun (used : Expr) => do
+      if used.getAppFn.constName?.any rewritingLemmas.contains then return none
+      let some citation ← cite? declName used new | return none
+      return if isTidying new (← instantiateMVars (← inferType used)) then none else some citation
+    let theorems := theorems.foldl (init := #[]) fun (out : Array Citation) (c : Citation) =>
+      if out.any (·.declName == c.declName) then out else out.push c
+    -- More theorems than a reader can follow are left to the details.
+    let reason : Reason := if theorems.size ≤ 3 then { theorems } else {}
+    let facts : Move Formula Reason := .claim is was reason .plain (closes := false)
+    if old == new then return some #[facts]
+    return some #[facts, .reduce (← formula new) {}]
+
+/-- `let x := a` and `set x := a with h` give a name to something. -/
+private def defines? (introduced : Array LocalDecl) : MetaM (Option (Move Formula Reason)) := do
+  let some x := introduced[0]? | return none
+  let some value := x.value? | return none
+  if (← isProp x.type) || x.type.isSort then return none
+  let equation ← mkEq x.toExpr value
+  if !(← (introduced.extract 1).allM fun h => withReducible (isDefEq h.type equation)) then return none
+  return some <| .obtain #[← Formula.of x.toExpr] #[← Formula.of equation] #[] {}
+
 /-- `∀ a b, P a b` with the names that the proof gives them. -/
 private def namedAs : List Name → Expr → Expr
   | x :: xs, .forallE _ d b bi => .forallE x d (namedAs xs b) bi
@@ -249,7 +288,14 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
     return #[mkStep (.branch target?) (children := ← planKids)]
   if step.hasSorry && step.children.isEmpty then
     return #[mkStep (.move .omit)]
+  -- Several moves of one tactic. Only the first has its source.
+  let asSteps (moves : Array (Move Formula Reason)) (branches : Array Branch := #[]) : Array PlannedStep :=
+    moves.mapIdx fun i m =>
+      let planned := mkStep (.move m) (branches := if i + 1 == moves.size then branches else #[])
+        (generatedChildren := if i == 0 then step.generatedChildren else #[])
+      if i == 0 then planned else { planned with source := .written "" }
   let mkOpaque := do
+    if let some moves ← planRestated declName step then return asSteps moves
     let mut branches : Array Branch := #[]
     if step.goalsAfter.length ≥ step.goalsBefore.length then
       let numNew := max 1 (step.goalsAfter.length - (step.goalsBefore.length - 1))
@@ -278,12 +324,6 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
   if step.goalsBefore == [termGoal] then
     if let some goal := goalBefore? then
       if !(← ciBefore.runMetaM lctxBefore (isProp goal.type)) then return #[]
-  -- Several moves of one tactic. Only the first has its source.
-  let asSteps (moves : Array (Move Formula Reason)) (branches : Array Branch := #[]) : Array PlannedStep :=
-    moves.mapIdx fun i m =>
-      let planned := mkStep (.move m) (branches := if i + 1 == moves.size then branches else #[])
-        (generatedChildren := if i == 0 then step.generatedChildren else #[])
-      if i == 0 then planned else { planned with source := .written "" }
   -- A library can say more about its own tactics.
   let word := (raw.takeWhile fun c => c.isAlphanum || c == '_' || c == '\'').toString
   if !(distillStepRenderAttr.getValues env (Name.mkSimple word)).isEmpty then return ← mkOpaque
@@ -440,6 +480,9 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
     return #[mkStep (.move (.split parts .parts reason))]
   -- Single-goal transition (`intro` / `have` / `apply`)
   let introduced := newlyIntroducedDeclsPlan lctxBefore lctxAfter
+  let replaced := introduced.filter fun d =>
+    (lctxBefore.findFromUserName? d.userName).any fun old => !lctxAfter.contains old.fvarId
+  if replaced.size > 1 then return ← mkOpaque
   if !introduced.isEmpty then
     let isPureIntro :=
       match step.assignedExpr? with
@@ -488,6 +531,7 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
           return #[{ intro with action := .move (.introduce items.pop) },
             { mkStep (.move (.suppose contrary)) (generatedChildren := #[]) with source := .written "" }]
       return #[intro]
+    if let some defined ← ciAfter.runMetaM lctxAfter (defines? introduced) then return #[mkStep (.move defined)]
     -- `ext x` says first what is to be shown for all `x`, since the goal did not say it.
     if let (some ext, some goal) := (leanExt?, goalAfter?) then
       let (forAll, items) ← ciAfter.runMetaM lctxAfter do

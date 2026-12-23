@@ -473,6 +473,12 @@ where go : Move Formula Reason → MetaM Phrase
       let article := if "aefhilmnorsxAEFHILMNORSX".contains (name.front) then "an" else "a"
       return said.shownAs (Core.say s!"Fix such {article} \{objects}." slots)
     if sources.isEmpty && r.before.source.isEmpty then
+      if let (#[x], #[fact]) := (objects, facts) then
+        if let some (_, a, value) := fact.expr.consumeMData.eq? then if a == x.expr then
+          let said := Core.say "Let {objects} be such that {facts}." slots
+          if !value.consumeMData.isLambda then return said.shownAs (Core.say "Let {facts}." slots)
+          let slots := [("x", ← x.phrase), ("value", ← fact.printing (sayAbout value))]
+          return said.shownAs (Core.say "Let {x} be {value}." slots)
       return Core.say (if isMember then s!"Choose \{objects}{such}." else s!"Let \{objects} be{such}.") slots
     let since := if sources.isEmpty then "" else "Since {sources}, "
     let sentence := Core.say s!"\{by}{since}we can choose \{objects}{such}." slots
@@ -503,7 +509,10 @@ where go : Move Formula Reason → MetaM Phrase
     return Core.say "We prove the contrapositive: {goal}." [("goal", ← goal.asClaim)]
   | .induct none => return "We proceed by induction."
   | .induct (some object) => do
-    return Core.say "We proceed by induction on {object}." [("object", ← object.phrase)]
+    let said (object : Phrase) := Core.say "We proceed by induction on {object}." [("object", object)]
+    -- An induction on `4 ≤ n` is one on `n`.
+    let some x ← object.comparedVariable? | return said (← object.phrase)
+    return (said (← object.phrase)).shownAs (said x)
   | .inductionCase isStep closes => return match isStep, closes with
     | false, false => "Base case:"
     | true, false => "Inductive step:"

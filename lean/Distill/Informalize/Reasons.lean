@@ -379,8 +379,10 @@ def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (claim val : 
     return definition?.isNone && !(← readsTheSame (← inferType val) claim)
   return (cited, { theorems, definition?, method? })
 
-/-- Whether a proof needs no step of its own: a fact, or a theorem that is used without any. -/
+/-- Whether a proof needs no step of its own: a fact, or a theorem that is used without any. Neither
+does a comparison of numbers, such as `0 < 1`, that a tactic checked. -/
 def isTrivialProofArg (e : Expr) : MetaM Bool := do
+  if !e.hasFVar && e.consumeMData.getAppFn.constName?.any (isTacticInternal (← getEnv)) then return true
   if (methodOfProof? (← getEnv) e).isSome then return false
   let e := e.consumeMData
   if e.isFVar || e.isConst || (← isRecursiveCall e) then return true

@@ -11,7 +11,11 @@ take as routine.
 
 proof_method (cite_only) "linear arithmetic" := linarith | linarith [facts]
 proof_method (cite_only) "nonlinear arithmetic" := nlinarith | nlinarith [facts]
-proof_method (cite_only) "positivity" := positivity
+-- `gcongr` and others call it for their side conditions, so the lemmas that it starts with count too.
+proof_method (cite_only) (explains := Mathlib.Meta.Positivity.abs_pos_of_ne_zero
+    Mathlib.Meta.Positivity.pos_of_isNat Mathlib.Meta.Positivity.nonneg_of_isNat
+    Mathlib.Meta.Positivity.pos_of_isNNRat Mathlib.Meta.Positivity.nonneg_of_isNNRat)
+  "positivity" := positivity
 proof_method (cite_only) (explains := Mathlib.Tactic.RingNF.ringNF) "algebra" := ring
 proof_method (cite_only) "clearing denominators" := field_simp
 proof_method (cite_only) "numerical computation" := norm_num | norm_num [facts] | norm_num at facts

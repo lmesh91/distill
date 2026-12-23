@@ -84,6 +84,12 @@ def Formula.asClaim (f : Formula) : MetaM Phrase := { f with inWords := true }.p
 /-- The noun for the kind of object that this is: "natural number". -/
 def Formula.kind? (f : Formula) : MetaM (Option SaidConcept) := f.printing do objectNoun? (← inferType f.expr)
 
+/-- The variable that a comparison such as `4 ≤ n` bounds. -/
+def Formula.comparedVariable? (f : Formula) : MetaM (Option Phrase) := f.printing do
+  let e := f.expr.consumeMData
+  if !e.isAppOfArity ``LE.le 4 && !e.isAppOfArity ``LT.lt 4 then return none
+  if e.appArg!.isFVar then return some (← formulaPhrase e.appArg!) else return none
+
 /-- How the formula reads as Distill source. Empty if Lean cannot print it. -/
 def Formula.print (f : Formula) : MetaM String := return (← f.phrase).source
 

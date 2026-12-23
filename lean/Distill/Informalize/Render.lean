@@ -140,7 +140,8 @@ partial def sayIntroductions (fvars : Array Expr) (inaccessible : Array FVarId) 
   for d in ← part.mapM (·.fvarId!.getDecl) do
     if structures.any (·.2.1 == d.fvarId) then continue
     let isWithin := inOthers.any (·.fvarId == d.fvarId) && structures.any fun (g, x, _) => x != d.fvarId && d.type.containsFVar g
-    let isForLean := d.binderInfo.isInstImplicit && d.type.getAppFn.constName?.any (isObvious env)
+    -- What only Lean needs to know is in the source, and the reader does not see it.
+    let isForLean := isWithin || d.binderInfo.isInstImplicit && d.type.getAppFn.constName?.any (isObvious env)
     let isType := d.type.isSort && !d.type.isProp
     -- Lean works out a type from the objects of that type. If there are none, say it.
     if isType && !structures.any (·.1 == d.fvarId) then
@@ -155,9 +156,9 @@ partial def sayIntroductions (fvars : Array Expr) (inaccessible : Array FVarId) 
       | none => pure (shown, fun (xs : Array Phrase) =>
           let sentence := say "Let {xs} : {type}." [("xs", listPhrases xs.toList), ("type", shown)]
           -- An assumption that Lean finds by itself has a name only for Lean.
-          if isWithin || isForLean then { sentence with text := #[] }
-          else if isUnnamed then { sentence with text := (say "Suppose that {type}." [("type", shown)]).text }
+          if isUnnamed then { sentence with text := (say "Suppose that {type}." [("type", shown)]).text }
           else sentence)
+    let sentence := fun xs => if isForLean then { sentence xs with text := #[] } else sentence xs
     let name := toString d.userName.eraseMacroScopes
     let known? := (groups.findIdx? fun g => g.1.source == key.source && !isUnnamed).filter fun i =>
       !inOrder || i + 1 == groups.size
