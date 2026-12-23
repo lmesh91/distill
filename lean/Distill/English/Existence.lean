@@ -79,9 +79,28 @@ private structure Existence where
 /-- Read the objects and facts of a move. Without objects, the only fact is a phrase with both. -/
 private def Existence.of (objects facts : Array Syntax) : TacticM Existence := withMainContext do
   if let (#[], #[phrase]) := (objects, facts) then
+    if !isDescription phrase then return ← named phrase
     let d ← introduced #[] phrase
     return { objects := d.names, type? := d.type?, facts := d.conditions }
   return { objects := objects.map (⟨·⟩), facts := ← facts.mapM (distillPropToTerm ·) }
+where
+  /-- The names that nothing has. A reader does not see the names of facts, so those can be used again. -/
+  newNames (claim : Syntax) : TacticM (Array Name) := do
+    let isFact (x : Name) : TacticM Bool := do
+      let some d := (← getLCtx).findFromUserName? x | return false
+      isProp d.type
+    let mut names ← unknownNames claim
+    for x in claim.topDown do
+      if x.isIdent && !names.contains x.getId then if ← isFact x.getId then names := names.push x.getId
+    return names
+  /-- "n = 2 * k for some integer k" and "a = 2 * k and b = 2 * m" name what is new in them. -/
+  named (claim : Syntax) : TacticM Existence := do
+    if let some (phrase, facts) := saidOfSome? claim then
+      let d := (← introduced #[] phrase).saying (← facts.mapM (distillPropToTerm ·))
+      return { objects := d.names, type? := d.type?, facts := d.conditions }
+    let names ← newNames claim
+    if names.isEmpty then throwErrorAt claim "this does not name anything new"
+    return { objects := names.map (mkIdent ·), facts := ← (extractFactList claim).mapM (distillPropToTerm ·) }
 
 private def Existence.names (e : Existence) : Array Name := e.objects.map (·.getId.eraseMacroScopes)
 
@@ -138,7 +157,7 @@ private def obtain : AskingElab := fun ref move prefixReason steps => do
   let (sources, reason, followUps) ← readReason sources said prefixReason
   -- "Choose an element x of A" also begins a proof about every element of `A`.
   let isUniversal ← withMainContext do return (← whnf (← getMainTarget)).isForall
-  if isUniversal && facts.size == 1 && sources.isEmpty && steps.isEmpty then
+  if isUniversal && facts.size == 1 && (!objects.isEmpty || isDescription facts[0]!) && sources.isEmpty && steps.isEmpty then
     let isKnown ← withMainContext do
       (← knownFacts).anyM fun d => return (← unpacking? d.type e.names e.facts).isSome
     if !isKnown then
@@ -205,6 +224,8 @@ private def claim (ref : Syntax) (facts : Array Syntax) (claim : Syntax) (said :
   claimOne ref facts claim said prefixReason
 where claimOne (ref : Syntax) (facts : Array Syntax) (claim : Syntax) (said : SaidReason)
     (prefixReason : ResolvedReason) : TacticM Unit := do
+  -- "Then m + 1 is an integer, so m + 1 ≤ m."
+  if !(← getGoals).isEmpty then if ← onlySaysType claim then return
   match ← existenceIn? claim with
   | some (e, type) => claimExistence ref e type facts said prefixReason #[]
   | none => claimWithReason facts claim said prefixReason
@@ -217,7 +238,7 @@ def elabClaim : ClauseElab := onMove fun ref move prefixReason => do
 /-- A claim without any words that lead to it: "x ∈ A by the definition of intersection". -/
 @[distill_clause dscBareClaim]
 def elabBareClaim : ClauseElab := fun c prefixReason =>
-  claim c #[] c[1] { given? := c[3][0]?, notes := c[4].getArgs } prefixReason
+  claim c (if c[5].getNumArgs == 0 then #[] else (c[5].getArgs.back?.elim #[] extractFactList)) c[1] { given? := c[3][0]?, notes := c[4].getArgs } prefixReason
 
 /-! ## Saying what exists -/
 
@@ -251,6 +272,11 @@ private def sameCase : AskingElab := fun ref move _ steps => do
 private def witness : AskingElab := fun ref move _ steps => do
   let .witness objects values works := move | throwUnsupportedSyntax
   for (x, v) in objects.zip values do takeValue x v
+  if ← openCounterexample then
+    if works || !steps.isEmpty then
+      let claim ← getMainTarget
+      { claim : Obligation }.closeGoal ref steps
+    return
   if !works && steps.isEmpty then dropKnownParts
   if works || !steps.isEmpty then
     let claim ← (← getMainGoal).getType

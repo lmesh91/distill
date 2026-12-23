@@ -63,7 +63,13 @@ private def induct : AskingElab := fun ref move _ steps => do
         if !known.contains d.fvarId && !d.isImplementationDetail && !(← isProp d.type) then
           objects := objects.push d.fvarId
       return (g, isStep, if isStep then objects else #[])
-    modifyGoalTracking fun gt => { gt with inductionGoals := goals ++ gt.inductionGoals }
+    let bases := alternatives.filterMap fun (pattern, isStep) => if isStep then none else some pattern
+    -- The name of the constructor is only enough in a pattern.
+    let type := (← whnf (← inferType e)).getAppFn.constName?.getD .anonymous
+    let bases := bases.map fun c => if type == ``Nat then "0" else if c.contains ' ' then c else s!"{type}.{c}"
+    modifyGoalTracking fun gt => { gt with
+      inductionGoals := goals ++ gt.inductionGoals
+      inductionObjects := gt.inductionObjects.push (object.getId.eraseMacroScopes, bases) }
   if !steps.isEmpty then runCases steps
 
 @[distill_clause Move.induct] def elabInduct := induct.clause

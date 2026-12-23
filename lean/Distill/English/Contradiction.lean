@@ -42,6 +42,21 @@ private def suppose : AskingElab := fun ref move _ steps => do
 @[distill_clause Move.suppose] def elabSuppose := suppose.clause
 @[distill_indented_section Move.suppose] def elabSupposeWithSteps := suppose.section
 
+/-- "Suppose not." assumes the opposite of the goal without saying what that is. -/
+scoped syntax (name := dcSupposeNot)
+  (&"Suppose " <|> &"suppose " <|> &"Assume " <|> &"assume ") (&"that ")?
+  (&"not" <|> &"otherwise" <|> (&"the " &"contrary")
+    <|> ((&"this " <|> &"it " <|> (&"the " (&"claim " <|> &"statement " <|> &"theorem " <|> &"result " <|> &"conclusion ")))
+      &"is " (&"false" <|> (&"not " (&"true" <|> (&"the " &"case")))))) : distill_clause
+
+@[distill_clause dcSupposeNot] def elabSupposeNot : ClauseElab := fun ref _ => do
+  let g ← getMainGoal
+  g.withContext do
+    let target ← instantiateMVars (← g.getType)
+    if (← whnfR target).isConstOf ``False then
+      throwErrorAt ref "the goal is a contradiction already, so say what is supposed"
+    replaceMainGoal [← supposeContrary g (← opposite target)]
+
 /-! ## Reaching a contradiction -/
 
 /-- What is known, and the parts of it when it says "P and Q", with proofs and the Lean for them. -/
