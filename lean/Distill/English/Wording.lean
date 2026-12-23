@@ -82,6 +82,13 @@ syntax (name := Slot.link) distill_link_word : distill_slot
 
 /-! ## The `wording` command -/
 
+/-- The words in all wordings, to recognize one that is misspelled. -/
+initialize wordingWordsExt : SimplePersistentEnvExtension String (Std.HashSet String) ←
+  registerSimplePersistentEnvExtension {
+    addEntryFn := (·.insert ·)
+    addImportedFn := fun words => words.foldl (·.insertMany ·) {}
+  }
+
 /-- The move that each wording makes, by the kind of its syntax. -/
 initialize wordingExt : SimpleScopedEnvExtension (SyntaxNodeKind × Name) (NameMap Name) ←
   registerSimpleScopedEnvExtension {
@@ -143,6 +150,8 @@ syntax (name := wordingCmd) (docComment)? ("scoped ")? "wording " (namedPrio)? i
   | .error e => throwErrorAt stx[5] "{e}\n{command}"
   | .ok command => withRef stx[5] (elabCommand command)
   let kind := (← getCurrNamespace) ++ Name.mkSimple name
+  let words := (stx[5].isStrLit?.getD "").split (!·.isAlpha) |>.toStringList
+  for word in words do if word.length > 2 then modifyEnv (wordingWordsExt.addEntry · word.toLower)
   if stx[1].isNone then wordingExt.add (kind, move) else liftCoreM (wordingExt.add (kind, move) .scoped)
 
 /-! ## Reading a sentence -/

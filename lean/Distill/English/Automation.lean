@@ -535,17 +535,45 @@ def inferUsedReason? (reason : ResolvedReason) (exprs : Array Expr) (claimType p
         if ← isDefUsedInProof dn pf claimType then return some (phrase, true)
   return none
 
+/-- The parts of `h : P ∧ Q` that `pf` uses, such as `h.2`, or `h` itself if it is used as a whole. -/
+private partial def usedPartsOf (pf h : Expr) : Array Expr := Id.run do
+  let isPart (e : Expr) : Bool := e.isAppOfArity ``And.left 3 || e.isAppOfArity ``And.right 3 || e.isProj
+  let rec root (e : Expr) : Expr := match e with
+    | .proj _ _ e => root e
+    | e => if isPart e then root e.appArg! else e
+  let mut parts := #[]
+  let mut rest := #[pf]
+  let mut seen : Std.HashSet Expr := {}
+  while !rest.isEmpty do
+    let e := rest.back!
+    rest := rest.pop
+    if seen.contains e || !e.hasFVar then continue
+    seen := seen.insert e
+    if e == h || isPart e && root e == h then parts := parts.push e; continue
+    rest := rest ++ match e with
+      | .app f a => #[f, a]
+      | .lam _ t b _ | .forallE _ t b _ => #[t, b]
+      | .letE _ t v b _ => #[t, v, b]
+      | .mdata _ e | .proj _ _ e => #[e]
+      | _ => #[]
+  return if parts.contains h then #[h] else parts
+
 /-- The hypotheses used in `pf`, by what they say. Each is given once. -/
 def usedFacts (pf : Expr) : MetaM (Array Formula) := do
+  let pf ← instantiateMVars pf
   let mut facts : Array Formula := #[]
   let mut said : Array String := #[]
-  for ld in usedDecls (← getLCtx) (← instantiateMVars pf) do
+  for ld in usedDecls (← getLCtx) pf do
     if !ld.isImplementationDetail && (← try isProp ld.type catch _ => pure false) then
-      let fact ← Formula.of ld.type
-      let source ← fact.print
-      if !source.isEmpty && !said.contains source then
-        said := said.push source
-        facts := facts.push fact
+      let types ← if ld.type.consumeMData.isAppOfArity ``And 2 then
+          (usedPartsOf pf ld.toExpr).mapM fun part => do instantiateMVars (← inferType part)
+        else pure #[ld.type]
+      for type in types do
+        let fact ← Formula.of type
+        let source ← fact.print
+        if !source.isEmpty && !said.contains source then
+          said := said.push source
+          facts := facts.push fact
   return facts
 
 /-- Record how `claim` follows from `facts` as a detail of the current step. `reason?` is a name, and
@@ -553,7 +581,7 @@ whether it is of a definition. If it does not make a sentence, a detail says les
 def recordDetail (kind : StepKind) (facts : Array Formula) (claim : Expr)
     (reason? : Option (String × Bool)) (derivation : String) (stateBefore : Tactic.SavedState)
     (needsReason := false) : TacticM Unit := do
-  let said ← (← Formula.of claim).phrase
+  let said ← (← Formula.of claim).asClaim
   if said.source.isEmpty then return
   let known ← sayFacts facts
   let sentence (by_ : String) : Phrase := Phrase.oneLine <|

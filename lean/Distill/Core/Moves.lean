@@ -335,10 +335,11 @@ where go : Move Formula Reason → MetaM Phrase
   | .witness objects values works => do
     let given ← (objects.zip values).toList.mapM fun (x, v) => do
       let (x, v) := (← x.phrase, ← v.phrase)
-      let equation := x ++ " = " ++ v
+      let latex? (p : Phrase) := match p.text with | #[.math _ latex?] => latex? | _ => none
+      let latex := do return s!"{← latex? x} = {← latex? v}"
+      let source := s!"{x.source} = {v.source}"
       -- "k = k" is about two things that have the same name.
-      return if x.source == v.source then { equation with text := x.text }
-        else { equation with text := x.text ++ #[.math "=" (some "=")] ++ v.text }
+      return { source, text := if x.source == v.source then x.text else #[.math source latex] }
     return Core.say (if !works then "Take {given}."
       else if given.length == 1 then "We claim that {given} works." else "We claim that {given} work.")
       [("given", listPhrases given)]
@@ -371,7 +372,7 @@ where go : Move Formula Reason → MetaM Phrase
     for link in links do
       let some symbol := ← link.claim.symbol? | return {}
       chain := chain ++ " " ++ relationPhrase symbol ++ " " ++ (← link.right.phrase)
-      let facts ← listFormulas link.facts Formula.asFact
+      let facts ← sayFacts link.facts
       let r ← link.reason.say
       let slots := [("facts", facts), ("by", r.names), ("definition", r.after)]
       if link.facts.any link.claim.same then

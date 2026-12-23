@@ -75,6 +75,11 @@ private def remarkWords : Std.HashSet String := .ofList [
 private def stepWords : Std.HashSet String := .ofList [
   "therefore", "thus", "hence", "so", "let", "take", "fix", "suppose", "assume", "we"]
 
+/-- Words that can come after the names of some objects: "for every x, y such that P". -/
+private def afterNames : Std.HashSet String := .ofList [
+  "and", "or", "such", "with", "in", "where", "if", "is", "are", "be", "satisfying", "satisfy", "so", "for", "there",
+  "with", "which", "that", "then", "implies", "whenever"]
+
 /-- Words that start a proposition, and so are not the name of a function in `every x`. -/
 private def openingWords : Std.HashSet String := .ofList [
   "there", "every", "each", "no", "neither", "either", "both", "some", "all", "any", "it", "not"]
@@ -387,7 +392,14 @@ where
     let and? ← words? afterComma ["and"]
     if comma?.isNone && and?.isNone then return found
     let separator := joined (comma?.toArray.map (·.stx) ++ and?.toArray.map (·.stx))
-    let some next ← name? (and?.elim afterComma (·.stop)) | return found
+    let start := and?.elim afterComma (·.stop)
+    let some next ← name? start | return found
+    -- "for every x, f a = b" and "for every x, we have that P": the list has ended before the comma.
+    if and?.isNone then
+      if stepWords.contains (← wordAt start) then return found
+      let after ← skipSpace next.stop
+      let word ← wordAt after
+      if !word.isEmpty && !afterNames.contains word || (← sign? after "(").isSome then return found
     let parts := (parts.push separator).push next.stx
     found := found.push { stx := mkNullNode parts, stop := next.stop }
     if and?.isSome then return found else go parts next.stop found
