@@ -190,11 +190,16 @@ private def isNone : Changes → Bool
   | .theorems names => names.isEmpty
   | .anything => false
 
-/-- Whether a command that mentions `mentions?` could see one of the changes. -/
-private def areVisibleTo (changes : Changes) (mentions? : Option NameSet) : Bool :=
-  match changes, mentions? with
+/-- Whether `c` could see one of the changes. Its identifiers count too, since a command like
+`attribute [simp] foo` passes a change of `foo` on without declaring anything. -/
+private def areVisibleTo (changes : Changes) (c : TranslatedCommand) : Bool :=
+  match changes, c.mentions? with
   | .anything, _ => true
-  | .theorems names, some mentions => names.any mentions.contains
+  | .theorems names, some mentions =>
+    let isNamed (s : Syntax) : Bool :=
+      let id := s.getId.eraseMacroScopes.replacePrefix `_root_ .anonymous
+      names.any id.isSuffixOf
+    !names.isEmpty && (names.any mentions.contains || (c.stx.find? fun s => s.isIdent && isNamed s).isSome)
   | .theorems names, .none => !names.isEmpty
 
 /-- What changes for the commands below when `new` takes the place of `old`. -/
@@ -277,7 +282,7 @@ def TranslatedDocument.update (base : TranslatedDocument) (commands : Array Chec
       rest := rest.drop gone.length
       unless gone.all (·.leavesNoTrace) do changes := .anything
       if let old :: below := rest then
-        if !changes.areVisibleTo old.mentions? && old.hadErrors == c.hasErrors &&
+        if !changes.areVisibleTo old && old.hadErrors == c.hasErrors &&
             -- What an error says can depend on names that the command does not end up using.
             (changes.isNone || !old.hadErrors) && sameNotations old && declaresTheSame old c then
           done := done.push { old with toCheckedCommand := c, isNew := false }

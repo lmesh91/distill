@@ -138,6 +138,14 @@ private def withDsimp (proof : String) : String :=
 #eval check "whether dsimp can use a theorem" (withDsimp "rfl")
   (withDsimp "by\n  exact Eq.trans rfl (Eq.refl (f n))") ["g_eq", "user", "_example"]
 
+/-- `last` does not mention `first`, but `simp` can use it there. -/
+private def withSimp (statement : String) : String :=
+  s!"theorem first (n : Nat) : {statement} := by\n  omega\nattribute [simp] first\n\
+    theorem last (n : Nat) : n = n := by\n  rfl"
+
+#eval check "a theorem that gets an attribute later" (withSimp "n + 1 = 1 + n")
+  (withSimp "n + 2 = 2 + n") ["first", "last"]
+
 /-! ## Edits that everything below can depend on -/
 
 private def everything := ["first", "middle", "last"]
