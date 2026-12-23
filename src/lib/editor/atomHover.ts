@@ -95,8 +95,10 @@ function atomSectionsAt(view: EditorView, pos: number, target: Element | null): 
 	const offset = pos - line.from;
 	const role = meta.lineRoles?.get(viewLine);
 	const named = target?.closest('[data-atom]');
-	if (named && role && 'said' in role && role.said) {
-		const atom = namedAtoms(role.said)[Number(named.getAttribute('data-atom'))];
+	const isIntro = Boolean(named?.closest('.cm-distill-said-intro'));
+	const said = role?.kind === 'callout_body' ? (isIntro ? role.intro : role.said) : undefined;
+	if (named && said) {
+		const atom = namedAtoms(said)[Number(named.getAttribute('data-atom'))];
 		return atom ? [atomSection(atom, line.from, line.to, meta.onResolveAtom, named)] : [];
 	}
 	const widget = target?.closest('.cm-distill-katex') ?? null;

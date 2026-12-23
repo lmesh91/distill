@@ -4,6 +4,7 @@ import { hoverCard, hoverProvider } from '../editor/hoverCard.ts';
 import { renderSegments } from '../richText/render.ts';
 import type { Segment } from '../richText/parse.ts';
 import type { Diagnostic } from './client';
+import { messageSegments } from './messages.ts';
 
 /** Something that the author can write instead, and what writes it. */
 export interface Fix {
@@ -146,14 +147,14 @@ function renderDiagnostic(item: ResolvedDiagnostic, view: EditorView): HTMLEleme
 	loc.className = 'cm-lean-diag-loc';
 	loc.textContent = `Line ${item.line + 1}, col ${item.character + 1}`;
 	header.append(badge, loc);
-	const msg = document.createElement('pre');
+	const msg = document.createElement('div');
 	msg.className = 'cm-lean-diag-msg';
-	msg.textContent = item.message;
+	msg.append(renderSegments(messageSegments(item.message)));
 	row.append(header, msg);
 	for (const find of view.state.facet(fixProvider))
 		void find(item.diagnostic).then((fixes) => {
 			if (!fixes.length || !row.isConnected) return;
-			msg.textContent = withoutFixes(item.message, fixes);
+			msg.replaceChildren(renderSegments(messageSegments(withoutFixes(item.message, fixes))));
 			const list = renderFixes(fixes);
 			row.append(list);
 			// The card was opened with the keyboard, and waits for the first button.

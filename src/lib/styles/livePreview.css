@@ -50,8 +50,8 @@
 }
 
 .english-editor .cm-editor .cm-distill-def-header {
-	background-color: color-mix(in srgb, #0d9488 10%, transparent);
-	border-left: 3px solid #0d9488;
+	background-color: color-mix(in srgb, var(--color-definition) 10%, transparent);
+	border-left: 3px solid var(--color-definition);
 	padding-left: 14px;
 	padding-top: 13px;
 	padding-bottom: 5px;
@@ -62,8 +62,8 @@
 }
 
 .english-editor .cm-editor .cm-distill-def-body {
-	background-color: color-mix(in srgb, #0d9488 4.5%, transparent);
-	border-left: 3px solid #0d9488;
+	background-color: color-mix(in srgb, var(--color-definition) 4.5%, transparent);
+	border-left: 3px solid var(--color-definition);
 	padding-left: 14px;
 	padding-top: 2px;
 	padding-bottom: 2px;
@@ -94,8 +94,8 @@
 }
 
 .english-editor .cm-editor .cm-distill-callout-badge-def {
-	background-color: color-mix(in srgb, #0d9488 18%, transparent);
-	color: #0d9488;
+	background-color: color-mix(in srgb, var(--color-definition) 18%, transparent);
+	color: var(--color-definition);
 }
 
 .english-editor .cm-editor .cm-distill-notation-chip {
@@ -104,7 +104,7 @@
 	gap: 6px;
 	padding: 1px 8px 1px 4px;
 	border-radius: 999px;
-	background-color: color-mix(in srgb, #0d9488 12%, transparent);
+	background-color: color-mix(in srgb, var(--color-definition) 12%, transparent);
 	font-family: var(--font-reading);
 	font-size: 0.88em;
 }
@@ -115,7 +115,7 @@
 	font-weight: 700;
 	text-transform: uppercase;
 	letter-spacing: 0.04em;
-	color: #0d9488;
+	color: var(--color-definition);
 	padding: 0 4px;
 }
 
@@ -141,7 +141,6 @@
 	font-family: var(--font-reading);
 	font-size: 1.05em;
 	line-height: 1.7;
-	padding-left: 30px;
 }
 
 .english-editor .cm-editor .cm-distill-step-lean {
@@ -149,13 +148,11 @@
 	font-size: 0.9em;
 	background-color: color-mix(in srgb, var(--color-surface-sunken) 45%, transparent);
 	border-radius: 3px;
-	padding-left: 8px;
 }
 
 .english-editor .cm-editor .cm-distill-step-admitted {
 	background-color: color-mix(in srgb, #d97706 11%, transparent);
-	border-left: 3px solid #d97706;
-	padding-left: 8px;
+	box-shadow: inset 3px 0 0 #d97706;
 }
 
 .english-editor .cm-editor .cm-distill-admitted-badge {
@@ -169,13 +166,13 @@
 	text-transform: uppercase;
 	letter-spacing: 0.03em;
 	background-color: color-mix(in srgb, #d97706 18%, transparent);
-	color: #b45309;
+	color: var(--color-warning);
 	vertical-align: middle;
 }
 
 .english-editor .cm-editor .cm-distill-step-unresolved {
-	text-decoration: underline wavy var(--color-error, #dc2626);
-	text-underline-offset: 3px;
+	background-color: color-mix(in srgb, var(--color-error, #dc2626) 7%, transparent);
+	box-shadow: inset 3px 0 0 var(--color-error, #dc2626);
 }
 
 .english-editor .cm-editor .cm-distill-unresolved-line {
@@ -183,8 +180,7 @@
 	font-style: italic;
 	color: var(--color-error, #dc2626);
 	background-color: color-mix(in srgb, var(--color-error, #dc2626) 8%, transparent);
-	border-left: 2px solid var(--color-error, #dc2626);
-	padding-left: 8px;
+	box-shadow: inset 3px 0 0 var(--color-error, #dc2626);
 }
 
 .english-editor .cm-editor .cm-distill-hover-hl {
@@ -217,14 +213,13 @@
 
 .english-editor .cm-editor .cm-distill-unavail-badge {
 	background-color: color-mix(in srgb, #d97706 16%, transparent);
-	color: #b45309;
+	color: var(--color-warning);
 }
 
 .english-editor .cm-editor .cm-distill-implicit-detail-unavail {
 	font-family: var(--font-mono);
 	font-size: 0.84em;
 	border-left: 2px solid #d97706;
-	padding-left: 8px;
 }
 
 .english-editor .cm-editor .cm-distill-implicit-detail {
@@ -234,16 +229,13 @@
 	color: var(--color-text-muted);
 	background-color: color-mix(in srgb, var(--color-surface-sunken) 65%, transparent);
 	border-left: 2px solid color-mix(in srgb, var(--color-brand, #2563eb) 38%, var(--color-border));
-	margin-left: 22px;
-	padding-left: 10px;
 	padding-top: 3px;
 	padding-bottom: 3px;
 	border-radius: 0;
 }
 
 .english-editor .cm-editor .cm-distill-implicit-detail-nested {
-	margin-left: 40px;
-	border-left-color: color-mix(in srgb, #0d9488 45%, var(--color-border));
+	border-left-color: color-mix(in srgb, var(--color-definition) 45%, var(--color-border));
 }
 
 .english-editor .cm-editor .cm-distill-implicit-badge {
@@ -349,17 +341,76 @@
 	font-weight: 400;
 }
 
-/* The lines of a structure hang under the sentence that they complete. */
-.english-editor .cm-editor .cm-distill-def-body .cm-distill-said {
-	margin-left: 8px;
+/* An indented line. A space of its indentation is `--unit` wide in every font, so steps of one depth
+   start at one place, and rows that the line wraps to start there too. */
+.english-editor .cm-editor .cm-distill-hang {
+	--unit: 8.4px;
+	--width: calc(var(--indent) * var(--unit));
+	padding-left: calc(var(--start) + var(--width));
+	text-indent: calc(-1 * var(--width));
 }
 
-.english-editor .cm-editor .cm-distill-def-body .cm-distill-said-member {
+.english-editor .cm-editor .cm-distill-hang * {
+	text-indent: 0;
+}
+
+.english-editor .cm-editor .cm-distill-indent {
 	display: inline-block;
-	max-width: calc(100% - 30px);
-	margin-left: 22px;
-	vertical-align: top;
+	width: var(--width);
+	overflow: hidden;
+	white-space: pre;
+	vertical-align: bottom;
+}
+
+.english-editor .cm-editor .cm-distill-callout-body,
+.english-editor .cm-editor .cm-distill-def-body {
+	--start: 14px;
+	--unit: 4.3px;
+}
+
+/* The lines of a structure stand under the sentence that they complete. */
+.english-editor .cm-editor .cm-distill-member {
+	--start: 34px;
+}
+
+.english-editor .cm-editor .cm-distill-member-intro {
+	--start: 22.6px;
+}
+
+/* The row of the sentence comes first, so this line has no first row to hang from. */
+.english-editor .cm-editor .cm-distill-hang:has(.cm-distill-said-intro) {
+	text-indent: 0;
+}
+
+.english-editor .cm-editor .cm-distill-hang:has(.cm-distill-said-intro) > .cm-distill-indent {
+	width: 0;
+}
+
+.english-editor .cm-editor .cm-distill-said-intro {
+	display: block;
+	margin-left: calc(22.6px - var(--start) - var(--width));
+	padding-bottom: 4px;
 	white-space: normal;
+}
+
+.english-editor .cm-editor .cm-distill-step-english,
+.english-editor .cm-editor .cm-distill-step-lean,
+.english-editor .cm-editor .cm-distill-unresolved-line,
+.english-editor .cm-editor .cm-distill-remark-line,
+.english-editor .cm-editor .cm-distill-preamble-comment {
+	--start: 22px;
+}
+
+/* A detail is a block of its own under its step. */
+.english-editor .cm-editor .cm-distill-implicit-detail {
+	--start: 10px;
+	margin-left: calc((var(--indent) - 2) * 8.4px + 12px);
+	padding-left: var(--start);
+	text-indent: 0;
+}
+
+.english-editor .cm-editor .cm-distill-implicit-detail .cm-distill-indent {
+	width: 0;
 }
 
 .english-editor .cm-editor .cm-distill-outline-btn {
@@ -385,4 +436,19 @@
 	outline: none;
 	background: var(--color-brand-soft);
 	color: var(--color-text);
+}
+
+.english-editor .cm-editor .cm-distill-title-below {
+	flex-basis: 100%;
+	padding: 4px 0 0 8.6px;
+}
+
+/* A short formula stays on one row, and no full stop or comma starts a row. */
+.english-editor .cm-editor .cm-distill-keep,
+.english-editor .cm-editor .cm-distill-katex-short {
+	white-space: nowrap;
+}
+
+.english-editor .cm-editor .cm-distill-keep .cm-distill-katex:not(.cm-distill-katex-short) {
+	white-space: normal;
 }

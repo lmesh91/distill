@@ -122,9 +122,9 @@
 
 .cm-lean-diag-msg {
 	margin: 0;
-	font-family: var(--font-mono);
-	font-size: var(--text-xs);
-	line-height: 1.45;
+	font-family: var(--font-reading);
+	font-size: 0.94rem;
+	line-height: 1.5;
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 }

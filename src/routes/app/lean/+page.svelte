@@ -1075,10 +1075,6 @@ open Distill Distill.English
 		.sample-select {
 			min-width: 0;
 		}
-
-		.tool-btn {
-			white-space: nowrap;
-		}
 	}
 
 	.sample-select {
@@ -1092,6 +1088,7 @@ open Distill Distill.English
 	}
 
 	.tool-btn {
+		white-space: nowrap;
 		font-family: var(--font-body);
 		font-size: 0.82rem;
 		font-weight: 600;

@@ -46,13 +46,15 @@ export function parseProseBlock(leanLines: string[]): string[] | null {
 				: inner.trim();
 		return [unescapeProseText(unpadded)];
 	}
-	const last = leanLines[leanLines.length - 1].trim();
-	if (last !== '-/') return null;
+	const last = leanLines[leanLines.length - 1].trimEnd();
+	if (!last.endsWith('-/')) return null;
 	const firstRest = first.slice(3);
 	const body: string[] = [];
 	if (firstRest.length > 0)
 		body.push(unescapeProseText(firstRest.startsWith(' ') ? firstRest.slice(1) : firstRest));
 	for (let i = 1; i < leanLines.length - 1; i++) body.push(unescapeProseText(leanLines[i]));
+	const lastText = last.slice(0, -2).trimEnd();
+	if (lastText) body.push(unescapeProseText(lastText));
 	return body;
 }
 
@@ -260,7 +262,7 @@ export function parseTopLevelBlocks(
 				}
 			} else {
 				let end = i + 1;
-				while (end < lines.length && lines[end].trim() !== '-/') end++;
+				while (end < lines.length && !lines[end].trimEnd().endsWith('-/')) end++;
 				if (end < lines.length) {
 					const rawSlice = lines.slice(i, end + 1);
 					const parsed = parseProseBlock(rawSlice);
