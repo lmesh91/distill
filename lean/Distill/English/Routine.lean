@@ -398,12 +398,20 @@ private def instantiateNegations (g : MVarId) : TacticM (MVarId × Array String)
   for d in decls do
     if d.isImplementationDetail then continue
     let type := (← g.withContext (instantiateMVars d.type)).consumeMData
-    let .forallE _ dom (.app (.const ``Not _) equation) _ := type | continue
-    let lean? ← g.withContext do
-      withLocalDeclD `x dom fun x => do
-        let some v ← solved? x (equation.instantiate1 x) | return none
-        if v.containsFVar x.fvarId! then return none
-        return some s!"have := {d.userName} ({← ppExprClean v})"
+    unless type.isForall && type.getForallBody.isAppOf ``Not do continue
+    -- "For every k, if a = 2 * k + 1, then for every l, not b = 2 * l + 1" has a `k` and an `l`.
+    let lean? ← g.withContext do forallTelescope type fun xs body => do
+      let premises ← xs.filterM fun x => do isProp (← inferType x)
+      let equations := (← premises.mapM (inferType ·)).push body.appArg!
+      let mut args := #[]
+      for x in xs do
+        if let some i := premises.idxOf? x then args := args.push s!"e{i + 1}"; continue
+        let some v ← equations.findSomeM? (solved? x ·) | return none
+        if xs.any fun y => v.containsFVar y.fvarId! then return none
+        args := args.push s!"({← ppExprClean v})"
+      let applied := s!"{d.userName} {" ".intercalate args.toList}"
+      let names := (List.range premises.size).map fun i => s!"e{i + 1}"
+      return some <| if names.isEmpty then s!"have := {applied}" else s!"have := fun {" ".intercalate names} => {applied}"
     if let some lean := lean? then
       if let some [g'] ← run? g lean then g := g'; script := script.push lean
   return (g, script)

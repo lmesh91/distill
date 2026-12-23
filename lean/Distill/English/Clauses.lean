@@ -133,7 +133,8 @@ private def isSomethingOfThis (claim : Expr) : TacticM Bool := withMainContext d
   unless goal.isAppOfArity ``Exists 2 do return false
   let x ← mkFreshExprMVar goal.appFn!.appArg!
   let body := (mkApp goal.appArg! x).headBeta
-  unless ← withReducible (isDefEq body claim) do return false
+  -- "f is surjective" can also be one of the things that are asked of `f`.
+  unless ← (ConnTree.ofVisible ``And body).leaves.anyM fun part => withReducible (isDefEq part claim) do return false
   let x ← instantiateMVars x
   if x.hasExprMVar then return false
   let rest ← mkFreshExprSyntheticOpaqueMVar body
@@ -141,7 +142,7 @@ private def isSomethingOfThis (claim : Expr) : TacticM Bool := withMainContext d
   modifyGoalTracking fun gt => { gt with generalGoals := gt.generalGoals.push g }
   replaceMainGoal [rest.mvarId!]
   recordLeanTactic s!"refine Exists.intro ({← ppExprOneLine x}) ?_"
-  return true
+  goToPartWhere fun g => g.withContext do withReducible (isDefEq (← g.getType) claim)
 
 /-- Whether the last thing that the writer said is "if P, then G", where `G` is the goal. -/
 private def endsWithCase : TacticM Bool := withMainContext do

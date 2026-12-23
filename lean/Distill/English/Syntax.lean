@@ -415,7 +415,7 @@ scoped syntax (name := ddByReason)
     (atomic(&"By " notFollowedBy(&"way ")) <|> "by " <|> &"Using " <|> &"using " <|> &"Applying " <|> &"applying "
      <|> &"Unfolding " <|> &"unfolding ")
     notFollowedBy(
-      atomic(&"definition" notFollowedBy(&"of " <|> &"and ")) <|> &"reflexivity" <|> &"induction" <|> &"this " <|> &"contradiction"
+      atomic(&"definition" notFollowedBy(&"of " <|> &"and ")) <|> atomic(&"reflexivity" notFollowedBy(&"of ")) <|> &"induction" <|> &"this " <|> &"contradiction"
       <|> &"cases" <|> &"case " <|> &"rewriting"
       -- "Applying f to both sides" is `Distill.English.dcBothSides`.
       <|> atomic(operandParser &"to " (&"both " <|> &"each "))))

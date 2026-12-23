@@ -196,6 +196,9 @@ private def claimExistence (ref : Syntax) (e : Existence) (claim : Expr) (source
       if pf.hasSorry then markUnproved fvar
       needed.record s!"have {h} : {← withMainContext (ppExprOneLine claim)}" evidence
     nameObjects ref e claim #[] .none #[]
+    -- What it says of the objects is claimed, and not only supposed.
+    let last? ← withMainContext do return (← getLCtx).lastDecl
+    modifyGoalTracking fun gt => { gt with lastClaim? := last?.map (·.fvarId) }
   followUps.forM elabClause
 
 /-- The objects that a claim names, if it says "there exists an x such that P" or "P for some x". -/

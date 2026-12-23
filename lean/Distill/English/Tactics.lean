@@ -169,6 +169,17 @@ English on its last step instead of leaking `unsolved goals` onto the theorem he
   leaveFlatCase
   admitLeftCases
   if (← getGoals).isEmpty then return ()
+  -- "Then f 0 = 4. We show that f is surjective. …": the other part is known by now.
+  let goals ← getGoals
+  if goals.length > 1 && (← getGoalTracking).lastClaim?.isSome then
+    let mut left := []
+    for g in goals do
+      setGoals [g]
+      withRef stx finishKnownGoal
+      unless (← getGoals).isEmpty do
+        withRef stx (recordLeanTactic "rotate_left")
+        left := left ++ [g]
+    setGoals left
   if ← endsWithClaim then withRef stx finishKnownGoal
   if (← getGoals).isEmpty then return ()
   settleOwed stx

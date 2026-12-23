@@ -129,8 +129,20 @@ proof
   Let δ be a natural number. Suppose δ > ε. Then δ ≥ 2."
   accepts "a known object with its kind" "theorem t : ∀ ε : ℕ, ε > 0 → ε ≥ 1 := by
   Let ε > 0 be a natural number. Then ε ≥ 1."
+  accepts "a function with two properties" "theorem t : ∃ f : ℤ → ℤ, Function.Surjective f ∧ f 0 = 4 := by
+  Define f : ℤ → ℤ by f(x) = x + 4. Then f 0 = 4.
+  We show that f is surjective. Let y ∈ ℤ. Then f(y - 4) = y."
+  accepts "a case that ends with an equation" "theorem t (g : ℕ → ℕ) (h0 : g 0 = 3) (h1 : ∀ n, n ≠ 0 → g n > 5) (n : ℕ) : g n ≥ 3 := by
+  If n = 0, then g n = 3. Otherwise, g n > 5."
+  accepts "objects a and b" "theorem t (f : ℤ → ℤ) (h : ∀ x, f x = 4 - x) : Function.Injective f := by
+  Let a, b ∈ ℤ and suppose f(a) = f(b). Then 4 - a = 4 - b. Hence a = b."
 
 run_cmd do
+  rejects "an equation that is not enough" "theorem t (g : ℕ → ℕ) (h0 : g 0 = 2) (h1 : ∀ n, n ≠ 0 → g n > 5) (n : ℕ) : g n ≥ 3 := by
+  If n = 0, then g n = 2. Otherwise, g n > 5." "This case does not finish"
+  rejects "a property that was not shown" "theorem t : ∃ f : ℤ → ℤ, Function.Surjective f ∧ f 0 = 4 := by
+  Define f : ℤ → ℤ by f(x) = x + 4.
+  We show that f is surjective. Let y ∈ ℤ. Then f(y - 4) = y." "f 0 = 4"
   rejects "nothing before otherwise" "theorem t (P Q : Prop) (h : P) : Q := by
   Otherwise, Q." "not clear what the other case is"
   rejects "the other case is false" "theorem t (n : ℤ) : Even n := by
