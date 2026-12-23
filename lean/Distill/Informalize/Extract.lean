@@ -446,7 +446,11 @@ private def endOfProofCheckKind : SyntaxNodeKind := `Distill.English.dtEndOfProo
 /-- Whether an English proof block reached its end with goals still open. -/
 private def treeEndsUnfinished (tree : InfoTree) : Bool :=
   treeHasInfo (fun
-    | .ofTacticInfo ti => ti.stx.isOfKind endOfProofCheckKind && !ti.goalsBefore.isEmpty
+    -- What is routine at the end is proved there, and what is not is left out with `sorry`.
+    | .ofTacticInfo ti => ti.stx.isOfKind endOfProofCheckKind &&
+      ti.goalsBefore.any fun g =>
+        let pf := (instantiateMVarsCore ti.mctxAfter (.mvar g)).1
+        pf.hasSorry || pf.hasExprMVar
     | _ => false) (PersistentArray.empty.push tree)
 
 /-- The end-of-proof check as a step, standing in for the proof of an `example` with no steps so
@@ -537,7 +541,17 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
             | .context _ (.node (.ofTacticInfo cti) _) => isEnglishTacticKind cti.stx.getKind
             | _ => false) then
           for c in children do visitInto outRef ctx? c
-        else if k == endOfProofCheckKind then pure ()
+        else if k == endOfProofCheckKind then
+          -- What the end of a proof adds, such as why a counterexample is one, belongs to the last step.
+          let more := (collectOwnCustomInfo RecordedLeanTactic fm {} children).flatMap (·.tactics)
+          let details := collectGeneratedChildren fm {} children
+          unless more.isEmpty && details.isEmpty do
+            outRef.modify fun steps => match steps.back? with
+              | some last => steps.pop.push { last with
+                  recordedLeanTactics := last.recordedLeanTactics ++ more
+                  generatedChildren := last.generatedChildren ++ details
+                  mctxAfter := ti.mctxAfter, goalsAfter := ti.goalsAfter }
+              | none => steps
         else if let some span := syntaxRpcSpan? fm ti.stx then
           let raw := syntaxSourceStringWithFile fm ti.stx
           let isByWrapper :=

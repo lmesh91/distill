@@ -40,9 +40,11 @@ syntax (name := Slot.claim) distill_prop : distill_slot
 syntax (name := Slot.calculation) calculationParser : distill_slot
 /-- A word that begins a statement with no other word before it: "If P, then Q." -/
 syntax (name := Slot.opening) lookahead(&"If " <|> &"There " <|> &"Every " <|> &"Each " <|> &"All " <|> &"No " <|> &"For "
-  <|> &"Both " <|> &"Neither ") : distill_slot
+  <|> &"Both " <|> &"Neither " <|> &"When " <|> &"Whenever " <|> &"Not " <|> &"The ") : distill_slot
 /-- What is left to show. -/
 syntax (name := Slot.goal) distill_prop : distill_slot
+/-- A formula such as `A ⊆ B`, without "that" before it. -/
+syntax (name := Slot.relation) atomic(notFollowedBy(&"that " <|> &"both " <|> &"the ") formulaParser) : distill_slot
 /-- What a goal is split into, as formulas or in words. -/
 syntax (name := Slot.parts) (atomic(term " and " term) <|> distill_phrase_word+) : distill_slot
 /-- "by the definition of subset" -/
@@ -66,6 +68,11 @@ syntax (name := Slot.description) (&"an " <|> &"a ")? descriptionParser : distil
 syntax (name := Slot.sources) distill_fact_list : distill_slot
 /-- Values for some objects: "x = 3 and y = 5". -/
 syntax (name := Slot.values) distill_value_list : distill_slot
+/-- One value, which the sentence does not name: "3 is a counterexample". -/
+syntax (name := Slot.value)
+  atomic(formulaParser lookahead(&"is " &"a " &"counterexample")) : distill_slot
+/-- What kind of object a value is, in "the integer 3". -/
+syntax (name := Slot.kind) nounParser : distill_slot
 /-- "two", "three", ..., "ten", or digits -/
 syntax (name := Slot.count)
   (&"two" <|> &"three" <|> &"four" <|> &"five" <|> &"six" <|> &"seven" <|> &"eight" <|> &"nine"
@@ -215,9 +222,14 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
     let terms ← slot `terms
     let terms := if terms.getNumArgs == 3 && terms[0].isAtom then terms[1] else terms
     return .apply terms.getSepArgs (← slot `claim) reason
-  | ``Move.reduce => return .reduce (← slot `goal) reason facts
+  | ``Move.reduce =>
+    -- "It suffices to find an x such that P"
+    if let some phrase := slot `described then
+      let there := mkNullNode #[mkAtom "there", mkAtom "is", mkAtom "a"]
+      return .reduce (mkNode dpProp #[mkNode dpExists #[there, mainPhrase phrase]]) reason facts
+    return .reduce (← slot `goal) reason facts
   -- "We derive a contradiction" has no slot for its goal.
-  | ``Move.prove => return .prove ((slot `goal).getD (mkIdent ``False)) reason
+  | ``Move.prove => return .prove ((slot `goal <|> slot `relation).getD (mkIdent ``False)) reason
   | ``Move.split => return .split #[] (if (slot `parts).isNone then .directions else .parts) reason
   | ``Move.cases =>
     let count := (slot `count).bind fun n => caseCountOfWord? (n.reprint.getD "").trimAscii.toString
@@ -232,7 +244,8 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
   | ``Move.obtain =>
     let sources := (slot `sources).elim #[] extractFactList
     if let some claim := slot `claim then
-      let (facts, names) ← factsAboutSome? claim
+      -- "Write n = 2 * k" names what is new in it.
+      let some (facts, names) := factsAboutSome? claim | return .obtain #[] #[claim] sources reason
       return .obtain (names.map (mkIdent ·)) facts sources reason
     -- A phrase such as "an even integer n" names the objects itself.
     if let some phrase := slot `described then
@@ -242,6 +255,7 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
       (slot `objects).elim #[] (extractVarList · |>.map (·.raw))
     return .obtain objects facts sources reason
   | ``Move.witness =>
+    if let some value := slot `value then return .witness #[mkIdent .anonymous] #[value] false
     let values := (← slot `values)[0].getSepArgs
     return .witness (values.map (·[0])) (values.map (·[2])) !(slot `works).isNone
   | ``Move.define =>

@@ -72,6 +72,9 @@ structure Concept where
   levelParams : List Name
   /-- What it is said of. There are two in "A and B are disjoint", and none for a type. -/
   subjects : Array Name := #[]
+  /-- These words leave out something that the reader finds in the context: "the image of A", if there is only
+  one function. They are read, but never written. -/
+  leavesOut : Bool := false
   /-- It is a type with one parameter for another type that the words do not mention: "set". -/
   isOpen : Bool := false
   /-- It is about a certain kind of a relation, such as "b is an upper bound of A" for `b ∈ upperBounds A`.
@@ -221,7 +224,7 @@ initialize conceptExt : SimpleScopedEnvExtension Concept ConceptState ←
     addEntry := fun st c =>
       let st := { st with
         byId := st.byId.insert c.id c
-        byHead := st.byHead.alter (valueHead c.value) fun ids? =>
+        byHead := if c.leavesOut then st.byHead else st.byHead.alter (valueHead c.value) fun ids? =>
           let ids := ids?.getD #[]
           some (if ids.contains c.id then ids else ids.push c.id)
         starts := match c.singular[0]? with
@@ -343,7 +346,8 @@ def registerConcept (wordClass? : Option WordClass) (form : String) (decl? : Opt
     | .ok a => return a
     | .error e => throwError e
   let plurals ← plural?.elim (pure []) (ofExcept ∘ expandOptional)
-  for (form, i) in (← ofExcept (expandOptional form)).zipIdx do
+  let forms ← ofExcept (expandOptional form)
+  for (form, i) in forms.zipIdx do
     let parts ← ofExcept (readForm form)
     let (wordClass, subjects, said) ← match wordClass? with
       | some c => pure (c, #[], parts)
@@ -368,7 +372,12 @@ def registerConcept (wordClass? : Option WordClass) (form : String) (decl? : Opt
         let some subject := (free.find? (·.binderInfo.isExplicit)) <|> free.back?
           | throwError "nothing is left for what '{form}' is said of. Leave one parameter out of the slots"
         subjects := #[subject.userName]
+      -- "image of A[ under f]" can leave out `f`.
+      let isSaidElsewhere (x : Name) : Bool := wordClass == .operation &&
+        forms.any fun f => (f.splitOn s!"\{{x.eraseMacroScopes}}").length > 1
+      let mut leavesOut := false
       for d in decls do
+        if isSaidElsewhere d.userName && !resolved.contains d.userName then leavesOut := true; continue
         if d.binderInfo.isExplicit && !isType && !(subjects ++ resolved).contains d.userName then
           throwError "'{form}' does not say what '{d.userName.eraseMacroScopes}' is. Add a slot for it"
       let sense ← match subjects[0]? with
@@ -395,7 +404,7 @@ def registerConcept (wordClass? : Option WordClass) (form : String) (decl? : Opt
         (decls.filter fun d => d.type.isSort && !d.type.isProp && !resolved.contains d.userName).size == 1
       let info := (← getFunInfoNArgs body.getAppFn body.getAppNumArgs).paramInfo
       let isSpecific := (body.getAppArgs.zip info).any fun (a, p) => p.isExplicit && a.isApp && !a.isAppOf ``OfNat.ofNat
-      return { id, wordClass, sense, decl?, isOpen, isSpecific, value, levelParams, subjects, singular := said, plural, doc? : Concept }
+      return { id, wordClass, sense, decl?, isOpen, isSpecific, leavesOut, value, levelParams, subjects, singular := said, plural, doc? : Concept }
     conceptExt.add concept
     if decl?.isNone then
       pushInfoLeaf (.ofCustomInfo { stx := ← getRef, value := Dynamic.mk ({ id := concept.id } : ConceptMade) })

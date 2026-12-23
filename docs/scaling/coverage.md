@@ -6,39 +6,39 @@ Made by `lake exe survey --write` in `lean/`. CI runs `lake exe survey --check`,
 
 ## English that is read
 
-Of the sentences in `scripts/survey/corpus`, **441 of 528 (83%)** are understood as their author meant them, and 0 are misread. 31 of 71 (43%) of the theorems can be stated in the author's words, and 24 of 71 (33%) of their proofs check without a change.
+Of the sentences in `scripts/survey/corpus`, **468 of 531 (88%)** are understood as their author meant them, and 0 are misread. 42 of 78 (53%) of the theorems can be stated in the author's words, and 59 of 78 (75%) of their proofs check without a change.
 
 | Topic          | Sentences        |
 | -------------- | ---------------- |
-| algebra        | 5 of 15 (33%)    |
+| algebra        | 6 of 15 (40%)    |
 | analysis       | 22 of 27 (81%)   |
 | cardinality    | 2 of 4 (50%)     |
 | contradiction  | 4 of 7 (57%)     |
-| contrapositive | 8 of 10 (80%)    |
+| contrapositive | 9 of 10 (90%)    |
 | counting       | 4 of 10 (40%)    |
-| direct         | 37 of 51 (72%)   |
-| disproof       | 0 of 7 (0%)      |
-| functions      | 27 of 32 (84%)   |
+| direct         | 45 of 54 (83%)   |
+| disproof       | 7 of 7 (100%)    |
+| functions      | 29 of 32 (90%)   |
 | iff            | 14 of 14 (100%)  |
-| induction      | 20 of 23 (86%)   |
+| induction      | 23 of 23 (100%)  |
 | logic          | 53 of 61 (86%)   |
-| moves          | 160 of 170 (94%) |
+| moves          | 161 of 170 (94%) |
 | numbers        | 20 of 21 (95%)   |
-| relations      | 15 of 18 (83%)   |
-| sets           | 50 of 58 (86%)   |
+| relations      | 17 of 18 (94%)   |
+| sets           | 52 of 58 (89%)   |
 
 | What a sentence needs | Sentences       |
 | --------------------- | --------------- |
-| adjective             | 63 of 73 (86%)  |
+| adjective             | 71 of 76 (93%)  |
 | claim                 | 50 of 51 (98%)  |
 | introduce             | 47 of 50 (94%)  |
 | quantifiers           | 35 of 38 (92%)  |
-| definition            | 22 of 31 (70%)  |
-| arithmetic            | 19 of 30 (63%)  |
-| obtain                | 22 of 30 (73%)  |
-| contradiction         | 22 of 27 (81%)  |
+| arithmetic            | 27 of 33 (81%)  |
+| definition            | 25 of 31 (80%)  |
+| obtain                | 25 of 30 (83%)  |
+| contradiction         | 23 of 27 (85%)  |
 | phrase                | 17 of 25 (68%)  |
-| induction             | 20 of 23 (86%)  |
+| induction             | 23 of 23 (100%) |
 | negation              | 17 of 18 (94%)  |
 | connectives           | 15 of 16 (93%)  |
 | both directions       | 15 of 15 (100%) |
@@ -48,15 +48,15 @@ Of the sentences in `scripts/survey/corpus`, **441 of 528 (83%)** are understood
 | membership            | 12 of 12 (100%) |
 | biconditional         | 9 of 11 (81%)   |
 | conditional           | 8 of 11 (72%)   |
-| both inclusions       | 5 of 11 (45%)   |
+| both inclusions       | 7 of 11 (63%)   |
 | goal                  | 10 of 10 (100%) |
 | finish                | 9 of 9 (100%)   |
 | cases                 | 8 of 8 (100%)   |
 | reduce                | 6 of 7 (85%)    |
 | finite sets           | 1 of 7 (14%)    |
-| counterexample        | 0 of 7 (0%)     |
+| counterexample        | 7 of 7 (100%)   |
 | notation              | 6 of 6 (100%)   |
-| rewrite               | 1 of 6 (16%)    |
+| rewrite               | 2 of 6 (33%)    |
 | witness               | 4 of 6 (66%)    |
 | unfold                | 4 of 5 (80%)    |
 | equality              | 4 of 5 (80%)    |

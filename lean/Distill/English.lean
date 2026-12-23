@@ -7,6 +7,7 @@ import Distill.English.Tactics
 import Distill.English.Obligations
 import Distill.English.Existence
 import Distill.English.Calculation
+import Distill.English.BothSides
 import Distill.English.Contradiction
 import Distill.English.Definitions
 import Distill.English.CaseSplits

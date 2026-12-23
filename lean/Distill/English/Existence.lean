@@ -79,9 +79,28 @@ private structure Existence where
 /-- Read the objects and facts of a move. Without objects, the only fact is a phrase with both. -/
 private def Existence.of (objects facts : Array Syntax) : TacticM Existence := withMainContext do
   if let (#[], #[phrase]) := (objects, facts) then
+    if !isDescription phrase then return ← named phrase
     let d ← introduced #[] phrase
     return { objects := d.names, type? := d.type?, facts := d.conditions }
   return { objects := objects.map (⟨·⟩), facts := ← facts.mapM (distillPropToTerm ·) }
+where
+  /-- The names that nothing has. A reader does not see the names of facts, so those can be used again. -/
+  newNames (claim : Syntax) : TacticM (Array Name) := do
+    let isFact (x : Name) : TacticM Bool := do
+      let some d := (← getLCtx).findFromUserName? x | return false
+      isProp d.type
+    let mut names ← unknownNames claim
+    for x in claim.topDown do
+      if x.isIdent && !names.contains x.getId then if ← isFact x.getId then names := names.push x.getId
+    return names
+  /-- "n = 2 * k for some integer k" and "a = 2 * k and b = 2 * m" name what is new in them. -/
+  named (claim : Syntax) : TacticM Existence := do
+    if let some (phrase, facts) := saidOfSome? claim then
+      let d := (← introduced #[] phrase).saying (← facts.mapM (distillPropToTerm ·))
+      return { objects := d.names, type? := d.type?, facts := d.conditions }
+    let names ← newNames claim
+    if names.isEmpty then throwErrorAt claim "this does not name anything new"
+    return { objects := names.map (mkIdent ·), facts := ← (extractFactList claim).mapM (distillPropToTerm ·) }
 
 private def Existence.names (e : Existence) : Array Name := e.objects.map (·.getId.eraseMacroScopes)
 
@@ -136,9 +155,15 @@ private def obtain : AskingElab := fun ref move prefixReason steps => do
   let .obtain objects facts sources said := move | throwUnsupportedSyntax
   let e ← Existence.of objects facts
   let (sources, reason, followUps) ← readReason sources said prefixReason
+  if let (true, #[], #[claim]) := (← withMainContext do return (← whnf (← getMainTarget)).isForall, objects, facts) then
+    -- "Suppose P, and let a ∈ A"
+    if !isDescription claim && sources.isEmpty && steps.isEmpty then
+      if let `($x:ident ∈ $_) := (mainReading claim)[0] then
+        if !(← withMainContext getLCtx).usesUserName x.getId then
+          return ← introduce #[.member (mainReading claim)[0]]
   -- "Choose an element x of A" also begins a proof about every element of `A`.
   let isUniversal ← withMainContext do return (← whnf (← getMainTarget)).isForall
-  if isUniversal && facts.size == 1 && sources.isEmpty && steps.isEmpty then
+  if isUniversal && facts.size == 1 && (!objects.isEmpty || isDescription facts[0]!) && sources.isEmpty && steps.isEmpty then
     let isKnown ← withMainContext do
       (← knownFacts).anyM fun d => return (← unpacking? d.type e.names e.facts).isSome
     if !isKnown then
@@ -205,6 +230,8 @@ private def claim (ref : Syntax) (facts : Array Syntax) (claim : Syntax) (said :
   claimOne ref facts claim said prefixReason
 where claimOne (ref : Syntax) (facts : Array Syntax) (claim : Syntax) (said : SaidReason)
     (prefixReason : ResolvedReason) : TacticM Unit := do
+  -- "Then m + 1 is an integer, so m + 1 ≤ m."
+  if !(← getGoals).isEmpty then if ← onlySaysType claim then return
   match ← existenceIn? claim with
   | some (e, type) => claimExistence ref e type facts said prefixReason #[]
   | none => claimWithReason facts claim said prefixReason
@@ -217,7 +244,58 @@ def elabClaim : ClauseElab := onMove fun ref move prefixReason => do
 /-- A claim without any words that lead to it: "x ∈ A by the definition of intersection". -/
 @[distill_clause dscBareClaim]
 def elabBareClaim : ClauseElab := fun c prefixReason =>
-  claim c #[] c[1] { given? := c[3][0]?, notes := c[4].getArgs } prefixReason
+  claim c (if c[5].getNumArgs == 0 then #[] else (c[5].getArgs.back?.elim #[] extractFactList)) c[1] { given? := c[3][0]?, notes := c[4].getArgs } prefixReason
+
+/-! ## Counterexamples -/
+
+/-- "We give a counterexample." says that something exists for which the claim fails. -/
+scoped syntax (name := dcCounterexample)
+  ((((&"Here " &"is ") <|> (&"There " &"is ") <|> (&"We " distill_adverb* (&"give " <|> &"provide " <|> &"present " <|> &"exhibit " <|> &"construct ")))
+    &"a " &"counterexample")
+  <|> ((&"This " <|> (&"The " (&"statement " <|> &"claim "))) &"is " (&"false" <|> (&"not " &"true")))) : distill_clause
+
+@[distill_clause dcCounterexample] def elabCounterexample : ClauseElab := fun ref _ => withMainContext do
+  let g ← getMainGoal
+  let target ← instantiateMVars (← g.getType)
+  let some all ← negated? target | throwErrorAt ref "the goal does not say that something is false"
+  let .forallE _ T _ _ ← whnfR all | throwErrorAt ref "the goal does not say that something is false for some object"
+  if ← isProp T then throwErrorAt ref "the goal does not say that something is false for some object"
+  -- `∃ x y, P ∧ ¬Q` for `¬∀ x y, P → Q`
+  let claim? ← forallTelescope (← whnfR all) fun xs Q => do
+    let mut body := mkNot Q
+    for x in xs.reverse do
+      let type ← inferType x
+      if ← isProp type then
+        if body.containsFVar x.fvarId! then return none
+        body := mkAnd type body
+      else body ← mkAppM ``Exists #[← mkLambdaFVars #[x] body]
+    return some body
+  let some claim := claim? | throwErrorAt ref "say what the counterexample is"
+  let h ← mkFreshHypName "counterexample"
+  let new ← mkFreshExprSyntheticOpaqueMVar claim
+  let lean := "intro all; " ++ (← takeApartLean claim h.toString)
+  let enough ← mkFreshExprSyntheticOpaqueMVar (mkForall h .default claim target)
+  let goals ← getGoals
+  setGoals [enough.mvarId!]
+  runWritten ref s!"intro {h}; {lean}"
+  setGoals goals
+  g.assign (mkApp (← instantiateMVars enough) new)
+  replaceMainGoal [new.mvarId!]
+  recordLeanTactic s!"suffices {h} : {← ppExprOneLine claim} from (by {lean})"
+where
+  /-- `obtain ⟨x, y, p, q⟩ := h; exact q (all x y p)` -/
+  takeApartLean (claim : Expr) (h : String) : MetaM String := do
+    let mut e := claim
+    let mut objects := #[]
+    repeat
+      if let some (_, rest) := e.and? then e := rest
+      else if e.isAppOfArity ``Exists 2 then
+        let .lam _ _ body _ := e.appArg! | break
+        e := body
+      else break
+      objects := objects.push s!"x{objects.size + 1}"
+    let all := objects
+    return s!"obtain ⟨{", ".intercalate (all.push "q").toList}⟩ := {h}; exact q (all {" ".intercalate all.toList})"
 
 /-! ## Saying what exists -/
 
@@ -234,7 +312,18 @@ private def eachPartHolds : TacticM (String × Phrase) := do
 /-- "The same argument works if P": in the goal that has `P`, everything else is as before. -/
 private def sameCase : AskingElab := fun ref move _ steps => do
   let .sameCase fact := move | throwUnsupportedSyntax
-  if (← getGoals).isEmpty then throwErrorAt ref "there is no case left to show"
+  if (← getGoals).isEmpty then
+    -- What came before can have shown this case as well. It still has to be one.
+    let some closed := (← getGoalTracking).lastClosedGoal? | throwErrorAt ref "there is no case left to show"
+    let isCase ← closed.withContext do
+      let P ← instantiateMVars (← Term.withoutErrToSorry <| Tactic.elabTermEnsuringType (← distillPropToTerm fact) (mkSort .zero))
+      return (← (← getLCtx).findDeclRevM? fun d => do
+        if d.isImplementationDetail then return none
+        let tree := ConnTree.ofVisible ``Or (← instantiateMVars d.type)
+        if tree matches .leaf _ then return none
+        return if ← tree.leaves.anyM fun leaf => withReducible (isDefEq leaf P) then some d else none).isSome
+    if isCase then return
+    throwErrorAt ref "there is no case left to show"
   let P ← withMainContext (elabDistillProp fact)
   let hasFact (g : MVarId) : TacticM Bool := g.withContext do
     return (← (← getLCtx).findDeclRevM? fun d => do
@@ -251,6 +340,28 @@ private def sameCase : AskingElab := fun ref move _ steps => do
 private def witness : AskingElab := fun ref move _ steps => do
   let .witness objects values works := move | throwUnsupportedSyntax
   for (x, v) in objects.zip values do takeValue x v
+  if ← openCounterexample then
+    if works || !steps.isEmpty then
+      let claim ← getMainTarget
+      { claim : Obligation }.closeGoal ref steps
+    return
+  -- "n = 5 works", when `n` has to be the only one, only says that it is one.
+  if works && steps.isEmpty then
+    let g ← getMainGoal
+    let isUnique ← g.withContext do
+      let some (p, q) := (← instantiateMVars (← g.getType)).and? | return none
+      return if q.isForall then some (p, q) else none
+    if let some (p, q) := isUnique then
+      let needed : Obligation := { claim := p, solver? := some eachPartHolds }
+      let (pf, evidence) ← needed.prove ref steps
+      let h ← g.withContext (mkFreshHypName)
+      needed.record s!"have {h} : {← g.withContext (ppExprOneLine p)}" evidence
+      let rest ← g.withContext (mkFreshExprSyntheticOpaqueMVar q)
+      g.assign (← g.withContext (mkAppM ``And.intro #[pf, rest]))
+      replaceMainGoal [rest.mvarId!]
+      modifyGoalTracking fun gt => { gt with owed := gt.owed.push q }
+      recordLeanTactic s!"refine ⟨{h}, ?_⟩"
+      return
   if !works && steps.isEmpty then dropKnownParts
   if works || !steps.isEmpty then
     let claim ← (← getMainGoal).getType

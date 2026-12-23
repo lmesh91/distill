@@ -151,3 +151,31 @@ by
   Case 1. Suppose n is even. Then n = 2 * k for some integer k, and n * (n + 1) = 2 * (k * (n + 1)).
   Case 2. Suppose n is odd. Then n = 2 * k + 1 for some integer k, and n * (n + 1) = 2 * (n * (k + 1)).
   In both cases, n * (n + 1) is even.
+
+step (k : ℤ) (h : n = 2 * k + 1) ⊢ Odd (n * n)
+leaves nothing
+needs arithmetic, adjective
+- Then n * n = 2 * (2 * k * k + 2 * k) + 1, which is odd.
+- Then n * n = 2 * (2 * k * k + 2 * k) + 1 and is therefore odd by definition.
+- So n * n = (2k + 1)(2k + 1) = 2(2 * k * k + 2k) + 1 is odd.
+
+proof (n : ℤ) : Even (n * n - n)
+needs cases, arithmetic
+says
+  Let n be an integer. Then n * n - n is even.
+by
+  We consider two cases.
+  Case 1: n is even. Then n = 2 * k for some integer k.
+  Therefore n * n - n = 2 * (2 * k * k - k).
+  Case 2: n is odd. Then n = 2 * k + 1 for some integer k.
+  Therefore n * n - n = 2 * (2 * k * k + k).
+  In both cases, n * n - n is even.
+
+proof (a : ℤ) (h : 3 ∣ 2 * a) : 3 ∣ a
+needs obtain, arithmetic
+says
+  Let a be an integer. If 3 divides 2 * a, then 3 divides a.
+by
+  Write 2 * a = 3 * k.
+  Hence a = 3 * a - 2 * a = 3 * (a - k).
+  Therefore 3 divides a.

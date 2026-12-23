@@ -47,11 +47,32 @@ structure GoalTrackingState where
   restatedFVars : Std.HashSet (FVarId × String) := {}
   suppressTacticRecording : Bool := false
   caseBranchGoals : Std.HashSet MVarId := {}
+  /-- The last claim that became a fact, if it is in the block that is being read. -/
+  lastClaim? : Option FVarId := none
+  /-- Cases that were left before the goal was shown, with their first sentences. "In both cases, P" can still
+  finish them. -/
+  leftCases : Array (MVarId × Syntax) := #[]
   /-- How many cases the last "We consider two cases." said, until the first of them. -/
   caseCount? : Option Nat := none
   /-- The goals of an induction, with whether each is a step rather than a base case, and with the
   objects that Distill has named in it. -/
   inductionGoals : Array (MVarId × Bool × Array FVarId) := #[]
+  /-- What "both sides" and "the statement" are in the sentence that is read. -/
+  sides? : Option (Expr × Expr) := none
+  goal? : Option Expr := none
+  /-- "P or Q", which was the last fact of this form, for "the first is false". -/
+  options? : Option (Expr × Expr) := none
+  /-- Lean that is recorded in one piece, for a claim with a proof in the same sentence. -/
+  captured? : Option (Array String) := none
+  /-- What a counterexample has to do. The writer can leave it to the reader if it is routine. -/
+  owed : Array Expr := #[]
+  /-- "Case 1." was said, and the next sentence says what is supposed in it. -/
+  caseOpens? : Option Nat := none
+  /-- The case that the steps are in, if they are not indented: its first sentence, how many goals there
+  were with it, and what was known. -/
+  flatCase? : Option (Syntax × Nat × LocalContext) := none
+  /-- What each induction is on, and what that is in the base cases. -/
+  inductionObjects : Array (Name × Array String) := #[]
   /-- Failed steps reported so far, so unfinished blocks do not also warn about them. -/
   stepErrors : Nat := 0
   /-- Declarations that `dataVariables` has looked at, and those of them that are not facts. -/
@@ -69,6 +90,20 @@ def getGoalTracking : MetaM GoalTrackingState := do
 /-- Replace the current `GoalTrackingState` in the environment extension. -/
 def setGoalTracking (st : GoalTrackingState) : TacticM Unit :=
   modifyEnv fun env => goalTrackingExt.setState env st
+
+/-- What a sentence says about the goal without repeating it: "both sides are 0", "the statement is true". -/
+@[term_elab Distill.English.goalWordTerm] def elabGoalWord : Term.TermElab := fun stx _ => do
+  let st ← getGoalTracking
+  let x := stx[0].getId
+  let e? := if x == leftSide then st.sides?.map (·.1) else if x == rightSide then st.sides?.map (·.2)
+    else if x == theFirst then st.options?.map (·.1) else if x == theSecond then st.options?.map (·.2) else st.goal?
+  let some e := e? | throwErrorAt stx "there is nothing here that this could be about"
+  unless (collectFVars {} e).fvarIds.all (← getLCtx).contains do throwErrorAt stx "it is not clear what this is about"
+  return e
+
+/-- Undo what was tried, and also what it recorded. `restoreState` keeps the Lean and the details of a step
+that did not work out. -/
+def undo (saved : Tactic.SavedState) : TacticM Unit := saved.restore (restoreInfo := true)
 
 /-- Apply a pure state transformer to the current `GoalTrackingState`. -/
 def modifyGoalTracking (f : GoalTrackingState → GoalTrackingState) : TacticM Unit :=
@@ -146,6 +181,9 @@ def recordLeanTactic (tac : String) (place : TacticPlace := .first) : TacticM Un
   let gt ← getGoalTracking
   if gt.suppressTacticRecording then return ()
   let t := tac.trimAscii.toString
+  if let some lines := gt.captured? then
+    unless t.isEmpty do modifyGoalTracking fun gt => { gt with captured? := some (lines.push t) }
+    return
   if !t.isEmpty then
     Elab.pushInfoLeaf (.ofCustomInfo {
       stx := ← getRef
@@ -378,6 +416,12 @@ private partial def operationsOn (e : Expr) (found : Array (Name × Name) := #[]
   | some new => operationsOn e (found.push new)
   | none => found
 
+/-- "transitive" for "transitivity", "disjoint" for "disjointness" -/
+def adjectivesOf (noun : String) : List String :=
+  let ends (a b : String) := (noun.dropSuffix? a).map (·.toString ++ b)
+  [ends "ivity" "ive", ends "etry" "etric", ends "ness" "", ends "ality" "al", ends "ility" "le",
+    ends "ity" "", ends "ity" "e"].filterMap id
+
 /-- Resolve a user-written "by the definition of X" or "by Y" phrase: a name in the registry, a
 method, a Lean name, or several of these joined by "and". -/
 partial def resolveReasonPhrase (stx : Syntax) (phrase : String) (isDef : Bool) :
@@ -405,8 +449,44 @@ partial def resolveReasonPhrase (stx : Syntax) (phrase : String) (isDef : Bool) 
       let name := ["the definition of ", "definition of "].findSome? (rest.dropPrefix? ·)
       let rest ← resolveReasonPhrase stx ((name.map (·.toString)).getD rest) name.isSome
       return .several (first.parts ++ rest.parts)
+  if let some reason ← byProperty? phrase then return reason
+  -- "By definition of divides": Lean has no definition to unfold here that a reader would know. What the
+  -- step needs is shown as a detail.
+  if isDef then
+    let nodes := (getConcepts (← getEnv)).nodes
+    if (phrase :: adjectivesOf phrase).any fun word => [WordClass.verb, .adjective, .noun].any fun c =>
+        nodes.contains (nextWord c.key word) then return .none
   throwErrorAt stx "unknown Distill concept or theorem '{phrase}'"
 where
+  /-- "By transitivity" is by the definition of "transitive", or by a theorem such as "transitivity of the
+  order". "By injectivity of f" also says that `f` is injective, which has to be known. -/
+  byProperty? (phrase : String) : TacticM (Option ResolvedReason) := do
+    let env ← getEnv
+    let name :: of_ := phrase.splitOn " of " | return none
+    let known ← match ← getGoals with
+      | [] => pure #[]
+      | g :: _ => g.withContext do
+        let facts := (← getLCtx).decls.toArray.filterMap (·.map (·.type))
+        reachableConcepts env <$> (facts.push (← g.getType)).mapM (instantiateMVars ·)
+    for adjective in adjectivesOf name do
+      let decls := (conceptsSaid env (nextWord WordClass.adjective.key adjective)).filterMap (·.decl?)
+      let decls := decls ++ (findByPhrase env adjective).map (·.declName)
+      let some decl := decls.find? known.contains | continue
+      unless of_.isEmpty do
+        let said := s!"{" of ".intercalate of_} is {adjective}"
+        let .ok claim := Parser.runParserCategory env `distill_prop said | return none
+        let holds ← withMainContext do
+          let claim ← Term.withoutErrToSorry <| Tactic.elabTermEnsuringType (← distillPropToTerm claim) (mkSort Level.zero)
+          (← getLCtx).findDeclRevM? fun d => do
+            return if !d.isImplementationDetail && (← withReducible (isDefEq d.type claim)) then some d else none
+        if holds.isNone then throwErrorAt stx "nothing here says that {said}"
+      addConstInfo stx decl
+      return some (.definition stx decl)
+    if !of_.isEmpty then return none
+    let theorems := (nameRegistryExt.getState env).byPhrase.fold (init := #[]) fun found key entries =>
+      if key.startsWith s!"{normalizePhrase name} of " then
+        found ++ (entries.filter (·.kind == .theorem)).map (·.declName) else found
+    return if theorems.isEmpty then none else some (.choice (theorems.map (.theoremRef stx ·)))
   resolveOne? (phrase : String) (isDef : Bool) : TacticM (Option ResolvedReason) := do
     let env ← getEnv
     let entries := findByPhrase env phrase
@@ -1032,7 +1112,8 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
                       replaceMainGoal [sgD]
                       let _ ← runConcreteCloser
                   setGoals []
-                  recordedParts := recordedParts.push s!"apply {decl.userName}"
+                  recordedParts := recordedParts.push <| if sgs.isEmpty then s!"apply {decl.userName}" else
+                    s!"apply {decl.userName} <;> first | assumption | rfl | (and_intros <;> assumption) | simp_all"
                   closed := true
                 catch _ => restoreState sLoc
         -- 3c: Registered @[distill_ext] fallback (only when subgoals already hold in context)
@@ -1119,9 +1200,10 @@ def auditReason (claimType : Expr) (reason : ResolvedReason) (pf : Expr) :
 with other names for them, and those that are not in scope as they are said have to be stated. -/
 private def Justified.lean (just : Justified) (facts : Array (FVarId × Name × ResolvedFact) := #[]) :
     TacticM (Sum String String) := do
-  let some run := just.method? | do
+  let cites (i : Nat) := just.script.any fun line => (line.splitOn s!"_distill_cite_{i}").length > 1
+  if just.method?.isNone && !((List.range facts.size).any cites) then
     let script? := if just.script.isEmpty then none else some ("; ".intercalate just.script.toList)
-    finalizeRecordedProof just.pf script?
+    return ← finalizeRecordedProof just.pf script?
   let mut rename : List (Name × Name) := []
   let mut stated : Array String := #[]
   let mut avoid : Array Name := #[]
@@ -1137,7 +1219,10 @@ private def Justified.lean (just : Justified) (facts : Array (FVarId × Name × 
       rename := (name, new) :: rename
       stated := stated.push <| writeLean (← getEnv) `claim [("name", toString new),
         ("type", ← ppExprOneLine fact.prop), ("proof", ← formatCleanProofTerm fact.pf)]
-  return .inr <| "; ".intercalate (stated ++ just.script ++ [← run.print rename]).toList
+  let script := just.script.map fun line => rename.foldl (init := line) fun line (old, new) =>
+    line.replace (toString old) (toString new)
+  let last ← just.method?.mapM (·.print rename)
+  return .inr <| "; ".intercalate (stated ++ script ++ last.toArray).toList
 
 /-- What a detail gives as the reason for a proof, and whether it is "the definition of" that. -/
 private def Justified.reason? (just : Justified) (cited : ResolvedReason) (exprs : Array Expr)

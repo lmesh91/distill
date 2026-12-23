@@ -66,10 +66,17 @@ As a sentence runs, it records the Lean tactics that do the same thing. The Code
 | Leave out                              | `Proof omitted.`                                                                                              |
 | Comment                                | `Remark: ...`                                                                                                 |
 
+| Counterexample | `Take a = 2 and b = 6.` `The integer 3 is a counterexample.` `This fails for n = 2.` |
+| The same to both sides | `Subtracting 3 from both sides gives x = 2.` |
+| The last subject | `Then n * n = 2 * k, which is even.` `Since n is not even, it is odd.` |
+
 ### What a writer leaves out
 
 - **Routine steps** (`English/Routine.lean`): when nothing else proves a claim, Distill unfolds the definitions that it is about, takes apart what the facts say, tries the few objects that they mention, and closes each part with a tactic. The step shows a detail that says "by routine steps", and Code view shows the tactics that were found.
 - **What a sentence takes for granted** (`Tactics.lean`): "there is an x such that P" and "if P, then Q" are facts, and a writer goes on as if `x` had been chosen or `P` supposed. If a sentence is not understood or does not follow, it is read once more after that, and a detail says what was done. An implication opens a case only if its assumption is one of the cases of a known fact.
+- **How far an assumption goes** (`underAssumption`): in "If P, then Q, so R", `R` can be said under `P`. The step is then the claim "if P, then R" with its proof.
+- **The end of a proof**: that a counterexample is one, that the cases add up, or that the last claim says the goal in other words, is done at the end if it is routine, and only after a claim. It is a detail of the last step.
+- **The same in other words**: "Suppose a and b are odd" can stand for "neither is even", if each follows from the other in a routine step.
 
 ## Lean to English
 
