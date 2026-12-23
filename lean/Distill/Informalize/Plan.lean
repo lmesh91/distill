@@ -1,9 +1,7 @@
 import Lean
 import Distill.Core.Registry
-import Distill.Core.StepRender
 import Distill.Core.Document
-import Distill.Core.Connectives
-import Distill.Informalize.Trace
+import Distill.Informalize.PlanCases
 
 /-!
 # Distill.Informalize.Plan
@@ -16,310 +14,6 @@ derived strictly from elaborated proof terms (`Expr`) and `InfoTree` goal/contex
 namespace Distill.Informalize
 
 open Lean Meta Elab Distill.Core
-
-/-- What a step does: a move that Distill can explain, or something that it has to show as it is. -/
-inductive PlannedAction where
-  | move (m : Move Formula Reason)
-  /-- An English sentence, as it was written. -/
-  | english (raw : String)
-  /-- The steps for one of several goals. -/
-  | branch (goal? : Option Formula)
-  /-- A step without an explanation. -/
-  | opaque (isTerm : Bool) (goal? : Option Formula)
-
-/-- The Lean source of a step. A step that Distill worked out itself has none, so it is described
-here and written when it is rendered. -/
-inductive StepSource where
-  | written (text : String)
-  | intro (names : Array Name)
-  | «have» (name : String) (claim proof : Formula)
-  | exact (proof : Formula)
-  | term (proof : Formula)
-  | both (first second : StepSource)
-  deriving Inhabited
-
-/-- Planned intermediate step produced by `planDecl` and consumed by `renderPlannedStep`. It holds
-mathematics as `Formula`s: nothing is printed until it is rendered. -/
-structure PlannedStep where
-  idx : Nat
-  action : PlannedAction
-  sourceMode : StepSourceMode
-  origin : StepOrigin := .authored
-  folded : Bool := false
-  spans : Array RpcSpan
-  source : StepSource
-  primaryStep? : Option ExtractedStep := none
-  generatedChildren : Array InteractiveStep := #[]
-  children : Array PlannedStep := #[]
-  groupedChildren : Array PlannedStep := #[]
-  /-- What automation did inside the step, for a reader who opens it. -/
-  trace : Array (Move Formula Reason) := #[]
-  /-- The goals that a split leaves. -/
-  branches : Array Branch := #[]
-  admittedDeps : Array Nat := #[]
-  concludes? : Option Expr := none
-  isTrivialConclude : Bool := false
-  isAdmitted : Bool := false
-
-private def hasSorryExpr (e : Expr) : Bool :=
-  e.hasSorry || e.getUsedConstants.contains ``sorryAx
-
-private def mkLeanStep (idx : Nat) (action : PlannedAction) (span : RpcSpan) (source : StepSource)
-    (children : Array PlannedStep := #[]) (origin : StepOrigin := .authored)
-    (folded : Bool := false) (admittedDeps : Array Nat := #[])
-    (concludes? : Option Expr := none) (isTrivialConclude : Bool := false)
-    (isAdmitted : Bool := false) : PlannedStep :=
-  { idx, action, sourceMode := .lean, origin, folded, spans := #[span], source,
-    children, admittedDeps, concludes?, isTrivialConclude, isAdmitted }
-
-private def buildIntroItems (decls : Array LocalDecl) : MetaM (Array (Intro Formula)) := do
-  let mut items := #[]
-  let mut object? : Option FVarId := none
-  for d in decls do
-    if d.type.isSort then continue
-    if ← isProp d.type then
-      let fact ← Formula.of d.type
-      if object?.any (isMemOfFVar d.type) then items := items.pop.push (.member fact)
-      else items := items.push (.fact fact)
-      object? := none
-    else
-      items := items.push (.object (← Formula.of (mkFVar d.fvarId)))
-      object? := some d.fvarId
-  return items
-
-private def mergeNatDeps (a b : Array Nat) : Array Nat :=
-  let dedup := (a ++ b).foldl (init := #[]) fun acc n =>
-    if acc.contains n then acc else acc.push n
-  dedup.qsort (· < ·)
-
-private def collectAdmittedDepsFor
-    (admittedFVars : Std.HashMap FVarId (Array Nat)) (e : Expr) : Array Nat :=
-  (Lean.collectFVars {} e).fvarIds.foldl (init := #[]) fun acc fv =>
-    match admittedFVars[fv]? with
-    | some ds => mergeNatDeps acc ds
-    | none => acc
-
-/-- Detect `Or.elim` / `Or.casesOn` / `Or.rec` applied to a disjunction scrutinee,
-returning `(leftProp, rightProp, scrutinee, some (leftBranch, rightBranch))` when branches are
-present. -/
-private partial def findOrElimInfo? (e : Expr) :
-    Option (Expr × Expr × Expr × Option (Expr × Expr)) :=
-  let e := e.consumeMData.headBeta
-  let fn := e.getAppFn
-  let args := e.getAppArgs
-  if (fn.isConstOf ``Or.elim || fn.isConstOf ``Or.casesOn || fn.isConstOf ``Or.rec) &&
-     args.size >= 4 then
-    let branches? := if args.size >= 6 then some (args[4]!, args[5]!) else none
-    some (args[0]!, args[1]!, args[3]!, branches?)
-  else
-    match e with
-    | .letE _ _ _ b _ => findOrElimInfo? b
-    | _ => none
-
-/-- The step that finishes a goal with a proof that uses `cited` and `reason`. -/
-private def concludeWith (goal : Formula) (cited : Array Expr) (reason : Reason)
-    (isAssumption isProjection : Bool) : MetaM PlannedAction := do
-  let manner := if !reason.isNone then .plain
-    else if isAssumption then .known else if isProjection then .inParticular else .plain
-  return .move (.claim #[goal] (← cited.mapM (Formula.of ·)) reason manner (closes := true))
-
-mutual
-
-/-- Walk a compound proof term `Expr` and unfold nontrivial proof subterms into folded child steps
-under a structural `We show that P.` goal step; returns `none` for simple single-sentence proofs. -/
-private partial def planCompoundClose (env : Environment) (declName : Name)
-    (lctxBefore : LocalContext) (span : RpcSpan) (goalType val : Expr)
-    (idx : Nat := 0) (isGen : Bool := false)
-    (admittedDeps : Array Nat := #[]) : MetaM (Option PlannedStep) := do
-  let val ← instantiateMVars val
-  if (methodOfProof? env val).isSome then return none
-  let valClean := val.consumeMData
-  if !valClean.isApp || isReflProof valClean then return none
-  let origin := if isGen then .generated else .authored
-  let trace (claim proof : Expr) : MetaM (Array (Move Formula Reason)) := do
-    if (methodOfProof? env proof).isNone then return #[]
-    try traceProof { declName, claim, proof } catch _ => return #[]
-  let calcSteps := calcSteps goalType valClean
-  if calcSteps.size ≥ 2 then
-    let some chain ← calcChain declName calcSteps | return none
-    -- A step that needs a proof of its own has it inside.
-    let mut children := #[]
-    let mut traces := #[]
-    for (claim, proof) in calcSteps do
-      traces := traces ++ (← trace claim proof)
-      if let some inside ← planCompoundClose env declName lctxBefore span claim proof children.size true then
-        children := children.push inside
-      else if isOpaqueProof env proof && !isReflProof proof then
-        children := children.push <| mkLeanStep children.size (.opaque true (← Formula.of claim)) span
-          (.term (← Formula.of proof)) (origin := .generated)
-    let step := mkLeanStep idx (.move chain) span (.exact (← Formula.of valClean)) children
-      (origin := origin) (admittedDeps := admittedDeps) (concludes? := some goalType)
-    return some { step with trace := traces }
-  if isRewriting valClean then
-    if isUnsupportedTerm env valClean then return none
-    let chain ← calculation declName goalType valClean
-    let #[.calculate start links] := chain | return none
-    if goalType.eq?.isNone || links.size < 2 then return none
-    return some <| mkLeanStep idx (.move (.calculate start links)) span (.exact (← Formula.of valClean))
-      (origin := origin) (folded := isGen) (admittedDeps := admittedDeps) (concludes? := some goalType)
-  let proofArgs ← collectDirectProofArgs valClean
-  let steps ← proofArgs.filterM fun (a, _) => return !(← isTrivialProofArg a)
-  if steps.isEmpty then return none
-  -- What is left uses the claims of these steps, which stand for their proofs.
-  let rest ← valClean.getAppArgs.mapM fun a => do
-    match steps.find? (·.1 == a) with
-    | some (_, aTy) => mkFreshExprMVar aTy
-    | none => return a
-  let outer := mkAppN valClean.getAppFn rest
-  if isUnsupportedTerm env outer then return none
-  let goal ← Formula.of goalType
-  let mut children : Array PlannedStep := #[]
-  let mut prevShape? : Option (Option Name × Array Name × Nat) := none
-  for (a, aTy) in steps do
-    let nested? ← planCompoundClose env declName lctxBefore span aTy a children.size true
-    if let some nested := nested? then
-      children := children.push nested
-      prevShape? := none
-    else if isUnsupportedTerm env a then
-      let (claim, term) := (← Formula.of aTy, StepSource.term (← Formula.of a))
-      -- It can be a proof of several steps, such as `fun x hx => ⟨f x, …⟩`.
-      let inside ← planExprProof env declName span aTy a
-      let isExplained := inside.any fun p => !(p.action matches .opaque .. | .move (.introduce _))
-      children := children.push <| if isExplained then
-          mkLeanStep children.size (.move (.prove claim {})) span term inside (origin := .generated)
-            (concludes? := some aTy) (isAdmitted := inside.any (·.isAdmitted))
-        else mkLeanStep children.size (.opaque true claim) span term (origin := .generated)
-      prevShape? := none
-    else
-      let (cited, reason) ← analyzeProofTerm declName lctxBefore aTy a
-      let shape := (reason.definition?.map (·.declName), reason.theorems.map (·.declName), cited.size)
-      let isSimilar := prevShape? == some shape && !reason.isNone
-      prevShape? := some shape
-      let claim ← Formula.of aTy
-      let action := .move <| .claim #[claim] (← cited.mapM (Formula.of ·)) reason
-        (if isSimilar then .similarly else .plain) (closes := false)
-      let step := mkLeanStep children.size action span (.have "_" claim (← Formula.of a))
-        (origin := .generated) (folded := true) (concludes? := some aTy)
-      children := children.push { step with trace := ← trace aTy a }
-  let (cited, outerReason) ← analyzeProofTerm declName lctxBefore goalType outer
-  let manner := if isProjectionProof valClean && outerReason.isNone then .inParticular else .plain
-  let conclude := .move <| .claim #[goal] (← cited.mapM (Formula.of ·)) outerReason manner
-    (closes := true)
-  let source := .exact (← Formula.of valClean)
-  children := children.push <| mkLeanStep children.size conclude span source
-    (origin := .generated) (folded := true) (concludes? := some goalType)
-  let (_, allReasons) ← analyzeProofTerm declName lctxBefore goalType valClean
-  -- A preview of the reasons inside, if there are few.
-  let preview := if allReasons.theorems.size ≤ 3 then allReasons.theorems else #[]
-  return some <| mkLeanStep idx (.move (.prove goal { theorems := preview })) span source
-    (children := children) (origin := origin)
-    -- A part without an explanation is never out of sight.
-    (folded := isGen && children.all (·.folded))
-    (admittedDeps := admittedDeps) (concludes? := some goalType)
-
-/-- Decompose a term-mode proof (lambdas, `have`/`let`, `sorry`, applications) into structured
-`PlannedStep`s, falling back conservatively on unsupported constructs (induction, tactics) to
-`.opaque`. -/
-private partial def planExprProof (env : Environment) (declName : Name) (span : RpcSpan)
-    (goalType proofTerm : Expr) (startIdx : Nat := 0)
-    (admittedFVars : Std.HashMap FVarId (Array Nat) := {}) : MetaM (Array PlannedStep) := do
-  let proofTerm ← instantiateMVars proofTerm
-  let goalType ← instantiateMVars goalType
-  let term := StepSource.term (← Formula.of proofTerm)
-  if proofTerm.isLambda then
-    return ← lambdaTelescope proofTerm fun fvars body => do
-      let decls ← fvars.mapM (·.fvarId!.getDecl)
-      let lctxClean ← withReadableNames (← getLCtx)
-      withLCtx lctxClean (← getLocalInstances) do
-        let cleanDecls := decls.map fun d => lctxClean.get! d.fvarId
-        let items ← buildIntroItems cleanDecls
-        let introNames := (cleanDecls.filter (!·.type.isSort)).map (·.userName.eraseMacroScopes)
-        let introStep := mkLeanStep startIdx (.move (.introduce items)) span (.intro introNames)
-        let mut expectedBodyTy := goalType
-        for fv in fvars do
-          let tyWhnf ← whnf expectedBodyTy
-          if tyWhnf.isForall then
-            expectedBodyTy := tyWhnf.bindingBody!.instantiate1 fv
-          else
-            expectedBodyTy ← inferType body
-            break
-        let rest ← planExprProof env declName span expectedBodyTy body (startIdx + 1) admittedFVars
-        return if items.isEmpty then rest else #[introStep] ++ rest
-  if let .letE n t v b _ := proofTerm then
-    if !(← isProp t) then
-      return ← planExprProof env declName span goalType (b.instantiate1 v) startIdx admittedFVars
-    let lctxBefore ← getLCtx
-    let claim ← Formula.of t
-    let nm := cleanBinderName n true 0
-    let vHasSorry := hasSorryExpr v
-    let vDeps := collectAdmittedDepsFor admittedFVars v
-    let source := StepSource.have nm claim (← Formula.of v)
-    let derive (cited : Array Formula) (reason : Reason) : PlannedAction :=
-      .move (.claim #[claim] cited reason .plain (closes := false))
-    let vStep : PlannedStep ←
-      if vHasSorry then
-        let gapChild := mkLeanStep 0 (.move .omit) span (.written "sorry") (isAdmitted := true)
-        pure <| mkLeanStep startIdx (derive #[] {}) span source
-          (children := #[gapChild]) (concludes? := some t) (isAdmitted := true)
-      else if isOpaqueProof env v then
-        let opChild := mkLeanStep 0 (.opaque true claim) span (.term (← Formula.of v))
-        pure <| mkLeanStep startIdx (derive #[] {}) span source
-          (children := #[opChild]) (admittedDeps := vDeps) (concludes? := some t)
-      else
-        let (cited, reason) ← analyzeProofTerm declName lctxBefore t v
-        pure <| mkLeanStep startIdx (derive (← cited.mapM (Formula.of ·)) reason) span source
-          (admittedDeps := vDeps) (concludes? := some t)
-    return ← withLetDecl (Name.mkSimple nm) t v fun fv => do
-      let admitted' :=
-        if vHasSorry then admittedFVars.insert fv.fvarId! #[startIdx + 1]
-        else if !vDeps.isEmpty then admittedFVars.insert fv.fvarId! vDeps
-        else admittedFVars
-      let tail ←
-        planExprProof env declName span goalType (b.instantiate1 fv) (startIdx + 1) admitted'
-      return #[vStep] ++ tail
-  if hasSorryExpr proofTerm then
-    return #[mkLeanStep startIdx (.move .omit) span term (isAdmitted := true)]
-  let leafDeps := collectAdmittedDepsFor admittedFVars proofTerm
-  let goal ← Formula.of goalType
-  if let some (aTy, bTy, _, some (fL, fR)) := findOrElimInfo? proofTerm then
-    let planBranch (pTy fBr : Expr) (bIdx : Nat) : MetaM PlannedStep := do
-      let kids ←
-        if fBr.isLambda then
-          lambdaBoundedTelescope fBr 1 fun _ body =>
-            planExprProof env declName span goalType body 0 admittedFVars
-        else
-          withLocalDeclD `h pTy fun fv =>
-            planExprProof env declName span goalType (mkApp fBr fv) 0 admittedFVars
-      return mkLeanStep bIdx (.move (.case #[← Formula.of pTy] #[])) span term
-        (children := kids) (admittedDeps := leafDeps) (isAdmitted := kids.any (·.isAdmitted))
-    let disjunction ← Formula.of (mkApp2 (mkConst ``Or) aTy bTy)
-    return #[
-      mkLeanStep startIdx (.move (.cases disjunction (some 2))) span term (admittedDeps := leafDeps),
-      ← planBranch aTy fL (startIdx + 1), ← planBranch bTy fR (startIdx + 2)]
-  if let (``Iff.intro, #[p, q, there, back]) := proofTerm.consumeMData.getAppFnArgs then
-    let direction (idx : Nat) (a b proof : Expr) : MetaM PlannedStep := do
-      let goal ← mkArrow a b
-      let kids ← planExprProof env declName span goal proof.consumeMData 0 admittedFVars
-      return mkLeanStep idx (.branch (← Formula.of goal)) span term (children := kids)
-        (admittedDeps := leafDeps) (isAdmitted := kids.any (·.isAdmitted))
-    let first ← direction (startIdx + 1) p q there
-    let second ← direction (startIdx + 2) q p back
-    let parts := #[← Formula.of (← mkArrow p q), ← Formula.of (← mkArrow q p)]
-    return #[mkLeanStep startIdx (.move (.split parts .directions {})) span term
-      (admittedDeps := leafDeps), first, second]
-  let comp? ←
-    planCompoundClose env declName (← getLCtx) span goalType proofTerm startIdx false leafDeps
-  if let some comp := comp? then
-    return #[comp]
-  if isOpaqueProof env proofTerm then
-    return #[mkLeanStep startIdx (.opaque true goal) span term (admittedDeps := leafDeps)]
-  let (cited, reason) ← analyzeProofTerm declName (← getLCtx) goalType proofTerm
-  let isAssump := proofTerm.consumeMData.isFVar
-  let action ← concludeWith goal cited reason isAssump (isProjectionProof proofTerm)
-  return #[mkLeanStep startIdx action span term (admittedDeps := leafDeps)
-    (concludes? := some goalType) (isTrivialConclude := isAssump && reason.isNone)]
-
-end
 
 /-- What the goal `g` asks for. -/
 private def goalFormula? (mctx : MetavarContext) (g : MVarId) : Option Formula :=
@@ -367,7 +61,7 @@ private def planMethodStep (declName : Name) (step : ExtractedStep) (method : Me
     let goalsLeft ← step.goalsAfter.mapM fun (g : MVarId) => do instantiateMVars (← g.getType)
     let facts ← (facts.filter (!goalsLeft.contains ·)).mapM (Formula.of ·)
     if step.goalsAfter.length == rest.length then
-      return some (.move (.claim #[← Formula.of type] facts reason .plain (closes := true)), type)
+      return some (.move (closingMove (← Formula.of type) facts reason), type)
     let after? : Option MetavarDecl := step.goalsAfter.head?.bind (step.mctxAfter.findDecl? ·)
     let some after := after? | return none
     if step.goalsAfter.length != rest.length + 1 then return none
@@ -409,6 +103,33 @@ private def traceStep (declName : Name) (step : ExtractedStep) (planned : Planne
     let claim ← instantiateMVars (← if made.isSome then inferType proof else pure before.type)
     let proof := if isTacticProof proof then proof else markMethod step.stxKind proof
     traceProof { declName, claim, proof }
+
+/-- A step that leaves one goal, if it shows the goal in part, argues by contradiction, or changes
+nothing that a reader sees. -/
+private def planOneGoal (declName : Name) (step : ExtractedStep) :
+    IO (Option (Array (Move Formula Reason))) := do
+  let [goal] := step.newGoals | return none
+  let some proof := step.assignedExpr? | return none
+  let some before := step.goalsBefore.head?.bind step.mctxBefore.findDecl? | return none
+  let some after := step.mctxAfter.findDecl? goal | return none
+  ({ step.ctx with mctx := step.mctxAfter }).runMetaM before.lctx do
+    let (old, new) := (← instantiateMVars before.type, ← instantiateMVars after.type)
+    let added : Array LocalDecl := newlyIntroducedDeclsPlan before.lctx after.lctx
+    let news : Array LocalDecl ← added.filterM fun (d : LocalDecl) => return (← isClass? d.type).isNone
+    if new.consumeMData.isFalse && !old.consumeMData.isFalse then if let #[d] := news then
+      if ← isProp d.type then
+        return some #[.suppose (← withLCtx after.lctx after.localInstances <| Formula.of d.type)]
+    -- `rename_i`, `classical` and `clear` are about names and instances.
+    if news.isEmpty && old == new && (← keepsFacts before.lctx after.lctx) then return some #[]
+    if let some moves ← planPartial declName old proof then if !moves.isEmpty then return some moves
+    return none
+where
+  /-- Every fact that is there afterwards was there before. -/
+  keepsFacts (before after : LocalContext) : MetaM Bool :=
+    after.allM fun d => do
+      if d.isImplementationDetail then return true
+      let some old := before.find? d.fvarId | return (← isClass? d.type).isSome
+      return (← instantiateMVars old.type) == (← instantiateMVars d.type)
 
 mutual
 
@@ -503,6 +224,15 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
   if step.goalsBefore == [termGoal] then
     if let some goal := goalBefore? then
       if !(← ciBefore.runMetaM lctxBefore (isProp goal.type)) then return #[]
+  -- Several moves of one tactic. Only the first has its source.
+  let asSteps (moves : Array (Move Formula Reason)) (branches : Array Branch := #[]) : Array PlannedStep :=
+    moves.mapIdx fun i m =>
+      let planned := mkStep (.move m) (branches := if i + 1 == moves.size then branches else #[])
+        (generatedChildren := if i == 0 then step.generatedChildren else #[])
+      if i == 0 then planned else { planned with source := .written "" }
+  if (methodExplaining? env step.stxKind).isNone then
+    if let some (moves, branches) ← planCases declName step then return asSteps moves branches
+    if let some moves ← planOneGoal declName step then return asSteps moves
   if let some method := methodExplaining? env step.stxKind then
     match ← planMethodStep declName step method with
     | some (action, concludes?) => return #[mkStep action (concludes? := concludes?)]
@@ -864,14 +594,20 @@ private partial def pairBranchGoals
         pending := pending.erase g
     | _ =>
       -- Several goals that differ only in what is left to show are not cases of anything.
-      if ps.branches.any fun b => !b.gives.facts.isEmpty || !b.intro.isEmpty then
+      if ps.branches.any fun b => !b.gives.facts.isEmpty || !b.intro.isEmpty || b.induction?.isSome then
         let goals := (ps.primaryStep?.map (·.goalsAfter)).getD []
         for (g, b) in goals.toArray.zip ps.branches do pending := pending.insert g b
     let (kids, pNext) := pairBranchGoals ps.children pending
     pending := pNext
     match ps.action, matched? with
     | .branch _, some b =>
-      if !b.gives.facts.isEmpty then
+      if let some isStep := b.induction? then
+        let hypothesis? := (b.hypothesisFor?.map .supposeFor) <|>
+          if b.intro.isEmpty then none else some (.introduce b.intro)
+        let start := hypothesis?.toArray.map fun (m : Move Formula Reason) =>
+          { idx := 0, action := .move m, sourceMode := .lean, spans := #[b.introSpan], source := .written "" : PlannedStep }
+        out := out.push { ps with action := .move (.inductionCase isStep false), children := start ++ kids }
+      else if !b.gives.facts.isEmpty then
         let restates := match (kids[0]?.map (·.action) : Option PlannedAction) with
           | some (.move (.introduce #[.fact f])) => b.gives.facts.any f.same
           | _ => false

@@ -2399,8 +2399,8 @@ set_option Elab.async false in
     "theorem s1_f2b (P Q : Prop) (h : P ∨ Q) : Q ∨ P := by",
     "  have h1 : Q ∨ P := Or.elim h Or.inr Or.inl",
     "  exact h1",
-    "theorem s1_f2c (P : Prop) (n : Nat) (h : P) (k : 0 + n = n) : P ∧ 0 + n = n := by",
-    "  exact And.intro h (Nat.rec (motive := fun n => 0 + n = n) rfl (fun _ ih => congrArg Nat.succ ih) n)"
+    "theorem s1_f2c (P Q : Prop) (h : P) (k : 0 = 1) : P ∧ Q := by",
+    "  exact And.intro h (Nat.noConfusion k)"
   ]
   let (s1f2Insp, s1f2Msgs, _) ← elabAndInspect s1f2Src "s1_f2.lean"
   if s1f2Msgs.hasErrors then throwError "elaboration failed"
@@ -2413,7 +2413,7 @@ set_option Elab.async false in
     throwError s!"Or.elim inside And.intro is not explained: {s1f2Split.children.map (·.englishSource?)}"
   let s1f2Rec := (s1f2Insp.declarations[2]!).steps[0]!
   if s1f2Rec.children.map (·.kind) != #[.opaque, .close] || s1f2Rec.children[0]!.folded then
-    throwError s!"expected an unfolded opaque part for Nat.rec inside And.intro, got {s1f2Rec.children.map (·.kind)}"
+    throwError s!"expected an unfolded opaque part for noConfusion inside And.intro, got {s1f2Rec.children.map (·.kind)}"
   if (s1f2Insp.declarations[1]!).steps[0]!.kind != .opaque then
     throwError s!"expected opaque for have with Or.elim, got {(s1f2Insp.declarations[1]!).steps[0]!.kind}"
 

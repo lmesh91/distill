@@ -52,6 +52,8 @@ structure ExtractedStep where
   admittedDeps : Array Nat := #[]
   hasTermInfo : Bool := false
   hasNestedTactic : Bool := false
+  /-- `cases … with`: `goalsAfter` are the goals of the alternatives, which are the next steps. -/
+  hasAlternatives : Bool := false
 
 /-- A single theorem/lemma/example extracted from a command's `InfoTree`. -/
 structure ExtractedDecl where
@@ -442,6 +444,25 @@ private def endOfProofAsStep? (tree : InfoTree) : Option ExtractedStep :=
           goalsBefore := ti.goalsBefore, goalsAfter := ti.goalsAfter } :: acc
     | _ => acc).head?
 
+/-- `| succ n ih =>` in `induction … with`. -/
+private def isAlternative (stx : Syntax) : Bool :=
+  stx.isOfKind nullKind && stx[0].getArgs.any (·.isOfKind ``Lean.Parser.Tactic.inductionAltLHS)
+
+/-- The goals of the alternatives after `with`, and the part of the tactic before them. -/
+private partial def alternativesIn (children : PersistentArray InfoTree) :
+    Array MVarId × Option Syntax :=
+  children.foldl (init := (#[], none)) fun (goals, head?) t => match t with
+    | .context _ t => join (goals, head?) (alternativesIn (PersistentArray.empty.push t))
+    | .hole _ => (goals, head?)
+    | .node info inner => match info with
+      | .ofTacticInfo ti =>
+        if isAlternative ti.stx then (goals ++ (ti.goalsBefore.head?.toArray), head?)
+        else if ti.stx.isOfKind nullKind then
+          join (goals, head? <|> some ti.stx) (alternativesIn inner)
+        else (goals, head?)
+      | _ => join (goals, head?) (alternativesIn inner)
+where join (a b : Array MVarId × Option Syntax) := (a.1 ++ b.1, a.2 <|> b.2)
+
 /-- Collect all atomic `ExtractedStep`s from an `InfoTree` using container recursion and
 atomic-tactic pruning so internal macro expansions are not duplicated. -/
 partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array ExtractedStep) := do
@@ -457,7 +478,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
       match info, ctx? with
       | .ofTacticInfo ti, some ctx =>
         let k := ti.stx.getKind
-        let isAltBranch := k == `null && (syntaxSourceString ti.stx).startsWith "| "
+        let isAltBranch := isAlternative ti.stx || k == `null && (syntaxSourceString ti.stx).startsWith "| "
         if isBranchContainerKind k || isAltBranch then
           let span? := syntaxRpcSpan? fm ti.stx
           if let some span := span? then
@@ -510,9 +531,20 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
             if !seen.contains key then
               seenRef.set (seen.insert key)
               let mode : StepSourceMode := if isEnglishTacticKind k then .english else .lean
+              -- The step of `cases … with` is only to consider them. Each is a step of its own.
+              let (alternatives, head?) :=
+                if mode == .lean then alternativesIn children else (#[], none)
+              let hasAlternatives := !alternatives.isEmpty
+              let goalsAfter := alternatives.toList ++ ti.goalsAfter
+              let raw := match head? with
+                | some head => if hasAlternatives then syntaxSourceStringWithFile fm head else raw
+                | none => raw
+              let span := match head?.bind (syntaxRpcSpan? fm) with
+                | some s => if hasAlternatives then s else span
+                | none => span
               let (assigned?, consts, assignSorry) :=
                 match ti.goalsBefore.head? with
-                | some g => inspectStepAssignment ti.mctxAfter g ti.goalsAfter (closedBy children)
+                | some g => inspectStepAssignment ti.mctxAfter g goalsAfter (closedBy children)
                 | none => (none, #[], false)
               -- For `have ... := by ...` and English goal steps, also collect nested sub-tactics
               -- into `children`.
@@ -541,7 +573,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
                   match e.consumeMData with
                   | .app (.lam _ _ _ _) _ | .letE _ _ _ _ _ => true
                   | _ => false).getD false
-              if hasNestedEnglish || (mode == .lean && hasSubTacticSeq && isHaveOrLetAssign) then
+              if hasNestedEnglish || (mode == .lean && hasSubTacticSeq && isHaveOrLetAssign && !hasAlternatives) then
                 let childRef ← IO.mkRef (#[] : Array ExtractedStep)
                 for c in children do visitInto childRef ctx? c
                 nestedChildren := sortAndIndexSteps (← childRef.get)
@@ -567,7 +599,8 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
                 mctxBefore := ti.mctxBefore
                 mctxAfter := ti.mctxAfter
                 goalsBefore := ti.goalsBefore
-                goalsAfter := ti.goalsAfter
+                goalsAfter
+                hasAlternatives
                 assignedExpr? := assigned?
                 usedConstants := consts
                 hasSorry
@@ -579,6 +612,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
                 hasTermInfo := hasTerm
                 hasNestedTactic := hasNestedTac
               })
+              if hasAlternatives then for c in children do visitInto outRef ctx? c
             pure ()
         else
           for c in children do visitInto outRef ctx? c

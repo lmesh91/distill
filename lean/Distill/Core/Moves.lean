@@ -309,7 +309,9 @@ def Move.say : Move Formula Reason → MetaM Phrase
       Core.say (s!"\{by}{since.decapitalize}we can choose \{objects}{such}.") slots
   | .witness objects values works => do
     let given ← (objects.zip values).toList.mapM fun (x, v) => do
-      return Core.say "{x} = {v}" [("x", ← x.phrase), ("v", ← v.phrase)]
+      let (x, v) := (← x.print, ← v.print)
+      -- "k = k" is about two things that have the same name.
+      return { mathPhrase s!"{x} = {v}" with text := #[.math (if x == v then x else s!"{x} = {v}")] }
     return Core.say (if !works then "Take {given}."
       else if given.length == 1 then "We claim that {given} works." else "We claim that {given} work.")
       [("given", listPhrases given)]
