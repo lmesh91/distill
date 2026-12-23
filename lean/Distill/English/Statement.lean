@@ -123,22 +123,33 @@ private def propAfter (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinde
 /-- "Let f : ℤ → ℤ be given by f(n) = 2 * n" says what kind of object `f` is, and what its values are. Other lines
 stay as they are. -/
 private def functionLines (line : Syntax) : CommandElabM (Array Syntax) := do
+  if line.isOfKind ``dsLetWithKind then
+    return #[(mkNode ``dsLet #[mkAtom "Let ", phraseWithKind line[1] line[4], mkAtom "."]).raw]
   if !line.isOfKind ``dsFunction then return #[line]
-  let parts := line.getArgs.flatMap fun s => if s.isOfKind groupKind then s.getArgs else #[s]
-  let some i := parts.findIdx? fun s => (s matches .atom ..) && s.getAtomVal.trimAscii.toString == ":"
-    | throwErrorAt line "say what kind of function this is"
-  let (f, type) := (parts[i - 1]!, parts[i + 1]!)
-  let equation : Term := ⟨line[line.getNumArgs - 3]!⟩
-  let `($left = $_) := equation | throwErrorAt equation "say what the values of the function are with an equation"
-  let mut arguments : Array Ident := #[]
-  for x in left.raw.topDown do
-    if x.isIdent && x.getId != f.getId then arguments := arguments.push ⟨x⟩
-  if arguments.isEmpty then throwErrorAt left "say what the function is for any argument"
+  let f ← readFunctionPhrase line[0]
   let object := mkNode ``dnpDescribed
-    #[mkNullNode, mkNullNode, mkNullNode #[f], mkNullNode #[parts[i]!, type], mkNullNode, mkNullNode]
-  let values ← arguments.foldrM (init := equation) fun x body => `(∀ $x:ident, $body)
+    #[mkNullNode, mkNullNode, mkNullNode #[f.name], mkNullNode #[mkAtom ":", f.type], mkNullNode, mkNullNode]
+  let values ← f.arguments.foldrM (init := f.equation) fun x body => `(∀ $x:ident, $body)
   return #[(mkNode ``dsLet #[mkAtom "Let ", object, mkAtom "."]).raw,
     (mkNode ``dsSuppose #[mkAtom "Suppose ", mkNullNode, values, mkAtom "."]).raw]
+
+/-- "Let a and b be odd integers. Then their sum is even": put the two objects of a line before in place of
+"their". -/
+private def withTheirObjects (lines : Array Syntax) : CommandElabM (Array Syntax) := do
+  let mut pair? : Option (Syntax × Syntax) := none
+  let mut out := #[]
+  for line in lines do
+    let isTheirs (s : Syntax) := s.isIdent && (s.getId == theirFirst || s.getId == theirSecond)
+    let mut line := line
+    if let some it := line.find? isTheirs then
+      let some (a, b) := pair? | throwErrorAt it "it is not clear which two objects this is about. Say their names"
+      line ← line.replaceM fun s => return if isTheirs s then some (if s.getId == theirFirst then a else b) else none
+    let names := if line.isOfKind ``dsLetBe then (extractVarList line[1]).map (·.raw)
+      else if line.isOfKind ``dsLet then (namesOf (mainPhrase line[1])).map fun x => (mkIdent x).raw else #[]
+    if let #[a, b] := names then pair? := some (a, b)
+    else if !names.isEmpty then pair? := none
+    out := out.push line
+  return out
 
 /-- Turn the lines of a statement ("Let …", "Suppose that …", "Then …") into binders and a
 conclusion, if there is one. -/
@@ -146,7 +157,7 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
     CommandElabM (Array (TSyntax `Lean.Parser.Term.bracketedBinder) × Option (TSyntax `term)) := do
   let mut introductions : Array (Syntax × Option Described) := #[]
   let mut earlier : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := #[]
-  let lines ← lines.flatMapM functionLines
+  let lines ← withTheirObjects (← lines.flatMapM functionLines)
   -- "Suppose P and Q" is two lines, if one of them says what kind some objects are.
   let lines := lines.flatMap fun line =>
     if !line.isOfKind ``dsSuppose then #[line] else

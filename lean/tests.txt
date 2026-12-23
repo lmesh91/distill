@@ -1,0 +1,166 @@
+-- H CourseProofs
+distill example
+  It is not true that for all integers a and b, if a divides b, then b divides a.
+proof
+  Here is a counterexample. Let a = 2 and b = 6.
+  Then a ∣ b, but b does not divide a.
+--
+-- H CourseProofs
+distill example
+  Not every integer is even.
+proof
+  The integer 3 is a counterexample, because 3 is not even.
+--
+-- H CourseProofs
+distill example
+  Let n be an integer.
+  Then n * n - n is even.
+proof
+  We consider two cases.
+  Case 1. Suppose n is even. Then n = 2k for some integer k.
+  Therefore n * n - n = 2(2 * k * k - k).
+  Case 2. Suppose n is odd. Then n = 2k + 1 for some integer k.
+  Therefore n * n - n = 2 * (2 * k * k + k).
+  In both cases, n * n - n is even.
+--
+-- H CourseProofs
+distill example
+  Let a and b be integers.
+  If a * b is even, then a is even or b is even.
+proof
+  We prove the contrapositive. Suppose that a and b are both odd.
+  Then a = 2 * m + 1 and b = 2 * n + 1 for some integers m and n.
+  Thus a * b = 2 * (2 * m * n + m + n) + 1, which is odd.
+--
+-- H CourseProofs
+distill example
+  Let n be an integer.
+  If n is even, then n * n is even.
+proof
+  Suppose n is even, say n = 2 * k.
+  Then n * n = 2 * (2 * k * k) and is therefore even.
+--
+-- H CourseProofs
+distill example
+  Let A, B, and C be sets.
+  Then (A ∪ B) \ C ⊆ (A \ C) ∪ (B \ C).
+proof
+  Let x ∈ (A ∪ B) \ C. Then x ∉ C, and x ∈ A or x ∈ B.
+  If x ∈ A, then x ∈ A \ C, so x ∈ (A \ C) ∪ (B \ C).
+  If x ∈ B, then x ∈ B \ C, so x ∈ (A \ C) ∪ (B \ C).
+--
+-- H CourseProofs
+distill example
+  Let A and B be sets.
+  Then A ∩ B = B ∩ A.
+proof
+  First we show that A ∩ B ⊆ B ∩ A. Let x ∈ A ∩ B. Then x ∈ B ∩ A.
+  Next we show B ∩ A ⊆ A ∩ B. Let x ∈ B ∩ A. Then x ∈ A ∩ B.
+  Therefore A ∩ B = B ∩ A.
+--
+-- H CourseProofs
+distill example
+  Let f : ℤ → ℤ be the function given by f(n) = 5 * n - 7.
+  Then f is injective.
+proof
+  Suppose f(m) = f(n) for some integers m and n.
+  Then 5 * m - 7 = 5 * n - 7.
+  Adding 7 to both sides gives 5 * m = 5 * n.
+  Dividing both sides by 5 gives m = n.
+--
+-- H CourseProofs
+distill example
+  There is a unique integer n such that n - 6 = 2 * n.
+proof
+  First, n = -6 works.
+  To prove uniqueness, suppose m - 6 = 2 * m. Subtracting m from both sides gives -6 = m.
+--
+-- H CourseProofs
+distill example
+  For every natural number n, 3 ∣ n * n * n + 2 * n.
+proof
+  We use induction on n.
+  Base case: If n = 0, then the statement says 3 ∣ 0, which is true.
+  Inductive step: Assume 3 ∣ k * k * k + 2 * k for some k ≥ 0.
+  Then k * k * k + 2 * k = 3 * m for some natural number m.
+  So (k + 1) * (k + 1) * (k + 1) + 2 * (k + 1) = 3 * (m + k * k + k + 1).
+  Therefore 3 ∣ (k + 1) * (k + 1) * (k + 1) + 2 * (k + 1).
+  By induction, the result holds for all n.
+--
+-- H CourseProofs
+distill example
+  Let A and B be sets with A ⊆ B.
+  If x ∉ B, then x ∉ A.
+proof
+  Suppose that x ∉ B. If x were in A, then x would be in B, which is impossible. So x ∉ A.
+--
+-- H HomeworkStyle
+distill example
+  Suppose m, n ∈ ℤ.
+  If m and n are threefold, then m + n is threefold.
+proof
+  Suppose m, n ∈ ℤ are threefold.
+  Then m = 3 * a for some a ∈ ℤ, and n = 3 * b for some b ∈ ℤ, by definition of a threefold number.
+  Thus m + n = 3 * a + 3 * b = 3 * (a + b) = 3 * c where c = a + b ∈ ℤ.
+  Therefore m + n is threefold, by definition of a threefold number.
+--
+-- H HomeworkStyle
+distill example
+  If m ∈ ℤ and m is threefold, then m * m is threefold.
+proof
+  Suppose m is threefold.
+  Then for some a ∈ ℤ, m = 3 * a by definition.
+  Letting b = 3 * a * a we see that m * m = 3 * b and b ∈ ℤ.
+  Therefore m * m is threefold.
+--
+-- H HomeworkStyle
+distill example
+  Suppose n ∈ ℤ.
+  Then n is threefold if and only if n + 3 is threefold.
+proof
+  Suppose n ∈ ℤ is threefold.
+  Then n = 3 * a for some integer a by definition.
+  Let b = a + 1 ∈ ℤ.
+  Then n + 3 = 3 * b, so n + 3 is threefold by definition.
+  Conversely, we must show that n is threefold if n + 3 is threefold.
+  Suppose n + 3 is threefold.
+  Then n + 3 = 3 * k for some integer k by definition.
+  Then n = 3 * (k - 1).
+  Therefore n is threefold by definition.
+--
+-- H HomeworkStyle
+distill example
+  Suppose R is a swapping and linking relation on α, and there is an element c of α such that for every x, R c x.
+  Then for every x, R x x.
+proof
+  Suppose that x is an arbitrary element of α.
+  Then R c x.
+  Because R is swapping, R x c is true.
+  Because R is linking, and the previous two relations are true, R x x is true.
+--
+-- H HomeworkStyle
+distill example
+  Given sets A, B, and C of elements of α, (A ∩ C) ∪ (B ∩ C) ⊆ C.
+proof
+  Suppose that x ∈ (A ∩ C) ∪ (B ∩ C).
+  Then either x ∈ A ∩ C or x ∈ B ∩ C.
+  If x ∈ A ∩ C, then x ∈ A and x ∈ C.
+  Then x ∈ C.
+  The same argument applies if x ∈ B ∩ C.
+--
+-- H HomeworkStyle
+distill example
+  Suppose n ∈ ℤ.
+  Then n is threefold or n - 1 is threefold or n - 2 is threefold.
+proof
+  By the division algorithm, n = 3 * q + r for some integers q and r, with 0 ≤ r and r < 3.
+  Then r = 0 or r = 1 or r = 2.
+  Case 1: Suppose r = 0.
+    Then n = 3 * q.
+    Therefore n is threefold by definition.
+  Case 2: Suppose r = 1.
+    Then n - 1 = 3 * q.
+    Therefore n - 1 is threefold by definition.
+  Case 3: Suppose r = 2.
+    Then n - 2 = 3 * q.
+    Therefore n - 2 is threefold by definition.

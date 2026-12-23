@@ -112,12 +112,19 @@ def openTargets (declName : Name) (targets types : Array Expr) (case_ : GivenCas
       return some #[.obtain case_.objects case_.facts #[] {}]
   return some #[.obtain case_.objects case_.facts sources reason]
 
+/-- Whether an induction supposes the goal for every smaller object: `∀ m, m < n → P m` for `n`. -/
+def isStrongInduction (cases : Array GivenCase) : MetaM Bool := do
+  let #[only] := cases | return false
+  only.hypotheses.anyM fun h => do
+    let .forallE _ _ (.forallE _ smaller _ _) _ := h.expr.consumeMData | return false
+    return smaller.isAppOf ``LT.lt
+
 /-- What comes before `count` cases: why they are all, if that is not known, and what they are. -/
-def beforeCases (declName : Name) (targets types : Array Expr) (isInduction : Bool) (count : Nat) :
+def beforeCases (declName : Name) (targets types : Array Expr) (isInduction : Bool) (count : Nat) (isStrong := false) :
     MetaM (Array (Move Formula Reason)) := do
   if isInduction then
     let object? ← (targets.zip types).back?.mapM fun (x, type) => do Formula.of (if ← isProof x then type else x)
-    return #[.induct object?]
+    return #[.induct object? isStrong]
   let (#[target], #[type]) := (targets, types) | return #[.cases none (some count)]
   if !(← isProp type) then return #[.cases (some (← Formula.of target)) (some count)]
   let about ← Formula.of type

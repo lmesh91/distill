@@ -76,3 +76,12 @@ by
   If a = 0, then b = 0, since a divides b. If b = 0, then a = 0 in the same way.
   Otherwise, a ≤ b because a divides b, and b ≤ a because b divides a.
   Therefore a = b.
+
+proof (a b c d n : ℤ) (h : a ≡ b (mod n)) (k : c ≡ d (mod n)) : a + c ≡ b + d (mod n)
+needs obtain, definition
+says
+  Let a, b, c, d, and n be integers. If a ≡ b (mod n) and c ≡ d (mod n), then a + c ≡ b + d (mod n).
+by
+  Then a - b = n * k and c - d = n * l for some integers k and l.
+  So (a + c) - (b + d) = (a - b) + (c - d) = n * k + n * l = n * (k + l).
+  Therefore n divides (a + c) - (b + d), that is, a + c ≡ b + d (mod n).

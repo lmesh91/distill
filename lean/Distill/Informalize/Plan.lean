@@ -258,7 +258,7 @@ where
     let some goal := step.goalsBefore.head?.bind step.mctxBefore.findDecl? | return false
     return step.assignedExpr?.any fun e => (e.find? fun e =>
       e.isFVar && (goal.lctx.find? e.fvarId!).any (·.isAuxDecl)).isSome
-  saysInduction (step : PlannedStep) : Bool := step.action matches .move (.induct _)
+  saysInduction (step : PlannedStep) : Bool := step.action matches .move (.induct ..)
 
 /-- Classify one atomic `ExtractedStep` into zero or more `PlannedStep`s based on its goal
 delta, introduced local declarations, and elaborated proof term. -/

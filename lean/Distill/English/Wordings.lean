@@ -14,9 +14,10 @@ open Distill.Core
 /-! ## Introducing objects and assumptions -/
 
 scoped wording Move.introduce
-  "(Let|Take|Fix|Consider|Given) [(an|a|any|some|two)] {described} [be (arbitrary|given)]"
+  "(Let|Take|Fix|Consider|Given) [{article}] {described} [be (arbitrary|given)]"
 scoped wording Move.introduce
   "(Let|Take|Fix) {objects} (be|to be|denote) [any] {description}"
+scoped wording (priority := low) Move.introduce "(Let|Take|Fix) {described} (be|denote) [any] {description}"
 scoped wording Move.introduce "(Suppose|Assume|We assume|Let us (suppose|assume)) [first] ~ [that] {claim}"
 scoped wording Move.introduce
   "(For|To (show|prove)|By [way of]) (the contrapositive|contraposition) [,] (suppose|assume) [that] {claim}"
@@ -32,6 +33,8 @@ scoped wording Move.claim
     |We ~ [can] ~ (have|conclude|obtain|get|know|see|note|observe|deduce) [that]
     |This ~ (means|implies|gives|shows|yields) [that]|(In other words|That is),) [,]
    ~ {claim} ~ [{reason}] [[,] (since|because|as !(desired|required|claimed|needed|wanted|well|follows)) {facts}] {notes}"
+scoped wording Move.claim
+  "[(Then|Thus|So|Hence|Also|Now) [,]] [(Because|Since|As) {facts} [,]] {property} (gives|yields|implies|shows) [that] {claim} {notes}"
 scoped wording Move.claim
   "(Substituting|Plugging|Putting) {sources} into {facts} [,]
    [(we ~ (have|get|obtain|conclude|deduce|see|find) [that]|{link})] ~ {claim} {notes}"
@@ -53,7 +56,7 @@ scoped wording Move.claim
 
 scoped wording (priority := high) Move.calculate
   "[(Then|Thus|So|Hence|Therefore|Consequently|(Note|Observe) [that]
-    |We ~ [can] ~ (have|conclude|obtain|get|know|see|note|observe|deduce) [that]
+    |We ~ [can] ~ (have|conclude|obtain|get|know|see|note|observe|deduce|compute|calculate) [that]
     |This ~ (means|implies|gives|shows|yields) [that]|(In other words|That is),) [,] ~] {calculation}"
 scoped wording (priority := high) Move.calculate
   "(Since|Because|As) {facts}, [we ~ (have|get|obtain|see) [that]] {calculation}"
@@ -86,10 +89,10 @@ scoped wording Move.split
 /-! ## Objects that exist -/
 
 scoped wording Move.obtain
-  "(Choose|Pick) [(an|a|any|some|two)] {described} [be (arbitrary|given)]"
+  "(Choose|Pick) [{article}] {described} [be (arbitrary|given)]"
 scoped wording Move.obtain
   "[(Since|Because|As|From) {sources} ,]
-   We [(can|may|now)] ~ (choose|pick|take|fix) [(an|a|any|some|two)] {described}"
+   We [(can|may|now)] ~ (choose|pick|take|fix) [{article}] {described}"
 scoped wording Move.obtain
   "[(Since|Because|As|From) {sources} ,]
    We [(can|may|now)] ~ (obtain|get|find) (an|a|some|two) {described}"
@@ -103,6 +106,7 @@ scoped wording (priority := high) Move.obtain
 scoped wording (priority := high) Move.obtain "(Choose|Pick|Take|Fix) such (a|an) [element] {object}"
 scoped wording (priority := high) Move.obtain "(Let|Take|Fix) {object} be such an element"
 scoped wording (priority := low) Move.obtain "(Let|Write|Say) {claim}"
+scoped wording (priority := low) Move.obtain "(Let|Write|Say) {claim} (for|with) {described}"
 scoped wording (priority := high) Move.witness "(Take|Choose|Consider) {values}"
 scoped wording (priority := high + 1) Move.define "(Let|Set|Put|Define|Where) {values}"
 scoped wording (priority := high) Move.witness
@@ -172,12 +176,12 @@ scoped wording Move.wlog
 /-! ## Induction -/
 
 scoped wording Move.induct
-  "We ~ (proceed|argue|prove (this|it|the claim)) by [mathematical] induction [on {about}]"
-scoped wording Move.induct "We ~ (use induction|induct) [on {about}]"
-scoped wording Move.induct "(The proof is by|By) [mathematical] induction [on {about}]"
+  "We ~ (proceed|argue|prove (this|it|the claim)) by [(mathematical|{strong})] induction [on {about}]"
+scoped wording Move.induct "We ~ (use [{strong}] induction|induct) [on {about}]"
+scoped wording Move.induct "(The proof is by|By) [(mathematical|{strong})] induction [on {about}]"
 scoped wording Move.inductionCase "[The] (Base case|{inductive}) [{closes}]"
 scoped wording (priority := high) Move.supposeFor
-  "(Suppose|Assume) [that] the (claim|statement|result) (holds|is true) for [some] {object}"
+  "(Suppose|Assume) [that] the (claim|statement|result|formula) (holds|is true) for [some] {object}"
 
 /-! ## Finishing -/
 

@@ -7,7 +7,7 @@ import Distill.English.Syntax
 # What a proposition in English means in Lean
 
 `Distill.English.Grammar` reads a proposition as nodes that follow the grammar of English. Here each
-of them becomes a Lean term. Statements (`Statement.lean`) and proof steps (`Tactics.lean`) both use
+of them becomes a Lean term. Statements (`Statement.lean`) and proof steps (`Clauses.lean`) both use
 this, so a sentence means the same in both.
 
 Two kinds of node only get their meaning from the types around them, so they are terms with their
@@ -233,7 +233,8 @@ private def addConceptInfo (node : Syntax) (c : Concept) : TermElabM Unit := do
       if let some decl := c.decl? then
         try Term.addTermInfo' part (← mkConstWithFreshMVarLevels decl) catch _ => pure ()
 
-private def elabConcept (node : Syntax) (subjects : Array Syntax) : TermElabM Expr := withRef node do
+/-- `anyFits` if it makes no difference which of several meanings is taken: "the composition of two functions". -/
+private def elabConcept (node : Syntax) (subjects : Array Syntax) (anyFits := false) : TermElabM Expr := withRef node do
   let env ← getEnv
   let concepts := conceptsOf env node
   let slots := (slotsOf node).map fillersOf
@@ -282,9 +283,13 @@ private def elabConcept (node : Syntax) (subjects : Array Syntax) : TermElabM Ex
   let here := concepts.filter (·.isLocal env)
   for group in [here, concepts] do
     let (found?, errors) ← onlyOne? (group.map apply) fun es => do
+      if anyFits then return
       let meanings := es.map fun e => match e.getAppFn with
         | .const c _ => m!"{.ofConstName c (fullNames := true)}"
         | _ => m!"{e}"
+      if ((es.map fun e => e.getAppFn.constName?).toList.eraseDups).length < es.size then
+        throwError "'{wordsOf node}' can mean {MessageData.joinSep (es.map toMessageData).toList " or "}. \
+          Write that to say which one"
       throwError "'{wordsOf node}' can mean {MessageData.joinSep meanings.toList " or "}. \
         Write that name to say which one"
     if let some e := found? then return e
@@ -292,7 +297,7 @@ private def elabConcept (node : Syntax) (subjects : Array Syntax) : TermElabM Ex
   throwError "'{wordsOf node}' has no meaning that fits here"
 
 @[term_elab Distill.English.conceptTerm] def elabConceptTerm : Term.TermElab := fun stx _ =>
-  elabConcept stx[1] stx[2].getArgs
+  elabConcept stx[1] stx[2].getArgs (anyFits := hasWord stx[0] ["unnamed"])
 
 /-- Whether `noun` is a word for the type `type`: "function" for `α → β`. -/
 private def isCalled (noun : Syntax) (type : Expr) : TermElabM Bool := do
@@ -478,10 +483,6 @@ private def formula (stx : Syntax) : Term :=
   let isWord (s : Syntax) := s.isIdent && (let w := s.getId.toString; w.length > 1 && w.toList.all Char.isAlpha)
   let hasWords := (stx.find? fun s => s.isOfKind ``Lean.Parser.Term.app && s[1].getArgs.any isWord).isSome
   term (if hasWords then mkNode ``formulaTerm #[stx] else stx)
-
-/-- An object that a sentence talks about without naming it: "every element of A is in B". -/
-private def unnamed : Name := `Distill.unnamed
-private def otherUnnamed : Name := `Distill.otherUnnamed
 
 def says (concept : Syntax) (subjects : Array Term) : Term :=
   term (mkNode ``conceptTerm #[mkNullNode, concept, mkNullNode (subjects.map (·.raw))])
@@ -847,6 +848,11 @@ end
 def mainPhrase (phrase : Syntax) : Syntax :=
   let phrase := if phrase.isOfKind `Distill.English.dnpDescription then phrase[0] else phrase
   if phrase.isOfKind choiceKind then phrase[0][0] else phrase
+
+/-- "ε > 0" and "natural number", from "Let ε > 0 be a natural number", as one phrase: "a natural number ε > 0". -/
+def phraseWithKind (objects kind : Syntax) : Syntax :=
+  let objects := mainPhrase objects
+  ((mainPhrase kind).setArg 2 objects[2]).setArg 3 objects[3]
 
 /-- Whether this is a noun phrase, and not a proposition. -/
 def isDescription (phrase : Syntax) : Bool := (mainPhrase phrase).isOfKind dnpDescribed

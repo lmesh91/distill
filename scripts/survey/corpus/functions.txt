@@ -129,3 +129,9 @@ by
   Then 5 * m - 7 = 5 * n - 7.
   Adding 7 to both sides gives 5 * m = 5 * n.
   Dividing both sides by 5 gives m = n.
+
+proof (f : ℤ → ℤ) (h : ∀ x, f x = 5 - x) : Bijective f
+needs definition, goal
+by
+  To see that f is injective, suppose that f a = f b. Then 5 - a = 5 - b, so a = b.
+  To see that f is surjective, let y ∈ ℤ. Then f (5 - y) = y.

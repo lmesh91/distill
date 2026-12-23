@@ -7,6 +7,9 @@ import Distill.English.Inductive
 induction hypothesis are base cases, and the others are steps. `Base case:` and `Inductive step:` go
 to the next one of each, and can have the proof indented under them.
 
+`We proceed by strong induction on n.` leaves one goal, about any `n`, where the claim is supposed for everything
+smaller.
+
 Distill names the new number, and `Suppose that the claim holds for m.` or `Let m : Nat.` renames it.
 -/
 
@@ -38,8 +41,29 @@ private def candidates : TacticM (Array Name) := withMainContext do
     return info.isRec
   return (← (bound ++ free).filterM (isRecursive ·.2)).map (·.1)
 
+/-- Remember that the steps are in this case of an induction, so that it is finished or reported when the next one
+begins. -/
+private def beginCase (ref : Syntax) : TacticM Unit := do
+  let count := (← getGoals).length
+  if count == 0 then return
+  let before ← withMainContext getLCtx
+  modifyGoalTracking fun gt => { gt with flatCase? := some (ref, count, before), lastClaim? := none }
+
+private def strongInduction (ref : Syntax) (object : Name) : TacticM Unit := withMainContext do
+  let some d := (← getLCtx).findFromUserName? object | throwErrorAt ref "there is no {object} here"
+  unless (← whnf d.type).isConstOf ``Nat do
+    throwErrorAt ref "a strong induction is on a natural number, and {object} is not one"
+  let ih ← mkFreshHypName "ih"
+  let lean := s!"induction {object} using Nat.strongRecOn with\n  | ind {object} {ih} => ?_"
+  runWritten ref lean
+  recordLeanTactic lean .above
+  let g ← getMainGoal
+  let some x ← g.withContext do return (← getLCtx).findFromUserName? object | return
+  modifyGoalTracking fun gt => { gt with
+    inductionGoals := #[(g, true, #[])] ++ gt.inductionGoals, strongObjects := gt.strongObjects.push x.fvarId }
+
 private def induct : AskingElab := fun ref move _ steps => do
-  let .induct object? := move | throwUnsupportedSyntax
+  let .induct object? isStrong := move | throwUnsupportedSyntax
   let object : Ident ← match object? with
     | some object => pure ⟨object⟩
     | none => match ← candidates with
@@ -47,6 +71,10 @@ private def induct : AskingElab := fun ref move _ steps => do
       | _ => throwErrorAt ref "Say what the induction is on, as in \"by induction on n\"."
   unless object.raw.isIdent do throwErrorAt object "induction is on an object that has a name"
   introduceUpTo object object.getId
+  if isStrong then
+    strongInduction ref object.getId
+    if !steps.isEmpty then runCases steps
+    return
   withMainContext do
     let e ← Tactic.elabTerm object none
     let alternatives ← forAlternatives e true fun _ a => return (← a.pattern, !a.hypotheses.isEmpty)
@@ -70,13 +98,14 @@ private def induct : AskingElab := fun ref move _ steps => do
     modifyGoalTracking fun gt => { gt with
       inductionGoals := goals ++ gt.inductionGoals
       inductionObjects := gt.inductionObjects.push (object.getId.eraseMacroScopes, bases) }
-  if !steps.isEmpty then runCases steps
+  if steps.isEmpty then beginCase ref else runCases steps
 
 @[distill_clause Move.induct] def elabInduct := induct.clause
 @[distill_indented_section Move.induct] def elabInductWithSteps := induct.section
 
 private def inductionCase : AskingElab := fun ref move _ steps => do
   let .inductionCase isStep closes := move | throwUnsupportedSyntax
+  if isStep then leaveFlatCase
   let goals ← getGoals
   let parts := (← getGoalTracking).inductionGoals.filter (·.2.1 == isStep)
   -- In a Lean `induction`, the goal is the case that the sentence is about.
@@ -89,6 +118,7 @@ private def inductionCase : AskingElab := fun ref move _ steps => do
   if closes || !steps.isEmpty then
     let claim ← goals[i]!.getType
     { claim : Obligation }.closeGoal ref steps
+  else beginCase ref
 
 @[distill_clause Move.inductionCase] def elabInductionCase := inductionCase.clause
 @[distill_indented_section Move.inductionCase]
@@ -111,6 +141,12 @@ scoped syntax (name := dcByInduction)
 @[distill_clause Move.supposeFor]
 def elabSupposeFor : ClauseElab := onMove fun ref move _ => do
   let .supposeFor object := move | throwUnsupportedSyntax
+  -- This begins the step, whether or not the base case is finished.
+  let isStep (g : MVarId) : TacticM Bool := return (← getGoalTracking).inductionGoals.any fun (g', isStep, _) => g' == g && isStep
+  if let g :: others := ← getGoals then
+    if !(← isStep g) && (← others.anyM isStep) then
+      leaveFlatCase
+      if let some i := (← (← getGoals).mapM isStep).idxOf? true then goToGoal i
   if ← nameInductionObject object.getId then return ()
   -- The goal can also say it: `∀ k, P k → P (k + 1)`.
   let name := object.getId

@@ -1,4 +1,4 @@
-import Distill.English.Obligations
+import Distill.English.Functions
 
 /-!
 # Objects that exist
@@ -153,6 +153,10 @@ private def nameObjects (ref : Syntax) (e : Existence) (claim? : Option Expr)
 
 private def obtain : AskingElab := fun ref move prefixReason steps => do
   let .obtain objects facts sources said := move | throwUnsupportedSyntax
+  -- "Let a, b ∈ ℤ" begins a proof about all of them.
+  if let (#[], #[claim], #[]) := (objects, facts, sources) then
+    if (mainReading claim).isOfKind dpObjects && steps.isEmpty then
+      if ← withMainContext do return (← whnf (← getMainTarget)).isForall then return ← introduce #[.fact claim]
   let e ← Existence.of objects facts
   let (sources, reason, followUps) ← readReason sources said prefixReason
   if let (true, #[], #[claim]) := (← withMainContext do return (← whnf (← getMainTarget)).isForall, objects, facts) then
@@ -192,6 +196,9 @@ private def claimExistence (ref : Syntax) (e : Existence) (claim : Expr) (source
       if pf.hasSorry then markUnproved fvar
       needed.record s!"have {h} : {← withMainContext (ppExprOneLine claim)}" evidence
     nameObjects ref e claim #[] .none #[]
+    -- What it says of the objects is claimed, and not only supposed.
+    let last? ← withMainContext do return (← getLCtx).lastDecl
+    modifyGoalTracking fun gt => { gt with lastClaim? := last?.map (·.fvarId) }
   followUps.forM elabClause
 
 /-- The objects that a claim names, if it says "there exists an x such that P" or "P for some x". -/
@@ -224,7 +231,9 @@ private def claim (ref : Syntax) (facts : Array Syntax) (claim : Syntax) (said :
     let isGoal ← withMainContext do
       let goal ← getMainTarget
       return (← observing? do isDefEq (← elabDistillProp claim) goal).getD false
-    if !isGoal && (← parts.anyM fun part => return (← existenceIn? part).isSome) then
+    -- "n * n = 2 * k is even" says one thing after the other.
+    let isSaidOfResult := reading.getNumArgs == 3 && reading[1].getNumArgs == 0 && reading[2].isOfKind dpSays
+    if !isGoal && (isSaidOfResult || (← parts.anyM fun part => return (← existenceIn? part).isSome)) then
       for part in parts do claimOne ref facts part said prefixReason
       return
   claimOne ref facts claim said prefixReason
@@ -245,6 +254,29 @@ def elabClaim : ClauseElab := onMove fun ref move prefixReason => do
 @[distill_clause dscBareClaim]
 def elabBareClaim : ClauseElab := fun c prefixReason =>
   claim c (if c[5].getNumArgs == 0 then #[] else (c[5].getArgs.back?.elim #[] extractFactList)) c[1] { given? := c[3][0]?, notes := c[4].getArgs } prefixReason
+
+/-- "The same holds for b": the last claim, with `b` in place of the one object of its kind. -/
+scoped syntax (name := dcSameFor)
+  (&"The " <|> &"the ") &"same " ((&"holds " <|> (&"is " &"true ")) <|> ((&"argument " <|> &"reasoning ") (&"applies " <|> &"works ")))
+  (&"for " <|> &"to ") formulaParser : distill_clause
+
+@[distill_clause dcSameFor] def elabSameFor : ClauseElab := fun ref _ => do
+  if (← getGoals).isEmpty then throwErrorAt ref "nothing is left to show"
+  withMainContext do
+    let some d := (← getGoalTracking).lastClaim?.bind (← getLCtx).find?
+      | throwErrorAt ref "it is not clear what holds. Say it"
+    let said ← instantiateMVars d.type
+    let other ← Term.withoutErrToSorry <| Term.withSynthesize <| Tactic.elabTerm ref.getArgs.back! none
+    let type ← inferType other
+    let places ← (collectFVars {} said).fvarIds.filterM fun x => do
+      return !(← x.getDecl).isImplementationDetail && (← withReducible (isDefEq (← x.getType) type))
+    let #[x] := places | throwErrorAt ref "it is not clear what {other} takes the place of. Say what holds for it"
+    if other == .fvar x then throwErrorAt ref "that was the last claim already"
+    let claim := said.replaceFVar (.fvar x) other
+    let shown ← (← Formula.of claim).asClaim
+    let found ← proveClaimWithAudit claim #[] .none
+    applyOrAssertClaim claim found
+    recordImplicitDetail .detail (say "This says that {claim}." [("claim", shown)]) "-- the same"
 
 /-! ## Counterexamples -/
 
@@ -328,8 +360,10 @@ private def sameCase : AskingElab := fun ref move _ steps => do
   let hasFact (g : MVarId) : TacticM Bool := g.withContext do
     return (← (← getLCtx).findDeclRevM? fun d => do
       return if !d.isImplementationDetail && (← withReducible (isDefEq d.type P)) then some d else none).isSome
+  -- A fact that follows in another case does not make that the case where `P` holds.
   let goals ← getGoals
-  let some g ← goals.findM? hasFact | throwErrorAt ref "there is no case left where {← withMainContext (ppExprOneLine P)}"
+  let branches := (← getGoalTracking).caseBranchGoals
+  let some g ← (goals.filter branches.contains).findM? hasFact | throwErrorAt ref "there is no case left where {← withMainContext (ppExprOneLine P)}"
   goToGoal (goals.idxOf g)
   let needed : Obligation := { claim := ← g.withContext (do instantiateMVars (← g.getType)) }
   needed.closeGoal ref steps

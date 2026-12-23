@@ -35,6 +35,8 @@ declare_syntax_cat distill_prop (behavior := both)
 declare_syntax_cat distill_reason
 declare_syntax_cat distill_stmt_line (behavior := both)
 declare_syntax_cat distill_claim_line
+/-- "f : ℤ → ℤ by f(n) = n + 1", with the words before it -/
+declare_syntax_cat distill_function (behavior := both)
 declare_syntax_cat distill_notation_clause (behavior := both)
 declare_syntax_cat distill_def_body (behavior := both)
 declare_syntax_cat distill_defined_word (behavior := both)
@@ -297,7 +299,7 @@ scoped syntax (name := daWord)
    <|> &"next" <|> &"finally" <|> &"first" <|> &"second" <|> &"third"
    <|> &"unconditionally" <|> &"trivially" <|> &"plainly" <|> &"simply"
    <|> &"naturally" <|> &"precisely" <|> &"equivalently" <|> &"conversely"
-   <|> &"must" <|> &"still" <|> &"already" <|> &"easily" <|> &"readily" <|> &"always"
+   <|> &"must" <|> &"still" <|> &"already" <|> &"again" <|> &"easily" <|> &"readily" <|> &"always"
    <|> atomic(&"in " &"particular") <|> atomic(&"as " &"well")
    <|> atomic(&"in " (&"both " <|> &"either " <|> &"each " <|> &"all " <|> &"any " <|> &"every ") (&"cases" <|> &"case") (", ")?)
    <|> atomic(&"either " &"way") <|> atomic(&"in " &"the " &"same " &"way") <|> atomic(&"in " &"fact")
@@ -390,13 +392,17 @@ scoped syntax (name := ddLetting)
   (&"Letting " <|> &"letting " <|> &"Setting " <|> &"setting ")
   sepBy1(atomic(ident " = " formulaParser), ", ", (atomic(", " &"and ") <|> ", " <|> " and ")) (", ")? : distill_discourse
 scoped syntax (name := ddCaseHeader) distill_case_header : distill_discourse
+/-- "Otherwise, …" and "If not, …" after "If P, then …" -/
+scoped syntax (name := ddOtherwise)
+  atomic((&"Otherwise" <|> atomic(&"If " &"not") <|> atomic(&"In " &"the " &"other " &"case")) (", ")?) (&"then ")? : distill_discourse
 scoped syntax (name := ddAdverb) distill_lead_adverb (", ")? : distill_discourse
 /-- "Multiplying out, a * b = …": what the writer did to get what comes next. -/
 scoped syntax (name := ddAlgebra)
   atomic((&"Simplifying" <|> &"Rearranging" <|> (&"Expanding" (&" the " &"product")?) <|> &"Factoring" <|> (&"Multiplying" (&" out")?)
-    <|> &"Substituting" <|> &"Combining") ", ") : distill_discourse
+    <|> &"Substituting" <|> &"Combining" <|> &"Adding" <|> &"Subtracting") ", ") : distill_discourse
 scoped syntax (name := ddToShow)
-  &"To " (&"show " <|> &"prove ") (distill_prop <|> distill_phrase_word+) (", ")?
+  &"To " (&"show " <|> &"prove " <|> &"see " <|> &"verify " <|> &"check ")
+    (atomic((&"that ")? distill_prop) <|> distill_phrase_word+) (", ")?
   : distill_discourse
 /-- "By definition a ∣ b": the reason has no name after it. -/
 scoped syntax (name := ddByDefinition)
@@ -409,7 +415,7 @@ scoped syntax (name := ddByReason)
     (atomic(&"By " notFollowedBy(&"way ")) <|> "by " <|> &"Using " <|> &"using " <|> &"Applying " <|> &"applying "
      <|> &"Unfolding " <|> &"unfolding ")
     notFollowedBy(
-      atomic(&"definition" notFollowedBy(&"of " <|> &"and ")) <|> &"reflexivity" <|> &"induction" <|> &"this " <|> &"contradiction"
+      atomic(&"definition" notFollowedBy(&"of " <|> &"and ")) <|> atomic(&"reflexivity" notFollowedBy(&"of ")) <|> &"induction" <|> &"this " <|> &"contradiction"
       <|> &"cases" <|> &"case " <|> &"rewriting"
       -- "Applying f to both sides" is `Distill.English.dcBothSides`.
       <|> atomic(operandParser &"to " (&"both " <|> &"each "))))
@@ -434,6 +440,9 @@ scoped syntax (name := dscBareClaim) (priority := low)
   notFollowedBy(&"Contradiction")
   distill_adverb* distill_prop distill_adverb*
   (distill_reason)? (distill_paren)* (atomic((", ")? (&"since " <|> &"because ")) distill_fact_list)? : distill_subclause
+/-- "Let a be an even integer and b an odd integer": the second part is introduced too. -/
+scoped syntax (name := dscObjects)
+  atomic(variablesParser (&"be ")? (&"an " <|> &"a ")) descriptionParser : distill_subclause
 /-- Something said of the last subject: "…, which is even" and "… and is therefore odd". -/
 scoped syntax (name := dscPredicate)
   atomic((&"which ")? predicateParser) distill_adverb* (distill_reason)? (distill_paren)* : distill_subclause
@@ -960,12 +969,16 @@ scoped syntax (name := dsLetBe)
   atomic("Let " distill_var_list &" be ") (&"a " <|> &"an ")? descriptionParser
   (atomic((", ")? " and " (&"let ")? distill_var_list ((&"be " (&"a " <|> &"an ")?) <|> &"a " <|> &"an ")) descriptionParser)*
   distillPeriod : distill_stmt_line
-/-- "Let f : ℤ → ℤ be the function given by f(n) = 2 * n + 1." -/
-scoped syntax (name := dsFunction)
+/-- "Let f : ℤ → ℤ be the function given by f(n) = 2 * n + 1", also in a proof -/
+scoped syntax (name := functionPhrase)
   atomic(("Let " <|> &"Define " <|> (&"Consider " (&"the " &"function ")?)) ident " : " formulaParser
     ((&"be " (&"the " <|> &"a ")? ((&"function " (&"with " <|> ((&"given " <|> &"defined ") &"by "))) <|> ((&"given " <|> &"defined ") &"by ")))
       <|> ((&"given " <|> &"defined ") &"by ") <|> "by "))
-  formulaParser (&"for " (&"all " <|> &"every " <|> &"each ") ident)? distillPeriod : distill_stmt_line
+  formulaParser (&"for " (&"all " <|> &"every " <|> &"each ") ident)? : distill_function
+scoped syntax (name := dsFunction) distill_function distillPeriod : distill_stmt_line
+/-- "Let ε > 0 be a natural number." -/
+scoped syntax (name := dsLetWithKind) (priority := low)
+  "Let " objectsParser &"be " (&"a " <|> &"an ")? descriptionParser distillPeriod : distill_stmt_line
 /-- "Let x ∈ A." -/
 scoped syntax (name := dsLet) "Let " objectsParser distillPeriod : distill_stmt_line
 scoped syntax (name := dsSuppose)

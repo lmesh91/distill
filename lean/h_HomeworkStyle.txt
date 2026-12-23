@@ -1,0 +1,11 @@
+open Distill Distill.Set Distill.English
+notation "ℤ" => Int
+distill def threefold
+  Let n be an integer.
+  We say that n is threefold if there exists k such that n = 3 * k.
+distill def swapping
+  Let R be a relation on α.
+  We say that R is swapping if for every x and y, if R x y then R y x.
+distill def linking
+  Let R be a relation on α.
+  We say that R is linking if for every x, y, and z, if R x y and R y z then R x z.

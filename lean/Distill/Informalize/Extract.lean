@@ -160,7 +160,8 @@ def isEnglishTacticKind (k : Name) : Bool :=
 /-- Source snippet extracted directly from `fm.source` over `stx`'s canonical byte range
 so multi-line framed sentences and parse-error recovery nodes preserve the full authored text. -/
 private def syntaxSourceStringWithFile (fm : FileMap) (stx : Syntax) : String :=
-  if !isEnglishTacticKind stx.getKind && !syntaxHasParseError stx then
+  let hasEnglish := (stx.find? (isEnglishTacticKind ·.getKind)).isSome
+  if !hasEnglish && !syntaxHasParseError stx then
     syntaxSourceString stx
   else
     match stx.getPos? (canonicalOnly := true), stx.getTailPos? (canonicalOnly := true) with
@@ -488,6 +489,18 @@ private partial def alternativesIn (children : PersistentArray InfoTree) :
       | _ => join (goals, head?) (alternativesIn inner)
 where join (a b : Array MVarId × Option Syntax) := (a.1 ++ b.1, a.2 <|> b.2)
 
+/-- The Lean of a block such as `· Let x ∈ A. …`, which is itself Lean, if there is English in it. -/
+private def leanOfBlock (fm : FileMap) (block : Syntax) (steps : Array ExtractedStep) : Array String := Id.run do
+  if !steps.any (!·.recordedLeanTactics.isEmpty) then return #[]
+  let (some start, some first) := (block.getPos? (canonicalOnly := true), steps[0]?) | return #[]
+  let inside := fm.ofPosition { line := first.span.startLine + 1, column := first.span.startChar }
+  let opener := (String.Pos.Raw.extract fm.source start inside).trimAscii.toString
+  let lines := steps.flatMap fun s => if !s.recordedLeanTactics.isEmpty then s.recordedLeanTactics else
+    if s.sourceMode == .lean && !s.rawSource.isEmpty then #[s.rawSource] else #[]
+  let body := "\n".intercalate (lines.toList.map (·.replace "\n" "\n  "))
+  let body := body.replace "\n" "\n  "
+  return #[if opener == "·" then s!"· {body}" else s!"{opener}\n  {body}"]
+
 /-- Collect all atomic `ExtractedStep`s from an `InfoTree` using container recursion and
 atomic-tactic pruning so internal macro expansions are not duplicated. -/
 partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array ExtractedStep) := do
@@ -530,6 +543,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
                   goalsAfter := ti.goalsAfter
                   hasSorry := childSteps.any (·.hasSorry)
                   children := childSteps
+                  recordedLeanTactics := leanOfBlock fm ti.stx childSteps
                 })
             else
               for c in children do visitInto outRef ctx? c

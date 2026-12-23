@@ -1,0 +1,96 @@
+import Distill.Core.Registry
+import Distill.English.Syntax
+import Distill.English.PropElab
+import Distill.English.Automation
+import Distill.English.Construct
+import Distill.English.Suggest
+
+/-!
+# Keeping track of the goals of a proof
+
+What a step has to know about the steps before it: which goals are open or have been closed, and which
+statements were shown on the way. "Therefore A = B" can come after both of its parts, and is then about a goal
+that is closed.
+-/
+
+namespace Distill.English
+
+open Lean Meta Elab Tactic Distill.Core
+
+def withCleanLCtx (k : MetaM α) : MetaM α := do
+  let mut lctx ← getLCtx
+  let mut used : Std.HashSet String := {}
+  for d in lctx.decls.toList.reverse.filterMap id do
+    if !d.isImplementationDetail then
+      let raw := d.userName.toString
+      if d.userName.hasMacroScopes || raw.contains '✝' || used.contains raw then
+        let b := (d.userName.eraseMacroScopes.toString.replace "✝" "").trimAscii.toString
+        let b := if b.isEmpty then "x" else b
+        let mut cand := b; let mut i := 1
+        while used.contains cand do cand := s!"{b}{i}"; i := i + 1
+        used := used.insert cand; lctx := lctx.setUserName d.fvarId (Name.mkSimple cand)
+      else used := used.insert raw
+  withLCtx lctx (← getLocalInstances) k
+
+def syncGoalTrackingDecl : TacticM Bool := do
+  let curDecl? ← Term.getDeclName?
+  let st ← getGoalTracking
+  let mctx ← getMCtx
+  let rootValid := st.rootGoal?.map (fun g => (mctx.findDecl? g).isSome) |>.getD false
+  let lastValid := st.lastClosedGoal?.map (fun g => (mctx.findDecl? g).isSome) |>.getD true
+  if curDecl? != st.declName? || !rootValid || !lastValid then
+    setGoalTracking { declName? := curDecl?, rootGoal? := (← getGoals).head? }
+    return true
+  return false
+
+def recordLocalLemma (fv : FVarId) : TacticM Unit := do
+  let _ ← syncGoalTrackingDecl
+  modifyGoalTracking fun st =>
+    if st.localLemmas.contains fv then st else { st with localLemmas := st.localLemmas.push fv }
+
+def recordSplitSubgoals (sgs : List MVarId) : TacticM Unit := do
+  let _ ← syncGoalTrackingDecl
+  let mut arr := (← getGoalTracking).pendingSubgoals
+  for sg in sgs do arr := arr.push (sg, ← sg.withContext (instantiateMVars (← sg.getType)))
+  modifyGoalTracking fun st => { st with pendingSubgoals := arr }
+
+def recordGoalClosed (g : MVarId) : TacticM Unit := do
+  let _ ← syncGoalTrackingDecl
+  let st ← getGoalTracking
+  let mut stillPending : Array (MVarId × Expr) := #[]
+  let mut closed := st.closedSubgoalTypes
+  for (sg, ty) in st.pendingSubgoals do
+    if ← sg.isAssigned then closed := closed.push (sg, ty)
+    else stillPending := stillPending.push (sg, ty)
+  setGoalTracking {
+    st with
+    lastClosedGoal? := some g
+    pendingSubgoals := stillPending
+    closedSubgoalTypes := closed
+  }
+
+def matchesClosedSubgoal (claimType : Expr) : TacticM Bool := do
+  let _ ← syncGoalTrackingDecl
+  let mctx ← getMCtx
+  for (sg, ty) in (← getGoalTracking).closedSubgoalTypes.reverse do
+    if (mctx.findDecl? sg).isSome && (← sg.isAssigned) then
+      if (← try isDefEq claimType ty catch _ => pure false) then return true
+  return false
+
+/-- Whether `propStx` says what a goal said before its objects were introduced, and that goal is proved. -/
+def restatesGeneralGoal (propStx : Syntax) : TacticM Bool := do
+  for g in (← getGoalTracking).generalGoals.reverse do
+    if ((← getMCtx).findDecl? g).isNone then continue
+    let pf ← instantiateMVars (.mvar g)
+    if pf.hasExprMVar || pf.hasSorry then continue
+    let isIt ← g.withContext <| withoutModifyingState do
+      try
+        let claim ← Term.withoutErrToSorry <|
+          Tactic.elabTermEnsuringType (← distillPropToTerm propStx) (mkSort Level.zero)
+        -- "x ∈ A implies x ∈ C" is what `A ⊆ C` means.
+        isDefEq (← instantiateMVars claim) (← g.getType)
+      catch _ => return false
+    if isIt then return true
+  return false
+
+end Distill.English

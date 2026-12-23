@@ -34,3 +34,10 @@ by
   Define f(n) = n + 1. We claim that f is a bijection.
   If f(m) = f(n), then m + 1 = n + 1, so m = n. Hence f is injective.
   If n > 0, then f(n - 1) = n. Hence f is surjective.
+
+proof : SameSize ℤ ℤ
+needs definition, witness
+by
+  Define f : ℤ → ℤ by f(n) = n + 1. We show that f is bijective.
+  Injective: Suppose f(a) = f(b). Then a + 1 = b + 1, so a = b.
+  Surjective: Let b ∈ ℤ. Then f(b - 1) = b.

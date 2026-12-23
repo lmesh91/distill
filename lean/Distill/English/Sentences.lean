@@ -1,0 +1,328 @@
+import Distill.English.Otherwise
+
+/-!
+# Whole sentences
+
+A sentence is a main clause with an opening before it and more clauses after it: "If P, then Q, so R". Here its
+clauses run one after another, under an assumption if that is how the sentence is meant.
+-/
+
+namespace Distill.English
+
+open Lean Meta Elab Tactic Distill.Core
+
+private def runLinkedPairs (first : Syntax) (linkedPairs : Array Syntax) (prevGoal? : Option MVarId)
+    (prevGoalCount : Nat) : TacticM Unit := do
+  let mut lastGoal? := prevGoal?
+  let mut lastCount := prevGoalCount
+  let mut previous := first
+  for pair in linkedPairs do
+    if pair.getNumArgs >= 2 then
+      let isPredicate := pair[1].isOfKind ``dscPredicate
+      let sub ← if isPredicate then claimOfLastSubject previous pair[1] else inBaseCase (← resolveIt (some previous) pair[1])
+      if !isPredicate then previous := sub
+      let curGoals ← getGoals
+      if curGoals.length < lastCount then
+        -- "x ∈ A, as required" and "..., which is a contradiction" are about the goal that is closed.
+        let env ← getEnv
+        if readMove? env (clauseOf env sub) matches some .done | some (.contradiction #[] _) then
+          continue
+        let closedG? := (← (return (← getGoalTracking).lastClosedGoal?)) <|> lastGoal?
+        if let (some closedG, some propStx) := (closedG?, claimOf? (← getEnv) sub) then
+          let ok ← closedG.withContext do
+            try
+              let term ← distillPropToTerm propStx
+              let claim ← instantiateMVars (← Tactic.elabTermEnsuringType term (mkSort Level.zero))
+              isDefEq claim (← closedG.getType)
+            catch _ => pure false
+          if ok then continue
+      lastGoal? := curGoals.head?; lastCount := curGoals.length
+      elabClause sub .none
+      finishBothSides sub
+
+private def tryElabLocalLemma (mainClause : Syntax) (linkedPairs : Array Syntax)
+    (reason : ResolvedReason) : TacticM Bool := do
+  if linkedPairs.isEmpty || linkedPairs[0]!.getNumArgs < 2 ||
+     !linkedPairs[0]![0].isOfKind ``dlColon then
+    return false
+  let some propStx := claimOf? (← getEnv) mainClause | return false
+  if (← getGoals).isEmpty then return false
+  let savedOuter ← saveState
+  let claimType ← elabDistillProp propStx
+  let outerGoals ← getGoals
+  let gOuter ← getMainGoal
+  let lemMVar ← gOuter.withContext (mkFreshExprSyntheticOpaqueMVar claimType)
+  setGoals [lemMVar.mvarId!]
+  let prevSuppress := (← getGoalTracking).suppressTacticRecording
+  modifyGoalTracking fun gt => { gt with suppressTacticRecording := true }
+  try
+    let autoVars ← do
+      if (mainReading propStx).isOfKind dpForEvery then pure ((← namesIntroduced propStx).map (·.getId))
+      else pure #[]
+    if !autoVars.isEmpty then
+      let (_, g1) ← (← getMainGoal).introNP autoVars.size
+      replaceMainGoal [g1]
+    elabClause linkedPairs[0]![1] reason
+    runLinkedPairs linkedPairs[0]![1] (linkedPairs.extract 1 linkedPairs.size) (some lemMVar.mvarId!) 1
+    if !(← getGoals).isEmpty then throwError "local lemma proof left open subgoals"
+    let pf ← instantiateMVars lemMVar
+    if pf.hasExprMVar || pf.hasSorry then throwError "local lemma proof is incomplete"
+    setGoals outerGoals
+    let g ← getMainGoal
+    let hypName ← g.withContext (mkFreshHypName "hlem")
+    let tyStr ← g.withContext (ppExprOneLine claimType)
+    let g1 ← g.assert hypName claimType pf
+    let (lemFv, g2) ← g1.intro1P
+    replaceMainGoal [g2]; recordLocalLemma lemFv
+    modifyGoalTracking fun gt => { gt with suppressTacticRecording := prevSuppress }
+    let pfStr ← g.withContext (formatCleanProofTerm pf)
+    recordLeanTactic s!"have {hypName} : {tyStr} := {pfStr}"
+    let rawSub := (linkedPairs[0]![1].reprint.getD "").trimAscii.toString
+    if !rawSub.isEmpty then
+      let claim ← g.withContext do (← Formula.of claimType).phrase
+      recordImplicitDetail .lemma (say "Prove the helper claim {claim}." [("claim", claim.oneLine)])
+        s!"have {hypName} : {tyStr} := {pfStr}" (depth := 0)
+      for pair in linkedPairs do
+        if pair.getNumArgs >= 2 then
+          let subStr := (pair[1].reprint.getD "").trimAscii.toString
+          if !subStr.isEmpty then
+            let said := { text := markFormulas (← getEnv) (← getFileMap).source pair[1], source := subStr }
+            recordImplicitDetail .substep (said ++ ".") s!"-- {subStr}" (depth := 1)
+    return true
+  catch e => restoreState savedOuter; throw e
+
+/-- "If P, then Q" as the condition `P`, which can be about new objects, and the sentence without it. -/
+private def splitConditional? (mainClause : Syntax) : TacticM (Option (Expr × Syntax)) := do
+  let some claim := claimOf? (← getEnv) mainClause | return none
+  let condition := mainReading (← withMainContext (chooseReading claim))
+  unless condition.isOfKind dpIf do return none
+  let opening ← mainClause.replaceM fun s =>
+    return if s == claim then some (mkNode dpProp #[condition[3]]) else none
+  let general ← elabDistillProp (mkNode dpProp #[condition.setArg 3 (mkNode dpTerm #[← `(True), mkNullNode])])
+  if general.hasSorry || general.hasExprMVar then return none
+  return some (general, opening)
+
+/-- "If P, then n = 2 * k for some k, so Q", when what comes after it goes on with `k`: the case where `P` holds. -/
+private def inCaseOf (mainClause : Syntax) (linkedPairs : Array Syntax) (reason : ResolvedReason) : TacticM Bool := do
+  if (← getGoals).isEmpty then return false
+  let saved ← saveState
+  try
+    let some (.forallE _ P (.const ``True _) _, opening) ← splitConditional? mainClause | return false
+    unless ← withMainContext (isProp P) do return false
+    discard <| openCaseWhere P
+    let goals ← getGoals
+    elabClause opening reason
+    runLinkedPairs opening linkedPairs goals.head? goals.length
+    return true
+  catch _ =>
+    undo saved
+    return false
+
+/-- "If P, then Q, so R": all of this is said under the assumption `P`, if it is not true without it. It
+is the claim "if P, then R" with its proof in one sentence. "If P, then Q, which is impossible" says that `P` is
+false. Returns whether the sentence can be read like this. -/
+private def underAssumption (mainClause : Syntax) (linkedPairs : Array Syntax) (reason : ResolvedReason) :
+    TacticM Bool := do
+  if linkedPairs.isEmpty || (← getGoals).isEmpty then return false
+  let env ← getEnv
+  if (claimOf? env mainClause).isNone then return false
+  let last := linkedPairs.back![1]
+  let isRefuted := readMove? env (clauseOf env last) matches some (.contradiction ..)
+  unless isRefuted || last.isOfKind ``dscPredicate || (claimOf? env last).isSome do return false
+  let some (general, opening) ← splitConditional? mainClause | return false
+  let rec size : Expr → Nat
+    | .forallE _ _ body _ => size body + 1
+    | _ => 0
+  let count := size general
+  let goals ← getGoals
+  let g ← getMainGoal
+  let saved ← saveState
+  -- Run the sentence on a goal of this type. Returns the proof, what was introduced, and the Lean.
+  let run (type : Expr) : TacticM (Expr × Array FVarId × Array String) := do
+    let whole ← g.withContext (mkFreshExprSyntheticOpaqueMVar type)
+    let mut inner := whole.mvarId!
+    let mut objects := #[]
+    let mut names := #[]
+    for _ in [0:count] do
+      let name ← inner.withContext do
+        let .forallE x T _ _ ← instantiateMVars (← inner.getType) | throwError "expected an assumption"
+        if ← isProp T then mkPropHypName T else pure x.eraseMacroScopes
+      let (x, next) ← inner.intro name
+      objects := objects.push x
+      names := names.push (toString name)
+      inner := next
+    setGoals [inner]
+    let outer := (← getGoalTracking).captured?
+    modifyGoalTracking fun gt => { gt with captured? := some #[s!"intro {" ".intercalate names.toList}"] }
+    elabClause opening reason
+    runLinkedPairs opening linkedPairs (some inner) 1
+    let lines := (← getGoalTracking).captured?.getD #[]
+    modifyGoalTracking fun gt => { gt with captured? := outer }
+    return (whole, objects, lines)
+  try
+    let statement ← if isRefuted then
+        let rec refuted : Expr → Expr
+          | .forallE x T body info => .forallE x T (refuted body) info
+          | _ => mkConst ``False
+        pure (refuted general)
+      else do
+        let (_, objects, _) ← run general
+        withMainContext do
+          let some d := (← getLCtx).lastDecl | throwError "no claim"
+          -- In "so n * n = 2 * k is even", only that `n * n` is even makes sense without this sentence.
+          let outer := (← g.getDecl).lctx
+          let isKnown (e : Expr) := (collectFVars {} e).fvarIds.all fun x => objects.contains x || outer.contains x
+          let parts := (ConnTree.ofVisible ``And (← instantiateMVars d.type)).leaves
+          let said ← if parts.all isKnown then instantiateMVars d.type else
+            match parts.filter isKnown with
+            | #[] => throwError "this mentions something new"
+            | known => pure (mkAndN known.toList)
+          mkForallFVars (objects.map mkFVar) said
+    undo saved
+    unless (collectFVars {} statement).fvarIds.all (← g.getDecl).lctx.contains do
+      throwError "this mentions something new"
+    let (pf, _, lines) ← run statement
+    let mut lines := lines
+    if let [inner] ← getGoals then
+      if let some lean ← inner.withContext (partOfFacts? inner) then
+        setGoals []
+        lines := lines.push lean
+    if !(← getGoals).isEmpty then throwError "this does not finish"
+    let pf ← instantiateMVars pf
+    if pf.hasExprMVar || pf.hasSorry then throwError "this is incomplete"
+    setGoals goals
+    g.withContext do
+      let steps := lines.map fun l => "  " ++ l.replace "\n" "\n  "
+      let statement := match statement with
+        | .forallE _ P (.const ``False _) _ => mkNot P
+        | e => e
+      if count == 1 then
+        let fact ← (← Formula.of general.bindingDomain!).asClaim
+        recordImplicitDetail .detail
+          (say "All of this sentence is under the assumption that {fact}." [("fact", fact)]) "-- assumption"
+      let lean := "\n".intercalate (#["("] ++ steps ++ #[")"]).toList
+      -- "If x were in A, then … So x ∉ A." says the conclusion after it, so this is a fact first.
+      let h ← mkPropHypName statement
+      let (h', g') ← (← g.assert h statement pf).intro1P
+      replaceMainGoal [g']
+      modifyGoalTracking fun gt => { gt with lastClaim? := some h' }
+      recordLeanTactic s!"have {h} : {← ppExprOneLine statement} := by {lean}"
+    return true
+  catch _ =>
+    undo saved
+    return false
+where
+  /-- Close `inner` with a part of a fact. -/
+  partOfFacts? (inner : MVarId) : TacticM (Option String) := do
+    let target ← instantiateMVars (← inner.getType)
+    for (type, pf, lean) in (← factParts).reverse do
+      if ← withReducible (isDefEq type target) then
+        inner.assign pf
+        return some s!"exact {lean}"
+    return none
+
+/-- Whether a sentence says "if P, then Q", where `P` is one of the cases of a fact. -/
+private def isAboutCase (clause : Syntax) : TacticM Bool := do
+  if (← getGoals).isEmpty then return false
+  let some claim := claimOf? (← getEnv) clause | return false
+  let reading := mainReading claim
+  unless reading.isOfKind dpIf do return false
+  withMainContext do
+    let some P ← observing? (elabDistillProp (mkNode dpProp #[reading[1]])) | return false
+    (← factParts).anyM fun (type, _) => do
+      -- "x ∈ A ∪ B" is "x ∈ A or x ∈ B".
+      let type ← if type.isAppOf ``Membership.mem then whnf type else pure type
+      let tree := ConnTree.ofVisible ``Or type
+      if tree matches .leaf _ then return false
+      tree.leaves.anyM fun leaf => withReducible (isDefEq leaf P)
+
+/-- Whether a sentence begins with "In both cases". -/
+private def saysInAllCases (body : Syntax) : Bool :=
+  let b := unwrapChoice body (some ``dsbPrefixed)
+  b.isOfKind ``dsbPrefixed && b[0].getArgs.any fun d => (unwrapChoice d).isOfKind ``ddAdverb &&
+    hasWord d ["case", "cases", "way"]
+
+/-- "In both cases, P" finishes every case that is still open. -/
+private def finishCases (clause : Syntax) (reason : ResolvedReason) : TacticM Bool := do
+  leaveFlatCase
+  let left := (← getGoalTracking).leftCases
+  let goals ← getGoals
+  unless !left.isEmpty && goals.all fun g => left.any (·.1 == g) do return false
+  for _ in goals do
+    let before := (← getGoals).length
+    elabClause clause reason
+    if (← getGoals).length ≥ before then
+      throwErrorAt clause "this is not what was to be shown in each case"
+  modifyGoalTracking fun gt => { gt with leftCases := #[] }
+  return true
+
+def elabSentBody (body : Syntax) : TacticM Unit := do
+  let last? := (← getGoalTracking).lastClaim?
+  run body
+  -- "If P, then …. Otherwise, …."
+  if let some claim := claimOf? (← getEnv) (mainClause body) then
+    if (mainReading claim).isOfKind dpIf then rememberConditional (← getRef) last?
+where run (body : Syntax) : TacticM Unit := do
+  let b := unwrapChoice body (some ``dsbPrefixed)
+  if b.isOfKind ``dsbError then
+    let problem := b[0].isStrLit?.getD "parse error"
+    let source := (← getFileMap).source
+    let written := b.getRange?.elim "" fun r => String.Pos.Raw.extract source r.start r.stop
+    let lctx ← getLCtx
+    -- What has a name here is not a word that can be left out.
+    let words := ((written.split fun c => !(c.isAlphanum || c == '_' || c == '\'')).toStringList.filter (!·.isEmpty)).eraseDups
+    let isKnown ← words.filterM fun w => do
+      return lctx.usesUserName (.mkSimple w) || !(← resolveGlobalName (.mkSimple w)).isEmpty
+    let (suggestions, claim?) := suggestReadings (← getEnv) written (isKnown.contains ·)
+    let makesSense ← claim?.elim (pure true) fun claim => do
+      let state ← saveState
+      Core.resetMessageLog
+      let read? ← observing? (Term.withoutErrToSorry (elabDistillProp claim))
+      let ok := read?.any (!·.hasSorry) && !(← Core.getMessageLog).hasErrors
+      state.restore
+      return ok
+    match if makesSense then suggestions else #[] with
+    | #[] => logStepErrorAt b problem
+    | suggestions =>
+      for suggestion in suggestions do offerReading b suggestion
+      logStepErrorAt b m!"This sentence cannot be read. Did you mean this?\n{"\n".intercalate (suggestions.toList.map ("  " ++ ·))}"
+    return ()
+  rememberGoal
+  let (mainClause, linkedPairs, reason) ←
+    if b.isOfKind ``dsbPrefixed then
+      let mut r : ResolvedReason := .none
+      for d in b[0].getArgs do
+        if d.isOfKind ``ddOtherwise then openOtherwise d; continue
+        let dr ← elabDiscourse d
+        if !(dr matches .none) then r := dr
+      pure (b[1], b[2].getArgs, r)
+    else if b.isOfKind ``dsbPlain then pure (b[0], b[1].getArgs, .none)
+    else return ()
+  -- "P where c = a + b" uses the name before it says what it is for.
+  let (names, linkedPairs) := linkedPairs.partition (·[0].isOfKind ``dlWhere)
+  for pair in names do elabClause pair[1] .none
+  if ← tryElabLocalLemma mainClause linkedPairs reason then return ()
+  let env ← getEnv
+  if saysInAllCases body && linkedPairs.isEmpty then if ← finishCases mainClause reason then return ()
+  -- "In both cases, P", when each case showed it already
+  if saysInAllCases body && (← getGoals).isEmpty then modifyGoalTracking fun gt => { gt with closedInOtherWords := true }
+  let mainClause ← inBaseCase (← resolveIt none mainClause)
+  if linkedPairs.back?.any fun pair => readMove? env (clauseOf env pair[1]) matches some (.contradiction ..) then
+    if ← underAssumption mainClause linkedPairs reason then return ()
+  -- After "x ∈ B or x ∈ C", what "If x ∈ B, then P, so Q" says of `Q` is only about that case.
+  if ← isAboutCase mainClause then if ← underAssumption mainClause linkedPairs reason then return ()
+  let before ← saveState
+  let beforeGoals ← getGoals
+  try
+    elabClause mainClause reason
+    finishBothSides mainClause
+    runLinkedPairs mainClause linkedPairs beforeGoals.head? beforeGoals.length
+  catch e =>
+    let after ← saveState
+    undo before
+    if ← underAssumption mainClause linkedPairs reason then return ()
+    if ← inCaseOf mainClause linkedPairs reason then return ()
+    restoreState after
+    throw e
+
+end Distill.English
