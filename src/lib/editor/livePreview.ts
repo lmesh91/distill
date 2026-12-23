@@ -38,6 +38,8 @@ import {
 	type EnglishLine
 } from '../document/serialize.ts';
 import { placeholdersIn } from './templates.ts';
+import { segmentsFromParts } from '../richText/parse.ts';
+import { renderSegments } from '../richText/render.ts';
 
 /**
  * Obsidian-style Live Preview extension for Distill's English Document editor:
@@ -64,8 +66,15 @@ export type LineRole =
 	| { kind: 'preamble' }
 	| { kind: 'prose' }
 	| { kind: 'remark' }
-	| { kind: 'callout_header'; title: string; role?: string; defBody?: string }
-	| { kind: 'callout_body'; isDef?: boolean; isCode?: boolean }
+	| {
+			kind: 'callout_header';
+			title: string;
+			role?: string;
+			defBody?: string;
+			/** What Lean says in words about a line that is not a sentence itself. */
+			said?: TextPart[];
+	  }
+	| { kind: 'callout_body'; isDef?: boolean; isCode?: boolean; said?: TextPart[] }
 	| { kind: 'notation_line'; symbol: string; latex?: string; isDef?: boolean }
 	| { kind: 'lean_header' }
 	| { kind: 'proof_divider' }
@@ -175,18 +184,58 @@ function roleLabel(role?: string): { label: string; isDef: boolean } {
 	}
 }
 
+/** The atoms of `parts` that a reader can point at. */
+export const namedAtoms = (parts: TextPart[]): AtomInfo[] =>
+	extractAtomsFromRichText(parts).filter((a) => a.kind !== 'variable' && a.kind !== 'hypothesis');
+
+/** What Lean says about a line, in place of the line. */
+class SaidWidget extends WidgetType {
+	readonly parts: TextPart[];
+	readonly key: string;
+	readonly isMember: boolean;
+	constructor(parts: TextPart[], isMember = false) {
+		super();
+		this.parts = parts;
+		this.isMember = isMember;
+		this.key = JSON.stringify(parts);
+	}
+	eq(other: SaidWidget): boolean {
+		return other.key === this.key && other.isMember === this.isMember;
+	}
+	toDOM(): HTMLElement {
+		const span = document.createElement('span');
+		span.className = this.isMember ? 'cm-distill-said cm-distill-said-member' : 'cm-distill-said';
+		let count = 0;
+		span.append(
+			renderSegments(segmentsFromParts(this.parts), (element, { kind }) => {
+				if (kind === 'variable' || kind === 'hypothesis') return;
+				element.className = 'cm-distill-hoverable';
+				element.dataset.atom = String(count++);
+			})
+		);
+		return span;
+	}
+	ignoreEvent(): boolean {
+		return false;
+	}
+}
+
 class TheoremHeaderWidget extends WidgetType {
 	readonly title: string;
 	readonly role: string;
-	readonly body?: string;
-	constructor(title: string, role = 'theorem', body?: string) {
+	readonly body?: string | SaidWidget;
+	constructor(title: string, role = 'theorem', body?: string | SaidWidget) {
 		super();
 		this.title = title;
 		this.role = role;
 		this.body = body;
 	}
 	eq(other: TheoremHeaderWidget): boolean {
-		return other.title === this.title && other.role === this.role && other.body === this.body;
+		const isSameBody =
+			this.body instanceof SaidWidget && other.body instanceof SaidWidget
+				? this.body.eq(other.body)
+				: this.body === other.body;
+		return other.title === this.title && other.role === this.role && isSameBody;
 	}
 	toDOM(): HTMLElement {
 		const { label, isDef } = roleLabel(this.role);
@@ -206,7 +255,8 @@ class TheoremHeaderWidget extends WidgetType {
 		if (this.body) {
 			const b = document.createElement('span');
 			b.className = 'cm-distill-def-inline-body';
-			b.textContent = ' ' + this.body;
+			if (this.body instanceof SaidWidget) b.append(this.body.toDOM());
+			else b.textContent = ' ' + this.body;
 			wrap.append(b);
 		}
 		return wrap;
@@ -552,7 +602,11 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 						line.from,
 						line.to,
 						Decoration.replace({
-							widget: new TheoremHeaderWidget(role.title, role.role, role.defBody)
+							widget: new TheoremHeaderWidget(
+								role.title,
+								role.role,
+								role.said ? new SaidWidget(role.said) : role.defBody
+							)
 						})
 					);
 				} else {
@@ -593,12 +647,22 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 			}
 			case 'callout_body': {
 				const bodyCls = role.isDef ? 'cm-distill-def-body' : 'cm-distill-callout-body';
-				const codeCls = role.isCode ? ' cm-distill-code-body' : '';
+				const isSaid = role.said && !cursorInRange(view, line.from, line.to);
+				const codeCls = role.isCode && !isSaid ? ' cm-distill-code-body' : '';
 				builder.add(
 					line.from,
 					line.from,
 					Decoration.line({ class: `${bodyCls}${codeCls}${hlClass}` })
 				);
+				if (isSaid) {
+					const indentLen = text.length - text.trimStart().length;
+					builder.add(
+						line.from + indentLen,
+						line.to,
+						Decoration.replace({ widget: new SaidWidget(role.said!, indentLen > 0) })
+					);
+					break;
+				}
 				addInlineMath(
 					builder,
 					view,
@@ -867,6 +931,7 @@ export function buildPreviewMeta(
 				const dRole = decl.role ?? 'theorem';
 				const isDef = roleLabel(dRole).isDef;
 				const code = isDef ? codeDefinition(headerLinesOf(decl)) : null;
+				const said = decl.members?.find((m) => m.line === owner.lineOffset)?.text;
 				if (text.trim() === 'proof') {
 					lineRoles.set(vl, { kind: 'proof_divider' });
 				} else if (isFirstHeaderLine) {
@@ -874,7 +939,9 @@ export function buildPreviewMeta(
 						kind: 'callout_header',
 						title: readableDeclTitle(decl),
 						role: dRole,
-						defBody: code?.binders || undefined
+						// With members, a sentence introduces the parameters.
+						defBody: decl.members?.length ? undefined : code?.binders || undefined,
+						...(said && { said })
 					});
 				} else {
 					const matchedNot = decl.attachedNotations?.find((n) => text.includes(`"${n.symbol}"`));
@@ -886,7 +953,12 @@ export function buildPreviewMeta(
 							isDef
 						});
 					} else {
-						lineRoles.set(vl, { kind: 'callout_body', isDef, isCode: code !== null });
+						lineRoles.set(vl, {
+							kind: 'callout_body',
+							isDef,
+							isCode: code !== null,
+							...(said && { said })
+						});
 					}
 				}
 			} else {

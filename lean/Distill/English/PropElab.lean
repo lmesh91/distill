@@ -838,6 +838,7 @@ def elabDistillProp (stx : Syntax) : TacticM Expr := withMainContext do
   instantiateMVars prop
 
 private def readings? (p : Syntax) : Option Syntax :=
+  let p := if p.isOfKind ``dpProposition then p[0] else p
   if isRanked p then some p else if p.isOfKind dpProp && isRanked p[0] then some p[0] else none
 
 /-- A proposition that can be read in several ways. -/

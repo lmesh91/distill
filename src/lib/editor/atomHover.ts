@@ -3,7 +3,6 @@
  * variables inside formulas.
  */
 import type { EditorView } from '@codemirror/view';
-import katex from 'katex';
 import type { AtomInfo } from '../lean/client.ts';
 import {
 	getActiveNotations,
@@ -13,30 +12,16 @@ import {
 } from '../math/notationRegistry.ts';
 import { symbolAtGlyph, symbolInText } from '../math/symbolHover.ts';
 import { hoverProvider, type HoverSection } from './hoverCard.ts';
-import { extractAtomsFromRichText, previewMetaField, type LivePreviewMeta } from './livePreview.ts';
-import { explanationOf, type Segment } from '../richText/parse.ts';
+import {
+	extractAtomsFromRichText,
+	previewMetaField,
+	type LivePreviewMeta,
+	namedAtoms
+} from './livePreview.ts';
+import { explanationOf } from '../richText/parse.ts';
+import { renderSegments } from '../richText/render.ts';
 
 const DEFINITION_RANK = 3;
-
-function renderSegments(segments: Segment[]): DocumentFragment {
-	const frag = document.createDocumentFragment();
-	for (const segment of segments) {
-		if (segment.kind === 'text') frag.append(segment.text);
-		else if (segment.kind === 'atom') frag.append(renderSegments(segment.children));
-		else if (segment.kind === 'code') {
-			const code = document.createElement('code');
-			code.className = 'cm-distill-hover-inline-code';
-			code.textContent = segment.code;
-			frag.append(code);
-		} else {
-			const span = document.createElement('span');
-			span.className = 'cm-distill-katex';
-			katex.render(segment.tex, span, { throwOnError: false, strict: false });
-			frag.append(span);
-		}
-	}
-	return frag;
-}
 
 function renderAtom(atom: AtomInfo): HTMLElement {
 	const body = document.createElement('div');
@@ -108,6 +93,12 @@ function atomSectionsAt(view: EditorView, pos: number, target: Element | null): 
 	const richText = meta.lineRichText?.get(viewLine);
 	const hybridLine = (meta.viewToHybridLine?.[viewLine] ?? viewLine) + 1;
 	const offset = pos - line.from;
+	const role = meta.lineRoles?.get(viewLine);
+	const named = target?.closest('[data-atom]');
+	if (named && role && 'said' in role && role.said) {
+		const atom = namedAtoms(role.said)[Number(named.getAttribute('data-atom'))];
+		return atom ? [atomSection(atom, line.from, line.to, meta.onResolveAtom, named)] : [];
+	}
 	const widget = target?.closest('.cm-distill-katex') ?? null;
 
 	const formula = getMathSpansForLine(line.number, line.text, hybridLine, richText).find(
@@ -128,7 +119,7 @@ function atomSectionsAt(view: EditorView, pos: number, target: Element | null): 
 		return [atomSection(atom, from, to, meta.onResolveAtom, glyph?.element)];
 	}
 
-	const isDetail = meta.lineRoles?.get(viewLine)?.kind === 'detail';
+	const isDetail = role?.kind === 'detail';
 	const words = getWordsForLine(line.text, isDetail ? undefined : hybridLine, richText).find(
 		(w) => offset >= w.from && offset <= w.to
 	);

@@ -161,7 +161,7 @@ run_cmd do
     "  · exact Or.inl hR"]
   let steps := o.inspection.declarations[0]!.steps.toList.map (·.englishSource?.getD "")
   expect (steps == ["Since (∃ n, P n) ∧ R ∨ R, we consider two cases.", "Case R and P n hold for some n.",
-    "Case R holds."]) s!"a case taken apart deeply says {steps}"
+    "In the case where R:"]) s!"a case taken apart deeply says {steps}"
 
 -- A statement about sets of one particular type says so, and a number can end a sentence.
 run_cmd do

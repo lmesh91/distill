@@ -8,20 +8,27 @@ what is on screen with what Lean said:
 - Every formula is typeset the way Lean typesets it, without errors, and with no name of Lean in it.
 - Words are in the text font, and nothing that belongs to Lean stands among them.
 - Titles are the titles in the source, and no word is repeated or lost.
-- Nothing is cut off, and nothing lies over something else.
+- Steps come in the order of the proof.
+- Nothing is cut off, lies over something else, or is too faint: in both themes, in Split view, and in
+  a window as narrow as a phone.
+- The outline of a proof has only lines of the proof, and leaves the source alone.
+- A sentence that cannot be read has buttons for sentences that can.
+- The card of every word that can be pointed at explains it, and the goals read like the proof.
 
-`python3 scripts/test-display.py [file.lean …]` checks other files. Needs a production build
+`python3 scripts/test-display.py [file.lean …]` checks other files. `--quick` leaves out the cards and the
+goals. Needs a production build
 (`npm run build`) and the compiled Lean library.
 """
 
 import importlib.util
-import json
 import re
 import subprocess
 import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
+
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("typing_suite", ROOT / "scripts/test-typing-browser.py")
@@ -30,48 +37,124 @@ spec.loader.exec_module(suite)
 
 GALLERY = ROOT / "scripts/survey/gallery"
 
-# What is on screen, line by line: words with their font, and formulas with their LaTeX.
-READ_PAGE = r"""
-() => {
-  // Code view has an editor of its own, which is hidden.
-  const content = [...document.querySelectorAll('.cm-content')].find((el) => el.getBoundingClientRect().height > 0);
-  const { state } = (content.cmTile ?? content.cmView).view;
-  const view = (content.cmTile ?? content.cmView).view;
+# The words of an element with their font and contrast, and its formulas with their LaTeX.
+READ_PIECES = r"""
+const channels = (color) => (color.match(/[\d.]+/g) ?? []).map(Number);
+const toRgb = (color) => {
+  const c = channels(color);
+  // Chromium writes the result of `color-mix` as `color(srgb r g b / a)`, from 0 to 1.
+  return color.startsWith('color(') ? [c[0] * 255, c[1] * 255, c[2] * 255, c[3] ?? 1] : [c[0], c[1], c[2], c[3] ?? 1];
+};
+const over = (top, below) => [0, 1, 2].map((i) => top[i] * top[3] + below[i] * (1 - top[3]));
+const backgroundOf = (el) => {
+  const layers = [];
+  for (let e = el; e; e = e.parentElement) layers.push(toRgb(getComputedStyle(e).backgroundColor));
+  return layers.reverse().reduce((below, top) => over(top, below), [255, 255, 255]);
+};
+const brightness = (rgb) => {
+  const [r, g, b] = rgb.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const contrastOf = (el) => {
+  const below = backgroundOf(el);
+  const [a, b] = [brightness(over(toRgb(getComputedStyle(el).color), below)), brightness(below)];
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+};
+const readPieces = (root) => {
+  const pieces = [];
+  const walk = (node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      if (node.textContent.trim() === '') { pieces.push({ words: node.textContent }); return; }
+      const style = getComputedStyle(node.parentElement);
+      if (style.visibility === 'hidden' || style.display === 'none') return;
+      pieces.push({ words: node.textContent, font: style.fontFamily, contrast: contrastOf(node.parentElement) });
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    if (node.matches('button, pre, code, [aria-hidden=true]:not(.katex-html)')) return;
+    if (node.matches('.katex-error')) { pieces.push({ latex: node.textContent, isError: true }); return; }
+    if (node.matches('.katex')) {
+      const tex = node.querySelector('annotation[encoding="application/x-tex"]');
+      pieces.push({
+        latex: tex ? tex.textContent : node.textContent, isError: node.querySelector('.katex-error') !== null,
+        contrast: contrastOf(node), right: node.getBoundingClientRect().right,
+      });
+      return;
+    }
+    if (node.matches('[class*=badge], [class*=marker]')) return;
+    node.childNodes.forEach(walk);
+  };
+  walk(root);
+  return pieces;
+};
+"""
+
+# What is on screen, line by line.
+READ_PAGE = "() => {" + READ_PIECES + r"""
+  // Code view has an editor of its own, which can be hidden.
+  const content = document.querySelector('.english-editor .cm-content');
+  const { view } = content.cmTile ?? content.cmView;
   const lines = [];
   for (const el of content.querySelectorAll('.cm-line, .cm-distill-theorem-title')) {
     if (el.matches('.cm-line') && el.querySelector('.cm-distill-theorem-title')) continue;
-    const pieces = [];
-    const walk = (node) => {
-      if (node.nodeType === Node.TEXT_NODE) {
-        if (node.textContent.trim() === '') { pieces.push({ words: node.textContent }); return; }
-        const style = getComputedStyle(node.parentElement);
-        if (style.visibility === 'hidden' || style.display === 'none') return;
-        pieces.push({ words: node.textContent, font: style.fontFamily, size: style.fontSize });
-        return;
-      }
-      if (node.nodeType !== Node.ELEMENT_NODE) return;
-      if (node.matches('button, [aria-hidden=true]:not(.katex-html)')) return;
-      if (node.matches('.katex-error')) { pieces.push({ latex: node.textContent, isError: true }); return; }
-      if (node.matches('.katex')) {
-        const tex = node.querySelector('annotation[encoding="application/x-tex"]');
-        pieces.push({ latex: tex ? tex.textContent : node.textContent, isError: node.querySelector('.katex-error') !== null });
-        return;
-      }
-      if (node.matches('[class*=badge], [class*=marker]')) return;
-      node.childNodes.forEach(walk);
-    };
-    walk(el);
+    const pieces = readPieces(el);
     const box = el.getBoundingClientRect();
     let source = '';
-    if (el.matches('.cm-line')) { try { source = state.doc.lineAt(view.posAtDOM(el)).text; } catch {} }
+    if (el.matches('.cm-line')) { try { source = view.state.doc.lineAt(view.posAtDOM(el)).text; } catch {} }
     lines.push({
-      pieces, source, kind: el.className,
-      isCutOff: el.scrollWidth > el.clientWidth + 2, top: box.top, bottom: box.bottom, left: box.left, right: box.right,
+      pieces, source, kind: el.className, isSaid: el.querySelector('.cm-distill-said') !== null,
+      isCutOff: el.scrollWidth > el.clientWidth + 2 || pieces.some((p) => p.right > box.right + 2),
+      top: box.top, bottom: box.bottom, left: box.left, right: box.right,
     });
   }
   return lines;
+}"""
+
+# The words that can be pointed at, once each, with their place in the document.
+FIND_WORDS = r"""
+() => {
+  const content = document.querySelector('.english-editor .cm-content');
+  const { view } = content.cmTile ?? content.cmView;
+  const seen = new Map();
+  for (const el of content.querySelectorAll('.cm-distill-hoverable')) {
+    const word = el.textContent.trim().toLowerCase();
+    if (!seen.has(word)) seen.set(word, view.posAtDOM(el));
+  }
+  return [...seen];
 }
 """
+
+# Bring a word into view. Returns where to point.
+SHOW_WORD = r"""
+async ([word, pos]) => {
+  const content = document.querySelector('.english-editor .cm-content');
+  const { view } = content.cmTile ?? content.cmView;
+  view.dispatch({ effects: view.constructor.scrollIntoView(pos, { y: 'center' }) });
+  await new Promise((done) => setTimeout(done, 120));
+  const el = [...content.querySelectorAll('.cm-distill-hoverable')].find(
+    (el) => el.textContent.trim().toLowerCase() === word && view.posAtDOM(el) === pos);
+  const box = el.getClientRects()[0];
+  return [box.x + Math.min(6, box.width / 2), box.y + box.height / 2];
+}
+"""
+
+READ_CARD = "() => {" + READ_PIECES + r"""
+  const card = document.querySelector('.cm-distill-hover-card');
+  if (!card) return null;
+  const box = card.getBoundingClientRect();
+  return {
+    title: card.querySelector('.cm-distill-hover-header')?.textContent ?? '',
+    texts: [...card.querySelectorAll('.cm-distill-hover-summary')].map(readPieces),
+    hasLean: card.querySelector('pre') !== null,
+    isInside: box.left >= 0 && box.top >= 0 && box.right <= innerWidth + 1 && box.bottom <= innerHeight + 1,
+  };
+}"""
+
+READ_GOALS = "() => {" + READ_PIECES + r"""
+  return [...document.querySelectorAll('.goal-card .english-line, .goal-card .english-target')].map((el) => ({
+    pieces: readPieces(el), isCutOff: el.scrollWidth > el.clientWidth + 2,
+  }));
+}"""
 
 LEAN_WORDS = re.compile(r"(?<![\w'])(Nat|Int|Prop|Set|fun|sorry|True|False|Function\.\w+)(?![\w'])")
 LEAN_SIGNS = re.compile(r"[∈∉⊆∪∩∅∀∃→↔¬∧∨≤≥≠↦⟨⟩↑✝λ]|:=|=>")
@@ -131,29 +214,24 @@ def is_prose(line: dict) -> bool:
     return bool(re.match(r"[A-Z¬(∀∃]", source)) and source.endswith((".", ":"))
 
 
-def check(line: dict, own: set[str], from_lean: set[str]) -> list[str]:
-    text = shown(line)
+def check_text(pieces: list[dict], from_lean: set[str], is_title: bool = False) -> list[str]:
+    """What is wrong with some text wherever it stands: its fonts, colours, words and formulas."""
     problems = []
-    is_title = "title" in line["kind"]
-    if "[unresolved]" in text or "unresolved" in line["kind"]:
-        return ["an unresolved step, though Lean accepts the proof"]
-    if not (is_prose(line) or is_title):
-        return []
-    words = [p for p in line["pieces"] if p.get("font")]
-    for piece in words:
-        if "mono" in piece["font"].split(",")[0].lower() or "code" in piece["font"].split(",")[0].lower():
+    for piece in pieces:
+        if piece.get("font") and re.search("mono|code", piece["font"].split(",")[0].lower()):
             problems.append(f"in the font for code: {piece['words'].strip()!r}")
             break
-    prose = "".join(p["words"] if "words" in p else "§" for p in line["pieces"]).strip()
+    faint = [p for p in pieces if p.get("contrast", 21) < 3]
+    if faint:
+        problems.append(f"hard to read: contrast {faint[0]['contrast']:.1f}")
+    prose = prose_of(pieces)
     if LEAN_SIGNS.search(prose):
         problems.append("symbols among the words")
     if LEAN_WORDS.search(prose) and not is_title:
         problems.append("Lean among the words")
-    if TWICE.search(prose):
+    if TWICE.search(prose) and not is_title:
         problems.append("a word twice")
-    if not is_title and not prose.endswith((".", ":")):
-        problems.append("no full stop")
-    for piece in line["pieces"]:
+    for piece in pieces:
         if "latex" not in piece:
             continue
         latex = piece["latex"]
@@ -164,8 +242,26 @@ def check(line: dict, own: set[str], from_lean: set[str]) -> list[str]:
         if STUCK.search(latex):
             problems.append(f"a function without brackets: {latex}")
         # A variable or a number looks the same whoever typesets it.
-        if len(squeeze(latex)) > 3 and squeeze(latex) not in from_lean and latex not in own:
+        if len(squeeze(latex)) > 3 and squeeze(latex) not in from_lean:
             problems.append(f"not typeset by Lean: {latex}")
+    return problems
+
+
+def prose_of(pieces: list[dict]) -> str:
+    return "".join(p["words"] if "words" in p else "§" for p in pieces).strip()
+
+
+def check(line: dict, from_lean: set[str]) -> list[str]:
+    is_title = "title" in line["kind"]
+    if "[unresolved]" in shown(line) or "unresolved" in line["kind"]:
+        return ["an unresolved step, though Lean accepts the proof"]
+    if shown(line).startswith("⋯"):
+        return ["Lean in place of a step"]
+    if not (is_prose(line) or line["isSaid"] or is_title):
+        return ["code in a card"] if "def-body" in line["kind"] and line["source"].strip() else []
+    problems = check_text(line["pieces"], from_lean, is_title)
+    if not (is_title or line["isSaid"]) and not prose_of(line["pieces"]).endswith((".", ":")):
+        problems.append("no full stop")
     if line["isCutOff"]:
         problems.append("cut off")
     return problems
@@ -174,7 +270,7 @@ def check(line: dict, own: set[str], from_lean: set[str]) -> list[str]:
 def titles(source: str) -> list[str]:
     found = []
     for line in source.splitlines():
-        match = re.match(r"\s*distill (?:theorem|lemma|def|structure|inductive) ([^({\[:]+)$", line)
+        match = re.match(r"\s*distill (?:theorem|lemma|def|structure|inductive) ([^({\[:]+?)(?: where)?$", line)
         if match:
             found.append(match.group(1).strip())
     return found
@@ -194,7 +290,8 @@ def sentences_of(inspection: dict) -> list[str]:
 
     def walk(steps):
         for step in steps or []:
-            yield words(step.get("text"))
+            # The page has a line for each sentence of the source.
+            yield from words(step.get("sourceText") or step.get("text")).split("\n")
             yield from walk(step.get("children"))
 
     return [s for d in inspection.get("declarations", []) for s in walk(d.get("steps"))]
@@ -214,45 +311,259 @@ def out_of_order(lines: list[dict], expected: list[str]) -> list[str]:
     return [both[i + 1] for i in range(len(places) - 1) if places[i + 1] < places[i]]
 
 
-def check_file(page, path: Path) -> list[str]:
-    page.evaluate("(source) => window.__distill.loadSource(source)", path.read_text())
-    page.get_by_role("button", name="Document", exact=True).click()
-    suite.wait_answer(page)
-    # Unfold everything, a few at a time since each one makes room for others.
+def unfold(page) -> None:
+    """Unfold everything, one after another since each one makes room for others."""
     for _ in range(300):
-        folded = page.locator('.cm-content [aria-expanded="false"]')
+        folded = page.locator('.english-editor .cm-content [aria-expanded="false"]')
         if folded.count() == 0:
-            break
+            return
         folded.first.click()
         time.sleep(0.04)
-    time.sleep(0.8)
-    from_lean = latex_from_lean(page)
-    lines = page.evaluate(READ_PAGE)
-    problems = []
-    for line in lines:
-        for problem in check(line, set(), from_lean):
-            problems.append(f"{path.name}: {problem}\n    in: {shown(line)}")
-    inspection = page.evaluate("() => JSON.parse(JSON.stringify(window.__distill.getInspection() ?? {}))")
-    for text in out_of_order(lines, sentences_of(inspection)):
-        problems.append(f"{path.name}: out of order\n    in: {text}")
+
+
+def show(page, view: str, width: int, theme: str) -> list[dict]:
+    """The lines of Document view after the page has changed."""
+    page.set_viewport_size({"width": width, "height": 12000})
+    page.evaluate("(theme) => document.documentElement.setAttribute('data-theme', theme)", theme)
+    page.get_by_role("button", name=view, exact=True).click()
+    page.mouse.move(2, 2)
+    time.sleep(0.6)
+    return page.evaluate(READ_PAGE)
+
+
+def check_lines(lines: list[dict], from_lean: set[str]) -> list[str]:
+    problems = [f"{problem}\n    in: {shown(line)}" for line in lines for problem in check(line, from_lean)]
     if len(lines) < 5:
-        problems.append(f"{path.name}: nothing is on screen")
+        problems.append("nothing is on screen")
     # Lines that lie over each other.
     placed = sorted((l for l in lines if l["bottom"] > l["top"] and "title" not in l["kind"]), key=lambda l: l["top"])
     for above, below in zip(placed, placed[1:]):
         if above["bottom"] > below["top"] + 3 and above["left"] < below["right"] and below["left"] < above["right"]:
-            problems.append(f"{path.name}: one line lies over another\n    in: {shown(below)}")
-    source = page.evaluate("() => window.__distill.getHybridSource()")
-    on_screen = [shown(l) for l in lines if "title" in l["kind"]]
-    for title in titles(source):
-        if not any(title == seen or seen.endswith(title) for seen in on_screen):
-            problems.append(f"{path.name}: the title {title!r} is not on screen. There is {on_screen}")
-    print(f"{path.name}: {len(lines)} lines, {len(problems)} problems")
+            problems.append(f"one line lies over another\n    in: {shown(below)}")
     return problems
 
 
+def check_hovers(page) -> list[str]:
+    """Point at every word that can be explained, once."""
+    words = page.evaluate(FIND_WORDS)
+    # A real window, in which a card has to find its place.
+    page.set_viewport_size({"width": 1100, "height": 800})
+    problems = []
+    for word, position in words:
+        page.mouse.move(2, 2)
+        page.wait_for_selector(".cm-distill-hover-card", state="detached")
+        x, y = page.evaluate(SHOW_WORD, [word, position])
+        page.mouse.move(x - 1, y)
+        page.mouse.move(x, y, steps=3)
+        try:
+            page.wait_for_selector(".cm-distill-hover-card", timeout=2500)
+        except PlaywrightTimeout:
+            problems.append(f"no card\n    for: {word!r}")
+            continue
+        time.sleep(0.25)
+        card = page.evaluate(READ_CARD)
+        found_here = []
+        if not any(prose_of(text) for text in card["texts"]):
+            found_here.append("a card that explains nothing")
+        if not card["isInside"]:
+            found_here.append("a card that is cut off")
+        for text in card["texts"]:
+            formulas = {squeeze(p["latex"]) for p in text if "latex" in p}
+            found_here += check_text(text, formulas)
+        said = " / ".join(shown({"pieces": text}) for text in card["texts"])
+        problems += [f"{problem}\n    in the card for {word!r}: {said}" for problem in found_here]
+    return problems
+
+
+def check_goals(page) -> list[str]:
+    """The goals before every step, in the panel."""
+    page.set_viewport_size({"width": 1400, "height": 3000})
+    if page.locator(".context-body").count() == 0:
+        page.get_by_text("Context", exact=True).first.click()
+    before = page.get_by_role("button", name="Before", exact=True)
+    problems, seen, explained = [], set(), set()
+    steps = page.locator(".english-editor .cm-distill-step-english")
+    for n in range(steps.count()):
+        if n >= steps.count():
+            break
+        steps.nth(n).click(position={"x": 60, "y": 8})
+        time.sleep(0.25)
+        if before.count():
+            before.first.click()
+        for line in page.evaluate(READ_GOALS):
+            text = shown(line)
+            if text in seen:
+                continue
+            seen.add(text)
+            formulas = {squeeze(p["latex"]) for p in line["pieces"] if "latex" in p}
+            found = check_text(line["pieces"], formulas) + (["cut off"] if line["isCutOff"] else [])
+            problems += [f"{problem}\n    in the goal: {text}" for problem in found]
+        words = page.locator(".goal-card .atom-definition")
+        for i, word in enumerate(words.all_inner_texts()):
+            if word in explained:
+                continue
+            explained.add(word)
+            words.nth(i).hover()
+            time.sleep(0.4)
+            card = page.locator(".atom-popover")
+            if card.count() != 1 or card.locator(".atom-summary").count() == 0:
+                problems.append(f"a card that explains nothing\n    in the goals, for: {word}")
+            page.mouse.move(2, 2)
+            time.sleep(0.2)
+    if not seen:
+        problems.append("no goals are shown")
+    page.get_by_role("button", name="Hide Context").click()
+    return problems
+
+
+def check_outline(page, lines: list[dict], from_lean: set[str]) -> list[str]:
+    """Fold the proofs inside the steps, open one of them, and unfold them all."""
+    unpressed = page.locator('.cm-distill-outline-btn[aria-pressed="false"]')
+    folded = page.locator('.cm-distill-outline-btn[aria-expanded="false"]')
+    before = page.evaluate("() => window.__distill.getHybridSource()")
+    proofs = unpressed.count()
+    if proofs == 0:
+        return []
+    for _ in range(proofs):
+        unpressed.first.click()
+    problems = []
+    everything = [shown(l) for l in lines]
+    for width in [1100, 420]:
+        there = show(page, "Document", width, "light")
+        texts = [shown(l) for l in there]
+        problems += [f"outline, {width} px: {p}" for p in check_lines(there, from_lean)]
+        rest = iter(everything)
+        if not all(text in rest for text in texts):
+            problems.append(f"outline, {width} px: it has lines that the proof does not have")
+        if folded.count() == 0 or len(texts) >= len(everything):
+            problems.append(f"outline, {width} px: nothing is folded")
+    folded.first.click()
+    if len(page.evaluate(READ_PAGE)) <= len(texts):
+        problems.append("outline: a part does not open by itself")
+    pressed = page.locator('.cm-distill-outline-btn[aria-pressed="true"]')
+    for _ in range(proofs):
+        pressed.first.click()
+    if [shown(l) for l in show(page, "Document", 1100, "light")] != everything:
+        problems.append("outline: the proof is not the same after it was folded")
+    if page.evaluate("() => window.__distill.getHybridSource()") != before:
+        problems.append("outline: the source has changed")
+    return problems
+
+
+# How well the message of an error can be read, and whether its card is in the window.
+READ_ERROR = "() => {" + READ_PIECES + r"""
+  const box = document.querySelector('.cm-distill-hover-card').getBoundingClientRect();
+  return {
+    contrast: Math.min(...[...document.querySelectorAll('.cm-lean-diag-msg, .cm-lean-fix')].map(contrastOf)),
+    isInside: box.left >= 0 && box.right <= innerWidth + 1 && box.bottom <= innerHeight + 1,
+  };
+}"""
+
+MISSPELLED = suite.HEAD + """distill theorem subsets are transitive
+  Let A, B, and C be sets.
+  Suppose that A ⊆ B and B ⊆ C.
+  Then A ⊆ C.
+proof
+  Let x ∈ A.
+  Sinse A ⊆ B and x ∈ A, x ∈ B.
+  Since B ⊆ C and x ∈ B, x ∈ C.
+"""
+
+
+def check_suggestions(page) -> list[str]:
+    """A sentence that cannot be read has buttons for what can, which change the text only if pressed."""
+    page.set_viewport_size({"width": 1100, "height": 800})
+    page.evaluate("(source) => window.__distill.loadSource(source)", MISSPELLED)
+    suite.wait_answer(page)
+    want = "Since A ⊆ B and x ∈ A, x ∈ B."
+    buttons = page.locator(".cm-distill-hover-card .cm-lean-fix")
+    line = suite.editor_state(page, "document")["lines"].index("  Sinse A ⊆ B and x ∈ A, x ∈ B.")
+    source = "() => window.__distill.getHybridSource()"
+
+    def by_mouse():
+        page.mouse.move(2, 2)
+        box = page.locator(".english-editor .cm-lean-squiggle-error").first.bounding_box()
+        page.mouse.move(box["x"] + 4, box["y"] + 10)
+        page.mouse.move(box["x"] + 8, box["y"] + 10, steps=3)
+        buttons.first.wait_for(timeout=5000)
+
+    def by_keyboard():
+        suite.put_cursor(page, "document", line)
+        page.keyboard.press("Control+.")
+        buttons.first.wait_for(timeout=5000)
+
+    problems = []
+    for theme, width, name, open_card, press in [
+        ("light", 1100, "mouse", by_mouse, lambda: buttons.first.click()),
+        ("dark", 420, "keyboard", by_keyboard, lambda: page.keyboard.press("Enter")),
+    ]:
+        page.set_viewport_size({"width": width, "height": 800})
+        page.evaluate("(theme) => document.documentElement.setAttribute('data-theme', theme)", theme)
+        time.sleep(0.4)
+        open_card()
+        card = page.evaluate(READ_ERROR)
+        if card["contrast"] < 3 or not card["isInside"]:
+            problems.append(f"{name}: the card is hard to read or cut off: {card}")
+        if buttons.first.get_attribute("aria-label") != f"Write: {want}" or not buttons.first.locator(".katex").count():
+            problems.append(f"{name}: the button does not show {want!r} like the document")
+        if want in page.locator(".cm-lean-diag-msg").first.inner_text():
+            problems.append(f"{name}: the suggestion is in the message too")
+        if page.evaluate(source) != MISSPELLED:
+            problems.append(f"{name}: the text changed before a button was pressed")
+        press()
+        suite.wait_answer(page)
+        if page.evaluate(source) != MISSPELLED.replace("Sinse", "Since"):
+            problems.append(f"{name}: the button did not write the sentence:\n{page.evaluate(source)}")
+        page.locator(".english-editor .cm-content").focus()
+        page.keyboard.press("Control+z")
+        suite.wait_answer(page)
+        if page.evaluate(source) != MISSPELLED:
+            problems.append(f"{name}: undo does not bring the old sentence back")
+    return [f"suggestions, {p}" for p in problems]
+
+
+def check_file(page, path: Path, is_quick: bool) -> list[str]:
+    page.evaluate("(source) => window.__distill.loadSource(source)", path.read_text())
+    show(page, "Document", 1100, "light")
+    suite.wait_answer(page)
+    unfold(page)
+    from_lean = latex_from_lean(page)
+    lines = show(page, "Document", 1100, "light")
+    problems = check_lines(lines, from_lean)
+    inspection = page.evaluate("() => JSON.parse(JSON.stringify(window.__distill.getInspection() ?? {}))")
+    said = sentences_of(inspection)
+    problems += [f"out of order\n    in: {text}" for text in out_of_order(lines, said)]
+    if not out_of_order(lines[::-1], said):
+        problems.append("the check of the order would not notice a page that is upside down")
+    source = page.evaluate("() => window.__distill.getHybridSource()")
+    on_screen = [shown(l) for l in lines if "title" in l["kind"]]
+    for title in titles(source):
+        if not any(seen.startswith(title) or seen.endswith(title) for seen in on_screen):
+            problems.append(f"the title {title!r} is not on screen. There is {on_screen}")
+    # The same text elsewhere. Only what is new there is a problem of that view.
+    known = set(problems)
+    for view, width, theme in [("Document", 1100, "dark"), ("Document", 420, "light"), ("Split", 1400, "dark")]:
+        there = show(page, view, width, theme)
+        where = f"{view} view, {width} px, {theme}"
+        problems += [f"{where}: {p}" for p in check_lines(there, from_lean) if p not in known]
+        if any(l["left"] < 0 or l["right"] > width for l in there) or page.evaluate(
+            "() => document.documentElement.scrollWidth > innerWidth"
+        ):
+            problems.append(f"{where}: the page is wider than the window")
+        if [shown(l) for l in there] != [shown(l) for l in lines]:
+            problems.append(f"{where}: the text is not the same")
+    show(page, "Document", 1100, "light")
+    problems += check_outline(page, lines, from_lean)
+    if not is_quick:
+        problems += check_hovers(page) + check_goals(page)
+    problems = list(dict.fromkeys(problems))
+    print(f"{path.name}: {len(lines)} lines, {len(problems)} problems", flush=True)
+    return [f"{path.name}: {problem}" for problem in problems]
+
+
 def main() -> int:
-    files = [Path(a) for a in sys.argv[1:]] or sorted(GALLERY.glob("*.lean"))
+    is_quick = "--quick" in sys.argv
+    files = [Path(a) for a in sys.argv[1:] if not a.startswith("--")] or sorted(GALLERY.glob("*.lean"))
     problems = []
     with running_app() as url, suite.sync_playwright() as p:
         browser = suite.launch_browser(p)
@@ -261,14 +572,10 @@ def main() -> int:
         page.goto(url, wait_until="networkidle")
         suite.wait_answer(page)
         for file in files:
-            problems += check_file(page, file)
+            problems += check_file(page, file, is_quick)
+        problems += check_suggestions(page)
         browser.close()
-    kinds = {}
-    for problem in problems:
-        kind = problem.split(": ", 1)[1].split(":")[0].split("\n")[0]
-        kinds[kind] = kinds.get(kind, 0) + 1
     print("\n".join(problems))
-    print(json.dumps(kinds, indent=2, ensure_ascii=False))
     print("PASS" if not problems else f"FAIL: {len(problems)} problems")
     return 1 if problems else 0
 

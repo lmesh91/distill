@@ -310,6 +310,7 @@ objects, or in Lean. What it says is no reason if it is the claim itself. -/
 def nameTheorem (declName : Name) (used claim : Expr) : MetaM TheoremName := do
   let env ← getEnv
   if let some entry := findByDecl? env declName then return .named entry.phrase
+  if let some sentence := citedFact? env declName then return .fact sentence
   -- A theorem of this file is called what its title says: "injective comp" for `injective_comp`.
   let lean : TheoremName ← do
     let .str _ last := privateToUserName declName | pure .leanName
@@ -328,7 +329,7 @@ def nameTheorem (declName : Name) (used claim : Expr) : MetaM TheoremName := do
 def cite? (declName : Name) (used claim : Expr) : MetaM (Option Citation) := do
   let env ← getEnv
   let some c := used.getAppFn.constName? | return none
-  if (findByDecl? env c).isNone && congruences.contains c then return none
+  if isObvious env c || ((findByDecl? env c).isNone && congruences.contains c) then return none
   if let some (definition, _) := declFromEqLikeName env c then
     if definition == ``Ne then return none
     let phrase := (findByDecl? env definition).elim (toString <| privateToUserName definition) (·.phrase)

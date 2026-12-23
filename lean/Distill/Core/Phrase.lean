@@ -221,7 +221,9 @@ instance : Append Phrase where
     { text, source := a.source ++ b.source }
 
 /-- A formula or a variable, which is shown as mathematics. -/
-def mathPhrase (s : String) : Phrase := { text := if s.isEmpty then #[] else #[.math s], source := s }
+def mathPhrase (s : String) : Phrase :=
+  let isName := s.toList.all fun c => isIdRest c || c == '.'
+  { text := if s.isEmpty then #[] else #[.math s (if isName then some (escapeLatexIdent s) else none)], source := s }
 
 /-- `compute` for the formula `e`, or what it was before. -/
 def cachedPhrase (mode : String) (e : Expr) (compute : MetaM Phrase) : MetaM Phrase := do
@@ -251,14 +253,17 @@ def say (sentence : String) (slots : List (String × Phrase) := []) : Phrase :=
     | [] => out
 
 /-- "a", "a and b", or "a, b, and c". -/
-def listPhrases (ps : List Phrase) : Phrase :=
+def listPhrases (ps : List Phrase) (word : String := "and") : Phrase :=
   match ps with
   | [] => ""
   | [a] => a
-  | [a, b] => a ++ " and " ++ b
+  | [a, b] => a ++ s!" {word} " ++ b
   | a :: more =>
-    more.dropLast.foldl (init := a) (fun (out p : Phrase) => out ++ ", " ++ p) ++ ", and " ++
+    more.dropLast.foldl (init := a) (fun (out p : Phrase) => out ++ ", " ++ p) ++ s!", {word} " ++
       more.getLast!
+
+/-- The same source, but shown to the reader in better words than Distill can read. -/
+def Phrase.shownAs (p shown : Phrase) : Phrase := { p with text := shown.text }
 
 /-- One sentence after another. -/
 def joinSentences (ps : List Phrase) (between : String := " ") : Phrase :=

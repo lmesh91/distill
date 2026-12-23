@@ -17,6 +17,14 @@ open Lean Meta
 
 /-! ## Formulas -/
 
+/-- Where a fact comes from, if that says which one it is in fewer words. -/
+inductive FactOrigin where
+  /-- It was said when these objects were chosen: "by the choice of N". -/
+  | choice (objects : Array Expr)
+  /-- It was supposed at the start: "by assumption". -/
+  | assumption
+  deriving Inhabited
+
 /-- A formula in a proof, with what is in scope there. -/
 structure Formula where
   expr : Expr
@@ -24,6 +32,7 @@ structure Formula where
   mctx : MetavarContext := {}
   /-- Say "for every x, if P then Q" instead of `∀ x, P → Q`. -/
   inWords : Bool := false
+  origin? : Option FactOrigin := none
   deriving Inhabited
 
 /-- `e` without the marks for arguments that Lean can fill in, which are not mathematics. -/
@@ -89,14 +98,26 @@ def Formula.asFact (f : Formula) (allInWords : Bool := false) (isAlone : Bool :=
   -- In "since x ∈ A, and y ∈ B for every y ∈ A", the objects could belong to both facts.
   let said ← if allInWords then f.printing (sayProp f.expr (objectsLast := isAlone))
     else if f.isListed then f.asClaim else f.phrase
-  -- The hover shows the fact as one formula, also when the sentence says it in words.
-  let formula ← { f with inWords := false }.print
-  let info : AtomInfo := {
-    kind := .hypothesis
-    title := "hypothesis"
-    summary? := some s!"Hypothesis: `${formula}$`"
-    leanSignature? := some formula }
-  return { said with text := #[.atom info said.text] }
+  withHover f said
+where
+  /-- The hover shows the fact as one formula, also when the sentence says it in words. -/
+  withHover (f : Formula) (said : Phrase) : MetaM Phrase := do
+    let formula ← { f with inWords := false }.print
+    let info : AtomInfo := {
+      kind := .hypothesis
+      title := "hypothesis"
+      summary? := some s!"Hypothesis: `${formula}$`"
+      leanSignature? := some formula }
+    return { said with text := #[.atom info said.text] }
+
+/-- "the choice of N" or "assumption", which can be hovered to see the fact. Empty without an origin. -/
+def Formula.sayOrigin (f : Formula) : MetaM Phrase := do
+  match f.origin? with
+  | none => return ""
+  | some .assumption => Formula.asFact.withHover f "assumption"
+  | some (.choice objects) =>
+    let objects ← objects.toList.mapM fun x => { f with expr := x, inWords := false }.phrase
+    Formula.asFact.withHover f ("the choice of " ++ listPhrases objects)
 
 /-- Whether there are words for a part of this, and not only a formula. -/
 def Phrase.hasWords (p : Phrase) : Bool := p.text.size > 1
@@ -124,7 +145,12 @@ it can, so such facts come last. `before` are statements of theorems, in words. 
 def sayFacts (fs : Array Formula) (before : List Phrase := []) : MetaM Phrase := do
   if fs.size == 1 && before.isEmpty then return ← fs[0]!.asFact (allInWords := true)
   let (long, short) := fs.partition (·.isLong)
-  let rest := before ++ (← formulaPhrases short Formula.asFact)
+  let said ← formulaPhrases short Formula.asFact
+  let rest := before ++ said
+  -- "f and g are injective"
+  if before.isEmpty && long.isEmpty then
+    if let some together := sayTogether? (← short.toList.mapM fun f => f.printing (saidOfOne? f.expr)) then
+      return (listPhrases said).shownAs together
   let long ← formulaPhrases long (Formula.asFact · (allInWords := true) (isAlone := false))
   let first := if rest.isEmpty then [] else [listPhrases rest]
   match first ++ long with

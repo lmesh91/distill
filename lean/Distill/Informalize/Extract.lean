@@ -80,6 +80,9 @@ structure ExtractedDecl where
   leanText? : Option String := none
   /-- Source slice after the declaration identifier (`declId`), extracted purely from Lean syntax spans. -/
   declBodyText? : Option String := none
+  /-- For a structure or an inductive type in English: where `where` and the members are, counted in
+  lines from its first one. -/
+  memberLines : Array (String × Nat) := #[]
 
 /-- How many variables and assumptions the proof begins with, if it is made of steps. -/
 def ExtractedDecl.binderCount? (d : ExtractedDecl) : Option Nat := do
@@ -894,6 +897,23 @@ where
       mctxBefore := fix s.goalsBefore s.mctxBefore, mctxAfter := fix (s.goalsBefore ++ s.goalsAfter) s.mctxAfter
       children := s.children.map (rename names) }
 
+/-- The line where each of `words` first is in a command, counted from the first line of the command. A
+member can only be mentioned after it has been declared. -/
+private def linesOfWords (tree : InfoTree) (fm : FileMap) (words : Array String) : Array (String × Nat) :=
+  let commands := tree.collectNodesBottomUp fun _ info _ acc => match info with
+    | .ofCommandInfo ci => ci.stx :: acc
+    | _ => acc
+  let found := do
+    let stx ← commands.head?
+    let first := (fm.toPosition (← stx.getPos? (canonicalOnly := true))).line
+    return words.filterMap fun word => do
+      let token ← stx.find? fun
+        | .atom _ s => s.trimAscii.toString == word
+        | .ident _ _ n _ => n.eraseMacroScopes.toString == word
+        | _ => false
+      return (word, (fm.toPosition (← token.getPos? (canonicalOnly := true))).line - first)
+  found.getD #[]
+
 /-- Extract all declarations (`theorem`, `lemma`, `example`, `def`, `structure`, `inductive`)
 and their atomic proof steps from one command `InfoTree`. -/
 def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
@@ -1003,6 +1023,12 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
                   match extractDeclBodyText? fm ci.stx with | some b => b :: acc | none => acc
                 | _ => acc).head?
             else none
+          memberLines := match headerOrigin, cinfo with
+            | .english, .inductInfo ind =>
+              let members := if isStructure env declName then getStructureFields env declName else
+                ind.ctors.toArray.map fun c => .mkSimple c.getString!
+              linesOfWords tree fm (#["where"] ++ members.map toString)
+            | _, _ => #[]
         }
   -- Fallback for `example` (which has steps but no named ConstantInfo in env)
   if out.isEmpty then

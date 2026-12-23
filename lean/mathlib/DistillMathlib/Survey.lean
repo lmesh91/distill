@@ -37,6 +37,8 @@ structure ProofReport where
   /-- Not written in the file but made from another theorem, as by `@[to_additive]`. -/
   generated : Bool
   english : String
+  /-- What a reader sees, as Markdown with formulas in LaTeX. -/
+  shown : String
   deriving ToJson, FromJson, Inhabited
 
 structure FileReport where
@@ -116,6 +118,20 @@ private partial def namesInLean (text : RichText) : Bool :=
     | .atom info inner => info.kind == .theorem && inner.any (· matches .code _) || namesInLean inner
     | _ => false
 
+private partial def textAsMarkdown (text : RichText) : String :=
+  String.join <| text.toList.map fun
+    | .text s => s
+    | .math s latex? => s!"${latex?.getD s}$"
+    | .code s => s!"`{s}`"
+    | .atom _ inner => textAsMarkdown inner
+
+/-- The steps as nested lists, with those that are folded away until someone opens them. -/
+private partial def stepsAsMarkdown (steps : Array InteractiveStep) (indent : String := "") : String :=
+  String.join <| steps.toList.map fun s =>
+    let lines := (textAsMarkdown s.text).splitOn "\n"
+    s!"{indent}- {s!"\n{indent}  ".intercalate lines}\n" ++
+      stepsAsMarkdown s.children (indent ++ "  ")
+
 private def reportProof (env : Environment) (written : NameSet) (d : InteractiveDecl) :
     ProofReport × Array Unexplained :=
   let steps := allSteps d.steps
@@ -132,6 +148,7 @@ private def reportProof (env : Environment) (written : NameSet) (d : Interactive
   let english := d.fullEnglish?.getD ""
   ({ declName := d.declName, line, steps := steps.size, unexplained := unexplained.size
      isTerm := d.isTermProof, english
+     shown := s!"{textAsMarkdown (d.statement?.getD #[])}\n\n*Proof.*\n\n{stepsAsMarkdown d.steps}"
      citesUnnamed := steps.any (namesInLean ·.text)
      generated := d.role != "example" && !written.contains d.declName.toName }, unexplained)
 

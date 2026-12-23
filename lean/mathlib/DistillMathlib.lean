@@ -1,4 +1,6 @@
+import DistillMathlib.Citations
 import DistillMathlib.Concepts
+import DistillMathlib.Latex
 import DistillMathlib.Methods
 import DistillMathlib.Names.Calculus
 import DistillMathlib.Names.Functions

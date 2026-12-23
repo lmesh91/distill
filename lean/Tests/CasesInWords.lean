@@ -32,7 +32,7 @@ set_option Elab.async false in
   says "theorem t (P : Nat → Prop) (z : P 0) (s : ∀ n, P (n + 1)) (n : Nat) : P n := by
   cases n with
   | zero => exact z
-  | succ m => exact s m" ["We consider two cases for n.", "Case n = 0 holds.", "  Therefore, P 0.",
+  | succ m => exact s m" ["We consider two cases for n.", "In the case where n = 0:", "  Therefore, P 0.",
     "Case n = m + 1 holds for some m.", "  Since P (n + 1) for every n, P (m + 1)."]
 
 set_option Elab.async false in
@@ -53,7 +53,7 @@ set_option Elab.async false in
   says "theorem t (n : Nat) : 0 + n = n := by
   cases n with
   | zero => rfl
-  | succ m => exact congrArg Nat.succ (t m)" ["We consider two cases for n.", "Case n = 0 holds.",
+  | succ m => exact congrArg Nat.succ (t m)" ["We consider two cases for n.", "In the case where n = 0:",
     "  Therefore, 0 + 0 = 0.", "Case n = m + 1 holds for some m.",
     "  This step is proved in Lean (by exact); no English explanation is available. Goal before: 0 + (m + 1) = m + 1 (closed)."]
 
@@ -83,7 +83,7 @@ set_option Elab.async false in
   says "theorem t (n : Nat) : (if n = 0 then 1 else n) ≠ 0 := by
   split
   · exact Nat.one_ne_zero
-  · assumption" ["We consider two cases.", "Case n = 0 holds.", "  By Nat.one_ne_zero, 1 ≠ 0.",
-    "Case n ≠ 0 holds.", "  Therefore, n ≠ 0."]
+  · assumption" ["We consider two cases.", "In the case where n = 0:", "  By Nat.one_ne_zero, 1 ≠ 0.",
+    "In the case where n ≠ 0:", "  Therefore, n ≠ 0."]
 
 end Distill.Tests.CasesInWords

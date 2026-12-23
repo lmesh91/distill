@@ -21,4 +21,4 @@ proof_method (cite_only) "logic" := tauto
 /-- Mathlib's general search. It has no better name, like `grind`. -/
 proof_method (cite_only) (priority := 90) "automation" := aesop
 
-tactic_internals Mathlib.Tactic Mathlib.Meta
+tactic_internals Mathlib.Tactic Mathlib.Meta Nat.rawCast Int.rawCast Rat.rawCast NNRat.rawCast

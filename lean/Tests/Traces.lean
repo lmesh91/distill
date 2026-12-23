@@ -26,7 +26,7 @@ set_option Elab.async false in
   -- `rw` closes an equation: the calculation is the proof.
   opens "theorem t (a b c : Nat) (h : a = b) : a * c + 0 = c * b := by
   rw [h, Nat.mul_comm, Nat.add_zero]"
-    ["We have a * c + 0 = b * c + 0 (since a = b) = c * b + 0 (by commutativity of multiplication) = c * b (by properties of zero and one)."]
+    ["We have a * c + 0 = b * c + 0 (since a = b) = c * b + 0 (by commutativity of multiplication) = c * b."]
   opens "def dbl (n : Nat) := n + n
 theorem t (n : Nat) : dbl n = 2 * n := by rw [dbl, Nat.two_mul]"
     ["We have dbl n = n + n (by the definition of dbl) = 2 * n (by Nat.two_mul)."]
@@ -35,13 +35,13 @@ theorem t (n : Nat) : dbl n = 2 * n := by rw [dbl, Nat.two_mul]"
   rw [Nat.add_comm, Nat.mul_comm]
   exact h"
     ["By commutativity of addition and commutativity of multiplication, it suffices to show that p (b * a + c).",
-      "  We have p (c + a * b) ↔ p (a * b + c) (by commutativity of addition) ↔ p (b * a + c) (by commutativity of multiplication).",
+      "  We have that p (c + a * b) ↔ p (a * b + c) (by commutativity of addition) ↔ p (b * a + c) (by commutativity of multiplication).",
       "Therefore, p (b * a + c)."]
   opens "theorem t (a b c : Nat) (p : Nat → Prop) (h : p (c + a * b)) : p (b * a + c) := by
   rw [Nat.add_comm, Nat.mul_comm] at h
   exact h"
     ["Because p (c + a * b), we have that p (b * a + c) by commutativity of multiplication and commutativity of addition.",
-      "  We have p (c + a * b) ↔ p (a * b + c) (by commutativity of addition) ↔ p (b * a + c) (by commutativity of multiplication).",
+      "  We have that p (c + a * b) ↔ p (a * b + c) (by commutativity of addition) ↔ p (b * a + c) (by commutativity of multiplication).",
       "Therefore, p (b * a + c)."]
   opens "theorem t (a b : Nat) (h : a = b) (p : Nat → Prop) (k : p b) : p a := by rwa [h]"
     ["Since a = b and p b, p a."]
@@ -56,7 +56,7 @@ theorem t (n : Nat) : dbl n = 2 * n := by rw [dbl, Nat.two_mul]"
   -- `simp`, without the lemmas that only tidy up.
   opens "theorem t (l : List Nat) (p : Prop) (h : p) : (l ++ []).length + 0 = l.length ∧ p := by simp [h]"
     ["Since p, (l ++ []).length + 0 = l.length and p by simplification.",
-      "  We have (l ++ []).length + 0 = l.length ∧ p ↔ l.length + 0 = l.length ∧ p (by List.append_nil)."]
+      "  We have that (l ++ []).length + 0 = l.length ∧ p ↔ l.length + 0 = l.length ∧ p (by List.append_nil)."]
   -- `omega`: the bounds that it derived.
   opens "theorem t (x y : Nat) (h : x < y) (k : 2 * y < 5) : x < 4 := by omega"
     ["Since x < y and 2 * y < 5, x < 4 by arithmetic.",
@@ -84,7 +84,7 @@ theorem t (n : Nat) : dbl n = 2 * n := by rw [dbl, Nat.two_mul]"
   opens "theorem t : ∀ n : Nat, 0 + n = n
   | 0 => by rfl
   | n + 1 => by omega"
-    ["Let n be a natural number.", "We consider two cases for n.", "Case n = 0 holds.", "  Therefore, 0 + 0 = 0.",
+    ["Let n be a natural number.", "We consider two cases for n.", "In the case where n = 0:", "  Therefore, 0 + 0 = 0.",
       "Case n = n' + 1 holds for some n'.", "  By arithmetic, 0 + (n' + 1) = n' + 1."]
   -- Equations that are joined are a calculation.
   opens "theorem t (a b c : Nat) (h : b = a) (k : b = c) : a = c := h.symm.trans k"

@@ -38,6 +38,8 @@ structure GoalTrackingState where
   lastClosedGoal? : Option MVarId := none
   pendingSubgoals : Array (MVarId × Expr) := #[]
   closedSubgoalTypes : Array (MVarId × Expr) := #[]
+  /-- Goals about all objects, before a step introduced them. -/
+  generalGoals : Array MVarId := #[]
   localLemmas : Array FVarId := #[]
   admittedFVars : Std.HashMap FVarId Nat := {}
   currentStepIdx : Nat := 0

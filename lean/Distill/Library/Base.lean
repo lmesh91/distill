@@ -1,3 +1,4 @@
+import Distill.Core.Citations
 import Distill.Core.Concepts
 import Distill.Core.Methods
 
@@ -11,19 +12,28 @@ namespace Distill
 
 /-! ## Kinds of objects -/
 
+/-- One of the things that a set or a type is made of. -/
 distill noun "element" (α : Type u) := α
+/-- Anything that mathematics is about. -/
 distill noun "object" (α : Type u) := α
+/-- A statement, which is true or false. -/
 distill noun "proposition" := Prop
+/-- A proposition, which is true or false. -/
 distill noun "statement" := Prop
 distill noun Nat "natural number"
 distill noun Int "integer"
 distill noun Rat "rational number"
 -- Before "function", which these are too.
+/-- Something that two objects can have to do with each other, such as being equal. -/
 distill noun "relation[ on {α}]" (α : Sort u) := α → α → Prop
+/-- Something that can be said of an object, such as that it is even. -/
 distill noun "predicate[ on {α}]" (α : Sort u) := α → Prop
+/-- It gives one object of the second kind for each object of the first kind. -/
 distill noun "function[ from {α} to {β}]" (α : Sort u) (β : Sort v) := α → β
 distill noun List "list[ of {1}]"
+/-- A kind of object, such as the natural numbers. -/
 distill noun "type" := Type
+/-- One of the things that a type is made of. -/
 distill noun "element of {α}" (α : Sort u) := α
 
 /-! ## Membership and containment -/
@@ -117,6 +127,16 @@ attribute [distill_name commutativity of multiplication] Nat.mul_comm Int.mul_co
 @[distill_name division algorithm]
 theorem division_algorithm (a b : Int) (h : 0 < b) : ∃ q r, a = b * q + r ∧ 0 ≤ r ∧ r < b :=
   ⟨a / b, a % b, (Int.mul_ediv_add_emod a b).symm, Int.emod_nonneg _ (by omega), Int.emod_lt_of_pos _ h⟩
+
+/-! ## Theorems that have no name -/
+
+distill obvious Nat.zero_add Nat.add_zero Nat.mul_one Nat.one_mul Nat.mul_zero Nat.zero_mul Nat.succ_pos
+  Nat.zero_lt_succ Nat.le_refl Nat.le_of_lt Nat.lt_irrefl Nat.succ_le_of_lt Nat.lt_of_lt_of_le Nat.lt_of_le_of_lt
+  Nat.le_trans Nat.lt_trans Nat.not_lt Nat.not_le Int.zero_add Int.add_zero Int.mul_one Int.one_mul Int.mul_zero
+  Int.zero_mul Int.le_refl Int.le_of_lt Int.lt_irrefl id trivial rfl
+distill fact Nat.lt_trichotomy Int.lt_trichotomy "of two numbers, one is less than the other or they are equal"
+distill fact Nat.le_total Int.le_total "of two numbers, one is at most the other"
+distill fact Nat.mul_pos "a product of positive numbers is positive"
 
 /-! ## Notation
 

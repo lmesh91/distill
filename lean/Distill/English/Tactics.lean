@@ -89,6 +89,21 @@ private def matchesClosedSubgoal (claimType : Expr) : TacticM Bool := do
       if (← try isDefEq claimType ty catch _ => pure false) then return true
   return false
 
+/-- Whether `propStx` says what a goal said before its objects were introduced, and that goal is proved. -/
+private def restatesGeneralGoal (propStx : Syntax) : TacticM Bool := do
+  for g in (← getGoalTracking).generalGoals.reverse do
+    if ((← getMCtx).findDecl? g).isNone then continue
+    let pf ← instantiateMVars (.mvar g)
+    if pf.hasExprMVar || pf.hasSorry then continue
+    let isIt ← g.withContext <| withoutModifyingState do
+      try
+        let claim ← Term.withoutErrToSorry <|
+          Tactic.elabTermEnsuringType (← distillPropToTerm propStx) (mkSort Level.zero)
+        withReducible (isDefEq (← instantiateMVars claim) (← g.getType))
+      catch _ => return false
+    if isIt then return true
+  return false
+
 def resolveReasonOpt (reasonOpt : Syntax) : TacticM ResolvedReason := do
   if reasonOpt.isNone then return .none
   let r := reasonOpt[0]
@@ -622,6 +637,7 @@ def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
       if ← tryVerifyInLastClosed then
         logWarningAt propStx "This step restates an already-closed goal and has no effect."
         return ()
+      if ← restatesGeneralGoal propStx then return ()
       verifyPostCloseRestatement propStx reason
       return ()
     else throwError "no goals to be solved"
@@ -866,6 +882,7 @@ private def introduceObject (xId : Ident) (type? : Option Syntax) : TacticM Unit
   if ← nameInductionObject xId.getId then return ()
   withMainContext do
     let g ← getMainGoal
+    let goal := g
     let (g, targetWhnf) ← unfoldEqViaExt g (← whnf (← g.getType))
     if !targetWhnf.isForall then
       let tgtPp ← ppExpr targetWhnf
@@ -875,6 +892,7 @@ private def introduceObject (xId : Ident) (type? : Option Syntax) : TacticM Unit
       if !(← isDefEq targetWhnf.bindingDomain! expectedTy) then
         let domPp ← ppExpr targetWhnf.bindingDomain!
         throwError m!"expected type '{domPp}', got '{← ppExpr expectedTy}'"
+    modifyGoalTracking fun gt => { gt with generalGoals := gt.generalGoals.push goal }
     let (_, g') ← g.intro xId.getId
     replaceMainGoal [g']; recordMove `intro [("names", toString xId.getId)]
 
