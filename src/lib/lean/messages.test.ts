@@ -5,7 +5,15 @@ import { messageSegments } from './messages.ts';
 /** Code between « and ». */
 const read = (message: string) =>
 	messageSegments(message)
-		.map((s) => (s.kind === 'code' ? `«${s.code}»` : s.kind === 'text' ? s.text : ''))
+		.map((s) =>
+			s.kind === 'code'
+				? `«${s.code}»`
+				: s.kind === 'math'
+					? `$${s.tex}$`
+					: s.kind === 'text'
+						? s.text
+						: ''
+		)
 		.join('');
 
 test('a message is sentences, and only what it quotes is code', () => {
@@ -13,7 +21,10 @@ test('a message is sentences, and only what it quotes is code', () => {
 		read("This proof doesn't finish: it can't be read."),
 		"This proof doesn't finish: it can't be read."
 	);
-	assert.equal(read("Lean's 'x ∈ A' and `h'` aren't used"), "Lean's «x ∈ A» and «h'» aren't used");
+	assert.equal(
+		read("Lean's 'x ∈ A' and `h'` aren't used"),
+		"Lean's $x \\in A$ and «h'» aren't used"
+	);
 	assert.equal(read("'foo'' is unknown"), "«foo'» is unknown");
 });
 

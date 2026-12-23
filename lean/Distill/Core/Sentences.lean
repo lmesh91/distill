@@ -665,6 +665,12 @@ private def meaningOf? (name : Name) : MetaM (Option Phrase) := do
     if body.getUsedConstants.any fun c => isAuxRecursor env c || isRecCore env c || isMatcherCore env c then
       return none
     let new := mkAppN (.const name (info.levelParams.map .param)) xs
+    -- "A ∩ B" and not "Intersection(A, B)", if that is how it is written.
+    let given ← xs.filterM fun x => return (← x.fvarId!.getDecl).binderInfo.isExplicit
+    if let (some n, #[a, b]) := ((getNotationsForDecl env name).find? (·.fixity == "infix"), given) then
+      if !(← isProp body) && !n.isTemplate then
+        let both := s!"{← exprToLatex a} {n.latex} {← exprToLatex b} = {← exprToLatex body}"
+        return some <| { text := #[.math s!"{← ppExprClean new} = {← ppExprClean body}" both], source := "" } ++ "."
     return some (← sayMeaning new body none)
 
 /-- Everything there is to say about `name`, called `title`. -/
