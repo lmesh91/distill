@@ -141,6 +141,9 @@ def withArticle (noun : Phrase) : Phrase :=
 
 /-- `P` is written with a symbol, such as `a ≤ b`, and not only by applying a function. -/
 private def hasNotation (e : Expr) : MetaM Bool := do
+  if let .const c _ := e.getAppFn then return ← cached (·.notations) (c, e.getAppNumArgs) (look e)
+  look e
+where look (e : Expr) : MetaM Bool := do
   let stx ← PrettyPrinter.delab e
   return !(stx.raw.isOfKind ``Parser.Term.app || stx.raw.isIdent || stx.raw.isOfKind ``Parser.Term.explicit)
 
@@ -257,6 +260,7 @@ With `objectsLast`, a simple claim about every object comes before the objects, 
 f n = g n for every n, f x = g x". -/
 partial def sayProp (e : Expr) (objectsLast : Bool := false) : MetaM Phrase := do
   let e ← instantiateMVars e
+  cachedPhrase s!"say {objectsLast}" e do
   let hasObjects := (e.find? fun e => e.isForall || e.isAppOf ``Exists).isSome
   -- The types of objects are said if they do not follow from the rest.
   let needsTypes ← if !hasObjects then pure false else if ← typesFollow e then pure false else

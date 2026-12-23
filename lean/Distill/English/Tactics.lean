@@ -480,7 +480,23 @@ where
       let some (more, goals) ← go right (← mkAppM ``And.right #[pf]) (part ++ ".2") goals | return none
       return some (found ++ more, goals)
 
-def applyOrAssertClaim (claimType : Expr) (res : JustificationResult) : TacticM Unit := do
+/-- After "Take n = 2", the part `2 = 2` of the goal is not left to show, but the sentence can still say
+all of it. If the goal is a part of `claim` and the other parts are such equalities, this is how Lean
+writes that part of a proof of `claim`. -/
+private partial def goalWithinClaim? (claim goal : Expr) : MetaM (Option String) := do
+  let some (left, right) := (← instantiateMVars claim).and? | return none
+  for (part, other, path) in [(left, right, ".1"), (right, left, ".2")] do
+    if !(← holdsByItself other) then continue
+    if ← withReducible (isDefEq part goal) then return some path
+    if let some more ← goalWithinClaim? part goal then return some (path ++ more)
+  return none
+where
+  holdsByItself (e : Expr) : MetaM Bool := do
+    if let some (p, q) := e.and? then return (← holdsByItself p) && (← holdsByItself q)
+    let some (_, a, b) := e.eq? | return false
+    withReducible (isDefEq a b)
+
+partial def applyOrAssertClaim (claimType : Expr) (res : JustificationResult) : TacticM Unit := do
   let g ← getMainGoal
   if ← isDefEq claimType (← g.getType) then
     g.assign res.pf
@@ -489,6 +505,16 @@ def applyOrAssertClaim (claimType : Expr) (res : JustificationResult) : TacticM 
     match res.recordedLean with
     | .inl t => recordMove `exact [("proof", t)]
     | .inr tac => recordLeanTactic tac
+  else if let some path ← goalWithinClaim? claimType (← g.getType) then
+    let part ← (path.splitOn ".").foldlM (init := res.pf) fun pf side => match side with
+      | "1" => mkAppM ``And.left #[pf]
+      | "2" => mkAppM ``And.right #[pf]
+      | _ => return pf
+    let said ← ppExprOneLine claimType
+    let found := match res.recordedLean with
+      | .inl t => s!"({t} : {said})"
+      | .inr tac => s!"(by {tacticBlock tac} : {said})"
+    applyOrAssertClaim (← g.getType) { res with pf := part, recordedLean := .inl (found ++ path) }
   else if let some closed ← closesNextGoals? claimType res.pf then
     let said ← ppExprOneLine claimType
     let found := match res.recordedLean with
@@ -867,7 +893,10 @@ def elabProve : ClauseElab := onMove fun c move _ => do
       return ()
     let mut matched := false
     for i in [:goals.length] do
-      if ← goals[i]!.withContext (isDefEq (← goals[i]!.getType) pTy) then
+      let isThis ← goals[i]!.withContext do
+        let goal ← goals[i]!.getType
+        return (← isDefEq goal pTy) || (← goalWithinClaim? pTy goal).isSome
+      if isThis then
         setGoals (goals[i]! :: (goals.take i ++ goals.drop (i + 1)))
         matched := true
         break
@@ -1269,8 +1298,10 @@ def elabIndentedSection (headerRef propStx : Syntax) (childTacs : Array Syntax) 
   -- What says the same as a goal only after unfolding definitions is another claim: from
   -- `x ∈ A and x ∈ B` the author still concludes `x ∈ A ∩ B`.
   for i in [:goals.length] do
-    if ← goals[i]!.withContext <| withReducibleAndInstances <|
-        isDefEq (← goals[i]!.getType) pTy then matchIdx? := some i; break
+    let isThis ← goals[i]!.withContext <| withReducibleAndInstances do
+      let goal ← goals[i]!.getType
+      return (← isDefEq goal pTy) || (← goalWithinClaim? pTy goal).isSome
+    if isThis then matchIdx? := some i; break
   let runBlock := runBlockOrAdmit headerRef "This section does not finish" childTacs
   match matchIdx? with
   | some idx =>
