@@ -2725,7 +2725,7 @@ set_option Elab.async false in
     throwError s!"branch steps not indented under Case headers:\n{bcFullEng}"
   let symDecl := i3Insp.declarations.find? (·.declName == "i3_symm") |>.get!
   let symEng := symDecl.steps[0]!.englishSource?.getD ""
-  if symEng != "By Eq.symm, since a = b, b = a." then
+  if symEng != "Since a = b, b = a." then
     throwError s!"expected 'Since a = b, b = a.', got: '{symEng}'"
   let symHdr := symDecl.englishHeader?.getD ""
   if !hasSub symHdr "Let a and b be natural numbers." then
