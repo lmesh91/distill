@@ -347,3 +347,18 @@ proof
 explain in
 theorem multiples {a b c d : ℝ} (h : a = b) (h' : c = d) : a * d + c = b * c + d := by
   linear_combination d * h - b * h' + h'
+
+-- A name for an instance that nobody chose is not news.
+/-- info: distill theorem unnamed instance
+  Let A be a square matrix of size 2 over ℝ.
+  Let inst : Invertible A.
+  Then if A = 1 then 1 = A.
+proof
+  Suppose that A = 1.
+  Since A = 1, 1 = A. -/
+#guard_msgs (info, drop warning) in
+explain in
+theorem unnamed_instance (A : Matrix (Fin 2) (Fin 2) ℝ) [Invertible A] : A = 1 → 1 = A := by
+  letI := Matrix.invertibleTranspose A
+  intro h
+  rw [h]

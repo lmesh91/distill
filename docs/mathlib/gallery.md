@@ -2150,7 +2150,7 @@ Let $f$ be a function from $α$ to $β$. Suppose that $f$ is bijective. Then the
 - Take $g$.
 - It suffices to show that for every $x$, $g(f(x)) = x$.
 - Let $x$ be an element of $α$.
-- By the definition of bijective, it suffices to show that $f(g(f(x))) = f(x)$.
+- Since $f$ is bijective, it suffices to show that $f(g(f(x))) = f(x)$.
 - Since $f(g(b)) = b$ for every $b$, $f(g(f(x))) = f(x)$.
 
 ### left_inverse_injective
@@ -2526,7 +2526,7 @@ Let $A$ and $B$ be sets of real numbers. Let $s$ and $t$ be real numbers. Suppos
 
 *Proof.*
 
-- By the definition of least upper bound, it suffices to show that $t$ is an upper bound of $A$.
+- Since $s$ is the least upper bound of $A$, it suffices to show that $t$ is an upper bound of $A$.
 - Let $a \in A$.
 - We show that $a \le t$.
   - Because $A \subseteq B$ and $a \in A$, we have that $a \in B$ by the definition of subset.

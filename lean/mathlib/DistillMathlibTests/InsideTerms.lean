@@ -28,3 +28,25 @@ theorem inside_a_term (s t : Set ℝ) : (∀ x ∈ s, x ∈ t) ↔ ∀ x ∈ s, 
       simp)
     (fun g x hx => by
       convert g x hx <;> simp)
+
+-- A part of a theorem that takes a proof of its own is shown first.
+/-- info: distill theorem long part
+  Let a and b be real numbers.
+  Let f be a function from ℝ to ℝ.
+  Suppose that for every x, f x = a.
+  Suppose that for every x, b ≤ f x.
+  Suppose that f 0 ≤ b.
+  Then a = b.
+proof
+  By antisymmetry, since for every x, f x = a, and for every x, b ≤ f x, it suffices to show that a ≤ b.
+  Since f x = a for every x, it suffices to show that f 0 ≤ b.
+  Therefore, f 0 ≤ b. -/
+#guard_msgs (info, drop warning) in
+explain (one_way) in
+theorem long_part (a b : ℝ) (f : ℝ → ℝ) (h : ∀ x, f x = a) (k : ∀ x, b ≤ f x) (l : f 0 ≤ b) : a = b := by
+  refine le_antisymm ?_ (by
+    have m := k 1
+    rw [h] at m
+    exact m)
+  rw [← h 0]
+  exact l

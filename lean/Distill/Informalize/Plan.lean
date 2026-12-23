@@ -160,7 +160,7 @@ private def planOneGoal (step : ExtractedStep) :
       if ← isProp d.type then
         return some #[.suppose (← withLCtx after.lctx after.localInstances <| Formula.of d.type)]
     -- `rename_i`, `classical` and `clear` are about names and instances.
-    if news.isEmpty && old == new then
+    if ← pure news.isEmpty <&&> (pure (old == new) <||> readsTheSame old new) then
       if ← keepsFacts before.lctx after.lctx then return some #[]
     if let (``False.elim, #[_, inner]) := proof.consumeMData.getAppFnArgs then
       if inner.consumeMData.getAppFn.isMVar then return some #[.reduce (← Formula.of new) {}]
@@ -717,12 +717,7 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
     | some md =>
       try ciAfter.runMetaM lctxBefore do
         let (facts, reason) ← analyzeProofTerm declName lctxBefore md.type val
-        -- "Since f is injective, it suffices to show that f x = f y": the fact names the definition.
-        let appliesFact := reason.theorems.isEmpty && reason.method?.isNone && val.consumeMData.getAppFn.isFVar
-        let facts := facts.filter (· != goalAfter.expr)
-        if appliesFact then return (← facts.mapM (Formula.of ·), reason)
-        if !isRewriting val && !reason.isNone then return (#[], reason)
-        return (← facts.mapM (Formula.of ·), reason)
+        return (← (facts.filter (· != goalAfter.expr)).mapM (Formula.of ·), reason)
       catch _ => pure (#[], {})
     | none => pure (#[], {})
   -- A proof by tactics inside can use more theorems than a reader can follow.

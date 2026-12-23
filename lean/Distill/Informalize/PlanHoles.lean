@@ -173,8 +173,16 @@ private partial def planHole (input : HoleInput) (goal proof : Expr) : MetaM (Op
   let mut left := #[]
   let mut open_ := #[]
   let mut outer := proof
+  let mut shown := #[]
   for a in proof.getAppArgs do
-    if !input.isOpen a then continue
+    if !input.isOpen a then
+      -- A part with a long proof is shown first, and then it is a fact.
+      if !isRewriting proof && (← isProof a) && isUnsupportedTerm (← getEnv) a then
+        let claim := (← instantiateMVars (← inferType a)).headBeta
+        shown := shown ++ (← showKnown input claim a)
+        let stands ← mkFreshExprMVar claim
+        outer := outer.replace fun e => if e == a then some stands else none
+      continue
     if !(← isProof a) then return none
     let claim := (← instantiateMVars (← inferType a)).headBeta
     left := left.push ((← claimOfHole? input a).getD claim, a)
@@ -194,8 +202,9 @@ private partial def planHole (input : HoleInput) (goal proof : Expr) : MetaM (Op
     let claim := (← claimOfHole? input a).getD claim
     let some rest ← planHole input claim a | return none
     let some (start, more) := joinReduce (← Formula.of claim) facts reason rest.steps | return none
-    return some { rest with steps := start.map input.move ++ more }
-  splitInto left (if reason.isNone then .enough else .parts) reason
+    return some { rest with steps := shown ++ start.map input.move ++ more }
+  let some all ← splitInto left (if reason.isNone then .enough else .parts) reason | return none
+  return some { all with steps := shown ++ all.steps }
 where
   /-- `have h : P := value; body`, with the variable for `h` loose in the body. -/
   named? : Expr → Option (Expr × Expr × Expr)

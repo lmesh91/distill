@@ -48,6 +48,10 @@ On `lmesh/scaling` at 9a7cbdc, `lake exe benchmark` stops with "english1000.lean
 
 Reading back "By checking every case, !![a, 0; 0, a] i j = (a • 1) i j." (from `ext i j; fin_cases i <;> fin_cases j <;> simp`) prints "PANIC at Lean.instantiateLCtxMVars … Invalid auxiliary declaration found in local context". It comes from `grobner`, which cannot have the theorem itself among its hypotheses. The step could clear auxiliary declarations before it runs `grind` or `grobner`.
 
+### 19. `(fun x => by simp)` does not parse while `Distill.English` is open
+
+`Iff.intro (fun x => by` … `simp) (fun x => by simp)` fails with "expected ')', ',' or ':'", or an English parse error. Without `open Distill.English` it is fine. The tests that need such a proof are in `DistillMathlibTests/InsideTerms.lean`, which does not open it.
+
 ## Done on the English side (2026-12-23)
 
 Please merge `lmesh/scaling`, and drop the marks `(one_way)` that are no longer needed.
