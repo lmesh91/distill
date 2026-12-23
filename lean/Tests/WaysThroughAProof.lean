@@ -129,6 +129,9 @@ proof
   Let δ be a natural number. Suppose δ > ε. Then δ ≥ 2."
   accepts "a known object with its kind" "theorem t : ∀ ε : ℕ, ε > 0 → ε ≥ 1 := by
   Let ε > 0 be a natural number. Then ε ≥ 1."
+  accepts "the cases of a union, one sentence each" "theorem t (A B C : Set α) (x : α) (h : x ∈ (A \\ C) ∪ (B \\ C)) : x ∈ (A ∪ B) \\ C := by
+  If x ∈ A \\ C, then x ∈ A and x ∉ C, so x ∈ (A ∪ B) \\ C.
+  If x ∈ B \\ C, then x ∈ B and x ∉ C, so x ∈ (A ∪ B) \\ C."
   accepts "a function with two properties" "theorem t : ∃ f : ℤ → ℤ, Function.Surjective f ∧ f 0 = 4 := by
   Define f : ℤ → ℤ by f(x) = x + 4. Then f 0 = 4.
   We show that f is surjective. Let y ∈ ℤ. Then f(y - 4) = y."
@@ -143,6 +146,8 @@ run_cmd do
   rejects "a property that was not shown" "theorem t : ∃ f : ℤ → ℤ, Function.Surjective f ∧ f 0 = 4 := by
   Define f : ℤ → ℤ by f(x) = x + 4.
   We show that f is surjective. Let y ∈ ℤ. Then f(y - 4) = y." "f 0 = 4"
+  rejects "one case of a union" "theorem t (A B C : Set α) (x : α) (h : x ∈ (A \\ C) ∪ (B \\ C)) : x ∈ (A ∪ B) \\ C := by
+  If x ∈ A \\ C, then x ∈ A and x ∉ C, so x ∈ (A ∪ B) \\ C." "not finish"
   rejects "nothing before otherwise" "theorem t (P Q : Prop) (h : P) : Q := by
   Otherwise, Q." "not clear what the other case is"
   rejects "the other case is false" "theorem t (n : ℤ) : Even n := by

@@ -62,6 +62,8 @@ run_cmd do
   Then k * k + k = 2 * m for some natural number m.
   Then (k + 1) * (k + 1) + (k + 1) = k * k + k + 2 * (k + 1) = 2 * m + 2 * (k + 1) = 2 * (m + k + 1).
   Hence 2 ∣ (k + 1) * (k + 1) + (k + 1)."
+  checks "a fact that is only said as a reason" "theorem t (a : ℤ) : Odd (4 * a + 1) := by
+  Since 4 * a + 1 = 2 * (2 * a) + 1, 4 * a + 1 is odd."
   checks "sections" "theorem t (A B C : Set α) (h : A ⊆ B) : A ∪ C ⊆ B ∪ C := by
   Let x ∈ A ∪ C.
   We show that x ∈ B ∪ C.

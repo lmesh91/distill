@@ -119,6 +119,8 @@ where
             g.assign (← mkAppM ``Classical.byCases #[d.toExpr, d'.toExpr])
             return some s!"exact Classical.byCases {d.userName} {d'.userName}"
     for (type, h, name) in ← factParts do
+      -- "x ∈ A ∪ B" is "x ∈ A or x ∈ B".
+      let type ← if type.isAppOf ``Membership.mem then whnf type else pure type
       let tree := ConnTree.ofVisible ``Or type
       if tree matches .leaf _ then continue
       if let some (pf, lean) ← fromCases h name tree then
