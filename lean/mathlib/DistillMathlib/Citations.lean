@@ -3,6 +3,7 @@ import Mathlib.Analysis.Calculus.FDeriv.Comp
 import Mathlib.Analysis.Calculus.MeanValue
 import Mathlib.Analysis.InnerProductSpace.Basic
 import Mathlib.Analysis.SpecialFunctions.Pow.Real
+import Mathlib.Data.Nat.Prime.Factorial
 import Mathlib.Data.Nat.Totient
 import Mathlib.Data.Set.Card
 import Mathlib.GroupTheory.Index
@@ -60,6 +61,12 @@ distill obvious Set.mem_univ Set.mem_image Set.mem_image_of_mem Set.mem_preimage
   ContinuousAt.tendsto continuous_iff_continuousAt ContinuousMap.continuous isOpen_univ isClosed_univ mem_of_mem_nhds
   MonoidHom.mem_ker LinearMap.mem_ker RingHom.mem_ker Subgroup.mem_bot Subgroup.mem_top Submodule.mem_bot
   IsCompl.symm Equiv.symm_apply_apply Equiv.apply_symm_apply Set.toFinite Finset.finite_toSet
+
+distill obvious one_pos lt_of_le_of_ne' even_two_mul neg_sub le_of_max_le_left le_of_max_le_right abs_zero zpow_neg_one zpow_add_one zpow_zero zpow_one_add
+  Right.add_pos_of_nonneg_of_pos OfNat.ofNat_ne_zero zero_pow Nat.le_succ_of_le add_le_iff_nonpos_right nonpos_iff_eq_zero Fintype.card_fin even_iff_two_dvd
+  Set.diff_eq continuousOn_id continuousOn_const div_lt_iff₀ lt_div_iff₀ div_le_iff₀ le_div_iff₀ SMulCommClass.smul_comm
+  congrFun' Eq.trans propext
+distill obvious DecidableEq Decidable DecidablePred DecidableRel
 
 /-! ## Order and numbers -/
 
@@ -136,6 +143,29 @@ distill fact Nat.find_spec "a property that some natural number has holds for a 
 distill fact Int.mul_emod Nat.mul_mod "the remainder of a product depends only on the remainders of its factors"
 distill fact Int.add_emod Nat.add_mod "the remainder of a sum depends only on the remainders of its terms"
 
+distill fact Odd.add_one "the number after an odd number is even"
+distill fact Even.add_one "the number after an even number is odd"
+distill fact Even.sub "a difference of even numbers is even"
+distill fact Even.pow_nonneg "even powers are never negative"
+distill fact Nat.dvd_add_right "a number that divides a sum and one of its terms divides the other"
+distill fact Nat.dvd_one "only $1$ divides $1$"
+distill fact Nat.Prime.dvd_factorial "a prime $p$ divides $n!$ if and only if $p \\le n$"
+distill fact Nat.even_mul_succ_self "one of two consecutive numbers is even"
+distill fact Nat.prime_two "$2$ is prime"
+distill fact Nat.prime_three "$3$ is prime"
+distill fact Nat.prime_dvd_prime_iff_eq "a prime divides another prime only if they are equal"
+distill fact Nat.factorial_succ "$(n + 1)! = (n + 1) \\, n!$"
+distill fact dvd_neg "a divisor of a number divides its negative"
+distill fact mul_sub "$a (b - c) = a b - a c$"
+distill fact sub_mul "$(a - b) c = a c - b c$"
+distill fact abs_sub "$|a - b| \\le |a| + |b|$"
+distill fact inv_mul_cancel_left₀ "$a^{-1} (a b) = b$ for $a \\neq 0$"
+distill fact mul_left_cancel₀ mul_right_cancel₀ "a factor other than $0$ can be cancelled"
+distill fact add_left_cancel add_right_cancel "equal terms can be cancelled"
+distill fact dist_pos "different points have a positive distance"
+distill fact dist_eq_zero "only equal points have the distance $0$"
+distill fact dist_triangle_left dist_triangle_right "distances satisfy the triangle inequality"
+
 /-! ## Sums -/
 
 distill fact Finset.sum_range_succ "the last term can be taken out of the sum"
@@ -146,6 +176,11 @@ distill fact Finset.mul_sum Finset.sum_mul "a factor can be taken out of a sum"
 distill fact Finset.sum_le_sum "a sum with larger terms is larger"
 distill fact Finset.sum_nonneg "a sum of terms that are not negative is not negative"
 distill fact Finset.sum_const "a sum of equal terms is a multiple of that term"
+
+distill fact Finset.sum_sub_distrib "sums can be subtracted term by term"
+distill fact Finset.card_union_add_card_inter "$|A \\cup B| + |A \\cap B| = |A| + |B|$"
+distill fact Finset.card_union_le "$|A \\cup B| \\le |A| + |B|$"
+distill fact Fintype.card_le_of_injective "an injective function goes to a set with at least as many elements"
 
 /-! ## Sets and functions -/
 
@@ -222,6 +257,9 @@ distill fact Continuous.mul continuous_mul "a product of continuous functions is
 distill fact continuous_fst continuous_snd continuous_apply "projections are continuous"
 distill fact continuous_pi Continuous.prodMk "a function to a product is continuous if its components are"
 distill fact continuous_subtype_val "the inclusion of a subspace is continuous"
+distill fact ContinuousOn.add "a sum of continuous functions is continuous"
+distill fact ContinuousOn.sub Continuous.sub "a difference of continuous functions is continuous"
+distill fact ContinuousOn.mul "a product of continuous functions is continuous"
 distill fact ContinuousOn.mono "a function that is continuous on a set is continuous on every subset"
 distill fact subset_closure "every set is contained in its closure"
 distill fact closure_mono "a larger set has a larger closure"
@@ -231,6 +269,9 @@ distill fact IsClosed.closure_eq "a closed set is its own closure"
 distill fact interior_subset "the interior of a set is contained in it"
 distill fact isOpen_interior "interiors are open"
 distill fact IsOpen.interior_eq "an open set is its own interior"
+distill fact interior_mono "a larger set has a larger interior"
+distill fact IsCompact.inter_right IsCompact.inter_left "the intersection of a compact set and a closed set is compact"
+distill fact Continuous.ext_on "continuous functions to a Hausdorff space that agree on a dense set are equal"
 distill fact IsCompact.isClosed "compact sets in a Hausdorff space are closed"
 distill fact IsCompact.of_isClosed_subset IsClosed.isCompact "a closed subset of a compact set is compact"
 distill fact IsCompact.image "the image of a compact set under a continuous function is compact"
@@ -263,8 +304,16 @@ distill fact Summable.hasSum "a convergent series has a sum"
 distill fact HasSum.tsum_eq HasSum.unique "the sum of a series is unique"
 distill fact HasSum.summable "a series with a sum converges"
 
+distill fact is_const_of_deriv_eq_zero "a function whose derivative is $0$ everywhere is constant"
+distill fact deriv_sub deriv_fun_sub "derivatives can be subtracted"
+distill fact deriv_add deriv_fun_add "derivatives can be added"
+distill fact Differentiable.sub "a difference of differentiable functions is differentiable"
+distill fact Differentiable.add "a sum of differentiable functions is differentiable"
+
 /-! ## Algebra -/
 
+distill fact IsUnit.mul "a product of units is a unit"
+distill fact inv_smul_smul₀ "$a^{-1} (a x) = x$ for $a \\neq 0$"
 distill fact mul_inv_rev "$(a b)^{-1} = b^{-1} a^{-1}$"
 distill fact inv_eq_of_mul_eq_one_left inv_eq_of_mul_eq_one_right eq_inv_of_mul_eq_one_left "$a b = 1$ means that $a$ and $b$ are inverse to each other"
 distill fact map_mul MonoidHom.map_mul "homomorphisms preserve products"

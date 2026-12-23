@@ -23,7 +23,7 @@ inductive FactOrigin where
   | choice (objects : Array Expr)
   /-- It was supposed at the start: "by assumption". -/
   | assumption
-  /-- The sentence before says it, as a claim or as something to suppose: "Hence …", "Then …". -/
+  /-- The sentence before says it, as a claim or as something to suppose: "Therefore, …", "Then …". -/
   | justSaid (isClaim : Bool)
   deriving Inhabited
 
@@ -114,11 +114,11 @@ where
       leanSignature? := some formula }
     return { said with text := #[.atom info said.text] }
 
-/-- "Hence" or "Then", if the sentence before says all of these facts. -/
+/-- "Therefore," or "Then", if the sentence before says all of these facts. -/
 def followsWord? (facts : Array Formula) : Option String := do
   let #[fact] := facts | none
   let some (.justSaid isClaim) := fact.origin? | none
-  return if isClaim then "Hence" else "Then"
+  return if isClaim then "Therefore," else "Then"
 
 /-- "the choice of N" or "assumption", which can be hovered to see the fact. Empty without an origin. -/
 def Formula.sayOrigin (f : Formula) : MetaM Phrase := do

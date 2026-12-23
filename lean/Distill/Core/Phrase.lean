@@ -220,7 +220,10 @@ def Phrase.shownAs (p shown : Phrase) : Phrase := { p with text := shown.text }
 /-- One sentence after another. -/
 def joinSentences : List Phrase → Phrase
   | [] => {}
-  | first :: more => more.foldl (init := first) fun (out p : Phrase) => out ++ " " ++ p
+  | first :: more => more.foldl (init := first) fun (out p : Phrase) =>
+    -- A sentence can be there only for Lean.
+    let both := out ++ " " ++ p
+    if p.text.isEmpty then both.shownAs out else if out.text.isEmpty then both.shownAs p else both
 
 /-- The phrase as the start of a sentence. -/
 def Phrase.capitalize (p : Phrase) : Phrase :=

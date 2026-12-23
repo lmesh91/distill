@@ -128,7 +128,14 @@ def withArticle (noun : Phrase) : Phrase :=
 /-- `P` is written with a symbol, such as `a ≤ b`, and not only by applying a function. -/
 private def hasNotation (e : Expr) : MetaM Bool := do
   let stx ← PrettyPrinter.delab e
-  return !(stx.raw.isOfKind ``Parser.Term.app || stx.raw.isIdent || stx.raw.isOfKind ``Parser.Term.explicit)
+  return !(stx.raw.isIdent || [``Parser.Term.app, ``Parser.Term.proj, ``Parser.Term.explicit].any stx.raw.isOfKind)
+
+/-- Whether the words are about a certain kind of `P`, such as "b is an upper bound of A" for
+`b ∈ upperBounds A`. Then they say more than the notation of `P` does. -/
+private def SaidConcept.isSpecific (c : SaidConcept) : MetaM Bool :=
+  lambdaTelescope c.concept.value fun _ body => do
+    let info := (← getFunInfoNArgs body.getAppFn body.getAppNumArgs).paramInfo
+    return (body.getAppArgs.zip info).any fun (a, p) => p.isExplicit && a.isApp && !a.isAppOf ``OfNat.ofNat
 
 /-- What a sentence is about. It does not start with a bare `x ↦ x²`, but with "the function x ↦ x²". -/
 private def sayAbout (e : Expr) : MetaM Phrase := do
@@ -140,8 +147,9 @@ private def sayAbout (e : Expr) : MetaM Phrase := do
 
 /-- "n is even", "A and B are disjoint", "a divides b", or that it is not so. -/
 private def sayConcept? (e : Expr) (isNegated : Bool) : MetaM (Option Phrase) := do
-  if (← conceptKeyKnown e) == false || (← hasNotation e) then return none
+  if !(← conceptKeyKnown e) then return none
   let some said ← conceptOf? e [.property, .ofType] | return none
+  if (← hasNotation e) && !(← said.isSpecific) then return none
   let subjects ← said.subjects.toList.mapM sayAbout
   let isPlural := subjects.length > 1
   let is := (if isPlural then " are " else " is ") ++ (if isNegated then "not " else "")
@@ -160,8 +168,9 @@ where
 /-- What `e` says of its only subject with an adjective: "f" and "injective". -/
 def saidOfOne? (e : Expr) : MetaM (Option (Phrase × Phrase)) := do
   let e := e.consumeMData
-  if !(getConcepts (← getEnv)).byHead.contains (headKey e) || (← hasNotation e) then return none
+  if !(getConcepts (← getEnv)).byHead.contains (headKey e) then return none
   let some said ← conceptOf? e [.property, .ofType] | return none
+  if (← hasNotation e) && !(← said.isSpecific) then return none
   let #[subject] := said.subjects | return none
   if said.concept.wordClass != .adjective then return none
   return some (← sayAbout subject, said.one)

@@ -15,6 +15,7 @@ proof_method (cite_only) "positivity" := positivity
 proof_method (cite_only) (explains := Mathlib.Tactic.RingNF.ringNF) "algebra" := ring
 proof_method (cite_only) "clearing denominators" := field_simp
 proof_method (cite_only) "numerical computation" := norm_num | norm_num [facts] | norm_num at facts
+proof_method (cite_only) "the group axioms" := group
 /-- Both sides are built in the same way from parts that compare. -/
 proof_method (cite_only) "monotonicity" := gcongr
 proof_method (cite_only) "logic" := tauto

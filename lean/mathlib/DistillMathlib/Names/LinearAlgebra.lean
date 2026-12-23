@@ -10,13 +10,13 @@ import Mathlib.LinearAlgebra.Matrix.Rank
 # Names for linear algebra
 
 The terms of a first course, as in Axler, *Linear Algebra Done Right*. Mathlib's notions are for
-modules over a ring, and a vector space is a module over a field. So `Module` is "module", which is
-right for both.
+modules over a ring, and a vector space is a module over a field.
 -/
 
 /-! ## Spaces and subspaces -/
 
 distill noun Module "module over {1}"
+distill noun "vector space over {K}" (K : Type u) [Field K] (V : Type v) [AddCommGroup V] := Module K V
 attribute [distill_name subspace, distill_name submodule] Submodule
 attribute [distill_name span] Submodule.span
 attribute [distill_name linearly independent, distill_name linear independence] LinearIndependent
@@ -28,6 +28,7 @@ attribute [distill_name complementary] IsCompl
 /-! ## Linear maps -/
 
 attribute [distill_name linear map] LinearMap
+distill noun LinearMap "linear map from {2} to {3}"
 attribute [distill_name linear isomorphism] LinearEquiv
 attribute [distill_name kernel, distill_name null space, distill_unfold Membership.mem]
   LinearMap.ker

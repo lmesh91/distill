@@ -116,6 +116,11 @@ partial def sayIntroductions (fvars : Array Expr) (inaccessible : Array FVarId) 
     let some said ← conceptOf? d.type [.ofType] | return none
     let #[.fvar g] := said.subjects | return none
     return some (g, d.fvarId, said)
+  -- "Let V be a vector space" says that V is a group.
+  let inOthers := decls.filter fun d => d.binderInfo.isInstImplicit && decls.any fun other =>
+    other.binderInfo.isInstImplicit && other.type.containsFVar d.fvarId
+  let structures := structures.filter fun (g, x, _) =>
+    !(inOthers.any (·.fvarId == x) && structures.any fun (g', x', _) => g == g' && x != x')
   -- What a type is called, for one object and for several.
   let nounFor? (d : LocalDecl) : MetaM (Option (Phrase × Phrase)) := do
     if let some (_, _, said) := structures.find? (·.1 == d.fvarId) then return some (said.one, said.many)
@@ -134,6 +139,8 @@ partial def sayIntroductions (fvars : Array Expr) (inaccessible : Array FVarId) 
   let mut hyps : Array Formula := #[]
   for d in ← part.mapM (·.fvarId!.getDecl) do
     if structures.any (·.2.1 == d.fvarId) then continue
+    let isWithin := inOthers.any (·.fvarId == d.fvarId) && structures.any fun (g, x, _) => x != d.fvarId && d.type.containsFVar g
+    let isForLean := d.binderInfo.isInstImplicit && d.type.getAppFn.constName?.any (isObvious env)
     let isType := d.type.isSort && !d.type.isProp
     -- Lean works out a type from the objects of that type. If there are none, say it.
     if isType && !structures.any (·.1 == d.fvarId) then
@@ -148,7 +155,8 @@ partial def sayIntroductions (fvars : Array Expr) (inaccessible : Array FVarId) 
       | none => pure (shown, fun (xs : Array Phrase) =>
           let sentence := say "Let {xs} : {type}." [("xs", listPhrases xs.toList), ("type", shown)]
           -- An assumption that Lean finds by itself has a name only for Lean.
-          if isUnnamed then { sentence with text := (say "Suppose that {type}." [("type", shown)]).text }
+          if isWithin || isForLean then { sentence with text := #[] }
+          else if isUnnamed then { sentence with text := (say "Suppose that {type}." [("type", shown)]).text }
           else sentence)
     let name := toString d.userName.eraseMacroScopes
     let known? := (groups.findIdx? fun g => g.1.source == key.source && !isUnnamed).filter fun i =>
