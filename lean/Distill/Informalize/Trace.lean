@@ -93,26 +93,31 @@ def withoutNot (e : Expr) : MetaM Expr := do
   | _ => return e
 
 /-- Go through a proof that supposes the opposite of what it shows, perhaps in several cases, and
-let `finish` read each contradiction. `finish` says whether it could. -/
-partial def readContradictions (finish : Expr → TraceM Bool) (proof : Expr) : TraceM Unit := do
+let `finish` read each contradiction. `finish` says whether it could. `first` says how the next assumption is
+introduced: as the opposite of the claim, as one of several cases, or as something else. -/
+partial def readContradictions (finish : Expr → TraceM Bool) (proof : Expr)
+    (first : Formula → Move Formula Reason := .suppose) : TraceM Unit := do
   let proof := (← instantiateMVars proof).consumeMData.headBeta
   if proof.isLambda then
     return ← lambdaBoundedTelescope proof 1 fun xs body => do
       let supposed ← inferType xs[0]!
-      if ← isProp supposed then note <| .introduce #[.fact (← Formula.of (← withoutNot supposed))]
-      readContradictions finish body
+      if !(← isProp supposed) then return ← readContradictions finish body first
+      note <| first (← Formula.of (← withoutNot supposed))
+      readContradictions finish body fun fact => .introduce #[.fact fact]
   if ← finish proof then return
   let some c := proof.getAppFn.constName? | throwError "not a proof by contradiction"
   if c.isInternalDetail then
     let some proof ← unfoldProof? proof | throwError "the proof of {c} is not known"
-    return ← readContradictions finish proof
-  let mut found := false
-  for arg in proof.getAppArgs do
-    if !(← isProof arg) then continue
-    if ← forallTelescopeReducing (← inferType arg) fun _ end_ => return end_.isFalse then
-      found := true
-      readContradictions finish arg
-  if !found then throwError "not a proof by contradiction"
+    return ← readContradictions finish proof first
+  let parts ← proof.getAppArgs.filterM fun arg => do
+    if !(← isProof arg) then return false
+    forallTelescopeReducing (← inferType arg) fun _ end_ => return end_.isFalse
+  match parts with
+  | #[] => throwError "not a proof by contradiction"
+  | #[part] => readContradictions finish part first
+  | _ =>
+    note <| .cases none (some parts.size)
+    for part in parts do readContradictions finish part fun fact => .case #[fact] #[]
 where
   unfoldProof? (e : Expr) : MetaM (Option Expr) := do
     let .const c us := e.getAppFn | return none

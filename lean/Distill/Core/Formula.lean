@@ -174,7 +174,7 @@ def sayFacts (fs : Array Formula) (before : List Phrase := []) : MetaM Phrase :=
   let rest := before ++ said
   -- "f and g are injective"
   let together ← joinFacts short said
-  let rest := if together.length < said.length then [(listPhrases rest).shownAs (listPhrases (before ++ together))] else rest
+  let rest := if together.length < said.length then [listPhrases (before ++ together)] else rest
   let long ← formulaPhrases long (Formula.asFact · (allInWords := true) (isAlone := false))
   let first := if rest.isEmpty then [] else [listPhrases rest]
   match first ++ long with
@@ -188,6 +188,8 @@ def sayClaims (fs : Array Formula) : MetaM Phrase := do
   let (long, short) := fs.partition (·.isLong)
   let shown ← joinFacts short (← formulaPhrases short Formula.asClaim)
   let first := if short.isEmpty then [] else [listPhrases shown]
+  -- "f and g are injective"
+  if long.isEmpty && shown.length < short.size then return listPhrases shown
   let said ← listFormulas fs
   let p :: ps := first ++ (← formulaPhrases long Formula.asClaim) | return said
   return said.shownAs (ps.foldl (init := p) fun out p => out ++ (if short.size > 1 || long.size > 1 then ", and " else " and ") ++ p)

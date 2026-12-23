@@ -107,11 +107,11 @@ distill def unknown word
 /-- Lean definitions, with what is said about each. -/
 def samples : List (String × String) := [
   ("@[distill_adjective \"twofold\"]\ndef Twofold (n : Int) : Prop := ∃ k, n = 2 * k",
-   "  Let n be an integer.\n  We say that n is twofold if there exists k such that n = 2 * k."),
+   "  Let n be an integer.\n  We say that n is twofold if there exists an integer k such that n = 2 * k."),
   ("def Odd' (n : Int) : Prop := ∃ k, n = 2 * k + 1",
-   "  Let n be an integer.\n  We define Odd' n to mean that there exists k such that n = 2 * k + 1."),
+   "  Let n be an integer.\n  We define Odd' n to mean that there exists an integer k such that n = 2 * k + 1."),
   ("@[distill_phrase \"{a} splits {b}\"]\ndef Splits (a b : Int) : Prop := ∃ c, b = a * c",
-   "  Let a and b be integers.\n  We say that a splits b if there exists c such that b = a * c."),
+   "  Let a and b be integers.\n  We say that a splits b if there exists an integer c such that b = a * c."),
   ("@[distill_operation \"tesseract of {n}\"]\ndef tess (n : Nat) : Nat := n ^ 4",
    "  Let n be a natural number.\n  We define the tesseract of n to be n ^ 4."),
   ("def fib : Nat → Nat\n  | 0 => 0\n  | 1 => 1\n  | n + 2 => fib n + fib (n + 1)",

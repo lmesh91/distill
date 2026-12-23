@@ -47,6 +47,7 @@ private def listLines (items : Array Phrase) (after : String := "") : Array Phra
 /-- What the members of `ind` are, by name, and the sentence that they complete. -/
 def sayMembers (ind : InductiveVal) : MetaM (Phrase × Array (Name × Phrase)) := do
   let env ← getEnv
+  let name := ((findByDecl? env ind.name).map (·.phrase)).getD ind.name.getString!
   forallBoundedTelescope ind.type (some ind.numParams) fun params type => withShownNames params fun hidden => do
     let introductions ← sayIntroductions params hidden type (inOrder := true)
     let typeOf (constructor : Name) : MetaM Expr := do instantiateForall (← getConstInfo constructor).type params
@@ -67,7 +68,7 @@ def sayMembers (ind : InductiveVal) : MetaM (Phrase × Array (Name × Phrase)) :
             listLines (said.extract 0 objects) (if hasProperties then "," else ".") ++
               listLines (said.extract objects said.size) "."
           return (← fields.mapM fun x => return Name.mkSimple (← nameOf x)).zip lines
-        pure ("It consists of", members)
+        pure (s!"The structure {name} consists of", members)
       else do
         let members ← ind.ctors.toArray.mapM fun c => do
           let type ← typeOf c
@@ -75,7 +76,7 @@ def sayMembers (ind : InductiveVal) : MetaM (Phrase × Array (Name × Phrase)) :
             forallTelescope type fun args _ => withShownNames args fun _ => do
               sayConstructor (mkAppN (← mkConstWithLevelParams c) (params ++ args)) args
           return (Name.mkSimple c.getString!, said)
-        pure (if isRule then "It holds in these cases:" else "Its elements are",
+        pure (if isRule then s!"{name} holds only in these cases:" else s!"The elements of {name} are",
           (members.map (·.1)).zip (listLines (members.map (·.2)) "."))
     return (joinSentences (introductions.toList ++ [(start : Phrase)]), members)
 

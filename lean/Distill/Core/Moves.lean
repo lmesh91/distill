@@ -355,8 +355,14 @@ where go : Move Formula Reason → MetaM Phrase
       | .described _ f => return (true, ← f.phrase, none)
     let sayOne := fun (isObject, p, kind?) =>
       if isObject then Core.say "Let {it}." [("it", ofKind [p] kind?)] else Core.say "Suppose that {it}." [("it", p)]
-    -- Distill source has a sentence for each, and the reader sees them joined.
-    let source := joinSentences ((← say_ items).map sayOne) "\n"
+    -- Distill source has a sentence for each fact and for objects of each kind, and the reader sees them joined.
+    let alike := (← say_ items).foldl (init := []) fun (out : List (List Phrase × (Bool × Phrase × Option SaidConcept))) item =>
+      match out.getLast?, item with
+      | some (objects, first@(true, _, some kind)), (true, x, some kind') =>
+        if kind.one.source == kind'.one.source then out.dropLast ++ [(objects ++ [x], first)] else out ++ [([x], item)]
+      | _, _ => out ++ [([item.2.1], item)]
+    let source := joinSentences (alike.map fun (objects, item) => if objects.length > 1 then
+      Core.say "Let {it}." [("it", ofKind objects item.2.2)] else sayOne item) "\n"
     -- "Let ε > 0", as the goal has just said what `ε` is.
     let items := items.foldl (init := #[]) fun out item => match out.back?, item with
       | some (.object x none), .fact f => if isBoundOn x.expr f.expr then out.pop.push (.member f) else out.push item
@@ -434,9 +440,8 @@ where go : Move Formula Reason → MetaM Phrase
       | false, true => "{by}it suffices to show that {goal}."
       | false, false => "{by}since {facts}, it suffices to show that {goal}.") slots
     if reason.definition?.isSome && !facts.isEmpty then
-      -- The fact names the definition, and English that is read cannot have both.
-      return (Core.say "{by}it suffices to show that {goal}." slots).shownAs
-        (Core.say "Since {facts}, it suffices to show that {goal}." slots)
+      -- The fact names the definition: "Since f is injective, it suffices to show that f a = f b."
+      return Core.say "Since {facts}, it suffices to show that {goal}." slots
     if !goal.expr.consumeMData.isFalse || !reason.isNone || !facts.isEmpty then return said
     return said.shownAs "It suffices to find a contradiction."
   | .prove goal _ => do
@@ -478,6 +483,7 @@ where go : Move Formula Reason → MetaM Phrase
     let several := (withoutRepeats facts).size != 1
     if !several && objects.source.isEmpty then
       return Core.say "In the case where {fact}:" [("fact", ← facts[0]!.asClaim)]
+    if objects.source.isEmpty then return Core.say "In the case where {facts}:" [("facts", ← sayFacts facts)]
     let verb := if several then "hold" else "holds"
     let some_ := if objects.source.isEmpty then "" else " for some {objects}"
     let slots := [("facts", ← sayFacts facts), ("verb", verb), ("objects", objects)]

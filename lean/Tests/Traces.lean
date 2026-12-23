@@ -51,7 +51,7 @@ theorem t (n : Nat) : dbl n = 2 * n := by rw [dbl, Nat.two_mul]"
     _ = b := by rw [h]
     _ ≤ c + 1 := by omega"
     ["We have a + 0 = a (by simplification) = b (by assumption) ≤ c + 1 (by arithmetic, since b ≤ c).",
-      "  Suppose that c + 1 < b.",
+      "  Suppose, for contradiction, that c + 1 < b.",
       "  Since c + 1 < b and b ≤ c, we have a contradiction."]
   -- `simp`, without the lemmas that only tidy up.
   opens "theorem t (l : List Nat) (p : Prop) (h : p) : (l ++ []).length + 0 = l.length ∧ p := by simp [h]"
@@ -60,7 +60,7 @@ theorem t (n : Nat) : dbl n = 2 * n := by rw [dbl, Nat.two_mul]"
   -- `omega`: the bounds that it derived.
   opens "theorem t (x y : Nat) (h : x < y) (k : 2 * y < 5) : x < 4 := by omega"
     ["Since x < y and 2 * y < 5, x < 4 by arithmetic.",
-      "  Suppose that 4 ≤ x.",
+      "  Suppose, for contradiction, that 4 ≤ x.",
       "  Because 4 ≤ x and x < y, we have that 5 ≤ y.",
       "  Because 2 * y < 5, we have that y ≤ 2.",
       "  Since 5 ≤ y and y ≤ 2, we have a contradiction."]

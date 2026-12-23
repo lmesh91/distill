@@ -846,7 +846,7 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
           if given > 2 then
             let head := mkAppN fn (args.extract 0 (args.size - (given - 2)))
             let rest ← (args.extract (args.size - (given - 2)) args.size).mapM (go · 0)
-            return wrapPrec s!"{← go head 86}({", ".intercalate rest.toList})" 85 outerPrec
+            return wrapPrec s!"{← go head 100}({", ".intercalate rest.toList})" 85 outerPrec
         -- Built-in core logic & set/arithmetic operators
         if c == ``Eq && args.size >= 3 then
           let l ← go args[1]! 51

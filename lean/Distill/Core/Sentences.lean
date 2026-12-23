@@ -473,13 +473,19 @@ where
   existing (needsTypes : Bool) (e : Expr) (index : Nat) (objects : Array Expr := #[]) : MetaM (List SaidObject × Phrase) := do
     let (``Exists, #[_, .lam x type body _]) := e.consumeMData.getAppFnArgs
       | return ([], ← go needsTypes e (.about objects))
-    bind needsTypes x type body index fun x noun? v body => do
+    bind (needsTypes || saysNumber type body) x type body index fun x noun? v body => do
       let (shown, rest) ← bounded needsTypes x noun? v body
       let (more, said) ← existing needsTypes rest (index + 1) (objects.push v)
       return ({ shown, noun?, isBounded := shown.source != x.source } :: more, said)
+  /-- "There exists k such that n = 2 * k" leaves open whether `k` is an integer. If it is in a set, that says it. -/
+  saysNumber (type body : Expr) : Bool :=
+    type.isConst && !match body.consumeMData.getAppFnArgs with
+      | (``And, #[p, _]) => p.isAppOf ``Membership.mem
+      | (``Membership.mem, _) => true
+      | _ => false
   /-- `∃ x, P` as "there exists x such that P", and `∃ x y, P` as "there exist x and y such that P". -/
   sayExists (needsTypes : Bool) (x : Name) (type body : Expr) (index : Nat) (isNegated : Bool) : MetaM Phrase :=
-    bind needsTypes x type body index fun x noun? v body => do
+    bind (needsTypes || saysNumber type body) x type body index fun x noun? v body => do
       let (shown, body) ← bounded needsTypes x noun? v body
       let object := match noun? with
         | some n => if isNegated then n.named [shown] else withArticle (n.named [shown])

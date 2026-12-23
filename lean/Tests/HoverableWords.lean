@@ -53,7 +53,7 @@ run_cmd do
   let shown := intro.sourceText?.getD intro.text
   expectEqual "the lines of a step" (some (String.join (shown.toList.map TextPart.plain))) intro.englishSource?
   let linked := shown.filterMap fun | .atom info _ => some info.title | _ => none
-  expectEqual "the words of a step" linked #["integer", "integer"]
+  expectEqual "the words of a step" linked #["integers"]
   -- What the words mean, on request.
   let explained (raw : String) : CommandElabM (String × Option String) := do
     let some w := inspection.wordSpans.find? (·.raw == raw) | throwError "no '{raw}'"
@@ -62,7 +62,7 @@ run_cmd do
     let e ← resolveAtomInTrees trees { kind := atom.kind, leanName, title := atom.title }
     return (String.join ((e.meaning?.getD #[]).toList.map TextPart.plain), e.doc?.map (·.trimAscii.toString))
   expectEqual "even" (← explained "even")
-    ("n is even if there exists k such that n = 2 * k.", some "Twice another integer.")
+    ("n is even if there exists an integer k such that n = 2 * k.", some "Twice another integer.")
   expectEqual "inhabited" (← explained "inhabited")
     ("A is inhabited if there exists x such that x ∈ A.", some "It has an element.")
   expectEqual "injective" (← explained "injective").1

@@ -26,7 +26,7 @@ set_option Elab.async false in
   obtain ⟨x, hx, rfl⟩ := h
   exact hx" ["Let x be such that P x and y = x + 1.", "Therefore, P (x + 1 - 1)."]
   says "theorem t (P Q : Nat → Prop) (k : ∀ x, P x → Q x) : (∃ x, P x) → ∃ y, Q y :=
-  fun ⟨x, hx⟩ => ⟨x, k x hx⟩" ["Suppose that there exists x such that P x.", "Let x be such an element.",
+  fun ⟨x, hx⟩ => ⟨x, k x hx⟩" ["Suppose that there exists a natural number x such that P x.", "Let x be such an element.",
     "Take y = x.", "Since P x, and for every y, if P y then Q y, Q x."]
   -- An object of an inductive type.
   says "theorem t (P : Nat → Prop) (z : P 0) (s : ∀ n, P (n + 1)) (n : Nat) : P n := by
