@@ -54,7 +54,7 @@ The rules that the English and Lean views must keep. [`CONSTITUTION.md`](../../C
 | 1.5      | `npm run test:submissions`, `npm run test:levels`                                                     |
 | 2.2, 2.3 | `src/lib/document/*.test.ts`, `scripts/test-block-edits-browser.py`, `scripts/test-hybrid-browser.py` |
 | 2.4      | `scripts/test-view-agreement.py`, `Tests.RecordedLeanSuite`                                           |
-| 2.5      | `Tests.DemoLevels`, `Tests.SetsRoundTrip`, `Tests.CaseSplitsSuite`                                    |
+| 2.5      | `Tests.DemoLevels`, `Tests.SetsRoundTrip`, `Tests.CaseSplitsSuite`, `Tests.SayAndRead`                |
 | 2.6, 5.2 | `Tests.UnfinishedProofs`, `scripts/test-block-edits-browser.py`                                       |
 | 2.7, 2.8 | `scripts/test-typing-browser.py`, `Tests.IndentedProofs`                                              |
 | 2.9      | `Tests.WordsAndFormulas`                                                                              |

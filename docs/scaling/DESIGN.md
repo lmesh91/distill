@@ -55,6 +55,8 @@ What a noun or adjective becomes in Lean depends on what it is attached to: a ty
 
 Phrases are found by an index from their words, so parsing does not slow down as libraries grow, and they add no keywords to Lean. If several readings parse, the one that type-checks is used. If several do, Distill lists them.
 
+Words can mean two things where symbols cannot. A sentence that a reader could take in two ways, such as "P and Q or R" or "x is not in A and B", is an error that says how to write it. `Tests/Sentences.lean` lists sentences with what they mean, and mistakes with the message they get. `Tests/SayAndRead.lean` says random propositions and the theorems of Lean's library in words, and checks that they are read back as the same. New grammar needs an entry in the first, and has to keep the second.
+
 The informalizer uses the same entries: consecutive hypotheses about a new object are gathered into one noun phrase, and a formula without notation is said with its phrase.
 
 ## 4. Moves, and asking the writer
