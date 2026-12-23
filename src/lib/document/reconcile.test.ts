@@ -1310,11 +1310,54 @@ test('Steps on one line of Lean are said in order, each inside its own part', ()
 		'    Suppose that Q.'
 	];
 	assert.deepEqual(proofOf(doc), said);
-	const open = toggleStepExpanded(doc, getDeclBlocks(doc)[0].steps[0].id);
-	assert.deepEqual(proofOf(open), said.toSpliced(4, 0, '    Because f.'));
+	const open = toggleStepExpanded(doc, getDeclBlocks(doc)[0].steps[0].id, 3);
+	assert.deepEqual(proofOf(open), said.toSpliced(4, 0, '      Because f.'));
 	// The line of Lean becomes these sentences, without the detail.
 	for (const [i, line] of said.entries())
 		assert.deepEqual(typeOver(open, line, `${line} Yes.`).slice(-6), said.with(i, `${line} Yes.`));
+});
+
+test('Details stand below their own sentence, and each sentence folds alone', () => {
+	const doc = checkedProof(
+		['theorem t : P := by', '  intro a b h; exact f h'],
+		[
+			leanStep('0', 'Let a.\nLet b.', [1, 1], detailOf(leanStep('0.0', 'By definition.', [1, 1]))),
+			leanStep('1', 'Then P.', [1, 1], detailOf(leanStep('1.0', 'Because f.', [1, 1])))
+		]
+	);
+	const { id } = getDeclBlocks(doc)[0].steps[0];
+	assert.deepEqual(proofOf(doc), ['  Let a.', '  Let b.', '  Then P.']);
+	const first = toggleStepExpanded(doc, id, 0);
+	assert.deepEqual(proofOf(first), ['  Let a.', '    By definition.', '  Let b.', '  Then P.']);
+	const both = toggleStepExpanded(first, id, 2);
+	assert.deepEqual(proofOf(both), [
+		'  Let a.',
+		'    By definition.',
+		'  Let b.',
+		'  Then P.',
+		'    Because f.'
+	]);
+	assert.deepEqual(proofOf(toggleStepExpanded(both, id, 0)).slice(1), [
+		'  Let b.',
+		'  Then P.',
+		'    Because f.'
+	]);
+});
+
+test('A step that only announces something shows its reasons until the reader folds it', () => {
+	const lines = ['theorem t : P := by', '  exact f'];
+	const reason = detailOf(leanStep('0.0', 'Because f.', [1, 1]));
+	const goal = { ...leanStep('0', 'We show that P.', [1, 1], reason), kind: 'goal' as const };
+	const doc = checkedProof(lines, [goal]);
+	assert.deepEqual(proofOf(doc), ['  We show that P.', '    Because f.']);
+	const folded = toggleStepExpanded(doc, getDeclBlocks(doc)[0].steps[0].id);
+	assert.deepEqual(proofOf(folded), ['  We show that P.']);
+	const again = proofDocument(lines, [goal], checked, folded);
+	assert.deepEqual(proofOf(again), ['  We show that P.']);
+	// A complete sentence keeps its reasons to itself.
+	assert.deepEqual(proofOf(checkedProof(lines, [leanStep('0', 'Then P.', [1, 1], reason)])), [
+		'  Then P.'
+	]);
 });
 
 test('Lines that Lean says nothing about belong to the step that uses them', () => {

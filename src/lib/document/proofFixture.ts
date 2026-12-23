@@ -52,10 +52,11 @@ export const detailOf = (step: InteractiveStep): InteractiveStep => ({
 export const proofDocument = (
 	lines: string[],
 	steps: InteractiveStep[],
-	verification: VerificationSummary = checked
+	verification: VerificationSummary = checked,
+	before: BlockDocument = createUnstructuredDocument(lines.join('\n'))
 ): BlockDocument =>
 	reconcileInspection(
-		createUnstructuredDocument(lines.join('\n')),
+		before,
 		{
 			schemaVersion: 2,
 			semanticTokens: [],

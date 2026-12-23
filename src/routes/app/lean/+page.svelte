@@ -311,7 +311,7 @@ open Distill Distill.English
 		}));
 	}
 
-	function handleToggleExpand(stepId: string) {
+	function handleToggleExpand(stepId: string, line = 0) {
 		let targetDeclName = '';
 		let targetStep: StepNode | undefined;
 		for (const d of getDeclBlocks(history.present)) {
@@ -345,7 +345,7 @@ open Distill Distill.English
 				}
 			});
 		}
-		const nextPresent = toggleStepExpanded(editor.history.present, stepId);
+		const nextPresent = toggleStepExpanded(editor.history.present, stepId, line);
 		dispatch({ type: 'docMutatedLocally', nextDoc: nextPresent });
 		englishEditor?.setDisplayedCode(projectView(nextPresent, 'english').text);
 	}
@@ -1064,11 +1064,16 @@ open Distill Distill.English
 		justify-content: flex-end;
 	}
 
-	@media (max-width: 800px) {
+	@media (max-width: 1100px) {
 		.toolbar {
 			display: flex;
 			flex-wrap: wrap;
 			justify-content: space-between;
+		}
+
+		.toolbar-right {
+			flex: 1 1 auto;
+			flex-wrap: wrap;
 		}
 
 		.toolbar-left,
@@ -1128,6 +1133,14 @@ open Distill Distill.English
 		border-radius: 999px;
 		background: var(--color-surface-sunken);
 		color: var(--color-text-muted);
+		/* A long status is cut short, and its title has all of it. The buttons keep their room. */
+		width: 0;
+		min-width: 4rem;
+		max-width: max-content;
+		flex: 1 1 0;
+		overflow: hidden;
+		text-align: center;
+		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
 

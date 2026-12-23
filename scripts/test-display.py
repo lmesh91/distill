@@ -8,8 +8,11 @@ what is on screen with what Lean said:
 - Every formula is typeset the way Lean typesets it, without errors, and with no name of Lean in it.
 - Words are in the text font, and nothing that belongs to Lean stands among them.
 - Titles are the titles in the source, and no word is repeated or lost.
-- Steps come in the order of the proof. Those of one depth start at one place, and no row of a line
-  starts left of it.
+- Steps come in the order of the proof. Those of one depth start at one place, and the rows that a line
+  wraps to start right of it, so that they do not look like steps.
+- A step that only announces something has its reasons below it from the start. The triangle of a
+  sentence is in sight, with the reasons directly below the sentence.
+- Everything in the toolbar is on the screen, whatever Lean says.
 - Nothing is cut off, lies over something else, or is too faint: in both themes, in Split view, and in
   a window as narrow as a phone.
 - The outline of a proof has only lines of the proof, and leaves the source alone.
@@ -92,15 +95,20 @@ const readPieces = (root) => {
   walk(root);
   return pieces;
 };
-// Where the first row of a line starts, and the row that starts furthest to the left.
+// Where the first row of a line starts, and the row below it that starts furthest to the left.
 const startsOf = (root) => {
   const boxes = [];
+  const closing = [];
   const walk = (node) => {
     if (node.nodeType === Node.TEXT_NODE) {
       if (!node.textContent.trim()) return;
       const range = document.createRange();
       range.selectNodeContents(node);
       boxes.push(...range.getClientRects());
+      if (/^[.,;:)]/.test(node.textContent)) {
+        range.setEnd(node, 1);
+        closing.push(range.getBoundingClientRect().left);
+      }
       return;
     }
     if (node.nodeType !== Node.ELEMENT_NODE || node.matches('button, .katex-mathml, .cm-distill-indent')) return;
@@ -115,8 +123,28 @@ const startsOf = (root) => {
   const highest = seen.reduce((a, b) => (b.top < a.top ? b : a));
   const top = seen.filter((b) => b.top < highest.top + 4).reduce((a, b) => (b.bottom > a.bottom ? b : a));
   const first = seen.filter((b) => (b.top + b.bottom) / 2 < top.bottom);
-  return { start: Math.min(...first.map((b) => b.left)), furthest: Math.min(...seen.map((b) => b.left)) };
+  const wrapped = seen.filter((b) => !first.includes(b));
+  return { start: Math.min(...first.map((b) => b.left)), wrapped: Math.min(99999, ...wrapped.map((b) => b.left)),
+    startsWithStop: closing.some((left) => wrapped.some((b) => Math.abs(b.left - left) < 0.5 && !seen.some((o) => o.right <= left + 1 && o.top < b.bottom && o.bottom > b.top))) };
 };
+// The words that can be pointed at, and are underlined as far as the space after them at the end of a row.
+const underlinedSpaces = (root) => [...root.querySelectorAll('.cm-distill-hoverable')].filter((el) => {
+  const words = [];
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) for (const word of walker.currentNode.textContent.matchAll(/\S+/g)) {
+    const range = document.createRange();
+    range.setStart(walker.currentNode, word.index);
+    range.setEnd(walker.currentNode, word.index + word[0].length);
+    words.push(...range.getClientRects());
+  }
+  const style = getComputedStyle(el);
+  // The underline is the border, or a background that is a bit shorter than the row.
+  const short = parseFloat(style.borderBottomWidth) > 0 ? 0 : parseFloat(style.backgroundSize.split('- ')[1] ?? 0);
+  return [...el.getClientRects()].some((row) => {
+    const inRow = words.filter((w) => w.top < row.bottom && w.bottom > row.top);
+    return inRow.length > 0 && row.right - short > Math.max(...inRow.map((w) => w.right)) + 1.5;
+  });
+}).map((el) => el.textContent);
 """
 
 # What is on screen, line by line.
@@ -125,6 +153,12 @@ READ_PAGE = "() => {" + READ_PIECES + r"""
   const content = document.querySelector('.english-editor .cm-content');
   const { view } = content.cmTile ?? content.cmView;
   const lines = [];
+  const arrowOf = (el) => {
+    const button = el.querySelector('.cm-distill-fold-btn');
+    if (!button) return null;
+    const { left, right } = button.getBoundingClientRect();
+    return { left, right, isOpen: button.getAttribute('aria-expanded') === 'true' };
+  };
   for (const el of content.querySelectorAll('.cm-line, .cm-distill-theorem-title, .cm-distill-title-below, .cm-distill-said-intro')) {
     if (el.matches('.cm-line') && el.querySelector('.cm-distill-theorem-title')) continue;
     const pieces = readPieces(el);
@@ -135,6 +169,7 @@ READ_PAGE = "() => {" + READ_PIECES + r"""
       pieces, source, kind: el.className, isSaid: el.matches('.cm-distill-said') || el.querySelector('.cm-distill-said:not(.cm-distill-said-intro)') !== null,
       title: el.querySelector('strong')?.textContent ?? '',
       badge: Math.min(99, ...[...el.querySelectorAll('[class*=badge]')].map(contrastOf)), ...startsOf(el),
+      underlined: underlinedSpaces(el), arrow: arrowOf(el), bars: getComputedStyle(el).backgroundSize,
       isCutOff: el.scrollWidth > el.clientWidth + 2 || pieces.some((p) => p.right > box.right + 2),
       top: box.top, bottom: box.bottom, left: box.left, right: box.right,
     });
@@ -310,8 +345,12 @@ def check(line: dict, from_lean: set[str]) -> list[str]:
         problems.append("more than a title in the title bar")
     if line["badge"] < 4.45:
         problems.append(f"a label that is hard to read: contrast {line['badge']:.1f}")
-    if not is_title and line.get("furthest", 0) < line.get("start", 0) - 1:
-        problems.append(f"a row that starts {line['start'] - line['furthest']:.0f} px left of its line")
+    if not re.search("title|prose", line["kind"]) and line.get("wrapped", 99999) < line.get("start", 0) + 8:
+        problems.append(f"a row that starts {line['wrapped'] - line['start']:+.0f} px from its line, like a new step")
+    if line.get("startsWithStop"):
+        problems.append("a row that starts with a full stop or a comma")
+    if line.get("underlined"):
+        problems.append(f"a space is underlined after {line['underlined'][0]!r}")
     if not (is_title or line["isSaid"]) and not prose_of(line["pieces"]).endswith((".", ":")):
         problems.append("no full stop")
     if line["isCutOff"]:
@@ -342,9 +381,13 @@ def sentences_of(inspection: dict) -> list[str]:
 
     def walk(steps):
         for step in steps or []:
-            # The page has a line for each sentence of the source.
-            yield from words(step.get("sourceText") or step.get("text")).split("\n")
-            yield from walk(step.get("children"))
+            # The page has a line for each sentence of the source. The reasons are below the first one.
+            first, *rest = words(step.get("sourceText") or step.get("text")).split("\n")
+            inside = step.get("children") or []
+            yield first
+            yield from walk([s for s in inside if s.get("origin") == "generated"])
+            yield from rest
+            yield from walk([s for s in inside if s.get("origin") != "generated"])
 
     return [s for d in inspection.get("declarations", []) for s in walk(d.get("steps"))]
 
@@ -394,11 +437,23 @@ def check_lines(lines: list[dict], from_lean: set[str]) -> list[str]:
         if not kind or "start" not in line or not line["source"].strip():
             continue
         depth = len(line["source"]) - len(line["source"].lstrip())
-        first = first_at.setdefault((kind.group(1), depth), line)
+        # A detail starts right of its step, by the bars before it.
+        bars = line["bars"] if kind.group(1) == "implicit-detail" else ""
+        first = first_at.setdefault((kind.group(1), depth, bars), line)
         if abs(first["start"] - line["start"]) > 1.5:
             problems.append(
                 f"{line['start'] - first['start']:+.0f} px from another step of its depth\n    in: {shown(line)}\n    and: {shown(first)}"
             )
+    for line, below in zip(lines, lines[1:] + [None]):
+        if not line.get("arrow"):
+            continue
+        # Bars are drawn in the background, one for each `--level`, up to the text.
+        is_detail = "implicit-detail" in line["kind"]
+        level_at = line["left"] + (float(line["bars"].split("px")[0]) - 24 if is_detail else -99)
+        if line["arrow"]["right"] > line["start"] + 1 or line["arrow"]["left"] < level_at + 2:
+            problems.append(f"a triangle that is covered\n    in: {shown(line)}")
+        if line["arrow"]["isOpen"] and not (below and "implicit-detail" in below["kind"]):
+            problems.append(f"the details are not below the sentence with the triangle\n    in: {shown(line)}")
     # Lines that lie over each other.
     placed = sorted((l for l in lines if l["bottom"] > l["top"] and not re.search("title|intro", l["kind"])), key=lambda l: l["top"])
     for above, below in zip(placed, placed[1:]):
@@ -590,15 +645,72 @@ def check_suggestions(page) -> list[str]:
     return [f"suggestions, {p}" for p in problems]
 
 
+def announcements(inspection: dict) -> list[str]:
+    """The steps that only say what is shown, though Lean has reasons for them."""
+
+    def walk(steps):
+        for step in steps or []:
+            inside = step.get("children") or []
+            if step.get("kind") == "goal" and inside and all(s.get("origin") == "generated" for s in inside):
+                yield step
+            yield from walk(inside)
+
+    return [
+        sentence
+        for declaration in inspection.get("declarations", [])
+        for step in walk(declaration.get("steps"))
+        for sentence in sentences_of({"declarations": [{"steps": [{**step, "children": []}]}]})
+    ]
+
+
+def check_folding(page, lines: list[dict], inspection: dict) -> list[str]:
+    """No proof seems to stop at a step that only announces something, and such a step can be folded."""
+    announced = set(announcements(inspection))
+    folded = [l for l in lines if l.get("arrow") and not l["arrow"]["isOpen"]]
+    problems = [
+        f"a proof that seems to stop\n    in: {shown(l)}" for l in folded if prose_of(l["pieces"]) in announced
+    ]
+    opened = page.locator('.english-editor .cm-distill-fold-btn[aria-expanded="true"]')
+    count = opened.count()
+    if count:
+        opened.first.click()
+        time.sleep(0.3)
+        if opened.count() >= count:
+            problems.append("a step that is open from the start cannot be folded")
+    return problems
+
+
+READ_TOOLBAR = """() => [...document.querySelectorAll('.toolbar select, .toolbar button, .toolbar-status')]
+  .filter((el) => {
+    const box = el.getBoundingClientRect();
+    const isCut = el.scrollWidth > el.clientWidth + 1 && !(el.title && getComputedStyle(el).textOverflow === 'ellipsis');
+    return box.left < 0 || box.right > innerWidth || (isCut && !el.matches('select'));
+  }).map((el) => el.textContent.trim())"""
+
+
+def check_toolbar(page) -> list[str]:
+    problems = []
+    for view in ["Document", "Split"]:
+        page.get_by_role("button", name=view, exact=True).click()
+        for width in range(420, 1421, 40):
+            page.set_viewport_size({"width": width, "height": 800})
+            problems += [f"toolbar, {view} view, {width} px: {name!r} is cut off" for name in page.evaluate(READ_TOOLBAR)]
+    return problems
+
+
 def check_file(page, path: Path, is_quick: bool) -> list[str]:
     page.evaluate("(source) => window.__distill.loadSource(source)", path.read_text())
     show(page, "Document", 1100, "light")
     suite.wait_answer(page)
+    inspection = page.evaluate("() => JSON.parse(JSON.stringify(window.__distill.getInspection() ?? {}))")
+    folding = check_folding(page, show(page, "Document", 1100, "light"), inspection)
+    folding += check_toolbar(page)
+    show(page, "Document", 1100, "light")
     unfold(page)
     from_lean = latex_from_lean(page)
     lines = show(page, "Document", 1100, "light")
-    problems = check_lines(lines, from_lean)
-    inspection = page.evaluate("() => JSON.parse(JSON.stringify(window.__distill.getInspection() ?? {}))")
+    problems = folding + check_lines(lines, from_lean)
+    problems += [f"it stays folded\n    in: {shown(l)}" for l in lines if l.get("arrow") and not l["arrow"]["isOpen"]]
     said = sentences_of(inspection)
     problems += [f"out of order\n    in: {text}" for text in out_of_order(lines, said)]
     if not out_of_order(lines[::-1], said):
