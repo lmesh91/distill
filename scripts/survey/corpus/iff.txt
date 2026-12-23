@@ -62,3 +62,11 @@ says
 by
   Take x = -3. Then x + 4 = 1.
   For uniqueness, suppose that y + 4 = 1. Then y = -3.
+
+proof (P Q : Prop) : ¬(P ∧ Q) ↔ ¬P ∨ ¬Q
+needs both directions, cases, contradiction
+says
+  Let P and Q be propositions. Then ¬(P ∧ Q) if and only if ¬P ∨ ¬Q.
+by
+  (⇒) Suppose P ∧ Q is false. If P is false, then ¬P ∨ ¬Q. If P is true, then Q must be false, so ¬P ∨ ¬Q.
+  (⇐) Suppose ¬P or ¬Q. If P and Q were both true, we would have a contradiction. Hence ¬(P ∧ Q).

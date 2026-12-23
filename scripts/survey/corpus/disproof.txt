@@ -37,3 +37,25 @@ by
   Let A = ∅, B = {n | n = 1}, and C = ∅.
   Then A ∩ B = ∅ and A ∩ C = ∅.
   However, 1 ∈ B and 1 ∉ C. So B ≠ C.
+
+proof : ¬∀ a b : ℤ, a ∣ b → b ∣ a
+needs counterexample
+says
+  It is not true that for all integers a and b, if a divides b, then b divides a.
+by
+  Here is a counterexample. Let a = 2 and b = 6.
+  Then a ∣ b, but b does not divide a.
+
+proof : ¬∀ n : ℤ, Even n
+needs counterexample, negation
+says
+  Not every integer is even.
+by
+  The integer 3 is a counterexample, because 3 is not even.
+
+proof : ¬∀ n : ℤ, Odd n → Odd (n * n - 1)
+needs counterexample, arithmetic
+says
+  It is false that for every integer n, if n is odd, then n * n - 1 is odd.
+by
+  This is false. Take n = 3. Then n is odd, but n * n - 1 = 8 is even.
