@@ -176,7 +176,7 @@
 	}
 
 	const NESTED_OPEN_RE =
-		/^\s*(?:proof|distill\s+theorem\b.*|Case\b.*|We\s+show\s+both\s+inclusions\.|We\s+consider\s+two\s+cases\.|We\s+prove\s+both\b.*|First,\s+we\s+show\s+that\b.*|Next,\s+we\s+show\s+that\b.*|To\s+prove\b.*)$/i;
+		/^\s*(?:proof|distill\s+(?:theorem|lemma|definition|example)\b.*|Case\b.*|We\s+show\s+both\s+inclusions\.|We\s+consider\s+two\s+cases\.|We\s+prove\s+both\b.*|First,\s+we\s+show\s+that\b.*|Next,\s+we\s+show\s+that\b.*|To\s+prove\b.*)$/i;
 
 	/** Backspace before the text of an indented line takes the line out one level. */
 	function outdentOnBackspace(edView: EditorView): boolean {

@@ -69,7 +69,8 @@ def Concept.saidOf? (c : Concept) (e : Expr) : MetaM (Option SaidConcept) :=
         if let some (.inr w) := w then run := run ++ [w]; continue
         unless run.isEmpty do
           let label := " ".intercalate run
-          let link := TextPart.atom (← c.hoverInfo label) #[.text label]
+          let link ← if areTelling run then pure (TextPart.atom (← c.hoverInfo label) #[.text label])
+            else pure (.text label)
           parts := parts ++ [{ text := #[link], source := label }]
           run := []
         if let some (.inl p) := w then parts := parts ++ [p]

@@ -29,6 +29,7 @@ import {
 	type BlockDocument,
 	type ProjectedView
 } from '../document/types.ts';
+import { codeDefinition } from '../document/serialize.ts';
 
 /**
  * Obsidian-style Live Preview extension for Distill's English Document editor:
@@ -56,7 +57,7 @@ export type LineRole =
 	| { kind: 'prose' }
 	| { kind: 'remark' }
 	| { kind: 'callout_header'; title: string; role?: string; defBody?: string }
-	| { kind: 'callout_body'; isDef?: boolean }
+	| { kind: 'callout_body'; isDef?: boolean; isCode?: boolean }
 	| { kind: 'notation_line'; symbol: string; latex?: string; isDef?: boolean }
 	| { kind: 'lean_header' }
 	| { kind: 'proof_divider' }
@@ -155,6 +156,8 @@ function roleLabel(role?: string): { label: string; isDef: boolean } {
 			return { label: 'Inductive', isDef: true };
 		case 'structure':
 			return { label: 'Structure', isDef: true };
+		case 'axiom':
+			return { label: 'Axiom', isDef: false };
 		case 'lemma':
 			return { label: 'Lemma', isDef: false };
 		case 'example':
@@ -572,7 +575,12 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 			}
 			case 'callout_body': {
 				const bodyCls = role.isDef ? 'cm-distill-def-body' : 'cm-distill-callout-body';
-				builder.add(line.from, line.from, Decoration.line({ class: `${bodyCls}${hlClass}` }));
+				const codeCls = role.isCode ? ' cm-distill-code-body' : '';
+				builder.add(
+					line.from,
+					line.from,
+					Decoration.line({ class: `${bodyCls}${codeCls}${hlClass}` })
+				);
 				addInlineMath(
 					builder,
 					view,
@@ -740,20 +748,6 @@ function readableDeclTitle(decl: { declName?: string; title?: string }): string 
 	return 'Untitled';
 }
 
-function extractDefInlineBody(line: string): string | undefined {
-	const parts = line
-		.trim()
-		.split(' ')
-		.filter((p) => p.length > 0);
-	let i = 0;
-	if (parts[i] === 'distill') i++;
-	if (parts[i] === 'def' || parts[i] === 'inductive' || parts[i] === 'structure') {
-		i += 2;
-		if (i < parts.length) return parts.slice(i).join(' ');
-	}
-	return undefined;
-}
-
 /** Build structured `LivePreviewMeta` directly from a `BlockDocument` and its projected view. */
 export function buildPreviewMeta(
 	doc: BlockDocument,
@@ -827,6 +821,7 @@ export function buildPreviewMeta(
 			if (decl.headerLanguage === 'english' || Boolean(decl.englishHeaderLines?.length)) {
 				const dRole = decl.role ?? 'theorem';
 				const isDef = roleLabel(dRole).isDef;
+				const code = codeDefinition(lines[vl - owner.lineOffset] ?? '');
 				if (text.trim() === 'proof') {
 					lineRoles.set(vl, { kind: 'proof_divider' });
 				} else if (isFirstHeaderLine) {
@@ -834,7 +829,7 @@ export function buildPreviewMeta(
 						kind: 'callout_header',
 						title: readableDeclTitle(decl),
 						role: dRole,
-						defBody: isDef ? extractDefInlineBody(text) : undefined
+						defBody: code?.rest || undefined
 					});
 				} else {
 					const matchedNot = decl.attachedNotations?.find((n) => text.includes(`"${n.symbol}"`));
@@ -846,7 +841,7 @@ export function buildPreviewMeta(
 							isDef
 						});
 					} else {
-						lineRoles.set(vl, { kind: 'callout_body', isDef });
+						lineRoles.set(vl, { kind: 'callout_body', isDef, isCode: code !== null });
 					}
 				}
 			} else {

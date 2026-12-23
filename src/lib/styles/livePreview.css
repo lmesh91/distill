@@ -67,6 +67,12 @@
 	padding-left: 14px;
 	padding-top: 2px;
 	padding-bottom: 2px;
+	font-family: var(--font-reading);
+	font-size: 1.05em;
+	line-height: 1.7;
+}
+
+.english-editor .cm-editor .cm-distill-code-body {
 	font-family: var(--font-mono);
 	font-size: 0.9em;
 	line-height: 1.65;

@@ -111,6 +111,9 @@ structure ConceptState where
 def prepositions : Array String :=
   #["of", "from", "to", "in", "on", "at", "over", "under", "with", "between", "by", "for", "modulo"]
 
+/-- Words worth pointing at: not the "to" in "function from A to B". -/
+def areTelling (words : List String) : Bool := words.any (!prepositions.contains ·)
+
 def pluralize (word : String) : String :=
   let endsIn (s : List String) := s.any (word.endsWith ·)
   if endsIn ["s", "x", "z", "ch", "sh"] then word ++ "es"

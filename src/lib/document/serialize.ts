@@ -105,6 +105,7 @@ const DECL_START_WORDS = new Set([
 	'lemma',
 	'example',
 	'def',
+	'definition',
 	'inductive',
 	'structure',
 	'axiom',
@@ -133,6 +134,14 @@ function firstWord(trimmed: string): string {
 	)
 		i++;
 	return trimmed.slice(0, i);
+}
+
+/** The first line of a definition that is written like Lean (`distill def`), and not in sentences. */
+export function codeDefinition(line: string): { rest: string } | null {
+	const words = line.trim().split(/\s+/);
+	if (words[0] === 'distill') words.shift();
+	if (!['def', 'inductive', 'structure'].includes(words[0])) return null;
+	return { rest: words.slice(2).join(' ') };
 }
 
 function isLeanCommandLine(line: string): boolean {

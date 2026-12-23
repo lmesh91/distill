@@ -232,6 +232,7 @@ def extractWordSpans (tree : InfoTree) (table : SymbolTable) : IO (Array WordSpa
     let some c := (getConcepts ctx.env).byId.get? id | continue
     let start := fm.toPosition range.start
     let raw := String.Pos.Raw.extract fm.source range.start range.stop
+    unless areTelling (raw.splitOn " ") do continue
     let (atom, table') ← ctx.runMetaM {} (table.intern s!"{id} as {raw}" (c.hoverInfo raw))
     table := table'
     spans := spans.push { line := start.line - 1, startCol := start.column
