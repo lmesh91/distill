@@ -1275,3 +1275,145 @@ test('Declarations that Lean cannot read yet are still shown as cards', () => {
 	assert.equal(at(lines[10])?.kind, 'preamble');
 	assert.equal(at('open Distill')?.kind, 'preamble');
 });
+
+/** A step of Lean on some lines, with others inside it. */
+const leanStep = (
+	id: string,
+	english: string,
+	lines: [number, number],
+	...children: any[]
+): any => ({
+	id,
+	kind: 'step',
+	text: [{ kind: 'text', text: english }],
+	leanSpans: [lineSpan(...lines)],
+	sourceMode: 'lean',
+	origin: 'authored',
+	englishSource: english,
+	originRelation: 'direct',
+	nodeIds: [],
+	hasExpansion: children.length > 0,
+	children
+});
+const detailOf = (step: any) => ({ ...step, origin: 'generated', folded: true });
+
+/** The document with a theorem that has these steps. */
+const checkedProof = (lines: string[], steps: any[]) => {
+	const doc = reconcileInspection(
+		createUnstructuredDocument(lines.join('\n')),
+		{
+			schemaVersion: 2,
+			semanticTokens: [],
+			lines: [],
+			declarations: [
+				{
+					id: 'decl:t',
+					declName: 't',
+					role: 'theorem',
+					span: lineSpan(0, lines.length - 1),
+					headerSpan: lineSpan(0),
+					bodySpan: lineSpan(1, lines.length - 1),
+					headerOrigin: 'lean',
+					englishHeader: 'distill theorem t\n  Then P.',
+					verification: checked,
+					steps
+				}
+			]
+		} as any,
+		[]
+	);
+	assert.equal(serializeBlocks(doc), lines.join('\n'), 'the source stays as it is');
+	assert.deepEqual(projectView(doc, 'lean').lines, lines, 'Code view shows all of it');
+	return doc;
+};
+const proofOf = (doc: BlockDocument) => projectView(doc, 'english').lines.slice(3);
+
+/** Type `line` over the line `old` of Document view. */
+const typeOver = (doc: BlockDocument, old: string, line: string) => {
+	const view = projectView(doc, 'english');
+	const at = view.lines.indexOf(old);
+	assert.ok(at >= 0, `${old} is shown`);
+	const op = mapViewChangeToOp(doc, 'english', view, {
+		fromLine: at,
+		toLineExclusive: at + 1,
+		replacementLines: [line],
+		fullText: view.lines.with(at, line).join('\n'),
+		oldLineCount: view.lines.length
+	});
+	return serializeBlocks(applyBlockOp(doc, op!)).split('\n').slice(-10);
+};
+
+test('Steps on one line of Lean are said in order, each inside its own part', () => {
+	const doc = checkedProof(
+		['theorem t : P ↔ Q := by', '  exact ⟨fun p => f p, fun q => g q⟩'],
+		[
+			leanStep('0', 'We show both directions.', [1, 1]),
+			leanStep(
+				'1',
+				'First, we show P.',
+				[1, 1],
+				leanStep('1.0', 'Suppose that P.', [1, 1]),
+				leanStep('1.1', 'Then Q.', [1, 1], detailOf(leanStep('1.1.0', 'Because f.', [1, 1])))
+			),
+			leanStep('2', 'Next, we show Q.', [1, 1], leanStep('2.0', 'Suppose that Q.', [1, 1]))
+		]
+	);
+	const said = [
+		'  We show both directions.',
+		'  First, we show P.',
+		'    Suppose that P.',
+		'    Then Q.',
+		'  Next, we show Q.',
+		'    Suppose that Q.'
+	];
+	assert.deepEqual(proofOf(doc), said);
+	const open = toggleStepExpanded(doc, getDeclBlocks(doc)[0].steps[0].id);
+	assert.deepEqual(proofOf(open), said.toSpliced(4, 0, '    Because f.'));
+	// The line of Lean becomes these sentences, without the detail.
+	for (const [i, line] of said.entries())
+		assert.deepEqual(typeOver(open, line, `${line} Yes.`).slice(-6), said.with(i, `${line} Yes.`));
+});
+
+test('Lines that Lean says nothing about belong to the step that uses them', () => {
+	const lines = [
+		'theorem t (h : P ∧ Q) : Q ∧ P := by',
+		'  obtain ⟨hp, hq⟩ := h',
+		'',
+		'  exact ⟨hq, hp⟩',
+		'  -- That was all.',
+		'  done'
+	];
+	const doc = checkedProof(lines, [leanStep('0', 'Therefore, Q and P.', [3, 3])]);
+	assert.deepEqual(proofOf(doc), ['  Therefore, Q and P.', '  -- That was all.', '  ⋯ done']);
+	const edited = typeOver(doc, '  Therefore, Q and P.', '  Hence, Q and P.');
+	assert.deepEqual(edited.slice(-3), ['  Hence, Q and P.', ...lines.slice(4)]);
+});
+
+test('A hypothesis from the first line of an induction is said in its case', () => {
+	const lines = [
+		'theorem t (n : Nat) : P n := by',
+		'  induction n with',
+		'  | zero => simp',
+		'  | succ k ih =>',
+		'    exact f ih'
+	];
+	const doc = checkedProof(lines, [
+		leanStep('0', 'We proceed by induction on n.', [1, 1]),
+		leanStep('1', 'Base case:', [2, 2], leanStep('1.0', 'Then P 0.', [2, 2])),
+		leanStep(
+			'2',
+			'Inductive step:',
+			[3, 3],
+			leanStep('2.0', 'Suppose that P k.', [1, 1]),
+			leanStep('2.1', 'Then P (k + 1).', [4, 4])
+		)
+	]);
+	assert.deepEqual(proofOf(doc), [
+		'  We proceed by induction on n.',
+		'  Base case:',
+		'    Then P 0.',
+		'  Inductive step:',
+		'    Suppose that P k.',
+		'    Then P (k + 1).'
+	]);
+});

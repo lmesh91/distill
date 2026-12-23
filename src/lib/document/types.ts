@@ -74,6 +74,8 @@ export interface StepNode {
 	children: StepNode[];
 	expanded: boolean;
 	hasExpansion?: boolean;
+	/** For a detail: the line of its step that it explains, if the step has several. */
+	afterLine?: number;
 	richText?: TextPart[];
 	leanStepId?: string;
 	hybridSpan?: RpcSpan;

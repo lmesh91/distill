@@ -101,7 +101,42 @@ function makeGeneratedDetail(
 	};
 }
 
-function buildGeneratedChildren(steps: InteractiveStep[], parentId: string): StepNode[] {
+/** Steps of Lean that are said on the lines of one node, each with the last line that says it. */
+interface SaidStep {
+	step: InteractiveStep;
+	lastLine: number;
+}
+
+/**
+ * What is said on lines of its own, in Lean's order. `depth` is how far a step is inside the others.
+ */
+function sayInOrder(
+	steps: Array<{ step: InteractiveStep; depth: number }>,
+	indent: string
+): { lines: string[]; said: SaidStep[] } {
+	const lines: string[] = [];
+	const said = steps.map(({ step, depth }) => {
+		lines.push(...formatIndentedEnglish([step], indent + '  '.repeat(depth), true));
+		return { step, lastLine: lines.length - 1 };
+	});
+	return { lines, said };
+}
+
+/** The steps, each followed by those inside it. */
+const inOrder = (
+	steps: InteractiveStep[],
+	depth = 0
+): Array<{ step: InteractiveStep; depth: number }> =>
+	steps
+		.filter(isAuthoredVisible)
+		.flatMap((step) => [{ step, depth }, ...inOrder(step.children ?? [], depth + 1)]);
+
+const isEnglishStep = (step: InteractiveStep): boolean => step.sourceMode === 'english';
+
+const startLineOf = (step: InteractiveStep): number =>
+	Math.min(...step.leanSpans.map((sp) => sp.startLine));
+
+function buildGeneratedChildren(said: SaidStep[], parentId: string): StepNode[] {
 	const out: StepNode[] = [];
 	const seen = new Set<string>();
 	const toNode = (c: InteractiveStep, fid: string): StepNode | null => {
@@ -121,14 +156,15 @@ function buildGeneratedChildren(steps: InteractiveStep[], parentId: string): Ste
 			textOf(c)
 		);
 	};
-	for (const st of steps) {
-		for (const c of st.children ?? []) {
+	for (const { step, lastLine } of said) {
+		for (const c of step.children ?? []) {
 			if (c.origin !== 'generated' && !c.folded) continue;
 			const node = toNode(c, `${parentId}_ch_${out.length}`);
 			if (!node) continue;
 			const key = `${node.kind}::${node.englishLines?.[0] ?? ''}::${node.leanLines?.[0] ?? ''}`;
 			if (seen.has(key)) continue;
 			seen.add(key);
+			node.afterLine = lastLine;
 			out.push(node);
 		}
 	}
@@ -326,7 +362,7 @@ export function reconcileInspection(
 					englishLines: formatIndentedEnglish(rawSteps, indent),
 					verifiedGivenAdmitted: vga.length ? vga : undefined,
 					errorMessage: errMsg,
-					children: buildGeneratedChildren(rawSteps, stepId),
+					children: buildGeneratedChildren(sayInOrder(inOrder(rawSteps), indent).said, stepId),
 					expanded: prev?.expanded ?? false,
 					richText: joinTexts(rawSteps),
 					leanStepId: rawSteps[0]?.id,
@@ -334,6 +370,10 @@ export function reconcileInspection(
 				})
 			);
 		} else {
+			// Lean leaves out steps that only keep the books, such as taking a hypothesis apart. The next
+			// step says what comes of them, so their lines belong to it.
+			const isAccepted =
+				iDecl.verification?.status !== 'error' && findError(declStart, nextDeclStart) === undefined;
 			const buildLevel = (
 				levelItems: InteractiveStep[],
 				rangeStart: number,
@@ -366,29 +406,46 @@ export function reconcileInspection(
 
 				let cursor = rangeStart;
 				let gi = 0;
+				/** The first line, right above `cursor`, that waits for the step that it belongs to. */
+				let waitingFrom: number | undefined;
 				while (cursor < rangeEndExcl) {
 					if (gi < groups.length && groups[gi].startLine === cursor) {
 						const g = groups[gi++];
 						const primary = g.items[0];
-						const rawAuthoredKids = g.items.flatMap((it) =>
-							(it.children ?? []).filter(isAuthoredVisible)
-						);
+						const isLean = !isEnglishStep(primary);
+						const kids = g.items.flatMap((it) => (it.children ?? []).filter(isAuthoredVisible));
+						// Several steps on the same lines are said together, with everything inside them. So are
+						// steps that Lean made elsewhere, such as the hypothesis of an induction.
+						const areTogether = isLean && g.items.length > 1 && kids.length > 0;
+						const hasOwnLine = (k: InteractiveStep) => !isLean || startLineOf(k) >= g.startLine;
+						const rawAuthoredKids = areTogether ? [] : kids.filter(hasOwnLine);
+						const saidHere = areTogether
+							? inOrder(g.items)
+							: [
+									...g.items.map((step) => ({ step, depth: 0 })),
+									...inOrder(
+										kids.filter((k) => !hasOwnLine(k)),
+										1
+									)
+								];
 						const minKidStart = minAuthoredSpanStart(rawAuthoredKids);
 						const subtreeEndExcl = Math.min(
 							rangeEndExcl,
-							Math.max(g.endLine + 1, maxStepSpanEnd(rawAuthoredKids, g.endLine) + 1)
+							Math.max(g.endLine + 1, maxStepSpanEnd(kids, g.endLine) + 1)
 						);
-						const ownEndExcl =
-							minKidStart !== undefined
+						const ownEndExcl = areTogether
+							? subtreeEndExcl
+							: minKidStart !== undefined
 								? Math.max(g.startLine, Math.min(g.endLine + 1, minKidStart))
 								: g.endLine + 1;
-						const rawLines =
-							ownEndExcl > g.startLine ? hybridLines.slice(g.startLine, ownEndExcl) : [];
+						const firstLine = (isLean && waitingFrom) || g.startLine;
+						waitingFrom = undefined;
+						const rawLines = hybridLines.slice(firstLine, ownEndExcl);
 						const rawIndent = leadingWhitespace(hybridLines[g.startLine] ?? '') || '  ';
 						const needsDeep = depth > 0 && rawIndent.length <= parentIndent.length;
 						const displayIndent = needsDeep ? `${parentIndent}  ` : rawIndent;
 						const stepPath = [...parentPath, out.length];
-						const prev = prevStepAt(g.startLine);
+						const prev = prevStepAt(firstLine) ?? prevStepAt(g.startLine);
 						const stepId = prev?.id ?? makeBlockId('step');
 						const errMsg =
 							ownEndExcl > g.startLine ? findError(g.startLine, ownEndExcl) : undefined;
@@ -417,6 +474,7 @@ export function reconcileInspection(
 									? primary.sourceMode
 									: (prevLang ?? headerLanguage);
 
+						const { lines: saidLines, said } = sayInOrder(saidHere, displayIndent);
 						let leanLines: string[] | null = null;
 						let englishLines: string[] | null = null;
 						if (language === 'english') {
@@ -428,8 +486,7 @@ export function reconcileInspection(
 								lines[0] = `${rawIndent}· ${lines[0].trimStart()}`;
 							leanLines = lines.length > 0 ? lines : hasErr ? null : [];
 						} else if (!hasErr) {
-							const eng = formatIndentedEnglish(g.items, displayIndent, true);
-							if (eng.length > 0) englishLines = eng;
+							if (saidLines.length > 0) englishLines = saidLines;
 						}
 
 						if (hasErr) {
@@ -453,7 +510,7 @@ export function reconcileInspection(
 								: [];
 						const prevGen = prev?.children.filter((c) => c.origin === 'generated') ?? [];
 						const keepPrevGen = prevGen.some((c) => c.children.length > 0 || c.expanded);
-						const genChildren = keepPrevGen ? prevGen : buildGeneratedChildren(g.items, stepId);
+						const genChildren = keepPrevGen ? prevGen : buildGeneratedChildren(said, stepId);
 
 						const endLine = Math.max(g.startLine, subtreeEndExcl - 1);
 						const admitted = hasAdmittedStep(primary) || g.items.some(hasAdmittedStep);
@@ -471,11 +528,11 @@ export function reconcileInspection(
 							errorMessage: errMsg,
 							children: [...authoredChildren, ...genChildren],
 							expanded: prev?.expanded ?? false,
-							richText: joinTexts(g.items),
+							richText: joinTexts(saidHere.map((s) => s.step)),
 							leanStepId: primary.id,
-							hasExpansion: Boolean(primary.hasExpansion || g.items.some((it) => it.hasExpansion)),
+							hasExpansion: saidHere.some((s) => Boolean(s.step.hasExpansion)),
 							hybridSpan: {
-								startLine: g.startLine,
+								startLine: firstLine,
 								startChar: 0,
 								endLine,
 								endChar: (hybridLines[endLine] ?? '').length
@@ -486,7 +543,9 @@ export function reconcileInspection(
 						cursor = subtreeEndExcl;
 					} else {
 						const lineText = hybridLines[cursor] ?? '';
-						if (!lineText.trim()) {
+						const isComment = lineText.trimStart().startsWith('--');
+						const above = out.at(-1);
+						if (!lineText.trim() && waitingFrom === undefined) {
 							// A blank line is part of what the author wrote.
 							out.push(
 								makeAuthoredNode({
@@ -499,21 +558,38 @@ export function reconcileInspection(
 									nestingDepth: depth
 								})
 							);
-						} else if (lineText.trim() !== '·') {
+						} else if (
+							isAccepted &&
+							!isComment &&
+							groups[gi] &&
+							!isEnglishStep(groups[gi].items[0])
+						) {
+							waitingFrom ??= cursor;
+						} else if (
+							isAccepted &&
+							!isComment &&
+							above?.language === 'lean' &&
+							above.kind !== 'remark' &&
+							above.rawLines.length
+						) {
+							above.rawLines.push(lineText);
+						} else if (waitingFrom === undefined && lineText.trim() !== '·') {
 							const prev = prevStepAt(cursor);
 							const errMsg = findError(cursor, cursor + 1);
 							out.push(
 								makeAuthoredNode({
 									id: prev?.id ?? makeBlockId('unres'),
-									kind: prev?.kind ?? 'step',
+									kind: isComment ? 'remark' : (prev?.kind ?? 'step'),
 									language: source[cursor]?.language ?? headerLanguage,
-									status: errMsg ? 'error' : 'unresolved',
+									status: errMsg ? 'error' : isAccepted ? 'verified' : 'unresolved',
 									rawLines: [lineText],
 									indent: leadingWhitespace(lineText) || '  ',
 									nestingDepth: prev?.nestingDepth ?? depth,
 									errorMessage: errMsg,
 									leanLines: translationOf(prev, [lineText])?.leanLines ?? null,
-									englishLines: translationOf(prev, [lineText])?.englishLines ?? null,
+									englishLines: isComment
+										? [lineText]
+										: (translationOf(prev, [lineText])?.englishLines ?? null),
 									hybridSpan: {
 										startLine: cursor,
 										startChar: 0,
