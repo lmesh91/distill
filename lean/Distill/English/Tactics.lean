@@ -1433,9 +1433,10 @@ private def takeApart (type : Expr) (lean : String) (ref : Syntax) : TacticM Uni
   let (pattern, _) ← withMainContext (patternOf type #[])
   let tactic := s!"have {pattern} := {lean}"
   let .ok stx := Parser.runParserCategory (← getEnv) `tactic tactic | throwErrorAt ref "cannot take this fact apart"
+  -- Its objects have their own names as long as those are free.
+  let fact ← withMainContext do (← Formula.of type).asFact (allInWords := true)
   withEnableInfoTree false <| withoutRecover <| evalTactic stx
   recordLeanTactic tactic
-  let fact ← withMainContext do (← Formula.of type).asFact
   recordImplicitDetail .unpack (say "Here we use that {fact}." [("fact", fact)]) tactic
 
 /-- If the goal is about all objects, and a sentence mentions some of them by their names, introduce them. -/

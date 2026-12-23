@@ -147,6 +147,8 @@ partial def sayIntroductions (fvars : Array Expr) (inaccessible : Array FVarId) 
     if isType && !structures.any (·.1 == d.fvarId) then
       if ← objects.anyM fun o =>
         return o.type.containsFVar d.fvarId && (← isClass? o.type).isNone then continue
+      -- "for all sets A and B of elements of α" says so too.
+      if (body.find? fun | .forallE _ t _ _ => !t.isSort && t.containsFVar d.fvarId | _ => false).isSome then continue
     if (← isProp d.type) && !body.containsFVar d.fvarId then hyps := hyps.push (← Formula.of d.type); continue
     let shown ← formulaPhrase d.type
     let isUnnamed := d.binderInfo.isInstImplicit && inaccessible.contains d.fvarId

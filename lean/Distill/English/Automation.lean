@@ -596,6 +596,8 @@ def recordDetail (kind : StepKind) (facts : Array Formula) (claim : Expr)
     (needsReason := false) : TacticM (Option Phrase) := do
   let said ← (← Formula.of claim).asClaim
   if said.source.isEmpty then return none
+  -- "Since x ∈ C, we have that x ∈ C" explains nothing.
+  if reason?.isNone && facts.any (·.expr == claim) then return none
   let known ← sayFacts facts
   let sentence (by_ : String) : Phrase := Phrase.oneLine <|
     say (if facts.isEmpty then "We have that {claim}{by}." else "Since {facts}, we have that {claim}{by}.")

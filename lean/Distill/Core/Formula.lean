@@ -220,7 +220,14 @@ def markFormulas (env : Environment) (file : String) (stx : Syntax) : RichText :
   let mut pos := start
   for formula in formulasIn env stx do
     let (some a, some b) := (formula.getPos?, formula.getTailPos?) | continue
-    if a < pos || b <= a then continue
+    if a < pos then
+      -- Each link of "a = b = c" is a formula, and starts with the end of the one before it.
+      if let some (.math before ..) := out.back? then
+        if pos < b then
+          out := out.pop.push (.math (before ++ pos.extract file b))
+          pos := b
+      continue
+    if b <= a then continue
     let between := pos.extract file a
     let symbol := between.trimAscii.toString
     let isSymbol := !symbol.isEmpty && symbol.toList.all fun c =>

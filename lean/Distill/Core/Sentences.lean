@@ -375,7 +375,8 @@ f n = g n for every n, f x = g x". -/
 partial def sayProp (e : Expr) (objectsLast : Bool := false) : MetaM Phrase := do
   let e ← instantiateMVars e
   -- "Not P x for every x" would be about every x that it is not so.
-  if objectsLast && e.consumeMData.isAppOfArity ``Not 1 then return ← sayProp e
+  -- "There exists y such that P x y for every x" could mean a different y for each x.
+  if objectsLast && (e.consumeMData.isAppOfArity ``Not 1 || e.consumeMData.isAppOfArity ``Exists 2) then return ← sayProp e
   cachedPhrase s!"say {objectsLast}" e do
   let hasObjects := (e.find? fun e => e.isForall || e.isAppOf ``Exists).isSome
   -- The types of objects are said if they do not follow from the rest.

@@ -162,6 +162,9 @@ def extractMathSpans (tree : InfoTree) (symbolTable : SymbolTable := {}) :
             | _ => acc
           else if !isPlainProseOrIdent rawSrc then
             entry :: acc
+          -- `R a x` looks like words, but is a formula.
+          else if ti.stx.isOfKind ``Lean.Parser.Term.app && ti.expr.getAppFn.isFVar then
+            entry :: acc
           else acc
         else acc
       | _, _ => acc

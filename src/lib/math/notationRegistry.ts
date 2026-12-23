@@ -551,8 +551,12 @@ export function getMathSpansForLine(
 	});
 	// Whole formulas from the informalized text, longest first, before any of their variables.
 	const formulas = formulasIn(richText ?? []).sort((a, b) => b.raw.length - a.raw.length);
+	// Those that have their place already are not looked for again: in "R is a relation and a is an
+	// element", only the second "a" is a variable.
+	const placed = verified.map((v) => v.raw);
 	for (const { raw, latex } of formulas)
-		if (!isPlaceholder(raw)) claim(raw, latex ?? usable.find((sp) => sp.raw === raw)?.latex);
+		if (placed.includes(raw)) placed.splice(placed.indexOf(raw), 1);
+		else if (!isPlaceholder(raw)) claim(raw, latex ?? usable.find((sp) => sp.raw === raw)?.latex);
 	// Spans that shifted because the line is being edited.
 	let searchFrom = 0;
 	for (const sp of moved) searchFrom = claim(sp.raw, sp.latex, searchFrom) ?? searchFrom;
