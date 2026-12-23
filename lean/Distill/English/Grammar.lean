@@ -165,6 +165,9 @@ private structure Reading where
   stop : String.Pos.Raw
   /-- How far-fetched it is. Among readings of the same text, cheaper ones are tried first. -/
   cost : Nat := 0
+  /-- Of readings that cost the same, those with less doubt are kept if there are too many. This does not
+  choose between them: only types can. -/
+  doubt : Nat := 0
   deriving Inhabited
 
 private structure Context where
@@ -187,8 +190,26 @@ private abbrev ReadM := ReaderT Context (StateM Memo)
 /-- What it costs to read words that nobody knows. Any other reading is better. -/
 private def unknownCost := 100
 
-/-- Readings beyond this many are dropped. Real sentences have a few. -/
-private def maxReadings := 24
+/-- Readings beyond this many are dropped, if they all end at the same place. Real sentences have a few. -/
+private def maxReadings := 12
+
+/-- The best readings for each place where one ends. So a long sentence does not have more and more of
+them, and what is dropped can never be the only way to go on. -/
+private def trimBy (reading : α → Reading) (xs : Array α) : Array α := Id.run do
+  let mut count : Std.HashMap Nat Nat := {}
+  let mut kept := #[]
+  let isBetter (x y : α) : Bool :=
+    let (x, y) := (reading x, reading y)
+    x.cost < y.cost || (x.cost == y.cost && x.doubt ≤ y.doubt)
+  for x in if xs.size ≤ maxReadings then xs.toList else xs.toList.mergeSort isBetter do
+    let stop := (reading x).stop.byteIdx
+    let n := count.getD stop 0
+    if n < maxReadings then
+      kept := kept.push x
+      count := count.insert stop (n + 1)
+  return kept
+
+private def trim (rs : Array Reading) : Array Reading := trimBy id rs
 
 private def isWordChar (c : Char) : Bool :=
   isIdRest c || (0xC0 ≤ c.val && c.val ≤ 0x24F && c != '×' && c != '÷')
@@ -833,7 +854,7 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
           stx := mkNode dpSame #[noWords, asProps dpAnd, hold.stx], cost := fs.cost }
       for v in ← predicate fs.stop (isPlural := true) do
         found := found.push { v with stx := mkNode dpSays #[fs.stx, v.stx], cost := fs.cost + v.cost }
-  let result := found.take maxReadings
+  let result := trim found
   modify fun m => { m with simple := m.simple.insert key result }
   return result
 where
@@ -885,10 +906,13 @@ where
         if isBare last.stx && n.stx.isOfKind dpNot && isBare n.stx[1] && saidAfter n.stx then
           problem n.stop "it is not clear whether all of this is false, or only the last part"
           continue
-        let list := (parts ++ #[word.stx, n.stx], { n with cost := last.cost + n.cost })
+        -- "x is in A and B" is about two sets, unless `B` is a statement.
+        let doubt := if isBare n.stx && n.stx[0].isIdent && !last.stx.isOfKind dpTerm then 1 else 0
+        let list := (parts ++ #[word.stx, n.stx],
+          { n with cost := last.cost + n.cost + doubt, doubt := last.doubt + n.doubt + doubt })
         if kind == dpAnd then ands := ands.push list else ors := ors.push list
-    done ← go (some dpAnd) (ands.take maxReadings) done
-    go (some dpOr) (ors.take maxReadings) done
+    done ← go (some dpAnd) (trimBy (·.2) ands) done
+    go (some dpOr) (trimBy (·.2) ors) done
 
 /-- The next part of a list, which can also be a proposition that goes on to the end. -/
 private partial def openEnded (p : String.Pos.Raw) : ReadM (Array Reading) :=
@@ -900,7 +924,7 @@ private partial def list (p : String.Pos.Raw) : ReadM (Array Reading) := do
   if let some known := (← get).lists[key]? then return known
   let chains ← chain p
   let longer ← go none (chains.map fun r => (#[r.stx], r)) #[]
-  let result := (longer ++ chains).take maxReadings
+  let result := trim (longer ++ chains)
   modify fun m => { m with lists := m.lists.insert key result }
   return result
 where
@@ -923,15 +947,15 @@ where
           continue
         for n in (← chain word.stop) ++ (← prefixed word.stop) do
           let parts := parts ++ #[joined #[comma.stx, word.stx], n.stx]
-          let r := { n with cost := last.cost + n.cost }
+          let r := { n with cost := last.cost + n.cost, doubt := last.doubt + n.doubt }
           done := done.push { r with stx := mkList kind parts }
           if kind == dpAnd then ands := ands.push (parts, r) else ors := ors.push (parts, r)
       else if kind?.isNone then
         for n in ← chain comma.stop do
           commas := commas.push (parts ++ #[mkNullNode #[comma.stx], n.stx], { n with cost := last.cost + n.cost })
-    done ← go none (commas.take maxReadings) done
-    done ← go (some dpAnd) (ands.take maxReadings) done
-    go (some dpOr) (ors.take maxReadings) done
+    done ← go none (trimBy (·.2) commas) done
+    done ← go (some dpAnd) (trimBy (·.2) ands) done
+    go (some dpOr) (trimBy (·.2) ors) done
 
 /-- Propositions that start with a word and go on for as long as possible. -/
 private partial def prefixed (p : String.Pos.Raw) : ReadM (Array Reading) := do
@@ -1014,7 +1038,7 @@ where
             if n.stx.isOfKind kind && n.stx.getNumArgs == 3 then
               found := found.push { r with stx := mkList kind (parts.push n.stx) }
           longer := longer.push (parts.push n.stx, r)
-      lists := longer.take maxReadings
+      lists := trimBy (·.2) longer
     return found
   /-- `phrases` are noun phrases with the words between them. Only the last one has a condition. -/
   thereIs (words : Syntax) (phrases : Array Syntax) : Syntax :=
@@ -1058,7 +1082,7 @@ private partial def proposition (p : String.Pos.Raw) : ReadM (Array Reading) := 
   let opened ← prefixed p
   let claims ← several (← related p)
   let trailing ← flat <$> claims.mapM forObjects
-  let result := (opened ++ trailing ++ claims).take maxReadings
+  let result := trim (opened ++ trailing ++ claims)
   modify fun m => { m with propositions := m.propositions.insert key result }
   return result
 where
@@ -1085,7 +1109,7 @@ where
         for n in ← related and_.stop do
           if isRelated n.stx then
             longer := longer.push (parts ++ #[joined #[comma.stx, and_.stx], n.stx], { n with cost := last.cost + n.cost })
-      lists := longer.take maxReadings
+      lists := trimBy (·.2) longer
       found := found ++ lists.map fun (parts, r) => { r with stx := mkList dpAnd parts }
     return found
 

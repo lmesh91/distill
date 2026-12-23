@@ -119,7 +119,6 @@ private def means : List (String × String) := [
   ("m and n are not both positive", "¬(0 < m ∧ 0 < n)"),
   ("m or n is positive", "0 < m ∨ 0 < n"),
   ("x and y are in A or B", "(x ∈ A ∨ x ∈ B) ∧ (y ∈ A ∨ y ∈ B)"),
-  ("P is equivalent to Q and R", "(P ↔ Q) ∧ R"),
   ("A contains x and y", "x ∈ A ∧ y ∈ A"),
   ("A does not contain x", "¬x ∈ A"),
   ("A does not contain x or y", "¬(x ∈ A ∨ y ∈ A)"),
@@ -207,6 +206,8 @@ private def mistakes : List (String × String) := [
   ("m is in A", "'in' does not fit here, where m : Nat and A : Distill.Set α"),
   ("f(x) is in A", "'in' does not fit here, where f x : β and A : Distill.Set α"),
   ("A is positive", "'positive' does not fit here, where A : Distill.Set α"),
+  ("P is equivalent to Q and R",
+    "This can mean (P ↔ Q) ∧ (P ↔ R) or (P ↔ Q) ∧ R. Say which one is meant"),
   ("x ∈ A and B",
     "'B' is not a statement. Its type is Distill.Set α"),
   ("m is positive and even",
@@ -301,5 +302,16 @@ run_cmd withObjects do
   for (sentence, message) in mistakes do
     let said ← try pure s!"it means {← ppExpr (← read sentence)}" catch e => e.toMessageData.toString
     unless said == message do throwError "'{sentence}' should say:\n  {message}\nand not:\n  {said}"
+
+-- A long sentence takes about as long as its parts, and is still read.
+run_cmd withObjects do
+  let long (n : Nat) (part joiner : String) := joiner.intercalate (List.replicate n part)
+  for sentence in [long 40 "x is in A" " and ", long 40 "x is in A and B" " and ", long 40 "P" " or ",
+      long 40 "x is in A or B" ", and ", long 40 "P implies Q" ", and ", long 40 "if P, then" " " ++ " Q",
+      "for every " ++ long 20 "natural number m" " and every " ++ ", m = m"] do
+    let start ← IO.monoMsNow
+    discard <| parse `distill_prop sentence
+    let time := (← IO.monoMsNow) - start
+    if time > 3000 then throwError "it took {time} ms to read '{sentence}'"
 
 end Distill.Tests.Sentences
