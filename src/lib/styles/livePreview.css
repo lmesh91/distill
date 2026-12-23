@@ -219,7 +219,10 @@
 .english-editor .cm-editor .cm-distill-implicit-detail-unavail {
 	font-family: var(--font-mono);
 	font-size: 0.84em;
-	border-left: 2px solid #d97706;
+}
+
+.english-editor .cm-editor .cm-distill-implicit-detail.cm-distill-implicit-detail-unavail {
+	--bar: #d97706;
 }
 
 .english-editor .cm-editor .cm-distill-implicit-detail {
@@ -228,14 +231,9 @@
 	line-height: 1.6;
 	color: var(--color-text-muted);
 	background-color: color-mix(in srgb, var(--color-surface-sunken) 65%, transparent);
-	border-left: 2px solid color-mix(in srgb, var(--color-brand, #2563eb) 38%, var(--color-border));
 	padding-top: 3px;
 	padding-bottom: 3px;
 	border-radius: 0;
-}
-
-.english-editor .cm-editor .cm-distill-implicit-detail-nested {
-	border-left-color: color-mix(in srgb, var(--color-definition) 45%, var(--color-border));
 }
 
 .english-editor .cm-editor .cm-distill-implicit-badge {
@@ -257,9 +255,26 @@
 	vertical-align: middle;
 }
 
+/* The dots are drawn on each row apart, and stop before the space that ends it. The last row ends with a
+   word, so it gets the width of a space more, which the margin takes back. */
 .english-editor .cm-editor .cm-distill-hoverable {
-	border-bottom: 1px dotted color-mix(in srgb, var(--accent-blue, #3b82f6) 55%, transparent);
+	--space: 0.25em;
+	-webkit-box-decoration-break: clone;
+	box-decoration-break: clone;
+	margin-right: calc(-1 * var(--space));
+	padding-bottom: 1px;
+	background: repeating-linear-gradient(
+			to right,
+			color-mix(in srgb, var(--accent-blue, #3b82f6) 55%, transparent) 0 1px,
+			transparent 1px 2px
+		)
+		left bottom / calc(100% - var(--space)) 1px no-repeat;
 	cursor: help;
+}
+
+.english-editor .cm-editor .cm-distill-hoverable::after {
+	content: '';
+	padding-right: var(--space);
 }
 
 .english-editor .cm-editor .cm-distill-implicit-marker {
@@ -342,12 +357,13 @@
 }
 
 /* An indented line. A space of its indentation is `--unit` wide in every font, so steps of one depth
-   start at one place, and rows that the line wraps to start there too. */
+   start at one place. Rows that the line wraps to start `--more` right of it, unlike a new step. */
 .english-editor .cm-editor .cm-distill-hang {
 	--unit: 8.4px;
 	--width: calc(var(--indent) * var(--unit));
-	padding-left: calc(var(--start) + var(--width));
-	text-indent: calc(-1 * var(--width));
+	--more: 1em;
+	padding-left: calc(var(--start) + var(--width) + var(--more));
+	text-indent: calc(-1 * var(--width) - var(--more));
 }
 
 .english-editor .cm-editor .cm-distill-hang * {
@@ -388,9 +404,15 @@
 
 .english-editor .cm-editor .cm-distill-said-intro {
 	display: block;
-	margin-left: calc(22.6px - var(--start) - var(--width));
-	padding-bottom: 4px;
+	margin-left: calc(22.6px - var(--start) - var(--width) - var(--more));
+	padding: 0 0 4px 1em;
+	text-indent: -1em;
 	white-space: normal;
+}
+
+.english-editor .cm-editor .cm-distill-row-start {
+	display: inline-block;
+	margin-left: calc(-1 * var(--more));
 }
 
 .english-editor .cm-editor .cm-distill-step-english,
@@ -401,12 +423,21 @@
 	--start: 22px;
 }
 
-/* A detail is a block of its own under its step. */
+/* The details of a step are a block under it, with a bar for each level that goes through all the lines
+   inside it. Between a bar and the text is room for the triangle. */
 .english-editor .cm-editor .cm-distill-implicit-detail {
-	--start: 10px;
-	margin-left: calc((var(--indent) - 2) * 8.4px + 12px);
-	padding-left: var(--start);
-	text-indent: 0;
+	--level: 24px;
+	--bar: color-mix(in srgb, var(--color-brand, #2563eb) 38%, var(--color-border));
+	margin-left: calc((var(--indent) - 2 * var(--depth)) * 8.4px + 12px);
+	padding-left: calc(var(--depth) * var(--level) + var(--more));
+	text-indent: calc(-1 * var(--more));
+	background-image: repeating-linear-gradient(
+		to right,
+		var(--bar) 0 2px,
+		transparent 2px var(--level)
+	);
+	background-size: calc(var(--depth) * var(--level)) 100%;
+	background-repeat: no-repeat;
 }
 
 .english-editor .cm-editor .cm-distill-implicit-detail .cm-distill-indent {
@@ -440,15 +471,19 @@
 
 .english-editor .cm-editor .cm-distill-title-below {
 	flex-basis: 100%;
-	padding: 4px 0 0 8.6px;
+	padding: 4px 0 0 calc(8.6px + 1em);
+	text-indent: -1em;
 }
 
-/* A short formula stays on one row, and no full stop or comma starts a row. */
+/* A narrow window has less room for the start of a row. */
+@media (max-width: 600px) {
+	.english-editor .cm-editor .cm-distill-hang {
+		--more: 0.75em;
+	}
+}
+
+/* A row ends inside a formula only where the formula allows it, and no full stop or comma starts a row. */
 .english-editor .cm-editor .cm-distill-keep,
-.english-editor .cm-editor .cm-distill-katex-short {
+.english-editor .cm-editor .cm-distill-katex {
 	white-space: nowrap;
-}
-
-.english-editor .cm-editor .cm-distill-keep .cm-distill-katex:not(.cm-distill-katex-short) {
-	white-space: normal;
 }
