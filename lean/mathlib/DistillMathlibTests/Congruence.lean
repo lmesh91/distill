@@ -169,3 +169,29 @@ theorem by_equations : ∀ n, Nat.bodd n = (1 &&& n != 0)
   | 0 => rfl
   | 1 => rfl
   | n + 2 => by simpa using by_equations n
+
+/-- info: distill theorem both negated
+  Let a, b, c, and d be real numbers.
+  Suppose that ¬(a ≤ b ∧ 0 < a) ↔ d < c.
+  Then a ≤ b and 0 < a if and only if c ≤ d.
+proof
+  It suffices to show that a ≤ b → a ≤ 0 ↔ d < c.
+  Since ¬(a ≤ b ∧ 0 < a) ↔ d < c, a ≤ b → a ≤ 0 ↔ d < c. -/
+#guard_msgs (info, drop warning) in
+explain (one_way) in
+theorem both_negated (a b c d : ℝ) (h : ¬(a ≤ b ∧ 0 < a) ↔ d < c) : a ≤ b ∧ 0 < a ↔ c ≤ d := by
+  contrapose!
+  rw [← h, not_and, not_lt]
+
+/-- info: distill theorem casts
+  Let n and k be natural numbers.
+  Suppose that n = 2 * k.
+  Then (↑n : ℝ) = 2 * ↑k or (↑n : ℤ) = 1.
+proof
+  By the rules for casts, it suffices to show that n = 2 * k or n = 1.
+  Since n = 2 * k, n = 2 * k or n = 1. -/
+#guard_msgs (info, drop warning) in
+explain (one_way) in
+theorem casts (n k : ℕ) (h : n = 2 * k) : (n : ℝ) = 2 * k ∨ (n : ℤ) = 1 := by
+  norm_cast
+  exact Or.inl h

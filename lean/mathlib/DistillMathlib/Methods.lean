@@ -28,6 +28,8 @@ proof_method (cite_only) (explains := Mathlib.Tactic.RingNF.ringNF
 proof_method (cite_only) "comparing coefficients" := match_scalars
 proof_method (cite_only) "clearing denominators" := field_simp
 proof_method (cite_only) "numerical computation" := norm_num | norm_num [facts] | norm_num at facts
+/-- `(2 + n : ℝ)` is the same number as `((2 + n : ℕ) : ℝ)`. -/
+proof_method (cite_only) "the rules for casts" := norm_cast | push_cast
 proof_method (cite_only) "the group axioms" := group
 /-- `fin_cases` starts with this theorem: every value is in the list of all values. -/
 proof_method (cite_only) (priority := 800) (explains := Fintype.complete) "checking every case" := decide

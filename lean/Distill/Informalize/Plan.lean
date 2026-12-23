@@ -156,6 +156,8 @@ private def planOneGoal (step : ExtractedStep) :
     if let .forallE _ p q _ := old.consumeMData then
       if ← pure !q.hasLooseBVars <&&> isProp p <&&> turnsAround proof.consumeMData.headBeta.getAppArgs p q then
         return some #[Move.contrapose (← withLCtx after.lctx after.localInstances <| Formula.of new)]
+    if let (``Iff, #[p, q]) := old.consumeMData.getAppFnArgs then
+      if ← negatesBoth proof.consumeMData.headBeta.getAppArgs p q then return some #[.reduce (← Formula.of new) {}]
     if new.consumeMData.isFalse && !old.consumeMData.isFalse then if let #[d] := news then
       if ← isProp d.type then
         return some #[.suppose (← withLCtx after.lctx after.localInstances <| Formula.of d.type)]
@@ -178,9 +180,15 @@ where
     let some h := proof.getAppArgs.back? | return false
     if !h.isFVar || !(← isProof h) then return false
     turnsAround proof.getAppArgs.pop (← inferType h) q
+  isContrary (a b : Expr) : MetaM Bool := return (← isDefEq a (mkNot b)) || (← isDefEq (mkNot a) b)
+  /-- Whether one of these proofs says "not p if and only if not q". -/
+  negatesBoth (proofs : Array Expr) (p q : Expr) : MetaM Bool :=
+    proofs.anyM fun a => do
+      if !(← isProof a) then return false
+      let (``Iff, #[x, y]) := (← instantiateMVars (← inferType a)).consumeMData.getAppFnArgs | return false
+      isContrary x p <&&> isContrary y q
   /-- Whether one of these proofs says that "not q" implies "not p". -/
-  turnsAround (proofs : Array Expr) (p q : Expr) : MetaM Bool := do
-    let isContrary (a b : Expr) := return (← isDefEq a (mkNot b)) || (← isDefEq (mkNot a) b)
+  turnsAround (proofs : Array Expr) (p q : Expr) : MetaM Bool :=
     proofs.anyM fun a => do
       if !(← isProof a) then return false
       let .forallE _ x y _ ← whnfR (← instantiateMVars (← inferType a)) | return false
