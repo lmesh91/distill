@@ -2,7 +2,7 @@
 """Surveys how much of Mathlib Distill explains. From lean/mathlib/:
 
     lake build survey
-    python3 survey.py run [-j 3] [--redo] [Data/Set Order ...]
+    python3 survey.py run [-j 2] [--redo] [Data/Set Order ...]
     python3 survey.py report            # writes docs/mathlib/coverage.md
 
 Every file runs in a process of its own (DistillMathlib/Survey.lean), so a crash, a panic or a loop
@@ -38,8 +38,19 @@ def modules(area):
 
 
 def available_memory():
-    fields = dict(line.split(":") for line in pathlib.Path("/proc/meminfo").read_text().splitlines())
-    return int(fields["MemAvailable"].split()[0]) / 2**20
+    """What is left in GB, of the machine and of every limit that this process is under."""
+    def fields(path):
+        return {k.rstrip(":"): v for k, v, *_ in (l.split() for l in path.read_text().splitlines())}
+    left = [int(fields(pathlib.Path("/proc/meminfo"))["MemAvailable"]) * 1024]
+    group = pathlib.Path("/sys/fs/cgroup" + pathlib.Path("/proc/self/cgroup").read_text().strip().split(":")[-1])
+    for group in [group, *group.parents]:
+        limit = group / "memory.max"
+        if limit.exists() and (most := limit.read_text().strip()) != "max":
+            # The kernel takes the files that it caches back when memory is needed.
+            stat = fields(group / "memory.stat")
+            cached = int(stat["inactive_file"]) + int(stat["active_file"])
+            left.append(int(most) - int((group / "memory.current").read_text()) + cached)
+    return min(left) / 2**30
 
 
 starting = threading.Lock()
@@ -188,7 +199,7 @@ def report(areas):
 parser = argparse.ArgumentParser()
 parser.add_argument("action", choices=["run", "report"])
 parser.add_argument("areas", nargs="*", default=AREAS)
-parser.add_argument("-j", "--jobs", type=int, default=3)
+parser.add_argument("-j", "--jobs", type=int, default=2)
 parser.add_argument("--redo", action="store_true", help="survey files again that already have a result")
 args = parser.parse_args()
 if args.action == "run":
