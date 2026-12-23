@@ -1,8 +1,10 @@
 import Distill.Core.Citations
+import Mathlib.NumberTheory.Real.Irrational
 import Mathlib.Analysis.Calculus.FDeriv.Comp
 import Mathlib.Analysis.Calculus.MeanValue
 import Mathlib.Analysis.InnerProductSpace.Basic
 import Mathlib.Analysis.SpecialFunctions.Pow.Real
+import Mathlib.Data.Nat.Prime.Factorial
 import Mathlib.Data.Nat.Totient
 import Mathlib.Data.Set.Card
 import Mathlib.GroupTheory.Index
@@ -45,7 +47,7 @@ distill obvious Subtype.property Subtype.prop Subtype.ext Subtype.ext_iff Subtyp
   and_iff_left and_iff_right Classical.not_imp Classical.or_iff_not_imp_left iff_self Nonempty.elim Nonempty.map
 distill obvious abs_of_nonneg abs_of_pos abs_of_neg abs_of_nonpos Real.sq_sqrt Real.mul_self_sqrt Real.sqrt_sq mul_inv_eq_one
   Nat.not_even_iff_odd Int.not_even_iff_odd Nat.not_odd_iff_even Int.not_odd_iff_even dvd_refl le_of_not_gt
-distill obvious iff_def iff_iff_and_or_not_and_not and_or_imp or_iff_not_imp_left EuclideanDomain.zero_mod
+distill obvious iff_def iff_iff_and_or_not_and_not Decidable.iff_iff_and_or_not_and_not and_or_imp or_iff_not_imp_left EuclideanDomain.zero_mod
 distill obvious Set.mem_univ Set.mem_image Set.mem_image_of_mem Set.mem_preimage Set.mem_range Set.mem_range_self Set.mem_singleton Set.mem_singleton_iff
   Set.mem_inter_iff Set.mem_union Set.mem_compl_iff Set.mem_iUnion Set.mem_iInter Set.mem_iUnion₂ Set.mem_iInter₂ Set.mem_insert_iff Set.mem_insert Set.mem_prod Set.mk_mem_prod
   Set.mem_Icc Set.mem_Ioo Set.mem_Iio Set.mem_ofPred_eq Set.left_mem_Icc Set.right_mem_Icc
@@ -58,8 +60,15 @@ distill obvious Set.mem_univ Set.mem_image Set.mem_image_of_mem Set.mem_preimage
   Filter.Tendsto.eventually Filter.mem_of_superset Filter.univ_mem Filter.univ_mem' Filter.mp_mem Filter.inter_mem Filter.Eventually.mono Filter.Eventually.of_forall Filter.Eventually.and
   continuous_id continuous_id' continuous_const tendsto_const_nhds Filter.tendsto_id Continuous.tendsto Continuous.tendsto' Continuous.continuousAt Continuous.continuousOn
   ContinuousAt.tendsto continuous_iff_continuousAt ContinuousMap.continuous isOpen_univ isClosed_univ mem_of_mem_nhds
+  Metric.mem_ball Metric.mem_ball' Metric.mem_closedBall Metric.mem_closedBall' Metric.mem_sphere iff_iff_and_or_not_and_not
   MonoidHom.mem_ker LinearMap.mem_ker RingHom.mem_ker Subgroup.mem_bot Subgroup.mem_top Submodule.mem_bot
   IsCompl.symm Equiv.symm_apply_apply Equiv.apply_symm_apply Set.toFinite Finset.finite_toSet
+
+distill obvious not_and_or not_or not_imp neg_one_smul one_pos lt_of_le_of_ne' even_two_mul neg_sub le_of_max_le_left le_of_max_le_right abs_zero zpow_neg_one zpow_add_one zpow_zero zpow_one_add
+  Right.add_pos_of_nonneg_of_pos OfNat.ofNat_ne_zero zero_pow Nat.le_succ_of_le add_le_iff_nonpos_right nonpos_iff_eq_zero Fintype.card_fin even_iff_two_dvd
+  Set.diff_eq continuousOn_id continuousOn_const div_lt_iff₀ lt_div_iff₀ div_le_iff₀ le_div_iff₀ SMulCommClass.smul_comm
+  congrFun' Eq.trans propext
+distill obvious DecidableEq Decidable DecidablePred DecidableRel
 
 /-! ## Order and numbers -/
 
@@ -130,11 +139,43 @@ distill fact dvd_mul_of_dvd_left dvd_mul_of_dvd_right Dvd.dvd.mul_left Dvd.dvd.m
 distill fact Nat.dvd_antisymm "two natural numbers that divide each other are equal"
 distill fact Nat.Prime.dvd_of_dvd_pow "a prime that divides a power of a number divides the number"
 distill fact Nat.gcd_dvd_left Nat.gcd_dvd_right "$\\gcd(a, b)$ divides $a$ and $b$"
-distill fact Nat.dvd_gcd "a common divisor of $a$ and $b$ divides $\\gcd(a, b)$"
+distill fact Nat.dvd_gcd "a common divisor of two numbers divides their greatest common divisor"
 distill fact Nat.find_spec "a property that some natural number has holds for a smallest one"
 
 distill fact Int.mul_emod Nat.mul_mod "the remainder of a product depends only on the remainders of its factors"
 distill fact Int.add_emod Nat.add_mod "the remainder of a sum depends only on the remainders of its terms"
+
+distill fact Odd.add_one "the number after an odd number is even"
+distill fact Even.add_one "the number after an even number is odd"
+distill fact Even.sub "a difference of even numbers is even"
+distill fact Even.pow_nonneg "even powers are never negative"
+distill fact Nat.dvd_add_right "a number that divides a sum and one of its terms divides the other"
+distill fact Nat.dvd_one "only $1$ divides $1$"
+distill fact Nat.Prime.dvd_factorial "a prime $p$ divides $n!$ if and only if $p \\le n$"
+distill fact Nat.even_mul_succ_self "one of two consecutive numbers is even"
+distill fact Nat.prime_two "$2$ is prime"
+distill fact Nat.prime_three "$3$ is prime"
+distill fact Nat.prime_dvd_prime_iff_eq "a prime divides another prime only if they are equal"
+distill fact Nat.factorial_succ "$(n + 1)! = (n + 1) \\, n!$"
+distill fact dvd_neg "a divisor of a number divides its negative"
+distill fact mul_sub sub_mul "multiplication distributes over subtraction"
+distill fact abs_sub "$|a - b| \\le |a| + |b|$"
+distill obvious inv_mul_cancel_left₀ mul_inv_cancel_left₀ inv_smul_smul₀ smul_inv_smul₀
+distill fact mul_left_cancel₀ mul_right_cancel₀ "a factor other than $0$ can be cancelled"
+distill fact add_left_cancel add_right_cancel "equal terms can be cancelled"
+distill fact exists_rat_btwn "there is a rational number between any two different real numbers"
+distill fact irrational_iff_ne_rational "the rational numbers are the quotients of integers"
+distill fact monotone_nat_of_le_succ "a sequence is monotone if no term is larger than the next one"
+distill fact StrictMono.id_le "a strictly increasing function on $\\mathbb{N}$ has a value of at least $n$ at each $n$"
+distill fact Real.le_sqrt_of_sq_le Real.le_sqrt Real.le_sqrt' Real.sqrt_le_left Real.sqrt_le_iff "squaring keeps the order of numbers that are not negative"
+distill fact Finset.sum_comm "the order of two finite sums can be changed"
+distill fact orderOf_eq_one_iff "only $1$ has the order $1$"
+distill fact orderOf_dvd_of_mem_zpowers "the order of an element of a cyclic group divides the order of a generator"
+distill fact Subgroup.mem_center_iff "the elements of the center commute with every element"
+distill fact Subgroup.eq_bot_iff_forall "a subgroup is trivial if $1$ is its only element"
+distill fact dist_pos "different points have a positive distance"
+distill fact dist_eq_zero "only equal points have the distance $0$"
+distill fact dist_triangle_left dist_triangle_right "distances satisfy the triangle inequality"
 
 /-! ## Sums -/
 
@@ -146,6 +187,11 @@ distill fact Finset.mul_sum Finset.sum_mul "a factor can be taken out of a sum"
 distill fact Finset.sum_le_sum "a sum with larger terms is larger"
 distill fact Finset.sum_nonneg "a sum of terms that are not negative is not negative"
 distill fact Finset.sum_const "a sum of equal terms is a multiple of that term"
+
+distill fact Finset.sum_sub_distrib "sums can be subtracted term by term"
+distill fact Finset.card_union_add_card_inter "$|A| + |B|$ counts the elements of $A \\cap B$ twice"
+distill fact Finset.card_union_le "$|A \\cup B| \\le |A| + |B|$"
+distill fact Fintype.card_le_of_injective "an injective function goes to a set with at least as many elements"
 
 /-! ## Sets and functions -/
 
@@ -222,6 +268,9 @@ distill fact Continuous.mul continuous_mul "a product of continuous functions is
 distill fact continuous_fst continuous_snd continuous_apply "projections are continuous"
 distill fact continuous_pi Continuous.prodMk "a function to a product is continuous if its components are"
 distill fact continuous_subtype_val "the inclusion of a subspace is continuous"
+distill fact ContinuousOn.add "a sum of continuous functions is continuous"
+distill fact ContinuousOn.sub Continuous.sub "a difference of continuous functions is continuous"
+distill fact ContinuousOn.mul "a product of continuous functions is continuous"
 distill fact ContinuousOn.mono "a function that is continuous on a set is continuous on every subset"
 distill fact subset_closure "every set is contained in its closure"
 distill fact closure_mono "a larger set has a larger closure"
@@ -231,6 +280,9 @@ distill fact IsClosed.closure_eq "a closed set is its own closure"
 distill fact interior_subset "the interior of a set is contained in it"
 distill fact isOpen_interior "interiors are open"
 distill fact IsOpen.interior_eq "an open set is its own interior"
+distill fact interior_mono "a larger set has a larger interior"
+distill fact IsCompact.inter_right IsCompact.inter_left "the intersection of a compact set and a closed set is compact"
+distill fact Continuous.ext_on "continuous functions to a Hausdorff space that agree on a dense set are equal"
 distill fact IsCompact.isClosed "compact sets in a Hausdorff space are closed"
 distill fact IsCompact.of_isClosed_subset IsClosed.isCompact "a closed subset of a compact set is compact"
 distill fact IsCompact.image "the image of a compact set under a continuous function is compact"
@@ -263,9 +315,16 @@ distill fact Summable.hasSum "a convergent series has a sum"
 distill fact HasSum.tsum_eq HasSum.unique "the sum of a series is unique"
 distill fact HasSum.summable "a series with a sum converges"
 
+distill fact is_const_of_deriv_eq_zero "a function whose derivative is $0$ everywhere is constant"
+distill fact deriv_sub deriv_fun_sub "derivatives can be subtracted"
+distill fact deriv_add deriv_fun_add "derivatives can be added"
+distill fact Differentiable.sub "a difference of differentiable functions is differentiable"
+distill fact Differentiable.add "a sum of differentiable functions is differentiable"
+
 /-! ## Algebra -/
 
-distill fact mul_inv_rev "$(a b)^{-1} = b^{-1} a^{-1}$"
+distill fact IsUnit.mul "a product of units is a unit"
+distill fact mul_inv_rev "the inverse of a product is the product of the inverses in the other order"
 distill fact inv_eq_of_mul_eq_one_left inv_eq_of_mul_eq_one_right eq_inv_of_mul_eq_one_left "$a b = 1$ means that $a$ and $b$ are inverse to each other"
 distill fact map_mul MonoidHom.map_mul "homomorphisms preserve products"
 distill fact map_one MonoidHom.map_one "homomorphisms map $1$ to $1$"
@@ -286,6 +345,7 @@ distill fact Submodule.subset_span "a set is contained in its span"
 distill fact Ideal.mul_mem_left Ideal.mul_mem_right "an ideal contains the multiples of its elements"
 distill fact Ideal.add_mem "an ideal contains the sums of its elements"
 distill fact orderOf_dvd_of_pow_eq_one "the order of an element divides every exponent that gives $1$"
+distill fact orderOf_dvd_natCard orderOf_dvd_card "the order of an element divides the order of the group"
 distill fact pow_orderOf_eq_one "an element to the power of its order is $1$"
 distill fact pow_add "$a^{m + n} = a^m a^n$"
 distill fact pow_mul "$a^{m n} = (a^m)^n$"

@@ -67,6 +67,8 @@ def traceRing : TraceFn := fun { claim, proof, .. } => do
     | return #[]
   -- The form that `ring` uses is for computers. This is how `ring_nf` writes it for people.
   let { expr := sum, .. } ← RingNF.cleanup {} { expr := sum }
+  -- It does not always succeed, and then there is nothing to show.
+  if sum.getUsedConstants.any (isTacticInternal (← getEnv)) then return #[]
   if sum == l || sum == r then return #[]
   let link (a b : Expr) : MetaM (Link Formula Reason) := return {
     claim := ← Formula.of (← mkEq a b), right := ← Formula.of b, facts := #[], reason := {} }

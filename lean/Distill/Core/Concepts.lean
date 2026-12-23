@@ -74,6 +74,9 @@ structure Concept where
   subjects : Array Name := #[]
   /-- It is a type with one parameter for another type that the words do not mention: "set". -/
   isOpen : Bool := false
+  /-- It is about a certain kind of a relation, such as "b is an upper bound of A" for `b ∈ upperBounds A`.
+  Then the words say more than the notation of the relation does. -/
+  isSpecific : Bool := false
   /-- Without the subject, an article or "is": `subset of {B}`, `injective`, `divides {b}`. -/
   singular : Array FormPart
   plural : Array FormPart
@@ -121,7 +124,8 @@ def areTelling (words : List String) : Bool := words.any (!prepositions.contains
 
 def pluralize (word : String) : String :=
   let endsIn (s : List String) := s.any (word.endsWith ·)
-  if endsIn ["s", "x", "z", "ch", "sh"] then word ++ "es"
+  if endsIn ["matrix", "vertex", "index"] then (word.dropEnd 2).toString ++ "ices"
+  else if endsIn ["s", "x", "z", "ch", "sh"] then word ++ "es"
   else if word.endsWith "y" && !endsIn ["ay", "ey", "iy", "oy", "uy"] then
     (word.dropEnd 1).toString ++ "ies"
   else word ++ "s"
@@ -389,7 +393,9 @@ def registerConcept (wordClass? : Option WordClass) (form : String) (decl? : Opt
         .mkSimple s!"{wordClass.key} {form}" ++ .num .anonymous (hash value).toNat
       let isOpen := sense == .type &&
         (decls.filter fun d => d.type.isSort && !d.type.isProp && !resolved.contains d.userName).size == 1
-      return { id, wordClass, sense, decl?, isOpen, value, levelParams, subjects, singular := said, plural, doc? : Concept }
+      let info := (← getFunInfoNArgs body.getAppFn body.getAppNumArgs).paramInfo
+      let isSpecific := (body.getAppArgs.zip info).any fun (a, p) => p.isExplicit && a.isApp && !a.isAppOf ``OfNat.ofNat
+      return { id, wordClass, sense, decl?, isOpen, isSpecific, value, levelParams, subjects, singular := said, plural, doc? : Concept }
     conceptExt.add concept
     if decl?.isNone then
       pushInfoLeaf (.ofCustomInfo { stx := ← getRef, value := Dynamic.mk ({ id := concept.id } : ConceptMade) })

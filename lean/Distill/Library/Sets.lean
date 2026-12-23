@@ -21,8 +21,9 @@ distill latex (Set α) "\\mathcal{P}(#α)"
 distill latex Set "\\mathcal{P}(#1)"
 
 -- Set builder notation, {x | p x}
-syntax "{" ident " | " term "}" : term
-syntax "{" ident " : " term " | " term "}" : term
+-- Only where `Distill` is open: other libraries have a notation of their own that looks the same.
+scoped syntax "{" ident " | " term "}" : term
+scoped syntax "{" ident " : " term " | " term "}" : term
 
 macro_rules
   | `({ $x:ident | $p }) => `(Set.mk fun $x:ident => $p)

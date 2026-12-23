@@ -40,6 +40,14 @@ The reader sees this. The source still says "By the definition of injective, it 
 - `lowerStatementLinesOpt`: "Let α be a lattice. Let A be a set." got two types `α`.
 - Contradictions can have a reason: "This is a contradiction by arithmetic." The wordings are there; `elabContradiction` does not use `said.given?` yet.
 
+### 15. New words that only the reader sees
+
+Also shown with `Phrase.shownAs`: "Let p = lpf(N! + 1)" (the source says "Let p be such that p = …"), "A is closed and bounded", "g(f(x)) = x for every x, and f(g(y)) = y for every y", "if P implies Q, then …", "by induction on n" for an induction on `4 ≤ n`, "δ > 0 and for every x, …" after "choose δ such that".
+
+### 16. Set-builder notation is scoped now
+
+`{x | p x}` of `Library/Sets.lean` is read as `Distill.Set` only where `Distill` is open. Before, it was ambiguous in every file that uses Mathlib's, and such a file could fail to open in the editor. The proofreader accepts the operators im, lcm, lpf, span, tr and rank, for which LaTeX has no command.
+
 ## What the parser must learn to read
 
 - **A theorem's statement among the facts.** "Since x ∈ A ∪ B ↔ x ∈ A ∨ x ∈ B and x ∈ A, x ∈ A ∪ B." The

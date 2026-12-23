@@ -40,16 +40,51 @@ private def inPlaceOf (outer : PlannedStep) : Array PlannedStep :=
     if i + 1 < outer.children.size then inner else
       { inner with primaryStep? := outer.primaryStep?, source := outer.source, admittedDeps := outer.admittedDeps }
 
+/-- `steps` without a last one that only says what the one before has shown, as `rwa` ends. -/
+private def withoutEcho (steps : Array PlannedStep) : Array PlannedStep := Id.run do
+  let (some before, some last) := (steps[steps.size - 2]?, steps.back?) | return steps
+  let (.move (.claim #[claim] facts reason manner false), .move (.claim #[goal] #[fact] r _ true)) := (before.action, last.action)
+    | return steps
+  unless steps.size > 1 && r.isNone && isSame claim goal && isSame fact goal && before.children.isEmpty do return steps
+  return steps.pop.pop.push { last with
+    action := .move (.claim #[goal] facts reason manner true), trace := before.trace }
+
+/-- "We show that P" does not end with a step that says "We show that P", but with the parts of it. -/
+private def withoutSecondStart (step : PlannedStep) : Array PlannedStep := Id.run do
+  let (.move (.prove goal _), some last) := (step.action, step.children.back?) | return step.children
+  let .move (.prove again _) := last.action | return step.children
+  if isSame goal again && !last.children.isEmpty then step.children.pop ++ inPlaceOf last else step.children
+
+/-- Whether a single step shows the goal. -/
+private def closesAlone (goal : Formula) (steps : Array PlannedStep) : Bool :=
+  steps.size == 1 && steps.any fun step => match step.action with
+    | .move (.claim #[claim] _ _ _ true) => isSame claim goal
+    | _ => false
+
+/-- "It suffices to show that P. We already know that P." is "Since P, …" about the goal itself. -/
+private def withoutDetour (steps : Array PlannedStep) : Array PlannedStep := Id.run do
+  let (some before, some last) := (steps[steps.size - 2]?, steps.back?) | return steps
+  let (.move (.reduce goal r #[]), .move (.claim #[claim] _ r' .known true)) := (before.action, last.action) | return steps
+  let some whole := before.primaryStep?.bind fun step => step.goalsBefore.head?.bind (goalFormula? step.mctxBefore) | return steps
+  unless steps.size > 1 && r.isNone && r'.isNone && isSame goal claim && !isSame goal whole do return steps
+  return steps.pop.pop.push { last with
+    action := .move (.claim #[whole] #[claim] {} .plain true), spans := before.spans ++ last.spans
+    source := .both before.source last.source }
+
 /-- Leave out what was just said, in a list of steps and in the ones inside them. -/
 partial def tidy (steps : Array PlannedStep) (goal? : Option Formula := none) : Array PlannedStep := Id.run do
   let mut out : Array PlannedStep := #[]
   let mut said : Said := { goal? }
-  for step in steps do
+  for step in withoutDetour steps do
+    let children := withoutEcho (withoutSecondStart step)
+    let isShorter := children.size < step.children.size
+    let step := { step with children }
     let mut new := #[step]
     match step.action with
     | .move (.prove goal _) =>
       -- A contradiction is not something to announce.
-      if goal.expr.consumeMData.isFalse || said.goal?.any (isSame goal) then
+      -- Neither is what a single step shows, if that is all that is left.
+      if goal.expr.consumeMData.isFalse || said.goal?.any (isSame goal) || isShorter && closesAlone goal children then
         if !step.children.isEmpty then new := inPlaceOf step
     | .move (.obtain #[x] #[property] #[] r) =>
       if r.isNone && said.facts.back?.any (saysExists · x property) then

@@ -602,28 +602,22 @@ initialize registerBuiltinAttribute {
 
 /-! ## Expression-to-LaTeX Renderer (Registry-Driven) -/
 
-/-- How a name is typeset. -/
-def escapeLatexIdent (s : String) : String :=
-  let cs := s.toList
-  let fallback :=
-    let esc := s.replace "_" "\\_"
-    let isAsciiIdent :=
-      s.length > 1 && cs.all (fun ch => ch.isAlphanum || ch == '_' || ch == '.' || ch == '\'')
-    if isAsciiIdent then s!"\\mathrm\{{esc}}" else esc
-  match cs with
-  | c :: rest =>
-    if c.isAlpha && !rest.isEmpty then
-      let body :=
-        match rest with
-        | '_' :: r => r
-        | r => r
-      let digits := body.takeWhile (·.isDigit)
-      let primes := body.drop digits.length
-      if !digits.isEmpty && primes.all (· == '\'') then
-        s!"{c}_\{{String.ofList digits}}{String.ofList primes}"
-      else fallback
-    else fallback
-  | [] => ""
+/-- `N₁`, `x1` and `x_1` are a letter with an index, and `x'` is a letter with a prime. Longer names are words. -/
+def escapeLatexIdent (s : String) : String := Id.run do
+  let isGreek (c : Char) : Bool := 'Α' ≤ c && c ≤ 'ω'
+  let digit? (c : Char) : Option Char :=
+    if c.isDigit then some c
+    else if '₀' ≤ c && c ≤ '₉' then some (Char.ofNat (c.toNat - '₀'.toNat + '0'.toNat)) else none
+  if let letter :: rest := s.toList then
+    let rest := if rest.head? == some '_' then rest.tail else rest
+    let digits := (rest.takeWhile (digit? · |>.isSome)).filterMap digit?
+    let primes := rest.drop digits.length
+    if (letter.isAlpha || isGreek letter) && primes.all (· == '\'') then
+      let index := if digits.isEmpty then "" else s!"_\{{String.ofList digits}}"
+      return s!"{letter}{index}{String.ofList primes}"
+  let escaped := s.replace "_" "\\_"
+  let isWord := s.length > 1 && s.toList.all fun c => c.isAlphanum || "_.'".contains c
+  return if isWord then s!"\\mathrm\{{escaped}}" else escaped
 
 private def applyLatexTemplate (tpl : String) (a1 : String) (a2 : String := "") : String :=
   let rec go (cs : List Char) (acc : String) : String :=
@@ -726,15 +720,18 @@ private def fillTemplate (go : Expr → Nat → MetaM String) (template : String
   let textAt (i : Nat) : String := match parts[i]? with
     | some (TemplatePart.text s) => s
     | _ => ""
-  -- "#A \\cup #B" binds as tightly as its operator.
+  -- "#A \\cup #B" binds as tightly as its operator, and "#a #b" is a product.
   if let #[TemplatePart.slot a false, TemplatePart.text op, TemplatePart.slot b false] := parts then
-    if let some p := [("\\cup", 65), ("\\cap", 70), ("\\subseteq", 50), ("\\subset", 50), ("\\times", 70)].lookup op.trimAscii.toString then
+    if let some p := [("\\cup", 65), ("\\cap", 70), ("\\subseteq", 50), ("\\subset", 50), ("\\times", 70), ("", 70)].lookup op.trimAscii.toString then
       let side (name : String) := ((slots.find? (·.1 == .mkSimple name)).map (·.2)).getD (mkConst `_)
-      return wrapPrec s!"{← go (side a) p}{op}{← go (side b) (p + 1)}" p outerPrec
+      let right ← go (side b) (p + 1)
+      -- "a · 0", since "a 0" is not a product.
+      let op := if op.trimAscii.isEmpty && right.front.isDigit then " \\cdot " else op
+      return wrapPrec s!"{← go (side a) p}{op}{right}" p outerPrec
   let hasVariable := parts.contains (TemplatePart.slot "x" false)
   let endsWithSlot := parts.back? matches some (TemplatePart.slot ..)
   let less (e : Expr) (level : Nat) : MetaM String := do
-    if let some n := e.nat? then return toString (n - 1)
+    if let some n := e.nat? then return toString ((n : Int) - 1)
     if let (``HAdd.hAdd, #[_, _, _, _, m, k]) := e.getAppFnArgs then if k.nat? == some 1 then return ← go m level
     return s!"{← go e 65} - 1"
   let said (x? : Option Expr) : MetaM String := do
@@ -843,6 +840,13 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
         return s!"\\begin\{cases} {← go args[3]! 0} & \\text\{if } {← go args[1]! 0} \\\\ {← go args[4]! 0} & \\text\{otherwise} \\end\{cases}"
       if let some (template, slots) ← latexPattern? e then return ← fillTemplate go template slots outerPrec
       if let .const c _ := fn then
+        -- `(f - g) x`, for functions that are subtracted.
+        if operatorOf.contains (toString c) then
+          let given := (← explicitArgsOf fn args).size
+          if given > 2 then
+            let head := mkAppN fn (args.extract 0 (args.size - (given - 2)))
+            let rest ← (args.extract (args.size - (given - 2)) args.size).mapM (go · 0)
+            return wrapPrec s!"{← go head 86}({", ".intercalate rest.toList})" 85 outerPrec
         -- Built-in core logic & set/arithmetic operators
         if c == ``Eq && args.size >= 3 then
           let l ← go args[1]! 51
@@ -887,6 +891,8 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
             return [← go e 0]
           return s!"({", ".intercalate (← parts e)})"
         if (c == ``Prod.fst || c == ``Prod.snd) && args.size == 3 then
+          let side := if c == ``Prod.fst then 2 else 3
+          if args[2]!.consumeMData.isAppOfArity ``Prod.mk 4 then return ← go (args[2]!.consumeMData.getArg! side) outerPrec
           return s!"{← go args[2]! 90}_\{{if c == ``Prod.fst then 1 else 2}}"
         let isCtor := (env.find? c |>.map (fun ci => ci matches .ctorInfo _) |>.getD false)
         if args.size >= 2 && isCtor then
@@ -983,7 +989,23 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
       return wrapPrec s!"{fnStr}({String.intercalate ", " argStrs.toList})" 85 outerPrec
     | .sort u => return if u.isZero then "\\mathrm{Prop}" else "\\mathrm{Type}"
     | .lam n ty body _ =>
+      -- A relation is the set of the pairs in it.
+      let relation? ← lambdaTelescope e fun xs claim => do
+        if !(← isProp claim) then return none
+        let names := ", ".intercalate (← xs.mapM (go · 0)).toList
+        let claim ← go claim 0
+        return some (if xs.size == 1 then s!"\\\{{names} \\mid {claim}\\}" else s!"\\\{({names}) \\mid {claim}\\}")
+      if let some relation := relation? then return relation
       withLocalDeclD n ty fun x => do
+        -- "f - g" for `fun x => f x - g x`.
+        let body := (body.instantiate1 x).consumeMData
+        let function? (e : Expr) : Option Expr := match e.consumeMData with
+          | .app f a => if a == x && !f.containsFVar x.fvarId! && f.getAppFn.isFVar then some f else none
+          | _ => none
+        if let some (op, prec) := body.getAppFn.constName?.bind (operatorOf[toString ·]?) then
+          if let #[a, b] ← (try explicitArgsOf body.getAppFn body.getAppArgs catch _ => pure #[]) then
+            if let (some f, some g) := (function? a, function? b) then
+              return wrapPrec s!"{← go f prec} {op} {← go g (prec + 1)}" prec outerPrec
         return wrapPrec s!"{escapeLatexIdent (toString n.eraseMacroScopes)} \\mapsto {← go (body.instantiate1 x) 0}" 5 outerPrec
     | _ => notationToLatex (← PrettyPrinter.delab e)
   go e outerPrec

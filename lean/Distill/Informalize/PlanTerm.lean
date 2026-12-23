@@ -68,6 +68,12 @@ partial def planCompoundClose (env : Environment) (declName : Name)
       else if isOpaqueProof env proof && !isReflProof proof then
         children := children.push <| mkLeanStep children.size (.opaque true (← Formula.of claim)) span
           (.term (← Formula.of proof)) (origin := .generated)
+    -- What a step inside says of every n does not have to be said twice.
+    let isInside (f : Formula) := children.any fun c => c.concludes?.any (· == f.expr)
+    let chain := match chain with
+      | .calculate start links => .calculate start <| links.map fun l =>
+        if isInside l.claim then { l with facts := l.facts.filter (!·.isLong) } else l
+      | m => m
     let step := mkLeanStep idx (.move chain) span (.exact (← Formula.of valClean)) children
       (origin := origin) (admittedDeps := admittedDeps) (concludes? := some goalType)
     return some { step with trace := traces }

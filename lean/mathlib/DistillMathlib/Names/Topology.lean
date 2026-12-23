@@ -65,7 +65,7 @@ attribute [distill_name Heine-Cantor theorem on a compact set]
 -- Mathlib has the two halves of this theorem separately.
 attribute [distill_name extreme value theorem] IsCompact.exists_isMaxOn
 attribute [distill_name extreme value theorem for minima] IsCompact.exists_isMinOn
-attribute [distill_name intermediate value theorem] intermediate_value_Icc
+attribute [distill_name intermediate value theorem] intermediate_value_Icc intermediate_value_Icc' intermediate_value_uIcc
 attribute [distill_name Bolzano-Weierstrass theorem] tendsto_subseq_of_bounded
 attribute [distill_name Banach fixed point theorem, distill_name contraction mapping theorem]
   ContractingWith.exists_fixedPoint

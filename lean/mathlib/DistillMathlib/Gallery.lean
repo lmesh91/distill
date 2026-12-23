@@ -3,8 +3,8 @@ import DistillMathlib
 /-!
 # A gallery of ordinary proofs
 
-Thirty proofs from the first years of a mathematics degree, written as people write Lean. They are
-here to be read in English: `python3 gallery.py` writes what Distill says to `docs/mathlib/gallery.md`.
+Proofs from the first years of a mathematics degree, written as people write Lean. They are
+here and in `Gallery/` to be read in English: `python3 gallery.py` writes what Distill says to `docs/mathlib/gallery.md`.
 -/
 
 namespace Gallery

@@ -11,6 +11,7 @@ mathematician says what they say, or does not mention them at all:
 
 The first is said as "…, as the intersection of two closed sets is closed." Formulas in it are LaTeX
 between dollar signs. The second kind is never cited, though the facts that it is used with are.
+A class such as `DecidableEq`, which only Lean needs, can be obvious, too.
 -/
 
 namespace Distill.Core

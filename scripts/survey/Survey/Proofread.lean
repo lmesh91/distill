@@ -40,10 +40,13 @@ def Seen.show : Seen → String
   | .words s => s
   | .formula s _ => s!"${s}$"
 
+/-- Operators that books write like this, and that LaTeX has no command for. -/
+private def operators : List String := ["im", "lcm", "lpf", "span", "tr", "rank"]
+
 /-- The names in `\mathrm{…}`, which are neither symbols nor letters. -/
 private def namesIn (latex : String) : List String :=
-  ["\\mathrm{", "\\operatorname{"].flatMap fun open_ =>
-    (latex.splitOn open_).drop 1 |>.map fun rest => (rest.splitOn "}").headD ""
+  let inside (open_ : String) := (latex.splitOn open_).drop 1 |>.map fun rest => (rest.splitOn "}").headD ""
+  inside "\\mathrm{" ++ (inside "\\operatorname{").filter (!operators.contains ·)
 
 private def has (s part : String) : Bool := (s.splitOn part).length > 1
 

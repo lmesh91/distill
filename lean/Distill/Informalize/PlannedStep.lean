@@ -58,6 +58,11 @@ structure PlannedStep where
   isTrivialConclude : Bool := false
   isAdmitted : Bool := false
 
+/-- What the goal `g` asks for. -/
+def goalFormula? (mctx : MetavarContext) (g : MVarId) : Option Formula :=
+  (mctx.findDecl? g).map fun md =>
+    { expr := (instantiateMVarsCore mctx md.type).1, lctx := md.lctx, mctx }
+
 def hasSorryExpr (e : Expr) : Bool :=
   e.hasSorry || e.getUsedConstants.contains ``sorryAx
 

@@ -23,6 +23,8 @@ inductive FactOrigin where
   | choice (objects : Array Expr)
   /-- It was supposed at the start: "by assumption". -/
   | assumption
+  /-- The sentence before says it, as a claim or as something to suppose: "Therefore, …", "Then …". -/
+  | justSaid (isClaim : Bool)
   deriving Inhabited
 
 /-- A formula in a proof, with what is in scope there. -/
@@ -36,9 +38,12 @@ structure Formula where
   deriving Inhabited
 
 /-- `e` without the marks for arguments that Lean can fill in, which are not mathematics. -/
-private def withoutDefaults (e : Expr) : Expr :=
-  if (e.find? fun e => e.isAutoParam || e.isOptParam).isNone then e
-  else e.replace fun e => if e.isAutoParam || e.isOptParam then some e.appFn!.appArg! else none
+private partial def withoutDefaults (e : Expr) : Expr :=
+  let isHint (e : Expr) := e.isAppOfArity ``binderNameHint 6
+  if (e.find? fun e => e.isAutoParam || e.isOptParam || isHint e).isNone then e
+  else e.replace fun e =>
+    if e.isAutoParam || e.isOptParam then some (withoutDefaults e.appFn!.appArg!)
+    else if isHint e then some (withoutDefaults e.appArg!) else none
 
 /-- The formula `e`, where we are now. -/
 def Formula.of (e : Expr) (inWords : Bool := false) : MetaM Formula :=
@@ -64,7 +69,9 @@ def Formula.printing [Inhabited α] (f : Formula) (print : MetaM α) : MetaM α 
   -- come from another run that made up the same ones, so use names that nothing else uses.
   let names ← getNGen
   setNGen { namePrefix := `_distill_print }
-  try withinLimit default <| withMCtx f.mctx <| withLCtx f.lctx #[] print
+  -- Lean needs to know that `G` is a group to read `x * y`, which has `[Group G]` inside.
+  let instances := (collectFVars {} f.expr).fvarIds.toList.filterMap f.lctx.find?
+  try withinLimit default <| withMCtx f.mctx <| withLCtx f.lctx #[] <| withLocalInstances instances print
   finally setNGen names
 
 /-- The formula in words if it asks for them, and otherwise as mathematics. Empty if Lean cannot
@@ -79,6 +86,12 @@ def Formula.asClaim (f : Formula) : MetaM Phrase := { f with inWords := true }.p
 
 /-- The noun for the kind of object that this is: "natural number". -/
 def Formula.kind? (f : Formula) : MetaM (Option SaidConcept) := f.printing do objectNoun? (← inferType f.expr)
+
+/-- The variable that a comparison such as `4 ≤ n` bounds. -/
+def Formula.comparedVariable? (f : Formula) : MetaM (Option Phrase) := f.printing do
+  let e := f.expr.consumeMData
+  if !e.isAppOfArity ``LE.le 4 && !e.isAppOfArity ``LT.lt 4 then return none
+  if e.appArg!.isFVar then return some (← formulaPhrase e.appArg!) else return none
 
 /-- How the formula reads as Distill source. Empty if Lean cannot print it. -/
 def Formula.print (f : Formula) : MetaM String := return (← f.phrase).source
@@ -110,17 +123,21 @@ where
       leanSignature? := some formula }
     return { said with text := #[.atom info said.text], sourceText? := said.sourceText?.map (#[.atom info ·]) }
 
+/-- "Therefore," or "Then", if the sentence before says all of these facts. -/
+def followsWord? (facts : Array Formula) : Option String := do
+  let #[fact] := facts | none
+  let some (.justSaid isClaim) := fact.origin? | none
+  return if isClaim then "Therefore," else "Then"
+
 /-- "the choice of N" or "assumption", which can be hovered to see the fact. Empty without an origin. -/
 def Formula.sayOrigin (f : Formula) : MetaM Phrase := do
   match f.origin? with
   | none => return ""
+  | some (.justSaid _) => return ""
   | some .assumption => Formula.asFact.withHover f "assumption"
   | some (.choice objects) =>
     let objects ← objects.toList.mapM fun x => { f with expr := x, inWords := false }.phrase
     Formula.asFact.withHover f ("the choice of " ++ listPhrases objects)
-
-/-- Whether there are words for a part of this, and not only a formula. -/
-def Phrase.hasWords (p : Phrase) : Bool := p.text.size > 1
 
 /-- Several formulas in words, without repeating any. -/
 def formulaPhrases (fs : Array Formula) (phrase : Formula → MetaM Phrase := Formula.phrase) :
@@ -140,6 +157,14 @@ def Formula.isLong (f : Formula) : Bool := !f.isListed
 def Formula.isFalse (f : Formula) : MetaM Bool :=
   return (← instantiateMVars f.expr).consumeMData.isConstOf ``False
 
+/-- `said` are the words for `facts`. Those that share the adjective or the subject are joined. -/
+private def joinFacts (facts : Array Formula) (said : List Phrase) : MetaM (List Phrase) := do
+  -- One that was left out reads the same as another.
+  if facts.size < 2 || facts.size != said.length then return said
+  let env ← getEnv
+  if (facts.filter (hasAdjective env ·.expr)).size < 2 then return said
+  return joinSaid (said.zip (← facts.toList.mapM fun f => f.printing (saidOfOne? f.expr)))
+
 /-- The facts in "Since …". One that needs words, such as "for every x, if P then Q", goes on as far as
 it can, so such facts come last. `before` are statements of theorems, in words. -/
 def sayFacts (fs : Array Formula) (before : List Phrase := []) : MetaM Phrase := do
@@ -148,18 +173,24 @@ def sayFacts (fs : Array Formula) (before : List Phrase := []) : MetaM Phrase :=
   let said ← formulaPhrases short Formula.asFact
   let rest := before ++ said
   -- "f and g are injective"
-  if before.isEmpty && long.isEmpty then
-    if let some together := sayTogether? (← short.toList.mapM fun f => f.printing (saidOfOne? f.expr)) then
-      return (listPhrases said).shownAs together
+  let together ← joinFacts short said
+  let rest := if together.length < said.length then [(listPhrases rest).shownAs (listPhrases (before ++ together))] else rest
   let long ← formulaPhrases long (Formula.asFact · (allInWords := true) (isAlone := false))
   let first := if rest.isEmpty then [] else [listPhrases rest]
   match first ++ long with
   | [] => return ""
   | p :: ps => return ps.foldl (init := p) fun out p => out ++ ", and " ++ p
 
-/-- What a sentence claims. One claim is said in words, and a list is easier to read as formulas. -/
-def sayClaims (fs : Array Formula) : MetaM Phrase :=
-  if fs.size == 1 then fs[0]!.asClaim else listFormulas fs
+/-- What a sentence claims. One claim is said in words, and a list is easier to read as formulas. What
+goes on as far as it can is said at the end: "δ > 0 and for every x, …". -/
+def sayClaims (fs : Array Formula) : MetaM Phrase := do
+  if fs.size == 1 then return ← fs[0]!.asClaim
+  let (long, short) := fs.partition (·.isLong)
+  let shown ← joinFacts short (← formulaPhrases short Formula.asClaim)
+  let first := if short.isEmpty then [] else [listPhrases shown]
+  let said ← listFormulas fs
+  let p :: ps := first ++ (← formulaPhrases long Formula.asClaim) | return said
+  return said.shownAs (ps.foldl (init := p) fun out p => out ++ (if short.size > 1 || long.size > 1 then ", and " else " and ") ++ p)
 
 /-! ## Sentences that the author wrote -/
 

@@ -77,6 +77,13 @@ private def innerNames (e : Expr) : List Name := Id.run do
     | _ => pure ()
   return names.toList.flatMap fun x => [x, x.appendAfter "'"]
 
+/-- Do `act` where the variables of `e` have names that can be shown. Renaming looks at every
+hypothesis, so this is only done for a formula that needs it. -/
+private def withNamesFor (e : Expr) (act : MetaM α) : MetaM α := do
+  let lctx ← getLCtx
+  let rename := (collectFVars {} e).fvarIds.any fun id => (lctx.find? id).any (needsName lctx)
+  if rename then withReader ({ · with lctx := ← withReadableNames lctx }) act else act
+
 /-- What decides how `e` is shown when `mode` is done with it, or `none` if too much does. Two formulas
 that differ only in the identity of their variables, such as `x ∈ A` before and after `A` is introduced
 again, have the same key. -/
@@ -242,7 +249,8 @@ def formulaPhrase (e : Expr) (source? : Option String := none) : MetaM Phrase :=
   let source ← source?.getDM (ppExprClean e)
   if source.isEmpty then return {}
   -- Lean cannot say how some things are written. Then the source is what there is.
-  let latex? ← try some <$> exprToLatex (← Core.betaReduce (← instantiateMVars e)) catch _ => pure none
+  let e ← Core.betaReduce (← instantiateMVars e)
+  let latex? ← try some <$> withNamesFor e (exprToLatex e) catch _ => pure none
   return { text := #[.math source latex?], source }
 
 /-- Fill the slots of a sentence: `say "Since {facts}, {claim}." [("facts", …), ("claim", …)]`. -/
@@ -271,7 +279,10 @@ def Phrase.shownAs (p shown : Phrase) : Phrase := { p with text := shown.text, s
 def joinSentences (ps : List Phrase) (between : String := " ") : Phrase :=
   match ps with
   | [] => {}
-  | first :: more => more.foldl (init := first) fun (out p : Phrase) => out ++ between ++ p
+  | first :: more => more.foldl (init := first) fun (out p : Phrase) =>
+    -- A sentence can be there only for Lean.
+    let both := out ++ between ++ p
+    if p.text.isEmpty then both.shownAs out else if out.text.isEmpty then both.shownAs p else both
 
 /-- The phrase as the start of a sentence. -/
 def Phrase.capitalize (p : Phrase) : Phrase :=

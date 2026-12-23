@@ -2,7 +2,7 @@ diff --git a/.github/workflows/ci.yaml b/.github/workflows/ci.yaml
 index 87cd4cb..133be4a 100644
 --- a/.github/workflows/ci.yaml
 +++ b/.github/workflows/ci.yaml
-@@ -95,3 +95,29 @@ jobs:
+@@ -95,3 +95,31 @@ jobs:
        - name: Check that no less of mathematics is covered
          working-directory: lean
          run: lake exe survey --check
@@ -31,4 +31,6 @@ index 87cd4cb..133be4a 100644
 +        working-directory: lean/mathlib
 +        run: |
 +          (cd .. && lake build survey)
-+          lake env ../.lake/build/bin/survey proofread DistillMathlib/Gallery.lean --check
++          for file in DistillMathlib/Gallery.lean DistillMathlib/Gallery/*.lean; do
++            lake env ../.lake/build/bin/survey proofread "$file" --check || exit 1
++          done

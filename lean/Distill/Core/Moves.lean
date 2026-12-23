@@ -47,6 +47,8 @@ inductive Parts where
   | inclusions
   | directions
   | parts
+  /-- The parts that are left after some have been shown. -/
+  | others
   /-- The goals of an extensionality lemma, which is the reason. -/
   | extensional
   deriving Inhabited, BEq
@@ -250,7 +252,7 @@ private partial def Reason.say (r : Reason) : MetaM SaidReason := do
     before := "By the definition of " ++ (← definitionPhrase d.declName d.phrase) ++ ", " }
 
 /-- Formulas next to each other as one. -/
-private def joinedLatex (text : RichText) : String :=
+def joinedLatex (text : RichText) : String :=
   String.join <| text.toList.map fun
     | .math s latex? => latex?.getD s
     | part => part.plain
@@ -293,7 +295,7 @@ private def Move.reasons : Move φ ρ → Array ρ
 /-- The same move, without the facts that have an origin among what it rests on: the reason has them. -/
 private def Move.byOrigin (move : Move Formula Reason) : Move Formula Reason :=
   let split (facts : Array Formula) (r : Reason) : Array Formula × Reason :=
-    let (known, facts) := facts.partition (·.origin?.isSome)
+    let (known, facts) := facts.partition fun f => f.origin? matches some (.choice _) | some .assumption
     (facts, { r with known })
   match move with
   | .claim claims facts r manner closes => let (facts, r) := split facts r; .claim claims facts r manner closes
@@ -339,18 +341,20 @@ where go : Move Formula Reason → MetaM Phrase
     let kind? := match kinds with
       | some kind :: _ => if kinds.all fun k => k.any fun k : SaidConcept => k.one.source == kind.one.source then some kind else none
       | _ => none
-    let ofKind (objects : List Phrase) : Phrase := match kind? with
+    let ofKind (objects : List Phrase) (kind? := kind?) : Phrase := match kind? with
       | none => listPhrases objects
       | some kind => listPhrases objects ++ " be " ++ (if objects.length == 1 then withArticle kind.one else kind.many)
-    let say_ (items : Array (Intro Formula)) : MetaM (List (Bool × Phrase)) := items.toList.mapM fun
-      | .object x none => return (true, ← x.phrase)
+    let say_ (items : Array (Intro Formula)) : MetaM (List (Bool × Phrase × Option SaidConcept)) := items.toList.mapM fun
+      | .object x none => return (true, ← x.phrase, ← x.kind?)
       | .object x (some type) =>
-        return (true, Core.say "{x} : {type}" [("x", ← x.phrase), ("type", ← type.phrase)])
-      | .member f => return (true, ← f.phrase)
-      | .fact f => return (false, ← f.asClaim)
-      | .described _ f => return (true, ← f.phrase)
-    let sayOne := fun (isObject, p) =>
-      if isObject then Core.say "Let {it}." [("it", ofKind [p])] else Core.say "Suppose that {it}." [("it", p)]
+        return (true, Core.say "{x} : {type}" [("x", ← x.phrase), ("type", ← type.phrase)], none)
+      | .member f => do
+        let said ← f.phrase
+        return (true, (← f.printing (asNoun? f.expr)).elim said said.shownAs, none)
+      | .fact f => return (false, ← f.asClaim, none)
+      | .described _ f => return (true, ← f.phrase, none)
+    let sayOne := fun (isObject, p, kind?) =>
+      if isObject then Core.say "Let {it}." [("it", ofKind [p] kind?)] else Core.say "Suppose that {it}." [("it", p)]
     -- Distill source has a sentence for each, and the reader sees them joined.
     let source := joinSentences ((← say_ items).map sayOne) "\n"
     -- "Let ε > 0", as the goal has just said what `ε` is.
@@ -360,13 +364,13 @@ where go : Move Formula Reason → MetaM Phrase
     let introduced ← say_ items
     let sentences := introduced.map sayOne
     let (objects, facts) := (introduced.filter (·.1), introduced.filter (!·.1))
-    let slots := [("objects", ofKind (objects.map (·.2))), ("facts", listPhrases (facts.map (·.2)))]
+    let slots := [("objects", ofKind (objects.map (·.2.1))), ("facts", listPhrases (facts.map (·.2.1)))]
     let inOrder := (introduced.dropWhile (·.1)).all (!·.1)
     let hasMember := items.any fun | .member _ => true | _ => false
     let shown :=
       if items.isEmpty then Core.say "Introduce the goal variables."
       else if !inOrder || (hasMember && items.size > 1) ||
-          (facts.length > 1 && facts.any (·.2.hasWords)) then
+          (facts.length > 1 && facts.any (·.2.1.hasWords)) then
         joinSentences sentences
       else if facts.isEmpty then
         Core.say (if hasMember || kind?.isSome then "Let {objects}." else "Let {objects} be arbitrary.") slots
@@ -380,6 +384,8 @@ where go : Move Formula Reason → MetaM Phrase
       facts.all (claims[0]!.conjuncts.contains ·.expr) && claims[0]!.conjuncts.all fun p => facts.any (·.expr == p) then #[] else facts
     if let #[said] := claims then if ← said.isFalse then
       let slots := [("facts", ← sayFacts facts), ("by", r.after)]
+      if (followsWord? facts).isSome then
+        return (Core.say "Since {facts}, we have a contradiction{by}." slots).shownAs (Core.say "This is a contradiction{by}." slots)
       return Core.say (if facts.isEmpty then "This is a contradiction{by}."
         else "Since {facts}, we have a contradiction{by}.") slots
     let factsFirst := facts.isEmpty || r.statements.isEmpty
@@ -395,19 +401,26 @@ where go : Move Formula Reason → MetaM Phrase
         return Core.say "In particular, {claims}." [("claims", ← listFormulas claims (Formula.asFact · (allInWords := claims.size == 1)))]
       -- "Therefore" follows on from something. A reason comes first instead.
       if facts.isEmpty && !reason.isNone then return r.before ++ slots[0]!.2 ++ "."
+      if let some word := followsWord? facts then if factsFirst then
+        return (Core.say "Since {facts}, {claims}{by}." slots).shownAs (Core.say (word ++ " {claims}{by}.") slots)
       if r.isLeanName then return Core.say "By {names}, since {facts}, {claims}." slots
       return Core.say (if facts.isEmpty then "Therefore, {claims}{by}."
         else "Since {facts}, {claims}{by}.") slots
     let similarly := manner == .similarly
-    -- Two ways to write the same, such as `¬ 0 ≤ x` and `x < 0`.
-    let isSaid := facts.size == 1 && r.after.source.isEmpty &&
-      slots[1]!.2.text.toList.map (·.plain) == slots[0]!.2.text.toList.map (·.plain)
+    -- "Because P and Q, we have that P" tells the reader nothing.
+    if !closes && facts.size == 1 && reason.isNone && claims.all (fun c => facts[0]!.conjuncts.contains c.expr) then return {}
+    -- Two ways to write the same, such as `¬ 0 ≤ x` and `x < 0`, or the same with a cast.
+    let about (f : Formula) := (collectFVars {} f.expr).fvarIds.qsort (·.name.quickLt ·.name)
+    let mayBeSame (f : Formula) := claims.size == 1 && about f == about claims[0]!
+    if ← (facts.filter mayBeSame).anyM fun f => return joinedLatex (← f.asClaim).text == joinedLatex slots[0]!.2.text then return {}
     let said := Core.say (match facts.isEmpty, similarly with
       | true, true => "Similarly, we have that {claims}{by}."
       | true, false => "We have that {claims}{by}."
       | false, true => "Similarly, because {facts}, we have that {claims}{by}."
       | false, false => "Because {facts}, we have that {claims}{by}.") slots
-    return if isSaid then said.shownAs (Core.say "We have that {claims}." slots) else said
+    if let (some word, true, false) := (followsWord? facts, factsFirst, similarly) then
+      return said.shownAs (Core.say (word ++ " {claims}{by}.") slots)
+    return said
   | .apply objects result reason => do
     return Core.say "Applying this claim to {objects} gives {claim}{by}."
       [("objects", ← listFormulas objects), ("claim", ← result.asClaim), ("by", (← reason.say).after)]
@@ -441,6 +454,7 @@ where go : Move Formula Reason → MetaM Phrase
       | .extensional =>
         if two then ("We prove both parts.", "{by}we show both parts: {parts}.")
         else ("We apply extensionality.", "{by}we apply extensionality.")
+      | .others => (if two then "We prove both parts." else "We prove all parts.", "{by}we show the other parts.")
       | .parts =>
         let done := if two then "We prove both parts." else "We prove all parts."
         (if reason.isNone then done else "{by}" ++ done.decapitalize,
@@ -454,7 +468,9 @@ where go : Move Formula Reason → MetaM Phrase
     let some about := about | return Core.say "We consider {cases}." [("cases", count)]
     let slots := [("about", ← about.asClaim), ("cases", (count : Phrase))]
     let isFact ← withMCtx about.mctx <| withLCtx about.lctx {} <| isProp about.expr
-    if isFact then return Core.say "Since {about}, we consider {cases}." slots
+    if isFact then
+      let said := Core.say "Since {about}, we consider {cases}." slots
+      return if (followsWord? #[about]).isSome then said.shownAs (Core.say "We consider {cases}." slots) else said
     return Core.say "We consider {cases} for {about}." slots
   | .case facts objects => do
     let objects := listPhrases <| objects.toList.map fun x =>
@@ -486,9 +502,17 @@ where go : Move Formula Reason → MetaM Phrase
       let article := if "aefhilmnorsxAEFHILMNORSX".contains (name.front) then "an" else "a"
       return said.shownAs (Core.say s!"Fix such {article} \{objects}." slots)
     if sources.isEmpty && r.before.source.isEmpty then
+      if let (#[x], #[fact]) := (objects, facts) then
+        if let some (_, a, value) := fact.expr.consumeMData.eq? then if a == x.expr then
+          let said := Core.say "Let {objects} be such that {facts}." slots
+          if !value.consumeMData.isLambda then return said.shownAs (Core.say "Let {facts}." slots)
+          let slots := [("x", ← x.phrase), ("value", ← fact.printing (sayAbout value))]
+          return said.shownAs (Core.say "Let {x} be {value}." slots)
       return Core.say (if isMember then s!"Choose \{objects}{such}." else s!"Let \{objects} be{such}.") slots
     let since := if sources.isEmpty then "" else "Since {sources}, "
     let sentence := Core.say s!"\{by}{since}we can choose \{objects}{such}." slots
+    if r.before.source.isEmpty then if let some word := followsWord? sources then
+      return sentence.shownAs (Core.say s!"{word} we can choose \{objects}{such}." slots)
     return if r.before.source.isEmpty then sentence else
       Core.say (s!"\{by}{since.decapitalize}we can choose \{objects}{such}.") slots
   | .define objects values => return Core.say "Let {given}." [("given", listPhrases (← givenValues objects values))]
@@ -510,7 +534,10 @@ where go : Move Formula Reason → MetaM Phrase
     return Core.say "We prove the contrapositive: {goal}." [("goal", ← goal.asClaim)]
   | .induct none => return "We proceed by induction."
   | .induct (some object) => do
-    return Core.say "We proceed by induction on {object}." [("object", ← object.phrase)]
+    let said (object : Phrase) := Core.say "We proceed by induction on {object}." [("object", object)]
+    -- An induction on `4 ≤ n` is one on `n`.
+    let some x ← object.comparedVariable? | return said (← object.phrase)
+    return (said (← object.phrase)).shownAs (said x)
   | .inductionCase isStep closes => return match isStep, closes with
     | false, false => "Base case:"
     | true, false => "Inductive step:"

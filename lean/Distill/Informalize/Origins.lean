@@ -25,7 +25,18 @@ private partial def countObjects (e : Expr) : Nat :=
   | .app f a => (if f.isAppOfArity ``Exists 1 then 1 else countObjects f) + countObjects a
   | _ => 0
 
-private def mark (known : Known) (f : Formula) : Formula :=
+/-- The only fact that the sentence before says, and whether it claims it. -/
+private def justSaid? : PlannedAction → Option (Formula × Bool)
+  | .move (.claim #[claim] _ _ _ false) | .move (.prove claim _) => some (claim, true)
+  | .move (.suppose fact) => some (fact, false)
+  | .move (.introduce items) => match items.back? with
+    | some (.fact f) | some (.member f) => some (f, false)
+    | _ => none
+  | _ => none
+
+private def mark (known : Known) (last? : Option (Formula × Bool)) (f : Formula) : Formula :=
+  if let some isClaim := last?.bind fun (last, isClaim) => if last.same f then some isClaim else none then
+    { f with origin? := some (.justSaid isClaim) } else
   let origin? := (known.find? (·.1 == f.expr)).bind (·.2)
   -- A shorter statement is easier to read again than to look for.
   let isWorthIt : Bool := match origin? with
@@ -49,14 +60,17 @@ private def learn (known : Known) : PlannedAction → Known
 partial def withOrigins (known : Known) (steps : Array PlannedStep) : Array PlannedStep := Id.run do
   let mut known := known
   let mut out := #[]
+  let mut last? := none
   for step in steps do
-    let f := mark known
+    let f := mark known last?
     let action := match step.action with
       | .move (.claim claims facts r manner closes) => .move (.claim claims (facts.map f) r manner closes)
       | .move (.reduce goal r facts) => .move (.reduce goal r (facts.map f))
       | .move (.obtain objects facts sources r) => .move (.obtain objects facts (sources.map f) r)
+      | .move (.cases about? count) => .move (.cases (about?.map f) count)
       | a => a
     known := learn known action
+    last? := justSaid? action
     out := out.push { step with action, children := withOrigins known step.children }
   return out
 
