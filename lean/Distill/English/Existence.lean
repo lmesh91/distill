@@ -328,8 +328,10 @@ private def sameCase : AskingElab := fun ref move _ steps => do
   let hasFact (g : MVarId) : TacticM Bool := g.withContext do
     return (← (← getLCtx).findDeclRevM? fun d => do
       return if !d.isImplementationDetail && (← withReducible (isDefEq d.type P)) then some d else none).isSome
+  -- A fact that follows in another case does not make that the case where `P` holds.
   let goals ← getGoals
-  let some g ← goals.findM? hasFact | throwErrorAt ref "there is no case left where {← withMainContext (ppExprOneLine P)}"
+  let branches := (← getGoalTracking).caseBranchGoals
+  let some g ← (goals.filter branches.contains).findM? hasFact | throwErrorAt ref "there is no case left where {← withMainContext (ppExprOneLine P)}"
   goToGoal (goals.idxOf g)
   let needed : Obligation := { claim := ← g.withContext (do instantiateMVars (← g.getType)) }
   needed.closeGoal ref steps

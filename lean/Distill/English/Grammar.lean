@@ -869,7 +869,7 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
     -- "the statement is true" is what is to be shown.
     if let some it ← oneOf? p (["statement", "claim", "result", "formula"].map (["the", ·])) then
       if let some holds ← oneOf? it.stop [["holds"], ["is", "true"], ["is", "clear"], ["is", "trivial"], ["is", "immediate"]] then
-        found := found.push { holds with stx := mkNode dpTerm #[mkNode `Distill.English.goalWordTerm #[mkIdent theGoal], noWords] }
+        found := found.push { holds with stx := mkNode dpTerm #[mkNode `Distill.English.goalWordTerm #[mkIdentFrom it.stx theGoal], noWords] }
   | "either" | "both" =>
     if first.decapitalize == "both" then
       if let some both ← words? p ["both"] then
@@ -1010,9 +1010,10 @@ where
   ofSides (p : String.Pos.Raw) : ReadM (Array Reading) := do
     let equation (words left right : Syntax) : Syntax :=
       mkNode dpTerm #[mkNode ``«term_=_» #[left, mkAtomFrom words "=", right], noWords]
-    let word (x : Name) : Syntax := mkNode `Distill.English.goalWordTerm #[mkIdent x]
-    let (left, right) := (word leftSide, word rightSide)
+    -- The words are at the start of a sentence, so they say where it is.
+    let word (words : Syntax) (x : Name) : Syntax := mkNode `Distill.English.goalWordTerm #[mkIdentFrom words x]
     if let some both ← oneOf? p [["both", "sides"], ["the", "two", "sides"], ["the", "two", "sets"]] then
+      let (left, right) := (word both.stx leftSide, word both.stx rightSide)
       let mut found := #[]
       if let some equal ← oneOf? both.stop [["are", "equal"], ["agree"], ["are", "the", "same"]] then
         found := found.push { equal with stx := equation both.stx left right }
@@ -1028,11 +1029,11 @@ where
       let its := (← words? its.stop ["case"]).getD its
       if let some false_ ← oneOf? its.stop [["is", "false"], ["is", "impossible"], ["cannot", "hold"], ["is", "not", "possible"],
           ["does", "not", "hold"], ["cannot", "be", "true"]] then
-        found := found.push { false_ with stx := mkNode dpNot #[false_.stx, mkNode dpTerm #[word which, noWords]] }
-    for (word, side) in [("left", left), ("right", right)] do
-      let some its ← oneOf? p [["the", word, "side"], ["the", s!"{word}-hand", "side"]] | continue
+        found := found.push { false_ with stx := mkNode dpNot #[false_.stx, mkNode dpTerm #[word its.stx which, noWords]] }
+    for (which, side) in [("left", leftSide), ("right", rightSide)] do
+      let some its ← oneOf? p [["the", which, "side"], ["the", s!"{which}-hand", "side"]] | continue
       let some is ← oneOf? its.stop [["is", "equal", "to"], ["equals"], ["is"]] | continue
-      for f in ← formulas is.stop do found := found.push { f with stx := equation its.stx side f.stx }
+      for f in ← formulas is.stop do found := found.push { f with stx := equation its.stx (word its.stx side) f.stx }
     return found
   isMembership (stx : Syntax) : Bool :=
     isRelation stx && (stx.find? fun s => s matches .atom _ "∈").isSome

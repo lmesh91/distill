@@ -652,14 +652,17 @@ private def reachedEndOfSlice (input : String) (pos endPos : String.Pos.Raw) : B
   skipWsAndComments input pos endPos ≥ endPos
 
 /-- Try parsing a framed slice `[unitStart, unitEnd]` as Lean tactics via `tacticSeq1Indented`
-(with ZERO Distill parsers in `tactic`). Returns `some #[tac1, ...]` on complete, error-free match. -/
+(with ZERO Distill parsers in `tactic`). Returns `some #[tac1, ...]` on complete, error-free match, and
+where it ends. With `upToType` the tactics end before a type, as in `(by omega : 1 < 2)`. -/
 private def tryParseLeanTactics (c : ParserContext) (s : ParserState)
-    (unitStart unitEnd : String.Pos.Raw) : Option (Array Syntax) :=
+    (unitStart unitEnd : String.Pos.Raw) (upToType : Bool := false) : Option (Array Syntax × String.Pos.Raw) :=
   if h : unitEnd ≤ c.endPos then
     let cB := c.setEndPos unitEnd (Nat.le_trans h c.endPos_valid)
     let s0 := { s with pos := unitStart, stxStack := SyntaxStack.empty, errorMsg := none }
     let s1 := Lean.Parser.Tactic.tacticSeq1Indented.fn cB s0
-    if !s1.hasError && reachedEndOfSlice c.inputString s1.pos unitEnd && s1.stxStack.size == 1 then
+    let isDone := if upToType then String.Pos.Raw.get c.inputString s1.pos == ':' else
+      reachedEndOfSlice c.inputString s1.pos unitEnd
+    if !s1.hasError && isDone && s1.stxStack.size == 1 then
       let seqNode := s1.stxStack.back
       -- `tacticSeq1Indented` has shape `(tacticSeq1Indented #[null #[t1, sep, t2, ...]])`
       if seqNode.getNumArgs == 1 then
@@ -669,7 +672,7 @@ private def tryParseLeanTactics (c : ParserContext) (s : ParserState)
           for i in [:rawArgs.size] do
             if i % 2 == 0 then acc := acc.push rawArgs[i]!
           return acc
-        if tacs.isEmpty then none else some tacs
+        if tacs.isEmpty then none else some (tacs, s1.pos)
       else none
     else none
   else none
@@ -792,7 +795,7 @@ private partial def frameProofUnits (c : ParserContext) (s : ParserState)
     -- 2. `·` bullet block: try Lean first; if mixed/English, wrap framed body in `Lean.cdot`
     if ch == '·' then
       match tryParseLeanTactics c s cur unitEnd with
-      | some leanTacs =>
+      | some (leanTacs, _) =>
         tacs := tacs ++ leanTacs
       | none =>
         let afterDot := String.Pos.Raw.next input cur
@@ -814,12 +817,17 @@ private partial def frameProofUnits (c : ParserContext) (s : ParserState)
       continue
     -- 3. Try Lean's pure `tacticSeq1Indented` on the bounded slice `[cur, unitEnd]`
     match tryParseLeanTactics c s cur unitEnd with
-    | some leanTacs =>
+    | some (leanTacs, _) =>
       tacs := tacs ++ leanTacs
       cur := nextCur
       if hitInlineStop then break
       continue
     | none => pure ()
+    if hitInlineStop then
+      if let some (leanTacs, stop) := tryParseLeanTactics c s cur unitEnd (upToType := true) then
+        tacs := tacs ++ leanTacs
+        cur := stop
+        break
     -- 4. Try Distill's English sentence parser on the bounded slice `[cur, unitEnd]`
     let sentences? := tryParseEnglishSentences c s cur unitEnd
     -- A line that ends with ":" opens a section with the steps that are indented under it.
@@ -874,6 +882,13 @@ private partial def frameProofUnits (c : ParserContext) (s : ParserState)
     if hitInlineStop then break
   return (tacs, cur)
 
+/-- `stx` with the space from its end to `next`, where the rest begins. Each unit is parsed on its own and ends without
+it, but Lean looks at that space to see whether what comes after `by …` is on a new line, as in a `calc`. -/
+private def withSpaceUpTo (input : String) (stx : Syntax) (next : String.Pos.Raw) : Syntax :=
+  match stx.getTailInfo with
+  | .original leading start _ stop => stx.setTailInfo (.original leading start (Substring.Raw.mk input stop next) stop)
+  | _ => stx
+
 /-- Top-level proof-block parser: delegates `{ ... }` to Lean's `tacticSeqBracketed`,
 otherwise frames each proof line/block before dispatching to Lean or Distill English. After the
 English keyword `proof`, an empty block parses as an unfinished proof anchored on that keyword. -/
@@ -913,7 +928,7 @@ def distillProofBlockFn : ParserFn := fun c s =>
               | some p1, some p2 => SourceInfo.synthetic p1 p2 (canonical := false)
               | _, _ => .none
             tacs.push (Syntax.node info ``dtEndOfProofCheck #[])
-          else tacs
+          else tacs.modify (tacs.size - 1) (withSpaceUpTo c.inputString · finalPos)
         let sEnd := sWs.setPos finalPos
         sEnd.pushSyntax (mkTacticSeqNode tacsFinal)
 

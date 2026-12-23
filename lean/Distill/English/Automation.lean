@@ -335,7 +335,8 @@ structure ResolvedFact where
 /-- What the words after "by" refer to. -/
 inductive ResolvedReason where
   | none
-  | definition (stx : Syntax) (declName : Name)
+  /-- "By injectivity of f" is also about the fact `about?`, which says that `f` is injective. -/
+  | definition (stx : Syntax) (declName : Name) (about? : Option FVarId := .none)
   | theoremRef (stx : Syntax) (declName : Name)
   /-- A method such as arithmetic. Several can have the same name, and are tried in turn. -/
   | method (stx : Syntax) (phrase : String) (methods : Array Method)
@@ -471,17 +472,23 @@ where
     for adjective in adjectivesOf name do
       let decls := (conceptsSaid env (nextWord WordClass.adjective.key adjective)).filterMap (·.decl?)
       let decls := decls ++ (findByPhrase env adjective).map (·.declName)
-      let some decl := decls.find? known.contains | continue
+      let known? := decls.find? known.contains
+      let some decl := known? <|> (if of_.isEmpty then none else decls[0]?) | continue
+      let mut about? := none
       unless of_.isEmpty do
         let said := s!"{" of ".intercalate of_} is {adjective}"
         let .ok claim := Parser.runParserCategory env `distill_prop said | return none
+        let elaborated := withMainContext <| Term.withoutErrToSorry do
+          Tactic.elabTermEnsuringType (← distillPropToTerm claim) (mkSort Level.zero)
+        -- "By commutativity of addition" is not about something here that is commutative.
+        let some claim ← (if known?.isSome then some <$> elaborated else observing? elaborated) | continue
         let holds ← withMainContext do
-          let claim ← Term.withoutErrToSorry <| Tactic.elabTermEnsuringType (← distillPropToTerm claim) (mkSort Level.zero)
           (← getLCtx).findDeclRevM? fun d => do
             return if !d.isImplementationDetail && (← withReducible (isDefEq d.type claim)) then some d else none
-        if holds.isNone then throwErrorAt stx "nothing here says that {said}"
+        let some fact := holds | throwErrorAt stx "nothing here says that {said}"
+        about? := some fact.fvarId
       addConstInfo stx decl
-      return some (.definition stx decl)
+      return some (.definition stx decl about?)
     if !of_.isEmpty then return none
     let theorems := (nameRegistryExt.getState env).byPhrase.fold (init := #[]) fun found key entries =>
       if key.startsWith s!"{normalizePhrase name} of " then
@@ -597,7 +604,7 @@ def inferUsedReason? (reason : ResolvedReason) (exprs : Array Expr) (claimType p
   | .theoremRef _ dn =>
     if pfConsts.contains dn then
       if let some e := findByDecl? env dn then return some (e.phrase, false)
-  | .definition _ dn =>
+  | .definition _ dn _ =>
     if ← isDefUsedInProof dn pf claimType then
       if let some e := findByDecl? env dn then return some (e.phrase, true)
   | _ => pure ()
@@ -908,7 +915,7 @@ private partial def applyCitedReason (allFactExprs : Array Expr) (reason : Resol
       let (steps, defs) ← applyCitedReason allFactExprs part
       done := (done.1 ++ steps, done.2 ++ defs)
     return done
-  | .definition _ declName =>
+  | .definition _ declName _ =>
     let label := (findByDecl? env declName).map (·.phrase) |>.getD (toString declName)
     let unfoldNames := expandUnfoldNames env declName
     let mut didUnfold := false
@@ -1189,7 +1196,12 @@ def auditReason (claimType : Expr) (reason : ResolvedReason) (pf : Expr) :
       Elab.pushInfoLeaf (.ofCustomInfo { stx := rStx, value := Dynamic.mk CitationWarning.mk })
       let claimPp ← ppExpr claimType
       logWarningAt rStx m!"cited theorem '{← named declName}' was not used to justify '{claimPp}'"
-  | .definition rStx declName =>
+  | .definition rStx declName about? =>
+    if let some fact := about? then
+      if !(exprFVarIds pf).contains fact then
+        Elab.pushInfoLeaf (.ofCustomInfo { stx := rStx, value := Dynamic.mk CitationWarning.mk })
+        logWarningAt rStx m!"cited fact '{← fact.getType}' was not used to justify '{← ppExpr claimType}'"
+        continue
     if !(← isDefUsedInProof declName pf claimType) then
       Elab.pushInfoLeaf (.ofCustomInfo { stx := rStx, value := Dynamic.mk CitationWarning.mk })
       let claimPp ← ppExpr claimType
@@ -1207,12 +1219,17 @@ private def Justified.lean (just : Justified) (facts : Array (FVarId × Name × 
   let mut rename : List (Name × Name) := []
   let mut stated : Array String := #[]
   let mut avoid : Array Name := #[]
+  -- The script can have names of its own.
+  let isUsed (name : String) := just.script.any (hasName name) || just.method?.any fun m =>
+    (m.tactic.find? fun s => s.isIdent && s.getId == .mkSimple name).isSome
   for (name, fact) in facts.map (·.2) do
     let known? ← fact.pf.fvarId?.mapM (·.getUserName)
+    -- If the script takes both the fact and its copy apart, it needs both.
+    let known? := known?.filter (!isUsed ·.toString)
     if let some known := known? then rename := (name, known) :: rename
     else
       let mut i := 1
-      while (← getLCtx).usesUserName (.mkSimple s!"h{i}") || avoid.contains (.mkSimple s!"h{i}") do
+      while (← getLCtx).usesUserName (.mkSimple s!"h{i}") || avoid.contains (.mkSimple s!"h{i}") || isUsed s!"h{i}" do
         i := i + 1
       let new := Name.mkSimple s!"h{i}"
       avoid := avoid.push new
@@ -1223,6 +1240,9 @@ private def Justified.lean (just : Justified) (facts : Array (FVarId × Name × 
     line.replace (toString old) (toString new)
   let last ← just.method?.mapM (·.print rename)
   return .inr <| "; ".intercalate (stated ++ script ++ last.toArray).toList
+where
+  hasName (name line : String) : Bool :=
+    (line.split fun c => !isIdRest c).toStringList.contains name
 
 /-- What a detail gives as the reason for a proof, and whether it is "the definition of" that. -/
 private def Justified.reason? (just : Justified) (cited : ResolvedReason) (exprs : Array Expr)
@@ -1231,7 +1251,7 @@ private def Justified.reason? (just : Justified) (cited : ResolvedReason) (exprs
   let some run := just.method? | inferUsedReason? cited exprs claimType just.pf
   let some (_, phrase, _) := cited.method? | return some (run.method.name, false)
   let names := (cited.parts.filterMap fun
-    | .definition _ n => (findByDecl? env n).map (·.phrase, true)
+    | .definition _ n _ => (findByDecl? env n).map (·.phrase, true)
     | .theoremRef _ n => (findByDecl? env n).map (·.phrase, false)
     | _ => none).push (phrase, false)
   let words := names.mapIdx fun i (name, isDef) => if isDef && i > 0 then s!"the definition of {name}" else name

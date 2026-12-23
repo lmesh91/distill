@@ -50,8 +50,8 @@ private def elabSentWithRecovery (refStx body : Syntax) : TacticM Unit := withCu
     logStepErrorAt (partOf refStx e.getRef) e.toMessageData
     recoverAfterSentenceError body
 
-/-- At the end of a proof: what a counterexample has to do is left to the reader if it is routine, and shown as
-a detail. -/
+/-- At the end of a proof: what a counterexample has to do, or that an object is the only one, is left to the
+reader if it is routine, and shown as a detail. -/
 private def settleOwed (ref : Syntax) : TacticM Unit := do
   let [g] ← getGoals | return ()
   g.withContext do
@@ -63,7 +63,9 @@ private def settleOwed (ref : Syntax) : TacticM Unit := do
       let shown ← (← Formula.of target).asClaim
       withRef ref do
         applyOrAssertClaim target found
-        recordImplicitDetail .detail (say "This is a counterexample, since {claim}." [("claim", shown)]) "-- counterexample"
+        let what := if target.isForall then "This is the only one, since {claim}."
+          else "This is a counterexample, since {claim}."
+        recordImplicitDetail .detail (say what [("claim", shown)]) "-- routine"
     catch _ => undo saved
 
 /-- Run a step of a block. If a Lean tactic fails, report it there and go on with the next step, as

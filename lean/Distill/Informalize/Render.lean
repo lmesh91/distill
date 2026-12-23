@@ -418,6 +418,11 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
   -- Formulas are printed where the step was elaborated.
   let ctx := (pstep.primaryStep?.map (·.ctx)).getD ctx
   let source ← ctx.runMetaM {} pstep.source.print
+  -- A Lean block can have English in it.
+  let lean := match pstep.primaryStep? with
+    | some step => if step.sourceMode == .lean && !step.recordedLeanTactics.isEmpty then
+        "\n".intercalate step.recordedLeanTactics.toList else source
+    | none => source
   let traced ← pstep.trace.mapIdxM fun i m => do
     let phrase ← ctx.runMetaM {} m.say
     return {
@@ -427,7 +432,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       englishSource? := some phrase.source, sourceText? := phrase.sourceText? : InteractiveStep }
   -- Nothing that a reader would see has changed.
   let traced := traced.filter (!·.text.isEmpty)
-  let mkStep (kind : StepKind) (phrase : Phrase) (leanSource? : Option String := some source)
+  let mkStep (kind : StepKind) (phrase : Phrase) (leanSource? : Option String := some lean)
       (englishSource? : Option String := some phrase.source)
       (sourceMode : StepSourceMode := .lean)
       (children : Array InteractiveStep := allChildren)
