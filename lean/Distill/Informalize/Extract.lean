@@ -713,7 +713,7 @@ private def termAsStep? (tree : InfoTree) (fm : FileMap) (term : Syntax) (steps 
   let type ← info.expectedType?
   let closed := closedBy (PersistentArray.empty.push tree)
   -- A hole is not a proof of what it stands for.
-  let (mctx, proof) ← states.findSome? fun mctx => do
+  let (mctx, proof) ← (states.push ctx.mctx).findSome? fun mctx => do
     let proof := expandProof mctx {} closed info.expr
     guard !proof.hasExprMVar
     return (mctx, proof)
@@ -724,6 +724,17 @@ private def termAsStep? (tree : InfoTree) (fm : FileMap) (term : Syntax) (steps 
     sourceMode := .lean, ctx, mctxBefore := mctx, mctxAfter := { mctx with eAssignment := mctx.eAssignment.insert goal proof }
     goalsBefore := [goal], goalsAfter := [], assignedExpr? := some proof
     hasSorry := proof.hasSorry, hasTermInfo := true }
+
+/-- The `example` that a command is, and its proof if that is a term. An `example` has no name in the environment,
+so what was written is the only way to know where it is and what proves it. -/
+private def writtenExample? (tree : InfoTree) (fm : FileMap) : Option (RpcSpan × Option Syntax) := do
+  let command ← (tree.collectNodesBottomUp fun _ info _ acc => match info with
+    | .ofCommandInfo ci => ci.stx :: acc
+    | _ => acc).findSome? findExample?
+  return (← syntaxRpcSpan? fm command, (termProofs command)[0]?)
+where
+  findExample? (stx : Syntax) : Option Syntax :=
+    stx.find? fun stx => stx.isOfKind ``Parser.Command.declaration && stx[1].isOfKind ``Parser.Command.example
 
 /-- Put each term proof that has tactics inside in the place of their steps. -/
 private def withTermProofs (tree : InfoTree) (fm : FileMap) (steps : Array ExtractedStep) :
@@ -1151,6 +1162,17 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
         }
   -- Fallback for `example` (which has steps but no named ConstantInfo in env)
   if out.isEmpty then
+   let written? := writtenExample? tree fm
+   let isLean := !distillMetas.any (·.declName == `_example)
+   let whole? : Option ExtractedStep := do
+     let term ← (← written?).2
+     guard (isLean && steps.isEmpty)
+     termAsStep? tree fm term (syntaxRpcSpan? fm term).toArray
+   -- A number given as an example is not a proof.
+   let whole? ← whole?.filterM fun whole => do
+     let some goal := whole.mctxBefore.findDecl? termGoal | return false
+     try ({ whole.ctx with mctx := whole.mctxBefore }).runMetaM goal.lctx (Meta.isProp goal.type) catch _ => pure false
+   let steps := steps ++ whole?.toArray
    if let some first := steps[0]? <|> endOfProofAsStep? tree then
     let exMeta? := distillMetas.find? (·.declName == `_example)
     let goalType ←
@@ -1182,7 +1204,8 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
     let baseSpan :=
       match exMeta?, steps with
       | some m, #[] => m.headerSpan
-      | _, _ => declRpcSpan env `_example steps
+      | some _, _ => declRpcSpan env `_example steps
+      | none, _ => written?.elim (declRpcSpan env `_example steps) (·.1)
     let span := resolveDeclSpan exMeta? baseSpan true
     let (headerOrigin, headerSpan?, bodySpan?, isTermProof) :=
       resolveHeaderLayout exMeta? outerBySpan? (termProofSpans? tree fm span) span false

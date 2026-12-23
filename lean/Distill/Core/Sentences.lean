@@ -1,5 +1,6 @@
 import Distill.Core.Concepts
 import Distill.Core.Hover
+import Distill.Core.SomeNumber
 
 /-!
 # Propositions in words
@@ -364,6 +365,10 @@ private partial def withExplicitBinders : Expr → Expr
   | .app f a => .app (withExplicitBinders f) (withExplicitBinders a)
   | e => e
 
+/-- Whether a proposition introduces a natural number, or something about them. -/
+private def hasNatObject (e : Expr) : Bool :=
+  (e.find? fun e => e.isBinding && (e.bindingDomain!.find? (·.isConstOf ``Nat)).isSome).isSome
+
 /-- Say a proposition in words: "for every x, if P then Q" instead of `∀ x, P → Q`. This is the only
 place that does so. The words are text, and only what they are about is mathematics.
 
@@ -382,7 +387,9 @@ partial def sayProp (e : Expr) (objectsLast : Bool := false) : MetaM Phrase := d
   -- The types of objects are said if they do not follow from the rest.
   let needsTypes ← if !hasObjects then pure false else if ← typesFollow e then pure false else
     let plain ← withOptions (·.setBool `pp.piBinderTypes false) (ppExprClean (withExplicitBinders e))
-    pure !(← readsAs plain e)
+    if !(← readsAs plain e) then pure true else
+    -- "For every n, n + 0 = n" is only about natural numbers because Lean has to take something.
+    if !hasNatObject e then pure false else pure !(← withSomeNumber (readsAs plain e))
   -- They are missing in formulas for the same reason, and left out there if they follow.
   withOptions (fun o => if needsTypes then (o.setBool `pp.funBinderTypes true).setBool `pp.piBinderTypes true
       else o.setBool `pp.piBinderTypes false) do

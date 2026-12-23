@@ -388,7 +388,6 @@ theorem Decidable.not_imp_symm
 theorem Decidable.of_not_imp
 theorem Decidable.of_not_not
 theorem HEq.symm
-theorem Int.add_assoc
 theorem Int.beq'_eq
 theorem Int.beq'_eq_beq
 theorem Int.eq_zero_of_dvd_of_natAbs_lt_natAbs

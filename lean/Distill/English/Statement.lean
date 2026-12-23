@@ -428,9 +428,7 @@ private def hasNat (type : Expr) : Bool :=
 /-- Read a statement again with `SomeNumber` wherever Lean would choose a kind of number by itself. The objects
 that have this type then are the ones that nothing in the statement determines, whatever is said of others. -/
 private partial def unsaidNumbers (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder)) (claim : Term) :
-    TermElabM Unsaid := withoutModifyingEnv <| Term.withoutModifyingElabMetaStateWithInfo do
-  setEnv <| defaultInstanceExtension.addEntry (← getEnv)
-    { className := ``OfNat, instanceName := ``SomeNumber.ofNat, priority := 100000 }
+    TermElabM Unsaid := withSomeNumber <| Term.withoutModifyingElabMetaStateWithInfo do
   let messages ← Core.getMessageLog
   try
     Term.withoutErrToSorry <| Term.withAutoBoundImplicit <| Term.elabBinders binders fun _ => do

@@ -1,3 +1,5 @@
+import Lean
+
 /-!
 # A number of no kind
 
@@ -31,4 +33,12 @@ instance : Max SomeNumber := ⟨fun a _ => a⟩
 instance : Min SomeNumber := ⟨fun a _ => a⟩
 
 end SomeNumber
+
+open Lean Meta in
+/-- Do something with `SomeNumber` wherever Lean would choose a kind of number by itself. -/
+def withSomeNumber [Monad m] [MonadEnv m] [MonadFinally m] (act : m α) : m α := withoutModifyingEnv do
+  modifyEnv (defaultInstanceExtension.addEntry ·
+    { className := ``OfNat, instanceName := ``SomeNumber.ofNat, priority := 100000 })
+  act
+
 end Distill.Core

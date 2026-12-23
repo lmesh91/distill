@@ -496,6 +496,7 @@ COMPACT = [
     ("theorem five : ∃ n : Nat, 4 < n ∧ n = n := ⟨5, by decide, rfl⟩ -- the least", "five"),
     ("@[simp] theorem sim (n : Nat) : n + 0 = n := by simp", "sim"),
     ("section\nvariable (P : Prop)\ntheorem demo (h : P) : P := h\nend", "demo"),
+    ("example : True := trivial theorem bb : True := trivial", "bb"),
     ("theorem used : True := trivial\ntheorem uses : True := used", "used"),
 ]
 
@@ -512,8 +513,21 @@ COMPACT_PROOFS = [
      "theorem step (P : Prop) : P → P := by \n  intro h; \n  Hence P.\n-- so"),
     ("theorem step (P : Prop) : P → P ∧ P := by intro h\n                                          constructor <;> assumption", 0, "Assume P.",
      "theorem step (P : Prop) : P → P ∧ P := by \n  Assume P.\n  constructor <;> assumption"),
+    ("example : True := by trivial -- so", 0, "Clearly, True.", "example : True := by \n  Clearly, True.\n-- so"),
+    ("example (P : Prop) (h : P) : P := h example : True := trivial", 0, "Clearly, P.",
+     "example (P : Prop) (h : P) : P := by\n  Clearly, P.\nexample : True := trivial"),
+    ("theorem aa : True := trivial\n/-- Words. -/ example (P : Prop) (h : P) : P := h", 0, "Clearly, P.",
+     "theorem aa : True := trivial\n/-- Words. -/ example (P : Prop) (h : P) : P := by\n  Clearly, P."),
     ("theorem cases' (n : Nat) : n = n := by\n  cases n with\n  | zero => rfl -- first\n  | succ k => rfl", 2, "Clearly, 0 = 0.",
      "theorem cases' (n : Nat) : n = n := by\n  cases n with\n  | zero => \n    Clearly, 0 = 0.\n  -- first\n  | succ k => rfl"),
+]
+
+
+# Another claim of an example, and the source after it.
+EXAMPLES = [
+    ("example : 1 + 1 = 2 := by rfl", "1 + 1 = 2.", "2 + 2 = 4.", "distill example\n  2 + 2 = 4.\nproof\n  rfl"),
+    ("example : 1 + 1 = 2 := rfl -- so\nexample : True := trivial", "1 + 1 = 2.", "2 + 2 = 4.",
+     "distill example\n  2 + 2 = 4.\nproof\n  exact rfl -- so\nexample : True := trivial"),
 ]
 
 
@@ -574,7 +588,11 @@ def check_compact(page):
             load(page, HEADER + lean + "\n")
             show(page, "document")
             lines = ty.editor_state(page, "document")["lines"]
-            proof = [i for i in range(lines.index("proof") + 1, len(lines)) if lines[i].strip()]
+            starts = [i for i, line in enumerate(lines) if line.strip() == "proof"]
+            if lean.count("\n") == 1 and "example" in lean:
+                # The proof of the second one: what comes before it is another theorem.
+                starts, which = starts[1:], 0
+            proof = [i for i in range(starts[0] + 1, len(lines)) if lines[i].strip()]
             at = proof[which]
             indent = lines[at][: len(lines[at]) - len(lines[at].lstrip())]
             replace_line(page, "document", at, indent + sentence)
@@ -584,6 +602,20 @@ def check_compact(page):
             # A sentence inside a block of Lean is kept, but it cannot be read there yet: see ARCHITECTURE.md.
             is_nested = "cases n with" in lean
             assert is_nested or badge(page) == "✓ Verified", f"{sentence!r} gives {badge(page)}:\n{after}"
+        except AssertionError as e:
+            failed.append(f"{lean!r}: {e}")
+    for lean, claim, other, wanted in EXAMPLES:
+        try:
+            load(page, HEADER + lean + "\n")
+            show(page, "document")
+            lines = ty.editor_state(page, "document")["lines"]
+            at = next((i for i, line in enumerate(lines) if line.strip() == claim), None)
+            assert at is not None, f"the claim is not shown: {lines}"
+            replace_line(page, "document", at, "  " + other)
+            settle(page)
+            after = ty.source_of(page)
+            assert after == HEADER + wanted + "\n", f"{other!r} gives\n{after}"
+            assert badge(page) == "✓ Verified", f"{other!r} gives {badge(page)}:\n{after}"
         except AssertionError as e:
             failed.append(f"{lean!r}: {e}")
     assert not failed, "\n".join(failed)

@@ -1,6 +1,6 @@
 # Coverage
 
-<!-- baseline: sentences = 475, statements = 48, proofs = 68, documents = 37, theorems explained = 2728, declarations stated = 121, gallery sentences without a mistake = 590 -->
+<!-- baseline: sentences = 475, statements = 48, proofs = 68, documents = 37, theorems explained = 2729, declarations stated = 118, gallery sentences without a mistake = 590 -->
 
 Made by `lake exe survey --write` in `lean/`. CI runs `lake exe survey --check`, which fails when one of these numbers gets worse, when something stops working that is not in `gaps.txt`, and when anything at all is misread.
 
@@ -65,33 +65,33 @@ Of the sentences in `scripts/survey/corpus`, **475 of 537 (88%)** are understood
 
 ## Lean that is explained
 
-Of the theorems in these files of Lean's own library, **2728 of 3068 (88%)** have no step that is shown as Lean. Of the other declarations, 121 of 339 (35%) are stated without Lean syntax.
+Of the theorems in these files of Lean's own library, **2729 of 3068 (88%)** have no step that is shown as Lean. Of the other declarations, 118 of 339 (34%) are stated without Lean syntax.
 
 | File | Theorems explained | Other declarations stated | Lean (ms) | Distill (ms) |
 | --- | --- | --- | --- | --- |
-| `Init/Core.lean` | 182 of 191 (95%) | 69 of 178 (38%) | 2951 | 2319 |
-| `Init/PropLemmas.lean` | 212 of 258 (82%) | 1 of 10 (10%) | 1538 | 3234 |
-| `Init/Classical.lean` | 28 of 31 (90%) | 0 of 13 (0%) | 297 | 409 |
-| `Init/Data/Function.lean` | 23 of 23 (100%) | 8 of 8 (100%) | 273 | 282 |
-| `Init/Data/Prod.lean` | 13 of 13 (100%) | 3 of 3 (100%) | 197 | 923 |
-| `Init/Data/Nat/Basic.lean` | 268 of 299 (89%) | 7 of 32 (21%) | 2193 | 3720 |
-| `Init/Data/Nat/Dvd.lean` | 37 of 37 (100%) | 0 of 1 (0%) | 412 | 568 |
-| `Init/Data/Nat/Gcd.lean` | 100 of 104 (96%) | 1 of 6 (16%) | 995 | 1635 |
-| `Init/Data/Int/Lemmas.lean` | 126 of 144 (87%) | 0 of 7 (0%) | 1850 | 5573 |
-| `Init/Data/Int/Order.lean` | 357 of 372 (95%) | 2 of 13 (15%) | 3889 | 11653 |
-| `Init/Data/Option/Lemmas.lean` | 322 of 414 (77%) | 6 of 10 (60%) | 5495 | 13467 |
-| `Init/Data/List/Sublist.lean` | 205 of 231 (88%) | 0 of 10 (0%) | 4123 | 12800 |
-| `Init/Data/List/Pairwise.lean` | 59 of 66 (89%) | 0 of 0 (0%) | 1572 | 3997 |
-| `Init/Data/Array/Lemmas.lean` | 736 of 823 (89%) | 2 of 5 (40%) | 18023 | 64614 |
-| `Init/Data/Order/Lemmas.lean` | 60 of 62 (96%) | 22 of 43 (51%) | 1406 | 3322 |
+| `Init/Core.lean` | 182 of 191 (95%) | 69 of 178 (38%) | 2721 | 2406 |
+| `Init/PropLemmas.lean` | 212 of 258 (82%) | 1 of 10 (10%) | 1418 | 3233 |
+| `Init/Classical.lean` | 28 of 31 (90%) | 0 of 13 (0%) | 274 | 392 |
+| `Init/Data/Function.lean` | 23 of 23 (100%) | 8 of 8 (100%) | 293 | 298 |
+| `Init/Data/Prod.lean` | 13 of 13 (100%) | 3 of 3 (100%) | 213 | 1034 |
+| `Init/Data/Nat/Basic.lean` | 268 of 299 (89%) | 8 of 32 (25%) | 2523 | 4116 |
+| `Init/Data/Nat/Dvd.lean` | 37 of 37 (100%) | 0 of 1 (0%) | 452 | 653 |
+| `Init/Data/Nat/Gcd.lean` | 100 of 104 (96%) | 1 of 6 (16%) | 1150 | 1599 |
+| `Init/Data/Int/Lemmas.lean` | 127 of 144 (88%) | 0 of 7 (0%) | 1584 | 5304 |
+| `Init/Data/Int/Order.lean` | 357 of 372 (95%) | 2 of 13 (15%) | 3864 | 11530 |
+| `Init/Data/Option/Lemmas.lean` | 322 of 414 (77%) | 6 of 10 (60%) | 5462 | 13356 |
+| `Init/Data/List/Sublist.lean` | 205 of 231 (88%) | 0 of 10 (0%) | 3810 | 12581 |
+| `Init/Data/List/Pairwise.lean` | 59 of 66 (89%) | 0 of 0 (0%) | 1449 | 3517 |
+| `Init/Data/Array/Lemmas.lean` | 736 of 823 (89%) | 0 of 5 (0%) | 16701 | 57445 |
+| `Init/Data/Order/Lemmas.lean` | 60 of 62 (96%) | 20 of 43 (46%) | 1412 | 2876 |
 
-The 423 steps that are shown as Lean:
+The 422 steps that are shown as Lean:
 
 | Kind | Steps | Example |
 | --- | --- | --- |
 | `term` | 134 | `HEq.rec (HEq.refl a) h` |
 | `split` | 119 | `split <;> simp_all` |
-| `tactic |` | 35 | `\| 0 => rfl \| n+1 => congrArg succ (Nat.zero_add n)` |
+| `tactic |` | 34 | `\| 0 => rfl \| n+1 => congrArg succ (Nat.zero_add n)` |
 | `cases` | 26 | `cases h with` |
 | `rw` | 23 | `rw [subNatNat, h, ofNat_eq_natCast]` |
 | `congr` | 14 | `congr 1` |

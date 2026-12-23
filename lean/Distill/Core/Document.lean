@@ -674,6 +674,25 @@ def InteractiveDecl.shift (by_ : Int) (d : InteractiveDecl) : InteractiveDecl :=
     comments := d.comments.map (·.shift by_)
     steps := d.steps.map (·.shift by_) }
 
+/-- Every `example` has the same name, and so do two theorems when Lean rejects the second. The editor keeps what
+it knows of a declaration and of its steps by their ids, so in a document each needs its own. -/
+partial def withOwnIds (ds : Array InteractiveDecl) : Array InteractiveDecl := Id.run do
+  let mut seen : Std.HashMap String Nat := {}
+  let mut out := #[]
+  for d in ds do
+    let n := seen.getD d.declName 0 + 1
+    seen := seen.insert d.declName n
+    out := out.push <| if n == 1 then d else
+      let name := s!"{d.declName}#{n}"
+      { d with id := makeDocumentId name [], steps := d.steps.map (renamed d.declName name) }
+  return out
+where
+  renamed (old new : String) (s : InteractiveStep) : InteractiveStep :=
+    let before := s!"step:{old}:"
+    { s with
+      id := if s.id.startsWith before then s!"step:{new}:{s.id.drop before.length}" else s.id
+      children := s.children.map (renamed old new) }
+
 def CommandTranslation.shift (by_ : Int) (t : CommandTranslation) : CommandTranslation :=
   if by_ == 0 then t else { t with
     declarations := t.declarations.map (·.shift by_)

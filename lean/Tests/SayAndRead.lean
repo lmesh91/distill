@@ -12,6 +12,11 @@ namespace Distill.Tests.SayAndRead
 
 open Lean Meta Elab Command Distill Distill.Core Distill.English
 
+/-- Whether a proposition introduces a number that Lean had to choose a type for. -/
+private def introducesSomeNumber (e : Expr) : Bool :=
+  (e.find? fun e => e.isBinding && !e.bindingName!.hasMacroScopes &&
+    (e.bindingDomain!.find? (·.isConstOf ``SomeNumber)).isSome && !(e.bindingDomain!.find? (·.isAppOf ``OfNat.ofNat)).isSome).isSome
+
 /-- How `e` is said, if it is not read back as `e`, and what went wrong. -/
 private def misread? (e : Expr) : TermElabM (Option String) := do
   let words := (← sayProp e).source
@@ -20,7 +25,15 @@ private def misread? (e : Expr) : TermElabM (Option String) := do
   let saved ← saveState
   try
     let read ← Term.withoutErrToSorry <| Term.withSynthesize <| Term.elabType (← distillPropToTerm stx)
-    if ← withNewMCtxDepth (isDefEq (← instantiateMVars read) e) then return none
+    if ← withNewMCtxDepth (isDefEq (← instantiateMVars read) e) then
+      saved.restore
+      -- It has to say what it is about without the help of a guess, which a reader could not know of.
+      let unsaid ← withSomeNumber do
+        try
+          let read ← Term.withoutErrToSorry <| Term.withSynthesize <| Term.elabType (← distillPropToTerm stx)
+          return introducesSomeNumber (← instantiateMVars read)
+        catch _ => return false
+      return if unsaid then some s!"{words}\n  does not say what kind of number it is about" else none
     return some s!"{words}\n  is read as {← ppExpr (← instantiateMVars read)}\n  and not {← ppExpr e}"
   catch err => return some s!"{words}\n  {← err.toMessageData.toString}"
   finally saved.restore
@@ -126,5 +139,29 @@ run_cmd liftTermElabM do
     if let some w ← misread? type then wrong := wrong.push s!"{name}: {w}"
   if total < 500 then throwError "only {total} theorems were tried"
   report "theorems" total wrong
+
+/-! ## What kind of number -/
+
+/-- What Distill says for a proposition, and whether a reader would have to guess. -/
+private def guessed (words : String) : TermElabM Bool := do
+  let .ok stx := Parser.runParserCategory (← getEnv) `distill_prop words | throwError "cannot read {words}"
+  withSomeNumber do
+    let read ← Term.withoutErrToSorry <| Term.withSynthesize <| Term.elabType (← distillPropToTerm stx)
+    return introducesSomeNumber (← instantiateMVars read)
+
+run_cmd liftTermElabM do
+  for (claim, words) in [
+      ("∀ n : Nat, n + 0 = n", "for every natural number n, n + 0 = n"),
+      ("∃ n : Nat, n = 5", "there exists a natural number n such that n = 5"),
+      ("∀ f : Nat → Nat, ∃ n, f n = f 0 ∧ ∃ m : Nat, m > 3",
+        "for every function f from Nat to Nat, there exists a natural number n such that f n = f 0 ∧ ∃ (m : Nat), m > 3"),
+      -- `f n` says what `n` is.
+      ("∃ f : Nat → Nat, ∀ n, f n = n", "there exists a function f from Nat to Nat such that for every natural number n, f n = n")] do
+    let .ok stx := Parser.runParserCategory (← getEnv) `term claim | throwError "cannot parse {claim}"
+    let said := (← sayProp (← instantiateMVars (← Term.elabType stx))).source
+    unless said == words do throwError "{claim} is said as\n{said}"
+    if ← guessed said then throwError "a reader has to guess: {said}"
+  -- The check itself finds something.
+  unless ← guessed "for every n, n + 0 = n" do throwError "'for every n, n + 0 = n' does not say what n is"
 
 end Distill.Tests.SayAndRead

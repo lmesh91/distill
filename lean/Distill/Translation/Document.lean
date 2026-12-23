@@ -339,7 +339,7 @@ def assembleInspection (commands : Array (CommandTranslation × Nat)) (env? : Op
     | some env => collectAllNotations env (fileNotations.map (·.2))
     | none => builtinLogicNotations
   return {
-    declarations := (declarations.toList.mergeSort (·.span.startLine ≤ ·.span.startLine)).toArray
+    declarations := withOwnIds (declarations.toList.mergeSort (·.span.startLine ≤ ·.span.startLine)).toArray
     semanticTokens := translations.flatMap (·.semanticTokens)
     lines := (declarations.flatMap (·.lines) |>.toList.mergeSort (·.line ≤ ·.line)).toArray
     notations
