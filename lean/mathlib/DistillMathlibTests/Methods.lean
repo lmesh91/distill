@@ -52,7 +52,8 @@ theorem squares_increase {x y : ℝ} (h : 0 < x) (k : x < y) : x ^ 2 < y ^ 2 := 
 
 /-- info: distill theorem other case
   Let p and q be propositions.
-  Suppose that p ∨ q and ¬p.
+  Suppose that p or q.
+  Suppose that ¬p.
   Then q.
 proof
   Since p ∨ q and ¬p, q by logic. -/
@@ -82,7 +83,7 @@ theorem div_self_real {x : ℝ} (h : x ≠ 0) : x / x = 1 := by field_simp
 -- Not read back yet: "triangle inequality" has several meanings, and only one of them fits.
 
 /-- info: distill theorem dist two
-  Let inst : MetricSpace X.
+  Let X be a metric space.
   Let r be a real number.
   Let x, y, and z : X.
   Suppose that dist x y < r and dist y z < r.
@@ -99,13 +100,13 @@ theorem dist_two {X : Type*} [MetricSpace X] {x y z : X} {r : ℝ} (h : dist x y
 
 /-- info: distill theorem even sq
   Let n be an integer.
-  Suppose that Even n.
-  Then Even (n ^ 2).
+  Suppose that n is even.
+  Then n ^ 2 is even.
 proof
-  This step is proved in Lean (by obtain); no English explanation is available. Goal before: Even (n ^ 2). Goal after: Even (n ^ 2).
-  We show that Even (n ^ 2).
+  This step is proved in Lean (by obtain); no English explanation is available. Goal before: n ^ 2 is even. Goal after: Even (n ^ 2).
+  We show that n ^ 2 is even.
     This step is proved in Lean (by term); no English explanation is available. Goal before: n ^ 2 = 2 * k ^ 2 + 2 * k ^ 2 (closed).
-    Since n ^ 2 = 2 * k ^ 2 + 2 * k ^ 2, Even (n ^ 2) by the definition of even. -/
+    Since n ^ 2 = 2 * k ^ 2 + 2 * k ^ 2, n ^ 2 is even by the definition of even. -/
 #guard_msgs (info, drop warning) in
 explain (partial) in
 theorem even_sq {n : ℤ} (h : Even n) : Even (n ^ 2) := by

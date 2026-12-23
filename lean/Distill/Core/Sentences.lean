@@ -163,8 +163,11 @@ private partial def shapeOf? (e : Expr) : MetaM (Option Shape) := do
 place that does so. The words are text, and only what they are about is mathematics.
 
 Words do not show how a proposition is put together as well as symbols do. So "and" and "or" only join
-simple propositions, except that the last part can go on. Anything deeper is left as a formula. -/
-partial def sayProp (e : Expr) : MetaM Phrase := do
+simple propositions, except that the last part can go on. Anything deeper is left as a formula.
+
+With `objectsLast`, a simple claim about every object comes before the objects, as in "since
+f n = g n for every n, f x = g x". -/
+partial def sayProp (e : Expr) (objectsLast : Bool := false) : MetaM Phrase := do
   let e ← instantiateMVars e
   if (← shapeOf? e).isNone then return ← simple e
   let hasObjects := (e.find? fun e => e.isForall || e.isAppOf ``Exists).isSome
@@ -180,7 +183,8 @@ where
     if e.isAppOfArity ``Not 1 && e.appArg!.isAppOfArity ``Membership.mem 5 then
       let member := e.appArg!
       return ← formulaPhrase e s!"{← ppExprClean member.appArg!} ∉ {← ppExprClean member.appFn!.appArg!}"
-    formulaPhrase e
+    -- With the types that Lean needs, since `2 / 3 < 1` is about natural numbers.
+    if ← isProp e then formulaPhrase e (← ppClaim e) else formulaPhrase e
   /-- A proposition without connectives. -/
   simple (e : Expr) : MetaM Phrase := do
     let e := e.consumeMData
@@ -264,6 +268,8 @@ where
       let word := if shape == .and then " and " else " or "
       let first ← ps.dropLast.mapM simple
       return forEvery (first.foldr (init := last) fun p out => p ++ word ++ out)
-    | none, _ => return forEvery (← simple e)
+    | none, _ =>
+      if objectsLast && !vars.isEmpty then return (← simple e) ++ " " ++ sayObjects vars
+      return forEvery (← simple e)
 
 end Distill.Core

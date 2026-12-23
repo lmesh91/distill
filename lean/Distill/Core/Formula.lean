@@ -79,12 +79,15 @@ def Formula.symbol? (f : Formula) : MetaM (Option String) := f.printing do
   let .node _ _ #[_, .atom _ symbol, _] := (← PrettyPrinter.delab f.expr).raw | return none
   return some symbol.trimAscii.toString
 
+/-- Whether it is clear in a list of facts where this one ends, also in words. -/
+def Formula.isListed (f : Formula) : Bool := (f.expr.find? fun e =>
+  e.isForall || e.isAppOf ``Exists || e.isAppOf ``Or || e.isAppOf ``Iff).isNone
+
 /-- The formula as a fact that the reader already knows, which can be hovered. -/
 def Formula.asFact (f : Formula) (allInWords : Bool := false) : MetaM Phrase := do
   -- "Since P and Q, R" lists facts. Longer words would hide where a fact ends and the claim starts.
-  let isList := (f.expr.find? fun e =>
-    e.isForall || e.isAppOf ``Exists || e.isAppOf ``Or || e.isAppOf ``Iff).isNone
-  let said ← if isList || allInWords then f.asClaim else f.phrase
+  let said ← if allInWords then f.printing (sayProp f.expr (objectsLast := true))
+    else if f.isListed then f.asClaim else f.phrase
   -- The hover shows the fact as one formula, also when the sentence says it in words.
   let formula ← { f with inWords := false }.print
   let info : AtomInfo := {
