@@ -32,6 +32,8 @@ instance : Dvd SomeNumber := ⟨fun a b => a.value ∣ b.value⟩
 instance : Max SomeNumber := ⟨fun a _ => a⟩
 instance : Min SomeNumber := ⟨fun a _ => a⟩
 
+/-- Nobody has to say that the 2 in `x ^ 2` is a natural number. -/
+instance [Pow α Nat] : Pow α SomeNumber := ⟨fun a n => a ^ n.value.toNat⟩
 instance ofScientific : OfScientific SomeNumber := ⟨fun m _ _ => ⟨m⟩⟩
 
 end SomeNumber

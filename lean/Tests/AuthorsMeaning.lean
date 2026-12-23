@@ -234,3 +234,13 @@ distill example
   Then x ≥ 0.
 proof
   By arithmetic, x ≥ 0.
+
+-- What is said is not asked again, whatever else is in the sentence.
+#guard_msgs (warning, drop info) in
+set_option linter.unusedVariables false in
+distill theorem said for two
+  For all integers a and b, if a^2 = b^2 and a = b and 5 &&& 3 = 1 then b = a.
+proof
+  Let a and b be integers.
+  Suppose that a^2 = b^2 and a = b and 5 &&& 3 = 1.
+  Then b = a.

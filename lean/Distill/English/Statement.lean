@@ -423,18 +423,25 @@ private def objectsOf : Expr → List (Name × Expr)
 private def hasGuessable (type : Expr) : Bool :=
   (type.find? fun | .forallE _ t _ _ | .lam _ t _ _ => mentionsGuessed t | _ => false).isSome
 
-/-- The names after `∀` and `∃` that are written without a type. -/
-private partial def untypedNames (stx : Syntax) : Array Name :=
-  let inside := stx.getArgs.flatMap untypedNames
-  let name? (b : Syntax) : Option Name :=
-    if b.isIdent then some b.getId.eraseMacroScopes
-    else if b.isOfKind ``Lean.binderIdent && b[0].isIdent then some b[0].getId.eraseMacroScopes else none
-  -- Nothing, or `: _`
-  let isBare (type : Syntax) := type.getNumArgs == 0 || type.getArgs.back?.any (·.isOfKind ``Lean.Parser.Term.hole)
-  if stx.isOfKind ``Lean.Parser.Term.forall && isBare stx[2] then stx[1].getArgs.filterMap name? ++ inside
-  else if stx.isOfKind ``Lean.Parser.Term.explicitBinder && isBare stx[2] then stx[1].getArgs.filterMap name? ++ inside
-  else if stx.isOfKind ``Lean.unbracketedExplicitBinders && isBare stx[1] then stx[0].getArgs.filterMap name? ++ inside
+/-- The names after `∀` and `∃`, and whether they are written without a type. -/
+private partial def introducedNames (stx : Syntax) : Array (Name × Bool) :=
+  let inside := stx.getArgs.flatMap introducedNames
+  let named (names type : Syntax) := names.getArgs.filterMap fun b =>
+    let x? := if b.isIdent then some b.getId.eraseMacroScopes
+      else if b.isOfKind ``Lean.binderIdent && b[0].isIdent then some b[0].getId.eraseMacroScopes else none
+    -- Nothing, or `: _`
+    x?.map (·, type.getNumArgs == 0 || type.getArgs.back?.any (·.isOfKind ``Lean.Parser.Term.hole))
+  if stx.isOfKind ``Lean.Parser.Term.forall then named stx[1] stx[2] ++ inside
+  else if stx.isOfKind ``Lean.Parser.Term.explicitBinder then named stx[1] stx[2] ++ inside
+  else if stx.isOfKind ``Lean.unbracketedExplicitBinders then named stx[0] stx[1] ++ inside
   else inside
+
+/-- The names that have no type. A sentence can have several readings, and a name that has a type in one of them has
+been given one. -/
+private def untypedNames (stx : Syntax) : Array Name :=
+  let names := introducedNames stx
+  names.foldl (init := #[]) fun out (x, _) =>
+    if out.contains x || names.any (fun (y, isBare) => y == x && !isBare) then out else out.push x
 
 /-- What Lean may have chosen a kind of number for, if the statement makes no sense with `SomeNumber`: something in
 it only exists for the numbers that Lean took. Nothing is known then except that nobody said what these are. -/
@@ -449,9 +456,11 @@ private def withoutType (binders : Array (TSyntax `Lean.Parser.Term.bracketedBin
       e.appArg!.bindingName!.eraseMacroScopes == x).isSome
     let some b := type.find? fun e => e.isBinding && e.bindingName!.eraseMacroScopes == x | continue
     if isGuessed b.bindingDomain! then bound := bound.push (x, isExists)
-  let free := (objectsOf type).toArray.filterMap fun (x, t) =>
-    if isGuessed t && !x.hasMacroScopes && !bare.contains x && !isWritten x then some x else none
-  return { free, bound }
+  -- What nobody introduced, Lean adds by itself, as something that need not be said.
+  let rec added : Expr → Array Name
+    | .forallE x t b i => (if i.isImplicit && isGuessed t && !x.hasMacroScopes && !isWritten x then #[x] else #[]) ++ added b
+    | _ => #[]
+  return { free := added type, bound }
 
 /-- Read a statement again with `SomeNumber` wherever Lean would choose a kind of number by itself. The objects
 that have this type then are the ones that nothing in the statement determines, whatever is said of others. -/
