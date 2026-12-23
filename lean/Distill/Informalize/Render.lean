@@ -548,7 +548,8 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
 private def renderEnglishVarGroup (names : Array String) (type : Expr) : MetaM RichText := do
   let type ← instantiateMVars type
   let isOne := names.size == 1
-  let noun? : Option (Phrase × Phrase) ← if type.isProp then pure (some ("proposition", "propositions")) else match ← typeNoun? type with
+  let noun? : Option (Phrase × Phrase) ← if type.isProp then pure (some ("proposition", "propositions"))
+    else if type.isSort then pure (some ("type", "types")) else match ← typeNoun? type with
     | some noun => pure (some (noun.one, noun.many))
     | none => (type.getAppFn.constName?.bind (findByDecl? (← getEnv))).mapM fun e => do
       return (← definitionPhrase e.declName e.phrase, ← definitionPhrase e.declName (pluralize e.phrase))
@@ -577,7 +578,7 @@ def renderGoalContext
         let tyStr ← ppExprClean ty
         let isP ← isProp ty
         let valStr? ← ld.value?.mapM ppExprClean
-        let english : RichText ← if isP then pure (← sayProp ty).text else pure (mathPhrase nm ++ " : " ++ (← formulaPhrase ty)).text
+        let english : RichText ← if isP then pure (← sayProp ty).text else renderEnglishVarGroup #[nm] ty
         hyps := hyps.push {
           name := nm
           leanType := tyStr

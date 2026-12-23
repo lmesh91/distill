@@ -995,7 +995,7 @@ export function buildPreviewMeta(
 						// With members, a sentence introduces the parameters.
 						defBody: decl.members?.length ? undefined : code?.binders || undefined,
 						...(dRole === 'axiom' && {
-							below: decl.statementRichText?.filter((p) => p.kind === 'math')
+							below: decl.statementRichText
 						})
 					});
 				} else {

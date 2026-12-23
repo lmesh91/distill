@@ -200,13 +200,22 @@ partial def formulasIn (env : Environment) (stx : Syntax) : Array Syntax :=
   let categories := (Parser.parserExtension.getState env).categories
   let isOneOf (kind : SyntaxNodeKind) (category : Name) : Bool :=
     (categories.find? category).any (·.kinds.contains kind)
+  -- "the square of n is even" can be read as an equation, which is not how it is meant if there are other ways.
+  let saysIs (stx : Syntax) : Bool := (stx.find? fun s => s.isOfKind ``«term_=_» && s[1].isToken "is").isSome
+  let isPhrase (stx : Syntax) : Bool :=
+    (stx.find? fun s => s.getKind == `Distill.English.conceptTerm).isSome || saysIs stx
   let rec go (stx : Syntax) : Array Syntax :=
     match stx with
     | .ident .. => #[stx]
     | .node _ kind args =>
       if isOneOf kind `distill_phrase_word || isOneOf kind `distill_title_word then #[]
       else if isOneOf kind `term || (kind == choiceKind && args.any (isOneOf ·.getKind `term)) then
-        #[stx]
+        if isPhrase stx then args.flatMap go else #[stx]
+      else if kind == choiceKind then
+        let likely := args.filter (!saysIs ·)
+        ((likely[0]?).orElse fun _ => args[0]?).elim #[] fun a => match a with
+          | .node _ _ inside => inside.flatMap go
+          | a => #[a]
       else args.flatMap go
     | _ => #[]
   go stx

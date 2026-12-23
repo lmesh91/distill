@@ -27,6 +27,8 @@ import time
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
+from free_ports import require_free_ports
+
 ROOT = Path(__file__).resolve().parent.parent
 NODE_BIN = str(Path.home() / ".local/node22/bin")
 ELAN_BIN = str(Path.home() / ".elan/bin")
@@ -87,6 +89,7 @@ def edit_single_line(page, cm_locator, line_index: int, new_line_text: str):
 
 
 def run_tests():
+    require_free_ports(8081, 4194)
     relay = subprocess.Popen(
         ["node", "--experimental-strip-types", "relay/server.ts"],
         cwd=ROOT,

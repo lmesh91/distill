@@ -23,6 +23,8 @@ import sys
 import time
 from pathlib import Path
 
+from free_ports import require_free_ports
+
 from playwright.sync_api import sync_playwright
 
 from test_browser import launch_browser
@@ -537,6 +539,7 @@ def run_definitions(page):
 
 
 def run_tests(only: str):
+    require_free_ports(8081, 4194)
     relay = subprocess.Popen(
         ["node", "--experimental-strip-types", "relay/server.ts"],
         cwd=ROOT, env=ENV, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

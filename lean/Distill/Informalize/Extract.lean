@@ -83,6 +83,8 @@ structure ExtractedDecl where
   /-- For a structure or an inductive type in English: where `where` and the members are, counted in
   lines from its first one. -/
   memberLines : Array (String × Nat) := #[]
+  /-- The statement as the author wrote it in English, a sentence on each line, with its formulas marked. -/
+  writtenStatement? : Option RichText := none
 
 /-- How many variables and assumptions the proof begins with, if it is made of steps. -/
 def ExtractedDecl.binderCount? (d : ExtractedDecl) : Option Nat := do
@@ -897,6 +899,22 @@ where
       mctxBefore := fix s.goalsBefore s.mctxBefore, mctxAfter := fix (s.goalsBefore ++ s.goalsAfter) s.mctxAfter
       children := s.children.map (rename names) }
 
+/-- The sentences of a statement that is written in English, with their formulas marked. -/
+private partial def writtenStatement? (tree : InfoTree) (fm : FileMap) (env : Environment) : Option RichText := do
+  let commands := tree.collectNodesBottomUp fun _ info _ acc => match info with
+    | .ofCommandInfo ci => ci.stx :: acc
+    | _ => acc
+  let categories := (Parser.parserExtension.getState env).categories
+  let isSentence (stx : Syntax) := [`distill_stmt_line, `distill_claim_line].any fun category =>
+    (categories.find? category).any (·.kinds.contains stx.getKind)
+  let rec sentences (stx : Syntax) : Array Syntax :=
+    if isSentence stx then #[stx] else match stx with
+      | .node _ kind args => (if kind == choiceKind then args.extract 0 1 else args).flatMap sentences
+      | _ => #[]
+  let first :: more := (sentences (← commands.head?)).toList | none
+  let marked (stx : Syntax) := markFormulas env fm.source stx
+  return more.foldl (init := marked first) fun out stx => out.push (.text "\n") ++ marked stx
+
 /-- The line where each of `words` first is in a command, counted from the first line of the command. A
 member can only be mentioned after it has been declared. -/
 private def linesOfWords (tree : InfoTree) (fm : FileMap) (words : Array String) : Array (String × Nat) :=
@@ -1023,6 +1041,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
                   match extractDeclBodyText? fm ci.stx with | some b => b :: acc | none => acc
                 | _ => acc).head?
             else none
+          writtenStatement? := if headerOrigin == .english then writtenStatement? tree fm env else none
           memberLines := match headerOrigin, cinfo with
             | .english, .inductInfo ind =>
               let members := if isStructure env declName then getStructureFields env declName else

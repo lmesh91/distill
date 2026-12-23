@@ -29,6 +29,8 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from free_ports import require_free_ports
+
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -202,6 +204,7 @@ def running_app():
         ["node", "./node_modules/vite/bin/vite.js", "preview", "--host", "127.0.0.1", "--port", "4194", "--strictPort"],
     ]
     quiet = {"cwd": ROOT, "env": suite.ENV, "stdout": subprocess.DEVNULL, "stderr": subprocess.STDOUT}
+    require_free_ports(8081, 4194)
     running = [subprocess.Popen(command, **quiet) for command in commands]
     try:
         time.sleep(2.5)
@@ -232,6 +235,19 @@ def latex_from_lean(page) -> set[str]:
 
 def squeeze(latex: str) -> str:
     return re.sub(r"\s+", "", latex)
+
+
+def is_from_lean(latex: str, from_lean: set[str]) -> bool:
+    """Lean typeset it, or everything between its relations: "a ∈ ℤ" and "a = b = c" are a sentence to
+    Lean, and not one formula. A variable or a number looks the same whoever typesets it."""
+    if latex in from_lean:
+        return True
+    if len(latex) <= 3 or re.fullmatch(r"\\mathbb\{?[A-Z]\}?", latex):
+        return True
+    relations = re.finditer(r"\\in(?![a-z])|(?<!\\n)=|\\leq?(?![a-z])|<", latex)
+    return any(
+        is_from_lean(latex[: r.start()], from_lean) and is_from_lean(latex[r.end() :], from_lean) for r in relations
+    )
 
 
 def shown(line: dict) -> str:
@@ -272,7 +288,7 @@ def check_text(pieces: list[dict], from_lean: set[str], is_title: bool = False) 
         if STUCK.search(latex):
             problems.append(f"a function without brackets: {latex}")
         # A variable or a number looks the same whoever typesets it.
-        if len(squeeze(latex)) > 3 and squeeze(latex) not in from_lean:
+        if not is_from_lean(squeeze(latex), from_lean):
             problems.append(f"not typeset by Lean: {latex}")
     return problems
 
