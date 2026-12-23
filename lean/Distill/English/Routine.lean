@@ -205,20 +205,25 @@ private def candidates (type : Expr) (body : Expr → MetaM Expr) : MetaM (Array
   let all := found ++ equation?.toArray ++ others
   return (all.filter (!·.hasExprMVar)).foldl (init := #[]) fun out e => if out.contains e then out else out.push e
 
-/-- The tactics that can close what is left of a routine step. -/
-private def closers (goal : Expr) : MetaM (List String) := do
-  let isEquation := goal.isAppOfArity ``Eq 3
-  -- A general fact, such as `∀ x y, R x y → R y x`, for the facts that are known.
+/-- A general fact, such as `∀ x y, R x y → R y x`, for the facts that are known. -/
+private def generalFacts (goal : Expr) : MetaM (List String) := do
   let mut general := []
   for d in ← getLCtx do
     if !d.isImplementationDetail && (← isProp d.type) then
       let type := (← instantiateMVars d.type).consumeMData
       if type.isForall && type.getForallBody.getAppFn == goal.getAppFn then
         general := s!"apply {d.userName} <;> first | assumption | (and_intros <;> assumption)" :: general
+  return general
+
+/-- The tactics that can close what is left of a routine step. -/
+private def closers (goal : Expr) : MetaM (List String) := do
+  let isEquation := goal.isAppOfArity ``Eq 3
+  let general ← generalFacts goal
   -- Orders on other numbers than `omega` knows.
   let equations ← rewritings goal
   let isOrder := [``LE.le, ``LT.lt, ``GE.ge, ``GT.gt].any goal.isAppOf
-  return ["assumption", "rfl", "omega"] ++ (if goal.isConstOf ``False then ["contradiction"] else []) ++ (if isEquation then ["grobner"] else []) ++ general ++
+  if goal.isConstOf ``True then return ["trivial"]
+  return ["assumption", "rfl", "omega", "contradiction"] ++ (if isEquation then ["grobner"] else []) ++ general ++
     (if isOrder then ["grind"] else []) ++ equations
 where
   /-- Putting equal things in place of each other: from `A ∩ B = A` and `x ∈ A` to `x ∈ A ∩ B`, or from
@@ -257,8 +262,7 @@ private def throughMeanings (g : MVarId) : TacticM (MVarId × Array String) := d
   let mut g := g
   let mut script := #[]
   let (meanings, decls) ← g.withContext do return (← equivalences, (← getLCtx).decls.toArray.filterMap id)
-  for (meaning, p, q) in meanings do
-    unless q.isAppOf ``Exists || q.isAppOf ``And do continue
+  for (meaning, p, _) in meanings do
     for d in decls do
       if d.isImplementationDetail || !(← g.withContext (isProp d.type)) then continue
       let type := (← instantiateMVars d.type).consumeMData
@@ -320,6 +324,8 @@ private partial def close? (g : MVarId) (fuel : Nat) : TacticM (Option String) :
   let given ← g.getType
   let goal ← asExistence given
   if goal.isAppOfArity ``Exists 2 then
+    -- "There is a y such that R x y", from "for every x there is a y such that R x y"
+    for lean in ← generalFacts goal do if ← closes g lean then return some lean
     if !given.isAppOf ``Exists then
       for lean in ["assumption", "omega"] do if ← closes g lean then return some lean
     if fuel == 0 then return none
@@ -341,6 +347,13 @@ private partial def close? (g : MVarId) (fuel : Nat) : TacticM (Option String) :
     if let some first ← close? left.mvarId! fuel then
       if let some second ← close? right.mvarId! fuel then
         return some s!"refine ⟨?_, ?_⟩; ({first}); {second}"
+      -- The first part can be what shows the second: "n = 2 * k + 1, and n is odd".
+      let known := (← getLCtx).getUnusedName `hp
+      let rest ← mkFreshExprSyntheticOpaqueMVar (mkForall known .default p q)
+      right.mvarId!.assign (mkApp rest left)
+      let (_, g') ← rest.mvarId!.intro known
+      if let some second ← close? g' fuel then
+        return some s!"refine (fun {known} => ⟨{known}, ?_⟩ : {← ppExprClean p} → _) ?_; rotate_left; ({first}); {second}"
     restoreState saved
     return none
   for lean in ← closers goal do
@@ -392,16 +405,20 @@ private partial def closeInCases? (g : MVarId) (fuel : Nat) : TacticM (Option St
     if !(← g.withContext (instantiateMVars d.type)).consumeMData.isAppOfArity ``Or 2 then continue
     let saved ← saveState
     let split := s!"rcases {d.userName} with {d.userName} | {d.userName}"
+    let inCase (g : MVarId) : TacticM (Option String) := do
+      let (g, parts) ← takeApart g
+      let some last ← closeInCases? g (fuel - 1) | return none
+      return some ("; ".intercalate (parts.push last).toList)
     if let some [left, right] ← run? g split then
-      if let some first ← closeInCases? left (fuel - 1) then
-        if let some second ← closeInCases? right (fuel - 1) then
+      if let some first ← inCase left then
+        if let some second ← inCase right then
           return some s!"{split}; ({first}); {second}"
     restoreState saved
   return none
 
 /-- Close `g` by a routine step, and return the Lean for it. Definitions are unfolded only if it cannot
 be done without. -/
-def routine? (g : MVarId) : TacticM (Option String) := do
+partial def routine? (g : MVarId) : TacticM (Option String) := do
   let saved ← saveState
   let goals ← getGoals
   let g ← withoutAuxDecls g
@@ -422,13 +439,14 @@ def routine? (g : MVarId) : TacticM (Option String) := do
     if ← (collectFVars (collectFVars {} a) b).fvarIds.anyM isSet then return none
     for name in ← extLemmasFor goal do
       let saved ← saveState
-      if let some goals ← run? g s!"apply {name}" then
+      let count := (← forallMetaTelescope (← inferType (← mkConstWithFreshMVarLevels name))).2.1.toList.countP (·.isExplicit)
+      if let some goals ← run? g s!"refine {name}{String.join (List.replicate count " ?_")}" then
         let mut scripts := #[]
         for g in goals do
           let some script ← close g #[] | break
           scripts := scripts.push s!"({script})"
         if scripts.size == goals.length then
-          return some s!"apply {name} <;> [{", ".intercalate scripts.toList}]"
+          return some s!"refine {name}{String.join (List.replicate goals.length " ?_")}; {"; ".intercalate scripts.toList}"
       restoreState saved
     return none
   let close (g : MVarId) (script : Array String) : TacticM (Option String) := do
@@ -443,7 +461,11 @@ def routine? (g : MVarId) : TacticM (Option String) := do
       (g, script) := (g', script.push s!"intro {name}")
     let negations := "simp only [not_or, not_exists, not_and, Classical.not_not] at *"
     -- In the Lean that is shown, other facts can be in scope, and then this can have nothing to do.
-    if let some [g'] ← run? g negations then (g, script) := (g', script.push s!"(try {negations})")
+    match ← run? g negations with
+    | some [g'] => (g, script) := (g', script.push s!"(try {negations})")
+    -- A computation with numbers can end here.
+    | some [] => return some ("; ".intercalate (script.push negations).toList)
+    | _ => pure ()
     let (g₀, meanings) ← throughMeanings g
     script := script ++ meanings
     let (g₁, parts) ← takeApart g₀
@@ -471,6 +493,16 @@ def routine? (g : MVarId) : TacticM (Option String) := do
       restoreState before
       found? ← concreteSets g withUnfolding
       found? := found?.map fun lean => "; ".intercalate (named.push lean).toList
+    if found?.isNone then
+      -- "P, and Q": each of them can be a routine step.
+      restoreState before
+      if let some (p, q) := (← g.withContext do instantiateMVars (← g.getType)).and? then
+        let parts ← g.withContext do
+          return (← mkFreshExprSyntheticOpaqueMVar p, ← mkFreshExprSyntheticOpaqueMVar q)
+        g.assign (mkApp4 (mkConst ``And.intro) p q parts.1 parts.2)
+        if let some first ← routine? parts.1.mvarId! then
+          if let some second ← routine? parts.2.mvarId! then
+            found? := some s!"refine ⟨?_, ?_⟩; ({first}); {second}"
     if found?.isSome then setGoals goals else restoreState saved
     return found?
   catch _ =>

@@ -240,6 +240,57 @@ def elabClaim : ClauseElab := onMove fun ref move prefixReason => do
 def elabBareClaim : ClauseElab := fun c prefixReason =>
   claim c (if c[5].getNumArgs == 0 then #[] else (c[5].getArgs.back?.elim #[] extractFactList)) c[1] { given? := c[3][0]?, notes := c[4].getArgs } prefixReason
 
+/-! ## Counterexamples -/
+
+/-- "We give a counterexample." says that something exists for which the claim fails. -/
+scoped syntax (name := dcCounterexample)
+  ((((&"Here " &"is ") <|> (&"There " &"is ") <|> (&"We " distill_adverb* (&"give " <|> &"provide " <|> &"present " <|> &"exhibit " <|> &"construct ")))
+    &"a " &"counterexample")
+  <|> ((&"This " <|> (&"The " (&"statement " <|> &"claim "))) &"is " (&"false" <|> (&"not " &"true")))) : distill_clause
+
+@[distill_clause dcCounterexample] def elabCounterexample : ClauseElab := fun ref _ => withMainContext do
+  let g ← getMainGoal
+  let target ← instantiateMVars (← g.getType)
+  let some all ← negated? target | throwErrorAt ref "the goal does not say that something is false"
+  let .forallE _ T _ _ ← whnfR all | throwErrorAt ref "the goal does not say that something is false for some object"
+  if ← isProp T then throwErrorAt ref "the goal does not say that something is false for some object"
+  -- `∃ x y, P ∧ ¬Q` for `¬∀ x y, P → Q`
+  let claim? ← forallTelescope (← whnfR all) fun xs Q => do
+    let mut body := mkNot Q
+    for x in xs.reverse do
+      let type ← inferType x
+      if ← isProp type then
+        if body.containsFVar x.fvarId! then return none
+        body := mkAnd type body
+      else body ← mkAppM ``Exists #[← mkLambdaFVars #[x] body]
+    return some body
+  let some claim := claim? | throwErrorAt ref "say what the counterexample is"
+  let h ← mkFreshHypName "counterexample"
+  let new ← mkFreshExprSyntheticOpaqueMVar claim
+  let lean := "intro all; " ++ (← takeApartLean claim h.toString)
+  let enough ← mkFreshExprSyntheticOpaqueMVar (mkForall h .default claim target)
+  let goals ← getGoals
+  setGoals [enough.mvarId!]
+  runWritten ref s!"intro {h}; {lean}"
+  setGoals goals
+  g.assign (mkApp (← instantiateMVars enough) new)
+  replaceMainGoal [new.mvarId!]
+  recordLeanTactic s!"suffices {h} : {← ppExprOneLine claim} from (by {lean})"
+where
+  /-- `obtain ⟨x, y, p, q⟩ := h; exact q (all x y p)` -/
+  takeApartLean (claim : Expr) (h : String) : MetaM String := do
+    let mut e := claim
+    let mut objects := #[]
+    repeat
+      if let some (_, rest) := e.and? then e := rest
+      else if e.isAppOfArity ``Exists 2 then
+        let .lam _ _ body _ := e.appArg! | break
+        e := body
+      else break
+      objects := objects.push s!"x{objects.size + 1}"
+    let all := objects
+    return s!"obtain ⟨{", ".intercalate (all.push "q").toList}⟩ := {h}; exact q (all {" ".intercalate all.toList})"
+
 /-! ## Saying what exists -/
 
 /-- "We claim that n = 2 works": each part of the goal holds for these values. -/

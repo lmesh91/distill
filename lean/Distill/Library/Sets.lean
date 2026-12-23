@@ -14,6 +14,8 @@ structure Set (α : Type u) where
   mem : α → Prop
 
 distill noun Set "set of {1}"
+/-- A set whose elements are all from this type. -/
+distill noun "subset of {α}" (α : Type u) := Set α
 -- In a formula, the type of sets is the power set.
 distill latex (Set α) "\\mathcal{P}(#α)"
 

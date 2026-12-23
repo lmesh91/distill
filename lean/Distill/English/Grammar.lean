@@ -859,6 +859,11 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
             found := found.push { v with
               stx := mkNode dpSays #[mkNullNode subjects, v.stx], cost := noun.cost + v.cost }
     found := found ++ (← previous? p).toArray
+    -- "The statement says that 3 ∣ 0"
+    if let some says ← oneOf? p (["statement", "claim", "result", "formula"].flatMap fun it =>
+        [["says", "that"], ["says"], ["becomes"], ["reads"], ["is", "that"]].map (["the", it] ++ ·)) then
+      for r in ← proposition says.stop do
+        found := found.push { r with stx := mkNode dpSame #[says.stx, r.stx, noWords] }
     -- "the statement is true" is what is to be shown.
     if let some it ← oneOf? p (["statement", "claim", "result", "formula"].map (["the", ·])) then
       if let some holds ← oneOf? it.stop [["holds"], ["is", "true"], ["is", "clear"], ["is", "trivial"], ["is", "immediate"]] then
@@ -941,10 +946,17 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
     unless f.stx.isOfKind `num do
       found := found.push { f with stx := mkNode dpTerm #[f.stx, holds?.elim noWords (·.stx)], stop := holds?.elim f.stop (·.stop) }
     for v in ← predicate f.stop (isPlural := false) do
-      found := found.push { v with
-        stx := mkNode dpSays #[mkNullNode #[f.stx], v.stx], cost := f.cost + v.cost }
+      -- "n * n = 2 * k is even" is an equation, and says that this number is even.
+      let equation? := if f.stx.isOfKind ``«term_=_» then some f.stx[0] else none
+      let said := mkNode dpSays #[mkNullNode #[equation?.getD f.stx], v.stx]
+      found := found.push { v with cost := f.cost + v.cost
+                                   stx := if equation?.isSome then mkNode dpAnd #[mkNode dpTerm #[f.stx, noWords], noWords, said] else said }
   if found.isEmpty || !(← read).concepts.nodes.isEmpty then
     for fs in ← listOf formulas ["or"] p do
+      -- "P or Q is true"
+      if let some holds ← oneOf? fs.stop [["is", "true"], ["holds"], ["must", "hold"], ["must", "be", "true"]] then
+        let parts : Array Syntax := fs.stx.getArgs.mapIdx fun i s => if i % 2 == 0 then (mkNode dpTerm #[s, noWords]).raw else s
+        found := found.push { holds with stx := mkNode dpSame #[noWords, mkNode dpOr parts, holds.stx], cost := fs.cost }
       for isPlural in [false, true] do
         for v in ← predicate fs.stop isPlural do
           found := found.push { v with stx := mkNode dpSays #[fs.stx, v.stx], cost := fs.cost + v.cost }
@@ -1150,8 +1162,10 @@ private partial def prefixed (p : String.Pos.Raw) : ReadM (Array Reading) := do
       let start := comma?.elim a.stop (·.stop)
       let then? ← words? start ["then"]
       if then?.isNone && (needsThen || comma?.isNone) then return #[]
-      let separator := joined (comma?.toArray.map (·.stx) ++ then?.toArray.map (·.stx))
-      return (← proposition (then?.elim start (·.stop))).map fun b => { b with
+      let have? ← oneOf? (then?.elim start (·.stop))
+        [["we", "have", "that"], ["we", "have"], ["we", "get", "that"], ["we", "get"], ["it", "follows", "that"]]
+      let separator := joined (comma?.toArray.map (·.stx) ++ then?.toArray.map (·.stx) ++ have?.toArray.map (·.stx))
+      return (← proposition ((have? <|> then?).elim start (·.stop))).map fun b => { b with
         stx := withScope #[] [dpIf] b.stx fun b => mkNode dpIf #[if_.stx[0], a.stx, separator, b]
         cost := a.cost + b.cost }
   | "for" | "given" => do

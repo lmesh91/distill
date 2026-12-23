@@ -308,7 +308,7 @@ where
   remember (ref : Syntax) : TacticM Unit := do
     let count := (← getGoals).length
     let before ← withMainContext getLCtx
-    modifyGoalTracking fun gt => { gt with flatCase? := some (ref, count, before) }
+    modifyGoalTracking fun gt => { gt with flatCase? := some (ref, count, before), lastClaim? := none }
   /-- Conclude `P` from what is known in this case. -/
   sayInOtherWords (P : Expr) : TacticM Bool := withMainContext do
     let saved ← saveState

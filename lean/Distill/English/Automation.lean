@@ -47,6 +47,8 @@ structure GoalTrackingState where
   restatedFVars : Std.HashSet (FVarId × String) := {}
   suppressTacticRecording : Bool := false
   caseBranchGoals : Std.HashSet MVarId := {}
+  /-- The last claim that became a fact, if it is in the block that is being read. -/
+  lastClaim? : Option FVarId := none
   /-- Cases that were left before the goal was shown, with their first sentences. "In both cases, P" can still
   finish them. -/
   leftCases : Array (MVarId × Syntax) := #[]
@@ -410,6 +412,12 @@ private partial def operationsOn (e : Expr) (found : Array (Name × Name) := #[]
   | some new => operationsOn e (found.push new)
   | none => found
 
+/-- "transitive" for "transitivity", "disjoint" for "disjointness" -/
+def adjectivesOf (noun : String) : List String :=
+  let ends (a b : String) := (noun.dropSuffix? a).map (·.toString ++ b)
+  [ends "ivity" "ive", ends "etry" "etric", ends "ness" "", ends "ality" "al", ends "ility" "le",
+    ends "ity" "", ends "ity" "e"].filterMap id
+
 /-- Resolve a user-written "by the definition of X" or "by Y" phrase: a name in the registry, a
 method, a Lean name, or several of these joined by "and". -/
 partial def resolveReasonPhrase (stx : Syntax) (phrase : String) (isDef : Bool) :
@@ -438,6 +446,12 @@ partial def resolveReasonPhrase (stx : Syntax) (phrase : String) (isDef : Bool) 
       let rest ← resolveReasonPhrase stx ((name.map (·.toString)).getD rest) name.isSome
       return .several (first.parts ++ rest.parts)
   if let some reason ← byProperty? phrase then return reason
+  -- "By definition of divides": Lean has no definition to unfold here that a reader would know. What the
+  -- step needs is shown as a detail.
+  if isDef then
+    let nodes := (getConcepts (← getEnv)).nodes
+    if (phrase :: adjectivesOf phrase).any fun word => [WordClass.verb, .adjective, .noun].any fun c =>
+        nodes.contains (nextWord c.key word) then return .none
   throwErrorAt stx "unknown Distill concept or theorem '{phrase}'"
 where
   /-- "By transitivity" is by the definition of "transitive", or by a theorem such as "transitivity of the
@@ -469,11 +483,6 @@ where
       if key.startsWith s!"{normalizePhrase name} of " then
         found ++ (entries.filter (·.kind == .theorem)).map (·.declName) else found
     return if theorems.isEmpty then none else some (.choice (theorems.map (.theoremRef stx ·)))
-  /-- "transitive" for "transitivity", "disjoint" for "disjointness" -/
-  adjectivesOf (noun : String) : List String :=
-    let ends (a b : String) := (noun.dropSuffix? a).map (·.toString ++ b)
-    [ends "ivity" "ive", ends "etry" "etric", ends "ness" "", ends "ality" "al", ends "ility" "le",
-      ends "ity" "", ends "ity" "e"].filterMap id
   resolveOne? (phrase : String) (isDef : Bool) : TacticM (Option ResolvedReason) := do
     let env ← getEnv
     let entries := findByPhrase env phrase

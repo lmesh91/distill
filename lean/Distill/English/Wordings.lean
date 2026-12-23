@@ -36,6 +36,10 @@ scoped wording Move.claim
   "(Substituting|Plugging|Putting) {sources} into {facts} [,]
    [(we ~ (have|get|obtain|conclude|deduce|see|find) [that]|{link})] ~ {claim} {notes}"
 scoped wording (priority := low) Move.claim "{opening} {claim} ~ [{reason}] [[,] (since|because|as !(desired|required|claimed|needed|wanted|well|follows)) {facts}] {notes}"
+scoped wording Move.claim "We have [(now|thus|therefore)] (shown|proved|proven|established|seen) that {claim} {notes}"
+scoped wording Move.claim
+  "(Simplifying|Rearranging|Expanding|Factoring|Combining|Solving for {object}|(Adding|Subtracting|Combining|Comparing) (these|the) [two] (equations|equalities|inequalities))
+   [,] [(this|both sides) [,]] (we ~ (have|get|obtain|conclude|deduce|see|find) [that]|{link}) ~ {claim} {notes}"
 scoped wording Move.claim "It follows ~ [that] {claim} ~ [{reason}] {notes}"
 scoped wording Move.claim "It follows ~ from {facts} that {claim} {notes}"
 scoped wording Move.claim
@@ -70,6 +74,7 @@ scoped wording Move.reduce
 scoped wording Move.reduce "We ~ (need|want|have) to (find|give|exhibit) (a|an|some) {described} {notes}"
 scoped wording Move.prove "We ~ [(will|shall)] ~ (show|prove|establish|claim) that {goal} {notes}"
 scoped wording Move.prove "We ~ (derive|reach|show) a contradiction"
+scoped wording Move.prove "We ~ [(will|shall)] ~ (show|prove|establish) {relation} {notes}"
 scoped wording Move.prove "It remains to (show|prove|establish) [that] {goal} {notes}"
 scoped wording Move.prove
   "(We ~ (need|have|want|wish)|(Our|The) goal is) to (show|prove|establish) [that] {goal} {notes}"
@@ -179,13 +184,14 @@ scoped wording (priority := high) Move.supposeFor
 scoped wording Move.done "We are done"
 scoped wording Move.done "As (desired|required|claimed|needed|wanted)"
 scoped wording Move.done
-  "(This|Which) (completes|finishes|concludes) the (proof|argument)"
+  "(This|Which) (completes|finishes|concludes) the (proof|argument|induction)"
 scoped wording Move.done "This proves the (claim|theorem|lemma|proposition|result)"
 scoped wording Move.done
   "(This|Which) is what we (wanted|needed|had) to (show|prove)"
 scoped wording Move.done
   "(This|The (claim|result|statement)) (is (clear|immediate|true|obvious)|holds|follows)
    [by (assumption|hypothesis|definition)]"
+scoped wording Move.done "Which ~ (is (clear|immediate|true|obvious|trivial)|holds)"
 scoped wording Move.done "There is nothing left to (show|prove)"
 scoped wording Move.omit "Proof omitted"
 

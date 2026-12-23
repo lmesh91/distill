@@ -391,12 +391,19 @@ scoped syntax (name := ddLetting)
   sepBy1(atomic(ident " = " formulaParser), ", ", (atomic(", " &"and ") <|> ", " <|> " and ")) (", ")? : distill_discourse
 scoped syntax (name := ddCaseHeader) distill_case_header : distill_discourse
 scoped syntax (name := ddAdverb) distill_lead_adverb (", ")? : distill_discourse
+/-- "Multiplying out, a * b = …": what the writer did to get what comes next. -/
+scoped syntax (name := ddAlgebra)
+  atomic((&"Simplifying" <|> &"Rearranging" <|> (&"Expanding" (&" the " &"product")?) <|> &"Factoring" <|> (&"Multiplying" (&" out")?)
+    <|> &"Substituting" <|> &"Combining") ", ") : distill_discourse
 scoped syntax (name := ddToShow)
   &"To " (&"show " <|> &"prove ") (distill_prop <|> distill_phrase_word+) (", ")?
   : distill_discourse
 /-- "By definition a ∣ b": the reason has no name after it. -/
 scoped syntax (name := ddByDefinition)
   atomic((&"By " <|> "by ") &"definition" notFollowedBy(&"of " <|> &"and ")) (", ")? : distill_discourse
+/-- "Symmetric: …" begins the proof of one part of what is to be shown. -/
+scoped syntax (name := ddPart)
+  notFollowedBy(&"Existence" <|> &"Uniqueness" <|> &"Conversely") atomic(ident ": ") : distill_discourse
 scoped syntax (name := ddByReason)
   atomic(
     (atomic(&"By " notFollowedBy(&"way ")) <|> "by " <|> &"Using " <|> &"using " <|> &"Applying " <|> &"applying "
@@ -441,6 +448,8 @@ scoped syntax (name := dlRemark)
   atomic(", " lookahead((&"a " &"contradiction") <|> &"contradicting" <|> &"as "
     <|> &"which " <|> &"say "))
   : distill_link
+/-- "a = b = c is even": a calculation that goes on with what is said of its value. -/
+scoped syntax (name := dlIs) lookahead(&"is ") : distill_link
 /-- "n ∣ b - a, that is, b ≡ a (mod n)": the same in other words. -/
 scoped syntax (name := dlThatIs) atomic(", " ((&"that " &"is") <|> (&"in " &"other " &"words")) ", ") : distill_link
 /-- "3 is a counterexample, because 3 is not even": the reason is a claim of its own. -/
@@ -927,6 +936,12 @@ scoped syntax (name := dsLetBe)
   atomic("Let " distill_var_list &" be ") (&"a " <|> &"an ")? descriptionParser
   (atomic((", ")? " and " (&"let ")? distill_var_list ((&"be " (&"a " <|> &"an ")?) <|> &"a " <|> &"an ")) descriptionParser)*
   distillPeriod : distill_stmt_line
+/-- "Let f : ℤ → ℤ be the function given by f(n) = 2 * n + 1." -/
+scoped syntax (name := dsFunction)
+  atomic(("Let " <|> &"Define " <|> (&"Consider " (&"the " &"function ")?)) ident " : " formulaParser
+    ((&"be " (&"the " <|> &"a ")? (&"function " (&"with " <|> ((&"given " <|> &"defined ") &"by ")) <|> (&"given " <|> &"defined ") &"by "))
+      <|> ((&"given " <|> &"defined ") &"by ") <|> "by "))
+  formulaParser (&"for " (&"all " <|> &"every " <|> &"each ") ident)? distillPeriod : distill_stmt_line
 /-- "Let x ∈ A." -/
 scoped syntax (name := dsLet) "Let " objectsParser distillPeriod : distill_stmt_line
 scoped syntax (name := dsSuppose)

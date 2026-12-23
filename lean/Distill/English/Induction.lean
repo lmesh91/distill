@@ -94,6 +94,20 @@ private def inductionCase : AskingElab := fun ref move _ steps => do
 @[distill_indented_section Move.inductionCase]
 def elabInductionCaseWithSteps := inductionCase.section
 
+/-- "By induction, the result holds for all n." comes after both parts are shown. -/
+scoped syntax (name := dcByInduction)
+  (&"By " <|> &"by ") (&"the " &"principle " &"of ")? (&"mathematical ")? &"induction" (", ")?
+  ((&"the " (&"result" <|> &"claim" <|> &"statement" <|> &"theorem" <|> &"formula" <|> &"proposition")
+      (&"holds" <|> (&"is " &"true") <|> &"follows")
+      (&"for " (&"all " <|> &"every ") ((&"natural " (&"numbers " <|> &"number ")) <|> &"integers " <|> &"integer ")? formulaParser)?)
+    <|> distill_prop) : distill_clause
+
+@[distill_clause dcByInduction] def elabByInduction : ClauseElab := fun ref _ => do
+  if !(← getGoals).isEmpty then
+    throwErrorAt ref "the induction is not finished: {← (← getMainGoal).withContext (do ppExprOneLine (← getMainTarget))} is left to show"
+  let said := ref.getArgs.back!
+  if said.isOfKind ``dpProposition then elabForwardStep #[] said .none (allowPostClose := true)
+
 @[distill_clause Move.supposeFor]
 def elabSupposeFor : ClauseElab := onMove fun ref move _ => do
   let .supposeFor object := move | throwUnsupportedSyntax

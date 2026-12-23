@@ -43,6 +43,8 @@ syntax (name := Slot.opening) lookahead(&"If " <|> &"There " <|> &"Every " <|> &
   <|> &"Both " <|> &"Neither " <|> &"When " <|> &"Whenever " <|> &"Not " <|> &"The ") : distill_slot
 /-- What is left to show. -/
 syntax (name := Slot.goal) distill_prop : distill_slot
+/-- A formula such as `A ⊆ B`, without "that" before it. -/
+syntax (name := Slot.relation) atomic(notFollowedBy(&"that " <|> &"both " <|> &"the ") formulaParser) : distill_slot
 /-- What a goal is split into, as formulas or in words. -/
 syntax (name := Slot.parts) (atomic(term " and " term) <|> distill_phrase_word+) : distill_slot
 /-- "by the definition of subset" -/
@@ -227,7 +229,7 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
       return .reduce (mkNode dpProp #[mkNode dpExists #[there, mainPhrase phrase]]) reason facts
     return .reduce (← slot `goal) reason facts
   -- "We derive a contradiction" has no slot for its goal.
-  | ``Move.prove => return .prove ((slot `goal).getD (mkIdent ``False)) reason
+  | ``Move.prove => return .prove ((slot `goal <|> slot `relation).getD (mkIdent ``False)) reason
   | ``Move.split => return .split #[] (if (slot `parts).isNone then .directions else .parts) reason
   | ``Move.cases =>
     let count := (slot `count).bind fun n => caseCountOfWord? (n.reprint.getD "").trimAscii.toString
