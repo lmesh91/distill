@@ -868,7 +868,8 @@ private def runConcreteCloser : TacticM String := do
   if ← tryTac `(tactic| (left; assumption)) then return "left; assumption"
   if ← tryTac `(tactic| (right; assumption)) then return "right; assumption"
   if ← tryTac `(tactic| (constructor <;> assumption)) then return "constructor <;> assumption"
-  if ← tryTac `(tactic| (exfalso; assumption)) then return "exfalso; assumption"
+  if !distill.directReasons.get (← getOptions) then
+    if ← tryTac `(tactic| (exfalso; assumption)) then return "exfalso; assumption"
   for d in (← getLCtx).decls.toList.reverse.filterMap id do
     if !d.isImplementationDetail && !d.userName.hasMacroScopes && d.type.isAppOfArity ``Eq 3 then
       let hId := mkIdent d.userName
@@ -1405,16 +1406,31 @@ private def proveReading (claimType : Expr) (facts : Array ResolvedFact) (reason
     recordUnsaid .justification just reason claimType stateBefore recordedLean
   return { pf := finalPf, usedFVars := usedFinal, usedDefs := just.defs, recordedLean }
 
+/-- `proveReading`, with a warning if the claim follows only because the facts contradict each other. -/
+private def proveDirectly (claimType : Expr) (facts : Array ResolvedFact) (reason : ResolvedReason) :
+    TacticM JustificationResult := do
+  let saved ← saveState
+  try
+    withOptions (distill.directReasons.set · true) <|
+      proveReading claimType facts reason
+  catch e =>
+    let failed ← saveState
+    restoreState saved
+    let some proved ← observing? (proveReading claimType facts reason) | failed.restore; throw e
+    logWarning "This follows only because the facts so far contradict each other, and from those everything \
+      follows. Say which facts it comes from with \"since\", or say that this is a contradiction."
+    return proved
+
 @[inherit_doc proveReading]
 def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason : ResolvedReason) :
     TacticM JustificationResult := do
   let readings := reason.readings
-  if let #[reading] := readings then return ← proveReading claimType facts reading
+  if let #[reading] := readings then return ← proveDirectly claimType facts reading
   let mut failure? : Option Exception := none
   for reading in readings do
     let s ← saveState
     try
-      let proved ← proveReading claimType facts reading
+      let proved ← proveDirectly claimType facts reading
       if reading.theorems.all proved.pf.getUsedConstants.contains then
         for part in reading.parts do if let .theoremRef stx declName := part then addConstInfo stx declName
         return proved

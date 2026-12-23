@@ -81,10 +81,12 @@ private def run? (g : MVarId) (lean : String) (heartbeats : Nat := 4000) : Tacti
   return left?
 
 private def closes (g : MVarId) (lean : String) : TacticM Bool := do
-  let saved ← saveState
-  let done := (← run? g lean) == some []
-  if !done then restoreState saved
-  return done
+  let close (g : MVarId) : TacticM Bool := do
+    let saved ← saveState
+    let done := (← run? g lean) == some []
+    if !done then restoreState saved
+    return done
+  if ["omega", "grind", "grobner"].contains lean then closesDirectly g close else close g
 
 /-- `e`, where `a ∣ b` says that `b = a * k` for some `k`, and `y ∈ {f x | x ∈ A}` that there is such an `x`. -/
 private def asExistence (e : Expr) : MetaM Expr := do

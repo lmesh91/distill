@@ -17,6 +17,56 @@ register_option distill.uncitedMethods : Bool := {
     method is then shown as a detail of the step."
 }
 
+register_option distill.directReasons : Bool := {
+  defValue := false
+  descr := "Do not prove a claim only from facts that contradict each other. Distill sets this itself \
+    where it looks for a reason, and says so if there is no other."
+}
+
+/-- Whether `close` closes `g` for a reason that is about the claim. From facts that contradict each other
+everything follows, but a writer who says "then a = 5" does not mean that. Where the facts do, it has to work
+without one of them. -/
+def closesDirectly (g : MVarId) (close : MVarId → TacticM Bool) : TacticM Bool := do
+  let start ← saveState
+  if !(← close g) then return false
+  if !distill.directReasons.get (← getOptions) then return true
+  if (← g.withContext do whnfR (← instantiateMVars (← g.getType))).isConstOf ``False then return true
+  let done ← saveState
+  let used := collectFVars {} (← instantiateMVars (.mvar g))
+  start.restore
+  let provesAnything (g : MVarId) : TacticM Bool := do
+    let saved ← saveState
+    let any ← try close (← g.exfalso) catch _ => pure false
+    saved.restore
+    return any
+  let facts ← g.withContext do
+    (← getLCtx).decls.toArray.filterMap id |>.filterM fun d => return !d.isImplementationDetail && (← isProp d.type)
+  let facts := facts.map (·.fvarId)
+  -- "a - b = 2 * x + 1" can be put into the claim, and then no fact is needed any more.
+  let mut rules : SimpTheorems := {}
+  for fact in facts do
+    let type := (← g.withContext do instantiateMVars (← fact.getType)).consumeMData
+    -- "-1 = 1 * -1" says nothing about an object, and rewriting with it does not end.
+    if type.isEq && type.hasFVar then
+      rules ← g.withContext do rules.add (.fvar fact) #[] (.fvar fact)
+  let context ← Simp.mkContext (config := { maxSteps := 500 }) (simpTheorems := #[rules]) (congrTheorems := ← getSimpCongrTheorems)
+  let written? ← tryCatchRuntimeEx (some <$> g.withContext do simpTarget g context) fun _ => return none
+  if let some (some g, _) := written? then
+    if ← close (← g.tryClearMany facts) then return true
+  start.restore
+  -- What the proof uses is enough for the claim. Is it also enough for anything?
+  let (facts, others) := facts.partition used.fvarSet.contains
+  let g ← g.tryClearMany others
+  if !(← provesAnything g) then
+    done.restore
+    return true
+  let start ← saveState
+  for fact in facts.toList.take 6 do
+    if let some g ← observing? (g.clear fact) then
+      if !(← provesAnything g) then if ← close g then return true
+    start.restore
+  return false
+
 /-- A method, and the tactic of it that proved a goal. -/
 structure MethodRun where
   method : Method
@@ -100,9 +150,13 @@ def runMethod? (method : Method) (facts : Array FVarId := #[]) (theorems : Array
     let some d := (← getLCtx).find? fact | return none
     return if d.userName.hasMacroScopes then none else some (mkIdent d.userName)
   let constants := theorems.map mkIdent
+  let closes (tactic : Syntax) : TacticM Bool := do
+    let ok ← closesDirectly (← getMainGoal) fun g => do setGoals [g]; closesGoal tactic heartbeats?
+    if ok then setGoals []
+    return ok
   let attempt (tactic : Syntax) (names : Array Ident) : TacticM (Option Syntax) := do
     let some tactic := fillFacts tactic names | return none
-    return if ← closesGoal tactic heartbeats? then some tactic else none
+    return if ← closes tactic then some tactic else none
   for tactic in method.tactics do
     let start ← saveState
     let some ran ← attempt tactic ((← facts.filterMapM nameOf) ++ constants) | continue
@@ -123,7 +177,7 @@ def runMethod? (method : Method) (facts : Array FVarId := #[]) (theorems : Array
       if mentionsFacts tactic then continue
       let tactic : TSyntax `tactic := ⟨tactic⟩
       let applied ← `(tactic| (apply $thm <;> first | assumption | $tactic:tactic))
-      if ← closesGoal applied heartbeats? then return some { method, tactic := applied }
+      if ← closes applied then return some { method, tactic := applied }
   return none
 
 /-- Try to close the main goal with a method that nobody named, if the document allows it. -/
