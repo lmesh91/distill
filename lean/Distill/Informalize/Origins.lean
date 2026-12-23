@@ -32,6 +32,12 @@ private def justSaid? : PlannedAction → Option (Formula × Bool)
   | .move (.introduce items) => match items.back? with
     | some (.fact f) | some (.member f) => some (f, false)
     | _ => none
+  -- "The claim holds for n" is the first fact about `n`.
+  | .move (.supposeFor object) => do
+    let n ← object.expr.fvarId?.bind object.lctx.find?
+    let hypothesis ← object.lctx.findDecl? fun d =>
+      if d.index > n.index && d.type.containsFVar n.fvarId then some d.type else none
+    return ({ object with expr := (instantiateMVarsCore object.mctx hypothesis).1 }, false)
   | _ => none
 
 private def mark (known : Known) (last? : Option (Formula × Bool)) (f : Formula) : Formula :=
