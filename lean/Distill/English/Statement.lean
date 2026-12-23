@@ -120,20 +120,31 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
           return (extractVarList names, next.getArgs.back!)
         pure (#[(extractVarList line[1], line[4])] ++ more)
       else if line.isOfKind ``dsLet then pure #[(#[], line[1])]
+      else if line.isOfKind ``dsSuppose then
+        -- "Suppose A and B are sets with A ⊆ B" says what `A` and `B` are, unless that is known.
+        let known := introductions.flatMap fun (_, d?) => d?.elim #[] (·.names.map (·.getId))
+        match saysWhatKind? (mainReading line[2][0]) with
+        | some (names, phrase) => pure (if names.any (known.contains ·.getId) then #[] else #[(names, phrase)])
+        | none => pure #[]
       else pure #[]
     if phrases.isEmpty then introductions := introductions.push (line, none)
     for (names, phrase) in phrases do
       let known := earlier
       -- What was introduced before decides whether "element of X" is about a type or a set.
       let d ← runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders known fun _ =>
-        introduced names phrase
+        introducedByName names phrase
       introductions := introductions.push (line, some d)
       for x in d.names do earlier := earlier.push (← objectBinder d x)
   let mut binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := #[]
   let mut conclusion? : Option (TSyntax `term) := none
   let mut usedNames : Array Name := #[]
   -- All sets in a statement are sets of the same type, unless it says something else.
-  if introductions.any (fun (_, d?) => d?.any (·.isOpenType)) &&
+  let env ← getEnv
+  let isAboutSets : Syntax × Option Described → Bool
+    | (_, some d) => d.isOpenType
+    | (line, none) => (line.isOfKind ``dsThen && isAboutEveryOpenType env line[1]) ||
+      (line.isOfKind ``dsClaim && isAboutEveryOpenType env line[0])
+  if introductions.any isAboutSets &&
       !introductions.any (fun (_, d?) => d?.any (·.names.any (·.getId == `α))) then
     usedNames := usedNames.push `α
     binders := binders.push (← `(bracketedBinder| {$(mkIdent `α) : Type _}))

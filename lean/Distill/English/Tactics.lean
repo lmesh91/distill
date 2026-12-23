@@ -665,7 +665,7 @@ private def introduceObject (xId : Ident) (type? : Option Syntax) : TacticM Unit
       let tgtPp ← ppExpr targetWhnf
       throwError m!"cannot introduce '{xId.getId}': goal '{tgtPp}' is not universally quantified"
     if let some type := type? then
-      let expectedTy ← Tactic.elabTerm type none
+      let expectedTy ← Term.withoutErrToSorry <| Tactic.elabTerm type none
       if !(← isDefEq targetWhnf.bindingDomain! expectedTy) then
         let domPp ← ppExpr targetWhnf.bindingDomain!
         throwError m!"expected type '{domPp}', got '{← ppExpr expectedTy}'"
@@ -737,7 +737,7 @@ def introduceFact (propStx : Syntax) : TacticM Unit := do
 private def introductions (items : Array (Intro Syntax)) : TermElabM (Array (Intro Syntax)) :=
   items.flatMapM fun
     | .described names phrase => do
-      let d ← introduced (names.map (⟨·⟩)) phrase
+      let d ← introducedByName (names.map (⟨·⟩)) phrase
       if let some c := d.structure? then throwErrorAt c "introduce a type in the statement of a theorem"
       return d.names.map (.object ·.raw (d.type?.map (·.raw))) ++ d.conditions.map (.fact ·.raw)
     | .member fact => do

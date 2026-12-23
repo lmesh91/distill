@@ -396,8 +396,9 @@ where
     if !isDef then
       let methods := methodsNamed env phrase
       if !methods.isEmpty then return some (.method stx phrase methods)
-    let trimmed := phrase.trimAscii.toString
-    if !trimmed.contains ' ' then
+    -- A theorem without a name in English has the words of its Lean name: "union comm" is `union_comm`.
+    let trimmed := phrase.trimAscii.toString.replace " " "_"
+    if !trimmed.isEmpty then
       try
         let resolved ← resolveGlobalConstNoOverload (mkIdent trimmed.toName)
         addConstInfo stx resolved

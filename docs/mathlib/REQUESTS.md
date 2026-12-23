@@ -10,6 +10,10 @@ These say something untrue, so they matter more than coverage.
 
 ## The English side
 
+### 9. A structure is forgotten by the lines after it (new, breaks a test)
+
+"Let G and H be groups. Let f be a homomorphism from G to H. Let x be an element of G." fails with "failed to synthesize MulOne G". `objectBinder` in `English/Statement.lean` puts only `(G : Type _)` into `earlier`, without `[Group G]`. It could return both binders, as `lowerStatementLinesOpt` does further down with `says c #[x]`. `ker_mul` in `DistillMathlibTests/Areas.lean` is `(one_way)` until then, and that mark fails when it is no longer needed.
+
 ### 10. Titles drop the apostrophe
 
 "distill theorem foo'" is read back as `foo`. Mathlib has thousands of primed names, and usually the unprimed one exists too. `titleToDeclName` could keep a title that is one word and a Lean name as it is.

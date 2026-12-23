@@ -177,6 +177,11 @@ private def Reason.say (r : Reason) : MetaM SaidReason := do
     after := " by the " ++ name
     before := "By the definition of " ++ (← definitionPhrase d.declName d.phrase) ++ ", " }
 
+private def relationPhrase (symbol : String) : Phrase :=
+  let latex := [("=", "="), ("≤", "\\le"), ("<", "<"), ("≥", "\\ge"), (">", ">"), ("↔", "\\iff"), ("⊆", "\\subseteq"),
+    ("∣", "\\mid"), ("≠", "\\neq")].lookup symbol
+  { text := #[.math symbol latex], source := symbol }
+
 /-! ## Moves in words -/
 
 /-- The words for a move. Everything that Distill writes about a proof is here, and
@@ -184,16 +189,17 @@ private def Reason.say (r : Reason) : MetaM SaidReason := do
 def Move.say (move : Move Formula Reason) : MetaM Phrase := Phrase.capitalize <$> go move
 where go : Move Formula Reason → MetaM Phrase
   | .introduce items => do
-    -- The kind of an object, if there is a word for it: "Let a and b be natural numbers."
-    let kinds ← items.toList.filterMapM fun
-      | .object x none => return some (← x.phrase, ← x.kind?)
-      | _ => return none
-    if let (xs@((_, some kind) :: _), true) := (kinds, kinds.length == items.size) then
-      if xs.all fun (_, k) => k.any (·.one.source == kind.one.source) then
-        let names := xs.map (·.1)
-        let sentence (names : List Phrase) := Core.say "Let {names} be {kind}." [("names", listPhrases names),
-          ("kind", if names.length == 1 then withArticle kind.one else kind.many)]
-        return { text := (sentence names).text, source := "\n".intercalate (names.map fun x => (sentence [x]).source) }
+    -- The kind of the objects, if one word fits all of them: "natural number".
+    let kinds : List (Option SaidConcept) ← items.toList.filterMapM fun
+      | .object x none => return some (← x.kind?)
+      | .fact _ => return none
+      | _ => return some none
+    let kind? := match kinds with
+      | some kind :: _ => if kinds.all fun k => k.any fun k : SaidConcept => k.one.source == kind.one.source then some kind else none
+      | _ => none
+    let ofKind (objects : List Phrase) : Phrase := match kind? with
+      | none => listPhrases objects
+      | some kind => listPhrases objects ++ " be " ++ (if objects.length == 1 then withArticle kind.one else kind.many)
     let introduced ← items.toList.mapM fun
       | .object x none => return (true, ← x.phrase)
       | .object x (some type) =>
@@ -202,12 +208,12 @@ where go : Move Formula Reason → MetaM Phrase
       | .fact f => return (false, ← f.asClaim)
       | .described _ f => return (true, ← f.phrase)
     let sayOne := fun (isObject, p) =>
-      Core.say (if isObject then "Let {it}." else "Suppose that {it}.") [("it", p)]
+      if isObject then Core.say "Let {it}." [("it", ofKind [p])] else Core.say "Suppose that {it}." [("it", p)]
     let sentences := introduced.map sayOne
     -- Distill source has a sentence for each, and the reader sees them joined.
     let source := "\n".intercalate (sentences.map (·.source))
     let (objects, facts) := (introduced.filter (·.1), introduced.filter (!·.1))
-    let slots := [("objects", listPhrases (objects.map (·.2))), ("facts", listPhrases (facts.map (·.2)))]
+    let slots := [("objects", ofKind (objects.map (·.2))), ("facts", listPhrases (facts.map (·.2)))]
     let inOrder := (introduced.dropWhile (·.1)).all (!·.1)
     let hasMember := items.any fun | .member _ => true | _ => false
     let shown :=
@@ -216,7 +222,7 @@ where go : Move Formula Reason → MetaM Phrase
           (facts.length > 1 && facts.any (·.2.hasWords)) then
         joinSentences sentences
       else if facts.isEmpty then
-        Core.say (if hasMember then "Let {objects}." else "Let {objects} be arbitrary.") slots
+        Core.say (if hasMember || kind?.isSome then "Let {objects}." else "Let {objects} be arbitrary.") slots
       else if objects.isEmpty then Core.say "Suppose that {facts}." slots
       else Core.say "Let {objects} and suppose that {facts}." slots
     return { text := shown.text, source }
@@ -225,7 +231,7 @@ where go : Move Formula Reason → MetaM Phrase
     -- "Since P and Q, P and Q" would say everything twice.
     let facts := if claims.size == 1 && facts.size > 1 &&
       facts.all (claims[0]!.conjuncts.contains ·.expr) && claims[0]!.conjuncts.all fun p => facts.any (·.expr == p) then #[] else facts
-    if let #[said] := claims then if said.expr.isConstOf ``False then
+    if let #[said] := claims then if ← said.isFalse then
       let slots := [("facts", ← sayFacts facts), ("by", r.after)]
       return Core.say (if facts.isEmpty then "This is a contradiction{by}."
         else "Since {facts}, we have a contradiction{by}.") slots
@@ -267,7 +273,7 @@ where go : Move Formula Reason → MetaM Phrase
     if !goal.expr.consumeMData.isFalse || !reason.isNone || !facts.isEmpty then return said
     return { said with text := #[.text "It suffices to find a contradiction."] }
   | .prove goal _ => do
-    if goal.expr.isConstOf ``False then return "We derive a contradiction."
+    if ← goal.isFalse then return "We derive a contradiction."
     -- The steps inside give the reason.
     return Core.say "We show that {goal}." [("goal", ← goal.asClaim)]
   | .split parts into reason => do
@@ -298,7 +304,10 @@ where go : Move Formula Reason → MetaM Phrase
   | .case facts objects => do
     let objects := listPhrases <| objects.toList.map fun x =>
       { text := #[.math (toString x)], source := toString x }
-    let verb := if (withoutRepeats facts).size == 1 then "holds" else "hold"
+    let several := (withoutRepeats facts).size != 1
+    if !several && objects.source.isEmpty then
+      return Core.say "In the case where {fact}:" [("fact", ← facts[0]!.asClaim)]
+    let verb := if several then "hold" else "holds"
     return Core.say (if objects.source.isEmpty then "Case {facts} {verb}."
       else "Case {facts} {verb} for some {objects}.")
       [("facts", ← sayFacts facts), ("verb", verb), ("objects", objects)]
@@ -357,7 +366,7 @@ where go : Move Formula Reason → MetaM Phrase
     let mut chain ← start.phrase
     for link in links do
       let some symbol := ← link.claim.symbol? | return {}
-      chain := chain ++ " " ++ mathPhrase symbol ++ " " ++ (← link.right.phrase)
+      chain := chain ++ " " ++ relationPhrase symbol ++ " " ++ (← link.right.phrase)
       let facts ← listFormulas link.facts Formula.asFact
       let r ← link.reason.say
       let slots := [("facts", facts), ("by", r.names), ("definition", r.after)]

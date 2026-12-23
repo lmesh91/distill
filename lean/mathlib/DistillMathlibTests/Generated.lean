@@ -23,5 +23,5 @@ theorem my_mul {G : Type} [Group G] (a b : G) (h : a = b) : b = a := by
     d.steps.toList.map (·.englishSource?.getD "")
   let expect (name : String) (steps : List String) :=
     unless stepsOf name == some steps do throwError "{name}: {stepsOf name}"
-  expect "my_mul" ["Because a = b, we have that b = a by Eq.symm.", "Therefore, b = a."]
-  expect "my_add" ["Because a = b, we have that b = a by Eq.symm.", "Therefore, b = a."]
+  expect "my_mul" ["Because a = b, we have that b = a.", "Therefore, b = a."]
+  expect "my_add" ["Because a = b, we have that b = a.", "Therefore, b = a."]

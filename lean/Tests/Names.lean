@@ -22,9 +22,9 @@ theorem unnamed : ∀ x y : Nat, x = y → y = x := by
   intros
   exact Eq.symm ‹_›"
   -- The second x is another number.
-  Reasons.expect steps "shadowed" ["Let x'.\nSuppose that 0 < x'.",
+  Reasons.expect steps "shadowed" ["Let x' be a natural number.\nSuppose that 0 < x'.",
     "We have that 0 < x' + 1 by Nat.succ_pos.", "Therefore, 0 < x' + 1."]
-  Reasons.expect steps "unnamed" ["Let x.\nLet y.\nSuppose that x = y.", "By Eq.symm, since x = y, y = x."]
+  Reasons.expect steps "unnamed" ["Let x be a natural number.\nLet y be a natural number.\nSuppose that x = y.", "Since x = y, y = x."]
 
 /-- The first line of the source, and what the reader sees. -/
 def statementOf (src name : String) : CommandElabM (String × String) := do

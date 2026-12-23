@@ -1,4 +1,5 @@
 import Survey.Library
+import Survey.Proofread
 import Survey.Sentences
 
 /-!
@@ -6,6 +7,7 @@ import Survey.Sentences
 
     lake exe survey sentences [topic …]   how much ordinary English is read
     lake exe survey library [file …]      how much of Lean's own library is explained
+    lake exe survey proofread [file …]    mistakes that a reader would see, all listed
     lake exe survey --write               both, written to `docs/scaling/coverage.md`
     lake exe survey --check               both, and fails if a number in that file has got worse
 
@@ -114,6 +116,24 @@ unsafe def surveyLibrary (env : Environment) (files : List String) (list : Bool)
       [s!"`{k}`", toString c.all, s!"`{(example_.replace "|" "\\|").replace "`" "'"}`"])
   return { text, numbers := [("theorems explained", explained.good), ("declarations stated", reads.good)] }
 
+/-- Proofread the gallery. The number is of sentences without a mistake. -/
+unsafe def surveyGallery (env : Environment) (files : List String) (list : Bool) : IO Report := do
+  let names := (← galleryDir.readDir).map (·.fileName) |>.filter (·.endsWith ".lean") |>.qsort (· < ·)
+  let paths := if files.isEmpty then names.toList.map fun n : String => galleryDir / System.FilePath.mk n else files.map (System.FilePath.mk ·)
+  let mut count := 0
+  let mut findings := #[]
+  for path in paths do
+    let (n, found) ← proofreadFile env path
+    count := count + n
+    findings := findings ++ found
+  if list then for f in findings do IO.println s!"{f.file}: {f.declName}: {f.kind}: {f.text}"
+  let kinds := (countBy findings (#[·.kind]) fun _ => true).qsort (·.2.all > ·.2.all)
+  let wrong := (findings.map fun f => f.declName ++ f.text).toList.eraseDups.length
+  let text := s!"## What a reader would stumble over\n\nOf the {count} statements and steps that Distill shows \
+    for `scripts/survey/gallery`, {wrong} have something that is not mathematical English.\n\n" ++
+    table ["Mistake", "Times"] (kinds.map fun (k, c) => [k, toString c.all])
+  return { text, numbers := [("gallery sentences without a mistake", count - wrong)] }
+
 def coverageFile : System.FilePath := "../docs/scaling/coverage.md"
 
 /-- The numbers are in the report itself, so that there is one place to look at and to change. -/
@@ -138,18 +158,20 @@ unsafe def main (args : List String) : IO UInt32 := do
   match names with
   | "sentences" :: topics => IO.println (← surveySentences env topics list).text; return 0
   | "library" :: files => IO.println (← surveyLibrary env files list).text; return 0
-  | _ :: _ => IO.eprintln "usage: lake exe survey [sentences | library] [--list] [--write | --check]"; return 1
+  | "proofread" :: files => IO.println (← surveyGallery env files true).text; return 0
+  | _ :: _ => IO.eprintln "usage: lake exe survey [sentences | library | proofread] [--list] [--write | --check]"; return 1
   | [] =>
     let sentences ← surveySentences env [] list
     let library ← surveyLibrary env [] list
-    let numbers := sentences.numbers ++ library.numbers
+    let gallery ← surveyGallery env [] list
+    let numbers := sentences.numbers ++ library.numbers ++ gallery.numbers
     let before := readNumbers (← try IO.FS.readFile coverageFile catch _ => pure "")
     for (k, n) in numbers do
       IO.println s!"{k}: {n}{((before.lookup k).map (s!" (was {·})")).getD ""}"
     if flags.contains "--write" then
       IO.FS.writeFile coverageFile <| s!"# Coverage\n\n{numbersLine numbers}\n\nMade by `lake exe survey \
         --write` in `lean/`. CI runs `lake exe survey --check`, which fails when one of these numbers gets \
-        worse.\n\n" ++ sentences.text ++ "\n" ++ library.text
+        worse.\n\n" ++ sentences.text ++ "\n" ++ library.text ++ "\n" ++ gallery.text
     if flags.contains "--check" then
       let worse := numbers.filter fun (k, n) => ((before.lookup k).map fun b => decide (n < b)).getD false
       unless worse.isEmpty do

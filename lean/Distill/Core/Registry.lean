@@ -212,25 +212,6 @@ where
       if e.declName != declName && (env.getModuleIdxFor? e.declName).isNone then
         throwError "duplicate distill_name{what} '{phrase}': already registered for '{e.declName}'"
 
-/-- The type that a noun such as "set" names. -/
-def findTypeNamed? (noun : String) : CoreM (Option NameEntry) := do
-  let env ← getEnv
-  let entries := findByPhrase env noun
-  if entries.size ≤ 1 then return entries[0]?
-  let isType (e : NameEntry) : Bool :=
-    let rec endsInSort : Expr → Bool
-      | .sort _ => true
-      | .forallE _ _ b _ => endsInSort b
-      | _ => false
-    e.kind != .theorem && (env.find? e.declName).any (endsInSort ·.type)
-  match entries.filter isType with
-  | #[] => return none
-  | #[e] => return e
-  | es =>
-    let names := " or ".intercalate (es.toList.map (toString ·.declName))
-    throwError "'{noun}' can mean {names}. Say which one, as in `Let X : {es[0]!.declName}.`"
-
-
 /-! ## Notation & LaTeX Registry -/
 
 /-- Indexed state of `notationRegistryExt`. -/
@@ -680,6 +661,11 @@ private def operatorOf : Std.HashMap String (String × Nat) := .ofList [
   ("SDiff.sdiff", "\\setminus", 70), ("Prod", "\\times", 35), ("HAppend.hAppend", "\\mathbin{+\\!\\!+}", 65),
   ("Function.comp", "\\circ", 90), ("List.cons", "::", 67)]
 
+/-- How a relation is written when it does not hold. -/
+private def negatedRelation : Std.HashMap String String := .ofList [
+  ("Eq", "\\neq"), ("LE.le", "\\nleq"), ("LT.lt", "\\nless"), ("GE.ge", "\\ngeq"), ("GT.gt", "\\ngtr"),
+  ("Dvd.dvd", "\\nmid"), ("HasSubset.Subset", "\\nsubseteq")]
+
 /-- The last part of a name says enough: `length`, not `List.length`. -/
 private def nameToLatex (c : Name) : String :=
   match c with
@@ -764,6 +750,16 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
       if e.isAppOfArity ``Not 1 && args[0]!.isAppOfArity ``Membership.mem 5 then
         let mem := args[0]!.getAppArgs
         return wrapPrec s!"{← go mem[4]! 51} \\notin {← go mem[3]! 51}" 50 outerPrec
+      -- `a ≠ b` and `a ∤ b` instead of `¬ (a = b)`.
+      if e.isAppOfArity ``Not 1 then
+        let relation := args[0]!.consumeMData
+        if let some symbol := relation.getAppFn.constName?.bind (negatedRelation[toString ·]?) then
+          let sides ← if relation.isAppOfArity ``Eq 3 then pure #[relation.getArg! 1, relation.getArg! 2]
+            else try explicitArgsOf relation.getAppFn relation.getAppArgs catch _ => pure #[]
+          if let #[a, b] := sides then
+            return wrapPrec s!"{← go a 51} {symbol} {← go b 51}" 50 outerPrec
+      if e.isAppOfArity ``ite 5 then
+        return s!"\\begin\{cases} {← go args[3]! 0} & \\text\{if } {← go args[1]! 0} \\\\ {← go args[4]! 0} & \\text\{otherwise} \\end\{cases}"
       if let .const c _ := fn then
         -- Built-in core logic & set/arithmetic operators
         if c == ``Eq && args.size >= 3 then

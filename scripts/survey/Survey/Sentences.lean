@@ -119,7 +119,35 @@ private def elabWholeType (stx : Syntax) : TermElabM Expr := do
   Term.synthesizeSyntheticMVarsNoPostponing
   instantiateMVars e
 
-private def same (a b : Expr) : MetaM Bool := withNewMCtxDepth (isDefEq a b)
+/-- The parts of `P ∧ Q ∧ R`. -/
+private partial def conjuncts (e : Expr) : Array Expr :=
+  if e.isAppOfArity ``And 2 then conjuncts e.appFn!.appArg! ++ conjuncts e.appArg! else #[e]
+
+/-- Whether two propositions say the same. The order of what "and" joins does not matter: "a prime
+factor of n" says that it is prime and that it divides `n`, or the other way round. -/
+private partial def same (a b : Expr) : MetaM Bool := do
+  if ← withNewMCtxDepth (isDefEq a b) then return true
+  match a.consumeMData, b.consumeMData with
+  | .forallE x s p _, .forallE _ t q _ => under x s t p q
+  | a, b =>
+    if a.isAppOfArity ``Exists 2 && b.isAppOfArity ``Exists 2 then
+      let (.lam x s p _, .lam _ t q _) := (a.appArg!, b.appArg!) | return false
+      return ← under x s t p q
+    let parts := conjuncts a
+    let mut left := conjuncts b
+    if parts.size == 1 || parts.size != left.size then return false
+    for part in parts do
+      let some i ← left.findIdxM? (same part) | return false
+      left := left.eraseIdxIfInBounds i
+    return true
+where
+  under (x : Name) (s t p q : Expr) : MetaM Bool := do
+    unless ← same s t do return false
+    withLocalDeclD x s fun v => same (p.instantiate1 v) (q.instantiate1 v)
+
+/-- Whether a fact is there already. A fact that follows by definition is new: `x ∈ A` and `x ∈ B`
+after `x ∈ A ∩ B`. -/
+private def isSameFact (a b : Expr) : MetaM Bool := withNewMCtxDepth (withReducible (isDefEq a b))
 
 /-- Whether `goal` is `expected`, which names the facts and objects that are new. If not, why. -/
 private def compareGoal (before : Array Expr) (goal : MVarId) (expected : Array Syntax × Syntax) :
@@ -129,8 +157,10 @@ private def compareGoal (before : Array Expr) (goal : MVarId) (expected : Array 
       let type ← elabWholeType binder[2][1]
       let facts := (← getLCtx).decls.toArray.filterMap id |>.filter (!·.isImplementationDetail)
       if ← Meta.isProp type then
-        let isNew := (← before.filterM (same · type)).isEmpty
-        unless isNew && (← facts.anyM fun d => same d.type type) do
+        -- A corpus entry can repeat what was known before.
+        if ← before.anyM (isSameFact · type) then continue
+        let new ← facts.filterM fun d => return !(← before.anyM (isSameFact · d.type))
+        unless ← new.anyM fun d => same d.type type do
           return some s!"does not give {← ppExpr type}"
       else
         let some d := facts.reverse.find? (·.userName.eraseMacroScopes == name.getId)
@@ -141,8 +171,14 @@ private def compareGoal (before : Array Expr) (goal : MVarId) (expected : Array 
   return some s!"leaves {← ppExpr (← instantiateMVars (← goal.getType))}"
 
 /-- Why the goals that are left are not the ones that were expected, if they are not. -/
-private def compareGoals (before : Array Expr) (goals : List MVarId)
+private def compareGoals (before : Array Expr) (target : Expr) (announces : Bool) (goals : List MVarId)
     (expected : Array (Array Syntax × Syntax)) : TermElabM (Option String) := do
+  -- A sentence that says all that is to be shown ends the proof, so there is nothing to name.
+  if goals.isEmpty then
+    if ← expected.allM fun e => return (← observing? (elabWholeType e.2)).any (· == target) then return none
+  -- "There are two cases" does nothing by itself. The cases come after it, and split the goal.
+  if let ([g], true) := (goals, announces && expected.size > 1) then
+    if (← g.getType) == target then return none
   if goals.length != expected.size then
     return some s!"leaves {goals.length} goals, not {expected.size}"
   let mut left := goals
@@ -174,13 +210,17 @@ private def checkStep (objects before : String) (outcomes : Array (Array String)
     match ← parseGoal bs t with
     | .ok (bs, t, _) => pure (bs, t)
     | .error e => throwError "{l}: {e}"
+  let env ← getEnv
+  let announces := (proof.find? fun s => s.isOfKind ``English.dtSentence && (English.readHeader? env s[0] fun
+    | .cases none _ => some ()
+    | _ => none).isSome).isSome
   let result ← capture <| Term.withDeclName `survey_step <| withGoal binders type fun type => do
     let known ← (← getLCtx).decls.toArray.filterMap id |>.mapM fun d => instantiateMVars d.type
     let goal ← mkFreshExprSyntheticOpaqueMVar type
     let goals ← Tactic.run goal.mvarId! (Tactic.evalTactic proof[1])
     let mut why := none
     for expected in outcomes do
-      match ← observing? (compareGoals known goals expected) with
+      match ← observing? (compareGoals known type announces goals expected) with
       | some none => return none
       | some reason => why := why <|> reason
       | none => why := why <|> some "leaves goals that do not have the expected objects"
@@ -189,6 +229,17 @@ private def checkStep (objects before : String) (outcomes : Array (Array String)
     | .error e => .ofError e
     | .ok none => .understood
     | .ok (some how) => .misread how
+
+/-- Leave out the objects that `meaning` is not about. A sentence that names one of them says something
+about every such object: "if n is even, then n * n is even". -/
+private def withObjectsOf (meaning : Expr) (k : TermElabM α) : TermElabM α := do
+  let mut needed := collectFVars {} meaning
+  let lctx ← getLCtx
+  for d in lctx.decls.toArray.filterMap id |>.reverse do
+    if needed.fvarSet.contains d.fvarId then needed := collectFVars needed (← instantiateMVars d.type)
+  let others := lctx.decls.toArray.filterMap id |>.filter fun d =>
+    !d.isImplementationDetail && !d.type.isSort && !needed.fvarSet.contains d.fvarId
+  withLCtx (others.foldl (init := lctx) fun l d => l.erase d.fvarId) (← getLocalInstances) k
 
 /-- A sentence, as the claim that it makes: no full stop, and no capital unless it is a name. -/
 private def asClaim (sentence : String) : String :=
@@ -202,7 +253,7 @@ private def checkClaim (objects meaning sentence : String) : CommandElabM Outcom
     | .error e => throwError "{meaning}: {e}"
   checkGoal binders type
   let .ok claim := Parser.runParserCategory (← getEnv) `distill_prop (asClaim sentence) | return .unread
-  let result ← capture <| withGoal binders type fun type => do
+  let result ← capture <| withGoal binders type fun type => withObjectsOf type do
     let read ← Term.elabType (← English.distillPropToTerm claim)
     Term.synthesizeSyntheticMVarsNoPostponing
     let read ← instantiateMVars read
@@ -222,6 +273,30 @@ private def declare (stx : Syntax) (name : Name) : CommandElabM (Except String E
   let some info := (← getEnv).find? name | return .error "was not declared"
   return .ok info.type
 
+/-- Whether two theorems have the same objects, assumptions and conclusion. An author does not say which
+come first, or whether `P` and `Q` are one assumption or two. -/
+private def sameTheorem (a b : Expr) : MetaM Bool := do
+  if ← isDefEq a b then return true
+  forallTelescope b fun objects goal => do
+    let (args, _, given) ← forallMetaTelescope a
+    if args.size == 0 then return false
+    -- Objects have the same names in both. The others follow from what is said of them.
+    for arg in args do
+      let name := (← arg.mvarId!.getDecl).userName
+      for x in objects do
+        if (← x.fvarId!.getUserName) == name && !(← isProof x) && !(← arg.mvarId!.isAssigned) then
+          if ← isDefEq (← inferType arg) (← inferType x) then discard <| isDefEq arg x
+    unless ← same given goal do return false
+    let assumptions (xs : Array Expr) : MetaM (Array Expr) := do
+      (← xs.filterM isProof).flatMapM fun x => return conjuncts (← instantiateMVars (← inferType x))
+    let mut left ← assumptions objects
+    for fact in ← assumptions args do
+      let some i ← left.findIdxM? (isDefEq fact ·) | return false
+      left := left.eraseIdxIfInBounds i
+    let found ← (← args.filterM fun x => return !(← isProof x)).mapM instantiateMVars
+    let isOneToOne := found.all (·.isFVar) && (found.toList.eraseDups).length == found.size
+    return left.isEmpty && isOneToOne
+
 private def checkProof (b : Block) (statement proof : String) (theorem_ : String) :
     CommandElabM ProofResult := do
   let saved ← get
@@ -239,7 +314,7 @@ private def checkProof (b : Block) (statement proof : String) (theorem_ : String
         let fresh (n : Name) (e : Expr) := do
           let ps := ((← getEnv).find? n).elim [] (·.levelParams)
           return e.instantiateLevelParams ps (← mkFreshLevelMVars ps.length)
-        if ← isDefEq (← fresh main expected) (← fresh `survey_statement type) then return .understood
+        if ← sameTheorem (← fresh main expected) (← fresh `survey_statement type) then return .understood
         return .misread s!"{← ppExpr type}"
   set saved
   let stx ← match ← parseCommand s!"theorem {main} {theorem_} := by\n{proof}" with

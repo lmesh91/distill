@@ -113,6 +113,14 @@ out a type, such as "set": what it is a set of has to be clear from the context.
 def typeNoun? (type : Expr) : MetaM (Option SaidConcept) := do
   conceptOf? type [.type] (!·.isOpen)
 
+/-- The noun for the objects of a type, or "element of T" if nothing else is known about them. -/
+def objectNoun? (type : Expr) : MetaM (Option SaidConcept) := do
+  let type ← instantiateMVars type
+  if let some said ← typeNoun? type then return some said
+  if type.isSort || type.isForall || (← isProp type) || (← isClass? type).isSome then return none
+  return some { concept := default, subjects := #[], singular := "element", plural := "elements"
+                tail := "of " ++ (← formulaPhrase type) }
+
 /-- "a set", "an integer" -/
 def withArticle (noun : Phrase) : Phrase :=
   (indefiniteArticle ((noun.source.splitOn " ").headD "") ++ " " : String) ++ noun
@@ -152,14 +160,15 @@ private partial def shapeOf? (e : Expr) : MetaM (Option Shape) := do
   match e.consumeMData with
   | .forallE _ type body _ =>
     if body.hasLooseBVar 0 then return some .forEvery
-    return if ← isProp type then some .implies else none
+    return if ← isProp type then some .implies else some .forEvery
   | e =>
     if e.isAppOfArity ``And 2 then return some .and
     if e.isAppOfArity ``Or 2 then return some .or
     if e.isAppOfArity ``Iff 2 then return some .iff
     if e.isAppOfArity ``Exists 2 then return some .exists_
     -- `¬ (P → Q)` needs words, and `x ∉ A` does not.
-    if e.isAppOfArity ``Not 1 then if (← shapeOf? e.appArg!).isSome then return some .not
+    if e.isAppOfArity ``Not 1 then
+      if e.appArg!.consumeMData.isAppOfArity ``Not 1 || (← shapeOf? e.appArg!).isSome then return some .not
     return none
 
 /-- Whether the type of every bound variable follows from what it is a member of: in `∀ x ∈ A, x ∈ B`, it
@@ -183,6 +192,43 @@ private def typesFollow (e : Expr) : MetaM Bool := do
     let type ← x.getType
     return !type.isSort && (← isClass? type).isNone
 
+/-- What the words so far are about, which decides how much "and" can add to them. -/
+private inductive Scope where
+  | nothing
+  /-- After "for every" or "there exists", with the objects. -/
+  | about (objects : Array Expr)
+  /-- After "if", inside a sentence about `objects`. -/
+  | if_ (objects : Array Expr)
+
+private def Scope.objects : Scope → Array Expr
+  | .nothing => #[]
+  | .about xs | .if_ xs => xs
+
+/-- Whether "and" can be followed by the words for `e`. "If", "for every" and "there exists" start a new
+claim if they are not about the objects of this one, and so does "if" after "if": see `outOfScope?` in
+`Distill.English.Grammar`. -/
+private def Scope.goesOnWith (scope : Scope) (shape? : Option Shape) (e : Expr) : Bool :=
+  let isAboutThem := scope.objects.any fun x => e.containsFVar x.fvarId!
+  match scope, shape? with
+  | .nothing, _ | _, none => true
+  | .if_ _, some .implies => false
+  | .if_ xs, some .forEvery => xs.isEmpty || isAboutThem
+  | .if_ _, _ => true
+  | .about _, _ => isAboutThem
+
+/-- An object after "for every", perhaps with a bound: "n > 0". -/
+private structure SaidObject where
+  shown : Phrase
+  noun? : Option SaidConcept
+  isBounded : Bool := false
+
+/-- `∀ {x : T}, P` as `∀ x : T, P`, as it is said. -/
+private partial def withExplicitBinders : Expr → Expr
+  | .forallE x t b _ => .forallE x (withExplicitBinders t) (withExplicitBinders b) .default
+  | .lam x t b i => .lam x (withExplicitBinders t) (withExplicitBinders b) i
+  | .app f a => .app (withExplicitBinders f) (withExplicitBinders a)
+  | e => e
+
 /-- Say a proposition in words: "for every x, if P then Q" instead of `∀ x, P → Q`. This is the only
 place that does so. The words are text, and only what they are about is mathematics.
 
@@ -193,13 +239,16 @@ With `objectsLast`, a simple claim about every object comes before the objects, 
 f n = g n for every n, f x = g x". -/
 partial def sayProp (e : Expr) (objectsLast : Bool := false) : MetaM Phrase := do
   let e ← instantiateMVars e
-  if (← shapeOf? e).isNone then return ← simple e
+  -- "Not P x for every x" would be about every x that it is not so.
+  if objectsLast && e.consumeMData.isAppOfArity ``Not 1 then return ← sayProp e
   let hasObjects := (e.find? fun e => e.isForall || e.isAppOf ``Exists).isSome
   -- The types of objects are said if they do not follow from the rest.
   let needsTypes ← if !hasObjects then pure false else if ← typesFollow e then pure false else
-    let plain ← withOptions (·.setBool `pp.piBinderTypes false) (ppExprClean e)
+    let plain ← withOptions (·.setBool `pp.piBinderTypes false) (ppExprClean (withExplicitBinders e))
     pure !(← readsAs plain e)
-  go needsTypes e
+  -- They are missing in formulas for the same reason.
+  withOptions (fun o => if needsTypes then (o.setBool `pp.funBinderTypes true).setBool `pp.piBinderTypes true else o) do
+    go needsTypes e
 where
   formula (e : Expr) : MetaM Phrase := do
     let e := e.consumeMData
@@ -211,10 +260,16 @@ where
     -- With the types that Lean needs, since `2 / 3 < 1` is about natural numbers.
     formulaPhrase e (← if ← isProp e then ppClaim e else ppExprClean e)
   /-- A proposition without connectives. -/
-  simple (e : Expr) : MetaM Phrase := do
+  simple (e : Expr) (isPart : Bool := false) : MetaM Phrase := do
     let e := e.consumeMData
     let (body, isNegated) := if e.isAppOfArity ``Not 1 then (e.appArg!, true) else (e, false)
     if let some said ← sayConcept? body isNegated then return said
+    -- "P is false", but `a ≠ b` and `x ∉ A`.
+    if isNegated then
+      let body ← instantiateMVars body
+      if body.getAppFn.isFVar then
+        let body ← formulaPhrase body
+        return if isPart then "not " ++ body else body ++ " is false"
     formula e
   isSimple (e : Expr) : MetaM Bool := return (← shapeOf? e).isNone
   /-- `P ∧ Q ∧ R` is `[P, Q, R]`. -/
@@ -222,7 +277,7 @@ where
     if e.consumeMData.isAppOfArity op 2 then e.consumeMData.appFn!.appArg! :: parts op e.consumeMData.appArg! else [e]
   /-- Go under a binder, with a name that says enough about its type. -/
   bind (needsTypes : Bool) (x : Name) (type body : Expr) (index : Nat)
-      (k : Phrase → Option SaidConcept → Expr → Expr → MetaM Phrase) : MetaM Phrase := do
+      (k : Phrase → Option SaidConcept → (object body : Expr) → MetaM Phrase) : MetaM Phrase := do
     -- "for every x" about another `x` than the one in context would confuse.
     let isTaken (name : String) : MetaM Bool := return (← getLCtx).usesUserName (.mkSimple name)
     let name := cleanBinderName x false index
@@ -246,42 +301,55 @@ where
       | some c => if [``GT.gt, ``LT.lt, ``GE.ge, ``LE.le].contains c && args.size == 4 then some (args[2]!, args[3]!) else none
       | none => none
     sides?.any fun (a, b) => a == x && !b.containsFVar x.fvarId!
+  /-- "there exists δ > 0 such that P" for `∃ δ, δ > 0 ∧ P`. -/
+  bounded (needsTypes : Bool) (x : Phrase) (noun? : Option SaidConcept) (v body : Expr) : MetaM (Phrase × Expr) := do
+    let (``And, #[p, q]) := body.consumeMData.getAppFnArgs | return (x, body)
+    if isAbout v p && (noun?.isSome || !needsTypes) then return (← formula p, q) else return (x, body)
   /-- "natural numbers m and n and every set A" -/
-  sayObjects (xs : List (Phrase × Option SaidConcept)) : Phrase := Id.run do
-    let mut groups : List (List Phrase × Option SaidConcept) := []
-    for (x, noun?) in xs do
-      match groups.getLast?, noun? with
-      | some (ys, some n), some noun =>
-        if n.one.source == noun.one.source then groups := groups.dropLast ++ [(ys ++ [x], some n)]
-        else groups := groups ++ [([x], noun?)]
-      | some (ys, none), none => groups := groups.dropLast ++ [(ys ++ [x], none)]
-      | _, _ => groups := groups ++ [([x], noun?)]
-    let say_ : List Phrase × Option SaidConcept → Phrase
-      | (xs, none) => listPhrases xs
-      | (xs, some n) => n.named xs
-    let quantifier (g : List Phrase × Option SaidConcept) : Phrase := if g.1.length > 1 && g.2.isSome then "all " else "every "
+  sayObjects (needsTypes : Bool) (xs : List SaidObject) : Phrase := Id.run do
+    let mut groups : List (List Phrase × SaidObject) := []
+    for x in xs do
+      let isSame := groups.getLast?.any fun (_, y) => match y.noun?, x.noun? with
+        | some n, some noun => n.one.source == noun.one.source
+        -- Each `x : T` has its own "every".
+        | none, none => !needsTypes
+        | _, _ => false
+      -- In "all numbers a and n > 0", both are positive.
+      let isAlone := x.isBounded || groups.getLast?.any (·.2.isBounded)
+      groups := match groups.getLast? with
+        | some (ys, y) => if isSame && !isAlone then groups.dropLast ++ [(ys ++ [x.shown], y)] else groups ++ [([x.shown], x)]
+        | none => [([x.shown], x)]
+    let say_ : List Phrase × SaidObject → Phrase := fun (xs, x) => x.noun?.elim (listPhrases xs) (·.named xs)
+    let quantifier (g : List Phrase × SaidObject) : Phrase := if g.1.length > 1 && g.2.noun?.isSome then "all " else "every "
     match groups with
     | [] => return ""
     | first :: more =>
       return more.foldl (init := ("for " : Phrase) ++ quantifier first ++ say_ first) fun out g =>
         out ++ " and " ++ quantifier g ++ say_ g
-  go (needsTypes : Bool) (e : Expr) (vars : List (Phrase × Option SaidConcept) := []) : MetaM Phrase := do
+  go (needsTypes : Bool) (e : Expr) (scope : Scope := .nothing)
+      (vars : List SaidObject := []) : MetaM Phrase := do
     let e := e.consumeMData
-    let forEvery (body : Phrase) : Phrase := if vars.isEmpty then body else sayObjects vars ++ ", " ++ body
+    let forEvery (body : Phrase) : Phrase := if vars.isEmpty then body else sayObjects needsTypes vars ++ ", " ++ body
     match ← shapeOf? e, e with
     | some .forEvery, .forallE x type body _ =>
       bind needsTypes x type body vars.length fun x noun? v body => do
+        let objects := (if vars.isEmpty then #[] else scope.objects).push v
         if let .forallE _ p q _ := body then
-          if !q.hasLooseBVars && isAbout v p && (noun?.isSome || !needsTypes) then
-            return ← go needsTypes q (vars ++ [(← formula p, noun?)])
-        go needsTypes body (vars ++ [(x, noun?)])
+          -- After "every n > 0", nothing says yet what kind of object n is, and "every i" could not be read.
+          let isVague : MetaM Bool := do
+            return noun?.isNone && (← shapeOf? q) == some .forEvery && !(p.consumeMData.getAppArgs.any (·.hasAnyFVar (· != v.fvarId!)))
+          if !q.hasLooseBVars && isAbout v p && (noun?.isSome || !needsTypes) then unless ← isVague do
+            return ← go needsTypes q (.about objects) (vars ++ [{ shown := ← formula p, noun?, isBounded := true }])
+        go needsTypes body (.about objects) (vars ++ [{ shown := x, noun? }])
     | some .implies, .forallE _ p q _ =>
       let isFlat ← (parts ``And p).allM isSimple
-      let p ← if isFlat then go needsTypes p else formula p
+      -- "if there exists x such that P, then Q": the comma ends the first part.
+      let goesOn := (← shapeOf? p) matches some .exists_ | some .forEvery | some .not
+      let p ← if isFlat then go needsTypes p else if goesOn then go needsTypes p (.if_ scope.objects) else formula p
       -- "if P, then if Q, then R" is easier to follow with commas.
-      let isNested := (← shapeOf? q) == some .implies || q.isForall
+      let isNested := goesOn || (← shapeOf? q) == some .implies || q.isForall
       return forEvery (say (if isNested then "if {p}, then {q}" else "if {p} then {q}")
-        [("p", p), ("q", ← go needsTypes q)])
+        [("p", p), ("q", ← go needsTypes q (.if_ scope.objects))])
     | some .iff, _ =>
       let sides := [e.appFn!.appArg!, e.appArg!]
       let areFlat ← sides.allM fun p => do
@@ -296,35 +364,35 @@ where
     | some .exists_, _ =>
       let .lam x type body _ := e.appArg! | return forEvery (← formula e)
       return forEvery (← bind needsTypes x type body vars.length fun x noun? v body => do
-        let (x, body) ← match body.consumeMData.getAppFnArgs with
-          | (``And, #[p, q]) =>
-            if isAbout v p && (noun?.isSome || !needsTypes) then pure (← formula p, q) else pure (x, body)
-          | _ => pure (x, body)
+        let (x, body) ← bounded needsTypes x noun? v body
         let object := match noun? with
           | some n => withArticle (n.named [x])
           | none => x
-        return say "there exists {x} such that {body}" [("x", object), ("body", ← go needsTypes body)])
+        return say "there exists {x} such that {body}" [("x", object), ("body", ← go needsTypes body (.about #[v]))])
     | some .not, _ =>
-      if let (``Exists, #[_, .lam x type body _]) := e.appArg!.consumeMData.getAppFnArgs then
-        return forEvery (← bind needsTypes x type body vars.length fun x noun? _ body => do
-          let says := say "there is no {x} such that {body}"
-            [("x", (noun?.map (·.named [x])).getD x), ("body", ← go needsTypes body)]
-          -- Reading "no" needs a noun after it.
-          if noun?.isSome then return says
-          return { says with source := s!"it is not the case that there exists {x.source} such that {(← go needsTypes body).source}" })
-      -- "Not P x for every x" would be about every x that it is not so.
-      return forEvery ("it is not the case that " ++ (← sayProp e.appArg!))
+      if let .lam x type body _ := if e.appArg!.consumeMData.isAppOfArity ``Exists 2 then e.appArg!.consumeMData.appArg! else e then
+        return forEvery (← bind needsTypes x type body vars.length fun x noun? v body => do
+          let (x, body) ← bounded needsTypes x noun? v body
+          return say "there is no {x} such that {body}" [("x", noun?.elim x (·.named [x])),
+            ("body", ← go needsTypes body (.about #[v]))])
+      return forEvery ("it is not the case that " ++ (← go needsTypes e.appArg!))
     | some shape, _ =>
       let ps := parts (if shape == .and then ``And else ``Or) e
       unless ← ps.dropLast.allM isSimple do return forEvery (← formula e)
-      let last ← match ← shapeOf? ps.getLast! with
-        | some .and | some .or | some .iff | some .not => formula ps.getLast!
-        | _ => go needsTypes ps.getLast!
+      let shape? ← shapeOf? ps.getLast!
+      -- "P and Q ∨ R" would mix the two ways to write it.
+      let goesOn := shape == .or || scope.goesOnWith shape? ps.getLast!
+      if (shape? matches some .and | some .or | some .iff | some .not) || !goesOn then
+        return forEvery (← formula e)
       let word := if shape == .and then " and " else " or "
-      let first ← ps.dropLast.mapM simple
+      -- "P or P is false" could be read as "(P or P) is false".
+      let mut first : List Phrase := []
+      for p in ps.dropLast do first := first ++ [← simple p (isPart := first.any (·.text.size == 1))]
+      let last ← if shape?.isNone then simple ps.getLast! (isPart := first.any (·.text.size == 1))
+        else go needsTypes ps.getLast! scope
       return forEvery (first.foldr (init := last) fun p out => p ++ word ++ out)
     | none, _ =>
-      if objectsLast && !vars.isEmpty then return (← simple e) ++ " " ++ sayObjects vars
+      if objectsLast && !vars.isEmpty then return (← simple e) ++ " " ++ sayObjects needsTypes vars
       return forEvery (← simple e)
 
 end Distill.Core

@@ -214,13 +214,13 @@ distill theorem square mod three
 proof
   We have that n % 3 = 0 or n % 3 = 1 or n % 3 = 2 by arithmetic.
   Since n % 3 = 0 or n % 3 = 1 or n % 3 = 2, we consider three cases.
-  Case n % 3 = 0 holds.
+  In the case where n % 3 = 0:
     It suffices to show that n ^ 2 % 3 = 0.
     Since n % 3 = 0, n ^ 2 % 3 = 0 by simplification.
-  Case n % 3 = 1 holds.
+  In the case where n % 3 = 1:
     It suffices to show that n ^ 2 % 3 = 1.
     Since n % 3 = 1, n ^ 2 % 3 = 1 by simplification.
-  Case n % 3 = 2 holds.
+  In the case where n % 3 = 2:
     It suffices to show that n ^ 2 % 3 = 1.
     Since n % 3 = 2, n ^ 2 % 3 = 1 by simplification.
 ```
@@ -247,7 +247,7 @@ distill theorem inter distrib
   Then A ∩ (B ∪ C) = A ∩ B ∪ A ∩ C.
 proof
   By extensionality, it suffices to show that for every x, x ∈ A ∩ (B ∪ C) if and only if x ∈ A ∩ B ∪ A ∩ C.
-  Let x.
+  Let x be an element of α.
   We show both directions.
   First, we show that if x ∈ A ∩ (B ∪ C) then x ∈ A ∩ B ∪ A ∩ C.
     Suppose that x ∈ A ∩ (B ∪ C).
@@ -289,8 +289,8 @@ distill theorem comp injective
   Suppose that g is injective and f is injective.
   Then g ∘ f is injective.
 proof
-  Let x.
-  Let y.
+  Let x be an element of α.
+  Let y be an element of α.
   Suppose that (g ∘ f) x = (g ∘ f) y.
   By the definition of injective, it suffices to show that f x = f y.
   By the definition of injective, it suffices to show that g (f x) = g (f y).
@@ -316,7 +316,7 @@ distill theorem comp surjective
   Suppose that g is surjective and f is surjective.
   Then g ∘ f is surjective.
 proof
-  Let z.
+  Let z be an element of γ.
   Since g is surjective, we can choose y such that g y = z.
   Since f is surjective, we can choose x such that f x = y.
   Take a = x.
@@ -344,7 +344,7 @@ distill theorem image of union
   Then f '' (A ∪ B) = f '' A ∪ f '' B.
 proof
   By extensionality, it suffices to show that for every y, y ∈ f '' (A ∪ B) if and only if y ∈ f '' A ∪ f '' B.
-  Let y.
+  Let y be an element of β.
   We show both directions.
   First, we show that if y ∈ f '' (A ∪ B) then y ∈ f '' A ∪ f '' B.
     Suppose that y ∈ f '' (A ∪ B).
@@ -515,12 +515,12 @@ distill theorem limit add
   Suppose that for every ε > 0, there exists N such that for every n ≥ N, |b n - M| < ε.
   Then for every ε > 0, there exists N such that for every n ≥ N, |a n + b n - (L + M)| < ε.
 proof
-  Let ε.
+  Let ε be a real number.
   Suppose that ε > 0.
   Since ε > 0, and for every y > 0, there exists N such that for every n ≥ N, |a n - L| < y, we can choose N₁ such that for every n ≥ N₁, |a n - L| < ε / 2.
   Since ε > 0, and for every y > 0, there exists N such that for every n ≥ N, |b n - M| < y, we can choose N₂ such that for every n ≥ N₂, |b n - M| < ε / 2.
   Take N = max N₁ N₂.
-  Let n.
+  Let n be a natural number.
   Suppose that n ≥ max N₁ N₂.
   Because n ≥ max N₁ N₂, and for every y ≥ N₁, |a y - L| < ε / 2, we have that |a n - L| < ε / 2 by transitivity of the order and le_max_left.
   Because n ≥ max N₁ N₂, and for every y ≥ N₂, |b y - M| < ε / 2, we have that |b n - M| < ε / 2 by transitivity of the order and le_max_right.
@@ -634,10 +634,10 @@ distill theorem abs cases'
   Then |x| = x or |x| = -x.
 proof
   We consider two cases.
-  Case 0 ≤ x holds.
+  In the case where 0 ≤ x:
     It suffices to show that |x| = x.
     By abs_of_nonneg, since 0 ≤ x, |x| = x.
-  Case ¬0 ≤ x holds.
+  In the case where ¬0 ≤ x:
     It suffices to show that |x| = -x.
     Because ¬0 ≤ x, we have that x < 0 by not_le.
     By abs_of_neg, since x < 0, |x| = -x.
@@ -702,8 +702,8 @@ distill theorem ker trivial
   Suppose that f.ker = ⊥.
   Then ⇑f is injective.
 proof
-  Let x.
-  Let y.
+  Let x be an element of G.
+  Let y be an element of G.
   Suppose that f x = f y.
   Because f x = f y, we have that x * y⁻¹ ∈ f.ker by MonoidHom.mem_ker, map_mul, map_inv, and mul_inv_cancel.
   Because f.ker = ⊥ and x * y⁻¹ ∈ f.ker, we have that x * y⁻¹ = 1 by Subgroup.mem_bot.
@@ -782,7 +782,7 @@ distill theorem continuous comp
   Then g ∘ f is continuous.
 proof
   By the definition of continuous, it suffices to show that for every set s of elements of Z, if s is open then g ∘ f ⁻¹' s is open.
-  Let U.
+  Let U be a set of elements of Z.
   Suppose that U is open.
   We show that g ∘ f ⁻¹' U is open.
     Because g is continuous and U is open, we have that g ⁻¹' U is open by IsOpen.preimage.
@@ -804,12 +804,12 @@ theorem not_forall' {α : Type*} (P : α → Prop) (h : ¬ ∀ x, P x) : ∃ x, 
 distill theorem not forall'
   Let P be a predicate on α.
   Suppose that it is not the case that for every x, P x.
-  Then there exists x such that ¬P x.
+  Then there exists x such that P x is false.
 proof
-  Suppose, for contradiction, that it is not the case that there exists x such that ¬P x.
+  Suppose, for contradiction, that there is no x such that P x is false.
   Since it is not the case that for every x, P x, it suffices to show that for every x, P x.
-  Let x.
-  Suppose, for contradiction, that ¬P x.
-  Because ¬P x, we have that there exists y such that ¬P y.
-  This contradicts the fact that it is not the case that there exists y such that ¬P y.
+  Let x be an element of α.
+  Suppose, for contradiction, that P x is false.
+  Because P x is false, we have that there exists y such that P y is false.
+  This contradicts the fact that there is no y such that P y is false.
 ```

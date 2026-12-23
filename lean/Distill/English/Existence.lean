@@ -179,7 +179,11 @@ private def existenceIn? (claim : Syntax) : TacticM (Option (Existence × Expr))
   if (← getGoals).isEmpty then return none
   let e ← if let some (facts, names) := factsAboutSome? claim then
       Existence.of (names.map (mkIdent ·)) facts
-    else if (mainReading claim).isOfKind dpExists then Existence.of #[] #[(mainReading claim)[1]]
+    else if let some (phrase, facts) := saidOfSome? claim then
+      let some ⟨objects, type?, about⟩ ← observing? (Existence.of #[] #[phrase]) | return none
+      pure { objects, type?, facts := about ++ (← facts.mapM (distillPropToTerm ·)) }
+    else if (mainReading claim).isOfKind dpExists && (mainReading claim).getNumArgs == 2 then
+      Existence.of #[] #[(mainReading claim)[1]]
     else return none
   let isNamed (x : Ident) := (claim.find? fun s => s.isIdent && s.getId == x.getId).isSome
   let lctx ← withMainContext getLCtx
