@@ -129,7 +129,10 @@ private def applyConcept (c : Concept) (subjects fillers : Array Syntax) : TermE
   for a in args, info in infos do
     if ← a.mvarId!.isAssigned then continue
     if info.isInstImplicit then
-      Term.registerSyntheticMVarWithCurrRef a.mvarId! (.typeClass none)
+      let type ← instantiateMVars (← inferType a)
+      -- What is known to fail has to fail here, so that another meaning can be tried.
+      if !type.hasExprMVar then a.mvarId!.assign (← synthInstance type)
+      else Term.registerSyntheticMVarWithCurrRef a.mvarId! (.typeClass none)
     else if c.sense == .type then
       if let some x ← ambientType? (← instantiateMVars (← inferType a)) then a.mvarId!.assign x
   instantiateMVars (mkAppN value args).headBeta
@@ -166,8 +169,13 @@ private def withFillers (slots : List Fillers) (apply : Array Syntax → TermEla
 private def attempt (x : TermElabM Expr) : TermElabM (Except Exception (Expr × Term.SavedState)) := do
   let saved ← saveState
   try
+    let messages ← Core.getMessageLog
+    Core.resetMessageLog
     let e ← Term.withoutErrToSorry <| Term.withSynthesize x
     let e ← instantiateMVars e
+    -- Lean reports a missing instance without stopping.
+    if let some m := (← Core.getMessageLog).toList.find? (·.severity == .error) then throwError m.data
+    Core.setMessageLog (messages ++ (← Core.getMessageLog))
     let after ← Term.saveState
     saved.restore
     return .ok (e, after)
