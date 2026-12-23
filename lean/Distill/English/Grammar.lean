@@ -348,10 +348,12 @@ private def isRelation (stx : Syntax) : Bool :=
     | _ => false
   relates stx || (stx.isOfKind choiceKind && stx.getArgs.any relates)
 
-/-- "g a function" in "Let f be a function from A to B and g a function from B to C". -/
+/-- Whether another object or step begins here instead of the next item of a list: "g a function" in
+"Let f be a function from A to B and g a function from B to C", or "we are done". -/
 private def introducesAnother (p : String.Pos.Raw) : ReadM Bool := do
   let word ← wordAt p
   if word.isEmpty then return false
+  if stepWords.contains word then return true
   return ["a", "an", "be"].contains (← wordAt (← skipSpace (p + word)))
 
 /-! ### Concepts -/

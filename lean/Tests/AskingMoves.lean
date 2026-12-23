@@ -65,11 +65,11 @@ private def reject (name src : String) (line : Nat) (message : String) : Command
 run_cmd do
   accept "an element of a set" "theorem t {α : Type} (A B : Set α) (h : ∃ x, x ∈ A ∧ x ∈ B) : ∃ x, x ∈ B := by
   Choose x ∈ A such that x ∈ B.
-  We claim that x = x works." ["obtain ⟨x, hxA, hxB⟩ := h"]
+  We claim that x = x works." ["have ⟨x, hxA, hxB⟩ := h"]
   accept "an even number" "theorem t (n : Nat) (h : ∃ k, n = 2 * k) : ∃ m, n = 2 * m := by
   Since ∃ k, n = 2 * k, we can choose k such that n = 2 * k.
   Take m = k.
-  Therefore, n = 2 * m." ["obtain ⟨k,", "let m : Nat := k"]
+  Therefore, n = 2 * m." ["have ⟨k,", "let m : Nat := k"]
   accept "after a claim" "theorem t {α : Type} (P Q : α → Prop) (h : ∀ x, P x → Q x) (k : ∃ x, P x) : ∃ y, Q y := by
   Let a be such an element.
   Since P a, we have that Q a.
@@ -87,7 +87,10 @@ run_cmd do
   accept "a claim that names" "theorem t {α : Type} (A B : Set α) (h : A ⊆ B) (k : ∃ x, x ∈ A) : ∃ x, x ∈ B := by
   Then there exists y such that y ∈ A.
   Since A ⊆ B and y ∈ A, we have that y ∈ B.
-  Therefore, there exists x such that x ∈ B." ["obtain ⟨y, hyA⟩ := k"]
+  Therefore, there exists x such that x ∈ B." ["have ⟨y, hyA⟩ := k"]
+  accept "a claim used twice" "theorem t {α : Type} (P Q : α → Prop) (a : α) (h : P a) : (∃ x, P x) ∨ (∃ x, Q x) := by
+  Then P x for some x.
+  Therefore, (∃ x, P x) ∨ (∃ x, Q x)."
   accept "every element" "theorem t {α : Type} (A B : Set α) (h : A ⊆ B) : A ⊆ B := by
   Choose an element x of A.
   Then x ∈ B, since A ⊆ B, as required."
@@ -262,6 +265,9 @@ run_cmd do
     Applying this claim to b and a gives S b a.
     Hence S a b.
   Therefore, S a b.") ["suffices", "intro a b"]
+  accept "known already" "theorem t {α : Type} (P : α → Prop) (h : ∃ x, P x) (k : (∃ x, P x) → False) : False := by
+  Choose a such that P a.
+  Since ∃ x, P x, we have a contradiction."
   reject "not shown" (theorem_ ++ "  We may assume, without loss of generality, that R a b.
   Therefore, S a b.") 2 "This step needs a proof that S a b, given that"
   reject "about nothing" "theorem t (P Q : Prop) (h : Q) : Q := by

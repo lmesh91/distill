@@ -1,89 +1,89 @@
 # Coverage
 
-<!-- baseline: sentences = 85, statements = 6, proofs = 9, theorems explained = 659, declarations stated = 88 -->
+<!-- baseline: sentences = 353, statements = 20, proofs = 15, theorems explained = 659, declarations stated = 89 -->
 
 Made by `lake exe survey --write` in `lean/`. CI runs `lake exe survey --check`, which fails when one of these numbers gets worse.
 
 ## English that is read
 
-Of the sentences in `scripts/survey/corpus`, **85 of 528 (16%)** are understood as their author meant them, and 17 are misread. 6 of 71 (8%) of the theorems can be stated in the author's words, and 9 of 71 (12%) of their proofs check without a change.
+Of the sentences in `scripts/survey/corpus`, **353 of 528 (66%)** are understood as their author meant them, and 34 are misread. 20 of 71 (28%) of the theorems can be stated in the author's words, and 15 of 71 (21%) of their proofs check without a change.
 
 | Topic | Sentences |
 | --- | --- |
-| algebra | 1 of 15 (6%) |
-| analysis | 0 of 27 (0%) |
-| cardinality | 0 of 4 (0%) |
-| contradiction | 0 of 7 (0%) |
-| contrapositive | 0 of 10 (0%) |
-| counting | 1 of 10 (10%) |
-| direct | 1 of 51 (1%) |
+| algebra | 5 of 15 (33%) |
+| analysis | 18 of 27 (66%) |
+| cardinality | 2 of 4 (50%) |
+| contradiction | 3 of 7 (42%) |
+| contrapositive | 6 of 10 (60%) |
+| counting | 2 of 10 (20%) |
+| direct | 25 of 51 (49%) |
 | disproof | 0 of 7 (0%) |
-| functions | 1 of 32 (3%) |
-| iff | 9 of 14 (64%) |
-| induction | 0 of 23 (0%) |
-| logic | 12 of 61 (19%) |
-| moves | 42 of 170 (24%) |
-| numbers | 2 of 21 (9%) |
-| relations | 0 of 18 (0%) |
-| sets | 16 of 58 (27%) |
+| functions | 20 of 32 (62%) |
+| iff | 12 of 14 (85%) |
+| induction | 15 of 23 (65%) |
+| logic | 48 of 61 (78%) |
+| moves | 132 of 170 (77%) |
+| numbers | 13 of 21 (61%) |
+| relations | 11 of 18 (61%) |
+| sets | 41 of 58 (70%) |
 
 | What a sentence needs | Sentences |
 | --- | --- |
-| adjective | 2 of 73 (2%) |
-| claim | 21 of 51 (41%) |
-| introduce | 11 of 50 (22%) |
-| quantifiers | 3 of 38 (7%) |
-| definition | 0 of 31 (0%) |
-| arithmetic | 0 of 30 (0%) |
-| obtain | 0 of 30 (0%) |
-| contradiction | 0 of 27 (0%) |
-| phrase | 1 of 25 (4%) |
-| induction | 0 of 23 (0%) |
-| negation | 2 of 18 (11%) |
-| connectives | 8 of 16 (50%) |
-| both directions | 12 of 15 (80%) |
-| noun phrase | 0 of 15 (0%) |
-| contrapositive | 0 of 12 (0%) |
-| subset | 2 of 12 (16%) |
-| membership | 4 of 12 (33%) |
-| biconditional | 2 of 11 (18%) |
-| conditional | 4 of 11 (36%) |
+| adjective | 51 of 73 (69%) |
+| claim | 38 of 51 (74%) |
+| introduce | 42 of 50 (84%) |
+| quantifiers | 28 of 38 (73%) |
+| definition | 16 of 31 (51%) |
+| arithmetic | 5 of 30 (16%) |
+| obtain | 16 of 30 (53%) |
+| contradiction | 21 of 27 (77%) |
+| phrase | 16 of 25 (64%) |
+| induction | 15 of 23 (65%) |
+| negation | 14 of 18 (77%) |
+| connectives | 13 of 16 (81%) |
+| both directions | 13 of 15 (86%) |
+| noun phrase | 5 of 15 (33%) |
+| contrapositive | 11 of 12 (91%) |
+| subset | 10 of 12 (83%) |
+| membership | 12 of 12 (100%) |
+| biconditional | 9 of 11 (81%) |
+| conditional | 6 of 11 (54%) |
 | both inclusions | 5 of 11 (45%) |
-| goal | 3 of 10 (30%) |
-| finish | 1 of 9 (11%) |
-| cases | 1 of 8 (12%) |
+| goal | 10 of 10 (100%) |
+| finish | 9 of 9 (100%) |
+| cases | 4 of 8 (50%) |
 | reduce | 0 of 7 (0%) |
 | finite sets | 0 of 7 (0%) |
 | counterexample | 0 of 7 (0%) |
-| notation | 2 of 6 (33%) |
+| notation | 5 of 6 (83%) |
 | rewrite | 1 of 6 (16%) |
-| witness | 0 of 6 (0%) |
-| unfold | 1 of 5 (20%) |
-| equality | 1 of 5 (20%) |
-| operations in words | 1 of 3 (33%) |
+| witness | 4 of 6 (66%) |
+| unfold | 3 of 5 (60%) |
+| equality | 3 of 5 (60%) |
+| operations in words | 2 of 3 (66%) |
 | noun | 0 of 2 (0%) |
 
 ## Lean that is explained
 
-Of the theorems in these files of Lean's own library, **659 of 3068 (21%)** have no step that is shown as Lean. Of the other declarations, 88 of 360 (24%) are stated without Lean syntax.
+Of the theorems in these files of Lean's own library, **659 of 3068 (21%)** have no step that is shown as Lean. Of the other declarations, 89 of 360 (24%) are stated without Lean syntax.
 
 | File | Theorems explained | Other declarations stated | Lean (ms) | Distill (ms) |
 | --- | --- | --- | --- | --- |
-| `Init/Core.lean` | 88 of 191 (46%) | 56 of 199 (28%) | 3098 | 1227 |
-| `Init/PropLemmas.lean` | 84 of 258 (32%) | 0 of 10 (0%) | 1195 | 1343 |
-| `Init/Classical.lean` | 20 of 31 (64%) | 0 of 13 (0%) | 344 | 516 |
-| `Init/Data/Function.lean` | 9 of 23 (39%) | 0 of 8 (0%) | 514 | 173 |
-| `Init/Data/Prod.lean` | 1 of 13 (7%) | 2 of 3 (66%) | 153 | 148 |
-| `Init/Data/Nat/Basic.lean` | 104 of 299 (34%) | 0 of 32 (0%) | 2587 | 1714 |
-| `Init/Data/Nat/Dvd.lean` | 8 of 37 (21%) | 0 of 1 (0%) | 448 | 362 |
-| `Init/Data/Nat/Gcd.lean` | 22 of 104 (21%) | 0 of 6 (0%) | 908 | 539 |
-| `Init/Data/Int/Lemmas.lean` | 10 of 144 (6%) | 0 of 7 (0%) | 1114 | 744 |
-| `Init/Data/Int/Order.lean` | 97 of 372 (26%) | 2 of 13 (15%) | 2147 | 2631 |
-| `Init/Data/Option/Lemmas.lean` | 17 of 414 (4%) | 6 of 10 (60%) | 5074 | 2578 |
-| `Init/Data/List/Sublist.lean` | 91 of 231 (39%) | 0 of 10 (0%) | 2712 | 1733 |
-| `Init/Data/List/Pairwise.lean` | 23 of 66 (34%) | 0 of 0 (0%) | 1020 | 718 |
-| `Init/Data/Array/Lemmas.lean` | 55 of 823 (6%) | 2 of 5 (40%) | 12768 | 8534 |
-| `Init/Data/Order/Lemmas.lean` | 30 of 62 (48%) | 20 of 43 (46%) | 953 | 1073 |
+| `Init/Core.lean` | 88 of 191 (46%) | 57 of 199 (28%) | 1870 | 1086 |
+| `Init/PropLemmas.lean` | 84 of 258 (32%) | 0 of 10 (0%) | 1008 | 978 |
+| `Init/Classical.lean` | 20 of 31 (64%) | 0 of 13 (0%) | 242 | 172 |
+| `Init/Data/Function.lean` | 9 of 23 (39%) | 0 of 8 (0%) | 226 | 134 |
+| `Init/Data/Prod.lean` | 1 of 13 (7%) | 2 of 3 (66%) | 183 | 91 |
+| `Init/Data/Nat/Basic.lean` | 104 of 299 (34%) | 0 of 32 (0%) | 1688 | 1941 |
+| `Init/Data/Nat/Dvd.lean` | 8 of 37 (21%) | 0 of 1 (0%) | 383 | 199 |
+| `Init/Data/Nat/Gcd.lean` | 22 of 104 (21%) | 0 of 6 (0%) | 694 | 527 |
+| `Init/Data/Int/Lemmas.lean` | 10 of 144 (6%) | 0 of 7 (0%) | 1245 | 561 |
+| `Init/Data/Int/Order.lean` | 97 of 372 (26%) | 2 of 13 (15%) | 1841 | 1983 |
+| `Init/Data/Option/Lemmas.lean` | 17 of 414 (4%) | 6 of 10 (60%) | 3562 | 2070 |
+| `Init/Data/List/Sublist.lean` | 91 of 231 (39%) | 0 of 10 (0%) | 2631 | 1810 |
+| `Init/Data/List/Pairwise.lean` | 23 of 66 (34%) | 0 of 0 (0%) | 1001 | 603 |
+| `Init/Data/Array/Lemmas.lean` | 55 of 823 (6%) | 2 of 5 (40%) | 11002 | 5777 |
+| `Init/Data/Order/Lemmas.lean` | 30 of 62 (48%) | 20 of 43 (46%) | 743 | 867 |
 
 The 3781 steps that are shown as Lean:
 

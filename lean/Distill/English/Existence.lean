@@ -110,7 +110,9 @@ private def nameObjects (ref : Syntax) (e : Existence) (claim? : Option Expr)
         recordAdmittedDependency pf
         let stated ← ppExprOneLine u.statement
         let type := if isExplicit then "" else s!" : {stated}"
-        recordLeanTactic s!"obtain {u.pattern}{type} := {lean}"
+        -- `obtain` would remove a fact with a name, and it can still be used.
+        let tactic := if pf.isFVar then "have" else "obtain"
+        recordLeanTactic s!"{tactic} {u.pattern}{type} := {lean}"
         return ← recordUnsaid before e.facts
   if e.facts.isEmpty then
     throwErrorAt ref "nothing before this says that there is such an element"
@@ -159,7 +161,17 @@ private def claimExistence (ref : Syntax) (e : Existence) (claim : Expr) (source
   if ← withMainContext do isDefEq claim (← getMainTarget) then
     let needed : Obligation := { claim, facts := sources, reason }
     needed.closeGoal ref steps
-  else nameObjects ref e claim sources reason steps
+  else
+    -- The claim is a fact as well, and can be used after the objects have names.
+    if !(← withMainContext do (← knownFacts).anyM (isDefEq ·.type claim)) then
+      let needed : Obligation := { claim, facts := sources, reason }
+      let (pf, evidence) ← needed.prove ref steps
+      let h ← withMainContext (mkFreshHypName)
+      let (fvar, g) ← (← (← getMainGoal).assert h claim pf).intro1P
+      replaceMainGoal [g]
+      if pf.hasSorry then markUnproved fvar
+      needed.record s!"have {h} : {← withMainContext (ppExprOneLine claim)}" evidence
+    nameObjects ref e claim #[] .none #[]
   followUps.forM elabClause
 
 /-- The objects that a claim names, if it says "there exists an x such that P" or "P for some x". -/

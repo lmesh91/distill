@@ -97,6 +97,8 @@ scoped wording Move.contradiction
 scoped wording Move.contradiction
   "((This|It|Which) contradicts|Contradicting) [the fact that|(the|our) (assumption|hypothesis) that|that]
    {facts} {notes}"
+scoped wording (priority := high) Move.contradiction
+  "(Since|Because|As) {facts}, (we ~ (have|get|obtain|reach)|this is) a contradiction {notes}"
 scoped wording (priority := high) Move.contrapose
   "(We ~ [(will|shall)] ~ (prove|show|establish|use)|It suffices to (prove|show|establish)) the contrapositive
    [(: |,) [that]] [{goal}]"

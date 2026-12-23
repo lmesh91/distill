@@ -59,7 +59,7 @@ The informalizer uses the same entries: consecutive hypotheses about a new objec
 
 ## 4. Moves, and asking the writer
 
-New moves: `obtain`, `contradict`, `induct`, `rewrite` (chains of equalities), `wlog`, and `cases` for any inductive type.
+New moves: `obtain` and `witness`, `suppose` and `contradiction`, `contrapose`, `induct`, `wlog`, `rewrite` (chains of equalities), and `cases` for any inductive type. Each is a constructor of `Move` with its sentences in `Wordings.lean`. The code for one is an `AskingElab`, which also gets the steps that are indented under the sentence.
 
 A move can need something that the writer did not say: that the other case is symmetric, that a set is not empty, that a denominator is not zero. This is an **obligation**. For every move alike:
 
@@ -67,7 +67,7 @@ A move can need something that the writer did not say: that the other case is sy
 2. Distill tries to prove it: facts in scope, then methods, then a solver that the move brings.
 3. If that works, it is a detail of the step. If not, the step is Incomplete and says what to show, and the writer proves it in indented steps under it.
 
-A claim whose proof is not found is the simplest case of this: its obligation is the claim itself.
+`Obligation.prove` does this, and `Obligation.record` writes the Lean for Code view. A claim whose proof is not found is the simplest case: its obligation is the claim itself.
 
 ## 5. Declarations
 
