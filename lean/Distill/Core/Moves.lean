@@ -331,7 +331,7 @@ where go : Move Formula Reason → MetaM Phrase
     let sayOne := fun (isObject, p) =>
       if isObject then Core.say "Let {it}." [("it", ofKind [p])] else Core.say "Suppose that {it}." [("it", p)]
     -- Distill source has a sentence for each, and the reader sees them joined.
-    let source := "\n".intercalate ((← say_ items).map (sayOne · |>.source))
+    let source := joinSentences ((← say_ items).map sayOne) "\n"
     -- "Let ε > 0", as the goal has just said what `ε` is.
     let items := items.foldl (init := #[]) fun out item => match out.back?, item with
       | some (.object x none), .fact f => if isBoundOn x.expr f.expr then out.pop.push (.member f) else out.push item
