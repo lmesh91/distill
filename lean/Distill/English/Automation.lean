@@ -295,11 +295,20 @@ inductive ResolvedReason where
   | method (stx : Syntax) (phrase : String) (methods : Array Method)
   /-- "by the definition of subset and arithmetic" -/
   | several (parts : Array ResolvedReason)
+  /-- Theorems that have the same name, such as `Nat.zero_add` and `Nat.add_zero`. One of them is meant. -/
+  | choice (options : Array ResolvedReason)
   deriving Inhabited, BEq
 
 partial def ResolvedReason.parts : ResolvedReason → Array ResolvedReason
   | .none => #[]
-  | .several parts => parts.flatMap (·.parts)
+  | .several parts | .choice parts => parts.flatMap (·.parts)
+  | r => #[r]
+
+/-- Every way to choose one theorem for each name. -/
+partial def ResolvedReason.readings : ResolvedReason → Array ResolvedReason
+  | .choice options => options
+  | .several parts => (parts.foldl (init := #[#[]]) fun out part =>
+      out.flatMap fun before => part.readings.map (before.push ·)).map .several
   | r => #[r]
 
 /-- The method that the reason names, and where. -/
@@ -386,8 +395,9 @@ where
   resolveOne? (phrase : String) (isDef : Bool) : TacticM (Option ResolvedReason) := do
     let env ← getEnv
     let entries := findByPhrase env phrase
-    let entry? ← if entries.size ≤ 1 then pure entries[0]? else pickMeaning entries
-    if let some entry := entry? then
+    let meant ← if entries.size ≤ 1 then pure entries else pickMeaning entries
+    if meant.size > 1 then return some (.choice (meant.map (.theoremRef stx ·.declName)))
+    if let some entry := meant[0]? then
       addConstInfo stx entry.declName
       if isDef then return some (.definition stx entry.declName)
       return match entry.kind with
@@ -408,8 +418,9 @@ where
           | _ => some (.definition stx resolved)
       catch _ => pure ()
     return none
-  /-- Of several things with the same name, the one that the goal and the known facts are about. -/
-  pickMeaning (entries : Array NameEntry) : TacticM (Option NameEntry) := do
+  /-- Of several things with the same name, the one that the goal and the known facts are about. If those
+  are several theorems, the step says which one: the one that proves it. -/
+  pickMeaning (entries : Array NameEntry) : TacticM (Array NameEntry) := do
     let env ← getEnv
     let known ← match ← getGoals with
       | [] => pure #[]
@@ -424,7 +435,7 @@ where
         about.all concepts.contains
       else concepts.contains e.declName || constants.contains e.declName
     let relevant := entries.filter isRelevant
-    if let #[e] := relevant then return e
+    if relevant.size == 1 then return relevant
     -- "associativity of multiplication" is about the numbers that are multiplied here, or else about
     -- the numbers that are here.
     let operations (es : Array Expr) := (es.flatMap (operationsOn ·)).toList
@@ -432,7 +443,9 @@ where
     let here := operations known
     let types := known.flatMap (·.getUsedConstants)
     for fits in [fun e => (typesOf e).all here.contains, fun e => (typesOf e).all (types.contains ·.2)] do
-      if let #[e] := relevant.filter fun e => !(typesOf e).isEmpty && fits e then return e
+      let fitting := relevant.filter fun e => !(typesOf e).isEmpty && fits e
+      if fitting.size == 1 || (!fitting.isEmpty && fitting.size ≤ 8 && fitting.all (·.kind == .theorem)) then
+        return fitting
     do
       let names := " or ".intercalate (entries.toList.map (toString ·.declName))
       throwErrorAt stx "'{phrase}' can mean {names}. Write that name to say which one."
@@ -522,17 +535,45 @@ def inferUsedReason? (reason : ResolvedReason) (exprs : Array Expr) (claimType p
         if ← isDefUsedInProof dn pf claimType then return some (phrase, true)
   return none
 
+/-- The parts of `h : P ∧ Q` that `pf` uses, such as `h.2`, or `h` itself if it is used as a whole. -/
+private partial def usedPartsOf (pf h : Expr) : Array Expr := Id.run do
+  let isPart (e : Expr) : Bool := e.isAppOfArity ``And.left 3 || e.isAppOfArity ``And.right 3 || e.isProj
+  let rec root (e : Expr) : Expr := match e with
+    | .proj _ _ e => root e
+    | e => if isPart e then root e.appArg! else e
+  let mut parts := #[]
+  let mut rest := #[pf]
+  let mut seen : Std.HashSet Expr := {}
+  while !rest.isEmpty do
+    let e := rest.back!
+    rest := rest.pop
+    if seen.contains e || !e.hasFVar then continue
+    seen := seen.insert e
+    if e == h || isPart e && root e == h then parts := parts.push e; continue
+    rest := rest ++ match e with
+      | .app f a => #[f, a]
+      | .lam _ t b _ | .forallE _ t b _ => #[t, b]
+      | .letE _ t v b _ => #[t, v, b]
+      | .mdata _ e | .proj _ _ e => #[e]
+      | _ => #[]
+  return if parts.contains h then #[h] else parts
+
 /-- The hypotheses used in `pf`, by what they say. Each is given once. -/
 def usedFacts (pf : Expr) : MetaM (Array Formula) := do
+  let pf ← instantiateMVars pf
   let mut facts : Array Formula := #[]
   let mut said : Array String := #[]
-  for ld in usedDecls (← getLCtx) (← instantiateMVars pf) do
+  for ld in usedDecls (← getLCtx) pf do
     if !ld.isImplementationDetail && (← try isProp ld.type catch _ => pure false) then
-      let fact ← Formula.of ld.type
-      let source ← fact.print
-      if !source.isEmpty && !said.contains source then
-        said := said.push source
-        facts := facts.push fact
+      let types ← if ld.type.consumeMData.isAppOfArity ``And 2 then
+          (usedPartsOf pf ld.toExpr).mapM fun part => do instantiateMVars (← inferType part)
+        else pure #[ld.type]
+      for type in types do
+        let fact ← Formula.of type
+        let source ← fact.print
+        if !source.isEmpty && !said.contains source then
+          said := said.push source
+          facts := facts.push fact
   return facts
 
 /-- Record how `claim` follows from `facts` as a detail of the current step. `reason?` is a name, and
@@ -540,7 +581,7 @@ whether it is of a definition. If it does not make a sentence, a detail says les
 def recordDetail (kind : StepKind) (facts : Array Formula) (claim : Expr)
     (reason? : Option (String × Bool)) (derivation : String) (stateBefore : Tactic.SavedState)
     (needsReason := false) : TacticM Unit := do
-  let said ← (← Formula.of claim).phrase
+  let said ← (← Formula.of claim).asClaim
   if said.source.isEmpty then return
   let known ← sayFacts facts
   let sentence (by_ : String) : Phrase := Phrase.oneLine <|
@@ -796,6 +837,13 @@ private partial def applyCitedReason (allFactExprs : Array Expr) (reason : Resol
   let env ← getEnv
   match reason with
   | .none | .method .. => return (#[], #[])
+  | .choice options =>
+    for option in options do
+      let s ← saveState
+      let done ← applyCitedReason allFactExprs option
+      if !done.1.isEmpty then return done
+      restoreState s
+    return (#[], #[])
   | .several parts =>
     -- Unfold the definitions first, so that a theorem can be applied to what they mean.
     let mut done := (#[], #[])
@@ -1158,7 +1206,7 @@ def statedInLibrary? (prop : Expr) : MetaM (Option Expr) := do
 
 /-- Synthesize a proof of `claimType` from `facts` and `reason`, enforcing `must_use` warnings,
 admitted-dependency tracking, validated detail recording, and derived Lean recording. -/
-def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason : ResolvedReason) :
+private def proveReading (claimType : Expr) (facts : Array ResolvedFact) (reason : ResolvedReason) :
     TacticM JustificationResult := withMainContext do
   let stateBefore ← saveState
   if facts.isEmpty then
@@ -1235,6 +1283,25 @@ def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason 
   if hasUncitedHyp || (just.method?.isSome && reason.method?.isNone) then
     recordUnsaid .justification just reason claimType stateBefore recordedLean
   return { pf := finalPf, usedFVars := usedFinal, usedDefs := just.defs, recordedLean }
+
+@[inherit_doc proveReading]
+def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason : ResolvedReason) :
+    TacticM JustificationResult := do
+  let readings := reason.readings
+  if let #[reading] := readings then return ← proveReading claimType facts reading
+  let mut failure? : Option Exception := none
+  for reading in readings do
+    let s ← saveState
+    try
+      let proved ← proveReading claimType facts reading
+      if reading.theorems.all proved.pf.getUsedConstants.contains then
+        for part in reading.parts do if let .theoremRef stx declName := part then addConstInfo stx declName
+        return proved
+      restoreState s
+    catch e =>
+      restoreState s
+      failure? := some e
+  throw (failure?.getD (.error .missing "none of the theorems with this name proves this step"))
 
 /-- Resolve a cited fact in the current local context (direct match, conjunction/projection,
 or bounded closer). -/

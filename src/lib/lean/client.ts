@@ -16,7 +16,39 @@ export type Diagnostic = {
 		start: { line: number; character: number };
 		end?: { line: number; character: number };
 	};
+	/** Where it is in the source, if `range` is a place in a view. */
+	sourceRange?: Diagnostic['range'];
 };
+
+/** A change to the source that Lean offers, such as a sentence that it can read. */
+export type Suggestion = {
+	title: string;
+	range: { start: { line: number; character: number }; end: { line: number; character: number } };
+	newText: string;
+};
+
+type CodeAction = {
+	title: string;
+	kind?: string;
+	edit?: {
+		documentChanges?: Array<{
+			textDocument?: { uri: string };
+			edits?: Array<Omit<Suggestion, 'title'>>;
+		}>;
+	};
+};
+
+/** The quick fixes among Lean's answers that make one change to the document `uri`. */
+export function suggestionsFrom(actions: unknown, uri: string): Suggestion[] {
+	if (!Array.isArray(actions)) return [];
+	return (actions as Array<CodeAction | null>).flatMap((action) => {
+		if (action?.kind !== 'quickfix') return [];
+		const [change, ...others] = action.edit?.documentChanges ?? [];
+		if (others.length || change?.textDocument?.uri !== uri || change.edits?.length !== 1) return [];
+		const { range, newText } = change.edits[0];
+		return [{ title: action.title, range, newText }];
+	});
+}
 
 export type AtomKind = 'definition' | 'theorem' | 'axiom' | 'tactic' | 'hypothesis' | 'variable';
 
@@ -630,6 +662,23 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 			if (!resolved) return null;
 			atomCache.set(key, resolved);
 			return resolved;
+		},
+		/** The changes that Lean offers for a problem in the source. */
+		suggestionsFor(range: Diagnostic['range']): Promise<Suggestion[]> {
+			const asked = version;
+			return new Promise((resolve) => {
+				if (disposed || !opened) return resolve([]);
+				request(
+					'textDocument/codeAction',
+					{
+						textDocument: { uri },
+						range: { start: range.start, end: range.end ?? range.start },
+						context: { diagnostics: [] }
+					},
+					({ result, error }) =>
+						resolve(error || asked !== version ? [] : suggestionsFrom(result, uri))
+				);
+			});
 		},
 		/** On-demand proof step expansion for steps with `hasExpansion = true` (cached per version). */
 		async expandStep(decl: string, stepId: string): Promise<InteractiveStep[]> {

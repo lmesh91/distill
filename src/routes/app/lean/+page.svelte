@@ -36,7 +36,8 @@
 		DocumentInspection,
 		GoalAtResult,
 		LeanViewStatus,
-		RpcSpan
+		RpcSpan,
+		Suggestion
 	} from '$lib/lean/client';
 
 	const SAMPLES: Record<string, { label: string; code: string }> = {
@@ -391,6 +392,25 @@ open Distill Distill.English
 		return leanEditor.resolveAtom(atom.kind, atom.leanName, atom.title);
 	}
 
+	/** What Lean suggests for a problem, for the lines that Document view shows as they are written. */
+	async function suggestionsFor(diagnostic: Diagnostic): Promise<Suggestion[]> {
+		if (!leanEditor || !diagnostic.sourceRange) return [];
+		const suggestions = await leanEditor.suggestionsFor(diagnostic.sourceRange);
+		const source = editor.lastSentSource.split('\n');
+		return suggestions.flatMap((s) => {
+			const first = englishProj.hybridToViewLines.get(s.range.start.line)?.[0];
+			if (first === undefined) return [];
+			const count = s.range.end.line - s.range.start.line;
+			for (let i = 0; i <= count; i++)
+				if (englishProj.lines[first + i] !== source[s.range.start.line + i]) return [];
+			const toView = (p: Suggestion['range']['start']) => ({
+				...p,
+				line: p.line - s.range.start.line + first
+			});
+			return [{ ...s, range: { start: toView(s.range.start), end: toView(s.range.end) } }];
+		});
+	}
+
 	function findNearestMappedViewLine(
 		map: Map<number, number[]>,
 		hLine: number
@@ -516,6 +536,7 @@ open Distill Distill.English
 				const lead = lineText.length - lineText.trimStart().length;
 				out.push({
 					...d,
+					sourceRange: d.range,
 					range: {
 						start: { line: startLine, character: lead },
 						end: {
@@ -906,6 +927,7 @@ open Distill Distill.English
 						{previewMeta}
 						highlightedLines={highlightedEnglishLines}
 						diagnostics={mappedEnglishDiagnostics}
+						{suggestionsFor}
 						showHeader={false}
 						onuseredit={handleEnglishUserEdit}
 						oncursor={handleEnglishCursor}

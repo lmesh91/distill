@@ -11,8 +11,9 @@
 	import { EditorState, Prec } from '@codemirror/state';
 	import { defaultKeymap, indentLess, indentMore } from '@codemirror/commands';
 	import { leanUnicode } from '$lib/lean/unicode';
-	import { leanDiagnostics, setDiagnostics } from '$lib/lean/diagnostics';
-	import type { Diagnostic } from '$lib/lean/client';
+	import { fixProvider, leanDiagnostics, setDiagnostics } from '$lib/lean/diagnostics';
+	import { segmentsOfLine } from '$lib/math/notationRegistry';
+	import type { Diagnostic, Suggestion } from '$lib/lean/client';
 	import {
 		livePreviewExtension,
 		setHighlightLinesEffect,
@@ -35,6 +36,7 @@
 		diagnostics = [],
 		showHeader = true,
 		placeholderText = 'Write a theorem and proof in English (e.g. "distill theorem ...")…',
+		suggestionsFor,
 		onuseredit,
 		oncursor,
 		onhoverline,
@@ -51,6 +53,8 @@
 		diagnostics?: Diagnostic[];
 		showHeader?: boolean;
 		placeholderText?: string;
+		/** What the author can write instead, with places in this view. */
+		suggestionsFor?: (diagnostic: Diagnostic) => Promise<Suggestion[]>;
 		onuseredit?: (nextCode: string, change: ViewChange) => void;
 		oncursor?: (pos: { line: number; character: number }) => void;
 		onhoverline?: (line: number | null) => void;
@@ -103,6 +107,33 @@
 	let applyingExternal = false;
 	let suppressScrollEmitUntil = 0;
 	let lastUserEditAt = 0;
+
+	/** Write what Lean suggests, as if the author had typed it. */
+	function applySuggestion(edView: EditorView, { range, newText }: Suggestion) {
+		const at = ({ line, character }: Suggestion['range']['start']) =>
+			edView.state.doc.line(line + 1).from + character;
+		const from = at(range.start);
+		edView.dispatch({
+			changes: { from, to: at(range.end), insert: newText },
+			selection: { anchor: from + newText.length },
+			scrollIntoView: true
+		});
+		edView.focus();
+	}
+
+	/** A button for each suggestion. It does nothing once the text has changed. */
+	async function fixesFor(edView: EditorView, diagnostic: Diagnostic) {
+		const { doc } = edView.state;
+		const suggestions = (await suggestionsFor?.(diagnostic)) ?? [];
+		if (readonly || edView.state.doc !== doc) return [];
+		return suggestions.map((s) => ({
+			title: s.title,
+			shown: segmentsOfLine(s.title, s.range.start.line + 1),
+			apply: () => {
+				if (edView.state.doc === doc) applySuggestion(edView, s);
+			}
+		}));
+	}
 
 	const NESTED_OPEN_RE =
 		/^\s*(?:proof|distill\s+(?:theorem|lemma|def|example)\b.*|Case\b.*|We\s+show\s+both\s+inclusions\.|We\s+consider\s+two\s+cases\.|We\s+prove\s+both\b.*|First,\s+we\s+show\s+that\b.*|Next,\s+we\s+show\s+that\b.*|To\s+prove\b.*)$/i;
@@ -272,6 +303,7 @@
 				livePreviewExtension(true),
 				atomHover,
 				leanDiagnostics(),
+				fixProvider.of((diagnostic) => (view ? fixesFor(view, diagnostic) : Promise.resolve([]))),
 				cmPlaceholder(placeholderText),
 				hoverTracker,
 				EditorView.updateListener.of((update) => {
