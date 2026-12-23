@@ -47,8 +47,8 @@ private def treeLineRange? (tree : InfoTree) : Option (Nat × Nat) :=
       match info.stx.getPos? (canonicalOnly := true),
             info.stx.getTailPos? (canonicalOnly := true) with
       | some p, some q =>
-        let sp := fm.toPosition p
-        let ep := fm.toPosition q
+        let sp := editorPosition fm p
+        let ep := editorPosition fm q
         let lo0 := if sp.line > 0 then sp.line - 1 else 0
         let hi0 := if ep.line > 0 then ep.line - 1 else lo0
         match acc with
@@ -169,8 +169,8 @@ def goalAtTrees (trees : Array InfoTree) (line character : Nat) : IO GoalAtResul
           let e? := ti.stx.getTailPos? (canonicalOnly := true)
           match s?, e? with
           | some s, some e =>
-            let sp := fm.toPosition s
-            let ep := fm.toPosition e
+            let sp := editorPosition fm s
+            let ep := editorPosition fm e
             let spanLen := e.byteIdx - s.byteIdx
             let afterStart :=
               sp.line < targetPos.line ||

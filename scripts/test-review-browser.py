@@ -497,6 +497,8 @@ COMPACT = [
     ("@[simp] theorem sim (n : Nat) : n + 0 = n := by simp", "sim"),
     ("section\nvariable (P : Prop)\ntheorem demo (h : P) : P := h\nend", "demo"),
     ("example : True := trivial theorem bb : True := trivial", "bb"),
+    ("theorem script (𝒜 : Nat) : 𝒜 = 𝒜 := by rfl -- keep 🌻", "script"),
+    ("/- 🌻 -/ theorem aa (𝒜 : Nat) : 𝒜 = 𝒜 := rfl theorem bb (𝔅 : Nat) : 𝔅 = 𝔅 := by rfl", "bb"),
     ("theorem used : True := trivial\ntheorem uses : True := used", "used"),
 ]
 
@@ -513,6 +515,11 @@ COMPACT_PROOFS = [
      "theorem step (P : Prop) : P → P := by \n  intro h; \n  Hence P.\n-- so"),
     ("theorem step (P : Prop) : P → P ∧ P := by intro h\n                                          constructor <;> assumption", 0, "Assume P.",
      "theorem step (P : Prop) : P → P ∧ P := by \n  Assume P.\n  constructor <;> assumption"),
+    ("theorem aa (𝒜 : Nat) : 𝒜 = 𝒜 := by rfl -- keep", 0, "Clearly, 𝒜 = 𝒜.",
+     "theorem aa (𝒜 : Nat) : 𝒜 = 𝒜 := by \n  Clearly, 𝒜 = 𝒜.\n-- keep"),
+    ("/- 🌻 -/ theorem aa : True := trivial", 0, "Clearly, True.", "/- 🌻 -/ theorem aa : True := by\n  Clearly, True."),
+    ("/- 🌻 -/ theorem aa (𝒜 : Nat) : 𝒜 = 𝒜 := by rfl theorem bb : True := trivial", 0, "Clearly, 𝒜 = 𝒜.",
+     "/- 🌻 -/ theorem aa (𝒜 : Nat) : 𝒜 = 𝒜 := by \n  Clearly, 𝒜 = 𝒜.\ntheorem bb : True := trivial"),
     ("example : True := by trivial -- so", 0, "Clearly, True.", "example : True := by \n  Clearly, True.\n-- so"),
     ("example (P : Prop) (h : P) : P := h example : True := trivial", 0, "Clearly, P.",
      "example (P : Prop) (h : P) : P := by\n  Clearly, P.\nexample : True := trivial"),

@@ -331,7 +331,7 @@ private def lowerStatementLines (lines : Array Syntax) :
 def mkRpcSpan? (fm : FileMap) (startStx endStx : Syntax) : Option RpcSpan := do
   let s ← startStx.getPos? (canonicalOnly := true)
   let e ← endStx.getTailPos? (canonicalOnly := true)
-  let (sp, ep) := (fm.toPosition s, fm.toPosition e)
+  let (sp, ep) := (editorPosition fm s, editorPosition fm e)
   return {
     startLine := sp.line - 1
     startChar := sp.column

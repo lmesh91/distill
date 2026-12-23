@@ -142,8 +142,8 @@ partial def commandContext? : InfoTree → Option ContextInfo
 def syntaxRpcSpan? (fm : FileMap) (stx : Syntax) : Option RpcSpan := do
   let s ← stx.getPos? (canonicalOnly := true)
   let e ← stx.getTailPos? (canonicalOnly := true)
-  let sp := fm.toPosition s
-  let ep := fm.toPosition e
+  let sp := editorPosition fm s
+  let ep := editorPosition fm e
   return {
     startLine := sp.line - 1
     startChar := sp.column
@@ -863,9 +863,9 @@ private def declRpcSpan
   match declRangeExt.find? (asyncMode := .local) env declName with
   | some r =>
     { startLine := r.range.pos.line - 1
-      startChar := r.range.pos.column
+      startChar := r.range.charUtf16
       endLine := r.range.endPos.line - 1
-      endChar := r.range.endPos.column }
+      endChar := r.range.endCharUtf16 }
   | none =>
     match steps[0]? with
     | some first =>
@@ -1127,13 +1127,13 @@ private def linesOfWords (tree : InfoTree) (fm : FileMap) (words : Array String)
     | _ => acc
   let found := do
     let stx ← commands.head?
-    let first := (fm.toPosition (← stx.getPos? (canonicalOnly := true))).line
+    let first := (editorPosition fm (← stx.getPos? (canonicalOnly := true))).line
     return words.filterMap fun word => do
       let token ← stx.find? fun
         | .atom _ s => s.trimAscii.toString == word
         | .ident _ _ n _ => n.eraseMacroScopes.toString == word
         | _ => false
-      return (word, (fm.toPosition (← token.getPos? (canonicalOnly := true))).line - first)
+      return (word, (editorPosition fm (← token.getPos? (canonicalOnly := true))).line - first)
   found.getD #[]
 
 /-- Extract all declarations (`theorem`, `lemma`, `example`, `def`, `structure`, `inductive`)

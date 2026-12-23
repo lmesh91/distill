@@ -46,7 +46,7 @@ namespace CheckedCommand
 /-- The command `stx` of the document `text`, with Lean's state after it. -/
 def of (text : FileMap) (stx : Syntax) (state : Command.State) : CheckedCommand :=
   let start := stx.getPos?.getD 0
-  let position := text.toPosition start
+  let position := editorPosition text start
   { state, stx
     source := String.Pos.Raw.extract text.source start (stx.getTailPos?.getD start)
     line := position.line - 1

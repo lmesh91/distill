@@ -589,16 +589,17 @@ function asTactic(term: StepNode): StepNode {
 	};
 }
 
-const isLetter = (c: string) => c.toLowerCase() !== c.toUpperCase();
+const isLetter = (c: string) => /^\p{L}$/u.test(c);
+/** `𝒜` is two units long, and each half of it is a part of a name, too. */
 const isNamePart = (c: string | undefined) =>
-	c !== undefined && (isLetter(c) || "0123456789_'".includes(c));
+	c !== undefined && (isLetter(c) || /^\p{Cs}$/u.test(c) || "0123456789_'₀₁₂₃₄₅₆₇₈₉".includes(c));
 /** Whether `name` is in the text by itself, and not as a part of another name. */
 function hasName(text: string, name: string): boolean {
 	for (let i = text.indexOf(name); i >= 0; i = text.indexOf(name, i + 1))
 		if (!isNamePart(text[i - 1]) && !isNamePart(text[i + name.length])) return true;
 	return false;
 }
-const isIdentifier = (name: string) => isLetter(name[0] ?? '') && [...name].every(isNamePart);
+const isIdentifier = (name: string) => isLetter([...name][0] ?? '') && [...name].every(isNamePart);
 
 /**
  * The header with another title. The name says it if it can, as `add_zero` does for "add zero". `null` if

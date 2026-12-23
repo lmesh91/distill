@@ -116,6 +116,13 @@ def RichText.mapWords {m : Type → Type} [Monad m] (text : Array TextPart)
 
 /-! ## Source Spans, Provenance & Structural Identities -/
 
+/-- Where `p` is for an editor: the line counts from 1, and the column is in UTF-16 units, as JavaScript and the
+language server protocol count. `FileMap.toPosition` counts characters, so it is one short after each `𝒜`. Everything
+that leaves Lean has columns from here. -/
+def editorPosition (fm : Lean.FileMap) (p : String.Pos.Raw) : Lean.Position :=
+  let p := fm.utf8PosToLspPos p
+  { line := p.line + 1, column := p.character }
+
 /-- 0-based line/character range for RPC wire serialization. -/
 structure RpcSpan where
   startLine : Nat
