@@ -630,7 +630,7 @@ private def relations : List (List String × SyntaxNodeKind) := [
 mutual
 
 /-- See the grammar at the top. `named` if it must name an object, as after "for every". -/
-private partial def described (p : String.Pos.Raw) (named : Bool) (canBeLong : Bool := true)
+private partial def described (p : String.Pos.Raw) (named : Bool)
     (ofSubject : Bool := false) : ReadM (Array Reading) := do
   let mut found := #[]
   for adjectives in ← adjectivesBefore p do
@@ -651,6 +651,9 @@ private partial def described (p : String.Pos.Raw) (named : Bool) (canBeLong : B
         found := found ++ (← withNames #[adjectives.stx, noWords] adjectives (canOmit := false)).filter fun r =>
           (r.stx[3].getArgs ++ r.stx[4].getArgs ++ r.stx[5].getArgs).size > 0 &&
             (namesOf r.stx).all (looksLikeVariable <| mkIdent ·)
+        -- "Let x be in A"
+        found := found ++ (← afterNames #[adjectives.stx, noWords] noWords noWords
+          { adjectives with cost := adjectives.cost + 3 }).filter (·.stx[4].getNumArgs > 0)
   if !ofSubject && !found.any (·.stx[1].getNumArgs > 0) then
     -- "elephant e": the last word can be a name.
     for r in ← unknownWords p do
@@ -689,7 +692,6 @@ where
     for after in ← adjectivesAfter start.stop #[] start.cost do
       let node (condition : Syntax) := mkNode dnpDescribed (parts ++ #[nameNode, relation, after.stx, condition])
       found := found.push { after with stx := node noWords }
-      if !canBeLong then continue
       let start? ← oneOf? after.stop [["such", "that"], ["with"], ["satisfying"], ["for", "which"]]
       if start?.isNone then
         if let some such ← words? after.stop ["such"] then problem such.stop "write 'such that' here"
@@ -721,7 +723,7 @@ private partial def predicate (p : String.Pos.Raw) (isPlural : Bool) : ReadM (Ar
     let start := both?.elim (not?.elim is.stop (·.stop)) (·.stop)
     let mut found := #[]
     if let some article ← oneOf? start [["a"], ["an"], ["any"], ["some"]] then
-      for d in ← described article.stop (named := false) (canBeLong := false) do
+      for d in ← described article.stop (named := false) do
         found := found.push { d with stx := mkNode dvNoun #[joined #[verb, article.stx], d.stx] }
     else
       let one := (← adjective start).map fun a => { a with stx := mkNullNode #[a.stx] }
@@ -738,7 +740,7 @@ private partial def predicate (p : String.Pos.Raw) (isPlural : Bool) : ReadM (Ar
             found := found ++ (← listOf adjective [joiner] first.stop).map fun a =>
               { a with stx := mkNode dvAdjectives #[joined #[verb, first.stx], a.stx] }
       if isPlural then
-        for d in ← described start (named := false) (canBeLong := false) do
+        for d in ← described start (named := false) do
           unless d.cost ≥ unknownCost do found := found.push { d with stx := mkNode dvNoun #[verb, d.stx] }
       if found.isEmpty then
         found := (← unknownWords start).map fun u =>
@@ -829,6 +831,15 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
           if let some closing ← sign? close ")" then
             found := found.push { r with
               stx := mkNode dpSame #[opening.stx, r.stx, closing.stx], stop := closing.stop }
+  -- "The sum of m and n is 5"
+  for object in ← theOperation p do
+    let some is ← words? object.stop ["is"] | continue
+    let not? ← words? is.stop ["not"]
+    for f in ← formulas (not?.elim is.stop (·.stop)) do
+      let equation := mkNode dpTerm #[mkNode ``«term_=_» #[object.stx, is.stx[0], f.stx], noWords]
+      found := found.push { f with
+        stx := match not? with | some not_ => mkNode dpNot #[not_.stx, equation] | none => equation
+        cost := object.cost + f.cost + 1 }
   let not? ← words? p ["not"]
   let start := not?.elim p (·.stop)
   for f in (← theOperation start) ++ (← formulas start) do
@@ -1043,7 +1054,7 @@ private partial def prefixed (p : String.Pos.Raw) : ReadM (Array Reading) := do
           found := found ++ (← severalObjects words d)
         else found := found.push { d with stx := thereIs words #[d.stx] }
     -- `a` can also be the name of the object.
-    if count?.isNone || found.all (·.cost ≥ unknownCost) then
+    if count?.isNone || found.all (·.cost ≥ unknownCost) || hasWord count?.get!.stx ["a"] then
       for d in ← described start.stop (named := true) do
         found := found ++ (← severalObjects start.stx d).map fun r => { r with cost := r.cost + 1 }
     return found
@@ -1130,19 +1141,23 @@ where
       let isAboutPart := [dpImplies, dpWhenever, dpIff, dpUnless].any a.stx.isOfKind &&
         !mentions (namesOf d.stx) a.stx[0]
       { d with stx := if isAboutPart then a.stx.setArg 2 (make a.stx[2]) else make a.stx, cost := a.cost + d.cost }
-  /-- "P implies Q, and R implies S": each part says how two propositions are related. -/
+  /-- "P implies Q, and R implies S": each part says how two propositions are related. Without a comma, `Q`
+  and `R` cannot be lists themselves. -/
   several (first : Array Reading) : ReadM (Array Reading) := do
     let isRelated (stx : Syntax) := relations.any fun (_, kind) => stx.isOfKind kind
+    let isList (stx : Syntax) := stx.isOfKind dpAnd || stx.isOfKind dpOr
     let mut found := first
     let mut lists := (first.filter (isRelated ·.stx)).map fun r => (#[r.stx], r)
     while !lists.isEmpty do
       let mut longer := #[]
       for (parts, last) in lists do
-        let some comma ← sign? last.stop "," | continue
-        let some and_ ← oneOf? comma.stop [["and"], ["but"]] | continue
+        let comma? ← sign? last.stop ","
+        let some and_ ← oneOf? (comma?.elim last.stop (·.stop)) [["and"], ["but"]] | continue
+        if comma?.isNone && isList parts.back![2] then continue
         for n in ← related and_.stop do
-          if isRelated n.stx then
-            longer := longer.push (parts ++ #[joined #[comma.stx, and_.stx], n.stx], { n with cost := last.cost + n.cost })
+          if isRelated n.stx && (comma?.isSome || !isList n.stx[0]) then
+            let separator := joined (comma?.toArray.map (·.stx) ++ #[and_.stx])
+            longer := longer.push (parts ++ #[separator, n.stx], { n with cost := last.cost + n.cost })
       lists := trimBy (·.2) longer
       found := found ++ lists.map fun (parts, r) => { r with stx := mkList dpAnd parts }
     return found
@@ -1170,6 +1185,10 @@ private partial def related (p : String.Pos.Raw) : ReadM (Array Reading) := do
       -- "P implies Q if R", and "P implies Q, and R"
       if (← oneOf? b.stop words).isSome || isPair b.stx then problem b.stop unclear
       else found := found.push { b with stx := mkNode kind #[a.stx, word.stx, b.stx], cost := a.cost + b.cost }
+    -- In "P implies Q and R implies S", `Q` ends before "and".
+    for b in ← simple word.stop do
+      if (← words? b.stop ["and"]).isSome then
+        found := found.push { b with stx := mkNode kind #[a.stx, word.stx, b.stx], cost := a.cost + b.cost + 1 }
     return found
 
 end

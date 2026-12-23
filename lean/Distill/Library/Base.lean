@@ -66,6 +66,17 @@ distill phrase "{a} and {b} are coprime" (a b : Nat) := Nat.Coprime a b
 distill phrase "{a} and {b} are relatively prime" (a b : Nat) := Nat.Coprime a b
 distill noun "factor of {b}" [Dvd α] (a b : α) := a ∣ b
 
+/-! ## Operations -/
+
+distill operation "union of {A} and {B}" [Union α] (A B : α) := A ∪ B
+distill operation "intersection of {A} and {B}" [Inter α] (A B : α) := A ∩ B
+distill operation "sum of {a} and {b}" [Add α] (a b : α) := a + b
+distill operation "product of {a} and {b}" [Mul α] (a b : α) := a * b
+distill operation "difference of {a} and {b}" [Sub α] (a b : α) := a - b
+distill operation "square of {n}" [HMul α α α] (n : α) := n * n
+distill operation "greatest common divisor of {a} and {b}" (a b : Nat) := Nat.gcd a b
+distill operation "length of {l}" (l : List α) := l.length
+
 /-! ## Functions and propositions -/
 
 distill adjective Function.Injective "injective"

@@ -61,6 +61,8 @@ syntax (name := formulaTerm) "distill_formulaTerm% " term : term
 /-- `[P, [name, …], name]`: `P`, where the last name is a new object too, although the sentence only
 says so by joining it to the others: `m > 3` in "for some n and m > 3". -/
 syntax (name := newObjectTerm) "distill_newObjectTerm% " term : term
+/-- `[[name, …], P, Q]`: `P` if the names are new, and else `Q` -/
+syntax (name := ifNewTerm) "distill_ifNewTerm% " term : term
 /-- `[P]`: `P`, where the sentence does not say the type of every object. -/
 syntax (name := untypedTerm) "distill_untypedTerm% " term : term
 /-- `[[message]]`: a reading that makes no sense. -/
@@ -321,6 +323,10 @@ private def isRequest (e : Exception) : Bool :=
     throwErrorAt stx[2] "'{stx[2].getId}' is known already, so it is not clear whether this is about a new object"
   Term.elabTerm stx[0] type?
 
+@[term_elab Distill.English.ifNewTerm] def elabIfNewTerm : Term.TermElab := fun stx type? => do
+  let isNew ← stx[0].getArgs.allM fun x => return !(← getLCtx).usesUserName x.getId
+  Term.elabTerm (if isNew then stx[1] else stx[2]) type?
+
 @[term_elab Distill.English.failedTerm] def elabFailedTerm : Term.TermElab := fun stx _ =>
   throwErrorAt stx[0] stx[0][0].getAtomVal
 
@@ -458,6 +464,19 @@ private def forEach (isOr : Bool) (objects : Array Term) (item : Term → TermEl
 /-- Several readings of a sentence, as `Grammar.readWith` makes them. -/
 private def isRanked (p : Syntax) : Bool := p.isOfKind choiceKind && p[0].getKind matches .num _ _
 
+/-- A node of the grammar, and not a term that was made from one. -/
+def isGrammarNode (p : Syntax) : Bool :=
+  [dpProp, dpTerm, dpAnd, dpOr, dpImplies, dpWhenever, dpIff, dpIf, dpForEvery, dpExists, dpNot,
+    dpUnless, dpNeither, dpSame, dpSays, dpSaysOf, dpFor].any p.isOfKind
+
+/-- "n is an integer" and "A and B are sets with A ⊆ B", which say what kind of objects these are. Returns
+their names and the noun phrase. -/
+def saysWhatKind? (p : Syntax) : Option (Array Ident × Syntax) := do
+  guard <| p.isOfKind dpSays && p[1].isOfKind dvNoun && !hasWord p[1][0] ["not"]
+  let objects := listItems p[0]
+  guard <| objects.all (·.isIdent) && p[1][1][1].getNumArgs > 0 && !p[1][1][1][0].isOfKind dcUnknown
+  return (objects.map (⟨·⟩), p[1][1])
+
 /-- Mark `body`, which is what `p` means, if `p` does not say the type of every object. -/
 private def untyped (p : Syntax) (body : Term) : Term :=
   let isUntyped (d : Syntax) := d.isOfKind dnpDescribed && d[1].getNumArgs == 0 && d[3].getNumArgs < 2
@@ -528,6 +547,11 @@ partial def propToTerm (p : Syntax) (general : Bool) : TermElabM Term := withRef
   let args := p.getArgs
   let sub (i : Nat) (general := general) : TermElabM Term := propToTerm p[i] general
   let implication (a b : Nat) : TermElabM Term := do
+    if let some (names, phrase) := saysWhatKind? p[a] then
+      -- "If n is an integer, then …" is about every integer, unless `n` is known already.
+      let every ← forEvery (← describe phrase (some names)) (← sub b)
+      let known ← try `($(← sub a false) → $(← sub b false)) catch _ => sub b false
+      return term (mkNode ``ifNewTerm #[mkNullNode names, every, known])
     let t ← `($(← sub a false) → $(← sub b false))
     return if general then term (mkNode ``generalTerm #[t]) else t
   match p.getKind with
@@ -641,6 +665,11 @@ partial def said (predicate : Syntax) (subjects : Array Term) : TermElabM Term :
       forEach isOr (adjectives.map term) fun a => do
         if isNeither then `(¬ $(← sayOne a)) else sayOne a
     | _ =>
+      -- "x and y are elements of A with x ≠ y" says `x ≠ y` once.
+      let condition := predicate[1][5]
+      let isShared := subjects.size > 1 && isGrammarNode condition[1]
+      let predicate := if isShared then predicate.setArg 1 (predicate[1].setArg 5 mkNullNode) else predicate
+      let shared ← if isShared then pure #[← propToTerm condition[1] false] else pure #[]
       let ps ← subjects.flatMapM fun s => do
         -- "n is an even integer" is about the object that `n` stands for.
         let x := mkIdentFrom s.raw (← mkFreshUserName `x)
@@ -651,14 +680,14 @@ partial def said (predicate : Syntax) (subjects : Array Term) : TermElabM Term :
         if let some noun := d.structure? then
           throwErrorAt noun "'{wordsOf noun}' is a structure on a type, so it cannot be claimed. \
             Introduce the type with it"
-        if d.conditions.isEmpty then
+        if d.conditions.isEmpty && !isShared then
           throwErrorAt predicate "this only says what type of object it is, which Lean knows already"
         let object ← match d.type? with
           | some type => if type.raw.isOfKind ``conceptType then pure (called type.raw[0] s) else `(($s : $type))
           | none => pure s
         d.conditions.mapM fun c => return ⟨← c.raw.replaceM fun part =>
           return if part.isIdent && part.getId == x.getId then some object.raw else none⟩
-      liftMacroM (conjunction ps)
+      liftMacroM (conjunction (ps ++ shared))
   if isNegated then `(¬ $body) else return body
 
 partial def forEvery (d : Described) (body : Term) : TermElabM Term := do
@@ -728,11 +757,6 @@ def mainReading (p : Syntax) : Syntax :=
   let p := if p.isOfKind ``dpProposition then p[0] else p
   let p := if p.isOfKind dpProp then p[0] else p
   if p.isOfKind choiceKind then p[0][0] else p
-
-/-- A node of the grammar, and not a term that was made from one. -/
-def isGrammarNode (p : Syntax) : Bool :=
-  [dpProp, dpTerm, dpAnd, dpOr, dpImplies, dpWhenever, dpIff, dpIf, dpForEvery, dpExists, dpNot,
-    dpUnless, dpNeither, dpSame, dpSays, dpSaysOf, dpFor].any p.isOfKind
 
 /-- Translate a proposition in English to a Lean term. With `autoGeneralize` (in proof steps), names
 that are not known in "if P, then Q" stand for any object. -/
@@ -830,5 +854,11 @@ def factsAboutSome? (p : Syntax) : Option (Array Syntax × Array Name) := do
   let objects := p[2][0]
   guard <| (List.range 6).all fun i => i == 2 || objects[i].getNumArgs == 0
   return (extractFactList p[0], (listItems objects[2]).map (·.getId.eraseMacroScopes))
+
+/-- Whether a sentence says something of every set without saying what they are sets of. -/
+def isAboutEveryOpenType (env : Environment) (p : Syntax) : Bool :=
+  let p := mainReading p
+  p.isOfKind dpForEvery && (p[1].find? fun s =>
+    s.isOfKind dcNoun && (conceptsOf env s).any fun c => c.sense == .type && c.isOpen).isSome
 
 end Distill.English

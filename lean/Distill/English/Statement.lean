@@ -112,12 +112,22 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
       return (#[first] ++ more).map fun d => (line, some d)
     else if line.isOfKind ``dsLet then
       return #[(line, some (← liftTermElabM (introducedByName #[] line[1])))]
+    else if line.isOfKind ``dsSuppose then
+      -- "Suppose A and B are sets with A ⊆ B" says what `A` and `B` are.
+      let some (names, phrase) := saysWhatKind? (mainReading line[2][0]) | return #[(line, none)]
+      let known := lines.any fun l => l != line && !l.isOfKind ``dsSuppose && !l.isOfKind ``dsThen &&
+        !l.isOfKind ``dsClaim && (l.find? fun s => names.any (·.getId == s.getId)).isSome
+      if known then return #[(line, none)]
+      return #[(line, some (← liftTermElabM (introduced names phrase)))]
     else return #[(line, none)]
   let mut binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := #[]
   let mut conclusion? : Option (TSyntax `term) := none
   let mut usedNames : Array Name := #[]
   -- All sets in a statement are sets of the same type, unless it says something else.
-  if introductions.any fun (_, d?) => d?.any (·.isOpenType) then
+  let env ← getEnv
+  let ofEvery (line : Syntax) := (line.isOfKind ``dsThen && isAboutEveryOpenType env line[1]) ||
+    (line.isOfKind ``dsClaim && isAboutEveryOpenType env line[0])
+  if introductions.any fun (line, d?) => d?.any (·.isOpenType) || ofEvery line then
     usedNames := usedNames.push `α
     binders := binders.push (← `(bracketedBinder| {$(mkIdent `α) : Type _}))
   for (line, d?) in introductions do

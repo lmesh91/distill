@@ -171,11 +171,14 @@ private def compareGoal (before : Array Expr) (goal : MVarId) (expected : Array 
   return some s!"leaves {← ppExpr (← instantiateMVars (← goal.getType))}"
 
 /-- Why the goals that are left are not the ones that were expected, if they are not. -/
-private def compareGoals (before : Array Expr) (target : Expr) (goals : List MVarId)
+private def compareGoals (before : Array Expr) (target : Expr) (announces : Bool) (goals : List MVarId)
     (expected : Array (Array Syntax × Syntax)) : TermElabM (Option String) := do
   -- A sentence that says all that is to be shown ends the proof, so there is nothing to name.
   if goals.isEmpty then
     if ← expected.allM fun e => return (← observing? (elabWholeType e.2)).any (· == target) then return none
+  -- "There are two cases" does nothing by itself. The cases come after it, and split the goal.
+  if let ([g], true) := (goals, announces && expected.size > 1) then
+    if (← g.getType) == target then return none
   if goals.length != expected.size then
     return some s!"leaves {goals.length} goals, not {expected.size}"
   let mut left := goals
@@ -207,13 +210,17 @@ private def checkStep (objects before : String) (outcomes : Array (Array String)
     match ← parseGoal bs t with
     | .ok (bs, t, _) => pure (bs, t)
     | .error e => throwError "{l}: {e}"
+  let env ← getEnv
+  let announces := (proof.find? fun s => s.isOfKind ``English.dtSentence && (English.readHeader? env s[0] fun
+    | .cases none _ => some ()
+    | _ => none).isSome).isSome
   let result ← capture <| Term.withDeclName `survey_step <| withGoal binders type fun type => do
     let known ← (← getLCtx).decls.toArray.filterMap id |>.mapM fun d => instantiateMVars d.type
     let goal ← mkFreshExprSyntheticOpaqueMVar type
     let goals ← Tactic.run goal.mvarId! (Tactic.evalTactic proof[1])
     let mut why := none
     for expected in outcomes do
-      match ← observing? (compareGoals known type goals expected) with
+      match ← observing? (compareGoals known type announces goals expected) with
       | some none => return none
       | some reason => why := why <|> reason
       | none => why := why <|> some "leaves goals that do not have the expected objects"
@@ -266,6 +273,30 @@ private def declare (stx : Syntax) (name : Name) : CommandElabM (Except String E
   let some info := (← getEnv).find? name | return .error "was not declared"
   return .ok info.type
 
+/-- Whether two theorems have the same objects, assumptions and conclusion. An author does not say which
+come first, or whether `P` and `Q` are one assumption or two. -/
+private def sameTheorem (a b : Expr) : MetaM Bool := do
+  if ← isDefEq a b then return true
+  forallTelescope b fun objects goal => do
+    let (args, _, given) ← forallMetaTelescope a
+    if args.size == 0 then return false
+    -- Objects have the same names in both. The others follow from what is said of them.
+    for arg in args do
+      let name := (← arg.mvarId!.getDecl).userName
+      for x in objects do
+        if (← x.fvarId!.getUserName) == name && !(← isProof x) && !(← arg.mvarId!.isAssigned) then
+          if ← isDefEq (← inferType arg) (← inferType x) then discard <| isDefEq arg x
+    unless ← same given goal do return false
+    let assumptions (xs : Array Expr) : MetaM (Array Expr) := do
+      (← xs.filterM isProof).flatMapM fun x => return conjuncts (← instantiateMVars (← inferType x))
+    let mut left ← assumptions objects
+    for fact in ← assumptions args do
+      let some i ← left.findIdxM? (isDefEq fact ·) | return false
+      left := left.eraseIdxIfInBounds i
+    let found ← (← args.filterM fun x => return !(← isProof x)).mapM instantiateMVars
+    let isOneToOne := found.all (·.isFVar) && (found.toList.eraseDups).length == found.size
+    return left.isEmpty && isOneToOne
+
 private def checkProof (b : Block) (statement proof : String) (theorem_ : String) :
     CommandElabM ProofResult := do
   let saved ← get
@@ -283,7 +314,7 @@ private def checkProof (b : Block) (statement proof : String) (theorem_ : String
         let fresh (n : Name) (e : Expr) := do
           let ps := ((← getEnv).find? n).elim [] (·.levelParams)
           return e.instantiateLevelParams ps (← mkFreshLevelMVars ps.length)
-        if ← isDefEq (← fresh main expected) (← fresh `survey_statement type) then return .understood
+        if ← sameTheorem (← fresh main expected) (← fresh `survey_statement type) then return .understood
         return .misread s!"{← ppExpr type}"
   set saved
   let stx ← match ← parseCommand s!"theorem {main} {theorem_} := by\n{proof}" with

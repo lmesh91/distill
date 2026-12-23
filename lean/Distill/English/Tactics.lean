@@ -665,7 +665,7 @@ private def introduceObject (xId : Ident) (type? : Option Syntax) : TacticM Unit
       let tgtPp ← ppExpr targetWhnf
       throwError m!"cannot introduce '{xId.getId}': goal '{tgtPp}' is not universally quantified"
     if let some type := type? then
-      let expectedTy ← Tactic.elabTerm type none
+      let expectedTy ← Term.withoutErrToSorry <| Tactic.elabTerm type none
       if !(← isDefEq targetWhnf.bindingDomain! expectedTy) then
         let domPp ← ppExpr targetWhnf.bindingDomain!
         throwError m!"expected type '{domPp}', got '{← ppExpr expectedTy}'"
