@@ -124,7 +124,7 @@ set_option Elab.async false in
   let casesBoolSt := casesBoolInsp.declarations[0]!.steps[0]!
   let casesBoolEng := casesBoolInsp.declarations[0]!.steps.toList.map (·.englishSource?.getD "")
   if casesBoolSt.kind != .split || casesBoolEng !=
-      ["We consider two cases for b.", "Case b = false holds.", "Case b = true holds."] then
+      ["We consider two cases for b.", "In the case where b = false:", "In the case where b = true:"] then
     throwError "[AdvR1] t_cases_bool is not a case split: {casesBoolSt.kind} / {casesBoolEng}"
 
   let (simpInsp, simpMsgs) ← elabAndInspect
@@ -1330,7 +1330,7 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   if i4f4Msgs.hasErrors then throwError "i4_f4 failed to elaborate"
   let i4f4Decl := i4f4Insp.declarations[0]!
   if i4f4Decl.steps.toList.map (·.englishSource?.getD "") != ["Let x ∈ A ∪ B.",
-      "Since x ∈ A ∪ B, we consider two cases.", "Case x ∈ B holds.", "Case x ∈ A holds."] then
+      "Since x ∈ A ∪ B, we consider two cases.", "In the case where x ∈ B:", "In the case where x ∈ A:"] then
     throwError s!"match is not a case split: {i4f4Decl.steps.map (fun s => (s.kind, s.englishSource?))}"
   let i4f4Hdr := i4f4Decl.englishHeader?.getD ""
   if !hasSub i4f4Hdr "distill theorem match reordered" then
@@ -2418,7 +2418,7 @@ set_option Elab.async false in
   let s1f2Split := s1f2Step.children[0]!
   if s1f2Step.children.map (·.kind) != #[.goal, .close] || s1f2Split.folded ||
       s1f2Split.children.toList.map (·.englishSource?.getD "") !=
-        ["Since P or Q, we consider two cases.", "Case P holds.", "Case Q holds."] ||
+        ["Since P or Q, we consider two cases.", "In the case where P:", "In the case where Q:"] ||
       s1f2Split.children.any (·.children.any (·.kind == .opaque)) then
     throwError s!"Or.elim inside And.intro is not explained: {s1f2Split.children.map (·.englishSource?)}"
   let s1f2Rec := (s1f2Insp.declarations[2]!).steps[0]!
@@ -2710,20 +2710,20 @@ set_option Elab.async false in
   if i3Msgs.hasErrors then throwError "i3_read failed to elaborate"
   let bcDecl := i3Insp.declarations.find? (·.declName == "i3_by_cases") |>.get!
   let bcEng := bcDecl.steps[0]!.englishSource?.getD ""
-  if hasSub bcEng "Case P holds." || hasSub bcEng "Case ¬P holds." || hasSub bcEng "Goals after:" then
+  if hasSub bcEng "In the case where P:" || hasSub bcEng "In the case where P is false:" || hasSub bcEng "Goals after:" then
     throwError s!"opaque sentence must not repeat case headers or Goals after, got: '{bcEng}'"
   let bcBr0 := bcDecl.steps[1]!.englishSource?.getD ""
   let bcBr1 := bcDecl.steps[2]!.englishSource?.getD ""
-  if bcBr0 != "Case P holds." || bcBr1 != "In the case where P is false:" then
-    throwError s!"wrong branch headers: '{bcBr0}' / '{bcBr1}'"
+  if bcBr0 != "In the case where P:" || bcBr1 != "In the case where P is false:" then
+    throwError s!"expected branch headers 'In the case where P:'/'In the case where P is false:', got: '{bcBr0}' / '{bcBr1}'"
   -- Check full regenerated English indents branch steps under each Case header
   let (bcTrees, _) ← elabSrc "open Distill\ntheorem i3_bc_indent (P : Prop) : P ∨ ¬P := by\n  by_cases h : P\n  · exact Or.inl h\n  · exact Or.inr h\n" "i3_bc_indent.lean"
   let bcInsp ← liftIO <| Distill.inspectTrees bcTrees
   let mut bcFullEng := ""
   for d in bcInsp.declarations do
     if d.declName == "i3_bc_indent" then bcFullEng := d.fullEnglish?.getD "" 
-  if !hasSub bcFullEng "  Case P holds.\n    Since P, P or not P." || !hasSub bcFullEng "  In the case where P is false:\n    Since P is false, P or not P." then
-    throwError s!"branch steps not indented under Case headers:\n{bcFullEng}"
+  if !hasSub bcFullEng "  In the case where P:\n    Since P, P or not P." || !hasSub bcFullEng "  In the case where P is false:\n    Since P is false, P or not P." then
+    throwError s!"branch steps not indented under their headers:\n{bcFullEng}"
   let symDecl := i3Insp.declarations.find? (·.declName == "i3_symm") |>.get!
   let symEng := symDecl.steps[0]!.englishSource?.getD ""
   if symEng != "Since a = b, b = a." then
@@ -3020,8 +3020,8 @@ set_option Elab.async false in
   let firstExtBranch := p3NestedSteps[1]!
   let nestedCaseBranches := firstExtBranch.children.filter (·.kind == .branch)
   if nestedCaseBranches.size != 2 ||
-     !(hasSub (nestedCaseBranches[0]!.englishSource?.getD "") "Case x ∈ A holds.") ||
-     !(hasSub (nestedCaseBranches[1]!.englishSource?.getD "") "Case x ∉ A holds.") then
+     !(hasSub (nestedCaseBranches[0]!.englishSource?.getD "") "In the case where x ∈ A:") ||
+     !(hasSub (nestedCaseBranches[1]!.englishSource?.getD "") "In the case where x ∉ A:") then
     throwError s!"nested by_cases branches failed MVarId pairing: {nestedCaseBranches.map (·.englishSource?)}"
 
   let p3ReorderSrc := String.intercalate "\n" [
@@ -3036,7 +3036,7 @@ set_option Elab.async false in
   let p3ReorderBranches := (p3ReorderInsp.declarations[0]!).steps.filter (·.kind == .branch)
   if p3ReorderBranches.size != 2 ||
      !(hasSub (p3ReorderBranches[0]!.englishSource?.getD "") "In the case where P is false:") ||
-     !(hasSub (p3ReorderBranches[1]!.englishSource?.getD "") "Case P holds.") then
+     !(hasSub (p3ReorderBranches[1]!.englishSource?.getD "") "In the case where P:") then
     throwError s!"reordered case branches swapped headers: {p3ReorderBranches.map (·.englishSource?)}"
 
   let p3SepSrc := String.intercalate "\n" [
@@ -3052,7 +3052,7 @@ set_option Elab.async false in
   let p3SepBranches := (p3SepInsp.declarations[0]!).steps.filter (·.kind == .branch)
   if p3SepBranches.size != 2 ||
      !(hasSub (p3SepBranches[0]!.englishSource?.getD "") "In the case where P is false:") ||
-     !(hasSub (p3SepBranches[1]!.englishSource?.getD "") "Case P holds.") then
+     !(hasSub (p3SepBranches[1]!.englishSource?.getD "") "In the case where P:") then
     throwError s!"separated/swapped branches lost MVarId pairing: {p3SepBranches.map (·.englishSource?)}"
   IO.println "Regression checks passed."
 

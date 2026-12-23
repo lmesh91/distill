@@ -1,6 +1,7 @@
 import Lean
 import Distill.Core.Registry
 import Distill.Core.Document
+import Distill.Informalize.Origins
 import Distill.Informalize.PlanCases
 import Distill.Informalize.Tidy
 
@@ -103,7 +104,25 @@ private def traceStep (declName : Name) (step : ExtractedStep) (planned : Planne
     let proof := made.getD proof
     let claim ← instantiateMVars (← if made.isSome then inferType proof else pure before.type)
     let proof := if isTacticProof proof then proof else markMethod step.stxKind proof
-    traceProof { declName, claim, proof }
+    let moves ← traceProof { declName, claim, proof }
+    -- "This contradicts the fact that n + 1 ≤ n" says no more than the step.
+    return if moves.size == 1 && moves[0]! matches .contradiction .. then #[] else moves
+
+/-- The facts and the reason behind a claim that was written in English. The parts of its proof that Lean
+found are recorded while it is checked, and this says them in the same words as for any other proof. -/
+private def justify (declName : Name) (step : ExtractedStep) : IO (Option (Move Formula Reason)) := do
+  if step.generatedChildren.isEmpty then return none
+  let some proof := step.assignedExpr? | return none
+  let some before := step.goalsBefore.head?.bind step.mctxBefore.findDecl? | return none
+  ({ step.ctx with mctx := step.mctxAfter }).runMetaM before.lctx do
+    let proof ← instantiateMVars proof
+    let made := extractHaveProof? proof
+    let proof := made.getD proof
+    if isOpaqueProof (← getEnv) proof then return none
+    let claim ← instantiateMVars (← if made.isSome then inferType proof else pure before.type)
+    let (facts, reason) ← analyzeProofTerm declName before.lctx claim proof
+    if facts.isEmpty && reason.isNone then return none
+    return some <| .claim #[← Formula.of claim] (← facts.mapM (Formula.of ·)) reason .plain (closes := false)
 
 /-- A step that leaves one goal, if it shows the goal in part, argues by contradiction, or changes
 nothing that a reader sees. -/
@@ -156,6 +175,11 @@ where
       if d.isImplementationDetail then return true
       let some old := before.find? d.fvarId | return (← isClass? d.type).isSome
       return (← instantiateMVars old.type) == (← instantiateMVars d.type)
+
+/-- `∀ a b, P a b` with the names that the proof gives them. -/
+private def namedAs : List Name → Expr → Expr
+  | x :: xs, .forallE _ d b bi => .forallE x d (namedAs xs b) bi
+  | _, e => e
 
 mutual
 
@@ -224,7 +248,8 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
     let act :=
       if step.hasSorry && (raw == "Proof omitted." || raw == "proof omitted.") then .move .omit
       else .english raw
-    return #[mkStep act (children := ← planKids) (sourceMode := .english)]
+    let justification? ← try justify declName step catch _ => pure none
+    return #[{ mkStep act (children := ← planKids) (sourceMode := .english) with justification? }]
   if !step.children.isEmpty && isBranchContainerKind step.stxKind then
     return #[mkStep (.branch target?) (children := ← planKids)]
   if step.hasSorry && step.children.isEmpty then
@@ -448,10 +473,9 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
           | some mdB, some concept =>
             try
               let after ← ciBefore.runMetaM lctxBefore do
-                let unfolded := match ← whnf (← instantiateMVars mdB.type), firstName? with
-                  | .forallE _ d b bi, some x => .forallE (.mkSimple x) d b bi
-                  | e, _ => e
-                Formula.of unfolded (inWords := true)
+                let unfolded ← whnf (← instantiateMVars mdB.type)
+                let names := introduced.toList.map fun d => (lctxClean.get! d.fvarId).userName
+                Formula.of (if firstName?.isSome then namedAs names unfolded else unfolded) (inWords := true)
               pure #[{
                 idx := 0
                 action := .move (.reduce after { definition? := concept })
@@ -526,8 +550,12 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
     | some md =>
       try ciAfter.runMetaM lctxBefore do
         let (facts, reason) ← analyzeProofTerm declName lctxBefore md.type val
+        -- "Since f is injective, it suffices to show that f x = f y": the fact names the definition.
+        let appliesFact := reason.theorems.isEmpty && reason.method?.isNone && val.consumeMData.getAppFn.isFVar
+        let facts := facts.filter (· != goalAfter.expr)
+        if appliesFact then return (← facts.mapM (Formula.of ·), reason)
         if !isRewriting val && !reason.isNone then return (#[], reason)
-        return (← (facts.filter (· != goalAfter.expr)).mapM (Formula.of ·), reason)
+        return (← facts.mapM (Formula.of ·), reason)
       catch _ => pure (#[], {})
     | none => pure (#[], {})
   return #[mkStep (.move (.reduce goalAfter reason facts))]
@@ -706,7 +734,9 @@ def planDecl (d : ExtractedDecl) : IO (Array PlannedStep) := do
     for s in d.steps do
       flatPlanned := flatPlanned ++ (← planStep d.declName s)
     let (rawPlanned, _) := pairBranchGoals flatPlanned
-    return (annotateAdmittedSteps (groupPlannedSteps (tidy rawPlanned)) {}).1
+    let start? := d.steps[0]?.bind fun s => s.goalsBefore.head?.bind s.mctxBefore.findDecl?
+    let hypotheses := start?.elim #[] fun g => g.lctx.foldl (init := #[]) fun out x => out.push x.type
+    return (annotateAdmittedSteps (groupPlannedSteps (findOrigins hypotheses (tidy rawPlanned))) {}).1
   else if d.endsUnfinished then return #[]
   else if let some val := d.proofTerm? then
     let planned ←
@@ -723,9 +753,10 @@ def planDecl (d : ExtractedDecl) : IO (Array PlannedStep) := do
                 | _ => e
             let body := (peel val fvars.size).instantiateRev fvars
             let proof := if body.hasLooseBVars then reduced else body
-            planExprProof d.ctx.env d.declName d.span bodyTy proof 0
+            let steps ← planExprProof d.ctx.env d.declName d.span bodyTy proof 0
+            return findOrigins (← fvars.mapM fun x => do instantiateMVars (← inferType x)) (tidy steps)
       catch _ => pure #[]
-    return groupPlannedSteps (tidy planned)
+    return groupPlannedSteps planned
   else return #[]
 
 end Distill.Informalize

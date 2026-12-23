@@ -52,10 +52,11 @@ theorem squares_increase {x y : ℝ} (h : 0 < x) (k : x < y) : x ^ 2 < y ^ 2 := 
 
 /-- info: distill theorem other case
   Let p and q be propositions.
-  Suppose that p ∨ q and ¬p.
+  Suppose that p or q.
+  Suppose that p is false.
   Then q.
 proof
-  Since p ∨ q and ¬p, q by logic. -/
+  Since p is false, and p or q, q by logic. -/
 #guard_msgs (info, drop warning) in
 explain in
 theorem other_case {p q : Prop} (h : p ∨ q) (k : ¬ p) : q := by tauto

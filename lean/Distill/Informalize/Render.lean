@@ -160,14 +160,21 @@ partial def sayIntroductions (fvars : Array Expr) (inaccessible : Array FVarId) 
   -- A fact that needs words gets a sentence of its own, so that it is clear where it ends.
   let suppose (facts : List Phrase) : Phrase := say "Suppose that {facts}." [("facts", listPhrases facts)]
   let mut listed := []
+  let mut parts : Array Expr := #[]
+  -- "Suppose that x ∈ A, x ∈ B, and y ∈ C", or "that f and g are injective".
+  let supposeAll (facts : List Phrase) (parts : Array Expr) : MetaM Phrase := do
+    if let some together := sayTogether? (← parts.toList.mapM saidOfOne?) then
+      return (suppose facts).shownAs (suppose [together])
+    let parts ← parts.toList.mapM fun p => do (← Formula.of p).asFact
+    return (suppose facts).shownAs (suppose parts)
   for h in hyps do
     let said ← h.asClaim
     if h.isLong then
-      unless listed.isEmpty do sentences := sentences.push (suppose listed)
-      listed := []
+      unless listed.isEmpty do sentences := sentences.push (← supposeAll listed parts)
+      (listed, parts) := ([], #[])
       sentences := sentences.push (suppose [said])
-    else listed := listed ++ [← h.asFact]
-  unless listed.isEmpty do sentences := sentences.push (suppose listed)
+    else (listed, parts) := (listed ++ [← h.asFact], parts ++ h.conjuncts)
+  unless listed.isEmpty do sentences := sentences.push (← supposeAll listed parts)
   return sentences
 
 /-- Go under the binders of a declaration, with names that can be shown. -/
@@ -304,8 +311,12 @@ private def renderEnglishStepRichText (text : RichText) (used : Array Name) : Me
 steps recorded during elaboration of a parent step, nesting depth-1 children under their
 immediately preceding depth-0 generated parent. -/
 private def enrichGeneratedChildren (parentId : String) (span : RpcSpan)
-    (raws : Array InteractiveStep) (st? : Option ExtractedStep) : IO (Array InteractiveStep) := do
+    (raws : Array InteractiveStep) (st? : Option ExtractedStep) (justification? : Option Phrase := none) :
+    IO (Array InteractiveStep) := do
   if raws.isEmpty then return #[]
+  -- If only one detail says why the claim holds, it is about the whole claim.
+  let isWhy (g : InteractiveStep) := g.kind == .justification || g.kind == .explanationUnavailable
+  let justification? := justification?.filter fun why => !why.text.isEmpty && (raws.filter isWhy).size == 1
   let enrichOne (g : InteractiveStep) (i : Nat) (rt : RichText) : InteractiveStep :=
     let hash := computeAnchorHash g.kind.toWire (g.englishSource?.getD "") (g.leanSource?.getD "")
     { g with id := s!"{parentId}:gen:{i}", leanSpans := #[span], text := rt, anchorHash := hash }
@@ -316,7 +327,11 @@ private def enrichGeneratedChildren (parentId : String) (span : RpcSpan)
         (st.goalsBefore.head?.bind fun g => st.mctxBefore.findDecl? g).map (·.lctx) |>.getD {}
       try ({ st.ctx with mctx := st.mctxBefore }).runMetaM lctxB do
         raws.mapIdxM fun i (g : InteractiveStep) =>
-          return enrichOne g i (← renderEnglishStepRichText g.text st.usedConstants)
+          match justification? with
+          | some why => if !isWhy g then return enrichOne g i (← renderEnglishStepRichText g.text st.usedConstants) else
+            let g : InteractiveStep := if g.kind matches StepKind.justification then g else { g with kind := StepKind.justification, englishSource? := some why.source }
+            return enrichOne g i why.text
+          | none => return enrichOne g i (← renderEnglishStepRichText g.text st.usedConstants)
       catch _ => pure fallback
     | none => pure fallback
   let mut roots : Array InteractiveStep := #[]
@@ -372,7 +387,10 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
   let renderedGrouped ← pstep.groupedChildren.mapM fun c =>
     renderPlannedStep declName ctx c (path ++ [99])
   let sp0 := pstep.spans[0]?.getD { startLine := 0, startChar := 0, endLine := 0, endChar := 0 }
-  let genChildren ← enrichGeneratedChildren stepId sp0 pstep.generatedChildren pstep.primaryStep?
+  let why? ← match pstep.justification?, pstep.primaryStep? with
+    | some move, some step => some <$> step.ctx.runMetaM {} move.say
+    | _, _ => pure none
+  let genChildren ← enrichGeneratedChildren stepId sp0 pstep.generatedChildren pstep.primaryStep? why?
   let baseChildren := if !renderedChildren.isEmpty then renderedChildren else renderedGrouped
   let allChildren := baseChildren ++ genChildren
   let goalFp :=
@@ -389,6 +407,8 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       anchorHash := computeAnchorHash StepKind.detail.toWire phrase.source goalFp
       leanSpans := pstep.spans, nestingDepth := path.length, origin := .generated, folded := true
       englishSource? := some phrase.source, sourceText? := phrase.sourceText? : InteractiveStep }
+  -- Nothing that a reader would see has changed.
+  let traced := traced.filter (!·.text.isEmpty)
   let mkStep (kind : StepKind) (phrase : Phrase) (leanSource? : Option String := some source)
       (englishSource? : Option String := some phrase.source)
       (sourceMode : StepSourceMode := .lean)

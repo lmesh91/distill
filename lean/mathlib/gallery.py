@@ -23,12 +23,12 @@ proofs = {p["declName"].removeprefix("Gallery."): p for p in found["proofs"]}
 explained = sum(p["unexplained"] == 0 for p in proofs.values())
 out = ["# A gallery of ordinary proofs", "",
        "Written by `lean/mathlib/gallery.py` from `DistillMathlib/Gallery.lean`; do not edit. The Lean is what a",
-       f"person wrote, and the English is what Distill makes of it. {explained} of {len(proofs)} are explained in full.", ""]
+       f"person wrote, and the English is what Distill shows for it. {explained} of {len(proofs)} are explained in full.", ""]
 for part in re.split(r"\n(?=theorem |/-! ## )", SOURCE.read_text().split("open Set Function\n")[1].split("\nend Gallery")[0]):
     if title := re.match(r"\s*/-! (## .*?) -/", part):
         out += [title[1], ""]
     elif name := re.match(r"theorem (\S+)", part):
-        out += [f"### {name[1]}", "", "```lean", part.strip(), "```", "", "```text",
-                proofs[name[1]]["english"].strip(), "```", ""]
+        out += [f"### {name[1]}", "", "```lean", part.strip(), "```", "",
+                proofs[name[1]]["shown"].strip(), ""]
 (HERE / "../../docs/mathlib/gallery.md").write_text("\n".join(out))
 print(f"{explained} of {len(proofs)} explained")

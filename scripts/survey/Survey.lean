@@ -7,9 +7,9 @@ import Survey.Sentences
 
     lake exe survey sentences [topic …]   how much ordinary English is read
     lake exe survey library [file …]      how much of Lean's own library is explained
-    lake exe survey proofread [file …]    mistakes that a reader would see, all listed
+    lake exe survey proofread [file …]    mistakes that a reader would see, all listed (`--check` fails if there are any)
     lake exe survey --write               both, written to `docs/scaling/coverage.md`
-    lake exe survey --check               both, and fails if a number in that file has got worse
+    lake exe survey --check               both, and fails if a number in that file has got worse or the gallery has a mistake
 
 With `--list`, every sentence or theorem that did not work is listed.
 -/
@@ -47,6 +47,8 @@ def table (headers : List String) (rows : Array (List String)) : String :=
 structure Report where
   text : String
   numbers : List (String × Nat)
+  /-- Nothing is wrong at all. Only the proofreader aims at that. -/
+  isClean : Bool := true
 
 def corpusDir : System.FilePath := "../scripts/survey/corpus"
 
@@ -118,8 +120,9 @@ unsafe def surveyLibrary (env : Environment) (files : List String) (list : Bool)
 
 /-- Proofread the gallery. The number is of sentences without a mistake. -/
 unsafe def surveyGallery (env : Environment) (files : List String) (list : Bool) : IO Report := do
-  let names := (← galleryDir.readDir).map (·.fileName) |>.filter (·.endsWith ".lean") |>.qsort (· < ·)
-  let paths := if files.isEmpty then names.toList.map fun n : String => galleryDir / System.FilePath.mk n else files.map (System.FilePath.mk ·)
+  let paths ← if !files.isEmpty then pure (files.map (System.FilePath.mk ·)) else do
+    let names := (← galleryDir.readDir).map (·.fileName) |>.filter (·.endsWith ".lean") |>.qsort (· < ·)
+    pure (names.toList.map fun n : String => galleryDir / System.FilePath.mk n)
   let mut count := 0
   let mut findings := #[]
   for path in paths do
@@ -130,9 +133,9 @@ unsafe def surveyGallery (env : Environment) (files : List String) (list : Bool)
   let kinds := (countBy findings (#[·.kind]) fun _ => true).qsort (·.2.all > ·.2.all)
   let wrong := (findings.map fun f => f.declName ++ f.text).toList.eraseDups.length
   let text := s!"## What a reader would stumble over\n\nOf the {count} statements and steps that Distill shows \
-    for `scripts/survey/gallery`, {wrong} have something that is not mathematical English.\n\n" ++
+    for {if files.isEmpty then "`scripts/survey/gallery`" else ", ".intercalate files}, {wrong} have something that is not mathematical English.\n\n" ++
     table ["Mistake", "Times"] (kinds.map fun (k, c) => [k, toString c.all])
-  return { text, numbers := [("gallery sentences without a mistake", count - wrong)] }
+  return { text, numbers := [("gallery sentences without a mistake", count - wrong)], isClean := findings.isEmpty }
 
 def coverageFile : System.FilePath := "../docs/scaling/coverage.md"
 
@@ -158,7 +161,10 @@ unsafe def main (args : List String) : IO UInt32 := do
   match names with
   | "sentences" :: topics => IO.println (← surveySentences env topics list).text; return 0
   | "library" :: files => IO.println (← surveyLibrary env files list).text; return 0
-  | "proofread" :: files => IO.println (← surveyGallery env files true).text; return 0
+  | "proofread" :: files =>
+    let gallery ← surveyGallery env files true
+    IO.println gallery.text
+    return if flags.contains "--check" && !gallery.isClean then 1 else 0
   | _ :: _ => IO.eprintln "usage: lake exe survey [sentences | library | proofread] [--list] [--write | --check]"; return 1
   | [] =>
     let sentences ← surveySentences env [] list
@@ -178,5 +184,8 @@ unsafe def main (args : List String) : IO UInt32 := do
         IO.eprintln s!"Worse than docs/scaling/coverage.md: {worse.map (·.1)}. Compare \
           `lake exe survey --list` before and after your change. If the change is right anyway, run \
           `lake exe survey --write`."
+        return 1
+      unless gallery.isClean do
+        IO.eprintln "The gallery has mistakes. `lake exe survey proofread` lists them."
         return 1
     return 0

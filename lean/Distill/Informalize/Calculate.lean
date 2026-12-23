@@ -128,10 +128,32 @@ private def link (declName : Name) (claim right : Expr) (proofs : Array Expr) :
   return { claim := ← Formula.of claim, right := ← Formula.of right
            facts := ← facts.mapM (Formula.of ·), reason }
 
+/-- Tactics such as `ring` write numbers in a way of their own on the way. Go past that, to what the
+next link reaches. -/
+private def withoutInternals (env : Environment) (links : Array (Link Formula Reason)) :
+    Array (Link Formula Reason) := Id.run do
+  let mut out := #[]
+  let mut skipped : Array (Link Formula Reason) := #[]
+  for link in links do
+    if (link.right.expr.find? fun e => e.isConst && isTacticInternal env e.constName!).isSome then
+      skipped := skipped.push link
+      continue
+    let some first := skipped[0]? | out := out.push link; continue
+    let .app (.app relation _) right := link.claim.expr | out := out.push link; continue
+    let .app (.app _ left) _ := first.claim.expr | out := out.push link; continue
+    -- What the tactic did in between is its own business, but not the facts.
+    out := out.push { link with
+      claim := { link.claim with expr := mkApp2 relation left right }
+      facts := withoutRepeats (skipped.flatMap (·.facts) ++ link.facts) }
+    skipped := #[]
+  return out
+
 /-- A chain, or the start of one that is too long. -/
 private def calculate (start : Expr) (links : Array (Link Formula Reason)) :
     MetaM (Array (Move Formula Reason)) := do
   let start ← Formula.of start
+  let links := withoutInternals (← getEnv) links
+  if links.isEmpty then return #[]
   if links.size ≤ maxLinks then return #[.calculate start links]
   return #[.calculate start (links.extract 0 maxLinks), .shortened]
 

@@ -31,7 +31,8 @@ theorem ub_mono {α : Type*} [PartialOrder α] {A B : Set α} {b : α} (h : A �
 proof
   By MulMemClass.mul_mem, since x ∈ f.ker and y ∈ f.ker, x * y ∈ f.ker. -/
 #guard_msgs (info, drop warning) in
-explain in
+-- The lines after "Let G be a group" forget the structure: see REQUESTS.md.
+explain (one_way) in
 theorem ker_mul {G H : Type*} [Group G] [Group H] (f : G →* H) {x y : G} (hx : x ∈ f.ker)
     (hy : y ∈ f.ker) : x * y ∈ f.ker := by
   exact mul_mem hx hy

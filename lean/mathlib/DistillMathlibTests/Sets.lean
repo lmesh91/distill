@@ -57,9 +57,9 @@ theorem subset_of_both {α : Type*} {A B C : Set α} (h : A ⊆ B) (k : A ⊆ C)
 proof
   Let x ∈ A ∪ B.
   Since x ∈ A ∪ B, we consider two cases.
-  Case x ∈ A holds.
+  In the case where x ∈ A:
     Since A ⊆ C and x ∈ A, x ∈ C by the definition of subset.
-  Case x ∈ B holds.
+  In the case where x ∈ B:
     Since B ⊆ C and x ∈ B, x ∈ C by the definition of subset. -/
 #guard_msgs (info, drop warning) in
 explain in
@@ -88,7 +88,7 @@ theorem compl_reverses_subset {α : Type*} {A B : Set α} (h : A ⊆ B) : Bᶜ �
   Let A and B be sets.
   Then A ∪ B ⊆ B ∪ A.
 proof
-  By commutativity of union and reflexivity of the order, A ∪ B ⊆ B ∪ A. -/
+  By commutativity of union, A ∪ B ⊆ B ∪ A. -/
 #guard_msgs (info, drop warning) in
 explain in
 theorem union_subset_comm {α : Type*} (A B : Set α) : A ∪ B ⊆ B ∪ A := by
@@ -100,8 +100,8 @@ theorem union_subset_comm {α : Type*} (A B : Set α) : A ∪ B ⊆ B ∪ A := b
   Suppose that g is injective and f is injective.
   Then g ∘ f is injective.
 proof
-  Let x.
-  Let y.
+  Let x be an element of α.
+  Let y be an element of α.
   Suppose that (g ∘ f) x = (g ∘ f) y.
   We show that x = y.
     Because g is injective and (g ∘ f) x = (g ∘ f) y, we have that f x = f y by the definition of injective.
@@ -119,7 +119,7 @@ theorem comp_inj {α β γ : Type*} {g : β → γ} {f : α → β} (hg : Functi
   Suppose that g is surjective and f is surjective.
   Then g ∘ f is surjective.
 proof
-  Let z.
+  Let z be an element of γ.
   Since g is surjective, we can choose y such that g y = z.
   Since f is surjective, we can choose x such that f x = y.
   Take a = x.
@@ -160,7 +160,7 @@ English, extensionality for sets means both inclusions. -/
   Then s = t.
 proof
   By extensionality, it suffices to show that for every y, y ∈ s if and only if y ∈ t.
-  Let y.
+  Let y be an element of α.
   Since for every x, x ∈ s if and only if x ∈ t, y ∈ s if and only if y ∈ t. -/
 #guard_msgs (info, drop warning) in
 explain (one_way) in
@@ -183,12 +183,12 @@ proof
         Suppose that p n.
         We show that q n.
           Because for every y, p y if and only if q y, we have that p n if and only if q n.
-          Since p n and p n ↔ q n, q n.
+          Since p n, and p n if and only if q n, q n.
       Next, we show that if q n then p n.
         Suppose that q n.
         We show that p n.
           Because for every y, p y if and only if q y, we have that p n if and only if q n.
-          Since q n and p n ↔ q n, p n.
+          Since q n, and p n if and only if q n, p n.
     Since for every n, p n if and only if q n, (∀ n, p n ↔ q n) ∧ ∀ n, p n ↔ q n. -/
 #guard_msgs (info, drop warning) in
 explain (one_way) in

@@ -96,6 +96,35 @@ def sayConceptMade? (c : Concept) : MetaM (Option (Array Phrase × String)) := d
     let binders ← formatFVarBinders fvars (omitAutoTypes := true)
     return some (introductions.push sentence, s!"distill {keyword} \"{form}\"{binders} := {← ppExprClean body}")
 
+/-- What a structure is, for the reader: "We say that R is an equivalence if R is reflexive, …", or
+"A point consists of a real number x and a real number y." -/
+private def sayStructure (title : String) (info : InductiveVal) : MetaM Phrase := do
+  let some ctor := info.ctors.head? | return ""
+  forallBoundedTelescope (← getConstInfo ctor).type (some info.numParams) fun params rest => do
+    forallTelescope rest fun fields result => withShownNames (params ++ fields) fun inaccessible => do
+      let introductions ← sayIntroductions params inaccessible result (inOrder := true)
+      let mut objects : List Phrase := []
+      let mut facts : List Phrase := []
+      for x in fields do
+        let type ← inferType x
+        if ← isProp type then
+          facts := facts ++ [← sayProp type]
+        else
+          let name ← formulaPhrase x
+          objects := objects ++ [← match ← objectNoun? type with
+            | some noun => pure (withArticle (noun.named [name]))
+            | none => pure (name ++ " : " ++ (← formulaPhrase type))]
+      let sentence ← if ← isProp result then do
+          let words ← sayProp result
+          -- Each condition can be long, so it is numbered.
+          let numbered := facts.zipIdx.map fun (p, i) => (s!"({i + 1}) " : Phrase) ++ p
+          pure (say "We say that {it} if {facts}." [("it", words), ("facts", listPhrases (if facts.length > 1 then numbered else facts))])
+        else
+          let such : Phrase := if facts.isEmpty then "" else " such that " ++ listPhrases facts
+          pure (say "The structure {title} consists of {objects}{such}."
+            [("title", (title : Phrase)), ("objects", listPhrases objects), ("such", such)])
+      return joinSentences (introductions.push sentence).toList
+
 private def formatEnglishNotationLines (nots : Array NotationEntry) : Array String :=
   nots.map fun n =>
     let sym := n.symbol.replace "\\" "\\\\"
@@ -212,6 +241,9 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
     let eng := String.intercalate "\n" (engHdr ++ memberLines).toList ++ engAttr
     let leanBase :=
       s!"{attrLine}{kw} {localStr}{pPart} where\n" ++ String.intercalate "\n" memberLines.toList
+    if isStruct then
+      let shown ← try sayStructure shortTitle ind catch _ => pure ""
+      if !shown.text.isEmpty then return (shown.text ++ notUi, eng, leanText?.getD (appendLeanNots leanBase))
     let (uiLead, uiBody, leanFallback) :=
       if isStruct then
         let fs := String.intercalate "; " (memberLines.toList.map (·.trimAscii.toString))

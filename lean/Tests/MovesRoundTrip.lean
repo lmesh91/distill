@@ -114,7 +114,7 @@ private def samples : MetaM (Array (Move Formula Reason)) := do
     let numbers ← [1, 2, 3, 4, 5, 6].mapM sum
     moves := moves ++ #[← calculation mkEq numbers, ← calculation (mkAppM ``LE.le #[·, ·]) numbers,
       ← calculation (mkAppM ``LT.lt #[·, ·]) (numbers.take 3), ← calculation (fun P Q => return mkIff P Q) [P.expr, Q.expr, R.expr],
-      ← calculation (mkAppM ``HasSubset.Subset #[·, ·]) [A, A, A]]
+      ← calculation (mkAppM ``HasSubset.Subset #[·, ·]) [A, ← mkAppM ``Union.union #[A, A], A]]
     for facts in [#[], #[P], #[P, Q], #[P, Q, R], #[P, PorQ]] do
       for reason in [{}, subset, ext] do
         for closes in [true, false] do

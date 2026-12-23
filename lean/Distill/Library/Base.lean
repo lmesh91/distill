@@ -1,3 +1,4 @@
+import Distill.Core.Citations
 import Distill.Core.Concepts
 import Distill.Core.Methods
 
@@ -112,6 +113,16 @@ attribute [distill_name rule of signs] Nat.mul_pos Int.mul_nonneg Int.mul_nonneg
 attribute [distill_name commutativity of addition] Nat.add_comm Int.add_comm Rat.add_comm
 attribute [distill_name associativity of multiplication] Nat.mul_assoc Int.mul_assoc Rat.mul_assoc
 attribute [distill_name commutativity of multiplication] Nat.mul_comm Int.mul_comm Rat.mul_comm
+
+/-! ## Theorems that have no name -/
+
+distill obvious Nat.zero_add Nat.add_zero Nat.mul_one Nat.one_mul Nat.mul_zero Nat.zero_mul Nat.succ_pos
+  Nat.zero_lt_succ Nat.le_refl Nat.le_of_lt Nat.lt_irrefl Nat.succ_le_of_lt Nat.lt_of_lt_of_le Nat.lt_of_le_of_lt
+  Nat.le_trans Nat.lt_trans Nat.not_lt Nat.not_le Int.zero_add Int.add_zero Int.mul_one Int.one_mul Int.mul_zero
+  Int.zero_mul Int.le_refl Int.le_of_lt Int.lt_irrefl id trivial rfl
+distill fact Nat.lt_trichotomy Int.lt_trichotomy "of two numbers, one is less than the other or they are equal"
+distill fact Nat.le_total Int.le_total "of two numbers, one is at most the other"
+distill fact Nat.mul_pos "a product of positive numbers is positive"
 
 /-! ## Notation
 
