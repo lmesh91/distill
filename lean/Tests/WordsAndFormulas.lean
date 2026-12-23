@@ -61,10 +61,10 @@ example : 2 + 2 = 4 := by rfl"
 /-- What the statements above say. -/
 private def expected : List (String × String) := [
   ("sum", "⟦1 + 1 = 2⟧."),
-  ("witness", "there exists ⟦n⟧ such that ⟦n = 0⟧."),
+  ("witness", "There exists ⟦n⟧ such that ⟦n = 0⟧."),
   ("integers", "⟦(1 + 1 : Int) = 2⟧."),
-  ("integer", "there exists an integer ⟦n⟧ such that ⟦n = 0⟧."),
-  ("increasing", "there exists a function ⟦f⟧ from ⟦Nat⟧ to ⟦Nat⟧ such that for every natural number ⟦n⟧, ⟦f n > n⟧."),
+  ("integer", "There exists an integer ⟦n⟧ such that ⟦n = 0⟧."),
+  ("increasing", "There exists a function ⟦f⟧ from ⟦Nat⟧ to ⟦Nat⟧ such that for every natural number ⟦n⟧, ⟦f n > n⟧."),
   ("both", "⟦1 = 1⟧ and ⟦2 = 2⟧."),
   ("negated", "⟦¬1 = 2⟧."),
   ("empty_sets", "Let ⟦α⟧ be a type. Then ⟦(∅ : Set α) ⊆ ∅⟧."),
@@ -309,7 +309,7 @@ run_cmd do
     let d ← o.inspection.declarations.find? (·.declName == name)
     return show_ (← (← d.steps[0]?).children[0]?).text
   let unfolded (set : String) :=
-    some s!"By the definition of subset, it suffices to show that for every ⟦x⟧, if ⟦x ∈ {set}⟧ then "
+    some s!"By the definition of subset, it suffices to show that for every ⟦x ∈ {set}⟧, "
   expect (detail "subsets" == (unfolded "C").map (· ++ "⟦x ∈ A ∩ B⟧.")) s!"from Lean: {detail "subsets"}"
   expect (detail "intersection_is_a_subset" == (unfolded "A ∩ B").map (· ++ "⟦x ∈ A⟧."))
     s!"from English: {detail "intersection_is_a_subset"}"

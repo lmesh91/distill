@@ -25,6 +25,12 @@ structure Branch where
   intro : Array (Intro Formula) := #[]
   introNames : Array Name := #[]
   introSpan : RpcSpan := default
+  /-- There is no other case, so it needs no heading. -/
+  isOnly : Bool := false
+  /-- In a proof by induction, whether this is the step and not a base case. -/
+  induction? : Option Bool := none
+  /-- The object that the induction hypothesis is about. -/
+  hypothesisFor? : Option Formula := none
   deriving Inhabited
 
 /-- A step that Distill cannot explain by itself. -/

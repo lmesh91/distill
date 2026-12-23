@@ -56,7 +56,7 @@ theorem subset_of_both {α : Type*} {A B C : Set α} (h : A ⊆ B) (k : A ⊆ C)
   Then A ∪ B ⊆ C.
 proof
   Let x ∈ A ∪ B.
-  Since x ∈ A or x ∈ B, we consider two cases.
+  Since x ∈ A ∪ B, we consider two cases.
   Case x ∈ A holds.
     Since A ⊆ C and x ∈ A, x ∈ C by the definition of subset.
   Case x ∈ B holds.
@@ -75,10 +75,9 @@ theorem union_subset_of_both {α : Type*} {A B C : Set α} (h : A ⊆ C) (k : B 
   Then Bᶜ ⊆ Aᶜ.
 proof
   Let x ∈ Bᶜ.
-  Suppose that x ∈ A.
-  We show that False.
-    Because A ⊆ B and x ∈ A, we have that x ∈ B by the definition of subset.
-    Since x ∈ Bᶜ and x ∈ B, False. -/
+  Suppose, for contradiction, that x ∈ A.
+  Because A ⊆ B and x ∈ A, we have that x ∈ B by the definition of subset.
+  This contradicts the fact that x ∈ Bᶜ. -/
 #guard_msgs (info, drop warning) in
 explain in
 theorem compl_reverses_subset {α : Type*} {A B : Set α} (h : A ⊆ B) : Bᶜ ⊆ Aᶜ := by
@@ -89,7 +88,7 @@ theorem compl_reverses_subset {α : Type*} {A B : Set α} (h : A ⊆ B) : Bᶜ �
   Let A and B be sets.
   Then A ∪ B ⊆ B ∪ A.
 proof
-  Therefore, A ∪ B ⊆ B ∪ A by commutativity of union and reflexivity of the order. -/
+  By commutativity of union and reflexivity of the order, A ∪ B ⊆ B ∪ A. -/
 #guard_msgs (info, drop warning) in
 explain in
 theorem union_subset_comm {α : Type*} (A B : Set α) : A ∪ B ⊆ B ∪ A := by
@@ -121,13 +120,12 @@ theorem comp_inj {α β γ : Type*} {g : β → γ} {f : α → β} (hg : Functi
   Then g ∘ f is surjective.
 proof
   Let z.
-  This step is proved in Lean (by obtain); no English explanation is available. Goal before: there exists a such that (g ∘ f) a = z. Goal after: ∃ a, (g ∘ f) a = z.
-  This step is proved in Lean (by obtain); no English explanation is available. Goal before: there exists a such that (g ∘ f) a = z. Goal after: ∃ a, (g ∘ f) a = z.
-  We show that there exists a such that (g ∘ f) a = z.
-    Because g y = z and f x = y, we have that (g ∘ f) x = z by simplification.
-    Since (g ∘ f) x = z, there exists a such that (g ∘ f) a = z. -/
+  Since g is surjective, we can choose y such that g y = z.
+  Since f is surjective, we can choose x such that f x = y.
+  Take a = x.
+  Since g y = z and f x = y, (g ∘ f) x = z by simplification. -/
 #guard_msgs (info, drop warning) in
-explain (partial) in
+explain in
 theorem comp_surj {α β γ : Type*} {g : β → γ} {f : α → β} (hg : Function.Surjective g)
     (hf : Function.Surjective f) : Function.Surjective (g ∘ f) := by
   intro z
@@ -135,21 +133,20 @@ theorem comp_surj {α β γ : Type*} {g : β → γ} {f : α → β} (hg : Funct
   obtain ⟨x, hx⟩ := hf y
   exact ⟨x, by simp [hx, hy]⟩
 
+-- Reading does not find the element whose image this is: see REQUESTS.md.
 /-- info: distill theorem image preserves subset
   Let f be a function from α to β.
-  Let A and B be sets.
+  Let A and B be sets of elements of α.
   Suppose that A ⊆ B.
   Then f '' A ⊆ f '' B.
 proof
-  This step is proved in Lean (by rintro); no English explanation is available. Goal before: f '' A ⊆ f '' B. Goal after: f x ∈ f '' B.
+  Let y ∈ f '' A.
+  Since y ∈ f '' A, we can choose x ∈ A such that f x = y.
   We show that f x ∈ f '' B.
-    We show that x ∈ B and f x = f x.
-      Because A ⊆ B and x ∈ A, we have that x ∈ B by the definition of subset.
-      We have that f x = f x.
-      Therefore, x ∈ B and f x = f x.
-    Since x ∈ B and f x = f x, f x ∈ f '' B by the definition of image. -/
+    Because A ⊆ B and x ∈ A, we have that x ∈ B by the definition of subset.
+    Since x ∈ B, f x ∈ f '' B by the definition of image. -/
 #guard_msgs (info, drop warning) in
-explain (partial) in
+explain (one_way) in
 theorem image_preserves_subset {α β : Type*} {f : α → β} {A B : Set α} (h : A ⊆ B) : f '' A ⊆ f '' B := by
   rintro y ⟨x, hx, rfl⟩
   exact ⟨x, h hx, rfl⟩
@@ -180,7 +177,7 @@ theorem ext_sets {α} (s t : Set α) (h : ∀ x, x ∈ s ↔ x ∈ t) : s = t :=
 proof
   We show that (∀ n, p n ↔ q n) ∧ ∀ n, p n ↔ q n.
     We show that for every n, p n if and only if q n.
-      Let n.
+      Let n be a natural number.
       We show both directions.
       First, we show that if p n then q n.
         Suppose that p n.

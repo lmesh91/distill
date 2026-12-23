@@ -42,7 +42,7 @@ set_option Elab.async false in
   explains "theorem t (x y : Nat) (h : x < y) (k : ¬ x < y ∨ x = 3) : x = 3 := by
   simp [h] at k
   exact k"
-    ["Because x < y and ¬x < y ∨ x = 3, we have that x = 3 by simplification.", "Therefore, x = 3."]
+    ["Because x < y, and ¬x < y or x = 3, we have that x = 3 by simplification.", "Therefore, x = 3."]
   explains "theorem t (x y : Nat) (h : x < y) (p : Prop) (hp : p) : x < y ∧ p := by
   simp [h]
   exact hp"

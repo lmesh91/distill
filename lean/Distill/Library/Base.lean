@@ -18,6 +18,7 @@ distill noun "statement" := Prop
 distill noun Nat "natural number"
 distill noun Int "integer"
 distill noun Rat "rational number"
+-- Before "function", which these are too.
 distill noun "relation[ on {α}]" (α : Sort u) := α → α → Prop
 distill noun "predicate[ on {α}]" (α : Sort u) := α → Prop
 distill noun "function[ from {α} to {β}]" (α : Sort u) (β : Sort v) := α → β
@@ -137,7 +138,7 @@ proof_method (cite_only) (priority := 900) (explains := of_decide_eq_true) "comp
 
 proof_method (cite_only) "associativity and commutativity" := ac_rfl
 
-proof_method (cite_only) (explains := of_eq_true) "simplification" :=
+proof_method (cite_only) (explains := of_eq_true Lean.Parser.Tactic.pushCast) "simplification" :=
   simp | simp [facts] | simpa using facts | simp at facts | simp_all
 
 /-- Lean's general search. It combines cases, equalities and arithmetic, so it has no better name. -/

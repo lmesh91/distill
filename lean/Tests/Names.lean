@@ -22,9 +22,9 @@ theorem unnamed : ∀ x y : Nat, x = y → y = x := by
   intros
   exact Eq.symm ‹_›"
   -- The second x is another number.
-  Reasons.expect steps "shadowed" ["Let x'.\nSuppose that 0 < x'.",
+  Reasons.expect steps "shadowed" ["Let x' be a natural number.\nSuppose that 0 < x'.",
     "We have that 0 < x' + 1 by Nat.succ_pos.", "Therefore, 0 < x' + 1."]
-  Reasons.expect steps "unnamed" ["Let x.\nLet y.\nSuppose that x = y.", "By Eq.symm, since x = y, y = x."]
+  Reasons.expect steps "unnamed" ["Let x be a natural number.\nLet y be a natural number.\nSuppose that x = y.", "Since x = y, y = x."]
 
 /-- The first line of the source, and what the reader sees. -/
 def statementOf (src name : String) : CommandElabM (String × String) := do
@@ -46,10 +46,10 @@ theorem is_self (n : Nat) : n = n := rfl"
     throwError "{title}\n{text}"
   let (_, text) ← statementOf "theorem one {α β : Type} [Inhabited α] (h : α = β) : β = α := h.symm" "one"
   unless text.startsWith "Let α and β be types. " do throwError "{text}"
-  -- Variables in braces can come after a hypothesis, and are not part of the conclusion.
+  -- What comes before the colon is not part of the conclusion, and stays in its order.
   let (_, text) ← statementOf "theorem late {a : Nat} (h : 0 < a) {b : Nat} (k : 0 < b) : 0 < a + b :=
   Nat.add_pos_left h b" "late"
-  unless text == "Let a and b be natural numbers. Suppose that 0 < a and 0 < b. Then 0 < a + b." do
+  unless text == "Let a be a natural number. Suppose that 0 < a. Let b be a natural number. Suppose that 0 < b. Then 0 < a + b." do
     throwError "{text}"
   let (title, _) ← statementOf src "Here.is_self"
   unless title == "distill theorem is self" do throwError "{title}"

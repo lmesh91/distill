@@ -51,7 +51,7 @@ partial def conceptOf? (e : Expr) (senses : List Sense) (accept : Concept → Bo
     let found? ← withoutModifyingState <| withNewMCtxDepth do
       let levels ← c.levelParams.mapM fun _ => mkFreshLevelMVar
       let value := c.value.instantiateLevelParams c.levelParams levels
-      let (args, _, _) ← forallMetaTelescope (← inferType value)
+      let (args, infos, _) ← forallMetaTelescope (← inferType value)
       let body := (mkAppN value args).headBeta
       unless ← withReducible (isDefEq body e) do return none
       let names ← args.mapM fun a => return (← a.mvarId!.getDecl).userName
@@ -72,8 +72,11 @@ partial def conceptOf? (e : Expr) (senses : List Sense) (accept : Concept → Bo
               | some kind => pure kind.many
               | none =>
                 let filler ← formulaPhrase a
-                -- "set of elements of α", as nobody says "set of α".
-                let isKind := words.back? matches some (.inr "of") && !c.words.startsWith "element" && (← whnf (← inferType a)).isSort
+                -- "set of elements of α", as nobody says "set of α". But "subgroup of G" is about a group.
+                let hasStructure ← (args.zip infos).anyM fun (x, info) => do
+                  return info.isInstImplicit && (← instantiateMVars (← inferType x)).getAppArgs.contains a
+                let isKind := words.back? matches some (.inr "of") && !c.words.startsWith "element" &&
+                  !hasStructure && (← whnf (← inferType a)).isSort
                 pure (if isKind then say "elements of {type}" [("type", filler)] else filler)
             words := words.push (.inl said)
         -- Words next to each other are one link to the definition.
@@ -199,6 +202,27 @@ private partial def withExplicitBinders : Expr → Expr
   | .app f a => .app (withExplicitBinders f) (withExplicitBinders a)
   | e => e
 
+/-- Whether the type of every bound variable follows from what it is a member of: in `∀ x ∈ A, x ∈ B`, it
+is what `A` is a set of. Asking Lean to read the formula finds this out too, but takes a hundred times
+as long. -/
+private def typesFollow (e : Expr) : MetaM Bool := do
+  let hasBinder (e : Expr) : Bool := (e.find? (·.isBinding)).isSome
+  let set? (p : Expr) : Option Expr := do
+    let (``Membership.mem, #[_, _, _, set, .bvar 0]) := p.consumeMData.getAppFnArgs | none
+    if set.hasLooseBVars then none else some set
+  let set? := match e.consumeMData with
+    | .forallE _ _ (.forallE _ p q _) _ => if q.hasLooseBVar 0 || hasBinder q then none else set? p
+    | .app (.app (.const ``Exists _) _) (.lam _ _ body _) =>
+      match body.consumeMData.getAppFnArgs with
+      | (``And, #[p, q]) => if hasBinder q then none else set? p
+      | _ => none
+    | _ => none
+  let some set := set? | return false
+  -- `∅` alone does not say of what. With an object in it, it does.
+  (collectFVars {} set).fvarIds.anyM fun x => do
+    let type ← x.getType
+    return !type.isSort && (← isClass? type).isNone
+
 /-- Say a proposition in words: "for every x, if P then Q" instead of `∀ x, P → Q`. This is the only
 place that does so. The words are text, and only what they are about is mathematics.
 
@@ -211,7 +235,7 @@ partial def sayProp (e : Expr) (objectsLast : Bool := false) : MetaM Phrase := d
   let e ← instantiateMVars e
   let hasObjects := (e.find? fun e => e.isForall || e.isAppOf ``Exists).isSome
   -- The types of objects are said if they do not follow from the rest.
-  let needsTypes ← if !hasObjects then pure false else
+  let needsTypes ← if !hasObjects then pure false else if ← typesFollow e then pure false else
     let plain ← withOptions (·.setBool `pp.piBinderTypes false) (ppExprClean (withExplicitBinders e))
     pure !(← readsAs plain e)
   -- They are missing in formulas for the same reason.
@@ -224,8 +248,9 @@ where
     if e.isAppOfArity ``Not 1 && e.appArg!.isAppOfArity ``Membership.mem 5 then
       let member := e.appArg!
       return ← formulaPhrase e s!"{← ppExprClean member.appArg!} ∉ {← ppExprClean member.appFn!.appArg!}"
+    if let some (_, a, b) := (e.not?).bind (·.eq?) then return ← formula (← mkAppM ``Ne #[a, b])
     -- With the types that Lean needs, since `2 / 3 < 1` is about natural numbers.
-    if ← isProp e then formulaPhrase e (← ppClaim e) else formulaPhrase e
+    formulaPhrase e (← if ← isProp e then ppClaim e else ppExprClean e)
   /-- A proposition without connectives. -/
   simple (e : Expr) (isPart : Bool := false) : MetaM Phrase := do
     let e := e.consumeMData
@@ -253,12 +278,30 @@ where
       else pure name
     let noun? ← if needsTypes then typeNoun? type else pure none
     let mut shown := mathPhrase name
-    if needsTypes && noun?.isNone then shown := shown ++ " : " ++ (← formulaPhrase type)
+    if needsTypes && noun?.isNone then
+      let type_ ← ppExprClean type
+      let typed := shown ++ " : " ++ (← formulaPhrase type)
+      -- To a reader, a group is a set.
+      shown := if type.isFVar then { typed with text := #[.math s!"{name} ∈ {type_}"] } else typed
     withLocalDeclD (.mkSimple name) type fun v => k shown noun? v (body.instantiate1 v).headBeta
+  /-- `p` compares `x` with something else, so that "for every ε > 0" can say both. -/
+  isAbout (x p : Expr) : Bool :=
+    let p := p.consumeMData
+    let args := p.getAppArgs
+    let sides? := match p.getAppFn.constName? with
+      | some ``Membership.mem => if args.size == 5 then some (args[4]!, args[3]!) else none
+      | some c => if [``GT.gt, ``LT.lt, ``GE.ge, ``LE.le].contains c && args.size == 4 then some (args[2]!, args[3]!) else none
+      | none => none
+    sides?.any fun (a, b) => a == x && !b.containsFVar x.fvarId!
   /-- "natural numbers m and n and every set A" -/
   sayObjects (needsTypes : Bool) (xs : List (Phrase × Option SaidConcept)) : Phrase := Id.run do
     let mut groups : List (List Phrase × Option SaidConcept) := []
+    -- "for every n and m > 0" would say both of both, so `m > 0` has its own "every".
+    let isBounded (x : Phrase) := x.source.contains ' '
     for (x, noun?) in xs do
+      if isBounded x || groups.getLast?.any (·.1.any isBounded) then
+        groups := groups ++ [([x], noun?)]
+        continue
       match groups.getLast?, noun? with
       | some (ys, some n), some noun =>
         if n.one.source == noun.one.source then groups := groups.dropLast ++ [(ys ++ [x], some n)]
@@ -275,7 +318,8 @@ where
     | [] => return ""
     | first :: more =>
       return more.foldl (init := ("for " : Phrase) ++ quantifier first ++ say_ first) fun out g =>
-        out ++ " and " ++ quantifier g ++ say_ g
+        -- What comes after "for every n > 0" can depend on it.
+        out ++ (if groups.any (·.1.any isBounded) then ", for " else " and ") ++ quantifier g ++ say_ g
   go (needsTypes : Bool) (e : Expr) (scope : Scope := .nothing)
       (vars : List (Phrase × Option SaidConcept) := []) : MetaM Phrase := do
     let e := e.consumeMData
@@ -284,6 +328,9 @@ where
     | some .forEvery, .forallE x type body _ =>
       bind needsTypes x type body vars.length fun x noun? v body => do
         let objects := (if vars.isEmpty then #[] else scope.objects).push v
+        if let .forallE _ p q _ := body then
+          if !q.hasLooseBVars && isAbout v p && (noun?.isSome || !needsTypes) then
+            return ← go needsTypes q (.about objects) (vars ++ [(← formula p, noun?)])
         go needsTypes body (.about objects) (vars ++ [(x, noun?)])
     | some .implies, .forallE _ p q _ =>
       let isFlat ← (parts ``And p).allM isSimple
@@ -308,6 +355,10 @@ where
     | some .exists_, _ =>
       let .lam x type body _ := e.appArg! | return forEvery (← formula e)
       return forEvery (← bind needsTypes x type body vars.length fun x noun? v body => do
+        let (x, body) ← match body.consumeMData.getAppFnArgs with
+          | (``And, #[p, q]) =>
+            if isAbout v p && (noun?.isSome || !needsTypes) then pure (← formula p, q) else pure (x, body)
+          | _ => pure (x, body)
         let object := match noun? with
           | some n => withArticle (n.named [x])
           | none => x

@@ -70,7 +70,7 @@ theorem t (n : Nat) : dbl n = 2 * n := by rw [dbl, Nat.two_mul]"
       "  Since 0 = x + 1 and 0 ≤ x, we have a contradiction."]
   -- Every part of a proof is shown, however it is written.
   let both := ["We show both directions.", "First, we show that if q then p.", "  Suppose that q.",
-    "  Since p ↔ q and q, p.", "Next, we show that if p then q."]
+    "  Since q, and p if and only if q, p.", "Next, we show that if p then q."]
   opens "theorem t (p q : Prop) (h : p ↔ q) : q ↔ p where
   mp x := by
     have y := h.2 x
@@ -84,7 +84,8 @@ theorem t (n : Nat) : dbl n = 2 * n := by rw [dbl, Nat.two_mul]"
   opens "theorem t : ∀ n : Nat, 0 + n = n
   | 0 => by rfl
   | n + 1 => by omega"
-    ["This step is proved in Lean (by tactic); no English explanation is available."]
+    ["Let n be a natural number.", "We consider two cases for n.", "Case n = 0 holds.", "  Therefore, 0 + 0 = 0.",
+      "Case n = n' + 1 holds for some n'.", "  By arithmetic, 0 + (n' + 1) = n' + 1."]
   -- Equations that are joined are a calculation.
   opens "theorem t (a b c : Nat) (h : b = a) (k : b = c) : a = c := h.symm.trans k"
     ["We have a = b (since b = a) = c (by assumption)."]

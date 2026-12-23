@@ -8,7 +8,7 @@ Tests bidirectional English ↔ Lean case splits via `Distill.English.CaseSplits
 1. English-authored `We consider two cases.` / `Case P holds.` / `Case ¬P holds.` compiles,
    generates a compiling Lean `by_cases` view, and round-trips byte-for-byte.
 2. Lean-authored `by_cases` informalizes to `"We consider two cases."` + `"Case P holds."` +
-   `"Case ¬P holds."` and re-elaborates cleanly in English (0 errors, 0 sorry).
+   `"In the case where P is false:"` and re-elaborates cleanly in English (0 errors, 0 sorry).
 3. Lean-authored `rcases` on `Or` informalizes to `"We consider two cases."` with branch cases.
 4. Nested English case splits (`Case P holds.` containing `Case Q holds.` / `Case ¬Q holds.`).
 5. Case split with an explicit gap (`Proof omitted.`): status `.partial_`, 0 errors.
@@ -84,8 +84,8 @@ private def hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
     | throwError "missing p10_lean_bc"
   let fullEng2 := d2.fullEnglish?.getD ""
   if !hasSub fullEng2 "  We consider two cases." ||
-     !hasSub fullEng2 "  Case P holds.\n    Since P, P or ¬P." ||
-     !hasSub fullEng2 "  Case ¬P holds.\n    Since ¬P, P or ¬P." then
+     !hasSub fullEng2 "  Case P holds.\n    Since P, P or not P." ||
+     !hasSub fullEng2 "  In the case where P is false:\n    Since P is false, P or not P." then
     throwError s!"Lean by_cases informalization mismatch:\n{fullEng2}"
   let (insp2Rt, msgs2Rt) ← liftIO <|
     elabAndInspect env ("open Distill Distill.English\n" ++ fullEng2) "p10_lean_bc_rt.lean"
@@ -217,7 +217,7 @@ private def hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
     | throwError "missing p10_lean_rev_bc"
   let fullEng7 := d7.fullEnglish?.getD ""
   if !hasSub fullEng7 "  We consider two cases." ||
-     !hasSub fullEng7 "  Case ¬P holds.\n    Since ¬P, P or ¬P.\n  Case P holds.\n    Since P, P or ¬P." then
+     !hasSub fullEng7 "  In the case where P is false:\n    Since P is false, P or not P.\n  Case P holds.\n    Since P, P or not P." then
     throwError s!"Lean reversed by_cases informalization mismatch:\n{fullEng7}"
   let (insp7Rt, msgs7Rt) ← liftIO <|
     elabAndInspect env ("open Distill Distill.English\n" ++ fullEng7) "p10_lean_rev_bc_rt.lean"

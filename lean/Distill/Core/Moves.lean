@@ -265,11 +265,13 @@ where go : Move Formula Reason → MetaM Phrase
     let r ← reason.say
     let slots := [("goal", ← goal.asClaim), ("by", r.before),
       ("facts", ← sayFacts facts)]
-    return Core.say (match reason.isNone, facts.isEmpty with
+    let said := Core.say (match reason.isNone, facts.isEmpty with
       | true, true => "It suffices to show that {goal}."
       | true, false => "Since {facts}, it suffices to show that {goal}."
       | false, true => "{by}it suffices to show that {goal}."
       | false, false => "{by}since {facts}, it suffices to show that {goal}.") slots
+    if !goal.expr.consumeMData.isFalse || !reason.isNone || !facts.isEmpty then return said
+    return { said with text := #[.text "It suffices to find a contradiction."] }
   | .prove goal _ => do
     if ← goal.isFalse then return "We derive a contradiction."
     -- The steps inside give the reason.
@@ -304,7 +306,9 @@ where go : Move Formula Reason → MetaM Phrase
       { text := #[.math (toString x)], source := toString x }
     let several := (withoutRepeats facts).size != 1
     if !several && objects.source.isEmpty then
-      return Core.say "In the case where {fact}:" [("fact", ← facts[0]!.asClaim)]
+      let fact ← facts[0]!.asClaim
+      -- "Case n is even holds" has two verbs.
+      return Core.say (if fact.hasWords then "In the case where {fact}:" else "Case {fact} holds.") [("fact", fact)]
     let verb := if several then "hold" else "holds"
     return Core.say (if objects.source.isEmpty then "Case {facts} {verb}."
       else "Case {facts} {verb} for some {objects}.")
@@ -315,7 +319,9 @@ where go : Move Formula Reason → MetaM Phrase
       f.expr.isAppOfArity ``Membership.mem 5 && f.expr.appArg! == objects[0]!.expr
     let (named, facts) := if isMember then (facts.extract 0 1, facts.extract 1) else (objects, facts)
     let r ← reason.say
-    let slots := [("objects", ← listFormulas named), ("facts", ← listFormulas facts),
+    -- A definition says no more than what it is applied to.
+    let r := if sources.isEmpty || reason.definition?.isNone then r else {}
+    let slots := [("objects", ← listFormulas named), ("facts", ← sayClaims facts),
       ("sources", ← sayFacts sources), ("by", r.before)]
     let such := if facts.isEmpty then "" else " such that {facts}"
     if sources.isEmpty && facts.isEmpty && !isMember then
@@ -328,7 +334,9 @@ where go : Move Formula Reason → MetaM Phrase
       Core.say (s!"\{by}{since.decapitalize}we can choose \{objects}{such}.") slots
   | .witness objects values works => do
     let given ← (objects.zip values).toList.mapM fun (x, v) => do
-      return Core.say "{x} = {v}" [("x", ← x.phrase), ("v", ← v.phrase)]
+      let (x, v) := (← x.print, ← v.print)
+      -- "k = k" is about two things that have the same name.
+      return { mathPhrase s!"{x} = {v}" with text := #[.math (if x == v then x else s!"{x} = {v}")] }
     return Core.say (if !works then "Take {given}."
       else if given.length == 1 then "We claim that {given} works." else "We claim that {given} work.")
       [("given", listPhrases given)]
@@ -336,7 +344,8 @@ where go : Move Formula Reason → MetaM Phrase
     return Core.say "Suppose, for contradiction, that {fact}." [("fact", ← contrary.asClaim)]
   | .contradiction facts reason => do
     if facts.isEmpty then return Core.say "This is a contradiction{by}." [("by", (← reason.say).after)]
-    return Core.say "This contradicts the fact that {facts}{by}."
+    return Core.say (if facts.size > 1 then "Since {facts}, we have a contradiction{by}."
+      else "This contradicts the fact that {facts}{by}.")
       [("facts", ← sayFacts facts), ("by", (← reason.say).after)]
   | .contrapose none => return "We prove the contrapositive."
   | .contrapose (some goal) => do

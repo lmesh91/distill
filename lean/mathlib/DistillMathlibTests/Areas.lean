@@ -7,7 +7,7 @@ open Distill.English
 /-- info: distill theorem ub mono
   Let α be a partially ordered set.
   Let A and B be sets.
-  Let b : α.
+  Let b be an element of α.
   Suppose that A ⊆ B and b ∈ upperBounds B.
   Then b ∈ upperBounds A.
 proof
@@ -25,7 +25,7 @@ theorem ub_mono {α : Type*} [PartialOrder α] {A B : Set α} {b : α} (h : A �
 /-- info: distill theorem ker mul
   Let G and H be groups.
   Let f be a homomorphism from G to H.
-  Let x and y : G.
+  Let x and y be elements of G.
   Suppose that x ∈ f.ker and y ∈ f.ker.
   Then x * y ∈ f.ker.
 proof
@@ -36,15 +36,15 @@ theorem ker_mul {G H : Type*} [Group G] [Group H] (f : G →* H) {x y : G} (hx :
     (hy : y ∈ f.ker) : x * y ∈ f.ker := by
   exact mul_mem hx hy
 
+-- What a theorem says is not found among the facts yet: see REQUESTS.md.
 /-- info: distill theorem center comm
   Let G be a group.
-  Let z and g : G.
+  Let z and g be elements of G.
   Suppose that z ∈ Subgroup.center G.
   Then g * z = z * g.
 proof
   Since z ∈ Subgroup.center G ↔ ∀ (g : G), g * z = z * g and z ∈ Subgroup.center G, g * z = z * g. -/
 #guard_msgs (info, drop warning) in
--- What a theorem says is not found among the facts yet: see REQUESTS.md.
 explain (one_way) in
 theorem center_comm {G : Type*} [Group G] {z g : G} (hz : z ∈ Subgroup.center G) : g * z = z * g := by
   exact Subgroup.mem_center_iff.mp hz g

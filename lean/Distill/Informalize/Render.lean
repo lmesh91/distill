@@ -79,10 +79,20 @@ private def pluralize (phrase : String) : String :=
 /-- How the variables and assumptions of a declaration are introduced: "Let x and y be integers.",
 "Suppose that x < y." The variables are in context with names that can be shown. `body` is what they
 are for. -/
-def sayIntroductions (fvars : Array Expr) (inaccessible : Array FVarId) (body : Expr)
-    (inOrder : Bool := false) : MetaM (Array Phrase) := do
+partial def sayIntroductions (fvars : Array Expr) (inaccessible : Array FVarId) (body : Expr)
+    (inOrder : Bool := false) (all : Array Expr := fvars) : MetaM (Array Phrase) := do
+  -- An object that comes after an assumption is introduced after it.
+  let isAssumption (x : Expr) : MetaM Bool := do
+    let d ← x.fvarId!.getDecl
+    return !d.binderInfo.isInstImplicit && (← isProp d.type)
+  if let some first ← fvars.findIdxM? isAssumption then
+    if let some later ← (fvars.extract first).findIdxM? fun x => do
+        return !(← x.fvarId!.getBinderInfo).isInstImplicit && !(← isAssumption x) then
+      return (← sayIntroductions (fvars.extract 0 (first + later)) inaccessible body inOrder all) ++
+        (← sayIntroductions (fvars.extract (first + later)) inaccessible body inOrder all)
   let env ← getEnv
-  let decls ← fvars.mapM (·.fvarId!.getDecl)
+  let part := fvars
+  let decls ← all.mapM (·.fvarId!.getDecl)
   let typeVars := decls.filter fun d => d.type.isSort && !d.type.isProp
   let namedConst? (ty : Expr) := ty.getAppFn.constName?.bind (findByDecl? env)
   let objects ← decls.filterM fun d => return !d.type.isSort && !(← isProp d.type)
@@ -99,7 +109,8 @@ def sayIntroductions (fvars : Array Expr) (inaccessible : Array FVarId) (body : 
     | none => true
     | some arg => match typeVars.find? (arg == .fvar ·.fvarId) with
       | none => false
-      | some v => v.userName.eraseMacroScopes == `α || typeVars.size == 1 && !isShown arg
+      -- With α and β, "a set" could be about either.
+      | some v => typeVars.size == 1 && (v.userName.eraseMacroScopes == `α || !isShown arg)
   -- "Let G be a group" is about a type and its instance.
   let structures ← decls.filterMapM fun d => do
     let some said ← conceptOf? d.type [.ofType] | return none
@@ -121,7 +132,7 @@ def sayIntroductions (fvars : Array Expr) (inaccessible : Array FVarId) (body : 
   -- Objects of the same kind are introduced together, where the first of them is.
   let mut groups : Array (Phrase × (Array Phrase → Phrase) × String × Array String) := #[]
   let mut hyps : Array Formula := #[]
-  for d in decls do
+  for d in ← part.mapM (·.fvarId!.getDecl) do
     if structures.any (·.2.1 == d.fvarId) then continue
     let isType := d.type.isSort && !d.type.isProp
     -- Lean works out a type from the objects of that type. If there are none, say it.
@@ -173,14 +184,14 @@ private def titleOf (env : Environment) (declName currNs : Name) : String :=
 
 /-- Render a theorem's statement into UI `RichText` and canonical `Distill.English` header lines. -/
 def renderStatement (declName : Name) (declType : Expr) (role : String := "theorem")
-    (currNs : Name := .anonymous) : MetaM (RichText × String) := do
-  forallBoundedTelescope declType (some (← countExplicitBindersM declType)) fun fvars body => do
+    (currNs : Name := .anonymous) (arity? : Option Nat := none) : MetaM (RichText × String) := do
+  forallBoundedTelescope declType (some (← arity?.getDM (countExplicitBindersM declType))) fun fvars body => do
   withShownNames fvars fun inaccessible => do
     let introductions ← sayIntroductions fvars inaccessible body
     -- "Then" follows on from something. A claim by itself is stated by itself.
     let said ← sayProp body
     let said ← if said.hasWords then pure said else formulaPhrase body (← ppClaim body)
-    let claim := say "{claim}." [("claim", said)]
+    let claim := say "{claim}." [("claim", if introductions.isEmpty then said.capitalize else said)]
     let sentences := introductions.push (if introductions.isEmpty then claim else "Then " ++ claim)
     let title := titleOf (← getEnv) declName currNs
     let hdr :=

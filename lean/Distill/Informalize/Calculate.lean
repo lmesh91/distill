@@ -79,8 +79,8 @@ partial def rewriting? (proof : Expr) : MetaM (Option Rewriting) := do
   try some <$> go proof catch _ => return none
 where
   read (proof : Expr) : MetaM (Array Rewrite) := return (← (visit proof pure).run #[]).2
-  go (proof : Expr) : MetaM Rewriting := do
-    let proof := proof.consumeMData
+  go (marked : Expr) : MetaM Rewriting := do
+    let proof := marked.consumeMData
     match proof.getAppFnArgs with
     | (``of_eq_true, #[_, h]) => return { rewrites := ← read h }
     | (``id, #[_, p]) => go p
@@ -93,7 +93,8 @@ where
       if !before.forward && !before.rewrites.isEmpty then
         return { rewrites := ← read h, rest? := p, forward := true }
       return { before with rewrites := before.rewrites ++ (← read h), forward := true }
-    | _ => return { rewrites := #[], rest? := proof }
+    -- With its mark, which says how it was proved.
+    | _ => return { rewrites := #[], rest? := marked }
 
 /-! ## As a chain -/
 

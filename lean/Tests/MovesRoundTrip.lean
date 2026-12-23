@@ -100,7 +100,7 @@ private def samples : MetaM (Array (Move Formula Reason)) := do
       .obtain #[x] #[P, Q] #[] {}, .obtain #[x] #[xInA] #[P] {}, .obtain #[x] #[xInA, P] #[] {},
       .obtain #[x] #[] #[] {},
       .witness #[x] #[x] true, .witness #[x] #[x] false, .suppose P, .contradiction #[] {},
-      .contradiction #[P] {}, .contrapose none, .contrapose (some P), .induct none,
+      .contradiction #[P] {}, .contradiction #[P, Q] {}, .contradiction #[P, Q] byName, .contrapose none, .contrapose (some P), .induct none,
       .induct (some x), .supposeFor x, .wlog P, .inductionCase false false, .inductionCase true false,
       .inductionCase false true, .inductionCase true true]
     for facts in [#[], #[P], #[P, Q], #[P, Q, R], #[P, PorQ]] do

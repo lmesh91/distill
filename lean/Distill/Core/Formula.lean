@@ -84,9 +84,10 @@ def Formula.isListed (f : Formula) : Bool := (f.expr.find? fun e =>
   e.isForall || e.isAppOf ``Exists || e.isAppOf ``Or || e.isAppOf ``Iff).isNone
 
 /-- The formula as a fact that the reader already knows, which can be hovered. -/
-def Formula.asFact (f : Formula) (allInWords : Bool := false) : MetaM Phrase := do
+def Formula.asFact (f : Formula) (allInWords : Bool := false) (isAlone : Bool := true) : MetaM Phrase := do
   -- "Since P and Q, R" lists facts. Longer words would hide where a fact ends and the claim starts.
-  let said ← if allInWords then f.printing (sayProp f.expr (objectsLast := true))
+  -- In "since x ∈ A, and y ∈ B for every y ∈ A", the objects could belong to both facts.
+  let said ← if allInWords then f.printing (sayProp f.expr (objectsLast := isAlone))
     else if f.isListed then f.asClaim else f.phrase
   -- The hover shows the fact as one formula, also when the sentence says it in words.
   let formula ← { f with inWords := false }.print
@@ -124,7 +125,7 @@ def sayFacts (fs : Array Formula) (before : List Phrase := []) : MetaM Phrase :=
   if fs.size == 1 && before.isEmpty then return ← fs[0]!.asFact (allInWords := true)
   let (long, short) := fs.partition (·.isLong)
   let rest := before ++ (← formulaPhrases short Formula.asFact)
-  let long ← formulaPhrases long (Formula.asFact · (allInWords := true))
+  let long ← formulaPhrases long (Formula.asFact · (allInWords := true) (isAlone := false))
   let first := if rest.isEmpty then [] else [listPhrases rest]
   match first ++ long with
   | [] => return ""

@@ -115,7 +115,7 @@ def samples : List (String × String) := [
    "  Let A and B be sets.\n  We define Apart A B to mean that A ∩ B = ∅."),
   ("def UpperBound (S : Set Nat) (m : Nat) : Prop := ∀ x, x ∈ S → x ≤ m",
    "  Let S be a set of natural numbers.\n  Let m be a natural number.\n  \
-     We define UpperBound S m to mean that for every x, if x ∈ S then x ≤ m."),
+     We define UpperBound S m to mean that for every x ∈ S, x ≤ m."),
   -- The order of the parameters is kept.
   ("def mixed (a : Nat) (b : Int) (c : Nat) : Int := a + b + c",
    "  Let a be a natural number.\n  Let b be an integer.\n  Let c be a natural number.\n  \

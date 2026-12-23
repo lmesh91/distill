@@ -11,6 +11,7 @@ Hammack, *Book of Proof*, chapters 1 and 8.
 -/
 
 attribute [distill_name set] Set
+distill noun Set "set of {1}"
 
 /-! ## Definitions -/
 
