@@ -1,0 +1,370 @@
+import Distill.English.Statement
+
+/-!
+# Definitions in English
+
+```
+distill def even
+  Let n be an integer.
+  We say that n is even if there exists k such that n = 2 * k.
+```
+
+is the Lean definition `def even (n : Int) : Prop := ∃ k, n = 2 * k`, and it teaches Distill to say
+"m is even". These sentences define something:
+
+- "We say that n is even if P.", also for verbs and nouns: "a divides b", "f is a bijection"
+- "A subset of B is a set A such that P."
+- "We define the square of n to be n * n."
+- "We define sq n to be n * n." and "We define Even n to mean that P.", which give it no words
+- "We define a function f from ℕ to ℕ by f 0 = 1 and f (n + 1) = (n + 1) * f n."
+
+`distill phrase` with the first of them and no title gives words to something that already exists.
+-/
+
+namespace Distill.English
+
+open Lean Meta Elab Command Distill.Core
+
+/-- Parse and elaborate a generated Lean command string, attributing parse errors to `stx`. -/
+def elabCommandString (stx : Syntax) (src : String) : CommandElabM Unit := do
+  match Parser.runParserCategory (← getEnv) `command src with
+  | .error err => throwErrorAt stx "failed to elaborate generated Lean command `{src}`: {err}"
+  | .ok cmdStx => elabCommand cmdStx
+
+/-- Elaborate inline notation and LaTeX clauses attached to a `distill def`/`structure`/`inductive`
+declaration, registering them in `notationRegistryExt` and returning the corresponding Lean
+notation/attribute lines for the Lean view. -/
+private def elabNotationClauses
+    (shortName fullName : Name) (clauses : Array Syntax) : CommandElabM (Array String) := do
+  let mut leanLines : Array String := #[]
+  let emit (cl : Syntax) (sym fixity cmdSrc : String) (prec : Nat)
+      (latex? : Option String) (acc : Array String) : CommandElabM (Array String) := do
+    elabCommandString cl cmdSrc
+    liftCoreM (registerDistillNotation fullName sym latex? fixity prec (some fullName))
+    let acc := acc.push (cmdSrc.replace fullName.toString shortName.toString)
+    return match latex? with
+      | some tpl =>
+        let escTpl := tpl.replace "\\" "\\\\"
+        acc.push s!"attribute [distill_latex \"{escTpl}\"] {shortName}"
+      | none => acc
+  for cl in clauses do
+    if cl.isOfKind ``dncInfix then
+      let sym := (⟨cl[1]⟩ : TSyntax `str).getString.trimAscii.toString
+      let defaultPrec :=
+        if ["∈", "∉", "⊆", "⊂", "≤", "≥", "∣"].contains sym then 50
+        else if ["∩", "*", "×", "\\"].contains sym then 70
+        else 65
+      let prec :=
+        if cl[2].getNumArgs > 0 then (cl[2][2].isNatLit?).getD defaultPrec else defaultPrec
+      let latex? :=
+        if cl[3].getNumArgs > 0 then some (⟨cl[3][2]⟩ : TSyntax `str).getString else none
+      let escSym := sym.replace "\\" "\\\\"
+      let expArity : Nat :=
+        match (← getEnv).find? fullName with
+        | some ci =>
+          let rec go : Expr → Nat
+            | .forallE _ _ b bi => (if bi.isExplicit then 1 else 0) + go b
+            | _ => 0
+          go ci.type
+        | none => 2
+      let (cmdSrc, fixity) :=
+        if expArity == 0 then (s!"notation \"{escSym}\" => {fullName}", "constant")
+        else if expArity == 1 then (s!"prefix:{prec} \"{escSym}\" => {fullName}", "prefix")
+        else (s!"infixl:{prec} \" {escSym} \" => {fullName}", "infix")
+      leanLines ← emit cl sym fixity cmdSrc prec latex? leanLines
+    else if cl.isOfKind ``dncPrefix || cl.isOfKind ``dncPostfix then
+      let isPre := cl.isOfKind ``dncPrefix
+      let sym := (⟨cl[2]⟩ : TSyntax `str).getString.trimAscii.toString
+      let defPrec := if isPre then 75 else 85
+      let prec := if cl[3].getNumArgs > 0 then (cl[3][2].isNatLit?).getD defPrec else defPrec
+      let latex? :=
+        if cl[4].getNumArgs > 0 then some (⟨cl[4][2]⟩ : TSyntax `str).getString else none
+      let kw := if isPre then "prefix" else "postfix"
+      let escSym := sym.replace "\\" "\\\\"
+      leanLines ← emit cl sym kw s!"{kw}:{prec} \"{escSym}\" => {fullName}" prec latex? leanLines
+    else if cl.isOfKind ``dncConst then
+      let sym := (⟨cl[1]⟩ : TSyntax `str).getString.trimAscii.toString
+      let latex? :=
+        if cl[2].getNumArgs > 0 then some (⟨cl[2][2]⟩ : TSyntax `str).getString else none
+      let escSym := sym.replace "\\" "\\\\"
+      let cmdSrc := s!"notation \"{escSym}\" => {fullName}"
+      leanLines ← emit cl sym "constant" cmdSrc 100 latex? leanLines
+    else if cl.isOfKind ``dncLatexOnly then
+      let ls := (⟨cl[1]⟩ : TSyntax `str).getString
+      liftCoreM (registerDistillLatex fullName ls)
+      let escLs := ls.replace "\\" "\\\\"
+      leanLines := leanLines.push s!"attribute [distill_latex \"{escLs}\"] {shortName}"
+  return leanLines
+
+/-! ## What a sentence defines -/
+
+private abbrev Binder := TSyntax `Lean.Parser.Term.bracketedBinder
+
+/-- A definition, as read from its sentence. -/
+private structure Defined where
+  /-- The words, with a slot for each parameter: "{a} divides {b}". `none` for "f x". -/
+  form? : Option (Option WordClass × String) := none
+  /-- The Lean name, if the sentence says it. -/
+  name? : Option Name := none
+  binders : Array Binder
+  type? : Option Term := none
+  value : Term ⊕ Array (TSyntax `Lean.Parser.Term.matchAlt)
+
+private def explicitNames (binders : Array Binder) : List String :=
+  binders.toList.flatMap fun b =>
+    if b.raw.isOfKind ``Lean.Parser.Term.explicitBinder then
+      b.raw[1].getArgs.toList.map (·.getId.eraseMacroScopes.toString)
+    else []
+
+/-- Words with a slot where they mention a parameter. "a" is an article before another word, as in
+"is a bijection". -/
+private def formOf (params words : List String) : String :=
+  " ".intercalate (go "" words)
+where
+  go (before : String) : List String → List String
+    | [] => []
+    | w :: rest =>
+      let isArticle := (w == "a" || w == "an") && ["is", "are"].contains before &&
+        rest.head?.any (!params.contains ·)
+      (if params.contains w && !isArticle then s!"\{{w}}" else w) :: go w rest
+
+private partial def definedWords (stx : Syntax) : List String :=
+  (stx.getArgs.flatMap fun part => part.getArgs.flatMap wordsIn).toList
+where
+  wordsIn (stx : Syntax) : Array String :=
+    if stx.isOfKind ``definedWord then #[(stx.reprint.getD "").trimAscii.toString]
+    else if stx.isOfKind nullKind || stx.isOfKind groupKind then stx.getArgs.flatMap wordsIn
+    else #[]
+
+/-- The name in "sq n", if that is all that the words are. -/
+private def applied? (params words : List String) : Option Name := do
+  let f :: args := words | none
+  guard <| !(params ++ ["the", "a", "an"]).contains f && args.all params.contains
+  return f.toName
+
+/-- `f (n + 1) = n * f n` as a case of the function `f`. -/
+private def caseOf (f : Name) (params : List String) (equation : Syntax) :
+    CommandElabM (TSyntax `Lean.Parser.Term.matchAlt) := do
+  let `($left = $right) := equation | throwErrorAt equation "expected an equation such as '{f} 0 = 1'"
+  let `($g:ident $args*) := left | throwErrorAt left "expected '{f}' of something"
+  if g.getId != f then throwErrorAt left "expected '{f}' of something"
+  let given := args.toList.take params.length |>.map fun a => a.raw.getId.toString
+  let args := if given == params then args.extract params.length args.size else args
+  if args.isEmpty then throwErrorAt left "expected '{f}' of something"
+  `(Lean.Parser.Term.matchAltExpr| | $args,* => $right)
+
+/-- What a sentence defines, or `none` if the body is written in Lean. -/
+private def readDefinition? (body : Syntax) (binders : Array Binder) : CommandElabM (Option Defined) := do
+  let params := explicitNames binders
+  let words := definedWords body
+  if let some x := words.find? fun w => w.length == 1 && w != "a" && !params.contains w then
+    throwErrorAt body "nothing says what '{x}' is. Start with a line such as 'Let {x} be an integer.'"
+  -- The full stop comes last.
+  let said := body[body.getNumArgs - 2]
+  let proposition : CommandElabM Term := runTermElabM fun _ => Term.withAutoBoundImplicit <|
+    Term.elabBinders binders fun _ => distillPropToTerm said (autoGeneralize := false)
+  let prop ← `(Prop)
+  if body.isOfKind ``ddbSay then
+    return some { form? := some (none, formOf params words), binders, type? := prop, value := .inl (← proposition) }
+  if body.isOfKind ``ddbMean then
+    let some name := applied? params words | throwErrorAt body
+      "'to mean' is for a formula such as 'Even n'. With words, write 'We say that n is even if …'"
+    return some { name? := name, binders, type? := prop, value := .inl (← proposition) }
+  if body.isOfKind ``ddbDefine then
+    if let some name := applied? params words then
+      return some { name? := name, binders, value := .inl ⟨said⟩ }
+    let "the" :: words := words | throwErrorAt body
+      "say what is defined, as in 'the square of n' or 'sq n'"
+    return some { form? := some (some WordClass.operation, formOf params words), binders, value := .inl ⟨said⟩ }
+  if body.isOfKind ``ddbNoun then
+    let d ← liftTermElabM (introduced #[] said)
+    let some x := d.names[0]?.filter fun x : Ident => d.names.size == 1 && x.getId.isAtomic
+      | throwErrorAt said "name one object, as in 'a set A such that A ⊆ B'"
+    let some type := d.type? | throwErrorAt said "say what kind of object this is"
+    let some first := d.conditions[0]? | throwErrorAt said "say which of these objects are meant, with 'such that …'"
+    let value ← d.conditions.toList.tail.foldlM (init := first) fun p q => `($p ∧ $q)
+    return some {
+      form? := some (some WordClass.noun, formOf params words), binders := binders.push (← `(bracketedBinder| ($x : $type)))
+      type? := prop, value := .inl value }
+  if body.isOfKind ``ddbFunction then
+    let d ← liftTermElabM (introduced #[] body[3])
+    let (#[f], some type) := (d.names, d.type?) | throwErrorAt body[3] "expected 'a function f from A to B'"
+    let cases ← said.getSepArgs.mapM (caseOf f.getId params)
+    return some { name? := f.getId, binders, type? := type, value := .inr cases }
+  return none
+
+/-- The definition as someone would write it in Lean, for the Lean view. -/
+private def leanText (name : Name) (d : Defined) : CommandElabM String := do
+  let id := mkIdent name
+  let shown ← runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders d.binders fun xs => do
+    let type? ← d.type?.mapM Term.elabType
+    let value? ← match d.value with
+      | .inl value => some <$> Term.elabTermEnsuringType value type?
+      | .inr _ => pure none
+    Term.synthesizeSyntheticMVarsNoPostponing
+    let type ← match type?, value? with
+      | some type, _ => instantiateMVars type
+      | none, some value => instantiateMVars (← inferType value)
+      | none, none => throwError "a definition needs a type"
+    let type ← PrettyPrinter.delab type
+    let binders ← xs.mapM showBinder
+    match d.value, value? with
+    | .inr cases, _ => `(command| def $id:ident $binders* : $type $cases:matchAlt*)
+    | _, value? => `(command| def $id:ident $binders* : $type := $(← PrettyPrinter.delab (← instantiateMVars value?.get!)))
+  return toString (← liftCoreM (PrettyPrinter.ppCommand shown))
+
+/-- Command elaborator for `distill def <title> ...`, supporting term bodies, `defined as`,
+pattern-matching equations, and inline notation/LaTeX clauses. -/
+@[command_elab distillDefCmd]
+def elabDistillDef : CommandElab := fun stx => do
+  let title := extractTitlePhrase stx[2]
+  let titleName ← declNameOfTitle title (preserveSingleCase := true)
+  let rawBinders : Array Binder := stx[3].getArgs.map (⟨·⟩)
+  let binders := rawBinders ++ (← plainBinders stx[4].getArgs (explicitBinders := true))
+  let notationClauses := stx[5].getArgs ++ stx[7].getArgs ++ stx[9].getArgs
+  let returnType? : Option Term := if stx[6].getNumArgs >= 2 then some ⟨stx[6][1]⟩ else none
+  let body := stx[8]
+  let english? ← readDefinition? body binders
+  let defined ← match english? with
+    | some d => pure d
+    | none =>
+      let value ←
+        if body.isOfKind ``ddbTerm then pure (.inl ⟨body[1]⟩)
+        else if body.isOfKind ``ddbDefinedAs then pure (.inl ⟨body[2]⟩)
+        else if body.isOfKind ``ddbMatch then
+          let cases ← body[0].getArgs.mapM fun row => do
+            let patterns : Array Term := row[1].getSepArgs.map (⟨·⟩)
+            let alt : TSyntax `Lean.Parser.Term.matchAlt ←
+              `(Lean.Parser.Term.matchAltExpr| | $patterns,* => $(⟨row[3]⟩))
+            pure alt
+          pure (.inr cases)
+        else throwErrorAt body "use `:=` or pattern equations `| pat => rhs` in `distill def` body"
+      pure { binders, type? := returnType?, value }
+  let shortName := defined.name?.getD titleName
+  let fullName := (← getCurrNamespace) ++ shortName
+  let id := mkIdent shortName
+  let binders := defined.binders
+  let cmd ← match defined.type?, defined.value with
+    | some type, .inl value => `(command| def $id:ident $binders* : $type := $value)
+    | none, .inl value => `(command| def $id:ident $binders* := $value)
+    | some type, .inr cases => `(command| def $id:ident $binders* : $type $cases:matchAlt*)
+    | none, .inr cases => `(command| def $id:ident $binders* $cases:matchAlt*)
+  elabCommand cmd
+  unless (← getEnv).contains fullName do return
+  if let some (wordClass?, form) := defined.form? then
+    withRef body <| liftTermElabM (registerConceptOf wordClass? form fullName)
+  -- "even" is already its name, so `Even` is not needed as another one.
+  if title != shortName.toString || (findByDecl? (← getEnv) fullName).isNone then
+    liftCoreM (registerName fullName title (some .definition))
+  let notLines ← elabNotationClauses shortName fullName notationClauses
+  if let some fullSpan := mkRpcSpan? (← getFileMap) stx stx then
+    let hasErrors := (← get).messages.hasErrors
+    let text ← if english?.isSome && !hasErrors then leanText shortName defined else
+      let written := (cmd.raw.reprint.getD s!"def {shortName}").trimAscii.toString
+      pure <| "\n".intercalate <| written.splitOn "\n" |>.map fun line =>
+        let trimmed := line.trimAsciiStart.toString
+        String.ofList (List.replicate (line.length - trimmed.length) ' ') ++
+          " ".intercalate (trimmed.splitOn " " |>.filter (!·.isEmpty))
+    let names := if title == shortName.toString && defined.form?.isSome then [] else [s!"distill_name {title}"]
+    let attributes := names ++ conceptAttributes (← getEnv) fullName
+    let leanFull := "\n".intercalate
+      ([s!"@[{", ".intercalate attributes}]", text] ++ notLines.toList)
+    let metaVal := DistillDeclMeta.mk
+      fullName .english fullSpan none (some "definition") (some leanFull)
+    pushInfoLeaf (.ofCustomInfo { stx, value := Dynamic.mk metaVal })
+
+/-- `distill phrase` and the like with a sentence: words for something that Lean can already say. -/
+@[command_elab distillWordsCmd]
+def elabDistillWords : CommandElab := fun stx => do
+  let binders ← plainBinders stx[2].getArgs (explicitBinders := true)
+  let some { form? := some (wordClass?, form), binders, value := .inl value, .. } ← readDefinition? stx[3] binders
+    | throwErrorAt stx[3] "expected a sentence such as 'We say that a and b are coprime if …'"
+  let (value, levelParams) ← runTermElabM fun _ => Term.withoutErrToSorry <|
+    Term.withAutoBoundImplicit <| Term.elabBinders binders fun xs => do
+      let value ← Term.elabTerm value none
+      Term.synthesizeSyntheticMVarsNoPostponing
+      let xs ← Term.addAutoBoundImplicits xs none
+      let value ← Term.levelMVarToParam (← instantiateMVars (← mkLambdaFVars xs (← instantiateMVars value)))
+      return (value, (collectLevelParams {} value).params.toList)
+  withRef stx[3] <| liftTermElabM (registerConcept wordClass? form none value levelParams)
+
+/-- Command elaborator for `distill structure <title> ... where ...`. -/
+@[command_elab distillStructureCmd]
+def elabDistillStructure : CommandElab := fun stx => do
+  let title := extractTitlePhrase stx[2]
+  let shortName ← declNameOfTitle title (preserveSingleCase := true)
+  let fullName := (← getCurrNamespace) ++ shortName
+  let rawBinders : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := stx[3].getArgs.map (⟨·⟩)
+  let stmtBinders ← plainBinders stx[4].getArgs (explicitBinders := false)
+  let allBinders := rawBinders ++ stmtBinders
+  let fieldStrs := stx[7].getArgs.map fun f =>
+    let lhs := (f[0].reprint.getD "").trimAscii.toString
+    let rhs := (f[2].reprint.getD "").trimAscii.toString
+    s!"  {lhs} : {rhs}"
+  let binderParts := allBinders.toList.map fun b => (b.raw.reprint.getD "").trimAscii.toString
+  let binderStr := String.intercalate " " binderParts
+  let hdr :=
+    if binderStr.isEmpty then s!"structure {shortName} where"
+    else s!"structure {shortName} {binderStr} where"
+  let src := hdr ++ "\n" ++ String.intercalate "\n" fieldStrs.toList
+  elabCommandString stx src
+  liftCoreM (registerName fullName title (some .structure_))
+  let notLines ← elabNotationClauses shortName fullName stx[5].getArgs
+  if let some fullSpan := mkRpcSpan? (← getFileMap) stx stx then
+    let leanFull :=
+      String.intercalate "\n" ([s!"@[distill_name {title}]", src] ++ notLines.toList)
+    let metaVal := DistillDeclMeta.mk
+      fullName .english fullSpan none (some "structure") (some leanFull)
+    pushInfoLeaf (.ofCustomInfo { stx, value := Dynamic.mk metaVal })
+
+/-- Command elaborator for `distill inductive <title> ... where ...`. -/
+@[command_elab distillInductiveCmd]
+def elabDistillInductive : CommandElab := fun stx => do
+  let title := extractTitlePhrase stx[2]
+  let shortName ← declNameOfTitle title (preserveSingleCase := true)
+  let fullName := (← getCurrNamespace) ++ shortName
+  let rawBinders : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := stx[3].getArgs.map (⟨·⟩)
+  let stmtBinders ← plainBinders stx[4].getArgs (explicitBinders := false)
+  let allBinders := rawBinders ++ stmtBinders
+  let binderParts := allBinders.toList.map fun b => (b.raw.reprint.getD "").trimAscii.toString
+  let binderStr := String.intercalate " " binderParts
+  let retStr :=
+    if stx[5].getNumArgs >= 2 then s!" : {(stx[5][1].reprint.getD "").trimAscii.toString}"
+    else ""
+  let mut ctorStrs : Array String := #[]
+  let mut ctorNotations : Array (Name × Array Syntax) := #[]
+  for c in stx[7].getArgs do
+    if c.isOfKind ``dcdCtor then
+      let ctorName := c[1].getId
+      let bParts := c[2].getArgs.toList
+        |>.map (fun b => (b.reprint.getD "").trimAscii.toString)
+        |>.filter (!·.isEmpty)
+      let cRet :=
+        if c[3].getNumArgs >= 2 then s!" : {(c[3][1].reprint.getD "").trimAscii.toString}"
+        else ""
+      let bStr := if bParts.isEmpty then "" else " " ++ String.intercalate " " bParts
+      ctorStrs := ctorStrs.push s!"  | {ctorName}{bStr}{cRet}"
+      if !c[4].getArgs.isEmpty then
+        ctorNotations := ctorNotations.push (ctorName, c[4].getArgs)
+    else
+      let s := (c.reprint.getD "").trimAscii.toString
+      if !s.isEmpty then ctorStrs := ctorStrs.push s!"  {s}"
+  let hdr :=
+    if binderStr.isEmpty then s!"inductive {shortName}{retStr} where"
+    else s!"inductive {shortName} {binderStr}{retStr} where"
+  let src := hdr ++ "\n" ++ String.intercalate "\n" ctorStrs.toList
+  elabCommandString stx src
+  liftCoreM (registerName fullName title (some .inductive_))
+  let mut notLines : Array String := #[]
+  for (ctorName, clauses) in ctorNotations do
+    let cn := shortName ++ ctorName
+    let fn := fullName ++ ctorName
+    notLines := notLines ++ (← elabNotationClauses cn fn clauses)
+  if let some fullSpan := mkRpcSpan? (← getFileMap) stx stx then
+    let leanFull :=
+      String.intercalate "\n" ([s!"@[distill_name {title}]", src] ++ notLines.toList)
+    let metaVal := DistillDeclMeta.mk
+      fullName .english fullSpan none (some "inductive") (some leanFull)
+    pushInfoLeaf (.ofCustomInfo { stx, value := Dynamic.mk metaVal })
+
+end Distill.English

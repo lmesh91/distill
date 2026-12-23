@@ -381,14 +381,16 @@ def registerName (decl : Name) (phrase : String) (kind? : Option ConceptKind := 
     return t.isSort && !t.isProp
   if isType then MetaM.run' (registerConceptOf (some .noun) phrase decl)
 
+/-- The concepts that a declaration has words for. -/
+def conceptsFor (env : Environment) (decl : Name) : List Concept :=
+  (getConcepts env).byId.toList.filterMap fun (_, c) => if c.decl? == some decl then some c else none
+
 /-- The attributes that give a declaration its words, for showing it in Lean. -/
 def conceptAttributes (env : Environment) (decl : Name) : List String :=
-  let st := getConcepts env
   let write (form : Array FormPart) := " ".intercalate <| form.toList.map fun
     | .word w => w
     | .slot n => s!"\{{n}}"
-  let ids := st.byId.toList.filterMap fun (_, c) => if c.decl? == some decl then some c else none
-  let written := ids.map fun c => match c.wordClass, c.subjects.toList with
+  let written := (conceptsFor env decl).map fun c => match c.wordClass, c.subjects.toList with
     | .noun, _ => s!"distill_noun \"{write c.singular}\""
     | .operation, _ => s!"distill_operation \"{write c.singular}\""
     | .adjective, [x, y] => s!"distill_phrase \"\{{x}} and \{{y}} are {write c.singular}\""

@@ -36,7 +36,7 @@ def SaidConcept.named (c : SaidConcept) (names : List Phrase) : Phrase :=
   followedBy ((if names.length > 1 then c.plural else c.singular) ++ " " ++ listPhrases names) c.tail
 
 /-- The concept that `e` is about, if there are words for it. -/
-def conceptOf? (e : Expr) (senses : List Sense) : MetaM (Option SaidConcept) := do
+partial def conceptOf? (e : Expr) (senses : List Sense) (accept : Concept → Bool := fun _ => true) : MetaM (Option SaidConcept) := do
   let e := e.consumeMData
   let st := getConcepts (← getEnv)
   let key := headKey e
@@ -47,7 +47,7 @@ def conceptOf? (e : Expr) (senses : List Sense) : MetaM (Option SaidConcept) := 
   let env ← getEnv
   let concepts := concepts.filter (·.isLocal env) ++ concepts.filter (!·.isLocal env)
   for c in concepts do
-    if !senses.contains c.sense then continue
+    if !senses.contains c.sense || !accept c then continue
     let found? ← withoutModifyingState <| withNewMCtxDepth do
       let levels ← c.levelParams.mapM fun _ => mkFreshLevelMVar
       let value := c.value.instantiateLevelParams c.levelParams levels
@@ -66,7 +66,16 @@ def conceptOf? (e : Expr) (senses : List Sense) : MetaM (Option SaidConcept) := 
           | .word w => words := words.push (.inr w)
           | .slot n =>
             let some a ← argument n | return none
-            words := words.push (.inl (← formulaPhrase a))
+            -- "list of natural numbers"
+            let kind? ← if words.back? matches some (.inr "of") then conceptOf? a [.type] (!·.isOpen) else pure none
+            let said ← match kind? with
+              | some kind => pure kind.many
+              | none =>
+                let filler ← formulaPhrase a
+                -- "set of elements of α", as nobody says "set of α".
+                let isKind := words.back? matches some (.inr "of") && !c.words.startsWith "element" && (← whnf (← inferType a)).isSort
+                pure (if isKind then say "elements of {type}" [("type", filler)] else filler)
+            words := words.push (.inl said)
         -- Words next to each other are one link to the definition.
         let mut parts : List Phrase := []
         let mut run : List String := []
@@ -99,8 +108,7 @@ def conceptOf? (e : Expr) (senses : List Sense) : MetaM (Option SaidConcept) := 
 /-- The noun for a type, such as "natural number" or "function from A to B". Not for a noun that leaves
 out a type, such as "set": what it is a set of has to be clear from the context. -/
 def typeNoun? (type : Expr) : MetaM (Option SaidConcept) := do
-  let some said ← conceptOf? type [.type] | return none
-  return if said.concept.isOpen then none else some said
+  conceptOf? type [.type] (!·.isOpen)
 
 /-- "a set", "an integer" -/
 def withArticle (noun : Phrase) : Phrase :=

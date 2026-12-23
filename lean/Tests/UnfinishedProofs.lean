@@ -166,10 +166,10 @@ run_cmd do
 run_cmd do
   let env ← getEnv
   for (lean, phrase) in [
-      ("theorem t (A : Set Nat) (h : 2 ∈ A) : ∃ n, n ∈ A ∧ n = 2 := ⟨2, h, rfl⟩", "Let A : Set Nat."),
-      ("theorem t {β : Type} (A : Set β) (x : β) (h : x ∈ A) : x ∈ A := h", "Let A : Set β."),
+      ("theorem t (A : Set Nat) (h : 2 ∈ A) : ∃ n, n ∈ A ∧ n = 2 := ⟨2, h, rfl⟩", "Let A be a set of natural numbers."),
+      ("theorem t {β : Type} (A : Set β) (x : β) (h : x ∈ A) : x ∈ A := h", "Let A be a set of elements of β."),
       ("theorem t {β : Type} (A : Set β) : A ⊆ A := fun _ h => h", "Let A be a set."),
-      ("theorem t (A B : Set (Set α)) (h : A ⊆ B) : A ⊆ B := h", "Let A and B : Set (Set α).")] do
+      ("theorem t (A B : Set (Set α)) (h : A ⊆ B) : A ⊆ B := h", "Let A and B be sets of ")] do
     let english := ((← run env [lean]).inspection.declarations[0]!.fullEnglish?).getD ""
     expect ((english.splitOn phrase).length > 1) s!"missing '{phrase}' in:\n{english}"
     let again ← run env (english.splitOn "\n")
