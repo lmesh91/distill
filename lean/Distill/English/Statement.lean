@@ -123,22 +123,54 @@ private def propAfter (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinde
 /-- "Let f : ℤ → ℤ be given by f(n) = 2 * n" says what kind of object `f` is, and what its values are. Other lines
 stay as they are. -/
 private def functionLines (line : Syntax) : CommandElabM (Array Syntax) := do
+  if line.isOfKind ``dsLetWithKind then
+    return #[(mkNode ``dsLet #[mkAtom "Let ", phraseWithKind line[1] line[4], mkAtom "."]).raw]
   if !line.isOfKind ``dsFunction then return #[line]
-  let parts := line.getArgs.flatMap fun s => if s.isOfKind groupKind then s.getArgs else #[s]
-  let some i := parts.findIdx? fun s => (s matches .atom ..) && s.getAtomVal.trimAscii.toString == ":"
-    | throwErrorAt line "say what kind of function this is"
-  let (f, type) := (parts[i - 1]!, parts[i + 1]!)
-  let equation : Term := ⟨line[line.getNumArgs - 3]!⟩
-  let `($left = $_) := equation | throwErrorAt equation "say what the values of the function are with an equation"
-  let mut arguments : Array Ident := #[]
-  for x in left.raw.topDown do
-    if x.isIdent && x.getId != f.getId then arguments := arguments.push ⟨x⟩
-  if arguments.isEmpty then throwErrorAt left "say what the function is for any argument"
+  let f ← readFunctionPhrase line[0]
   let object := mkNode ``dnpDescribed
-    #[mkNullNode, mkNullNode, mkNullNode #[f], mkNullNode #[parts[i]!, type], mkNullNode, mkNullNode]
-  let values ← arguments.foldrM (init := equation) fun x body => `(∀ $x:ident, $body)
+    #[mkNullNode, mkNullNode, mkNullNode #[f.name], mkNullNode #[mkAtom ":", f.type], mkNullNode, mkNullNode]
+  let values ← f.arguments.foldrM (init := f.equation) fun x body => `(∀ $x:ident, $body)
   return #[(mkNode ``dsLet #[mkAtom "Let ", object, mkAtom "."]).raw,
     (mkNode ``dsSuppose #[mkAtom "Suppose ", mkNullNode, values, mkAtom "."]).raw]
+
+/-- "Let a and b be odd integers. Then their sum is even": put the two objects of a line before in place of
+"their". -/
+private def withTheirObjects (lines : Array Syntax) : CommandElabM (Array Syntax) := do
+  let mut pair? : Option (Syntax × Syntax) := none
+  let mut out := #[]
+  for line in lines do
+    let isTheirs (s : Syntax) := s.isIdent && (s.getId == theirFirst || s.getId == theirSecond)
+    let mut line := line
+    if let some it := line.find? isTheirs then
+      let some (a, b) := pair? | throwErrorAt it "it is not clear which two objects this is about. Say their names"
+      line ← line.replaceM fun s => return if isTheirs s then some (if s.getId == theirFirst then a else b) else none
+    let names := if line.isOfKind ``dsLetBe then (extractVarList line[1]).map (·.raw)
+      else if line.isOfKind ``dsLet then (namesOf (mainPhrase line[1])).map fun x => (mkIdent x).raw else #[]
+    if let #[a, b] := names then pair? := some (a, b)
+    else if !names.isEmpty then pair? := none
+    out := out.push line
+  return out
+
+/-- "f and g are injective" is as many assumptions as objects, as in "f is injective and g is injective".
+"A and B are disjoint" is one. -/
+private def oneForEach (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder)) (fact : Syntax) :
+    CommandElabM (Array Syntax) := do
+  let said := mainReading fact
+  unless said.isOfKind ``dpSays do return #[fact]
+  let objects := listItems said[0]
+  if objects.size < 2 then return #[fact]
+  let each := objects.map fun x => said.setArg 0 (mkNullNode #[x])
+  runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders binders fun _ =>
+    Term.withoutModifyingElabMetaStateWithInfo do
+      let read (stx : Syntax) : TermElabM Expr := do
+        let e ← Term.withoutErrToSorry <| Term.elabType (← distillPropToTerm stx)
+        Term.synthesizeSyntheticMVarsNoPostponing
+        instantiateMVars e
+      try
+        let all ← read fact
+        let parts ← each.mapM read
+        return if ← isDefEq all (mkAndN parts.toList) then each else #[fact]
+      catch _ => return #[fact]
 
 /-- Turn the lines of a statement ("Let …", "Suppose that …", "Then …") into binders and a
 conclusion, if there is one. -/
@@ -146,7 +178,7 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
     CommandElabM (Array (TSyntax `Lean.Parser.Term.bracketedBinder) × Option (TSyntax `term)) := do
   let mut introductions : Array (Syntax × Option Described) := #[]
   let mut earlier : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := #[]
-  let lines ← lines.flatMapM functionLines
+  let lines ← withTheirObjects (← lines.flatMapM functionLines)
   -- "Suppose P and Q" is two lines, if one of them says what kind some objects are.
   let lines := lines.flatMap fun line =>
     if !line.isOfKind ``dsSuppose then #[line] else
@@ -218,7 +250,7 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
       -- The types decide between readings, so the names must be known. This is rarely needed.
       let facts ← if !listed.any hasReadings then pure listed else
         runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders known fun _ => chooseFacts listed
-      for item in facts do
+      for item in ← facts.flatMapM (oneForEach known) do
         let itemTerm ← propAfter known item
         let hNm := freshHypName (deriveHypBaseFromSyntax itemTerm.raw) usedNames
         usedNames := usedNames.push hNm
@@ -334,6 +366,61 @@ private def elabEnglishProofDecl (declTag : Name) (cmd body : Syntax) : CommandE
   withScope (fun sc => { sc with opts := warn.sorry.set sc.opts hasLeanSorry }) do
     elabExpandedIncremental declTag cmd
 
+/-- The names of objects in `type` that are natural numbers only because Lean had to take something: nothing in
+`type` is about natural numbers. -/
+private def unsaidNumbers (env : Environment) (type : Expr) : Array Name := Id.run do
+  let isAboutNat (c : Name) : Bool := c != ``Nat && !Meta.isInstanceCore env c &&
+    (env.find? c).any fun info => (info.type.find? (·.isConstOf ``Nat)).isSome &&
+      -- The numeral 5 is written with a natural number, whatever it stands for.
+      c != ``OfNat.ofNat && c != ``instOfNat
+  if type.getUsedConstants.any isAboutNat then return #[]
+  let mut found := #[]
+  let mut todo := #[type]
+  while !todo.isEmpty do
+    let e := todo.back!
+    todo := todo.pop
+    match e with
+    | .forallE x t b _ | .lam x t b _ =>
+      if t.isConstOf ``Nat && !x.hasMacroScopes && !found.contains x then found := found.push x
+      todo := (todo.push b).push t
+    | .app f a => todo := (todo.push a).push f
+    | .mdata _ e | .proj _ _ e => todo := todo.push e
+    | _ => pure ()
+  return found
+
+/-- The tag of the warning that a statement does not say which numbers it is about. -/
+def unsaidNumbersTag : Name := `distill.unsaidNumbers
+
+/-- What a theorem is about before it claims anything. -/
+private def leadingNames : Expr → Array Name
+  | .forallE x _ b _ => #[x] ++ leadingNames b
+  | _ => #[]
+
+/-- "If a + b > 10, then a > 5 or b > 5" does not say which numbers it is about. Lean takes natural numbers, and
+the author has to know that, because it can be another theorem than the one that was meant. -/
+private def askForNumbers (statement : Syntax) (type : Expr) : TermElabM Unit := do
+  let words := (statement.reprint.getD "")
+  if ["ℕ", "Nat", "natural"].any fun w => (words.splitOn w).length > 1 then return
+  let names := unsaidNumbers (← getEnv) type
+  if names.isEmpty then return
+  let some first := statement.getArgs[0]? | return
+  let listed := match names.toList.map toString with
+    | [x] => s!"{x} is"
+    | xs => s!"{", ".intercalate xs.dropLast} and {xs.getLast!} are"
+  let subject := (listed.dropSuffix (if names.size == 1 then " is" else " are")).toString
+  -- "There is an n such that n > 3" says itself where its object comes from.
+  let isGiven := names.all (leadingNames type).contains &&
+    ["every", "all ", "any ", "each", "there "].all fun w => (words.toLower.splitOn w).length == 1
+  let advice := if isGiven then s!"Let {subject} be {if names.size == 1 then "an integer" else "integers"}."
+    else if (words.toLower.splitOn "there ").length > 1 then s!"there is an integer {names[0]!}" else s!"for every integer {names[0]!}"
+  logWarningAt first <| .tagged unsaidNumbersTag m!"Nothing says what kind of number {listed}, so Lean takes \
+    natural numbers. Say it, as in \"{advice}\""
+  unless isGiven do return
+  let line := (first.reprint.getD "").trimAscii.toString
+  for (one, many) in [("a natural number", "natural numbers"), ("an integer", "integers"), ("a rational number", "rational numbers")] do
+    let say := s!"Let {subject} be {if names.size == 1 then one else many}."
+    offerReading first s!"{say}\n  {line}" say
+
 /-- Shared elaborator for `distill theorem` and `distill lemma`. Emits `DistillDeclMeta`
 custom info, elaborates the lowered Lean theorem incrementally, and registers the title phrase. -/
 private def elabDistillTheoremLike
@@ -356,6 +443,7 @@ private def elabDistillTheoremLike
     let byTerm := mkByTerm stx[4] stx[5]
     `(command| theorem $declId:ident $binders* : $concl := $byTerm)
   elabEnglishProofDecl declTag cmd stx[5]
+  if let some info := (← getEnv).find? fullName then liftTermElabM <| askForNumbers stx[3] info.type
   liftCoreM (registerName fullName title (some kind))
 
 /-- Command elaborator for `distill theorem <title> ... proof ...`. -/

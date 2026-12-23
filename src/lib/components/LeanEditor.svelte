@@ -9,16 +9,11 @@
 		StateField,
 		Text
 	} from '@codemirror/state';
-	import {
-		Decoration,
-		EditorView,
-		drawSelection,
-		keymap,
-		lineNumbers,
-		type ViewUpdate
-	} from '@codemirror/view';
+	import { Decoration, EditorView, drawSelection, keymap, lineNumbers } from '@codemirror/view';
+	import { changeTo, viewChangeOf } from '$lib/editor/viewText';
 	import type { ViewChange } from '$lib/document/hybridDocument';
 	import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+	import { leanIndent } from '$lib/editor/leanIndent';
 	import { indentUnit } from '@codemirror/language';
 	import {
 		connectLean,
@@ -32,7 +27,8 @@
 		type ConvertStepResult,
 		type LeanViewStatus,
 		type LineTranslation,
-		type RpcSpan
+		type RpcSpan,
+		type SemanticToken
 	} from '$lib/lean/client';
 	import { leanDiagnostics, setDiagnostics } from '$lib/lean/diagnostics';
 	import { lean } from '$lib/lean/language';
@@ -62,6 +58,7 @@
 		leanViewStatus,
 		leanViewDiagnostics,
 		mappedDiagnostics,
+		shownTokens,
 		initialLspSource,
 		highlightedSpans = [],
 		lockedLines = [],
@@ -87,53 +84,16 @@
 		onhoverline?: (line: number | null) => void;
 		onundo?: () => void;
 		onredo?: () => void;
-		onleanviewstatus?: (status: LeanViewStatus) => void;
-		onleanviewdiagnostics?: (diagnostics: Diagnostic[]) => void;
+		onleanviewstatus?: (status: LeanViewStatus, source?: string) => void;
+		onleanviewdiagnostics?: (diagnostics: Diagnostic[], source?: string) => void;
 		leanViewStatus?: LeanViewStatus;
 		leanViewDiagnostics?: Diagnostic[];
 		mappedDiagnostics?: Diagnostic[];
+		/** What to color, by the lines of `value`, where these are not the lines that Lean has. */
+		shownTokens?: SemanticToken[];
 		/** Optional initial document sent to Lean LSP (defaults to `value`). */
 		initialLspSource?: string;
 	} = $props();
-
-	function extractViewChange(update: ViewUpdate): ViewChange {
-		const oldDoc = update.startState.doc;
-		const newDoc = update.state.doc;
-		let minFromLine = oldDoc.lines;
-		let maxToLine = -1;
-		let minNewFromLine = newDoc.lines;
-		let maxNewToLine = -1;
-		update.changes.iterChanges((fromA, toA, fromB, toB) => {
-			const aStart = oldDoc.lineAt(fromA).number - 1;
-			const aEnd = oldDoc.lineAt(toA).number;
-			const bStart = newDoc.lineAt(fromB).number - 1;
-			const bEnd = newDoc.lineAt(toB).number;
-			if (aStart < minFromLine) minFromLine = aStart;
-			if (aEnd > maxToLine) maxToLine = aEnd;
-			if (bStart < minNewFromLine) minNewFromLine = bStart;
-			if (bEnd > maxNewToLine) maxNewToLine = bEnd;
-		});
-		const fullText = newDoc.toString();
-		if (maxToLine < 0)
-			return {
-				fromLine: 0,
-				toLineExclusive: 0,
-				replacementLines: [],
-				fullText,
-				oldLineCount: oldDoc.lines
-			};
-		const replacementLines: string[] = [];
-		for (let ln = minNewFromLine + 1; ln <= maxNewToLine; ln++) {
-			replacementLines.push(newDoc.line(ln).text);
-		}
-		return {
-			fromLine: minFromLine,
-			toLineExclusive: maxToLine,
-			replacementLines,
-			fullText,
-			oldLineCount: oldDoc.lines
-		};
-	}
 
 	const id = $props.id();
 	let container: HTMLDivElement;
@@ -254,14 +214,14 @@
 					oninspection &&
 					((inspection, version) => {
 						oninspection?.(inspection, version);
-						if (editor) {
+						if (editor && shownTokens === undefined) {
 							editor.dispatch({
 								effects: setSemanticTokens.of(inspection?.semanticTokens ?? [])
 							});
 						}
 					}),
-				onleanviewstatus: (status) => onleanviewstatus?.(status),
-				onleanviewdiagnostics: (diags) => onleanviewdiagnostics?.(diags)
+				onleanviewstatus: (status, source) => onleanviewstatus?.(status, source),
+				onleanviewdiagnostics: (diags, source) => onleanviewdiagnostics?.(diags, source)
 			}
 		);
 		runtime = client;
@@ -328,6 +288,7 @@
 				drawSelection(),
 				EditorState.tabSize.of(2),
 				indentUnit.of('  '),
+				leanIndent,
 				keymap.of([...defaultKeymap, ...(onundo ? [] : historyKeymap), indentWithTab]),
 				EditorView.contentAttributes.of({
 					'aria-labelledby': `${id}-title`,
@@ -339,7 +300,7 @@
 				}),
 				EditorView.updateListener.of((update) => {
 					if (update.docChanged && !suppressLspEmit) {
-						const change = extractViewChange(update);
+						const change = viewChangeOf(update);
 						const nextText = change.fullText;
 						if (onuseredit) {
 							onuseredit(nextText, change);
@@ -348,7 +309,9 @@
 							client.update(nextText);
 						}
 					}
-					if (update.selectionSet || update.docChanged) {
+					// Text that comes from the document does not move the author, who can be in the other view.
+					const isOwn = !suppressLspEmit || update.view.hasFocus;
+					if (isOwn && (update.selectionSet || update.docChanged)) {
 						emitCursor(update.state);
 					}
 				}),
@@ -479,13 +442,7 @@
 		suppressLspEmit = true;
 		try {
 			value = nextText;
-			const prevHead = editor.state.selection.main.head;
-			const clamped = Math.min(prevHead, nextText.length);
-			editor.dispatch({
-				changes: { from: 0, to: cur.length, insert: nextText },
-				selection: { anchor: clamped },
-				filter: false
-			});
+			editor.dispatch({ changes: changeTo(cur, nextText), filter: false });
 		} finally {
 			suppressLspEmit = false;
 		}
@@ -510,12 +467,8 @@
 		if (editor && nextValue !== editor.state.doc.toString()) {
 			suppressLspEmit = true;
 			try {
-				const prevSel = editor.state.selection.main;
-				const clampedAnchor = Math.min(prevSel.anchor, nextValue.length);
-				const clampedHead = Math.min(prevSel.head, nextValue.length);
 				editor.dispatch({
-					changes: { from: 0, to: editor.state.doc.length, insert: nextValue },
-					selection: { anchor: clampedAnchor, head: clampedHead },
+					changes: changeTo(editor.state.doc.toString(), nextValue),
 					effects: setLocked.of(lineStarts(Text.of(nextValue.split('\n')), nextLocked)),
 					filter: false
 				});
@@ -533,6 +486,11 @@
 		} else if (mappedDiagnostics !== undefined) {
 			editor.dispatch({ effects: setDiagnostics.of(mappedDiagnostics) });
 		}
+	});
+
+	$effect(() => {
+		const tokens = shownTokens;
+		if (editor && tokens) editor.dispatch({ effects: setSemanticTokens.of(tokens) });
 	});
 
 	// sync bidirectional highlighted spans from ProofView into CodeMirror

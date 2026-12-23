@@ -204,6 +204,33 @@ def VerificationSummary.fromCheck
     proofVerified := proofOk && !hasSorry && !hasGaps && !hasDisallowedAxiom,
     hasSorry, hasGaps, hasDisallowedAxiom, disallowedAxioms, skippedPasses }
 
+/-- Something in a document that Lean was asked to accept, and that does not count as checked. -/
+structure Unchecked where
+  /-- "theorem missing", or "an example" -/
+  what : String
+  /-- The 0-based line of the command that it is in. -/
+  line : Nat
+  status : VerificationStatus
+  reason : String
+  deriving Inhabited, Repr, BEq, FromJson, ToJson
+
+/-- What a document asks Lean to accept, whether or not Distill shows it. It is counted from what Lean added to
+the environment and from the bodies of examples, and never from what is displayed. See
+`Distill.Translation.Accounting`. -/
+structure Accounting where
+  /-- Everything that the document claims or defines was looked for. -/
+  isComplete : Bool := false
+  /-- How much there is. -/
+  obligations : Nat := 0
+  unchecked : Array Unchecked := #[]
+  /-- Everything was found, and all of it is checked. -/
+  isVerified : Bool := false
+  deriving Inhabited, Repr, BEq, FromJson, ToJson
+
+/-- The only way that an account is made. Without all obligations, nothing is verified. -/
+def Accounting.of (isComplete : Bool) (obligations : Nat) (unchecked : Array Unchecked) : Accounting :=
+  { isComplete, obligations, unchecked, isVerified := isComplete && obligations > 0 && unchecked.isEmpty }
+
 /-! ## Structural Document IDs & Anchor Hashes -/
 
 /-- Build a canonical structural document ID from declaration name and path indices. -/
@@ -649,6 +676,8 @@ structure DocumentInspection where
   wordSpans : Array WordSpan := #[]
   /-- Hover explanations shared by `wordSpans` and the `symbols` of every math span. -/
   symbolAtoms : Array AtomInfo := #[]
+  /-- Without it, nothing is known about what is not in `declarations`, so nothing is verified. -/
+  accounting : Accounting := {}
   deriving Inhabited, Repr, FromJson, ToJson
 
 end Distill.Core

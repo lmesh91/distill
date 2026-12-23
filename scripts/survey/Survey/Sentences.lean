@@ -19,6 +19,8 @@ inductive Outcome where
   | unread
   /-- The sentence is read, but Lean could not carry it out. -/
   | failed (why : String)
+  /-- It says less than the author meant, and Distill says so and asks. -/
+  | asked
   /-- Distill took it to mean something else. -/
   | misread (how : String)
   deriving Inhabited
@@ -49,6 +51,8 @@ structure ProofResult where
   statement : Outcome
   /-- `understood` if Lean accepts the whole proof. -/
   proof : Outcome
+  /-- The author's statement and proof together, as one theorem. -/
+  document : Outcome
   sentences : Nat
   /-- The sentences that Distill has no form for. -/
   unread : Array String
@@ -297,7 +301,7 @@ private def sameTheorem (a b : Expr) : MetaM Bool := do
     let isOneToOne := found.all (·.isFVar) && (found.toList.eraseDups).length == found.size
     return left.isEmpty && isOneToOne
 
-private def checkProof (b : Block) (statement proof : String) (theorem_ : String) :
+private def checkProof (b : Block) (statement proof : String) (theorem_ : String) (means? : Option String) :
     CommandElabM ProofResult := do
   let saved ← get
   let main := `survey_theorem
@@ -306,16 +310,36 @@ private def checkProof (b : Block) (statement proof : String) (theorem_ : String
     | .ok stx => match ← declare stx main with
       | .ok type => pure type
       | .error e => throwError "{theorem_}: {e}"
-  let stated ← match ← parseCommand s!"distill theorem survey statement\n{statement}\nproof\n  Proof omitted." with
-    | .error _ => pure .unread
-    | .ok stx => match ← declare stx `survey_statement with
-      | .error e => pure (.failed e)
-      | .ok type => liftTermElabM do
-        let fresh (n : Name) (e : Expr) := do
-          let ps := ((← getEnv).find? n).elim [] (·.levelParams)
-          return e.instantiateLevelParams ps (← mkFreshLevelMVars ps.length)
-        if ← sameTheorem (← fresh main expected) (← fresh `survey_statement type) then return .understood
-        return .misread s!"{← ppExpr type}"
+  let meant ← match means? with
+    | none => pure expected
+    | some said => match ← parseCommand s!"theorem survey_meaning {said} := by\n  sorry" with
+      | .error e => throwError "{said}: {e}"
+      | .ok stx => match ← declare stx `survey_meaning with
+        | .ok type => pure type
+        | .error e => throwError "{said}: {e}"
+  let meantName := if means?.isSome then `survey_meaning else main
+  -- What the author's words state, with `proof` under them.
+  let stateWith (name : Name) (proof : String) : CommandElabM Outcome := do
+    let title := name.toString.replace "_" " "
+    let .ok stx ← parseCommand s!"distill theorem {title}\n{statement}\nproof\n{proof}" | return .unread
+    let type ← match ← declare stx name with
+      | .error e => return .failed e
+      | .ok type => pure type
+    let asks := (← get).messages.toList.any (·.data.hasTag (· == English.unsaidNumbersTag))
+    liftTermElabM do
+      let fresh (n : Name) (e : Expr) := do
+        let ps := ((← getEnv).find? n).elim [] (·.levelParams)
+        return e.instantiateLevelParams ps (← mkFreshLevelMVars ps.length)
+      if ← sameTheorem (← fresh meantName meant) (← fresh name type) then return .understood
+      if asks then return .asked
+      return .misread s!"{← ppExpr type}"
+  let stated ← stateWith `survey_statement "  Proof omitted."
+  -- The document as its author has it: the proof is about what the words above it say.
+  let document ← do
+    let outcome ← stateWith `survey_document proof
+    if !outcome.isUnderstood then pure outcome
+    else if (← liftCoreM (collectAxioms `survey_document)).all isAllowedAxiom then pure .understood
+    else pure (.failed "a step is not proved")
   set saved
   let stx ← match ← parseCommand s!"theorem {main} {theorem_} := by\n{proof}" with
     | .error e => throwError "{theorem_}: {e}"
@@ -333,7 +357,7 @@ private def checkProof (b : Block) (statement proof : String) (theorem_ : String
         else pure (.failed "a step is not proved")
   set saved
   return { topic := b.topic, needs := b.needs, line := b.line, theorem_
-           statement := stated, proof := outcome, sentences := countSentences stx, unread }
+           statement := stated, proof := outcome, document, sentences := countSentences stx, unread }
 
 /-- Check one block. -/
 def checkBlock (b : Block) : CommandElabM (Array SentenceResult × Array ProofResult) := do
@@ -344,8 +368,8 @@ def checkBlock (b : Block) : CommandElabM (Array SentenceResult × Array ProofRe
     return (← sentences.mapM fun s => return result s (← checkClaim b.objects meaning s), #[])
   | .step before outcomes sentences =>
     return (← sentences.mapM fun s => return result s (← checkStep b.objects before outcomes s), #[])
-  | .proof theorem_ statement proof =>
-    return (#[], #[← checkProof b statement ("\n".intercalate proof.toList) theorem_])
+  | .proof theorem_ statement proof means? =>
+    return (#[], #[← checkProof b statement ("\n".intercalate proof.toList) theorem_ means?])
 
 /-- The state after Lean has read the definitions that the corpus talks about. -/
 def prepare (env : Environment) (preliminaries : System.FilePath) : IO Command.State := do

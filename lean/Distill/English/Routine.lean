@@ -1,6 +1,8 @@
 import Distill.Core.Connectives
 import Distill.Core.Phrase
 import Distill.English.Methods
+import Distill.English.Script
+import Distill.English.Polynomial
 
 /-!
 # Routine steps
@@ -81,10 +83,32 @@ private def run? (g : MVarId) (lean : String) (heartbeats : Nat := 4000) : Tacti
   return left?
 
 private def closes (g : MVarId) (lean : String) : TacticM Bool := do
-  let saved ← saveState
-  let done := (← run? g lean) == some []
-  if !done then restoreState saved
-  return done
+  let close (g : MVarId) : TacticM Bool := do
+    let saved ← saveState
+    let done := (← run? g lean) == some []
+    if !done then restoreState saved
+    return done
+  if ["omega", "grind", "grobner"].contains lean then closesDirectly g close else close g
+
+/-- Close `g` with one of the tactics. Returns it, with the facts that it used. -/
+private def closeWith? (g : MVarId) (tactics : List String) : TacticM (Option Line) := g.withContext do
+  for lean in tactics do
+    if ← closes g lean then
+      let proof := (← instantiateMVars (.mvar g)).consumeMData
+      let isShadowed (d : LocalDecl) : MetaM Bool := return d.userName.hasMacroScopes ||
+        ((← getLCtx).findFromUserName? d.userName).any (·.fvarId != d.fvarId)
+      if let .fvar x := proof then
+        let d ← x.getDecl
+        if !(← isShadowed d) then return some <| .give (.term (toString d.userName) #[d.userName])
+      let mut uses := #[]
+      for x in (collectFVars {} proof).fvarIds do
+        if let some d := (← getLCtx).find? x then
+          if !d.isImplementationDetail then uses := uses.push d.userName
+      if lean.startsWith "apply " || lean.startsWith "(refine " then
+        if ← isSimpleProofExpr proof then
+          return some <| .give (.term (← formatCleanProofTerm proof) uses)
+      return some (.tactic lean uses)
+  return none
 
 /-- `e`, where `a ∣ b` says that `b = a * k` for some `k`, and `y ∈ {f x | x ∈ A}` that there is such an `x`. -/
 private def asExistence (e : Expr) : MetaM Expr := do
@@ -100,28 +124,54 @@ private def composite? (g : MVarId) (done : Array Name := #[]) : MetaM (Option L
     let type ← asExistence d.type
     return type.isAppOfArity ``Exists 2 || type.isAppOfArity ``And 2
 
-/-- Take apart what the facts say, as far as it goes without cases. Returns the script. -/
-private partial def takeApart (g : MVarId) (fuel : Nat := 12) (done : Array Name := #[]) :
-    TacticM (MVarId × Array String) := do
+/-- A name that is not used, also not by a fact that was taken apart before. -/
+private def freshName (base : String) (taken : Array Name) : MetaM Name := do
+  let lctx ← getLCtx
+  let free (n : Name) := !lctx.usesUserName n && !taken.contains n
+  return ((List.range 60).map fun i => Name.mkSimple (if i == 0 then base else s!"{base}{i}")).find? free
+    |>.getD (.mkSimple base)
+
+/-- Take apart what the facts say, as far as it goes without cases. `taken` are names that are not to be used
+again: a script is easier to read, and to shorten, if a name always means the same. -/
+private partial def takeApart (g : MVarId) (taken : Array Name) (fuel : Nat := 12) (done : Array Name := #[]) :
+    TacticM (MVarId × Script) := do
   let some d ← composite? g done | return (g, #[])
   if fuel == 0 then return (g, #[])
-  let fresh (base : String) : MetaM String := g.withContext do
-    let lctx ← getLCtx
-    return (((List.range 40).map fun i => if i == 0 then base else s!"{base}{i}").find? fun n =>
-      !lctx.usesUserName (.mkSimple n)).getD base
   let type ← g.withContext (asExistence d.type)
-  let pattern ← if type.isAppOfArity ``Exists 2 then do
+  let taken := taken.push d.userName
+  let (a, b) ← g.withContext do
+    if type.isAppOfArity ``Exists 2 then
       let x := match type.appArg! with
         | .lam x .. => cleanBinderName x false
         | _ => "x"
-      pure s!"⟨{← fresh x}, {← fresh "h"}⟩"
-    else pure s!"⟨{← fresh "h"}, {← fresh "k"}⟩"
+      return (← freshName x taken, ← freshName "h" taken)
+    let a ← freshName "h" taken
+    return (a, ← freshName "h" (taken.push a))
   -- `a ∣ b` can be needed as it is, too.
   let isKept := (← instantiateMVars d.type).consumeMData.isAppOf ``Dvd.dvd
-  let lean := s!"{if isKept then "have" else "obtain"} {pattern} := {d.userName}"
-  let some [g'] ← run? g lean | return (g, #[])
-  let (g', more) ← takeApart g' (fuel - 1) (if isKept then done.push d.userName else done)
-  return (g', #[lean] ++ more)
+  let line := Line.obtain (.parts #[.name a, .name b]) d.userName isKept
+  let some [g'] ← run? g (Script.write #[line]) | return (g, #[])
+  let (g', more) ← takeApart g' (taken ++ #[a, b]) (fuel - 1) (if isKept then done.push d.userName else done)
+  return (g', #[line] ++ more)
+
+/-- The facts that are known, by name. -/
+private def factsOf : MetaM (Array (Name × Expr)) := do
+  (← getLCtx).decls.toArray.filterMap id |>.filterMapM fun d => do
+    if d.isImplementationDetail || !(← isProp d.type) then return none
+    return some (d.userName, ← instantiateMVars d.type)
+
+/-- Run a tactic that changes facts, and say which ones and whether it changed the goal. `none` if it changes
+nothing, and `some none` if that closes the goal. -/
+private def rewriteAll? (g : MVarId) (lean : String) : TacticM (Option (Option (MVarId × Line))) := do
+  let before ← g.withContext factsOf
+  match ← run? g s!"{lean} at *" with
+  | some [g'] =>
+    let after ← g'.withContext factsOf
+    let changed := after.filterMap fun (n, type) => if before.contains (n, type) then none else some n
+    let goal := (← instantiateMVars (← g.getType)) != (← instantiateMVars (← g'.getType))
+    return some (some (g', .rewrite lean changed goal))
+  | some [] => return some none
+  | _ => return none
 
 /-- The terms of type `type` in `e` that could be the object that is asked for. -/
 private partial def termsOf (type : Expr) (e : Expr) : MetaM (Array Expr) := do
@@ -143,6 +193,22 @@ private partial def termsOf (type : Expr) (e : Expr) : MetaM (Array Expr) := do
     | _ => pure ()
   return found
 
+/-- `1` for `2 * 0 + 1`, and `a` for `a + 0`. -/
+private partial def withoutZeros (e : Expr) : MetaM Expr := do
+  let (f, #[_, _, _, _, a, b]) := e.getAppFnArgs | return e
+  let (a, b) := (← withoutZeros a, ← withoutZeros b)
+  let e := mkAppN e.getAppFn (e.getAppArgs.set! 4 a |>.set! 5 b)
+  match f, a.nat?, b.nat? with
+  | ``HMul.hMul, some 0, _ => return a
+  | ``HMul.hMul, _, some 0 => return b
+  | ``HMul.hMul, some 1, _ => return b
+  | ``HMul.hMul, _, some 1 => return a
+  | ``HAdd.hAdd, some 0, _ => return b
+  | ``HAdd.hAdd, _, some 0 | ``HSub.hSub, _, some 0 => return a
+  | ``HAdd.hAdd, some m, some n => mkNumeral (← inferType e) (m + n)
+  | ``HMul.hMul, some m, some n => mkNumeral (← inferType e) (m * n)
+  | _, _, _ => return e
+
 /-- `(l - r) / c` for `l = c * k + r`, which is what `k` has to be if there is one. -/
 private def solved? (x : Expr) (equation : Expr) : MetaM (Option Expr) := do
   let some (type, l, r) := equation.eq? | return none
@@ -151,12 +217,29 @@ private def solved? (x : Expr) (equation : Expr) : MetaM (Option Expr) := do
   if l.containsFVar x.fvarId! then return none
   let zero ← mkNumeral type 0
   let some product := r.find? fun s => s.isAppOfArity ``HMul.hMul 6 && (s.appArg! == x || s.appFn!.appArg! == x)
-    | return none
+    | do
+      -- `l = k + 2`
+      let isSum := r.isAppOfArity ``HAdd.hAdd 6 && (r.appArg! == x) != (r.appFn!.appArg! == x)
+      let other := if r.appArg! == x then r.appFn!.appArg! else r.appArg!
+      if isSum && !other.containsFVar x.fvarId! then return some (← mkAppM ``HSub.hSub #[l, other])
+      return none
   let c := if product.appArg! == x then product.appFn!.appArg! else product.appArg!
   if c.containsFVar x.fvarId! || c.nat?.isNone then return none
-  let rest := r.replaceFVar x zero
-  let top ← if ← withReducible (isDefEq rest zero) then pure l else mkAppM ``HSub.hSub #[l, rest]
+  let rest ← withoutZeros (r.replaceFVar x zero)
+  let top ← if rest.nat? == some 0 then pure l else mkAppM ``HSub.hSub #[l, rest]
   return some (← mkAppM ``HDiv.hDiv #[top, c])
+
+/-- What `x` has to be in `l = c * x + r`, as a sum of products: `2 * k * k + 2 * k` for `a * a = 2 * x + 1`, where
+`a = 2 * k + 1`. -/
+private def solvedByAlgebra? (x : Expr) (equation : Expr) : MetaM (Option Expr) := do
+  let some (type, l, r) := equation.eq? | return none
+  unless type.isConstOf ``Int || type.isConstOf ``Nat do return none
+  if l.containsFVar x.fvarId! then return none
+  let some product := r.find? fun s => s.isAppOfArity ``HMul.hMul 6 && (s.appArg! == x || s.appFn!.appArg! == x)
+    | return none
+  let c := if product.appArg! == x then product.appFn!.appArg! else product.appArg!
+  if c.containsFVar x.fvarId! then return none
+  polynomialQuotient? type l (r.replaceFVar x (← mkNumeral type 0)) c
 
 /-- The products of two objects that facts name: `c = m * n * a` from `b = m * a` and `c = n * b`. -/
 private def productsOf (type : Expr) (vars : Array Expr) : MetaM (Array Expr) := do
@@ -193,6 +276,10 @@ private def candidates (type : Expr) (body : Expr → MetaM Expr) : MetaM (Array
     let first := (ConnTree.ofVisible ``And (← body x)).leaves[0]!
     let some v ← solved? x first | return none
     return if v.containsFVar x.fvarId! then none else some v
+  let algebra? ← withLocalDeclD `x type fun x => do
+    let first := (ConnTree.ofVisible ``And (← body x)).leaves[0]!
+    let some v ← solvedByAlgebra? x first | return none
+    return if v.containsFVar x.fvarId! then none else some v
   let mut others := #[]
   for d in facts.reverse do
     if ← isProp d.type then others := others ++ (← termsOf type (← instantiateMVars d.type))
@@ -202,7 +289,7 @@ private def candidates (type : Expr) (body : Expr → MetaM Expr) : MetaM (Array
   -- `n ∣ 0`, because `0 = n * 0`, and `n ∣ n`
   if type.isConstOf ``Int || type.isConstOf ``Nat then
     others := others ++ #[← mkNumeral type 0, ← mkNumeral type 1]
-  let all := found ++ equation?.toArray ++ others
+  let all := found ++ equation?.toArray ++ algebra?.toArray ++ others
   return (all.filter (!·.hasExprMVar)).foldl (init := #[]) fun out e => if out.contains e then out else out.push e
 
 /-- A general fact, such as `∀ x y, R x y → R y x`, for the facts that are known. -/
@@ -212,7 +299,7 @@ private def generalFacts (goal : Expr) : MetaM (List String) := do
     if !d.isImplementationDetail && (← isProp d.type) then
       let type := (← instantiateMVars d.type).consumeMData
       if type.isForall && type.getForallBody.getAppFn == goal.getAppFn then
-        general := s!"apply {d.userName} <;> first | assumption | (and_intros <;> assumption)" :: general
+        general := s!"apply {d.userName} <;> first | assumption | omega | (and_intros <;> assumption)" :: general
   return general
 
 /-- The tactics that can close what is left of a routine step. -/
@@ -231,9 +318,39 @@ private def closers (goal : Expr) : MetaM (List String) := do
       let some P ← negated? (← instantiateMVars d.type) | continue
       if (← instantiateMVars d.type).isForall then continue
       for lean in ← generalFacts P do refuting := s!"(refine {d.userName} ?_; {lean})" :: refuting
-  return ["assumption", "rfl", "omega"] ++ (if goal.isConstOf ``False then ["contradiction"] else []) ++ refuting ++ (if isEquation then ["grobner"] else []) ++ general ++
+  return ["assumption", "rfl", "omega"] ++ (← substitutions goal) ++ (← sameUpToArithmetic goal) ++ (if goal.isConstOf ``False then ["contradiction"] else []) ++ refuting ++ (if isEquation then ["grobner"] else []) ++ general ++
     (if isOrder then ["grind"] else []) ++ equations
 where
+  /-- From `P 0` and `n = 0` to `P n`. Relations between numbers are left to arithmetic. -/
+  substitutions (goal : Expr) : MetaM (List String) := do
+    let isProperty (e : Expr) := !e.isConstOf ``False && (e.getAppFn.isFVar || e.getAppFn.isConst) &&
+      ![``Eq, ``Ne, ``LE.le, ``LT.lt, ``GE.ge, ``GT.gt, ``Dvd.dvd, ``Not, ``And, ``Or, ``Exists].any e.isAppOf
+    -- `f n = f (k + 1) + f k` for `n = k + 2` is about a function, and arithmetic does not know what `f n` is.
+    let isAboutValue (x : FVarId) := (goal.find? fun e => e.isApp && e.getAppFn.isFVar && e.containsFVar x).isSome
+    unless isProperty goal || goal.eq?.isSome do return []
+    let general := ((← generalFacts goal).take 3).map (s!" | ({·})")
+    let mut found := []
+    for d in ← getLCtx do
+      if d.isImplementationDetail then continue
+      let some (_, a, b) := (← instantiateMVars d.type).consumeMData.eq? | continue
+      let isHere (e : Expr) := e.isFVar && goal.containsFVar e.fvarId! && (isProperty goal || isAboutValue e.fvarId!)
+      if isHere a || isHere b then
+        found := s!"(subst {d.userName}; first | assumption | rfl{String.join general})" :: found
+    return found
+  /-- From `P (n - 2 + 2)` to `P n`, where `omega` shows that the numbers are the same. -/
+  sameUpToArithmetic (goal : Expr) : MetaM (List String) := do
+    if goal.getAppNumArgs == 0 || [``Eq, ``Dvd.dvd, ``LE.le, ``LT.lt, ``And, ``Or, ``Not, ``Exists].any goal.isAppOf then return []
+    let mut found := []
+    for d in ← getLCtx do
+      if d.isImplementationDetail then continue
+      let type := (← instantiateMVars d.type).consumeMData
+      unless type.getAppFn == goal.getAppFn && type.getAppNumArgs == goal.getAppNumArgs do continue
+      let others := (type.getAppArgs.zip goal.getAppArgs).filter fun (a, b) => a != b
+      let #[(a, b)] := others | continue
+      let T ← inferType a
+      unless T.isConstOf ``Nat || T.isConstOf ``Int do continue
+      found := s!"(rw [show {← ppExprClean a} = {← ppExprClean b} by omega] at {d.userName}; exact {d.userName})" :: found
+    return found
   /-- Putting equal things in place of each other: from `A ∩ B = A` and `x ∈ A` to `x ∈ A ∩ B`, or from
   `S = ∅` and `x ∈ S` to a contradiction. Numbers are left to arithmetic. -/
   rewritings (goal : Expr) : MetaM (List String) := do
@@ -254,90 +371,113 @@ where
         else found := s!"(rw [{way}]; first | done | assumption)" :: found
     return found.reverse
 
-/-- The facts that say what something means, as in `∀ x y, R x y ↔ P x y`, with their two sides. -/
-private def equivalences : MetaM (Array (String × Expr × Expr)) := do
+/-- The facts that say what something means, as in `∀ x y, R x y ↔ P x y`, with the name of the fact and the left side. -/
+private def equivalences : MetaM (Array (Name × String × Expr)) := do
   let mut found := #[]
   for d in ← getLCtx do
     if d.isImplementationDetail || !(← isProp d.type) then continue
     let type := (← instantiateMVars d.type).consumeMData
-    let some (p, q) := type.getForallBody.iff? | continue
+    let some (p, _) := type.getForallBody.iff? | continue
     if type.isForall then
-      found := found.push (s!"{d.userName}{String.join (List.replicate type.getForallBinderNames.length " _")}", p, q)
+      found := found.push (d.userName, s!"{d.userName}{String.join (List.replicate type.getForallBinderNames.length " _")}", p)
   return found
 
 /-- Add what the facts mean by such an equivalence, if that names an object or says two things. -/
-private def throughMeanings (g : MVarId) : TacticM (MVarId × Array String) := do
+private def throughMeanings (g : MVarId) (taken : Array Name) : TacticM (MVarId × Script) := do
   let mut g := g
-  let mut script := #[]
+  let mut script : Script := #[]
   let (meanings, decls) ← g.withContext do return (← equivalences, (← getLCtx).decls.toArray.filterMap id)
-  for (meaning, p, _) in meanings do
+  for (source, meaning, p) in meanings do
     for d in decls do
       if d.isImplementationDetail || !(← g.withContext (isProp d.type)) then continue
       let type := (← instantiateMVars d.type).consumeMData
       unless type.getAppFn == p.getAppFn && type.getAppNumArgs == p.getAppNumArgs do continue
-      let name ← g.withContext do return (← getLCtx).getUnusedName `h
-      let lean := s!"have {name} := ({meaning}).1 {d.userName}"
-      if let some [g'] ← run? g lean then g := g'; script := script.push lean
+      let name ← g.withContext (freshName "h" (taken ++ script.introduced))
+      let line := Line.note name s!"({meaning}).1 {d.userName}" #[source, d.userName]
+      if let some [g'] ← run? g (Script.write #[line]) then g := g'; script := script.push line
   return (g, script)
 
 /-- Add what follows from the facts by "if P, then Q", where `P` is known, and by "for every x with P x, Q x". What
 is added is not used for more: a chain of such steps is for the writer to say. -/
-private partial def applyKnown (g : MVarId) (fuel : Nat := 6) (added : Array Name := #[]) :
-    TacticM (MVarId × Array String) := do
+private partial def applyKnown (g : MVarId) (taken : Array Name) (fuel : Nat := 6) (added : Array Name := #[]) :
+    TacticM (MVarId × Script) := do
   if fuel == 0 then return (g, #[])
   let decls ← g.withContext do return (← getLCtx).decls.toArray.filterMap id |>.filter (!·.isImplementationDetail)
   for d in decls do
-    let lean? ← g.withContext do
+    let line? ← g.withContext do
       let type := (← instantiateMVars d.type).consumeMData
       unless type.isForall && (← isProp type) && !type.isAppOf ``Not do return none
       let (args, _, conclusion) ← forallMetaTelescope type
       let premises ← args.filterM fun a => do isProp (← inferType a)
-      let #[premise] := premises | return none
-      unless args.back? == some premise do return none
+      let some premise := premises[0]? | return none
+      unless args.back? == premises.back? do return none
       for h in decls do
         if h.fvarId == d.fvarId || added.contains h.userName || !(← isProp h.type) then continue
         let saved ← saveState
         let fits ← withReducible (isDefEq (← inferType premise) h.type)
+        -- The other premises are facts too: "for every m with m < n and 2 ≤ m".
+        let mut others := #[]
+        let mut isKnown := fits
+        for p in premises.extract 1 premises.size do
+          if !isKnown then break
+          let known? ← decls.findM? fun k => do
+            if added.contains k.userName || !(← isProp k.type) then return false
+            withReducible (isDefEq (← inferType p) k.type)
+          match known? with
+          | some k => others := others.push k
+          | none => isKnown := false
         let new ← instantiateMVars conclusion
         saved.restore
-        if !fits || new.hasExprMVar then continue
+        if !isKnown || new.hasExprMVar then continue
         if ← decls.anyM fun k => withReducible (isDefEq k.type new) then continue
-        let name := (← getLCtx).getUnusedName `h
-        return some <| (name, ·) s!"have {name} := {d.userName}{String.join (List.replicate (args.size - 1) " _")} {h.userName}"
+        let name ← freshName "h" (taken ++ added)
+        return some (name, Line.note name
+          s!"{d.userName}{String.join (List.replicate (args.size - premises.size) " _")} \
+            {" ".intercalate ((#[h] ++ others).toList.map (toString ·.userName))}"
+          (#[d.userName, h.userName] ++ others.map (·.userName)))
       return none
-    if let some (name, lean) := lean? then
-      if let some [g'] ← run? g lean then
-        let (g', more) ← applyKnown g' (fuel - 1) (added.push name)
-        return (g', #[lean] ++ more)
+    if let some (name, line) := line? then
+      if let some [g'] ← run? g (Script.write #[line]) then
+        let (g', more) ← applyKnown g' taken (fuel - 1) (added.push name)
+        return (g', #[line] ++ more)
   return (g, #[])
 
 /-- Give each fact `¬ ∃ k, n = 2 * k` the only `k` that it could be, so that arithmetic can use it. -/
-private def instantiateNegations (g : MVarId) : TacticM (MVarId × Array String) := do
+private def instantiateNegations (g : MVarId) (taken : Array Name) : TacticM (MVarId × Script) := do
   let mut g := g
-  let mut script := #[]
+  let mut script : Script := #[]
   let decls ← g.withContext do return (← getLCtx).decls.toArray.filterMap id
   for d in decls do
     if d.isImplementationDetail then continue
     let type := (← g.withContext (instantiateMVars d.type)).consumeMData
-    let .forallE _ dom (.app (.const ``Not _) equation) _ := type | continue
-    let lean? ← g.withContext do
-      withLocalDeclD `x dom fun x => do
-        let some v ← solved? x (equation.instantiate1 x) | return none
-        if v.containsFVar x.fvarId! then return none
-        return some s!"have := {d.userName} ({← ppExprClean v})"
-    if let some lean := lean? then
-      if let some [g'] ← run? g lean then g := g'; script := script.push lean
+    unless type.isForall && type.getForallBody.isAppOf ``Not do continue
+    let name ← g.withContext (freshName "h" (taken ++ script.introduced))
+    -- "For every k, if a = 2 * k + 1, then for every l, not b = 2 * l + 1" has a `k` and an `l`.
+    let line? ← g.withContext do forallTelescope type fun xs body => do
+      let premises ← xs.filterM fun x => do isProp (← inferType x)
+      let equations := (← premises.mapM (inferType ·)).push body.appArg!
+      let mut args := #[]
+      for x in xs do
+        if let some i := premises.idxOf? x then args := args.push s!"e{i + 1}"; continue
+        let some v ← equations.findSomeM? (solved? x ·) | return none
+        if xs.any fun y => v.containsFVar y.fvarId! then return none
+        args := args.push s!"({← ppExprClean v})"
+      let applied := s!"{d.userName} {" ".intercalate args.toList}"
+      let names := (List.range premises.size).map fun i => s!"e{i + 1}"
+      return some <| Line.note name (if names.isEmpty then applied else s!"fun {" ".intercalate names} => {applied}") #[d.userName]
+    if let some line := line? then
+      if let some [g'] ← run? g (Script.write #[line]) then g := g'; script := script.push line
   return (g, script)
 
-/-- Find a script that closes `g`. -/
-private partial def close? (g : MVarId) (fuel : Nat) : TacticM (Option String) := g.withContext do
+/-- Find a script that closes `g`. `taken` are the names that it must not use for something new. -/
+private partial def close? (g : MVarId) (taken : Array Name) (fuel : Nat) : TacticM (Option Script) := g.withContext do
   let given ← g.getType
   let goal ← asExistence given
   if goal.isAppOfArity ``Exists 2 then
     -- "There is a y such that R x y", from "for every x there is a y such that R x y"
-    for lean in ← generalFacts goal do if ← closes g lean then return some lean
+    if let some line ← closeWith? g (← generalFacts goal) then return some #[line]
     if !given.isAppOf ``Exists then
-      for lean in ["assumption", "omega"] do if ← closes g lean then return some lean
+      if let some line ← closeWith? g ["assumption", "omega"] then return some #[line]
     if fuel == 0 then return none
     let type := goal.appFn!.appArg!
     let pred := goal.appArg!
@@ -355,8 +495,8 @@ private partial def close? (g : MVarId) (fuel : Nat) : TacticM (Option String) :
         if isWrong then continue
       let rest ← mkFreshExprSyntheticOpaqueMVar body
       g.assign (mkApp4 (mkConst ``Exists.intro goal.getAppFn.constLevels!) type pred w rest)
-      if let some more ← close? rest.mvarId! (fuel - 1) then
-        return some s!"refine ⟨{← ppExprClean w}, ?_⟩; {more}"
+      if let some more ← close? rest.mvarId! taken (fuel - 1) then
+        return some #[.give (.tuple #[.term (← ppExprClean w) (← namesIn w), .shown more])]
       restoreState saved
     return none
   if goal.isAppOfArity ``And 2 then
@@ -364,60 +504,69 @@ private partial def close? (g : MVarId) (fuel : Nat) : TacticM (Option String) :
     let (p, q) := (goal.appFn!.appArg!, goal.appArg!)
     let (left, right) := (← mkFreshExprSyntheticOpaqueMVar p, ← mkFreshExprSyntheticOpaqueMVar q)
     g.assign (mkApp4 (mkConst ``And.intro) p q left right)
-    if let some first ← close? left.mvarId! fuel then
-      if let some second ← close? right.mvarId! fuel then
-        return some s!"refine ⟨?_, ?_⟩; ({first}); {second}"
+    if let some first ← close? left.mvarId! taken fuel then
+      if let some second ← close? right.mvarId! taken fuel then
+        return some #[.give (.tuple #[.shown first, .shown second])]
       -- The first part can be what shows the second: "n = 2 * k + 1, and n is odd".
-      let known := (← getLCtx).getUnusedName `hp
+      let known ← freshName "h" taken
       let rest ← mkFreshExprSyntheticOpaqueMVar (mkForall known .default p q)
       right.mvarId!.assign (mkApp rest left)
       let (_, g') ← rest.mvarId!.intro known
-      if let some second ← close? g' fuel then
-        return some s!"refine (fun {known} => ⟨{known}, ?_⟩ : {← ppExprClean p} → _) ?_; rotate_left; ({first}); {second}"
+      if let some second ← close? g' (taken.push known) fuel then
+        let shown := byBlock (Script.write first)
+        let uses := Script.uses first
+        return some #[.tactic s!"have {known} : {← ppExprClean p} := {shown}" uses,
+          .give (.tuple #[.term (toString known) #[known], .shown second])]
     restoreState saved
     return none
-  for lean in ← closers goal do
-    if ← closes g lean then return some lean
+  if let some line ← closeWith? g (← closers goal) then return some #[line]
   if fuel > 0 then
-    for (meaning, p, _) in ← equivalences do
+    for (source, meaning, p) in ← equivalences do
       unless p.getAppFn == goal.getAppFn && p.getAppNumArgs == goal.getAppNumArgs do continue
       let saved ← saveState
       let lean := s!"refine ({meaning}).2 ?_"
       if let some [g'] ← run? g lean then
-        if let some more ← close? g' fuel then return some s!"{lean}; {more}"
+        if let some more ← close? g' taken fuel then
+          return some #[.give (.apply s!"({meaning}).2" lean #[source] (.shown more))]
       restoreState saved
   if goal.isAppOfArity ``Or 2 then
-    for (side, tactic) in [(goal.appFn!.appArg!, "left"), (goal.appArg!, "right")] do
+    for (side, tactic, constructor) in [(goal.appFn!.appArg!, "left", "Or.inl"), (goal.appArg!, "right", "Or.inr")] do
       let saved ← saveState
       if let some [g'] ← run? g tactic then
         if !(← instantiateMVars side).isAppOf ``Or || fuel > 0 then
-          if let some more ← close? g' (fuel - 1) then return some s!"{tactic}; {more}"
+          if let some more ← close? g' taken (fuel - 1) then
+            return some #[.give (.apply constructor tactic #[] (.shown more))]
       restoreState saved
     -- Neither is known to hold, but they cannot both fail: "n is even or odd".
     if fuel > 0 then
       let saved ← saveState
-      let suppose := "(refine Classical.byContradiction fun hno => ?_; simp only [not_or, not_exists] at hno)"
-      if let some [g'] ← run? g suppose then
-        let (g', parts) ← takeApart g'
-        let (g', more) ← instantiateNegations g'
-        if !more.isEmpty && (← closes g' "omega") then
-          return some ("; ".intercalate (#[suppose] ++ parts ++ more |>.push "omega").toList)
+      let hno ← freshName "hno" taken
+      let suppose := s!"refine Classical.byContradiction fun {hno} => ?_\nsimp only [not_or, not_exists] at {hno}"
+      if let some [g'] ← run? g (asOneTactic suppose) then
+        let (g', parts) ← takeApart g' (taken.push hno)
+        let (g', more) ← instantiateNegations g' (taken.push hno ++ parts.introduced)
+        if !more.isEmpty then
+          if let some last ← closeWith? g' ["omega"] then
+            return some (#[Line.tactic suppose] ++ parts ++ more |>.push last)
       restoreState saved
   -- "B ≠ C", since something is in one of them and not in the other
   if fuel > 0 && (goal.isAppOf ``Not || goal.isAppOf ``Ne) then
     let saved ← saveState
-    let name := (← getLCtx).getUnusedName `h
+    let name ← freshName "h" taken
     if let some [g'] ← run? g s!"intro {name}" then
-      let (g', parts) ← takeApart g'
-      let (g', more) ← applyKnown g'
-      if let some last ← close? g' 0 then
-        return some ("; ".intercalate (#[s!"intro {name}"] ++ parts ++ more |>.push last).toList)
+      let (g', parts) ← takeApart g' (taken.push name)
+      let (g', more) ← applyKnown g' (taken.push name ++ parts.introduced)
+      if let some last ← close? g' (taken.push name ++ parts.introduced ++ more.introduced) 0 then
+        return some (#[Line.intro name] ++ parts ++ more ++ last)
     restoreState saved
   return none
+where
+  namesIn (e : Expr) : MetaM (Array Name) :=
+    do (collectFVars {} (← instantiateMVars e)).fvarIds.mapM (·.getUserName)
 
 /-- `close?`, or a proof for each case of a fact that says "P or Q". -/
-private partial def closeInCases? (g : MVarId) (fuel : Nat) : TacticM (Option String) := do
-  if let some lean ← close? g 3 then return some lean
+private partial def closeInCases? (g : MVarId) (taken : Array Name) (fuel : Nat) : TacticM (Option Script) := do
+  if let some lean ← close? g taken 3 then return some lean
   if fuel == 0 then return none
   let decls ← g.withContext do return (← getLCtx).decls.toArray.filterMap id |>.reverse
   for d in decls do
@@ -425,30 +574,31 @@ private partial def closeInCases? (g : MVarId) (fuel : Nat) : TacticM (Option St
     if !(← g.withContext (instantiateMVars d.type)).consumeMData.isAppOfArity ``Or 2 then continue
     let saved ← saveState
     let split := s!"rcases {d.userName} with {d.userName} | {d.userName}"
-    let inCase (g : MVarId) : TacticM (Option String) := do
-      let (g, parts) ← takeApart g
+    let inCase (g : MVarId) : TacticM (Option Script) := do
+      let (g, parts) ← takeApart g taken
       -- This case cannot be, as for `P` in "P or Q", when `P` is false.
-      if ← closes g "contradiction" then return some ("; ".intercalate (parts.push "contradiction").toList)
-      let some last ← closeInCases? g (fuel - 1) | return none
-      return some ("; ".intercalate (parts.push last).toList)
+      if let some last ← closeWith? g ["contradiction"] then return some (parts.push last)
+      let some last ← closeInCases? g (taken ++ parts.introduced) (fuel - 1) | return none
+      return some (parts ++ last)
     if let some [left, right] ← run? g split then
       if let some first ← inCase left then
         if let some second ← inCase right then
-          return some s!"{split}; ({first}); {second}"
+          return some #[.cases d.userName first second]
     restoreState saved
   return none
 
 /-- Close `g` by a routine step, and return the Lean for it. Definitions are unfolded only if it cannot
-be done without. -/
-partial def routine? (g : MVarId) : TacticM (Option String) := do
+be done without. Where this is called, the facts in context are those that the Lean can be used with. -/
+partial def routine? (g : MVarId) : TacticM (Option Script) := do
   let start ← saveState
+  let taken := (← getLCtx).decls.toArray.filterMap id |>.filter (!·.isImplementationDetail) |>.map (·.userName)
   -- A search that takes long has failed. What the sentence does next still has time.
   let limited := withCurrHeartbeats <|
-    withTheReader Core.Context (fun c => { c with maxHeartbeats := 60000 * 1000 }) (search g)
+    withTheReader Core.Context (fun c => { c with maxHeartbeats := 60000 * 1000 }) (search g taken)
   tryCatchRuntimeEx limited fun _ => do
     restoreState start
     return none
-where search (g : MVarId) : TacticM (Option String) := do
+where search (g : MVarId) (taken : Array Name) : TacticM (Option Script) := do
   -- From facts that contradict each other everything follows, but the writer does not mean that.
   let goal ← g.withContext do whnfR (← instantiateMVars (← g.getType))
   unless goal.isConstOf ``False do
@@ -459,16 +609,21 @@ where search (g : MVarId) : TacticM (Option String) := do
   let saved ← saveState
   let goals ← getGoals
   let g ← withoutAuxDecls g
+  let given ← g.withContext do
+    return (← getLCtx).decls.toArray.filterMap fun d? => d?.bind fun d =>
+      if d.isImplementationDetail then none else some d.userName
+  -- The goal can have fewer facts than the place where the script goes, and there a new fact must not hide one.
+  let given := given ++ taken
   -- "Take n = 2": what `n` is has to be known.
   let values ← g.withContext do
     return (← getLCtx).decls.toArray.filterMap id |>.filter fun d => d.isLet && !d.isImplementationDetail
   let (g, named) ← if values.isEmpty then pure (g, #[]) else do
     let lean := s!"dsimp only [{", ".intercalate (values.toList.map (toString ·.userName))}] at *"
     match ← run? g lean with
-    | some [g'] => pure (g', #[s!"(try {lean})"])
+    | some [g'] => pure (g', #[Line.tactic s!"try {lean}"])
     | _ => pure (g, #[])
-  let rec concreteSets (g : MVarId) (close : MVarId → Array String → TacticM (Option String)) :
-      TacticM (Option String) := g.withContext do
+  let rec concreteSets (g : MVarId) (close : MVarId → Script → TacticM (Option Script)) :
+      TacticM (Option Script) := g.withContext do
     -- Sets without a variable in them can be compared element by element.
     let goal ← instantiateMVars (← g.getType)
     let some (_, a, b) := goal.eq? | return none
@@ -478,32 +633,31 @@ where search (g : MVarId) : TacticM (Option String) := do
       let saved ← saveState
       let count := (← forallMetaTelescope (← inferType (← mkConstWithFreshMVarLevels name))).2.1.toList.countP (·.isExplicit)
       if let some goals ← run? g s!"refine {name}{String.join (List.replicate count " ?_")}" then
-        let mut scripts := #[]
+        let mut scripts : Array Script := #[]
         for g in goals do
           let some script ← close g #[] | break
-          scripts := scripts.push s!"({script})"
+          scripts := scripts.push script
         if scripts.size == goals.length then
-          return some s!"refine {name}{String.join (List.replicate goals.length " ?_")}; {"; ".intercalate scripts.toList}"
+          let first := Line.tactic s!"refine {name}{String.join (List.replicate goals.length " ?_")}"
+          return some #[first, .goals scripts]
       restoreState saved
     return none
-  let close (g : MVarId) (script : Array String) : TacticM (Option String) := do
+  let close (g : MVarId) (script : Script) : TacticM (Option Script) := do
     let mut (g, script) := (g, script)
     -- "If P, then Q" and "every x ∈ A is in B" are shown for the objects and facts that they start with.
     let opens (e : Expr) := e.consumeMData.isForall || e.consumeMData.isAppOf ``Not
     while opens (← instantiateMVars (← g.getType)) do
       let name ← g.withContext do
-        let .forallE x T .. := (← instantiateMVars (← g.getType)).consumeMData | return (← getLCtx).getUnusedName `h
-        let base := if ← isProp T then `h else x.eraseMacroScopes
-        return (← getLCtx).getUnusedName base
+        let .forallE x T .. := (← instantiateMVars (← g.getType)).consumeMData | freshName "h" (given ++ script.introduced)
+        freshName (if ← isProp T then "h" else cleanBinderName x false) (given ++ script.introduced)
       let some [g'] ← run? g s!"intro {name}" | break
-      (g, script) := (g', script.push s!"intro {name}")
-    let negations := "simp only [not_or, not_exists, not_and, Classical.not_not] at *"
-    -- In the Lean that is shown, other facts can be in scope, and then this can have nothing to do.
-    match ← run? g negations with
-    | some [g'] => (g, script) := (g', script.push s!"(try {negations})")
+      (g, script) := (g', script.push (.intro name))
+    let negations := "simp only [not_or, not_exists, not_and, Classical.not_not]"
+    match ← rewriteAll? g negations with
+    | some (some (g', line)) => (g, script) := (g', script.push line)
     -- A computation with numbers can end here.
-    | some [] => return some ("; ".intercalate (script.push negations).toList)
-    | _ => pure ()
+    | some none => return some (script.push (.tactic s!"{negations} at *" given))
+    | none => pure ()
     -- "f(x) = 2 * x + 5 for every x" says what `f` is.
     let definitions ← g.withContext do
       return (← (← getLCtx).decls.toArray.filterMap id |>.filterM fun d => do
@@ -513,30 +667,38 @@ where search (g : MVarId) : TacticM (Option String) := do
         let .fvar f := value.getAppFn | return false
         return type.isForall && value.isApp && !other.containsFVar f).map (·.userName)
     unless definitions.isEmpty do
-      let lean := s!"simp only [{", ".intercalate (definitions.toList.map toString)}] at *"
-      match ← run? g lean with
-      | some [g'] => (g, script) := (g', script.push s!"(try {lean})")
-      | some [] => return some ("; ".intercalate (script.push lean).toList)
-      | _ => pure ()
-    let (g₀, meanings) ← throughMeanings g
+      let lean := s!"simp only [{", ".intercalate (definitions.toList.map toString)}]"
+      match ← rewriteAll? g lean with
+      | some (some (g', line)) => (g, script) := (g', script.push line)
+      | some none => return some (script.push (.tactic s!"{lean} at *" given))
+      | none => pure ()
+    let taken (script : Script) := given ++ script.introduced
+    let (g₀, meanings) ← throughMeanings g (taken script)
     script := script ++ meanings
-    let (g₁, parts) ← takeApart g₀
-    let (g₂, more) ← instantiateNegations g₁
+    let (g₁, parts) ← takeApart g₀ (taken script)
+    script := script ++ parts
+    let (g₂, more) ← instantiateNegations g₁ (taken script)
+    script := script ++ more
     let before ← saveState
-    if let some last ← closeInCases? g₂ 2 then
-      return some ("; ".intercalate (script ++ parts ++ more |>.push last).toList)
+    if let some last ← closeInCases? g₂ (taken script) 2 then return some (script ++ last)
     restoreState before
-    let (g₃, known) ← applyKnown g₂
+    let (g₃, known) ← applyKnown g₂ (taken script)
     if known.isEmpty then return none
-    let (g₄, parts') ← takeApart g₃
-    let some last ← closeInCases? g₄ 1 | return none
-    return some ("; ".intercalate (script ++ parts ++ more ++ known ++ parts' |>.push last).toList)
+    script := script ++ known
+    let (g₄, parts') ← takeApart g₃ (taken script)
+    script := script ++ parts'
+    let some last ← closeInCases? g₄ (taken script) 1 | return none
+    return some (script ++ last)
   try
     let before ← saveState
-    let withUnfolding (g : MVarId) (script : Array String) : TacticM (Option String) := do
-      let (g, unfolded) ← dsimpGoalWithRegistryTracked g
+    let withUnfolding (g : MVarId) (script : Script) : TacticM (Option Script) := do
+      let before ← g.withContext factsOf
+      let (g', unfolded) ← dsimpGoalWithRegistryTracked g
       if unfolded.isEmpty then return none
-      close g (script.push s!"dsimp only [{", ".intercalate (unfolded.toList.map toString)}] at *")
+      let changed := (← g'.withContext factsOf).filterMap fun (n, type) =>
+        if before.contains (n, type) then none else some n
+      let goal := (← instantiateMVars (← g.getType)) != (← instantiateMVars (← g'.getType))
+      close g' (script.push (.rewrite s!"dsimp only [{", ".intercalate (unfolded.toList.map toString)}]" changed goal))
     let mut found? ← close g named
     if found?.isNone then
       restoreState before
@@ -544,7 +706,7 @@ where search (g : MVarId) : TacticM (Option String) := do
     if found?.isNone then
       restoreState before
       found? ← concreteSets g withUnfolding
-      found? := found?.map fun lean => "; ".intercalate (named.push lean).toList
+      found? := found?.map (named ++ ·)
     if found?.isNone then
       -- "P, and Q": each of them can be a routine step.
       restoreState before
@@ -554,7 +716,7 @@ where search (g : MVarId) : TacticM (Option String) := do
         g.assign (mkApp4 (mkConst ``And.intro) p q parts.1 parts.2)
         if let some first ← routine? parts.1.mvarId! then
           if let some second ← routine? parts.2.mvarId! then
-            found? := some ("; ".intercalate (named.push s!"refine ⟨?_, ?_⟩; ({first}); {second}").toList)
+            found? := some (named.push (.give (.tuple #[.shown first, .shown second])))
     if found?.isSome then setGoals goals else restoreState saved
     return found?
   catch _ =>
@@ -566,12 +728,23 @@ where search (g : MVarId) : TacticM (Option String) := do
   if (← routine? (← getMainGoal)).isNone then throwError "this is not a routine step"
 
 /-- `routine?` as a run of the method that names it, if a library does. What is recorded are the tactics
-that it found. -/
+that it found, without what they do not need. -/
 def runRoutine? (g : MVarId) : TacticM (Option MethodRun) := do
   let env ← getEnv
   let some method := (allMethods env).find? (·.tactics.any (·.isOfKind ``routineTactic)) | return none
+  let start ← saveState
   let some script ← routine? g | return none
-  let .ok tactic := Parser.runParserCategory env `tactic s!"({script})" | return none
-  return some { method, tactic }
+  let found ← saveState
+  let goals ← getGoals
+  -- The shorter script can only be wrong if something was needed that it does not show.
+  for shorter in [script.withoutUnfolding.tidy, script.tidy, script.tidyParts, script] do
+    let text := asOneTactic shorter.write
+    let .ok tactic := Parser.runParserCategory env `tactic text | continue
+    restoreState start
+    if ← closes (← withoutAuxDecls g) text then
+      setGoals goals
+      return some { method, tactic }
+  restoreState found
+  return none
 
 end Distill.English

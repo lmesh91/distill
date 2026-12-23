@@ -1,18 +1,17 @@
 <script lang="ts">
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, untrack } from 'svelte';
+	import { SvelteMap } from 'svelte/reactivity';
 	import LeanEditor from '$lib/components/LeanEditor.svelte';
 	import EnglishEditor from '$lib/components/EnglishEditor.svelte';
 	import LeanResults from '$lib/components/LeanResults.svelte';
 	import ProofContext from '$lib/components/ProofContext.svelte';
 	import ResizeHandle from '$lib/components/ResizeHandle.svelte';
-	import { computeDocumentStatus } from '$lib/document/status';
+	import { computeDocumentStatus, uncheckedNotes } from '$lib/document/status';
 	import {
 		anyAuthoredStep,
-		applyBlockOp,
 		findStepNode,
 		flattenAuthoredSteps,
 		getDeclBlocks,
-		mapViewChangeToOp,
 		projectView,
 		serializeBlocks,
 		setStepExpansionDetails,
@@ -29,6 +28,16 @@
 		type EditorEvent,
 		type EditorState
 	} from '$lib/editor/editorState';
+	import {
+		createDrafts,
+		fileNameOf,
+		readText,
+		titleOf,
+		writeText,
+		type Draft
+	} from '$lib/editor/drafts';
+	import { createGoalTracker } from '$lib/editor/goalTracker';
+	import { createShownTexts } from '$lib/editor/viewText';
 	import { outlinesOf } from '$lib/editor/outline';
 	import { buildPreviewMeta, type LivePreviewMeta } from '$lib/editor/livePreview';
 	import type {
@@ -134,7 +143,6 @@ open Distill Distill.English
 	};
 
 	const initialSampleKey = 'english-intersection';
-	let selectedSample = $state(initialSampleKey);
 
 	// Default to fullscreen Obsidian-style Document view (Proof context hidden with hairline)
 	let viewMode = $state<'document' | 'split' | 'code'>('document');
@@ -143,10 +151,30 @@ open Distill Distill.English
 	let syncScroll = $state(true);
 
 	// Single source of truth: explicit editor state machine
-	let editor = $state<EditorState>(createEditorState(SAMPLES[initialSampleKey].code));
+	let editor = $state.raw<EditorState>(createEditorState(SAMPLES[initialSampleKey].code));
 	function dispatch(event: EditorEvent) {
 		editor = reduceEditorState(editor, event);
 	}
+	const drafts = createDrafts(
+		() => localStorage,
+		() => sessionStorage
+	);
+	let recentDrafts = $state<Draft[]>([]);
+	let draftProblem = $state(false);
+	let restored = $state<Draft | null>(null);
+	let showFileMenu = $state(false);
+	let draftTimer: ReturnType<typeof setTimeout> | undefined;
+
+	/** What is open: its draft, and the file that it came from. */
+	interface OpenDocument extends Pick<Draft, 'id' | 'fileName' | 'crlf'> {
+		/** The text that the author did not write, or that is in a file already. */
+		saved: string;
+	}
+	const opened = new SvelteMap<string, OpenDocument>();
+	const openDocument = $derived(
+		opened.get(editor.openId) ?? { id: '', saved: SAMPLES[initialSampleKey].code }
+	);
+
 	const history = $derived(editor.history);
 	const hybrid = $derived(editor.history.present);
 	const declBlocks = $derived(getDeclBlocks(hybrid));
@@ -162,6 +190,8 @@ open Distill Distill.English
 	let goalAt = $state<GoalAtResult | null>(null);
 	let goalLoading = $state(false);
 	let cursorPos = $state<{ line: number; character: number }>({ line: 0, character: 0 });
+	/** The same place, as the view that the cursor is in counts its lines. */
+	let cursorView = $state<{ line: number; character: number }>({ line: 0, character: 0 });
 	let hoveredHybridLine = $state<number | null>(null);
 
 	let leanEditor = $state<LeanEditor>();
@@ -231,27 +261,21 @@ open Distill Distill.English
 		}));
 	});
 
-	let goalTimer: ReturnType<typeof setTimeout> | undefined;
-	let goalReqSeq = 0;
-
-	function refreshGoalAt(hybridLine: number, character: number, immediate = false) {
-		clearTimeout(goalTimer);
-		const run = async () => {
-			if (!leanEditor) return;
-			const seq = ++goalReqSeq;
-			goalLoading = true;
-			const res = await leanEditor.goalAt(hybridLine, character);
-			if (seq !== goalReqSeq) return;
-			goalLoading = false;
-			if (res && (res.found || !goalAt?.found)) goalAt = res;
-		};
-		if (immediate) void run();
-		else goalTimer = setTimeout(() => void run(), 110);
-	}
+	const goalTracker = createGoalTracker({
+		ask: (place) =>
+			leanEditor?.goalAt(place.line, place.character) ?? Promise.resolve<GoalAtResult | null>(null),
+		version: () => editor.docVersion,
+		onchange: ({ goal, loading }) => {
+			// The place is said as the view that the cursor is in counts it.
+			goalAt = goal && { ...goal, line: cursorView.line, character: cursorView.character };
+			goalLoading = loading;
+		}
+	});
 
 	function syncToLean(src: string) {
 		const v = leanEditor?.sendToLean(src);
 		dispatch({ type: 'sourceSentToLean', version: v });
+		goalTracker.edited();
 	}
 
 	function pushHybridAndSync(nextDoc: typeof hybrid, view: EditAuthorView) {
@@ -261,16 +285,24 @@ open Distill Distill.English
 		if (editor.editSeq !== prevSeq) syncToLean(editor.lastSentSource);
 	}
 
+	// What each view can be showing: a new translation waits while the author types.
+	const englishTexts = createShownTexts();
+	const leanTexts = createShownTexts();
+	$effect.pre(() => {
+		englishTexts.remember(hybrid, englishProj, hybridSource);
+		leanTexts.remember(hybrid, leanProj, hybridSource);
+	});
+
 	function handleEnglishUserEdit(_nextEnglishText: string, change: ViewChange) {
-		const op = mapViewChangeToOp(hybrid, 'english', englishProj, change);
-		if (!op) return;
-		pushHybridAndSync(applyBlockOp(hybrid, op), 'english');
+		const next = englishTexts.edit(change, hybridSource);
+		if (next) pushHybridAndSync(next, 'english');
+		else englishEditor?.setDisplayedCode(englishProj.text);
 	}
 
 	function handleLeanUserEdit(_nextLeanText: string, change: ViewChange) {
-		const op = mapViewChangeToOp(hybrid, 'lean', leanProj, change);
-		if (!op) return;
-		pushHybridAndSync(applyBlockOp(hybrid, op), 'lean');
+		const next = leanTexts.edit(change, hybridSource);
+		if (next) pushHybridAndSync(next, 'lean');
+		else leanEditor?.setDisplayedCode(leanProj.text);
 	}
 
 	function handleUndo() {
@@ -311,6 +343,12 @@ open Distill Distill.English
 		}));
 	}
 
+	/** Whether the text is still the same, for an answer that Lean gives later. */
+	function sameText(): () => boolean {
+		const asked = editor.editSeq;
+		return () => editor.editSeq === asked;
+	}
+
 	function handleToggleExpand(stepId: string, line = 0) {
 		let targetDeclName = '';
 		let targetStep: StepNode | undefined;
@@ -332,8 +370,9 @@ open Distill Distill.English
 		) {
 			const declName = targetDeclName;
 			const leanStepId = targetStep.leanStepId;
+			const isStillThis = sameText();
 			void leanEditor.expandStep(declName, leanStepId).then((expandedSteps) => {
-				if (expandedSteps.length > 0) {
+				if (isStillThis() && expandedSteps.length > 0) {
 					dispatch({
 						type: 'docMutatedLocally',
 						nextDoc: setStepExpansionDetails(
@@ -369,8 +408,9 @@ open Distill Distill.English
 			leanEditor
 		) {
 			const declName = targetDeclName;
+			const isStillThis = sameText();
 			void leanEditor.expandStep(declName, detailId).then((expandedSteps) => {
-				if (expandedSteps.length > 0) {
+				if (isStillThis() && expandedSteps.length > 0) {
 					dispatch({
 						type: 'docMutatedLocally',
 						nextDoc: setStepExpansionDetails(
@@ -396,7 +436,9 @@ open Distill Distill.English
 	/** What Lean suggests for a problem, for the lines that Document view shows as they are written. */
 	async function suggestionsFor(diagnostic: Diagnostic): Promise<Suggestion[]> {
 		if (!leanEditor || !diagnostic.sourceRange) return [];
+		const isStillThis = sameText();
 		const suggestions = await leanEditor.suggestionsFor(diagnostic.sourceRange);
+		if (!isStillThis()) return [];
 		const source = editor.lastSentSource.split('\n');
 		return suggestions.flatMap((s) => {
 			const first = englishProj.hybridToViewLines.get(s.range.start.line)?.[0];
@@ -455,7 +497,7 @@ open Distill Distill.English
 		const prevEditor = editor;
 		dispatch({ type: 'inspectionArrived', inspection: nextInspection, version });
 		if (editor !== prevEditor) {
-			refreshGoalAt(cursorPos.line, cursorPos.character, true);
+			goalTracker.refresh();
 		}
 	}
 
@@ -466,13 +508,15 @@ open Distill Distill.English
 	function handleEnglishCursor(pos: { line: number; character: number }) {
 		const hybridLine = englishProj.viewToHybridLine[pos.line] ?? pos.line;
 		cursorPos = { line: hybridLine, character: pos.character };
-		refreshGoalAt(hybridLine, pos.character);
+		cursorView = pos;
+		goalTracker.moved(cursorPos);
 	}
 
 	function handleLeanCursor(pos: { line: number; character: number }) {
 		const hybridLine = leanProj.viewToHybridLine[pos.line] ?? pos.line;
 		cursorPos = { line: hybridLine, character: pos.character };
-		refreshGoalAt(hybridLine, pos.character);
+		cursorView = pos;
+		goalTracker.moved(cursorPos);
 	}
 
 	function handleHoverEnglishLine(viewLine: number | null) {
@@ -483,43 +527,159 @@ open Distill Distill.English
 		hoveredHybridLine = viewLine === null ? null : (leanProj.viewToHybridLine[viewLine] ?? null);
 	}
 
-	function loadSource(src: string, fromSample = false) {
+	/** The sample that is open as it is, if any. */
+	const selectedSample = $derived(
+		Object.entries(SAMPLES).find(([, sample]) => sample.code === hybridSource)?.[0] ?? 'custom'
+	);
+
+	function keepDraft(source: string): boolean {
+		const { id, fileName, crlf } = openDocument;
+		return drafts.save({
+			id,
+			fileName,
+			crlf,
+			title: titleOf(source),
+			source,
+			savedAt: Date.now()
+		});
+	}
+
+	/** Keep what the author wrote. Text that is a sample, or in a file, needs no draft. */
+	function saveDraft() {
+		clearTimeout(draftTimer);
+		draftTimer = undefined;
+		const source = serializeBlocks(editor.history.present);
+		if (source === openDocument.saved || selectedSample !== 'custom' || !source.trim()) return;
+		draftProblem = !keepDraft(source);
+	}
+
+	$effect(() => {
+		if (hybridSource === openDocument.saved) return;
+		untrack(() => {
+			clearTimeout(draftTimer);
+			draftTimer = setTimeout(saveDraft, 400);
+		});
+	});
+
+	/** Open another document. The one that was open stays a draft, and undo goes back to it, too. */
+	function openSource(source: string, from: Omit<Partial<Draft>, 'source'> = {}) {
+		saveDraft();
 		clearTimeout(deferredInspectTimer);
-		if (!fromSample) selectedSample = 'custom';
-		goalAt = null;
+		drafts.close();
+		const id = from.id ?? crypto.randomUUID();
+		opened.set(id, {
+			id,
+			fileName: from.fileName,
+			crlf: from.crlf,
+			// A draft is in no file yet, so it stays one.
+			saved: from.savedAt === undefined ? source : ''
+		});
+		restored = null;
+		showFileMenu = false;
 		leanViewStatus = 'idle';
 		leanViewDiagnostics = [];
 		lastDispatchedLeanViewText = '';
 		hoveredHybridLine = null;
-		dispatch({ type: 'sourceLoaded', source: src });
+		dispatch({ type: 'sourceLoaded', source, openId: id });
 		syncToLean(editor.lastSentSource);
 	}
 
-	function handleSampleChange() {
-		const sample = SAMPLES[selectedSample];
-		if (sample) loadSource(sample.code, true);
+	function loadSource(source: string) {
+		openSource(source);
+	}
+
+	function openDraft(draft: Draft) {
+		openSource(draft.source, draft);
+		drafts.save(draft);
 	}
 
 	function openGuideExamples() {
-		selectedSample = 'syntax-guide-examples';
-		loadSource(SAMPLES['syntax-guide-examples'].code, true);
+		openSource(SAMPLES['syntax-guide-examples'].code);
 		showGuide = false;
 	}
+
+	let latestFile = 0;
+	let fileProblem = $state('');
 
 	async function handleFileLoad(e: Event) {
 		const input = e.currentTarget as HTMLInputElement;
 		const file = input.files?.[0];
 		if (!file) return;
-		loadSource(await file.text());
+		const number = ++latestFile;
+		fileProblem = '';
+		try {
+			const { source, crlf } = readText(await file.text());
+			// Another file was chosen since.
+			if (number === latestFile) openSource(source, { fileName: file.name, crlf });
+		} catch {
+			if (number === latestFile) fileProblem = `${file.name} could not be read.`;
+		}
 		input.value = '';
 	}
+
+	function download(name: string, text: string) {
+		const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+		const link = document.createElement('a');
+		link.href = url;
+		link.download = name;
+		link.click();
+		setTimeout(() => URL.revokeObjectURL(url), 10_000);
+	}
+
+	/** Save the document as the author wrote it, English and Lean. */
+	function saveFile() {
+		const name = openDocument.fileName ?? fileNameOf(titleOf(hybridSource));
+		download(name, writeText(hybridSource, openDocument.crlf));
+		opened.set(openDocument.id, { ...openDocument, fileName: name, saved: hybridSource });
+		// A file that was downloaded can be lost, so the draft stays as well.
+		if (selectedSample === 'custom') keepDraft(hybridSource);
+		showFileMenu = false;
+	}
+
+	/** What Code view shows: only Lean, for other projects. It is not the document, and does not replace it. */
+	function exportLean() {
+		const name = openDocument.fileName ?? fileNameOf(titleOf(hybridSource));
+		download(name.replace(/(\.lean)?$/, '-exported.lean'), writeText(leanProj.text));
+		showFileMenu = false;
+	}
+
+	function toggleFileMenu() {
+		saveDraft();
+		recentDrafts = drafts.all().filter((d) => d.id !== openDocument.id);
+		showFileMenu = !showFileMenu;
+	}
+
+	onMount(() => {
+		// The document that is there from the start gets a name for its draft.
+		const first = { ...openDocument, id: crypto.randomUUID() };
+		opened.set(first.id, first);
+		editor = { ...editor, openId: first.id };
+		const last = drafts.reopened();
+		if (last && last.source !== hybridSource) {
+			openDraft(last);
+			restored = last;
+		}
+		const keep = () => saveDraft();
+		window.addEventListener('pagehide', keep);
+		document.addEventListener('visibilitychange', keep);
+		return () => {
+			keep();
+			window.removeEventListener('pagehide', keep);
+			document.removeEventListener('visibilitychange', keep);
+		};
+	});
 
 	function deduplicateDiagnostics(diags: Diagnostic[]): Diagnostic[] {
 		const keyOf = (d: Diagnostic) => `${d.range.start.line}:${d.severity}:${d.message.trim()}`;
 		return diags.filter((d, i) => diags.findIndex((e) => keyOf(e) === keyOf(d)) === i);
 	}
 
-	const uniqueDiagnostics = $derived(deduplicateDiagnostics(leanDiagnostics));
+	const uniqueDiagnostics = $derived(
+		deduplicateDiagnostics([
+			...leanDiagnostics,
+			...uncheckedNotes(statusSummary.unchecked, leanDiagnostics)
+		])
+	);
 
 	function mapDiagnosticsToView(
 		diags: Diagnostic[],
@@ -569,6 +729,15 @@ open Distill Distill.English
 	const mappedEnglishDiagnostics = $derived(
 		mapDiagnosticsToView(uniqueDiagnostics, englishProj.hybridToViewLines, englishProj.lines, true)
 	);
+
+	/** The colors of Lean's words, for the lines that Code view shows as they are written. */
+	const leanTokens = $derived.by(() => {
+		const source = hybridSource.split('\n');
+		return (inspection?.semanticTokens ?? []).flatMap((t) => {
+			const line = leanProj.hybridToViewLines.get(t.line)?.[0];
+			return line !== undefined && leanProj.lines[line] === source[t.line] ? [{ ...t, line }] : [];
+		});
+	});
 
 	const outlines = $derived(outlinesOf(hybrid, englishProj, mappedEnglishDiagnostics));
 
@@ -642,15 +811,26 @@ open Distill Distill.English
 	});
 
 	onDestroy(() => {
-		clearTimeout(goalTimer);
+		goalTracker.dispose();
 		clearTimeout(leanViewTimer);
 		clearTimeout(deferredInspectTimer);
+		clearTimeout(draftTimer);
 	});
 </script>
 
 <svelte:window
+	onpointerdown={(e) => {
+		if (!(e.target as Element | null)?.closest('.file-menu')) showFileMenu = false;
+	}}
 	onkeydown={(e) => {
-		if (e.key === 'Escape' && showGuide) showGuide = false;
+		if (e.key === 'Escape') {
+			showGuide = false;
+			showFileMenu = false;
+		}
+		if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's') {
+			e.preventDefault();
+			saveFile();
+		}
 	}}
 />
 
@@ -664,8 +844,8 @@ open Distill Distill.English
 			<select
 				class="sample-select"
 				aria-label="Choose a sample proof"
-				bind:value={selectedSample}
-				onchange={handleSampleChange}
+				value={selectedSample}
+				onchange={(e) => openSource(SAMPLES[e.currentTarget.value].code)}
 			>
 				{#if selectedSample === 'custom'}
 					<option value="custom">Custom document</option>
@@ -681,7 +861,38 @@ open Distill Distill.English
 				hidden
 				onchange={handleFileLoad}
 			/>
-			<button type="button" class="tool-btn" onclick={() => fileInput?.click()}>Load .lean</button>
+			<div class="file-menu">
+				<button
+					type="button"
+					class="tool-btn"
+					aria-haspopup="true"
+					aria-expanded={showFileMenu}
+					onclick={toggleFileMenu}>File ▾</button
+				>
+				{#if showFileMenu}
+					<div class="file-popover" role="group" aria-label="File">
+						<button type="button" onclick={() => fileInput?.click()}>
+							Open…<small>A .lean file from this computer</small>
+						</button>
+						<button type="button" onclick={saveFile}>
+							Save<small>Your document as you wrote it, English and Lean</small>
+						</button>
+						<button type="button" onclick={exportLean}>
+							Export as Lean<small>What Code view shows, for other Lean projects</small>
+						</button>
+						{#if recentDrafts.length > 0}
+							<h3>Drafts in this browser</h3>
+							<div class="drafts">
+								{#each recentDrafts as draft (draft.id)}
+									<button type="button" onclick={() => openDraft(draft)}>
+										{draft.title}<small>{new Date(draft.savedAt).toLocaleString()}</small>
+									</button>
+								{/each}
+							</div>
+						{/if}
+					</div>
+				{/if}
+			</div>
 		</div>
 
 		<div class="toolbar-center">
@@ -717,7 +928,9 @@ open Distill Distill.English
 				class:error={hasErrors}
 				title={hasErrors
 					? `${errorCount} error${errorCount === 1 ? '' : 's'} — click Context to inspect`
-					: toolbarStatus}
+					: [toolbarStatus, ...statusSummary.unchecked.map((u) => `${u.what}: ${u.reason}`)].join(
+							'\n'
+						)}
 			>
 				{#if hasErrors}
 					✕ {errorCount > 0 ? `${errorCount} error${errorCount === 1 ? '' : 's'}` : 'Needs fix'}
@@ -777,6 +990,26 @@ open Distill Distill.English
 			{/if}
 		</div>
 	</header>
+
+	{#if draftProblem || fileProblem || restored}
+		<p class="notice" class:problem={draftProblem || fileProblem} role="status">
+			{#if fileProblem}
+				{fileProblem}
+			{:else if draftProblem}
+				This browser cannot keep a draft. Save the document to a file so that it is not lost.
+			{:else if restored}
+				This is your draft from {new Date(restored.savedAt).toLocaleString()}.
+			{/if}
+			<button
+				type="button"
+				onclick={() => {
+					fileProblem = '';
+					restored = null;
+				}}
+				aria-label="Close this message">×</button
+			>
+		</p>
+	{/if}
 
 	{#if showGuide}
 		<div class="guide-popover" role="dialog" aria-label="English proof syntax guide">
@@ -868,12 +1101,18 @@ open Distill Distill.English
 					initialLspSource={hybridSource}
 					highlightedSpans={highlightedLeanSpans}
 					mappedDiagnostics={mappedLeanDiagnostics}
+					shownTokens={leanTokens}
 					{leanViewStatus}
 					{leanViewDiagnostics}
 					onstatus={(s) => dispatch({ type: 'leanStatusChanged', status: s })}
 					ondiagnostics={handleDiagnostics}
-					onleanviewstatus={(s) => (leanViewStatus = s)}
-					onleanviewdiagnostics={(d) => (leanViewDiagnostics = d)}
+					onleanviewstatus={(s, source) => {
+						// An answer about Lean that Code view does not show any more says nothing.
+						if (source === undefined || source === leanProj.text) leanViewStatus = s;
+					}}
+					onleanviewdiagnostics={(d, source) => {
+						if (source === undefined || source === leanProj.text) leanViewDiagnostics = d;
+					}}
 					oninspection={handleInspection}
 					oncursor={handleLeanCursor}
 					onuseredit={handleLeanUserEdit}
@@ -1080,6 +1319,84 @@ open Distill Distill.English
 		.sample-select {
 			min-width: 0;
 		}
+	}
+
+	.file-menu {
+		position: relative;
+	}
+
+	.file-popover {
+		position: absolute;
+		top: calc(100% + 6px);
+		left: 0;
+		z-index: 40;
+		width: min(20rem, calc(100vw - 2rem));
+		padding: var(--space-2);
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-md);
+		background: var(--color-surface);
+		box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+	}
+
+	.file-popover button {
+		display: block;
+		width: 100%;
+		padding: 0.45rem 0.6rem;
+		border: none;
+		border-radius: var(--radius-sm);
+		background: transparent;
+		color: var(--color-text);
+		font: 600 0.86rem var(--font-body);
+		text-align: left;
+		cursor: pointer;
+		overflow-wrap: anywhere;
+	}
+
+	.file-popover button:hover,
+	.file-popover button:focus-visible {
+		background: var(--color-surface-sunken);
+	}
+
+	.file-popover small {
+		display: block;
+		color: var(--color-text-muted);
+		font-weight: 400;
+	}
+
+	.file-popover h3 {
+		margin: var(--space-2) 0.6rem 0.2rem;
+		color: var(--color-text-muted);
+		font: 600 0.76rem var(--font-body);
+	}
+
+	.drafts {
+		max-height: 16rem;
+		overflow: auto;
+	}
+
+	.notice {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-3);
+		margin: 0;
+		padding: 0.35rem var(--space-4);
+		border-bottom: 1px solid var(--color-border-subtle);
+		background: var(--color-surface-sunken);
+		color: var(--color-text);
+		font: 0.84rem var(--font-body);
+	}
+
+	.notice.problem {
+		color: var(--color-error);
+	}
+
+	.notice button {
+		border: none;
+		background: transparent;
+		color: inherit;
+		font-size: 1.1rem;
+		cursor: pointer;
 	}
 
 	.sample-select {

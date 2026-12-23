@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { createGoalTracker } from '$lib/editor/goalTracker';
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import { navigating } from '$app/state';
 	import { resolve } from '$app/paths';
@@ -105,37 +106,36 @@
 	const checking = $derived(check.kind === 'waiting' || check.kind === 'running');
 	const canCheck = $derived(!loadingLevel && !checking && code.trim().length > 0);
 
-	let goalTimer: ReturnType<typeof setTimeout> | undefined;
-	let goalReqSeq = 0;
-
-	function refreshGoalAt(line: number, character: number, immediate = false) {
-		clearTimeout(goalTimer);
-		const run = async () => {
-			if (!leanEditor) return;
-			const seq = ++goalReqSeq;
-			goalLoading = true;
-			const res = await leanEditor.goalAt(line, character);
-			if (seq !== goalReqSeq) return;
-			goalLoading = false;
-			if (res) goalAt = res;
-		};
-		if (immediate) {
-			void run();
-		} else {
-			goalTimer = setTimeout(() => void run(), 120);
-		}
-	}
+	const goalTracker = createGoalTracker({
+		ask: (place) =>
+			leanEditor?.goalAt(place.line, place.character) ?? Promise.resolve<GoalAtResult | null>(null),
+		// The code is the document here, and every change of it is reported.
+		version: () => codeVersion,
+		onchange: ({ goal, loading }) => {
+			goalAt = goal;
+			goalLoading = loading;
+		},
+		delayMs: 120
+	});
+	let codeVersion = 0;
+	$effect(() => {
+		void code;
+		untrack(() => {
+			codeVersion++;
+			goalTracker.edited();
+		});
+	});
 
 	function handleCursor(pos: { line: number; character: number }) {
 		cursorPos = pos;
-		refreshGoalAt(pos.line, pos.character);
+		goalTracker.moved(pos);
 	}
 
 	function handleEnglishCursor(pos: { line: number; character: number }) {
 		const owner = englishProj.owners[pos.line];
 		const targetLine = owner?.hybridLine ?? pos.line;
 		cursorPos = { line: targetLine, character: 0 };
-		refreshGoalAt(targetLine, 0, true);
+		goalTracker.moved(cursorPos);
 	}
 
 	function handleHoverEnglishLine(viewLine: number | null) {
@@ -161,7 +161,7 @@
 	}
 
 	onDestroy(() => {
-		clearTimeout(goalTimer);
+		goalTracker.dispose();
 		checker.cancel();
 	});
 
@@ -186,7 +186,7 @@
 		status = 'Connecting…';
 		leanDiagnostics = [];
 		inspection = null;
-		goalAt = null;
+		goalTracker.edited();
 		hoveredHybridLine = null;
 		checker.cancel();
 		showCompletion = false;
@@ -360,7 +360,7 @@
 					inspection = nextInspection;
 					if (nextInspection) {
 						hybrid = reconcileInspection(hybrid, nextInspection, leanDiagnostics);
-						refreshGoalAt(cursorPos.line, cursorPos.character, true);
+						goalTracker.refresh();
 					}
 				}}
 				oncursor={handleCursor}

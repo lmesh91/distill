@@ -1,6 +1,7 @@
 import Lean
 import Distill.Core.StepRender
 import Distill.Core.Invariants
+import Distill.Core.LeanForms
 import Distill.Informalize.Extract
 import Distill.Informalize.Plan
 
@@ -175,7 +176,10 @@ partial def sayIntroductions (fvars : Array Expr) (inaccessible : Array FVarId) 
   -- "Suppose that x ∈ A, x ∈ B, and y ∈ C", or "that f and g are injective".
   let supposeAll (facts : List Phrase) (parts : Array Expr) : MetaM Phrase := do
     let parts ← parts.toList.mapM fun p => return (← (← Formula.of p).asFact, ← saidOfOne? p)
-    return (suppose facts).shownAs (suppose (joinSaid parts))
+    let joined := joinSaid parts
+    -- What the words cannot join is written as it is.
+    return if joined.length < parts.length && parts.length == facts.length then suppose joined
+      else (suppose facts).shownAs (suppose joined)
   for h in hyps do
     let said ← h.asClaim
     if h.isLong then
@@ -194,7 +198,8 @@ def withShownNames (fvars : Array Expr) (k : Array FVarId → MetaM α) : MetaM 
 /-- What a declaration is called: the words that it was given, or its name. -/
 private def titleOf (env : Environment) (declName currNs : Name) : String :=
   -- "union comm" would lose which one it is, `Set.union_comm` or `Finset.union_comm`.
-  let name := (privateToUserName declName).replacePrefix currNs .anonymous
+  -- A macro gives its names a mark that nobody wrote.
+  let name := (privateToUserName declName).eraseMacroScopes.replacePrefix currNs .anonymous
   let name := if name.isAtomic then name.toString.replace "_" " " else name.toString
   (findByDecl? env declName).map (·.phrase) |>.getD name
 
@@ -418,6 +423,11 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
   -- Formulas are printed where the step was elaborated.
   let ctx := (pstep.primaryStep?.map (·.ctx)).getD ctx
   let source ← ctx.runMetaM {} pstep.source.print
+  -- A Lean block can have English in it.
+  let lean := match pstep.primaryStep? with
+    | some step => if step.sourceMode == .lean && !step.recordedLeanTactics.isEmpty then
+        "\n".intercalate step.recordedLeanTactics.toList else source
+    | none => source
   let traced ← pstep.trace.mapIdxM fun i m => do
     let phrase ← ctx.runMetaM {} m.say
     return {
@@ -427,7 +437,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       englishSource? := some phrase.source, sourceText? := phrase.sourceText? : InteractiveStep }
   -- Nothing that a reader would see has changed.
   let traced := traced.filter (!·.text.isEmpty)
-  let mkStep (kind : StepKind) (phrase : Phrase) (leanSource? : Option String := some source)
+  let mkStep (kind : StepKind) (phrase : Phrase) (leanSource? : Option String := some lean)
       (englishSource? : Option String := some phrase.source)
       (sourceMode : StepSourceMode := .lean)
       (children : Array InteractiveStep := allChildren)
@@ -462,7 +472,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
         let introOnly := if targetSame then #[] else introduced.filter (·.value?.isNone)
         let leanEq? :=
           if step.recordedLeanTactics.isEmpty then none
-          else some (String.intercalate "\n" step.recordedLeanTactics.toList)
+          else some ("\n".intercalate (joinIntros step.recordedLeanTactics).toList)
         let ui ←
           try ciB.runMetaM lctxB (renderEnglishStepRichText step.written step.usedConstants)
           catch _ => pure step.written

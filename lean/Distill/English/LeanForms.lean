@@ -12,7 +12,7 @@ namespace Distill.English
 lean_form intro "intro {names}"
 lean_form exact "exact {proof}"
 lean_form claim "have {name} : {type} := {proof}"
-lean_form reduce "suffices {name} : {type} by {tactic}"
+lean_form reduce "suffices {name} : {type} {proof}"
 /-- Prove both parts of `P ∧ Q` or `P ↔ Q`. -/
 lean_form split "constructor"
 /-- Take apart a fact such as `∃ x, P x`. -/

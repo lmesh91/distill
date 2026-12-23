@@ -41,10 +41,12 @@ export interface EditorState {
 	lastSentSource: string;
 	lastInspectedSource: string;
 	errorMessage: string | null;
+	/** Which of the documents that were opened is shown. Undo can go back to another one. */
+	openId: string;
 }
 
 export type EditorEvent =
-	| { type: 'sourceLoaded'; source: string }
+	| { type: 'sourceLoaded'; source: string; openId?: string }
 	| { type: 'sourceSentToLean'; version?: number }
 	| { type: 'leanStatusChanged'; status: string; errorMessage?: string }
 	| {
@@ -79,7 +81,8 @@ export function createEditorState(initialSource: string): EditorState {
 		lastEditAt: 0,
 		lastSentSource: serializeBlocks(history.present),
 		lastInspectedSource: '',
-		errorMessage: null
+		errorMessage: null,
+		openId: ''
 	};
 }
 
@@ -133,9 +136,19 @@ function classifyLeanStatus(
 
 /** Pure transition function for the Distill document editor state machine. */
 export function reduceEditorState(state: EditorState, event: EditorEvent): EditorState {
+	const next = transition(state, event);
+	const { present } = next.history;
+	const isBackOrForth = (event.type === 'undo' || event.type === 'redo') && next !== state;
+	const openId = (isBackOrForth ? present.openId : undefined) ?? next.openId;
+	if ((present.openId ?? '') === openId && next.openId === openId) return next;
+	return { ...next, openId, history: { ...next.history, present: { ...present, openId } } };
+}
+
+function transition(state: EditorState, event: EditorEvent): EditorState {
 	switch (event.type) {
 		case 'sourceLoaded': {
-			const history = createBlockHistory(createUnstructuredDocument(event.source));
+			// Undo goes back to what was open before.
+			const history = pushBlockHistory(state.history, createUnstructuredDocument(event.source));
 			const serialized = serializeBlocks(history.present);
 			return {
 				...state,
@@ -143,6 +156,7 @@ export function reduceEditorState(state: EditorState, event: EditorEvent): Edito
 				history,
 				inspection: null,
 				diagnostics: [],
+				openId: event.openId ?? state.openId,
 				editSeq: state.editSeq + 1,
 				inspectedVersion: -1,
 				pendingAuthorView: null,

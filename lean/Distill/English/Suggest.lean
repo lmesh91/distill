@@ -110,14 +110,14 @@ def suggestReadings (env : Environment) (sentence : String) (known : String → 
       return ((openings.map (· ++ claim ++ ".")).toArray, some read)
   return (#[], none)
 
-/-- Offer to write `suggestion` instead of `ref`. Editors show it as a quick fix. -/
-def offerReading (ref : Syntax) (suggestion : String) : CoreM Unit := do
+/-- Offer to write `suggestion` instead of `ref`. Editors show it as a quick fix, called `title`. -/
+def offerReading (ref : Syntax) (suggestion : String) (title : String := suggestion) : CoreM Unit := do
   let some range := ref.getRange? | return
   Elab.pushInfoLeaf <| .ofCustomInfo {
     stx := ref
     value := Dynamic.mk {
       edit := { range := (← getFileMap).utf8RangeToLspRange range, newText := suggestion }
-      codeActionTitle := suggestion
+      codeActionTitle := title
       suggestion := suggestion : Meta.Tactic.TryThis.TryThisInfo } }
 
 end Distill.English

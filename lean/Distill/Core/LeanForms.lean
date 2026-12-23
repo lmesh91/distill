@@ -62,4 +62,15 @@ def writeLean (env : Environment) (name : Name) (slots : List (String × String)
   | some f => (say f.form (slots.map fun (slot, s) => (slot, { source := s }))).source
   | none => s!"-- {name}"
 
+/-- The tactics of a step, with `intro x y` for `intro x` and `intro y`. -/
+def joinIntros (tactics : Array String) : Array String := Id.run do
+  let mut out := #[]
+  for line in tactics do
+    if let some last := out.back? then
+      if last.startsWith "intro " && line.startsWith "intro " && !(last ++ line).contains '\n' then
+        out := out.pop.push s!"{last} {(line.drop 6).toString}"
+        continue
+    out := out.push line
+  return out
+
 end Distill.Core

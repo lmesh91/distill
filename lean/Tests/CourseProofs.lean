@@ -1,4 +1,4 @@
-import Distill
+import Tests.CodeViewLib
 
 /-!
 # Proofs of a first course
@@ -31,6 +31,8 @@ private def messagesOf (proof : String) : CommandElabM (List String) := do
 private def accepts (name proof : String) : CommandElabM Unit := do
   let found ← messagesOf proof
   unless found.isEmpty do throwError "[{name}] {found}"
+  if let some problem ← codeViewProblem? header (proof.replace "distill example" "distill theorem example of this") then
+    throwError "[{name}] its Lean does not check: {problem}"
 
 private def rejects (name proof why : String) : CommandElabM Unit := do
   let found ← messagesOf proof

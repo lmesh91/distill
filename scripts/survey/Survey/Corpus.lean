@@ -30,7 +30,10 @@ A line `or` separates outcomes that are equally good, such as a fact that is giv
 parts.
 
 **Proofs.** A theorem in Lean, how an author would state it, and how they would prove it. The proof
-is checked against the statement in Lean, so that it is judged even if the statement is not read.
+is checked against the statement in Lean, so that it is judged even if the statement is not read. If both
+are read, they are also checked together, as the document that the author would write. The words of an
+author can have another form than the theorem that the proof is about: "no integer is both even and odd"
+begins with "there is no". Then `means` has the theorem that they state, in Lean.
 
     proof (A B : Set α) (h : A ⊆ B) : A ∩ B = A
     needs both inclusions
@@ -45,7 +48,7 @@ namespace Survey
 inductive Body where
   | claim (meaning : String) (sentences : Array String)
   | step (before : String) (outcomes : Array (Array String)) (sentences : Array String)
-  | proof (theorem_ : String) (statement : String) (proof : Array String)
+  | proof (theorem_ : String) (statement : String) (proof : Array String) (means? : Option String)
 
 structure Block where
   topic : String
@@ -67,6 +70,7 @@ private def parseBlock (topic objects : String) (lines : Array (Nat × String)) 
   let mut statement := #[]
   let mut proof := #[]
   let mut part := ""
+  let mut means? := none
   for (n, l) in lines.drop 1 do
     if l.startsWith "  " then
       if part == "says" then statement := statement.push l
@@ -75,6 +79,7 @@ private def parseBlock (topic objects : String) (lines : Array (Nat × String)) 
     else if l.startsWith "- " then sentences := sentences.push (l.drop 2).toString.trimAscii.toString
     else if l.startsWith "with " then objects := (l.drop 5).toString
     else if l.startsWith "needs " then needs := words (l.drop 6).toString
+    else if l.startsWith "means " then means? := some (l.drop 6).toString
     else if l == "or" then outcomes := outcomes.push #[]
     else if l.startsWith "leaves " then
       outcomes := outcomes.modify (outcomes.size - 1) (·.push (l.drop 7).toString)
@@ -90,7 +95,7 @@ private def parseBlock (topic objects : String) (lines : Array (Nat × String)) 
     return { block with body := .step (first.drop 5).toString goals sentences }
   if first.startsWith "proof " then
     if proof.isEmpty then throw s!"line {line}: a proof has a `by` part"
-    return { block with body := .proof (first.drop 6).toString ("\n".intercalate statement.toList) proof }
+    return { block with body := .proof (first.drop 6).toString ("\n".intercalate statement.toList) proof means? }
   throw s!"line {line}: a block starts with `claim`, `step` or `proof`"
 
 /-- The blocks of a corpus file. -/

@@ -1,0 +1,625 @@
+algebra: Because H is a subgroup and a, b ∈ H, we have a * b ∈ H.
+algebra: By associativity, a⁻¹ * (a * b) = (a⁻¹ * a) * b = b.
+algebra: G is an abelian group.
+algebra: H is a subgroup of G.
+algebra: Hence a * b ∈ H, because H is closed under multiplication.
+algebra: Multiply both sides by a⁻¹ on the left.
+algebra: Since H is a subgroup, a * b ∈ H.
+algebra: This follows from associativity.
+algebra: We have a⁻¹ * (a * b) = (a⁻¹ * a) * b = 1 * b = b.
+algebra: document with {G : Type} [Group G] (H K : Set G) (h : Subgroup H) (k : Subgroup K) : Subgroup (H ∩ K)
+algebra: document with {G : Type} [Group G] (a b c : G) (h : a * b = a * c) : b = c
+algebra: document with {G : Type} [Group G] (e : G) (h : ∀ a : G, e * a = a) : e = 1
+algebra: document with {G : Type} [Group G] (h : ∀ a : G, a * a = 1) : Abelian G
+algebra: proof of {G : Type} [Group G] (H K : Set G) (h : Subgroup H) (k : Subgroup K) : Subgroup (H ∩ K)
+algebra: proof of {G : Type} [Group G] (a b c : G) (h : a * b = a * c) : b = c
+algebra: proof of {G : Type} [Group G] (e : G) (h : ∀ a : G, e * a = a) : e = 1
+algebra: proof of {G : Type} [Group G] (h : ∀ a : G, a * a = 1) : Abelian G
+algebra: statement of {G : Type} [Group G] (H K : Set G) (h : Subgroup H) (k : Subgroup K) : Subgroup (H ∩ K)
+algebra: statement of {G : Type} [Group G] (a b c : G) (h : a * b = a * c) : b = c
+algebra: statement of {G : Type} [Group G] (h : ∀ a : G, a * a = 1) : Abelian G
+analysis: By definition of convergence, there is an N such that -ε < a n - L < ε whenever n ≥ N.
+analysis: S is bounded above by x.
+analysis: The limit of a is L.
+analysis: The sequence a converges to L.
+analysis: a tends to L.
+analysis: document with (a b : ℕ → ℚ) (L M : ℚ) (h : ConvergesTo a L) (k : ConvergesTo b M) : ConvergesTo (fun n => a n + b n) (L + M)
+analysis: document with (c : ℚ) : ConvergesTo (fun _ => c) c
+analysis: document with (f g : ℚ → ℚ) (h : Increasing f) (k : Increasing g) : Increasing (g ∘ f)
+analysis: document with (x : ℚ) (h : ∀ ε : ℚ, 0 < ε → x < ε) : x ≤ 0
+analysis: proof of (a b : ℕ → ℚ) (L M : ℚ) (h : ConvergesTo a L) (k : ConvergesTo b M) : ConvergesTo (fun n => a n + b n) (L + M)
+analysis: proof of (c : ℚ) : ConvergesTo (fun _ => c) c
+analysis: proof of (x : ℚ) (h : ∀ ε : ℚ, 0 < ε → x < ε) : x ≤ 0
+analysis: statement of (a b : ℕ → ℚ) (L M : ℚ) (h : ConvergesTo a L) (k : ConvergesTo b M) : ConvergesTo (fun n => a n + b n) (L + M)
+analysis: statement of (c : ℚ) : ConvergesTo (fun _ => c) c
+analysis: statement of (f g : ℚ → ℚ) (h : Increasing f) (k : Increasing g) : Increasing (g ∘ f)
+cardinality: There is a bijection from α to β.
+cardinality: document with (α : Type) (f : α → α → Prop) : ¬∀ p : α → Prop, ∃ a, f a = p
+cardinality: document with (α : Type) : SameSize α α
+cardinality: document with : SameSize ℕ { n : ℕ // n > 0 }
+cardinality: document with : SameSize ℤ ℤ
+cardinality: proof of (α : Type) (f : α → α → Prop) : ¬∀ p : α → Prop, ∃ a, f a = p
+cardinality: proof of (α : Type) : SameSize α α
+cardinality: proof of : SameSize ℕ { n : ℕ // n > 0 }
+cardinality: statement of (α : Type) (f : α → α → Prop) : ¬∀ p : α → Prop, ∃ a, f a = p
+cardinality: statement of (α : Type) : SameSize α α
+cardinality: statement of : SameSize ℕ { n : ℕ // n > 0 }
+cardinality: statement of : SameSize ℤ ℤ
+cardinality: α has the same cardinality as β.
+contradiction: Assume there is such an integer m.
+contradiction: But we cannot have both a < b and b < a.
+contradiction: These two inequalities contradict each other.
+contradiction: document with (n : ℤ) (h : Even n) : ¬Odd n
+contrapositive: We show that if n is not even, then n * n is not even.
+contrapositive: document with (P Q : Prop) (h : ¬Q → ¬P) : P → Q
+contrapositive: document with (a b : ℤ) (h : a + b > 10) : a > 5 ∨ b > 5
+contrapositive: statement of (P Q : Prop) (h : ¬Q → ¬P) : P → Q
+contrapositive: statement of (a b : ℤ) (h : a + b > 10) : a > 5 ∨ b > 5
+counting: The number of elements of l is 3.
+counting: There are 3 elements in l.
+counting: There are at most n elements in l.
+counting: document with (a b c d : ℕ) (h : a + b + c + d > 4) : a > 1 ∨ b > 1 ∨ c > 1 ∨ d > 1
+counting: document with (l m : List α) : (l ++ m).length = l.length + m.length
+counting: l has 3 elements.
+counting: l has at most n elements.
+counting: l has exactly 3 elements.
+counting: proof of (l m : List α) : (l ++ m).length = l.length + m.length
+counting: statement of (a b c d : ℕ) (h : a + b + c + d > 4) : a > 1 ∨ b > 1 ∨ c > 1 ∨ d > 1
+counting: statement of (l m : List α) : (l ++ m).length = l.length + m.length
+declaration And.elim
+declaration Antisymm.trichotomous_of_antisymm_not
+declaration Array.sum_eq_sum_toList
+declaration Array.toListRev
+declaration Classical.choose
+declaration Classical.decidableInhabited
+declaration Classical.decidable_of_decidable_not
+declaration Classical.epsilon
+declaration Classical.indefiniteDescription
+declaration Classical.inhabited_of_exists
+declaration Classical.inhabited_of_nonempty
+declaration Classical.strongIndefiniteDescription
+declaration Classical.typeDecidable
+declaration Classical.typeDecidableEq
+declaration Decidable.byCases
+declaration Decidable.predToBool
+declaration Empty.elim
+declaration Eq.mp
+declaration Eq.mpr
+declaration Eq.ndrecOn
+declaration Exists.choose
+declaration HEq.elim
+declaration HEq.homo_ndrec
+declaration HEq.homo_ndrec_symm
+declaration HEq.ndrec
+declaration HEq.ndrecOn
+declaration Iff.elim
+declaration Int.lt_iff_le_not_le
+declaration Nat.casesAuxOn
+declaration Nat.dvdProdDvdOfDvdProd
+declaration Nat.lt_iff_le_not_le
+declaration Nat.lt_or_gt
+declaration Nat.not_lt_of_gt
+declaration Nat.not_lt_of_lt
+declaration Nat.recAux
+declaration Nat.recCompiled
+declaration Nat.repeat
+declaration Not.elim
+declaration Option.choice
+declaration Or.by_cases
+declaration Or.by_cases'
+declaration PEmpty.elim
+declaration PSum.inhabitedLeft
+declaration PSum.inhabitedRight
+declaration PSum.nonemptyLeft
+declaration PSum.nonemptyRight
+declaration Pi.instSubsingleton
+declaration Prod.lexLt
+declaration Prod.lexLtDec
+declaration Prod.map
+declaration Quot.hrecOn
+declaration Quot.indep
+declaration Quot.pliftOn
+declaration Quot.recOnSubsingleton
+declaration Quotient
+declaration Quotient.decidableEq
+declaration Quotient.hrecOn
+declaration Quotient.lift
+declaration Quotient.liftOn
+declaration Quotient.liftOn₂
+declaration Quotient.lift₂
+declaration Quotient.mk'
+declaration Quotient.pliftOn
+declaration Quotient.recOnSubsingleton
+declaration Quotient.recOnSubsingleton₂
+declaration SSuperset
+declaration Setoid.trivial
+declaration Squash
+declaration Squash.lift
+declaration Squash.mk
+declaration Sum.inhabitedLeft
+declaration Sum.inhabitedRight
+declaration Sum.nonemptyLeft
+declaration Sum.nonemptyRight
+declaration Superset
+declaration Task.Priority
+declaration Task.bind
+declaration Task.map
+declaration Task.spawn
+declaration Thunk.bind
+declaration Thunk.fnImpl
+declaration Thunk.map
+declaration Thunk.pure
+declaration Total.asymm_of_total_not
+declaration [anonymous]
+declaration _example
+declaration bne
+declaration decidable_dvd
+declaration decidable_of_bool
+declaration decidable_of_decidable_of_eq
+declaration decidable_of_decidable_of_iff
+declaration decidable_of_iff
+declaration decidable_of_iff'
+declaration emptyRelation
+declaration exists_prop_decidable
+declaration forall_prop_decidable
+declaration instBEq
+declaration instDecidableEqOfLawfulBEq
+declaration instLT
+declaration instLawfulOrderLT
+declaration instMax
+declaration instMin
+declaration instNeZeroSucc
+declaration iteInduction
+declaration mk
+declaration noConfusionEnum
+declaration noConfusionTypeEnum
+declaration propDecidable
+declaration rec
+declaration recOn
+declaration rel
+declaration thunkCoe
+declaration toBoolUsing
+direct: As n is even, we can write n = 2 * k, where k is an integer.
+direct: Every even integer has an even square.
+direct: Hence a < c by transitivity.
+direct: Let k be an integer such that n = 2 * k.
+direct: So n * n = 2(2kk).
+direct: The sum of any two odd integers is even.
+direct: We have a < b < c, so a < c.
+direct: a * a is odd, and the same holds for b.
+direct: a ∤ b.
+direct: document with (a b : ℤ) (h : Odd a) (k : Odd b) : Even (a + b)
+direct: document with (a b : ℤ) (h : Odd a) (k : Odd b) : Odd (a * b)
+direct: document with (a b c : ℤ) (h : a ∣ b) (k : a ∣ c) : a ∣ b + c
+direct: document with (n : ℤ) (h : Even n) : Even (n * n)
+direct: document with (n : ℤ) : Even (n * n + n)
+direct: proof of (a b : ℤ) (h : Odd a) (k : Odd b) : Even (a + b)
+direct: statement of (a b : ℤ) (h : Odd a) (k : Odd b) : Even (a + b)
+direct: statement of (a b c : ℤ) (h : a ∣ b) (k : a ∣ c) : a ∣ b + c
+disproof: document with : ¬∀ A B C : Set ℕ, A ∩ B = A ∩ C → B = C
+disproof: statement of : ¬∀ A B C : Set ℕ, A ∩ B = A ∩ C → B = C
+functions: Every y is f(x) for some x.
+functions: Let a and b be such that f(a) = f(b).
+functions: document with (f : α → β) (A B : Set α) : Image f (A ∩ B) ⊆ Image f A ∩ Image f B
+functions: document with (f : α → β) (A B : Set β) (h : A ⊆ B) : Preimage f A ⊆ Preimage f B
+functions: document with (f : α → β) (g : β → γ) (h : Function.Injective f) (k : Function.Injective g) : Function.Injective (g ∘ f)
+functions: document with (f : α → β) (g : β → γ) (h : Function.Surjective f) (k : Function.Surjective g) : Function.Surjective (g ∘ f)
+functions: document with (f : ℤ → ℤ) (h : ∀ x, f x = 5 - x) : Bijective f
+functions: document with : Function.Injective (fun x : ℤ => 3 * x + 1)
+functions: f is a bijection from α to β.
+functions: statement of (f : α → β) (A B : Set α) : Image f (A ∩ B) ⊆ Image f A ∩ Image f B
+functions: statement of (f : α → β) (A B : Set β) (h : A ⊆ B) : Preimage f A ⊆ Preimage f B
+functions: statement of (f : α → β) (g : β → γ) (h : Function.Injective f) (k : Function.Injective g) : Function.Injective (g ∘ f)
+functions: statement of (f : α → β) (g : β → γ) (h : Function.Surjective f) (k : Function.Surjective g) : Function.Surjective (g ∘ f)
+functions: statement of (f : ℤ → ℤ) (h : ∀ x, f x = 5 - x) : Bijective f
+functions: statement of : Function.Injective (fun x : ℤ => 3 * x + 1)
+iff: document with (A B : Set α) (x : α) : x ∈ A ∩ B ↔ x ∈ B ∩ A
+iff: statement of (A B : Set α) (x : α) : x ∈ A ∩ B ↔ x ∈ B ∩ A
+induction: document with (P : ℕ → Prop) (h0 : P 0) (h1 : P 1) (hs : ∀ n, P n → P (n + 2)) : ∀ n, P n
+induction: document with (a : ℕ → ℕ) (h : a 0 = 0) (hs : ∀ n, a (n + 1) = a n + 2) : ∀ n, a n = 2 * n
+induction: document with (f : ℕ → ℕ) (h0 : f 0 = 0) (h : ∀ n, f (n + 1) = f n + 2) (n : ℕ) : f n = 2 * n
+induction: document with (n : ℕ) : 3 ∣ 4 ^ n - 1
+induction: document with (s : ℕ → ℕ) (h0 : s 0 = 0) (h : ∀ n, s (n + 1) = s n + (n + 1)) (n : ℕ) : 2 * s n = n * (n + 1)
+induction: proof of (n : ℕ) : 3 ∣ 4 ^ n - 1
+induction: proof of (s : ℕ → ℕ) (h0 : s 0 = 0) (h : ∀ n, s (n + 1) = s n + (n + 1)) (n : ℕ) : 2 * s n = n * (n + 1)
+induction: statement of (P : ℕ → Prop) (h0 : P 0) (h1 : P 1) (hs : ∀ n, P n → P (n + 2)) : ∀ n, P n
+induction: statement of (a : ℕ → ℕ) (h : a 0 = 0) (hs : ∀ n, a (n + 1) = a n + 2) : ∀ n, a n = 2 * n
+induction: statement of (f : ℕ → ℕ) (h0 : f 0 = 0) (h : ∀ n, f (n + 1) = f n + 2) (n : ℕ) : f n = 2 * n
+induction: statement of (s : ℕ → ℕ) (h0 : s 0 = 0) (h : ∀ n, s (n + 1) = s n + (n + 1)) (n : ℕ) : 2 * s n = n * (n + 1)
+logic: Every integer x has an integer y with x + y = 0.
+logic: If P then Q, and conversely.
+logic: P is a sufficient condition for Q.
+logic: P is necessary and sufficient for Q.
+logic: P, but also Q.
+logic: Q is necessary for P.
+logic: Suppose P; then Q.
+logic: We can find an integer x such that x + x = 6.
+logic: document with (P Q R : Prop) (h : P → Q) (k : Q → R) : P → R
+logic: document with (P Q R : Prop) : P ∧ (Q ∨ R) → P ∧ Q ∨ P ∧ R
+logic: document with (h : P → Q) (k : ¬Q) : ¬P
+logic: document with : ¬(P ∨ Q) ↔ ¬P ∧ ¬Q
+logic: proof of : ¬(P ∨ Q) ↔ ¬P ∧ ¬Q
+logic: statement of (P Q R : Prop) : P ∧ (Q ∨ R) → P ∧ Q ∨ P ∧ R
+logic: statement of (h : P → Q) (k : ¬Q) : ¬P
+moves: Let y ∈ A.
+moves: Say x ∈ A ∩ B.
+moves: So it is sufficient to prove that x ∈ B.
+moves: So suppose x ∈ A ∩ B.
+moves: Suppose x ∉ A, and let us derive a contradiction.
+moves: The element x works.
+moves: Then x is an element of A and of B.
+moves: This is the definition of A ⊆ B.
+moves: We can take y to be x.
+numbers: document with (a b : ℕ) (h : a ∣ b) (k : b ∣ a) : a = b
+numbers: document with (a b c d n : ℤ) (h : a ≡ b (mod n)) (k : c ≡ d (mod n)) : a + c ≡ b + d (mod n)
+numbers: document with (n : ℤ) (h : a ≡ b (mod n)) (k : b ≡ c (mod n)) : a ≡ c (mod n)
+numbers: document with (p : ℕ) (h : Prime p) (k : Even (p : ℤ)) : p = 2
+numbers: gcd(p, q) = 1.
+numbers: proof of (a b : ℕ) (h : a ∣ b) (k : b ∣ a) : a = b
+numbers: proof of (n : ℤ) (h : a ≡ b (mod n)) (k : b ≡ c (mod n)) : a ≡ c (mod n)
+numbers: statement of (a b : ℕ) (h : a ∣ b) (k : b ∣ a) : a = b
+numbers: statement of (a b c d n : ℤ) (h : a ≡ b (mod n)) (k : c ≡ d (mod n)) : a + c ≡ b + d (mod n)
+numbers: statement of (p : ℕ) (h : Prime p) (k : Even (p : ℤ)) : p = 2
+relations: document with (R : α → α → Prop) (hs : Symmetric R) (ht : Transitive R) (a b c : α) (h : R a b) (k : R c b) : R a c
+relations: document with (R S : α → α → Prop) (h : Reflexive R) (k : Reflexive S) : Reflexive (fun x y => R x y ∧ S x y)
+relations: document with (n : ℤ) : Reflexive (Congruent n)
+relations: statement of (R : α → α → Prop) (hs : Symmetric R) (ht : Transitive R) (a b c : α) (h : R a b) (k : R c b) : R a c
+relations: statement of (R S : α → α → Prop) (h : Reflexive R) (k : Reflexive S) : Reflexive (fun x y => R x y ∧ S x y)
+relations: statement of (n : ℤ) : Reflexive (Congruent n)
+sets: A and B have no elements in common.
+sets: A and B have the same elements.
+sets: Since each set is a subset of the other, A = B.
+sets: We have shown both inclusions, so A = B.
+sets: We prove that each set is contained in the other.
+sets: We use a double containment argument.
+sets: document with (A : Set α) : (∅ : Set α) ⊆ A
+sets: document with (A B : Set α) (h : A ⊆ B) : A ∩ B = A
+sets: document with (A B : Set α) (h : A ⊆ B) : PowerSet A ⊆ PowerSet B
+sets: document with (A B C : Set α) (h : A ⊆ B) : A \ C ⊆ B \ C
+sets: document with (A B C : Set α) (h : A ⊆ C) (k : B ⊆ C) : A ∪ B ⊆ C
+sets: proof of (A : Set α) : (∅ : Set α) ⊆ A
+sets: proof of (A B : Set α) (h : A ⊆ B) : A ∩ B = A
+sets: statement of (A : Set α) : (∅ : Set α) ⊆ A
+sets: statement of (A B : Set α) (h : A ⊆ B) : PowerSet A ⊆ PowerSet B
+sets: statement of (A B C : Set α) (h : A ⊆ B) : A \ C ⊆ B \ C
+sets: statement of (A B C : Set α) (h : A ⊆ C) (k : B ⊆ C) : A ∪ B ⊆ C
+theorem Array.all_filterMap'
+theorem Array.all_flatten'
+theorem Array.all_iff_forall
+theorem Array.anyM_eq_anyM_loop
+theorem Array.anyM_loop_cons
+theorem Array.anyM_loop_iff_exists
+theorem Array.anyM_toList
+theorem Array.any_filterMap'
+theorem Array.any_flatten'
+theorem Array.back_append_left
+theorem Array.contains_eq_mem
+theorem Array.elem_eq_mem
+theorem Array.eq_iff_flatten_eq
+theorem Array.eq_push_of_size_ne_zero
+theorem Array.eq_push_pop_back!_of_size_ne_zero
+theorem Array.extract_loop_of_ge
+theorem Array.extract_loop_succ
+theorem Array.extract_loop_zero
+theorem Array.extract_size
+theorem Array.filterMap_push
+theorem Array.filterMap_replicate
+theorem Array.filter_push
+theorem Array.filter_replicate
+theorem Array.flatten_reverse
+theorem Array.foldlM_congr
+theorem Array.foldlM_loop_empty
+theorem Array.foldlM_start_stop
+theorem Array.foldl_flatten
+theorem Array.foldl_flatten'
+theorem Array.foldl_induction
+theorem Array.foldrM_congr
+theorem Array.foldrM_fold_empty
+theorem Array.foldrM_start_stop
+theorem Array.foldr_flatten
+theorem Array.foldr_flatten'
+theorem Array.foldr_induction
+theorem Array.getD_eq_getD_getElem?
+theorem Array.getD_getElem?_setIfInBounds
+theorem Array.getElem?_modify
+theorem Array.getElem?_push
+theorem Array.getElem?_set
+theorem Array.getElem?_set_ne
+theorem Array.getElem_eq_getElem_reverse
+theorem Array.getElem_extract_loop_ge
+theorem Array.getElem_extract_loop_lt
+theorem Array.getElem_modify
+theorem Array.getElem_ofFn
+theorem Array.getElem_replace
+theorem Array.getElem_set
+theorem Array.getElem_swap
+theorem Array.getElem_swapIfInBounds
+theorem Array.isEmpty_replicate
+theorem Array.mapM_eq_foldlM
+theorem Array.map_filter_eq_foldl
+theorem Array.map_inj
+theorem Array.map_push
+theorem Array.mem_dite_empty_left
+theorem Array.mem_dite_empty_right
+theorem Array.mem_ite_empty_left
+theorem Array.mem_ite_empty_right
+theorem Array.pop_append
+theorem Array.pop_replicate
+theorem Array.replace_append
+theorem Array.replace_push
+theorem Array.replace_singleton
+theorem Array.replicate_beq_replicate
+theorem Array.reverse_flatten
+theorem Array.setIfInBounds_append
+theorem Array.setIfInBounds_eq_empty_iff
+theorem Array.set_append
+theorem Array.set_eq_empty_iff
+theorem Array.set_push
+theorem Array.size_flatten
+theorem Array.size_modify
+theorem Array.size_replace
+theorem Array.size_reverse
+theorem Array.size_swapIfInBounds
+theorem Array.swap_comm
+theorem Array.swap_swap
+theorem Array.toList_filter'
+theorem Array.toList_filterMap'
+theorem Array.toList_flatten
+theorem Array.toList_reverse
+theorem Bool.dite_false_left_eq_false
+theorem Bool.dite_false_left_eq_true
+theorem Bool.dite_false_right_eq_false
+theorem Bool.dite_false_right_eq_true
+theorem Bool.dite_true_left_eq_false
+theorem Bool.dite_true_left_eq_true
+theorem Bool.dite_true_right_eq_false
+theorem Bool.dite_true_right_eq_true
+theorem Bool.ite_false_left_eq_false
+theorem Bool.ite_false_left_eq_true
+theorem Bool.ite_false_right_eq_false
+theorem Bool.ite_false_right_eq_true
+theorem Bool.ite_true_left_eq_false
+theorem Bool.ite_true_left_eq_true
+theorem Bool.ite_true_right_eq_false
+theorem Bool.ite_true_right_eq_true
+theorem Classical.byContradiction
+theorem Classical.em
+theorem Classical.propComplete
+theorem Decidable.not_imp_not
+theorem Decidable.not_imp_symm
+theorem Decidable.of_not_imp
+theorem Decidable.of_not_not
+theorem HEq.symm
+theorem Int.add_assoc
+theorem Int.beq'_eq
+theorem Int.beq'_eq_beq
+theorem Int.eq_zero_of_dvd_of_natAbs_lt_natAbs
+theorem Int.le_max_left
+theorem Int.le_min
+theorem Int.lt_iff_le_and_ne
+theorem Int.lt_iff_le_and_not_ge
+theorem Int.max_add_left
+theorem Int.max_add_right
+theorem Int.max_le
+theorem Int.min_add_left
+theorem Int.min_add_right
+theorem Int.min_le_right
+theorem Int.mul_assoc
+theorem Int.mul_comm
+theorem Int.mul_eq_zero
+theorem Int.natAbs_add_le
+theorem Int.natAbs_eq_natAbs_iff
+theorem Int.natAbs_mul
+theorem Int.ne_of_lt
+theorem Int.negOfNat_add
+theorem Int.ofNat_sub
+theorem Int.subNatNat_add_add
+theorem Int.subNatNat_add_left
+theorem Int.subNatNat_elim
+theorem Int.subNatNat_eq_coe
+theorem Int.subNatNat_of_sub_eq_succ
+theorem Int.subNatNat_of_sub_eq_zero
+theorem Int.toNat_sub
+theorem List.Pairwise.imp
+theorem List.Pairwise.sublist
+theorem List.Sublist.append_right
+theorem List.Sublist.drop
+theorem List.Sublist.eq_of_length
+theorem List.Sublist.filterMap
+theorem List.Sublist.length_le
+theorem List.Sublist.refl
+theorem List.Sublist.reverse
+theorem List.Sublist.subset
+theorem List.Sublist.trans
+theorem List.append_sublist_append_left
+theorem List.cons_sublist_iff
+theorem List.flatten_sublist_iff
+theorem List.foldrM_push_eq_append
+theorem List.infix_cons_iff
+theorem List.infix_of_mem_flatten
+theorem List.isSublist_iff_sublist
+theorem List.mapM_toArray
+theorem List.nil_sublist
+theorem List.nodup_iff_eq_of_getElem_eq
+theorem List.pairwise_append_comm
+theorem List.pairwise_filterMap
+theorem List.pairwise_iff_getElem
+theorem List.pairwise_pmap
+theorem List.prefix_of_prefix_length_le
+theorem List.reverse_infix
+theorem List.sublist_append_iff
+theorem List.sublist_append_left
+theorem List.sublist_append_right
+theorem List.sublist_cons_iff
+theorem List.sublist_filterMap_iff
+theorem List.sublist_flatten_iff
+theorem List.sublist_replicate_iff
+theorem List.suffix_cons_iff
+theorem List.unzip_toArray
+theorem Nat.add_assoc
+theorem Nat.add_comm
+theorem Nat.add_one_ne
+theorem Nat.beq_refl
+theorem Nat.eq_zero_of_add_eq_zero
+theorem Nat.gcd.induction
+theorem Nat.gcd_eq_iff
+theorem Nat.gcd_right_eq_iff
+theorem Nat.le.dest
+theorem Nat.le_add_right
+theorem Nat.le_of_sub_eq_zero
+theorem Nat.le_of_sub_le_sub_right
+theorem Nat.mul_assoc
+theorem Nat.mul_comm
+theorem Nat.mul_pow
+theorem Nat.mul_sub_right_distrib
+theorem Nat.ne_add_one
+theorem Nat.ne_zero_of_lt
+theorem Nat.pow_gcd_pow
+theorem Nat.pow_le_pow_left
+theorem Nat.pow_le_pow_right
+theorem Nat.rec_eq_recCompiled
+theorem Nat.sub_le_sub_right
+theorem Nat.sub_lt_sub_left
+theorem Nat.sub_lt_sub_right
+theorem Nat.sub_ne_zero_of_lt
+theorem Nat.sub_self
+theorem Nat.sub_succ_lt_self
+theorem Nat.succ.inj
+theorem Nat.succ.injEq
+theorem Nat.succ_add
+theorem Nat.zero_add
+theorem Nat.zero_lt_of_lt
+theorem Nat.zero_lt_sub_of_lt
+theorem Nat.zero_mul
+theorem Nat.zero_ne_one
+theorem Nat.zero_pow_of_pos
+theorem Option.SomeLtNone.wellFounded_lt
+theorem Option.all_guard
+theorem Option.all_merge
+theorem Option.all_min
+theorem Option.any_guard
+theorem Option.any_max
+theorem Option.any_merge
+theorem Option.bind_comm
+theorem Option.dite_none_left_eq_some
+theorem Option.dite_none_right_eq_some
+theorem Option.elim_pfilter
+theorem Option.filter_beq_self
+theorem Option.filter_eq_some_iff
+theorem Option.filter_filter
+theorem Option.filter_lt
+theorem Option.filter_or_filter
+theorem Option.filter_pmap
+theorem Option.getD_guard
+theorem Option.getD_of_ne_none
+theorem Option.get_guard
+theorem Option.get_merge
+theorem Option.get_min
+theorem Option.guard_beq_some
+theorem Option.guard_lt_some
+theorem Option.guard_or_guard
+theorem Option.isNone_max
+theorem Option.isNone_min
+theorem Option.isNone_pfilter_iff
+theorem Option.isSome_dite
+theorem Option.isSome_dite'
+theorem Option.isSome_eq_isSome
+theorem Option.isSome_ite
+theorem Option.isSome_ite'
+theorem Option.isSome_max
+theorem Option.isSome_min
+theorem Option.ite_none_left_eq_some
+theorem Option.ite_none_right_eq_some
+theorem Option.join_max
+theorem Option.join_min
+theorem Option.join_pfilter
+theorem Option.le_filter
+theorem Option.le_min
+theorem Option.left_le_max
+theorem Option.left_le_of_merge_le
+theorem Option.left_lt_of_merge_lt
+theorem Option.map_max
+theorem Option.map_min
+theorem Option.max_eq_left
+theorem Option.max_eq_left_of_lt
+theorem Option.max_eq_none_iff
+theorem Option.max_eq_or
+theorem Option.max_eq_right
+theorem Option.max_eq_right_of_lt
+theorem Option.max_eq_some_iff
+theorem Option.max_le
+theorem Option.merge_eq_none_iff
+theorem Option.merge_eq_some_iff
+theorem Option.merge_join
+theorem Option.merge_le
+theorem Option.merge_le_iff
+theorem Option.merge_lt
+theorem Option.merge_lt_iff
+theorem Option.merge_max
+theorem Option.min_eq_left
+theorem Option.min_eq_left_of_lt
+theorem Option.min_eq_none_iff
+theorem Option.min_eq_or
+theorem Option.min_eq_right
+theorem Option.min_eq_right_of_lt
+theorem Option.min_eq_some_iff
+theorem Option.min_le_left
+theorem Option.min_le_right
+theorem Option.or_assoc
+theorem Option.pelim_guard
+theorem Option.pelim_pfilter
+theorem Option.pfilter_congr
+theorem Option.pfilter_filter
+theorem Option.pfilter_guard
+theorem Option.pfilter_join
+theorem Option.pfilter_le
+theorem Option.pfilter_pfilter
+theorem Option.pmap_guard
+theorem Option.reflBEq_iff
+theorem Option.right_le_max
+theorem Option.right_le_of_merge_le
+theorem Option.right_lt_of_merge_lt
+theorem Option.self_beq_filter
+theorem Option.some_eq_dite_none_left
+theorem Option.some_eq_dite_none_right
+theorem Option.some_eq_ite_none_left
+theorem Option.some_eq_ite_none_right
+theorem Option.wellFounded_lt
+theorem Std.IsLinearOrder.of_refl_of_antisymm_of_lawfulOrderMax
+theorem Std.IsLinearOrder.of_refl_of_antisymm_of_lawfulOrderMin
+theorem _example
+theorem decide_eq_decide
+theorem dite_eq_left_iff
+theorem dite_eq_right_iff
+theorem dite_false_left
+theorem dite_false_right
+theorem dite_iff_left_iff
+theorem dite_iff_right_iff
+theorem dite_true_left
+theorem dite_true_right
+theorem eqRec_heq_iff
+theorem heq_eqRec_iff
+theorem ite_decide_not_self_left
+theorem ite_decide_not_self_right
+theorem ite_decide_self_left
+theorem ite_decide_self_right
+theorem ite_eq_left_iff
+theorem ite_eq_right_iff
+theorem ite_iff_left_iff
+theorem ite_iff_right_iff
+theorem ite_not_self_left
+theorem ite_not_self_right
+theorem left_eq_dite_iff
+theorem left_eq_ite_iff
+theorem left_iff_dite_iff
+theorem left_iff_ite_iff
+theorem negSucc_mul_negSucc'
+theorem negSucc_mul_ofNat'
+theorem ofNat_mul_negSucc'
+theorem rel.refl
+theorem rel_of_eq
+theorem right_eq_dite_iff
+theorem right_eq_ite_iff
+theorem right_iff_dite_iff
+theorem right_iff_ite_iff
+theorem type_eq_of_heq

@@ -1,3 +1,4 @@
+import Survey.Check
 import Survey.Library
 import Survey.Proofread
 import Survey.Sentences
@@ -9,7 +10,8 @@ import Survey.Sentences
     lake exe survey library [file …]      how much of Lean's own library is explained
     lake exe survey proofread [file …]    mistakes that a reader would see, all listed (`--check` fails if there are any)
     lake exe survey --write               both, written to `docs/scaling/coverage.md`
-    lake exe survey --check               both, and fails if a number in that file has got worse or the gallery has a mistake
+    lake exe survey --check               both, and fails if a number in that file has got worse, if something that
+                                          worked does not, if the gallery has a mistake, or if anything is misread
 
 With `--list`, every sentence or theorem that did not work is listed.
 -/
@@ -49,6 +51,10 @@ structure Report where
   numbers : List (String × Nat)
   /-- Nothing is wrong at all. Only the proofreader aims at that. -/
   isClean : Bool := true
+  /-- What Distill takes to mean something else. One of these is worse than anything that is not read. -/
+  misread : Array String := #[]
+  /-- Everything that does not work, by a name that stays the same. -/
+  gaps : Array String := #[]
 
 def corpusDir : System.FilePath := "../scripts/survey/corpus"
 
@@ -68,26 +74,37 @@ def surveySentences (env : Environment) (topics : List String) (list : Bool) : I
           | .understood => none
           | .unread => some "not read"
           | .failed e => some s!"FAILED: {shorten e}"
+          | .asked => some "Distill asks what is meant"
           | .misread e => some s!"MISREAD: {shorten e}"
         if let some why := why? then IO.println s!"{file}:{r.line}: {r.text}  -- {why}"
       for r in p do
-        if !r.statement.isUnderstood || !r.proof.isUnderstood then
+        if !r.statement.isUnderstood || !r.proof.isUnderstood || !r.document.isUnderstood then
           let say : Outcome → String
-            | .understood => "ok" | .unread => "not read"
+            | .understood => "ok" | .unread => "not read" | .asked => "Distill asks what is meant"
             | .failed e => s!"failed: {shorten e}" | .misread e => s!"misread: {shorten e}"
-          IO.println s!"{file}:{r.line}: PROOF of {shorten r.theorem_ 70}  -- statement {say r.statement}; proof {say r.proof} {r.unread.toList.map (shorten · 70)}"
+          IO.println s!"{file}:{r.line}: PROOF of {shorten r.theorem_ 70}  -- statement {say r.statement}; proof {say r.proof}; together {say r.document} {r.unread.toList.map (shorten · 70)}"
   let good (r : SentenceResult) := r.outcome.isUnderstood
-  let misread := (sentences.filter fun r => r.outcome matches .misread _).size
+  let place (topic : String) (what : String) := s!"{topic}: {" ".intercalate ((what.split Char.isWhitespace).toStringList.filter (!·.isEmpty))}"
+  let parts := sentences.map (fun r => (place r.topic r.text, r.outcome)) ++ proofs.flatMap fun r =>
+    #[(place r.topic s!"statement of {r.theorem_}", r.statement), (place r.topic s!"proof of {r.theorem_}", r.proof),
+      (place r.topic s!"document with {r.theorem_}", r.document)]
+  let misread := parts.filterMap fun (name, outcome) => match outcome with
+    | .misread how => some s!"{name}  -- read as {shorten how}"
+    | _ => none
+  let gaps := parts.filterMap fun (name, outcome) => if outcome.isUnderstood then none else some name
   let count := total sentences good
   let stated := total proofs (·.statement.isUnderstood)
   let proved := total proofs (·.proof.isUnderstood)
+  let whole := total proofs (·.document.isUnderstood)
   let text := s!"## English that is read\n\nOf the sentences in `scripts/survey/corpus`, **{count}** are \
-    understood as their author meant them, and {misread} are misread. {stated} of the theorems can be \
-    stated in the author's words, and {proved} of their proofs check without a change.\n\n" ++
+    understood as their author meant them. {stated} of the theorems can be \
+    stated in the author's words, and {proved} of their proofs check without a change when the theorem is given \
+    in Lean. **{whole}** are read as whole documents: the author's statement means the theorem, and the author's \
+    proof under it checks. {misread.size} sentences and statements are misread.\n\n" ++
     table ["Topic", "Sentences"] ((countBy sentences (#[·.topic]) good).map fun (k, c) => [k, toString c]) ++
     "\n" ++ table ["What a sentence needs", "Sentences"]
       ((countBy sentences (·.needs) good).qsort (·.2.all > ·.2.all) |>.map fun (k, c) => [k, toString c])
-  return { text, numbers := [("sentences", count.good), ("statements", stated.good), ("proofs", proved.good)] }
+  return { text, numbers := [("sentences", count.good), ("statements", stated.good), ("proofs", proved.good), ("documents", whole.good)], misread, gaps }
 
 unsafe def surveyLibrary (env : Environment) (files : List String) (list : Bool) : IO Report := do
   let root := (← findSysroot) / "src" / "lean"
@@ -105,6 +122,8 @@ unsafe def surveyLibrary (env : Environment) (files : List String) (list : Bool)
       for e in ts do
         for u in e.unexplained do IO.println s!"{file}:{e.line}: {u.theoremName}  {u.kind}  {u.source}"
   let explained := total theorems (·.explained)
+  let gaps := (theorems.filter (!·.explained)).map (s!"theorem {·.name}") ++
+    (others.filter (!·.headerReads)).map (s!"declaration {·.name}")
   let reads := total others (·.headerReads)
   let unexplained := theorems.flatMap (·.unexplained)
   let kinds := (countBy unexplained (#[·.kind]) fun _ => true).qsort (·.2.all > ·.2.all)
@@ -116,7 +135,8 @@ unsafe def surveyLibrary (env : Environment) (files : List String) (list : Bool)
     table ["Kind", "Steps", "Example"] ((kinds.take 25).map fun (k, c) =>
       let example_ := ((unexplained.find? (·.kind == k)).map (·.source)).getD ""
       [s!"`{k}`", toString c.all, s!"`{(example_.replace "|" "\\|").replace "`" "'"}`"])
-  return { text, numbers := [("theorems explained", explained.good), ("declarations stated", reads.good)] }
+  return { text, numbers := [("theorems explained", explained.good), ("declarations stated", reads.good)],
+           gaps := gaps }
 
 /-- Proofread the gallery. The number is of sentences without a mistake. -/
 unsafe def surveyGallery (env : Environment) (files : List String) (list : Bool) : IO Report := do
@@ -138,6 +158,9 @@ unsafe def surveyGallery (env : Environment) (files : List String) (list : Bool)
   return { text, numbers := [("gallery sentences without a mistake", count - wrong)], isClean := findings.isEmpty }
 
 def coverageFile : System.FilePath := "../docs/scaling/coverage.md"
+
+/-- Everything that is known not to work, one in each line. What is not in it has to work. -/
+def gapsFile : System.FilePath := "../docs/scaling/gaps.txt"
 
 /-- The numbers are in the report itself, so that there is one place to look at and to change. -/
 def numbersLine (numbers : List (String × Nat)) : String :=
@@ -174,18 +197,22 @@ unsafe def main (args : List String) : IO UInt32 := do
     let before := readNumbers (← try IO.FS.readFile coverageFile catch _ => pure "")
     for (k, n) in numbers do
       IO.println s!"{k}: {n}{((before.lookup k).map (s!" (was {·})")).getD ""}"
+    let misread := sentences.misread
+    let gaps := ((sentences.gaps ++ library.gaps).qsort (· < ·)).toList.eraseDups
+    let gapsBefore := ((← try IO.FS.readFile gapsFile catch _ => pure "").splitOn "\n").filter (!·.isEmpty)
     if flags.contains "--write" then
+      -- A list that says what is not read yet is no place for what is read wrongly.
+      unless misread.isEmpty do
+        IO.eprintln s!"These are misread, so nothing is written:\n{"\n".intercalate misread.toList}"
+        return 1
+      IO.FS.writeFile gapsFile ("\n".intercalate gaps ++ "\n")
       IO.FS.writeFile coverageFile <| s!"# Coverage\n\n{numbersLine numbers}\n\nMade by `lake exe survey \
         --write` in `lean/`. CI runs `lake exe survey --check`, which fails when one of these numbers gets \
-        worse.\n\n" ++ sentences.text ++ "\n" ++ library.text ++ "\n" ++ gallery.text
+        worse, when something stops working that is not in `gaps.txt`, and when anything at all is misread.\n\n" ++ sentences.text ++ "\n" ++ library.text ++ "\n" ++ gallery.text
     if flags.contains "--check" then
-      let worse := numbers.filter fun (k, n) => ((before.lookup k).map fun b => decide (n < b)).getD false
-      unless worse.isEmpty do
-        IO.eprintln s!"Worse than docs/scaling/coverage.md: {worse.map (·.1)}. Compare \
-          `lake exe survey --list` before and after your change. If the change is right anyway, run \
-          `lake exe survey --write`."
-        return 1
-      unless gallery.isClean do
-        IO.eprintln "The gallery has mistakes. `lake exe survey proofread` lists them."
-        return 1
+      let findings : Findings := {
+        misread := misread.toList, gaps, knownGaps := gapsBefore, numbers, numbersBefore := before
+        galleryIsClean := gallery.isClean }
+      for problem in findings.problems do IO.eprintln s!"{problem}\n"
+      return if findings.problems.isEmpty then 0 else 1
     return 0

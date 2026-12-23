@@ -14,6 +14,7 @@ import urllib.request
 from pathlib import Path
 
 from free_ports import require_free_ports
+from test_browser import launch_browser
 
 from playwright.sync_api import sync_playwright
 
@@ -204,7 +205,7 @@ def main():
             except OSError:
                 time.sleep(0.25)
         with sync_playwright() as p:
-            browser = p.chromium.launch()
+            browser = launch_browser(p)
             page = browser.new_page(viewport={"width": 1280, "height": 840})
             page.goto(URL)
             page.wait_for_function(

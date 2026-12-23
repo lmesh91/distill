@@ -68,6 +68,13 @@ syntax (name := Slot.description) (&"an " <|> &"a ")? descriptionParser : distil
 syntax (name := Slot.sources) distill_fact_list : distill_slot
 /-- Values for some objects: "x = 3 and y = 5". -/
 syntax (name := Slot.values) distill_value_list : distill_slot
+/-- "a", "any" or "two" before a kind of object, unless `a` is the name of the object: "Let a, b ∈ ℤ". -/
+syntax (name := Slot.article) atomic((&"an " <|> &"any " <|> &"some " <|> &"two " <|> &"a ")
+  notFollowedBy(", " <|> " ∈ " <|> ":" <|> " = " <|> " ≠ " <|> " < " <|> " > " <|> " ≤ " <|> " ≥ " <|> " ⊆ " <|> " ∣ "
+    <|> &"and " <|> &"be " <|> &"with " <|> &"such " <|> &"in ")) : distill_slot
+/-- A property that says why something holds: "symmetry" in "symmetry gives R b a". -/
+syntax (name := Slot.property) atomic(notFollowedBy(&"This " <|> &"this " <|> &"which " <|> &"it " <|> &"It ") ident
+  lookahead(&"gives " <|> &"yields " <|> &"implies " <|> &"shows ")) : distill_slot
 /-- One value, which the sentence does not name: "3 is a counterexample". -/
 syntax (name := Slot.value)
   atomic(formulaParser lookahead(&"is " &"a " &"counterexample")) : distill_slot
@@ -82,6 +89,8 @@ syntax (name := Slot.about) formulaParser : distill_slot
 /-- What the step of an induction is called, unlike the base case. -/
 syntax (name := Slot.inductive) (&"inductive " <|> &"Inductive " <|> &"induction " <|> &"Induction ")
   (&"step" <|> &"case") : distill_slot
+/-- An induction that supposes the claim for everything smaller. -/
+syntax (name := Slot.strong) (&"strong " <|> &"complete ") : distill_slot
 /-- Words that say that a goal needs nothing more. -/
 syntax (name := Slot.closes) &"is "
   (&"clear" <|> &"trivial" <|> &"immediate" <|> &"obvious" <|> &"true") : distill_slot
@@ -204,11 +213,19 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
   | ``Move.introduce =>
     if let some fact := slot `claim then return .introduce #[.fact fact]
     if let some phrase := slot `described then
+      if let some kind := slots.find? `description then
+        return .introduce #[.described #[] (phraseWithKind phrase kind[1])]
       return .introduce #[(plainIntro? phrase).getD (.described #[] phrase)]
     let names := extractVarList (← slot `objects)
     return .introduce #[.described (names.map (·.raw)) (← slots.find? `description)[1]]
   | ``Move.claim =>
     let facts := (slot `sources).elim #[] extractFactList ++ facts
+    -- "Symmetry gives R b a" is "R b a by symmetry".
+    let reason := match slot `property with
+      | some name =>
+        let word := mkIdentFrom name (Name.mkSimple name.getId.toString.decapitalize)
+        { reason with given? := some (mkNode ``drBy #[mkNullNode, mkAtomFrom name "by ", mkNullNode, mkNullNode #[word]]) }
+      | none => reason
     return .claim #[← slot `claim] facts reason .plain false
   | ``Move.calculate =>
     let chain ← slot `calculation
@@ -244,6 +261,11 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
   | ``Move.obtain =>
     let sources := (slot `sources).elim #[] extractFactList
     if let some claim := slot `claim then
+      -- "Write m = 2 * a and n = 2 * b with a, b ∈ ℤ"
+      let claim := match slots.find? `described with
+        | some phrase => mkNode dpProp #[mkNode dpFor #[mainReading claim,
+            mkNullNode #[mkAtomFrom phrase "for", mkAtomFrom phrase "some"], mkNullNode #[mainPhrase phrase[0]]]]
+        | none => claim
       -- "Write n = 2 * k" names what is new in it.
       let some (facts, names) := factsAboutSome? claim | return .obtain #[] #[claim] sources reason
       return .obtain (names.map (mkIdent ·)) facts sources reason
@@ -265,7 +287,7 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
   | ``Move.suppose => return .suppose (← slot `claim)
   | ``Move.contradiction => return .contradiction facts reason
   | ``Move.contrapose => return .contrapose (slot `goal)
-  | ``Move.induct => return .induct (slot `about)
+  | ``Move.induct => return .induct (slot `about) (slots.contains `strong)
   | ``Move.inductionCase =>
     return .inductionCase (slots.contains `inductive) (slots.contains `closes)
   | ``Move.supposeFor => return .supposeFor (← slot `object)

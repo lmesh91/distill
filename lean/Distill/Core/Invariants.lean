@@ -50,6 +50,18 @@ theorem VerificationSummary.fromCheck_disallowed_axiom_not_verified
   cases stmtOk <;> cases proofOk <;> cases hasSorry <;> cases hasGaps <;>
     simp [VerificationSummary.fromCheck]
 
+/-- A document is verified if and only if all that it claims was found, there is something, and nothing is left
+unchecked. -/
+theorem Accounting.of_isVerified_iff (isComplete : Bool) (obligations : Nat) (unchecked : Array Unchecked) :
+    (Accounting.of isComplete obligations unchecked).isVerified = true ↔
+      isComplete = true ∧ 0 < obligations ∧ unchecked = #[] := by
+  simp [Accounting.of, and_assoc]
+
+/-- A document whose obligations are not all known is never verified. -/
+theorem Accounting.incomplete_not_verified (obligations : Nat) (unchecked : Array Unchecked) :
+    (Accounting.of false obligations unchecked).isVerified = false := by
+  simp [Accounting.of]
+
 /-- Only `propext`, `Classical.choice`, and `Quot.sound` are allowed axioms. -/
 theorem isAllowedAxiom_iff (n : Lean.Name) :
     isAllowedAxiom n = true ↔

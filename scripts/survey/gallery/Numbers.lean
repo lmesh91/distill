@@ -112,4 +112,15 @@ proof
   Then n * n = 2 * (k * n) by associativity of multiplication.
   Therefore, n * n is even by the definition of even.
 
+/-- From steps of two to all numbers. -/
+theorem from_steps_of_two (P : Nat → Prop) (h : ∀ n, n < 2 → P n) (hs : ∀ n, P n → P (n + 2)) (n : Nat) : P n := by
+  induction n using Nat.strongRecOn with
+  | ind n ih =>
+    by_cases hn : n < 2
+    · exact h n hn
+    · have h' : P (n - 2) := ih (n - 2) (by omega)
+      have e : n = n - 2 + 2 := by omega
+      rw [e]
+      exact hs (n - 2) h'
+
 end Gallery

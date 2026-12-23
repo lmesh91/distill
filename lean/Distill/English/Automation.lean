@@ -62,15 +62,25 @@ structure GoalTrackingState where
   goal? : Option Expr := none
   /-- "P or Q", which was the last fact of this form, for "the first is false". -/
   options? : Option (Expr × Expr) := none
+  /-- The two objects that the last sentence with two was about, for "their sum" and "both are even". -/
+  pair? : Option (Syntax × Syntax) := none
+  /-- What the last sentence was about, for "it". -/
+  subject? : Option Syntax := none
   /-- Lean that is recorded in one piece, for a claim with a proof in the same sentence. -/
   captured? : Option (Array String) := none
   /-- What a counterexample has to do. The writer can leave it to the reader if it is routine. -/
   owed : Array Expr := #[]
+  /-- The last goal was closed by a claim that says it in other words: `n ∣ a - b` for `a ≡ b (mod n)`. -/
+  closedInOtherWords : Bool := false
   /-- "Case 1." was said, and the next sentence says what is supposed in it. -/
   caseOpens? : Option Nat := none
   /-- The case that the steps are in, if they are not indented: its first sentence, how many goals there
   were with it, and what was known. -/
   flatCase? : Option (Syntax × Nat × LocalContext) := none
+  /-- The facts "if P, then Q" that sentences gave, with the numbers of these sentences, for "otherwise". -/
+  conditionals : Array (FVarId × Nat × Syntax) := #[]
+  /-- What a strong induction is on. The sentence after it can give that another name. -/
+  strongObjects : Array FVarId := #[]
   /-- What each induction is on, and what that is in the base cases. -/
   inductionObjects : Array (Name × Array String) := #[]
   /-- Failed steps reported so far, so unfinished blocks do not also warn about them. -/
@@ -205,109 +215,6 @@ def recordSectionWrapper (w : RecordedSectionWrapper) : TacticM Unit := do
 
 /-! ## 3. Proof Term Formatting & Cleaning -/
 
-partial def stripDistillCites (e : Expr) : Expr :=
-  if e.isAppOfArity ``id 2 then stripDistillCites e.appArg!
-  else match e with
-    | .letE n t v b _ =>
-      let v' := stripDistillCites v
-      if (toString n.eraseMacroScopes).startsWith "_distill_cite" then
-        stripDistillCites (b.instantiate1 v')
-      else .letE n (stripDistillCites t) v' (stripDistillCites b) false
-    | .app f a =>
-      let f' := stripDistillCites f
-      let a' := stripDistillCites a
-      -- `⟨p, q⟩.left` is `p`, and Lean cannot read it without the type.
-      if f'.isAppOfArity ``And.left 2 && a'.isAppOfArity ``And.intro 4 then a'.appFn!.appArg! else
-      if f'.isAppOfArity ``And.right 2 && a'.isAppOfArity ``And.intro 4 then a'.appArg! else
-      match f' with
-      | .lam n _ b _ =>
-        if (toString n.eraseMacroScopes).startsWith "_distill_cite" then
-          stripDistillCites (b.instantiate1 a')
-        else .app f' a'
-      | _ => .app f' a'
-    | .mdata _ inner => stripDistillCites inner
-    | .lam n t b bi =>
-      let b' := stripDistillCites b
-      match b' with
-      | .app f (.bvar 0) =>
-        if !f.hasLooseBVar 0 then f.lowerLooseBVars 1 1
-        else .lam n (stripDistillCites t) b' bi
-      | _ => .lam n (stripDistillCites t) b' bi
-    | _ => e
-
-/-- Pretty-print an expression on a single collapsed line with Distill's user-facing PP options. -/
-def ppExprOneLine (e : Expr) : MetaM String := do
-  let e ← instantiateMVars e
-  let fmt ← withLCtx (relevantLCtx (← getLCtx) e) #[] do
-    withOptions (fun o => o.setBool `pp.unicode.fun true) (ppExpr e)
-  let parts := (fmt.pretty 1000).replace "\n" " " |>.splitOn " " |>.filter (!·.isEmpty)
-  return String.intercalate " " parts
-
-partial def formatCleanProofTerm (e : Expr) : MetaM String := do
-  let e := stripDistillCites (← instantiateMVars e)
-  if e.isAppOfArity ``And.intro 4 then
-    let args := e.getAppArgs
-    return s!"⟨{← formatCleanProofTerm args[2]!}, {← formatCleanProofTerm args[3]!}⟩"
-  ppExprOneLine e
-
-private def isGrindOrClassicalConst (c : Name) : Bool :=
-  c.getRoot == `Classical || (c.getRoot == `Lean && c.components.contains `Grind)
-
-private def isCastOrElimConst (c : Name) : Bool :=
-  c == ``Eq.mpr || c == ``Eq.mp || c == ``Eq.ndrec || c == ``Eq.rec || c == ``cast
-
-private def isInternalProofAux (c : Name) : Bool :=
-  match c with | .str _ tail => tail.startsWith "_proof_" | _ => false
-
-/-- Structural `Expr` check: true if `e` has no metavariables, `sorry`, hygienic/internal fvars,
-matchers, or internal `_proof_` constants. -/
-def isCleanProofExpr (e : Expr) : MetaM Bool := do
-  let e := stripDistillCites (← instantiateMVars e)
-  if e.hasExprMVar || e.hasSorry then return false
-  let env ← getEnv
-  let lctx ← getLCtx
-  let rec walk : Expr → Bool
-    | .fvar fv =>
-      match lctx.find? fv with
-      | some ld =>
-        !ld.isImplementationDetail && !ld.userName.hasMacroScopes &&
-        !(toString ld.userName).startsWith "_distill_cite"
-      | none => false
-    | .const c _ =>
-      !Lean.Meta.isMatcherCore env c && !c.isInternalDetail && !isInternalProofAux c
-    | .app f a => walk f && walk a
-    | .lam _ d b _ => walk d && walk b
-    | .forallE _ d b _ => walk d && walk b
-    | .letE _ t v b _ => walk t && walk v && walk b
-    | .mdata _ inner => walk inner
-    | .proj _ _ s => walk s
-    | .mvar _ => false
-    | _ => true
-  return walk e
-
-/-- Structural `Expr` check: true if `e` is clean, small, lambda/let-free, and free of
-matchers, recursors, casts, `Lean.Grind`, and `Classical` terms. -/
-private def isSimpleProofExpr (e : Expr) : MetaM Bool := do
-  let e := stripDistillCites (← instantiateMVars e)
-  if !(← isCleanProofExpr e) then return false
-  let env ← getEnv
-  let rec check (node : Expr) (budget : Nat) : Option Nat :=
-    if budget == 0 then none
-    else match node with
-      | .lam .. | .letE .. | .mvar _ => none
-      | .const c _ =>
-        if Lean.Meta.isMatcherCore env c || Lean.isRecCore env c || Lean.isAuxRecursor env c ||
-           isCastOrElimConst c || isGrindOrClassicalConst c then none
-        else some (budget - 1)
-      | .app f a =>
-        match check f (budget - 1) with
-        | some b1 => check a b1
-        | none => none
-      | .mdata _ inner => check inner budget
-      | .proj _ _ s => check s (budget - 1)
-      | _ => some (budget - 1)
-  return (check e 16).isSome
-
 private def finalizeRecordedProof (pf : Expr) (recordedTac? : Option String) :
     MetaM (Sum String String) := do
   let cleanPf := stripDistillCites (← instantiateMVars pf)
@@ -330,12 +237,15 @@ structure ResolvedFact where
   prop : Expr
   pf : Expr
   fvarIds : Array FVarId
+  /-- How Lean says the proof, if tactics found it. The proof itself can mention what only Lean has a name for. -/
+  lean? : Option String := none
   deriving Inhabited
 
 /-- What the words after "by" refer to. -/
 inductive ResolvedReason where
   | none
-  | definition (stx : Syntax) (declName : Name)
+  /-- "By injectivity of f" is also about the fact `about?`, which says that `f` is injective. -/
+  | definition (stx : Syntax) (declName : Name) (about? : Option FVarId := .none)
   | theoremRef (stx : Syntax) (declName : Name)
   /-- A method such as arithmetic. Several can have the same name, and are tried in turn. -/
   | method (stx : Syntax) (phrase : String) (methods : Array Method)
@@ -471,17 +381,23 @@ where
     for adjective in adjectivesOf name do
       let decls := (conceptsSaid env (nextWord WordClass.adjective.key adjective)).filterMap (·.decl?)
       let decls := decls ++ (findByPhrase env adjective).map (·.declName)
-      let some decl := decls.find? known.contains | continue
+      let known? := decls.find? known.contains
+      let some decl := known? <|> (if of_.isEmpty then none else decls[0]?) | continue
+      let mut about? := none
       unless of_.isEmpty do
         let said := s!"{" of ".intercalate of_} is {adjective}"
         let .ok claim := Parser.runParserCategory env `distill_prop said | return none
+        let elaborated := withMainContext <| Term.withoutErrToSorry do
+          Tactic.elabTermEnsuringType (← distillPropToTerm claim) (mkSort Level.zero)
+        -- "By commutativity of addition" is not about something here that is commutative.
+        let some claim ← (if known?.isSome then some <$> elaborated else observing? elaborated) | continue
         let holds ← withMainContext do
-          let claim ← Term.withoutErrToSorry <| Tactic.elabTermEnsuringType (← distillPropToTerm claim) (mkSort Level.zero)
           (← getLCtx).findDeclRevM? fun d => do
             return if !d.isImplementationDetail && (← withReducible (isDefEq d.type claim)) then some d else none
-        if holds.isNone then throwErrorAt stx "nothing here says that {said}"
+        let some fact := holds | throwErrorAt stx "nothing here says that {said}"
+        about? := some fact.fvarId
       addConstInfo stx decl
-      return some (.definition stx decl)
+      return some (.definition stx decl about?)
     if !of_.isEmpty then return none
     let theorems := (nameRegistryExt.getState env).byPhrase.fold (init := #[]) fun found key entries =>
       if key.startsWith s!"{normalizePhrase name} of " then
@@ -597,7 +513,7 @@ def inferUsedReason? (reason : ResolvedReason) (exprs : Array Expr) (claimType p
   | .theoremRef _ dn =>
     if pfConsts.contains dn then
       if let some e := findByDecl? env dn then return some (e.phrase, false)
-  | .definition _ dn =>
+  | .definition _ dn _ =>
     if ← isDefUsedInProof dn pf claimType then
       if let some e := findByDecl? env dn then return some (e.phrase, true)
   | _ => pure ()
@@ -868,7 +784,8 @@ private def runConcreteCloser : TacticM String := do
   if ← tryTac `(tactic| (left; assumption)) then return "left; assumption"
   if ← tryTac `(tactic| (right; assumption)) then return "right; assumption"
   if ← tryTac `(tactic| (constructor <;> assumption)) then return "constructor <;> assumption"
-  if ← tryTac `(tactic| (exfalso; assumption)) then return "exfalso; assumption"
+  if !distill.directReasons.get (← getOptions) then
+    if ← tryTac `(tactic| (exfalso; assumption)) then return "exfalso; assumption"
   for d in (← getLCtx).decls.toList.reverse.filterMap id do
     if !d.isImplementationDetail && !d.userName.hasMacroScopes && d.type.isAppOfArity ``Eq 3 then
       let hId := mkIdent d.userName
@@ -908,7 +825,7 @@ private partial def applyCitedReason (allFactExprs : Array Expr) (reason : Resol
       let (steps, defs) ← applyCitedReason allFactExprs part
       done := (done.1 ++ steps, done.2 ++ defs)
     return done
-  | .definition _ declName =>
+  | .definition _ declName _ =>
     let label := (findByDecl? env declName).map (·.phrase) |>.getD (toString declName)
     let unfoldNames := expandUnfoldNames env declName
     let mut didUnfold := false
@@ -1085,7 +1002,14 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
           let (curD, usedUnfolds) ← dsimpGoalWithRegistryTracked (← getMainGoal)
           replaceMainGoal [curD]
           let closedBy ← runConcreteCloser
-          if !usedUnfolds.isEmpty then
+          -- Lean may see through the definitions by itself.
+          let done ← saveState
+          restoreState s
+          let .ok closer := Parser.runParserCategory (← getEnv) `tactic (asOneTactic (closedBy.replace "; " "\n"))
+            | throwError "not a tactic"
+          let isPlain ← try evalTactic closer; pure (← getGoals).isEmpty catch _ => pure false
+          restoreState done
+          if !usedUnfolds.isEmpty && !isPlain then
             let uList := String.intercalate ", " (usedUnfolds.toList.map toString)
             let dsimpStr := s!"dsimp only [{uList}] at *"
             if !recordedParts.contains dsimpStr then recordedParts := recordedParts.push dsimpStr
@@ -1189,7 +1113,12 @@ def auditReason (claimType : Expr) (reason : ResolvedReason) (pf : Expr) :
       Elab.pushInfoLeaf (.ofCustomInfo { stx := rStx, value := Dynamic.mk CitationWarning.mk })
       let claimPp ← ppExpr claimType
       logWarningAt rStx m!"The cited theorem '{← named declName}' was not used to justify '{claimPp}'."
-  | .definition rStx declName =>
+  | .definition rStx declName about? =>
+    if let some fact := about? then
+      if !(exprFVarIds pf).contains fact then
+        Elab.pushInfoLeaf (.ofCustomInfo { stx := rStx, value := Dynamic.mk CitationWarning.mk })
+        logWarningAt rStx m!"The cited fact '{← fact.getType}' was not used to justify '{← ppExpr claimType}'."
+        continue
     if !(← isDefUsedInProof declName pf claimType) then
       Elab.pushInfoLeaf (.ofCustomInfo { stx := rStx, value := Dynamic.mk CitationWarning.mk })
       let claimPp ← ppExpr claimType
@@ -1202,27 +1131,37 @@ private def Justified.lean (just : Justified) (facts : Array (FVarId × Name × 
     TacticM (Sum String String) := do
   let cites (i : Nat) := just.script.any fun line => (line.splitOn s!"_distill_cite_{i}").length > 1
   if just.method?.isNone && !((List.range facts.size).any cites) then
-    let script? := if just.script.isEmpty then none else some ("; ".intercalate just.script.toList)
-    return ← finalizeRecordedProof just.pf script?
+    let script? := if just.script.isEmpty then none else some ("\n".intercalate just.script.toList)
+    let found ← finalizeRecordedProof just.pf script?
+    -- `assumption` in a script can mean a fact that the sentence says first, and that nothing else states.
+    unless found matches .inr _ && !just.script.isEmpty && facts.any (·.2.2.pf.fvarId?.isNone) do return found
   let mut rename : List (Name × Name) := []
   let mut stated : Array String := #[]
   let mut avoid : Array Name := #[]
+  -- The script can have names of its own.
+  let isUsed (name : String) := just.script.any (hasName name) || just.method?.any fun m =>
+    (m.tactic.find? fun s => s.isIdent && s.getId == .mkSimple name).isSome
   for (name, fact) in facts.map (·.2) do
     let known? ← fact.pf.fvarId?.mapM (·.getUserName)
+    -- If the script takes both the fact and its copy apart, it needs both.
+    let known? := known?.filter (!isUsed ·.toString)
     if let some known := known? then rename := (name, known) :: rename
     else
       let mut i := 1
-      while (← getLCtx).usesUserName (.mkSimple s!"h{i}") || avoid.contains (.mkSimple s!"h{i}") do
+      while (← getLCtx).usesUserName (.mkSimple s!"h{i}") || avoid.contains (.mkSimple s!"h{i}") || isUsed s!"h{i}" do
         i := i + 1
       let new := Name.mkSimple s!"h{i}"
       avoid := avoid.push new
       rename := (name, new) :: rename
       stated := stated.push <| writeLean (← getEnv) `claim [("name", toString new),
-        ("type", ← ppExprOneLine fact.prop), ("proof", ← formatCleanProofTerm fact.pf)]
+        ("type", ← ppExprOneLine fact.prop), ("proof", ← fact.lean?.getDM (formatCleanProofTerm fact.pf))]
   let script := just.script.map fun line => rename.foldl (init := line) fun line (old, new) =>
     line.replace (toString old) (toString new)
   let last ← just.method?.mapM (·.print rename)
-  return .inr <| "; ".intercalate (stated ++ script ++ last.toArray).toList
+  return .inr <| "\n".intercalate (stated ++ script ++ last.toArray).toList
+where
+  hasName (name line : String) : Bool :=
+    (line.split fun c => !isIdRest c).toStringList.contains name
 
 /-- What a detail gives as the reason for a proof, and whether it is "the definition of" that. -/
 private def Justified.reason? (just : Justified) (cited : ResolvedReason) (exprs : Array Expr)
@@ -1231,7 +1170,7 @@ private def Justified.reason? (just : Justified) (cited : ResolvedReason) (exprs
   let some run := just.method? | inferUsedReason? cited exprs claimType just.pf
   let some (_, phrase, _) := cited.method? | return some (run.method.name, false)
   let names := (cited.parts.filterMap fun
-    | .definition _ n => (findByDecl? env n).map (·.phrase, true)
+    | .definition _ n _ => (findByDecl? env n).map (·.phrase, true)
     | .theoremRef _ n => (findByDecl? env n).map (·.phrase, false)
     | _ => none).push (phrase, false)
   let words := names.mapIdx fun i (name, isDef) => if isDef && i > 0 then s!"the definition of {name}" else name
@@ -1268,7 +1207,7 @@ private def recordUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedR
   let facts ← usedFacts just.pf
   let reason? ← just.reason? cited ((facts.map (·.expr)).push claimType) claimType
   let derivation ← match just.method?, lean with
-    | some _, .inr tactic => pure s!"by {tactic}"
+    | some _, .inr tactic => pure (byBlock tactic)
     | _, _ => try formatCleanProofTerm just.pf catch _ => pure "assumption"
   let detail? ← recordDetail kind facts claimType reason? derivation stateBefore (needsReason := just.method?.isSome)
   let size ← getStepSize
@@ -1405,16 +1344,31 @@ private def proveReading (claimType : Expr) (facts : Array ResolvedFact) (reason
     recordUnsaid .justification just reason claimType stateBefore recordedLean
   return { pf := finalPf, usedFVars := usedFinal, usedDefs := just.defs, recordedLean }
 
+/-- `proveReading`, with a warning if the claim follows only because the facts contradict each other. -/
+private def proveDirectly (claimType : Expr) (facts : Array ResolvedFact) (reason : ResolvedReason) :
+    TacticM JustificationResult := do
+  let saved ← saveState
+  try
+    withOptions (distill.directReasons.set · true) <|
+      proveReading claimType facts reason
+  catch e =>
+    let failed ← saveState
+    restoreState saved
+    let some proved ← observing? (proveReading claimType facts reason) | failed.restore; throw e
+    logWarning "This follows only because the facts so far contradict each other, and from those everything \
+      follows. Say which facts it comes from with \"since\", or say that this is a contradiction."
+    return proved
+
 @[inherit_doc proveReading]
 def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason : ResolvedReason) :
     TacticM JustificationResult := do
   let readings := reason.readings
-  if let #[reading] := readings then return ← proveReading claimType facts reading
+  if let #[reading] := readings then return ← proveDirectly claimType facts reading
   let mut failure? : Option Exception := none
   for reading in readings do
     let s ← saveState
     try
-      let proved ← proveReading claimType facts reading
+      let proved ← proveDirectly claimType facts reading
       if reading.theorems.all proved.pf.getUsedConstants.contains then
         for part in reading.parts do if let .theoremRef stx declName := part then addConstInfo stx declName
         return proved
@@ -1457,8 +1411,9 @@ def resolveCitedFact (stx : Syntax) : TacticM ResolvedFact := withMainContext do
     let just ← justifyGoal #[] .none m.mvarId!
     let pf ← instantiateMVars just.pf
     if !pf.hasExprMVar && !pf.hasSorry then
-      recordUnsaid .inferredFact { just with pf } .none prop stateBefore (← just.lean)
-      return { stx, prop, pf := pf, fvarIds := #[] }
+      let lean ← just.lean
+      recordUnsaid .inferredFact { just with pf } .none prop stateBefore lean
+      return { stx, prop, pf := pf, fvarIds := #[], lean? := match lean with | .inr tac => some (if tac.contains '\n' then byBlock tac else s!"(by {tac})") | _ => none }
     restoreState s
   catch _ => restoreState s
   if let some pf ← statedInLibrary? prop then

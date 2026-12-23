@@ -28,6 +28,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 from free_ports import require_free_ports
+from test_browser import launch_browser
 
 ROOT = Path(__file__).resolve().parent.parent
 NODE_BIN = str(Path.home() / ".local/node22/bin")
@@ -108,7 +109,7 @@ def run_tests():
         time.sleep(2.5)
         wait_port("http://127.0.0.1:4194/e2e-lean", timeout=25)
         with sync_playwright() as p:
-            browser = p.chromium.launch()
+            browser = launch_browser(p)
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             page.goto("http://127.0.0.1:4194/e2e-lean", wait_until="networkidle")
             wait_verified(page)
@@ -264,17 +265,7 @@ def run_tests():
             lv_diags_1 = page.evaluate("() => window.__distill.getLeanViewDiagnostics().filter(d => d.severity === 1)")
             assert len(lv_diags_1) == 0, f"Test (g) FAILED on english-intersection: {lv_diags_1}"
             assert page.evaluate("() => window.__distill.getToolbarStatus()") == "Verified"
-            # Capture fresh split view screenshot
-            page.screenshot(path="/working_dir/c_46017ca8445f7fca/artifacts/file_generation/ttl=63d/output/distill-split-view.png")
-
-            # Capture fresh document view screenshot
-            page.get_by_role("button", name="Document", exact=True).click()
-            time.sleep(0.4)
-            page.screenshot(path="/working_dir/c_46017ca8445f7fca/artifacts/file_generation/ttl=63d/output/distill-document-view.png")
-            page.get_by_role("button", name="Split", exact=True).click()
-            time.sleep(0.4)
-
-            # Removed construct boundary 1: If ... Otherwise ... (case split)
+            # A case split in two sentences.
             case_split_src = '''import Distill
 open Distill Distill.English
 
@@ -288,16 +279,25 @@ proof
   Otherwise, x ∈ C, so x ∈ B ∪ C by the definition of union.
 '''
             page.evaluate("(src) => window.__distill.loadSource(src)", case_split_src)
+            page.wait_for_function(
+                "() => window.__distill.getToolbarStatus() === 'Verified' && window.__distill.getLeanViewStatus() === 'verified'",
+                timeout=35000,
+            )
+
+            # A sentence that is not read is an error, and nothing is verified.
+            unread_src = case_split_src.replace("Otherwise, x ∈ C, so", "Quite evidently on the other hand")
+            assert unread_src != case_split_src
+            page.evaluate("(src) => window.__distill.loadSource(src)", unread_src)
             page.wait_for_function("() => window.__distill.getDiagnostics().some(d => d.severity === 1)", timeout=35000)
             diags_2 = page.evaluate("() => window.__distill.getDiagnostics().filter(d => d.severity === 1)")
-            assert any("parse error near" in d.get("message", "").lower() for d in diags_2), (
-                f"Test (g) FAILED: expected honest parse error for removed If/Otherwise construct, got: {diags_2}"
+            assert any("cannot be read" in d.get("message", "") for d in diags_2), (
+                f"Test (g) FAILED: expected an error that says so for a sentence that is not read, got: {diags_2}"
             )
             assert page.evaluate("() => window.__distill.getToolbarStatus()") != "Verified", (
-                "Test (g) FAILED: toolbar must not claim Verified on removed If/Otherwise construct"
+                "Test (g) FAILED: toolbar must not claim Verified with a sentence that is not read"
             )
             assert page.evaluate("() => window.__distill.getLeanViewStatus()") != "verified", (
-                "Test (g) FAILED: Lean view must not claim verified on removed If/Otherwise construct"
+                "Test (g) FAILED: Lean view must not claim verified with a sentence that is not read"
             )
 
             # Choosing an object that exists, with its Lean checked by itself.

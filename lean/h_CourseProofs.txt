@@ -1,0 +1,9 @@
+open Distill Distill.Set Distill.English
+notation "ℤ" => Int
+notation "ℕ" => Nat
+def Even (n : Int) : Prop := ∃ k, n = 2 * k
+def Odd (n : Int) : Prop := ∃ k, n = 2 * k + 1
+distill adjective Even "even"
+distill adjective Odd "odd"
+attribute [distill_name even] Even
+attribute [distill_name odd] Odd

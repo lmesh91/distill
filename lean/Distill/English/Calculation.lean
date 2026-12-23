@@ -40,7 +40,7 @@ private def showLink (link : Link Syntax SaidReason) (left? : Option Expr) (pref
         proveClaimWithAudit claim (← (← chooseFacts link.facts).mapM resolveCitedFact) reason
   let lean := match found.recordedLean with
     | .inl term => term
-    | .inr tactic => s!"by {tacticBlock tactic}"
+    | .inr tactic => byBlock tactic
   return ({ claim, pf := found.pf, lean }, followUps)
 
 /-- `a R c` from `a R b` and `b R c`, if the relations go together. -/

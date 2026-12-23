@@ -35,6 +35,7 @@ by
   But 1 is odd, a contradiction.
 
 proof (n : ℤ) (h : Even n) : ¬Odd n
+means : ¬∃ n : ℤ, Even n ∧ Odd n
 needs contradiction, obtain, arithmetic
 says
   No integer n is both even and odd.

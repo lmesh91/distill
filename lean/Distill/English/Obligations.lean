@@ -121,10 +121,10 @@ where
 def Obligation.record (o : Obligation) (statement : String) (evidence : Evidence) : TacticM Unit := do
   if evidence matches .steps then
     return ← recordSectionWrapper (.custom `proved_below (#[statement] ++ o.introduction))
-  let intros := String.join (o.introduction.toList.map (· ++ "; "))
+  let written (lean : String) := byBlock ("\n".intercalate (o.introduction.push lean).toList)
   recordLeanTactic (place := .above) <| statement ++ match evidence with
-    | .term lean => if o.given.isEmpty then s!" := {lean}" else s!" := by {intros}exact {lean}"
-    | .tactic lean => s!" := by {intros}{lean}"
+    | .term lean => if o.given.isEmpty then s!" := {lean}" else s!" := {written s!"exact {lean}"}"
+    | .tactic lean => s!" := {written lean}"
     | _ => " := by sorry"
 
 /-- A statement with its proof under it, which can start with an `intro`. -/

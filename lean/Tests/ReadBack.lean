@@ -181,3 +181,38 @@ example : 1 = 1 := same'
 example : 1 = 1 := cantors_little_theorem''
 
 end Distill.Tests.ReadBack
+
+/-! Assumptions that share their words are as many as the objects, as when each is said by itself. -/
+
+section
+open Distill Distill.English
+
+distill theorem injective functions
+  Let f and g be functions from Int to Int.
+  Suppose that f and g are injective.
+  Then g ∘ f is injective.
+proof
+  Proof omitted.
+
+example : ∀ f g : Int → Int, Function.Injective f → Function.Injective g → Function.Injective (g ∘ f) :=
+  @injective_functions
+
+distill theorem three positive numbers
+  Let x, y, and z be integers.
+  Suppose that x, y, and z are positive.
+  Then x + y + z is positive.
+proof
+  Proof omitted.
+
+example : ∀ x y z : Int, 0 < x → 0 < y → 0 < z → 0 < x + y + z := @three_positive_numbers
+
+/- What is said of two objects together is one assumption, and so is a choice. -/
+distill theorem equal or positive
+  Let x and y be integers.
+  Suppose that x and y are equal, and that x or y is positive.
+  Then x is positive.
+proof
+  Proof omitted.
+
+example : ∀ x y : Int, x = y → 0 < x ∨ 0 < y → 0 < x := @equal_or_positive
+end

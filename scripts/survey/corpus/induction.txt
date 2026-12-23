@@ -79,3 +79,17 @@ by
   Assume that 3 divides 4 ^ k - 1. So 4 ^ k - 1 = 3 * m for some m.
   Then 4 ^ (k + 1) - 1 = 4 * 4 ^ k - 1 = 3 * (4 * m + 1).
   Hence 3 divides 4 ^ (k + 1) - 1.
+
+proof (P : ℕ → Prop) (h0 : P 0) (h1 : P 1) (hs : ∀ n, P n → P (n + 2)) : ∀ n, P n
+needs induction, cases
+by
+  We proceed by strong induction on n. Suppose that P m holds for all m < n.
+  If n = 0, then P n holds. If n = 1, then P n holds.
+  Otherwise n ≥ 2, so P (n - 2) by the inductive hypothesis.
+  Therefore P n.
+
+proof (a : ℕ → ℕ) (h : a 0 = 0) (hs : ∀ n, a (n + 1) = a n + 2) : ∀ n, a n = 2 * n
+needs induction, rewrite
+by
+  We use induction on n. For n = 0, the statement is true.
+  Assume the claim holds for k. Then a (k + 1) = a k + 2 = 2 * k + 2 = 2 * (k + 1).

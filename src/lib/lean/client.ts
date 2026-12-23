@@ -1,3 +1,4 @@
+import { isFullyVerified } from '../document/verification.ts';
 import type { StepKind, StepOrigin } from '$lib/document/types';
 
 import {
@@ -96,6 +97,20 @@ export type VerificationSummary = {
 	skippedPasses: string[];
 };
 
+/** Something that a document asks Lean to accept, and that does not count as checked. */
+export type Unchecked = { what: string; line: number; status: VerificationStatus; reason: string };
+
+/**
+ * What a document asks Lean to accept, whether or not it is shown. Lean's side counts it, from what
+ * is in the environment (`Distill.Translation.Accounting`).
+ */
+export type Accounting = {
+	isComplete: boolean;
+	obligations: number;
+	unchecked: Unchecked[];
+	isVerified: boolean;
+};
+
 export type StepSourceMode = 'lean' | 'english' | 'mixed';
 
 export type LeanViewStatus = 'idle' | 'checking' | 'verified' | 'error';
@@ -174,6 +189,8 @@ export type DocumentInspection = {
 	mathSpans?: MathSpan[];
 	wordSpans?: WordSpan[];
 	symbolAtoms?: AtomInfo[];
+	/** Without it, nothing is known about what is not in `declarations`. */
+	accounting?: Accounting;
 };
 
 export type HypContext = {
@@ -216,10 +233,10 @@ type Callbacks = {
 	ontranslation?: (lines: LineTranslation[] | null) => void;
 	/** Structured, versioned document inspection (`Distill.inspect`). */
 	oninspection?: (inspection: DocumentInspection | null, version: number) => void;
-	/** Independent verification status for the generated Lean view (`file:///LeanView.lean`). */
-	onleanviewstatus?: (status: LeanViewStatus) => void;
+	/** Independent verification status for the generated Lean view (`file:///LeanView.lean`), and the text it is about. */
+	onleanviewstatus?: (status: LeanViewStatus, source?: string) => void;
 	/** Independent diagnostics for the generated Lean view (`file:///LeanView.lean`). */
-	onleanviewdiagnostics?: (diagnostics: Diagnostic[]) => void;
+	onleanviewdiagnostics?: (diagnostics: Diagnostic[], source?: string) => void;
 };
 
 // Lean drops RPC sessions that receive no keep-alive for 30 seconds.
@@ -337,6 +354,12 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 	const atomCache = new Map<string, AtomInfo>();
 	const expansionCache = new Map<string, InteractiveStep[]>();
 
+	// What is said about the Lean view always comes with its text, since the page can have changed it.
+	const sayLeanViewStatus = (status: LeanViewStatus) =>
+		callbacks.onleanviewstatus?.(status, leanViewCode ?? undefined);
+	const sayLeanViewDiagnostics = (diags: Diagnostic[]) =>
+		callbacks.onleanviewdiagnostics?.(diags, leanViewCode ?? undefined);
+
 	const needsRpc = Boolean(callbacks.ontranslation || callbacks.oninspection);
 
 	function send(method: string, params: unknown, id?: number) {
@@ -369,15 +392,15 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 		if (leanViewOpened && leanViewCode === nextLeanText) {
 			// Already checked, but the page may have reset its state since: report the result again.
 			if (leanViewCheckedVersion === leanViewVersion) {
-				callbacks.onleanviewdiagnostics?.(leanViewDiags);
+				sayLeanViewDiagnostics(leanViewDiags);
 				inspectLeanViewAfterCheck();
 			}
 			return;
 		}
 		leanViewCode = nextLeanText;
 		leanViewDiags = [];
-		callbacks.onleanviewdiagnostics?.([]);
-		callbacks.onleanviewstatus?.('checking');
+		sayLeanViewDiagnostics([]);
+		sayLeanViewStatus('checking');
 		if (!leanViewOpened) {
 			leanViewOpened = true;
 			leanViewVersion = 1;
@@ -470,16 +493,14 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 					}
 					const hasErrDiag = leanViewDiags.some((d) => d.severity === 1);
 					if (error || !result) {
-						callbacks.onleanviewstatus?.(hasErrDiag ? 'error' : 'idle');
+						sayLeanViewStatus(hasErrDiag ? 'error' : 'idle');
 						return;
 					}
 					leanViewCheckedVersion = requestedVersion;
 					const insp = stripOptionKeys<DocumentInspection>(result);
 					const decls = insp.declarations ?? [];
 					const anyErr = hasErrDiag || decls.some((d) => d.verification?.status === 'error');
-					const allVerified =
-						decls.length > 0 && decls.every((d) => d.verification?.status === 'verified');
-					callbacks.onleanviewstatus?.(anyErr ? 'error' : allVerified ? 'verified' : 'idle');
+					sayLeanViewStatus(anyErr ? 'error' : isFullyVerified(insp) ? 'verified' : 'idle');
 				}
 			);
 		};
@@ -490,7 +511,7 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 				if (disposed || requestedVersion !== leanViewVersion) return;
 				if (error || !result) {
 					const hasErrDiag = leanViewDiags.some((d) => d.severity === 1);
-					callbacks.onleanviewstatus?.(hasErrDiag ? 'error' : 'idle');
+					sayLeanViewStatus(hasErrDiag ? 'error' : 'idle');
 					return;
 				}
 				leanViewSessionId = (result as { sessionId: string }).sessionId;
@@ -596,7 +617,7 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 				callbacks.ondiagnostics(diagnostics);
 			} else if (message.params.uri === leanViewUri && message.params.version === leanViewVersion) {
 				leanViewDiags = message.params.diagnostics ?? [];
-				callbacks.onleanviewdiagnostics?.(leanViewDiags);
+				sayLeanViewDiagnostics(leanViewDiags);
 			}
 		} else if (message.method === '$/lean/fileProgress') {
 			const document = message.params.textDocument;
@@ -610,7 +631,7 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 			} else if (document.uri === leanViewUri && document.version === leanViewVersion) {
 				const done = message.params.processing.length === 0;
 				if (!done) {
-					callbacks.onleanviewstatus?.('checking');
+					sayLeanViewStatus('checking');
 				} else if (leanViewCheckedVersion !== leanViewVersion) {
 					inspectLeanViewAfterCheck();
 				}

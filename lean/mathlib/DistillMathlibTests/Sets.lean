@@ -97,7 +97,7 @@ theorem union_subset_comm {α : Type*} (A B : Set α) : A ∪ B ⊆ B ∪ A := b
 /-- info: distill theorem comp inj
   Let g be a function from β to γ.
   Let f be a function from α to β.
-  Suppose that g is injective and f is injective.
+  Suppose that g and f are injective.
   Then g ∘ f is injective.
 proof
   Let x and y be elements of α.
@@ -115,7 +115,7 @@ theorem comp_inj {α β γ : Type*} {g : β → γ} {f : α → β} (hg : Functi
 /-- info: distill theorem comp surj
   Let g be a function from β to γ.
   Let f be a function from α to β.
-  Suppose that g is surjective and f is surjective.
+  Suppose that g and f are surjective.
   Then g ∘ f is surjective.
 proof
   Let z be an element of γ.

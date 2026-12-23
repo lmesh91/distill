@@ -1,4 +1,5 @@
-import type { DocumentInspection, Diagnostic } from '$lib/lean/client';
+import type { Diagnostic, DocumentInspection, Unchecked } from '$lib/lean/client';
+import { isFullyVerified } from './verification.ts';
 
 export type ViewMode = 'document' | 'code' | 'split';
 export type LeanViewStatus = 'idle' | 'checking' | 'verified' | 'error';
@@ -23,6 +24,8 @@ export interface DocumentStatusResult {
 	leanViewErrorCount: number;
 	hybridWarningCount: number;
 	disallowedAxiomList: string[];
+	/** What keeps the document from being verified, although Lean reports no error. */
+	unchecked: Unchecked[];
 	hybridVerified: boolean;
 	leanViewVerified: boolean;
 	docHasErrors: boolean;
@@ -32,6 +35,21 @@ export interface DocumentStatusResult {
 	errorCount: number;
 	hasErrors: boolean;
 	toolbarStatus: string;
+}
+
+/**
+ * What is not checked and what Lean says nothing about, as notes for the list of problems: the reader
+ * has to learn why a document without errors is not verified.
+ */
+export function uncheckedNotes(unchecked: Unchecked[], diagnostics: Diagnostic[]): Diagnostic[] {
+	const lines = new Set(diagnostics.map((d) => d.range.start.line));
+	return unchecked
+		.filter((u) => !lines.has(u.line))
+		.map((u) => ({
+			severity: 2,
+			message: `Not checked: ${u.what}. The reason is that ${u.reason}.`,
+			range: { start: { line: u.line, character: 0 }, end: { line: u.line, character: 0 } }
+		}));
 }
 
 /**
@@ -59,6 +77,7 @@ export function computeDocumentStatus(input: DocumentStatusInput): DocumentStatu
 	const hybridWarningCount = leanDiagnostics.filter((d) => d.severity === 2).length;
 
 	const declarations = inspection?.declarations ?? [];
+	const unchecked = inspection?.accounting?.unchecked ?? [];
 	const disallowedAxiomList = declarations.flatMap((d) => d.verification?.disallowedAxioms ?? []);
 
 	const hybridVerified =
@@ -66,8 +85,7 @@ export function computeDocumentStatus(input: DocumentStatusInput): DocumentStatu
 		hybridErrorCount === 0 &&
 		(leanStatus === 'Done' || leanStatus === 'Ready') &&
 		structuredFromLean &&
-		declarations.length > 0 &&
-		declarations.every((d) => d.verification?.status === 'verified');
+		isFullyVerified(inspection);
 
 	const leanViewVerified =
 		inspectionIsCurrent &&
@@ -86,11 +104,13 @@ export function computeDocumentStatus(input: DocumentStatusInput): DocumentStatu
 		leanStatus !== 'Error' &&
 		leanStatus !== 'Offline';
 
-	const hasIncompleteProof = declarations.some((d) => {
-		const v = d.verification;
-		if (!v) return false;
-		return v.hasSorry || v.status === 'partial';
-	});
+	const hasIncompleteProof =
+		unchecked.some((u) => u.status === 'partial') ||
+		declarations.some((d) => {
+			const v = d.verification;
+			if (!v) return false;
+			return v.hasSorry || v.status === 'partial';
+		});
 
 	const isSettled = leanStatus === 'Done' || leanStatus === 'Ready';
 	const docStatus = docHasErrors
@@ -103,11 +123,13 @@ export function computeDocumentStatus(input: DocumentStatusInput): DocumentStatu
 					? 'Verified'
 					: hasIncompleteProof
 						? 'Incomplete'
-						: hybridWarningCount > 0
-							? 'Warnings'
-							: leanStatus === 'Done' || leanStatus === 'Ready'
-								? 'Ready'
-								: leanStatus;
+						: unchecked.length > 0
+							? 'Unchecked'
+							: hybridWarningCount > 0
+								? 'Warnings'
+								: leanStatus === 'Done' || leanStatus === 'Ready'
+									? 'Ready'
+									: leanStatus;
 
 	const errorCount =
 		viewMode === 'document'
@@ -150,6 +172,7 @@ export function computeDocumentStatus(input: DocumentStatusInput): DocumentStatu
 		leanViewErrorCount,
 		hybridWarningCount,
 		disallowedAxiomList,
+		unchecked,
 		hybridVerified,
 		leanViewVerified,
 		docHasErrors,

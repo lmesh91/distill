@@ -22,6 +22,7 @@ import subprocess
 import time
 from pathlib import Path
 from PIL import Image, ImageChops
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
 from playwright.sync_api import sync_playwright
 
 from free_ports import require_free_ports
@@ -96,13 +97,21 @@ def wait_port(url: str, timeout: float = 20.0):
 
 
 def wait_settled(page, timeout_ms: int = 30000):
-    page.wait_for_function(
-        """() => {
-            const d = window.__distill;
-            return d && d.isStructuredFromLean() && (d.getStatus() === 'Done' || d.getStatus() === 'Ready') && d.getInspection() !== null;
-        }""",
-        timeout=timeout_ms,
-    )
+    try:
+        page.wait_for_function(
+            """() => {
+                const d = window.__distill;
+                return d && d.isStructuredFromLean() && (d.getStatus() === 'Done' || d.getStatus() === 'Ready') && d.getInspection() !== null;
+            }""",
+            timeout=timeout_ms,
+        )
+    except PlaywrightTimeout:
+        state = page.evaluate(
+            """() => { const d = window.__distill; return {
+                status: d?.getStatus(), structured: d?.isStructuredFromLean(), inspected: d?.getInspection() !== null,
+                toolbar: d?.getToolbarStatus(), source: d?.getHybridSource() }; }"""
+        )
+        raise AssertionError(f"The document did not settle: {state}") from None
 
 
 def wait_incomplete(page):

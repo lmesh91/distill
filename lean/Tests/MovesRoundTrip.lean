@@ -35,7 +35,7 @@ private def describe (show_ : φ → String) : Move φ ρ → String
   | .suppose fact => s!"suppose {show_ fact}"
   | .contradiction facts _ => s!"contradiction {list facts}"
   | .contrapose goal => s!"contrapose {goal.elim "" show_}"
-  | .induct object => s!"induct {object.elim "" show_}"
+  | .induct object isStrong => s!"induct {isStrong} {object.elim "" show_}"
   | .inductionCase isStep closes => s!"induction case {isStep} {closes}"
   | .supposeFor object => s!"suppose for {show_ object}"
   | .wlog fact => s!"wlog {show_ fact}"
@@ -74,7 +74,7 @@ private def formulasOf : Move Formula Reason → Array Formula
   | .suppose fact | .sameCase fact | .wlog fact => #[fact]
   | .contradiction facts _ => facts
   | .contrapose goal => goal.toArray
-  | .induct object => object.toArray
+  | .induct object _ => object.toArray
   | .supposeFor object => #[object]
   | .inductionCase .. | .done | .omit | .shortened => #[]
 
@@ -104,8 +104,8 @@ private def samples : MetaM (Array (Move Formula Reason)) := do
       .obtain #[x] #[P, Q] #[] {}, .obtain #[x] #[xInA] #[P] {}, .obtain #[x] #[xInA, P] #[] {},
       .obtain #[x] #[] #[] {},
       .witness #[x] #[x] true, .witness #[x] #[x] false, .define #[x] #[x], .sameCase P, .suppose P, .contradiction #[] {},
-      .contradiction #[P] {}, .contradiction #[P, Q] {}, .contradiction #[P, Q] byName, .contrapose none, .contrapose (some P), .induct none,
-      .induct (some x), .supposeFor x, .wlog P, .inductionCase false false, .inductionCase true false,
+      .contradiction #[P] {}, .contradiction #[P, Q] {}, .contradiction #[P, Q] byName, .contrapose none, .contrapose (some P), .induct none false, .induct none true,
+      .induct (some x) false, .induct (some x) true, .supposeFor x, .wlog P, .inductionCase false false, .inductionCase true false,
       .inductionCase false true, .inductionCase true true]
     let calculation (symbol : Expr → Expr → MetaM Expr) (ends : List Expr) : MetaM (Move Formula Reason) := do
       let mut links := #[]

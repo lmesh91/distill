@@ -1,0 +1,213 @@
+import Distill.English.Openings
+
+/-!
+# Introducing objects and assumptions
+
+"Let n be an even integer", "Suppose f(a) = f(b)" and other clauses that introduce. The goal says which object is
+which, and the step of an induction can still have an object without a name.
+-/
+
+namespace Distill.English
+
+open Lean Meta Elab Tactic Distill.Core
+
+/-- In the step of an induction, call the object that the author has not named yet `name`. Returns
+whether there is one. -/
+def nameInductionObject (name : Name) : TacticM Bool := withMainContext do
+  let some h := (← getUnassignedInductionObjects)[0]? | return false
+  let old ← h.getUserName
+  if old != name then
+    let g ← (← getMainGoal).rename h name
+    replaceMainGoal [g]
+    recordLeanTactic s!"rename {← ppExprOneLine (← h.getType)} => {name}"
+  modifyGoalTracking fun gt => { gt with inductionGoals := gt.inductionGoals.map fun (g, isStep, objects) =>
+    (g, isStep, objects.filter (· != h)) }
+  return true
+where
+  getUnassignedInductionObjects : TacticM (Array FVarId) := do
+    let lctx ← getLCtx
+    return (← getGoalTracking).inductionGoals.flatMap (·.2.2) |>.filter lctx.contains
+
+/-- "We proceed by strong induction on n. Let k be a natural number, and suppose that P m for every m < k." -/
+private def nameStrongObject (name : Name) (type? : Option Syntax) : TacticM Bool := withMainContext do
+  let lctx ← getLCtx
+  let some x := (← getGoalTracking).strongObjects.reverse.find? lctx.contains | return false
+  if lctx.usesUserName name then return false
+  if let some type := type? then
+    unless ← isDefEq (← x.getType) (← Term.withoutErrToSorry <| Tactic.elabTerm type none) do return false
+  replaceMainGoal [← (← getMainGoal).rename x name]
+  recordLeanTactic s!"rename {← ppExprOneLine (← x.getType)} => {name}"
+  modifyGoalTracking fun gt => { gt with strongObjects := gt.strongObjects.filter (· != x) }
+  return true
+
+private def introduceObject (xId : Ident) (type? : Option Syntax) : TacticM Unit := do
+  if ← nameInductionObject xId.getId then return ()
+  withMainContext do
+    let g ← getMainGoal
+    let goal := g
+    -- "Let n ≥ 2", where `n` is known and the goal assumes that: `n` is no new object.
+    if let .forallE _ T _ _ := (← instantiateMVars (← g.getType)).consumeMData then
+      if let some d := (← getLCtx).findFromUserName? xId.getId then
+        if (← isProp T) && !(← isProp d.type) then return ()
+    let (g, targetWhnf) ← unfoldEqViaExt g (← whnf (← g.getType))
+    if !targetWhnf.isForall then
+      -- "Let p be an even prime", when `p` is known: what is said of it has to be known too.
+      if let some d := (← getLCtx).findFromUserName? xId.getId then
+        let isSame ← match type? with
+          | some type => isDefEq d.type (← Term.withoutErrToSorry <| Tactic.elabTerm type none)
+          | none => pure true
+        if isSame && !(← isProp d.type) then return ()
+      if ← nameStrongObject xId.getId type? then return ()
+      let tgtPp ← ppExpr targetWhnf
+      throwError m!"cannot introduce '{xId.getId}': goal '{tgtPp}' is not universally quantified"
+    if let some type := type? then
+      let expectedTy ← Term.withoutErrToSorry <| Tactic.elabTerm type none
+      if !(← isDefEq targetWhnf.bindingDomain! expectedTy) then
+        let domPp ← ppExpr targetWhnf.bindingDomain!
+        throwError m!"expected type '{domPp}', got '{← ppExpr expectedTy}'"
+    modifyGoalTracking fun gt => { gt with generalGoals := gt.generalGoals.push goal }
+    let (_, g') ← g.intro xId.getId
+    replaceMainGoal [g']; recordMove `intro [("names", toString xId.getId)]
+
+/-- "Suppose f(a) = f(b)" also introduces `a` and `b`, if the goal is about all objects. The goal says
+which is which, so the names are the ones that make its first assumption the same as this one. -/
+private def introduceNamesOf (propStx : Syntax) : TacticM Unit := withMainContext do
+  let names ← unknownNames propStx
+  if names.isEmpty || names.size > 4 then return
+  -- "Assume that 3 divides 4 ^ k - 1" names the number in the step of an induction.
+  if h : names.size = 1 then if ← nameInductionObject names[0] then return
+  let g ← getMainGoal
+  modifyGoalTracking fun gt => { gt with generalGoals := gt.generalGoals.push g }
+  let (count, isThere) ← forallTelescopeReducing (← g.getType) fun xs _ => do
+    let areFacts ← xs.mapM fun x => do isProp (← inferType x)
+    let count := areFacts.idxOf true
+    return (count, areFacts.contains true)
+  unless isThere && count == names.size do return
+  -- The names can be in another order than in the goal.
+  for order in permutations names.toList do
+    let saved ← saveState
+    try
+      let (_, g') ← g.introN count order
+      let fits ← g'.withContext do
+        let prop ← Term.withoutErrToSorry <| Term.withSynthesize do
+          Term.elabType (← distillPropToTerm propStx (autoGeneralize := false))
+        let mut goal ← whnf (← g'.getType)
+        if ← isDefEq goal.bindingDomain! prop then return true
+        -- "Suppose R x y and R y z", where these are two assumptions
+        for part in (ConnTree.ofVisible ``And (← instantiateMVars prop)).leaves do
+          unless goal.isArrow do return false
+          unless ← isDefEq goal.bindingDomain! part do return false
+          goal ← whnf goal.bindingBody!
+        return true
+      if fits then
+        replaceMainGoal [g']
+        recordLeanTactic s!"intro {" ".intercalate (order.map toString)}"
+        return
+      restoreState saved
+    catch _ => restoreState saved
+where
+  permutations : List Name → List (List Name)
+    | [] => [[]]
+    | x :: xs => (permutations xs).flatMap (everywhere x)
+  everywhere (x : Name) : List Name → List (List Name)
+    | [] => [[x]]
+    | y :: ys => (x :: y :: ys) :: (everywhere x ys).map (y :: ·)
+
+partial def introduceFact (propStx : Syntax) : TacticM Unit := do
+  -- "Assume P k for some k ≥ 0" names the number in the step of an induction, and `k ≥ 0` has to be true.
+  if let some (phrase, facts) := saidOfSome? propStx then
+    if let some d ← observing? (withMainContext (introduced #[] phrase)) then
+      if h : d.names.size = 1 then if ← nameInductionObject d.names[0].getId then
+        for condition in d.conditions do
+          let claim ← withMainContext do instantiateMVars (← Tactic.elabTermEnsuringType condition (mkSort Level.zero))
+          discard <| withMainContext (proveClaimWithAudit claim #[] .none)
+        for fact in facts do introduceFact fact
+        return
+  introduceNamesOf propStx
+  introLeadingAmbientBinders
+  let termStx ← distillPropToTerm propStx
+  let expected ← elabDistillProp propStx
+  let introducedFv? ← assumeOneProp termStx.raw expected
+  if (mainReading propStx).isOfKind dpExists then
+    let some xId := (← namesIntroduced propStx)[0]? | return
+    let gNow ← getMainGoal
+    let unpackFVar (fv : FVarId) : TacticM Bool := do
+      let isEx ← gNow.withContext do
+        let dWhnf ← whnf (← fv.getDecl).type
+        pure (dWhnf.isAppOf ``Exists && (← isDefEq dWhnf (← whnf expected)))
+      if !isEx then return false
+      let d ← gNow.withContext fv.getDecl
+      let hNm ← gNow.withContext (mkFreshHypName s!"h{xId.getId}")
+      let subgoals ← gNow.cases fv #[{ explicit := true, varNames := [xId.getId, hNm] }]
+      replaceMainGoal (subgoals.toList.map (·.mvarId))
+      recordMove `obtain [("names", s!"{xId.getId}, {hNm}"), ("proof", toString d.userName)]
+      let msg := say "Unpack existential witness {x} from assumption."
+        [("x", mathPhrase (toString xId.getId))]
+      recordImplicitDetail .unpack msg s!"have ⟨{xId.getId}, {hNm}⟩ := {d.userName}"
+      return true
+    if !(← match introducedFv? with | some fv => unpackFVar fv | none => pure false) then
+      for d in (← gNow.withContext getLCtx).decls.toList.reverse.filterMap id do
+        if !d.isImplementationDetail && (← unpackFVar d.fvarId) then break
+
+/-- Take phrases such as "an even integer n" apart into objects and facts. -/
+def introductions (items : Array (Intro Syntax)) (isForAll := false) : TermElabM (Array (Intro Syntax)) :=
+  items.flatMapM fun
+    | .described names phrase => described (names.map (⟨·⟩)) phrase
+    | .fact fact => do
+      -- "Suppose that for some x and y, P" begins a proof about all `x` and `y` with `P`.
+      if isForAll then if let some (phrase, facts) := saidOfSome? fact then
+        let d ← introducedByName #[] phrase
+        let lctx ← getLCtx
+        unless d.names.any (fun x => lctx.usesUserName x.getId) || d.structure?.isSome do
+          return (← described #[] phrase) ++ facts.map .fact
+      let facts := extractFactList (mainReading fact)
+      let kinds ← facts.mapM newObjects?
+      if kinds.all (·.isNone) then return #[.fact fact]
+      (facts.zip kinds).flatMapM fun (fact, kind?) => do
+        let some (names, phrase) := kind? | return #[.fact fact]
+        described names phrase
+    | .member fact => do
+      -- `y ∈ β` for a type `β` only names an object.
+      let `($y:ident ∈ $_) := fact | return #[.member fact]
+      return #[match ← typeOfMember? fact with | some t => .object y (some t) | none => .member fact]
+    | item => return #[item]
+where
+  described (names : Array Ident) (phrase : Syntax) : TermElabM (Array (Intro Syntax)) := do
+    let d ← introducedByName names phrase
+    if let some c := d.structure? then throwErrorAt c "introduce a type in the statement of a theorem"
+    return d.names.map (.object ·.raw (d.type?.map (·.raw))) ++ d.conditions.map (.fact ·.raw)
+  /-- "x and y are even integers" introduces `x` and `y`, unless they are known. -/
+  newObjects? (fact : Syntax) : TermElabM (Option (Array Ident × Syntax)) := do
+    let some (names, phrase) ← saysWhatKindHere? (mainReading fact) | return none
+    let lctx ← getLCtx
+    return if names.any fun x => lctx.usesUserName x.getId then none else some (names, phrase)
+
+def introduce (items : Array (Intro Syntax)) : TacticM Unit := do
+  skipKnownPart
+  discard splitIntoParts
+  let isForAll ← withMainContext do
+    let .forallE _ T .. ← whnf (← getMainTarget) | return false
+    return !(← isProp T)
+  for item in ← withMainContext (introductions items isForAll) do
+    match item with
+    | .object x type? => introduceObject ⟨x⟩ type?
+    | .member fact =>
+      let `($x:ident ∈ $set) := fact | throwUnsupportedSyntax
+      introMemCore x set
+    | .fact fact => introduceFact fact
+    | .described .. => pure ()
+
+/-- "…, and b an odd integer" -/
+@[distill_clause dscObjects] def elabObjects : ClauseElab := fun clause _ => do
+  introduce #[.described (listItems clause[0][0]) clause[3]]
+
+@[distill_clause Move.introduce]
+def elabIntroduce : ClauseElab := onMove fun _ move _ => do
+  let .introduce items := move | throwUnsupportedSyntax
+  -- "Case 1. Suppose P."
+  if let (some step, #[.fact fact]) := ((← getGoalTracking).caseOpens?, items) then
+    if step + 1 == (← getGoalTracking).currentStepIdx then
+      return ← elabClause (mkNode ``dcOpenCase #[mkAtom "", fact])
+  introduce items
+
+end Distill.English

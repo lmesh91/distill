@@ -356,6 +356,14 @@ def registerConcept (wordClass? : Option WordClass) (form : String) (decl? : Opt
     let concept ← withParams value fun xs body => do
       let slots := said.filterMap fun | .slot n => some n | _ => none
       let resolved ← resolveSlots xs slots
+      -- An operation can give a function, such as `g ∘ f`. What that is applied to is no parameter.
+      let names ← xs.mapM (·.fvarId!.getUserName)
+      let count := if wordClass != .operation then xs.size else
+        match (Array.range xs.size).reverse.find? fun i => resolved.contains names[i]! with
+        | some last => last + 1
+        | none => xs.size
+      let body := (← mkLambdaFVars (xs.extract count xs.size) body).eta
+      let xs := xs.extract 0 count
       let mut subjects ← resolveSlots xs subjects
       let decls ← xs.mapM (·.fvarId!.getDecl)
       let said := said.map fun

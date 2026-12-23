@@ -26,7 +26,13 @@ function makeInspection(
 		lines: [],
 		notations: [],
 		schemaVersion: 2,
-		semanticTokens: []
+		semanticTokens: [],
+		accounting: {
+			isComplete: true,
+			obligations: 1,
+			unchecked: [],
+			isVerified: status === 'verified' && !hasSorry && disallowedAxioms.length === 0
+		}
 	};
 }
 
@@ -114,5 +120,39 @@ test('computeDocumentStatus reports an unfinished proof as Incomplete in every v
 			baseInput({ inspection: makeInspection('partial', true), leanViewStatus: 'idle', viewMode })
 		);
 		assert.equal(res.toolbarStatus, 'Incomplete', viewMode);
+	}
+});
+
+test('what is not shown can keep a document from being verified', () => {
+	const hidden = (over: object) => {
+		const inspection = makeInspection('verified');
+		inspection.accounting = { ...inspection.accounting!, ...over };
+		return computeDocumentStatus(baseInput({ inspection }));
+	};
+	const sorry = hidden({
+		obligations: 2,
+		isVerified: false,
+		unchecked: [
+			{ what: 'theorem missing', line: 5, status: 'partial', reason: 'it depends on sorry' }
+		]
+	});
+	assert.equal(sorry.toolbarStatus, 'Incomplete');
+	assert.equal(sorry.unchecked.length, 1);
+	const axiom = hidden({
+		isVerified: false,
+		unchecked: [
+			{ what: 'axiom a', line: 5, status: 'unverified', reason: 'it depends on the axiom a' }
+		]
+	});
+	assert.equal(axiom.docStatus, 'Unchecked');
+	assert.equal(hidden({ isComplete: false, isVerified: false }).hybridVerified, false);
+});
+
+test('without an account of the document nothing is verified', () => {
+	const inspection = makeInspection('verified');
+	delete inspection.accounting;
+	for (const viewMode of ['document', 'code', 'split'] as const) {
+		const res = computeDocumentStatus(baseInput({ inspection, viewMode, leanViewStatus: 'idle' }));
+		assert.notEqual(res.toolbarStatus, 'Verified');
 	}
 });

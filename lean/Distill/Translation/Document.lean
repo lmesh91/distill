@@ -1,4 +1,5 @@
 import Distill.English.Syntax
+import Distill.Translation.Accounting
 import Distill.Translation.Command
 
 /-!
@@ -99,6 +100,9 @@ structure TranslatedCommand extends CheckedCommand where
 /-- A document with the translation of every command. -/
 structure TranslatedDocument where
   commands : Array TranslatedCommand := #[]
+  /-- What the commands ask Lean to accept. It does not depend on their translations. -/
+  facts : DocumentFacts := {}
+  accounting : Accounting := {}
   deriving Inhabited, TypeName
 
 /-! ## What a translation mentions -/
@@ -250,14 +254,20 @@ private def translateChecked (cache : RenderCache) (c : CheckedCommand)
       else some <| (used ++ namesShown result.translation).foldl withParts {} }
 
 /-- Translate `commands`, which are all the commands of a document, starting from the translation
-`base` of an earlier version. -/
-def TranslatedDocument.update (base : TranslatedDocument) (commands : Array CheckedCommand) :
-    IO TranslatedDocument := do
+`base` of an earlier version. `isFinished` says whether Lean got to the end of the document. -/
+def TranslatedDocument.update (base : TranslatedDocument) (commands : Array CheckedCommand)
+    (isFinished : Bool := true) : IO TranslatedDocument := do
   let cache ← RenderCache.new
   let mut unchanged := 0
   while h : unchanged < base.commands.size ∧ unchanged < commands.size do
     unless ← sameObject base.commands[unchanged].state commands[unchanged].state do break
     unchanged := unchanged + 1
+  let toCount := commands.map fun c => { state := c.state, stx := c.stx, line := c.line, hasErrors := c.hasErrors }
+  let sameImports ← match base.commands[0]?, commands[0]? with
+    | some old, some new => sameObject old.state.env.header new.state.env.header
+    | _, _ => pure false
+  let facts := if sameImports then base.facts else { base.facts with sound := {} }
+  let (accounting, facts) := (facts.update unchanged toCount).account toCount.back? isFinished
   let fileNotations := (base.commands.take unchanged).flatMap (·.notations) ++
     (commands.drop unchanged).flatMap fun c => (c.tree?.map extractFileNotations).getD #[]
   let sameNotations (old : TranslatedCommand) : Bool :=
@@ -299,7 +309,7 @@ def TranslatedDocument.update (base : TranslatedDocument) (commands : Array Chec
         unless isBelow && changes.isNone do changes ← changes.replace old new
       else unless new.leavesNoTrace do changes := .anything
     | [] => pure ()
-  return { commands := done }
+  return { commands := done, facts, accounting }
 
 /-! ## The whole document -/
 
@@ -338,7 +348,8 @@ def assembleInspection (commands : Array (CommandTranslation × Nat)) (env? : Op
     symbolAtoms }
 
 def TranslatedDocument.inspection (document : TranslatedDocument) : DocumentInspection :=
-  assembleInspection (document.commands.map fun c => (c.translation, c.line))
-    (document.commands.back?.map (·.state.env)) (document.commands.flatMap (·.notations))
+  { assembleInspection (document.commands.map fun c => (c.translation, c.line))
+      (document.commands.back?.map (·.state.env)) (document.commands.flatMap (·.notations)) with
+    accounting := document.accounting }
 
 end Distill
