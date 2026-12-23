@@ -50,8 +50,8 @@
 }
 
 .cm-distill-hover-section + .cm-distill-hover-section {
-	margin-top: 10px;
-	padding-top: 10px;
+	margin-top: 8px;
+	padding-top: 7px;
 	border-top: 1px solid color-mix(in srgb, var(--color-border) 25%, transparent);
 }
 
@@ -122,9 +122,6 @@
 
 .cm-lean-diag-msg {
 	margin: 0;
-	font-family: var(--font-reading);
-	font-size: 0.94rem;
-	line-height: 1.5;
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 }

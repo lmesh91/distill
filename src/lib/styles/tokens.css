@@ -41,7 +41,7 @@
 	/* ---- color: status (all at least 4.5:1 on white) ---- */
 	--color-success: #1a7f37;
 	--color-success-soft: #e6f4ea;
-	--color-definition: #0b7d73; /* cards and labels of definitions */
+	--color-definition: #08695f; /* cards and labels of definitions */
 	--color-warning: #9a6700;
 	--color-warning-soft: #fdf3d8;
 	--color-error: #b42318;

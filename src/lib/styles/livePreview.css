@@ -89,12 +89,12 @@
 	font-weight: 700;
 	text-transform: uppercase;
 	letter-spacing: 0.04em;
-	background-color: color-mix(in srgb, var(--color-brand, #2563eb) 16%, transparent);
-	color: var(--color-brand, #2563eb);
+	background-color: color-mix(in srgb, var(--color-brand, #2563eb) 14%, transparent);
+	color: var(--color-brand-strong);
 }
 
 .english-editor .cm-editor .cm-distill-callout-badge-def {
-	background-color: color-mix(in srgb, var(--color-definition) 18%, transparent);
+	background-color: color-mix(in srgb, var(--color-definition) 14%, transparent);
 	color: var(--color-definition);
 }
 
@@ -249,7 +249,7 @@
 	text-transform: uppercase;
 	letter-spacing: 0.03em;
 	background-color: color-mix(in srgb, var(--color-brand, #2563eb) 14%, transparent);
-	color: var(--color-brand, #2563eb);
+	color: var(--color-brand-strong);
 }
 
 .english-editor .cm-editor .cm-distill-callout-badge-editing {

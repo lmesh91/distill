@@ -109,8 +109,10 @@ const startsOf = (root) => {
   walk(root);
   const seen = boxes.filter((b) => b.width > 1);
   if (seen.length === 0) return {};
-  const top = Math.min(...seen.map((b) => b.top));
-  const first = seen.filter((b) => b.top < top + 12);
+  // A tall formula reaches above the words beside it, so a row is all that has its middle within the tallest box.
+  const highest = seen.reduce((a, b) => (b.top < a.top ? b : a));
+  const top = seen.filter((b) => b.top < highest.top + 4).reduce((a, b) => (b.bottom > a.bottom ? b : a));
+  const first = seen.filter((b) => (b.top + b.bottom) / 2 < top.bottom);
   return { start: Math.min(...first.map((b) => b.left)), furthest: Math.min(...seen.map((b) => b.left)) };
 };
 """
@@ -290,7 +292,7 @@ def check(line: dict, from_lean: set[str]) -> list[str]:
     problems = check_text(line["pieces"], from_lean, is_title)
     if is_title and shown(line) != line["title"].strip():
         problems.append("more than a title in the title bar")
-    if line["badge"] < 3.5:
+    if line["badge"] < 4.45:
         problems.append(f"a label that is hard to read: contrast {line['badge']:.1f}")
     if not is_title and line.get("furthest", 0) < line.get("start", 0) - 1:
         problems.append(f"a row that starts {line['start'] - line['furthest']:.0f} px left of its line")
@@ -503,7 +505,7 @@ READ_ERROR = "() => {" + READ_PIECES + r"""
     // Sentences are in the font for reading. What they quote is code.
     hasProseInMono: readPieces(document.querySelector('.cm-lean-diag-msg')).some((p) => /mono/i.test((p.font ?? '').split(',')[0])),
     contrast: Math.min(...[...document.querySelectorAll('.cm-lean-diag-msg, .cm-lean-fix')].map(contrastOf)),
-    isInside: box.left >= 0 && box.right <= innerWidth + 1 && box.bottom <= innerHeight + 1,
+    isInside: box.left >= 4 && box.right <= innerWidth - 4 && box.bottom <= innerHeight + 1,
   };
 }"""
 
