@@ -1,5 +1,5 @@
 import type { Diagnostic, DocumentInspection, Unchecked } from '$lib/lean/client';
-import { isFullyVerified } from './verification.ts';
+import { isFullyVerified, statedDifferently } from './verification.ts';
 
 export type ViewMode = 'document' | 'code' | 'split';
 export type LeanViewStatus = 'idle' | 'checking' | 'verified' | 'error';
@@ -13,8 +13,8 @@ export interface DocumentStatusInput {
 	inspection: DocumentInspection | null;
 	/** Whether `inspection` describes the text now in the editor, not an earlier version of it. */
 	inspectionIsCurrent: boolean;
-	viewMode: ViewMode;
-	declCount: number;
+	/** What the generated Lean declares, as Lean has read it. */
+	leanViewInspection?: DocumentInspection | null;
 	hybridSource: string;
 	lastEditAt: number;
 }
@@ -26,8 +26,12 @@ export interface DocumentStatusResult {
 	disallowedAxiomList: string[];
 	/** What keeps the document from being verified, although Lean reports no error. */
 	unchecked: Unchecked[];
+	/** What the author wrote is checked: every statement, every proof and every reason. */
 	hybridVerified: boolean;
+	/** The Lean that was generated for Code view checks by itself. It can, when the author's reasons do not. */
 	leanViewVerified: boolean;
+	/** Theorems that the generated Lean states in another way, if both have been checked. */
+	disagreements: string[] | null;
 	docHasErrors: boolean;
 	awaitingInitialInspection: boolean;
 	hasIncompleteProof: boolean;
@@ -66,10 +70,9 @@ export function computeDocumentStatus(input: DocumentStatusInput): DocumentStatu
 		structuredFromLean,
 		inspection,
 		inspectionIsCurrent,
-		viewMode,
-		declCount,
 		hybridSource,
-		lastEditAt
+		lastEditAt,
+		leanViewInspection = null
 	} = input;
 
 	const hybridErrorCount = leanDiagnostics.filter((d) => d.severity === 1).length;
@@ -131,41 +134,12 @@ export function computeDocumentStatus(input: DocumentStatusInput): DocumentStatu
 									? 'Ready'
 									: leanStatus;
 
-	const errorCount =
-		viewMode === 'document'
-			? hybridErrorCount
-			: viewMode === 'code'
-				? leanViewErrorCount
-				: hybridErrorCount + leanViewErrorCount;
-
-	const hasErrors = errorCount > 0 || (viewMode !== 'document' && leanViewStatus === 'error');
-
-	let toolbarStatus: string;
-	if (hasErrors) {
-		toolbarStatus = 'Needs fix';
-	} else if (viewMode === 'document') {
-		toolbarStatus = docStatus;
-	} else if (viewMode === 'code') {
-		if (leanViewVerified) toolbarStatus = 'Verified';
-		else if (leanViewStatus === 'checking' || docStatus === 'Checking…')
-			toolbarStatus = 'Checking…';
-		else if (hasIncompleteProof) toolbarStatus = 'Incomplete';
-		else
-			toolbarStatus =
-				declCount === 0 && (leanStatus === 'Done' || leanStatus === 'Ready')
-					? 'Ready'
-					: 'Unchecked';
-	} else {
-		if (hybridVerified && leanViewVerified) toolbarStatus = 'Verified';
-		else if (docStatus === 'Checking…' || leanViewStatus === 'checking')
-			toolbarStatus = 'Checking…';
-		else if (hasIncompleteProof) toolbarStatus = 'Incomplete';
-		else
-			toolbarStatus =
-				declCount === 0 && (leanStatus === 'Done' || leanStatus === 'Ready')
-					? 'Ready'
-					: 'Unchecked';
-	}
+	// The badge is about the document. Another view of it does not change what is proved, so what the
+	// generated Lean does is said beside that Lean, and not here.
+	const errorCount = hybridErrorCount;
+	const hasErrors = docHasErrors;
+	const toolbarStatus = hasErrors ? 'Needs fix' : docStatus;
+	const disagreements = leanViewVerified ? statedDifferently(inspection, leanViewInspection) : null;
 
 	return {
 		hybridErrorCount,
@@ -175,6 +149,7 @@ export function computeDocumentStatus(input: DocumentStatusInput): DocumentStatu
 		unchecked,
 		hybridVerified,
 		leanViewVerified,
+		disagreements,
 		docHasErrors,
 		awaitingInitialInspection,
 		hasIncompleteProof,

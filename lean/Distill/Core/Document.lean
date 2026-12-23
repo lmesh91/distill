@@ -574,6 +574,8 @@ structure InteractiveDecl where
   stepStarts : Array SourcePlace := #[]
   /-- Comments that follow something on its line. -/
   comments : Array SourcePlace := #[]
+  /-- What Lean takes the declaration to say, to compare it with that of another document. -/
+  type? : Option String := none
   statement? : Option RichText := none
   /-- The words of `englishHeader?`, if `statement?` says it in another way. -/
   statementSource? : Option RichText := none

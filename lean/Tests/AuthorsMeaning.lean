@@ -1,0 +1,143 @@
+import Distill
+
+/-!
+# What an author did not say
+
+Lean can always find some theorem in a statement. If it had to choose, or to put sentences into another order, the
+author has to know, because it can be another theorem than the one that was meant.
+-/
+
+open Distill Distill.English
+
+/-! ## Which numbers
+
+Each object is judged by itself: what is said of others does not matter. -/
+
+/-- warning: Nothing says what kind of number x is, so Lean takes natural numbers. Say it, as in "Let x be an integer." -/
+#guard_msgs in
+distill theorem number alone
+  Then x ≥ 0.
+proof
+  By arithmetic, x ≥ 0.
+
+/-- warning: Nothing says what kind of number x is, so Lean takes natural numbers. Say it, as in "Let x be an integer." -/
+#guard_msgs in
+distill theorem number beside another one
+  Let n be a natural number.
+  Then x ≥ 0.
+proof
+  By arithmetic, x ≥ 0.
+
+/-- warning: Nothing says what kind of number x is, so Lean takes natural numbers. Say it, as in "Let x be an integer." -/
+#guard_msgs in
+distill theorem number beside a natural word
+  Then x + 0 = x and "natural ℕ Nat" = "natural ℕ Nat".
+proof
+  exact ⟨Nat.add_zero x, rfl⟩
+
+-- `y > k` says that `y` is a natural number, too, and nothing says it of `x` and `z`.
+/-- warning: Nothing says what kind of number x and z are, so Lean takes natural numbers. Say it, as in "Let x and z be integers." -/
+#guard_msgs in
+distill theorem numbers beside one that is said
+  Let k be a natural number.
+  Suppose that x > z and y > k.
+  Suppose that z > 5.
+  Then y > 0.
+proof
+  By arithmetic, y > 0.
+
+/-- warning: Nothing says what kind of number n is, so Lean takes natural numbers. Say it, as in "for every integer n" -/
+#guard_msgs in
+distill theorem number inside
+  Let m be an integer.
+  Then for every n, n ≥ 0.
+proof
+  By arithmetic, for every n, n ≥ 0.
+
+/-- warning: Nothing says what kind of numbers A and B are about, so Lean takes natural numbers. Say it, as in "Let A be a set of integers." -/
+#guard_msgs in
+distill theorem sets of numbers
+  Let k be a natural number.
+  Suppose that 3 ∈ A.
+  Then 3 ∈ A ∪ B.
+proof
+  By the definition of union, 3 ∈ A ∪ B.
+
+/-- warning: Nothing says what kind of number y is, so Lean takes natural numbers. Say it, as in "Let y be an integer." -/
+#guard_msgs in
+distill example
+  Let n be a natural number.
+  Then y + 1 > 0.
+proof
+  By arithmetic, y + 1 > 0.
+
+/-! What is said, or follows from what is said, needs no question. -/
+
+#guard_msgs in
+distill theorem number that is said
+  Let x be a natural number.
+  Then x ≥ 0.
+proof
+  By arithmetic, x ≥ 0.
+
+#guard_msgs in
+distill theorem number that a function determines
+  Let f be a function from Nat to Nat.
+  Suppose that f x = 3.
+  Then f x > 2.
+proof
+  By arithmetic, f x > 2.
+
+#guard_msgs in
+distill theorem numbers that another one determines
+  Let n be an integer.
+  Suppose that x = n + 1 and y = x + 1.
+  Then y = n + 2.
+proof
+  By arithmetic, y = n + 2.
+
+/--
+warning: 'ℤ' has no meaning in this file, so this is about any type of that name. Say which numbers in words, or add a line such as
+  notation "ℤ" => Int
+-/
+#guard_msgs in
+distill theorem symbol without a meaning
+  Let f be a function from ℤ to ℤ.
+  Then f = f.
+proof
+  Therefore, f = f.
+
+/-! ## Assumptions after the conclusion -/
+
+/-- error: This comes after the conclusion, so it is not clear whether the theorem assumes it. Put it before the conclusion if it does -/
+#guard_msgs in
+distill theorem assumption after the conclusion
+  Let x be an integer.
+  Then x is positive.
+  Suppose that x is positive.
+proof
+  Therefore, x is positive.
+
+/-- error: This comes after the conclusion, so it is not clear whether the theorem assumes it. Put it before the conclusion if it does -/
+#guard_msgs in
+distill theorem false and then assumed
+  Then False.
+  Suppose that False.
+proof
+  Therefore, False.
+
+/-- error: This comes after the conclusion, so it is not clear whether the theorem assumes it. Put it before the conclusion if it does -/
+#guard_msgs in
+distill theorem object after the conclusion
+  Then x * x = x * x.
+  Let x be an integer.
+proof
+  Therefore, x * x = x * x.
+
+#guard_msgs in
+distill theorem assumption before the conclusion
+  Let x be an integer.
+  Suppose that x is positive.
+  Then x is positive.
+proof
+  Therefore, x is positive.

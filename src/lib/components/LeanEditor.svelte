@@ -55,6 +55,8 @@
 		onredo,
 		onleanviewstatus,
 		onleanviewdiagnostics,
+		onleanviewinspection,
+		leanViewDisagreements = null,
 		leanViewStatus,
 		leanViewDiagnostics,
 		mappedDiagnostics,
@@ -86,6 +88,9 @@
 		onredo?: () => void;
 		onleanviewstatus?: (status: LeanViewStatus, source?: string) => void;
 		onleanviewdiagnostics?: (diagnostics: Diagnostic[], source?: string) => void;
+		onleanviewinspection?: (inspection: DocumentInspection, source?: string) => void;
+		/** Theorems that the Lean here states in another way than the document. */
+		leanViewDisagreements?: string[] | null;
 		leanViewStatus?: LeanViewStatus;
 		leanViewDiagnostics?: Diagnostic[];
 		mappedDiagnostics?: Diagnostic[];
@@ -221,7 +226,8 @@
 						}
 					}),
 				onleanviewstatus: (status, source) => onleanviewstatus?.(status, source),
-				onleanviewdiagnostics: (diags, source) => onleanviewdiagnostics?.(diags, source)
+				onleanviewdiagnostics: (diags, source) => onleanviewdiagnostics?.(diags, source),
+				onleanviewinspection: (inspection, source) => onleanviewinspection?.(inspection, source)
 			}
 		);
 		runtime = client;
@@ -533,12 +539,20 @@
 					{/if}
 				</button>
 			{:else if leanViewStatus !== undefined}
-				{#if leanViewStatus === 'verified'}
-					<span class="status-pill ok" title="Generated Lean document checked with no errors"
-						>✓ Verified</span
+				{#if leanViewStatus === 'verified' && leanViewDisagreements?.length}
+					<span
+						class="diag-pill has-error"
+						title={`Lean accepts what is here, but it does not say the same as the document: ${leanViewDisagreements.join(', ')}`}
+						>Not the same theorem</span
+					>
+				{:else if leanViewStatus === 'verified'}
+					<span
+						class="status-pill ok"
+						title={`Lean accepts what is here by itself${leanViewDisagreements ? ', and it states the same theorems as the document' : ''}. The badge at the top says whether the proof that you wrote is right.`}
+						>✓ Lean checks</span
 					>
 				{:else if leanViewStatus === 'error'}
-					<span class="diag-pill has-error" title="Generated Lean document failed verification"
+					<span class="diag-pill has-error" title="Lean does not accept what is here"
 						>Lean error</span
 					>
 				{:else if leanViewStatus === 'checking'}

@@ -412,6 +412,50 @@ def check_drafts(page):
     print("[PASS] the document and its Lean are saved apart, and a file keeps its line ends")
 
 
+THEOREM = "distill theorem demo\n  Let n be an integer.\n  Then n = n.\nproof\n  "
+
+# What the badge says about a document, in every view, and whether the Lean in Code view checks by itself.
+BADGES = [
+    ("a reason that is not one", THEOREM + "By the definition of subset, n = n.", "Incomplete", True),
+    ("a proof that is right", THEOREM + "Therefore, n = n.", "✓ Verified", True),
+    ("a proof that gives up", THEOREM + "Proof omitted.", "Incomplete", False),
+    ("a sentence that is wrong", THEOREM + "Therefore, n = n + 1.", "✕ 1 error", False),
+    ("a number of no kind", "distill theorem demo\n  Let n be a natural number.\n  Then x ≥ 0.\nproof\n  By arithmetic, x ≥ 0.",
+     "Incomplete", True),
+    ("Lean", "theorem demo (n : Int) : n = n := rfl", "✓ Verified", True),
+    ("Lean that gives up", "theorem demo (n : Int) : n = n := by sorry", "Incomplete", False),
+]
+
+
+def check_badge(page):
+    """The badge is about what the author wrote. The Lean that is generated from it is judged beside it."""
+    for what, source, expected, lean_checks in BADGES:
+        load(page, HEADER + source + "\n")
+        for view in ["document", "split", "code", "document"]:
+            show(page, view)
+            settle(page)
+            seen = badge(page)
+            assert seen == expected, f"{what}, {view} view: {seen!r} and not {expected!r}"
+            if view != "document":
+                label = page.locator(".lean-editor .title-left").inner_text()
+                assert ("Lean checks" in label) == lean_checks or "warning" in label, f"{what}, {view} view: {label!r}"
+                assert "Verified" not in label, f"{what}: the generated Lean is called verified"
+        if lean_checks:
+            assert page.evaluate("() => window.__distill.getDisagreements()") == [], what
+    print(f"[PASS] the badge says the same in every view, for {len(BADGES)} kinds of documents")
+
+
+def check_meaning(page):
+    """What the author has to be asked."""
+    load(page, HEADER + "distill theorem demo\n  Let x be an integer.\n  Then x is positive.\n  Suppose that x is positive.\nproof\n  Therefore, x is positive.\n")
+    messages = page.evaluate("() => window.__distill.getDiagnostics().map((d) => d.message)")
+    assert badge(page).startswith("✕") and any("after the conclusion" in m for m in messages), messages
+    load(page, HEADER + "distill theorem demo\n  Let n be a natural number.\n  Then x * x ≥ 0.\nproof\n  Proof omitted.\n")
+    messages = page.evaluate("() => window.__distill.getDiagnostics().map((d) => d.message)")
+    assert any("what kind of number x is" in m for m in messages), messages
+    print("[PASS] numbers of no kind and assumptions after the conclusion are asked about")
+
+
 def check_new_line_at_end(page):
     """Enter at the end, its indentation deleted, a pause, and then more text."""
     prefix = "import Distill\nopen Distill Distill.English\n\ntheorem t : True := by\n  trivial"
@@ -545,6 +589,8 @@ def check_compact(page):
 
 CHECKS = {
     "compact": check_compact,
+    "badge": check_badge,
+    "meaning": check_meaning,
     "new line at the end": check_new_line_at_end,
     "context": check_context,
     "prose": check_prose,

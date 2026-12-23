@@ -1,4 +1,5 @@
 import Distill
+import Distill.Core.SameTheorem
 import Survey.Corpus
 
 /-!
@@ -277,30 +278,6 @@ private def declare (stx : Syntax) (name : Name) : CommandElabM (Except String E
   let some info := (← getEnv).find? name | return .error "was not declared"
   return .ok info.type
 
-/-- Whether two theorems have the same objects, assumptions and conclusion. An author does not say which
-come first, or whether `P` and `Q` are one assumption or two. -/
-private def sameTheorem (a b : Expr) : MetaM Bool := do
-  if ← isDefEq a b then return true
-  forallTelescope b fun objects goal => do
-    let (args, _, given) ← forallMetaTelescope a
-    if args.size == 0 then return false
-    -- Objects have the same names in both. The others follow from what is said of them.
-    for arg in args do
-      let name := (← arg.mvarId!.getDecl).userName
-      for x in objects do
-        if (← x.fvarId!.getUserName) == name && !(← isProof x) && !(← arg.mvarId!.isAssigned) then
-          if ← isDefEq (← inferType arg) (← inferType x) then discard <| isDefEq arg x
-    unless ← same given goal do return false
-    let assumptions (xs : Array Expr) : MetaM (Array Expr) := do
-      (← xs.filterM isProof).flatMapM fun x => return conjuncts (← instantiateMVars (← inferType x))
-    let mut left ← assumptions objects
-    for fact in ← assumptions args do
-      let some i ← left.findIdxM? (isDefEq fact ·) | return false
-      left := left.eraseIdxIfInBounds i
-    let found ← (← args.filterM fun x => return !(← isProof x)).mapM instantiateMVars
-    let isOneToOne := found.all (·.isFVar) && (found.toList.eraseDups).length == found.size
-    return left.isEmpty && isOneToOne
-
 private def checkProof (b : Block) (statement proof : String) (theorem_ : String) (means? : Option String) :
     CommandElabM ProofResult := do
   let saved ← get
@@ -330,7 +307,7 @@ private def checkProof (b : Block) (statement proof : String) (theorem_ : String
       let fresh (n : Name) (e : Expr) := do
         let ps := ((← getEnv).find? n).elim [] (·.levelParams)
         return e.instantiateLevelParams ps (← mkFreshLevelMVars ps.length)
-      if ← sameTheorem (← fresh meantName meant) (← fresh name type) then return .understood
+      if ← sameTheorem (← fresh meantName meant) (← fresh name type) (sameClaim := same) then return .understood
       if asks then return .asked
       return .misread s!"{← ppExpr type}"
   let stated ← stateWith `survey_statement "  Proof omitted."

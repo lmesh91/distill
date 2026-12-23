@@ -195,6 +195,7 @@ open Distill Distill.English
 	const leanDiagnostics = $derived(editor.diagnostics);
 	let leanViewStatus = $state<LeanViewStatus>('idle');
 	let leanViewDiagnostics = $state<Diagnostic[]>([]);
+	let leanViewInspection = $state.raw<DocumentInspection | null>(null);
 	const inspection = $derived(editor.inspection);
 	let goalAt = $state<GoalAtResult | null>(null);
 	let goalLoading = $state(false);
@@ -226,8 +227,7 @@ open Distill Distill.English
 			structuredFromLean: hybrid.structuredFromLean,
 			inspection,
 			inspectionIsCurrent: editor.inspectedVersion >= editor.docVersion,
-			viewMode,
-			declCount: declBlocks.length,
+			leanViewInspection,
 			hybridSource,
 			lastEditAt
 		})
@@ -787,6 +787,7 @@ open Distill Distill.English
 		verify: (leanText) => leanEditor?.verifyLeanView(leanText),
 		setStatus(status) {
 			leanViewStatus = status;
+			leanViewInspection = null;
 			if (status === 'idle') leanViewDiagnostics = [];
 		}
 	});
@@ -832,6 +833,7 @@ open Distill Distill.English
 			getStatus: () => leanStatus,
 			getToolbarStatus: () => toolbarStatus,
 			getLeanViewStatus: () => leanViewStatus,
+			getDisagreements: () => statusSummary.disagreements,
 			getLeanViewDiagnostics: () => leanViewDiagnostics,
 			getInspection: () => inspection,
 			getDiagnostics: () => leanDiagnostics,
@@ -909,7 +911,11 @@ open Distill Distill.English
 							Save<small>Your document as you wrote it, English and Lean</small>
 						</button>
 						<button type="button" onclick={exportLean}>
-							Export as Lean<small>What Code view shows, for other Lean projects</small>
+							Export as Lean<small
+								>What Code view shows, for other Lean projects{statusSummary.leanViewVerified
+									? ''
+									: '. Lean has not accepted it yet'}</small
+							>
 						</button>
 						{#if recentDrafts.length > 0}
 							<h3>Drafts in this browser, until you delete them</h3>
@@ -1173,6 +1179,10 @@ open Distill Distill.English
 						// An answer about Lean that Code view does not show any more says nothing.
 						if (source === undefined || source === leanProj.text) leanViewStatus = s;
 					}}
+					onleanviewinspection={(i, source) => {
+						if (source === undefined || source === leanProj.text) leanViewInspection = i;
+					}}
+					leanViewDisagreements={statusSummary.disagreements}
 					onleanviewdiagnostics={(d, source) => {
 						if (source === undefined || source === leanProj.text) leanViewDiagnostics = d;
 					}}
