@@ -109,7 +109,7 @@ run_cmd do
   let proofs : List (String × List String × String) := [
     ("three cases", ["theorem t (P Q R : Prop) (h : P ∨ Q ∨ R) : R ∨ Q ∨ P := by",
       "  rcases h with hP | hQ | hR", "  · exact Or.inr (Or.inr hP)", "  · exact Or.inr (Or.inl hQ)",
-      "  · exact Or.inl hR"], "Since P ∨ Q ∨ R, we consider three cases."),
+      "  · exact Or.inl hR"], "Since P or Q or R, we consider three cases."),
     ("left nested", ["theorem t (P Q R : Prop) (h : (P ∨ Q) ∨ R) : R ∨ Q ∨ P := by",
       "  rcases h with (hP | hQ) | hR", "  · exact Or.inr (Or.inr hP)",
       "  · exact Or.inr (Or.inl hQ)", "  · exact Or.inl hR"],

@@ -148,10 +148,21 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
       sentences := sentences.push <| say "Let {xs} : {type}."
         [("xs", listPhrases (vs.toList.map (variablePhrase · type))), ("type", mathPhrase type)]
     if !hyps.isEmpty then
-      let facts ← hyps.toList.mapM (·.asFact)
-      sentences := sentences.push <| say "Suppose that {facts}." [("facts", listPhrases facts)]
+      -- A fact that needs words gets a sentence of its own, so that it is clear where it ends.
+      let suppose (facts : List Phrase) : Phrase := say "Suppose that {facts}." [("facts", listPhrases facts)]
+      let mut listed := []
+      for h in hyps do
+        let said ← h.asClaim
+        if said.hasWords then
+          unless listed.isEmpty do sentences := sentences.push (suppose listed)
+          listed := []
+          sentences := sentences.push (suppose [said])
+        else listed := listed ++ [← h.asFact]
+      unless listed.isEmpty do sentences := sentences.push (suppose listed)
     -- "Then" follows on from something. A claim by itself is stated by itself.
-    let claim := say "{claim}." [("claim", mathPhrase (← ppClaim body))]
+    let said ← sayProp body
+    let said ← if said.hasWords then pure said else pure (mathPhrase (← ppClaim body))
+    let claim := say "{claim}." [("claim", said)]
     sentences := sentences.push (if sentences.isEmpty then claim else "Then " ++ claim)
     let ui := (joinSentences sentences.toList).text
     let rawTitle := match declName with | .str _ s => s | _ => declName.toString

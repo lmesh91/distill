@@ -476,7 +476,7 @@ def recordDerivation (kind : StepKind) (facts : Array Formula) (claim pf : Expr)
     (reason : ResolvedReason) (stateBefore : Tactic.SavedState) : TacticM Unit := do
   let said ← (← Formula.of claim).phrase
   if said.source.isEmpty then return
-  let known ← listFormulas facts
+  let known ← sayFacts facts
   let sentence (by_ : String) : Phrase := Phrase.oneLine <|
     say (if facts.isEmpty then "We have that {claim}{by}." else "Since {facts}, we have that {claim}{by}.")
       [("facts", known), ("claim", said), ("by", by_)]
@@ -997,7 +997,12 @@ def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason 
     let f := facts[i]!
     let fid := freshIds[i]!
     let usedOrig := f.pf.isFVar && usedInner.contains f.pf.fvarId!
-    if !usedInner.contains fid && !usedOrig then
+    -- "Since P and Q" also cites a fact that says both.
+    let usedInConjunction ← usedInner.toArray.anyM fun fv => do
+      -- Facts that were only introduced for this proof are not in context here.
+      let some d := (← getLCtx).find? fv | return false
+      return ((← Formula.of d.type).conjuncts).contains (← instantiateMVars f.prop)
+    if !usedInner.contains fid && !usedOrig && !usedInConjunction then
       Elab.pushInfoLeaf (.ofCustomInfo { stx := f.stx, value := Dynamic.mk CitationWarning.mk })
       let factPp ← ppExpr f.prop
       let claimPp ← ppExpr claimType
@@ -1043,7 +1048,9 @@ def resolveCitedFact (stx : Syntax) : TacticM ResolvedFact := withMainContext do
   if let some (pf, fvs, projSrc?) := matched? then
     let pf ← instantiateMVars pf
     if let some srcTy := projSrc? then
-      recordDerivation .projection #[← Formula.of srcTy] prop pf .none stateBefore
+      -- "P and Q" already says `P`. Only a part that a definition hides is worth a detail.
+      let source ← Formula.of srcTy
+      unless source.conjuncts.contains prop do recordDerivation .projection #[source] prop pf .none stateBefore
     return { stx, prop, pf := pf, fvarIds := fvs }
   let s ← saveState
   try

@@ -190,26 +190,84 @@ where
 
 /-! ## Propositions in words -/
 
+/-- What a proposition is made of at the top, if there are words for it. -/
+private inductive Shape where
+  | forEvery | implies | exists_ | and | or
+  deriving BEq
+
+private def shapeOf? (e : Expr) : MetaM (Option Shape) := do
+  match e.consumeMData with
+  | .forallE _ type body _ =>
+    if body.hasLooseBVar 0 then return some .forEvery
+    return if ← isProp type then some .implies else none
+  | e =>
+    if e.isAppOfArity ``And 2 then return some .and
+    if e.isAppOfArity ``Or 2 then return some .or
+    if e.isAppOfArity ``Exists 2 then return some .exists_
+    return none
+
 /-- Say a proposition in words: "for every x, if P then Q" instead of `∀ x, P → Q`. This is the only
-place that does so. The words are text, and only what they are about is mathematics. -/
+place that does so. The words are text, and only what they are about is mathematics.
+
+Words do not show how a proposition is put together as well as symbols do. So "and" and "or" only join
+formulas, except that the last part can go on. Anything deeper is left as a formula. -/
 partial def sayProp (e : Expr) : MetaM Phrase := do
-  go (← instantiateMVars e) []
+  let e ← instantiateMVars e
+  -- Words do not give the types of objects, so they must follow from the rest.
+  let needsTypes ← match ← shapeOf? e with
+    | none => return ← formula e
+    | some _ => pure <| (e.find? fun e => e.isForall || e.isAppOf ``Exists).isSome
+  if needsTypes then
+    let plain ← withOptions (·.setBool `pp.piBinderTypes false) (ppExprClean e)
+    unless ← readsAs plain e do return ← formula e
+  go e []
 where
+  formula (e : Expr) : MetaM Phrase := do
+    let e := e.consumeMData
+    -- Lean prints this as `¬x ∈ A`.
+    if e.isAppOfArity ``Not 1 && e.appArg!.isAppOfArity ``Membership.mem 5 then
+      let member := e.appArg!
+      return mathPhrase s!"{← ppExprClean member.appArg!} ∉ {← ppExprClean member.appFn!.appArg!}"
+    return mathPhrase (← ppExprClean e)
+  isFormula (e : Expr) : MetaM Bool := return (← shapeOf? e).isNone
+  /-- `P ∧ Q ∧ R` is `[P, Q, R]`. -/
+  parts (op : Name) (e : Expr) : List Expr :=
+    if e.consumeMData.isAppOfArity op 2 then e.consumeMData.appFn!.appArg! :: parts op e.consumeMData.appArg! else [e]
+  bind (x : Name) (type body : Expr) (index : Nat) (k : Phrase → Expr → MetaM Phrase) : MetaM Phrase := do
+    -- "for every x" about another `x` than the one in context would confuse.
+    let isTaken (name : String) : MetaM Bool := return (← getLCtx).usesUserName (.mkSimple name)
+    let name := cleanBinderName x false index
+    let name ← if ← isTaken name then
+        pure ((← ["y", "z", "w", "u", "v", s!"{name}'"].findM? fun n => return !(← isTaken n)).getD name)
+      else pure name
+    withLocalDeclD (.mkSimple name) type fun v => k (mathPhrase name) (body.instantiate1 v).headBeta
   go (e : Expr) (vars : List Phrase) : MetaM Phrase := do
-    let formula (e : Expr) : MetaM Phrase := return mathPhrase (← ppExprClean e)
+    let e := e.consumeMData
     let forEvery (body : Phrase) : Phrase :=
       if vars.isEmpty then body
       else say "for every {vars}, {body}" [("vars", listPhrases vars), ("body", body)]
-    match e.consumeMData with
-    | .forallE x type body _ =>
-      if body.hasLooseBVar 0 then
-        let name := cleanBinderName x false vars.length
-        withLocalDeclD (.mkSimple name) type fun v =>
-          go (body.instantiate1 v) (vars ++ [mathPhrase name])
-      else if ← isProp type then
-        return forEvery (say "if {p} then {q}" [("p", ← formula type), ("q", ← formula body)])
-      else return forEvery (← formula e)
-    | _ => return forEvery (← formula e)
+    match ← shapeOf? e, e with
+    | some .forEvery, .forallE x type body _ => bind x type body vars.length fun x body => go body (vars ++ [x])
+    | some .implies, .forallE _ p q _ =>
+      let isSimple ← (parts ``And p).allM isFormula
+      let p ← if isSimple then go p [] else formula p
+      -- "if P, then if Q, then R" is easier to follow with commas.
+      let isNested := (← shapeOf? q) == some .implies || q.isForall
+      return forEvery (say (if isNested then "if {p}, then {q}" else "if {p} then {q}") [("p", p), ("q", ← go q [])])
+    | some .exists_, _ =>
+      let .lam x type body _ := e.appArg! | return forEvery (← formula e)
+      return forEvery (← bind x type body vars.length fun x body => do
+        return say "there exists {x} such that {body}" [("x", x), ("body", ← go body [])])
+    | some shape, _ =>
+      let ps := parts (if shape == .and then ``And else ``Or) e
+      unless ← ps.dropLast.allM isFormula do return forEvery (← formula e)
+      let last ← match ← shapeOf? ps.getLast! with
+        | some .and | some .or => formula ps.getLast!
+        | _ => go ps.getLast! []
+      let word := if shape == .and then " and " else " or "
+      let first ← ps.dropLast.mapM formula
+      return forEvery (first.foldr (init := last) fun p out => p ++ word ++ out)
+    | none, _ => return forEvery (← formula e)
 
 /-! ## Formulas -/
 
@@ -229,6 +287,13 @@ def Formula.of (e : Expr) (inWords : Bool := false) : MetaM Formula :=
 /-- Two formulas of one proof are the same if they are the same expression. -/
 def Formula.same (a b : Formula) : Bool := a.expr == b.expr
 
+/-- `P ∧ Q ∧ R` is `#[P, Q, R]`. -/
+partial def Formula.conjuncts (f : Formula) : Array Expr := go f.expr
+where
+  go (e : Expr) : Array Expr :=
+    let e := e.consumeMData
+    if e.isAppOfArity ``And 2 then go e.appFn!.appArg! ++ go e.appArg! else #[e]
+
 /-- `fs` without the formulas that occur earlier in it. -/
 def withoutRepeats (fs : Array Formula) : Array Formula :=
   fs.foldl (init := #[]) fun out f => if out.any f.same then out else out.push f
@@ -246,21 +311,29 @@ def Formula.phrase (f : Formula) : MetaM Phrase := do
   catch _ => return {}
   finally setNGen names
 
+/-- The formula in words, for a sentence that claims it. -/
+def Formula.asClaim (f : Formula) : MetaM Phrase := { f with inWords := true }.phrase
+
 /-- How the formula reads as Distill source. Empty if Lean cannot print it. -/
 def Formula.print (f : Formula) : MetaM String := return (← f.phrase).source
 
 /-- The formula as a fact that the reader already knows, which can be hovered. -/
-def Formula.asFact (f : Formula) : MetaM Phrase := do
-  let said ← f.phrase
-  let marked := String.join <| said.text.toList.map fun
-    | .math s => s!"`${s}$`"
-    | part => part.plain
+def Formula.asFact (f : Formula) (allInWords : Bool := false) : MetaM Phrase := do
+  -- "Since P and Q, R" lists facts. Longer words would hide where a fact ends and the claim starts.
+  let isList := f.expr.consumeMData.isAppOfArity ``And 2 &&
+    (f.expr.find? fun e => e.isForall || e.isAppOf ``Exists || e.isAppOf ``Or).isNone
+  let said ← if isList || allInWords then f.asClaim else f.phrase
+  -- The hover shows the fact as one formula, also when the sentence says it in words.
+  let formula ← { f with inWords := false }.print
   let info : AtomInfo := {
     kind := .hypothesis
     title := "hypothesis"
-    summary? := some s!"Hypothesis: {marked}"
-    leanSignature? := some (← { f with inWords := false }.print) }
+    summary? := some s!"Hypothesis: `${formula}$`"
+    leanSignature? := some formula }
   return { said with text := #[.atom info said.text] }
+
+/-- Whether there are words for a part of this, and not only a formula. -/
+def Phrase.hasWords (p : Phrase) : Bool := p.text.size > 1
 
 /-- A list of formulas. Two that read the same are said once. -/
 def listFormulas (fs : Array Formula) (phrase : Formula → MetaM Phrase := Formula.phrase) :
@@ -268,6 +341,20 @@ def listFormulas (fs : Array Formula) (phrase : Formula → MetaM Phrase := Form
   let ps ← fs.toList.mapM phrase
   return listPhrases (ps.foldl (init := []) fun out p =>
     if out.any (·.source == p.source) then out else out ++ [p])
+
+/-- The facts in "Since …". One that needs words, such as "for every x, if P then Q", goes on as far as
+it can, so it is the last one, and there is only one. -/
+def sayFacts (fs : Array Formula) : MetaM Phrase := do
+  let isLong (f : Formula) := (f.expr.find? fun e => e.isForall || e.isAppOf ``Exists || e.isAppOf ``Or).isSome
+  let some i := fs.findIdx? isLong | return ← listFormulas fs Formula.asFact
+  let long ← fs[i]!.asFact (allInWords := true)
+  let rest := fs.eraseIdxIfInBounds i
+  if rest.isEmpty then return long
+  return (← listFormulas rest Formula.asFact) ++ ", and " ++ long
+
+/-- What a sentence claims. One claim is said in words, and a list is easier to read as formulas. -/
+def sayClaims (fs : Array Formula) : MetaM Phrase :=
+  if fs.size == 1 then fs[0]!.asClaim else listFormulas fs
 
 /-! ## Sentences that the author wrote -/
 

@@ -169,7 +169,7 @@ def Move.say : Move Formula Reason → MetaM Phrase
       | .object x (some type) =>
         return (true, Core.say "{x} : {type}" [("x", ← x.phrase), ("type", ← type.phrase)])
       | .member f => return (true, ← f.phrase)
-      | .fact f => return (false, ← f.phrase)
+      | .fact f => return (false, ← f.asClaim)
       | .described _ f => return (true, ← f.phrase)
     let sayOne := fun (isObject, p) =>
       Core.say (if isObject then "Let {it}." else "Suppose that {it}.") [("it", p)]
@@ -182,7 +182,8 @@ def Move.say : Move Formula Reason → MetaM Phrase
     let hasMember := items.any fun | .member _ => true | _ => false
     let shown :=
       if items.isEmpty then Core.say "Introduce the goal variables."
-      else if !inOrder || (hasMember && items.size > 1) then
+      else if !inOrder || (hasMember && items.size > 1) ||
+          (facts.length > 1 && facts.any (·.2.hasWords)) then
         joinSentences sentences
       else if facts.isEmpty then Core.say "Let {objects}." slots
       else if objects.isEmpty then Core.say "Suppose that {facts}." slots
@@ -190,16 +191,18 @@ def Move.say : Move Formula Reason → MetaM Phrase
     return { text := shown.text, source }
   | .claim claims facts reason manner closes => do
     let r ← reason.say
-    let slots := [("claims", ← listFormulas claims), ("facts", ← listFormulas facts Formula.asFact),
+    -- "Since P and Q, P and Q" would say everything twice.
+    let facts := if claims.size == 1 && facts.size > 1 && facts.map (·.expr) == claims[0]!.conjuncts then #[] else facts
+    let slots := [("claims", ← sayClaims claims), ("facts", ← sayFacts facts),
       ("by", r.after), ("names", r.names)]
     if closes then
       if manner == .known then
-        let known := [("claims", ← listFormulas claims Formula.asFact)]
+        let known := [("claims", ← listFormulas claims (Formula.asFact · (allInWords := claims.size == 1)))]
         return {
           text := (Core.say "We already know that {claims}, which is what we needed to show." known).text
           source := (Core.say "Therefore, {claims}." slots).source }
       if manner == .inParticular then
-        return Core.say "In particular, {claims}." [("claims", ← listFormulas claims Formula.asFact)]
+        return Core.say "In particular, {claims}." [("claims", ← listFormulas claims (Formula.asFact · (allInWords := claims.size == 1)))]
       if r.isLeanName then
         return Core.say (if facts.isEmpty then "By {names}, {claims}."
           else "By {names}, since {facts}, {claims}.") slots
@@ -213,15 +216,15 @@ def Move.say : Move Formula Reason → MetaM Phrase
       | false, false => "Because {facts}, we have that {claims}{by}.") slots
   | .apply objects result reason => do
     return Core.say "Applying this claim to {objects} gives {claim}{by}."
-      [("objects", ← listFormulas objects), ("claim", ← result.phrase), ("by", (← reason.say).after)]
+      [("objects", ← listFormulas objects), ("claim", ← result.asClaim), ("by", (← reason.say).after)]
   | .reduce goal reason => do
     let r ← reason.say
-    let slots := [("goal", ← goal.phrase), ("by", r.before)]
+    let slots := [("goal", ← goal.asClaim), ("by", r.before)]
     return Core.say (if reason.isNone then "It suffices to show that {goal}."
       else "{by}it suffices to show that {goal}.") slots
   | .prove goal reason => do
     let r ← reason.say
-    let goal := [("goal", ← goal.phrase)]
+    let goal := [("goal", ← goal.asClaim)]
     let sentence := Core.say "We show that {goal}." goal
     if reason.theorems.isEmpty then return sentence
     -- The steps inside give the reason in the source.
@@ -248,7 +251,7 @@ def Move.say : Move Formula Reason → MetaM Phrase
   | .cases about count => do
     let count := count.elim "the possible cases" fun n => s!"{caseCountWord n} cases"
     let some about := about | return Core.say "We consider {cases}." [("cases", count)]
-    let slots := [("about", ← about.phrase), ("cases", (count : Phrase))]
+    let slots := [("about", ← about.asClaim), ("cases", (count : Phrase))]
     let isFact ← withMCtx about.mctx <| withLCtx about.lctx {} <| isProp about.expr
     if isFact then return Core.say "Since {about}, we consider {cases}." slots
     return Core.say "We consider {cases} for {about}." slots
@@ -258,7 +261,7 @@ def Move.say : Move Formula Reason → MetaM Phrase
     let verb := if (withoutRepeats facts).size == 1 then "holds" else "hold"
     return Core.say (if objects.source.isEmpty then "Case {facts} {verb}."
       else "Case {facts} {verb} for some {objects}.")
-      [("facts", ← listFormulas facts Formula.asFact), ("verb", verb), ("objects", objects)]
+      [("facts", ← sayFacts facts), ("verb", verb), ("objects", objects)]
   | .obtain objects facts sources reason => do
     -- "x ∈ A" is said together with the object.
     let isMember := objects.size == 1 && facts[0]?.any fun f =>
@@ -266,7 +269,7 @@ def Move.say : Move Formula Reason → MetaM Phrase
     let (named, facts) := if isMember then (facts.extract 0 1, facts.extract 1) else (objects, facts)
     let r ← reason.say
     let slots := [("objects", ← listFormulas named), ("facts", ← listFormulas facts),
-      ("sources", ← listFormulas sources Formula.asFact), ("by", r.before)]
+      ("sources", ← sayFacts sources), ("by", r.before)]
     let such := if facts.isEmpty then "" else " such that {facts}"
     if sources.isEmpty && facts.isEmpty && !isMember then
       return Core.say "Let {objects} be such an element." slots
@@ -283,14 +286,14 @@ def Move.say : Move Formula Reason → MetaM Phrase
       else if given.length == 1 then "We claim that {given} works." else "We claim that {given} work.")
       [("given", listPhrases given)]
   | .suppose contrary => do
-    return Core.say "Suppose, for contradiction, that {fact}." [("fact", ← contrary.phrase)]
+    return Core.say "Suppose, for contradiction, that {fact}." [("fact", ← contrary.asClaim)]
   | .contradiction facts reason => do
     if facts.isEmpty then return Core.say "This is a contradiction{by}." [("by", (← reason.say).after)]
     return Core.say "This contradicts the fact that {facts}{by}."
-      [("facts", ← listFormulas facts Formula.asFact), ("by", (← reason.say).after)]
+      [("facts", ← sayFacts facts), ("by", (← reason.say).after)]
   | .contrapose none => return "We prove the contrapositive."
   | .contrapose (some goal) => do
-    return Core.say "We prove the contrapositive: {goal}." [("goal", ← goal.phrase)]
+    return Core.say "We prove the contrapositive: {goal}." [("goal", ← goal.asClaim)]
   | .induct none => return "We proceed by induction."
   | .induct (some object) => do
     return Core.say "We proceed by induction on {object}." [("object", ← object.phrase)]
@@ -302,7 +305,7 @@ def Move.say : Move Formula Reason → MetaM Phrase
   | .supposeFor object => do
     return Core.say "Suppose that the claim holds for {object}." [("object", ← object.phrase)]
   | .wlog fact => do
-    return Core.say "Without loss of generality, suppose that {fact}." [("fact", ← fact.phrase)]
+    return Core.say "Without loss of generality, suppose that {fact}." [("fact", ← fact.asClaim)]
   | .done => return "We are done."
   | .omit => return { text := #[.text "Proof omitted (gap)."], source := "Proof omitted." }
 
