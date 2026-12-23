@@ -310,6 +310,42 @@ def check_two_tabs(page):
     print("[PASS] two tabs that both go on keep both versions, and each can be opened")
 
 
+def check_tabs_at_once(page):
+    """Two tabs write versions of the same drafts at the same moments, into the real storage of the browser."""
+    script = "console.log(require('node:module').stripTypeScriptTypes(require('fs').readFileSync('src/lib/editor/drafts.ts','utf8')))"
+    module = subprocess.check_output(["node", "-e", script], cwd=ROOT, text=True, stderr=subprocess.DEVNULL)
+    context = page.context.browser.new_context()
+    context.route("**/drafts-under-test.js", lambda r: r.fulfill(content_type="text/javascript", body=module))
+    tabs = [context.new_page() for _ in range(2)]
+    for tab in tabs:
+        tab.goto(ty.URL.rsplit("/", 1)[0] + "/robots.txt")
+        tab.evaluate("""async () => {
+            const m = await import('/drafts-under-test.js');
+            window.store = m.createDrafts(() => localStorage, () => sessionStorage, 'two');
+            window.keep = m.keepDraft;
+        }""")
+    count = 40
+    known = tabs[0].evaluate(
+        """(n) => { localStorage.clear(); return Array.from({ length: n }, (_, i) =>
+            keep(store, { draftId: 'draft' + i, saved: '' }, 'original ' + i).document); }""", count)
+    start = int(time.time() * 1000) + 700
+    for tab, name in zip(tabs, "AB"):
+        tab.evaluate("""([known, name, start]) => { window.done = Promise.all(known.map((d, i) => new Promise((resolve) =>
+            setTimeout(() => resolve(keep(store, d, name + ' ' + i).problem ?? null), Math.max(0, start + i * 30 - Date.now()))))); }""",
+            [known, name, start])
+    problems = [p for tab in tabs for p in tab.evaluate("done") if p]
+    assert not problems, problems
+    kept = set(tabs[0].evaluate("() => store.all().map((d) => d.source)"))
+    lost = [f"{name} {i}" for name in "AB" for i in range(count) if f"{name} {i}" not in kept]
+    assert not lost, f"{len(lost)} of {2 * count} versions are lost: {lost[:5]}"
+    for tab in tabs:
+        tab.reload()
+    after = tabs[1].evaluate("() => Object.values(localStorage).map((v) => JSON.parse(v).source)")
+    assert kept <= set(after), "a version is gone after both tabs were loaded again"
+    context.close()
+    print(f"[PASS] two tabs wrote {2 * count} versions at the same moments, and all of them are there")
+
+
 def check_accounts_and_room(page):
     """Drafts belong to an account, and only the author deletes them."""
     forget_drafts(page)
@@ -695,6 +731,7 @@ CHECKS = {
     "drafts": check_drafts,
     "undone edit": check_undone_edit,
     "two tabs": check_two_tabs,
+    "tabs at once": check_tabs_at_once,
     "accounts and room": check_accounts_and_room,
     "unverified": check_unverified,
     "verified": check_verified,

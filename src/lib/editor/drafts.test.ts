@@ -144,6 +144,116 @@ test('if both tabs go on, each keeps its version', () => {
 	assert.equal(two.reload().text(), 'from two, more');
 });
 
+/** Every way to do the steps of two tabs in turns. Each step is one access to the storage. */
+function interleaved(steps: number, seed: number): (tab: number) => boolean {
+	let state = seed;
+	const order = Array.from({ length: steps }, () => {
+		state = (state * 1103515245 + 12345) & 0x7fffffff;
+		return (state >> 16) & 1;
+	});
+	let at = 0;
+	return (tab) => order[at++ % steps] === tab;
+}
+
+test('two tabs that write at the same moment both keep what they wrote', async () => {
+	for (let seed = 0; seed < 300; seed++) {
+		const lasting = storage();
+		const first = openTab(lasting, 'sample');
+		first.type('first');
+		const isTurnOf = interleaved(64, seed);
+		// What a tab reads is what was there some steps ago of the other one: it can miss the last write.
+		const delayed = (tab: number): Store => {
+			let snapshot = new Map<string, string>();
+			const look = () => {
+				if (isTurnOf(tab) || snapshot.size === 0)
+					snapshot = new Map(
+						Array.from({ length: lasting.length }, (_, i) => lasting.key(i)!).map((k) => [
+							k,
+							lasting.getItem(k)!
+						])
+					);
+				return snapshot;
+			};
+			return {
+				getItem: (k) => look().get(k) ?? null,
+				setItem: (k, v) => {
+					lasting.setItem(k, v);
+					snapshot.set(k, v);
+				},
+				removeItem: (k) => {
+					lasting.removeItem(k);
+					snapshot.delete(k);
+				},
+				key: (i) => [...look().keys()][i] ?? null,
+				get length() {
+					return look().size;
+				}
+			};
+		};
+		const known = first.document();
+		const tabs = [0, 1].map((tab) => {
+			const session = storage();
+			const drafts = createDrafts(
+				() => delayed(tab),
+				() => session,
+				'logan'
+			);
+			return { drafts, session, document: known };
+		});
+		for (const [round, text] of ['a', 'b', 'c'].entries())
+			for (const [tab, t] of tabs.entries()) {
+				t.document = keepDraft(t.drafts, t.document, `${text} of tab ${tab}`).document;
+				assert.ok(
+					sourcesIn(lasting).includes(`${text} of tab ${tab}`),
+					`seed ${seed}, round ${round}: what tab ${tab} wrote is not there: ${sourcesIn(lasting)}`
+				);
+			}
+		for (const [tab, t] of tabs.entries()) {
+			const again = openTab(lasting, 'sample', t.session);
+			assert.equal(again.text(), `c of tab ${tab}`, `seed ${seed}`);
+		}
+	}
+});
+
+test('of two versions that were written together, both tabs agree which one becomes another draft', () => {
+	const lasting = storage();
+	const one = openTab(lasting, 'sample');
+	one.type('first');
+	const { known } = one.document();
+	const make = (revision: string, source: string) =>
+		lasting.setItem(
+			`distill:draft:logan:${one.document().draftId}@${revision}`,
+			JSON.stringify({ ...known, revision, source, after: known!.revision })
+		);
+	make('0', 'from one');
+	make('1', 'from two');
+	lasting.removeItem(`distill:draft:logan:${one.document().draftId}@${known!.revision}`);
+	const [stays, goes] = ['0', '1'].map((revision) => {
+		const document = {
+			...one.document(),
+			known: { revision, source: revision === '0' ? 'from one' : 'from two' }
+		};
+		return keepDraft(one.drafts, document, document.known.source);
+	});
+	assert.equal(stays.document.draftId, one.document().draftId);
+	assert.equal(goes.document.versionOf, one.document().draftId);
+	assert.equal(goes.other?.source, 'from one');
+	assert.deepEqual(sourcesIn(lasting), ['from one', 'from two']);
+});
+
+test('a draft from before versions had places of their own is still there', () => {
+	const lasting = storage();
+	const old = { id: 'a', revision: 'r', title: 't', source: 'old work', savedAt: 1 };
+	lasting.setItem('distill:draft:logan:a', JSON.stringify(old));
+	const session = storage();
+	session.setItem('distill:open-draft:logan', 'a');
+	const tab = openTab(lasting, 'sample', session);
+	assert.equal(tab.text(), 'old work');
+	tab.type('old work, and more');
+	assert.deepEqual(sourcesIn(lasting), ['old work, and more']);
+	assert.equal(tab.reload().text(), 'old work, and more');
+});
+
 test('taking an edit back in one tab does not delete the work of another', () => {
 	const lasting = storage();
 	const one = openTab(lasting, 'sample');

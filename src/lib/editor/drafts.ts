@@ -2,9 +2,13 @@
  * What the author has written, kept in the browser until it is saved to a file.
  *
  * Every document that is edited has a draft of its own, and opening another one does not touch it. The tab
- * remembers which draft it has open, so a reload goes on with it. Two tabs can have the same draft open, so
- * each version has a name, and a tab only replaces the version that it knows. Drafts belong to an account,
- * and only the author deletes them: if there is no room for another one, the author has to know.
+ * remembers which draft it has open, so a reload goes on with it. Drafts belong to an account, and only the
+ * author deletes them: if there is no room for another one, the author has to know.
+ *
+ * Two tabs can have the same draft open and write at the same moment, and the browser has no way to read and
+ * write in one go. So a version is never written over. Each has a place of its own, says which version it comes
+ * after, and only when it is there is that one deleted. Whatever two tabs do, both of their versions are there,
+ * and one of them becomes a draft of its own.
  */
 export interface Draft {
 	id: string;
@@ -18,6 +22,8 @@ export interface Draft {
 	/** How the file ends its lines, if not with a line feed. */
 	crlf?: boolean;
 	savedAt: number;
+	/** The version that this one was made from. */
+	after?: string;
 	/** The draft that this one was a version of, before two tabs changed it. */
 	versionOf?: string;
 }
@@ -66,20 +72,56 @@ export function createDrafts(
 			return otherwise;
 		}
 	};
-	const get = (id: string): Draft | undefined =>
-		attempt(() => readDraft(lasting().getItem(prefix + id)), undefined);
-	const open = (id: string): void => attempt(() => tab().setItem(openKey, id), undefined);
+	const placeOf = (d: Pick<Draft, 'id' | 'revision'>) => `${prefix}${d.id}@${d.revision}`;
+	/** Everything that is kept, with its place. A version that another one comes after is out of date. */
+	const kept = (): { place: string; draft: Draft }[] => {
+		const store = lasting();
+		const places = Array.from({ length: store.length }, (_, i) => store.key(i));
+		const found = places
+			.filter((k): k is string => k !== null && k.startsWith(prefix))
+			.flatMap((place) => {
+				const draft = readDraft(store.getItem(place));
+				return draft ? [{ place, draft }] : [];
+			});
+		const replaced = new Set(found.map(({ draft }) => draft.after));
+		return found.filter(({ draft }) => !replaced.has(draft.revision));
+	};
+	/** The versions of a draft: one, unless two tabs went on from the same one. Every tab has the same order. */
+	const versions = (id: string) =>
+		kept()
+			.filter(({ draft }) => draft.id === id)
+			.sort((a, b) => (a.draft.revision < b.draft.revision ? -1 : 1));
+	const get = (id: string, revision?: string): Draft | undefined =>
+		attempt(() => {
+			const found = versions(id).map(({ draft }) => draft);
+			return found.find((d) => d.revision === revision) ?? found[0];
+		}, undefined);
+	const open = (id: string, revision = ''): void =>
+		attempt(() => tab().setItem(openKey, JSON.stringify([id, revision])), undefined);
+	const write = (draft: Draft): 'full' | 'unavailable' | undefined => {
+		try {
+			lasting().setItem(placeOf(draft), JSON.stringify(draft));
+			return undefined;
+		} catch (e) {
+			return isFull(e) ? 'full' : 'unavailable';
+		}
+	};
+	const remove = (id: string, known?: string): void =>
+		attempt(() => {
+			const store = lasting();
+			const places = Array.from({ length: store.length }, (_, i) => store.key(i));
+			for (const place of places) {
+				if (!place?.startsWith(prefix)) continue;
+				const draft = readDraft(store.getItem(place));
+				if (draft?.id === id && (known === undefined || draft.revision === known))
+					store.removeItem(place);
+			}
+		}, undefined);
 
 	return {
 		/** The newest first. */
 		all: (): Draft[] =>
-			attempt(() => {
-				const store = lasting();
-				const keys = Array.from({ length: store.length }, (_, i) => store.key(i));
-				return keys
-					.filter((k): k is string => k !== null && k.startsWith(prefix))
-					.flatMap((k) => readDraft(store.getItem(k)) ?? []);
-			}, []).sort((a, b) => b.savedAt - a.savedAt),
+			attempt(() => kept().map(({ draft }) => draft), []).sort((a, b) => b.savedAt - a.savedAt),
 		get,
 		/** The draft that another tab has just written, from a `storage` event. */
 		written(event: Pick<StorageEvent, 'key' | 'newValue'>): Draft | undefined {
@@ -87,31 +129,38 @@ export function createDrafts(
 		},
 		/** The draft that this tab had open before it was loaded again. */
 		reopened(): Draft | undefined {
-			const id = attempt(() => tab().getItem(openKey), null);
-			return id ? get(id) : undefined;
+			const text = attempt(() => tab().getItem(openKey), null);
+			if (!text) return undefined;
+			const [id, revision] = attempt(() => JSON.parse(text) as string[], [text]);
+			return get(id, revision);
 		},
 		/** A reload of this tab goes on with this draft. */
 		open,
 		/** This tab has something open that is no draft. The drafts stay. */
 		close: (): void => attempt(() => tab().removeItem(openKey), undefined),
-		/** Write a new version in place of `known`, unless another tab has replaced that. */
-		save(draft: Omit<Draft, 'revision'>, known?: string): SaveResult {
-			const other = get(draft.id);
-			if (other && other.revision !== known) return { kind: 'conflict', other };
-			const next: Draft = { ...draft, revision: newRevision() };
-			try {
-				lasting().setItem(prefix + draft.id, JSON.stringify(next));
-			} catch (e) {
-				return { kind: isFull(e) ? 'full' : 'unavailable' };
-			}
-			open(draft.id);
+		/**
+		 * Write a new version after `known`, unless another tab has gone on from there. If both did so at the same
+		 * moment, both versions are there, and the one that comes later in the order that both know has to go.
+		 */
+		save(draft: Omit<Draft, 'revision' | 'after'>, known?: string): SaveResult {
+			const others = attempt(() => versions(draft.id), []).map((v) => v.draft);
+			const isKept = others.some((d) => d.revision === known);
+			const other = others.find((d) => d.revision !== known);
+			if (other && (!isKept || other.revision < known!)) return { kind: 'conflict', other };
+			const next: Draft = { ...draft, revision: newRevision(), after: known };
+			const problem = write(next);
+			if (problem) return { kind: problem };
+			if (known !== undefined) remove(draft.id, known);
+			open(draft.id, next.revision);
 			return { kind: 'saved', draft: next };
 		},
+		/** Whether another tab has a version of this draft that did not come from `known`, which has to go. */
+		hasToGo(id: string, known: string): boolean {
+			const found = attempt(() => versions(id), []);
+			return found.some((v) => v.draft.revision === known) && found[0].draft.revision !== known;
+		},
 		/** Delete a draft, or only the version `known` of it. */
-		remove(id: string, known?: string): void {
-			if (known !== undefined && get(id)?.revision !== known) return;
-			attempt(() => lasting().removeItem(prefix + id), undefined);
-		}
+		remove
 	};
 }
 export type Drafts = ReturnType<typeof createDrafts>;
@@ -160,8 +209,8 @@ export function keepDraft(
 		drafts.close();
 		return { document: { ...document, known: undefined } };
 	}
-	if (known?.source === source) {
-		drafts.open(draftId);
+	if (known?.source === source && !drafts.hasToGo(draftId, known.revision)) {
+		drafts.open(draftId, known.revision);
 		return { document };
 	}
 	const draft = { title: titleOf(source), source, fileName, crlf, savedAt: now };
@@ -172,10 +221,9 @@ export function keepDraft(
 	const result = drafts.save({ ...draft, id: draftId, versionOf }, known?.revision);
 	if (result.kind !== 'conflict') return written(draftId, versionOf, result);
 	const id = newId();
-	return {
-		...written(id, draftId, drafts.save({ ...draft, id, versionOf: draftId })),
-		other: result.other
-	};
+	const separate = drafts.save({ ...draft, id, versionOf: draftId });
+	if (separate.kind === 'saved' && known) drafts.remove(draftId, known.revision);
+	return { ...written(id, draftId, separate), other: result.other };
 }
 
 const isLetter = (c: string) => /[\p{L}\p{N}]/u.test(c);
