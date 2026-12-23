@@ -142,6 +142,17 @@ end
 private partial def hasAnyAdmittedStep (arr : Array InteractiveStep) : Bool :=
   arr.any fun st => st.admitted || hasAnyAdmittedStep st.children
 
+/-- Render a step. One that cannot be rendered is shown as Lean, and does not take the rest of the
+document with it. -/
+private def renderOrShowAsLean (d : ExtractedDecl) (ps : PlannedStep) (isFirstBranch : Bool) :
+    IO InteractiveStep := do
+  try renderPlannedStep d.declName d.ctx ps [] isFirstBranch
+  catch _ =>
+    let source := StepSource.written ((ps.primaryStep?.map (·.rawSource)).getD "")
+    renderPlannedStep d.declName d.ctx { ps with
+      action := .opaque ps.primaryStep?.isNone none, source
+      children := #[], groupedChildren := #[], generatedChildren := #[], trace := #[] }
+
 /-- Informalize one `ExtractedDecl` into its `InteractiveDecl`, with canonical formalizable
 `Distill.English` source text. -/
 def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
@@ -196,11 +207,11 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
     }
   else
     let (stmtUi, engHeader) ←
-      try d.ctx.runMetaM {} (renderStatement d.declName d.declType d.role)
-      catch _ => pure (#[.text (toString d.declName)], s!"distill {d.role} {d.declName}")
+      try d.ctx.runMetaM {} (withPrintingLimit <| renderStatement d.declName d.declType d.role d.ctx.currNamespace)
+      catch _ => pure (#[.code (toString d.declName), .text " (Distill cannot show this statement.)"], s!"distill {d.role} {d.declName}")
     let leanHeader ←
       try
-        d.ctx.runMetaM {} do
+        d.ctx.runMetaM {} <| withPrintingLimit do
           renderLeanHeader d.declName d.declType d.title? d.role d.ctx.currNamespace d.arity?
       catch _ =>
         pure s!"{d.role} {d.declName} := by"
@@ -212,7 +223,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
         match ps.action with
         | .branch _ | .move (.case ..) => true
         | _ => false
-      let rendered ← renderPlannedStep d.declName d.ctx ps [] (isFirstBranch := isBr && !seenBr)
+      let rendered ← renderOrShowAsLean d ps (isBr && !seenBr)
       rawSteps := rawSteps.push rendered
       if isBr then seenBr := true
     let steps := rawSteps

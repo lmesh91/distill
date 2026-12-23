@@ -14,6 +14,15 @@ open Lean Meta
 
 /-! ## Printing -/
 
+/-- Limit how long `act` may take, to about a tenth of what Lean allows a declaration. Most formulas
+need a thousandth of this. -/
+def withPrintingLimit (act : MetaM α) : MetaM α :=
+  withCurrHeartbeats <| withTheReader Core.Context (fun c => { c with maxHeartbeats := 20000 * 1000 }) act
+
+/-- Do `act`, or give `otherwise` if it fails or takes too long. -/
+def withinLimit (otherwise : α) (act : MetaM α) : MetaM α :=
+  tryCatchRuntimeEx (withPrintingLimit act) fun _ => return otherwise
+
 /-- Whether a variable has a name that Lean made up, which must not be shown. -/
 def hasMadeUpName (d : LocalDecl) : Bool :=
   !d.isImplementationDetail && (d.userName.hasMacroScopes ||
@@ -21,36 +30,34 @@ def hasMadeUpName (d : LocalDecl) : Bool :=
     | .str .anonymous s => s.isEmpty || s.startsWith "_"
     | n => n.isAnonymous)
 
-/-- Sanitize hygienic/anonymous binder names in a `LocalContext` before pretty-printing so
-generated English never leaks `✝` or internal `_` names. -/
-def sanitizeLCtx (lctx : LocalContext) : MetaM LocalContext := do
+/-- Give every variable a name that can be shown, and no two the same one. Lean hides a variable when
+a later one has its name, and shows it as `x✝`. A name depends only on the variables before it, so a
+variable has the same name in every step of a proof. -/
+def withReadableNames (lctx : LocalContext) : MetaM LocalContext := do
+  let letters := #["x", "y", "z", "a", "b", "c", "p", "q", "r", "u", "v", "w"]
   let mut out := lctx
-  let declList := lctx.decls.toList.filterMap id
-  let mut used : Std.HashSet String := declList.foldl (init := {}) fun acc d =>
-    if !d.isImplementationDetail && !d.userName.hasMacroScopes then
-      let r := toString d.userName
-      if !r.isEmpty && r != "_" && !r.startsWith "_" then acc.insert r else acc
-    else acc
-  let vars := #["x", "y", "z", "a", "b", "c", "p", "q", "r", "u", "v", "w"]
-  let mut vIdx := 0
-  let mut pIdx := 0
-  for d in declList do
+  let mut used : Std.HashSet String := {}
+  for d in lctx do
     if d.isImplementationDetail then continue
-    let raw := toString d.userName.eraseMacroScopes
-    if d.userName.hasMacroScopes || raw.isEmpty || raw == "_" || raw.startsWith "_" then
-      let isP ← try isProp d.type catch _ => pure false
-      let mut cand := ""
-      repeat
-        if isP then
-          pIdx := pIdx + 1
-          cand := s!"h{pIdx}"
-        else
-          cand := if vIdx < vars.size then vars[vIdx]! else s!"v{vIdx - vars.size + 1}"
-          vIdx := vIdx + 1
-        if !used.contains cand then break
-      used := used.insert cand
-      out := out.setUserName d.fvarId (Name.mkSimple cand)
+    let given := toString d.userName.eraseMacroScopes
+    let hasNone := d.userName.isAnonymous || given.isEmpty || given.startsWith "_"
+    let mut name := given
+    if hasMadeUpName d && (← try isProp d.type catch _ => pure false) then
+      let mut i := 1
+      while used.contains s!"h{i}" do i := i + 1
+      name := s!"h{i}"
+    else
+      if hasNone then name := (letters.find? (!used.contains ·)).getD "x"
+      while used.contains name do name := name ++ "'"
+    used := used.insert name
+    if name != toString d.userName then out := out.setUserName d.fvarId (.mkSimple name)
   return out
+
+/-- Whether `withReadableNames` gives a variable another name. This is quick to see for most. -/
+private def needsName (lctx : LocalContext) (d : LocalDecl) : Bool :=
+  hasMadeUpName d || lctx.any fun other => !other.isImplementationDetail && other.index < d.index &&
+    (other.userName == d.userName ||
+      hasMadeUpName other && other.userName.eraseMacroScopes == d.userName)
 
 /-- What decides how `e` is printed. Two formulas that differ only in the identity of their
 variables, such as `x ∈ A` before and after `A` is introduced again, have the same key. -/
@@ -63,18 +70,26 @@ private def formulaKey (lctx : LocalContext) (e : Expr) : Expr × Array (Name ×
     | _ => none
   (anonymize e, decls.map fun d => (d.userName, anonymize d.type))
 
+/-- Lean's printer chooses another name if this one is taken inside. -/
+private def withReadableBinder : Expr → Expr
+  | .lam x type body info => .lam x.eraseMacroScopes type body info
+  | .forallE x type body info => .forallE x.eraseMacroScopes type body info
+  | e => e
+
 /-- Pretty-print an `Expr` without universe, explicit-arg, or hygienic `✝` noise. -/
 def ppExprClean (e : Expr) : MetaM String := do
   let e ← instantiateMVars e
   let lctx ← getLCtx
   let vars := (collectFVars {} e).fvarIds
   -- Renaming looks at every hypothesis, so only do it for a formula that needs it.
-  let rename := vars.any fun id => (lctx.find? id).any hasMadeUpName
+  let rename := vars.any fun id => (lctx.find? id).any (needsName lctx)
   let print : MetaM String := do
-    withLCtx (← if rename then sanitizeLCtx lctx else pure (relevantLCtx lctx e)) #[] do
+    withLCtx (← if rename then withReadableNames lctx else pure (relevantLCtx lctx e)) #[] do
       withOptions (fun o => o.setBool `pp.universes false |>.setBool `pp.explicit false) do
         let e ← Meta.transform e (pre := fun sub => do
           if sub.isApp && sub.getAppFn.isLambda then return .visit sub.headBeta
+          if sub.isBinding && sub.bindingName!.hasMacroScopes then
+            return .continue (withReadableBinder sub)
           if sub.isAppOfArity ``List.Mem 3 then
             try return .done (← mkAppM ``Membership.mem #[sub.appArg!, sub.appFn!.appArg!])
             catch _ => return .continue
@@ -86,11 +101,11 @@ def ppExprClean (e : Expr) : MetaM String := do
 /-- Whether `source` means `e` when Lean reads it here. -/
 def readsAs (source : String) (e : Expr) : MetaM Bool := withoutModifyingState do
   let .ok stx := Parser.runParserCategory (← getEnv) `term source | return false
-  try
+  -- If it takes Lean too long to say, it has not said so.
+  withinLimit false do
     let read ← Elab.Term.TermElabM.run' <| Elab.Term.withoutErrToSorry do
       instantiateMVars (← Elab.Term.elabTermAndSynthesize stx (some (mkSort .zero)))
     return !read.hasMVar && (← isDefEq read e)
-  catch _ => return false
 
 /-- Print the claim of a statement so that it can be read back. A claim about an object `x : ℤ` says
 enough about its types, but `1 + 1 = 2` alone is about natural numbers, and `1 ^ n = 1` says only what
@@ -149,6 +164,14 @@ instance : Append Phrase where
 /-- A formula or a variable, which is shown as mathematics. -/
 def mathPhrase (s : String) : Phrase := { text := if s.isEmpty then #[] else #[.math s], source := s }
 
+/-- The formula `e`, typeset from the expression and not from what Lean prints. -/
+def formulaPhrase (e : Expr) (source? : Option String := none) : MetaM Phrase := do
+  let source ← source?.getDM (ppExprClean e)
+  if source.isEmpty then return {}
+  -- Lean cannot say how some things are written. Then the source is what there is.
+  let latex? ← try some <$> exprToLatex e catch _ => pure none
+  return { text := #[.math source latex?], source }
+
 /-- Fill the slots of a sentence: `say "Since {facts}, {claim}." [("facts", …), ("claim", …)]`. -/
 def say (sentence : String) (slots : List (String × Phrase) := []) : Phrase :=
   match sentence.splitOn "{" with
@@ -173,6 +196,12 @@ def joinSentences : List Phrase → Phrase
   | [] => {}
   | first :: more => more.foldl (init := first) fun (out p : Phrase) => out ++ " " ++ p
 
+/-- The phrase as the start of a sentence. -/
+def Phrase.capitalize (p : Phrase) : Phrase :=
+  match p.text[0]? with
+  | some (TextPart.text s) => { text := p.text.set! 0 (.text s.capitalize), source := p.source.capitalize }
+  | _ => p
+
 /-- The phrase on one line, for formulas that Lean prints on several. -/
 def Phrase.oneLine (p : Phrase) : Phrase :=
   { text := p.text.map go, source := join p.source }
@@ -181,10 +210,10 @@ where
     " ".intercalate ((s.split Char.isWhitespace).toStringList.filter (!·.isEmpty))
   go : TextPart → TextPart
     | .text s => .text s
-    | .math s => .math (join s)
+    | .math s latex? => .math (join s) latex?
     | .code s => .code s
     | .atom info children => .atom info (children.map fun
-      | .math s => .math (join s)
+      | .math s latex? => .math (join s) latex?
       | part => part)
 
 end Distill.Core

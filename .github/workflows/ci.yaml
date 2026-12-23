@@ -91,3 +91,7 @@ jobs:
       - name: Run Lean test suite
         working-directory: lean
         run: lake test
+
+      - name: Check that no less of mathematics is covered
+        working-directory: lean
+        run: lake exe survey --check

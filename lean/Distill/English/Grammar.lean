@@ -143,6 +143,7 @@ def dnpDescribed : SyntaxNodeKind := `Distill.English.dnpDescribed
 def dcNoun : SyntaxNodeKind := `Distill.English.dcNoun
 def dcAdjective : SyntaxNodeKind := `Distill.English.dcAdjective
 def dcVerb : SyntaxNodeKind := `Distill.English.dcVerb
+def dcOperation : SyntaxNodeKind := `Distill.English.dcOperation
 /-- `[value, words, value, …]`, or `[[words], value, words, value, …]` as in "both A and B" -/
 def dcSlot : SyntaxNodeKind := `Distill.English.dcSlot
 /-- Names inside a noun: "a subset B of A". -/
@@ -154,6 +155,7 @@ def WordClass.kind : WordClass → SyntaxNodeKind
   | .noun => dcNoun
   | .adjective => dcAdjective
   | .verb => dcVerb
+  | .operation => dcOperation
 
 /-! ## Reading -/
 
@@ -414,6 +416,7 @@ mutual
 
 /-- What can fill a slot: a formula, several, or a kind of object as in "set of integers". -/
 private partial def slotValues (p : String.Pos.Raw) : ReadM (Array Reading) := do
+  let objects ← theOperation p
   let kinds := (← concept .noun p).filterMap fun (r, isType) =>
     if isType then some { r with stx := mkNode dcSlot #[r.stx] } else none
   let one := (← formulas p).map fun r =>
@@ -426,7 +429,13 @@ private partial def slotValues (p : String.Pos.Raw) : ReadM (Array Reading) := d
     if let some first ← words? p [first] then
       paired := paired ++ (← listOf formulas [joiner] first.stop).map fun r =>
         { r with stx := mkNode dcSlot (#[first.stx] ++ r.stx.getArgs) }
-  return kinds ++ one ++ several ++ paired
+  return kinds ++ (objects.map fun r => { r with stx := mkNode dcSlot #[r.stx] }) ++ one ++ several ++ paired
+
+/-- "the square of n" -/
+private partial def theOperation (p : String.Pos.Raw) : ReadM (Array Reading) := do
+  let some the ← words? p ["the"] | return #[]
+  return (← concept .operation the.stop).map fun (r, _) => { r with
+    stx := mkNode `Distill.English.conceptTerm #[mkNullNode #[the.stx[0]], r.stx, noWords] }
 
 /-- The concepts whose words are at `p`, and whether each can be the type of an object. -/
 private partial def concept (wordClass : WordClass) (p : String.Pos.Raw)
@@ -786,7 +795,8 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
             found := found.push { r with
               stx := mkNode dpSame #[opening.stx, r.stx, closing.stx], stop := closing.stop }
   let not? ← words? p ["not"]
-  for f in ← formulas (not?.elim p (·.stop)) do
+  let start := not?.elim p (·.stop)
+  for f in (← theOperation start) ++ (← formulas start) do
     let holds? ← oneOf? f.stop [["holds"], ["is", "true"]]
     if let some not_ := not? then
       unless f.stx.isOfKind `num do

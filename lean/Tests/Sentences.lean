@@ -152,7 +152,7 @@ private def means : List (String × String) := [
   ("a and b are divisors of n", "a ∣ n ∧ b ∣ n"),
   ("if a is positive, then a > 0", "0 < a → a > 0"),
   ("for every natural number a and every natural number b, a = b", "∀ (a b : Nat), a = b"),
-  ("there exists a set A such that x is in A", "∃ A, x ∈ A"),
+  ("there exists a set A such that x is in A", "∃ A : Set α, x ∈ A"),
   ("for every set A, A ⊆ A", "∀ (A : Set α), A ⊆ A"),
   ("for every subset D of A, D ⊆ B", "∀ (D : Set α), D ⊆ A → D ⊆ B"),
   ("for every subset D of A and B, D ⊆ B", "∀ (D : Set α), D ⊆ A ∧ D ⊆ B → D ⊆ B"),

@@ -63,7 +63,8 @@ structure AtomInfo where
 semantic atom wrapping child segments. -/
 inductive TextPart where
   | text (val : String)
-  | math (val : String)
+  /-- A formula as Lean writes it, and how it is typeset. -/
+  | math (val : String) (latex : Option String := none)
   | code (val : String)
   | atom (info : AtomInfo) (children : Array TextPart)
   deriving Inhabited, Repr
@@ -71,7 +72,8 @@ inductive TextPart where
 /-- Serialize a `TextPart` recursively to the RPC JSON wire format. -/
 partial def textPartToJson : TextPart → Json
   | .text s => Json.mkObj [("kind", "text"), ("text", s)]
-  | .math s => Json.mkObj [("kind", "math"), ("text", s)]
+  | .math s latex? => Json.mkObj <| [("kind", Json.str "math"), ("text", Json.str s)] ++
+    (latex?.map fun l => ("latex", Json.str l)).toList
   | .code s => Json.mkObj [("kind", "code"), ("text", s)]
   | .atom info children =>
     Json.mkObj [
@@ -85,7 +87,7 @@ partial def textPartFromJson? (j : Json) : Except String TextPart := do
   let kind ← j.getObjValAs? String "kind"
   match kind with
   | "text" => return .text (← j.getObjValAs? String "text")
-  | "math" => return .math (← j.getObjValAs? String "text")
+  | "math" => return .math (← j.getObjValAs? String "text") (j.getObjValAs? String "latex").toOption
   | "code" => return .code (← j.getObjValAs? String "text")
   | "atom" =>
     let info ← j.getObjValAs? AtomInfo "atom"
@@ -102,7 +104,7 @@ abbrev RichText := Array TextPart
 
 /-- The characters of `part`, without saying which of them are mathematics. -/
 partial def TextPart.plain : TextPart → String
-  | .text s | .math s | .code s => s
+  | .text s | .math s .. | .code s => s
   | .atom _ children => String.join (children.toList.map TextPart.plain)
 
 /-- Change the words, and leave formulas, code and hovers as they are. -/

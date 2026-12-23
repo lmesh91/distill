@@ -128,7 +128,7 @@ set_option Elab.async false in
   if simpMsgs.hasErrors then throwError "[AdvR1] t_simp failed to elaborate"
   let simpSt := simpInsp.declarations[0]!.steps[0]!
   let simpEng := simpSt.englishSource?.getD ""
-  if simpEng != "Therefore, n + 0 + 0 = n by simplification." then
+  if simpEng != "By simplification, n + 0 + 0 = n." then
     throwError "[AdvR1] t_simp must say that it was simplified: {simpEng}"
 
   -- 4m. `distill inductive` UI has no double pipe `| |`
@@ -137,7 +137,7 @@ set_option Elab.async false in
   if colMsgs.hasErrors then
     throwError "[AdvR1] MyColor failed to elaborate"
   let colStmt := colInsp.declarations[0]!.statement?.getD #[]
-  if colStmt.any (fun p => match p with | .math s => (s.splitOn "| |").length > 1 | _ => false) then
+  if colStmt.any (fun p => match p with | .math s .. => (s.splitOn "| |").length > 1 | _ => false) then
     throwError "[AdvR1] MyColor UI statement contains double pipe '| |'"
 
   -- 5a. dcCaseHeader MUST NOT silently accept `Base case: False.` or `Inductive step: 1 = 2.`
@@ -283,7 +283,7 @@ set_option Elab.async false in
     throwError "FAIL: pure Lean induction fixture had errors"
   let rec partToStr : Distill.Core.TextPart → String
     | .text t => t
-    | .math m => m
+    | .math m .. => m
     | .code c => c
     | .atom _ parts => String.intercalate "" (parts.toList.map partToStr)
   let rec collectTexts (steps : Array Distill.Core.InteractiveStep) : String :=
@@ -797,7 +797,7 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   ]
   let (f2Insp, _) ← elabAndInspect f2Src "f2_cases.lean"
   let f2Text := String.intercalate "" (f2Insp.declarations[0]!.steps[0]!.text.toList.map fun
-    | .text t => t | .math m => m | .code c => c | .atom _ ps => String.intercalate "" (ps.toList.map fun | .text t => t | .math m => m | _ => ""))
+    | .text t => t | .math m .. => m | .code c => c | .atom _ ps => String.intercalate "" (ps.toList.map fun | .text t => t | .math m .. => m | _ => ""))
   if hasSub f2Text "cases: ." then
     throwError s!"rendered empty colon in '{f2Text}'"
 
@@ -1086,7 +1086,7 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
     return (doc, s.commandState.messages)
   let spanTxt (rt : RichText) : String :=
     String.intercalate "" (rt.toList.map fun
-      | .text t => t | .math m => s!"${m}$" | .code c => s!"`{c}`" | .atom _ _ => "")
+      | .text t => t | .math m .. => s!"${m}$" | .code c => s!"`{c}`" | .atom _ _ => "")
 
   -- 3-way cases split must NOT say "two cases"
   let i3f1Src := String.intercalate "\n" [
@@ -1263,7 +1263,7 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
     return (doc, s.commandState.messages)
   let spanTxt (rt : RichText) : String :=
     String.intercalate "" (rt.toList.map fun
-      | .text t => t | .math m => s!"${m}$" | .code c => s!"`{c}`" | .atom _ _ => "")
+      | .text t => t | .math m .. => s!"${m}$" | .code c => s!"`{c}`" | .atom _ _ => "")
 
   -- `by_cases` must render as case analysis, NOT "We prove both parts."
   let i4f1Src := String.intercalate "\n" [
@@ -1393,7 +1393,7 @@ set_option Elab.async false in
   let hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
   let rec spanTxt (parts : Array TextPart) : String :=
     String.join (parts.toList.map fun
-      | .text s => s | .math s => s | .code s => s | .atom _ cs => spanTxt cs)
+      | .text s => s | .math s .. => s | .code s => s | .atom _ cs => spanTxt cs)
 
   -- 3- and 4-part conjunctions must NOT emit "We prove both parts"
   let i5f1Src := String.intercalate "\n" [
@@ -1535,7 +1535,7 @@ set_option Elab.async false in
   let hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
   let rec spanTxt (parts : Array TextPart) : String :=
     String.join (parts.toList.map fun
-      | .text s => s | .math s => s | .code s => s | .atom _ cs => spanTxt cs)
+      | .text s => s | .math s .. => s | .code s => s | .atom _ cs => spanTxt cs)
 
   -- `constructor` on ∃ must NOT leak `?w` or say "We prove both parts"
   let i6f1Src := String.intercalate "\n" [
@@ -1610,7 +1610,7 @@ set_option Elab.async false in
   if i6f5Msgs.hasErrors then throwError "i6_f5 failed to elaborate"
   let i6f5Decl := i6f5Insp.declarations.find? (·.declName == "i6_triple_ext") |>.get!
   let i6f5Hdr := i6f5Decl.englishHeader?.getD ""
-  if !hasSub i6f5Hdr "Let p :" || !hasSub i6f5Hdr "Let q :" then
+  if !hasSub i6f5Hdr "Let p and q : I6Triple P Q." then
     throwError s!"Prop-valued args p, q not introduced in statement: '{i6f5Hdr}'"
   for st in i6f5Decl.steps do
     let es := st.englishSource?.getD ""
@@ -1639,7 +1639,9 @@ set_option Elab.async false in
     parts.any fun
       | .atom info cs => (info.leanName?.map (fun n => hasSub n needle) |>.getD false) || hasAtomWith cs needle
       | _ => false
-  if !hasAtomWith i6f6St.text "I6Equiv.trans" || !hasAtomWith i6f6St.text "I6Equiv.symm" then
+  -- The steps inside give the reasons.
+  let i6f6Texts := i6f6St.text ++ i6f6St.children.flatMap (·.text)
+  if !hasAtomWith i6f6Texts "I6Equiv.trans" || !hasAtomWith i6f6Texts "I6Equiv.symm" then
     throwError s!"missing hover atoms for I6Equiv.trans and/or I6Equiv.symm in '{i6f6Step}'"
 
   -- English -> Lean must reject `"We consider two cases."` followed by `Case 3:`
@@ -1728,7 +1730,7 @@ set_option Elab.async false in
   if r3Msgs.hasErrors then throwError "[Rule 3] r3_citations failed to elaborate"
   let r3NamedSt := (r3Insp.declarations.find? (·.declName == "r3_use_named") |>.get!).steps[0]!
   let r3NamedEng := r3NamedSt.englishSource?.getD ""
-  if !hasSub r3NamedEng "by my named inclusion" || hasSub r3NamedEng "r3_named_sub" then
+  if !hasSub r3NamedEng "By my named inclusion" || hasSub r3NamedEng "r3_named_sub" then
     throwError s!"[Rule 3] named theorem citation wrong: '{r3NamedEng}'"
   if !hasAtomWith r3NamedSt.text "r3_named_sub" then
     throwError "[Rule 3] named theorem missing hover atom"
@@ -1746,8 +1748,8 @@ set_option Elab.async false in
     throwError "[Rule 3] long unnamed theorem missing hover atom"
   let r3CoreSt := (r3Insp.declarations.find? (·.declName == "r3_use_core") |>.get!).steps[0]!
   let r3CoreEng := r3CoreSt.englishSource?.getD ""
-  if r3CoreEng != "By Nat.add_comm, n + m = m + n." then
-    throwError s!"[Rule 3] Lean core theorem should be cited by its Lean name: '{r3CoreEng}'"
+  if r3CoreEng != "By commutativity of addition, n + m = m + n." then
+    throwError s!"[Rule 3] Lean core theorem should be cited by its name: '{r3CoreEng}'"
   if !hasAtomWith r3CoreSt.text "Nat.add_comm" then
     throwError "[Rule 3] Lean core theorem missing hover atom for Nat.add_comm"
 
@@ -1768,7 +1770,7 @@ set_option Elab.async false in
   let hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
   let rec spanTxt (parts : Array TextPart) : String :=
     String.join (parts.toList.map fun
-      | .text s => s | .math s => s | .code s => s | .atom _ cs => spanTxt cs)
+      | .text s => s | .math s .. => s | .code s => s | .atom _ cs => spanTxt cs)
 
   -- `ext x hx` with binders must introduce x/hx in each branch and round-trip cleanly
   let f1Src := String.intercalate "\n" [
@@ -1925,7 +1927,7 @@ set_option Elab.async false in
   let hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
   let rec spanTxt (parts : Array TextPart) : String :=
     String.join (parts.toList.map fun
-      | .text s => s | .math s => s | .code s => s | .atom _ cs => spanTxt cs)
+      | .text s => s | .math s .. => s | .code s => s | .atom _ cs => spanTxt cs)
 
   -- Leading universal quantifiers must be preserved in unnamed theorem/axiom math citations
   let f1Src := String.intercalate "\n" [
@@ -2235,7 +2237,7 @@ set_option Elab.async false in
   let (ni6f1Insp, ni6f1Msgs, _) ← elabAndInspect ni6f1Src "ni6_f1.lean"
   if ni6f1Msgs.hasErrors then throwError "ni6_by_omega failed"
   let ni6f1St := (ni6f1Insp.declarations[0]!).steps[0]!
-  if ni6f1St.englishSource? != some "Therefore, n + 1 > n by arithmetic." then
+  if ni6f1St.englishSource? != some "By arithmetic, n + 1 > n." then
     throwError s!"exact (by omega) is arithmetic, got kind={ni6f1St.kind}, ui='{spanTxt ni6f1St.text}'"
 
   -- `have hC := by have hB := ...; exact ...; exact hC` keeps trailing `Therefore, x ∈ C.` after `Observe that`
@@ -2630,7 +2632,7 @@ set_option Elab.async false in
           if mathSyms.contains c then
             throwError s!"math symbol '{c}' leaked into plain .text in {ctxLabel}: '{s}'"
       | .atom _ children => checkRichTextNoMathLeak ctxLabel children
-      | .math _ | .code _ => pure ()
+      | .math .. | .code _ => pure ()
   let rec checkStepsNoMathLeak (ctxLabel : String) (steps : Array InteractiveStep) : CommandElabM Unit := do
     for st in steps do
       checkRichTextNoMathLeak s!"{ctxLabel}:{st.id}" st.text

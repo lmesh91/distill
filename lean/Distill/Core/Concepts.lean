@@ -39,6 +39,8 @@ inductive WordClass where
   | adjective
   /-- "X divides Y" -/
   | verb
+  /-- "the square of X", which is an object -/
+  | operation
   deriving Inhabited, Repr, BEq, Hashable
 
 /-- What a concept says about its subject. -/
@@ -49,6 +51,8 @@ inductive Sense where
   | ofType
   /-- It is a property of an object: `Injective f`. -/
   | property
+  /-- It is an object: `square n`. -/
+  | value
   deriving Inhabited, Repr, BEq
 
 inductive FormPart where
@@ -138,6 +142,7 @@ def WordClass.key : WordClass → String
   | .noun => "noun"
   | .adjective => "adjective"
   | .verb => "verb"
+  | .operation => "operation"
 
 /-- The key after one more word. -/
 def nextWord (key word : String) : String := s!"{key} {word}"
@@ -314,8 +319,10 @@ def registerConcept (wordClass? : Option WordClass) (form : String) (decl? : Opt
       let isType ← do
         let type ← whnf (← inferType body)
         pure (type.isSort && !type.isProp && !(← isClassApp body))
+      if wordClass == .operation && (← isProp body) then
+        throwError "this is a proposition. Use `distill phrase` for it"
       if isType && wordClass != .noun then throwError "a type is named by a noun"
-      if !isType && subjects.isEmpty then
+      if !isType && subjects.isEmpty && wordClass != .operation then
         let free := decls.filter fun d => !resolved.contains d.userName
         let some subject := (free.find? (·.binderInfo.isExplicit)) <|> free.back?
           | throwError "nothing is left for what '{form}' is said of. Leave one parameter out of the slots"
@@ -324,7 +331,7 @@ def registerConcept (wordClass? : Option WordClass) (form : String) (decl? : Opt
         if d.binderInfo.isExplicit && !isType && !(subjects ++ resolved).contains d.userName then
           throwError "'{form}' does not say what '{d.userName.eraseMacroScopes}' is. Add a slot for it"
       let sense ← match subjects[0]? with
-        | none => pure Sense.type
+        | none => pure (if wordClass == .operation then Sense.value else .type)
         | some s =>
           let some d := decls.find? (·.userName == s) | unreachable!
           pure (if d.type.isSort && !d.type.isProp then .ofType else .property)
@@ -356,7 +363,7 @@ where
     match wordClass with
     | .noun => change (headOf form) pluralize
     | .verb => change 0 baseVerb
-    | .adjective => form
+    | .adjective | .operation => form
 
 /-- Add words for a declaration. -/
 def registerConceptOf (wordClass? : Option WordClass) (form : String) (decl : Name)
@@ -379,18 +386,34 @@ def registerName (decl : Name) (phrase : String) (kind? : Option ConceptKind := 
     return t.isSort && !t.isProp
   if isType then MetaM.run' (registerConceptOf (some .noun) phrase decl)
 
+/-- The attributes that give a declaration its words, for showing it in Lean. -/
+def conceptAttributes (env : Environment) (decl : Name) : List String :=
+  let st := getConcepts env
+  let write (form : Array FormPart) := " ".intercalate <| form.toList.map fun
+    | .word w => w
+    | .slot n => s!"\{{n}}"
+  let ids := st.byId.toList.filterMap fun (_, c) => if c.decl? == some decl then some c else none
+  let written := ids.map fun c => match c.wordClass, c.subjects.toList with
+    | .noun, _ => s!"distill_noun \"{write c.singular}\""
+    | .operation, _ => s!"distill_operation \"{write c.singular}\""
+    | .adjective, [x, y] => s!"distill_phrase \"\{{x}} and \{{y}} are {write c.singular}\""
+    | .adjective, _ => s!"distill_adjective \"{write c.singular}\""
+    | .verb, xs => s!"distill_phrase \"\{{(xs[0]?).getD .anonymous}} {write c.singular}\""
+  written.mergeSort
+
 /-! ## Commands and attributes -/
 
 syntax conceptPlural := " with " &"plural " str
 
 /-- `distill noun Set "set"`, or with what it means: `distill noun "subset of {B}" (A : Set α) := A ⊆ B`. -/
-syntax (name := conceptCmd) (docComment)? "distill " (&"noun " <|> &"adjective " <|> &"phrase ")
+syntax (name := conceptCmd) (docComment)? "distill " (&"noun " <|> &"adjective " <|> &"operation " <|> &"phrase ")
   (ident)? str (conceptPlural)? (ppSpace bracketedBinder)* (" := " term)? : command
 
 private def wordClassOf (keyword : String) : Option WordClass :=
   match keyword with
   | "noun" => some .noun
   | "adjective" => some .adjective
+  | "operation" => some .operation
   | _ => none
 
 @[command_elab conceptCmd] def elabConceptCmd : CommandElab := fun stx => do
@@ -421,6 +444,8 @@ private def wordClassOf (keyword : String) : Option WordClass :=
 syntax (name := distillNounAttr) "distill_noun " str (conceptPlural)? : attr
 /-- `@[distill_adjective "injective"]`: see `Distill.Core.Concepts`. -/
 syntax (name := distillAdjectiveAttr) "distill_adjective " str : attr
+/-- `@[distill_operation "square of {n}"]`: see `Distill.Core.Concepts`. -/
+syntax (name := distillOperationAttr) "distill_operation " str : attr
 /-- `@[distill_phrase "{a} divides {b}"]`: see `Distill.Core.Concepts`. -/
 syntax (name := distillPhraseAttr) "distill_phrase " str : attr
 
@@ -438,6 +463,12 @@ initialize registerBuiltinAttribute {
   name := `distillAdjectiveAttr
   descr := "Say what a property is called in English."
   add := fun decl stx _ => addConceptAttr (some .adjective) decl stx
+}
+
+initialize registerBuiltinAttribute {
+  name := `distillOperationAttr
+  descr := "Say what an object that is made of others is called in English."
+  add := fun decl stx _ => addConceptAttr (some .operation) decl stx
 }
 
 initialize registerBuiltinAttribute {

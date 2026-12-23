@@ -18,7 +18,7 @@ theorem sum_pos {x y : ℝ} (h : x < y) (k : 0 < x) : 0 < x + y := by linarith
   Let x be a real number.
   Then 0 ≤ (x - 1) ^ 2.
 proof
-  Therefore, 0 ≤ (x - 1) ^ 2 by positivity. -/
+  By positivity, 0 ≤ (x - 1) ^ 2. -/
 #guard_msgs (info, drop warning) in
 explain in
 theorem square_nonneg {x : ℝ} : 0 ≤ (x - 1) ^ 2 := by positivity
@@ -27,7 +27,7 @@ theorem square_nonneg {x : ℝ} : 0 ≤ (x - 1) ^ 2 := by positivity
   Let x and y be real numbers.
   Then (x + y) ^ 2 = x ^ 2 + 2 * x * y + y ^ 2.
 proof
-  Therefore, (x + y) ^ 2 = x ^ 2 + 2 * x * y + y ^ 2 by algebra. -/
+  By algebra, (x + y) ^ 2 = x ^ 2 + 2 * x * y + y ^ 2. -/
 #guard_msgs (info, drop warning) in
 explain in
 theorem square_of_sum {x y : ℝ} : (x + y) ^ 2 = x ^ 2 + 2 * x * y + y ^ 2 := by ring
@@ -35,7 +35,7 @@ theorem square_of_sum {x y : ℝ} : (x + y) ^ 2 = x ^ 2 + 2 * x * y + y ^ 2 := b
 /-- info: distill theorem two thirds
   (2 / 3 : ℝ) < 1.
 proof
-  Therefore, (2 / 3 : ℝ) < 1 by numerical computation. -/
+  By numerical computation, (2 / 3 : ℝ) < 1. -/
 #guard_msgs (info, drop warning) in
 explain in
 theorem two_thirds : (2 : ℝ) / 3 < 1 := by norm_num
@@ -82,8 +82,8 @@ theorem div_self_real {x : ℝ} (h : x ≠ 0) : x / x = 1 := by field_simp
 -- Not read back yet: "triangle inequality" has several meanings, and only one of them fits.
 
 /-- info: distill theorem dist two
-  Let r be a real number.
   Let inst : MetricSpace X.
+  Let r be a real number.
   Let x, y, and z : X.
   Suppose that dist x y < r and dist y z < r.
   Then dist x z < 2 * r.

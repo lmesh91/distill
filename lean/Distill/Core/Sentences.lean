@@ -66,7 +66,7 @@ def conceptOf? (e : Expr) (senses : List Sense) : MetaM (Option SaidConcept) := 
           | .word w => words := words.push (.inr w)
           | .slot n =>
             let some a ← argument n | return none
-            words := words.push (.inl (mathPhrase (← ppExprClean a)))
+            words := words.push (.inl (← formulaPhrase a))
         -- Words next to each other are one link to the definition.
         let mut parts : List Phrase := []
         let mut run : List String := []
@@ -115,12 +115,13 @@ private def hasNotation (e : Expr) : MetaM Bool := do
 private def sayConcept? (e : Expr) (isNegated : Bool) : MetaM (Option Phrase) := do
   if (← conceptKeyKnown e) == false || (← hasNotation e) then return none
   let some said ← conceptOf? e [.property, .ofType] | return none
-  let subjects ← said.subjects.toList.mapM fun s => return mathPhrase (← ppExprClean s)
+  let subjects ← said.subjects.toList.mapM fun s => formulaPhrase s
   let isPlural := subjects.length > 1
   let is := (if isPlural then " are " else " is ") ++ (if isNegated then "not " else "")
   let rest : Phrase := match said.concept.wordClass with
     | .adjective => is ++ said.one
     | .noun => if isPlural then is ++ said.many else is ++ withArticle said.one
+    | .operation => ""
     | .verb =>
       if isNegated then (if isPlural then " do not " else " does not ") ++ said.many
       else " " ++ (if isPlural then said.many else said.one)
@@ -133,10 +134,10 @@ where
 
 /-- What a proposition is made of at the top, if there are words for it. -/
 private inductive Shape where
-  | forEvery | implies | iff | exists_ | and | or
+  | forEvery | implies | iff | exists_ | and | or | not
   deriving BEq
 
-private def shapeOf? (e : Expr) : MetaM (Option Shape) := do
+private partial def shapeOf? (e : Expr) : MetaM (Option Shape) := do
   match e.consumeMData with
   | .forallE _ type body _ =>
     if body.hasLooseBVar 0 then return some .forEvery
@@ -146,6 +147,8 @@ private def shapeOf? (e : Expr) : MetaM (Option Shape) := do
     if e.isAppOfArity ``Or 2 then return some .or
     if e.isAppOfArity ``Iff 2 then return some .iff
     if e.isAppOfArity ``Exists 2 then return some .exists_
+    -- `¬ (P → Q)` needs words, and `x ∉ A` does not.
+    if e.isAppOfArity ``Not 1 then if (← shapeOf? e.appArg!).isSome then return some .not
     return none
 
 /-- What the words so far are about, which decides how much "and" can add to them. -/
@@ -200,8 +203,8 @@ where
     -- Lean prints this as `¬x ∈ A`.
     if e.isAppOfArity ``Not 1 && e.appArg!.isAppOfArity ``Membership.mem 5 then
       let member := e.appArg!
-      return mathPhrase s!"{← ppExprClean member.appArg!} ∉ {← ppExprClean member.appFn!.appArg!}"
-    return mathPhrase (← ppClaim e)
+      return ← formulaPhrase e s!"{← ppExprClean member.appArg!} ∉ {← ppExprClean member.appFn!.appArg!}"
+    formulaPhrase e (← ppClaim e)
   /-- A proposition without connectives. -/
   simple (e : Expr) : MetaM Phrase := do
     let e := e.consumeMData
@@ -223,7 +226,7 @@ where
       else pure name
     let noun? ← if needsTypes then typeNoun? type else pure none
     let mut shown := mathPhrase name
-    if needsTypes && noun?.isNone then shown := shown ++ " : " ++ mathPhrase (← ppExprClean type)
+    if needsTypes && noun?.isNone then shown := shown ++ " : " ++ (← formulaPhrase type)
     withLocalDeclD (.mkSimple name) type fun v => k shown noun? v (body.instantiate1 v).headBeta
   /-- "natural numbers m and n and every set A" -/
   sayObjects (needsTypes : Bool) (xs : List (Phrase × Option SaidConcept)) : Phrase := Id.run do
@@ -280,12 +283,13 @@ where
           | some n => withArticle (n.named [x])
           | none => x
         return say "there exists {x} such that {body}" [("x", object), ("body", ← go needsTypes body (.about #[v]))])
+    | some .not, _ => return forEvery ("it is not the case that " ++ (← go needsTypes e.appArg!))
     | some shape, _ =>
       let ps := parts (if shape == .and then ``And else ``Or) e
       unless ← ps.dropLast.allM isSimple do return forEvery (← formula e)
       let shape? ← shapeOf? ps.getLast!
       let last ← match shape? with
-        | some .and | some .or | some .iff => formula ps.getLast!
+        | some .and | some .or | some .iff | some .not => formula ps.getLast!
         | _ =>
           if shape == .or || scope.goesOnWith shape? ps.getLast! then go needsTypes ps.getLast! scope
           else formula ps.getLast!
