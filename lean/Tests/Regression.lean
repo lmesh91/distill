@@ -1666,7 +1666,7 @@ set_option Elab.async false in
   if !i6f7Msgs.hasErrors then
     throwError "'We consider two cases.' with 'Case 3:' was wrongly accepted with 0 errors"
 
-  -- `First, we show that ...` / `Next, we show that ...` accepted; `funext x` -> `Let x.`; term-mode `Iff.intro` structured; beta-redex reduced
+  -- `First, we show that ...` / `Next, we show that ...` accepted; `funext x` -> extensionality; term-mode `Iff.intro` structured; beta-redex reduced
   let i6f8Src := String.intercalate "\n" [
     "open Distill Distill.English",
     "distill theorem i6_first_next_ok",
@@ -1700,8 +1700,10 @@ set_option Elab.async false in
   if i6f9Msgs.hasErrors then throwError "i6_f9 failed to elaborate"
   let i6FunextSt := (i6f9Insp.declarations.find? (·.declName == "i6_funext") |>.get!).steps[0]!
   let i6FunextEng := i6FunextSt.englishSource?.getD ""
-  if i6FunextSt.kind != .opaque || !hasSub i6FunextEng "by funext" || !hasSub i6FunextEng "Goal before:" then
-    throwError s!"funext did not render honest opaque fallback: '{i6FunextEng}'"
+  -- "Let x." alone would hide that this is extensionality.
+  if i6FunextSt.kind != .unfold ||
+      i6FunextEng != "By extensionality, it suffices to show that ∀ (x : Nat), f x = g x." then
+    throwError s!"funext does not say what it does: '{i6FunextEng}'"
   let i6IffSteps := (i6f9Insp.declarations.find? (·.declName == "i6_iff_term") |>.get!).steps
   if i6IffSteps.map (·.kind) != #[.split, .branch, .branch] ||
       i6IffSteps[0]!.englishSource? != some "We show both directions." then
@@ -2080,7 +2082,7 @@ set_option Elab.async false in
   IO.println "Regression checks passed."
 
 
-  -- `funext` tactic falls back honestly to opaque (not `Let $x$.`)
+  -- `funext` says that it is extensionality before it says `Let $x$.`
   let ni4f1Src := String.intercalate "\n" [
     "theorem ni4_funext_tac (f g : Nat → Nat) (h : ∀ n, f n = g n) : f = g := by",
     "  funext x",
@@ -2088,9 +2090,9 @@ set_option Elab.async false in
   ]
   let (ni4f1Insp, ni4f1Msgs, _) ← elabAndInspect ni4f1Src "ni4_f1.lean"
   if ni4f1Msgs.hasErrors then throwError "ni4_funext_tac failed"
-  let ni4f1St := (ni4f1Insp.declarations[0]!).steps[0]!
-  if ni4f1St.kind != .opaque || !hasSub (spanTxt ni4f1St.text) "funext" then
-    throwError s!"funext tactic should be opaque, got kind={ni4f1St.kind}, ui='{spanTxt ni4f1St.text}'"
+  let ni4f1Said := (ni4f1Insp.declarations[0]!).steps.toList.map (spanTxt ·.text)
+  if ni4f1Said.take 2 != ["By extensionality, it suffices to show that ∀ (n : Nat), f n = g n.", "Let x."] then
+    throwError s!"funext tactic does not say what it does: {ni4f1Said}"
 
   -- Nested `have ... := by` tactic block round-trips Lean -> English -> Lean cleanly (0 errors, 0 warnings)
   let ni4f2Src := String.intercalate "\n" [
@@ -2386,20 +2388,30 @@ set_option Elab.async false in
   if s1f1Insp.declarations.size != 4 then
     throwError s!"expected 4 declarations, got {s1f1Insp.declarations.size}"
 
-  -- A nested unsupported eliminator is an opaque part of `And.intro`, and makes `have` opaque
+  -- A case split inside `And.intro` is explained. One that Distill has no words for is an opaque part
+  -- of it, in sight, and an eliminator makes `have` opaque
   let s1f2Src := String.intercalate "\n" [
     "open Distill",
     "theorem s1_f2a (P Q : Prop) (h : P ∨ Q) : (P ∨ Q) ∧ (Q ∨ P) := by",
     "  exact And.intro h (Or.elim h Or.inr Or.inl)",
     "theorem s1_f2b (P Q : Prop) (h : P ∨ Q) : Q ∨ P := by",
     "  have h1 : Q ∨ P := Or.elim h Or.inr Or.inl",
-    "  exact h1"
+    "  exact h1",
+    "theorem s1_f2c (P : Prop) (n : Nat) (h : P) (k : 0 + n = n) : P ∧ 0 + n = n := by",
+    "  exact And.intro h (Nat.rec (motive := fun n => 0 + n = n) rfl (fun _ ih => congrArg Nat.succ ih) n)"
   ]
   let (s1f2Insp, s1f2Msgs, _) ← elabAndInspect s1f2Src "s1_f2.lean"
   if s1f2Msgs.hasErrors then throwError "elaboration failed"
   let s1f2Step := (s1f2Insp.declarations[0]!).steps[0]!
-  if s1f2Step.children.map (·.kind) != #[.opaque, .close] || s1f2Step.children[0]!.folded then
-    throwError s!"expected an unfolded opaque part for Or.elim inside And.intro, got {s1f2Step.children.map (·.kind)}"
+  let s1f2Split := s1f2Step.children[0]!
+  if s1f2Step.children.map (·.kind) != #[.goal, .close] || s1f2Split.folded ||
+      s1f2Split.children.toList.map (·.englishSource?.getD "") !=
+        ["Since P ∨ Q, we consider two cases.", "Case P holds.", "Case Q holds."] ||
+      s1f2Split.children.any (·.children.any (·.kind == .opaque)) then
+    throwError s!"Or.elim inside And.intro is not explained: {s1f2Split.children.map (·.englishSource?)}"
+  let s1f2Rec := (s1f2Insp.declarations[2]!).steps[0]!
+  if s1f2Rec.children.map (·.kind) != #[.opaque, .close] || s1f2Rec.children[0]!.folded then
+    throwError s!"expected an unfolded opaque part for Nat.rec inside And.intro, got {s1f2Rec.children.map (·.kind)}"
   if (s1f2Insp.declarations[1]!).steps[0]!.kind != .opaque then
     throwError s!"expected opaque for have with Or.elim, got {(s1f2Insp.declarations[1]!).steps[0]!.kind}"
 

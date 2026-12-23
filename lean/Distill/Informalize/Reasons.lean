@@ -200,6 +200,12 @@ def isExtLambdaToMVar (env : Environment) (e : Expr) : Bool :=
     e.getAppArgs.any (fun a => a.consumeMData.isLambda && isPureLambdaToMVar a)
   | none => false
 
+/-- The extensionality theorem that `proof` starts with, by Lean's own `@[ext]`. -/
+def extTheoremUsed? (goal proof : Expr) : MetaM (Option Name) := do
+  let some declName := proof.consumeMData.headBeta.getAppFn.constName? | return none
+  let some (type, _) := (← whnfR (← instantiateMVars goal)).eq? | return none
+  return if (← Ext.getExtTheorems type).any (·.declName == declName) then some declName else none
+
 /-- The proof of the fact that a step adds. `rw [a, b] at h` adds one for each rewrite, and the last
 one is what the step is for. -/
 partial def extractHaveProof? (e : Expr) : Option Expr :=

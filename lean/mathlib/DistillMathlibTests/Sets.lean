@@ -153,3 +153,48 @@ explain (partial) in
 theorem image_preserves_subset {α β : Type*} {f : α → β} {A B : Set α} (h : A ⊆ B) : f '' A ⊆ f '' B := by
   rintro y ⟨x, hx, rfl⟩
   exact ⟨x, h hx, rfl⟩
+
+/-! Lean's `ext` says first what is to be shown for every object. Not read back yet: in Distill's
+English, extensionality for sets means both inclusions. -/
+
+/-- info: distill theorem ext sets
+  Let s and t be sets.
+  Suppose that ∀ (x : α), x ∈ s ↔ x ∈ t.
+  Then s = t.
+proof
+  By extensionality, it suffices to show that ∀ (x : α), x ∈ s ↔ x ∈ t.
+  Let y.
+  Since ∀ (x : α), x ∈ s ↔ x ∈ t, y ∈ s ↔ y ∈ t. -/
+#guard_msgs (info, drop warning) in
+explain (one_way) in
+theorem ext_sets {α} (s t : Set α) (h : ∀ x, x ∈ s ↔ x ∈ t) : s = t := by
+  ext y
+  exact h y
+
+/-! An argument that is a proof of several steps is explained step by step. -/
+
+/-- info: distill theorem every and self
+  Let p and q : ℕ → Prop.
+  Suppose that ∀ (n : ℕ), p n ↔ q n.
+  Then (∀ (n : ℕ), p n ↔ q n) ∧ ∀ (n : ℕ), p n ↔ q n.
+proof
+  We show that (∀ (n : ℕ), p n ↔ q n) ∧ ∀ (n : ℕ), p n ↔ q n.
+    We show that ∀ (n : ℕ), p n ↔ q n.
+      Let n.
+      We show both directions.
+      First, we show that p n → q n.
+        Suppose that p n.
+        We show that q n.
+          Because ∀ (n : ℕ), p n ↔ q n, we have that p n ↔ q n.
+          Since p n and p n ↔ q n, q n.
+      Next, we show that q n → p n.
+        Suppose that q n.
+        We show that p n.
+          Because ∀ (n : ℕ), p n ↔ q n, we have that p n ↔ q n.
+          Since q n and p n ↔ q n, p n.
+    Since ∀ (n : ℕ), p n ↔ q n, (∀ (n : ℕ), p n ↔ q n) ∧ ∀ (n : ℕ), p n ↔ q n. -/
+#guard_msgs (info, drop warning) in
+explain (one_way) in
+theorem every_and_self {p q : ℕ → Prop} (h : ∀ n, p n ↔ q n) :
+    (∀ n, p n ↔ q n) ∧ ∀ n, (p n ↔ q n) :=
+  ⟨h, fun n => ⟨fun a => (h n).1 a, fun a => (h n).2 a⟩⟩
