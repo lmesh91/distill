@@ -237,6 +237,8 @@ structure ResolvedFact where
   prop : Expr
   pf : Expr
   fvarIds : Array FVarId
+  /-- How Lean says the proof, if tactics found it. The proof itself can mention what only Lean has a name for. -/
+  lean? : Option String := none
   deriving Inhabited
 
 /-- What the words after "by" refer to. -/
@@ -1130,7 +1132,9 @@ private def Justified.lean (just : Justified) (facts : Array (FVarId × Name × 
   let cites (i : Nat) := just.script.any fun line => (line.splitOn s!"_distill_cite_{i}").length > 1
   if just.method?.isNone && !((List.range facts.size).any cites) then
     let script? := if just.script.isEmpty then none else some ("\n".intercalate just.script.toList)
-    return ← finalizeRecordedProof just.pf script?
+    let found ← finalizeRecordedProof just.pf script?
+    -- `assumption` in a script can mean a fact that the sentence says first, and that nothing else states.
+    unless found matches .inr _ && !just.script.isEmpty && facts.any (·.2.2.pf.fvarId?.isNone) do return found
   let mut rename : List (Name × Name) := []
   let mut stated : Array String := #[]
   let mut avoid : Array Name := #[]
@@ -1150,7 +1154,7 @@ private def Justified.lean (just : Justified) (facts : Array (FVarId × Name × 
       avoid := avoid.push new
       rename := (name, new) :: rename
       stated := stated.push <| writeLean (← getEnv) `claim [("name", toString new),
-        ("type", ← ppExprOneLine fact.prop), ("proof", ← formatCleanProofTerm fact.pf)]
+        ("type", ← ppExprOneLine fact.prop), ("proof", ← fact.lean?.getDM (formatCleanProofTerm fact.pf))]
   let script := just.script.map fun line => rename.foldl (init := line) fun line (old, new) =>
     line.replace (toString old) (toString new)
   let last ← just.method?.mapM (·.print rename)
@@ -1407,8 +1411,9 @@ def resolveCitedFact (stx : Syntax) : TacticM ResolvedFact := withMainContext do
     let just ← justifyGoal #[] .none m.mvarId!
     let pf ← instantiateMVars just.pf
     if !pf.hasExprMVar && !pf.hasSorry then
-      recordUnsaid .inferredFact { just with pf } .none prop stateBefore (← just.lean)
-      return { stx, prop, pf := pf, fvarIds := #[] }
+      let lean ← just.lean
+      recordUnsaid .inferredFact { just with pf } .none prop stateBefore lean
+      return { stx, prop, pf := pf, fvarIds := #[], lean? := match lean with | .inr tac => some (if tac.contains '\n' then byBlock tac else s!"(by {tac})") | _ => none }
     restoreState s
   catch _ => restoreState s
   if let some pf ← statedInLibrary? prop then
