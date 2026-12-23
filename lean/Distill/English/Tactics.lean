@@ -172,7 +172,7 @@ private def membershipElemType? (ty : Expr) : MetaM (Option Expr) := do
     return if elemTy.hasExprMVar then none else some elemTy
   catch _ => return none
 
-private partial def introLeadingAmbientBinders : TacticM Unit := do
+partial def introLeadingAmbientBinders : TacticM Unit := do
   if (← getGoals).isEmpty then return ()
   let g ← getMainGoal
   let name? ← g.withContext do
@@ -457,7 +457,7 @@ private partial def assumeOneProp (item : Syntax) (expected : Expr) :
 /-! ## 5. Forward Claims & Post-Close Verification -/
 
 /-- Tactics to go after `by`, in braces if there are several. -/
-private def tacticBlock (tactics : String) : String :=
+def tacticBlock (tactics : String) : String :=
   if tactics.contains ';' then s!"\{ {tactics} }" else tactics
 
 def applyOrAssertClaim (claimType : Expr) (res : JustificationResult) : TacticM Unit := do
@@ -610,7 +610,8 @@ def inspectParens (parens : Array Syntax) (baseReason : ResolvedReason) :
   for p in parens do
     if p.isOfKind ``dparenSince then
       extraFacts := extraFacts ++ extractFactList p[2]
-    else if p.isOfKind ``dparenReason then
+    else if p.isOfKind ``dparenReason || p.isOfKind ``dparenReasonSince then
+      if p.isOfKind ``dparenReasonSince then extraFacts := extraFacts ++ extractFactList p[4]
       match ← resolveReasonOpt (Syntax.node .none `null #[p[1]]) with
       | .none => pure () | r => effReason := r
     else if p.isOfKind ``dparenWhich && p.getNumArgs >= 3 then

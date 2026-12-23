@@ -306,6 +306,9 @@ scoped syntax (name := dchConverse)
     (":" <|> ", ") : distill_case_header
 
 scoped syntax (name := dparenReason) atomic("(" distill_reason ")") : distill_paren
+/-- "(by monotonicity, since a ≤ b)" -/
+scoped syntax (name := dparenReasonSince)
+  atomic("(" distill_reason ", " (&"since " <|> &"because " <|> &"as ") distill_fact_list ")") : distill_paren
 scoped syntax (name := dparenSince)
   atomic("(" (&"since " <|> &"because " <|> &"as ") distill_fact_list ")") : distill_paren
 scoped syntax (name := dparenLink)

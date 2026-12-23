@@ -41,6 +41,15 @@ scoped wording Move.claim
   "We ~ (have|get|know|see) [that] {claim} [,] (since|because|as) {facts} {notes}"
 scoped wording Move.claim
   "(Since|Because|As|Given [that]) {object} was arbitrary, [we ~ (conclude|have) [that]] {claim} {notes}"
+/-! ## Calculations -/
+
+scoped wording (priority := high) Move.calculate
+  "[(Then|Thus|So|Hence|Therefore|Consequently|(Note|Observe) [that]
+    |We ~ [can] ~ (have|conclude|obtain|get|know|see|note|observe|deduce) [that]
+    |This ~ (means|implies|gives|shows|yields) [that]|(In other words|That is),) [,] ~] {calculation}"
+scoped wording (priority := high) Move.calculate
+  "(Since|Because|As) {facts}, [we ~ (have|get|obtain|see) [that]] {calculation}"
+
 scoped wording Move.apply
   "Applying (this|the) [(inclusion|lemma|result|fact|claim)] to {terms} {link} ~ {claim} {notes}"
 

@@ -36,6 +36,8 @@ syntax (name := valueList)
 syntax (name := Slot.facts) distill_fact_list : distill_slot
 /-- A proposition. -/
 syntax (name := Slot.claim) distill_prop : distill_slot
+/-- "a = b (since P) = c (by Q)" -/
+syntax (name := Slot.calculation) calculationParser : distill_slot
 /-- What is left to show. -/
 syntax (name := Slot.goal) distill_prop : distill_slot
 /-- What a goal is split into, as formulas or in words. -/
@@ -187,6 +189,14 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
     let names := extractVarList (← slot `objects)
     return .introduce #[.described (names.map (·.raw)) (← slots.find? `description)[1]]
   | ``Move.claim => return .claim #[← slot `claim] facts reason .plain false
+  | ``Move.calculate =>
+    let chain ← slot `calculation
+    -- What the sentence gives is for the links that do not say why they hold.
+    let links := (chain.getArgs.extract 1 chain.getNumArgs).map fun link =>
+      { claim := link[0], right := link[0][2]
+        facts := if link[1].getNumArgs == 0 then facts else #[]
+        reason := { notes := link[1].getArgs } }
+    return .calculate chain[0] links
   | ``Move.apply =>
     let terms ← slot `terms
     let terms := if terms.getNumArgs == 3 && terms[0].isAtom then terms[1] else terms

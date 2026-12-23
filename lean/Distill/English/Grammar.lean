@@ -1283,13 +1283,63 @@ def formulaParser : Parser where
     | none => s.mkError "a formula"
   info := { firstTokens := .unknown }
 
+/-- `[formula, link, link, …]`: "a = b (since P) = c" -/
+def calculation : SyntaxNodeKind := `Distill.English.calculation
+/-- `[a = b, [remark, …]]`, where `a` is what the link before it ended with. -/
+def calculationLink : SyntaxNodeKind := `Distill.English.calculationLink
+
+/-- A calculation of at least two links. Each can have remarks in parentheses, so Lean cannot read it as
+one formula. -/
+private partial def calculationAt (p : String.Pos.Raw) : ReadM (Option Reading) := do
+  -- What is related by "↔" can have another relation in it.
+  if let some r ← withPrecedence 51 (· != "↔") then return some r
+  withPrecedence 21 (· == "↔")
+where
+  withPrecedence (prec : Nat) (isSign : String → Bool) : ReadM (Option Reading) := do
+    let some start ← operand prec p | return none
+    links prec isSign #[start.stx] start.stx start.stop
+  operand (prec : Nat) (p : String.Pos.Raw) : ReadM (Option Reading) := do
+    let some (stop, _) := (← formulaEnds p).find? fun (stop, isEnd) => isEnd && stop > p | return none
+    parseLean (categoryParser `term prec).fn p stop (mustReach := false)
+  links (prec : Nat) (isSign : String → Bool) (parts : Array Syntax) (left : Syntax) (p : String.Pos.Raw) :
+      ReadM (Option Reading) := do
+    let done := if parts.size < 3 then none else some { stx := mkNode calculation parts, stop := p : Reading }
+    let { parser, limit, .. } ← read
+    let mut stop := p
+    while stop < limit && !(stop.get parser.inputString).isWhitespace do stop := stop.next parser.inputString
+    let sign := p.extract parser.inputString stop
+    unless !sign.isEmpty && isSign sign do return done
+    -- What `x R y` is in Lean, for any relation `R` with a notation.
+    let .ok (.node info kind #[_, .atom .., _]) := runParserCategory parser.env `term s!"x {sign} y" | return done
+    let signAtom ← atomTo p stop
+    let some right ← operand prec signAtom.stop | return done
+    let mut remarks := #[]
+    let mut next := right.stop
+    while next < limit && next.get parser.inputString == '(' do
+      let some remark ← parseLean (categoryParser `distill_paren 0).fn next limit (mustReach := false) | break
+      remarks := remarks.push remark.stx
+      next := remark.stop
+    let claim := Syntax.node info kind #[left, signAtom.stx, right.stx]
+    links prec isSign (parts.push (mkNode calculationLink #[claim, mkNullNode remarks])) right.stx next
+
+/-- See `calculation`. -/
+def calculationParser : Parser where
+  fn := fun c s =>
+    let context : Context := { parser := c, state := s, concepts := {}, limit := sentenceEnd c.inputString s.pos c.endPos }
+    match ((calculationAt s.pos).run context |>.run {}).1 with
+    | some r => { s with pos := r.stop, stxStack := s.stxStack.push r.stx }
+    | none => s.mkError "a calculation"
+  info := { firstTokens := .unknown }
+
 open PrettyPrinter in
 @[combinator_parenthesizer propositionParser, combinator_parenthesizer descriptionParser,
-  combinator_parenthesizer objectsParser, combinator_parenthesizer formulaParser]
+  combinator_parenthesizer objectsParser, combinator_parenthesizer formulaParser,
+  combinator_parenthesizer calculationParser]
 def propositionParser.parenthesizer : Parenthesizer := Parenthesizer.visitToken
 open PrettyPrinter in
 @[combinator_formatter propositionParser, combinator_formatter descriptionParser,
-  combinator_formatter objectsParser, combinator_formatter formulaParser]
+  combinator_formatter objectsParser, combinator_formatter formulaParser,
+  combinator_formatter calculationParser]
 def propositionParser.formatter : Formatter := Formatter.visitAtom Name.anonymous
 
 end Distill.English

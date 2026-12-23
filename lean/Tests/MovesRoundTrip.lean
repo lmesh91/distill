@@ -12,8 +12,8 @@ namespace Distill.Tests.MovesRoundTrip
 open Lean Meta Elab Command Distill Distill.Core Distill.English
 
 /-- A move with its formulas written out, for comparing. Manners and reasons only change the words
-around a claim, so they are left out. Calculations and sums are not in the samples until English
-proofs can have them (docs/mathlib/REQUESTS.md). -/
+around a claim, so they are left out. Sums are not in the samples until English proofs can have them
+(docs/mathlib/REQUESTS.md). -/
 private def describe (show_ : φ → String) : Move φ ρ → String
   | .introduce items => "introduce " ++ " | ".intercalate (items.toList.map fun
     | .object x none => show_ x
@@ -103,6 +103,17 @@ private def samples : MetaM (Array (Move Formula Reason)) := do
       .contradiction #[P] {}, .contrapose none, .contrapose (some P), .induct none,
       .induct (some x), .supposeFor x, .wlog P, .inductionCase false false, .inductionCase true false,
       .inductionCase false true, .inductionCase true true]
+    let calculation (symbol : Expr → Expr → MetaM Expr) (ends : List Expr) : MetaM (Move Formula Reason) := do
+      let mut links := #[]
+      let reasons : List (Array Formula × Reason) := [(#[], {}), (#[P], {}), (#[], subset), (#[P, Q], ext), (#[P], byName)]
+      for (a, b) in ends.zip (ends.drop 1), (facts, reason) in reasons do
+        links := links.push { claim := ← Formula.of (← symbol a b), right := ← Formula.of b, facts, reason }
+      return .calculate (← Formula.of ends.head!) links
+    let sum (n : Nat) : MetaM Expr := mkAppM ``HAdd.hAdd #[x.expr, mkNatLit n]
+    let numbers ← [1, 2, 3, 4, 5, 6].mapM sum
+    moves := moves ++ #[← calculation mkEq numbers, ← calculation (mkAppM ``LE.le #[·, ·]) numbers,
+      ← calculation (mkAppM ``LT.lt #[·, ·]) (numbers.take 3), ← calculation (fun P Q => return mkIff P Q) [P.expr, Q.expr, R.expr],
+      ← calculation (mkAppM ``HasSubset.Subset #[·, ·]) [A, A, A]]
     for facts in [#[], #[P], #[P, Q], #[P, Q, R], #[P, PorQ]] do
       for reason in [{}, subset, ext] do
         for closes in [true, false] do
