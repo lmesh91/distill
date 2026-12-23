@@ -241,11 +241,9 @@ where go : Move Formula Reason → MetaM Phrase
           source := (Core.say "Therefore, {claims}." slots).source }
       if manner == .inParticular then
         return Core.say "In particular, {claims}." [("claims", ← listFormulas claims (Formula.asFact · (allInWords := claims.size == 1)))]
-      if r.isLeanName then
-        return Core.say (if facts.isEmpty then "By {names}, {claims}."
-          else "By {names}, since {facts}, {claims}.") slots
-      -- "Therefore" follows on from something, and a method or a definition is a reason by itself.
-      if facts.isEmpty && reason.theorems.isEmpty && !reason.isNone then return r.before ++ slots[0]!.2 ++ "."
+      -- "Therefore" follows on from something. A reason comes first instead.
+      if facts.isEmpty && !reason.isNone then return r.before ++ slots[0]!.2 ++ "."
+      if r.isLeanName then return Core.say "By {names}, since {facts}, {claims}." slots
       return Core.say (if facts.isEmpty then "Therefore, {claims}{by}."
         else "Since {facts}, {claims}{by}.") slots
     let similarly := manner == .similarly
@@ -266,13 +264,10 @@ where go : Move Formula Reason → MetaM Phrase
       | true, false => "Since {facts}, it suffices to show that {goal}."
       | false, true => "{by}it suffices to show that {goal}."
       | false, false => "{by}since {facts}, it suffices to show that {goal}.") slots
-  | .prove goal reason => do
-    let r ← reason.say
+  | .prove goal _ => do
     if goal.expr.isConstOf ``False then return "We derive a contradiction."
-    let goal := [("goal", ← goal.asClaim)]
-    let sentence := Core.say "We show that {goal}." goal
     -- The steps inside give the reason.
-    return sentence
+    return Core.say "We show that {goal}." [("goal", ← goal.asClaim)]
   | .split parts into reason => do
     let r ← reason.say
     let ps ← parts.toList.mapM (·.asClaim)
