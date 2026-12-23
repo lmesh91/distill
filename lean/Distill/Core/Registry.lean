@@ -751,6 +751,7 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
           return wrapPrec s!"\\forall {vName}, {b}" 10 outerPrec
     | .app .. =>
       if let some n := e.nat? then return toString n
+      if e.isAppOfArity ``Nat.succ 1 then return ← go (mkNatAdd e.appArg! (mkNatLit 1)) outerPrec
       let fn := e.getAppFn.consumeMData
       let args := e.getAppArgs
       if e.isAppOfArity ``OfNat.ofNat 3 then return ← go args[1]! outerPrec

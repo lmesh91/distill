@@ -223,7 +223,14 @@ def resolveAtomInTrees (trees : Array InfoTree) (params : ResolveAtomParams) : I
   let unknown : Explanation :=
     { kind := params.kind, title := params.title, leanName? := some params.leanName }
   let some ctx := trees.reverse.findSome? commandContext? | return unknown
-  try ctx.runMetaM {} (explain params.kind params.title params.leanName.toName)
+  let name := params.leanName.toName
+  try ctx.runMetaM {} do
+    let explanation ← explain params.kind params.title name
+    -- What a theorem says, unless its author has said it better.
+    let some (.thmInfo info) := (← getEnv).find? name | return explanation
+    if explanation.doc?.isSome then return explanation
+    let statement? ← try some <$> renderStatement name info.type catch _ => pure none
+    return { explanation with meaning? := statement?.map (·.1) }
   catch _ => return unknown
 
 /-- RPC endpoint resolving full hover metadata for a clicked or hovered semantic atom. -/

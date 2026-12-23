@@ -544,6 +544,7 @@ def check_file(page, path: Path, is_quick: bool) -> list[str]:
     problems += check_outline(page, lines, from_lean)
     if not is_quick:
         problems += check_hovers(page) + check_goals(page)
+    problems = list(dict.fromkeys(problems))
     print(f"{path.name}: {len(lines)} lines, {len(problems)} problems", flush=True)
     return [f"{path.name}: {problem}" for problem in problems]
 
