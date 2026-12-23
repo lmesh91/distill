@@ -383,8 +383,9 @@ partial def sayProp (e : Expr) (objectsLast : Bool := false) : MetaM Phrase := d
   let needsTypes ← if !hasObjects then pure false else if ← typesFollow e then pure false else
     let plain ← withOptions (·.setBool `pp.piBinderTypes false) (ppExprClean (withExplicitBinders e))
     pure !(← readsAs plain e)
-  -- They are missing in formulas for the same reason.
-  withOptions (fun o => if needsTypes then (o.setBool `pp.funBinderTypes true).setBool `pp.piBinderTypes true else o) do
+  -- They are missing in formulas for the same reason, and left out there if they follow.
+  withOptions (fun o => if needsTypes then (o.setBool `pp.funBinderTypes true).setBool `pp.piBinderTypes true
+      else o.setBool `pp.piBinderTypes false) do
     let said ← go needsTypes e
     let ps := parts ``And e
     if objectsLast || ps.length < 2 || said.hasWords || (← ps.allM isSimple) then return said

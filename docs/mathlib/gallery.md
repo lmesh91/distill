@@ -77,23 +77,23 @@ theorem even_or_odd' (n : ℕ) : (∃ k, n = 2 * k) ∨ ∃ k, n = 2 * k + 1 := 
       exact ⟨k + 1, by omega⟩
 ```
 
-Let $n$ be a natural number. Then either there exists $k$ such that $n = 2 k$, or there exists $k$ such that $n = 2 k + 1$.
+Let $n$ be a natural number. Then either there exists a natural number $k$ such that $n = 2 k$, or there exists a natural number $k$ such that $n = 2 k + 1$.
 
 *Proof.*
 
 - We proceed by induction on $n$.
 - Base case:
-  - It suffices to show that there exists $k$ such that $0 = 2 k$.
+  - It suffices to show that there exists a natural number $k$ such that $0 = 2 k$.
   - We claim that $k = 0$ works.
 - Inductive step:
   - Suppose that the claim holds for $n$.
-  - Since either there exists $k$ such that $n = 2 k$, or there exists $k$ such that $n = 2 k + 1$, we consider two cases.
+  - Since either there exists a natural number $k$ such that $n = 2 k$, or there exists a natural number $k$ such that $n = 2 k + 1$, we consider two cases.
   - In the case where $n = 2 k$ for some $k$:
-    - It suffices to show that there exists $y$ such that $n + 1 = 2 y + 1$.
+    - It suffices to show that there exists a natural number $y$ such that $n + 1 = 2 y + 1$.
     - Take $k$.
     - Since $n = 2 k$, $n + 1 = 2 k + 1$ by arithmetic.
   - In the case where $n = 2 k + 1$ for some $k$:
-    - It suffices to show that there exists $y$ such that $n + 1 = 2 y$.
+    - It suffices to show that there exists a natural number $y$ such that $n + 1 = 2 y$.
     - Take $k + 1$.
     - Since $n = 2 k + 1$, $n + 1 = 2 (k + 1)$ by arithmetic.
 
@@ -145,7 +145,7 @@ Let $n$ be a natural number. Then $n < 2^{n}$.
 - Inductive step:
   - Suppose that the claim holds for $k$.
   - We have $k + 1$ $<$ $2^{k} + 1$ (by arithmetic, since $k < 2^{k}$) $\le$ $2^{k} + 2^{k}$ (as inequalities can be added and powers of a natural number other than $0$ are at least $1$) $=$ $2^{k + 1}$ (by algebra).
-    - Suppose that $2^{k} + 1 \le k + 1$.
+    - Suppose, for contradiction, that $2^{k} + 1 \le k + 1$.
     - Since $2^{k} + 1 \le k + 1$ and $k < 2^{k}$, we have a contradiction.
     - We have $2^{k} + 2^{k}$ $=$ $2^{k} \cdot 2$ $=$ $2^{k + 1}$.
 
@@ -202,18 +202,18 @@ Let $n$ be an integer. Then $n^{2} \bmod 3 = 0$ or $n^{2} \bmod 3 = 1$.
 *Proof.*
 
 - We have that $n \bmod 3 = 0$, $n \bmod 3 = 1$, or $n \bmod 3 = 2$ by arithmetic.
-  - Suppose that it is not the case that $n \bmod 3 = 0$, $n \bmod 3 = 1$, or $n \bmod 3 = 2$.
-  - Suppose that $n \bmod 3 < 2$.
-  - Suppose that $n \bmod 3 < 1$.
-  - Suppose that $n \bmod 3 < 0$.
+  - Suppose, for contradiction, that it is not the case that $n \bmod 3 = 0$, $n \bmod 3 = 1$, or $n \bmod 3 = 2$.
+  - We consider two cases.
+  - In the case where $n \bmod 3 < 2$:
+  - We consider two cases.
+  - In the case where $n \bmod 3 < 1$:
+  - We consider two cases.
+  - In the case where $n \bmod 3 < 0$:
   - Because $3 (n / 3) \le n$ and $n \bmod 3 < 2$, we have that $n \le 3 (n / 3) + 1$.
   - Because $n \bmod 3 < 1$, $3 (n / 3) \le n$, and $n \le 3 (n / 3) + 1$, we have that $n = 3 (n / 3)$.
   - Since $n = 3 (n / 3)$ and $n \bmod 3 < 0$, we have a contradiction.
-  - Suppose that $0 < n \bmod 3$.
+  - In the case where $0 < n \bmod 3$:
   - Since $n = 3 (n / 3)$ and $0 < n \bmod 3$, we have a contradiction.
-  - Suppose that $1 < n \bmod 3$.
-  - Since $1 < n \bmod 3$, $3 (n / 3) \le n$, and $n \le 3 (n / 3) + 1$, we have a contradiction.
-  - Suppose that $2 < n \bmod 3$.
   - The rest is long and is not shown.
 - We consider three cases.
 - In the case where $n \bmod 3 = 0$:
@@ -394,7 +394,7 @@ theorem cantor {α : Type*} (f : α → Set α) : ¬ Surjective f := by
   tauto
 ```
 
-Let $f$ be a function from $α$ to $\mathcal{P}(α)$. Then $f$ is not surjective.
+Let $f$ be a function from $α$ to sets of elements of $α$. Then $f$ is not surjective.
 
 *Proof.*
 
@@ -454,7 +454,7 @@ theorem limit_unique {a : ℕ → ℝ} {L M : ℝ} (hL : ∀ ε > 0, ∃ N, ∀ 
   linarith
 ```
 
-Let $a$ be a function from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ and $M$ be real numbers. Suppose that for every $ε > 0$, there exists $N$ such that for every $n \ge N$, $|a(n) - L| < ε$. Suppose that for every $ε > 0$, there exists $N$ such that for every $n \ge N$, $|a(n) - M| < ε$. Then $L = M$.
+Let $a$ be a function from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ and $M$ be real numbers. Suppose that for every $ε > 0$, there exists a natural number $N$ such that for every $n \ge N$, $|a(n) - L| < ε$. Suppose that for every $ε > 0$, there exists a natural number $N$ such that for every $n \ge N$, $|a(n) - M| < ε$. Then $L = M$.
 
 *Proof.*
 
@@ -462,7 +462,7 @@ Let $a$ be a function from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ and $M$ be real
 - We show that $0 < \frac{|L - M|}{2}$.
   - Because $L \neq M$, we have that $0 < |L - M|$, as $|x| > 0$ for every $x \neq 0$.
   - Therefore, $0 < \frac{|L - M|}{2}$ by linear arithmetic.
-    - Suppose that $\frac{|L - M|}{2} \le 0$.
+    - Suppose, for contradiction, that $\frac{|L - M|}{2} \le 0$.
     - Adding $0 < |L - M|$ and $2$ times $\frac{|L - M|}{2} \le 0$ gives a contradiction.
 - By assumption, since $0 < \frac{|L - M|}{2}$, we can choose $N_{1}$ such that for every $n \ge N_{1}$, $|a(n) - L| < \frac{|L - M|}{2}$.
 - By assumption, since $0 < \frac{|L - M|}{2}$, we can choose $N_{2}$ such that for every $n \ge N_{2}$, $|a(n) - M| < \frac{|L - M|}{2}$.
@@ -490,7 +490,7 @@ theorem limit_add {a b : ℕ → ℝ} {L M : ℝ} (ha : ∀ ε > 0, ∃ N, ∀ n
     _ < ε := by linarith
 ```
 
-Let $a$ and $b$ be functions from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ and $M$ be real numbers. Suppose that for every $ε > 0$, there exists $N$ such that for every $n \ge N$, $|a(n) - L| < ε$. Suppose that for every $ε > 0$, there exists $N$ such that for every $n \ge N$, $|b(n) - M| < ε$. Then for every $ε > 0$, there exists $N$ such that for every $n \ge N$, $|a(n) + b(n) - (L + M)| < ε$.
+Let $a$ and $b$ be functions from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ and $M$ be real numbers. Suppose that for every $ε > 0$, there exists a natural number $N$ such that for every $n \ge N$, $|a(n) - L| < ε$. Suppose that for every $ε > 0$, there exists a natural number $N$ such that for every $n \ge N$, $|b(n) - M| < ε$. Then for every $ε > 0$, there exists a natural number $N$ such that for every $n \ge N$, $|a(n) + b(n) - (L + M)| < ε$.
 
 *Proof.*
 
@@ -504,7 +504,7 @@ Let $a$ and $b$ be functions from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ and $M$ 
 - We have $|a(n) + b(n) - (L + M)|$ $=$ $|a(n) - L + (b(n) - M)|$ (by algebra) $\le$ $|a(n) - L| + |b(n) - M|$ (by the triangle inequality) $<$ $ε$ (by linear arithmetic, since $|a(n) - L| < \frac{ε}{2}$ and $|b(n) - M| < \frac{ε}{2}$).
   - We have $|a(n) + b(n) - (L + M)|$ $=$ $|a(n) + b(n) - L + M (-1) + 0|$ $=$ $|a(n) + b(n) - L + (-(M \cdot 1)) + 0|$ $=$ $|a(n) + b(n) - L + (-M) + 0|$ $=$ $|a(n) + b(n) - L - M + 0|$ $=$ $|a(n) + b(n) - L - M|$ $=$ $|a(n) + b(n) - L - M + 0|$ $=$ $|a(n) + b(n) - L + (-M) + 0|$ $=$ $|a(n) + b(n) - L + (-(M \cdot 1)) + 0|$.
   - The rest is long and is not shown.
-  - Suppose that $ε \le |a(n) - L| + |b(n) - M|$.
+  - Suppose, for contradiction, that $ε \le |a(n) - L| + |b(n) - M|$.
   - Adding $2$ times $|a(n) - L| < \frac{ε}{2}$, $2$ times $|b(n) - M| < \frac{ε}{2}$, and $2$ times $ε \le |a(n) - L| + |b(n) - M|$ gives a contradiction.
 
 ### zero_of_small
@@ -538,7 +538,7 @@ Let $x$ and $y$ be real numbers. Then $2 x y \le x^{2} + y^{2}$.
 
 - We have that $0 \le (x - y)^{2}$, as squares are never negative.
 - Therefore, $2 x y \le x^{2} + y^{2}$ by linear arithmetic.
-  - Suppose that $x^{2} + y^{2} < 2 x y$.
+  - Suppose, for contradiction, that $x^{2} + y^{2} < 2 x y$.
   - Adding $0 \le (x - y)^{2}$ and $x^{2} + y^{2} < 2 x y$ gives a contradiction.
 
 ### bernoulli
@@ -566,13 +566,13 @@ Let $x$ be a real number. Suppose that $-1 \le x$. Let $n$ be a natural number. 
 - Inductive step:
   - Suppose that the claim holds for $n$.
   - Because $-1 \le x$, we have that $0 \le 1 + x$ by linear arithmetic.
-    - Suppose that $1 + x < 0$.
+    - Suppose, for contradiction, that $1 + x < 0$.
     - Adding $-1 \le x$ and $1 + x < 0$ gives a contradiction.
   - Because $1 + n x \le (1 + x)^{n}$ and $0 \le 1 + x$, we have that $(1 + n x) (1 + x) \le (1 + x)^{n} (1 + x)$, as an inequality can be multiplied by a number that is not negative.
   - By simplification, it suffices to show that $1 + (n + 1) x \le (1 + x)^{n + 1}$.
   - It suffices to show that $1 + (n + 1) x \le (1 + x)^{n} (1 + x)$.
   - Since $(1 + n x) (1 + x) \le (1 + x)^{n} (1 + x)$, $1 + (n + 1) x \le (1 + x)^{n} (1 + x)$ by nonlinear arithmetic.
-    - Suppose that $(1 + x)^{n} (1 + x) < 1 + (n + 1) x$.
+    - Suppose, for contradiction, that $(1 + x)^{n} (1 + x) < 1 + (n + 1) x$.
     - Adding $(1 + n x) (1 + x) \le (1 + x)^{n} (1 + x)$, $(1 + x)^{n} (1 + x) < 1 + (n + 1) x$, and $0 \le n x^{2}$ gives a contradiction.
 
 ### exists_root
@@ -912,9 +912,10 @@ Let $a$ and $b$ be integers. Suppose that $a + b$ is even. Then $a - b$ is even.
 - Since $a + b$ is even, we can choose $k$ such that $a + b = k + k$.
 - We show that $a - b$ is even.
   - Because $a + b = k + k$, we have that $a - b = k - b + (k - b)$ by linear arithmetic.
-    - Suppose that $a - b < k - b + (k - b)$.
+    - We consider two cases.
+    - In the case where $a - b < k - b + (k - b)$:
     - Adding $a + b = k + k$ and $a - b < k - b + (k - b)$ gives a contradiction.
-    - Suppose that $k - b + (k - b) < a - b$.
+    - In the case where $k - b + (k - b) < a - b$:
     - Adding $a + b = k + k$ and $k - b + (k - b) < a - b$ gives a contradiction.
   - Therefore, $a - b$ is even by the definition of even.
 
@@ -1067,12 +1068,13 @@ Let $n$ be an integer. Then $n^{2} \bmod 4 = 0$ or $n^{2} \bmod 4 = 1$.
   - We have that $(k + k)^{2} = 4 k^{2}$ by algebra.
     - We have $(k + k)^{2}$ $=$ $k^{2} \cdot 4$ $=$ $4 k^{2}$.
   - Therefore, $(k + k)^{2} \bmod 4 = 0$ by arithmetic.
-    - Suppose that $(k + k)^{2} \bmod 4 \neq 0$.
-    - Suppose that $(k + k)^{2} \bmod 4 < 0$.
+    - Suppose, for contradiction, that $(k + k)^{2} \bmod 4 \neq 0$.
+    - We consider two cases.
+    - In the case where $(k + k)^{2} \bmod 4 < 0$:
     - Because $(k + k)^{2} = 4 k^{2}$ and $4 ((k + k)^{2} / 4) \le (k + k)^{2}$, we have that $4 ((k + k)^{2} / 4) \le 4 k^{2}$.
     - Because $(k + k)^{2} = 4 k^{2}$ and $(k + k)^{2} \bmod 4 < 0$, we have that $4 k^{2} + 1 \le 4 ((k + k)^{2} / 4)$.
     - Since $4 ((k + k)^{2} / 4) \le 4 k^{2}$ and $4 k^{2} + 1 \le 4 ((k + k)^{2} / 4)$, we have a contradiction.
-    - Suppose that $0 < (k + k)^{2} \bmod 4$.
+    - In the case where $0 < (k + k)^{2} \bmod 4$:
     - Because $(k + k)^{2} = 4 k^{2}$ and $(k + k)^{2} \le 4 ((k + k)^{2} / 4) + 3$, we have that $4 k^{2} \le 4 ((k + k)^{2} / 4) + 3$.
     - Because $(k + k)^{2} = 4 k^{2}$ and $0 < (k + k)^{2} \bmod 4$, we have that $4 ((k + k)^{2} / 4) + 1 \le 4 k^{2}$.
     - Since $4 k^{2} \le 4 ((k + k)^{2} / 4) + 3$ and $4 ((k + k)^{2} / 4) + 1 \le 4 k^{2}$, we have a contradiction.
@@ -1081,12 +1083,13 @@ Let $n$ be an integer. Then $n^{2} \bmod 4 = 0$ or $n^{2} \bmod 4 = 1$.
   - We have that $(2 k + 1)^{2} = 4 (k^{2} + k) + 1$ by algebra.
     - We have $(2 k + 1)^{2}$ $=$ $1 + k \cdot 4 + k^{2} \cdot 4$ $=$ $4 (k^{2} + k) + 1$.
   - Therefore, $(2 k + 1)^{2} \bmod 4 = 1$ by arithmetic.
-    - Suppose that $(2 k + 1)^{2} \bmod 4 \neq 1$.
-    - Suppose that $(2 k + 1)^{2} \bmod 4 < 1$.
+    - Suppose, for contradiction, that $(2 k + 1)^{2} \bmod 4 \neq 1$.
+    - We consider two cases.
+    - In the case where $(2 k + 1)^{2} \bmod 4 < 1$:
     - Because $(2 k + 1)^{2} = 4 (k^{2} + k) + 1$ and $4 ((2 k + 1)^{2} / 4) \le (2 k + 1)^{2}$, we have that $4 ((2 k + 1)^{2} / 4) \le 4 k^{2} + 4 k + 1$.
     - Because $(2 k + 1)^{2} = 4 (k^{2} + k) + 1$ and $(2 k + 1)^{2} \bmod 4 < 1$, we have that $4 k^{2} + 4 k + 1 \le 4 ((2 k + 1)^{2} / 4)$.
     - Since $4 ((2 k + 1)^{2} / 4) \le 4 k^{2} + 4 k + 1$ and $4 k^{2} + 4 k + 1 \le 4 ((2 k + 1)^{2} / 4)$, we have a contradiction.
-    - Suppose that $1 < (2 k + 1)^{2} \bmod 4$.
+    - In the case where $1 < (2 k + 1)^{2} \bmod 4$:
     - Because $(2 k + 1)^{2} = 4 (k^{2} + k) + 1$ and $(2 k + 1)^{2} \le 4 ((2 k + 1)^{2} / 4) + 3$, we have that $4 k^{2} + 4 k \le 4 ((2 k + 1)^{2} / 4) + 2$.
     - Because $(2 k + 1)^{2} = 4 (k^{2} + k) + 1$ and $1 < (2 k + 1)^{2} \bmod 4$, we have that $4 ((2 k + 1)^{2} / 4) + 1 \le 4 k^{2} + 4 k$.
     - Since $4 k^{2} + 4 k \le 4 ((2 k + 1)^{2} / 4) + 2$ and $4 ((2 k + 1)^{2} / 4) + 1 \le 4 k^{2} + 4 k$, we have a contradiction.
@@ -1142,7 +1145,7 @@ theorem exists_prime_factor' {n : ℕ} (hn : n ≠ 1) : ∃ p, p.Prime ∧ p ∣
   exact ⟨n.minFac, Nat.minFac_prime hn, Nat.minFac_dvd n⟩
 ```
 
-Let $n$ be a natural number. Suppose that $n \neq 1$. Then there exists $p$ such that $p$ is prime and $p \mid n$.
+Let $n$ be a natural number. Suppose that $n \neq 1$. Then there exists a natural number $p$ such that $p$ is prime and $p \mid n$.
 
 *Proof.*
 
@@ -1169,7 +1172,7 @@ theorem infinitely_many_primes (N : ℕ) : ∃ p, N ≤ p ∧ p.Prime := by
   exact hp.one_lt.ne' (Nat.dvd_one.mp h₃)
 ```
 
-Let $N$ be a natural number. Then there exists $p$ such that $N \le p$ and $p$ is prime.
+Let $N$ be a natural number. Then there exists a natural number $p$ such that $N \le p$ and $p$ is prime.
 
 *Proof.*
 
@@ -1178,7 +1181,7 @@ Let $N$ be a natural number. Then there exists $p$ such that $N \le p$ and $p$ i
   - As every natural number other than $1$ has a smallest prime factor, it suffices to show that $N! + 1 \neq 1$.
   - We have that $0 < N!$, as factorials are positive.
   - Therefore, $N! + 1 \neq 1$ by arithmetic.
-    - Suppose that $N! + 1 = 1$.
+    - Suppose, for contradiction, that $N! + 1 = 1$.
     - Since $N! + 1 = 1$ and $0 < N!$, we have a contradiction.
 - Take $p$.
 - It suffices to show that $N \le p$.
@@ -1218,18 +1221,19 @@ theorem sqrt_two_not_rational : ¬ ∃ a b : ℕ, b ≠ 0 ∧ a.Coprime b ∧ a 
   omega
 ```
 
-There are no $a$ and $b$ such that $b \neq 0$, $a$ and $b$ are coprime, and $a^{2} = 2 b^{2}$.
+There are no natural numbers $a$ and $b$ such that $b \neq 0$, $a$ and $b$ are coprime, and $a^{2} = 2 b^{2}$.
 
 *Proof.*
 
-- Suppose, for contradiction, that there exist $a$ and $b$ such that $b \neq 0$, $a$ and $b$ are coprime, and $a^{2} = 2 b^{2}$.
+- Suppose, for contradiction, that there exist natural numbers $a$ and $b$ such that $b \neq 0$, $a$ and $b$ are coprime, and $a^{2} = 2 b^{2}$.
 - Let $a$ and $b$ be such that $b \neq 0$, $a$ and $b$ are coprime, and $a^{2} = 2 b^{2}$.
 - Because $a^{2} = 2 b^{2}$, we have that $2 \mid a$, as a prime that divides a power of a number divides the number and $2$ is prime.
 - Therefore, we can choose $c$ such that $a = 2 c$.
 - Because $(2 c)^{2} = 2 b^{2}$, we have that $b^{2} = 2 c^{2}$ by nonlinear arithmetic.
-  - Suppose that $b^{2} < 2 c^{2}$.
+  - We consider two cases.
+  - In the case where $b^{2} < 2 c^{2}$:
   - Adding $(2 c)^{2} = 2 b^{2}$ and $2$ times $b^{2} < 2 c^{2}$ gives a contradiction.
-  - Suppose that $2 c^{2} < b^{2}$.
+  - In the case where $2 c^{2} < b^{2}$:
   - Adding $(2 c)^{2} = 2 b^{2}$ and $2$ times $2 c^{2} < b^{2}$ gives a contradiction.
 - Therefore, $2 \mid b$, as a prime that divides a power of a number divides the number and $2$ is prime.
 - Therefore, $2 \mid \gcd(2 c, b)$, as a common divisor of two numbers divides their greatest common divisor and every number divides its multiples.
@@ -1257,7 +1261,7 @@ Let $p$ be a natural number. Suppose that $p$ is prime and $2 < p$. Then $p$ is 
   - Because $p$ is even, we have that $2 \mid p$.
   - Because $p$ is prime and $2 \mid p$, we have that $2 = p$, as a prime divides another prime only if they are equal and $2$ is prime.
   - Since $2 < p$, $2 \mid p$, and $2 = p$, $p$ is odd by arithmetic.
-    - Suppose that $p$ is not odd.
+    - Suppose, for contradiction, that $p$ is not odd.
     - Because $2 \mid p$ and $2 = p$, we have that $2 = 2 (p / 2)$.
     - Because $2 \mid p$ and $2 < p$, we have that $3 \le 2 (p / 2)$.
     - Since $2 = 2 (p / 2)$ and $3 \le 2 (p / 2)$, we have a contradiction.
@@ -1365,10 +1369,11 @@ Let $n$ be a natural number. Then $\sum_{i = 0}^{n - 1} 2^{i} + 1 = 2^{n}$.
   - As the last term can be taken out of the sum, it suffices to show that $\sum_{x = 0}^{n - 1} 2^{x} + 2^{n} + 1 = 2^{n} \cdot 2$.
     - We have that $\sum_{i = 0}^{n} 2^{i} + 1 = 2^{n + 1}$ if and only if $\sum_{x = 0}^{n - 1} 2^{x} + 2^{n} + 1 = 2^{n + 1}$ (as the last term can be taken out of the sum), if and only if $\sum_{x = 0}^{n - 1} 2^{x} + 2^{n} + 1 = 2^{n} \cdot 2$.
   - Since $\sum_{i = 0}^{n - 1} 2^{i} + 1 = 2^{n}$, $\sum_{x = 0}^{n - 1} 2^{x} + 2^{n} + 1 = 2^{n} \cdot 2$ by arithmetic.
-    - Suppose that $\sum_{x = 0}^{n - 1} 2^{x} + 2^{n} + 1 \neq 2^{n} \cdot 2$.
-    - Suppose that $\sum_{x = 0}^{n - 1} 2^{x} + 2^{n} + 1 < 2^{n} \cdot 2$.
+    - Suppose, for contradiction, that $\sum_{x = 0}^{n - 1} 2^{x} + 2^{n} + 1 \neq 2^{n} \cdot 2$.
+    - We consider two cases.
+    - In the case where $\sum_{x = 0}^{n - 1} 2^{x} + 2^{n} + 1 < 2^{n} \cdot 2$:
     - Since $\sum_{i = 0}^{n - 1} 2^{i} + 1 = 2^{n}$ and $\sum_{x = 0}^{n - 1} 2^{x} + 2^{n} + 1 < 2^{n} \cdot 2$, we have a contradiction.
-    - Suppose that $\sum_{x = 0}^{n - 1} 2^{x} + 2^{n} + 1 > 2^{n} \cdot 2$.
+    - In the case where $\sum_{x = 0}^{n - 1} 2^{x} + 2^{n} + 1 > 2^{n} \cdot 2$:
     - Since $\sum_{i = 0}^{n - 1} 2^{i} + 1 = 2^{n}$ and $\sum_{x = 0}^{n - 1} 2^{x} + 2^{n} + 1 > 2^{n} \cdot 2$, we have a contradiction.
 
 ### factorial_gt
@@ -1394,7 +1399,7 @@ Let $n$ be a natural number. Suppose that $4 \le n$. Then $2^{n} < n!$.
   - As $(n + 1)! = (n + 1) \, n!$, since $4 \le n'$, it suffices to show that $2^{n'} \cdot 2 < (n' + 1) n'!$.
     - We have that $2^{n' + 1} < (n' + 1)!$ if and only if $2^{n' + 1} < (n' + 1) n'!$ (as $(n + 1)! = (n + 1) \, n!$), if and only if $2^{n'} \cdot 2 < (n' + 1) n'!$.
   - Since $4 \le n'$ and $2^{n'} < n'!$, $2^{n'} \cdot 2 < (n' + 1) n'!$ by nonlinear arithmetic.
-    - Suppose that $(n' + 1) n'! \le 2^{n'} \cdot 2$.
+    - Suppose, for contradiction, that $(n' + 1) n'! \le 2^{n'} \cdot 2$.
     - Adding $8$ times $2^{n'} < n'!$, $4$ times $(n' + 1) n'! \le 2^{n'} \cdot 2$, $3$ times $0 \le (0 - n') (0 - n'!)$, and $0 \le (0 - n'!) (4 - n')$ gives a contradiction.
 
 ### three_dvd_cube_sub
@@ -1422,9 +1427,10 @@ Let $n$ be a natural number. Then $3 \mid n^{3} + 2 n$.
   - Since $3 \mid n^{3} + 2 n$, we can choose $k$ such that $n^{3} + 2 n = 3 k$.
   - By the definition of divisibility, it suffices to show that $(n + 1)^{3} + 2 (n + 1) = 3 (k + n^{2} + n + 1)$.
   - Since $n^{3} + 2 n = 3 k$, $(n + 1)^{3} + 2 (n + 1) = 3 (k + n^{2} + n + 1)$ by linear arithmetic.
-    - Suppose that $(n + 1)^{3} + 2 (n + 1) < 3 (k + n^{2} + n + 1)$.
+    - We consider two cases.
+    - In the case where $(n + 1)^{3} + 2 (n + 1) < 3 (k + n^{2} + n + 1)$:
     - Adding $n^{3} + 2 n = 3 k$ and $(n + 1)^{3} + 2 (n + 1) < 3 (k + n^{2} + n + 1)$ gives a contradiction.
-    - Suppose that $3 (k + n^{2} + n + 1) < (n + 1)^{3} + 2 (n + 1)$.
+    - In the case where $3 (k + n^{2} + n + 1) < (n + 1)^{3} + 2 (n + 1)$:
     - Adding $n^{3} + 2 n = 3 k$ and $3 (k + n^{2} + n + 1) < (n + 1)^{3} + 2 (n + 1)$ gives a contradiction.
 
 ### sum_telescopes
@@ -1492,7 +1498,7 @@ theorem between_two {x y : ℝ} (h : x < y) : ∃ z, x < z ∧ z < y := by
   · linarith
 ```
 
-Let $x$ and $y$ be real numbers. Suppose that $x < y$. Then there exists $z$ such that $x < z$ and $z < y$.
+Let $x$ and $y$ be real numbers. Suppose that $x < y$. Then there exists a real number $z$ such that $x < z$ and $z < y$.
 
 *Proof.*
 
@@ -1500,11 +1506,11 @@ Let $x$ and $y$ be real numbers. Suppose that $x < y$. Then there exists $z$ suc
 - We show both parts.
 - First, we show that $x < \frac{x + y}{2}$.
   - Since $x < y$, $x < \frac{x + y}{2}$ by linear arithmetic.
-    - Suppose that $\frac{x + y}{2} \le x$.
+    - Suppose, for contradiction, that $\frac{x + y}{2} \le x$.
     - Adding $x < y$ and $2$ times $\frac{x + y}{2} \le x$ gives a contradiction.
 - Next, we show that $\frac{x + y}{2} < y$.
   - Since $x < y$, $\frac{x + y}{2} < y$ by linear arithmetic.
-    - Suppose that $y \le \frac{x + y}{2}$.
+    - Suppose, for contradiction, that $y \le \frac{x + y}{2}$.
     - Adding $x < y$ and $2$ times $y \le \frac{x + y}{2}$ gives a contradiction.
 
 ### no_smallest_positive
@@ -1555,9 +1561,10 @@ Let $a$ and $b$ be real numbers. Suppose that $a \neq 0$. Then there is exactly 
   - Let $y$ be a real number and suppose that $a y + b = 0$.
   - By clearing denominators, since $a \neq 0$, it suffices to show that $y a = -b$.
   - Since $a y + b = 0$, $y a = -b$ by linear arithmetic.
-    - Suppose that $y a < -b$.
+    - We consider two cases.
+    - In the case where $y a < -b$:
     - Adding $a y + b = 0$ and $y a < -b$ gives a contradiction.
-    - Suppose that $-b < y a$.
+    - In the case where $-b < y a$:
     - Adding $a y + b = 0$ and $-b < y a$ gives a contradiction.
 
 ### square_eq_zero'
@@ -1860,7 +1867,7 @@ theorem inter_iUnion' (A : Set α) (B : ℕ → Set α) : A ∩ ⋃ n, B n = ⋃
     exact ⟨hA, mem_iUnion.mpr ⟨n, hn⟩⟩
 ```
 
-Let $A$ be a set. Let $B$ be a function from $\mathbb{N}$ to $\mathcal{P}(α)$. Then $A \cap (\bigcup_{n} B(n)) = \bigcup_{n} A \cap B(n)$.
+Let $A$ be a set. Let $B$ be a function from $\mathbb{N}$ to sets of elements of $α$. Then $A \cap (\bigcup_{n} B(n)) = \bigcup_{n} A \cap B(n)$.
 
 *Proof.*
 
@@ -1977,9 +1984,10 @@ Let $a$ and $b$ be real numbers. Suppose that $a \neq 0$. Then the function $x \
   - By the definition of injective, it suffices to show that for every $x$ and $y$, if $a x + b = a y + b$ then $x = y$.
 - We show that $a x = a y$.
   - Since $a x + b = a y + b$, $a x = a y$ by linear arithmetic.
-    - Suppose that $a x < a y$.
+    - We consider two cases.
+    - In the case where $a x < a y$:
     - Adding $a x + b = a y + b$ and $a x < a y$ gives a contradiction.
-    - Suppose that $a y < a x$.
+    - In the case where $a y < a x$:
     - Adding $a x + b = a y + b$ and $a y < a x$ gives a contradiction.
 - Since $a \neq 0$ and $a x = a y$, $x = y$, as a factor other than $0$ can be cancelled.
 
@@ -1998,7 +2006,7 @@ Let $a$ and $b$ be real numbers. Suppose that $a \neq 0$. Then the function $x \
 *Proof.*
 
 - Let $y$ be a real number.
-  - By the definition of surjective, it suffices to show that for every $y$, there exists $z$ such that $a z + b = y$.
+  - By the definition of surjective, it suffices to show that for every $y$, there exists a real number $z$ such that $a z + b = y$.
 - Take $\frac{y - b}{a}$.
 - By clearing denominators, since $a \neq 0$, it suffices to show that $y - b + b = y$.
 - By algebra, $y - b + b = y$.
@@ -2428,7 +2436,7 @@ Let $A$ and $B$ be finite sets of elements of $α$. Then $|A \cup B| \le |A| + |
 
 - We have that $|A \cup B| + |A \cap B| = |A| + |B|$, as $|A| + |B|$ counts the elements of $A \cap B$ twice.
 - Therefore, $|A \cup B| \le |A| + |B|$ by arithmetic.
-  - Suppose that $|A \cup B| > |A| + |B|$.
+  - Suppose, for contradiction, that $|A \cup B| > |A| + |B|$.
   - Because $|A \cup B| + |A \cap B| = |A| + |B|$ and $|A \cup B| > |A| + |B|$, we have that $|A \cap B| + 1 \le 0$.
   - This contradicts the fact that $|A \cap B| + 1 \le 0$.
 
@@ -2563,7 +2571,7 @@ Let $ε$ be a real number. Suppose that $0 < ε$. Then there exists a natural nu
 - Since $0 < n$, it suffices to show that $1 < ε n$.
 - Because $\frac{1}{ε} < n$ and $0 < ε$, we have that $1 < n ε$.
 - Therefore, $1 < ε n$ by linear arithmetic.
-  - Suppose that $ε n \le 1$.
+  - Suppose, for contradiction, that $ε n \le 1$.
   - Adding $1 < n ε$ and $ε n \le 1$ gives a contradiction.
 
 ## Sequences
@@ -2603,7 +2611,7 @@ theorem limit_scaled {a : ℕ → ℝ} {L c : ℝ} (hc : c ≠ 0) (h : ∀ ε > 
     _ = ε := by field_simp
 ```
 
-Let $a$ be a function from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ and $c$ be real numbers. Suppose that $c \neq 0$. Suppose that for every $ε > 0$, there exists $N$ such that for every $n \ge N$, $|a(n) - L| < ε$. Then for every $ε > 0$, there exists $N$ such that for every $n \ge N$, $|c a(n) - c L| < ε$.
+Let $a$ be a function from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ and $c$ be real numbers. Suppose that $c \neq 0$. Suppose that for every $ε > 0$, there exists a natural number $N$ such that for every $n \ge N$, $|a(n) - L| < ε$. Then for every $ε > 0$, there exists a natural number $N$ such that for every $n \ge N$, $|c a(n) - c L| < ε$.
 
 *Proof.*
 
@@ -2633,7 +2641,7 @@ theorem convergent_bounded {a : ℕ → ℝ} {L : ℝ} (h : ∀ ε > 0, ∃ N, �
     _ < |L| + 1 := by linarith
 ```
 
-Let $a$ be a function from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ be a real number. Suppose that for every $ε > 0$, there exists $N$ such that for every $n \ge N$, $|a(n) - L| < ε$. Then there exists $N$ such that for every $n \ge N$, $|a(n)| < |L| + 1$.
+Let $a$ be a function from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ be a real number. Suppose that for every $ε > 0$, there exists a natural number $N$ such that for every $n \ge N$, $|a(n) - L| < ε$. Then there exists a natural number $N$ such that for every $n \ge N$, $|a(n)| < |L| + 1$.
 
 *Proof.*
 
@@ -2642,7 +2650,7 @@ Let $a$ be a function from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ be a real numbe
 - Let $n \ge N$ be a natural number.
 - Then $|a(n) - L| < 1$ by the choice of $N$.
 - We have $|a(n)|$ $=$ $|a(n) - L + L|$ $\le$ $|a(n) - L| + |L|$ (by the triangle inequality) $<$ $|L| + 1$ (by linear arithmetic, since $|a(n) - L| < 1$).
-  - Suppose that $|L| + 1 \le |a(n) - L| + |L|$.
+  - Suppose, for contradiction, that $|L| + 1 \le |a(n) - L| + |L|$.
   - Adding $|a(n) - L| < 1$ and $|L| + 1 \le |a(n) - L| + |L|$ gives a contradiction.
 
 ### squeeze
@@ -2664,7 +2672,7 @@ theorem squeeze {a b c : ℕ → ℝ} {L : ℝ} (hab : ∀ n, a n ≤ b n) (hbc 
   · linarith [hbc n]
 ```
 
-Let $a$, $b$, and $c$ be functions from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ be a real number. Suppose that for every $n$, $a(n) \le b(n)$. Suppose that for every $n$, $b(n) \le c(n)$. Suppose that for every $ε > 0$, there exists $N$ such that for every $n \ge N$, $|a(n) - L| < ε$. Suppose that for every $ε > 0$, there exists $N$ such that for every $n \ge N$, $|c(n) - L| < ε$. Then for every $ε > 0$, there exists $N$ such that for every $n \ge N$, $|b(n) - L| < ε$.
+Let $a$, $b$, and $c$ be functions from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ be a real number. Suppose that for every $n$, $a(n) \le b(n)$. Suppose that for every $n$, $b(n) \le c(n)$. Suppose that for every $ε > 0$, there exists a natural number $N$ such that for every $n \ge N$, $|a(n) - L| < ε$. Suppose that for every $ε > 0$, there exists a natural number $N$ such that for every $n \ge N$, $|c(n) - L| < ε$. Then for every $ε > 0$, there exists a natural number $N$ such that for every $n \ge N$, $|b(n) - L| < ε$.
 
 *Proof.*
 
@@ -2679,11 +2687,11 @@ Let $a$, $b$, and $c$ be functions from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ be
 - We show both parts.
 - First, we show that $-ε < b(n) - L$.
   - Since $-ε < a(n) - L$ and $a(n) - L < ε$, and for every $y$, $a(y) \le b(y)$, $-ε < b(n) - L$ by linear arithmetic.
-    - Suppose that $b(n) - L \le -ε$.
+    - Suppose, for contradiction, that $b(n) - L \le -ε$.
     - Adding $-ε < a(n) - L$, $b(n) - L \le -ε$, and $a(n) \le b(n)$ gives a contradiction.
 - Next, we show that $b(n) - L < ε$.
   - Since $-ε < c(n) - L$ and $c(n) - L < ε$, and for every $y$, $b(y) \le c(y)$, $b(n) - L < ε$ by linear arithmetic.
-    - Suppose that $ε \le b(n) - L$.
+    - Suppose, for contradiction, that $ε \le b(n) - L$.
     - Adding $c(n) - L < ε$, $ε \le b(n) - L$, and $b(n) \le c(n)$ gives a contradiction.
 
 ### limit_nonneg
@@ -2699,7 +2707,7 @@ theorem limit_nonneg {a : ℕ → ℝ} {L : ℝ} (ha : ∀ n, 0 ≤ a n) (h : �
   linarith [ha N]
 ```
 
-Let $a$ be a function from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ be a real number. Suppose that for every $n$, $0 \le a(n)$. Suppose that for every $ε > 0$, there exists $N$ such that for every $n \ge N$, $|a(n) - L| < ε$. Then $0 \le L$.
+Let $a$ be a function from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ be a real number. Suppose that for every $n$, $0 \le a(n)$. Suppose that for every $ε > 0$, there exists a natural number $N$ such that for every $n \ge N$, $|a(n) - L| < ε$. Then $0 \le L$.
 
 *Proof.*
 
@@ -2726,7 +2734,7 @@ theorem cauchy_of_convergent {a : ℕ → ℝ} {L : ℝ} (h : ∀ ε > 0, ∃ N,
     _ < ε := by linarith
 ```
 
-Let $a$ be a function from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ be a real number. Suppose that for every $ε > 0$, there exists $N$ such that for every $n \ge N$, $|a(n) - L| < ε$. Then for every $ε > 0$, there exists $N$ such that for every $m \ge N$ and every $n \ge N$, $|a(m) - a(n)| < ε$.
+Let $a$ be a function from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ be a real number. Suppose that for every $ε > 0$, there exists a natural number $N$ such that for every $n \ge N$, $|a(n) - L| < ε$. Then for every $ε > 0$, there exists a natural number $N$ such that for every $m \ge N$, for every $n \ge N$, $|a(m) - a(n)| < ε$.
 
 *Proof.*
 
@@ -2738,7 +2746,7 @@ Let $a$ be a function from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ be a real numbe
 - Because $n \ge N$, we have that $|a(n) - L| < \frac{ε}{2}$ by the choice of $N$.
 - We have $|a(m) - a(n)|$ $=$ $|a(m) - L - (a(n) - L)|$ (by algebra) $\le$ $|a(m) - L| + |a(n) - L|$ (as $|a - b| \le |a| + |b|$) $<$ $ε$ (by linear arithmetic, since $|a(m) - L| < \frac{ε}{2}$ and $|a(n) - L| < \frac{ε}{2}$).
   - We have $|a(m) - a(n)|$ $=$ $|a(m) - a(n) + 0|$ $=$ $|a(m) + (-a(n)) + 0|$ $=$ $|a(m) + (-(a(n) \cdot 1)) + 0|$ $=$ $|a(m) + a(n) (-1) + 0|$ $=$ $|a(m) - L - (a(n) - L)|$.
-  - Suppose that $ε \le |a(m) - L| + |a(n) - L|$.
+  - Suppose, for contradiction, that $ε \le |a(m) - L| + |a(n) - L|$.
   - Adding $2$ times $|a(m) - L| < \frac{ε}{2}$, $2$ times $|a(n) - L| < \frac{ε}{2}$, and $2$ times $ε \le |a(m) - L| + |a(n) - L|$ gives a contradiction.
 
 ### limit_of_sum
@@ -2764,7 +2772,7 @@ theorem monotone_converges {a : ℕ → ℝ} (ha : Monotone a) (hb : BddAbove (r
   exact tendsto_atTop_ciSup ha hb
 ```
 
-Let $a$ be a function from $\mathbb{N}$ to $\mathbb{R}$. Suppose that $a$ is monotone and bounded above. Then there exists $L$ such that $a$ converges to $L$.
+Let $a$ be a function from $\mathbb{N}$ to $\mathbb{R}$. Suppose that $a$ is monotone and bounded above. Then there exists a real number $L$ such that $a$ converges to $L$.
 
 *Proof.*
 
@@ -2787,7 +2795,7 @@ theorem linear_continuous (a b x₀ : ℝ) : ∀ ε > 0, ∃ δ > 0, ∀ x, |x -
     _ = ε := by field_simp
 ```
 
-Let $a$, $b$, and $x₀$ be real numbers. Then for every $ε > 0$, there exists $δ > 0$ such that for every $x$, if $|x - x_{0}| < δ$ then $|a x + b - (a x_{0} + b)| < ε$.
+Let $a$, $b$, and $x_{0}$ be real numbers. Then for every $ε > 0$, there exists a real number $δ > 0$ such that for every $x$, if $|x - x_{0}| < δ$ then $|a x + b - (a x_{0} + b)| < ε$.
 
 *Proof.*
 
@@ -2803,7 +2811,7 @@ Let $a$, $b$, and $x₀$ be real numbers. Then for every $ε > 0$, there exists 
 - We have $|a| |x - x_{0}|$ $\le$ $|a| \frac{ε}{|a| + 1}$ (by monotonicity, since $|x - x_{0}| < \frac{ε}{|a| + 1}$) $<$ $(|a| + 1) \frac{ε}{|a| + 1}$ (as an inequality can be multiplied by a positive number, a quotient of positive numbers is positive, and an absolute value is never negative, since $ε > 0$) $=$ $ε$ (by clearing denominators, since $ε > 0$).
   - We show that $|a| \frac{ε}{|a| + 1} < (|a| + 1) \frac{ε}{|a| + 1}$.
     - We have that $|a| < |a| + 1$ by linear arithmetic.
-      - Suppose that $|a| + 1 \le |a|$.
+      - Suppose, for contradiction, that $|a| + 1 \le |a|$.
       - This contradicts $|a| + 1 \le |a|$.
     - We show that $0 < \frac{ε}{|a| + 1}$.
       - We show that $0 < |a| + 1$.
@@ -2851,19 +2859,20 @@ Let $f$ be a function from $\mathbb{R}$ to $\mathbb{R}$. Suppose that $f$ is con
   - We show both parts.
   - First, we show that $f(1) - 1 \le 0$.
     - Since $f(1) \le 1$, $f(1) - 1 \le 0$ by linear arithmetic.
-      - Suppose that $0 < f(1) - 1$.
+      - Suppose, for contradiction, that $0 < f(1) - 1$.
       - Adding $f(1) \le 1$ and $0 < f(1) - 1$ gives a contradiction.
   - Next, we show that $0 \le f(0) - 0$.
     - Since $0 \le f(0)$, $0 \le f(0) - 0$ by linear arithmetic.
-      - Suppose that $f(0) - 0 < 0$.
+      - Suppose, for contradiction, that $f(0) - 0 < 0$.
       - Adding $0 \le f(0)$ and $f(0) - 0 < 0$ gives a contradiction.
 - By the intermediate value theorem, since the function $x \mapsto f(x) - x$ is continuous on $[0, 1]$ and $0 \in [f(1) - 1, f(0) - 0]$, we can choose $x \in [0, 1]$ such that $f(x) - x = 0$.
 - Take $x$.
 - It suffices to show that $f(x) = x$.
 - Since $f(x) - x = 0$, $f(x) = x$ by linear arithmetic.
-  - Suppose that $f(x) < x$.
+  - We consider two cases.
+  - In the case where $f(x) < x$:
   - Adding $f(x) - x = 0$ and $f(x) < x$ gives a contradiction.
-  - Suppose that $x < f(x)$.
+  - In the case where $x < f(x)$:
   - Adding $f(x) - x = 0$ and $x < f(x)$ gives a contradiction.
 
 ### lipschitz_uniform
@@ -2879,7 +2888,7 @@ theorem lipschitz_uniform {f : ℝ → ℝ} {C : ℝ} (hC : 0 < C) (h : ∀ x y,
     _ = ε := by field_simp
 ```
 
-Let $f$ be a function from $\mathbb{R}$ to $\mathbb{R}$. Let $C$ be a real number. Suppose that $0 < C$. Suppose that for every $x$ and $y$, $|f(x) - f(y)| \le C |x - y|$. Then for every $ε > 0$, there exists $δ > 0$ such that for every $x$ and $y$, if $|x - y| < δ$ then $|f(x) - f(y)| < ε$.
+Let $f$ be a function from $\mathbb{R}$ to $\mathbb{R}$. Let $C$ be a real number. Suppose that $0 < C$. Suppose that for every $x$ and $y$, $|f(x) - f(y)| \le C |x - y|$. Then for every $ε > 0$, there exists a real number $δ > 0$ such that for every $x$ and $y$, if $|x - y| < δ$ then $|f(x) - f(y)| < ε$.
 
 *Proof.*
 
@@ -2904,7 +2913,7 @@ theorem positive_near {f : ℝ → ℝ} {a : ℝ} (hf : ∀ ε > 0, ∃ δ > 0, 
   linarith
 ```
 
-Let $f$ be a function from $\mathbb{R}$ to $\mathbb{R}$. Let $a$ be a real number. Suppose that for every $ε > 0$, there exists $δ > 0$ such that for every $x$, if $|x - a| < δ$ then $|f(x) - f(a)| < ε$. Suppose that $0 < f(a)$. Then there exists $δ > 0$ such that for every $x$, if $|x - a| < δ$ then $0 < f(x)$.
+Let $f$ be a function from $\mathbb{R}$ to $\mathbb{R}$. Let $a$ be a real number. Suppose that for every $ε > 0$, there exists a real number $δ > 0$ such that for every $x$, if $|x - a| < δ$ then $|f(x) - f(a)| < ε$. Suppose that $0 < f(a)$. Then there exists a real number $δ > 0$ such that for every $x$, if $|x - a| < δ$ then $0 < f(x)$.
 
 *Proof.*
 
@@ -2916,7 +2925,7 @@ Let $f$ be a function from $\mathbb{R}$ to $\mathbb{R}$. Let $a$ be a real numbe
 - Therefore, $-f(a) < f(x) - f(a)$ and $f(x) - f(a) < f(a)$, as $|x| < a$ means that $-a < x < a$.
   - We have that $|f(x) - f(a)| < f(a)$ if and only if $-f(a) < f(x) - f(a)$ and $f(x) - f(a) < f(a)$ (as $|x| < a$ means that $-a < x < a$).
 - Therefore, $0 < f(x)$ by linear arithmetic.
-  - Suppose that $f(x) \le 0$.
+  - Suppose, for contradiction, that $f(x) \le 0$.
   - Adding $-f(a) < f(x) - f(a)$ and $f(x) \le 0$ gives a contradiction.
 
 ## Derivatives
@@ -2965,7 +2974,7 @@ theorem same_derivative {f g : ℝ → ℝ} (hf : Differentiable ℝ f) (hg : Di
   linarith
 ```
 
-Let $f$ and $g$ be functions from $\mathbb{R}$ to $\mathbb{R}$. Suppose that $f$ and $g$ are differentiable. Suppose that for every $x$, $f'(x) = g'(x)$. Then there exists $c$ such that for every $x$, $f(x) = g(x) + c$.
+Let $f$ and $g$ be functions from $\mathbb{R}$ to $\mathbb{R}$. Suppose that $f$ and $g$ are differentiable. Suppose that for every $x$, $f'(x) = g'(x)$. Then there exists a real number $c$ such that for every $x$, $f(x) = g(x) + c$.
 
 *Proof.*
 
@@ -2977,9 +2986,10 @@ Let $f$ and $g$ be functions from $\mathbb{R}$ to $\mathbb{R}$. Suppose that $f$
 - Because $f$ and $g$ are differentiable, and for every $y$, $(f - g)'(y) = 0$, we have that $(f - g)(x) = (f - g)(0)$, as a function whose derivative is $0$ everywhere is constant and a difference of differentiable functions is differentiable.
 - Therefore, $f(x) - g(x) = f(0) - g(0)$.
 - Therefore, $f(x) = g(x) + (f(0) - g(0))$ by linear arithmetic.
-  - Suppose that $f(x) < g(x) + (f(0) - g(0))$.
+  - We consider two cases.
+  - In the case where $f(x) < g(x) + (f(0) - g(0))$:
   - Adding $f(x) - g(x) = f(0) - g(0)$ and $f(x) < g(x) + (f(0) - g(0))$ gives a contradiction.
-  - Suppose that $g(x) + (f(0) - g(0)) < f(x)$.
+  - In the case where $g(x) + (f(0) - g(0)) < f(x)$:
   - Adding $f(x) - g(x) = f(0) - g(0)$ and $g(x) + (f(0) - g(0)) < f(x)$ gives a contradiction.
 
 ## Inequalities
@@ -3002,7 +3012,7 @@ Let $x$ and $y$ be real numbers. Suppose that $0 \le x$ and $0 \le y$. Then $\sq
 - Because $0 \le x$, we have that $\sqrt{x}^{2} = x$.
 - Because $0 \le y$, we have that $\sqrt{y}^{2} = y$.
 - Since $\sqrt{x}^{2} = x$ and $\sqrt{y}^{2} = y$, $\sqrt{x} \sqrt{y} \le \frac{x + y}{2}$ by nonlinear arithmetic.
-  - Suppose that $\frac{x + y}{2} < \sqrt{x} \sqrt{y}$.
+  - Suppose, for contradiction, that $\frac{x + y}{2} < \sqrt{x} \sqrt{y}$.
   - Adding $0 \le (\sqrt{x} - \sqrt{y})^{2}$, $\sqrt{x}^{2} = x$, $\sqrt{y}^{2} = y$, and $2$ times $\frac{x + y}{2} < \sqrt{x} \sqrt{y}$ gives a contradiction.
 
 ### reverse_triangle
@@ -3022,7 +3032,7 @@ Let $x$ and $y$ be real numbers. Then $|x| - |y| \le |x - y|$.
 - We have that $|x| \le |x - y| + |y|$.
   - We have $|x|$ $=$ $|x - y + y|$ $\le$ $|x - y| + |y|$ (by the triangle inequality).
 - Therefore, $|x| - |y| \le |x - y|$ by linear arithmetic.
-  - Suppose that $|x - y| < |x| - |y|$.
+  - Suppose, for contradiction, that $|x - y| < |x| - |y|$.
   - Adding $|x| \le |x - y| + |y|$ and $|x - y| < |x| - |y|$ gives a contradiction.
 
 ### cauchy_schwarz_two
@@ -3039,7 +3049,7 @@ Let $a$, $b$, $c$, and $d$ be real numbers. Then $(a c + b d)^{2} \le (a^{2} + b
 
 - We have that $0 \le (a d - b c)^{2}$, as squares are never negative.
 - Therefore, $(a c + b d)^{2} \le (a^{2} + b^{2}) (c^{2} + d^{2})$ by linear arithmetic.
-  - Suppose that $(a^{2} + b^{2}) (c^{2} + d^{2}) < (a c + b d)^{2}$.
+  - Suppose, for contradiction, that $(a^{2} + b^{2}) (c^{2} + d^{2}) < (a c + b d)^{2}$.
   - Adding $0 \le (a d - b c)^{2}$ and $(a^{2} + b^{2}) (c^{2} + d^{2}) < (a c + b d)^{2}$ gives a contradiction.
 
 ### square_mono
@@ -3081,7 +3091,7 @@ Let $x$ and $y$ be real numbers. Suppose that for every $ε > 0$, $x \le y + ε$
 - Suppose, for contradiction, that $x > y$.
 - Then $y < x$.
 - Therefore, $x \le y + \frac{x - y}{2}$ by linear arithmetic.
-  - Suppose that $\frac{x - y}{2} \le 0$.
+  - Suppose, for contradiction, that $\frac{x - y}{2} \le 0$.
   - Adding $y < x$ and $2$ times $\frac{x - y}{2} \le 0$ gives a contradiction.
 - This contradicts the fact that $y < x$ by linear arithmetic.
   - Adding $y < x$ and $2$ times $x \le y + \frac{x - y}{2}$ gives a contradiction.
@@ -3290,7 +3300,7 @@ theorem subgroup_by_one_test {S : Set G} (hne : S.Nonempty) (h : ∀ x ∈ S, �
   rwa [one_mul] at this
 ```
 
-Let $G$ be a group. Let $S$ be a set of elements of $G$. Suppose that $S$ is nonempty. Suppose that for every $x \in S$ and every $y \in S$, $x y^{-1} \in S$. Then $1 \in S$ and for every $x \in S$, $x^{-1} \in S$.
+Let $G$ be a group. Let $S$ be a set of elements of $G$. Suppose that $S$ is nonempty. Suppose that for every $x \in S$, for every $y \in S$, $x y^{-1} \in S$. Then $1 \in S$ and for every $x \in S$, $x^{-1} \in S$.
 
 *Proof.*
 
@@ -3840,7 +3850,7 @@ theorem ball_open {x y : X} {r : ℝ} (hy : dist y x < r) : ∃ s > 0, Metric.ba
     _ < r := by linarith
 ```
 
-Let $X$ be a metric space. Let $x$ and $y$ be elements of $X$. Let $r$ be a real number. Suppose that $d(y, x) < r$. Then there exists $s > 0$ such that $B(y, s) \subseteq B(x, r)$.
+Let $X$ be a metric space. Let $x$ and $y$ be elements of $X$. Let $r$ be a real number. Suppose that $d(y, x) < r$. Then there exists a real number $s > 0$ such that $B(y, s) \subseteq B(x, r)$.
 
 *Proof.*
 
@@ -3851,7 +3861,7 @@ Let $X$ be a metric space. Let $x$ and $y$ be elements of $X$. Let $r$ be a real
 - Then $d(z, y) < r - d(y, x)$.
 - It suffices to show that $d(z, x) < r$.
 - We have $d(z, x)$ $\le$ $d(z, y) + d(y, x)$ (by the triangle inequality) $<$ $r$ (by linear arithmetic, since $d(z, y) < r - d(y, x)$).
-  - Suppose that $r \le d(z, y) + d(y, x)$.
+  - Suppose, for contradiction, that $r \le d(z, y) + d(y, x)$.
   - Adding $d(z, y) < r - d(y, x)$ and $r \le d(z, y) + d(y, x)$ gives a contradiction.
 
 ### disjoint_balls
@@ -3868,7 +3878,7 @@ theorem disjoint_balls {x y : X} (h : x ≠ y) : ∃ r > 0, Metric.ball x r ∩ 
   linarith
 ```
 
-Let $X$ be a metric space. Let $x$ and $y$ be elements of $X$. Suppose that $x \neq y$. Then there exists $r > 0$ such that $B(x, r) \cap B(y, r) = \emptyset$.
+Let $X$ be a metric space. Let $x$ and $y$ be elements of $X$. Suppose that $x \neq y$. Then there exists a real number $r > 0$ such that $B(x, r) \cap B(y, r) = \emptyset$.
 
 *Proof.*
 
@@ -3902,7 +3912,7 @@ theorem limit_unique_metric {a : ℕ → X} {x y : X} (hx : ∀ ε > 0, ∃ N, �
   linarith
 ```
 
-Let $X$ be a metric space. Let $a$ be a function from $\mathbb{N}$ to $X$. Let $x$ and $y$ be elements of $X$. Suppose that for every $ε > 0$, there exists $N$ such that for every $n \ge N$, $d(a(n), x) < ε$. Suppose that for every $ε > 0$, there exists $N$ such that for every $n \ge N$, $d(a(n), y) < ε$. Then $x = y$.
+Let $X$ be a metric space. Let $a$ be a function from $\mathbb{N}$ to $X$. Let $x$ and $y$ be elements of $X$. Suppose that for every $ε > 0$, there exists a natural number $N$ such that for every $n \ge N$, $d(a(n), x) < ε$. Suppose that for every $ε > 0$, there exists a natural number $N$ such that for every $n \ge N$, $d(a(n), y) < ε$. Then $x = y$.
 
 *Proof.*
 
@@ -3910,7 +3920,7 @@ Let $X$ be a metric space. Let $a$ be a function from $\mathbb{N}$ to $X$. Let $
 - We show that $0 < \frac{d(x, y)}{2}$.
   - Because $x \neq y$, we have that $0 < d(x, y)$, as different points have a positive distance.
   - Therefore, $0 < \frac{d(x, y)}{2}$ by linear arithmetic.
-    - Suppose that $\frac{d(x, y)}{2} \le 0$.
+    - Suppose, for contradiction, that $\frac{d(x, y)}{2} \le 0$.
     - Adding $0 < d(x, y)$ and $2$ times $\frac{d(x, y)}{2} \le 0$ gives a contradiction.
 - By assumption, since $0 < \frac{d(x, y)}{2}$, we can choose $N_{1}$ such that for every $n \ge N_{1}$, $d(a(n), x) < \frac{d(x, y)}{2}$.
 - By assumption, since $0 < \frac{d(x, y)}{2}$, we can choose $N_{2}$ such that for every $n \ge N_{2}$, $d(a(n), y) < \frac{d(x, y)}{2}$.
@@ -3996,7 +4006,7 @@ Let $A$ and $B$ be sets of real numbers. Let $s$ and $t$ be real numbers. Suppos
   - Let $a \in A$.
   - Because $s$ is the least upper bound of $A$ and $a \in A$, we have that $a \le s$ by the definition of least upper bound.
   - Since $s < b$ and $a \le s$, $a \le b$ by linear arithmetic.
-    - Suppose that $b < a$.
+    - Suppose, for contradiction, that $b < a$.
     - Adding $s < b$, $a \le s$, and $b < a$ gives a contradiction.
 - Because $t$ is the least upper bound of $B$ and $s$ is an upper bound of $B$, we have that $t \le s$ by the definition of least upper bound.
 - This contradicts the fact that $s < t$ by linear arithmetic.
@@ -4073,7 +4083,7 @@ Let $x$ be a function from $\mathbb{N}$ to $\mathbb{R}$. Suppose that $x(0) = 0$
   - Next, we show that $\sqrt{2 + x(n)} \le 2$.
     - As squaring keeps the order of numbers that are not negative, it suffices to show that $2 + x(n) \le 2^{2}$.
     - Since $x(n) \le 2$, $2 + x(n) \le 2^{2}$ by linear arithmetic.
-      - Suppose that $2^{2} < 2 + x(n)$.
+      - Suppose, for contradiction, that $2^{2} < 2 + x(n)$.
       - Adding $x(n) \le 2$ and $2^{2} < 2 + x(n)$ gives a contradiction.
 
 ### root_sequence_increasing
@@ -4099,7 +4109,7 @@ Let $x$ be a function from $\mathbb{N}$ to $\mathbb{R}$. Suppose that for every 
 - Since $x(y + 1) = \sqrt{2 + x(y)}$ for every $y$, it suffices to show that $x(n) \le \sqrt{2 + x(n)}$.
 - As squaring keeps the order of numbers that are not negative, it suffices to show that $x(n)^{2} \le 2 + x(n)$.
 - Since $0 \le x(n)$ and $x(n) \le 2$, $x(n)^{2} \le 2 + x(n)$ by nonlinear arithmetic.
-  - Suppose that $2 + x(n) < x(n)^{2}$.
+  - Suppose, for contradiction, that $2 + x(n) < x(n)^{2}$.
   - Adding $x(n) \le 2$, $2 + x(n) < x(n)^{2}$, and $0 \le (0 - x(n)) (x(n) - 2)$ gives a contradiction.
 
 ### subsequence_converges
@@ -4116,7 +4126,7 @@ theorem subsequence_converges {a : ℕ → ℝ} {L : ℝ} (h : ∀ ε > 0, ∃ N
     _ ≥ N := hn
 ```
 
-Let $a$ be a function from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ be a real number. Suppose that for every $ε > 0$, there exists $N$ such that for every $n \ge N$, $|a(n) - L| < ε$. Let $φ$ be a function from $\mathbb{N}$ to $\mathbb{N}$. Suppose that $φ$ is strictly increasing. Then for every $ε > 0$, there exists $N$ such that for every $n \ge N$, $|a(φ(n)) - L| < ε$.
+Let $a$ be a function from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ be a real number. Suppose that for every $ε > 0$, there exists a natural number $N$ such that for every $n \ge N$, $|a(n) - L| < ε$. Let $φ$ be a function from $\mathbb{N}$ to $\mathbb{N}$. Suppose that $φ$ is strictly increasing. Then for every $ε > 0$, there exists a natural number $N$ such that for every $n \ge N$, $|a(φ(n)) - L| < ε$.
 
 *Proof.*
 
@@ -4160,11 +4170,11 @@ It is not the case that for all integers $a$ and $b$, if $a \mid b$ then $b \mid
 
 *Proof.*
 
-- Suppose, for contradiction, that for every $a$ and $b$, if $a \mid b$ then $b \mid a$.
+- Suppose, for contradiction, that for all integers $a$ and $b$, if $a \mid b$ then $b \mid a$.
 - We show that $1 \mid 2$.
   - By the definition of divisibility, it suffices to show that $2 = 1 \cdot 2$.
   - By numerical computation, $2 = 1 \cdot 2$.
-- Because $1 \mid 2$, and for every $a$ and $b$, if $a \mid b$ then $b \mid a$, we have that $2 \mid 1$.
+- Because $1 \mid 2$, and for all integers $a$ and $b$, if $a \mid b$ then $b \mid a$, we have that $2 \mid 1$.
 - This is a contradiction by arithmetic.
 
 ### trivial_of_coprime_powers
@@ -4308,7 +4318,7 @@ theorem subspace_criterion {S : Set V} (hne : S.Nonempty) (h : ∀ x ∈ S, ∀ 
     rwa [add_zero] at this
 ```
 
-Let $K$ be a field. Let $V$ be a vector space over $K$. Let $S$ be a set of elements of $V$. Suppose that $S$ is nonempty. Suppose that for every $x \in S$, every $y \in S$, and every $c \in K$, $c x + y \in S$. Then $0 \in S$, and $x + y \in S$ for every $x \in S$ and every $y \in S$, and $c x \in S$ for every $x \in S$ and every $c \in K$.
+Let $K$ be a field. Let $V$ be a vector space over $K$. Let $S$ be a set of elements of $V$. Suppose that $S$ is nonempty. Suppose that for every $x \in S$, every $y \in S$, and every $c \in K$, $c x + y \in S$. Then $0 \in S$, and $x + y \in S$ for every $x \in S$, for every $y \in S$, and $c x \in S$ for every $x \in S$, for every $c \in K$.
 
 *Proof.*
 
@@ -4318,11 +4328,11 @@ Let $K$ be a field. Let $V$ be a vector space over $K$. Let $S$ be a set of elem
   - Therefore, $-v + v \in S$.
   - Therefore, $0 \in S$.
 - We show the other parts.
-- First, we show that for every $x \in S$ and every $y \in S$, $x + y \in S$.
+- First, we show that for every $x \in S$, for every $y \in S$, $x + y \in S$.
   - Let $x \in S$. Let $y \in S$.
   - Because $x \in S$ and $y \in S$, we have that $1 x + y \in S$ by assumption.
   - Therefore, $x + y \in S$.
-- Next, we show that for every $x \in S$ and every $c \in K$, $c x \in S$.
+- Next, we show that for every $x \in S$, for every $c \in K$, $c x \in S$.
   - Let $x \in S$. Let $c$ be an element of $K$.
   - Because $0 \in S$ and $x \in S$, we have that $c x + 0 \in S$ by assumption.
   - Therefore, $c x \in S$.
@@ -4401,9 +4411,10 @@ Let $x$ and $y$ be real numbers. Suppose that $x$ is irrational and $y$ is ratio
 - Take $q - \frac{a}{b}$.
 - By simplification, it suffices to show that $q - \frac{a}{b} = x$.
 - Since $y = \frac{a}{b}$ and $q = x + y$, $q - \frac{a}{b} = x$ by linear arithmetic.
-  - Suppose that $q - \frac{a}{b} < x$.
+  - We consider two cases.
+  - In the case where $q - \frac{a}{b} < x$:
   - Adding $y = \frac{a}{b}$, $q = x + y$, and $q - \frac{a}{b} < x$ gives a contradiction.
-  - Suppose that $x < q - \frac{a}{b}$.
+  - In the case where $x < q - \frac{a}{b}$:
   - Adding $y = \frac{a}{b}$, $q = x + y$, and $x < q - \frac{a}{b}$ gives a contradiction.
 
 ### sum_of_squares_formula

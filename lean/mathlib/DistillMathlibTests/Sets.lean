@@ -100,8 +100,7 @@ theorem union_subset_comm {α : Type*} (A B : Set α) : A ∪ B ⊆ B ∪ A := b
   Suppose that g is injective and f is injective.
   Then g ∘ f is injective.
 proof
-  Let x be an element of α.
-  Let y be an element of α.
+  Let x and y be elements of α.
   Suppose that (g ∘ f) x = (g ∘ f) y.
   We show that x = y.
     Because g is injective and (g ∘ f) x = (g ∘ f) y, we have that f x = f y by the definition of injective.
@@ -159,7 +158,7 @@ English, extensionality for sets means both inclusions. -/
   Suppose that for every x, x ∈ s if and only if x ∈ t.
   Then s = t.
 proof
-  By extensionality, it suffices to show that for every y, y ∈ s if and only if y ∈ t.
+  By extensionality, it suffices to show that for every x, x ∈ s if and only if x ∈ t.
   Let y be an element of α.
   Since for every x, x ∈ s if and only if x ∈ t, y ∈ s if and only if y ∈ t. -/
 #guard_msgs (info, drop warning) in
