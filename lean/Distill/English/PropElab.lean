@@ -715,7 +715,8 @@ def distillPropToTerm (p : Syntax) (autoGeneralize : Bool := true) : TermElabM T
 
 /-- Elaborate a proposition in the current tactic context. -/
 def elabDistillProp (stx : Syntax) : TacticM Expr := withMainContext do
-  let prop ← Tactic.elabTermEnsuringType (← distillPropToTerm stx) (mkSort Level.zero)
+  -- A mistake in the sentence is all there is to say. What follows from it would only confuse.
+  let prop ← Term.withoutErrToSorry <| Tactic.elabTermEnsuringType (← distillPropToTerm stx) (mkSort Level.zero)
   instantiateMVars prop
 
 private def readings? (p : Syntax) : Option Syntax :=
@@ -786,6 +787,12 @@ def chooseFacts (facts : Array Syntax) : TermElabM (Array Syntax) :=
   facts.flatMapM fun fact => do
     let reading ← chooseReading fact
     return if reading == fact then #[fact] else extractFactList reading
+
+/-- "P for some even integer n" as its noun phrase and what is said of it. -/
+def saidOfSome? (p : Syntax) : Option (Syntax × Array Syntax) := do
+  let p := mainReading p
+  guard <| p.isOfKind dpFor && p[1].getArgs.back?.any (·.getAtomVal == "some") && p[2].getNumArgs == 1
+  return (p[2][0], extractFactList p[0])
 
 /-- "P and Q for some x and y" as its facts and the names of its objects, if nothing else is said of
 the objects. -/
