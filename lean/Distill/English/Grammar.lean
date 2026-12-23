@@ -1310,9 +1310,12 @@ where
     let sign := p.extract parser.inputString stop
     unless !sign.isEmpty && isSign sign do return done
     -- What `x R y` is in Lean, for any relation `R` with a notation.
-    let .ok (.node info kind #[_, .atom .., _]) := runParserCategory parser.env `term s!"x {sign} y" | return done
-    -- `x ∧ y ∧ z` is a term, and only a relation cannot go on like this.
-    if (runParserCategory parser.env `term s!"x {sign} y {sign} z") matches .ok _ then return done
+    -- `∧` binds less than a relation does, so it is not read here.
+    let template := s!"x {sign} y"
+    let s := (categoryParser `term (prec - 1)).fn.run (mkInputContext template "<relation>")
+      { env := parser.env, options := parser.options } parser.tokens (mkParserState template)
+    let .node info kind #[_, .atom .., _] := s.stxStack.back | return done
+    if s.hasError || s.pos < template.rawEndPos then return done
     let signAtom ← atomTo p stop
     let some right ← operand prec signAtom.stop | return done
     let mut remarks := #[]
