@@ -307,7 +307,7 @@ private def restatesInductionHypothesis (item : Syntax) (expected : Expr) : Tact
       let h ← mkPropHypName expected "h"
       let (_, g) ← (← (← getMainGoal).assert h expected found.pf).intro1P
       replaceMainGoal [g]
-      let lean := match found.recordedLean with | .inl term => term | .inr tac => s!"by ({tac})"
+      let lean := match found.recordedLean with | .inl term => term | .inr tac => byBlock tac
       recordLeanTactic s!"have {h} : {← ppExprOneLine expected} := {lean}"
       return true
     catch _ =>
