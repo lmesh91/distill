@@ -40,6 +40,11 @@ example (α : Type) (A B : Set α) (x : α) (h : x ∈ A) (k : A ⊆ B) : x ∈ 
   We have x ∈ A ⊆ B.
   Therefore, x ∈ B.
 
+-- `∧` and `∨` are not relations, so this is one claim.
+example (P Q R : Prop) (h : P) (k : Q) : P ∧ Q ∨ P ∧ R := by
+  Then P ∧ Q.
+  Hence P ∧ Q ∨ P ∧ R.
+
 /-- error: 'b = c' does not follow by arithmetic from the facts given here. Say which facts it needs with "since", or add a step before it. -/
 #guard_msgs(error, drop warning) in
 example (a b c : Nat) (h : a = b) : a = c := by

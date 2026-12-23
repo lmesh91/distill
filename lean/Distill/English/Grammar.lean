@@ -1311,6 +1311,8 @@ where
     unless !sign.isEmpty && isSign sign do return done
     -- What `x R y` is in Lean, for any relation `R` with a notation.
     let .ok (.node info kind #[_, .atom .., _]) := runParserCategory parser.env `term s!"x {sign} y" | return done
+    -- `x ∧ y ∧ z` is a term, and only a relation cannot go on like this.
+    if (runParserCategory parser.env `term s!"x {sign} y {sign} z") matches .ok _ then return done
     let signAtom ← atomTo p stop
     let some right ← operand prec signAtom.stop | return done
     let mut remarks := #[]
