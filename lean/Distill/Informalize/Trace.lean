@@ -63,6 +63,8 @@ def traceProof (input : TraceInput) : MetaM (Array (Move Formula Reason)) := do
   let chain ← calculation input.declName input.claim input.proof
   if let some (Move.calculate _ links) := chain[0]? then
     if links.size ≥ 2 || links.any (!·.reason.theorems.isEmpty) then return chain
+  -- A step that is not by automation says itself what it uses.
+  if (methodOfProof? (← getEnv) input.proof).isNone then return #[]
   traceSupport input
 
 /-! ## Proofs by contradiction -/

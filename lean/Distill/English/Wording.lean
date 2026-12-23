@@ -192,7 +192,8 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
     let terms := if terms.getNumArgs == 3 && terms[0].isAtom then terms[1] else terms
     return .apply terms.getSepArgs (← slot `claim) reason
   | ``Move.reduce => return .reduce (← slot `goal) reason
-  | ``Move.prove => return .prove (← slot `goal) reason
+  -- "We derive a contradiction" has no slot for its goal.
+  | ``Move.prove => return .prove ((slot `goal).getD (mkIdent ``False)) reason
   | ``Move.split => return .split #[] (if (slot `parts).isNone then .directions else .parts) reason
   | ``Move.cases =>
     let count := (slot `count).bind fun n => caseCountOfWord? (n.reprint.getD "").trimAscii.toString

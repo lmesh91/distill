@@ -24,7 +24,7 @@ theorem ub_mono {α : Type*} [PartialOrder α] {A B : Set α} {b : α} (h : A �
 
 /-- info: distill theorem ker mul
   Let inst : Group G.
-  Let inst : Group H.
+  Let inst' : Group H.
   Let f : G →* H.
   Let x and y : G.
   Suppose that x ∈ f.ker and y ∈ f.ker.

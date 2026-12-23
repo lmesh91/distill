@@ -51,7 +51,7 @@ set_option Elab.async false in
   expect steps "clash" ["Since a ∨ b ↔ b ∨ a and a ∨ b, b or a."]
   expect steps "is_true" ["Therefore, True."]
   expect steps "self_iff" ["Therefore, p if and only if p."]
-  expect steps "unfolds" ["Therefore, x ∈ A ∩ B if and only if x ∈ A and x ∈ B by the definition of intersection."]
+  expect steps "unfolds" ["By the definition of intersection, x ∈ A ∩ B if and only if x ∈ A and x ∈ B."]
   expect steps "mentions" ["In particular, A ∩ B = A."]
   expect steps "uses_instance" ["By pos_of_good, 0 < n + 1."]
 

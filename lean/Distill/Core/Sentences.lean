@@ -145,10 +145,10 @@ where
 
 /-- What a proposition is made of at the top, if there are words for it. -/
 private inductive Shape where
-  | forEvery | implies | iff | exists_ | and | or
+  | forEvery | implies | iff | exists_ | and | or | not
   deriving BEq
 
-private def shapeOf? (e : Expr) : MetaM (Option Shape) := do
+private partial def shapeOf? (e : Expr) : MetaM (Option Shape) := do
   match e.consumeMData with
   | .forallE _ type body _ =>
     if body.hasLooseBVar 0 then return some .forEvery
@@ -158,6 +158,8 @@ private def shapeOf? (e : Expr) : MetaM (Option Shape) := do
     if e.isAppOfArity ``Or 2 then return some .or
     if e.isAppOfArity ``Iff 2 then return some .iff
     if e.isAppOfArity ``Exists 2 then return some .exists_
+    -- `¬ (P → Q)` needs words, and `x ∉ A` does not.
+    if e.isAppOfArity ``Not 1 then if (← shapeOf? e.appArg!).isSome then return some .not
     return none
 
 /-- Say a proposition in words: "for every x, if P then Q" instead of `∀ x, P → Q`. This is the only
@@ -255,11 +257,12 @@ where
           | some n => withArticle (n.named [x])
           | none => x
         return say "there exists {x} such that {body}" [("x", object), ("body", ← go needsTypes body)])
+    | some .not, _ => return forEvery ("it is not the case that " ++ (← go needsTypes e.appArg!))
     | some shape, _ =>
       let ps := parts (if shape == .and then ``And else ``Or) e
       unless ← ps.dropLast.allM isSimple do return forEvery (← formula e)
       let last ← match ← shapeOf? ps.getLast! with
-        | some .and | some .or | some .iff => formula ps.getLast!
+        | some .and | some .or | some .iff | some .not => formula ps.getLast!
         | _ => go needsTypes ps.getLast!
       let word := if shape == .and then " and " else " or "
       let first ← ps.dropLast.mapM simple
