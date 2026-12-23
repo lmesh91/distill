@@ -20,10 +20,11 @@
 	background-color: color-mix(in srgb, var(--color-brand, #2563eb) 9%, transparent);
 	border-left: 3px solid var(--color-brand, #2563eb);
 	padding-left: 14px;
-	padding-top: 7px;
+	padding-top: 13px;
 	padding-bottom: 5px;
-	margin-top: 6px;
-	border-top-right-radius: 6px;
+	/* The space above a card. CodeMirror finds the line under the pointer from the heights of the
+	   lines, and does not know about their margins. */
+	clip-path: inset(6px 0 0 round 0 6px 0 0);
 	font-family: var(--font-reading);
 }
 
@@ -52,10 +53,11 @@
 	background-color: color-mix(in srgb, #0d9488 10%, transparent);
 	border-left: 3px solid #0d9488;
 	padding-left: 14px;
-	padding-top: 7px;
+	padding-top: 13px;
 	padding-bottom: 5px;
-	margin-top: 6px;
-	border-top-right-radius: 6px;
+	/* The space above a card. CodeMirror finds the line under the pointer from the heights of the
+	   lines, and does not know about their margins. */
+	clip-path: inset(6px 0 0 round 0 6px 0 0);
 	font-family: var(--font-reading);
 }
 
@@ -65,6 +67,12 @@
 	padding-left: 14px;
 	padding-top: 2px;
 	padding-bottom: 2px;
+	font-family: var(--font-reading);
+	font-size: 1.05em;
+	line-height: 1.7;
+}
+
+.english-editor .cm-editor .cm-distill-code-body {
 	font-family: var(--font-mono);
 	font-size: 0.9em;
 	line-height: 1.65;
@@ -329,4 +337,14 @@
 	color: var(--color-text-subtle);
 	font-size: 0.96em;
 	line-height: 1.65;
+}
+
+.english-editor .cm-editor .cm-distill-placeholder {
+	padding: 0 4px;
+	border: 1px dashed var(--color-text-muted);
+	border-radius: 4px;
+	color: var(--color-text-muted);
+	font-family: var(--font-reading);
+	font-style: italic;
+	font-weight: 400;
 }

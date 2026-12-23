@@ -666,14 +666,18 @@ private def negatedRelation : Std.HashMap String String := .ofList [
   ("Eq", "\\neq"), ("LE.le", "\\nleq"), ("LT.lt", "\\nless"), ("GE.ge", "\\ngeq"), ("GT.gt", "\\ngtr"),
   ("Dvd.dvd", "\\nmid"), ("HasSubset.Subset", "\\nsubseteq")]
 
+/-- The letter for a set of numbers. -/
+def numbersToLatex? : Name → Option String
+  | ``Nat => some "\\mathbb{N}"
+  | ``Int => some "\\mathbb{Z}"
+  | ``Rat => some "\\mathbb{Q}"
+  | _ => none
+
 /-- The last part of a name says enough: `length`, not `List.length`. -/
 private def nameToLatex (c : Name) : String :=
-  match c with
-  | ``Nat => "\\mathbb{N}"
-  | ``Int => "\\mathbb{Z}"
-  | ``Rat => "\\mathbb{Q}"
-  | .str _ s => escapeLatexIdent s
-  | _ => escapeLatexIdent (toString c)
+  (numbersToLatex? c).getD <| escapeLatexIdent <| match c with
+    | .str _ s => s
+    | _ => toString c
 
 /-- Whether Lean shows this by applying a function, as `f x` or `x.f`. -/
 private partial def isApplication (stx : Syntax) : Bool :=

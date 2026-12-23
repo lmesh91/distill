@@ -31,6 +31,21 @@ export type MathSpan = {
 	symbols?: Array<{ symbol: string; atom: number }>;
 };
 
+/** Words that the author wrote for a concept, with the index of its explanation in `symbolAtoms`. */
+export type WordSpan = {
+	line: number;
+	startCol: number;
+	endCol: number;
+	raw: string;
+	atom: number;
+};
+
+/** A formula in a line of text, at the columns `from` to `to`. */
+export type LineFormula = { from: number; to: number; raw: string; latex?: string };
+
+/** Words in a line of text that can be explained. */
+export type LineWords = { from: number; to: number; atom: AtomInfo };
+
 /**
  * Minimal bootstrap entries used ONLY before the first `Distill.inspect` RPC response
  * arrives from Lean. Replaced wholesale as soon as `setActiveNotations` is called.
@@ -72,6 +87,7 @@ const BOOTSTRAP_NOTATIONS: NotationEntry[] = [
 
 let activeNotations: NotationEntry[] = BOOTSTRAP_NOTATIONS;
 let activeMathSpansByLine = new Map<number, MathSpan[]>();
+let activeWordSpans: WordSpan[] = [];
 let activeSymbolAtoms: AtomInfo[] = [];
 let hasLeanInspection = false;
 let registryVersion = 0;
@@ -87,12 +103,14 @@ export function setActiveNotations(entries: NotationEntry[] | null | undefined):
 	registryVersion++;
 }
 
-/** Store Lean-reported math spans for the current document so live preview avoids heuristic parsing. */
+/** Store the formulas and the words of concepts that Lean found in the source. */
 export function setActiveMathSpans(
 	spans: MathSpan[] | null | undefined,
-	symbolAtoms: AtomInfo[] = []
+	symbolAtoms: AtomInfo[] = [],
+	wordSpans: WordSpan[] = []
 ): void {
 	activeSymbolAtoms = symbolAtoms;
+	activeWordSpans = wordSpans;
 	const next = new Map<number, MathSpan[]>();
 	if (spans !== null && spans !== undefined) {
 		hasLeanInspection = true;
@@ -344,50 +362,121 @@ function findBoundedIndex(text: string, needle: string, start: number): number {
 	return -1;
 }
 
-/**
- * The formulas of `lineText` if it is part of what Lean said, which marks every formula. Returns
- * null if the line says something else, as it does while it is being edited.
- */
-function spansFromRichText(
-	lineText: string,
-	richText: TextPart[]
-): Array<{ from: number; to: number; raw: string }> | null {
+/** What Lean said as plain text, with the places of its formulas and explained words. */
+function layOut(richText: TextPart[]): {
+	said: string;
+	formulas: LineFormula[];
+	words: LineWords[];
+} {
 	let said = '';
-	const formulas: Array<{ from: number; to: number; raw: string }> = [];
+	const formulas: LineFormula[] = [];
+	const words: LineWords[] = [];
 	const walk = (parts: TextPart[]) => {
 		for (const part of parts) {
+			const from = said.length;
 			if (part.kind === 'atom') {
 				walk(part.children);
+				words.push({ from, to: said.length, atom: part.atom });
 				continue;
 			}
-			if (part.kind === 'math' && part.text)
-				formulas.push({ from: said.length, to: said.length + part.text.length, raw: part.text });
 			said += part.text;
+			if (part.kind === 'math' && part.text)
+				formulas.push({ from, to: said.length, raw: part.text, latex: part.latex ?? undefined });
 		}
 	};
 	walk(richText);
+	return { said, formulas, words };
+}
+
+/** What lies between `start` and `end`, moved by `shift`. */
+const between = <T extends { from: number; to: number }>(
+	found: T[],
+	start: number,
+	end: number,
+	shift: number
+): T[] =>
+	found
+		.filter((f) => f.from >= start && f.to <= end)
+		.map((f) => ({ ...f, from: f.from + shift, to: f.to + shift }));
+
+/** Where `part` is in `whole`, if it is there once and not in the middle of a word or formula. */
+function onlyIndexOf(whole: string, part: string): number {
+	const at = part ? whole.indexOf(part) : -1;
+	const isOnly = at >= 0 && whole.indexOf(part, at + 1) < 0;
+	return isOnly && !/\S/.test(whole[at - 1] ?? ' ') ? at : -1;
+}
+
+/**
+ * The formulas and the explained words of `lineText` if it is part of what Lean said, which marks
+ * them all. Returns null if the line says something else, as it does while it is being edited.
+ */
+function locateInRichText(
+	lineText: string,
+	richText: TextPart[]
+): { formulas: LineFormula[]; words: LineWords[] } | null {
+	const { said, formulas, words } = layOut(richText);
 	const line = lineText.trim();
-	const start = line ? said.indexOf(line) : -1;
-	if (start < 0 || said.indexOf(line, start + 1) >= 0) return null;
+	const start = onlyIndexOf(said, line);
+	if (start < 0) return null;
 	const end = start + line.length;
 	const isCut = formulas.some(
 		(f) => (f.from < start && start < f.to) || (f.from < end && end < f.to)
 	);
-	if (isCut || /\S/.test(said[start - 1] ?? ' ')) return null;
+	if (isCut) return null;
 	const shift = lineText.indexOf(line) - start;
-	return formulas
-		.filter((f) => f.from >= start && f.to <= end)
-		.map((f) => ({ from: f.from + shift, to: f.to + shift, raw: f.raw }));
+	return {
+		formulas: between(formulas, start, end, shift),
+		words: between(words, start, end, shift)
+	};
 }
 
-function collectRichTextMathStrings(parts: TextPart[], out: string[]) {
-	for (const p of parts) {
-		if (p.kind === 'math' && p.text.trim()) {
-			out.push(p.text.trim());
-		} else if (p.kind === 'atom') {
-			collectRichTextMathStrings(p.children, out);
-		}
+/** The explained words of a line on which the author put several steps, one after the other. */
+function wordsOfSteps(lineText: string, richText: TextPart[]): LineWords[] {
+	const { said, words } = layOut(richText);
+	const out: LineWords[] = [];
+	let start = 0;
+	for (const step of said.split('\n')) {
+		const at = onlyIndexOf(lineText, step);
+		if (at >= 0) out.push(...between(words, start, start + step.length, at - start));
+		start += step.length + 1;
 	}
+	return out;
+}
+
+/**
+ * The words of a line that name a definition or a theorem. Lean says where they are: in the source
+ * for what the author wrote (`hybridLine1Based`, if the line is there), and in `richText` for what
+ * Lean wrote.
+ */
+export function getWordsForLine(
+	lineText: string,
+	hybridLine1Based: number | undefined,
+	richText?: TextPart[]
+): LineWords[] {
+	const out: LineWords[] = activeWordSpans
+		.filter(
+			(w) =>
+				w.line + 1 === hybridLine1Based &&
+				activeSymbolAtoms[w.atom] &&
+				lineText.slice(w.startCol, w.endCol) === w.raw
+		)
+		.map((w) => ({ from: w.startCol, to: w.endCol, atom: activeSymbolAtoms[w.atom] }));
+	const said =
+		richText && (locateInRichText(lineText, richText)?.words ?? wordsOfSteps(lineText, richText));
+	for (const w of said ?? []) {
+		if (w.atom.kind === 'variable' || w.atom.kind === 'hypothesis') continue;
+		if (!out.some((o) => o.from < w.to && w.from < o.to)) out.push(w);
+	}
+	return out.sort((a, b) => a.from - b.from);
+}
+
+/** Every formula of `parts`, with Lean's LaTeX if it sent some. */
+function formulasIn(parts: TextPart[]): Array<{ raw: string; latex?: string }> {
+	return parts.flatMap((p) => {
+		if (p.kind === 'atom') return formulasIn(p.children);
+		const raw = p.kind === 'math' ? p.text.trim() : '';
+		return p.kind === 'math' && raw ? [{ raw, latex: p.latex ?? undefined }] : [];
+	});
 }
 
 /** Return all active Lean-reported math spans intersecting a 1-based source line. */
@@ -396,7 +485,7 @@ export function getMathSpansForLine(
 	lineText: string,
 	hybridLine1Based?: number,
 	richText?: TextPart[]
-): Array<{ from: number; to: number; raw: string; latex?: string }> {
+): LineFormula[] {
 	if (line1Based < 1 && (hybridLine1Based === undefined || hybridLine1Based < 1)) {
 		return [];
 	}
@@ -411,7 +500,7 @@ export function getMathSpansForLine(
 	const usable = (leanSpans ?? []).filter(
 		(sp) => sp.raw.trim() && !isPlaceholder(sp.raw) && !isPlaceholder(sp.latex)
 	);
-	const verified: Array<{ from: number; to: number; raw: string; latex?: string }> = [];
+	const verified: LineFormula[] = [];
 	const isFree = (from: number, to: number) => !verified.some((v) => v.from < to && from < v.to);
 	/** Claim the first free occurrence of `raw` at or after `start`, returning where it ends. */
 	const claim = (raw: string, latex?: string, start = 0): number | null => {
@@ -424,7 +513,8 @@ export function getMathSpansForLine(
 	};
 
 	/** Lean's LaTeX for a formula, or for the parts of it that Lean reported by themselves. */
-	const latexOf = (f: { from: number; to: number; raw: string }): string | undefined => {
+	const latexOf = (f: LineFormula): string | undefined => {
+		if (f.latex) return f.latex;
 		const whole = usable.find((sp) => sp.raw === f.raw);
 		if (whole) return whole.latex;
 		const parts = usable.filter(
@@ -444,9 +534,9 @@ export function getMathSpansForLine(
 		return out.filter(Boolean).join(' ');
 	};
 
-	const said = richText ? spansFromRichText(lineText, richText) : null;
+	const said = richText ? locateInRichText(lineText, richText) : null;
 	if (said) {
-		return said
+		return said.formulas
 			.filter((f) => f.raw.trim() && !isPlaceholder(f.raw))
 			.map((f) => ({ ...f, latex: latexOf(f) }));
 	}
@@ -459,11 +549,9 @@ export function getMathSpansForLine(
 		return false;
 	});
 	// Whole formulas from the informalized text, longest first, before any of their variables.
-	const mathStrs: string[] = [];
-	if (richText) collectRichTextMathStrings(richText, mathStrs);
-	mathStrs.sort((a, b) => b.length - a.length);
-	for (const raw of mathStrs)
-		if (!isPlaceholder(raw)) claim(raw, usable.find((sp) => sp.raw === raw)?.latex);
+	const formulas = formulasIn(richText ?? []).sort((a, b) => b.raw.length - a.raw.length);
+	for (const { raw, latex } of formulas)
+		if (!isPlaceholder(raw)) claim(raw, latex ?? usable.find((sp) => sp.raw === raw)?.latex);
 	// Spans that shifted because the line is being edited.
 	let searchFrom = 0;
 	for (const sp of moved) searchFrom = claim(sp.raw, sp.latex, searchFrom) ?? searchFrom;

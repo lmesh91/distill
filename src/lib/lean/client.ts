@@ -4,9 +4,10 @@ import {
 	setActiveNotations,
 	setActiveMathSpans,
 	type NotationEntry,
-	type MathSpan
+	type MathSpan,
+	type WordSpan
 } from '../math/notationRegistry.ts';
-export type { NotationEntry, MathSpan };
+export type { NotationEntry, MathSpan, WordSpan };
 
 export type Diagnostic = {
 	severity: number;
@@ -28,11 +29,17 @@ export type AtomInfo = {
 	module?: string | null;
 	sourceLine?: number | null;
 	doc?: string | null;
+	/** What it means, in words. Only an atom that was resolved has it. */
+	meaning?: TextPart[] | null;
 };
 
-/** A piece of translated text: words, a LaTeX formula, Lean code, or an interactive atom. */
+/**
+ * A piece of translated text: words, a formula, Lean code, or an interactive atom. A formula is as
+ * Lean writes it, and `latex` is how Lean typesets it.
+ */
 export type TextPart =
-	| { kind: 'text' | 'math' | 'code'; text: string }
+	| { kind: 'text' | 'code'; text: string }
+	| { kind: 'math'; text: string; latex?: string | null }
 	| { kind: 'atom'; atom: AtomInfo; children: TextPart[] };
 
 export type LineTranslation = { line: number; english: TextPart[] };
@@ -75,6 +82,8 @@ export type InteractiveStep = {
 	tactic?: string | null;
 	sourceMode?: StepSourceMode;
 	englishSource?: string | null;
+	/** The words of `englishSource`, if `text` says it in another way. */
+	sourceText?: TextPart[] | null;
 	leanSource?: string | null;
 	/** The Lean around the steps of an indented English section. */
 	leanFrame?: { opener: string[]; bullet: boolean; closer: string[] };
@@ -125,6 +134,7 @@ export type DocumentInspection = {
 	lines: LineTranslation[];
 	notations?: NotationEntry[];
 	mathSpans?: MathSpan[];
+	wordSpans?: WordSpan[];
 	symbolAtoms?: AtomInfo[];
 };
 
@@ -469,7 +479,11 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 						callbacks.ontranslation?.(null);
 					} else {
 						const inspection = stripOptionKeys<DocumentInspection>(result);
-						setActiveMathSpans(inspection.mathSpans ?? [], inspection.symbolAtoms ?? []);
+						setActiveMathSpans(
+							inspection.mathSpans ?? [],
+							inspection.symbolAtoms ?? [],
+							inspection.wordSpans ?? []
+						);
 						if (inspection?.notations) setActiveNotations(inspection.notations);
 						callbacks.oninspection?.(inspection, requestedVersion);
 						callbacks.ontranslation?.(inspection.lines);
@@ -605,7 +619,7 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 		},
 		/** On-demand hover resolution for a definition, theorem, or tactic atom (cached per version). */
 		async resolveAtom(kind: AtomKind, leanName: string, title: string): Promise<AtomInfo | null> {
-			const key = `${version}:${kind}:${leanName}`;
+			const key = `${version}:${kind}:${leanName}:${title}`;
 			const cached = atomCache.get(key);
 			if (cached) return cached;
 			const resolved = await rpcCall('Distill.resolveAtom', { kind, leanName, title });

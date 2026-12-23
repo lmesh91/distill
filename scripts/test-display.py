@@ -212,7 +212,7 @@ def check_file(page, path: Path) -> list[str]:
 def main() -> int:
     files = [Path(a) for a in sys.argv[1:]] or sorted(GALLERY.glob("*.lean"))
     problems = []
-    with suite.running_app() as url, suite.sync_playwright() as p:
+    with running_app() as url, suite.sync_playwright() as p:
         browser = suite.launch_browser(p)
         # Tall enough for all of a file, since the editor only draws what is in view.
         page = browser.new_page(viewport={"width": 1100, "height": 12000})

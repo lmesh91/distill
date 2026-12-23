@@ -37,19 +37,29 @@ private def sayRecursion? (declName : Name) (name : Phrase) (type : Expr) : Meta
   return say "We define a function {f} from {A} to {B} by {equations}." [("f", name),
     ("A", ← formulaPhrase domain), ("B", ← formulaPhrase codomain), ("equations", listPhrases equations.toList)]
 
-/-- A definition in sentences, if they say all of it. -/
-def sayDefinition? (declName : Name) (localName : String) (value : Expr) : MetaM (Option (Array Phrase)) := do
+/-- The sentences make explicit parameters, and let Lean find the types. So they cannot introduce these. -/
+private def cannotIntroduce (fvars : Array Expr) (inaccessible : Array FVarId) : MetaM Bool :=
+  fvars.anyM fun x => do
+    let d ← x.fvarId!.getDecl
+    return (d.type.isSort && !d.type.isProp) == d.binderInfo.isExplicit || d.binderInfo.isInstImplicit ||
+      (← isProp d.type) || inaccessible.contains d.fvarId
+
+/-- A proposition that says what something means. -/
+private def sayClaim (body : Expr) : MetaM Phrase := do
+  let claim ← sayProp body
+  if claim.hasWords then return claim else formulaPhrase body (← ppClaim body)
+
+/-- A definition in sentences, if they say all of it. The second part is whether they also say what
+Lean calls it, as "We define sq n to be n * n." does. -/
+def sayDefinition? (declName : Name) (localName : String) (value : Expr) :
+    MetaM (Option (Array Phrase × Bool)) := do
   let env ← getEnv
   let info ← getConstInfo declName
   let isCompiled := value.getUsedConstants.any fun c =>
     isAuxRecursor env c || isRecCore env c || isMatcherCore env c
-  if isCompiled then return (← sayRecursion? declName (mathPhrase localName) info.type).map (#[·])
+  if isCompiled then return (← sayRecursion? declName (mathPhrase localName) info.type).map (#[·], true)
   lambdaTelescope value fun fvars body => withShownNames fvars fun inaccessible => do
-    -- The sentences make explicit parameters, and let Lean find the types.
-    for x in fvars do
-      let d ← x.fvarId!.getDecl
-      if (d.type.isSort && !d.type.isProp) == d.binderInfo.isExplicit || d.binderInfo.isInstImplicit ||
-        (← isProp d.type) || inaccessible.contains d.fvarId then return none
+    if ← cannotIntroduce fvars inaccessible then return none
     let says ← withReducible (whnfR (← inferType body))
     if says.isSort && !says.isProp || body.isLambda then return none
     let introductions ← sayIntroductions fvars inaccessible body (inOrder := true)
@@ -58,20 +68,33 @@ def sayDefinition? (declName : Name) (localName : String) (value : Expr) : MetaM
     let applied : Phrase := (mathPhrase (" ".intercalate
       (localName :: (← explicit.toList.mapM fun x => return (← x.fvarId!.getUserName).toString))))
     let applied := { applied with text := (← formulaPhrase self).text }
-    let sentence ← if says.isProp then
-        let claim ← sayProp body
-        let claim ← if claim.hasWords then pure claim else formulaPhrase body (← ppClaim body)
+    let (sentence, saysName) ← if says.isProp then
+        let claim ← sayClaim body
         let words ← sayProp self
-        if words.hasWords then pure (say "We say that {it} if {claim}." [("it", words), ("claim", claim)])
-        else pure (say "We define {it} to mean that {claim}." [("it", applied), ("claim", claim)])
+        if words.hasWords then pure (say "We say that {it} if {claim}." [("it", words), ("claim", claim)], false)
+        else pure (say "We define {it} to mean that {claim}." [("it", applied), ("claim", claim)], true)
       else
         let value ← formulaPhrase body
         if value.source.contains '\n' || !(← readsAs value.source body none) then return none
-        let it := match ← conceptOf? self [.value] with
-          | some said => "the " ++ said.one
-          | none => applied
-        pure (say "We define {it} to be {value}." [("it", it), ("value", value)])
-    return introductions.push sentence
+        let (it, saysName) := match ← conceptOf? self [.value] with
+          | some said => ("the " ++ said.one, false)
+          | none => (applied, true)
+        pure (say "We define {it} to be {value}." [("it", it), ("value", value)], saysName)
+    return some (introductions.push sentence, saysName)
+
+/-- A concept that is not about a definition, in sentences and as a command in Lean. -/
+def sayConceptMade? (c : Concept) : MetaM (Option (Array Phrase × String)) := do
+  if c.sense == .type then return none
+  lambdaTelescope c.value fun fvars body => withShownNames fvars fun inaccessible => do
+    if ← cannotIntroduce fvars inaccessible then return none
+    let some said ← c.saidOf? body | return none
+    let introductions ← sayIntroductions fvars inaccessible body (inOrder := true)
+    let sentence ← if c.sense == .value then
+        pure (say "We define the {it} to be {value}." [("it", said.one), ("value", ← formulaPhrase body)])
+      else pure (say "We say that {it} if {claim}." [("it", ← said.claim), ("claim", ← sayClaim body)])
+    let (keyword, form) := c.written
+    let binders ← formatFVarBinders fvars (omitAutoTypes := true)
+    return some (introductions.push sentence, s!"distill {keyword} \"{form}\"{binders} := {← ppExprClean body}")
 
 private def formatEnglishNotationLines (nots : Array NotationEntry) : Array String :=
   nots.map fun n =>
@@ -155,10 +178,13 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
         eng ++ engAttr,
         leanText?.getD fallbackLean
       )
-    let some sentences ← try sayDefinition? declName localStr di.value catch _ => pure none | return shown
+    let some (sentences, saysName) ← try sayDefinition? declName localStr di.value catch _ => pure none | return shown
+    -- Lean's name follows from the title, if no sentence says it.
+    let title := title?.getD localStr
+    let canTitle := saysName || "_".intercalate (title.toLower.splitOn " ") == localStr
     -- The sentence gives it a name too: "by the definition of even".
-    let isNamed := title?.any fun title => (conceptsFor env declName).any (·.words == title)
-    let lines := #[s!"distill def {localStr}"] ++ sentences.map ("  " ++ ·.source) ++ engNots
+    let isNamed := canTitle || (conceptsFor env declName).any (·.words == title)
+    let lines := #[s!"distill def {if canTitle then title else localStr}"] ++ sentences.map ("  " ++ ·.source) ++ engNots
     return ((joinSentences sentences.toList).text ++ notUi,
       "\n".intercalate lines.toList ++ (if isNamed then "" else engAttr), shown.2.2)
   | some (.inductInfo ind) =>

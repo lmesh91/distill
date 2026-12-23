@@ -30,6 +30,7 @@ distill noun "element of {α}" (α : Sort u) := α
 
 distill noun "element of {A}" [Membership α γ] (A : γ) (x : α) := x ∈ A
 distill noun "member of {A}" [Membership α γ] (A : γ) (x : α) := x ∈ A
+/-- Every element of the first set is an element of the second. -/
 distill noun "subset of {B}" [HasSubset γ] (A B : γ) := A ⊆ B
 distill adjective "in {A}" [Membership α γ] (A : γ) (x : α) := x ∈ A
 distill adjective "contained in {B}" [HasSubset γ] (A B : γ) := A ⊆ B
@@ -59,11 +60,14 @@ distill adjective "nonzero" [OfNat α 0] (x : α) := x ≠ 0
 
 /-! ## Divisibility -/
 
+/-- The second number is a multiple of the first: it is `a * c` for some `c`. -/
 distill phrase "{a} divides {b}" [Dvd α] (a b : α) := a ∣ b
 distill adjective "divisible by {a}" [Dvd α] (b a : α) := a ∣ b
 distill noun "multiple of {a}" [Dvd α] (b a : α) := a ∣ b
 distill noun "divisor of {b}" [Dvd α] (a b : α) := a ∣ b
+/-- No number greater than 1 divides both. -/
 distill phrase "{a} and {b} are coprime" (a b : Nat) := Nat.Coprime a b
+/-- No number greater than 1 divides both. -/
 distill phrase "{a} and {b} are relatively prime" (a b : Nat) := Nat.Coprime a b
 distill noun "factor of {b}" [Dvd α] (a b : α) := a ∣ b
 

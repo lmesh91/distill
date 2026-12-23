@@ -156,7 +156,7 @@ def extractMathSpans (tree : InfoTree) (symbolTable : SymbolTable := {}) :
           else if ti.stx.isIdent then
             match ti.expr.consumeMData with
             | .const c _ =>
-              if c == ``EmptyCollection.emptyCollection then entry :: acc else acc
+              if c == ``EmptyCollection.emptyCollection || (numbersToLatex? c).isSome then entry :: acc else acc
             | .fvar _ =>
               if isShortMathVar rawSrc then entry :: acc else acc
             | _ => acc
@@ -207,6 +207,66 @@ def extractMathSpans (tree : InfoTree) (symbolTable : SymbolTable := {}) :
         }
   return (spans, table)
 
+/-- The words of concepts in the English that the command was written in. -/
+def extractWordSpans (tree : InfoTree) (table : SymbolTable) : IO (Array WordSpan × SymbolTable) := do
+  let some ctx := commandContext? tree | return (#[], table)
+  let fm := ctx.fileMap
+  let uses := tree.collectNodesBottomUp fun _ info _ acc => Id.run do
+    let .ofCustomInfo { stx, value } := info | return acc
+    let some use := value.get? ConceptUse | return acc
+    let some range := stx.getRange? (canonicalOnly := true) | return acc
+    return (range, use.id) :: acc
+  let uses := uses.eraseDupsBy (·.1 == ·.1) |>.mergeSort (·.1.start ≤ ·.1.start)
+  -- "subset of" is one name. Lean has a token for each word.
+  let mut names : Array (Syntax.Range × Name) := #[]
+  for (range, id) in uses do
+    if let some (before, id') := names.back? then
+      let between := String.Pos.Raw.extract fm.source before.stop range.start
+      if id == id' && between.all (· == ' ') then
+        names := names.pop.push ({ before with stop := range.stop }, id)
+        continue
+    names := names.push (range, id)
+  let mut spans := #[]
+  let mut table := table
+  for (range, id) in names do
+    let some c := (getConcepts ctx.env).byId.get? id | continue
+    let start := fm.toPosition range.start
+    let raw := String.Pos.Raw.extract fm.source range.start range.stop
+    unless areTelling (raw.splitOn " ") do continue
+    let (atom, table') ← ctx.runMetaM {} (table.intern s!"{id} as {raw}" (c.hoverInfo raw))
+    table := table'
+    spans := spans.push { line := start.line - 1, startCol := start.column
+                          endCol := start.column + raw.length, raw, atom : WordSpan }
+  return (spans, table)
+
+/-- What a command such as `distill phrase` declares: words, with what they mean. It is shown like a
+definition. Words that sentences cannot introduce, or several at once, stay as they are written. -/
+def wordsDeclaration? (tree : InfoTree) (hasErrors : Bool) : IO (Option InteractiveDecl) := do
+  let some ctx := commandContext? tree | return none
+  let made := tree.collectNodesBottomUp fun _ info _ acc => match info with
+    | .ofCustomInfo { value, .. } => (value.get? ConceptMade).toList ++ acc
+    | _ => acc
+  let [{ id }] := made | return none
+  let some c := (getConcepts ctx.env).byId.get? id | return none
+  let some stx := (tree.collectNodesBottomUp fun _ info _ acc => match info with
+    | .ofCommandInfo { stx, .. } => acc ++ [stx]
+    | _ => acc).getLast? | return none
+  let some range := stx.getRange? (canonicalOnly := true) | return none
+  let some (sentences, lean) ← try ctx.runMetaM {} (sayConceptMade? c) catch _ => pure none | return none
+  let start := ctx.fileMap.toPosition range.start
+  let stop := ctx.fileMap.toPosition range.stop
+  let span : RpcSpan :=
+    { startLine := start.line - 1, startChar := start.column, endLine := stop.line - 1, endChar := stop.column }
+  let english := "\n".intercalate ("distill phrase" :: sentences.toList.map ("  " ++ ·.source))
+  return some {
+    id := makeDocumentId (toString id) [], declName := toString id, title? := some c.words, role := "definition"
+    span, headerSpan? := some span, headerOrigin := if stx.isOfKind ``conceptCmd then .lean else .english
+    isTermProof := true, statement? := some (joinSentences sentences.toList).text
+    englishHeader? := some english, leanHeader? := some lean, fullEnglish? := some english
+    verification := .fromCheck (stmtOk := !hasErrors) (proofOk := !hasErrors) (hasSorry := false)
+      (hasGaps := false) (hasDisallowedAxiom := false) (disallowedAxioms := #[])
+    steps := #[] }
+
 /-- A `notation` command or an instance gives a symbol to a definition, which can be anywhere else in
 the file. `true` if `target`, as written there, is the definition `declName`. -/
 private def notationIsFor (target declName : Name) : Bool :=
@@ -235,11 +295,13 @@ def translateCommand (cache : RenderCache) (tree : InfoTree) (hasErrors : Bool)
   let tree ← cache.attach tree
   let semanticTokens ← try extractSemanticTokens tree catch _ => pure #[]
   let (mathSpans, symbols) ← try extractMathSpans tree catch _ => pure (#[], {})
+  let (wordSpans, symbols) ← try extractWordSpans tree symbols catch _ => pure (#[], symbols)
   let extracted ← extractTree tree
   let declarations ← extracted.mapM fun d =>
     informalizeDecl d (hasErrors := hasErrors) (extraNotations := extraNotations d.declName)
+  let declarations := declarations ++ (← if extracted.isEmpty then wordsDeclaration? tree hasErrors else pure none).toArray
   let translation : CommandTranslation :=
-    { declarations, semanticTokens, mathSpans, symbolAtoms := symbols.atoms }
+    { declarations, semanticTokens, mathSpans, wordSpans, symbolAtoms := symbols.atoms }
   return { translation := translation.shift (-line), extracted, notations }
 
 end Distill

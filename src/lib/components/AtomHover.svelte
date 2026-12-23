@@ -3,6 +3,7 @@
 	import { resolve } from '$app/paths';
 	import RichText from '$lib/components/RichText.svelte';
 	import type { AtomInfo, AtomKind } from '$lib/lean/client';
+	import { explanationOf } from '$lib/richText/parse';
 	import type { TheoremLevelRef } from '$lib/server/levelTheorems';
 
 	let {
@@ -65,7 +66,6 @@
 
 	async function ensureResolved() {
 		if (resolved || loading || !resolveAtom || !atom.leanName) return;
-		if (atom.summary && atom.leanSignature && atom.module) return;
 		loading = true;
 		try {
 			const fresh = await resolveAtom(atom.kind, atom.leanName, atom.title);
@@ -76,6 +76,7 @@
 					title: fresh.title || atom.title,
 					summary: fresh.summary ?? atom.summary,
 					leanSignature: fresh.leanSignature ?? atom.leanSignature,
+					meaning: fresh.meaning ?? atom.meaning,
 					module: fresh.module ?? atom.module,
 					sourceLine: fresh.sourceLine ?? atom.sourceLine,
 					doc: fresh.doc ?? atom.doc
@@ -154,20 +155,14 @@
 			<span class="atom-title">{info.title || info.leanName}</span>
 		</div>
 
-		{#if info.summary}
+		{#each explanationOf(info) as segments, index (index)}
 			<div class="atom-summary">
-				<RichText text={info.summary} />
+				<RichText {segments} />
 			</div>
-		{/if}
+		{/each}
 
 		{#if info.leanSignature}
 			<pre class="atom-sig"><code>{info.leanSignature}</code></pre>
-		{/if}
-
-		{#if info.doc}
-			<div class="atom-doc">
-				<RichText text={info.doc} />
-			</div>
 		{/if}
 
 		{#if loading}
@@ -307,13 +302,6 @@
 		overflow-wrap: anywhere;
 		max-height: 8rem;
 		overflow-y: auto;
-	}
-
-	.atom-doc {
-		margin: 0 0 var(--space-2);
-		color: var(--color-text-muted);
-		font-size: var(--text-xs);
-		white-space: pre-wrap;
 	}
 
 	.atom-loading {

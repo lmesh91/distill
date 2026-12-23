@@ -32,6 +32,13 @@ const flattenTextParts = (parts: TextPart[]): string =>
 		)
 		.join('');
 
+/** The words that Document view shows for a step. */
+const textOf = (step: InteractiveStep): TextPart[] => step.sourceText ?? step.text ?? [];
+
+/** What Lean says in several steps, one below the other. */
+const joinTexts = (steps: InteractiveStep[]): TextPart[] =>
+	steps.flatMap((s, i) => [...(i ? [{ kind: 'text' as const, text: '\n' }] : []), ...textOf(s)]);
+
 const hasAdmittedStep = (step: InteractiveStep): boolean =>
 	Boolean(step.admitted || step.kind === 'gap' || step.children?.some(hasAdmittedStep));
 
@@ -98,7 +105,7 @@ function buildGeneratedChildren(steps: InteractiveStep[], parentId: string): Ste
 	const out: StepNode[] = [];
 	const seen = new Set<string>();
 	const toNode = (c: InteractiveStep, fid: string): StepNode | null => {
-		const eng = (c.englishSource ?? '').trim() || flattenTextParts(c.text ?? []).trim();
+		const eng = (c.englishSource ?? '').trim() || flattenTextParts(textOf(c)).trim();
 		const lean = (c.leanSource ?? '').trim();
 		if (!eng && !lean) return null;
 		const kids = (c.children ?? [])
@@ -111,7 +118,7 @@ function buildGeneratedChildren(steps: InteractiveStep[], parentId: string): Ste
 			lean,
 			kids,
 			Boolean(c.hasExpansion || kids.length > 0),
-			c.text
+			textOf(c)
 		);
 	};
 	for (const st of steps) {
@@ -215,12 +222,15 @@ export function reconcileInspection(
 
 	const declStartLine = (d: InteractiveDecl) =>
 		Math.min(d.span.startLine, d.headerSpan?.startLine ?? d.span.startLine);
-	const sortedDecls = [...decls].sort((a, b) => declStartLine(a) - declStartLine(b));
-	const declStarts = sortedDecls.map((d) => {
-		let s = Math.max(0, Math.min(declStartLine(d), hybridLines.length));
-		while (s > 0 && (hybridLines[s - 1] ?? '').trim().startsWith('@[')) s--;
-		return s;
-	});
+	// Lean counts attributes and the docstring as part of a declaration. Some declarations are made by
+	// another one (`@[to_additive]`) and have its lines: those lines are shown once.
+	const sortedDecls: InteractiveDecl[] = [];
+	for (const d of [...decls].sort((a, b) => declStartLine(a) - declStartLine(b))) {
+		const last = sortedDecls.at(-1);
+		if (!last || declStartLine(last) < declStartLine(d)) sortedDecls.push(d);
+		else if (!last.steps?.length && d.steps?.length) sortedDecls[sortedDecls.length - 1] = d;
+	}
+	const declStarts = sortedDecls.map((d) => Math.min(declStartLine(d), hybridLines.length));
 
 	const blocks: DocBlock[] = [];
 	if ((declStarts[0] ?? hybridLines.length) > 0)
@@ -289,7 +299,7 @@ export function reconcileInspection(
 		if (isTermProof && bodyStart >= bodyEndExcl) {
 			if (rawSteps.length > 0) {
 				inlineTermEnglishLines = formatIndentedEnglish(rawSteps, '  ');
-				inlineTermRichText = rawSteps[0]?.text;
+				inlineTermRichText = joinTexts(rawSteps);
 			}
 		} else if (isTermProof && bodyStart < bodyEndExcl) {
 			const rawLines = hybridLines.slice(bodyStart, bodyEndExcl);
@@ -318,7 +328,7 @@ export function reconcileInspection(
 					errorMessage: errMsg,
 					children: buildGeneratedChildren(rawSteps, stepId),
 					expanded: prev?.expanded ?? false,
-					richText: rawSteps[0]?.text,
+					richText: joinTexts(rawSteps),
 					leanStepId: rawSteps[0]?.id,
 					hybridSpan: { startLine: bodyStart, startChar: 0, endLine: bodyEndExcl - 1, endChar }
 				})
@@ -461,7 +471,7 @@ export function reconcileInspection(
 							errorMessage: errMsg,
 							children: [...authoredChildren, ...genChildren],
 							expanded: prev?.expanded ?? false,
-							richText: g.items.flatMap((it) => it.text ?? []),
+							richText: joinTexts(g.items),
 							leanStepId: primary.id,
 							hasExpansion: Boolean(primary.hasExpansion || g.items.some((it) => it.hasExpansion)),
 							hybridSpan: {

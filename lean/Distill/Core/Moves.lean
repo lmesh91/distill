@@ -211,7 +211,7 @@ where go : Move Formula Reason → MetaM Phrase
       if isObject then Core.say "Let {it}." [("it", ofKind [p])] else Core.say "Suppose that {it}." [("it", p)]
     let sentences := introduced.map sayOne
     -- Distill source has a sentence for each, and the reader sees them joined.
-    let source := "\n".intercalate (sentences.map (·.source))
+    let source := joinSentences sentences "\n"
     let (objects, facts) := (introduced.filter (·.1), introduced.filter (!·.1))
     let slots := [("objects", ofKind (objects.map (·.2))), ("facts", listPhrases (facts.map (·.2)))]
     let inOrder := (introduced.dropWhile (·.1)).all (!·.1)
@@ -225,7 +225,7 @@ where go : Move Formula Reason → MetaM Phrase
         Core.say (if hasMember || kind?.isSome then "Let {objects}." else "Let {objects} be arbitrary.") slots
       else if objects.isEmpty then Core.say "Suppose that {facts}." slots
       else Core.say "Let {objects} and suppose that {facts}." slots
-    return { text := shown.text, source }
+    return shown.writtenAs source
   | .claim claims facts reason manner closes => do
     let r ← reason.say
     -- "Since P and Q, P and Q" would say everything twice.
@@ -242,9 +242,8 @@ where go : Move Formula Reason → MetaM Phrase
     if closes then
       if manner == .known then
         let known := [("claims", ← listFormulas claims (Formula.asFact · (allInWords := claims.size == 1)))]
-        return {
-          text := (Core.say "We already know that {claims}, which is what we needed to show." known).text
-          source := (Core.say "Therefore, {claims}." slots).source }
+        return (Core.say "We already know that {claims}, which is what we needed to show." known).writtenAs
+          (Core.say "Therefore, {claims}." slots)
       if manner == .inParticular then
         return Core.say "In particular, {claims}." [("claims", ← listFormulas claims (Formula.asFact · (allInWords := claims.size == 1)))]
       -- "Therefore" follows on from something. A reason comes first instead.
@@ -363,7 +362,7 @@ where go : Move Formula Reason → MetaM Phrase
   | .wlog fact => do
     return Core.say "Without loss of generality, suppose that {fact}." [("fact", ← fact.asClaim)]
   | .done => return "We are done."
-  | .omit => return { text := #[.text "Proof omitted (gap)."], source := "Proof omitted." }
+  | .omit => return ("Proof omitted (gap)." : Phrase).writtenAs "Proof omitted."
   | .calculate start links => do
     let mut chain ← start.phrase
     for link in links do

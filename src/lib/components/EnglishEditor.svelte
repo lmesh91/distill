@@ -5,8 +5,6 @@
 		EditorView,
 		keymap,
 		placeholder as cmPlaceholder,
-		showTooltip,
-		type Tooltip,
 		type ViewUpdate
 	} from '@codemirror/view';
 	import type { ViewChange } from '$lib/document/hybridDocument';
@@ -24,6 +22,7 @@
 	import 'katex/dist/katex.min.css';
 	import '$lib/styles/livePreview.css';
 	import '$lib/styles/editorDiagnostics.css';
+	import { insertMenu } from '$lib/editor/insertMenu';
 	import { atomHover } from '$lib/editor/atomHover';
 
 	let {
@@ -31,7 +30,7 @@
 		status = 'Ready',
 		hasErrors = false,
 		readonly = false,
-		previewMeta = { lineSteps: new Map(), statementAtoms: new Map() },
+		previewMeta = { lineSteps: new Map() },
 		highlightedLines = [],
 		diagnostics = [],
 		showHeader = true,
@@ -105,78 +104,8 @@
 	let suppressScrollEmitUntil = 0;
 	let lastUserEditAt = 0;
 
-	const TEMPLATE_TRIGGERS: Record<
-		string,
-		{ label: string; template: string; selectStart: number; selectEnd: number }
-	> = {
-		theorem: {
-			label: 'Insert theorem template',
-			template: 'distill theorem <title>\n  <statement>\nproof\n  <proof>',
-			selectStart: 16,
-			selectEnd: 23
-		},
-		lemma: {
-			label: 'Insert lemma template',
-			template: 'distill lemma <title>\n  <statement>\nproof\n  <proof>',
-			selectStart: 14,
-			selectEnd: 21
-		},
-		def: {
-			label: 'Insert definition template',
-			template: 'distill def <name> (<args>) : <type> :=\n  <body>',
-			selectStart: 12,
-			selectEnd: 18
-		},
-		inductive: {
-			label: 'Insert inductive template',
-			template: 'distill inductive <name> where\n  | <ctor> : <type>',
-			selectStart: 18,
-			selectEnd: 24
-		}
-	};
-
-	const PLACEHOLDER_RE = /<(?:title|variables|statement|proof|name|args|type|body|ctor)>/g;
-
-	function jumpToNextPlaceholder(edView: EditorView): boolean {
-		const docStr = edView.state.doc.toString();
-		const fromPos = edView.state.selection.main.to;
-		PLACEHOLDER_RE.lastIndex = fromPos;
-		const m = PLACEHOLDER_RE.exec(docStr);
-		if (!m) return false;
-		edView.dispatch({
-			selection: { anchor: m.index, head: m.index + m[0].length },
-			scrollIntoView: true
-		});
-		return true;
-	}
-
-	function activeTemplateTrigger(state: EditorState) {
-		const sel = state.selection.main;
-		if (!sel.empty) return null;
-		const line = state.doc.lineAt(sel.head);
-		if (sel.head !== line.to) return null;
-		const trimmed = line.text.trim();
-		if (!trimmed || line.text.trimEnd() !== line.text) return null;
-		const spec = TEMPLATE_TRIGGERS[trimmed.toLowerCase()];
-		if (!spec) return null;
-		return { from: line.from, to: line.to, key: trimmed.toLowerCase(), spec };
-	}
-
-	function applyTemplateTrigger(edView: EditorView): boolean {
-		const trig = activeTemplateTrigger(edView.state);
-		if (!trig) return false;
-		edView.dispatch({
-			changes: { from: trig.from, to: trig.to, insert: trig.spec.template },
-			selection: {
-				anchor: trig.from + trig.spec.selectStart,
-				head: trig.from + trig.spec.selectEnd
-			}
-		});
-		return true;
-	}
-
 	const NESTED_OPEN_RE =
-		/^\s*(?:proof|distill\s+theorem\b.*|Case\b.*|We\s+show\s+both\s+inclusions\.|We\s+consider\s+two\s+cases\.|We\s+prove\s+both\b.*|First,\s+we\s+show\s+that\b.*|Next,\s+we\s+show\s+that\b.*|To\s+prove\b.*)$/i;
+		/^\s*(?:proof|distill\s+(?:theorem|lemma|def|example)\b.*|Case\b.*|We\s+show\s+both\s+inclusions\.|We\s+consider\s+two\s+cases\.|We\s+prove\s+both\b.*|First,\s+we\s+show\s+that\b.*|Next,\s+we\s+show\s+that\b.*|To\s+prove\b.*)$/i;
 
 	/** Backspace before the text of an indented line takes the line out one level. */
 	function outdentOnBackspace(edView: EditorView): boolean {
@@ -196,7 +125,7 @@
 		const currentIndent = text.match(/^(\s*)/)?.[1] ?? '';
 		let nextIndent = currentIndent;
 		const beforeCursor = text.slice(0, sel.from - line.from).trimEnd();
-		if (NESTED_OPEN_RE.test(text) || (beforeCursor.trim() && beforeCursor.endsWith(':'))) {
+		if (NESTED_OPEN_RE.test(beforeCursor) || (beforeCursor.trim() && beforeCursor.endsWith(':'))) {
 			nextIndent = currentIndent + '  ';
 		} else if (text.trim() === '' && currentIndent.length >= 2) {
 			nextIndent = currentIndent.slice(0, -2);
@@ -264,14 +193,13 @@
 			keymap.of([
 				{
 					key: 'Tab',
-					run: (v) =>
-						!readonly && (applyTemplateTrigger(v) || jumpToNextPlaceholder(v) || indentMore(v)),
+					run: (v) => !readonly && indentMore(v),
 					shift: (v) => !readonly && indentLess(v)
 				},
 				{ key: 'Backspace', run: (v) => !readonly && outdentOnBackspace(v) },
 				{
 					key: 'Enter',
-					run: (v) => (readonly ? false : applyTemplateTrigger(v) || handleSmartEnter(v))
+					run: (v) => !readonly && handleSmartEnter(v)
 				}
 			])
 		);
@@ -330,42 +258,17 @@
 			})
 		);
 
-		const templateTooltip = showTooltip.compute(['doc', 'selection'], (st): Tooltip | null => {
-			if (readonly) return null;
-			const trig = activeTemplateTrigger(st);
-			if (!trig) return null;
-			return {
-				pos: trig.from,
-				above: true,
-				create(edView) {
-					const dom = document.createElement('div');
-					dom.className = 'cm-distill-template-tip';
-					const btn = document.createElement('button');
-					btn.type = 'button';
-					btn.className = 'cm-distill-template-btn';
-					btn.textContent = `${trig.spec.label} (Tab / Enter)`;
-					btn.onmousedown = (e) => {
-						e.preventDefault();
-						applyTemplateTrigger(edView);
-						edView.focus();
-					};
-					dom.appendChild(btn);
-					return { dom };
-				}
-			};
-		});
-
 		const state = EditorState.create({
 			doc: code,
 			extensions: [
 				drawSelection(),
+				insertMenu,
 				sharedHistoryKeymap,
 				keymap.of(defaultKeymap),
 				EditorView.lineWrapping,
 				EditorState.readOnly.of(readonly),
 				EditorView.editable.of(!readonly),
 				leanUnicode(),
-				templateTooltip,
 				livePreviewExtension(true),
 				atomHover,
 				leanDiagnostics(),
@@ -428,6 +331,17 @@
 						fontWeight: '600',
 						padding: '4px 8px',
 						cursor: 'pointer'
+					},
+					'.cm-distill-template-btn[role="option"]': {
+						display: 'block',
+						width: '100%',
+						minWidth: '8rem',
+						textAlign: 'left',
+						borderRadius: '4px',
+						color: 'var(--color-text)'
+					},
+					'.cm-distill-template-btn:hover, .cm-distill-template-btn[aria-selected="true"]': {
+						backgroundColor: 'var(--color-brand-soft)'
 					},
 					'.cm-gutters': {
 						display: 'none'

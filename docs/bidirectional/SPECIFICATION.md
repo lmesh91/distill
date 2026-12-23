@@ -60,6 +60,7 @@ The rules that the English and Lean views must keep. [`CONSTITUTION.md`](../../C
 | 2.9      | `Tests.WordsAndFormulas`                                                                              |
 | 3.1      | `Tests.RpcSuite`                                                                                      |
 | 3.2      | `src/lib/lean/client.test.ts`, `src/lib/editor/editorState.test.ts`                                   |
+| 4.1      | `Tests.HoverableWords`, `src/lib/editor/livePreview.test.ts`                                          |
 | 4.2, 5.1 | `Tests.Regression`                                                                                    |
 | 4.3      | `Tests.NoHiddenReasoning`                                                                             |
 | 6.1      | `Tests.ConstructExtensibility`, `Tests.DomainExtensibility`, `Tests.ExtensibilityCheck`               |

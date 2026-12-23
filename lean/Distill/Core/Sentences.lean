@@ -35,6 +35,73 @@ def SaidConcept.many (c : SaidConcept) : Phrase := followedBy c.plural c.tail
 def SaidConcept.named (c : SaidConcept) (names : List Phrase) : Phrase :=
   followedBy ((if names.length > 1 then c.plural else c.singular) ++ " " ++ listPhrases names) c.tail
 
+/-- What the reader sees when pointing at `label`, which are words for `c`. -/
+def Concept.hoverInfo (c : Concept) (label : String) : MetaM AtomInfo :=
+  match c.decl? with
+  | some decl => constHoverInfo .definition label decl
+  | none => return { kind := .definition, title := label, leanName? := some (toString c.id), doc? := c.doc? }
+
+mutual
+
+/-- The words of `c` for `e`, if `e` is an instance of it. -/
+partial def Concept.saidOf? (c : Concept) (e : Expr) : MetaM (Option SaidConcept) :=
+  withoutModifyingState <| withNewMCtxDepth do
+    let levels ← c.levelParams.mapM fun _ => mkFreshLevelMVar
+    let value := c.value.instantiateLevelParams c.levelParams levels
+    let (args, infos, _) ← forallMetaTelescope (← inferType value)
+    let body := (mkAppN value args).headBeta
+    unless ← withReducible (isDefEq body e) do return none
+    let names ← args.mapM fun a => return (← a.mvarId!.getDecl).userName
+    let argument (n : Name) : MetaM (Option Expr) := do
+      let some i := names.idxOf? n | return none
+      let a ← instantiateMVars args[i]!
+      return if a.hasExprMVar then none else some a
+    let fill (form : Array FormPart) : MetaM (Option Phrase) := do
+      let mut words : Array (Phrase ⊕ String) := #[]
+      for part in form do
+        match part with
+        | .word w => words := words.push (.inr w)
+        | .slot n =>
+          let some a ← argument n | return none
+          -- "list of natural numbers"
+          let kind? ← if words.back? matches some (.inr "of") then conceptOf? a [.type] (!·.isOpen) else pure none
+          let said ← match kind? with
+            | some kind => pure kind.many
+            | none =>
+              let filler ← formulaPhrase a
+              -- "set of elements of α", as nobody says "set of α". But "subgroup of G" is about a group.
+              let hasStructure ← (args.zip infos).anyM fun (x, info) => do
+                return info.isInstImplicit && (← instantiateMVars (← inferType x)).getAppArgs.contains a
+              let isKind := words.back? matches some (.inr "of") && !c.words.startsWith "element" &&
+                !hasStructure && (← whnf (← inferType a)).isSort
+              pure (if isKind then say "elements of {type}" [("type", filler)] else filler)
+          words := words.push (.inl said)
+      -- Words next to each other are one link to the definition.
+      let mut parts : List Phrase := []
+      let mut run : List String := []
+      for w in words.toList.map some ++ [none] do
+        if let some (.inr w) := w then run := run ++ [w]; continue
+        unless run.isEmpty do
+          let label := " ".intercalate run
+          let link ← if areTelling run then pure (TextPart.atom (← c.hoverInfo label) #[.text label])
+            else pure (.text label)
+          parts := parts ++ [{ text := #[link], source := label }]
+          run := []
+        if let some (.inl p) := w then parts := parts ++ [p]
+      let out := match parts with
+        | [] => ("" : Phrase)
+        | p :: ps => ps.foldl (init := p) fun out q => out ++ " " ++ q
+      return some out
+    -- Only a noun can have a name inside it.
+    let split (form : Array FormPart) := if c.wordClass == .noun then headOf form + 1 else form.size
+    let head (form : Array FormPart) := fill (form.extract 0 (split form))
+    let some singular ← head c.singular | return none
+    let some plural ← head c.plural | return none
+    let some tail ← fill (c.singular.extract (split c.singular) c.singular.size) | return none
+    let subjects ← c.subjects.mapM argument
+    if subjects.any (·.isNone) then return none
+    return some { concept := c, subjects := subjects.filterMap (·), singular, plural, tail }
+
 /-- The concept that `e` is about, if there are words for it. -/
 partial def conceptOf? (e : Expr) (senses : List Sense) (accept : Concept → Bool := fun _ => true) : MetaM (Option SaidConcept) := do
   let e := e.consumeMData
@@ -47,66 +114,11 @@ partial def conceptOf? (e : Expr) (senses : List Sense) (accept : Concept → Bo
   let env ← getEnv
   let concepts := concepts.filter (·.isLocal env) ++ concepts.filter (!·.isLocal env)
   for c in concepts do
-    if !senses.contains c.sense || !accept c then continue
-    let found? ← withoutModifyingState <| withNewMCtxDepth do
-      let levels ← c.levelParams.mapM fun _ => mkFreshLevelMVar
-      let value := c.value.instantiateLevelParams c.levelParams levels
-      let (args, infos, _) ← forallMetaTelescope (← inferType value)
-      let body := (mkAppN value args).headBeta
-      unless ← withReducible (isDefEq body e) do return none
-      let names ← args.mapM fun a => return (← a.mvarId!.getDecl).userName
-      let argument (n : Name) : MetaM (Option Expr) := do
-        let some i := names.idxOf? n | return none
-        let a ← instantiateMVars args[i]!
-        return if a.hasExprMVar then none else some a
-      let fill (form : Array FormPart) : MetaM (Option Phrase) := do
-        let mut words : Array (Phrase ⊕ String) := #[]
-        for part in form do
-          match part with
-          | .word w => words := words.push (.inr w)
-          | .slot n =>
-            let some a ← argument n | return none
-            -- "list of natural numbers"
-            let kind? ← if words.back? matches some (.inr "of") then conceptOf? a [.type] (!·.isOpen) else pure none
-            let said ← match kind? with
-              | some kind => pure kind.many
-              | none =>
-                let filler ← formulaPhrase a
-                -- "set of elements of α", as nobody says "set of α". But "subgroup of G" is about a group.
-                let hasStructure ← (args.zip infos).anyM fun (x, info) => do
-                  return info.isInstImplicit && (← instantiateMVars (← inferType x)).getAppArgs.contains a
-                let isKind := words.back? matches some (.inr "of") && !c.words.startsWith "element" &&
-                  !hasStructure && (← whnf (← inferType a)).isSort
-                pure (if isKind then say "elements of {type}" [("type", filler)] else filler)
-            words := words.push (.inl said)
-        -- Words next to each other are one link to the definition.
-        let mut parts : List Phrase := []
-        let mut run : List String := []
-        for w in words.toList.map some ++ [none] do
-          if let some (.inr w) := w then run := run ++ [w]; continue
-          unless run.isEmpty do
-            let label := " ".intercalate run
-            let link ← match c.decl? with
-              | some d => definitionPhrase d label
-              | none => pure label
-            parts := parts ++ [link]
-            run := []
-          if let some (.inl p) := w then parts := parts ++ [p]
-        let out := match parts with
-          | [] => ("" : Phrase)
-          | p :: ps => ps.foldl (init := p) fun out q => out ++ " " ++ q
-        return some out
-      -- Only a noun can have a name inside it.
-      let split (form : Array FormPart) := if c.wordClass == .noun then headOf form + 1 else form.size
-      let head (form : Array FormPart) := fill (form.extract 0 (split form))
-      let some singular ← head c.singular | return none
-      let some plural ← head c.plural | return none
-      let some tail ← fill (c.singular.extract (split c.singular) c.singular.size) | return none
-      let subjects ← c.subjects.mapM argument
-      if subjects.any (·.isNone) then return none
-      return some { concept := c, subjects := subjects.filterMap id, singular, plural, tail : SaidConcept }
-    if let some found := found? then return some found
+    if senses.contains c.sense && accept c then
+      if let some said ← c.saidOf? e then return some said
   return none
+
+end
 
 /-- The noun for a type, such as "natural number" or "function from A to B". Not for a noun that leaves
 out a type, such as "set": what it is a set of has to be clear from the context. -/
@@ -131,9 +143,7 @@ private def hasNotation (e : Expr) : MetaM Bool := do
   return !(stx.raw.isOfKind ``Parser.Term.app || stx.raw.isIdent || stx.raw.isOfKind ``Parser.Term.explicit)
 
 /-- "n is even", "A and B are disjoint", "a divides b", or that it is not so. -/
-private def sayConcept? (e : Expr) (isNegated : Bool) : MetaM (Option Phrase) := do
-  if (← conceptKeyKnown e) == false || (← hasNotation e) then return none
-  let some said ← conceptOf? e [.property, .ofType] | return none
+def SaidConcept.claim (said : SaidConcept) (isNegated : Bool := false) : MetaM Phrase := do
   let subjects ← said.subjects.toList.mapM fun s => formulaPhrase s
   let isPlural := subjects.length > 1
   let is := (if isPlural then " are " else " is ") ++ (if isNegated then "not " else "")
@@ -144,7 +154,13 @@ private def sayConcept? (e : Expr) (isNegated : Bool) : MetaM (Option Phrase) :=
     | .verb =>
       if isNegated then (if isPlural then " do not " else " does not ") ++ said.many
       else " " ++ (if isPlural then said.many else said.one)
-  return some (listPhrases subjects ++ rest)
+  return listPhrases subjects ++ rest
+
+/-- `e`, or that it is not so, in the words of a concept. -/
+private def sayConcept? (e : Expr) (isNegated : Bool) : MetaM (Option Phrase) := do
+  if (← conceptKeyKnown e) == false || (← hasNotation e) then return none
+  let some said ← conceptOf? e [.property, .ofType] | return none
+  return some (← said.claim isNegated)
 where
   conceptKeyKnown (e : Expr) : MetaM Bool :=
     return (getConcepts (← getEnv)).byHead.contains (headKey e)
@@ -387,5 +403,48 @@ where
     | none, _ =>
       if objectsLast && !vars.isEmpty then return (← simple e) ++ " " ++ sayObjects needsTypes vars
       return forEvery (← simple e)
+
+/-! ## What something means -/
+
+/-- What the reader is told about a definition, theorem or concept on request. -/
+structure Explanation extends AtomInfo where
+  /-- What it means, in words: "n is even if there exists k such that n = 2k." -/
+  meaning? : Option RichText := none
+  deriving Inhabited, FromJson, ToJson
+
+/-- `new` means `body`. `said?` is what to call `new`, if it is not a formula. -/
+private def sayMeaning (new body : Expr) (said? : Option SaidConcept) : MetaM Phrase := do
+  if ← isProp body then
+    let claim ← said?.elim (sayProp new) (·.claim)
+    return say "{claim} if {body}." [("claim", claim), ("body", ← sayProp body)]
+  match said? with
+  | none => return (← formulaPhrase (← mkEq new body)) ++ "."
+  | some said =>
+    let slots := [("name", said.one), ("body", ← formulaPhrase body)]
+    return if said.concept.wordClass == .operation then say "The {name} is {body}." slots
+      else say "A {name} is an element of {body}." slots
+
+/-- What `name` means: a definition, or a concept that a library gives words and a meaning. -/
+private def meaningOf? (name : Name) : MetaM (Option Phrase) := do
+  let env ← getEnv
+  if let some c := (getConcepts env).byId.get? name then
+    return ← lambdaTelescope c.value fun _ body => do
+      let some said ← c.saidOf? body | return none
+      return some (← sayMeaning body body said)
+  let some (.defnInfo info) := env.find? name | return none
+  lambdaTelescope info.value fun xs body => do
+    -- What Lean makes of a recursive definition is not what its author wrote.
+    if body.getUsedConstants.any fun c => isAuxRecursor env c || isRecCore env c || isMatcherCore env c then
+      return none
+    let new := mkAppN (.const name (info.levelParams.map .param)) xs
+    return some (← sayMeaning new body none)
+
+/-- Everything there is to say about `name`, called `title`. -/
+def explain (kind : AtomKind) (title : String) (name : Name) : MetaM Explanation := do
+  let info ← match (getConcepts (← getEnv)).byId.get? name with
+    | some c => c.hoverInfo title
+    | none => constHoverInfo kind title name
+  let meaning? ← try meaningOf? name catch _ => pure none
+  return { info with kind, meaning? := meaning?.map (·.text), sourceLine? := sourceLineOf? (← getEnv) name }
 
 end Distill.Core

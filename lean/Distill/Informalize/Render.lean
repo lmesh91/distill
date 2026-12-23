@@ -388,7 +388,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       id := makeDocumentId (toString declName) (path ++ [98, i]), kind := .detail, text := phrase.text
       anchorHash := computeAnchorHash StepKind.detail.toWire phrase.source goalFp
       leanSpans := pstep.spans, nestingDepth := path.length, origin := .generated, folded := true
-      englishSource? := some phrase.source : InteractiveStep }
+      englishSource? := some phrase.source, sourceText? := phrase.sourceText? : InteractiveStep }
   let mkStep (kind : StepKind) (phrase : Phrase) (leanSource? : Option String := some source)
       (englishSource? : Option String := some phrase.source)
       (sourceMode : StepSourceMode := .lean)
@@ -400,6 +400,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     leanSpans := pstep.spans, originRelation, nodeIds, nestingDepth := pathPrefix.length
     tactic? := some tactic
     sourceMode, origin := pstep.origin, folded := pstep.folded, englishSource?, leanSource?
+    sourceText? := phrase.sourceText?
     children := children ++ traced, hasExpansion := !(children ++ traced).isEmpty, verifiedGivenAdmitted := pstep.admittedDeps
     admitted := pstep.isAdmitted || children.any (·.admitted)
   }

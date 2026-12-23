@@ -157,7 +157,7 @@ private def caseOf (f : Name) (params : List String) (equation : Syntax) :
 private def readDefinition? (body : Syntax) (binders : Array Binder) : CommandElabM (Option Defined) := do
   let params := explicitNames binders
   let words := definedWords body
-  if let some x := words.find? fun w => w.length == 1 && w != "a" && !params.contains w then
+  if let some x := words.find? fun w => w.length == 1 && w != "a" && !params.contains w && (applied? params words).isNone then
     throwErrorAt body "nothing says what '{x}' is. Start with a line such as 'Let {x} be an integer.'"
   -- The full stop comes last.
   let said := body[body.getNumArgs - 2]
