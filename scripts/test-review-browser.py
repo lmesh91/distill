@@ -267,7 +267,28 @@ def check_drafts(page):
     print("[PASS] the document and its Lean are saved apart, and a file keeps its line ends")
 
 
+def check_new_line_at_end(page):
+    """Enter at the end, its indentation deleted, a pause, and then more text."""
+    prefix = "import Distill\nopen Distill Distill.English\n\ntheorem t : True := by\n  trivial"
+    for view, editor in [("document", ".english-editor"), ("code", ".lean-editor")]:
+        load(page, prefix)
+        show(page, view)
+        page.locator(f"{editor} .cm-content").click()
+        page.keyboard.press("Control+End")
+        page.keyboard.press("Enter")
+        if ty.editor_state(page, view)["lines"][-1]:
+            page.keyboard.press("Shift+Home")
+            page.keyboard.press("Backspace")
+        page.wait_for_timeout(1800)
+        page.keyboard.type("#check Nat")
+        settle(page)
+        source = ty.source_of(page)
+        assert source.rstrip().endswith("\n#check Nat"), f"{view}: the new line is gone: {source!r}"
+        print(f"[PASS] a new line at the end stays while the author pauses, {view} view")
+
+
 CHECKS = {
+    "new line at the end": check_new_line_at_end,
     "context": check_context,
     "prose": check_prose,
     "unknown command": check_unknown_command,

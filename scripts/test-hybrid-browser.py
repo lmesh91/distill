@@ -28,6 +28,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 from free_ports import require_free_ports
+from test_browser import launch_browser
 
 ROOT = Path(__file__).resolve().parent.parent
 NODE_BIN = str(Path.home() / ".local/node22/bin")
@@ -108,7 +109,7 @@ def run_tests():
         time.sleep(2.5)
         wait_port("http://127.0.0.1:4194/e2e-lean", timeout=25)
         with sync_playwright() as p:
-            browser = p.chromium.launch()
+            browser = launch_browser(p)
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             page.goto("http://127.0.0.1:4194/e2e-lean", wait_until="networkidle")
             wait_verified(page)
