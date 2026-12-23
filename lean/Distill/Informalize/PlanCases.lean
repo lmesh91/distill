@@ -112,7 +112,8 @@ private def planTargets (declName : Name) (step : ExtractedStep) (before : Metav
   if let #[(_, only)] := cases then
     if !elimination.isInduction then
       let some moves ← inCase lctx goals[0]! targets fun _ => openTargets declName targets types only | return none
-      return some (intros ++ moves, #[])
+      let goal : Formula := { expr := goals[0]!.type, lctx := goals[0]!.lctx, mctx := ← getMCtx }
+      return some (intros ++ moves, if step.hasAlternatives then #[{ goal, isOnly := true }] else #[])
   if !elimination.isInduction && cases.any (·.2.isEmpty) then return none
   let start := intros ++ (← beforeCases declName targets types elimination.isInduction goals.size)
   if elimination.isInduction && !step.hasAlternatives then if let #[(_, only)] := cases then

@@ -85,8 +85,8 @@ partial def planCompoundClose (env : Environment) (declName : Name)
   let proofArgs ← collectDirectProofArgs valClean
   let proofArgs ← if valClean.isAppOf ``And.intro then pure proofArgs else
     proofArgs.flatMapM fun (a, aTy) => partsOf a aTy
-  -- "f x = f x" goes without saying.
-  let proofArgs := proofArgs.filter fun (_, aTy) => !(aTy.eq?.any fun (_, x, y) => x == y)
+  -- "f x = f x" goes without saying, unless it is a part of what we show.
+  let proofArgs := if valClean.isAppOf ``And.intro then proofArgs else proofArgs.filter fun (_, aTy) => !(aTy.eq?.any fun (_, x, y) => x == y)
   let steps ← proofArgs.filterM fun (a, _) => return !(← isTrivialProofArg a)
   if steps.isEmpty then return none
   -- What is left uses the claims of these steps, which stand for their proofs.
@@ -148,7 +148,7 @@ partial def planExprProof (env : Environment) (declName : Name) (span : RpcSpan)
   let goalType ← instantiateMVars goalType
   let term := StepSource.term (← Formula.of proofTerm)
   if proofTerm.isLambda then
-    return ← lambdaTelescope proofTerm fun fvars body => do
+    return ← lambdaTelescope proofTerm fun fvars body => do withLCtx (← namedByGoal fvars goalType) (← getLocalInstances) do
       let decls ← fvars.mapM (·.fvarId!.getDecl)
       let lctxClean ← withReadableNames (← getLCtx)
       withLCtx lctxClean (← getLocalInstances) do
@@ -247,6 +247,16 @@ partial def planWitness (env : Environment) (declName : Name) (span : RpcSpan)
   if works then return #[step]
   return #[step] ++ (← planExprProof env declName span goal proof (startIdx + 1) admittedFVars)
 
+/-- A variable that the proof does not name has the name that the goal gives it, if the goal is
+written with one. -/
+partial def namedByGoal (xs : Array Expr) (goal : Expr) : MetaM LocalContext := do
+  let mut (lctx, goal) := (← getLCtx, goal)
+  for x in xs do
+    let .forallE n _ b _ := goal.consumeMData | break
+    if hasMadeUpName (lctx.get! x.fvarId!) && !n.hasMacroScopes then lctx := lctx.setUserName x.fvarId! n
+    goal := b.instantiate1 x
+  return lctx
+
 /-- The cases of a `match`, a recursor, or a theorem such as `Or.elim`. -/
 partial def planElimination (env : Environment) (declName : Name) (span : RpcSpan) (goal : Formula)
     (elimination : Elimination) (source : StepSource) (startIdx : Nat)
@@ -257,17 +267,27 @@ partial def planElimination (env : Environment) (declName : Name) (span : RpcSpa
   let count := alternatives.size
   if count == 0 then
     return some #[mkLeanStep startIdx (.move (← contradictionBy declName targets)) span source]
+  -- A `match` in which the theorem is used for something smaller is an induction.
+  let recursive (a : Alternative) : MetaM (Array Expr) := a.enter fun _ body => do
+    (← supportOf body).filterM isRecursiveCall
+  let isRecursive ← if areFacts || targets.size != 1 then pure false else
+    alternatives.anyM fun a => return !(← recursive a).isEmpty
+  let isInduction := elimination.isInduction || isRecursive
   -- What one alternative gives, and the steps in it.
   let plan (a : Alternative) (idx : Nat) : MetaM (GivenCase × Array PlannedStep) := do
     a.enter fun xs body => do
       let lctx ← withReadableNames (← getLCtx)
       withLCtx lctx (← getLocalInstances) do
         let given ← readCase targets a (xs.map (lctx.get! ·.fvarId!))
+        let calls ← if isRecursive then (← supportOf body).filterM isRecursiveCall else pure #[]
+        let given := { given with
+          isAboutObject := calls.all fun c => given.objects.any fun x => c.getAppArgs.contains x.expr
+          hypotheses := given.hypotheses ++ (← calls.mapM fun c => do Formula.of (← inferType c)) }
         let bodyGoal ← if areFacts then pure goal.expr else instantiateMVars (a.goal.beta xs)
         return (given, ← planExprProof env declName span bodyGoal body idx admittedFVars)
   let isAdmitted (kids : Array PlannedStep) := kids.any (·.isAdmitted)
   if let #[only] := alternatives then
-    if elimination.isInduction then return none
+    if isInduction then return none
     let some opening ← only.enter fun xs _ => do
         withLCtx (← withReadableNames (← getLCtx)) (← getLocalInstances) do
           let decls ← xs.mapM (·.fvarId!.getDecl)
@@ -276,12 +296,12 @@ partial def planElimination (env : Environment) (declName : Name) (span : RpcSpa
     let opening := opening.mapIdx fun i m => mkLeanStep (startIdx + i) (.move m) span (if i == 0 then source else .written "")
     let (_, rest) ← plan only (startIdx + opening.size)
     return some (opening ++ rest)
-  let mut steps := (← beforeCases declName targets types elimination.isInduction count).mapIdx fun i m =>
+  let mut steps := (← beforeCases declName targets types isInduction count).mapIdx fun i m =>
     mkLeanStep (startIdx + i) (.move m) span source
   for a in alternatives do
     let (given, kids) ← plan a 0
-    if given.isEmpty && !elimination.isInduction then return none
-    let (action, start) := given.asBranch elimination.isInduction goal
+    if given.isEmpty && !isInduction then return none
+    let (action, start) := given.asBranch isInduction goal
     let start := start.map fun m => mkLeanStep 0 (.move m) span (.written "")
     let kids := (start ++ kids).mapIdx fun i s => { s with idx := i }
     steps := steps.push <| mkLeanStep (startIdx + steps.size) action span source (children := kids)

@@ -57,9 +57,13 @@ private def positions? (c : Name) : MetaM (Option Positions) := do
   return some { motive := info.motivePos, targets := info.targetsPos.back?.toArray }
 
 /-- `n + 1` reads better than `n.succ`, and is the same. -/
-private def withPlusOne (e : Expr) : Expr := e.replace fun
-  | .app (.const ``Nat.succ _) n => some (mkNatAdd n (mkNatLit 1))
-  | _ => none
+private partial def withPlusOne (e : Expr) : Expr := e.replace fun e =>
+  match count e with
+  | (_, 0) => none
+  | (n, k) => some (mkNatAdd (withPlusOne n) (mkNatLit k))
+where count : Expr → Expr × Nat
+  | .app (.const ``Nat.succ _) n => let (m, k) := count n; (m, k + 1)
+  | e => (e, 0)
 
 /-- Read `e` as an eliminator that is applied to all of its alternatives. -/
 private def readElimination? (e : Expr) : MetaM (Option Elimination) := do
@@ -83,7 +87,7 @@ private def readElimination? (e : Expr) : MetaM (Option Elimination) := do
           let values := result.getAppArgs
           let values ← (values.extract (values.size - at_.targets.size)).mapM (mkLambdaFVars objects ·)
           let goal := (result.replaceFVar m motive).headBeta
-          let goal := (← mkLambdaFVars xs goal).replaceFVar m motive
+          let goal := withPlusOne ((← mkLambdaFVars xs goal).replaceFVar m motive)
           return some { isHypothesis, values := values.map withPlusOne, goal, proof := arg : Alternative }
         if let some read := read? then alternatives := alternatives.push read
       type := b.instantiate1 (if i == at_.motive then m else arg)

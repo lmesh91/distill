@@ -32,6 +32,8 @@ structure GivenCase where
   facts : Array Formula := #[]
   /-- Induction hypotheses. -/
   hypotheses : Array Formula := #[]
+  /-- They say the claim for the object itself, and not for something else that is smaller. -/
+  isAboutObject : Bool := true
   deriving Inhabited
 
 def GivenCase.isEmpty (c : GivenCase) : Bool := c.objects.isEmpty && c.facts.isEmpty
@@ -68,7 +70,12 @@ def contradictionBy (declName : Name) (proofs : Array Expr) : MetaM (Move Formul
   let mut facts := #[]
   let mut reason : Reason := {}
   for shown in proofs do
-    let (used, why) ← supportFor declName shown (← instantiateMVars (← inferType shown))
+    let claim ← instantiateMVars (← inferType shown)
+    let (used, why) ← supportFor declName shown claim
+    -- "x ∈ ∅" cannot be, because of what ∅ is.
+    let isPlain := proofs.size > 1 || claim.isFalse || !shown.consumeMData.isFVar
+    let definition? ← if isPlain then pure none else unfoldedConcept? shown (mkConst ``False) #[] #[claim]
+    let why := { why with definition? := why.definition? <|> definition? }
     facts := facts ++ used
     reason := { theorems := reason.theorems ++ why.theorems
                 definition? := reason.definition? <|> why.definition?
@@ -131,7 +138,7 @@ def GivenCase.asBranch (c : GivenCase) (isInduction : Bool) (goal : Formula) :
     let isGeneral := goal.expr.consumeMData.isForall
     let suppose? : Option (Move Formula Reason) := match c.objects, c.hypotheses with
       | #[object], #[hypothesis] =>
-        if isGeneral || !hypothesis.expr.consumeMData.isForall then some (.supposeFor object) else none
+        if !c.isAboutObject then none else if isGeneral || !hypothesis.expr.consumeMData.isForall then some (.supposeFor object) else none
       | _, _ => none
     (.move (.inductionCase true false),
       #[suppose?.getD (.introduce (c.objects.map (Intro.object ·) ++ c.hypotheses.map (Intro.fact ·)))])
@@ -141,6 +148,12 @@ def witnessMove (property value : Expr) (works : Bool) : MetaM (Move Formula Rea
   let (name, type) ← match property with
     | .lam x type _ _ => pure (x.eraseMacroScopes, type)
     | _ => pure (`x, ← inferType value)
-  withLocalDeclD name type fun x => return .witness #[← Formula.of x] #[← Formula.of value] works
+  let value_ ← Formula.of value
+  -- "Take x", and not "Take x' = x".
+  let isNamed ← match value.consumeMData with
+    | .fvar id => pure ((← id.getUserName) == name)
+    | _ => pure false
+  if isNamed then return .witness #[value_] #[value_] works
+  withLocalDeclD name type fun x => return .witness #[← Formula.of x] #[value_] works
 
 end Distill.Informalize

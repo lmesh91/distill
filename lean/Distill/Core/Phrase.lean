@@ -76,6 +76,15 @@ private def withReadableBinder : Expr → Expr
   | .forallE x type body info => .forallE x.eraseMacroScopes type body info
   | e => e
 
+/-- `(a, b).1` is `a`. Substituting leaves such terms behind. -/
+private def partOfPair? (env : Environment) (e : Expr) : Option Expr := do
+  let info ← env.getProjectionFnInfo? (← e.getAppFn.constName?)
+  guard (!info.fromClass && e.getAppNumArgs == info.numParams + 1)
+  let made := e.appArg!
+  let .ctorInfo ctor ← env.find? (← made.getAppFn.constName?) | none
+  guard (ctor.name == info.ctorName && made.getAppNumArgs == ctor.numParams + ctor.numFields)
+  return made.getArg! (ctor.numParams + info.i)
+
 /-- Pretty-print an `Expr` without universe, explicit-arg, or hygienic `✝` noise. -/
 def ppExprClean (e : Expr) : MetaM String := do
   let e ← instantiateMVars e
@@ -88,6 +97,7 @@ def ppExprClean (e : Expr) : MetaM String := do
       withOptions (fun o => o.setBool `pp.universes false |>.setBool `pp.explicit false) do
         let e ← Meta.transform e (pre := fun sub => do
           if sub.isApp && sub.getAppFn.isLambda then return .visit sub.headBeta
+          if let some part := partOfPair? (← getEnv) sub then return .visit part
           if sub.isBinding && sub.bindingName!.hasMacroScopes then
             return .continue (withReadableBinder sub)
           if sub.isAppOfArity ``List.Mem 3 then

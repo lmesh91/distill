@@ -250,6 +250,11 @@ def withoutSimpCopy (e : Expr) : MetaM Expr := do
   let levels := ((← getEnv).find? c).elim [] (·.levelParams)
   return (value.instantiateLevelParams levels us).beta e.getAppArgs
 
+/-- Whether `e` applies the theorem that is being proved. -/
+def isRecursiveCall (e : Expr) : MetaM Bool := do
+  let some fn := e.getAppFn.fvarId? | return false
+  return ((← getLCtx).find? fn).any (·.isAuxDecl)
+
 /-- What `supportOf` found so far. -/
 structure Support where
   found : Array Expr := #[]
@@ -282,6 +287,8 @@ where
       if original != e then return ← visit original
       let fn := e.getAppFn
       let args := e.getAppArgs
+      -- What a proof by recursion says about something smaller.
+      if ← isRecursiveCall e then return ← add e
       if fn.constName?.any (isTacticInternal (← getEnv)) then return ← onlyFacts (args.forM visit)
       if fn.isConst then add e else visit fn
       for arg in args, isFound in ← foundByLean fn args do
@@ -342,7 +349,8 @@ def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (claim val : 
   let mut claims : Array Expr := #[]
   let mut theorems : Array Citation := #[]
   for used in support do
-    if let some d := used.fvarId?.bind lctxBefore.find? then
+    if ← isRecursiveCall used then claims := claims.push (← instantiateMVars (← inferType used)).headBeta
+    else if let some d := used.fvarId?.bind lctxBefore.find? then
       if !d.isImplementationDetail && (← isProp d.type) then facts := facts.push d
     else if used.isMVar then
       if ← isProof used then claims := claims.push (← inferType used)
@@ -368,7 +376,7 @@ def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (claim val : 
 def isTrivialProofArg (e : Expr) : MetaM Bool := do
   if (methodOfProof? (← getEnv) e).isSome then return false
   let e := e.consumeMData
-  if e.isFVar || e.isConst then return true
+  if e.isFVar || e.isConst || (← isRecursiveCall e) then return true
   -- What holds by definition says which example `⟨0, rfl⟩` is about.
   if e.getAppFn.constName?.all reflProofs.contains then return false
   return !(← e.getAppArgs.anyM fun a => return !a.hasLooseBVars && (← isProof a))

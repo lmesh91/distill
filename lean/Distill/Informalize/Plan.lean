@@ -94,7 +94,7 @@ private def leavesParts (env : Environment) (proof : Expr) : Bool := Id.run do
 private def traceStep (declName : Name) (step : ExtractedStep) (planned : PlannedStep) :
     IO (Array (Move Formula Reason)) := do
   if planned.sourceMode == .english || !planned.children.isEmpty then return #[]
-  if !(planned.action matches .move (.claim ..) | .move (.reduce ..)) then return #[]
+  if !(planned.action matches .move (.claim ..) | .move (.reduce ..) | .move (.contradiction ..)) then return #[]
   let some proof := step.assignedExpr? | return #[]
   let some before := step.goalsBefore.head?.bind step.mctxBefore.findDecl? | return #[]
   ({ step.ctx with mctx := step.mctxAfter }).runMetaM before.lctx do
@@ -121,10 +121,35 @@ private def planOneGoal (declName : Name) (step : ExtractedStep) :
       if ← isProp d.type then
         return some #[.suppose (← withLCtx after.lctx after.localInstances <| Formula.of d.type)]
     -- `rename_i`, `classical` and `clear` are about names and instances.
-    if news.isEmpty && old == new && (← keepsFacts before.lctx after.lctx) then return some #[]
+    if news.isEmpty && old == new then
+      if ← keepsFacts before.lctx after.lctx then return some #[]
+    if let (``False.elim, #[_, inner]) := proof.consumeMData.getAppFnArgs then
+      if inner.consumeMData.getAppFn.isMVar then return some #[.reduce (← Formula.of new) {}]
+    if [``Classical.byContradiction, ``Decidable.byContradiction].any proof.consumeMData.isAppOf then
+      if news.isEmpty then return some #[.reduce (← Formula.of new) {}]
+    if (proof.find? fun e => substitutions.any e.isAppOf).isSome then
+      if let some moves ← replacing before.lctx after old new then return some moves
+    -- `intro` by itself also says which definition it unfolds.
+    if isPureLambdaToMVar proof then return none
     if let some moves ← planPartial declName old proof then if !moves.isEmpty then return some moves
     return none
 where
+  /-- `subst` replaces a variable by what it is equal to, in the goal and in the facts. -/
+  replacing (lctx : LocalContext) (after : MetavarDecl) (old new : Expr) : MetaM (Option (Array (Move Formula Reason))) := do
+    let gone := lctx.foldl (init := #[]) fun out d =>
+      if d.isImplementationDetail || after.lctx.contains d.fvarId then out else out.push d
+    if gone.isEmpty || !gone.any (fun d => !after.lctx.usesUserName d.userName) then return none
+    let isEquation (d : LocalDecl) := d.type.isAppOfArity ``Eq 3
+    let equations := gone.filter fun d => isEquation d && !after.lctx.usesUserName d.userName
+    if equations.isEmpty then return none
+    let facts ← equations.mapM (Formula.of ·.type)
+    if old != new then return some #[.reduce (← withLCtx after.lctx after.localInstances <| Formula.of new) {} facts]
+    let changed ← after.lctx.foldlM (init := #[]) fun out d => do
+      let some before := gone.find? (·.userName == d.userName) | return out
+      if !(← isProp before.type) then return out
+      return out.push (← Formula.of before.type, ← withLCtx after.lctx after.localInstances <| Formula.of d.type)
+    if changed.isEmpty then return some #[]
+    return some #[.claim (changed.map (·.2)) (facts ++ changed.map (·.1)) {} .plain (closes := false)]
   /-- Every fact that is there afterwards was there before. -/
   keepsFacts (before after : LocalContext) : MetaM Bool :=
     after.allM fun d => do
@@ -138,15 +163,23 @@ mutual
 private partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array PlannedStep) := do
   try
     let steps ← planKnownStep declName step
+    if (← usesRecursion step) && !steps.any saysInduction then return #[asLean]
     let #[one] := steps | return steps
     if !one.trace.isEmpty then return steps
     return #[{ one with trace := ← try traceStep declName step one catch _ => pure #[] }]
-  catch _ =>
-    let goal? := step.goalsBefore.head?.bind (goalFormula? step.mctxBefore)
-    return #[{
-      idx := step.idx, action := .opaque false goal?, sourceMode := step.sourceMode
-      spans := #[step.span], source := .written step.rawSource, primaryStep? := some step
-      admittedDeps := step.admittedDeps, isAdmitted := step.hasSorry }]
+  catch _ => return #[asLean]
+where
+  asLean : PlannedStep := {
+    idx := step.idx, action := .opaque false (step.goalsBefore.head?.bind (goalFormula? step.mctxBefore))
+    sourceMode := step.sourceMode, spans := #[step.span], source := .written step.rawSource
+    primaryStep? := some step, admittedDeps := step.admittedDeps, isAdmitted := step.hasSorry }
+  /-- To use the theorem itself is only right in an induction, so that has to be said. -/
+  usesRecursion (step : ExtractedStep) : IO Bool := do
+    if step.sourceMode == .english then return false
+    let some goal := step.goalsBefore.head?.bind step.mctxBefore.findDecl? | return false
+    return step.assignedExpr?.any fun e => (e.find? fun e =>
+      e.isFVar && (goal.lctx.find? e.fvarId!).any (·.isAuxDecl)).isSome
+  saysInduction (step : PlannedStep) : Bool := step.action matches .move (.induct _)
 
 /-- Classify one atomic `ExtractedStep` into zero or more `PlannedStep`s based on its goal
 delta, introduced local declarations, and elaborated proof term. -/
@@ -231,6 +264,9 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
       let planned := mkStep (.move m) (branches := if i + 1 == moves.size then branches else #[])
         (generatedChildren := if i == 0 then step.generatedChildren else #[])
       if i == 0 then planned else { planned with source := .written "" }
+  -- A library can say more about its own tactics.
+  let word := (raw.takeWhile fun c => c.isAlphanum || c == '_' || c == '\'').toString
+  if !(distillStepRenderAttr.getValues env (Name.mkSimple word)).isEmpty then return ← mkOpaque
   if (methodExplaining? env step.stxKind).isNone then
     if let some (moves, branches) ← planCases declName step then return asSteps moves branches
     if let some moves ← planOneGoal declName step then return asSteps moves
@@ -240,9 +276,15 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
     | none => return ← mkOpaque
   -- Goal closed (`exact` / term proof)
   if step.goalsAfter.length < step.goalsBefore.length || step.goalsAfter.isEmpty then
-    if !step.hasTermInfo then return ← mkOpaque
     let some val := step.assignedExpr? | return ← mkOpaque
     let valClean := val.consumeMData
+    -- A tactic that found the proof itself can have used more theorems than a reader can follow.
+    if !step.hasTermInfo then
+      let some md := goalBefore? | return ← mkOpaque
+      let isShort ← try ciAfter.runMetaM lctxBefore do
+          return (← analyzeProofTerm declName lctxBefore (← instantiateMVars md.type) val).2.theorems.size.ble 3
+        catch _ => pure false
+      if !isShort then return ← mkOpaque
     let planViaExpr : IO (Array PlannedStep) :=
       match goalBefore? with
       | some md =>
@@ -270,7 +312,8 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
               primaryStep? := some step
               source := if dec.size == 1 then .written raw else ps.source }
           else ps
-    if let some md := goalBefore? then
+    -- Without a term, the parts of the proof are not the author's.
+    if let (some md, true) := (goalBefore?, step.hasTermInfo) then
       let comp? ←
         try
           ciAfter.runMetaM lctxBefore do
@@ -420,7 +463,12 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
               }]
             catch _ => pure #[]
           | _, _ => pure #[]
-      return #[mkStep (.move (.introduce items)) (children := autoChildren)]
+      let intro := mkStep (.move (.introduce items)) (children := autoChildren)
+      if let (some (.fact contrary), true) := (items.back?, goalAfter?.any (·.type.consumeMData.isFalse)) then
+        if items.size > 1 then
+          return #[{ intro with action := .move (.introduce items.pop) },
+            { mkStep (.move (.suppose contrary)) (generatedChildren := #[]) with source := .written "" }]
+      return #[intro]
     -- `ext x` says first what is to be shown for all `x`, since the goal did not say it.
     if let (some ext, some goal) := (leanExt?, goalAfter?) then
       let (forAll, items) ← ciAfter.runMetaM lctxAfter do
@@ -478,7 +526,7 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
     | some md =>
       try ciAfter.runMetaM lctxBefore do
         let (facts, reason) ← analyzeProofTerm declName lctxBefore md.type val
-        if !isRewriting val then return (#[], reason)
+        if !isRewriting val && !reason.isNone then return (#[], reason)
         return (← (facts.filter (· != goalAfter.expr)).mapM (Formula.of ·), reason)
       catch _ => pure (#[], {})
     | none => pure (#[], {})
@@ -603,14 +651,15 @@ private partial def pairBranchGoals
         pending := pending.erase g
     | _ =>
       -- Several goals that differ only in what is left to show are not cases of anything.
-      if ps.branches.any fun b => !b.gives.facts.isEmpty || !b.intro.isEmpty || b.induction?.isSome then
+      if ps.branches.any fun b => b.isOnly || !b.gives.facts.isEmpty || !b.intro.isEmpty || b.induction?.isSome then
         let goals := (ps.primaryStep?.map (·.goalsAfter)).getD []
         for (g, b) in goals.toArray.zip ps.branches do pending := pending.insert g b
     let (kids, pNext) := pairBranchGoals ps.children pending
     pending := pNext
     match ps.action, matched? with
     | .branch _, some b =>
-      if let some isStep := b.induction? then
+      if b.isOnly then out := out ++ kids
+      else if let some isStep := b.induction? then
         let hypothesis? := (b.hypothesisFor?.map .supposeFor) <|>
           if b.intro.isEmpty then none else some (.introduce b.intro)
         let start := hypothesis?.toArray.map fun (m : Move Formula Reason) =>

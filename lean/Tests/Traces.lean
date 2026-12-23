@@ -52,7 +52,7 @@ theorem t (n : Nat) : dbl n = 2 * n := by rw [dbl, Nat.two_mul]"
     _ ≤ c + 1 := by omega"
     ["We have a + 0 = a (by simplification) = b (by assumption) ≤ c + 1 (by arithmetic, since b ≤ c).",
       "  Suppose that c + 1 < b.",
-      "  Since c + 1 < b and b ≤ c, False."]
+      "  Since c + 1 < b and b ≤ c, we have a contradiction."]
   -- `simp`, without the lemmas that only tidy up.
   opens "theorem t (l : List Nat) (p : Prop) (h : p) : (l ++ []).length + 0 = l.length ∧ p := by simp [h]"
     ["Since p, (l ++ []).length + 0 = l.length and p by simplification.",
@@ -63,11 +63,11 @@ theorem t (n : Nat) : dbl n = 2 * n := by rw [dbl, Nat.two_mul]"
       "  Suppose that 4 ≤ x.",
       "  Because 4 ≤ x and x < y, we have that 5 ≤ y.",
       "  Because 2 * y < 5, we have that y ≤ 2.",
-      "  Since 5 ≤ y and y ≤ 2, False."]
+      "  Since 5 ≤ y and y ≤ 2, we have a contradiction."]
   opens "theorem t (x y : Int) (h : 2 * x - y = 1) (k : y = 3 * x) (l : 0 ≤ x) : False := by omega"
-    ["Since 2 * x - y = 1, y = 3 * x, and 0 ≤ x, False by arithmetic.",
+    ["Since 2 * x - y = 1, y = 3 * x, and 0 ≤ x, we have a contradiction by arithmetic.",
       "  Because 2 * x - y = 1 and y = 3 * x, we have that 0 = x + 1.",
-      "  Since 0 = x + 1 and 0 ≤ x, False."]
+      "  Since 0 = x + 1 and 0 ≤ x, we have a contradiction."]
   -- Every part of a proof is shown, however it is written.
   let both := ["We show both directions.", "First, we show that if q then p.", "  Suppose that q.",
     "  Since p ↔ q and q, p.", "Next, we show that if p then q."]
@@ -84,7 +84,8 @@ theorem t (n : Nat) : dbl n = 2 * n := by rw [dbl, Nat.two_mul]"
   opens "theorem t : ∀ n : Nat, 0 + n = n
   | 0 => by rfl
   | n + 1 => by omega"
-    ["This step is proved in Lean (by tactic); no English explanation is available."]
+    ["Let n.", "We consider two cases for n.", "Case n = 0 holds.", "  Therefore, 0 + 0 = 0.",
+      "Case n = n' + 1 holds for some n'.", "  By arithmetic, 0 + (n' + 1) = n' + 1."]
   -- Equations that are joined are a calculation.
   opens "theorem t (a b c : Nat) (h : b = a) (k : b = c) : a = c := h.symm.trans k"
     ["We have a = b (since b = a) = c (by assumption)."]

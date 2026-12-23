@@ -103,12 +103,13 @@ theorem dist_two {X : Type*} [MetricSpace X] {x y z : X} {r : ℝ} (h : dist x y
   Suppose that n is even.
   Then n ^ 2 is even.
 proof
-  This step is proved in Lean (by obtain); no English explanation is available. Goal before: n ^ 2 is even. Goal after: Even (n ^ 2).
+  Since n is even, we can choose k such that n = k + k.
   We show that n ^ 2 is even.
-    This step is proved in Lean (by term); no English explanation is available. Goal before: n ^ 2 = 2 * k ^ 2 + 2 * k ^ 2 (closed).
+    We have n ^ 2 = (k + k) ^ 2 (since n = k + k) = 2 * k ^ 2 + 2 * k ^ 2 (by algebra).
     Since n ^ 2 = 2 * k ^ 2 + 2 * k ^ 2, n ^ 2 is even by the definition of even. -/
 #guard_msgs (info, drop warning) in
-explain (partial) in
+-- Calculations are not read back yet: see REQUESTS.md.
+explain (one_way) in
 theorem even_sq {n : ℤ} (h : Even n) : Even (n ^ 2) := by
   obtain ⟨k, hk⟩ := h
   exact ⟨2 * k ^ 2, by rw [hk]; ring⟩

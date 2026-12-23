@@ -154,13 +154,14 @@ run_cmd do
     "    Proof omitted.", "  Case P holds.", "    Therefore, P ∨ ∃ x, x ∈ A."]
   expect (o.errors == [(9, "no open case gives x ∉ A for some x")]) s!"wrong case: {o.errors}"
 
--- A pattern English cannot restate stays an honest opaque step.
+-- A pattern that goes deeper into a case says everything that the case gives.
 run_cmd do
   let o ← run (← getEnv) ["theorem t (P : Nat → Prop) (R : Prop) (h : (∃ n, P n) ∧ R ∨ R) :",
     "    R ∨ ∃ n, P n := by", "  rcases h with ⟨⟨n, hn⟩, _⟩ | hR", "  · exact Or.inr ⟨n, hn⟩",
     "  · exact Or.inl hR"]
-  let steps := o.inspection.declarations[0]!.steps
-  expect (steps[0]!.kind == .opaque) s!"a case taken apart deeper than English can say must be opaque, got {repr steps[0]!.kind}"
+  let steps := o.inspection.declarations[0]!.steps.toList.map (·.englishSource?.getD "")
+  expect (steps == ["Since (∃ n, P n) ∧ R ∨ R, we consider two cases.", "Case R and P n hold for some n.",
+    "Case R holds."]) s!"a case taken apart deeply says {steps}"
 
 -- A statement about sets of one particular type says so, and a number can end a sentence.
 run_cmd do

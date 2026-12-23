@@ -101,7 +101,8 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
       | none => true
       | some arg => match typeVars.find? (arg == .fvar ·.fvarId) with
         | none => false
-        | some v => v.userName.eraseMacroScopes == `α || typeVars.size == 1 && !isShown arg
+        -- With α and β, "a set" could be about either.
+          | some v => typeVars.size == 1 && (v.userName.eraseMacroScopes == `α || !isShown arg)
     -- "Let G be a group" is about a type and its instance.
     let structures ← types.filterMapM fun d => do
       let some said ← conceptOf? d.type [.ofType] | return none

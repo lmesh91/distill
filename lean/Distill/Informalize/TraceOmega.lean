@@ -133,7 +133,7 @@ def traceOmega : TraceFn := fun { proof, .. } => do
     let facts ← match last? with
       | some (.claim _ facts ..) => do modify (·.pop); pure facts
       | _ => facts.mapM (Formula.of ·)
-    note <| .claim #[← Formula.of (mkConst ``False)] facts {} .plain (closes := true)
+    note <| .contradiction facts {}
     return true
   return (← (readContradictions contradiction proof).run #[]).2
 

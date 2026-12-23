@@ -8,30 +8,21 @@ To try an example, put `import DistillMathlib` and `open Distill.English Distill
 
 These say something untrue, so they matter more than coverage.
 
-## Blocking most proofs
-
-### 7. `obtain` and `rintro` with a pattern
-
-`obtain ⟨x, hx⟩ := h` outside a case split, and `rintro ⟨x, hx, rfl⟩`. Also in DESIGN.md (`obtain`). In Mathlib the pattern `rfl` is common, and it must be said: "Let y ∈ f '' A, so that y = f x for some x ∈ A."
-
 ## The English side
-
-### 8. "Let x and y." in a proof does not work
-
-```lean
-example : ∀ x y : ℕ, x = y → y = x := by
-  Let x and y.   -- error: Distill could not verify this step
-```
-
-"Let x." twice works. It is also what Distill should write: it now writes one sentence for each variable.
 
 ### 10. Titles drop the apostrophe
 
-"distill theorem foo'" is read back as `foo`. Mathlib has thousands of primed names, and usually the unprimed one exists too. `titleToDeclName` could keep a title that is one word and a Lean name as it is. (A title with a namespace, such as "distill theorem Set.union_comm", is now written with dots and is read back exactly.)
+"distill theorem foo'" is read back as `foo`. Mathlib has thousands of primed names, and usually the unprimed one exists too. `titleToDeclName` could keep a title that is one word and a Lean name as it is.
 
-### 11. Types and instances
+### 11. Elements of a group
 
-The reader now sees "Let α be a lattice." and "Let α be a type.", but the source still says "Let inst be a lattice." and "Let α : Type.", because that is what can be read. When "Let α be a lattice" and "Let α and β be types" can be read, make the source the same as the text in `renderStatement`.
+The reader sees "for every g ∈ G" and "Let a and b be elements of G.", but the source says `g : G`, because in "Suppose that for every g ∈ G, …" and "Let a be an element of G." the `G` of an earlier "Let G be a group" is not known to be a type.
+
+### 12. Changes that we made on this side
+
+- `typeOfMember?`: with Mathlib, "Let x ∈ A" took the set `A` for a type, since it can be turned into one.
+- `lowerStatementLinesOpt`: "Let α be a lattice. Let A be a set." got two types `α`.
+- Contradictions can have a reason: "This is a contradiction by arithmetic." The wordings are there; `elabContradiction` does not use `said.given?` yet.
 
 ## What the parser must learn to read
 
@@ -57,6 +48,10 @@ and `Move.shortened`. They describe what a tactic did.
 
 `src/routes/app/lean/+page.svelte:798` still tells readers about "a lemma from the Lean library". Distill no
 longer writes that: a theorem without an English name is cited by its Lean name, with its statement on hover.
+
+**The value of a function as a witness.** "Since x ∈ B, f x ∈ f '' B by the definition of image." It has to try `x`.
+
+**Parts that hold by definition.** After "Take n = 2.", "Therefore, 2 ∈ A and 2 = 2." and "We claim that n = 2 works." do not finish the goal `n ∈ A ∧ n = 2`, though 2 ∈ A is known.
 
 **A name with several meanings.** "by triangle inequality" fails with "can mean norm_add_le or abs_add_le or
 dist_triangle", though only one of them proves the claim. Try each.

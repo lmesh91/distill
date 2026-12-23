@@ -31,21 +31,6 @@ private def isInlinedHaveStep (ps : PlannedStep) (st : InteractiveStep) : Bool :
       c.englishSource?.isSome
   | _ => false
 
-/-- Check structural or definitional equivalence of two `Prop` expressions in the tactic
-metavariable/local context of `lastPs`, used to prune redundant trailing conclusions. -/
-private def exprsEquivalent (lastPs : PlannedStep) (p q : Expr) : IO Bool := do
-  if p.consumeMData == q.consumeMData then return true
-  match lastPs.primaryStep? with
-  | some st =>
-    match st.goalsBefore.head? with
-    | some g =>
-      let ci : ContextInfo := { st.ctx with mctx := st.mctxBefore }
-      let lctx := (st.mctxBefore.findDecl? g).map (·.lctx) |>.getD {}
-      -- "x ∈ ∅" restates a contradiction only for someone who unfolds it.
-      try ci.runMetaM lctx (readsTheSame p q) catch _ => pure false
-    | none => pure false
-  | none => pure false
-
 /-- True when `lastPs` is a trivial conclusion (e.g. `exact h`) that merely restates the
 proposition already established by the immediately preceding step `prevPs`. -/
 private def isDuplicateTrailingConclude
@@ -53,7 +38,8 @@ private def isDuplicateTrailingConclude
   if !lastPs.isTrivialConclude || isInlinedHaveStep prevPs prevSt then
     return false
   match prevPs.concludes?, lastPs.concludes? with
-  | some p, some q => exprsEquivalent lastPs p q
+  -- "x ∈ ∅" restates a contradiction only for someone who unfolds it.
+  | some p, some q => return p.consumeMData == q.consumeMData
   | _, _ => return false
 
 /-- Indent a step's `englishSource?` lines for regenerated Distill English output.

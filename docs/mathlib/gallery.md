@@ -1,7 +1,7 @@
 # A gallery of ordinary proofs
 
 Written by `lean/mathlib/gallery.py` from `DistillMathlib/Gallery.lean`; do not edit. The Lean is what a
-person wrote, and the English is what Distill makes of it. 29 of 30 are explained in full.
+person wrote, and the English is what Distill makes of it. 30 of 30 are explained in full.
 
 ## Numbers
 
@@ -21,7 +21,7 @@ distill theorem even square
 proof
   Since n is even, we can choose k such that n = k + k.
   We show that n ^ 2 is even.
-    This step is proved in Lean (by term); no English explanation is available. Goal before: n ^ 2 = 2 * k ^ 2 + 2 * k ^ 2 (closed).
+    We have n ^ 2 = (k + k) ^ 2 (since n = k + k) = 2 * k ^ 2 + 2 * k ^ 2 (by algebra).
     Since n ^ 2 = 2 * k ^ 2 + 2 * k ^ 2, n ^ 2 is even by the definition of even.
 ```
 
@@ -97,7 +97,7 @@ proof
     Since (∃ k, n = 2 * k) ∨ ∃ k, n = 2 * k + 1, we consider two cases.
     Case n = 2 * k holds for some k.
       It suffices to show that there exists y such that n + 1 = 2 * y + 1.
-      Take k' = k.
+      Take k = k.
       Since n = 2 * k, n + 1 = 2 * k + 1 by arithmetic.
     Case n = 2 * k + 1 holds for some k.
       It suffices to show that there exists y such that n + 1 = 2 * y.
@@ -340,7 +340,7 @@ theorem image_of_union {α β : Type*} (f : α → β) (A B : Set α) : f '' (A 
 ```text
 distill theorem image of union
   Let f be a function from α to β.
-  Let A and B be sets.
+  Let A and B : Set α.
   Then f '' (A ∪ B) = f '' A ∪ f '' B.
 proof
   By extensionality, it suffices to show that for every y, y ∈ f '' (A ∪ B) if and only if y ∈ f '' A ∪ f '' B.
@@ -381,7 +381,7 @@ theorem subset_preimage_image {α β : Type*} (f : α → β) (A : Set α) : A �
 ```text
 distill theorem subset preimage image
   Let f be a function from α to β.
-  Let A be a set.
+  Let A : Set α.
   Then A ⊆ f ⁻¹' f '' A.
 proof
   Let x ∈ A.
@@ -417,6 +417,7 @@ proof
     First, we show that if a ∈ f a then a ∉ f a.
       Suppose that a ∈ f a.
       Because f a = {x | x ∉ f x} and a ∈ f a, we have that a ∈ {x | x ∉ f x}.
+      Therefore, a ∉ f a.
     Next, we show that if a ∉ f a then a ∈ f a.
       Suppose that a ∉ f a.
       Since f a = {x | x ∉ f x}, it suffices to show that a ∈ {x | x ∉ f x}.
@@ -445,6 +446,7 @@ proof
   By Set.nonempty_iff_ne_empty, since A ∩ C ≠ ∅, we can choose x ∈ A such that x ∈ C.
   Because A ⊆ B, x ∈ A, and x ∈ C, we have that x ∈ B ∩ C by the definition of intersection.
   Because B ∩ C = ∅ and x ∈ B ∩ C, we have that x ∈ ∅.
+  This is a contradiction.
 ```
 
 ## Analysis
@@ -485,7 +487,7 @@ proof
   Because for every n ≥ N₁, |a n - L| < |L - M| / 2, we have that |a (max N₁ N₂) - L| < |L - M| / 2 by le_max_left.
   Because for every n ≥ N₂, |a n - M| < |L - M| / 2, we have that |a (max N₁ N₂) - M| < |L - M| / 2 by le_max_right.
   We have that |L - M| ≤ |a (max N₁ N₂) - L| + |a (max N₁ N₂) - M| by abs_sub_comm and abs_sub_le.
-  This contradicts the fact that |a (max N₁ N₂) - L| < |L - M| / 2 and |a (max N₁ N₂) - M| < |L - M| / 2 by linear arithmetic.
+  Since |a (max N₁ N₂) - L| < |L - M| / 2 and |a (max N₁ N₂) - M| < |L - M| / 2, we have a contradiction by linear arithmetic.
 ```
 
 ### limit_add
@@ -805,7 +807,7 @@ distill theorem not forall'
   Then there exists x such that ¬P x.
 proof
   Suppose, for contradiction, that ¬∃ x, ¬P x.
-  It suffices to show that for every x, P x.
+  Since ¬∀ (x : α), P x, it suffices to show that for every x, P x.
   Let x.
   Suppose, for contradiction, that ¬P x.
   Because ¬P x, we have that there exists y such that ¬P y.

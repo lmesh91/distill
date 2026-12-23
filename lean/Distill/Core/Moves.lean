@@ -245,11 +245,13 @@ def Move.say : Move Formula Reason → MetaM Phrase
     let r ← reason.say
     let slots := [("goal", ← goal.asClaim), ("by", r.before),
       ("facts", ← sayFacts facts)]
-    return Core.say (match reason.isNone, facts.isEmpty with
+    let said := Core.say (match reason.isNone, facts.isEmpty with
       | true, true => "It suffices to show that {goal}."
       | true, false => "Since {facts}, it suffices to show that {goal}."
       | false, true => "{by}it suffices to show that {goal}."
       | false, false => "{by}since {facts}, it suffices to show that {goal}.") slots
+    if !goal.expr.consumeMData.isFalse || !reason.isNone || !facts.isEmpty then return said
+    return { said with text := #[.text "It suffices to find a contradiction."] }
   | .prove goal reason => do
     let r ← reason.say
     let goal := [("goal", ← goal.asClaim)]
@@ -321,7 +323,8 @@ def Move.say : Move Formula Reason → MetaM Phrase
     return Core.say "Suppose, for contradiction, that {fact}." [("fact", ← contrary.asClaim)]
   | .contradiction facts reason => do
     if facts.isEmpty then return Core.say "This is a contradiction{by}." [("by", (← reason.say).after)]
-    return Core.say "This contradicts the fact that {facts}{by}."
+    return Core.say (if facts.size > 1 then "Since {facts}, we have a contradiction{by}."
+      else "This contradicts the fact that {facts}{by}.")
       [("facts", ← sayFacts facts), ("by", (← reason.say).after)]
   | .contrapose none => return "We prove the contrapositive."
   | .contrapose (some goal) => do
