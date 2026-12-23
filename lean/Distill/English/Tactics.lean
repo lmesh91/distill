@@ -595,7 +595,42 @@ private def introduceObject (xId : Ident) (type? : Option Syntax) : TacticM Unit
     let (_, g') ← g.intro xId.getId
     replaceMainGoal [g']; recordLeanTactic s!"intro {xId.getId}" 
 
+/-- "Suppose f(a) = f(b)" also introduces `a` and `b`, if the goal is about all objects. The goal says
+which is which, so the names are the ones that make its first assumption the same as this one. -/
+private def introduceNamesOf (propStx : Syntax) : TacticM Unit := withMainContext do
+  let names ← unknownNames propStx
+  if names.isEmpty || names.size > 4 then return
+  let g ← getMainGoal
+  let (count, isThere) ← forallTelescopeReducing (← g.getType) fun xs _ => do
+    let areFacts ← xs.mapM fun x => do isProp (← inferType x)
+    let count := areFacts.idxOf true
+    return (count, areFacts.contains true)
+  unless isThere && count == names.size do return
+  -- The names can be in another order than in the goal.
+  for order in permutations names.toList do
+    let saved ← saveState
+    try
+      let (_, g') ← g.introN count order
+      let fits ← g'.withContext do
+        let prop ← Term.withoutErrToSorry <| Term.withSynthesize do
+          Term.elabType (← distillPropToTerm propStx (autoGeneralize := false))
+        isDefEq (← whnf (← g'.getType)).bindingDomain! prop
+      if fits then
+        replaceMainGoal [g']
+        recordLeanTactic s!"intro {" ".intercalate (order.map toString)}"
+        return
+      restoreState saved
+    catch _ => restoreState saved
+where
+  permutations : List Name → List (List Name)
+    | [] => [[]]
+    | x :: xs => (permutations xs).flatMap (everywhere x)
+  everywhere (x : Name) : List Name → List (List Name)
+    | [] => [[x]]
+    | y :: ys => (x :: y :: ys) :: (everywhere x ys).map (y :: ·)
+
 private def introduceFact (propStx : Syntax) : TacticM Unit := do
+  introduceNamesOf propStx
   introLeadingAmbientBinders
   let termStx ← distillPropToTerm propStx
   let expected ← elabDistillProp propStx
@@ -628,6 +663,10 @@ private def introductions (items : Array (Intro Syntax)) : TermElabM (Array (Int
       let d ← introduced (names.map (⟨·⟩)) phrase
       if let some c := d.structure? then throwErrorAt c "introduce a type in the statement of a theorem"
       return d.names.map (.object ·.raw (d.type?.map (·.raw))) ++ d.conditions.map (.fact ·.raw)
+    | .member fact => do
+      -- `y ∈ β` for a type `β` only names an object.
+      let `($y:ident ∈ $_) := fact | return #[.member fact]
+      return #[match ← typeOfMember? fact with | some t => .object y (some t) | none => .member fact]
     | item => return #[item]
 
 @[distill_clause Move.introduce]

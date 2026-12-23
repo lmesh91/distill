@@ -23,9 +23,10 @@ private def extractTitlePhrase (stx : Syntax) : String :=
     |>.filter (!·.isEmpty)
   String.intercalate " " words
 
-/-- Convert an English title (`subset property of intersection`) into a valid Lean identifier. -/
+/-- Convert an English title (`subset property of intersection`) into a valid Lean identifier. A
+hyphen separates words too: `one-to-one functions` is `one_to_one_functions`. -/
 def titleToDeclName (title : String) (preserveSingleCase : Bool := false) : Name :=
-  let words := title.trimAscii.toString.splitOn " " |>.filter (!·.isEmpty)
+  let words := (title.trimAscii.toString.replace "-" " ").splitOn " " |>.filter (!·.isEmpty)
   match words with
   | [single] =>
     if (single.splitOn ".").length > 1 then
@@ -57,7 +58,7 @@ private def declNameOfTitle (title : String) (preserveSingleCase : Bool := false
 /-- Elaborate a statement-position `distill_prop` into a Lean `term` without auto-generalizing
 unbound variables (statement binders are declared explicitly by `Let ... be ...`). -/
 def stmtPropToTerm (p : Syntax) : CommandElabM (TSyntax `term) :=
-  liftTermElabM (distillPropToTerm p (autoGeneralize := false))
+  liftTermElabM (distillPropToTerm p)
 
 /-- Extract a short alphanumeric tag (≤ 2 chars for atomic identifiers, ≤ 4 chars for binary
 relations) from a proposition syntax node to derive readable hypothesis names (e.g. `C ⊆ A` →
@@ -101,11 +102,17 @@ private def freshHypName (base : String) (used : Array Name) : Name := Id.run do
 conclusion, if there is one. -/
 private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Bool := false) :
     CommandElabM (Array (TSyntax `Lean.Parser.Term.bracketedBinder) × Option (TSyntax `term)) := do
-  let introductions ← lines.mapM fun line => do
-    let d? ← if line.isOfKind ``dsLetBe then some <$> liftTermElabM (introduced (extractVarList line[1]) line[4])
-      else if line.isOfKind ``dsLet then some <$> liftTermElabM (introduced #[] line[1])
-      else pure none
-    return (line, d?)
+  let introductions ← lines.flatMapM fun line => do
+    if line.isOfKind ``dsLetBe then
+      let first ← liftTermElabM (introduced (extractVarList line[1]) line[4])
+      let more ← line[5].getArgs.mapM fun next => liftTermElabM do
+        let some names := next.getArgs.find? fun s => !(extractVarList s).isEmpty
+          | throwErrorAt next "expected the names of some objects"
+        introduced (extractVarList names) next.getArgs.back!
+      return (#[first] ++ more).map fun d => (line, some d)
+    else if line.isOfKind ``dsLet then
+      return #[(line, some (← liftTermElabM (introduced #[] line[1])))]
+    else return #[(line, none)]
   let mut binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := #[]
   let mut conclusion? : Option (TSyntax `term) := none
   let mut usedNames : Array Name := #[]
