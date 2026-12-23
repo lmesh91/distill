@@ -151,6 +151,27 @@ private def withTheirObjects (lines : Array Syntax) : CommandElabM (Array Syntax
     out := out.push line
   return out
 
+/-- "f and g are injective" is as many assumptions as objects, as in "f is injective and g is injective".
+"A and B are disjoint" is one. -/
+private def oneForEach (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder)) (fact : Syntax) :
+    CommandElabM (Array Syntax) := do
+  let said := mainReading fact
+  unless said.isOfKind ``dpSays do return #[fact]
+  let objects := listItems said[0]
+  if objects.size < 2 then return #[fact]
+  let each := objects.map fun x => said.setArg 0 (mkNullNode #[x])
+  runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders binders fun _ =>
+    Term.withoutModifyingElabMetaStateWithInfo do
+      let read (stx : Syntax) : TermElabM Expr := do
+        let e ← Term.withoutErrToSorry <| Term.elabType (← distillPropToTerm stx)
+        Term.synthesizeSyntheticMVarsNoPostponing
+        instantiateMVars e
+      try
+        let all ← read fact
+        let parts ← each.mapM read
+        return if ← isDefEq all (mkAndN parts.toList) then each else #[fact]
+      catch _ => return #[fact]
+
 /-- Turn the lines of a statement ("Let …", "Suppose that …", "Then …") into binders and a
 conclusion, if there is one. -/
 private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Bool := false) :
@@ -229,7 +250,7 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
       -- The types decide between readings, so the names must be known. This is rarely needed.
       let facts ← if !listed.any hasReadings then pure listed else
         runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders known fun _ => chooseFacts listed
-      for item in facts do
+      for item in ← facts.flatMapM (oneForEach known) do
         let itemTerm ← propAfter known item
         let hNm := freshHypName (deriveHypBaseFromSyntax itemTerm.raw) usedNames
         usedNames := usedNames.push hNm
