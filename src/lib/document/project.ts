@@ -25,7 +25,13 @@ import {
 	type ViewChange,
 	type ViewLineOwner
 } from './types.ts';
-import { computeBlockLineSpans, parseTopLevelBlocks, serializeProseBlock } from './serialize.ts';
+import {
+	computeBlockLineSpans,
+	editProse,
+	parseTopLevelBlocks,
+	placesInSource,
+	serializeProseBlock
+} from './serialize.ts';
 import { sanitizeEnglishText } from './reconcile.ts';
 
 export const makeAuthoredStep = (
@@ -68,6 +74,25 @@ const linesToAuthoredSteps = (
 				nestingDepth
 			)
 		);
+
+/** The blocks that a document without an answer from Lean is shown as. */
+function unstructuredBlocks(doc: BlockDocument): DocBlock[] {
+	const rawLines = doc.blocks.flatMap((b) =>
+		b.kind === 'prelude'
+			? b.rawLines
+			: b.kind === 'prose'
+				? (b.rawLeanLines ?? serializeProseBlock(b.lines))
+				: []
+	);
+	const typedIn = doc.blocks.flatMap((b) =>
+		b.kind === 'prelude'
+			? b.rawLines.map((_, i) => b.typedIn?.[i])
+			: b.kind === 'prose'
+				? (b.rawLeanLines ?? serializeProseBlock(b.lines)).map(() => undefined)
+				: []
+	);
+	return parseTopLevelBlocks(rawLines, false, typedIn);
+}
 
 /** Project a `BlockDocument` into either the English (Document) or Lean (Code) view. */
 export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedView {
@@ -117,18 +142,9 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 	};
 
 	if (!doc.structuredFromLean) {
-		const rawLines = doc.blocks.flatMap((b) =>
-			b.kind === 'prelude' ? b.rawLines : b.kind === 'prose' ? b.lines : []
-		);
-		const typedIn = doc.blocks.flatMap((b) =>
-			b.kind === 'prelude'
-				? b.rawLines.map((_, i) => b.typedIn?.[i])
-				: b.kind === 'prose'
-					? b.lines.map(() => undefined)
-					: []
-		);
 		let cursor = 0;
-		const parsed = parseTopLevelBlocks(rawLines, false, typedIn);
+		const parsed = unstructuredBlocks(doc);
+		const at = placesInSource(doc);
 		for (let bi = 0; bi < parsed.length; bi++) {
 			const b = parsed[bi];
 			if (b.kind === 'prose') {
@@ -142,6 +158,17 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 				});
 				cursor += b.rawLines.length;
 			}
+		}
+		if (at(0) !== 0 || at(cursor) !== cursor) {
+			hybridToViewLines.clear();
+			owners.forEach((owner, i) => {
+				owners[i] = { ...owner, hybridLine: at(owner.hybridLine) };
+				viewToHybridLine[i] = owners[i].hybridLine;
+				hybridToViewLines.set(owners[i].hybridLine, [
+					...(hybridToViewLines.get(owners[i].hybridLine) ?? []),
+					i
+				]);
+			});
 		}
 		return { view, text: lines.join('\n'), lines, owners, viewToHybridLine, hybridToViewLines };
 	}
@@ -427,7 +454,13 @@ export function applyBlockOp(doc: BlockDocument, op: BlockOp): BlockDocument {
 		}
 		case 'replace_prose':
 			return mapBlock(op.blockId, (b) =>
-				b.kind === 'prose' ? { ...b, lines: [...op.lines], rawLeanLines: undefined } : b
+				b.kind === 'prose'
+					? {
+							...b,
+							lines: [...op.lines],
+							rawLeanLines: b.rawLeanLines && editProse(b.rawLeanLines, op.lines)
+						}
+					: b
 			);
 		case 'replace_prelude':
 			return mapBlock(op.blockId, (b) =>
@@ -530,6 +563,8 @@ interface AtomicViewUnit {
 	kind: ViewLineOwner['kind'];
 	stepPath?: StepPath;
 	coversSubtree?: boolean;
+	/** The only line of the block that this is, where the view shows the source line by line. */
+	line?: number;
 }
 
 /** Some lines of the source, and the view that each was typed in. */
@@ -548,10 +583,16 @@ function rawLinesForUnit(doc: BlockDocument, u: AtomicViewUnit): TypedLines {
 	if (u.kind === 'detail') return none;
 	const b = doc.blocks[u.blockIdx];
 	if (!b) return none;
-	if (b.kind === 'prelude')
+	if (b.kind === 'prelude') {
+		if (u.line !== undefined)
+			return { lines: [b.rawLines[u.line]], typedIn: [b.typedIn?.[u.line]] };
 		return { lines: b.rawLines, typedIn: b.rawLines.map((_, i) => b.typedIn?.[i]) };
+	}
 	if (b.kind === 'remark') return inOneView(b.rawLines);
-	if (b.kind === 'prose') return inOneView(b.rawLeanLines ?? serializeProseBlock(b.lines));
+	if (b.kind === 'prose') {
+		const raw = b.rawLeanLines ?? serializeProseBlock(b.lines);
+		return inOneView(u.line === undefined ? raw : [raw[u.line]]);
+	}
 	if (u.kind === 'header') return inOneView(b.rawHeaderLines, b.headerLanguage);
 	const st = u.stepPath && getStepAtPath(b.steps, u.stepPath);
 	if (!st) return none;
@@ -573,6 +614,20 @@ function linesEqual(
 		if (a[aStart + k] !== b[bStart + k]) return false;
 	}
 	return true;
+}
+
+/**
+ * The view that an edited line counts as typed in. A line of code that was there before stays code: a
+ * command that Distill does not know does not become prose when a letter of it changes.
+ */
+function languageOfEdited(
+	proj: ProjectedView,
+	line: number,
+	deltaLines: number
+): StepLanguage | undefined {
+	const owner = proj.owners[line];
+	const wasThere = deltaLines === 0 && owner?.kind === 'prelude' && proj.lines[line].trim() !== '';
+	return wasThere ? owner.typedIn : proj.view;
 }
 
 /**
@@ -610,7 +665,10 @@ function reconstructRangePreservingUntouched(
 	while (i < e) {
 		const o = prevProj.owners[i];
 		let j = i + 1;
+		// Lines that a view shows as they are written do not depend on each other.
+		const isLineByLine = o.kind === 'prelude' || (o.kind === 'prose' && prevProj.view === 'lean');
 		while (
+			!isLineByLine &&
 			j < e &&
 			prevProj.owners[j].blockIdx === o.blockIdx &&
 			prevProj.owners[j].kind === o.kind &&
@@ -624,7 +682,8 @@ function reconstructRangePreservingUntouched(
 			blockIdx: o.blockIdx,
 			kind: o.kind,
 			stepPath: o.stepPath,
-			coversSubtree: o.coversSubtree
+			coversSubtree: o.coversSubtree,
+			line: isLineByLine ? o.lineOffset : undefined
 		});
 		i = j;
 	}
@@ -679,7 +738,11 @@ function reconstructRangePreservingUntouched(
 		if (u.end <= editStart) add(rawLinesForUnit(doc, u));
 	}
 	const midEnd = Math.min(newLines.length, Math.max(editStart, editEnd + deltaLines));
-	add(inOneView(newLines.slice(editStart, midEnd), prevProj.view));
+	const edited = newLines.slice(editStart, midEnd);
+	add({
+		lines: edited,
+		typedIn: edited.map((_, k) => languageOfEdited(prevProj, editStart + k, deltaLines))
+	});
 	for (const u of units) {
 		if (u.start >= editEnd) add(rawLinesForUnit(doc, u));
 	}
@@ -832,20 +895,12 @@ export function mapViewChangeToOp(
 			const line = start + i;
 			if (line < fromLine) return prevProj.owners[line]?.typedIn;
 			if (line >= toLineExcl + deltaLines) return prevProj.owners[line - deltaLines]?.typedIn;
-			return view;
+			return languageOfEdited(prevProj, line, deltaLines);
 		});
-	if (!doc.structuredFromLean) {
-		return {
-			op: 'replace_unstructured',
-			rawLines: newLines,
-			typedIn: typedInRange(0, newLines.length)
-		};
-	}
-	const sliceOwned = (pred: (o: ViewLineOwner) => boolean) =>
-		sliceOwnedRange(prevProj, newLines, deltaLines, fromLine, toLineExcl, pred);
-	const replaceRange = (first: number, last: number): BlockOp => {
-		const slice = reconstructRangePreservingUntouched(
-			doc,
+	/** The source of some blocks with the change in it. What the change does not touch stays as written. */
+	const editedSource = (from: BlockDocument, first: number, last: number): TypedLines =>
+		reconstructRangePreservingUntouched(
+			from,
 			prevProj,
 			newLines,
 			deltaLines,
@@ -854,6 +909,17 @@ export function mapViewChangeToOp(
 			first,
 			last
 		);
+	if (!doc.structuredFromLean) {
+		// The view does not show all of the source, such as the signs around a comment, so only the lines
+		// that changed come from the view.
+		const parsed: BlockDocument = { structuredFromLean: true, blocks: unstructuredBlocks(doc) };
+		const source = editedSource(parsed, 0, parsed.blocks.length - 1);
+		return { op: 'replace_unstructured', rawLines: source.lines, typedIn: source.typedIn };
+	}
+	const sliceOwned = (pred: (o: ViewLineOwner) => boolean) =>
+		sliceOwnedRange(prevProj, newLines, deltaLines, fromLine, toLineExcl, pred);
+	const replaceRange = (first: number, last: number): BlockOp => {
+		const slice = editedSource(doc, first, last);
 		return {
 			op: 'replace_block_range',
 			startIdx: first,
@@ -898,20 +964,13 @@ export function mapViewChangeToOp(
 	if (blockIds.size !== 1) {
 		const firstIdx = Math.min(...touched.map((o) => o.blockIdx));
 		const lastIdx = Math.max(...touched.map((o) => o.blockIdx));
-		if (
-			firstIdx === 0 &&
-			lastIdx === doc.blocks.length - 1 &&
-			fromLine === 0 &&
-			toLineExcl >= prevProj.lines.length
-		) {
-			return { op: 'replace_unstructured', rawLines: newLines };
-		}
 		return replaceRange(firstIdx, lastIdx);
 	}
 
 	const blockId = touched[0].blockId;
 	const target = doc.blocks.find((b) => b.id === blockId);
-	if (!target) return { op: 'replace_unstructured', rawLines: newLines };
+	// Every line of a view belongs to a block of the document that it shows.
+	if (!target) return null;
 
 	const replaceThisBlock = (blocks: DocBlock[]): BlockOp => ({
 		op: 'replace_block_range',
@@ -920,9 +979,14 @@ export function mapViewChangeToOp(
 		blocks
 	});
 	if (target.kind === 'prose' && touched.every((o) => o.kind === 'prose')) {
-		if (view === 'lean') return { op: 'replace_unstructured', rawLines: newLines };
+		// Code view shows the comment as it is written, and with an edit it can stop being one.
+		if (view === 'lean') return replaceRange(touched[0].blockIdx, touched[0].blockIdx);
 		const { slice } = sliceOwned((o) => o.blockId === blockId && o.kind === 'prose');
-		const parsed = parseTopLevelBlocks(slice, true);
+		const parsed = parseTopLevelBlocks(
+			slice,
+			true,
+			slice.map(() => 'english')
+		);
 		if (parsed.some((b) => b.kind === 'prelude' && b.rawLines.some((l) => l.trim().length > 0)))
 			return replaceThisBlock(parsed);
 		return { op: 'replace_prose', blockId, lines: slice };
@@ -936,7 +1000,7 @@ export function mapViewChangeToOp(
 		}
 		return { op: 'replace_prelude', blockId, rawLines: slice, typedIn };
 	}
-	if (target.kind !== 'declaration') return { op: 'replace_unstructured', rawLines: newLines };
+	if (target.kind !== 'declaration') return replaceRange(touched[0].blockIdx, touched[0].blockIdx);
 
 	const singleStepId = (kind: ViewLineOwner['kind']) =>
 		touched[0].stepId && touched.every((o) => o.kind === kind && o.stepId === touched[0].stepId)

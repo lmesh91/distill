@@ -32,6 +32,60 @@ export function serializeProseBlock(lines: string[]): string[] {
 	return ['/-!', ...lines.map(escapeProseText), '-/'];
 }
 
+/** The lines of a block of prose, each with what stands around it in the source. */
+function proseLines(raw: string[]): { before: string; text: string; after: string }[] {
+	const out: { before: string; text: string; after: string }[] = [];
+	raw.forEach((line, i) => {
+		let [before, text, after] = ['', line, ''];
+		if (i === 0) {
+			const opening = /^\s*\/-! ?/.exec(text)?.[0] ?? '';
+			[before, text] = [opening, text.slice(opening.length)];
+		}
+		if (i === raw.length - 1) {
+			const closing = / ?-\/\s*$/.exec(text)?.[0] ?? '';
+			[text, after] = [text.slice(0, text.length - closing.length), closing];
+		}
+		out.push({ before, text, after });
+	});
+	return out;
+}
+
+/**
+ * The source `raw` of a block of prose with `lines` for its text. The lines that stay the same, and the
+ * way that the comment opens and closes, stay as they are written.
+ */
+export function editProse(raw: string[], lines: string[]): string[] {
+	const old = proseLines(raw);
+	// A line with nothing but the opening or the closing of the comment has no text.
+	const isShown = (p: (typeof old)[number]) => p.text !== '' || (p.before === '' && p.after === '');
+	const slots = old.filter(isShown);
+	const shown = parseProseBlock(raw);
+	if (!shown || shown.length !== slots.length || lines.length === 0)
+		return serializeProseBlock(lines);
+	let top = 0;
+	while (top < lines.length && top < shown.length && lines[top] === shown[top]) top++;
+	let bottom = 0;
+	while (
+		bottom < Math.min(lines.length, shown.length) - top &&
+		lines[lines.length - 1 - bottom] === shown[shown.length - 1 - bottom]
+	)
+		bottom++;
+	const first = old.indexOf(slots[0]);
+	const last = old.indexOf(slots[slots.length - 1]);
+	const edited = lines.map((line, i) => {
+		const kept =
+			i < top
+				? slots[i]
+				: i >= lines.length - bottom
+					? slots[slots.length - (lines.length - i)]
+					: null;
+		return kept?.text ?? escapeProseText(line);
+	});
+	edited[0] = slots[0].before + edited[0];
+	edited[edited.length - 1] += slots[slots.length - 1].after;
+	return [...raw.slice(0, first), ...edited, ...raw.slice(last + 1)];
+}
+
 /** Extract unescaped prose lines from a `/-! distill:prose ... -/` block, or `null` if not one. */
 export function parseProseBlock(leanLines: string[]): string[] | null {
 	if (leanLines.length === 0) return null;
@@ -217,6 +271,9 @@ function isLeanCommandLine(line: string): boolean {
 /**
  * Partition a Lean/Distill source file into top-level `DocBlock`s (theorems, prose, preamble, code).
  * `typedIn` says which view each line was typed in.
+ *
+ * With `wrapBareProse`, words that were typed in Document view become prose. Nothing else does: what an
+ * author wrote in a file can be a command that Distill does not know, and as prose it would be gone.
  */
 export function parseTopLevelBlocks(
 	lines: string[],
@@ -299,7 +356,7 @@ export function parseTopLevelBlocks(
 				i++;
 				continue;
 			}
-			if (t && !isLeanCommandLine(line)) {
+			if (t && typedIn[i] === 'english' && !isLeanCommandLine(line)) {
 				flushPrelude();
 				blocks.push({ id: makeBlockId('prose'), kind: 'prose', lines: [line] });
 				i++;
@@ -343,6 +400,23 @@ export function hasActiveDistillEnglishOpen(lines: string[]): boolean {
 	return false;
 }
 
+/**
+ * Whether the author has a line of their own for what the document opens, even if it is not right at the
+ * moment. While somebody edits it, no second one is added.
+ */
+const hasOwnOpen = (lines: string[]): boolean =>
+	lines.some((l) => {
+		const t = l.trim();
+		return !t.startsWith('import ') && !t.startsWith('--') && t.includes('Distill.');
+	});
+
+/** The same for `import Distill`. */
+const hasOwnImport = (lines: string[]): boolean =>
+	lines.some((l) => {
+		const t = l.trim();
+		return t.startsWith('import D') || (t.endsWith(' Distill') && !t.startsWith('open '));
+	});
+
 /** One line of the source, with what the document knows about it. */
 export interface SourceLine {
 	text: string;
@@ -351,6 +425,8 @@ export interface SourceLine {
 	/** The authored step that the line belongs to, and its place in the step's own lines. */
 	step?: StepNode;
 	offset: number;
+	/** The document adds this line. No block has it. */
+	isAdded?: boolean;
 }
 
 function linesOfBlock(block: DocBlock): SourceLine[] {
@@ -380,7 +456,7 @@ function linesOfBlock(block: DocBlock): SourceLine[] {
 }
 
 const generatedLines = (...texts: string[]): SourceLine[] =>
-	texts.map((text) => ({ text, offset: 0 }));
+	texts.map((text) => ({ text, offset: 0, isAdded: true }));
 
 /** The source of a document, line by line. */
 export function sourceLines(doc: BlockDocument): SourceLine[] {
@@ -400,15 +476,16 @@ export function sourceLines(doc: BlockDocument): SourceLine[] {
 				DECL_START_WORDS.has(firstWord(text.trim().slice(8).trimStart()))
 		);
 		if (hasDistill) {
-			const hasOpen = hasActiveDistillEnglishOpen(textOf(out));
+			const hasOpen = hasActiveDistillEnglishOpen(textOf(out)) || hasOwnOpen(textOf(out));
 			const importIdx = out.findIndex(isImport);
-			if (importIdx < 0)
-				out.unshift(
-					...(hasOpen
-						? generatedLines('import Distill', '')
-						: generatedLines('import Distill', 'open Distill Distill.English', ''))
-				);
-			else if (!hasOpen)
+			if (importIdx < 0) {
+				if (!hasOwnImport(textOf(out)))
+					out.unshift(
+						...(hasOpen
+							? generatedLines('import Distill', '')
+							: generatedLines('import Distill', 'open Distill Distill.English', ''))
+					);
+			} else if (!hasOpen)
 				out.splice(importIdx + 1, 0, ...generatedLines('open Distill Distill.English'));
 		}
 		return out;
@@ -424,7 +501,7 @@ export function sourceLines(doc: BlockDocument): SourceLine[] {
 		linesOfBlock
 	);
 
-	if (needsOpen && !hasActiveDistillEnglishOpen(textOf(out))) {
+	if (needsOpen && !hasActiveDistillEnglishOpen(textOf(out)) && !hasOwnOpen(textOf(out))) {
 		const openIdx = out.findIndex((l) => l.text.trim() === 'open Distill');
 		if (openIdx >= 0)
 			out[openIdx] = {
@@ -434,7 +511,7 @@ export function sourceLines(doc: BlockDocument): SourceLine[] {
 		else {
 			const impIdx = out.findIndex((l) => l.text.trim().startsWith('import '));
 			if (impIdx >= 0) out.splice(impIdx + 1, 0, ...generatedLines('open Distill Distill.English'));
-			else if (out.length > 0 || decls.length > 0)
+			else if ((out.length > 0 || decls.length > 0) && !hasOwnImport(textOf(out)))
 				out.unshift(...generatedLines('import Distill', 'open Distill Distill.English', ''));
 		}
 	}
@@ -462,15 +539,30 @@ export interface BlockLineSpan {
 	stepSpanById?: Map<string, StepLineSpan>;
 }
 
+/**
+ * Where the lines of the blocks are in the source: the document can add lines above them, such as
+ * `open Distill.English`, and Lean counts those too.
+ */
+export function placesInSource(doc: BlockDocument): (line: number) => number {
+	const added = sourceLines(doc).flatMap((l, i) => (l.isAdded ? [i] : []));
+	if (added.length === 0) return (line) => line;
+	return (line) => {
+		let place = line;
+		for (const i of added) if (i <= place) place++;
+		return place;
+	};
+}
+
 /** Compute 0-based `[start, end)` line spans for every block and recursive step in serialized order. */
 export function computeBlockLineSpans(doc: BlockDocument): BlockLineSpan[] {
 	const spans: BlockLineSpan[] = [];
+	const at = placesInSource(doc);
 	let cursor = 0;
 	for (const b of doc.blocks) {
 		const start = cursor;
 		if (b.kind !== 'declaration') {
 			cursor += linesOfBlock(b).length;
-			spans.push({ start, end: cursor });
+			spans.push({ start: at(start), end: at(cursor) });
 		} else {
 			const headerStart = cursor;
 			cursor += b.rawHeaderLines.length;
@@ -483,11 +575,21 @@ export function computeBlockLineSpans(doc: BlockDocument): BlockLineSpan[] {
 					cursor += st.rawLines.length;
 					const ownEnd = cursor;
 					walkSpan(st.children);
-					stepSpanById.set(st.id, { start: ss, ownEnd, end: Math.max(ownEnd, cursor) });
+					stepSpanById.set(st.id, {
+						start: at(ss),
+						ownEnd: at(ownEnd),
+						end: at(Math.max(ownEnd, cursor))
+					});
 				}
 			};
 			walkSpan(b.steps);
-			spans.push({ start, end: cursor, headerStart, headerEnd, stepSpanById });
+			spans.push({
+				start: at(start),
+				end: at(cursor),
+				headerStart: at(headerStart),
+				headerEnd: at(headerEnd),
+				stepSpanById
+			});
 		}
 	}
 	return spans;

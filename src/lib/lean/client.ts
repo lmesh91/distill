@@ -1,3 +1,4 @@
+import { isFullyVerified } from '../document/verification.ts';
 import type { StepKind, StepOrigin } from '$lib/document/types';
 
 import {
@@ -96,6 +97,20 @@ export type VerificationSummary = {
 	skippedPasses: string[];
 };
 
+/** Something that a document asks Lean to accept, and that does not count as checked. */
+export type Unchecked = { what: string; line: number; status: VerificationStatus; reason: string };
+
+/**
+ * What a document asks Lean to accept, whether or not it is shown. Lean's side counts it, from what
+ * is in the environment (`Distill.Translation.Accounting`).
+ */
+export type Accounting = {
+	isComplete: boolean;
+	obligations: number;
+	unchecked: Unchecked[];
+	isVerified: boolean;
+};
+
 export type StepSourceMode = 'lean' | 'english' | 'mixed';
 
 export type LeanViewStatus = 'idle' | 'checking' | 'verified' | 'error';
@@ -174,6 +189,8 @@ export type DocumentInspection = {
 	mathSpans?: MathSpan[];
 	wordSpans?: WordSpan[];
 	symbolAtoms?: AtomInfo[];
+	/** Without it, nothing is known about what is not in `declarations`. */
+	accounting?: Accounting;
 };
 
 export type HypContext = {
@@ -477,9 +494,9 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 					const insp = stripOptionKeys<DocumentInspection>(result);
 					const decls = insp.declarations ?? [];
 					const anyErr = hasErrDiag || decls.some((d) => d.verification?.status === 'error');
-					const allVerified =
-						decls.length > 0 && decls.every((d) => d.verification?.status === 'verified');
-					callbacks.onleanviewstatus?.(anyErr ? 'error' : allVerified ? 'verified' : 'idle');
+					callbacks.onleanviewstatus?.(
+						anyErr ? 'error' : isFullyVerified(insp) ? 'verified' : 'idle'
+					);
 				}
 			);
 		};

@@ -111,8 +111,9 @@ document, with the errors of each command in its declarations' `VerificationSumm
 def inspect (params : InspectParams) : RequestM (RequestTask InspectResult) := do
   let doc ← RequestM.readDoc
   let base := (params.base?.map (·.val)).getD {}
-  RequestM.mapTaskCostly doc.cmdSnaps.waitAll fun (snaps, _) => do
+  RequestM.mapTaskCostly doc.cmdSnaps.waitAll fun (snaps, error?) => do
     let document ← base.update (snaps.toArray.map fun s => .of doc.meta.text s.stx s.cmdState)
+      (isFinished := error?.isNone)
     let document? ← if params.keep?.getD false then some <$> WithRpcRef.mk document else pure none
     return { inspection := document.inspection, document? }
 

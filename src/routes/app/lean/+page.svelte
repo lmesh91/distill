@@ -5,7 +5,7 @@
 	import LeanResults from '$lib/components/LeanResults.svelte';
 	import ProofContext from '$lib/components/ProofContext.svelte';
 	import ResizeHandle from '$lib/components/ResizeHandle.svelte';
-	import { computeDocumentStatus } from '$lib/document/status';
+	import { computeDocumentStatus, uncheckedNotes } from '$lib/document/status';
 	import {
 		anyAuthoredStep,
 		applyBlockOp,
@@ -519,7 +519,12 @@ open Distill Distill.English
 		return diags.filter((d, i) => diags.findIndex((e) => keyOf(e) === keyOf(d)) === i);
 	}
 
-	const uniqueDiagnostics = $derived(deduplicateDiagnostics(leanDiagnostics));
+	const uniqueDiagnostics = $derived(
+		deduplicateDiagnostics([
+			...leanDiagnostics,
+			...uncheckedNotes(statusSummary.unchecked, leanDiagnostics)
+		])
+	);
 
 	function mapDiagnosticsToView(
 		diags: Diagnostic[],
@@ -717,7 +722,9 @@ open Distill Distill.English
 				class:error={hasErrors}
 				title={hasErrors
 					? `${errorCount} error${errorCount === 1 ? '' : 's'} — click Context to inspect`
-					: toolbarStatus}
+					: [toolbarStatus, ...statusSummary.unchecked.map((u) => `${u.what}: ${u.reason}`)].join(
+							'\n'
+						)}
 			>
 				{#if hasErrors}
 					✕ {errorCount > 0 ? `${errorCount} error${errorCount === 1 ? '' : 's'}` : 'Needs fix'}
