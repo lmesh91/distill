@@ -1248,8 +1248,8 @@ export function mapViewChangeToOp(
 
 	// The steps under the last of these are below the edited lines, so they stay, also if the line that
 	// they are under is gone.
-	const below = (stepOwners.some((o) => o.coversSubtree) ? undefined : parentList[maxIdx])
-		?.children;
+	const isWhole = stepOwners.some((o) => o.coversSubtree && childIdxOf(o) === maxIdx);
+	const below = isWhole ? undefined : parentList[maxIdx]?.children;
 	const kept = maxIdx >= minIdx ? (below ?? []).filter((c) => c.origin === 'authored') : [];
 	const last = replacementSteps.at(-1);
 	if (last && kept.length > 0)

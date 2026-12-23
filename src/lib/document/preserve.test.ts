@@ -171,7 +171,8 @@ function randomEdit(r: Random, proj: ProjectedView): { change: ViewChange; what:
 	const from = r.pick(authored);
 	const line = proj.lines[from];
 	const kind = r.pick(['type', 'type', 'type', 'insert', 'delete', 'unclose'] as const);
-	let [to, replacement] = [from + 1, [line]];
+	let to = from + 1;
+	let replacement: string[];
 	if (kind === 'type') {
 		const at = r.int(line.length + 1);
 		replacement = [line.slice(0, at) + r.pick(['z', ' ', 'revised ', '.']) + line.slice(at)];
