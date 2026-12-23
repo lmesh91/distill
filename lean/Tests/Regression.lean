@@ -137,7 +137,7 @@ set_option Elab.async false in
   if colMsgs.hasErrors then
     throwError "[AdvR1] MyColor failed to elaborate"
   let colStmt := colInsp.declarations[0]!.statement?.getD #[]
-  if colStmt.any (fun p => match p with | .math s => (s.splitOn "| |").length > 1 | _ => false) then
+  if colStmt.any (fun p => match p with | .math s .. => (s.splitOn "| |").length > 1 | _ => false) then
     throwError "[AdvR1] MyColor UI statement contains double pipe '| |'"
 
   -- 5a. dcCaseHeader MUST NOT silently accept `Base case: False.` or `Inductive step: 1 = 2.`
@@ -283,7 +283,7 @@ set_option Elab.async false in
     throwError "FAIL: pure Lean induction fixture had errors"
   let rec partToStr : Distill.Core.TextPart → String
     | .text t => t
-    | .math m => m
+    | .math m .. => m
     | .code c => c
     | .atom _ parts => String.intercalate "" (parts.toList.map partToStr)
   let rec collectTexts (steps : Array Distill.Core.InteractiveStep) : String :=
@@ -797,7 +797,7 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   ]
   let (f2Insp, _) ← elabAndInspect f2Src "f2_cases.lean"
   let f2Text := String.intercalate "" (f2Insp.declarations[0]!.steps[0]!.text.toList.map fun
-    | .text t => t | .math m => m | .code c => c | .atom _ ps => String.intercalate "" (ps.toList.map fun | .text t => t | .math m => m | _ => ""))
+    | .text t => t | .math m .. => m | .code c => c | .atom _ ps => String.intercalate "" (ps.toList.map fun | .text t => t | .math m .. => m | _ => ""))
   if hasSub f2Text "cases: ." then
     throwError s!"rendered empty colon in '{f2Text}'"
 
@@ -1086,7 +1086,7 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
     return (doc, s.commandState.messages)
   let spanTxt (rt : RichText) : String :=
     String.intercalate "" (rt.toList.map fun
-      | .text t => t | .math m => s!"${m}$" | .code c => s!"`{c}`" | .atom _ _ => "")
+      | .text t => t | .math m .. => s!"${m}$" | .code c => s!"`{c}`" | .atom _ _ => "")
 
   -- 3-way cases split must NOT say "two cases"
   let i3f1Src := String.intercalate "\n" [
@@ -1263,7 +1263,7 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
     return (doc, s.commandState.messages)
   let spanTxt (rt : RichText) : String :=
     String.intercalate "" (rt.toList.map fun
-      | .text t => t | .math m => s!"${m}$" | .code c => s!"`{c}`" | .atom _ _ => "")
+      | .text t => t | .math m .. => s!"${m}$" | .code c => s!"`{c}`" | .atom _ _ => "")
 
   -- `by_cases` must render as case analysis, NOT "We prove both parts."
   let i4f1Src := String.intercalate "\n" [
@@ -1393,7 +1393,7 @@ set_option Elab.async false in
   let hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
   let rec spanTxt (parts : Array TextPart) : String :=
     String.join (parts.toList.map fun
-      | .text s => s | .math s => s | .code s => s | .atom _ cs => spanTxt cs)
+      | .text s => s | .math s .. => s | .code s => s | .atom _ cs => spanTxt cs)
 
   -- 3- and 4-part conjunctions must NOT emit "We prove both parts"
   let i5f1Src := String.intercalate "\n" [
@@ -1535,7 +1535,7 @@ set_option Elab.async false in
   let hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
   let rec spanTxt (parts : Array TextPart) : String :=
     String.join (parts.toList.map fun
-      | .text s => s | .math s => s | .code s => s | .atom _ cs => spanTxt cs)
+      | .text s => s | .math s .. => s | .code s => s | .atom _ cs => spanTxt cs)
 
   -- `constructor` on ∃ must NOT leak `?w` or say "We prove both parts"
   let i6f1Src := String.intercalate "\n" [
@@ -1768,7 +1768,7 @@ set_option Elab.async false in
   let hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
   let rec spanTxt (parts : Array TextPart) : String :=
     String.join (parts.toList.map fun
-      | .text s => s | .math s => s | .code s => s | .atom _ cs => spanTxt cs)
+      | .text s => s | .math s .. => s | .code s => s | .atom _ cs => spanTxt cs)
 
   -- `ext x hx` with binders must introduce x/hx in each branch and round-trip cleanly
   let f1Src := String.intercalate "\n" [
@@ -1925,7 +1925,7 @@ set_option Elab.async false in
   let hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
   let rec spanTxt (parts : Array TextPart) : String :=
     String.join (parts.toList.map fun
-      | .text s => s | .math s => s | .code s => s | .atom _ cs => spanTxt cs)
+      | .text s => s | .math s .. => s | .code s => s | .atom _ cs => spanTxt cs)
 
   -- Leading universal quantifiers must be preserved in unnamed theorem/axiom math citations
   let f1Src := String.intercalate "\n" [

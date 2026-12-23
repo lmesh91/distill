@@ -66,7 +66,7 @@ def conceptOf? (e : Expr) (senses : List Sense) : MetaM (Option SaidConcept) := 
           | .word w => words := words.push (.inr w)
           | .slot n =>
             let some a ← argument n | return none
-            words := words.push (.inl (mathPhrase (← ppExprClean a)))
+            words := words.push (.inl (← formulaPhrase a))
         -- Words next to each other are one link to the definition.
         let mut parts : List Phrase := []
         let mut run : List String := []
@@ -115,12 +115,13 @@ private def hasNotation (e : Expr) : MetaM Bool := do
 private def sayConcept? (e : Expr) (isNegated : Bool) : MetaM (Option Phrase) := do
   if (← conceptKeyKnown e) == false || (← hasNotation e) then return none
   let some said ← conceptOf? e [.property, .ofType] | return none
-  let subjects ← said.subjects.toList.mapM fun s => return mathPhrase (← ppExprClean s)
+  let subjects ← said.subjects.toList.mapM fun s => formulaPhrase s
   let isPlural := subjects.length > 1
   let is := (if isPlural then " are " else " is ") ++ (if isNegated then "not " else "")
   let rest : Phrase := match said.concept.wordClass with
     | .adjective => is ++ said.one
     | .noun => if isPlural then is ++ said.many else is ++ withArticle said.one
+    | .operation => ""
     | .verb =>
       if isNegated then (if isPlural then " do not " else " does not ") ++ said.many
       else " " ++ (if isPlural then said.many else said.one)
@@ -168,8 +169,8 @@ where
     -- Lean prints this as `¬x ∈ A`.
     if e.isAppOfArity ``Not 1 && e.appArg!.isAppOfArity ``Membership.mem 5 then
       let member := e.appArg!
-      return mathPhrase s!"{← ppExprClean member.appArg!} ∉ {← ppExprClean member.appFn!.appArg!}"
-    return mathPhrase (← ppExprClean e)
+      return ← formulaPhrase e s!"{← ppExprClean member.appArg!} ∉ {← ppExprClean member.appFn!.appArg!}"
+    formulaPhrase e
   /-- A proposition without connectives. -/
   simple (e : Expr) : MetaM Phrase := do
     let e := e.consumeMData
@@ -191,7 +192,7 @@ where
       else pure name
     let noun? ← if needsTypes then typeNoun? type else pure none
     let mut shown := mathPhrase name
-    if needsTypes && noun?.isNone then shown := shown ++ " : " ++ mathPhrase (← ppExprClean type)
+    if needsTypes && noun?.isNone then shown := shown ++ " : " ++ (← formulaPhrase type)
     withLocalDeclD (.mkSimple name) type fun v => k shown noun? (body.instantiate1 v).headBeta
   /-- "natural numbers m and n and every set A" -/
   sayObjects (xs : List (Phrase × Option SaidConcept)) : Phrase := Id.run do

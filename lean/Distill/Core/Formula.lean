@@ -59,8 +59,8 @@ def Formula.phrase (f : Formula) : MetaM Phrase := do
   try
     withMCtx f.mctx <| withLCtx f.lctx #[] do
       if f.inWords then sayProp f.expr
-      else if ← isProp f.expr then return mathPhrase (← ppClaim f.expr)
-      else return mathPhrase (← ppExprClean f.expr)
+      else if ← isProp f.expr then formulaPhrase f.expr (← ppClaim f.expr)
+      else formulaPhrase f.expr
   catch _ => return {}
   finally setNGen names
 
@@ -155,7 +155,7 @@ def markFormulas (env : Environment) (file : String) (stx : Syntax) : RichText :
     let isSymbol := !symbol.isEmpty && symbol.toList.all fun c =>
       !c.isAlphanum && !",.;:()".contains c
     match out.back? with
-    | some (.math before) =>
+    | some (.math before ..) =>
       if isSymbol then out := out.pop.push (.math (before ++ between ++ a.extract file b))
       else out := out ++ #[.text between, .math (a.extract file b)]
     | _ =>

@@ -104,7 +104,7 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
       return some (g, d.fvarId, said)
     -- Objects of the same kind are introduced together: what to call the kind, and the names.
     let mut kinds : Array (Phrase × Phrase × String × Array String) := #[]
-    let mut otherGroups : Array (String × Array String) := #[]
+    let mut otherGroups : Array (Phrase × Array String) := #[]
     let mut hyps : Array Formula := #[]
     for fv in fvars do
       let ld ← fv.fvarId!.getDecl
@@ -128,14 +128,14 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
           | some i => kinds.modify i fun (a, b, t, vs) => (a, b, t, vs.push nm)
           | none => kinds.push (one, many, type, #[nm])
       else if ty.isSort && !ty.isProp then
-        otherGroups := otherGroups.push (← ppExprClean ty, #[nm])
+        otherGroups := otherGroups.push (← formulaPhrase ty, #[nm])
       else if (← isProp ty) && !body.containsFVar fv.fvarId! then
         hyps := hyps.push (← Formula.of ty)
       else
-        let tyStr ← ppExprClean ty
+        let tyStr ← formulaPhrase ty
         otherGroups :=
           if ← try isProp ty catch _ => pure false then otherGroups.push (tyStr, #[nm])
-          else match otherGroups.findIdx? (·.1 == tyStr) with
+          else match otherGroups.findIdx? (·.1.source == tyStr.source) with
             | some i => let (t0, vs) := otherGroups[i]!; otherGroups.set! i (t0, vs.push nm)
             | none => otherGroups.push (tyStr, #[nm])
     let mut sentences : Array Phrase := #[]
@@ -145,7 +145,7 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
          ("noun", if vs.size == 1 then withArticle one else many)]
     for (type, vs) in otherGroups do
       sentences := sentences.push <| say "Let {xs} : {type}."
-        [("xs", listPhrases (vs.toList.map (variablePhrase · type))), ("type", mathPhrase type)]
+        [("xs", listPhrases (vs.toList.map (variablePhrase · type.source))), ("type", type)]
     if !hyps.isEmpty then
       -- A fact that needs words gets a sentence of its own, so that it is clear where it ends.
       let suppose (facts : List Phrase) : Phrase := say "Suppose that {facts}." [("facts", listPhrases facts)]
@@ -160,7 +160,7 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
       unless listed.isEmpty do sentences := sentences.push (suppose listed)
     -- "Then" follows on from something. A claim by itself is stated by itself.
     let said ← sayProp body
-    let said ← if said.hasWords then pure said else pure (mathPhrase (← ppClaim body))
+    let said ← if said.hasWords then pure said else formulaPhrase body (← ppClaim body)
     let claim := say "{claim}." [("claim", said)]
     sentences := sentences.push (if sentences.isEmpty then claim else "Then " ++ claim)
     let ui := (joinSentences sentences.toList).text
@@ -646,10 +646,11 @@ def renderGoalContext
         let tyStr ← ppExprClean ty
         let isP ← isProp ty
         let valStr? ← ld.value?.mapM ppExprClean
+        let english : RichText ← if isP then pure (← sayProp ty).text else pure #[.math s!"{nm} : {tyStr}"]
         hyps := hyps.push {
           name := nm
           leanType := tyStr
-          english := #[.math (if isP then tyStr else s!"{nm} : {tyStr}")]
+          english
           isProp := isP
           value? := valStr?
         }
@@ -694,18 +695,19 @@ def renderGoalContext
           engItems := addItem engItems "obj" (← renderEnglishVarGroup names ty tyStr) false names
       for (nm, vStr) in valuedObjs do
         engItems := addItem engItems "let" #[.math s!"{nm} = {vStr}"] false #[nm]
-      for (hNm, pStr, _) in propDecls do
+      for (hNm, _, prop) in propDecls do
         let linked : Array String := memMerged.toList.foldl (init := #[hNm]) fun acc (v, owner) =>
           if owner == hNm then acc.push v else acc
-        engItems := addItem engItems "hyp" #[.math pStr] true linked
+        engItems := addItem engItems "hyp" (← sayProp prop).text true linked
       let targetStr ← ppExprClean md.type
+      let target ← sayProp md.type
       return {
         tag := if md.userName.isAnonymous then "" else toString md.userName
         hypotheses := hyps
         englishItems := engItems
         targetLean := targetStr
-        targetEnglish := #[.math targetStr]
-        englishSummary := #[.text "Goal: ", .math targetStr]
+        targetEnglish := target.text
+        englishSummary := #[TextPart.text "Goal: "] ++ target.text
       }
     return some gc
   catch _ => return none

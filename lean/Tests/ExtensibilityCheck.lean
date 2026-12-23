@@ -151,12 +151,12 @@ private def collectInfoTreesFromSource (src : String) (fileName : String) :
 private def richTextToPlain (rt : RichText) : String :=
   String.join <| rt.toList.map fun
     | .text s => s
-    | .math s => s!"${s}$"
+    | .math s .. => s!"${s}$"
     | .code s => s!"`{s}`"
     | .atom info children =>
       let inner := String.join <| children.toList.map fun
         | .text s => s
-        | .math s => s!"${s}$"
+        | .math s .. => s!"${s}$"
         | .code s => s!"`{s}`"
         | _ => ""
       s!"[{info.title} -> {info.leanName?.getD "?"}:{inner}]"

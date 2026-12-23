@@ -130,6 +130,7 @@ def dnpDescribed : SyntaxNodeKind := `Distill.English.dnpDescribed
 def dcNoun : SyntaxNodeKind := `Distill.English.dcNoun
 def dcAdjective : SyntaxNodeKind := `Distill.English.dcAdjective
 def dcVerb : SyntaxNodeKind := `Distill.English.dcVerb
+def dcOperation : SyntaxNodeKind := `Distill.English.dcOperation
 /-- `[value, words, value, …]` -/
 def dcSlot : SyntaxNodeKind := `Distill.English.dcSlot
 /-- Names inside a noun: "a subset B of A". -/
@@ -141,6 +142,7 @@ def WordClass.kind : WordClass → SyntaxNodeKind
   | .noun => dcNoun
   | .adjective => dcAdjective
   | .verb => dcVerb
+  | .operation => dcOperation
 
 /-! ## Reading -/
 
@@ -383,6 +385,7 @@ mutual
 
 /-- What can fill a slot: a formula, several, or a kind of object as in "set of integers". -/
 private partial def slotValues (p : String.Pos.Raw) : ReadM (Array Reading) := do
+  let objects ← theOperation p
   let kinds := (← concept .noun p).filterMap fun (r, isType) =>
     if isType then some { r with stx := mkNode dcSlot #[r.stx] } else none
   let one := (← formulas p).map fun r =>
@@ -390,7 +393,13 @@ private partial def slotValues (p : String.Pos.Raw) : ReadM (Array Reading) := d
     { r with stx := mkNode dcSlot #[r.stx], cost := r.cost + if isKind then 2 else 0 }
   let several := (← listOf formulas ["and"] p).map fun r =>
     { r with stx := mkNode dcSlot r.stx.getArgs, cost := r.cost + 1 }
-  return kinds ++ one ++ several
+  return kinds ++ (objects.map fun r => { r with stx := mkNode dcSlot #[r.stx] }) ++ one ++ several
+
+/-- "the square of n" -/
+private partial def theOperation (p : String.Pos.Raw) : ReadM (Array Reading) := do
+  let some the ← words? p ["the"] | return #[]
+  return (← concept .operation the.stop).map fun (r, _) => { r with
+    stx := mkNode `Distill.English.conceptTerm #[mkNullNode #[the.stx[0]], r.stx, noWords] }
 
 /-- The concepts whose words are at `p`, and whether each can be the type of an object. -/
 private partial def concept (wordClass : WordClass) (p : String.Pos.Raw)
@@ -645,7 +654,7 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
           if let some closing ← sign? close ")" then
             found := found.push { r with
               stx := mkNode dpSame #[opening.stx, r.stx, closing.stx], stop := closing.stop }
-  for f in ← formulas p do
+  for f in (← theOperation p) ++ (← formulas p) do
     let holds? ← oneOf? f.stop [["holds"], ["is", "true"]]
     if let some fails ← oneOf? f.stop [["does", "not", "hold"], ["is", "not", "true"], ["is", "false"], ["fails"]] then
       found := found.push { fails with
