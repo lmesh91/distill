@@ -101,6 +101,20 @@ As a sentence runs, it records the Lean tactics that do the same thing. The Code
 - **The end of a proof**: that a counterexample is one, that the cases add up, or that the last claim says the goal in other words, is done at the end if it is routine, and only after a claim. It is a detail of the last step.
 - **The same in other words**: "Suppose a and b are odd" can stand for "neither is even", if each follows from the other in a routine step.
 
+### What the author has to be asked
+
+Lean can find some theorem in almost any statement. These are not left to it:
+
+- **Which numbers** (`askForNumbers` in `Statement.lean`): in "Then x ≥ 0", Lean takes a natural number. The statement is read once more with the type `SomeNumber` in the place of that choice, so whatever has this type was not determined by anything that the author wrote. Each object is judged by itself. The document is not verified until the author says what is meant.
+- **Assumptions after the conclusion** are an error, with the other order as a quick fix.
+- **A symbol without a meaning** in this file, such as `ℤ` without its notation, would stand for any type.
+
+Whether two theorems say the same (`Core/SameTheorem.lean`) is decided by matching their objects one to one, each with one of the same type, and then comparing assumptions and conclusion. The survey and the tests for Mathlib use it.
+
+### Known limits
+
+- A sentence in English cannot stand inside a block of Lean, such as under `| zero =>`. It is kept, and reported as an error.
+
 ## Lean to English
 
 See [the informalizer docs](../informalization/README.md).
@@ -130,6 +144,28 @@ Lean keeps the last translation for the editor and translates only what an edit 
 | `src/lib/editor/`   | `editorState.ts` tracks loading, edits and undo. `livePreview.ts` draws the Document view. `hoverCard.ts` owns the hover card                                                                   |
 | `src/lib/math/`     | LaTeX and the meaning of each symbol, as reported by Lean                                                                                                                                       |
 | `src/lib/lean/`     | The language server client, diagnostics, highlighting and Unicode input                                                                                                                         |
+
+### Pieces of text
+
+One line can hold the end of a header, a whole proof, a comment and the next theorem. So a part of the document does not own lines. It owns a _piece_ of the source, cut at any character, and a piece knows whether it goes on in the line where the one above it ends (`pieces.ts`). The pieces one after the other are the source, byte for byte, and an edit only replaces the pieces of what it edits. Lean says where to cut: `headerSpan`, `bodySpan`, `stepStarts` (steps that can stand on a line of their own) and `comments`.
+
+- If an edit changes what a piece followed, that piece gets a line of its own. If the edit only moves it, the lines that are aligned with it move, too.
+- Another title changes the name in the header and nothing else, or adds `@[distill_name …]` if the name is used elsewhere.
+- Code view shows Lean as it is written. An edit there has to give exactly the text that was typed. If it would not, the document starts again from that text.
+
+`pieces.test.ts` checks this for random layouts, and `scripts/test-review-browser.py` in a real browser.
+
+### What is verified
+
+There are three results, and they are kept apart (`status.ts`):
+
+- **The document**: every statement, proof and reason that the author wrote. This is the badge at the top, and it is the same in every view.
+- **The generated Lean**: whether Lean accepts what Code view shows, by itself. It can, when a reason that the author gave is not one. The Lean pane says so.
+- **Agreement**: whether both state the same theorems.
+
+### Drafts
+
+Each draft has a key of its own in the browser's storage, under the account that wrote it, and each write gives it a new revision (`drafts.ts`). A tab only replaces the revision that it knows. If another tab was faster, both versions are kept. Only the author deletes drafts.
 
 Before the first inspection arrives, or while offline, `frameFallbackDecls` splits the text into declarations without Lean. `tests/lib/framingConformance.test.ts` checks that it agrees with Lean.
 

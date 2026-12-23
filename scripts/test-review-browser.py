@@ -581,7 +581,7 @@ def check_compact(page):
             settle(page)
             after = ty.source_of(page)
             assert after == HEADER + wanted + "\n", f"{sentence!r} over {lines[at]!r} gives\n{after}"
-            # A sentence inside a block of Lean is kept, but it cannot be read there yet: see STATUS.md.
+            # A sentence inside a block of Lean is kept, but it cannot be read there yet: see ARCHITECTURE.md.
             is_nested = "cases n with" in lean
             assert is_nested or badge(page) == "✓ Verified", f"{sentence!r} gives {badge(page)}:\n{after}"
         except AssertionError as e:

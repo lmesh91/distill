@@ -170,7 +170,10 @@ def run_tests():
                 f"Test (b) FAILED: expected both 'english' and 'lean' steps, got: {steps_info}"
             )
             assert any(s["origin"] == "english" and distinctive in s["authored"] for s in steps_info)
-            assert any(s["origin"] == "lean" and "by exact hCB x hx" in s["authored"] for s in steps_info), f"Missing Lean step: {steps_info}"
+            # The line has a piece for the claim and one for its proof.
+            lean_pieces = "".join(s["authored"] for s in steps_info if s["origin"] == "lean")
+            assert "have hB : x ∈ B := by exact hCB x hx" in lean_pieces, f"Missing Lean step: {steps_info}"
+            assert "\n  have hB : x ∈ B := by exact hCB x hx\n" in hybrid_after_a, hybrid_after_a
             diags_b = page.evaluate("() => window.__distill.getDiagnostics().filter(d => d.severity === 1)")
             assert len(diags_b) == 0, f"Test (b) FAILED: unexpected Lean errors in hybrid: {diags_b}"
             print(f"[PASS] (b) Hybrid holds mixed English + Lean steps and verifies with 0 errors ({origins})")
