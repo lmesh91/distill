@@ -341,7 +341,7 @@ def routine? (g : MVarId) : TacticM (Option String) := do
       (g, script) := (g', script.push s!"intro {name}")
     let negations := "simp only [not_or, not_exists, not_and, Classical.not_not] at *"
     -- In the Lean that is shown, other facts can be in scope, and then this can have nothing to do.
-    if let some [g'] ← run? g negations then (g, script) := (g', script.push s!"try {negations}")
+    if let some [g'] ← run? g negations then (g, script) := (g', script.push s!"(try {negations})")
     let (g₀, meanings) ← throughMeanings g
     script := script ++ meanings
     let (g₁, parts) ← takeApart g₀
