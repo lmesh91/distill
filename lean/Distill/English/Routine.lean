@@ -229,7 +229,7 @@ private partial def close? (g : MVarId) (fuel : Nat) : TacticM (Option String) :
     g.assign (mkApp4 (mkConst ``And.intro) p q left right)
     if let some first ← close? left.mvarId! fuel then
       if let some second ← close? right.mvarId! fuel then
-        return some s!"refine ⟨by ({first}), by ({second})⟩"
+        return some s!"refine ⟨?_, ?_⟩; ({first}); {second}"
     restoreState saved
     return none
   for lean in ← closers goal do
@@ -278,27 +278,30 @@ private def instantiateNegations (g : MVarId) : TacticM (MVarId × Array String)
       if let some [g'] ← run? g lean then g := g'; script := script.push lean
   return (g, script)
 
-/-- Close `g` by a routine step, and return the Lean for it. -/
+/-- Close `g` by a routine step, and return the Lean for it. Definitions are unfolded only if it cannot
+be done without. -/
 def routine? (g : MVarId) : TacticM (Option String) := do
   let saved ← saveState
   let goals ← getGoals
-  try
-    let mut script := #[]
-    let (g', unfolded) ← dsimpGoalWithRegistryTracked (← withoutAuxDecls g)
-    let mut g := g'
-    if !unfolded.isEmpty then
-      script := script.push s!"dsimp only [{", ".intercalate (unfolded.toList.map toString)}] at *"
-    if let some [g'] ← run? g "simp only [not_or, not_exists, not_and, Classical.not_not] at *" then
-      g := g'
-      script := script.push "simp only [not_or, not_exists, not_and, Classical.not_not] at *"
+  let g ← withoutAuxDecls g
+  let close (g : MVarId) (script : Array String) : TacticM (Option String) := do
+    let mut (g, script) := (g, script)
+    let negations := "simp only [not_or, not_exists, not_and, Classical.not_not] at *"
+    if let some [g'] ← run? g negations then (g, script) := (g', script.push negations)
     let (g₁, parts) ← takeApart g
     let (g₂, more) ← instantiateNegations g₁
-    script := script ++ parts ++ more
-    if let some last ← closeInCases? g₂ 2 then
-      setGoals goals
-      return some ("; ".intercalate (script.push last).toList)
-    restoreState saved
-    return none
+    let some last ← closeInCases? g₂ 2 | return none
+    return some ("; ".intercalate (script ++ parts ++ more |>.push last).toList)
+  try
+    let before ← saveState
+    let mut found? ← close g #[]
+    if found?.isNone then
+      restoreState before
+      let (g, unfolded) ← dsimpGoalWithRegistryTracked g
+      unless unfolded.isEmpty do
+        found? ← close g #[s!"dsimp only [{", ".intercalate (unfolded.toList.map toString)}] at *"]
+    if found?.isSome then setGoals goals else restoreState saved
+    return found?
   catch _ =>
     restoreState saved
     return none
