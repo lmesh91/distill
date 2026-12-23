@@ -9,14 +9,7 @@
 		StateField,
 		Text
 	} from '@codemirror/state';
-	import {
-		Decoration,
-		EditorView,
-		drawSelection,
-		keymap,
-		lineNumbers,
-		type ViewUpdate
-	} from '@codemirror/view';
+	import { Decoration, EditorView, drawSelection, keymap, lineNumbers } from '@codemirror/view';
 	import { changeTo, viewChangeOf } from '$lib/editor/viewText';
 	import type { ViewChange } from '$lib/document/hybridDocument';
 	import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';

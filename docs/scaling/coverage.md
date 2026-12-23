@@ -1,12 +1,12 @@
 # Coverage
 
-<!-- baseline: sentences = 475, statements = 46, proofs = 68, theorems explained = 2617, declarations stated = 121, gallery sentences without a mistake = 574 -->
+<!-- baseline: sentences = 475, statements = 47, proofs = 68, documents = 36, theorems explained = 2728, declarations stated = 121, gallery sentences without a mistake = 574 -->
 
-Made by `lake exe survey --write` in `lean/`. CI runs `lake exe survey --check`, which fails when one of these numbers gets worse.
+Made by `lake exe survey --write` in `lean/`. CI runs `lake exe survey --check`, which fails when one of these numbers gets worse, when something stops working that is not in `gaps.txt`, and when anything at all is misread.
 
 ## English that is read
 
-Of the sentences in `scripts/survey/corpus`, **475 of 537 (88%)** are understood as their author meant them, and 0 are misread. 46 of 87 (52%) of the theorems can be stated in the author's words, and 68 of 87 (78%) of their proofs check without a change.
+Of the sentences in `scripts/survey/corpus`, **475 of 537 (88%)** are understood as their author meant them. 47 of 87 (54%) of the theorems can be stated in the author's words, and 68 of 87 (78%) of their proofs check without a change when the theorem is given in Lean. **36 of 87 (41%)** are read as whole documents: the author's statement means the theorem, and the author's proof under it checks. 0 sentences and statements are misread.
 
 | Topic          | Sentences        |
 | -------------- | ---------------- |
@@ -65,55 +65,55 @@ Of the sentences in `scripts/survey/corpus`, **475 of 537 (88%)** are understood
 
 ## Lean that is explained
 
-Of the theorems in these files of Lean's own library, **2617 of 3068 (85%)** have no step that is shown as Lean. Of the other declarations, 121 of 339 (35%) are stated without Lean syntax.
+Of the theorems in these files of Lean's own library, **2728 of 3068 (88%)** have no step that is shown as Lean. Of the other declarations, 121 of 339 (35%) are stated without Lean syntax.
 
 | File                           | Theorems explained | Other declarations stated | Lean (ms) | Distill (ms) |
 | ------------------------------ | ------------------ | ------------------------- | --------- | ------------ |
-| `Init/Core.lean`               | 177 of 191 (92%)   | 69 of 178 (38%)           | 5019      | 3660         |
-| `Init/PropLemmas.lean`         | 202 of 258 (78%)   | 1 of 10 (10%)             | 2270      | 4464         |
-| `Init/Classical.lean`          | 28 of 31 (90%)     | 0 of 13 (0%)              | 367       | 557          |
-| `Init/Data/Function.lean`      | 22 of 23 (95%)     | 8 of 8 (100%)             | 364       | 348          |
-| `Init/Data/Prod.lean`          | 13 of 13 (100%)    | 3 of 3 (100%)             | 291       | 2018         |
-| `Init/Data/Nat/Basic.lean`     | 266 of 299 (88%)   | 7 of 32 (21%)             | 4491      | 5800         |
-| `Init/Data/Nat/Dvd.lean`       | 33 of 37 (89%)     | 0 of 1 (0%)               | 580       | 682          |
-| `Init/Data/Nat/Gcd.lean`       | 91 of 104 (87%)    | 1 of 6 (16%)              | 1133      | 2010         |
-| `Init/Data/Int/Lemmas.lean`    | 122 of 144 (84%)   | 0 of 7 (0%)               | 2384      | 7530         |
-| `Init/Data/Int/Order.lean`     | 349 of 372 (93%)   | 2 of 13 (15%)             | 5890      | 15602        |
-| `Init/Data/Option/Lemmas.lean` | 289 of 414 (69%)   | 6 of 10 (60%)             | 7360      | 26042        |
-| `Init/Data/List/Sublist.lean`  | 201 of 231 (87%)   | 0 of 10 (0%)              | 5528      | 24024        |
-| `Init/Data/List/Pairwise.lean` | 55 of 66 (83%)     | 0 of 0 (0%)               | 1948      | 7040         |
-| `Init/Data/Array/Lemmas.lean`  | 710 of 823 (86%)   | 2 of 5 (40%)              | 24930     | 139569       |
-| `Init/Data/Order/Lemmas.lean`  | 59 of 62 (95%)     | 22 of 43 (51%)            | 1999      | 4438         |
+| `Init/Core.lean`               | 182 of 191 (95%)   | 69 of 178 (38%)           | 2597      | 2058         |
+| `Init/PropLemmas.lean`         | 212 of 258 (82%)   | 1 of 10 (10%)             | 1428      | 2815         |
+| `Init/Classical.lean`          | 28 of 31 (90%)     | 0 of 13 (0%)              | 252       | 352          |
+| `Init/Data/Function.lean`      | 23 of 23 (100%)    | 8 of 8 (100%)             | 288       | 250          |
+| `Init/Data/Prod.lean`          | 13 of 13 (100%)    | 3 of 3 (100%)             | 214       | 891          |
+| `Init/Data/Nat/Basic.lean`     | 268 of 299 (89%)   | 7 of 32 (21%)             | 1926      | 3129         |
+| `Init/Data/Nat/Dvd.lean`       | 37 of 37 (100%)    | 0 of 1 (0%)               | 368       | 486          |
+| `Init/Data/Nat/Gcd.lean`       | 100 of 104 (96%)   | 1 of 6 (16%)              | 778       | 1289         |
+| `Init/Data/Int/Lemmas.lean`    | 126 of 144 (87%)   | 0 of 7 (0%)               | 1405      | 4532         |
+| `Init/Data/Int/Order.lean`     | 357 of 372 (95%)   | 2 of 13 (15%)             | 3094      | 10001        |
+| `Init/Data/Option/Lemmas.lean` | 322 of 414 (77%)   | 6 of 10 (60%)             | 5175      | 12191        |
+| `Init/Data/List/Sublist.lean`  | 205 of 231 (88%)   | 0 of 10 (0%)              | 3671      | 12373        |
+| `Init/Data/List/Pairwise.lean` | 59 of 66 (89%)     | 0 of 0 (0%)               | 1566      | 3536         |
+| `Init/Data/Array/Lemmas.lean`  | 736 of 823 (89%)   | 2 of 5 (40%)              | 16753     | 53787        |
+| `Init/Data/Order/Lemmas.lean`  | 60 of 62 (96%)     | 22 of 43 (51%)            | 1190      | 2817         |
 
-The 615 steps that are shown as Lean:
+The 423 steps that are shown as Lean:
 
 | Kind          | Steps | Example                                                                                                            |
 | ------------- | ----- | ------------------------------------------------------------------------------------------------------------------ |
-| `term`        | 211   | `HEq.rec (HEq.refl a) h`                                                                                           |
+| `term`        | 134   | `HEq.rec (HEq.refl a) h`                                                                                           |
 | `split`       | 119   | `split <;> simp_all`                                                                                               |
-| `rw`          | 57    | `rw [iff_true]`                                                                                                    |
 | `tactic       | `     | 35                                                                                                                 | `\| 0 => rfl \| n+1 => congrArg succ (Nat.zero_add n)` |
 | `cases`       | 26    | `cases h with`                                                                                                     |
-| `induction`   | 21    | `induction q using Quot.ind`                                                                                       |
-| `refine`      | 21    | `refine ⟨fun h => ?_, (· ▸ rfl)⟩`                                                                                  |
-| `congr`       | 16    | `congr`                                                                                                            |
-| `term: fun`   | 15    | `funext fun x => funext fun x_1 => funext fun succ => funext fun t => Nat.recOn t rfl fun n ih => congrArg (suc…`  |
-| `suffices`    | 14    | `suffices @ite _ p h x y = @ite _ p h' x y by simp [this]`                                                         |
-| `let`         | 13    | `let U (x : Prop) : Prop := x = True ∨ p let V (x : Prop) : Prop := x = False ∨ p have exU : ∃ x, U x := ⟨True,…`  |
-| `apply`       | 12    | `apply Nat.noConfusion`                                                                                            |
-| `conv`        | 7     | `conv => lhs; rw [← Nat.div_mul_cancel (gcd_dvd_left n m)]`                                                        |
-| `constructor` | 7     | `constructor <;> refine fun ⟨h, h'⟩ => ⟨h, h'.imp fun h' => ?_⟩`                                                   |
-| `match`       | 4     | `match h : n - m with \| 0 => have ⟨k, h⟩ := Nat.le.dest (Nat.le_of_sub_eq_zero h) rw [h.symm, Nat.add_sub_cance…` |
-| `by_cases`    | 4     | `by_cases h : j < xs.size <;> simp [ne, h]`                                                                        |
+| `rw`          | 23    | `rw [subNatNat, h, ofNat_eq_natCast]`                                                                              |
+| `congr`       | 14    | `congr 1`                                                                                                          |
+| `term: fun`   | 14    | `funext fun x => funext fun x_1 => funext fun succ => funext fun t => Nat.recOn t rfl fun n ih => congrArg (suc…`  |
+| `apply`       | 9     | `apply Nat.noConfusion`                                                                                            |
+| `suffices`    | 9     | `suffices ¬ 0 < a.natAbs by simp [Int.natAbs_eq_zero.1 (Nat.eq_zero_of_not_pos this)]`                             |
+| `refine`      | 6     | `refine ⟨fun h k hkm => ⟨fun hkn => ?_, fun hkn' => ?_⟩, fun h => Nat.dvd_antisymm ?_ ?_⟩`                         |
 | `rintro`      | 4     | `rintro rfl`                                                                                                       |
-| `intro`       | 3     | `intro h ⟨h₁,h₂⟩`                                                                                                  |
-| `have`        | 3     | `have ⟨x, h⟩ := h`                                                                                                 |
-| `norm_cast`   | 3     | `norm_cast`                                                                                                        |
-| `simpa`       | 3     | `simpa using! get_dite (p := p) (fun _ => b) (by simpa using h)`                                                   |
-| `focus`       | 2     | `focus`                                                                                                            |
+| `by_cases`    | 4     | `by_cases h : j < xs.size <;> simp [ne, h]`                                                                        |
 | `try`         | 2     | `try dsimp`                                                                                                        |
+| `match`       | 2     | `match h : n - m with \| 0 => have ⟨k, h⟩ := Nat.le.dest (Nat.le_of_sub_eq_zero h) rw [h.symm, Nat.add_sub_cance…` |
+| `focus`       | 2     | `focus`                                                                                                            |
 | `subst`       | 2     | `subst a`                                                                                                          |
 | `injection`   | 2     | `injection hl₃ with _ hl₄`                                                                                         |
+| `induction`   | 2     | `induction a with`                                                                                                 |
+| `tactic {`    | 2     | `{`                                                                                                                |
+| `have`        | 2     | `have this : ∀ as : Array β, (Id.run (List.foldlM (m := Id) ?_ as xs)).toList = as.toList ++ List.filterMap f x…`  |
+| `constructor` | 1     | `constructor <;> refine fun ⟨h, h'⟩ => ⟨h, h'.imp fun h' => ?_⟩`                                                   |
+| `if`          | 1     | `if h_eq : hd₁ = hd₂ then simp [h_eq, cons_sublist_cons, isSublist_iff_sublist] else simp only [beq_iff_eq, h_e…`  |
+| `ext1`        | 1     | `ext1 <;> simp`                                                                                                    |
+| `repeat'`     | 1     | `(repeat' split) <;> first \| rfl \| omega`                                                                        |
+| `done`        | 1     | `done`                                                                                                             |
 
 ## What a reader would stumble over
 

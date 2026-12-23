@@ -39,6 +39,8 @@ structure CommandFacts where
   private examples : Array ExampleFacts
   /-- What is wrong whatever the constants depend on. -/
   unknown : Array Unchecked
+  /-- It has an instance without a name, or something else that nobody named. -/
+  hasUnnamed : Bool := false
 
 private def usesOf (info : ConstantInfo) : Array Name :=
   let inValue := (info.value? (allowOpaque := true)).map (·.getUsedConstants) |>.getD #[]
@@ -161,12 +163,13 @@ def CommandFacts.of (state : Command.State) (stx : Syntax) (line : Nat) (hasErro
       let isThere := match name? with
         | some name =>
           let name := name.replacePrefix `_root_ .anonymous
-          added.any fun n => name.isSuffixOf (privateToUserName n)
+          -- A macro gives its names a mark of their own.
+          added.any fun n => name.isSuffixOf (privateToUserName n).eraseMacroScopes
         | none => !added.isEmpty
       unless isThere do
         wrong := wrong.push (unknown ((name?.map (s!"{·}")).getD "a declaration") "Lean did not add it")
   let added := added.filterMap fun n => return (n, usesOf (← env.constants.find? n))
-  return { line, added, examples := seen.examples, unknown := wrong }
+  return { line, added, examples := seen.examples, unknown := wrong, hasUnnamed := seen.declared.contains none }
 
 /-! ## The whole document -/
 
@@ -213,6 +216,9 @@ private def taintOfImported (env : Environment) (name : Name) (sound : SoundImpo
         todo := todo.push used
   return if taint.isEmpty then (taint, seen) else (taint, sound)
 
+/-- The name that the author gave. -/
+private def userName (n : Name) : Name := (privateToUserName n).eraseMacroScopes
+
 private def kindOf (env : Environment) (n : Name) : String := match env.constants.find? n with
   | some (.thmInfo _) => "theorem"
   | some (.axiomInfo _) => "axiom"
@@ -255,7 +261,7 @@ def Accounting.compute (commands : Array CommandFacts) (env : Environment) (isFi
         taints := taints.insert user new
         todo := todo.push user
   let problem (what : String) (line : Nat) (t : Taint) : Unchecked :=
-    let names (ns : NameSet) := ", ".intercalate (ns.toList.map (toString <| privateToUserName ·))
+    let names (ns : NameSet) := ", ".intercalate (ns.toList.map (toString <| userName ·))
     let (status, reason) :=
       if !t.missing.isEmpty then (.unverified, s!"it uses {names t.missing}, which Lean does not have")
       else if !t.axioms.isEmpty then (.unverified, s!"it depends on the axiom {names t.axioms}")
@@ -272,13 +278,15 @@ def Accounting.compute (commands : Array CommandFacts) (env : Environment) (isFi
     let bad := names.filter taints.contains
     let shown := bad.filter fun n => !(names.any fun d => d != n && d.isPrefixOf n && taints.contains d)
     for n in shown do
-      unchecked := unchecked.push (problem s!"{kindOf env n} {privateToUserName n}" c.line (taints.getD n {}))
+      let kind := kindOf env n
+      let what := if kind == "instance" && c.hasUnnamed then "an instance" else s!"{kind} {userName n}"
+      unchecked := unchecked.push (problem what c.line (taints.getD n {}))
     for n in names do
       -- The kernel does not ask whether `unsafe def x : False := x` ends.
       if let some info := env.constants.find? n then
         if info.isUnsafe && !n.isInternalDetail && !taints.contains n then
           unchecked := unchecked.push
-            { what := s!"{privateToUserName n}", line := c.line, status := .unverified, reason := "it is unsafe" }
+            { what := s!"{userName n}", line := c.line, status := .unverified, reason := "it is unsafe" }
     for e in c.examples do
       match e.uses with
       | .error reason => unchecked := unchecked.push { what := "an example", line := c.line, status := .unverified, reason }

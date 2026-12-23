@@ -345,6 +345,61 @@ private def elabEnglishProofDecl (declTag : Name) (cmd body : Syntax) : CommandE
   withScope (fun sc => { sc with opts := warn.sorry.set sc.opts hasLeanSorry }) do
     elabExpandedIncremental declTag cmd
 
+/-- The names of objects in `type` that are natural numbers only because Lean had to take something: nothing in
+`type` is about natural numbers. -/
+private def unsaidNumbers (env : Environment) (type : Expr) : Array Name := Id.run do
+  let isAboutNat (c : Name) : Bool := c != ``Nat && !Meta.isInstanceCore env c &&
+    (env.find? c).any fun info => (info.type.find? (·.isConstOf ``Nat)).isSome &&
+      -- The numeral 5 is written with a natural number, whatever it stands for.
+      c != ``OfNat.ofNat && c != ``instOfNat
+  if type.getUsedConstants.any isAboutNat then return #[]
+  let mut found := #[]
+  let mut todo := #[type]
+  while !todo.isEmpty do
+    let e := todo.back!
+    todo := todo.pop
+    match e with
+    | .forallE x t b _ | .lam x t b _ =>
+      if t.isConstOf ``Nat && !x.hasMacroScopes && !found.contains x then found := found.push x
+      todo := (todo.push b).push t
+    | .app f a => todo := (todo.push a).push f
+    | .mdata _ e | .proj _ _ e => todo := todo.push e
+    | _ => pure ()
+  return found
+
+/-- The tag of the warning that a statement does not say which numbers it is about. -/
+def unsaidNumbersTag : Name := `distill.unsaidNumbers
+
+/-- What a theorem is about before it claims anything. -/
+private def leadingNames : Expr → Array Name
+  | .forallE x _ b _ => #[x] ++ leadingNames b
+  | _ => #[]
+
+/-- "If a + b > 10, then a > 5 or b > 5" does not say which numbers it is about. Lean takes natural numbers, and
+the author has to know that, because it can be another theorem than the one that was meant. -/
+private def askForNumbers (statement : Syntax) (type : Expr) : TermElabM Unit := do
+  let words := (statement.reprint.getD "")
+  if ["ℕ", "Nat", "natural"].any fun w => (words.splitOn w).length > 1 then return
+  let names := unsaidNumbers (← getEnv) type
+  if names.isEmpty then return
+  let some first := statement.getArgs[0]? | return
+  let listed := match names.toList.map toString with
+    | [x] => s!"{x} is"
+    | xs => s!"{", ".intercalate xs.dropLast} and {xs.getLast!} are"
+  let subject := (listed.dropSuffix (if names.size == 1 then " is" else " are")).toString
+  -- "There is an n such that n > 3" says itself where its object comes from.
+  let isGiven := names.all (leadingNames type).contains &&
+    ["every", "all ", "any ", "each", "there "].all fun w => (words.toLower.splitOn w).length == 1
+  let advice := if isGiven then s!"Let {subject} be {if names.size == 1 then "an integer" else "integers"}."
+    else if (words.toLower.splitOn "there ").length > 1 then s!"there is an integer {names[0]!}" else s!"for every integer {names[0]!}"
+  logWarningAt first <| .tagged unsaidNumbersTag m!"Nothing says what kind of number {listed}, so Lean takes \
+    natural numbers. Say it, as in \"{advice}\""
+  unless isGiven do return
+  let line := (first.reprint.getD "").trimAscii.toString
+  for (one, many) in [("a natural number", "natural numbers"), ("an integer", "integers"), ("a rational number", "rational numbers")] do
+    let say := s!"Let {subject} be {if names.size == 1 then one else many}."
+    offerReading first s!"{say}\n  {line}" say
+
 /-- Shared elaborator for `distill theorem` and `distill lemma`. Emits `DistillDeclMeta`
 custom info, elaborates the lowered Lean theorem incrementally, and registers the title phrase. -/
 private def elabDistillTheoremLike
@@ -367,6 +422,7 @@ private def elabDistillTheoremLike
     let byTerm := mkByTerm stx[4] stx[5]
     `(command| theorem $declId:ident $binders* : $concl := $byTerm)
   elabEnglishProofDecl declTag cmd stx[5]
+  if let some info := (← getEnv).find? fullName then liftTermElabM <| askForNumbers stx[3] info.type
   liftCoreM (registerName fullName title (some kind))
 
 /-- Command elaborator for `distill theorem <title> ... proof ...`. -/

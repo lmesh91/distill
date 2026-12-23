@@ -167,6 +167,8 @@ export type DocBlock = PreludeBlock | ProseBlock | DeclBlock | RemarkBlock;
 export interface BlockDocument {
 	blocks: DocBlock[];
 	structuredFromLean: boolean;
+	/** Which of the documents that were opened this is, since undo goes from one to another. */
+	openId?: string;
 }
 
 export interface ViewLineOwner {
@@ -414,7 +416,8 @@ export function cloneBlock(b: DocBlock): DocBlock {
 
 export const cloneBlockDocument = (doc: BlockDocument): BlockDocument => ({
 	structuredFromLean: doc.structuredFromLean,
-	blocks: doc.blocks.map(cloneBlock)
+	blocks: doc.blocks.map(cloneBlock),
+	...(doc.openId !== undefined && { openId: doc.openId })
 });
 
 export const createBlockHistory = (initial: BlockDocument): BlockHistory => ({

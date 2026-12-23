@@ -4,8 +4,7 @@
 		drawSelection,
 		EditorView,
 		keymap,
-		placeholder as cmPlaceholder,
-		type ViewUpdate
+		placeholder as cmPlaceholder
 	} from '@codemirror/view';
 	import { changeTo, viewChangeOf } from '$lib/editor/viewText';
 	import type { ViewChange } from '$lib/document/hybridDocument';

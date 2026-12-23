@@ -198,7 +198,8 @@ def withShownNames (fvars : Array Expr) (k : Array FVarId → MetaM α) : MetaM 
 /-- What a declaration is called: the words that it was given, or its name. -/
 private def titleOf (env : Environment) (declName currNs : Name) : String :=
   -- "union comm" would lose which one it is, `Set.union_comm` or `Finset.union_comm`.
-  let name := (privateToUserName declName).replacePrefix currNs .anonymous
+  -- A macro gives its names a mark that nobody wrote.
+  let name := (privateToUserName declName).eraseMacroScopes.replacePrefix currNs .anonymous
   let name := if name.isAtomic then name.toString.replace "_" " " else name.toString
   (findByDecl? env declName).map (·.phrase) |>.getD name
 

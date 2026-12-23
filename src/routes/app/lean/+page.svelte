@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, untrack } from 'svelte';
+	import { SvelteMap } from 'svelte/reactivity';
 	import LeanEditor from '$lib/components/LeanEditor.svelte';
 	import EnglishEditor from '$lib/components/EnglishEditor.svelte';
 	import LeanResults from '$lib/components/LeanResults.svelte';
@@ -27,6 +28,14 @@
 		type EditorEvent,
 		type EditorState
 	} from '$lib/editor/editorState';
+	import {
+		createDrafts,
+		fileNameOf,
+		readText,
+		titleOf,
+		writeText,
+		type Draft
+	} from '$lib/editor/drafts';
 	import { createGoalTracker } from '$lib/editor/goalTracker';
 	import { createShownTexts } from '$lib/editor/viewText';
 	import { outlinesOf } from '$lib/editor/outline';
@@ -134,7 +143,6 @@ open Distill Distill.English
 	};
 
 	const initialSampleKey = 'english-intersection';
-	let selectedSample = $state(initialSampleKey);
 
 	// Default to fullscreen Obsidian-style Document view (Proof context hidden with hairline)
 	let viewMode = $state<'document' | 'split' | 'code'>('document');
@@ -143,10 +151,30 @@ open Distill Distill.English
 	let syncScroll = $state(true);
 
 	// Single source of truth: explicit editor state machine
-	let editor = $state<EditorState>(createEditorState(SAMPLES[initialSampleKey].code));
+	let editor = $state.raw<EditorState>(createEditorState(SAMPLES[initialSampleKey].code));
 	function dispatch(event: EditorEvent) {
 		editor = reduceEditorState(editor, event);
 	}
+	const drafts = createDrafts(
+		() => localStorage,
+		() => sessionStorage
+	);
+	let recentDrafts = $state<Draft[]>([]);
+	let draftProblem = $state(false);
+	let restored = $state<Draft | null>(null);
+	let showFileMenu = $state(false);
+	let draftTimer: ReturnType<typeof setTimeout> | undefined;
+
+	/** What is open: its draft, and the file that it came from. */
+	interface OpenDocument extends Pick<Draft, 'id' | 'fileName' | 'crlf'> {
+		/** The text that the author did not write, or that is in a file already. */
+		saved: string;
+	}
+	const opened = new SvelteMap<string, OpenDocument>();
+	const openDocument = $derived(
+		opened.get(editor.openId) ?? { id: '', saved: SAMPLES[initialSampleKey].code }
+	);
+
 	const history = $derived(editor.history);
 	const hybrid = $derived(editor.history.present);
 	const declBlocks = $derived(getDeclBlocks(hybrid));
@@ -499,35 +527,147 @@ open Distill Distill.English
 		hoveredHybridLine = viewLine === null ? null : (leanProj.viewToHybridLine[viewLine] ?? null);
 	}
 
-	function loadSource(src: string, fromSample = false) {
+	/** The sample that is open as it is, if any. */
+	const selectedSample = $derived(
+		Object.entries(SAMPLES).find(([, sample]) => sample.code === hybridSource)?.[0] ?? 'custom'
+	);
+
+	function keepDraft(source: string): boolean {
+		const { id, fileName, crlf } = openDocument;
+		return drafts.save({
+			id,
+			fileName,
+			crlf,
+			title: titleOf(source),
+			source,
+			savedAt: Date.now()
+		});
+	}
+
+	/** Keep what the author wrote. Text that is a sample, or in a file, needs no draft. */
+	function saveDraft() {
+		clearTimeout(draftTimer);
+		draftTimer = undefined;
+		const source = serializeBlocks(editor.history.present);
+		if (source === openDocument.saved || selectedSample !== 'custom' || !source.trim()) return;
+		draftProblem = !keepDraft(source);
+	}
+
+	$effect(() => {
+		if (hybridSource === openDocument.saved) return;
+		untrack(() => {
+			clearTimeout(draftTimer);
+			draftTimer = setTimeout(saveDraft, 400);
+		});
+	});
+
+	/** Open another document. The one that was open stays a draft, and undo goes back to it, too. */
+	function openSource(source: string, from: Omit<Partial<Draft>, 'source'> = {}) {
+		saveDraft();
 		clearTimeout(deferredInspectTimer);
-		if (!fromSample) selectedSample = 'custom';
+		drafts.close();
+		const id = from.id ?? crypto.randomUUID();
+		opened.set(id, {
+			id,
+			fileName: from.fileName,
+			crlf: from.crlf,
+			// A draft is in no file yet, so it stays one.
+			saved: from.savedAt === undefined ? source : ''
+		});
+		restored = null;
+		showFileMenu = false;
 		leanViewStatus = 'idle';
 		leanViewDiagnostics = [];
 		lastDispatchedLeanViewText = '';
 		hoveredHybridLine = null;
-		dispatch({ type: 'sourceLoaded', source: src });
+		dispatch({ type: 'sourceLoaded', source, openId: id });
 		syncToLean(editor.lastSentSource);
 	}
 
-	function handleSampleChange() {
-		const sample = SAMPLES[selectedSample];
-		if (sample) loadSource(sample.code, true);
+	function loadSource(source: string) {
+		openSource(source);
+	}
+
+	function openDraft(draft: Draft) {
+		openSource(draft.source, draft);
+		drafts.save(draft);
 	}
 
 	function openGuideExamples() {
-		selectedSample = 'syntax-guide-examples';
-		loadSource(SAMPLES['syntax-guide-examples'].code, true);
+		openSource(SAMPLES['syntax-guide-examples'].code);
 		showGuide = false;
 	}
+
+	let latestFile = 0;
+	let fileProblem = $state('');
 
 	async function handleFileLoad(e: Event) {
 		const input = e.currentTarget as HTMLInputElement;
 		const file = input.files?.[0];
 		if (!file) return;
-		loadSource(await file.text());
+		const number = ++latestFile;
+		fileProblem = '';
+		try {
+			const { source, crlf } = readText(await file.text());
+			// Another file was chosen since.
+			if (number === latestFile) openSource(source, { fileName: file.name, crlf });
+		} catch {
+			if (number === latestFile) fileProblem = `${file.name} could not be read.`;
+		}
 		input.value = '';
 	}
+
+	function download(name: string, text: string) {
+		const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+		const link = document.createElement('a');
+		link.href = url;
+		link.download = name;
+		link.click();
+		setTimeout(() => URL.revokeObjectURL(url), 10_000);
+	}
+
+	/** Save the document as the author wrote it, English and Lean. */
+	function saveFile() {
+		const name = openDocument.fileName ?? fileNameOf(titleOf(hybridSource));
+		download(name, writeText(hybridSource, openDocument.crlf));
+		opened.set(openDocument.id, { ...openDocument, fileName: name, saved: hybridSource });
+		// A file that was downloaded can be lost, so the draft stays as well.
+		if (selectedSample === 'custom') keepDraft(hybridSource);
+		showFileMenu = false;
+	}
+
+	/** What Code view shows: only Lean, for other projects. It is not the document, and does not replace it. */
+	function exportLean() {
+		const name = openDocument.fileName ?? fileNameOf(titleOf(hybridSource));
+		download(name.replace(/(\.lean)?$/, '-exported.lean'), writeText(leanProj.text));
+		showFileMenu = false;
+	}
+
+	function toggleFileMenu() {
+		saveDraft();
+		recentDrafts = drafts.all().filter((d) => d.id !== openDocument.id);
+		showFileMenu = !showFileMenu;
+	}
+
+	onMount(() => {
+		// The document that is there from the start gets a name for its draft.
+		const first = { ...openDocument, id: crypto.randomUUID() };
+		opened.set(first.id, first);
+		editor = { ...editor, openId: first.id };
+		const last = drafts.reopened();
+		if (last && last.source !== hybridSource) {
+			openDraft(last);
+			restored = last;
+		}
+		const keep = () => saveDraft();
+		window.addEventListener('pagehide', keep);
+		document.addEventListener('visibilitychange', keep);
+		return () => {
+			keep();
+			window.removeEventListener('pagehide', keep);
+			document.removeEventListener('visibilitychange', keep);
+		};
+	});
 
 	function deduplicateDiagnostics(diags: Diagnostic[]): Diagnostic[] {
 		const keyOf = (d: Diagnostic) => `${d.range.start.line}:${d.severity}:${d.message.trim()}`;
@@ -674,12 +814,23 @@ open Distill Distill.English
 		goalTracker.dispose();
 		clearTimeout(leanViewTimer);
 		clearTimeout(deferredInspectTimer);
+		clearTimeout(draftTimer);
 	});
 </script>
 
 <svelte:window
+	onpointerdown={(e) => {
+		if (!(e.target as Element | null)?.closest('.file-menu')) showFileMenu = false;
+	}}
 	onkeydown={(e) => {
-		if (e.key === 'Escape' && showGuide) showGuide = false;
+		if (e.key === 'Escape') {
+			showGuide = false;
+			showFileMenu = false;
+		}
+		if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's') {
+			e.preventDefault();
+			saveFile();
+		}
 	}}
 />
 
@@ -693,8 +844,8 @@ open Distill Distill.English
 			<select
 				class="sample-select"
 				aria-label="Choose a sample proof"
-				bind:value={selectedSample}
-				onchange={handleSampleChange}
+				value={selectedSample}
+				onchange={(e) => openSource(SAMPLES[e.currentTarget.value].code)}
 			>
 				{#if selectedSample === 'custom'}
 					<option value="custom">Custom document</option>
@@ -710,7 +861,38 @@ open Distill Distill.English
 				hidden
 				onchange={handleFileLoad}
 			/>
-			<button type="button" class="tool-btn" onclick={() => fileInput?.click()}>Load .lean</button>
+			<div class="file-menu">
+				<button
+					type="button"
+					class="tool-btn"
+					aria-haspopup="true"
+					aria-expanded={showFileMenu}
+					onclick={toggleFileMenu}>File ▾</button
+				>
+				{#if showFileMenu}
+					<div class="file-popover" role="group" aria-label="File">
+						<button type="button" onclick={() => fileInput?.click()}>
+							Open…<small>A .lean file from this computer</small>
+						</button>
+						<button type="button" onclick={saveFile}>
+							Save<small>Your document as you wrote it, English and Lean</small>
+						</button>
+						<button type="button" onclick={exportLean}>
+							Export as Lean<small>What Code view shows, for other Lean projects</small>
+						</button>
+						{#if recentDrafts.length > 0}
+							<h3>Drafts in this browser</h3>
+							<div class="drafts">
+								{#each recentDrafts as draft (draft.id)}
+									<button type="button" onclick={() => openDraft(draft)}>
+										{draft.title}<small>{new Date(draft.savedAt).toLocaleString()}</small>
+									</button>
+								{/each}
+							</div>
+						{/if}
+					</div>
+				{/if}
+			</div>
 		</div>
 
 		<div class="toolbar-center">
@@ -808,6 +990,26 @@ open Distill Distill.English
 			{/if}
 		</div>
 	</header>
+
+	{#if draftProblem || fileProblem || restored}
+		<p class="notice" class:problem={draftProblem || fileProblem} role="status">
+			{#if fileProblem}
+				{fileProblem}
+			{:else if draftProblem}
+				This browser cannot keep a draft. Save the document to a file so that it is not lost.
+			{:else if restored}
+				This is your draft from {new Date(restored.savedAt).toLocaleString()}.
+			{/if}
+			<button
+				type="button"
+				onclick={() => {
+					fileProblem = '';
+					restored = null;
+				}}
+				aria-label="Close this message">×</button
+			>
+		</p>
+	{/if}
 
 	{#if showGuide}
 		<div class="guide-popover" role="dialog" aria-label="English proof syntax guide">
@@ -1117,6 +1319,84 @@ open Distill Distill.English
 		.sample-select {
 			min-width: 0;
 		}
+	}
+
+	.file-menu {
+		position: relative;
+	}
+
+	.file-popover {
+		position: absolute;
+		top: calc(100% + 6px);
+		left: 0;
+		z-index: 40;
+		width: min(20rem, calc(100vw - 2rem));
+		padding: var(--space-2);
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-md);
+		background: var(--color-surface);
+		box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+	}
+
+	.file-popover button {
+		display: block;
+		width: 100%;
+		padding: 0.45rem 0.6rem;
+		border: none;
+		border-radius: var(--radius-sm);
+		background: transparent;
+		color: var(--color-text);
+		font: 600 0.86rem var(--font-body);
+		text-align: left;
+		cursor: pointer;
+		overflow-wrap: anywhere;
+	}
+
+	.file-popover button:hover,
+	.file-popover button:focus-visible {
+		background: var(--color-surface-sunken);
+	}
+
+	.file-popover small {
+		display: block;
+		color: var(--color-text-muted);
+		font-weight: 400;
+	}
+
+	.file-popover h3 {
+		margin: var(--space-2) 0.6rem 0.2rem;
+		color: var(--color-text-muted);
+		font: 600 0.76rem var(--font-body);
+	}
+
+	.drafts {
+		max-height: 16rem;
+		overflow: auto;
+	}
+
+	.notice {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-3);
+		margin: 0;
+		padding: 0.35rem var(--space-4);
+		border-bottom: 1px solid var(--color-border-subtle);
+		background: var(--color-surface-sunken);
+		color: var(--color-text);
+		font: 0.84rem var(--font-body);
+	}
+
+	.notice.problem {
+		color: var(--color-error);
+	}
+
+	.notice button {
+		border: none;
+		background: transparent;
+		color: inherit;
+		font-size: 1.1rem;
+		cursor: pointer;
 	}
 
 	.sample-select {

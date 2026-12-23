@@ -993,7 +993,9 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
           | .opaqueInfo _ => some "opaque"
           | _ => none
       if let some role := role? then
-        let title? := (findByDecl? env declName).map (·.phrase)
+        -- A name that a macro makes has a mark that nobody wrote.
+        let title? := (findByDecl? env declName).map (·.phrase) <|>
+          (if declName.hasMacroScopes then some (toString declName.eraseMacroScopes) else none)
         let baseSpan := declRpcSpan env declName steps
         let span := resolveDeclSpan meta? baseSpan false
         let isProofRole := role == "theorem" || role == "lemma" || role == "example"
