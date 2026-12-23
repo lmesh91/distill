@@ -22,7 +22,7 @@ proof steps, separated from Lean's tactic parser by an explicit **line/block fra
 namespace Distill.English
 
 open Lean Parser
-open Distill.Core (englishWord englishTitleWord englishDefTitleWord)
+open Distill.Core (englishWord englishTitleWord englishDefTitleWord englishDefinedWord)
 
 /-! ## 1. Syntax Categories -/
 
@@ -35,7 +35,8 @@ declare_syntax_cat distill_reason
 declare_syntax_cat distill_stmt_line
 declare_syntax_cat distill_claim_line
 declare_syntax_cat distill_notation_clause (behavior := both)
-declare_syntax_cat distill_def_body
+declare_syntax_cat distill_def_body (behavior := both)
+declare_syntax_cat distill_defined_word (behavior := both)
 declare_syntax_cat distill_field_decl
 declare_syntax_cat distill_ctor_decl
 
@@ -877,6 +878,29 @@ scoped syntax (name := ddbDefinedAs) &"Defined " &"as " term distillPeriod : dis
 scoped syntax (name := ddbWhere) " where " (ident ident* " := " term)+ : distill_def_body
 scoped syntax (name := ddbMatch) ("| " sepBy1(term, ", ") " => " term)+ : distill_def_body
 
+/-- "to" and "from" are words of what is defined too, as in "n is congruent to m", if they do not
+end it: "the distance from x to y". -/
+scoped syntax (name := definedWord)
+  (englishDefinedWord <|> atomic(&"to " notFollowedBy(&"be " <|> &"mean ")) <|> &"from ") : distill_defined_word
+/-- "We say that n is even if there exists k such that n = 2 * k." -/
+scoped syntax (name := ddbSay)
+  "We " &"say " (&"that ")? distill_defined_word+
+  ((&"exactly ")? (atomic("if " &"and " &"only " "if ") <|> "if " <|> &"iff " <|> &"when " <|> &"whenever "))
+  distill_prop distillPeriod : distill_def_body
+/-- "We define the square of n to be n * n." -/
+scoped syntax (name := ddbDefine)
+  atomic("We " &"define " distill_defined_word+ &"to " &"be ") formulaParser distillPeriod : distill_def_body
+/-- "We define Even n to mean that there exists k such that n = 2 * k." -/
+scoped syntax (name := ddbMean)
+  atomic("We " &"define " distill_defined_word+ &"to " &"mean ") (&"that ")? distill_prop distillPeriod : distill_def_body
+/-- "We define a function f from ℕ to ℕ by f 0 = 1 and f (n + 1) = (n + 1) * f n." -/
+scoped syntax (name := ddbFunction)
+  atomic("We " &"define " (&"a " <|> &"the ") objectsParser &"by ")
+  sepBy1(formulaParser, ", ", (atomic(", " &"and ") <|> ", " <|> &"and ")) distillPeriod : distill_def_body
+/-- "A subset of B is a set A such that A ⊆ B." -/
+scoped syntax (name := ddbNoun)
+  atomic((&"A " <|> &"An ") (notFollowedBy(&"is ") distill_defined_word)+ &"is ") (&"an " <|> &"a ") objectsParser distillPeriod : distill_def_body
+
 scoped syntax (name := dfdField) withPosition(ident " : " (colGt term)) : distill_field_decl
 scoped syntax (name := dcdCtor)
   "| " ident bracketedBinder* (" : " term)? distill_notation_clause* : distill_ctor_decl
@@ -895,6 +919,11 @@ scoped syntax (name := distillDefCmd)
   "distill " "def " distill_title_word+ bracketedBinder* distill_stmt_line*
   distill_notation_clause* (" : " term)? distill_notation_clause*
   distill_def_body distill_notation_clause* : command
+
+/-- Words for something that has no definition of its own: "distill phrase / Let a and b be integers. /
+We say that a and b are coprime if gcd a b = 1." -/
+scoped syntax (name := distillWordsCmd)
+  "distill " (&"noun " <|> &"adjective " <|> &"operation " <|> &"phrase ") distill_stmt_line* distill_def_body : command
 
 scoped syntax (name := distillStructureCmd)
   "distill " "structure " distill_title_word+ bracketedBinder* distill_stmt_line*

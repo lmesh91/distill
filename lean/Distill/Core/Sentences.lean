@@ -36,7 +36,7 @@ def SaidConcept.named (c : SaidConcept) (names : List Phrase) : Phrase :=
   followedBy ((if names.length > 1 then c.plural else c.singular) ++ " " ++ listPhrases names) c.tail
 
 /-- The concept that `e` is about, if there are words for it. -/
-def conceptOf? (e : Expr) (senses : List Sense) : MetaM (Option SaidConcept) := do
+partial def conceptOf? (e : Expr) (senses : List Sense) (accept : Concept → Bool := fun _ => true) : MetaM (Option SaidConcept) := do
   let e := e.consumeMData
   let st := getConcepts (← getEnv)
   let key := headKey e
@@ -47,7 +47,7 @@ def conceptOf? (e : Expr) (senses : List Sense) : MetaM (Option SaidConcept) := 
   let env ← getEnv
   let concepts := concepts.filter (·.isLocal env) ++ concepts.filter (!·.isLocal env)
   for c in concepts do
-    if !senses.contains c.sense then continue
+    if !senses.contains c.sense || !accept c then continue
     let found? ← withoutModifyingState <| withNewMCtxDepth do
       let levels ← c.levelParams.mapM fun _ => mkFreshLevelMVar
       let value := c.value.instantiateLevelParams c.levelParams levels
@@ -66,7 +66,16 @@ def conceptOf? (e : Expr) (senses : List Sense) : MetaM (Option SaidConcept) := 
           | .word w => words := words.push (.inr w)
           | .slot n =>
             let some a ← argument n | return none
-            words := words.push (.inl (← formulaPhrase a))
+            -- "list of natural numbers"
+            let kind? ← if words.back? matches some (.inr "of") then conceptOf? a [.type] (!·.isOpen) else pure none
+            let said ← match kind? with
+              | some kind => pure kind.many
+              | none =>
+                let filler ← formulaPhrase a
+                -- "set of elements of α", as nobody says "set of α".
+                let isKind := words.back? matches some (.inr "of") && !c.words.startsWith "element" && (← whnf (← inferType a)).isSort
+                pure (if isKind then say "elements of {type}" [("type", filler)] else filler)
+            words := words.push (.inl said)
         -- Words next to each other are one link to the definition.
         let mut parts : List Phrase := []
         let mut run : List String := []
@@ -99,8 +108,7 @@ def conceptOf? (e : Expr) (senses : List Sense) : MetaM (Option SaidConcept) := 
 /-- The noun for a type, such as "natural number" or "function from A to B". Not for a noun that leaves
 out a type, such as "set": what it is a set of has to be clear from the context. -/
 def typeNoun? (type : Expr) : MetaM (Option SaidConcept) := do
-  let some said ← conceptOf? type [.type] | return none
-  return if said.concept.isOpen then none else some said
+  conceptOf? type [.type] (!·.isOpen)
 
 /-- "a set", "an integer" -/
 def withArticle (noun : Phrase) : Phrase :=
@@ -186,8 +194,11 @@ private partial def withExplicitBinders : Expr → Expr
 place that does so. The words are text, and only what they are about is mathematics.
 
 Words do not show how a proposition is put together as well as symbols do. So "and" and "or" only join
-simple propositions, except that the last part can go on. Anything deeper is left as a formula. -/
-partial def sayProp (e : Expr) : MetaM Phrase := do
+simple propositions, except that the last part can go on. Anything deeper is left as a formula.
+
+With `objectsLast`, a simple claim about every object comes before the objects, as in "since
+f n = g n for every n, f x = g x". -/
+partial def sayProp (e : Expr) (objectsLast : Bool := false) : MetaM Phrase := do
   let e ← instantiateMVars e
   let hasObjects := (e.find? fun e => e.isForall || e.isAppOf ``Exists).isSome
   -- The types of objects are said if they do not follow from the rest.
@@ -204,7 +215,8 @@ where
     if e.isAppOfArity ``Not 1 && e.appArg!.isAppOfArity ``Membership.mem 5 then
       let member := e.appArg!
       return ← formulaPhrase e s!"{← ppExprClean member.appArg!} ∉ {← ppExprClean member.appFn!.appArg!}"
-    formulaPhrase e (← ppClaim e)
+    -- With the types that Lean needs, since `2 / 3 < 1` is about natural numbers.
+    if ← isProp e then formulaPhrase e (← ppClaim e) else formulaPhrase e
   /-- A proposition without connectives. -/
   simple (e : Expr) : MetaM Phrase := do
     let e := e.consumeMData
@@ -296,6 +308,8 @@ where
       let word := if shape == .and then " and " else " or "
       let first ← ps.dropLast.mapM simple
       return forEvery (first.foldr (init := last) fun p out => p ++ word ++ out)
-    | none, _ => return forEvery (← simple e)
+    | none, _ =>
+      if objectsLast && !vars.isEmpty then return (← simple e) ++ " " ++ sayObjects needsTypes vars
+      return forEvery (← simple e)
 
 end Distill.Core

@@ -525,13 +525,17 @@ def englishTitleWord : Parser.Parser := { fn := englishWordFn true [] }
 def englishDefTitleWord : Parser.Parser :=
   { fn := englishWordFn true ["where", "notation", "prefix", "postfix", "symbol", "LaTeX"] }
 
+/-- See `englishWordFn`, for what is defined, as in "We say that n is even if …". -/
+def englishDefinedWord : Parser.Parser :=
+  { fn := englishWordFn false ["if", "iff", "when", "whenever", "exactly", "to", "from", "by"] }
+
 open PrettyPrinter in
 @[combinator_parenthesizer englishWord, combinator_parenthesizer englishTitleWord,
-  combinator_parenthesizer englishDefTitleWord]
+  combinator_parenthesizer englishDefTitleWord, combinator_parenthesizer englishDefinedWord]
 def englishWord.parenthesizer : Parenthesizer := Parenthesizer.visitToken
 open PrettyPrinter in
 @[combinator_formatter englishWord, combinator_formatter englishTitleWord,
-  combinator_formatter englishDefTitleWord]
+  combinator_formatter englishDefTitleWord, combinator_formatter englishDefinedWord]
 def englishWord.formatter : Formatter := Formatter.visitAtom Name.anonymous
 
 /-- A word of `@[distill_name subset property of intersection]`. -/
@@ -680,6 +684,9 @@ private partial def notationToLatex (stx : Syntax) : MetaM String := do
     return if isWord then "\\operatorname{" ++ s ++ "}" else (s.replace "{" "\\{").replace "}" "\\}"
   | .node _ ``Parser.Term.app #[f, args] =>
     return s!"{← notationToLatex f}({", ".intercalate (← args.getArgs.mapM notationToLatex).toList})"
+  | .node _ ``Parser.Term.proj #[e, _, field] =>
+    return s!"{← notationToLatex e}.{← notationToLatex field}"
+  | .node _ `hygieneInfo _ => return ""
   | .node _ _ args => return " ".intercalate ((← args.mapM notationToLatex).filter (· != "")).toList
   | .missing => throwError "nothing to typeset"
 
@@ -775,6 +782,14 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
           return wrapPrec s!"{x} \\in {s}" 50 outerPrec
         if c == ``EmptyCollection.emptyCollection then
           return "\\emptyset"
+        if c == ``Prod.mk && args.size == 4 then
+          let rec parts (e : Expr) : MetaM (List String) := do
+            if e.isAppOfArity ``Prod.mk 4 then
+              return (← go (e.getArg! 2) 0) :: (← parts (e.getArg! 3))
+            return [← go e 0]
+          return s!"({", ".intercalate (← parts e)})"
+        if (c == ``Prod.fst || c == ``Prod.snd) && args.size == 3 then
+          return s!"{← go args[2]! 90}_\{{if c == ``Prod.fst then 1 else 2}}"
         let isCtor := (env.find? c |>.map (fun ci => ci matches .ctorInfo _) |>.getD false)
         if args.size >= 2 && isCtor then
           if let .lam n ty body _ := args[args.size - 1]!.consumeMData then
