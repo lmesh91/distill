@@ -1036,6 +1036,23 @@ open Distill Distill.English
 		justify-content: flex-end;
 	}
 
+	@media (max-width: 800px) {
+		.toolbar {
+			display: flex;
+			flex-wrap: wrap;
+			justify-content: space-between;
+		}
+
+		.toolbar-left,
+		.sample-select {
+			min-width: 0;
+		}
+
+		.tool-btn {
+			white-space: nowrap;
+		}
+	}
+
 	.sample-select {
 		font-family: var(--font-body);
 		font-size: 0.84rem;

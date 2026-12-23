@@ -355,5 +355,9 @@
 }
 
 .english-editor .cm-editor .cm-distill-def-body .cm-distill-said-member {
+	display: inline-block;
+	max-width: calc(100% - 30px);
 	margin-left: 22px;
+	vertical-align: top;
+	white-space: normal;
 }

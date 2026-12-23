@@ -426,6 +426,10 @@ def check_file(page, path: Path, is_quick: bool) -> list[str]:
         there = show(page, view, width, theme)
         where = f"{view} view, {width} px, {theme}"
         problems += [f"{where}: {p}" for p in check_lines(there, from_lean) if p not in known]
+        if any(l["left"] < 0 or l["right"] > width for l in there) or page.evaluate(
+            "() => document.documentElement.scrollWidth > innerWidth"
+        ):
+            problems.append(f"{where}: the page is wider than the window")
         if [shown(l) for l in there] != [shown(l) for l in lines]:
             problems.append(f"{where}: the text is not the same")
     if not is_quick:
