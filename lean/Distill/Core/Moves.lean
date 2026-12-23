@@ -144,7 +144,8 @@ private def Citation.statement? (c : Citation) : MetaM (Option Phrase) := do
   let .statement f := c.name | return none
   let s ← f.print
   if s.isEmpty || s.length > 60 || s.contains '\n' then return none
-  return some (← theoremPhrase c.declName s (.math s))
+  let latex? := (← f.phrase).text[0]?.bind fun | .math _ latex? => latex? | _ => none
+  return some (← theoremPhrase c.declName s (.math s latex?))
 
 /-- The reason in three grammatical forms. -/
 private structure SaidReason where
@@ -333,9 +334,11 @@ where go : Move Formula Reason → MetaM Phrase
       Core.say (s!"\{by}{since.decapitalize}we can choose \{objects}{such}.") slots
   | .witness objects values works => do
     let given ← (objects.zip values).toList.mapM fun (x, v) => do
-      let (x, v) := (← x.print, ← v.print)
+      let (x, v) := (← x.phrase, ← v.phrase)
+      let equation := x ++ " = " ++ v
       -- "k = k" is about two things that have the same name.
-      return { mathPhrase s!"{x} = {v}" with text := #[.math (if x == v then x else s!"{x} = {v}")] }
+      return if x.source == v.source then { equation with text := x.text }
+        else { equation with text := x.text ++ #[.math "=" (some "=")] ++ v.text }
     return Core.say (if !works then "Take {given}."
       else if given.length == 1 then "We claim that {given} works." else "We claim that {given} work.")
       [("given", listPhrases given)]

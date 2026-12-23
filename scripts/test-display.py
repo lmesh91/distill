@@ -33,7 +33,8 @@ GALLERY = ROOT / "scripts/survey/gallery"
 # What is on screen, line by line: words with their font, and formulas with their LaTeX.
 READ_PAGE = r"""
 () => {
-  const content = document.querySelector('.cm-content');
+  // Code view has an editor of its own, which is hidden.
+  const content = [...document.querySelectorAll('.cm-content')].find((el) => el.getBoundingClientRect().height > 0);
   const { state } = (content.cmTile ?? content.cmView).view;
   const view = (content.cmTile ?? content.cmView).view;
   const lines = [];
@@ -134,6 +135,8 @@ def check(line: dict, own: set[str], from_lean: set[str]) -> list[str]:
     text = shown(line)
     problems = []
     is_title = "title" in line["kind"]
+    if "[unresolved]" in text or "unresolved" in line["kind"]:
+        return ["an unresolved step, though Lean accepts the proof"]
     if not (is_prose(line) or is_title):
         return []
     words = [p for p in line["pieces"] if p.get("font")]
@@ -177,6 +180,40 @@ def titles(source: str) -> list[str]:
     return found
 
 
+def sentences_of(inspection: dict) -> list[str]:
+    """What Lean says of every proof, in its order: the text of each step and then of those inside it."""
+
+    def words(parts) -> str:
+        out = ""
+        for part in parts or []:
+            if "children" in part:
+                out += words(part["children"])
+            else:
+                out += "§" if part.get("kind") == "math" else part.get("text", "")
+        return out
+
+    def walk(steps):
+        for step in steps or []:
+            yield words(step.get("text"))
+            yield from walk(step.get("children"))
+
+    return [s for d in inspection.get("declarations", []) for s in walk(d.get("steps"))]
+
+
+def out_of_order(lines: list[dict], expected: list[str]) -> list[str]:
+    """Steps on screen that come before one that Lean puts first. Both must be on screen exactly once."""
+
+    def key(text: str) -> str:
+        return re.sub(r"[§\s.:]+", " ", text).strip().lower()
+
+    seen = ["".join(p["words"] if "words" in p else "§" for p in l["pieces"]) for l in lines]
+    seen = [key(s) for s in seen]
+    expected = [key(s) for s in expected]
+    both = [s for s in expected if s and seen.count(s) == 1 and expected.count(s) == 1]
+    places = [seen.index(s) for s in both]
+    return [both[i + 1] for i in range(len(places) - 1) if places[i + 1] < places[i]]
+
+
 def check_file(page, path: Path) -> list[str]:
     page.evaluate("(source) => window.__distill.loadSource(source)", path.read_text())
     page.get_by_role("button", name="Document", exact=True).click()
@@ -195,6 +232,11 @@ def check_file(page, path: Path) -> list[str]:
     for line in lines:
         for problem in check(line, set(), from_lean):
             problems.append(f"{path.name}: {problem}\n    in: {shown(line)}")
+    inspection = page.evaluate("() => JSON.parse(JSON.stringify(window.__distill.getInspection() ?? {}))")
+    for text in out_of_order(lines, sentences_of(inspection)):
+        problems.append(f"{path.name}: out of order\n    in: {text}")
+    if len(lines) < 5:
+        problems.append(f"{path.name}: nothing is on screen")
     # Lines that lie over each other.
     placed = sorted((l for l in lines if l["bottom"] > l["top"] and "title" not in l["kind"]), key=lambda l: l["top"])
     for above, below in zip(placed, placed[1:]):

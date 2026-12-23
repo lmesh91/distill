@@ -99,7 +99,15 @@ attribute [distill_name associativity of addition] Nat.add_assoc Int.add_assoc R
 attribute [distill_name distributivity] Nat.mul_add Nat.add_mul Int.mul_add Int.add_mul
 attribute [distill_name monotonicity of multiplication]
   Int.mul_le_mul_of_nonneg_left Int.mul_le_mul_of_nonneg_right Nat.mul_le_mul_left Nat.mul_le_mul_right Nat.mul_le_mul
-attribute [distill_name rule of signs] Int.mul_nonneg Int.mul_nonneg_of_nonpos_of_nonpos Int.mul_pos
+attribute [distill_name properties of zero and one]
+  Nat.zero_add Nat.add_zero Nat.zero_mul Nat.mul_zero Nat.one_mul Nat.mul_one
+  Int.zero_add Int.add_zero Int.zero_mul Int.mul_zero Int.one_mul Int.mul_one
+attribute [distill_name positivity] Nat.succ_pos Nat.zero_lt_succ Nat.pos_of_ne_zero
+attribute [distill_name trichotomy] Nat.lt_trichotomy Int.lt_trichotomy
+attribute [distill_name totality of the order] Nat.le_total Int.le_total
+attribute [distill_name transitivity of the order] Nat.le_trans Nat.lt_trans Nat.lt_of_lt_of_le Nat.lt_of_le_of_lt
+  Int.le_trans Int.lt_trans Int.lt_of_lt_of_le Int.lt_of_le_of_lt
+attribute [distill_name rule of signs] Nat.mul_pos Int.mul_nonneg Int.mul_nonneg_of_nonpos_of_nonpos Int.mul_pos
   Int.mul_nonpos_of_nonneg_of_nonpos Int.mul_nonpos_of_nonpos_of_nonneg
 attribute [distill_name commutativity of addition] Nat.add_comm Int.add_comm Rat.add_comm
 attribute [distill_name associativity of multiplication] Nat.mul_assoc Int.mul_assoc Rat.mul_assoc

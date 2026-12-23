@@ -64,7 +64,9 @@ partial def Concept.saidOf? (c : Concept) (e : Expr) : MetaM (Option SaidConcept
         | .slot n =>
           let some a ← argument n | return none
           -- "list of natural numbers"
-          let kind? ← if words.back? matches some (.inr "of") then conceptOf? a [.type] (!·.isOpen) else pure none
+          -- and "function from ℕ to sets of numbers"
+          let isPlace := words.back? matches some (.inr "to") && a.isApp
+          let kind? ← if words.back? matches some (.inr "of") || isPlace then conceptOf? a [.type] (!·.isOpen) else pure none
           let said ← match kind? with
             | some kind => pure kind.many
             | none =>
@@ -175,8 +177,14 @@ private inductive Shape where
   | forEvery | implies | iff | exists_ | and | or | not
   deriving BEq
 
+/-- `P → False` as `¬ P`, which means the same. -/
+private def asNegation (e : Expr) : MetaM Expr := do
+  let e := e.consumeMData
+  if let .forallE _ p (.const ``False _) _ := e then if ← isProp p then return mkNot p
+  return e
+
 private partial def shapeOf? (e : Expr) : MetaM (Option Shape) := do
-  match e.consumeMData with
+  match ← asNegation e with
   | .forallE _ type body _ =>
     if body.hasLooseBVar 0 then return some .forEvery
     return if ← isProp type then some .implies else some .forEvery
@@ -273,7 +281,7 @@ where
     formulaPhrase e (← if ← isProp e then ppClaim e else ppExprClean e)
   /-- A proposition without connectives. -/
   simple (e : Expr) (isPart : Bool := false) : MetaM Phrase := do
-    let e := e.consumeMData
+    let e ← asNegation e
     let (body, isNegated) := if e.isAppOfArity ``Not 1 then (e.appArg!, true) else (e, false)
     if let some said ← sayConcept? body isNegated then return said
     -- "P is false", but `a ≠ b` and `x ∉ A`.
@@ -346,7 +354,7 @@ where
         out ++ (if groups.any (·.1.any isBounded) then ", for " else " and ") ++ quantifier g ++ say_ g
   go (needsTypes : Bool) (e : Expr) (scope : Scope := .nothing)
       (vars : List (Phrase × Option SaidConcept) := []) : MetaM Phrase := do
-    let e := e.consumeMData
+    let e ← asNegation e
     let forEvery (body : Phrase) : Phrase := if vars.isEmpty then body else sayObjects needsTypes vars ++ ", " ++ body
     match ← shapeOf? e, e with
     | some .forEvery, .forallE x type body _ =>
