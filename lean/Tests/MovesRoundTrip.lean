@@ -12,7 +12,8 @@ namespace Distill.Tests.MovesRoundTrip
 open Lean Meta Elab Command Distill Distill.Core Distill.English
 
 /-- A move with its formulas written out, for comparing. Manners and reasons only change the words
-around a claim, so they are left out. -/
+around a claim, so they are left out. Calculations and sums are not in the samples until English
+proofs can have them (docs/mathlib/REQUESTS.md). -/
 private def describe (show_ : φ → String) : Move φ ρ → String
   | .introduce items => "introduce " ++ " | ".intercalate (items.toList.map fun
     | .object x none => show_ x
@@ -20,13 +21,16 @@ private def describe (show_ : φ → String) : Move φ ρ → String
     | .member f | .fact f | .described _ f => show_ f)
   | .claim claims facts _ _ _ => s!"claim {list claims} from {list facts}"
   | .apply objects claim _ => s!"apply {list objects} {show_ claim}"
-  | .reduce goal _ => s!"reduce {show_ goal}"
+  | .reduce goal _ _ => s!"reduce {show_ goal}"
   | .prove goal _ => s!"prove {show_ goal}"
   | .split .. => "split"
   | .cases d count => s!"cases {d.elim "" show_} {count}"
   | .case facts objects => s!"case {list facts} {objects}"
+  | .addUp terms => s!"add {list (terms.map (·.2))}"
+  | .shortened => "shortened"
   | .done => "done"
   | .omit => "omit"
+  | .calculate start links => s!"calculate {show_ start} {list (links.map (·.right))}"
 where list (xs : Array φ) := " | ".intercalate (xs.toList.map show_)
 
 /-- Read a sentence as a proof does, leaving out words such as "Similarly," at the start. -/
@@ -46,11 +50,13 @@ private def formulasOf : Move Formula Reason → Array Formula
     | .member f | .fact f | .described _ f => #[f]
   | .claim claims facts _ _ _ => claims ++ facts
   | .apply objects claim _ => objects.push claim
-  | .reduce goal _ | .prove goal _ => #[goal]
+  | .reduce goal _ _ | .prove goal _ => #[goal]
   | .split parts _ _ => parts
   | .cases d _ => d.toArray
   | .case facts _ => facts
-  | .done | .omit => #[]
+  | .calculate start links => #[start] ++ links.map (·.right)
+  | .addUp terms => terms.flatMap fun (times?, term) => times?.toArray.push term
+  | .done | .omit | .shortened => #[]
 
 /-- The words of a description. "P holds" says the same as "P". -/
 private def words (s : String) : List String :=

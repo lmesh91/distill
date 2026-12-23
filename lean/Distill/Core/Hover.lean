@@ -1,4 +1,4 @@
-import Distill.Core.Formula
+import Distill.Core.Phrase
 
 /-! # What the reader sees when hovering a definition or theorem -/
 

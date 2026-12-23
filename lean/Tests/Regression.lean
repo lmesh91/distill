@@ -128,8 +128,8 @@ set_option Elab.async false in
   if simpMsgs.hasErrors then throwError "[AdvR1] t_simp failed to elaborate"
   let simpSt := simpInsp.declarations[0]!.steps[0]!
   let simpEng := simpSt.englishSource?.getD ""
-  if simpSt.kind != .opaque || (simpEng.splitOn "by simp").length <= 1 || (simpEng.splitOn "of_eq_true").length > 1 then
-    throwError "[AdvR1] t_simp did not render honest opaque fallback: {simpEng}"
+  if simpEng != "Therefore, n + 0 + 0 = n by simplification." then
+    throwError "[AdvR1] t_simp must say that it was simplified: {simpEng}"
 
   -- 4m. `distill inductive` UI has no double pipe `| |`
   let (colInsp, colMsgs) ← elabAndInspect
@@ -1591,8 +1591,10 @@ set_option Elab.async false in
     if d.role == "theorem" then
       let st := d.steps[0]!
       let es := st.englishSource?.getD ""
-      if st.kind != .opaque || hasSub es "eq_true" || hasSub es "byContradiction" || !hasSub es "no English explanation is available" then
-        throwError s!"'{d.declName}' did not render honest opaque fallback: '{es}'"
+      let expected := if d.declName == "i6_triv" then "Goal before: True (closed)." else if d.declName == "i6_omega" then "by arithmetic."
+        else "by simplification."
+      if hasSub es "eq_true" || hasSub es "byContradiction" || !es.endsWith expected then
+        throwError s!"'{d.declName}' must end with '{expected}': '{es}'"
 
   -- Prop-valued structure args referenced in conclusion must be introduced; no empty `we have that .` or `⋯ = ⋯`
   let i6f5Src := String.intercalate "\n" [
@@ -1703,8 +1705,9 @@ set_option Elab.async false in
   if i6FunextSt.kind != .opaque || !hasSub i6FunextEng "by funext" || !hasSub i6FunextEng "Goal before:" then
     throwError s!"funext did not render honest opaque fallback: '{i6FunextEng}'"
   let i6IffSteps := (i6f9Insp.declarations.find? (·.declName == "i6_iff_term") |>.get!).steps
-  if i6IffSteps.isEmpty || i6IffSteps[0]!.kind != .opaque || !hasSub (i6IffSteps[0]!.englishSource?.getD "") "no English explanation is available" then
-    throwError s!"term-mode Iff.intro did not render honest opaque fallback: {i6IffSteps.map (fun s => (s.kind, s.englishSource?))}"
+  if i6IffSteps.map (·.kind) != #[.split, .branch, .branch] ||
+      i6IffSteps[0]!.englishSource? != some "We show both directions." then
+    throwError s!"term-mode Iff.intro is not explained as two directions: {i6IffSteps.map (fun s => (s.kind, s.englishSource?))}"
   let i6BetaEng := (i6f9Insp.declarations.find? (·.declName == "i6_beta") |>.get!).steps[0]!.englishSource?.getD ""
   if hasSub i6BetaEng "fun y =>" then
     throwError s!"unreduced beta-redex leaked into English: '{i6BetaEng}'"
@@ -1731,20 +1734,20 @@ set_option Elab.async false in
     throwError "[Rule 3] named theorem missing hover atom"
   let r3ShortSt := (r3Insp.declarations.find? (·.declName == "r3_use_short") |>.get!).steps[0]!
   let r3ShortEng := r3ShortSt.englishSource?.getD ""
-  if !hasSub r3ShortEng "since " || !hasSub r3ShortEng "⊆" || hasSub r3ShortEng "r3_short_unnamed" then
-    throwError s!"[Rule 3] short unnamed theorem should cite statement as math: '{r3ShortEng}'"
+  if r3ShortEng != "By r3_short_unnamed, A ∩ B ⊆ B." then
+    throwError s!"[Rule 3] a theorem that says just what the step claims should be cited by name: '{r3ShortEng}'"
   if !hasAtomWith r3ShortSt.text "r3_short_unnamed" then
     throwError "[Rule 3] short unnamed theorem missing hover atom"
   let r3LongSt := (r3Insp.declarations.find? (·.declName == "r3_use_long") |>.get!).steps[0]!
   let r3LongEng := r3LongSt.englishSource?.getD ""
-  if !hasSub r3LongEng "a lemma from the Lean library" || hasSub r3LongEng "r3_long_unnamed" then
-    throwError s!"[Rule 3] long unnamed theorem should fall back to generic library phrase: '{r3LongEng}'"
+  if !r3LongEng.startsWith "By r3_long_unnamed, " then
+    throwError s!"[Rule 3] long unnamed theorem should be cited by its Lean name: '{r3LongEng}'"
   if !hasAtomWith r3LongSt.text "r3_long_unnamed" then
     throwError "[Rule 3] long unnamed theorem missing hover atom"
   let r3CoreSt := (r3Insp.declarations.find? (·.declName == "r3_use_core") |>.get!).steps[0]!
   let r3CoreEng := r3CoreSt.englishSource?.getD ""
-  if !hasSub r3CoreEng "since " || hasSub r3CoreEng "Nat.add_comm" || hasSub r3CoreEng "add_comm" then
-    throwError s!"[Rule 3] Lean core theorem should cite math statement without Lean ident: '{r3CoreEng}'"
+  if r3CoreEng != "By Nat.add_comm, n + m = m + n." then
+    throwError s!"[Rule 3] Lean core theorem should be cited by its Lean name: '{r3CoreEng}'"
   if !hasAtomWith r3CoreSt.text "Nat.add_comm" then
     throwError "[Rule 3] Lean core theorem missing hover atom for Nat.add_comm"
 
@@ -1933,10 +1936,10 @@ set_option Elab.async false in
   ]
   let (f1Insp, _, _) ← elabAndInspect f1Src "ni2_f1.lean"
   let f1Eng := (f1Insp.declarations.find? (·.declName == "ni2_uses_ax") |>.get!).steps[0]!.englishSource?.getD ""
-  if !hasSub f1Eng "∀" || hasSub f1Eng "since P." then
-    throwError s!"universal quantifier stripped from citation: '{f1Eng}'"
+  if f1Eng != "By ni2_bad_ax, A ⊆ B." then
+    throwError s!"an axiom should be cited by its name: '{f1Eng}'"
 
-  -- `exact ⟨0, rfl⟩` says what it shows about `0`; `exact rfl` falls back honestly to an opaque step
+  -- `exact ⟨0, rfl⟩` says what it shows about `0`; `exact rfl` just states it
   let f2Src := String.intercalate "\n" [
     "theorem ni2_exists : ∃ n : Nat, n = 0 := by exact ⟨0, rfl⟩",
     "theorem ni2_rfl (a : Nat) : a = a := by exact rfl"
@@ -1947,8 +1950,8 @@ set_option Elab.async false in
   if !hasSub f2Ex "We have that 0 = 0.\n    Since 0 = 0, there exists n such that n = 0." then
     throwError s!"exact ⟨0, rfl⟩ should name its example, got: {f2Ex}"
   let f2RflSt := (f2Insp.declarations.find? (·.declName == "ni2_rfl") |>.get!).steps[0]!
-  if f2RflSt.kind != .opaque then
-    throwError s!"exact rfl should be opaque, got kind={f2RflSt.kind}, ui='{spanTxt f2RflSt.text}'"
+  if f2RflSt.englishSource? != some "Therefore, a = a." then
+    throwError s!"exact rfl needs no reason, got kind={f2RflSt.kind}, ui='{spanTxt f2RflSt.text}'"
 
   -- `ext` with bulleted branches preserves inner branch steps across L1 -> E -> L2 -> E
   let f3Src := String.intercalate "\n" [
@@ -2227,13 +2230,13 @@ set_option Elab.async false in
   IO.println "Regression checks passed."
 
 
-  -- `exact (by omega)` renders honestly as opaque (not citing `Decidable.byContradiction`)
+  -- `exact (by omega)` says which method it uses, and not `Decidable.byContradiction`
   let ni6f1Src := "theorem ni6_by_omega (n : Nat) : n + 1 > n := by\n  exact (by omega)"
   let (ni6f1Insp, ni6f1Msgs, _) ← elabAndInspect ni6f1Src "ni6_f1.lean"
   if ni6f1Msgs.hasErrors then throwError "ni6_by_omega failed"
   let ni6f1St := (ni6f1Insp.declarations[0]!).steps[0]!
-  if ni6f1St.kind != .opaque || hasSub (spanTxt ni6f1St.text) "byContradiction" then
-    throwError s!"exact (by omega) should be opaque, got kind={ni6f1St.kind}, ui='{spanTxt ni6f1St.text}'"
+  if ni6f1St.englishSource? != some "Therefore, n + 1 > n by arithmetic." then
+    throwError s!"exact (by omega) is arithmetic, got kind={ni6f1St.kind}, ui='{spanTxt ni6f1St.text}'"
 
   -- `have hC := by have hB := ...; exact ...; exact hC` keeps trailing `Therefore, x ∈ C.` after `Observe that`
   let ni6f2Src := String.intercalate "\n" [
@@ -2385,7 +2388,7 @@ set_option Elab.async false in
   if s1f1Insp.declarations.size != 4 then
     throwError s!"expected 4 declarations, got {s1f1Insp.declarations.size}"
 
-  -- Nested unsupported eliminator inside `And.intro` / `have` / `let` falls back to opaque
+  -- A nested unsupported eliminator is an opaque part of `And.intro`, and makes `have` opaque
   let s1f2Src := String.intercalate "\n" [
     "open Distill",
     "theorem s1_f2a (P Q : Prop) (h : P ∨ Q) : (P ∨ Q) ∧ (Q ∨ P) := by",
@@ -2396,8 +2399,9 @@ set_option Elab.async false in
   ]
   let (s1f2Insp, s1f2Msgs, _) ← elabAndInspect s1f2Src "s1_f2.lean"
   if s1f2Msgs.hasErrors then throwError "elaboration failed"
-  if (s1f2Insp.declarations[0]!).steps[0]!.kind != .opaque then
-    throwError s!"expected opaque for exact And.intro with Or.elim, got {(s1f2Insp.declarations[0]!).steps[0]!.kind}"
+  let s1f2Step := (s1f2Insp.declarations[0]!).steps[0]!
+  if s1f2Step.children.map (·.kind) != #[.opaque, .close] || s1f2Step.children[0]!.folded then
+    throwError s!"expected an unfolded opaque part for Or.elim inside And.intro, got {s1f2Step.children.map (·.kind)}"
   if (s1f2Insp.declarations[1]!).steps[0]!.kind != .opaque then
     throwError s!"expected opaque for have with Or.elim, got {(s1f2Insp.declarations[1]!).steps[0]!.kind}"
 
@@ -2414,7 +2418,7 @@ set_option Elab.async false in
   if hasSub s1f3Eng "no English explanation is available" then
     throwError s!"opaque disclaimer spliced into have englishSource?: '{s1f3Eng}'"
 
-  -- Consistent opaque fallback for `rfl` in term-mode and `have`
+  -- `rfl` says the same in term-mode and `have`
   let s1f4Src := String.intercalate "\n" [
     "open Distill",
     "theorem s1_f4a (n : Nat) : n = n := rfl",
@@ -2424,8 +2428,9 @@ set_option Elab.async false in
   ]
   let (s1f4Insp, s1f4Msgs, _) ← elabAndInspect s1f4Src "s1_f4.lean"
   if s1f4Msgs.hasErrors then throwError "elaboration failed"
-  if (s1f4Insp.declarations[0]!).steps[0]!.kind != .opaque || (s1f4Insp.declarations[1]!).steps[0]!.kind != .opaque then
-    throwError "expected opaque for term-mode rfl and have := rfl"
+  let s1f4Said := s1f4Insp.declarations.map fun d => d.steps[0]!.englishSource?.getD ""
+  if s1f4Said != #["Therefore, n = n.", "We have that n = n."] then
+    throwError "term-mode rfl and have := rfl just state the fact: {s1f4Said}"
 
   -- `Suppose that P.` introduces only `P`, not subsequent implications
   let s1f5Src := String.intercalate "\n" [
@@ -2600,8 +2605,8 @@ set_option Elab.async false in
   let (s3f4Insp, _) ← elabAndInspect s3f4Src "s3_f4.lean"
   let s3f4Decl := s3f4Insp.declarations.find? (·.declName == "s3_use_pq") |>.get!
   let s3f4Eng := s3f4Decl.steps[0]!.englishSource?.getD ""
-  if !hasSub s3f4Eng "by a lemma from the Lean library" || hasSub s3f4Eng "∀" then
-    throwError s!"expected fallback to 'a lemma from the Lean library' for p_1/q_2 citation, got: '{s3f4Eng}'"
+  if s3f4Eng != "By s3_my_pq, since s3_p_1 k, s3_q_2 k." then
+    throwError s!"expected the Lean name for the p_1/q_2 citation, got: '{s3f4Eng}'"
 
   -- Line starting with `) nonsense` gets Distill's parse error with suggestions
   let s3f5Src := String.intercalate "\n" [
@@ -2993,7 +2998,7 @@ set_option Elab.async false in
   let nestedCaseBranches := firstExtBranch.children.filter (·.kind == .branch)
   if nestedCaseBranches.size != 2 ||
      !(hasSub (nestedCaseBranches[0]!.englishSource?.getD "") "Case x ∈ A holds.") ||
-     !(hasSub (nestedCaseBranches[1]!.englishSource?.getD "") "Case ¬x ∈ A holds.") then
+     !(hasSub (nestedCaseBranches[1]!.englishSource?.getD "") "Case x ∉ A holds.") then
     throwError s!"nested by_cases branches failed MVarId pairing: {nestedCaseBranches.map (·.englishSource?)}"
 
   let p3ReorderSrc := String.intercalate "\n" [

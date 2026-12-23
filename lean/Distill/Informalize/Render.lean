@@ -81,11 +81,6 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
     MetaM (RichText × String) := do
   let env ← getEnv
   forallBoundedTelescope declType (some (← countExplicitBindersM declType)) fun fvars body => do
-    let builtinTypePhrase? (ty : Expr) : Option (Name × String) :=
-      if ty.isConstOf ``Nat then some (``Nat, "natural number")
-      else if ty.isConstOf ``Int then some (``Int, "integer")
-      else if ty.isProp then some (`Prop, "proposition")
-      else none
     -- `Let A be a set.` says `A : Set α`, so say it only of a type that means the same.
     let types ← fvars.mapM (·.fvarId!.getDecl)
     let typeVars := types.filter fun d => d.type.isSort && !d.type.isProp
@@ -102,48 +97,52 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
       | some arg => match typeVars.find? (arg == .fvar ·.fvarId) with
         | none => false
         | some v => v.userName.eraseMacroScopes == `α || typeVars.size == 1 && !isShown arg
-    let mut namedGroups : Array (Name × String × Array String) := #[]
+    -- "Let G be a group" is about a type and its instance.
+    let structures ← types.filterMapM fun d => do
+      let some said ← conceptOf? d.type [.ofType] | return none
+      let #[.fvar g] := said.subjects | return none
+      return some (g, d.fvarId, said)
+    -- Objects of the same kind are introduced together: what to call the kind, and the names.
+    let mut kinds : Array (Phrase × Phrase × String × Array String) := #[]
     let mut otherGroups : Array (String × Array String) := #[]
     let mut hyps : Array Formula := #[]
     for fv in fvars do
       let ld ← fv.fvarId!.getDecl
       let nm := toString ld.userName.eraseMacroScopes
       let ty ← instantiateMVars ld.type
-      if ty.isSort && !ty.isProp then
-        -- Lean works out a type from the objects of that type. If there are none, say it.
-        let isSeen ← objects.anyM fun d =>
-          return d.type.containsFVar fv.fvarId! && (← isClass? d.type).isNone
-        if isSeen then continue
+      if structures.any (·.2.1 == ld.fvarId) then continue
+      -- Lean works out a type from the objects of that type. If there are none, say it.
+      if ty.isSort && !ty.isProp && !structures.any (·.1 == ld.fvarId) then
+        if ← objects.anyM fun d =>
+          return d.type.containsFVar fv.fvarId! && (← isClass? d.type).isNone then continue
+      let noun? ← match structures.find? (·.1 == ld.fvarId) with
+        | some (_, _, said) => pure (some (said.one, said.many))
+        | none =>
+          if let some said ← typeNoun? ty then pure (some (said.one, said.many))
+          else if !saysSameType ty then pure none
+          else (namedConst? ty).mapM fun e => do
+            return (← definitionPhrase e.declName e.phrase, ← definitionPhrase e.declName (pluralize e.phrase))
+      if let some (one, many) := noun? then
+        let type ← ppExprClean ty
+        kinds := match kinds.findIdx? (·.1.source == one.source) with
+          | some i => kinds.modify i fun (a, b, t, vs) => (a, b, t, vs.push nm)
+          | none => kinds.push (one, many, type, #[nm])
+      else if ty.isSort && !ty.isProp then
         otherGroups := otherGroups.push (← ppExprClean ty, #[nm])
       else if (← isProp ty) && !body.containsFVar fv.fvarId! then
         hyps := hyps.push (← Formula.of ty)
       else
-        let regPhrase? :=
-          if !saysSameType ty then none
-          else (namedConst? ty).map fun e => (e.declName, e.phrase)
-        match regPhrase? <|> builtinTypePhrase? ty with
-        | some (dn, ph) =>
-          namedGroups := match namedGroups.findIdx? (·.1 == dn) with
-            | some i => let (d0, p0, vs) := namedGroups[i]!; namedGroups.set! i (d0, p0, vs.push nm)
-            | none => namedGroups.push (dn, ph, #[nm])
-        | none =>
-          let tyStr ← ppExprClean ty
-          otherGroups :=
-            if ← try isProp ty catch _ => pure false then otherGroups.push (tyStr, #[nm])
-            else match otherGroups.findIdx? (·.1 == tyStr) with
-              | some i => let (t0, vs) := otherGroups[i]!; otherGroups.set! i (t0, vs.push nm)
-              | none => otherGroups.push (tyStr, #[nm])
+        let tyStr ← ppExprClean ty
+        otherGroups :=
+          if ← try isProp ty catch _ => pure false then otherGroups.push (tyStr, #[nm])
+          else match otherGroups.findIdx? (·.1 == tyStr) with
+            | some i => let (t0, vs) := otherGroups[i]!; otherGroups.set! i (t0, vs.push nm)
+            | none => otherGroups.push (tyStr, #[nm])
     let mut sentences : Array Phrase := #[]
-    for (dn, ph, vs) in namedGroups do
-      let noun ←
-        if vs.size == 1 then
-          let art := if ["a", "e", "i", "o", "u"].any (ph.toLower.startsWith ·) then "an" else "a"
-          pure s!"{art} {ph}"
-        else pure (pluralize ph)
-      let type := (match dn with | .str _ s => s | _ => dn.toString).capitalize
+    for (one, many, type, vs) in kinds do
       sentences := sentences.push <| say "Let {xs} be {noun}."
         [("xs", listPhrases (vs.toList.map (variablePhrase · type))),
-         ("noun", ← definitionPhrase dn noun)]
+         ("noun", if vs.size == 1 then withArticle one else many)]
     for (type, vs) in otherGroups do
       sentences := sentences.push <| say "Let {xs} : {type}."
         [("xs", listPhrases (vs.toList.map (variablePhrase · type))), ("type", mathPhrase type)]
@@ -445,7 +444,7 @@ private def sayUnexplained (tactic : String) (goal? : Option Formula) (branches 
     MetaM Phrase := do
   let lean := say "This step is proved in Lean (by {tactic}); no English explanation is available."
     [("tactic", { text := #[.code tactic], source := tactic })]
-  let goal : Phrase ← goal?.elim (pure {}) (·.phrase)
+  let goal : Phrase ← goal?.elim (pure {}) (·.asClaim)
   if goal.source.isEmpty then return lean
   let slots := [("lean", lean), ("goal", goal), ("left", ← listFormulas (branches.map (·.goal)))]
   return say (match branches.size with
@@ -484,6 +483,13 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
   -- Formulas are printed where the step was elaborated.
   let ctx := (pstep.primaryStep?.map (·.ctx)).getD ctx
   let source ← ctx.runMetaM {} pstep.source.print
+  let traced ← pstep.trace.mapIdxM fun i m => do
+    let phrase ← ctx.runMetaM {} m.say
+    return {
+      id := makeDocumentId (toString declName) (path ++ [98, i]), kind := .detail, text := phrase.text
+      anchorHash := computeAnchorHash StepKind.detail.toWire phrase.source goalFp
+      leanSpans := pstep.spans, nestingDepth := path.length, origin := .generated, folded := true
+      englishSource? := some phrase.source : InteractiveStep }
   let mkStep (kind : StepKind) (phrase : Phrase) (leanSource? : Option String := some source)
       (englishSource? : Option String := some phrase.source)
       (sourceMode : StepSourceMode := .lean)
@@ -495,7 +501,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     leanSpans := pstep.spans, originRelation, nodeIds, nestingDepth := pathPrefix.length
     tactic? := some tactic
     sourceMode, origin := pstep.origin, folded := pstep.folded, englishSource?, leanSource?
-    children, hasExpansion := !children.isEmpty, verifiedGivenAdmitted := pstep.admittedDeps
+    children := children ++ traced, hasExpansion := !(children ++ traced).isEmpty, verifiedGivenAdmitted := pstep.admittedDeps
     admitted := pstep.isAdmitted || children.any (·.admitted)
   }
   match pstep.action with
@@ -534,7 +540,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       (originRelation := "1:1") (nodeIds := #[pstep.idx]) (tactic := raw)
     return { step with leanFrame? := pstep.primaryStep?.bind (·.leanFrame?) }
   | .branch goal? =>
-    let goal : Phrase ← ctx.runMetaM {} do goal?.elim (pure {}) (·.phrase)
+    let goal : Phrase ← ctx.runMetaM {} do goal?.elim (pure {}) (·.asClaim)
     if goal.source.isEmpty then
       return mkStep .branch "Subgoal:" (englishSource? := none)
         (originRelation := "1:N") (nodeIds := #[pstep.idx])
@@ -559,6 +565,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     | .split .. | .cases .. => return mkStep .split phrase
     | .case .. => return mkStep .branch phrase (originRelation := "1:N") (nodeIds := #[pstep.idx])
     | .reduce .. => return mkStep .unfold phrase (children := #[])
+    | .calculate .. | .addUp .. | .shortened => return mkStep .close phrase
     | .apply .. => return mkStep .«have» phrase
     | .done => return mkStep .close phrase (children := #[])
     | .claim claims _ _ _ closes =>

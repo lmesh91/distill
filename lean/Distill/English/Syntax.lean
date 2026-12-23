@@ -389,6 +389,8 @@ scoped syntax (name := dchConverse)
     (":" <|> ", ") : distill_case_header
 
 scoped syntax (name := dparenReason) atomic("(" distill_reason ")") : distill_paren
+scoped syntax (name := dparenSince)
+  atomic("(" (&"since " <|> &"because " <|> &"as ") distill_fact_list ")") : distill_paren
 scoped syntax (name := dparenLink)
   atomic("(" distill_link_word distill_adverb* distill_subclause ")") : distill_paren
 scoped syntax (name := dparenWhich)

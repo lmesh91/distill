@@ -1,0 +1,28 @@
+# Distill for Mathlib. A separate package, so that the core never depends on Mathlib.
+name = "DistillMathlib"
+version = "0.1.0"
+defaultTargets = ["DistillMathlib", "DistillMathlibTests"]
+
+[[require]]
+name = "Distill"
+path = ".."
+
+[[require]]
+name = "mathlib"
+git = "https://github.com/leanprover-community/mathlib4"
+rev = "v4.36.0"
+
+[[lean_lib]]
+name = "DistillMathlib"
+
+# Building it runs the tests
+[[lean_lib]]
+name = "DistillMathlibTests"
+globs = ["DistillMathlibTests.+"]
+
+# See `survey.py`
+[[lean_exe]]
+name = "survey"
+root = "SurveyMain"
+# Elaborating Mathlib runs its tactics
+supportInterpreter = true

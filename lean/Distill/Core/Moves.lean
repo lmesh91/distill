@@ -1,4 +1,5 @@
-import Distill.Core.Hover
+import Distill.Core.Formula
+import Distill.Core.Methods
 import Distill.Core.Connectives
 
 /-!
@@ -49,6 +50,14 @@ inductive Parts where
   | extensional
   deriving Inhabited, BEq
 
+/-- A link of a calculation: `claim` is `a = right`, where `a` is what the last link ended with. -/
+structure Link (φ ρ : Type) where
+  claim : φ
+  right : φ
+  facts : Array φ
+  reason : ρ
+  deriving Inhabited
+
 /-- One step of a proof. `φ` is the type of its formulas, and `ρ` the type of its reasons. -/
 inductive Move (φ ρ : Type) where
   | introduce (items : Array (Intro φ))
@@ -56,8 +65,8 @@ inductive Move (φ ρ : Type) where
   | claim (claims facts : Array φ) (reason : ρ) (manner : Manner) (closes : Bool)
   /-- `claim` follows from the last general claim, for these particular `objects`. -/
   | apply (objects : Array φ) (claim : φ) (reason : ρ)
-  /-- It suffices to show `goal`. -/
-  | reduce (goal : φ) (reason : ρ)
+  /-- With these facts, it suffices to show `goal`. -/
+  | reduce (goal : φ) (reason : ρ) (facts : Array φ := #[])
   /-- The steps inside this one show `goal`. -/
   | prove (goal : φ) (reason : ρ)
   | split (parts : Array φ) (into : Parts) (reason : ρ)
@@ -69,6 +78,12 @@ inductive Move (φ ρ : Type) where
   | done
   /-- The proof is left out. -/
   | omit
+  /-- "a = b (since …) = c (by …)", or the same with other relations. -/
+  | calculate (start : φ) (links : Array (Link φ ρ))
+  /-- Inequalities and equations, each with what it is multiplied by, whose sum is false. -/
+  | addUp (terms : Array (Option φ × φ))
+  /-- What automation did goes on, but is too long to show. -/
+  | shortened
   deriving Inhabited
 
 /-! ## Reasons -/
@@ -77,9 +92,8 @@ inductive Move (φ ρ : Type) where
 inductive TheoremName where
   | named (phrase : String)
   | leanName
-  /-- By what it says, if that is short. -/
+  /-- By what it says about the objects of the proof, if that is short. -/
   | statement (f : Formula)
-  | unnamed
   deriving Inhabited
 
 structure Citation where
@@ -87,31 +101,29 @@ structure Citation where
   name : TheoremName
   deriving Inhabited
 
-/-- Why a step holds: theorems, or else unfolding a definition. -/
+/-- Why a step holds: theorems, or else unfolding a definition or a method. -/
 structure Reason where
   theorems : Array Citation := #[]
   definition? : Option NameEntry := none
+  /-- A tactic that a library has a name for, such as "arithmetic". -/
+  method? : Option Method := none
   deriving Inhabited
 
-def Reason.isNone (r : Reason) : Bool := r.theorems.isEmpty && r.definition?.isNone
+def Reason.isNone (r : Reason) : Bool :=
+  r.theorems.isEmpty && r.definition?.isNone && r.method?.isNone
 
-private structure SaidCitation where
-  phrase : Phrase
-  isStatement := false
-  isLeanName := false
+/-- A theorem by its name in English, or else in Lean. -/
+private def Citation.byName (c : Citation) : MetaM Phrase := do
+  if let .named phrase := c.name then return ← theoremPhrase c.declName phrase
+  let name := toString (privateToUserName c.declName)
+  theoremPhrase c.declName name (.code name)
 
-private def Citation.say (c : Citation) : MetaM SaidCitation := do
-  let unnamed := theoremPhrase c.declName "a lemma from the Lean library"
-  match c.name with
-  | .named phrase => return { phrase := ← theoremPhrase c.declName phrase }
-  | .leanName =>
-    let name := toString c.declName
-    return { phrase := ← theoremPhrase c.declName name (.code name), isLeanName := true }
-  | .unnamed => return { phrase := ← unnamed }
-  | .statement f =>
-    let s ← f.print
-    if s.isEmpty || s.length > 60 || s.contains '\n' then return { phrase := ← unnamed }
-    return { phrase := ← theoremPhrase c.declName s (.math s), isStatement := true }
+/-- What a theorem says, if that is short enough to be a reason. -/
+private def Citation.statement? (c : Citation) : MetaM (Option Phrase) := do
+  let .statement f := c.name | return none
+  let s ← f.print
+  if s.isEmpty || s.length > 60 || s.contains '\n' then return none
+  return some (← theoremPhrase c.declName s (.math s))
 
 /-- The reason in three grammatical forms. -/
 private structure SaidReason where
@@ -120,21 +132,28 @@ private structure SaidReason where
   /-- Before one: "By extensionality, ", or nothing. -/
   before : Phrase := ""
   names : Phrase := ""
+  /-- What the theorems say, if that is the reason. A sentence with facts puts these first. -/
+  statements : List Phrase := []
   /-- It has a name that only Lean uses, which reads better at the start of a sentence. -/
   isLeanName := false
 
 private def Reason.say (r : Reason) : MetaM SaidReason := do
   if !r.theorems.isEmpty then
-    let cited ← r.theorems.toList.mapM (·.say)
-    let names := listPhrases (cited.map (·.phrase))
-    let isStatement := cited.all (·.isStatement)
-    return {
-      after := (if isStatement then " since " else " by ") ++ names
-      before := (if isStatement then "Since " else "By ") ++ names ++ ", "
-      names, isLeanName := cited.any (·.isLeanName) }
+    let statements ← r.theorems.toList.mapM (·.statement?)
+    if statements.all (·.isSome) then
+      let statements := statements.filterMap id
+      let names := listPhrases statements
+      return { statements, after := " since " ++ names, before := "Since " ++ names ++ ", ", names }
+    let names := listPhrases (← r.theorems.toList.mapM (·.byName))
+    let isLeanName := r.theorems.any fun c => !(c.name matches .named _)
+    return { after := " by " ++ names, before := "By " ++ names ++ ", ", names, isLeanName }
+  if let some m := r.method? then
+    return { after := s!" by {m.name}", before := s!"By {m.name}, ", names := m.name }
   let some d := r.definition? | return {}
+  let name ← definitionPhrase d.declName s!"definition of {d.phrase}"
   return {
-    after := " by the " ++ (← definitionPhrase d.declName s!"definition of {d.phrase}")
+    names := "the " ++ name
+    after := " by the " ++ name
     before := "By the definition of " ++ (← definitionPhrase d.declName d.phrase) ++ ", " }
 
 /-! ## Moves in words -/
@@ -171,9 +190,12 @@ def Move.say : Move Formula Reason → MetaM Phrase
   | .claim claims facts reason manner closes => do
     let r ← reason.say
     -- "Since P and Q, P and Q" would say everything twice.
-    let facts := if claims.size == 1 && facts.size > 1 && facts.map (·.expr) == claims[0]!.conjuncts then #[] else facts
-    let slots := [("claims", ← sayClaims claims), ("facts", ← sayFacts facts),
-      ("by", r.after), ("names", r.names)]
+    let facts := if claims.size == 1 && facts.size > 1 &&
+      facts.all (claims[0]!.conjuncts.contains ·.expr) && claims[0]!.conjuncts.all fun p => facts.any (·.expr == p) then #[] else facts
+    let factsFirst := facts.isEmpty || r.statements.isEmpty
+    let slots := [("claims", ← sayClaims claims),
+      ("facts", ← sayFacts facts (before := if factsFirst then [] else r.statements)),
+      ("by", if factsFirst then r.after else ""), ("names", r.names)]
     if closes then
       if manner == .known then
         let known := [("claims", ← listFormulas claims (Formula.asFact · (allInWords := claims.size == 1)))]
@@ -196,11 +218,15 @@ def Move.say : Move Formula Reason → MetaM Phrase
   | .apply objects result reason => do
     return Core.say "Applying this claim to {objects} gives {claim}{by}."
       [("objects", ← listFormulas objects), ("claim", ← result.asClaim), ("by", (← reason.say).after)]
-  | .reduce goal reason => do
+  | .reduce goal reason facts => do
     let r ← reason.say
-    let slots := [("goal", ← goal.asClaim), ("by", r.before)]
-    return Core.say (if reason.isNone then "It suffices to show that {goal}."
-      else "{by}it suffices to show that {goal}.") slots
+    let slots := [("goal", ← goal.asClaim), ("by", r.before),
+      ("facts", ← sayFacts facts)]
+    return Core.say (match reason.isNone, facts.isEmpty with
+      | true, true => "It suffices to show that {goal}."
+      | true, false => "Since {facts}, it suffices to show that {goal}."
+      | false, true => "{by}it suffices to show that {goal}."
+      | false, false => "{by}since {facts}, it suffices to show that {goal}.") slots
   | .prove goal reason => do
     let r ← reason.say
     let goal := [("goal", ← goal.asClaim)]
@@ -211,7 +237,7 @@ def Move.say : Move Formula Reason → MetaM Phrase
       text := (Core.say "We show that {goal} (by {names})." (("names", r.names) :: goal)).text }
   | .split parts into reason => do
     let r ← reason.say
-    let ps ← parts.toList.mapM (·.phrase)
+    let ps ← parts.toList.mapM (·.asClaim)
     let two := parts.size == 2
     let (source, shown) := match into with
       | .inclusions => ("We show both inclusions.", "{by}we show both inclusions: {parts}.")
@@ -241,5 +267,30 @@ def Move.say : Move Formula Reason → MetaM Phrase
       [("facts", ← sayFacts facts), ("verb", verb), ("objects", objects)]
   | .done => return "We are done."
   | .omit => return { text := #[.text "Proof omitted (gap)."], source := "Proof omitted." }
+  | .calculate start links => do
+    let mut chain ← start.phrase
+    for link in links do
+      let some symbol := ← link.claim.symbol? | return {}
+      chain := chain ++ " " ++ mathPhrase symbol ++ " " ++ (← link.right.phrase)
+      let facts ← listFormulas link.facts Formula.asFact
+      let r ← link.reason.say
+      let slots := [("facts", facts), ("by", r.names), ("definition", r.after)]
+      if link.facts.any link.claim.same then
+        chain := chain ++ " (by assumption)"
+        continue
+      chain := chain ++ match link.facts.isEmpty, r.names.source.isEmpty with
+        | true, true => ""
+        | false, true => Core.say " (since {facts})" slots
+        | true, false => Core.say " (by {by})" slots
+        | false, false => Core.say " (by {by}, since {facts})" slots
+    return Core.say "We have {chain}." [("chain", chain)]
+  | .addUp terms => do
+    let terms ← terms.toList.mapM fun (times?, term) => do
+      let term ← term.asFact
+      let some times := times? | return term
+      return Core.say "{times} times {term}" [("times", ← times.phrase), ("term", term)]
+    return Core.say (if terms.length == 1 then "This contradicts {terms}."
+      else "Adding {terms} gives a contradiction.") [("terms", listPhrases terms)]
+  | .shortened => return "The rest is long and is not shown."
 
 end Distill.Core

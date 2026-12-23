@@ -1,5 +1,6 @@
 import Lean
 import Distill.Core.Registry
+import Distill.Core.Methods
 import Distill.Core.Document
 import Distill.Core.Formula
 
@@ -278,27 +279,69 @@ private def findOuterByTacticSpan? (tree : InfoTree) (fm : FileMap) : Option (Rp
     | _ => acc
   hits.head?
 
+/-- Which kind of tactic closed each goal of a `by` inside a step. A goal that took several tactics
+counts as closed by `by`. -/
+private abbrev ClosedBy := Std.HashMap MVarId Name
+
+private partial def closedBy (trees : PersistentArray InfoTree) (found : ClosedBy := {})
+    (inBy := false) : ClosedBy :=
+  trees.foldl (init := found) fun found t =>
+    match t with
+    | .context _ t => closedBy (PersistentArray.empty.push t) found inBy
+    | .hole _ => found
+    | .node info children =>
+      let isBy := match info with
+        | .ofTacticInfo { stx, .. } => stx.isOfKind ``Lean.Parser.Term.byTactic || stx.isToken "by"
+        | _ => false
+      let found := match info with
+        | .ofTacticInfo { stx, goalsBefore := g :: rest, goalsAfter, .. } =>
+          -- The outermost tactic comes first, before what it expands to.
+          if isBy || !inBy || isContainerTacticKind stx.getKind || found.contains g then found
+          else found.insert g <|
+            if goalsAfter.length ≤ rest.length then stx.getKind else ``Lean.Parser.Term.byTactic
+        | _ => found
+      closedBy children found (inBy || isBy)
+
 /-- Recursively instantiate intermediate metavariables in `mctxAfter` up to the `goalsAfter` frontier,
 so multi-hop tactic elaborations (`intro ⟨...⟩`, `obtain`, `rcases`, `subst`, `have`) expose their
-actual proof-term constructors and eliminators. -/
-private def expandStepMVar
-    (mctx : MetavarContext) (stopAt : Std.HashSet MVarId) : Nat → Expr → Expr
-  | 0, e => e
-  | fuel + 1, e =>
-    e.replace fun
-      | .mvar m =>
-        if stopAt.contains m then none
-        else
-          let delayed? := (mctx.dAssignment.find? m).bind fun da =>
-            if stopAt.contains da.mvarIdPending then none
-            else mctx.eAssignment.find? da.mvarIdPending
-          let next? := mctx.eAssignment.find? m <|> delayed?
-          next?.map (expandStepMVar mctx stopAt fuel)
-      | _ => none
+actual proof-term constructors and eliminators. Proofs by tactics are marked with their kind. -/
+private partial def expandStepMVar (mctx : MetavarContext) (stopAt : Std.HashSet MVarId)
+    (tactics : ClosedBy) (e : Expr) : Expr :=
+  let expand := expandStepMVar mctx stopAt tactics
+  let mark (m : MVarId) (value : Expr) := match tactics[m]? with
+    | some kind => markMethod kind value
+    | none => value
+  if !e.hasExprMVar then e else e.replace fun e => do
+    let .mvar m := e.getAppFn | none
+    if stopAt.contains m then none
+    let args := e.getAppArgs
+    if let some value := mctx.eAssignment.find? m then
+      return mkAppN (mark m (expand value)) (args.map expand)
+    -- The proof of a goal with more variables, which stand for the first arguments.
+    let da ← mctx.dAssignment.find? m
+    guard (!stopAt.contains da.mvarIdPending && args.size ≥ da.fvars.size)
+    let value := mark da.mvarIdPending (expand (← mctx.eAssignment.find? da.mvarIdPending))
+    let args := args.map expand
+    let n := da.fvars.size
+    return mkAppRange ((value.abstract da.fvars).instantiateRev (args.extract 0 n)) n args.size args
+
+/-- Expand a proof and mark every part that a tactic proved. `calc` puts the proofs of its steps in
+place itself, so those are found by what they are. -/
+private def expandProof (mctx : MetavarContext) (stopAt : Std.HashSet MVarId)
+    (tactics : ClosedBy) (e : Expr) : Expr := Id.run do
+  let e := expandStepMVar mctx stopAt tactics e
+  let mut byTactic : Std.HashMap Expr Name := {}
+  for (goal, kind) in tactics do
+    let some value := mctx.eAssignment.find? goal | continue
+    let value := (instantiateMVarsCore mctx value).1
+    if value.isApp && !value.hasExprMVar then byTactic := byTactic.insert value kind
+  if byTactic.isEmpty then return e
+  return e.replace fun e =>
+    if isTacticProof e then some e else byTactic[e]?.map (markMethod · e)
 
 /-- Inspect `mctxAfter` for any assignment to `mvarId` expanded to the `goalsAfter` frontier. -/
 private def inspectStepAssignment (mctxAfter : MetavarContext) (mvarId : MVarId)
-    (goalsAfter : List MVarId := []) : Option Expr × Array Name × Bool :=
+    (goalsAfter : List MVarId := []) (tactics : ClosedBy := {}) : Option Expr × Array Name × Bool :=
   let stopAt : Std.HashSet MVarId := goalsAfter.foldl (init := {}) fun acc g => acc.insert g
   let raw? :=
     match mctxAfter.eAssignment.find? mvarId with
@@ -308,7 +351,7 @@ private def inspectStepAssignment (mctxAfter : MetavarContext) (mvarId : MVarId)
         mctxAfter.eAssignment.find? da.mvarIdPending
   match raw? with
   | some e =>
-    let exp := expandStepMVar mctxAfter stopAt 64 e
+    let exp := expandProof mctxAfter stopAt (tactics.erase mvarId) e
     let consts := exp.getUsedConstants
     (some exp, consts, exp.hasSorry || consts.contains ``sorryAx)
   | none => (none, #[], false)
@@ -452,7 +495,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
               let mode : StepSourceMode := if isEnglishTacticKind k then .english else .lean
               let (assigned?, consts, assignSorry) :=
                 match ti.goalsBefore.head? with
-                | some g => inspectStepAssignment ti.mctxAfter g ti.goalsAfter
+                | some g => inspectStepAssignment ti.mctxAfter g ti.goalsAfter (closedBy children)
                 | none => (none, #[], false)
               -- For `have ... := by ...` and English goal steps, also collect nested sub-tactics
               -- into `children`.
@@ -527,6 +570,67 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
   let rootRef ← IO.mkRef (#[] : Array ExtractedStep)
   visitInto rootRef none tree
   return sortAndIndexSteps (← rootRef.get)
+
+private def RpcSpan.contains (outer inner : RpcSpan) : Bool :=
+  let before (l c l' c' : Nat) := l < l' || (l == l' && c ≤ c')
+  before outer.startLine outer.startChar inner.startLine inner.startChar &&
+    before inner.endLine inner.endChar outer.endLine outer.endChar
+
+/-- The proofs in a command that are not a single `by`, such as `⟨by omega, h⟩`, the fields after
+`where`, or one proof for each pattern. -/
+private partial def termProofs (stx : Syntax) : Array Syntax :=
+  if stx.isOfKind ``Lean.Parser.Command.declValSimple then
+    if stx[1].isOfKind ``Lean.Parser.Term.byTactic then #[] else #[stx[1]]
+  else if stx.isOfKind ``Lean.Parser.Command.whereStructInst ||
+    stx.isOfKind ``Lean.Parser.Command.declValEqns then #[stx]
+  else stx.getArgs.flatMap termProofs
+
+/-- The goal of `termAsStep?`. -/
+def termGoal : MVarId := ⟨`_distill_term⟩
+
+/-- A term with tactics inside, as the step `exact term`. The tactics alone are not the proof.
+`steps` are the places of the tactics. -/
+private def termAsStep? (tree : InfoTree) (fm : FileMap) (term : Syntax) (steps : Array RpcSpan) :
+    Option ExtractedStep := do
+  let span ← syntaxRpcSpan? fm term
+  let isInside (stx : Syntax) := (syntaxRpcSpan? fm stx).any (RpcSpan.contains span)
+  -- Tactics run last, so only the last of them knows every proof.
+  let mctx ← (tree.collectNodesBottomUp fun _ info _ acc => match info with
+    | .ofTacticInfo ti => if isInside ti.stx then ti.mctxAfter :: acc else acc
+    | _ => acc).head?
+  -- The outermost term that has all of them inside.
+  let (ctx, info) ← (tree.collectNodesBottomUp fun ctx info _ acc => match info with
+    | .ofTermInfo ti =>
+      if !ti.isBinder && ti.expectedType?.isSome && (syntaxRpcSpan? fm ti.stx).any (fun s => steps.all (RpcSpan.contains s)) then (ctx, ti) :: acc else acc
+    | _ => acc).head?
+  let type ← info.expectedType?
+  let goal := termGoal
+  let mctx := mctx.addExprMVarDecl goal .anonymous info.lctx #[] (instantiateMVarsCore mctx type).1
+  let proof := expandProof mctx {} (closedBy (PersistentArray.empty.push tree)) info.expr
+  return {
+    idx := 0, rawSource := syntaxSourceStringWithFile fm term, stxKind := term.getKind, span
+    sourceMode := .lean, ctx, mctxBefore := mctx, mctxAfter := { mctx with eAssignment := mctx.eAssignment.insert goal proof }
+    goalsBefore := [goal], goalsAfter := [], assignedExpr? := some proof
+    hasSorry := proof.hasSorry, hasTermInfo := true }
+
+/-- Put each term proof that has tactics inside in the place of their steps. -/
+private def withTermProofs (tree : InfoTree) (fm : FileMap) (steps : Array ExtractedStep) :
+    Array ExtractedStep := Id.run do
+  let some command := (tree.collectNodesBottomUp fun _ info _ acc => match info with
+    | .ofCommandInfo ci => ci.stx :: acc
+    | _ => acc).head? | return steps
+  let mut steps := steps
+  for term in termProofs command do
+    let some span := syntaxRpcSpan? fm term | continue
+    let (inside, others) := steps.partition (RpcSpan.contains span ·.span)
+    let some first := inside[0]? | continue
+    -- If the whole cannot be found, say so: what the tactics prove is not what is claimed.
+    let whole := (termAsStep? tree fm term (inside.map (·.span))).getD { first with
+      rawSource := syntaxSourceStringWithFile fm term, stxKind := term.getKind, span
+      goalsBefore := [], goalsAfter := [], assignedExpr? := none, children := #[]
+      hasTermInfo := false }
+    steps := sortAndIndexSteps (others.push { whole with hasSorry := inside.any (·.hasSorry) })
+  return steps
 
 /-- Compute the 0-based `RpcSpan` of a declaration from `declRangeExt` or fallback to steps. -/
 private def declRpcSpan
@@ -678,10 +782,11 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
   let some ctx := commandContext? tree | return #[]
   let env := ctx.env
   let fm := ctx.fileMap
-  let steps ← extractAtomicSteps tree fm
+  let steps := withTermProofs tree fm (← extractAtomicSteps tree fm)
   let outerOpenGoals := treeHasOpenByGoals tree
   let outerCitationWarn := treeHasCitationWarning tree
   let declNames := findCommandDeclNames tree env
+  let provenHere := steps.filterMap (·.ctx.parentDecl?)
   let distillMetas := collectDistillDeclMetas tree
   let outerBySpan? := findOuterByTacticSpan? tree fm
   let mut out : Array ExtractedDecl := #[]
@@ -707,12 +812,16 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
         let baseSpan := declRpcSpan env declName steps
         let span := resolveDeclSpan meta? baseSpan false
         let isProofRole := role == "theorem" || role == "lemma" || role == "example"
+        -- `@[to_additive]` makes a theorem without a proof of its own: the steps are for another one.
+        let isGenerated := !provenHere.isEmpty && !provenHere.any fun proven =>
+          proven == declName || declName.isPrefixOf proven || proven.isPrefixOf declName
         let declSteps :=
-          if isProofRole || !steps.isEmpty then
+          if isGenerated then #[]
+          else if isProofRole || !steps.isEmpty then
             steps.filter fun s =>
               s.span.startLine ≥ span.startLine && s.span.endLine ≤ span.endLine + 1
           else #[]
-        let activeSteps := if isProofRole && declSteps.isEmpty then steps else declSteps
+        let activeSteps := if isProofRole && declSteps.isEmpty && !isGenerated then steps else declSteps
         let defaultTerm := if meta?.isSome then !isProofRole else activeSteps.isEmpty
         let (headerOrigin, headerSpan?, bodySpan?, isTermProof) :=
           resolveHeaderLayout meta? outerBySpan? span defaultTerm

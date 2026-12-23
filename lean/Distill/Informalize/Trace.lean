@@ -1,0 +1,112 @@
+import Distill.Informalize.Calculate
+
+/-!
+# What automation did
+
+A step such as "x < 4 by arithmetic" can be opened, and then shows how the tactic proved it. This is
+read from the proof that the tactic made. Rewriting is shown as a calculation, and otherwise the
+theorems in the proof are listed. A tactic whose proofs say more can have a reader of its own:
+
+    @[distill_trace Lean.Parser.Tactic.omega]
+    def traceOmega : TraceFn := fun { claim, proof, .. } => …
+
+It gives sentences, or none if it cannot read the proof.
+-/
+
+namespace Distill.Informalize
+
+open Lean Meta Elab Distill.Core
+
+structure TraceInput where
+  declName : Name
+  claim : Expr
+  /-- The proof, marked with the tactic that made it. -/
+  proof : Expr
+
+abbrev TraceFn := TraceInput → MetaM (Array (Move Formula Reason))
+
+unsafe def mkTraceAttr : IO (KeyedDeclsAttribute TraceFn) :=
+  KeyedDeclsAttribute.init {
+    builtinName := .anonymous
+    name := `distill_trace
+    descr := "Reads what a tactic did from its proofs"
+    valueTypeName := ``TraceFn
+    evalKey := fun _ stx => return (← Attribute.Builtin.getIdent stx).getId }
+
+@[implemented_by mkTraceAttr]
+opaque mkTraceAttrSafe : IO (KeyedDeclsAttribute TraceFn)
+
+initialize traceAttr : KeyedDeclsAttribute TraceFn ← mkTraceAttrSafe
+
+/-- As many sentences as a reader is shown. -/
+private def maxMoves := 12
+private def maxTheorems := 8
+
+/-- The facts and the theorems in a proof, if there are theorems. -/
+private def traceSupport (input : TraceInput) : MetaM (Array (Move Formula Reason)) := do
+  let { declName, claim, proof } := input
+  let (facts, reason) ← analyzeProofTerm declName (← getLCtx) claim proof.consumeMData
+    (inRewriting := true)
+  if reason.theorems.isEmpty then return #[]
+  let facts ← facts.mapM (Formula.of ·)
+  let theorems := reason.theorems.extract 0 maxTheorems
+  let step := .claim #[← Formula.of claim] facts { theorems } .plain (closes := true)
+  return if reason.theorems.size > maxTheorems then #[step, .shortened] else #[step]
+
+/-- What the tactic did that made this proof, or nothing if the proof has no more to say. -/
+def traceProof (input : TraceInput) : MetaM (Array (Move Formula Reason)) := do
+  if let some kind := tacticOfProof? input.proof then
+    for read in traceAttr.getValues (← getEnv) kind do
+      let moves ← try read input catch _ => pure #[]
+      if moves.size > maxMoves then return (moves.extract 0 maxMoves).push .shortened
+      if !moves.isEmpty then return moves
+  let chain ← calculation input.declName input.claim input.proof
+  if let some (Move.calculate _ links) := chain[0]? then
+    if links.size ≥ 2 || links.any (!·.reason.theorems.isEmpty) then return chain
+  traceSupport input
+
+/-! ## Proofs by contradiction -/
+
+abbrev TraceM := StateRefT (Array (Move Formula Reason)) MetaM
+
+def note (m : Move Formula Reason) : TraceM Unit := modify (·.push m)
+
+/-- The same comparison without a negation: `b ≤ a` for `¬ a < b`. Only for linear orders. -/
+def withoutNot (e : Expr) : MetaM Expr := do
+  let e ← instantiateMVars e
+  let some inner := e.not? | return e
+  match inner.getAppFnArgs with
+  | (``LT.lt, #[_, _, a, b]) => mkAppM ``LE.le #[b, a]
+  | (``LE.le, #[_, _, a, b]) => mkAppM ``LT.lt #[b, a]
+  | (``Eq, #[_, a, b]) => mkAppM ``Ne #[a, b]
+  | _ => return e
+
+/-- Go through a proof that supposes the opposite of what it shows, perhaps in several cases, and
+let `finish` read each contradiction. `finish` says whether it could. -/
+partial def readContradictions (finish : Expr → TraceM Bool) (proof : Expr) : TraceM Unit := do
+  let proof := (← instantiateMVars proof).consumeMData.headBeta
+  if proof.isLambda then
+    return ← lambdaBoundedTelescope proof 1 fun xs body => do
+      let supposed ← inferType xs[0]!
+      if ← isProp supposed then note <| .introduce #[.fact (← Formula.of (← withoutNot supposed))]
+      readContradictions finish body
+  if ← finish proof then return
+  let some c := proof.getAppFn.constName? | throwError "not a proof by contradiction"
+  if c.isInternalDetail then
+    let some proof ← unfoldProof? proof | throwError "the proof of {c} is not known"
+    return ← readContradictions finish proof
+  let mut found := false
+  for arg in proof.getAppArgs do
+    if !(← isProof arg) then continue
+    if ← forallTelescopeReducing (← inferType arg) fun _ end_ => return end_.isFalse then
+      found := true
+      readContradictions finish arg
+  if !found then throwError "not a proof by contradiction"
+where
+  unfoldProof? (e : Expr) : MetaM (Option Expr) := do
+    let .const c us := e.getAppFn | return none
+    let some info := (← getEnv).find? c | return none
+    let some value := info.value? (allowOpaque := true) | return none
+    return (value.instantiateLevelParams info.levelParams us).beta e.getAppArgs
+
+end Distill.Informalize
