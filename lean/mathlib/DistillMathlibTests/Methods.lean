@@ -20,7 +20,8 @@ theorem sum_pos {x y : ℝ} (h : x < y) (k : 0 < x) : 0 < x + y := by linarith
 proof
   By positivity, 0 ≤ (x - 1) ^ 2. -/
 #guard_msgs (info, drop warning) in
-explain in
+-- "Positivity" is read as a theorem's name: see REQUESTS.md, 16.
+explain (one_way) in
 theorem square_nonneg {x : ℝ} : 0 ≤ (x - 1) ^ 2 := by positivity
 
 /-- info: distill theorem square of sum
@@ -97,7 +98,6 @@ theorem dist_two {X : Type*} [MetricSpace X] {x y z : X} {r : ℝ} (h : dist x y
   have t : dist x z ≤ dist x y + dist y z := dist_triangle x y z
   linarith
 
--- Calculations are not read back yet: see REQUESTS.md.
 /-- info: distill theorem even sq
   Let n be an integer.
   Suppose that n is even.
@@ -108,7 +108,7 @@ proof
     We have n ^ 2 = (k + k) ^ 2 (since n = k + k) = 2 * k ^ 2 + 2 * k ^ 2 (by algebra).
     Since n ^ 2 = 2 * k ^ 2 + 2 * k ^ 2, n ^ 2 is even by the definition of even. -/
 #guard_msgs (info, drop warning) in
-explain (one_way) in
+explain in
 theorem even_sq {n : ℤ} (h : Even n) : Even (n ^ 2) := by
   obtain ⟨k, hk⟩ := h
   exact ⟨2 * k ^ 2, by rw [hk]; ring⟩

@@ -350,8 +350,7 @@ where go : Move Formula Reason → MetaM Phrase
       | .object x (some type) =>
         return (true, Core.say "{x} : {type}" [("x", ← x.phrase), ("type", ← type.phrase)], none)
       | .member f => do
-        let said ← f.phrase
-        return (true, (← f.printing (asNoun? f.expr)).elim said said.shownAs, none)
+        return (true, ← (← f.printing (asNoun? f.expr)).getDM f.phrase, none)
       | .fact f => return (false, ← f.asClaim, none)
       | .described _ f => return (true, ← f.phrase, none)
     let sayOne := fun (isObject, p, kind?) =>

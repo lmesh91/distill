@@ -32,6 +32,14 @@ Also shown with `Phrase.shownAs`: "Let p = lpf(N! + 1)" (the source says "Let p 
 
 `{x | p x}` of `Library/Sets.lean` is read as `Distill.Set` only where `Distill` is open. Before, it was ambiguous in every file that uses Mathlib's, and such a file could fail to open in the editor. The proofreader accepts the operators im, lcm, lpf, span, tr and rank, for which LaTeX has no command.
 
+### 16. A method that has the name of a theorem
+
+"By positivity, 0 ≤ (x - 1) ^ 2." is not accepted any more when Mathlib is imported. `Library/Base.lean` now calls `Nat.succ_pos` and others "positivity", and `resolveOne?` in `English/Automation.lean` looks for a method only if no theorem has the name. It could return the methods as one more option of `.choice`. `square_nonneg` in `DistillMathlibTests/Methods.lean` is `(one_way)` until then.
+
+### 17. Long English proofs take too long (breaks the benchmark)
+
+On `lmesh/scaling` at 9a7cbdc, `lake exe benchmark` stops with "english1000.lean has errors": the 1000 sentences need more than Lean's 200000 heartbeats, which also happens without our changes. With the limit lifted (one run), checking takes 33 s for 500 sentences and 318 s for 1000, where `benchmark.md` has 1.7 s and 3.8 s. So a step costs more the more facts are known. Translating is as fast as before.
+
 ## Done on the English side (2026-12-23)
 
 Please merge `lmesh/scaling`, and drop the marks `(one_way)` that are no longer needed.

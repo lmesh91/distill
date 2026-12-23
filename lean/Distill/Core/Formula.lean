@@ -94,7 +94,10 @@ def Formula.comparedVariable? (f : Formula) : MetaM (Option Phrase) := f.printin
   if e.appArg!.isFVar then return some (← formulaPhrase e.appArg!) else return none
 
 /-- How the formula reads as Distill source. Empty if Lean cannot print it. -/
-def Formula.print (f : Formula) : MetaM String := return (← f.phrase).source
+def Formula.print (f : Formula) : MetaM String := do
+  if f.inWords then return (← f.phrase).source
+  -- A proof can be long, and typesetting it takes much longer than printing it.
+  f.printing do if ← isProp f.expr then ppClaim f.expr else ppExprClean f.expr
 
 /-- The symbol between the two sides of a formula such as `a = b`. -/
 def Formula.symbol? (f : Formula) : MetaM (Option String) := f.printing do
@@ -181,15 +184,13 @@ def sayFacts (fs : Array Formula) (before : List Phrase := []) : MetaM Phrase :=
   | [] => return ""
   | p :: ps => return ps.foldl (init := p) fun out p => out ++ ", and " ++ p
 
-/-- What a sentence claims. One claim is said in words, and a list is easier to read as formulas. What
-goes on as far as it can is said at the end: "δ > 0 and for every x, …". -/
+/-- What a sentence claims, in words. What goes on as far as it can is said at the end: "δ > 0 and for every x, …". -/
 def sayClaims (fs : Array Formula) : MetaM Phrase := do
   if fs.size == 1 then return ← fs[0]!.asClaim
   let (long, short) := fs.partition (·.isLong)
   let shown ← joinFacts short (← formulaPhrases short Formula.asClaim)
   let first := if short.isEmpty then [] else [listPhrases shown]
-  -- "f and g are injective"
-  if long.isEmpty && shown.length < short.size then return listPhrases shown
+  if long.isEmpty then return listPhrases shown
   let said ← listFormulas fs
   let p :: ps := first ++ (← formulaPhrases long Formula.asClaim) | return said
   return said.shownAs (ps.foldl (init := p) fun out p => out ++ (if short.size > 1 || long.size > 1 then ", and " else " and ") ++ p)

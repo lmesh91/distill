@@ -162,7 +162,8 @@ def isUnsupportedTerm (env : Environment) (e : Expr) : Bool :=
       Lean.Meta.isMatcherCore env c)
   -- `findExt?` looks once at a part that occurs often.
   (e.findExt? fun
-    | .const c _ => if isUnsupported c && (methodOfProof? env (.const c [])).isNone then .found else .done
+    -- An `if` that is no proof is a part of what is shown.
+    | .const c us => if isUnsupported c && !([``ite, ``dite].contains c && us != [.zero]) && (methodOfProof? env (.const c [])).isNone then .found else .done
     | .forallE .. => .done
     | e => if (methodOfProof? env e).isSome then .done else .visit).isSome
 
@@ -293,17 +294,23 @@ where
       if fn.isConst then add e else visit fn
       for arg in args, isFound in ← foundByLean fn args do
         if !isFound then visit arg
-    | .lam .. => lambdaTelescope e fun xs body => do visit body; close xs
+    | .lam .. => lambdaTelescope e fun xs body => do
+      let before := (← get).found.size
+      visit body
+      close xs before
     | .letE n t v b _ =>
       visit v
-      withLetDecl n t v fun x => do visit (b.instantiate1 x); close #[x]
+      let before := (← get).found.size
+      withLetDecl n t v fun x => do visit (b.instantiate1 x); close #[x] before
     | _ => return
-  /-- Outside a binder, its variable means nothing, so a theorem that is used with it stands alone. -/
-  close (xs : Array Expr) : StateRefT Support MetaM Unit := do
-    let found := (← get).found.filterMap fun e =>
-      if !e.hasAnyFVar (xs.contains <| .fvar ·) then some e
-      else if e.getAppFn.isConst then some e.getAppFn else none
-    modify fun s => { s with found }
+  /-- Outside a binder, its variable means nothing, so a theorem that is used with it stands alone. What
+  was found `before` the binder does not have the variable. -/
+  close (xs : Array Expr) (before : Nat) : StateRefT Support MetaM Unit :=
+    modify fun s =>
+      let inside := (s.found.extract before).filterMap fun e =>
+        if !e.hasAnyFVar (xs.contains <| .fvar ·) then some e
+        else if e.getAppFn.isConst then some e.getAppFn else none
+      { s with found := inside.foldl (init := s.found.take before) fun out e => if out.contains e then out else out.push e }
 
 /-- How to name a theorem in the reason for `claim`: in English, by what it says about these
 objects, or in Lean. What it says is no reason if it is the claim itself. -/

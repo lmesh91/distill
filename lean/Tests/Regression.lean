@@ -2401,7 +2401,7 @@ set_option Elab.async false in
     throwError s!"expected 4 declarations, got {s1f1Insp.declarations.size}"
 
   -- A case split inside `And.intro` is explained. One that Distill has no words for is an opaque part
-  -- of it, in sight, and an eliminator makes `have` opaque
+  -- of it, in sight, and so is one in `have`
   let s1f2Src := String.intercalate "\n" [
     "open Distill",
     "theorem s1_f2a (P Q : Prop) (h : P ∨ Q) : (P ∨ Q) ∧ (Q ∨ P) := by",
@@ -2424,8 +2424,10 @@ set_option Elab.async false in
   let s1f2Rec := (s1f2Insp.declarations[2]!).steps[0]!
   if s1f2Rec.children.map (·.kind) != #[.opaque, .close] || s1f2Rec.children[0]!.folded then
     throwError s!"expected an unfolded opaque part for noConfusion inside And.intro, got {s1f2Rec.children.map (·.kind)}"
-  if (s1f2Insp.declarations[1]!).steps[0]!.kind != .opaque then
-    throwError s!"expected opaque for have with Or.elim, got {(s1f2Insp.declarations[1]!).steps[0]!.kind}"
+  let s1f2Have := (s1f2Insp.declarations[1]!).steps[0]!
+  if s1f2Have.kind != .goal || s1f2Have.children.toList.map (·.englishSource?.getD "") !=
+        ["Since P or Q, we consider two cases.", "In the case where P:", "In the case where Q:"] then
+    throwError s!"Or.elim inside have is not explained: {s1f2Have.children.map (·.englishSource?)}"
 
   -- `have ... := by <unsupported>` does not splice opaque disclaimer into `Observe that`
   let s1f3Src := String.intercalate "\n" [

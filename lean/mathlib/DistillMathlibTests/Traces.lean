@@ -3,23 +3,24 @@ import DistillMathlib
 /-! # What Mathlib's tactics did, and proofs by rewriting -/
 
 /-- info: Since x < y and 2 * y < 3, x < 4 by linear arithmetic.
-  Suppose that 4 ≤ x.
+  Suppose, for contradiction, that 4 ≤ x.
   Adding 2 times x < y, 2 * y < 3, and 2 times 4 ≤ x gives a contradiction. -/
 #guard_msgs (info, drop warning) in
 explain (opened) in
 theorem below_four {x y : ℝ} (h : x < y) (k : 2 * y < 3) : x < 4 := by linarith
 
 /-- info: Since 2 * x = 6, x = 3 by linear arithmetic.
-  Suppose that x < 3.
+  We consider two cases.
+  In the case where x < 3:
   Adding 2 * x = 6 and 2 times x < 3 gives a contradiction.
-  Suppose that 3 < x.
+  In the case where 3 < x:
   Adding 2 * x = 6 and 2 times 3 < x gives a contradiction. -/
 #guard_msgs (info, drop warning) in
 explain (opened) in
 theorem half {x : ℝ} (h : 2 * x = 6) : x = 3 := by linarith
 
 /-- info: By nonlinear arithmetic, 2 * x * y ≤ x ^ 2 + y ^ 2.
-  Suppose that x ^ 2 + y ^ 2 < 2 * x * y.
+  Suppose, for contradiction, that x ^ 2 + y ^ 2 < 2 * x * y.
   Adding 0 ≤ (x - y) ^ 2 and x ^ 2 + y ^ 2 < 2 * x * y gives a contradiction. -/
 #guard_msgs (info, drop warning) in
 explain (opened) in
@@ -50,7 +51,7 @@ theorem by_rw {G : Type*} [Group G] (a b : G) : (a * b)⁻¹ * a = b⁻¹ := by
   rw [mul_inv_rev, mul_assoc, inv_mul_cancel, mul_one]
 
 /-- info: We have a * a = b * b (since a = b) ≤ c * c (by nonlinear arithmetic, since a = b, b ≤ c, and 0 ≤ a).
-  Suppose that c * c < b * b.
+  Suppose, for contradiction, that c * c < b * b.
   Adding c * c < b * b, 2 times a = b, 2 times b ≤ c, 0 ≤ (b - c) * (b - c), and 2 times 0 ≤ (b - c) * (0 - a) gives a contradiction. -/
 #guard_msgs (info, drop warning) in
 explain (opened) in

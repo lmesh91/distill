@@ -176,6 +176,13 @@ distill latex (ExistsUnique P) "\\exists! \\, #x, #P"
 distill latex (Nat.minFac n) "\\operatorname{lpf}(#n)"
 distill latex (Nat.Coprime a b) "\\gcd(#a, #b) = 1"
 distill latex (nhds a) "\\mathcal{N}(#a)"
+-- Among symbols, as in a chain of equivalences.
+section
+variable {X : Type*} [TopologicalSpace X] {A : Set X}
+distill latex (IsOpen A) "#A \\text{ is open}"
+distill latex (IsClosed A) "#A \\text{ is closed}"
+distill latex (IsCompact A) "#A \\text{ is compact}"
+end
 distill latex (Subgroup.closure A) "\\langle #A \\rangle"
 distill latex (Subgroup.zpowers a) "\\langle #a \\rangle"
 section
