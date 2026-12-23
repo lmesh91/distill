@@ -1417,3 +1417,49 @@ test('A hypothesis from the first line of an induction is said in its case', () 
 		'    Then P (k + 1).'
 	]);
 });
+
+test('A structure is shown in words, and as it is written while a line is edited', () => {
+	const lines = ['structure Point where', '  x : Nat', '  y : Nat'];
+	const said = ['It consists of', 'a natural number x and', 'a natural number y.'];
+	const doc = reconcileInspection(
+		createUnstructuredDocument(lines.join('\n')),
+		{
+			schemaVersion: 2,
+			semanticTokens: [],
+			lines: [],
+			declarations: [
+				{
+					id: 'decl:Point',
+					declName: 'Point',
+					role: 'structure',
+					span: lineSpan(0, 2),
+					headerSpan: lineSpan(0, 2),
+					headerOrigin: 'lean',
+					isTermProof: true,
+					englishHeader: ['distill structure Point', 'where', ...lines.slice(1)].join('\n'),
+					members: said.map((text, i) => ({ line: i + 1, text: [{ kind: 'text', text }] })),
+					verification: checked,
+					steps: []
+				}
+			]
+		} as any,
+		[]
+	);
+	const view = projectView(doc, 'english');
+	const roles = buildPreviewMeta(doc, view).lineRoles!;
+	assert.deepEqual(
+		view.lines.map((_, i) => (roles.get(i) as any).said?.[0].text),
+		[undefined, ...said]
+	);
+	const op = mapViewChangeToOp(doc, 'english', view, {
+		fromLine: 2,
+		toLineExclusive: 3,
+		replacementLines: ['  x : Int'],
+		fullText: view.lines.with(2, '  x : Int').join('\n'),
+		oldLineCount: view.lines.length
+	});
+	const edited = applyBlockOp(doc, op!);
+	const now = projectView(edited, 'english');
+	assert.deepEqual(now.lines, view.lines.with(2, '  x : Int'));
+	assert.equal((buildPreviewMeta(edited, now).lineRoles!.get(2) as any).said, undefined);
+});

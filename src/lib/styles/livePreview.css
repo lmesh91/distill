@@ -348,3 +348,12 @@
 	font-style: italic;
 	font-weight: 400;
 }
+
+/* The lines of a structure hang under the sentence that they complete. */
+.english-editor .cm-editor .cm-distill-def-body .cm-distill-said {
+	margin-left: 8px;
+}
+
+.english-editor .cm-editor .cm-distill-def-body .cm-distill-said-member {
+	margin-left: 22px;
+}

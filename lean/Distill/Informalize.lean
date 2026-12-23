@@ -7,6 +7,7 @@ import Distill.Informalize.Reasons
 import Distill.Informalize.Plan
 import Distill.Informalize.TraceOmega
 import Distill.Informalize.Definitions
+import Distill.Informalize.Members
 
 /-!
 # Distill.Informalize
@@ -167,6 +168,13 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
           s!"distill def {d.declName}",
           d.leanText?.getD s!"def {d.declName}"
         )
+    let source := (engSource.splitOn "\n").toArray
+    -- In a header that Lean wrote, each member starts its own line.
+    let lineOf? (word : String) : Option Nat :=
+      if d.headerOrigin == .english then (d.memberLines.find? (·.1 == word)).map (·.2)
+      else source.findIdx? fun line =>
+        (line.splitOn " ").filter (!["", "|"].contains ·) |>.head? |>.any (· == word)
+    let members ← try d.ctx.runMetaM {} (memberLines d.declName lineOf?) catch _ => pure #[]
     let verification := VerificationSummary.fromCheck
       (stmtOk := !hasErrors)
       (proofOk := !hasErrors)
@@ -190,6 +198,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
       fullEnglish? := some engSource
       attachedNotations := attached
       verification
+      members
       steps := #[]
     }
   else

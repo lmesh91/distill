@@ -424,7 +424,8 @@ export function applyBlockOp(doc: BlockDocument, op: BlockOp): BlockDocument {
 							headerLanguage: op.language,
 							rawHeaderLines: [...op.rawHeaderLines],
 							englishHeaderLines: null,
-							leanHeaderLines: null
+							leanHeaderLines: null,
+							members: undefined
 						}
 					: b
 			);

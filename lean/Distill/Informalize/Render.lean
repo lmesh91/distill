@@ -25,7 +25,7 @@ private def variablePhrase (name type : String) : Phrase :=
     summary? := some s!"Symbol `{name}` of type `${type}$`"
     leanSignature? := some s!"{name} : {type}"
   }
-  { text := #[.atom info #[.math name]], source := name }
+  { text := #[.atom info (mathPhrase name).text], source := name }
 
 /-- Format a sequence of telescope `FVar`s into merged Lean binder groups (e.g. `{A B C : Set α}`).
 When `omitAutoTypes := true`, implicit universe/type variables that Lean auto-binds are omitted
@@ -500,26 +500,18 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       if let some out ← ctx.runMetaM {} (render input) then return mkStep out.kind out.phrase
     return mkStep .opaque (← ctx.runMetaM {} (sayUnexplained tactic goal? pstep.branches))
 
-private def renderEnglishVarGroup
-    (names : Array String) (ty : Expr) (tyStr : String) : MetaM RichText := do
-  let env ← getEnv
-  let ty ← instantiateMVars ty
-  let s := names.size == 1
-  let varsMath := (listPhrases (names.toList.map mathPhrase)).text
-  let builtIn? : Option (String × String) :=
-    if ty.isProp then some (" is a proposition", " are propositions")
-    else if ty.isConstOf ``Nat then some (" is a natural number", " are natural numbers")
-    else if ty.isConstOf ``Int then some (" is an integer", " are integers")
-    else none
-  if let some (sg, pl) := builtIn? then
-    return varsMath ++ #[.text (if s then sg else pl)]
-  if ty.isArrow then
-    return varsMath ++ #[.text (if s then " is a function " else " are functions "), .math tyStr]
-  if let some c := ty.getAppFn.constName? then
-    if let some e := findByDecl? env c then
-      let phrase := if s then e.phrase else s!"{e.phrase}s"
-      return varsMath ++ #[.text (if s then " is a " else " are ")] ++ (← definitionPhrase c phrase).text
-  return varsMath ++ #[.text " : ", .math tyStr]
+/-- "a and b are natural numbers" -/
+private def renderEnglishVarGroup (names : Array String) (type : Expr) : MetaM RichText := do
+  let type ← instantiateMVars type
+  let isOne := names.size == 1
+  let noun? : Option (Phrase × Phrase) ← if type.isProp then pure (some ("proposition", "propositions")) else match ← typeNoun? type with
+    | some noun => pure (some (noun.one, noun.many))
+    | none => (type.getAppFn.constName?.bind (findByDecl? (← getEnv))).mapM fun e => do
+      return (← definitionPhrase e.declName e.phrase, ← definitionPhrase e.declName (pluralize e.phrase))
+  let said : Phrase ← match noun? with
+    | some (one, many) => pure (if isOne then " is " ++ withArticle one else " are " ++ many)
+    | none => return (listPhrases (names.toList.map mathPhrase) ++ " : " ++ (← formulaPhrase type)).text
+  return (listPhrases (names.toList.map mathPhrase) ++ said).text
 
 /-- Render a single `MVarId` goal state into a structured Lean + English `GoalContext`. -/
 def renderGoalContext
@@ -534,14 +526,14 @@ def renderGoalContext
       let mut hyps : Array HypContext := #[]
       let mut sortFVars : Std.HashSet FVarId := {}
       let mut propDecls : Array (String × String × Expr) := #[]
-      let mut objDecls : Array (FVarId × String × String × Expr × Option String) := #[]
+      let mut objDecls : Array (FVarId × String × String × Expr × Option Expr) := #[]
       for ld in decls do
         let nm := toString ld.userName.eraseMacroScopes
         let ty ← instantiateMVars ld.type
         let tyStr ← ppExprClean ty
         let isP ← isProp ty
         let valStr? ← ld.value?.mapM ppExprClean
-        let english : RichText ← if isP then pure (← sayProp ty).text else pure #[.math s!"{nm} : {tyStr}"]
+        let english : RichText ← if isP then pure (← sayProp ty).text else pure (mathPhrase nm ++ " : " ++ (← formulaPhrase ty)).text
         hyps := hyps.push {
           name := nm
           leanType := tyStr
@@ -549,16 +541,16 @@ def renderGoalContext
           isProp := isP
           value? := valStr?
         }
-        if ty.isSort then
+        if ty.isSort && !ty.isProp then
           sortFVars := sortFVars.insert ld.fvarId
         else if isP then
           propDecls := propDecls.push (nm, tyStr, ty)
         else if (← try isClass? ty catch _ => pure none).isNone then
-          objDecls := objDecls.push (ld.fvarId, nm, tyStr, ty, valStr?)
+          objDecls := objDecls.push (ld.fvarId, nm, tyStr, ty, ld.value?)
       -- Fold bare carrier elements `x : α` into their membership hypothesis `x ∈ S` when present.
       let mut memMerged : Std.HashMap String String := {}
-      for (fvObj, nm, _, ty, valStr?) in objDecls do
-        if valStr?.isNone then
+      for (fvObj, nm, _, ty, value?) in objDecls do
+        if value?.isNone then
           let isCarrier :=
             match ty with
             | .fvar fv => sortFVars.contains fv
@@ -570,11 +562,11 @@ def renderGoalContext
       let mut groupOrder : Array String := #[]
       let mut groupNames : Std.HashMap String (Array String) := {}
       let mut groupTypes : Std.HashMap String Expr := {}
-      let mut valuedObjs : Array (String × String) := #[]
-      for (_, nm, tyStr, ty, valStr?) in objDecls do
+      let mut valuedObjs : Array (String × Expr) := #[]
+      for (_, nm, tyStr, ty, value?) in objDecls do
         if memMerged.contains nm then continue
-        match valStr? with
-        | some vStr => valuedObjs := valuedObjs.push (nm, vStr)
+        match value? with
+        | some value => valuedObjs := valuedObjs.push (nm, value)
         | none =>
           if !groupNames.contains tyStr then
             groupOrder := groupOrder.push tyStr
@@ -587,15 +579,15 @@ def renderGoalContext
       for tyStr in groupOrder do
         let names := groupNames.getD tyStr #[]
         if let some ty := groupTypes[tyStr]? then
-          engItems := addItem engItems "obj" (← renderEnglishVarGroup names ty tyStr) false names
-      for (nm, vStr) in valuedObjs do
-        engItems := addItem engItems "let" #[.math s!"{nm} = {vStr}"] false #[nm]
+          engItems := addItem engItems "obj" (← renderEnglishVarGroup names ty) false names
+      for (nm, value) in valuedObjs do
+        engItems := addItem engItems "let" (mathPhrase nm ++ " = " ++ (← formulaPhrase value)).text false #[nm]
       for (hNm, _, prop) in propDecls do
         let linked : Array String := memMerged.toList.foldl (init := #[hNm]) fun acc (v, owner) =>
           if owner == hNm then acc.push v else acc
         engItems := addItem engItems "hyp" (← sayProp prop).text true linked
       let targetStr ← ppExprClean md.type
-      let target ← sayProp md.type
+      let target ← if md.type.isConstOf ``False then pure ("a contradiction" : Phrase) else sayProp md.type
       return {
         tag := if md.userName.isAnonymous then "" else toString md.userName
         hypotheses := hyps

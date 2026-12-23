@@ -15,6 +15,9 @@ structure Set (α : Type u) where
 
 distill noun Set "set of {1}"
 
+/-! The type of sets, in "a function from ℕ to 𝒫(α)". -/
+distill latex Set "\\mathcal{P}(#1)"
+
 -- Set builder notation, {x | p x}
 syntax "{" ident " | " term "}" : term
 syntax "{" ident " : " term " | " term "}" : term

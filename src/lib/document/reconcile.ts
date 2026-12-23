@@ -622,6 +622,7 @@ export function reconcileInspection(
 			endsUnfinished: Boolean(iDecl.endsUnfinished),
 			attachedNotations: iDecl.attachedNotations,
 			statementRichText: iDecl.statement ?? undefined,
+			members: iDecl.members,
 			inlineTermEnglishLines,
 			inlineTermRichText,
 			steps

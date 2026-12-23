@@ -1,4 +1,10 @@
-import type { DocumentInspection, NotationEntry, RpcSpan, TextPart } from '$lib/lean/client';
+import type {
+	DocumentInspection,
+	MemberLine,
+	NotationEntry,
+	RpcSpan,
+	TextPart
+} from '$lib/lean/client';
 
 export type StepLanguage = 'english' | 'lean';
 
@@ -111,6 +117,8 @@ export interface DeclBlock {
 	endsUnfinished?: boolean;
 	attachedNotations?: NotationEntry[];
 	statementRichText?: TextPart[];
+	/** For a structure or an inductive type: what to show for each line of the English header. */
+	members?: MemberLine[];
 	inlineTermEnglishLines?: string[];
 	inlineTermRichText?: TextPart[];
 	steps: StepNode[];

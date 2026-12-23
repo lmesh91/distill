@@ -11,19 +11,28 @@ namespace Distill
 
 /-! ## Kinds of objects -/
 
+/-- One of the things that a set or a type is made of. -/
 distill noun "element" (α : Type u) := α
+/-- Anything that mathematics is about. -/
 distill noun "object" (α : Type u) := α
+/-- A statement, which is true or false. -/
 distill noun "proposition" := Prop
+/-- A proposition, which is true or false. -/
 distill noun "statement" := Prop
 distill noun Nat "natural number"
 distill noun Int "integer"
 distill noun Rat "rational number"
 -- Before "function", which these are too.
+/-- Something that two objects can have to do with each other, such as being equal. -/
 distill noun "relation[ on {α}]" (α : Sort u) := α → α → Prop
+/-- Something that can be said of an object, such as that it is even. -/
 distill noun "predicate[ on {α}]" (α : Sort u) := α → Prop
+/-- It gives one object of the second kind for each object of the first kind. -/
 distill noun "function[ from {α} to {β}]" (α : Sort u) (β : Sort v) := α → β
 distill noun List "list[ of {1}]"
+/-- A kind of object, such as the natural numbers. -/
 distill noun "type" := Type
+/-- One of the things that a type is made of. -/
 distill noun "element of {α}" (α : Sort u) := α
 
 /-! ## Membership and containment -/
@@ -104,6 +113,12 @@ attribute [distill_name rule of signs] Int.mul_nonneg Int.mul_nonneg_of_nonpos_o
 attribute [distill_name commutativity of addition] Nat.add_comm Int.add_comm Rat.add_comm
 attribute [distill_name associativity of multiplication] Nat.mul_assoc Int.mul_assoc Rat.mul_assoc
 attribute [distill_name commutativity of multiplication] Nat.mul_comm Int.mul_comm Rat.mul_comm
+attribute [distill_name adding zero] Nat.add_zero Nat.zero_add Int.add_zero Int.zero_add Rat.add_zero Rat.zero_add
+attribute [distill_name multiplying by one] Nat.mul_one Nat.one_mul Int.mul_one Int.one_mul Rat.mul_one Rat.one_mul
+attribute [distill_name trichotomy] Nat.lt_trichotomy Int.lt_trichotomy
+attribute [distill_name comparability] Nat.le_total Int.le_total
+attribute [distill_name positivity of products] Nat.mul_pos
+attribute [distill_name positivity of successors] Nat.succ_pos
 
 /-! ## Notation
 

@@ -100,6 +100,9 @@ export type ConvertStepResult = {
 	reason?: string | null;
 };
 
+/** What to show for a line of a structure or an inductive type, counted from its first line. */
+export type MemberLine = { line: number; text: TextPart[] };
+
 export type InteractiveDecl = {
 	id: string;
 	declName: string;
@@ -115,6 +118,7 @@ export type InteractiveDecl = {
 	englishHeader?: string | null;
 	leanHeader?: string | null;
 	attachedNotations?: NotationEntry[];
+	members?: MemberLine[];
 	verification: VerificationSummary;
 	steps: InteractiveStep[];
 };

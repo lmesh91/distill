@@ -145,10 +145,12 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
   let engNots := formatEnglishNotationLines attachedNotations
   let leanNots := formatLeanNotationLines declName attachedNotations
   let attrLine := title?.map (s!"@[distill_name {·}]\n") |>.getD ""
+  -- Lean's name can follow from the title.
+  let isFromTitle := "_".intercalate (shortTitle.toLower.splitOn " ") == localStr
   let engAttr :=
     match title? with
     | some t =>
-      if t.trimAscii.toString != localStr then s!"\nattribute [distill_name {t}] {localStr}"
+      if t.trimAscii.toString != localStr && !isFromTitle then s!"\nattribute [distill_name {t}] {localStr}"
       else ""
     | none => ""
   let appendLeanNots (base : String) :=
@@ -181,7 +183,7 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
     let some (sentences, saysName) ← try sayDefinition? declName localStr di.value catch _ => pure none | return shown
     -- Lean's name follows from the title, if no sentence says it.
     let title := title?.getD localStr
-    let canTitle := saysName || "_".intercalate (title.toLower.splitOn " ") == localStr
+    let canTitle := saysName || isFromTitle
     -- The sentence gives it a name too: "by the definition of even".
     let isNamed := canTitle || (conceptsFor env declName).any (·.words == title)
     let lines := #[s!"distill def {if canTitle then title else localStr}"] ++ sentences.map ("  " ++ ·.source) ++ engNots
@@ -190,25 +192,22 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
   | some (.inductInfo ind) =>
     let isStruct := role == "structure" || isStructure env declName
     let (pPart, memberLines) ←
-      forallBoundedTelescope ind.type (some ind.numParams) fun pfvars _ => do
-      let pStr ← formatFVarBinders pfvars false
+      forallBoundedTelescope ind.type (some ind.numParams) fun pfvars type => do
+      let mut pStr ← formatFVarBinders pfvars false
+      if type.isForall || type.isProp then pStr := s!"{pStr} : {← ppExprClean type}"
       let mut mls : Array String := #[]
+      let typeOf (constructor : Name) : MetaM Expr := do instantiateForall (← getConstInfo constructor).type pfvars
       if isStruct then
-        for fn in getStructureFields env declName do
-          if let some pi := env.find? (declName ++ fn) then
-            let ft ← forallBoundedTelescope pi.type (some (ind.numParams + 1)) fun _ t =>
-              ppExprClean t
-            mls := mls.push s!"  {fn} : {ft}"
+        mls ← forallTelescope (← typeOf ind.ctors[0]!) fun fields _ => fields.mapM fun x => do
+          return s!"  {(← x.fvarId!.getUserName).eraseMacroScopes} : {← ppExprClean (← inferType x)}"
       else
         for cn in ind.ctors do
-          if let some ci := env.find? cn then
-            let ct ← forallBoundedTelescope ci.type (some ind.numParams) fun _ t => ppExprClean t
-            mls := mls.push s!"  | {(match cn with | .str _ s => s | _ => cn.toString)} : {ct}"
+          let ct ← ppExprClean (← typeOf cn)
+          mls := mls.push s!"  | {(match cn with | .str _ s => s | _ => cn.toString)} : {ct}"
       return (pStr, mls)
     let kw := if isStruct then "structure" else "inductive"
     let engHdr :=
-      if isStruct then #[s!"distill structure {localStr}{pPart}", "where"]
-      else #[s!"distill inductive {localStr}{pPart} where"]
+      #[s!"distill {kw} {if isFromTitle then shortTitle else localStr}{pPart}", "where"]
     let eng := String.intercalate "\n" (engHdr ++ memberLines).toList ++ engAttr
     let leanBase :=
       s!"{attrLine}{kw} {localStr}{pPart} where\n" ++ String.intercalate "\n" memberLines.toList

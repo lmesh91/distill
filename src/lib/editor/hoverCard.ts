@@ -49,7 +49,7 @@ function sectionsAt(view: EditorView, pos: number, target: Element | null): Hove
 const cardKey = (sections: HoverSection[]): string => sections.map((s) => s.key).join('\n');
 
 /**
- * CodeMirror treats a KaTeX widget as one position, so moving from `⊆` to `A` in the same formula
+ * CodeMirror treats a widget as one position, so moving from `⊆` to `A` in the same formula
  * would keep showing `⊆`. This tracks the real target and closes the card when it means something
  * else, letting the normal hover delay reopen it.
  */
@@ -62,7 +62,7 @@ const pointerTracker = ViewPlugin.fromClass(
 		eventHandlers: {
 			mousemove(event, view) {
 				this.target = event.target instanceof Element ? event.target : null;
-				const widget = this.target?.closest('.cm-distill-katex');
+				const widget = this.target?.closest('.cm-distill-katex, .cm-distill-said');
 				if (!widget || !hasHoverTooltips(view.state)) return;
 				if (cardKey(sectionsAt(view, view.posAtDOM(widget), this.target)) !== this.shown)
 					view.dispatch({ effects: closeHoverTooltips });
