@@ -105,7 +105,6 @@ const DECL_START_WORDS = new Set([
 	'lemma',
 	'example',
 	'def',
-	'definition',
 	'inductive',
 	'structure',
 	'axiom',
@@ -136,12 +135,16 @@ function firstWord(trimmed: string): string {
 	return trimmed.slice(0, i);
 }
 
-/** The first line of a definition that is written like Lean (`distill def`), and not in sentences. */
-export function codeDefinition(line: string): { rest: string } | null {
-	const words = line.trim().split(/\s+/);
-	if (words[0] === 'distill') words.shift();
-	if (!['def', 'inductive', 'structure'].includes(words[0])) return null;
-	return { rest: words.slice(2).join(' ') };
+/**
+ * Whether the header of a definition is written like Lean (`distill def Even (n : ℤ)` with its value
+ * after `:=`), and not in sentences. `binders` is what comes after the title in its first line.
+ */
+export function codeDefinition(header: string[]): { binders: string } | null {
+	const lines = header.map((l) => l.trim());
+	const isCode =
+		/^(?:distill )?(?:inductive|structure)\b/.test(lines[0] ?? '') ||
+		lines.some((l) => l.includes(':=') || l.startsWith('|'));
+	return isCode ? { binders: /\s([([{:].*)$/.exec(lines[0])?.[1] ?? '' } : null;
 }
 
 function isLeanCommandLine(line: string): boolean {

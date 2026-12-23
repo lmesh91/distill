@@ -27,6 +27,7 @@ import {
 	findStepNode,
 	getStepAtPath,
 	type BlockDocument,
+	type DeclBlock,
 	type ProjectedView
 } from '../document/types.ts';
 import { codeDefinition } from '../document/serialize.ts';
@@ -748,6 +749,10 @@ function readableDeclTitle(decl: { declName?: string; title?: string }): string 
 	return 'Untitled';
 }
 
+/** The header of a declaration as Document view shows it. */
+const headerLinesOf = (decl: DeclBlock): string[] =>
+	decl.headerLanguage === 'english' ? decl.rawHeaderLines : (decl.englishHeaderLines ?? []);
+
 /** Build structured `LivePreviewMeta` directly from a `BlockDocument` and its projected view. */
 export function buildPreviewMeta(
 	doc: BlockDocument,
@@ -821,7 +826,7 @@ export function buildPreviewMeta(
 			if (decl.headerLanguage === 'english' || Boolean(decl.englishHeaderLines?.length)) {
 				const dRole = decl.role ?? 'theorem';
 				const isDef = roleLabel(dRole).isDef;
-				const code = codeDefinition(lines[vl - owner.lineOffset] ?? '');
+				const code = isDef ? codeDefinition(headerLinesOf(decl)) : null;
 				if (text.trim() === 'proof') {
 					lineRoles.set(vl, { kind: 'proof_divider' });
 				} else if (isFirstHeaderLine) {
@@ -829,7 +834,7 @@ export function buildPreviewMeta(
 						kind: 'callout_header',
 						title: readableDeclTitle(decl),
 						role: dRole,
-						defBody: code?.rest || undefined
+						defBody: code?.binders || undefined
 					});
 				} else {
 					const matchedNot = decl.attachedNotations?.find((n) => text.includes(`"${n.symbol}"`));

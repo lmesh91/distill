@@ -17,7 +17,8 @@ import { EditorView, keymap, showTooltip, type Tooltip } from '@codemirror/view'
 import { previewMetaField } from './livePreview.ts';
 
 interface Template {
-	word: string;
+	/** Typing one of these offers the template. The first one is its name. */
+	words: string[];
 	label: string;
 	text: string;
 }
@@ -25,14 +26,14 @@ interface Template {
 const PROVED = '\n  <statement>\nproof\n  <proof>';
 
 export const TEMPLATES: Template[] = [
-	{ word: 'theorem', label: 'Theorem', text: `distill theorem <title>${PROVED}` },
-	{ word: 'lemma', label: 'Lemma', text: `distill lemma <title>${PROVED}` },
+	{ words: ['theorem'], label: 'Theorem', text: `distill theorem <title>${PROVED}` },
+	{ words: ['lemma'], label: 'Lemma', text: `distill lemma <title>${PROVED}` },
 	{
-		word: 'definition',
+		words: ['definition', 'def'],
 		label: 'Definition',
-		text: 'distill definition <title>\n  Let <objects>.\n  We say that <new property> if <meaning>.'
+		text: 'distill def <title>\n  Let <objects>.\n  We say that <new property> if <meaning>.'
 	},
-	{ word: 'example', label: 'Example', text: `distill example${PROVED}` }
+	{ words: ['example'], label: 'Example', text: `distill example${PROVED}` }
 ];
 
 const PLACEHOLDERS = [...new Set(TEMPLATES.flatMap((t) => t.text.match(/<[^<>]+>/g) ?? []))];
@@ -72,7 +73,7 @@ export function insertionAt(
 	if (state.readOnly || !empty || head !== line.to) return null;
 	const { from, to } = line;
 	if (line.text) {
-		const typed = TEMPLATES.find((t) => t.word === line.text.trimStart().toLowerCase());
+		const typed = TEMPLATES.find((t) => t.words.includes(line.text.trimStart().toLowerCase()));
 		return typed ? { from, to, templates: [typed], typed: true } : null;
 	}
 	const role = state.field(previewMetaField, false)?.lineRoles?.get(line.number - 1);
@@ -136,7 +137,7 @@ function close(view: EditorView): boolean {
 	return true;
 }
 
-const optionId = (template: Template) => `insert-${template.word}`;
+const optionId = (template: Template) => `insert-${template.words[0]}`;
 
 function button(label: string, action: () => void): HTMLButtonElement {
 	const el = document.createElement('button');
@@ -165,7 +166,7 @@ function menuTooltip(state: EditorState): Tooltip | null {
 				const [only] = place.templates;
 				dom.append(
 					place.typed
-						? button(`Insert ${only.word} template (Tab / Enter)`, () => insert(view, only))
+						? button(`Insert ${only.words[0]} template (Tab / Enter)`, () => insert(view, only))
 						: button('Insert… (Tab)', () => openMenu(view))
 				);
 				// On the line itself, so that it covers no text.

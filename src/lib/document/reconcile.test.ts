@@ -1181,19 +1181,19 @@ test('A definition is shown and edited in English like a theorem statement', () 
 		'distill adjective "inhabited" (A : Set α) := ∃ x, x ∈ A'
 	];
 	const even = [
-		'distill definition even number',
+		'distill def even number',
 		'  Let n be an integer.',
 		'  We say that n is even if there exists k such that n = 2 * k.'
 	];
 	const inhabited = [
-		'distill definition inhabited',
+		'distill def inhabited',
 		'  Let A be a set.',
 		'  We say that A is inhabited if there exists x such that x ∈ A.'
 	];
 	const decl = (declName: string, startLine: number, endLine: number, english: string[]) => ({
 		id: `decl:${declName}`,
 		declName,
-		title: english[0].slice('distill definition '.length),
+		title: english[0].slice('distill def '.length),
 		role: 'definition',
 		span: lineSpan(startLine, endLine),
 		headerSpan: lineSpan(startLine, endLine),

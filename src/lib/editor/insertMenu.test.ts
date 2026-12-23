@@ -14,20 +14,21 @@ const stateAt = (doc: string, line: number, role?: LineRole) => {
 		})
 	}).state;
 };
-const words = (state: EditorState) => insertionAt(state)?.templates.map((t) => t.word);
+const words = (state: EditorState) => insertionAt(state)?.templates.map((t) => t.words[0]);
 
 test('Templates are offered on empty lines outside of proofs, and for their own word', () => {
-	const all = TEMPLATES.map((t) => t.word);
+	const all = TEMPLATES.map((t) => t.words[0]);
 	assert.deepEqual(all, ['theorem', 'lemma', 'definition', 'example']);
 	assert.deepEqual(words(stateAt('', 1)), all);
 	assert.deepEqual(words(stateAt('open Distill\n', 2, { kind: 'preamble' })), all);
 	assert.equal(words(stateAt('proof\n', 2, { kind: 'step_english' })), undefined);
 	assert.equal(words(stateAt('some text', 1)), undefined);
 	assert.deepEqual(words(stateAt('Lemma', 1)), ['lemma']);
+	assert.deepEqual(words(stateAt('def', 1)), ['definition']);
 });
 
 test('Placeholders are found one after the other, and formulas are not placeholders', () => {
-	const { text } = TEMPLATES.find((t) => t.word === 'definition')!;
+	const { text } = TEMPLATES.find((t) => t.words.includes('definition'))!;
 	const found: string[] = [];
 	for (let at = nextPlaceholder(text); at; at = nextPlaceholder(text, at.to))
 		found.push(text.slice(at.from, at.to));
