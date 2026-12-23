@@ -1,9 +1,7 @@
 import Lean.Server.Rpc.RequestHandling
-import Distill.Core.Document
 import Distill.Core.Invariants
-import Distill.Informalize
-import Distill.Informalize.Symbols
 import Distill.English
+import Distill.Translation.File
 
 /-!
 # Distill Structured Bidirectional RPC Interface
@@ -25,263 +23,18 @@ open Lean Server Elab Meta Distill.Core Distill.Informalize
 
 namespace Distill
 
-/-! ## Legacy Line-Oriented Compatibility (`Distill.translate`) -/
-
-
-
-/-! ## InfoTree Semantic Tokens -/
-
-/-- Classify a global constant name into a frontend semantic-highlight token category. -/
-private def classifyConstM (decl : Name) : MetaM String := do
-  if decl == ``sorryAx then return "sorry"
-  let env ← getEnv
-  match env.find? decl with
-  | some (.thmInfo _) => return "theorem"
-  | some (.ctorInfo _) => return "constructor"
-  | some (.inductInfo _) => return "type"
-  | some (.defnInfo info) => return if info.type.isSort then "type" else "definition"
-  | some (.axiomInfo info) =>
-    let isP ← try Meta.isProp info.type catch _ => pure false
-    return if isP then "theorem" else "definition"
-  | _ => return "definition"
-
-/-- Extract deduplicated 0-based single-line semantic tokens from an `InfoTree` for variables,
-hypotheses, definitions, theorems, constructors, types, and `sorry`/`admit`. -/
-def extractSemanticTokens (tree : InfoTree) : IO (Array SemanticToken) := do
-  let some ctx := commandContext? tree | return #[]
-  let fm := ctx.fileMap
-  let mut tokens : Array SemanticToken := #[]
-  let mut seen : Std.HashSet (Nat × Nat × Nat) := {}
-  let addTok (pos endPos : String.Pos.Raw) (tokType : String) (leanName? : Option String)
-      (tokens : Array SemanticToken) (seen : Std.HashSet (Nat × Nat × Nat)) :
-      Array SemanticToken × Std.HashSet (Nat × Nat × Nat) :=
-    let start := fm.toPosition pos
-    let stop := fm.toPosition endPos
-    if start.line != stop.line || stop.column ≤ start.column then (tokens, seen)
-    else
-      let key := (start.line - 1, start.column, stop.column - start.column)
-      if seen.contains key then (tokens, seen)
-      else
-        let tok : SemanticToken := {
-          line := key.1
-          startChar := key.2.1
-          length := key.2.2
-          tokenType := tokType
-          leanName?
-        }
-        (tokens.push tok, seen.insert key)
-  let infos := tree.deepestNodes fun _ info _ =>
-    match info with
-    | .ofTermInfo ti =>
-      if ti.stx.isIdent then some (Sum.inl ti) else none
-    | .ofTacticInfo ti =>
-      if (ti.stx.getPos? (canonicalOnly := true)).isSome then some (Sum.inr ti) else none
-    | _ => none
-  for item in infos do
-    match item with
-    | .inl ti =>
-      let pos? := ti.stx.getPos? (canonicalOnly := true)
-      let endPos? := ti.stx.getTailPos? (canonicalOnly := true)
-      if let (some pos, some endPos) := (pos?, endPos?) then
-        match ti.expr.consumeMData with
-        | .const c _ =>
-          let tokType ←
-            try ctx.runMetaM ti.lctx (classifyConstM c) catch _ => pure "definition"
-          let (t', s') := addTok pos endPos tokType (some (toString c)) tokens seen
-          tokens := t'
-          seen := s'
-        | .fvar fv =>
-          let isPropVar ←
-            match ti.lctx.find? fv with
-            | some ldecl =>
-              try ctx.runMetaM ti.lctx (Meta.isProp ldecl.type) catch _ => pure false
-            | none => pure false
-          let tokType := if isPropVar then "hypothesis" else "variable"
-          let name? := (ti.lctx.find? fv).map (fun d => toString d.userName.eraseMacroScopes)
-          let (t', s') := addTok pos endPos tokType name? tokens seen
-          tokens := t'
-          seen := s'
-        | _ => pure ()
-    | .inr ti =>
-      if let some head := ti.stx.getHead? then
-        let pos? := head.getPos? (canonicalOnly := true)
-        let endPos? := head.getTailPos? (canonicalOnly := true)
-        if let (some pos, some endPos) := (pos?, endPos?) then
-          let raw := (head.reprint.getD "").trimAscii.toString
-          if raw == "sorry" || raw == "admit" then
-            let (t', s') := addTok pos endPos "sorry" (some raw) tokens seen
-            tokens := t'
-            seen := s'
-  return tokens
-
-/-- True when `raw` is a bare word, dotted Lean name, or hyphenated prose fragment with no math
-operators, symbols, or application delimiters. -/
-private def isPlainProseOrIdent (raw : String) : Bool :=
-  let hasMathChar := raw.any fun c =>
-    c == '=' || c == '≠' || c == '<' || c == '>' || c == '≤' || c == '≥' ||
-    c == '∈' || c == '∉' || c == '⊆' || c == '⊂' || c == '⊇' || c == '∩' || c == '∪' ||
-    c == '∅' || c == '→' || c == '↔' || c == '⇒' || c == '⇔' || c == '∀' || c == '∃' ||
-    c == '∧' || c == '∨' || c == '¬' || c == '×' || c == '∘' || c == '⊞' ||
-    c == '+' || c == '*' || c == '/' || c == '^' || c == '(' || c == ')' ||
-    c == '{' || c == '}' || c == '[' || c == ']' || c == '\\' || c == '∖'
-  !hasMathChar
-
-/-- True when `raw` is a single-letter math variable optionally followed by subscript digits,
-underscores, or primes (e.g. `x`, `x₁`, `x'`, `a_0`). -/
-private def isShortMathVar (raw : String) : Bool :=
-  if raw.contains '.' || raw.contains '-' then false
-  else if raw.length == 1 then true
-  else
-    match raw.toList with
-    | c :: r => c.isAlpha && r.all (fun ch => ch.isDigit || ch == '_' || ch == '\'')
-    | [] => false
-
-/-- Extract maximal non-overlapping elaborated term/prop math spans from an `InfoTree`, rendering
-each expression to LaTeX directly from Lean's elaborated `Expr` and the active notation registry.
-Line numbers in the returned `MathSpan`s are 0-based (matching LSP positions). -/
-def extractMathSpans (tree : InfoTree) (symbolTable : SymbolTable := {}) :
-    IO (Array MathSpan × SymbolTable) := do
-  let some topCtx := commandContext? tree | return (#[], symbolTable)
-  let mut table := { symbolTable with types := {} }
-  -- Long proofs repeat the same formulas, and rendering one is the slow part.
-  let mut rendered : Std.HashMap Expr (String × Array SymbolRef) := {}
-  let fm := topCtx.fileMap
-  let rawNodes := tree.collectNodesBottomUp fun ctx info _ acc =>
-    match info with
-    | .ofTermInfo ti =>
-      let pos? := ti.stx.getPos? (canonicalOnly := true)
-      let endPos? := ti.stx.getTailPos? (canonicalOnly := true)
-      match pos?, endPos? with
-      | some pos, some endPos =>
-        let start := fm.toPosition pos
-        let stop := fm.toPosition endPos
-        let rawSrc := (String.Pos.Raw.extract fm.source pos endPos).trimAscii.toString
-        let entry := (ctx, ti, start.line - 1, start.column, stop.line - 1, stop.column, rawSrc)
-        if ti.isBinder then
-          let okVar :=
-            ti.stx.isIdent && start.line == stop.line && stop.column > start.column &&
-            !rawSrc.isEmpty && isShortMathVar rawSrc
-          if okVar then entry :: acc else acc
-        else if start.line == stop.line && stop.column > start.column && !rawSrc.isEmpty then
-          let stxKind := ti.stx.getKind.toString
-          if stxKind == "Lean.Parser.Command.declId" || stxKind.startsWith "Distill." then
-            acc
-          else if ti.stx.isIdent then
-            match ti.expr.consumeMData with
-            | .const c _ =>
-              if c == ``EmptyCollection.emptyCollection then entry :: acc else acc
-            | .fvar _ =>
-              if isShortMathVar rawSrc then entry :: acc else acc
-            | _ => acc
-          else if !isPlainProseOrIdent rawSrc then
-            entry :: acc
-          else acc
-        else acc
-      | _, _ => acc
-    | _ => acc
-  -- Sort by (startLine asc, startCol asc, spanLen desc) and keep maximal non-overlapping spans
-  -- per line so sub-expressions are absorbed by their enclosing formula.
-  let sorted := rawNodes.mergeSort fun a b =>
-    let (_, _, al, ac, _, ae, _) := a
-    let (_, _, bl, bc, _, be, _) := b
-    if al != bl then al < bl
-    else if ac != bc then ac < bc
-    else (ae - ac) > (be - bc)
-  let mut kept : Array (ContextInfo × TermInfo × Nat × Nat × Nat × Nat × String) := #[]
-  for item in sorted do
-    let (_, _, ln, sc, _, ec, _) := item
-    -- Kept spans on a line end further and further right, so only the last one can cover this.
-    let covered := kept.back?.any fun (_, _, kln, ksc, _, kec, _) =>
-      kln == ln && ksc <= sc && ec <= kec
-    if !covered then
-      kept := kept.push item
-  let mut spans : Array MathSpan := #[]
-  for (ctx, ti, sl, sc, el, ec, raw) in kept do
-    let e := ti.expr.consumeMData
-    if !e.hasSorry && !e.getUsedConstants.contains ``sorryAx then
-      let (latex, symbols) ← match rendered[e]? with
-        | some r => pure r
-        | none => do
-          let latex ← try ctx.runMetaM ti.lctx (exprToLatex e) catch _ => pure raw
-          let (symbols, table') ←
-            try ctx.runMetaM ti.lctx (collectSymbols e table) catch _ => pure (#[], table)
-          table := table'
-          rendered := rendered.insert e (latex, symbols)
-          pure (latex, symbols)
-      if (latex.splitOn "sorry").length <= 1 then
-        spans := spans.push {
-          startLine := sl
-          startCol := sc
-          endLine := el
-          endCol := ec
-          raw
-          latex
-          symbols
-        }
-  return (spans, table)
-
-/-! ## Structured Document Inspection (`Distill.inspect`) -/
-
-/-- Empty parameter payload for `Distill.inspect`. -/
-structure InspectParams where
-  deriving FromJson, ToJson
+/-! ## A whole document at once (`Distill.inspect`) -/
 
 /-- Inspect an array of `(InfoTree, hasErrors)` command snapshots into a complete
 `DocumentInspection` (declarations, semantic tokens, line translations, active notations, and
 math spans). -/
 def inspectTreesWithStatus (entries : Array (InfoTree × Bool)) : IO DocumentInspection := do
-  let mut tokens : Array SemanticToken := #[]
-  let mut mathSpans : Array MathSpan := #[]
-  let mut symbolTable : SymbolTable := {}
-  let mut extractedWithErr : Array (ExtractedDecl × Bool) := #[]
-  let mut fileNotations : Array (Name × NotationEntry) := #[]
-  let mut lastEnv? : Option Environment := none
   let cache ← RenderCache.new
-  for (tree, hasErr) in entries do
-    let tree ← cache.attach tree
-    let t ← try extractSemanticTokens tree catch _ => pure #[]
-    tokens := tokens ++ t
-    let (ms, table) ← try extractMathSpans tree symbolTable catch _ => pure (#[], symbolTable)
-    symbolTable := table
-    mathSpans := mathSpans ++ ms
-    if let some ctx := commandContext? tree then
-      lastEnv? := some ctx.env
-    let fnots := extractFileNotations tree
-    fileNotations := fileNotations ++ fnots
-    let eds ← extractTree tree
-    for ed in eds do
-      extractedWithErr := extractedWithErr.push (ed, hasErr)
-  if let some env := lastEnv? then
-    for (dn, _) in env.constants.map₂.toList do
-      if let some hit := detectInstanceNotation? env dn then
-        if !fileNotations.any (fun (t, e) => t == hit.1 && e.symbol == hit.2.symbol) then
-          fileNotations := fileNotations.push hit
-  let mut decls : Array InteractiveDecl := #[]
-  let mut lines : Array LineTranslation := #[]
-  for (ed, hasErr) in extractedWithErr do
-    let extras := fileNotations.filterMap fun (target, entry) =>
-      let declStr := ed.declName.toString
-      let tgtStr := target.toString
-      if target == ed.declName || declStr.endsWith s!".{target}" ||
-         tgtStr.endsWith s!".{ed.declName}" then
-        some entry
-      else none
-    let (d, l) ← informalizeDecl ed (hasErrors := hasErr) (extraNotations := extras)
-    decls := decls.push d
-    lines := lines ++ l
-  let allNotations :=
-    match lastEnv? with
-    | some env => collectAllNotations env (fileNotations.map (·.2))
-    | none => builtinLogicNotations
-  return {
-    schemaVersion := 2
-    declarations := (decls.toList.mergeSort (·.span.startLine ≤ ·.span.startLine)).toArray
-    semanticTokens := tokens
-    lines := (lines.toList.mergeSort (·.line ≤ ·.line)).toArray
-    notations := allNotations
-    mathSpans
-    symbolAtoms := symbolTable.atoms
-  }
+  let fileNotations := entries.flatMap (extractFileNotations ·.1)
+  let commands ← entries.mapM fun (tree, hasErrors) =>
+    return ((← translateCommand cache tree hasErrors (notationsFor fileNotations)).translation, 0)
+  let env? := (entries.reverse.findSome? (commandContext? ·.1)).map (·.env)
+  return assembleInspection commands env? fileNotations
 
 /-- Compute the 0-based line range `[startLine, endLine]` covered by all canonical syntax nodes
 (including enclosing command nodes, not just leaves) in a command `InfoTree`. -/
@@ -326,13 +79,42 @@ def inspectTreesWithMessages (trees : Array InfoTree) (msgs : MessageLog) : IO D
 def inspectTrees (trees : Array InfoTree) : IO DocumentInspection :=
   inspectTreesWithStatus (trees.map (·, false))
 
+structure InspectParams where
+  /-- An earlier version that this client was sent. Only what changed since then is translated. It
+  must have arrived before the next edit: Lean stops checking a version when it gets a new one, and
+  then its translation can be of half a proof. -/
+  base? : Option (WithRpcRef TranslatedDocument) := none
+  /-- Send a reference to this version, to be the next `base?`. The client has to release it. -/
+  keep? : Option Bool := none
+  deriving RpcEncodable
+
+/-- A `DocumentInspection`, with the reference that `InspectParams.keep?` asks for. -/
+structure InspectResult where
+  inspection : DocumentInspection
+  document? : Option (WithRpcRef TranslatedDocument) := none
+
+/-- The reference is one more field of the inspection. -/
+instance : RpcEncodable InspectResult where
+  rpcEncode r := do
+    let inspection := toJson r.inspection
+    let some document := r.document? | return inspection
+    return inspection.setObjVal! "document" (← rpcEncode document)
+  rpcDecode j := do
+    let document? ← match j.getObjVal? "document" with
+      | .ok ref => some <$> rpcDecode ref
+      | .error _ => pure none
+    return { inspection := ← fromJson? j, document? }
+
 /-- Primary RPC endpoint returning the full structured `DocumentInspection` for the current
-document, propagating per-snapshot error flags into each declaration's `VerificationSummary`. -/
+document, with the errors of each command in its declarations' `VerificationSummary`. -/
 @[server_rpc_method]
-def inspect (_ : InspectParams) : RequestM (RequestTask DocumentInspection) := do
+def inspect (params : InspectParams) : RequestM (RequestTask InspectResult) := do
   let doc ← RequestM.readDoc
-  RequestM.mapTaskCostly doc.cmdSnaps.waitAll fun (snaps, _) =>
-    inspectTreesWithStatus (snaps.toArray.map fun s => (s.infoTree, s.msgLog.hasErrors))
+  let base := (params.base?.map (·.val)).getD {}
+  RequestM.mapTaskCostly doc.cmdSnaps.waitAll fun (snaps, _) => do
+    let document ← base.update (snaps.toArray.map fun s => .of doc.meta.text s.stx s.cmdState)
+    let document? ← if params.keep?.getD false then some <$> WithRpcRef.mk document else pure none
+    return { inspection := document.inspection, document? }
 
 /-- Empty parameter payload for `Distill.translate`. -/
 structure TranslateParams where
@@ -418,8 +200,14 @@ def goalAtTrees (trees : Array InfoTree) (line character : Nat) : IO GoalAtResul
 @[server_rpc_method]
 def goalAt (params : GoalAtParams) : RequestM (RequestTask GoalAtResult) := do
   let doc ← RequestM.readDoc
-  RequestM.mapTaskCostly doc.cmdSnaps.waitAll fun (snaps, _) =>
-    goalAtTrees (snaps.toArray.map (·.infoTree)) params.line params.character
+  let fm := doc.meta.text
+  let lineStart := fm.lspPosToUtf8Pos { line := params.line, character := 0 }
+  let lineEnd := fm.lspPosToUtf8Pos { line := params.line + 1, character := 0 }
+  RequestM.mapTaskCostly (doc.cmdSnaps.waitUntil (·.endPos ≥ lineEnd)) fun (snaps, _) =>
+    -- Usually one command. Two can share a line.
+    let onLine := snaps.filter fun s =>
+      s.endPos ≥ lineStart && (s.stx.getPos?.getD 0) ≤ lineEnd
+    goalAtTrees (onLine.toArray.map (·.infoTree)) params.line params.character
 
 /-! ## On-Demand Atom Hover Resolution (`Distill.resolveAtom`) -/
 
@@ -435,7 +223,9 @@ def resolveAtomInTrees (trees : Array InfoTree) (params : ResolveAtomParams) : I
   let some ctx := trees.reverse.findSome? commandContext? |
     return { kind := params.kind, title := params.title, leanName? := some params.leanName }
   try
-    ctx.runMetaM {} (constHoverInfo params.kind params.title params.leanName.toName)
+    let name := params.leanName.toName
+    let info ← ctx.runMetaM {} (constHoverInfo params.kind params.title name)
+    return { info with sourceLine? := sourceLineOf? ctx.env name }
   catch _ =>
     return { kind := params.kind, title := params.title, leanName? := some params.leanName }
 
@@ -443,8 +233,14 @@ def resolveAtomInTrees (trees : Array InfoTree) (params : ResolveAtomParams) : I
 @[server_rpc_method]
 def resolveAtom (params : ResolveAtomParams) : RequestM (RequestTask AtomInfo) := do
   let doc ← RequestM.readDoc
-  RequestM.mapTaskCostly doc.cmdSnaps.waitAll fun (snaps, _) =>
-    resolveAtomInTrees (snaps.toArray.map (·.infoTree)) params
+  let name := params.leanName.toName
+  let (checked, _) ← doc.cmdSnaps.getFinishedPrefix
+  -- The name was shown, so it is usually known already. If not, Lean may be about to get to it.
+  let known : ServerTask (List Snapshots.Snapshot) :=
+    if checked.getLast?.any (·.env.contains name) then .pure checked
+    else doc.cmdSnaps.waitAll.mapCheap (·.1)
+  RequestM.mapTaskCostly known fun snaps =>
+    resolveAtomInTrees (snaps.getLast?.toArray.map (·.infoTree)) params
 
 /-! ## On-Demand Step Expansion (`Distill.expandStep`) -/
 
@@ -453,6 +249,12 @@ structure ExpandStepParams where
   decl : String
   stepId : String
   deriving FromJson, ToJson, Repr
+
+/-- The commands that declare `decl`, so that nothing else has to be translated. -/
+private def treesDeclaring (trees : Array InfoTree) (decl : String) : Array InfoTree :=
+  if decl == "_example" then trees else
+  trees.filter fun tree => (commandContext? tree).any fun ctx =>
+    (findCommandDeclNames tree ctx.env).any (toString · == decl)
 
 private partial def findStepById (steps : Array InteractiveStep) (stepId : String) :
     Option InteractiveStep := Id.run do
@@ -464,7 +266,7 @@ private partial def findStepById (steps : Array InteractiveStep) (stepId : Strin
 /-- Look up `params.stepId` inside `params.decl` and return its child `InteractiveStep`s. -/
 def expandStepInTrees (trees : Array InfoTree) (params : ExpandStepParams) :
     IO (Array InteractiveStep) := do
-  let insp ← inspectTrees trees
+  let insp ← inspectTrees (treesDeclaring trees params.decl)
   for d in insp.declarations do
     if d.declName == params.decl then
       if let some step := findStepById d.steps params.stepId then
@@ -499,7 +301,7 @@ structure ConvertStepResult where
 /-- Compute the replacement span and target-language source text for a single step in `trees`. -/
 def convertStepInTrees (trees : Array InfoTree) (params : ConvertStepParams) :
     IO ConvertStepResult := do
-  let insp ← inspectTrees trees
+  let insp ← inspectTrees (treesDeclaring trees params.decl)
   for d in insp.declarations do
     if d.declName == params.decl then
       if let some step := findStepById d.steps params.stepId then

@@ -61,11 +61,11 @@ example : 2 + 2 = 4 := by rfl"
 /-- What the statements above say. -/
 private def expected : List (String × String) := [
   ("sum", "⟦1 + 1 = 2⟧."),
-  ("witness", "⟦∃ n, n = 0⟧."),
+  ("witness", "there exists ⟦n⟧ such that ⟦n = 0⟧."),
   ("integers", "⟦(1 + 1 : Int) = 2⟧."),
-  ("integer", "⟦∃ (n : Int), n = 0⟧."),
-  ("increasing", "⟦∃ (f : Nat → Nat), ∀ (n : Nat), f n > n⟧."),
-  ("both", "⟦1 = 1 ∧ 2 = 2⟧."),
+  ("integer", "there exists an integer ⟦n⟧ such that ⟦n = 0⟧."),
+  ("increasing", "there exists a function ⟦f⟧ from ⟦Nat⟧ to ⟦Nat⟧ such that for every natural number ⟦n⟧, ⟦f n > n⟧."),
+  ("both", "⟦1 = 1⟧ and ⟦2 = 2⟧."),
   ("negated", "⟦¬1 = 2⟧."),
   ("empty_sets", "Let ⟦α⟧ be a type. Then ⟦(∅ : Set α) ⊆ ∅⟧."),
   ("empty_lists", "Let ⟦α⟧ be a type. Then ⟦([] : List α) = []⟧."),

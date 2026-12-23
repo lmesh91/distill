@@ -9,9 +9,11 @@ globs = ["Distill"]
 # Run Distill's own code compiled in the language server. Interpreted, it is about 2x slower.
 precompileModules = true
 
+# `lake exe distill FILE.lean`: the English of a file. See `docs/command-line.md`
 [[lean_exe]]
 name = "distill"
 root = "Main"
+supportInterpreter = true
 
 [[lean_exe]]
 name = "distill-verifier"

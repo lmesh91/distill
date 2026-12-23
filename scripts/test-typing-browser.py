@@ -372,7 +372,7 @@ proof
 def run_indentation(page):
     """Indent steps by hand in the Document view, as the proof of the step above them."""
     view = "document"
-    page.evaluate("(code) => window.__distill.setSource(code)", INDENT_START)
+    page.evaluate("(code) => window.__distill.loadSource(code)", INDENT_START)
     page.get_by_role("button", name="Document", exact=True).click()
     wait_answer(page)
     put_cursor(page, view, len(editor_state(page, view)["lines"]) - 1)

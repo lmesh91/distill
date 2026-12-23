@@ -36,8 +36,8 @@ set_option Elab.async false in
   explains "theorem t (x y : Nat) (h : x < y) : x ≤ y := by\n  have k : x ≤ y := by omega\n  exact k"
     ["Because x < y, we have that x ≤ y by arithmetic.", "Therefore, x ≤ y."]
   explains "theorem t (x y : Nat) (h : x < y) (p : Prop) (hp : p) : x ≤ y ∧ p := ⟨by omega, hp⟩"
-    ["We show that x ≤ y ∧ p.", "  Because x < y, we have that x ≤ y by arithmetic.",
-      "  Since p and x ≤ y, x ≤ y ∧ p."]
+    ["We show that x ≤ y and p.", "  Because x < y, we have that x ≤ y by arithmetic.",
+      "  Therefore, x ≤ y and p."]
   -- It changes a fact or the goal.
   explains "theorem t (x y : Nat) (h : x < y) (k : ¬ x < y ∨ x = 3) : x = 3 := by
   simp [h] at k
@@ -53,19 +53,19 @@ set_option Elab.async false in
   explains "theorem t {α : Type} (A B : Set α) (x : α) (h : x ∈ A) (k : x ∈ B) : x ∈ A ∩ B := by
   show x ∈ A ∧ x ∈ B
   exact ⟨h, k⟩"
-    ["By the definition of intersection, it suffices to show that x ∈ A ∧ x ∈ B.",
-      "Since x ∈ A and x ∈ B, x ∈ A ∧ x ∈ B."] (readsBack := false)
+    ["By the definition of intersection, it suffices to show that x ∈ A and x ∈ B.",
+      "Therefore, x ∈ A and x ∈ B."] (readsBack := false)
   explains "theorem t (f : Nat → Nat) (h : ∀ n, f n = n) : (fun n => f n) 2 = f 2 := rfl"
     ["Therefore, f 2 = f 2."]
   explains "theorem t : 7 < 12 := by decide" ["By computation, 7 < 12."]
   -- A tactic without a name says what its proof uses, if that can be said.
   explains "theorem t (a b : Nat) (h : a = b) (p : Prop) (hp : p) : b = a ∧ p := ⟨by rw [h], hp⟩"
-    ["We show that b = a ∧ p.", "  Because a = b, we have that b = a.",
-      "  Since p and b = a, b = a ∧ p."] (readsBack := false)
+    ["We show that b = a and p.", "  Because a = b, we have that b = a.",
+      "  Therefore, b = a and p."] (readsBack := false)
   -- Else it is shown as it is, and does not hide the rest.
   explains "theorem t (a b : Nat) (h : a = b) (p : Prop) (hp : p) : b = a ∧ p := ⟨by cases h; rfl, hp⟩"
-    ["We show that b = a ∧ p.",
+    ["We show that b = a and p.",
       "  This step is proved in Lean (by term); no English explanation is available. Goal before: b = a (closed).",
-      "  Since p and b = a, b = a ∧ p."] (readsBack := false)
+      "  Therefore, b = a and p."] (readsBack := false)
 
 end Distill.Tests.Methods

@@ -76,9 +76,6 @@ private def pluralize (phrase : String) : String :=
   else
     s!"{phrase}s"
 
-private def withArticle (noun : String) : String :=
-  s!"{if ["a", "e", "i", "o", "u"].any (noun.toLower.startsWith ·) then "an" else "a"} {noun}"
-
 /-- Render a theorem's statement into UI `RichText` and canonical `Distill.English` header lines. -/
 def renderStatement (declName : Name) (declType : Expr) (role : String := "theorem")
     (currNs : Name := .anonymous) : MetaM (RichText × String) := do
@@ -86,11 +83,6 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
   forallBoundedTelescope declType (some (← countExplicitBindersM declType)) fun fvars body => do
   let inaccessible := (← fvars.filterM fun x => return hasMadeUpName (← x.fvarId!.getDecl)).map (·.fvarId!)
   withLCtx (← withReadableNames (← getLCtx)) (← getLocalInstances) do
-    let builtinTypePhrase? (ty : Expr) : Option (Name × String) :=
-      if ty.isConstOf ``Nat then some (``Nat, "natural number")
-      else if ty.isConstOf ``Int then some (``Int, "integer")
-      else if ty.isProp then some (`Prop, "proposition")
-      else none
     -- `Let A be a set.` says `A : Set α`, so say it only of a type that means the same.
     let types ← fvars.mapM (·.fvarId!.getDecl)
     let typeVars := types.filter fun d => d.type.isSort && !d.type.isProp
@@ -109,71 +101,67 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
       | some arg => match typeVars.find? (arg == .fvar ·.fvarId) with
         | none => false
         | some v => v.userName.eraseMacroScopes == `α || typeVars.size == 1 && !isShown arg
-    let mut namedGroups : Array (Name × String × Array String) := #[]
+    -- "Let G be a group" is about a type and its instance.
+    let structures ← types.filterMapM fun d => do
+      let some said ← conceptOf? d.type [.ofType] | return none
+      let #[.fvar g] := said.subjects | return none
+      return some (g, d.fvarId, said)
+    -- Objects of the same kind are introduced together: what to call the kind, and the names.
+    let mut kinds : Array (Phrase × Phrase × String × Array String) := #[]
     let mut otherGroups : Array (String × Array String) := #[]
     let mut hyps : Array Formula := #[]
     let mut unnamed : Array String := #[]
-    let mut typeGroups : Array (Expr × String) := #[]
-    -- Each with the type that it is about.
-    let mut structures : Array (Phrase × String) := #[]
+    -- Everything else is about the types, and the structures on them come next.
+    let mut sorts : Array Phrase := #[]
+    let mut instances : Array Phrase := #[]
     for fv in fvars do
       let ld ← fv.fvarId!.getDecl
       let nm := toString ld.userName.eraseMacroScopes
       let ty ← instantiateMVars ld.type
-      if ty.isSort && !ty.isProp then
-        -- Lean works out a type from the objects of that type. If there are none, say it.
-        let isSeen ← objects.anyM fun d =>
-          return d.type.containsFVar fv.fvarId! && (← isClass? d.type).isNone
-        if isSeen then continue
-        typeGroups := typeGroups.push (ty, nm)
+      if structures.any (·.2.1 == ld.fvarId) then continue
+      -- Lean works out a type from the objects of that type. If there are none, say it.
+      if ty.isSort && !ty.isProp && !structures.any (·.1 == ld.fvarId) then
+        if ← objects.anyM fun d =>
+          return d.type.containsFVar fv.fvarId! && (← isClass? d.type).isNone then continue
+      let isUnnamed := ld.binderInfo.isInstImplicit && inaccessible.contains ld.fvarId
+      if let (true, some entry, some carrier) := (isUnnamed, namedConst? ty, ty.getAppArgs[0]?) then
+        -- `[Lattice α]` says something about α, and has a name only for Lean.
+        let noun := withArticle (← definitionPhrase entry.declName entry.phrase)
+        let text := say "Let {x} be {noun}." [("x", mathPhrase (← ppExprClean carrier)), ("noun", noun)]
+        let shown ← ppExprClean ty
+        let type := if saysSameType ty then " be " ++ noun else " : " ++ mathPhrase shown
+        let source := say "Let {x}{type}." [("x", mathPhrase nm), ("type", type)]
+        instances := instances.push { text with source := source.source }
+        continue
+      let noun? ← match structures.find? (·.1 == ld.fvarId) with
+        | some (_, _, said) => pure (some (said.one, said.many))
+        | none =>
+          if let some said ← typeNoun? ty then pure (some (said.one, said.many))
+          else if !saysSameType ty then pure none
+          else (namedConst? ty).mapM fun e => do
+            return (← definitionPhrase e.declName e.phrase, ← definitionPhrase e.declName (pluralize e.phrase))
+      if let some (one, many) := noun? then
+        let type ← ppExprClean ty
+        kinds := match kinds.findIdx? (·.1.source == one.source) with
+          | some i => kinds.modify i fun (a, b, t, vs) => (a, b, t, vs.push nm)
+          | none => kinds.push (one, many, type, #[nm])
+      else if ty.isSort && !ty.isProp then
+        sorts := sorts.push <| say "Let {x} : {type}." [("x", mathPhrase nm), ("type", mathPhrase (← ppExprClean ty))]
       else if (← isProp ty) && !body.containsFVar fv.fvarId! then
         hyps := hyps.push (← Formula.of ty)
       else
-        let regPhrase? :=
-          if !saysSameType ty then none
-          else (namedConst? ty).map fun e => (e.declName, e.phrase)
-        let isUnnamed := ld.binderInfo.isInstImplicit && inaccessible.contains ld.fvarId
-        if let (true, some entry, some carrier) := (isUnnamed, namedConst? ty, ty.getAppArgs[0]?) then
-          -- `[Lattice α]` says something about α, and has a name only for Lean.
-          let carrier ← ppExprClean carrier
-          let noun ← definitionPhrase entry.declName (withArticle entry.phrase)
-          let text := say "Let {x} be {noun}." [("x", mathPhrase carrier), ("noun", noun)]
-          let shown ← ppExprClean ty
-          let type := if regPhrase?.isSome then " be " ++ noun else " : " ++ mathPhrase shown
-          let source := say "Let {x}{type}." [("x", mathPhrase nm), ("type", type)]
-          structures := structures.push ({ text with source := source.source }, carrier)
-          continue
-        match regPhrase? <|> builtinTypePhrase? ty with
-        | some (dn, ph) =>
-          namedGroups := match namedGroups.findIdx? (·.1 == dn) with
-            | some i => let (d0, p0, vs) := namedGroups[i]!; namedGroups.set! i (d0, p0, vs.push nm)
-            | none => namedGroups.push (dn, ph, #[nm])
-        | none =>
-          let tyStr ← ppExprClean ty
-          if isUnnamed then unnamed := unnamed.push tyStr
-          otherGroups :=
-            if ← try isProp ty catch _ => pure false then otherGroups.push (tyStr, #[nm])
-            else match otherGroups.findIdx? (·.1 == tyStr) with
-              | some i => let (t0, vs) := otherGroups[i]!; otherGroups.set! i (t0, vs.push nm)
-              | none => otherGroups.push (tyStr, #[nm])
-    let mut sentences : Array Phrase := #[]
-    -- Everything else is about these. What a reader sees need not be Lean, unlike the source.
-    for (sort, x) in typeGroups do
-      let sentence := say "Let {x} : {type}." [("x", mathPhrase x), ("type", mathPhrase (← ppExprClean sort))]
-      let isSaid := structures.any (·.2 == x)
-      let words := say "Let {x} be a type." [("x", mathPhrase x)]
-      let text := if isSaid then #[] else if sort.isType then words.text else sentence.text
-      sentences := sentences.push { sentence with text }
-    sentences := sentences ++ structures.map (·.1)
-    for (dn, ph, vs) in namedGroups do
-      let noun ←
-        if vs.size == 1 then
-          pure (withArticle ph)
-        else pure (pluralize ph)
-      let type := (match dn with | .str _ s => s | _ => dn.toString).capitalize
+        let tyStr ← ppExprClean ty
+        if isUnnamed then unnamed := unnamed.push tyStr
+        otherGroups :=
+          if ← try isProp ty catch _ => pure false then otherGroups.push (tyStr, #[nm])
+          else match otherGroups.findIdx? (·.1 == tyStr) with
+            | some i => let (t0, vs) := otherGroups[i]!; otherGroups.set! i (t0, vs.push nm)
+            | none => otherGroups.push (tyStr, #[nm])
+    let mut sentences := sorts ++ instances
+    for (one, many, type, vs) in kinds do
       sentences := sentences.push <| say "Let {xs} be {noun}."
         [("xs", listPhrases (vs.toList.map (variablePhrase · type))),
-         ("noun", ← definitionPhrase dn noun)]
+         ("noun", if vs.size == 1 then withArticle one else many)]
     for (type, vs) in otherGroups do
       let sentence := say "Let {xs} : {type}."
         [("xs", listPhrases (vs.toList.map (variablePhrase · type))), ("type", mathPhrase type)]
@@ -181,10 +169,21 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
         else (say "Suppose that {type}." [("type", mathPhrase type)]).text
       sentences := sentences.push { sentence with text }
     if !hyps.isEmpty then
-      let facts ← hyps.toList.mapM (·.asFact)
-      sentences := sentences.push <| say "Suppose that {facts}." [("facts", listPhrases facts)]
+      -- A fact that needs words gets a sentence of its own, so that it is clear where it ends.
+      let suppose (facts : List Phrase) : Phrase := say "Suppose that {facts}." [("facts", listPhrases facts)]
+      let mut listed := []
+      for h in hyps do
+        let said ← h.asClaim
+        if said.hasWords then
+          unless listed.isEmpty do sentences := sentences.push (suppose listed)
+          listed := []
+          sentences := sentences.push (suppose [said])
+        else listed := listed ++ [← h.asFact]
+      unless listed.isEmpty do sentences := sentences.push (suppose listed)
     -- "Then" follows on from something. A claim by itself is stated by itself.
-    let claim := say "{claim}." [("claim", mathPhrase (← ppClaim body))]
+    let said ← sayProp body
+    let said ← if said.hasWords then pure said else pure (mathPhrase (← ppClaim body))
+    let claim := say "{claim}." [("claim", said)]
     sentences := sentences.push (if sentences.isEmpty then claim else "Then " ++ claim)
     let ui := (joinSentences (sentences.toList.filter (!·.text.isEmpty))).text
     -- "union comm" would lose which one it is, `Set.union_comm` or `Finset.union_comm`.
@@ -197,11 +196,16 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
     return (ui, hdr ++ String.join (sentences.toList.map ("\n  " ++ ·.source)))
 
 /-- Render the canonical Lean 4 declaration header (`@[distill_name ...]\ntheorem ... := by`)
-corresponding to a proof declaration. -/
+corresponding to a proof declaration. The first `arity` of its variables and assumptions come before
+the colon, because its proof begins with them. -/
 def renderLeanHeader (declName : Name) (declType : Expr) (title? : Option String := none)
-    (role : String := "theorem") (currNs : Name := .anonymous) : MetaM String := do
+    (role : String := "theorem") (currNs : Name := .anonymous) (arity? : Option Nat := none) :
+    MetaM String := do
   let localName := declName.replacePrefix currNs .anonymous
-  forallBoundedTelescope declType (some (← countExplicitBindersM declType)) fun fvars body => do
+  let arity ← match arity? with
+    | some arity => pure arity
+    | none => countExplicitBindersM declType
+  forallBoundedTelescope declType (some arity) fun fvars body => do
     let bStr ← formatFVarBinders fvars true (some body) true
     let bodyStr ← ppClaim body
     if role == "example" then return s!"example{bStr} : {bodyStr} := by"
@@ -469,7 +473,7 @@ private def sayUnexplained (tactic : String) (goal? : Option Formula) (branches 
     MetaM Phrase := do
   let lean := say "This step is proved in Lean (by {tactic}); no English explanation is available."
     [("tactic", { text := #[.code tactic], source := tactic })]
-  let goal : Phrase ← goal?.elim (pure {}) (·.phrase)
+  let goal : Phrase ← goal?.elim (pure {}) (·.asClaim)
   if goal.source.isEmpty then return lean
   let slots := [("lean", lean), ("goal", goal), ("left", ← listFormulas (branches.map (·.goal)))]
   return say (match branches.size with
@@ -565,7 +569,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       (originRelation := "1:1") (nodeIds := #[pstep.idx]) (tactic := raw)
     return { step with leanFrame? := pstep.primaryStep?.bind (·.leanFrame?) }
   | .branch goal? =>
-    let goal : Phrase ← ctx.runMetaM {} do goal?.elim (pure {}) (·.phrase)
+    let goal : Phrase ← ctx.runMetaM {} do goal?.elim (pure {}) (·.asClaim)
     if goal.source.isEmpty then
       return mkStep .branch "Subgoal:" (englishSource? := none)
         (originRelation := "1:N") (nodeIds := #[pstep.idx])
@@ -582,6 +586,12 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     let phrase ← ctx.runMetaM {} m.say
     match m with
     | .omit => return mkStep .gap phrase (some "sorry") (sourceMode := pstep.sourceMode) (children := #[])
+    | .suppose .. | .supposeFor .. | .wlog .. => return mkStep .intro phrase
+    | .induct .. => return mkStep .split phrase
+    | .inductionCase _ closes =>
+      return mkStep (if closes then .close else .branch) phrase
+    | .contradiction .. => return mkStep .close phrase
+    | .contrapose .. => return mkStep .unfold phrase
     | .introduce items =>
       let phrase := if items.isEmpty then { phrase with source } else phrase
       return mkStep .intro phrase (nodeIds := #[pstep.idx])
@@ -591,7 +601,8 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     | .case .. => return mkStep .branch phrase (originRelation := "1:N") (nodeIds := #[pstep.idx])
     | .reduce .. => return mkStep .unfold phrase (children := #[])
     | .calculate .. | .addUp .. | .shortened => return mkStep .close phrase
-    | .apply .. => return mkStep .«have» phrase
+    | .apply .. | .obtain .. => return mkStep .«have» phrase
+    | .witness _ _ works => return mkStep (if works then .close else .unfold) phrase
     | .done => return mkStep .close phrase (children := #[])
     | .claim claims _ _ _ closes =>
       if closes then

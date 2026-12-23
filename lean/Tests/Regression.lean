@@ -113,7 +113,7 @@ set_option Elab.async false in
     "theorem t_cases (P Q : Prop) (h : P ∨ Q) : Q ∨ P := by\n  cases h with\n  | inl hp => right; exact hp\n  | inr hq => left; exact hq\n" "t_cases.lean"
   if casesMsgs.hasErrors then throwError "[AdvR1] t_cases failed to elaborate"
   let casesSt := casesInsp.declarations[0]!.steps[0]!
-  if casesSt.kind != .split || casesSt.englishSource? != some "Since P ∨ Q, we consider two cases." then
+  if casesSt.kind != .split || casesSt.englishSource? != some "Since P or Q, we consider two cases." then
     throwError "[AdvR1] t_cases on Or did not render disjunction case split: {casesSt.kind} / {casesSt.englishSource?}"
 
   let (casesBoolInsp, casesBoolMsgs) ← elabAndInspect
@@ -128,8 +128,8 @@ set_option Elab.async false in
   if simpMsgs.hasErrors then throwError "[AdvR1] t_simp failed to elaborate"
   let simpSt := simpInsp.declarations[0]!.steps[0]!
   let simpEng := simpSt.englishSource?.getD ""
-  if simpSt.kind != .opaque || (simpEng.splitOn "by simp").length <= 1 || (simpEng.splitOn "of_eq_true").length > 1 then
-    throwError "[AdvR1] t_simp did not render honest opaque fallback: {simpEng}"
+  if simpEng != "By simplification, n + 0 + 0 = n." then
+    throwError "[AdvR1] t_simp must say that it was simplified: {simpEng}"
 
   -- 4m. `distill inductive` UI has no double pipe `| |`
   let (colInsp, colMsgs) ← elabAndInspect
@@ -542,7 +542,7 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   mustFail "r9_false_cited_fact"
     "open Distill Distill.English\ntheorem r9_false_cite {α : Type} (A B D : Set α) (h : A ⊆ B) : A ⊆ D := by\n  Let x ∈ A.\n  Since x ∈ D, we have x ∈ D."
 
-  -- 9.3 Boundary test: English contradiction syntax is outside the supported set -> parse error with suggestions
+  -- 9.3 A proof by contradiction that begins with what the theorem assumes is read and checked
   let autoIntroNegSrc := String.intercalate "\n" [
     "open Distill Distill.English",
     "example : ∀ {α : Type} (A B : Set α), A ⊆ B → ¬ (∃ x, x ∈ A ∧ x ∉ B) := by",
@@ -550,9 +550,9 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
     "  This is a contradiction."
   ]
   let (_, autoNegMsgs) ← elabAndInspect autoIntroNegSrc "r9_auto_neg.lean"
-  let autoNegErrs ← autoNegMsgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
-  if !autoNegErrs.any (fun e => hasSub e "parse error" && hasSub e "closest supported forms") then
-    throwError s!"FAIL: .3 expected parse error with suggestions for removed contradiction syntax, got: {autoNegErrs}"
+  let autoNegProblems ← autoNegMsgs.toList.filter (·.severity != .information) |>.mapM (·.toString)
+  if !autoNegProblems.isEmpty then
+    throwError s!"FAIL: .3 proof by contradiction: {autoNegProblems}"
 
   -- 9.4 Admitted intro & claim emit real Lean proof holes (`:= by sorry`), never bare comments
   if let some decl := recIntroInsp.declarations[0]? then
@@ -1591,8 +1591,10 @@ set_option Elab.async false in
     if d.role == "theorem" then
       let st := d.steps[0]!
       let es := st.englishSource?.getD ""
-      if st.kind != .opaque || hasSub es "eq_true" || hasSub es "byContradiction" || !hasSub es "no English explanation is available" then
-        throwError s!"'{d.declName}' did not render honest opaque fallback: '{es}'"
+      let expected := if d.declName == "i6_triv" then "Goal before: True (closed)." else if d.declName == "i6_omega" then "by arithmetic."
+        else "by simplification."
+      if hasSub es "eq_true" || hasSub es "byContradiction" || !es.endsWith expected then
+        throwError s!"'{d.declName}' must end with '{expected}': '{es}'"
 
   -- Prop-valued structure args referenced in conclusion must be introduced; no empty `we have that .` or `⋯ = ⋯`
   let i6f5Src := String.intercalate "\n" [
@@ -1702,7 +1704,7 @@ set_option Elab.async false in
   let i6FunextEng := i6FunextSt.englishSource?.getD ""
   -- "Let x." alone would hide that this is extensionality.
   if i6FunextSt.kind != .unfold ||
-      i6FunextEng != "By extensionality, it suffices to show that ∀ (x : Nat), f x = g x." then
+      i6FunextEng != "By extensionality, it suffices to show that for every x, f x = g x." then
     throwError s!"funext does not say what it does: '{i6FunextEng}'"
   let i6IffSteps := (i6f9Insp.declarations.find? (·.declName == "i6_iff_term") |>.get!).steps
   if i6IffSteps.map (·.kind) != #[.split, .branch, .branch] ||
@@ -1939,7 +1941,7 @@ set_option Elab.async false in
   if f1Eng != "By ni2_bad_ax, A ⊆ B." then
     throwError s!"an axiom should be cited by its name: '{f1Eng}'"
 
-  -- `exact ⟨0, rfl⟩` says what it shows about `0`; `exact rfl` falls back honestly to an opaque step
+  -- `exact ⟨0, rfl⟩` says what it shows about `0`; `exact rfl` just states it
   let f2Src := String.intercalate "\n" [
     "theorem ni2_exists : ∃ n : Nat, n = 0 := by exact ⟨0, rfl⟩",
     "theorem ni2_rfl (a : Nat) : a = a := by exact rfl"
@@ -1947,11 +1949,11 @@ set_option Elab.async false in
   let (f2Insp, f2Msgs, _) ← elabAndInspect f2Src "ni2_f2.lean"
   if f2Msgs.hasErrors then throwError "ni2_f2 failed to elaborate"
   let f2Ex := (f2Insp.declarations.find? (·.declName == "ni2_exists") |>.get!).fullEnglish?.getD ""
-  if !hasSub f2Ex "We have that 0 = 0.\n    Since 0 = 0, ∃ n, n = 0." then
+  if !hasSub f2Ex "We have that 0 = 0.\n    Since 0 = 0, there exists n such that n = 0." then
     throwError s!"exact ⟨0, rfl⟩ should name its example, got: {f2Ex}"
   let f2RflSt := (f2Insp.declarations.find? (·.declName == "ni2_rfl") |>.get!).steps[0]!
-  if f2RflSt.kind != .opaque then
-    throwError s!"exact rfl should be opaque, got kind={f2RflSt.kind}, ui='{spanTxt f2RflSt.text}'"
+  if f2RflSt.englishSource? != some "Therefore, a = a." then
+    throwError s!"exact rfl needs no reason, got kind={f2RflSt.kind}, ui='{spanTxt f2RflSt.text}'"
 
   -- `ext` with bulleted branches preserves inner branch steps across L1 -> E -> L2 -> E
   let f3Src := String.intercalate "\n" [
@@ -2091,7 +2093,7 @@ set_option Elab.async false in
   let (ni4f1Insp, ni4f1Msgs, _) ← elabAndInspect ni4f1Src "ni4_f1.lean"
   if ni4f1Msgs.hasErrors then throwError "ni4_funext_tac failed"
   let ni4f1Said := (ni4f1Insp.declarations[0]!).steps.toList.map (spanTxt ·.text)
-  if ni4f1Said.take 2 != ["By extensionality, it suffices to show that ∀ (n : Nat), f n = g n.", "Let x."] then
+  if ni4f1Said.take 2 != ["By extensionality, it suffices to show that for every x, f x = g x.", "Let x."] then
     throwError s!"funext tactic does not say what it does: {ni4f1Said}"
 
   -- Nested `have ... := by` tactic block round-trips Lean -> English -> Lean cleanly (0 errors, 0 warnings)
@@ -2209,7 +2211,7 @@ set_option Elab.async false in
   let (ni5f4Insp, ni5f4Msgs, _) ← elabAndInspect ni5f4Src "ni5_f4.lean"
   if ni5f4Msgs.hasErrors then throwError "ni5_f4 failed"
   let ni5f4Hdr := (ni5f4Insp.declarations.find? (·.declName == "ni5_scope") |>.get!).englishHeader?.getD ""
-  if hasSub ni5f4Hdr "Let x :" || !hasSub ni5f4Hdr "Then ∀ (x : α)" then
+  if hasSub ni5f4Hdr "Let x :" || !hasSub ni5f4Hdr "Then for every x, if x ∈ A, then if x ∈ B then False." then
     throwError s!"conclusion-bound ∀ x was hoisted before hypothesis: '{ni5f4Hdr}'"
 
   -- `verifiedGivenAdmitted` tracks Lean `have ... := by sorry` dependencies on downstream steps
@@ -2230,13 +2232,13 @@ set_option Elab.async false in
   IO.println "Regression checks passed."
 
 
-  -- `exact (by omega)` renders honestly as opaque (not citing `Decidable.byContradiction`)
+  -- `exact (by omega)` says which method it uses, and not `Decidable.byContradiction`
   let ni6f1Src := "theorem ni6_by_omega (n : Nat) : n + 1 > n := by\n  exact (by omega)"
   let (ni6f1Insp, ni6f1Msgs, _) ← elabAndInspect ni6f1Src "ni6_f1.lean"
   if ni6f1Msgs.hasErrors then throwError "ni6_by_omega failed"
   let ni6f1St := (ni6f1Insp.declarations[0]!).steps[0]!
-  if ni6f1St.kind != .opaque || hasSub (spanTxt ni6f1St.text) "byContradiction" then
-    throwError s!"exact (by omega) should be opaque, got kind={ni6f1St.kind}, ui='{spanTxt ni6f1St.text}'"
+  if ni6f1St.englishSource? != some "Therefore, n + 1 > n by arithmetic." then
+    throwError s!"exact (by omega) is arithmetic, got kind={ni6f1St.kind}, ui='{spanTxt ni6f1St.text}'"
 
   -- `have hC := by have hB := ...; exact ...; exact hC` keeps trailing `Therefore, x ∈ C.` after `Observe that`
   let ni6f2Src := String.intercalate "\n" [
@@ -2428,7 +2430,7 @@ set_option Elab.async false in
   if hasSub s1f3Eng "no English explanation is available" then
     throwError s!"opaque disclaimer spliced into have englishSource?: '{s1f3Eng}'"
 
-  -- Consistent opaque fallback for `rfl` in term-mode and `have`
+  -- `rfl` says the same in term-mode and `have`
   let s1f4Src := String.intercalate "\n" [
     "open Distill",
     "theorem s1_f4a (n : Nat) : n = n := rfl",
@@ -2438,8 +2440,9 @@ set_option Elab.async false in
   ]
   let (s1f4Insp, s1f4Msgs, _) ← elabAndInspect s1f4Src "s1_f4.lean"
   if s1f4Msgs.hasErrors then throwError "elaboration failed"
-  if (s1f4Insp.declarations[0]!).steps[0]!.kind != .opaque || (s1f4Insp.declarations[1]!).steps[0]!.kind != .opaque then
-    throwError "expected opaque for term-mode rfl and have := rfl"
+  let s1f4Said := s1f4Insp.declarations.map fun d => d.steps[0]!.englishSource?.getD ""
+  if s1f4Said != #["Therefore, n = n.", "We have that n = n."] then
+    throwError "term-mode rfl and have := rfl just state the fact: {s1f4Said}"
 
   -- `Suppose that P.` introduces only `P`, not subsequent implications
   let s1f5Src := String.intercalate "\n" [
@@ -2708,7 +2711,7 @@ set_option Elab.async false in
   let mut bcFullEng := ""
   for d in bcInsp.declarations do
     if d.declName == "i3_bc_indent" then bcFullEng := d.fullEnglish?.getD "" 
-  if !hasSub bcFullEng "  Case P holds.\n    Since P, P ∨ ¬P." || !hasSub bcFullEng "  Case ¬P holds.\n    Since ¬P, P ∨ ¬P." then
+  if !hasSub bcFullEng "  Case P holds.\n    Since P, P or ¬P." || !hasSub bcFullEng "  Case ¬P holds.\n    Since ¬P, P or ¬P." then
     throwError s!"branch steps not indented under Case headers:\n{bcFullEng}"
   let symDecl := i3Insp.declarations.find? (·.declName == "i3_symm") |>.get!
   let symEng := symDecl.steps[0]!.englishSource?.getD ""
@@ -3007,7 +3010,7 @@ set_option Elab.async false in
   let nestedCaseBranches := firstExtBranch.children.filter (·.kind == .branch)
   if nestedCaseBranches.size != 2 ||
      !(hasSub (nestedCaseBranches[0]!.englishSource?.getD "") "Case x ∈ A holds.") ||
-     !(hasSub (nestedCaseBranches[1]!.englishSource?.getD "") "Case ¬x ∈ A holds.") then
+     !(hasSub (nestedCaseBranches[1]!.englishSource?.getD "") "Case x ∉ A holds.") then
     throwError s!"nested by_cases branches failed MVarId pairing: {nestedCaseBranches.map (·.englishSource?)}"
 
   let p3ReorderSrc := String.intercalate "\n" [

@@ -113,6 +113,12 @@ private def checkGoal (binders : Array Syntax) (type : Syntax) : CommandElabM Un
   if let .error e ← capture (withGoal binders type fun _ => pure ()) then
     throwError "the corpus has a mistake: {e}"
 
+/-- A type in the corpus. A number without a type is a natural number, as in Lean. -/
+private def elabWholeType (stx : Syntax) : TermElabM Expr := do
+  let e ← Term.elabType stx
+  Term.synthesizeSyntheticMVarsNoPostponing
+  instantiateMVars e
+
 private def same (a b : Expr) : MetaM Bool := withNewMCtxDepth (isDefEq a b)
 
 /-- Whether `goal` is `expected`, which names the facts and objects that are new. If not, why. -/
@@ -120,7 +126,7 @@ private def compareGoal (before : Array Expr) (goal : MVarId) (expected : Array 
     TermElabM (Option String) := goal.withContext do
   for binder in expected.1 do
     for name in binder[1].getArgs do
-      let type ← instantiateMVars (← Term.elabType binder[2][1])
+      let type ← elabWholeType binder[2][1]
       let facts := (← getLCtx).decls.toArray.filterMap id |>.filter (!·.isImplementationDetail)
       if ← Meta.isProp type then
         let isNew := (← before.filterM (same · type)).isEmpty
@@ -130,7 +136,7 @@ private def compareGoal (before : Array Expr) (goal : MVarId) (expected : Array 
         let some d := facts.reverse.find? (·.userName.eraseMacroScopes == name.getId)
           | return some s!"does not introduce {name.getId}"
         unless ← same d.type type do return some s!"{name.getId} is not in {← ppExpr type}"
-  let target ← instantiateMVars (← Term.elabType expected.2)
+  let target ← elabWholeType expected.2
   if ← same (← goal.getType) target then return none
   return some s!"leaves {← ppExpr (← instantiateMVars (← goal.getType))}"
 
@@ -197,7 +203,7 @@ private def checkClaim (objects meaning sentence : String) : CommandElabM Outcom
   checkGoal binders type
   let .ok claim := Parser.runParserCategory (← getEnv) `distill_prop (asClaim sentence) | return .unread
   let result ← capture <| withGoal binders type fun type => do
-    let read ← Term.elabType (← English.distillPropToTerm claim #[] (autoGeneralize := false))
+    let read ← Term.elabType (← English.distillPropToTerm claim)
     Term.synthesizeSyntheticMVarsNoPostponing
     let read ← instantiateMVars read
     if ← same read type then return none

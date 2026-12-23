@@ -25,7 +25,7 @@ inductive AtomKind where
   | tactic
   | hypothesis
   | variable
-  deriving Inhabited, Repr, BEq, DecidableEq
+  deriving Inhabited, Repr, BEq, Hashable, DecidableEq
 
 instance : ToJson AtomKind where
   toJson
@@ -57,7 +57,7 @@ structure AtomInfo where
   module? : Option String := none
   sourceLine? : Option Nat := none
   doc? : Option String := none
-  deriving Inhabited, Repr, BEq, FromJson, ToJson
+  deriving Inhabited, Repr, BEq, Hashable, FromJson, ToJson
 
 /-- Structured rich-text segment: plain prose, inline math, inline Lean code, or a hoverable
 semantic atom wrapping child segments. -/
@@ -247,13 +247,24 @@ structure GoalContext where
   englishSummary : RichText
   deriving Inhabited, Repr, FromJson, ToJson
 
+/-- Where a tactic of an indented English section goes in its Lean block. -/
+inductive TacticPlace where
+  /-- Before the block. -/
+  | above
+  /-- In the block, before the steps of the section. -/
+  | first
+  /-- In the block, after them. -/
+  | last
+  /-- After the block. -/
+  | below
+  deriving Inhabited, Repr, BEq, FromJson, ToJson
+
 /-- Lean tactic syntax actually executed during elaboration of an English proof step,
 stored in Lean's `InfoTree` via `CustomInfo` so the Lean view is built by recording
 rather than post-hoc candidate search. -/
 structure RecordedLeanTactic where
   tactics : Array String
-  /-- Inside an indented section, place these after the child steps rather than before them. -/
-  afterChildren : Bool := false
+  place : TacticPlace := .first
   deriving Inhabited, Repr, BEq, TypeName, FromJson, ToJson
 
 /-- Structural Lean wrapper recorded on an indented English section (`We show that P.`)
@@ -494,6 +505,14 @@ structure InteractiveStep where
   verifiedGivenAdmitted : Array Nat := #[]
   deriving Inhabited, Repr, TypeName, FromJson, ToJson
 
+/-- The steps, with those inside them. -/
+partial def allSteps (steps : Array InteractiveStep) : Array InteractiveStep :=
+  steps.flatMap fun s => #[s] ++ allSteps s.children
+
+/-- The step is shown as Lean, because Distill cannot explain it. -/
+def InteractiveStep.isUnexplained (s : InteractiveStep) : Bool :=
+  s.kind == .opaque || s.kind == .explanationUnavailable
+
 /-- Structured representation of one top-level declaration (`theorem`, `lemma`, `example`, `def`,
 `structure`, `inductive`, `axiom`, `opaque`) returned by `Distill.inspect`. -/
 structure InteractiveDecl where
@@ -549,6 +568,49 @@ structure MathSpan where
   latex : String
   symbols : Array SymbolRef := #[]
   deriving Inhabited, Repr, BEq, FromJson, ToJson
+
+/-- English for a declaration's statement and each of its steps, by line. -/
+def InteractiveDecl.lines (d : InteractiveDecl) : Array LineTranslation :=
+  #[{ line := d.span.startLine, english := d.statement?.getD #[] }] ++
+    d.steps.filterMap fun s =>
+      s.leanSpans[0]?.map fun span => { line := span.startLine, english := s.text }
+
+/-! ## One command at a time
+
+A document is translated command by command. The lines in a `CommandTranslation` count from the first
+line of the command, so that it stays the same when the text above the command changes. -/
+
+/-- Everything that the editor shows for one top-level command. -/
+structure CommandTranslation where
+  declarations : Array InteractiveDecl := #[]
+  semanticTokens : Array SemanticToken := #[]
+  mathSpans : Array MathSpan := #[]
+  /-- Hover explanations shared by the `symbols` of this command's math spans. -/
+  symbolAtoms : Array AtomInfo := #[]
+  deriving Inhabited, Repr, FromJson, ToJson
+
+/-- Move a line down by `by_`, or up if it is negative. -/
+def shiftLine (by_ : Int) (line : Nat) : Nat := (line + by_).toNat
+
+def RpcSpan.shift (by_ : Int) (s : RpcSpan) : RpcSpan :=
+  { s with startLine := shiftLine by_ s.startLine, endLine := shiftLine by_ s.endLine }
+
+partial def InteractiveStep.shift (by_ : Int) (s : InteractiveStep) : InteractiveStep :=
+  { s with leanSpans := s.leanSpans.map (·.shift by_), children := s.children.map (·.shift by_) }
+
+def InteractiveDecl.shift (by_ : Int) (d : InteractiveDecl) : InteractiveDecl :=
+  { d with
+    span := d.span.shift by_
+    headerSpan? := d.headerSpan?.map (·.shift by_)
+    bodySpan? := d.bodySpan?.map (·.shift by_)
+    steps := d.steps.map (·.shift by_) }
+
+def CommandTranslation.shift (by_ : Int) (t : CommandTranslation) : CommandTranslation :=
+  if by_ == 0 then t else { t with
+    declarations := t.declarations.map (·.shift by_)
+    semanticTokens := t.semanticTokens.map fun k => { k with line := shiftLine by_ k.line }
+    mathSpans := t.mathSpans.map fun m =>
+      { m with startLine := shiftLine by_ m.startLine, endLine := shiftLine by_ m.endLine } }
 
 /-- Top-level RPC response payload returned by `Distill.inspect` (`schemaVersion := 2`). -/
 structure DocumentInspection where

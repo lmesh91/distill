@@ -1,4 +1,4 @@
-import Distill.Core.Formula
+import Distill.Core.Phrase
 
 /-! # What the reader sees when hovering a definition or theorem -/
 
@@ -6,8 +6,13 @@ namespace Distill.Core
 
 open Lean Meta
 
+/-- The line where a constant is declared, in its own file. -/
+def sourceLineOf? (env : Environment) (declName : Name) : Option Nat :=
+  (declRangeExt.find? (asyncMode := .local) env declName).map (·.range.pos.line)
+
 /-- Build rich hover metadata (`AtomInfo`) for a global constant (definition, theorem, axiom,
-or type), including its signature, definition body, docstring, source location, and notations. -/
+or type), including its signature, definition body, docstring, and notations. A translation is kept when the
+text above it moves, so the line of the definition is not here. `sourceLineOf?` finds it. -/
 def constHoverInfo (kind : AtomKind) (title : String) (declName : Name)
     (withSignature : Bool := true) : MetaM AtomInfo := do
   let info ←
@@ -18,7 +23,6 @@ def constHoverInfo (kind : AtomKind) (title : String) (declName : Name)
 where build (env : Environment) : MetaM AtomInfo := do
   let module? := (env.getModuleIdxFor? declName).bind fun i =>
     env.header.moduleNames[i.toNat]?.map toString
-  let sourceLine? := (declRangeExt.find? (asyncMode := .local) env declName).map (·.range.pos.line)
   let doc? ← findDocString? env declName
   let mut sig? : Option String := none
   let mut summary? : Option String := doc?
@@ -46,7 +50,7 @@ where build (env : Environment) : MetaM AtomInfo := do
       | some b => s!"{b} · Notation: {desc}"
       | none => s!"Notation: {desc}"
   return { kind, title, leanName? := some (toString declName), summary?, leanSignature? := sig?,
-           module?, sourceLine?, doc? }
+           module?, doc? }
 
 /-- A definition, called `label`. -/
 def definitionPhrase (declName : Name) (label : String) : MetaM Phrase :=

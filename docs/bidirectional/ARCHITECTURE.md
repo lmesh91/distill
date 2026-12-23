@@ -85,6 +85,8 @@ See [the informalizer docs](../informalization/README.md).
 
 Answers about an earlier version of the text are thrown away.
 
+Lean keeps the last translation for the editor and translates only what an edit changed: see [large files](../scaling/DESIGN.md#6-large-files). `lake exe distill` prints the same translation [on the command line](../command-line.md).
+
 ## In the browser
 
 | Folder              | Role                                                                                                                                                                                            |

@@ -72,10 +72,19 @@ structure ExtractedDecl where
   hasOpenGoals : Bool
   hasCitationWarning : Bool := false
   disallowedAxioms : Array String := #[]
+  /-- Every axiom it depends on, or `none` if they could not be found. -/
+  axioms? : Option (Array Name) := none
   attachedNotations : Array NotationEntry := #[]
   leanText? : Option String := none
   /-- Source slice after the declaration identifier (`declId`), extracted purely from Lean syntax spans. -/
   declBodyText? : Option String := none
+
+/-- How many variables and assumptions the proof begins with, if it is made of steps. -/
+def ExtractedDecl.arity? (d : ExtractedDecl) : Option Nat := do
+  let first ← d.steps[0]?
+  guard (first.sourceMode == .english)
+  let goal ← first.mctxBefore.findDecl? (← first.goalsBefore.head?)
+  return goal.lctx.foldl (init := 0) fun n x => if x.isImplementationDetail then n else n + 1
 
 /-- When Lean gives up on a hole in a statement (`∃ x, True`), the hole stays in the declaration
 after everything known about it is gone, and looking it up panics. The same happens to universes.
@@ -123,7 +132,7 @@ def syntaxSourceString (stx : Syntax) : String :=
   let isSkip (ln : String) :=
     let t := ln.trimAscii.toString
     t.isEmpty || t.startsWith "--"
-  let lines := (stx.reprint.getD "").trimAscii.toString.splitOn "\n"
+  let lines := (stx.unsetTrailing.reprint.getD "").trimAscii.toString.splitOn "\n"
     |>.dropWhile isSkip
     |>.reverse
     |>.dropWhile isSkip
@@ -263,9 +272,11 @@ private def collectRecordedLeanTactics
       if !c.recordedLeanTactics.isEmpty then acc ++ c.recordedLeanTactics
       else if c.sourceMode == .lean && !c.rawSource.isEmpty then acc.push c.rawSource
       else acc
-    let (after, before) := own.partition (·.afterChildren)
-    let (after, before) := (after.flatMap (·.tactics), before.flatMap (·.tactics))
-    (wrapper.wrap env (before ++ childTacs ++ after).toList, wrapper.frame? env before after)
+    let at_ (place : TacticPlace) := (own.filter (·.place == place)).flatMap (·.tactics)
+    let (above, first, last, below) := (at_ .above, at_ .first, at_ .last, at_ .below)
+    let frame? := (wrapper.frame? env first last).map fun frame =>
+      { frame with opener := above ++ frame.opener, closer := frame.closer ++ below }
+    (above ++ wrapper.wrap env (first ++ childTacs ++ last).toList ++ below, frame?)
 
 private def collectDistillDeclMetas (tree : InfoTree) : Array DistillDeclMeta :=
   collectCustomInfoTree DistillDeclMeta tree
@@ -363,7 +374,7 @@ private def inspectStepAssignment (mctxAfter : MetavarContext) (mvarId : MVarId)
   | none => (none, #[], false)
 
 /-- Find the declaration names introduced by a command `InfoTree`. -/
-private def findCommandDeclNames (tree : InfoTree) (env : Environment) : Array Name :=
+def findCommandDeclNames (tree : InfoTree) (env : Environment) : Array Name :=
   let raw := tree.collectNodesBottomUp fun _ info _ acc =>
     match info with
     | .ofTermInfo ti =>
@@ -686,6 +697,10 @@ private def isAuxiliaryDeclName (env : Environment) (declName : Name) : Bool :=
   env.isProjectionFn declName ||
   isMacroDef
 
+/-- The text of a command, without the comments below it, which are not part of it. -/
+private def commandText (stx : Syntax) : String :=
+  (stx.unsetTrailing.reprint.getD "").trimAscii.toString
+
 /-- Detect notations declared via standalone `notation`/`infix`/`infixl`/`infixr`/`prefix`/`postfix`
 commands or typeclass `instance` declarations in a command `InfoTree`. -/
 def extractFileNotations (tree : InfoTree) : Array (Name × NotationEntry) := Id.run do
@@ -703,7 +718,7 @@ def extractFileNotations (tree : InfoTree) : Array (Name × NotationEntry) := Id
     | .ofCommandInfo ci => ci.stx :: acc
     | _ => acc
   for stx in cmdNodes do
-    let raw := (stx.reprint.getD "").trimAscii.toString
+    let raw := commandText stx
     let fixity? : Option String :=
       if raw.startsWith "infixl" || raw.startsWith "infixr" || raw.startsWith "infix " ||
          raw.startsWith "scoped infix" || raw.startsWith "local infix" then
@@ -874,12 +889,13 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
           hasOpenGoals
           hasCitationWarning := outerCitationWarn
           disallowedAxioms
+          axioms? := if axiomsFailed then none else some axioms
           attachedNotations
           leanText? := meta?.bind (·.leanText?) <|> (
             if !isProofRole then
               (tree.collectNodesBottomUp fun _ info _ acc => match info with
                 | .ofCommandInfo ci =>
-                  let s := (ci.stx.reprint.getD "").trimAscii.toString
+                  let s := commandText ci.stx
                   if !s.isEmpty then s :: acc else acc
                 | _ => acc).head?
             else none)

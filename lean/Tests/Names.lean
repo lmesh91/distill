@@ -45,7 +45,7 @@ theorem is_self (n : Nat) : n = n := rfl"
   unless title == "distill theorem Good.is_self" && (text.splitOn "inst").length == 1 do
     throwError "{title}\n{text}"
   let (_, text) ← statementOf "theorem one {α β : Type} [Inhabited α] (h : α = β) : β = α := h.symm" "one"
-  unless text.startsWith "Let α be a type. Let β be a type. " do throwError "{text}"
+  unless text.startsWith "Let α and β be types. " do throwError "{text}"
   -- Variables in braces can come after a hypothesis, and are not part of the conclusion.
   let (_, text) ← statementOf "theorem late {a : Nat} (h : 0 < a) {b : Nat} (k : 0 < b) : 0 < a + b :=
   Nat.add_pos_left h b" "late"

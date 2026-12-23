@@ -12,9 +12,15 @@ namespace Distill.Core
 
 open Lean Meta
 
+/-- The declarations of `ids`, each once, in the order they were introduced. `collectFVars` can list a
+variable several times. -/
+private def declsInOrder (lctx : LocalContext) (ids : Array FVarId) : Array LocalDecl :=
+  let decls := ids.filterMap lctx.find? |>.qsort (·.index < ·.index)
+  decls.foldl (init := #[]) fun out d => if out.back?.any (·.fvarId == d.fvarId) then out else out.push d
+
 /-- The variables and hypotheses that `e` uses, in the order they were introduced. -/
 def usedDecls (lctx : LocalContext) (e : Expr) : Array LocalDecl :=
-  (collectFVars {} e).fvarIds.filterMap lctx.find? |>.qsort (·.index < ·.index)
+  declsInOrder lctx (collectFVars {} e).fvarIds
 
 /-- The part of `lctx` that `e` and `also` depend on. -/
 def relevantLCtx (lctx : LocalContext) (e : Expr) (also : Array FVarId := #[]) :
@@ -26,8 +32,6 @@ def relevantLCtx (lctx : LocalContext) (e : Expr) (also : Array FVarId := #[]) :
       used := collectFVars used d.type
       if let some v := d.value? (allowNondep := true) then used := collectFVars used v
     i := i + 1
-  -- A variable can be collected twice. Printed from a context that has it twice, it looks hidden.
-  return (used.fvarIds.filterMap lctx.find? |>.qsort (·.index < ·.index)).foldl (init := {})
-    fun out d => if out.contains d.fvarId then out else out.addDecl d
+  return (declsInOrder lctx used.fvarIds).foldl (·.addDecl ·) {}
 
 end Distill.Core

@@ -27,6 +27,11 @@ open Lean Elab Command Parser Parser.Command Distill.Core
 
 declare_syntax_cat distill_slot (behavior := both)
 
+declare_syntax_cat distill_value_list (behavior := both)
+
+syntax (name := valueList)
+  sepBy1(atomic(ident " = " distillTerm), ", ", (atomic(", " &"and ") <|> ", " <|> " and ")) : distill_value_list
+
 /-- Facts: "A ⊆ B and x ∈ A". -/
 syntax (name := Slot.facts) distill_fact_list : distill_slot
 /-- A proposition. -/
@@ -45,13 +50,31 @@ syntax (name := Slot.object) ident : distill_slot
 syntax (name := Slot.objects) distill_var_list : distill_slot
 /-- Some terms: "x and y" or "(x, y)". -/
 syntax (name := Slot.terms)
-  (atomic("(" sepBy1(term, ", ") ")") <|> sepBy1(term, " and ")) : distill_slot
-/-- The type of an object. -/
-syntax (name := Slot.type) term : distill_slot
-/-- The set that an object is in. -/
-syntax (name := Slot.set) term : distill_slot
-/-- "two" to "six" -/
-syntax (name := Slot.count) (&"two" <|> &"three" <|> &"four" <|> &"five" <|> &"six") : distill_slot
+  (atomic("(" sepBy1(term, ", ") ")") <|> sepBy1(distillTerm, " and ")) : distill_slot
+/-- A word that says that the values are what the goal asks for. -/
+syntax (name := Slot.works) (&"works" <|> &"work") : distill_slot
+/-- Objects with what is said of them: "x ∈ A", "an even integer n". -/
+syntax (name := Slot.described) objectsParser : distill_slot
+/-- What is said of objects that have been named: "an element of A". -/
+syntax (name := Slot.description) (&"an " <|> &"a ")? descriptionParser : distill_slot
+/-- Facts that something else follows from, when the sentence also has `facts`. -/
+syntax (name := Slot.sources) distill_fact_list : distill_slot
+/-- Values for some objects: "x = 3 and y = 5". -/
+syntax (name := Slot.values) distill_value_list : distill_slot
+/-- "two", "three", ..., "ten", or digits -/
+syntax (name := Slot.count)
+  (&"two" <|> &"three" <|> &"four" <|> &"five" <|> &"six" <|> &"seven" <|> &"eight" <|> &"nine"
+   <|> &"ten" <|> num) : distill_slot
+/-- What the cases or the induction are about. -/
+syntax (name := Slot.about) distillTerm : distill_slot
+/-- What the step of an induction is called, unlike the base case. -/
+syntax (name := Slot.inductive) (&"inductive " <|> &"Inductive " <|> &"induction " <|> &"Induction ")
+  (&"step" <|> &"case") : distill_slot
+/-- Words that say that a goal needs nothing more. -/
+syntax (name := Slot.closes) &"is "
+  (&"clear" <|> &"trivial" <|> &"immediate" <|> &"obvious" <|> &"true") : distill_slot
+/-- The number of a case. -/
+syntax (name := Slot.number) num : distill_slot
 /-- A word that leads to a conclusion: "gives", "so", "which means that". -/
 syntax (name := Slot.link) distill_link_word : distill_slot
 
@@ -138,6 +161,15 @@ private partial def slotsOf (stx : Syntax) (found : NameMap Syntax := {}) : Name
 def moveOfKind? (env : Environment) (kind : SyntaxNodeKind) : Option Name :=
   (wordingExt.getState env).find? kind
 
+/-- The object and the facts of a phrase that says them in symbols: "x ∈ A such that P". -/
+private def plainObject? (phrase : Syntax) : Option (Array Syntax × Array Syntax) := do
+  let phrase := mainPhrase phrase
+  let such := if phrase[5].getNumArgs == 0 then #[] else extractFactList phrase[5][1]
+  match ← plainIntro? (phrase.setArg 5 mkNullNode) with
+  | .object x none => return (#[x], such)
+  | .member fact => return (#[fact[0]], #[fact] ++ such)
+  | _ => none
+
 /-- Read a clause as the move that it makes. -/
 def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidReason) := do
   let move ← moveOfKind? env clause.getKind
@@ -150,10 +182,10 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
   match move with
   | ``Move.introduce =>
     if let some fact := slot `claim then return .introduce #[.fact fact]
-    let x : Ident := ⟨← slot `object⟩
-    if let some set := slot `set then
-      return .introduce #[.member (Unhygienic.run `($x ∈ $(⟨set⟩)))]
-    return .introduce #[.object x (slot `type)]
+    if let some phrase := slot `described then
+      return .introduce #[(plainIntro? phrase).getD (.described #[] phrase)]
+    let names := extractVarList (← slot `objects)
+    return .introduce #[.described (names.map (·.raw)) (← slots.find? `description)[1]]
   | ``Move.claim => return .claim #[← slot `claim] facts reason .plain false
   | ``Move.apply =>
     let terms ← slot `terms
@@ -163,12 +195,38 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
   | ``Move.prove => return .prove (← slot `goal) reason
   | ``Move.split => return .split #[] (if (slot `parts).isNone then .directions else .parts) reason
   | ``Move.cases =>
-    let word := (slot `count).elim "two" fun n => (n.reprint.getD "").trimAscii.toString
-    return .cases (slot `claim) (← caseCountOfWord? word)
+    let count := (slot `count).bind fun n => caseCountOfWord? (n.reprint.getD "").trimAscii.toString
+    if !facts.isEmpty then return .cases (some (anyOf facts)) (count <|> some facts.size)
+    return .cases (slot `claim <|> slot `about) count
   | ``Move.case =>
     let objects := (slot `objects).elim #[] extractVarList
-    let facts := (slot `claim).elim facts (#[·])
+    let facts := (slot `claim).elim facts extractFactList
+    if objects.isEmpty then if let #[fact] := facts then if let some (facts, names) := factsAboutSome? fact then
+      return .case facts names
     return .case facts (objects.map (·.getId.eraseMacroScopes))
+  | ``Move.obtain =>
+    let sources := (slot `sources).elim #[] extractFactList
+    if let some claim := slot `claim then
+      let (facts, names) ← factsAboutSome? claim
+      return .obtain (names.map (mkIdent ·)) facts sources reason
+    -- A phrase such as "an even integer n" names the objects itself.
+    if let some phrase := slot `described then
+      let (objects, facts) := (plainObject? phrase).getD (#[], #[phrase])
+      return .obtain objects facts sources reason
+    let objects := (slot `object).toArray ++
+      (slot `objects).elim #[] (extractVarList · |>.map (·.raw))
+    return .obtain objects facts sources reason
+  | ``Move.witness =>
+    let values := (← slot `values)[0].getSepArgs
+    return .witness (values.map (·[0])) (values.map (·[2])) !(slot `works).isNone
+  | ``Move.suppose => return .suppose (← slot `claim)
+  | ``Move.contradiction => return .contradiction facts reason
+  | ``Move.contrapose => return .contrapose (slot `goal)
+  | ``Move.induct => return .induct (slot `about)
+  | ``Move.inductionCase =>
+    return .inductionCase (slots.contains `inductive) (slots.contains `closes)
+  | ``Move.supposeFor => return .supposeFor (← slot `object)
+  | ``Move.wlog => return .wlog (← slot `claim)
   | ``Move.done => return .done
   | ``Move.omit => return .omit
   | _ => none

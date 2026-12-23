@@ -3,7 +3,7 @@ import Distill.Core.Registry
 import Distill.Core.Context
 import Distill.Core.Document
 import Distill.Core.Formula
-import Distill.English.Syntax
+import Distill.English.PropElab
 import Distill.English.LeanForms
 import Distill.English.Methods
 
@@ -43,6 +43,9 @@ structure GoalTrackingState where
   restatedFVars : Std.HashSet (FVarId × String) := {}
   suppressTacticRecording : Bool := false
   caseBranchGoals : Std.HashSet MVarId := {}
+  /-- The goals of an induction, with whether each is a step rather than a base case, and with the
+  objects that Distill has named in it. -/
+  inductionGoals : Array (MVarId × Bool × Array FVarId) := #[]
   /-- Failed steps reported so far, so unfinished blocks do not also warn about them. -/
   stepErrors : Nat := 0
   /-- Declarations that `dataVariables` has looked at, and those of them that are not facts. -/
@@ -129,20 +132,22 @@ def recordAdmittedDependency (pf : Expr) : TacticM Unit := do
       value := Dynamic.mk (AdmittedDependency.mk (deps.qsort (· < ·)))
     })
 
-/-- Record a concrete Lean tactic string emitted while elaborating the current English step. -/
-def recordLeanTactic (tac : String) (afterChildren := false) : TacticM Unit := do
+/-- Record a concrete Lean tactic string emitted while elaborating the current English step. `place`
+matters for a step with an indented section under it. -/
+def recordLeanTactic (tac : String) (place : TacticPlace := .first) : TacticM Unit := do
   let gt ← getGoalTracking
   if gt.suppressTacticRecording then return ()
   let t := tac.trimAscii.toString
   if !t.isEmpty then
     Elab.pushInfoLeaf (.ofCustomInfo {
       stx := ← getRef
-      value := Dynamic.mk (RecordedLeanTactic.mk #[t] afterChildren)
+      value := Dynamic.mk (RecordedLeanTactic.mk #[t] place)
     })
 
 /-- Record the Lean for a move. See `Distill.Core.LeanForms`. -/
-def recordMove (form : Name) (slots : List (String × String) := []) : TacticM Unit := do
-  recordLeanTactic (writeLean (← getEnv) form slots)
+def recordMove (form : Name) (slots : List (String × String) := []) (place : TacticPlace := .first) :
+    TacticM Unit := do
+  recordLeanTactic (writeLean (← getEnv) form slots) place
 
 /-- Record the Lean section wrapper (`·` or `have ... := by`) on an indented English section. -/
 def recordSectionWrapper (w : RecordedSectionWrapper) : TacticM Unit := do
@@ -165,6 +170,9 @@ partial def stripDistillCites (e : Expr) : Expr :=
     | .app f a =>
       let f' := stripDistillCites f
       let a' := stripDistillCites a
+      -- `⟨p, q⟩.left` is `p`, and Lean cannot read it without the type.
+      if f'.isAppOfArity ``And.left 2 && a'.isAppOfArity ``And.intro 4 then a'.appFn!.appArg! else
+      if f'.isAppOfArity ``And.right 2 && a'.isAppOfArity ``And.intro 4 then a'.appArg! else
       match f' with
       | .lam n _ b _ =>
         if (toString n.eraseMacroScopes).startsWith "_distill_cite" then
@@ -346,7 +354,9 @@ partial def resolveReasonPhrase (stx : Syntax) (phrase : String) (isDef : Bool) 
     TacticM ResolvedReason := do
   let pLow := normalizePhrase phrase
   if pLow == "assumption" || pLow == "the assumption" || pLow == "hypothesis" ||
-     pLow == "the hypothesis" || pLow == "our assumption" || pLow == "our hypothesis" then
+     pLow == "the hypothesis" || pLow == "the inductive hypothesis" ||
+     pLow == "the induction hypothesis" || pLow == "induction hypothesis" ||
+     pLow == "inductive hypothesis" || pLow == "our assumption" || pLow == "our hypothesis" then
     return .none
   if let some reason ← resolveOne? phrase isDef then return reason
   -- A name can have "and" in it, so look for the longest name first.
@@ -510,7 +520,7 @@ def recordDetail (kind : StepKind) (facts : Array Formula) (claim : Expr)
     (needsReason := false) : TacticM Unit := do
   let said ← (← Formula.of claim).phrase
   if said.source.isEmpty then return
-  let known ← listFormulas facts
+  let known ← sayFacts facts
   let sentence (by_ : String) : Phrase := Phrase.oneLine <|
     say (if facts.isEmpty then "We have that {claim}{by}." else "Since {facts}, we have that {claim}{by}.")
       [("facts", known), ("claim", said), ("by", by_)]
@@ -742,6 +752,8 @@ private def runConcreteCloser : TacticM String := do
       let hId := mkIdent d.userName
       if ← tryTac `(tactic| rw [$hId:ident]) then return s!"rw [{d.userName}]"
       if ← tryTac `(tactic| rw [← $hId:ident]) then return s!"rw [← {d.userName}]"
+      if ← tryTac `(tactic| (rw [$hId:ident]; assumption)) then
+        return s!"rw [{d.userName}]; assumption"
   throwError "closing tactic failed"
 
 private def clearAdmittedHyps (mvarId : MVarId) : MetaM MVarId := do
@@ -1016,7 +1028,7 @@ private def justifyGoal (factExprs : Array Expr) (reason : ResolvedReason)
 
 /-! ## 7. Public Entrypoints (`proveClaimWithAudit` & `resolveCitedFact`) -/
 
-private def auditReason (claimType : Expr) (reason : ResolvedReason) (pf : Expr) :
+def auditReason (claimType : Expr) (reason : ResolvedReason) (pf : Expr) :
     TacticM Unit := do
   for part in reason.parts do match part with
   | .theoremRef rStx declName =>
@@ -1124,7 +1136,12 @@ def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason 
     let f := facts[i]!
     let fid := freshIds[i]!
     let usedOrig := f.pf.isFVar && usedInner.contains f.pf.fvarId!
-    if !usedInner.contains fid && !usedOrig then
+    -- "Since P and Q" also cites a fact that says both.
+    let usedInConjunction ← usedInner.toArray.anyM fun fv => do
+      -- Facts that were only introduced for this proof are not in context here.
+      let some d := (← getLCtx).find? fv | return false
+      return ((← Formula.of d.type).conjuncts).contains (← instantiateMVars f.prop)
+    if !usedInner.contains fid && !usedOrig && !usedInConjunction then
       Elab.pushInfoLeaf (.ofCustomInfo { stx := f.stx, value := Dynamic.mk CitationWarning.mk })
       let factPp ← ppExpr f.prop
       let claimPp ← ppExpr claimType
@@ -1152,7 +1169,7 @@ def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason 
 or bounded closer). -/
 def resolveCitedFact (stx : Syntax) : TacticM ResolvedFact := withMainContext do
   let stateBefore ← saveState
-  let prop ← Term.elabTermEnsuringType stx (some (mkSort Level.zero))
+  let prop ← Term.elabTermEnsuringType (← distillPropToTerm stx) (some (mkSort Level.zero))
   if prop.hasSorry then return { stx, prop, pf := ← mkSorry prop true, fvarIds := #[] }
   let mut matched? ← findLocalMatch prop
   if matched?.isNone then
@@ -1171,7 +1188,9 @@ def resolveCitedFact (stx : Syntax) : TacticM ResolvedFact := withMainContext do
   if let some (pf, fvs, projSrc?) := matched? then
     let pf ← instantiateMVars pf
     if let some srcTy := projSrc? then
-      recordDerivation .projection #[← Formula.of srcTy] prop pf .none stateBefore
+      -- "P and Q" already says `P`. Only a part that a definition hides is worth a detail.
+      let source ← Formula.of srcTy
+      unless source.conjuncts.contains prop do recordDerivation .projection #[source] prop pf .none stateBefore
     return { stx, prop, pf := pf, fvarIds := fvs }
   let s ← saveState
   try

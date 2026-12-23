@@ -1,17 +1,15 @@
-import Lean
 import Distill.Core.StepRender
-import Distill.English.Syntax
-import Distill.English.PropElab
-import Distill.English.Automation
-import Distill.English.Construct
-import Distill.English.Tactics
+import Distill.English.Inductive
 
 /-!
 # Distill English Case Splits
 
 Self-contained proof construct module for English case analysis:
 - `We consider two cases.` (excluded-middle framing header)
-- `Since P ∨ Q, we consider two cases.` (disjunction-elimination header, up to six cases)
+- `Since P ∨ Q, we consider two cases.` for any number of cases. If `P ∨ Q` is not known yet, it is an
+  obligation.
+- `We consider the cases of n.` for an object of an inductive type, such as `n = 0` and `n = k + 1` for
+  some `k`, or for a fact that can hold for different reasons.
 - `Case P holds.` / `Case Q holds.` / `Case ¬P holds.` with indented branch proofs
 - `Case P and Q hold.` for a case whose hypothesis is a conjunction, giving both facts
 - `Case x ∈ A and P x hold for some x.` for a case whose hypothesis says that something exists,
@@ -48,56 +46,95 @@ private partial def elimDisjunction (g : MVarId) (h : Expr) (tree : ConnTree)
   g.assign (mkAppN (mkConst ``Or.elim) #[l.ty, r.ty, goalTy, h, mLeft, mRight])
   return outL ++ outR
 
-/-- Disjunction case-split clause `Since P ∨ Q, we consider two cases.` (or three, four, ...).
-Eliminates a local hypothesis matching the cited disjunction into one tracked goal per case and
-records the equivalent `rcases`. -/
-private def considerCasesOf (stx disjunction : Syntax) (count : Nat) : TacticM Unit := do
-  let g0 :: rest ← getGoals | return ()
-  let some countWord := caseCountWord? count | throwUnsupportedSyntax
-  let disjTy ← g0.withContext (elabDistillProp disjunction)
-  let (tree, hyp, hypName) ← g0.withContext do
-    let dStr ← ppExprOneLine disjTy
-    let some tree ← ConnTree.ofProp? ``Or disjTy count
-      | if (← ConnTree.ofProp? ``Or disjTy 2).isNone then
-          throwError "cannot split into cases on '{dStr}': expected a disjunction (P ∨ Q)"
-        throwError "'{dStr}' does not split into {countWord} cases"
-    for decl in ← getLCtx do
-      if !decl.isImplementationDetail then
-        if ← try withoutModifyingState (isDefEq decl.type disjTy) catch _ => pure false then
-          return (tree, mkFVar decl.fvarId, decl.userName.eraseMacroScopes)
-    throwError "cannot split into cases on '{dStr}': no hypothesis matches '{dStr}' in context"
-  let branches ← elimDisjunction g0 hyp tree
+/-- The hypothesis that says `type`, if there is one. -/
+private def hypothesis? (type : Expr) : MetaM (Option LocalDecl) := do
+  for decl in ← getLCtx do
+    if !decl.isImplementationDetail then
+      if ← try withoutModifyingState (isDefEq decl.type type) catch _ => pure false then
+        return some decl
+  return none
+
+/-- Add a fact that says which cases there are. -/
+private def addFact (type pf : Expr) : TacticM (Expr × Name) := withMainContext do
+  let name ← mkPropHypName type
+  let (fvar, g) ← (← (← getMainGoal).assert name type pf).intro1P
+  replaceMainGoal [g]
+  if pf.hasSorry then markUnproved fvar
+  return (mkFVar fvar, name)
+
+/-- Split the goal into the cases of `about`. -/
+private def splitInto (ref about : Syntax) (count : Option Nat) (steps : Array Syntax) :
+    TacticM Unit := do
+  let e ← withMainContext do instantiateMVars (← Tactic.elabTerm (← distillPropToTerm about) none)
+  let isFact ← withMainContext do Meta.isProp e
+  -- What the cases are about is known, or it has to be shown.
+  let mut e := e
+  let mut known? := none
+  if isFact then
+    if let some decl ← withMainContext (hypothesis? e) then
+      if !steps.isEmpty then return ← elabStrayIndent ref steps
+      known? := some (e, mkFVar decl.fvarId, decl.userName.eraseMacroScopes)
+    else
+      let needed : Obligation := { claim := e }
+      let (pf, evidence) ← needed.prove ref steps
+      let (h, name) ← addFact e pf
+      needed.record s!"have {name} : {← withMainContext (ppExprOneLine e)}" evidence
+      known? := some (e, h, name)
+  else if !steps.isEmpty then return ← elabStrayIndent ref steps
+  let split (type : Expr) : MetaM (Option ConnTree) := match count with
+    | some count => ConnTree.ofProp? ``Or type count
+    | none => return match ConnTree.ofVisible ``Or type with | .leaf _ => none | tree => some tree
+  let mut tree? ← match known? with
+    | some (type, _) => withMainContext (split type)
+    | none => pure none
+  if tree?.isNone then
+    -- Not a disjunction, so ask the inductive type.
+    let (statement, lean) ← withMainContext (casesStatement ((known?.map (·.2.1)).getD e))
+    let goal ← withMainContext (mkFreshExprSyntheticOpaqueMVar statement)
+    let goals ← getGoals
+    setGoals [goal.mvarId!]
+    runWritten ref lean
+    setGoals goals
+    let (h, name) ← addFact statement (← instantiateMVars goal)
+    recordLeanTactic (s!"have {name} : {← withMainContext (ppExprOneLine statement)} := by\n  " ++
+      lean.replace "\n" "\n  ") (if steps.isEmpty then .above else .below)
+    known? := some (statement, h, name)
+    tree? := some (.ofVisible ``Or statement)
+  let (some (_, h, name), some tree) := (known?, tree?) | return ()
+  if let some count := count then
+    if tree.leaves.size != count then
+      throwErrorAt ref "there are {caseCountWord tree.leaves.size} cases, not {caseCountWord count}"
+  let g ← getMainGoal
+  let rest := (← getGoals).tail
+  let branches ← elimDisjunction g h tree
   modifyGoalTracking fun st =>
     { st with caseBranchGoals := branches.foldl (·.insert ·.1) st.caseBranchGoals }
   setGoals ((branches.map (·.1)).toList ++ rest)
-  let pat := tree.pattern " | " "(" ")" (branches.map (·.2))
-  withRef stx (recordMove `cases [("fact", toString hypName), ("pattern", pat)])
+  let pattern := tree.pattern " | " "(" ")" (branches.map (·.2))
+  recordMove `cases [("fact", toString name), ("pattern", pattern)] (if steps.isEmpty then .above else .below)
 
 /-- `We consider two cases.` only says what the `Case P holds.` after it will do. -/
-@[distill_clause Move.cases]
-def elabCases : ClauseElab := onMove fun stx move _ => do
-  let .cases disjunction? count := move | throwUnsupportedSyntax
+private def considerCases : AskingElab := fun ref move _ steps => do
+  let .cases about? count := move | throwUnsupportedSyntax
   if ← syncGoalTrackingDecl then introLeadingBindersAndArrows
   if (← getGoals).isEmpty then
-    logWarningAt stx "This step has no effect because all goals are already closed."
-  else match disjunction? with
-    | some disjunction => considerCasesOf stx disjunction count
-    | none => withRef stx (recordLeanTactic "-- case split")
+    logWarningAt ref "This step has no effect because all goals are already closed."
+  else
+    -- The steps under the sentence are the cases themselves, or show that there are no others.
+    let env ← getEnv
+    let isCase (step : Syntax) := (readHeader? env step[0] fun
+      | m@(.case ..) => some m
+      | _ => none).isSome
+    let (cases, steps) := if steps[0]?.any isCase then (steps, #[]) else (#[], steps)
+    match about? with
+    | some about => splitInto ref about count steps
+    | none =>
+      if !steps.isEmpty then return ← elabStrayIndent ref steps
+      recordLeanTactic "-- case split" .above
+    if !cases.isEmpty then runCases cases
 
-/-- If `p` is a negation (`¬Q`, `a ≠ b`, `x ∉ A`, or any alias unfolding to `Q → False`),
-return `some Q`. -/
-private def unwrapNegProp? (p : Expr) : MetaM (Option Expr) := do
-  let p ← instantiateMVars p
-  if p.isAppOfArity ``Not 1 then
-    return some p.appArg!
-  if p.isAppOfArity ``Ne 3 then
-    let eqConst := mkConst ``Eq p.getAppFn.constLevels!
-    return some (mkApp3 eqConst p.appFn!.appFn!.appArg! p.appFn!.appArg! p.appArg!)
-  match ← whnf p with
-  | .forallE _ dom body _ =>
-    if body.hasLooseBVars then return none
-    return if (← whnf body).isConstOf ``False then some dom else none
-  | _ => return none
+@[distill_clause Move.cases] def elabCases := considerCases.clause
+@[distill_indented_section Move.cases] def elabCasesWithSteps := considerCases.section
 
 /-- Find an open tracked case-branch goal whose local context contains a hypothesis
 matching `pTy` (or matching `Q` when `pTy` is `¬¬Q`, returning `some fvarId` to bridge). -/
@@ -109,8 +146,8 @@ private def findGoalWithHyp? (goals : List MVarId) (pTy : Expr) :
     if !branchGoals.contains g then continue
     let found ← g.withContext do
       let lctx ← getLCtx
-      let doubleNegInner? ← match ← unwrapNegProp? pTy with
-        | some inner => unwrapNegProp? inner
+      let doubleNegInner? ← match ← negated? pTy with
+        | some inner => negated? inner
         | none => pure none
       let mut bridge? : Option FVarId := none
       for decl in lctx do
@@ -146,7 +183,7 @@ private def findGoalWithFacts? (goals : List MVarId) (facts : Array Syntax) (obj
           ConnTree.withExistsParts? decl.type objects facts.size fun _ tree => do
             let same ← (tree.leaves.zip facts).allM fun (part, fact) => do
               try
-                isDefEq part (← Tactic.elabTermEnsuringType fact (mkSort Level.zero))
+                isDefEq part (← Tactic.elabTermEnsuringType (← distillPropToTerm fact) (mkSort Level.zero))
               catch _ => pure false
             if !same then return none
             let mut names := #[]
@@ -181,7 +218,7 @@ private def elabCaseWithParts (headerRef : Syntax) (facts : Array Syntax) (objec
   withEnableInfoTree false <| withoutRecover <| evalTactic tac
   -- The facts can now be read where they hold, which is what hovering over them needs.
   withMainContext do
-    for fact in facts do discard <| Tactic.elabTermEnsuringType fact (mkSort Level.zero)
+    for fact in facts do discard <| elabDistillProp fact
   withRef headerRef (recordLeanTactic lean)
   runCaseBranch headerRef (← getMainGoal) childTacs
   setGoals (goals.take idx ++ goals.drop (idx + 1))
@@ -224,7 +261,7 @@ private def elabCaseHolds (headerRef propStx : Syntax) (childTacs : Array Syntax
     -- If the opening case is a negation `¬Q` (including `a ≠ b`, `x ∉ A`, or aliases),
     -- split on `Q` and pair the opening block with the negative branch.
     let (baseProp, negFirst) ← g0.withContext do
-      match ← unwrapNegProp? pTy with
+      match ← negated? pTy with
       | some q => return (q, true)
       | none => return (← instantiateMVars pTy, false)
     let hName ← g0.withContext (mkPropHypName baseProp "h")
@@ -289,6 +326,6 @@ def extractSwappedCdot : SectionExtractFn := fun _ allLines =>
 @[distill_step_render by_cases]
 def renderByCasesStep : StepRenderFn := fun step => do
   if step.branches.size != 2 || step.branches.all (·.gives.facts.isEmpty) then return none
-  return some { kind := .split, phrase := ← Move.say (.cases none 2) }
+  return some { kind := .split, phrase := ← Move.say (.cases none (some 2)) }
 
 end Distill.English

@@ -1,0 +1,107 @@
+import Distill.English.Inductive
+
+/-!
+# Induction
+
+`We proceed by induction on n.` leaves a goal for each constructor of the type of `n`. Those without an
+induction hypothesis are base cases, and the others are steps. `Base case:` and `Inductive step:` go
+to the next one of each, and can have the proof indented under them.
+
+Distill names the new number, and `Suppose that the claim holds for m.` or `Let m : Nat.` renames it.
+-/
+
+namespace Distill.English
+
+open Lean Meta Elab Tactic Distill.Core
+
+/-- The variable that a goal `∀ n, ...` calls `name`, after introducing everything up to it. -/
+private partial def introduceUpTo (ref : Syntax) (name : Name) : TacticM Unit := withMainContext do
+  if (← getLCtx).usesUserName name then return ()
+  let g ← getMainGoal
+  let .forallE binder type _ _ := ← whnfR (← g.getType)
+    | throwErrorAt ref "there is no {name} here to do induction on"
+  let binder ← if ← isProp type then mkPropHypName type else pure binder.eraseMacroScopes
+  replaceMainGoal [(← g.intro binder).2]
+  recordLeanTactic s!"intro {binder}" .above
+  introduceUpTo ref name
+
+/-- The names in the goal that induction makes sense for. -/
+private def candidates : TacticM (Array Name) := withMainContext do
+  let target ← instantiateMVars (← getMainTarget)
+  let bound := match target with
+    | .forallE name type _ _ => #[(name.eraseMacroScopes, type)]
+    | _ => #[]
+  let free ← (collectFVars {} target).fvarIds.mapM fun h => return (← h.getUserName, ← h.getType)
+  let isRecursive (type : Expr) : MetaM Bool := do
+    let some name := (← whnf type).getAppFn.constName? | return false
+    let some (.inductInfo info) := (← getEnv).find? name | return false
+    return info.isRec
+  return (← (bound ++ free).filterM (isRecursive ·.2)).map (·.1)
+
+private def induct : AskingElab := fun ref move _ steps => do
+  let .induct object? := move | throwUnsupportedSyntax
+  let object : Ident ← match object? with
+    | some object => pure ⟨object⟩
+    | none => match ← candidates with
+      | #[name] => pure (mkIdentFrom ref name)
+      | _ => throwErrorAt ref "Say what the induction is on, as in \"by induction on n\"."
+  unless object.raw.isIdent do throwErrorAt object "induction is on an object that has a name"
+  introduceUpTo object object.getId
+  withMainContext do
+    let e ← Tactic.elabTerm object none
+    let alternatives ← forAlternatives e true fun _ a => return (← a.pattern, !a.hypotheses.isEmpty)
+    let lines := alternatives.toList.map fun (pattern, _) => s!"  | {pattern} => ?_"
+    let lean := "\n".intercalate (s!"induction {object.getId} with" :: lines)
+    let before := (← getGoals).length
+    let known ← getLCtx
+    runWritten ref lean
+    recordLeanTactic lean .above
+    let goals := (← getGoals).take ((← getGoals).length + 1 - before)
+    let goals ← (goals.toArray.zip alternatives).mapM fun (g, _, isStep) => g.withContext do
+      let mut objects := #[]
+      for d in ← getLCtx do
+        if !known.contains d.fvarId && !d.isImplementationDetail && !(← isProp d.type) then
+          objects := objects.push d.fvarId
+      return (g, isStep, if isStep then objects else #[])
+    modifyGoalTracking fun gt => { gt with inductionGoals := goals ++ gt.inductionGoals }
+  if !steps.isEmpty then runCases steps
+
+@[distill_clause Move.induct] def elabInduct := induct.clause
+@[distill_indented_section Move.induct] def elabInductWithSteps := induct.section
+
+private def inductionCase : AskingElab := fun ref move _ steps => do
+  let .inductionCase isStep closes := move | throwUnsupportedSyntax
+  let goals ← getGoals
+  let parts := (← getGoalTracking).inductionGoals.filter (·.2.1 == isStep)
+  -- In a Lean `induction`, the goal is the case that the sentence is about.
+  let isLean := (← getGoalTracking).inductionGoals.isEmpty && !goals.isEmpty
+  let some i := if isLean then some 0 else goals.findIdx? fun g => parts.any (·.1 == g)
+    | throwErrorAt ref s!"There is no {if isStep then "inductive step" else "base case"} left to show."
+  if i > 0 then recordLeanTactic s!"rotate_left {i}" .above
+  let rest := goals.drop (i + 1) ++ goals.take i
+  setGoals (goals[i]! :: rest)
+  if closes || !steps.isEmpty then
+    let claim ← goals[i]!.getType
+    { claim : Obligation }.closeGoal ref steps
+
+@[distill_clause Move.inductionCase] def elabInductionCase := inductionCase.clause
+@[distill_indented_section Move.inductionCase]
+def elabInductionCaseWithSteps := inductionCase.section
+
+@[distill_clause Move.supposeFor]
+def elabSupposeFor : ClauseElab := onMove fun ref move _ => do
+  let .supposeFor object := move | throwUnsupportedSyntax
+  if ← nameInductionObject object.getId then return ()
+  -- The goal can also say it: `∀ k, P k → P (k + 1)`.
+  let name := object.getId
+  let g ← getMainGoal
+  let .forallE _ _ (.forallE _ claim _ _) _ := ← g.withContext do whnfR (← g.getType)
+    | throwErrorAt ref "This is not the step of an induction, so say what is supposed."
+  unless claim.hasLooseBVars do
+    throwErrorAt ref "This is not the step of an induction, so say what is supposed."
+  let (_, g) ← g.intro name
+  let h ← g.withContext (mkFreshHypName "ih")
+  replaceMainGoal [(← g.intro h).2]
+  recordLeanTactic s!"intro {name} {h}"
+
+end Distill.English

@@ -55,7 +55,7 @@ theorem t (n : Nat) : dbl n = 2 * n := by rw [dbl, Nat.two_mul]"
       "  Since c + 1 < b and b ≤ c, False."]
   -- `simp`, without the lemmas that only tidy up.
   opens "theorem t (l : List Nat) (p : Prop) (h : p) : (l ++ []).length + 0 = l.length ∧ p := by simp [h]"
-    ["Since p, (l ++ []).length + 0 = l.length ∧ p by simplification.",
+    ["Since p, (l ++ []).length + 0 = l.length and p by simplification.",
       "  We have (l ++ []).length + 0 = l.length ∧ p ↔ l.length + 0 = l.length ∧ p (by List.append_nil)."]
   -- `omega`: the bounds that it derived.
   opens "theorem t (x y : Nat) (h : x < y) (k : 2 * y < 5) : x < 4 := by omega"
@@ -69,18 +69,18 @@ theorem t (n : Nat) : dbl n = 2 * n := by rw [dbl, Nat.two_mul]"
       "  Because 2 * x - y = 1 and y = 3 * x, we have that 0 = x + 1.",
       "  Since 0 = x + 1 and 0 ≤ x, False."]
   -- Every part of a proof is shown, however it is written.
-  let both := ["We show both directions.", "First, we show that q → p.", "  Suppose that q.",
-    "  Since p ↔ q and q, p.", "Next, we show that p → q."]
+  let both := ["We show both directions.", "First, we show that if q then p.", "  Suppose that q.",
+    "  Since p ↔ q and q, p.", "Next, we show that if p then q."]
   opens "theorem t (p q : Prop) (h : p ↔ q) : q ↔ p where
   mp x := by
     have y := h.2 x
     exact y
-  mpr := h.1" (both ++ ["  Since p ↔ q, p → q."])
+  mpr := h.1" (both ++ ["  Since p if and only if q, if p then q."])
   opens "theorem t (p q : Prop) (h : p ↔ q) : q ↔ p := by
   constructor
   · intro x
     exact h.2 x
-  · exact h.1" (both ++ ["  Since p ↔ q, p → q."])
+  · exact h.1" (both ++ ["  Since p if and only if q, if p then q."])
   opens "theorem t : ∀ n : Nat, 0 + n = n
   | 0 => by rfl
   | n + 1 => by omega"

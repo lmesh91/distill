@@ -1,5 +1,6 @@
 import Lean
 import Distill.Core.Registry
+import Distill.English.Grammar
 
 /-!
 # Distill English Syntax & Line/Block Framing Parser Boundary
@@ -133,7 +134,8 @@ private def distillTermStopWords : Array String := #[
   "clearly", "certainly", "immediately", "directly", "obviously", "evidently",
   "indeed", "likewise", "similarly", "symmetrically", "moreover", "furthermore",
   "however", "plainly", "simply", "naturally", "trivially", "automatically",
-  "unconditionally", "precisely", "equivalently", "easily", "readily", "always"
+  "unconditionally", "precisely", "equivalently", "easily", "readily", "always",
+  "be", "such", "that", "work", "works", "separately"
 ]
 
 /-- Find the byte position of the first sentence-ending `.` (followed by whitespace or EOF)
@@ -262,7 +264,12 @@ private def supportedSentenceForms : Array (String × String) := #[
   ("observe", "Observe that P : <proof>."),
   ("we", "We show both inclusions."),
   ("by", "By extensionality, A = B."),
-  ("it", "It suffices to show that P.")
+  ("it", "It suffices to show that P."),
+  ("suppose", "Suppose, for contradiction, that P."),
+  ("this", "This is a contradiction."),
+  ("we", "We prove the contrapositive."),
+  ("choose", "Choose x such that P."),
+  ("take", "Take x = a.")
 ]
 
 private def formSimilarity (badTok firstWord form : String) : Nat :=
@@ -351,7 +358,7 @@ scoped syntax (name := dlaWord)
   (&"Certainly" <|> &"Clearly" <|> &"Immediately" <|> &"Again" <|> &"Directly"
    <|> &"Automatically" <|> &"Evidently" <|> &"Obviously" <|> &"Indeed"
    <|> &"Likewise" <|> &"Similarly" <|> &"Symmetrically" <|> &"Moreover"
-   <|> &"Also" <|> &"Furthermore" <|> &"However" <|> &"Here" <|> &"Now"
+   <|> &"Also" <|> &"But" <|> &"Furthermore" <|> &"However" <|> &"Here" <|> &"Now"
    <|> &"Next" <|> &"Finally" <|> &"First" <|> &"Second" <|> &"Third"
    <|> &"Unconditionally" <|> &"Trivially" <|> &"Plainly" <|> &"Simply"
    <|> &"Naturally" <|> &"Precisely" <|> &"Equivalently"
@@ -405,55 +412,11 @@ scoped syntax (name := dvlMore)
   distill_var_list : distill_var_list
 scoped syntax (name := dvlSingle) ident : distill_var_list
 
-scoped syntax (name := dflCons)
-  atomic(distillTerm (" holds")?
-    (atomic(", " "and " notFollowedBy(
-      &"therefore" <|> &"thus" <|> &"hence" <|> &"so" <|> &"let"
-      <|> &"take" <|> &"fix" <|> &"suppose" <|> &"assume"))
-     <|> " and " <|> " with "
-     <|> atomic(", " lookahead(distillTerm ", "))))
-  distill_fact_list : distill_fact_list
-scoped syntax (name := dflSingle) (priority := low) distillTerm (" holds")? : distill_fact_list
+/-- "P, Q, and R", "P with Q" -/
+scoped syntax (name := dflFacts) propositionParser (" with " propositionParser)* : distill_fact_list
 
--- Propositions
-scoped syntax (name := dpIf)
-  ("if " <|> &"If ") distill_prop ((", " ("then ")?) <|> "then ") distill_prop : distill_prop
-scoped syntax (name := dpForEveryTyped) (priority := high)
-  ("for " <|> &"For ") atomic((&"every " <|> &"all " <|> &"any ") (&"two " <|> &"three ")?
-    distill_phrase_word distill_var_list ", ")
-  distill_prop : distill_prop
-scoped syntax (name := dpForEvery) (priority := high)
-  ("for " <|> &"For ") atomic((&"every " <|> &"all " <|> &"any ") distill_var_list ", ")
-  distill_prop : distill_prop
-scoped syntax (name := dpExists)
-  atomic((&"there " <|> &"There ") "exists ") (&"an " <|> &"some " <|> &"a ")? (&"element ")? ident
-  &"such " &"that " distill_prop : distill_prop
-scoped syntax (name := dpImplies) atomic(distillTerm " implies ") distill_prop : distill_prop
-scoped syntax (name := dpWhenever) atomic(distillTerm " whenever ") distill_prop : distill_prop
-scoped syntax (name := dpAnd)
-  atomic(distillTerm (distill_paren)? (" holds")?
-    (atomic(" and " &"that ") <|> " and ")
-    notFollowedBy(&"therefore" <|> &"thus" <|> &"hence" <|> &"so"))
-  distill_prop : distill_prop
-scoped syntax (name := dpOr)
-  (&"either ")? atomic(distillTerm (distill_paren)? " or ") distill_prop : distill_prop
-scoped syntax (name := dpBothAnd)
-  &"both " distillTerm (distill_paren)?
-  (atomic(" and " &"that ") <|> " and ") distill_prop : distill_prop
-scoped syntax (name := dpBelongs)
-  atomic(term:max (&" belongs " "to " <|> " in ")) term : distill_prop
-scoped syntax (name := dpNotBelongs)
-  atomic(term:max &" does " &"not " &"belong " "to ") term : distill_prop
-scoped syntax (name := dpExistsIn)
-  atomic((&"there " <|> &"There ") "exists ") (&"an " <|> &"some " <|> &"a ")? (&"element ")?
-  ident (" ∈ " <|> " in ") term
-  (&" such " &"that " distill_prop)? : distill_prop
-scoped syntax (name := dpExistsBelongs)
-  atomic((&"there " <|> &"There ") "exists ") (&"an " <|> &"some " <|> &"a ")?
-  &"element " &"belonging " "to " term : distill_prop
-scoped syntax (name := dpAndChain)
-  atomic(distillTerm ", " distillTerm ", " "and ") distill_prop : distill_prop
-scoped syntax (name := dpTerm) (priority := low) distillTerm (" holds")? : distill_prop
+/-- A proposition: see `Distill.English.Grammar`. -/
+scoped syntax (name := dpProposition) propositionParser : distill_prop
 
 -- Justifications
 scoped syntax (name := drBy)
@@ -467,12 +430,17 @@ scoped syntax (name := ddToShow)
   : distill_discourse
 scoped syntax (name := ddByReason)
   atomic(
-    (&"By " <|> "by " <|> &"Using " <|> &"using " <|> &"Applying " <|> &"applying "
+    (atomic(&"By " notFollowedBy(&"way ")) <|> "by " <|> &"Using " <|> &"using " <|> &"Applying " <|> &"applying "
      <|> &"Unfolding " <|> &"unfolding ")
     notFollowedBy(
       &"reflexivity" <|> &"induction" <|> &"this " <|> &"contradiction"
       <|> &"cases" <|> &"case " <|> &"rewriting"))
   atomic((&"the ")? &"definition " &"of ")? distill_phrase_word+ (", ")? : distill_discourse
+
+/-- The part of an induction that a sentence is about: "For the base case, f 0 = 0." -/
+scoped syntax (name := ddInductionCase)
+  atomic(&"For " &"the " lookahead(&"base " <|> &"inductive " <|> &"induction ") distill_clause ", ")
+  : distill_discourse
 
 -- The clauses themselves are in `Distill.English.Wordings`.
 
@@ -486,6 +454,11 @@ scoped syntax (name := dscBareClaim) (priority := low)
 scoped syntax (name := dlSemi) "; " distill_adverb* : distill_link
 scoped syntax (name := dlColon) ": " distill_adverb* : distill_link
 scoped syntax (name := dlConseq) atomic((", ")? distill_link_word distill_adverb*) : distill_link
+/-- A remark on the claim before it: "x ∈ A, a contradiction" or "x ∈ A, as required". -/
+scoped syntax (name := dlRemark)
+  atomic(", " lookahead((&"a " &"contradiction") <|> &"contradicting" <|> &"as "
+    <|> (&"which " (&"is " <|> &"contradicts " <|> &"completes " <|> &"finishes " <|> &"concludes "))))
+  : distill_link
 scoped syntax (name := dlAnd)
   atomic((", ")? "and " (distill_link_word)? distill_adverb*) : distill_link
 
@@ -963,11 +936,13 @@ def distillProofBlock.formatter : PrettyPrinter.Formatter :=
 
 /-! ## 6. Statement Lines & `distill` Declaration Commands -/
 
-scoped syntax (name := dsLetType)
-  "Let " distill_var_list &" be " (&"a " <|> &"an ")?
-  distill_title_word+ distillPeriod : distill_stmt_line
-scoped syntax (name := dsLetTyped)
-  "Let " distill_var_list " : " term distillPeriod : distill_stmt_line
+/-- "Let A, B, and C be sets.", "Let n be an integer and m a natural number." -/
+scoped syntax (name := dsLetBe)
+  atomic("Let " distill_var_list &" be ") (&"a " <|> &"an ")? descriptionParser
+  (atomic((", ")? " and " (&"let ")? distill_var_list ((&"be " (&"a " <|> &"an ")?) <|> &"a " <|> &"an ")) descriptionParser)*
+  distillPeriod : distill_stmt_line
+/-- "Let x ∈ A." -/
+scoped syntax (name := dsLet) "Let " objectsParser distillPeriod : distill_stmt_line
 scoped syntax (name := dsSuppose)
   ("Suppose " <|> "Assume ") (&"that ")? distill_fact_list distillPeriod : distill_stmt_line
 scoped syntax (name := dsThen)

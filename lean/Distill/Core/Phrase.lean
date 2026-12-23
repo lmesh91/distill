@@ -1,0 +1,201 @@
+import Distill.Core.Context
+import Distill.Core.RenderCache
+import Distill.Core.Registry
+
+/-!
+# Printing formulas, and phrases with formulas in them
+
+A `Phrase` keeps words and formulas apart, and has the same text as Distill source.
+-/
+
+namespace Distill.Core
+
+open Lean Meta
+
+/-! ## Printing -/
+
+/-- Limit how long `act` may take, to about a tenth of what Lean allows a declaration. Most formulas
+need a thousandth of this. -/
+def withPrintingLimit (act : MetaM α) : MetaM α :=
+  withCurrHeartbeats <| withTheReader Core.Context (fun c => { c with maxHeartbeats := 20000 * 1000 }) act
+
+/-- Do `act`, or give `otherwise` if it fails or takes too long. -/
+def withinLimit (otherwise : α) (act : MetaM α) : MetaM α :=
+  tryCatchRuntimeEx (withPrintingLimit act) fun _ => return otherwise
+
+/-- Whether a variable has a name that Lean made up, which must not be shown. -/
+def hasMadeUpName (d : LocalDecl) : Bool :=
+  !d.isImplementationDetail && (d.userName.hasMacroScopes ||
+    match d.userName with
+    | .str .anonymous s => s.isEmpty || s.startsWith "_"
+    | n => n.isAnonymous)
+
+/-- Give every variable a name that can be shown, and no two the same one. Lean hides a variable when
+a later one has its name, and shows it as `x✝`. A name depends only on the variables before it, so a
+variable has the same name in every step of a proof. -/
+def withReadableNames (lctx : LocalContext) : MetaM LocalContext := do
+  let letters := #["x", "y", "z", "a", "b", "c", "p", "q", "r", "u", "v", "w"]
+  let mut out := lctx
+  let mut used : Std.HashSet String := {}
+  for d in lctx do
+    if d.isImplementationDetail then continue
+    let given := toString d.userName.eraseMacroScopes
+    let hasNone := d.userName.isAnonymous || given.isEmpty || given.startsWith "_"
+    let mut name := given
+    if hasMadeUpName d && (← try isProp d.type catch _ => pure false) then
+      let mut i := 1
+      while used.contains s!"h{i}" do i := i + 1
+      name := s!"h{i}"
+    else
+      if hasNone then name := (letters.find? (!used.contains ·)).getD "x"
+      while used.contains name do name := name ++ "'"
+    used := used.insert name
+    if name != toString d.userName then out := out.setUserName d.fvarId (.mkSimple name)
+  return out
+
+/-- Whether `withReadableNames` gives a variable another name. This is quick to see for most. -/
+private def needsName (lctx : LocalContext) (d : LocalDecl) : Bool :=
+  hasMadeUpName d || lctx.any fun other => !other.isImplementationDetail && other.index < d.index &&
+    (other.userName == d.userName ||
+      hasMadeUpName other && other.userName.eraseMacroScopes == d.userName)
+
+/-- What decides how `e` is printed. Two formulas that differ only in the identity of their
+variables, such as `x ∈ A` before and after `A` is introduced again, have the same key. -/
+private def formulaKey (lctx : LocalContext) (e : Expr) : Expr × Array (Name × Expr) :=
+  let decls := (relevantLCtx lctx e).decls.toArray.filterMap id
+  let index : Std.HashMap FVarId Nat :=
+    decls.zipIdx.foldl (init := {}) fun m (d, i) => m.insert d.fvarId i
+  let anonymize (e : Expr) : Expr := if !e.hasFVar then e else e.replace fun
+    | .fvar id => index[id]?.map fun i => .fvar ⟨.num `_distill_key i⟩
+    | _ => none
+  (anonymize e, decls.map fun d => (d.userName, anonymize d.type))
+
+/-- Lean's printer chooses another name if this one is taken inside. -/
+private def withReadableBinder : Expr → Expr
+  | .lam x type body info => .lam x.eraseMacroScopes type body info
+  | .forallE x type body info => .forallE x.eraseMacroScopes type body info
+  | e => e
+
+/-- Pretty-print an `Expr` without universe, explicit-arg, or hygienic `✝` noise. -/
+def ppExprClean (e : Expr) : MetaM String := do
+  let e ← instantiateMVars e
+  let lctx ← getLCtx
+  let vars := (collectFVars {} e).fvarIds
+  -- Renaming looks at every hypothesis, so only do it for a formula that needs it.
+  let rename := vars.any fun id => (lctx.find? id).any (needsName lctx)
+  let print : MetaM String := do
+    withLCtx (← if rename then withReadableNames lctx else pure (relevantLCtx lctx e)) #[] do
+      withOptions (fun o => o.setBool `pp.universes false |>.setBool `pp.explicit false) do
+        let e ← Meta.transform e (pre := fun sub => do
+          if sub.isApp && sub.getAppFn.isLambda then return .visit sub.headBeta
+          if sub.isBinding && sub.bindingName!.hasMacroScopes then
+            return .continue (withReadableBinder sub)
+          if sub.isAppOfArity ``List.Mem 3 then
+            try return .done (← mkAppM ``Membership.mem #[sub.appArg!, sub.appFn!.appArg!])
+            catch _ => return .continue
+          return .continue)
+        return (← ppExpr e).pretty
+  if rename || e.hasExprMVar then print
+  else cached (·.formulas) (formulaKey lctx e) print
+
+/-- Whether `source` means `e` when Lean reads it here. -/
+def readsAs (source : String) (e : Expr) : MetaM Bool := withoutModifyingState do
+  let .ok stx := Parser.runParserCategory (← getEnv) `term source | return false
+  -- If it takes Lean too long to say, it has not said so.
+  withinLimit false do
+    let read ← Elab.Term.TermElabM.run' <| Elab.Term.withoutErrToSorry do
+      instantiateMVars (← Elab.Term.elabTermAndSynthesize stx (some (mkSort .zero)))
+    return !read.hasExprMVar && (← isDefEq read e)
+
+/-- Print the claim of a statement so that it can be read back. A claim about an object `x : ℤ` says
+enough about its types, but `1 + 1 = 2` alone is about natural numbers. So a claim that is not about
+any object gets as many types as Lean needs to read it as the same claim. -/
+def ppClaim (e : Expr) : MetaM String := do
+  let plain ← ppExprClean e
+  let isAboutObject ← (collectFVars {} e).fvarIds.anyM fun id => do
+    let type ← id.getType
+    return !type.isSort && (← isClass? type).isNone
+  if isAboutObject then return plain
+  let withTypes (left : Bool) : MetaM String :=
+    withOptions (·.setBool `pp.funBinderTypes true) do
+      let leftSide := SubExpr.Pos.root.pushAppFn.pushAppArg
+      let options := if left then ({} : SubExpr.PosMap Options).insert leftSide
+          (({} : Options).setBool `pp.analysis.needsType true) else {}
+      return (← PrettyPrinter.ppExprWithInfos e (optsPerPos := options)).fmt.pretty
+  if ← readsAs plain e then return plain
+  for left in [false, true] do
+    let source ← withTypes left
+    if ← readsAs source e then return source
+  return plain
+
+/-- Normalize a binder `Name` into a clean display name, inventing `h1`/`x` for anonymous or
+hygienic names. -/
+def cleanBinderName (n : Name) (isPropTy : Bool) (idx : Nat := 0) : String :=
+  let raw := toString n.eraseMacroScopes
+  if raw.isEmpty || raw == "_" || raw.startsWith "_" || n.hasMacroScopes then
+    if isPropTy then s!"h{idx + 1}" else if idx == 0 then "x" else s!"x{idx + 1}"
+  else raw
+
+/-! ## Phrases -/
+
+/-- Some English. -/
+structure Phrase where
+  /-- What the reader sees, with hovers. -/
+  text : RichText := #[]
+  /-- The same as Distill source. -/
+  source : String := ""
+  deriving Inhabited
+
+/-- Words that mean nothing by themselves. -/
+instance : Coe String Phrase := ⟨fun s => { text := if s.isEmpty then #[] else #[.text s], source := s }⟩
+
+instance : Append Phrase where
+  append a b :=
+    let text := match a.text.back?, b.text[0]? with
+      | some (TextPart.text s), some (TextPart.text t) =>
+        a.text.pop.push (TextPart.text (s ++ t)) ++ b.text.extract 1
+      | _, _ => a.text ++ b.text
+    { text, source := a.source ++ b.source }
+
+/-- A formula or a variable, which is shown as mathematics. -/
+def mathPhrase (s : String) : Phrase := { text := if s.isEmpty then #[] else #[.math s], source := s }
+
+/-- Fill the slots of a sentence: `say "Since {facts}, {claim}." [("facts", …), ("claim", …)]`. -/
+def say (sentence : String) (slots : List (String × Phrase) := []) : Phrase :=
+  match sentence.splitOn "{" with
+  | [] => ""
+  | first :: parts => parts.foldl (init := first) fun out part =>
+    match part.splitOn "}" with
+    | slot :: rest => out ++ (slots.lookup slot).getD "" ++ ("}".intercalate rest : String)
+    | [] => out
+
+/-- "a", "a and b", or "a, b, and c". -/
+def listPhrases (ps : List Phrase) : Phrase :=
+  match ps with
+  | [] => ""
+  | [a] => a
+  | [a, b] => a ++ " and " ++ b
+  | a :: more =>
+    more.dropLast.foldl (init := a) (fun (out p : Phrase) => out ++ ", " ++ p) ++ ", and " ++
+      more.getLast!
+
+/-- One sentence after another. -/
+def joinSentences : List Phrase → Phrase
+  | [] => {}
+  | first :: more => more.foldl (init := first) fun (out p : Phrase) => out ++ " " ++ p
+
+/-- The phrase on one line, for formulas that Lean prints on several. -/
+def Phrase.oneLine (p : Phrase) : Phrase :=
+  { text := p.text.map go, source := join p.source }
+where
+  join (s : String) : String := if !s.contains '\n' then s else
+    " ".intercalate ((s.split Char.isWhitespace).toStringList.filter (!·.isEmpty))
+  go : TextPart → TextPart
+    | .text s => .text s
+    | .math s => .math (join s)
+    | .code s => .code s
+    | .atom info children => .atom info (children.map fun
+      | .math s => .math (join s)
+      | part => part)
+
+end Distill.Core

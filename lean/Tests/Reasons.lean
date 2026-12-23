@@ -48,10 +48,10 @@ set_option Elab.async false in
     "instance good_succ (n : Nat) : Good (n + 1) := ⟨Nat.succ_pos n⟩",
     "theorem pos_of_good (n : Nat) [Good n] : 0 < n := Good.pos",
     "theorem uses_instance (n : Nat) : 0 < n + 1 := pos_of_good (n + 1)"]
-  expect steps "clash" ["Since a ∨ b ↔ b ∨ a and a ∨ b, b ∨ a."]
+  expect steps "clash" ["Since a ∨ b ↔ b ∨ a and a ∨ b, b or a."]
   expect steps "is_true" ["Therefore, True."]
-  expect steps "self_iff" ["Therefore, p ↔ p."]
-  expect steps "unfolds" ["By the definition of intersection, x ∈ A ∩ B ↔ x ∈ A ∧ x ∈ B."]
+  expect steps "self_iff" ["Therefore, p if and only if p."]
+  expect steps "unfolds" ["By the definition of intersection, x ∈ A ∩ B if and only if x ∈ A and x ∈ B."]
   expect steps "mentions" ["In particular, A ∩ B = A."]
   expect steps "uses_instance" ["By pos_of_good, 0 < n + 1."]
 

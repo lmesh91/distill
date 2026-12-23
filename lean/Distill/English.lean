@@ -4,5 +4,10 @@ import Distill.English.PropElab
 import Distill.English.Automation
 import Distill.English.Construct
 import Distill.English.Tactics
+import Distill.English.Obligations
+import Distill.English.Existence
+import Distill.English.Contradiction
 import Distill.English.Statement
 import Distill.English.CaseSplits
+import Distill.English.Induction
+import Distill.English.WithoutLoss

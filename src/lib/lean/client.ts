@@ -178,9 +178,63 @@ type Callbacks = {
 const keepAliveMs = 10_000;
 const rpcNeedsReconnect = -32900;
 
+type ResponseHandler = (message: {
+	result?: unknown;
+	error?: { code: number; message: string };
+}) => void;
+type Request = (method: string, params: unknown, onresponse: ResponseHandler) => void;
+
+/** A reference to something that Lean keeps for this session until it is released. */
+type RpcRef = Record<string, unknown>;
+
+/**
+ * `Distill.inspect` for one document. Lean remembers the translation that it sent last, and
+ * translates only what changed since then.
+ */
+function documentInspector(
+	uri: string,
+	request: Request,
+	send: (method: string, params: unknown) => void
+) {
+	let session: { id: string; waiting: number; last?: RpcRef; unused: RpcRef[] } | undefined;
+
+	return (sessionId: string, isCurrent: () => boolean, onresponse: ResponseHandler) => {
+		// References belong to a session, and are gone with it.
+		if (session?.id !== sessionId) session = { id: sessionId, waiting: 0, unused: [] };
+		const current = session;
+		current.waiting++;
+		request(
+			'$/lean/rpc/call',
+			{
+				textDocument: { uri },
+				position: { line: 0, character: 0 },
+				sessionId,
+				method: 'Distill.inspect',
+				params: { keep: true, base: current.last }
+			},
+			(message) => {
+				current.waiting--;
+				const ref = (message.result as { document?: RpcRef } | null | undefined)?.document;
+				if (ref && isCurrent()) {
+					if (current.last) current.unused.push(current.last);
+					current.last = ref;
+				} else if (ref) {
+					// Lean stops checking a version when the next one arrives, so this can be half done.
+					current.unused.push(ref);
+				}
+				// A request that is still under way may name an older reference.
+				if (current.waiting === 0 && current.unused.length > 0) {
+					send('$/lean/rpc/release', { uri, sessionId, refs: current.unused });
+					current.unused = [];
+				}
+				onresponse(message);
+			}
+		);
+	};
+}
+
 /** Typed JSON-RPC contract for every `Distill.*` Lean server method. */
 export interface DistillRpcContract {
-	'Distill.inspect': { params: Record<string, never>; result: DocumentInspection };
 	'Distill.translate': { params: Record<string, never>; result: LineTranslation[] };
 	'Distill.goalAt': { params: { line: number; character: number }; result: GoalAtResult };
 	'Distill.resolveAtom': {
@@ -231,10 +285,7 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 	let keepAlive: ReturnType<typeof setInterval> | undefined;
 	let diagnostics: Diagnostic[] = [];
 	let checkedVersion = 0;
-	const pending = new Map<
-		number,
-		(message: { result?: unknown; error?: { code: number; message: string } }) => void
-	>();
+	const pending = new Map<number, ResponseHandler>();
 	const atomCache = new Map<string, AtomInfo>();
 	const expansionCache = new Map<string, InteractiveStep[]>();
 
@@ -246,11 +297,14 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 		}
 	}
 
-	function request(method: string, params: unknown, onresponse: Parameters<typeof pending.set>[1]) {
+	function request(method: string, params: unknown, onresponse: ResponseHandler) {
 		const id = nextId++;
 		pending.set(id, onresponse);
 		send(method, params, id);
 	}
+
+	const inspectDocument = documentInspector(uri, request, send);
+	const inspectLeanView = documentInspector(leanViewUri, request, send);
 
 	function stopKeepAlive() {
 		clearInterval(keepAlive);
@@ -356,15 +410,9 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 		const requestedVersion = leanViewVersion;
 		const runInspect = () => {
 			if (disposed || !leanViewSessionId || requestedVersion !== leanViewVersion) return;
-			request(
-				'$/lean/rpc/call',
-				{
-					textDocument: { uri: leanViewUri },
-					position: { line: 0, character: 0 },
-					sessionId: leanViewSessionId,
-					method: 'Distill.inspect',
-					params: {}
-				},
+			inspectLeanView(
+				leanViewSessionId,
+				() => requestedVersion === leanViewVersion,
 				({ result, error }) => {
 					if (disposed || requestedVersion !== leanViewVersion) return;
 					if (error?.code === rpcNeedsReconnect && retriesLeft > 0) {
@@ -408,15 +456,9 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 		if (!sessionId || checkedVersion !== version) return;
 		const requestedVersion = version;
 		if (callbacks.oninspection) {
-			request(
-				'$/lean/rpc/call',
-				{
-					textDocument: { uri },
-					position: { line: 0, character: 0 },
-					sessionId,
-					method: 'Distill.inspect',
-					params: {}
-				},
+			inspectDocument(
+				sessionId,
+				() => requestedVersion === version,
 				({ result, error }) => {
 					if (disposed || requestedVersion !== version) return;
 					if (error?.code === rpcNeedsReconnect) {

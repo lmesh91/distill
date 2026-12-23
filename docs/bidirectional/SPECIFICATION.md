@@ -20,6 +20,9 @@ The rules that the English and Lean views must keep. [`CONSTITUTION.md`](../../C
 - **2.4** When a document is verified, the Lean shown in Code view MUST verify on its own.
 - **2.5** English produced from Lean SHOULD be valid Distill English that proves the same statement. Steps shown as opaque are the exception.
 - **2.6** A `sorry` that the Lean view adds to close an unfinished proof MUST NOT be saved.
+- **2.7** Text that was typed in a view MUST stay in that view as it was typed, also while Lean cannot read it. The other view keeps its last translation until then.
+- **2.8** The indentation of a line MUST be the writer's choice. Lines that are indented below a step are its proof.
+- **2.9** In Document view, only formulas are set as mathematics. The words between them MUST be text.
 
 ## 3. Identity and versions
 
@@ -53,6 +56,8 @@ The rules that the English and Lean views must keep. [`CONSTITUTION.md`](../../C
 | 2.4      | `scripts/test-view-agreement.py`, `Tests.RecordedLeanSuite`                                           |
 | 2.5      | `Tests.DemoLevels`, `Tests.SetsRoundTrip`, `Tests.CaseSplitsSuite`                                    |
 | 2.6, 5.2 | `Tests.UnfinishedProofs`, `scripts/test-block-edits-browser.py`                                       |
+| 2.7, 2.8 | `scripts/test-typing-browser.py`, `Tests.IndentedProofs`                                              |
+| 2.9      | `Tests.WordsAndFormulas`                                                                              |
 | 3.1      | `Tests.RpcSuite`                                                                                      |
 | 3.2      | `src/lib/lean/client.test.ts`, `src/lib/editor/editorState.test.ts`                                   |
 | 4.2, 5.1 | `Tests.Regression`                                                                                    |

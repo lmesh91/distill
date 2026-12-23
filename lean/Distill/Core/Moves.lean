@@ -1,4 +1,4 @@
-import Distill.Core.Hover
+import Distill.Core.Formula
 import Distill.Core.Methods
 import Distill.Core.Connectives
 
@@ -26,6 +26,8 @@ inductive Intro (φ : Type) where
   /-- An object given by a fact about it: `Let x ∈ A.` -/
   | member (fact : φ)
   | fact (fact : φ)
+  /-- Objects with what is said of them, in one phrase: `Let n be an even integer.` -/
+  | described (names : Array φ) (phrase : φ)
   deriving Inhabited
 
 /-- How a claim relates to the steps before it. -/
@@ -68,10 +70,31 @@ inductive Move (φ ρ : Type) where
   /-- The steps inside this one show `goal`. -/
   | prove (goal : φ) (reason : ρ)
   | split (parts : Array φ) (into : Parts) (reason : ρ)
-  /-- Consider the cases of `disjunction`, or whether some proposition holds. -/
-  | cases (disjunction : Option φ) (count : Nat)
+  /-- Consider the cases of `about`: a disjunction, another fact that can hold for different reasons,
+  or an object of an inductive type. Without it, the cases are whether something holds. -/
+  | cases (about : Option φ) (count : Option Nat)
   /-- The case that gives `facts`, about `objects`. -/
   | case (facts : Array φ) (objects : Array Name)
+  /-- An existence statement gives `objects` with these `facts`. It is one of `sources`, or follows
+  from them, or is the last one mentioned. Without `objects`, `facts` is one phrase that names them:
+  "an even integer n". -/
+  | obtain (objects facts sources : Array φ) (reason : ρ)
+  /-- What the goal says exists: these `values` for `objects`. `works` if nothing is left to show. -/
+  | witness (objects values : Array φ) (works : Bool)
+  /-- Suppose, for contradiction, that `fact` holds. A contradiction is left to show. -/
+  | suppose (contrary : φ)
+  /-- This is a contradiction. It is one with `facts`, if there are any. -/
+  | contradiction (facts : Array φ) (reason : ρ)
+  /-- Prove the contrapositive, which is `goal`. -/
+  | contrapose (goal : Option φ)
+  /-- Show the goal by induction on `object`, or on the only thing in it that this makes sense for. -/
+  | induct (object : Option φ)
+  /-- The base case of an induction, or its step. `closes` if there is nothing to say about it. -/
+  | inductionCase (isStep closes : Bool)
+  /-- Suppose that what we show by induction holds for `object`. -/
+  | supposeFor (object : φ)
+  /-- Suppose `fact` without loss of generality. That the other case follows is to be shown. -/
+  | wlog (fact : φ)
   /-- Nothing is left to show. -/
   | done
   /-- The proof is left out. -/
@@ -165,7 +188,8 @@ def Move.say : Move Formula Reason → MetaM Phrase
       | .object x (some type) =>
         return (true, Core.say "{x} : {type}" [("x", ← x.phrase), ("type", ← type.phrase)])
       | .member f => return (true, ← f.phrase)
-      | .fact f => return (false, ← f.phrase)
+      | .fact f => return (false, ← f.asClaim)
+      | .described _ f => return (true, ← f.phrase)
     let sayOne := fun (isObject, p) =>
       Core.say (if isObject then "Let {it}." else "Suppose that {it}.") [("it", p)]
     let sentences := introduced.map sayOne
@@ -177,7 +201,8 @@ def Move.say : Move Formula Reason → MetaM Phrase
     let hasMember := items.any fun | .member _ => true | _ => false
     let shown :=
       if items.isEmpty then Core.say "Introduce the goal variables."
-      else if !inOrder || (hasMember && items.size > 1) then
+      else if !inOrder || (hasMember && items.size > 1) ||
+          (facts.length > 1 && facts.any (·.2.hasWords)) then
         joinSentences sentences
       else if facts.isEmpty then Core.say "Let {objects}." slots
       else if objects.isEmpty then Core.say "Suppose that {facts}." slots
@@ -185,18 +210,21 @@ def Move.say : Move Formula Reason → MetaM Phrase
     return { text := shown.text, source }
   | .claim claims facts reason manner closes => do
     let r ← reason.say
+    -- "Since P and Q, P and Q" would say everything twice.
+    let facts := if claims.size == 1 && facts.size > 1 &&
+      facts.all (claims[0]!.conjuncts.contains ·.expr) && claims[0]!.conjuncts.all fun p => facts.any (·.expr == p) then #[] else facts
     let factsFirst := facts.isEmpty || r.statements.isEmpty
-    let slots := [("claims", ← listFormulas claims),
-      ("facts", listPhrases ((if factsFirst then [] else r.statements) ++ (← formulaPhrases facts Formula.asFact))),
+    let slots := [("claims", ← sayClaims claims),
+      ("facts", ← sayFacts facts (before := if factsFirst then [] else r.statements)),
       ("by", if factsFirst then r.after else ""), ("names", r.names)]
     if closes then
       if manner == .known then
-        let known := [("claims", ← listFormulas claims Formula.asFact)]
+        let known := [("claims", ← listFormulas claims (Formula.asFact · (allInWords := claims.size == 1)))]
         return {
           text := (Core.say "We already know that {claims}, which is what we needed to show." known).text
           source := (Core.say "Therefore, {claims}." slots).source }
       if manner == .inParticular then
-        return Core.say "In particular, {claims}." [("claims", ← listFormulas claims Formula.asFact)]
+        return Core.say "In particular, {claims}." [("claims", ← listFormulas claims (Formula.asFact · (allInWords := claims.size == 1)))]
       if r.isLeanName then
         return Core.say (if facts.isEmpty then "By {names}, {claims}."
           else "By {names}, since {facts}, {claims}.") slots
@@ -212,11 +240,11 @@ def Move.say : Move Formula Reason → MetaM Phrase
       | false, false => "Because {facts}, we have that {claims}{by}.") slots
   | .apply objects result reason => do
     return Core.say "Applying this claim to {objects} gives {claim}{by}."
-      [("objects", ← listFormulas objects), ("claim", ← result.phrase), ("by", (← reason.say).after)]
+      [("objects", ← listFormulas objects), ("claim", ← result.asClaim), ("by", (← reason.say).after)]
   | .reduce goal reason facts => do
     let r ← reason.say
-    let slots := [("goal", ← goal.phrase), ("by", r.before),
-      ("facts", ← listFormulas facts Formula.asFact)]
+    let slots := [("goal", ← goal.asClaim), ("by", r.before),
+      ("facts", ← sayFacts facts)]
     return Core.say (match reason.isNone, facts.isEmpty with
       | true, true => "It suffices to show that {goal}."
       | true, false => "Since {facts}, it suffices to show that {goal}."
@@ -224,7 +252,7 @@ def Move.say : Move Formula Reason → MetaM Phrase
       | false, false => "{by}since {facts}, it suffices to show that {goal}.") slots
   | .prove goal reason => do
     let r ← reason.say
-    let goal := [("goal", ← goal.phrase)]
+    let goal := [("goal", ← goal.asClaim)]
     let sentence := Core.say "We show that {goal}." goal
     if reason.theorems.isEmpty then return sentence
     -- The steps inside give the reason in the source.
@@ -232,7 +260,7 @@ def Move.say : Move Formula Reason → MetaM Phrase
       text := (Core.say "We show that {goal} (by {names})." (("names", r.names) :: goal)).text }
   | .split parts into reason => do
     let r ← reason.say
-    let ps ← parts.toList.mapM (·.phrase)
+    let ps ← parts.toList.mapM (·.asClaim)
     let two := parts.size == 2
     let (source, shown) := match into with
       | .inclusions => ("We show both inclusions.", "{by}we show both inclusions: {parts}.")
@@ -248,18 +276,64 @@ def Move.say : Move Formula Reason → MetaM Phrase
     let numbered := ps.zipIdx.map fun (p, i) => (s!"({i + 1}) " : Phrase) ++ p
     let slots := [("by", r.before), ("parts", listPhrases ps), ("numbered", listPhrases numbered)]
     return { text := (Core.say shown slots).text, source }
-  | .cases disjunction count => do
-    let some words := caseCountWord? count | return ""
-    let some d := disjunction | return Core.say "We consider {n} cases." [("n", words)]
-    return Core.say "Since {disjunction}, we consider {n} cases."
-      [("disjunction", ← d.phrase), ("n", words)]
+  | .cases about count => do
+    let count := count.elim "the possible cases" fun n => s!"{caseCountWord n} cases"
+    let some about := about | return Core.say "We consider {cases}." [("cases", count)]
+    let slots := [("about", ← about.asClaim), ("cases", (count : Phrase))]
+    let isFact ← withMCtx about.mctx <| withLCtx about.lctx {} <| isProp about.expr
+    if isFact then return Core.say "Since {about}, we consider {cases}." slots
+    return Core.say "We consider {cases} for {about}." slots
   | .case facts objects => do
     let objects := listPhrases <| objects.toList.map fun x =>
       { text := #[.math (toString x)], source := toString x }
     let verb := if (withoutRepeats facts).size == 1 then "holds" else "hold"
     return Core.say (if objects.source.isEmpty then "Case {facts} {verb}."
       else "Case {facts} {verb} for some {objects}.")
-      [("facts", ← listFormulas facts Formula.asFact), ("verb", verb), ("objects", objects)]
+      [("facts", ← sayFacts facts), ("verb", verb), ("objects", objects)]
+  | .obtain objects facts sources reason => do
+    -- "x ∈ A" is said together with the object.
+    let isMember := objects.size == 1 && facts[0]?.any fun f =>
+      f.expr.isAppOfArity ``Membership.mem 5 && f.expr.appArg! == objects[0]!.expr
+    let (named, facts) := if isMember then (facts.extract 0 1, facts.extract 1) else (objects, facts)
+    let r ← reason.say
+    let slots := [("objects", ← listFormulas named), ("facts", ← listFormulas facts),
+      ("sources", ← sayFacts sources), ("by", r.before)]
+    let such := if facts.isEmpty then "" else " such that {facts}"
+    if sources.isEmpty && facts.isEmpty && !isMember then
+      return Core.say "Let {objects} be such an element." slots
+    if sources.isEmpty && r.before.source.isEmpty then
+      return Core.say (if isMember then s!"Choose \{objects}{such}." else s!"Let \{objects} be{such}.") slots
+    let since := if sources.isEmpty then "" else "Since {sources}, "
+    let sentence := Core.say s!"\{by}{since}we can choose \{objects}{such}." slots
+    return if r.before.source.isEmpty then sentence else
+      Core.say (s!"\{by}{since.decapitalize}we can choose \{objects}{such}.") slots
+  | .witness objects values works => do
+    let given ← (objects.zip values).toList.mapM fun (x, v) => do
+      return Core.say "{x} = {v}" [("x", ← x.phrase), ("v", ← v.phrase)]
+    return Core.say (if !works then "Take {given}."
+      else if given.length == 1 then "We claim that {given} works." else "We claim that {given} work.")
+      [("given", listPhrases given)]
+  | .suppose contrary => do
+    return Core.say "Suppose, for contradiction, that {fact}." [("fact", ← contrary.asClaim)]
+  | .contradiction facts reason => do
+    if facts.isEmpty then return Core.say "This is a contradiction{by}." [("by", (← reason.say).after)]
+    return Core.say "This contradicts the fact that {facts}{by}."
+      [("facts", ← sayFacts facts), ("by", (← reason.say).after)]
+  | .contrapose none => return "We prove the contrapositive."
+  | .contrapose (some goal) => do
+    return Core.say "We prove the contrapositive: {goal}." [("goal", ← goal.asClaim)]
+  | .induct none => return "We proceed by induction."
+  | .induct (some object) => do
+    return Core.say "We proceed by induction on {object}." [("object", ← object.phrase)]
+  | .inductionCase isStep closes => return match isStep, closes with
+    | false, false => "Base case:"
+    | true, false => "Inductive step:"
+    | false, true => "The base case is clear."
+    | true, true => "The inductive step is clear."
+  | .supposeFor object => do
+    return Core.say "Suppose that the claim holds for {object}." [("object", ← object.phrase)]
+  | .wlog fact => do
+    return Core.say "Without loss of generality, suppose that {fact}." [("fact", ← fact.asClaim)]
   | .done => return "We are done."
   | .omit => return { text := #[.text "Proof omitted (gap)."], source := "Proof omitted." }
   | .calculate start links => do

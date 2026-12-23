@@ -18,7 +18,7 @@ private def describe (show_ : φ → String) : Move φ ρ → String
   | .introduce items => "introduce " ++ " | ".intercalate (items.toList.map fun
     | .object x none => show_ x
     | .object x (some t) => s!"{show_ x} : {show_ t}"
-    | .member f | .fact f => show_ f)
+    | .member f | .fact f | .described _ f => show_ f)
   | .claim claims facts _ _ _ => s!"claim {list claims} from {list facts}"
   | .apply objects claim _ => s!"apply {list objects} {show_ claim}"
   | .reduce goal _ _ => s!"reduce {show_ goal}"
@@ -28,6 +28,15 @@ private def describe (show_ : φ → String) : Move φ ρ → String
   | .case facts objects => s!"case {list facts} {objects}"
   | .addUp terms => s!"add {list (terms.map (·.2))}"
   | .shortened => "shortened"
+  | .obtain objects facts sources _ => s!"obtain {list objects} with {list facts} from {list sources}"
+  | .witness objects values works => s!"witness {list objects} = {list values} {works}"
+  | .suppose fact => s!"suppose {show_ fact}"
+  | .contradiction facts _ => s!"contradiction {list facts}"
+  | .contrapose goal => s!"contrapose {goal.elim "" show_}"
+  | .induct object => s!"induct {object.elim "" show_}"
+  | .inductionCase isStep closes => s!"induction case {isStep} {closes}"
+  | .supposeFor object => s!"suppose for {show_ object}"
+  | .wlog fact => s!"wlog {show_ fact}"
   | .done => "done"
   | .omit => "omit"
   | .calculate start links => s!"calculate {show_ start} {list (links.map (·.right))}"
@@ -36,7 +45,7 @@ where list (xs : Array φ) := " | ".intercalate (xs.toList.map show_)
 /-- Read a sentence as a proof does, leaving out words such as "Similarly," at the start. -/
 private def readSentence (sentence : String) : MetaM String := do
   let env ← getEnv
-  let body ← match Parser.runParserCategory env `distill_sent_body (sentence.dropSuffix ".").toString with
+  let body ← match Parser.runParserCategory env `distill_sent_body ((sentence.dropSuffix ".").dropSuffix ":").toString with
     | .ok stx => pure stx
     | .error e => throwError "cannot read '{sentence}': {e}"
   let clause := clauseOf env (mainClause body)
@@ -47,7 +56,7 @@ private def readSentence (sentence : String) : MetaM String := do
 private def formulasOf : Move Formula Reason → Array Formula
   | .introduce items => items.flatMap fun
     | .object x t => #[x] ++ t.toArray
-    | .member f | .fact f => #[f]
+    | .member f | .fact f | .described _ f => #[f]
   | .claim claims facts _ _ _ => claims ++ facts
   | .apply objects claim _ => objects.push claim
   | .reduce goal _ _ | .prove goal _ => #[goal]
@@ -56,7 +65,14 @@ private def formulasOf : Move Formula Reason → Array Formula
   | .case facts _ => facts
   | .calculate start links => #[start] ++ links.map (·.right)
   | .addUp terms => terms.flatMap fun (times?, term) => times?.toArray.push term
-  | .done | .omit | .shortened => #[]
+  | .obtain objects facts sources _ => objects ++ facts ++ sources
+  | .witness objects values _ => objects ++ values
+  | .suppose fact | .wlog fact => #[fact]
+  | .contradiction facts _ => facts
+  | .contrapose goal => goal.toArray
+  | .induct object => object.toArray
+  | .supposeFor object => #[object]
+  | .inductionCase .. | .done | .omit | .shortened => #[]
 
 /-- The words of a description. "P holds" says the same as "P". -/
 private def words (s : String) : List String :=
@@ -78,8 +94,15 @@ private def samples : MetaM (Array (Move Formula Reason)) := do
       .reduce P {}, .reduce P subset, .reduce P ext, .prove P {}, .prove P ext,
       .split #[P, Q] .parts {}, .split #[P, Q] .parts ext, .split #[P, Q] .inclusions ext,
       .split #[P, Q] .extensional ext, .split #[P, Q, R] .parts {}, .split #[P] .extensional ext,
-      .cases none 2, .cases (some PorQ) 2, .case #[P] #[], .case #[P, Q] #[], .case #[xInA] #[`x],
-      .case #[xInA, P] #[`x], .done, .omit]
+      .cases none (some 2), .cases (some PorQ) (some 2),
+      .cases (some PorQ) none, .cases (some x) none, .cases (some x) (some 2), .cases none none, .case #[P] #[], .case #[P, Q] #[], .case #[xInA] #[`x],
+      .case #[xInA, P] #[`x], .done, .omit,
+      .obtain #[x] #[P, Q] #[] {}, .obtain #[x] #[xInA] #[P] {}, .obtain #[x] #[xInA, P] #[] {},
+      .obtain #[x] #[] #[] {},
+      .witness #[x] #[x] true, .witness #[x] #[x] false, .suppose P, .contradiction #[] {},
+      .contradiction #[P] {}, .contrapose none, .contrapose (some P), .induct none,
+      .induct (some x), .supposeFor x, .wlog P, .inductionCase false false, .inductionCase true false,
+      .inductionCase false true, .inductionCase true true]
     for facts in [#[], #[P], #[P, Q], #[P, Q, R]] do
       for reason in [{}, subset, ext] do
         for closes in [true, false] do
@@ -100,7 +123,8 @@ run_cmd liftTermElabM do
         pure (Move.claim claims #[] r .plain c)
       | m => pure m
     -- Printing is monadic, so print first and then describe.
-    let table ← formulasOf expected |>.mapM fun f => return (f.expr, ← f.print)
+    -- Only `P ∨ Q` is said in words here: "P or Q".
+    let table ← formulasOf expected |>.mapM fun f => return (f.expr, (← f.asClaim).source)
     let expected := describe (fun f => (table.toList.lookup f.expr).getD "?") expected
     if words read != words expected then
       throwError "'{said.source}' was written for\n  {expected}\nbut is read as\n  {read}"

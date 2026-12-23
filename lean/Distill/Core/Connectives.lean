@@ -50,6 +50,12 @@ def ofProp? (op : Name) (ty : Expr) (n : Nat) : MetaM (Option ConnTree) := do
     tree := next
   return some tree
 
+/-- Split `ty` into the parts that are written with `op`, however many there are. -/
+partial def ofVisible (op : Name) (ty : Expr) : ConnTree :=
+  match ty.consumeMData with
+  | .app (.app (.const c _) a) b => if c == op then node ty (ofVisible op a) (ofVisible op b) else leaf ty
+  | _ => leaf ty
+
 /-- Look inside `∃ x₁ ... xₖ, P₁ ∧ ... ∧ Pₙ`, or a proposition that unfolds to one: call `k` with
 the parts, after naming the objects in it. Returns `none` if it has another form. -/
 partial def withExistsParts? {m α} [Monad m] [MonadControlT MetaM m] [MonadLiftT MetaM m]
@@ -81,13 +87,27 @@ where
 
 end ConnTree
 
-/-- Case counts Distill English can state, starting at two. -/
-private def caseCountWords : Array String := #["two", "three", "four", "five", "six"]
+/-- What `p` says is false: `Q` when `p` is `¬Q`, `a ≠ b`, `x ∉ A`, or unfolds to `Q → False`. -/
+def negated? (p : Expr) : MetaM (Option Expr) := do
+  let p ← instantiateMVars p
+  match_expr p with
+  | Not q => return some q
+  | Ne α a b => return some (mkApp3 (mkConst ``Eq p.getAppFn.constLevels!) α a b)
+  | _ =>
+    let .forallE _ q body _ ← whnf p | return none
+    return if !body.hasLooseBVars && (← whnf body).isConstOf ``False then some q else none
 
-def caseCountWord? (n : Nat) : Option String :=
-  if n < 2 then none else caseCountWords[n - 2]?
+/-- The opposite of `p`, without a double negation. -/
+def opposite (p : Expr) : MetaM Expr := return (← negated? p).getD (mkNot p)
+
+/-- The numbers of cases that have a word. Others are written with digits. -/
+private def caseCountWords : Array String :=
+  #["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"]
+
+def caseCountWord (n : Nat) : String :=
+  if n == 0 then "0" else caseCountWords[n - 1]?.getD (toString n)
 
 def caseCountOfWord? (word : String) : Option Nat :=
-  (caseCountWords.findIdx? (· == word)).map (· + 2)
+  (caseCountWords.findIdx? (· == word)).map (· + 1) <|> word.toNat?
 
 end Distill.Core

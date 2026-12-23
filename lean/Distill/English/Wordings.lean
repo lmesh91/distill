@@ -14,12 +14,12 @@ open Distill.Core
 /-! ## Introducing objects and assumptions -/
 
 scoped wording Move.introduce
-  "(Let|Take|Fix|Consider) [(an|any)] [(arbitrary|any)] [element] {object} (∈|in) {set}"
+  "(Let|Take|Fix|Consider|Given) [(an|a|any|some|two)] {described} [be (arbitrary|given)]"
 scoped wording Move.introduce
-  "(Let|Take|Fix|Consider) [(an|any)] [(arbitrary|any)] [element] {object} [: {type}]"
+  "(Let|Take|Fix) {objects} (be|to be|denote) [any] {description}"
+scoped wording Move.introduce "(Suppose|Assume|We assume|Let us (suppose|assume)) [first] ~ [that] {claim}"
 scoped wording Move.introduce
-  "(Let|Take|Fix|Consider) {object} be [(an|any)] [(arbitrary|any)] element [of {set}]"
-scoped wording Move.introduce "(Suppose|Assume) [first] ~ [that] {claim}"
+  "(For|To (show|prove)) the contrapositive, (suppose|assume) [that] {claim}"
 
 /-! ## Claims -/
 
@@ -29,9 +29,14 @@ scoped wording Move.claim
    ~ {claim} ~ [{reason}] {notes}"
 scoped wording Move.claim
   "(Then|Thus|So|Hence|Therefore|Consequently|(Note|Notice|Observe|Recall|Claim) [that]
-    |We ~ (have|conclude|obtain|get|know|see|note|observe) [that]) [,]
-   ~ {claim} ~ [{reason}] {notes}"
+    |We ~ [can] ~ (have|conclude|obtain|get|know|see|note|observe|deduce) [that]
+    |This ~ (means|implies|gives|shows|yields) [that]|(In other words|That is),) [,]
+   ~ {claim} ~ [{reason}] [[,] (since|because) {facts}] {notes}"
 scoped wording Move.claim "It follows ~ [that] {claim} ~ [{reason}] {notes}"
+scoped wording Move.claim "It follows ~ from {facts} that {claim} {notes}"
+scoped wording Move.claim
+  "(Using|But) {facts} [,] (we ~ (have|get|obtain|conclude|deduce|see) [that]|[and] (so|therefore|hence|thus)) ~
+   {claim} {notes}"
 scoped wording Move.claim
   "We ~ (have|get|know|see) [that] {claim} [,] (since|because|as) {facts} {notes}"
 scoped wording Move.claim
@@ -41,25 +46,115 @@ scoped wording Move.apply
 
 /-! ## What is left to show -/
 
-scoped wording Move.reduce "It suffices to (show|prove|establish) [that] {goal} {notes}"
-scoped wording Move.prove "We ~ (show|prove|establish) that {goal} {notes}"
+scoped wording Move.reduce
+  "It ~ (suffices|is (enough|sufficient)) to (show|prove|establish) [that] {goal} {notes}"
+scoped wording Move.reduce "We (only|just) need [to (show|prove) [that]] {goal} {notes}"
+scoped wording Move.prove "We ~ [(will|shall)] ~ (show|prove|establish|claim) that {goal} {notes}"
 scoped wording Move.prove "It remains to (show|prove|establish) [that] {goal} {notes}"
-scoped wording Move.prove "We ~ (need|have) to (show|prove|establish) [that] {goal} {notes}"
+scoped wording Move.prove
+  "(We ~ (need|have|want|wish)|(Our|The) goal is) to (show|prove|establish) [that] {goal} {notes}"
 scoped wording Move.split "We ~ (show|prove|establish|check) both (directions|direction)"
+scoped wording Move.split "There are two (directions|implications) to (show|prove)"
 scoped wording Move.split
-  "We ~ (show|prove|establish|check|apply) !(that|both (directions|direction)) {parts}"
+  "We ~ (show|prove|establish|check|apply) !(that|both (directions|direction)|the contrapositive) {parts}"
+
+/-! ## Objects that exist -/
+
+scoped wording Move.obtain
+  "(Choose|Pick) [(an|a|any|some|two)] {described} [be (arbitrary|given)]"
+scoped wording Move.obtain
+  "[(Since|Because|As|From) {sources} ,]
+   We [(can|may|now)] ~ (choose|pick|take|fix) [(an|a|any|some|two)] {described}"
+scoped wording Move.obtain
+  "[(Since|Because|As|From) {sources} ,]
+   We [(can|may|now)] ~ (obtain|get|find) (an|a|some|two) {described}"
+scoped wording (priority := high) Move.obtain
+  "[(Since|Because|As|From) {sources} ,]
+   We [(can|may|now)] ~ (obtain|get|find) {objects} (such that|with|so that) {facts}"
+scoped wording (priority := high) Move.obtain
+  "(Choose|Pick|Take|Fix|Let) {objects} [be] (such that|with|so that) {facts}"
+scoped wording (priority := high) Move.obtain
+  "(Choose|Pick|Fix) (a|an|some) [element] {objects} (with|such that) {facts}"
+scoped wording (priority := high) Move.obtain "(Choose|Pick|Take|Fix) such (a|an) [element] {object}"
+scoped wording (priority := high) Move.obtain "(Let|Take|Fix) {object} be such an element"
+scoped wording (priority := low) Move.obtain "(Let|Write) {claim}"
+scoped wording (priority := high) Move.witness "(Take|Choose|Let|Consider|Set) {values}"
+scoped wording (priority := high) Move.witness
+  "[(We claim that|We show that|Setting)] {values} {works}"
+
+/-! ## Contradiction and contraposition -/
+
+scoped wording Move.suppose
+  "(Suppose|Assume) [,] (for [the sake of] [a] contradiction|(to|on) the contrary|by way of contradiction)
+   [,] [that] {claim}"
+scoped wording Move.suppose
+  "(For [the sake of] [a] contradiction|(To|On) the contrary|By way of contradiction
+    |Aiming for a contradiction) [,] (suppose|assume) [that] {claim}"
+scoped wording Move.contradiction
+  "((This|Which) is (a contradiction|absurd|impossible)|(A contradiction|Contradiction|Contradicting)
+    |We ~ (have|get|obtain) a contradiction|We have (reached|obtained|derived|found) a contradiction)
+   [[,] (with|to|since|because|as)] [{facts}] {notes}"
+scoped wording Move.contradiction
+  "((This|It|Which) contradicts|Contradicting) [the fact that|(the|our) (assumption|hypothesis) that|that]
+   {facts} {notes}"
+scoped wording (priority := high) Move.contradiction
+  "(Since|Because|As) {facts}, (we ~ (have|get|obtain|reach)|this is) a contradiction {notes}"
+scoped wording (priority := high) Move.contrapose
+  "(We ~ [(will|shall)] ~ (prove|show|establish|use)|It suffices to (prove|show|establish)) the contrapositive
+   [(: |,) [that]] [{goal}]"
+scoped wording Move.contrapose "We ~ (argue|proceed|prove (this|it)) by (contraposition|contrapositive)"
+scoped wording Move.contrapose "We use proof by (contraposition|contrapositive)"
 
 /-! ## Cases -/
 
-scoped wording Move.cases "We consider two cases"
-scoped wording (priority := high) Move.cases "(Since|Because|As) {claim}, we consider {count} cases"
-scoped wording Move.case "Case {claim}"
+scoped wording Move.cases "We ~ (consider|have) {count} cases"
+scoped wording Move.cases "There are {count} cases [to consider]"
+scoped wording Move.cases "We ~ (argue|proceed|split) by cases"
+scoped wording Move.cases "We ~ (consider|check) the possible cases"
+scoped wording (priority := high) Move.cases
+  "(Since|Because|As) {claim}, (we ~ (consider|have)|there are) ({count}|the possible) cases"
+scoped wording (priority := high) Move.cases "Either {claim}"
+scoped wording Move.cases
+  "We ~ (consider|check) (the|{count}) [possible] cases [(of|for)] {about}"
+scoped wording Move.cases "We ~ (argue|proceed|split) by cases on {about}"
+scoped wording Move.cases
+  "We ~ (consider|check) the cases !(of|for) {facts} [(separately|in turn)]"
+scoped wording Move.cases
+  "We ~ (consider|split into) [{count}] cases, [according to] whether {claim}"
+scoped wording Move.case "[In] [the] Case [({number} :)] [where] {claim}"
 scoped wording Move.case "Case {facts} hold"
 scoped wording (priority := high) Move.case "Case {facts} [hold] for some {objects}"
+
+/-! ## Without loss of generality -/
+
+scoped wording Move.wlog
+  "(Without loss of generality|WLOG) [,] [we (may|can)] (suppose|assume) [that] {claim}"
+scoped wording Move.wlog
+  "We (may|can) (suppose|assume) [,] without loss of generality [,] that {claim}"
+
+/-! ## Induction -/
+
+scoped wording Move.induct
+  "We ~ (proceed|argue|prove (this|it|the claim)) by [mathematical] induction [on {about}]"
+scoped wording Move.induct "We ~ (use induction|induct) [on {about}]"
+scoped wording Move.induct "(The proof is by|By) [mathematical] induction [on {about}]"
+scoped wording Move.inductionCase "[The] (Base case|{inductive}) [{closes}]"
+scoped wording (priority := high) Move.supposeFor
+  "(Suppose|Assume) [that] the (claim|statement|result) (holds|is true) for [some] {object}"
 
 /-! ## Finishing -/
 
 scoped wording Move.done "We are done"
+scoped wording Move.done "As (desired|required|claimed|needed|wanted)"
+scoped wording Move.done
+  "(This|Which) (completes|finishes|concludes) the (proof|argument)"
+scoped wording Move.done "This proves the (claim|theorem|lemma|proposition|result)"
+scoped wording Move.done
+  "(This|Which) is what we (wanted|needed|had) to (show|prove)"
+scoped wording Move.done
+  "(This|The (claim|result|statement)) (is (clear|immediate|true|obvious)|holds|follows)
+   [by (assumption|hypothesis|definition)]"
+scoped wording Move.done "There is nothing left to (show|prove)"
 scoped wording Move.omit "Proof omitted"
 
 end Distill.English

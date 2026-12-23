@@ -160,6 +160,68 @@ test('allows editing after a disconnect without sending to a closed socket', () 
 	session.client.dispose();
 });
 
+test('Distill.inspect names the last translation as its base, and releases the one before', () => {
+	const sent: { id?: number; method: string; params: Record<string, unknown> }[] = [];
+	const socket = {
+		readyState: WebSocket.OPEN,
+		send: (data: string) => sent.push(JSON.parse(data)),
+		close: () => {}
+	} as unknown as WebSocket;
+	const client = connectLean(socket, 'import Distill', {
+		onstatus: () => {},
+		ondiagnostics: () => {},
+		oninspection: () => {}
+	});
+	const receive = (message: unknown) =>
+		socket.onmessage?.call(socket, new MessageEvent('message', { data: JSON.stringify(message) }));
+	const check = (version: number) =>
+		receive({
+			method: '$/lean/fileProgress',
+			params: { textDocument: { uri: 'file:///Scratch.lean', version }, processing: [] }
+		});
+	const calls = () => sent.filter((m) => m.method === '$/lean/rpc/call');
+	const released = () => sent.filter((m) => m.method === '$/lean/rpc/release');
+	const answer = (call: number, p: number) =>
+		receive({
+			id: calls()[call].id,
+			result: { schemaVersion: 2, declarations: [], semanticTokens: [], lines: [], document: { p } }
+		});
+	const connect = (sessionId: string) => {
+		const request = sent.filter((m) => m.method === '$/lean/rpc/connect').at(-1)!;
+		receive({ id: request.id, result: { sessionId } });
+	};
+
+	socket.onopen?.call(socket, new Event('open'));
+	receive({ id: 0, result: {} });
+	connect('sess-1');
+	check(1);
+	assert.deepEqual(calls()[0].params.params, { keep: true });
+	answer(0, 1);
+	assert.equal(released().length, 0);
+
+	// Two requests that are under way at once both name the first translation.
+	client.update('import Distill\n');
+	check(2);
+	client.update('import Distill\n\n');
+	check(3);
+	assert.deepEqual(calls()[1].params.params, { keep: true, base: { p: 1 } });
+	assert.deepEqual(calls()[2].params.params, { keep: true, base: { p: 1 } });
+	// The first answer is about a version that Lean may have stopped checking, so it is no base.
+	answer(1, 2);
+	assert.equal(released().length, 0);
+	answer(2, 3);
+	assert.deepEqual(released()[0].params.refs, [{ p: 2 }, { p: 1 }]);
+
+	// A new session knows nothing of the references of the old one.
+	client.update('import Distill\n\n\n');
+	check(4);
+	assert.deepEqual(calls()[3].params.params, { keep: true, base: { p: 3 } });
+	receive({ id: calls()[3].id, error: { code: -32900, message: 'Outdated RPC session' } });
+	connect('sess-2');
+	assert.deepEqual(calls()[4].params.params, { keep: true });
+	client.dispose();
+});
+
 test('Distill.inspect normalizes structured declarations, atoms, and rejects stale versions on rapid edits', async () => {
 	const sent: { id?: number; method: string; params: Record<string, unknown> }[] = [];
 	const inspections: unknown[] = [];
