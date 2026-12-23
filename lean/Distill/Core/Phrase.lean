@@ -145,6 +145,14 @@ instance : Append Phrase where
 /-- A formula or a variable, which is shown as mathematics. -/
 def mathPhrase (s : String) : Phrase := { text := if s.isEmpty then #[] else #[.math s], source := s }
 
+/-- The formula `e`, typeset from the expression and not from what Lean prints. -/
+def formulaPhrase (e : Expr) (source? : Option String := none) : MetaM Phrase := do
+  let source ← source?.getDM (ppExprClean e)
+  if source.isEmpty then return {}
+  -- Lean cannot say how some things are written. Then the source is what there is.
+  let latex? ← try some <$> exprToLatex e catch _ => pure none
+  return { text := #[.math source latex?], source }
+
 /-- Fill the slots of a sentence: `say "Since {facts}, {claim}." [("facts", …), ("claim", …)]`. -/
 def say (sentence : String) (slots : List (String × Phrase) := []) : Phrase :=
   match sentence.splitOn "{" with
@@ -177,10 +185,10 @@ where
     " ".intercalate ((s.split Char.isWhitespace).toStringList.filter (!·.isEmpty))
   go : TextPart → TextPart
     | .text s => .text s
-    | .math s => .math (join s)
+    | .math s latex? => .math (join s) latex?
     | .code s => .code s
     | .atom info children => .atom info (children.map fun
-      | .math s => .math (join s)
+      | .math s latex? => .math (join s) latex?
       | part => part)
 
 end Distill.Core

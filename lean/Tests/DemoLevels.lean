@@ -95,7 +95,7 @@ private partial def richTextPlain (parts : RichText) : String :=
   String.intercalate "" (parts.toList.map fun part =>
     match part with
     | .text s => s
-    | .math s => s
+    | .math s .. => s
     | .code s => s!"`{s}`"
     | .atom _ cs => richTextPlain cs)
 

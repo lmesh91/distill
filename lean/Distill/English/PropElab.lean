@@ -48,7 +48,7 @@ def phraseNodeToString (wordsNode : Syntax) : String :=
 
 Only the kinds of these nodes matter: the functions below make them, and nobody writes them. -/
 
-/-- `[concept, [subject, …]]`: what the words of a concept say about these subjects. -/
+/-- `[words, concept, [subject, …]]`: what the words of a concept say about these subjects. -/
 syntax (name := conceptTerm) "distill_conceptTerm% " term : term
 /-- `[concept]`: the type that a noun names. -/
 syntax (name := conceptType) "distill_conceptType% " term : term
@@ -60,7 +60,8 @@ syntax (name := generalTerm) "distill_generalTerm% " term : term
 /-- The concepts whose words are in this node. -/
 def conceptsOf (env : Environment) (node : Syntax) : Array Concept := Id.run do
   let wordClass := if node.isOfKind dcNoun then WordClass.noun
-    else if node.isOfKind dcAdjective then .adjective else .verb
+    else if node.isOfKind dcAdjective then .adjective
+    else if node.isOfKind dcOperation then .operation else .verb
   let read (first : String → String) := Id.run do
     let mut key := wordClass.key
     for part in node.getArgs, i in [0:node.getNumArgs] do
@@ -196,7 +197,7 @@ private def elabConcept (node : Syntax) (subjects : Array Syntax) : TermElabM Ex
   throwError "'{wordsOf node}' has no meaning that fits here"
 
 @[term_elab Distill.English.conceptTerm] def elabConceptTerm : Term.TermElab := fun stx _ =>
-  elabConcept stx[0] stx[1].getArgs
+  elabConcept stx[1] stx[2].getArgs
 
 @[term_elab Distill.English.conceptType] def elabConceptType : Term.TermElab := fun stx _ => do
   if stx[0].isOfKind dcUnknown then throwErrorAt stx[0] "{unknownNoun (← getEnv) stx[0]}"
@@ -259,7 +260,7 @@ private def unnamed : Name := `Distill.unnamed
 private def otherUnnamed : Name := `Distill.otherUnnamed
 
 def says (concept : Syntax) (subjects : Array Term) : Term :=
-  term (mkNode ``conceptTerm #[concept, mkNullNode (subjects.map (·.raw))])
+  term (mkNode ``conceptTerm #[mkNullNode, concept, mkNullNode (subjects.map (·.raw))])
 
 private def conjunction (ps : Array Term) : MacroM Term :=
   match ps.back? with

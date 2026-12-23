@@ -73,6 +73,15 @@ distill adjective Function.Surjective "surjective"
 distill phrase "{p} is equivalent to {q}" (p q : Prop) := p ↔ q
 distill phrase "{p} and {q} are equivalent" (p q : Prop) := p ↔ q
 
+/-! ## Laws
+
+Lean's name for a law says which numbers it is about, and a reader sees that from the formula. -/
+
+attribute [distill_name associativity of addition] Nat.add_assoc Int.add_assoc Rat.add_assoc
+attribute [distill_name commutativity of addition] Nat.add_comm Int.add_comm Rat.add_comm
+attribute [distill_name associativity of multiplication] Nat.mul_assoc Int.mul_assoc Rat.mul_assoc
+attribute [distill_name commutativity of multiplication] Nat.mul_comm Int.mul_comm Rat.mul_comm
+
 end Distill
 
 namespace Distill.Library
