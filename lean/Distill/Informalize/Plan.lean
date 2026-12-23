@@ -297,12 +297,16 @@ private partial def planStep (declName : Name) (step : ExtractedStep) : IO (Arra
   try
     let steps ← fillBlocks (← planKnownStep declName step)
     if (← usesRecursion step) && !steps.any saysInduction then return #[asLean]
-    if !steps.all (·.isExplained) then if let some steps ← planParts then return steps
+    -- What `t` and `s` do in `t <;> s` says more than what their proof uses, if it is not one method.
+    unless steps.all fun p => p.isExplained && usesMethod p do if let some steps ← planParts then return steps
     let #[one] := steps | return steps
     if !one.trace.isEmpty then return steps
     return #[{ one with trace := ← try traceStep declName step one catch _ => pure #[] }]
   catch _ => return #[asLean]
 where
+  usesMethod (step : PlannedStep) : Bool := match step.action with
+    | .move m => m.reasons.any (·.method?.isSome)
+    | _ => false
   asLean : PlannedStep := {
     idx := step.idx, action := .opaque false (step.goalsBefore.head?.bind (goalFormula? step.mctxBefore))
     sourceMode := step.sourceMode, spans := #[step.span], source := .written step.rawSource

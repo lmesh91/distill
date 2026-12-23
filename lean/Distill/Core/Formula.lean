@@ -101,10 +101,14 @@ def Formula.print (f : Formula) : MetaM String := do
   -- A proof can be long, and typesetting it takes much longer than printing it.
   f.printing do if ← isProp f.expr then ppClaim f.expr else ppExprClean f.expr
 
-/-- The symbol between the two sides of a formula such as `a = b`. -/
+/-- The symbol between the two sides of a formula such as `a = b` or `f =ᶠ[l] g`. -/
 def Formula.symbol? (f : Formula) : MetaM (Option String) := f.printing do
-  let .node _ _ #[_, .atom _ symbol, _] := (← PrettyPrinter.delab f.expr).raw | return none
-  return some symbol.trimAscii.toString
+  let .node _ _ parts := (← PrettyPrinter.delab f.expr).raw | return none
+  if parts.size < 3 || !parts[1]!.isAtom || parts.back!.isAtom then return none
+  let between ← (parts.extract 1 (parts.size - 1)).mapM fun
+    | .atom _ symbol => pure symbol.trimAscii.toString
+    | part => return toString (← PrettyPrinter.ppTerm ⟨part⟩)
+  return some (String.join between.toList)
 
 /-- Whether it is clear in a list of facts where this one ends, also in words. -/
 def Formula.isListed (f : Formula) : Bool := (f.expr.find? fun e =>

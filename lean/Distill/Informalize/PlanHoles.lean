@@ -63,6 +63,14 @@ private def claimOfHole? (input : HoleInput) (proof : Expr) : MetaM (Option Expr
   withLCtx decl.lctx decl.localInstances do
     mkForallFVars (new.map (·.toExpr)) (← instantiateMVars decl.type)
 
+/-- The `claim` of a hole in words. One that uses the variables of its goal is read there. -/
+private def sayClaim (input : HoleInput) (claim proof : Expr) : MetaM Formula := do
+  let known ← getLCtx
+  let some g := input.goalAt? proof | Formula.of claim
+  if !claim.hasAnyFVar (!known.contains ·) then return ← Formula.of claim
+  let decl ← g.getDecl
+  withLCtx (← withReadableNames decl.lctx) decl.localInstances do Formula.of (← instantiateMVars decl.type)
+
 /-- The parts of a proof that puts a statement together, `⟨h, k⟩`, each with what it shows. -/
 private partial def partsOfProof? (proof : Expr) : MetaM (Option (Array (Expr × Expr))) := do
   let proof := proof.consumeMData.headBeta
@@ -92,9 +100,6 @@ private def joinReduce (goal : Formula) (facts : Array Formula) (reason : Reason
     else some (#[.reduce goal' { reason' with theorems } (facts ++ facts'.filter fun f => !facts.any f.same)], rest.extract 1)
   | _ => some (#[.reduce goal reason facts], rest)
 
-/-- `congr` uses congruence lemmas that Lean makes up on the spot, which are functions without a name. -/
-private def isMadeUpLemma (proof : Expr) : Bool := proof.isLambda && !proof.hasFVar && !proof.hasMVar
-
 private partial def planHole (input : HoleInput) (goal proof : Expr) : MetaM (Option HolePlan) := do
   let proof := proof.consumeMData
   if let some (type, value, body) := named? proof then
@@ -107,7 +112,7 @@ private partial def planHole (input : HoleInput) (goal proof : Expr) : MetaM (Op
       let some rest ← planHole input type value | return none
       return some { rest with steps := why ++ #[input.move (.reduce (← Formula.of type) {})] ++ rest.steps }
     if input.isOpen value || !(← isProof value) then return none
-    let shown ← if isMadeUpLemma value then pure #[] else showKnown input type value
+    let shown ← if value.isConst || isMadeUpCongruence (← getEnv) value then pure #[] else showKnown input type value
     let some rest ← planHole input goal rest | return none
     return some { rest with steps := shown ++ rest.steps }
   if let some g := input.goalAt? proof then return some { left := #[g] }
@@ -169,7 +174,7 @@ private partial def planHole (input : HoleInput) (goal proof : Expr) : MetaM (Op
     let split ← splitGoals left .enough {}
     return some { split with steps := known ++ split.steps }
   -- A theorem, applied to what is shown and what is left.
-  if !proof.getAppFn.isConst && !proof.getAppFn.isFVar && !isMadeUpLemma proof.getAppFn then return none
+  if !proof.getAppFn.isConst && !proof.getAppFn.isFVar && !isMadeUpCongruence (← getEnv) proof.getAppFn then return none
   let mut left := #[]
   let mut open_ := #[]
   let mut outer := proof
@@ -201,7 +206,7 @@ private partial def planHole (input : HoleInput) (goal proof : Expr) : MetaM (Op
       | _ => (claim, a)
     let claim := (← claimOfHole? input a).getD claim
     let some rest ← planHole input claim a | return none
-    let some (start, more) := joinReduce (← Formula.of claim) facts reason rest.steps | return none
+    let some (start, more) := joinReduce (← sayClaim input claim a) facts reason rest.steps | return none
     return some { rest with steps := shown ++ start.map input.move ++ more }
   let some all ← splitInto left (if reason.isNone then .enough else .parts) reason | return none
   return some { all with steps := shown ++ all.steps }
@@ -216,7 +221,7 @@ where
     for (claim, p) in parts do
       let some { steps, left := #[g] } ← planHole input claim p | return none
       unless steps.all (·.action matches .move _) && steps.all (·.children.isEmpty) do return none
-      found := found.push (g, ← Formula.of claim, steps)
+      found := found.push (g, ← sayClaim input claim p, steps)
     -- The goals come in this order.
     let inOrder := input.goals.filterMap fun g => found.find? (·.1 == g)
     if inOrder.size != found.size then return none
