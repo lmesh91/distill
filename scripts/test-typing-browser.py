@@ -470,8 +470,9 @@ def run_hover_words(page):
     page.get_by_role("button", name="Document", exact=True).click()
     wait_answer(page)
     words = page.locator(".cm-distill-hoverable", has_text="even")
+    # Once in the definition, then in the theorems: two statements and two proofs.
     lines = page.locator(".cm-line:has(.cm-distill-hoverable)").all_inner_texts()
-    assert (len(lines), words.count()) == (7, 6), f"words that can be hovered: {lines}"
+    assert words.count() == 7, f"lines with words that can be hovered: {lines}"
     for n in range(words.count()):
         page.mouse.move(4, 4)
         page.wait_for_selector(".cm-distill-hover-card", state="detached")

@@ -31,7 +31,7 @@ export function findLockedLines(
 		}
 	}
 	const match = new Map<number, number>();
-	for (let i = 0, j = 0; i < starter.length && j < lines.length;) {
+	for (let i = 0, j = 0; i < starter.length && j < lines.length; ) {
 		if (starter[i] === lines[j]) match.set(i++ + 1, j++ + 1);
 		else if (common[i + 1][j] >= common[i][j + 1]) i++;
 		else j++;

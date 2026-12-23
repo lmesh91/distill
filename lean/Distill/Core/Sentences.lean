@@ -313,7 +313,8 @@ private def meaningOf? (name : Name) : MetaM (Option Phrase) := do
   let env ← getEnv
   if let some c := (getConcepts env).byId.get? name then
     return ← lambdaTelescope c.value fun _ body => do
-      return some (← sayMeaning body body (← c.saidOf? body))
+      let some said ← c.saidOf? body | return none
+      return some (← sayMeaning body body said)
   let some (.defnInfo info) := env.find? name | return none
   lambdaTelescope info.value fun xs body => do
     -- What Lean makes of a recursive definition is not what its author wrote.
