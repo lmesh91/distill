@@ -820,8 +820,8 @@ open Distill Distill.English
 					<code>Therefore Q by &lt;theorem&gt;.</code><br />
 					<code>It suffices to show that P.</code> ·
 					<code>Applying this inclusion to (A, B) gives ...</code><br />
-					Citations: any theorem a step uses—by English name if registered, otherwise by its math statement
-					or "a lemma from the Lean library" (hover for Lean name &amp; statement).
+					Citations: any theorem that a step uses, by its name in English or in Lean. Hover it to see
+					what it says.
 				</div>
 				<div>
 					<h4>Intermediate claims &amp; local lemmas</h4>
