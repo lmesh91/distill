@@ -86,6 +86,15 @@ attribute [distill_name commutativity of addition] Nat.add_comm Int.add_comm Rat
 attribute [distill_name associativity of multiplication] Nat.mul_assoc Int.mul_assoc Rat.mul_assoc
 attribute [distill_name commutativity of multiplication] Nat.mul_comm Int.mul_comm Rat.mul_comm
 
+/-! ## Notation
+
+`2k`, but `2 ⋅ 2` and `n ⋅ n`. -/
+
+distill latex HMul.hMul "#1 #2"
+distill latex HMul.hMul "#1 \\, #2" when the right side starts with a word
+distill latex HMul.hMul "#1 \\cdot #2" when the right side starts with a digit or both sides are the same or
+  the left side ends with a word or the left side is a quotient
+
 end Distill
 
 namespace Distill.Library
