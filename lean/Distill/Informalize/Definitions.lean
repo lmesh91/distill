@@ -1,0 +1,217 @@
+import Distill.Informalize.Render
+
+/-!
+# Definitions in English
+
+Says a Lean definition with the sentences that `Distill.English.Definitions` reads: "Let n be an
+integer. We say that n is even if there exists k such that n = 2 * k." A definition that would not
+be read back as the same one is shown as Lean.
+-/
+
+namespace Distill.Informalize
+
+open Lean Meta Distill.Core
+
+/-- `n + 2` for `n.succ.succ`. -/
+private partial def plusOnes (e : Expr) : Expr :=
+  e.replace fun e => do
+    let (base, count) := peel e 0
+    if count == 0 then none else some (mkNatAdd (plusOnes base) (mkNatLit count))
+where peel (e : Expr) (count : Nat) : Expr × Nat :=
+  match e with
+  | .app (.const ``Nat.succ _) n => peel n (count + 1)
+  | _ => (e, count)
+
+/-- "f 0 = 1 and f (n + 1) = (n + 1) * f n", for a function of one argument. -/
+private def sayRecursion? (declName : Name) (name : Phrase) (type : Expr) : MetaM (Option Phrase) := do
+  let .forallE _ domain codomain _ := type | return none
+  if codomain.hasLooseBVars || codomain.isForall then return none
+  let some equations ← getEqnsFor? declName | return none
+  let equations ← equations.mapM fun eqn => do
+    forallTelescope (← getConstInfo eqn).type fun xs equation => do
+      -- "if n is not 0" has no place in such an equation.
+      if ← xs.anyM fun x => do isProp (← inferType x) then return none
+      withLCtx (← withReadableNames (← getLCtx)) (← getLocalInstances) do some <$> formulaPhrase (plusOnes equation)
+  let some equations := equations.mapM id | return none
+  if equations.isEmpty || equations.any (·.source.contains '\n') then return none
+  return say "We define a function {f} from {A} to {B} by {equations}." [("f", name),
+    ("A", ← formulaPhrase domain), ("B", ← formulaPhrase codomain), ("equations", listPhrases equations.toList)]
+
+/-- A definition in sentences, if they say all of it. -/
+def sayDefinition? (declName : Name) (localName : String) (value : Expr) : MetaM (Option (Array Phrase)) := do
+  let env ← getEnv
+  let info ← getConstInfo declName
+  let isCompiled := value.getUsedConstants.any fun c =>
+    isAuxRecursor env c || isRecCore env c || isMatcherCore env c
+  if isCompiled then return (← sayRecursion? declName (mathPhrase localName) info.type).map (#[·])
+  lambdaTelescope value fun fvars body => withShownNames fvars fun inaccessible => do
+    -- The sentences make explicit parameters, and let Lean find the types.
+    for x in fvars do
+      let d ← x.fvarId!.getDecl
+      if (d.type.isSort && !d.type.isProp) == d.binderInfo.isExplicit || d.binderInfo.isInstImplicit ||
+        (← isProp d.type) || inaccessible.contains d.fvarId then return none
+    let says ← withReducible (whnfR (← inferType body))
+    if says.isSort && !says.isProp || body.isLambda then return none
+    let introductions ← sayIntroductions fvars inaccessible body (inOrder := true)
+    let self := mkAppN (.const declName (info.levelParams.map .param)) fvars
+    let explicit ← fvars.filterM fun x => return (← x.fvarId!.getDecl).binderInfo.isExplicit
+    let applied : Phrase := (mathPhrase (" ".intercalate
+      (localName :: (← explicit.toList.mapM fun x => return (← x.fvarId!.getUserName).toString))))
+    let applied := { applied with text := (← formulaPhrase self).text }
+    let sentence ← if says.isProp then
+        let claim ← sayProp body
+        let claim ← if claim.hasWords then pure claim else formulaPhrase body (← ppClaim body)
+        let words ← sayProp self
+        if words.hasWords then pure (say "We say that {it} if {claim}." [("it", words), ("claim", claim)])
+        else pure (say "We define {it} to mean that {claim}." [("it", applied), ("claim", claim)])
+      else
+        let value ← formulaPhrase body
+        if value.source.contains '\n' || !(← readsAs value.source body none) then return none
+        let it := match ← conceptOf? self [.value] with
+          | some said => "the " ++ said.one
+          | none => applied
+        pure (say "We define {it} to be {value}." [("it", it), ("value", value)])
+    return introductions.push sentence
+
+private def formatEnglishNotationLines (nots : Array NotationEntry) : Array String :=
+  nots.map fun n =>
+    let sym := n.symbol.replace "\\" "\\\\"
+    let lp :=
+      if n.isTemplate || n.latex != deriveDefaultLatex n.symbol then s!" in LaTeX \"{n.latex}\""
+      else ""
+    if n.symbol.isEmpty then s!"  LaTeX \"{n.latex}\""
+    else
+      match n.fixity with
+      | "prefix" => s!"  prefix notation \"{sym}\"{lp}"
+      | "postfix" => s!"  postfix notation \"{sym}\"{lp}"
+      | "constant" => s!"  symbol \"{sym}\"{lp}"
+      | _ => s!"  notation \"{sym}\"{lp}"
+
+private def formatLeanNotationLines
+    (declName : Name) (nots : Array NotationEntry) : Array String := Id.run do
+  let mut out : Array String := #[]
+  for n in nots do
+    if !n.symbol.isEmpty then
+      let sym := n.symbol.replace "\\" "\\\\"
+      let line :=
+        match n.fixity with
+        | "prefix" => s!"prefix:{n.precedence} \"{sym}\" => {declName}"
+        | "postfix" => s!"postfix:{n.precedence} \"{sym}\" => {declName}"
+        | "constant" => s!"notation \"{sym}\" => {declName}"
+        | _ => s!"infixl:{n.precedence} \" {sym} \" => {declName}"
+      out := out.push line
+    if n.isTemplate || n.symbol.isEmpty || n.latex != deriveDefaultLatex n.symbol then
+      let escLatex := n.latex.replace "\\" "\\\\"
+      out := out.push s!"attribute [distill_latex \"{escLatex}\"] {declName}"
+  return out
+
+/-- Render a non-proof declaration (`def`, `structure`, `inductive`, `axiom`, `opaque`) into UI
+`RichText`, canonical `Distill.English` source, and Lean 4 source. -/
+def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
+    (title? : Option String) (attachedNotations : Array NotationEntry)
+    (leanText? : Option String := none) (declBodyText? : Option String := none)
+    (currNs : Name := .anonymous) : MetaM (RichText × String × String) := do
+  let env ← getEnv
+  let localStr := (declName.replacePrefix currNs .anonymous).toString
+  let shortTitle := title?.getD localStr
+  let syms := attachedNotations.filterMap fun n =>
+    if n.symbol.isEmpty then none else some n.symbol
+  let notUi : RichText :=
+    if syms.isEmpty then #[]
+    else #[.text "  (notation ", .math (String.intercalate ", " syms.toList), .text ")"]
+  let engNots := formatEnglishNotationLines attachedNotations
+  let leanNots := formatLeanNotationLines declName attachedNotations
+  let attrLine := title?.map (s!"@[distill_name {·}]\n") |>.getD ""
+  let engAttr :=
+    match title? with
+    | some t =>
+      if t.trimAscii.toString != localStr then s!"\nattribute [distill_name {t}] {localStr}"
+      else ""
+    | none => ""
+  let appendLeanNots (base : String) :=
+    if leanNots.isEmpty then base else base ++ "\n" ++ String.intercalate "\n" leanNots.toList
+  match env.find? declName with
+  | some (.defnInfo di) =>
+    let shown ← lambdaTelescope di.value fun fvars body => do
+      let bStr ← formatFVarBinders fvars
+      let retStr ← ppExprClean (← instantiateMVars (← inferType body))
+      let bodyStr ← ppExprClean (← instantiateMVars body)
+      let isCompiledRec := body.getUsedConstants.any fun c =>
+        Lean.isAuxRecursor env c || Lean.isRecCore env c || Lean.Meta.isMatcherCore env c
+      let (uiBody, eng) :=
+        match isCompiledRec, declBodyText? with
+        | true, some stripped =>
+          let hdr := s!"distill def {localStr} {stripped}"
+          let engStr :=
+            if engNots.isEmpty then hdr else hdr ++ "\n" ++ String.intercalate "\n" engNots.toList
+          (s!"{declName} {stripped}", engStr)
+        | _, _ =>
+          let lines :=
+            #[s!"distill def {localStr}{bStr}"] ++ engNots ++ #[s!"  : {retStr} := {bodyStr}"]
+          (s!"{declName}{bStr} : {retStr} := {bodyStr}", String.intercalate "\n" lines.toList)
+      let fallbackLean := appendLeanNots s!"{attrLine}def {localStr}{bStr} : {retStr} := {bodyStr}"
+      return (
+        #[.text s!"Define {shortTitle}: ", .math uiBody] ++ notUi,
+        eng ++ engAttr,
+        leanText?.getD fallbackLean
+      )
+    let some sentences ← try sayDefinition? declName localStr di.value catch _ => pure none | return shown
+    -- The sentence gives it a name too: "by the definition of even".
+    let isNamed := title?.any fun title => (conceptsFor env declName).any (·.words == title)
+    let lines := #[s!"distill def {localStr}"] ++ sentences.map ("  " ++ ·.source) ++ engNots
+    return ((joinSentences sentences.toList).text ++ notUi,
+      "\n".intercalate lines.toList ++ (if isNamed then "" else engAttr), shown.2.2)
+  | some (.inductInfo ind) =>
+    let isStruct := role == "structure" || isStructure env declName
+    let (pPart, memberLines) ←
+      forallBoundedTelescope ind.type (some ind.numParams) fun pfvars _ => do
+      let pStr ← formatFVarBinders pfvars false
+      let mut mls : Array String := #[]
+      if isStruct then
+        for fn in getStructureFields env declName do
+          if let some pi := env.find? (declName ++ fn) then
+            let ft ← forallBoundedTelescope pi.type (some (ind.numParams + 1)) fun _ t =>
+              ppExprClean t
+            mls := mls.push s!"  {fn} : {ft}"
+      else
+        for cn in ind.ctors do
+          if let some ci := env.find? cn then
+            let ct ← forallBoundedTelescope ci.type (some ind.numParams) fun _ t => ppExprClean t
+            mls := mls.push s!"  | {(match cn with | .str _ s => s | _ => cn.toString)} : {ct}"
+      return (pStr, mls)
+    let kw := if isStruct then "structure" else "inductive"
+    let engHdr :=
+      if isStruct then #[s!"distill structure {localStr}{pPart}", "where"]
+      else #[s!"distill inductive {localStr}{pPart} where"]
+    let eng := String.intercalate "\n" (engHdr ++ memberLines).toList ++ engAttr
+    let leanBase :=
+      s!"{attrLine}{kw} {localStr}{pPart} where\n" ++ String.intercalate "\n" memberLines.toList
+    let (uiLead, uiBody, leanFallback) :=
+      if isStruct then
+        let fs := String.intercalate "; " (memberLines.toList.map (·.trimAscii.toString))
+        (s!"Structure {shortTitle} with fields: ", fs, appendLeanNots leanBase)
+      else
+        let cs := memberLines.toList.map fun l =>
+          let t := l.trimAscii.toString
+          if t.startsWith "| " then (t.drop 2).toString else t
+        (s!"Inductive type {shortTitle}: ", String.intercalate " | " cs, leanBase)
+    return (#[.text uiLead, .math uiBody] ++ notUi, eng, leanText?.getD leanFallback)
+  | other =>
+    let tyStr ← ppExprClean declType
+    let uPart :=
+      match other with
+      | some (.axiomInfo ai) =>
+        if ai.levelParams.isEmpty then ""
+        else ".{" ++ String.intercalate ", " (ai.levelParams.map toString) ++ "}"
+      | _ => ""
+    let kw := if role == "axiom" then "axiom" else "def"
+    let engHead :=
+      if role == "axiom" then s!"axiom {localStr}{uPart} : {tyStr}"
+      else s!"distill def {localStr} : {tyStr}"
+    return (
+      #[.text s!"{role.capitalize} {shortTitle}: ", .math tyStr] ++ notUi,
+      engHead ++ engAttr,
+      leanText?.getD s!"{kw} {localStr}{uPart} : {tyStr}"
+    )
+
+end Distill.Informalize

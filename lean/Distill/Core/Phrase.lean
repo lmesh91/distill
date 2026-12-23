@@ -76,6 +76,15 @@ private def withReadableBinder : Expr → Expr
   | .forallE x type body info => .forallE x.eraseMacroScopes type body info
   | e => e
 
+/-- Whether `source` means `e` when Lean reads it here, where it expects a `type?`. -/
+def readsAs (source : String) (e : Expr) (type? : Option Expr := some (mkSort .zero)) : MetaM Bool := withoutModifyingState do
+  let .ok stx := Parser.runParserCategory (← getEnv) `term source | return false
+  -- If it takes Lean too long to say, it has not said so.
+  withinLimit false do
+    let read ← Elab.Term.TermElabM.run' <| Elab.Term.withoutErrToSorry do
+      instantiateMVars (← Elab.Term.elabTermAndSynthesize stx type?)
+    return !read.hasExprMVar && (← isDefEq read e)
+
 /-- Pretty-print an `Expr` without universe, explicit-arg, or hygienic `✝` noise. -/
 def ppExprClean (e : Expr) : MetaM String := do
   let e ← instantiateMVars e
@@ -95,17 +104,13 @@ def ppExprClean (e : Expr) : MetaM String := do
             catch _ => return .continue
           return .continue)
         return (← ppExpr e).pretty
-  if rename || e.hasExprMVar then print
-  else cached (·.formulas) (formulaKey lctx e) print
-
-/-- Whether `source` means `e` when Lean reads it here. -/
-def readsAs (source : String) (e : Expr) : MetaM Bool := withoutModifyingState do
-  let .ok stx := Parser.runParserCategory (← getEnv) `term source | return false
-  -- If it takes Lean too long to say, it has not said so.
-  withinLimit false do
-    let read ← Elab.Term.TermElabM.run' <| Elab.Term.withoutErrToSorry do
-      instantiateMVars (← Elab.Term.elabTermAndSynthesize stx (some (mkSort .zero)))
-    return !read.hasExprMVar && (← isDefEq read e)
+  let printOnce : MetaM String := do
+    let source ← print
+    -- "n + b" is enough for `↑n + b` if Lean reads it as that.
+    if !source.contains '↑' then return source
+    let plain := source.replace "↑" ""
+    return if ← readsAs plain e (some (← inferType e)) then plain else source
+  if rename || e.hasExprMVar then printOnce else cached (·.formulas) (formulaKey lctx e) printOnce
 
 /-- Print the claim of a statement so that it can be read back. A claim about an object `x : ℤ` says
 enough about its types, but `1 + 1 = 2` alone is about natural numbers. So a claim that is not about

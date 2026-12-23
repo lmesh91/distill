@@ -30,7 +30,7 @@ private def variablePhrase (name type : String) : Phrase :=
 /-- Format a sequence of telescope `FVar`s into merged Lean binder groups (e.g. `{A B C : Set α}`).
 When `omitAutoTypes := true`, implicit universe/type variables that Lean auto-binds are omitted
 if they appear in a later binder or the body. -/
-private def formatFVarBinders (fvars : Array Expr) (respectImplicit : Bool := true)
+def formatFVarBinders (fvars : Array Expr) (respectImplicit : Bool := true)
     (body? : Option Expr := none) (omitAutoTypes : Bool := false) : MetaM String := do
   let env ← getEnv
   let mut types : Array Expr := #[]
@@ -79,8 +79,8 @@ private def pluralize (phrase : String) : String :=
 /-- How the variables and assumptions of a declaration are introduced: "Let x and y be integers.",
 "Suppose that x < y." The variables are in context with names that can be shown. `body` is what they
 are for. -/
-private def sayIntroductions (fvars : Array Expr) (inaccessible : Array FVarId) (body : Expr) :
-    MetaM (Array Phrase) := do
+def sayIntroductions (fvars : Array Expr) (inaccessible : Array FVarId) (body : Expr)
+    (inOrder : Bool := false) : MetaM (Array Phrase) := do
   let env ← getEnv
   let decls ← fvars.mapM (·.fvarId!.getDecl)
   let typeVars := decls.filter fun d => d.type.isSort && !d.type.isProp
@@ -109,10 +109,17 @@ private def sayIntroductions (fvars : Array Expr) (inaccessible : Array FVarId) 
   let nounFor? (d : LocalDecl) : MetaM (Option (Phrase × Phrase)) := do
     if let some (_, _, said) := structures.find? (·.1 == d.fvarId) then return some (said.one, said.many)
     if ← isProp d.type then return none
+    -- "a set" is enough for a set of things that are nothing in particular.
+    if !d.type.getAppArgs.isEmpty && saysSameType d.type then
+      if let some e := namedConst? d.type then
+        return some (← definitionPhrase e.declName e.phrase, ← definitionPhrase e.declName (pluralize e.phrase))
     if let some said ← typeNoun? d.type then return some (said.one, said.many)
-    if !saysSameType d.type then return none
-    let some e := namedConst? d.type | return none
-    return some (← definitionPhrase e.declName e.phrase, ← definitionPhrase e.declName (pluralize e.phrase))
+    if saysSameType d.type then
+      if let some e := namedConst? d.type then
+        return some (← definitionPhrase e.declName e.phrase, ← definitionPhrase e.declName (pluralize e.phrase))
+    if d.type.isSort || d.type.isForall || (← isClass? d.type).isSome then return none
+    let within := [("type", ← formulaPhrase d.type)]
+    return some (say "element of {type}" within, say "elements of {type}" within)
   -- Objects of the same kind are introduced together, where the first of them is.
   let mut groups : Array (Phrase × (Array Phrase → Phrase) × String × Array String) := #[]
   let mut hyps : Array Formula := #[]
@@ -135,7 +142,9 @@ private def sayIntroductions (fvars : Array Expr) (inaccessible : Array FVarId) 
           if isUnnamed then { sentence with text := (say "Suppose that {type}." [("type", shown)]).text }
           else sentence)
     let name := toString d.userName.eraseMacroScopes
-    groups := match groups.findIdx? fun g => g.1.source == key.source && !isUnnamed with
+    let known? := (groups.findIdx? fun g => g.1.source == key.source && !isUnnamed).filter fun i =>
+      !inOrder || i + 1 == groups.size
+    groups := match known? with
       | some i => groups.modify i fun (key, sentence, type, names) => (key, sentence, type, names.push name)
       | none => groups.push (key, sentence, shown.source, #[name])
   let mut sentences := groups.map fun (_, sentence, type, names) => sentence (names.map (variablePhrase · type))
@@ -153,7 +162,7 @@ private def sayIntroductions (fvars : Array Expr) (inaccessible : Array FVarId) 
   return sentences
 
 /-- Go under the binders of a declaration, with names that can be shown. -/
-private def withShownNames (fvars : Array Expr) (k : Array FVarId → MetaM α) : MetaM α := do
+def withShownNames (fvars : Array Expr) (k : Array FVarId → MetaM α) : MetaM α := do
   let inaccessible := (← fvars.filterM fun x => return hasMadeUpName (← x.fvarId!.getDecl)).map (·.fvarId!)
   withLCtx (← withReadableNames (← getLCtx)) (← getLocalInstances) (k inaccessible)
 
@@ -198,141 +207,6 @@ def renderLeanHeader (declName : Name) (declType : Expr) (title? : Option String
     if role == "example" then return s!"example{bStr} : {bodyStr} := by"
     let attr := title?.map (s!"@[distill_name {·}]\n") |>.getD ""
     return s!"{attr}theorem {localName}{bStr} : {bodyStr} := by"
-
-private def formatEnglishNotationLines (nots : Array NotationEntry) : Array String :=
-  nots.map fun n =>
-    let sym := n.symbol.replace "\\" "\\\\"
-    let lp :=
-      if n.isTemplate || n.latex != deriveDefaultLatex n.symbol then s!" in LaTeX \"{n.latex}\""
-      else ""
-    if n.symbol.isEmpty then s!"  LaTeX \"{n.latex}\""
-    else
-      match n.fixity with
-      | "prefix" => s!"  prefix notation \"{sym}\"{lp}"
-      | "postfix" => s!"  postfix notation \"{sym}\"{lp}"
-      | "constant" => s!"  symbol \"{sym}\"{lp}"
-      | _ => s!"  notation \"{sym}\"{lp}"
-
-private def formatLeanNotationLines
-    (declName : Name) (nots : Array NotationEntry) : Array String := Id.run do
-  let mut out : Array String := #[]
-  for n in nots do
-    if !n.symbol.isEmpty then
-      let sym := n.symbol.replace "\\" "\\\\"
-      let line :=
-        match n.fixity with
-        | "prefix" => s!"prefix:{n.precedence} \"{sym}\" => {declName}"
-        | "postfix" => s!"postfix:{n.precedence} \"{sym}\" => {declName}"
-        | "constant" => s!"notation \"{sym}\" => {declName}"
-        | _ => s!"infixl:{n.precedence} \" {sym} \" => {declName}"
-      out := out.push line
-    if n.isTemplate || n.symbol.isEmpty || n.latex != deriveDefaultLatex n.symbol then
-      let escLatex := n.latex.replace "\\" "\\\\"
-      out := out.push s!"attribute [distill_latex \"{escLatex}\"] {declName}"
-  return out
-
-/-- Render a non-proof declaration (`def`, `structure`, `inductive`, `axiom`, `opaque`) into UI
-`RichText`, canonical `Distill.English` source, and Lean 4 source. -/
-def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
-    (title? : Option String) (attachedNotations : Array NotationEntry)
-    (leanText? : Option String := none) (declBodyText? : Option String := none)
-    (currNs : Name := .anonymous) : MetaM (RichText × String × String) := do
-  let env ← getEnv
-  let localStr := (declName.replacePrefix currNs .anonymous).toString
-  let shortTitle := title?.getD localStr
-  let syms := attachedNotations.filterMap fun n =>
-    if n.symbol.isEmpty then none else some n.symbol
-  let notUi : RichText :=
-    if syms.isEmpty then #[]
-    else #[.text "  (notation ", .math (String.intercalate ", " syms.toList), .text ")"]
-  let engNots := formatEnglishNotationLines attachedNotations
-  let leanNots := formatLeanNotationLines declName attachedNotations
-  let attrLine := title?.map (s!"@[distill_name {·}]\n") |>.getD ""
-  let engAttr :=
-    match title? with
-    | some t =>
-      if t.trimAscii.toString != localStr then s!"\nattribute [distill_name {t}] {localStr}"
-      else ""
-    | none => ""
-  let appendLeanNots (base : String) :=
-    if leanNots.isEmpty then base else base ++ "\n" ++ String.intercalate "\n" leanNots.toList
-  match env.find? declName with
-  | some (.defnInfo di) =>
-    lambdaTelescope di.value fun fvars body => do
-      let bStr ← formatFVarBinders fvars
-      let retStr ← ppExprClean (← instantiateMVars (← inferType body))
-      let bodyStr ← ppExprClean (← instantiateMVars body)
-      let isCompiledRec := body.getUsedConstants.any fun c =>
-        Lean.isAuxRecursor env c || Lean.isRecCore env c || Lean.Meta.isMatcherCore env c
-      let (uiBody, eng) :=
-        match isCompiledRec, declBodyText? with
-        | true, some stripped =>
-          let hdr := s!"distill def {localStr} {stripped}"
-          let engStr :=
-            if engNots.isEmpty then hdr else hdr ++ "\n" ++ String.intercalate "\n" engNots.toList
-          (s!"{declName} {stripped}", engStr)
-        | _, _ =>
-          let lines :=
-            #[s!"distill def {localStr}{bStr}"] ++ engNots ++ #[s!"  : {retStr} := {bodyStr}"]
-          (s!"{declName}{bStr} : {retStr} := {bodyStr}", String.intercalate "\n" lines.toList)
-      let fallbackLean := appendLeanNots s!"{attrLine}def {localStr}{bStr} : {retStr} := {bodyStr}"
-      return (
-        #[.text s!"Define {shortTitle}: ", .math uiBody] ++ notUi,
-        eng ++ engAttr,
-        leanText?.getD fallbackLean
-      )
-  | some (.inductInfo ind) =>
-    let isStruct := role == "structure" || isStructure env declName
-    let (pPart, memberLines) ←
-      forallBoundedTelescope ind.type (some ind.numParams) fun pfvars _ => do
-      let pStr ← formatFVarBinders pfvars false
-      let mut mls : Array String := #[]
-      if isStruct then
-        for fn in getStructureFields env declName do
-          if let some pi := env.find? (declName ++ fn) then
-            let ft ← forallBoundedTelescope pi.type (some (ind.numParams + 1)) fun _ t =>
-              ppExprClean t
-            mls := mls.push s!"  {fn} : {ft}"
-      else
-        for cn in ind.ctors do
-          if let some ci := env.find? cn then
-            let ct ← forallBoundedTelescope ci.type (some ind.numParams) fun _ t => ppExprClean t
-            mls := mls.push s!"  | {(match cn with | .str _ s => s | _ => cn.toString)} : {ct}"
-      return (pStr, mls)
-    let kw := if isStruct then "structure" else "inductive"
-    let engHdr :=
-      if isStruct then #[s!"distill structure {localStr}{pPart}", "where"]
-      else #[s!"distill inductive {localStr}{pPart} where"]
-    let eng := String.intercalate "\n" (engHdr ++ memberLines).toList ++ engAttr
-    let leanBase :=
-      s!"{attrLine}{kw} {localStr}{pPart} where\n" ++ String.intercalate "\n" memberLines.toList
-    let (uiLead, uiBody, leanFallback) :=
-      if isStruct then
-        let fs := String.intercalate "; " (memberLines.toList.map (·.trimAscii.toString))
-        (s!"Structure {shortTitle} with fields: ", fs, appendLeanNots leanBase)
-      else
-        let cs := memberLines.toList.map fun l =>
-          let t := l.trimAscii.toString
-          if t.startsWith "| " then (t.drop 2).toString else t
-        (s!"Inductive type {shortTitle}: ", String.intercalate " | " cs, leanBase)
-    return (#[.text uiLead, .math uiBody] ++ notUi, eng, leanText?.getD leanFallback)
-  | other =>
-    let tyStr ← ppExprClean declType
-    let uPart :=
-      match other with
-      | some (.axiomInfo ai) =>
-        if ai.levelParams.isEmpty then ""
-        else ".{" ++ String.intercalate ", " (ai.levelParams.map toString) ++ "}"
-      | _ => ""
-    let kw := if role == "axiom" then "axiom" else "def"
-    let engHead :=
-      if role == "axiom" then s!"axiom {localStr}{uPart} : {tyStr}"
-      else s!"distill def {localStr} : {tyStr}"
-    return (
-      #[.text s!"{role.capitalize} {shortTitle}: ", .math tyStr] ++ notUi,
-      engHead ++ engAttr,
-      leanText?.getD s!"{kw} {localStr}{uPart} : {tyStr}"
-    )
 
 private def splitReplaceAtom (seg pat : String) (atom : RichText) : Option RichText :=
   match seg.splitOn pat with
