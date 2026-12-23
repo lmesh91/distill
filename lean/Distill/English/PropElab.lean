@@ -882,7 +882,7 @@ def anyOf (facts : Array Syntax) : Syntax :=
 /-- The facts that are listed: "P, Q, and R" are three. -/
 partial def extractFactList (stx : Syntax) : Array Syntax :=
   let s := if isRanked stx then stx else unwrapChoice stx
-  if s.isOfKind ``dflFacts then
+  if s.isOfKind ``dflFacts || s.isOfKind ``dflAssumptions then
     extractFactList s[0] ++ s[1].getArgs.flatMap fun more => extractFactList more[1]
   else if s.isOfKind ``dpProposition then extractFactList s[0]
   else if s.isOfKind dpProp then

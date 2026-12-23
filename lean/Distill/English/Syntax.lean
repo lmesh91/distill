@@ -30,6 +30,7 @@ declare_syntax_cat distill_title_word (behavior := both)
 declare_syntax_cat distill_phrase_word (behavior := both)
 declare_syntax_cat distill_var_list
 declare_syntax_cat distill_fact_list (behavior := both)
+declare_syntax_cat distill_assumptions (behavior := both)
 declare_syntax_cat distill_prop (behavior := both)
 declare_syntax_cat distill_reason
 declare_syntax_cat distill_stmt_line
@@ -328,6 +329,8 @@ scoped syntax (name := dvlSingle) ident : distill_var_list
 
 /-- "P, Q, and R", "P with Q" -/
 scoped syntax (name := dflFacts) factsParser (" with " factsParser)* : distill_fact_list
+/-- The same after "Suppose that", where nothing follows them: "x, y ∈ ℤ" is one of them. -/
+scoped syntax (name := dflAssumptions) propositionParser (" with " propositionParser)* : distill_assumptions
 
 /-- A proposition: see `Distill.English.Grammar`. -/
 scoped syntax (name := dpProposition) propositionParser : distill_prop
@@ -867,7 +870,7 @@ scoped syntax (name := dsLetBe)
 /-- "Let x ∈ A." -/
 scoped syntax (name := dsLet) "Let " objectsParser distillPeriod : distill_stmt_line
 scoped syntax (name := dsSuppose)
-  ("Suppose " <|> "Assume ") (&"that ")? distill_fact_list distillPeriod : distill_stmt_line
+  ("Suppose " <|> "Assume ") (&"that ")? distill_assumptions distillPeriod : distill_stmt_line
 scoped syntax (name := dsThen)
   "Then " distill_prop distillPeriod : distill_stmt_line
 /-- What a theorem says, without "Then": `1 + 1 = 2.` A definition cannot have such a line. -/
