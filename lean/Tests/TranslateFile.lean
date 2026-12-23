@@ -17,7 +17,7 @@ theorem swap (p q : Prop) (h : p ∧ q) : q ∧ p := by
   exact ⟨h.2, h.1⟩
 
 theorem hidden (a b : Nat) (h : a = b) : b = a := by
-  grind
+  subst h; exact rfl
 "
 
 private def expect (cond : Bool) (message : String) : IO Unit :=
@@ -38,7 +38,7 @@ private unsafe def test : IO Unit := do
     | throw <| IO.userError s!"expected two declarations: {inspection.declarations.map (·.declName)}"
   expect (swap.verification.status == .verified && !(allSteps swap.steps).any (·.isUnexplained))
     "`swap` has to be explained"
-  expect ((allSteps hidden.steps).any (·.isUnexplained)) "`grind` cannot be explained"
+  expect ((allSteps hidden.steps).any (·.isUnexplained)) "`subst` cannot be explained yet"
   -- The same file with the import says the same, one line further down.
   let (_, imported) ← inspectText env ("import Distill\n" ++ plain)
   expect (imported.declarations.map (·.fullEnglish?) == inspection.declarations.map (·.fullEnglish?))

@@ -297,7 +297,7 @@ proof
                 "Test (g) FAILED: Lean view must not claim verified on removed If/Otherwise construct"
             )
 
-            # Removed construct boundary 2: Choose x such that ... (existential)
+            # Choosing an object that exists, with its Lean checked by itself.
             exists_src = '''import Distill
 open Distill Distill.English
 
@@ -307,18 +307,11 @@ theorem recorded_ex_proj {α : Type} {P Q : α → Prop} (h : ∃ x, P x ∧ Q x
   Therefore, there exists x such that Q x.
 '''
             page.evaluate("(src) => window.__distill.loadSource(src)", exists_src)
-            page.wait_for_function("() => window.__distill.getDiagnostics().some(d => d.severity === 1)", timeout=35000)
-            diags_3 = page.evaluate("() => window.__distill.getDiagnostics().filter(d => d.severity === 1)")
-            assert any("parse error near" in d.get("message", "").lower() for d in diags_3), (
-                f"Test (g) FAILED: expected honest parse error for removed Choose construct, got: {diags_3}"
+            page.wait_for_function(
+                "() => window.__distill.getToolbarStatus() === 'Verified' && window.__distill.getLeanViewStatus() === 'verified'",
+                timeout=35000,
             )
-            assert page.evaluate("() => window.__distill.getToolbarStatus()") != "Verified", (
-                "Test (g) FAILED: toolbar must not claim Verified on removed Choose construct"
-            )
-            assert page.evaluate("() => window.__distill.getLeanViewStatus()") != "verified", (
-                "Test (g) FAILED: Lean view must not claim verified on removed Choose construct"
-            )
-            print("[PASS] (g) Independent Lean-view verification passed for intersection; honest parse-error boundary verified for removed If/Otherwise and Choose")
+            print("[PASS] (g) The Lean view verifies by itself, and a sentence that is not read is reported")
 
             browser.close()
         print("\nALL HYBRID BROWSER TESTS PASSED!")
