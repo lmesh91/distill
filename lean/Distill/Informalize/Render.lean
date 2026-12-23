@@ -543,6 +543,10 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       let claims ← ctx.runMetaM {} (listFormulas claims)
       return mkStep .«have» <| phrase.writtenAs <|
         say "Observe that {claims} : {steps}." [("claims", claims), ("steps", joinSentences steps "; ")]
+  | .sameAs original =>
+    let theorem_ ← ctx.runMetaM {} (leanTheoremPhrase original)
+    -- English that is read cannot say this.
+    return mkStep .close <| (say "This is proved in the same way as {theorem}." [("theorem", theorem_)]).writtenAs "Proof omitted."
   | .opaque isTerm goal? =>
     let written := source.trimAscii.toString
     let tactic := (written.takeWhile fun c => c.isAlphanum || c == '_' || c == '\'').toString

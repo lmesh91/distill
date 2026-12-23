@@ -104,6 +104,10 @@ partial def elimination? (proof : Expr) : MetaM (Option Elimination) := do
     if proof.isHeadBetaTarget then elimination? proof.headBeta
     else readElimination? proof
 
+/-- The theorems that a proof by contradiction starts with. -/
+def contradictions : Array Name :=
+  #[``Classical.byContradiction, ``Decidable.byContradiction]
+
 /-- The proofs that cannot both be right, in a proof that shows anything from them. -/
 def contradicting? (proof : Expr) : Option (Array Expr) :=
   match proof.consumeMData.getAppFnArgs with

@@ -87,7 +87,7 @@ Let $n$ be a natural number. Then either there exists a natural number $k$ such 
   - We claim that $k = 0$ works.
 - Inductive step:
   - Suppose that the claim holds for $n$.
-  - Since either there exists a natural number $k$ such that $n = 2 k$, or there exists a natural number $k$ such that $n = 2 k + 1$, we consider two cases.
+  - We consider two cases.
   - In the case where $n = 2 k$ for some $k$:
     - It suffices to show that there exists a natural number $y$ such that $n + 1 = 2 y + 1$.
     - Take $k$.
@@ -1016,7 +1016,7 @@ Let $n$ be a natural number. Then $6 \mid n (n + 1) (n + 2)$.
     - We have that $6 \mid 0 (0 + 1) (0 + 2)$ if and only if $6 \mid 0 \cdot 1 (0 + 2)$, if and only if $6 \mid 0 (0 + 2)$, if and only if $6 \mid 0 \cdot 2$, if and only if $6 \mid 0$.
 - Inductive step:
   - Suppose that the claim holds for $k$.
-  - Since $6 \mid k (k + 1) (k + 2)$, we can choose $m$ such that $k (k + 1) (k + 2) = 6 m$.
+  - Then we can choose $m$ such that $k (k + 1) (k + 2) = 6 m$.
   - We have that $2 \mid (k + 1) (k + 2)$, as one of two consecutive numbers is even.
   - Therefore, we can choose $j$ such that $(k + 1) (k + 2) = 2 j$.
   - Take $c = m + j$.
@@ -1424,7 +1424,7 @@ Let $n$ be a natural number. Then $3 \mid n^{3} + 2 n$.
     - We have that $3 \mid 0^{3} + 2 \cdot 0$ if and only if $3 \mid 0 + 2 \cdot 0$, if and only if $3 \mid 0 + 0$, if and only if $3 \mid 0$.
 - Inductive step:
   - Suppose that the claim holds for $n$.
-  - Since $3 \mid n^{3} + 2 n$, we can choose $k$ such that $n^{3} + 2 n = 3 k$.
+  - Then we can choose $k$ such that $n^{3} + 2 n = 3 k$.
   - By the definition of divisibility, it suffices to show that $(n + 1)^{3} + 2 (n + 1) = 3 (k + n^{2} + n + 1)$.
   - Since $n^{3} + 2 n = 3 k$, $(n + 1)^{3} + 2 (n + 1) = 3 (k + n^{2} + n + 1)$ by linear arithmetic.
     - We consider two cases.
@@ -2150,7 +2150,7 @@ Let $f$ be a function from $α$ to $β$. Suppose that $f$ is bijective. Then the
 - Take $g$.
 - It suffices to show that for every $x$, $g(f(x)) = x$.
 - Let $x$ be an element of $α$.
-- By the definition of bijective, it suffices to show that $f(g(f(x))) = f(x)$.
+- Since $f$ is bijective, it suffices to show that $f(g(f(x))) = f(x)$.
 - Since $f(g(b)) = b$ for every $b$, $f(g(f(x))) = f(x)$.
 
 ### left_inverse_injective
@@ -2526,7 +2526,7 @@ Let $A$ and $B$ be sets of real numbers. Let $s$ and $t$ be real numbers. Suppos
 
 *Proof.*
 
-- By the definition of least upper bound, it suffices to show that $t$ is an upper bound of $A$.
+- Since $s$ is the least upper bound of $A$, it suffices to show that $t$ is an upper bound of $A$.
 - Let $a \in A$.
 - We show that $a \le t$.
   - Because $A \subseteq B$ and $a \in A$, we have that $a \in B$ by the definition of subset.
@@ -3090,9 +3090,10 @@ Let $x$ and $y$ be real numbers. Suppose that for every $ε > 0$, $x \le y + ε$
 
 - Suppose, for contradiction, that $x > y$.
 - Then $y < x$.
-- Therefore, $x \le y + \frac{x - y}{2}$ by linear arithmetic.
-  - Suppose, for contradiction, that $\frac{x - y}{2} \le 0$.
-  - Adding $y < x$ and $2$ times $\frac{x - y}{2} \le 0$ gives a contradiction.
+- Because $y < x$, and for every $ε > 0$, $x \le y + ε$, we have that $x \le y + \frac{x - y}{2}$.
+  - Since $y < x$, $\frac{x - y}{2} > 0$ by linear arithmetic.
+    - Suppose, for contradiction, that $\frac{x - y}{2} \le 0$.
+    - Adding $y < x$ and $2$ times $\frac{x - y}{2} \le 0$ gives a contradiction.
 - This contradicts the fact that $y < x$ by linear arithmetic.
   - Adding $y < x$ and $2$ times $x \le y + \frac{x - y}{2}$ gives a contradiction.
 
@@ -3664,7 +3665,7 @@ Let $X$ be a topological space. Let $A$ and $B$ be sets. Then $\overline{A} \cup
 
 *Proof.*
 
-- We show both parts.
+- It suffices to show (1) $\overline{A} \subseteq \overline{A \cup B}$ and (2) $\overline{B} \subseteq \overline{A \cup B}$.
 - First, we show that $\overline{A} \subseteq \overline{A \cup B}$.
   - As a larger set has a larger closure, $\overline{A} \subseteq \overline{A \cup B}$.
 - Next, we show that $\overline{B} \subseteq \overline{A \cup B}$.

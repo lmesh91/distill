@@ -47,6 +47,8 @@ inductive Parts where
   | inclusions
   | directions
   | parts
+  /-- What is enough for the goal, which does not say so itself. -/
+  | enough
   /-- The parts that are left after some have been shown. -/
   | others
   /-- The goals of an extensionality lemma, which is the reason. -/
@@ -156,13 +158,17 @@ private def takesArticle (name : String) : Bool :=
     ["inequality", "theorem", "lemma", "law", "principle", "formula", "criterion", "identity", "algorithm",
      "property", "test", "rule"].contains ((head.splitOn " ").getLastD "")
 
+/-- A theorem by the name that a proof in Lean gives it. -/
+def leanTheoremPhrase (declName : Name) : MetaM Phrase :=
+  let name := toString (privateToUserName declName)
+  theoremPhrase declName name (.code name)
+
 /-- A theorem by its name in English, or else in Lean. -/
 private def Citation.byName (c : Citation) : MetaM Phrase := do
   if let .named phrase := c.name then
     let said ← theoremPhrase c.declName phrase
     return if takesArticle phrase then said.shownAs ("the " ++ said) else said
-  let name := toString (privateToUserName c.declName)
-  theoremPhrase c.declName name (.code name)
+  leanTheoremPhrase c.declName
 
 /-- What a theorem says, if that is short enough to be a reason. -/
 private def Citation.statement? (c : Citation) : MetaM (Option Phrase) := do
@@ -460,6 +466,7 @@ where go : Move Formula Reason → MetaM Phrase
         if two then ("We prove both parts.", "{by}we show both parts: {parts}.")
         else ("We apply extensionality.", "{by}we apply extensionality.")
       | .others => (if two then "We prove both parts." else "We prove all parts.", "{by}we show the other parts.")
+      | .enough => (if two then "We prove both parts." else "We prove all parts.", "{by}it suffices to show {numbered}.")
       | .parts =>
         let done := if two then "We prove both parts." else "We prove all parts."
         (if reason.isNone then done else "{by}" ++ done.decapitalize,

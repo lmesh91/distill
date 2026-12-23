@@ -146,6 +146,16 @@ partial def isRewriting (e : Expr) : Bool :=
   e.isAppOf ``Eq.mpr || e.isAppOf ``Eq.mp || e.isAppOf ``of_eq_true || substitutions.any e.isAppOf ||
     (e.isAppOfArity ``id 2 && isRewriting e.appArg!)
 
+/-- The proof that a rewriting proof starts from, below all that is rewritten: `h` for `rw [e₁, e₂]; exact h`. -/
+partial def rewrittenProof? (e : Expr) : Option Expr := do
+  let e := e.consumeMData
+  let inner ← match e.getAppFnArgs with
+    | (``Eq.mpr, #[_, _, _, p]) | (``Eq.mp, #[_, _, _, p]) => some p
+    | (``Eq.rec, #[_, _, _, p, _, _]) | (``Eq.ndrec, #[_, _, _, p, _, _]) | (``Eq.recOn, #[_, _, _, _, _, p]) => some p
+    | (``id, #[_, p]) => if isRewriting p then some p else none
+    | _ => none
+  return (rewrittenProof? inner).getD inner
+
 def unsupportedConsts : Array Name := #[
   ``Or.elim, ``Or.rec, ``Or.casesOn, ``Empty.elim, ``Empty.rec,
   ``Exists.elim, ``Exists.rec, ``Iff.intro, ``dite, ``ite,
@@ -153,6 +163,17 @@ def unsupportedConsts : Array Name := #[
   ``Classical.byContradiction, ``Decidable.decide, ``of_decide_eq_true,
   ``of_eq_true, ``eq_true
 ]
+
+/-- Whether `match`, `casesOn` or the like, with these levels, makes an object and proves nothing: it is a part
+of what is said, such as `fun (a, b) => a < b`. -/
+private def makesObject (env : Environment) (c : Name) (levels : List Level) : Bool :=
+  let sort? := match Lean.Meta.Match.Extension.getMatcherInfo? env c with
+    | some info => info.uElimPos?.bind (levels[·]?)
+    | none =>
+      -- A recursor that can make objects has the level of what it makes before the ones of the type.
+      let own := (env.find? c.getPrefix).elim levels.length (·.levelParams.length)
+      if levels.length > own then levels.head? else none
+  sort?.any (!·.isZero)
 
 def isUnsupportedTerm (env : Environment) (e : Expr) : Bool :=
   let isUnsupported (c : Name) : Bool := !substitutions.contains c &&
@@ -163,7 +184,7 @@ def isUnsupportedTerm (env : Environment) (e : Expr) : Bool :=
   -- `findExt?` looks once at a part that occurs often.
   (e.findExt? fun
     -- An `if` that is no proof is a part of what is shown.
-    | .const c us => if isUnsupported c && !([``ite, ``dite].contains c && us != [.zero]) && (methodOfProof? env (.const c [])).isNone then .found else .done
+    | .const c us => if isUnsupported c && !([``ite, ``dite].contains c && us != [.zero]) && !makesObject env c us && (methodOfProof? env (.const c [])).isNone then .found else .done
     | .forallE .. => .done
     | e => if (methodOfProof? env e).isSome then .done else .visit).isSome
 

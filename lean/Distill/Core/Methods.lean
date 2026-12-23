@@ -115,10 +115,19 @@ Extraction knows which tactic proved each part of a proof. It leaves a mark on t
 that planning only has to read the term. -/
 
 private def methodKey : Name := `distill.method
+private def goalKey : Name := `distill.goal
 
-/-- Mark `proof` as made by a tactic of this kind. -/
-def markMethod (tactic : Name) (proof : Expr) : Expr :=
-  .mdata (KVMap.empty.insert methodKey (.ofName tactic)) proof
+/-- Mark `proof` as made by a tactic of this kind, and perhaps with the goal that it was for. -/
+def markMethod (tactic : Name) (proof : Expr) (goal? : Option MVarId := none) : Expr :=
+  let mark := KVMap.empty.insert methodKey (.ofName tactic)
+  .mdata (goal?.elim mark fun g => mark.insert goalKey (.ofName g.name)) proof
+
+/-- The goal that tactics made this proof for. -/
+def goalOfProof? : Expr → Option MVarId
+  | .mdata data inner => match data.find goalKey with
+    | some (.ofName goal) => some ⟨goal⟩
+    | _ => goalOfProof? inner
+  | _ => none
 
 /-- Whether a tactic made this proof. -/
 def isTacticProof : Expr → Bool

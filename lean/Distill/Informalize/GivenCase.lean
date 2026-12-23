@@ -51,6 +51,9 @@ def readCase (targets : Array Expr) (a : Alternative) (added : Array LocalDecl) 
     if ← isProp d.type then case_ := { case_ with facts := case_.facts.push (← Formula.of d.type) }
     else if !d.type.isSort then
       case_ := { case_ with objects := case_.objects.push (← Formula.of d.toExpr), names := case_.names.push d.userName }
+  -- "0 < x and p x" does not have to be said next to its parts.
+  let said := case_.facts.map (·.expr)
+  case_ := { case_ with facts := case_.facts.filter fun f => f.conjuncts.size < 2 || !f.conjuncts.all said.contains }
   if fields.size != (a.isHypothesis.filter (!·)).size then return case_
   let mut equations := #[]
   for target in targets, value in a.values do
@@ -129,7 +132,8 @@ def beforeCases (declName : Name) (targets types : Array Expr) (isInduction : Bo
   if !(← isProp type) then return #[.cases (some (← Formula.of target)) (some count)]
   let about ← Formula.of type
   if target.consumeMData.isFVar then return #[.cases (some about) (some count)]
-  -- That something holds or not needs no reason.
+  -- That something holds or not needs no reason, and neither do all the values of a finite type.
+  if (methodOfProof? (← getEnv) target).isSome then return #[.cases none (some count)]
   if let (``Or, #[p, q]) := type.consumeMData.getAppFnArgs then
     if q == mkNot p || p == mkNot q then return #[.cases none (some count)]
   let (facts, reason) ← supportFor declName target type

@@ -19,6 +19,8 @@ inductive PlannedAction where
   | english (raw : String)
   /-- The steps for one of several goals. -/
   | branch (goal? : Option Formula)
+  /-- The proof was made from the one of another theorem, by exchanging words such as "≤" and "≥". -/
+  | sameAs (theoremName : Name)
   /-- A step without an explanation. -/
   | opaque (isTerm : Bool) (goal? : Option Formula)
 
@@ -53,6 +55,9 @@ structure PlannedStep where
   justification? : Option (Move Formula Reason) := none
   /-- The goals that a split leaves. -/
   branches : Array Branch := #[]
+  /-- Only while planning: this stands for a proof of `block?` by tactics, whose term has no explanation.
+  The tactics can have one. If not, `children` is what the term says. -/
+  block? : Option MVarId := none
   admittedDeps : Array Nat := #[]
   concludes? : Option Expr := none
   isTrivialConclude : Bool := false
@@ -62,6 +67,13 @@ structure PlannedStep where
 def goalFormula? (mctx : MetavarContext) (g : MVarId) : Option Formula :=
   (mctx.findDecl? g).map fun md =>
     { expr := (instantiateMVarsCore mctx md.type).1, lctx := md.lctx, mctx }
+
+partial def PlannedStep.isExplained (step : PlannedStep) : Bool :=
+  !(step.action matches .opaque ..) && step.children.all (·.isExplained)
+
+/-- How many steps have no explanation. -/
+partial def countUnexplained (steps : Array PlannedStep) : Nat :=
+  steps.foldl (init := 0) fun n s => n + countUnexplained s.children + if s.action matches .opaque .. then 1 else 0
 
 def hasSorryExpr (e : Expr) : Bool :=
   e.hasSorry || e.getUsedConstants.contains ``sorryAx
