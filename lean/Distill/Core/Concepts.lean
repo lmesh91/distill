@@ -68,7 +68,7 @@ structure Concept where
   levelParams : List Name
   /-- What it is said of. There are two in "A and B are disjoint", and none for a type. -/
   subjects : Array Name := #[]
-  /-- It is a type with a parameter for another type that the words do not mention: "set". -/
+  /-- It is a type with one parameter for another type that the words do not mention: "set". -/
   isOpen : Bool := false
   /-- Without the subject, an article or "is": `subset of {B}`, `injective`, `divides {b}`. -/
   singular : Array FormPart
@@ -339,7 +339,7 @@ def registerConcept (wordClass? : Option WordClass) (form : String) (decl? : Opt
       let id := (decl?.getD (← getCurrNamespace)) ++
         .mkSimple s!"{wordClass.key} {form}" ++ .num .anonymous (hash value).toNat
       let isOpen := sense == .type &&
-        decls.any fun d => d.type.isSort && !d.type.isProp && !resolved.contains d.userName
+        (decls.filter fun d => d.type.isSort && !d.type.isProp && !resolved.contains d.userName).size == 1
       return { id, wordClass, sense, decl?, isOpen, value, levelParams, subjects, singular := said, plural : Concept }
     conceptExt.add concept
 where

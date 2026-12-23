@@ -167,7 +167,9 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
     return .cases (slot `claim) (← caseCountOfWord? word)
   | ``Move.case =>
     let objects := (slot `objects).elim #[] extractVarList
-    let facts := (slot `claim).elim facts (#[·])
+    let facts := (slot `claim).elim facts extractFactList
+    if objects.isEmpty then if let #[fact] := facts then if let some (facts, names) := factsAboutSome? fact then
+      return .case facts names
     return .case facts (objects.map (·.getId.eraseMacroScopes))
   | ``Move.done => return .done
   | ``Move.omit => return .omit

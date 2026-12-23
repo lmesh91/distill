@@ -60,3 +60,35 @@ notation:50 a " ≡ " b " (mod " n ")" => Congruent n a b
   one_mem : 1 ∈ H
   mul_mem : ∀ a b, a ∈ H → b ∈ H → a * b ∈ H
   inv_mem : ∀ a, a ∈ H → a⁻¹ ∈ H
+
+/-! ## What these are called in a sentence -/
+
+distill adjective Even "even"
+distill adjective Odd "odd"
+distill noun Even "even number"
+distill noun Odd "odd number"
+distill adjective Prime "prime"
+distill noun Prime "prime[ number]"
+distill adjective "congruent to {b} modulo {n}" (n a b : Int) := Congruent n a b
+distill phrase "{a} and {b} are congruent modulo {n}" (n a b : Int) := Congruent n a b
+distill phrase "{A} and {B} are disjoint" (A B : Set α) := Disjoint A B
+distill adjective "disjoint from {B}" (A B : Set α) := Disjoint A B
+distill adjective "empty" (A : Set α) := A = ∅
+distill adjective "nonempty" (A : Set α) := ∃ x, x ∈ A
+distill adjective Bijective "bijective"
+distill noun Function.Injective "injection"
+distill noun Function.Surjective "surjection"
+distill noun Bijective "bijection"
+distill phrase "{α} and {β} have the same cardinality" (α β : Type) := SameSize α β
+distill adjective Reflexive "reflexive"
+distill adjective Symmetric "symmetric"
+distill adjective Transitive "transitive"
+distill noun "equivalence relation" (R : α → α → Prop) := Reflexive R ∧ Symmetric R ∧ Transitive R
+distill noun UpperBound "upper bound of {S}"
+distill noun UpperBound "upper bound for {S}"
+distill adjective BoundedAbove "bounded above"
+distill phrase ConvergesTo "{a} converges to {L}"
+distill adjective "increasing" (f : Rat → Rat) := Increasing f
+distill noun Group "group"
+distill adjective Abelian "abelian"
+distill noun "subgroup" [Group G] (H : Set G) := Subgroup H

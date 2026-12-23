@@ -178,7 +178,7 @@ run_cmd do
   for (title, name) in [("the end of an open set", "the_end_of_an_open_set"), ("open", "open_"),
       ("Hölder's 2nd inequality where try meets catch",
         "hlders_2nd_inequality_where_try_meets_catch"), ("2nd", "thm_2nd"),
-      ("closed-open sets", "closedopen_sets"), ("Let it be a proof", "let_it_be_a_proof")] do
+      ("closed-open sets", "closed_open_sets"), ("Let it be a proof", "let_it_be_a_proof")] do
     let theoremNamed (title : String) := [s!"distill theorem {title}", "  Let A be a set.",
       "  Then A ⊆ A.", "proof"]
     let proof := ["  Let x ∈ A.", "  Therefore, x ∈ A."]
