@@ -666,7 +666,7 @@ export function reconcileInspection(
 						cursor = subtreeEndExcl;
 					} else {
 						const lineText = hybridLines[cursor] ?? '';
-						const isComment = lineText.trimStart().startsWith('--');
+						const isComment = ['--', '/-'].some((c) => lineText.trimStart().startsWith(c));
 						const above = out.at(-1);
 						if (!lineText.trim() && waitingFrom === undefined) {
 							// A blank line is part of what the author wrote.

@@ -572,6 +572,8 @@ structure InteractiveDecl where
   /-- Where a step can be parted from what is before it on its line: that can end there, and the step can
   go on in a line of its own. -/
   stepStarts : Array SourcePlace := #[]
+  /-- Comments that follow something on its line. -/
+  comments : Array SourcePlace := #[]
   statement? : Option RichText := none
   /-- The words of `englishHeader?`, if `statement?` says it in another way. -/
   statementSource? : Option RichText := none
@@ -656,6 +658,8 @@ def shiftLine (by_ : Int) (line : Nat) : Nat := (line + by_).toNat
 def RpcSpan.shift (by_ : Int) (s : RpcSpan) : RpcSpan :=
   { s with startLine := shiftLine by_ s.startLine, endLine := shiftLine by_ s.endLine }
 
+def SourcePlace.shift (by_ : Int) (p : SourcePlace) : SourcePlace := { p with line := shiftLine by_ p.line }
+
 partial def InteractiveStep.shift (by_ : Int) (s : InteractiveStep) : InteractiveStep :=
   { s with leanSpans := s.leanSpans.map (·.shift by_), children := s.children.map (·.shift by_) }
 
@@ -664,7 +668,8 @@ def InteractiveDecl.shift (by_ : Int) (d : InteractiveDecl) : InteractiveDecl :=
     span := d.span.shift by_
     headerSpan? := d.headerSpan?.map (·.shift by_)
     bodySpan? := d.bodySpan?.map (·.shift by_)
-    stepStarts := d.stepStarts.map fun p => { p with line := ((p.line : Int) + by_).toNat }
+    stepStarts := d.stepStarts.map (·.shift by_)
+    comments := d.comments.map (·.shift by_)
     steps := d.steps.map (·.shift by_) }
 
 def CommandTranslation.shift (by_ : Int) (t : CommandTranslation) : CommandTranslation :=

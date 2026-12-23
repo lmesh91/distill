@@ -451,28 +451,42 @@ const isOwnLeanLine = (st: StepNode) =>
 	st.origin === 'authored' && st.language === 'lean' && !st.joined && !isBlankStep(st);
 
 /**
- * Steps that take the place of others in `list`. If the first one of these starts in the middle of a line, the
- * others are aligned with it, and so are the new ones.
+ * Put `steps` in place of others in `list`. If the first of these starts in the middle of a line, the ones
+ * under it are aligned with it, and then with what takes its place.
  */
-function alignedWith(list: StepNode[], steps: StepNode[]): StepNode[] {
-	const column = list.find((st) => st.joined)?.joined?.column;
-	if (
-		column === undefined ||
-		!list.some(
-			(st) => isOwnLeanLine(st) && leadingWhitespace(st.rawLines[0] ?? '').length === column
-		)
-	)
-		return steps;
-	return steps.map((st) =>
-		st.language !== 'english' || st.joined || !st.rawLines[0]?.trim()
-			? st
-			: { ...st, rawLines: [withIndent(st.rawLines[0], spaces(column)), ...st.rawLines.slice(1)] }
-	);
+function spliceSteps(list: StepNode[], index: number, count: number, steps: StepNode[]): void {
+	const removed = list.slice(index, index + count);
+	const column = removed.find((st) => st.joined)?.joined?.column;
+	const first = steps.find((st) => st.origin === 'authored' && !isBlankStep(st));
+	list.splice(index, count, ...steps);
+	if (column === undefined || !first || first.joined) return;
+	const isAligned = (st: StepNode) =>
+		isOwnLeanLine(st) && leadingWhitespace(st.rawLines[0] ?? '').length === column;
+	if (!list.some(isAligned)) return;
+	const by = leadingWhitespace(first.rawLines[0]).length - column;
+	list.forEach((st, i) => {
+		if (!steps.includes(st) && st.origin === 'authored') list[i] = movedFrom(st, column, by);
+	});
 }
+
+/** The step with everything that is at `column` or right of it moved by `by`. */
+const movedFrom = (st: StepNode, column: number, by: number): StepNode => {
+	const move = (line: string) => {
+		const width = leadingWhitespace(line).length;
+		return width < column || width === line.length ? line : spaces(width + by) + line.slice(width);
+	};
+	return {
+		...st,
+		rawLines: st.rawLines.map((l, i) => (st.joined && i === 0 ? l : move(l))),
+		joined: st.joined && { ...st.joined, column: st.joined.column + by },
+		children: st.children.map((c) => movedFrom(c, column, by))
+	};
+};
 
 /**
  * A piece goes on in the line above it as long as that ends as it did. If an edit has changed that, the
- * piece gets a line of its own, with the indentation that it needs there.
+ * piece gets a line of its own, with the indentation that it needs there. If the edit has only moved it, the
+ * lines that are aligned with it move, too.
  */
 function settlePieces(doc: BlockDocument): BlockDocument {
 	const hasJoined = doc.blocks.some(
@@ -481,30 +495,64 @@ function settlePieces(doc: BlockDocument): BlockDocument {
 	if (!doc.structuredFromLean || !hasJoined) return doc;
 	let above: string | undefined;
 	let indentOfLine = '';
+	/** How long the line is up to now. */
+	let width = 0;
 	const pass = (lines: string[], isInLine: boolean) => {
 		if (lines.length === 0) return;
 		if (!isInLine || lines.length > 1) indentOfLine = leadingWhitespace(lines[lines.length - 1]);
+		width = (isInLine && lines.length === 1 ? width : 0) + lines[lines.length - 1].length;
 		above = lines[lines.length - 1];
 	};
-	const settleSteps = (steps: StepNode[], indent: string): StepNode[] =>
-		steps.map((st, i) => {
+	const settleSteps = (list: StepNode[], indent: string): StepNode[] => {
+		let steps = list;
+		return list.map((_, i) => {
+			const st = steps[i];
 			if (st.origin !== 'authored') return st;
 			let next = st;
 			const isInLine = goesOnFrom(st.joined, above);
-			if (st.joined && !isInLine) {
+			if (st.joined) {
 				const { column } = st.joined;
 				const isAligned = [
 					...st.rawLines.slice(1),
 					...steps.slice(i + 1).flatMap((s) => (isOwnLeanLine(s) ? [s.rawLines[0]] : []))
 				].some((l) => leadingWhitespace(l ?? '').length === column);
-				const own = isAligned ? spaces(column) : indent;
 				const [first = '', ...rest] = st.rawLines;
-				next = { ...st, joined: undefined, rawLines: [withIndent(first, own), ...rest] };
+				// A step in words that has come under a proof on one line: this proof gets lines of its own.
+				const isFirst = !steps.slice(0, i).some((s) => s.origin === 'authored');
+				const isLeft =
+					isFirst &&
+					steps.some(
+						(s) =>
+							s.language === 'english' &&
+							!s.joined &&
+							!isBlankStep(s) &&
+							leadingWhitespace(s.rawLines[0] ?? '').length < column
+					);
+				if (isInLine && isLeft) {
+					const by = indent.length - column;
+					steps = steps.map((s, k) => (k < i ? s : movedFrom(s, column, by)));
+					const [own = '', ...more] = steps[i].rawLines;
+					next = { ...steps[i], joined: undefined, rawLines: [withIndent(own, indent), ...more] };
+					pass(next.rawLines, false);
+					const children = settleSteps(next.children, `${indentOfLine}  `);
+					return { ...next, children };
+				}
+				if (!isInLine) {
+					const own = isAligned ? spaces(column) : indent;
+					next = { ...st, joined: undefined, rawLines: [withIndent(first, own), ...rest] };
+				} else if (width !== column) {
+					const by = width - column;
+					if (isAligned) {
+						steps = steps.map((s, k) => (k < i ? s : movedFrom(s, column, by)));
+						next = steps[i];
+					} else next = { ...st, joined: { ...st.joined, column: width } };
+				}
 			}
 			pass(next.rawLines, isInLine);
 			const children = settleSteps(next.children, `${indentOfLine}  `);
 			return { ...next, children };
 		});
+	};
 	const blocks = doc.blocks.map((b): DocBlock => {
 		const lines = linesOfBlock(b.kind === 'declaration' ? { ...b, steps: [] } : b).map(
 			(l) => l.text
@@ -681,7 +729,9 @@ function applyOp(doc: BlockDocument, op: BlockOp): BlockDocument {
 			return mapDecl(op.blockId, (decl) => {
 				const st = findStepNode(decl.steps, op.stepId);
 				if (!st) return;
-				st.rawLines = [...op.rawLines];
+				st.rawLines = st.joined
+					? [op.rawLines[0].trimStart(), ...op.rawLines.slice(1)]
+					: [...op.rawLines];
 				st.leanLines = null;
 				st.englishLines = null;
 				st.status = 'pending';
@@ -705,17 +755,12 @@ function applyOp(doc: BlockDocument, op: BlockOp): BlockDocument {
 						)
 					);
 				if (promoted.length === 0) parent.expanded = false;
-				else loc.list.splice(loc.index, 1, ...alignedWith(loc.list, promoted));
+				else spliceSteps(loc.list, loc.index, 1, promoted);
 			});
 		case 'insert_steps':
 			return mapDecl(op.blockId, (decl) => {
 				const list = resolveStepList(decl, op.parentPath);
-				if (list)
-					list.splice(
-						Math.max(0, Math.min(op.index, list.length)),
-						0,
-						...alignedWith(list, op.steps)
-					);
+				if (list) spliceSteps(list, Math.max(0, Math.min(op.index, list.length)), 0, op.steps);
 				if (!op.overSorry) return;
 				if (list === decl.steps) decl.endsUnfinished = false;
 				const section = op.parentPath && getStepAtPath(decl.steps, op.parentPath)?.leanSection;
@@ -732,7 +777,7 @@ function applyOp(doc: BlockDocument, op: BlockOp): BlockDocument {
 			if (bi < 0) return doc;
 			const decl = cloneBlock(blocks[bi]) as DeclBlock;
 			const list = resolveStepList(decl, op.parentPath);
-			if (list) list.splice(op.startIdx, op.deleteCount, ...alignedWith(list, op.steps));
+			if (list) spliceSteps(list, op.startIdx, op.deleteCount, op.steps);
 			// English is a proof with steps, so `:=` has to say so.
 			const isInWords = op.steps.some((st) => st.language === 'english' && !isBlankStep(st));
 			if (decl.isTermProof && decl.headerLanguage === 'lean' && isInWords) {

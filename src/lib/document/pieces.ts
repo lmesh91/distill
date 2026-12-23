@@ -155,17 +155,26 @@ export function cutsFor(lines: string[], decls: InteractiveDecl[]): Place[] {
 		if (decl.bodySpan && decl.headerOrigin !== 'english')
 			cuts.push({ line: decl.bodySpan.startLine, character: decl.bodySpan.startChar });
 
+		const ends: Place[] = [];
 		const canStart = new Set(decl.stepStarts?.map((p) => `${p.line}:${p.character}`));
 		const visit = (steps: InteractiveStep[]) => {
 			for (const step of steps) {
 				if (!isWritten(step)) continue;
 				const [span] = step.leanSpans;
-				if (span && isLean(step) && canStart.has(`${span.startLine}:${span.startChar}`))
-					cuts.push({ line: span.startLine, character: span.startChar });
+				if (span && isLean(step)) {
+					ends.push({ line: span.endLine, character: span.endChar });
+					if (canStart.has(`${span.startLine}:${span.startChar}`))
+						cuts.push({ line: span.startLine, character: span.startChar });
+				}
 				visit(step.children ?? []);
 			}
 		};
+		if (decl.bodySpan && decl.headerSpan && decl.headerOrigin !== 'english')
+			ends.push({ line: decl.headerSpan.endLine, character: decl.headerSpan.endChar });
 		visit(decl.steps ?? []);
+		// A comment after a step is not part of it.
+		for (const c of decl.comments ?? [])
+			if (ends.some((e) => e.line === c.line && e.character <= c.character)) cuts.push(c);
 
 		const last = decl.steps?.filter(isWritten).at(-1);
 		if (!last || isLean(last)) {

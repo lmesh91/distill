@@ -119,6 +119,13 @@ function randomSample(r: Random): Sample {
 		if (r.chance(0.15)) w.add(unique('/- note # -/') + ' ');
 		const steps: InteractiveStep[] = [];
 		const stepStarts: { line: number; character: number }[] = [];
+		const comments: { line: number; character: number }[] = [];
+		const comment = (text: string) => {
+			w.add(' ');
+			comments.push(w.place());
+			w.add(unique(text));
+		};
+		let endsWithComment = false;
 		const bodyFrom = w.place();
 		if (isTerm) {
 			const lines = 1 + r.int(2);
@@ -131,7 +138,12 @@ function randomSample(r: Random): Sample {
 				const out: InteractiveStep[] = [];
 				const howMany = 1 + r.int(3);
 				for (let i = 0; i < howMany; i++) {
-					if (i > 0) w.add(r.chance(0.5) ? '; ' : '\n' + ' '.repeat(indent));
+					if (i > 0) {
+						const isInline = !endsWithComment && r.chance(0.5);
+						if (isInline && r.chance(0.2)) comment('/- in # -/');
+						w.add(isInline ? '; ' : '\n' + ' '.repeat(indent));
+					}
+					endsWithComment = false;
 					if (depth < 1 && r.chance(0.25)) {
 						const lean = unique('have k# : Q := by');
 						const span = w.add(lean);
@@ -155,6 +167,10 @@ function randomSample(r: Random): Sample {
 						const span = w.add(lean);
 						stepStarts.push(place(span));
 						out.push(stepOf(span, lean));
+						if (r.chance(0.2)) {
+							comment('-- so #');
+							endsWithComment = true;
+						}
 					}
 				}
 				return out;
@@ -178,6 +194,7 @@ function randomSample(r: Random): Sample {
 			headerSpan: { ...span, endLine: headerEnd.line, endChar: headerEnd.character },
 			bodySpan,
 			stepStarts,
+			comments,
 			isTermProof: isTerm,
 			headerOrigin: 'lean',
 			englishHeader: `distill theorem ${name.replace('_', ' ')}\n  Suppose that P.\n  Then P.`,
@@ -185,7 +202,8 @@ function randomSample(r: Random): Sample {
 			verification: checked,
 			steps
 		} as unknown as InteractiveDecl);
-		if (r.chance(0.35)) w.add(' ' + unique('-- remark #') + '\n');
+		if (endsWithComment) w.add('\n');
+		else if (r.chance(0.35)) w.add(' ' + unique('-- remark #') + '\n');
 		else if (r.chance(0.2)) w.add(' ' + unique('/- after # -/'));
 	}
 	w.add(r.pick(['', '\n', ' \n\n']));
@@ -254,11 +272,19 @@ test('another title changes the name, and nothing else', () => {
 		const shown = projectView(doc, 'english').text;
 		const next = edit(doc, 'english', shown.replace(`theorem t ${k}`, `theorem t ${k} revised`));
 		const name = sample.names[k];
-		assert.equal(
-			serializeBlocks(next),
-			sample.source.replace(`theorem ${name}`, `theorem ${name}_revised`),
-			context
-		);
+		const after = serializeBlocks(next).split('\n');
+		const before = sample.source.replace(`theorem ${name}`, `theorem ${name}_revised`).split('\n');
+		assert.equal(after.length, before.length, context);
+		// Lines that are aligned with something on the line of the name move with it.
+		for (const [i, line] of after.entries())
+			if (line !== before[i]) {
+				assert.equal(line.trimStart(), before[i].trimStart(), context);
+				assert.equal(line.length - before[i].length, '_revised'.length, context);
+				assert.ok(
+					before[i].length - before[i].trimStart().length > `theorem ${name}`.length,
+					context
+				);
+			}
 	});
 });
 

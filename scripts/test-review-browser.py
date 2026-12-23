@@ -432,7 +432,119 @@ def check_new_line_at_end(page):
         print(f"[PASS] a new line at the end stays while the author pauses, {view} view")
 
 
+HEADER = "import Distill\nopen Distill Distill.English\n\n"
+
+# Compact ways to write Lean, each with the name of a theorem in it and what an edit of that keeps.
+COMPACT = [
+    ("theorem aa : True := trivial -- UNIQUE COMMENT", "aa"),
+    ("theorem aa : True := by trivial -- UNIQUE COMMENT", "aa"),
+    ("theorem aa : True := trivial theorem bb : True := trivial", "aa"),
+    ("theorem aa : True := trivial theorem bb : True := by trivial", "bb"),
+    ("theorem aa : True := trivial /- one -/ theorem bb : True := trivial -- two", "bb"),
+    ("theorem step (P : Prop) : P → P := by intro h; exact h", "step"),
+    ("theorem step (P : Prop) : P → P :=by intro h;exact h", "step"),
+    ("theorem step (P : Prop) : P → P ∧ P := by intro h\n                                          exact ⟨h, h⟩", "step"),
+    ("theorem both (P Q : Prop) (hp : P) (hq : Q) : P ∧ Q :=\n  ⟨hp,\n    hq⟩ -- the pair", "both"),
+    ("theorem swap (P Q : Prop) (h : P ∨ Q) : Q ∨ P := by cases h with | inl p => exact Or.inr p | inr q => exact Or.inl q", "swap"),
+    ("theorem cases' (n : Nat) : n = n := by\n  cases n with\n  | zero => rfl -- first\n  | succ k => have h : k + 1 = k + 1 := by rfl\n              exact h", "cases'"),
+    ("theorem eqs : ∀ n : Nat, n = n\n  | 0 => rfl\n  | n + 1 => rfl", "eqs"),
+    ("open Nat in theorem inn : 1 = 1 := rfl -- after", "inn"),
+    ("@[simp] theorem sim (n : Nat) : n + 0 = n := by simp", "sim"),
+    ("section\nvariable (P : Prop)\ntheorem demo (h : P) : P := h\nend", "demo"),
+    ("theorem used : True := trivial\ntheorem uses : True := used", "used"),
+]
+
+
+# A sentence of the proof of the first theorem is written anew: which one, how, and the source after it.
+COMPACT_PROOFS = [
+    ("theorem aa : True := trivial -- UNIQUE COMMENT", 0, "Clearly, True.",
+     "theorem aa : True := by\n  Clearly, True.\n-- UNIQUE COMMENT"),
+    ("theorem aa : True := trivial theorem bb : True := trivial", 0, "Clearly, True.",
+     "theorem aa : True := by\n  Clearly, True.\ntheorem bb : True := trivial"),
+    ("theorem step (P : Prop) : P → P := by intro h; assumption", 0, "Assume P.",
+     "theorem step (P : Prop) : P → P := by \n  Assume P.\n  assumption"),
+    ("theorem step (P : Prop) : P → P := by intro h; exact h -- so", 1, "Hence P.",
+     "theorem step (P : Prop) : P → P := by \n  intro h; \n  Hence P.\n-- so"),
+    ("theorem step (P : Prop) : P → P ∧ P := by intro h\n                                          constructor <;> assumption", 0, "Assume P.",
+     "theorem step (P : Prop) : P → P ∧ P := by \n  Assume P.\n  constructor <;> assumption"),
+    ("theorem cases' (n : Nat) : n = n := by\n  cases n with\n  | zero => rfl -- first\n  | succ k => rfl", 2, "Clearly, 0 = 0.",
+     "theorem cases' (n : Nat) : n = n := by\n  cases n with\n  | zero => \n    Clearly, 0 = 0.\n  -- first\n  | succ k => rfl"),
+]
+
+
+def replace_line(page, view: str, line: int, text: str):
+    """Select a line of a view as it is, and type over it."""
+    ty.put_cursor(page, view, line)
+    page.keyboard.press("End")
+    for _ in range(12):
+        before = page.evaluate("() => getSelection().toString()")
+        page.keyboard.press("Shift+Home")
+        if page.evaluate("() => getSelection().toString()") == before:
+            break
+    page.keyboard.insert_text(text)
+
+
+def check_compact(page):
+    """A header, a proof, a comment and another theorem on one line: an edit of one keeps the others."""
+    failed = []
+    for lean, name in COMPACT:
+        source = HEADER + lean + "\n"
+        try:
+            load(page, source)
+            assert badge(page) == "✓ Verified", f"it does not check: {ty.state(page) if hasattr(ty, 'state') else badge(page)}"
+            for view in ["document", "split", "code"]:
+                show(page, view)
+                assert ty.source_of(page) == source, "looking at it changes it"
+            show(page, "code")
+            assert "\n".join(ty.editor_state(page, "code")["lines"]) == source, "Code view does not show it as it is"
+            show(page, "document")
+            lines = ty.editor_state(page, "document")["lines"]
+            # Every proof is shown.
+            for i, line in enumerate(lines):
+                if line.strip() == "proof":
+                    assert i + 1 < len(lines) and lines[i + 1].strip(), f"an empty proof: {lines}"
+
+            shown = name.replace("_", " ")
+            at = next(i for i, l in enumerate(lines) if l.startswith(f"distill theorem {shown}"))
+            ty.put_cursor(page, "document", at)
+            page.keyboard.press("End")
+            page.keyboard.type("x")
+            settle(page)
+            after = ty.source_of(page)
+            wanted = source.replace(f"theorem {name} ", f"theorem {name}x ")
+            if name == "used":
+                wanted = source.replace("theorem used ", "@[distill_name usedx] theorem used ")
+            # Lines that are aligned with the start of the proof move with it.
+            assert [l.lstrip() for l in after.split("\n")] == [l.lstrip() for l in wanted.split("\n")], (
+                f"another title gives\n{after}"
+            )
+            assert badge(page) == "✓ Verified", f"another title gives {badge(page)}"
+            page.keyboard.press("Control+z")
+            settle(page)
+            assert ty.source_of(page) == source, "undo does not give it back"
+        except AssertionError as e:
+            failed.append(f"{lean!r}: {e}")
+    for lean, which, sentence, wanted in COMPACT_PROOFS:
+        try:
+            load(page, HEADER + lean + "\n")
+            show(page, "document")
+            lines = ty.editor_state(page, "document")["lines"]
+            proof = [i for i in range(lines.index("proof") + 1, len(lines)) if lines[i].strip()]
+            at = proof[which]
+            indent = lines[at][: len(lines[at]) - len(lines[at].lstrip())]
+            replace_line(page, "document", at, indent + sentence)
+            settle(page)
+            after = ty.source_of(page)
+            assert after == HEADER + wanted + "\n", f"{sentence!r} over {lines[at]!r} gives\n{after}"
+            assert badge(page) == "✓ Verified", f"{sentence!r} gives {badge(page)}:\n{after}"
+        except AssertionError as e:
+            failed.append(f"{lean!r}: {e}")
+    assert not failed, "\n".join(failed)
+    print(f"[PASS] {len(COMPACT)} compact proofs are shown, and another title changes only the name")
+
+
 CHECKS = {
+    "compact": check_compact,
     "new line at the end": check_new_line_at_end,
     "context": check_context,
     "prose": check_prose,

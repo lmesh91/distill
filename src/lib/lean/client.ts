@@ -161,6 +161,8 @@ export type InteractiveDecl = {
 	headerOrigin?: StepSourceMode;
 	/** Where a step can be parted from what is before it on its line. */
 	stepStarts?: { line: number; character: number }[];
+	/** Comments that follow something on its line. */
+	comments?: { line: number; character: number }[];
 	isTermProof?: boolean;
 	endsUnfinished?: boolean;
 	statement?: TextPart[] | null;

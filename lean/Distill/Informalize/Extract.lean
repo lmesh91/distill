@@ -65,6 +65,7 @@ structure ExtractedDecl where
   headerSpan? : Option RpcSpan := none
   bodySpan? : Option RpcSpan := none
   stepStarts : Array SourcePlace := #[]
+  comments : Array SourcePlace := #[]
   headerOrigin : StepSourceMode := .lean
   isTermProof : Bool := false
   endsUnfinished : Bool := false
@@ -900,21 +901,41 @@ where
       return (assign, term)
     stx.getArgs.firstM find
 
+/-- The syntax of the declaration in `span`. -/
+private partial def declarationAt (tree : InfoTree) (fm : FileMap) (span : RpcSpan) : Array Syntax :=
+  let commands := tree.collectNodesBottomUp fun _ info _ acc => match info with
+    | .ofCommandInfo ci => ci.stx :: acc
+    | _ => acc
+  commands.toArray.flatMap find
+where
+  find (stx : Syntax) : Array Syntax :=
+    if stx.isOfKind ``Parser.Command.declaration then
+      if (syntaxRpcSpan? fm stx).any (RpcSpan.contains · span) then #[stx] else #[]
+    else stx.getArgs.flatMap find
+
+private def placesOf (fm : FileMap) (at_ : Array String.Pos.Raw) : Array SourcePlace :=
+  (at_.map fun p => let p := fm.utf8PosToLspPos p; { line := p.line, character := p.character : SourcePlace }).foldl
+    (init := #[]) fun out p => if out.contains p then out else out.push p
+
+/-- What follows a word on its line and is no word of Lean: a comment. -/
+private def commentsAfter (tree : InfoTree) (fm : FileMap) (span : RpcSpan) : Array SourcePlace :=
+  placesOf fm <| (declarationAt tree fm span).flatMap fun stx => Id.run do
+    let mut found := #[]
+    for part in stx.topDown do
+      let info := match part with | .atom info _ | .ident info .. => info | _ => .none
+      let .original _ _ trailing _ := info | continue
+      let rest := trailing.toString.toList.takeWhile (· != '\n')
+      let blank := rest.takeWhile Char.isWhitespace
+      if blank.length < rest.length then
+        found := found.push <| blank.foldl (init := trailing.startPos) fun p c => p + c
+    return found
+
 /-- The steps in `span` that can start a line of their own: those of a sequence, and the alternatives of a
 case split. Something after the sequence, such as a closing parenthesis, would be left behind, so then its
 steps are not among them. The first step after a `·` belongs to it. -/
 private partial def stepStarts (tree : InfoTree) (fm : FileMap) (span : RpcSpan) : Array SourcePlace :=
-  let commands := tree.collectNodesBottomUp fun _ info _ acc => match info with
-    | .ofCommandInfo ci => ci.stx :: acc
-    | _ => acc
-  let starts := (commands.toArray.flatMap declarations).flatMap fun stx => walk stx stx.getTailPos?
-  (starts.map fun p => let p := fm.utf8PosToLspPos p; { line := p.line, character := p.character }).foldl
-    (init := #[]) fun out p => if out.contains p then out else out.push p
+  placesOf fm <| (declarationAt tree fm span).flatMap fun stx => walk stx stx.getTailPos?
 where
-  declarations (stx : Syntax) : Array Syntax :=
-    if stx.isOfKind ``Parser.Command.declaration then
-      if (syntaxRpcSpan? fm stx).any (RpcSpan.contains · span) then #[stx] else #[]
-    else stx.getArgs.flatMap declarations
   walk (stx : Syntax) (ends : Option String.Pos.Raw) (afterBullet := false) : Array String.Pos.Raw :=
     if stx.isOfKind ``Parser.Tactic.tacticSeq1Indented then
       if stx.getTailPos? != ends then #[] else
@@ -1090,6 +1111,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
           headerSpan?
           bodySpan?
           stepStarts := stepStarts tree fm span
+          comments := commentsAfter tree fm span
           headerOrigin
           isTermProof
           endsUnfinished := isProofRole && treeEndsUnfinished tree
@@ -1208,6 +1230,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
       headerSpan?
       bodySpan?
       stepStarts := stepStarts tree fm span
+      comments := commentsAfter tree fm span
       headerOrigin
       isTermProof
       endsUnfinished := treeEndsUnfinished tree
