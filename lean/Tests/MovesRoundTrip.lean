@@ -128,6 +128,9 @@ run_cmd liftTermElabM do
   for move in moves do
     let said ← move.say
     if said.source.isEmpty then throwError "a move has no words"
+    -- The document shows the source with these words and formulas.
+    let written := String.join (said.written.toList.map TextPart.plain)
+    unless written == said.source do throwError "the source is\n{said.source}\nbut its words are\n{written}"
     let read ← readSentence said.source
     -- A claim that repeats what is known does not say how.
     let expected ← match move with

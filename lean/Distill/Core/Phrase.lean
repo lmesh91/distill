@@ -212,13 +212,16 @@ structure Phrase where
 /-- Words that mean nothing by themselves. -/
 instance : Coe String Phrase := ⟨fun s => { text := if s.isEmpty then #[] else #[.text s], source := s }⟩
 
+/-- The words and formulas of `source`. -/
+def Phrase.written (p : Phrase) : RichText := p.sourceText?.getD p.text
+
 instance : Append Phrase where
   append a b :=
-    let text := match a.text.back?, b.text[0]? with
-      | some (TextPart.text s), some (TextPart.text t) =>
-        a.text.pop.push (TextPart.text (s ++ t)) ++ b.text.extract 1
-      | _, _ => a.text ++ b.text
-    { text, source := a.source ++ b.source }
+    let join (a b : RichText) : RichText := match a.back?, b[0]? with
+      | some (TextPart.text s), some (TextPart.text t) => a.pop.push (TextPart.text (s ++ t)) ++ b.extract 1
+      | _, _ => a ++ b
+    { text := join a.text b.text, source := a.source ++ b.source
+      sourceText? := if a.sourceText?.isSome || b.sourceText?.isSome then some (join a.written b.written) else none }
 
 /-- A formula or a variable, which is shown as mathematics. -/
 def mathPhrase (s : String) : Phrase :=
@@ -228,11 +231,10 @@ def mathPhrase (s : String) : Phrase :=
 /-- `compute` for the formula `e`, or what it was before. -/
 def cachedPhrase (mode : String) (e : Expr) (compute : MetaM Phrase) : MetaM Phrase := do
   let some key ← formulaKey? mode e | compute
-  let (text, source) ← cached (·.phrases) key do
+  let (text, source, sourceText?) ← cached (·.phrases) key do
     let p ← compute
-    -- Only whole sentences have another text for the reader, and they are not remembered.
-    return (p.text, p.source)
-  return { text, source }
+    return (p.text, p.source, p.sourceText?)
+  return { text, source, sourceText? }
 
 /-- The formula `e`, typeset from the expression and not from what Lean prints. -/
 def formulaPhrase (e : Expr) (source? : Option String := none) : MetaM Phrase :=
@@ -263,7 +265,7 @@ def listPhrases (ps : List Phrase) (word : String := "and") : Phrase :=
       more.getLast!
 
 /-- The same source, but shown to the reader in better words than Distill can read. -/
-def Phrase.shownAs (p shown : Phrase) : Phrase := { p with text := shown.text }
+def Phrase.shownAs (p shown : Phrase) : Phrase := { p with text := shown.text, sourceText? := some p.written }
 
 /-- One sentence after another. -/
 def joinSentences (ps : List Phrase) (between : String := " ") : Phrase :=
@@ -273,17 +275,20 @@ def joinSentences (ps : List Phrase) (between : String := " ") : Phrase :=
 
 /-- The phrase as the start of a sentence. -/
 def Phrase.capitalize (p : Phrase) : Phrase :=
-  match p.text[0]? with
-  | some (TextPart.text s) => { p with text := p.text.set! 0 (.text s.capitalize), source := p.source.capitalize }
-  | _ => p
+  let first (text : RichText) : RichText := match text[0]? with
+    | some (TextPart.text s) => text.set! 0 (.text s.capitalize)
+    | _ => text
+  -- A formula stays as it is.
+  let source := if p.written[0]? matches some (TextPart.text _) then p.source.capitalize else p.source
+  { p with text := first p.text, source, sourceText? := p.sourceText?.map first }
 
 /-- `text` for the reader, and `source` for what is written. -/
 def Phrase.writtenAs (text source : Phrase) : Phrase :=
-  { text := text.text, source := source.source, sourceText? := some source.text }
+  { text := text.text, source := source.source, sourceText? := some source.written }
 
 /-- The phrase on one line, for formulas that Lean prints on several. -/
 def Phrase.oneLine (p : Phrase) : Phrase :=
-  { text := p.text.map go, source := join p.source }
+  { text := p.text.map go, source := join p.source, sourceText? := p.sourceText?.map (·.map go) }
 where
   join (s : String) : String := if !s.contains '\n' then s else
     " ".intercalate ((s.split Char.isWhitespace).toStringList.filter (!·.isEmpty))

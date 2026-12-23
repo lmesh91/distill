@@ -341,7 +341,11 @@ where
     -- With the types that Lean needs, since `2 / 3 < 1` is about natural numbers.
     let said ← formulaPhrase e (← if ← isProp e then ppClaim e else ppExprClean e)
     let some opposite ← opposite? e | return said
-    return said.shownAs (← formulaPhrase opposite)
+    let shown ← formulaPhrase opposite
+    -- The document shows the source, typeset as what it means.
+    match shown.text with
+    | #[.math _ (some latex)] => return { said with text := shown.text, sourceText? := some #[.math said.source latex] }
+    | _ => return said.shownAs shown
   /-- A proposition without connectives. -/
   simple (e : Expr) (isPart : Bool := false) : MetaM Phrase := do
     let e ← asNegation e
@@ -368,7 +372,7 @@ where
       let type_ ← ppExprClean type
       let typed := shown ++ " : " ++ (← formulaPhrase type)
       -- To a reader, a group is a set.
-      shown := if type.isFVar then { typed with text := #[.math s!"{name} ∈ {type_}" s!"{name} \\in {type_}"] } else typed
+      shown := if type.isFVar then typed.shownAs { text := #[.math s!"{name} ∈ {type_}" s!"{name} \\in {type_}"] } else typed
     withLocalDeclD (.mkSimple name) type fun v => k shown noun? v (body.instantiate1 v).headBeta
   /-- "there exists δ > 0 such that P" for `∃ δ, δ > 0 ∧ P`. -/
   bounded (needsTypes : Bool) (x : Phrase) (noun? : Option SaidConcept) (v body : Expr) : MetaM (Phrase × Expr) := do

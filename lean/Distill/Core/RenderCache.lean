@@ -27,7 +27,7 @@ structure RenderCache where
   empty. -/
   formulas : IO.Ref (Std.HashMap FormulaKey String)
   /-- Formulas and propositions in words, of one command: what the reader sees, and Distill source. -/
-  phrases : IO.Ref (Std.HashMap FormulaKey (RichText × String))
+  phrases : IO.Ref (Std.HashMap FormulaKey (RichText × String × Option RichText))
   /-- Whether a constant with so many arguments has a notation, in one command. -/
   notations : IO.Ref (Std.HashMap (Name × Nat) Bool)
   /-- Explanations of imported definitions, with or without their signature. They are the same

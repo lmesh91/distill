@@ -108,7 +108,7 @@ where
       title := "hypothesis"
       summary? := some s!"Hypothesis: `${formula}$`"
       leanSignature? := some formula }
-    return { said with text := #[.atom info said.text] }
+    return { said with text := #[.atom info said.text], sourceText? := said.sourceText?.map (#[.atom info ·]) }
 
 /-- "the choice of N" or "assumption", which can be hovered to see the fact. Empty without an origin. -/
 def Formula.sayOrigin (f : Formula) : MetaM Phrase := do

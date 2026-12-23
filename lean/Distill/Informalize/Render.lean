@@ -148,7 +148,7 @@ partial def sayIntroductions (fvars : Array Expr) (inaccessible : Array FVarId) 
       | none => pure (shown, fun (xs : Array Phrase) =>
           let sentence := say "Let {xs} : {type}." [("xs", listPhrases xs.toList), ("type", shown)]
           -- An assumption that Lean finds by itself has a name only for Lean.
-          if isUnnamed then { sentence with text := (say "Suppose that {type}." [("type", shown)]).text }
+          if isUnnamed then sentence.shownAs (say "Suppose that {type}." [("type", shown)])
           else sentence)
     let name := toString d.userName.eraseMacroScopes
     let known? := (groups.findIdx? fun g => g.1.source == key.source && !isUnnamed).filter fun i =>
@@ -505,10 +505,14 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
         c.kind.isInlinableChild && c.children.all (·.origin == .generated) && c.englishSource?.isSome
       if !inlinable then return mkStep .«have» phrase
       let steps := allChildren.toList.filterMap fun c => c.englishSource?.map fun s =>
-        (s.trimAscii.dropSuffix ".").toString
+        let words := c.sourceText?.getD c.text
+        let words := match words.back? with
+          | some (.text last) => words.pop.push (.text (last.dropSuffix ".").toString)
+          | _ => words
+        ({ source := (s.trimAscii.dropSuffix ".").toString, text := words } : Phrase)
       let claims ← ctx.runMetaM {} (listFormulas claims)
-      return mkStep .«have» { phrase with
-        source := s!"Observe that {claims.source} : {"; ".intercalate steps}." }
+      return mkStep .«have» <| phrase.writtenAs <|
+        say "Observe that {claims} : {steps}." [("claims", claims), ("steps", joinSentences steps "; ")]
   | .opaque isTerm goal? =>
     let written := source.trimAscii.toString
     let tactic := (written.takeWhile fun c => c.isAlphanum || c == '_' || c == '\'').toString

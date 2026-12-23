@@ -1,4 +1,5 @@
 import Distill.Informalize.Render
+import Distill.Informalize.Members
 
 /-!
 # Definitions in English
@@ -125,6 +126,13 @@ private def sayStructure (title : String) (info : InductiveVal) : MetaM Phrase :
             [("title", (title : Phrase)), ("objects", listPhrases objects), ("such", such)])
       return joinSentences (introductions.push sentence).toList
 
+/-- "The type Tree is defined inductively. Its elements are leaf, and …" -/
+private def sayInductive (title : String) (info : InductiveVal) : MetaM Phrase := do
+  let isRule ← forallTelescope info.type fun _ sort => return sort.isProp
+  let (start, members) ← sayMembers info
+  let kind := if isRule then "" else "The type "
+  return joinSentences ([(s!"{kind}{title} is defined inductively." : Phrase), start] ++ members.toList.map (·.2))
+
 private def formatEnglishNotationLines (nots : Array NotationEntry) : Array String :=
   nots.map fun n =>
     let sym := n.symbol.replace "\\" "\\\\"
@@ -240,8 +248,8 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
     let eng := String.intercalate "\n" (engHdr ++ memberLines).toList ++ engAttr
     let leanBase :=
       s!"{attrLine}{kw} {localStr}{pPart} where\n" ++ String.intercalate "\n" memberLines.toList
-    if isStruct then
-      let shown ← try sayStructure shortTitle ind catch _ => pure ""
+    if isStruct || !ind.isUnsafe then
+      let shown ← try if isStruct then sayStructure shortTitle ind else sayInductive shortTitle ind catch _ => pure ""
       if !shown.text.isEmpty then return (shown.text ++ notUi, eng, leanText?.getD (appendLeanNots leanBase))
     let (uiLead, uiBody, leanFallback) :=
       if isStruct then

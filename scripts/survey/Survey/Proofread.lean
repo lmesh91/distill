@@ -167,7 +167,17 @@ def proofread (file : String) (own : List String) (d : InteractiveDecl) : Array 
     for kind in (checkText own text ++ saysNothing text).eraseDups do
       -- The editor typesets what the author writes, and `scripts/test-display.py` looks at that.
       if isWritten && kind == "formula is not typeset" then continue
+      -- An inductive type and its elements have the names that the file gives them.
+      if d.role == "inductive" && kind == "Lean name in a formula" then continue
       found := found.push (finding kind (said text))
+  -- The document shows the source, with these words and formulas.
+  for s in steps do
+    let some written := s.sourceText? | continue
+    let shown := "on the page: " ++ said written
+    if String.join (written.toList.map TextPart.plain) != s.englishSource?.getD "" then
+      found := found.push (finding "words of another sentence" (shown ++ " but it is: " ++ s.englishSource?.getD ""))
+    let kinds := (checkText own written).filter ["formula is not typeset", "symbols among the words", "Lean name in a formula"].contains
+    for kind in kinds.eraseDups do found := found.push (finding kind shown)
   for s in allSteps d.steps do
     if s.isUnexplained then found := found.push (finding "step shown as Lean" (shorten ((s.leanSource? <|> s.tactic?).getD "")))
   let statement := said (d.statement?.getD #[])
@@ -183,9 +193,12 @@ unsafe def proofreadFile (env : Environment) (path : System.FilePath) : IO (Nat 
   for m in checked.messages.toArray do
     if m.severity == .error then throw <| IO.userError s!"{path}:{m.pos.line}: {← m.data.toString}"
   let inspection ← checked.inspection
+  let all := (checked.commands.back?.map fun c => c.state.env.constants.map₂.toList.map (·.1)).getD []
   let own := inspection.declarations.toList.flatMap fun d =>
     let name := d.declName.toName
-    [d.declName, name.getString!]
+    -- The parts of a structure and of an inductive type have the names that the file gives them.
+    let parts := all.filter (·.getPrefix == name) |>.map (·.getString!)
+    [d.declName, name.getString!] ++ parts
   let findings := inspection.declarations.flatMap (proofread (path.fileName.getD "") own)
   let count := inspection.declarations.foldl (fun n d => n + 1 + (allSteps d.steps).size) 0
   return (count, findings)

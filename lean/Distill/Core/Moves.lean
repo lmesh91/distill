@@ -162,14 +162,17 @@ private def Citation.statement? (c : Citation) : MetaM (Option Phrase) := do
   let .statement f := c.name | return none
   let said ← f.asClaim
   if said.source.isEmpty || said.source.length > 60 || said.source.contains '\n' then return none
-  return some { said with text := (← theoremPhrase c.declName said.source).text.map fun
-    | .atom info _ => .atom info said.text
-    | part => part }
+  let link := (← theoremPhrase c.declName said.source).text
+  let linked (words : RichText) : RichText := link.map fun
+    | .atom info _ => .atom info words
+    | part => part
+  return some { said with text := linked said.text, sourceText? := said.sourceText?.map linked }
 
 /-- What a theorem says in general, if a library says it. -/
 private def Citation.fact? (c : Citation) : MetaM (Option Phrase) := do
   let .fact sentence := c.name | return none
-  return some { source := sentence, text := (← theoremPhrase c.declName sentence).text.map fun
+  let written ← theoremPhrase c.declName sentence
+  return some <| written.shownAs { text := written.text.map fun
     | .atom info _ => .atom info (factText sentence)
     | part => part }
 
@@ -254,7 +257,7 @@ private def relationPhrase (symbol : String) : Phrase :=
   let latex := [("=", "="), ("≤", "\\le"), ("<", "<"), ("≥", "\\ge"), (">", ">"), ("↔", "\\iff"), ("⊆", "\\subseteq"),
     ("∣", "\\mid"), ("≠", "\\neq")].lookup symbol
   -- A chain of equivalences is about propositions, which are said in words.
-  if symbol == "↔" then { text := #[.text "if and only if"], source := symbol }
+  if symbol == "↔" then { text := #[.text "if and only if"], source := symbol, sourceText? := some #[.math symbol latex] }
   else { text := #[.math symbol latex], source := symbol }
 
 /-! ## Moves in words -/
@@ -307,7 +310,7 @@ def Move.say (move : Move Formula Reason) : MetaM Phrase := do
   let shown := move.byOrigin
   let said ← Phrase.capitalize <$> go shown
   if !shown.reasons.any fun r => r.saysFact || !r.known.isEmpty then return said
-  return { said with source := (← Phrase.capitalize <$> go (move.mapReason (·.byName))).source }
+  return said.writtenAs (← Phrase.capitalize <$> go (move.mapReason (·.byName)))
 where go : Move Formula Reason → MetaM Phrase
   | .introduce items => do
     -- The kind of the objects, if one word fits all of them: "natural number".
@@ -404,7 +407,7 @@ where go : Move Formula Reason → MetaM Phrase
       return (Core.say "{by}it suffices to show that {goal}." slots).shownAs
         (Core.say "Since {facts}, it suffices to show that {goal}." slots)
     if !goal.expr.consumeMData.isFalse || !reason.isNone || !facts.isEmpty then return said
-    return { said with text := #[.text "It suffices to find a contradiction."] }
+    return said.shownAs "It suffices to find a contradiction."
   | .prove goal _ => do
     if ← goal.isFalse then return "We derive a contradiction."
     -- The steps inside give the reason.
@@ -422,12 +425,12 @@ where go : Move Formula Reason → MetaM Phrase
         else ("We apply extensionality.", "{by}we apply extensionality.")
       | .parts =>
         let done := if two then "We prove both parts." else "We prove all parts."
-        (if reason.isNone then done else r.before.source ++ done.decapitalize,
+        (if reason.isNone then done else "{by}" ++ done.decapitalize,
           if reason.isNone then (if two then "We show both parts." else "We show all parts.")
           else "{by}it suffices to show {numbered}.")
     let numbered := ps.zipIdx.map fun (p, i) => (s!"({i + 1}) " : Phrase) ++ p
     let slots := [("by", r.before), ("parts", listPhrases ps), ("numbered", listPhrases numbered)]
-    return { text := (Core.say shown slots).text, source }
+    return (Core.say shown slots).writtenAs (Core.say source slots)
   | .cases about count => do
     let count := count.elim "the possible cases" fun n => s!"{caseCountWord n} cases"
     let some about := about | return Core.say "We consider {cases}." [("cases", count)]
@@ -475,11 +478,12 @@ where go : Move Formula Reason → MetaM Phrase
       let x' := x
       let (x, v) := (← x.phrase, ← v.phrase)
       let source := s!"{x.source} = {v.source}"
-      -- If the name is taken, it means something else to the reader.
-      if x.source == v.source || isRenamed x' x.source then return { v with source }
       let latex? (p : Phrase) := match p.text with | #[.math _ latex?] => latex? | _ => none
       let latex := do return s!"{← latex? x} = {← latex? v}"
-      return { source, text := if latex.isSome then #[.math source latex] else joinFormulas (x.text ++ #[.math " = "] ++ v.text) source }
+      let both : Phrase :=
+        { source, text := if latex.isSome then #[.math source latex] else joinFormulas (x.text ++ #[.math " = "] ++ v.text) source }
+      -- If the name is taken, it means something else to the reader.
+      return if x.source == v.source || isRenamed x' x.source then both.shownAs v else both
     return Core.say (if !works then "Take {given}."
       else if given.length == 1 then "We claim that {given} works." else "We claim that {given} work.")
       [("given", listPhrases given)]
