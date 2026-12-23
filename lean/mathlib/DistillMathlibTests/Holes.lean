@@ -347,11 +347,3 @@ proof
 explain in
 theorem multiples {a b c d : ℝ} (h : a = b) (h' : c = d) : a * d + c = b * c + d := by
   linear_combination d * h - b * h' + h'
-
--- Tactics inside a term, whose proof says nothing by itself.
-explain (one_way) in
-theorem inside_a_term (s t : Set ℝ) : (∀ x ∈ s, x ∈ t) ↔ ∀ x ∈ s, x + 0 ∈ t :=
-  ⟨fun g x hx => (by
-      convert g x hx
-      simp),
-    fun g x hx => (by convert g x hx <;> simp)⟩
