@@ -83,8 +83,9 @@ private def closesGoal (tactic : Syntax) (heartbeats? : Option Nat) : TacticM Bo
     return (← getGoals).isEmpty
   let limited : TacticM Bool := match heartbeats? with
     | none => run
+    -- Lean counts in thousandths of what `maxHeartbeats` says, and a method says thousands.
     | some n => withCurrHeartbeats <|
-      withTheReader Core.Context (fun c => { c with maxHeartbeats := n * 1000 }) run
+      withTheReader Core.Context (fun c => { c with maxHeartbeats := n * 1000 * 1000 }) run
   -- A tactic that takes too long has only failed, too.
   let ok ← tryCatchRuntimeEx limited fun _ => return false
   if !ok then restoreState saved
