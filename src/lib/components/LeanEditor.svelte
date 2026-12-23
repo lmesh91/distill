@@ -13,6 +13,7 @@
 	import { changeTo, viewChangeOf } from '$lib/editor/viewText';
 	import type { ViewChange } from '$lib/document/hybridDocument';
 	import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+	import { leanIndent } from '$lib/editor/leanIndent';
 	import { indentUnit } from '@codemirror/language';
 	import {
 		connectLean,
@@ -26,7 +27,8 @@
 		type ConvertStepResult,
 		type LeanViewStatus,
 		type LineTranslation,
-		type RpcSpan
+		type RpcSpan,
+		type SemanticToken
 	} from '$lib/lean/client';
 	import { leanDiagnostics, setDiagnostics } from '$lib/lean/diagnostics';
 	import { lean } from '$lib/lean/language';
@@ -286,6 +288,7 @@
 				drawSelection(),
 				EditorState.tabSize.of(2),
 				indentUnit.of('  '),
+				leanIndent,
 				keymap.of([...defaultKeymap, ...(onundo ? [] : historyKeymap), indentWithTab]),
 				EditorView.contentAttributes.of({
 					'aria-labelledby': `${id}-title`,
