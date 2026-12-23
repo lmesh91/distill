@@ -1,0 +1,150 @@
+import Distill.English.Clauses
+
+/-!
+# What "it", "which" and "both sides" are
+
+A clause can leave out what it is about: "which is even", "and is therefore odd", "both sides are 0", "the statement
+says". These fill it in from the clause before, or from the goal.
+-/
+
+namespace Distill.English
+
+open Lean Meta Elab Tactic Distill.Core
+
+/-- "When n = 0, both sides are 0" and "If n = 0, the statement is true", where the goal has `0` in place of `n`:
+nothing here is called `n`, and the rest is about the goal, so `n` only says which goal that is. -/
+private def aboutThisValue? (clause : Syntax) : TacticM (Option Syntax) := do
+  if (← getGoals).isEmpty then return none
+  let some claim := claimOf? (← getEnv) clause | return none
+  let condition := mainReading claim
+  unless condition.isOfKind dpIf && condition[1].isOfKind dpTerm do return none
+  let `($x:ident = $value) := condition[1][0] | return none
+  let isKnown ← withMainContext do
+    let some d := (← getLCtx).findFromUserName? x.getId | return false
+    -- Something that neither the goal nor any fact is about can still be called `n`.
+    let facts ← (← getLCtx).decls.toArray.filterMap id |>.filterM fun d => isProp d.type
+    return (← facts.anyM fun h => return (← instantiateMVars h.type).containsFVar d.fvarId) ||
+      (← instantiateMVars (← getMainTarget)).containsFVar d.fvarId
+  if isKnown then return none
+  let isAboutGoal := (condition[3].find? (·.isOfKind ``goalWordTerm)).isSome
+  if !isAboutGoal || (condition[3].find? fun s => s.isIdent && s.getId == x.getId).isSome then return none
+  -- The value has to occur in the goal.
+  let occurs ← withMainContext do
+    let goal ← instantiateMVars (← getMainTarget)
+    let some v ← observing? (Term.withoutErrToSorry <| Tactic.elabTerm value none) | return false
+    return (← kabstract goal v).hasLooseBVars
+  if !occurs then return none
+  some <$> clause.replaceM fun s => return if s == claim then some (mkNode dpProp #[condition[3]]) else none
+
+/-- "If n = 0, then Q" in the base case of an induction on `n` is `Q`, where `n` is `0`. -/
+def inBaseCase (clause : Syntax) : TacticM Syntax := do
+  if let some clause ← aboutThisValue? clause then return clause
+  let st ← getGoalTracking
+  let steps := st.inductionGoals.filter (·.2.1)
+  -- The step of the induction is still to be done, so this is a base case.
+  unless (← getGoals).tail.any fun g => steps.any (·.1 == g) do return clause
+  let some claim := claimOf? (← getEnv) clause | return clause
+  let condition := mainReading claim
+  unless condition.isOfKind dpIf do return clause
+  let lctx ← withMainContext getLCtx
+  for (x, values) in st.inductionObjects do
+    if lctx.usesUserName x || (condition[1].find? fun s => s.isIdent && s.getId == x).isNone then continue
+    for value in values do
+      let .ok value := Parser.runParserCategory (← getEnv) `term value | continue
+      let put (s : Syntax) := s.replaceM fun s => return if s.isIdent && s.getId == x then some value else none
+      let holds ← withMainContext do
+        let some P ← observing? (do elabDistillProp (mkNode dpProp #[← put condition[1]])) | return false
+        let some (_, a, b) := P.eq? | return false
+        withReducible (isDefEq a b)
+      if holds then
+        let conclusion := mkNode dpProp #[← put condition[3]]
+        return ← clause.replaceM fun s => return if s == claim then some conclusion else none
+  return clause
+
+/-- "Both sides are 0" says that they are equal. -/
+def finishBothSides (clause : Syntax) : TacticM Unit := do
+  if (← getGoals).isEmpty || (clause.find? fun s => s.isIdent && s.getId == leftSide).isNone then return ()
+  withMainContext do
+    let g ← getMainGoal
+    let some (_, a, b) := (← instantiateMVars (← g.getType)).consumeMData.eq? | return ()
+    let some d := (← getLCtx).lastDecl | return ()
+    let some (p, q) := (← instantiateMVars d.type).and? | return ()
+    let (some (_, a', c), some (_, b', c')) := (p.eq?, q.eq?) | return ()
+    unless a == a' && b == b' && c == c' do return ()
+    g.assign (← mkEqTrans (← mkAppM ``And.left #[d.toExpr]) (← mkEqSymm (← mkAppM ``And.right #[d.toExpr])))
+    replaceMainGoal []
+    recordGoalClosed g
+    recordLeanTactic s!"exact {d.userName}.1.trans {d.userName}.2.symm"
+
+/-- What the last claim is about: `n * n` and `4 * k` in "n * n = 4 * k, which is even". The first is the
+subject of a claim that goes on with "and is". -/
+private partial def lastSubjects (env : Environment) (clause : Syntax) (isWhich : Bool) : Array Syntax :=
+  match readMove? env (clauseOf env clause) with
+  | some (.calculate start links) =>
+    if links.all (·.claim.isOfKind ``«term_=_») then #[start] ++ (links.back?.map (·.right)).toArray
+    else if isWhich then (links.back?.map (·.right)).toArray else #[start]
+  | _ => (claimOf? env clause).elim #[] (ofProp <| mainReading ·)
+where
+  ofProp (p : Syntax) : Array Syntax :=
+    if p.isOfKind dpFor || p.isOfKind dpProp then ofProp p[0]
+    else if p.isOfKind dpSame then ofProp p[1]
+    else if p.isOfKind dpAnd || p.isOfKind dpIf || p.isOfKind dpForEvery then ofProp p.getArgs.back!
+    else if p.isOfKind dpTerm then
+      match p[0] with
+      | .node _ kind #[a, .atom .., b] => if kind == ``«term_=_» then #[a, b] else if isWhich then #[b] else #[a]
+      | _ => #[]
+    else if p.isOfKind dpSays && p[0].getNumArgs == 1 && (p[1].find? (·.isOfKind dcSlot)).isNone then
+      if p[0][0].isOfKind dsThe then #[p[0][0][2]] else #[p[0][0]]
+    else #[]
+
+/-- Put what "it" stands for in a clause: what its own facts are about, or else the clause before it. -/
+def resolveIt (previous? : Option Syntax) (clause : Syntax) : TacticM Syntax := do
+  let some it := clause.find? fun s => s.isIdent && s.getId == theIt | return clause
+  let env ← getEnv
+  let said := match readMove? env (clauseOf env clause) with
+    | some (.claim _ facts _ _ _) => facts.back?.map fun fact =>
+      lastSubjects.ofProp false (mainReading fact)
+    | _ => none
+  let isIt (s : Syntax) := s.isIdent && s.getId == theIt
+  let subjects := (said.orElse fun _ => previous?.map (lastSubjects env · false)).getD #[]
+  let some subject := subjects[0]? | throwErrorAt it "it is not clear what 'it' is here. Say its name"
+  if (subject.find? isIt).isSome then throwErrorAt it "it is not clear what 'it' is here. Say its name"
+  clause.replaceM fun s => return if isIt s then some subject else none
+
+/-- "…, which is even" as a claim of its own about the last subject. The two sides of an equation are the
+same number, so it is about the side that the goal is about, if there is one. -/
+def claimOfLastSubject (previous clause : Syntax) : TacticM Syntax := do
+  let isWhich := hasWord clause[0] ["which"]
+  let subjects := lastSubjects (← getEnv) previous isWhich
+  let props ← subjects.mapM fun subject =>
+    ((clause.find? (·.isOfKind dpProp)).getD clause).replaceM fun s =>
+      return if s.isIdent && s.getId == theSubject then some subject else none
+  if props.isEmpty then throwErrorAt clause "it is not clear what this is about. Say it as a sentence of its own"
+  let mut best := 0
+  if !(← getGoals).isEmpty then
+    for p in props, i in [0:props.size] do
+      let isGoal ← withMainContext do
+        return (← observing? do withReducible (isDefEq (← elabDistillProp p) (← getMainTarget))).getD false
+      if isGoal then best := i; break
+  let args := clause.getArgs
+  return mkNode ``dscBareClaim #[mkNullNode, props[best]!, args[args.size - 3]!, args[args.size - 2]!, args.back!, mkNullNode]
+
+/-- What "both sides" and "the statement" are for the next sentence: they are about the goal, or else about the
+last equation. -/
+def rememberGoal : TacticM Unit := do
+  if (← getGoals).isEmpty then return ()
+  let (sides?, goal, options?) ← withMainContext do
+    let goal ← instantiateMVars (← getMainTarget)
+    let mut equations := #[goal]
+    for d in (← getLCtx).decls.toArray.reverse.filterMap id do
+      if !d.isImplementationDetail && (← isProp d.type) then equations := equations.push (← instantiateMVars d.type)
+    -- "A ⊆ B, and the two sets are equal"
+    for g in (← getGoalTracking).generalGoals.reverse do
+      if ((← getMCtx).findDecl? g).isSome then equations := equations.push (← instantiateMVars (← g.getType))
+    let options? := (equations.drop 1).findSome? fun e => match_expr e.consumeMData with
+      | Or p q => some (p, q)
+      | _ => none
+    return (equations.findSome? fun e => e.consumeMData.eq?.map fun (_, a, b) => (a, b), goal, options?)
+  modifyGoalTracking fun gt => { gt with sides?, goal? := some goal, options? }
+
+end Distill.English

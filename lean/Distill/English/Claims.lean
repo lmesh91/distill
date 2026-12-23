@@ -1,0 +1,220 @@
+import Distill.English.Suppositions
+
+/-!
+# Claims
+
+A claim is proved from the facts and the reason that the sentence gives. Then it closes the goal, or the part of
+it that it says, or becomes a fact. After the goal is closed it can still say again what was shown.
+-/
+
+namespace Distill.English
+
+open Lean Meta Elab Tactic Distill.Core
+
+def resolveReasonOpt (reasonOpt : Syntax) : TacticM ResolvedReason := do
+  if reasonOpt.isNone then return .none
+  let r := reasonOpt[0]
+  if r.isOfKind ``drBy then resolveReasonPhrase r (phraseNodeToString r[3]) (!r[2].isNone)
+  else return .none
+
+/-- Tactics to go after `by`, in parentheses if there are several. -/
+def tacticBlock (tactics : String) : String :=
+  if tactics.contains ';' && !tactics.startsWith "(" then s!"({tactics})" else tactics
+
+/-- If the parts of `claim` are the next goals, each of these with its proof from `pf`, a proof of `claim`,
+and how Lean writes the part: "P and Q" after "It suffices to show that P and Q". -/
+private partial def closesNextGoals? (claim pf : Expr) : TacticM (Option (Array (MVarId × Expr × String))) := do
+  let some (found, _) ← go claim pf "" (← getGoals) | return none
+  return if found.size > 1 then some found else none
+where
+  go (claim pf : Expr) (part : String) : List MVarId →
+      TacticM (Option (Array (MVarId × Expr × String) × List MVarId))
+    | [] => return none
+    | goals@(g :: rest) => do
+      let isThis ← g.withContext do
+        let lctx ← getLCtx
+        return (exprFVarIds pf).toList.all lctx.contains && (← withReducible (isDefEq (← g.getType) claim))
+      if isThis then return some (#[(g, pf, part)], rest)
+      let some (left, right) := claim.and? | return none
+      let some (found, goals) ← go left (← mkAppM ``And.left #[pf]) (part ++ ".1") goals | return none
+      let some (more, goals) ← go right (← mkAppM ``And.right #[pf]) (part ++ ".2") goals | return none
+      return some (found ++ more, goals)
+
+/-- After "Take n = 2", the part `2 = 2` of the goal is not left to show, but the sentence can still say
+all of it. If the goal is a part of `claim` and the other parts are such equalities, this is how Lean
+writes that part of a proof of `claim`. -/
+partial def goalWithinClaim? (claim goal : Expr) : MetaM (Option String) := do
+  let some (left, right) := (← instantiateMVars claim).and? | return none
+  for (part, other, path) in [(left, right, ".1"), (right, left, ".2")] do
+    if !(← holdsByItself other) then continue
+    if ← withReducible (isDefEq part goal) then return some path
+    if let some more ← goalWithinClaim? part goal then return some (path ++ more)
+  return none
+where
+  holdsByItself (e : Expr) : MetaM Bool := do
+    if let some (p, q) := e.and? then return (← holdsByItself p) && (← holdsByItself q)
+    let some (_, a, b) := e.eq? | return false
+    withReducible (isDefEq a b)
+
+partial def applyOrAssertClaim (claimType : Expr) (res : JustificationResult) : TacticM Unit := do
+  let g ← getMainGoal
+  if ← isDefEq claimType (← g.getType) then
+    g.assign res.pf
+    replaceMainGoal []
+    recordGoalClosed g
+    match res.recordedLean with
+    | .inl t => recordMove `exact [("proof", t)]
+    | .inr tac => recordLeanTactic tac
+  else if let some path ← goalWithinClaim? claimType (← g.getType) then
+    let part ← (path.splitOn ".").foldlM (init := res.pf) fun pf side => match side with
+      | "1" => mkAppM ``And.left #[pf]
+      | "2" => mkAppM ``And.right #[pf]
+      | _ => return pf
+    let said ← ppExprOneLine claimType
+    let found := match res.recordedLean with
+      | .inl t => s!"({t} : {said})"
+      | .inr tac => s!"(by {tacticBlock tac} : {said})"
+    applyOrAssertClaim (← g.getType) { res with pf := part, recordedLean := .inl (found ++ path) }
+  else if let some closed ← closesNextGoals? claimType res.pf then
+    let said ← ppExprOneLine claimType
+    let found := match res.recordedLean with
+      | .inl t => s!"({t} : {said})"
+      | .inr tac => s!"(by {tacticBlock tac} : {said})"
+    let goals ← getGoals
+    for (g, pf, part) in closed do
+      g.assign pf
+      recordLeanTactic s!"exact {found}{part}"
+    setGoals (goals.drop closed.size)
+    closed.forM (recordGoalClosed ·.1)
+  else
+    let hypName ← mkPropHypName claimType
+    let tyStr ← ppExprOneLine claimType
+    let g1 ← g.assert hypName claimType res.pf
+    let (h, g2) ← g1.intro1P
+    replaceMainGoal [g2]
+    modifyGoalTracking fun gt => { gt with lastClaim? := some h }
+    let found := match res.recordedLean with | .inl t => t | .inr tac => s!"by {tacticBlock tac}"
+    recordMove `claim [("name", toString hypName), ("type", tyStr), ("proof", found)]
+
+private def verifyPostCloseRestatement (propStx : Syntax) (reason : ResolvedReason) :
+    TacticM Unit := do
+  let term ← distillPropToTerm propStx
+  let claimType ← instantiateMVars (← Tactic.elabTermEnsuringType term (mkSort Level.zero))
+  let mvar ← mkFreshExprSyntheticOpaqueMVar claimType
+  let savedGoals ← getGoals
+  setGoals [mvar.mvarId!]
+  try
+    let _ ← proveClaimWithAudit claimType #[] reason
+    setGoals savedGoals
+  catch _ =>
+    setGoals [mvar.mvarId!]
+    try
+      let closeOne (g0 : MVarId) : TacticM Unit := do
+        let g0 ← dsimpGoalWithRegistry g0
+        let t0 ← g0.withContext (whnf (← g0.getType))
+        let mut gU ← g0.replaceTargetDefEq t0
+        if t0.isForall then
+          let (_, g1) ← gU.intro1
+          let t1 ← g1.withContext (whnf (← g1.getType))
+          if t1.isArrow then gU := (← g1.intro1).2 else gU := g1
+        setGoals [gU]
+        evalTactic (← `(tactic|
+          first | assumption | rfl
+                | (left; assumption) | (right; assumption)
+                | (constructor <;> assumption)))
+      let cur ← getMainGoal
+      if (← cur.withContext (whnf (← cur.getType))).isAppOfArity ``Eq 3 then
+        match ← applyRegisteredExt cur with
+        | some sgs => for sg in sgs do closeOne sg; setGoals []
+        | none => closeOne cur
+      else closeOne cur
+      let pf ← instantiateMVars mvar
+      if pf.hasExprMVar || pf.hasSorry then throwError "unverified"
+      setGoals savedGoals
+    catch _ =>
+      setGoals savedGoals
+      throwErrorAt propStx "post-close conclusion '{← ppExpr claimType}' could not be verified"
+
+/-- Whether `claim` says what the goal said before its objects and assumptions were introduced. -/
+private def isGeneralGoal (claim : Expr) : TacticM Bool := do
+  let goals ← getGoals
+  let [current] := goals | return false
+  for g in (← getGoalTracking).generalGoals do
+    if g == current || ((← getMCtx).findDecl? g).isNone || !(← g.isAssigned) then continue
+    unless (← getMVars (← instantiateMVars (.mvar g))).contains current do continue
+    let said ← instantiateMVars (← g.getType)
+    if (collectFVars {} said).fvarIds.all (← getLCtx).contains then
+      if ← withReducible (isDefEq claim said) then return true
+  return false
+
+partial def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
+    (reason : ResolvedReason) (allowPostClose : Bool := false) : TacticM Unit := do
+  let tryVerifyInLastClosed : TacticM Bool := do
+    if !allowPostClose then return false
+    let some closedG ← (return (← getGoalTracking).lastClosedGoal?) | return false
+    let savedCoreMsgs := (← getThe Core.State).messages
+    let ok ← closedG.withContext do
+      try
+        let term ← distillPropToTerm propStx
+        let claim ← instantiateMVars (← Tactic.elabTermEnsuringType term (mkSort Level.zero))
+        if ← isDefEq claim (← closedG.getType) then return true
+        let m ← mkFreshExprSyntheticOpaqueMVar claim
+        let savedG ← getGoals; setGoals [m.mvarId!]
+        let ok ← try
+          replaceMainGoal [← dsimpGoalWithRegistry m.mvarId!]
+          evalTactic (← `(tactic|
+            first | assumption | rfl | (constructor <;> assumption)))
+          pure true
+        catch _ => pure false
+        setGoals savedG; return ok
+      catch _ => return false
+    modifyThe Core.State fun st => { st with messages := savedCoreMsgs }
+    return ok
+  if (← getGoals).isEmpty then
+    if allowPostClose && factStxs.isEmpty then
+      if ← tryVerifyInLastClosed then
+        logWarningAt propStx "This step restates an already-closed goal and has no effect."
+        return ()
+      if ← restatesGeneralGoal propStx then return ()
+      let parts := extractFactList propStx
+      if parts.size > 1 then
+        for part in parts do elabForwardStep #[] part reason allowPostClose
+        return ()
+      verifyPostCloseRestatement propStx reason
+      return ()
+    else throwError "no goals to be solved"
+  introLeadingAmbientBinders
+  if !factStxs.isEmpty then introLeadingPropArrows
+  withMainContext do
+    let savedMsgs := (← getThe Core.State).messages
+    let (resolvedFacts, claimType) ←
+      try
+        let rf ← (← chooseFacts factStxs).mapM resolveCitedFact
+        let ct ← elabDistillProp propStx
+        let curMsgs := (← getThe Core.State).messages
+        if curMsgs.toList.length > savedMsgs.toList.length &&
+           curMsgs.hasErrors && factStxs.isEmpty then
+          if ← tryVerifyInLastClosed then
+            modifyThe Core.State fun st => { st with messages := savedMsgs }
+            return ()
+        pure (rf, ct)
+      catch e =>
+        if factStxs.isEmpty then
+          if ← tryVerifyInLastClosed then
+            modifyThe Core.State fun st => { st with messages := savedMsgs }
+            return ()
+        throw e
+    if allowPostClose && factStxs.isEmpty && (← matchesClosedSubgoal claimType) then return ()
+    -- "So f is surjective", when `∃ x, f x = z` for any `z` is what is left of that.
+    if ← isGeneralGoal claimType then
+      let goal ← instantiateMVars (← getMainTarget)
+      return ← applyOrAssertClaim goal (← proveClaimWithAudit goal resolvedFacts .none)
+    let saved ← saveState
+    let res ← try proveClaimWithAudit claimType resolvedFacts reason catch e =>
+      -- "Hence A = B", when both inclusions are shown and another part of the proof is left.
+      undo saved
+      if allowPostClose && factStxs.isEmpty then if ← restatesGeneralGoal propStx then return ()
+      throw e
+    applyOrAssertClaim claimType res
+
+end Distill.English

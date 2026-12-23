@@ -1463,7 +1463,7 @@ def factsParser : Parser where
   info := { firstTokens := .unknown }
 
 /-- What is said of the last subject: "is therefore odd" in "n = 2 * k + 1, and is therefore odd". The
-subject is `theSubject`, for `Distill.English.Tactics` to fill in. -/
+subject is `theSubject`, for `Distill.English.Subjects` to fill in. -/
 def predicateParser : Parser where
   fn := readWith "something that is said of the last subject" dpProp fun p => do
     let found ← predicate p (isPlural := false)

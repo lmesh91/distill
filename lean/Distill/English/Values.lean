@@ -1,0 +1,149 @@
+import Distill.English.Claims
+
+/-!
+# Names and values for objects
+
+"Take n = 2" when something is to be found or refuted, and "Let c = a + b", which gives a name to a value.
+-/
+
+namespace Distill.English
+
+open Lean Meta Elab Tactic Distill.Core
+
+/-- `x = 3` for a goal `∃ x, P x`. `x` is an abbreviation, so what is left can be said about `x` or
+about `3`. -/
+def takeValue (x value : Syntax) : TacticM Unit := withMainContext do
+  let g ← getMainGoal
+  let target ← whnf (← g.getType)
+  -- A value for which `P` fails shows that "for every x, P" is false.
+  let refuted? ← match ← negated? (← instantiateMVars (← g.getType)) with
+    | some all => do
+      let all ← whnfR all
+      let .forallE x T body _ := all | pure none
+      pure (if ← isProp T then none else some (x, T, body, all))
+    | none => pure none
+  if refuted?.isNone && !target.isAppOfArity ``Exists 2 then
+    throwErrorAt x "the goal {← ppExprOneLine (← g.getType)} does not say that something exists"
+  let (bound, type) := match refuted? with
+    | some (x, T, _) => (x, T)
+    | none => (match target.appArg! with | .lam x .. => x | _ => `x, target.appFn!.appArg!)
+  let lctx ← getLCtx
+  let name := if x.getId.isAnonymous then lctx.getUnusedName bound.eraseMacroScopes else x.getId.eraseMacroScopes
+  let v ← instantiateMVars (← Tactic.elabTermEnsuringType value type)
+  let lean ← ppExprOneLine v
+  let isSame ← if v.isFVar then pure ((← v.fvarId!.getUserName) == name) else pure false
+  let (v, g) ← if !isSame then
+      let (fvar, g) ← (← g.define name type v).intro1P
+      recordLeanTactic s!"let {name} : {← ppExprOneLine type} := {lean}"
+      pure (mkFVar fvar, g)
+    else pure (v, g)
+  if let some (_, _, body, all) := refuted? then
+    return ← g.withContext do
+      let claim := mkNot (body.instantiate1 v)
+      let rest ← mkFreshExprSyntheticOpaqueMVar claim
+      g.assign (.lam `all all (mkApp rest (mkApp (.bvar 0) v)) .default)
+      replaceMainGoal [rest.mvarId!]
+      let h ← mkFreshHypName
+      recordLeanTactic s!"suffices {h} : {← ppExprOneLine claim} from fun all => {h} (all {name})"
+  g.withContext do
+    let rest ← mkFreshExprSyntheticOpaqueMVar (mkApp target.appArg! v).headBeta
+    g.assign (mkApp4 (mkConst ``Exists.intro target.getAppFn.constLevels!) type target.appArg! v rest)
+    replaceMainGoal [rest.mvarId!]
+  recordLeanTactic s!"refine ⟨{name}, ?_⟩"
+
+/-- What a counterexample to "if P, then Q" has to do is to satisfy `P` and not `Q`. Returns whether the
+goal is about a counterexample. -/
+def openCounterexample : TacticM Bool := withMainContext do
+  let g ← getMainGoal
+  let target ← instantiateMVars (← g.getType)
+  if (← whnfR target).isAppOf ``Exists then return false
+  let some failing ← negated? target | return false
+  let mut premises := #[]
+  let mut rest := failing
+  repeat
+    let some (p, q) := rest.consumeMData.arrow? | break
+    unless ← isProp p do break
+    premises := premises.push p
+    rest := q
+  let mut claim := target
+  if !premises.isEmpty then
+    claim := premises.foldr mkAnd (mkNot rest)
+    let new ← mkFreshExprSyntheticOpaqueMVar claim
+    -- `h.2.2 (all h.1 h.2.1)`
+    let mut part : Expr := new
+    let mut path := "h"
+    let mut used : Expr := .bvar 0
+    let mut lean := "all"
+    for _ in premises do
+      used := mkApp used (← mkAppM ``And.left #[part])
+      lean := s!"{lean} {path}.1"
+      part ← mkAppM ``And.right #[part]
+      path := path ++ ".2"
+    g.assign (.lam `all failing (mkApp part used) .default)
+    replaceMainGoal [new.mvarId!]
+    recordLeanTactic s!"suffices h : {← ppExprOneLine claim} from fun all => {path} ({lean})"
+  modifyGoalTracking fun gt => { gt with owed := gt.owed.push claim }
+  return true
+
+/-- After "Take n = 2", a part `n = 2` of what is left holds because of what `n` is. -/
+partial def dropKnownParts : TacticM Unit := withMainContext do
+  let g ← getMainGoal
+  let some (p, q) := (← instantiateMVars (← g.getType)).and? | return
+  let isKnown (e : Expr) : MetaM Bool := do
+    let some (_, a, b) := (← zetaDeltaFVars e (← localValues e)).eq? | return false
+    return a == b
+  let (isLeft, isRight) := (← isKnown p, ← isKnown q)
+  unless isLeft || isRight do return
+  let rfl_ (e : Expr) : MetaM Expr := do
+    let some (_, a, _) := e.eq? | unreachable!
+    mkExpectedTypeHint (← mkEqRefl a) e
+  let rest ← mkFreshExprSyntheticOpaqueMVar (if isLeft then q else p)
+  if isLeft && isRight then
+    g.assign (← mkAppM ``And.intro #[← rfl_ p, ← rfl_ q])
+    replaceMainGoal []
+    recordGoalClosed g
+    return ← recordLeanTactic "exact ⟨rfl, rfl⟩"
+  g.assign (← if isLeft then mkAppM ``And.intro #[← rfl_ p, rest] else mkAppM ``And.intro #[rest, ← rfl_ q])
+  replaceMainGoal [rest.mvarId!]
+  recordLeanTactic (if isLeft then "refine ⟨rfl, ?_⟩" else "refine ⟨?_, rfl⟩")
+  dropKnownParts
+where
+  localValues (e : Expr) : MetaM (Array FVarId) :=
+    (collectFVars {} e).fvarIds.filterM fun x => return (← x.getDecl).isLet
+
+/-- "Let c = a + b" gives `a + b` a name. If the goal says that there is something, that is its value. -/
+def defineObjects (objects values : Array Syntax) : TacticM Unit := do
+  let isCounterexample ← isRefutation
+  for (x, value) in objects.zip values do defineObject x value
+  if isCounterexample && !(← isRefutation) then discard openCounterexample
+where
+  /-- The goal says that not everything has some property. -/
+  isRefutation : TacticM Bool := withMainContext do
+    let some all ← negated? (← instantiateMVars (← getMainTarget)) | return false
+    let .forallE _ T _ _ ← whnfR all | return false
+    return !(← isProp T)
+  defineObject (x value : Syntax) : TacticM Unit := withMainContext do
+    if ← isRefutation then return ← takeValue x value
+    if (← whnfR (← getMainTarget)).isAppOfArity ``Exists 2 then
+      takeValue x value
+      return ← dropKnownParts
+    let name := x.getId.eraseMacroScopes
+    if (← getLCtx).usesUserName name then throwErrorAt x "'{name}' is the name of something else already"
+    let (value, type?) := match value with
+      | `($v ∈ $T) => (v.raw, some T.raw)
+      | _ => (value, none)
+    let v ← Term.withoutErrToSorry <| Term.withSynthesize do
+      let type? ← type?.mapM fun T => Term.elabType T
+      Term.elabTermEnsuringType value type?
+    let v := (← instantiateMVars v).consumeMData
+    let type ← inferType v
+    let h ← mkFreshHypName s!"h{name}"
+    let statement ← withLocalDeclD name type fun x => do
+      mkAppM ``Exists #[← mkLambdaFVars #[x] (← mkEq x v)]
+    let pf ← mkAppOptM ``Exists.intro #[none, statement.appArg!, v, ← mkEqRefl v]
+    let (fvar, g) ← (← (← getMainGoal).assert h statement pf).intro1P
+    let goals ← g.cases fvar #[{ explicit := true, varNames := [name, h] }]
+    replaceMainGoal (goals.toList.map (·.mvarId))
+    recordLeanTactic s!"obtain ⟨{name}, {h}⟩ : {← ppExprOneLine statement} := ⟨_, rfl⟩"
+
+end Distill.English

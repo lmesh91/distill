@@ -7,7 +7,7 @@ import Distill.English.Syntax
 # What a proposition in English means in Lean
 
 `Distill.English.Grammar` reads a proposition as nodes that follow the grammar of English. Here each
-of them becomes a Lean term. Statements (`Statement.lean`) and proof steps (`Tactics.lean`) both use
+of them becomes a Lean term. Statements (`Statement.lean`) and proof steps (`Clauses.lean`) both use
 this, so a sentence means the same in both.
 
 Two kinds of node only get their meaning from the types around them, so they are terms with their
