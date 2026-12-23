@@ -61,18 +61,9 @@ def Formula.printing [Inhabited α] (f : Formula) (print : MetaM α) : MetaM α 
 /-- The formula in words if it asks for them, and otherwise as mathematics. Empty if Lean cannot
 print it. -/
 def Formula.phrase (f : Formula) : MetaM Phrase := f.printing do
-  let say : MetaM Phrase := do
-    if f.inWords then sayProp f.expr
-    else if ← isProp f.expr then formulaPhrase f.expr (← ppClaim f.expr)
-    else formulaPhrase f.expr
-  -- A bound variable gets a name that nothing in context has, so the key does not say enough then.
-  if f.expr.hasExprMVar || (f.expr.find? (·.isBinding)).isSome then return ← say
-  let lctx ← getLCtx
-  if (collectFVars {} f.expr).fvarIds.any fun x => (lctx.find? x).any (needsName lctx) then return ← say
-  let (text, source) ← cached (·.phrases) (formulaKey lctx f.expr, f.inWords) do
-    let said ← say
-    return (said.text, said.source)
-  return { text, source }
+  if f.inWords then sayProp f.expr
+  else if ← isProp f.expr then formulaPhrase f.expr (← ppClaim f.expr)
+  else formulaPhrase f.expr
 
 /-- The formula in words, for a sentence that claims it. -/
 def Formula.asClaim (f : Formula) : MetaM Phrase := { f with inWords := true }.phrase

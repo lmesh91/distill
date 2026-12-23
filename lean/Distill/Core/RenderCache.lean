@@ -16,8 +16,6 @@ structure RenderCache where
   /-- Printed formulas of one command, with the names and types of their variables. The next command
   can have other notation, so each command starts empty. -/
   formulas : IO.Ref (Std.HashMap (Expr × Array (Name × Expr)) String)
-  /-- What a reader sees for a formula, in words or not, and its source. -/
-  phrases : IO.Ref (Std.HashMap ((Expr × Array (Name × Expr)) × Bool) (RichText × String))
   /-- Explanations of imported definitions, with or without their signature. They are the same
   throughout a document. -/
   constants : IO.Ref (Std.HashMap (Name × Bool) AtomInfo)
@@ -36,11 +34,11 @@ def cached {κ α : Type} [BEq κ] [Hashable κ] (part : RenderCache → IO.Ref 
 
 /-- A cache for one inspection. -/
 def RenderCache.new : BaseIO RenderCache :=
-  return { formulas := ← IO.mkRef {}, phrases := ← IO.mkRef {}, constants := ← IO.mkRef {} }
+  return { formulas := ← IO.mkRef {}, constants := ← IO.mkRef {} }
 
 /-- Let everything rendered from `tree` use the cache. -/
 partial def RenderCache.attach (cache : RenderCache) (tree : InfoTree) : BaseIO InfoTree := do
-  let cache := { cache with formulas := ← IO.mkRef {}, phrases := ← IO.mkRef {} }
+  let cache := { cache with formulas := ← IO.mkRef {} }
   let rec go : InfoTree → InfoTree
     | .context (.commandCtx info) t =>
       .context (.commandCtx { info with env := renderCacheExt.setState info.env (some cache) }) (go t)

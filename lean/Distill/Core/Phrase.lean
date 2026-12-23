@@ -54,14 +54,14 @@ def withReadableNames (lctx : LocalContext) : MetaM LocalContext := do
   return out
 
 /-- Whether `withReadableNames` gives a variable another name. This is quick to see for most. -/
-def needsName (lctx : LocalContext) (d : LocalDecl) : Bool :=
+private def needsName (lctx : LocalContext) (d : LocalDecl) : Bool :=
   hasMadeUpName d || lctx.any fun other => !other.isImplementationDetail && other.index < d.index &&
     (other.userName == d.userName ||
       hasMadeUpName other && other.userName.eraseMacroScopes == d.userName)
 
 /-- What decides how `e` is printed. Two formulas that differ only in the identity of their
 variables, such as `x ∈ A` before and after `A` is introduced again, have the same key. -/
-def formulaKey (lctx : LocalContext) (e : Expr) : Expr × Array (Name × Expr) :=
+private def formulaKey (lctx : LocalContext) (e : Expr) : Expr × Array (Name × Expr) :=
   let decls := (relevantLCtx lctx e).decls.toArray.filterMap id
   let index : Std.HashMap FVarId Nat :=
     decls.zipIdx.foldl (init := {}) fun m (d, i) => m.insert d.fvarId i
