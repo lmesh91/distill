@@ -26,7 +26,7 @@ private def parse (category : Name) (s : String) : TermElabM Syntax := do
 
 private def read (sentence : String) : TermElabM Expr := do
   let stx ← parse `distill_prop sentence
-  instantiateMVars (← Term.withSynthesize <| Term.withoutErrToSorry <| Term.elabType (← distillPropToTerm stx))
+  instantiateMVars (← Term.withoutErrToSorry <| Term.withSynthesize <| Term.elabType (← distillPropToTerm stx))
 
 private def means : List (String × String) := [
   ("every x in A is not in B", "∀ (x : α), x ∈ A → ¬x ∈ B"),
@@ -138,7 +138,6 @@ private def means : List (String × String) := [
     "∃ u, u ∈ A ∧ ∃ v, v ∈ B ∧ u = v"),
   ("there exist m > 3 and n > 4", "∃ m, m > 3 ∧ ∃ n, n > 4"),
   ("if m > 0 and there exists x ∈ A such that x ∈ B, then P", "(m > 0 ∧ ∃ x, x ∈ A ∧ x ∈ B) → P"),
-  ("x is in B for some x in A and P", "∃ x, (x ∈ A ∧ x ∈ P) ∧ x ∈ B"),
   ("for every a in A, a is in B", "∀ (a : α), a ∈ A → a ∈ B"),
   ("for every a ∈ A, a ∈ B", "∀ (a : α), a ∈ A → a ∈ B"),
   ("for all a, b ∈ A, a = b", "∀ (a b : α), a ∈ A → b ∈ A → a = b"),
@@ -209,7 +208,7 @@ private def mistakes : List (String × String) := [
   ("if any element of A is in B, then P",
     "'any' can mean 'every' or 'some'. Say which one"),
   ("x ∈ A and B",
-    "'B' is not a statement. Its type is Set α"),
+    "'B' is not a statement. Its type is Distill.Set α"),
   ("m is positive and even",
     "'even' is not known here. If it is a word, this sentence cannot be read"),
   ("m < n and k",

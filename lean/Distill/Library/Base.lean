@@ -70,6 +70,7 @@ distill noun "factor of {b}" [Dvd α] (a b : α) := a ∣ b
 distill adjective Function.Injective "injective"
 distill adjective Function.Injective "one-to-one"
 distill adjective Function.Surjective "surjective"
+distill noun Equivalence "equivalence relation"
 distill phrase "{p} is equivalent to {q}" (p q : Prop) := p ↔ q
 distill phrase "{p} and {q} are equivalent" (p q : Prop) := p ↔ q
 

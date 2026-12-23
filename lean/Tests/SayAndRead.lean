@@ -19,7 +19,7 @@ private def misread? (e : Expr) : TermElabM (Option String) := do
     | return some s!"{words}\n  cannot be read"
   let saved ← saveState
   try
-    let read ← Term.withSynthesize <| Term.withoutErrToSorry <| Term.elabType (← distillPropToTerm stx)
+    let read ← Term.withoutErrToSorry <| Term.withSynthesize <| Term.elabType (← distillPropToTerm stx)
     if ← withNewMCtxDepth (isDefEq (← instantiateMVars read) e) then return none
     return some s!"{words}\n  is read as {← ppExpr (← instantiateMVars read)}\n  and not {← ppExpr e}"
   catch err => return some s!"{words}\n  {← err.toMessageData.toString}"
