@@ -2102,7 +2102,8 @@ set_option Elab.async false in
   let (ni4f1Insp, ni4f1Msgs, _) ← elabAndInspect ni4f1Src "ni4_f1.lean"
   if ni4f1Msgs.hasErrors then throwError "ni4_funext_tac failed"
   let ni4f1Said := (ni4f1Insp.declarations[0]!).steps.toList.map (spanTxt ·.text)
-  if ni4f1Said.take 2 != ["By extensionality, it suffices to show that for every x, f x = g x.", "Let x be a natural number."] then
+  -- A bound number is called `n` unless it has a name in the source.
+  if ni4f1Said.take 2 != ["By extensionality, it suffices to show that for every n, f n = g n.", "Let x be a natural number."] then
     throwError s!"funext tactic does not say what it does: {ni4f1Said}"
 
   -- Nested `have ... := by` tactic block round-trips Lean -> English -> Lean cleanly (0 errors, 0 warnings)
