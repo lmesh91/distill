@@ -1,5 +1,6 @@
 import Lean
 import Distill.Core.Document
+import Distill.Core.LatexRules
 
 /-!
 # Distill Core Registry (`@[distill_name]`, `@[distill_unfold]`, `@[distill_ext]`)
@@ -660,6 +661,11 @@ private def operatorOf : Std.HashMap String (String × Nat) := .ofList [
   ("SDiff.sdiff", "\\setminus", 70), ("Prod", "\\times", 35), ("HAppend.hAppend", "\\mathbin{+\\!\\!+}", 65),
   ("Function.comp", "\\circ", 90), ("List.cons", "::", 67)]
 
+/-- How a relation is written when it does not hold. -/
+private def negatedRelation : Std.HashMap String String := .ofList [
+  ("Eq", "\\neq"), ("LE.le", "\\nleq"), ("LT.lt", "\\nless"), ("GE.ge", "\\ngeq"), ("GT.gt", "\\ngtr"),
+  ("Dvd.dvd", "\\nmid"), ("HasSubset.Subset", "\\nsubseteq")]
+
 /-- The last part of a name says enough: `length`, not `List.length`. -/
 private def nameToLatex (c : Name) : String :=
   match c with
@@ -744,6 +750,16 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
       if e.isAppOfArity ``Not 1 && args[0]!.isAppOfArity ``Membership.mem 5 then
         let mem := args[0]!.getAppArgs
         return wrapPrec s!"{← go mem[4]! 51} \\notin {← go mem[3]! 51}" 50 outerPrec
+      -- `a ≠ b` and `a ∤ b` instead of `¬ (a = b)`.
+      if e.isAppOfArity ``Not 1 then
+        let relation := args[0]!.consumeMData
+        if let some symbol := relation.getAppFn.constName?.bind (negatedRelation[toString ·]?) then
+          let sides ← if relation.isAppOfArity ``Eq 3 then pure #[relation.getArg! 1, relation.getArg! 2]
+            else try explicitArgsOf relation.getAppFn relation.getAppArgs catch _ => pure #[]
+          if let #[a, b] := sides then
+            return wrapPrec s!"{← go a 51} {symbol} {← go b 51}" 50 outerPrec
+      if e.isAppOfArity ``ite 5 then
+        return s!"\\begin\{cases} {← go args[3]! 0} & \\text\{if } {← go args[1]! 0} \\\\ {← go args[4]! 0} & \\text\{otherwise} \\end\{cases}"
       if let .const c _ := fn then
         -- Built-in core logic & set/arithmetic operators
         if c == ``Eq && args.size >= 3 then
@@ -804,6 +820,28 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
               return ← withLocalDeclD n ty fun fv => do
                 let b ← go (body.instantiate1 fv) 0
                 return s!"\\\{{vName} \\mid {b}\\}"
+        -- `distill latex` says how it is written with these arguments.
+        if (latexRuleExt.getState env).contains c then
+          let exArgs ← try explicitArgsOf fn args catch _ => pure #[]
+          let entry? ← findNotation? e
+          let precedence := match operatorOf[toString c]? with
+            | some (_, p) => p
+            | none => entry?.elim 100 (·.precedence)
+          let isOperator := operatorOf.contains (toString c) || entry?.any (·.fixity == "infix")
+          let level (i : Nat) := if isOperator then precedence + i else 0
+          let sides? ← match exArgs with
+            | #[a] => pure (some ((a, ← go a (level 0)), (a, "")))
+            | #[a, b] => pure (some ((a, ← go a (level 0)), (b, ← go b (level 1))))
+            | _ => pure none
+          if let some (left, right) := sides? then
+            if let some rule := latexRule? env c left right then
+              -- Between braces, as in `\\frac{#1}{#2}`, nothing needs parentheses.
+              let inBraces (slot : String) := (rule.template.splitOn s!"\{{slot}}").length > 1
+              let said (side : Expr × String) (slot : String) : MetaM String :=
+                if inBraces slot then go side.1 0 else pure side.2
+              let isClosed := inBraces "#1" && (exArgs.size == 1 || inBraces "#2")
+              return wrapPrec (applyLatexTemplate rule.template (← said left "#1") (← said right "#2"))
+                (if isClosed then 100 else precedence) outerPrec
         -- Check notation registry (custom templates, Sets.lean, user defs, typeclass heads)
         if let some entry ← findNotation? e then
           let exArgs ← try explicitArgsOf fn args catch _ => pure args

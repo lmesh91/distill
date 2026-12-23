@@ -174,7 +174,7 @@ def formulaPhrase (e : Expr) (source? : Option String := none) : MetaM Phrase :=
   let source ← source?.getDM (ppExprClean e)
   if source.isEmpty then return {}
   -- Lean cannot say how some things are written. Then the source is what there is.
-  let latex? ← try some <$> exprToLatex e catch _ => pure none
+  let latex? ← try some <$> exprToLatex (← Core.betaReduce (← instantiateMVars e)) catch _ => pure none
   return { text := #[.math source latex?], source }
 
 /-- Fill the slots of a sentence: `say "Since {facts}, {claim}." [("facts", …), ("claim", …)]`. -/

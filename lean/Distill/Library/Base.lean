@@ -23,7 +23,7 @@ distill noun "predicate[ on {α}]" (α : Sort u) := α → Prop
 distill noun "function[ from {α} to {β}]" (α : Sort u) (β : Sort v) := α → β
 distill noun List "list[ of {1}]"
 distill noun "type" := Type
-distill noun "element of {α}" (α : Type u) := α
+distill noun "element of {α}" (α : Sort u) := α
 
 /-! ## Membership and containment -/
 
@@ -94,9 +94,21 @@ attribute [distill_name associativity of addition] Nat.add_assoc Int.add_assoc R
 attribute [distill_name distributivity] Nat.mul_add Nat.add_mul Int.mul_add Int.add_mul
 attribute [distill_name monotonicity of multiplication]
   Int.mul_le_mul_of_nonneg_left Int.mul_le_mul_of_nonneg_right Nat.mul_le_mul_left Nat.mul_le_mul_right Nat.mul_le_mul
+attribute [distill_name rule of signs] Int.mul_nonneg Int.mul_nonneg_of_nonpos_of_nonpos Int.mul_pos
+  Int.mul_nonpos_of_nonneg_of_nonpos Int.mul_nonpos_of_nonpos_of_nonneg
 attribute [distill_name commutativity of addition] Nat.add_comm Int.add_comm Rat.add_comm
 attribute [distill_name associativity of multiplication] Nat.mul_assoc Int.mul_assoc Rat.mul_assoc
 attribute [distill_name commutativity of multiplication] Nat.mul_comm Int.mul_comm Rat.mul_comm
+
+/-! ## Notation
+
+`2k`, but `2 ⋅ 2` and `n ⋅ n`. -/
+
+distill latex Int.natAbs "|#1|"
+distill latex HMul.hMul "#1 #2"
+distill latex HMul.hMul "#1 \\, #2" when the right side starts with a word
+distill latex HMul.hMul "#1 \\cdot #2" when the right side starts with a digit or both sides are the same or
+  the left side ends with a word or the left side is a quotient
 
 end Distill
 
