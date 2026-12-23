@@ -336,6 +336,73 @@ private def isCalled (noun : Syntax) (type : Expr) : TermElabM Bool := do
   else if let #[other] := others then Term.elabTerm (← `(($first) * ($other))) type?
   else throwErrorAt first "this is not a function"
 
+/-! ### Products as on paper -/
+
+/-- `a` and `k` for `ak`, if nothing has that name and both of them are numbers, or something else that is no
+function. An index belongs to the letter before it: `ak₁` is `a` times `k₁`. -/
+def factorsOf? (x : Ident) : TermElabM (Option (Array Ident)) := do
+  let .str .anonymous word := x.getId.eraseMacroScopes | return none
+  if word.length < 2 then return none
+  let mut letters : Array String := #[]
+  for c in word.toList do
+    if c.isAlpha then letters := letters.push c.toString
+    else if letters.isEmpty || c == '_' then return none
+    else letters := letters.modify (letters.size - 1) (·.push c)
+  if letters.size < 2 then return none
+  if (← Term.resolveId? x (withInfo := false)).isSome then return none
+  let lctx ← getLCtx
+  for letter in letters do
+    let some d := lctx.findFromUserName? (.mkSimple letter) | return none
+    if d.isAuxDecl then return none
+    let type ← whnf (← instantiateMVars d.type)
+    if type.isForall || type.isSort || type.getAppFn.isMVar || (← isProp type) then return none
+  return some (letters.map fun l => mkIdentFrom x (.mkSimple l))
+
+/-- In `ak^2` and `a(k + 1)^2`, it is not clear what the exponent belongs to. -/
+private def checkExponent (stx : Syntax) (last : String) : TermElabM Unit := do
+  let some stop := stx.getTailPos? (canonicalOnly := true) | return
+  let c := stop.get (← getFileMap).source
+  if c == '^' || "⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ⁻".contains c then
+    let written := (stx.reprint.getD "").trimAscii
+    throwErrorAt stx "it is not clear whether the exponent belongs to '{last}' or to '{written}'. Put parentheses around \
+      what it belongs to"
+
+private def product (factors : Array Term) : TermElabM Term := do
+  let some first := factors[0]? | throwError "nothing to multiply"
+  let whole ← factors[1:].foldlM (init := first) fun a b => `($a * $b)
+  `(($whole))
+
+/-- `ak` is a product if `a` and `k` are numbers and nothing is called `ak`. -/
+@[term_elab ident] def elabProductOfLetters : Term.TermElab := fun stx type? => do
+  if (← read).autoBoundImplicitContext.isSome && !distill.onPaper.get (← getOptions) then throwUnsupportedSyntax
+  let some factors ← factorsOf? ⟨stx⟩ | throwUnsupportedSyntax
+  checkExponent stx (toString factors.back!.getId)
+  Term.elabTerm (← product (factors.map (⟨·.raw⟩))) type?
+
+/-- `P(x)` applies `P`, and `a(k + 1)` is a product if `a` is a number. -/
+@[term_elab Distill.English.fnAppNoSpace] def elabFnAppNoSpace : Term.TermElab := fun stx type? => do
+  let f : Ident := ⟨stx[0]⟩
+  let args := stx[3].getSepArgs.map fun a => (⟨a⟩ : Term)
+  if args.isEmpty then return ← Term.elabTerm (← `($f ())) type?
+  if let #[arg] := args then
+    let isNumber ← match (← getLCtx).findFromUserName? f.getId with
+      | none => pure false
+      | some d =>
+        let type ← whnf (← instantiateMVars d.type)
+        pure !(type.isForall || type.isSort || type.getAppFn.isMVar || (← isProp type))
+    let factors? ← if isNumber then pure (some #[f]) else factorsOf? f
+    if let some factors := factors? then
+      -- Something can be a function without looking like one.
+      let isFunction ← if !isNumber then pure false else withoutModifyingState do
+        try discard <| Term.withoutErrToSorry (Term.elabTerm (← `($f $arg)) none); pure true catch _ => pure false
+      if !isFunction then
+        checkExponent stx s!"({(arg.raw.reprint.getD "").trimAscii})"
+        return ← Term.elabTerm (← product ((factors.map (⟨·.raw⟩)).push (← `(($arg))))) type?
+  Term.elabTerm (← `($f $args*)) type?
+
+@[term_elab Distill.English.parenTimes] def elabParenTimes : Term.TermElab := fun stx type? => do
+  Term.elabTerm (← product #[← `(($(⟨stx[1]⟩))), ⟨stx[4]⟩]) type?
+
 /-- Whether an error is a way for Lean to ask for another try, and not a mistake. -/
 private def isRequest (e : Exception) : Bool :=
   e matches .internal .. || (isAutoBoundImplicitLocalException? e).isSome
