@@ -410,7 +410,12 @@ export function reconcileInspection(
 				: iDecl.span.endLine;
 		}
 		headerEnd = Math.max(declStart, Math.min(headerEnd, nextDeclStart - 1));
-		const rawHeaderLines = slice(declStart, headerEnd + 1);
+		const headerLines = slice(declStart, headerEnd + 1);
+		// What is above "distill theorem" is for Lean.
+		const saidFrom =
+			headerLanguage === 'english' ? headerLines.findIndex((l) => l.startsWith('distill ')) : 0;
+		const rawHeaderLines = headerLines.slice(Math.max(0, saidFrom));
+		const preface = saidFrom > 0 ? headerLines.slice(0, saidFrom) : undefined;
 		if (
 			headerLanguage === 'english' &&
 			!rawHeaderLines.some((l) => l.trimStart().startsWith('distill '))
@@ -740,7 +745,9 @@ export function reconcileInspection(
 			title: iDecl.title ?? undefined,
 			role: iDecl.role ?? undefined,
 			headerLanguage,
+			preface,
 			rawHeaderLines,
+			leanDetails: headerLanguage === 'lean' ? iDecl.leanDetails?.split('\n') : undefined,
 			...joinedAt(declStart),
 			englishHeaderLines,
 			leanHeaderLines,

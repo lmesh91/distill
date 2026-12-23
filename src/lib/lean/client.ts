@@ -172,6 +172,8 @@ export type InteractiveDecl = {
 	statementSource?: TextPart[] | null;
 	englishHeader?: string | null;
 	leanHeader?: string | null;
+	/** What a declaration in Lean has that its English does not say, as the lines to put before the English. */
+	leanDetails?: string | null;
 	attachedNotations?: NotationEntry[];
 	members?: MemberLine[];
 	verification: VerificationSummary;

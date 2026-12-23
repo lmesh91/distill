@@ -226,8 +226,8 @@ its variables and assumptions come before the colon, because its proof begins wi
 whole, since what is before and after a formula can decide what it means, and if that would be another theorem, it
 gets more types. -/
 def renderLeanHeader (declName : Name) (declType : Expr) (title? : Option String := none)
-    (role : String := "theorem") (currNs : Name := .anonymous) (arity? : Option Nat := none) :
-    MetaM String := do
+    (role : String := "theorem") (currNs : Name := .anonymous) (arity? : Option Nat := none)
+    (modifiers : WrittenModifiers := {}) : MetaM String := do
   let localName := declName.replacePrefix currNs .anonymous
   let arity ← match arity? with
     | some arity => pure arity
@@ -244,9 +244,9 @@ def renderLeanHeader (declName : Name) (declType : Expr) (title? : Option String
       let more ← withOptions options write
       if ← isSame more then parts := more; break
   let (binders, claim) := parts
-  if role == "example" then return s!"example{binders} : {claim} := by"
-  let attr := title?.map (s!"@[distill_name {·}]\n") |>.getD ""
-  return s!"{attr}theorem {localName}{binders} : {claim} := by"
+  if role == "example" then return s!"{modifiers.show}example{binders} : {claim} := by"
+  let before := modifiers.show (title?.map (s!"distill_name {·}")).toArray
+  return s!"{before}theorem {localName}{binders} : {claim} := by"
 
 private def splitReplaceAtom (seg pat : String) (atom : RichText) : Option RichText :=
   match seg.splitOn pat with

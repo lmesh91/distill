@@ -391,6 +391,20 @@ structure AdmittedDependency where
 structure CitationWarning where
   deriving Inhabited, Repr, BEq, TypeName
 
+/-- What can be before the keyword of a declaration, as it is written. -/
+structure WrittenModifiers where
+  doc? : Option String := none
+  attributes : Array String := #[]
+  /-- `protected`, `private` or `noncomputable` -/
+  keywords : Array String := #[]
+  deriving Inhabited, Repr, BEq, FromJson, ToJson
+
+/-- The lines before a declaration, and the words before its keyword. `more` are other attributes. -/
+def WrittenModifiers.show (m : WrittenModifiers) (more : Array String := #[]) : String :=
+  let attributes := more ++ m.attributes
+  (m.doc?.elim "" (· ++ "\n")) ++ (if attributes.isEmpty then "" else s!"@[{", ".intercalate attributes.toList}]\n") ++
+    String.join (m.keywords.toList.map (· ++ " "))
+
 /-- `CustomInfo` metadata emitted by `distill theorem`/`lemma`/`example`/`def`/`structure`/`inductive`
 elaborators so `Extract.lean` recovers exact header/body spans and origin without re-parsing. -/
 structure DistillDeclMeta where
@@ -400,6 +414,8 @@ structure DistillDeclMeta where
   bodySpan? : Option RpcSpan := none
   role? : Option String := none
   leanText? : Option String := none
+  /-- Its documentation, attributes and modifiers, as they are written. -/
+  modifiers? : Option WrittenModifiers := none
   deriving Inhabited, Repr, BEq, TypeName, FromJson, ToJson
 
 /-- Structural or derivation classification of an `InteractiveStep`. -/
@@ -589,6 +605,10 @@ structure InteractiveDecl where
   statementSource? : Option RichText := none
   englishHeader? : Option String := none
   leanHeader? : Option String := none
+  /-- What a declaration in Lean has that its English does not say: documentation, attributes, its name, which
+  arguments are implicit and what the assumptions are called. These are the lines to put before the English, if that
+  takes the place of the Lean. -/
+  leanDetails? : Option String := none
   fullEnglish? : Option String := none
   verification : VerificationSummary
   steps : Array InteractiveStep

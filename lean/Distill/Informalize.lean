@@ -131,6 +131,23 @@ end
 private partial def hasAnyAdmittedStep (arr : Array InteractiveStep) : Bool :=
   arr.any fun st => st.admitted || hasAnyAdmittedStep st.children
 
+/-- See `InteractiveDecl.leanDetails?`. -/
+private def leanDetails? (d : ExtractedDecl) (english : String) : IO (Option String) := do
+  if d.headerOrigin == .english then return none
+  let (name, binders) := d.signature
+  -- The first line is "distill theorem add zero".
+  let title := " ".intercalate (((english.splitOn "\n").headD "").splitOn " " |>.drop 2)
+  let isNamed := d.role == "example" || title.toLower.replace " " "_" == name
+  let isPlain ← try d.ctx.runMetaM {} <| forallTelescope d.declType fun xs _ => xs.allM fun x => do
+      return (← x.fvarId!.getBinderInfo).isExplicit && !(← isProof x) catch _ => pure false
+  let signature := if isNamed && (isPlain || binders.isEmpty) then #[] else
+    #[" ".intercalate (["distill_signature"] ++ (if d.role == "example" then [] else [name]) ++ (if isPlain then [] else binders.toList))]
+  let keywords := d.modifiers.keywords
+  let signature := if signature.isEmpty && !keywords.isEmpty && d.modifiers.attributes.isEmpty && d.modifiers.doc?.isNone then
+    #[s!"distill_signature {name}"] else signature
+  let shown := d.modifiers.show signature
+  return if shown.isEmpty then none else some shown.trimAsciiEnd.toString
+
 /-- Render a step. One that cannot be rendered is shown as Lean, and does not take the rest of the
 document with it. -/
 private def renderOrShowAsLean (d : ExtractedDecl) (ps : PlannedStep) (isFirstBranch : Bool) :
@@ -197,6 +214,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
       statement? := some stmtUi
       englishHeader? := some engSource
       leanHeader? := some leanSource
+      leanDetails? := ← leanDetails? d engSource
       fullEnglish? := some engSource
       attachedNotations := attached
       verification
@@ -210,7 +228,8 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
     let leanHeader ←
       try
         d.ctx.runMetaM {} <| withPrintingLimit do
-          renderLeanHeader d.declName d.declType d.title? d.role d.ctx.currNamespace d.arity?
+          renderLeanHeader d.declName d.declType d.title? d.role d.ctx.currNamespace
+            (d.arity? <|> if d.headerOrigin == .english then d.binderCount? else none) d.modifiers
       catch _ =>
         pure s!"{d.role} {d.declName} := by"
     let planned ← planDecl d
@@ -252,6 +271,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
       statementSource? := d.writtenStatement? <|> stmtUi.sourceText?
       englishHeader? := some engHeader
       leanHeader? := some leanHeader
+      leanDetails? := ← leanDetails? d engHeader
       fullEnglish? := some (s!"{engHeader}\nproof\n" ++
         String.intercalate "\n" (← collectEngStepPairs "  " (planned.toList.zip steps.toList)))
       attachedNotations := attached

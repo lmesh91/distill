@@ -95,6 +95,10 @@ structure ExtractedDecl where
   axioms? : Option (Array Name) := none
   attachedNotations : Array NotationEntry := #[]
   leanText? : Option String := none
+  /-- What is before its keyword. -/
+  modifiers : WrittenModifiers := {}
+  /-- Its name and its variables, as they are written in Lean. -/
+  signature : String × Array String := ("", #[])
   /-- Source slice after the declaration identifier (`declId`), extracted purely from Lean syntax spans. -/
   declBodyText? : Option String := none
   /-- For a structure or an inductive type in English: where `where` and the members are, counted in
@@ -1027,6 +1031,22 @@ private def placesOf (fm : FileMap) (at_ : Array String.Pos.Raw) : Array SourceP
   (at_.map fun p => let p := fm.utf8PosToLspPos p; { line := p.line, character := p.character : SourcePlace }).foldl
     (init := #[]) fun out p => if out.contains p then out else out.push p
 
+/-- The documentation, attributes and modifiers of a declaration in Lean, and its name and variables, as written. -/
+private def writtenDetails (tree : InfoTree) (fm : FileMap) (span : RpcSpan) : WrittenModifiers × String × Array String :=
+  match (declarationAt tree fm span)[0]? with
+  | none => ({}, "", #[])
+  | some stx =>
+    let text (s : Syntax) := ((s.unsetTrailing.reprint).getD "").trimAscii.toString
+    let oneLine (s : String) := " ".intercalate ((s.split Char.isWhitespace).toStringList.filter (!·.isEmpty))
+    let attributes := stx[0][1][0][1].getSepArgs.map (oneLine <| text ·)
+    -- The English says its title.
+    let attributes := attributes.filter (!·.startsWith "distill_name ")
+    let keywords := (stx[0].getArgs.extract 2 7).map text |>.filter (!·.isEmpty)
+    let id? := stx[1].find? (·.isOfKind ``Parser.Command.declId)
+    let binders := (stx[1].find? fun s => s.isOfKind ``Parser.Command.declSig || s.isOfKind ``Parser.Command.optDeclSig).map (·[0].getArgs)
+    let doc := text stx[0][0]
+    ({ doc? := if doc.isEmpty then none else some doc, attributes, keywords }, (id?.map (text ·[0])).getD "", (binders.getD #[]).map (oneLine <| text ·))
+
 /-- What follows a word on its line and is no word of Lean: a comment. -/
 private def commentsAfter (tree : InfoTree) (fm : FileMap) (span : RpcSpan) : Array SourcePlace :=
   placesOf fm <| (declarationAt tree fm span).flatMap fun stx => Id.run do
@@ -1222,6 +1242,8 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
           stepStarts := stepStarts tree fm span
           comments := commentsAfter tree fm span
           headerOrigin
+          modifiers := if headerOrigin == .lean then (writtenDetails tree fm span).1 else (meta?.bind (·.modifiers?)).getD {}
+          signature := (writtenDetails tree fm span).2
           isTermProof
           endsUnfinished := isProofRole && treeEndsUnfinished tree
           ctx
@@ -1355,6 +1377,8 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
       stepStarts := stepStarts tree fm span
       comments := commentsAfter tree fm span
       headerOrigin
+      modifiers := if headerOrigin == .lean then (writtenDetails tree fm span).1 else (exMeta?.bind (·.modifiers?)).getD {}
+      signature := (writtenDetails tree fm span).2
       isTermProof
       endsUnfinished := treeEndsUnfinished tree
       ctx

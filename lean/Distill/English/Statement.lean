@@ -339,6 +339,101 @@ def mkRpcSpan? (fm : FileMap) (startStx endStx : Syntax) : Option RpcSpan := do
     endChar := ep.column
   }
 
+/-! ## What an English declaration has of Lean -/
+
+/-- What was written before `distill`: nothing, usually. -/
+structure Preface where
+  /-- Where the declaration starts. -/
+  start? : Option Syntax := none
+  modifiers : WrittenModifiers := {}
+  /-- The same for the declaration that this becomes. -/
+  written : TSyntax ``Lean.Parser.Command.declModifiers :=
+    ⟨mkNode ``Lean.Parser.Command.declModifiers (Array.replicate 7 mkNullNode)⟩
+  /-- From `distill_signature`. -/
+  name? : Option Name := none
+  binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := #[]
+
+def Preface.read (stx : Syntax) : Preface := Id.run do
+  let text (s : Syntax) := ((s.unsetTrailing.reprint).getD "").trimAscii.toString
+  let first := stx[0]
+  let isDoc := first[0].isOfKind ``Lean.Parser.Command.docComment || first.isOfKind ``Lean.Parser.Command.docComment
+  let parts := if first.isOfKind ``Lean.Parser.Command.docComment || first.isOfKind ``Lean.Parser.Term.attributes then #[first] else first.getArgs
+  let doc? := if isDoc then parts[0]? else none
+  let attributes? := (parts.map fun p => if p.isOfKind nullKind then p[0] else p).find? (·.isOfKind ``Lean.Parser.Term.attributes)
+  let instances := (attributes?.map (·[1].getSepArgs)).getD #[]
+  let isSignature (a : Syntax) := (a.find? (·.isOfKind ``distillSignature)).isSome
+  let others := instances.filter (!isSignature ·)
+  let signature? := instances.findSome? (·.find? (·.isOfKind ``distillSignature))
+  let keywords := #[stx[1], stx[2], stx[3]]
+  let attributes := if others.isEmpty then mkNullNode else
+    mkNullNode #[attributes?.get!.setArg 1 (Syntax.mkSep others (mkAtom ", "))]
+  return {
+    start? := some stx
+    modifiers := { doc? := doc?.map text, attributes := others.map text, keywords := (keywords.map text).filter (!·.isEmpty) }
+    written := ⟨mkNode ``Lean.Parser.Command.declModifiers
+      (#[mkNullNode doc?.toArray, attributes] ++ keywords ++ #[mkNullNode, mkNullNode])⟩
+    name? := signature?.bind fun s => (s[1].getArgs[0]?).map (·.getId.eraseMacroScopes)
+    binders := (signature?.map (·[2].getArgs.map (⟨·⟩))).getD #[] }
+
+private abbrev Binder' := TSyntax `Lean.Parser.Term.bracketedBinder
+
+/-- `(x y : T)` as `(x : T)` and `(y : T)`, with their names and what they are. -/
+private def oneByOne (b : Binder') : CommandElabM (Array (Ident × Option Term × Binder')) := do
+  match b with
+  | `(bracketedBinder| ($xs* : $t)) => xs.filterMapM fun x => do
+      if x.raw.isIdent then return some (⟨x.raw⟩, some t, ← `(bracketedBinder| ($(⟨x.raw⟩) : $t))) else return none
+  | `(bracketedBinder| {$xs* : $t}) => xs.filterMapM fun x => do
+      if x.raw.isIdent then return some (⟨x.raw⟩, some t, ← `(bracketedBinder| {$(⟨x.raw⟩) : $t})) else return none
+  | _ => return #[]
+
+/-- The variables and the claim of a statement, with the names and the implicit arguments that the author's Lean has.
+What the statement does not have any more is left out. -/
+def Preface.sign (p : Preface) (binders : Array Binder') (claim : Term) : CommandElabM (Array Binder' × Term) := do
+  if p.binders.isEmpty then return (binders, claim)
+  let wanted ← p.binders.flatMapM fun b => do
+    let isImplicit := b.raw.isOfKind ``Lean.Parser.Term.implicitBinder || b.raw.isOfKind ``Lean.Parser.Term.strictImplicitBinder
+    return (← oneByOne b).map fun (x, t?, _) => (x, t?, isImplicit)
+  let mut parts : Array (Option Ident × Binder') := #[]
+  for b in binders do
+    let ones ← oneByOne b
+    parts := parts ++ if ones.isEmpty then #[(none, b)] else ones.map fun (x, _, b) => (some x, b)
+  -- The new name of each variable, if it has another one, and whether it is implicit.
+  let found ← runTermElabM fun _ => Term.withoutModifyingElabMetaStateWithInfo do
+    try Term.withAutoBoundImplicit <| Term.elabBinders (parts.map (·.2)) fun xs => do
+      let mut found : Array (Name × Name × Bool) := #[]
+      for (x, t?, isImplicit) in wanted do
+        let name := x.getId
+        let isNew (d : LocalDecl) := !found.any (·.1 == d.userName)
+        let same? ← xs.findM? fun v => do
+          let d ← v.fvarId!.getDecl
+          return d.userName == name && isNew d && !(← isProof v)
+        let some v ← (match same? with
+          | some v => pure (some v)
+          | none => do
+            let some t := t? | return none
+            let type? ← try
+                let type ← Term.withoutErrToSorry (Term.elabType t)
+                Term.synthesizeSyntheticMVarsNoPostponing
+                pure (some (← instantiateMVars type))
+              catch _ => pure none
+            let some type := type? | return none
+            xs.findM? fun v => do
+              let d ← v.fvarId!.getDecl
+              return isNew d && (← isProof v) && (← isDefEq d.type type)) | continue
+        found := found.push ((← v.fvarId!.getUserName), name, isImplicit)
+      return found
+    catch _ => return #[]
+  let renamed (s : Syntax) : Syntax := Id.run <| s.replaceM fun part =>
+    return if part.isIdent then (found.find? (·.1 == part.getId)).map fun (_, new, _) => mkIdentFrom part new else none
+  let binders ← parts.mapM fun (x?, b) => do
+    let isImplicit := (x?.bind fun x => found.find? (·.1 == x.getId)).any (·.2.2)
+    let b : Binder' := ⟨renamed b⟩
+    unless isImplicit do return b
+    match b with
+    | `(bracketedBinder| ($xs* : $t)) => `(bracketedBinder| {$xs* : $t})
+    | _ => return b
+  return (binders, ⟨renamed claim⟩)
+
 /-- Build a `Lean.Parser.Term.byTactic` node carrying `proofKw`'s source info so downstream
 extraction and incremental tactic snapshots see the exact `proof` keyword position. -/
 private def mkByTerm (proofKw tacticSeqStx : Syntax) : TSyntax `term :=
@@ -545,24 +640,26 @@ private def askForNumbers (statement : Syntax) (binders : Array (TSyntax `Lean.P
 /-- Shared elaborator for `distill theorem` and `distill lemma`. Emits `DistillDeclMeta`
 custom info, elaborates the lowered Lean theorem incrementally, and registers the title phrase. -/
 private def elabDistillTheoremLike
-    (declTag : Name) (stx : Syntax) (role : String) (kind : ConceptKind) : CommandElabM Unit := do
+    (declTag : Name) (stx : Syntax) (role : String) (kind : ConceptKind) (preface : Preface := {}) : CommandElabM Unit := do
   let titleWordsNode := stx[2]
   let title := extractTitlePhrase titleWordsNode
-  let shortName ← declNameOfTitle title
+  let shortName ← preface.name?.getDM (declNameOfTitle title)
   let fullName := (← getCurrNamespace) ++ shortName
   withRef titleWordsNode <| liftCoreM <| registerDistillName.checkPhraseIsNew .anonymous "" title
   let fm ← getFileMap
-  if let some hSpan := mkRpcSpan? fm stx stx[4] then
-    let metaVal := DistillDeclMeta.mk
-      fullName .english hSpan (mkRpcSpan? fm stx[5] stx[5]) (some role) none
+  if let some hSpan := mkRpcSpan? fm (preface.start?.getD stx) stx[4] then
+    let metaVal : DistillDeclMeta := {
+      declName := fullName, headerOrigin := .english, headerSpan := hSpan, bodySpan? := mkRpcSpan? fm stx[5] stx[5]
+      role? := some role, modifiers? := preface.start?.map fun _ => preface.modifiers }
     pushInfoLeaf (.ofCustomInfo { stx, value := Dynamic.mk metaVal })
   -- Anchor synthetic header tokens to `stx[0]` (`"distill "`) so edits inside the proof body
   -- do not perturb header `SourceInfo` and invalidate `MutualDef` tactic snapshot reuse.
   let (binders, concl) ← withRef stx[0] <| lowerStatementLines stx[3].getArgs
+  let (binders, concl) ← withRef stx[0] <| preface.sign binders concl
   let cmd ← withRef stx[0] do
     let declId := mkIdent shortName
     let byTerm := mkByTerm stx[4] stx[5]
-    `(command| theorem $declId:ident $binders* : $concl := $byTerm)
+    `(command| $(preface.written):declModifiers theorem $declId:ident $binders* : $concl := $byTerm)
   elabEnglishProofDecl declTag cmd stx[5]
   if let some info := (← getEnv).find? fullName then
     runTermElabM fun _ => askForNumbers stx[3] binders concl info.type
@@ -578,18 +675,18 @@ def elabDistillTheorem : CommandElab := fun stx =>
 def elabDistillLemma : CommandElab := fun stx =>
   elabDistillTheoremLike ``distillLemmaCmd stx "lemma" .lemma_
 
-/-- Command elaborator for `distill example ... proof ...`. -/
-@[command_elab distillExampleCmd, incremental]
-def elabDistillExample : CommandElab := fun stx => do
+private def elabDistillExampleLike (stx : Syntax) (preface : Preface := {}) : CommandElabM Unit := do
   let fm ← getFileMap
-  if let some hSpan := mkRpcSpan? fm stx stx[3] then
-    let metaVal := DistillDeclMeta.mk
-      `_example .english hSpan (mkRpcSpan? fm stx[4] stx[4]) (some "example") none
+  if let some hSpan := mkRpcSpan? fm (preface.start?.getD stx) stx[3] then
+    let metaVal : DistillDeclMeta := {
+      declName := `_example, headerOrigin := .english, headerSpan := hSpan, bodySpan? := mkRpcSpan? fm stx[4] stx[4]
+      role? := some "example", modifiers? := preface.start?.map fun _ => preface.modifiers }
     pushInfoLeaf (.ofCustomInfo { stx, value := Dynamic.mk metaVal })
   let (binders, concl) ← withRef stx[0] <| lowerStatementLines stx[2].getArgs
+  let (binders, concl) ← withRef stx[0] <| preface.sign binders concl
   let cmd ← withRef stx[0] do
     let byTerm := mkByTerm stx[3] stx[4]
-    `(command| example $binders* : $concl := $byTerm)
+    `(command| $(preface.written):declModifiers example $binders* : $concl := $byTerm)
   elabEnglishProofDecl ``distillExampleCmd cmd stx[4]
   let type? ← try some <$> runTermElabM fun _ => do
     let outside ← getLCtx
@@ -601,5 +698,18 @@ def elabDistillExample : CommandElab := fun stx => do
       instantiateMVars (← mkForallFVars xs claim (usedOnly := false))
     catch _ => pure none
   if let some type := type? then runTermElabM fun _ => askForNumbers stx[2] binders concl type
+
+/-- Command elaborator for `distill example ... proof ...`. -/
+@[command_elab distillExampleCmd, incremental]
+def elabDistillExample : CommandElab := fun stx => elabDistillExampleLike stx
+
+/-- A theorem, lemma or example with documentation, attributes or a signature before it. -/
+def elabModifiedProof? (stx inner : Syntax) : Option (CommandElabM Unit) :=
+  let preface := Preface.read stx
+  match inner.getKind with
+  | ``distillTheoremCmd => some <| elabDistillTheoremLike ``distillModified inner "theorem" .theorem preface
+  | ``distillLemmaCmd => some <| elabDistillTheoremLike ``distillModified inner "lemma" .lemma_ preface
+  | ``distillExampleCmd => some <| elabDistillExampleLike inner preface
+  | _ => none
 
 end Distill.English

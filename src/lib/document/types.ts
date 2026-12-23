@@ -142,11 +142,18 @@ export interface DeclBlock {
 	title?: string;
 	role?: string;
 	headerLanguage: StepLanguage;
+	/**
+	 * Documentation, attributes and names for Lean, in the lines above an English header. Document view does not
+	 * show them, so an edit there cannot change them.
+	 */
+	preface?: string[];
 	rawHeaderLines: string[];
 	/** The header goes on in the line where the block above ends. */
 	joined?: Joined;
 	englishHeaderLines: string[] | null;
 	leanHeaderLines: string[] | null;
+	/** The `preface` that this header in Lean gets if English takes its place. */
+	leanDetails?: string[];
 	isTermProof: boolean;
 	/** Lean accepts all of it, so its warnings are only about style. */
 	isVerified?: boolean;
@@ -416,6 +423,7 @@ export function cloneBlock(b: DocBlock): DocBlock {
 		};
 	return {
 		...b,
+		...(b.preface && { preface: [...b.preface] }),
 		rawHeaderLines: [...b.rawHeaderLines],
 		englishHeaderLines: b.englishHeaderLines ? [...b.englishHeaderLines] : null,
 		leanHeaderLines: b.leanHeaderLines ? [...b.leanHeaderLines] : null,

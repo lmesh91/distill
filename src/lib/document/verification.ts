@@ -18,7 +18,8 @@ export function statedDifferently(
 ): Disagreements | null {
 	if (!document || !generated) return null;
 	const left = new Map<string, DocumentInspection['declarations']>();
-	for (const d of generated.declarations) left.set(d.declName, [...(left.get(d.declName) ?? []), d]);
+	for (const d of generated.declarations)
+		left.set(d.declName, [...(left.get(d.declName) ?? []), d]);
 	const titleOf = (d: DocumentInspection['declarations'][number]) => d.title ?? d.declName;
 	const found: Disagreements = { different: [], unknown: [] };
 	// Examples have no names, so they are taken in their order.

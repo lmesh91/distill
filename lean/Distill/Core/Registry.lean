@@ -494,7 +494,7 @@ def getLatexOverride? (env : Environment) (declName : Name) : Option String :=
   (notationRegistryExt.getState env).latexOverride[declName]?
 
 /-- One word of ordinary English, whatever Lean uses it for: `open`, `closed-open` and `Hölder's`
-are not Lean identifiers. The words in `except` are left for what follows. -/
+are not Lean identifiers. A title can also be a name such as `Set.union_comm`. The words in `except` are left for what follows. -/
 def englishWordFn (sameLine : Bool) (except : List String) : Parser.ParserFn := fun c s => Id.run do
   let isWordChar (ch : Char) : Bool :=
     isIdRest ch || (0xC0 ≤ ch.val && ch.val ≤ 0x24F && ch != '×' && ch != '÷')
@@ -503,7 +503,7 @@ def englishWordFn (sameLine : Bool) (except : List String) : Parser.ParserFn := 
   while pos < c.endPos do
     let ch := c.get pos
     let next := c.next pos
-    if isWordChar ch || (ch == '-' && start < pos && next < c.endPos && isWordChar (c.get next)) then
+    if isWordChar ch || ((ch == '-' || (ch == '.' && sameLine)) && start < pos && next < c.endPos && isWordChar (c.get next)) then
       pos := next
     else break
   let word := c.extract start pos

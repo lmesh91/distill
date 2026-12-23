@@ -520,6 +520,8 @@ COMPACT_PROOFS = [
     ("/- 🌻 -/ theorem aa : True := trivial", 0, "Clearly, True.", "/- 🌻 -/ theorem aa : True := by\n  Clearly, True."),
     ("/- 🌻 -/ theorem aa (𝒜 : Nat) : 𝒜 = 𝒜 := by rfl theorem bb : True := trivial", 0, "Clearly, 𝒜 = 𝒜.",
      "/- 🌻 -/ theorem aa (𝒜 : Nat) : 𝒜 = 𝒜 := by \n  Clearly, 𝒜 = 𝒜.\ntheorem bb : True := trivial"),
+    ("theorem aa : True := by /- first -/ trivial -- keep", 0, "Clearly, True.",
+     "theorem aa : True := by \n  Clearly, True.\n  trivial -- keep"),
     ("example : True := by trivial -- so", 0, "Clearly, True.", "example : True := by \n  Clearly, True.\n-- so"),
     ("example (P : Prop) (h : P) : P := h example : True := trivial", 0, "Clearly, P.",
      "example (P : Prop) (h : P) : P := by\n  Clearly, P.\nexample : True := trivial"),
@@ -607,7 +609,8 @@ def check_compact(page):
             after = ty.source_of(page)
             assert after == HEADER + wanted + "\n", f"{sentence!r} over {lines[at]!r} gives\n{after}"
             # A sentence inside a block of Lean is kept, but it cannot be read there yet: see ARCHITECTURE.md.
-            is_nested = "cases n with" in lean
+            # And a proof can be over before the Lean that was there.
+            is_nested = "cases n with" in lean or "/- first -/" in lean
             assert is_nested or badge(page) == "✓ Verified", f"{sentence!r} gives {badge(page)}:\n{after}"
         except AssertionError as e:
             failed.append(f"{lean!r}: {e}")
@@ -629,7 +632,58 @@ def check_compact(page):
     print(f"[PASS] {len(COMPACT)} compact proofs are shown, and another title changes only the name")
 
 
+DETAILS = [
+    "@[simp] theorem aa (n : Nat) : n + 0 = n := by simp",
+    "theorem aa {n : Nat} : n = n := rfl\nexample : 1 = 1 := aa",
+    "theorem aa (P : Prop) (myProof : P) : P := by exact myProof",
+    "/-- Author documentation. -/\n@[simp] theorem aa (n : Nat) : n + 0 = n := by simp",
+    "open Nat in\n/-- 𝒜 -/ @[simp] theorem aa {n : Nat} (hyp : n = 0) : n + 0 = 0 := by simpa using hyp\nexample : 0 + 0 = 0 := aa rfl",
+]
+
+
+def check_lean_details(page):
+    """English does not say what is implicit or documented. An edit of it does not take that away."""
+    failed = []
+    for lean in DETAILS:
+        source = HEADER + lean + "\n"
+        try:
+            load(page, source)
+            show(page, "document")
+            lines = ty.editor_state(page, "document")["lines"]
+            at = lines.index("proof") - 1
+            # Spaces say nothing, wherever they are, so nothing changes.
+            for place, key in [("End", "Space"), ("Home", "Space")]:
+                ty.put_cursor(page, "document", at)
+                page.keyboard.press(place)
+                page.keyboard.press(key)
+                settle(page)
+                assert ty.source_of(page) == source, f"a space makes it\n{ty.source_of(page)}"
+            page.keyboard.press("Backspace")
+            settle(page)
+            # The same claim in other words is English now, and the rest stays.
+            claim = lines[at].strip()
+            replace_line(page, "document", at, "  " + claim.removeprefix("Then ") if claim.startswith("Then ") else "  Then " + claim)
+            settle(page)
+            after = ty.source_of(page)
+            assert "distill theorem" in after and badge(page) == "✓ Verified", f"{badge(page)}:\n{after}"
+            for part in ["simp", "/-- Author documentation. -/", "/-- 𝒜 -/", "{n : Nat}", "(myProof : P)", "(hyp : n = 0)", "open Nat in"]:
+                if part in lean:
+                    assert part in after, f"'{part}' is gone:\n{after}"
+            assert not any("distill_signature" in l or "/--" in l for l in ty.editor_state(page, "document")["lines"]), "Document view shows it"
+            # Again, now that it is in English, and with another title.
+            ty.put_cursor(page, "document", next(i for i, l in enumerate(ty.editor_state(page, "document")["lines"]) if l.startswith("distill theorem")))
+            page.keyboard.press("End")
+            page.keyboard.type(" too")
+            settle(page)
+            assert badge(page) == "✓ Verified", f"another title gives {badge(page)}:\n{ty.source_of(page)}"
+        except AssertionError as e:
+            failed.append(f"{lean!r}: {e}")
+    assert not failed, "\n".join(failed)
+    print(f"[PASS] {len(DETAILS)} theorems keep what English does not say, and a space changes nothing")
+
+
 CHECKS = {
+    "lean details": check_lean_details,
     "compact": check_compact,
     "badge": check_badge,
     "meaning": check_meaning,

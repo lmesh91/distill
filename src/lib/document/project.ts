@@ -221,7 +221,7 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 			pushOwned(headerLines, 'header', b.id, bi, hStart, {
 				maxLine: hMax,
 				isRaw: b.headerLanguage === view,
-				joined: b.joined
+				joined: b.preface ? undefined : b.joined
 			});
 			if (view === 'english' && b.steps.length === 0 && b.inlineTermEnglishLines?.length) {
 				pushOwned(b.inlineTermEnglishLines, 'step', b.id, bi, hMax, { maxLine: hMax });
@@ -589,10 +589,16 @@ function asTactic(term: StepNode): StepNode {
 	};
 }
 
-const isLetter = (c: string) => /^\p{L}$/u.test(c);
+/** With the letters that mathematics has of its own, such as `ℝ` and `𝒜`, which have no capitals. */
+const isLetter = (c: string) => {
+	const code = c.codePointAt(0) ?? 0;
+	const isIn = (from: number, to: number) => from <= code && code <= to;
+	return c.toLowerCase() !== c.toUpperCase() || isIn(0x2100, 0x214f) || isIn(0x1d400, 0x1d7ff);
+};
 /** `𝒜` is two units long, and each half of it is a part of a name, too. */
+const isHalf = (c: string) => c >= '\ud800' && c <= '\udfff';
 const isNamePart = (c: string | undefined) =>
-	c !== undefined && (isLetter(c) || /^\p{Cs}$/u.test(c) || "0123456789_'₀₁₂₃₄₅₆₇₈₉".includes(c));
+	c !== undefined && (isLetter(c) || isHalf(c) || "0123456789_'₀₁₂₃₄₅₆₇₈₉".includes(c));
 /** Whether `name` is in the text by itself, and not as a part of another name. */
 function hasName(text: string, name: string): boolean {
 	for (let i = text.indexOf(name); i >= 0; i = text.indexOf(name, i + 1))
@@ -719,6 +725,8 @@ function applyOp(doc: BlockDocument, op: BlockOp): BlockDocument {
 									steps: b.steps.map((st, i) => (i === 0 ? asTactic(st) : st))
 								}),
 							headerLanguage: op.language,
+							preface: op.language === 'english' ? prefaceOf(b) : undefined,
+							leanDetails: undefined,
 							rawHeaderLines: [...op.rawHeaderLines],
 							englishHeaderLines: null,
 							leanHeaderLines: null,
@@ -730,6 +738,9 @@ function applyOp(doc: BlockDocument, op: BlockOp): BlockDocument {
 			return mapDecl(op.blockId, (decl) => {
 				const st = findStepNode(decl.steps, op.stepId);
 				if (!st) return;
+				// A sentence starts its own line, where a comment can go on in one.
+				const isComment = ['--', '/-'].some((c) => op.rawLines[0]?.trimStart().startsWith(c));
+				if (!isComment) st.joined = undefined;
 				st.rawLines = st.joined
 					? [op.rawLines[0].trimStart(), ...op.rawLines.slice(1)]
 					: [...op.rawLines];
@@ -811,6 +822,38 @@ function applyOp(doc: BlockDocument, op: BlockOp): BlockDocument {
 	}
 }
 
+/** The lines for Lean that go above the header when it is in English. */
+const prefaceOf = (b: DeclBlock): string[] | undefined =>
+	b.headerLanguage === 'english' ? b.preface : b.leanDetails;
+
+/**
+ * Edited lines of Document view, with what it does not show of each declaration that is still there. `headers`
+ * are the declarations whose headers are among the lines that were there before.
+ */
+function withPrefaces(lines: TypedLines, headers: DeclBlock[]): TypedLines {
+	const isHeader = (l: string) => l.startsWith('distill ');
+	const starts = lines.lines.flatMap((l, i) => (isHeader(l) ? [i] : []));
+	const shown = (b: DeclBlock) => (b.englishHeaderLines ?? b.rawHeaderLines)[0];
+	const out = inOneView([]);
+	lines.lines.forEach((text, i) => {
+		const nth = starts.indexOf(i);
+		const owner =
+			nth < 0
+				? undefined
+				: (headers.find((b) => shown(b) === text) ??
+					(starts.length === headers.length ? headers[nth] : undefined));
+		for (const line of (owner && prefaceOf(owner)) ?? []) {
+			out.lines.push(line);
+			out.typedIn.push('english');
+			out.isNew.push(false);
+		}
+		out.lines.push(text);
+		out.typedIn.push(lines.typedIn[i]);
+		out.isNew.push(lines.isNew[i]);
+	});
+	return out;
+}
+
 interface AtomicViewUnit {
 	start: number;
 	end: number;
@@ -856,7 +899,10 @@ function rawLinesForUnit(doc: BlockDocument, u: AtomicViewUnit): TypedLines {
 		return inOneView(u.line === undefined ? raw : [raw[u.line]]);
 	}
 	if (u.kind === 'header')
-		return { ...inOneView(b.rawHeaderLines, b.headerLanguage), joined: [b.joined] };
+		return {
+			...inOneView([...(b.preface ?? []), ...b.rawHeaderLines], b.headerLanguage),
+			joined: [b.joined]
+		};
 	const st = u.stepPath && getStepAtPath(b.steps, u.stepPath);
 	if (!st) return none;
 	if (!u.coversSubtree)
@@ -1036,12 +1082,17 @@ function reconstructRangePreservingUntouched(
 	const midEnd = Math.min(newLines.length, Math.max(editStart, editEnd + deltaLines));
 	const edited = newLines.slice(editStart, midEnd);
 	const before = edited.map((l, k) => lineBefore(prevProj, editStart + k, deltaLines, l));
-	add({
+	const editedLines: TypedLines = {
 		lines: edited,
 		typedIn: before.map((o) => (o?.kind === 'prelude' ? o.typedIn : prevProj.view)),
 		// Prose does not show the signs around it, so without them it has to become prose again.
 		isNew: before.map((o) => o === undefined || o.kind === 'prose')
-	});
+	};
+	const headers = units
+		.filter((u) => u.kind === 'header' && u.start >= editStart && u.start < editEnd)
+		.map((u) => doc.blocks[u.blockIdx])
+		.filter((b): b is DeclBlock => b.kind === 'declaration');
+	add(prevProj.view === 'english' ? withPrefaces(editedLines, headers) : editedLines);
 	for (const u of units) {
 		if (u.start >= editEnd) add(rawLinesForUnit(doc, u));
 	}
@@ -1230,6 +1281,23 @@ export function mapViewChangeToOp(
 	};
 }
 
+/**
+ * Whether an edit only changes spaces in lines that are a translation. What they translate stays as it is, so there is
+ * nothing to do before something is written.
+ */
+function isOnlySpacing(proj: ProjectedView, change: ViewChange): boolean {
+	const edited = change.fullText.split('\n');
+	if (edited.length !== proj.lines.length) return false;
+	const words = (l: string) => l.split(' ').filter(Boolean).join(' ');
+	return edited.every(
+		(l, i) =>
+			l === proj.lines[i] ||
+			(!proj.owners[i].isRaw &&
+				['header', 'step'].includes(proj.owners[i].kind) &&
+				words(l) === words(proj.lines[i]))
+	);
+}
+
 function opFor(
 	doc: BlockDocument,
 	view: StepLanguage,
@@ -1240,6 +1308,7 @@ function opFor(
 	if (change.fullText.trim().length === 0) return { op: 'replace_unstructured', rawLines: [''] };
 	const apart = withoutDetailsBetween(shownProj, change);
 	if (apart) return opFor(doc, view, apart.proj, apart.change);
+	if (view === 'english' && isOnlySpacing(shownProj, change)) return null;
 	const { prevProj, newLines } = withoutBullets(shownProj, change.fullText.split('\n'), change);
 
 	const isStale =

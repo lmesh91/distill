@@ -479,11 +479,14 @@ function ownLinesOf(block: DocBlock): SourceLine[] {
 			text,
 			offset
 		}));
-	const out: SourceLine[] = block.rawHeaderLines.map((text, offset) => ({
-		text,
-		language: block.headerLanguage,
-		offset
-	}));
+	const out: SourceLine[] = [
+		...(block.preface ?? []).map((text) => ({ text, language: block.headerLanguage, offset: 0 })),
+		...block.rawHeaderLines.map((text, offset) => ({
+			text,
+			language: block.headerLanguage,
+			offset
+		}))
+	];
 	walkAuthoredSteps(block.steps, (step) => {
 		step.rawLines.forEach((text, offset) =>
 			out.push({
@@ -607,6 +610,7 @@ export function computeBlockLineSpans(doc: BlockDocument): BlockLineSpan[] {
 			cursor += linesOfBlock(b).length;
 			spans.push({ start: at(start), end: below(start, cursor) });
 		} else {
+			cursor += b.preface?.length ?? 0;
 			const headerStart = cursor;
 			cursor += b.rawHeaderLines.length;
 			const headerEnd = cursor;
