@@ -1183,30 +1183,20 @@ export function mapViewChangeToOp(
 	let trail = 0;
 	while (trail < sliceSteps.length - lead && isHiddenInLean(sliceSteps.at(-1 - trail)!)) trail++;
 
-	// Preserve authored children when only a parent container's header line was edited
-	const coversSubtree = stepOwners.some((o) => o.coversSubtree);
-	let finalSteps: StepNode[];
-	if (!coversSubtree && minIdx === maxIdx && lead === 0 && trail === 0) {
-		const origAuthoredKids = (parentList[minIdx]?.children ?? []).filter(
-			(c) => c.origin === 'authored'
-		);
-		if (origAuthoredKids.length > 0) {
-			if (replacementSteps.length > 0) {
-				replacementSteps[0] = { ...replacementSteps[0], children: origAuthoredKids };
-				finalSteps = replacementSteps;
-			} else {
-				finalSteps = origAuthoredKids;
-			}
-		} else {
-			finalSteps = replacementSteps;
-		}
-	} else {
-		finalSteps = [
-			...sliceSteps.slice(0, lead),
-			...replacementSteps,
-			...(trail > 0 ? sliceSteps.slice(sliceSteps.length - trail) : [])
-		];
-	}
+	// The steps under the last of these are below the edited lines, so they stay, also if the line that
+	// they are under is gone.
+	const below = (stepOwners.some((o) => o.coversSubtree) ? undefined : parentList[maxIdx])
+		?.children;
+	const kept = maxIdx >= minIdx ? (below ?? []).filter((c) => c.origin === 'authored') : [];
+	const last = replacementSteps.at(-1);
+	if (last && kept.length > 0)
+		replacementSteps[replacementSteps.length - 1] = { ...last, children: kept };
+	const finalSteps: StepNode[] = [
+		...sliceSteps.slice(0, lead),
+		...replacementSteps,
+		...(last ? [] : kept),
+		...(trail > 0 ? sliceSteps.slice(sliceSteps.length - trail) : [])
+	];
 
 	const opParent = parentPath.length > 0 ? parentPath : undefined;
 	if (finalSteps.length === 0 && !trailing.length) {

@@ -166,7 +166,9 @@ function sourceOf(doc: BlockDocument, proj: ProjectedView, line: number): [numbe
 const newTexts = ['  Then x ∈ A.', '  trivial', '-- a new remark', 'New words.', ''];
 
 function randomEdit(r: Random, proj: ProjectedView): { change: ViewChange; what: string } {
-	const from = r.int(proj.lines.length);
+	// What the document adds for a missing `import Distill` or `open` has a test of its own.
+	const authored = proj.lines.flatMap((l, i) => (l.includes('Distill') ? [] : [i]));
+	const from = r.pick(authored);
 	const line = proj.lines[from];
 	const kind = r.pick(['type', 'type', 'type', 'insert', 'delete', 'unclose'] as const);
 	let [to, replacement] = [from + 1, [line]];
@@ -220,8 +222,56 @@ function checkEdit(doc: BlockDocument, view: StepLanguage, r: Random, seed: stri
 		rest,
 		`below the edit: ${context}`
 	);
+	// Where the view shows the source as it is written, the edit does to the source what it did to the view.
+	const isWritten = (i: number) =>
+		i < 0 ||
+		i >= proj.lines.length ||
+		(proj.lines[i] === before[proj.owners[i].hybridLine] &&
+			(view === 'lean' || proj.owners[i].kind !== 'prose'));
+	const around = Array.from({ length: toLineExclusive - fromLine + 2 }, (_, i) => fromLine - 1 + i);
+	// New words that start a line are given the form that they need: prose in Document view becomes a comment,
+	// and a line under a proof is moved in.
+	const startsLine = (l?: string) => l !== undefined && l.trim() !== '' && !l.startsWith(' ');
+	const isNew = change.replacementLines.some(
+		(l, i) => startsLine(l) && !startsLine(proj.lines.slice(fromLine, toLineExclusive)[i])
+	);
+	if (around.every(isWritten) && !isNew) {
+		const at = proj.owners[fromLine].hybridLine;
+		const count = toLineExclusive - fromLine;
+		const expected = [
+			...before.slice(0, at),
+			...change.replacementLines,
+			...before.slice(at + count)
+		];
+		assert.deepEqual(after, expected, `the edit itself: ${context}`);
+	}
 	return next;
 }
+
+test('while the lines at the top are edited, nothing is added next to them', () => {
+	const { source, inspection } = randomSource(randomFrom(12));
+	const lines = source.split('\n');
+	const doc = reconcileInspection(createUnstructuredDocument(source), inspection, []);
+	for (const [at, text] of [
+		[0, 'import Distil'],
+		[0, 'i mport Distill'],
+		[1, 'open Distill Distill.Englis'],
+		[1, 'ope Distill Distill.English']
+	] as const) {
+		for (const view of ['lean', 'english'] as const) {
+			const edited = lines.with(at, text);
+			const shown = projectView(doc, view).lines.with(at, text);
+			const op = mapViewChangeToOp(doc, view, projectView(doc, view), {
+				fromLine: at,
+				toLineExclusive: at + 1,
+				replacementLines: [text],
+				fullText: shown.join('\n'),
+				oldLineCount: shown.length
+			});
+			assert.equal(serializeBlocks(applyBlockOp(doc, op!)), edited.join('\n'), `${view}: ${text}`);
+		}
+	}
+});
 
 test('every line of a view knows where it is in the source, also below lines that the document adds', () => {
 	for (let seed = 0; seed < 200; seed++) {
