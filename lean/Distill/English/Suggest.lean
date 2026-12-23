@@ -42,6 +42,11 @@ private def keepsNeededWords (before after : List String) : Bool :=
     if neededWords.contains word then some word else none
   (needed before).all (needed after).contains
 
+/-- What follows one of these is not the claim of a sentence: "Rewrite using a = b" does not claim it. -/
+private def beforeAnObject : List String := [
+  "using", "by", "with", "from", "of", "because", "since", "to", "for", "at", "in", "on", "as", "when", "via", "apply",
+  "and", "where", "until", "let", "take", "choose", "define"]
+
 /-- Up to `limit` sentences that are like this one and can be read, the closest first. `known` are names
 that stand for something here, and are not words. With them comes the claim that
 they make if it still has to be checked: that it can be read does not mean that it makes sense. -/
@@ -83,6 +88,7 @@ def suggestReadings (env : Environment) (sentence : String) (known : String → 
     let rest := parts.drop i
     if tries > 120 || !keepsNeededWords parts rest then break
     tries := tries + 1
+    if beforeAnObject.contains parts[i - 1]!.toLower then continue
     let claim := " ".intercalate rest
     if let .ok read := Parser.runParserCategory env `distill_prop claim then
       let openings := ["Therefore, ", "Suppose that "].filter fun opening => isRead (opening ++ claim)
