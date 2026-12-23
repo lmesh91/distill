@@ -92,7 +92,7 @@ The whole document is still sent after every edit. For 50 short theorems that is
 
 ## 7. Reading and writing at different levels
 
-- **Step size** is a setting of a document (`set_option distill.stepSize`): how much Distill may fill in by itself, and what it says when it does.
+- **Step size** is a setting of a document (`set_option distill.stepSize`): how much a step may leave unsaid. `"large"` (the default) shows it as a detail. `"medium"` also points out steps that use a theorem or a method without naming it, and `"small"` steps that use a fact without naming it. Both offer the sentence that says it. No step size changes what is proved.
 - **Outline**: each proof has main claims. Routine steps are folded, and unproved steps never are.
 - **Suggested readings**: for a sentence that cannot be read, Distill offers the closest one that can, and changes the text only when the writer accepts it.
 

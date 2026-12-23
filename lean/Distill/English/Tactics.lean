@@ -4,6 +4,7 @@ import Distill.English.Syntax
 import Distill.English.PropElab
 import Distill.English.Automation
 import Distill.English.Construct
+import Distill.English.Suggest
 
 /-!
 # Distill English Step Elaboration
@@ -1143,8 +1144,24 @@ def logStepErrorAt (ref : Syntax) (msg : MessageData) : TacticM Unit := do
 private def elabSentBody (body : Syntax) : TacticM Unit := do
   let b := unwrapChoice body (some ``dsbPrefixed)
   if b.isOfKind ``dsbError then
-    logStepErrorAt b
-      (if b.getNumArgs >= 1 then b[0].isStrLit?.getD "parse error" else "parse error")
+    let problem := b[0].isStrLit?.getD "parse error"
+    let source := (← getFileMap).source
+    let written := b.getRange?.elim "" fun r => String.Pos.Raw.extract source r.start r.stop
+    let lctx ← getLCtx
+    let (suggestions, claim?) := suggestReadings (← getEnv) written (fun x => lctx.usesUserName (.mkSimple x))
+    let makesSense ← claim?.elim (pure true) fun claim => do
+      let state ← saveState
+      Core.resetMessageLog
+      let read? ← observing? (Term.withoutErrToSorry (elabDistillProp claim))
+      let ok := read?.any (!·.hasSorry) && !(← Core.getMessageLog).hasErrors
+      state.restore
+      return ok
+    match if makesSense then suggestions else #[] with
+    | #[] => logStepErrorAt b problem
+    | suggestions =>
+      let where_ := ((problem.splitOn "; closest").headD problem)
+      for suggestion in suggestions do offerReading b suggestion
+      logStepErrorAt b m!"{where_}. Did you mean this?\n{"\n".intercalate (suggestions.toList.map ("  " ++ ·))}"
     return ()
   let (mainClause, linkedPairs, reason) ←
     if b.isOfKind ``dsbPrefixed then

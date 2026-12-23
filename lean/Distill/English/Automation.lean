@@ -6,6 +6,7 @@ import Distill.Core.Formula
 import Distill.English.PropElab
 import Distill.English.LeanForms
 import Distill.English.Methods
+import Distill.English.Suggest
 
 /-!
 # Distill English Automation & Justification Interface
@@ -82,11 +83,12 @@ def recordImplicitDetail (kind : StepKind) (summary : Phrase) (leanTactic : Stri
 
 /-- Parse and elaborate a generated Distill English detail sentence against `stateForValidation?`.
 If validation fails and a structured `fallbackSentence?` (e.g. without an unparsed reason clause)
-is supplied, validates that before falling back to `explanation_unavailable`. -/
+is supplied, validates that before falling back to `explanation_unavailable`. Returns the sentence that
+was valid. -/
 def recordValidatedEnglishDetail (kind : StepKind) (engSentence : Phrase)
     (leanTactic : String) (stateForValidation? : Option Tactic.SavedState := none)
-    (fallbackSentence? : Option Phrase := none) : TacticM Unit := do
-  if (← getGoalTracking).inDetailValidation then return ()
+    (fallbackSentence? : Option Phrase := none) : TacticM (Option Phrase) := do
+  if (← getGoalTracking).inDetailValidation then return none
   let env ← getEnv
   let saved ← saveState
   let savedMsgs ← Core.getMessageLog
@@ -110,13 +112,14 @@ def recordValidatedEnglishDetail (kind : StepKind) (engSentence : Phrase)
         Core.setMessageLog savedMsgs
   if ← tryValidate engSentence.source then
     recordImplicitDetail kind engSentence leanTactic
-    return ()
+    return engSentence
   if let some fb := fallbackSentence? then
     if ← tryValidate fb.source then
       recordImplicitDetail kind fb leanTactic
-      return ()
+      return fb
   recordImplicitDetail .explanationUnavailable
     s!"Explanation unavailable (Lean evidence: {leanTactic})" leanTactic
+  return none
 
 /-- Mark the current step as depending on an admitted hypothesis if `pf` references any admitted fvar. -/
 def recordAdmittedDependency (pf : Expr) : TacticM Unit := do
@@ -535,26 +538,55 @@ def inferUsedReason? (reason : ResolvedReason) (exprs : Array Expr) (claimType p
         if ← isDefUsedInProof dn pf claimType then return some (phrase, true)
   return none
 
+/-- The parts of `h : P ∧ Q` that `pf` uses, such as `h.2`, or `h` itself if it is used as a whole. -/
+private partial def usedPartsOf (pf h : Expr) : Array Expr := Id.run do
+  let isPart (e : Expr) : Bool := e.isAppOfArity ``And.left 3 || e.isAppOfArity ``And.right 3 || e.isProj
+  let rec root (e : Expr) : Expr := match e with
+    | .proj _ _ e => root e
+    | e => if isPart e then root e.appArg! else e
+  let mut parts := #[]
+  let mut rest := #[pf]
+  let mut seen : Std.HashSet Expr := {}
+  while !rest.isEmpty do
+    let e := rest.back!
+    rest := rest.pop
+    if seen.contains e || !e.hasFVar then continue
+    seen := seen.insert e
+    if e == h || isPart e && root e == h then parts := parts.push e; continue
+    rest := rest ++ match e with
+      | .app f a => #[f, a]
+      | .lam _ t b _ | .forallE _ t b _ => #[t, b]
+      | .letE _ t v b _ => #[t, v, b]
+      | .mdata _ e | .proj _ _ e => #[e]
+      | _ => #[]
+  return if parts.contains h then #[h] else parts
+
 /-- The hypotheses used in `pf`, by what they say. Each is given once. -/
 def usedFacts (pf : Expr) : MetaM (Array Formula) := do
+  let pf ← instantiateMVars pf
   let mut facts : Array Formula := #[]
   let mut said : Array String := #[]
-  for ld in usedDecls (← getLCtx) (← instantiateMVars pf) do
+  for ld in usedDecls (← getLCtx) pf do
     if !ld.isImplementationDetail && (← try isProp ld.type catch _ => pure false) then
-      let fact ← Formula.of ld.type
-      let source ← fact.print
-      if !source.isEmpty && !said.contains source then
-        said := said.push source
-        facts := facts.push fact
+      let types ← if ld.type.consumeMData.isAppOfArity ``And 2 then
+          (usedPartsOf pf ld.toExpr).mapM fun part => do instantiateMVars (← inferType part)
+        else pure #[ld.type]
+      for type in types do
+        let fact ← Formula.of type
+        let source ← fact.print
+        if !source.isEmpty && !said.contains source then
+          said := said.push source
+          facts := facts.push fact
   return facts
 
 /-- Record how `claim` follows from `facts` as a detail of the current step. `reason?` is a name, and
-whether it is of a definition. If it does not make a sentence, a detail says less, unless it `needsReason`. -/
+whether it is of a definition. If it does not make a sentence, a detail says less, unless it `needsReason`.
+Returns the detail. -/
 def recordDetail (kind : StepKind) (facts : Array Formula) (claim : Expr)
     (reason? : Option (String × Bool)) (derivation : String) (stateBefore : Tactic.SavedState)
-    (needsReason := false) : TacticM Unit := do
-  let said ← (← Formula.of claim).phrase
-  if said.source.isEmpty then return
+    (needsReason := false) : TacticM (Option Phrase) := do
+  let said ← (← Formula.of claim).asClaim
+  if said.source.isEmpty then return none
   let known ← sayFacts facts
   let sentence (by_ : String) : Phrase := Phrase.oneLine <|
     say (if facts.isEmpty then "We have that {claim}{by}." else "Since {facts}, we have that {claim}{by}.")
@@ -572,7 +604,7 @@ def recordDerivation (kind : StepKind) (facts : Array Formula) (claim pf : Expr)
     (reason : ResolvedReason) (stateBefore : Tactic.SavedState) : TacticM Unit := do
   let reason? ← inferUsedReason? reason ((facts.map (·.expr)).push claim) claim pf
   let term ← try formatCleanProofTerm pf catch _ => pure "assumption"
-  recordDetail kind facts claim reason? term stateBefore
+  discard <| recordDetail kind facts claim reason? term stateBefore
 
 /-! ## 5. Layer 1: Direct Match & Projection -/
 
@@ -1125,7 +1157,31 @@ private def Justified.reason? (just : Justified) (cited : ResolvedReason) (exprs
   let words := names.mapIdx fun i (name, isDef) => if isDef && i > 0 then s!"the definition of {name}" else name
   return some (" and ".intercalate words.toList, names[0]!.2)
 
-/-- Show what a proof used that the sentence does not say, as a detail of the step. -/
+/-- How much a step may leave unsaid. -/
+inductive StepSize where
+  /-- A step has to name the facts, theorems and methods that it uses. -/
+  | small
+  /-- Facts that are known can be left out, but not theorems and methods. -/
+  | medium
+  /-- Distill fills in what it can, and shows it as a detail. -/
+  | large
+  deriving BEq
+
+register_option distill.stepSize : String := {
+  defValue := "large"
+  descr := "How much a step may leave unsaid. \"small\": only definitions. \"medium\": also facts \
+    that are known. \"large\": also theorems and methods. What is left unsaid is always shown as a detail."
+}
+
+def getStepSize : CoreM StepSize := do
+  match distill.stepSize.get (← getOptions) with
+  | "small" => return .small
+  | "medium" => return .medium
+  | "large" => return .large
+  | other => throwError "distill.stepSize is \"{other}\", but it can only be \"small\", \"medium\" or \"large\""
+
+/-- Show what a proof used that the sentence does not say, as a detail of the step, and point it out if
+the steps of this document should be smaller. -/
 private def recordUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedReason)
     (claimType : Expr) (stateBefore : Tactic.SavedState) (lean : Sum String String) :
     TacticM Unit := do
@@ -1134,7 +1190,18 @@ private def recordUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedR
   let derivation ← match just.method?, lean with
     | some _, .inr tactic => pure s!"by {tactic}"
     | _, _ => try formatCleanProofTerm just.pf catch _ => pure "assumption"
-  recordDetail kind facts claimType reason? derivation stateBefore (needsReason := just.method?.isSome)
+  let detail? ← recordDetail kind facts claimType reason? derivation stateBefore (needsReason := just.method?.isSome)
+  let size ← getStepSize
+  if size == .large || (← getGoalTracking).inDetailValidation then return
+  let unsaid? := if cited.parts.isEmpty then reason?.bind fun (name, isDef) => if isDef then none else some name else none
+  if size == .medium && unsaid?.isNone then return
+  let what := unsaid?.getD "facts that it does not name"
+  let ref ← getRef
+  let mut message := m!"This step uses {what}."
+  if let some detail := detail? then
+    message := m!"This step uses {what}. It could say:\n  {detail.source}"
+    offerReading ref detail.source
+  logWarningAt ref message
 
 /-- What facts such as `P ↔ Q` add to the others: `Q` if `P` is one of them, and `Q → P`. -/
 private partial def throughEquivalences (facts : Array Expr) : MetaM (Array Expr) := do

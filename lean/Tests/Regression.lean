@@ -3050,7 +3050,7 @@ set_option Elab.async false in
   if p3SepMsgs.hasErrors then throwError "separated/swapped branch proof failed"
   let p3SepBranches := (p3SepInsp.declarations[0]!).steps.filter (·.kind == .branch)
   if p3SepBranches.size != 2 ||
-     !(hasSub (p3SepBranches[0]!.englishSource?.getD "") "Case ¬P holds.") ||
+     !(hasSub (p3SepBranches[0]!.englishSource?.getD "") "In the case where P is false:") ||
      !(hasSub (p3SepBranches[1]!.englishSource?.getD "") "Case P holds.") then
     throwError s!"separated/swapped branches lost MVarId pairing: {p3SepBranches.map (·.englishSource?)}"
   IO.println "Regression checks passed."
