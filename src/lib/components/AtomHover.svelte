@@ -29,6 +29,11 @@
 		above: false
 	});
 
+	// The same card can get another atom, and then what is known about the last one does not hold.
+	let resolvedFor: AtomInfo | undefined;
+	$effect(() => {
+		if (atom !== resolvedFor) resolved = null;
+	});
 	const info = $derived(resolved ?? atom);
 
 	const levelRef = $derived.by((): TheoremLevelRef | null => {
@@ -67,9 +72,11 @@
 	async function ensureResolved() {
 		if (resolved || loading || !resolveAtom || !atom.leanName) return;
 		loading = true;
+		const asked = atom;
 		try {
 			const fresh = await resolveAtom(atom.kind, atom.leanName, atom.title);
-			if (fresh) {
+			if (fresh && asked === atom) {
+				resolvedFor = asked;
 				resolved = {
 					...atom,
 					...fresh,

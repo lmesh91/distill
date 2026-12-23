@@ -204,6 +204,8 @@ export interface ViewChange {
 	replacementLines: string[];
 	fullText: string;
 	oldLineCount?: number;
+	/** The text of the view before the change, if it can be another one than the newest. */
+	shownText?: string;
 }
 
 /** Typed block-level edit operations. Each touches only its target block. */

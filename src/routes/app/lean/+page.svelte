@@ -8,11 +8,9 @@
 	import { computeDocumentStatus, uncheckedNotes } from '$lib/document/status';
 	import {
 		anyAuthoredStep,
-		applyBlockOp,
 		findStepNode,
 		flattenAuthoredSteps,
 		getDeclBlocks,
-		mapViewChangeToOp,
 		projectView,
 		serializeBlocks,
 		setStepExpansionDetails,
@@ -29,6 +27,8 @@
 		type EditorEvent,
 		type EditorState
 	} from '$lib/editor/editorState';
+	import { createGoalTracker } from '$lib/editor/goalTracker';
+	import { createShownTexts } from '$lib/editor/viewText';
 	import { outlinesOf } from '$lib/editor/outline';
 	import { buildPreviewMeta, type LivePreviewMeta } from '$lib/editor/livePreview';
 	import type {
@@ -162,6 +162,8 @@ open Distill Distill.English
 	let goalAt = $state<GoalAtResult | null>(null);
 	let goalLoading = $state(false);
 	let cursorPos = $state<{ line: number; character: number }>({ line: 0, character: 0 });
+	/** The same place, as the view that the cursor is in counts its lines. */
+	let cursorView = $state<{ line: number; character: number }>({ line: 0, character: 0 });
 	let hoveredHybridLine = $state<number | null>(null);
 
 	let leanEditor = $state<LeanEditor>();
@@ -231,27 +233,21 @@ open Distill Distill.English
 		}));
 	});
 
-	let goalTimer: ReturnType<typeof setTimeout> | undefined;
-	let goalReqSeq = 0;
-
-	function refreshGoalAt(hybridLine: number, character: number, immediate = false) {
-		clearTimeout(goalTimer);
-		const run = async () => {
-			if (!leanEditor) return;
-			const seq = ++goalReqSeq;
-			goalLoading = true;
-			const res = await leanEditor.goalAt(hybridLine, character);
-			if (seq !== goalReqSeq) return;
-			goalLoading = false;
-			if (res && (res.found || !goalAt?.found)) goalAt = res;
-		};
-		if (immediate) void run();
-		else goalTimer = setTimeout(() => void run(), 110);
-	}
+	const goalTracker = createGoalTracker({
+		ask: (place) =>
+			leanEditor?.goalAt(place.line, place.character) ?? Promise.resolve<GoalAtResult | null>(null),
+		version: () => editor.docVersion,
+		onchange: ({ goal, loading }) => {
+			// The place is said as the view that the cursor is in counts it.
+			goalAt = goal && { ...goal, line: cursorView.line, character: cursorView.character };
+			goalLoading = loading;
+		}
+	});
 
 	function syncToLean(src: string) {
 		const v = leanEditor?.sendToLean(src);
 		dispatch({ type: 'sourceSentToLean', version: v });
+		goalTracker.edited();
 	}
 
 	function pushHybridAndSync(nextDoc: typeof hybrid, view: EditAuthorView) {
@@ -261,16 +257,24 @@ open Distill Distill.English
 		if (editor.editSeq !== prevSeq) syncToLean(editor.lastSentSource);
 	}
 
+	// What each view can be showing: a new translation waits while the author types.
+	const englishTexts = createShownTexts();
+	const leanTexts = createShownTexts();
+	$effect.pre(() => {
+		englishTexts.remember(hybrid, englishProj, hybridSource);
+		leanTexts.remember(hybrid, leanProj, hybridSource);
+	});
+
 	function handleEnglishUserEdit(_nextEnglishText: string, change: ViewChange) {
-		const op = mapViewChangeToOp(hybrid, 'english', englishProj, change);
-		if (!op) return;
-		pushHybridAndSync(applyBlockOp(hybrid, op), 'english');
+		const next = englishTexts.edit(change, hybridSource);
+		if (next) pushHybridAndSync(next, 'english');
+		else englishEditor?.setDisplayedCode(englishProj.text);
 	}
 
 	function handleLeanUserEdit(_nextLeanText: string, change: ViewChange) {
-		const op = mapViewChangeToOp(hybrid, 'lean', leanProj, change);
-		if (!op) return;
-		pushHybridAndSync(applyBlockOp(hybrid, op), 'lean');
+		const next = leanTexts.edit(change, hybridSource);
+		if (next) pushHybridAndSync(next, 'lean');
+		else leanEditor?.setDisplayedCode(leanProj.text);
 	}
 
 	function handleUndo() {
@@ -311,6 +315,12 @@ open Distill Distill.English
 		}));
 	}
 
+	/** Whether the text is still the same, for an answer that Lean gives later. */
+	function sameText(): () => boolean {
+		const asked = editor.editSeq;
+		return () => editor.editSeq === asked;
+	}
+
 	function handleToggleExpand(stepId: string, line = 0) {
 		let targetDeclName = '';
 		let targetStep: StepNode | undefined;
@@ -332,8 +342,9 @@ open Distill Distill.English
 		) {
 			const declName = targetDeclName;
 			const leanStepId = targetStep.leanStepId;
+			const isStillThis = sameText();
 			void leanEditor.expandStep(declName, leanStepId).then((expandedSteps) => {
-				if (expandedSteps.length > 0) {
+				if (isStillThis() && expandedSteps.length > 0) {
 					dispatch({
 						type: 'docMutatedLocally',
 						nextDoc: setStepExpansionDetails(
@@ -369,8 +380,9 @@ open Distill Distill.English
 			leanEditor
 		) {
 			const declName = targetDeclName;
+			const isStillThis = sameText();
 			void leanEditor.expandStep(declName, detailId).then((expandedSteps) => {
-				if (expandedSteps.length > 0) {
+				if (isStillThis() && expandedSteps.length > 0) {
 					dispatch({
 						type: 'docMutatedLocally',
 						nextDoc: setStepExpansionDetails(
@@ -396,7 +408,9 @@ open Distill Distill.English
 	/** What Lean suggests for a problem, for the lines that Document view shows as they are written. */
 	async function suggestionsFor(diagnostic: Diagnostic): Promise<Suggestion[]> {
 		if (!leanEditor || !diagnostic.sourceRange) return [];
+		const isStillThis = sameText();
 		const suggestions = await leanEditor.suggestionsFor(diagnostic.sourceRange);
+		if (!isStillThis()) return [];
 		const source = editor.lastSentSource.split('\n');
 		return suggestions.flatMap((s) => {
 			const first = englishProj.hybridToViewLines.get(s.range.start.line)?.[0];
@@ -455,7 +469,7 @@ open Distill Distill.English
 		const prevEditor = editor;
 		dispatch({ type: 'inspectionArrived', inspection: nextInspection, version });
 		if (editor !== prevEditor) {
-			refreshGoalAt(cursorPos.line, cursorPos.character, true);
+			goalTracker.refresh();
 		}
 	}
 
@@ -466,13 +480,15 @@ open Distill Distill.English
 	function handleEnglishCursor(pos: { line: number; character: number }) {
 		const hybridLine = englishProj.viewToHybridLine[pos.line] ?? pos.line;
 		cursorPos = { line: hybridLine, character: pos.character };
-		refreshGoalAt(hybridLine, pos.character);
+		cursorView = pos;
+		goalTracker.moved(cursorPos);
 	}
 
 	function handleLeanCursor(pos: { line: number; character: number }) {
 		const hybridLine = leanProj.viewToHybridLine[pos.line] ?? pos.line;
 		cursorPos = { line: hybridLine, character: pos.character };
-		refreshGoalAt(hybridLine, pos.character);
+		cursorView = pos;
+		goalTracker.moved(cursorPos);
 	}
 
 	function handleHoverEnglishLine(viewLine: number | null) {
@@ -486,7 +502,6 @@ open Distill Distill.English
 	function loadSource(src: string, fromSample = false) {
 		clearTimeout(deferredInspectTimer);
 		if (!fromSample) selectedSample = 'custom';
-		goalAt = null;
 		leanViewStatus = 'idle';
 		leanViewDiagnostics = [];
 		lastDispatchedLeanViewText = '';
@@ -575,6 +590,15 @@ open Distill Distill.English
 		mapDiagnosticsToView(uniqueDiagnostics, englishProj.hybridToViewLines, englishProj.lines, true)
 	);
 
+	/** The colors of Lean's words, for the lines that Code view shows as they are written. */
+	const leanTokens = $derived.by(() => {
+		const source = hybridSource.split('\n');
+		return (inspection?.semanticTokens ?? []).flatMap((t) => {
+			const line = leanProj.hybridToViewLines.get(t.line)?.[0];
+			return line !== undefined && leanProj.lines[line] === source[t.line] ? [{ ...t, line }] : [];
+		});
+	});
+
 	const outlines = $derived(outlinesOf(hybrid, englishProj, mappedEnglishDiagnostics));
 
 	let leanViewTimer: ReturnType<typeof setTimeout> | undefined;
@@ -647,7 +671,7 @@ open Distill Distill.English
 	});
 
 	onDestroy(() => {
-		clearTimeout(goalTimer);
+		goalTracker.dispose();
 		clearTimeout(leanViewTimer);
 		clearTimeout(deferredInspectTimer);
 	});
@@ -875,12 +899,18 @@ open Distill Distill.English
 					initialLspSource={hybridSource}
 					highlightedSpans={highlightedLeanSpans}
 					mappedDiagnostics={mappedLeanDiagnostics}
+					shownTokens={leanTokens}
 					{leanViewStatus}
 					{leanViewDiagnostics}
 					onstatus={(s) => dispatch({ type: 'leanStatusChanged', status: s })}
 					ondiagnostics={handleDiagnostics}
-					onleanviewstatus={(s) => (leanViewStatus = s)}
-					onleanviewdiagnostics={(d) => (leanViewDiagnostics = d)}
+					onleanviewstatus={(s, source) => {
+						// An answer about Lean that Code view does not show any more says nothing.
+						if (source === undefined || source === leanProj.text) leanViewStatus = s;
+					}}
+					onleanviewdiagnostics={(d, source) => {
+						if (source === undefined || source === leanProj.text) leanViewDiagnostics = d;
+					}}
 					oninspection={handleInspection}
 					oncursor={handleLeanCursor}
 					onuseredit={handleLeanUserEdit}

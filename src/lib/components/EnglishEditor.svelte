@@ -7,6 +7,7 @@
 		placeholder as cmPlaceholder,
 		type ViewUpdate
 	} from '@codemirror/view';
+	import { changeTo, viewChangeOf } from '$lib/editor/viewText';
 	import type { ViewChange } from '$lib/document/hybridDocument';
 	import { EditorState, Prec } from '@codemirror/state';
 	import { defaultKeymap, indentLess, indentMore } from '@codemirror/commands';
@@ -66,45 +67,6 @@
 		onundo?: () => void;
 		onredo?: () => void;
 	} = $props();
-
-	function extractViewChange(update: ViewUpdate): ViewChange {
-		const oldDoc = update.startState.doc;
-		const newDoc = update.state.doc;
-		let minFromLine = oldDoc.lines;
-		let maxToLine = -1;
-		let minNewFromLine = newDoc.lines;
-		let maxNewToLine = -1;
-		update.changes.iterChanges((fromA, toA, fromB, toB) => {
-			const aStart = oldDoc.lineAt(fromA).number - 1;
-			const aEnd = oldDoc.lineAt(toA).number;
-			const bStart = newDoc.lineAt(fromB).number - 1;
-			const bEnd = newDoc.lineAt(toB).number;
-			if (aStart < minFromLine) minFromLine = aStart;
-			if (aEnd > maxToLine) maxToLine = aEnd;
-			if (bStart < minNewFromLine) minNewFromLine = bStart;
-			if (bEnd > maxNewToLine) maxNewToLine = bEnd;
-		});
-		const fullText = newDoc.toString();
-		if (maxToLine < 0)
-			return {
-				fromLine: 0,
-				toLineExclusive: 0,
-				replacementLines: [],
-				fullText,
-				oldLineCount: oldDoc.lines
-			};
-		const replacementLines: string[] = [];
-		for (let ln = minNewFromLine + 1; ln <= maxNewToLine; ln++) {
-			replacementLines.push(newDoc.line(ln).text);
-		}
-		return {
-			fromLine: minFromLine,
-			toLineExclusive: maxToLine,
-			replacementLines,
-			fullText,
-			oldLineCount: oldDoc.lines
-		};
-	}
 
 	let host = $state<HTMLDivElement>();
 	let view: EditorView | undefined;
@@ -181,12 +143,8 @@
 		const savedScrollLeft = view.scrollDOM.scrollLeft;
 		suppressScrollEmitUntil = Date.now() + 220;
 		applyingExternal = true;
-		const sel = view.state.selection.main;
-		const anchor = Math.min(sel.anchor, next.length);
-		const head = Math.min(sel.head, next.length);
 		view.dispatch({
-			changes: { from: 0, to: cur.length, insert: next },
-			selection: { anchor, head },
+			changes: changeTo(cur, next),
 			annotations: shownAgain.of(true),
 			scrollIntoView: false
 		});
@@ -315,10 +273,12 @@
 				EditorView.updateListener.of((update) => {
 					if (update.docChanged && !applyingExternal && !readonly) {
 						lastUserEditAt = Date.now();
-						const change = extractViewChange(update);
+						const change = viewChangeOf(update);
 						onuseredit?.(change.fullText, change);
 					}
-					if (update.selectionSet || update.docChanged) {
+					// Text that comes from the document does not move the author, who can be in the other view.
+					const isOwn = !applyingExternal || update.view.hasFocus;
+					if (isOwn && (update.selectionSet || update.docChanged)) {
 						const pos = update.state.selection.main.head;
 						const lineObj = update.state.doc.lineAt(pos);
 						oncursor?.({
@@ -416,8 +376,12 @@
 	$effect(() => {
 		if (!view) return;
 		if (code !== view.state.doc.toString()) {
-			// Never clobber the user's live buffer or selection mid-keystroke
-			if (view.hasFocus && Date.now() - lastUserEditAt < 1200) return;
+			// Never clobber the user's live buffer or selection mid-keystroke. The text comes when they pause.
+			const wait = view.hasFocus ? lastUserEditAt + 1200 - Date.now() : 0;
+			if (wait > 0) {
+				const timer = setTimeout(() => setDisplayedCode(code), wait);
+				return () => clearTimeout(timer);
+			}
 			setDisplayedCode(code);
 		}
 	});
