@@ -749,16 +749,20 @@ private partial def groupPlannedSteps (steps : Array PlannedStep) : Array Planne
   return out
 
 /-- Count the leading named and instance binders of a declaration type, stopping before trailing
-non-hypothesis universal quantifiers that belong inside the conclusion. -/
-partial def countExplicitBindersM (e : Expr) (seenProp : Bool := false) : MetaM Nat := do
+universal quantifiers that belong inside the conclusion: `∀ x, …` after a hypothesis. A variable in
+braces, as in `(h : 0 < x) {y : Nat}`, is not one of those. `hypotheses` are the ones before `e`. -/
+partial def countExplicitBindersM (e : Expr) (hypotheses : Array Expr := #[]) : MetaM Nat := do
   match e with
   | .forallE n d b info =>
     let c := n.eraseMacroScopes
     if b.hasLooseBVar 0 || info.isInstImplicit || (!c.isAnonymous && !n.hasMacroScopes) then
       let isP ← try isProp d catch _ => pure false
-      if !isP && seenProp then return 0
+      -- Objects are said before the hypotheses, so they cannot be about one.
+      if !isP && !hypotheses.isEmpty && (info.isExplicit ||
+        hypotheses.any fun h => d.containsFVar h.fvarId!) then return 0
       withLocalDeclD (if c.isAnonymous then `x else c) d fun fv =>
-        return 1 + (← countExplicitBindersM (b.instantiate1 fv) (seenProp || isP))
+        return 1 + (← countExplicitBindersM (b.instantiate1 fv)
+          (if isP && !info.isInstImplicit then hypotheses.push fv else hypotheses))
     else return 0
   | _ => return 0
 
