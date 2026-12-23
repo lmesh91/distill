@@ -162,6 +162,22 @@ private partial def planHole (input : HoleInput) (goal proof : Expr) : MetaM (Op
         let goal ← if areFacts then pure goal else instantiateMVars (only.goal.beta xs)
         let some rest ← planHole input goal body | return none
         return some { rest with steps := opening.map input.move ++ rest.steps }
+  -- `h.elim (fun a => ?_) k`, where `h : A ∨ B`: that `B` is enough is shown, and that `A` is remains.
+  if let some { targets := #[target], alternatives } ← elimination? proof then
+    if input.isOpen target || !(← isProof target) then return none
+    let withClaims ← alternatives.mapM fun a => do
+      forallBoundedTelescope (← instantiateMVars (← inferType a.proof)) a.isHypothesis.size fun xs _ =>
+        return (← mkForallFVars xs goal, a.proof)
+    let (left, settled) := withClaims.partition fun (_, p) => input.isOpen p
+    if settled.isEmpty then return none
+    let cases ← instantiateMVars (← inferType target)
+    let shown := (← showKnown input cases target) ++ (← settled.flatMapM fun (claim, p) => showKnown input claim p)
+    if let #[(claim, p)] := left then
+      let some rest ← planHole input claim p | return none
+      let reduce := input.move (.reduce (← sayClaim input claim p) {} #[← Formula.of cases])
+      return some { rest with steps := shown.push reduce ++ rest.steps }
+    let some all ← splitInto left .others {} | return none
+    return some { all with steps := shown ++ all.steps }
   -- `convert h`: the statement of `h` is known, and what is left is why it says the same as the goal.
   if let some inner := rewrittenProof? proof then if !input.isOpen inner then
     let claim := (← instantiateMVars (← inferType inner)).headBeta

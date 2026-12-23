@@ -438,6 +438,16 @@ def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (claim val : 
     return definition?.isNone && !(← readsTheSame (← inferType val) claim)
   return (cited, { theorems, definition?, method? })
 
+/-- Whether tactics inside a proof found more theorems than a reader can follow. What the author named
+does not count, nor what a method uses. -/
+def hidesTheorems (declName : Name) (claim proof : Expr) (reason : Reason) : MetaM Bool := do
+  if reason.theorems.size ≤ 3 then return false
+  let env ← getEnv
+  let written := proof.replace fun e =>
+    if isTacticProof e && (methodOfProof? env e).isNone then some (mkConst ``True.intro) else none
+  let (_, named) ← analyzeProofTerm declName (← getLCtx) claim written
+  return reason.theorems.size > named.theorems.size + 3
+
 /-- Whether a proof needs no step of its own: a fact, or a theorem that is used without any. Neither
 does a comparison of numbers, such as `0 < 1`, that a tactic checked. -/
 def isTrivialProofArg (e : Expr) : MetaM Bool := do

@@ -105,3 +105,29 @@ explain (one_way) in
 theorem eventually_equal {f g h : ℕ → ℝ} (hf : f =ᶠ[atTop] g) (hg : g = h) : f =ᶠ[atTop] h :=
   calc f =ᶠ[atTop] g := by filter_upwards [hf] with n hn using hn
     _ = h := hg
+
+-- One case is settled in the term, and the other one is left.
+/-- info: distill theorem one case left
+  Let α be a linearly ordered set.
+  Let a, b, and c be elements of α.
+  Suppose that if min a b = a then a ≤ c.
+  Suppose that b ≤ c.
+  Then min a b ≤ c.
+proof
+  We have that min a b = a or min a b = b by min_choice.
+  We show that if min a b = b then min a b ≤ c.
+    Suppose that min a b = b.
+    We show that min a b ≤ c.
+      Because min a b = b, we have that min a b ≤ b.
+      Since b ≤ c and min a b ≤ b, min a b ≤ c.
+  Since min a b = a or min a b = b, it suffices to show that if min a b = a then min a b ≤ c.
+  Suppose that min a b = a.
+  Since min a b = a, it suffices to show that a ≤ c.
+  Since min a b = a, and if min a b = a then a ≤ c, a ≤ c. -/
+#guard_msgs (info, drop warning) in
+explain (one_way) in
+theorem one_case_left {α : Type*} [LinearOrder α] (a b c : α) (h : a ⊓ b = a → a ≤ c) (k : b ≤ c) :
+    a ⊓ b ≤ c := by
+  refine (min_choice a b).elim (fun e => ?_) (fun e => e.le.trans k)
+  rw [e]
+  exact h e

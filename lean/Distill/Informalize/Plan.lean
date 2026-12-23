@@ -598,14 +598,15 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
     if splits then
       let isIff := step.assignedExpr?.any (·.consumeMData.isAppOf ``Iff.intro)
       return #[mkStep (.move (.split parts (if isIff then .directions else .parts) {}))]
-    let reason ←
+    let (reason, isTooLong) ←
       match step.assignedExpr?, goalBefore? with
       | some val, some md =>
         try ciAfter.runMetaM lctxBefore do
-          return { theorems := (← analyzeProofTerm declName lctxBefore md.type val).2.theorems }
-        catch _ => pure {}
-      | _, _ => pure {}
-    if step.hasNestedTactic && reason.theorems.size > 3 then return ← mkOpaque
+          let (_, reason) ← analyzeProofTerm declName lctxBefore md.type val
+          return ({ theorems := reason.theorems }, ← hidesTheorems declName md.type val reason)
+        catch _ => pure ({}, false)
+      | _, _ => pure ({}, false)
+    if isTooLong then return ← mkOpaque
     return #[mkStep (.move (.split parts .parts reason))]
   -- Single-goal transition (`intro` / `have` / `apply`)
   let introduced := newlyIntroducedDeclsPlan lctxBefore lctxAfter
@@ -717,16 +718,16 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
     return ← mkOpaque
   let some goalAfter := step.goalsAfter.head?.bind (goalFormula? step.mctxAfter)
     | return ← mkOpaque
-  let (facts, reason) ←
+  let (facts, reason, isTooLong) ←
     match goalBefore? with
     | some md =>
       try ciAfter.runMetaM lctxBefore do
         let (facts, reason) ← analyzeProofTerm declName lctxBefore md.type val
-        return (← (facts.filter (· != goalAfter.expr)).mapM (Formula.of ·), reason)
-      catch _ => pure (#[], {})
-    | none => pure (#[], {})
-  -- A proof by tactics inside can use more theorems than a reader can follow.
-  if step.hasNestedTactic && reason.theorems.size > 3 then return ← mkOpaque
+        return (← (facts.filter (· != goalAfter.expr)).mapM (Formula.of ·), reason,
+          ← hidesTheorems declName md.type val reason)
+      catch _ => pure (#[], {}, false)
+    | none => pure (#[], {}, false)
+  if isTooLong then return ← mkOpaque
   return #[mkStep (.move (.reduce goalAfter reason facts))]
 
 end
