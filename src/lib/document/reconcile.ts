@@ -32,12 +32,12 @@ const flattenTextParts = (parts: TextPart[]): string =>
 		)
 		.join('');
 
+/** The words that Document view shows for a step. */
+const textOf = (step: InteractiveStep): TextPart[] => step.sourceText ?? step.text ?? [];
+
 /** What Lean says in several steps, one below the other. */
 const joinTexts = (steps: InteractiveStep[]): TextPart[] =>
-	steps.flatMap((s, i) => [
-		...(i ? [{ kind: 'text' as const, text: '\n' }] : []),
-		...(s.text ?? [])
-	]);
+	steps.flatMap((s, i) => [...(i ? [{ kind: 'text' as const, text: '\n' }] : []), ...textOf(s)]);
 
 const hasAdmittedStep = (step: InteractiveStep): boolean =>
 	Boolean(step.admitted || step.kind === 'gap' || step.children?.some(hasAdmittedStep));
@@ -105,7 +105,7 @@ function buildGeneratedChildren(steps: InteractiveStep[], parentId: string): Ste
 	const out: StepNode[] = [];
 	const seen = new Set<string>();
 	const toNode = (c: InteractiveStep, fid: string): StepNode | null => {
-		const eng = (c.englishSource ?? '').trim() || flattenTextParts(c.text ?? []).trim();
+		const eng = (c.englishSource ?? '').trim() || flattenTextParts(textOf(c)).trim();
 		const lean = (c.leanSource ?? '').trim();
 		if (!eng && !lean) return null;
 		const kids = (c.children ?? [])
@@ -118,7 +118,7 @@ function buildGeneratedChildren(steps: InteractiveStep[], parentId: string): Ste
 			lean,
 			kids,
 			Boolean(c.hasExpansion || kids.length > 0),
-			c.text
+			textOf(c)
 		);
 	};
 	for (const st of steps) {

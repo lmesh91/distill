@@ -82,6 +82,8 @@ export type InteractiveStep = {
 	tactic?: string | null;
 	sourceMode?: StepSourceMode;
 	englishSource?: string | null;
+	/** The words of `englishSource`, if `text` says it in another way. */
+	sourceText?: TextPart[] | null;
 	leanSource?: string | null;
 	/** The Lean around the steps of an indented English section. */
 	leanFrame?: { opener: string[]; bullet: boolean; closer: string[] };

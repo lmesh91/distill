@@ -144,6 +144,8 @@ structure Phrase where
   text : RichText := #[]
   /-- The same as Distill source. -/
   source : String := ""
+  /-- The words of `source`, if the reader sees something shorter in `text`. -/
+  sourceText? : Option RichText := none
   deriving Inhabited
 
 /-- Words that mean nothing by themselves. -/
@@ -188,15 +190,20 @@ def listPhrases (ps : List Phrase) : Phrase :=
       more.getLast!
 
 /-- One sentence after another. -/
-def joinSentences : List Phrase → Phrase
+def joinSentences (ps : List Phrase) (between : String := " ") : Phrase :=
+  match ps with
   | [] => {}
-  | first :: more => more.foldl (init := first) fun (out p : Phrase) => out ++ " " ++ p
+  | first :: more => more.foldl (init := first) fun (out p : Phrase) => out ++ between ++ p
 
 /-- The phrase as the start of a sentence. -/
 def Phrase.capitalize (p : Phrase) : Phrase :=
   match p.text[0]? with
-  | some (TextPart.text s) => { text := p.text.set! 0 (.text s.capitalize), source := p.source.capitalize }
+  | some (TextPart.text s) => { p with text := p.text.set! 0 (.text s.capitalize), source := p.source.capitalize }
   | _ => p
+
+/-- `text` for the reader, and `source` for what is written. -/
+def Phrase.writtenAs (text source : Phrase) : Phrase :=
+  { text := text.text, source := source.source, sourceText? := some source.text }
 
 /-- The phrase on one line, for formulas that Lean prints on several. -/
 def Phrase.oneLine (p : Phrase) : Phrase :=

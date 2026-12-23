@@ -125,7 +125,7 @@
 		const currentIndent = text.match(/^(\s*)/)?.[1] ?? '';
 		let nextIndent = currentIndent;
 		const beforeCursor = text.slice(0, sel.from - line.from).trimEnd();
-		if (NESTED_OPEN_RE.test(text) || (beforeCursor.trim() && beforeCursor.endsWith(':'))) {
+		if (NESTED_OPEN_RE.test(beforeCursor) || (beforeCursor.trim() && beforeCursor.endsWith(':'))) {
 			nextIndent = currentIndent + '  ';
 		} else if (text.trim() === '' && currentIndent.length >= 2) {
 			nextIndent = currentIndent.slice(0, -2);

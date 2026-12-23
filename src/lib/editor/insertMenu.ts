@@ -158,7 +158,6 @@ function menuTooltip(state: EditorState): Tooltip | null {
 	if (!place) return null;
 	return {
 		pos: place.from,
-		above: !open,
 		create(view) {
 			const dom = document.createElement('div');
 			dom.className = 'cm-distill-template-tip';
@@ -169,7 +168,13 @@ function menuTooltip(state: EditorState): Tooltip | null {
 						? button(`Insert ${only.word} template (Tab / Enter)`, () => insert(view, only))
 						: button('Insert… (Tab)', () => openMenu(view))
 				);
-				return { dom };
+				// On the line itself, so that it covers no text.
+				const getCoords = () => {
+					const cursor = view.coordsAtPos(place.to) ?? view.contentDOM.getBoundingClientRect();
+					const left = cursor.left + 10;
+					return { left, right: left, top: cursor.top - 3, bottom: cursor.top - 3 };
+				};
+				return { dom, getCoords };
 			}
 			dom.setAttribute('role', 'listbox');
 			dom.setAttribute('aria-label', 'Insert');

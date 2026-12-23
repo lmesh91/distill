@@ -25,7 +25,9 @@ distill theorem words
   Then n is even.
 proof
   We have that n is even.
-theorem from_lean (A : Set α) (n : Int) (h : Even n) (hA : ∃ x, x ∈ A) (hn : 2 ∣ n) : Even n := h"
+theorem from_lean : ∀ m n : Int, Even n → Even n := by
+  intro m n
+  exact fun h => h"
 
 private def expectEqual [BEq α] [ToString α] (what : String) (found expected : α) : CommandElabM Unit :=
   unless found == expected do throwError "{what}:\n{found}\ninstead of\n{expected}"
@@ -46,6 +48,12 @@ run_cmd do
   for w in inspection.wordSpans do
     let there := ((lines[w.line]!.drop w.startCol).take (w.endCol - w.startCol)).toString
     expectEqual "the words at a span" there w.raw
+  -- In English that Lean wrote. A step has the words of each line that the editor shows.
+  let some intro := inspection.declarations.back?.bind (·.steps[0]?) | throwError "no steps"
+  let shown := intro.sourceText?.getD intro.text
+  expectEqual "the lines of a step" (some (String.join (shown.toList.map TextPart.plain))) intro.englishSource?
+  let linked := shown.filterMap fun | .atom info _ => some info.title | _ => none
+  expectEqual "the words of a step" linked #["integer", "integer"]
   -- What the words mean, on request.
   let explained (raw : String) : CommandElabM (String × Option String) := do
     let some w := inspection.wordSpans.find? (·.raw == raw) | throwError "no '{raw}'"

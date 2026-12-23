@@ -288,7 +288,7 @@ private def sayMeaning (new body : Expr) (said? : Option SaidConcept) : MetaM Ph
   | some said =>
     let slots := [("name", said.one), ("body", ← formulaPhrase body)]
     return if said.concept.wordClass == .operation then say "The {name} is {body}." slots
-      else say "This is an object of type {body}." slots
+      else say "A {name} is an element of {body}." slots
 
 /-- What `name` means: a definition, or a concept that a library gives words and a meaning. -/
 private def meaningOf? (name : Name) : MetaM (Option Phrase) := do

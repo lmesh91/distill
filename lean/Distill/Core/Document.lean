@@ -499,6 +499,8 @@ structure InteractiveStep where
   origin : StepOrigin := .authored
   folded : Bool := false
   englishSource? : Option String := none
+  /-- The words of `englishSource?`, if `text` says it in another way. -/
+  sourceText? : Option RichText := none
   leanSource? : Option String := none
   leanFrame? : Option SectionFrame := none
   children : Array InteractiveStep := #[]
