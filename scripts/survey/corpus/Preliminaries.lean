@@ -69,8 +69,13 @@ distill noun Even "even number"
 distill noun Odd "odd number"
 distill adjective Prime "prime"
 distill noun Prime "prime[ number]"
+distill noun "largest integer" (m : Int) := ∀ k : Int, k ≤ m
+distill noun "smallest integer" (m : Int) := ∀ k : Int, m ≤ k
 distill adjective "congruent to {b} modulo {n}" (n a b : Int) := Congruent n a b
 distill phrase "{a} and {b} are congruent modulo {n}" (n a b : Int) := Congruent n a b
+distill operation PowerSet "power set of {A}"
+distill operation "image of {A}[ under {f}]" (f : α → β) (A : Set α) := Image f A
+distill operation "preimage of {B}[ under {f}]" (f : α → β) (B : Set β) := Preimage f B
 distill phrase "{A} and {B} are disjoint" (A B : Set α) := Disjoint A B
 distill adjective "disjoint from {B}" (A B : Set α) := Disjoint A B
 distill adjective "empty" (A : Set α) := A = ∅
