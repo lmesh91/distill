@@ -19,7 +19,7 @@
 }
 
 /* The card draws its own surface, so CodeMirror's container stays invisible around it. */
-.cm-tooltip.cm-tooltip:has(.cm-distill-hover-card) {
+.cm-tooltip.cm-tooltip-hover:has(.cm-distill-hover-card) {
 	z-index: 120;
 	border: none;
 	background: transparent;
@@ -40,6 +40,13 @@
 	font-family: var(--font-reading);
 	font-size: 0.88rem;
 	line-height: 1.45;
+}
+
+/* A card that the keyboard opened is CodeMirror's container itself. */
+.cm-tooltip.cm-distill-hover-card.cm-distill-hover-card {
+	z-index: 120;
+	border: 1px solid var(--color-border);
+	background-color: var(--color-surface);
 }
 
 .cm-distill-hover-section + .cm-distill-hover-section {

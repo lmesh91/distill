@@ -438,6 +438,15 @@ def check_outline(page, lines: list[dict], from_lean: set[str]) -> list[str]:
     return problems
 
 
+# How well the message of an error can be read, and whether its card is in the window.
+READ_ERROR = "() => {" + READ_PIECES + r"""
+  const box = document.querySelector('.cm-distill-hover-card').getBoundingClientRect();
+  return {
+    contrast: Math.min(...[...document.querySelectorAll('.cm-lean-diag-msg, .cm-lean-fix')].map(contrastOf)),
+    isInside: box.left >= 0 && box.right <= innerWidth + 1 && box.bottom <= innerHeight + 1,
+  };
+}"""
+
 MISSPELLED = suite.HEAD + """distill theorem subsets are transitive
   Let A, B, and C be sets.
   Suppose that A ⊆ B and B ⊆ C.
@@ -472,11 +481,17 @@ def check_suggestions(page) -> list[str]:
         buttons.first.wait_for(timeout=5000)
 
     problems = []
-    for name, open_card, press in [
-        ("mouse", by_mouse, lambda: buttons.first.click()),
-        ("keyboard", by_keyboard, lambda: page.keyboard.press("Enter")),
+    for theme, width, name, open_card, press in [
+        ("light", 1100, "mouse", by_mouse, lambda: buttons.first.click()),
+        ("dark", 420, "keyboard", by_keyboard, lambda: page.keyboard.press("Enter")),
     ]:
+        page.set_viewport_size({"width": width, "height": 800})
+        page.evaluate("(theme) => document.documentElement.setAttribute('data-theme', theme)", theme)
+        time.sleep(0.4)
         open_card()
+        card = page.evaluate(READ_ERROR)
+        if card["contrast"] < 3 or not card["isInside"]:
+            problems.append(f"{name}: the card is hard to read or cut off: {card}")
         if buttons.first.get_attribute("aria-label") != f"Write: {want}" or not buttons.first.locator(".katex").count():
             problems.append(f"{name}: the button does not show {want!r} like the document")
         if want in page.locator(".cm-lean-diag-msg").first.inner_text():
