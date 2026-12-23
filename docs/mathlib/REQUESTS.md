@@ -4,10 +4,6 @@ The Mathlib side now also owns Lean → English (`lean/Distill/Informalize/`, th
 
 To try an example, put `import DistillMathlib` and `open Distill.English DistillMathlib` above it and run `lake env lean file.lean` in `lean/mathlib/`. `explain in` prints the English of a declaration, and checks that Distill reads it back as the same statement with a complete proof. `explain (partial) in` allows steps in Lean, and `explain (one_way) in` allows English that is not read back.
 
-## For the owner of the repository
-
-The access token on this machine may not change workflows, so CI does not have the checks for Mathlib yet. [ci.patch](ci.patch) adds a job that builds `lean/mathlib` with Mathlib's cache, runs its tests and proofreads its gallery: `git apply docs/mathlib/ci.patch`, then delete the file. `lake exe survey --check`, which CI runs already, now also fails if the core gallery has a mistake.
-
 ## Wrong or misleading
 
 These say something untrue, so they matter more than coverage.

@@ -3,7 +3,7 @@
 Branch `lmesh/scaling-mathlib`, 2026-12-23. Owns `lean/Distill/Informalize/`, the methods and `lean/mathlib/`. `lmesh/scaling` is merged up to a412cd9.
 
 **Works**
-- [gallery.md](gallery.md): 185 ordinary proofs from first courses, in Lean and in English as a reader sees them, all explained. `python3 gallery.py` writes it again. Read it after every change to the wording. The proofreader finds nothing in it. CI will check that when [ci.patch](ci.patch) is applied, which needs a token that may change workflows.
+- [gallery.md](gallery.md): 185 ordinary proofs from first courses, in Lean and in English as a reader sees them, all explained. `python3 gallery.py` writes it again. Read it after every change to the wording. The proofreader finds nothing in it. CI checks that.
 - Theorems are cited as a mathematician would: by name, by what they say (`distill fact`), or not at all (`distill obvious`), see `Core/Citations.lean` and `DistillMathlib/Citations.lean`.
 - LaTeX for any term with a pattern: `distill latex (Real.sqrt x) "\\sqrt{#x}"`, see `DistillMathlib/Latex.lean`.
 - Long facts are said once, then "by the choice of N₁" or "by assumption" (`Informalize/Origins.lean`).
