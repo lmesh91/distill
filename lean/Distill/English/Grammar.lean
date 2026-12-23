@@ -148,6 +148,8 @@ def theFirst : Name := `Distill.theFirst
 def theSecond : Name := `Distill.theSecond
 /-- What is to be shown: "the statement is true". -/
 def theGoal : Name := `Distill.theGoal
+/-- "it" in "since n is not even, it is odd": what the sentence was about before. -/
+def theIt : Name := `Distill.it
 /-- `["satisfies", P]`, which says `P` and mentions the subject by its name -/
 def dvSatisfies : SyntaxNodeKind := `Distill.English.dvSatisfies
 /-- `["the", noun, name]`, as the subject of a sentence -/
@@ -895,6 +897,11 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
       if ["every", "all", "each"].contains (← wordAt not_.stop) then
         for r in ← simple not_.stop do
           if r.stx.isOfKind dpSaysOf then found := found.push { r with stx := mkNode dpNot #[not_.stx, r.stx] }
+  | "it" =>
+    if let some it ← words? p ["it"] then
+      for v in ← predicate it.stop (isPlural := false) do
+        if v.cost < unknownCost then
+          found := found.push { v with stx := mkNode dpSays #[mkNullNode #[mkIdentFrom it.stx[0] theIt], v.stx] }
   | "any" => problem p "'any' can mean 'every' or 'some'. Say which one"
   | "every" | "each" | "no" | "some" | "all" =>
     if let some quantifier ← oneOf? p [["every"], ["each"], ["no"], ["some"], ["all"]] then
@@ -970,7 +977,8 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
         let failing : Array Syntax := fs.stx.getArgs.mapIdx fun i s =>
           if i % 2 == 0 then (mkNode dpNot #[noWords, mkNode dpTerm #[s, noWords]]).raw else s
         found := found.push { fail with stx := mkNode dpSame #[noWords, mkNode dpAnd failing, fail.stx], cost := fs.cost }
-      if let some hold ← oneOf? fs.stop [["both", "hold"], ["both", "are", "true"], ["are", "both", "true"], ["hold"], ["are", "true"]] then
+      if let some hold ← oneOf? fs.stop [["both", "hold"], ["both", "are", "true"], ["are", "both", "true"], ["hold"], ["are", "true"],
+          ["were", "both", "true"], ["were", "true"], ["both", "held"]] then
         found := found.push { hold with
           stx := mkNode dpSame #[noWords, asProps dpAnd, hold.stx], cost := fs.cost }
       for v in ← predicate fs.stop (isPlural := true) do
@@ -1165,6 +1173,10 @@ private partial def prefixed (p : String.Pos.Raw) : ReadM (Array Reading) := do
       let have? ← oneOf? (then?.elim start (·.stop))
         [["we", "have", "that"], ["we", "have"], ["we", "get", "that"], ["we", "get"], ["it", "follows", "that"]]
       let separator := joined (comma?.toArray.map (·.stx) ++ then?.toArray.map (·.stx) ++ have?.toArray.map (·.stx))
+      -- "If P were true, we would have a contradiction" says that `P` is false.
+      if let some absurd ← oneOf? (then?.elim start (·.stop)) (["have", "get"].flatMap fun verb =>
+          [["we", "would", verb, "a", "contradiction"], ["we", verb, "a", "contradiction"]]) then
+        return #[{ absurd with stx := mkNode dpNot #[joined #[if_.stx, absurd.stx], a.stx], cost := a.cost }]
       return (← proposition ((have? <|> then?).elim start (·.stop))).map fun b => { b with
         stx := withScope #[] [dpIf] b.stx fun b => mkNode dpIf #[if_.stx[0], a.stx, separator, b]
         cost := a.cost + b.cost }
@@ -1192,6 +1204,19 @@ private partial def prefixed (p : String.Pos.Raw) : ReadM (Array Reading) := do
           [dpIf, dpForEvery, dpExists] b.stx (comma := true) fun b =>
             mkNode dpForEvery #[start.stx, joined (#[ds.stx] ++ words), b]
         cost := ds.cost + b.cost }
+  | "a" | "an" => do
+    -- "An integer n is even if and only if n + 2 is even" is about every integer.
+    let some article ← oneOf? p [["a"], ["an"]] | return #[]
+    flat <$> (← described article.stop (named := false)).mapM fun d => do
+      let #[x] := listItems d.stx[2] | return #[]
+      if d.cost ≥ unknownCost || d.stx[1].getNumArgs == 0 || d.stx[5].getNumArgs > 0 then return #[]
+      flat <$> (← predicate d.stop (isPlural := false)).mapM fun v => do
+        let first := mkNode dpSays #[mkNullNode #[x], v.stx]
+        let make (body : Syntax) := mkNode dpForEvery #[article.stx, mkNullNode #[d.stx], body]
+        let some word ← oneOf? v.stop (relations.map (·.1)) | return #[{ v with stx := make first, cost := d.cost + v.cost }]
+        let kind := (relations.lookup (word.stx.getArgs.toList.map (·.getAtomVal))).getD dpImplies
+        return ((← prefixed word.stop) ++ (← list word.stop)).map fun b => { b with
+          stx := make (mkNode kind #[first, word.stx, b.stx]), cost := d.cost + v.cost + b.cost }
   | "there" => do
     if let some start ← oneOf? p [["there", "does", "not", "exist"], ["there", "do", "not", "exist"],
         ["there", "is", "not"]] then

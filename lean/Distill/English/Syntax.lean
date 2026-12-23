@@ -33,7 +33,7 @@ declare_syntax_cat distill_fact_list (behavior := both)
 declare_syntax_cat distill_assumptions (behavior := both)
 declare_syntax_cat distill_prop (behavior := both)
 declare_syntax_cat distill_reason
-declare_syntax_cat distill_stmt_line
+declare_syntax_cat distill_stmt_line (behavior := both)
 declare_syntax_cat distill_claim_line
 declare_syntax_cat distill_notation_clause (behavior := both)
 declare_syntax_cat distill_def_body (behavior := both)
@@ -939,7 +939,7 @@ scoped syntax (name := dsLetBe)
 /-- "Let f : ℤ → ℤ be the function given by f(n) = 2 * n + 1." -/
 scoped syntax (name := dsFunction)
   atomic(("Let " <|> &"Define " <|> (&"Consider " (&"the " &"function ")?)) ident " : " formulaParser
-    ((&"be " (&"the " <|> &"a ")? (&"function " (&"with " <|> ((&"given " <|> &"defined ") &"by ")) <|> (&"given " <|> &"defined ") &"by "))
+    ((&"be " (&"the " <|> &"a ")? ((&"function " (&"with " <|> ((&"given " <|> &"defined ") &"by "))) <|> ((&"given " <|> &"defined ") &"by ")))
       <|> ((&"given " <|> &"defined ") &"by ") <|> "by "))
   formulaParser (&"for " (&"all " <|> &"every " <|> &"each ") ident)? distillPeriod : distill_stmt_line
 /-- "Let x ∈ A." -/

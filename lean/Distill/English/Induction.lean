@@ -96,7 +96,7 @@ def elabInductionCaseWithSteps := inductionCase.section
 
 /-- "By induction, the result holds for all n." comes after both parts are shown. -/
 scoped syntax (name := dcByInduction)
-  (&"By " <|> &"by ") (&"the " &"principle " &"of ")? (&"mathematical ")? &"induction" (", ")?
+  (&"By " <|> &"by ") (&"the " &"principle " &"of ")? (&"mathematical ")? &"induction" notFollowedBy(&"on ") (", ")?
   ((&"the " (&"result" <|> &"claim" <|> &"statement" <|> &"theorem" <|> &"formula" <|> &"proposition")
       (&"holds" <|> (&"is " &"true") <|> &"follows")
       (&"for " (&"all " <|> &"every ") ((&"natural " (&"numbers " <|> &"number ")) <|> &"integers " <|> &"integer ")? formulaParser)?)

@@ -223,7 +223,15 @@ private def closers (goal : Expr) : MetaM (List String) := do
   let equations ← rewritings goal
   let isOrder := [``LE.le, ``LT.lt, ``GE.ge, ``GT.gt].any goal.isAppOf
   if goal.isConstOf ``True then return ["trivial"]
-  return ["assumption", "rfl", "omega", "contradiction"] ++ (if isEquation then ["grobner"] else []) ++ general ++
+  -- `¬ P a`, and "for every x, P x"
+  let mut refuting := []
+  if goal.isConstOf ``False then
+    for d in ← getLCtx do
+      if d.isImplementationDetail || !(← isProp d.type) then continue
+      let some P ← negated? (← instantiateMVars d.type) | continue
+      if (← instantiateMVars d.type).isForall then continue
+      for lean in ← generalFacts P do refuting := s!"(refine {d.userName} ?_; {lean})" :: refuting
+  return ["assumption", "rfl", "omega", "contradiction"] ++ refuting ++ (if isEquation then ["grobner"] else []) ++ general ++
     (if isOrder then ["grind"] else []) ++ equations
 where
   /-- Putting equal things in place of each other: from `A ∩ B = A` and `x ∈ A` to `x ∈ A ∩ B`, or from
@@ -333,7 +341,17 @@ private partial def close? (g : MVarId) (fuel : Nat) : TacticM (Option String) :
     let pred := goal.appArg!
     for w in (← candidates type fun x => return (mkApp pred x).headBeta).toList.take 24 do
       let saved ← saveState
-      let rest ← mkFreshExprSyntheticOpaqueMVar (mkApp pred w).headBeta
+      -- Of "there are x, y and z", a part that is only about `x` shows whether this `x` is right.
+      let body := (mkApp pred w).headBeta
+      if body.isAppOf ``Exists then
+        let isWrong ← (← partsOf body).anyM fun part => do
+          if part.hasExprMVar || part.isAppOf ``Exists then return false
+          let known ← mkFreshExprSyntheticOpaqueMVar part
+          for lean in ← closers part do if ← closes known.mvarId! lean then return false
+          return true
+        restoreState saved
+        if isWrong then continue
+      let rest ← mkFreshExprSyntheticOpaqueMVar body
       g.assign (mkApp4 (mkConst ``Exists.intro goal.getAppFn.constLevels!) type pred w rest)
       if let some more ← close? rest.mvarId! (fuel - 1) then
         return some s!"refine ⟨{← ppExprClean w}, ?_⟩; {more}"
@@ -419,6 +437,14 @@ private partial def closeInCases? (g : MVarId) (fuel : Nat) : TacticM (Option St
 /-- Close `g` by a routine step, and return the Lean for it. Definitions are unfolded only if it cannot
 be done without. -/
 partial def routine? (g : MVarId) : TacticM (Option String) := do
+  let start ← saveState
+  -- A search that takes long has failed. What the sentence does next still has time.
+  let limited := withCurrHeartbeats <|
+    withTheReader Core.Context (fun c => { c with maxHeartbeats := 60000 * 1000 }) (search g)
+  tryCatchRuntimeEx limited fun _ => do
+    restoreState start
+    return none
+where search (g : MVarId) : TacticM (Option String) := do
   let saved ← saveState
   let goals ← getGoals
   let g ← withoutAuxDecls g
@@ -452,9 +478,10 @@ partial def routine? (g : MVarId) : TacticM (Option String) := do
   let close (g : MVarId) (script : Array String) : TacticM (Option String) := do
     let mut (g, script) := (g, script)
     -- "If P, then Q" and "every x ∈ A is in B" are shown for the objects and facts that they start with.
-    while (← g.getType).consumeMData.isForall do
+    let opens (e : Expr) := e.consumeMData.isForall || e.consumeMData.isAppOf ``Not
+    while opens (← instantiateMVars (← g.getType)) do
       let name ← g.withContext do
-        let .forallE x T .. := (← g.getType).consumeMData | return `h
+        let .forallE x T .. := (← instantiateMVars (← g.getType)).consumeMData | return (← getLCtx).getUnusedName `h
         let base := if ← isProp T then `h else x.eraseMacroScopes
         return (← getLCtx).getUnusedName base
       let some [g'] ← run? g s!"intro {name}" | break
@@ -466,6 +493,20 @@ partial def routine? (g : MVarId) : TacticM (Option String) := do
     -- A computation with numbers can end here.
     | some [] => return some ("; ".intercalate (script.push negations).toList)
     | _ => pure ()
+    -- "f(x) = 2 * x + 5 for every x" says what `f` is.
+    let definitions ← g.withContext do
+      return (← (← getLCtx).decls.toArray.filterMap id |>.filterM fun d => do
+        if d.isImplementationDetail || !(← isProp d.type) then return false
+        let type := (← instantiateMVars d.type).consumeMData
+        let some (_, value, other) := type.getForallBody.eq? | return false
+        let .fvar f := value.getAppFn | return false
+        return type.isForall && value.isApp && !other.containsFVar f).map (·.userName)
+    unless definitions.isEmpty do
+      let lean := s!"simp only [{", ".intercalate (definitions.toList.map toString)}] at *"
+      match ← run? g lean with
+      | some [g'] => (g, script) := (g', script.push s!"(try {lean})")
+      | some [] => return some ("; ".intercalate (script.push lean).toList)
+      | _ => pure ()
     let (g₀, meanings) ← throughMeanings g
     script := script ++ meanings
     let (g₁, parts) ← takeApart g₀

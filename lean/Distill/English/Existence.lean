@@ -155,6 +155,12 @@ private def obtain : AskingElab := fun ref move prefixReason steps => do
   let .obtain objects facts sources said := move | throwUnsupportedSyntax
   let e ← Existence.of objects facts
   let (sources, reason, followUps) ← readReason sources said prefixReason
+  if let (true, #[], #[claim]) := (← withMainContext do return (← whnf (← getMainTarget)).isForall, objects, facts) then
+    -- "Suppose P, and let a ∈ A"
+    if !isDescription claim && sources.isEmpty && steps.isEmpty then
+      if let `($x:ident ∈ $_) := (mainReading claim)[0] then
+        if !(← withMainContext getLCtx).usesUserName x.getId then
+          return ← introduce #[.member (mainReading claim)[0]]
   -- "Choose an element x of A" also begins a proof about every element of `A`.
   let isUniversal ← withMainContext do return (← whnf (← getMainTarget)).isForall
   if isUniversal && facts.size == 1 && (!objects.isEmpty || isDescription facts[0]!) && sources.isEmpty && steps.isEmpty then
@@ -306,7 +312,18 @@ private def eachPartHolds : TacticM (String × Phrase) := do
 /-- "The same argument works if P": in the goal that has `P`, everything else is as before. -/
 private def sameCase : AskingElab := fun ref move _ steps => do
   let .sameCase fact := move | throwUnsupportedSyntax
-  if (← getGoals).isEmpty then throwErrorAt ref "there is no case left to show"
+  if (← getGoals).isEmpty then
+    -- What came before can have shown this case as well. It still has to be one.
+    let some closed := (← getGoalTracking).lastClosedGoal? | throwErrorAt ref "there is no case left to show"
+    let isCase ← closed.withContext do
+      let P ← instantiateMVars (← Term.withoutErrToSorry <| Tactic.elabTermEnsuringType (← distillPropToTerm fact) (mkSort .zero))
+      return (← (← getLCtx).findDeclRevM? fun d => do
+        if d.isImplementationDetail then return none
+        let tree := ConnTree.ofVisible ``Or (← instantiateMVars d.type)
+        if tree matches .leaf _ then return none
+        return if ← tree.leaves.anyM fun leaf => withReducible (isDefEq leaf P) then some d else none).isSome
+    if isCase then return
+    throwErrorAt ref "there is no case left to show"
   let P ← withMainContext (elabDistillProp fact)
   let hasFact (g : MVarId) : TacticM Bool := g.withContext do
     return (← (← getLCtx).findDeclRevM? fun d => do
@@ -328,6 +345,23 @@ private def witness : AskingElab := fun ref move _ steps => do
       let claim ← getMainTarget
       { claim : Obligation }.closeGoal ref steps
     return
+  -- "n = 5 works", when `n` has to be the only one, only says that it is one.
+  if works && steps.isEmpty then
+    let g ← getMainGoal
+    let isUnique ← g.withContext do
+      let some (p, q) := (← instantiateMVars (← g.getType)).and? | return none
+      return if q.isForall then some (p, q) else none
+    if let some (p, q) := isUnique then
+      let needed : Obligation := { claim := p, solver? := some eachPartHolds }
+      let (pf, evidence) ← needed.prove ref steps
+      let h ← g.withContext (mkFreshHypName)
+      needed.record s!"have {h} : {← g.withContext (ppExprOneLine p)}" evidence
+      let rest ← g.withContext (mkFreshExprSyntheticOpaqueMVar q)
+      g.assign (← g.withContext (mkAppM ``And.intro #[pf, rest]))
+      replaceMainGoal [rest.mvarId!]
+      modifyGoalTracking fun gt => { gt with owed := gt.owed.push q }
+      recordLeanTactic s!"refine ⟨{h}, ?_⟩"
+      return
   if !works && steps.isEmpty then dropKnownParts
   if works || !steps.isEmpty then
     let claim ← (← getMainGoal).getType

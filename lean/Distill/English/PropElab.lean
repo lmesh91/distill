@@ -419,12 +419,29 @@ private partial def untypedObject? (e : Expr) : Option Name :=
     unless first?.any isRequest do throwErrorAt p[0] p[0][0].getAtomVal
   throw (first?.getD (.error stx "This sentence has no meaning in Lean"))
 
+/-- Put a variable for each type in `e` that nothing says. The names in `e` are still free. -/
+private def forAnyType (e : Expr) : TermElabM Expr := do
+  let xs := ((← read).autoBoundImplicitContext.map (·.boundVariables.toArray)).getD #[]
+  let mut unknown ← getMVars e
+  for x in xs do unknown := unknown ++ (← getMVars (← inferType x))
+  for m in unknown do
+    if ← m.isAssigned then continue
+    let type ← whnf (← instantiateMVars (← m.getType))
+    unless type.isSort do continue
+    match ← ambientType? type with
+    | some α => m.assign α
+    -- Lean starts again with a type of this name.
+    | none => throwAutoBoundImplicitLocal `α
+  instantiateMVars e
+
 /-- Elaborate `P`, and bind the names in it that are not known. Only what looks like a variable is one:
 a longer word is a mistake, and Lean says so. -/
 private partial def elabGeneral (body : Syntax) : TermElabM Expr := do
   withOptions (fun o => relaxedAutoImplicit.set (autoImplicit.set o true) false) <|
     Term.withoutErrToSorry <| Term.withAutoBoundImplicit do
-      let e ← Term.withSynthesize (Term.elabType body)
+      let e ← instantiateMVars (← Term.withSynthesize (Term.elabType body))
+      -- "If A ⊆ C, then A ∪ B ⊆ C" does not say what these are sets of, so it is about sets of anything.
+      let e ← forAnyType e
       let xs := ((← read).autoBoundImplicitContext.map (·.boundVariables.toArray)).getD #[]
       let e ← mkForallFVars xs (← instantiateMVars e) (usedOnly := true)
       return e.updateForallBinderInfos (xs.toList.map fun _ => some .default)
@@ -593,7 +610,16 @@ partial def describe (stx : Syntax) (names? : Option (Array Ident) := none) : Te
       else match ← attempt (Term.elabType (mkNode ``conceptType #[noun])) with
         | .ok _ => pure true
         -- A name that nothing introduced can only be a type, which Lean then adds: "element of α".
-        | .error e => pure (isAutoBoundImplicitLocalException? e).isSome
+        | .error e =>
+          -- In "A is a subset of B" both are the same kind of thing, so `B` is a set as well.
+          let ofOneKind ← concepts.anyM fun c => do
+            if c.sense == .type then return false
+            lambdaTelescope c.value fun xs _ => do
+              let types ← xs.filterMapM fun x => do
+                let d ← x.fvarId!.getDecl
+                return if d.binderInfo.isExplicit then some d.type else none
+              return types.size == 2 && types[0]! == types[1]!
+          pure ((isAutoBoundImplicitLocalException? e).isSome && !ofOneKind)
     if isType then
       type? := some (term (mkNode ``conceptType (#[noun] ++ (type?.map (·.raw)).toArray)))
       isOpenType := concepts.any (·.isOpen)

@@ -123,7 +123,7 @@ scoped wording Move.suppose
     |Aiming for a contradiction) [,] (suppose|assume) [that] {claim}"
 scoped wording Move.contradiction
   "((This|Which) is (a contradiction|absurd|impossible|not possible)|Which is (false|not true)|(A contradiction|Contradiction|Contradicting)
-    |We ~ (have|get|obtain) a contradiction|We have (reached|obtained|derived|found) a contradiction)
+    |We ~ [would] ~ (have|get|obtain) a contradiction|We have (reached|obtained|derived|found) a contradiction)
    [[,] (with|to|since|because|as)] [{facts}] [{reason}] {notes}"
 scoped wording Move.contradiction "(This|Which) ~ (proves|shows|establishes) the contrapositive"
 scoped wording Move.contradiction
@@ -167,7 +167,7 @@ scoped wording (priority := high) Move.case "Case {facts} [hold] for some {objec
 scoped wording Move.wlog
   "(Without loss of generality|WLOG) [,] [we (may|can)] (suppose|assume) [that] {claim}"
 scoped wording Move.wlog
-  "We (may|can) (suppose|assume) [,] without loss of generality [,] that {claim}"
+  "[We (may|can)] (Suppose|Assume) [,] without loss of generality [,] that {claim}"
 
 /-! ## Induction -/
 
