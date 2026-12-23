@@ -64,6 +64,7 @@ structure ExtractedDecl where
   span : RpcSpan
   headerSpan? : Option RpcSpan := none
   bodySpan? : Option RpcSpan := none
+  stepStarts : Array SourcePlace := #[]
   headerOrigin : StepSourceMode := .lean
   isTermProof : Bool := false
   endsUnfinished : Bool := false
@@ -899,6 +900,32 @@ where
       return (assign, term)
     stx.getArgs.firstM find
 
+/-- The steps in `span` that can start a line of their own: those of a sequence, and the alternatives of a
+case split. Something after the sequence, such as a closing parenthesis, would be left behind, so then its
+steps are not among them. The first step after a `·` belongs to it. -/
+private partial def stepStarts (tree : InfoTree) (fm : FileMap) (span : RpcSpan) : Array SourcePlace :=
+  let commands := tree.collectNodesBottomUp fun _ info _ acc => match info with
+    | .ofCommandInfo ci => ci.stx :: acc
+    | _ => acc
+  let starts := (commands.toArray.flatMap declarations).flatMap fun stx => walk stx stx.getTailPos?
+  (starts.map fun p => let p := fm.utf8PosToLspPos p; { line := p.line, character := p.character }).foldl
+    (init := #[]) fun out p => if out.contains p then out else out.push p
+where
+  declarations (stx : Syntax) : Array Syntax :=
+    if stx.isOfKind ``Parser.Command.declaration then
+      if (syntaxRpcSpan? fm stx).any (RpcSpan.contains · span) then #[stx] else #[]
+    else stx.getArgs.flatMap declarations
+  walk (stx : Syntax) (ends : Option String.Pos.Raw) (afterBullet := false) : Array String.Pos.Raw :=
+    if stx.isOfKind ``Parser.Tactic.tacticSeq1Indented then
+      if stx.getTailPos? != ends then #[] else
+      stx[0].getSepArgs.zipIdx.flatMap fun (step, i) =>
+        (if afterBullet && i == 0 then #[] else step.getPos?.toArray) ++ walk step step.getTailPos?
+    else if stx.isOfKind ``Parser.Tactic.inductionAlt then
+      stx.getPos?.toArray ++ stx.getArgs.flatMap (walk · stx.getTailPos?)
+    else
+      let afterBullet := afterBullet || stx.isOfKind ``Lean.cdot
+      stx.getArgs.flatMap (walk · ends afterBullet)
+
 /-- Determine header origin, header span, body span, and `isTermProof` flag for a declaration. -/
 private def resolveHeaderLayout (meta? : Option DistillDeclMeta)
     (outerBySpan? termSpans? : Option (RpcSpan × RpcSpan)) (span : RpcSpan)
@@ -1062,6 +1089,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
           span
           headerSpan?
           bodySpan?
+          stepStarts := stepStarts tree fm span
           headerOrigin
           isTermProof
           endsUnfinished := isProofRole && treeEndsUnfinished tree
@@ -1179,6 +1207,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
       span
       headerSpan?
       bodySpan?
+      stepStarts := stepStarts tree fm span
       headerOrigin
       isTermProof
       endsUnfinished := treeEndsUnfinished tree

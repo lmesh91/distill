@@ -240,6 +240,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
       span := d.span
       headerSpan? := d.headerSpan?
       bodySpan? := d.bodySpan?
+      stepStarts := d.stepStarts
       headerOrigin := d.headerOrigin
       isTermProof := d.isTermProof
       endsUnfinished := d.endsUnfinished

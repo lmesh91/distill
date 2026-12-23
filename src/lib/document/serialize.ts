@@ -1,3 +1,4 @@
+import { goesOnFrom, type Joined } from './pieces.ts';
 import {
 	anyAuthoredStep,
 	leadingWhitespace,
@@ -455,9 +456,17 @@ export interface SourceLine {
 	offset: number;
 	/** The document adds this line. No block has it. */
 	isAdded?: boolean;
+	/** It goes on in the line above, if that still ends as it did. */
+	joined?: Joined;
 }
 
 export function linesOfBlock(block: DocBlock): SourceLine[] {
+	const lines = ownLinesOf(block);
+	if (block.joined && lines[0]) lines[0].joined = block.joined;
+	return lines;
+}
+
+function ownLinesOf(block: DocBlock): SourceLine[] {
 	if (block.kind === 'prelude')
 		return block.rawLines.map((text, offset) => ({
 			text,
@@ -477,7 +486,13 @@ export function linesOfBlock(block: DocBlock): SourceLine[] {
 	}));
 	walkAuthoredSteps(block.steps, (step) => {
 		step.rawLines.forEach((text, offset) =>
-			out.push({ text, language: step.language, step, offset })
+			out.push({
+				text,
+				language: step.language,
+				step,
+				offset,
+				...(offset === 0 && step.joined && { joined: step.joined })
+			})
 		);
 	});
 	return out;
@@ -542,10 +557,13 @@ export function sourceLines(doc: BlockDocument): SourceLine[] {
 }
 
 /** Serialize a `BlockDocument` back to canonical Lean/Distill source text without mutating stored steps. */
-export const serializeBlocks = (doc: BlockDocument): string =>
-	sourceLines(doc)
-		.map((l) => l.text)
-		.join('\n');
+export const serializeBlocks = (doc: BlockDocument): string => {
+	let out = '';
+	sourceLines(doc).forEach((l, i, all) => {
+		out += (i === 0 || goesOnFrom(l.joined, all[i - 1].text) ? '' : '\n') + l.text;
+	});
+	return out;
+};
 
 export interface StepLineSpan {
 	start: number;
@@ -562,29 +580,32 @@ export interface BlockLineSpan {
 }
 
 /**
- * Where the lines of the blocks are in the source: the document can add lines above them, such as
- * `open Distill.English`, and Lean counts those too.
+ * The line of the source that a piece is on, by its number among the pieces of the blocks. The document can
+ * add lines above them, such as `open Distill.English`, and Lean counts those too. The number after the last
+ * piece gives the line below it.
  */
-export function placesInSource(doc: BlockDocument): (line: number) => number {
-	const added = sourceLines(doc).flatMap((l, i) => (l.isAdded ? [i] : []));
-	if (added.length === 0) return (line) => line;
-	return (line) => {
-		let place = line;
-		for (const i of added) if (i <= place) place++;
-		return place;
-	};
+export function placesInSource(doc: BlockDocument): (piece: number) => number {
+	const places: number[] = [];
+	let line = -1;
+	sourceLines(doc).forEach((l, i, all) => {
+		if (i === 0 || !goesOnFrom(l.joined, all[i - 1].text)) line++;
+		if (!l.isAdded) places.push(line);
+	});
+	return (piece) => places[piece] ?? line + 1 + (piece - places.length);
 }
 
 /** Compute 0-based `[start, end)` line spans for every block and recursive step in serialized order. */
 export function computeBlockLineSpans(doc: BlockDocument): BlockLineSpan[] {
 	const spans: BlockLineSpan[] = [];
 	const at = placesInSource(doc);
+	/** The line below the pieces `[from, to)`. */
+	const below = (from: number, to: number) => (to > from ? at(to - 1) + 1 : at(from));
 	let cursor = 0;
 	for (const b of doc.blocks) {
 		const start = cursor;
 		if (b.kind !== 'declaration') {
 			cursor += linesOfBlock(b).length;
-			spans.push({ start: at(start), end: at(cursor) });
+			spans.push({ start: at(start), end: below(start, cursor) });
 		} else {
 			const headerStart = cursor;
 			cursor += b.rawHeaderLines.length;
@@ -599,17 +620,17 @@ export function computeBlockLineSpans(doc: BlockDocument): BlockLineSpan[] {
 					walkSpan(st.children);
 					stepSpanById.set(st.id, {
 						start: at(ss),
-						ownEnd: at(ownEnd),
-						end: at(Math.max(ownEnd, cursor))
+						ownEnd: below(ss, ownEnd),
+						end: below(ss, cursor)
 					});
 				}
 			};
 			walkSpan(b.steps);
 			spans.push({
 				start: at(start),
-				end: at(cursor),
+				end: below(start, cursor),
 				headerStart: at(headerStart),
-				headerEnd: at(headerEnd),
+				headerEnd: below(headerStart, headerEnd),
 				stepSpanById
 			});
 		}

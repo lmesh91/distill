@@ -551,6 +551,12 @@ structure MemberLine where
   text : RichText
   deriving Inhabited, Repr, FromJson, ToJson
 
+/-- A place in the source, counted from 0. -/
+structure SourcePlace where
+  line : Nat
+  character : Nat
+  deriving Inhabited, BEq, Repr, FromJson, ToJson
+
 /-- Structured representation of one top-level declaration (`theorem`, `lemma`, `example`, `def`,
 `structure`, `inductive`, `axiom`, `opaque`) returned by `Distill.inspect`. -/
 structure InteractiveDecl where
@@ -563,6 +569,9 @@ structure InteractiveDecl where
   bodySpan? : Option RpcSpan := none
   headerOrigin : StepSourceMode := .lean
   isTermProof : Bool := false
+  /-- Where a step can be parted from what is before it on its line: that can end there, and the step can
+  go on in a line of its own. -/
+  stepStarts : Array SourcePlace := #[]
   statement? : Option RichText := none
   /-- The words of `englishHeader?`, if `statement?` says it in another way. -/
   statementSource? : Option RichText := none
@@ -655,6 +664,7 @@ def InteractiveDecl.shift (by_ : Int) (d : InteractiveDecl) : InteractiveDecl :=
     span := d.span.shift by_
     headerSpan? := d.headerSpan?.map (·.shift by_)
     bodySpan? := d.bodySpan?.map (·.shift by_)
+    stepStarts := d.stepStarts.map fun p => { p with line := ((p.line : Int) + by_).toNat }
     steps := d.steps.map (·.shift by_) }
 
 def CommandTranslation.shift (by_ : Int) (t : CommandTranslation) : CommandTranslation :=

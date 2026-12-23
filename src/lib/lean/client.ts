@@ -159,6 +159,8 @@ export type InteractiveDecl = {
 	headerSpan?: RpcSpan | null;
 	bodySpan?: RpcSpan | null;
 	headerOrigin?: StepSourceMode;
+	/** Where a step can be parted from what is before it on its line. */
+	stepStarts?: { line: number; character: number }[];
 	isTermProof?: boolean;
 	endsUnfinished?: boolean;
 	statement?: TextPart[] | null;
