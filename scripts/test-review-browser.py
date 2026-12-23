@@ -209,6 +209,153 @@ def check_context(page):
     print("[PASS] the proof context belongs to the cursor and the text as they are now")
 
 
+def forget_drafts(page):
+    page.goto(ty.URL.rsplit("/", 1)[0] + "/robots.txt")
+    page.evaluate("() => { localStorage.clear(); sessionStorage.clear(); }")
+    page.goto(ty.URL, wait_until="networkidle")
+    settle(page)
+
+
+def drafts_kept(page) -> list[str]:
+    """The sources of all drafts in this browser."""
+    return page.evaluate(
+        """() => Object.keys(localStorage).filter((k) => k.startsWith('distill:draft:'))
+            .map((k) => JSON.parse(localStorage.getItem(k)).source).sort()"""
+    )
+
+
+def wait_draft(page, words: str, count: int = 1):
+    """Wait until `count` drafts are kept, and one of them has these words."""
+    page.wait_for_function(
+        """([words, count]) => {
+            const kept = Object.keys(localStorage).filter((k) => k.startsWith('distill:draft:'));
+            return kept.length === count && (!count || kept.some((k) => JSON.parse(localStorage.getItem(k)).source.includes(words)));
+        }""",
+        arg=[words, count],
+        timeout=5000,
+    )
+
+
+def edit_title(page, words: str):
+    """Type at the end of the title of the theorem that is there from the start."""
+    lines = ty.editor_state(page, "document")["lines"]
+    ty.put_cursor(page, "document", next(i for i, l in enumerate(lines) if l.startswith("distill theorem")))
+    page.keyboard.press("End")
+    ty.type_text(page, words)
+
+
+def check_undone_edit(page):
+    """An edit that was kept and then taken back does not return."""
+    forget_drafts(page)
+    original = ty.source_of(page)
+    edit_title(page, " edited")
+    wait_draft(page, " edited")
+    for _ in range(12):
+        if ty.source_of(page) == original:
+            break
+        page.keyboard.press("Control+z")
+    assert ty.source_of(page) == original
+    # Also if the page is left at once.
+    page.reload(wait_until="networkidle")
+    settle(page)
+    assert ty.source_of(page) == original, "a reload brings back what was undone"
+    assert page.locator(".notice").count() == 0 and drafts_kept(page) == []
+    print("[PASS] an edit that was undone does not return with a reload")
+
+
+def check_two_tabs(page):
+    """The same draft in two tabs: nothing is lost, and the author knows."""
+    context = page.context.browser.new_context(viewport={"width": 1360, "height": 860})
+    page = context.new_page()
+    forget_drafts(page)
+    edit_title(page, " one")
+    wait_draft(page, " one")
+    # A duplicated tab has a copy of what the first one remembers.
+    session = page.evaluate("() => ({ ...sessionStorage })")
+    other = context.new_page()
+    other.goto(ty.URL.rsplit("/", 1)[0] + "/robots.txt")
+    other.evaluate("(items) => Object.entries(items).forEach(([k, v]) => sessionStorage.setItem(k, v))", session)
+    other.goto(ty.URL, wait_until="networkidle")
+    settle(other)
+    assert " one" in ty.source_of(other)
+    edit_title(other, " two")
+    wait_draft(other, " one two")
+    newer = ty.source_of(other)
+
+    page.get_by_text("There is a newer version of this document from another tab").wait_for(timeout=5000)
+    page.reload(wait_until="networkidle")
+    settle(page)
+    assert ty.source_of(page) == newer, "the tab that was behind wins"
+    assert drafts_kept(page) == [newer]
+    print("[PASS] a tab that is behind does not overwrite newer work")
+
+    edit_title(other, " there")
+    wait_draft(other, " one two there")
+    there = ty.source_of(other)
+    page.get_by_text("There is a newer version").wait_for(timeout=5000)
+    edit_title(page, " here")
+    wait_draft(page, " one two here", 2)
+    here = ty.source_of(page)
+    page.get_by_text("Both versions are kept").wait_for(timeout=5000)
+    assert drafts_kept(page) == sorted([there, here])
+    page.reload(wait_until="networkidle")
+    settle(page)
+    assert ty.source_of(page) == here
+    ty.take_screenshot(page, "review-two-versions")
+    page.get_by_role("button", name="Show the other version").click()
+    settle(page)
+    assert ty.source_of(page) == there
+    assert ty.source_of(other) == there and drafts_kept(page) == sorted([there, here])
+    context.close()
+    print("[PASS] two tabs that both go on keep both versions, and each can be opened")
+
+
+def check_accounts_and_room(page):
+    """Drafts belong to an account, and only the author deletes them."""
+    forget_drafts(page)
+    page.goto(ty.URL + "?account=a", wait_until="networkidle")
+    settle(page)
+    edit_title(page, " of a")
+    wait_draft(page, " of a")
+    page.goto(ty.URL + "?account=b", wait_until="networkidle")
+    settle(page)
+    assert " of a" not in ty.source_of(page)
+    page.get_by_role("button", name="File ▾").click()
+    assert page.locator(".drafts").count() == 0, "another account sees the draft"
+    page.keyboard.press("Escape")
+
+    # Fill the storage, so that there is room for this draft only when another one goes.
+    page.evaluate(
+        """() => {
+            const big = (n) => JSON.stringify({ id: 'big', revision: '1', title: 'big one', source: 'x'.repeat(n), savedAt: 1 });
+            let [low, high] = [0, 2 ** 24];
+            while (high - low > 50) {
+                const middle = (low + high) >> 1;
+                try { localStorage.setItem('distill:draft:b:big', big(middle)); low = middle; } catch { high = middle; }
+            }
+            localStorage.setItem('distill:draft:b:big', big(low));
+        }"""
+    )
+    edit_title(page, " of b")
+    page.get_by_text("no more room for drafts").wait_for(timeout=5000)
+    assert len(drafts_kept(page)) == 2, "a draft was deleted that nobody asked to delete"
+    page.get_by_role("button", name="File ▾").click()
+    ty.take_screenshot(page, "review-no-room")
+    page.get_by_role("button", name="Delete the draft big one").click()
+    assert len(drafts_kept(page)) == 2, "one click deletes a draft"
+    page.get_by_text("Really delete?").click()
+    wait_draft(page, " of b", 2)
+    page.locator(".notice").wait_for(state="detached", timeout=5000)
+    page.reload(wait_until="networkidle")
+    settle(page)
+    assert " of b" in ty.source_of(page)
+    page.goto(ty.URL + "?account=a", wait_until="networkidle")
+    settle(page)
+    assert " of a" in ty.source_of(page), "a draft of another account is gone"
+    forget_drafts(page)
+    print("[PASS] drafts belong to an account, and only the author deletes them")
+
+
 def check_drafts(page):
     def pick(sample):
         page.locator("select.sample-select").select_option(sample)
@@ -218,9 +365,7 @@ def check_drafts(page):
         page.get_by_role("button", name="File ▾").click()
         return page.get_by_role("group", name="File").get_by_role("button", name=name)
 
-    page.evaluate("() => { localStorage.removeItem('distill:drafts'); sessionStorage.clear(); }")
-    page.goto(ty.URL, wait_until="networkidle")
-    settle(page)
+    forget_drafts(page)
     mine = (CASES / "prose/before.lean").read_text()
     with page.expect_file_chooser() as chooser:
         menu("Open…").click()
@@ -294,6 +439,9 @@ CHECKS = {
     "unknown command": check_unknown_command,
     "there and back": check_there_and_back,
     "drafts": check_drafts,
+    "undone edit": check_undone_edit,
+    "two tabs": check_two_tabs,
+    "accounts and room": check_accounts_and_room,
     "unverified": check_unverified,
     "verified": check_verified,
 }
