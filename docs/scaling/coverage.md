@@ -1,6 +1,6 @@
 # Coverage
 
-<!-- baseline: sentences = 441, statements = 31, proofs = 24, theorems explained = 2617, declarations stated = 121, gallery sentences without a mistake = 530 -->
+<!-- baseline: sentences = 468, statements = 42, proofs = 59, theorems explained = 2617, declarations stated = 121, gallery sentences without a mistake = 544 -->
 
 Made by `lake exe survey --write` in `lean/`. CI runs `lake exe survey --check`, which fails when one of these numbers gets worse.
 
@@ -69,21 +69,21 @@ Of the theorems in these files of Lean's own library, **2617 of 3068 (85%)** hav
 
 | File                           | Theorems explained | Other declarations stated | Lean (ms) | Distill (ms) |
 | ------------------------------ | ------------------ | ------------------------- | --------- | ------------ |
-| `Init/Core.lean`               | 177 of 191 (92%)   | 69 of 178 (38%)           | 3581      | 2115         |
-| `Init/PropLemmas.lean`         | 202 of 258 (78%)   | 1 of 10 (10%)             | 1398      | 3943         |
-| `Init/Classical.lean`          | 28 of 31 (90%)     | 0 of 13 (0%)              | 361       | 458          |
-| `Init/Data/Function.lean`      | 22 of 23 (95%)     | 8 of 8 (100%)             | 382       | 320          |
-| `Init/Data/Prod.lean`          | 13 of 13 (100%)    | 3 of 3 (100%)             | 247       | 1093         |
-| `Init/Data/Nat/Basic.lean`     | 266 of 299 (88%)   | 7 of 32 (21%)             | 2155      | 3179         |
-| `Init/Data/Nat/Dvd.lean`       | 33 of 37 (89%)     | 0 of 1 (0%)               | 398       | 681          |
-| `Init/Data/Nat/Gcd.lean`       | 91 of 104 (87%)    | 1 of 6 (16%)              | 1012      | 1316         |
-| `Init/Data/Int/Lemmas.lean`    | 122 of 144 (84%)   | 0 of 7 (0%)               | 1490      | 5333         |
-| `Init/Data/Int/Order.lean`     | 349 of 372 (93%)   | 2 of 13 (15%)             | 3644      | 10982        |
-| `Init/Data/Option/Lemmas.lean` | 289 of 414 (69%)   | 6 of 10 (60%)             | 4888      | 16724        |
-| `Init/Data/List/Sublist.lean`  | 201 of 231 (87%)   | 0 of 10 (0%)              | 3366      | 15028        |
-| `Init/Data/List/Pairwise.lean` | 55 of 66 (83%)     | 0 of 0 (0%)               | 1179      | 4096         |
-| `Init/Data/Array/Lemmas.lean`  | 710 of 823 (86%)   | 2 of 5 (40%)              | 15897     | 61021        |
-| `Init/Data/Order/Lemmas.lean`  | 59 of 62 (95%)     | 22 of 43 (51%)            | 1213      | 3874         |
+| `Init/Core.lean`               | 177 of 191 (92%)   | 69 of 178 (38%)           | 2618      | 2070         |
+| `Init/PropLemmas.lean`         | 202 of 258 (78%)   | 1 of 10 (10%)             | 1661      | 3155         |
+| `Init/Classical.lean`          | 28 of 31 (90%)     | 0 of 13 (0%)              | 271       | 379          |
+| `Init/Data/Function.lean`      | 22 of 23 (95%)     | 8 of 8 (100%)             | 241       | 250          |
+| `Init/Data/Prod.lean`          | 13 of 13 (100%)    | 3 of 3 (100%)             | 205       | 1134         |
+| `Init/Data/Nat/Basic.lean`     | 266 of 299 (88%)   | 7 of 32 (21%)             | 2074      | 3372         |
+| `Init/Data/Nat/Dvd.lean`       | 33 of 37 (89%)     | 0 of 1 (0%)               | 399       | 524          |
+| `Init/Data/Nat/Gcd.lean`       | 91 of 104 (87%)    | 1 of 6 (16%)              | 791       | 1309         |
+| `Init/Data/Int/Lemmas.lean`    | 122 of 144 (84%)   | 0 of 7 (0%)               | 1660      | 5198         |
+| `Init/Data/Int/Order.lean`     | 349 of 372 (93%)   | 2 of 13 (15%)             | 3423      | 9559         |
+| `Init/Data/Option/Lemmas.lean` | 289 of 414 (69%)   | 6 of 10 (60%)             | 5029      | 17532        |
+| `Init/Data/List/Sublist.lean`  | 201 of 231 (87%)   | 0 of 10 (0%)              | 3540      | 12375        |
+| `Init/Data/List/Pairwise.lean` | 55 of 66 (83%)     | 0 of 0 (0%)               | 1420      | 4545         |
+| `Init/Data/Array/Lemmas.lean`  | 710 of 823 (86%)   | 2 of 5 (40%)              | 16131     | 55656        |
+| `Init/Data/Order/Lemmas.lean`  | 59 of 62 (95%)     | 22 of 43 (51%)            | 1346      | 3042         |
 
 The 615 steps that are shown as Lean:
 
@@ -117,8 +117,7 @@ The 615 steps that are shown as Lean:
 
 ## What a reader would stumble over
 
-Of the 536 statements and steps that Distill shows for `scripts/survey/gallery`, 6 have something that is not mathematical English.
+Of the 544 statements and steps that Distill shows for `scripts/survey/gallery`, 0 have something that is not mathematical English.
 
-| Mistake                | Times |
-| ---------------------- | ----- |
-| formula is not typeset | 6     |
+| Mistake | Times |
+| ------- | ----- |
