@@ -15,6 +15,7 @@ import collections
 import json
 import os
 import pathlib
+import random
 import re
 import subprocess
 import threading
@@ -85,6 +86,8 @@ def run(areas, jobs, redo):
     path = subprocess.run(["lake", "env", "printenv", "LEAN_PATH"], cwd=HERE, capture_output=True, text=True, check=True)
     env = os.environ | {"LEAN_PATH": path.stdout.strip()}
     todo = [m for a in areas for m in modules(a) if redo or not (RESULTS / f"{m}.json").exists()]
+    # In no order, so that a part of the survey says something about all of it. It is the same every time.
+    random.Random(0).shuffle(todo)
     with ThreadPoolExecutor(jobs) as pool:
         for i, (module, failure, panics) in enumerate(pool.map(lambda m: survey(m, env), todo), 1):
             if failure or panics or i % 100 == 0:
