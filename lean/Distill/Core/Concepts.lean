@@ -121,6 +121,13 @@ def baseVerb (verb : String) : String :=
   else if verb.endsWith "s" then drop 1
   else verb
 
+/-- "dividing" for "divide" -/
+def gerund (base : String) : String :=
+  let drop (n : Nat) := (base.dropEnd n).toString
+  if base.endsWith "ie" then drop 2 ++ "ying"
+  else if base.endsWith "e" && !["ee", "ye", "oe"].any (base.endsWith ·) && base != "be" then drop 1 ++ "ing"
+  else base ++ "ing"
+
 def indefiniteArticle (word : String) : String :=
   if ["a", "e", "i", "o", "u"].any (word.toLower.startsWith ·) &&
       !["uni", "use", "eu", "one"].any (word.toLower.startsWith ·) || word.startsWith "hour" ||
@@ -203,7 +210,12 @@ initialize conceptExt : SimpleScopedEnvExtension Concept ConceptState ←
             some ((ws?.getD #[]).push (w, c.wordsAndSlots))
           | _ => st.starts }
       let st := st.addForm c c.singular false
-      if c.plural == c.singular then st else st.addForm c c.plural true
+      let st := if c.plural == c.singular then st else st.addForm c c.plural true
+      -- "a prime p dividing n" is said as "a prime p less than n" is.
+      match c.wordClass, (c.plural[0]? : Option FormPart) with
+      | .verb, some (.word base) =>
+        st.addForm { c with wordClass := .adjective } (c.plural.set! 0 (.word (gerund base))) false
+      | _, _ => st
   }
 
 def getConcepts (env : Environment) : ConceptState := conceptExt.getState env

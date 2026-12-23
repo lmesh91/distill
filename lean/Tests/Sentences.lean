@@ -29,6 +29,17 @@ private def read (sentence : String) : TermElabM Expr := do
   instantiateMVars (← Term.withoutErrToSorry <| Term.withSynthesize <| Term.elabType (← distillPropToTerm stx))
 
 private def means : List (String × String) := [
+  ("x cannot be in A", "¬x ∈ A"),
+  ("the sets A and B are subsets of C", "A ⊆ C ∧ B ⊆ C"),
+  ("the function f is injective", "Function.Injective f"),
+  ("m < n < k and P", "m < n ∧ n < k ∧ P"),
+  ("Q, provided that P", "P → Q"),
+  ("given u ∈ A, u ∈ B", "∀ (u : α), u ∈ A → u ∈ B"),
+  ("there exists u such that v < m whenever v > u", "∃ u, ∀ (v : Nat), v > u → v < m"),
+  ("there exists a natural number u dividing n", "∃ u, u ∣ n"),
+  ("every set containing A contains B", "∀ (w : Set α), A ⊆ w → B ⊆ w"),
+  ("if P, if Q, then R", "P → Q → R"),
+  ("B contains A", "A ⊆ B"),
   ("every x in A is not in B", "∀ (x : α), x ∈ A → ¬x ∈ B"),
   ("no element of A is in B", "¬∃ w, w ∈ A ∧ w ∈ B"),
   ("all elements of A are not in B", "∀ (w : α), w ∈ A → ¬w ∈ B"),

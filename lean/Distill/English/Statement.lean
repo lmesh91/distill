@@ -104,14 +104,14 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
     CommandElabM (Array (TSyntax `Lean.Parser.Term.bracketedBinder) × Option (TSyntax `term)) := do
   let introductions ← lines.flatMapM fun line => do
     if line.isOfKind ``dsLetBe then
-      let first ← liftTermElabM (introduced (extractVarList line[1]) line[4])
+      let first ← liftTermElabM (introducedByName (extractVarList line[1]) line[4])
       let more ← line[5].getArgs.mapM fun next => liftTermElabM do
         let some names := next.getArgs.find? fun s => !(extractVarList s).isEmpty
           | throwErrorAt next "expected the names of some objects"
-        introduced (extractVarList names) next.getArgs.back!
+        introducedByName (extractVarList names) next.getArgs.back!
       return (#[first] ++ more).map fun d => (line, some d)
     else if line.isOfKind ``dsLet then
-      return #[(line, some (← liftTermElabM (introduced #[] line[1])))]
+      return #[(line, some (← liftTermElabM (introducedByName #[] line[1])))]
     else return #[(line, none)]
   let mut binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := #[]
   let mut conclusion? : Option (TSyntax `term) := none

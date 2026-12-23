@@ -737,7 +737,7 @@ def introduceFact (propStx : Syntax) : TacticM Unit := do
 private def introductions (items : Array (Intro Syntax)) : TermElabM (Array (Intro Syntax)) :=
   items.flatMapM fun
     | .described names phrase => do
-      let d ← introduced (names.map (⟨·⟩)) phrase
+      let d ← introducedByName (names.map (⟨·⟩)) phrase
       if let some c := d.structure? then throwErrorAt c "introduce a type in the statement of a theorem"
       return d.names.map (.object ·.raw (d.type?.map (·.raw))) ++ d.conditions.map (.fact ·.raw)
     | .member fact => do

@@ -50,6 +50,8 @@ Only the kinds of these nodes matter: the functions below make them, and nobody 
 
 /-- `[words, concept, [subject, …]]`: what the words of a concept say about these subjects. -/
 syntax (name := conceptTerm) "distill_conceptTerm% " term : term
+/-- `[noun, x]`: `x`, which the sentence calls by the noun -/
+syntax (name := calledTerm) "distill_calledTerm% " term : term
 /-- `[concept, type?]`: the type that a noun names, which is `type?` if the sentence also writes it. -/
 syntax (name := conceptType) "distill_conceptType% " term : term
 /-- The readings of a sentence, each with its rank as in `Grammar.readWith`. -/
@@ -265,14 +267,29 @@ private def elabConcept (node : Syntax) (subjects : Array Syntax) : TermElabM Ex
 @[term_elab Distill.English.conceptTerm] def elabConceptTerm : Term.TermElab := fun stx _ =>
   elabConcept stx[1] stx[2].getArgs
 
+/-- Whether `noun` is a word for the type `type`: "function" for `α → β`. -/
+private def isCalled (noun : Syntax) (type : Expr) : TermElabM Bool := do
+  (conceptsOf (← getEnv) noun).anyM fun c => do
+    if c.sense != .type then return false
+    withoutModifyingState do
+      let value := c.value.instantiateLevelParams c.levelParams (← mkFreshLevelMVars c.levelParams.length)
+      let (args, _, _) ← forallMetaTelescope (← inferType value)
+      isDefEq (mkAppN value args).headBeta type
+
+@[term_elab Distill.English.calledTerm] def elabCalledTerm : Term.TermElab := fun stx _ => do
+  let e ← Term.elabTerm stx[1] none
+  let type ← instantiateMVars (← inferType e)
+  -- "The function f" does not say from where to where. "The integer 3" says more than `3`.
+  if !stx[0].getArgs.any (·.isOfKind dcSlot) && !type.getAppFn.isMVar && !e.isMVar then
+    if ← isCalled stx[0] type then return e
+  Term.elabTermEnsuringType stx[1] (← Term.elabType (mkNode ``conceptType #[stx[0]]))
+
 @[term_elab Distill.English.conceptType] def elabConceptType : Term.TermElab := fun stx _ => do
   if stx[0].isOfKind dcUnknown then
     throwErrorAt stx[0] "{unknownWords (← getEnv) stx[0] (isNoun := true)}"
   if stx.getNumArgs == 1 then return ← elabConcept stx[0] #[]
   let written ← Term.elabType stx[1]
-  let isCalledSo := (conceptsOf (← getEnv) stx[0]).any fun c =>
-    c.sense == .type && valueHead c.value == headKey written
-  unless isCalledSo do throwErrorAt stx[1] "{written} is not the type of '{wordsOf stx[0]}'"
+  unless ← isCalled stx[0] written do throwErrorAt stx[1] "{written} is not the type of '{wordsOf stx[0]}'"
   return written
 
 /-- Whether an error is a way for Lean to ask for another try, and not a mistake. -/
@@ -389,6 +406,8 @@ private def otherUnnamed : Name := `Distill.otherUnnamed
 def says (concept : Syntax) (subjects : Array Term) : Term :=
   term (mkNode ``conceptTerm #[mkNullNode, concept, mkNullNode (subjects.map (·.raw))])
 
+private def called (noun : Syntax) (x : Term) : Term := term (mkNode ``calledTerm #[noun, x])
+
 private def conjunction (ps : Array Term) : MacroM Term :=
   match ps.back? with
   | none => `(True)
@@ -499,7 +518,8 @@ partial def describe (stx : Syntax) (names? : Option (Array Ident) := none) : Te
   if stx[5].getNumArgs > 0 then
     let isPredicate := [dvAdjectives, dvNoun, dvHas, dvVerb, dvSatisfies].any stx[5][1].isOfKind
     conditions := conditions.push <| ←
-      if isPredicate then said stx[5][1] (names.map (⟨·.raw⟩)) else propToTerm stx[5][1] false
+      -- A name that is new in "such that a n < ε whenever n ≥ N" is any number.
+      if isPredicate then said stx[5][1] (names.map (⟨·.raw⟩)) else propToTerm stx[5][1] true
   return { names, type?, structure?, conditions, isOpenType }
 
 /-- The meaning of a node of the grammar. With `general`, names that are not known in "if P, then Q"
@@ -584,7 +604,7 @@ partial def quantified (phrases : Syntax) (body? : Option Term)
 partial def subject (stx : Syntax) : TermElabM Term := do
   if !stx.isOfKind dsThe then return term stx
   let x := term stx[2]
-  if (conceptsOf (← getEnv) stx[1]).any (·.sense == .type) then `(($x : $(term (mkNode ``conceptType #[stx[1]]))))
+  if (conceptsOf (← getEnv) stx[1]).any (·.sense == .type) then return called stx[1] x
   else return x
 
 /-- What a predicate says of some objects. -/
@@ -634,7 +654,7 @@ partial def said (predicate : Syntax) (subjects : Array Term) : TermElabM Term :
         if d.conditions.isEmpty then
           throwErrorAt predicate "this only says what type of object it is, which Lean knows already"
         let object ← match d.type? with
-          | some type => `(($s : $type))
+          | some type => if type.raw.isOfKind ``conceptType then pure (called type.raw[0] s) else `(($s : $type))
           | none => pure s
         d.conditions.mapM fun c => return ⟨← c.raw.replaceM fun part =>
           return if part.isIdent && part.getId == x.getId then some object.raw else none⟩
@@ -693,6 +713,14 @@ def plainIntro? (phrase : Syntax) : Option (Intro Syntax) := do
 not name them. -/
 def introduced (names : Array Ident) (phrase : Syntax) : TermElabM Described := do
   describe (mainPhrase phrase) (if names.isEmpty then none else some names)
+
+/-- `introduced`, for a sentence such as "Let n be an integer" that has to say what the object is called. -/
+def introducedByName (names : Array Ident) (phrase : Syntax) : TermElabM Described := do
+  let d ← introduced names phrase
+  if d.names.any (·.getId == unnamed) then
+    if let some type := d.type? then discard <| Term.elabType type
+    throwErrorAt phrase "say what this object is called, as in 'Let x be …'"
+  return d
 
 /-- The likeliest reading of a proposition, for what does not depend on types. -/
 def mainReading (p : Syntax) : Syntax :=
