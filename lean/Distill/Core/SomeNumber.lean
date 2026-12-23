@@ -3,8 +3,8 @@ import Lean
 /-!
 # A number of no kind
 
-When nothing says what kind of number `x` is, as in "Then x ≥ 0", Lean takes a natural number. The theorem is
-another one if `x` was meant to be an integer, so the author has to know. To find out which objects this
+When nothing says what kind of number `x` is, as in "Then x ≥ 0", Lean takes a natural number, for `-x` an integer,
+and for `x = 0.5` a number with limited precision. The theorem is another one if `x` was meant to be something else, so the author has to know. To find out which objects this
 happened to, a statement is read once more with this type in the place of that choice. Whatever has it then was
 not determined by anything that the author wrote. It is not used anywhere else, and nothing is proved about it.
 -/
@@ -24,7 +24,7 @@ instance : Sub SomeNumber := ⟨fun a b => ⟨a.value - b.value⟩⟩
 instance : Mul SomeNumber := ⟨fun a b => ⟨a.value * b.value⟩⟩
 instance : Div SomeNumber := ⟨fun a b => ⟨a.value / b.value⟩⟩
 instance : Mod SomeNumber := ⟨fun a b => ⟨a.value % b.value⟩⟩
-instance : Neg SomeNumber := ⟨fun a => ⟨-a.value⟩⟩
+instance neg : Neg SomeNumber := ⟨fun a => ⟨-a.value⟩⟩
 instance : Pow SomeNumber Nat := ⟨fun a n => ⟨a.value ^ n⟩⟩
 instance : LE SomeNumber := ⟨fun a b => a.value ≤ b.value⟩
 instance : LT SomeNumber := ⟨fun a b => a.value < b.value⟩
@@ -32,13 +32,24 @@ instance : Dvd SomeNumber := ⟨fun a b => a.value ∣ b.value⟩
 instance : Max SomeNumber := ⟨fun a _ => a⟩
 instance : Min SomeNumber := ⟨fun a _ => a⟩
 
+instance ofScientific : OfScientific SomeNumber := ⟨fun m _ _ => ⟨m⟩⟩
+
 end SomeNumber
+
+/-- What Lean takes if it has to choose a kind of number, and what that is called. -/
+def guessedNumbers : List (Lean.Name × String) :=
+  [(``Nat, "natural numbers"), (``Int, "integers"), (``Float, "floating-point numbers")]
+
+/-- Whether the choice could have been made somewhere in `e`. -/
+def mentionsGuessed (e : Lean.Expr) : Bool :=
+  (e.find? fun | .const c _ => guessedNumbers.any (·.1 == c) | _ => false).isSome
 
 open Lean Meta in
 /-- Do something with `SomeNumber` wherever Lean would choose a kind of number by itself. -/
 def withSomeNumber [Monad m] [MonadEnv m] [MonadFinally m] (act : m α) : m α := withoutModifyingEnv do
-  modifyEnv (defaultInstanceExtension.addEntry ·
-    { className := ``OfNat, instanceName := ``SomeNumber.ofNat, priority := 100000 })
+  for (className, instanceName) in [(``OfNat, ``SomeNumber.ofNat), (``Neg, ``SomeNumber.neg),
+      (``OfScientific, ``SomeNumber.ofScientific)] do
+    modifyEnv (defaultInstanceExtension.addEntry · { className, instanceName, priority := 100000 })
   act
 
 end Distill.Core

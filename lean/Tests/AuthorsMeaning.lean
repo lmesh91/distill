@@ -177,3 +177,60 @@ proof
   Proof omitted.
 
 example : ∀ {α : Type} (A B : Distill.Set α), (∀ x, x ∈ A → x ∈ B) → A ⊆ B := @about_every_object
+
+/-! ## Every kind of number that Lean can choose, wherever it is used -/
+
+-- The warning is at the sentence that is about `x`.
+/--
+@ +3:2...13
+warning: Nothing says what kind of number x is, so Lean takes natural numbers. Say it, as in "Let x be an integer."
+-/
+#guard_msgs (positions := true, drop info, warning) in
+distill theorem number in a later sentence
+  Let n be a natural number.
+  Then x ≥ 0.
+proof
+  By arithmetic, x ≥ 0.
+
+-- `&&&` does not exist for every kind of number, so a second reading of this fails.
+/-- warning: Nothing says what kind of number x is, so Lean takes natural numbers. Say it, as in "Let x be an integer." -/
+#guard_msgs in
+distill theorem number with an operation of its own
+  Then x &&& 0 = 0.
+proof
+  simp
+
+/-- warning: Nothing says what kind of number m is, so Lean takes natural numbers. Say it, as in "for every integer m" -/
+#guard_msgs in
+distill theorem every number with an operation of its own
+  For every m, m &&& 0 = 0.
+proof
+  simp
+
+#guard_msgs in
+distill theorem said number with an operation of its own
+  For every natural number m, m &&& 0 = 0 and 5 &&& 3 = 1.
+proof
+  simp
+
+/-- warning: Nothing says what kind of number x is, so Lean takes integers. Say it, as in "Let x be an integer." -/
+#guard_msgs in
+distill theorem number with a sign
+  Then -x = -x.
+proof
+  rfl
+
+/-- warning: Nothing says what kind of number x is, so Lean takes floating-point numbers. Say it, as in "Let x be a rational number." -/
+#guard_msgs in
+distill theorem number with a decimal
+  Suppose that x = 0.5.
+  Then x = 0.5.
+proof
+  Therefore, x = 0.5.
+
+/-- warning: Nothing says what kind of number x is, so Lean takes natural numbers. Say it, as in "Let x be an integer." -/
+#guard_msgs in
+distill example
+  Then x ≥ 0.
+proof
+  By arithmetic, x ≥ 0.
