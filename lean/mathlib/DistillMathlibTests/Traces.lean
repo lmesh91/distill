@@ -59,7 +59,6 @@ theorem by_calc {a b c : ℝ} (h : a = b) (k : b ≤ c) (l : 0 ≤ a) : a * a �
     _ ≤ c * c := by nlinarith
 
 /-- info: By commutativity of intersection, it suffices to show that u ∩ s ⊆ t.
-  We have that s ∩ u ⊆ t ↔ u ∩ s ⊆ t (by commutativity of intersection).
 Let x ∈ u ∩ s.
 We show that x ∈ t.
   Because x ∈ u ∩ s, we have that x ∈ s by the definition of intersection.

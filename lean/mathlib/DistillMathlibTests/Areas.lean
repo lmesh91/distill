@@ -44,7 +44,7 @@ theorem ker_mul {G H : Type*} [Group G] [Group H] (f : G →* H) {x y : G} (hx :
   Suppose that z ∈ Subgroup.center G.
   Then g * z = z * g.
 proof
-  Since z ∈ Subgroup.center G ↔ ∀ (g : G), g * z = z * g and z ∈ Subgroup.center G, g * z = z * g. -/
+  By Subgroup.mem_center_iff, since z ∈ Subgroup.center G, g * z = z * g. -/
 #guard_msgs (info, drop warning) in
 explain (one_way) in
 theorem center_comm {G : Type*} [Group G] {z g : G} (hz : z ∈ Subgroup.center G) : g * z = z * g := by

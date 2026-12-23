@@ -32,6 +32,8 @@ distill adjective Odd "odd"
 distill adjective Nat.Prime "prime"
 distill adjective Prime "prime"
 distill adjective Irrational "irrational"
+distill adjective "rational" (x : ℝ) := ¬ Irrational x
+distill adjective "rational" (x : ℝ) := x ∈ Set.range (Rat.cast : ℚ → ℝ)
 distill adjective Squarefree "squarefree"
 distill noun IsSquare "perfect square"
 distill phrase IsCoprime "{1} and {2} are coprime"
@@ -94,6 +96,8 @@ distill adjective "bounded above" [LE β] (f : α → β) := BddAbove (Set.range
 distill adjective "bounded below" [LE β] (f : α → β) := BddBelow (Set.range f)
 distill adjective BddAbove "bounded above"
 distill adjective BddBelow "bounded below"
+distill phrase "{a} is at most every upper bound of {A}" [LE α] (a : α) (A : Set α) := a ∈ lowerBounds (upperBounds A)
+distill phrase "{a} is at least every lower bound of {A}" [LE α] (a : α) (A : Set α) := a ∈ upperBounds (lowerBounds A)
 distill noun "upper bound of {A}" [LE α] (A : Set α) (b : α) := b ∈ upperBounds A
 distill noun "lower bound of {A}" [LE α] (A : Set α) (b : α) := b ∈ lowerBounds A
 distill phrase IsLUB "{2} is the least upper bound of {1}"

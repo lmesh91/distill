@@ -66,6 +66,7 @@ distill latex (Set α) "\\mathcal{P}(#α)"
 distill latex (Set.image f A) "#f(#A)"
 distill latex (Set.preimage f A) "#f^{-1}(#A)"
 distill latex (Set.range (f : α → β)) "#f(#α)"
+distill latex (Set.range (Rat.cast : ℚ → ℝ)) "\\mathbb{Q}"
 distill latex (Set.univ (α := α)) "#α"
 distill latex (compl A) "#A^{c}"
 section

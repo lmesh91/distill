@@ -42,10 +42,11 @@ partial def conceptOf? (e : Expr) (senses : List Sense) (accept : Concept → Bo
   let key := headKey e
   if key.isAnonymous then return none
   let ids := st.byHead.getD key #[]
-  -- What this file names, and what it names first, comes before the rest.
+  -- What this file names, and what is about fewer things, comes before the rest.
   let concepts := ids.filterMap st.byId.get?
   let env ← getEnv
-  let concepts := concepts.filter (·.isLocal env) ++ concepts.filter (!·.isLocal env)
+  let specificFirst (cs : Array Concept) := cs.filter (·.isSpecific) ++ cs.filter (!·.isSpecific)
+  let concepts := specificFirst (concepts.filter (·.isLocal env)) ++ specificFirst (concepts.filter (!·.isLocal env))
   for c in concepts do
     if !senses.contains c.sense || !accept c then continue
     let found? ← withoutModifyingState <| withNewMCtxDepth do
@@ -130,6 +131,9 @@ private def hasNotation (e : Expr) : MetaM Bool := do
   let stx ← PrettyPrinter.delab e
   return !(stx.raw.isIdent || [``Parser.Term.app, ``Parser.Term.proj, ``Parser.Term.explicit].any stx.raw.isOfKind)
 
+/-- Whether there are words for a part of this, and not only a formula. -/
+def Phrase.hasWords (p : Phrase) : Bool := p.text.size > 1
+
 /-- What a sentence is about. It does not start with a bare `x ↦ x²`, but with "the function x ↦ x²". -/
 def sayAbout (e : Expr) : MetaM Phrase := do
   let said ← formulaPhrase e
@@ -177,6 +181,16 @@ def saidOfOne? (e : Expr) : MetaM (Option (Phrase × Phrase)) := do
   let #[subject] := said.subjects | return none
   if !isAdjective said.concept then return none
   return some (← sayAbout subject, said.one)
+
+/-- "c be an upper bound of A" for `c ∈ upperBounds A`, after "Let". -/
+def asNoun? (e : Expr) : MetaM (Option Phrase) := do
+  let e := e.consumeMData
+  let concepts := getConcepts (← getEnv)
+  let isNoun (c : Concept) := c.isSpecific && c.wordClass == .noun && c.subjects.size == 1
+  if !(concepts.byHead.getD (headKey e) #[]).any fun id => (concepts.byId.get? id).any isNoun then return none
+  let some said ← conceptOf? e [.property] isNoun | return none
+  let #[subject] := said.subjects | return none
+  return some ((← formulaPhrase subject) ++ " be " ++ withArticle said.one)
 
 /-- Several facts, each with what it says of one subject. Those that share the adjective or the subject
 are one: "f and g are injective", "A is closed and bounded". -/
@@ -279,6 +293,13 @@ private def typesFollow (e : Expr) : MetaM Bool := do
     let type ← x.getType
     return !type.isSort && (← isClass? type).isNone
 
+/-- Whether `x ∈ A` says of what type `x` is, since `A` is about objects with a type of their own. -/
+private def saysType (p : Expr) : MetaM Bool := do
+  let (``Membership.mem, #[_, _, _, set, _]) := p.consumeMData.getAppFnArgs | return false
+  (collectFVars {} set).fvarIds.anyM fun x => do
+    let type ← x.getType
+    return !type.isSort && (← isClass? type).isNone
+
 /-- What the words so far are about, which decides how much "and" can add to them. -/
 private inductive Scope where
   | nothing
@@ -335,7 +356,12 @@ partial def sayProp (e : Expr) (objectsLast : Bool := false) : MetaM Phrase := d
     pure !(← readsAs plain e)
   -- They are missing in formulas for the same reason.
   withOptions (fun o => if needsTypes then (o.setBool `pp.funBinderTypes true).setBool `pp.piBinderTypes true else o) do
-    go needsTypes e
+    let said ← go needsTypes e
+    let ps := parts ``And e
+    if objectsLast || ps.length < 2 || said.hasWords || (← ps.allM isSimple) then return said
+    -- Alone, claims that are put together themselves can be told apart by semicolons.
+    let ps ← ps.mapM (sayProp ·)
+    return said.shownAs (ps.dropLast.foldr (init := "and " ++ ps.getLast!) fun (p out : Phrase) => p ++ "; " ++ out)
 where
   formula (e : Expr) : MetaM Phrase := do
     let e := e.consumeMData
@@ -352,6 +378,8 @@ where
   simple (e : Expr) (isPart : Bool := false) : MetaM Phrase := do
     let e := e.consumeMData
     let (body, isNegated) := if e.isAppOfArity ``Not 1 then (e.appArg!, true) else (e, false)
+    -- "x is rational" for `¬ Irrational x`
+    if isNegated then if let some said ← sayConcept? e (isNegated := false) then return said
     if let some said ← sayConcept? body isNegated then return said
     -- "P is false", but `a ≠ b` and `x ∉ A`.
     if isNegated then
@@ -379,7 +407,7 @@ where
   /-- "there exists δ > 0 such that P" for `∃ δ, δ > 0 ∧ P`. -/
   bounded (needsTypes : Bool) (x : Phrase) (noun? : Option SaidConcept) (v body : Expr) : MetaM (Phrase × Expr) := do
     let (``And, #[p, q]) := body.consumeMData.getAppFnArgs | return (x, body)
-    if isBoundOn v p && (noun?.isSome || !needsTypes) then return (← formula p, q) else return (x, body)
+    if isBoundOn v p && (noun?.isSome || !needsTypes || (← saysType p)) then return (← formula p, q) else return (x, body)
   /-- Objects of one kind next to each other, where nothing is said of one alone. -/
   groupObjects (needsTypes : Bool) (xs : List SaidObject) : List (List Phrase × SaidObject) := Id.run do
     let mut groups : List (List Phrase × SaidObject) := []
@@ -403,8 +431,10 @@ where
     match groups with
     | [] => return ""
     | first :: more =>
-      return more.foldl (init := ("for " : Phrase) ++ quantifier first ++ say_ first) fun out g =>
+      let said := more.foldl (init := ("for " : Phrase) ++ quantifier first ++ say_ first) fun out g =>
         out ++ " and " ++ quantifier g ++ say_ g
+      if more.length < 2 then return said
+      return said.shownAs (("for " : Phrase) ++ listPhrases (groups.map fun g => quantifier g ++ say_ g))
   /-- The objects of `∃ x y, P`, with the words for `P`. -/
   existing (needsTypes : Bool) (e : Expr) (index : Nat) (objects : Array Expr := #[]) : MetaM (List SaidObject × Phrase) := do
     let (``Exists, #[_, .lam x type body _]) := e.consumeMData.getAppFnArgs
@@ -473,7 +503,7 @@ where
           -- After "every n > 0", nothing says yet what kind of object n is, and "every i" could not be read.
           let isVague : MetaM Bool := do
             return noun?.isNone && (← shapeOf? q) == some .forEvery && !(p.consumeMData.getAppArgs.any (·.hasAnyFVar (· != v.fvarId!)))
-          if !q.hasLooseBVars && isBoundOn v p && (noun?.isSome || !needsTypes) then unless ← isVague do
+          if !q.hasLooseBVars && isBoundOn v p && (noun?.isSome || !needsTypes || (← saysType p)) then unless ← isVague do
             return ← go needsTypes q (.about objects) (vars ++ [{ shown := ← formula p, noun?, isBounded := true }])
         go needsTypes body (.about objects) (vars ++ [{ shown := x, noun? }])
     | some .implies, .forallE _ p q _ =>

@@ -31,7 +31,7 @@ theorem bound_from_larger_sup {A B : Set ℝ} {s t : ℝ} (hA : IsLUB A s) (hB :
   have : t ≤ s := hB.2 hs
   linarith
 
-theorem sup_of_rationals {a b : ℝ} (hab : a < b) : IsLUB {x : ℝ | (∃ q : ℚ, (q : ℝ) = x) ∧ a ≤ x ∧ x ≤ b} b := by
+theorem sup_of_rationals {a b : ℝ} (hab : a < b) : IsLUB {x : ℝ | x ∈ Set.range ((↑) : ℚ → ℝ) ∧ a ≤ x ∧ x ≤ b} b := by
   constructor
   · rintro x ⟨-, -, hx⟩
     exact hx
@@ -192,7 +192,7 @@ theorem irrational_add_rational {x y : ℝ} (hx : Irrational x) (hy : ¬ Irratio
   push_cast
   linarith
 
-theorem sum_of_squares (n : ℕ) : 6 * ∑ i ∈ Finset.range (n + 1), i ^ 2 = n * (n + 1) * (2 * n + 1) := by
+theorem sum_of_squares_formula (n : ℕ) : 6 * ∑ i ∈ Finset.range (n + 1), i ^ 2 = n * (n + 1) * (2 * n + 1) := by
   induction n with
   | zero => simp
   | succ n ih =>

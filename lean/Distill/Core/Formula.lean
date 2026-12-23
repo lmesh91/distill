@@ -139,9 +139,6 @@ def Formula.sayOrigin (f : Formula) : MetaM Phrase := do
     let objects ← objects.toList.mapM fun x => { f with expr := x, inWords := false }.phrase
     Formula.asFact.withHover f ("the choice of " ++ listPhrases objects)
 
-/-- Whether there are words for a part of this, and not only a formula. -/
-def Phrase.hasWords (p : Phrase) : Bool := p.text.size > 1
-
 /-- Several formulas in words, without repeating any. -/
 def formulaPhrases (fs : Array Formula) (phrase : Formula → MetaM Phrase := Formula.phrase) :
     MetaM (List Phrase) := do

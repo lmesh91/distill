@@ -141,6 +141,14 @@ def planCases (declName : Name) (step : ExtractedStep) : IO (Option Planned) := 
 
 /-! ## Proofs with holes -/
 
+/-- Claim what `shown` proves, one fact at a time. -/
+private partial def claimParts (declName : Name) (claim shown : Expr) : MetaM (Array (Move Formula Reason)) := do
+  if let (``And.intro, #[a, b, p, q]) := shown.consumeMData.getAppFnArgs then
+    return (← claimParts declName a p) ++ (← claimParts declName b q)
+  if shown.consumeMData.isFVar then return #[]
+  let (cited, reason) ← analyzeProofTerm declName (← getLCtx) claim shown
+  return #[.claim #[← Formula.of claim] (← cited.mapM (Formula.of ·)) reason .plain (closes := false)]
+
 /-- Say the part of `proof : goal` that is there. `none` if it has another form. -/
 partial def planPartial (declName : Name) (goal proof : Expr) : MetaM (Option (Array (Move Formula Reason))) := do
   let proof := proof.consumeMData.headBeta
@@ -168,7 +176,7 @@ partial def planPartial (declName : Name) (goal proof : Expr) : MetaM (Option (A
     if isOpen p && isOpen q then return none
     let (known, shown, left, inner) := if isOpen p then (b, q, a, p) else (a, p, b, q)
     let some rest ← planPartial declName left inner | return none
-    let claims ← partsOf known shown
+    let claims ← claimParts declName known shown
     let left ← Formula.of left
     return some (claims ++ (if inner.consumeMData.getAppFn.isMVar then #[.reduce left {}] else #[]) ++ rest)
   | (``Or.inl, #[a, _, inner]) => reduceTo a inner
@@ -187,12 +195,20 @@ where
     let some rest ← planPartial declName goal inner | return none
     let goal ← Formula.of goal
     return some (if rest.isEmpty then #[.reduce goal {}] else rest)
-  /-- Claim what is already shown, one fact at a time. -/
-  partsOf (claim shown : Expr) : MetaM (Array (Move Formula Reason)) := do
-    if let (``And.intro, #[a, b, p, q]) := shown.consumeMData.getAppFnArgs then
-      return (← partsOf a p) ++ (← partsOf b q)
-    if shown.consumeMData.isFVar then return #[]
-    let (cited, reason) ← analyzeProofTerm declName (← getLCtx) claim shown
-    return #[.claim #[← Formula.of claim] (← cited.mapM (Formula.of ·)) reason .plain (closes := false)]
+
+/-- What `⟨by simp, ?_, ?_⟩` shows of a claim with several parts, if at least two are left. -/
+partial def knownParts (declName : Name) (goal proof : Expr) : MetaM (Array (Move Formula Reason)) := do
+  let some (known, left) ← go goal proof | return #[]
+  return if left < 2 then #[] else known
+where
+  go (goal proof : Expr) : MetaM (Option (Array (Move Formula Reason) × Nat)) := do
+    let proof := proof.consumeMData.headBeta
+    if proof.isMVar then return some (#[], 1)
+    let (``And.intro, #[a, b, p, q]) := proof.getAppFnArgs | do
+      if proof.hasExprMVar then return none
+      return some (← claimParts declName goal proof, 0)
+    let some (known, n) ← go a p | return none
+    let some (more, m) ← go b q | return none
+    return some (known ++ more, n + m)
 
 end Distill.Informalize

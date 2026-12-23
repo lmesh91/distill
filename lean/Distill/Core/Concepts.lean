@@ -109,7 +109,8 @@ def prepositions : Array String :=
 
 def pluralize (word : String) : String :=
   let endsIn (s : List String) := s.any (word.endsWith ·)
-  if endsIn ["s", "x", "z", "ch", "sh"] then word ++ "es"
+  if endsIn ["matrix", "vertex", "index"] then (word.dropEnd 2).toString ++ "ices"
+  else if endsIn ["s", "x", "z", "ch", "sh"] then word ++ "es"
   else if word.endsWith "y" && !endsIn ["ay", "ey", "iy", "oy", "uy"] then
     (word.dropEnd 1).toString ++ "ies"
   else word ++ "s"

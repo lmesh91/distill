@@ -2,7 +2,7 @@
 
 Written by `lean/mathlib/gallery.py` from `DistillMathlib/Gallery.lean` and `DistillMathlib/Gallery/`;
 do not edit. The Lean is what a person wrote, and the English is what Distill shows for it.
-183 of 185 are explained in full.
+185 of 185 are explained in full.
 
 ## Numbers
 
@@ -1232,7 +1232,7 @@ There are no $a$ and $b$ such that $b \neq 0$, $a$ and $b$ are coprime, and $a^{
   - Suppose that $2 c^{2} < b^{2}$.
   - Adding $(2 c)^{2} = 2 b^{2}$ and $2$ times $2 c^{2} < b^{2}$ gives a contradiction.
 - Therefore, $2 \mid b$, as a prime that divides a power of a number divides the number and $2$ is prime.
-- Therefore, $2 \mid \gcd(2 c, b)$, as a common divisor of $a$ and $b$ divides $\gcd(a, b)$ and every number divides its multiples.
+- Therefore, $2 \mid \gcd(2 c, b)$, as a common divisor of two numbers divides their greatest common divisor and every number divides its multiples.
 - Because $2 c$ and $b$ are coprime and $2 \mid \gcd(2 c, b)$, we have that $2 \mid 1$.
 - This is a contradiction by arithmetic.
 
@@ -2450,7 +2450,6 @@ Let $n$ be a natural number. Let $f$ be a function from $\{0, \dots, n\}$ to $\{
 
 - Suppose, for contradiction, that there are no $i$ and $j$ such that $i \neq j$ and $f(i) = f(j)$.
 - Then for every $i$ and $j$, if $i \neq j$ then $f(i) \neq f(j)$.
-  - We have that there are no $i$ and $j$ such that $i \neq j$ and $f(i) = f(j)$ if and only if for every $x$, there is no $j$ such that $x \neq j$ and $f(x) = f(j)$, if and only if for every $i$ and $x$, it is not the case that $i \neq x$ and $f(i) = f(x)$, if and only if for every $i$ and $j$, if $i \neq j$ then $f(i) \neq f(j)$.
 - We show that $f$ is injective.
   - Let $i$ and $j$ be elements of $\{0, \dots, n\}$ and suppose that $f(i) = f(j)$.
     - By the definition of injective, it suffices to show that for every $i$ and $j$, if $f(i) = f(j)$ then $i = j$.
@@ -2499,7 +2498,6 @@ Let $A$ be a set of real numbers. Let $s$ be a real number. Suppose that $s$ is 
 
 - Suppose, for contradiction, that there is no $a \in A$ such that $s - ε < a$.
 - Then for every $a \in A$, $a \le s - ε$.
-  - We have that there is no $a \in A$ such that $s - ε < a$ if and only if for every $x$, it is not the case that $x \in A$ and $s - ε < x$, if and only if for every $a \in A$, $s - ε \ge a$, if and only if for every $a \in A$, $a \le s - ε$.
 - Therefore, $s - ε$ is an upper bound of $A$ by the definition of upper bound.
 - Because $s$ is the least upper bound of $A$ and $s - ε$ is an upper bound of $A$, we have that $s \le s - ε$ by the definition of least upper bound.
 - This contradicts the fact that $0 < ε$ by linear arithmetic.
@@ -2676,7 +2674,6 @@ Let $a$, $b$, and $c$ be functions from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ be
 - Then $-ε < a(n) - L$ and $a(n) - L < ε$ by the choice of $N_{1}$, as $|x| < a$ means that $-a < x < a$.
 - Because $n \ge \max(N_{1}, N_{2})$, we have that $-ε < c(n) - L$ and $c(n) - L < ε$ by the choice of $N_{2}$, as $|x| < a$ means that $-a < x < a$.
 - As $|x| < a$ means that $-a < x < a$, it suffices to show that $-ε < b(n) - L$ and $b(n) - L < ε$.
-  - We have that $|b(n) - L| < ε$ if and only if $-ε < b(n) - L$ and $b(n) - L < ε$ (as $|x| < a$ means that $-a < x < a$).
 - We show both parts.
 - First, we show that $-ε < b(n) - L$.
   - Since $-ε < a(n) - L$ and $a(n) - L < ε$, and for every $y$, $a(y) \le b(y)$, $-ε < b(n) - L$ by linear arithmetic.
@@ -2734,7 +2731,7 @@ Let $a$ be a function from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ be a real numbe
 - Let $ε > 0$ be a real number.
 - By assumption, since $ε > 0$, we can choose $N$ such that for every $n \ge N$, $|a(n) - L| < \frac{ε}{2}$.
 - Take $N$.
-- Let $m \ge N$ be a natural number. Let $n \ge N$ be a natural number.
+- Let $m \ge N$. Let $n \ge N$.
 - Because $m \ge N$, we have that $|a(m) - L| < \frac{ε}{2}$ by the choice of $N$.
 - Because $n \ge N$, we have that $|a(n) - L| < \frac{ε}{2}$ by the choice of $N$.
 - We have $|a(m) - a(n)|$ $=$ $|a(m) - L - (a(n) - L)|$ (by algebra) $\le$ $|a(m) - L| + |a(n) - L|$ (as $|a - b| \le |a| + |b|$) $<$ $ε$ (by linear arithmetic, since $|a(m) - L| < \frac{ε}{2}$ and $|a(n) - L| < \frac{ε}{2}$).
@@ -3636,7 +3633,6 @@ Let $X$ be a topological space. Let $A$ be a set of elements of $X$. Suppose tha
 *Proof.*
 
 - As a set is open if and only if it is a neighborhood of each of its points, it suffices to show that for every $x \in A$, $A$ is a neighborhood of $x$.
-  - We have that $A$ is open if and only if for every $x \in A$, $A$ is a neighborhood of $x$ (as a set is open if and only if it is a neighborhood of each of its points).
 - Let $x \in A$.
 - By assumption, since $x \in A$, we can choose $U$ such that $U$ is open, $x \in U$, and $U \subseteq A$.
 - We show that $A$ is a neighborhood of $x$.
@@ -3961,8 +3957,8 @@ Let $A$ be a set of real numbers. Let $a$ be a real number. Suppose that $a \in 
 - We show both parts.
 - First, we show that $a$ is an upper bound of $A$.
   - We already know that $a$ is an upper bound of $A$, which is what we needed to show.
-- Next, we show that $a$ is a lower bound of $\mathrm{upperBounds}(A)$.
-  - Let $b \in \mathrm{upperBounds}(A)$.
+- Next, we show that $a$ is at most every upper bound of $A$.
+  - Let $b$ be an upper bound of $A$.
   - Since $a \in A$ and $b$ is an upper bound of $A$, $a \le b$ by the definition of upper bound.
 
 ### bound_from_larger_sup
@@ -3990,7 +3986,6 @@ Let $A$ and $B$ be sets of real numbers. Let $s$ and $t$ be real numbers. Suppos
 
 - Suppose, for contradiction, that there is no $b \in B$ such that $b$ is an upper bound of $A$.
 - Then for every $b \in B$, $b$ is not an upper bound of $A$.
-  - We have that there is no $b \in B$ such that $b$ is an upper bound of $A$ if and only if for every $x$, it is not the case that $x \in B$ and $x$ is an upper bound of $A$, if and only if for every $b \in B$, $b$ is not an upper bound of $A$.
 - We show that $s$ is an upper bound of $B$.
   - Let $b \in B$.
   - Suppose, for contradiction, that $b > s$.
@@ -4008,7 +4003,7 @@ Let $A$ and $B$ be sets of real numbers. Let $s$ and $t$ be real numbers. Suppos
 ### sup_of_rationals
 
 ```lean
-theorem sup_of_rationals {a b : ℝ} (hab : a < b) : IsLUB {x : ℝ | (∃ q : ℚ, (q : ℝ) = x) ∧ a ≤ x ∧ x ≤ b} b := by
+theorem sup_of_rationals {a b : ℝ} (hab : a < b) : IsLUB {x : ℝ | x ∈ Set.range ((↑) : ℚ → ℝ) ∧ a ≤ x ∧ x ≤ b} b := by
   constructor
   · rintro x ⟨-, -, hx⟩
     exact hx
@@ -4022,22 +4017,22 @@ theorem sup_of_rationals {a b : ℝ} (hab : a < b) : IsLUB {x : ℝ | (∃ q : �
     linarith
 ```
 
-Let $a$ and $b$ be real numbers. Suppose that $a < b$. Then $b$ is the least upper bound of $\{x \mid (\exists q, q = x) \land a \le x \land x \le b\}$.
+Let $a$ and $b$ be real numbers. Suppose that $a < b$. Then $b$ is the least upper bound of $\{x \mid x \in \mathbb{Q} \land a \le x \land x \le b\}$.
 
 *Proof.*
 
 - We show both parts.
-- First, we show that $b$ is an upper bound of $\{x \mid (\exists q, q = x) \land a \le x \land x \le b\}$.
-  - Let $x \in \{x \mid (\exists q, q = x) \land a \le x \land x \le b\}$.
+- First, we show that $b$ is an upper bound of $\{x \mid x \in \mathbb{Q} \land a \le x \land x \le b\}$.
+  - Let $x \in \{x \mid x \in \mathbb{Q} \land a \le x \land x \le b\}$.
   - Then $x \le b$.
-- Next, we show that $b$ is a lower bound of $\mathrm{upperBounds}(\{x \mid (\exists q, q = x) \land a \le x \land x \le b\})$.
-  - Let $c \in \mathrm{upperBounds}(\{x \mid (\exists q, q = x) \land a \le x \land x \le b\})$.
+- Next, we show that $b$ is at most every upper bound of $\{x \mid x \in \mathbb{Q} \land a \le x \land x \le b\}$.
+  - Let $c$ be an upper bound of $\{x \mid x \in \mathbb{Q} \land a \le x \land x \le b\}$.
   - Suppose, for contradiction, that $b > c$.
   - Then $c < b$.
-  - By `exists_rat_btwn`, since $a < b$ and $c < b$, we can choose $q$ such that $\max(a, c) < q$ and $q < b$.
+  - As there is a rational number between any two different real numbers, since $a < b$ and $c < b$, we can choose $q$ such that $\max(a, c) < q$ and $q < b$.
   - Because $\max(a, c) < q$, we have that $a < q$.
   - Because $\max(a, c) < q$, we have that $c < q$.
-  - Because $q < b$ and $a < q$, and $c$ is an upper bound of $\{x \mid (\exists q, q = x) \land a \le x \land x \le b\}$, we have that $q \le c$ by the definition of upper bound.
+  - Because $c$ is an upper bound of $\{x \mid x \in \mathbb{Q} \land a \le x \land x \le b\}$, $q < b$, and $a < q$, we have that $q \le c$ by the definition of upper bound.
   - This contradicts the fact that $c < q$ by linear arithmetic.
     - Adding $c < q$ and $q \le c$ gives a contradiction.
 
@@ -4074,7 +4069,7 @@ Let $x$ be a function from $\mathbb{N}$ to $\mathbb{R}$. Suppose that $x(0) = 0$
   - First, we show that $0 \le \sqrt{2 + x(n)}$.
     - As a square root is never negative, $0 \le \sqrt{2 + x(n)}$.
   - Next, we show that $\sqrt{2 + x(n)} \le 2$.
-    - This step is proved in Lean (by `rw`); no English explanation is available. Goal before: $\sqrt{2 + x(n)} \le 2$. Goal after: $2 + x(n) \le 2^{2}$.
+    - As squaring keeps the order of numbers that are not negative, it suffices to show that $2 + x(n) \le 2^{2}$.
     - Since $x(n) \le 2$, $2 + x(n) \le 2^{2}$ by linear arithmetic.
       - Suppose that $2^{2} < 2 + x(n)$.
       - Adding $x(n) \le 2$ and $2^{2} < 2 + x(n)$ gives a contradiction.
@@ -4096,11 +4091,11 @@ Let $x$ be a function from $\mathbb{N}$ to $\mathbb{R}$. Suppose that for every 
 
 *Proof.*
 
-- By `monotone_nat_of_le_succ`, it suffices to show that for every $n$, $x(n) \le x(n + 1)$.
+- As a sequence is monotone if no term is larger than the next one, it suffices to show that for every $n$, $x(n) \le x(n + 1)$.
 - Let $n$ be a natural number.
 - Because for every $y$, $0 \le x(y)$ and $x(y) \le 2$, we have that $0 \le x(n)$ and $x(n) \le 2$.
 - Since $x(y + 1) = \sqrt{2 + x(y)}$ for every $y$, it suffices to show that $x(n) \le \sqrt{2 + x(n)}$.
-- By `Real.le_sqrt_of_sq_le`, it suffices to show that $x(n)^{2} \le 2 + x(n)$.
+- As squaring keeps the order of numbers that are not negative, it suffices to show that $x(n)^{2} \le 2 + x(n)$.
 - Since $0 \le x(n)$ and $x(n) \le 2$, $x(n)^{2} \le 2 + x(n)$ by nonlinear arithmetic.
   - Suppose that $2 + x(n) < x(n)^{2}$.
   - Adding $x(n) \le 2$, $2 + x(n) < x(n)^{2}$, and $0 \le (0 - x(n)) (x(n) - 2)$ gives a contradiction.
@@ -4128,7 +4123,7 @@ Let $a$ be a function from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ be a real numbe
 - Take $N$.
 - Let $n \ge N$ be a natural number.
 - By the choice of $N$, it suffices to show that $φ(n) \ge N$.
-- We have $φ(n)$ $\ge$ $n$ (by `StrictMono.id_le`, since $φ$ is strictly increasing) $\ge$ $N$ (by assumption).
+- We have $φ(n)$ $\ge$ $n$ (as a strictly increasing function on $\mathbb{N}$ has a value of at least $n$ at each $n$, since $φ$ is strictly increasing) $\ge$ $N$ (by assumption).
 
 ## Homework in algebra
 
@@ -4190,10 +4185,9 @@ Let $G$ be a group. Let $g$ be an element of $G$. Let $m$ and $n$ be natural num
 
 - Because $g^{m} = 1$, we have that $|g| \mid m$, as the order of an element divides every exponent that gives $1$.
 - Because $g^{n} = 1$, we have that $|g| \mid n$, as the order of an element divides every exponent that gives $1$.
-- Because $|g| \mid m$ and $|g| \mid n$, we have that $|g| \mid \gcd(m, n)$, as a common divisor of $a$ and $b$ divides $\gcd(a, b)$.
+- Because $|g| \mid m$ and $|g| \mid n$, we have that $|g| \mid \gcd(m, n)$, as a common divisor of two numbers divides their greatest common divisor.
 - Because $m$ and $n$ are coprime and $|g| \mid \gcd(m, n)$, we have that $|g| \mid 1$.
-- By `orderOf_eq_one_iff`, it suffices to show that $|g| = 1$.
-  - We have that $g = 1$ if and only if $|g| = 1$ (by `orderOf_eq_one_iff`).
+- As only $1$ has the order $1$, it suffices to show that $|g| = 1$.
 - Since $|g| \mid 1$, $|g| = 1$, as only $1$ divides $1$.
 
 ### centralizer_closed
@@ -4215,11 +4209,12 @@ theorem centralizer_closed (a : G) :
       _ = x⁻¹ * a := by group
 ```
 
-Let $G$ be a group. Let $a$ be an element of $G$. Then $a \cdot 1 = 1 a \land (\forall x, \forall y, a x = x a \Rightarrow a y = y a \Rightarrow a (x y) = x y a) \land (\forall x, a x = x a \Rightarrow a x^{-1} = x^{-1} a)$.
+Let $G$ be a group. Let $a$ be an element of $G$. Then $a \cdot 1 = 1 a$; for every $x$ and $y$, if $a x = x a$ and $a y = y a$, then $a (x y) = x y a$; and for every $x$, if $a x = x a$ then $a x^{-1} = x^{-1} a$.
 
 *Proof.*
 
-- This step is proved in Lean (by `refine`); no English explanation is available. Goal before: $a \cdot 1 = 1 a \land (\forall x, \forall y, a x = x a \Rightarrow a y = y a \Rightarrow a (x y) = x y a) \land (\forall x, a x = x a \Rightarrow a x^{-1} = x^{-1} a)$. Goals after: for every $x$ and $y$, if $a x = x a$ and $a y = y a$, then $a (x y) = x y a$ and for every $x$, if $a x = x a$ then $a x^{-1} = x^{-1} a$.
+- We have that $a \cdot 1 = 1 a$ by simplification.
+- We show the other parts.
 - First, we show that for every $x$ and $y$, if $a x = x a$ and $a y = y a$, then $a (x y) = x y a$.
   - Let $x$ and $y$ be elements of $G$ and suppose that $a x = x a$ and $a y = y a$.
   - We have $a (x y)$ $=$ $a x y$ (by associativity) $=$ $x a y$ (since $a x = x a$) $=$ $x (a y)$ (by associativity) $=$ $x (y a)$ (since $a y = y a$) $=$ $x y a$ (by associativity).
@@ -4247,16 +4242,15 @@ Let $G$ be a group. Let $a$ and $b$ be elements of $G$. Suppose that $|a|$ and $
 
 *Proof.*
 
-- By `Subgroup.eq_bot_iff_forall`, it suffices to show that for every $x \in \langle a \rangle \cap \langle b \rangle$, $x = 1$.
-  - We have that $\langle a \rangle \cap \langle b \rangle = \{1\}$ if and only if for every $x \in \langle a \rangle \cap \langle b \rangle$, $x = 1$ (by `Subgroup.eq_bot_iff_forall`).
+- As a subgroup is trivial if $1$ is its only element, it suffices to show that for every $x \in \langle a \rangle \cap \langle b \rangle$, $x = 1$.
 - Let $x \in \langle a \rangle \cap \langle b \rangle$.
-- Then $|x| \mid |a|$ by `orderOf_dvd_of_mem_zpowers`.
-- Because $x \in \langle a \rangle \cap \langle b \rangle$, we have that $|x| \mid |b|$ by `orderOf_dvd_of_mem_zpowers`.
-- Because $|x| \mid |a|$ and $|x| \mid |b|$, we have that $|x| \mid \gcd(|a|, |b|)$, as a common divisor of $a$ and $b$ divides $\gcd(a, b)$.
+- Then $|x| \mid |a|$, as the order of an element of a cyclic group divides the order of a generator.
+- Because $x \in \langle a \rangle \cap \langle b \rangle$, we have that $|x| \mid |b|$, as the order of an element of a cyclic group divides the order of a generator.
+- Because $|x| \mid |a|$ and $|x| \mid |b|$, we have that $|x| \mid \gcd(|a|, |b|)$, as a common divisor of two numbers divides their greatest common divisor.
 - Because $|a|$ and $|b|$ are coprime and $|x| \mid \gcd(|a|, |b|)$, we have that $|x| \mid 1$.
 - We show that $x = 1$.
   - Because $|x| \mid 1$, we have that $|x| = 1$, as only $1$ divides $1$.
-  - Therefore, $x = 1$ by `orderOf_eq_one_iff`.
+  - Therefore, $x = 1$, as only $1$ has the order $1$.
 
 ## Homework in linear algebra
 
@@ -4269,7 +4263,7 @@ theorem trace_add' (A B : Matrix (Fin n) (Fin n) ℝ) : (A + B).trace = A.trace 
     _ = A.trace + B.trace := rfl
 ```
 
-Let $n$ be a natural number. Let $A$ and $B$ be matrixes. Then $\operatorname{tr} (A + B) = \operatorname{tr} A + \operatorname{tr} B$.
+Let $n$ be a natural number. Let $A$ and $B$ be square matrices of size $n$ over $\mathbb{R}$. Then $\operatorname{tr} (A + B) = \operatorname{tr} A + \operatorname{tr} B$.
 
 *Proof.*
 
@@ -4287,11 +4281,11 @@ theorem trace_comm (A B : Matrix (Fin n) (Fin n) ℝ) : (A * B).trace = (B * A).
 variable {K V : Type*} [Field K] [AddCommGroup V] [Module K V]
 ```
 
-Let $n$ be a natural number. Let $A$ and $B$ be matrixes. Then $\operatorname{tr} (A B) = \operatorname{tr} (B A)$.
+Let $n$ be a natural number. Let $A$ and $B$ be square matrices of size $n$ over $\mathbb{R}$. Then $\operatorname{tr} (A B) = \operatorname{tr} (B A)$.
 
 *Proof.*
 
-- We have $\operatorname{tr} (A B)$ $=$ $\sum_{i} \sum_{j} A(i, j) B(j, i)$ $=$ $\sum_{j} \sum_{i} A(i, j) B(j, i)$ (by `Finset.sum_comm`) $=$ $\sum_{j} \sum_{i} B(j, i) A(i, j)$ (by simplification) $=$ $\operatorname{tr} (B A)$.
+- We have $\operatorname{tr} (A B)$ $=$ $\sum_{i} \sum_{j} A(i, j) B(j, i)$ $=$ $\sum_{j} \sum_{i} A(i, j) B(j, i)$ (as the order of two finite sums can be changed) $=$ $\sum_{j} \sum_{i} B(j, i) A(i, j)$ (by simplification) $=$ $\operatorname{tr} (B A)$.
   - We have $\sum_{j} \sum_{i} A(i, j) B(j, i)$ $=$ $\sum_{j} \sum_{i} B(j, i) A(i, j)$ (by commutativity).
 
 ### subspace_criterion
@@ -4312,22 +4306,22 @@ theorem subspace_criterion {S : Set V} (hne : S.Nonempty) (h : ∀ x ∈ S, ∀ 
     rwa [add_zero] at this
 ```
 
-Let $K$ be a field. Let $V$ be a vector space over $K$. Let $S$ be a set of elements of $V$. Suppose that $S$ is nonempty. Suppose that for every $x \in V$, if $x \in S$, then for every $y \in V$, if $y \in S$, then for every $c \in K$, $c x + y \in S$. Then $0 \in S$, and $x + y \in S$ for every $x \in S$ and every $y \in S$, and for every $x \in V$, if $x \in S$, then $c x \in S$ for every $c \in K$.
+Let $K$ be a field. Let $V$ be a vector space over $K$. Let $S$ be a set of elements of $V$. Suppose that $S$ is nonempty. Suppose that for every $x \in S$, every $y \in S$, and every $c \in K$, $c x + y \in S$. Then $0 \in S$, and $x + y \in S$ for every $x \in S$ and every $y \in S$, and $c x \in S$ for every $x \in S$ and every $c \in K$.
 
 *Proof.*
 
 - Since $S$ is nonempty, we can choose $v \in S$.
 - We show that $0 \in S$.
   - Because $v \in S$, we have that $(-1) v + v \in S$ by assumption.
-  - Therefore, $-v + v \in S$ by `neg_one_smul`.
+  - Therefore, $-v + v \in S$.
   - Therefore, $0 \in S$.
 - We show both parts.
 - First, we show that for every $x \in S$ and every $y \in S$, $x + y \in S$.
   - Let $x \in S$. Let $y \in S$.
   - Because $x \in S$ and $y \in S$, we have that $1 x + y \in S$ by assumption.
   - Therefore, $x + y \in S$.
-- Next, we show that for every $x \in V$, if $x \in S$, then for every $c \in K$, $c x \in S$.
-  - Let $x \in S$. Let $c$.
+- Next, we show that for every $x \in S$ and every $c \in K$, $c x \in S$.
+  - Let $x \in S$. Let $c$ be an element of $K$.
   - Because $0 \in S$ and $x \in S$, we have that $c x + 0 \in S$ by assumption.
   - Therefore, $c x \in S$.
 
@@ -4360,8 +4354,7 @@ Let $a$ and $b$ be integers. Then $a b$ is odd if and only if $a$ and $b$ are od
 - First, we show that if $a b$ is odd then $a$ and $b$ are odd.
   - Suppose that $a b$ is odd.
   - Suppose, for contradiction, that it is not the case that $a$ and $b$ are odd.
-  - Because it is not the case that $a$ and $b$ are odd, if and only if $a$ is not odd or $b$ is not odd and it is not the case that $a$ and $b$ are odd, we have that $a$ is even or $b$ is even.
-    - We have that it is not the case that $a$ and $b$ are odd if and only if $a$ is not odd or $b$ is not odd (by `not_and_or`), if and only if $a$ is even or $b$ is not odd, if and only if $a$ is even or $b$ is even.
+  - Then $a$ is even or $b$ is even.
   - We consider two cases.
   - In the case where $a$ is even:
     - Because $a$ is even, we have that $a b$ is even, as a multiple of an even number is even.
@@ -4393,17 +4386,16 @@ theorem irrational_add_rational {x y : ℝ} (hx : Irrational x) (hy : ¬ Irratio
   linarith
 ```
 
-Let $x$ and $y$ be real numbers. Suppose that $x$ is irrational and $y$ is not irrational. Then $x + y$ is irrational.
+Let $x$ and $y$ be real numbers. Suppose that $x$ is irrational and $y$ is rational. Then $x + y$ is irrational.
 
 *Proof.*
 
-- Suppose, for contradiction, that $x + y \in \mathrm{cast}(\mathbb{Q})$.
-- Because $y$ is not irrational, we have that it is not the case that for all integers $a$ and $b$, if $b \neq 0$ then $y \neq \frac{a}{b}$ by `irrational_iff_ne_rational`.
+- Suppose, for contradiction, that $x + y$ is rational.
+- Because $y$ is rational, we have that it is not the case that for all integers $a$ and $b$, if $b \neq 0$ then $y \neq \frac{a}{b}$, as the rational numbers are the quotients of integers.
 - Therefore, there exist integers $a$ and $b$ such that $b \neq 0$ and $y = \frac{a}{b}$.
-  - We have that it is not the case that for all integers $a$ and $b$, if $b \neq 0$ then $y \neq \frac{a}{b}$ if and only if there exists an integer $z$ such that it is not the case that for every integer $b$, if $b \neq 0$ then $y \neq \frac{z}{b}$, if and only if there exist integers $a$ and $z$ such that it is not the case that if $z \neq 0$ then $y \neq \frac{a}{z}$, if and only if there exist integers $a$ and $b$ such that $b \neq 0$ and $\neg (y \neq \frac{a}{b})$, if and only if there exist integers $a$ and $b$ such that $b \neq 0$ and $y = \frac{a}{b}$.
 - Let $a$ and $b$ be such that $b \neq 0$ and $y = \frac{a}{b}$.
-- Since $x + y \in \mathrm{cast}(\mathbb{Q})$, we can choose $q$ such that $q = x + y$.
-- Since $x$ is irrational, it suffices to show that $x \in \mathrm{cast}(\mathbb{Q})$.
+- Since $x + y$ is rational, we can choose $q$ such that $q = x + y$.
+- Since $x$ is irrational, it suffices to show that $x$ is rational.
 - Take $q - \frac{a}{b}$.
 - By simplification, it suffices to show that $q - \frac{a}{b} = x$.
 - Since $y = \frac{a}{b}$ and $q = x + y$, $q - \frac{a}{b} = x$ by linear arithmetic.
@@ -4412,10 +4404,10 @@ Let $x$ and $y$ be real numbers. Suppose that $x$ is irrational and $y$ is not i
   - Suppose that $x < q - \frac{a}{b}$.
   - Adding $y = \frac{a}{b}$, $q = x + y$, and $x < q - \frac{a}{b}$ gives a contradiction.
 
-### sum_of_squares
+### sum_of_squares_formula
 
 ```lean
-theorem sum_of_squares (n : ℕ) : 6 * ∑ i ∈ Finset.range (n + 1), i ^ 2 = n * (n + 1) * (2 * n + 1) := by
+theorem sum_of_squares_formula (n : ℕ) : 6 * ∑ i ∈ Finset.range (n + 1), i ^ 2 = n * (n + 1) * (2 * n + 1) := by
   induction n with
   | zero => simp
   | succ n ih =>

@@ -1,4 +1,5 @@
 import Distill.Core.Citations
+import Mathlib.NumberTheory.Real.Irrational
 import Mathlib.Analysis.Calculus.FDeriv.Comp
 import Mathlib.Analysis.Calculus.MeanValue
 import Mathlib.Analysis.InnerProductSpace.Basic
@@ -63,7 +64,7 @@ distill obvious Set.mem_univ Set.mem_image Set.mem_image_of_mem Set.mem_preimage
   MonoidHom.mem_ker LinearMap.mem_ker RingHom.mem_ker Subgroup.mem_bot Subgroup.mem_top Submodule.mem_bot
   IsCompl.symm Equiv.symm_apply_apply Equiv.apply_symm_apply Set.toFinite Finset.finite_toSet
 
-distill obvious one_pos lt_of_le_of_ne' even_two_mul neg_sub le_of_max_le_left le_of_max_le_right abs_zero zpow_neg_one zpow_add_one zpow_zero zpow_one_add
+distill obvious not_and_or not_or not_imp neg_one_smul one_pos lt_of_le_of_ne' even_two_mul neg_sub le_of_max_le_left le_of_max_le_right abs_zero zpow_neg_one zpow_add_one zpow_zero zpow_one_add
   Right.add_pos_of_nonneg_of_pos OfNat.ofNat_ne_zero zero_pow Nat.le_succ_of_le add_le_iff_nonpos_right nonpos_iff_eq_zero Fintype.card_fin even_iff_two_dvd
   Set.diff_eq continuousOn_id continuousOn_const div_lt_iff₀ lt_div_iff₀ div_le_iff₀ le_div_iff₀ SMulCommClass.smul_comm
   congrFun' Eq.trans propext
@@ -138,7 +139,7 @@ distill fact dvd_mul_of_dvd_left dvd_mul_of_dvd_right Dvd.dvd.mul_left Dvd.dvd.m
 distill fact Nat.dvd_antisymm "two natural numbers that divide each other are equal"
 distill fact Nat.Prime.dvd_of_dvd_pow "a prime that divides a power of a number divides the number"
 distill fact Nat.gcd_dvd_left Nat.gcd_dvd_right "$\\gcd(a, b)$ divides $a$ and $b$"
-distill fact Nat.dvd_gcd "a common divisor of $a$ and $b$ divides $\\gcd(a, b)$"
+distill fact Nat.dvd_gcd "a common divisor of two numbers divides their greatest common divisor"
 distill fact Nat.find_spec "a property that some natural number has holds for a smallest one"
 
 distill fact Int.mul_emod Nat.mul_mod "the remainder of a product depends only on the remainders of its factors"
@@ -162,6 +163,16 @@ distill fact abs_sub "$|a - b| \\le |a| + |b|$"
 distill obvious inv_mul_cancel_left₀ mul_inv_cancel_left₀ inv_smul_smul₀ smul_inv_smul₀
 distill fact mul_left_cancel₀ mul_right_cancel₀ "a factor other than $0$ can be cancelled"
 distill fact add_left_cancel add_right_cancel "equal terms can be cancelled"
+distill fact exists_rat_btwn "there is a rational number between any two different real numbers"
+distill fact irrational_iff_ne_rational "the rational numbers are the quotients of integers"
+distill fact monotone_nat_of_le_succ "a sequence is monotone if no term is larger than the next one"
+distill fact StrictMono.id_le "a strictly increasing function on $\\mathbb{N}$ has a value of at least $n$ at each $n$"
+distill fact Real.le_sqrt_of_sq_le Real.le_sqrt Real.le_sqrt' Real.sqrt_le_left Real.sqrt_le_iff "squaring keeps the order of numbers that are not negative"
+distill fact Finset.sum_comm "the order of two finite sums can be changed"
+distill fact orderOf_eq_one_iff "only $1$ has the order $1$"
+distill fact orderOf_dvd_of_mem_zpowers "the order of an element of a cyclic group divides the order of a generator"
+distill fact Subgroup.mem_center_iff "the elements of the center commute with every element"
+distill fact Subgroup.eq_bot_iff_forall "a subgroup is trivial if $1$ is its only element"
 distill fact dist_pos "different points have a positive distance"
 distill fact dist_eq_zero "only equal points have the distance $0$"
 distill fact dist_triangle_left dist_triangle_right "distances satisfy the triangle inequality"

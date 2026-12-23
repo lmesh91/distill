@@ -100,8 +100,19 @@ private def traceStep (declName : Name) (step : ExtractedStep) (planned : Planne
     let claim ← instantiateMVars (← if made.isSome then inferType proof else pure before.type)
     let proof := if isTacticProof proof then proof else markMethod step.stxKind proof
     let moves ← traceProof { declName, claim, proof }
-    -- "This contradicts the fact that n + 1 ≤ n" says no more than the step.
-    return if moves.size == 1 && moves[0]! matches .contradiction .. then #[] else moves
+    return if repeats moves then #[] else moves
+where
+  /-- "This contradicts the fact that n + 1 ≤ n" says no more than the step, and "P if and only if Q, by
+  the theorem" no more than "by the theorem, it suffices to show Q". How "not" moves through a statement
+  needs no explanation at all. -/
+  repeats (moves : Array (Move Formula Reason)) : Bool :=
+    let names (r : Reason) := r.theorems.map (·.declName)
+    match moves, planned.action with
+    | #[.contradiction ..], _ => true
+    | #[.calculate _ #[link]], .move (.reduce _ reason _) => !reason.theorems.isEmpty && names link.reason == names reason
+    | #[.calculate start links], _ =>
+      start.expr.consumeMData.isAppOf ``Not && links.all fun l => l.reason.isNone && l.facts.isEmpty
+    | _, _ => false
 
 /-- The facts and the reason behind a claim that was written in English. The parts of its proof that Lean
 found are recorded while it is checked, and this says them in the same words as for any other proof. -/
@@ -425,9 +436,12 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
   -- Goal split (`ext` / `apply`)
   if step.goalsAfter.length > step.goalsBefore.length then
     let ext? := step.usedConstants.find? (isExtLemma env) <|> leanExt?
-    let splits := step.assignedExpr?.any (leavesParts env)
+    let known ← match step.assignedExpr?, goalBefore? with
+      | some val, some md => try ciAfter.runMetaM lctxBefore (knownParts declName md.type val) catch _ => pure #[]
+      | _, _ => pure #[]
+    let splits := !known.isEmpty || step.assignedExpr?.any (leavesParts env)
     if ext?.isNone && !splits then
-      if step.hasNestedTactic || !step.hasTermInfo then return ← mkOpaque
+      if !step.hasTermInfo then return ← mkOpaque
       let some val := step.assignedExpr? | return ← mkOpaque
       if isUnsupportedTerm env val then return ← mkOpaque
     let (bad, allSub, parts) ← ciAfter.runMetaM lctxAfter do
@@ -477,6 +491,7 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
         catch _ => return { goal }
       let branches := branches.mapIdx fun i (b : Branch) => { b with goal := parts[i]?.getD b.goal }
       return #[mkStep (.move (.split parts into reason)) (branches := branches)]
+    if !known.isEmpty then return asSteps (known.push (.split parts .others {}))
     if splits then
       let isIff := step.assignedExpr?.any (·.consumeMData.isAppOf ``Iff.intro)
       return #[mkStep (.move (.split parts (if isIff then .directions else .parts) {}))]
@@ -487,6 +502,7 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
           return { theorems := (← analyzeProofTerm declName lctxBefore md.type val).2.theorems }
         catch _ => pure {}
       | _, _ => pure {}
+    if step.hasNestedTactic && reason.theorems.size > 3 then return ← mkOpaque
     return #[mkStep (.move (.split parts .parts reason))]
   -- Single-goal transition (`intro` / `have` / `apply`)
   let introduced := newlyIntroducedDeclsPlan lctxBefore lctxAfter
@@ -589,7 +605,7 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
   let valClean := val.consumeMData
   -- `subst` changes the facts too.
   let replacesVariable := (valClean.find? fun e => substitutions.any e.isAppOf).isSome
-  if !step.hasTermInfo || step.hasNestedTactic || replacesVariable ||
+  if !step.hasTermInfo || replacesVariable ||
      isUnsupportedTerm env valClean || !valClean.isApp then
     return ← mkOpaque
   let some goalAfter := step.goalsAfter.head?.bind (goalFormula? step.mctxAfter)
@@ -607,6 +623,8 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
         return (← facts.mapM (Formula.of ·), reason)
       catch _ => pure (#[], {})
     | none => pure (#[], {})
+  -- A proof by tactics inside can use more theorems than a reader can follow.
+  if step.hasNestedTactic && reason.theorems.size > 3 then return ← mkOpaque
   return #[mkStep (.move (.reduce goalAfter reason facts))]
 
 end

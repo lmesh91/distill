@@ -47,6 +47,8 @@ inductive Parts where
   | inclusions
   | directions
   | parts
+  /-- The parts that are left after some have been shown. -/
+  | others
   /-- The goals of an extensionality lemma, which is the reason. -/
   | extensional
   deriving Inhabited, BEq
@@ -318,18 +320,20 @@ where go : Move Formula Reason → MetaM Phrase
     let kind? := match kinds with
       | some kind :: _ => if kinds.all fun k => k.any fun k : SaidConcept => k.one.source == kind.one.source then some kind else none
       | _ => none
-    let ofKind (objects : List Phrase) : Phrase := match kind? with
+    let ofKind (objects : List Phrase) (kind? := kind?) : Phrase := match kind? with
       | none => listPhrases objects
       | some kind => listPhrases objects ++ " be " ++ (if objects.length == 1 then withArticle kind.one else kind.many)
-    let say_ (items : Array (Intro Formula)) : MetaM (List (Bool × Phrase)) := items.toList.mapM fun
-      | .object x none => return (true, ← x.phrase)
+    let say_ (items : Array (Intro Formula)) : MetaM (List (Bool × Phrase × Option SaidConcept)) := items.toList.mapM fun
+      | .object x none => return (true, ← x.phrase, ← x.kind?)
       | .object x (some type) =>
-        return (true, Core.say "{x} : {type}" [("x", ← x.phrase), ("type", ← type.phrase)])
-      | .member f => return (true, ← f.phrase)
-      | .fact f => return (false, ← f.asClaim)
-      | .described _ f => return (true, ← f.phrase)
-    let sayOne := fun (isObject, p) =>
-      if isObject then Core.say "Let {it}." [("it", ofKind [p])] else Core.say "Suppose that {it}." [("it", p)]
+        return (true, Core.say "{x} : {type}" [("x", ← x.phrase), ("type", ← type.phrase)], none)
+      | .member f => do
+        let said ← f.phrase
+        return (true, (← f.printing (asNoun? f.expr)).elim said said.shownAs, none)
+      | .fact f => return (false, ← f.asClaim, none)
+      | .described _ f => return (true, ← f.phrase, none)
+    let sayOne := fun (isObject, p, kind?) =>
+      if isObject then Core.say "Let {it}." [("it", ofKind [p] kind?)] else Core.say "Suppose that {it}." [("it", p)]
     -- Distill source has a sentence for each, and the reader sees them joined.
     let source := "\n".intercalate ((← say_ items).map (sayOne · |>.source))
     -- "Let ε > 0", as the goal has just said what `ε` is.
@@ -339,13 +343,13 @@ where go : Move Formula Reason → MetaM Phrase
     let introduced ← say_ items
     let sentences := introduced.map sayOne
     let (objects, facts) := (introduced.filter (·.1), introduced.filter (!·.1))
-    let slots := [("objects", ofKind (objects.map (·.2))), ("facts", listPhrases (facts.map (·.2)))]
+    let slots := [("objects", ofKind (objects.map (·.2.1))), ("facts", listPhrases (facts.map (·.2.1)))]
     let inOrder := (introduced.dropWhile (·.1)).all (!·.1)
     let hasMember := items.any fun | .member _ => true | _ => false
     let shown :=
       if items.isEmpty then Core.say "Introduce the goal variables."
       else if !inOrder || (hasMember && items.size > 1) ||
-          (facts.length > 1 && facts.any (·.2.hasWords)) then
+          (facts.length > 1 && facts.any (·.2.1.hasWords)) then
         joinSentences sentences
       else if facts.isEmpty then
         Core.say (if hasMember || kind?.isSome then "Let {objects}." else "Let {objects} be arbitrary.") slots
@@ -430,6 +434,7 @@ where go : Move Formula Reason → MetaM Phrase
       | .extensional =>
         if two then ("We prove both parts.", "{by}we show both parts: {parts}.")
         else ("We apply extensionality.", "{by}we apply extensionality.")
+      | .others => (if two then "We prove both parts." else "We prove all parts.", "{by}we show the other parts.")
       | .parts =>
         let done := if two then "We prove both parts." else "We prove all parts."
         (if reason.isNone then done else r.before.source ++ done.decapitalize,

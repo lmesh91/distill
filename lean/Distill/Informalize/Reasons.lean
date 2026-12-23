@@ -323,6 +323,7 @@ def nameTheorem (declName : Name) (used claim : Expr) : MetaM TheoremName := do
   -- "P ↔ Q and P, so Q" says less than the name of the theorem.
   if let some (p, q) := says.iff? then
     if (← readsTheSame p claim) || (← readsTheSame q claim) then return lean
+    if (← getLCtx).any fun d => d.type == p || d.type == q then return lean
   return .statement (← Formula.of says)
 
 /-- The theorem that `used` is an application of, if a reader should hear about it. -/
