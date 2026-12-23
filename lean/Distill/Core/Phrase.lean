@@ -179,6 +179,12 @@ def listPhrases (ps : List Phrase) : Phrase :=
     more.dropLast.foldl (init := a) (fun (out p : Phrase) => out ++ ", " ++ p) ++ ", and " ++
       more.getLast!
 
+/-- The phrase at the start of a sentence. A formula stays as it is. -/
+def Phrase.capitalize (p : Phrase) : Phrase :=
+  match p.text[0]? with
+  | some (TextPart.text s) => { text := p.text.set! 0 (TextPart.text s.capitalize), source := p.source.capitalize }
+  | _ => p
+
 /-- One sentence after another. -/
 def joinSentences : List Phrase → Phrase
   | [] => {}

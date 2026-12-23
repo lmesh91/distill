@@ -82,11 +82,15 @@ structure ExtractedDecl where
   declBodyText? : Option String := none
 
 /-- How many variables and assumptions the proof begins with, if it is made of steps. -/
-def ExtractedDecl.arity? (d : ExtractedDecl) : Option Nat := do
+def ExtractedDecl.binderCount? (d : ExtractedDecl) : Option Nat := do
   let first ← d.steps[0]?
-  guard (first.sourceMode == .english)
   let goal ← first.mctxBefore.findDecl? (← first.goalsBefore.head?)
   return goal.lctx.foldl (init := 0) fun n x => if x.isImplementationDetail then n else n + 1
+
+/-- The same for a proof in English, which begins with all of them. -/
+def ExtractedDecl.arity? (d : ExtractedDecl) : Option Nat := do
+  guard ((← d.steps[0]?).sourceMode == .english)
+  d.binderCount?
 
 /-- When Lean gives up on a hole in a statement (`∃ x, True`), the hole stays in the declaration
 after everything known about it is gone, and looking it up panics. The same happens to universes.

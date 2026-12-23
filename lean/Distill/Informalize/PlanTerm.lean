@@ -78,14 +78,20 @@ partial def planCompoundClose (env : Environment) (declName : Name)
     if goalType.eq?.isNone || links.size < 2 then return none
     return some <| mkLeanStep idx (.move (.calculate start links)) span (.exact (← Formula.of valClean))
       (origin := origin) (folded := isGen) (admittedDeps := admittedDeps) (concludes? := some goalType)
+  -- "x ∈ A and f x = y" is two facts, not a step.
+  let rec partsOf (a aTy : Expr) : MetaM (Array (Expr × Expr)) := do
+    if !a.consumeMData.isAppOfArity ``And.intro 4 then return #[(a, aTy)]
+    (← collectDirectProofArgs a).flatMapM fun (a, aTy) => partsOf a aTy
   let proofArgs ← collectDirectProofArgs valClean
+  let proofArgs ← if valClean.isAppOf ``And.intro then pure proofArgs else
+    proofArgs.flatMapM fun (a, aTy) => partsOf a aTy
+  -- "f x = f x" goes without saying.
+  let proofArgs := proofArgs.filter fun (_, aTy) => !(aTy.eq?.any fun (_, x, y) => x == y)
   let steps ← proofArgs.filterM fun (a, _) => return !(← isTrivialProofArg a)
   if steps.isEmpty then return none
   -- What is left uses the claims of these steps, which stand for their proofs.
-  let rest ← valClean.getAppArgs.mapM fun a => do
-    match steps.find? (·.1 == a) with
-    | some (_, aTy) => mkFreshExprMVar aTy
-    | none => return a
+  let claimed ← steps.mapM fun (a, aTy) => return (a, ← mkFreshExprMVar aTy)
+  let rest := valClean.getAppArgs.map (·.replace fun a => (claimed.find? (·.1 == a)).map (·.2))
   let outer := mkAppN valClean.getAppFn rest
   if isUnsupportedTerm env outer then return none
   let goal ← Formula.of goalType

@@ -2,6 +2,7 @@ import Lean
 import Distill.Core.Registry
 import Distill.Core.Document
 import Distill.Informalize.PlanCases
+import Distill.Informalize.Tidy
 
 /-!
 # Distill.Informalize.Plan
@@ -249,7 +250,12 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
           planExprProof env declName step.span md.type valClean step.idx
         catch _ => pure #[]
       | none => pure #[]
-    let hasCases := (findOrElimInfo? valClean).any (·.2.2.2.isSome)
+    let hasCases ← match goalBefore? with
+      | none => pure false
+      | some md => try ciAfter.runMetaM lctxBefore do
+          if (contradicting? valClean).isSome || (← elimination? valClean).isSome then return true
+          return valClean.isAppOfArity ``Exists.intro 4 && (← whnfR (← instantiateMVars md.type)).isAppOf ``Exists
+        catch _ => pure false
     if hasCases || valClean.isAppOfArity ``Iff.intro 4 then
       let dec ← planViaExpr
       if !dec.isEmpty then
@@ -453,6 +459,9 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
     if let #[{ action := .move (.claim _ facts reason@{ method? := some _, .. } _ true), trace, .. }] := kids then
       return #[{ mkStep (.move (.claim claims facts reason .plain (closes := false)))
         (concludes? := primary.expr) with trace }]
+    -- A proof of several steps is announced. The steps give the reason.
+    if let (#[claim], true) := (claims, kids.size ≥ 2 && kids.all (·.sourceMode == .lean)) then
+      return #[mkStep (.move (.prove claim {})) (children := kids) (concludes? := primary.expr)]
     return #[mkStep (.move (.claim claims cited reason .plain (closes := false))) (children := kids)
       (concludes? := primary.expr)]
   let some val := step.assignedExpr? | return ← mkOpaque
@@ -648,7 +657,7 @@ def planDecl (d : ExtractedDecl) : IO (Array PlannedStep) := do
     for s in d.steps do
       flatPlanned := flatPlanned ++ (← planStep d.declName s)
     let (rawPlanned, _) := pairBranchGoals flatPlanned
-    return (annotateAdmittedSteps (groupPlannedSteps rawPlanned) {}).1
+    return (annotateAdmittedSteps (groupPlannedSteps (tidy rawPlanned)) {}).1
   else if d.endsUnfinished then return #[]
   else if let some val := d.proofTerm? then
     let planned ←
@@ -667,7 +676,7 @@ def planDecl (d : ExtractedDecl) : IO (Array PlannedStep) := do
             let proof := if body.hasLooseBVars then reduced else body
             planExprProof d.ctx.env d.declName d.span bodyTy proof 0
       catch _ => pure #[]
-    return groupPlannedSteps planned
+    return groupPlannedSteps (tidy planned)
   else return #[]
 
 end Distill.Informalize

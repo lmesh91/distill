@@ -40,17 +40,28 @@ private def inCase [Inhabited α] (before : LocalContext) (goal : MetavarDecl) (
 
 /-- A case that a tactic made. After the pattern `rfl`, the equation is only in the statement that was
 taken apart. -/
-private def readTacticCase (before : LocalContext) (goal : MetavarDecl) (targets : Array Expr)
+private def readTacticCase (before : LocalContext) (old : Expr) (goal : MetavarDecl) (targets : Array Expr)
     (statement? : Option Expr) (a : Alternative) (named : Array Name) : MetaM GivenCase :=
   inCase before goal targets fun added => do
     let added := added.filter (!named.contains ·.userName)
     let case_ ← readCase targets a added
-    let some statement := statement? | return case_
-    let isLost := before.any fun d => !d.isImplementationDetail && !goal.lctx.contains d.fvarId &&
-      !targets.any (·.consumeMData == d.toExpr) && !goal.lctx.usesUserName d.userName
-    if !isLost && !case_.facts.isEmpty then return case_
-    let equations ← equationsIn statement (← case_.objects.mapM fun x => pure x.expr)
-    return { case_ with facts := case_.facts ++ equations.filter fun e => !case_.facts.any e.same }
+    let lost := before.foldl (init := #[]) fun out d =>
+      if d.isImplementationDetail || goal.lctx.contains d.fvarId ||
+        targets.any (·.consumeMData == d.toExpr) || goal.lctx.usesUserName d.userName then out else out.push d
+    if lost.isEmpty && !case_.facts.isEmpty then return case_
+    if let some statement := statement? then
+      let equations ← equationsIn statement (← case_.objects.mapM fun x => pure x.expr)
+      let equations := equations.filter fun e => !case_.facts.any e.same
+      if !equations.isEmpty then return { case_ with facts := case_.facts ++ equations }
+    -- What the variable became can be seen in the goal.
+    let mut facts := case_.facts
+    for d in lost do
+      if ← isProp d.type then continue
+      let value ← mkFreshExprMVar d.type
+      if ← isDefEq (old.replaceFVar d.toExpr value) goal.type then
+        let value ← instantiateMVars value
+        if !value.hasExprMVar && value != d.toExpr then facts := facts.push (← Formula.of (← mkEq d.toExpr value))
+    return { case_ with facts }
 
 /-- After `fun x h => …`, what is taken apart, and the variables before it. -/
 private partial def openIntros [Inhabited α] (value : Expr) (k : Array Expr → Elimination → MetaM (Option α)) :
@@ -74,13 +85,11 @@ private def planTargets (declName : Name) (step : ExtractedStep) (before : Metav
   let types ← targets.mapM fun t => do instantiateMVars (← inferType t)
   let isTarget (x : Expr) := targets.any (·.consumeMData == x)
   let named ← (xs.filter (!isTarget ·)).mapM (·.fvarId!.getUserName)
-  let towardsFalse ← do
-    if goals.size != 1 || xs.isEmpty then pure false else
-      let mut type ← instantiateMVars before.type
-      for x in xs do
-        let .forallE _ _ b _ ← whnf type | break
-        type := b.instantiate1 x
-      pure type.consumeMData.isFalse
+  let mut old ← instantiateMVars before.type
+  for x in xs do
+    let .forallE _ _ b _ ← whnf old | break
+    old := b.instantiate1 x
+  let towardsFalse := goals.size == 1 && !xs.isEmpty && old.consumeMData.isFalse
   let intros ← withLCtx (← withReadableNames (← getLCtx)) (← getLocalInstances) do
     introMoves (← xs.mapM (·.fvarId!.getDecl)) towardsFalse
   if goals.isEmpty then
@@ -99,7 +108,7 @@ private def planTargets (declName : Name) (step : ExtractedStep) (before : Metav
     let a := if goals.size == alternatives.size then alternatives[i]! else
       { isHypothesis := #[], values := #[], goal := default, proof := default }
     let statement? := if statements.size == goals.size then statements[i]? else none
-    cases := cases.push (goal, ← readTacticCase lctx goal targets statement? a named)
+    cases := cases.push (goal, ← readTacticCase lctx old goal targets statement? a named)
   if let #[(_, only)] := cases then
     if !elimination.isInduction then
       let some moves ← inCase lctx goals[0]! targets fun _ => openTargets declName targets types only | return none
@@ -159,7 +168,15 @@ partial def planPartial (declName : Name) (goal proof : Expr) : MetaM (Option (A
     return some (claims ++ (if inner.consumeMData.getAppFn.isMVar then #[.reduce left {}] else #[]) ++ rest)
   | (``Or.inl, #[a, _, inner]) => reduceTo a inner
   | (``Or.inr, #[_, b, inner]) => reduceTo b inner
-  | _ => return none
+  | (c, args) =>
+    -- The only field of a structure, such as `Continuous`.
+    let env ← getEnv
+    let some (.ctorInfo info) := env.find? c | return none
+    if !isStructure env info.induct || args.size != info.numParams + 1 || info.numFields != 1 then return none
+    let inner := args.back!
+    if !inner.consumeMData.getAppFn.isMVar then return none
+    let left ← Formula.of (← instantiateMVars (← inferType inner)).headBeta
+    return some #[.reduce left { definition? := findByDecl? env info.induct }]
 where
   reduceTo (goal inner : Expr) : MetaM (Option (Array (Move Formula Reason))) := do
     let some rest ← planPartial declName goal inner | return none

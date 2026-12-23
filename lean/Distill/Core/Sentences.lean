@@ -169,6 +169,7 @@ where
     if e.isAppOfArity ``Not 1 && e.appArg!.isAppOfArity ``Membership.mem 5 then
       let member := e.appArg!
       return mathPhrase s!"{← ppExprClean member.appArg!} ∉ {← ppExprClean member.appFn!.appArg!}"
+    if let some (_, a, b) := (e.not?).bind (·.eq?) then return ← formula (← mkAppM ``Ne #[a, b])
     -- With the types that Lean needs, since `2 / 3 < 1` is about natural numbers.
     return mathPhrase (← if ← isProp e then ppClaim e else ppExprClean e)
   /-- A proposition without connectives. -/
@@ -183,7 +184,7 @@ where
     if e.consumeMData.isAppOfArity op 2 then e.consumeMData.appFn!.appArg! :: parts op e.consumeMData.appArg! else [e]
   /-- Go under a binder, with a name that says enough about its type. -/
   bind (needsTypes : Bool) (x : Name) (type body : Expr) (index : Nat)
-      (k : Phrase → Option SaidConcept → Expr → MetaM Phrase) : MetaM Phrase := do
+      (k : Phrase → Option SaidConcept → Expr → Expr → MetaM Phrase) : MetaM Phrase := do
     -- "for every x" about another `x` than the one in context would confuse.
     let isTaken (name : String) : MetaM Bool := return (← getLCtx).usesUserName (.mkSimple name)
     let name := cleanBinderName x false index
@@ -192,8 +193,21 @@ where
       else pure name
     let noun? ← if needsTypes then typeNoun? type else pure none
     let mut shown := mathPhrase name
-    if needsTypes && noun?.isNone then shown := shown ++ " : " ++ mathPhrase (← ppExprClean type)
-    withLocalDeclD (.mkSimple name) type fun v => k shown noun? (body.instantiate1 v).headBeta
+    if needsTypes && noun?.isNone then
+      let type_ ← ppExprClean type
+      let typed := shown ++ " : " ++ mathPhrase type_
+      -- To a reader, a group is a set.
+      shown := if type.isFVar then { typed with text := #[.math s!"{name} ∈ {type_}"] } else typed
+    withLocalDeclD (.mkSimple name) type fun v => k shown noun? v (body.instantiate1 v).headBeta
+  /-- `p` compares `x` with something else, so that "for every ε > 0" can say both. -/
+  isAbout (x p : Expr) : Bool :=
+    let p := p.consumeMData
+    let args := p.getAppArgs
+    let sides? := match p.getAppFn.constName? with
+      | some ``Membership.mem => if args.size == 5 then some (args[4]!, args[3]!) else none
+      | some c => if [``GT.gt, ``LT.lt, ``GE.ge, ``LE.le].contains c && args.size == 4 then some (args[2]!, args[3]!) else none
+      | none => none
+    sides?.any fun (a, b) => a == x && !b.containsFVar x.fvarId!
   /-- "natural numbers m and n and every set A" -/
   sayObjects (xs : List (Phrase × Option SaidConcept)) : Phrase := Id.run do
     let mut groups : List (List Phrase × Option SaidConcept) := []
@@ -218,7 +232,11 @@ where
     let forEvery (body : Phrase) : Phrase := if vars.isEmpty then body else sayObjects vars ++ ", " ++ body
     match ← shapeOf? e, e with
     | some .forEvery, .forallE x type body _ =>
-      bind needsTypes x type body vars.length fun x noun? body => go needsTypes body (vars ++ [(x, noun?)])
+      bind needsTypes x type body vars.length fun x noun? v body => do
+        if let .forallE _ p q _ := body then
+          if !q.hasLooseBVars && isAbout v p && (noun?.isSome || !needsTypes) then
+            return ← go needsTypes q (vars ++ [(← formula p, noun?)])
+        go needsTypes body (vars ++ [(x, noun?)])
     | some .implies, .forallE _ p q _ =>
       let isFlat ← (parts ``And p).allM isSimple
       let p ← if isFlat then go needsTypes p else formula p
@@ -239,7 +257,11 @@ where
       return forEvery (sides[0]! ++ " if and only if " ++ sides[1]!)
     | some .exists_, _ =>
       let .lam x type body _ := e.appArg! | return forEvery (← formula e)
-      return forEvery (← bind needsTypes x type body vars.length fun x noun? body => do
+      return forEvery (← bind needsTypes x type body vars.length fun x noun? v body => do
+        let (x, body) ← match body.consumeMData.getAppFnArgs with
+          | (``And, #[p, q]) =>
+            if isAbout v p && (noun?.isSome || !needsTypes) then pure (← formula p, q) else pure (x, body)
+          | _ => pure (x, body)
         let object := match noun? with
           | some n => withArticle (n.named [x])
           | none => x

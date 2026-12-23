@@ -1,7 +1,7 @@
 # A gallery of ordinary proofs
 
 Written by `lean/mathlib/gallery.py` from `DistillMathlib/Gallery.lean`; do not edit. The Lean is what a
-person wrote, and the English is what Distill makes of it. 27 of 30 are explained in full.
+person wrote, and the English is what Distill makes of it. 29 of 30 are explained in full.
 
 ## Numbers
 
@@ -91,22 +91,18 @@ proof
   We proceed by induction on n.
   Base case:
     It suffices to show that there exists k such that 0 = 2 * k.
-    We show that there exists k such that 0 = 2 * k.
-      We have that 0 = 0.
-      Since 0 = 0, there exists k such that 0 = 2 * k.
+    We claim that k = 0 works.
   Inductive step:
     Suppose that the claim holds for n.
     Since (∃ k, n = 2 * k) ∨ ∃ k, n = 2 * k + 1, we consider two cases.
     Case n = 2 * k holds for some k.
       It suffices to show that there exists y such that n + 1 = 2 * y + 1.
-      We show that there exists y such that n + 1 = 2 * y + 1.
-        Because n = 2 * k, we have that n + 1 = 2 * k + 1 by arithmetic.
-        Since n + 1 = 2 * k + 1, there exists y such that n + 1 = 2 * y + 1.
+      Take k' = k.
+      Since n = 2 * k, n + 1 = 2 * k + 1 by arithmetic.
     Case n = 2 * k + 1 holds for some k.
       It suffices to show that there exists y such that n + 1 = 2 * y.
-      We show that there exists y such that n + 1 = 2 * y.
-        Because n = 2 * k + 1, we have that n + 1 = 2 * (k + 1) by arithmetic.
-        Since n + 1 = 2 * (k + 1), there exists y such that n + 1 = 2 * y.
+      Take k' = k + 1.
+      Since n = 2 * k + 1, n + 1 = 2 * (k + 1) by arithmetic.
 ```
 
 ### sum_first
@@ -176,11 +172,9 @@ distill theorem even of even square
   Then n is even.
 proof
   Suppose, for contradiction, that n is not even.
-  Because ¬Even n ↔ Odd n and n is not even, we have that n is odd.
+  Because n is not even, we have that n is odd by Nat.not_even_iff_odd.
   Because n is odd, we have that n ^ 2 is odd by Odd.pow.
-  We show that False.
-    Because ¬Even (n ^ 2) ↔ Odd (n ^ 2) and n ^ 2 is odd, we have that n ^ 2 is not even.
-    This contradicts the fact that n ^ 2 is even and n ^ 2 is not even.
+  This contradicts the fact that n ^ 2 is even by Nat.not_even_iff_odd.
 ```
 
 ### no_largest
@@ -197,9 +191,9 @@ distill theorem no largest
   ¬∃ N, ∀ (n : ℕ), n ≤ N.
 proof
   Suppose, for contradiction, that there exists a natural number N such that for every natural number n, n ≤ N.
-  Let N be such that ∀ (n : ℕ), n ≤ N.
+  Let N be such an element.
   Because for every n, n ≤ N, we have that N + 1 ≤ N.
-  This contradicts the fact that N + 1 ≤ N by arithmetic.
+  This is a contradiction by arithmetic.
 ```
 
 ### square_mod_three
@@ -323,8 +317,8 @@ distill theorem comp surjective
   Then g ∘ f is surjective.
 proof
   Let z.
-  By the definition of surjective, since g is surjective, we can choose y such that g y = z.
-  By the definition of surjective, since f is surjective, we can choose x such that f x = y.
+  Since g is surjective, we can choose y such that g y = z.
+  Since f is surjective, we can choose x such that f x = y.
   Take a = x.
   We have (g ∘ f) x = g (f x) (by Function.comp_apply) = g y (since f x = y) = z (by assumption).
 ```
@@ -355,39 +349,25 @@ proof
   First, we show that if y ∈ f '' (A ∪ B) then y ∈ f '' A ∪ f '' B.
     Suppose that y ∈ f '' (A ∪ B).
     Since y ∈ f '' (A ∪ B), we consider two cases.
-    Case x ∈ A holds for some x.
+    Case x ∈ A and y = f x hold for some x.
       We show that f x ∈ f '' A ∪ f '' B.
-        We show that f x ∈ f '' A.
-          We show that x ∈ A and f x = f x.
-            We have that f x = f x.
-            Therefore, x ∈ A and f x = f x.
-          Since x ∈ A and f x = f x, f x ∈ f '' A by the definition of image.
+        Because x ∈ A, we have that f x ∈ f '' A by the definition of image.
         Since f x ∈ f '' A, f x ∈ f '' A ∪ f '' B by the definition of union.
-    Case x ∈ B holds for some x.
+    Case x ∈ B and y = f x hold for some x.
       We show that f x ∈ f '' A ∪ f '' B.
-        We show that f x ∈ f '' B.
-          We show that x ∈ B and f x = f x.
-            We have that f x = f x.
-            Therefore, x ∈ B and f x = f x.
-          Since x ∈ B and f x = f x, f x ∈ f '' B by the definition of image.
+        Because x ∈ B, we have that f x ∈ f '' B by the definition of image.
         Since f x ∈ f '' B, f x ∈ f '' A ∪ f '' B by the definition of union.
   Next, we show that if y ∈ f '' A ∪ f '' B then y ∈ f '' (A ∪ B).
     Suppose that y ∈ f '' A ∪ f '' B.
     Since y ∈ f '' A ∪ f '' B, we consider two cases.
     Case x ∈ A and f x = y hold for some x.
       We show that f x ∈ f '' (A ∪ B).
-        We show that x ∈ A ∪ B and f x = f x.
-          Because x ∈ A, we have that x ∈ A ∪ B by the definition of union.
-          We have that f x = f x.
-          Therefore, x ∈ A ∪ B and f x = f x.
-        Since x ∈ A ∪ B and f x = f x, f x ∈ f '' (A ∪ B) by the definition of image.
+        Because x ∈ A, we have that x ∈ A ∪ B by the definition of union.
+        Since x ∈ A ∪ B, f x ∈ f '' (A ∪ B) by the definition of image.
     Case x ∈ B and f x = y hold for some x.
       We show that f x ∈ f '' (A ∪ B).
-        We show that x ∈ A ∪ B and f x = f x.
-          Because x ∈ B, we have that x ∈ A ∪ B by the definition of union.
-          We have that f x = f x.
-          Therefore, x ∈ A ∪ B and f x = f x.
-        Since x ∈ A ∪ B and f x = f x, f x ∈ f '' (A ∪ B) by the definition of image.
+        Because x ∈ B, we have that x ∈ A ∪ B by the definition of union.
+        Since x ∈ A ∪ B, f x ∈ f '' (A ∪ B) by the definition of image.
 ```
 
 ### subset_preimage_image
@@ -405,11 +385,7 @@ distill theorem subset preimage image
   Then A ⊆ f ⁻¹' f '' A.
 proof
   Let x ∈ A.
-  We show that x ∈ f ⁻¹' f '' A.
-    We show that x ∈ A and f x = f x.
-      We have that f x = f x.
-      Therefore, x ∈ A and f x = f x.
-    Since x ∈ A and f x = f x, x ∈ f ⁻¹' f '' A by the definition of preimage.
+  Since x ∈ A, x ∈ f ⁻¹' f '' A by the definition of preimage.
 ```
 
 ### cantor
@@ -435,15 +411,16 @@ distill theorem cantor
   Then f is not surjective.
 proof
   Suppose, for contradiction, that f is surjective.
-  By the definition of surjective, since f is surjective, we can choose a such that f a = {x | x ∉ f x}.
-  We show both directions.
-  First, we show that if a ∈ f a then a ∉ f a.
-    Suppose that a ∈ f a.
-    Because f a = {x | x ∉ f x} and a ∈ f a, we have that a ∈ {x | x ∉ f x}.
-  Next, we show that if a ∉ f a then a ∈ f a.
-    Suppose that a ∉ f a.
-    Since f a = {x | x ∉ f x}, it suffices to show that a ∈ {x | x ∉ f x}.
-    Therefore, a ∈ {x | x ∉ f x}.
+  Since f is surjective, we can choose a such that f a = {x | x ∉ f x}.
+  We show that a ∈ f a if and only if a ∉ f a.
+    We show both directions.
+    First, we show that if a ∈ f a then a ∉ f a.
+      Suppose that a ∈ f a.
+      Because f a = {x | x ∉ f x} and a ∈ f a, we have that a ∈ {x | x ∉ f x}.
+    Next, we show that if a ∉ f a then a ∈ f a.
+      Suppose that a ∉ f a.
+      Since f a = {x | x ∉ f x}, it suffices to show that a ∈ {x | x ∉ f x}.
+      Therefore, a ∈ {x | x ∉ f x}.
   This contradicts the fact that a ∈ f a if and only if a ∉ f a by logic.
 ```
 
@@ -464,10 +441,10 @@ distill theorem disjoint of subset
   Suppose that A ⊆ B and B ∩ C = ∅.
   Then A ∩ C = ∅.
 proof
-  Suppose, for contradiction, that ¬A ∩ C = ∅.
-  By Set.nonempty_iff_ne_empty, since ¬A ∩ C = ∅, we can choose x ∈ A such that x ∈ C.
+  Suppose, for contradiction, that A ∩ C ≠ ∅.
+  By Set.nonempty_iff_ne_empty, since A ∩ C ≠ ∅, we can choose x ∈ A such that x ∈ C.
   Because A ⊆ B, x ∈ A, and x ∈ C, we have that x ∈ B ∩ C by the definition of intersection.
-  Because B ∩ C = ∅ and x ∈ B ∩ C, we have that x ∈ ∅ by the definition of intersection.
+  Because B ∩ C = ∅ and x ∈ B ∩ C, we have that x ∈ ∅.
 ```
 
 ## Analysis
@@ -495,18 +472,20 @@ theorem limit_unique {a : ℕ → ℝ} {L M : ℝ} (hL : ∀ ε > 0, ∃ N, ∀ 
 distill theorem limit unique
   Let a be a function from ℕ to ℝ.
   Let L and M be real numbers.
-  Suppose that for every ε, if ε > 0 then there exists N such that for every n, if n ≥ N then |a n - L| < ε.
-  Suppose that for every ε, if ε > 0 then there exists N such that for every n, if n ≥ N then |a n - M| < ε.
+  Suppose that for every ε > 0, there exists N such that for every n ≥ N, |a n - L| < ε.
+  Suppose that for every ε > 0, there exists N such that for every n ≥ N, |a n - M| < ε.
   Then L = M.
 proof
-  Suppose, for contradiction, that ¬L = M.
-  Observe that 0 < |L - M| / 2 : Because 0 < |L - M| ↔ L - M ≠ 0, L - M ≠ 0 ↔ L ≠ M, and ¬L = M, we have that 0 < |L - M|; Since 0 < |L - M|, 0 < |L - M| / 2 by linear arithmetic.
-  Since 0 < |L - M| / 2, and for every ε, if ε > 0 then there exists N such that for every n, if n ≥ N then |a n - L| < ε, we can choose N₁ such that ∀ n ≥ N₁, |a n - L| < |L - M| / 2.
-  Since 0 < |L - M| / 2, and for every ε, if ε > 0 then there exists N such that for every n, if n ≥ N then |a n - M| < ε, we can choose N₂ such that ∀ n ≥ N₂, |a n - M| < |L - M| / 2.
-  Because for every n, if n ≥ N₁ then |a n - L| < |L - M| / 2, we have that |a (max N₁ N₂) - L| < |L - M| / 2 by le_max_left.
-  Because for every n, if n ≥ N₂ then |a n - M| < |L - M| / 2, we have that |a (max N₁ N₂) - M| < |L - M| / 2 by le_max_right.
+  Suppose, for contradiction, that L ≠ M.
+  We show that 0 < |L - M| / 2.
+    Because L ≠ M, we have that 0 < |L - M| by abs_pos and sub_ne_zero.
+    Since 0 < |L - M|, 0 < |L - M| / 2 by linear arithmetic.
+  Since 0 < |L - M| / 2, and for every ε > 0, there exists N such that for every n ≥ N, |a n - L| < ε, we can choose N₁ such that for every n ≥ N₁, |a n - L| < |L - M| / 2.
+  Since 0 < |L - M| / 2, and for every ε > 0, there exists N such that for every n ≥ N, |a n - M| < ε, we can choose N₂ such that for every n ≥ N₂, |a n - M| < |L - M| / 2.
+  Because for every n ≥ N₁, |a n - L| < |L - M| / 2, we have that |a (max N₁ N₂) - L| < |L - M| / 2 by le_max_left.
+  Because for every n ≥ N₂, |a n - M| < |L - M| / 2, we have that |a (max N₁ N₂) - M| < |L - M| / 2 by le_max_right.
   We have that |L - M| ≤ |a (max N₁ N₂) - L| + |a (max N₁ N₂) - M| by abs_sub_comm and abs_sub_le.
-  This contradicts the fact that |a (max N₁ N₂) - L| < |L - M| / 2, |a (max N₁ N₂) - M| < |L - M| / 2, and |L - M| ≤ |a (max N₁ N₂) - L| + |a (max N₁ N₂) - M| by linear arithmetic.
+  This contradicts the fact that |a (max N₁ N₂) - L| < |L - M| / 2 and |a (max N₁ N₂) - M| < |L - M| / 2 by linear arithmetic.
 ```
 
 ### limit_add
@@ -530,19 +509,19 @@ theorem limit_add {a b : ℕ → ℝ} {L M : ℝ} (ha : ∀ ε > 0, ∃ N, ∀ n
 distill theorem limit add
   Let a and b be functions from ℕ to ℝ.
   Let L and M be real numbers.
-  Suppose that for every ε, if ε > 0 then there exists N such that for every n, if n ≥ N then |a n - L| < ε.
-  Suppose that for every ε, if ε > 0 then there exists N such that for every n, if n ≥ N then |b n - M| < ε.
-  Then for every ε, if ε > 0 then there exists N such that for every n, if n ≥ N then |a n + b n - (L + M)| < ε.
+  Suppose that for every ε > 0, there exists N such that for every n ≥ N, |a n - L| < ε.
+  Suppose that for every ε > 0, there exists N such that for every n ≥ N, |b n - M| < ε.
+  Then for every ε > 0, there exists N such that for every n ≥ N, |a n + b n - (L + M)| < ε.
 proof
   Let ε.
   Suppose that ε > 0.
-  Since ε > 0, and for every y, if y > 0 then there exists N such that for every n, if n ≥ N then |a n - L| < y, we can choose N₁ such that ∀ n ≥ N₁, |a n - L| < ε / 2.
-  Since ε > 0, and for every y, if y > 0 then there exists N such that for every n, if n ≥ N then |b n - M| < y, we can choose N₂ such that ∀ n ≥ N₂, |b n - M| < ε / 2.
+  Since ε > 0, and for every y > 0, there exists N such that for every n ≥ N, |a n - L| < y, we can choose N₁ such that for every n ≥ N₁, |a n - L| < ε / 2.
+  Since ε > 0, and for every y > 0, there exists N such that for every n ≥ N, |b n - M| < y, we can choose N₂ such that for every n ≥ N₂, |b n - M| < ε / 2.
   Take N = max N₁ N₂.
   Let n.
   Suppose that n ≥ max N₁ N₂.
-  Because n ≥ max N₁ N₂, and for every y, if y ≥ N₁ then |a y - L| < ε / 2, we have that |a n - L| < ε / 2 by transitivity of the order and le_max_left.
-  Because n ≥ max N₁ N₂, and for every y, if y ≥ N₂ then |b y - M| < ε / 2, we have that |b n - M| < ε / 2 by transitivity of the order and le_max_right.
+  Because n ≥ max N₁ N₂, and for every y ≥ N₁, |a y - L| < ε / 2, we have that |a n - L| < ε / 2 by transitivity of the order and le_max_left.
+  Because n ≥ max N₁ N₂, and for every y ≥ N₂, |b y - M| < ε / 2, we have that |b n - M| < ε / 2 by transitivity of the order and le_max_right.
   We have |a n + b n - (L + M)| = |a n - L + (b n - M)| (by algebra) ≤ |a n - L| + |b n - M| (by triangle inequality) < ε (by linear arithmetic, since |a n - L| < ε / 2 and |b n - M| < ε / 2).
 ```
 
@@ -558,12 +537,12 @@ theorem zero_of_small {x : ℝ} (h : ∀ ε > 0, |x| < ε) : x = 0 := by
 ```text
 distill theorem zero of small
   Let x be a real number.
-  Suppose that for every ε, if ε > 0 then |x| < ε.
+  Suppose that for every ε > 0, |x| < ε.
   Then x = 0.
 proof
-  Suppose, for contradiction, that ¬x = 0.
-  Because 0 < |x| ↔ x ≠ 0 and ¬x = 0, and for every ε, if ε > 0 then |x| < ε, we have that |x| < |x|.
-  This contradicts the fact that |x| < |x| by lt_irrefl.
+  Suppose, for contradiction, that x ≠ 0.
+  Because 0 < |x| ↔ x ≠ 0 and x ≠ 0, and for every ε > 0, |x| < ε, we have that |x| < |x|.
+  This is a contradiction by lt_irrefl.
 ```
 
 ### am_gm
@@ -601,7 +580,8 @@ theorem bernoulli {x : ℝ} (hx : -1 ≤ x) (n : ℕ) : 1 + n * x ≤ (1 + x) ^ 
 distill theorem bernoulli
   Let x be a real number.
   Suppose that -1 ≤ x.
-  Then for every natural number n, 1 + ↑n * x ≤ (1 + x) ^ n.
+  Let n be a natural number.
+  Then 1 + ↑n * x ≤ (1 + x) ^ n.
 proof
   We proceed by induction on n.
   Base case:
@@ -610,7 +590,7 @@ proof
     Suppose that the claim holds for n.
     Because -1 ≤ x, we have that 0 ≤ 1 + x by linear arithmetic.
     Because 1 + ↑n * x ≤ (1 + x) ^ n and 0 ≤ 1 + x, we have that (1 + ↑n * x) * (1 + x) ≤ (1 + x) ^ n * (1 + x) by mul_le_mul_of_nonneg_right.
-    This step is proved in Lean (by push_cast); no English explanation is available. Goal before: 1 + ↑(n + 1) * x ≤ (1 + x) ^ (n + 1). Goal after: 1 + (↑n + 1) * x ≤ (1 + x) ^ (n + 1).
+    By simplification, it suffices to show that 1 + (↑n + 1) * x ≤ (1 + x) ^ (n + 1).
     Since (1 + x) ^ (n + 1) = (1 + x) ^ n * (1 + x), it suffices to show that 1 + (↑n + 1) * x ≤ (1 + x) ^ n * (1 + x).
     Since (1 + ↑n * x) * (1 + x) ≤ (1 + x) ^ n * (1 + x), 1 + (↑n + 1) * x ≤ (1 + x) ^ n * (1 + x) by nonlinear arithmetic.
 ```
@@ -625,14 +605,13 @@ theorem exists_root : ∃ x : ℝ, 0 ≤ x ∧ x ^ 2 = 2 := by
 
 ```text
 distill theorem exists root
-  there exists a real number x such that 0 ≤ x and x ^ 2 = 2.
+  There exists a real number x such that 0 ≤ x and x ^ 2 = 2.
 proof
   Take x = √2.
   We have that 0 ≤ √2 by Real.sqrt_nonneg.
   It suffices to show that √2 ^ 2 = 2.
-  We show that √2 ^ 2 = 2.
-    We have that (0 : ℝ) ≤ 2 by numerical computation.
-    By Real.sq_sqrt, since (0 : ℝ) ≤ 2, √2 ^ 2 = 2.
+  We have that (0 : ℝ) ≤ 2 by numerical computation.
+  By Real.sq_sqrt, since (0 : ℝ) ≤ 2, √2 ^ 2 = 2.
 ```
 
 ### abs_cases'
@@ -658,7 +637,7 @@ proof
     By abs_of_nonneg, since 0 ≤ x, |x| = x.
   Case ¬0 ≤ x holds.
     It suffices to show that |x| = -x.
-    Because ¬0 ≤ x ↔ x < 0 and ¬0 ≤ x, we have that x < 0.
+    Because ¬0 ≤ x, we have that x < 0 by not_le.
     By abs_of_neg, since x < 0, |x| = -x.
 ```
 
@@ -696,7 +675,8 @@ theorem commutes_of_squares {G : Type*} [Group G] (h : ∀ g : G, g * g = 1) (a 
 distill theorem commutes of squares
   Let G be a group.
   Suppose that for every g : G, g * g = 1.
-  Then for every a : G and b : G, a * b = b * a.
+  Let a and b : G.
+  Then a * b = b * a.
 proof
   Because for every g : G, g * g = 1, we have that for every g : G, g⁻¹ = g by inv_eq_of_mul_eq_one_left.
   Since (a * b)⁻¹ = b⁻¹ * a⁻¹, and for every g : G, g⁻¹ = g, a * b = b * a.
@@ -725,7 +705,7 @@ proof
   Suppose that f x = f y.
   Because f x = f y, we have that x * y⁻¹ ∈ f.ker by MonoidHom.mem_ker, map_mul, map_inv, and mul_inv_cancel.
   Because f.ker = ⊥ and x * y⁻¹ ∈ f.ker, we have that x * y⁻¹ = 1 by Subgroup.mem_bot.
-  Since x * y⁻¹ = 1 ↔ x = y and x * y⁻¹ = 1, x = y.
+  By mul_inv_eq_one, since x * y⁻¹ = 1, x = y.
 ```
 
 ### inter_subgroup
@@ -750,13 +730,11 @@ distill theorem inter subgroup
 proof
   We prove both parts.
   First, we show that x * y⁻¹ ∈ H.
-    We show that x * y⁻¹ ∈ H.
-      Because y ∈ H, we have that y⁻¹ ∈ H by Subgroup.inv_mem.
-      By Subgroup.mul_mem, since x ∈ H and y⁻¹ ∈ H, x * y⁻¹ ∈ H.
+    Because y ∈ H, we have that y⁻¹ ∈ H by Subgroup.inv_mem.
+    By Subgroup.mul_mem, since x ∈ H and y⁻¹ ∈ H, x * y⁻¹ ∈ H.
   Next, we show that x * y⁻¹ ∈ K.
-    We show that x * y⁻¹ ∈ K.
-      Because y ∈ K, we have that y⁻¹ ∈ K by Subgroup.inv_mem.
-      By Subgroup.mul_mem, since x ∈ K and y⁻¹ ∈ K, x * y⁻¹ ∈ K.
+    Because y ∈ K, we have that y⁻¹ ∈ K by Subgroup.inv_mem.
+    By Subgroup.mul_mem, since x ∈ K and y⁻¹ ∈ K, x * y⁻¹ ∈ K.
 ```
 
 ## Topology and logic
@@ -774,14 +752,13 @@ theorem closed_inter {X : Type*} [TopologicalSpace X] {A B : Set X} (hA : IsClos
 distill theorem closed inter
   Let X be a topological space.
   Let A and B be sets.
-  Let hA and hB be closeds.
+  Suppose that A is closed and B is closed.
   Then A ∩ B is closed.
 proof
   By isOpen_compl_iff and De Morgan's law for intersections, it suffices to show that Aᶜ ∪ Bᶜ is open.
-  We show that Aᶜ ∪ Bᶜ is open.
-    Because A is closed, we have that Aᶜ is open by IsClosed.isOpen_compl.
-    Similarly, because B is closed, we have that Bᶜ is open by IsClosed.isOpen_compl.
-    By IsOpen.union, since Aᶜ is open and Bᶜ is open, Aᶜ ∪ Bᶜ is open.
+  Because A is closed, we have that Aᶜ is open by IsClosed.isOpen_compl.
+  Similarly, because B is closed, we have that Bᶜ is open by IsClosed.isOpen_compl.
+  By IsOpen.union, since Aᶜ is open and Bᶜ is open, Aᶜ ∪ Bᶜ is open.
 ```
 
 ### continuous_comp
@@ -802,7 +779,7 @@ distill theorem continuous comp
   Suppose that g is continuous and f is continuous.
   Then g ∘ f is continuous.
 proof
-  This step is proved in Lean (by constructor); no English explanation is available. Goal before: g ∘ f is continuous. Goal after: ∀ (s : Set Z), IsOpen s → IsOpen (g ∘ f ⁻¹' s).
+  By the definition of continuous, it suffices to show that for every s : Set Z, if s is open then g ∘ f ⁻¹' s is open.
   Let U.
   Suppose that U is open.
   We show that g ∘ f ⁻¹' U is open.
@@ -831,7 +808,6 @@ proof
   It suffices to show that for every x, P x.
   Let x.
   Suppose, for contradiction, that ¬P x.
-  We show that False.
-    Because ¬P x, we have that there exists y such that ¬P y.
-    This contradicts the fact that ∃ x, ¬P x, and ¬∃ x, ¬P x.
+  Because ¬P x, we have that there exists y such that ¬P y.
+  This contradicts the fact that ¬∃ x, ¬P x.
 ```

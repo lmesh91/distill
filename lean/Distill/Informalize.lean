@@ -41,7 +41,8 @@ private def exprsEquivalent (lastPs : PlannedStep) (p q : Expr) : IO Bool := do
     | some g =>
       let ci : ContextInfo := { st.ctx with mctx := st.mctxBefore }
       let lctx := (st.mctxBefore.findDecl? g).map (·.lctx) |>.getD {}
-      try ci.runMetaM lctx (isDefEq p q) catch _ => pure false
+      -- "x ∈ ∅" restates a contradiction only for someone who unfolds it.
+      try ci.runMetaM lctx (readsTheSame p q) catch _ => pure false
     | none => pure false
   | none => pure false
 
@@ -207,7 +208,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
     }
   else
     let (stmtUi, engHeader) ←
-      try d.ctx.runMetaM {} (withPrintingLimit <| renderStatement d.declName d.declType d.role d.ctx.currNamespace)
+      try d.ctx.runMetaM {} (withPrintingLimit <| renderStatement d.declName d.declType d.role d.ctx.currNamespace d.binderCount?)
       catch _ => pure (#[.code (toString d.declName), .text " (Distill cannot show this statement.)"], s!"distill {d.role} {d.declName}")
     let leanHeader ←
       try

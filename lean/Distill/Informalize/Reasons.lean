@@ -306,6 +306,9 @@ def nameTheorem (declName : Name) (used claim : Expr) : MetaM TheoremName := do
   let says ← instantiateMVars (← inferType used)
   if says.hasMVar || says.isForall || exprHasRawLeanConst env says then return .leanName
   if ← withReducible (isDefEq says claim) then return .leanName
+  -- "P ↔ Q and P, so Q" says less than the name of the theorem.
+  if let some (p, q) := says.iff? then
+    if (← readsTheSame p claim) || (← readsTheSame q claim) then return .leanName
   return .statement (← Formula.of says)
 
 /-- The theorem that `used` is an application of, if a reader should hear about it. -/
@@ -353,7 +356,7 @@ def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (claim val : 
     let type ← instantiateMVars type
     return if out.contains type then out else out.push type
   let definition? ← if !theorems.isEmpty then pure none else
-    if method?.any (!·.unfolds) then pure none else
+    if method?.any (!·.unfolds) || (isRewriting && !cited.isEmpty) then pure none else
     unfoldedConcept? val claim (support.filterMap (·.getAppFn.constName?)) cited
   let method? ← method?.filterM fun m => do
     if !m.unfolds then return true

@@ -296,7 +296,9 @@ def Move.say : Move Formula Reason → MetaM Phrase
       f.expr.isAppOfArity ``Membership.mem 5 && f.expr.appArg! == objects[0]!.expr
     let (named, facts) := if isMember then (facts.extract 0 1, facts.extract 1) else (objects, facts)
     let r ← reason.say
-    let slots := [("objects", ← listFormulas named), ("facts", ← listFormulas facts),
+    -- A definition says no more than what it is applied to.
+    let r := if sources.isEmpty || reason.definition?.isNone then r else {}
+    let slots := [("objects", ← listFormulas named), ("facts", ← sayClaims facts),
       ("sources", ← sayFacts sources), ("by", r.before)]
     let such := if facts.isEmpty then "" else " such that {facts}"
     if sources.isEmpty && facts.isEmpty && !isMember then
