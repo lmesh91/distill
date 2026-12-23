@@ -299,7 +299,7 @@ scoped syntax (name := daWord)
    <|> &"next" <|> &"finally" <|> &"first" <|> &"second" <|> &"third"
    <|> &"unconditionally" <|> &"trivially" <|> &"plainly" <|> &"simply"
    <|> &"naturally" <|> &"precisely" <|> &"equivalently" <|> &"conversely"
-   <|> &"must" <|> &"still" <|> &"already" <|> &"easily" <|> &"readily" <|> &"always"
+   <|> &"must" <|> &"still" <|> &"already" <|> &"again" <|> &"easily" <|> &"readily" <|> &"always"
    <|> atomic(&"in " &"particular") <|> atomic(&"as " &"well")
    <|> atomic(&"in " (&"both " <|> &"either " <|> &"each " <|> &"all " <|> &"any " <|> &"every ") (&"cases" <|> &"case") (", ")?)
    <|> atomic(&"either " &"way") <|> atomic(&"in " &"the " &"same " &"way") <|> atomic(&"in " &"fact")
@@ -399,7 +399,7 @@ scoped syntax (name := ddAdverb) distill_lead_adverb (", ")? : distill_discourse
 /-- "Multiplying out, a * b = …": what the writer did to get what comes next. -/
 scoped syntax (name := ddAlgebra)
   atomic((&"Simplifying" <|> &"Rearranging" <|> (&"Expanding" (&" the " &"product")?) <|> &"Factoring" <|> (&"Multiplying" (&" out")?)
-    <|> &"Substituting" <|> &"Combining") ", ") : distill_discourse
+    <|> &"Substituting" <|> &"Combining" <|> &"Adding" <|> &"Subtracting") ", ") : distill_discourse
 scoped syntax (name := ddToShow)
   &"To " (&"show " <|> &"prove " <|> &"see " <|> &"verify " <|> &"check ")
     (atomic((&"that ")? distill_prop) <|> distill_phrase_word+) (", ")?

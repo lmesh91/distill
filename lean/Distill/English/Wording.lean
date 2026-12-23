@@ -68,6 +68,10 @@ syntax (name := Slot.description) (&"an " <|> &"a ")? descriptionParser : distil
 syntax (name := Slot.sources) distill_fact_list : distill_slot
 /-- Values for some objects: "x = 3 and y = 5". -/
 syntax (name := Slot.values) distill_value_list : distill_slot
+/-- "a", "any" or "two" before a kind of object, unless `a` is the name of the object: "Let a, b ∈ ℤ". -/
+syntax (name := Slot.article) atomic((&"an " <|> &"any " <|> &"some " <|> &"two " <|> &"a ")
+  notFollowedBy(", " <|> " ∈ " <|> ":" <|> " = " <|> " ≠ " <|> " < " <|> " > " <|> " ≤ " <|> " ≥ " <|> " ⊆ " <|> " ∣ "
+    <|> &"and " <|> &"be " <|> &"with " <|> &"such " <|> &"in ")) : distill_slot
 /-- A property that says why something holds: "symmetry" in "symmetry gives R b a". -/
 syntax (name := Slot.property) atomic(notFollowedBy(&"This " <|> &"this " <|> &"which " <|> &"it " <|> &"It ") ident
   lookahead(&"gives " <|> &"yields " <|> &"implies " <|> &"shows ")) : distill_slot

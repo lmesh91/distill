@@ -153,6 +153,10 @@ private def nameObjects (ref : Syntax) (e : Existence) (claim? : Option Expr)
 
 private def obtain : AskingElab := fun ref move prefixReason steps => do
   let .obtain objects facts sources said := move | throwUnsupportedSyntax
+  -- "Let a, b ∈ ℤ" begins a proof about all of them.
+  if let (#[], #[claim], #[]) := (objects, facts, sources) then
+    if (mainReading claim).isOfKind dpObjects && steps.isEmpty then
+      if ← withMainContext do return (← whnf (← getMainTarget)).isForall then return ← introduce #[.fact claim]
   let e ← Existence.of objects facts
   let (sources, reason, followUps) ← readReason sources said prefixReason
   if let (true, #[], #[claim]) := (← withMainContext do return (← whnf (← getMainTarget)).isForall, objects, facts) then

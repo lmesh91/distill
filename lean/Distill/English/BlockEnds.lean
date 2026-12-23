@@ -85,6 +85,12 @@ def settleInOtherWords (ref : Syntax) : TacticM Unit := do
     let saved ← saveState
     let messages ← Core.getMessageLog
     try
+      if ← isEnough claim target then
+        let found ← proveClaimWithAudit target #[{ stx := ref, prop := claim, pf := d.toExpr, fvarIds := #[d.fvarId] }] .none
+        let shown ← (← Formula.of target).asClaim
+        return ← withRef ref do
+          applyOrAssertClaim target found
+          recordImplicitDetail .detail (say "So {claim}." [("claim", shown)]) "-- arithmetic"
       -- Without the other facts, both ways.
       let follows (given claim : Expr) : TacticM Unit := do
         let goal ← mkFreshExprSyntheticOpaqueMVar (mkForall (← mkFreshHypName) .default given claim)
@@ -104,6 +110,29 @@ def settleInOtherWords (ref : Syntax) : TacticM Unit := do
     catch _ =>
       undo saved
       Core.setMessageLog messages
+
+where
+  /-- "Then g n = 3", where `g n ≥ 3` is to be shown: both relate numbers, and arithmetic needs nothing else. -/
+  isEnough (claim target : Expr) : TacticM Bool := do
+    let relates (e : Expr) : Bool := match e.consumeMData.getAppFnArgs with
+      | (``Eq, #[T, _, _]) | (``LE.le, #[T, _, _, _]) | (``LT.lt, #[T, _, _, _]) | (``GE.ge, #[T, _, _, _])
+      | (``GT.gt, #[T, _, _, _]) => T.isConstOf ``Nat || T.isConstOf ``Int
+      | _ => false
+    unless relates claim && relates target do return false
+    let saved ← saveState
+    let goal ← mkFreshExprSyntheticOpaqueMVar (mkForall `h .default claim target)
+    let mut (_, g) ← goal.mvarId!.intro1P
+    for h in (← getLCtx).decls.toArray.reverse.filterMap id do
+      if !h.isImplementationDetail && (← isProp h.type) then g ← g.tryClear h.fvarId
+    let goals ← getGoals
+    let isEnough ← try
+        setGoals [g]
+        withEnableInfoTree false <| withoutRecover <| evalTactic (← `(tactic| omega))
+        pure true
+      catch _ => pure false
+    restoreState saved
+    setGoals goals
+    return isEnough
 
 /-- At the end of a case whose steps are not indented: finish it from its parts, or say that it is not finished. -/
 def leaveFlatCase : TacticM Unit := do

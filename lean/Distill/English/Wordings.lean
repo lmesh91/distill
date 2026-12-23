@@ -14,7 +14,7 @@ open Distill.Core
 /-! ## Introducing objects and assumptions -/
 
 scoped wording Move.introduce
-  "(Let|Take|Fix|Consider|Given) [(an|a|any|some|two)] {described} [be (arbitrary|given)]"
+  "(Let|Take|Fix|Consider|Given) [{article}] {described} [be (arbitrary|given)]"
 scoped wording Move.introduce
   "(Let|Take|Fix) {objects} (be|to be|denote) [any] {description}"
 scoped wording (priority := low) Move.introduce "(Let|Take|Fix) {described} (be|denote) [any] {description}"
@@ -56,7 +56,7 @@ scoped wording Move.claim
 
 scoped wording (priority := high) Move.calculate
   "[(Then|Thus|So|Hence|Therefore|Consequently|(Note|Observe) [that]
-    |We ~ [can] ~ (have|conclude|obtain|get|know|see|note|observe|deduce) [that]
+    |We ~ [can] ~ (have|conclude|obtain|get|know|see|note|observe|deduce|compute|calculate) [that]
     |This ~ (means|implies|gives|shows|yields) [that]|(In other words|That is),) [,] ~] {calculation}"
 scoped wording (priority := high) Move.calculate
   "(Since|Because|As) {facts}, [we ~ (have|get|obtain|see) [that]] {calculation}"
@@ -89,10 +89,10 @@ scoped wording Move.split
 /-! ## Objects that exist -/
 
 scoped wording Move.obtain
-  "(Choose|Pick) [(an|a|any|some|two)] {described} [be (arbitrary|given)]"
+  "(Choose|Pick) [{article}] {described} [be (arbitrary|given)]"
 scoped wording Move.obtain
   "[(Since|Because|As|From) {sources} ,]
-   We [(can|may|now)] ~ (choose|pick|take|fix) [(an|a|any|some|two)] {described}"
+   We [(can|may|now)] ~ (choose|pick|take|fix) [{article}] {described}"
 scoped wording Move.obtain
   "[(Since|Because|As|From) {sources} ,]
    We [(can|may|now)] ~ (obtain|get|find) (an|a|some|two) {described}"

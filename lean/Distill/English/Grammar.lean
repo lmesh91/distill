@@ -65,7 +65,7 @@ private def sentenceWords : Std.HashSet String := .ofList [
   "also", "we", "still", "already", "clearly", "certainly", "immediately", "directly", "obviously",
   "evidently", "indeed", "likewise", "similarly", "symmetrically", "moreover", "furthermore",
   "however", "plainly", "simply", "naturally", "trivially", "automatically", "unconditionally",
-  "equivalently", "easily", "readily", "always", "separately", "be", "work", "works"]
+  "equivalently", "again", "easily", "readily", "always", "separately", "be", "work", "works"]
 
 /-- Words that start a remark in parentheses after a formula: "x ∈ A (by assumption)". -/
 private def remarkWords : Std.HashSet String := .ofList [

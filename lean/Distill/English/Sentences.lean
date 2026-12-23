@@ -304,6 +304,8 @@ where run (body : Syntax) : TacticM Unit := do
   if ← tryElabLocalLemma mainClause linkedPairs reason then return ()
   let env ← getEnv
   if saysInAllCases body && linkedPairs.isEmpty then if ← finishCases mainClause reason then return ()
+  -- "In both cases, P", when each case showed it already
+  if saysInAllCases body && (← getGoals).isEmpty then modifyGoalTracking fun gt => { gt with closedInOtherWords := true }
   let mainClause ← inBaseCase (← resolveIt none mainClause)
   if linkedPairs.back?.any fun pair => readMove? env (clauseOf env pair[1]) matches some (.contradiction ..) then
     if ← underAssumption mainClause linkedPairs reason then return ()
