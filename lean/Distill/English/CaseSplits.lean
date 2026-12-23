@@ -317,7 +317,7 @@ where
       applyOrAssertClaim P found
       return true
     catch _ =>
-      restoreState saved
+      undo saved
       return false
 
 @[distill_clause Move.case] def elabFlatCase : ClauseElab := onMove fun ref move _ => do

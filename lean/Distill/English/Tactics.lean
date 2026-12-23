@@ -451,7 +451,7 @@ private def supposeEquivalent? (fact : Expr) : TacticM Bool := withMainContext d
       recordLeanTactic s!"have {name} : {← ppExprOneLine fact} := by omega"
     return true
   catch _ =>
-    restoreState saved
+    undo saved
     return false
 
 /-- Go on with another goal. Those before it are left for later. -/
@@ -514,7 +514,7 @@ private def assumeInOtherWords (ref : Syntax) (dom fact : Expr) : TacticM Bool :
         setGoals goals
         pure true
       catch _ => pure false
-    restoreState before
+    undo before
     if sameByLogic then
       let g ← getMainGoal
       let others := (← getGoals).drop 1
@@ -536,7 +536,7 @@ private def assumeInOtherWords (ref : Syntax) (dom fact : Expr) : TacticM Bool :
       recordMove `intro [("names", toString h)]
       return true
     discard <| follows fact dom
-    restoreState before
+    undo before
     let g ← getMainGoal
     let h ← mkPropHypName dom
     let (_, g) ← g.intro h
@@ -551,7 +551,7 @@ private def assumeInOtherWords (ref : Syntax) (dom fact : Expr) : TacticM Bool :
       recordLeanTactic s!"have {d.userName} : {← ppExprOneLine fact} := {lean}"
     return true
   catch _ =>
-    restoreState saved
+    undo saved
     Core.setMessageLog messages
     return false
 
@@ -811,7 +811,7 @@ partial def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
     let saved ← saveState
     let res ← try proveClaimWithAudit claimType resolvedFacts reason catch e =>
       -- "Hence A = B", when both inclusions are shown and another part of the proof is left.
-      restoreState saved
+      undo saved
       if allowPostClose && factStxs.isEmpty then if ← restatesGeneralGoal propStx then return ()
       throw e
     applyOrAssertClaim claimType res
@@ -1107,7 +1107,7 @@ def splitIntoParts : TacticM Bool := do
     recordLeanTactic "constructor"
     return parts.length > 1
   catch _ =>
-    restoreState saved
+    undo saved
     return false
 
 /-- Go to the goal that `isIt` is true of. It can be a part of one of the goals. Returns whether there is one. -/
@@ -1124,7 +1124,7 @@ def goToPartWhere (isIt : MVarId → TacticM Bool) : TacticM Bool := do
       if ← splitIntoParts then isSplit := true; break
       if (← getGoals).length > 1 then goToGoal 1
     unless isSplit do break
-  restoreState saved
+  undo saved
   return false
 
 /-- "Symmetric: …" goes to the part of the goal that says that something is symmetric. -/
@@ -1522,7 +1522,7 @@ private def proveOneSide (claim : Expr) : TacticM Bool := do
         goToGoal 1
         return true
   catch _ => pure ()
-  restoreState saved
+  undo saved
   return false
 
 /-- Whether the last thing that the writer said is "if P, then G", where `G` is the goal. -/
@@ -1884,7 +1884,7 @@ private def underAssumption (mainClause : Syntax) (linkedPairs : Array Syntax) (
         withMainContext do
           let some d := (← getLCtx).lastDecl | throwError "no claim"
           mkForallFVars (objects.map mkFVar) (← instantiateMVars d.type)
-    restoreState saved
+    undo saved
     unless (collectFVars {} statement).fvarIds.all (← g.getDecl).lctx.contains do
       throwError "this mentions something new"
     let (pf, _, lines) ← run statement
@@ -1910,7 +1910,7 @@ private def underAssumption (mainClause : Syntax) (linkedPairs : Array Syntax) (
       recordLeanTactic s!"have {h} : {← ppExprOneLine statement} := by {lean}"
     return true
   catch _ =>
-    restoreState saved
+    undo saved
     return false
 
 /-! ### The ends of blocks and cases -/
@@ -1999,14 +1999,14 @@ private def settleInOtherWords (ref : Syntax) : TacticM Unit := do
       let before ← saveState
       follows target claim
       follows claim target
-      restoreState before
+      undo before
       let found ← proveClaimWithAudit target #[{ stx := ref, prop := claim, pf := d.toExpr, fvarIds := #[d.fvarId] }] .none
       let shown ← (← Formula.of target).asClaim
       withRef ref do
         applyOrAssertClaim target found
         recordImplicitDetail .detail (say "This says that {claim}." [("claim", shown)]) "-- in other words"
     catch _ =>
-      restoreState saved
+      undo saved
       Core.setMessageLog messages
 
 /-- At the end of a case whose steps are not indented: finish it from its parts, or say that it is not finished. -/
@@ -2232,7 +2232,7 @@ private def elabSentBody (body : Syntax) : TacticM Unit := do
     runLinkedPairs mainClause linkedPairs beforeGoals.head? beforeGoals.length
   catch e =>
     let after ← saveState
-    restoreState before
+    undo before
     if ← underAssumption mainClause linkedPairs reason then return ()
     restoreState after
     throw e
@@ -2388,8 +2388,8 @@ private def settleOwed (ref : Syntax) : TacticM Unit := do
       let shown ← (← Formula.of target).asClaim
       withRef ref do
         applyOrAssertClaim target found
-        recordImplicitDetail .detail (say "So this is a counterexample: {claim}." [("claim", shown)]) "-- counterexample"
-    catch _ => restoreState saved
+        recordImplicitDetail .detail (say "This is a counterexample, since {claim}." [("claim", shown)]) "-- counterexample"
+    catch _ => undo saved
 
 /-- Run a step of a block. If a Lean tactic fails, report it there and go on with the next step, as
 after an English sentence that fails. -/

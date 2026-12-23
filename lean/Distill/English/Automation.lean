@@ -101,6 +101,10 @@ def setGoalTracking (st : GoalTrackingState) : TacticM Unit :=
   unless (collectFVars {} e).fvarIds.all (← getLCtx).contains do throwErrorAt stx "it is not clear what this is about"
   return e
 
+/-- Undo what was tried, and also what it recorded. `restoreState` keeps the Lean and the details of a step
+that did not work out. -/
+def undo (saved : Tactic.SavedState) : TacticM Unit := saved.restore (restoreInfo := true)
+
 /-- Apply a pure state transformer to the current `GoalTrackingState`. -/
 def modifyGoalTracking (f : GoalTrackingState → GoalTrackingState) : TacticM Unit :=
   modifyEnv fun env => goalTrackingExt.modifyState env f
@@ -1108,7 +1112,8 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
                       replaceMainGoal [sgD]
                       let _ ← runConcreteCloser
                   setGoals []
-                  recordedParts := recordedParts.push s!"apply {decl.userName}"
+                  recordedParts := recordedParts.push <| if sgs.isEmpty then s!"apply {decl.userName}" else
+                    s!"apply {decl.userName} <;> first | assumption | rfl | (and_intros <;> assumption) | simp_all"
                   closed := true
                 catch _ => restoreState sLoc
         -- 3c: Registered @[distill_ext] fallback (only when subgoals already hold in context)
@@ -1191,9 +1196,10 @@ def auditReason (claimType : Expr) (reason : ResolvedReason) (pf : Expr) :
 with other names for them, and those that are not in scope as they are said have to be stated. -/
 private def Justified.lean (just : Justified) (facts : Array (FVarId × Name × ResolvedFact) := #[]) :
     TacticM (Sum String String) := do
-  let some run := just.method? | do
+  let cites (i : Nat) := just.script.any fun line => (line.splitOn s!"_distill_cite_{i}").length > 1
+  if just.method?.isNone && !((List.range facts.size).any cites) then
     let script? := if just.script.isEmpty then none else some ("; ".intercalate just.script.toList)
-    finalizeRecordedProof just.pf script?
+    return ← finalizeRecordedProof just.pf script?
   let mut rename : List (Name × Name) := []
   let mut stated : Array String := #[]
   let mut avoid : Array Name := #[]
@@ -1209,7 +1215,10 @@ private def Justified.lean (just : Justified) (facts : Array (FVarId × Name × 
       rename := (name, new) :: rename
       stated := stated.push <| writeLean (← getEnv) `claim [("name", toString new),
         ("type", ← ppExprOneLine fact.prop), ("proof", ← formatCleanProofTerm fact.pf)]
-  return .inr <| "; ".intercalate (stated ++ just.script ++ [← run.print rename]).toList
+  let script := just.script.map fun line => rename.foldl (init := line) fun line (old, new) =>
+    line.replace (toString old) (toString new)
+  let last ← just.method?.mapM (·.print rename)
+  return .inr <| "; ".intercalate (stated ++ script ++ last.toArray).toList
 
 /-- What a detail gives as the reason for a proof, and whether it is "the definition of" that. -/
 private def Justified.reason? (just : Justified) (cited : ResolvedReason) (exprs : Array Expr)

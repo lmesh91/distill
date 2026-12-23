@@ -543,7 +543,7 @@ where search (g : MVarId) : TacticM (Option String) := do
         g.assign (mkApp4 (mkConst ``And.intro) p q parts.1 parts.2)
         if let some first ← routine? parts.1.mvarId! then
           if let some second ← routine? parts.2.mvarId! then
-            found? := some s!"refine ⟨?_, ?_⟩; ({first}); {second}"
+            found? := some ("; ".intercalate (named.push s!"refine ⟨?_, ?_⟩; ({first}); {second}").toList)
     if found?.isSome then setGoals goals else restoreState saved
     return found?
   catch _ =>
