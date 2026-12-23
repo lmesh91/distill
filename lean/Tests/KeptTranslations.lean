@@ -132,10 +132,11 @@ theorem last (p q : Prop) (hp : p) (hq : q) : p ∧ q := by
 private def withDsimp (proof : String) : String :=
   s!"def f (n : Nat) : Nat := n\ndef g (n : Nat) : Nat := f n\n\
     theorem g_eq (n : Nat) : g n = f n := {proof}\n\
-    theorem user (n : Nat) (h : f n = 3) : g n = 3 := by\n  try dsimp only [g_eq]\n  exact h"
+    theorem user (n : Nat) (h : f n = 3) : g n = 3 := by\n  try dsimp only [g_eq]\n  exact h\n\
+    example (n : Nat) (h : f n = 3) : g n = 3 := by\n  try dsimp only [g_eq]\n  exact h"
 
 #eval check "whether dsimp can use a theorem" (withDsimp "rfl")
-  (withDsimp "by\n  exact Eq.trans rfl (Eq.refl (f n))") ["g_eq", "user"]
+  (withDsimp "by\n  exact Eq.trans rfl (Eq.refl (f n))") ["g_eq", "user", "_example"]
 
 /-! ## Edits that everything below can depend on -/
 
@@ -166,6 +167,12 @@ private def withNotation (command : String) (below : String := "") : String :=
 
 #eval check "notation below the definition" (withNotation "")
   (withNotation "" (below := "infixl:65 \" ⋆ \" => join")) ["join"]
+
+#eval check "notation below, and a proof above, in one edit"
+  (three ++ "\n" ++ withNotation "")
+  (three (first := "theorem first (a b : Nat) (h : a = b) : b = a := by\n  exact Eq.symm h") ++ "\n" ++
+    withNotation "" (below := "infixl:65 \" ⋆ \" => join"))
+  ["first", "join"]
 
 #eval check "an English name" (withNotation "attribute [distill_name union of] join")
   (withNotation "attribute [distill_name sum of] join") ["use"]
@@ -200,6 +207,15 @@ private def titled (title : String) : String :=
 
 #eval check "an English title" (titled "swapping") (titled "turning") ("turning" :: everything)
   ("swapping" :: everything)
+
+-- The name stays the same, but `By swapping` means something below only with the title.
+#eval check "a theorem gets an English title" (titled "swapping")
+  ("theorem swapping (A B : Set α) : A ∩ B ⊆ B ∩ A := by\n  exact fun x h => ⟨h.2, h.1⟩\n" ++ three)
+  ("swapping" :: everything)
+
+#eval check "a protected theorem" ("namespace M\n" ++ three ++ "end M")
+  ("namespace M\n" ++ three (first := "protected theorem first (a b : Nat) (h : a = b) : b = a := by\n  exact h.symm") ++ "end M")
+  ["M.first", "M.middle", "M.last"]
 
 /-! ## Moving, removing and repeating -/
 
