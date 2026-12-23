@@ -175,7 +175,10 @@ partial def sayIntroductions (fvars : Array Expr) (inaccessible : Array FVarId) 
   -- "Suppose that x ∈ A, x ∈ B, and y ∈ C", or "that f and g are injective".
   let supposeAll (facts : List Phrase) (parts : Array Expr) : MetaM Phrase := do
     let parts ← parts.toList.mapM fun p => return (← (← Formula.of p).asFact, ← saidOfOne? p)
-    return (suppose facts).shownAs (suppose (joinSaid parts))
+    let joined := joinSaid parts
+    -- What the words cannot join is written as it is.
+    return if joined.length < parts.length && parts.length == facts.length then suppose joined
+      else (suppose facts).shownAs (suppose joined)
   for h in hyps do
     let said ← h.asClaim
     if h.isLong then
