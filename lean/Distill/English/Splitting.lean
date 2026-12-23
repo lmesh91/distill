@@ -93,7 +93,7 @@ def splitGoalExtOrIff : TacticM Unit := do
     else if tgtWhnf.isAppOfArity ``Iff 2 then
       let subgoals ← g.apply (← mkConstWithFreshMVarLevels ``Iff.intro)
       recordMove `split
-      recordImplicitDetail .split "Split biconditional into two directions." "constructor"
+      recordImplicitDetail .split "We show both directions." "constructor"
       replaceMainGoal subgoals
     else
       throwError "cannot split goal '{← ppExpr tgtWhnf}' into mutual inclusions or directions"
@@ -104,9 +104,23 @@ def goToGoal (i : Nat) : TacticM Unit := do
   setGoals ((← getGoals).rotateLeft i)
   recordLeanTactic (if i == 1 then "rotate_left" else s!"rotate_left {i}")
 
-/-- Go on with the parts of the goal, one after another, if it is a statement with several of them. -/
-def splitIntoParts : TacticM Bool := do
+/-- Go on with the parts of the goal, one after another, if it is a statement with several of them. With
+`unfolds`, that can be what a definition says: "bijective" is injective and surjective. -/
+partial def splitIntoParts (unfolds := false) : TacticM Bool := do
   let g ← getMainGoal
+  if unfolds then
+    let some (name, meaning) ← g.withContext (partsByDefinition? g 3) | return false
+    let whole := g
+    let goal ← g.withContext (Formula.of meaning (inWords := true))
+    if let some concept := findByDecl? (← getEnv) name then
+      recordImplicitDetail .unfold (← (Move.reduce goal { definition? := some concept } : Move Formula Reason).say).oneLine
+        s!"show {← g.withContext (ppExprOneLine meaning)}"
+    let g ← g.replaceTargetDefEq meaning
+    recordLeanTactic s!"show {← g.withContext (ppExprOneLine meaning)}"
+    replaceMainGoal [g]
+    let isSplit ← splitIntoParts
+    modifyGoalTracking fun gt => { gt with generalGoals := gt.generalGoals.push whole }
+    return isSplit
   let isSplit ← g.withContext do
     let target ← whnfR (← instantiateMVars (← g.getType))
     let some name := target.getAppFn.constName? | return false
@@ -124,6 +138,16 @@ def splitIntoParts : TacticM Bool := do
   catch _ =>
     undo saved
     return false
+where
+  /-- The definition that the goal is, and what it says, if that is "P and Q". -/
+  partsByDefinition? (g : MVarId) (fuel : Nat) : MetaM (Option (Name × Expr)) := do
+    let goal ← instantiateMVars (← g.getType)
+    let mut e := goal
+    for _ in [0:fuel] do
+      let some next ← unfoldDefinition? e | return none
+      e := next.headBeta
+      if e.isAppOfArity ``And 2 then return goal.getAppFn.constName?.map (·, e)
+    return none
 
 /-- Go to the goal that `isIt` is true of. It can be a part of one of the goals. Returns whether there is one. -/
 def goToPartWhere (isIt : MVarId → TacticM Bool) : TacticM Bool := do
@@ -138,6 +162,10 @@ def goToPartWhere (isIt : MVarId → TacticM Bool) : TacticM Bool := do
     for _ in ← getGoals do
       if ← splitIntoParts then isSplit := true; break
       if (← getGoals).length > 1 then goToGoal 1
+    unless isSplit do
+      for _ in ← getGoals do
+        if ← splitIntoParts (unfolds := true) then isSplit := true; break
+        if (← getGoals).length > 1 then goToGoal 1
     unless isSplit do break
   undo saved
   return false

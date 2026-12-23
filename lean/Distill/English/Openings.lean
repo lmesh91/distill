@@ -29,7 +29,9 @@ private def goToPart (name : Syntax) : TacticM Unit := do
       let some said ← observing? (mkAppM a #[x.toExpr]) | return false
       withoutModifyingState (isDefEq said target)
   unless ← goToPartWhere isPart do
-    throwErrorAt name "there is no part left that says that something is {word}"
+    -- "Injectivity: …"
+    let said := (word :: adjectivesOf word).find? (fun a => !(conceptsSaid env (nextWord WordClass.adjective.key a)).isEmpty)
+    throwErrorAt name "there is no part left that says that something is {said.getD word}"
 
 partial def elabDiscourse (d : Syntax) : TacticM ResolvedReason := do
   if d.isOfKind ``ddByReason then
@@ -44,11 +46,21 @@ partial def elabDiscourse (d : Syntax) : TacticM ResolvedReason := do
     return .none
   else if d.isOfKind ``ddToShow then
     if !(← getGoals).isEmpty then
+      -- "To see that f is injective, …" goes to that part of the goal.
+      if let some claim := d[2].getArgs.back? then if claim.isOfKind ``dpProposition then
+        let isThis (g : MVarId) : TacticM Bool := g.withContext do
+          let saved ← saveState
+          try withReducible (isDefEq (← g.getType) (← elabProp g claim)) catch _ => restoreState saved; return false
+        let goals := (← getGoals).length
+        unless ← isThis (← getMainGoal) do finishKnownGoal
+        if goals > 1 && (← getGoals).length < goals then if ← isThis (← getMainGoal) then return .none
+        if (← getGoals).isEmpty then return .none
+        if ← goToPartWhere isThis then return .none
       let g ← getMainGoal
       let tgtWhnf ← g.withContext (whnf (← g.getType))
       if tgtWhnf.isAppOfArity ``Eq 3 || tgtWhnf.isAppOfArity ``Iff 2 then
         let shouldSplit ← try
-          pure !(← g.withContext (isDefEq tgtWhnf (← elabDistillProp d[2])))
+          pure !(← g.withContext (isDefEq tgtWhnf (← elabProp g (d[2].getArgs.back?.getD d[2]))))
         catch _ => pure true
         if shouldSplit then try splitGoalExtOrIff catch _ => pure ()
     return .none
@@ -75,6 +87,11 @@ partial def elabDiscourse (d : Syntax) : TacticM ResolvedReason := do
         if isSecond then finishKnownGoal
     return .none
   else return .none
+where
+  elabProp (g : MVarId) (claim : Syntax) : TacticM Expr := do
+    let goals ← getGoals
+    setGoals [g]
+    try elabDistillProp claim finally setGoals goals
 
 /-- What the parentheses after a clause add: a reason, more facts, and further clauses. -/
 def inspectParens (parens : Array Syntax) (baseReason : ResolvedReason) :

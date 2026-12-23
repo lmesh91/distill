@@ -8,7 +8,7 @@ Verifies that the Lean view built strictly from recorded `RecordedLeanTactic` in
 (zero candidate search, zero hardcoded simp lists) compiles cleanly through Lean 4 with 0 errors
 and 0 `sorry` for every English test proof category, including:
 1. Subset property of intersection (with definitional suffices)
-2. Union monotonicity (2-set case split via `If ... Otherwise ...`)
+2. Union monotonicity (2-set case split via `If ... Otherwise ...`), and an error for a sentence of no known form
 3. Union monotonicity (4-set case split)
 4. Union commutativity (extensionality + two inclusions + case splits)
 5. Existential witness elimination & introduction (`Choose x such that ...`, `Take p = x.`)
@@ -111,7 +111,15 @@ private def assertRecordedLeanCompiles (env : Environment) (label : String)
       throwError "[{label}] Expected parse error with suggestions for unsupported construct, got: {errs}"
     IO.println s!"  [PASS] {label} (honest parse-error boundary verified)"
 
-  assertParseErrorBoundary "union_monotonicity_if_otherwise" (
+  assertParseErrorBoundary "union_monotonicity_depending" (
+    "distill theorem recorded union mono\n" ++
+    "  Let A, B, and C be sets.\n" ++
+    "  Suppose that A ⊆ B.\n" ++
+    "  Then A ∪ C ⊆ B ∪ C.\n" ++
+    "proof\n" ++
+    "  Depending on where x is, x ∈ B ∪ C.\n")
+
+  assertRecordedLeanCompiles env "union_monotonicity_if_otherwise" engPre leanPre (
     "distill theorem recorded union mono\n" ++
     "  Let A, B, and C be sets.\n" ++
     "  Suppose that A ⊆ B.\n" ++

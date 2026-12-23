@@ -17,6 +17,7 @@ scoped wording Move.introduce
   "(Let|Take|Fix|Consider|Given) [(an|a|any|some|two)] {described} [be (arbitrary|given)]"
 scoped wording Move.introduce
   "(Let|Take|Fix) {objects} (be|to be|denote) [any] {description}"
+scoped wording (priority := low) Move.introduce "(Let|Take|Fix) {described} (be|denote) [any] {description}"
 scoped wording Move.introduce "(Suppose|Assume|We assume|Let us (suppose|assume)) [first] ~ [that] {claim}"
 scoped wording Move.introduce
   "(For|To (show|prove)|By [way of]) (the contrapositive|contraposition) [,] (suppose|assume) [that] {claim}"
@@ -172,12 +173,12 @@ scoped wording Move.wlog
 /-! ## Induction -/
 
 scoped wording Move.induct
-  "We ~ (proceed|argue|prove (this|it|the claim)) by [mathematical] induction [on {about}]"
-scoped wording Move.induct "We ~ (use induction|induct) [on {about}]"
-scoped wording Move.induct "(The proof is by|By) [mathematical] induction [on {about}]"
+  "We ~ (proceed|argue|prove (this|it|the claim)) by [(mathematical|{strong})] induction [on {about}]"
+scoped wording Move.induct "We ~ (use [{strong}] induction|induct) [on {about}]"
+scoped wording Move.induct "(The proof is by|By) [(mathematical|{strong})] induction [on {about}]"
 scoped wording Move.inductionCase "[The] (Base case|{inductive}) [{closes}]"
 scoped wording (priority := high) Move.supposeFor
-  "(Suppose|Assume) [that] the (claim|statement|result) (holds|is true) for [some] {object}"
+  "(Suppose|Assume) [that] the (claim|statement|result|formula) (holds|is true) for [some] {object}"
 
 /-! ## Finishing -/
 

@@ -16,12 +16,14 @@ that, and it is an error if it is another type. -/
 def onlySaysType (claim : Syntax) : TacticM Bool := withMainContext do
   let p := mainReading claim
   unless p.isOfKind dpSays && p[1].isOfKind dvNoun && !hasWord p[1][0] ["not"] do return false
+  -- A noun that nobody knows says nothing, and has to be an error.
+  if (p[1][1].find? (·.isOfKind dcUnknown)).isSome then return false
   let some d ← observing? (introduced #[mkIdent `x] p[1][1]) | return false
   let some type := d.type? | return false
   unless d.conditions.isEmpty do return false
   for subject in listItems p[0] do
     if subject.isOfKind dsThe then return false
-    discard <| Term.withoutErrToSorry <| Tactic.elabTermEnsuringType subject (← Tactic.elabTerm type none)
+    discard <| Term.withoutErrToSorry <| Tactic.elabTermEnsuringType subject (← Term.withoutErrToSorry <| Tactic.elabTerm type none)
   return true
 
 /-- A claim, with the facts and the reason that the sentence gives for it. -/
@@ -124,6 +126,23 @@ private def proveOneSide (claim : Expr) : TacticM Bool := do
   undo saved
   return false
 
+/-- "We show that f is bijective", where the goal is that there is a bijection: `f` is one. -/
+private def isSomethingOfThis (claim : Expr) : TacticM Bool := withMainContext do
+  let g ← getMainGoal
+  let goal ← whnf (← g.getType)
+  unless goal.isAppOfArity ``Exists 2 do return false
+  let x ← mkFreshExprMVar goal.appFn!.appArg!
+  let body := (mkApp goal.appArg! x).headBeta
+  unless ← withReducible (isDefEq body claim) do return false
+  let x ← instantiateMVars x
+  if x.hasExprMVar then return false
+  let rest ← mkFreshExprSyntheticOpaqueMVar body
+  g.assign (mkApp4 (mkConst ``Exists.intro goal.getAppFn.constLevels!) goal.appFn!.appArg! goal.appArg! x rest)
+  modifyGoalTracking fun gt => { gt with generalGoals := gt.generalGoals.push g }
+  replaceMainGoal [rest.mvarId!]
+  recordLeanTactic s!"refine Exists.intro ({← ppExprOneLine x}) ?_"
+  return true
+
 /-- Whether the last thing that the writer said is "if P, then G", where `G` is the goal. -/
 private def endsWithCase : TacticM Bool := withMainContext do
   let some h := (← getGoalTracking).lastClaim? | return false
@@ -158,6 +177,7 @@ def elabProve : ClauseElab := onMove fun c move _ => do
     if !matched then matched ← proveOneSide pTy
     if !matched then
       matched ← goToPartWhere fun g => g.withContext do withReducible (isDefEq (← g.getType) pTy)
+    if !matched then matched ← isSomethingOfThis pTy
     if !matched then
       let pStr ← goals[0]!.withContext (ppExprOneLine pTy)
       if goals.length == 1 then
@@ -215,7 +235,9 @@ def elabApply : ClauseElab := onMove fun c move prefixReason => do
 @[distill_clause Move.done]
 def elabDone : ClauseElab := fun c _ => do
   if (← getGoals).isEmpty then
-    logWarningAt c "This step has no effect because the goal is already closed."
+    -- "This completes the proof" is how a proof ends.
+    unless hasWord c ["completes", "finishes", "concludes"] do
+      logWarningAt c "This step has no effect because the goal is already closed."
   else
     let saved ← saveState
     try evalTactic (← `(tactic| assumption)); recordLeanTactic "assumption"

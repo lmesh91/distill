@@ -62,15 +62,23 @@ structure GoalTrackingState where
   goal? : Option Expr := none
   /-- "P or Q", which was the last fact of this form, for "the first is false". -/
   options? : Option (Expr × Expr) := none
+  /-- The two objects that the last sentence with two was about, for "their sum" and "both are even". -/
+  pair? : Option (Syntax × Syntax) := none
+  /-- What the last sentence was about, for "it". -/
+  subject? : Option Syntax := none
   /-- Lean that is recorded in one piece, for a claim with a proof in the same sentence. -/
   captured? : Option (Array String) := none
   /-- What a counterexample has to do. The writer can leave it to the reader if it is routine. -/
   owed : Array Expr := #[]
+  /-- The last goal was closed by a claim that says it in other words: `n ∣ a - b` for `a ≡ b (mod n)`. -/
+  closedInOtherWords : Bool := false
   /-- "Case 1." was said, and the next sentence says what is supposed in it. -/
   caseOpens? : Option Nat := none
   /-- The case that the steps are in, if they are not indented: its first sentence, how many goals there
   were with it, and what was known. -/
   flatCase? : Option (Syntax × Nat × LocalContext) := none
+  /-- The facts "if P, then Q" that sentences gave, with the numbers of these sentences, for "otherwise". -/
+  conditionals : Array (FVarId × Nat × Syntax) := #[]
   /-- What each induction is on, and what that is in the base cases. -/
   inductionObjects : Array (Name × Array String) := #[]
   /-- Failed steps reported so far, so unfinished blocks do not also warn about them. -/

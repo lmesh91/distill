@@ -68,9 +68,14 @@ private def settleOwed (ref : Syntax) : TacticM Unit := do
         recordImplicitDetail .detail (say what [("claim", shown)]) "-- routine"
     catch _ => undo saved
 
+/-- A name that a proof does not know is a mistake. In an `example`, Lean would add a variable of this name to the
+statement and start again. -/
+private def withoutNewVariables (x : TacticM α) : TacticM α :=
+  withTheReader Term.Context ({ · with autoBoundImplicitContext := none }) x
+
 /-- Run a step of a block. If a Lean tactic fails, report it there and go on with the next step, as
 after an English sentence that fails. -/
-def evalStep (step : Syntax) : TacticM Unit := do
+def evalStep (step : Syntax) : TacticM Unit := withoutNewVariables do
   let goals ← getGoals
   let saved ← saveState
   -- `try` in `TacticM` would also undo the errors that the tactic has reported.
@@ -218,7 +223,7 @@ private def runSectionHandler (headerSent : Syntax) (handler : IndentedBlockElab
   if let some e := failure? then logStepErrorAt headerSent e.toMessageData
 
 /-- Tactic elaborator for a single English sentence (or any registered indented section). -/
-@[tactic dtSentence] def elabDtSentence : Tactic := fun stx => do
+@[tactic dtSentence] def elabDtSentence : Tactic := fun stx => withoutNewVariables do
   if stx.getNumArgs == 2 && stx[0].isOfKind ``dsSentence then
     let headerSent := stx[0]
     let childTacs := stx[1].getArgs

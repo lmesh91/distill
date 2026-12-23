@@ -88,6 +88,9 @@ distill operation "intersection of {A} and {B}" [Inter α] (A B : α) := A ∩ B
 distill operation "sum of {a} and {b}" [Add α] (a b : α) := a + b
 distill operation "product of {a} and {b}" [Mul α] (a b : α) := a * b
 distill operation "difference of {a} and {b}" [Sub α] (a b : α) := a - b
+-- "The composition of f and g" is the one that makes sense, and the sentence has to say more if both do.
+distill operation "composition of {f} and {g}" (f : α → β) (g : β → γ) := g ∘ f
+distill operation "composition of {f} and {g}" (f : β → γ) (g : α → β) := f ∘ g
 distill operation "square of {n}" [HMul α α α] (n : α) := n * n
 distill operation "greatest common divisor of {a} and {b}" (a b : Nat) := Nat.gcd a b
 distill operation "length of {l}" (l : List α) := l.length

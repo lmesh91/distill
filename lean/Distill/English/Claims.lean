@@ -59,6 +59,8 @@ where
 partial def applyOrAssertClaim (claimType : Expr) (res : JustificationResult) : TacticM Unit := do
   let g ← getMainGoal
   if ← isDefEq claimType (← g.getType) then
+    let isSame := (← instantiateMVars claimType).consumeMData == (← instantiateMVars (← g.getType)).consumeMData
+    modifyGoalTracking fun gt => { gt with closedInOtherWords := !isSame }
     g.assign res.pf
     replaceMainGoal []
     recordGoalClosed g
@@ -173,7 +175,8 @@ partial def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
   if (← getGoals).isEmpty then
     if allowPostClose && factStxs.isEmpty then
       if ← tryVerifyInLastClosed then
-        logWarningAt propStx "This step restates an already-closed goal and has no effect."
+        unless (← getGoalTracking).closedInOtherWords do
+          logWarningAt propStx "This step restates an already-closed goal and has no effect."
         return ()
       if ← restatesGeneralGoal propStx then return ()
       let parts := extractFactList propStx

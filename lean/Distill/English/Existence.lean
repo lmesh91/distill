@@ -1,4 +1,4 @@
-import Distill.English.Obligations
+import Distill.English.Functions
 
 /-!
 # Objects that exist
@@ -224,7 +224,9 @@ private def claim (ref : Syntax) (facts : Array Syntax) (claim : Syntax) (said :
     let isGoal ← withMainContext do
       let goal ← getMainTarget
       return (← observing? do isDefEq (← elabDistillProp claim) goal).getD false
-    if !isGoal && (← parts.anyM fun part => return (← existenceIn? part).isSome) then
+    -- "n * n = 2 * k is even" says one thing after the other.
+    let isSaidOfResult := reading.getNumArgs == 3 && reading[1].getNumArgs == 0 && reading[2].isOfKind dpSays
+    if !isGoal && (isSaidOfResult || (← parts.anyM fun part => return (← existenceIn? part).isSome)) then
       for part in parts do claimOne ref facts part said prefixReason
       return
   claimOne ref facts claim said prefixReason
@@ -245,6 +247,29 @@ def elabClaim : ClauseElab := onMove fun ref move prefixReason => do
 @[distill_clause dscBareClaim]
 def elabBareClaim : ClauseElab := fun c prefixReason =>
   claim c (if c[5].getNumArgs == 0 then #[] else (c[5].getArgs.back?.elim #[] extractFactList)) c[1] { given? := c[3][0]?, notes := c[4].getArgs } prefixReason
+
+/-- "The same holds for b": the last claim, with `b` in place of the one object of its kind. -/
+scoped syntax (name := dcSameFor)
+  (&"The " <|> &"the ") &"same " ((&"holds " <|> (&"is " &"true ")) <|> ((&"argument " <|> &"reasoning ") (&"applies " <|> &"works ")))
+  (&"for " <|> &"to ") formulaParser : distill_clause
+
+@[distill_clause dcSameFor] def elabSameFor : ClauseElab := fun ref _ => do
+  if (← getGoals).isEmpty then throwErrorAt ref "nothing is left to show"
+  withMainContext do
+    let some d := (← getGoalTracking).lastClaim?.bind (← getLCtx).find?
+      | throwErrorAt ref "it is not clear what holds. Say it"
+    let said ← instantiateMVars d.type
+    let other ← Term.withoutErrToSorry <| Term.withSynthesize <| Tactic.elabTerm ref.getArgs.back! none
+    let type ← inferType other
+    let places ← (collectFVars {} said).fvarIds.filterM fun x => do
+      return !(← x.getDecl).isImplementationDetail && (← withReducible (isDefEq (← x.getType) type))
+    let #[x] := places | throwErrorAt ref "it is not clear what {other} takes the place of. Say what holds for it"
+    if other == .fvar x then throwErrorAt ref "that was the last claim already"
+    let claim := said.replaceFVar (.fvar x) other
+    let shown ← (← Formula.of claim).asClaim
+    let found ← proveClaimWithAudit claim #[] .none
+    applyOrAssertClaim claim found
+    recordImplicitDetail .detail (say "This says that {claim}." [("claim", shown)]) "-- the same"
 
 /-! ## Counterexamples -/
 

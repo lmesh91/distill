@@ -37,7 +37,7 @@ def introMemCore (xId : Ident) (setTerm : TSyntax `term) : TacticM Unit := do
         if t1Whnf.isAppOfArity ``Iff 2 then
           let sgs ← g1.apply (← mkConstWithFreshMVarLevels ``Iff.intro)
           recordImplicitDetail .split
-            "Split biconditional (↔) into forward and reverse implications." "constructor"
+            "We show both directions." "constructor"
           match sgs with
           | gFwd :: rest => pure (gFwd, ← gFwd.withContext (whnf (← gFwd.getType)), rest, true)
           | [] => pure (g1, t1Whnf, [], true)
@@ -289,6 +289,59 @@ private def assumeInOtherWords (ref : Syntax) (dom fact : Expr) : TacticM Bool :
     Core.setMessageLog messages
     return false
 
+/-- "Assume that every m < n with m ≥ 2 has a prime factor", in a strong induction: what is supposed already, in other
+words. It has to follow from that alone. -/
+private def restatesInductionHypothesis (item : Syntax) (expected : Expr) : TacticM Bool := withMainContext do
+  unless expected.consumeMData.isForall && !expected.hasSorry do return false
+  let goals := (← getGoalTracking).inductionGoals.map (·.1)
+  if goals.isEmpty then return false
+  let saved ← saveState
+  let messages ← Core.getMessageLog
+  for d in (← getLCtx).decls.toArray.reverse.filterMap id do
+    if d.isImplementationDetail || !(← isProp d.type) then continue
+    unless (← goals.anyM fun g => return ((← getMCtx).findDecl? g).any (·.lctx.contains d.fvarId)) do continue
+    unless (← instantiateMVars d.type).consumeMData.isForall do continue
+    try
+      let fact : ResolvedFact := { stx := item, prop := d.type, pf := d.toExpr, fvarIds := #[d.fvarId] }
+      let found ← proveClaimWithAudit expected #[fact] .none
+      let h ← mkPropHypName expected "h"
+      let (_, g) ← (← (← getMainGoal).assert h expected found.pf).intro1P
+      replaceMainGoal [g]
+      let lean := match found.recordedLean with | .inl term => term | .inr tac => s!"by ({tac})"
+      recordLeanTactic s!"have {h} : {← ppExprOneLine expected} := {lean}"
+      return true
+    catch _ =>
+      undo saved
+      Core.setMessageLog messages
+  return false
+
+/-- "Let a be even and b odd", where the goal is about all `x` and `y` with `x` even and `y` odd: what is said of `a`
+can come before `b`. If one of the later assumptions of the goal is `fact`, make it the first. -/
+private def bringForward (fact : Expr) : TacticM Bool := withMainContext do
+  let g ← getMainGoal
+  let goal ← instantiateMVars (← g.getType)
+  let .forallE _ T _ _ := goal.consumeMData | return false
+  if ← isProp T then return false
+  let found? ← forallTelescope goal fun xs body => do
+    for x in xs, i in [0:xs.size] do
+      let type ← instantiateMVars (← inferType x)
+      unless ← isProp type do continue
+      if xs.any fun y => type.containsFVar y.fvarId! then continue
+      unless ← withReducible (isDefEq type fact) do continue
+      let others := xs.eraseIdx! i
+      return some (← mkForallFVars (#[x] ++ others) body, xs.size, i)
+    return none
+  let some (first, count, i) := found? | return false
+  let rest ← mkFreshExprSyntheticOpaqueMVar first
+  let pf ← forallTelescope goal fun xs _ => do mkLambdaFVars xs (mkAppN rest (#[xs[i]!] ++ xs.eraseIdx! i))
+  g.assign pf
+  let h ← mkFreshHypName
+  let names := (Array.range count).map fun j => s!"x{j + 1}"
+  let args := #[names[i]!] ++ names.eraseIdx! i
+  recordLeanTactic s!"suffices {h} : {← ppExprOneLine first} from fun {" ".intercalate names.toList} => {h} {" ".intercalate args.toList}"
+  replaceMainGoal [rest.mvarId!]
+  return true
+
 partial def assumeOneProp (item : Syntax) (expected : Expr) :
     TacticM (Option FVarId) := withMainContext do
   -- "Suppose x ∈ ℤ" for an integer `x` has been checked already.
@@ -306,6 +359,7 @@ partial def assumeOneProp (item : Syntax) (expected : Expr) :
       return true
     return false
   if !tWhnf.isArrow then
+    if ← bringForward expected then return ← assumeOneProp item expected
     if ← supposeEquivalent? expected then return none
     if expWhnf.isAppOfArity ``And 2 then
       let _ ← assumeOneProp item expWhnf.appFn!.appArg!
@@ -313,6 +367,7 @@ partial def assumeOneProp (item : Syntax) (expected : Expr) :
       return none
     if ← checkExisting then return none
     if ← supposeOpposite? g expected then return none
+    if ← restatesInductionHypothesis item expected then return none
     let avail ← formatContextAssumptions
     let expPp ← ppExpr expected
     if avail.isEmpty then
@@ -344,6 +399,7 @@ partial def assumeOneProp (item : Syntax) (expected : Expr) :
     return none
   if ← checkExisting then return none
   if ← supposeOpposite? g expected then return none
+  if ← restatesInductionHypothesis item expected then return none
   if !expected.hasSorry && !dom.hasSorry then
     throwErrorAt item "expected assumption '{← ppExpr dom}', but proof wrote '{← ppExpr expected}'"
   return none

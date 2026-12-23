@@ -94,8 +94,9 @@ inductive Move (φ ρ : Type) where
   | contradiction (facts : Array φ) (reason : ρ)
   /-- Prove the contrapositive, which is `goal`. -/
   | contrapose (goal : Option φ)
-  /-- Show the goal by induction on `object`, or on the only thing in it that this makes sense for. -/
-  | induct (object : Option φ)
+  /-- Show the goal by induction on `object`, or on the only thing in it that this makes sense for. In a strong
+  induction the goal is supposed for everything smaller. -/
+  | induct (object : Option φ) (isStrong : Bool)
   /-- The base case of an induction, or its step. `closes` if there is nothing to say about it. -/
   | inductionCase (isStep closes : Bool)
   /-- Suppose that what we show by induction holds for `object`. -/
@@ -538,9 +539,10 @@ where go : Move Formula Reason → MetaM Phrase
   | .contrapose none => return "We prove the contrapositive."
   | .contrapose (some goal) => do
     return Core.say "We prove the contrapositive: {goal}." [("goal", ← goal.asClaim)]
-  | .induct none => return "We proceed by induction."
-  | .induct (some object) => do
-    let said (object : Phrase) := Core.say "We proceed by induction on {object}." [("object", object)]
+  | .induct none isStrong => return if isStrong then "We proceed by strong induction." else "We proceed by induction."
+  | .induct (some object) isStrong => do
+    let said (object : Phrase) := Core.say (if isStrong then "We proceed by strong induction on {object}."
+      else "We proceed by induction on {object}.") [("object", object)]
     -- An induction on `4 ≤ n` is one on `n`.
     let some x ← object.comparedVariable? | return said (← object.phrase)
     return (said (← object.phrase)).shownAs (said x)

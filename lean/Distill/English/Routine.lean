@@ -166,7 +166,12 @@ private def solved? (x : Expr) (equation : Expr) : MetaM (Option Expr) := do
   if l.containsFVar x.fvarId! then return none
   let zero ← mkNumeral type 0
   let some product := r.find? fun s => s.isAppOfArity ``HMul.hMul 6 && (s.appArg! == x || s.appFn!.appArg! == x)
-    | return none
+    | do
+      -- `l = k + 2`
+      let isSum := r.isAppOfArity ``HAdd.hAdd 6 && (r.appArg! == x) != (r.appFn!.appArg! == x)
+      let other := if r.appArg! == x then r.appFn!.appArg! else r.appArg!
+      if isSum && !other.containsFVar x.fvarId! then return some (← mkAppM ``HSub.hSub #[l, other])
+      return none
   let c := if product.appArg! == x then product.appFn!.appArg! else product.appArg!
   if c.containsFVar x.fvarId! || c.nat?.isNone then return none
   let rest := r.replaceFVar x zero
@@ -227,7 +232,7 @@ private def generalFacts (goal : Expr) : MetaM (List String) := do
     if !d.isImplementationDetail && (← isProp d.type) then
       let type := (← instantiateMVars d.type).consumeMData
       if type.isForall && type.getForallBody.getAppFn == goal.getAppFn then
-        general := s!"apply {d.userName} <;> first | assumption | (and_intros <;> assumption)" :: general
+        general := s!"apply {d.userName} <;> first | assumption | omega | (and_intros <;> assumption)" :: general
   return general
 
 /-- The tactics that can close what is left of a routine step. -/
@@ -246,9 +251,35 @@ private def closers (goal : Expr) : MetaM (List String) := do
       let some P ← negated? (← instantiateMVars d.type) | continue
       if (← instantiateMVars d.type).isForall then continue
       for lean in ← generalFacts P do refuting := s!"(refine {d.userName} ?_; {lean})" :: refuting
-  return ["assumption", "rfl", "omega"] ++ (if goal.isConstOf ``False then ["contradiction"] else []) ++ refuting ++ (if isEquation then ["grobner"] else []) ++ general ++
+  return ["assumption", "rfl", "omega"] ++ (← substitutions goal) ++ (← sameUpToArithmetic goal) ++ (if goal.isConstOf ``False then ["contradiction"] else []) ++ refuting ++ (if isEquation then ["grobner"] else []) ++ general ++
     (if isOrder then ["grind"] else []) ++ equations
 where
+  /-- From `P 0` and `n = 0` to `P n`. Relations between numbers are left to arithmetic. -/
+  substitutions (goal : Expr) : MetaM (List String) := do
+    let isProperty (e : Expr) := !e.isConstOf ``False && (e.getAppFn.isFVar || e.getAppFn.isConst) &&
+      ![``Eq, ``Ne, ``LE.le, ``LT.lt, ``GE.ge, ``GT.gt, ``Dvd.dvd, ``Not, ``And, ``Or, ``Exists].any e.isAppOf
+    unless isProperty goal do return []
+    let mut found := []
+    for d in ← getLCtx do
+      if d.isImplementationDetail then continue
+      let some (_, a, b) := (← instantiateMVars d.type).consumeMData.eq? | continue
+      if (a.isFVar && goal.containsFVar a.fvarId!) || (b.isFVar && goal.containsFVar b.fvarId!) then
+        found := s!"(subst {d.userName}; first | assumption | rfl)" :: found
+    return found
+  /-- From `P (n - 2 + 2)` to `P n`, where `omega` shows that the numbers are the same. -/
+  sameUpToArithmetic (goal : Expr) : MetaM (List String) := do
+    if goal.getAppNumArgs == 0 || [``Eq, ``Dvd.dvd, ``LE.le, ``LT.lt, ``And, ``Or, ``Not, ``Exists].any goal.isAppOf then return []
+    let mut found := []
+    for d in ← getLCtx do
+      if d.isImplementationDetail then continue
+      let type := (← instantiateMVars d.type).consumeMData
+      unless type.getAppFn == goal.getAppFn && type.getAppNumArgs == goal.getAppNumArgs do continue
+      let others := (type.getAppArgs.zip goal.getAppArgs).filter fun (a, b) => a != b
+      let #[(a, b)] := others | continue
+      let T ← inferType a
+      unless T.isConstOf ``Nat || T.isConstOf ``Int do continue
+      found := s!"(rw [show {← ppExprClean a} = {← ppExprClean b} by omega] at {d.userName}; exact {d.userName})" :: found
+    return found
   /-- Putting equal things in place of each other: from `A ∩ B = A` and `x ∈ A` to `x ∈ A ∩ B`, or from
   `S = ∅` and `x ∈ S` to a contradiction. Numbers are left to arithmetic. -/
   rewritings (goal : Expr) : MetaM (List String) := do
@@ -307,18 +338,30 @@ private partial def applyKnown (g : MVarId) (fuel : Nat := 6) (added : Array Nam
       unless type.isForall && (← isProp type) && !type.isAppOf ``Not do return none
       let (args, _, conclusion) ← forallMetaTelescope type
       let premises ← args.filterM fun a => do isProp (← inferType a)
-      let #[premise] := premises | return none
-      unless args.back? == some premise do return none
+      let some premise := premises[0]? | return none
+      unless args.back? == premises.back? do return none
       for h in decls do
         if h.fvarId == d.fvarId || added.contains h.userName || !(← isProp h.type) then continue
         let saved ← saveState
         let fits ← withReducible (isDefEq (← inferType premise) h.type)
+        -- The other premises are facts too: "for every m with m < n and 2 ≤ m".
+        let mut others := #[]
+        let mut isKnown := fits
+        for p in premises.extract 1 premises.size do
+          if !isKnown then break
+          let known? ← decls.findM? fun k => do
+            if added.contains k.userName || !(← isProp k.type) then return false
+            withReducible (isDefEq (← inferType p) k.type)
+          match known? with
+          | some k => others := others.push k
+          | none => isKnown := false
         let new ← instantiateMVars conclusion
         saved.restore
-        if !fits || new.hasExprMVar then continue
+        if !isKnown || new.hasExprMVar then continue
         if ← decls.anyM fun k => withReducible (isDefEq k.type new) then continue
         let name ← unusedName g `h
-        return some <| (name, ·) s!"have {name} := {d.userName}{String.join (List.replicate (args.size - 1) " _")} {h.userName}"
+        return some <| (name, ·) s!"have {name} := {d.userName}{String.join (List.replicate (args.size - premises.size) " _")} \
+          {" ".intercalate ((#[h] ++ others).toList.map (toString ·.userName))}"
       return none
     if let some (name, lean) := lean? then
       if let some [g'] ← run? g lean then

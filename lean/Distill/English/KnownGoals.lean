@@ -125,10 +125,23 @@ where
         g.assign pf
         return some s!"exact {lean}"
     return none
+  /-- "Then f is a bijection", where the goal is that there is one. -/
+  some? (g : MVarId) : TacticM (Option String) := g.withContext do
+    let some h := (← getGoalTracking).lastClaim? | return none
+    let some d := (← getLCtx).find? h | return none
+    let goal ← whnf (← g.getType)
+    unless goal.isAppOfArity ``Exists 2 do return none
+    let x ← mkFreshExprMVar goal.appFn!.appArg!
+    unless ← withReducible (isDefEq (mkApp goal.appArg! x).headBeta d.type) do return none
+    let x ← instantiateMVars x
+    if x.hasExprMVar then return none
+    g.assign (mkApp4 (mkConst ``Exists.intro goal.getAppFn.constLevels!) goal.appFn!.appArg! goal.appArg! x d.toExpr)
+    return some s!"exact Exists.intro _ {d.userName}"
   known? (g : MVarId) : TacticM (Option String) := do
     if let some h ← fact? g then return some s!"exact {h}"
     if let some lean ← cases? g then return some lean
     let target ← g.withContext do whnfR (← instantiateMVars (← g.getType))
+    if let some lean ← some? g then return some lean
     let lemmas ← if target.isAppOfArity ``Iff 2 then pure #[``Iff.intro]
       else if target.isAppOfArity ``Eq 3 then g.withContext (extLemmasFor target) else pure #[]
     for name in lemmas do

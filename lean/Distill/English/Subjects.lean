@@ -97,8 +97,54 @@ where
       if p[0][0].isOfKind dsThe then #[p[0][0][2]] else #[p[0][0]]
     else #[]
 
+/-- The two objects that a clause is about: `a` and `b` in "let a and b be odd", `m` and `n` in "m = 2 * a and
+n = 2 * b". -/
+partial def pairOf? (env : Environment) (clause : Syntax) : Option (Syntax × Syntax) :=
+  match readMove? env (clauseOf env clause) with
+  | some (.introduce #[.described names phrase]) =>
+    let names := if names.isEmpty then (namesOf (mainPhrase phrase)).map fun x => (mkIdent x).raw else names
+    two names
+  | some (.introduce #[.fact claim]) => ofProp (mainReading claim)
+  | some (.obtain #[a, b] facts _ _) => (ofFacts facts).orElse fun _ => some (a, b)
+  | some (.obtain _ facts _ _) => ofFacts facts
+  | some (.claim #[claim] ..) => ofProp (mainReading claim)
+  | _ => (claimOf? env clause).bind (ofProp <| mainReading ·)
+where
+  two : Array Syntax → Option (Syntax × Syntax)
+    | #[a, b] => some (a, b)
+    | _ => none
+  left? (p : Syntax) : Option Syntax :=
+    let p := if p.isOfKind dpTerm then p[0] else p
+    match p with
+    | .node _ ``«term_=_» #[a, _, _] => some a
+    | _ => none
+  ofFacts (facts : Array Syntax) : Option (Syntax × Syntax) := do
+    two (← (facts.flatMap extractFactList).mapM left?)
+  ofProp (p : Syntax) : Option (Syntax × Syntax) :=
+    if p.isOfKind dpFor || p.isOfKind dpProp then ofProp p[0]
+    else if p.isOfKind dpForEvery || p.isOfKind dpExists then none
+    else if p.isOfKind dpAnd then do two (← (listItems p).mapM left?)
+    else if p.isOfKind dpSays then two ((listItems p[0]).map fun s => if s.isOfKind dsThe then s[2] else s)
+    else if p.isOfKind dpObjects then two ((namesInRelation p[0]))
+    else none
+
+/-- Put the two objects that were mentioned last in "their sum" and "both are even". -/
+def resolveTheir (clause : Syntax) : TacticM Syntax := do
+  let isTheirs (s : Syntax) := s.isIdent && (s.getId == theirFirst || s.getId == theirSecond)
+  let some it := clause.find? isTheirs | return clause
+  let some (a, b) := (← getGoalTracking).pair?
+    | throwErrorAt it "it is not clear which two objects this is about. Say their names"
+  clause.replaceM fun s => return if isTheirs s then some (if s.getId == theirFirst then a else b) else none
+
 /-- Put what "it" stands for in a clause: what its own facts are about, or else the clause before it. -/
 def resolveIt (previous? : Option Syntax) (clause : Syntax) : TacticM Syntax := do
+  let clause ← resolve
+  let subject? := (lastSubjects (← getEnv) clause false)[0]?
+  if subject?.isSome || previous?.isNone then modifyGoalTracking fun gt => { gt with subject? }
+  return clause
+where resolve : TacticM Syntax := do
+  let clause ← resolveTheir clause
+  if let some pair := pairOf? (← getEnv) clause then modifyGoalTracking fun gt => { gt with pair? := some pair }
   let some it := clause.find? fun s => s.isIdent && s.getId == theIt | return clause
   let env ← getEnv
   let said := match readMove? env (clauseOf env clause) with
@@ -107,7 +153,14 @@ def resolveIt (previous? : Option Syntax) (clause : Syntax) : TacticM Syntax := 
     | _ => none
   let isIt (s : Syntax) := s.isIdent && s.getId == theIt
   let subjects := (said.orElse fun _ => previous?.map (lastSubjects env · false)).getD #[]
-  let some subject := subjects[0]? | throwErrorAt it "it is not clear what 'it' is here. Say its name"
+  -- "So their product is 2 * k. Hence it is even": what the last sentence was about.
+  let last? := (← getGoalTracking).subject?
+  let before? := if said.isNone && previous?.isNone then last? else none
+  let some subject := subjects[0]? <|> before? | throwErrorAt it "it is not clear what 'it' is here. Say its name"
+  if let (some x, none) := (before?, subjects[0]?) then
+    withMainContext do
+      let some x ← observing? (Term.withoutErrToSorry <| Tactic.elabTerm x none) | return
+      recordImplicitDetail .detail (say "Here “it” is {x}." [("x", ← (← Formula.of x).phrase)]) "-- it"
   if (subject.find? isIt).isSome then throwErrorAt it "it is not clear what 'it' is here. Say its name"
   clause.replaceM fun s => return if isIt s then some subject else none
 

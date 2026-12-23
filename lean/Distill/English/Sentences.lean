@@ -1,4 +1,4 @@
-import Distill.English.Recovery
+import Distill.English.Otherwise
 
 /-!
 # Whole sentences
@@ -91,6 +91,33 @@ private def tryElabLocalLemma (mainClause : Syntax) (linkedPairs : Array Syntax)
     return true
   catch e => restoreState savedOuter; throw e
 
+/-- "If P, then Q" as the condition `P`, which can be about new objects, and the sentence without it. -/
+private def splitConditional? (mainClause : Syntax) : TacticM (Option (Expr × Syntax)) := do
+  let some claim := claimOf? (← getEnv) mainClause | return none
+  let condition := mainReading (← withMainContext (chooseReading claim))
+  unless condition.isOfKind dpIf do return none
+  let opening ← mainClause.replaceM fun s =>
+    return if s == claim then some (mkNode dpProp #[condition[3]]) else none
+  let general ← elabDistillProp (mkNode dpProp #[condition.setArg 3 (mkNode dpTerm #[← `(True), mkNullNode])])
+  if general.hasSorry || general.hasExprMVar then return none
+  return some (general, opening)
+
+/-- "If P, then n = 2 * k for some k, so Q", when what comes after it goes on with `k`: the case where `P` holds. -/
+private def inCaseOf (mainClause : Syntax) (linkedPairs : Array Syntax) (reason : ResolvedReason) : TacticM Bool := do
+  if (← getGoals).isEmpty then return false
+  let saved ← saveState
+  try
+    let some (.forallE _ P (.const ``True _) _, opening) ← splitConditional? mainClause | return false
+    unless ← withMainContext (isProp P) do return false
+    discard <| openCaseWhere P
+    let goals ← getGoals
+    elabClause opening reason
+    runLinkedPairs opening linkedPairs goals.head? goals.length
+    return true
+  catch _ =>
+    undo saved
+    return false
+
 /-- "If P, then Q, so R": all of this is said under the assumption `P`, if it is not true without it. It
 is the claim "if P, then R" with its proof in one sentence. "If P, then Q, which is impossible" says that `P` is
 false. Returns whether the sentence can be read like this. -/
@@ -98,18 +125,11 @@ private def underAssumption (mainClause : Syntax) (linkedPairs : Array Syntax) (
     TacticM Bool := do
   if linkedPairs.isEmpty || (← getGoals).isEmpty then return false
   let env ← getEnv
-  let some claim := claimOf? env mainClause | return false
-  let condition ← withMainContext (chooseReading claim)
-  let condition := mainReading condition
-  unless condition.isOfKind dpIf do return false
+  if (claimOf? env mainClause).isNone then return false
   let last := linkedPairs.back![1]
   let isRefuted := readMove? env (clauseOf env last) matches some (.contradiction ..)
   unless isRefuted || last.isOfKind ``dscPredicate || (claimOf? env last).isSome do return false
-  -- The sentence without "if P"
-  let opening ← mainClause.replaceM fun s =>
-    return if s == claim then some (mkNode dpProp #[condition[3]]) else none
-  let general ← elabDistillProp (mkNode dpProp #[condition.setArg 3 (mkNode dpTerm #[← `(True), mkNullNode])])
-  if general.hasSorry || general.hasExprMVar then return false
+  let some (general, opening) ← splitConditional? mainClause | return false
   let rec size : Expr → Nat
     | .forallE _ _ body _ => size body + 1
     | _ => 0
@@ -149,11 +169,24 @@ private def underAssumption (mainClause : Syntax) (linkedPairs : Array Syntax) (
         let (_, objects, _) ← run general
         withMainContext do
           let some d := (← getLCtx).lastDecl | throwError "no claim"
-          mkForallFVars (objects.map mkFVar) (← instantiateMVars d.type)
+          -- In "so n * n = 2 * k is even", only that `n * n` is even makes sense without this sentence.
+          let outer := (← g.getDecl).lctx
+          let isKnown (e : Expr) := (collectFVars {} e).fvarIds.all fun x => objects.contains x || outer.contains x
+          let parts := (ConnTree.ofVisible ``And (← instantiateMVars d.type)).leaves
+          let said ← if parts.all isKnown then instantiateMVars d.type else
+            match parts.filter isKnown with
+            | #[] => throwError "this mentions something new"
+            | known => pure (mkAndN known.toList)
+          mkForallFVars (objects.map mkFVar) said
     undo saved
     unless (collectFVars {} statement).fvarIds.all (← g.getDecl).lctx.contains do
       throwError "this mentions something new"
     let (pf, _, lines) ← run statement
+    let mut lines := lines
+    if let [inner] ← getGoals then
+      if let some lean ← inner.withContext (partOfFacts? inner) then
+        setGoals []
+        lines := lines.push lean
     if !(← getGoals).isEmpty then throwError "this does not finish"
     let pf ← instantiateMVars pf
     if pf.hasExprMVar || pf.hasSorry then throwError "this is incomplete"
@@ -178,6 +211,15 @@ private def underAssumption (mainClause : Syntax) (linkedPairs : Array Syntax) (
   catch _ =>
     undo saved
     return false
+where
+  /-- Close `inner` with a part of a fact. -/
+  partOfFacts? (inner : MVarId) : TacticM (Option String) := do
+    let target ← instantiateMVars (← inner.getType)
+    for (type, pf, lean) in (← factParts).reverse do
+      if ← withReducible (isDefEq type target) then
+        inner.assign pf
+        return some s!"exact {lean}"
+    return none
 
 /-- Whether a sentence says "if P, then Q", where `P` is one of the cases of a fact. -/
 private def isAboutCase (clause : Syntax) : TacticM Bool := do
@@ -188,6 +230,8 @@ private def isAboutCase (clause : Syntax) : TacticM Bool := do
   withMainContext do
     let some P ← observing? (elabDistillProp (mkNode dpProp #[reading[1]])) | return false
     (← factParts).anyM fun (type, _) => do
+      -- "x ∈ A ∪ B" is "x ∈ A or x ∈ B".
+      let type ← if type.isAppOf ``Membership.mem then whnf type else pure type
       let tree := ConnTree.ofVisible ``Or type
       if tree matches .leaf _ then return false
       tree.leaves.anyM fun leaf => withReducible (isDefEq leaf P)
@@ -213,13 +257,23 @@ private def finishCases (clause : Syntax) (reason : ResolvedReason) : TacticM Bo
   return true
 
 def elabSentBody (body : Syntax) : TacticM Unit := do
+  let last? := (← getGoalTracking).lastClaim?
+  run body
+  -- "If P, then …. Otherwise, …."
+  if let some claim := claimOf? (← getEnv) (mainClause body) then
+    if (mainReading claim).isOfKind dpIf then rememberConditional (← getRef) last?
+where run (body : Syntax) : TacticM Unit := do
   let b := unwrapChoice body (some ``dsbPrefixed)
   if b.isOfKind ``dsbError then
     let problem := b[0].isStrLit?.getD "parse error"
     let source := (← getFileMap).source
     let written := b.getRange?.elim "" fun r => String.Pos.Raw.extract source r.start r.stop
     let lctx ← getLCtx
-    let (suggestions, claim?) := suggestReadings (← getEnv) written (fun x => lctx.usesUserName (.mkSimple x))
+    -- What has a name here is not a word that can be left out.
+    let words := ((written.split fun c => !(c.isAlphanum || c == '_' || c == '\'')).toStringList.filter (!·.isEmpty)).eraseDups
+    let isKnown ← words.filterM fun w => do
+      return lctx.usesUserName (.mkSimple w) || !(← resolveGlobalName (.mkSimple w)).isEmpty
+    let (suggestions, claim?) := suggestReadings (← getEnv) written (isKnown.contains ·)
     let makesSense ← claim?.elim (pure true) fun claim => do
       let state ← saveState
       Core.resetMessageLog
@@ -238,6 +292,7 @@ def elabSentBody (body : Syntax) : TacticM Unit := do
     if b.isOfKind ``dsbPrefixed then
       let mut r : ResolvedReason := .none
       for d in b[0].getArgs do
+        if d.isOfKind ``ddOtherwise then openOtherwise d; continue
         let dr ← elabDiscourse d
         if !(dr matches .none) then r := dr
       pure (b[1], b[2].getArgs, r)
@@ -264,6 +319,7 @@ def elabSentBody (body : Syntax) : TacticM Unit := do
     let after ← saveState
     undo before
     if ← underAssumption mainClause linkedPairs reason then return ()
+    if ← inCaseOf mainClause linkedPairs reason then return ()
     restoreState after
     throw e
 

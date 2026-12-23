@@ -82,6 +82,8 @@ syntax (name := Slot.about) formulaParser : distill_slot
 /-- What the step of an induction is called, unlike the base case. -/
 syntax (name := Slot.inductive) (&"inductive " <|> &"Inductive " <|> &"induction " <|> &"Induction ")
   (&"step" <|> &"case") : distill_slot
+/-- An induction that supposes the claim for everything smaller. -/
+syntax (name := Slot.strong) (&"strong " <|> &"complete ") : distill_slot
 /-- Words that say that a goal needs nothing more. -/
 syntax (name := Slot.closes) &"is "
   (&"clear" <|> &"trivial" <|> &"immediate" <|> &"obvious" <|> &"true") : distill_slot
@@ -204,6 +206,8 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
   | ``Move.introduce =>
     if let some fact := slot `claim then return .introduce #[.fact fact]
     if let some phrase := slot `described then
+      if let some kind := slots.find? `description then
+        return .introduce #[.described #[] (phraseWithKind phrase kind[1])]
       return .introduce #[(plainIntro? phrase).getD (.described #[] phrase)]
     let names := extractVarList (← slot `objects)
     return .introduce #[.described (names.map (·.raw)) (← slots.find? `description)[1]]
@@ -265,7 +269,7 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
   | ``Move.suppose => return .suppose (← slot `claim)
   | ``Move.contradiction => return .contradiction facts reason
   | ``Move.contrapose => return .contrapose (slot `goal)
-  | ``Move.induct => return .induct (slot `about)
+  | ``Move.induct => return .induct (slot `about) (slots.contains `strong)
   | ``Move.inductionCase =>
     return .inductionCase (slots.contains `inductive) (slots.contains `closes)
   | ``Move.supposeFor => return .supposeFor (← slot `object)

@@ -35,6 +35,8 @@ declare_syntax_cat distill_prop (behavior := both)
 declare_syntax_cat distill_reason
 declare_syntax_cat distill_stmt_line (behavior := both)
 declare_syntax_cat distill_claim_line
+/-- "f : ℤ → ℤ by f(n) = n + 1", with the words before it -/
+declare_syntax_cat distill_function (behavior := both)
 declare_syntax_cat distill_notation_clause (behavior := both)
 declare_syntax_cat distill_def_body (behavior := both)
 declare_syntax_cat distill_defined_word (behavior := both)
@@ -390,13 +392,17 @@ scoped syntax (name := ddLetting)
   (&"Letting " <|> &"letting " <|> &"Setting " <|> &"setting ")
   sepBy1(atomic(ident " = " formulaParser), ", ", (atomic(", " &"and ") <|> ", " <|> " and ")) (", ")? : distill_discourse
 scoped syntax (name := ddCaseHeader) distill_case_header : distill_discourse
+/-- "Otherwise, …" and "If not, …" after "If P, then …" -/
+scoped syntax (name := ddOtherwise)
+  atomic((&"Otherwise" <|> atomic(&"If " &"not") <|> atomic(&"In " &"the " &"other " &"case")) (", ")?) (&"then ")? : distill_discourse
 scoped syntax (name := ddAdverb) distill_lead_adverb (", ")? : distill_discourse
 /-- "Multiplying out, a * b = …": what the writer did to get what comes next. -/
 scoped syntax (name := ddAlgebra)
   atomic((&"Simplifying" <|> &"Rearranging" <|> (&"Expanding" (&" the " &"product")?) <|> &"Factoring" <|> (&"Multiplying" (&" out")?)
     <|> &"Substituting" <|> &"Combining") ", ") : distill_discourse
 scoped syntax (name := ddToShow)
-  &"To " (&"show " <|> &"prove ") (distill_prop <|> distill_phrase_word+) (", ")?
+  &"To " (&"show " <|> &"prove " <|> &"see " <|> &"verify " <|> &"check ")
+    (atomic((&"that ")? distill_prop) <|> distill_phrase_word+) (", ")?
   : distill_discourse
 /-- "By definition a ∣ b": the reason has no name after it. -/
 scoped syntax (name := ddByDefinition)
@@ -652,17 +658,14 @@ private def reachedEndOfSlice (input : String) (pos endPos : String.Pos.Raw) : B
   skipWsAndComments input pos endPos ≥ endPos
 
 /-- Try parsing a framed slice `[unitStart, unitEnd]` as Lean tactics via `tacticSeq1Indented`
-(with ZERO Distill parsers in `tactic`). Returns `some #[tac1, ...]` on complete, error-free match, and
-where it ends. With `upToType` the tactics end before a type, as in `(by omega : 1 < 2)`. -/
+(with ZERO Distill parsers in `tactic`). Returns `some #[tac1, ...]` on complete, error-free match. -/
 private def tryParseLeanTactics (c : ParserContext) (s : ParserState)
-    (unitStart unitEnd : String.Pos.Raw) (upToType : Bool := false) : Option (Array Syntax × String.Pos.Raw) :=
+    (unitStart unitEnd : String.Pos.Raw) : Option (Array Syntax) :=
   if h : unitEnd ≤ c.endPos then
     let cB := c.setEndPos unitEnd (Nat.le_trans h c.endPos_valid)
     let s0 := { s with pos := unitStart, stxStack := SyntaxStack.empty, errorMsg := none }
     let s1 := Lean.Parser.Tactic.tacticSeq1Indented.fn cB s0
-    let isDone := if upToType then String.Pos.Raw.get c.inputString s1.pos == ':' else
-      reachedEndOfSlice c.inputString s1.pos unitEnd
-    if !s1.hasError && isDone && s1.stxStack.size == 1 then
+    if !s1.hasError && reachedEndOfSlice c.inputString s1.pos unitEnd && s1.stxStack.size == 1 then
       let seqNode := s1.stxStack.back
       -- `tacticSeq1Indented` has shape `(tacticSeq1Indented #[null #[t1, sep, t2, ...]])`
       if seqNode.getNumArgs == 1 then
@@ -672,7 +675,7 @@ private def tryParseLeanTactics (c : ParserContext) (s : ParserState)
           for i in [:rawArgs.size] do
             if i % 2 == 0 then acc := acc.push rawArgs[i]!
           return acc
-        if tacs.isEmpty then none else some (tacs, s1.pos)
+        if tacs.isEmpty then none else some tacs
       else none
     else none
   else none
@@ -795,7 +798,7 @@ private partial def frameProofUnits (c : ParserContext) (s : ParserState)
     -- 2. `·` bullet block: try Lean first; if mixed/English, wrap framed body in `Lean.cdot`
     if ch == '·' then
       match tryParseLeanTactics c s cur unitEnd with
-      | some (leanTacs, _) =>
+      | some leanTacs =>
         tacs := tacs ++ leanTacs
       | none =>
         let afterDot := String.Pos.Raw.next input cur
@@ -817,17 +820,12 @@ private partial def frameProofUnits (c : ParserContext) (s : ParserState)
       continue
     -- 3. Try Lean's pure `tacticSeq1Indented` on the bounded slice `[cur, unitEnd]`
     match tryParseLeanTactics c s cur unitEnd with
-    | some (leanTacs, _) =>
+    | some leanTacs =>
       tacs := tacs ++ leanTacs
       cur := nextCur
       if hitInlineStop then break
       continue
     | none => pure ()
-    if hitInlineStop then
-      if let some (leanTacs, stop) := tryParseLeanTactics c s cur unitEnd (upToType := true) then
-        tacs := tacs ++ leanTacs
-        cur := stop
-        break
     -- 4. Try Distill's English sentence parser on the bounded slice `[cur, unitEnd]`
     let sentences? := tryParseEnglishSentences c s cur unitEnd
     -- A line that ends with ":" opens a section with the steps that are indented under it.
@@ -882,13 +880,6 @@ private partial def frameProofUnits (c : ParserContext) (s : ParserState)
     if hitInlineStop then break
   return (tacs, cur)
 
-/-- `stx` with the space from its end to `next`, where the rest begins. Each unit is parsed on its own and ends without
-it, but Lean looks at that space to see whether what comes after `by …` is on a new line, as in a `calc`. -/
-private def withSpaceUpTo (input : String) (stx : Syntax) (next : String.Pos.Raw) : Syntax :=
-  match stx.getTailInfo with
-  | .original leading start _ stop => stx.setTailInfo (.original leading start (Substring.Raw.mk input stop next) stop)
-  | _ => stx
-
 /-- Top-level proof-block parser: delegates `{ ... }` to Lean's `tacticSeqBracketed`,
 otherwise frames each proof line/block before dispatching to Lean or Distill English. After the
 English keyword `proof`, an empty block parses as an unfinished proof anchored on that keyword. -/
@@ -928,7 +919,7 @@ def distillProofBlockFn : ParserFn := fun c s =>
               | some p1, some p2 => SourceInfo.synthetic p1 p2 (canonical := false)
               | _, _ => .none
             tacs.push (Syntax.node info ``dtEndOfProofCheck #[])
-          else tacs.modify (tacs.size - 1) (withSpaceUpTo c.inputString · finalPos)
+          else tacs
         let sEnd := sWs.setPos finalPos
         sEnd.pushSyntax (mkTacticSeqNode tacsFinal)
 
@@ -951,12 +942,16 @@ scoped syntax (name := dsLetBe)
   atomic("Let " distill_var_list &" be ") (&"a " <|> &"an ")? descriptionParser
   (atomic((", ")? " and " (&"let ")? distill_var_list ((&"be " (&"a " <|> &"an ")?) <|> &"a " <|> &"an ")) descriptionParser)*
   distillPeriod : distill_stmt_line
-/-- "Let f : ℤ → ℤ be the function given by f(n) = 2 * n + 1." -/
-scoped syntax (name := dsFunction)
+/-- "Let f : ℤ → ℤ be the function given by f(n) = 2 * n + 1", also in a proof -/
+scoped syntax (name := functionPhrase)
   atomic(("Let " <|> &"Define " <|> (&"Consider " (&"the " &"function ")?)) ident " : " formulaParser
     ((&"be " (&"the " <|> &"a ")? ((&"function " (&"with " <|> ((&"given " <|> &"defined ") &"by "))) <|> ((&"given " <|> &"defined ") &"by ")))
       <|> ((&"given " <|> &"defined ") &"by ") <|> "by "))
-  formulaParser (&"for " (&"all " <|> &"every " <|> &"each ") ident)? distillPeriod : distill_stmt_line
+  formulaParser (&"for " (&"all " <|> &"every " <|> &"each ") ident)? : distill_function
+scoped syntax (name := dsFunction) distill_function distillPeriod : distill_stmt_line
+/-- "Let ε > 0 be a natural number." -/
+scoped syntax (name := dsLetWithKind)
+  "Let " objectsParser " be " (&"a " <|> &"an ")? descriptionParser distillPeriod : distill_stmt_line
 /-- "Let x ∈ A." -/
 scoped syntax (name := dsLet) "Let " objectsParser distillPeriod : distill_stmt_line
 scoped syntax (name := dsSuppose)

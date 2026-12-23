@@ -97,6 +97,16 @@ private def takeForGranted (body : Syntax) : TacticM Bool := do
         recordImplicitDetail .split (say "Here we consider the case where {fact}." [("fact", fact)]) s!"-- {h}"
         takeApart Q s!"{d.userName} {h}" body
         return true
+    -- "If n is even, then n = 2 * k for some k. Then …": the sentence is about that case.
+    let conditionals := (← getGoalTracking).conditionals.map (·.1)
+    for d in facts do
+      unless conditionals.contains d.fvarId do continue
+      let some (P, Q) := (← instantiateMVars d.type).consumeMData.arrow? | continue
+      unless namesOneOf Q.consumeMData names do continue
+      if ← facts.anyM fun fact => withReducible (isDefEq fact.type P) then continue
+      let h ← openCaseWhere P
+      takeApart Q s!"{d.userName} {h}" body
+      return true
     return false
 
 /-- Run `x` again, after what `body` takes for granted. Returns whether that worked. -/
