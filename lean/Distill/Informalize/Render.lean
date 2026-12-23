@@ -1,6 +1,7 @@
 import Lean
 import Distill.Core.StepRender
 import Distill.Core.Invariants
+import Distill.Core.LeanForms
 import Distill.Informalize.Extract
 import Distill.Informalize.Plan
 
@@ -465,7 +466,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
         let introOnly := if targetSame then #[] else introduced.filter (·.value?.isNone)
         let leanEq? :=
           if step.recordedLeanTactics.isEmpty then none
-          else some (String.intercalate "\n" step.recordedLeanTactics.toList)
+          else some ("\n".intercalate (joinIntros step.recordedLeanTactics).toList)
         let ui ←
           try ciB.runMetaM lctxB (renderEnglishStepRichText step.written step.usedConstants)
           catch _ => pure step.written

@@ -545,7 +545,7 @@ private def assumeInOtherWords (ref : Syntax) (dom fact : Expr) : TacticM Bool :
     let found ← withMainContext (withRef ref (proveClaimWithAudit fact #[] .none))
     let (_, g) ← (← g.assert (← g.withContext (mkPropHypName fact)) fact found.pf).intro1P
     replaceMainGoal [g]
-    let lean := match found.recordedLean with | .inl term => term | .inr tac => s!"by {tac}"
+    let lean := match found.recordedLean with | .inl term => term | .inr tac => byBlock tac
     g.withContext do
       let some d := (← getLCtx).lastDecl | return
       recordLeanTactic s!"have {d.userName} : {← ppExprOneLine fact} := {lean}"
@@ -616,10 +616,6 @@ private partial def assumeOneProp (item : Syntax) (expected : Expr) :
 
 /-! ## 5. Forward Claims & Post-Close Verification -/
 
-/-- Tactics to go after `by`, in parentheses if there are several. -/
-def tacticBlock (tactics : String) : String :=
-  if tactics.contains ';' && !tactics.startsWith "(" then s!"({tactics})" else tactics
-
 /-- If the parts of `claim` are the next goals, each of these with its proof from `pf`, a proof of `claim`,
 and how Lean writes the part: "P and Q" after "It suffices to show that P and Q". -/
 private partial def closesNextGoals? (claim pf : Expr) : TacticM (Option (Array (MVarId × Expr × String))) := do
@@ -672,13 +668,13 @@ partial def applyOrAssertClaim (claimType : Expr) (res : JustificationResult) : 
     let said ← ppExprOneLine claimType
     let found := match res.recordedLean with
       | .inl t => s!"({t} : {said})"
-      | .inr tac => s!"(by {tacticBlock tac} : {said})"
+      | .inr tac => s!"({byBlock tac 4} : {said})"
     applyOrAssertClaim (← g.getType) { res with pf := part, recordedLean := .inl (found ++ path) }
   else if let some closed ← closesNextGoals? claimType res.pf then
     let said ← ppExprOneLine claimType
     let found := match res.recordedLean with
       | .inl t => s!"({t} : {said})"
-      | .inr tac => s!"(by {tacticBlock tac} : {said})"
+      | .inr tac => s!"({byBlock tac 4} : {said})"
     let goals ← getGoals
     for (g, pf, part) in closed do
       g.assign pf
@@ -692,7 +688,7 @@ partial def applyOrAssertClaim (claimType : Expr) (res : JustificationResult) : 
     let (h, g2) ← g1.intro1P
     replaceMainGoal [g2]
     modifyGoalTracking fun gt => { gt with lastClaim? := some h }
-    let found := match res.recordedLean with | .inl t => t | .inr tac => s!"by {tacticBlock tac}"
+    let found := match res.recordedLean with | .inl t => t | .inr tac => byBlock tac
     recordMove `claim [("name", toString hypName), ("type", tyStr), ("proof", found)]
 
 private def verifyPostCloseRestatement (propStx : Syntax) (reason : ResolvedReason) :
@@ -1493,8 +1489,8 @@ def elabReduce : ClauseElab := onMove fun ref move prefixReason => do
           let ngStr ← ppExprOneLine newGoalType
           let newGoal ← mkFreshExprSyntheticOpaqueMVar newGoalType
           g.assign (mkApp pf newGoal)
-          let tactic := match recProof with | .inl t => s!"exact ({t})" | .inr tac => tacticBlock tac
-          recordMove `reduce [("name", toString hName), ("type", ngStr), ("tactic", tactic)]
+          let written := match recProof with | .inl t => s!"by exact ({t})" | .inr tac => byBlock tac
+          recordMove `reduce [("name", toString hName), ("type", ngStr), ("proof", written)]
           pure newGoal.mvarId!
       if newGoalType.isAppOfArity ``And 2 then
         let sgs ← goalId.apply (← mkConstWithFreshMVarLevels ``And.intro)

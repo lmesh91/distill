@@ -100,7 +100,7 @@ private def byContradictingFacts : TacticM (String × Phrase) := withMainContext
       replaceMainGoal []
       let lean := match found.recordedLean with
         | .inl lean => s!"exact {refutation} ({lean})"
-        | .inr lean => s!"exact {refutation} (by {lean})"
+        | .inr lean => s!"exact {refutation} ({byBlock lean 4})"
       let facts ← #[P, type].mapM fun fact => do (← Formula.of fact).phrase
       return (lean, say "We have both {P} and {Q}." [("P", facts[0]!), ("Q", facts[1]!)])
     catch _ => restoreState saved

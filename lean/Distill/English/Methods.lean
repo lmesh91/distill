@@ -188,11 +188,20 @@ def runUncitedMethod? (facts : Array FVarId := #[]) : TacticM (Option MethodRun)
     if let some run ← runMethod? method facts (heartbeats? := method.heartbeats) then return run
   return none
 
-/-- The tactic as Lean text, where some of the facts have other names. -/
+/-- The tactic as Lean text, where some of the facts have other names. It can have several lines. -/
 def MethodRun.print (run : MethodRun) (rename : List (Name × Name) := []) : MetaM String := do
   let tactic := Id.run <| run.tactic.rewriteBottomUpM fun
-    | s@(.ident _ _ val _) => return ((rename.lookup val).map (mkIdent · |>.raw)).getD s
+    | s@(.ident info _ val _) => return match rename.lookup val with
+      | some n => .ident info (toString n).toRawSubstring n []
+      | none => s
     | s => return s
+  -- A script that was found has its own lines.
+  if tactic.isOfKind ``Lean.Parser.Tactic.paren then
+    if let some text := tactic.reprint then
+      let text := text.trimAscii.toString
+      if text.contains '\n' || !text.contains ';' then
+        let lines := ((text.drop 1).toString.dropEnd 1).toString.splitOn "\n"
+        return "\n".intercalate (lines.map fun l => (if l.startsWith " " then (l.drop 1).toString else l))
   let text ← PrettyPrinter.ppCategory `tactic tactic
   return " ".intercalate <| (text.pretty 1000).splitOn "\n" |>.map (·.trimAscii.toString)
 

@@ -3,6 +3,7 @@ import Distill.Core.Registry
 import Distill.Core.Methods
 import Distill.Core.Document
 import Distill.Core.Formula
+import Distill.Core.LeanForms
 
 /-!
 # Distill.Informalize.Extract
@@ -287,7 +288,7 @@ private def collectRecordedLeanTactics
     let (above, first, last, below) := (at_ .above, at_ .first, at_ .last, at_ .below)
     let frame? := (wrapper.frame? env first last).map fun frame =>
       { frame with opener := above ++ frame.opener, closer := frame.closer ++ below }
-    (above ++ wrapper.wrap env (first ++ childTacs ++ last).toList ++ below, frame?)
+    (above ++ wrapper.wrap env (joinIntros (first ++ childTacs ++ last)).toList ++ below, frame?)
 
 private def collectDistillDeclMetas (tree : InfoTree) : Array DistillDeclMeta :=
   collectCustomInfoTree DistillDeclMeta tree

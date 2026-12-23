@@ -205,109 +205,6 @@ def recordSectionWrapper (w : RecordedSectionWrapper) : TacticM Unit := do
 
 /-! ## 3. Proof Term Formatting & Cleaning -/
 
-partial def stripDistillCites (e : Expr) : Expr :=
-  if e.isAppOfArity ``id 2 then stripDistillCites e.appArg!
-  else match e with
-    | .letE n t v b _ =>
-      let v' := stripDistillCites v
-      if (toString n.eraseMacroScopes).startsWith "_distill_cite" then
-        stripDistillCites (b.instantiate1 v')
-      else .letE n (stripDistillCites t) v' (stripDistillCites b) false
-    | .app f a =>
-      let f' := stripDistillCites f
-      let a' := stripDistillCites a
-      -- `⟨p, q⟩.left` is `p`, and Lean cannot read it without the type.
-      if f'.isAppOfArity ``And.left 2 && a'.isAppOfArity ``And.intro 4 then a'.appFn!.appArg! else
-      if f'.isAppOfArity ``And.right 2 && a'.isAppOfArity ``And.intro 4 then a'.appArg! else
-      match f' with
-      | .lam n _ b _ =>
-        if (toString n.eraseMacroScopes).startsWith "_distill_cite" then
-          stripDistillCites (b.instantiate1 a')
-        else .app f' a'
-      | _ => .app f' a'
-    | .mdata _ inner => stripDistillCites inner
-    | .lam n t b bi =>
-      let b' := stripDistillCites b
-      match b' with
-      | .app f (.bvar 0) =>
-        if !f.hasLooseBVar 0 then f.lowerLooseBVars 1 1
-        else .lam n (stripDistillCites t) b' bi
-      | _ => .lam n (stripDistillCites t) b' bi
-    | _ => e
-
-/-- Pretty-print an expression on a single collapsed line with Distill's user-facing PP options. -/
-def ppExprOneLine (e : Expr) : MetaM String := do
-  let e ← instantiateMVars e
-  let fmt ← withLCtx (relevantLCtx (← getLCtx) e) #[] do
-    withOptions (fun o => o.setBool `pp.unicode.fun true) (ppExpr e)
-  let parts := (fmt.pretty 1000).replace "\n" " " |>.splitOn " " |>.filter (!·.isEmpty)
-  return String.intercalate " " parts
-
-partial def formatCleanProofTerm (e : Expr) : MetaM String := do
-  let e := stripDistillCites (← instantiateMVars e)
-  if e.isAppOfArity ``And.intro 4 then
-    let args := e.getAppArgs
-    return s!"⟨{← formatCleanProofTerm args[2]!}, {← formatCleanProofTerm args[3]!}⟩"
-  ppExprOneLine e
-
-private def isGrindOrClassicalConst (c : Name) : Bool :=
-  c.getRoot == `Classical || (c.getRoot == `Lean && c.components.contains `Grind)
-
-private def isCastOrElimConst (c : Name) : Bool :=
-  c == ``Eq.mpr || c == ``Eq.mp || c == ``Eq.ndrec || c == ``Eq.rec || c == ``cast
-
-private def isInternalProofAux (c : Name) : Bool :=
-  match c with | .str _ tail => tail.startsWith "_proof_" | _ => false
-
-/-- Structural `Expr` check: true if `e` has no metavariables, `sorry`, hygienic/internal fvars,
-matchers, or internal `_proof_` constants. -/
-def isCleanProofExpr (e : Expr) : MetaM Bool := do
-  let e := stripDistillCites (← instantiateMVars e)
-  if e.hasExprMVar || e.hasSorry then return false
-  let env ← getEnv
-  let lctx ← getLCtx
-  let rec walk : Expr → Bool
-    | .fvar fv =>
-      match lctx.find? fv with
-      | some ld =>
-        !ld.isImplementationDetail && !ld.userName.hasMacroScopes &&
-        !(toString ld.userName).startsWith "_distill_cite"
-      | none => false
-    | .const c _ =>
-      !Lean.Meta.isMatcherCore env c && !c.isInternalDetail && !isInternalProofAux c
-    | .app f a => walk f && walk a
-    | .lam _ d b _ => walk d && walk b
-    | .forallE _ d b _ => walk d && walk b
-    | .letE _ t v b _ => walk t && walk v && walk b
-    | .mdata _ inner => walk inner
-    | .proj _ _ s => walk s
-    | .mvar _ => false
-    | _ => true
-  return walk e
-
-/-- Structural `Expr` check: true if `e` is clean, small, lambda/let-free, and free of
-matchers, recursors, casts, `Lean.Grind`, and `Classical` terms. -/
-private def isSimpleProofExpr (e : Expr) : MetaM Bool := do
-  let e := stripDistillCites (← instantiateMVars e)
-  if !(← isCleanProofExpr e) then return false
-  let env ← getEnv
-  let rec check (node : Expr) (budget : Nat) : Option Nat :=
-    if budget == 0 then none
-    else match node with
-      | .lam .. | .letE .. | .mvar _ => none
-      | .const c _ =>
-        if Lean.Meta.isMatcherCore env c || Lean.isRecCore env c || Lean.isAuxRecursor env c ||
-           isCastOrElimConst c || isGrindOrClassicalConst c then none
-        else some (budget - 1)
-      | .app f a =>
-        match check f (budget - 1) with
-        | some b1 => check a b1
-        | none => none
-      | .mdata _ inner => check inner budget
-      | .proj _ _ s => check s (budget - 1)
-      | _ => some (budget - 1)
-  return (check e 16).isSome
-
 private def finalizeRecordedProof (pf : Expr) (recordedTac? : Option String) :
     MetaM (Sum String String) := do
   let cleanPf := stripDistillCites (← instantiateMVars pf)
@@ -1086,7 +983,14 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
           let (curD, usedUnfolds) ← dsimpGoalWithRegistryTracked (← getMainGoal)
           replaceMainGoal [curD]
           let closedBy ← runConcreteCloser
-          if !usedUnfolds.isEmpty then
+          -- Lean may see through the definitions by itself.
+          let done ← saveState
+          restoreState s
+          let .ok closer := Parser.runParserCategory (← getEnv) `tactic (asOneTactic (closedBy.replace "; " "\n"))
+            | throwError "not a tactic"
+          let isPlain ← try evalTactic closer; pure (← getGoals).isEmpty catch _ => pure false
+          restoreState done
+          if !usedUnfolds.isEmpty && !isPlain then
             let uList := String.intercalate ", " (usedUnfolds.toList.map toString)
             let dsimpStr := s!"dsimp only [{uList}] at *"
             if !recordedParts.contains dsimpStr then recordedParts := recordedParts.push dsimpStr
@@ -1203,7 +1107,7 @@ private def Justified.lean (just : Justified) (facts : Array (FVarId × Name × 
     TacticM (Sum String String) := do
   let cites (i : Nat) := just.script.any fun line => (line.splitOn s!"_distill_cite_{i}").length > 1
   if just.method?.isNone && !((List.range facts.size).any cites) then
-    let script? := if just.script.isEmpty then none else some ("; ".intercalate just.script.toList)
+    let script? := if just.script.isEmpty then none else some ("\n".intercalate just.script.toList)
     return ← finalizeRecordedProof just.pf script?
   let mut rename : List (Name × Name) := []
   let mut stated : Array String := #[]
@@ -1223,7 +1127,7 @@ private def Justified.lean (just : Justified) (facts : Array (FVarId × Name × 
   let script := just.script.map fun line => rename.foldl (init := line) fun line (old, new) =>
     line.replace (toString old) (toString new)
   let last ← just.method?.mapM (·.print rename)
-  return .inr <| "; ".intercalate (stated ++ script ++ last.toArray).toList
+  return .inr <| "\n".intercalate (stated ++ script ++ last.toArray).toList
 
 /-- What a detail gives as the reason for a proof, and whether it is "the definition of" that. -/
 private def Justified.reason? (just : Justified) (cited : ResolvedReason) (exprs : Array Expr)
@@ -1269,7 +1173,7 @@ private def recordUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedR
   let facts ← usedFacts just.pf
   let reason? ← just.reason? cited ((facts.map (·.expr)).push claimType) claimType
   let derivation ← match just.method?, lean with
-    | some _, .inr tactic => pure s!"by {tactic}"
+    | some _, .inr tactic => pure (byBlock tactic)
     | _, _ => try formatCleanProofTerm just.pf catch _ => pure "assumption"
   let detail? ← recordDetail kind facts claimType reason? derivation stateBefore (needsReason := just.method?.isSome)
   let size ← getStepSize
