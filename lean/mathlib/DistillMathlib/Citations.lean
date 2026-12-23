@@ -46,7 +46,7 @@ distill obvious Subtype.property Subtype.prop Subtype.ext Subtype.ext_iff Subtyp
   and_iff_left and_iff_right Classical.not_imp Classical.or_iff_not_imp_left iff_self Nonempty.elim Nonempty.map
 distill obvious abs_of_nonneg abs_of_pos abs_of_neg abs_of_nonpos Real.sq_sqrt Real.mul_self_sqrt Real.sqrt_sq mul_inv_eq_one
   Nat.not_even_iff_odd Int.not_even_iff_odd Nat.not_odd_iff_even Int.not_odd_iff_even dvd_refl le_of_not_gt
-distill obvious iff_def iff_iff_and_or_not_and_not and_or_imp or_iff_not_imp_left EuclideanDomain.zero_mod
+distill obvious iff_def iff_iff_and_or_not_and_not Decidable.iff_iff_and_or_not_and_not and_or_imp or_iff_not_imp_left EuclideanDomain.zero_mod
 distill obvious Set.mem_univ Set.mem_image Set.mem_image_of_mem Set.mem_preimage Set.mem_range Set.mem_range_self Set.mem_singleton Set.mem_singleton_iff
   Set.mem_inter_iff Set.mem_union Set.mem_compl_iff Set.mem_iUnion Set.mem_iInter Set.mem_iUnion₂ Set.mem_iInter₂ Set.mem_insert_iff Set.mem_insert Set.mem_prod Set.mk_mem_prod
   Set.mem_Icc Set.mem_Ioo Set.mem_Iio Set.mem_ofPred_eq Set.left_mem_Icc Set.right_mem_Icc
@@ -59,6 +59,7 @@ distill obvious Set.mem_univ Set.mem_image Set.mem_image_of_mem Set.mem_preimage
   Filter.Tendsto.eventually Filter.mem_of_superset Filter.univ_mem Filter.univ_mem' Filter.mp_mem Filter.inter_mem Filter.Eventually.mono Filter.Eventually.of_forall Filter.Eventually.and
   continuous_id continuous_id' continuous_const tendsto_const_nhds Filter.tendsto_id Continuous.tendsto Continuous.tendsto' Continuous.continuousAt Continuous.continuousOn
   ContinuousAt.tendsto continuous_iff_continuousAt ContinuousMap.continuous isOpen_univ isClosed_univ mem_of_mem_nhds
+  Metric.mem_ball Metric.mem_ball' Metric.mem_closedBall Metric.mem_closedBall' Metric.mem_sphere iff_iff_and_or_not_and_not
   MonoidHom.mem_ker LinearMap.mem_ker RingHom.mem_ker Subgroup.mem_bot Subgroup.mem_top Submodule.mem_bot
   IsCompl.symm Equiv.symm_apply_apply Equiv.apply_symm_apply Set.toFinite Finset.finite_toSet
 

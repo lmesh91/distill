@@ -38,9 +38,12 @@ structure Formula where
   deriving Inhabited
 
 /-- `e` without the marks for arguments that Lean can fill in, which are not mathematics. -/
-private def withoutDefaults (e : Expr) : Expr :=
-  if (e.find? fun e => e.isAutoParam || e.isOptParam).isNone then e
-  else e.replace fun e => if e.isAutoParam || e.isOptParam then some e.appFn!.appArg! else none
+private partial def withoutDefaults (e : Expr) : Expr :=
+  let isHint (e : Expr) := e.isAppOfArity ``binderNameHint 6
+  if (e.find? fun e => e.isAutoParam || e.isOptParam || isHint e).isNone then e
+  else e.replace fun e =>
+    if e.isAutoParam || e.isOptParam then some (withoutDefaults e.appFn!.appArg!)
+    else if isHint e then some (withoutDefaults e.appArg!) else none
 
 /-- The formula `e`, where we are now. -/
 def Formula.of (e : Expr) (inWords : Bool := false) : MetaM Formula :=
@@ -165,18 +168,24 @@ def sayFacts (fs : Array Formula) (before : List Phrase := []) : MetaM Phrase :=
   let said ← formulaPhrases short Formula.asFact
   let rest := before ++ said
   -- "f and g are injective"
-  if before.isEmpty && long.isEmpty then
-    if let some together := sayTogether? (← short.toList.mapM fun f => f.printing (saidOfOne? f.expr)) then
-      return (listPhrases said).shownAs together
+  let together := joinSaid (← short.toList.mapM fun f => return (← f.asFact, ← f.printing (saidOfOne? f.expr)))
+  let rest := if together.length < said.length then [(listPhrases rest).shownAs (listPhrases (before ++ together))] else rest
   let long ← formulaPhrases long (Formula.asFact · (allInWords := true) (isAlone := false))
   let first := if rest.isEmpty then [] else [listPhrases rest]
   match first ++ long with
   | [] => return ""
   | p :: ps => return ps.foldl (init := p) fun out p => out ++ ", and " ++ p
 
-/-- What a sentence claims. One claim is said in words, and a list is easier to read as formulas. -/
-def sayClaims (fs : Array Formula) : MetaM Phrase :=
-  if fs.size == 1 then fs[0]!.asClaim else listFormulas fs
+/-- What a sentence claims. One claim is said in words, and a list is easier to read as formulas. What
+goes on as far as it can is said at the end: "δ > 0 and for every x, …". -/
+def sayClaims (fs : Array Formula) : MetaM Phrase := do
+  if fs.size == 1 then return ← fs[0]!.asClaim
+  let (long, short) := fs.partition (·.isLong)
+  let short ← short.toList.mapM fun f => return (← f.phrase, ← f.printing (saidOfOne? f.expr))
+  let first := if short.isEmpty then [] else [listPhrases (joinSaid short)]
+  let said ← listFormulas fs
+  let p :: ps := first ++ (← formulaPhrases long Formula.asClaim) | return said
+  return said.shownAs (ps.foldl (init := p) fun out p => out ++ (if short.length > 1 || long.size > 1 then ", and " else " and ") ++ p)
 
 /-! ## Sentences that the author wrote -/
 

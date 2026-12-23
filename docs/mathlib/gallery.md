@@ -2,7 +2,7 @@
 
 Written by `lean/mathlib/gallery.py` from `DistillMathlib/Gallery.lean` and `DistillMathlib/Gallery/`;
 do not edit. The Lean is what a person wrote, and the English is what Distill shows for it.
-161 of 168 are explained in full.
+167 of 168 are explained in full.
 
 ## Numbers
 
@@ -411,7 +411,6 @@ Let $f$ be a function from $α$ to $\mathcal{P}(α)$. Then $f$ is not surjective
     - Since $f(a) = \{x \mid x \notin f(x)\}$, it suffices to show that $a \in \{x \mid x \notin f(x)\}$.
     - We already know that $a \in \{x \mid x \notin f(x)\}$, which is what we needed to show.
 - This contradicts the fact that $a \in f(a)$ if and only if $a \notin f(a)$ by logic.
-  - Since $a \in f(a)$ if and only if $a \notin f(a)$, we have a contradiction since $a \in f(a)$ if and only if $a \notin f(a)$, if and only if $a \in f(a) \land a \notin f(a) \lor a \notin f(a) \land \neg (a \notin f(a))$.
 
 ### disjoint_of_subset
 
@@ -591,7 +590,6 @@ There exists a real number $x$ such that $0 \le x$ and $x^{2} = 2$.
 - Take $x = \sqrt{2}$.
 - We have that $0 \le \sqrt{2}$, as a square root is never negative.
 - It suffices to show that $\sqrt{2}^{2} = 2$.
-- We have that $0 \le 2$ by numerical computation.
 - Therefore, $\sqrt{2}^{2} = 2$.
 
 ### abs_cases'
@@ -650,8 +648,8 @@ Let $G$ be a group. Suppose that for every $g \in G$, $g \cdot g = 1$. Let $a$ a
 *Proof.*
 
 - Because $g \cdot g = 1$ for every $g \in G$, we have that for every $g \in G$, $g^{-1} = g$, as $a b = 1$ means that $a$ and $b$ are inverse to each other.
-- Therefore, $a b = b a$, as $(a b)^{-1} = b^{-1} a^{-1}$.
-  - We have that $a b = b a$ if and only if $(a b)^{-1} = b a$ (since $g^{-1} = g$ for every $g \in G$), if and only if $b^{-1} a^{-1} = b a$ (as $(a b)^{-1} = b^{-1} a^{-1}$), if and only if $b^{-1} a = b a$ (since $g^{-1} = g$ for every $g \in G$), if and only if $b a = b a$ (since $g^{-1} = g$ for every $g \in G$).
+- Therefore, $a b = b a$, as the inverse of a product is the product of the inverses in the other order.
+  - We have that $a b = b a$ if and only if $(a b)^{-1} = b a$ (since $g^{-1} = g$ for every $g \in G$), if and only if $b^{-1} a^{-1} = b a$ (as the inverse of a product is the product of the inverses in the other order), if and only if $b^{-1} a = b a$ (since $g^{-1} = g$ for every $g \in G$), if and only if $b a = b a$ (since $g^{-1} = g$ for every $g \in G$).
 
 ### ker_trivial
 
@@ -870,7 +868,7 @@ Let $n$ be an integer. Suppose that $n^{2}$ is odd. Then $n$ is odd.
   - Since $n = k + k$, it suffices to show that $(k + k)^{2} = 2 k^{2} + 2 k^{2}$.
   - By algebra, $(k + k)^{2} = 2 k^{2} + 2 k^{2}$.
     - We have $(k + k)^{2}$ $=$ $k^{2} \cdot 4$ $=$ $2 k^{2} + 2 k^{2}$.
-- Since $n^{2}$ is odd and $n^{2}$ is even, we have a contradiction.
+- Since $n^{2}$ is odd and even, we have a contradiction.
 
 ### even_sum_iff
 
@@ -1175,6 +1173,7 @@ Let $N$ be a natural number. Then there exists $p$ such that $N \le p$ and $p$ i
 
 *Proof.*
 
+- Let $p = \operatorname{minFac}(N! + 1)$.
 - We show that $p$ is prime.
   - As every natural number other than $1$ has a smallest prime factor, it suffices to show that $N! + 1 \neq 1$.
   - We have that $0 < N!$, as factorials are positive.
@@ -1396,7 +1395,7 @@ Let $n$ be a natural number. Suppose that $4 \le n$. Then $2^{n} < n!$.
 
 *Proof.*
 
-- We proceed by induction on $4 \le n$.
+- We proceed by induction on $n$.
 - Base case:
   - By computation, $2^{4} < 4!$.
 - Inductive step:
@@ -1531,7 +1530,7 @@ There is no real number $x$ such that $0 < x$ and for every real number $y > 0$,
 *Proof.*
 
 - Suppose, for contradiction, that there exists a real number $x$ such that $0 < x$ and for every real number $y > 0$, $x \le y$.
-- Let $x$ be such that $0 < x$ and $\forall y, y > 0 \Rightarrow x \le y$.
+- Let $x$ be such that $0 < x$ and for every $y > 0$, $x \le y$.
 - Because $0 < x$, we have that $0 < \frac{x}{2}$ by positivity.
   - Since $0 < x$, $0 < \frac{x}{2}$, as a quotient of positive numbers is positive.
 - Therefore, $x \le \frac{x}{2}$ by the choice of $x$.
@@ -1608,7 +1607,7 @@ Let $a$ and $b$ be real numbers. Suppose that $a b = 0$. Then $a = 0$ or $b = 0$
   - Since $a = 0$, $a = 0$ or $b = 0$.
 - In the case where $a \neq 0$:
   - It suffices to show that $b = 0$.
-  - Because $a \neq 0$, we have that $a^{-1} (a b) = b$, as $a^{-1} (a b) = b$ for $a \neq 0$.
+  - Because $a \neq 0$, we have that $a^{-1} (a b) = b$.
   - Since $a b = 0$ and $a^{-1} (a b) = b$, $b = 0$.
     - We have that $b = 0$ if and only if $a^{-1} (a b) = 0$ (since $a^{-1} (a b) = b$), if and only if $a^{-1} \cdot 0 = 0$ (since $a b = 0$), if and only if $0 = 0$.
 
@@ -1904,11 +1903,11 @@ Let $A$ and $B$ be sets of elements of $α$. Let $C$ and $D$ be sets of elements
 *Proof.*
 
 - Let $a$ be an element of $α \times β$.
-- Let $x$ and $y$ be such that $a = (x, y)$, $(x, y)_{1} \in A$, and $(x, y)_{2} \in C$.
+- Let $x$ and $y$ be such that $a = (x, y)$, $x \in A$, and $y \in C$.
 - We show that $(x, y) \in B \times D$.
-  - Because $A \subseteq B$ and $(x, y)_{1} \in A$, we have that $(x, y)_{1} \in B$ by the definition of subset.
-  - Similarly, because $C \subseteq D$ and $(x, y)_{2} \in C$, we have that $(x, y)_{2} \in D$ by the definition of subset.
-  - Since $(x, y)_{1} \in B$ and $(x, y)_{2} \in D$, $(x, y) \in B \times D$ by the definition of product.
+  - Because $A \subseteq B$ and $x \in A$, we have that $x \in B$ by the definition of subset.
+  - Similarly, because $C \subseteq D$ and $y \in C$, we have that $y \in D$ by the definition of subset.
+  - Since $x \in B$ and $y \in D$, $(x, y) \in B \times D$ by the definition of product.
 
 ### empty_of_subset_compl
 
@@ -2069,7 +2068,7 @@ Let $f$ be a function from $α$ to $β$. Suppose that $f$ is injective. Let $A$ 
 - Let $y \in f(A) \cap f(B)$.
 - Then we can choose $a$ and $b$ such that $a \in A$, $b \in B$, $f(b) = f(a)$, $f(a) = y$, and $f(b) = y$.
 - Because $f$ is injective and $f(b) = f(a)$, we have that $b = a$ by the definition of injective.
-- Suppose that $a \in B$, $f(b) = f(a)$, and $b = a$.
+- Because $b \in B$, we have that $a \in B$.
 - Since $a \in A$ and $a \in B$, $f(a) \in f(A \cap B)$ by the definition of image.
 
 ### preimage_inter'
@@ -2142,7 +2141,7 @@ theorem inverse_of_bijective {f : α → β} (hf : Bijective f) : ∃ g : β →
   rw [hg]
 ```
 
-Let $f$ be a function from $α$ to $β$. Suppose that $f$ is bijective. Then there exists a function $g$ from $β$ to $α$ such that $(\forall x, g(f(x)) = x) \land (\forall y, f(g(y)) = y)$.
+Let $f$ be a function from $α$ to $β$. Suppose that $f$ is bijective. Then there exists a function $g$ from $β$ to $α$ such that $g(f(x)) = x$ for every $x$, and $f(g(y)) = y$ for every $y$.
 
 *Proof.*
 
@@ -2169,7 +2168,7 @@ Let $f$ be a function from $α$ to $β$. Let $g$ be a function from $β$ to $α$
 
 - Let $x$ and $y$ be elements of $α$ and suppose that $f(x) = f(y)$.
   - By the definition of injective, it suffices to show that for every $x$ and $y$, if $f(x) = f(y)$ then $x = y$.
-- We have $x$ $=$ $g(f(x))$ (since $g(f(z)) = z$ for every $z$) $=$ $g(f(y))$ (since $f(x) = f(y)$) $=$ $y$ (since $g(f(z)) = z$ for every $z$).
+- We have $x$ $=$ $g(f(x))$ $=$ $g(f(y))$ (since $f(x) = f(y)$) $=$ $y$ (since $g(f(z)) = z$ for every $z$).
   - We show that $x = g(f(x))$.
     - Because $g(f(z)) = z$ for every $z$, we have that $g(f(x)) = x$.
     - Therefore, $x = g(f(x))$.
@@ -2315,7 +2314,7 @@ Let $P$ and $Q$ be propositions. Then $P \Rightarrow Q \iff \neg P \lor Q$.
     - Since $P$, and if $P$ then $Q$, $Q$.
   - In the case where $P$ is false:
     - Since $P$ is false, $P$ is false or $Q$.
-- Next, we show that if $\neg P \lor Q$, then if $P$ then $Q$.
+- Next, we show that if $P$ is false or $Q$, then if $P$ then $Q$.
   - Suppose that $P$ is false or $Q$.
   - We consider two cases.
   - In the case where $P$ is false and $P$:
@@ -2352,7 +2351,7 @@ Let $P$ and $Q$ be predicates on $α$. Then there exists $x$ such that $P(x)$ or
     - We show that either there exists $y$ such that $P(y)$, or there exists $y$ such that $Q(y)$.
       - Because $Q(x)$, we have that there exists $y$ such that $Q(y)$.
       - Therefore, either there exists $y$ such that $P(y)$, or there exists $y$ such that $Q(y)$.
-- Next, we show that if $(\exists x, P(x)) \lor (\exists x, Q(x))$ then there exists $x$ such that $P(x)$ or $Q(x)$.
+- Next, we show that if either there exists $x$ such that $P(x)$, or there exists $x$ such that $Q(x)$, then there exists $x$ such that $P(x)$ or $Q(x)$.
   - Suppose that either there exists $x$ such that $P(x)$, or there exists $x$ such that $Q(x)$.
   - We consider two cases.
   - In the case where $P(x)$ for some $x$:
@@ -2373,19 +2372,19 @@ theorem forall_and' (P Q : α → Prop) : (∀ x, P x ∧ Q x) ↔ (∀ x, P x) 
     exact ⟨h.1 x, h.2 x⟩
 ```
 
-Let $P$ and $Q$ be predicates on $α$. Then for every $x$, $P(x)$ and $Q(x)$, if and only if $(\forall x, P(x)) \land (\forall x, Q(x))$.
+Let $P$ and $Q$ be predicates on $α$. Then for every $x$, $P(x)$ and $Q(x)$, if and only if $P(x)$ for every $x$, and $Q(x)$ for every $x$.
 
 *Proof.*
 
 - We show both directions.
 - First, we show that if for every $x$, $P(x)$ and $Q(x)$, then $(\forall x, P(x)) \land (\forall x, Q(x))$.
   - Suppose that for every $x$, $P(x)$ and $Q(x)$.
-  - We show that $(\forall x, P(x)) \land (\forall x, Q(x))$.
+  - We show that $P(x)$ for every $x$, and $Q(x)$ for every $x$.
     - Because for every $x$, $P(x)$ and $Q(x)$, we have that for every $x$, $P(x)$.
     - Because for every $x$, $P(x)$ and $Q(x)$, we have that for every $x$, $Q(x)$.
-    - Therefore, $(\forall x, P(x)) \land (\forall x, Q(x))$.
-- Next, we show that if $(\forall x, P(x)) \land (\forall x, Q(x))$, then for every $x$, $P(x)$ and $Q(x)$.
-  - Suppose that $(\forall x, P(x)) \land (\forall x, Q(x))$. Let $x$ be an element of $α$.
+    - Therefore, $P(x)$ for every $x$, and $Q(x)$ for every $x$.
+- Next, we show that if $P(x)$ for every $x$, and $Q(x)$ for every $x$, then for every $x$, $P(x)$ and $Q(x)$.
+  - Suppose that $P(y)$ for every $y$, and $Q(y)$ for every $y$. Let $x$ be an element of $α$.
   - We show that $P(x)$ and $Q(x)$.
     - We have that $P(x)$ by assumption.
     - We have that $Q(x)$ by assumption.
@@ -2434,7 +2433,7 @@ Let $A$ and $B$ be finite sets of elements of $α$. Then $|A \cup B| \le |A| + |
 
 *Proof.*
 
-- We have that $|A \cup B| + |A \cap B| = |A| + |B|$, as $|A \cup B| + |A \cap B| = |A| + |B|$.
+- We have that $|A \cup B| + |A \cap B| = |A| + |B|$, as $|A| + |B|$ counts the elements of $A \cap B$ twice.
 - Therefore, $|A \cup B| \le |A| + |B|$ by arithmetic.
   - Suppose that $|A \cup B| > |A| + |B|$.
   - Because $|A \cup B| + |A \cap B| = |A| + |B|$ and $|A \cup B| > |A| + |B|$, we have that $|A \cap B| + 1 \le 0$.
@@ -2459,7 +2458,8 @@ Let $n$ be a natural number. Let $f$ be a function from $\{0, \dots, n\}$ to $\{
 *Proof.*
 
 - Suppose, for contradiction, that there are no $i$ and $j$ such that $i \neq j$ and $f(i) = f(j)$.
-- This step is proved in Lean (by `push_neg`); no English explanation is available. Goal before: $\text{False}$. Goal after: $\text{False}$.
+- Then for every $i$ and $j$, if $i \neq j$ then $f(i) \neq f(j)$.
+  - We have that there are no $i$ and $j$ such that $i \neq j$ and $f(i) = f(j)$ if and only if for every $x$, there is no $j$ such that $x \neq j$ and $f(x) = f(j)$, if and only if for every $i$ and $x$, it is not the case that $i \neq x$ and $f(i) = f(x)$, if and only if for every $i$ and $j$, if $i \neq j$ then $f(i) \neq f(j)$.
 - We show that $f$ is injective.
   - Let $i$ and $j$ be elements of $\{0, \dots, n\}$ and suppose that $f(i) = f(j)$.
     - By the definition of injective, it suffices to show that for every $i$ and $j$, if $f(i) = f(j)$ then $i = j$.
@@ -2507,8 +2507,9 @@ Let $A$ be a set of real numbers. Let $s$ be a real number. Suppose that $s$ is 
 *Proof.*
 
 - Suppose, for contradiction, that there is no $a \in A$ such that $s - ε < a$.
-- This step is proved in Lean (by `push_neg`); no English explanation is available. Goal before: $\text{False}$. Goal after: $\text{False}$.
-- Because $a \le s - ε$ for every $a \in A$, we have that $s - ε$ is an upper bound of $A$ by the definition of upper bound.
+- Then for every $a \in A$, $a \le s - ε$.
+  - We have that there is no $a \in A$ such that $s - ε < a$ if and only if for every $x$, it is not the case that $x \in A$ and $s - ε < x$, if and only if for every $a \in A$, $s - ε \ge a$, if and only if for every $a \in A$, $a \le s - ε$.
+- Therefore, $s - ε$ is an upper bound of $A$ by the definition of upper bound.
 - Because $s$ is the least upper bound of $A$ and $s - ε$ is an upper bound of $A$, we have that $s \le s - ε$ by the definition of least upper bound.
 - This contradicts the fact that $0 < ε$ by linear arithmetic.
   - Adding $0 < ε$ and $s \le s - ε$ gives a contradiction.
@@ -2569,8 +2570,8 @@ Let $ε$ be a real number. Suppose that $0 < ε$. Then there exists a natural nu
 - Take $n$.
 - It suffices to show that $\frac{1}{n} < ε$.
 - Since $0 < n$, it suffices to show that $1 < ε n$.
-- Suppose that $1 < n ε$, $0 < \frac{1}{ε}$, and $0 < n$.
-- Since $1 < n ε$, $1 < ε n$ by linear arithmetic.
+- Because $\frac{1}{ε} < n$ and $0 < ε$, we have that $1 < n ε$.
+- Therefore, $1 < ε n$ by linear arithmetic.
   - Suppose that $ε n \le 1$.
   - Adding $1 < n ε$ and $ε n \le 1$ gives a contradiction.
 
@@ -2620,11 +2621,11 @@ Let $a$ be a function from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ and $c$ be real
 - By assumption, since $c \neq 0$ and $ε > 0$, we can choose $N$ such that for every $n \ge N$, $|a(n) - L| < \frac{ε}{|c|}$.
 - Take $N$.
 - Let $n \ge N$ be a natural number.
-- We have $|c a(n) - c L|$ $=$ $|c| |a(n) - L|$ (as $a (b - c) = a b - a c$ and $|a b| = |a| \, |b|$) $<$ $|c| \frac{ε}{|c|}$ $=$ $ε$ (by clearing denominators, since $c \neq 0$ and $ε > 0$).
-  - We have $|c a(n) - c L|$ $=$ $|c (a(n) - L)|$ (as $a (b - c) = a b - a c$) $=$ $|c| |a(n) - L|$ (as $|a b| = |a| \, |b|$).
+- We have $|c a(n) - c L|$ $=$ $|c| |a(n) - L|$ (as multiplication distributes over subtraction and $|a b| = |a| \, |b|$) $<$ $|c| \frac{ε}{|c|}$ (as an inequality can be multiplied by a positive number, since $c \neq 0$ and $n \ge N$) $=$ $ε$ (by clearing denominators, since $c \neq 0$ and $ε > 0$).
+  - We have $|c a(n) - c L|$ $=$ $|c (a(n) - L)|$ (as multiplication distributes over subtraction) $=$ $|c| |a(n) - L|$ (as $|a b| = |a| \, |b|$).
   - We show that $|c| |a(n) - L| < |c| \frac{ε}{|c|}$.
     - Because $n \ge N$, we have that $|a(n) - L| < \frac{ε}{|c|}$ by the choice of $N$.
-    - This step is proved in Lean (by `term`); no English explanation is available. Goal before: $0 < |c|$ (closed).
+    - Because $c \neq 0$, we have that $0 < |c|$.
     - Since $|a(n) - L| < \frac{ε}{|c|}$ and $0 < |c|$, $|c| |a(n) - L| < |c| \frac{ε}{|c|}$, as an inequality can be multiplied by a positive number.
 
 ### convergent_bounded
@@ -2758,11 +2759,11 @@ theorem limit_of_sum {a b : ℕ → ℝ} {L M : ℝ} (ha : Tendsto a atTop (𝓝
   exact ha.add hb
 ```
 
-Let $a$ and $b$ be functions from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ and $M$ be real numbers. Suppose that $a$ converges to $L$ and $b$ converges to $M$. Then the sequence $n \mapsto a(n) + b(n)$ converges to $L + M$.
+Let $a$ and $b$ be functions from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ and $M$ be real numbers. Suppose that $a$ converges to $L$ and $b$ converges to $M$. Then the sequence $a + b$ converges to $L + M$.
 
 *Proof.*
 
-- Since $a$ converges to $L$ and $b$ converges to $M$, the sequence $n \mapsto a(n) + b(n)$ converges to $L + M$ by the sum rule for limits.
+- Since $a$ converges to $L$ and $b$ converges to $M$, the sequence $a + b$ converges to $L + M$ by the sum rule for limits.
 
 ### monotone_converges
 
@@ -2809,7 +2810,7 @@ Let $a$, $b$, and $x₀$ be real numbers. Then for every $ε > 0$, there exists 
   - We have $a x + b - (a x_{0} + b)$ $=$ $a x - a x_{0}$ $=$ $a (x - x_{0})$.
 - As $|a b| = |a| \, |b|$, since $a x + b - (a x_{0} + b) = a (x - x_{0})$, it suffices to show that $|a| |x - x_{0}| < ε$.
   - We have that $|a x + b - (a x_{0} + b)| < ε$ if and only if $|a (x - x_{0})| < ε$ (since $a x + b - (a x_{0} + b) = a (x - x_{0})$), if and only if $|a| |x - x_{0}| < ε$ (as $|a b| = |a| \, |b|$).
-- We have $|a| |x - x_{0}|$ $\le$ $|a| \frac{ε}{|a| + 1}$ (by monotonicity, since $|x - x_{0}| < \frac{ε}{|a| + 1}$) $<$ $(|a| + 1) \frac{ε}{|a| + 1}$ $=$ $ε$ (by clearing denominators, since $ε > 0$).
+- We have $|a| |x - x_{0}|$ $\le$ $|a| \frac{ε}{|a| + 1}$ (by monotonicity, since $|x - x_{0}| < \frac{ε}{|a| + 1}$) $<$ $(|a| + 1) \frac{ε}{|a| + 1}$ (as an inequality can be multiplied by a positive number, a quotient of positive numbers is positive, and an absolute value is never negative, since $ε > 0$) $=$ $ε$ (by clearing denominators, since $ε > 0$).
   - We show that $|a| \frac{ε}{|a| + 1} < (|a| + 1) \frac{ε}{|a| + 1}$.
     - We have that $|a| < |a| + 1$ by linear arithmetic.
       - Suppose that $|a| + 1 \le |a|$.
@@ -2817,8 +2818,7 @@ Let $a$, $b$, and $x₀$ be real numbers. Then for every $ε > 0$, there exists 
     - We show that $0 < \frac{ε}{|a| + 1}$.
       - We show that $0 < |a| + 1$.
         - We have that $0 \le |a|$, as an absolute value is never negative.
-        - This step is proved in Lean (by `term`); no English explanation is available. Goal before: $0 < 1$ (closed).
-        - Since $0 \le |a|$ and $0 < 1$, $0 < |a| + 1$.
+        - Therefore, $0 < |a| + 1$.
       - Since $ε > 0$ and $0 < |a| + 1$, $0 < \frac{ε}{|a| + 1}$, as a quotient of positive numbers is positive.
     - Since $|a| < |a| + 1$ and $0 < \frac{ε}{|a| + 1}$, $|a| \frac{ε}{|a| + 1} < (|a| + 1) \frac{ε}{|a| + 1}$, as an inequality can be multiplied by a positive number.
   - Since $|x - x_{0}| < \frac{ε}{|a| + 1}$, $|a| |x - x_{0}| \le |a| \frac{ε}{|a| + 1}$, as an inequality can be multiplied by a number that is not negative and an absolute value is never negative.
@@ -2830,11 +2830,11 @@ theorem continuous_sum {f g : ℝ → ℝ} (hf : Continuous f) (hg : Continuous 
   exact hf.add hg
 ```
 
-Let $f$ and $g$ be functions from $\mathbb{R}$ to $\mathbb{R}$. Suppose that $f$ and $g$ are continuous. Then the function $x \mapsto f(x) + g(x)$ is continuous.
+Let $f$ and $g$ be functions from $\mathbb{R}$ to $\mathbb{R}$. Suppose that $f$ and $g$ are continuous. Then the function $f + g$ is continuous.
 
 *Proof.*
 
-- Since $f$ and $g$ are continuous, the function $x \mapsto f(x) + g(x)$ is continuous, as a sum of continuous functions is continuous.
+- Since $f$ and $g$ are continuous, the function $f + g$ is continuous, as a sum of continuous functions is continuous.
 
 ### fixed_point
 
@@ -2918,7 +2918,7 @@ Let $f$ be a function from $\mathbb{R}$ to $\mathbb{R}$. Let $a$ be a real numbe
 
 *Proof.*
 
-- By assumption, since $0 < f(a)$, we can choose $δ$ such that $δ > 0$ and $\forall x, |x - a| < δ \Rightarrow |f(x) - f(a)| < f(a)$.
+- By assumption, since $0 < f(a)$, we can choose $δ$ such that $δ > 0$ and for every $x$, if $|x - a| < δ$ then $|f(x) - f(a)| < f(a)$.
 - Take $δ$.
 - It suffices to show that for every $x$, if $|x - a| < δ$ then $0 < f(x)$.
 - Let $x$ be a real number and suppose that $|x - a| < δ$.
@@ -2981,12 +2981,12 @@ Let $f$ and $g$ be functions from $\mathbb{R}$ to $\mathbb{R}$. Suppose that $f$
 
 - Take $c = f(0) - g(0)$.
 - Let $x$ be a real number.
-- We show that for every $y$, $(x \mapsto f(x) - g(x))'(y) = 0$.
+- We show that for every $y$, $(f - g)'(y) = 0$.
   - Let $x'$ be a real number.
-  - We have $(x \mapsto f(x) - g(x))'(x')$ $=$ $f'(x') - g'(x')$ (as derivatives can be subtracted, since $f$ and $g$ are differentiable) $=$ $g'(x') - g'(x')$ (since $f'(y) = g'(y)$ for every $y$) $=$ $0$.
-- Because $f$ is differentiable and $g$ is differentiable, and for every $y$, $(x \mapsto f(x) - g(x))'(y) = 0$, we have that $(f - g)(x) = (f - g)(0)$, as a function whose derivative is $0$ everywhere is constant and a difference of differentiable functions is differentiable.
-- This step is proved in Lean (by `simp`); no English explanation is available. Goal before: $f(x) = g(x) + (f(0) - g(0))$. Goal after: $f(x) = g(x) + (f(0) - g(0))$.
-- Since $f(x) - g(x) = f(0) - g(0)$, $f(x) = g(x) + (f(0) - g(0))$ by linear arithmetic.
+  - We have $(f - g)'(x')$ $=$ $f'(x') - g'(x')$ (as derivatives can be subtracted, since $f$ and $g$ are differentiable) $=$ $g'(x') - g'(x')$ (since $f'(y) = g'(y)$ for every $y$) $=$ $0$.
+- Because $f$ and $g$ are differentiable, and for every $y$, $(f - g)'(y) = 0$, we have that $(f - g)(x) = (f - g)(0)$, as a function whose derivative is $0$ everywhere is constant and a difference of differentiable functions is differentiable.
+- Therefore, $f(x) - g(x) = f(0) - g(0)$.
+- Therefore, $f(x) = g(x) + (f(0) - g(0))$ by linear arithmetic.
   - Suppose that $f(x) < g(x) + (f(0) - g(0))$.
   - Adding $f(x) - g(x) = f(0) - g(0)$ and $f(x) < g(x) + (f(0) - g(0))$ gives a contradiction.
   - Suppose that $g(x) + (f(0) - g(0)) < f(x)$.
@@ -3325,7 +3325,7 @@ Let $G$ be a group. Let $g$ be an element of $G$. Then $|g| \mid |G|$.
 
 *Proof.*
 
-- By `orderOf_dvd_natCard`, $|g| \mid |G|$.
+- As the order of an element divides the order of the group, $|g| \mid |G|$.
 
 ### coset_eq
 
@@ -3476,8 +3476,8 @@ Let $R$ be an integral domain. Let $a$, $b$, and $c$ be elements of $R$. Suppose
 
 *Proof.*
 
-- Because $a b = a c$, we have that $a (b - c) = 0$, as $a (b - c) = a b - a c$.
-  - We have $a (b - c)$ $=$ $a b - a c$ (as $a (b - c) = a b - a c$) $=$ $a c - a c$ (since $a b = a c$) $=$ $0$.
+- Because $a b = a c$, we have that $a (b - c) = 0$, as multiplication distributes over subtraction.
+  - We have $a (b - c)$ $=$ $a b - a c$ (as multiplication distributes over subtraction) $=$ $a c - a c$ (since $a b = a c$) $=$ $0$.
 - Therefore, $a = 0$ or $b - c = 0$ by the zero product property.
 - We consider two cases.
 - In the case where $a = 0$:
@@ -3507,7 +3507,7 @@ theorem linear_zero (f : V →ₗ[K] W) : f 0 = 0 := by
   exact map_zero f
 ```
 
-Let $K$ be a field. Let $V$ and $W$ be modules over $K$. Let $f$ be a linear map. Then $f(0) = 0$.
+Let $K$ be a field. Let $V$ and $W$ be vector spaces over $K$. Let $f$ be a linear map from $V$ to $W$. Then $f(0) = 0$.
 
 *Proof.*
 
@@ -3520,11 +3520,11 @@ theorem kernel_closed (f : V →ₗ[K] W) {x y : V} (hx : f x = 0) (hy : f y = 0
   rw [map_add, map_smul, hx, hy, smul_zero, add_zero]
 ```
 
-Let $K$ be a field. Let $V$ and $W$ be modules over $K$. Let $f$ be a linear map. Let $x$ and $y$ be elements of $V$. Suppose that $f(x) = 0$ and $f(y) = 0$. Let $a$ be an element of $K$. Then $f(a x + y) = 0$.
+Let $K$ be a field. Let $V$ and $W$ be vector spaces over $K$. Let $f$ be a linear map from $V$ to $W$. Let $x$ and $y$ be elements of $V$. Suppose that $f(x) = 0$ and $f(y) = 0$. Let $a$ be an element of $K$. Then $f(a x + y) = 0$.
 
 *Proof.*
 
-- We have $f(a x + y)$ $=$ $f(a x) + f(y)$ (by additivity) $=$ $a (f(x)) + f(y)$ (as linear maps preserve scalar multiples) $=$ $a 0 + f(y)$ (since $f(x) = 0$) $=$ $a 0 + 0$ (since $f(y) = 0$) $=$ $0 + 0$ $=$ $0$.
+- We have $f(a x + y)$ $=$ $f(a x) + f(y)$ (by additivity) $=$ $a f(x) + f(y)$ (as linear maps preserve scalar multiples) $=$ $a \cdot 0 + f(y)$ (since $f(x) = 0$) $=$ $a \cdot 0 + 0$ (since $f(y) = 0$) $=$ $0 + 0$ $=$ $0$.
 
 ### injective_of_kernel
 
@@ -3536,7 +3536,7 @@ theorem injective_of_kernel (f : V →ₗ[K] W) (h : ∀ x, f x = 0 → x = 0) :
   exact sub_eq_zero.mp h₂
 ```
 
-Let $K$ be a field. Let $V$ and $W$ be modules over $K$. Let $f$ be a linear map. Suppose that for every $x$, if $f(x) = 0$ then $x = 0$. Then $f$ is injective.
+Let $K$ be a field. Let $V$ and $W$ be vector spaces over $K$. Let $f$ be a linear map from $V$ to $W$. Suppose that for every $x$, if $f(x) = 0$ then $x = 0$. Then $f$ is injective.
 
 *Proof.*
 
@@ -3556,7 +3556,7 @@ theorem subspace_inter (U U' : Submodule K V) {x y : V} (hx : x ∈ U ⊓ U') (h
   · exact U'.add_mem hx.2 hy.2
 ```
 
-Let $K$ be a field. Let $V$ be a module over $K$. Let $U$ and $U'$ be subspaces. Let $x$ and $y$ be elements of $V$. Suppose that $x \in U \cap U'$ and $y \in U \cap U'$. Then $x + y \in U \cap U'$.
+Let $K$ be a field. Let $V$ be a vector space over $K$. Let $U$ and $U'$ be subspaces. Let $x$ and $y$ be elements of $V$. Suppose that $x \in U \cap U'$ and $y \in U \cap U'$. Then $x + y \in U \cap U'$.
 
 *Proof.*
 
@@ -3579,11 +3579,11 @@ theorem eigenvectors_scale (f : V →ₗ[K] V) {x : V} {a : K} (h : f x = a • 
     _ = a • (c • x) := smul_comm c a x
 ```
 
-Let $K$ be a field. Let $V$ be a module over $K$. Let $f$ be a linear map. Let $x$ be an element of $V$. Let $a$ be an element of $K$. Suppose that $f(x) = a x$. Let $c$ be an element of $K$. Then $f(c x) = a (c x)$.
+Let $K$ be a field. Let $V$ be a vector space over $K$. Let $f$ be a linear map from $V$ to $V$. Let $x$ be an element of $V$. Let $a$ be an element of $K$. Suppose that $f(x) = a x$. Let $c$ be an element of $K$. Then $f(c x) = a (c x)$.
 
 *Proof.*
 
-- We have $f(c x)$ $=$ $c (f(x))$ (as linear maps preserve scalar multiples) $=$ $c (a x)$ (since $f(x) = a x$) $=$ $a (c x)$.
+- We have $f(c x)$ $=$ $c f(x)$ (as linear maps preserve scalar multiples) $=$ $c (a x)$ (since $f(x) = a x$) $=$ $a (c x)$.
 
 ### scalar_zero
 
@@ -3593,15 +3593,15 @@ theorem scalar_zero {a : K} {x : V} (h : a • x = 0) (ha : a ≠ 0) : x = 0 := 
     _ = 0 := by rw [h, smul_zero]
 ```
 
-Let $K$ be a field. Let $V$ be a module over $K$. Let $a$ be an element of $K$. Let $x$ be an element of $V$. Suppose that $a x = 0$ and $a \neq 0$. Then $x = 0$.
+Let $K$ be a field. Let $V$ be a vector space over $K$. Let $a$ be an element of $K$. Let $x$ be an element of $V$. Suppose that $a x = 0$ and $a \neq 0$. Then $x = 0$.
 
 *Proof.*
 
-- We have $x$ $=$ $(a^{-1}) (a x)$ (as $a^{-1} (a x) = x$ for $a \neq 0$, since $a \neq 0$) $=$ $0$ (since $a x = 0$).
-  - We show that $x = (a^{-1}) (a x)$.
-    - Because $a \neq 0$, we have that $(a^{-1}) (a x) = x$, as $a^{-1} (a x) = x$ for $a \neq 0$.
-    - Therefore, $x = (a^{-1}) (a x)$.
-  - We have $(a^{-1}) (a x)$ $=$ $(a^{-1}) 0$ (since $a x = 0$) $=$ $0$.
+- We have $x$ $=$ $a^{-1} (a x)$ (since $a \neq 0$) $=$ $0$ (since $a x = 0$).
+  - We show that $x = a^{-1} (a x)$.
+    - Because $a \neq 0$, we have that $a^{-1} (a x) = x$.
+    - Therefore, $x = a^{-1} (a x)$.
+  - We have $a^{-1} (a x)$ $=$ $a^{-1} \cdot 0$ (since $a x = 0$) $=$ $0$.
 
 ## Open and closed sets
 
@@ -3775,11 +3775,11 @@ theorem equal_on_dense [T2Space Y] {f g : X → Y} (hf : Continuous f) (hg : Con
   exact hf.ext_on hA hg h
 ```
 
-Let $X$ be a topological space. Let $Y$ be a Hausdorff. Let $f$ and $g$ be functions from $X$ to $Y$. Suppose that $f$ and $g$ are continuous. Let $A$ be a set of elements of $X$. Suppose that $A$ is dense. Suppose that for every $x \in A$, $f(x) = g(x)$. Then $f = g$.
+Let $X$ be a topological space. Let $Y$ be a Hausdorff space. Let $f$ and $g$ be functions from $X$ to $Y$. Suppose that $f$ and $g$ are continuous. Let $A$ be a set of elements of $X$. Suppose that $A$ is dense. Suppose that for every $x \in A$, $f(x) = g(x)$. Then $f = g$.
 
 *Proof.*
 
-- Since $Y$ is Hausdorff, $f$ is continuous, $g$ is continuous, and $A$ is dense, and for every $x \in A$, $f(x) = g(x)$, $f = g$, as continuous functions to a Hausdorff space that agree on a dense set are equal.
+- Since $Y$ is a Hausdorff space, $f$ and $g$ are continuous, and $A$ is dense, and for every $x \in A$, $f(x) = g(x)$, $f = g$, as continuous functions to a Hausdorff space that agree on a dense set are equal.
 
 ## Compact and connected sets
 
@@ -3803,12 +3803,12 @@ theorem compact_closed [T2Space X] {A B : Set X} (hA : IsCompact A) (hB : IsComp
   exact hA.inter_right hB.isClosed
 ```
 
-Let $X$ be a Hausdorff. Let $inst$ be a topological space. Let $A$ and $B$ be sets. Suppose that $A$ and $B$ are compact. Then $A \cap B$ is compact.
+Let $X$ be a Hausdorff space. Let $A$ and $B$ be sets. Suppose that $A$ and $B$ are compact. Then $A \cap B$ is compact.
 
 *Proof.*
 
 - We show that $A \cap B$ is compact.
-  - Because $X$ is Hausdorff and $B$ is compact, we have that $B$ is closed, as compact sets in a Hausdorff space are closed.
+  - Because $X$ is a Hausdorff space and $B$ is compact, we have that $B$ is closed, as compact sets in a Hausdorff space are closed.
   - Since $A$ is compact and $B$ is closed, $A \cap B$ is compact, as the intersection of a compact set and a closed set is compact.
 
 ### maximum_attained
@@ -3819,13 +3819,13 @@ theorem maximum_attained {f : X → ℝ} (hf : Continuous f) {A : Set X} (hA : I
   exact hA.exists_isMaxOn hne hf.continuousOn
 ```
 
-Let $X$ be a topological space. Let $f$ be a function from $X$ to $\mathbb{R}$. Suppose that $f$ is continuous. Let $A$ be a set of elements of $X$. Suppose that $A$ is compact and $A$ is nonempty. Then there exists $x \in A$ such that for every $y \in A$, $f(y) \le f(x)$.
+Let $X$ be a topological space. Let $f$ be a function from $X$ to $\mathbb{R}$. Suppose that $f$ is continuous. Let $A$ be a set of elements of $X$. Suppose that $A$ is compact and nonempty. Then there exists $x \in A$ such that for every $y \in A$, $f(y) \le f(x)$.
 
 *Proof.*
 
 - We show that there exists $x \in A$ such that for every $y \in A$, $f(y) \le f(x)$.
   - Because $f$ is continuous, we have that $f$ is continuous on $A$.
-  - Since $A$ is compact, $A$ is nonempty, and $f$ is continuous on $A$, there exists $x \in A$ such that for every $y \in A$, $f(y) \le f(x)$ by the extreme value theorem.
+  - Since $A$ is compact and nonempty and $f$ is continuous on $A$, there exists $x \in A$ such that for every $y \in A$, $f(y) \le f(x)$ by the extreme value theorem.
 
 ### connected_image
 
@@ -3863,7 +3863,8 @@ Let $X$ be a metric space. Let $x$ and $y$ be elements of $X$. Let $r$ be a real
 - Because $d(y, x) < r$, we have that $r - d(y, x) > 0$ by linear arithmetic.
 - It suffices to show that $B(y, r - d(y, x)) \subseteq B(x, r)$.
 - Let $z \in B(y, r - d(y, x))$.
-- This step is proved in Lean (by `rw`); no English explanation is available. Goal before: $z \in B(x, r)$. Goal after: $d(z, x) < r$.
+- Then $d(z, y) < r - d(y, x)$.
+- It suffices to show that $d(z, x) < r$.
 - We have $d(z, x)$ $\le$ $d(z, y) + d(y, x)$ (by the triangle inequality) $<$ $r$ (by linear arithmetic, since $d(z, y) < r - d(y, x)$).
   - Suppose that $r \le d(z, y) + d(y, x)$.
   - Adding $d(z, y) < r - d(y, x)$ and $r \le d(z, y) + d(y, x)$ gives a contradiction.
@@ -3892,8 +3893,7 @@ Let $X$ be a metric space. Let $x$ and $y$ be elements of $X$. Suppose that $x \
 - It suffices to show that $B(x, \frac{d(x, y)}{2}) \cap B(y, \frac{d(x, y)}{2}) = \emptyset$.
 - Suppose, for contradiction, that $B(x, \frac{d(x, y)}{2}) \cap B(y, \frac{d(x, y)}{2}) \neq \emptyset$.
 - Then we can choose $z \in B(x, \frac{d(x, y)}{2})$ such that $z \in B(y, \frac{d(x, y)}{2})$.
-- Suppose that $d(z, x) < \frac{d(x, y)}{2}$.
-- Suppose, for contradiction, that $d(z, y) < \frac{d(x, y)}{2}$.
+- Because $z \in B(x, \frac{d(x, y)}{2})$ and $z \in B(y, \frac{d(x, y)}{2})$, we have that $d(z, x) < \frac{d(x, y)}{2}$ and $d(z, y) < \frac{d(x, y)}{2}$.
 - We have that $d(x, y) \le d(x, z) + d(z, y)$ by the triangle inequality.
 - Therefore, $d(x, y) \le d(z, x) + d(z, y)$ by symmetry of the distance.
   - We have that $d(x, y) \le d(x, z) + d(z, y)$ if and only if $d(x, y) \le d(z, x) + d(z, y)$ (by symmetry of the distance).

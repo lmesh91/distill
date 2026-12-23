@@ -182,21 +182,29 @@ private def planRestated (declName : Name) (step : ExtractedStep) :
   ({ step.ctx with mctx := step.mctxAfter }).runMetaM before.lctx do
     let formula (e : Expr) : MetaM Formula := withLCtx after.lctx after.localInstances <| Formula.of e
     let mut (was, is) : Array Formula × Array Formula := (#[], #[])
-    for d in newlyIntroducedDeclsPlan before.lctx after.lctx do
-      let some old := before.lctx.findFromUserName? d.userName | return none
-      if after.lctx.contains old.fvarId || !(← isProp old.type) then return none
+    for d in after.lctx do
+      if d.isImplementationDetail then continue
+      -- A fact that says the same by definition is still the same one to Lean.
+      let same? := before.lctx.find? d.fvarId
+      let some old := same? <|> before.lctx.findFromUserName? d.userName | return none
+      if same?.isNone && (after.lctx.contains old.fvarId || !(← isProp old.type)) then return none
       let (oldType, type) := (← instantiateMVars old.type, ← instantiateMVars d.type)
       if oldType != type then (was, is) := (was.push (← Formula.of oldType), is.push (← formula type))
     let (old, new) := (← instantiateMVars before.type, ← instantiateMVars after.type)
     if is.isEmpty then return none
-    let theorems : Array Citation ← (← supportOf (← instantiateMVars proof)).filterMapM fun (used : Expr) => do
+    let theorems : Array Citation ← try (← supportOf (← instantiateMVars proof)).filterMapM fun (used : Expr) => do
       if used.getAppFn.constName?.any rewritingLemmas.contains then return none
       let some citation ← cite? declName used new | return none
       return if isTidying new (← instantiateMVars (← inferType used)) then none else some citation
+      catch _ => pure #[]
     let theorems := theorems.foldl (init := #[]) fun (out : Array Citation) (c : Citation) =>
       if out.any (·.declName == c.declName) then out else out.push c
     -- More theorems than a reader can follow are left to the details.
     let reason : Reason := if theorems.size ≤ 3 then { theorems } else {}
+    -- "Since b ∈ B and b = a": the rewriting can use other facts.
+    let used := (← supportOf (← instantiateMVars proof)).filterMap fun (e : Expr) => e.fvarId?.bind before.lctx.find?
+    let used : Array LocalDecl ← used.filterM fun (d : LocalDecl) => return after.lctx.contains d.fvarId && !d.isImplementationDetail && (← isProp d.type)
+    was := was ++ (← used.mapM fun (d : LocalDecl) => do Formula.of (← instantiateMVars d.type))
     let facts : Move Formula Reason := .claim is was reason .plain (closes := false)
     if old == new then return some #[facts]
     return some #[facts, .reduce (← formula new) {}]
