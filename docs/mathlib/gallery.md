@@ -188,7 +188,7 @@ theorem no_largest : ¬ ∃ N : ℕ, ∀ n, n ≤ N := by
 
 ```text
 distill theorem no largest
-  ¬∃ N, ∀ (n : ℕ), n ≤ N.
+  There is no natural number N such that for every natural number n, n ≤ N.
 proof
   Suppose, for contradiction, that there exists a natural number N such that for every natural number n, n ≤ N.
   Let N be such an element.
@@ -340,7 +340,7 @@ theorem image_of_union {α β : Type*} (f : α → β) (A B : Set α) : f '' (A 
 ```text
 distill theorem image of union
   Let f be a function from α to β.
-  Let A and B : Set α.
+  Let A and B be sets of elements of α.
   Then f '' (A ∪ B) = f '' A ∪ f '' B.
 proof
   By extensionality, it suffices to show that for every y, y ∈ f '' (A ∪ B) if and only if y ∈ f '' A ∪ f '' B.
@@ -381,7 +381,7 @@ theorem subset_preimage_image {α β : Type*} (f : α → β) (A : Set α) : A �
 ```text
 distill theorem subset preimage image
   Let f be a function from α to β.
-  Let A : Set α.
+  Let A be a set of elements of α.
   Then A ⊆ f ⁻¹' f '' A.
 proof
   Let x ∈ A.
@@ -583,18 +583,18 @@ distill theorem bernoulli
   Let x be a real number.
   Suppose that -1 ≤ x.
   Let n be a natural number.
-  Then 1 + ↑n * x ≤ (1 + x) ^ n.
+  Then 1 + n * x ≤ (1 + x) ^ n.
 proof
   We proceed by induction on n.
   Base case:
-    By simplification, 1 + ↑0 * x ≤ (1 + x) ^ 0.
+    By simplification, 1 + 0 * x ≤ (1 + x) ^ 0.
   Inductive step:
     Suppose that the claim holds for n.
     Because -1 ≤ x, we have that 0 ≤ 1 + x by linear arithmetic.
-    Because 1 + ↑n * x ≤ (1 + x) ^ n and 0 ≤ 1 + x, we have that (1 + ↑n * x) * (1 + x) ≤ (1 + x) ^ n * (1 + x) by mul_le_mul_of_nonneg_right.
-    By simplification, it suffices to show that 1 + (↑n + 1) * x ≤ (1 + x) ^ (n + 1).
-    Since (1 + x) ^ (n + 1) = (1 + x) ^ n * (1 + x), it suffices to show that 1 + (↑n + 1) * x ≤ (1 + x) ^ n * (1 + x).
-    Since (1 + ↑n * x) * (1 + x) ≤ (1 + x) ^ n * (1 + x), 1 + (↑n + 1) * x ≤ (1 + x) ^ n * (1 + x) by nonlinear arithmetic.
+    Because 1 + n * x ≤ (1 + x) ^ n and 0 ≤ 1 + x, we have that (1 + n * x) * (1 + x) ≤ (1 + x) ^ n * (1 + x) by mul_le_mul_of_nonneg_right.
+    By simplification, it suffices to show that 1 + (n + 1) * x ≤ (1 + x) ^ (n + 1).
+    Since (1 + x) ^ (n + 1) = (1 + x) ^ n * (1 + x), it suffices to show that 1 + (n + 1) * x ≤ (1 + x) ^ n * (1 + x).
+    Since (1 + n * x) * (1 + x) ≤ (1 + x) ^ n * (1 + x), 1 + (n + 1) * x ≤ (1 + x) ^ n * (1 + x) by nonlinear arithmetic.
 ```
 
 ### exists_root
@@ -658,7 +658,7 @@ theorem inverse_unique {G : Type*} [Group G] {a b : G} (h : a * b = 1) : b = a�
 ```text
 distill theorem inverse unique
   Let G be a group.
-  Let a and b : G.
+  Let a and b be elements of G.
   Suppose that a * b = 1.
   Then b = a⁻¹.
 proof
@@ -677,7 +677,7 @@ theorem commutes_of_squares {G : Type*} [Group G] (h : ∀ g : G, g * g = 1) (a 
 distill theorem commutes of squares
   Let G be a group.
   Suppose that for every g : G, g * g = 1.
-  Let a and b : G.
+  Let a and b be elements of G.
   Then a * b = b * a.
 proof
   Because for every g : G, g * g = 1, we have that for every g : G, g⁻¹ = g by inv_eq_of_mul_eq_one_left.
@@ -725,8 +725,8 @@ theorem inter_subgroup {G : Type*} [Group G] (H K : Subgroup G) {x y : G} (hx : 
 ```text
 distill theorem inter subgroup
   Let G be a group.
-  Let H and K : Subgroup G.
-  Let x and y : G.
+  Let H and K be subgroups of G.
+  Let x and y be elements of G.
   Suppose that x ∈ H and x ∈ K and y ∈ H and y ∈ K.
   Then x * y⁻¹ ∈ H and x * y⁻¹ ∈ K.
 proof
@@ -781,7 +781,7 @@ distill theorem continuous comp
   Suppose that g is continuous and f is continuous.
   Then g ∘ f is continuous.
 proof
-  By the definition of continuous, it suffices to show that for every s : Set Z, if s is open then g ∘ f ⁻¹' s is open.
+  By the definition of continuous, it suffices to show that for every set s of elements of Z, if s is open then g ∘ f ⁻¹' s is open.
   Let U.
   Suppose that U is open.
   We show that g ∘ f ⁻¹' U is open.
@@ -803,13 +803,13 @@ theorem not_forall' {α : Type*} (P : α → Prop) (h : ¬ ∀ x, P x) : ∃ x, 
 ```text
 distill theorem not forall'
   Let P be a predicate on α.
-  Suppose that ¬∀ (x : α), P x.
+  Suppose that it is not the case that for every x, P x.
   Then there exists x such that ¬P x.
 proof
-  Suppose, for contradiction, that ¬∃ x, ¬P x.
-  Since ¬∀ (x : α), P x, it suffices to show that for every x, P x.
+  Suppose, for contradiction, that it is not the case that there exists x such that ¬P x.
+  Since it is not the case that for every x, P x, it suffices to show that for every x, P x.
   Let x.
   Suppose, for contradiction, that ¬P x.
   Because ¬P x, we have that there exists y such that ¬P y.
-  This contradicts the fact that ¬∃ x, ¬P x.
+  This contradicts the fact that it is not the case that there exists y such that ¬P y.
 ```

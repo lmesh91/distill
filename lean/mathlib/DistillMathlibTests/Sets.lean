@@ -88,7 +88,7 @@ theorem compl_reverses_subset {α : Type*} {A B : Set α} (h : A ⊆ B) : Bᶜ �
   Let A and B be sets.
   Then A ∪ B ⊆ B ∪ A.
 proof
-  Therefore, A ∪ B ⊆ B ∪ A by commutativity of union and reflexivity of the order. -/
+  By commutativity of union and reflexivity of the order, A ∪ B ⊆ B ∪ A. -/
 #guard_msgs (info, drop warning) in
 explain in
 theorem union_subset_comm {α : Type*} (A B : Set α) : A ∪ B ⊆ B ∪ A := by
@@ -133,9 +133,10 @@ theorem comp_surj {α β γ : Type*} {g : β → γ} {f : α → β} (hg : Funct
   obtain ⟨x, hx⟩ := hf y
   exact ⟨x, by simp [hx, hy]⟩
 
+-- Reading does not find the element whose image this is: see REQUESTS.md.
 /-- info: distill theorem image preserves subset
   Let f be a function from α to β.
-  Let A and B : Set α.
+  Let A and B be sets of elements of α.
   Suppose that A ⊆ B.
   Then f '' A ⊆ f '' B.
 proof
@@ -145,7 +146,6 @@ proof
     Because A ⊆ B and x ∈ A, we have that x ∈ B by the definition of subset.
     Since x ∈ B, f x ∈ f '' B by the definition of image. -/
 #guard_msgs (info, drop warning) in
--- Reading does not find the element whose image this is: see REQUESTS.md.
 explain (one_way) in
 theorem image_preserves_subset {α β : Type*} {f : α → β} {A B : Set α} (h : A ⊆ B) : f '' A ⊆ f '' B := by
   rintro y ⟨x, hx, rfl⟩
@@ -177,7 +177,7 @@ theorem ext_sets {α} (s t : Set α) (h : ∀ x, x ∈ s ↔ x ∈ t) : s = t :=
 proof
   We show that (∀ n, p n ↔ q n) ∧ ∀ n, p n ↔ q n.
     We show that for every n, p n if and only if q n.
-      Let n.
+      Let n be a natural number.
       We show both directions.
       First, we show that if p n then q n.
         Suppose that p n.

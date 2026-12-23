@@ -1,12 +1,12 @@
 # Coverage
 
-<!-- baseline: sentences = 357, statements = 20, proofs = 15, theorems explained = 2608, declarations stated = 91 -->
+<!-- baseline: sentences = 357, statements = 21, proofs = 15, theorems explained = 2608, declarations stated = 121 -->
 
 Made by `lake exe survey --write` in `lean/`. CI runs `lake exe survey --check`, which fails when one of these numbers gets worse.
 
 ## English that is read
 
-Of the sentences in `scripts/survey/corpus`, **357 of 528 (67%)** are understood as their author meant them, and 34 are misread. 20 of 71 (28%) of the theorems can be stated in the author's words, and 15 of 71 (21%) of their proofs check without a change.
+Of the sentences in `scripts/survey/corpus`, **357 of 528 (67%)** are understood as their author meant them, and 34 are misread. 21 of 71 (29%) of the theorems can be stated in the author's words, and 15 of 71 (21%) of their proofs check without a change.
 
 | Topic | Sentences |
 | --- | --- |
@@ -65,27 +65,27 @@ Of the sentences in `scripts/survey/corpus`, **357 of 528 (67%)** are understood
 
 ## Lean that is explained
 
-Of the theorems in these files of Lean's own library, **2608 of 3068 (85%)** have no step that is shown as Lean. Of the other declarations, 91 of 339 (26%) are stated without Lean syntax.
+Of the theorems in these files of Lean's own library, **2608 of 3068 (85%)** have no step that is shown as Lean. Of the other declarations, 121 of 339 (35%) are stated without Lean syntax.
 
 | File | Theorems explained | Other declarations stated | Lean (ms) | Distill (ms) |
 | --- | --- | --- | --- | --- |
-| `Init/Core.lean` | 177 of 191 (92%) | 57 of 178 (32%) | 1287 | 820 |
-| `Init/PropLemmas.lean` | 201 of 258 (77%) | 0 of 10 (0%) | 759 | 1313 |
-| `Init/Classical.lean` | 28 of 31 (90%) | 0 of 13 (0%) | 131 | 150 |
-| `Init/Data/Function.lean` | 22 of 23 (95%) | 0 of 8 (0%) | 152 | 100 |
-| `Init/Data/Prod.lean` | 13 of 13 (100%) | 2 of 3 (66%) | 92 | 136 |
-| `Init/Data/Nat/Basic.lean` | 266 of 299 (88%) | 0 of 32 (0%) | 1006 | 1418 |
-| `Init/Data/Nat/Dvd.lean` | 33 of 37 (89%) | 0 of 1 (0%) | 183 | 217 |
-| `Init/Data/Nat/Gcd.lean` | 91 of 104 (87%) | 0 of 6 (0%) | 426 | 533 |
-| `Init/Data/Int/Lemmas.lean` | 122 of 144 (84%) | 0 of 7 (0%) | 783 | 1287 |
-| `Init/Data/Int/Order.lean` | 349 of 372 (93%) | 2 of 13 (15%) | 1628 | 3039 |
-| `Init/Data/Option/Lemmas.lean` | 289 of 414 (69%) | 6 of 10 (60%) | 2556 | 5244 |
-| `Init/Data/List/Sublist.lean` | 200 of 231 (86%) | 0 of 10 (0%) | 1799 | 6928 |
-| `Init/Data/List/Pairwise.lean` | 53 of 66 (80%) | 0 of 0 (0%) | 701 | 1785 |
-| `Init/Data/Array/Lemmas.lean` | 707 of 823 (85%) | 2 of 5 (40%) | 7671 | 17778 |
-| `Init/Data/Order/Lemmas.lean` | 57 of 62 (91%) | 22 of 43 (51%) | 534 | 1474 |
+| `Init/Core.lean` | 177 of 191 (92%) | 69 of 178 (38%) | 1232 | 923 |
+| `Init/PropLemmas.lean` | 201 of 258 (77%) | 1 of 10 (10%) | 744 | 1518 |
+| `Init/Classical.lean` | 28 of 31 (90%) | 0 of 13 (0%) | 123 | 189 |
+| `Init/Data/Function.lean` | 22 of 23 (95%) | 8 of 8 (100%) | 113 | 118 |
+| `Init/Data/Prod.lean` | 13 of 13 (100%) | 3 of 3 (100%) | 93 | 209 |
+| `Init/Data/Nat/Basic.lean` | 266 of 299 (88%) | 7 of 32 (21%) | 1018 | 1579 |
+| `Init/Data/Nat/Dvd.lean` | 33 of 37 (89%) | 0 of 1 (0%) | 198 | 271 |
+| `Init/Data/Nat/Gcd.lean` | 91 of 104 (87%) | 1 of 6 (16%) | 379 | 681 |
+| `Init/Data/Int/Lemmas.lean` | 122 of 144 (84%) | 0 of 7 (0%) | 709 | 2136 |
+| `Init/Data/Int/Order.lean` | 349 of 372 (93%) | 2 of 13 (15%) | 1661 | 4178 |
+| `Init/Data/Option/Lemmas.lean` | 289 of 414 (69%) | 6 of 10 (60%) | 2517 | 8731 |
+| `Init/Data/List/Sublist.lean` | 200 of 231 (86%) | 0 of 10 (0%) | 1805 | 7763 |
+| `Init/Data/List/Pairwise.lean` | 53 of 66 (80%) | 0 of 0 (0%) | 648 | 2282 |
+| `Init/Data/Array/Lemmas.lean` | 707 of 823 (85%) | 2 of 5 (40%) | 7454 | 22593 |
+| `Init/Data/Order/Lemmas.lean` | 57 of 62 (91%) | 22 of 43 (51%) | 524 | 1733 |
 
-The 645 steps that are shown as Lean:
+The 647 steps that are shown as Lean:
 
 | Kind | Steps | Example |
 | --- | --- | --- |
@@ -102,15 +102,15 @@ The 645 steps that are shown as Lean:
 | `suffices` | 14 | `suffices @ite _ p h x y = @ite _ p h' x y by simp [this]` |
 | `apply` | 12 | `apply Nat.noConfusion` |
 | `simp` | 11 | `simp only [cons_append] at w` |
-| `constructor` | 7 | `constructor <;> refine fun ⟨h, h'⟩ => ⟨h, h'.imp fun h' => ?_⟩` |
 | `conv` | 7 | `conv => lhs; rw [← Nat.div_mul_cancel (gcd_dvd_left n m)]` |
+| `constructor` | 7 | `constructor <;> refine fun ⟨h, h'⟩ => ⟨h, h'.imp fun h' => ?_⟩` |
 | `rintro` | 6 | `rintro rfl` |
 | `subst` | 5 | `subst h` |
-| `match` | 4 | `match h : n - m with \| 0 => have ⟨k, h⟩ := Nat.le.dest (Nat.le_of_sub_eq_zero h) rw [h.symm, Nat.add_sub_cance…` |
 | `obtain` | 4 | `obtain rfl : k₁ = 1 := h _ (Nat.dvd_trans (Nat.dvd_mul_right k₁ k₂) hl₁) hk₁` |
 | `by_cases` | 4 | `by_cases h : j < xs.size <;> simp [ne, h]` |
+| `match` | 4 | `match h : n - m with \| 0 => have ⟨k, h⟩ := Nat.le.dest (Nat.le_of_sub_eq_zero h) rw [h.symm, Nat.add_sub_cance…` |
+| `intro` | 3 | `intro h ⟨h₁,h₂⟩` |
+| `simpa` | 3 | `simpa using! get_dite (p := p) (fun _ => b) (by simpa using h)` |
 | `norm_cast` | 3 | `norm_cast` |
 | `have` | 3 | `have ⟨x, h⟩ := h` |
-| `simpa` | 3 | `simpa using! get_dite (p := p) (fun _ => b) (by simpa using h)` |
-| `intro` | 3 | `intro h ⟨h₁,h₂⟩` |
-| `tactic {` | 2 | `{` |
+| `focus` | 2 | `focus` |

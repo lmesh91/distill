@@ -19,9 +19,9 @@ distill noun Nat "natural number"
 distill noun Int "integer"
 distill noun Rat "rational number"
 -- Before "function", which these are too.
-distill noun "relation[ on {α}]" (α : Type u) := α → α → Prop
-distill noun "predicate[ on {α}]" (α : Type u) := α → Prop
-distill noun "function[ from {α} to {β}]" (α : Type u) (β : Type v) := α → β
+distill noun "relation[ on {α}]" (α : Sort u) := α → α → Prop
+distill noun "predicate[ on {α}]" (α : Sort u) := α → Prop
+distill noun "function[ from {α} to {β}]" (α : Sort u) (β : Sort v) := α → β
 distill noun List "list[ of {1}]"
 distill noun "type" := Type
 distill noun "element of {α}" (α : Type u) := α
@@ -74,6 +74,18 @@ distill adjective Function.Injective "one-to-one"
 distill adjective Function.Surjective "surjective"
 distill phrase "{p} is equivalent to {q}" (p q : Prop) := p ↔ q
 distill phrase "{p} and {q} are equivalent" (p q : Prop) := p ↔ q
+
+/-! ## Laws
+
+Lean's name for a law says which numbers it is about, and a reader sees that from the formula. -/
+
+attribute [distill_name associativity of addition] Nat.add_assoc Int.add_assoc Rat.add_assoc
+attribute [distill_name distributivity] Nat.mul_add Nat.add_mul Int.mul_add Int.add_mul
+attribute [distill_name monotonicity of multiplication]
+  Int.mul_le_mul_of_nonneg_left Int.mul_le_mul_of_nonneg_right Nat.mul_le_mul_left Nat.mul_le_mul_right Nat.mul_le_mul
+attribute [distill_name commutativity of addition] Nat.add_comm Int.add_comm Rat.add_comm
+attribute [distill_name associativity of multiplication] Nat.mul_assoc Int.mul_assoc Rat.mul_assoc
+attribute [distill_name commutativity of multiplication] Nat.mul_comm Int.mul_comm Rat.mul_comm
 
 end Distill
 

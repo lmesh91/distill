@@ -16,7 +16,7 @@ abbrev Piece := String × Bool
 partial def pieces (text : RichText) : Array Piece :=
   text.flatMap fun
     | .text s => #[(s, false)]
-    | .math s | .code s => #[(s, true)]
+    | .math s .. | .code s => #[(s, true)]
     | .atom _ children => pieces children
 
 def plain (text : RichText) : String :=

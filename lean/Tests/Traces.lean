@@ -26,7 +26,7 @@ set_option Elab.async false in
   -- `rw` closes an equation: the calculation is the proof.
   opens "theorem t (a b c : Nat) (h : a = b) : a * c + 0 = c * b := by
   rw [h, Nat.mul_comm, Nat.add_zero]"
-    ["We have a * c + 0 = b * c + 0 (since a = b) = c * b + 0 (by Nat.mul_comm) = c * b (by Nat.add_zero)."]
+    ["We have a * c + 0 = b * c + 0 (since a = b) = c * b + 0 (by commutativity of multiplication) = c * b (by Nat.add_zero)."]
   opens "def dbl (n : Nat) := n + n
 theorem t (n : Nat) : dbl n = 2 * n := by rw [dbl, Nat.two_mul]"
     ["We have dbl n = n + n (by the definition of dbl) = 2 * n (by Nat.two_mul)."]
@@ -34,14 +34,14 @@ theorem t (n : Nat) : dbl n = 2 * n := by rw [dbl, Nat.two_mul]"
   opens "theorem t (a b c : Nat) (p : Nat → Prop) (h : p (b * a + c)) : p (c + a * b) := by
   rw [Nat.add_comm, Nat.mul_comm]
   exact h"
-    ["Since c + a * b = a * b + c and a * b = b * a, it suffices to show that p (b * a + c).",
-      "  We have p (c + a * b) ↔ p (a * b + c) (by Nat.add_comm) ↔ p (b * a + c) (by Nat.mul_comm).",
+    ["By commutativity of addition and commutativity of multiplication, it suffices to show that p (b * a + c).",
+      "  We have p (c + a * b) ↔ p (a * b + c) (by commutativity of addition) ↔ p (b * a + c) (by commutativity of multiplication).",
       "Therefore, p (b * a + c)."]
   opens "theorem t (a b c : Nat) (p : Nat → Prop) (h : p (c + a * b)) : p (b * a + c) := by
   rw [Nat.add_comm, Nat.mul_comm] at h
   exact h"
-    ["Because a * b = b * a, c + a * b = a * b + c, and p (c + a * b), we have that p (b * a + c).",
-      "  We have p (c + a * b) ↔ p (a * b + c) (by Nat.add_comm) ↔ p (b * a + c) (by Nat.mul_comm).",
+    ["Because p (c + a * b), we have that p (b * a + c) by commutativity of multiplication and commutativity of addition.",
+      "  We have p (c + a * b) ↔ p (a * b + c) (by commutativity of addition) ↔ p (b * a + c) (by commutativity of multiplication).",
       "Therefore, p (b * a + c)."]
   opens "theorem t (a b : Nat) (h : a = b) (p : Nat → Prop) (k : p b) : p a := by rwa [h]"
     ["Since a = b and p b, p a."]
@@ -84,7 +84,7 @@ theorem t (n : Nat) : dbl n = 2 * n := by rw [dbl, Nat.two_mul]"
   opens "theorem t : ∀ n : Nat, 0 + n = n
   | 0 => by rfl
   | n + 1 => by omega"
-    ["Let n.", "We consider two cases for n.", "Case n = 0 holds.", "  Therefore, 0 + 0 = 0.",
+    ["Let n be a natural number.", "We consider two cases for n.", "Case n = 0 holds.", "  Therefore, 0 + 0 = 0.",
       "Case n = n' + 1 holds for some n'.", "  By arithmetic, 0 + (n' + 1) = n' + 1."]
   -- Equations that are joined are a calculation.
   opens "theorem t (a b c : Nat) (h : b = a) (k : b = c) : a = c := h.symm.trans k"

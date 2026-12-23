@@ -50,7 +50,7 @@ def withoutRepeats (fs : Array Formula) : Array Formula :=
   fs.foldl (init := #[]) fun out f => if out.any f.same then out else out.push f
 
 /-- Print something about the formula in its own scope. `default` if Lean cannot. -/
-private def Formula.printing [Inhabited α] (f : Formula) (print : MetaM α) : MetaM α := do
+def Formula.printing [Inhabited α] (f : Formula) (print : MetaM α) : MetaM α := do
   -- Printing goes under binders and makes up variables for them. The formula's own variables may
   -- come from another run that made up the same ones, so use names that nothing else uses.
   let names ← getNGen
@@ -61,12 +61,24 @@ private def Formula.printing [Inhabited α] (f : Formula) (print : MetaM α) : M
 /-- The formula in words if it asks for them, and otherwise as mathematics. Empty if Lean cannot
 print it. -/
 def Formula.phrase (f : Formula) : MetaM Phrase := f.printing do
-  if f.inWords then sayProp f.expr
-  else if ← isProp f.expr then return mathPhrase (← ppClaim f.expr)
-  else return mathPhrase (← ppExprClean f.expr)
+  let say : MetaM Phrase := do
+    if f.inWords then sayProp f.expr
+    else if ← isProp f.expr then formulaPhrase f.expr (← ppClaim f.expr)
+    else formulaPhrase f.expr
+  -- A bound variable gets a name that nothing in context has, so the key does not say enough then.
+  if f.expr.hasExprMVar || (f.expr.find? (·.isBinding)).isSome then return ← say
+  let lctx ← getLCtx
+  if (collectFVars {} f.expr).fvarIds.any fun x => (lctx.find? x).any (needsName lctx) then return ← say
+  let (text, source) ← cached (·.phrases) (formulaKey lctx f.expr, f.inWords) do
+    let said ← say
+    return (said.text, said.source)
+  return { text, source }
 
 /-- The formula in words, for a sentence that claims it. -/
 def Formula.asClaim (f : Formula) : MetaM Phrase := { f with inWords := true }.phrase
+
+/-- The noun for the kind of object that this is: "natural number". -/
+def Formula.kind? (f : Formula) : MetaM (Option SaidConcept) := f.printing do typeNoun? (← inferType f.expr)
 
 /-- How the formula reads as Distill source. Empty if Lean cannot print it. -/
 def Formula.print (f : Formula) : MetaM String := return (← f.phrase).source
@@ -108,12 +120,14 @@ def listFormulas (fs : Array Formula) (phrase : Formula → MetaM Phrase := Form
     MetaM Phrase := do
   return listPhrases (← formulaPhrases fs phrase)
 
+/-- Whether saying this takes words that go on as far as they can, such as "for every x, …". -/
+def Formula.isLong (f : Formula) : Bool := (f.expr.find? fun e => e.isForall || e.isAppOf ``Exists).isSome
+
 /-- The facts in "Since …". One that needs words, such as "for every x, if P then Q", goes on as far as
 it can, so it is the last one, and there is only one. `before` are statements of theorems, in words. -/
 def sayFacts (fs : Array Formula) (before : List Phrase := []) : MetaM Phrase := do
-  let isLong (f : Formula) := (f.expr.find? fun e => e.isForall || e.isAppOf ``Exists).isSome
   if fs.size == 1 && before.isEmpty then return ← fs[0]!.asFact (allInWords := true)
-  let some i := fs.findIdx? isLong | return listPhrases (before ++ (← formulaPhrases fs Formula.asFact))
+  let some i := fs.findIdx? (·.isLong) | return listPhrases (before ++ (← formulaPhrases fs Formula.asFact))
   let long ← fs[i]!.asFact (allInWords := true)
   let rest := before ++ (← formulaPhrases (fs.eraseIdxIfInBounds i) Formula.asFact)
   if rest.isEmpty then return long
@@ -157,7 +171,7 @@ def markFormulas (env : Environment) (file : String) (stx : Syntax) : RichText :
     let isSymbol := !symbol.isEmpty && symbol.toList.all fun c =>
       !c.isAlphanum && !",.;:()".contains c
     match out.back? with
-    | some (.math before) =>
+    | some (.math before ..) =>
       if isSymbol then out := out.pop.push (.math (before ++ between ++ a.extract file b))
       else out := out ++ #[.text between, .math (a.extract file b)]
     | _ =>

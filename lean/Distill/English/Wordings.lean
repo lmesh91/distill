@@ -50,6 +50,7 @@ scoped wording Move.reduce
   "It ~ (suffices|is (enough|sufficient)) to (show|prove|establish) [that] {goal} {notes}"
 scoped wording Move.reduce "We (only|just) need [to (show|prove) [that]] {goal} {notes}"
 scoped wording Move.prove "We ~ [(will|shall)] ~ (show|prove|establish|claim) that {goal} {notes}"
+scoped wording Move.prove "We ~ (derive|reach|show) a contradiction"
 scoped wording Move.prove "It remains to (show|prove|establish) [that] {goal} {notes}"
 scoped wording Move.prove
   "(We ~ (need|have|want|wish)|(Our|The) goal is) to (show|prove|establish) [that] {goal} {notes}"

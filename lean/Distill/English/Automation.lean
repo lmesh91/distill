@@ -348,6 +348,19 @@ private def clearUncited (g : MVarId) (keep : Array FVarId) : TacticM MVarId := 
   g.assign g'
   return g'.mvarId!
 
+/-- `HMul.hMul Int …` works on integers. -/
+private def operationOn? (e : Expr) : Option (Name × Name) :=
+  match e.getAppFn, e.getAppArgs[0]? with
+  | .const operation _, some (Expr.const type _) =>
+    if e.getAppNumArgs > 2 && operation != ``Eq then some (operation, type) else none
+  | _, _ => none
+
+/-- The operations in `e` that work on one type, such as multiplication of integers. -/
+private partial def operationsOn (e : Expr) (found : Array (Name × Name) := #[]) : Array (Name × Name) :=
+  match (e.find? fun s => (operationOn? s).any (!found.contains ·)).bind operationOn? with
+  | some new => operationsOn e (found.push new)
+  | none => found
+
 /-- Resolve a user-written "by the definition of X" or "by Y" phrase: a name in the registry, a
 method, a Lean name, or several of these joined by "and". -/
 partial def resolveReasonPhrase (stx : Syntax) (phrase : String) (isDef : Bool) :
@@ -409,9 +422,17 @@ where
         let about := (env.find? e.declName).elim #[] fun ci => reachableConcepts env #[ci.type]
         about.all concepts.contains
       else concepts.contains e.declName || constants.contains e.declName
-    match entries.filter isRelevant with
-    | #[e] => return e
-    | _ =>
+    let relevant := entries.filter isRelevant
+    if let #[e] := relevant then return e
+    -- "associativity of multiplication" is about the numbers that are multiplied here, or else about
+    -- the numbers that are here.
+    let operations (es : Array Expr) := (es.flatMap (operationsOn ·)).toList
+    let typesOf (e : NameEntry) := (env.find? e.declName).elim #[] fun ci => operationsOn ci.type
+    let here := operations known
+    let types := known.flatMap (·.getUsedConstants)
+    for fits in [fun e => (typesOf e).all here.contains, fun e => (typesOf e).all (types.contains ·.2)] do
+      if let #[e] := relevant.filter fun e => !(typesOf e).isEmpty && fits e then return e
+    do
       let names := " or ".intercalate (entries.toList.map (toString ·.declName))
       throwErrorAt stx "'{phrase}' can mean {names}. Write that name to say which one."
 

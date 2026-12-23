@@ -125,7 +125,11 @@ run_cmd liftTermElabM do
     -- Printing is monadic, so print first and then describe.
     -- Only `P ∨ Q` is said in words here: "P or Q".
     let table ← formulasOf expected |>.mapM fun f => return (f.expr, (← f.asClaim).source)
-    let expected := describe (fun f => (table.toList.lookup f.expr).getD "?") expected
+    -- An object is introduced with its kind.
+    let kind? ← match expected with
+      | .introduce #[.object x none] => x.kind?
+      | _ => pure none
+    let expected := kind?.elim (describe (fun f => (table.toList.lookup f.expr).getD "?") expected) ("introduce " ++ ·.one.source)
     if words read != words expected then
       throwError "'{said.source}' was written for\n  {expected}\nbut is read as\n  {read}"
   logInfo m!"{moves.size} moves read back"

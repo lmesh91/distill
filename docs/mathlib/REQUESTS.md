@@ -52,6 +52,3 @@ longer writes that: a theorem without an English name is cited by its Lean name,
 **The value of a function as a witness.** "Since x ∈ B, f x ∈ f '' B by the definition of image." It has to try `x`.
 
 **Parts that hold by definition.** After "Take n = 2.", "Therefore, 2 ∈ A and 2 = 2." and "We claim that n = 2 works." do not finish the goal `n ∈ A ∧ n = 2`, though 2 ∈ A is known.
-
-**A name with several meanings.** "by triangle inequality" fails with "can mean norm_add_le or abs_add_le or
-dist_triangle", though only one of them proves the claim. Try each.

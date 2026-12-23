@@ -544,13 +544,17 @@ def englishTitleWord : Parser.Parser := { fn := englishWordFn true [] }
 def englishDefTitleWord : Parser.Parser :=
   { fn := englishWordFn true ["where", "notation", "prefix", "postfix", "symbol", "LaTeX"] }
 
+/-- See `englishWordFn`, for what is defined, as in "We say that n is even if …". -/
+def englishDefinedWord : Parser.Parser :=
+  { fn := englishWordFn false ["if", "iff", "when", "whenever", "exactly", "to", "from", "by"] }
+
 open PrettyPrinter in
 @[combinator_parenthesizer englishWord, combinator_parenthesizer englishTitleWord,
-  combinator_parenthesizer englishDefTitleWord]
+  combinator_parenthesizer englishDefTitleWord, combinator_parenthesizer englishDefinedWord]
 def englishWord.parenthesizer : Parenthesizer := Parenthesizer.visitToken
 open PrettyPrinter in
 @[combinator_formatter englishWord, combinator_formatter englishTitleWord,
-  combinator_formatter englishDefTitleWord]
+  combinator_formatter englishDefTitleWord, combinator_formatter englishDefinedWord]
 def englishWord.formatter : Formatter := Formatter.visitAtom Name.anonymous
 
 /-- A word of `@[distill_name subset property of intersection]`. -/
@@ -665,6 +669,46 @@ private def explicitArgsOf (fn : Expr) (args : Array Expr) : MetaM (Array Expr) 
 private def wrapPrec (s : String) (innerPrec outerPrec : Nat) : String :=
   if innerPrec < outerPrec then s!"({s})" else s
 
+/-- The symbols of Lean's own operations, and how tightly they bind. -/
+private def operatorOf : Std.HashMap String (String × Nat) := .ofList [
+  ("HAdd.hAdd", "+", 65), ("Add.add", "+", 65), ("HSub.hSub", "-", 65), ("Sub.sub", "-", 65),
+  ("HMul.hMul", "\\cdot", 70), ("Mul.mul", "\\cdot", 70), ("HDiv.hDiv", "/", 70), ("Div.div", "/", 70),
+  ("HMod.hMod", "\\bmod", 70), ("LE.le", "\\le", 50), ("LT.lt", "<", 50), ("GE.ge", "\\ge", 50),
+  ("GT.gt", ">", 50), ("Dvd.dvd", "\\mid", 50), ("HasSubset.Subset", "\\subseteq", 50),
+  ("HasSSubset.SSubset", "\\subset", 50), ("Inter.inter", "\\cap", 70), ("Union.union", "\\cup", 65),
+  ("SDiff.sdiff", "\\setminus", 70), ("Prod", "\\times", 35), ("HAppend.hAppend", "\\mathbin{+\\!\\!+}", 65),
+  ("Function.comp", "\\circ", 90), ("List.cons", "::", 67)]
+
+/-- The last part of a name says enough: `length`, not `List.length`. -/
+private def nameToLatex (c : Name) : String :=
+  match c with
+  | ``Nat => "\\mathbb{N}"
+  | ``Int => "\\mathbb{Z}"
+  | ``Rat => "\\mathbb{Q}"
+  | .str _ s => escapeLatexIdent s
+  | _ => escapeLatexIdent (toString c)
+
+/-- Whether Lean shows this by applying a function, as `f x` or `x.f`. -/
+private partial def isApplication (stx : Syntax) : Bool :=
+  stx.isIdent || [``Parser.Term.app, ``Parser.Term.proj, ``Parser.Term.explicit].any stx.isOfKind ||
+    (stx.isOfKind ``Parser.Term.paren && isApplication stx[1])
+
+/-- Typeset a notation that is only known from how Lean prints it. -/
+private partial def notationToLatex (stx : Syntax) : MetaM String := do
+  match stx with
+  | .ident _ _ n _ => return escapeLatexIdent (toString n.eraseMacroScopes)
+  | .atom _ s =>
+    let s := s.trimAscii.toString
+    let isWord := s.length > 1 && s.toList.all Char.isAlpha
+    return if isWord then "\\operatorname{" ++ s ++ "}" else (s.replace "{" "\\{").replace "}" "\\}"
+  | .node _ ``Parser.Term.app #[f, args] =>
+    return s!"{← notationToLatex f}({", ".intercalate (← args.getArgs.mapM notationToLatex).toList})"
+  | .node _ ``Parser.Term.proj #[e, _, field] =>
+    return s!"{← notationToLatex e}.{← notationToLatex field}"
+  | .node _ `hygieneInfo _ => return ""
+  | .node _ _ args => return " ".intercalate ((← args.mapM notationToLatex).filter (· != "")).toList
+  | .missing => throwError "nothing to typeset"
+
 /-- Render an elaborated Lean `Expr` directly to LaTeX using the active notation registry
 (including `#1`/`#2` templates, infix/prefix/postfix/constant notations, and built-in connectives). -/
 partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
@@ -685,9 +729,9 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
         if entry.fixity == "constant" || (!entry.isTemplate && !entry.latex.isEmpty) then
           return entry.latex
       let short := c.eraseMacroScopes
-      if short == `False then return "\\bot"
-      if short == `True then return "\\top"
-      return escapeLatexIdent (toString short)
+      if short == `False then return "\\text{False}"
+      if short == `True then return "\\text{True}"
+      return nameToLatex short
     | .forallE n ty body _ =>
       let isP ← try isProp ty catch _ => pure false
       let bodyIsP ←
@@ -757,6 +801,14 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
           return wrapPrec s!"{x} \\in {s}" 50 outerPrec
         if c == ``EmptyCollection.emptyCollection then
           return "\\emptyset"
+        if c == ``Prod.mk && args.size == 4 then
+          let rec parts (e : Expr) : MetaM (List String) := do
+            if e.isAppOfArity ``Prod.mk 4 then
+              return (← go (e.getArg! 2) 0) :: (← parts (e.getArg! 3))
+            return [← go e 0]
+          return s!"({", ".intercalate (← parts e)})"
+        if (c == ``Prod.fst || c == ``Prod.snd) && args.size == 3 then
+          return s!"{← go args[2]! 90}_\{{if c == ``Prod.fst then 1 else 2}}"
         let isCtor := (env.find? c |>.map (fun ci => ci matches .ctorInfo _) |>.getD false)
         if args.size >= 2 && isCtor then
           if let .lam n ty body _ := args[args.size - 1]!.consumeMData then
@@ -774,6 +826,12 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
         -- Check notation registry (custom templates, Sets.lean, user defs, typeclass heads)
         if let some entry ← findNotation? e then
           let exArgs ← try explicitArgsOf fn args catch _ => pure args
+          -- `(g ∘ f) a`: the operator only has the first two.
+          let arity := if entry.fixity == "infix" then 2 else if entry.fixity == "constant" then 0 else exArgs.size
+          if arity > 0 && exArgs.size > arity then
+            let head := mkAppN fn (args.extract 0 (args.size - (exArgs.size - arity)))
+            let rest ← (exArgs.extract arity).mapM (go · 0)
+            return wrapPrec s!"({← go head 0})({", ".intercalate rest.toList})" 85 outerPrec
           if entry.fixity == "constant" then
             return entry.latex
           if entry.isTemplate || entry.latex.contains '#' then
@@ -797,37 +855,33 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
             return wrapPrec s!"{a1} {entry.latex}" entry.precedence outerPrec
         -- Standard arithmetic / order typeclasses
         let exArgs ← try explicitArgsOf fn args catch _ => pure #[]
-        if exArgs.size >= 2 then
-          let op? : Option (String × Nat) :=
-            if c == ``HAdd.hAdd || c == ``Add.add then some ("+", 65)
-            else if c == ``HSub.hSub || c == ``Sub.sub then some ("-", 65)
-            else if c == ``HMul.hMul || c == ``Mul.mul then some ("\\cdot", 70)
-            else if c == ``HDiv.hDiv || c == ``Div.div then some ("/", 70)
-            else if c == ``LE.le then some ("\\le", 50)
-            else if c == ``LT.lt then some ("<", 50)
-            else if c == ``HasSubset.Subset then some ("\\subseteq", 50)
-            else if c == ``Inter.inter then some ("\\cap", 70)
-            else if c == ``Union.union then some ("\\cup", 65)
-            else if c == ``SDiff.sdiff then some ("\\setminus", 70)
-            else none
-          if let some (op, prec) := op? then
-            let a1 ← go exArgs[exArgs.size - 2]! prec
-            let a2 ← go exArgs[exArgs.size - 1]! (prec + 1)
-            return wrapPrec s!"{a1} {op} {a2}" prec outerPrec
-        -- General function application
-        if !exArgs.isEmpty then
-          let fnStr := escapeLatexIdent (toString c.eraseMacroScopes)
-          let argStrs ← exArgs.mapM (go · 0)
-          return wrapPrec s!"{fnStr}({String.intercalate ", " argStrs.toList})" 85 outerPrec
+        if let (some (op, prec), #[a, b]) := (operatorOf[toString c]?, exArgs) then
+          return wrapPrec s!"{← go a prec} {op} {← go b (prec + 1)}" prec outerPrec
+        if (c == ``HPow.hPow || c == ``Pow.pow) && exArgs.size == 2 then
+          return wrapPrec s!"{← go exArgs[0]! 76}^\{{← go exArgs[1]! 0}}" 75 outerPrec
+        if (c == ``Neg.neg) && exArgs.size == 1 then
+          return wrapPrec s!"-{← go exArgs[0]! 75}" 65 outerPrec
+        if (c == ``Inv.inv) && exArgs.size == 1 then
+          return wrapPrec s!"{← go exArgs[0]! 76}^\{-1}" 75 outerPrec
+        -- `(n : Int)` for a natural number `n` is still written `n`.
+        if let some info ← getCoeFnInfo? c then
+          if info.type == .coe && args.size == info.numArgs then return ← go args[info.coercee]! outerPrec
+        unless exArgs.isEmpty do
+          -- What another library writes with a notation of its own.
+          let stx ← PrettyPrinter.delab e
+          unless isApplication stx do return ← notationToLatex stx
+          return wrapPrec s!"{nameToLatex c}({", ".intercalate (← exArgs.mapM (go · 0)).toList})" 85 outerPrec
       -- Fallback for non-const app (e.g., f x where f is a local fvar)
       let fnStr ← go fn 85
       let exArgs ← try explicitArgsOf fn args catch _ => pure args
       if exArgs.isEmpty then return fnStr
       let argStrs ← exArgs.mapM (go · 0)
       return wrapPrec s!"{fnStr}({String.intercalate ", " argStrs.toList})" 85 outerPrec
-    | _ =>
-      let s := (← ppExpr e).pretty
-      return escapeLatexIdent s
+    | .sort u => return if u.isZero then "\\mathrm{Prop}" else "\\mathrm{Type}"
+    | .lam n ty body _ =>
+      withLocalDeclD n ty fun x => do
+        return wrapPrec s!"{escapeLatexIdent (toString n.eraseMacroScopes)} \\mapsto {← go (body.instantiate1 x) 0}" 5 outerPrec
+    | _ => notationToLatex (← PrettyPrinter.delab e)
   go e outerPrec
 
 end Distill.Core

@@ -13,6 +13,8 @@ a proposition that `x ∈ A`.
 structure Set (α : Type u) where
   mem : α → Prop
 
+distill noun Set "set of {1}"
+
 -- Set builder notation, {x | p x}
 syntax "{" ident " | " term "}" : term
 syntax "{" ident " : " term " | " term "}" : term

@@ -34,7 +34,7 @@ private def expect (cond : Bool) (msg : String) : CommandElabM Unit :=
 private partial def show_ (text : RichText) : String :=
   String.join <| text.toList.map fun
     | .text s | .code s => s
-    | .math s => s!"⟦{s}⟧"
+    | .math s .. => s!"⟦{s}⟧"
     | .atom _ children => show_ children
 
 /-! ## Statements -/
@@ -136,7 +136,7 @@ private def symbols : List Char := "∀∃→↔∧∨¬∈∉⊆∩∪=≠<>≤
 private partial def mixedUp (text : RichText) : Option String :=
   text.toList.findSome? fun
     | .text s => if s.toList.any symbols.contains then some s!"words with a symbol: '{s}'" else none
-    | .math s =>
+    | .math s .. =>
       let names := (s.split fun c => !(c.isAlphanum || c == '_')).toStringList
       if names.any wordsOfEnglish.contains then some s!"formula with a word: '{s}'" else none
     | .code _ => none

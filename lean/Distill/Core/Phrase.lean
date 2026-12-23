@@ -54,14 +54,14 @@ def withReadableNames (lctx : LocalContext) : MetaM LocalContext := do
   return out
 
 /-- Whether `withReadableNames` gives a variable another name. This is quick to see for most. -/
-private def needsName (lctx : LocalContext) (d : LocalDecl) : Bool :=
+def needsName (lctx : LocalContext) (d : LocalDecl) : Bool :=
   hasMadeUpName d || lctx.any fun other => !other.isImplementationDetail && other.index < d.index &&
     (other.userName == d.userName ||
       hasMadeUpName other && other.userName.eraseMacroScopes == d.userName)
 
 /-- What decides how `e` is printed. Two formulas that differ only in the identity of their
 variables, such as `x ∈ A` before and after `A` is introduced again, have the same key. -/
-private def formulaKey (lctx : LocalContext) (e : Expr) : Expr × Array (Name × Expr) :=
+def formulaKey (lctx : LocalContext) (e : Expr) : Expr × Array (Name × Expr) :=
   let decls := (relevantLCtx lctx e).decls.toArray.filterMap id
   let index : Std.HashMap FVarId Nat :=
     decls.zipIdx.foldl (init := {}) fun m (d, i) => m.insert d.fvarId i
@@ -85,6 +85,15 @@ private def partOfPair? (env : Environment) (e : Expr) : Option Expr := do
   guard (ctor.name == info.ctorName && made.getAppNumArgs == ctor.numParams + ctor.numFields)
   return made.getArg! (ctor.numParams + info.i)
 
+/-- Whether `source` means `e` when Lean reads it here, where it expects a `type?`. -/
+def readsAs (source : String) (e : Expr) (type? : Option Expr := some (mkSort .zero)) : MetaM Bool := withoutModifyingState do
+  let .ok stx := Parser.runParserCategory (← getEnv) `term source | return false
+  -- If it takes Lean too long to say, it has not said so.
+  withinLimit false do
+    let read ← Elab.Term.TermElabM.run' <| Elab.Term.withoutErrToSorry do
+      instantiateMVars (← Elab.Term.elabTermAndSynthesize stx type?)
+    return !read.hasExprMVar && (← isDefEq read e)
+
 /-- Pretty-print an `Expr` without universe, explicit-arg, or hygienic `✝` noise. -/
 def ppExprClean (e : Expr) : MetaM String := do
   let e ← instantiateMVars e
@@ -105,17 +114,13 @@ def ppExprClean (e : Expr) : MetaM String := do
             catch _ => return .continue
           return .continue)
         return (← ppExpr e).pretty
-  if rename || e.hasExprMVar then print
-  else cached (·.formulas) (formulaKey lctx e) print
-
-/-- Whether `source` means `e` when Lean reads it here. -/
-def readsAs (source : String) (e : Expr) : MetaM Bool := withoutModifyingState do
-  let .ok stx := Parser.runParserCategory (← getEnv) `term source | return false
-  -- If it takes Lean too long to say, it has not said so.
-  withinLimit false do
-    let read ← Elab.Term.TermElabM.run' <| Elab.Term.withoutErrToSorry do
-      instantiateMVars (← Elab.Term.elabTermAndSynthesize stx (some (mkSort .zero)))
-    return !read.hasExprMVar && (← isDefEq read e)
+  let printOnce : MetaM String := do
+    let source ← print
+    -- "n + b" is enough for `↑n + b` if Lean reads it as that.
+    if !source.contains '↑' then return source
+    let plain := source.replace "↑" ""
+    return if ← readsAs plain e (some (← inferType e)) then plain else source
+  if rename || e.hasExprMVar then printOnce else cached (·.formulas) (formulaKey lctx e) printOnce
 
 /-- Print the claim of a statement so that it can be read back. A claim about an object `x : ℤ` says
 enough about its types, but `1 + 1 = 2` alone is about natural numbers. So a claim that is not about
@@ -170,6 +175,14 @@ instance : Append Phrase where
 /-- A formula or a variable, which is shown as mathematics. -/
 def mathPhrase (s : String) : Phrase := { text := if s.isEmpty then #[] else #[.math s], source := s }
 
+/-- The formula `e`, typeset from the expression and not from what Lean prints. -/
+def formulaPhrase (e : Expr) (source? : Option String := none) : MetaM Phrase := do
+  let source ← source?.getDM (ppExprClean e)
+  if source.isEmpty then return {}
+  -- Lean cannot say how some things are written. Then the source is what there is.
+  let latex? ← try some <$> exprToLatex e catch _ => pure none
+  return { text := #[.math source latex?], source }
+
 /-- Fill the slots of a sentence: `say "Since {facts}, {claim}." [("facts", …), ("claim", …)]`. -/
 def say (sentence : String) (slots : List (String × Phrase) := []) : Phrase :=
   match sentence.splitOn "{" with
@@ -189,16 +202,16 @@ def listPhrases (ps : List Phrase) : Phrase :=
     more.dropLast.foldl (init := a) (fun (out p : Phrase) => out ++ ", " ++ p) ++ ", and " ++
       more.getLast!
 
-/-- The phrase at the start of a sentence. A formula stays as it is. -/
-def Phrase.capitalize (p : Phrase) : Phrase :=
-  match p.text[0]? with
-  | some (TextPart.text s) => { text := p.text.set! 0 (TextPart.text s.capitalize), source := p.source.capitalize }
-  | _ => p
-
 /-- One sentence after another. -/
 def joinSentences : List Phrase → Phrase
   | [] => {}
   | first :: more => more.foldl (init := first) fun (out p : Phrase) => out ++ " " ++ p
+
+/-- The phrase as the start of a sentence. -/
+def Phrase.capitalize (p : Phrase) : Phrase :=
+  match p.text[0]? with
+  | some (TextPart.text s) => { text := p.text.set! 0 (.text s.capitalize), source := p.source.capitalize }
+  | _ => p
 
 /-- The phrase on one line, for formulas that Lean prints on several. -/
 def Phrase.oneLine (p : Phrase) : Phrase :=
@@ -208,10 +221,10 @@ where
     " ".intercalate ((s.split Char.isWhitespace).toStringList.filter (!·.isEmpty))
   go : TextPart → TextPart
     | .text s => .text s
-    | .math s => .math (join s)
+    | .math s latex? => .math (join s) latex?
     | .code s => .code s
     | .atom info children => .atom info (children.map fun
-      | .math s => .math (join s)
+      | .math s latex? => .math (join s) latex?
       | part => part)
 
 end Distill.Core

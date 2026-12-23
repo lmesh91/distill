@@ -71,7 +71,7 @@ set_option Elab.async false in
   intro
   rename_i m
   classical
-  exact h m" ["Let m.", "Since for every n, P n, P m."]
+  exact h m" ["Let m be a natural number.", "Since for every n, P n, P m."]
   says "theorem t (P : Nat → Prop) (x y : Nat) (h : x = y) (k : P x) : P y := by
   subst h
   exact k" ["Since x = y, it suffices to show that P x.", "Therefore, P x."]

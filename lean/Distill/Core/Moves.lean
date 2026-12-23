@@ -181,8 +181,19 @@ private def Reason.say (r : Reason) : MetaM SaidReason := do
 
 /-- The words for a move. Everything that Distill writes about a proof is here, and
 `Tests.MovesRoundTrip` checks that it can read all of it back as the same move. -/
-def Move.say : Move Formula Reason → MetaM Phrase
+def Move.say (move : Move Formula Reason) : MetaM Phrase := Phrase.capitalize <$> go move
+where go : Move Formula Reason → MetaM Phrase
   | .introduce items => do
+    -- The kind of an object, if there is a word for it: "Let a and b be natural numbers."
+    let kinds ← items.toList.filterMapM fun
+      | .object x none => return some (← x.phrase, ← x.kind?)
+      | _ => return none
+    if let (xs@((_, some kind) :: _), true) := (kinds, kinds.length == items.size) then
+      if xs.all fun (_, k) => k.any (·.one.source == kind.one.source) then
+        let names := xs.map (·.1)
+        let sentence (names : List Phrase) := Core.say "Let {names} be {kind}." [("names", listPhrases names),
+          ("kind", if names.length == 1 then withArticle kind.one else kind.many)]
+        return { text := (sentence names).text, source := "\n".intercalate (names.map fun x => (sentence [x]).source) }
     let introduced ← items.toList.mapM fun
       | .object x none => return (true, ← x.phrase)
       | .object x (some type) =>
@@ -204,7 +215,8 @@ def Move.say : Move Formula Reason → MetaM Phrase
       else if !inOrder || (hasMember && items.size > 1) ||
           (facts.length > 1 && facts.any (·.2.hasWords)) then
         joinSentences sentences
-      else if facts.isEmpty then Core.say "Let {objects}." slots
+      else if facts.isEmpty then
+        Core.say (if hasMember then "Let {objects}." else "Let {objects} be arbitrary.") slots
       else if objects.isEmpty then Core.say "Suppose that {facts}." slots
       else Core.say "Let {objects} and suppose that {facts}." slots
     return { text := shown.text, source }
@@ -213,6 +225,10 @@ def Move.say : Move Formula Reason → MetaM Phrase
     -- "Since P and Q, P and Q" would say everything twice.
     let facts := if claims.size == 1 && facts.size > 1 &&
       facts.all (claims[0]!.conjuncts.contains ·.expr) && claims[0]!.conjuncts.all fun p => facts.any (·.expr == p) then #[] else facts
+    if let #[said] := claims then if said.expr.isConstOf ``False then
+      let slots := [("facts", ← sayFacts facts), ("by", r.after)]
+      return Core.say (if facts.isEmpty then "This is a contradiction{by}."
+        else "Since {facts}, we have a contradiction{by}.") slots
     let factsFirst := facts.isEmpty || r.statements.isEmpty
     let slots := [("claims", ← sayClaims claims),
       ("facts", ← sayFacts facts (before := if factsFirst then [] else r.statements)),
@@ -225,11 +241,9 @@ def Move.say : Move Formula Reason → MetaM Phrase
           source := (Core.say "Therefore, {claims}." slots).source }
       if manner == .inParticular then
         return Core.say "In particular, {claims}." [("claims", ← listFormulas claims (Formula.asFact · (allInWords := claims.size == 1)))]
-      if r.isLeanName then
-        return Core.say (if facts.isEmpty then "By {names}, {claims}."
-          else "By {names}, since {facts}, {claims}.") slots
-      -- "Therefore" follows on from something, and a method or a definition is a reason by itself.
-      if facts.isEmpty && reason.theorems.isEmpty && !reason.isNone then return r.before ++ slots[0]!.2 ++ "."
+      -- "Therefore" follows on from something. A reason comes first instead.
+      if facts.isEmpty && !reason.isNone then return r.before ++ slots[0]!.2 ++ "."
+      if r.isLeanName then return Core.say "By {names}, since {facts}, {claims}." slots
       return Core.say (if facts.isEmpty then "Therefore, {claims}{by}."
         else "Since {facts}, {claims}{by}.") slots
     let similarly := manner == .similarly
@@ -252,14 +266,10 @@ def Move.say : Move Formula Reason → MetaM Phrase
       | false, false => "{by}since {facts}, it suffices to show that {goal}.") slots
     if !goal.expr.consumeMData.isFalse || !reason.isNone || !facts.isEmpty then return said
     return { said with text := #[.text "It suffices to find a contradiction."] }
-  | .prove goal reason => do
-    let r ← reason.say
-    let goal := [("goal", ← goal.asClaim)]
-    let sentence := Core.say "We show that {goal}." goal
-    if reason.theorems.isEmpty then return sentence
-    -- The steps inside give the reason in the source.
-    return { sentence with
-      text := (Core.say "We show that {goal} (by {names})." (("names", r.names) :: goal)).text }
+  | .prove goal _ => do
+    if goal.expr.isConstOf ``False then return "We derive a contradiction."
+    -- The steps inside give the reason.
+    return Core.say "We show that {goal}." [("goal", ← goal.asClaim)]
   | .split parts into reason => do
     let r ← reason.say
     let ps ← parts.toList.mapM (·.asClaim)
