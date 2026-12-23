@@ -113,7 +113,7 @@ set_option Elab.async false in
     "theorem t_cases (P Q : Prop) (h : P ∨ Q) : Q ∨ P := by\n  cases h with\n  | inl hp => right; exact hp\n  | inr hq => left; exact hq\n" "t_cases.lean"
   if casesMsgs.hasErrors then throwError "[AdvR1] t_cases failed to elaborate"
   let casesSt := casesInsp.declarations[0]!.steps[0]!
-  if casesSt.kind != .split || casesSt.englishSource? != some "Since P ∨ Q, we consider two cases." then
+  if casesSt.kind != .split || casesSt.englishSource? != some "Since P or Q, we consider two cases." then
     throwError "[AdvR1] t_cases on Or did not render disjunction case split: {casesSt.kind} / {casesSt.englishSource?}"
 
   let (casesBoolInsp, casesBoolMsgs) ← elabAndInspect
@@ -1944,7 +1944,7 @@ set_option Elab.async false in
   let (f2Insp, f2Msgs, _) ← elabAndInspect f2Src "ni2_f2.lean"
   if f2Msgs.hasErrors then throwError "ni2_f2 failed to elaborate"
   let f2Ex := (f2Insp.declarations.find? (·.declName == "ni2_exists") |>.get!).fullEnglish?.getD ""
-  if !hasSub f2Ex "We have that 0 = 0.\n    Since 0 = 0, ∃ n, n = 0." then
+  if !hasSub f2Ex "We have that 0 = 0.\n    Since 0 = 0, there exists n such that n = 0." then
     throwError s!"exact ⟨0, rfl⟩ should name its example, got: {f2Ex}"
   let f2RflSt := (f2Insp.declarations.find? (·.declName == "ni2_rfl") |>.get!).steps[0]!
   if f2RflSt.kind != .opaque then
@@ -2206,7 +2206,7 @@ set_option Elab.async false in
   let (ni5f4Insp, ni5f4Msgs, _) ← elabAndInspect ni5f4Src "ni5_f4.lean"
   if ni5f4Msgs.hasErrors then throwError "ni5_f4 failed"
   let ni5f4Hdr := (ni5f4Insp.declarations.find? (·.declName == "ni5_scope") |>.get!).englishHeader?.getD ""
-  if hasSub ni5f4Hdr "Let x :" || !hasSub ni5f4Hdr "Then ∀ (x : α)" then
+  if hasSub ni5f4Hdr "Let x :" || !hasSub ni5f4Hdr "Then for every x, if x ∈ A, then if x ∈ B then False." then
     throwError s!"conclusion-bound ∀ x was hoisted before hypothesis: '{ni5f4Hdr}'"
 
   -- `verifiedGivenAdmitted` tracks Lean `have ... := by sorry` dependencies on downstream steps
@@ -2694,7 +2694,7 @@ set_option Elab.async false in
   let mut bcFullEng := ""
   for d in bcInsp.declarations do
     if d.declName == "i3_bc_indent" then bcFullEng := d.fullEnglish?.getD "" 
-  if !hasSub bcFullEng "  Case P holds.\n    Since P, P ∨ ¬P." || !hasSub bcFullEng "  Case ¬P holds.\n    Since ¬P, P ∨ ¬P." then
+  if !hasSub bcFullEng "  Case P holds.\n    Since P, P or ¬P." || !hasSub bcFullEng "  Case ¬P holds.\n    Since ¬P, P or ¬P." then
     throwError s!"branch steps not indented under Case headers:\n{bcFullEng}"
   let symDecl := i3Insp.declarations.find? (·.declName == "i3_symm") |>.get!
   let symEng := symDecl.steps[0]!.englishSource?.getD ""

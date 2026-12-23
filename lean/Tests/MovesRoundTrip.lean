@@ -94,7 +94,8 @@ run_cmd liftTermElabM do
         pure (Move.claim claims #[] r .plain c)
       | m => pure m
     -- Printing is monadic, so print first and then describe.
-    let table ← formulasOf expected |>.mapM fun f => return (f.expr, ← f.print)
+    -- Only `P ∨ Q` is said in words here: "P or Q".
+    let table ← formulasOf expected |>.mapM fun f => return (f.expr, (← f.asClaim).source)
     let expected := describe (fun f => (table.toList.lookup f.expr).getD "?") expected
     if words read != words expected then
       throwError "'{said.source}' was written for\n  {expected}\nbut is read as\n  {read}"
