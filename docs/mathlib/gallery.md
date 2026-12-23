@@ -192,7 +192,7 @@ distill theorem no largest
 proof
   Suppose, for contradiction, that there exists a natural number N such that for every natural number n, n ≤ N.
   Let N be such an element.
-  Because for every n, n ≤ N, we have that N + 1 ≤ N.
+  Because n ≤ N for every n, we have that N + 1 ≤ N.
   This is a contradiction by arithmetic.
 ```
 
@@ -484,8 +484,8 @@ proof
     Since 0 < |L - M|, 0 < |L - M| / 2 by linear arithmetic.
   Since 0 < |L - M| / 2, and for every ε > 0, there exists N such that for every n ≥ N, |a n - L| < ε, we can choose N₁ such that for every n ≥ N₁, |a n - L| < |L - M| / 2.
   Since 0 < |L - M| / 2, and for every ε > 0, there exists N such that for every n ≥ N, |a n - M| < ε, we can choose N₂ such that for every n ≥ N₂, |a n - M| < |L - M| / 2.
-  Because for every n ≥ N₁, |a n - L| < |L - M| / 2, we have that |a (max N₁ N₂) - L| < |L - M| / 2 by le_max_left.
-  Because for every n ≥ N₂, |a n - M| < |L - M| / 2, we have that |a (max N₁ N₂) - M| < |L - M| / 2 by le_max_right.
+  Because |a n - L| < |L - M| / 2 for every n ≥ N₁, we have that |a (max N₁ N₂) - L| < |L - M| / 2 by le_max_left.
+  Because |a n - M| < |L - M| / 2 for every n ≥ N₂, we have that |a (max N₁ N₂) - M| < |L - M| / 2 by le_max_right.
   We have that |L - M| ≤ |a (max N₁ N₂) - L| + |a (max N₁ N₂) - M| by abs_sub_comm and abs_sub_le.
   Since |a (max N₁ N₂) - L| < |L - M| / 2 and |a (max N₁ N₂) - M| < |L - M| / 2, we have a contradiction by linear arithmetic.
 ```
@@ -680,7 +680,7 @@ distill theorem commutes of squares
   Let a and b be elements of G.
   Then a * b = b * a.
 proof
-  Because for every g : G, g * g = 1, we have that for every g : G, g⁻¹ = g by inv_eq_of_mul_eq_one_left.
+  Because g * g = 1 for every g : G, we have that for every g : G, g⁻¹ = g by inv_eq_of_mul_eq_one_left.
   Since (a * b)⁻¹ = b⁻¹ * a⁻¹, and for every g : G, g⁻¹ = g, a * b = b * a.
 ```
 

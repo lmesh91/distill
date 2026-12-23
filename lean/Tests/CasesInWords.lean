@@ -33,7 +33,7 @@ set_option Elab.async false in
   cases n with
   | zero => exact z
   | succ m => exact s m" ["We consider two cases for n.", "Case n = 0 holds.", "  Therefore, P 0.",
-    "Case n = m + 1 holds for some m.", "  Since for every n, P (n + 1), P (m + 1)."]
+    "Case n = m + 1 holds for some m.", "  Since P (n + 1) for every n, P (m + 1)."]
 
 set_option Elab.async false in
 #eval show CommandElabM Unit from do
@@ -64,6 +64,9 @@ set_option Elab.async false in
   intro hp
   exact k (h hp)" ["It suffices to show that if ¬P then False.", "Suppose, for contradiction, that ¬P.",
     "Because ¬P, and if ¬P then Q, we have that Q.", "This contradicts the fact that ¬Q."]
+  -- "It is not the case that P x for every x" would say something else.
+  says "theorem t (P : Nat → Prop) (Q : Prop) (h : ¬ ∀ x, P x) (k : (¬ ∀ x, P x) → Q) : Q := by
+  exact k h" ["Since (¬∀ (x : Nat), P x) → Q, and it is not the case that for every x, P x, Q."]
   says "theorem t (P Q : Prop) (h : P) (k : ¬P) : Q := by contradiction"
     ["Since P and ¬P, we have a contradiction."]
   -- Names and instances are not steps, and a variable has its later name from the start.
@@ -71,7 +74,7 @@ set_option Elab.async false in
   intro
   rename_i m
   classical
-  exact h m" ["Let m be a natural number.", "Since for every n, P n, P m."]
+  exact h m" ["Let m be a natural number.", "Since P n for every n, P m."]
   says "theorem t (P : Nat → Prop) (x y : Nat) (h : x = y) (k : P x) : P y := by
   subst h
   exact k" ["Since x = y, it suffices to show that P x.", "Therefore, P x."]

@@ -1,6 +1,6 @@
 # Status of Lean → English and Mathlib
 
-Branch `lmesh/scaling-mathlib`, 2026-12-22. Owns `lean/Distill/Informalize/`, the methods and `lean/mathlib/`. `lmesh/scaling` is merged up to 40e064e.
+Branch `lmesh/scaling-mathlib`, 2026-12-22. Owns `lean/Distill/Informalize/`, the methods and `lean/mathlib/`. `lmesh/scaling` is merged up to 0c779fd.
 
 **Works**
 - [gallery.md](gallery.md): thirty ordinary proofs in Lean and in English, all explained in full. `python3 gallery.py` writes it again. Read it after every change to the wording.
