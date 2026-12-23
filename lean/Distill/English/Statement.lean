@@ -419,11 +419,39 @@ private def objectsOf : Expr → List (Name × Expr)
   | .forallE x t b _ => (x, t) :: objectsOf b
   | _ => []
 
-/-- Whether something in `type` is a natural number, or is about them. -/
-private def hasNat (type : Expr) : Bool :=
-  (type.find? fun
-    | .forallE _ t _ _ | .lam _ t _ _ => (t.find? (·.isConstOf ``Nat)).isSome
-    | _ => false).isSome
+/-- Whether something in `type` is a number of a kind that Lean could have chosen, or is about them. -/
+private def hasGuessable (type : Expr) : Bool :=
+  (type.find? fun | .forallE _ t _ _ | .lam _ t _ _ => mentionsGuessed t | _ => false).isSome
+
+/-- The names after `∀` and `∃` that are written without a type. -/
+private partial def untypedNames (stx : Syntax) : Array Name :=
+  let inside := stx.getArgs.flatMap untypedNames
+  let name? (b : Syntax) : Option Name :=
+    if b.isIdent then some b.getId.eraseMacroScopes
+    else if b.isOfKind ``Lean.binderIdent && b[0].isIdent then some b[0].getId.eraseMacroScopes else none
+  -- Nothing, or `: _`
+  let isBare (type : Syntax) := type.getNumArgs == 0 || type.getArgs.back?.any (·.isOfKind ``Lean.Parser.Term.hole)
+  if stx.isOfKind ``Lean.Parser.Term.forall && isBare stx[2] then stx[1].getArgs.filterMap name? ++ inside
+  else if stx.isOfKind ``Lean.Parser.Term.explicitBinder && isBare stx[2] then stx[1].getArgs.filterMap name? ++ inside
+  else if stx.isOfKind ``Lean.unbracketedExplicitBinders && isBare stx[1] then stx[0].getArgs.filterMap name? ++ inside
+  else inside
+
+/-- What Lean may have chosen a kind of number for, if the statement makes no sense with `SomeNumber`: something in
+it only exists for the numbers that Lean took. Nothing is known then except that nobody said what these are. -/
+private def withoutType (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder)) (claim : Term) (type : Expr) :
+    Unsaid := Id.run do
+  let isWritten (x : Name) := binders.any fun b => (b.raw.find? fun | .ident _ _ y _ => y.eraseMacroScopes == x | _ => false).isSome
+  let isGuessed (t : Expr) := guessedNumbers.any fun (n, _) => t.isConstOf n
+  let bare := untypedNames claim
+  let mut bound := #[]
+  for x in bare do
+    let isExists := (type.find? fun e => e.isAppOfArity ``Exists 2 && (e.appArg! matches .lam ..) &&
+      e.appArg!.bindingName!.eraseMacroScopes == x).isSome
+    let some b := type.find? fun e => e.isBinding && e.bindingName!.eraseMacroScopes == x | continue
+    if isGuessed b.bindingDomain! then bound := bound.push (x, isExists)
+  let free := (objectsOf type).toArray.filterMap fun (x, t) =>
+    if isGuessed t && !x.hasMacroScopes && !bare.contains x && !isWritten x then some x else none
+  return { free, bound }
 
 /-- Read a statement again with `SomeNumber` wherever Lean would choose a kind of number by itself. The objects
 that have this type then are the ones that nothing in the statement determines, whatever is said of others. -/
@@ -469,30 +497,36 @@ private def askForNumbers (statement : Syntax) (binders : Array (TSyntax `Lean.P
     logWarningAt first m!"'{x.1}' has no meaning in this file, so this is about any type of that name. Say which \
       numbers in words, or add a line such as{indentD m!"notation \"ℤ\" => Int"}"
     pushInfoLeaf (.ofCustomInfo { stx := first, value := Dynamic.mk CitationWarning.mk })
-  if !hasNat type then return
-  let unsaid ← try unsaidNumbers binders claim catch _ =>
-    -- There is something that only exists for the numbers that Lean took, so it did take them.
-    pure { about := #[] }
+  if !hasGuessable type then return
+  let unsaid ← try unsaidNumbers binders claim catch _ => pure (withoutType binders claim type)
   if unsaid.isEmpty then return
+  -- The sentence that first mentions one of them.
+  let asked := unsaid.free ++ unsaid.bound.map (·.1) ++ unsaid.about
+  let mentions (stx : Syntax) := (stx.find? fun | .ident _ _ x _ => asked.contains x.eraseMacroScopes | _ => false).isSome
+  let first := (statement.getArgs.find? mentions).getD first
   -- What is proved can be another theorem, so it is not verified before the author has said it.
   pushInfoLeaf (.ofCustomInfo { stx := first, value := Dynamic.mk CitationWarning.mk })
   let list (names : Array Name) : String := match names.toList.map toString with
     | [] => ""
     | [x] => x
     | xs => s!"{", ".intercalate xs.dropLast} and {xs.getLast!}"
+  let taken := (guessedNumbers.find? fun (n, _) => (type.find? fun e =>
+    e.isBinding && asked.contains e.bindingName!.eraseMacroScopes && (e.bindingDomain!.find? (·.isConstOf n)).isSome).isSome).elim
+      "natural numbers" (·.2)
   let names := unsaid.free ++ unsaid.bound.map (·.1)
   if names.isEmpty then
     logWarningAt first <| .tagged unsaidNumbersTag m!"Nothing says what kind of numbers {list unsaid.about} \
-      {if unsaid.about.size == 1 then "is" else "are"} about, so Lean takes natural numbers. Say it, as in \
+      {if unsaid.about.size == 1 then "is" else "are"} about, so Lean takes {taken}. Say it, as in \
       \"Let {unsaid.about[0]!} be a set of integers.\""
     return
   let isGiven := unsaid.bound.isEmpty
-  let advice := if isGiven then s!"Let {list names} be {if names.size == 1 then "an integer" else "integers"}."
+  let (one, many) := if taken == "floating-point numbers" then ("a rational number", "rational numbers") else ("an integer", "integers")
+  let advice := if isGiven then s!"Let {list names} be {if names.size == 1 then one else many}."
     else match unsaid.bound[0]! with
-      | (x, true) => s!"there is an integer {x}"
-      | (x, false) => s!"for every integer {x}"
+      | (x, true) => s!"there is {one} {x}"
+      | (x, false) => s!"for every {(one.splitOn " ").tail |> " ".intercalate} {x}"
   logWarningAt first <| .tagged unsaidNumbersTag m!"Nothing says what kind of number {list names} \
-    {if names.size == 1 then "is" else "are"}, so Lean takes natural numbers. Say it, as in \"{advice}\""
+    {if names.size == 1 then "is" else "are"}, so Lean takes {taken}. Say it, as in \"{advice}\""
   unless isGiven do return
   let line := (first.reprint.getD "").trimAscii.toString
   for (one, many) in [("a natural number", "natural numbers"), ("an integer", "integers"), ("a rational number", "rational numbers")] do
@@ -548,9 +582,13 @@ def elabDistillExample : CommandElab := fun stx => do
     let byTerm := mkByTerm stx[3] stx[4]
     `(command| example $binders* : $concl := $byTerm)
   elabEnglishProofDecl ``distillExampleCmd cmd stx[4]
-  let type? ← try some <$> runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders binders fun xs => do
+  let type? ← try some <$> runTermElabM fun _ => do
+    let outside ← getLCtx
+    Term.withAutoBoundImplicit <| Term.elabBinders binders fun _ => do
       let claim ← Term.elabType concl
       Term.synthesizeSyntheticMVarsNoPostponing
+      -- With the objects that the example uses without introducing them.
+      let xs := (← getLCtx).getFVars.filter fun x => !outside.contains x.fvarId!
       instantiateMVars (← mkForallFVars xs claim (usedOnly := false))
     catch _ => pure none
   if let some type := type? then runTermElabM fun _ => askForNumbers stx[2] binders concl type

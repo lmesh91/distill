@@ -365,9 +365,9 @@ private partial def withExplicitBinders : Expr → Expr
   | .app f a => .app (withExplicitBinders f) (withExplicitBinders a)
   | e => e
 
-/-- Whether a proposition introduces a natural number, or something about them. -/
-private def hasNatObject (e : Expr) : Bool :=
-  (e.find? fun e => e.isBinding && (e.bindingDomain!.find? (·.isConstOf ``Nat)).isSome).isSome
+/-- Whether a proposition introduces a number of a kind that Lean could have chosen, or something about them. -/
+private def hasGuessable (e : Expr) : Bool :=
+  (e.find? fun e => e.isBinding && mentionsGuessed e.bindingDomain!).isSome
 
 /-- Say a proposition in words: "for every x, if P then Q" instead of `∀ x, P → Q`. This is the only
 place that does so. The words are text, and only what they are about is mathematics.
@@ -389,7 +389,7 @@ partial def sayProp (e : Expr) (objectsLast : Bool := false) : MetaM Phrase := d
     let plain ← withOptions (·.setBool `pp.piBinderTypes false) (ppExprClean (withExplicitBinders e))
     if !(← readsAs plain e) then pure true else
     -- "For every n, n + 0 = n" is only about natural numbers because Lean has to take something.
-    if !hasNatObject e then pure false else pure !(← withSomeNumber (readsAs plain e))
+    if !hasGuessable e then pure false else pure !(← withSomeNumber (readsAs plain e))
   -- They are missing in formulas for the same reason, and left out there if they follow.
   withOptions (fun o => if needsTypes then (o.setBool `pp.funBinderTypes true).setBool `pp.piBinderTypes true
       else o.setBool `pp.piBinderTypes false) do
