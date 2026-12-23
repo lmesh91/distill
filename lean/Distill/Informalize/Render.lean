@@ -117,9 +117,7 @@ def sayIntroductions (fvars : Array Expr) (inaccessible : Array FVarId) (body : 
     if saysSameType d.type then
       if let some e := namedConst? d.type then
         return some (← definitionPhrase e.declName e.phrase, ← definitionPhrase e.declName (pluralize e.phrase))
-    if d.type.isSort || d.type.isForall || (← isClass? d.type).isSome then return none
-    let within := [("type", ← formulaPhrase d.type)]
-    return some (say "element of {type}" within, say "elements of {type}" within)
+    return (← objectNoun? d.type).map fun said => (said.one, said.many)
   -- Objects of the same kind are introduced together, where the first of them is.
   let mut groups : Array (Phrase × (Array Phrase → Phrase) × String × Array String) := #[]
   let mut hyps : Array Formula := #[]

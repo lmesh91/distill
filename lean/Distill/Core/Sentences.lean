@@ -110,6 +110,14 @@ out a type, such as "set": what it is a set of has to be clear from the context.
 def typeNoun? (type : Expr) : MetaM (Option SaidConcept) := do
   conceptOf? type [.type] (!·.isOpen)
 
+/-- The noun for the objects of a type, or "element of T" if nothing else is known about them. -/
+def objectNoun? (type : Expr) : MetaM (Option SaidConcept) := do
+  let type ← instantiateMVars type
+  if let some said ← typeNoun? type then return some said
+  if type.isSort || type.isForall || (← isProp type) || (← isClass? type).isSome then return none
+  return some { concept := default, subjects := #[], singular := "element", plural := "elements"
+                tail := "of " ++ (← formulaPhrase type) }
+
 /-- "a set", "an integer" -/
 def withArticle (noun : Phrase) : Phrase :=
   (indefiniteArticle ((noun.source.splitOn " ").headD "") ++ " " : String) ++ noun
@@ -262,9 +270,10 @@ where
     | some shape, _ =>
       let ps := parts (if shape == .and then ``And else ``Or) e
       unless ← ps.dropLast.allM isSimple do return forEvery (← formula e)
-      let last ← match ← shapeOf? ps.getLast! with
-        | some .and | some .or | some .iff | some .not => formula ps.getLast!
-        | _ => go needsTypes ps.getLast!
+      -- "P and Q ∨ R" would mix the two ways to write it.
+      if (← shapeOf? ps.getLast!) matches some .and | some .or | some .iff | some .not then
+        return forEvery (← formula e)
+      let last ← go needsTypes ps.getLast!
       let word := if shape == .and then " and " else " or "
       let first ← ps.dropLast.mapM simple
       return forEvery (first.foldr (init := last) fun p out => p ++ word ++ out)

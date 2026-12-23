@@ -23,7 +23,7 @@ distill noun "predicate[ on {α}]" (α : Sort u) := α → Prop
 distill noun "function[ from {α} to {β}]" (α : Sort u) (β : Sort v) := α → β
 distill noun List "list[ of {1}]"
 distill noun "type" := Type
-distill noun "element of {α}" (α : Type u) := α
+distill noun "element of {α}" (α : Sort u) := α
 
 /-! ## Membership and containment -/
 
@@ -90,6 +90,7 @@ attribute [distill_name commutativity of multiplication] Nat.mul_comm Int.mul_co
 
 `2k`, but `2 ⋅ 2` and `n ⋅ n`. -/
 
+distill latex Int.natAbs "|#1|"
 distill latex HMul.hMul "#1 #2"
 distill latex HMul.hMul "#1 \\, #2" when the right side starts with a word
 distill latex HMul.hMul "#1 \\cdot #2" when the right side starts with a digit or both sides are the same or

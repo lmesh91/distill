@@ -69,7 +69,7 @@ def Formula.phrase (f : Formula) : MetaM Phrase := f.printing do
 def Formula.asClaim (f : Formula) : MetaM Phrase := { f with inWords := true }.phrase
 
 /-- The noun for the kind of object that this is: "natural number". -/
-def Formula.kind? (f : Formula) : MetaM (Option SaidConcept) := f.printing do typeNoun? (← inferType f.expr)
+def Formula.kind? (f : Formula) : MetaM (Option SaidConcept) := f.printing do objectNoun? (← inferType f.expr)
 
 /-- How the formula reads as Distill source. Empty if Lean cannot print it. -/
 def Formula.print (f : Formula) : MetaM String := return (← f.phrase).source
@@ -113,7 +113,10 @@ def listFormulas (fs : Array Formula) (phrase : Formula → MetaM Phrase := Form
   return listPhrases (← formulaPhrases fs phrase)
 
 /-- Whether saying this takes words that go on as far as they can, such as "for every x, …". -/
-def Formula.isLong (f : Formula) : Bool := (f.expr.find? fun e => e.isForall || e.isAppOf ``Exists).isSome
+def Formula.isLong (f : Formula) : Bool := !f.isListed
+
+def Formula.isFalse (f : Formula) : MetaM Bool :=
+  return (← instantiateMVars f.expr).consumeMData.isConstOf ``False
 
 /-- The facts in "Since …". One that needs words, such as "for every x, if P then Q", goes on as far as
 it can, so it is the last one, and there is only one. `before` are statements of theorems, in words. -/
