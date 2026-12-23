@@ -90,8 +90,8 @@ structure ConceptState where
   nodes : Std.HashMap String FormNode := {}
   /-- Words that can come after a formula, so the formula may end before them. -/
   followers : Std.HashSet String := {}
-  /-- First words, for suggestions. -/
-  starts : Std.HashMap WordClass (Array String) := {}
+  /-- The first word of each form and all of its words, for suggestions. -/
+  starts : Std.HashMap WordClass (Array (String × String)) := {}
   deriving Inhabited
 
 /-! ## Words -/
@@ -145,6 +145,12 @@ def nextWord (key word : String) : String := s!"{key} {word}"
 /-- The key after a slot. -/
 def nextSlot (key : String) : String := key ++ " {}"
 
+/-- The words of a concept, with "…" for what fills its slots: "subset of …". -/
+def Concept.wordsAndSlots (c : Concept) : String :=
+  " ".intercalate (c.singular.toList.map fun
+    | FormPart.word w => w
+    | .slot _ => "…")
+
 private def ConceptState.addForm (st : ConceptState) (c : Concept) (form : Array FormPart)
     (isPlural : Bool) : ConceptState := Id.run do
   let head := headOf form
@@ -173,7 +179,8 @@ def headKey (e : Expr) : Name :=
   | .forallE .. => `«forall»
   | _ => .anonymous
 
-private def valueHead : Expr → Name
+/-- The head of what a concept means, under its parameters. -/
+def valueHead : Expr → Name
   | .lam _ _ b _ => valueHead b
   | e => headKey e
 
@@ -188,7 +195,7 @@ initialize conceptExt : SimpleScopedEnvExtension Concept ConceptState ←
           some (if ids.contains c.id then ids else ids.push c.id)
         starts := match c.singular[0]? with
           | some (FormPart.word w) => st.starts.alter c.wordClass fun ws? =>
-            some ((ws?.getD #[]).push w)
+            some ((ws?.getD #[]).push (w, c.wordsAndSlots))
           | _ => st.starts }
       let st := st.addForm c c.singular false
       if c.plural == c.singular then st else st.addForm c c.plural true
@@ -208,22 +215,20 @@ def Concept.isLocal (env : Environment) (c : Concept) : Bool :=
 
 /-- The words of a concept without what fills its slots: "subset of". -/
 def Concept.words (c : Concept) : String :=
-  let words := c.singular.toList.map fun
-    | FormPart.word w => w
-    | .slot _ => "…"
-  " ".intercalate (match words.getLast? with | some "…" => words.dropLast | _ => words)
+  (c.wordsAndSlots.dropSuffix " …").toString
 
-/-- The registered first words that are spelled most like `word`. -/
+/-- The registered forms whose first word is spelled most like `word`. -/
 def similarWords (env : Environment) (classes : List WordClass) (word : String) : Array String :=
   Id.run do
+    if word.length < 2 then return #[]
     let limit := if word.length ≤ 4 then 1 else 2
     let mut found : Array (Nat × String) := #[]
     let candidates := classes.toArray.flatMap fun c => (getConcepts env).starts.getD c #[]
-    for w in candidates do
-      if found.any (·.2 == w) then continue
+    for (w, form) in candidates do
+      if found.any (·.2 == form) then continue
       -- `editDistance` goes through both words, so first compare what is quick.
       if w.length + limit < word.length || word.length + limit < w.length then continue
-      if let some d := Lean.EditDistance.levenshtein word w limit then found := found.push (d, w)
+      if let some d := Lean.EditDistance.levenshtein word w limit then found := found.push (d, form)
     return (found.qsort fun a b => a.1 < b.1 || (a.1 == b.1 && a.2 < b.2)).map (·.2) |>.take 3
 
 /-! ## Reading a form -/
