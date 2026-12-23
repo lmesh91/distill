@@ -1,5 +1,6 @@
 import Lean
 import Distill.Core.Registry
+import Distill.English.Grammar
 
 /-!
 # Distill English Syntax & Line/Block Framing Parser Boundary
@@ -409,55 +410,11 @@ scoped syntax (name := dvlMore)
   distill_var_list : distill_var_list
 scoped syntax (name := dvlSingle) ident : distill_var_list
 
-scoped syntax (name := dflCons)
-  atomic(distillTerm (" holds")?
-    (atomic(", " "and " notFollowedBy(
-      &"therefore" <|> &"thus" <|> &"hence" <|> &"so" <|> &"let"
-      <|> &"take" <|> &"fix" <|> &"suppose" <|> &"assume"))
-     <|> " and " <|> " with "
-     <|> atomic(", " lookahead(distillTerm ", "))))
-  distill_fact_list : distill_fact_list
-scoped syntax (name := dflSingle) (priority := low) distillTerm (" holds")? : distill_fact_list
+/-- "P, Q, and R", "P with Q" -/
+scoped syntax (name := dflFacts) propositionParser (" with " propositionParser)* : distill_fact_list
 
--- Propositions
-scoped syntax (name := dpIf)
-  ("if " <|> &"If ") distill_prop ((", " ("then ")?) <|> "then ") distill_prop : distill_prop
-scoped syntax (name := dpForEveryTyped) (priority := high)
-  ("for " <|> &"For ") atomic((&"every " <|> &"all " <|> &"any ") (&"two " <|> &"three ")?
-    distill_phrase_word distill_var_list ", ")
-  distill_prop : distill_prop
-scoped syntax (name := dpForEvery) (priority := high)
-  ("for " <|> &"For ") atomic((&"every " <|> &"all " <|> &"any ") distill_var_list ", ")
-  distill_prop : distill_prop
-scoped syntax (name := dpExists)
-  atomic((&"there " <|> &"There ") "exists ") (&"an " <|> &"some " <|> &"a ")? (&"element ")? ident
-  &"such " &"that " distill_prop : distill_prop
-scoped syntax (name := dpImplies) atomic(distillTerm " implies ") distill_prop : distill_prop
-scoped syntax (name := dpWhenever) atomic(distillTerm " whenever ") distill_prop : distill_prop
-scoped syntax (name := dpAnd)
-  atomic(distillTerm (distill_paren)? (" holds")?
-    (atomic(" and " &"that ") <|> " and ")
-    notFollowedBy(&"therefore" <|> &"thus" <|> &"hence" <|> &"so"))
-  distill_prop : distill_prop
-scoped syntax (name := dpOr)
-  (&"either ")? atomic(distillTerm (distill_paren)? " or ") distill_prop : distill_prop
-scoped syntax (name := dpBothAnd)
-  &"both " distillTerm (distill_paren)?
-  (atomic(" and " &"that ") <|> " and ") distill_prop : distill_prop
-scoped syntax (name := dpBelongs)
-  atomic(term:max (&" belongs " "to " <|> " in ")) term : distill_prop
-scoped syntax (name := dpNotBelongs)
-  atomic(term:max &" does " &"not " &"belong " "to ") term : distill_prop
-scoped syntax (name := dpExistsIn)
-  atomic((&"there " <|> &"There ") "exists ") (&"an " <|> &"some " <|> &"a ")? (&"element ")?
-  ident (" ∈ " <|> " in ") term
-  (&" such " &"that " distill_prop)? : distill_prop
-scoped syntax (name := dpExistsBelongs)
-  atomic((&"there " <|> &"There ") "exists ") (&"an " <|> &"some " <|> &"a ")?
-  &"element " &"belonging " "to " term : distill_prop
-scoped syntax (name := dpAndChain)
-  atomic(distillTerm ", " distillTerm ", " "and ") distill_prop : distill_prop
-scoped syntax (name := dpTerm) (priority := low) distillTerm (" holds")? : distill_prop
+/-- A proposition: see `Distill.English.Grammar`. -/
+scoped syntax (name := dpProposition) propositionParser : distill_prop
 
 -- Justifications
 scoped syntax (name := drBy)
@@ -977,11 +934,11 @@ def distillProofBlock.formatter : PrettyPrinter.Formatter :=
 
 /-! ## 6. Statement Lines & `distill` Declaration Commands -/
 
-scoped syntax (name := dsLetType)
-  "Let " distill_var_list &" be " (&"a " <|> &"an ")?
-  distill_title_word+ distillPeriod : distill_stmt_line
-scoped syntax (name := dsLetTyped)
-  "Let " distill_var_list " : " term distillPeriod : distill_stmt_line
+/-- "Let A, B, and C be sets." -/
+scoped syntax (name := dsLetBe)
+  atomic("Let " distill_var_list &" be ") (&"a " <|> &"an ")? descriptionParser distillPeriod : distill_stmt_line
+/-- "Let x ∈ A." -/
+scoped syntax (name := dsLet) "Let " objectsParser distillPeriod : distill_stmt_line
 scoped syntax (name := dsSuppose)
   ("Suppose " <|> "Assume ") (&"that ")? distill_fact_list distillPeriod : distill_stmt_line
 scoped syntax (name := dsThen)

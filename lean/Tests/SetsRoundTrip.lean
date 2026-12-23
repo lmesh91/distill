@@ -34,7 +34,7 @@ private def elabWithEnv (env : Environment) (src : String) (fileName : String) :
 
   -- 1. Elaborate Distill/Library/Sets.lean verbatim in a clean Registry-only env and inspect it
   let setsRaw ← liftIO <| IO.FS.readFile "Distill/Library/Sets.lean"
-  let setsSrc := setsRaw.replace "import Distill.Core.Registry" ""
+  let setsSrc := "\n".intercalate ((setsRaw.splitOn "\n").filter (!·.startsWith "import "))
   let (setsTrees, setsMsgs) ← liftIO <| elabWithEnv env setsSrc "Sets.lean"
   if setsMsgs.hasErrors then
     let errs := String.intercalate "\n  " (← liftIO <| setsMsgs.toList.filter (·.severity == .error) |>.mapM (·.toString))

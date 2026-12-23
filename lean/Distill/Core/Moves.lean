@@ -25,6 +25,8 @@ inductive Intro (φ : Type) where
   /-- An object given by a fact about it: `Let x ∈ A.` -/
   | member (fact : φ)
   | fact (fact : φ)
+  /-- Objects with what is said of them, in one phrase: `Let n be an even integer.` -/
+  | described (names : Array φ) (phrase : φ)
   deriving Inhabited
 
 /-- How a claim relates to the steps before it. -/
@@ -65,7 +67,8 @@ inductive Move (φ ρ : Type) where
   /-- The case that gives `facts`, about `objects`. -/
   | case (facts : Array φ) (objects : Array Name)
   /-- An existence statement gives `objects` with these `facts`. It is one of `sources`, or follows
-  from them, or is the last one mentioned. -/
+  from them, or is the last one mentioned. Without `objects`, `facts` is one phrase that names them:
+  "an even integer n". -/
   | obtain (objects facts sources : Array φ) (reason : ρ)
   /-- There are `objects` with these `facts`, because of `sources`. This is either what was to be
   shown, or a claim that names the objects. -/
@@ -170,6 +173,7 @@ def Move.say : Move Formula Reason → MetaM Phrase
         return (true, Core.say "{x} : {type}" [("x", ← x.phrase), ("type", ← type.phrase)])
       | .member f => return (true, ← f.phrase)
       | .fact f => return (false, ← f.phrase)
+      | .described _ f => return (true, ← f.phrase)
     let sayOne := fun (isObject, p) =>
       Core.say (if isObject then "Let {it}." else "Suppose that {it}.") [("it", p)]
     let sentences := introduced.map sayOne
@@ -279,8 +283,8 @@ def Move.say : Move Formula Reason → MetaM Phrase
     let r ← reason.say
     let slots := [("objects", ← listFormulas objects), ("facts", ← listFormulas facts),
       ("sources", ← listFormulas sources Formula.asFact), ("by", r.after)]
-    return Core.say (if sources.isEmpty then "Then there exists {objects} such that {facts}{by}."
-      else "Since {sources}, there exists {objects} such that {facts}{by}.") slots
+    return Core.say (if sources.isEmpty then "Then {facts} for some {objects}{by}."
+      else "Since {sources}, {facts} for some {objects}{by}.") slots
   | .witness objects values works => do
     let given ← (objects.zip values).toList.mapM fun (x, v) => do
       return Core.say "{x} = {v}" [("x", ← x.phrase), ("v", ← v.phrase)]

@@ -1,9 +1,9 @@
 import Lean
-import Distill.Core.Registry
+import Distill.Core.Concepts
 import Distill.Core.Document
 import Distill.English.Syntax
 import Distill.English.PropElab
-import Distill.English.Tactics
+import Distill.English.Existence
 
 /-!
 # Distill English Declaration Commands
@@ -57,7 +57,7 @@ private def declNameOfTitle (title : String) (preserveSingleCase : Bool := false
 /-- Elaborate a statement-position `distill_prop` into a Lean `term` without auto-generalizing
 unbound variables (statement binders are declared explicitly by `Let ... be ...`). -/
 def stmtPropToTerm (p : Syntax) : CommandElabM (TSyntax `term) :=
-  liftTermElabM (distillPropToTerm p #[] (autoGeneralize := false))
+  liftTermElabM (distillPropToTerm p (autoGeneralize := false))
 
 /-- Extract a short alphanumeric tag (≤ 2 chars for atomic identifiers, ≤ 4 chars for binary
 relations) from a proposition syntax node to derive readable hypothesis names (e.g. `C ⊆ A` →
@@ -97,80 +97,47 @@ private def freshHypName (base : String) (used : Array Name) : Name := Id.run do
     idx := idx + 1
   return Name.mkSimple s!"{base}{idx}"
 
-/-- Lower the `Let ...` / `Suppose ...` / `Then ...` statement lines of a `distill` declaration
-into Lean bracketed binders (merging variables that share a type) and an optional conclusion. -/
+/-- Turn the lines of a statement ("Let …", "Suppose that …", "Then …") into binders and a
+conclusion, if there is one. -/
 private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Bool := false) :
     CommandElabM (Array (TSyntax `Lean.Parser.Term.bracketedBinder) × Option (TSyntax `term)) := do
-  let env ← getEnv
+  let introductions ← lines.mapM fun line => do
+    let d? ← if line.isOfKind ``dsLetBe then some <$> liftTermElabM (introduced (extractVarList line[1]) line[4])
+      else if line.isOfKind ``dsLet then some <$> liftTermElabM (introduced #[] line[1])
+      else pure none
+    return (line, d?)
   let mut binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := #[]
-  let mut needsElemType := false
   let mut conclusion? : Option (TSyntax `term) := none
   let mut usedNames : Array Name := #[]
-  let rec countLeadingTypeParams : Expr → Nat
-    | .forallE _ dom body _ =>
-      if dom.isSort && !dom.isProp then 1 + countLeadingTypeParams body else 0
-    | _ => 0
-  let typeParamArity (declName : Name) : Nat :=
-    match env.find? declName with
-    | some info => countLeadingTypeParams info.type
-    | none => 0
-  for line in lines do
-    if line.isOfKind ``dsLetType then
-      let nounStr := extractTitlePhrase line[4]
-      if nounStr.toLower == "element" || nounStr.toLower == "elements" then
-        needsElemType := true
-      else if let some entry ← withRef line[4] (liftCoreM (findTypeNamed? nounStr)) then
-        if typeParamArity entry.declName >= 1 then needsElemType := true
-  if needsElemType then
-    let alphaId := mkIdent `α
+  -- All sets in a statement are sets of the same type, unless it says something else.
+  if introductions.any fun (_, d?) => d?.any (·.isOpenType) then
     usedNames := usedNames.push `α
-    binders := binders.push (← `(bracketedBinder| {$alphaId : Type _}))
-  for line in lines do
-    if line.isOfKind ``dsLetType then
-      let ids := extractVarList line[1]
-      for id in ids do usedNames := usedNames.push id.getId
-      let nounStr := extractTitlePhrase line[4]
-      let nounLow := nounStr.toLower
-      if nounLow == "element" || nounLow == "elements" then
-        let alphaId := mkIdent `α
-        let b ←
-          if explicitBinders then `(bracketedBinder| ($ids* : $alphaId))
-          else `(bracketedBinder| {$ids* : $alphaId})
-        binders := binders.push b
-        continue
-      if nounLow == "natural number" || nounLow == "natural numbers" then
-        binders := binders.push (← `(bracketedBinder| ($ids* : Nat)))
-        continue
-      if nounLow == "integer" || nounLow == "integers" then
-        binders := binders.push (← `(bracketedBinder| ($ids* : Int)))
-        continue
-      if nounLow == "proposition" || nounLow == "propositions" then
-        binders := binders.push (← `(bracketedBinder| ($ids* : Prop)))
-        continue
-      let some entry ← liftCoreM (findTypeNamed? nounStr)
-        | throwErrorAt line[4]
-            "unknown mathematical object type '{nounStr}' (register with @[distill_name])"
-      let arity := typeParamArity entry.declName
-      let tyTerm : TSyntax `term ←
-        if arity == 0 then
-          `($(mkIdent entry.declName))
-        else
-          let alphaId := mkIdent `α
-          let mut t : TSyntax `term ← `($(mkIdent entry.declName) $alphaId)
-          for _ in [1:arity] do t ← `($t _)
-          pure t
-      let b ←
-        if explicitBinders then `(bracketedBinder| ($ids* : $tyTerm))
-        else `(bracketedBinder| {$ids* : $tyTerm})
-      binders := binders.push b
-    else if line.isOfKind ``dsLetTyped then
-      let ids := extractVarList line[1]
-      for id in ids do usedNames := usedNames.push id.getId
-      let ty : TSyntax `term := ⟨line[3]⟩
-      binders := binders.push (← `(bracketedBinder| ($ids* : $ty)))
+    binders := binders.push (← `(bracketedBinder| {$(mkIdent `α) : Type _}))
+  for (line, d?) in introductions do
+    if let some d := d? then
+      for x in d.names do usedNames := usedNames.push x.getId
+      let xs := d.names
+      if let some c := d.structure? then
+        for x in xs do
+          binders := binders.push (← `(bracketedBinder| ($x : Type _)))
+          binders := binders.push (← `(bracketedBinder| [$(says c #[⟨x.raw⟩])]))
+      else
+        let type ← d.type?.getDM `(_)
+        let isExplicit := explicitBinders || (d.type?.isSome && !d.isOpenType)
+        binders := binders.push (←
+          if isExplicit then `(bracketedBinder| ($xs* : $type)) else `(bracketedBinder| {$xs* : $type}))
+      for fact in d.conditions do
+        let h := freshHypName (deriveHypBaseFromSyntax fact) usedNames
+        usedNames := usedNames.push h
+        binders := binders.push (← `(bracketedBinder| ($(mkIdent h) : $fact)))
     else if line.isOfKind ``dsSuppose then
-      for item in extractFactList line[2] do
-        let itemTerm : TSyntax `term := ⟨unwrapChoice item⟩
+      let known := binders
+      let listed := extractFactList line[2]
+      -- The types decide between readings, so the names must be known. This is rarely needed.
+      let facts ← if !listed.any hasReadings then pure listed else
+        runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders known fun _ => chooseFacts listed
+      for item in facts do
+        let itemTerm ← stmtPropToTerm item
         let hNm := freshHypName (deriveHypBaseFromSyntax itemTerm.raw) usedNames
         usedNames := usedNames.push hNm
         let hId := mkIdent hNm
@@ -184,6 +151,24 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
     else
       throwErrorAt line "unsupported statement line in `distill` declaration"
   return (binders, conclusion?)
+
+/-- The lines of a definition or structure, as binders that Lean can show: without the nodes that
+only mean something to `PropElab`. -/
+private def plainBinders (lines : Array Syntax) (explicitBinders : Bool) :
+    CommandElabM (Array (TSyntax `Lean.Parser.Term.bracketedBinder)) := do
+  let (binders, _) ← lowerStatementLinesOpt lines explicitBinders
+  if binders.isEmpty then return #[]
+  liftTermElabM <| Term.elabBinders binders fun xs => do
+    Term.synthesizeSyntheticMVarsNoPostponing
+    xs.mapM fun x => do
+      let d ← x.fvarId!.getDecl
+      let type ← instantiateMVars d.type
+      let type ← if type.isSort && !type.isProp then `(Type _) else PrettyPrinter.delab type
+      let x := mkIdent d.userName
+      match d.binderInfo with
+      | .default => `(bracketedBinder| ($x : $type))
+      | .instImplicit => `(bracketedBinder| [$x : $type])
+      | _ => `(bracketedBinder| {$x : $type})
 
 /-- Lower statement lines for a theorem, lemma or example, which must have a conclusion. -/
 private def lowerStatementLines (lines : Array Syntax) :
@@ -357,7 +342,7 @@ private def elabDistillTheoremLike
     let byTerm := mkByTerm stx[4] stx[5]
     `(command| theorem $declId:ident $binders* : $concl := $byTerm)
   elabEnglishProofDecl declTag cmd stx[5]
-  liftCoreM (registerDistillName fullName title (kind? := some kind))
+  liftCoreM (registerName fullName title (some kind))
 
 /-- Command elaborator for `distill theorem <title> ... proof ...`. -/
 @[command_elab distillTheoremCmd, incremental]
@@ -391,7 +376,7 @@ def elabDistillDef : CommandElab := fun stx => do
   let shortName ← declNameOfTitle title (preserveSingleCase := true)
   let fullName := (← getCurrNamespace) ++ shortName
   let rawBinders : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := stx[3].getArgs.map (⟨·⟩)
-  let (stmtBinders, _) ← lowerStatementLinesOpt stx[4].getArgs (explicitBinders := true)
+  let stmtBinders ← plainBinders stx[4].getArgs (explicitBinders := true)
   let allBinders := rawBinders ++ stmtBinders
   let notationClauses := stx[5].getArgs ++ stx[7].getArgs ++ stx[9].getArgs
   let retTy? : Option (TSyntax `term) :=
@@ -419,7 +404,7 @@ def elabDistillDef : CommandElab := fun stx => do
     else
       throwErrorAt bodyNode "unsupported `distill def` body"
   elabCommand cmd
-  liftCoreM (registerDistillName fullName title (kind? := some .definition))
+  liftCoreM (registerName fullName title (some .definition))
   let notLines ← elabNotationClauses shortName fullName notationClauses
   if let some fullSpan := mkRpcSpan? (← getFileMap) stx stx then
     let rawDefStr := (cmd.raw.reprint.getD s!"def {shortName}").trimAscii.toString
@@ -441,7 +426,7 @@ def elabDistillStructure : CommandElab := fun stx => do
   let shortName ← declNameOfTitle title (preserveSingleCase := true)
   let fullName := (← getCurrNamespace) ++ shortName
   let rawBinders : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := stx[3].getArgs.map (⟨·⟩)
-  let (stmtBinders, _) ← lowerStatementLinesOpt stx[4].getArgs (explicitBinders := false)
+  let stmtBinders ← plainBinders stx[4].getArgs (explicitBinders := false)
   let allBinders := rawBinders ++ stmtBinders
   let fieldStrs := stx[7].getArgs.map fun f =>
     let lhs := (f[0].reprint.getD "").trimAscii.toString
@@ -454,7 +439,7 @@ def elabDistillStructure : CommandElab := fun stx => do
     else s!"structure {shortName} {binderStr} where"
   let src := hdr ++ "\n" ++ String.intercalate "\n" fieldStrs.toList
   elabCommandString stx src
-  liftCoreM (registerDistillName fullName title (kind? := some .structure_))
+  liftCoreM (registerName fullName title (some .structure_))
   let notLines ← elabNotationClauses shortName fullName stx[5].getArgs
   if let some fullSpan := mkRpcSpan? (← getFileMap) stx stx then
     let leanFull :=
@@ -470,7 +455,7 @@ def elabDistillInductive : CommandElab := fun stx => do
   let shortName ← declNameOfTitle title (preserveSingleCase := true)
   let fullName := (← getCurrNamespace) ++ shortName
   let rawBinders : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := stx[3].getArgs.map (⟨·⟩)
-  let (stmtBinders, _) ← lowerStatementLinesOpt stx[4].getArgs (explicitBinders := false)
+  let stmtBinders ← plainBinders stx[4].getArgs (explicitBinders := false)
   let allBinders := rawBinders ++ stmtBinders
   let binderParts := allBinders.toList.map fun b => (b.raw.reprint.getD "").trimAscii.toString
   let binderStr := String.intercalate " " binderParts
@@ -500,7 +485,7 @@ def elabDistillInductive : CommandElab := fun stx => do
     else s!"inductive {shortName} {binderStr}{retStr} where"
   let src := hdr ++ "\n" ++ String.intercalate "\n" ctorStrs.toList
   elabCommandString stx src
-  liftCoreM (registerDistillName fullName title (kind? := some .inductive_))
+  liftCoreM (registerName fullName title (some .inductive_))
   let mut notLines : Array String := #[]
   for (ctorName, clauses) in ctorNotations do
     let cn := shortName ++ ctorName

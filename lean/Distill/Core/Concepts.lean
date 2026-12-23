@@ -1,0 +1,460 @@
+import Distill.Core.Registry
+
+/-!
+# Concepts: nouns, adjectives and verbs
+
+A library says once how each of its concepts is said, and both directions of Distill use that:
+
+```lean
+distill noun Set "set[ of {α}]"
+distill noun "subset of {B}" (A : Set α) := A ⊆ B
+distill adjective Function.Injective "injective"
+distill phrase Dvd.dvd "{1} divides {2}"
+```
+
+A *form* is words and slots. A slot is the name of a parameter, or the position of an explicit one.
+Words in `[...]` can be left out. The parameter that no slot mentions is the *subject*: the thing
+that is a subset of `B`, or is injective.
+
+What a concept becomes in Lean depends on its meaning (`Sense`): a set is an object of the type
+`Set α`, a group is a type with an instance of `Group`, and a subset of `B` is an object with a
+property. `Distill.English.Grammar` has the grammar of the sentences, and `Distill.Core.Sentences`
+puts Lean in the same words.
+
+Forms are found by their words, one after another, so reading does not slow down as libraries grow.
+They add no tokens to Lean, so `set` or `even` can still be the name of a variable.
+-/
+
+namespace Distill.Core
+
+open Lean Meta Elab Command Term
+
+/-! ## What is stored -/
+
+/-- How a concept is used in a sentence. -/
+inductive WordClass where
+  /-- "X is a …" -/
+  | noun
+  /-- "X is …" -/
+  | adjective
+  /-- "X divides Y" -/
+  | verb
+  deriving Inhabited, Repr, BEq, Hashable
+
+/-- What a concept says about its subject. -/
+inductive Sense where
+  /-- It is the type of the subject: `X : Set α`. -/
+  | type
+  /-- It is a property of a type: `[Group X]`. -/
+  | ofType
+  /-- It is a property of an object: `Injective f`. -/
+  | property
+  deriving Inhabited, Repr, BEq
+
+inductive FormPart where
+  | word (s : String)
+  | slot (param : Name)
+  deriving Inhabited, Repr, BEq
+
+/-- A concept with one way to say it. -/
+structure Concept where
+  id : Name
+  wordClass : WordClass
+  sense : Sense
+  /-- The definition that it is about, if it is one. -/
+  decl? : Option Name
+  /-- What it means, as a function of its parameters. -/
+  value : Expr
+  levelParams : List Name
+  /-- What it is said of. There are two in "A and B are disjoint", and none for a type. -/
+  subjects : Array Name := #[]
+  /-- It is a type with a parameter for another type that the words do not mention: "set". -/
+  isOpen : Bool := false
+  /-- Without the subject, an article or "is": `subset of {B}`, `injective`, `divides {b}`. -/
+  singular : Array FormPart
+  plural : Array FormPart
+  deriving Inhabited
+
+/-- What has been read of a form so far. -/
+structure FormNode where
+  /-- The concepts whose form ends here, and whether it is in the plural. -/
+  done : Array (Name × Bool) := #[]
+  /-- The object can be named here: "a subset B of A". -/
+  afterHead : Bool := false
+  deriving Inhabited
+
+structure ConceptState where
+  byId : Std.HashMap Name Concept := {}
+  byHead : Std.HashMap Name (Array Name) := {}
+  /-- What each beginning of a form can lead to. -/
+  nodes : Std.HashMap String FormNode := {}
+  /-- Words that can come after a formula, so the formula may end before them. -/
+  followers : Std.HashSet String := {}
+  /-- First words, for suggestions. -/
+  starts : Std.HashMap WordClass (Array String) := {}
+  deriving Inhabited
+
+/-! ## Words -/
+
+/-- Words that end the head of a noun: the plural of "subset of" is "subsets of". -/
+def prepositions : Array String :=
+  #["of", "from", "to", "in", "on", "at", "over", "under", "with", "between", "by", "for", "modulo"]
+
+def pluralize (word : String) : String :=
+  let endsIn (s : List String) := s.any (word.endsWith ·)
+  if endsIn ["s", "x", "z", "ch", "sh"] then word ++ "es"
+  else if word.endsWith "y" && !endsIn ["ay", "ey", "iy", "oy", "uy"] then
+    (word.dropEnd 1).toString ++ "ies"
+  else word ++ "s"
+
+/-- The verb without its third person: "divide" for "divides". -/
+def baseVerb (verb : String) : String :=
+  let endsIn (s : List String) := s.any (verb.endsWith ·)
+  let drop (n : Nat) := (verb.dropEnd n).toString
+  if verb == "has" then "have"
+  else if verb.endsWith "ies" then drop 3 ++ "y"
+  else if endsIn ["sses", "shes", "ches", "xes", "zes", "oes"] then drop 2
+  else if verb.endsWith "s" then drop 1
+  else verb
+
+def indefiniteArticle (word : String) : String :=
+  if ["a", "e", "i", "o", "u"].any (word.toLower.startsWith ·) &&
+      !["uni", "use", "eu", "one"].any (word.toLower.startsWith ·) || word.startsWith "hour" ||
+      word.startsWith "unin" || word.startsWith "unim" then "an" else "a"
+
+/-- Where a noun is in its plural: at its last word before a preposition or a slot. -/
+def headOf (form : Array FormPart) : Nat :=
+  let isEnd : FormPart → Bool
+    | .slot _ => true
+    | .word w => prepositions.contains w
+  ((form.findIdx? isEnd).getD form.size) - 1
+
+private def step (key : String) : FormPart → String
+  | .word w => s!"{key} {w}"
+  | .slot _ => key ++ " {}"
+
+/-- The key of a class of words before anything is read. -/
+def WordClass.key : WordClass → String
+  | .noun => "noun"
+  | .adjective => "adjective"
+  | .verb => "verb"
+
+/-- The key after one more word. -/
+def nextWord (key word : String) : String := s!"{key} {word}"
+
+/-- The key after a slot. -/
+def nextSlot (key : String) : String := key ++ " {}"
+
+private def ConceptState.addForm (st : ConceptState) (c : Concept) (form : Array FormPart)
+    (isPlural : Bool) : ConceptState := Id.run do
+  let head := headOf form
+  let mut st := st
+  let mut key := c.wordClass.key
+  for part in form, i in [0:form.size] do
+    if let .word w := part then
+      let afterSlot := c.wordClass == .verb && i == 0 ||
+        (i > 0 && form[i - 1]! matches .slot _)
+      if afterSlot then st := { st with followers := st.followers.insert w }
+    key := step key part
+    let isHead := c.wordClass == .noun && i == head
+    let extend (n? : Option FormNode) : Option FormNode :=
+      let n := n?.getD {}
+      some { n with afterHead := n.afterHead || isHead }
+    st := { st with nodes := st.nodes.alter key extend }
+  let finish (n : FormNode) : FormNode :=
+    if n.done.any (·.1 == c.id) then n else { n with done := n.done.push (c.id, isPlural) }
+  return { st with nodes := st.nodes.modify key finish }
+
+/-- What the expressions that a concept can match have at their head. -/
+def headKey (e : Expr) : Name :=
+  match e.getAppFn.consumeMData with
+  | .const c _ => c
+  | .sort _ => `«sort»
+  | .forallE .. => `«forall»
+  | _ => .anonymous
+
+private def valueHead : Expr → Name
+  | .lam _ _ b _ => valueHead b
+  | e => headKey e
+
+initialize conceptExt : SimpleScopedEnvExtension Concept ConceptState ←
+  registerSimpleScopedEnvExtension {
+    initial := {}
+    addEntry := fun st c =>
+      let st := { st with
+        byId := st.byId.insert c.id c
+        byHead := st.byHead.alter (valueHead c.value) fun ids? =>
+          let ids := ids?.getD #[]
+          some (if ids.contains c.id then ids else ids.push c.id)
+        starts := match c.singular[0]? with
+          | some (FormPart.word w) => st.starts.alter c.wordClass fun ws? =>
+            some ((ws?.getD #[]).push w)
+          | _ => st.starts }
+      let st := st.addForm c c.singular false
+      if c.plural == c.singular then st else st.addForm c c.plural true
+  }
+
+def getConcepts (env : Environment) : ConceptState := conceptExt.getState env
+
+/-- The concepts that are said with the words and slots in `key`. What this file names comes before
+what it imports. -/
+def conceptsSaid (env : Environment) (key : String) : Array Concept :=
+  let st := getConcepts env
+  (((st.nodes[key]?).elim #[] (·.done)).filterMap fun (id, _) => st.byId[id]?)
+
+/-- Whether a concept was named in this file. -/
+def Concept.isLocal (env : Environment) (c : Concept) : Bool :=
+  c.decl?.any fun d => (env.getModuleIdxFor? d).isNone
+
+/-- The words of a concept without what fills its slots: "subset of". -/
+def Concept.words (c : Concept) : String :=
+  let words := c.singular.toList.map fun
+    | FormPart.word w => w
+    | .slot _ => "…"
+  " ".intercalate (match words.getLast? with | some "…" => words.dropLast | _ => words)
+
+/-- The registered first words that are spelled most like `word`. -/
+def similarWords (env : Environment) (classes : List WordClass) (word : String) : Array String :=
+  Id.run do
+    let limit := if word.length ≤ 4 then 1 else 2
+    let mut found : Array (Nat × String) := #[]
+    let candidates := classes.toArray.flatMap fun c => (getConcepts env).starts.getD c #[]
+    for w in candidates do
+      if found.any (·.2 == w) then continue
+      -- `editDistance` goes through both words, so first compare what is quick.
+      if w.length + limit < word.length || word.length + limit < w.length then continue
+      if let some d := Lean.EditDistance.levenshtein word w limit then found := found.push (d, w)
+    return (found.qsort fun a b => a.1 < b.1 || (a.1 == b.1 && a.2 < b.2)).map (·.2) |>.take 3
+
+/-! ## Reading a form -/
+
+/-- Split `"set[ of {α}]"` into the forms it stands for: `set of {α}` and `set`. -/
+private partial def expandOptional (s : String) : Except String (List String) := do
+  match s.splitOn "[" with
+  | [_] => if s.contains ']' then throw "']' without '['" else return [s]
+  | first :: rest =>
+    let rest := "[".intercalate rest
+    match rest.splitOn "]" with
+    | [_] => throw "'[' without ']'"
+    | inside :: after =>
+      let after ← expandOptional ("]".intercalate after)
+      return after.map (first ++ inside ++ ·) ++ after.map (first ++ ·)
+    | [] => return []
+  | [] => return []
+
+private def readForm (s : String) : Except String (Array FormPart) := do
+  let mut parts := #[]
+  for piece in s.split Char.isWhitespace do
+    let piece := piece.toString
+    if piece.isEmpty then continue
+    if piece.startsWith "{" && piece.endsWith "}" then
+      parts := parts.push (.slot ((piece.drop 1).dropEnd 1).toString.toName)
+    else if piece.all fun c => c.isAlphanum || c == '-' || c == '\'' || c == '_' || c.val > 127 then
+      parts := parts.push (.word piece)
+    else throw s!"'{piece}' is not a word or a slot such as \{x}"
+  return parts
+
+/-- A sentence such as `{a} divides {b}` as a verb, an adjective or a noun with its subjects. -/
+private def readSentence (parts : Array FormPart) :
+    Except String (WordClass × Array Name × Array FormPart) := do
+  let rest (n : Nat) := parts.extract n parts.size
+  match parts.toList with
+  | .slot x :: .word "is" :: .word "a" :: _ :: _ | .slot x :: .word "is" :: .word "an" :: _ :: _ =>
+    return (.noun, #[x], rest 3)
+  | .slot x :: .word "is" :: _ :: _ => return (.adjective, #[x], rest 2)
+  | .slot x :: .word "and" :: .slot y :: .word "are" :: _ :: _ => return (.adjective, #[x, y], rest 4)
+  | .slot x :: .word _ :: _ => return (.verb, #[x], rest 1)
+  | _ => throw "a sentence starts with a slot and a verb, as in \"{a} divides {b}\" or \"{f} is injective\""
+
+/-! ## Registering -/
+
+/-- The parameters of a concept: names, types and binders. -/
+private def withParams (value : Expr) (k : Array Expr → Expr → MetaM α) : MetaM α := do
+  let type ← inferType value
+  forallTelescope type fun xs _ => do k xs ((mkAppN value xs).headBeta)
+
+/-- Say what each slot is about: `{1}` is the first explicit parameter. -/
+private def resolveSlots (xs : Array Expr) (names : Array Name) : MetaM (Array Name) := do
+  let decls ← xs.mapM (·.fvarId!.getDecl)
+  let explicit := decls.filter (·.binderInfo.isExplicit)
+  names.mapM fun n => do
+    if let some i := n.toString.toNat? then
+      let some d := explicit[i - 1]? | throwError "there is no explicit argument {i}"
+      return d.userName
+    let some d := decls.find? (·.userName.eraseMacroScopes == n)
+      | throwError "'\{{n}}' is not a parameter. The parameters are {(decls.map (·.userName.eraseMacroScopes)).toList}"
+    return d.userName
+
+/-- Add the words `form` for `value`. `sentence` if the form includes its subject and verb. -/
+def registerConcept (wordClass? : Option WordClass) (form : String) (decl? : Option Name)
+    (value : Expr) (levelParams : List Name) (plural? : Option String := none) : MetaM Unit := do
+  let ofExcept {α} : Except String α → MetaM α
+    | .ok a => return a
+    | .error e => throwError e
+  let plurals ← plural?.elim (pure []) (ofExcept ∘ expandOptional)
+  for (form, i) in (← ofExcept (expandOptional form)).zipIdx do
+    let parts ← ofExcept (readForm form)
+    let (wordClass, subjects, said) ← match wordClass? with
+      | some c => pure (c, #[], parts)
+      | none => ofExcept (readSentence parts)
+    if !(said[0]? matches some (FormPart.word _)) then throwError "'{form}' must start with a word"
+    let concept ← withParams value fun xs body => do
+      let slots := said.filterMap fun | .slot n => some n | _ => none
+      let resolved ← resolveSlots xs slots
+      let mut subjects ← resolveSlots xs subjects
+      let decls ← xs.mapM (·.fvarId!.getDecl)
+      let said := said.map fun
+        | FormPart.slot n => .slot ((slots.zip resolved).findSome? (fun (a, b) => if a == n then some b else none)).get!
+        | w => w
+      let isType ← do
+        let type ← whnf (← inferType body)
+        pure (type.isSort && !type.isProp && !(← isClassApp body))
+      if isType && wordClass != .noun then throwError "a type is named by a noun"
+      if !isType && subjects.isEmpty then
+        let free := decls.filter fun d => !resolved.contains d.userName
+        let some subject := (free.find? (·.binderInfo.isExplicit)) <|> free.back?
+          | throwError "nothing is left for what '{form}' is said of. Leave one parameter out of the slots"
+        subjects := #[subject.userName]
+      for d in decls do
+        if d.binderInfo.isExplicit && !isType && !(subjects ++ resolved).contains d.userName then
+          throwError "'{form}' does not say what '{d.userName.eraseMacroScopes}' is. Add a slot for it"
+      let sense ← match subjects[0]? with
+        | none => pure Sense.type
+        | some s =>
+          let some d := decls.find? (·.userName == s) | unreachable!
+          pure (if d.type.isSort && !d.type.isProp then .ofType else .property)
+      let plural ← match plurals[i]? with
+        | some p => do
+          let ps ← ofExcept (readForm p)
+          -- Slots are the same as in the singular.
+          let mut slotNames := resolved.toList
+          let mut out := #[]
+          for part in ps do
+            match part, slotNames with
+            | .slot _, n :: rest => out := out.push (.slot n); slotNames := rest
+            | .slot _, [] => throwError "the plural has more slots than the singular"
+            | w, _ => out := out.push w
+          pure out
+        | none => pure (inflect wordClass said)
+      let id := (decl?.getD (← getCurrNamespace)) ++
+        .mkSimple s!"{wordClass.key} {form}" ++ .num .anonymous (hash value).toNat
+      let isOpen := sense == .type &&
+        decls.any fun d => d.type.isSort && !d.type.isProp && !resolved.contains d.userName
+      return { id, wordClass, sense, decl?, isOpen, value, levelParams, subjects, singular := said, plural : Concept }
+    conceptExt.add concept
+where
+  isClassApp (e : Expr) : MetaM Bool := return (← isClass? e).isSome
+  inflect (wordClass : WordClass) (form : Array FormPart) : Array FormPart :=
+    let change (i : Nat) (f : String → String) := form.modify i fun
+      | .word w => .word (f w)
+      | p => p
+    match wordClass with
+    | .noun => change (headOf form) pluralize
+    | .verb => change 0 baseVerb
+    | .adjective => form
+
+/-- Add words for a declaration. -/
+def registerConceptOf (wordClass? : Option WordClass) (form : String) (decl : Name)
+    (plural? : Option String := none) : MetaM Unit := do
+  let info ← getConstInfo decl
+  registerConcept wordClass? form (some decl) (.const decl (info.levelParams.map .param))
+    info.levelParams plural?
+  -- So that "by the definition of injective" can be said too.
+  if (findByDecl? (← getEnv) decl).isNone && info.isDefinition && !info.type.isSort then
+    let isProperty ← forallTelescope info.type fun _ t => return t.isProp
+    if isProperty then
+      let concept? := (((getConcepts (← getEnv)).byHead.getD decl #[]).filterMap
+        (getConcepts (← getEnv)).byId.get?)[0]?
+      if let some c := concept? then registerDistillName decl c.words
+
+/-- Name a declaration, as `registerDistillName` does. If it is a type, that is also a noun. -/
+def registerName (decl : Name) (phrase : String) (kind? : Option ConceptKind := none) : CoreM Unit := do
+  registerDistillName decl phrase (kind? := kind?)
+  let isType ← MetaM.run' <| forallTelescope (← getConstInfo decl).type fun _ t =>
+    return t.isSort && !t.isProp
+  if isType then MetaM.run' (registerConceptOf (some .noun) phrase decl)
+
+/-! ## Commands and attributes -/
+
+syntax conceptPlural := " with " &"plural " str
+
+/-- `distill noun Set "set"`, or with what it means: `distill noun "subset of {B}" (A : Set α) := A ⊆ B`. -/
+syntax (name := conceptCmd) (docComment)? "distill " (&"noun " <|> &"adjective " <|> &"phrase ")
+  (ident)? str (conceptPlural)? (ppSpace bracketedBinder)* (" := " term)? : command
+
+private def wordClassOf (keyword : String) : Option WordClass :=
+  match keyword with
+  | "noun" => some .noun
+  | "adjective" => some .adjective
+  | _ => none
+
+@[command_elab conceptCmd] def elabConceptCmd : CommandElab := fun stx => do
+  let wordClass? := wordClassOf ((stx[2].reprint.getD "").trimAscii.toString)
+  let some form := stx[4].isStrLit? | throwUnsupportedSyntax
+  let plural? := stx[5][0][2].isStrLit?
+  let binders := stx[6].getArgs
+  withRef stx[4] do
+  if stx[7].isNone then
+    if stx[3].isNone then
+      throwError "say what this means: name a definition before it, or add `(x : T) := …` after it"
+    if !binders.isEmpty then throwErrorAt stx[6] "parameters need a meaning: add `:= …`"
+    let decl ← liftCoreM (realizeGlobalConstNoOverloadWithInfo stx[3][0])
+    liftTermElabM (registerConceptOf wordClass? form decl plural?)
+  else
+    if !stx[3].isNone then throwErrorAt stx[3] "leave out either the name or the meaning"
+    let (value, levelParams) ← runTermElabM fun _ => withoutErrToSorry <|
+      withAutoBoundImplicit <| elabBinders binders fun xs => do
+        let body ← elabTerm stx[7][1] none
+        synthesizeSyntheticMVarsNoPostponing
+        let xs ← addAutoBoundImplicits xs none
+        let value ← levelMVarToParam (← instantiateMVars (← mkLambdaFVars xs (← instantiateMVars body)))
+        return (value, (collectLevelParams {} value).params.toList)
+    if value.hasExprMVar then throwErrorAt stx[7] "Lean cannot tell what this means"
+    liftTermElabM (registerConcept wordClass? form none value levelParams plural?)
+
+/-- `@[distill_noun "set"]`: see `Distill.Core.Concepts`. -/
+syntax (name := distillNounAttr) "distill_noun " str (conceptPlural)? : attr
+/-- `@[distill_adjective "injective"]`: see `Distill.Core.Concepts`. -/
+syntax (name := distillAdjectiveAttr) "distill_adjective " str : attr
+/-- `@[distill_phrase "{a} divides {b}"]`: see `Distill.Core.Concepts`. -/
+syntax (name := distillPhraseAttr) "distill_phrase " str : attr
+
+private def addConceptAttr (wordClass? : Option WordClass) (decl : Name) (stx : Syntax) : AttrM Unit := do
+  let some form := stx[1].isStrLit? | throwUnsupportedSyntax
+  withRef stx[1] <| MetaM.run' <| registerConceptOf wordClass? form decl stx[2][0][2].isStrLit?
+
+initialize registerBuiltinAttribute {
+  name := `distillNounAttr
+  descr := "Say what a kind of object is called in English."
+  add := fun decl stx _ => addConceptAttr (some .noun) decl stx
+}
+
+initialize registerBuiltinAttribute {
+  name := `distillAdjectiveAttr
+  descr := "Say what a property is called in English."
+  add := fun decl stx _ => addConceptAttr (some .adjective) decl stx
+}
+
+initialize registerBuiltinAttribute {
+  name := `distillPhraseAttr
+  descr := "Give a sentence that says what a proposition means."
+  add := fun decl stx _ => addConceptAttr none decl stx
+}
+
+private def attrWordToString (stx : Syntax) : String :=
+  let raw := stx.reprint.getD ""
+  raw.trimAscii.toString
+
+initialize registerBuiltinAttribute {
+  name := `distillNameAttr
+  descr := "Register an English mathematical name for a Lean definition, type, or theorem."
+  add := fun declName stx _kind => do
+    match stx with
+    | `(attr| distill_name $words*) =>
+      let parts := words.map (fun w => attrWordToString w.raw)
+      let phrase := String.intercalate " " parts.toList
+      registerName declName phrase
+    | _ => throwError "invalid @[distill_name] attribute syntax"
+}
+
+end Distill.Core

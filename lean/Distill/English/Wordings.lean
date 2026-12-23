@@ -14,17 +14,12 @@ open Distill.Core
 /-! ## Introducing objects and assumptions -/
 
 scoped wording Move.introduce
-  "(Let|Take|Fix|Consider) [(an|any)] [(arbitrary|any)] [element] {object} (∈|in) {set}"
+  "(Let|Take|Fix|Consider|Given) [(an|a|any|some|two)] {described} [be (arbitrary|given)]"
 scoped wording Move.introduce
-  "(Let|Take|Fix|Consider) [(an|any)] [(arbitrary|any)] [element] {object} [: {type}]"
-scoped wording Move.introduce
-  "(Let|Take|Fix|Consider) {object} be [(an|any)] [(arbitrary|any)] element [of {set}]"
-scoped wording Move.introduce
-  "(Let|Take|Fix|Consider) {object} be [(an|any|some)] [(arbitrary|any)] member [of {set}]"
-scoped wording Move.introduce "(Let|Take|Fix|Consider) {object} (∈|in) {set} be arbitrary"
-scoped wording Move.introduce "Let {object} be in {set}"
-scoped wording Move.introduce "Let {object} denote [(an|any)] [arbitrary] element of {set}"
+  "(Let|Take|Fix) {objects} (be|to be|denote) [any] {description}"
 scoped wording Move.introduce "(Suppose|Assume|We assume|Let us (suppose|assume)) [first] ~ [that] {claim}"
+scoped wording Move.introduce
+  "(For|To (show|prove)) the contrapositive, (suppose|assume) [that] {claim}"
 
 /-! ## Claims -/
 
@@ -66,31 +61,30 @@ scoped wording Move.split
 /-! ## Objects that exist -/
 
 scoped wording Move.obtain
-  "[(Since|Because|As|From) {sources} ,]
-   (Choose|Pick|We [(can|may|now)] ~ (choose|pick|take|fix))
-   [(a|an|some)] [element] {object} (∈|in) {set} [(such that|with|so that) {facts}]"
+  "(Choose|Pick) [(an|a|any|some|two)] {described} [be (arbitrary|given)]"
 scoped wording Move.obtain
   "[(Since|Because|As|From) {sources} ,]
-   (Choose|Pick|We [(can|may|now)] ~ (choose|pick|take|fix|obtain|get|find))
-   [(a|an|some)] [element] {objects} (such that|with|so that) {facts}"
-scoped wording (priority := high) Move.exist
-  "[(Then|Thus|So|Hence|Therefore|(Since|Because|As|From) {sources}) [,]] ~ [we ~ (know|see|have) that]
-   there ~ (exists|is|exist|are) [(a|an|some)] [element] {objects} such that {facts} {notes}"
-scoped wording (priority := high) Move.exist
-  "[(Then|Thus|So|Hence|Therefore|(Since|Because|As|From) {sources}) [,]] ~ [we ~ (know|see|have) that]
-   there ~ (exists|is) [(a|an|some)] [element] {object} (∈|in) {set} [such that {facts}] {notes}"
-scoped wording Move.exist "(Then|Thus|So|Hence|Therefore) [,] ~ ({facts} for some {objects}) {notes}"
-scoped wording Move.obtain "(Choose|Pick|Take|Fix) such (a|an) [element] {object}"
+   We [(can|may|now)] ~ (choose|pick|take|fix) [(an|a|any|some|two)] {described}"
 scoped wording Move.obtain
-  "(Fix|Choose|Pick) (a|an|some) [element] {object} with {facts}"
-scoped wording Move.obtain
-  "(Choose|Pick|Fix|We [(can|may|now)] ~ (choose|pick|take|fix)) (a|an|some) element {object} of {set}"
-scoped wording Move.obtain "(Let|Take|Fix) {objects} be such that {facts}"
-scoped wording Move.obtain "(Let|Take|Fix) {object} be such an element"
-scoped wording Move.obtain "(Let|Take|Fix) {object} (∈|in) {set} [be] such that {facts}"
-scoped wording Move.obtain "(Let|Write) {claim} for some {objects}"
-scoped wording Move.witness "(Take|Choose|Let|Consider|Set) {values}"
-scoped wording Move.witness "[(We claim that|We show that|Setting)] {values} {works}"
+  "[(Since|Because|As|From) {sources} ,]
+   We [(can|may|now)] ~ (obtain|get|find) (an|a|some|two) {described}"
+scoped wording (priority := high) Move.obtain
+  "[(Since|Because|As|From) {sources} ,]
+   We [(can|may|now)] ~ (obtain|get|find) {objects} (such that|with|so that) {facts}"
+scoped wording (priority := high) Move.obtain
+  "(Choose|Pick|Take|Fix|Let) {objects} [be] (such that|with|so that) {facts}"
+scoped wording (priority := high) Move.obtain
+  "(Choose|Pick|Fix) (a|an|some) [element] {objects} (with|such that) {facts}"
+scoped wording (priority := high) Move.obtain "(Choose|Pick|Take|Fix) such (a|an) [element] {object}"
+scoped wording (priority := high) Move.obtain "(Let|Take|Fix) {object} be such an element"
+scoped wording (priority := high) Move.obtain "(Let|Write) {claim} for some {objects}"
+scoped wording Move.exist
+  "(Then|Thus|So|Hence|Therefore) [,] ~ ({facts} for some {objects}) [{reason}] {notes}"
+scoped wording Move.exist
+  "(Since|Because|As) {sources}, ~ [we have] ({facts} for some {objects}) [{reason}] {notes}"
+scoped wording (priority := high) Move.witness "(Take|Choose|Let|Consider|Set) {values}"
+scoped wording (priority := high) Move.witness
+  "[(We claim that|We show that|Setting)] {values} {works}"
 
 /-! ## Contradiction and contraposition -/
 

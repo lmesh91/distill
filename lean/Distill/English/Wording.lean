@@ -53,10 +53,10 @@ syntax (name := Slot.terms)
   (atomic("(" sepBy1(term, ", ") ")") <|> sepBy1(distillTerm, " and ")) : distill_slot
 /-- A word that says that the values are what the goal asks for. -/
 syntax (name := Slot.works) (&"works" <|> &"work") : distill_slot
-/-- The type of an object. -/
-syntax (name := Slot.type) term : distill_slot
-/-- The set that an object is in. -/
-syntax (name := Slot.set) distillTerm : distill_slot
+/-- Objects with what is said of them: "x ∈ A", "an even integer n". -/
+syntax (name := Slot.described) objectsParser : distill_slot
+/-- What is said of objects that have been named: "an element of A". -/
+syntax (name := Slot.description) (&"an " <|> &"a ")? descriptionParser : distill_slot
 /-- Facts that something else follows from, when the sentence also has `facts`. -/
 syntax (name := Slot.sources) distill_fact_list : distill_slot
 /-- Values for some objects: "x = 3 and y = 5". -/
@@ -161,6 +161,15 @@ private partial def slotsOf (stx : Syntax) (found : NameMap Syntax := {}) : Name
 def moveOfKind? (env : Environment) (kind : SyntaxNodeKind) : Option Name :=
   (wordingExt.getState env).find? kind
 
+/-- The object and the facts of a phrase that says them in symbols: "x ∈ A such that P". -/
+private def plainObject? (phrase : Syntax) : Option (Array Syntax × Array Syntax) := do
+  let phrase := mainPhrase phrase
+  let such := if phrase[5].getNumArgs == 0 then #[] else extractFactList phrase[5][1]
+  match ← plainIntro? (phrase.setArg 5 mkNullNode) with
+  | .object x none => return (#[x], such)
+  | .member fact => return (#[fact[0]], #[fact] ++ such)
+  | _ => none
+
 /-- Read a clause as the move that it makes. -/
 def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidReason) := do
   let move ← moveOfKind? env clause.getKind
@@ -173,10 +182,10 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
   match move with
   | ``Move.introduce =>
     if let some fact := slot `claim then return .introduce #[.fact fact]
-    let x : Ident := ⟨← slot `object⟩
-    if let some set := slot `set then
-      return .introduce #[.member (Unhygienic.run `($x ∈ $(⟨set⟩)))]
-    return .introduce #[.object x (slot `type)]
+    if let some phrase := slot `described then
+      return .introduce #[(plainIntro? phrase).getD (.described #[] phrase)]
+    let names := extractVarList (← slot `objects)
+    return .introduce #[.described (names.map (·.raw)) (← slots.find? `description)[1]]
   | ``Move.claim => return .claim #[← slot `claim] facts reason .plain false
   | ``Move.apply =>
     let terms ← slot `terms
@@ -187,10 +196,7 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
   | ``Move.split => return .split #[] (if (slot `parts).isNone then .directions else .parts) reason
   | ``Move.cases =>
     let count := (slot `count).bind fun n => caseCountOfWord? (n.reprint.getD "").trimAscii.toString
-    if let some fact := facts.back? then
-      let disjunction := facts.pop.foldr (init := ⟨fact⟩) fun fact (rest : Term) =>
-        Unhygienic.run `($(⟨fact⟩) ∨ $rest)
-      return .cases (some disjunction) (count <|> some facts.size)
+    if !facts.isEmpty then return .cases (some (anyOf facts)) (count <|> some facts.size)
     return .cases (slot `claim <|> slot `about) count
   | ``Move.case =>
     let objects := (slot `objects).elim #[] extractVarList
@@ -198,12 +204,14 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
     return .case facts (objects.map (·.getId.eraseMacroScopes))
   | ``Move.obtain | ``Move.exist =>
     let make := if move == ``Move.exist then Move.exist else Move.obtain
-    let facts := facts ++ (slot `claim).toArray
     let sources := (slot `sources).elim #[] extractFactList
-    if let some x := slot `object then
-      let member := (slot `set).toArray.map fun set => Unhygienic.run `($(⟨x⟩) ∈ $(⟨set⟩))
-      return make #[x] (member ++ facts) sources reason
-    return make ((slot `objects).elim #[] (extractVarList · |>.map (·.raw))) facts sources reason
+    -- A phrase such as "an even integer n" names the objects itself.
+    if let some phrase := slot `described then
+      let (objects, facts) := (plainObject? phrase).getD (#[], #[phrase])
+      return make objects facts sources reason
+    let objects := (slot `object).toArray ++
+      (slot `objects).elim #[] (extractVarList · |>.map (·.raw))
+    return make objects (facts ++ (slot `claim).toArray) sources reason
   | ``Move.witness =>
     let values := (← slot `values)[0].getSepArgs
     return .witness (values.map (·[0])) (values.map (·[2])) !(slot `works).isNone

@@ -3,7 +3,7 @@ import Distill.Core.Registry
 import Distill.Core.Context
 import Distill.Core.Document
 import Distill.Core.Formula
-import Distill.English.Syntax
+import Distill.English.PropElab
 
 /-!
 # Distill English Automation & Justification Interface
@@ -160,6 +160,9 @@ partial def stripDistillCites (e : Expr) : Expr :=
     | .app f a =>
       let f' := stripDistillCites f
       let a' := stripDistillCites a
+      -- `⟨p, q⟩.left` is `p`, and Lean cannot read it without the type.
+      if f'.isAppOfArity ``And.left 2 && a'.isAppOfArity ``And.intro 4 then a'.appFn!.appArg! else
+      if f'.isAppOfArity ``And.right 2 && a'.isAppOfArity ``And.intro 4 then a'.appArg! else
       match f' with
       | .lam n _ b _ =>
         if (toString n.eraseMacroScopes).startsWith "_distill_cite" then
@@ -1021,7 +1024,7 @@ def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason 
 or bounded closer). -/
 def resolveCitedFact (stx : Syntax) : TacticM ResolvedFact := withMainContext do
   let stateBefore ← saveState
-  let prop ← Term.elabTermEnsuringType stx (some (mkSort Level.zero))
+  let prop ← Term.elabTermEnsuringType (← distillPropToTerm stx) (some (mkSort Level.zero))
   if prop.hasSorry then return { stx, prop, pf := ← mkSorry prop true, fvarIds := #[] }
   let mut matched? ← findLocalMatch prop
   if matched?.isNone then

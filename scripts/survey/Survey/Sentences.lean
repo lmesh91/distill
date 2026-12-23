@@ -203,7 +203,7 @@ private def checkClaim (objects meaning sentence : String) : CommandElabM Outcom
   checkGoal binders type
   let .ok claim := Parser.runParserCategory (← getEnv) `distill_prop (asClaim sentence) | return .unread
   let result ← capture <| withGoal binders type fun type => do
-    let read ← Term.elabType (← English.distillPropToTerm claim #[] (autoGeneralize := false))
+    let read ← Term.elabType (← English.distillPropToTerm claim (autoGeneralize := false))
     Term.synthesizeSyntheticMVarsNoPostponing
     let read ← instantiateMVars read
     if ← same read type then return none

@@ -65,9 +65,7 @@ private def addFact (type pf : Expr) : TacticM (Expr × Name) := withMainContext
 /-- Split the goal into the cases of `about`. -/
 private def splitInto (ref about : Syntax) (count : Option Nat) (steps : Array Syntax) :
     TacticM Unit := do
-  -- An object, and what is written with a symbol, is a term already.
-  let term ← try distillPropToTerm about catch _ => pure ⟨about⟩
-  let e ← withMainContext do instantiateMVars (← Tactic.elabTerm term none)
+  let e ← withMainContext do instantiateMVars (← Tactic.elabTerm (← distillPropToTerm about) none)
   let isFact ← withMainContext do Meta.isProp e
   -- What the cases are about is known, or it has to be shown.
   let mut e := e
@@ -185,7 +183,7 @@ private def findGoalWithFacts? (goals : List MVarId) (facts : Array Syntax) (obj
           ConnTree.withExistsParts? decl.type objects facts.size fun _ tree => do
             let same ← (tree.leaves.zip facts).allM fun (part, fact) => do
               try
-                isDefEq part (← Tactic.elabTermEnsuringType fact (mkSort Level.zero))
+                isDefEq part (← Tactic.elabTermEnsuringType (← distillPropToTerm fact) (mkSort Level.zero))
               catch _ => pure false
             if !same then return none
             let mut names := #[]
@@ -220,7 +218,7 @@ private def elabCaseWithParts (headerRef : Syntax) (facts : Array Syntax) (objec
   withEnableInfoTree false <| withoutRecover <| evalTactic tac
   -- The facts can now be read where they hold, which is what hovering over them needs.
   withMainContext do
-    for fact in facts do discard <| Tactic.elabTermEnsuringType fact (mkSort Level.zero)
+    for fact in facts do discard <| elabDistillProp fact
   withRef headerRef (recordLeanTactic lean)
   runCaseBranch headerRef (← getMainGoal) childTacs
   setGoals (goals.take idx ++ goals.drop (idx + 1))
