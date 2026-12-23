@@ -157,7 +157,7 @@ set_option Elab.async false in
         "upper bound", "distill def Bound"),
       ("@[distill_name upper bound] def upper_bound (S : Set Nat) (m : Nat) : Prop := ∀ x, x ∈ S → x ≤ m",
         "upper bound", "distill def upper bound"),
-      ("@[distill_name doubling] def f (n : Nat) : Nat := n + n", "doubling", "distill def doubling"),
+      ("@[distill_name doubling] def twice (n : Nat) : Nat := n + n", "doubling", "distill def doubling"),
       ("distill adjective \"inhabited\" (A : Set α) := ∃ x, x ∈ A", "inhabited", "distill phrase"),
       ("distill operation \"double of {n}\" (n : Nat) := n + n", "double", "distill phrase")] do
     let doc ← Reasons.inspect s!"open Distill Distill.English\n{lean}"
