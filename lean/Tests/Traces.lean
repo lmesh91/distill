@@ -26,7 +26,7 @@ set_option Elab.async false in
   -- `rw` closes an equation: the calculation is the proof.
   opens "theorem t (a b c : Nat) (h : a = b) : a * c + 0 = c * b := by
   rw [h, Nat.mul_comm, Nat.add_zero]"
-    ["We have a * c + 0 = b * c + 0 (since a = b) = c * b + 0 (by Nat.mul_comm) = c * b (by Nat.add_zero)."]
+    ["We have a * c + 0 = b * c + 0 (since a = b) = c * b + 0 (by commutativity of multiplication) = c * b (by Nat.add_zero)."]
   opens "def dbl (n : Nat) := n + n
 theorem t (n : Nat) : dbl n = 2 * n := by rw [dbl, Nat.two_mul]"
     ["We have dbl n = n + n (by the definition of dbl) = 2 * n (by Nat.two_mul)."]
@@ -34,14 +34,14 @@ theorem t (n : Nat) : dbl n = 2 * n := by rw [dbl, Nat.two_mul]"
   opens "theorem t (a b c : Nat) (p : Nat → Prop) (h : p (b * a + c)) : p (c + a * b) := by
   rw [Nat.add_comm, Nat.mul_comm]
   exact h"
-    ["Since c + a * b = a * b + c and a * b = b * a, it suffices to show that p (b * a + c).",
-      "  We have p (c + a * b) ↔ p (a * b + c) (by Nat.add_comm) ↔ p (b * a + c) (by Nat.mul_comm).",
+    ["By commutativity of addition and commutativity of multiplication, it suffices to show that p (b * a + c).",
+      "  We have p (c + a * b) ↔ p (a * b + c) (by commutativity of addition) ↔ p (b * a + c) (by commutativity of multiplication).",
       "Therefore, p (b * a + c)."]
   opens "theorem t (a b c : Nat) (p : Nat → Prop) (h : p (c + a * b)) : p (b * a + c) := by
   rw [Nat.add_comm, Nat.mul_comm] at h
   exact h"
-    ["Because a * b = b * a, c + a * b = a * b + c, and p (c + a * b), we have that p (b * a + c).",
-      "  We have p (c + a * b) ↔ p (a * b + c) (by Nat.add_comm) ↔ p (b * a + c) (by Nat.mul_comm).",
+    ["Because p (c + a * b), we have that p (b * a + c) by commutativity of multiplication and commutativity of addition.",
+      "  We have p (c + a * b) ↔ p (a * b + c) (by commutativity of addition) ↔ p (b * a + c) (by commutativity of multiplication).",
       "Therefore, p (b * a + c)."]
   opens "theorem t (a b : Nat) (h : a = b) (p : Nat → Prop) (k : p b) : p a := by rwa [h]"
     ["Since a = b and p b, p a."]
@@ -52,7 +52,7 @@ theorem t (n : Nat) : dbl n = 2 * n := by rw [dbl, Nat.two_mul]"
     _ ≤ c + 1 := by omega"
     ["We have a + 0 = a (by simplification) = b (by assumption) ≤ c + 1 (by arithmetic, since b ≤ c).",
       "  Suppose that c + 1 < b.",
-      "  Since c + 1 < b and b ≤ c, False."]
+      "  Since c + 1 < b and b ≤ c, we have a contradiction."]
   -- `simp`, without the lemmas that only tidy up.
   opens "theorem t (l : List Nat) (p : Prop) (h : p) : (l ++ []).length + 0 = l.length ∧ p := by simp [h]"
     ["Since p, (l ++ []).length + 0 = l.length and p by simplification.",
@@ -63,11 +63,11 @@ theorem t (n : Nat) : dbl n = 2 * n := by rw [dbl, Nat.two_mul]"
       "  Suppose that 4 ≤ x.",
       "  Because 4 ≤ x and x < y, we have that 5 ≤ y.",
       "  Because 2 * y < 5, we have that y ≤ 2.",
-      "  Since 5 ≤ y and y ≤ 2, False."]
+      "  Since 5 ≤ y and y ≤ 2, we have a contradiction."]
   opens "theorem t (x y : Int) (h : 2 * x - y = 1) (k : y = 3 * x) (l : 0 ≤ x) : False := by omega"
-    ["Since 2 * x - y = 1, y = 3 * x, and 0 ≤ x, False by arithmetic.",
+    ["Since 2 * x - y = 1, y = 3 * x, and 0 ≤ x, we have a contradiction by arithmetic.",
       "  Because 2 * x - y = 1 and y = 3 * x, we have that 0 = x + 1.",
-      "  Since 0 = x + 1 and 0 ≤ x, False."]
+      "  Since 0 = x + 1 and 0 ≤ x, we have a contradiction."]
   -- Every part of a proof is shown, however it is written.
   let both := ["We show both directions.", "First, we show that if q then p.", "  Suppose that q.",
     "  Since p ↔ q and q, p.", "Next, we show that if p then q."]
