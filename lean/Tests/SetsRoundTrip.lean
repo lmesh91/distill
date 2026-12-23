@@ -194,7 +194,7 @@ end IndBoundary
   let (_, indBndMsgs) ← liftIO <| elabWithEnv env indBoundarySrc "IndBoundary.lean"
   let indBndErrs ← liftIO <| indBndMsgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
   if indBndErrs.length != 1 || !indBndErrs.all (fun e => (e.splitOn "IndBoundary.lean:8:").length > 1 &&
-      (e.splitOn "Did you mean").length > 1) then
+      (e.splitOn "closest supported forms").length > 1) then
     throwError "[IndBoundary] Expected one parse error with suggestions for the last sentence, got: {indBndErrs}"
   IO.println "  [PASS] distill inductive + recursive distill def + custom LaTeX template (#1 \\boxplus #2) + induction/rewrite boundary verified"
   IO.println "ALL SETS ROUND-TRIP & DECLARATION ACCEPTANCE TESTS PASSED"

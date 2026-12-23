@@ -1224,12 +1224,14 @@ that, and it is an error if it is another type. -/
 def onlySaysType (claim : Syntax) : TacticM Bool := withMainContext do
   let p := mainReading claim
   unless p.isOfKind dpSays && p[1].isOfKind dvNoun && !hasWord p[1][0] ["not"] do return false
+  -- A noun that nobody knows says nothing, and has to be an error.
+  if (p[1][1].find? (·.isOfKind dcUnknown)).isSome then return false
   let some d ← observing? (introduced #[mkIdent `x] p[1][1]) | return false
   let some type := d.type? | return false
   unless d.conditions.isEmpty do return false
   for subject in listItems p[0] do
     if subject.isOfKind dsThe then return false
-    discard <| Term.withoutErrToSorry <| Tactic.elabTermEnsuringType subject (← Tactic.elabTerm type none)
+    discard <| Term.withoutErrToSorry <| Tactic.elabTermEnsuringType subject (← Term.withoutErrToSorry <| Tactic.elabTerm type none)
   return true
 
 /-- A claim, with the facts and the reason that the sentence gives for it. -/
@@ -2189,7 +2191,11 @@ private def elabSentBody (body : Syntax) : TacticM Unit := do
     let source := (← getFileMap).source
     let written := b.getRange?.elim "" fun r => String.Pos.Raw.extract source r.start r.stop
     let lctx ← getLCtx
-    let (suggestions, claim?) := suggestReadings (← getEnv) written (fun x => lctx.usesUserName (.mkSimple x))
+    -- What has a name here is not a word that can be left out.
+    let words := ((written.split fun c => !(c.isAlphanum || c == '_' || c == '\'')).toStringList.filter (!·.isEmpty)).eraseDups
+    let isKnown ← words.filterM fun w => do
+      return lctx.usesUserName (.mkSimple w) || !(← resolveGlobalName (.mkSimple w)).isEmpty
+    let (suggestions, claim?) := suggestReadings (← getEnv) written (isKnown.contains ·)
     let makesSense ← claim?.elim (pure true) fun claim => do
       let state ← saveState
       Core.resetMessageLog
