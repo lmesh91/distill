@@ -954,8 +954,14 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
               let a1 ← go exArgs[exArgs.size - 1]! entry.precedence
               return wrapPrec (applyLatexTemplate entry.latex a1) entry.precedence outerPrec
           else if entry.fixity == "infix" && exArgs.size >= 2 then
-            let a1 ← go exArgs[exArgs.size - 2]! entry.precedence
-            let a2 ← go exArgs[exArgs.size - 1]! (entry.precedence + 1)
+            -- "(A \ B) ∪ C": Lean ranks these operations, and readers do not.
+            let ofSets := [``Union.union, ``Inter.inter, ``SDiff.sdiff]
+            let isOtherOfSets (side : Expr) : Bool :=
+              ofSets.any e.isAppOf && ofSets.any side.consumeMData.isAppOf && side.consumeMData.getAppFn.constName? != fn.constName?
+            let level (side : Expr) (level : Nat) := if isOtherOfSets side then 100 else level
+            let (left, right) := (exArgs[exArgs.size - 2]!, exArgs[exArgs.size - 1]!)
+            let a1 ← go left (level left entry.precedence)
+            let a2 ← go right (level right (entry.precedence + 1))
             return wrapPrec s!"{a1} {entry.latex} {a2}" entry.precedence outerPrec
           else if entry.fixity == "prefix" && exArgs.size >= 1 then
             let a1 ← go exArgs[exArgs.size - 1]! entry.precedence

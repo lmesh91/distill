@@ -1096,6 +1096,10 @@ private def justifyGoal (factExprs : Array Expr) (reason : ResolvedReason)
 
 /-! ## 7. Public Entrypoints (`proveClaimWithAudit` & `resolveCitedFact`) -/
 
+/-- What a reader calls it: "union" for `Distill.Set.Union`. -/
+private def named (declName : Name) : CoreM String :=
+  return ((findByDecl? (← getEnv) declName).map (·.phrase)).getD (toString declName)
+
 def auditReason (claimType : Expr) (reason : ResolvedReason) (pf : Expr) :
     TacticM Unit := do
   for part in reason.parts do match part with
@@ -1103,12 +1107,12 @@ def auditReason (claimType : Expr) (reason : ResolvedReason) (pf : Expr) :
     if !pf.getUsedConstants.contains declName then
       Elab.pushInfoLeaf (.ofCustomInfo { stx := rStx, value := Dynamic.mk CitationWarning.mk })
       let claimPp ← ppExpr claimType
-      logWarningAt rStx m!"cited theorem '{declName}' was not used to justify '{claimPp}'"
+      logWarningAt rStx m!"cited theorem '{← named declName}' was not used to justify '{claimPp}'"
   | .definition rStx declName =>
     if !(← isDefUsedInProof declName pf claimType) then
       Elab.pushInfoLeaf (.ofCustomInfo { stx := rStx, value := Dynamic.mk CitationWarning.mk })
       let claimPp ← ppExpr claimType
-      logWarningAt rStx m!"cited definition '{declName}' was not used to justify '{claimPp}'"
+      logWarningAt rStx m!"cited definition '{← named declName}' was not used to justify '{claimPp}'"
   | _ => pure ()
 
 /-- The Lean text for a proof. `facts` are the ones that the sentence cites: the proof was found

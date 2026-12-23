@@ -73,9 +73,18 @@ abbrev TraceM := StateRefT (Array (Move Formula Reason)) MetaM
 
 def note (m : Move Formula Reason) : TraceM Unit := modify (·.push m)
 
+/-- `|n|` for `if 0 ≤ n then n else -n`, which tactics write to split it into cases. -/
+private def withAbs (e : Expr) : MetaM Expr :=
+  Meta.transform e (post := fun e => do
+    let (``ite, #[type, condition, _, a, b]) := e.getAppFnArgs | return .continue
+    let (``LE.le, #[_, _, zero, x]) := condition.getAppFnArgs | return .continue
+    let (``Neg.neg, #[_, _, y]) := b.getAppFnArgs | return .continue
+    unless type.isConstOf ``Int && zero.int? == some 0 && x == a && y == a do return .continue
+    return .done (← mkAppOptM ``Nat.cast #[type, none, mkApp (mkConst ``Int.natAbs) a]))
+
 /-- The same comparison without a negation: `b ≤ a` for `¬ a < b`. Only for linear orders. -/
 def withoutNot (e : Expr) : MetaM Expr := do
-  let e ← instantiateMVars e
+  let e ← withAbs (← instantiateMVars e)
   let some inner := e.not? | return e
   match inner.getAppFnArgs with
   | (``LT.lt, #[_, _, a, b]) => mkAppM ``LE.le #[b, a]

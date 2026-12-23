@@ -270,8 +270,12 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
     let engHead :=
       if role == "axiom" then s!"axiom {localStr}{uPart} : {tyStr}"
       else s!"distill def {localStr} : {tyStr}"
+    -- An axiom says something, as a theorem does.
+    let stated? ← if role == "axiom" && (← isProp declType) then
+        (try pure (some (← renderStatement declName declType).1.text) catch _ => pure none)
+      else pure none
     return (
-      #[.text s!"{role.capitalize} {shortTitle}: ", .math tyStr] ++ notUi,
+      stated?.getD #[.text s!"{role.capitalize} {shortTitle}: ", .math tyStr] ++ notUi,
       engHead ++ engAttr,
       leanText?.getD s!"{kw} {localStr}{uPart} : {tyStr}"
     )

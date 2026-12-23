@@ -49,4 +49,7 @@ theorem taken_apart (P Q : Prop) (h : P ∧ Q) : Q ∧ P := by
   -- Now put it together again.
   exact ⟨hq, hp⟩
 
+/-- There is no largest number. -/
+axiom no_largest : ∀ n : Nat, ∃ m, m > n
+
 end Gallery
