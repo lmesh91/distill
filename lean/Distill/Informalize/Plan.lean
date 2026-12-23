@@ -61,7 +61,10 @@ private def planMethodStep (declName : Name) (step : ExtractedStep) (method : Me
       return some (.move (closingMove (← Formula.of type) facts reason), type)
     let after? : Option MetavarDecl := step.goalsAfter.head?.bind (step.mctxAfter.findDecl? ·)
     let some after := after? | return none
-    if step.goalsAfter.length != rest.length + 1 then return none
+    if step.goalsAfter.length != rest.length + 1 then
+      let left : List MetavarDecl ← step.newGoals.mapM fun (g : MVarId) => g.getDecl
+      if !facts.isEmpty || left.isEmpty || left.any (·.lctx.size != before.lctx.size) then return none
+      return some (.move (.split (← left.toArray.mapM (fun (d : MetavarDecl) => do Formula.of (← instantiateMVars d.type))) .enough { method? := method }), none)
     let newType ← instantiateMVars after.type
     let added : Array LocalDecl := newlyIntroducedDeclsPlan before.lctx after.lctx
     withLCtx after.lctx after.localInstances do
@@ -146,6 +149,13 @@ private def planOneGoal (step : ExtractedStep) :
     let (old, new) := (← instantiateMVars before.type, ← instantiateMVars after.type)
     let added : Array LocalDecl := newlyIntroducedDeclsPlan before.lctx after.lctx
     let news : Array LocalDecl ← added.filterM fun (d : LocalDecl) => return (← isClass? d.type).isNone
+    if ← contraposes proof.consumeMData.headBeta old then if let some d := after.lctx.lastDecl then
+      let (assumed, left) ← withLCtx after.lctx after.localInstances do
+        return (← Formula.of (← instantiateMVars d.type), ← Formula.of new)
+      return some #[Move.suppose assumed, Move.reduce left {}]
+    if let .forallE _ p q _ := old.consumeMData then
+      if ← pure !q.hasLooseBVars <&&> isProp p <&&> turnsAround proof.consumeMData.headBeta.getAppArgs p q then
+        return some #[Move.contrapose (← withLCtx after.lctx after.localInstances <| Formula.of new)]
     if new.consumeMData.isFalse && !old.consumeMData.isFalse then if let #[d] := news then
       if ← isProp d.type then
         return some #[.suppose (← withLCtx after.lctx after.localInstances <| Formula.of d.type)]
@@ -162,6 +172,19 @@ private def planOneGoal (step : ExtractedStep) :
     -- `intro` by itself also says which definition it unfolds.
     return none
 where
+  /-- `contrapose h`: from "not q implies not p" and `h : p` follows `q`. The new `h` is an assumption. It does
+  not follow from the old one, although it has the same name. -/
+  contraposes (proof q : Expr) : MetaM Bool := do
+    let some h := proof.getAppArgs.back? | return false
+    if !h.isFVar || !(← isProof h) then return false
+    turnsAround proof.getAppArgs.pop (← inferType h) q
+  /-- Whether one of these proofs says that "not q" implies "not p". -/
+  turnsAround (proofs : Array Expr) (p q : Expr) : MetaM Bool := do
+    let isContrary (a b : Expr) := return (← isDefEq a (mkNot b)) || (← isDefEq (mkNot a) b)
+    proofs.anyM fun a => do
+      if !(← isProof a) then return false
+      let .forallE _ x y _ ← whnfR (← instantiateMVars (← inferType a)) | return false
+      return !y.hasLooseBVars && (← isContrary x q) && (← isContrary y p)
   /-- `rintro rfl` uses an assumption `x = a` at once, so that is the only place where it can be seen. -/
   substituting (proof : Expr) (lctx : LocalContext) (after : MetavarDecl) (new : Expr) : MetaM (Option (Array (Move Formula Reason))) := do
     if !proof.consumeMData.isLambda then return none
@@ -197,6 +220,30 @@ where
       let some old := before.find? d.fvarId | return (← isClass? d.type).isSome
       return (← instantiateMVars old.type) == (← instantiateMVars d.type)
 
+/-- The theorems that a rewriting uses. More than a reader can follow are left to the details. -/
+private def rewritingReason (declName : Name) (proof new : Expr) : MetaM Reason := do
+  let theorems : Array Citation ← try (← supportOf (← instantiateMVars proof)).filterMapM fun (used : Expr) => do
+    if used.getAppFn.constName?.any rewritingLemmas.contains then return none
+    let some citation ← cite? declName used new | return none
+    return if isTidying new (← instantiateMVars (← inferType used)) then none else some citation
+    catch _ => pure #[]
+  let theorems := theorems.foldl (init := #[]) fun (out : Array Citation) (c : Citation) =>
+    if out.any (·.declName == c.declName) then out else out.push c
+  return if theorems.size ≤ 3 then { theorems } else {}
+
+/-- `push Not` and others that only write the goal in a different way. -/
+private def planRewritten (declName : Name) (step : ExtractedStep) :
+    IO (Option (Array (Move Formula Reason))) := do
+  let [goal] := step.newGoals | return none
+  let some proof := step.assignedExpr? | return none
+  let some before := step.goalsBefore.head?.bind step.mctxBefore.findDecl? | return none
+  let some after := step.mctxAfter.findDecl? goal | return none
+  ({ step.ctx with mctx := step.mctxAfter }).runMetaM before.lctx do
+    let (``Eq.mpr, #[_, _, _, rest]) := (← instantiateMVars proof).consumeMData.getAppFnArgs | return none
+    if rest.consumeMData != Expr.mvar goal then return none
+    let new ← instantiateMVars after.type
+    return some #[.reduce (← Formula.of new) (← rewritingReason declName proof new)]
+
 /-- What `rw … at *`, `simp at h` or `push_neg at h` left: the facts that say something else now, and
 the goal if it changed. `none` if the step did anything else. -/
 private def planRestated (declName : Name) (step : ExtractedStep) :
@@ -220,15 +267,7 @@ private def planRestated (declName : Name) (step : ExtractedStep) :
       if oldType != type then (was, is) := (was.push (← Formula.of oldType), is.push (← formula type))
     let (old, new) := (← instantiateMVars before.type, ← instantiateMVars after.type)
     if is.isEmpty then return none
-    let theorems : Array Citation ← try (← supportOf (← instantiateMVars proof)).filterMapM fun (used : Expr) => do
-      if used.getAppFn.constName?.any rewritingLemmas.contains then return none
-      let some citation ← cite? declName used new | return none
-      return if isTidying new (← instantiateMVars (← inferType used)) then none else some citation
-      catch _ => pure #[]
-    let theorems := theorems.foldl (init := #[]) fun (out : Array Citation) (c : Citation) =>
-      if out.any (·.declName == c.declName) then out else out.push c
-    -- More theorems than a reader can follow are left to the details.
-    let reason : Reason := if theorems.size ≤ 3 then { theorems } else {}
+    let reason ← rewritingReason declName proof new
     -- "Since b ∈ B and b = a": the rewriting can use other facts.
     let used := (← supportOf (← instantiateMVars proof)).filterMap fun (e : Expr) => e.fvarId?.bind before.lctx.find?
     let used : Array LocalDecl ← used.filterM fun (d : LocalDecl) => return after.lctx.contains d.fvarId && !d.isImplementationDetail && (← isProp d.type)
@@ -256,8 +295,9 @@ mutual
 /-- Plan a step, or show it as it is if that fails: one step must not hide the others. -/
 private partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array PlannedStep) := do
   try
-    let steps ← planKnownStep declName step
+    let steps ← fillBlocks (← planKnownStep declName step)
     if (← usesRecursion step) && !steps.any saysInduction then return #[asLean]
+    if !steps.all (·.isExplained) then if let some steps ← planParts then return steps
     let #[one] := steps | return steps
     if !one.trace.isEmpty then return steps
     return #[{ one with trace := ← try traceStep declName step one catch _ => pure #[] }]
@@ -267,6 +307,34 @@ where
     idx := step.idx, action := .opaque false (step.goalsBefore.head?.bind (goalFormula? step.mctxBefore))
     sourceMode := step.sourceMode, spans := #[step.span], source := .written step.rawSource
     primaryStep? := some step, admittedDeps := step.admittedDeps, isAdmitted := step.hasSorry }
+  /-- Plan the tactics that made a part of a term where the term itself has no explanation. -/
+  fillBlocks (steps : Array PlannedStep) : IO (Array PlannedStep) :=
+    steps.flatMapM fun p => do
+      let children ← fillBlocks p.children
+      let some goal := p.block? | do
+        -- A part that stays as it is does not need its claim twice.
+        if let (.move (.prove ..), some _, #[{ action := .opaque .., .. }]) := (p.action, p.children[0]?.bind (·.block?), children) then
+          return children
+        return #[{ p with children }]
+      let block := step.stepsFor goal
+      if block.isEmpty then return children
+      let planned ← block.flatMapM (planStep declName)
+      return if countUnexplained planned < countUnexplained children then planned else children
+  /-- `t <;> s` as `t` and then `s` for each goal, if there are words for all of that. -/
+  planParts : IO (Option (Array PlannedStep)) := do
+    let some first := step.parts[0]? | return none
+    let rest := step.parts.extract 1
+    let goals := first.newGoals
+    if rest.map (·.goalsBefore.head?) != goals.toArray.map some then return none
+    let mut planned ← planStep declName first
+    for s in rest do
+      let steps ← planStep declName s
+      if goals.length == 1 then planned := planned ++ steps else
+        -- What `s` leaves belongs to the steps after this one.
+        if !s.newGoals.isEmpty then return none
+        let target? := s.goalsBefore.head?.bind (goalFormula? s.mctxBefore)
+        planned := planned.push { asLean with action := .branch target?, primaryStep? := some s, source := .written s!"· {s.rawSource}", children := steps }
+    return if planned.all (·.isExplained) then some planned else none
   /-- To use the theorem itself is only right in an induction, so that has to be said. -/
   usesRecursion (step : ExtractedStep) : IO Bool := do
     if step.sourceMode == .english then return false
@@ -344,6 +412,7 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
   let mkOpaque := do
     if let some moves ← planRestated declName step then return asSteps moves
     if let some steps ← asHoles then return steps
+    if let some moves ← planRewritten declName step then return asSteps moves
     let mut branches : Array Branch := #[]
     if step.goalsAfter.length ≥ step.goalsBefore.length then
       let numNew := max 1 (step.goalsAfter.length - (step.goalsBefore.length - 1))
@@ -441,7 +510,7 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
         }]
     if isOpaqueProof env val then
       let steps ← if step.hasTermInfo then planViaExpr else pure #[]
-      if steps.size < 2 then return ← mkOpaque
+      if steps.size < 2 && !steps.any (·.block?.isSome) then return ← mkOpaque
       return steps.mapIdx fun i s => if i == 0 then { s with primaryStep? := some step, source := .written raw } else s
     let (mdType, action, isTrivial) ←
       ciAfter.runMetaM lctxBefore do

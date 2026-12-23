@@ -43,6 +43,10 @@ structure ExtractedStep where
   hasSorry : Bool := false
   /-- Nested child steps for branching (`·`, `case`) or sub-proof (`have ... := by`) blocks. -/
   children : Array ExtractedStep := #[]
+  /-- `t <;> s`: the step `t`, and then `s` once for each goal that `t` leaves. -/
+  parts : Array ExtractedStep := #[]
+  /-- The steps of each `by` in a term, one after the other. -/
+  nested : Array ExtractedStep := #[]
   /-- Implicit automation steps recorded via `CustomInfo` inside this step's `InfoTree` subtree. -/
   generatedChildren : Array InteractiveStep := #[]
   /-- Exact Lean tactic syntax recorded during elaboration of an English step (`RecordedLeanTactic`). -/
@@ -54,6 +58,13 @@ structure ExtractedStep where
   hasNestedTactic : Bool := false
   /-- `cases … with`: `goalsAfter` are the goals of the alternatives, which are the next steps. -/
   hasAlternatives : Bool := false
+
+/-- The steps of the `by` in this step that proves `goal`. -/
+def ExtractedStep.stepsFor (step : ExtractedStep) (goal : MVarId) : Array ExtractedStep := Id.run do
+  let some start := step.nested.findIdx? (·.goalsBefore == [goal]) | return #[]
+  let rest := step.nested.extract start
+  let some last := rest.findIdx? (·.goalsAfter.isEmpty) | return #[]
+  return rest.extract 0 (last + 1)
 
 /-- A single theorem/lemma/example extracted from a command's `InfoTree`. -/
 structure ExtractedDecl where
@@ -340,7 +351,7 @@ private partial def expandStepMVar (mctx : MetavarContext) (stopAt : Std.HashSet
     (tactics : ClosedBy) (e : Expr) : Expr :=
   let expand := expandStepMVar mctx stopAt tactics
   let mark (m : MVarId) (value : Expr) := match tactics[m]? with
-    | some kind => markMethod kind value
+    | some kind => markMethod kind value m
     | none => value
   if !e.hasExprMVar then e else e.replace fun e => do
     let .mvar m := e.getAppFn | none
@@ -361,23 +372,23 @@ place itself, so those are found by what they are. -/
 private partial def expandProof (mctx : MetavarContext) (stopAt : Std.HashSet MVarId)
     (tactics : ClosedBy) (e : Expr) : Expr := Id.run do
   let e := expandStepMVar mctx stopAt tactics e
-  let mut byTactic : Std.HashMap Expr Name := {}
+  let mut byTactic : Std.HashMap Expr (Name × MVarId) := {}
   for (goal, kind) in tactics do
     let some value := mctx.eAssignment.find? goal | continue
     let value := (instantiateMVarsCore mctx value).1
-    if value.isApp && !value.hasExprMVar then byTactic := byTactic.insert value kind
+    if value.isApp && !value.hasExprMVar then byTactic := byTactic.insert value (kind, goal)
   if byTactic.isEmpty then return e
   return mark byTactic e
 where
   /-- What several tactics proved has more parts by tactics inside. -/
-  mark (byTactic : Std.HashMap Expr Name) (e : Expr) : Expr := e.replace fun e =>
+  mark (byTactic : Std.HashMap Expr (Name × MVarId)) (e : Expr) : Expr := e.replace fun e =>
     match tacticOfProof? e, byTactic[e]? with
     | some kind, _ => if kind != ``Lean.Parser.Term.byTactic then some e else
-      some (markMethod kind (inside byTactic e.consumeMData))
-    | none, some kind => some <| markMethod kind <|
+      some (markMethod kind (inside byTactic e.consumeMData) (goalOfProof? e))
+    | none, some (kind, goal) => some <| markMethod kind (goal? := goal) <|
       if kind == ``Lean.Parser.Term.byTactic then inside byTactic e else e
     | none, none => none
-  inside (byTactic : Std.HashMap Expr Name) (e : Expr) : Expr :=
+  inside (byTactic : Std.HashMap Expr (Name × MVarId)) (e : Expr) : Expr :=
     mkAppN e.getAppFn (e.getAppArgs.map (mark byTactic))
 
 /-- Inspect `mctxAfter` for any assignment to `mvarId` expanded to the `goalsAfter` frontier. -/
@@ -492,7 +503,9 @@ where join (a b : Array MVarId × Option Syntax) := (a.1 ++ b.1, a.2 <|> b.2)
 /-- Collect all atomic `ExtractedStep`s from an `InfoTree` using container recursion and
 atomic-tactic pruning so internal macro expansions are not duplicated. -/
 partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array ExtractedStep) := do
-  let seenRef ← IO.mkRef ({} : Std.HashSet (Nat × Nat × Nat × Nat))
+  -- What is elaborated twice counts once, except in the parts of `t <;> s`: there `s` runs on every goal.
+  let seenRef ← IO.mkRef ({} : Std.HashSet ((Nat × Nat × Nat × Nat) × List MVarId))
+  let inPartsRef ← IO.mkRef false
   let rec visitInto
       (outRef : IO.Ref (Array ExtractedStep))
       (ctx? : Option ContextInfo) (t : InfoTree) : IO Unit := do
@@ -508,7 +521,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
         if isBranchContainerKind k || isAltBranch then
           let span? := syntaxRpcSpan? fm ti.stx
           if let some span := span? then
-            let key := (span.startLine, span.startChar, span.endLine, span.endChar)
+            let key := (spanKey span, if ← inPartsRef.get then ti.goalsBefore else [])
             let seen ← seenRef.get
             if !seen.contains key then
               seenRef.set (seen.insert key)
@@ -562,7 +575,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
           if isByWrapper then
             for c in children do visitInto outRef ctx? c
           else
-            let key := (span.startLine, span.startChar, span.endLine, span.endChar)
+            let key := (spanKey span, if ← inPartsRef.get then ti.goalsBefore else [])
             let seen ← seenRef.get
             if !seen.contains key then
               seenRef.set (seen.insert key)
@@ -613,6 +626,16 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
                 let childRef ← IO.mkRef (#[] : Array ExtractedStep)
                 for c in children do visitInto childRef ctx? c
                 nestedChildren := sortAndIndexSteps (← childRef.get)
+              let isCombined := k == ``Lean.Parser.Tactic.«tactic_<;>_»
+              let mut inside : Array ExtractedStep := #[]
+              if mode == .lean && nestedChildren.isEmpty && (hasNestedTac || isCombined) then
+                let (seen, inParts) := (← seenRef.get, ← inPartsRef.get)
+                let insideRef ← IO.mkRef (#[] : Array ExtractedStep)
+                inPartsRef.set (inParts || isCombined)
+                for c in children do visitInto insideRef ctx? c
+                inPartsRef.set inParts
+                seenRef.set seen
+                inside ← insideRef.get
               let hasSorry :=
                 assignSorry || raw == "sorry" || raw == "admit" ||
                 raw.startsWith "sorry " || nestedChildren.any (·.hasSorry)
@@ -641,6 +664,9 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
                 usedConstants := consts
                 hasSorry
                 children := nestedChildren
+                -- The symbol `<;>` is also there, as a step that does nothing.
+                parts := if isCombined then inside.filter (fun s => s.goalsBefore != s.goalsAfter) else #[]
+                nested := if isCombined then #[] else inside
                 generatedChildren := collectGeneratedChildren fm childSpans children
                 recordedLeanTactics := recTactics
                 leanFrame?
@@ -732,7 +758,7 @@ private def withTermProofs (tree : InfoTree) (fm : FileMap) (steps : Array Extra
       rawSource := syntaxSourceStringWithFile fm term, stxKind := term.getKind, span
       goalsBefore := [], goalsAfter := [], assignedExpr? := none, children := #[]
       hasTermInfo := false }
-    steps := sortAndIndexSteps (others.push { whole with hasSorry := inside.any (·.hasSorry) })
+    steps := sortAndIndexSteps (others.push { whole with hasSorry := inside.any (·.hasSorry), nested := inside })
   return steps
 
 /-- Compute the 0-based `RpcSpan` of a declaration from `declRangeExt` or fallback to steps. -/

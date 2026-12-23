@@ -254,3 +254,104 @@ proof
 explain in
 theorem equivalence_same (f : ℝ → ℝ) : Equivalence fun a b => f a = f b :=
   { refl := fun _ => rfl, symm := fun h => h.symm, trans := fun h k => h.trans k }
+
+-- The new assumption of `contrapose! h` does not follow from the old one.
+/-- info: distill theorem contraposed
+  Let n be a natural number.
+  Let f be a function from ℕ to ℕ.
+  Suppose that for every y, f y < f (y + 1).
+  Then ¬f (n + 1) ≤ f n.
+proof
+  Suppose, for contradiction, that f (n + 1) ≤ f n.
+  It suffices to show that there exists a natural number y such that f (y + 1) ≤ f y.
+  Take n = n.
+  Therefore, f (n + 1) ≤ f n. -/
+#guard_msgs (info, drop warning) in
+explain (one_way) in
+theorem contraposed (n : ℕ) (f : ℕ → ℕ) (h : ∀ n, f n < f (n + 1)) : ¬ f (n + 1) ≤ f n := by
+  contrapose! h
+  exact ⟨n, h⟩
+
+/-- info: distill theorem contraposed implication
+  Let n be a natural number.
+  Then if n ^ 2 < 9 then n < 3.
+proof
+  We prove the contrapositive: if 3 ≤ n then 9 ≤ n ^ 2.
+  Suppose that 3 ≤ n.
+  Since 3 ≤ n, 9 ≤ n ^ 2 by nonlinear arithmetic. -/
+#guard_msgs (info, drop warning) in
+explain in
+theorem contraposed_implication (n : ℕ) : n ^ 2 < 9 → n < 3 := by
+  contrapose!
+  intro h
+  nlinarith
+
+/-- info: distill theorem pushed
+  Let f be a function from ℕ to ℝ.
+  Let a be a real number.
+  Suppose that there exists a natural number n such that a ≤ f n.
+  Then it is not the case that for every n, f n < a.
+proof
+  Since there exists a natural number n such that a ≤ f n, it is not the case that for every n, f n < a. -/
+#guard_msgs (info, drop warning) in
+explain (one_way) in
+theorem pushed (f : ℕ → ℝ) (a : ℝ) (h : ∃ n, a ≤ f n) : ¬ ∀ n, f n < a := by
+  push Not
+  exact h
+
+-- `t <;> s` is `t`, and then `s` for each goal.
+/-- info: distill theorem combined
+  Let p be a proposition.
+  Let inst : Decidable p.
+  Let f be a function from ℕ to ℕ.
+  Suppose that for every n, f n = n.
+  Then (if p then f 1 else 0) ≤ 1.
+proof
+  We consider two cases.
+  In the case where p:
+    Since f n = n for every n, f 1 ≤ 1 by simplification.
+  In the case where p is false:
+    By simplification, 0 ≤ 1. -/
+#guard_msgs (info, drop warning) in
+explain (one_way) in
+theorem combined (p : Prop) [Decidable p] (f : ℕ → ℕ) (h : ∀ n, f n = n) :
+    (if p then f 1 else 0) ≤ 1 := by
+  split_ifs <;> simp_all
+
+/-- info: distill theorem coefficients
+  Let V be a vector space over ℝ.
+  Let inst : AddCommGroup V.
+  Let x and y be elements of V.
+  Let a and b be real numbers.
+  Suppose that a + b = 1.
+  Then a • (x + y) + b • (x + y) = x + y.
+proof
+  We prove both parts.
+  First, we show that a + b = 1.
+    Since a + b = 1, a + b = 1 by simplification.
+  Next, we show that a + b = 1.
+    Since a + b = 1, a + b = 1 by simplification. -/
+#guard_msgs (info, drop warning) in
+explain (one_way) in
+theorem coefficients {V : Type} [AddCommGroup V] [Module ℝ V] (x y : V) (a b : ℝ) (h : a + b = 1) :
+    a • (x + y) + b • (x + y) = x + y := by
+  match_scalars <;> simp [h]
+
+/-- info: distill theorem multiples
+  Let a, b, c, and d be real numbers.
+  Suppose that a = b and c = d.
+  Then a * d + c = b * c + d.
+proof
+  Since a = b and c = d, a * d + c = b * c + d by algebra. -/
+#guard_msgs (info, drop warning) in
+explain in
+theorem multiples {a b c d : ℝ} (h : a = b) (h' : c = d) : a * d + c = b * c + d := by
+  linear_combination d * h - b * h' + h'
+
+-- Tactics inside a term, whose proof says nothing by itself.
+explain (one_way) in
+theorem inside_a_term (s t : Set ℝ) : (∀ x ∈ s, x ∈ t) ↔ ∀ x ∈ s, x + 0 ∈ t :=
+  ⟨fun g x hx => (by
+      convert g x hx
+      simp),
+    fun g x hx => (by convert g x hx <;> simp)⟩

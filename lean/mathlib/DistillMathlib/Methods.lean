@@ -16,7 +16,12 @@ proof_method (cite_only) (explains := Mathlib.Meta.Positivity.abs_pos_of_ne_zero
     Mathlib.Meta.Positivity.pos_of_isNat Mathlib.Meta.Positivity.nonneg_of_isNat
     Mathlib.Meta.Positivity.pos_of_isNNRat Mathlib.Meta.Positivity.nonneg_of_isNNRat)
   "positivity" := positivity
-proof_method (cite_only) (explains := Mathlib.Tactic.RingNF.ringNF) "algebra" := ring
+/-- Multiplying out and collecting terms, in whatever structure there is. `linear_combination` also says
+which multiples of the facts to add, and that is a detail of the calculation. -/
+proof_method (cite_only) (explains := Mathlib.Tactic.RingNF.ringNF
+    Mathlib.Tactic.LinearCombination.linearCombination)
+  "algebra" := ring | noncomm_ring | abel | module | field
+proof_method (cite_only) "comparing coefficients" := match_scalars
 proof_method (cite_only) "clearing denominators" := field_simp
 proof_method (cite_only) "numerical computation" := norm_num | norm_num [facts] | norm_num at facts
 proof_method (cite_only) "the group axioms" := group
