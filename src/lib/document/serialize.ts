@@ -272,12 +272,13 @@ function isLeanCommandLine(line: string): boolean {
  * Partition a Lean/Distill source file into top-level `DocBlock`s (theorems, prose, preamble, code).
  * `typedIn` says which view each line was typed in.
  *
- * With `wrapBareProse`, words that were typed in Document view become prose. Nothing else does: what an
- * author wrote in a file can be a command that Distill does not know, and as prose it would be gone.
+ * Words that are new in Document view become prose: `isNewWords` says which lines can be that. Nothing else
+ * does. What an author wrote in a file can be a command that Distill does not know, and as prose it would be
+ * gone.
  */
 export function parseTopLevelBlocks(
 	lines: string[],
-	wrapBareProse = false,
+	isNewWords: boolean | boolean[] = false,
 	typedIn: (StepLanguage | undefined)[] = []
 ): DocBlock[] {
 	const blocks: DocBlock[] = [];
@@ -295,7 +296,8 @@ export function parseTopLevelBlocks(
 		preludeBuf = [];
 	};
 
-	const declRanges = wrapBareProse ? frameFallbackDecls(lines) : [];
+	const canBeWords = (ln: number) => (isNewWords === true ? true : isNewWords && isNewWords[ln]);
+	const declRanges = isNewWords ? frameFallbackDecls(lines) : [];
 	const isInFallbackDecl = (ln: number): boolean =>
 		declRanges.some((r) => ln >= r.startLine && ln <= r.endLine);
 	let i = 0;
@@ -306,7 +308,7 @@ export function parseTopLevelBlocks(
 		if (t.startsWith('/-!')) {
 			if (t.endsWith('-/') && t.length >= 5) {
 				const parsed = parseProseBlock([line]);
-				if (parsed) {
+				if (parsed?.length) {
 					flushPrelude();
 					blocks.push({
 						id: makeBlockId('prose'),
@@ -323,7 +325,8 @@ export function parseTopLevelBlocks(
 				if (end < lines.length) {
 					const rawSlice = lines.slice(i, end + 1);
 					const parsed = parseProseBlock(rawSlice);
-					if (parsed) {
+					// Nothing would be shown of a comment without words.
+					if (parsed?.length) {
 						flushPrelude();
 						blocks.push({
 							id: makeBlockId('prose'),
@@ -350,13 +353,13 @@ export function parseTopLevelBlocks(
 			continue;
 		}
 
-		if (wrapBareProse) {
+		if (canBeWords(i)) {
 			if (isInFallbackDecl(i)) {
 				preludeBuf.push(line);
 				i++;
 				continue;
 			}
-			if (t && typedIn[i] === 'english' && !isLeanCommandLine(line)) {
+			if (t && !isLeanCommandLine(line)) {
 				flushPrelude();
 				blocks.push({ id: makeBlockId('prose'), kind: 'prose', lines: [line] });
 				i++;
@@ -429,7 +432,7 @@ export interface SourceLine {
 	isAdded?: boolean;
 }
 
-function linesOfBlock(block: DocBlock): SourceLine[] {
+export function linesOfBlock(block: DocBlock): SourceLine[] {
 	if (block.kind === 'prelude')
 		return block.rawLines.map((text, offset) => ({
 			text,
@@ -463,13 +466,7 @@ export function sourceLines(doc: BlockDocument): SourceLine[] {
 	const isImport = (l: SourceLine) => l.text.trim().startsWith('import Distill');
 	const textOf = (ls: SourceLine[]) => ls.map((l) => l.text);
 	if (!doc.structuredFromLean) {
-		const raw = doc.blocks.flatMap(linesOfBlock);
-		const parsed = parseTopLevelBlocks(
-			textOf(raw),
-			true,
-			raw.map((l) => l.language)
-		);
-		const out = parsed.flatMap(linesOfBlock);
+		const out = doc.blocks.flatMap(linesOfBlock);
 		const hasDistill = out.some(
 			({ text }) =>
 				text.trim().startsWith('distill ') &&

@@ -16,6 +16,7 @@ import {
 	type BlockOp,
 	type DeclBlock,
 	type PreludeBlock,
+	type ProseBlock,
 	type DocBlock,
 	type ProjectedView,
 	type StepKind,
@@ -28,6 +29,7 @@ import {
 import {
 	computeBlockLineSpans,
 	editProse,
+	linesOfBlock,
 	parseTopLevelBlocks,
 	placesInSource,
 	serializeProseBlock
@@ -571,11 +573,14 @@ interface AtomicViewUnit {
 interface TypedLines {
 	lines: string[];
 	typedIn: (StepLanguage | undefined)[];
+	/** The lines that were not there before, or were blank. */
+	isNew: boolean[];
 }
 
 const inOneView = (lines: string[], language?: StepLanguage): TypedLines => ({
 	lines,
-	typedIn: lines.map(() => language)
+	typedIn: lines.map(() => language),
+	isNew: lines.map(() => false)
 });
 
 function rawLinesForUnit(doc: BlockDocument, u: AtomicViewUnit): TypedLines {
@@ -584,9 +589,8 @@ function rawLinesForUnit(doc: BlockDocument, u: AtomicViewUnit): TypedLines {
 	const b = doc.blocks[u.blockIdx];
 	if (!b) return none;
 	if (b.kind === 'prelude') {
-		if (u.line !== undefined)
-			return { lines: [b.rawLines[u.line]], typedIn: [b.typedIn?.[u.line]] };
-		return { lines: b.rawLines, typedIn: b.rawLines.map((_, i) => b.typedIn?.[i]) };
+		if (u.line !== undefined) return inOneView([b.rawLines[u.line]], b.typedIn?.[u.line]);
+		return { ...inOneView(b.rawLines), typedIn: b.rawLines.map((_, i) => b.typedIn?.[i]) };
 	}
 	if (b.kind === 'remark') return inOneView(b.rawLines);
 	if (b.kind === 'prose') {
@@ -599,7 +603,11 @@ function rawLinesForUnit(doc: BlockDocument, u: AtomicViewUnit): TypedLines {
 	if (!u.coversSubtree) return inOneView(st.rawLines, st.language);
 	const parts: TypedLines[] = [];
 	walkAuthoredSteps([st], (c) => parts.push(inOneView(c.rawLines, c.language)));
-	return { lines: parts.flatMap((p) => p.lines), typedIn: parts.flatMap((p) => p.typedIn) };
+	return {
+		lines: parts.flatMap((p) => p.lines),
+		typedIn: parts.flatMap((p) => p.typedIn),
+		isNew: parts.flatMap((p) => p.isNew)
+	};
 }
 
 function linesEqual(
@@ -617,17 +625,19 @@ function linesEqual(
 }
 
 /**
- * The view that an edited line counts as typed in. A line of code that was there before stays code: a
- * command that Distill does not know does not become prose when a letter of it changes.
+ * The line of the view that `text`, now line `line`, was before: the same one, or one that only changed a
+ * little. `undefined` if it is new.
  */
-function languageOfEdited(
+function lineBefore(
 	proj: ProjectedView,
 	line: number,
-	deltaLines: number
-): StepLanguage | undefined {
-	const owner = proj.owners[line];
-	const wasThere = deltaLines === 0 && owner?.kind === 'prelude' && proj.lines[line].trim() !== '';
-	return wasThere ? owner.typedIn : proj.view;
+	deltaLines: number,
+	text: string
+): ViewLineOwner | undefined {
+	const old = [line, line - deltaLines].find((i) => proj.lines[i] === text);
+	if (old !== undefined) return proj.owners[old];
+	const isEdited = deltaLines === 0 && proj.lines[line]?.trim() !== '';
+	return isEdited ? proj.owners[line] : undefined;
 }
 
 /**
@@ -733,15 +743,19 @@ function reconstructRangePreservingUntouched(
 	const add = (part: TypedLines) => {
 		out.lines.push(...part.lines);
 		out.typedIn.push(...part.typedIn);
+		out.isNew.push(...part.isNew);
 	};
 	for (const u of units) {
 		if (u.end <= editStart) add(rawLinesForUnit(doc, u));
 	}
 	const midEnd = Math.min(newLines.length, Math.max(editStart, editEnd + deltaLines));
 	const edited = newLines.slice(editStart, midEnd);
+	const before = edited.map((l, k) => lineBefore(prevProj, editStart + k, deltaLines, l));
 	add({
 		lines: edited,
-		typedIn: edited.map((_, k) => languageOfEdited(prevProj, editStart + k, deltaLines))
+		typedIn: before.map((o) => (o?.kind === 'prelude' ? o.typedIn : prevProj.view)),
+		// Prose does not show the signs around it, so without them it has to become prose again.
+		isNew: before.map((o) => o === undefined || o.kind === 'prose')
 	});
 	for (const u of units) {
 		if (u.start >= editEnd) add(rawLinesForUnit(doc, u));
@@ -895,7 +909,8 @@ export function mapViewChangeToOp(
 			const line = start + i;
 			if (line < fromLine) return prevProj.owners[line]?.typedIn;
 			if (line >= toLineExcl + deltaLines) return prevProj.owners[line - deltaLines]?.typedIn;
-			return languageOfEdited(prevProj, line, deltaLines);
+			const before = lineBefore(prevProj, line, deltaLines, newLines[line]);
+			return before?.kind === 'prelude' ? before.typedIn : view;
 		});
 	/** The source of some blocks with the change in it. What the change does not touch stays as written. */
 	const editedSource = (from: BlockDocument, first: number, last: number): TypedLines =>
@@ -909,22 +924,72 @@ export function mapViewChangeToOp(
 			first,
 			last
 		);
+	/**
+	 * What takes the place of a block of prose when some of its lines change in Document view. Its other
+	 * lines stay prose, also around a line that has become a command.
+	 */
+	const editedProse = (prose: ProseBlock): DocBlock[] => {
+		const { start, slice } = sliceOwnedRange(
+			prevProj,
+			newLines,
+			deltaLines,
+			fromLine,
+			toLineExcl,
+			(o) => o.blockId === prevProj.owners[fromLine].blockId
+		);
+		const raw = prose.rawLeanLines ?? serializeProseBlock(prose.lines);
+		const withLines = (lines: string[]): DocBlock[] =>
+			lines.length === 0
+				? []
+				: [{ ...prose, id: makeBlockId('prose'), lines, rawLeanLines: editProse(raw, lines) }];
+		const [from, to] = [fromLine - start, toLineExcl + deltaLines - start];
+		const typed = slice.slice(from, to);
+		const asBlocks = parseTopLevelBlocks(
+			typed,
+			true,
+			typed.map(() => view)
+		);
+		const isCommand = asBlocks.some(
+			(b) => b.kind === 'prelude' && b.rawLines.some((l) => l !== '' && leadingWhitespace(l) === '')
+		);
+		if (!isCommand) return withLines(slice);
+		return [...withLines(slice.slice(0, from)), ...asBlocks, ...withLines(slice.slice(to))];
+	};
+	const proseIdx = prevProj.owners[fromLine]?.blockIdx;
+	const isWithinProse =
+		view === 'english' &&
+		prevProj.owners
+			.slice(fromLine, Math.max(toLineExcl, fromLine + 1))
+			.every((o) => o.kind === 'prose' && o.blockIdx === proseIdx);
 	if (!doc.structuredFromLean) {
 		// The view does not show all of the source, such as the signs around a comment, so only the lines
 		// that changed come from the view.
 		const parsed: BlockDocument = { structuredFromLean: true, blocks: unstructuredBlocks(doc) };
-		const source = editedSource(parsed, 0, parsed.blocks.length - 1);
-		return { op: 'replace_unstructured', rawLines: source.lines, typedIn: source.typedIn };
+		const prose = isWithinProse ? parsed.blocks[proseIdx] : undefined;
+		let blocks: DocBlock[];
+		if (prose?.kind === 'prose')
+			blocks = parsed.blocks.toSpliced(proseIdx, 1, ...editedProse(prose));
+		else {
+			const source = editedSource(parsed, 0, parsed.blocks.length - 1);
+			const isNewWords = view === 'english' && source.isNew;
+			blocks = parseTopLevelBlocks(source.lines, isNewWords, source.typedIn);
+		}
+		const written = blocks.flatMap(linesOfBlock);
+		return {
+			op: 'replace_unstructured',
+			rawLines: written.map((l) => l.text),
+			typedIn: written.map((l) => l.language)
+		};
 	}
 	const sliceOwned = (pred: (o: ViewLineOwner) => boolean) =>
 		sliceOwnedRange(prevProj, newLines, deltaLines, fromLine, toLineExcl, pred);
-	const replaceRange = (first: number, last: number): BlockOp => {
+	const replaceRange = (first: number, last: number) => {
 		const slice = editedSource(doc, first, last);
 		return {
-			op: 'replace_block_range',
+			op: 'replace_block_range' as const,
 			startIdx: first,
 			deleteCount: last - first + 1,
-			blocks: parseTopLevelBlocks(slice.lines, view === 'english', slice.typedIn)
+			blocks: parseTopLevelBlocks(slice.lines, view === 'english' && slice.isNew, slice.typedIn)
 		};
 	};
 
@@ -981,22 +1046,20 @@ export function mapViewChangeToOp(
 	if (target.kind === 'prose' && touched.every((o) => o.kind === 'prose')) {
 		// Code view shows the comment as it is written, and with an edit it can stop being one.
 		if (view === 'lean') return replaceRange(touched[0].blockIdx, touched[0].blockIdx);
-		const { slice } = sliceOwned((o) => o.blockId === blockId && o.kind === 'prose');
-		const parsed = parseTopLevelBlocks(
-			slice,
-			true,
-			slice.map(() => 'english')
-		);
-		if (parsed.some((b) => b.kind === 'prelude' && b.rawLines.some((l) => l.trim().length > 0)))
-			return replaceThisBlock(parsed);
-		return { op: 'replace_prose', blockId, lines: slice };
+		const blocks = editedProse(target);
+		if (blocks.length === 0) return { op: 'delete_block', blockId };
+		const [only] = blocks;
+		if (blocks.length === 1 && only.kind === 'prose')
+			return { op: 'replace_prose', blockId, lines: only.lines };
+		return replaceThisBlock(blocks);
 	}
 	if (target.kind === 'prelude' && touched.every((o) => o.kind === 'prelude')) {
 		const { start, slice } = sliceOwned((o) => o.blockId === blockId && o.kind === 'prelude');
 		const typedIn = typedInRange(start, slice.length);
 		if (view === 'english') {
-			const parsed = parseTopLevelBlocks(slice, true, typedIn);
-			if (parsed.length !== 1 || parsed[0].kind !== 'prelude') return replaceThisBlock(parsed);
+			// New words among the code are blocks of their own.
+			const parsed = replaceRange(touched[0].blockIdx, touched[0].blockIdx);
+			if (parsed.blocks.length !== 1 || parsed.blocks[0].kind !== 'prelude') return parsed;
 		}
 		return { op: 'replace_prelude', blockId, rawLines: slice, typedIn };
 	}
