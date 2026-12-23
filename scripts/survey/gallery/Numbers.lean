@@ -50,6 +50,16 @@ theorem even_or_odd (n : Int) : Even n ∨ Odd n := by
   · right
     exact ⟨n / 2, by omega⟩
 
+theorem even_or_odd_nat (n : Nat) : (∃ k, n = 2 * k) ∨ ∃ k, n = 2 * k + 1 := by
+  induction n with
+  | zero => left; exact ⟨0, rfl⟩
+  | succ n ih =>
+    rcases ih with ⟨k, hk⟩ | ⟨k, hk⟩
+    · right
+      exact ⟨k, by omega⟩
+    · left
+      exact ⟨k + 1, by omega⟩
+
 theorem not_even_and_odd (n : Int) (h : Even n) : ¬ Odd n := by
   intro ho
   obtain ⟨a, ha⟩ := h

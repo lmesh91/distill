@@ -769,7 +769,7 @@ private partial def pairBranchGoals
     | .branch _, some b =>
       if b.isOnly then out := out ++ kids
       else if let some isStep := b.induction? then
-        let hypothesis? := (b.hypothesisFor?.map .supposeFor) <|>
+        let hypothesis? := (b.hypothesisFor?.map (.supposeFor · b.hypothesis?)) <|>
           if b.intro.isEmpty then none else some (.introduce b.intro)
         let start := hypothesis?.toArray.map fun (m : Move Formula Reason) =>
           { idx := 0, action := .move m, sourceMode := .lean, spans := #[b.introSpan], source := .written "" : PlannedStep }

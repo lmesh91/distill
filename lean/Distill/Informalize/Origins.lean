@@ -53,6 +53,7 @@ private def learn (known : Known) : PlannedAction → Known
   | .move (.introduce items) => add known (items.filterMap fun | .fact f => some f | _ => none) (some .assumption)
   | .move (.claim claims ..) => add known claims none
   | .move (.suppose fact) => add known #[fact] none
+  | .move (.supposeFor _ (some fact)) => add known #[fact] (some .inductiveHypothesis)
   | .move (.case facts _) => add known facts none
   | _ => known
 

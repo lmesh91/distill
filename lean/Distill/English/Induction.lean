@@ -140,7 +140,7 @@ scoped syntax (name := dcByInduction)
 
 @[distill_clause Move.supposeFor]
 def elabSupposeFor : ClauseElab := onMove fun ref move _ => do
-  let .supposeFor object := move | throwUnsupportedSyntax
+  let .supposeFor object _ := move | throwUnsupportedSyntax
   -- This begins the step, whether or not the base case is finished.
   let isStep (g : MVarId) : TacticM Bool := return (← getGoalTracking).inductionGoals.any fun (g', isStep, _) => g' == g && isStep
   if let g :: others := ← getGoals then

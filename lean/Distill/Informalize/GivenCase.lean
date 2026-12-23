@@ -145,7 +145,7 @@ def GivenCase.asBranch (c : GivenCase) (isInduction : Bool) (goal : Formula) :
     let isGeneral := goal.expr.consumeMData.isForall
     let suppose? : Option (Move Formula Reason) := match c.objects, c.hypotheses with
       | #[object], #[hypothesis] =>
-        if !c.isAboutObject then none else if isGeneral || !hypothesis.expr.consumeMData.isForall then some (.supposeFor object) else none
+        if !c.isAboutObject then none else if isGeneral || !hypothesis.expr.consumeMData.isForall then some (.supposeFor object hypothesis) else none
       | _, _ => none
     (.move (.inductionCase true false),
       #[suppose?.getD (.introduce (c.objects.map (Intro.object ·) ++ c.hypotheses.map (Intro.fact ·)))])

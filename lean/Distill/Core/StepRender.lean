@@ -31,6 +31,7 @@ structure Branch where
   induction? : Option Bool := none
   /-- The object that the induction hypothesis is about. -/
   hypothesisFor? : Option Formula := none
+  hypothesis? : Option Formula := none
   deriving Inhabited
 
 /-- A step that Distill cannot explain by itself. -/
