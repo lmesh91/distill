@@ -35,7 +35,7 @@ scoped wording Move.claim
 scoped wording Move.claim
   "(Substituting|Plugging|Putting) {sources} into {facts} [,]
    [(we ~ (have|get|obtain|conclude|deduce|see|find) [that]|{link})] ~ {claim} {notes}"
-scoped wording (priority := low) Move.claim "{opening} {claim} ~ [{reason}] {notes}"
+scoped wording (priority := low) Move.claim "{opening} {claim} ~ [{reason}] [[,] (since|because) {facts}] {notes}"
 scoped wording Move.claim "It follows ~ [that] {claim} ~ [{reason}] {notes}"
 scoped wording Move.claim "It follows ~ from {facts} that {claim} {notes}"
 scoped wording Move.claim
@@ -96,7 +96,7 @@ scoped wording (priority := high) Move.obtain "(Choose|Pick|Take|Fix) such (a|an
 scoped wording (priority := high) Move.obtain "(Let|Take|Fix) {object} be such an element"
 scoped wording (priority := low) Move.obtain "(Let|Write) {claim}"
 scoped wording (priority := high) Move.witness "(Take|Choose|Consider) {values}"
-scoped wording (priority := high) Move.define "(Let|Set|Put|Define|Where) {values}"
+scoped wording (priority := high + 1) Move.define "(Let|Set|Put|Define|Where) {values}"
 scoped wording (priority := high) Move.witness
   "[(We claim that|We show that|Setting)] {values} {works}"
 

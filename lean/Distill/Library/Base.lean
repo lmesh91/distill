@@ -175,6 +175,8 @@ proof_method (cite_only) (priority := 900) (explains := of_decide_eq_true) "comp
 
 proof_method (cite_only) "associativity and commutativity" := ac_rfl
 
+proof_method "arithmetic" for (_ : Rat) < _, (_ : Rat) ≤ _, (_ : Rat) ≥ _, (_ : Rat) > _ := grind
+
 /-- Multiplying out and collecting terms, and putting equal things in place of each other. -/
 proof_method "algebra" for (_ : Int) = _, (_ : Nat) = _, (_ : Rat) = _ := grobner
 

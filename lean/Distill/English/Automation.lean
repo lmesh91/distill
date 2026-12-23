@@ -1339,7 +1339,7 @@ def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason 
 or bounded closer). -/
 def resolveCitedFact (stx : Syntax) : TacticM ResolvedFact := withMainContext do
   let stateBefore ← saveState
-  let prop ← Term.elabTermEnsuringType (← distillPropToTerm stx) (some (mkSort Level.zero))
+  let prop ← Term.withoutErrToSorry <| Term.elabTermEnsuringType (← distillPropToTerm stx) (some (mkSort Level.zero))
   if prop.hasSorry then return { stx, prop, pf := ← mkSorry prop true, fvarIds := #[] }
   let mut matched? ← findLocalMatch prop
   if matched?.isNone then

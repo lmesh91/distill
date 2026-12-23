@@ -962,10 +962,16 @@ def introduceFact (propStx : Syntax) : TacticM Unit := do
         if !d.isImplementationDetail && (← unpackFVar d.fvarId) then break
 
 /-- Take phrases such as "an even integer n" apart into objects and facts. -/
-private def introductions (items : Array (Intro Syntax)) : TermElabM (Array (Intro Syntax)) :=
+private def introductions (items : Array (Intro Syntax)) (isForAll := false) : TermElabM (Array (Intro Syntax)) :=
   items.flatMapM fun
     | .described names phrase => described (names.map (⟨·⟩)) phrase
     | .fact fact => do
+      -- "Suppose that for some x and y, P" begins a proof about all `x` and `y` with `P`.
+      if isForAll then if let some (phrase, facts) := saidOfSome? fact then
+        let d ← introducedByName #[] phrase
+        let lctx ← getLCtx
+        unless d.names.any (fun x => lctx.usesUserName x.getId) || d.structure?.isSome do
+          return (← described #[] phrase) ++ facts.map .fact
       let facts := extractFactList (mainReading fact)
       let kinds ← facts.mapM newObjects?
       if kinds.all (·.isNone) then return #[.fact fact]
@@ -989,7 +995,10 @@ where
     return if names.any fun x => lctx.usesUserName x.getId then none else some (names, phrase)
 
 def introduce (items : Array (Intro Syntax)) : TacticM Unit := do
-  for item in ← withMainContext (introductions items) do
+  let isForAll ← withMainContext do
+    let .forallE _ T .. ← whnf (← getMainTarget) | return false
+    return !(← isProp T)
+  for item in ← withMainContext (introductions items isForAll) do
     match item with
     | .object x type? => introduceObject ⟨x⟩ type?
     | .member fact =>
@@ -1461,6 +1470,8 @@ private def takeForGranted (body : Syntax) : TacticM Bool := do
     for d in facts do
       let type := (← instantiateMVars d.type).consumeMData
       let some (P, Q) := type.arrow? | continue
+      -- Each case is opened once.
+      if ← facts.anyM fun fact => withReducible (isDefEq fact.type P) then continue
       unless ← openCases P do continue
       for g in ← getGoals, i in [0:(← getGoals).length] do
         let some h ← g.withContext do (← getLCtx).findDeclRevM? fun h => do

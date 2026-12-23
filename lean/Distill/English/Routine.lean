@@ -209,7 +209,37 @@ private def closers (goal : Expr) : MetaM (List String) := do
       let type := (← instantiateMVars d.type).consumeMData
       if type.isForall && type.getForallBody.getAppFn == goal.getAppFn then
         general := s!"apply {d.userName} <;> first | assumption | (and_intros <;> assumption)" :: general
-  return ["assumption", "rfl", "omega"] ++ (if isEquation then ["grobner"] else []) ++ general
+  -- Orders on other numbers than `omega` knows.
+  let isOrder := [``LE.le, ``LT.lt, ``GE.ge, ``GT.gt].any goal.isAppOf
+  return ["assumption", "rfl", "omega"] ++ (if isEquation then ["grobner"] else []) ++ general ++
+    (if isOrder then ["grind"] else [])
+
+/-- The facts that say what something means, as in `∀ x y, R x y ↔ P x y`, with their two sides. -/
+private def equivalences : MetaM (Array (String × Expr × Expr)) := do
+  let mut found := #[]
+  for d in ← getLCtx do
+    if d.isImplementationDetail || !(← isProp d.type) then continue
+    let type := (← instantiateMVars d.type).consumeMData
+    let some (p, q) := type.getForallBody.iff? | continue
+    if type.isForall then
+      found := found.push (s!"{d.userName}{String.join (List.replicate type.getForallBinderNames.length " _")}", p, q)
+  return found
+
+/-- Add what the facts mean by such an equivalence, if that names an object or says two things. -/
+private def throughMeanings (g : MVarId) : TacticM (MVarId × Array String) := do
+  let mut g := g
+  let mut script := #[]
+  let (meanings, decls) ← g.withContext do return (← equivalences, (← getLCtx).decls.toArray.filterMap id)
+  for (meaning, p, q) in meanings do
+    unless q.isAppOf ``Exists || q.isAppOf ``And do continue
+    for d in decls do
+      if d.isImplementationDetail || !(← g.withContext (isProp d.type)) then continue
+      let type := (← instantiateMVars d.type).consumeMData
+      unless type.getAppFn == p.getAppFn && type.getAppNumArgs == p.getAppNumArgs do continue
+      let name ← g.withContext do return (← getLCtx).getUnusedName `h
+      let lean := s!"have {name} := ({meaning}).1 {d.userName}"
+      if let some [g'] ← run? g lean then g := g'; script := script.push lean
+  return (g, script)
 
 /-- Find a script that closes `g`. -/
 private partial def close? (g : MVarId) (fuel : Nat) : TacticM (Option String) := g.withContext do
@@ -241,6 +271,14 @@ private partial def close? (g : MVarId) (fuel : Nat) : TacticM (Option String) :
     return none
   for lean in ← closers goal do
     if ← closes g lean then return some lean
+  if fuel > 0 then
+    for (meaning, p, _) in ← equivalences do
+      unless p.getAppFn == goal.getAppFn && p.getAppNumArgs == goal.getAppNumArgs do continue
+      let saved ← saveState
+      let lean := s!"refine ({meaning}).2 ?_"
+      if let some [g'] ← run? g lean then
+        if let some more ← close? g' fuel then return some s!"{lean}; {more}"
+      restoreState saved
   if goal.isAppOfArity ``Or 2 then
     for (side, tactic) in [(goal.appFn!.appArg!, "left"), (goal.appArg!, "right")] do
       let saved ← saveState
@@ -303,7 +341,9 @@ def routine? (g : MVarId) : TacticM (Option String) := do
       (g, script) := (g', script.push s!"intro {name}")
     let negations := "simp only [not_or, not_exists, not_and, Classical.not_not] at *"
     if let some [g'] ← run? g negations then (g, script) := (g', script.push negations)
-    let (g₁, parts) ← takeApart g
+    let (g₀, meanings) ← throughMeanings g
+    script := script ++ meanings
+    let (g₁, parts) ← takeApart g₀
     let (g₂, more) ← instantiateNegations g₁
     let some last ← closeInCases? g₂ 2 | return none
     return some ("; ".intercalate (script ++ parts ++ more |>.push last).toList)
