@@ -197,14 +197,17 @@ def say (sentence : String) (slots : List (String × Phrase) := []) : Phrase :=
     | [] => out
 
 /-- "a", "a and b", or "a, b, and c". -/
-def listPhrases (ps : List Phrase) : Phrase :=
+def listPhrases (ps : List Phrase) (word : String := "and") : Phrase :=
   match ps with
   | [] => ""
   | [a] => a
-  | [a, b] => a ++ " and " ++ b
+  | [a, b] => a ++ s!" {word} " ++ b
   | a :: more =>
-    more.dropLast.foldl (init := a) (fun (out p : Phrase) => out ++ ", " ++ p) ++ ", and " ++
+    more.dropLast.foldl (init := a) (fun (out p : Phrase) => out ++ ", " ++ p) ++ s!", {word} " ++
       more.getLast!
+
+/-- The same source, but shown to the reader in better words than Distill can read. -/
+def Phrase.shownAs (p shown : Phrase) : Phrase := { p with text := shown.text }
 
 /-- One sentence after another. -/
 def joinSentences : List Phrase → Phrase

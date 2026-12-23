@@ -88,7 +88,7 @@ theorem compl_reverses_subset {α : Type*} {A B : Set α} (h : A ⊆ B) : Bᶜ �
   Let A and B be sets.
   Then A ∪ B ⊆ B ∪ A.
 proof
-  By commutativity of union and reflexivity of the order, A ∪ B ⊆ B ∪ A. -/
+  By commutativity of union, A ∪ B ⊆ B ∪ A. -/
 #guard_msgs (info, drop warning) in
 explain in
 theorem union_subset_comm {α : Type*} (A B : Set α) : A ∪ B ⊆ B ∪ A := by

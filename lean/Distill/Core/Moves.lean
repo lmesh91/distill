@@ -1,3 +1,4 @@
+import Distill.Core.Citations
 import Distill.Core.Formula
 import Distill.Core.Methods
 import Distill.Core.Connectives
@@ -113,6 +114,8 @@ inductive Move (φ ρ : Type) where
 inductive TheoremName where
   | named (phrase : String)
   | leanName
+  /-- By what it says in general, as a library puts it. -/
+  | fact (sentence : String)
   /-- By what it says about the objects of the proof, if that is short. -/
   | statement (f : Formula)
   deriving Inhabited
@@ -128,23 +131,47 @@ structure Reason where
   definition? : Option NameEntry := none
   /-- A tactic that a library has a name for, such as "arithmetic". -/
   method? : Option Method := none
+  /-- Facts that the reader is only reminded of: "by assumption". See `FactOrigin`. -/
+  known : Array Formula := #[]
   deriving Inhabited
 
 def Reason.isNone (r : Reason) : Bool :=
-  r.theorems.isEmpty && r.definition?.isNone && r.method?.isNone
+  r.theorems.isEmpty && r.definition?.isNone && r.method?.isNone && r.known.isEmpty
+
+/-- All its theorems are said by what they say, as in "as squares are never negative". -/
+private def Reason.saysOnlyFacts (r : Reason) : Bool :=
+  !r.theorems.isEmpty && r.theorems.all (·.name matches .fact _)
+
+/-- The words that need "the" before them: "by the triangle inequality", but "by associativity". -/
+private def takesArticle (name : String) : Bool :=
+  let head := (((name.splitOn " of ").headD "").splitOn " for ").headD ""
+  (head.splitOn "'s").length == 1 && !name.startsWith "the " &&
+    ["inequality", "theorem", "lemma", "law", "principle", "formula", "criterion", "identity", "algorithm",
+     "property", "test", "rule"].contains ((head.splitOn " ").getLastD "")
 
 /-- A theorem by its name in English, or else in Lean. -/
 private def Citation.byName (c : Citation) : MetaM Phrase := do
-  if let .named phrase := c.name then return ← theoremPhrase c.declName phrase
+  if let .named phrase := c.name then
+    let said ← theoremPhrase c.declName phrase
+    return if takesArticle phrase then said.shownAs ("the " ++ said) else said
   let name := toString (privateToUserName c.declName)
   theoremPhrase c.declName name (.code name)
 
 /-- What a theorem says, if that is short enough to be a reason. -/
 private def Citation.statement? (c : Citation) : MetaM (Option Phrase) := do
   let .statement f := c.name | return none
-  let s ← f.print
-  if s.isEmpty || s.length > 60 || s.contains '\n' then return none
-  return some (← theoremPhrase c.declName s (.math s))
+  let said ← f.asClaim
+  if said.source.isEmpty || said.source.length > 60 || said.source.contains '\n' then return none
+  return some { said with text := (← theoremPhrase c.declName said.source).text.map fun
+    | .atom info _ => .atom info said.text
+    | part => part }
+
+/-- What a theorem says in general, if a library says it. -/
+private def Citation.fact? (c : Citation) : MetaM (Option Phrase) := do
+  let .fact sentence := c.name | return none
+  return some { source := sentence, text := (← theoremPhrase c.declName sentence).text.map fun
+    | .atom info _ => .atom info (factText sentence)
+    | part => part }
 
 /-- The reason in three grammatical forms. -/
 private structure SaidReason where
@@ -157,36 +184,130 @@ private structure SaidReason where
   statements : List Phrase := []
   /-- It has a name that only Lean uses, which reads better at the start of a sentence. -/
   isLeanName := false
+  /-- In a calculation: "by algebra", or "as closed sets are complements of open ones". -/
+  inside : Phrase := ""
 
-private def Reason.say (r : Reason) : MetaM SaidReason := do
+/-- "homomorphisms preserve products and inverses": facts that differ in one word share the others. -/
+private def listFacts (facts : List Phrase) : Phrase :=
+  let start (p : Phrase) := " ".intercalate (p.source.splitOn " ").dropLast
+  let last (p : Phrase) := (p.source.splitOn " ").getLast!
+  match facts with
+  | p :: q :: _ =>
+    if facts.all (start · == start p) && !p.source.contains '$' && last p != last q then
+      listPhrases facts |>.shownAs ((start p ++ " " : String) ++ listPhrases (facts.map fun p =>
+        { source := last p, text := p.text.map fun
+          | .atom info _ => .atom info #[.text (last p)]
+          | part => part }))
+    else listPhrases facts
+  | _ => listPhrases facts
+
+private partial def Reason.say (r : Reason) : MetaM SaidReason := do
+  if !r.known.isEmpty then
+    let known := listPhrases (← formulaPhrases r.known Formula.sayOrigin)
+    let rest ← say { r with known := #[] }
+    if rest.inside.source.isEmpty then
+      return { after := " by " ++ known, before := "By " ++ known ++ ", ", names := known, inside := "by " ++ known }
+    -- "by assumption and algebra", "by assumption, as squares are never negative"
+    let isNoun := rest.statements.isEmpty && !r.saysOnlyFacts
+    if isNoun then
+      let names := known ++ " and " ++ rest.names
+      return { after := " by " ++ names, before := "By " ++ names ++ ", ", names, inside := "by " ++ names }
+    return { rest with
+      names := known ++ ", " ++ rest.inside, inside := "by " ++ known ++ ", " ++ rest.inside
+      after := " by " ++ known ++ ", " ++ rest.inside, before := "By " ++ known ++ ", and " ++ rest.inside ++ ", " }
   if !r.theorems.isEmpty then
     let statements ← r.theorems.toList.mapM (·.statement?)
     if statements.all (·.isSome) then
       let statements := statements.filterMap id
       let names := listPhrases statements
-      return { statements, after := " since " ++ names, before := "Since " ++ names ++ ", ", names }
-    let names := listPhrases (← r.theorems.toList.mapM (·.byName))
-    let isLeanName := r.theorems.any fun c => !(c.name matches .named _)
-    return { after := " by " ++ names, before := "By " ++ names ++ ", ", names, isLeanName }
+      return { statements, after := " since " ++ names, before := "Since " ++ names ++ ", ", names, inside := "since " ++ names }
+    let (facts, named) := r.theorems.partition (·.name matches .fact _)
+    let names := listPhrases (← named.toList.mapM (·.byName))
+    let facts := listFacts (← facts.toList.filterMapM (·.fact?))
+    let isLeanName := named.any fun c => !(c.name matches .named _)
+    if facts.source.isEmpty then
+      return { after := " by " ++ names, before := "By " ++ names ++ ", ", names, isLeanName, inside := "by " ++ names }
+    if named.isEmpty then
+      return { after := ", as " ++ facts, before := "As " ++ facts ++ ", ", names := facts, inside := "as " ++ facts }
+    return {
+      names := names ++ ", and as " ++ facts, inside := "by " ++ names ++ ", and as " ++ facts
+      after := " by " ++ names ++ ", as " ++ facts, before := "By " ++ names ++ ", and as " ++ facts ++ ", " }
   if let some m := r.method? then
-    return { after := s!" by {m.name}", before := s!"By {m.name}, ", names := m.name }
+    return { after := s!" by {m.name}", before := s!"By {m.name}, ", names := m.name, inside := s!"by {m.name}" }
   let some d := r.definition? | return {}
   let name ← definitionPhrase d.declName s!"definition of {d.phrase}"
   return {
     names := "the " ++ name
+    inside := "by the " ++ name
     after := " by the " ++ name
     before := "By the definition of " ++ (← definitionPhrase d.declName d.phrase) ++ ", " }
+
+/-- Formulas next to each other as one. -/
+private def joinedLatex (text : RichText) : String :=
+  String.join <| text.toList.map fun
+    | .math s latex? => latex?.getD s
+    | part => part.plain
+
+private def joinFormulas (text : RichText) (source : String) : RichText := #[.math source (joinedLatex text)]
 
 private def relationPhrase (symbol : String) : Phrase :=
   let latex := [("=", "="), ("≤", "\\le"), ("<", "<"), ("≥", "\\ge"), (">", ">"), ("↔", "\\iff"), ("⊆", "\\subseteq"),
     ("∣", "\\mid"), ("≠", "\\neq")].lookup symbol
-  { text := #[.math symbol latex], source := symbol }
+  -- A chain of equivalences is about propositions, which are said in words.
+  if symbol == "↔" then { text := #[.text "if and only if"], source := symbol }
+  else { text := #[.math symbol latex], source := symbol }
 
 /-! ## Moves in words -/
 
+/-- The same move with other reasons. -/
+def Move.mapReason (f : ρ → ρ) : Move φ ρ → Move φ ρ
+  | .claim claims facts reason manner closes => .claim claims facts (f reason) manner closes
+  | .apply objects said reason => .apply objects said (f reason)
+  | .reduce goal reason facts => .reduce goal (f reason) facts
+  | .prove goal reason => .prove goal (f reason)
+  | .split parts into reason => .split parts into (f reason)
+  | .obtain objects facts sources reason => .obtain objects facts sources (f reason)
+  | .contradiction facts reason => .contradiction facts (f reason)
+  | .calculate start links => .calculate start (links.map fun l => { l with reason := f l.reason })
+  | m => m
+
+/-- Whether a reason says what a theorem says, and not its name. -/
+private def Reason.saysFact (r : Reason) : Bool := r.theorems.any (·.name matches .fact _)
+
+/-- For the source: a theorem that a reader knows by what it says is found by its name. -/
+private def Reason.byName (r : Reason) : Reason :=
+  { r with theorems := r.theorems.map fun c => if c.name matches .fact _ then { c with name := .leanName } else c }
+
+private def Move.reasons : Move φ ρ → Array ρ
+  | .claim _ _ r _ _ | .apply _ _ r | .reduce _ r _ | .prove _ r | .split _ _ r | .obtain _ _ _ r | .contradiction _ r => #[r]
+  | .calculate _ links => links.map (·.reason)
+  | _ => #[]
+
+/-- The same move, without the facts that have an origin among what it rests on: the reason has them. -/
+private def Move.byOrigin (move : Move Formula Reason) : Move Formula Reason :=
+  let split (facts : Array Formula) (r : Reason) : Array Formula × Reason :=
+    let (known, facts) := facts.partition (·.origin?.isSome)
+    (facts, { r with known })
+  match move with
+  | .claim claims facts r manner closes => let (facts, r) := split facts r; .claim claims facts r manner closes
+  | .reduce goal r facts => let (facts, r) := split facts r; .reduce goal r facts
+  | .obtain objects facts sources r =>
+    let (sources, r') := split sources r
+    -- A definition says no more than what it is applied to.
+    .obtain objects facts sources (if r'.known.isEmpty then r' else { r' with definition? := none })
+  | m => m
+
+/-- Whether an object is shown by another name than its own, because that is taken. -/
+private def isRenamed (x : Formula) (shown : String) : Bool :=
+  ((x.expr.fvarId?.bind x.lctx.find?).map fun d => toString d.userName != shown).getD false
+
 /-- The words for a move. Everything that Distill writes about a proof is here, and
 `Tests.MovesRoundTrip` checks that it can read all of it back as the same move. -/
-def Move.say (move : Move Formula Reason) : MetaM Phrase := Phrase.capitalize <$> go move
+def Move.say (move : Move Formula Reason) : MetaM Phrase := do
+  let shown := move.byOrigin
+  let said ← Phrase.capitalize <$> go shown
+  if !shown.reasons.any fun r => r.saysFact || !r.known.isEmpty then return said
+  return { said with source := (← Phrase.capitalize <$> go (move.mapReason (·.byName))).source }
 where go : Move Formula Reason → MetaM Phrase
   | .introduce items => do
     -- The kind of the objects, if one word fits all of them: "natural number".
@@ -200,7 +321,7 @@ where go : Move Formula Reason → MetaM Phrase
     let ofKind (objects : List Phrase) : Phrase := match kind? with
       | none => listPhrases objects
       | some kind => listPhrases objects ++ " be " ++ (if objects.length == 1 then withArticle kind.one else kind.many)
-    let introduced ← items.toList.mapM fun
+    let say_ (items : Array (Intro Formula)) : MetaM (List (Bool × Phrase)) := items.toList.mapM fun
       | .object x none => return (true, ← x.phrase)
       | .object x (some type) =>
         return (true, Core.say "{x} : {type}" [("x", ← x.phrase), ("type", ← type.phrase)])
@@ -209,9 +330,14 @@ where go : Move Formula Reason → MetaM Phrase
       | .described _ f => return (true, ← f.phrase)
     let sayOne := fun (isObject, p) =>
       if isObject then Core.say "Let {it}." [("it", ofKind [p])] else Core.say "Suppose that {it}." [("it", p)]
-    let sentences := introduced.map sayOne
     -- Distill source has a sentence for each, and the reader sees them joined.
-    let source := "\n".intercalate (sentences.map (·.source))
+    let source := "\n".intercalate ((← say_ items).map (sayOne · |>.source))
+    -- "Let ε > 0", as the goal has just said what `ε` is.
+    let items := items.foldl (init := #[]) fun out item => match out.back?, item with
+      | some (.object x none), .fact f => if isBoundOn x.expr f.expr then out.pop.push (.member f) else out.push item
+      | _, _ => out.push item
+    let introduced ← say_ items
+    let sentences := introduced.map sayOne
     let (objects, facts) := (introduced.filter (·.1), introduced.filter (!·.1))
     let slots := [("objects", ofKind (objects.map (·.2))), ("facts", listPhrases (facts.map (·.2)))]
     let inOrder := (introduced.dropWhile (·.1)).all (!·.1)
@@ -253,11 +379,15 @@ where go : Move Formula Reason → MetaM Phrase
       return Core.say (if facts.isEmpty then "Therefore, {claims}{by}."
         else "Since {facts}, {claims}{by}.") slots
     let similarly := manner == .similarly
-    return Core.say (match facts.isEmpty, similarly with
+    -- Two ways to write the same, such as `¬ 0 ≤ x` and `x < 0`.
+    let isSaid := facts.size == 1 && r.after.source.isEmpty &&
+      slots[1]!.2.text.toList.map (·.plain) == slots[0]!.2.text.toList.map (·.plain)
+    let said := Core.say (match facts.isEmpty, similarly with
       | true, true => "Similarly, we have that {claims}{by}."
       | true, false => "We have that {claims}{by}."
       | false, true => "Similarly, because {facts}, we have that {claims}{by}."
       | false, false => "Because {facts}, we have that {claims}{by}.") slots
+    return if isSaid then said.shownAs (Core.say "We have that {claims}." slots) else said
   | .apply objects result reason => do
     return Core.say "Applying this claim to {objects} gives {claim}{by}."
       [("objects", ← listFormulas objects), ("claim", ← result.asClaim), ("by", (← reason.say).after)]
@@ -270,6 +400,10 @@ where go : Move Formula Reason → MetaM Phrase
       | true, false => "Since {facts}, it suffices to show that {goal}."
       | false, true => "{by}it suffices to show that {goal}."
       | false, false => "{by}since {facts}, it suffices to show that {goal}.") slots
+    if reason.definition?.isSome && !facts.isEmpty then
+      -- The fact names the definition, and English that is read cannot have both.
+      return (Core.say "{by}it suffices to show that {goal}." slots).shownAs
+        (Core.say "Since {facts}, it suffices to show that {goal}." slots)
     if !goal.expr.consumeMData.isFalse || !reason.isNone || !facts.isEmpty then return said
     return { said with text := #[.text "It suffices to find a contradiction."] }
   | .prove goal _ => do
@@ -282,14 +416,15 @@ where go : Move Formula Reason → MetaM Phrase
     let two := parts.size == 2
     let (source, shown) := match into with
       | .inclusions => ("We show both inclusions.", "{by}we show both inclusions: {parts}.")
-      | .directions => ("We show both directions.", "{by}we show both directions: {parts}.")
+      -- The goal says what they are.
+      | .directions => ("We show both directions.", "{by}we show both directions.")
       | .extensional =>
         if two then ("We prove both parts.", "{by}we show both parts: {parts}.")
         else ("We apply extensionality.", "{by}we apply extensionality.")
       | .parts =>
         let done := if two then "We prove both parts." else "We prove all parts."
         (if reason.isNone then done else r.before.source ++ done.decapitalize,
-          if reason.isNone then "It suffices to show {numbered}."
+          if reason.isNone then (if two then "We show both parts." else "We show all parts.")
           else "{by}it suffices to show {numbered}.")
     let numbered := ps.zipIdx.map fun (p, i) => (s!"({i + 1}) " : Phrase) ++ p
     let slots := [("by", r.before), ("parts", listPhrases ps), ("numbered", listPhrases numbered)]
@@ -308,9 +443,10 @@ where go : Move Formula Reason → MetaM Phrase
     if !several && objects.source.isEmpty then
       return Core.say "In the case where {fact}:" [("fact", ← facts[0]!.asClaim)]
     let verb := if several then "hold" else "holds"
-    return Core.say (if objects.source.isEmpty then "Case {facts} {verb}."
-      else "Case {facts} {verb} for some {objects}.")
-      [("facts", ← sayFacts facts), ("verb", verb), ("objects", objects)]
+    let some_ := if objects.source.isEmpty then "" else " for some {objects}"
+    let slots := [("facts", ← sayFacts facts), ("verb", verb), ("objects", objects)]
+    return (Core.say (s!"Case \{facts} \{verb}{some_}.") slots).shownAs
+      (Core.say (s!"In the case where \{facts}{some_}:") slots)
   | .obtain objects facts sources reason => do
     -- "x ∈ A" is said together with the object.
     let isMember := objects.size == 1 && facts[0]?.any fun f =>
@@ -323,7 +459,12 @@ where go : Move Formula Reason → MetaM Phrase
       ("sources", ← sayFacts sources), ("by", r.before)]
     let such := if facts.isEmpty then "" else " such that {facts}"
     if sources.isEmpty && facts.isEmpty && !isMember then
-      return Core.say "Let {objects} be such an element." slots
+      let said := Core.say "Let {objects} be such an element." slots
+      if objects.size != 1 then return said.shownAs (Core.say "Let {objects} be as in this statement." slots)
+      let name := slots[0]!.2.source
+      -- "an N", "a k": how the letter is read decides.
+      let article := if "aefhilmnorsxAEFHILMNORSX".contains (name.front) then "an" else "a"
+      return said.shownAs (Core.say s!"Fix such {article} \{objects}." slots)
     if sources.isEmpty && r.before.source.isEmpty then
       return Core.say (if isMember then s!"Choose \{objects}{such}." else s!"Let \{objects} be{such}.") slots
     let since := if sources.isEmpty then "" else "Since {sources}, "
@@ -332,9 +473,12 @@ where go : Move Formula Reason → MetaM Phrase
       Core.say (s!"\{by}{since.decapitalize}we can choose \{objects}{such}.") slots
   | .witness objects values works => do
     let given ← (objects.zip values).toList.mapM fun (x, v) => do
-      let (x, v) := (← x.print, ← v.print)
-      -- "k = k" is about two things that have the same name.
-      return { mathPhrase s!"{x} = {v}" with text := #[.math (if x == v then x else s!"{x} = {v}")] }
+      let x' := x
+      let (x, v) := (← x.phrase, ← v.phrase)
+      let source := s!"{x.source} = {v.source}"
+      -- If the name is taken, it means something else to the reader.
+      if x.source == v.source || isRenamed x' x.source then return { v with source }
+      return { source, text := joinFormulas (x.text ++ #[.math " = "] ++ v.text) source }
     return Core.say (if !works then "Take {given}."
       else if given.length == 1 then "We claim that {given} works." else "We claim that {given} work.")
       [("given", listPhrases given)]
@@ -363,22 +507,34 @@ where go : Move Formula Reason → MetaM Phrase
   | .done => return "We are done."
   | .omit => return { text := #[.text "Proof omitted (gap)."], source := "Proof omitted." }
   | .calculate start links => do
-    let mut chain ← start.phrase
+    -- Propositions that are equivalent are said in words: "n is even if and only if …".
+    let isLogic := links.all fun l => l.claim.expr.consumeMData.isAppOfArity ``Iff 2
+    let say_ (f : Formula) : MetaM Phrase := do
+      if isLogic then return (← f.phrase).shownAs (← f.asClaim) else f.phrase
+    let shown (p : Phrase) : String := joinedLatex p.text
+    let mut last ← say_ start
+    let mut chain := last
     for link in links do
       let some symbol := ← link.claim.symbol? | return {}
-      chain := chain ++ " " ++ relationPhrase symbol ++ " " ++ (← link.right.phrase)
-      let facts ← listFormulas link.facts Formula.asFact
+      let right ← say_ link.right
+      -- Lean can change how something is written, such as a cast, without a difference for the reader.
+      if (right.source == last.source || shown right == shown last) && (isLogic || links.size > 1) then continue
       let r ← link.reason.say
-      let slots := [("facts", facts), ("by", r.names), ("definition", r.after)]
-      if link.facts.any link.claim.same then
-        chain := chain ++ " (by assumption)"
-        continue
-      chain := chain ++ match link.facts.isEmpty, r.names.source.isEmpty with
+      let slots := [("facts", ← sayFacts link.facts), ("by", r.inside)]
+      let why : Phrase := if link.facts.any link.claim.same then " (by assumption)" else
+        match link.facts.isEmpty, r.inside.source.isEmpty with
         | true, true => ""
         | false, true => Core.say " (since {facts})" slots
-        | true, false => Core.say " (by {by})" slots
-        | false, false => Core.say " (by {by}, since {facts})" slots
-    return Core.say "We have {chain}." [("chain", chain)]
+        | true, false => Core.say " ({by})" slots
+        | false, false => Core.say " ({by}, since {facts})" slots
+      -- At the end of a chain, "1 = 1" only says that what comes before it is true.
+      let isTrue := isLogic && link.right.expr.consumeMData.eq?.any fun (_, a, b) => a == b
+      chain := if isTrue then chain ++ ", which is true" ++ why
+        else chain ++ (if isLogic && chain.source != last.source then ", " else " ") ++ relationPhrase symbol ++ " " ++ right ++ why
+      last := right
+      if isTrue then break
+    if isLogic && chain.source == (← say_ start).source then return {}
+    return Core.say (if isLogic then "We have that {chain}." else "We have {chain}.") [("chain", chain)]
   | .addUp terms => do
     let terms ← terms.toList.mapM fun (times?, term) => do
       let term ← term.asFact

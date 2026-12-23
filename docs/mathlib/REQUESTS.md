@@ -4,6 +4,10 @@ The Mathlib side now also owns Lean → English (`lean/Distill/Informalize/`, th
 
 To try an example, put `import DistillMathlib` and `open Distill.English DistillMathlib` above it and run `lake env lean file.lean` in `lean/mathlib/`. `explain in` prints the English of a declaration, and checks that Distill reads it back as the same statement with a complete proof. `explain (partial) in` allows steps in Lean, and `explain (one_way) in` allows English that is not read back.
 
+## For the owner of the repository
+
+The access token on this machine may not change workflows, so CI does not have the checks for Mathlib yet. [ci.patch](ci.patch) adds a job that builds `lean/mathlib` with Mathlib's cache, runs its tests and proofreads its gallery: `git apply docs/mathlib/ci.patch`, then delete the file. `lake exe survey --check`, which CI runs already, now also fails if the core gallery has a mistake.
+
 ## Wrong or misleading
 
 These say something untrue, so they matter more than coverage.
@@ -22,7 +26,15 @@ These say something untrue, so they matter more than coverage.
 
 The reader sees "for every g ∈ G" and "Let a and b be elements of G.", but the source says `g : G`, because in "Suppose that for every g ∈ G, …" and "Let a be an element of G." the `G` of an earlier "Let G be a group" is not known to be a type.
 
-### 12. Changes that we made on this side
+### 12. "Since f is injective, it suffices to show that f x = f y"
+
+The reader sees this. The source still says "By the definition of injective, it suffices to show that f x = f y", because "Since …, it suffices to show that …" does not parse. With it, `Move.reduce` can write what the reader sees.
+
+### 13. Better words that only the reader sees
+
+`Phrase.shownAs` gives the reader other words than the source, where English cannot be read yet: "Let ε > 0 be a real number", "Fix such an N", "by the choice of N₁", "by assumption", "f and g are injective", "x ∈ A, x ∈ B, and x ∈ C", "either there exists k such that …, or there exists …", "In the case where n = 2k for some k:", "x < 0" for `¬ 0 ≤ x`, "as squares are never negative". Reading any of them would let the source say it too. "By the choice of N₁" would have to look for the facts that came with `N₁`.
+
+### 14. Changes that we made on this side
 
 - `typeOfMember?`: with Mathlib, "Let x ∈ A" took the set `A` for a type, since it can be turned into one.
 - `lowerStatementLinesOpt`: "Let α be a lattice. Let A be a set." got two types `α`.

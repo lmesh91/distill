@@ -3,7 +3,10 @@
 Branch `lmesh/scaling-mathlib`, 2026-12-22. Owns `lean/Distill/Informalize/`, the methods and `lean/mathlib/`. `lmesh/scaling` is merged up to a412cd9.
 
 **Works**
-- [gallery.md](gallery.md): thirty ordinary proofs in Lean and in English, all explained in full. `python3 gallery.py` writes it again. Read it after every change to the wording.
+- [gallery.md](gallery.md): ordinary proofs in Lean, and in English as a reader sees them. `python3 gallery.py` writes it again. Read it after every change to the wording. The proofreader finds nothing in it. CI will check that when [ci.patch](ci.patch) is applied, which needs a token that may change workflows.
+- Theorems are cited as a mathematician would: by name, by what they say (`distill fact`), or not at all (`distill obvious`), see `Core/Citations.lean` and `DistillMathlib/Citations.lean`.
+- LaTeX for any term with a pattern: `distill latex (Real.sqrt x) "\\sqrt{#x}"`, see `DistillMathlib/Latex.lean`.
+- Long facts are said once, then "by the choice of N₁" or "by assumption" (`Informalize/Origins.lean`).
 - `obtain`, `rcases`, `rintro` (also with `rfl`), `cases`, `induction`, `match`, `by_cases`, `split` and the same in terms are read from the eliminator in the proof (`Informalize/Eliminations.lean`), so no tactic has code of its own. A theorem that uses itself is an induction.
 - `by_contra`, `exfalso`, `absurd`, `contradiction`; `use`, `refine` and other proofs with holes; `subst`, `ext`, `funext`, `congr`. `rename_i`, `classical` and `clear` are not steps.
 - What the last sentence said is not said again (`Informalize/Tidy.lean`).

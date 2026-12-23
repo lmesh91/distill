@@ -156,8 +156,12 @@ partial def planPartial (declName : Name) (goal proof : Expr) : MetaM (Option (A
         return some ((← introMoves (← xs.mapM (·.fvarId!.getDecl)) goal.consumeMData.isFalse) ++ rest)
   match proof.getAppFnArgs with
   | (``Exists.intro, #[_, p, value, inner]) =>
-    let goal := (mkApp p value).headBeta
-    let some rest ← planPartial declName goal inner | return none
+    let goal' := (mkApp p value).headBeta
+    let some rest ← planPartial declName goal' inner | return none
+    -- Nobody has heard of the `r` in `∃ r, a = r + r` when the goal is that `a` is even.
+    if !goal.consumeMData.isAppOf ``Exists && inner.consumeMData.getAppFn.isMVar then
+      if let some concept ← try resolveOverload? goal catch _ => pure none then
+        return some #[.reduce (← Formula.of goal') { definition? := concept }]
     return some (#[← witnessMove p value false] ++ rest)
   | (``And.intro, #[a, b, p, q]) =>
     let isOpen (e : Expr) := e.hasExprMVar

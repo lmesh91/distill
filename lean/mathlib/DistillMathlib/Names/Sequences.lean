@@ -41,7 +41,7 @@ attribute [distill_name completeness] cauchySeq_tendsto_of_complete
 
 /-! ## Real numbers -/
 
-attribute [distill_name triangle inequality] abs_add_le
+attribute [distill_name triangle inequality] abs_add_le abs_sub_le
 attribute [distill_name reverse triangle inequality] abs_abs_sub_abs_le_abs_sub
 attribute [distill_name Archimedean property] exists_nat_gt
 

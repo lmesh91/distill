@@ -696,6 +696,78 @@ private partial def notationToLatex (stx : Syntax) : MetaM String := do
   | .node _ _ args => return " ".intercalate ((← args.mapM notationToLatex).filter (· != "")).toList
   | .missing => throwError "nothing to typeset"
 
+/-- Whether `e` is typeset as something that goes on to the end, such as a sum. -/
+private def goesOn (e : Expr) : MetaM Bool := do
+  let some (template, _) ← latexPattern? e | return false
+  let parts := readTemplate template
+  return parts.contains (TemplatePart.slot "x" false) && (parts.back? matches some (TemplatePart.slot ..))
+
+/-- What a slot needs around it: nothing between braces or bars, and parentheses before `^` or `(`. The
+number is how tightly something has to bind to stand there by itself. -/
+private def slotLevel (before after : String) (isLast hasVariable isApplied : Bool) : Nat :=
+  let before := before.trimAsciiEnd.toString
+  let opens := ["{", "(", "|", "\\|", ",", "[", "\\lfloor", "\\lceil", "\\langle"].any (before.endsWith ·)
+  let isSide := ["=", "<", "\\to", "\\in", "\\equiv"].any (before.endsWith ·) || [" =", " <", " \\equiv"].any (after.startsWith ·)
+  if ["^", "_", "(", "'", "!"].any (after.startsWith ·) then 86
+  else if (opens && !isLast) || ["}", ")", ","].any (after.startsWith ·) then 0
+  else if isApplied then 66
+  else if isSide then 51
+  else if isLast && hasVariable then 66 else 86
+
+/-- Fill a pattern's template. `go` typesets what goes into a slot. -/
+private def fillTemplate (go : Expr → Nat → MetaM String) (template : String) (slots : Array (Name × Expr))
+    (outerPrec : Nat) : MetaM String := do
+  let parts := readTemplate template
+  let textAt (i : Nat) : String := match parts[i]? with
+    | some (TemplatePart.text s) => s
+    | _ => ""
+  -- "#A \\cup #B" binds as tightly as its operator.
+  if let #[TemplatePart.slot a false, TemplatePart.text op, TemplatePart.slot b false] := parts then
+    if let some p := [("\\cup", 65), ("\\cap", 70), ("\\subseteq", 50), ("\\subset", 50), ("\\times", 70)].lookup op.trimAscii.toString then
+      let side (name : String) := ((slots.find? (·.1 == .mkSimple name)).map (·.2)).getD (mkConst `_)
+      return wrapPrec s!"{← go (side a) p}{op}{← go (side b) (p + 1)}" p outerPrec
+  let hasVariable := parts.contains (TemplatePart.slot "x" false)
+  let endsWithSlot := parts.back? matches some (TemplatePart.slot ..)
+  let less (e : Expr) (level : Nat) : MetaM String := do
+    if let some n := e.nat? then return toString (n - 1)
+    if let (``HAdd.hAdd, #[_, _, _, _, m, k]) := e.getAppFnArgs then if k.nat? == some 1 then return ← go m level
+    return s!"{← go e 65} - 1"
+  let said (x? : Option Expr) : MetaM String := do
+    let mut out := ""
+    for part in parts, i in [0:parts.size] do
+      match part with
+      | TemplatePart.text s => out := out ++ s
+      | TemplatePart.slot name oneLess =>
+        if name == "x" then if let some x := x? then out := out ++ (← go x 0); continue
+        let some (_, value) := slots.find? (·.1 == .mkSimple name) | continue
+        let mut value := value
+        let mut isApplied := false
+        if let some x := x? then
+          let type ← whnf (← inferType value)
+          if type.isForall then if ← isDefEq type.bindingDomain! (← inferType x) then
+              value := (mkApp value x).headBeta
+              isApplied := true
+        let level := slotLevel (if i == 0 then "" else textAt (i - 1)) (textAt (i + 1)) (i + 1 == parts.size) hasVariable isApplied
+        out := out ++ (← if oneLess then less value level else go value level)
+    return out
+  let isRelation := (List.range parts.size).any fun i => [" = ", " < ", " \\equiv "].any fun r => ((textAt i).splitOn r).length > 1
+  let precedence :=
+    if isRelation && !(hasVariable && (textAt (parts.size - 2)).endsWith "} ") then 50
+    else if hasVariable && endsWithSlot then 66
+    else if parts[0]? matches some (TemplatePart.slot ..) then 75 else 100
+  unless hasVariable do return wrapPrec (← said none) precedence outerPrec
+  -- The variable of the first function, or one that goes with its type.
+  let function? ← slots.findSomeM? fun (_, f) => do
+    if let .lam n t _ _ := f.consumeMData then return some (n.eraseMacroScopes, t)
+    let .forallE _ t _ _ ← whnf (← inferType f) | return none
+    return some (if t.isConstOf ``Nat then `n else `x, t)
+  let some (name, type) := function? | return ← said none
+  -- A name that the formula does not use for something else.
+  let used ← slots.flatMapM fun (_, e) => (collectFVars {} e).fvarIds.mapM (·.getUserName)
+  let letters := if type.isConstOf ``Nat then ["n", "m", "k", "i"] else ["x", "y", "z", "t"]
+  let name := if !used.contains name then name else (letters.map Name.mkSimple |>.find? (!used.contains ·)).getD name
+  withLocalDeclD name type fun x => return wrapPrec (← said (some x)) precedence outerPrec
+
 /-- Render an elaborated Lean `Expr` directly to LaTeX using the active notation registry
 (including `#1`/`#2` templates, infix/prefix/postfix/constant notations, and built-in connectives). -/
 partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
@@ -712,6 +784,7 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
     | .lit (.strVal s) => return "\\text{" ++ s ++ "}"
     | .const c _ =>
       if c == ``sorryAx then return "\\text{?}"
+      if let some (template, slots) ← latexPattern? e then return ← fillTemplate go template slots outerPrec
       if let some entry ← findNotation? e then
         if entry.fixity == "constant" || (!entry.isTemplate && !entry.latex.isEmpty) then
           return entry.latex
@@ -760,6 +833,7 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
             return wrapPrec s!"{← go a 51} {symbol} {← go b 51}" 50 outerPrec
       if e.isAppOfArity ``ite 5 then
         return s!"\\begin\{cases} {← go args[3]! 0} & \\text\{if } {← go args[1]! 0} \\\\ {← go args[4]! 0} & \\text\{otherwise} \\end\{cases}"
+      if let some (template, slots) ← latexPattern? e then return ← fillTemplate go template slots outerPrec
       if let .const c _ := fn then
         -- Built-in core logic & set/arithmetic operators
         if c == ``Eq && args.size >= 3 then
@@ -831,7 +905,10 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
           let level (i : Nat) := if isOperator then precedence + i else 0
           let sides? ← match exArgs with
             | #[a] => pure (some ((a, ← go a (level 0)), (a, "")))
-            | #[a, b] => pure (some ((a, ← go a (level 0)), (b, ← go b (level 1))))
+            | #[a, b] =>
+              -- `2 \sum a_i` needs no parentheses, since the sum goes on to the end.
+              let b' ← go b (if ← goesOn b then 0 else level 1)
+              pure (some ((a, ← go a (level 0)), (b, b')))
             | _ => pure none
           if let some (left, right) := sides? then
             if let some rule := latexRule? env c left right then

@@ -49,6 +49,8 @@ structure PlannedStep where
   groupedChildren : Array PlannedStep := #[]
   /-- What automation did inside the step, for a reader who opens it. -/
   trace : Array (Move Formula Reason) := #[]
+  /-- Why an English claim holds, if its author does not say. -/
+  justification? : Option (Move Formula Reason) := none
   /-- The goals that a split leaves. -/
   branches : Array Branch := #[]
   admittedDeps : Array Nat := #[]
