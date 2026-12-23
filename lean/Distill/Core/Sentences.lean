@@ -130,11 +130,19 @@ private def hasNotation (e : Expr) : MetaM Bool := do
   let stx ← PrettyPrinter.delab e
   return !(stx.raw.isOfKind ``Parser.Term.app || stx.raw.isIdent || stx.raw.isOfKind ``Parser.Term.explicit)
 
+/-- What a sentence is about. It does not start with a bare `x ↦ x²`, but with "the function x ↦ x²". -/
+private def sayAbout (e : Expr) : MetaM Phrase := do
+  let said ← formulaPhrase e
+  let .lam _ type _ _ := e.consumeMData | return said
+  let isRelation ← lambdaTelescope e fun _ body => isProp body
+  let kind := if isRelation then "relation" else if type.isConstOf ``Nat then "sequence" else "function"
+  return said.shownAs (s!"the {kind} " ++ said)
+
 /-- "n is even", "A and B are disjoint", "a divides b", or that it is not so. -/
 private def sayConcept? (e : Expr) (isNegated : Bool) : MetaM (Option Phrase) := do
   if (← conceptKeyKnown e) == false || (← hasNotation e) then return none
   let some said ← conceptOf? e [.property, .ofType] | return none
-  let subjects ← said.subjects.toList.mapM fun s => formulaPhrase s
+  let subjects ← said.subjects.toList.mapM sayAbout
   let isPlural := subjects.length > 1
   let is := (if isPlural then " are " else " is ") ++ (if isNegated then "not " else "")
   let rest : Phrase := match said.concept.wordClass with
@@ -156,7 +164,7 @@ def saidOfOne? (e : Expr) : MetaM (Option (Phrase × Phrase)) := do
   let some said ← conceptOf? e [.property, .ofType] | return none
   let #[subject] := said.subjects | return none
   if said.concept.wordClass != .adjective then return none
-  return some (← formulaPhrase subject, said.one)
+  return some (← sayAbout subject, said.one)
 
 /-- "f and g are injective" for several things that are said of one subject each. -/
 def sayTogether? (said : List (Option (Phrase × Phrase))) : Option Phrase := do
@@ -331,8 +339,8 @@ where
   parts (op : Name) (e : Expr) : List Expr :=
     if e.consumeMData.isAppOfArity op 2 then e.consumeMData.appFn!.appArg! :: parts op e.consumeMData.appArg! else [e]
   /-- Go under a binder, with a name that says enough about its type. -/
-  bind (needsTypes : Bool) (x : Name) (type body : Expr) (index : Nat)
-      (k : Phrase → Option SaidConcept → (object body : Expr) → MetaM Phrase) : MetaM Phrase := do
+  bind {α : Type} (needsTypes : Bool) (x : Name) (type body : Expr) (index : Nat)
+      (k : Phrase → Option SaidConcept → (object body : Expr) → MetaM α) : MetaM α := do
     let name ← boundName x index
     let noun? ← if needsTypes then typeNoun? type else pure none
     let mut shown := mathPhrase name
@@ -346,8 +354,8 @@ where
   bounded (needsTypes : Bool) (x : Phrase) (noun? : Option SaidConcept) (v body : Expr) : MetaM (Phrase × Expr) := do
     let (``And, #[p, q]) := body.consumeMData.getAppFnArgs | return (x, body)
     if isBoundOn v p && (noun?.isSome || !needsTypes) then return (← formula p, q) else return (x, body)
-  /-- "natural numbers m and n and every set A" -/
-  sayObjects (needsTypes : Bool) (xs : List SaidObject) : Phrase := Id.run do
+  /-- Objects of one kind next to each other, where nothing is said of one alone. -/
+  groupObjects (needsTypes : Bool) (xs : List SaidObject) : List (List Phrase × SaidObject) := Id.run do
     let mut groups : List (List Phrase × SaidObject) := []
     for x in xs do
       let isSame := groups.getLast?.any fun (_, y) => match y.noun?, x.noun? with
@@ -360,6 +368,10 @@ where
       groups := match groups.getLast? with
         | some (ys, y) => if isSame && !isAlone then groups.dropLast ++ [(ys ++ [x.shown], y)] else groups ++ [([x.shown], x)]
         | none => [([x.shown], x)]
+    return groups
+  /-- "every natural number n and every set A" -/
+  sayObjects (needsTypes : Bool) (xs : List SaidObject) : Phrase := Id.run do
+    let groups := groupObjects needsTypes xs
     let say_ : List Phrase × SaidObject → Phrase := fun (xs, x) => x.noun?.elim (listPhrases xs) (·.named xs)
     let quantifier (g : List Phrase × SaidObject) : Phrase := if g.1.length > 1 && g.2.noun?.isSome then "all " else "every "
     match groups with
@@ -367,6 +379,39 @@ where
     | first :: more =>
       return more.foldl (init := ("for " : Phrase) ++ quantifier first ++ say_ first) fun out g =>
         out ++ " and " ++ quantifier g ++ say_ g
+  /-- The objects of `∃ x y, P`, with the words for `P`. -/
+  existing (needsTypes : Bool) (e : Expr) (index : Nat) (objects : Array Expr := #[]) : MetaM (List SaidObject × Phrase) := do
+    let (``Exists, #[_, .lam x type body _]) := e.consumeMData.getAppFnArgs
+      | return ([], ← go needsTypes e (.about objects))
+    bind needsTypes x type body index fun x noun? v body => do
+      let (shown, rest) ← bounded needsTypes x noun? v body
+      let (more, said) ← existing needsTypes rest (index + 1) (objects.push v)
+      return ({ shown, noun?, isBounded := shown.source != x.source } :: more, said)
+  /-- `∃ x, P` as "there exists x such that P", and `∃ x y, P` as "there exist x and y such that P". -/
+  sayExists (needsTypes : Bool) (x : Name) (type body : Expr) (index : Nat) (isNegated : Bool) : MetaM Phrase :=
+    bind needsTypes x type body index fun x noun? v body => do
+      let (shown, body) ← bounded needsTypes x noun? v body
+      let object := match noun? with
+        | some n => if isNegated then n.named [shown] else withArticle (n.named [shown])
+        | none => shown
+      let said := say (if isNegated then "there is no {x} such that {body}" else "there exists {x} such that {body}")
+        [("x", object), ("body", ← go needsTypes body (.about #[v]))]
+      if !body.consumeMData.isAppOfArity ``Exists 2 then return said
+      let (more, inner) ← existing needsTypes body (index + 1) #[v]
+      let groups := groupObjects needsTypes ({ shown, noun?, isBounded := shown.source != x.source } :: more)
+      -- "no integers a and b" is clear, and "no integer a and set B" is not.
+      if isNegated && groups.length > 1 then return said
+      let objects := groups.map fun (xs, x) => match x.noun? with
+        | some n => if xs.length == 1 && !isNegated then withArticle (n.named xs) else n.named xs
+        | none => listPhrases xs
+      return said.shownAs <| say (if isNegated then "there are no {xs} such that {body}" else "there exist {xs} such that {body}")
+        [("xs", listPhrases objects), ("body", inner)]
+  /-- `P`, `Q` and `R` for `P → Q → R`, if the words for `P` and `Q` can be joined. -/
+  premises (e : Expr) : MetaM (List Expr × Expr) := do
+    let .forallE _ p q _ := e.consumeMData | return ([], e)
+    if q.hasLooseBVars || !(← isProp p) || !(← (parts ``And p).allM isSimple) then return ([], e)
+    let (more, claim) ← premises q
+    return (parts ``And p ++ more, claim)
   go (needsTypes : Bool) (e : Expr) (scope : Scope := .nothing)
       (vars : List SaidObject := []) : MetaM Phrase := do
     let e := e.consumeMData
@@ -391,6 +436,13 @@ where
       let isNested := goesOn || (← shapeOf? q) == some .implies || q.isForall
       let said := say (if isNested then "if {p}, then {q}" else "if {p} then {q}")
         [("p", p), ("q", ← go needsTypes q (.if_ scope.objects))]
+      if q.isForall then
+        let (ps, claim) ← premises e
+        -- "If P, then if Q then R" asks for Q too late.
+        if ps.length > 1 && !claim.isForall then
+          let slots := [("ps", listPhrases (← ps.mapM fun p => simple p)), ("claim", ← go needsTypes claim (.if_ scope.objects))]
+          return forEvery <| said.shownAs <| say
+            (if claim.consumeMData.isFalse then "if {ps}, then we have a contradiction" else "if {ps}, then {claim}") slots
       if !q.consumeMData.isFalse then return forEvery said
       return forEvery (said.shownAs (say "if {p}, then we have a contradiction" [("p", p)]))
     | some .iff, _ =>
@@ -411,18 +463,10 @@ where
       return forEvery (sides[0]! ++ " if and only if " ++ sides[1]!)
     | some .exists_, _ =>
       let .lam x type body _ := e.appArg! | return forEvery (← formula e)
-      return forEvery (← bind needsTypes x type body vars.length fun x noun? v body => do
-        let (x, body) ← bounded needsTypes x noun? v body
-        let object := match noun? with
-          | some n => withArticle (n.named [x])
-          | none => x
-        return say "there exists {x} such that {body}" [("x", object), ("body", ← go needsTypes body (.about #[v]))])
+      return forEvery (← sayExists needsTypes x type body vars.length (isNegated := false))
     | some .not, _ =>
       if let .lam x type body _ := if e.appArg!.consumeMData.isAppOfArity ``Exists 2 then e.appArg!.consumeMData.appArg! else e then
-        return forEvery (← bind needsTypes x type body vars.length fun x noun? v body => do
-          let (x, body) ← bounded needsTypes x noun? v body
-          return say "there is no {x} such that {body}" [("x", noun?.elim x (·.named [x])),
-            ("body", ← go needsTypes body (.about #[v]))])
+        return forEvery (← sayExists needsTypes x type body vars.length (isNegated := true))
       return forEvery ("it is not the case that " ++ (← go needsTypes e.appArg!))
     | some shape, _ =>
       let ps := parts (if shape == .and then ``And else ``Or) e
@@ -450,6 +494,12 @@ where
         return forEvery (said.shownAs together)
       return forEvery (said.shownAs (listPhrases (first ++ [last]) word.trimAscii.toString))
     | none, _ =>
+      -- `∃! x, P`, which Lean itself does not have.
+      if let (`ExistsUnique, #[_, .lam x type body _]) := e.getAppFnArgs then
+        let shown ← bind needsTypes x type body vars.length fun x noun? v body => do
+          return say "there is exactly one {x} such that {body}" [("x", noun?.elim x (·.named [x])),
+            ("body", ← go needsTypes body (.about #[v]))]
+        return forEvery ((← formula e).shownAs shown)
       if objectsLast && !vars.isEmpty then return (← simple e) ++ " " ++ sayObjects needsTypes vars
       return forEvery (← simple e)
 

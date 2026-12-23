@@ -61,7 +61,7 @@ Let $a$, $b$, and $c$ be natural numbers. Suppose that $a \mid b$ and $b \mid c$
 - We show that $a \mid a m n$.
   - We have that $a m n = a (m n)$ by algebra.
     - We have $a m n$ $=$ $a (m n)$.
-  - Since $a m n = a (m n)$, $a \mid a m n$ by the definition of divisibility.
+  - Hence $a \mid a m n$ by the definition of divisibility.
 
 ### even_or_odd'
 
@@ -164,8 +164,8 @@ Let $n$ be a natural number. Suppose that $n^{2}$ is even. Then $n$ is even.
 *Proof.*
 
 - Suppose, for contradiction, that $n$ is not even.
-- Because $n$ is not even, we have that $n$ is odd.
-- Because $n$ is odd, we have that $n^{2}$ is odd, as powers of an odd number are odd.
+- Then $n$ is odd.
+- Hence $n^{2}$ is odd, as powers of an odd number are odd.
 - This contradicts the fact that $n^{2}$ is even.
 
 ### no_largest
@@ -215,7 +215,7 @@ Let $n$ be an integer. Then $n^{2} \bmod 3 = 0$ or $n^{2} \bmod 3 = 1$.
   - Since $1 < n \bmod 3$, $3 (n / 3) \le n$, and $n \le 3 (n / 3) + 1$, we have a contradiction.
   - Suppose that $2 < n \bmod 3$.
   - The rest is long and is not shown.
-- Since $n \bmod 3 = 0$, $n \bmod 3 = 1$, or $n \bmod 3 = 2$, we consider three cases.
+- We consider three cases.
 - In the case where $n \bmod 3 = 0$:
   - It suffices to show that $n^{2} \bmod 3 = 0$.
   - Since $n \bmod 3 = 0$, $n^{2} \bmod 3 = 0$ by simplification.
@@ -254,7 +254,7 @@ Let $A$, $B$, and $C$ be sets. Then $A \cap (B \cup C) = A \cap B \cup A \cap C$
 - We show both directions.
 - First, we show that if $x \in A \cap (B \cup C)$ then $x \in A \cap B \cup A \cap C$.
   - Suppose that $x \in A \cap (B \cup C)$.
-  - Since $x \in A \cap (B \cup C)$, we consider two cases.
+  - We consider two cases.
   - In the case where $x \in A$ and $x \in B$:
     - It suffices to show that $x \in A \cap B$.
     - Since $x \in A$ and $x \in B$, $x \in A \cap B$ by the definition of intersection.
@@ -263,7 +263,7 @@ Let $A$, $B$, and $C$ be sets. Then $A \cap (B \cup C) = A \cap B \cup A \cap C$
     - Since $x \in A$ and $x \in C$, $x \in A \cap C$ by the definition of intersection.
 - Next, we show that if $x \in A \cap B \cup A \cap C$ then $x \in A \cap (B \cup C)$.
   - Suppose that $x \in A \cap B \cup A \cap C$.
-  - Since $x \in A \cap B \cup A \cap C$, we consider two cases.
+  - We consider two cases.
   - In the case where $x \in A$ and $x \in B$:
     - We show that $x \in A \cap (B \cup C)$.
       - Because $x \in B$, we have that $x \in B \cup C$ by the definition of union.
@@ -340,26 +340,26 @@ Let $f$ be a function from $α$ to $β$. Let $A$ and $B$ be sets of elements of 
 - We show both directions.
 - First, we show that if $y \in f(A \cup B)$ then $y \in f(A) \cup f(B)$.
   - Suppose that $y \in f(A \cup B)$.
-  - Since $y \in f(A \cup B)$, we consider two cases.
+  - We consider two cases.
   - In the case where $x \in A$ and $y = f(x)$ for some $x$:
     - We show that $f(x) \in f(A) \cup f(B)$.
       - Because $x \in A$, we have that $f(x) \in f(A)$ by the definition of image.
-      - Since $f(x) \in f(A)$, $f(x) \in f(A) \cup f(B)$ by the definition of union.
+      - Hence $f(x) \in f(A) \cup f(B)$ by the definition of union.
   - In the case where $x \in B$ and $y = f(x)$ for some $x$:
     - We show that $f(x) \in f(A) \cup f(B)$.
       - Because $x \in B$, we have that $f(x) \in f(B)$ by the definition of image.
-      - Since $f(x) \in f(B)$, $f(x) \in f(A) \cup f(B)$ by the definition of union.
+      - Hence $f(x) \in f(A) \cup f(B)$ by the definition of union.
 - Next, we show that if $y \in f(A) \cup f(B)$ then $y \in f(A \cup B)$.
   - Suppose that $y \in f(A) \cup f(B)$.
-  - Since $y \in f(A) \cup f(B)$, we consider two cases.
+  - We consider two cases.
   - In the case where $x \in A$ and $f(x) = y$ for some $x$:
     - We show that $f(x) \in f(A \cup B)$.
       - Because $x \in A$, we have that $x \in A \cup B$ by the definition of union.
-      - Since $x \in A \cup B$, $f(x) \in f(A \cup B)$ by the definition of image.
+      - Hence $f(x) \in f(A \cup B)$ by the definition of image.
   - In the case where $x \in B$ and $f(x) = y$ for some $x$:
     - We show that $f(x) \in f(A \cup B)$.
       - Because $x \in B$, we have that $x \in A \cup B$ by the definition of union.
-      - Since $x \in A \cup B$, $f(x) \in f(A \cup B)$ by the definition of image.
+      - Hence $f(x) \in f(A \cup B)$ by the definition of image.
 
 ### subset_preimage_image
 
@@ -375,7 +375,7 @@ Let $f$ be a function from $α$ to $β$. Let $A$ be a set of elements of $α$. T
 
 - Let $x \in A$.
   - By the definition of subset, it suffices to show that for every $x \in A$, $x \in f^{-1}(f(A))$.
-- Since $x \in A$, $x \in f^{-1}(f(A))$ by the definition of preimage.
+- Then $x \in f^{-1}(f(A))$ by the definition of preimage.
 
 ### cantor
 
@@ -399,7 +399,7 @@ Let $f$ be a function from $α$ to $\mathcal{P}(α)$. Then $f$ is not surjective
 *Proof.*
 
 - Suppose, for contradiction, that $f$ is surjective.
-- Since $f$ is surjective, we can choose $a$ such that $f(a) = \{x \mid x \notin f(x)\}$.
+- Then we can choose $a$ such that $f(a) = \{x \mid x \notin f(x)\}$.
 - We show that $a \in f(a)$ if and only if $a \notin f(a)$.
   - We show both directions.
   - First, we show that if $a \in f(a)$ then $a \notin f(a)$.
@@ -429,7 +429,7 @@ Let $A$, $B$, and $C$ be sets. Suppose that $A \subseteq B$ and $B \cap C = \emp
 *Proof.*
 
 - Suppose, for contradiction, that $A \cap C \neq \emptyset$.
-- Since $A \cap C \neq \emptyset$, we can choose $x \in A$ such that $x \in C$.
+- Then we can choose $x \in A$ such that $x \in C$.
 - Because $A \subseteq B$, $x \in A$, and $x \in C$, we have that $x \in B \cap C$ by the definition of intersection.
 - Because $B \cap C = \emptyset$ and $x \in B \cap C$, we have that $x \in \emptyset$.
 - This is a contradiction.
@@ -462,17 +462,17 @@ Let $a$ be a function from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ and $M$ be real
 - Suppose, for contradiction, that $L \neq M$.
 - We show that $0 < \frac{|L - M|}{2}$.
   - Because $L \neq M$, we have that $0 < |L - M|$, as $|x| > 0$ for every $x \neq 0$.
-  - Since $0 < |L - M|$, $0 < \frac{|L - M|}{2}$ by linear arithmetic.
+  - Hence $0 < \frac{|L - M|}{2}$ by linear arithmetic.
     - Suppose that $\frac{|L - M|}{2} \le 0$.
     - Adding $0 < |L - M|$ and $2$ times $\frac{|L - M|}{2} \le 0$ gives a contradiction.
-- By assumption, since $0 < \frac{|L - M|}{2}$, we can choose $N₁$ such that for every $n \ge N₁$, $|a(n) - L| < \frac{|L - M|}{2}$.
-- By assumption, since $0 < \frac{|L - M|}{2}$, we can choose $N₂$ such that for every $n \ge N₂$, $|a(n) - M| < \frac{|L - M|}{2}$.
-- We have that $|a(\max(N₁, N₂)) - L| < \frac{|L - M|}{2}$ by the choice of $N₁$.
-- We have that $|a(\max(N₁, N₂)) - M| < \frac{|L - M|}{2}$ by the choice of $N₂$.
-- We have that $|L - M| \le |a(\max(N₁, N₂)) - L| + |a(\max(N₁, N₂)) - M|$ by the triangle inequality, as $|a - b| = |b - a|$.
-  - We have that $|L - M| \le |a(\max(N₁, N₂)) - L| + |a(\max(N₁, N₂)) - M|$ if and only if $|L - M| \le |L - a(\max(N₁, N₂))| + |a(\max(N₁, N₂)) - M|$ (as $|a - b| = |b - a|$).
-- Since $|a(\max(N₁, N₂)) - L| < \frac{|L - M|}{2}$ and $|a(\max(N₁, N₂)) - M| < \frac{|L - M|}{2}$, we have a contradiction by linear arithmetic.
-  - Adding $2$ times $|a(\max(N₁, N₂)) - L| < \frac{|L - M|}{2}$, $2$ times $|a(\max(N₁, N₂)) - M| < \frac{|L - M|}{2}$, and $2$ times $|L - M| \le |a(\max(N₁, N₂)) - L| + |a(\max(N₁, N₂)) - M|$ gives a contradiction.
+- By assumption, since $0 < \frac{|L - M|}{2}$, we can choose $N_{1}$ such that for every $n \ge N_{1}$, $|a(n) - L| < \frac{|L - M|}{2}$.
+- By assumption, since $0 < \frac{|L - M|}{2}$, we can choose $N_{2}$ such that for every $n \ge N_{2}$, $|a(n) - M| < \frac{|L - M|}{2}$.
+- We have that $|a(\max(N_{1}, N_{2})) - L| < \frac{|L - M|}{2}$ by the choice of $N_{1}$.
+- We have that $|a(\max(N_{1}, N_{2})) - M| < \frac{|L - M|}{2}$ by the choice of $N_{2}$.
+- We have that $|L - M| \le |a(\max(N_{1}, N_{2})) - L| + |a(\max(N_{1}, N_{2})) - M|$ by the triangle inequality, as $|a - b| = |b - a|$.
+  - We have that $|L - M| \le |a(\max(N_{1}, N_{2})) - L| + |a(\max(N_{1}, N_{2})) - M|$ if and only if $|L - M| \le |L - a(\max(N_{1}, N_{2}))| + |a(\max(N_{1}, N_{2})) - M|$ (as $|a - b| = |b - a|$).
+- Since $|a(\max(N_{1}, N_{2})) - L| < \frac{|L - M|}{2}$ and $|a(\max(N_{1}, N_{2})) - M| < \frac{|L - M|}{2}$, we have a contradiction by linear arithmetic.
+  - Adding $2$ times $|a(\max(N_{1}, N_{2})) - L| < \frac{|L - M|}{2}$, $2$ times $|a(\max(N_{1}, N_{2})) - M| < \frac{|L - M|}{2}$, and $2$ times $|L - M| \le |a(\max(N_{1}, N_{2})) - L| + |a(\max(N_{1}, N_{2})) - M|$ gives a contradiction.
 
 ### limit_add
 
@@ -496,12 +496,12 @@ Let $a$ and $b$ be functions from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ and $M$ 
 *Proof.*
 
 - Let $ε > 0$ be a real number.
-- By assumption, since $ε > 0$, we can choose $N₁$ such that for every $n \ge N₁$, $|a(n) - L| < \frac{ε}{2}$.
-- By assumption, since $ε > 0$, we can choose $N₂$ such that for every $n \ge N₂$, $|b(n) - M| < \frac{ε}{2}$.
-- Take $N = \max(N₁, N₂)$.
-- Let $n \ge \max(N₁, N₂)$ be a natural number.
-- Because $n \ge \max(N₁, N₂)$, we have that $|a(n) - L| < \frac{ε}{2}$ by the choice of $N₁$.
-- Because $n \ge \max(N₁, N₂)$, we have that $|b(n) - M| < \frac{ε}{2}$ by the choice of $N₂$.
+- By assumption, since $ε > 0$, we can choose $N_{1}$ such that for every $n \ge N_{1}$, $|a(n) - L| < \frac{ε}{2}$.
+- By assumption, since $ε > 0$, we can choose $N_{2}$ such that for every $n \ge N_{2}$, $|b(n) - M| < \frac{ε}{2}$.
+- Take $N = \max(N_{1}, N_{2})$.
+- Let $n \ge \max(N_{1}, N_{2})$ be a natural number.
+- Because $n \ge \max(N_{1}, N_{2})$, we have that $|a(n) - L| < \frac{ε}{2}$ by the choice of $N_{1}$.
+- Because $n \ge \max(N_{1}, N_{2})$, we have that $|b(n) - M| < \frac{ε}{2}$ by the choice of $N_{2}$.
 - We have $|a(n) + b(n) - (L + M)|$ $=$ $|a(n) - L + (b(n) - M)|$ (by algebra) $\le$ $|a(n) - L| + |b(n) - M|$ (by the triangle inequality) $<$ $ε$ (by linear arithmetic, since $|a(n) - L| < \frac{ε}{2}$ and $|b(n) - M| < \frac{ε}{2}$).
   - We have $|a(n) + b(n) - (L + M)|$ $=$ $|a(n) + b(n) - L + M (-1) + 0|$ $=$ $|a(n) + b(n) - L + (-(M \cdot 1)) + 0|$ $=$ $|a(n) + b(n) - L + (-M) + 0|$ $=$ $|a(n) + b(n) - L - M + 0|$ $=$ $|a(n) + b(n) - L - M|$ $=$ $|a(n) + b(n) - L - M + 0|$ $=$ $|a(n) + b(n) - L + (-M) + 0|$ $=$ $|a(n) + b(n) - L + (-(M \cdot 1)) + 0|$.
   - The rest is long and is not shown.
@@ -538,7 +538,7 @@ Let $x$ and $y$ be real numbers. Then $2 x y \le x^{2} + y^{2}$.
 *Proof.*
 
 - We have that $0 \le (x - y)^{2}$, as squares are never negative.
-- Since $0 \le (x - y)^{2}$, $2 x y \le x^{2} + y^{2}$ by linear arithmetic.
+- Hence $2 x y \le x^{2} + y^{2}$ by linear arithmetic.
   - Suppose that $x^{2} + y^{2} < 2 x y$.
   - Adding $0 \le (x - y)^{2}$ and $x^{2} + y^{2} < 2 x y$ gives a contradiction.
 
@@ -592,7 +592,7 @@ There exists a real number $x$ such that $0 \le x$ and $x^{2} = 2$.
 - We have that $0 \le \sqrt{2}$, as a square root is never negative.
 - It suffices to show that $\sqrt{2}^{2} = 2$.
 - We have that $0 \le 2$ by numerical computation.
-- Since $0 \le 2$, $\sqrt{2}^{2} = 2$.
+- Hence $\sqrt{2}^{2} = 2$.
 
 ### abs_cases'
 
@@ -616,8 +616,7 @@ Let $x$ be a real number. Then $|x| = x$ or $|x| = -x$.
   - Since $0 \le x$, $|x| = x$.
 - In the case where $x < 0$:
   - It suffices to show that $|x| = -x$.
-  - We have that $x < 0$.
-  - Since $x < 0$, $|x| = -x$.
+  - Hence $|x| = -x$.
 
 ## Algebra
 
@@ -651,7 +650,7 @@ Let $G$ be a group. Suppose that for every $g \in G$, $g \cdot g = 1$. Let $a$ a
 *Proof.*
 
 - Because $g \cdot g = 1$ for every $g \in G$, we have that for every $g \in G$, $g^{-1} = g$, as $a b = 1$ means that $a$ and $b$ are inverse to each other.
-- Since $g^{-1} = g$ for every $g \in G$, $a b = b a$, as $(a b)^{-1} = b^{-1} a^{-1}$.
+- Hence $a b = b a$, as $(a b)^{-1} = b^{-1} a^{-1}$.
   - We have that $a b = b a$ if and only if $(a b)^{-1} = b a$ (since $g^{-1} = g$ for every $g \in G$), if and only if $b^{-1} a^{-1} = b a$ (as $(a b)^{-1} = b^{-1} a^{-1}$), if and only if $b^{-1} a = b a$ (since $g^{-1} = g$ for every $g \in G$), if and only if $b a = b a$ (since $g^{-1} = g$ for every $g \in G$).
 
 ### ker_trivial
@@ -671,11 +670,11 @@ Let $G$ and $H$ be groups. Let $f$ be a homomorphism from $G$ to $H$. Suppose th
 
 - Let $x$ and $y$ be elements of $G$ and suppose that $f(x) = f(y)$.
   - By the definition of injective, it suffices to show that for every $x$ and $y$, if $f(x) = f(y)$ then $x = y$.
-- Because $f(x) = f(y)$, we have that $x y^{-1} \in \ker f$, as homomorphisms preserve products and inverses.
+- Then $x y^{-1} \in \ker f$, as homomorphisms preserve products and inverses.
   - We have that $x y^{-1} \in \ker f$ if and only if $f(x y^{-1}) = 1$, if and only if $f(x) f(y^{-1}) = 1$ (as homomorphisms preserve products), if and only if $f(x) (f(y))^{-1} = 1$ (as homomorphisms preserve inverses), if and only if $f(y) (f(y))^{-1} = 1$ (since $f(x) = f(y)$), which is true.
 - Because $\ker f = \{1\}$ and $x y^{-1} \in \ker f$, we have that $x y^{-1} = 1$.
   - We have that $x y^{-1} \in \ker f$ if and only if $x y^{-1} \in \{1\}$ (since $\ker f = \{1\}$), if and only if $x y^{-1} = 1$.
-- Since $x y^{-1} = 1$, $x = y$.
+- Hence $x = y$.
 
 ### inter_subgroup
 
@@ -736,7 +735,7 @@ Let $X$, $Y$, and $Z$ be topological spaces. Let $f$ be a function from $X$ to $
 
 *Proof.*
 
-- By the definition of continuous, it suffices to show that for every set $s$ of elements of $Z$, if $s$ is open then $(g \circ f)^{-1}(s)$ is open.
+- By the definition of continuous, it suffices to show that for every $s$, if $s$ is open then $(g \circ f)^{-1}(s)$ is open.
 - Let $U$ be a set of elements of $Z$ and suppose that $U$ is open.
 - We show that $(g \circ f)^{-1}(U)$ is open.
   - Because $g$ is continuous and $U$ is open, we have that $g^{-1}(U)$ is open, as the preimage of an open set under a continuous function is open.
@@ -761,7 +760,7 @@ Let $P$ be a predicate on $α$. Suppose that it is not the case that for every $
 - Since it is not the case that for every $x$, $P(x)$, it suffices to show that for every $x$, $P(x)$.
 - Let $x$ be an element of $α$.
 - Suppose, for contradiction, that $P(x)$ is false.
-- Because $P(x)$ is false, we have that there exists $y$ such that $P(y)$ is false.
+- Then there exists $y$ such that $P(y)$ is false.
 - This contradicts the fact that there is no $y$ such that $P(y)$ is false.
 
 ## Even and odd
@@ -782,7 +781,7 @@ Let $n$ be an integer. Suppose that $n$ is odd. Then $n^{2}$ is odd.
 - We show that $(2 k + 1)^{2}$ is odd.
   - We have that $(2 k + 1)^{2} = 2 (2 k^{2} + 2 k) + 1$ by algebra.
     - We have $(2 k + 1)^{2}$ $=$ $1 + k \cdot 4 + k^{2} \cdot 4$ $=$ $2 (2 k^{2} + 2 k) + 1$.
-  - Since $(2 k + 1)^{2} = 2 (2 k^{2} + 2 k) + 1$, $(2 k + 1)^{2}$ is odd by the definition of odd.
+  - Hence $(2 k + 1)^{2}$ is odd by the definition of odd.
 
 ### even_mul_any
 
@@ -842,12 +841,12 @@ Let $n$ be an integer. Then $n (n + 1)$ is even.
 *Proof.*
 
 - We have that $n$ is even or $n$ is odd, as every number is even or odd.
-- Since $n$ is even or $n$ is odd, we consider two cases.
+- We consider two cases.
 - In the case where $n$ is even:
   - Since $n$ is even, $n (n + 1)$ is even, as a multiple of an even number is even.
 - In the case where $n$ is odd:
   - Because $n$ is odd, we have that $n + 1$ is even by `Odd.add_one`.
-  - Since $n + 1$ is even, $n (n + 1)$ is even, as a multiple of an even number is even.
+  - Hence $n (n + 1)$ is even, as a multiple of an even number is even.
 
 ### odd_of_square_odd
 
@@ -865,8 +864,8 @@ Let $n$ be an integer. Suppose that $n^{2}$ is odd. Then $n$ is odd.
 *Proof.*
 
 - Suppose, for contradiction, that $n$ is not odd.
-- Because $n$ is not odd, we have that $n$ is even.
-- Since $n$ is even, we can choose $k$ such that $n = k + k$.
+- Then $n$ is even.
+- Hence we can choose $k$ such that $n = k + k$.
 - We show that $n^{2}$ is even.
   - Since $n = k + k$, it suffices to show that $(k + k)^{2} = 2 k^{2} + 2 k^{2}$.
   - By algebra, $(k + k)^{2} = 2 k^{2} + 2 k^{2}$.
@@ -895,7 +894,7 @@ Let $m$ and $n$ be integers. Suppose that $m$ is even. Then $m + n$ is even if a
   - Because $m$ and $m + n$ are even, we have that $m + n - m$ is even by `Even.sub`.
   - We show that $n$ is even.
     - Because $m + n - m$ is even, we have that $n$ is even.
-    - Since $n$ is even, $n$ is even.
+    - Hence $n$ is even.
 - Next, we show that if $n$ is even then $m + n$ is even.
   - Suppose that $n$ is even.
   - Since $m$ and $n$ are even, $m + n$ is even, as a sum of even numbers is even.
@@ -919,7 +918,7 @@ Let $a$ and $b$ be integers. Suppose that $a + b$ is even. Then $a - b$ is even.
     - Adding $a + b = k + k$ and $a - b < k - b + (k - b)$ gives a contradiction.
     - Suppose that $k - b + (k - b) < a - b$.
     - Adding $a + b = k + k$ and $k - b + (k - b) < a - b$ gives a contradiction.
-  - Since $a - b = k - b + (k - b)$, $a - b$ is even by the definition of even.
+  - Hence $a - b$ is even by the definition of even.
 
 ### square_minus_square_odd
 
@@ -957,7 +956,7 @@ Let $a$, $b$, and $c$ be integers. Suppose that $a \mid b$ and $a \mid c$. Let $
 - We show that $a \mid a m x + a n y$.
   - We have that $a m x + a n y = a (m x + n y)$ by algebra.
     - We have $a m x + a n y$ $=$ $a (m x + n y)$.
-  - Since $a m x + a n y = a (m x + n y)$, $a \mid a m x + a n y$ by the definition of divisibility.
+  - Hence $a \mid a m x + a n y$ by the definition of divisibility.
 
 ### dvd_squares
 
@@ -1021,7 +1020,7 @@ Let $n$ be a natural number. Then $6 \mid n (n + 1) (n + 2)$.
   - Since $6 \mid k (k + 1) (k + 2)$, we can choose $m$ such that $k (k + 1) (k + 2) = 6 m$.
   - We have that $2 \mid (k + 1) (k + 2)$ by `even_iff_two_dvd` and `Nat.even_mul_succ_self`.
     - We have that $2 \mid (k + 1) (k + 2)$ if and only if $(k + 1) (k + 2)$ is even (by `even_iff_two_dvd`).
-  - Since $2 \mid (k + 1) (k + 2)$, we can choose $j$ such that $(k + 1) (k + 2) = 2 j$.
+  - Hence we can choose $j$ such that $(k + 1) (k + 2) = 2 j$.
   - Take $c = m + j$.
   - We have $(k + 1) (k + 1 + 1) (k + 1 + 2)$ $=$ $k (k + 1) (k + 2) + 3 ((k + 1) (k + 2))$ (by algebra) $=$ $6 m + 3 (2 j)$ (since $k (k + 1) (k + 2) = 6 m$ and $(k + 1) (k + 2) = 2 j$) $=$ $6 (m + j)$ (by algebra).
     - We have $k (k + 1) (k + 2) + 3 ((k + 1) (k + 2))$ $=$ $6 m + 3 ((k + 1) (k + 2))$ (since $k (k + 1) (k + 2) = 6 m$) $=$ $6 m + 3 (2 j)$ (since $(k + 1) (k + 2) = 2 j$).
@@ -1044,7 +1043,7 @@ Let $n$ be a natural number. Suppose that $2 \le n$. Let $a$ be a natural number
 
 - Suppose, for contradiction, that $n \mid a + 1$.
 - Because $n \mid a$ and $n \mid a + 1$, we have that $n \mid 1$ by `Nat.dvd_add_right`.
-- Because $n \mid 1$, we have that $n \le 1$ by `one_pos`, as a divisor of a positive number is at most that number.
+- Hence $n \le 1$ by `one_pos`, as a divisor of a positive number is at most that number.
 - This contradicts the fact that $2 \le n$ by arithmetic.
 
 ### square_mod_four
@@ -1065,12 +1064,12 @@ Let $n$ be an integer. Then $n^{2} \bmod 4 = 0$ or $n^{2} \bmod 4 = 1$.
 *Proof.*
 
 - We have that $n$ is even or $n$ is odd, as every number is even or odd.
-- Since $n$ is even or $n$ is odd, we consider two cases.
+- We consider two cases.
 - In the case where $n = k + k$ for some $k$:
   - It suffices to show that $(k + k)^{2} \bmod 4 = 0$.
   - We have that $(k + k)^{2} = 4 k^{2}$ by algebra.
     - We have $(k + k)^{2}$ $=$ $k^{2} \cdot 4$ $=$ $4 k^{2}$.
-  - Since $(k + k)^{2} = 4 k^{2}$, $(k + k)^{2} \bmod 4 = 0$ by arithmetic.
+  - Hence $(k + k)^{2} \bmod 4 = 0$ by arithmetic.
     - Suppose that $(k + k)^{2} \bmod 4 \neq 0$.
     - Suppose that $(k + k)^{2} \bmod 4 < 0$.
     - Because $(k + k)^{2} = 4 k^{2}$ and $4 ((k + k)^{2} / 4) \le (k + k)^{2}$, we have that $4 ((k + k)^{2} / 4) \le 4 k^{2}$.
@@ -1084,7 +1083,7 @@ Let $n$ be an integer. Then $n^{2} \bmod 4 = 0$ or $n^{2} \bmod 4 = 1$.
   - It suffices to show that $(2 k + 1)^{2} \bmod 4 = 1$.
   - We have that $(2 k + 1)^{2} = 4 (k^{2} + k) + 1$ by algebra.
     - We have $(2 k + 1)^{2}$ $=$ $1 + k \cdot 4 + k^{2} \cdot 4$ $=$ $4 (k^{2} + k) + 1$.
-  - Since $(2 k + 1)^{2} = 4 (k^{2} + k) + 1$, $(2 k + 1)^{2} \bmod 4 = 1$ by arithmetic.
+  - Hence $(2 k + 1)^{2} \bmod 4 = 1$ by arithmetic.
     - Suppose that $(2 k + 1)^{2} \bmod 4 \neq 1$.
     - Suppose that $(2 k + 1)^{2} \bmod 4 < 1$.
     - Because $(2 k + 1)^{2} = 4 (k^{2} + k) + 1$ and $4 ((2 k + 1)^{2} / 4) \le (2 k + 1)^{2}$, we have that $4 ((2 k + 1)^{2} / 4) \le 4 k^{2} + 4 k + 1$.
@@ -1153,7 +1152,7 @@ Let $n$ be a natural number. Suppose that $n \neq 1$. Then there exists $p$ such
 - Take $p = \mathrm{minFac}(n)$.
 - We show that $\mathrm{minFac}(n)$ is prime and $\mathrm{minFac}(n) \mid n$.
   - Because $n \neq 1$, we have that $\mathrm{minFac}(n)$ is prime, as every natural number other than $1$ has a smallest prime factor.
-  - Since $\mathrm{minFac}(n)$ is prime, $\mathrm{minFac}(n)$ is prime and $\mathrm{minFac}(n) \mid n$, as the smallest prime factor of a number divides it.
+  - Hence $\mathrm{minFac}(n)$ is prime and $\mathrm{minFac}(n) \mid n$, as the smallest prime factor of a number divides it.
 
 ### infinitely_many_primes
 
@@ -1180,13 +1179,13 @@ Let $N$ be a natural number. Then there exists $p$ such that $N \le p$ and $p$ i
 - We show that $p$ is prime.
   - As every natural number other than $1$ has a smallest prime factor, it suffices to show that $N! + 1 \neq 1$.
   - We have that $0 < N!$, as factorials are positive.
-  - Since $0 < N!$, $N! + 1 \neq 1$ by arithmetic.
+  - Hence $N! + 1 \neq 1$ by arithmetic.
     - Suppose that $N! + 1 = 1$.
     - Since $N! + 1 = 1$ and $0 < N!$, we have a contradiction.
 - Take $p$.
 - It suffices to show that $N \le p$.
 - Suppose, for contradiction, that $N > p$.
-- Because $N > p$, we have that $p < N$.
+- Then $p < N$.
 - Because $p$ is prime and $p < N$, we have that $p \mid N!$ by `Nat.Prime.dvd_factorial`.
 - We have that $p \mid N! + 1$, as the smallest prime factor of a number divides it.
 - Because $p \mid N!$ and $p \mid N! + 1$, we have that $p \mid 1$ by `Nat.dvd_add_right`.
@@ -1210,7 +1209,7 @@ Let $p$ and $a$ be natural numbers. Suppose that $p$ is prime and $p \mid a^{2}$
 
 - Because $p \mid a^{2}$, we have that $p \mid a \cdot a$.
 - Because $p$ is prime and $p \mid a \cdot a$, we have that $p \mid a$ or $p \mid a$ by Euclid's lemma.
-- Since $p \mid a$ or $p \mid a$, we consider two cases.
+- We consider two cases.
 - In the case where $p \mid a$:
   - We already know that $p \mid a$, which is what we needed to show.
 - In the case where $p \mid a$:
@@ -1230,21 +1229,21 @@ theorem sqrt_two_not_rational : ¬ ∃ a b : ℕ, b ≠ 0 ∧ a.Coprime b ∧ a 
   omega
 ```
 
-There is no $a$ such that there exists $b$ such that $b \neq 0$, $a$ and $b$ are coprime, and $a^{2} = 2 b^{2}$.
+There are no $a$ and $b$ such that $b \neq 0$, $a$ and $b$ are coprime, and $a^{2} = 2 b^{2}$.
 
 *Proof.*
 
-- Suppose, for contradiction, that there exists $a$ such that there exists $b$ such that $b \neq 0$, $a$ and $b$ are coprime, and $a^{2} = 2 b^{2}$.
+- Suppose, for contradiction, that there exist $a$ and $b$ such that $b \neq 0$, $a$ and $b$ are coprime, and $a^{2} = 2 b^{2}$.
 - Let $a$ and $b$ be such that $b \neq 0$, $\mathrm{Coprime}(a, b)$, and $a^{2} = 2 b^{2}$.
 - Because $a^{2} = 2 b^{2}$, we have that $2 \mid a$ by `Nat.prime_two`, as a prime that divides a power of a number divides the number.
-- Since $2 \mid a$, we can choose $c$ such that $a = 2 c$.
+- Hence we can choose $c$ such that $a = 2 c$.
 - Because $(2 c)^{2} = 2 b^{2}$, we have that $b^{2} = 2 c^{2}$ by nonlinear arithmetic.
   - Suppose that $b^{2} < 2 c^{2}$.
   - Adding $(2 c)^{2} = 2 b^{2}$ and $2$ times $b^{2} < 2 c^{2}$ gives a contradiction.
   - Suppose that $2 c^{2} < b^{2}$.
   - Adding $(2 c)^{2} = 2 b^{2}$ and $2$ times $2 c^{2} < b^{2}$ gives a contradiction.
-- Because $b^{2} = 2 c^{2}$, we have that $2 \mid b$ by `Nat.prime_two`, as a prime that divides a power of a number divides the number.
-- Because $2 \mid b$, we have that $2 \mid \gcd(2 c, b)$, as a common divisor of $a$ and $b$ divides $\gcd(a, b)$ and every number divides its multiples.
+- Hence $2 \mid b$ by `Nat.prime_two`, as a prime that divides a power of a number divides the number.
+- Hence $2 \mid \gcd(2 c, b)$, as a common divisor of $a$ and $b$ divides $\gcd(a, b)$ and every number divides its multiples.
 - Because $2 c$ and $b$ are coprime and $2 \mid \gcd(2 c, b)$, we have that $2 \mid 1$.
 - This is a contradiction by arithmetic.
 
@@ -1264,7 +1263,7 @@ Let $p$ be a natural number. Suppose that $p$ is prime and $2 < p$. Then $p$ is 
 *Proof.*
 
 - We have that $p$ is even or $p$ is odd, as every number is even or odd.
-- Since $p$ is even or $p$ is odd, we consider two cases.
+- We consider two cases.
 - In the case where $p$ is even:
   - Because $p$ is even, we have that $2 \mid p$ by `even_iff_two_dvd`.
   - Because $p$ is prime and $2 \mid p$, we have that $2 = p$ by `Nat.prime_dvd_prime_iff_eq` and `Nat.prime_two`.
@@ -1295,7 +1294,7 @@ Let $n$ be a natural number. Then $\sum_{i = 0}^{n - 1} (2 i + 1) = n^{2}$.
 
 - We proceed by induction on $n$.
 - Base case:
-  - By definition, $\sum_{i = 0}^{0} (2 i + 1) = 0^{2}$.
+  - By definition, $\sum_{i = 0}^{-1} (2 i + 1) = 0^{2}$.
 - Inductive step:
   - Suppose that the claim holds for $n$.
   - As the last term can be taken out of the sum, since $\sum_{i = 0}^{n - 1} (2 i + 1) = n^{2}$, it suffices to show that $n^{2} + (2 n + 1) = (n + 1)^{2}$.
@@ -1345,8 +1344,8 @@ Let $r$ be a real number. Let $n$ be a natural number. Then $(r - 1) \sum_{i = 0
 
 - We proceed by induction on $n$.
 - Base case:
-  - By simplification, $(r - 1) \sum_{i = 0}^{0} r^{i} = r^{0} - 1$.
-    - We have $(r - 1) \sum_{i = 0}^{0} r^{i}$ $=$ $(r - 1) \cdot 0$ $=$ $0$ $=$ $1 - 1$ $=$ $r^{0} - 1$.
+  - By simplification, $(r - 1) \sum_{i = 0}^{-1} r^{i} = r^{0} - 1$.
+    - We have $(r - 1) \sum_{i = 0}^{-1} r^{i}$ $=$ $(r - 1) \cdot 0$ $=$ $0$ $=$ $1 - 1$ $=$ $r^{0} - 1$.
 - Inductive step:
   - Suppose that the claim holds for $n$.
   - By left distributivity, and as the last term can be taken out of the sum, since $(r - 1) \sum_{i = 0}^{n - 1} r^{i} = r^{n} - 1$, it suffices to show that $r^{n} - 1 + (r - 1) r^{n} = r^{n + 1} - 1$.
@@ -1371,7 +1370,7 @@ Let $n$ be a natural number. Then $\sum_{i = 0}^{n - 1} 2^{i} + 1 = 2^{n}$.
 
 - We proceed by induction on $n$.
 - Base case:
-  - By definition, $\sum_{i = 0}^{0} 2^{i} + 1 = 2^{0}$.
+  - By definition, $\sum_{i = 0}^{-1} 2^{i} + 1 = 2^{0}$.
 - Inductive step:
   - Suppose that the claim holds for $n$.
   - As the last term can be taken out of the sum, it suffices to show that $\sum_{x = 0}^{n - 1} 2^{x} + 2^{n} + 1 = 2^{n} \cdot 2$.
@@ -1402,12 +1401,12 @@ Let $n$ be a natural number. Suppose that $4 \le n$. Then $2^{n} < n!$.
 - Base case:
   - By computation, $2^{4} < 4!$.
 - Inductive step:
-  - Suppose that the claim holds for $\mathrm{n'}$.
-  - By `Nat.le_succ_of_le` and `Nat.factorial_succ`, since $4 \le n$, it suffices to show that $2^{n} \cdot 2 < (n + 1) n!$.
-    - We have that $2^{n + 1} < (n + 1)!$ if and only if $2^{n + 1} < (n + 1) n!$ (by `Nat.factorial_succ`), if and only if $2^{n} \cdot 2 < (n + 1) n!$.
-  - Since $4 \le n$ and $2^{n} < n!$, $2^{n} \cdot 2 < (n + 1) n!$ by nonlinear arithmetic.
-    - Suppose that $(n + 1) n! \le 2^{n} \cdot 2$.
-    - Adding $8$ times $2^{n} < n!$, $4$ times $(n + 1) n! \le 2^{n} \cdot 2$, $3$ times $0 \le (0 - n) (0 - n!)$, and $0 \le (0 - n!) (4 - n)$ gives a contradiction.
+  - Suppose that the claim holds for $n'$.
+  - By `Nat.le_succ_of_le` and `Nat.factorial_succ`, since $4 \le n'$, it suffices to show that $2^{n'} \cdot 2 < (n' + 1) n'!$.
+    - We have that $2^{n' + 1} < (n' + 1)!$ if and only if $2^{n' + 1} < (n' + 1) n'!$ (by `Nat.factorial_succ`), if and only if $2^{n'} \cdot 2 < (n' + 1) n'!$.
+  - Since $4 \le n'$ and $2^{n'} < n'!$, $2^{n'} \cdot 2 < (n' + 1) n'!$ by nonlinear arithmetic.
+    - Suppose that $(n' + 1) n'! \le 2^{n'} \cdot 2$.
+    - Adding $8$ times $2^{n'} < n'!$, $4$ times $(n' + 1) n'! \le 2^{n'} \cdot 2$, $3$ times $0 \le (0 - n') (0 - n'!)$, and $0 \le (0 - n'!) (4 - n')$ gives a contradiction.
 
 ### three_dvd_cube_sub
 
@@ -1456,8 +1455,8 @@ Let $a$ be a function from $\mathbb{N}$ to $\mathbb{R}$. Let $n$ be a natural nu
 
 - We proceed by induction on $n$.
 - Base case:
-  - By simplification, $\sum_{i = 0}^{0} (a(i + 1) - a(i)) = a(0) - a(0)$.
-    - We have $\sum_{i = 0}^{0} (a(i + 1) - a(i))$ $=$ $\sum_{x \in \emptyset} (a(x + 1) - a(x))$ $=$ $\sum_{x \in \emptyset} a(x + 1) - \sum_{x \in \emptyset} a(x)$ (by `Finset.sum_sub_distrib`) $=$ $0 - 0$ $=$ $0$ $=$ $a(0) - a(0)$.
+  - By simplification, $\sum_{i = 0}^{-1} (a(i + 1) - a(i)) = a(0) - a(0)$.
+    - We have $\sum_{i = 0}^{-1} (a(i + 1) - a(i))$ $=$ $\sum_{x \in \emptyset} (a(x + 1) - a(x))$ $=$ $\sum_{x \in \emptyset} a(x + 1) - \sum_{x \in \emptyset} a(x)$ (by `Finset.sum_sub_distrib`) $=$ $0 - 0$ $=$ $0$ $=$ $a(0) - a(0)$.
 - Inductive step:
   - Suppose that the claim holds for $n$.
   - As the last term can be taken out of the sum, since $\sum_{i = 0}^{n - 1} (a(i + 1) - a(i)) = a(n) - a(0)$, it suffices to show that $a(n) - a(0) + (a(n + 1) - a(n)) = a(n + 1) - a(0)$.
@@ -1536,7 +1535,7 @@ There is no real number $x$ such that $0 < x$ and for every real number $y > 0$,
 - Let $x$ be such that $0 < x$ and $\forall y, y > 0 \Rightarrow x \le y$.
 - Because $0 < x$, we have that $0 < \frac{x}{2}$ by positivity.
   - Since $0 < x$, $0 < \frac{x}{2}$, as a quotient of positive numbers is positive.
-- Because $0 < \frac{x}{2}$, we have that $x \le \frac{x}{2}$ by the choice of $x$.
+- Hence $x \le \frac{x}{2}$ by the choice of $x$.
 - This contradicts the fact that $0 < x$ by linear arithmetic.
   - Adding $0 < x$ and $2$ times $x \le \frac{x}{2}$ gives a contradiction.
 
@@ -1552,7 +1551,7 @@ theorem unique_solution (a b : ℝ) (ha : a ≠ 0) : ∃! x, a * x + b = 0 := by
     linarith
 ```
 
-Let $a$ and $b$ be real numbers. Suppose that $a \neq 0$. Then $∃! x , a * x + b = 0$.
+Let $a$ and $b$ be real numbers. Suppose that $a \neq 0$. Then there is exactly one $x$ such that $a x + b = 0$.
 
 *Proof.*
 
@@ -1584,7 +1583,7 @@ Let $x$ be a real number. Suppose that $x^{2} = 0$. Then $x = 0$.
 *Proof.*
 
 - Suppose, for contradiction, that $x \neq 0$.
-- Because $x \neq 0$, we have that $0 < x^{2}$ by positivity.
+- Then $0 < x^{2}$ by positivity.
   - Since $x \neq 0$, $0 < x^{2}$ by `lt_of_le_of_ne'`, `Even.pow_nonneg`, and `even_two_mul`, as powers of a number other than $0$ are not $0$.
 - This contradicts the fact that $x^{2} = 0$ by linear arithmetic.
   - Adding $x^{2} = 0$ and $0 < x^{2}$ gives a contradiction.
@@ -1607,8 +1606,7 @@ Let $a$ and $b$ be real numbers. Suppose that $a b = 0$. Then $a = 0$ or $b = 0$
 
 - We consider two cases.
 - In the case where $a = 0$:
-  - It suffices to show that $a = 0$.
-  - We already know that $a = 0$, which is what we needed to show.
+  - Since $a = 0$, $a = 0$ or $b = 0$.
 - In the case where $a \neq 0$:
   - It suffices to show that $b = 0$.
   - Because $a \neq 0$, we have that $a^{-1} (a b) = b$ by `inv_mul_cancel_left₀`.
@@ -1642,7 +1640,7 @@ Let $A$, $B$, and $C$ be sets. Then $A \cup B \cap C = (A \cup B) \cap (A \cup C
 - We show both directions.
 - First, we show that if $x \in A \cup B \cap C$ then $x \in (A \cup B) \cap (A \cup C)$.
   - Suppose that $x \in A \cup B \cap C$.
-  - Since $x \in A \cup B \cap C$, we consider two cases.
+  - We consider two cases.
   - In the case where $x \in A$:
     - We show that $x \in (A \cup B) \cap (A \cup C)$.
       - Because $x \in A$, we have that $x \in A \cup B$ by the definition of union.
@@ -1655,7 +1653,7 @@ Let $A$, $B$, and $C$ be sets. Then $A \cup B \cap C = (A \cup B) \cap (A \cup C
       - Since $x \in A \cup B$ and $x \in A \cup C$, $x \in (A \cup B) \cap (A \cup C)$ by the definition of intersection.
 - Next, we show that if $x \in (A \cup B) \cap (A \cup C)$ then $x \in A \cup B \cap C$.
   - Suppose that $x \in (A \cup B) \cap (A \cup C)$.
-  - Since $x \in (A \cup B) \cap (A \cup C)$, we consider four cases.
+  - We consider four cases.
   - In the case where $x \in A$:
     - Since $x \in A$, $x \in A \cup B \cap C$ by the definition of union.
   - In the case where $x \in A$ and $x \in C$:
@@ -1693,7 +1691,7 @@ Let $A$ and $B$ be sets. Then $(A \cup B)^{c} = A^{c} \cap B^{c}$.
     - Since $x \in A^{c}$ and $x \in B^{c}$, $x \in A^{c} \cap B^{c}$ by the definition of intersection.
 - Next, we show that if $x \in A^{c} \cap B^{c}$ then $x \in (A \cup B)^{c}$.
   - Suppose that $x \in A^{c} \cap B^{c}$.
-  - Since $x \in A^{c} \cap B^{c}$, we consider two cases.
+  - We consider two cases.
   - In the case where $x \in A^{c}$, $x \in B^{c}$, and $x \in A$:
     - Since $x \in A^{c}$ and $x \in A$, we have a contradiction.
   - In the case where $x \in A^{c}$, $x \in B^{c}$, and $x \in B$:
@@ -1733,7 +1731,7 @@ Let $A$ and $B$ be sets. Then $A \subseteq B$ if and only if $A \cap B = A$.
 - Next, we show that if $A \cap B = A$ then $A \subseteq B$.
   - Suppose that $A \cap B = A$. Let $x \in A$.
   - Because $A \cap B = A$ and $x \in A$, we have that $x \in A \cap B$.
-  - Since $x \in A \cap B$, $x \in B$ by the definition of intersection.
+  - Hence $x \in B$ by the definition of intersection.
 
 ### subset_union_of_subset
 
@@ -1767,7 +1765,7 @@ Let $A$, $B$, and $C$ be sets. Suppose that $A \subseteq C$ and $B \subseteq C$.
 *Proof.*
 
 - Let $x \in A \cup B$.
-- Since $x \in A \cup B$, we consider two cases.
+- We consider two cases.
 - In the case where $x \in A$:
   - Since $A \subseteq C$ and $x \in A$, $x \in C$ by the definition of subset.
 - In the case where $x \in B$:
@@ -1818,7 +1816,7 @@ Let $A$, $B$, and $C$ be sets. Then $A \setminus B \setminus C \subseteq A \setm
 *Proof.*
 
 - Let $x \in A \setminus B \setminus C$.
-- Because $\mathrm{x'} \in A \setminus B \setminus C$, we have that $x \notin C$, $x \in A$, and $x \notin B$.
+- Then $x \notin C$, $x \in A$, and $x \notin B$.
 - Since $x \notin C$ and $x \in A$, $x \in A \setminus C$ by the definition of set difference.
 
 ### compl_subset
@@ -1880,18 +1878,18 @@ Let $A$ be a set. Let $B$ be a function from $\mathbb{N}$ to $\mathcal{P}(α)$. 
 - We show both directions.
 - First, we show that if $x \in A \cap (\bigcup_{n} B(n))$ then $x \in \bigcup_{n} A \cap B(n)$.
   - Suppose that $x \in A \cap (\bigcup_{n} B(n))$.
-  - Because $x \in A \cap (\bigcup_{n} B(n))$, we have that $x \in A$ and $x \in \bigcup_{n} B(n)$.
+  - Then $x \in A$ and $x \in \bigcup_{n} B(n)$.
   - Since $x \in \bigcup_{n} B(n)$, we can choose $n$ such that $x \in B(n)$.
   - We show that $x \in \bigcup_{n} A \cap B(n)$.
     - Because $x \in A$ and $x \in B(n)$, we have that there exists $i$ such that $x \in A \cap B(i)$.
-    - Since there exists $i$ such that $x \in A \cap B(i)$, $x \in \bigcup_{n} A \cap B(n)$.
+    - Hence $x \in \bigcup_{n} A \cap B(n)$.
 - Next, we show that if $x \in \bigcup_{n} A \cap B(n)$ then $x \in A \cap (\bigcup_{n} B(n))$.
   - Suppose that $x \in \bigcup_{n} A \cap B(n)$.
-  - Since $x \in \bigcup_{n} A \cap B(n)$, we can choose $n$ such that $x \in A$ and $x \in B(n)$.
+  - Then we can choose $n$ such that $x \in A$ and $x \in B(n)$.
   - We show that $x \in A \cap (\bigcup_{n} B(n))$.
     - We show that $x \in \bigcup_{n} B(n)$.
       - Because $x \in B(n)$, we have that there exists $i$ such that $x \in B(i)$.
-      - Since there exists $i$ such that $x \in B(i)$, $x \in \bigcup_{n} B(n)$.
+      - Hence $x \in \bigcup_{n} B(n)$.
     - Since $x \in A$ and $x \in \bigcup_{n} B(n)$, $x \in A \cap (\bigcup_{n} B(n))$ by the definition of intersection.
 
 ### product_subset
@@ -1927,7 +1925,7 @@ Let $A$ be a set. Suppose that $A \subseteq A^{c}$. Then $A = \emptyset$.
 *Proof.*
 
 - Suppose, for contradiction, that $A \neq \emptyset$.
-- Since $A \neq \emptyset$, we can choose $x \in A$.
+- Then we can choose $x \in A$.
 - This contradicts the fact that $A \subseteq A^{c}$ by the definition of subset.
 
 ## Functions
@@ -1980,14 +1978,13 @@ theorem linear_injective {a b : ℝ} (ha : a ≠ 0) : Injective fun x => a * x +
   exact mul_left_cancel₀ ha h₁
 ```
 
-Let $a$ and $b$ be real numbers. Suppose that $a \neq 0$. Then $x \mapsto a x + b$ is injective.
+Let $a$ and $b$ be real numbers. Suppose that $a \neq 0$. Then the function $x \mapsto a x + b$ is injective.
 
 *Proof.*
 
 - Let $x$ and $y$ be real numbers and suppose that $a x + b = a y + b$.
   - By the definition of injective, it suffices to show that for every $x$ and $y$, if $a x + b = a y + b$ then $x = y$.
 - We show that $a x = a y$.
-  - We have that $a x + b = a y + b$.
   - Since $a x + b = a y + b$, $a x = a y$ by linear arithmetic.
     - Suppose that $a x < a y$.
     - Adding $a x + b = a y + b$ and $a x < a y$ gives a contradiction.
@@ -2005,7 +2002,7 @@ theorem linear_surjective {a b : ℝ} (ha : a ≠ 0) : Surjective fun x => a * x
   ring
 ```
 
-Let $a$ and $b$ be real numbers. Suppose that $a \neq 0$. Then $x \mapsto a x + b$ is surjective.
+Let $a$ and $b$ be real numbers. Suppose that $a \neq 0$. Then the function $x \mapsto a x + b$ is surjective.
 
 *Proof.*
 
@@ -2026,13 +2023,13 @@ theorem square_not_injective : ¬ Injective fun x : ℝ => x ^ 2 := by
   norm_num at h₁
 ```
 
-$x \mapsto x^{2}$ is not injective.
+The function $x \mapsto x^{2}$ is not injective.
 
 *Proof.*
 
-- Suppose, for contradiction, that $x \mapsto x^{2}$ is injective.
+- Suppose, for contradiction, that the function $x \mapsto x^{2}$ is injective.
 - We show that $1 = -1$.
-  - Since $x \mapsto x^{2}$ is injective, it suffices to show that $1^{2} = (-1)^{2}$.
+  - Since the function $x \mapsto x^{2}$ is injective, it suffices to show that $1^{2} = (-1)^{2}$.
   - By numerical computation, $1^{2} = (-1)^{2}$.
 - This contradicts the fact that $1 = -1$ by numerical computation.
 
@@ -2049,7 +2046,7 @@ Let $f$ be a function from $α$ to $β$. Let $A$ and $B$ be sets of elements of 
 *Proof.*
 
 - Let $y \in f(A \cap B)$.
-- Since $y \in f(A \cap B)$, we can choose $x \in A$ such that $x \in B$ and $f(x) = y$.
+- Then we can choose $x \in A$ such that $x \in B$ and $f(x) = y$.
 - We show that $f(x) \in f(A) \cap f(B)$.
   - Because $x \in A$, we have that $f(x) \in f(A)$ by the definition of image.
   - Similarly, because $x \in B$, we have that $f(x) \in f(B)$ by the definition of image.
@@ -2071,7 +2068,7 @@ Let $f$ be a function from $α$ to $β$. Suppose that $f$ is injective. Let $A$ 
 *Proof.*
 
 - Let $y \in f(A) \cap f(B)$.
-- Since $y \in f(A) \cap f(B)$, we can choose $a$ and $b$ such that $a \in A$, $b \in B$, $f(b) = f(a)$, $f(a) = y$, and $f(b) = y$.
+- Then we can choose $a$ and $b$ such that $a \in A$, $b \in B$, $f(b) = f(a)$, $f(a) = y$, and $f(b) = y$.
 - Because $f$ is injective and $f(b) = f(a)$, we have that $b = a$ by the definition of injective.
 - Suppose that $a \in B$, $f(b) = f(a)$, and $b = a$.
 - Since $a \in A$ and $a \in B$, $f(a) \in f(A \cap B)$ by the definition of image.
@@ -2127,7 +2124,7 @@ Let $f$ be a function from $α$ to $β$. Suppose that $f$ is surjective. Let $B$
 - By extensionality, we show both parts: $f(f^{-1}(B)) \subseteq B$ and $B \subseteq f(f^{-1}(B))$.
 - First, we show that $f(f^{-1}(B)) \subseteq B$.
   - Let $y \in f(f^{-1}(B))$.
-  - Since $y \in f(f^{-1}(B))$, we can choose $x \in f^{-1}(B)$ such that $f(x) = y$.
+  - Then we can choose $x \in f^{-1}(B)$ such that $f(x) = y$.
   - We already know that $f(x) \in B$, which is what we needed to show.
 - Next, we show that $B \subseteq f(f^{-1}(B))$.
   - Let $y \in B$.
@@ -2176,7 +2173,7 @@ Let $f$ be a function from $α$ to $β$. Let $g$ be a function from $β$ to $α$
 - We have $x$ $=$ $g(f(x))$ (since $g(f(z)) = z$ for every $z$) $=$ $g(f(y))$ (since $f(x) = f(y)$) $=$ $y$ (since $g(f(z)) = z$ for every $z$).
   - We show that $x = g(f(x))$.
     - Because $g(f(z)) = z$ for every $z$, we have that $g(f(x)) = x$.
-    - Since $g(f(x)) = x$, $x = g(f(x))$.
+    - Hence $x = g(f(x))$.
 
 ## Relations
 
@@ -2193,7 +2190,7 @@ theorem same_image_equivalence (f : α → β) : Equivalence fun x y => f x = f 
     exact h.trans k
 ```
 
-Let $f$ be a function from $α$ to $β$. Then $x \mapsto y \mapsto f(x) = f(y)$ is an equivalence relation.
+Let $f$ be a function from $α$ to $β$. Then the relation $\{(x, y) \mid f(x) = f(y)\}$ is an equivalence relation.
 
 *Proof.*
 
@@ -2203,8 +2200,8 @@ Let $f$ be a function from $α$ to $β$. Then $x \mapsto y \mapsto f(x) = f(y)$ 
   - Therefore, $f(x) = f(x)$.
 - Next, we show that for every $x$ and $y$, if $f(x) = f(y)$ then $f(y) = f(x)$.
   - Let $x$ and $y$ be elements of $α$ and suppose that $f(x) = f(y)$.
-  - Since $f(x) = f(y)$, $f(y) = f(x)$.
-- Next, we show that for every $x$, $y$, and $z$, if $f(x) = f(y)$, then if $f(y) = f(z)$ then $f(x) = f(z)$.
+  - Then $f(y) = f(x)$.
+- Next, we show that for every $x$, $y$, and $z$, if $f(x) = f(y)$ and $f(y) = f(z)$, then $f(x) = f(z)$.
   - Let $x$, $y$, and $z$ be elements of $α$ and suppose that $f(x) = f(y)$ and $f(y) = f(z)$.
   - We have $f(x)$ $=$ $f(y)$ (by assumption) $=$ $f(z)$ (by assumption).
 
@@ -2223,7 +2220,7 @@ theorem congruence_equivalence (n : ℤ) : Equivalence fun a b => n ∣ a - b :=
     rwa [sub_add_sub_cancel] at this
 ```
 
-Let $n$ be an integer. Then $a \mapsto b \mapsto n \mid a - b$ is an equivalence relation.
+Let $n$ be an integer. Then the relation $\{(a, b) \mid n \mid a - b\}$ is an equivalence relation.
 
 *Proof.*
 
@@ -2236,12 +2233,12 @@ Let $n$ be an integer. Then $a \mapsto b \mapsto n \mid a - b$ is an equivalence
   - Since $-(a - b) = b - a$, it suffices to show that $n \mid -(a - b)$.
     - We have that $n \mid b - a$ if and only if $n \mid -(a - b)$ (by `neg_sub`).
   - By `dvd_neg`, since $n \mid a - b$, $n \mid -(a - b)$.
-- Next, we show that for every $x$, $y$, and $z$, if $n \mid x - y$, then if $n \mid y - z$ then $n \mid x - z$.
+- Next, we show that for every $x$, $y$, and $z$, if $n \mid x - y$ and $n \mid y - z$, then $n \mid x - z$.
   - Let $a$, $b$, and $c$ be integers and suppose that $n \mid a - b$ and $n \mid b - c$.
   - Because $n \mid a - b$ and $n \mid b - c$, we have that $n \mid a - b + (b - c)$, as a number that divides two others divides their sum.
   - We show that $n \mid a - c$.
     - Because $a - b + (b - c) = a - c$ and $n \mid a - b + (b - c)$, we have that $n \mid a - c$.
-    - Since $n \mid a - c$, $n \mid a - c$.
+    - Hence $n \mid a - c$.
 
 ### classes_equal
 
@@ -2319,11 +2316,10 @@ Let $P$ and $Q$ be propositions. Then $P \Rightarrow Q \iff \neg P \lor Q$.
     - It suffices to show that $Q$.
     - Since $P$, and if $P$ then $Q$, $Q$.
   - In the case where $P$ is false:
-    - It suffices to show that $P$ is false.
-    - We already know that $P$ is false, which is what we needed to show.
+    - Since $P$ is false, $P$ is false or $Q$.
 - Next, we show that if $\neg P \lor Q$, then if $P$ then $Q$.
   - Suppose that $P$ is false or $Q$.
-  - Since $P$ is false or $Q$, we consider two cases.
+  - We consider two cases.
   - In the case where $P$ is false and $P$:
     - Since $P$ and $P$ is false, we have a contradiction.
   - In the case where $Q$ and $P$:
@@ -2349,18 +2345,18 @@ Let $P$ and $Q$ be predicates on $α$. Then there exists $x$ such that $P(x)$ or
 - We show both directions.
 - First, we show that if there exists $x$ such that $P(x)$ or $Q(x)$, then $(\exists x, P(x)) \lor (\exists x, Q(x))$.
   - Suppose that there exists $x$ such that $P(x)$ or $Q(x)$.
-  - Since there exists $x$ such that $P(x)$ or $Q(x)$, we consider two cases.
+  - We consider two cases.
   - In the case where $P(x)$ for some $x$:
     - We show that either there exists $y$ such that $P(y)$, or there exists $y$ such that $Q(y)$.
       - Because $P(x)$, we have that there exists $y$ such that $P(y)$.
-      - Since there exists $y$ such that $P(y)$, either there exists $y$ such that $P(y)$, or there exists $y$ such that $Q(y)$.
+      - Hence either there exists $y$ such that $P(y)$, or there exists $y$ such that $Q(y)$.
   - In the case where $Q(x)$ for some $x$:
     - We show that either there exists $y$ such that $P(y)$, or there exists $y$ such that $Q(y)$.
       - Because $Q(x)$, we have that there exists $y$ such that $Q(y)$.
-      - Since there exists $y$ such that $Q(y)$, either there exists $y$ such that $P(y)$, or there exists $y$ such that $Q(y)$.
+      - Hence either there exists $y$ such that $P(y)$, or there exists $y$ such that $Q(y)$.
 - Next, we show that if $(\exists x, P(x)) \lor (\exists x, Q(x))$ then there exists $x$ such that $P(x)$ or $Q(x)$.
   - Suppose that either there exists $x$ such that $P(x)$, or there exists $x$ such that $Q(x)$.
-  - Since either there exists $x$ such that $P(x)$, or there exists $x$ such that $Q(x)$, we consider two cases.
+  - We consider two cases.
   - In the case where $P(x)$ for some $x$:
     - Take $x$.
     - Since $P(x)$, $P(x)$ or $Q(x)$.
@@ -2440,11 +2436,11 @@ Let $A$ and $B$ be finite sets of elements of $α$. Suppose that $\mathrm{Decida
 
 *Proof.*
 
-- We have that $|A ∪ B| + |A ∩ B| = |A| + |B|$ by `Finset.card_union_add_card_inter`.
-- Since $|A ∪ B| + |A ∩ B| = |A| + |B|$, $|A ∪ B| \le |A| + |B|$ by arithmetic.
-  - Suppose that $|A ∪ B| > |A| + |B|$.
-  - Because $|A ∪ B| + |A ∩ B| = |A| + |B|$ and $|A ∪ B| > |A| + |B|$, we have that $|A ∩ B| + 1 \le 0$.
-  - This contradicts the fact that $|A ∩ B| + 1 \le 0$.
+- We have that $|A \cup B| + |A \cap B| = |A| + |B|$ by `Finset.card_union_add_card_inter`.
+- Hence $|A \cup B| \le |A| + |B|$ by arithmetic.
+  - Suppose that $|A \cup B| > |A| + |B|$.
+  - Because $|A \cup B| + |A \cap B| = |A| + |B|$ and $|A \cup B| > |A| + |B|$, we have that $|A \cap B| + 1 \le 0$.
+  - This contradicts the fact that $|A \cap B| + 1 \le 0$.
 
 ### pigeonhole
 
@@ -2460,18 +2456,18 @@ theorem pigeonhole {n : ℕ} (f : Fin (n + 1) → Fin n) : ∃ i j, i ≠ j ∧ 
   simp at this
 ```
 
-Let $n$ be a natural number. Let $f$ be a function from $\{0, \dots, n\}$ to $\{0, \dots, n - 1\}$. Then there exists $i$ such that there exists $j$ such that $i \neq j$ and $f(i) = f(j)$.
+Let $n$ be a natural number. Let $f$ be a function from $\{0, \dots, n\}$ to $\{0, \dots, n - 1\}$. Then there exist $i$ and $j$ such that $i \neq j$ and $f(i) = f(j)$.
 
 *Proof.*
 
-- Suppose, for contradiction, that there is no $i$ such that there exists $j$ such that $i \neq j$ and $f(i) = f(j)$.
+- Suppose, for contradiction, that there are no $i$ and $j$ such that $i \neq j$ and $f(i) = f(j)$.
 - This step is proved in Lean (by `push_neg`); no English explanation is available. Goal before: $\text{False}$. Goal after: $\text{False}$.
 - We show that $f$ is injective.
   - Let $i$ and $j$ be elements of $\{0, \dots, n\}$ and suppose that $f(i) = f(j)$.
     - By the definition of injective, it suffices to show that for every $i$ and $j$, if $f(i) = f(j)$ then $i = j$.
   - Suppose, for contradiction, that $i \neq j$.
   - Since $f(i) = f(j)$, and for every $y$ and $z$, if $y \neq z$ then $f(y) \neq f(z)$, we have a contradiction.
-- Because $f$ is injective, we have that $|\{0, \dots, n\}| \le |\{0, \dots, n - 1\}|$ by `Fintype.card_le_of_injective`.
+- Hence $|\{0, \dots, n\}| \le |\{0, \dots, n - 1\}|$ by `Fintype.card_le_of_injective`.
 - This is a contradiction by simplification.
   - Since $|\{0, \dots, n\}| \le |\{0, \dots, n - 1\}|$, we have a contradiction by `Fintype.card_fin`, `add_le_iff_nonpos_right`, and `nonpos_iff_eq_zero`.
 
@@ -2574,7 +2570,7 @@ Let $ε$ be a real number. Suppose that $0 < ε$. Then there exists a natural nu
   - Since $0 < ε$, $0 < \frac{1}{ε}$, as a quotient of positive numbers is positive.
 - Because $\frac{1}{ε} < n$ and $0 < \frac{1}{ε}$, we have that $0 < n$.
 - Take $n$.
-- Because $0 < n$, we have that $0 < n$ by `Eq.trans`, `congrFun'`, and `propext`.
+- 
 - It suffices to show that $\frac{1}{n} < ε$.
 - By `div_lt_iff₀`, since $0 < n$, it suffices to show that $1 < ε n$.
   - We have that $\frac{1}{n} < ε$ if and only if $1 < ε n$ (by `div_lt_iff₀`, since $0 < n$).
@@ -2659,7 +2655,7 @@ Let $a$ be a function from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ be a real numbe
 - By assumption, and since $0 < 1$, we can choose $N$ such that for every $n \ge N$, $|a(n) - L| < 1$.
 - Take $N$.
 - Let $n \ge N$ be a natural number.
-- Because $n \ge N$, we have that $|a(n) - L| < 1$ by the choice of $N$.
+- Then $|a(n) - L| < 1$ by the choice of $N$.
 - We have $|a(n)|$ $=$ $|a(n) - L + L|$ $\le$ $|a(n) - L| + |L|$ (by the triangle inequality) $<$ $|L| + 1$ (by linear arithmetic, since $|a(n) - L| < 1$).
   - Suppose that $|L| + 1 \le |a(n) - L| + |L|$.
   - Adding $|a(n) - L| < 1$ and $|L| + 1 \le |a(n) - L| + |L|$ gives a contradiction.
@@ -2688,12 +2684,12 @@ Let $a$, $b$, and $c$ be functions from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ be
 *Proof.*
 
 - Let $ε > 0$ be a real number.
-- By assumption, since $ε > 0$, we can choose $N₁$ such that for every $n \ge N₁$, $|a(n) - L| < ε$.
-- By assumption, since $ε > 0$, we can choose $N₂$ such that for every $n \ge N₂$, $|c(n) - L| < ε$.
-- Take $N = \max(N₁, N₂)$.
-- Let $n \ge \max(N₁, N₂)$ be a natural number.
-- Because $n \ge \max(N₁, N₂)$, we have that $-ε < a(n) - L$ and $a(n) - L < ε$ by the choice of $N₁$ and `le_of_max_le_left`, and as $|x| < a$ means that $-a < x < a$.
-- Because $n \ge \max(N₁, N₂)$, we have that $-ε < c(n) - L$ and $c(n) - L < ε$ by the choice of $N₂$ and `le_of_max_le_right`, and as $|x| < a$ means that $-a < x < a$.
+- By assumption, since $ε > 0$, we can choose $N_{1}$ such that for every $n \ge N_{1}$, $|a(n) - L| < ε$.
+- By assumption, since $ε > 0$, we can choose $N_{2}$ such that for every $n \ge N_{2}$, $|c(n) - L| < ε$.
+- Take $N = \max(N_{1}, N_{2})$.
+- Let $n \ge \max(N_{1}, N_{2})$ be a natural number.
+- Then $-ε < a(n) - L$ and $a(n) - L < ε$ by the choice of $N_{1}$ and `le_of_max_le_left`, and as $|x| < a$ means that $-a < x < a$.
+- Because $n \ge \max(N_{1}, N_{2})$, we have that $-ε < c(n) - L$ and $c(n) - L < ε$ by the choice of $N_{2}$ and `le_of_max_le_right`, and as $|x| < a$ means that $-a < x < a$.
 - As $|x| < a$ means that $-a < x < a$, it suffices to show that $-ε < b(n) - L$ and $b(n) - L < ε$.
   - We have that $|b(n) - L| < ε$ if and only if $-ε < b(n) - L$ and $b(n) - L < ε$ (as $|x| < a$ means that $-a < x < a$).
 - We show both parts.
@@ -2724,10 +2720,10 @@ Let $a$ be a function from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ be a real numbe
 *Proof.*
 
 - Suppose, for contradiction, that $L < 0$.
-- We have that $L < 0$.
+- 
 - By assumption, since $L < 0$, we can choose $N$ such that for every $n \ge N$, $|a(n) - L| < -L$.
 - We have that $|a(N) - L| < -L$ by the choice of $N$.
-- Because $|a(N) - L| < -L$, we have that $-(-L) < a(N) - L$ and $a(N) - L < -L$, as $|x| < a$ means that $-a < x < a$.
+- Hence $-(-L) < a(N) - L$ and $a(N) - L < -L$, as $|x| < a$ means that $-a < x < a$.
   - We have that $|a(N) - L| < -L$ if and only if $-(-L) < a(N) - L$ and $a(N) - L < -L$ (as $|x| < a$ means that $-a < x < a$).
 - This contradicts the fact that $0 \le a(n)$ for every $n$ by linear arithmetic.
   - Adding $a(N) - L < -L$ and $0 \le a(N)$ gives a contradiction.
@@ -2770,11 +2766,11 @@ theorem limit_of_sum {a b : ℕ → ℝ} {L M : ℝ} (ha : Tendsto a atTop (𝓝
   exact ha.add hb
 ```
 
-Let $a$ and $b$ be functions from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ and $M$ be real numbers. Suppose that $a$ converges to $L$ and $b$ converges to $M$. Then $n \mapsto a(n) + b(n)$ converges to $L + M$.
+Let $a$ and $b$ be functions from $\mathbb{N}$ to $\mathbb{R}$. Let $L$ and $M$ be real numbers. Suppose that $a$ converges to $L$ and $b$ converges to $M$. Then the sequence $n \mapsto a(n) + b(n)$ converges to $L + M$.
 
 *Proof.*
 
-- Since $a$ converges to $L$ and $b$ converges to $M$, $n \mapsto a(n) + b(n)$ converges to $L + M$ by the sum rule for limits.
+- Since $a$ converges to $L$ and $b$ converges to $M$, the sequence $n \mapsto a(n) + b(n)$ converges to $L + M$ by the sum rule for limits.
 
 ### monotone_converges
 
@@ -2808,20 +2804,20 @@ theorem linear_continuous (a b x₀ : ℝ) : ∀ ε > 0, ∃ δ > 0, ∀ x, |x -
     _ = ε := by field_simp
 ```
 
-Let $a$, $b$, and $x₀$ be real numbers. Then for every $ε > 0$, there exists $δ > 0$ such that for every $x$, if $|x - x₀| < δ$ then $|a x + b - (a x₀ + b)| < ε$.
+Let $a$, $b$, and $x₀$ be real numbers. Then for every $ε > 0$, there exists $δ > 0$ such that for every $x$, if $|x - x_{0}| < δ$ then $|a x + b - (a x_{0} + b)| < ε$.
 
 *Proof.*
 
 - Let $ε > 0$ be a real number.
 - Take $δ = \frac{ε}{|a| + 1}$.
 - Because $ε > 0$, we have that $\frac{ε}{|a| + 1} > 0$ by positivity.
-- It suffices to show that for every $x$, if $|x - x₀| < \frac{ε}{|a| + 1}$ then $|a x + b - (a x₀ + b)| < ε$.
-- Let $x$ be a real number and suppose that $|x - x₀| < \frac{ε}{|a| + 1}$.
-- We have that $a x + b - (a x₀ + b) = a (x - x₀)$ by algebra.
-  - We have $a x + b - (a x₀ + b)$ $=$ $a x - a x₀$ $=$ $a (x - x₀)$.
-- As $|a b| = |a| \, |b|$, since $a x + b - (a x₀ + b) = a (x - x₀)$, it suffices to show that $|a| |x - x₀| < ε$.
-  - We have that $|a x + b - (a x₀ + b)| < ε$ if and only if $|a (x - x₀)| < ε$ (since $a x + b - (a x₀ + b) = a (x - x₀)$), if and only if $|a| |x - x₀| < ε$ (as $|a b| = |a| \, |b|$).
-- We have $|a| |x - x₀|$ $\le$ $|a| \frac{ε}{|a| + 1}$ (by monotonicity, since $|x - x₀| < \frac{ε}{|a| + 1}$) $<$ $(|a| + 1) \frac{ε}{|a| + 1}$ $=$ $ε$ (by clearing denominators, since $ε > 0$).
+- It suffices to show that for every $x$, if $|x - x_{0}| < \frac{ε}{|a| + 1}$ then $|a x + b - (a x_{0} + b)| < ε$.
+- Let $x$ be a real number and suppose that $|x - x_{0}| < \frac{ε}{|a| + 1}$.
+- We have that $a x + b - (a x_{0} + b) = a (x - x_{0})$ by algebra.
+  - We have $a x + b - (a x_{0} + b)$ $=$ $a x - a x_{0}$ $=$ $a (x - x_{0})$.
+- As $|a b| = |a| \, |b|$, since $a x + b - (a x_{0} + b) = a (x - x_{0})$, it suffices to show that $|a| |x - x_{0}| < ε$.
+  - We have that $|a x + b - (a x_{0} + b)| < ε$ if and only if $|a (x - x_{0})| < ε$ (since $a x + b - (a x_{0} + b) = a (x - x_{0})$), if and only if $|a| |x - x_{0}| < ε$ (as $|a b| = |a| \, |b|$).
+- We have $|a| |x - x_{0}|$ $\le$ $|a| \frac{ε}{|a| + 1}$ (by monotonicity, since $|x - x_{0}| < \frac{ε}{|a| + 1}$) $<$ $(|a| + 1) \frac{ε}{|a| + 1}$ $=$ $ε$ (by clearing denominators, since $ε > 0$).
   - We show that $|a| \frac{ε}{|a| + 1} < (|a| + 1) \frac{ε}{|a| + 1}$.
     - We have that $|a| < |a| + 1$ by linear arithmetic.
       - Suppose that $|a| + 1 \le |a|$.
@@ -2833,7 +2829,7 @@ Let $a$, $b$, and $x₀$ be real numbers. Then for every $ε > 0$, there exists 
         - By `Right.add_pos_of_nonneg_of_pos`, since $0 \le |a|$ and $0 < 1$, $0 < |a| + 1$.
       - Since $ε > 0$ and $0 < |a| + 1$, $0 < \frac{ε}{|a| + 1}$, as a quotient of positive numbers is positive.
     - Since $|a| < |a| + 1$ and $0 < \frac{ε}{|a| + 1}$, $|a| \frac{ε}{|a| + 1} < (|a| + 1) \frac{ε}{|a| + 1}$, as an inequality can be multiplied by a positive number.
-  - Since $|x - x₀| < \frac{ε}{|a| + 1}$, $|a| |x - x₀| \le |a| \frac{ε}{|a| + 1}$, as an inequality can be multiplied by a number that is not negative and an absolute value is never negative.
+  - Since $|x - x_{0}| < \frac{ε}{|a| + 1}$, $|a| |x - x_{0}| \le |a| \frac{ε}{|a| + 1}$, as an inequality can be multiplied by a number that is not negative and an absolute value is never negative.
 
 ### continuous_sum
 
@@ -2842,11 +2838,11 @@ theorem continuous_sum {f g : ℝ → ℝ} (hf : Continuous f) (hg : Continuous 
   exact hf.add hg
 ```
 
-Let $f$ and $g$ be functions from $\mathbb{R}$ to $\mathbb{R}$. Suppose that $f$ and $g$ are continuous. Then $x \mapsto f(x) + g(x)$ is continuous.
+Let $f$ and $g$ be functions from $\mathbb{R}$ to $\mathbb{R}$. Suppose that $f$ and $g$ are continuous. Then the function $x \mapsto f(x) + g(x)$ is continuous.
 
 *Proof.*
 
-- Since $f$ and $g$ are continuous, $x \mapsto f(x) + g(x)$ is continuous, as a sum of continuous functions is continuous.
+- Since $f$ and $g$ are continuous, the function $x \mapsto f(x) + g(x)$ is continuous, as a sum of continuous functions is continuous.
 
 ### fixed_point
 
@@ -2868,7 +2864,7 @@ Let $f$ be a function from $\mathbb{R}$ to $\mathbb{R}$. Suppose that $f$ is con
 
 *Proof.*
 
-- Because $f$ is continuous on $[0, 1]$, we have that $x \mapsto f(x) - x$ is continuous on $[0, 1]$ by `ContinuousOn.sub` and `continuousOn_id`.
+- Because $f$ is continuous on $[0, 1]$, we have that the function $x \mapsto f(x) - x$ is continuous on $[0, 1]$ by `ContinuousOn.sub` and `continuousOn_id`.
 - We show that $0 \in [f(1) - 1, f(0) - 0]$.
   - We show both parts.
   - First, we show that $f(1) - 1 \le 0$.
@@ -2879,10 +2875,10 @@ Let $f$ be a function from $\mathbb{R}$ to $\mathbb{R}$. Suppose that $f$ is con
     - Since $0 \le f(0)$, $0 \le f(0) - 0$ by linear arithmetic.
       - Suppose that $f(0) - 0 < 0$.
       - Adding $0 \le f(0)$ and $f(0) - 0 < 0$ gives a contradiction.
-- By `intermediate_value_Icc'`, since $x \mapsto f(x) - x$ is continuous on $[0, 1]$ and $0 \in [f(1) - 1, f(0) - 0]$, we can choose $x \in [0, 1]$ such that $f(x) - x = 0$.
+- By `intermediate_value_Icc'`, since the function $x \mapsto f(x) - x$ is continuous on $[0, 1]$ and $0 \in [f(1) - 1, f(0) - 0]$, we can choose $x \in [0, 1]$ such that $f(x) - x = 0$.
 - Take $x$.
 - It suffices to show that $f(x) = x$.
-- We have that $f(x) - x = 0$.
+- 
 - Since $f(x) - x = 0$, $f(x) = x$ by linear arithmetic.
   - Suppose that $f(x) < x$.
   - Adding $f(x) - x = 0$ and $f(x) < x$ gives a contradiction.
@@ -2935,10 +2931,10 @@ Let $f$ be a function from $\mathbb{R}$ to $\mathbb{R}$. Let $a$ be a real numbe
 - Take $δ$.
 - It suffices to show that for every $x$, if $|x - a| < δ$ then $0 < f(x)$.
 - Let $x$ be a real number and suppose that $|x - a| < δ$.
-- Because $|x - a| < δ$, we have that $|f(x) - f(a)| < f(a)$ by the choice of $δ$.
-- Because $|f(x) - f(a)| < f(a)$, we have that $-f(a) < f(x) - f(a)$ and $f(x) - f(a) < f(a)$, as $|x| < a$ means that $-a < x < a$.
+- Then $|f(x) - f(a)| < f(a)$ by the choice of $δ$.
+- Hence $-f(a) < f(x) - f(a)$ and $f(x) - f(a) < f(a)$, as $|x| < a$ means that $-a < x < a$.
   - We have that $|f(x) - f(a)| < f(a)$ if and only if $-f(a) < f(x) - f(a)$ and $f(x) - f(a) < f(a)$ (as $|x| < a$ means that $-a < x < a$).
-- Since $-f(a) < f(x) - f(a)$ and $f(x) - f(a) < f(a)$, $0 < f(x)$ by linear arithmetic.
+- Hence $0 < f(x)$ by linear arithmetic.
   - Suppose that $f(x) \le 0$.
   - Adding $-f(a) < f(x) - f(a)$ and $f(x) \le 0$ gives a contradiction.
 
@@ -2952,12 +2948,12 @@ theorem deriv_square (x : ℝ) : HasDerivAt (fun x => x ^ 2) (2 * x) x := by
   simpa using h
 ```
 
-Let $x$ be a real number. Then $x \mapsto x^{2}$ has the derivative $2 x$ at $x$.
+Let $x$ be a real number. Then the function $x \mapsto x^{2}$ has the derivative $2 x$ at $x$.
 
 *Proof.*
 
-- We have that $x \mapsto x^{2}$ has the derivative $2 x^{2 - 1}$ at $x$ by the power rule.
-- Since $x \mapsto x^{2}$ has the derivative $2 x^{2 - 1}$ at $x$, $x \mapsto x^{2}$ has the derivative $2 x$ at $x$ by simplification.
+- We have that the function $x \mapsto x^{2}$ has the derivative $2 x^{2 - 1}$ at $x$ by the power rule.
+- Hence the function $x \mapsto x^{2}$ has the derivative $2 x$ at $x$ by simplification.
 
 ### constant_of_deriv_zero
 
@@ -2995,9 +2991,9 @@ Let $f$ and $g$ be functions from $\mathbb{R}$ to $\mathbb{R}$. Suppose that $f$
 - Take $c = f(0) - g(0)$.
 - Let $x$ be a real number.
 - We show that for every $y$, $(x \mapsto f(x) - g(x))'(y) = 0$.
-  - Let $\mathrm{x'}$ be a real number.
-  - We have $(x \mapsto f(x) - g(x))'(x)$ $=$ $f'(x) - g'(x)$ (by `deriv_fun_sub`, since $f$ and $g$ are differentiable) $=$ $g'(x) - g'(x)$ (since $f'(y) = g'(y)$ for every $y$) $=$ $0$.
-- Because $f$ is differentiable and $g$ is differentiable, and for every $y$, $(x \mapsto f(x) - g(x))'(y) = 0$, we have that $\mathrm{hSub}(f, g, x) = \mathrm{hSub}(f, g, 0)$ by `is_const_of_deriv_eq_zero` and `Differentiable.sub`.
+  - Let $x'$ be a real number.
+  - We have $(x \mapsto f(x) - g(x))'(x')$ $=$ $f'(x') - g'(x')$ (by `deriv_fun_sub`, since $f$ and $g$ are differentiable) $=$ $g'(x') - g'(x')$ (since $f'(y) = g'(y)$ for every $y$) $=$ $0$.
+- Because $f$ is differentiable and $g$ is differentiable, and for every $y$, $(x \mapsto f(x) - g(x))'(y) = 0$, we have that $(f - g)(x) = (f - g)(0)$ by `is_const_of_deriv_eq_zero` and `Differentiable.sub`.
 - This step is proved in Lean (by `simp`); no English explanation is available. Goal before: $f(x) = g(x) + (f(0) - g(0))$. Goal after: $f(x) = g(x) + (f(0) - g(0))$.
 - Since $f(x) - g(x) = f(0) - g(0)$, $f(x) = g(x) + (f(0) - g(0))$ by linear arithmetic.
   - Suppose that $f(x) < g(x) + (f(0) - g(0))$.
@@ -3044,7 +3040,7 @@ Let $x$ and $y$ be real numbers. Then $|x| - |y| \le |x - y|$.
 
 - We have that $|x| \le |x - y| + |y|$.
   - We have $|x|$ $=$ $|x - y + y|$ $\le$ $|x - y| + |y|$ (by the triangle inequality).
-- Since $|x| \le |x - y| + |y|$, $|x| - |y| \le |x - y|$ by linear arithmetic.
+- Hence $|x| - |y| \le |x - y|$ by linear arithmetic.
   - Suppose that $|x - y| < |x| - |y|$.
   - Adding $|x| \le |x - y| + |y|$ and $|x - y| < |x| - |y|$ gives a contradiction.
 
@@ -3061,7 +3057,7 @@ Let $a$, $b$, $c$, and $d$ be real numbers. Then $(a c + b d)^{2} \le (a^{2} + b
 *Proof.*
 
 - We have that $0 \le (a d - b c)^{2}$, as squares are never negative.
-- Since $0 \le (a d - b c)^{2}$, $(a c + b d)^{2} \le (a^{2} + b^{2}) (c^{2} + d^{2})$ by linear arithmetic.
+- Hence $(a c + b d)^{2} \le (a^{2} + b^{2}) (c^{2} + d^{2})$ by linear arithmetic.
   - Suppose that $(a^{2} + b^{2}) (c^{2} + d^{2}) < (a c + b d)^{2}$.
   - Adding $0 \le (a d - b c)^{2}$ and $(a^{2} + b^{2}) (c^{2} + d^{2}) < (a c + b d)^{2}$ gives a contradiction.
 
@@ -3102,8 +3098,8 @@ Let $x$ and $y$ be real numbers. Suppose that for every $ε > 0$, $x \le y + ε$
 *Proof.*
 
 - Suppose, for contradiction, that $x > y$.
-- Because $x > y$, we have that $y < x$.
-- Because $y < x$, we have that $x \le y + \frac{x - y}{2}$ by linear arithmetic.
+- Then $y < x$.
+- Hence $x \le y + \frac{x - y}{2}$ by linear arithmetic.
   - Suppose that $\frac{x - y}{2} \le 0$.
   - Adding $y < x$ and $2$ times $\frac{x - y}{2} \le 0$ gives a contradiction.
 - This contradicts the fact that $y < x$ by linear arithmetic.
@@ -3119,14 +3115,12 @@ theorem identity_unique {e : G} (h : ∀ g : G, e * g = g) : e = 1 := by
   rwa [mul_one] at h₁
 ```
 
-Let $G$ be a group. Let $e$ be an element of $G$. Suppose that for every $g \in G$, $e g = g$. Then $e = 1$.
+Let $G$ be a group. Let $e$ be an element of $G$. Suppose that for every $g$, $e g = g$. Then $e = 1$.
 
 *Proof.*
 
-- Because $e g = g$ for every $g \in G$, we have that $e \cdot 1 = 1$.
-- We show that $e = 1$.
-  - Because $e \cdot 1 = 1$, we have that $e = 1$.
-  - Since $e = 1$, $e = 1$.
+- Because $e g = g$ for every $g$, we have that $e \cdot 1 = 1$.
+- Hence $e = 1$.
 
 ### cancel_left
 
@@ -3176,7 +3170,7 @@ Let $G$ and $H$ be groups. Let $f$ be a homomorphism from $G$ to $H$. Then $f(1)
 
 - We have that $f(1) \cdot f(1) = f(1) \cdot 1$, as homomorphisms preserve products.
   - We have $f(1) \cdot f(1)$ $=$ $f(1 \cdot 1)$ (as homomorphisms preserve products) $=$ $f(1)$ $=$ $f(1) \cdot 1$.
-- Since $f(1) \cdot f(1) = f(1) \cdot 1$, $f(1) = 1$ by left cancellation.
+- Hence $f(1) = 1$ by left cancellation.
 
 ### hom_inv
 
@@ -3218,13 +3212,13 @@ Let $G$ and $H$ be groups. Let $f$ be a homomorphism from $G$ to $H$. Suppose th
 - We show both directions.
 - First, we show that if $g \in \ker f$ then $g \in \{1\}$.
   - Suppose that $g \in \ker f$.
-  - Because $g \in \ker f$, we have that $f(g) = 1$.
-  - Because $f(g) = 1$, we have that $f(g) = f(1)$, as homomorphisms map $1$ to $1$.
+  - Then $f(g) = 1$.
+  - Hence $f(g) = f(1)$, as homomorphisms map $1$ to $1$.
     - We have $f(g)$ $=$ $1$ (by assumption) $=$ $f(1)$ (as homomorphisms map $1$ to $1$).
   - Since $f$ is injective and $f(g) = f(1)$, $g \in \{1\}$ by the definition of injective.
 - Next, we show that if $g \in \{1\}$ then $g \in \ker f$.
   - Suppose that $g \in \{1\}$.
-  - Because $g \in \{1\}$, we have that $g = 1$.
+  - Then $g = 1$.
   - Since $g = 1$, it suffices to show that $1 \in \ker f$.
   - As a subgroup contains $1$, $1 \in \ker f$.
 
@@ -3266,16 +3260,16 @@ Let $G$ be a group. Suppose that for every $y \in G$ and every $z \in G$, $(y z)
 *Proof.*
 
 - We have that $(a b)^{2} = a^{2} b^{2}$ by assumption.
-- Because $(a b)^{2} = a^{2} b^{2}$, we have that $a b (a b) = a \cdot a (b \cdot b)$.
+- Hence $a b (a b) = a \cdot a (b \cdot b)$.
   - We have that $(a b)^{2} = a^{2} b^{2}$ if and only if $a b (a b) = a^{2} b^{2}$, if and only if $a b (a b) = a \cdot a b^{2}$, if and only if $a b (a b) = a \cdot a (b \cdot b)$.
-- Because $a b (a b) = a \cdot a (b \cdot b)$, we have that $a (b a) b = a (a b) b$.
+- Hence $a (b a) b = a (a b) b$.
   - We have $a (b a) b$ $=$ $a b (a b)$ (by associativity) $=$ $a \cdot a (b \cdot b)$ (by assumption) $=$ $a (a b) b$ (by associativity).
     - We have $a (b a) b$ $=$ $a b a b$ (by associativity) $=$ $a b (a b)$ (by associativity).
     - We have $a \cdot a (b \cdot b)$ $=$ $a \cdot a b b$ (by associativity) $=$ $a (a b) b$ (by associativity).
-- Because $a (b a) b = a (a b) b$, we have that $a (b a) = a (a b)$ by right cancellation.
+- Hence $a (b a) = a (a b)$ by right cancellation.
 - We show that $a b = b a$.
   - Because $a (b a) = a (a b)$, we have that $b a = a b$ by left cancellation.
-  - Since $b a = a b$, $a b = b a$.
+  - Hence $a b = b a$.
 
 ### center_closed
 
@@ -3289,11 +3283,11 @@ theorem center_closed {x y : G} (hx : ∀ g, g * x = x * g) (hy : ∀ g, g * y =
     _ = x * y * g := (mul_assoc _ _ _).symm
 ```
 
-Let $G$ be a group. Let $x$ and $y$ be elements of $G$. Suppose that for every $z \in G$, $z x = x z$. Suppose that for every $z \in G$, $z y = y z$. Let $g$ be an element of $G$. Then $g (x y) = x y g$.
+Let $G$ be a group. Let $x$ and $y$ be elements of $G$. Suppose that for every $z$, $z x = x z$. Suppose that for every $z$, $z y = y z$. Let $g$ be an element of $G$. Then $g (x y) = x y g$.
 
 *Proof.*
 
-- We have $g (x y)$ $=$ $g x y$ (by associativity) $=$ $x g y$ (since $z x = x z$ for every $z \in G$) $=$ $x (g y)$ (by associativity) $=$ $x (y g)$ (since $z y = y z$ for every $z \in G$) $=$ $x y g$ (by associativity).
+- We have $g (x y)$ $=$ $g x y$ (by associativity) $=$ $x g y$ (since $z x = x z$ for every $z$) $=$ $x (g y)$ (by associativity) $=$ $x (y g)$ (since $z y = y z$ for every $z$) $=$ $x y g$ (by associativity).
 
 ### subgroup_by_one_test
 
@@ -3310,7 +3304,7 @@ theorem subgroup_by_one_test {S : Set G} (hne : S.Nonempty) (h : ∀ x ∈ S, �
   rwa [one_mul] at this
 ```
 
-Let $G$ be a group. Let $S$ be a set of elements of $G$. Suppose that $\mathrm{Nonempty}(S)$. Suppose that for every $x \in G$, if $x \in S$, then for every $y \in G$, if $y \in S$ then $x y^{-1} \in S$. Then $1 \in S$ and for every $x \in S$, $x^{-1} \in S$.
+Let $G$ be a group. Let $S$ be a set of elements of $G$. Suppose that $\mathrm{Nonempty}(S)$. Suppose that for every $x \in S$ and every $y \in S$, $x y^{-1} \in S$. Then $1 \in S$ and for every $x \in S$, $x^{-1} \in S$.
 
 *Proof.*
 
@@ -3319,13 +3313,11 @@ Let $G$ be a group. Let $S$ be a set of elements of $G$. Suppose that $\mathrm{N
   - Because $a \in S$, we have that $a a^{-1} \in S$ by assumption.
   - We show that $1 \in S$.
     - Because $a a^{-1} \in S$, we have that $1 \in S$.
-    - Since $1 \in S$, $1 \in S$.
+    - Hence $1 \in S$.
 - It suffices to show that for every $x \in S$, $x^{-1} \in S$.
 - Let $x \in S$.
 - Because $1 \in S$ and $x \in S$, we have that $1 x^{-1} \in S$ by assumption.
-- We show that $x^{-1} \in S$.
-  - Because $1 x^{-1} \in S$, we have that $x^{-1} \in S$.
-  - Since $x^{-1} \in S$, $x^{-1} \in S$.
+- Hence $x^{-1} \in S$.
 
 ### order_divides
 
@@ -3372,7 +3364,7 @@ Let $G$, $H$, and $K$ be groups. Let $f$ be a homomorphism from $G$ to $H$. Let 
 *Proof.*
 
 - Let $x$ and $y$ be elements of $G$ and suppose that $(\mathrm{comp}(g, f))(x) = (\mathrm{comp}(g, f))(y)$.
-  - By the definition of injective, it suffices to show that for every $x \in G$ and every $y \in G$, if $(\mathrm{comp}(g, f))(x) = (\mathrm{comp}(g, f))(y)$ then $x = y$.
+  - By the definition of injective, it suffices to show that for every $x$ and $y$, if $(\mathrm{comp}(g, f))(x) = (\mathrm{comp}(g, f))(y)$ then $x = y$.
 - We show that $x = y$.
   - Because $g$ is injective and $(\mathrm{comp}(g, f))(x) = (\mathrm{comp}(g, f))(y)$, we have that $f(x) = f(y)$ by the definition of injective.
   - Since $f$ is injective and $f(x) = f(y)$, $x = y$ by the definition of injective.
@@ -3394,7 +3386,7 @@ Let $R$ be a commutative ring. Let $a$ be an element of $R$. Then $a \cdot 0 = 0
 
 - We have that $a \cdot 0 + a \cdot 0 = a \cdot 0 + 0$ by left distributivity.
   - We have $a \cdot 0 + a \cdot 0$ $=$ $a (0 + 0)$ (by left distributivity) $=$ $a \cdot 0$ $=$ $a \cdot 0 + 0$.
-- By `add_left_cancel`, since $a \cdot 0 + a \cdot 0 = a \cdot 0 + 0$, $a \cdot 0 = 0$.
+- Hence $a \cdot 0 = 0$ by `add_left_cancel`.
 
 ### neg_times_neg
 
@@ -3436,9 +3428,7 @@ Let $R$ be a commutative ring. Let $I$ be an ideal of $R$. Suppose that $1 \in I
 *Proof.*
 
 - Because $1 \in I$, we have that $r \cdot 1 \in I$, as an ideal contains the multiples of its elements.
-- We show that $r \in I$.
-  - Because $r \cdot 1 \in I$, we have that $r \in I$.
-  - Since $r \in I$, $r \in I$.
+- Hence $r \in I$.
 
 ### ideal_inter
 
@@ -3454,10 +3444,10 @@ Let $R$ be a commutative ring. Let $I$ and $J$ be ideals of $R$. Let $x$ and $r$
 - We show that $r x \in I$ and $r x \in J$.
   - We show that $r x \in I$.
     - Because $x \in I$ and $x \in J$, we have that $x \in I$.
-    - Since $x \in I$, $r x \in I$, as an ideal contains the multiples of its elements.
+    - Hence $r x \in I$, as an ideal contains the multiples of its elements.
   - We show that $r x \in J$.
     - Because $x \in I$ and $x \in J$, we have that $x \in J$.
-    - Since $x \in J$, $r x \in J$, as an ideal contains the multiples of its elements.
+    - Hence $r x \in J$, as an ideal contains the multiples of its elements.
   - Therefore, $r x \in I$ and $r x \in J$.
 
 ### nilpotent_mul
@@ -3493,8 +3483,8 @@ Let $R$ be a commutative ring. Let $a$, $b$, and $c$ be elements of $R$. Suppose
 
 - Because $a (b - c) = a b - a c$ and $a b = a c$, we have that $a (b - c) = 0$.
   - We have $a (b - c)$ $=$ $a b - a c$ (by `mul_sub`) $=$ $a c - a c$ (since $a b = a c$) $=$ $0$.
-- Because $a (b - c) = 0$, we have that $a = 0$ or $b - c = 0$ by the zero product property.
-- Since $a = 0$ or $b - c = 0$, we consider two cases.
+- Hence $a = 0$ or $b - c = 0$ by the zero product property.
+- We consider two cases.
 - In the case where $a = 0$:
   - Since $a = 0$ and $a \neq 0$, we have a contradiction.
 - In the case where $b - c = 0$:
@@ -3539,7 +3529,7 @@ Let $K$ be a field. Let $V$ and $W$ be modules over $K$. Suppose that $\mathrm{A
 
 *Proof.*
 
-- We have $f(a • x + y)$ $=$ $f(a • x) + f(y)$ (by additivity) $=$ $a • f(x) + f(y)$ (as linear maps preserve scalar multiples) $=$ $a • 0 + f(y)$ (since $f(x) = 0$) $=$ $a • 0 + 0$ (since $f(y) = 0$) $=$ $0 + 0$ $=$ $0$.
+- We have $f(a x + y)$ $=$ $f(a x) + f(y)$ (by additivity) $=$ $a (f(x)) + f(y)$ (as linear maps preserve scalar multiples) $=$ $a 0 + f(y)$ (since $f(x) = 0$) $=$ $a 0 + 0$ (since $f(y) = 0$) $=$ $0 + 0$ $=$ $0$.
 
 ### injective_of_kernel
 
@@ -3551,16 +3541,16 @@ theorem injective_of_kernel (f : V →ₗ[K] W) (h : ∀ x, f x = 0 → x = 0) :
   exact sub_eq_zero.mp h₂
 ```
 
-Let $K$ be a field. Let $V$ and $W$ be modules over $K$. Suppose that $\mathrm{AddCommGroup}(V)$. Suppose that $\mathrm{AddCommGroup}(W)$. Let $f$ be a linear map. Suppose that for every $x \in V$, if $f(x) = 0$ then $x = 0$. Then $f$ is injective.
+Let $K$ be a field. Let $V$ and $W$ be modules over $K$. Suppose that $\mathrm{AddCommGroup}(V)$. Suppose that $\mathrm{AddCommGroup}(W)$. Let $f$ be a linear map. Suppose that for every $x$, if $f(x) = 0$ then $x = 0$. Then $f$ is injective.
 
 *Proof.*
 
 - Let $x$ and $y$ be elements of $V$ and suppose that $f(x) = f(y)$.
   - By the definition of injective, it suffices to show that for every $x$ and $y$, if $f(x) = f(y)$ then $x = y$.
-- Because $f(x) = f(y)$, we have that $f(x - y) = 0$, as homomorphisms preserve differences.
+- Then $f(x - y) = 0$, as homomorphisms preserve differences.
   - We have $f(x - y)$ $=$ $f(x) - f(y)$ (as homomorphisms preserve differences) $=$ $f(y) - f(y)$ (since $f(x) = f(y)$) $=$ $0$.
-- Because $f(x - y) = 0$, and for every $z \in V$, if $f(z) = 0$ then $z = 0$, we have that $x - y = 0$.
-- Since $x - y = 0$, $x = y$.
+- Because $f(x - y) = 0$, and for every $z$, if $f(z) = 0$ then $z = 0$, we have that $x - y = 0$.
+- Hence $x = y$.
 
 ### subspace_inter
 
@@ -3571,19 +3561,19 @@ theorem subspace_inter (U U' : Submodule K V) {x y : V} (hx : x ∈ U ⊓ U') (h
   · exact U'.add_mem hx.2 hy.2
 ```
 
-Let $K$ be a field. Let $V$ be a module over $K$. Suppose that $\mathrm{AddCommGroup}(V)$. Let $U$ and $U'$ be subspaces. Let $x$ and $y$ be elements of $V$. Suppose that $x \in \min(U, \mathrm{U'})$ and $y \in \min(U, \mathrm{U'})$. Then $x + y \in \min(U, \mathrm{U'})$.
+Let $K$ be a field. Let $V$ be a module over $K$. Suppose that $\mathrm{AddCommGroup}(V)$. Let $U$ and $U'$ be subspaces. Let $x$ and $y$ be elements of $V$. Suppose that $x \in \min(U, U')$ and $y \in \min(U, U')$. Then $x + y \in \min(U, U')$.
 
 *Proof.*
 
 - We show both parts.
 - First, we show that $x + y \in U$.
-  - Because $x \in \min(U, \mathrm{U'})$, we have that $x \in U$.
-  - Because $y \in \min(U, \mathrm{U'})$, we have that $y \in U$.
+  - Because $x \in \min(U, U')$, we have that $x \in U$.
+  - Because $y \in \min(U, U')$, we have that $y \in U$.
   - Since $x \in U$ and $y \in U$, $x + y \in U$, as subspaces are closed under sums.
-- Next, we show that $x + y \in \mathrm{U'}$.
-  - Because $x \in \min(U, \mathrm{U'})$, we have that $x \in \mathrm{U'}$.
-  - Because $y \in \min(U, \mathrm{U'})$, we have that $y \in \mathrm{U'}$.
-  - Since $x \in \mathrm{U'}$ and $y \in \mathrm{U'}$, $x + y \in \mathrm{U'}$, as subspaces are closed under sums.
+- Next, we show that $x + y \in U'$.
+  - Because $x \in \min(U, U')$, we have that $x \in U'$.
+  - Because $y \in \min(U, U')$, we have that $y \in U'$.
+  - Since $x \in U'$ and $y \in U'$, $x + y \in U'$, as subspaces are closed under sums.
 
 ### eigenvectors_scale
 
@@ -3594,11 +3584,11 @@ theorem eigenvectors_scale (f : V →ₗ[K] V) {x : V} {a : K} (h : f x = a • 
     _ = a • (c • x) := smul_comm c a x
 ```
 
-Let $K$ be a field. Let $V$ be a module over $K$. Suppose that $\mathrm{AddCommGroup}(V)$. Let $f$ be a linear map. Let $x$ be an element of $V$. Let $a$ be an element of $K$. Suppose that $f(x) = a • x$. Let $c$ be an element of $K$. Then $f(c x) = a (c x)$.
+Let $K$ be a field. Let $V$ be a module over $K$. Suppose that $\mathrm{AddCommGroup}(V)$. Let $f$ be a linear map. Let $x$ be an element of $V$. Let $a$ be an element of $K$. Suppose that $f(x) = a x$. Let $c$ be an element of $K$. Then $f(c x) = a (c x)$.
 
 *Proof.*
 
-- We have $f(c • x)$ $=$ $c • f(x)$ (as linear maps preserve scalar multiples) $=$ $c • a • x$ (since $f(x) = a • x$) $=$ $a • c • x$ (by `SMulCommClass.smul_comm`).
+- We have $f(c x)$ $=$ $c (f(x))$ (as linear maps preserve scalar multiples) $=$ $c (a x)$ (since $f(x) = a x$) $=$ $a (c x)$ (by `SMulCommClass.smul_comm`).
 
 ### scalar_zero
 
@@ -3608,15 +3598,15 @@ theorem scalar_zero {a : K} {x : V} (h : a • x = 0) (ha : a ≠ 0) : x = 0 := 
     _ = 0 := by rw [h, smul_zero]
 ```
 
-Let $K$ be a field. Let $V$ be a module over $K$. Suppose that $\mathrm{AddCommGroup}(V)$. Let $a$ be an element of $K$. Let $x$ be an element of $V$. Suppose that $a • x = 0$ and $a \neq 0$. Then $x = 0$.
+Let $K$ be a field. Let $V$ be a module over $K$. Suppose that $\mathrm{AddCommGroup}(V)$. Let $a$ be an element of $K$. Let $x$ be an element of $V$. Suppose that $a x = 0$ and $a \neq 0$. Then $x = 0$.
 
 *Proof.*
 
-- We have $x$ $=$ $a ⁻¹ • a • x$ (by `inv_smul_smul₀`, since $a \neq 0$) $=$ $0$ (since $a • x = 0$).
-  - We show that $x = a ⁻¹ • a • x$.
-    - Because $a \neq 0$, we have that $a ⁻¹ • a • x = x$ by `inv_smul_smul₀`.
-    - Since $a ⁻¹ • a • x = x$, $x = a ⁻¹ • a • x$.
-  - We have $a ⁻¹ • a • x$ $=$ $a ⁻¹ • 0$ (since $a • x = 0$) $=$ $0$.
+- We have $x$ $=$ $(a^{-1}) (a x)$ (by `inv_smul_smul₀`, since $a \neq 0$) $=$ $0$ (since $a x = 0$).
+  - We show that $x = (a^{-1}) (a x)$.
+    - Because $a \neq 0$, we have that $(a^{-1}) (a x) = x$ by `inv_smul_smul₀`.
+    - Hence $x = (a^{-1}) (a x)$.
+  - We have $(a^{-1}) (a x)$ $=$ $(a^{-1}) 0$ (since $a x = 0$) $=$ $0$.
 
 ## Open and closed sets
 
@@ -3686,10 +3676,10 @@ Let $X$ be a topological space. Let $A$ and $B$ be sets. Then $\overline{A} \cup
 *Proof.*
 
 - We show both parts.
-- First, we show that $\mathrm{closure}(A) \subseteq \mathrm{closure}(A \cup B)$.
-  - As a larger set has a larger closure, $\mathrm{closure}(A) \subseteq \mathrm{closure}(A \cup B)$.
-- Next, we show that $\mathrm{closure}(B) \subseteq \mathrm{closure}(A \cup B)$.
-  - As a larger set has a larger closure, $\mathrm{closure}(B) \subseteq \mathrm{closure}(A \cup B)$.
+- First, we show that $\overline{A} \subseteq \overline{A \cup B}$.
+  - As a larger set has a larger closure, $\overline{A} \subseteq \overline{A \cup B}$.
+- Next, we show that $\overline{B} \subseteq \overline{A \cup B}$.
+  - As a larger set has a larger closure, $\overline{B} \subseteq \overline{A \cup B}$.
 
 ### interior_inter'
 
@@ -3705,13 +3695,13 @@ Let $X$ be a topological space. Let $A$ and $B$ be sets. Then $(A \cap B)^{\circ
 
 *Proof.*
 
-- Let $x \in \mathrm{interior}(A \cap B)$.
-  - By the definition of subset, it suffices to show that for every $x \in \mathrm{interior}(A \cap B)$, $x \in \mathrm{interior}(A) \cap \mathrm{interior}(B)$.
+- Let $x \in (A \cap B)^{\circ}$.
+  - By the definition of subset, it suffices to show that for every $x \in (A \cap B)^{\circ}$, $x \in A^{\circ} \cap B^{\circ}$.
 - We show both parts.
-- First, we show that $x \in \mathrm{interior}(A)$.
-  - By `interior_mono`, since $x \in \mathrm{interior}(A \cap B)$, $x \in \mathrm{interior}(A)$.
-- Next, we show that $x \in \mathrm{interior}(B)$.
-  - By `interior_mono`, since $x \in \mathrm{interior}(A \cap B)$, $x \in \mathrm{interior}(B)$.
+- First, we show that $x \in A^{\circ}$.
+  - By `interior_mono`, since $x \in (A \cap B)^{\circ}$, $x \in A^{\circ}$.
+- Next, we show that $x \in B^{\circ}$.
+  - By `interior_mono`, since $x \in (A \cap B)^{\circ}$, $x \in B^{\circ}$.
 
 ### closed_iff_closure
 
@@ -3730,13 +3720,13 @@ Let $X$ be a topological space. Let $A$ be a set. Then $A$ is closed if and only
 *Proof.*
 
 - We show both directions.
-- First, we show that if $A$ is closed then $\mathrm{closure}(A) = A$.
+- First, we show that if $A$ is closed then $\overline{A} = A$.
   - Suppose that $A$ is closed.
-  - Since $A$ is closed, $\mathrm{closure}(A) = A$, as a closed set is its own closure.
-- Next, we show that if $\mathrm{closure}(A) = A$ then $A$ is closed.
-  - Suppose that $\mathrm{closure}(A) = A$.
-  - Since $\mathrm{closure}(A) = A$, it suffices to show that $\mathrm{closure}(A)$ is closed.
-  - As closures are closed, $\mathrm{closure}(A)$ is closed.
+  - Then $\overline{A} = A$, as a closed set is its own closure.
+- Next, we show that if $\overline{A} = A$ then $A$ is closed.
+  - Suppose that $\overline{A} = A$.
+  - Since $\overline{A} = A$, it suffices to show that $\overline{A}$ is closed.
+  - As closures are closed, $\overline{A}$ is closed.
 
 ## Continuity
 
@@ -3772,16 +3762,16 @@ Let $X$ and $Y$ be topological spaces. Let $f$ be a function from $X$ to $Y$. Su
 
 *Proof.*
 
-- It suffices to show that $\mathrm{closure}(A) \subseteq f^{-1}(\mathrm{closure}(f(A)))$.
-- As the closure is the smallest closed set that contains the set, it suffices to show (1) $A \subseteq f^{-1}(\mathrm{closure}(f(A)))$ and (2) $f^{-1}(\mathrm{closure}(f(A)))$ is closed.
-- First, we show that $A \subseteq f^{-1}(\mathrm{closure}(f(A)))$.
+- It suffices to show that $\overline{A} \subseteq f^{-1}(\overline{f(A)})$.
+- As the closure is the smallest closed set that contains the set, it suffices to show (1) $A \subseteq f^{-1}(\overline{f(A)})$ and (2) $f^{-1}(\overline{f(A)})$ is closed.
+- First, we show that $A \subseteq f^{-1}(\overline{f(A)})$.
   - Let $x \in A$.
-    - By the definition of subset, it suffices to show that for every $x \in A$, $x \in f^{-1}(\mathrm{closure}(f(A)))$.
-  - We show that $x \in f^{-1}(\mathrm{closure}(f(A)))$.
+    - By the definition of subset, it suffices to show that for every $x \in A$, $x \in f^{-1}(\overline{f(A)})$.
+  - We show that $x \in f^{-1}(\overline{f(A)})$.
     - Because $x \in A$, we have that there exists $a \in A$ such that $f(a) = f(x)$.
-    - Since there exists $a \in A$ such that $f(a) = f(x)$, $x \in f^{-1}(\mathrm{closure}(f(A)))$, as every set is contained in its closure.
-- Next, we show that $f^{-1}(\mathrm{closure}(f(A)))$ is closed.
-  - Since $f$ is continuous, $f^{-1}(\mathrm{closure}(f(A)))$ is closed, as the preimage of a closed set under a continuous function is closed and closures are closed.
+    - Hence $x \in f^{-1}(\overline{f(A)})$, as every set is contained in its closure.
+- Next, we show that $f^{-1}(\overline{f(A)})$ is closed.
+  - Since $f$ is continuous, $f^{-1}(\overline{f(A)})$ is closed, as the preimage of a closed set under a continuous function is closed and closures are closed.
 
 ### equal_on_dense
 
@@ -3875,14 +3865,14 @@ Let $X$ be a metric space. Let $x$ and $y$ be elements of $X$. Let $r$ be a real
 
 *Proof.*
 
-- Take $s = r - (d(y, x))$.
-- Because $d(y, x) < r$, we have that $r - (d(y, x)) > 0$ by linear arithmetic.
-- It suffices to show that $B(y, (r - (d(y, x)))) \subseteq B(x, r)$.
-- Let $z \in B(y, (r - (d(y, x))))$.
+- Take $s = r - d(y, x)$.
+- Because $d(y, x) < r$, we have that $r - d(y, x) > 0$ by linear arithmetic.
+- It suffices to show that $B(y, r - d(y, x)) \subseteq B(x, r)$.
+- Let $z \in B(y, r - d(y, x))$.
 - This step is proved in Lean (by `rw`); no English explanation is available. Goal before: $z \in B(x, r)$. Goal after: $d(z, x) < r$.
-- We have $d(z, x)$ $\le$ $d(z, y) + (d(y, x))$ (by the triangle inequality) $<$ $r$ (by linear arithmetic, since $d(z, y) < r - (d(y, x))$).
-  - Suppose that $r \le d(z, y) + (d(y, x))$.
-  - Adding $d(z, y) < r - (d(y, x))$ and $r \le d(z, y) + (d(y, x))$ gives a contradiction.
+- We have $d(z, x)$ $\le$ $d(z, y) + d(y, x)$ (by the triangle inequality) $<$ $r$ (by linear arithmetic, since $d(z, y) < r - d(y, x)$).
+  - Suppose that $r \le d(z, y) + d(y, x)$.
+  - Adding $d(z, y) < r - d(y, x)$ and $r \le d(z, y) + d(y, x)$ gives a contradiction.
 
 ### disjoint_balls
 
@@ -3905,16 +3895,16 @@ Let $X$ be a metric space. Let $x$ and $y$ be elements of $X$. Suppose that $x \
 - Because $x \neq y$, we have that $0 < d(x, y)$ by `dist_pos`.
 - Take $r = \frac{d(x, y)}{2}$.
 - Because $0 < d(x, y)$, we have that $\frac{d(x, y)}{2} > 0$ by linear arithmetic.
-- It suffices to show that $(B(x, \frac{d(x, y)}{2})) \cap (B(y, \frac{d(x, y)}{2})) = \emptyset$.
-- Suppose, for contradiction, that $(B(x, \frac{d(x, y)}{2})) \cap (B(y, \frac{d(x, y)}{2})) \neq \emptyset$.
-- Since $(B(x, \frac{d(x, y)}{2})) \cap (B(y, \frac{d(x, y)}{2})) \neq \emptyset$, we can choose $z \in B(x, \frac{d(x, y)}{2})$ such that $z \in B(y, \frac{d(x, y)}{2})$.
+- It suffices to show that $B(x, \frac{d(x, y)}{2}) \cap B(y, \frac{d(x, y)}{2}) = \emptyset$.
+- Suppose, for contradiction, that $B(x, \frac{d(x, y)}{2}) \cap B(y, \frac{d(x, y)}{2}) \neq \emptyset$.
+- Then we can choose $z \in B(x, \frac{d(x, y)}{2})$ such that $z \in B(y, \frac{d(x, y)}{2})$.
 - Suppose that $d(z, x) < \frac{d(x, y)}{2}$.
 - Suppose, for contradiction, that $d(z, y) < \frac{d(x, y)}{2}$.
-- We have that $d(x, y) \le d(x, z) + (d(z, y))$ by the triangle inequality.
-- Because $d(x, y) \le d(x, z) + (d(z, y))$, we have that $d(x, y) \le d(z, x) + (d(z, y))$ by symmetry of the distance.
-  - We have that $d(x, y) \le d(x, z) + (d(z, y))$ if and only if $d(x, y) \le d(z, x) + (d(z, y))$ (by symmetry of the distance).
+- We have that $d(x, y) \le d(x, z) + d(z, y)$ by the triangle inequality.
+- Hence $d(x, y) \le d(z, x) + d(z, y)$ by symmetry of the distance.
+  - We have that $d(x, y) \le d(x, z) + d(z, y)$ if and only if $d(x, y) \le d(z, x) + d(z, y)$ (by symmetry of the distance).
 - Since $d(z, x) < \frac{d(x, y)}{2}$ and $d(z, y) < \frac{d(x, y)}{2}$, we have a contradiction by linear arithmetic.
-  - Adding $2$ times $d(z, x) < \frac{d(x, y)}{2}$, $2$ times $d(z, y) < \frac{d(x, y)}{2}$, and $2$ times $d(x, y) \le d(z, x) + (d(z, y))$ gives a contradiction.
+  - Adding $2$ times $d(z, x) < \frac{d(x, y)}{2}$, $2$ times $d(z, y) < \frac{d(x, y)}{2}$, and $2$ times $d(x, y) \le d(z, x) + d(z, y)$ gives a contradiction.
 
 ### limit_unique_metric
 
@@ -3933,23 +3923,23 @@ theorem limit_unique_metric {a : ℕ → X} {x y : X} (hx : ∀ ε > 0, ∃ N, �
   linarith
 ```
 
-Let $X$ be a metric space. Let $a$ be a function from $\mathbb{N}$ to $X$. Let $x$ and $y$ be elements of $X$. Suppose that for every real number $ε > 0$, there exists a natural number $N$ such that for every natural number $n \ge N$, $d(a(n), x) < ε$. Suppose that for every real number $ε > 0$, there exists a natural number $N$ such that for every natural number $n \ge N$, $d(a(n), y) < ε$. Then $x = y$.
+Let $X$ be a metric space. Let $a$ be a function from $\mathbb{N}$ to $X$. Let $x$ and $y$ be elements of $X$. Suppose that for every $ε > 0$, there exists $N$ such that for every $n \ge N$, $d(a(n), x) < ε$. Suppose that for every $ε > 0$, there exists $N$ such that for every $n \ge N$, $d(a(n), y) < ε$. Then $x = y$.
 
 *Proof.*
 
 - Suppose, for contradiction, that $x \neq y$.
 - We show that $0 < \frac{d(x, y)}{2}$.
   - Because $x \neq y$, we have that $0 < d(x, y)$ by `dist_pos`.
-  - Since $0 < d(x, y)$, $0 < \frac{d(x, y)}{2}$ by linear arithmetic.
+  - Hence $0 < \frac{d(x, y)}{2}$ by linear arithmetic.
     - Suppose that $\frac{d(x, y)}{2} \le 0$.
     - Adding $0 < d(x, y)$ and $2$ times $\frac{d(x, y)}{2} \le 0$ gives a contradiction.
-- By assumption, since $0 < \frac{d(x, y)}{2}$, we can choose $N₁$ such that for every natural number $n \ge N₁$, $d(a(n), x) < \frac{d(x, y)}{2}$.
-- By assumption, since $0 < \frac{d(x, y)}{2}$, we can choose $N₂$ such that for every natural number $n \ge N₂$, $d(a(n), y) < \frac{d(x, y)}{2}$.
-- We have that $d(a(\max(N₁, N₂)), x) < \frac{d(x, y)}{2}$ by the choice of $N₁$.
-- We have that $d(a(\max(N₁, N₂)), y) < \frac{d(x, y)}{2}$ by the choice of $N₂$.
-- We have that $d(x, y) \le d(a(\max(N₁, N₂)), x) + (d(a(\max(N₁, N₂)), y))$ by `dist_triangle_left`.
-- Since $d(a(\max(N₁, N₂)), x) < \frac{d(x, y)}{2}$ and $d(a(\max(N₁, N₂)), y) < \frac{d(x, y)}{2}$, we have a contradiction by linear arithmetic.
-  - Adding $2$ times $d(a(\max(N₁, N₂)), x) < \frac{d(x, y)}{2}$, $2$ times $d(a(\max(N₁, N₂)), y) < \frac{d(x, y)}{2}$, and $2$ times $d(x, y) \le d(a(\max(N₁, N₂)), x) + (d(a(\max(N₁, N₂)), y))$ gives a contradiction.
+- By assumption, since $0 < \frac{d(x, y)}{2}$, we can choose $N_{1}$ such that for every $n \ge N_{1}$, $d(a(n), x) < \frac{d(x, y)}{2}$.
+- By assumption, since $0 < \frac{d(x, y)}{2}$, we can choose $N_{2}$ such that for every $n \ge N_{2}$, $d(a(n), y) < \frac{d(x, y)}{2}$.
+- We have that $d(a(\max(N_{1}, N_{2})), x) < \frac{d(x, y)}{2}$ by the choice of $N_{1}$.
+- We have that $d(a(\max(N_{1}, N_{2})), y) < \frac{d(x, y)}{2}$ by the choice of $N_{2}$.
+- We have that $d(x, y) \le d(a(\max(N_{1}, N_{2})), x) + d(a(\max(N_{1}, N_{2})), y)$ by `dist_triangle_left`.
+- Since $d(a(\max(N_{1}, N_{2})), x) < \frac{d(x, y)}{2}$ and $d(a(\max(N_{1}, N_{2})), y) < \frac{d(x, y)}{2}$, we have a contradiction by linear arithmetic.
+  - Adding $2$ times $d(a(\max(N_{1}, N_{2})), x) < \frac{d(x, y)}{2}$, $2$ times $d(a(\max(N_{1}, N_{2})), y) < \frac{d(x, y)}{2}$, and $2$ times $d(x, y) \le d(a(\max(N_{1}, N_{2})), x) + d(a(\max(N_{1}, N_{2})), y)$ gives a contradiction.
 
 ### isometry_injective
 
@@ -3961,12 +3951,12 @@ theorem isometry_injective {Y : Type*} [MetricSpace Y] {f : X → Y} (h : ∀ x 
   exact dist_eq_zero.mp this
 ```
 
-Let $X$ and $Y$ be metric spaces. Let $f$ be a function from $X$ to $Y$. Suppose that for every $x \in X$ and every $y \in X$, $d(f(x), f(y)) = d(x, y)$. Then $f$ is injective.
+Let $X$ and $Y$ be metric spaces. Let $f$ be a function from $X$ to $Y$. Suppose that for every $x$ and $y$, $d(f(x), f(y)) = d(x, y)$. Then $f$ is injective.
 
 *Proof.*
 
 - Let $x$ and $y$ be elements of $X$ and suppose that $f(x) = f(y)$.
   - By the definition of injective, it suffices to show that for every $x$ and $y$, if $f(x) = f(y)$ then $x = y$.
-- Because $f(x) = f(y)$, we have that $d(x, y) = 0$ by assumption, as every point has the distance $0$ from itself.
-  - We have $d(x, y)$ $=$ $d(f(x), f(y))$ (since $d(f(z), f(w)) = d(z, w)$ for every $z \in X$ and every $w \in X$) $=$ $d(f(y), f(y))$ (since $f(x) = f(y)$) $=$ $0$ (as every point has the distance $0$ from itself).
-- By `dist_eq_zero`, since $d(x, y) = 0$, $x = y$.
+- Then $d(x, y) = 0$ by assumption, as every point has the distance $0$ from itself.
+  - We have $d(x, y)$ $=$ $d(f(x), f(y))$ (since $d(f(z), f(w)) = d(z, w)$ for every $z$ and $w$) $=$ $d(f(y), f(y))$ (since $f(x) = f(y)$) $=$ $0$ (as every point has the distance $0$ from itself).
+- Hence $x = y$ by `dist_eq_zero`.

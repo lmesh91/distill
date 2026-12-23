@@ -59,6 +59,13 @@ private def needsName (lctx : LocalContext) (d : LocalDecl) : Bool :=
     (other.userName == d.userName ||
       hasMadeUpName other && other.userName.eraseMacroScopes == d.userName)
 
+/-- Do `act` where the variables of `e` have names that can be shown. Renaming looks at every
+hypothesis, so this is only done for a formula that needs it. -/
+private def withNamesFor (e : Expr) (act : MetaM α) : MetaM α := do
+  let lctx ← getLCtx
+  let rename := (collectFVars {} e).fvarIds.any fun id => (lctx.find? id).any (needsName lctx)
+  if rename then withReader ({ · with lctx := ← withReadableNames lctx }) act else act
+
 /-- What decides how `e` is printed. Two formulas that differ only in the identity of their
 variables, such as `x ∈ A` before and after `A` is introduced again, have the same key. -/
 private def formulaKey (lctx : LocalContext) (e : Expr) : Expr × Array (Name × Expr) :=
@@ -184,7 +191,8 @@ def formulaPhrase (e : Expr) (source? : Option String := none) : MetaM Phrase :=
   let source ← source?.getDM (ppExprClean e)
   if source.isEmpty then return {}
   -- Lean cannot say how some things are written. Then the source is what there is.
-  let latex? ← try some <$> exprToLatex (← Core.betaReduce (← instantiateMVars e)) catch _ => pure none
+  let e ← Core.betaReduce (← instantiateMVars e)
+  let latex? ← try some <$> withNamesFor e (exprToLatex e) catch _ => pure none
   return { text := #[.math source latex?], source }
 
 /-- Fill the slots of a sentence: `say "Since {facts}, {claim}." [("facts", …), ("claim", …)]`. -/

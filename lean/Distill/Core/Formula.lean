@@ -23,6 +23,8 @@ inductive FactOrigin where
   | choice (objects : Array Expr)
   /-- It was supposed at the start: "by assumption". -/
   | assumption
+  /-- The sentence before says it, as a claim or as something to suppose: "Hence …", "Then …". -/
+  | justSaid (isClaim : Bool)
   deriving Inhabited
 
 /-- A formula in a proof, with what is in scope there. -/
@@ -64,7 +66,9 @@ def Formula.printing [Inhabited α] (f : Formula) (print : MetaM α) : MetaM α 
   -- come from another run that made up the same ones, so use names that nothing else uses.
   let names ← getNGen
   setNGen { namePrefix := `_distill_print }
-  try withinLimit default <| withMCtx f.mctx <| withLCtx f.lctx #[] print
+  try withinLimit default <| withMCtx f.mctx <| withLCtx f.lctx #[] do
+    -- Lean needs to know that `G` is a group to read `x * y`.
+    withLocalInstances (f.lctx.decls.toList.filterMap id) print
   finally setNGen names
 
 /-- The formula in words if it asks for them, and otherwise as mathematics. Empty if Lean cannot
@@ -110,10 +114,17 @@ where
       leanSignature? := some formula }
     return { said with text := #[.atom info said.text] }
 
+/-- "Hence" or "Then", if the sentence before says all of these facts. -/
+def followsWord? (facts : Array Formula) : Option String := do
+  let #[fact] := facts | none
+  let some (.justSaid isClaim) := fact.origin? | none
+  return if isClaim then "Hence" else "Then"
+
 /-- "the choice of N" or "assumption", which can be hovered to see the fact. Empty without an origin. -/
 def Formula.sayOrigin (f : Formula) : MetaM Phrase := do
   match f.origin? with
   | none => return ""
+  | some (.justSaid _) => return ""
   | some .assumption => Formula.asFact.withHover f "assumption"
   | some (.choice objects) =>
     let objects ← objects.toList.mapM fun x => { f with expr := x, inWords := false }.phrase

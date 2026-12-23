@@ -382,6 +382,8 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       | .branch _ | .move (.case ..) => true
       | _ => false
     let rc ← renderPlannedStep declName ctx c path (isFirstBranch := isBr && !seenBr)
+    -- It says nothing that the reader does not know already.
+    if rc.text.isEmpty then continue
     renderedChildren := renderedChildren.push rc
     if isBr then seenBr := true
   let renderedGrouped ← pstep.groupedChildren.mapM fun c =>

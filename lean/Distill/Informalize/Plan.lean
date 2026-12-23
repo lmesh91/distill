@@ -17,11 +17,6 @@ namespace Distill.Informalize
 
 open Lean Meta Elab Distill.Core
 
-/-- What the goal `g` asks for. -/
-private def goalFormula? (mctx : MetavarContext) (g : MVarId) : Option Formula :=
-  (mctx.findDecl? g).map fun md =>
-    { expr := (instantiateMVarsCore mctx md.type).1, lctx := md.lctx, mctx }
-
 /-- The goals of a split are the cases of a disjunction, each taken apart into facts and objects.
 Only say so when English can say the same: the cases must be exactly the parts that
 `Since ..., we consider n cases.` would produce. -/

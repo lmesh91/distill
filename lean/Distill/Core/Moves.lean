@@ -286,7 +286,7 @@ private def Move.reasons : Move φ ρ → Array ρ
 /-- The same move, without the facts that have an origin among what it rests on: the reason has them. -/
 private def Move.byOrigin (move : Move Formula Reason) : Move Formula Reason :=
   let split (facts : Array Formula) (r : Reason) : Array Formula × Reason :=
-    let (known, facts) := facts.partition (·.origin?.isSome)
+    let (known, facts) := facts.partition fun f => f.origin? matches some (.choice _) | some .assumption
     (facts, { r with known })
   match move with
   | .claim claims facts r manner closes => let (facts, r) := split facts r; .claim claims facts r manner closes
@@ -359,6 +359,8 @@ where go : Move Formula Reason → MetaM Phrase
       facts.all (claims[0]!.conjuncts.contains ·.expr) && claims[0]!.conjuncts.all fun p => facts.any (·.expr == p) then #[] else facts
     if let #[said] := claims then if ← said.isFalse then
       let slots := [("facts", ← sayFacts facts), ("by", r.after)]
+      if (followsWord? facts).isSome then
+        return (Core.say "Since {facts}, we have a contradiction{by}." slots).shownAs (Core.say "This is a contradiction{by}." slots)
       return Core.say (if facts.isEmpty then "This is a contradiction{by}."
         else "Since {facts}, we have a contradiction{by}.") slots
     let factsFirst := facts.isEmpty || r.statements.isEmpty
@@ -375,19 +377,22 @@ where go : Move Formula Reason → MetaM Phrase
         return Core.say "In particular, {claims}." [("claims", ← listFormulas claims (Formula.asFact · (allInWords := claims.size == 1)))]
       -- "Therefore" follows on from something. A reason comes first instead.
       if facts.isEmpty && !reason.isNone then return r.before ++ slots[0]!.2 ++ "."
+      if let some word := followsWord? facts then if factsFirst then
+        return (Core.say "Since {facts}, {claims}{by}." slots).shownAs (Core.say (word ++ " {claims}{by}.") slots)
       if r.isLeanName then return Core.say "By {names}, since {facts}, {claims}." slots
       return Core.say (if facts.isEmpty then "Therefore, {claims}{by}."
         else "Since {facts}, {claims}{by}.") slots
     let similarly := manner == .similarly
-    -- Two ways to write the same, such as `¬ 0 ≤ x` and `x < 0`.
-    let isSaid := facts.size == 1 && r.after.source.isEmpty &&
-      slots[1]!.2.text.toList.map (·.plain) == slots[0]!.2.text.toList.map (·.plain)
+    -- Two ways to write the same, such as `¬ 0 ≤ x` and `x < 0`, or the same with a cast.
+    if ← facts.anyM fun f => return joinedLatex (← f.asClaim).text == joinedLatex slots[0]!.2.text then return {}
     let said := Core.say (match facts.isEmpty, similarly with
       | true, true => "Similarly, we have that {claims}{by}."
       | true, false => "We have that {claims}{by}."
       | false, true => "Similarly, because {facts}, we have that {claims}{by}."
       | false, false => "Because {facts}, we have that {claims}{by}.") slots
-    return if isSaid then said.shownAs (Core.say "We have that {claims}." slots) else said
+    if let (some word, true, false) := (followsWord? facts, factsFirst, similarly) then
+      return said.shownAs (Core.say (word ++ " {claims}{by}.") slots)
+    return said
   | .apply objects result reason => do
     return Core.say "Applying this claim to {objects} gives {claim}{by}."
       [("objects", ← listFormulas objects), ("claim", ← result.asClaim), ("by", (← reason.say).after)]
@@ -434,7 +439,9 @@ where go : Move Formula Reason → MetaM Phrase
     let some about := about | return Core.say "We consider {cases}." [("cases", count)]
     let slots := [("about", ← about.asClaim), ("cases", (count : Phrase))]
     let isFact ← withMCtx about.mctx <| withLCtx about.lctx {} <| isProp about.expr
-    if isFact then return Core.say "Since {about}, we consider {cases}." slots
+    if isFact then
+      let said := Core.say "Since {about}, we consider {cases}." slots
+      return if (followsWord? #[about]).isSome then said.shownAs (Core.say "We consider {cases}." slots) else said
     return Core.say "We consider {cases} for {about}." slots
   | .case facts objects => do
     let objects := listPhrases <| objects.toList.map fun x =>
@@ -469,6 +476,8 @@ where go : Move Formula Reason → MetaM Phrase
       return Core.say (if isMember then s!"Choose \{objects}{such}." else s!"Let \{objects} be{such}.") slots
     let since := if sources.isEmpty then "" else "Since {sources}, "
     let sentence := Core.say s!"\{by}{since}we can choose \{objects}{such}." slots
+    if r.before.source.isEmpty then if let some word := followsWord? sources then
+      return sentence.shownAs (Core.say s!"{word} we can choose \{objects}{such}." slots)
     return if r.before.source.isEmpty then sentence else
       Core.say (s!"\{by}{since.decapitalize}we can choose \{objects}{such}.") slots
   | .witness objects values works => do

@@ -170,7 +170,7 @@ private partial def hasCodePart (parts : RichText) : Bool :=
   let _ ← checkEnglish "have_in_term" ["Let x ∈ A ∩ B.", "x ∈ B"]
   -- `assumption` and `cases` say the same as a term does
   let _ ← checkEnglish "l1_anonymous" ["Let x ∈ A.", "We already know that x ∈ A, which is what we needed to show."]
-  let _ ← checkEnglish "l2_cases" ["Let x ∈ A ∩ B.", "Because x ∈ A ∩ B, we have that x ∈ A and x ∈ B", "We already know that x ∈ A, which is what we needed to show."]
+  let _ ← checkEnglish "l2_cases" ["Let x ∈ A ∩ B.", "Then x ∈ A and x ∈ B", "We already know that x ∈ A, which is what we needed to show."]
   let dSorry ← checkEnglish "partial_sorry" ["Let x ∈ A ∩ B.", "Proof omitted"] (allowCode := true)
   if !dSorry.verification.hasSorry || dSorry.verification.status == .verified then
     throw <| IO.userError "FAIL: partial_sorry must report hasSorry and non-verified status"
