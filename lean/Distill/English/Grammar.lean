@@ -56,7 +56,7 @@ private def grammarWords : Std.HashSet String := .ofList [
   "and", "or", "nor", "but", "implies", "whenever", "iff", "only", "if", "then", "is", "are", "does",
   "do", "holds", "hold", "both", "satisfies", "satisfy", "fails", "fail", "has", "have", "be",
   "exactly", "precisely", "when", "provided", "together", "such", "that", "which", "for", "there", "satisfying", "exists",
-  "unless", "imply", "must", "cannot", "where"]
+  "unless", "imply", "must", "cannot", "where", "were", "would"]
 
 /-- Words of the sentences that a proposition can be in: "x ∈ A by …", "x ∈ A, so …". -/
 private def sentenceWords : Std.HashSet String := .ofList [
@@ -140,6 +140,14 @@ def dvNoun : SyntaxNodeKind := `Distill.English.dvNoun
 def dvHas : SyntaxNodeKind := `Distill.English.dvHas
 /-- Stands for the subject in `dvHas`, and for the object in "an integer that is even". -/
 def theSubject : Name := `Distill.subject
+/-- The sides of the equation that a sentence is about: "both sides are 0". -/
+def leftSide : Name := `Distill.leftSide
+def rightSide : Name := `Distill.rightSide
+/-- The two cases of the last "P or Q": "the first is false". -/
+def theFirst : Name := `Distill.theFirst
+def theSecond : Name := `Distill.theSecond
+/-- What is to be shown: "the statement is true". -/
+def theGoal : Name := `Distill.theGoal
 /-- `["satisfies", P]`, which says `P` and mentions the subject by its name -/
 def dvSatisfies : SyntaxNodeKind := `Distill.English.dvSatisfies
 /-- `["the", noun, name]`, as the subject of a sentence -/
@@ -463,8 +471,13 @@ private partial def slotValues (p : String.Pos.Raw) : ReadM (Array Reading) := d
   let one := (← formulas p).map fun r =>
     let isKind := kinds.any (·.stop == r.stop)
     { r with stx := mkNode dcSlot #[r.stx], cost := r.cost + if isKind then 2 else 0 }
-  let several := (← listOf formulas ["and", "or"] p).map fun r =>
-    { r with stx := mkNode dcSlot r.stx.getArgs, cost := r.cost + 1 }
+  -- In "since 2 divides p, 2 = 1 or 2 = p" the number that 2 divides is `p`.
+  let isClaim : Syntax → Bool
+    | .node _ _ #[_, .atom _ sign, _] => ["=", "≠", "<", "≤", ">", "≥", "∈", "∉", "⊆", "∣"].contains sign.trimAscii.toString
+    | _ => false
+  let several := (← listOf formulas ["and", "or"] p).filterMap fun r =>
+    if (r.stx.getArgs.extract 1 r.stx.getNumArgs).any isClaim then none
+    else some { r with stx := mkNode dcSlot r.stx.getArgs, cost := r.cost + 1 }
   let mut paired := #[]
   for (first, joiner) in [("both", "and"), ("either", "or"), ("neither", "nor")] do
     if let some first ← words? p [first] then
@@ -748,14 +761,23 @@ where
 
 /-- What is said of a subject. -/
 private partial def predicate (p : String.Pos.Raw) (isPlural : Bool) : ReadM (Array Reading) := do
-  let is? ← oneOf? p [[if isPlural then "are" else "is"], ["must", "be"]]
-  let isNot? ← oneOf? p [["cannot", "be"], [if isPlural then "fail" else "fails", "to", "be"]]
+  -- "n therefore divides m"
+  if let some adverb ← adverb? p then
+    return (← predicate adverb.stop isPlural).map fun r => { r with
+      stx := r.stx.setArg 0 (joined #[adverb.stx, r.stx[0]]) }
+  -- "If x were in A, then x would be in B" says no more than "If x is in A, then x is in B".
+  let is? ← oneOf? p [[if isPlural then "are" else "is"], ["must", "be"], ["were"], ["would", "be"]]
+  let isNot? ← oneOf? p [["cannot", "be"], ["would", "not", "be"], [if isPlural then "fail" else "fails", "to", "be"]]
   if let some is := is? <|> isNot? then
     -- "cannot be" and "fails to be" say "not" already. Its atom takes no space in the text.
     let implied? := isNot?.map fun r => { r with stx := mkNullNode #[mkAtom "not"] }
     let not? ← if implied?.isSome then pure implied? else words? is.stop ["not"]
+    -- "is therefore odd", "is not even either"
+    let not? := (← adverb? (not?.elim is.stop (·.stop))).elim not? fun a =>
+      some { a with stx := joined (not?.toArray.map (·.stx) ++ #[a.stx]) }
     let both? ← oneOf? (not?.elim is.stop (·.stop)) (if isPlural then [["both"], ["all"], ["each"]] else [["both"]])
     let verb := joined (#[is.stx] ++ not?.toArray.map (·.stx) ++ both?.toArray.map (·.stx))
+    let isNegated := hasWord verb ["not"]
     let start := both?.elim (not?.elim is.stop (·.stop)) (·.stop)
     let mut found := #[]
     if let some article ← oneOf? start [["a"], ["an"], ["any"], ["some"]] then
@@ -765,14 +787,14 @@ private partial def predicate (p : String.Pos.Raw) (isPlural : Bool) : ReadM (Ar
         found := found.push { d with stx := mkNode dvNoun #[joined #[verb, article.stx], d.stx], cost }
     else
       let one := (← adjective start).map fun a => { a with stx := mkNullNode #[a.stx] }
-      let several ← listOf (if not?.isSome then adjective else adjectiveInList) ["and", "but", "or"] start
+      let several ← listOf (if isNegated then adjective else adjectiveInList) ["and", "but", "or"] start
       -- "is not even or odd" is neither, but "is not even and odd" can be one of them.
       let (unclear, several) := several.partition fun a =>
-        not?.isSome && both?.isNone && !a.stx.getArgs.any fun s => s.isOfKind nullKind && hasWord s ["or"]
+        isNegated && both?.isNone && !a.stx.getArgs.any fun s => s.isOfKind nullKind && hasWord s ["or"]
       unless unclear.isEmpty do problem (unclear.foldl (max · ·.stop) start) isNotAnd
       let adjectives := one ++ several
       found := adjectives.map fun a => { a with stx := mkNode dvAdjectives #[verb, a.stx] }
-      if both?.isNone && not?.isNone then
+      if both?.isNone && !isNegated then
         for (first, joiner) in [("either", "or"), ("neither", "nor")] do
           if let some first ← words? start [first] then
             found := found ++ (← listOf adjective [joiner] first.stop).map fun a =>
@@ -783,22 +805,27 @@ private partial def predicate (p : String.Pos.Raw) (isPlural : Bool) : ReadM (Ar
       if found.isEmpty then
         found := (← unknownWords start).map fun u =>
           { u with stx := mkNode dvAdjectives #[verb, mkNullNode #[u.stx]] }
-    return ← clear not?.isSome found
+    return ← clear isNegated found
   if let some has ← words? p [if isPlural then "have" else "has"] then
     if let some count ← oneOf? has.stop [["a", "unique"], ["exactly", "one"], ["at", "least", "one"], ["no"], ["an"], ["a"], ["some"]] then
       return (← described count.stop (named := false) (ofSubject := true)).map fun r =>
         { r with stx := mkNode dvHas #[joined #[has.stx, count.stx], r.stx] }
   if let some word ← words? p [if isPlural then "satisfy" else "satisfies"] then
     return (← proposition word.stop).map fun r => { r with stx := mkNode dvSatisfies #[word.stx[0], r.stx] }
-  let negated? ← words? p (if isPlural then ["do", "not"] else ["does", "not"])
-  let (start, isBase) := negated?.elim (p, isPlural) fun r => (r.stop, true)
+  let negated? ← oneOf? p [if isPlural then ["do", "not"] else ["does", "not"], ["would", "not"]]
+  let would? ← oneOf? p [["would"], ["must"]]
+  let (start, isBase) := (negated? <|> would?).elim (p, isPlural) fun r => (r.stop, true)
   let verbs ← concept .verb start (isBase := some isBase)
-  let found := verbs.map fun (v, _) => { v with stx := mkNode dvVerb #[negated?.elim noWords (·.stx), v.stx] }
+  let found := verbs.map fun (v, _) => { v with stx := mkNode dvVerb #[(negated? <|> would?).elim noWords (·.stx), v.stx] }
   if !found.isEmpty || (← wordAt p) != "in" then return ← clear negated?.isSome found
+  if (← words? p ["in", "the", "same", "way"]).isSome then return #[]
   -- "x in A" is short for "x is in A".
   return (← adjective p).map fun a => { a with stx := mkNode dvAdjectives #[noWords, mkNullNode #[a.stx]] }
 
 where
+  /-- A word that says how this follows, and nothing about the subject. -/
+  adverb? (p : String.Pos.Raw) : ReadM (Option Reading) :=
+    oneOf? p [["therefore"], ["thus"], ["hence"], ["also"], ["clearly"], ["again"], ["indeed"], ["then"], ["always"]]
   isNotAnd := "'not … and …' can be read in two ways. Say 'not … both … and …', or say 'not' again"
   /-- "x is not in A and B" can mean that `x` is in one of them. -/
   clear (isNegated : Bool) (found : Array Reading) : ReadM (Array Reading) := do
@@ -832,6 +859,10 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
             found := found.push { v with
               stx := mkNode dpSays #[mkNullNode subjects, v.stx], cost := noun.cost + v.cost }
     found := found ++ (← previous? p).toArray
+    -- "the statement is true" is what is to be shown.
+    if let some it ← oneOf? p (["statement", "claim", "result", "formula"].map (["the", ·])) then
+      if let some holds ← oneOf? it.stop [["holds"], ["is", "true"], ["is", "clear"], ["is", "trivial"], ["is", "immediate"]] then
+        found := found.push { holds with stx := mkNode dpTerm #[mkNode `Distill.English.goalWordTerm #[mkIdent theGoal], noWords] }
   | "either" | "both" =>
     if first.decapitalize == "both" then
       if let some both ← words? p ["both"] then
@@ -853,6 +884,12 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
           let parts := fs.stx.getArgs.mapIdx fun i s => if i % 2 == 0 then (mkNode dpTerm #[s, noWords]).raw else s
           found := found.push { holds with
             stx := mkNode dpSame #[first.stx, mkNode dpOr parts, holds.stx], cost := fs.cost }
+  | "not" =>
+    -- "Not every integer is even"
+    if let some not_ ← words? p ["not"] then
+      if ["every", "all", "each"].contains (← wordAt not_.stop) then
+        for r in ← simple not_.stop do
+          if r.stx.isOfKind dpSaysOf then found := found.push { r with stx := mkNode dpNot #[not_.stx, r.stx] }
   | "any" => problem p "'any' can mean 'every' or 'some'. Say which one"
   | "every" | "each" | "no" | "some" | "all" =>
     if let some quantifier ← oneOf? p [["every"], ["each"], ["no"], ["some"], ["all"]] then
@@ -870,6 +907,7 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
           if let some closing ← sign? close ")" then
             found := found.push { r with
               stx := mkNode dpSame #[opening.stx, r.stx, closing.stx], stop := closing.stop }
+  found := found ++ (← ofSides p)
   -- "The sum of m and n is 5"
   for object in ← theOperation p do
     if let some equation := relationOutOfSlot? object.stx then
@@ -884,7 +922,8 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
   let not? ← words? p ["not"]
   let start := not?.elim p (·.stop)
   for f in (← theOperation start) ++ (← formulas start) do
-    let holds? ← oneOf? f.stop [["holds"], ["is", "true"]]
+    let holds? ← oneOf? f.stop [["holds"], ["is", "true"], ["is", "also", "true"], ["were", "true"], ["would", "be", "true"],
+      ["would", "hold"], ["must", "be", "true"], ["must", "hold"]]
     if let some not_ := not? then
       unless f.stx.isOfKind `num do
         let hold? ← oneOf? f.stop [["holds"], ["is", "true"]]
@@ -892,7 +931,9 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
           stx := mkNode dpNot #[not_.stx, mkNode dpTerm #[f.stx, hold?.elim noWords (·.stx)]]
           stop := hold?.elim f.stop (·.stop) }
       continue
-    if let some fails ← oneOf? f.stop [["does", "not", "hold"], ["is", "not", "true"], ["is", "false"], ["fails"]] then
+    if let some fails ← oneOf? f.stop [["does", "not", "hold"], ["is", "not", "true"], ["is", "false"], ["fails"],
+        ["is", "also", "false"], ["were", "false"], ["would", "be", "false"], ["must", "be", "false"], ["cannot", "be", "true"],
+        ["cannot", "hold"]] then
       found := found.push { fails with
         stx := mkNode dpNot #[fails.stx, mkNode dpTerm #[f.stx, noWords]], cost := f.cost }
     if not?.isNone then found := found ++ (← relationChain f).toArray
@@ -912,7 +953,8 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
         mkNode k (fs.stx.getArgs.mapIdx fun i s => if i % 2 == 0 then mkNode dpTerm #[s, noWords] else s)
       if let some not_ ← oneOf? fs.stop [["cannot", "both", "hold"], ["do", "not", "both", "hold"], ["are", "not", "both", "true"]] then
         found := found.push { not_ with stx := mkNode dpNot #[not_.stx, asProps dpAnd], cost := fs.cost }
-      if let some fail ← oneOf? fs.stop [["do", "not", "hold"], ["are", "not", "true"], ["are", "false"], ["fail"]] then
+      if let some fail ← oneOf? fs.stop [["do", "not", "hold"], ["are", "not", "true"], ["are", "false"], ["fail"],
+          ["are", "both", "false"], ["both", "fail"], ["must", "both", "be", "false"]] then
         let failing : Array Syntax := fs.stx.getArgs.mapIdx fun i s =>
           if i % 2 == 0 then (mkNode dpNot #[noWords, mkNode dpTerm #[s, noWords]]).raw else s
         found := found.push { fail with stx := mkNode dpSame #[noWords, mkNode dpAnd failing, fail.stx], cost := fs.cost }
@@ -942,6 +984,35 @@ where
         for v in ← predicate f.stop isPlural do
           unless v.stx[0].getNumArgs == 0 do
             found := found.push { v with stx := node (mkNullNode #[noWords, v.stx]), cost := f.cost + v.cost + 1 }
+    return found
+  /-- "Both sides are 0", "the left side equals 2 * k", "the two sides are equal": what is said of the
+  equation that is to be shown, or else of the last one. -/
+  ofSides (p : String.Pos.Raw) : ReadM (Array Reading) := do
+    let equation (words left right : Syntax) : Syntax :=
+      mkNode dpTerm #[mkNode ``«term_=_» #[left, mkAtomFrom words "=", right], noWords]
+    let word (x : Name) : Syntax := mkNode `Distill.English.goalWordTerm #[mkIdent x]
+    let (left, right) := (word leftSide, word rightSide)
+    if let some both ← oneOf? p [["both", "sides"], ["the", "two", "sides"], ["the", "two", "sets"]] then
+      let mut found := #[]
+      if let some equal ← oneOf? both.stop [["are", "equal"], ["agree"], ["are", "the", "same"]] then
+        found := found.push { equal with stx := equation both.stx left right }
+      if let some are ← oneOf? both.stop [["are", "equal", "to"], ["equal"], ["are"]] then
+        for f in ← formulas are.stop do
+          let parts := #[equation both.stx left f.stx, are.stx, equation both.stx right f.stx]
+          found := found.push { f with stx := mkNode dpAnd parts, cost := f.cost }
+      return found
+    let mut found := #[]
+    for (words, which) in [(["the", "first"], theFirst), (["the", "former"], theFirst), (["the", "second"], theSecond),
+        (["the", "latter"], theSecond)] do
+      let some its ← words? p words | continue
+      let its := (← words? its.stop ["case"]).getD its
+      if let some false_ ← oneOf? its.stop [["is", "false"], ["is", "impossible"], ["cannot", "hold"], ["is", "not", "possible"],
+          ["does", "not", "hold"], ["cannot", "be", "true"]] then
+        found := found.push { false_ with stx := mkNode dpNot #[false_.stx, mkNode dpTerm #[word which, noWords]] }
+    for (word, side) in [("left", left), ("right", right)] do
+      let some its ← oneOf? p [["the", word, "side"], ["the", s!"{word}-hand", "side"]] | continue
+      let some is ← oneOf? its.stop [["is", "equal", "to"], ["equals"], ["is"]] | continue
+      for f in ← formulas is.stop do found := found.push { f with stx := equation its.stx side f.stx }
     return found
   isMembership (stx : Syntax) : Bool :=
     isRelation stx && (stx.find? fun s => s matches .atom _ "∈").isSome
@@ -1221,8 +1292,16 @@ where
         let first := if stx.isOfKind dpAnd then stx[0] else stx
         first.isOfKind dpTerm && isRelation first[0]
       let more := (← proposition and_.stop).filter fun r => !mentions (namesOf d.stx) r.stx && !isObject r.stx
-      return more.map (fun r => { r with
-        stx := mkList dpAnd #[one.stx, separator, r.stx], cost := one.cost + r.cost + 1 }) |>.push one
+      -- "n = 2 * k for some k, and n * n = 4 * k * k" says both of the same `k`.
+      let startsWithName (stx : Syntax) := (if stx.isOfKind dpAnd then stx[0] else stx)[0][0].isIdent
+      let after ← proposition and_.stop
+      let same := if !hasWord quantifier.stx ["some"] then #[] else after.filter fun r =>
+        mentions (namesOf d.stx) r.stx && !(isObject r.stx && startsWithName r.stx)
+      let ofSame := same.map fun r =>
+        let both : Reading := { a with stx := mkList dpAnd #[a.stx, separator, r.stx], cost := a.cost + r.cost + 1 }
+        about both for_ quantifier { d with stop := r.stop }
+      return more.map (fun (r : Reading) => { r with
+        stx := mkList dpAnd #[one.stx, separator, r.stx], cost := one.cost + r.cost + 1 }) ++ ofSame |>.push one
   about (a for_ quantifier d : Reading) : Reading :=
       let make (stx : Syntax) :=
         mkNode dpFor #[stx, joined #[for_.stx, quantifier.stx], mkNullNode #[d.stx]]
@@ -1344,6 +1423,20 @@ def factsParser : Parser where
   fn := readWith "a proposition" dpProp proposition (areFacts := true)
   info := { firstTokens := .unknown }
 
+/-- What is said of the last subject: "is therefore odd" in "n = 2 * k + 1, and is therefore odd". The
+subject is `theSubject`, for `Distill.English.Tactics` to fill in. -/
+def predicateParser : Parser where
+  fn := readWith "something that is said of the last subject" dpProp fun p => do
+    let found ← predicate p (isPlural := false)
+    return (found.filter (·.cost < unknownCost)).map fun r => { r with
+      stx := mkNode dpSays #[mkNullNode #[mkIdent theSubject], r.stx] }
+  info := { firstTokens := .unknown }
+
+/-- Words for a kind of object: "integer" in "the integer 3". -/
+def nounParser : Parser where
+  fn := readWith "a kind of object" dpProp fun p => return (← concept .noun p).map (·.1)
+  info := { firstTokens := .unknown }
+
 /-- What comes after "Let X be a": "compact set", "finite subset of B", "function from A to B". -/
 def descriptionParser : Parser where
   fn := readWith "a description" `Distill.English.dnpDescription (described · (named := false))
@@ -1420,12 +1513,12 @@ def calculationParser : Parser where
 
 open PrettyPrinter in
 @[combinator_parenthesizer propositionParser, combinator_parenthesizer factsParser, combinator_parenthesizer descriptionParser,
-  combinator_parenthesizer objectsParser, combinator_parenthesizer formulaParser,
+  combinator_parenthesizer objectsParser, combinator_parenthesizer formulaParser, combinator_parenthesizer predicateParser, combinator_parenthesizer nounParser,
   combinator_parenthesizer calculationParser]
 def propositionParser.parenthesizer : Parenthesizer := Parenthesizer.visitToken
 open PrettyPrinter in
 @[combinator_formatter propositionParser, combinator_formatter factsParser, combinator_formatter descriptionParser,
-  combinator_formatter objectsParser, combinator_formatter formulaParser,
+  combinator_formatter objectsParser, combinator_formatter formulaParser, combinator_formatter predicateParser, combinator_formatter nounParser,
   combinator_formatter calculationParser]
 def propositionParser.formatter : Formatter := Formatter.visitAtom Name.anonymous
 

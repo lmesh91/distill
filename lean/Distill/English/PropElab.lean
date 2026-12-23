@@ -74,6 +74,9 @@ syntax (name := previousTerm) "distill_previousTerm% " term : term
 /-- `[P]`: `P` for all names in it that are not known. -/
 syntax (name := generalTerm) "distill_generalTerm% " term : term
 
+/-- `[name]`: a side of the equation that the sentence is about, or what is to be shown. See `leftSide`. -/
+syntax (name := goalWordTerm) "distill_goalWord% " ident : term
+
 /-- The concepts whose words are in this node. -/
 def conceptsOf (env : Environment) (node : Syntax) : Array Concept := Id.run do
   let wordClass := if node.isOfKind dcNoun then WordClass.noun
@@ -97,6 +100,11 @@ private def slotsOf (node : Syntax) : Array Syntax := node.getArgs.filter (·.is
 /-- What fills a slot: a term, or a noun that names a type. -/
 private def elabFiller (stx : Syntax) (type : Expr) : TermElabM Expr :=
   if stx.isOfKind dcNoun then Term.elabTermEnsuringType (mkNode ``conceptType #[stx]) type
+  else if type.isSort then do
+    -- "An element of the empty set": Lean would also try to turn a set into a type.
+    let e ← Term.elabTerm stx type
+    unless ← isDefEq (← inferType e) type do throwErrorAt stx "{e} is not a type"
+    return e
   else Term.elabTermEnsuringType stx type
 
 /-- The type variable that a set is a set of, when nobody says it: the first one in context. -/
@@ -141,6 +149,18 @@ private def applyConcept (c : Concept) (subjects fillers : Array Syntax) : TermE
       -- What is known to fail has to fail here, so that another meaning can be tried.
       if !type.hasExprMVar then a.mvarId!.assign (← synthInstance type)
       else Term.registerSyntheticMVarWithCurrRef a.mvarId! (.typeClass none)
+    else if c.wordClass == .operation then
+      -- "The image of A" is under the only function that there is.
+      let type ← instantiateMVars (← inferType a)
+      let known := (← getLCtx).decls.toArray.filterMap id |>.filter fun d => !d.isImplementationDetail
+      let fitting ← known.filterM fun d => withoutModifyingState do
+        return !(← Meta.isProp d.type) && !(← whnf d.type).isSort && (← isDefEq type d.type)
+      if type.isSort then continue
+      if h : fitting.size = 1 then
+        discard <| isDefEq type fitting[0].type
+        a.mvarId!.assign fitting[0].toExpr
+      else if fitting.size > 1 && type.getAppFn.isMVar == false then
+        throwError "'{c.words}' can be about {MessageData.orList (fitting.toList.map fun d => m!"{d.toExpr}")}. Say which"
     else if c.sense == .type then
       if let some x ← ambientType? (← instantiateMVars (← inferType a)) then a.mvarId!.assign x
   instantiateMVars (mkAppN value args).headBeta
@@ -223,7 +243,7 @@ private def elabConcept (node : Syntax) (subjects : Array Syntax) : TermElabM Ex
     throwError "'{tooFew[0].words}' is about {tooFew[0].subjects.size} objects"
   let apply (c : Concept) : TermElabM Expr := do
     let subjectGroups ←
-      if c.subjects.size == subjects.size || c.subjects.isEmpty then pure #[subjects]
+      if c.subjects.size == subjects.size || c.subjects.isEmpty || c.wordClass == .operation then pure #[subjects]
       else if c.subjects.size == 1 then pure (subjects.map (#[·]))
       else throwError "'{c.words}' is about {c.subjects.size} objects"
     let ps ← subjectGroups.mapM fun s => withFillers slots.toList (applyConcept c s)
@@ -298,6 +318,18 @@ private def isCalled (noun : Syntax) (type : Expr) : TermElabM Bool := do
   let written ← Term.elabType stx[1]
   unless ← isCalled stx[0] written do throwErrorAt stx[1] "{written} is not the type of '{wordsOf stx[0]}'"
   return written
+
+/-- `(g ∘ f)(a)` applies a function, and `(k + 1)(k + 2)` is a product. -/
+@[term_elab Distill.English.juxtaposed] def elabJuxtaposed : Term.TermElab := fun stx type? => do
+  let (first, others) := ((⟨stx[1]⟩ : Term), stx[4].getSepArgs.map fun a => (⟨a⟩ : Term))
+  let e : Expr ← withoutModifyingState do
+    let e ← Term.elabTerm first none
+    Term.synthesizeSyntheticMVars (postpone := .yes)
+    whnf (← instantiateMVars (← inferType e))
+  if e.getAppFn.isMVar then Term.tryPostpone
+  if e.isForall then Term.elabTerm (← `(($first) $others*)) type?
+  else if let #[other] := others then Term.elabTerm (← `(($first) * ($other))) type?
+  else throwErrorAt first "this is not a function"
 
 /-- Whether an error is a way for Lean to ask for another try, and not a mistake. -/
 private def isRequest (e : Exception) : Bool :=
@@ -789,6 +821,9 @@ end
 def mainPhrase (phrase : Syntax) : Syntax :=
   let phrase := if phrase.isOfKind `Distill.English.dnpDescription then phrase[0] else phrase
   if phrase.isOfKind choiceKind then phrase[0][0] else phrase
+
+/-- Whether this is a noun phrase, and not a proposition. -/
+def isDescription (phrase : Syntax) : Bool := (mainPhrase phrase).isOfKind dnpDescribed
 
 /-- The objects of a phrase that only names one, as in `Let x.`, `Let x : T.` and `Let x ∈ A.` -/
 def plainIntro? (phrase : Syntax) : Option (Intro Syntax) := do

@@ -31,11 +31,11 @@ scoped wording Move.claim
   "(Then|Thus|So|Hence|Therefore|Consequently|(Note|Notice|Observe|Recall|Claim) [that]
     |We ~ [can] ~ (have|conclude|obtain|get|know|see|note|observe|deduce) [that]
     |This ~ (means|implies|gives|shows|yields) [that]|(In other words|That is),) [,]
-   ~ {claim} ~ [{reason}] [[,] (since|because) {facts}] {notes}"
+   ~ {claim} ~ [{reason}] [[,] (since|because|as !(desired|required|claimed|needed|wanted|well|follows)) {facts}] {notes}"
 scoped wording Move.claim
   "(Substituting|Plugging|Putting) {sources} into {facts} [,]
    [(we ~ (have|get|obtain|conclude|deduce|see|find) [that]|{link})] ~ {claim} {notes}"
-scoped wording (priority := low) Move.claim "{opening} {claim} ~ [{reason}] [[,] (since|because) {facts}] {notes}"
+scoped wording (priority := low) Move.claim "{opening} {claim} ~ [{reason}] [[,] (since|because|as !(desired|required|claimed|needed|wanted|well|follows)) {facts}] {notes}"
 scoped wording Move.claim "It follows ~ [that] {claim} ~ [{reason}] {notes}"
 scoped wording Move.claim "It follows ~ from {facts} that {claim} {notes}"
 scoped wording Move.claim
@@ -65,6 +65,9 @@ scoped wording Move.reduce
   "(Since|Because|As) {facts} [,] it ~ (suffices|is (enough|sufficient)) to (show|prove|establish) [that] {goal}
    {notes}"
 scoped wording Move.reduce "We (only|just) need [to (show|prove) [that]] {goal} {notes}"
+scoped wording Move.reduce
+  "It ~ (suffices|is (enough|sufficient)) to (find|give|exhibit) (a|an|some) {described} {notes}"
+scoped wording Move.reduce "We ~ (need|want|have) to (find|give|exhibit) (a|an|some) {described} {notes}"
 scoped wording Move.prove "We ~ [(will|shall)] ~ (show|prove|establish|claim) that {goal} {notes}"
 scoped wording Move.prove "We ~ (derive|reach|show) a contradiction"
 scoped wording Move.prove "It remains to (show|prove|establish) [that] {goal} {notes}"
@@ -94,9 +97,14 @@ scoped wording (priority := high) Move.obtain
   "(Choose|Pick|Fix) (a|an|some) [element] {objects} (with|such that) {facts}"
 scoped wording (priority := high) Move.obtain "(Choose|Pick|Take|Fix) such (a|an) [element] {object}"
 scoped wording (priority := high) Move.obtain "(Let|Take|Fix) {object} be such an element"
-scoped wording (priority := low) Move.obtain "(Let|Write) {claim}"
+scoped wording (priority := low) Move.obtain "(Let|Write|Say) {claim}"
 scoped wording (priority := high) Move.witness "(Take|Choose|Consider) {values}"
 scoped wording (priority := high + 1) Move.define "(Let|Set|Put|Define|Where) {values}"
+scoped wording (priority := high) Move.witness
+  "(For|As) a counterexample, ~ (let|take|consider|choose|set|suppose) {values}"
+scoped wording Move.witness "(This|The (statement|claim)) (fails|is (false|not true)|does not hold) (for|when|if) {values}"
+scoped wording (priority := high) Move.witness "[The {kind}] {values} is a counterexample"
+scoped wording Move.witness "[The {kind}] {value} is a counterexample [[,] (since|because|as) {facts}] {notes}"
 scoped wording (priority := high) Move.witness
   "[(We claim that|We show that|Setting)] {values} {works}"
 
@@ -109,12 +117,15 @@ scoped wording Move.suppose
   "(For [the sake of] [a] contradiction|(To|On) the contrary|By way of contradiction
     |Aiming for a contradiction) [,] (suppose|assume) [that] {claim}"
 scoped wording Move.contradiction
-  "((This|Which) is (a contradiction|absurd|impossible)|(A contradiction|Contradiction|Contradicting)
+  "((This|Which) is (a contradiction|absurd|impossible|not possible)|Which is (false|not true)|(A contradiction|Contradiction|Contradicting)
     |We ~ (have|get|obtain) a contradiction|We have (reached|obtained|derived|found) a contradiction)
    [[,] (with|to|since|because|as)] [{facts}] [{reason}] {notes}"
+scoped wording Move.contradiction "(This|Which) ~ (proves|shows|establishes) the contrapositive"
 scoped wording Move.contradiction
   "((This|It|Which) contradicts|Contradicting) [the fact that|(the|our) (assumption|hypothesis) that|that]
    {facts} [{reason}] {notes}"
+scoped wording Move.contradiction
+  "((This|It|Which) contradicts|Contradicting) (the|our) (assumption|hypothesis|assumptions|hypotheses)"
 scoped wording (priority := high) Move.contradiction
   "(Since|Because|As) {facts}, (we ~ (have|get|obtain|reach)|this is) a contradiction [{reason}] {notes}"
 scoped wording (priority := high) Move.contrapose
@@ -139,6 +150,7 @@ scoped wording Move.cases
   "We ~ (consider|check) the cases !(of|for) {facts} [(separately|in turn)]"
 scoped wording Move.cases
   "We ~ (consider|split into) [{count}] cases, [according to] whether {claim}"
+scoped wording Move.case "Case {number} ( {claim} ) [:]"
 scoped wording Move.case "[In] [the] Case [({number} :)] [(where|(Suppose|Assume) [that])] {claim}"
 scoped wording Move.sameCase
   "The same (argument|logic|reasoning|proof) ~ (applies|works|holds) (if|when|for the case (that|where)) {claim}"
