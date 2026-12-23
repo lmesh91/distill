@@ -362,14 +362,12 @@ function findBoundedIndex(text: string, needle: string, start: number): number {
 	return -1;
 }
 
-/**
- * The formulas and the explained words of `lineText` if it is part of what Lean said, which marks
- * them all. Returns null if the line says something else, as it does while it is being edited.
- */
-function locateInRichText(
-	lineText: string,
-	richText: TextPart[]
-): { formulas: LineFormula[]; words: LineWords[] } | null {
+/** What Lean said as plain text, with the places of its formulas and explained words. */
+function layOut(richText: TextPart[]): {
+	said: string;
+	formulas: LineFormula[];
+	words: LineWords[];
+} {
 	let said = '';
 	const formulas: LineFormula[] = [];
 	const words: LineWords[] = [];
@@ -383,29 +381,66 @@ function locateInRichText(
 			}
 			said += part.text;
 			if (part.kind === 'math' && part.text)
-				formulas.push({
-					from,
-					to: said.length,
-					raw: part.text,
-					latex: part.latex ?? undefined
-				});
+				formulas.push({ from, to: said.length, raw: part.text, latex: part.latex ?? undefined });
 		}
 	};
 	walk(richText);
+	return { said, formulas, words };
+}
+
+/** What lies between `start` and `end`, moved by `shift`. */
+const between = <T extends { from: number; to: number }>(
+	found: T[],
+	start: number,
+	end: number,
+	shift: number
+): T[] =>
+	found
+		.filter((f) => f.from >= start && f.to <= end)
+		.map((f) => ({ ...f, from: f.from + shift, to: f.to + shift }));
+
+/** Where `part` is in `whole`, if it is there once and not in the middle of a word or formula. */
+function onlyIndexOf(whole: string, part: string): number {
+	const at = part ? whole.indexOf(part) : -1;
+	const isOnly = at >= 0 && whole.indexOf(part, at + 1) < 0;
+	return isOnly && !/\S/.test(whole[at - 1] ?? ' ') ? at : -1;
+}
+
+/**
+ * The formulas and the explained words of `lineText` if it is part of what Lean said, which marks
+ * them all. Returns null if the line says something else, as it does while it is being edited.
+ */
+function locateInRichText(
+	lineText: string,
+	richText: TextPart[]
+): { formulas: LineFormula[]; words: LineWords[] } | null {
+	const { said, formulas, words } = layOut(richText);
 	const line = lineText.trim();
-	const start = line ? said.indexOf(line) : -1;
-	if (start < 0 || said.indexOf(line, start + 1) >= 0) return null;
+	const start = onlyIndexOf(said, line);
+	if (start < 0) return null;
 	const end = start + line.length;
 	const isCut = formulas.some(
 		(f) => (f.from < start && start < f.to) || (f.from < end && end < f.to)
 	);
-	if (isCut || /\S/.test(said[start - 1] ?? ' ')) return null;
+	if (isCut) return null;
 	const shift = lineText.indexOf(line) - start;
-	const onLine = <T extends { from: number; to: number }>(found: T[]): T[] =>
-		found
-			.filter((f) => f.from >= start && f.to <= end)
-			.map((f) => ({ ...f, from: f.from + shift, to: f.to + shift }));
-	return { formulas: onLine(formulas), words: onLine(words) };
+	return {
+		formulas: between(formulas, start, end, shift),
+		words: between(words, start, end, shift)
+	};
+}
+
+/** The explained words of a line on which the author put several steps, one after the other. */
+function wordsOfSteps(lineText: string, richText: TextPart[]): LineWords[] {
+	const { said, words } = layOut(richText);
+	const out: LineWords[] = [];
+	let start = 0;
+	for (const step of said.split('\n')) {
+		const at = onlyIndexOf(lineText, step);
+		if (at >= 0) out.push(...between(words, start, start + step.length, at - start));
+		start += step.length + 1;
+	}
+	return out;
 }
 
 /**
@@ -426,8 +461,9 @@ export function getWordsForLine(
 				lineText.slice(w.startCol, w.endCol) === w.raw
 		)
 		.map((w) => ({ from: w.startCol, to: w.endCol, atom: activeSymbolAtoms[w.atom] }));
-	const said = (richText && locateInRichText(lineText, richText)?.words) ?? [];
-	for (const w of said) {
+	const said =
+		richText && (locateInRichText(lineText, richText)?.words ?? wordsOfSteps(lineText, richText));
+	for (const w of said ?? []) {
 		if (w.atom.kind === 'variable' || w.atom.kind === 'hypothesis') continue;
 		if (!out.some((o) => o.from < w.to && w.from < o.to)) out.push(w);
 	}

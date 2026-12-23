@@ -205,6 +205,11 @@ test('formulas are set as Lean typesets them, and words are found where Lean say
 		getWordsForLine(text, hybridLine, parts).map((w) => [w.from, w.to, w.atom.leanName]);
 	assert.deepEqual(found(line, undefined, said), [wordAt(line.indexOf('even'), 'even')]);
 
+	// Two steps on one line, after a mark that Lean does not repeat.
+	const steps: TextPart[] = [{ kind: 'text', text: 'Let n be odd.\n' }, ...said];
+	const both = '  (⇒) Let n be odd. Since f a = b, f a is even.';
+	assert.deepEqual(found(both, undefined, steps), [wordAt(both.indexOf('even'), 'even')]);
+
 	// What the author wrote: Lean says where the words are in the source.
 	const authored = '  Suppose that n is even.';
 	const at = authored.indexOf('even');
