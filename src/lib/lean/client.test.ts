@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { connectLean, type Diagnostic } from './client.ts';
+import { connectLean, suggestionsFrom, type Diagnostic } from './client.ts';
 
 function setup() {
 	const sent: { id?: number; method: string; params: Record<string, unknown> }[] = [];
@@ -350,4 +350,25 @@ test('Distill.inspect normalizes structured declarations, atoms, and rejects sta
 	assert.equal(sent.length, countBeforeCache);
 
 	client.dispose();
+});
+
+test('only quick fixes that change one place of the document are suggestions', () => {
+	const range = { start: { line: 1, character: 2 }, end: { line: 1, character: 9 } };
+	const fix = (uri: string, count = 1, kind = 'quickfix') => ({
+		title: 'Since P, Q.',
+		kind,
+		edit: {
+			documentChanges: [
+				{ textDocument: { uri }, edits: Array(count).fill({ range, newText: 'Since P, Q.' }) }
+			]
+		}
+	});
+	assert.deepEqual(suggestionsFrom([fix('a')], 'a'), [
+		{ title: 'Since P, Q.', range, newText: 'Since P, Q.' }
+	]);
+	assert.deepEqual(
+		suggestionsFrom([null, fix('b'), fix('a', 2), fix('a', 1, 'refactor'), { title: 'x' }], 'a'),
+		[]
+	);
+	assert.deepEqual(suggestionsFrom(null, 'a'), []);
 });

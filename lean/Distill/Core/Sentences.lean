@@ -506,6 +506,8 @@ private def sayMeaning (new body : Expr) (said? : Option SaidConcept) : MetaM Ph
 private def meaningOf? (name : Name) : MetaM (Option Phrase) := do
   let env ← getEnv
   if let some c := (getConcepts env).byId.get? name then
+    -- What Lean takes for a kind of object says less than its description.
+    if c.sense == .type && c.doc?.isSome then return none
     return ← lambdaTelescope c.value fun _ body => do
       let some said ← c.saidOf? body | return none
       return some (← sayMeaning body body said)

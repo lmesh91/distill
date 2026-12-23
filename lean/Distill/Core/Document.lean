@@ -517,6 +517,13 @@ partial def allSteps (steps : Array InteractiveStep) : Array InteractiveStep :=
 def InteractiveStep.isUnexplained (s : InteractiveStep) : Bool :=
   s.kind == .opaque || s.kind == .explanationUnavailable
 
+/-- What the reader sees in place of a line of a structure or an inductive type, as in "a natural number
+n," for `n : Nat`. The line is counted from the first line of the English header. -/
+structure MemberLine where
+  line : Nat
+  text : RichText
+  deriving Inhabited, Repr, FromJson, ToJson
+
 /-- Structured representation of one top-level declaration (`theorem`, `lemma`, `example`, `def`,
 `structure`, `inductive`, `axiom`, `opaque`) returned by `Distill.inspect`. -/
 structure InteractiveDecl where
@@ -535,6 +542,7 @@ structure InteractiveDecl where
   fullEnglish? : Option String := none
   verification : VerificationSummary
   steps : Array InteractiveStep
+  members : Array MemberLine := #[]
   attachedNotations : Array NotationEntry := #[]
   /-- The English proof stops with goals still open, so its Lean rendering needs a final `sorry`. -/
   endsUnfinished : Bool := false

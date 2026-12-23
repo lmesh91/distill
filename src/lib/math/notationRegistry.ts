@@ -9,6 +9,7 @@
  */
 
 import type { AtomInfo, TextPart } from '../lean/client.ts';
+import type { Segment } from '../richText/parse.ts';
 
 export type NotationEntry = {
 	declName: string;
@@ -562,4 +563,20 @@ export function getMathSpansForLine(
 	}
 	verified.sort((a, b) => a.from - b.from);
 	return verified;
+}
+
+/** A line as the document shows it: words, and the formulas that Lean or the notation tells apart. */
+export function segmentsOfLine(text: string, line1Based: number): Segment[] {
+	const out: Segment[] = [];
+	let at = 0;
+	const words = (to: number) => {
+		if (to > at) out.push({ kind: 'text', text: text.slice(at, to) });
+	};
+	for (const f of getMathSpansForLine(line1Based, text)) {
+		words(f.from);
+		out.push({ kind: 'math', tex: f.latex ?? unicodeToLatex(f.raw), display: false });
+		at = f.to;
+	}
+	words(text.length);
+	return out;
 }

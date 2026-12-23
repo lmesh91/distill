@@ -221,7 +221,9 @@ instance : Append Phrase where
     { text, source := a.source ++ b.source }
 
 /-- A formula or a variable, which is shown as mathematics. -/
-def mathPhrase (s : String) : Phrase := { text := if s.isEmpty then #[] else #[.math s], source := s }
+def mathPhrase (s : String) : Phrase :=
+  let isName := s.toList.all fun c => isIdRest c || c == '.'
+  { text := if s.isEmpty then #[] else #[.math s (if isName then some (escapeLatexIdent s) else none)], source := s }
 
 /-- `compute` for the formula `e`, or what it was before. -/
 def cachedPhrase (mode : String) (e : Expr) (compute : MetaM Phrase) : MetaM Phrase := do

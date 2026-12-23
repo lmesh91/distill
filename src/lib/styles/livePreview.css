@@ -348,3 +348,41 @@
 	font-style: italic;
 	font-weight: 400;
 }
+
+/* The lines of a structure hang under the sentence that they complete. */
+.english-editor .cm-editor .cm-distill-def-body .cm-distill-said {
+	margin-left: 8px;
+}
+
+.english-editor .cm-editor .cm-distill-def-body .cm-distill-said-member {
+	display: inline-block;
+	max-width: calc(100% - 30px);
+	margin-left: 22px;
+	vertical-align: top;
+	white-space: normal;
+}
+
+.english-editor .cm-editor .cm-distill-outline-btn {
+	margin-left: 10px;
+	padding: 1px 8px;
+	border: 1px solid var(--color-border-subtle);
+	border-radius: 999px;
+	background: var(--color-surface);
+	color: var(--color-text-muted);
+	font-family: var(--font-body);
+	font-size: 0.72rem;
+	font-weight: 600;
+	line-height: 1.5;
+	vertical-align: middle;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.english-editor .cm-editor .cm-distill-outline-btn:hover,
+.english-editor .cm-editor .cm-distill-outline-btn:focus-visible,
+.english-editor .cm-editor .cm-distill-outline-btn[aria-pressed='true'] {
+	border-color: var(--color-brand);
+	outline: none;
+	background: var(--color-brand-soft);
+	color: var(--color-text);
+}

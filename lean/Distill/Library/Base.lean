@@ -12,19 +12,28 @@ namespace Distill
 
 /-! ## Kinds of objects -/
 
+/-- One of the things that a set or a type is made of. -/
 distill noun "element" (α : Type u) := α
+/-- Anything that mathematics is about. -/
 distill noun "object" (α : Type u) := α
+/-- A statement, which is true or false. -/
 distill noun "proposition" := Prop
+/-- A proposition, which is true or false. -/
 distill noun "statement" := Prop
 distill noun Nat "natural number"
 distill noun Int "integer"
 distill noun Rat "rational number"
 -- Before "function", which these are too.
+/-- Something that two objects can have to do with each other, such as being equal. -/
 distill noun "relation[ on {α}]" (α : Sort u) := α → α → Prop
+/-- Something that can be said of an object, such as that it is even. -/
 distill noun "predicate[ on {α}]" (α : Sort u) := α → Prop
+/-- It gives one object of the second kind for each object of the first kind. -/
 distill noun "function[ from {α} to {β}]" (α : Sort u) (β : Sort v) := α → β
 distill noun List "list[ of {1}]"
+/-- A kind of object, such as the natural numbers. -/
 distill noun "type" := Type
+/-- One of the things that a type is made of. -/
 distill noun "element of {α}" (α : Sort u) := α
 
 /-! ## Membership and containment -/

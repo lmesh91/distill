@@ -24,6 +24,7 @@
 		connectLean,
 		type AtomInfo,
 		type AtomKind,
+		type Suggestion,
 		type Diagnostic,
 		type DocumentInspection,
 		type GoalAtResult,
@@ -442,6 +443,10 @@
 		title: string
 	): Promise<AtomInfo | null> {
 		return runtime ? runtime.resolveAtom(kind, leanName, title) : Promise.resolve(null);
+	}
+
+	export function suggestionsFor(range: Diagnostic['range']): Promise<Suggestion[]> {
+		return runtime ? runtime.suggestionsFor(range) : Promise.resolve([]);
 	}
 
 	export function expandStep(decl: string, stepId: string): Promise<InteractiveStep[]> {

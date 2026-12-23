@@ -602,7 +602,8 @@ initialize registerBuiltinAttribute {
 
 /-! ## Expression-to-LaTeX Renderer (Registry-Driven) -/
 
-private def escapeLatexIdent (s : String) : String :=
+/-- How a name is typeset. -/
+def escapeLatexIdent (s : String) : String :=
   let cs := s.toList
   let fallback :=
     let esc := s.replace "_" "\\_"
@@ -776,6 +777,8 @@ private def fillTemplate (go : Expr → Nat → MetaM String) (template : String
 (including `#1`/`#2` templates, infix/prefix/postfix/constant notations, and built-in connectives). -/
 partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
   let e ← instantiateMVars e
+  -- As a part of a sentence: "if P then we have a contradiction".
+  if e.consumeMData.isConstOf ``False then return "\\text{we have a contradiction}"
   let env ← getEnv
   let rec go (e : Expr) (outerPrec : Nat) : MetaM String := do
     let e := e.consumeMData
@@ -793,7 +796,7 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
         if entry.fixity == "constant" || (!entry.isTemplate && !entry.latex.isEmpty) then
           return entry.latex
       let short := c.eraseMacroScopes
-      if short == `False then return "\\text{False}"
+      if short == `False then return "\\bot"
       if short == `True then return "\\text{True}"
       return nameToLatex short
     | .forallE n ty body _ =>
@@ -821,6 +824,7 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
           return wrapPrec s!"\\forall {vName}, {b}" 10 outerPrec
     | .app .. =>
       if let some n := e.nat? then return toString n
+      if e.isAppOfArity ``Nat.succ 1 then return ← go (mkNatAdd e.appArg! (mkNatLit 1)) outerPrec
       let fn := e.getAppFn.consumeMData
       let args := e.getAppArgs
       if e.isAppOfArity ``OfNat.ofNat 3 then return ← go args[1]! outerPrec
