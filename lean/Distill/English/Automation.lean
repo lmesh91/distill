@@ -1205,17 +1205,17 @@ def auditReason (claimType : Expr) (reason : ResolvedReason) (pf : Expr) :
     if !pf.getUsedConstants.contains declName then
       Elab.pushInfoLeaf (.ofCustomInfo { stx := rStx, value := Dynamic.mk CitationWarning.mk })
       let claimPp ← ppExpr claimType
-      logWarningAt rStx m!"cited theorem '{← named declName}' was not used to justify '{claimPp}'"
+      logWarningAt rStx m!"The cited theorem '{← named declName}' was not used to justify '{claimPp}'."
   | .definition rStx declName about? =>
     if let some fact := about? then
       if !(exprFVarIds pf).contains fact then
         Elab.pushInfoLeaf (.ofCustomInfo { stx := rStx, value := Dynamic.mk CitationWarning.mk })
-        logWarningAt rStx m!"cited fact '{← fact.getType}' was not used to justify '{← ppExpr claimType}'"
+        logWarningAt rStx m!"The cited fact '{← fact.getType}' was not used to justify '{← ppExpr claimType}'."
         continue
     if !(← isDefUsedInProof declName pf claimType) then
       Elab.pushInfoLeaf (.ofCustomInfo { stx := rStx, value := Dynamic.mk CitationWarning.mk })
       let claimPp ← ppExpr claimType
-      logWarningAt rStx m!"cited definition '{← named declName}' was not used to justify '{claimPp}'"
+      logWarningAt rStx m!"The cited definition '{← named declName}' was not used to justify '{claimPp}'."
   | _ => pure ()
 
 /-- The Lean text for a proof. `facts` are the ones that the sentence cites: the proof was found
@@ -1415,7 +1415,7 @@ private def proveReading (claimType : Expr) (facts : Array ResolvedFact) (reason
       Elab.pushInfoLeaf (.ofCustomInfo { stx := f.stx, value := Dynamic.mk CitationWarning.mk })
       let factPp ← ppExpr f.prop
       let claimPp ← ppExpr claimType
-      logWarningAt f.stx m!"cited fact '{factPp}' was not used to justify '{claimPp}'"
+      logWarningAt f.stx m!"The cited fact '{factPp}' was not used to justify '{claimPp}'."
   let finalPf ← instantiateMVars (mkAppN (← instantiateMVars outerMVar) (facts.map (·.pf)))
   if finalPf.hasExprMVar || finalPf.hasSorry then throwError "proof step left unresolved goals"
   let cited := (freshIds.zip (freshNames.zip facts)).filter (usedInner.contains ·.1)
