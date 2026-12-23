@@ -908,12 +908,16 @@ private def justifyByMethod (factExprs : Array Expr) (reason : ResolvedReason) (
   let definitions := reason.parts.filter (· matches .definition ..)
   let (script, defs) ← applyCitedReason factExprs (.several definitions)
   for method in methods do
+    if method.tactics.any (·.isOfKind ``routineTactic) then
+      if let some run ← runRoutine? mvarId then
+        return some { pf := ← instantiateMVars (.mvar mvarId), script, defs, method? := run }
+      continue
     if let some run ← runMethod? method (factExprs.filterMap (·.fvarId?)) reason.theorems then
       return some { pf := ← instantiateMVars (.mvar mvarId), script, defs, method? := run }
   -- "By definition" does not say of what, so it can be any that the claim and the facts are about.
   if methods.any (·.unfolds) then
-    if let some lean ← routine? mvarId then
-      return some { pf := ← instantiateMVars (.mvar mvarId), script := script.push lean, defs }
+    if let some run ← runRoutine? mvarId then
+      return some { pf := ← instantiateMVars (.mvar mvarId), script, defs, method? := run }
   let claim ← mvarId.withContext do ppExprOneLine (← mvarId.getType)
   throwErrorAt stx "'{claim}' does not follow by {phrase} from the facts given here. Say which \
     facts it needs with \"since\", or add a step before it."
@@ -1043,9 +1047,9 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
           closed := run?.isSome
         -- 5: definitions, objects that are known to exist, and algebra
         if !closed && distill.uncitedMethods.get (← getOptions) then
-          if let some script ← routine? (← getMainGoal) then
-            recordedParts := recordedParts.push script
-            closed := true
+          let run? ← runRoutine? (← getMainGoal)
+          method? := run?
+          closed := run?.isSome
         if !closed then
           throwError (
             "Distill could not verify this step from the current context; " ++

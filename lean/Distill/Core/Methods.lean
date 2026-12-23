@@ -25,6 +25,10 @@ namespace Distill.Core
 
 open Lean Meta Elab Command
 
+/-- The steps that a textbook leaves to the reader, so that a library can give them a name. The search is
+in `English/Routine.lean`. -/
+syntax (name := routineTactic) "distill_routine" : tactic
+
 structure Method where
   /-- What it is called. The first name is the one that Distill writes. -/
   names : Array String

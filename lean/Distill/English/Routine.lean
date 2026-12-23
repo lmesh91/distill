@@ -155,6 +155,15 @@ private def solved? (x : Expr) (equation : Expr) : MetaM (Option Expr) := do
   let top ← if ← withReducible (isDefEq rest zero) then pure l else mkAppM ``HSub.hSub #[l, rest]
   return some (← mkAppM ``HDiv.hDiv #[top, c])
 
+/-- The products of two objects that facts name: `c = m * n * a` from `b = m * a` and `c = n * b`. -/
+private def productsOf (type : Expr) (vars : Array Expr) : MetaM (Array Expr) := do
+  unless type.isConstOf ``Int || type.isConstOf ``Nat do return #[]
+  let vars := (vars.reverse.toList.take 4).toArray
+  let mut found := #[]
+  for a in vars, i in [0:vars.size] do
+    for b in vars.extract (i + 1) vars.size do found := found.push (← mkAppM ``HMul.hMul #[a, b])
+  return found
+
 /-- What `x` could be, so that `body` holds: the likeliest first. -/
 private def candidates (type : Expr) (body : Expr → MetaM Expr) : MetaM (Array Expr) := do
   let facts := (← getLCtx).decls.toArray.filterMap id |>.filter (!·.isImplementationDetail)
@@ -178,14 +187,22 @@ private def candidates (type : Expr) (body : Expr → MetaM Expr) : MetaM (Array
   for d in facts.reverse do
     if ← isProp d.type then others := others ++ (← termsOf type (← instantiateMVars d.type))
     else if ← withReducible (isDefEq d.type type) then others := others.push d.toExpr
-  others := others ++ (← termsOf type (← body x))
+  let vars ← facts.filterM fun d => withReducible (isDefEq d.type type)
+  others := others ++ (← termsOf type (← body x)) ++ (← productsOf type (vars.map (·.toExpr)))
   let all := found ++ equation?.toArray ++ others
   return (all.filter (!·.hasExprMVar)).foldl (init := #[]) fun out e => if out.contains e then out else out.push e
 
 /-- The tactics that can close what is left of a routine step. -/
-private def closers (goal : Expr) (isLast : Bool) : List String :=
+private def closers (goal : Expr) : MetaM (List String) := do
   let isEquation := goal.isAppOfArity ``Eq 3
-  ["assumption", "rfl", "omega"] ++ (if isEquation then ["grobner"] else []) ++ (if isLast then ["grind"] else [])
+  -- A general fact, such as `∀ x y, R x y → R y x`, for the facts that are known.
+  let mut general := []
+  for d in ← getLCtx do
+    if !d.isImplementationDetail && (← isProp d.type) then
+      let type := (← instantiateMVars d.type).consumeMData
+      if type.isForall && type.getForallBody.getAppFn == goal.getAppFn then
+        general := s!"apply {d.userName} <;> assumption" :: general
+  return ["assumption", "rfl", "omega"] ++ (if isEquation then ["grobner"] else []) ++ general
 
 /-- Find a script that closes `g`. -/
 private partial def close? (g : MVarId) (fuel : Nat) : TacticM (Option String) := g.withContext do
@@ -212,10 +229,10 @@ private partial def close? (g : MVarId) (fuel : Nat) : TacticM (Option String) :
     g.assign (mkApp4 (mkConst ``And.intro) p q left right)
     if let some first ← close? left.mvarId! fuel then
       if let some second ← close? right.mvarId! fuel then
-        return some s!"refine ⟨by \{ {first} }, by \{ {second} }⟩"
+        return some s!"refine ⟨by ({first}), by ({second})⟩"
     restoreState saved
     return none
-  for lean in closers goal (isLast := false) do
+  for lean in ← closers goal do
     if ← closes g lean then return some lean
   if goal.isAppOfArity ``Or 2 then
     for (side, tactic) in [(goal.appFn!.appArg!, "left"), (goal.appArg!, "right")] do
@@ -224,9 +241,23 @@ private partial def close? (g : MVarId) (fuel : Nat) : TacticM (Option String) :
         if !(← instantiateMVars side).isAppOf ``Or || fuel > 0 then
           if let some more ← close? g' (fuel - 1) then return some s!"{tactic}; {more}"
       restoreState saved
-  if goal.isAppOfArity ``Exists 2 || fuel < 2 then return none
-  -- The last thing to try can take cases, and is slower.
-  if ← closes g "grind" then return some "grind"
+  return none
+
+/-- `close?`, or a proof for each case of a fact that says "P or Q". -/
+private partial def closeInCases? (g : MVarId) (fuel : Nat) : TacticM (Option String) := do
+  if let some lean ← close? g 3 then return some lean
+  if fuel == 0 then return none
+  let decls ← g.withContext do return (← getLCtx).decls.toArray.filterMap id |>.reverse
+  for d in decls do
+    if d.isImplementationDetail then continue
+    if !(← g.withContext (instantiateMVars d.type)).consumeMData.isAppOfArity ``Or 2 then continue
+    let saved ← saveState
+    let split := s!"rcases {d.userName} with {d.userName} | {d.userName}"
+    if let some [left, right] ← run? g split then
+      if let some first ← closeInCases? left (fuel - 1) then
+        if let some second ← closeInCases? right (fuel - 1) then
+          return some s!"{split}; ({first}); {second}"
+    restoreState saved
   return none
 
 /-- Give each fact `¬ ∃ k, n = 2 * k` the only `k` that it could be, so that arithmetic can use it. -/
@@ -263,7 +294,7 @@ def routine? (g : MVarId) : TacticM (Option String) := do
     let (g₁, parts) ← takeApart g
     let (g₂, more) ← instantiateNegations g₁
     script := script ++ parts ++ more
-    if let some last ← close? g₂ 3 then
+    if let some last ← closeInCases? g₂ 2 then
       setGoals goals
       return some ("; ".intercalate (script.push last).toList)
     restoreState saved
@@ -271,5 +302,18 @@ def routine? (g : MVarId) : TacticM (Option String) := do
   catch _ =>
     restoreState saved
     return none
+
+/-- `routine?` as a tactic. -/
+@[tactic Distill.Core.routineTactic] def elabRoutine : Tactic := fun _ => do
+  if (← routine? (← getMainGoal)).isNone then throwError "this is not a routine step"
+
+/-- `routine?` as a run of the method that names it, if a library does. What is recorded are the tactics
+that it found. -/
+def runRoutine? (g : MVarId) : TacticM (Option MethodRun) := do
+  let env ← getEnv
+  let some method := (allMethods env).find? (·.tactics.any (·.isOfKind ``routineTactic)) | return none
+  let some script ← routine? g | return none
+  let .ok tactic := Parser.runParserCategory env `tactic s!"({script})" | return none
+  return some { method, tactic }
 
 end Distill.English

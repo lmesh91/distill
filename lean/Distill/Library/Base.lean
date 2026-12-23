@@ -150,6 +150,12 @@ proof_method (cite_only) (priority := 900) (explains := of_decide_eq_true) "comp
 
 proof_method (cite_only) "associativity and commutativity" := ac_rfl
 
+/-- Multiplying out and collecting terms, and putting equal things in place of each other. -/
+proof_method "algebra" for (_ : Int) = _, (_ : Nat) = _, (_ : Rat) = _ := grobner
+
+/-- Unfold definitions, name what the facts say exists, and say which object shows that something does. -/
+proof_method (cite_only) "routine steps" := distill_routine
+
 proof_method (cite_only) (explains := of_eq_true Lean.Parser.Tactic.pushCast) "simplification" :=
   simp | simp [facts] | simpa using facts | simp at facts | simp_all
 
