@@ -15,6 +15,8 @@ snapshot-based tactic reuse (for example, wrapping `by` in a macro instead of em
 `Lean.Parser.Term.byTactic` directly, or dropping `[incremental]` snapshot forwarding
 on `distill theorem`), the end-of-proof edit latency degrades to match full proof
 re-elaboration and fails the incrementality ratio check.
+
+It also edits one theorem of a document with 50, where the translations of the others are kept.
 """
 
 from __future__ import annotations
@@ -164,6 +166,46 @@ class LspClient:
     def keep_alive(self, uri: str, session_id: str) -> None:
         self.notify("$/lean/rpc/keepAlive", {"uri": uri, "sessionId": session_id})
 
+    def inspect(self, uri: str, session_id: str, base: dict | None = None) -> dict:
+        """Ask for the translation as the editor does. `base` is an earlier answer, so that Lean
+        translates only what changed since then."""
+        params = {"keep": True}
+        if base and "document" in base:
+            params["base"] = base["document"]
+        result = self.request(
+            "$/lean/rpc/call",
+            {
+                "sessionId": session_id,
+                "method": "Distill.inspect",
+                "params": params,
+                "textDocument": {"uri": uri},
+                "position": {"line": 0, "character": 0},
+            },
+        )
+        if "base" in params:
+            self.notify(
+                "$/lean/rpc/release",
+                {"uri": uri, "sessionId": session_id, "refs": [params["base"]]},
+            )
+        return result
+
+    def open(self, lean_dir: pathlib.Path, uri: str, text: str) -> str:
+        """Start Lean, open the document and return the id of an RPC session."""
+        self.request(
+            "initialize",
+            {
+                "processId": os.getpid(),
+                "rootUri": f"file://{lean_dir.resolve()}",
+                "capabilities": {},
+            },
+        )
+        self.notify("initialized", {})
+        self.notify(
+            "textDocument/didOpen",
+            {"textDocument": {"uri": uri, "languageId": "lean4", "version": 1, "text": text}},
+        )
+        return self.request("$/lean/rpc/connect", {"uri": uri})["sessionId"]
+
     def close(self) -> None:
         try:
             self.proc.terminate()
@@ -182,8 +224,13 @@ def measure_toggle(
     edit_to: str,
     trials: int,
     expected_decls: int,
-) -> tuple[str, int, list[float]]:
+    base: dict | None,
+    after_lean: bool = False,
+) -> tuple[str, int, list[float], dict]:
+    """Make an edit and undo it, `trials` times in all. Without `base`, translate everything again.
+    With `after_lean`, the time starts when Lean has checked the document."""
     cur_text = doc_text
+    res = base
     times_ms: list[float] = []
     for i in range(trials):
         if i % 2 == 0:
@@ -204,16 +251,10 @@ def measure_toggle(
                 "contentChanges": [{"text": cur_text}],
             },
         )
-        res = client.request(
-            "$/lean/rpc/call",
-            {
-                "sessionId": session_id,
-                "method": "Distill.inspect",
-                "params": {},
-                "textDocument": {"uri": uri},
-                "position": {"line": 0, "character": 0},
-            },
-        )
+        if after_lean:
+            client.request("textDocument/waitForDiagnostics", {"uri": uri, "version": version})
+            t0 = time.perf_counter()
+        res = client.inspect(uri, session_id, res if base else None)
         dt_ms = (time.perf_counter() - t0) * 1000.0
         decls = res.get("declarations", [])
         if len(decls) != expected_decls:
@@ -221,7 +262,7 @@ def measure_toggle(
                 f"Expected {expected_decls} declarations after edit, got {len(decls)}"
             )
         times_ms.append(dt_ms)
-    return cur_text, version, times_ms
+    return cur_text, version, times_ms, res
 
 
 def run_scenario(
@@ -240,42 +281,11 @@ def run_scenario(
     uri = f"file:///Scratch_{label.replace(' ', '_').replace('/', '_')}.lean"
     client = LspClient(lean_dir)
     try:
-        client.request(
-            "initialize",
-            {
-                "processId": os.getpid(),
-                "rootUri": f"file://{lean_dir.resolve()}",
-                "capabilities": {},
-            },
-        )
-        client.notify("initialized", {})
-
         t0 = time.perf_counter()
         version = 1
-        client.notify(
-            "textDocument/didOpen",
-            {
-                "textDocument": {
-                    "uri": uri,
-                    "languageId": "lean4",
-                    "version": version,
-                    "text": doc_text,
-                }
-            },
-        )
-        sess = client.request("$/lean/rpc/connect", {"uri": uri})
-        session_id = sess["sessionId"]
+        session_id = client.open(lean_dir, uri, doc_text)
 
-        res0 = client.request(
-            "$/lean/rpc/call",
-            {
-                "sessionId": session_id,
-                "method": "Distill.inspect",
-                "params": {},
-                "textDocument": {"uri": uri},
-                "position": {"line": 0, "character": 0},
-            },
-        )
+        res0 = client.inspect(uri, session_id)
         cold_ms = (time.perf_counter() - t0) * 1000.0
         decls = res0.get("declarations", [])
         if len(decls) != 4:
@@ -290,7 +300,7 @@ def run_scenario(
                 )
 
         # 1-char edit near the END of the proof (reuses all prefix tactic/sentence snapshots)
-        cur_text, version, end_times = measure_toggle(
+        cur_text, version, end_times, res = measure_toggle(
             client,
             uri,
             session_id,
@@ -300,6 +310,7 @@ def run_scenario(
             end_to,
             trials=end_trials,
             expected_decls=4,
+            base=res0,
         )
         # Restore exact original text before measuring start-of-proof edit
         if cur_text != doc_text:
@@ -313,19 +324,10 @@ def run_scenario(
                     "contentChanges": [{"text": cur_text}],
                 },
             )
-            client.request(
-                "$/lean/rpc/call",
-                {
-                    "sessionId": session_id,
-                    "method": "Distill.inspect",
-                    "params": {},
-                    "textDocument": {"uri": uri},
-                    "position": {"line": 0, "character": 0},
-                },
-            )
+            res = client.inspect(uri, session_id, res)
 
         # 1-char edit at the START of the proof (invalidates all prefix snapshots)
-        _, _, start_times = measure_toggle(
+        _, _, start_times, _ = measure_toggle(
             client,
             uri,
             session_id,
@@ -335,6 +337,7 @@ def run_scenario(
             start_to,
             trials=start_trials,
             expected_decls=4,
+            base=res,
         )
 
         end_med = statistics.median(end_times)
@@ -370,6 +373,78 @@ def run_scenario(
         client.close()
 
 
+def make_large_doc(n_theorems: int) -> str:
+    """Many short theorems, in Lean and in English by turns. None uses another."""
+    parts = ["import Distill\nopen Distill Distill.Set Distill.English\n"]
+    for i in range(n_theorems):
+        if i % 2 == 0:
+            parts.append(f"""
+theorem swap_{i} {{α : Type}} (A B : Set α) : A ∩ B ⊆ B ∩ A := by
+  intro x hx
+  have hA : x ∈ A := hx.left
+  have hB : x ∈ B := hx.right
+  exact ⟨hB, hA⟩
+""")
+        else:
+            words = " ".join("abcdefghij"[int(digit)] * 3 for digit in str(i))
+            parts.append(f"""
+distill theorem swapping {words}
+  Let A and B be sets.
+  Then A ∩ B ⊆ B ∩ A.
+proof
+  Let x ∈ A ∩ B.
+  We have that x ∈ A and x ∈ B (by the definition of intersection).
+  Therefore, x ∈ B ∩ A (by the definition of intersection).
+""")
+    return "".join(parts)
+
+
+def run_large_document(lean_dir: pathlib.Path, n_theorems: int, max_ratio: float) -> list[str]:
+    """Edit the proof of one theorem out of many, with and without the earlier translation."""
+    label = f"document-{n_theorems}"
+    uri = f"file:///Scratch_{label}.lean"
+    text = make_large_doc(n_theorems)
+    client = LspClient(lean_dir)
+    try:
+        session_id = client.open(lean_dir, uri, text)
+        first = client.inspect(uri, session_id)
+        failures: list[str] = []
+        medians: dict[str, tuple[float, float]] = {}
+        version = 1
+        for place, i in [("first", 0), ("middle", n_theorems // 4 * 2), ("last", (n_theorems - 1) // 2 * 2)]:
+            start = text.index(f"theorem swap_{i} ")
+            before = text[start:].split("\n\n")[0]
+            # One line more, so that everything below moves.
+            after = before.replace("  exact", "\n  exact ")
+            medians_of = {}
+            for name, base in [("keeping", first), ("anew", None)]:
+                text_now, version, times, result = measure_toggle(
+                    client, uri, session_id, text, version, before, after,
+                    trials=6, expected_decls=n_theorems, base=base, after_lean=True,
+                )
+                assert text_now == text
+                medians_of[name] = statistics.median(times)
+                strip = lambda r: {k: v for k, v in r.items() if k != "document"}
+                if strip(result) != strip(first):
+                    failures.append(f"[{label}] undoing an edit does not give the same translation")
+                if base is not None:
+                    first = result
+            medians[place] = (medians_of["keeping"], medians_of["anew"])
+        for place, (keeping, anew) in medians.items():
+            print(
+                f"[incremental-reuse:{label}] edit of the {place} theorem: translated in "
+                f"{keeping:.1f} ms, or {anew:.1f} ms when everything is translated again"
+            )
+            if keeping > max_ratio * anew:
+                failures.append(
+                    f"[{label}] keeping translations takes {keeping:.1f} ms after an edit of the "
+                    f"{place} theorem, more than {max_ratio} of {anew:.1f} ms"
+                )
+        return failures
+    finally:
+        client.close()
+
+
 def main() -> int:
     repo_root = pathlib.Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser(description=__doc__)
@@ -390,6 +465,18 @@ def main() -> int:
         type=float,
         default=0.65,
         help="Generous upper bound for end_edit_ms / start_edit_ms (proving snapshot reuse)",
+    )
+    parser.add_argument(
+        "--theorems",
+        type=int,
+        default=50,
+        help="How many theorems the large document has",
+    )
+    parser.add_argument(
+        "--max-kept-ratio",
+        type=float,
+        default=0.6,
+        help="Upper bound for the translation after an edit of the large document, compared with all of it",
     )
     args = parser.parse_args()
 
@@ -435,6 +522,8 @@ def main() -> int:
                 args.max_ratio,
             )
         )
+
+    all_failures.extend(run_large_document(args.lean_dir, args.theorems, args.max_kept_ratio))
 
     if all_failures:
         for msg in all_failures:

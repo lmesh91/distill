@@ -32,7 +32,7 @@ def cached {κ α : Type} [BEq κ] [Hashable κ] (part : RenderCache → IO.Ref 
   (part cache).modify (·.insert key a)
   return a
 
-/-- A cache for one document. -/
+/-- A cache for one inspection. -/
 def RenderCache.new : BaseIO RenderCache :=
   return { formulas := ← IO.mkRef {}, constants := ← IO.mkRef {} }
 

@@ -75,7 +75,18 @@ Theorems, lemmas and examples have proofs. Definitions, abbreviations, structure
 
 ## 6. Large files
 
-Each declaration's translation is cached with Lean's snapshot of it. An edit translates and sends only what changed. `lake exe distill <module or file>` writes the translation of a whole file.
+A document is translated command by command, and each command keeps its translation until something changes that the translation depends on. `TranslatedDocument.update` in `lean/Distill/Translation/Document.lean` decides that:
+
+- **The key** of a translation is the text and column of the command, what it can see of the commands above it, what Lean made of it, and the notation that the file gives to its definitions. Lines do not count, because a translation counts them from the first line of its command.
+- **Above an edit**, Lean keeps its own result, so nothing can have changed.
+- **Below an edit**, every change counts as visible to everything. There is one exception, the common one: a theorem without attributes that kept its name. Nothing can look into its proof, so a new proof changes nothing below. If its statement, its axioms (`sorry` among them) or its doc comment changed, that matters only to the commands that mention it.
+- **When in doubt, translate again.** A new rule needs a test in `Tests/KeptTranslations.lean`, which compares every edit with a translation from nothing.
+
+The translation of a document is an ordinary value. The editor holds a reference to the last one, sends it with the next `Distill.inspect`, and then releases it. There is no global state, and another client can leave the reference out.
+
+The whole document is still sent after every edit. For 50 short theorems that is about 1 MB, and most of the time of an update. Sending only what changed is the next step for files that are much longer.
+
+`lake exe distill FILE.lean` translates files without the editor, with the same functions: see [the command line](../command-line.md).
 
 ## 7. Reading and writing at different levels
 

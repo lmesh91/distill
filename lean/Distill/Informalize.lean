@@ -12,7 +12,7 @@ import Distill.Informalize.Render
 # Distill.Informalize
 
 Unified informalization pipeline turning Lean `InfoTree`s (authored in Lean, `Distill.English`,
-or mixed) into `InteractiveDecl`s, `LineTranslation`s, and canonical formalizable `Distill.English`
+or mixed) into `InteractiveDecl`s and canonical formalizable `Distill.English`
 source for semantic round-trip verification and per-step bidirectional conversion.
 -/
 
@@ -142,11 +142,11 @@ end
 private partial def hasAnyAdmittedStep (arr : Array InteractiveStep) : Bool :=
   arr.any fun st => st.admitted || hasAnyAdmittedStep st.children
 
-/-- Informalize one `ExtractedDecl` into its `InteractiveDecl`, legacy `LineTranslation`s, and
-canonical formalizable `Distill.English` source text. -/
+/-- Informalize one `ExtractedDecl` into its `InteractiveDecl`, with canonical formalizable
+`Distill.English` source text. -/
 def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
     (extraNotations : Array NotationEntry := #[]) :
-    IO (InteractiveDecl × Array LineTranslation) := do
+    IO InteractiveDecl := do
   let attached :=
     Id.run do
       let mut out := d.attachedNotations
@@ -176,7 +176,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
       (hasGaps := false)
       (hasDisallowedAxiom := !d.disallowedAxioms.isEmpty)
       (disallowedAxioms := d.disallowedAxioms)
-    let decl : InteractiveDecl := {
+    return {
       id := makeDocumentId (toString d.declName) []
       declName := toString d.declName
       title? := d.title?
@@ -194,8 +194,6 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
       verification
       steps := #[]
     }
-    let lines : Array LineTranslation := #[{ line := d.span.startLine, english := stmtUi }]
-    return (decl, lines)
   else
     let (stmtUi, engHeader) ←
       try d.ctx.runMetaM {} (renderStatement d.declName d.declType d.role)
@@ -226,7 +224,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
       (hasGaps := d.hasOpenGoals || d.hasCitationWarning)
       (hasDisallowedAxiom := !d.disallowedAxioms.isEmpty)
       (disallowedAxioms := d.disallowedAxioms)
-    let decl : InteractiveDecl := {
+    return {
       id := makeDocumentId (toString d.declName) []
       declName := toString d.declName
       title? := d.title?
@@ -246,11 +244,5 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
       verification
       steps
     }
-    let mut lines : Array LineTranslation := #[]
-    lines := lines.push { line := d.span.startLine, english := stmtUi }
-    for s in steps do
-      if let some sp := s.leanSpans[0]? then
-        lines := lines.push { line := sp.startLine, english := s.text }
-    return (decl, lines)
 
 end Distill.Informalize

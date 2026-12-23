@@ -31,6 +31,7 @@
 		"lint": "prettier --check . && eslint .",
 		"format": "prettier --write .",
 		"test:incremental": "python3 scripts/test-incremental-reuse.py",
+		"test:command-line": "python3 scripts/test-command-line.py",
 		"test:views": "python3 scripts/test-view-agreement.py",
 		"test:browser": "python3 scripts/test-frontend-parity.py && python3 scripts/test-hybrid-browser.py && python3 scripts/test-block-edits-browser.py && python3 scripts/test-typing-browser.py && python3 scripts/test-view-agreement.py && python3 scripts/test-incremental-reuse.py"
 	},

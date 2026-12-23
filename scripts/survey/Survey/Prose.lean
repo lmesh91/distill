@@ -36,13 +36,6 @@ def hasLeanSyntax (formula : String) : Bool :=
 def isMathematics (text : RichText) : Bool :=
   !(pieces text).any fun (s, isFormula) => isFormula && hasLeanSyntax s
 
-partial def allSteps (steps : Array InteractiveStep) : Array InteractiveStep :=
-  steps.flatMap fun s => #[s] ++ allSteps s.children
-
-/-- Whether a step is shown as Lean, because Distill cannot explain it. -/
-def isUnexplained (s : InteractiveStep) : Bool :=
-  s.kind == .opaque || s.kind == .explanationUnavailable
-
 /-- What an unexplained step was: the tactic, or the head of the proof term. -/
 def kindOfStep (s : InteractiveStep) : String :=
   let source := ((s.leanSource? <|> s.tactic?).getD "").trimAscii.toString
