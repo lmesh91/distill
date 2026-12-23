@@ -121,13 +121,13 @@ test('the badge is about what the author wrote, whatever the generated Lean does
 });
 
 test('Lean that says something else than the document is found', () => {
-	const stating = (...types: [string, string][]): DocumentInspection => {
+	const stating = (...types: [string, string | null][]): DocumentInspection => {
 		const inspection = makeInspection('verified');
-		inspection.declarations = types.map(([declName, type]) => ({
+		inspection.declarations = types.map(([declName, meaning]) => ({
 			...inspection.declarations[0],
 			declName,
 			title: undefined,
-			type
+			meaning
 		}));
 		return inspection;
 	};
@@ -135,12 +135,17 @@ test('Lean that says something else than the document is found', () => {
 		computeDocumentStatus(baseInput({ inspection: document, leanViewInspection: generated }))
 			.disagreements;
 	const both = stating(['a', 'P'], ['b', 'Q']);
-	assert.deepEqual(find(both, both), []);
-	assert.deepEqual(find(both, stating(['a', 'P'], ['b', 'P ∨ Q'])), ['b']);
-	assert.deepEqual(find(both, stating(['b', 'Q'])), ['a']);
+	const same = { different: [], unknown: [] };
+	assert.deepEqual(find(both, both), same);
+	assert.deepEqual(find(both, stating(['a', 'P'], ['b', 'P ∨ Q'])), { ...same, different: ['b'] });
+	assert.deepEqual(find(both, stating(['b', 'Q'])), { ...same, different: ['a'] });
+	// One more is a difference, and what nobody knows is not taken for the same.
+	assert.deepEqual(find(stating(['b', 'Q']), both), { ...same, different: ['a'] });
+	assert.deepEqual(find(both, stating(['a', 'P'], ['b', null])), { ...same, unknown: ['b'] });
+	assert.deepEqual(find(stating(['a', null]), stating(['a', null])), { ...same, unknown: ['a'] });
 	const examples = stating(['_example', 'P'], ['_example', 'Q']);
-	assert.deepEqual(find(examples, examples), []);
-	assert.equal(find(examples, stating(['_example', 'Q'], ['_example', 'P']))?.length, 2);
+	assert.deepEqual(find(examples, examples), same);
+	assert.equal(find(examples, stating(['_example', 'Q'], ['_example', 'P']))?.different.length, 2);
 	assert.equal(find(both, null), null);
 });
 

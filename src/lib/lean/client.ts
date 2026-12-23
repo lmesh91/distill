@@ -160,7 +160,7 @@ export type InteractiveDecl = {
 	bodySpan?: RpcSpan | null;
 	headerOrigin?: StepSourceMode;
 	/** What Lean takes the declaration to say. */
-	type?: string | null;
+	meaning?: string | null;
 	/** Where a step can be parted from what is before it on its line. */
 	stepStarts?: { line: number; character: number }[];
 	/** Comments that follow something on its line. */

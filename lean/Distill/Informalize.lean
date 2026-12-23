@@ -2,6 +2,7 @@ import Lean
 import Distill.Core.Registry
 import Distill.Core.Document
 import Distill.Core.Invariants
+import Distill.Core.Meaning
 import Distill.Informalize.Extract
 import Distill.Informalize.Reasons
 import Distill.Informalize.Plan
@@ -130,10 +131,6 @@ end
 private partial def hasAnyAdmittedStep (arr : Array InteractiveStep) : Bool :=
   arr.any fun st => st.admitted || hasAnyAdmittedStep st.children
 
-/-- The type of a declaration, as Lean prints it. -/
-private def printedType (d : ExtractedDecl) : IO (Option String) := do
-  try return some <| (← d.ctx.runMetaM {} (ppExpr d.declType)).pretty 100000 catch _ => return none
-
 /-- Render a step. One that cannot be rendered is shown as Lean, and does not take the rest of the
 document with it. -/
 private def renderOrShowAsLean (d : ExtractedDecl) (ps : PlannedStep) (isFirstBranch : Bool) :
@@ -196,7 +193,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
       bodySpan? := none
       headerOrigin := d.headerOrigin
       isTermProof := true
-      type? := ← printedType d
+      meaning? := meaningOf? d.ctx.env d.declName d.declType
       statement? := some stmtUi
       englishHeader? := some engSource
       leanHeader? := some leanSource
@@ -250,7 +247,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
       headerOrigin := d.headerOrigin
       isTermProof := d.isTermProof
       endsUnfinished := d.endsUnfinished
-      type? := ← printedType d
+      meaning? := meaningOf? d.ctx.env d.declName d.declType
       statement? := some stmtUi.text
       statementSource? := d.writtenStatement? <|> stmtUi.sourceText?
       englishHeader? := some engHeader

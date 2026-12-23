@@ -221,9 +221,10 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
     return (joinSentences sentences.toList,
       hdr ++ String.join (sentences.toList.map ("\n  " ++ ·.source)))
 
-/-- Render the canonical Lean 4 declaration header (`@[distill_name ...]\ntheorem ... := by`)
-corresponding to a proof declaration. The first `arity` of its variables and assumptions come before
-the colon, because its proof begins with them. -/
+/-- The Lean statement of a theorem, up to its proof: `theorem and_swap (P Q : Prop) … := by`. The first `arity` of
+its variables and assumptions come before the colon, because its proof begins with them. The statement is read again as a
+whole, since what is before and after a formula can decide what it means, and if that would be another theorem, it
+gets more types. -/
 def renderLeanHeader (declName : Name) (declType : Expr) (title? : Option String := none)
     (role : String := "theorem") (currNs : Name := .anonymous) (arity? : Option Nat := none) :
     MetaM String := do
@@ -231,12 +232,21 @@ def renderLeanHeader (declName : Name) (declType : Expr) (title? : Option String
   let arity ← match arity? with
     | some arity => pure arity
     | none => countExplicitBindersM declType
-  forallBoundedTelescope declType (some arity) fun fvars body => do
-    let bStr ← formatFVarBinders fvars true (some body) true
-    let bodyStr ← ppClaim body
-    if role == "example" then return s!"example{bStr} : {bodyStr} := by"
-    let attr := title?.map (s!"@[distill_name {·}]\n") |>.getD ""
-    return s!"{attr}theorem {localName}{bStr} : {bodyStr} := by"
+  let write : MetaM (String × String) := forallBoundedTelescope declType (some arity) fun fvars body => do
+    return (← formatFVarBinders fvars true (some body) true, ← ppClaim body)
+  let levels := (collectLevelParams {} declType).params.toList
+  let isSame : String × String → MetaM Bool := fun (binders, claim) => do
+    let source := if binders.isEmpty then claim else s!"∀{binders}, {claim}"
+    Elab.Term.TermElabM.run' (Elab.Term.withLevelNames levels (readsAs source declType (type? := none)))
+  let mut parts ← write
+  unless ← isSame parts do
+    for options in moreTypes do
+      let more ← withOptions options write
+      if ← isSame more then parts := more; break
+  let (binders, claim) := parts
+  if role == "example" then return s!"example{binders} : {claim} := by"
+  let attr := title?.map (s!"@[distill_name {·}]\n") |>.getD ""
+  return s!"{attr}theorem {localName}{binders} : {claim} := by"
 
 private def splitReplaceAtom (seg pat : String) (atom : RichText) : Option RichText :=
   match seg.splitOn pat with

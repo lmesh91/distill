@@ -441,7 +441,7 @@ def check_badge(page):
                 assert ("Lean checks" in label) == lean_checks or "warning" in label, f"{what}, {view} view: {label!r}"
                 assert "Verified" not in label, f"{what}: the generated Lean is called verified"
         if lean_checks:
-            assert page.evaluate("() => window.__distill.getDisagreements()") == [], what
+            assert page.evaluate("() => window.__distill.getDisagreements()") == {"different": [], "unknown": []}, what
     print(f"[PASS] the badge says the same in every view, for {len(BADGES)} kinds of documents")
 
 

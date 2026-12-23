@@ -264,7 +264,8 @@ def wordsDeclaration? (tree : InfoTree) (hasErrors : Bool) : IO (Option Interact
   return some {
     id := makeDocumentId (toString id) [], declName := toString id, title? := some c.words, role := "definition"
     span, headerSpan? := some span, headerOrigin := if stx.isOfKind ``conceptCmd then .lean else .english
-    isTermProof := true, statement? := some (joinSentences sentences.toList).text
+    isTermProof := true, meaning? := meaningOf? ctx.env .anonymous c.value
+    statement? := some (joinSentences sentences.toList).text
     englishHeader? := some english, leanHeader? := some lean, fullEnglish? := some english
     verification := .fromCheck (stmtOk := !hasErrors) (proofOk := !hasErrors) (hasSorry := false)
       (hasGaps := false) (hasDisallowedAxiom := false) (disallowedAxioms := #[])

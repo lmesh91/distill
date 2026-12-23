@@ -1,5 +1,5 @@
 import type { Diagnostic, DocumentInspection, Unchecked } from '$lib/lean/client';
-import { isFullyVerified, statedDifferently } from './verification.ts';
+import { isFullyVerified, statedDifferently, type Disagreements } from './verification.ts';
 
 export type ViewMode = 'document' | 'code' | 'split';
 export type LeanViewStatus = 'idle' | 'checking' | 'verified' | 'error';
@@ -31,7 +31,7 @@ export interface DocumentStatusResult {
 	/** The Lean that was generated for Code view checks by itself. It can, when the author's reasons do not. */
 	leanViewVerified: boolean;
 	/** Theorems that the generated Lean states in another way, if both have been checked. */
-	disagreements: string[] | null;
+	disagreements: Disagreements | null;
 	docHasErrors: boolean;
 	awaitingInitialInspection: boolean;
 	hasIncompleteProof: boolean;

@@ -12,6 +12,7 @@
 	import { Decoration, EditorView, drawSelection, keymap, lineNumbers } from '@codemirror/view';
 	import { changeTo, viewChangeOf } from '$lib/editor/viewText';
 	import type { ViewChange } from '$lib/document/hybridDocument';
+	import type { Disagreements } from '$lib/document/verification';
 	import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 	import { leanIndent } from '$lib/editor/leanIndent';
 	import { indentUnit } from '@codemirror/language';
@@ -90,7 +91,7 @@
 		onleanviewdiagnostics?: (diagnostics: Diagnostic[], source?: string) => void;
 		onleanviewinspection?: (inspection: DocumentInspection, source?: string) => void;
 		/** Theorems that the Lean here states in another way than the document. */
-		leanViewDisagreements?: string[] | null;
+		leanViewDisagreements?: Disagreements | null;
 		leanViewStatus?: LeanViewStatus;
 		leanViewDiagnostics?: Diagnostic[];
 		mappedDiagnostics?: Diagnostic[];
@@ -539,11 +540,17 @@
 					{/if}
 				</button>
 			{:else if leanViewStatus !== undefined}
-				{#if leanViewStatus === 'verified' && leanViewDisagreements?.length}
+				{#if leanViewStatus === 'verified' && leanViewDisagreements?.different.length}
 					<span
 						class="diag-pill has-error"
-						title={`Lean accepts what is here, but it does not say the same as the document: ${leanViewDisagreements.join(', ')}`}
+						title={`Lean accepts what is here, but it does not say the same as the document: ${leanViewDisagreements.different.join(', ')}`}
 						>Not the same theorem</span
+					>
+				{:else if leanViewStatus === 'verified' && leanViewDisagreements?.unknown.length}
+					<span
+						class="diag-pill has-warning"
+						title={`Lean accepts what is here, but Distill cannot tell whether it says the same as the document: ${leanViewDisagreements.unknown.join(', ')}`}
+						>Not compared</span
 					>
 				{:else if leanViewStatus === 'verified'}
 					<span

@@ -99,7 +99,7 @@ private def formulaKey? (mode : String) (e : Expr) : MetaM (Option FormulaKey) :
     | .fvar id => index[id]?.map fun i => .fvar ⟨.num `_distill_key i⟩
     | _ => none
   let options ← getOptions
-  let types := [`pp.funBinderTypes, `pp.piBinderTypes].map fun o => (options.get? o : Option Bool)
+  let types := [`pp.funBinderTypes, `pp.piBinderTypes, `pp.numericTypes, `pp.coercions.types, `pp.explicit].map fun o => (options.get? o : Option Bool)
   return some {
     mode := s!"{mode} {types}", formula := anonymize e
     variables := decls.map fun d => (d.userName, anonymize d.type)
@@ -150,7 +150,7 @@ def ppExprClean (e : Expr) : MetaM String := do
   let rename := vars.any fun id => (lctx.find? id).any (needsName lctx)
   let print : MetaM String := do
     withLCtx (← if rename then withReadableNames lctx else pure (relevantLCtx lctx e)) #[] do
-      withOptions (fun o => o.setBool `pp.universes false |>.setBool `pp.explicit false) do
+      withOptions (fun o => o.setBool `pp.universes false |>.setBool `pp.explicit (o.getBool `pp.explicit false)) do
         let e ← Meta.transform e (pre := fun sub => do
           if sub.isApp && sub.getAppFn.isLambda then return .visit sub.headBeta
           if let some part := partOfPair? (← getEnv) sub then return .visit part
@@ -179,28 +179,23 @@ private def isAboutNat (e : Expr) : MetaM Bool := do
   return e.getUsedConstants.all isArithmetic && e.getUsedConstants.contains ``Nat &&
     (← (collectFVars {} e).fvarIds.allM fun x => return (← x.getType).isConstOf ``Nat)
 
-/-- Print the claim of a statement so that it can be read back. A claim about an object `x : ℤ` says
-enough about its types, but `1 + 1 = 2` alone is about natural numbers, and `1 ^ n = 1` says only what
-`n` is. So a claim that is not about an object of its type gets as many types as Lean needs to read it as the same claim. -/
+/-- Ways to print more than usual, from the least to the most: types that Lean needs to read the same formula. -/
+def moreTypes : List (Options → Options) := [
+  (·.setBool `pp.funBinderTypes true),
+  (·.setBool `pp.numericTypes true),
+  (·.setBool `pp.funBinderTypes true |>.setBool `pp.numericTypes true |>.setBool `pp.coercions.types true),
+  (·.setBool `pp.explicit true |>.setBool `pp.numericTypes true |>.setBool `pp.funBinderTypes true)]
+
+/-- Print the claim of a statement so that it can be read back. In "n = n and 0 = 0", what is said about `n : ℤ`
+does not say which 0 is meant, and `1 ^ n = 1` says only what `n` is. So a claim gets as many types as Lean needs to
+read it as the same claim, and whether it does is always asked, except for arithmetic with natural numbers. -/
 def ppClaim (e : Expr) : MetaM String := cachedString "claim" e do
   let plain ← ppExprClean e
-  if e.isFVar then return plain
-  -- The type that a relation such as `=` or `≤` is about.
-  let type? := e.getAppArgs[0]?
-  let isAboutObject ← (collectFVars {} e).fvarIds.anyM fun id => do
-    let type ← id.getType
-    if type.isSort || (← isClass? type).isSome then return false
-    return !(type?.any (·.isConst)) || some type == type?
-  if isAboutObject || (← isAboutNat e) then return plain
-  let withTypes (left : Bool) : MetaM String :=
-    withOptions (·.setBool `pp.funBinderTypes true) do
-      let leftSide := SubExpr.Pos.root.pushAppFn.pushAppArg
-      let options := if left then ({} : SubExpr.PosMap Options).insert leftSide
-          (({} : Options).setBool `pp.analysis.needsType true) else {}
-      return (← PrettyPrinter.ppExprWithInfos e (optsPerPos := options)).fmt.pretty
-  if ← readsAs plain e then return plain
-  for left in [false, true] do
-    let source ← withTypes left
+  if e.isFVar || (← isAboutNat e) || (← readsAs plain e) then return plain
+  let leftSide := ({} : SubExpr.PosMap Options).insert SubExpr.Pos.root.pushAppFn.pushAppArg
+    (({} : Options).setBool `pp.analysis.needsType true)
+  for (options, places) in ((·.setBool `pp.funBinderTypes true), leftSide) :: moreTypes.map (·, {}) do
+    let source ← withOptions options do return (← PrettyPrinter.ppExprWithInfos e (optsPerPos := places)).fmt.pretty
     if ← readsAs source e then return source
   return plain
 
