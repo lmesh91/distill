@@ -971,6 +971,8 @@ open Distill Distill.English
 					<ProofContext
 						{goalAt}
 						loading={goalLoading}
+						resolveAtom={(kind, leanName, title) =>
+							leanEditor?.resolveAtom(kind, leanName, title) ?? Promise.resolve(null)}
 						langMode={viewMode === 'document' ? 'english' : viewMode === 'code' ? 'lean' : 'both'}
 					/>
 				</section>

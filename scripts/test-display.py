@@ -381,7 +381,7 @@ def check_goals(page) -> list[str]:
     if page.locator(".context-body").count() == 0:
         page.get_by_text("Context", exact=True).first.click()
     before = page.get_by_role("button", name="Before", exact=True)
-    problems, seen = [], set()
+    problems, seen, explained = [], set(), set()
     steps = page.locator(".english-editor .cm-distill-step-english")
     for n in range(steps.count()):
         if n >= steps.count():
@@ -398,6 +398,18 @@ def check_goals(page) -> list[str]:
             formulas = {squeeze(p["latex"]) for p in line["pieces"] if "latex" in p}
             found = check_text(line["pieces"], formulas) + (["cut off"] if line["isCutOff"] else [])
             problems += [f"{problem}\n    in the goal: {text}" for problem in found]
+        words = page.locator(".goal-card .atom-definition")
+        for i, word in enumerate(words.all_inner_texts()):
+            if word in explained:
+                continue
+            explained.add(word)
+            words.nth(i).hover()
+            time.sleep(0.4)
+            card = page.locator(".atom-popover")
+            if card.count() != 1 or card.locator(".atom-summary").count() == 0:
+                problems.append(f"a card that explains nothing\n    in the goals, for: {word}")
+            page.mouse.move(2, 2)
+            time.sleep(0.2)
     if not seen:
         problems.append("no goals are shown")
     page.get_by_role("button", name="Hide Context").click()
