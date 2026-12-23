@@ -9,13 +9,13 @@ namespace Distill.Tests.Suggestions
 
 open Distill.Set Distill.English
 
-/-- error: parse error near 'Sinse A ⊆'. Did you mean this?
+/-- error: This sentence cannot be read. Did you mean this?
   Since A ⊆ B and x ∈ A, x ∈ B. -/
 #guard_msgs in
 example (A B : Set α) (h : A ⊆ B) (x : α) (hx : x ∈ A) : x ∈ B := by
   Sinse A ⊆ B and x ∈ A, x ∈ B.
 
-/-- error: parse error near 'is thus established'. Did you mean this?
+/-- error: This sentence cannot be read. Did you mean this?
   Therefore, x ∈ B.
   Suppose that x ∈ B. -/
 #guard_msgs in

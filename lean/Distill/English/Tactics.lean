@@ -1352,9 +1352,8 @@ private def elabSentBody (body : Syntax) : TacticM Unit := do
     match if makesSense then suggestions else #[] with
     | #[] => logStepErrorAt b problem
     | suggestions =>
-      let where_ := ((problem.splitOn "; closest").headD problem)
       for suggestion in suggestions do offerReading b suggestion
-      logStepErrorAt b m!"{where_}. Did you mean this?\n{"\n".intercalate (suggestions.toList.map ("  " ++ ·))}"
+      logStepErrorAt b m!"This sentence cannot be read. Did you mean this?\n{"\n".intercalate (suggestions.toList.map ("  " ++ ·))}"
     return ()
   let (mainClause, linkedPairs, reason) ←
     if b.isOfKind ``dsbPrefixed then

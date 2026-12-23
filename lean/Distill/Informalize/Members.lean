@@ -13,12 +13,16 @@ namespace Distill.Informalize
 open Lean Meta Distill.Core
 
 /-- "a natural number n", "an element e of G" -/
-private def sayObject (name : String) (type : Expr) : MetaM Phrase := do
+def sayObject (name : String) (type : Expr) : MetaM Phrase := do
+  -- "a function from M to M → M" is how Lean sees it.
+  if let .forallE _ a (.forallE _ b c _) _ := type then
+    if a == b && b == c && !a.hasLooseBVars then
+      return say "a binary operation {x} on {type}" [("x", mathPhrase name), ("type", ← formulaPhrase a)]
   match ← typeNoun? type with
   | some noun => return withArticle (noun.named [mathPhrase name])
   | none => return say "an element {x} of {type}" [("x", mathPhrase name), ("type", ← formulaPhrase type)]
 
-private def nameOf (x : Expr) : MetaM String := return toString (← x.fvarId!.getUserName).eraseMacroScopes
+def nameOf (x : Expr) : MetaM String := return toString (← x.fvarId!.getUserName).eraseMacroScopes
 
 /-- "node l n r for an element l of Tree, a natural number n, and an element r of Tree" -/
 private def sayConstructor (made : Expr) (args : Array Expr) : MetaM Phrase := do

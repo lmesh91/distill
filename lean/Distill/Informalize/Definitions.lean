@@ -111,10 +111,7 @@ private def sayStructure (title : String) (info : InductiveVal) : MetaM Phrase :
         if ← isProp type then
           facts := facts ++ [← sayProp type]
         else
-          let name ← formulaPhrase x
-          objects := objects ++ [← match ← objectNoun? type with
-            | some noun => pure (withArticle (noun.named [name]))
-            | none => pure (name ++ " : " ++ (← formulaPhrase type))]
+          objects := objects ++ [← sayObject (← nameOf x) type]
       let sentence ← if ← isProp result then do
           let words ← sayProp result
           -- Each condition can be long, so it is numbered.
