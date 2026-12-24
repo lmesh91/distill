@@ -4,6 +4,11 @@
 . "$(dirname "$0")/common.sh"
 if [ -z "$IN_RUN" ]; then IN_RUN=1 exec "$(dirname "$0")/run.sh" light "$0" "$@"; fi
 suites=(Counterexamples Mutations Pictures SameTheorem SameMeaning AuthorsMeaning Accounting Definitions LeanDetails "$@")
+if [ -n "$(git -C "$ROOT" diff --name-only origin/lmesh/scaling -- src)" ]; then
+	# Some of these look at the source of the app, such as the one that keeps the parsing of Lean in one place.
+	(cd "$ROOT" && node --test $(find src/lib tests/lib -name '*.test.ts' ! -path 'src/lib/server/*') > "$DEV/light-app.log" 2>&1) ||
+		{ grep -A12 '^✖\|^not ok' "$DEV/light-app.log" | head -60; exit 1; }
+fi
 cd "$ROOT/lean" || exit 1
 log=$DEV/light-$(basename "$ROOT").log
 export LEAN_ABORT_ON_PANIC=1

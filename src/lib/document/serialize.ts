@@ -781,3 +781,19 @@ export function frameFallbackDecls(lines: string[]): FallbackDeclFrame[] {
 	}
 	return out;
 }
+
+/** Where the lines end that say what a file imports, opens and sets, above its first declaration. */
+export function headerEnd(lines: string[]): number {
+	let end = 0;
+	for (const [i, line] of lines.entries()) {
+		if (/^(import|open|set_option) /.test(line)) end = i + 1;
+		else if (line.trim() !== '' && !line.startsWith('--')) break;
+	}
+	return end;
+}
+
+/** The value of the option `name`, if this line sets it to a text. */
+export function optionValue(line: string, name: string): string | null {
+	const [, option, value] = /^set_option (\S+) "([^"]*)"$/.exec(line) ?? [];
+	return option === name ? value : null;
+}
