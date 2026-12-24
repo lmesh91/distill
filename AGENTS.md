@@ -8,6 +8,7 @@ Read [`CONSTITUTION.md`](CONSTITUTION.md) first. It takes precedence over this f
 - [`docs/bidirectional/SPECIFICATION.md`](docs/bidirectional/SPECIFICATION.md): the rules the English and Lean views must keep.
 - [`docs/informalization/README.md`](docs/informalization/README.md): how Lean becomes English.
 - [`docs/command-line.md`](docs/command-line.md): translating and verifying files without the editor.
+- [`docs/sentences.md`](docs/sentences.md): every sentence that Distill reads, made from the grammar by `scripts/make-reference.py`.
 - [`docs/new-project.md`](docs/new-project.md): a Lean project that uses Distill.
 - [`docs/api/README.md`](docs/api/README.md): sign-in, submissions, sandboxing and which theorems a level may cite.
 - [`KNOWN_ISSUES.md`](KNOWN_ISSUES.md): current limits.
