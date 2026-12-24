@@ -81,19 +81,17 @@ private def operationAtom (key : String) (e : Expr) : MetaM (Option AtomInfo) :=
         "The result is an integer. It is rounded so that the remainder is never negative: `-7 / 2 = -4` and `7 / -2 = -3`. \
           Dividing by 0 gives 0.", ``Int.ediv)
     | _ => none) | return none
-  let name ← meaningOf e name
-  let atom ← constHoverInfo .definition title name
-  return some { atom with title, summary? := some summary, leanSignature? := none }
+  let type ← ppExprClean (← inferType e)
+  -- Without a name that can be looked up: what Lean's library says about it is for whoever changes that library.
+  return some { kind := .definition, title, summary? := some summary, leanSignature? := s!"{name} : {type} → {type} → {type}" }
 
 /-- What a conversion does, by its key in the formula. -/
 private def conversionAtom (e : Expr) : MetaM (Option AtomInfo) := do
   let some (_, a) ← conversion? e | return none
   let some name := e.consumeMData.getAppFn.constName? | return none
   let (source, target) := (← ppExprClean (← inferType a), ← ppExprClean (← inferType e))
-  let atom ← constHoverInfo .definition s!"{source} to {target}" name
-  return some { atom with
-    title := s!"from {source} to {target}", leanSignature? := none
-    summary? := some s!"This is computed in `{source}`, and the result is then taken as an element of `{target}`." }
+  return some { kind := .definition, title := s!"from {source} to {target}", leanSignature? := s!"{name} : {source} → {target}"
+                summary? := some s!"This is computed in `{source}`, and the result is then taken as an element of `{target}`." }
 
 /-- The displayed symbols and variables of `e`, each with an index into the returned table. -/
 def collectSymbols (e : Expr) (table : SymbolTable) : MetaM (Array SymbolRef × SymbolTable) := do

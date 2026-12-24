@@ -289,6 +289,12 @@
 	padding: 0;
 }
 
+/* A subscript is under the invisible boxes that KaTeX places it with. */
+.cm-distill-katex .katex-html [data-says] {
+	position: relative;
+	z-index: 1;
+}
+
 .english-editor .cm-editor .cm-distill-katex .katex {
 	font-size: 1.05em;
 	line-height: 1;
