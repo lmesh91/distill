@@ -199,7 +199,6 @@ direct: As n is even, we can write n = 2 * k, where k is an integer.
 direct: Every even integer has an even square.
 direct: Hence a < c by transitivity.
 direct: Let k be an integer such that n = 2 * k.
-direct: So n * n = 2(2kk).
 direct: The sum of any two odd integers is even.
 direct: We have a < b < c, so a < c.
 direct: a * a is odd, and the same holds for b.

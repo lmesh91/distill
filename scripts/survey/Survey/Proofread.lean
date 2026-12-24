@@ -29,10 +29,16 @@ inductive Seen where
   | formula (latex : String) (isTypeset : Bool)
   deriving Inhabited, BEq
 
+/-- A formula as it is seen, without the keys of its explanations. -/
+private def withoutMarks (latex : String) : String :=
+  match latex.splitOn "\\htmlData{says=" with
+  | [] => latex
+  | first :: rest => first ++ String.join (rest.map fun part => "}".intercalate ((part.splitOn "}").drop 1))
+
 partial def seen (text : RichText) : List Seen :=
   text.toList.flatMap fun
     | .text s => [.words s]
-    | .math s latex? => [.formula (latex?.getD s) latex?.isSome]
+    | .math s latex? => [.formula (withoutMarks (latex?.getD s)) latex?.isSome]
     | .code s => [.words s!"`{s}`"]
     | .atom _ children => seen children
 

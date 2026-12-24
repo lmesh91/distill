@@ -68,8 +68,12 @@ needs arithmetic
 - Then n * n = 2 * (2 * k * k).
 - Then n * n = (2 * k) * (2 * k) = 2 * (2 * k * k).
 - Squaring both sides gives n * n = 2 * (2 * k * k).
-- So n * n = 2(2kk).
 - Thus n * n = 4 * k * k = 2 * (2 * k * k).
+
+step (k : ℤ) (h : n = 2 * k) ⊢ Even (n * n)
+leaves (h' : n * n = 2 * (2 * (k * k))) ⊢ Even (n * n)
+needs arithmetic
+- So n * n = 2(2kk).
 
 step (h : a < b) (k : b < c) ⊢ a < c
 leaves nothing
