@@ -111,6 +111,8 @@ Lean can find some theorem in almost any statement. These are not left to it:
 
 Whether two theorems say the same (`Core/SameTheorem.lean`) is decided by matching their objects one to one, each with one of the same type, and then comparing assumptions and conclusion. The survey and the tests for Mathlib use it.
 
+Lean also takes `1 - 2` for the natural number 0. A linter looks at every sentence for arithmetic of numerals that rounds, unless its author has written a type.
+
 ### Known limits
 
 - A sentence in English cannot stand inside a block of Lean, such as under `| zero =>`. It is kept, and reported as an error.
@@ -161,11 +163,21 @@ There are three results, and they are kept apart (`status.ts`):
 
 - **The document**: every statement, proof and reason that the author wrote. This is the badge at the top, and it is the same in every view.
 - **The generated Lean**: whether Lean accepts what Code view shows, by itself. It can, when a reason that the author gave is not one. The Lean pane says so.
-- **Agreement**: whether both state the same theorems.
+- **Agreement**: whether both state the same theorems. What Lean understood is compared (`Core/Meaning.lean`), and never what it prints, since `(0 : ℤ) = 0` and `(0 : ℕ) = 0` are printed alike. A theorem that only one of them has is a difference, and if one is not known, the pane says "Not compared".
+
+Whether a document is done is decided in one place, `DocumentInspection.unfinished?`. The badge shows it, and the survey counts it.
+
+### What English does not say
+
+An English statement has no place for documentation, attributes, implicit arguments, the names of assumptions, or a Lean name that is not its title. When English takes the place of a Lean statement, they go into the lines above it, as `@[simp, distill_signature aa' {n : ℕ} (h : n = 0)]`. Document view does not show these lines, so an edit there cannot change them. An assumption is found by what it says, so others can be added before it. An edit that only changes spaces in a translation changes nothing.
+
+### Columns
+
+Every position that leaves Lean is in UTF-16 units, as JavaScript counts (`editorPosition`). `𝒜` is two of them.
 
 ### Drafts
 
-Each draft has a key of its own in the browser's storage, under the account that wrote it, and each write gives it a new revision (`drafts.ts`). A tab only replaces the revision that it knows. If another tab was faster, both versions are kept. Only the author deletes drafts.
+Each draft has a key of its own in the browser's storage, under the account that wrote it, and each write is a new entry that is never written over (`drafts.ts`). It says which version it comes after, and that one is deleted only when the new one is there. So two tabs that write at the same moment both keep what they wrote, and one of the two versions becomes a draft of its own. Only the author deletes drafts.
 
 Before the first inspection arrives, or while offline, `frameFallbackDecls` splits the text into declarations without Lean. `tests/lib/framingConformance.test.ts` checks that it agrees with Lean.
 
