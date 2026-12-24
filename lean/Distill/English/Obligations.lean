@@ -99,7 +99,7 @@ where
       setGoals []
       return evidence
     if !steps.isEmpty then
-      let _ ← runBlockOrAdmit ref "This section does not finish" steps
+      let _ ← runBlockOrAdmit ref "This part is not finished" steps
       auditReason o.claim o.reason (← instantiateMVars (mkMVar g))
       return .steps
     let saved ← saveState

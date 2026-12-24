@@ -692,4 +692,8 @@ def explain (kind : AtomKind) (title : String) (name : Name) : MetaM Explanation
   let meaning? ← try sayMeaning? name catch _ => pure none
   return { info with kind, meaning? := meaning?.map (·.text), sourceLine? := sourceLineOf? (← getEnv) name }
 
+/-- A claim in the words of the author's subject, for what Distill tells the author: "n is even", and not `Even n`. -/
+def inWords (e : Expr) : MetaM String := do
+  try return (← sayProp (← instantiateMVars e)).source catch _ => ppExprClean e
+
 end Distill.Core

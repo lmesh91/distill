@@ -733,10 +733,10 @@ def check_lean_details(page):
 
 # A formula, and what the reader has to see of it, without spaces.
 PICTURES = [
-    ("(a b : Nat) (h : a < b) : ((a - b : Nat) : Int) > (a : Int) - (b : Int) := by omega", "(a-b:N)>(a-b:Z)"),
-    ("(a b : Nat) (h : a < b) : ((a - b : Nat) : Int) ≠ (a : Int) - (b : Int) := by omega", "(a-b:N)"),
+    ("(a b : Nat) (h : a < b) : ((a - b : Nat) : Int) > (a : Int) - (b : Int) := by omega", "a-Nb>a-Zb"),
+    ("(a b : Nat) (h : a < b) : ((a - b : Nat) : Int) ≠ (a : Int) - (b : Int) := by omega", "a-Nb"),
     (": ((1 / 2 : Nat) : Rat) ≠ (1 : Rat) / 2 := by decide +kernel", "⌊1/2⌋"),
-    (": (1 : Nat) - 2 = 0 ∧ (1 : Int) - 2 ≠ 0 := ⟨rfl, by decide⟩", "(1-2:N)=0"),
+    (": (1 : Nat) - 2 = 0 ∧ (1 : Int) - 2 ≠ 0 := ⟨rfl, by decide⟩", "1-N2=0"),
     ("(a b : Nat) : ((a + b : Nat) : Int) = (a : Int) + (b : Int) := by omega", "a+b=a+b"),
 ]
 
@@ -749,12 +749,54 @@ def check_pictures(page):
         seen = "".join(page.evaluate(
             "() => Array.from(document.querySelectorAll('.katex-mathml mrow, .katex-html')).map((e) => e.textContent).join(' | ')").split()).replace("−", "-")
         assert expected in seen, f"{expected} is not in {seen}"
-        if ":" not in expected:
+        if "N" not in expected and "⌊" not in expected:
             assert "Z" not in seen, f"a type that nobody needs is in {seen}"
     print(f"[PASS] {len(PICTURES)} formulas with several kinds of numbers have one reading each")
 
 
+def check_explanations(page):
+    """The minus sign says which subtraction it is, and its subscript what becomes of the result."""
+    load(page, HEADER + "theorem different (a b : Nat) (h : a < b) : ((a - b : Nat) : Int) > (a : Int) - (b : Int) := by omega\n")
+    show(page, "document")
+    for key, words in [("minusNat", "never negative"), ("asNatInt", "taken as an element of"), ("minusInt", "can be negative")]:
+        page.mouse.move(5, 5)
+        time.sleep(0.4)
+        page.locator(f".katex-html [data-says='{key}']").first.hover()
+        page.wait_for_function("(w) => document.body.innerText.replace(/\\s+/g, ' ').includes(w)", arg=words, timeout=8000)
+    print("[PASS] an operation explains which one it is")
+
+
+def check_still_to_show(page):
+    """What is left to show comes up when the author pauses, goes with the next letter, and can be closed."""
+    card = page.locator(".still-to-show")
+    load(page, HEADER + "distill theorem demo\n  Let A, B, and C be sets.\n  Suppose that A ⊆ B and B ⊆ C.\n  Then A ⊆ C.\nproof\n  Let x ∈ A.\n")
+    show(page, "document")
+    time.sleep(3)
+    assert card.count() == 0, "nobody has written anything, and the card is there"
+    line = page.evaluate("() => window.__distill.getHybridSource().split('\\n').findIndex((l) => l.includes('Let x ∈ A'))")
+    ty.put_cursor(page, "document", line)
+    page.keyboard.press("End")
+    page.keyboard.press("Enter")
+    ty.type_text(page, "Then x ∈ B.")
+    assert card.count() == 0, "the card is there while the author types"
+    card.wait_for(timeout=15000)
+    said = " ".join(card.inner_text().split())
+    assert "You know" in said and "Still to show" in said, said
+    assert "⊢" not in said and ":=" not in said, said
+    page.keyboard.press("Backspace")
+    page.wait_for_function("() => !document.querySelector('.still-to-show')", timeout=1000)
+    card.wait_for(timeout=15000)
+    page.screenshot(path="/tmp/still-to-show.png")
+    card.get_by_role("button", name="Close").click()
+    ty.type_text(page, ".")
+    time.sleep(5)
+    assert card.count() == 0, "the card was closed and is there again"
+    print("[PASS] what is left to show comes up in a pause")
+
+
 CHECKS = {
+    "explanations": check_explanations,
+    "still to show": check_still_to_show,
     "pictures": check_pictures,
     "lean details": check_lean_details,
     "compact": check_compact,

@@ -98,8 +98,14 @@ def runBlockOrAdmit (headerRef : Syntax) (prefixMsg : String) (childTacs : Array
   let before ← if (← getGoals).isEmpty then getLCtx else withMainContext getLCtx
   modifyGoalTracking fun gt => { gt with lastClaim? := none }
   for child in childTacs do evalStep child
+  let isInner := (← getGoalTracking).isAtBlockEnd
+  modifyGoalTracking ({ · with isAtBlockEnd := true })
   -- The steps have used up the time of the sentence above them.
-  withCurrHeartbeats do
+  let isDone ← withCurrHeartbeats <| finish errorsBefore before
+  modifyGoalTracking ({ · with isAtBlockEnd := isInner })
+  return isDone
+where
+  finish (errorsBefore : Nat) (before : LocalContext) : TacticM Bool := do
     leaveFlatCase
     if !(← getGoalTracking).leftCases.isEmpty then
       withRef headerRef (recordLeanTactic "all_goals sorry" (place := .last))
@@ -109,6 +115,7 @@ def runBlockOrAdmit (headerRef : Syntax) (prefixMsg : String) (childTacs : Array
     if ← endsWithClaim then withRef headerRef finishKnownGoal
     if (← getGoals).isEmpty then return true
     settleOwed headerRef
+    settleBothDirections headerRef before
     settleInOtherWords headerRef
     if (← getGoals).isEmpty then return true
     for _ in ← getGoals do
@@ -131,7 +138,7 @@ def elabIndentedSection (headerRef propStx : Syntax) (childTacs : Array Syntax) 
       let goal ← goals[i]!.getType
       return (← isDefEq goal pTy) || (← goalWithinClaim? pTy goal).isSome
     if isThis then matchIdx? := some i; break
-  let runBlock := runBlockOrAdmit headerRef "This section does not finish" childTacs
+  let runBlock := runBlockOrAdmit headerRef "This part is not finished" childTacs
   match matchIdx? with
   | some idx =>
     let focused := goals[idx]!
@@ -142,7 +149,7 @@ def elabIndentedSection (headerRef propStx : Syntax) (childTacs : Array Syntax) 
     withRef headerRef (recordSectionWrapper .cdot)
   | none =>
     if goals.isEmpty then
-      logWarningAt headerRef "This section has no effect because all goals are already closed."
+      logWarningAt headerRef "The proof is complete before this part."
       return ()
     let gOuter ← getMainGoal
     let subMVar ← gOuter.withContext (mkFreshExprSyntheticOpaqueMVar pTy)
@@ -153,8 +160,9 @@ def elabIndentedSection (headerRef propStx : Syntax) (childTacs : Array Syntax) 
     let hypName ← gOuter.withContext (mkPropHypName pTy "h")
     let pStr ← gOuter.withContext (ppExprOneLine pTy)
     let g1 ← gOuter.assert hypName pTy pf
-    let (_, g2) ← g1.intro1P
+    let (h, g2) ← g1.intro1P
     replaceMainGoal [g2]
+    modifyGoalTracking fun gt => { gt with lastClaim? := some h }
     withRef headerRef (recordSectionWrapper (.haveDecl (toString hypName) pStr))
 
 @[tactic dtRemark] def elabDtRemark : Tactic := fun stx => do
@@ -183,10 +191,11 @@ English on its last step instead of leaking `unsolved goals` onto the theorem he
   if ← endsWithClaim then withRef stx finishKnownGoal
   if (← getGoals).isEmpty then return ()
   settleOwed stx
+  if ← endsWithClaim then settleBothDirections stx {}
   settleInOtherWords stx
   if ← endsWithClaim then finishFromParts stx (← withMainContext getLCtx)
   if (← getGoals).isEmpty then return ()
-  admitUnfinishedGoals stx "This proof does not finish" (errorsBefore := 0)
+  admitUnfinishedGoals stx "This proof is not finished" (errorsBefore := 0)
 
 @[distill_indented_section Move.prove]
 def elabSectionHeaderBlock : IndentedBlockElab := fun headerSent childTacs => do

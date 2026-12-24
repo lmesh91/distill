@@ -89,7 +89,7 @@ private def considerCases : AskingElab := fun ref move _ steps => do
   let .cases about? count := move | throwUnsupportedSyntax
   if ← syncGoalTrackingDecl then introLeadingBindersAndArrows
   if (← getGoals).isEmpty then
-    logWarningAt ref "This step has no effect because all goals are already closed."
+    logWarningAt ref "The proof is complete before this sentence."
   else
     -- The steps under the sentence are the cases themselves, or show that there are no others.
     let env ← getEnv
@@ -138,7 +138,7 @@ private def findGoalWithHyp? (goals : List MVarId) (pTy : Expr) :
 private def runCaseBranch (headerRef : Syntax) (focused : MVarId)
     (childTacs : Array Syntax) : TacticM Unit := do
   setGoals [focused]
-  if ← runBlockOrAdmit headerRef "This case does not finish" childTacs then
+  if ← runBlockOrAdmit headerRef "This case is not finished" childTacs then
     recordGoalClosed focused
 
 /-- Find an open case-branch goal with a hypothesis that says `facts`, for some `objects` that the
@@ -174,7 +174,7 @@ private def elabCaseWithParts (headerRef : Syntax) (facts : Array Syntax) (objec
   if ← syncGoalTrackingDecl then introLeadingBindersAndArrows
   let goals ← getGoals
   if goals.isEmpty then
-    logWarningAt headerRef "This case has no effect because all goals are already closed."
+    logWarningAt headerRef "The proof is complete before this case."
     return ()
   let some (idx, h, pattern) ← findGoalWithFacts? goals facts objects | do
     let strs := facts.toList.map fun f => (f.reprint.getD "").trimAscii.toString
@@ -196,6 +196,17 @@ private def elabCaseWithParts (headerRef : Syntax) (facts : Array Syntax) (objec
   setGoals (goals.take idx ++ goals.drop (idx + 1))
   withRef headerRef (recordSectionWrapper (if idx > 0 then .custom `swapped_cdot #[] else .cdot))
 
+/-- Conclude `P` from what is known in this case: after "Case 1: n is even", the other one can be "n is odd". -/
+private def sayInOtherWords (P : Expr) : TacticM Bool := withMainContext do
+  let saved ← saveState
+  try
+    let found ← proveClaimWithAudit P #[] .none
+    applyOrAssertClaim P found
+    return true
+  catch _ =>
+    saved.restore
+    return false
+
 /-- Indented section elaborator for `Case P holds.` / `Case ¬P holds.`.
 If an open goal already has a hypothesis matching `P`, focuses and proves that branch.
 Otherwise splits the main goal with `Classical.byCases`, proves the matching branch
@@ -204,7 +215,7 @@ private def elabCaseHolds (headerRef propStx : Syntax) (childTacs : Array Syntax
   if ← syncGoalTrackingDecl then introLeadingBindersAndArrows
   let goals ← getGoals
   if goals.isEmpty then
-    logWarningAt headerRef "This case has no effect because all goals are already closed."
+    logWarningAt headerRef "The proof is complete before this case."
     return ()
   let pTy ← (← getMainGoal).withContext (elabDistillProp propStx)
   let mut found? ← findGoalWithHyp? goals pTy
@@ -233,6 +244,15 @@ private def elabCaseHolds (headerRef propStx : Syntax) (childTacs : Array Syntax
     let wrap := if idx > 0 then .custom `swapped_cdot #[] else .cdot
     withRef headerRef (recordSectionWrapper wrap)
   | none =>
+    -- What is left after the cases before this one can be said in other words.
+    let branches := (← getGoalTracking).caseBranchGoals
+    if let some idx := goals.findIdx? branches.contains then
+      setGoals [goals[idx]!]
+      if ← withRef headerRef (sayInOtherWords pTy) then
+        runCaseBranch headerRef (← getMainGoal) childTacs
+        setGoals (goals.take idx ++ goals.drop (idx + 1))
+        return ← withRef headerRef (recordSectionWrapper (if idx > 0 then .custom `swapped_cdot #[] else .cdot))
+      setGoals goals
     let g0 :: rest := goals | return ()
     let goalTy ← g0.getType
     -- If the opening case is a negation `¬Q` (including `a ≠ b`, `x ∉ A`, or aliases),
@@ -273,7 +293,7 @@ private def elabCaseHolds (headerRef propStx : Syntax) (childTacs : Array Syntax
   leaveFlatCase
   if ← syncGoalTrackingDecl then introLeadingBindersAndArrows
   if (← getGoals).isEmpty then
-    return ← logWarningAt ref "This case has no effect because all goals are already closed."
+    return ← logWarningAt ref "The proof is complete before this case."
   let P ← elabDistillProp ref[1]
   let mut found? ← findGoalWithHyp? (← getGoals) P
   if found?.isNone then
@@ -309,16 +329,6 @@ where
     let count := (← getGoals).length
     let before ← withMainContext getLCtx
     modifyGoalTracking fun gt => { gt with flatCase? := some (ref, count, before), lastClaim? := none }
-  /-- Conclude `P` from what is known in this case. -/
-  sayInOtherWords (P : Expr) : TacticM Bool := withMainContext do
-    let saved ← saveState
-    try
-      let found ← proveClaimWithAudit P #[] .none
-      applyOrAssertClaim P found
-      return true
-    catch _ =>
-      undo saved
-      return false
 
 @[distill_clause Move.case] def elabFlatCase : ClauseElab := onMove fun ref move _ => do
   let .case facts objects := move | throwUnsupportedSyntax

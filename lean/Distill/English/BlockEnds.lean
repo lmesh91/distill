@@ -11,12 +11,12 @@ namespace Distill.English
 
 open Lean Meta Elab Tactic Distill.Core
 
-/-- Format remaining unsolved goals in plain English without leaking internal goal tags. -/
+/-- What is still to be shown, for the author. -/
 def formatRemainingGoals (prefixMsg : String) (remGoals : List MVarId) : MetaM MessageData := do
-  let parts ← remGoals.mapM fun rem => rem.withContext do ppExprOneLine (← rem.getType)
+  let parts ← remGoals.mapM fun rem => rem.withContext do inWords (← rem.getType)
   match parts with
-  | [remStr] => return m!"{prefixMsg}: the goal {remStr} remains."
-  | _ => return m!"{prefixMsg}: {parts.length} goals remain ({String.intercalate ", " parts})."
+  | [remStr] => return m!"{prefixMsg}: it is left to show that {remStr}."
+  | _ => return m!"{prefixMsg}: {parts.length} things are left to show ({"; ".intercalate parts})."
 
 /-- Admit every open goal of an unfinished block. A block that contains a failed step already
 reports that error; otherwise warn at `ref`. The `sorry` keeps the declaration from ever being
@@ -65,6 +65,37 @@ def finishFromParts (headerRef : Syntax) (before : LocalContext) : TacticM Unit 
     withRef headerRef do
       recordLeanTactic s!"exact {term}" (place := .last)
       recordImplicitDetail .detail summary s!"exact {term}"
+
+/-- At the end of a proof that `A = B`, or that P if and only if Q: when the last two claims say one direction each, the
+whole is left to the reader. Both have to be used, and nothing else is. -/
+def settleBothDirections (ref : Syntax) (before : LocalContext) : TacticM Unit := do
+  let [g] ← getGoals | return ()
+  g.withContext do
+    let target ← instantiateMVars (← g.getType)
+    unless target.eq?.isSome || target.iff?.isSome do return ()
+    let facts := (← getLCtx).decls.toArray.reverse.filterMap id |>.filter fun d => !d.isImplementationDetail
+    let some second := facts[0]? | return ()
+    let some first := facts[1]? | return ()
+    if [first, second].any fun d => before.contains d.fvarId then return ()
+    unless (← isProp first.type) && (← isProp second.type) do return ()
+    let saved ← saveState
+    let messages ← Core.getMessageLog
+    try
+      let cited := #[first, second].map fun d => ({ stx := ref, prop := d.type, pf := d.toExpr, fvarIds := #[d.fvarId] } : ResolvedFact)
+      let found ← proveClaimWithAudit target cited .none
+      -- Nobody has cited these, so nobody may be told that they are not needed.
+      if (← Core.getMessageLog).toList.length > messages.toList.length then throwError "one of them is not needed"
+      let others := (← getLCtx).decls.toArray.filterMap id |>.filter fun d => !d.isImplementationDetail && d.fvarId != first.fvarId && d.fvarId != second.fvarId
+      unless found.usedFVars.contains first.fvarId && found.usedFVars.contains second.fvarId do throwError "one of them says nothing"
+      for d in others do if (← isProp d.type) && found.usedFVars.contains d.fvarId then throwError "this needs more"
+      let shown ← #[first, second].mapM fun d => do (← Formula.of d.type).asClaim
+      let claim ← (← Formula.of target).asClaim
+      withRef ref do
+        applyOrAssertClaim target found
+        recordImplicitDetail .detail (say "Since {parts}, {claim}." [("parts", listPhrases shown.toList), ("claim", claim)]) "-- both directions"
+    catch _ =>
+      saved.restore (restoreInfo := true)
+      Core.setMessageLog messages
 
 /-- Whether one goal is left, and the last thing that the writer said is a claim. A proof that only says what is
 supposed has not finished, also if the rest is easy. -/
@@ -157,7 +188,7 @@ def admitLeftCases : TacticM Unit := do
     let goals ← getGoals
     unless goals.contains g do continue
     setGoals [g]
-    admitUnfinishedGoals ref "This case does not finish" (errorsBefore := 0)
+    admitUnfinishedGoals ref "This case is not finished" (errorsBefore := 0)
     setGoals (goals.filter (· != g))
 
 end Distill.English

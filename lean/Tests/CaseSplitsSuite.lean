@@ -458,7 +458,7 @@ private def hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
     "    Remark: stuck here."
   ]
   checkPlacement .warning "unfinished case" unfinCaseSrc "p4_unfinished_case.lean"
-    11 5 "This case does not finish: the goal x ∈ A remains."
+    11 5 "This case is not finished: it is left to show that x ∈ A."
 
   -- 15. Unfinished `We show that` block warns at the block, never on header
   let unfinSecSrc := String.intercalate "\n" [
@@ -472,7 +472,7 @@ private def hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
     "    Remark: forgot to prove it."
   ]
   checkPlacement .warning "unfinished We show that" unfinSecSrc "p4_unfinished_section.lean"
-    7 5 "This section does not finish: the goal x ∈ A remains."
+    7 5 "This part is not finished: it is left to show that x ∈ A."
 
   -- 16. Flat `We show that P.` where P is not the goal reports error on that step
   let wrongGoalFlatSrc := String.intercalate "\n" [
@@ -500,7 +500,7 @@ private def hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
     "    Since x ∈ A, x ∈ A."
   ]
   checkPlacement .warning "wrong goal block" wrongGoalBlkSrc "p4_wrong_goal_block.lean"
-    7 5 "This proof does not finish: the goal x ∈ B remains."
+    7 5 "This proof is not finished: it is left to show that x ∈ B."
 
   -- 18. Missing sibling case reports at last block, never on header, no `distill_case_branch`
   let missingCaseSrc := String.intercalate "\n" [
@@ -514,7 +514,7 @@ private def hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
     "    Since P, P ∨ ¬P."
   ]
   checkPlacement .warning "missing sibling case" missingCaseSrc "p4_missing_case.lean"
-    7 5 "This proof does not finish: the goal P ∨ ¬P remains."
+    7 5 "This proof is not finished: it is left to show that P or not P."
 
   IO.println "Case split checks passed."
 

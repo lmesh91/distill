@@ -13,7 +13,6 @@ import {
 	StateEffect,
 	StateField
 } from '@codemirror/state';
-import katex from 'katex';
 import {
 	findMathSpans,
 	getMathSpansForLine,
@@ -21,6 +20,7 @@ import {
 	unicodeToLatex,
 	getNotationRegistryVersion
 } from '../math/notationRegistry.ts';
+import { typeset } from '../math/typeset.ts';
 export { findMathSpans, unicodeToLatex };
 import type { AtomInfo, TextPart } from '../lean/client.ts';
 import {
@@ -168,11 +168,7 @@ class KaTeXInlineWidget extends WidgetType {
 		const span = document.createElement('span');
 		span.className = 'cm-distill-katex';
 		try {
-			katex.render(this.latex ?? unicodeToLatex(this.raw), span, {
-				throwOnError: false,
-				displayMode: false,
-				strict: false
-			});
+			typeset(this.latex ?? unicodeToLatex(this.raw), span);
 			allowBreaks(span);
 		} catch {
 			span.textContent = this.raw;
@@ -368,7 +364,7 @@ class NotationLineWidget extends WidgetType {
 		if (this.latex) {
 			const sampleTex = this.latex.replace(/#1/g, 'a').replace(/#2/g, 'b');
 			try {
-				katex.render(sampleTex, sym, { throwOnError: false, displayMode: false, strict: false });
+				typeset(sampleTex, sym);
 			} catch {
 				sym.textContent = this.symbol;
 			}

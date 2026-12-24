@@ -69,6 +69,30 @@ private def arrowAtom (dom body : Expr) : MetaM (String × AtomInfo) := do
     else pure ("→", "function type", "`A → B` is the type of functions from `A` to `B`.")
   return (symbol, { kind := .definition, title, summary? := some summary })
 
+/-- What a difference or a quotient of whole numbers is, by its key in the formula. -/
+private def operationAtom (key : String) (e : Expr) : MetaM (Option AtomInfo) := do
+  let some (title, summary, name) := (match key with
+    | "minusNat" => some ("subtraction of natural numbers",
+        "Natural numbers are never negative, so `a - b` is 0 if `b` is larger than `a`: `2 - 5 = 0`.", ``Nat.sub)
+    | "minusInt" => some ("subtraction of integers", "The result can be negative: `2 - 5 = -3`.", ``Int.sub)
+    | "overNat" => some ("quotient of natural numbers",
+        "The result is a natural number, so it is rounded down: `7 / 2 = 3`. Dividing by 0 gives 0.", ``Nat.div)
+    | "overInt" => some ("quotient of integers",
+        "The result is an integer. It is rounded so that the remainder is never negative: `-7 / 2 = -4` and `7 / -2 = -3`. \
+          Dividing by 0 gives 0.", ``Int.ediv)
+    | _ => none) | return none
+  let type ← ppExprClean (← inferType e)
+  -- Without a name that can be looked up: what Lean's library says about it is for whoever changes that library.
+  return some { kind := .definition, title, summary? := some summary, leanSignature? := s!"{name} : {type} → {type} → {type}" }
+
+/-- What a conversion does, by its key in the formula. -/
+private def conversionAtom (e : Expr) : MetaM (Option AtomInfo) := do
+  let some (_, a) ← conversion? e | return none
+  let some name := e.consumeMData.getAppFn.constName? | return none
+  let (source, target) := (← ppExprClean (← inferType a), ← ppExprClean (← inferType e))
+  return some { kind := .definition, title := s!"from {source} to {target}", leanSignature? := s!"{name} : {source} → {target}"
+                summary? := some s!"This is computed in `{source}`, and the result is then taken as an element of `{target}`." }
+
 /-- The displayed symbols and variables of `e`, each with an index into the returned table. -/
 def collectSymbols (e : Expr) (table : SymbolTable) : MetaM (Array SymbolRef × SymbolTable) := do
   let state ← IO.mkRef (#[], table)
@@ -96,6 +120,11 @@ def collectSymbols (e : Expr) (table : SymbolTable) : MetaM (Array SymbolRef × 
       add symbol atom.title (pure atom)
     | _ =>
       let .const head _ := sub.getAppFn | return
+      -- These are at a place in the formula, and not everywhere where the symbol is.
+      if let some key := operationKey? sub then
+        if let some atom ← operationAtom key sub then add s!"says:{key}" s!"says:{key}" (pure atom)
+      if let some key ← conversionKey? sub then
+        if let some atom ← conversionAtom sub then add s!"says:{key}" s!"says:{key}" (pure atom)
       if sub.isAppOfArity ``Not 1 && sub.appArg!.isAppOfArity ``Membership.mem 5 then
         let target ← meaningOf sub.appArg! ``Membership.mem
         add "∉" (toString target) (constAtom target)

@@ -156,6 +156,10 @@ private partial def findSentenceDotPos (input : String) (startPos endPos : Strin
     else endPos
   go startPos 0 false false
 
+/-- Set while a statement in English is read. In the header of a Lean theorem, a name that is not known stands for
+any object, and has to go on doing so. -/
+register_option distill.onPaper : Bool := { defValue := false, descr := "(internal) `ak` can be a product" }
+
 /-- Textbook function-application notation `P(x)` (no space before `(`) inside `Distill.English`. -/
 scoped syntax:max (name := fnAppNoSpace) ident noWs "(" term,* ")" : term
 /-- `(g ∘ f)(a)` is `g ∘ f` applied to `a`, and `(k + 1)(k + 2)` is a product. The type of the first part
@@ -165,10 +169,11 @@ scoped syntax:max (name := juxtaposed) "(" term ")" noWs "(" term,+ ")" : term
 scoped syntax:70 (name := numeralTimes) num noWs notFollowedBy(num) term:71 : term
 macro_rules
   | `(numeralTimes| $n:num$x:term) => `($n * $x)
-macro_rules
-  | `($f:ident($args:term,*)) => do
-    let argsArr := args.getElems
-    if argsArr.isEmpty then `($f ()) else `($f $argsArr*)
+/-- `(ak)j` is a product, and `(k + 1)j^2` is `(k + 1) * j^2`. -/
+scoped syntax:70 (name := parenTimes) "(" term ")" noWs ident ("^" term:75)? : term
+/-- `ak^2` and `a(k + 1)^2`, where the exponent belongs to the last factor. The reader of sentences makes these from
+`x ^ n`. -/
+syntax (name := paperPower) "distill_paperPower% " term:max term:max : term
 
 /-- A formula up to one of these words: `7` in "7 to both sides". -/
 private partial def formulaUpToFn (words : List String) : ParserFn := fun c s =>

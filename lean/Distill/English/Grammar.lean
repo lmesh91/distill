@@ -365,6 +365,37 @@ private def parseLean (parse : ParserFn) (p stop : String.Pos.Raw) (mustReach : 
   if mustReach && s.pos < stop then return none
   return some { stx := s.stxStack.back, stop := s.pos }
 
+/-- "a | b" with the sign that is on a keyboard. Lean uses it for other things, such as in `{x | x > 0}`, so only a whole
+formula can be followed by it. -/
+private def withDivides (r : Reading) (stop : String.Pos.Raw) : ReadM Reading := do
+  let input := (← read).parser.inputString
+  let next := r.stop.next input
+  if !(r.stop < stop) || r.stop.get input != '|' || next.get input == '|' then return r
+  let some right ← parseLean (categoryParser `term 51).fn (← skipSpace next) stop (mustReach := false) | return r
+  let sign : Syntax := .atom (.synthetic r.stop next (canonical := true)) "∣"
+  let divides (left : Syntax) := mkNode `«term_∣_» #[left, sign, right.stx]
+  -- "¬ a | b" denies all of it.
+  let stx := match r.stx with
+    | .node info `«term¬_» #[no, left] => .node info `«term¬_» #[no, divides left]
+    | left => divides left
+  return { right with stx }
+
+/-- In `ak^2`, the exponent belongs to `k`. Lean reads it as belonging to all of `ak`, and only when the names are known
+is it clear whether that is one name. -/
+private partial def withPowers (stx : Syntax) : Syntax := match stx with
+  | .node info kind args =>
+    let args := args.map withPowers
+    let isLong (x : Name) : Bool := match x with
+      | .str .anonymous s => s.length ≥ 2 && s.toList.all Char.isAlpha
+      | _ => false
+    match kind, args with
+    | `«term_^_», #[base, sign, exponent] =>
+      if (base.isIdent && isLong base.getId) || base.isOfKind `Distill.English.fnAppNoSpace then
+        .node info `Distill.English.paperPower #[.atom (sign.getHeadInfo) "distill_paperPower% ", base, exponent]
+      else .node info kind args
+    | _, _ => .node info kind args
+  | _ => stx
+
 /-- The formulas at `p`, with each place where they can end. -/
 private def formulas (p : String.Pos.Raw) : ReadM (Array Reading) := do
   let key := (p.byteIdx, (← read).limit.byteIdx)
@@ -381,9 +412,12 @@ private def formulas (p : String.Pos.Raw) : ReadM (Array Reading) := do
       let mut found : Array Reading := #[]
       for (stop, isEnd) in ← formulaEnds p do
         if stop ≤ p then continue
-        if let some r ← parseLean (categoryParser `term 0).fn p stop (mustReach := !isEnd) then
+        if let some r ← parseLean (categoryParser `term 0).fn p stop (mustReach := false) then
+          let r ← withDivides r stop
+          if !isEnd && r.stop < stop then continue
           -- It is unusual for a formula to go past a word that can follow it.
-          unless found.any (·.stop == r.stop) do found := found.push { r with cost := 2 * found.size }
+          unless found.any (·.stop == r.stop) do
+            found := found.push { r with stx := withPowers r.stx, cost := 2 * found.size }
       pure found
   modify fun m => { m with formulas := m.formulas.insert key found }
   return found

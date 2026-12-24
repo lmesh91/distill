@@ -46,6 +46,8 @@ structure GoalTrackingState where
   inDetailValidation : Bool := false
   restatedFVars : Std.HashSet (FVarId × String) := {}
   suppressTacticRecording : Bool := false
+  /-- The steps of an indented block are done, and what they leave to the reader is added to its sentence. -/
+  isAtBlockEnd : Bool := false
   caseBranchGoals : Std.HashSet MVarId := {}
   /-- The last claim that became a fact, if it is in the block that is being read. -/
   lastClaim? : Option FVarId := none
@@ -194,6 +196,7 @@ def recordLeanTactic (tac : String) (place : TacticPlace := .first) : TacticM Un
   if let some lines := gt.captured? then
     unless t.isEmpty do modifyGoalTracking fun gt => { gt with captured? := some (lines.push t) }
     return
+  let place := if gt.isAtBlockEnd && place == .first then .last else place
   if !t.isEmpty then
     Elab.pushInfoLeaf (.ofCustomInfo {
       stx := ← getRef
@@ -774,8 +777,11 @@ def dsimpGoalWithRegistry (g : MVarId) : TacticM MVarId :=
 private def runConcreteCloser : TacticM String := do
   let tryTac (mkStx : TacticM (TSyntax `tactic)) : TacticM Bool := do
     let s ← saveState
+    let messages ← Core.getMessageLog
     try
       evalTactic (← mkStx)
+      -- What Lean says about the tactic is not about the sentence.
+      Core.setMessageLog messages
       if (← getGoals).isEmpty then return true
       restoreState s; return false
     catch _ => restoreState s; return false
@@ -793,7 +799,7 @@ private def runConcreteCloser : TacticM String := do
       if ← tryTac `(tactic| rw [← $hId:ident]) then return s!"rw [← {d.userName}]"
       if ← tryTac `(tactic| (rw [$hId:ident]; assumption)) then
         return s!"rw [{d.userName}]; assumption"
-  throwError "closing tactic failed"
+  throwError "this does not follow in one step"
 
 private def clearAdmittedHyps (mvarId : MVarId) : MetaM MVarId := do
   let admMap := (← getGoalTracking).admittedFVars
@@ -1074,11 +1080,11 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
           closed := run?.isSome
         if !closed then
           throwError (
-            "Distill could not verify this step from the current context; " ++
-            "try adding a reason or an intermediate step"
+            "Distill cannot see that this follows from what is known so far. Say which facts it follows from with \
+              'since', or add a step before it"
           )
     let pf ← instantiateMVars (.mvar mvarId)
-    if pf.hasExprMVar || pf.hasSorry then throwError "proof step left unresolved goals"
+    if pf.hasExprMVar || pf.hasSorry then throwError "this step leaves something to show"
     setGoals savedGoals
     return { pf, script := recordedParts, defs := usedDefs, method? }
   catch e =>
@@ -1111,18 +1117,18 @@ def auditReason (claimType : Expr) (reason : ResolvedReason) (pf : Expr) :
   | .theoremRef rStx declName =>
     if !pf.getUsedConstants.contains declName then
       Elab.pushInfoLeaf (.ofCustomInfo { stx := rStx, value := Dynamic.mk CitationWarning.mk })
-      let claimPp ← ppExpr claimType
-      logWarningAt rStx m!"The cited theorem '{← named declName}' was not used to justify '{claimPp}'."
+      let claimPp ← inWords claimType
+      logWarningAt rStx m!"This gives '{← named declName}' as the reason that {claimPp}, but it is not needed for that."
   | .definition rStx declName about? =>
     if let some fact := about? then
       if !(exprFVarIds pf).contains fact then
         Elab.pushInfoLeaf (.ofCustomInfo { stx := rStx, value := Dynamic.mk CitationWarning.mk })
-        logWarningAt rStx m!"The cited fact '{← fact.getType}' was not used to justify '{← ppExpr claimType}'."
+        logWarningAt rStx m!"This gives as a reason that {← inWords (← fact.getType)}, but that is not needed to see that {← inWords claimType}."
         continue
     if !(← isDefUsedInProof declName pf claimType) then
       Elab.pushInfoLeaf (.ofCustomInfo { stx := rStx, value := Dynamic.mk CitationWarning.mk })
-      let claimPp ← ppExpr claimType
-      logWarningAt rStx m!"The cited definition '{← named declName}' was not used to justify '{claimPp}'."
+      let claimPp ← inWords claimType
+      logWarningAt rStx m!"This gives the definition of {← named declName} as the reason that {claimPp}, but it is not needed for that."
   | _ => pure ()
 
 /-- The Lean text for a proof. `facts` are the ones that the sentence cites: the proof was found
@@ -1322,11 +1328,11 @@ private def proveReading (claimType : Expr) (facts : Array ResolvedFact) (reason
     let isTheorem ← if f.fvarIds.isEmpty && !f.pf.isFVar then pure (← statedInLibrary? f.prop).isSome else pure false
     if !isTheorem then
       Elab.pushInfoLeaf (.ofCustomInfo { stx := f.stx, value := Dynamic.mk CitationWarning.mk })
-      let factPp ← ppExpr f.prop
-      let claimPp ← ppExpr claimType
-      logWarningAt f.stx m!"The cited fact '{factPp}' was not used to justify '{claimPp}'."
+      let factPp ← inWords f.prop
+      let claimPp ← inWords claimType
+      logWarningAt f.stx m!"This gives as a reason that {factPp}, but that is not needed to see that {claimPp}."
   let finalPf ← instantiateMVars (mkAppN (← instantiateMVars outerMVar) (facts.map (·.pf)))
-  if finalPf.hasExprMVar || finalPf.hasSorry then throwError "proof step left unresolved goals"
+  if finalPf.hasExprMVar || finalPf.hasSorry then throwError "this step leaves something to show"
   let cited := (freshIds.zip (freshNames.zip facts)).filter (usedInner.contains ·.1)
   let just := { just with pf := finalPf }
   auditReason claimType reason finalPf
@@ -1419,6 +1425,6 @@ def resolveCitedFact (stx : Syntax) : TacticM ResolvedFact := withMainContext do
   if let some pf ← statedInLibrary? prop then
     recordAdmittedDependency pf
     return { stx, prop, pf, fvarIds := #[] }
-  throwErrorAt stx "cited fact '{← ppExpr prop}' is not established in the current proof context"
+  throwErrorAt stx "it has not been shown that {← inWords prop}"
 
 end Distill.English

@@ -46,16 +46,16 @@ private def statuses (o : Outcome) : Array VerificationStatus :=
 -- Each unfinished form: exactly one warning, on the right line, and never verified.
 run_cmd do
   let env ← getEnv
-  let remains := "the goal Q ∨ P remains."
+  let remains := "it is left to show that Q or P."
   let forms : List (String × List String × Nat × String) := [
-    ("empty proof", [], 6, s!"This proof does not finish: {remains}"),
+    ("empty proof", [], 6, s!"This proof is not finished: {remains}"),
     ("open split", ["  Since P ∨ Q, we consider two cases.", "  Case P holds.",
-      "    Since P, Q ∨ P."], 8, s!"This proof does not finish: {remains}"),
+      "    Since P, Q ∨ P."], 8, s!"This proof is not finished: {remains}"),
     ("empty last case", ["  Since P ∨ Q, we consider two cases.", "  Case P holds.",
-      "    Since P, Q ∨ P.", "  Case Q holds."], 10, s!"This case does not finish: {remains}"),
+      "    Since P, Q ∨ P.", "  Case Q holds."], 10, s!"This case is not finished: {remains}"),
     ("empty first case", ["  Since P ∨ Q, we consider two cases.", "  Case P holds.",
-      "  Case Q holds.", "    Since Q, Q ∨ P."], 8, s!"This case does not finish: {remains}"),
-    ("bare goal", ["  We show that Q ∨ P."], 7, s!"This proof does not finish: {remains}"),
+      "  Case Q holds.", "    Since Q, Q ∨ P."], 8, s!"This case is not finished: {remains}"),
+    ("bare goal", ["  We show that Q ∨ P."], 7, s!"This proof is not finished: {remains}"),
     ("omitted", ["  Proof omitted."], 7, "This proof is omitted.")]
   for (tag, body, line, text) in forms do
     let o ← run env (propGoal "unfinished form" ++ body)

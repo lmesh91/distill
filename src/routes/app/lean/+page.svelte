@@ -5,6 +5,7 @@
 	import EnglishEditor from '$lib/components/EnglishEditor.svelte';
 	import LeanResults from '$lib/components/LeanResults.svelte';
 	import ProofContext from '$lib/components/ProofContext.svelte';
+	import StillToShow from '$lib/components/StillToShow.svelte';
 	import ResizeHandle from '$lib/components/ResizeHandle.svelte';
 	import { computeDocumentStatus, uncheckedNotes } from '$lib/document/status';
 	import {
@@ -41,6 +42,7 @@
 	} from '$lib/editor/drafts';
 	import { createLeanViewCheck } from '$lib/editor/leanViewCheck';
 	import { createGoalTracker } from '$lib/editor/goalTracker';
+	import { createPause } from '$lib/editor/pause';
 	import { createShownTexts } from '$lib/editor/viewText';
 	import { outlinesOf } from '$lib/editor/outline';
 	import { buildPreviewMeta, type LivePreviewMeta } from '$lib/editor/livePreview';
@@ -281,6 +283,12 @@ open Distill Distill.English
 		}
 	});
 
+	/** What is left to show comes up when the author pauses. Closing it keeps it away until the page is loaded again. */
+	let isPausing = $state(false);
+	let isStillToShowClosed = $state(false);
+	const pause = createPause({ onchange: (now) => (isPausing = now) });
+	const goalsLeft = $derived(goalAt?.found && !goalLoading ? goalAt.goalsAfter : []);
+
 	function syncToLean(src: string) {
 		const v = leanEditor?.sendToLean(src);
 		dispatch({ type: 'sourceSentToLean', version: v });
@@ -292,6 +300,7 @@ open Distill Distill.English
 		const prevSeq = editor.editSeq;
 		dispatch({ type: 'userEdited', view, nextDoc, now: Date.now() });
 		if (editor.editSeq !== prevSeq) syncToLean(editor.lastSentSource);
+		pause.edited();
 	}
 
 	// What each view can be showing: a new translation waits while the author types.
@@ -851,6 +860,7 @@ open Distill Distill.English
 
 	onDestroy(() => {
 		goalTracker.dispose();
+		pause.dispose();
 		leanViewCheck.dispose();
 		clearTimeout(deferredInspectTimer);
 		clearTimeout(draftTimer);
@@ -1258,6 +1268,14 @@ open Distill Distill.English
 						onundo={handleUndo}
 						onredo={handleRedo}
 					/>
+					{#if isPausing && !showContext && !isStillToShowClosed && goalsLeft.length > 0}
+						<StillToShow
+							goals={goalsLeft}
+							onclose={() => (isStillToShowClosed = true)}
+							resolveAtom={(kind, leanName, title) =>
+								leanEditor?.resolveAtom(kind, leanName, title) ?? Promise.resolve(null)}
+						/>
+					{/if}
 				</div>
 			{/if}
 		</div>

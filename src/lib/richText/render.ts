@@ -1,5 +1,5 @@
 /** Rich text as page elements, for the parts of the editor that are not Svelte components. */
-import katex from 'katex';
+import { typeset } from '../math/typeset.ts';
 import type { AtomInfo } from '../lean/client.ts';
 import type { Segment } from './parse.ts';
 
@@ -23,7 +23,7 @@ export function renderSegments(
 			span.textContent = segment.code;
 		} else {
 			span.className = 'cm-distill-katex';
-			katex.render(segment.tex, span, { throwOnError: false, strict: false });
+			typeset(segment.tex, span);
 		}
 		frag.append(span);
 	}
