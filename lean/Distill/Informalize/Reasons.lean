@@ -1,6 +1,4 @@
-import Distill.Core.Connectives
 import Distill.Core.Moves
-import Distill.Informalize.Extract
 
 /-!
 # Why a step holds

@@ -4,10 +4,10 @@ import Distill.Core.Context
 import Distill.Core.Document
 import Distill.Core.Formula
 import Distill.English.PropElab
-import Distill.English.LeanForms
 import Distill.English.Methods
 import Distill.English.Routine
 import Distill.English.Suggest
+import Distill.Core.LeanForms
 
 /-!
 # Distill English Automation & Justification Interface

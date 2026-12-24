@@ -1,7 +1,7 @@
 import Lean
 import Distill.Core.Document
 import Distill.Core.Registry
-import Distill.Informalize.Render
+import Distill.Core.Hover
 
 /-!
 # Distill.Informalize.Symbols

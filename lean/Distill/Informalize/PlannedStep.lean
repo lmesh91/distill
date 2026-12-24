@@ -1,5 +1,6 @@
 import Distill.Core.StepRender
 import Distill.Informalize.Reasons
+import Distill.Informalize.Extract
 
 /-!
 # Planned steps

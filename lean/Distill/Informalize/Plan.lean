@@ -5,6 +5,7 @@ import Distill.Informalize.Origins
 import Distill.Informalize.PlanHoles
 import Distill.Informalize.StepCheck
 import Distill.Informalize.Tidy
+import Distill.Informalize.PlanCases
 
 /-!
 # Distill.Informalize.Plan

@@ -1,4 +1,4 @@
-import Distill.English.Definitions
+import Distill.English.Syntax
 
 /-!
 # Nothing that the author wrote is left out

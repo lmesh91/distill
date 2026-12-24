@@ -1,4 +1,4 @@
-import Distill.English.Introductions
+import Distill.English.Openings
 
 /-!
 # Clauses about the goal

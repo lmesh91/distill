@@ -1,4 +1,7 @@
 import Distill.English.KnownGoals
+import Distill.English.Claims
+import Distill.English.Construct
+import Distill.English.Values
 
 /-!
 # How a sentence opens, and what is in parentheses after it

@@ -57,6 +57,8 @@ The target is less than 2.5 minutes of blocked time for each commit, with the sa
 2. `scripts/dev/ci.sh status` shows the runs.
 3. `scripts/dev/ci.sh land TOPIC` fast-forwards `lmesh/scaling`, and only to a commit whose own run is green. If the branch has moved, rebase and let CI run again. Never force-push it.
 
+Before a build, compile the file that you changed by itself: `lake env lean Distill/….lean` takes seconds. A new module should import only what it uses, since every module after it waits for its imports: `scripts/dev/imports.py` shows the longest chain.
+
 `run.sh NAME COMMAND` runs anything else in the foreground. All of these write to `.dev/timing.tsv` in the main worktree, and `scripts/dev/timing.sh` adds up what each commit waited.
 
 ## Checks

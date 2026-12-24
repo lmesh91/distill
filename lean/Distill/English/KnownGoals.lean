@@ -1,4 +1,4 @@
-import Distill.English.Values
+import Distill.English.HypothesisNames
 
 /-!
 # Goals that the facts settle

@@ -1,4 +1,5 @@
-import Distill.English.Clauses
+import Distill.English.Construct
+import Distill.English.GoalTracking
 
 /-!
 # What "it", "which" and "both sides" are

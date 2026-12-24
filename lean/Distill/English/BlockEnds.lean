@@ -1,4 +1,5 @@
-import Distill.English.Subjects
+import Distill.English.Claims
+import Distill.English.KnownGoals
 
 /-!
 # The end of a block or case

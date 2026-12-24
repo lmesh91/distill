@@ -1,4 +1,4 @@
-import Distill.English.Obligations
+import Distill.English.HypothesisNames
 
 /-!
 # The ways in which something of an inductive type can be made

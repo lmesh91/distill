@@ -1,4 +1,4 @@
-import Distill.English.BlockEnds
+import Distill.English.Introductions
 
 /-!
 # Going on after a mistake

@@ -1,4 +1,4 @@
-import Distill.Informalize.PlanCases
+import Distill.Informalize.PlanTerm
 
 /-!
 # Proofs that leave goals

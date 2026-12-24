@@ -1,6 +1,5 @@
 import Distill.English.Mismatch
 import Lean
-import Distill.Core.Registry
 import Distill.Core.Moves
 import Distill.English.Syntax
 

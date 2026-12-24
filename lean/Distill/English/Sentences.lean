@@ -1,4 +1,7 @@
 import Distill.English.Otherwise
+import Distill.English.Openings
+import Distill.English.Recovery
+import Distill.English.Subjects
 
 /-!
 # Whole sentences

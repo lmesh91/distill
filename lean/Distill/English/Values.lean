@@ -1,4 +1,4 @@
-import Distill.English.Claims
+import Distill.English.HypothesisNames
 
 /-!
 # Names and values for objects

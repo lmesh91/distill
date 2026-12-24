@@ -1,4 +1,5 @@
 import Distill.English.ForGranted
+import Distill.English.Sentences
 
 /-!
 # The steps of an English proof

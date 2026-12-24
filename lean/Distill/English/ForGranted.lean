@@ -1,4 +1,4 @@
-import Distill.English.Sentences
+import Distill.English.Otherwise
 
 /-!
 # What a sentence can take for granted

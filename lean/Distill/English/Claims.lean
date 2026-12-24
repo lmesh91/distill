@@ -1,4 +1,4 @@
-import Distill.English.Suppositions
+import Distill.English.Splitting
 
 /-!
 # Claims

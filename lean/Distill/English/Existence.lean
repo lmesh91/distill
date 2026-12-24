@@ -1,4 +1,5 @@
-import Distill.English.Functions
+import Distill.English.Clauses
+import Distill.English.Obligations
 
 /-!
 # Objects that exist

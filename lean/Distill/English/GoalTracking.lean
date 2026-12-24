@@ -1,9 +1,5 @@
-import Distill.Core.Registry
-import Distill.English.Syntax
 import Distill.English.PropElab
 import Distill.English.Automation
-import Distill.English.Construct
-import Distill.English.Suggest
 
 /-!
 # Keeping track of the goals of a proof

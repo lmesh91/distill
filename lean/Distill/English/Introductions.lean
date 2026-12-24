@@ -1,4 +1,6 @@
-import Distill.English.Openings
+import Distill.English.Construct
+import Distill.English.KnownGoals
+import Distill.English.Suppositions
 
 /-!
 # Introducing objects and assumptions

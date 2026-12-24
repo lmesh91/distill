@@ -1,4 +1,4 @@
-import Distill.English.Recovery
+import Distill.English.BlockEnds
 
 /-!
 # Otherwise

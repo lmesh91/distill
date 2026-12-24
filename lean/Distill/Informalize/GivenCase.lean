@@ -1,4 +1,3 @@
-import Distill.Core.Connectives
 import Distill.Informalize.Eliminations
 import Distill.Informalize.PlannedStep
 

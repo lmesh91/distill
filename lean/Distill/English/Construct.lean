@@ -1,5 +1,4 @@
 import Lean
-import Distill.English.Wordings
 import Distill.English.Automation
 
 /-!

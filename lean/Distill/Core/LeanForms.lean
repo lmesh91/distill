@@ -1,4 +1,4 @@
-import Distill.Core.Formula
+import Distill.Core.Phrase
 
 /-!
 # The Lean that is written for a move

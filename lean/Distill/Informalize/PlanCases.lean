@@ -1,5 +1,5 @@
 import Distill.Informalize.Extract
-import Distill.Informalize.PlanTerm
+import Distill.Informalize.GivenCase
 
 /-!
 # Tactics that take something apart

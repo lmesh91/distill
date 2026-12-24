@@ -1,4 +1,4 @@
-import Distill.Core.Registry
+import Distill.Core.Document
 
 /-!
 # How theorems are cited

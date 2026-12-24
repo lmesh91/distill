@@ -1,6 +1,5 @@
 import Lean
 import Distill.Core.StepRender
-import Distill.Core.Invariants
 import Distill.Core.LeanForms
 import Distill.Informalize.Extract
 import Distill.Informalize.Plan
