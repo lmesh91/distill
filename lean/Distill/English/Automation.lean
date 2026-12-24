@@ -1,3 +1,4 @@
+import Distill.English.FalseFor
 import Lean
 import Distill.Core.Registry
 import Distill.Core.Context
@@ -1081,10 +1082,9 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
           method? := run?
           closed := run?.isSome
         if !closed then
-          throwError (
-            "Distill cannot see that this follows from what is known so far. Say which facts it follows from with \
-              'since', or add a step before it"
-          )
+          let found? ← try mvarId.withContext do falseFor? (← mvarId.getType) catch _ => pure none
+          let hint := found?.getD m!"Say which facts it follows from with 'since', or add a step before it"
+          throwError m!"Distill cannot see that this follows from what is known so far. {hint}"
     let pf ← instantiateMVars (.mvar mvarId)
     if pf.hasExprMVar || pf.hasSorry then throwError "this step leaves something to show"
     setGoals savedGoals
