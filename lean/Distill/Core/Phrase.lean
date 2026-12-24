@@ -143,6 +143,19 @@ private def finLiteral? (e : Expr) : MetaM (Option Expr) := do
   let (some _, some n) := (size.nat?, value.nat? <|> value.rawNatLit?) | return none
   try some <$> mkNumeral (mkApp (mkConst ``Fin) size) n catch _ => return none
 
+/-- `e` with what tactics leave in it written as a reader finds it: `(fun i => p i) ⟨0, h⟩` is `p 0`. -/
+def asRead (e : Expr) (renames := false) : MetaM Expr :=
+  Meta.transform e (pre := fun sub => do
+    if sub.isApp && sub.getAppFn.isLambda then return .visit sub.headBeta
+    if let some part := partOfPair? (← getEnv) sub then return .visit part
+    if let some value ← finLiteral? sub then return .done value
+    if renames && sub.isBinding && sub.bindingName!.hasMacroScopes then
+      return .continue (withReadableBinder sub)
+    if sub.isAppOfArity ``List.Mem 3 then
+      try return .done (← mkAppM ``Membership.mem #[sub.appArg!, sub.appFn!.appArg!])
+      catch _ => return .continue
+    return .continue)
+
 /-- Pretty-print an `Expr` without universe, explicit-arg, or hygienic `✝` noise. -/
 def ppExprClean (e : Expr) : MetaM String := do
   let e ← instantiateMVars e
@@ -153,16 +166,7 @@ def ppExprClean (e : Expr) : MetaM String := do
   let print : MetaM String := do
     withLCtx (← if rename then withReadableNames lctx else pure (relevantLCtx lctx e)) #[] do
       withOptions (fun o => o.setBool `pp.universes false |>.setBool `pp.explicit (o.getBool `pp.explicit false)) do
-        let e ← Meta.transform e (pre := fun sub => do
-          if sub.isApp && sub.getAppFn.isLambda then return .visit sub.headBeta
-          if let some part := partOfPair? (← getEnv) sub then return .visit part
-          if let some value ← finLiteral? sub then return .done value
-          if sub.isBinding && sub.bindingName!.hasMacroScopes then
-            return .continue (withReadableBinder sub)
-          if sub.isAppOfArity ``List.Mem 3 then
-            try return .done (← mkAppM ``Membership.mem #[sub.appArg!, sub.appFn!.appArg!])
-            catch _ => return .continue
-          return .continue)
+        let e ← asRead e (renames := true)
         return (← ppExpr e).pretty
   let printOnce : MetaM String := do
     let source ← print

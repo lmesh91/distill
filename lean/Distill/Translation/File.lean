@@ -62,6 +62,20 @@ private partial def treeIn (env : Environment) : InfoTree → BaseIO InfoTree
   | .node info children => return .node info (← children.mapM (treeIn env))
   | .hole id => return .hole id
 
+/-- `env` with what Lean added to `checked` for the proofs in a file, such as the function behind a `match`. A compiled file keeps
+these to itself. They were checked just now, with the file. -/
+private def withPrivateParts (env checked : Environment) : Environment :=
+  checked.constants.foldStage2 (init := env) fun env name info =>
+    if (env.find? name).isSome then env else
+      let decl? : Option Declaration := match info with
+        | .thmInfo v => some (.thmDecl v)
+        | .defnInfo v => some (.defnDecl v)
+        | .opaqueInfo v => some (.opaqueDecl v)
+        | _ => none
+      match decl?.map (env.addDeclCore 0 0 · none (doCheck := false)) with
+      | some (.ok env) => env
+      | _ => env
+
 /-- The command with `env` in place of the environment that it was checked in. -/
 private def CheckedCommand.inEnvironment (env : Environment) (c : CheckedCommand) :
     BaseIO CheckedCommand := do
@@ -112,7 +126,7 @@ unsafe def checkFile (distillEnv : Environment) (path : System.FilePath) : IO Ch
   let commands := CheckedCommand.allFrom input.fileMap checked.initialSnap
   let commands ←
     if distillModule?.isSome then
-      let env := distillEnv.setMainModule module
+      let env := withPrivateParts (distillEnv.setMainModule module) checked.commandState.env
       commands.mapM (·.inEnvironment env)
     else pure commands
   return { commands, messages := checked.commandState.messages, text := input.fileMap, start := parserState.pos }

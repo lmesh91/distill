@@ -134,8 +134,9 @@ private partial def numerals (e : Expr) : List Nat :=
 the same thing. -/
 private def saysSame (known : FVarIdSet) (f : Formula) (t : Expr) : MetaM Bool := do
   let e := withoutDefaults (instantiateMVarsCore f.mctx f.expr).1
-  -- What a `match` shows is said with a motive.
-  let t := withoutDefaults (← Core.betaReduce (← instantiateMVars t))
+  -- What a `match` shows is said with a motive, and tactics leave more behind that nobody reads.
+  let t := withoutDefaults (← instantiateMVars t)
+  let t ← try asRead t catch _ => pure t
   if e == t then return true
   withoutModifyingState do
     let mut madeUp : Array Expr := #[]
