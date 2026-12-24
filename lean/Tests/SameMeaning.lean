@@ -34,9 +34,10 @@ private def statements : List String := [
 
 run_cmd do
   let mut wrong := #[]
+  let above ← above header
   for statement in statements do
     let proof := s!"distill theorem demo\n  {statement}\nproof\n  Proof omitted."
-    if let some problem ← meaningProblem? header proof then wrong := wrong.push problem
+    if let some problem ← meaningProblem? above proof then wrong := wrong.push problem
   unless wrong.isEmpty do throwError "{"\n\n".intercalate wrong.toList}"
 
 /-! ## What a meaning tells apart -/

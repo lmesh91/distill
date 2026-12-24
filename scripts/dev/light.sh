@@ -16,6 +16,7 @@ elif grep -q PANIC "$log"; then
 	code=1
 else
 	echo "All light suites pass."
+	touch .lake/works
 fi
 echo "Everything that was printed: $log"
 exit $code

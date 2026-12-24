@@ -25,22 +25,17 @@ distill def linking
   We say that R is linking if for every x, y, and z, if R x y and R y z then R x z.
 "
 
-private def messagesOf (proof : String) : CommandElabM (List String) := do
-  let cs := { Command.mkState (← getEnv) {} {} with infoState := { enabled := true } }
-  let s ← liftIO <| IO.processCommands (Parser.mkInputContext (header ++ proof) "homework.lean") {} cs
-  liftIO <| s.commandState.messages.toList.filter (·.severity != .information) |>.mapM (·.toString)
-
-private def accepts (name proof : String) : CommandElabM Unit := do
-  let found ← messagesOf proof
+private def accepts (name proof : String) : Proofs Unit := do
+  let found ← (← read).messagesOf proof
   unless found.isEmpty do throwError "[{name}] {found}"
-  if let some problem ← codeViewProblem? header (proof.replace "distill example" "distill theorem example of this") then
+  if let some problem ← codeViewProblem? (← read) (proof.replace "distill example" "distill theorem example of this") then
     throwError "[{name}] its Lean does not check: {problem}"
 
-private def rejects (name proof why : String) : CommandElabM Unit := do
-  let found ← messagesOf proof
+private def rejects (name proof why : String) : Proofs Unit := do
+  let found ← (← read).messagesOf proof
   unless found.any fun m => (m.splitOn why).length > 1 do throwError "[{name}] should say '{why}': {found}"
 
-run_cmd do
+run_cmd below header do
   accepts "names in a calculation" "distill example
   Suppose m, n ∈ ℤ.
   If m and n are threefold, then m + n is threefold.
@@ -101,7 +96,7 @@ proof
     Then n - 2 = 3 * q.
     Therefore n - 2 is threefold by definition."
 
-run_cmd do
+run_cmd below header do
   rejects "a wrong calculation" "distill example
   Suppose m ∈ ℤ is threefold.
   Then m + 1 is threefold.

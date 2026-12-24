@@ -24,10 +24,10 @@ distill adjective Odd \"odd\"
 distill adjective Prime \"prime\"
 "
 
-private def checks (name proof : String) : CommandElabM Unit := do
-  if let some problem ← codeViewProblem? header proof then throwError "[{name}] {problem}"
+private def checks (name proof : String) : Proofs Unit := do
+  if let some problem ← codeViewProblem? (← read) proof then throwError "[{name}] {problem}"
 
-run_cmd do
+run_cmd below header do
   checks "a calculation" "theorem t (a b : ℤ) (h : Even a) (k : Even b) : Even (a + b) := by
   Then a = 2 * m and b = 2 * n for some integers m and n.
   Thus a + b = 2 * m + 2 * n = 2 * (m + n) = 2 * (n + m).

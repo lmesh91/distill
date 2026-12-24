@@ -23,22 +23,17 @@ attribute [distill_name even] Even
 attribute [distill_name odd] Odd
 "
 
-private def messagesOf (proof : String) : CommandElabM (List String) := do
-  let cs := { Command.mkState (← getEnv) {} {} with infoState := { enabled := true } }
-  let s ← liftIO <| IO.processCommands (Parser.mkInputContext (header ++ proof) "course.lean") {} cs
-  liftIO <| s.commandState.messages.toList.filter (·.severity != .information) |>.mapM (·.toString)
-
-private def accepts (name proof : String) : CommandElabM Unit := do
-  let found ← messagesOf proof
+private def accepts (name proof : String) : Proofs Unit := do
+  let found ← (← read).messagesOf proof
   unless found.isEmpty do throwError "[{name}] {found}"
-  if let some problem ← codeViewProblem? header (proof.replace "distill example" "distill theorem example of this") then
+  if let some problem ← codeViewProblem? (← read) (proof.replace "distill example" "distill theorem example of this") then
     throwError "[{name}] its Lean does not check: {problem}"
 
-private def rejects (name proof why : String) : CommandElabM Unit := do
-  let found ← messagesOf proof
+private def rejects (name proof why : String) : Proofs Unit := do
+  let found ← (← read).messagesOf proof
   unless found.any fun m => (m.splitOn why).length > 1 do throwError "[{name}] should say '{why}': {found}"
 
-run_cmd do
+run_cmd below header do
   accepts "a counterexample" "distill example
   It is not true that for all integers a and b, if a divides b, then b divides a.
 proof
@@ -114,7 +109,7 @@ proof
 proof
   Suppose that x ∉ B. If x were in A, then x would be in B, which is impossible. So x ∉ A."
 
-run_cmd do
+run_cmd below header do
   rejects "not a counterexample" "distill example
   It is not true that for every integer n, n * n = n.
 proof
