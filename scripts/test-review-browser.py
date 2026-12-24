@@ -131,7 +131,7 @@ def check_spaces(page):
     load(page, source)
     show(page, "document")
     at = next(i for i, l in enumerate(ty.editor_state(page, "document")["lines"]) if '"a b" =' in l)
-    type_at(page, "document", at, ty.editor_state(page, "document")["lines"][at].index(" b"), " ")
+    type_at(page, "document", at, ty.editor_state(page, "document")["lines"][at].index(" b") - 2, " ")
     settle(page)
     assert '"a  b" = "a b"' in ty.source_of(page), ty.source_of(page)
     assert "Verified" not in badge(page), "another theorem is verified by the old proof"

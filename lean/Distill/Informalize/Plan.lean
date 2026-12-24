@@ -3,6 +3,7 @@ import Distill.Core.Registry
 import Distill.Core.Document
 import Distill.Informalize.Origins
 import Distill.Informalize.PlanHoles
+import Distill.Informalize.StepCheck
 import Distill.Informalize.Tidy
 
 /-!
@@ -937,7 +938,9 @@ def planDecl (d : ExtractedDecl) : IO (Array PlannedStep) := do
     let (rawPlanned, _) := pairBranchGoals flatPlanned
     let start? := d.steps[0]?.bind fun s => s.goalsBefore.head?.bind s.mctxBefore.findDecl?
     let hypotheses := start?.elim #[] fun g => g.lctx.foldl (init := #[]) fun out x => out.push x.type
-    return (annotateAdmittedSteps (groupPlannedSteps (findOrigins hypotheses (tidy rawPlanned))) {}).1
+    let planned := (annotateAdmittedSteps (groupPlannedSteps (findOrigins hypotheses (tidy rawPlanned))) {}).1
+    let atEnd := (d.steps.back?.map (·.mctxAfter)).getD d.ctx.mctx
+    planned.mapM (·.checked atEnd)
   else if d.endsUnfinished then return #[]
   else if let some val := d.proofTerm? then
     let planned ←
