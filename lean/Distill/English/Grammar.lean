@@ -1296,10 +1296,13 @@ private partial def prefixed (p : String.Pos.Raw) : ReadM (Array Reading) := do
       let have? ← oneOf? (then?.elim start (·.stop))
         [["we", "have", "that"], ["we", "have"], ["we", "get", "that"], ["we", "get"], ["it", "follows", "that"]]
       let separator := joined (comma?.toArray.map (·.stx) ++ then?.toArray.map (·.stx) ++ have?.toArray.map (·.stx))
-      -- "If P were true, we would have a contradiction" says that `P` is false.
-      if let some absurd ← oneOf? (then?.elim start (·.stop)) (["have", "get"].flatMap fun verb =>
-          [["we", "would", verb, "a", "contradiction"], ["we", verb, "a", "contradiction"]]) then
-        return #[{ absurd with stx := mkNode dpNot #[joined #[if_.stx, absurd.stx], a.stx], cost := a.cost }]
+      -- "If P, this contradicts Q": what contradicts it is `P`, and the rest is a remark on that.
+      if let some _ ← oneOf? (then?.elim start (·.stop)) [["this", "contradicts"], ["this", "is", "a", "contradiction"],
+          ["this", "is", "impossible"], ["this", "is", "absurd"], ["this", "is", "not", "possible"],
+          ["we", "would", "have", "a", "contradiction"], ["we", "would", "get", "a", "contradiction"],
+          ["we", "have", "a", "contradiction"], ["we", "get", "a", "contradiction"]] then
+        if comma?.isNone then return #[]
+        return #[{ a with stx := mkNode dpIf #[if_.stx[0], a.stx, mkNullNode, a.stx] }]
       return (← proposition ((have? <|> then?).elim start (·.stop))).map fun b => { b with
         stx := withScope #[] [dpIf] b.stx fun b => mkNode dpIf #[if_.stx[0], a.stx, separator, b]
         cost := a.cost + b.cost }

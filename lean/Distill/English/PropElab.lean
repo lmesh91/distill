@@ -369,6 +369,18 @@ private def product (factors : Array Term) : TermElabM Term := do
   let some factors ← factorsOf? ⟨stx⟩ | throwUnsupportedSyntax
   Term.elabTerm (← product (factors.map (⟨·.raw⟩))) type?
 
+/-- `x R y` is `R x y`, if `R` is a relation that has been introduced and `x` is one of the things that it relates. -/
+@[term_elab Lean.Parser.Term.app] def elabInfixRelation : Term.TermElab := fun stx type? => do
+  let #[relation, right] := stx[1].getArgs | throwUnsupportedSyntax
+  unless stx[0].isIdent && relation.isIdent do throwUnsupportedSyntax
+  let lctx ← getLCtx
+  let some R := lctx.findFromUserName? relation.getId.eraseMacroScopes | throwUnsupportedSyntax
+  if let some x := lctx.findFromUserName? stx[0].getId.eraseMacroScopes then
+    if (← whnf (← instantiateMVars x.type)).isForall then throwUnsupportedSyntax
+  let .forallE _ _ rest _ ← whnf (← instantiateMVars R.type) | throwUnsupportedSyntax
+  let .forallE _ _ (.sort .zero) _ := rest | throwUnsupportedSyntax
+  Term.elabTerm (← `($(⟨relation⟩) $(⟨stx[0]⟩) $(⟨right⟩))) type?
+
 /-- The factors that `a(k + 1)` stands for, if `a` is no function. -/
 private def factorsOfApp? (stx : Syntax) : TermElabM (Option (Array Term)) := do
   let f : Ident := ⟨stx[0]⟩

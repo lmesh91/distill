@@ -41,6 +41,12 @@ private def MoveContent.with (a b : MoveContent) : MoveContent :=
   { claims := a.claims ++ b.claims, supposed := a.supposed ++ b.supposed, facts := a.facts ++ b.facts, goals := a.goals ++ b.goals, isCase := a.isCase || b.isCase
     theorems := a.theorems ++ b.theorems }
 
+/-- `P ∨ ¬P`, which nobody has to have said. -/
+private def isAlwaysTrue (f : Formula) : Bool :=
+  match (instantiateMVarsCore f.mctx f.expr).1.consumeMData.app2? ``Or with
+  | some (p, q) => q == mkNot p || p == mkNot q
+  | none => false
+
 def contentOf : Move Formula Reason → MoveContent
   | .introduce items => { supposed := items.filterMap fun
       | .member f | .fact f => some f
@@ -50,8 +56,7 @@ def contentOf : Move Formula Reason → MoveContent
   | .reduce goal r facts => ({ goals := #[goal], facts } : MoveContent).with (reasonContent r)
   | .prove goal r => ({ goals := #[goal] } : MoveContent).with (reasonContent r)
   | .split parts _ r => ({ goals := parts } : MoveContent).with (reasonContent r)
-  -- Without a number of cases, the question is whether it holds.
-  | .cases about count => { facts := if count.isSome then about.toArray else #[] }
+  | .cases about _ => { facts := about.toArray.filter (!isAlwaysTrue ·) }
   | .case facts _ => { supposed := facts, isCase := true }
   | .obtain _ facts sources r => ({ supposed := facts, facts := sources } : MoveContent).with (reasonContent r)
   | .witness .. | .define .. => {}

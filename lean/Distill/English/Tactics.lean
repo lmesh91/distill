@@ -204,14 +204,30 @@ def elabSectionHeaderBlock : IndentedBlockElab := fun headerSent childTacs => do
     | _ => none) | return ()
   elabIndentedSection headerSent goal childTacs
 
-/-- Steps that are indented under a sentence that has no use for them: report the first one, and
-carry on as if they were not indented. -/
+/-- Steps that are indented under a sentence that has no use for them. They are what comes after it, and the indentation says that
+they belong to it: under "(⇒) Suppose P." is the proof for that case. So they have to finish the goal that they are in. If they
+do not, what comes below could use what was only supposed here, so the first one is reported. -/
 def elabStrayIndent (headerSent : Syntax) (childTacs : Array Syntax)
     (message := "This line is indented as if it were part of the step above. " ++
       "Align it with the other steps.") : TacticM Unit := do
   withTacticInfoContext headerSent (elabSentWithRecovery headerSent headerSent[0])
-  if let some first := childTacs[0]? then logStepErrorAt first message
-  for child in childTacs do evalTactic child
+  let others := (← getGoals).drop 1
+  let isOpening := (headerSent.find? (·.isOfKind ``ddCaseHeader)).isSome || match readMove? (← getEnv) (clauseOf (← getEnv) (mainClause headerSent[0])) with
+    | some (.introduce _) | some (.suppose _) => true
+    | _ => false
+  let errorsBefore := (← getThe Core.State).messages.hasErrors
+  let some first := childTacs[0]? | return
+  unless isOpening do logStepErrorAt first message
+  if isOpening then
+    if let [g] := (← getGoals).filter (!others.contains ·) then
+      setGoals [g]
+      for child in childTacs do evalTactic child
+      unless (← getGoals).isEmpty do finishKnownGoal (byParts := true)
+      setGoals ((← getGoals) ++ others)
+    else for child in childTacs do evalTactic child
+  else for child in childTacs do evalTactic child
+  let isFinished := (← getGoals).all others.contains
+  if isOpening && !isFinished && errorsBefore == (← getThe Core.State).messages.hasErrors then logStepErrorAt first message
 
 /-- `We have that P.` with an indented proof. The steps say why it holds, so the sentence does not. -/
 @[distill_indented_section Move.claim, distill_indented_section dscBareClaim]

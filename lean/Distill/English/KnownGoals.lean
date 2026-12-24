@@ -73,14 +73,30 @@ where
     | _ => #[(type, pf, lean)]
 
 /-- Close the main goal if a fact says it already, or if facts say both parts of `A = B` or `P ↔ Q`. The
-writer goes on with something else, and does not say again what has been shown. -/
-partial def finishKnownGoal : TacticM Unit := do
+writer goes on with something else, and does not say again what has been shown. With `byParts`, "So P. Similarly, Q." also finishes
+the goal that P and Q. -/
+partial def finishKnownGoal (byParts := false) : TacticM Unit := do
   let g ← getMainGoal
-  let some lean ← known? g | return ()
+  let known ← known? g
+  let known ← if known.isNone && byParts then parts? g else pure known
+  let some lean := known | return ()
   replaceMainGoal []
   recordGoalClosed g
   recordLeanTactic lean
 where
+  /-- Each part of the goal is a fact. -/
+  parts? (g : MVarId) : TacticM (Option String) := g.withContext do
+    let facts := (← factParts).reverse
+    let rec prove? (goal : Expr) : MetaM (Option (Expr × String)) := do
+      for (type, pf, lean) in facts do
+        if ← withReducible (isDefEq type goal) then return some (pf, lean)
+      let some (p, q) := goal.and? | return none
+      let some (a, leanA) ← prove? p | return none
+      let some (b, leanB) ← prove? q | return none
+      return some (mkApp4 (mkConst ``And.intro) p q a b, s!"⟨{leanA}, {leanB}⟩")
+    let some (pf, lean) ← prove? (← instantiateMVars (← g.getType)) | return none
+    g.assign pf
+    return some s!"exact {lean}"
   fact? (g : MVarId) : TacticM (Option String) := g.withContext do
     let target ← instantiateMVars (← g.getType)
     for d in (← getLCtx).decls.toList.reverse.filterMap id do
@@ -97,7 +113,9 @@ where
     let rec fromCases (h : Expr) (lean : String) : ConnTree → TacticM (Option (Expr × String))
       | .leaf P => do
         for d in facts do
-          let some (P', Q) := (← instantiateMVars d.type).consumeMData.arrow? | continue
+          let type := (← instantiateMVars d.type).consumeMData
+          -- "If Q, this contradicts …" says that `Q` is false.
+          let some (P', Q) := type.arrow? <|> type.not?.map (·, mkConst ``False) | continue
           if (← withReducible (isDefEq P' P)) && (← withReducible (isDefEq Q target)) then
             return some (mkApp d.toExpr h, s!"{d.userName} {lean}")
         return none

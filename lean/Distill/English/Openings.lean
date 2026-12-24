@@ -79,7 +79,7 @@ partial def elabDiscourse (d : Syntax) : TacticM ResolvedReason := do
     if isDir && !(← getGoals).isEmpty then
       -- "Hence A ⊆ B. Conversely, …": what comes before can be known by now.
       let goals := (← getGoals).length
-      if isSecond then finishKnownGoal
+      if isSecond then finishKnownGoal (byParts := true)
       if (← getGoals).length < goals then return .none
       let tgtWhnf ← (← getMainGoal).withContext (whnf (← (← getMainGoal).getType))
       if tgtWhnf.isAppOfArity ``Iff 2 || tgtWhnf.isAppOfArity ``Eq 3 then

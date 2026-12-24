@@ -40,6 +40,8 @@ structure CheckedCommand where
   /-- The 0-based line and the column where it starts. -/
   line : Nat
   column : Nat
+  /-- There is something before it that Lean could not read, and that belongs to no command. -/
+  followsUnread : Bool := false
 
 namespace CheckedCommand
 
@@ -55,9 +57,20 @@ def of (text : FileMap) (stx : Syntax) (state : Command.State) : CheckedCommand 
 def tree? (c : CheckedCommand) : Option InfoTree :=
   c.state.infoState.substituteLazy.get.trees[0]?
 
-/-- Whether Lean reported an error in the command. Lean checks proofs in parallel, and an error in
-one of them is in its task. -/
+/-- Lean goes on after something that it cannot read, and the message about it is not in the state of any command. So this
+compares where commands start and end: all of the text has to be in one. `start?` is where the imports end, if they are not the
+first command. -/
+def withUnread (commands : Array CheckedCommand) (start? : Option String.Pos.Raw := none) : Array CheckedCommand :=
+  commands.mapIdx fun i c =>
+    let before? := if i == 0 then start? else commands[i - 1]?.bind (·.stx.getTrailingTailPos?)
+    { c with followsUnread := match before?, c.stx.getPos? with
+        | some stop, some start => start != stop
+        | _, _ => false }
+
+/-- Whether Lean reported an error in the command, or could not read all of it. Lean checks proofs in parallel, and an
+error in one of them is in its task. -/
 def hasErrors (c : CheckedCommand) : Bool :=
+  c.followsUnread || c.stx.hasMissing ||
   c.state.messages.hasErrors ||
   c.state.snapshotTasks.any fun task => task.get.getAll.any (·.diagnostics.msgLog.hasErrors)
 
@@ -256,7 +269,8 @@ private def translateChecked (cache : RenderCache) (c : CheckedCommand)
 /-- Translate `commands`, which are all the commands of a document, starting from the translation
 `base` of an earlier version. `isFinished` says whether Lean got to the end of the document. -/
 def TranslatedDocument.update (base : TranslatedDocument) (commands : Array CheckedCommand)
-    (isFinished : Bool := true) : IO TranslatedDocument := do
+    (isFinished : Bool := true) (start? : Option String.Pos.Raw := none) : IO TranslatedDocument := do
+  let commands := CheckedCommand.withUnread commands start?
   let cache ← RenderCache.new
   let mut unchanged := 0
   while h : unchanged < base.commands.size ∧ unchanged < commands.size do

@@ -107,6 +107,28 @@ private def byContradictingFacts : TacticM (String × Phrase) := withMainContext
   evalTactic (← `(tactic| contradiction))
   return ("contradiction", "Two of the facts say opposite things.")
 
+/-- "This is a contradiction, since 1 is not even": one of the facts refutes something that follows from what is known and
+from the other facts. -/
+private def byRefuting (facts : Array ResolvedFact) (reason : ResolvedReason) : TacticM (String × Phrase) := withMainContext do
+  for fact in facts, i in [0:facts.size] do
+    let some P ← negated? fact.prop | continue
+    let saved ← saveState
+    try
+      let found ← proveClaimWithAudit P (facts.eraseIdxIfInBounds i) reason
+      (← getMainGoal).assign (mkApp fact.pf found.pf)
+      replaceMainGoal []
+      let known ← match fact.pf, fact.lean? with
+        | .fvar h, _ => pure (toString (← h.getUserName))
+        | _, some lean => pure s!"(show {← ppExprOneLine fact.prop} from {lean})"
+        | pf, none => pure s!"({← ppExprOneLine pf})"
+      let lean := match found.recordedLean with
+        | .inl lean => s!"exact {known} ({lean})"
+        | .inr lean => s!"exact {known} ({byBlock lean 4})"
+      let said ← #[P, fact.prop].mapM fun fact => do (← Formula.of fact).phrase
+      return (lean, say "We have both {P} and {Q}." [("P", said[0]!), ("Q", said[1]!)])
+    catch _ => restoreState saved
+  throwError "no fact refutes another one"
+
 private def contradiction : AskingElab := fun ref move prefixReason steps => do
   let .contradiction facts said := move | throwUnsupportedSyntax
   if (← getGoals).isEmpty then
@@ -120,7 +142,8 @@ private def contradiction : AskingElab := fun ref move prefixReason steps => do
     replaceMainGoal [← g.exfalso]
     recordLeanTactic "exfalso" .above
   let needed : Obligation :=
-    { claim := mkConst ``False, facts, reason, solver? := some byContradictingFacts }
+    { claim := mkConst ``False, facts, reason, solver? := some byContradictingFacts
+      asSaid? := if facts.isEmpty then none else some (byRefuting facts reason) }
   needed.closeGoal ref steps
   followUps.forM elabClause
 

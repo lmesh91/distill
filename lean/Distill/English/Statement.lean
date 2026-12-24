@@ -128,11 +128,32 @@ private def objectsOfLine (line : Syntax) : Array Syntax :=
     (extractVarList line[1] ++ line[5].getArgs.flatMap fun next => next.getArgs.flatMap extractVarList).map (·.raw)
   else if line.isOfKind ``dsLet then (namesOf (mainPhrase line[1])).map fun x => (mkIdent x).raw else #[]
 
+/-- "Let R be the relation on ℤ with x R y if and only if 3 ∣ x - y" says what kind of object `R` is, and when it holds, for any
+two things. -/
+private def relationLines (known : Array Name) (line : Syntax) : CommandElabM (Array Syntax) := do
+  let parts := line.getArgs
+  let [R, x, R', y] := ((parts.eraseIdxIfInBounds 6).filter (·.isIdent)).toList | throwErrorAt line "say when two things are related, as in 'x R y if and only if …'"
+  if R.getId != R'.getId then throwErrorAt R' "this has to say when two things are related by {R}, as in 'x {R} y if and only if …'"
+  if x.getId == y.getId then throwErrorAt y "this only says when something is related to itself. Use two variables"
+  for z in [x, y] do
+    if known.contains z.getId || z.getId == R.getId then
+      throwErrorAt z "'{z}' stands for something already, so this does not say when any two things are related. Use a new variable"
+  let condition := parts[parts.size - 2]!
+  if let some again := condition.find? fun s => s.isIdent && s.getId == R.getId then throwErrorAt again "this uses {R} to define it"
+  let type := line[6]
+  let object := mkNode ``dnpDescribed
+    #[mkNullNode, mkNullNode, mkNullNode #[R], mkNullNode #[mkAtom ":", ← `($(⟨type⟩) → $(⟨type⟩) → Prop)], mkNullNode, mkNullNode]
+  let related ← `($(⟨R'⟩) $(⟨x⟩) $(⟨y⟩))
+  let condition ← stmtPropToTerm condition (autoGeneralize := false)
+  return #[(mkNode ``dsLet #[mkAtom "Let ", object, mkAtom "."]).raw,
+    (mkNode ``dsSuppose #[mkAtom "Suppose ", mkNullNode, ← `(∀ $(⟨x⟩):ident $(⟨y⟩):ident, $related ↔ $condition), mkAtom "."]).raw]
+
 /-- The lines that a line stands for. There are more ways to begin a sentence than things to say: after this, a line
 introduces objects (`dsLetBe`, `dsLet`), supposes facts (`dsSuppose`) or concludes (`dsThen`, `dsClaim`). -/
 private def simplerLines (known : Array Name) (line : Syntax) : CommandElabM (Array Syntax) := do
   if line.isOfKind ``dsLetWithKind then
     return #[(mkNode ``dsLet #[mkAtom "Let ", phraseWithKind line[1] line[4], mkAtom "."]).raw]
+  if line.isOfKind ``dsRelation then return ← relationLines known line
   if !line.isOfKind ``dsFunction then return #[line]
   -- "Let f : ℤ → ℤ be given by f(n) = 2 * n" says what kind of object `f` is, and what its values are.
   let f ← readFunctionPhrase line[0] known.contains

@@ -460,7 +460,9 @@ scoped syntax (name := dlConseq) atomic((", ")? distill_link_word distill_adverb
 /-- A remark on the claim before it: "x ∈ A, a contradiction" or "x ∈ A, as required". -/
 scoped syntax (name := dlRemark)
   atomic(", " lookahead((&"a " &"contradiction") <|> &"contradicting" <|> &"as "
-    <|> &"which " <|> &"say "))
+    <|> &"which " <|> &"say " <|> atomic(&"this " (&"contradicts" <|> &"is "))
+    <|> atomic(&"then " &"this " (&"contradicts" <|> &"is "))
+    <|> atomic((&"then ")? &"we " (&"would ")? (&"have " <|> &"get ") &"a " &"contradiction")) (&"then ")?)
   : distill_link
 /-- "a = b = c is even": a calculation that goes on with what is said of its value. -/
 scoped syntax (name := dlIs) lookahead(&"is ") : distill_link
@@ -981,6 +983,13 @@ scoped syntax (name := functionPhrase)
       <|> ((&"given " <|> &"defined ") &"by ") <|> "by "))
   formulaParser (&"for " (&"all " <|> &"every " <|> &"each ") ident)? : distill_function
 scoped syntax (name := dsFunction) distill_function distillPeriod : distill_stmt_line
+/-- "Let R be the relation on ℤ defined by x R y if and only if 3 ∣ x - y." -/
+scoped syntax (name := dsRelation)
+  atomic("Let " ident &"be " (&"the " <|> &"a ") &"relation " (&"on " <|> &"over ")) term:max
+    (((&"defined " <|> &"given ") ("by " <|> &"as " <|> (&"so " &"that "))) <|> "with " <|> "where " <|> (&"such " &"that "))
+    ident ppSpace ident ppSpace ident
+    (atomic("if " "and " &"only " "if ") <|> &"iff " <|> " ↔ " <|> &"when " <|> (&"exactly " &"when ") <|> "if ")
+    distill_prop distillPeriod : distill_stmt_line
 /-- "Let ε > 0 be a natural number." -/
 scoped syntax (name := dsLetWithKind) (priority := low)
   "Let " objectsParser &"be " (&"a " <|> &"an ")? descriptionParser distillPeriod : distill_stmt_line
