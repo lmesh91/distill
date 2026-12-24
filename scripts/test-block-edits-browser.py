@@ -16,29 +16,17 @@ For every edit:
   - Verifies Undo (`Control+z`) and Redo (`Control+y`) restore the exact byte-identical state.
 """
 
-import os
 import random
-import subprocess
 import time
 from pathlib import Path
 from PIL import Image, ImageChops
 from playwright.sync_api import sync_playwright
 
-from free_ports import require_free_ports
+from servers import running_servers
 
 from test_browser import launch_browser, press_to_change, press_until, show_view, wait_settled
 
 ROOT = Path(__file__).resolve().parent.parent
-NODE_BIN = str(Path.home() / ".local/node22/bin")
-ELAN_BIN = str(Path.home() / ".elan/bin")
-ENV = {
-    **os.environ,
-    "PATH": f"{NODE_BIN}:{ELAN_BIN}:{os.environ.get('PATH', '')}",
-    "LEAN_RELAY_PORT": "8081",
-    "DISTILL_E2E": "1",
-    "LEAN_ABORT_ON_PANIC": "1",
-}
-
 RNG = random.Random(20261220)
 
 MULTI_BLOCK_DOC = """import Distill
@@ -80,19 +68,6 @@ UNTOUCHED_DECL_2 = """theorem second_demo {α : Type} (A B : Set α) : A ∩ B �
   have hA : x ∈ A := hx.left
   have hB : x ∈ B := hx.right
   exact ⟨hB, hA⟩"""
-
-
-def wait_port(url: str, timeout: float = 20.0):
-    import urllib.request
-
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        try:
-            with urllib.request.urlopen(url, timeout=1):
-                return
-        except Exception:
-            time.sleep(0.25)
-    raise RuntimeError(f"Timed out waiting for {url}")
 
 
 def wait_incomplete(page):
@@ -195,29 +170,12 @@ def assert_undo_redo_exact(page, before_src: str, after_src: str, label: str, ma
 
 
 def run_tests():
-    require_free_ports(8081, 4194)
-    relay = subprocess.Popen(
-        ["node", "--experimental-strip-types", "relay/server.ts"],
-        cwd=ROOT,
-        env=ENV,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-    )
-    vite = subprocess.Popen(
-        ["node", "./node_modules/vite/bin/vite.js", "preview", "--host", "127.0.0.1", "--port", "4196", "--strictPort"],
-        cwd=ROOT,
-        env=ENV,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-    )
-    try:
-        time.sleep(2.5)
-        wait_port("http://127.0.0.1:4196/e2e-lean", timeout=25)
+    with running_servers("block-edits") as url:
         with sync_playwright() as p:
             browser = launch_browser(p)
             page = browser.new_page(viewport={"width": 1280, "height": 840})
             # ── 0. First-paint neutral loading state (before first inspection lands) ──
-            page.goto("http://127.0.0.1:4196/e2e-lean", wait_until="domcontentloaded")
+            page.goto(url, wait_until="domcontentloaded")
             page.wait_for_selector("#doc-pane", timeout=5000)
             time.sleep(0.08)
             fp = page.evaluate("""() => ({
@@ -1212,15 +1170,7 @@ proof
 
             browser.close()
         print("\nALL REALISTIC-TYPING SINGLE-BLOCK, CROSS-BLOCK & FIRST-PAINT BROWSER TESTS PASSED!")
-    finally:
-        vite.terminate()
-        relay.terminate()
-        vite.wait(timeout=5)
-        relay.wait(timeout=5)
 
-        relay_out = relay.stdout.read().decode("utf-8", "replace") if relay.stdout else ""
-        if "PANIC" in relay_out:
-            raise AssertionError(f"PANIC detected in Lean relay output:\n{relay_out}")
 
 if __name__ == "__main__":
     run_tests()

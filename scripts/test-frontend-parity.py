@@ -6,45 +6,19 @@ Control+z / Control+Shift+z) and compares screenshots against approved visual
 baselines in tests/visual-baselines/.
 """
 import argparse
-import os
 import re
 import shutil
-import subprocess
-import sys
 import time
-import urllib.request
 from pathlib import Path
 from PIL import Image, ImageChops
 from playwright.sync_api import sync_playwright
 
-from free_ports import require_free_ports
+from servers import running_servers
 
 from test_browser import launch_browser
 
 ROOT = Path(__file__).resolve().parent.parent
 BASELINES_DIR = ROOT / "tests" / "visual-baselines"
-
-ENV = {
-    **os.environ,
-    "PATH": f"{os.environ.get('HOME', '')}/.elan/toolchains/leanprover--lean4---v4.36.0/bin:{os.environ.get('HOME', '')}/.elan/bin:{os.environ.get('PATH', '')}",
-    "LEAN_RELAY_PORT": "8081",
-    "DISTILL_E2E": "1",
-    "LEAN_ABORT_ON_PANIC": "1",
-}
-
-
-def wait_port(url: str, timeout: float = 25.0):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        try:
-            with urllib.request.urlopen(url, timeout=2) as r:
-                if r.status < 500:
-                    return
-        except Exception:
-            pass
-        time.sleep(0.3)
-    raise RuntimeError(f"Timed out waiting for {url}")
-
 
 def wait_verified(page, timeout_ms: int = 35000):
     page.wait_for_function(
@@ -157,28 +131,11 @@ def parse_rgb(css_color: str):
 
 
 def run_tests(update_baselines: bool = False):
-    require_free_ports(8081, 4194)
-    relay = subprocess.Popen(
-        ["node", "--experimental-strip-types", "relay/server.ts"],
-        cwd=ROOT,
-        env=ENV,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-    )
-    preview = subprocess.Popen(
-        ["node", "./node_modules/vite/bin/vite.js", "preview", "--host", "127.0.0.1", "--port", "4194", "--strictPort"],
-        cwd=ROOT,
-        env=ENV,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-    )
-    try:
-        time.sleep(2.5)
-        wait_port("http://127.0.0.1:4194/e2e-lean", timeout=25)
+    with running_servers("parity") as url:
         with sync_playwright() as p:
             browser = launch_browser(p)
             page = browser.new_page(viewport={"width": 1440, "height": 900})
-            page.goto("http://127.0.0.1:4194/e2e-lean", wait_until="networkidle")
+            page.goto(url, wait_until="networkidle")
             wait_verified(page)
 
             # ── 0. Default english-intersection: no Distill.Set.Subset leak + clean toolbar chrome ──
@@ -625,21 +582,7 @@ theorem zero_add_peano (a : peano) : a ⊞ peano.zero = a := by
 
             browser.close()
             print("\nALL FRONTEND PARITY & REGRESSION TESTS PASSED!")
-    finally:
-        preview.terminate()
-        relay.terminate()
-        try:
-            preview.wait(timeout=5)
-        except Exception:
-            preview.kill()
-        try:
-            relay.wait(timeout=5)
-        except Exception:
-            relay.kill()
 
-        relay_out = relay.stdout.read().decode("utf-8", "replace") if relay.stdout else ""
-        if "PANIC" in relay_out:
-            raise AssertionError(f"PANIC detected in Lean relay output:\n{relay_out}")
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()

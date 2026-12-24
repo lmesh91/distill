@@ -22,11 +22,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
+from servers import running_servers, url_of  # noqa: E402
+
 spec = importlib.util.spec_from_file_location("typing_browser", ROOT / "scripts/test-typing-browser.py")
 ty = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ty)
 
 CASES = ROOT / "tests/review"
+URL = url_of("review")
 VIEWS = ["document", "split", "code"]
 
 
@@ -271,9 +274,9 @@ def check_context(page):
 
 
 def forget_drafts(page):
-    page.goto(ty.URL.rsplit("/", 1)[0] + "/robots.txt")
+    page.goto(URL.rsplit("/", 1)[0] + "/robots.txt")
     page.evaluate("() => { localStorage.clear(); sessionStorage.clear(); }")
-    page.goto(ty.URL, wait_until="networkidle")
+    page.goto(URL, wait_until="networkidle")
     settle(page)
 
 
@@ -334,9 +337,9 @@ def check_two_tabs(page):
     # A duplicated tab has a copy of what the first one remembers.
     session = page.evaluate("() => ({ ...sessionStorage })")
     other = context.new_page()
-    other.goto(ty.URL.rsplit("/", 1)[0] + "/robots.txt")
+    other.goto(URL.rsplit("/", 1)[0] + "/robots.txt")
     other.evaluate("(items) => Object.entries(items).forEach(([k, v]) => sessionStorage.setItem(k, v))", session)
-    other.goto(ty.URL, wait_until="networkidle")
+    other.goto(URL, wait_until="networkidle")
     settle(other)
     assert " one" in ty.source_of(other)
     edit_title(other, " two")
@@ -379,7 +382,7 @@ def check_tabs_at_once(page):
     context.route("**/drafts-under-test.js", lambda r: r.fulfill(content_type="text/javascript", body=module))
     tabs = [context.new_page() for _ in range(2)]
     for tab in tabs:
-        tab.goto(ty.URL.rsplit("/", 1)[0] + "/robots.txt")
+        tab.goto(URL.rsplit("/", 1)[0] + "/robots.txt")
         tab.evaluate("""async () => {
             const m = await import('/drafts-under-test.js');
             window.store = m.createDrafts(() => localStorage, () => sessionStorage, 'two');
@@ -410,11 +413,11 @@ def check_tabs_at_once(page):
 def check_accounts_and_room(page):
     """Drafts belong to an account, and only the author deletes them."""
     forget_drafts(page)
-    page.goto(ty.URL + "?account=a", wait_until="networkidle")
+    page.goto(URL + "?account=a", wait_until="networkidle")
     settle(page)
     edit_title(page, " of a")
     wait_draft(page, " of a")
-    page.goto(ty.URL + "?account=b", wait_until="networkidle")
+    page.goto(URL + "?account=b", wait_until="networkidle")
     settle(page)
     assert " of a" not in ty.source_of(page)
     page.get_by_role("button", name="File ▾").click()
@@ -446,7 +449,7 @@ def check_accounts_and_room(page):
     page.reload(wait_until="networkidle")
     settle(page)
     assert " of b" in ty.source_of(page)
-    page.goto(ty.URL + "?account=a", wait_until="networkidle")
+    page.goto(URL + "?account=a", wait_until="networkidle")
     settle(page)
     assert " of a" in ty.source_of(page), "a draft of another account is gone"
     forget_drafts(page)
@@ -872,26 +875,16 @@ CHECKS = {
 
 
 def main() -> int:
-    ty.require_free_ports(8081, 4194)
     wanted = sys.argv[1:]
-    quiet = dict(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=ROOT, env=ty.ENV)
-    servers = [
-        subprocess.Popen(["node", "--experimental-strip-types", "relay/server.ts"], **quiet),
-        subprocess.Popen(
-            ["node", "./node_modules/vite/bin/vite.js", "preview", "--host", "127.0.0.1", "--port", "4194", "--strictPort"],
-            **quiet,
-        ),
-    ]
     failed = []
-    try:
-        ty.wait_port(ty.URL)
+    with running_servers("review"):
         with ty.sync_playwright() as p:
             browser = ty.launch_browser(p)
             for name, check in CHECKS.items():
                 if wanted and not any(w in name for w in wanted):
                     continue
                 page = browser.new_page(viewport={"width": 1360, "height": 860})
-                page.goto(ty.URL, wait_until="networkidle")
+                page.goto(URL, wait_until="networkidle")
                 settle(page)
                 try:
                     check(page)
@@ -902,9 +895,6 @@ def main() -> int:
                     ty.take_screenshot(page, f"review-{name.replace(' ', '-')}-failed")
                 page.close()
             browser.close()
-    finally:
-        for server in servers:
-            server.terminate()
     print("\nTHE FINDINGS OF THE REVIEW ARE FIXED" if not failed else f"\nFAILED: {', '.join(failed)}")
     return 1 if failed else 0
 

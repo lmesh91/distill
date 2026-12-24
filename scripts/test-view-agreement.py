@@ -7,26 +7,15 @@ own; if it says `Incomplete`, that Lean must compile without errors but not veri
 production build (`npm run build`) and the compiled Lean library (`lake build` in `lean/`).
 """
 
-import os
-import subprocess
 import time
-import urllib.request
 from pathlib import Path
 
-from free_ports import require_free_ports
+from servers import running_servers
 from test_browser import launch_browser
 
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
-URL = "http://127.0.0.1:4197/e2e-lean"
-ENV = {
-    **os.environ,
-    "PATH": f"{Path.home() / '.local/node22/bin'}:{Path.home() / '.elan/bin'}:{os.environ.get('PATH', '')}",
-    "LEAN_RELAY_PORT": "8081",
-    "LEAN_ABORT_ON_PANIC": "1",
-    "DISTILL_E2E": "1",
-}
 HEADER = "import Distill\nopen Distill Distill.Set Distill.English\n\n"
 SUBSETS = """distill theorem sample
   Let A, B, and C be sets.
@@ -188,26 +177,11 @@ def settle(page, expected: str) -> dict:
 
 
 def main():
-    require_free_ports(8081, 4194)
-    relay = subprocess.Popen(
-        ["node", "--experimental-strip-types", "relay/server.ts"],
-        cwd=ROOT, env=ENV, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-    )
-    vite = subprocess.Popen(
-        ["node", "./node_modules/vite/bin/vite.js", "preview", "--host", "127.0.0.1", "--port", "4197", "--strictPort"],
-        cwd=ROOT, env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-    )
-    try:
-        for _ in range(100):
-            try:
-                urllib.request.urlopen(URL, timeout=1)
-                break
-            except OSError:
-                time.sleep(0.25)
+    with running_servers("views") as url:
         with sync_playwright() as p:
             browser = launch_browser(p)
             page = browser.new_page(viewport={"width": 1280, "height": 840})
-            page.goto(URL)
+            page.goto(url)
             page.wait_for_function(
                 "() => window.__distill?.isStructuredFromLean()", timeout=60000
             )
@@ -237,11 +211,6 @@ def main():
                     print(f"[PASS] {expected}: {name}")
             browser.close()
         print("DOCUMENT AND CODE VIEWS AGREE")
-    finally:
-        vite.terminate()
-        relay.terminate()
-        output = relay.communicate(timeout=10)[0].decode("utf-8", "replace")
-        assert "PANIC" not in output, f"Lean panicked:\n{output}"
 
 
 if __name__ == "__main__":

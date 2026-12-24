@@ -26,13 +26,11 @@ goals. Needs a production build
 
 import importlib.util
 import re
-import subprocess
 import sys
 import time
-from contextlib import contextmanager
 from pathlib import Path
 
-from free_ports import require_free_ports
+from servers import running_servers
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
@@ -229,25 +227,6 @@ TWICE = re.compile(r"\b(\w+) \1\b|\b(\w{3,}) of \2\b", re.IGNORECASE)
 LEAN_IN_LATEX = re.compile(r"\\(?:text|mathrm|operatorname)\{(Nat|Int|Rat|Set|Prop|Type|False|True|inl|inr|fst|snd|succ|cast)\}|↑|✝|\\text\{\?\}")
 # `fact0`: a name with its argument stuck to it.
 STUCK = re.compile(r"\\(?:text|mathrm|operatorname)\{\w+\}\s*(?:\\,\s*)?(?:\d|[a-z](?![a-z]))")
-
-
-@contextmanager
-def running_app():
-    """The relay to Lean and the built site, while the pages are read."""
-    commands = [
-        ["node", "--experimental-strip-types", "relay/server.ts"],
-        ["node", "./node_modules/vite/bin/vite.js", "preview", "--host", "127.0.0.1", "--port", "4194", "--strictPort"],
-    ]
-    quiet = {"cwd": ROOT, "env": suite.ENV, "stdout": subprocess.DEVNULL, "stderr": subprocess.STDOUT}
-    require_free_ports(8081, 4194)
-    running = [subprocess.Popen(command, **quiet) for command in commands]
-    try:
-        time.sleep(2.5)
-        suite.wait_port(suite.URL)
-        yield suite.URL
-    finally:
-        for process in running:
-            process.terminate()
 
 
 def latex_from_lean(page) -> set[str]:
@@ -751,7 +730,7 @@ def main() -> int:
     is_quick = "--quick" in sys.argv
     files = [Path(a) for a in sys.argv[1:] if not a.startswith("--")] or sorted(GALLERY.glob("*.lean"))
     problems = []
-    with running_app() as url, suite.sync_playwright() as p:
+    with running_servers("display") as url, suite.sync_playwright() as p:
         browser = suite.launch_browser(p)
         # Tall enough for all of a file, since the editor only draws what is in view.
         page = browser.new_page(viewport={"width": 1100, "height": 12000})

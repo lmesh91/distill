@@ -38,6 +38,25 @@ Read [`CONSTITUTION.md`](CONSTITUTION.md) first. It takes precedence over this f
   - `src/lib/components/`: shared components.
 - `scripts/`: browser tests, the benchmark and level tools.
 
+## Working without waiting
+
+The target is less than 2.5 minutes of blocked time for each commit, with the same tests as before. Read this section again at the start of every turn, and after a restart or a compaction of the context.
+
+- **Never sleep or poll in the foreground.** That includes `sleep N; tail log`, and loops with `sleep` around a log or `gh run list`.
+- **For a change, block only on one `lake build Distill` and the light suites**: `scripts/dev/light.sh`, with the suites that the change is about, such as `light.sh StepSize`. Make related edits together before building.
+- **Everything else runs in the background or in CI**, while the next piece is written in this worktree and the job runs in a second one: `scripts/dev/bg.sh NAME scripts/dev/at.sh HEAD COMMAND`. Look at the results between edits with `bg.sh status`.
+- **One heavy local job at a time.** There are two cores.
+- **After starting a job, see that it runs**, or read its exit code, before going on. `bg.sh` does this, and fails if the job ends at once.
+- **If nothing useful is left to do, wait once, for the job to end**: `bg.sh wait NAME`, `wait` or `gh run watch --exit-status`. Never for a fixed time. Do this before a turn ends if a result is still missing, since a job in the background may not survive the turn.
+
+**CI is the full gate.** Do not run all Lean suites, the survey or the browser suites here, unless to find out why CI failed.
+
+1. `scripts/dev/ci.sh push TOPIC` sends a finished change to `ci/TOPIC`. Go on with the next piece. A newer push to the same branch cancels the run before it.
+2. `scripts/dev/ci.sh status` shows the runs.
+3. `scripts/dev/ci.sh land TOPIC` fast-forwards `lmesh/scaling`, and only to a commit whose own run is green. If the branch has moved, rebase and let CI run again. Never force-push it.
+
+`run.sh NAME COMMAND` runs anything else in the foreground. All of these write to `.dev/timing.tsv` in the main worktree, and `scripts/dev/timing.sh` adds up what each commit waited.
+
 ## Checks
 
 ```bash
@@ -48,7 +67,7 @@ npm run lint
 npm run build && npm run test:browser   # browser suites, on the production build
 ```
 
-`npm run test:browser` needs the packages in `scripts/requirements-browser-tests.txt`. When the English or Lean of a proof changes, run `npm run test:views`: every proof that is verified in Document view must also compile as shown in Code view.
+`npm run test:browser` needs the packages in `scripts/requirements-browser-tests.txt`. Each browser suite has its own ports (`scripts/servers.py`), so several can run side by side. When the English or Lean of a proof changes, run `npm run test:views`: every proof that is verified in Document view must also compile as shown in Code view.
 
 ## Lean pitfall
 

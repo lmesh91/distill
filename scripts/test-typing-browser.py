@@ -18,27 +18,17 @@ failure instead of stopping at the first.
 import difflib
 import os
 import re
-import subprocess
 import sys
 import time
 from pathlib import Path
 
-from free_ports import require_free_ports
+from servers import running_servers
 
 from playwright.sync_api import sync_playwright
 
 from test_browser import launch_browser
 
 ROOT = Path(__file__).resolve().parent.parent
-ENV = {
-    **os.environ,
-    "PATH": f"{Path.home() / '.local/node22/bin'}:{Path.home() / '.elan/bin'}:{os.environ.get('PATH', '')}",
-    "LEAN_RELAY_PORT": "8081",
-    "DISTILL_E2E": "1",
-    "LEAN_ABORT_ON_PANIC": "1",
-}
-URL = "http://127.0.0.1:4194/e2e-lean"
-
 HEAD = "import Distill\nopen Distill Distill.Set Distill.English\n\n"
 
 ENGLISH = HEAD + """distill theorem two subsets
@@ -160,19 +150,6 @@ EDITOR = {
 }
 BUTTON = {"code": "Code", "split": "Split", "document": "Document", "split-document": "Split"}
 PLACEHOLDERS = ("[unresolved]", "sorry --")
-
-
-def wait_port(url: str, timeout: float = 25.0):
-    import urllib.request
-
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        try:
-            with urllib.request.urlopen(url, timeout=1):
-                return
-        except Exception:
-            time.sleep(0.25)
-    raise RuntimeError(f"Timed out waiting for {url}")
 
 
 def wait_answer(page):
@@ -539,23 +516,12 @@ def run_definitions(page):
 
 
 def run_tests(only: str):
-    require_free_ports(8081, 4194)
-    relay = subprocess.Popen(
-        ["node", "--experimental-strip-types", "relay/server.ts"],
-        cwd=ROOT, env=ENV, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-    )
-    preview = subprocess.Popen(
-        ["node", "./node_modules/vite/bin/vite.js", "preview", "--host", "127.0.0.1", "--port", "4194", "--strictPort"],
-        cwd=ROOT, env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT,
-    )
     failures = []
-    try:
-        time.sleep(2.5)
-        wait_port(URL)
+    with running_servers("typing") as url:
         with sync_playwright() as p:
             browser = launch_browser(p)
             page = browser.new_page(viewport={"width": 1440, "height": 900})
-            page.goto(URL, wait_until="networkidle")
+            page.goto(url, wait_until="networkidle")
             wait_answer(page)
             jobs = [(c[0], lambda c=c: run_case(page, *c)) for c in CASES_TO_RUN]
             jobs += [(n, lambda v=v, ls=ls: run_empty(page, v, ls)) for n, v, ls in EMPTY_CASES]
@@ -575,15 +541,6 @@ def run_tests(only: str):
                     failures.append(name)
                     print(f"[FAIL] {name}: {error}", flush=True)
             browser.close()
-    finally:
-        for proc in (relay, preview):
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except Exception:
-                proc.kill()
-        if "PANIC" in relay.stdout.read().decode("utf-8", "replace"):
-            raise AssertionError("PANIC in the Lean server")
     assert not failures, f"{len(failures)} cases failed: {failures}"
     print("\nALL TYPING TESTS PASSED!")
 

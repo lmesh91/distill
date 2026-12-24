@@ -6,6 +6,11 @@ on:
     branches:
       - main
 
+# On `ci/*`, a new push makes the run before it pointless. Everywhere else every run ends: `github.run_id` is a group of its own.
+concurrency:
+  group: ${{ startsWith(github.ref, 'refs/heads/ci/') && github.ref || github.run_id }}
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/ci/') }}
+
 jobs:
   checks:
     runs-on: ubuntu-latest
