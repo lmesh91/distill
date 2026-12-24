@@ -754,7 +754,7 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   ]
   let (_, badCiteMsgs) ← elabAndInspect badUnionCiteSrc "bad_union_cite.lean"
   let badCiteWarns ← badCiteMsgs.toList.filter (·.severity == .warning) |>.mapM (·.toString)
-  if !badCiteWarns.any (fun w => hasSub w "cited definition 'union'" && hasSub w "was not used") then
+  if !badCiteWarns.any (fun w => hasSub w "This gives the definition of union as the reason" && hasSub w "not needed") then
     throwError s!"FAIL: unused definition Union did not warn, got: {badCiteWarns}"
 
   -- Type-directed arrow rendering (Prop → Prop => \Rightarrow, non-Prop fn type => \to)

@@ -23,6 +23,32 @@ register_option distill.directReasons : Bool := {
     where it looks for a reason, and says so if there is no other."
 }
 
+private partial def conjuncts (e : Expr) : Array Expr :=
+  match e.consumeMData.and? with | some (p, q) => conjuncts p ++ conjuncts q | none => #[e.consumeMData]
+
+/-- Whether an equation is the sum or the difference of one or two of `facts`, which are equations, too. Then it follows
+from them whatever else does: from n = 2 * a and n = 2 * b + 1, which cannot both be, 2 * a = 2 * b + 1 follows as
+it does for any two sides. `close` is only asked for identities, without any fact. -/
+private def isSumOf (claim : Expr) (facts : Array Expr) (close : MVarId → TacticM Bool) : TacticM Bool := do
+  let some (type, l, r) := claim.eq? | return false
+  let sides := facts.filterMap fun f => f.eq?.bind fun (t, u, v) => if t == type then some (u, v) else none
+  let both := sides ++ sides.map fun (u, v) => (v, u)
+  let holds (u v : Expr) : TacticM Bool := do
+    let saved ← saveState
+    -- l = r follows from u = v and l + v = r + u.
+    let isIdentity ← try
+        let goal ← mkFreshExprSyntheticOpaqueMVar (← mkEq (← mkAdd l v) (← mkAdd r u))
+        let some goal ← observing? (goal.mvarId!.tryClearMany (← (← getLCtx).getFVarIds.filterM fun x => do isProp (← x.getType))) | return false
+        close goal
+      catch _ => pure false
+    saved.restore
+    return isIdentity
+  for (u, v) in sides ++ sides.map fun (u, v) => (v, u) do if ← holds u v then return true
+  for (u, v) in both, i in [0:both.size] do
+    for (u', v') in both.extract (i + 1) both.size do
+      if ← (try holds (← mkAdd u u') (← mkAdd v v') catch _ => pure false) then return true
+  return false
+
 /-- Whether `close` closes `g` for a reason that is about the claim. From facts that contradict each other
 everything follows, but a writer who says "then a = 5" does not mean that. Where the facts do, it has to work
 without one of them. -/
@@ -65,7 +91,11 @@ def closesDirectly (g : MVarId) (close : MVarId → TacticM Bool) : TacticM Bool
     if let some g ← observing? (g.clear fact) then
       if !(← provesAnything g) then if ← close g then return true
     start.restore
-  return false
+  let known ← g.withContext do (facts.extract 0 4).mapM fun f => do instantiateMVars (← f.getType)
+  let isSum ← g.withContext do
+    (conjuncts (← instantiateMVars (← g.getType))).allM (isSumOf · known close)
+  if isSum then done.restore
+  return isSum
 
 /-- A method, and the tactic of it that proved a goal. -/
 structure MethodRun where
