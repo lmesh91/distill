@@ -4,6 +4,7 @@ What an independent review found, checked in the editor itself, with Lean behind
 
 `tests/review` has the documents of the review, and more of the same kind:
   - `unverified`: something in each of these is not checked, shown or not, so no view may say Verified;
+  - `refused`: each of these has an error, whatever else in it is right;
   - `verified`: each of these is checked, and every view has to say so;
   - `prose`: an edit in a comment changes the comment and nothing else.
 
@@ -69,6 +70,15 @@ def check_unverified(page):
             assert "Verified" not in badge(page), f"{path.name} in {view}: {badge(page)}"
             assert ":" in title(page), f"{path.name} in {view}: nothing says why: {title(page)!r}"
         print(f"[PASS] not verified: {path.stem}: {title(page).splitlines()[1]}")
+
+
+def check_refused(page):
+    for path in sorted((CASES / "refused").glob("*.lean")):
+        load(page, path.read_text())
+        for view in VIEWS:
+            show(page, view)
+            assert badge(page).startswith("✕"), f"{path.name} in {view}: {badge(page)}"
+        print(f"[PASS] refused: {path.stem}")
 
 
 def check_verified(page):
@@ -310,6 +320,42 @@ def check_two_tabs(page):
     print("[PASS] two tabs that both go on keep both versions, and each can be opened")
 
 
+def check_tabs_at_once(page):
+    """Two tabs write versions of the same drafts at the same moments, into the real storage of the browser."""
+    script = "console.log(require('node:module').stripTypeScriptTypes(require('fs').readFileSync('src/lib/editor/drafts.ts','utf8')))"
+    module = subprocess.check_output(["node", "-e", script], cwd=ROOT, text=True, stderr=subprocess.DEVNULL)
+    context = page.context.browser.new_context()
+    context.route("**/drafts-under-test.js", lambda r: r.fulfill(content_type="text/javascript", body=module))
+    tabs = [context.new_page() for _ in range(2)]
+    for tab in tabs:
+        tab.goto(ty.URL.rsplit("/", 1)[0] + "/robots.txt")
+        tab.evaluate("""async () => {
+            const m = await import('/drafts-under-test.js');
+            window.store = m.createDrafts(() => localStorage, () => sessionStorage, 'two');
+            window.keep = m.keepDraft;
+        }""")
+    count = 40
+    known = tabs[0].evaluate(
+        """(n) => { localStorage.clear(); return Array.from({ length: n }, (_, i) =>
+            keep(store, { draftId: 'draft' + i, saved: '' }, 'original ' + i).document); }""", count)
+    start = int(time.time() * 1000) + 700
+    for tab, name in zip(tabs, "AB"):
+        tab.evaluate("""([known, name, start]) => { window.done = Promise.all(known.map((d, i) => new Promise((resolve) =>
+            setTimeout(() => resolve(keep(store, d, name + ' ' + i).problem ?? null), Math.max(0, start + i * 30 - Date.now()))))); }""",
+            [known, name, start])
+    problems = [p for tab in tabs for p in tab.evaluate("done") if p]
+    assert not problems, problems
+    kept = set(tabs[0].evaluate("() => store.all().map((d) => d.source)"))
+    lost = [f"{name} {i}" for name in "AB" for i in range(count) if f"{name} {i}" not in kept]
+    assert not lost, f"{len(lost)} of {2 * count} versions are lost: {lost[:5]}"
+    for tab in tabs:
+        tab.reload()
+    after = tabs[1].evaluate("() => Object.values(localStorage).map((v) => JSON.parse(v).source)")
+    assert kept <= set(after), "a version is gone after both tabs were loaded again"
+    context.close()
+    print(f"[PASS] two tabs wrote {2 * count} versions at the same moments, and all of them are there")
+
+
 def check_accounts_and_room(page):
     """Drafts belong to an account, and only the author deletes them."""
     forget_drafts(page)
@@ -412,6 +458,53 @@ def check_drafts(page):
     print("[PASS] the document and its Lean are saved apart, and a file keeps its line ends")
 
 
+THEOREM = "distill theorem demo\n  Let n be an integer.\n  Then n = n.\nproof\n  "
+
+# What the badge says about a document, in every view, and whether the Lean in Code view checks by itself.
+BADGES = [
+    ("a reason that is not one", THEOREM + "By the definition of subset, n = n.", "Incomplete", True),
+    ("a proof that is right", THEOREM + "Therefore, n = n.", "✓ Verified", True),
+    ("a proof that gives up", THEOREM + "Proof omitted.", "Incomplete", False),
+    ("a sentence that is wrong", THEOREM + "Therefore, n = n + 1.", "✕ 1 error", False),
+    ("a number of no kind", "distill theorem demo\n  Let n be a natural number.\n  Then x ≥ 0.\nproof\n  By arithmetic, x ≥ 0.",
+     "Incomplete", True),
+    ("arithmetic that rounds", THEOREM.replace("n = n.", "n = n and 1 - 2 = 0.") + "exact ⟨rfl, rfl⟩", "Incomplete", True),
+    ("arithmetic that says what it is about", THEOREM.replace("n = n.", "n = n and (1 : Int) - 2 = -1.") + "exact ⟨rfl, rfl⟩", "✓ Verified", True),
+    ("a type that only one part says", THEOREM.replace("n = n.", "n = n and (0 : Int) = 0.") + "Clearly, n = n and (0 : Int) = 0.", "✓ Verified", True),
+    ("Lean", "theorem demo (n : Int) : n = n := rfl", "✓ Verified", True),
+    ("Lean that gives up", "theorem demo (n : Int) : n = n := by sorry", "Incomplete", False),
+]
+
+
+def check_badge(page):
+    """The badge is about what the author wrote. The Lean that is generated from it is judged beside it."""
+    for what, source, expected, lean_checks in BADGES:
+        load(page, HEADER + source + "\n")
+        for view in ["document", "split", "code", "document"]:
+            show(page, view)
+            settle(page)
+            seen = badge(page)
+            assert seen == expected, f"{what}, {view} view: {seen!r} and not {expected!r}"
+            if view != "document":
+                label = page.locator(".lean-editor .title-left").inner_text()
+                assert ("Lean checks" in label) == lean_checks or "warning" in label, f"{what}, {view} view: {label!r}"
+                assert "Verified" not in label, f"{what}: the generated Lean is called verified"
+        if lean_checks:
+            assert page.evaluate("() => window.__distill.getDisagreements()") == {"different": [], "unknown": []}, what
+    print(f"[PASS] the badge says the same in every view, for {len(BADGES)} kinds of documents")
+
+
+def check_meaning(page):
+    """What the author has to be asked."""
+    load(page, HEADER + "distill theorem demo\n  Let x be an integer.\n  Then x is positive.\n  Suppose that x is positive.\nproof\n  Therefore, x is positive.\n")
+    messages = page.evaluate("() => window.__distill.getDiagnostics().map((d) => d.message)")
+    assert badge(page).startswith("✕") and any("after the conclusion" in m for m in messages), messages
+    load(page, HEADER + "distill theorem demo\n  Let n be a natural number.\n  Then x * x ≥ 0.\nproof\n  Proof omitted.\n")
+    messages = page.evaluate("() => window.__distill.getDiagnostics().map((d) => d.message)")
+    assert any("what kind of number x is" in m for m in messages), messages
+    print("[PASS] numbers of no kind and assumptions after the conclusion are asked about")
+
+
 def check_new_line_at_end(page):
     """Enter at the end, its indentation deleted, a pause, and then more text."""
     prefix = "import Distill\nopen Distill Distill.English\n\ntheorem t : True := by\n  trivial"
@@ -432,7 +525,241 @@ def check_new_line_at_end(page):
         print(f"[PASS] a new line at the end stays while the author pauses, {view} view")
 
 
+HEADER = "import Distill\nopen Distill Distill.English\n\n"
+
+# Compact ways to write Lean, each with the name of a theorem in it and what an edit of that keeps.
+COMPACT = [
+    ("theorem aa : True := trivial -- UNIQUE COMMENT", "aa"),
+    ("theorem aa : True := by trivial -- UNIQUE COMMENT", "aa"),
+    ("theorem aa : True := trivial theorem bb : True := trivial", "aa"),
+    ("theorem aa : True := trivial theorem bb : True := by trivial", "bb"),
+    ("theorem aa : True := trivial /- one -/ theorem bb : True := trivial -- two", "bb"),
+    ("theorem step (P : Prop) : P → P := by intro h; exact h", "step"),
+    ("theorem step (P : Prop) : P → P :=by intro h;exact h", "step"),
+    ("theorem step (P : Prop) : P → P ∧ P := by intro h\n                                          exact ⟨h, h⟩", "step"),
+    ("theorem both (P Q : Prop) (hp : P) (hq : Q) : P ∧ Q :=\n  ⟨hp,\n    hq⟩ -- the pair", "both"),
+    ("theorem swap (P Q : Prop) (h : P ∨ Q) : Q ∨ P := by cases h with | inl p => exact Or.inr p | inr q => exact Or.inl q", "swap"),
+    ("theorem cases' (n : Nat) : n = n := by\n  cases n with\n  | zero => rfl -- first\n  | succ k => have h : k + 1 = k + 1 := by rfl\n              exact h", "cases'"),
+    ("theorem eqs : ∀ n : Nat, n = n\n  | 0 => rfl\n  | n + 1 => rfl", "eqs"),
+    ("open Nat in theorem inn : 1 = 1 := rfl -- after", "inn"),
+    ("theorem five : ∃ n : Nat, 4 < n ∧ n = n := ⟨5, by decide, rfl⟩ -- the least", "five"),
+    ("@[simp] theorem sim (n : Nat) : n + 0 = n := by simp", "sim"),
+    ("section\nvariable (P : Prop)\ntheorem demo (h : P) : P := h\nend", "demo"),
+    ("example : True := trivial theorem bb : True := trivial", "bb"),
+    ("theorem script (𝒜 : Nat) : 𝒜 = 𝒜 := by rfl -- keep 🌻", "script"),
+    ("/- 🌻 -/ theorem aa (𝒜 : Nat) : 𝒜 = 𝒜 := rfl theorem bb (𝔅 : Nat) : 𝔅 = 𝔅 := by rfl", "bb"),
+    ("theorem used : True := trivial\ntheorem uses : True := used", "used"),
+]
+
+
+# A sentence of the proof of the first theorem is written anew: which one, how, and the source after it.
+COMPACT_PROOFS = [
+    ("theorem aa : True := trivial -- UNIQUE COMMENT", 0, "Clearly, True.",
+     "theorem aa : True := by\n  Clearly, True.\n-- UNIQUE COMMENT"),
+    ("theorem aa : True := trivial theorem bb : True := trivial", 0, "Clearly, True.",
+     "theorem aa : True := by\n  Clearly, True.\ntheorem bb : True := trivial"),
+    ("theorem step (P : Prop) : P → P := by intro h; assumption", 0, "Assume P.",
+     "theorem step (P : Prop) : P → P := by \n  Assume P.\n  assumption"),
+    ("theorem step (P : Prop) : P → P := by intro h; exact h -- so", 1, "Hence P.",
+     "theorem step (P : Prop) : P → P := by \n  intro h; \n  Hence P.\n-- so"),
+    ("theorem step (P : Prop) : P → P ∧ P := by intro h\n                                          constructor <;> assumption", 0, "Assume P.",
+     "theorem step (P : Prop) : P → P ∧ P := by \n  Assume P.\n  constructor <;> assumption"),
+    ("theorem aa (𝒜 : Nat) : 𝒜 = 𝒜 := by rfl -- keep", 0, "Clearly, 𝒜 = 𝒜.",
+     "theorem aa (𝒜 : Nat) : 𝒜 = 𝒜 := by \n  Clearly, 𝒜 = 𝒜.\n-- keep"),
+    ("/- 🌻 -/ theorem aa : True := trivial", 0, "Clearly, True.", "/- 🌻 -/ theorem aa : True := by\n  Clearly, True."),
+    ("/- 🌻 -/ theorem aa (𝒜 : Nat) : 𝒜 = 𝒜 := by rfl theorem bb : True := trivial", 0, "Clearly, 𝒜 = 𝒜.",
+     "/- 🌻 -/ theorem aa (𝒜 : Nat) : 𝒜 = 𝒜 := by \n  Clearly, 𝒜 = 𝒜.\ntheorem bb : True := trivial"),
+    ("theorem aa : True := by /- first -/ trivial -- keep", 0, "Clearly, True.",
+     "theorem aa : True := by \n  Clearly, True.\n  trivial -- keep"),
+    ("example : True := by trivial -- so", 0, "Clearly, True.", "example : True := by \n  Clearly, True.\n-- so"),
+    ("example (P : Prop) (h : P) : P := h example : True := trivial", 0, "Clearly, P.",
+     "example (P : Prop) (h : P) : P := by\n  Clearly, P.\nexample : True := trivial"),
+    ("theorem aa : True := trivial\n/-- Words. -/ example (P : Prop) (h : P) : P := h", 0, "Clearly, P.",
+     "theorem aa : True := trivial\n/-- Words. -/ example (P : Prop) (h : P) : P := by\n  Clearly, P."),
+    ("theorem cases' (n : Nat) : n = n := by\n  cases n with\n  | zero => rfl -- first\n  | succ k => rfl", 2, "Clearly, 0 = 0.",
+     "theorem cases' (n : Nat) : n = n := by\n  cases n with\n  | zero => \n    Clearly, 0 = 0.\n  -- first\n  | succ k => rfl"),
+]
+
+
+# Another claim of an example, and the source after it.
+EXAMPLES = [
+    ("example : 1 + 1 = 2 := by rfl", "1 + 1 = 2.", "2 + 2 = 4.", "distill example\n  2 + 2 = 4.\nproof\n  rfl"),
+    ("example : 1 + 1 = 2 := rfl -- so\nexample : True := trivial", "1 + 1 = 2.", "2 + 2 = 4.",
+     "distill example\n  2 + 2 = 4.\nproof\n  exact rfl -- so\nexample : True := trivial"),
+]
+
+
+def replace_line(page, view: str, line: int, text: str):
+    """Select a line of a view as it is, and type over it."""
+    ty.put_cursor(page, view, line)
+    page.keyboard.press("End")
+    for _ in range(12):
+        before = page.evaluate("() => getSelection().toString()")
+        page.keyboard.press("Shift+Home")
+        if page.evaluate("() => getSelection().toString()") == before:
+            break
+    page.keyboard.insert_text(text)
+
+
+def check_compact(page):
+    """A header, a proof, a comment and another theorem on one line: an edit of one keeps the others."""
+    failed = []
+    for lean, name in COMPACT:
+        source = HEADER + lean + "\n"
+        try:
+            load(page, source)
+            assert badge(page) == "✓ Verified", f"it does not check: {ty.state(page) if hasattr(ty, 'state') else badge(page)}"
+            for view in ["document", "split", "code"]:
+                show(page, view)
+                assert ty.source_of(page) == source, "looking at it changes it"
+            show(page, "code")
+            assert "\n".join(ty.editor_state(page, "code")["lines"]) == source, "Code view does not show it as it is"
+            show(page, "document")
+            lines = ty.editor_state(page, "document")["lines"]
+            # Every proof is shown.
+            for i, line in enumerate(lines):
+                if line.strip() == "proof":
+                    assert i + 1 < len(lines) and lines[i + 1].strip(), f"an empty proof: {lines}"
+
+            shown = name.replace("_", " ")
+            at = next(i for i, l in enumerate(lines) if l.startswith(f"distill theorem {shown}"))
+            ty.put_cursor(page, "document", at)
+            page.keyboard.press("End")
+            page.keyboard.type("x")
+            settle(page)
+            after = ty.source_of(page)
+            wanted = source.replace(f"theorem {name} ", f"theorem {name}x ")
+            if name == "used":
+                wanted = source.replace("theorem used ", "@[distill_name usedx] theorem used ")
+            # Lines that are aligned with the start of the proof move with it.
+            assert [l.lstrip() for l in after.split("\n")] == [l.lstrip() for l in wanted.split("\n")], (
+                f"another title gives\n{after}"
+            )
+            assert badge(page) == "✓ Verified", f"another title gives {badge(page)}"
+            page.keyboard.press("Control+z")
+            settle(page)
+            assert ty.source_of(page) == source, "undo does not give it back"
+        except AssertionError as e:
+            failed.append(f"{lean!r}: {e}")
+    for lean, which, sentence, wanted in COMPACT_PROOFS:
+        try:
+            load(page, HEADER + lean + "\n")
+            show(page, "document")
+            lines = ty.editor_state(page, "document")["lines"]
+            starts = [i for i, line in enumerate(lines) if line.strip() == "proof"]
+            if lean.count("\n") == 1 and "example" in lean:
+                # The proof of the second one: what comes before it is another theorem.
+                starts, which = starts[1:], 0
+            proof = [i for i in range(starts[0] + 1, len(lines)) if lines[i].strip()]
+            at = proof[which]
+            indent = lines[at][: len(lines[at]) - len(lines[at].lstrip())]
+            replace_line(page, "document", at, indent + sentence)
+            settle(page)
+            after = ty.source_of(page)
+            assert after == HEADER + wanted + "\n", f"{sentence!r} over {lines[at]!r} gives\n{after}"
+            # A sentence inside a block of Lean is kept, but it cannot be read there yet: see ARCHITECTURE.md.
+            # And a proof can be over before the Lean that was there.
+            is_nested = "cases n with" in lean or "/- first -/" in lean
+            assert is_nested or badge(page) == "✓ Verified", f"{sentence!r} gives {badge(page)}:\n{after}"
+        except AssertionError as e:
+            failed.append(f"{lean!r}: {e}")
+    for lean, claim, other, wanted in EXAMPLES:
+        try:
+            load(page, HEADER + lean + "\n")
+            show(page, "document")
+            lines = ty.editor_state(page, "document")["lines"]
+            at = next((i for i, line in enumerate(lines) if line.strip() == claim), None)
+            assert at is not None, f"the claim is not shown: {lines}"
+            replace_line(page, "document", at, "  " + other)
+            settle(page)
+            after = ty.source_of(page)
+            assert after == HEADER + wanted + "\n", f"{other!r} gives\n{after}"
+            assert badge(page) == "✓ Verified", f"{other!r} gives {badge(page)}:\n{after}"
+        except AssertionError as e:
+            failed.append(f"{lean!r}: {e}")
+    assert not failed, "\n".join(failed)
+    print(f"[PASS] {len(COMPACT)} compact proofs are shown, and another title changes only the name")
+
+
+DETAILS = [
+    "@[simp] theorem aa (n : Nat) : n + 0 = n := by simp",
+    "theorem aa {n : Nat} : n = n := rfl\nexample : 1 = 1 := aa",
+    "theorem aa (P : Prop) (myProof : P) : P := by exact myProof",
+    "/-- Author documentation. -/\n@[simp] theorem aa (n : Nat) : n + 0 = n := by simp",
+    "open Nat in\n/-- 𝒜 -/ @[simp] theorem aa {n : Nat} (hyp : n = 0) : n + 0 = 0 := by simpa using hyp\nexample : 0 + 0 = 0 := aa rfl",
+]
+
+
+def check_lean_details(page):
+    """English does not say what is implicit or documented. An edit of it does not take that away."""
+    failed = []
+    for lean in DETAILS:
+        source = HEADER + lean + "\n"
+        try:
+            load(page, source)
+            show(page, "document")
+            lines = ty.editor_state(page, "document")["lines"]
+            at = lines.index("proof") - 1
+            # Spaces say nothing, wherever they are, so nothing changes.
+            for place, key in [("End", "Space"), ("Home", "Space")]:
+                ty.put_cursor(page, "document", at)
+                page.keyboard.press(place)
+                page.keyboard.press(key)
+                settle(page)
+                assert ty.source_of(page) == source, f"a space makes it\n{ty.source_of(page)}"
+            page.keyboard.press("Backspace")
+            settle(page)
+            # The same claim in other words is English now, and the rest stays.
+            claim = lines[at].strip()
+            replace_line(page, "document", at, "  " + claim.removeprefix("Then ") if claim.startswith("Then ") else "  Then " + claim)
+            settle(page)
+            after = ty.source_of(page)
+            assert "distill theorem" in after and badge(page) == "✓ Verified", f"{badge(page)}:\n{after}"
+            for part in ["simp", "/-- Author documentation. -/", "/-- 𝒜 -/", "{n : Nat}", "(myProof : P)", "(hyp : n = 0)", "open Nat in"]:
+                if part in lean:
+                    assert part in after, f"'{part}' is gone:\n{after}"
+            assert not any("distill_signature" in l or "/--" in l for l in ty.editor_state(page, "document")["lines"]), "Document view shows it"
+            # Again, now that it is in English, and with another title.
+            ty.put_cursor(page, "document", next(i for i, l in enumerate(ty.editor_state(page, "document")["lines"]) if l.startswith("distill theorem")))
+            page.keyboard.press("End")
+            page.keyboard.type(" too")
+            settle(page)
+            assert badge(page) == "✓ Verified", f"another title gives {badge(page)}:\n{ty.source_of(page)}"
+        except AssertionError as e:
+            failed.append(f"{lean!r}: {e}")
+    assert not failed, "\n".join(failed)
+    print(f"[PASS] {len(DETAILS)} theorems keep what English does not say, and a space changes nothing")
+
+
+# A formula, and what the reader has to see of it, without spaces.
+PICTURES = [
+    ("(a b : Nat) (h : a < b) : ((a - b : Nat) : Int) > (a : Int) - (b : Int) := by omega", "(a-b:N)>(a-b:Z)"),
+    ("(a b : Nat) (h : a < b) : ((a - b : Nat) : Int) ≠ (a : Int) - (b : Int) := by omega", "(a-b:N)"),
+    (": ((1 / 2 : Nat) : Rat) ≠ (1 : Rat) / 2 := by decide +kernel", "⌊1/2⌋"),
+    (": (1 : Nat) - 2 = 0 ∧ (1 : Int) - 2 ≠ 0 := ⟨rfl, by decide⟩", "(1-2:N)=0"),
+    ("(a b : Nat) : ((a + b : Nat) : Int) = (a : Int) + (b : Int) := by omega", "a+b=a+b"),
+]
+
+
+def check_pictures(page):
+    """Formulas that are different do not look alike, and the others say nothing that a reader does not need."""
+    for statement, expected in PICTURES:
+        load(page, HEADER + f"theorem different {statement}\n")
+        show(page, "document")
+        seen = "".join(page.evaluate(
+            "() => Array.from(document.querySelectorAll('.katex-mathml mrow, .katex-html')).map((e) => e.textContent).join(' | ')").split()).replace("−", "-")
+        assert expected in seen, f"{expected} is not in {seen}"
+        if ":" not in expected:
+            assert "Z" not in seen, f"a type that nobody needs is in {seen}"
+    print(f"[PASS] {len(PICTURES)} formulas with several kinds of numbers have one reading each")
+
+
 CHECKS = {
+    "pictures": check_pictures,
+    "lean details": check_lean_details,
+    "compact": check_compact,
+    "badge": check_badge,
+    "meaning": check_meaning,
     "new line at the end": check_new_line_at_end,
     "context": check_context,
     "prose": check_prose,
@@ -441,8 +768,10 @@ CHECKS = {
     "drafts": check_drafts,
     "undone edit": check_undone_edit,
     "two tabs": check_two_tabs,
+    "tabs at once": check_tabs_at_once,
     "accounts and room": check_accounts_and_room,
     "unverified": check_unverified,
+    "refused": check_refused,
     "verified": check_verified,
 }
 

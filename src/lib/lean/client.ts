@@ -159,6 +159,12 @@ export type InteractiveDecl = {
 	headerSpan?: RpcSpan | null;
 	bodySpan?: RpcSpan | null;
 	headerOrigin?: StepSourceMode;
+	/** What Lean takes the declaration to say. */
+	meaning?: string | null;
+	/** Where a step can be parted from what is before it on its line. */
+	stepStarts?: { line: number; character: number }[];
+	/** Comments that follow something on its line. */
+	comments?: { line: number; character: number }[];
 	isTermProof?: boolean;
 	endsUnfinished?: boolean;
 	statement?: TextPart[] | null;
@@ -166,6 +172,8 @@ export type InteractiveDecl = {
 	statementSource?: TextPart[] | null;
 	englishHeader?: string | null;
 	leanHeader?: string | null;
+	/** What a declaration in Lean has that its English does not say, as the lines to put before the English. */
+	leanDetails?: string | null;
 	attachedNotations?: NotationEntry[];
 	members?: MemberLine[];
 	verification: VerificationSummary;
@@ -191,6 +199,8 @@ export type DocumentInspection = {
 	symbolAtoms?: AtomInfo[];
 	/** Without it, nothing is known about what is not in `declarations`. */
 	accounting?: Accounting;
+	/** Whether the document is done, as Lean decides it. */
+	isVerified?: boolean;
 };
 
 export type HypContext = {
@@ -235,6 +245,8 @@ type Callbacks = {
 	oninspection?: (inspection: DocumentInspection | null, version: number) => void;
 	/** Independent verification status for the generated Lean view (`file:///LeanView.lean`), and the text it is about. */
 	onleanviewstatus?: (status: LeanViewStatus, source?: string) => void;
+	/** What the generated Lean view declares, when Lean has checked it. */
+	onleanviewinspection?: (inspection: DocumentInspection, source?: string) => void;
 	/** Independent diagnostics for the generated Lean view (`file:///LeanView.lean`). */
 	onleanviewdiagnostics?: (diagnostics: Diagnostic[], source?: string) => void;
 };
@@ -500,6 +512,7 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 					const insp = stripOptionKeys<DocumentInspection>(result);
 					const decls = insp.declarations ?? [];
 					const anyErr = hasErrDiag || decls.some((d) => d.verification?.status === 'error');
+					callbacks.onleanviewinspection?.(insp, leanViewCode ?? undefined);
 					sayLeanViewStatus(anyErr ? 'error' : isFullyVerified(insp) ? 'verified' : 'idle');
 				}
 			);

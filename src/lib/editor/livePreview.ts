@@ -911,7 +911,8 @@ function readableDeclTitle(decl: DeclBlock): string {
 		const shortName = decl.declName.split('.').pop() ?? decl.declName;
 		return shortName.split('_').join(' ');
 	}
-	return 'Untitled';
+	// The label before it says "Example" already.
+	return decl.declName === '_example' ? '' : 'Untitled';
 }
 
 /** The header of a declaration as Document view shows it. */

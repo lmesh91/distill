@@ -142,12 +142,23 @@ private def applied? (params words : List String) : Option Name := do
   guard <| !(params ++ ["the", "a", "an"]).contains f && args.all params.contains
   return f.toName
 
+/-- See `recordUse`. -/
+private structure NameOfDefined where
+  deriving TypeName
+
+/-- This name is used as the name of what is defined, and not in what Lean reads. See `English/Understood.lean`. -/
+private def recordUse (x : Syntax) : CommandElabM Unit :=
+  pushInfoLeaf (.ofCustomInfo { stx := x, value := Dynamic.mk NameOfDefined.mk })
+
 /-- `f (n + 1) = n * f n` as a case of the function `f`. -/
 private def caseOf (f : Name) (params : List String) (equation : Syntax) :
     CommandElabM (TSyntax `Lean.Parser.Term.matchAlt) := do
   let `($left = $right) := equation | throwErrorAt equation "expected an equation such as '{f} 0 = 1'"
   let `($g:ident $args*) := left | throwErrorAt left "expected '{f}' of something"
   if g.getId != f then throwErrorAt left "expected '{f}' of something"
+  recordUse g
+  -- Lean keeps no record of the numbers in a pattern.
+  for part in args do for s in part.raw.topDown do if s.isOfKind numLitKind then recordUse s
   let given := args.toList.take params.length |>.map fun a => a.raw.getId.toString
   let args := if given == params then args.extract params.length args.size else args
   if args.isEmpty then throwErrorAt left "expected '{f}' of something"
@@ -189,14 +200,15 @@ private def readDefinition? (body : Syntax) (binders : Array Binder) : CommandEl
   if body.isOfKind ``ddbFunction then
     let d ← liftTermElabM (introduced #[] body[3])
     let (#[f], some type) := (d.names, d.type?) | throwErrorAt body[3] "expected 'a function f from A to B'"
+    recordUse f
     let cases ← said.getSepArgs.mapM (caseOf f.getId params)
     return some { name? := f.getId, binders, type? := type, value := .inr cases }
   return none
 
-/-- The definition as someone would write it in Lean, for the Lean view. -/
-private def leanText (name : Name) (d : Defined) : CommandElabM String := do
+/-- The definition as someone would write it in Lean, for the Lean view. `options` can ask for more types. -/
+private def leanText (name : Name) (d : Defined) (options : Options → Options) : CommandElabM String := do
   let id := mkIdent name
-  let shown ← runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders d.binders fun xs => do
+  let shown ← runTermElabM fun _ => withOptions options <| Term.withAutoBoundImplicit <| Term.elabBinders d.binders fun xs => do
     let type? ← d.type?.mapM Term.elabType
     let value? ← match d.value with
       | .inl value => some <$> Term.elabTermEnsuringType value type?
@@ -213,10 +225,7 @@ private def leanText (name : Name) (d : Defined) : CommandElabM String := do
     | _, value? => `(command| def $id:ident $binders* : $type := $(← PrettyPrinter.delab (← instantiateMVars value?.get!)))
   return toString (← liftCoreM (PrettyPrinter.ppCommand shown))
 
-/-- Command elaborator for `distill def <title> ...`, supporting term bodies, `defined as`,
-pattern-matching equations, and inline notation/LaTeX clauses. -/
-@[command_elab distillDefCmd]
-def elabDistillDef : CommandElab := fun stx => do
+private def elabDefinition (stx : Syntax) (preface : Preface) : CommandElabM Unit := do
   let title := extractTitlePhrase stx[2]
   let titleName ← declNameOfTitle title (preserveSingleCase := true)
   let rawBinders : Array Binder := stx[3].getArgs.map (⟨·⟩)
@@ -226,7 +235,9 @@ def elabDistillDef : CommandElab := fun stx => do
   let body := stx[8]
   let english? ← readDefinition? body binders
   let defined ← match english? with
-    | some d => pure d
+    | some d => match returnType?, d.type? with
+      | some type, some _ => throwErrorAt type "the sentence says already what kind of thing this is. Leave out '{type}'"
+      | type?, _ => pure { d with type? := type? <|> d.type? }
     | none =>
       let value ←
         if body.isOfKind ``ddbTerm then pure (.inl ⟨body[1]⟩)
@@ -240,15 +251,17 @@ def elabDistillDef : CommandElab := fun stx => do
           pure (.inr cases)
         else throwErrorAt body "use `:=` or pattern equations `| pat => rhs` in `distill def` body"
       pure { binders, type? := returnType?, value }
-  let shortName := defined.name?.getD titleName
+  let shortName := preface.name?.getD (defined.name?.getD titleName)
   let fullName := (← getCurrNamespace) ++ shortName
   let id := mkIdent shortName
-  let binders := defined.binders
+  let (binders, _) ← preface.sign defined.binders (← `(True))
+  let mods := preface.written
   let cmd ← match defined.type?, defined.value with
-    | some type, .inl value => `(command| def $id:ident $binders* : $type := $value)
-    | none, .inl value => `(command| def $id:ident $binders* := $value)
-    | some type, .inr cases => `(command| def $id:ident $binders* : $type $cases:matchAlt*)
-    | none, .inr cases => `(command| def $id:ident $binders* $cases:matchAlt*)
+    | some type, .inl value => `(command| $mods:declModifiers def $id:ident $binders* : $type := $value)
+    | none, .inl value => `(command| $mods:declModifiers def $id:ident $binders* := $value)
+    | some type, .inr cases => `(command| $mods:declModifiers def $id:ident $binders* : $type $cases:matchAlt*)
+    | none, .inr cases => `(command| $mods:declModifiers def $id:ident $binders* $cases:matchAlt*)
+  let before ← getEnv
   elabCommand cmd
   unless (← getEnv).contains fullName do return
   if let some (wordClass?, form) := defined.form? then
@@ -257,21 +270,28 @@ def elabDistillDef : CommandElab := fun stx => do
   if title != shortName.toString || (findByDecl? (← getEnv) fullName).isNone then
     liftCoreM (registerName fullName title (some .definition))
   let notLines ← elabNotationClauses shortName fullName notationClauses
-  if let some fullSpan := mkRpcSpan? (← getFileMap) stx stx then
-    let hasErrors := (← get).messages.hasErrors
-    let text ← if english?.isSome && !hasErrors then leanText shortName defined else
-      let written := (cmd.raw.reprint.getD s!"def {shortName}").trimAscii.toString
-      pure <| "\n".intercalate <| written.splitOn "\n" |>.map fun line =>
-        let trimmed := line.trimAsciiStart.toString
-        String.ofList (List.replicate (line.length - trimmed.length) ' ') ++
-          " ".intercalate (trimmed.splitOn " " |>.filter (!·.isEmpty))
+  if let some fullSpan := mkRpcSpan? (← getFileMap) (preface.start?.getD stx) stx then
     let names := if title == shortName.toString && defined.form?.isSome then [] else [s!"distill_name {title}"]
     let attributes := names ++ conceptAttributes (← getEnv) fullName
-    let leanFull := "\n".intercalate
-      ([s!"@[{", ".intercalate attributes}]", text] ++ notLines.toList)
-    let metaVal := DistillDeclMeta.mk
-      fullName .english fullSpan none (some "definition") (some leanFull)
+    let whole (text : String) := "\n".intercalate ([preface.modifiers.show attributes.toArray ++ text] ++ notLines.toList)
+    -- A definition that is written in Lean stays as it is.
+    let text (s : Syntax) := (s.unsetTrailing.reprint.getD "").trimAscii.toString
+    let oneLine (s : String) := " ".intercalate ((s.split Char.isWhitespace).toStringList.filter (!·.isEmpty))
+    let head := " ".intercalate <| ["def", toString shortName] ++ (binders.toList.map fun b => oneLine (text b.raw)) ++
+      (returnType?.map fun type => s!": {oneLine (text type)}").toList
+    let written := head ++ (if body.isOfKind ``ddbDefinedAs then s!" := {text body[2]}"
+      else if body.isOfKind ``ddbMatch then s!"\n  {text body}" else s!" {text body}")
+    let ways := (if english?.isSome then [] else [return whole written]) ++
+      ([(fun o => o)] ++ moreTypes ++ [allArguments]).map fun options => return whole (← leanText shortName { defined with binders } options)
+    let leanText? ← if (← get).messages.hasErrors then pure none else Faithful.first? before fullName ways
+    let metaVal : DistillDeclMeta := {
+      declName := fullName, headerOrigin := .english, headerSpan := fullSpan, role? := some "definition", leanText? }
     pushInfoLeaf (.ofCustomInfo { stx, value := Dynamic.mk metaVal })
+
+/-- Command elaborator for `distill def <title> ...`, supporting term bodies, `defined as`,
+pattern-matching equations, and inline notation/LaTeX clauses. -/
+@[command_elab distillDefCmd]
+def elabDistillDef : CommandElab := fun stx => elabDefinition stx {}
 
 /-- `distill phrase` and the like with a sentence: words for something that Lean can already say. -/
 @[command_elab distillWordsCmd]
@@ -288,11 +308,9 @@ def elabDistillWords : CommandElab := fun stx => do
       return (value, (collectLevelParams {} value).params.toList)
   withRef stx[3] <| liftTermElabM (registerConcept wordClass? form none value levelParams)
 
-/-- Command elaborator for `distill structure <title> ... where ...`. -/
-@[command_elab distillStructureCmd]
-def elabDistillStructure : CommandElab := fun stx => do
+private def elabStructureLike (stx : Syntax) (preface : Preface) : CommandElabM Unit := do
   let title := extractTitlePhrase stx[2]
-  let shortName ← declNameOfTitle title (preserveSingleCase := true)
+  let shortName ← preface.name?.getDM (declNameOfTitle title (preserveSingleCase := true))
   let fullName := (← getCurrNamespace) ++ shortName
   let rawBinders : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := stx[3].getArgs.map (⟨·⟩)
   let stmtBinders ← plainBinders stx[4].getArgs (explicitBinders := false)
@@ -307,21 +325,25 @@ def elabDistillStructure : CommandElab := fun stx => do
     if binderStr.isEmpty then s!"structure {shortName} where"
     else s!"structure {shortName} {binderStr} where"
   let src := hdr ++ "\n" ++ String.intercalate "\n" fieldStrs.toList
-  elabCommandString stx src
+  let before ← getEnv
+  elabCommandString stx (preface.modifiers.show ++ src)
   liftCoreM (registerName fullName title (some .structure_))
   let notLines ← elabNotationClauses shortName fullName stx[5].getArgs
-  if let some fullSpan := mkRpcSpan? (← getFileMap) stx stx then
+  if let some fullSpan := mkRpcSpan? (← getFileMap) (preface.start?.getD stx) stx then
     let leanFull :=
-      String.intercalate "\n" ([s!"@[distill_name {title}]", src] ++ notLines.toList)
-    let metaVal := DistillDeclMeta.mk
-      fullName .english fullSpan none (some "structure") (some leanFull)
+      String.intercalate "\n" ([preface.modifiers.show #[s!"distill_name {title}"] ++ src] ++ notLines.toList)
+    let metaVal : DistillDeclMeta := {
+      declName := fullName, headerOrigin := .english, headerSpan := fullSpan, role? := some "structure"
+      leanText? := ← Faithful.first? before fullName [return leanFull] }
     pushInfoLeaf (.ofCustomInfo { stx, value := Dynamic.mk metaVal })
 
-/-- Command elaborator for `distill inductive <title> ... where ...`. -/
-@[command_elab distillInductiveCmd]
-def elabDistillInductive : CommandElab := fun stx => do
+/-- Command elaborator for `distill structure <title> ... where ...`. -/
+@[command_elab distillStructureCmd]
+def elabDistillStructure : CommandElab := fun stx => elabStructureLike stx {}
+
+private def elabInductiveLike (stx : Syntax) (preface : Preface) : CommandElabM Unit := do
   let title := extractTitlePhrase stx[2]
-  let shortName ← declNameOfTitle title (preserveSingleCase := true)
+  let shortName ← preface.name?.getDM (declNameOfTitle title (preserveSingleCase := true))
   let fullName := (← getCurrNamespace) ++ shortName
   let rawBinders : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := stx[3].getArgs.map (⟨·⟩)
   let stmtBinders ← plainBinders stx[4].getArgs (explicitBinders := false)
@@ -353,18 +375,37 @@ def elabDistillInductive : CommandElab := fun stx => do
     if binderStr.isEmpty then s!"inductive {shortName}{retStr} where"
     else s!"inductive {shortName} {binderStr}{retStr} where"
   let src := hdr ++ "\n" ++ String.intercalate "\n" ctorStrs.toList
-  elabCommandString stx src
+  let before ← getEnv
+  elabCommandString stx (preface.modifiers.show ++ src)
   liftCoreM (registerName fullName title (some .inductive_))
   let mut notLines : Array String := #[]
   for (ctorName, clauses) in ctorNotations do
     let cn := shortName ++ ctorName
     let fn := fullName ++ ctorName
     notLines := notLines ++ (← elabNotationClauses cn fn clauses)
-  if let some fullSpan := mkRpcSpan? (← getFileMap) stx stx then
+  if let some fullSpan := mkRpcSpan? (← getFileMap) (preface.start?.getD stx) stx then
     let leanFull :=
-      String.intercalate "\n" ([s!"@[distill_name {title}]", src] ++ notLines.toList)
-    let metaVal := DistillDeclMeta.mk
-      fullName .english fullSpan none (some "inductive") (some leanFull)
+      String.intercalate "\n" ([preface.modifiers.show #[s!"distill_name {title}"] ++ src] ++ notLines.toList)
+    let metaVal : DistillDeclMeta := {
+      declName := fullName, headerOrigin := .english, headerSpan := fullSpan, role? := some "inductive"
+      leanText? := ← Faithful.first? before fullName [return leanFull] }
     pushInfoLeaf (.ofCustomInfo { stx, value := Dynamic.mk metaVal })
+
+/-- Command elaborator for `distill inductive <title> ... where ...`. -/
+@[command_elab distillInductiveCmd]
+def elabDistillInductive : CommandElab := fun stx => elabInductiveLike stx {}
+
+/-- Command elaborator for documentation, attributes and a signature before a declaration in English. -/
+@[command_elab distillModified, incremental]
+def elabDistillModified : CommandElab := fun stx => do
+  let inner := stx[stx.getNumArgs - 1]
+  if let some act := elabModifiedProof? stx inner then return ← act
+  let preface := Preface.read stx
+  withoutCommandIncrementality true do
+    match inner.getKind with
+    | ``distillDefCmd => elabDefinition inner preface
+    | ``distillStructureCmd => elabStructureLike inner preface
+    | ``distillInductiveCmd => elabInductiveLike inner preface
+    | _ => throwErrorAt stx[0] "this cannot have documentation or attributes"
 
 end Distill.English

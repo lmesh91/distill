@@ -4,6 +4,7 @@ import Distill.Core.Methods
 import Distill.Core.Document
 import Distill.Core.Formula
 import Distill.Core.LeanForms
+import Distill.Informalize.Rounding
 
 /-!
 # Distill.Informalize.Extract
@@ -76,6 +77,8 @@ structure ExtractedDecl where
   span : RpcSpan
   headerSpan? : Option RpcSpan := none
   bodySpan? : Option RpcSpan := none
+  stepStarts : Array SourcePlace := #[]
+  comments : Array SourcePlace := #[]
   headerOrigin : StepSourceMode := .lean
   isTermProof : Bool := false
   endsUnfinished : Bool := false
@@ -92,7 +95,11 @@ structure ExtractedDecl where
   /-- Every axiom it depends on, or `none` if they could not be found. -/
   axioms? : Option (Array Name) := none
   attachedNotations : Array NotationEntry := #[]
-  leanText? : Option String := none
+  leanText? : Option Faithful := none
+  /-- What is before its keyword. -/
+  modifiers : WrittenModifiers := {}
+  /-- Its name and its variables, as they are written in Lean. -/
+  signature : String × Array String := ("", #[])
   /-- Source slice after the declaration identifier (`declId`), extracted purely from Lean syntax spans. -/
   declBodyText? : Option String := none
   /-- For a structure or an inductive type in English: where `where` and the members are, counted in
@@ -140,8 +147,8 @@ partial def commandContext? : InfoTree → Option ContextInfo
 def syntaxRpcSpan? (fm : FileMap) (stx : Syntax) : Option RpcSpan := do
   let s ← stx.getPos? (canonicalOnly := true)
   let e ← stx.getTailPos? (canonicalOnly := true)
-  let sp := fm.toPosition s
-  let ep := fm.toPosition e
+  let sp := editorPosition fm s
+  let ep := editorPosition fm e
   return {
     startLine := sp.line - 1
     startChar := sp.column
@@ -504,7 +511,7 @@ private def collectAdmittedDeps (children : PersistentArray InfoTree) : Array Na
   merged.qsort (· < ·)
 
 private def treeHasCitationWarning (tree : InfoTree) : Bool :=
-  !(collectCustomInfoTree CitationWarning tree).isEmpty
+  !(collectCustomInfoTree CitationWarning tree).isEmpty || !(roundedIn tree).isEmpty
 
 private def treeHasOpenByGoals (tree : InfoTree) : Bool :=
   let openList := tree.collectNodesBottomUp fun _ info _ acc =>
@@ -813,7 +820,7 @@ private def termAsStep? (tree : InfoTree) (fm : FileMap) (term : Syntax) (steps 
   let type ← info.expectedType?
   let closed := closedBy (PersistentArray.empty.push tree)
   -- A hole is not a proof of what it stands for.
-  let (mctx, proof) ← states.findSome? fun mctx => do
+  let (mctx, proof) ← (states.push ctx.mctx).findSome? fun mctx => do
     let proof := expandProof mctx {} closed info.expr
     guard !proof.hasExprMVar
     return (mctx, proof)
@@ -824,6 +831,17 @@ private def termAsStep? (tree : InfoTree) (fm : FileMap) (term : Syntax) (steps 
     sourceMode := .lean, ctx, mctxBefore := mctx, mctxAfter := { mctx with eAssignment := mctx.eAssignment.insert goal proof }
     goalsBefore := [goal], goalsAfter := [], assignedExpr? := some proof
     hasSorry := proof.hasSorry, hasTermInfo := true }
+
+/-- The `example` that a command is, and its proof if that is a term. An `example` has no name in the environment,
+so what was written is the only way to know where it is and what proves it. -/
+private def writtenExample? (tree : InfoTree) (fm : FileMap) : Option (RpcSpan × Option Syntax) := do
+  let command ← (tree.collectNodesBottomUp fun _ info _ acc => match info with
+    | .ofCommandInfo ci => ci.stx :: acc
+    | _ => acc).findSome? findExample?
+  return (← syntaxRpcSpan? fm command, (termProofs command)[0]?)
+where
+  findExample? (stx : Syntax) : Option Syntax :=
+    stx.find? fun stx => stx.isOfKind ``Parser.Command.declaration && stx[1].isOfKind ``Parser.Command.example
 
 /-- Put each term proof that has tactics inside in the place of their steps. -/
 private def withTermProofs (tree : InfoTree) (fm : FileMap) (steps : Array ExtractedStep) :
@@ -856,9 +874,9 @@ private def declRpcSpan
   match declRangeExt.find? (asyncMode := .local) env declName with
   | some r =>
     { startLine := r.range.pos.line - 1
-      startChar := r.range.pos.column
+      startChar := r.range.charUtf16
       endLine := r.range.endPos.line - 1
-      endChar := r.range.endPos.column }
+      endChar := r.range.endCharUtf16 }
   | none =>
     match steps[0]? with
     | some first =>
@@ -986,18 +1004,99 @@ private def stepsHaveOpenGoals (outerOpenGoals : Bool) (steps : Array ExtractedS
   | some last => !last.goalsAfter.isEmpty
   | none => false
 
+/-- Where `:=` is and the term after it, for a declaration in `span` that a term proves. A term can have `by` in
+it, and is still not a proof with steps. A header, its proof and other
+commands can be on one line, so whoever edits the header has to know where it ends. -/
+private partial def termProofSpans? (tree : InfoTree) (fm : FileMap) (span : RpcSpan) : Option (RpcSpan × RpcSpan) := do
+  let commands := tree.collectNodesBottomUp fun _ info _ acc => match info with
+    | .ofCommandInfo ci => ci.stx :: acc
+    | _ => acc
+  commands.firstM find
+where
+  find (stx : Syntax) : Option (RpcSpan × RpcSpan) := do
+    if stx.isOfKind ``Parser.Command.declValSimple then
+      guard !(stx[1].isOfKind ``Parser.Term.byTactic)
+      let assign ← syntaxRpcSpan? fm stx[0]
+      let term ← syntaxRpcSpan? fm stx[1]
+      guard (RpcSpan.contains span assign && RpcSpan.contains span term)
+      return (assign, term)
+    stx.getArgs.firstM find
+
+/-- The syntax of the declaration in `span`. -/
+private partial def declarationAt (tree : InfoTree) (fm : FileMap) (span : RpcSpan) : Array Syntax :=
+  let commands := tree.collectNodesBottomUp fun _ info _ acc => match info with
+    | .ofCommandInfo ci => ci.stx :: acc
+    | _ => acc
+  commands.toArray.flatMap find
+where
+  find (stx : Syntax) : Array Syntax :=
+    if stx.isOfKind ``Parser.Command.declaration then
+      if (syntaxRpcSpan? fm stx).any (RpcSpan.contains · span) then #[stx] else #[]
+    else stx.getArgs.flatMap find
+
+private def placesOf (fm : FileMap) (at_ : Array String.Pos.Raw) : Array SourcePlace :=
+  (at_.map fun p => let p := fm.utf8PosToLspPos p; { line := p.line, character := p.character : SourcePlace }).foldl
+    (init := #[]) fun out p => if out.contains p then out else out.push p
+
+/-- The documentation, attributes and modifiers of a declaration in Lean, and its name and variables, as written. -/
+private def writtenDetails (tree : InfoTree) (fm : FileMap) (span : RpcSpan) : WrittenModifiers × String × Array String :=
+  match (declarationAt tree fm span)[0]? with
+  | none => ({}, "", #[])
+  | some stx =>
+    let text (s : Syntax) := ((s.unsetTrailing.reprint).getD "").trimAscii.toString
+    let oneLine (s : String) := " ".intercalate ((s.split Char.isWhitespace).toStringList.filter (!·.isEmpty))
+    let attributes := stx[0][1][0][1].getSepArgs.map (oneLine <| text ·)
+    -- The English says its title.
+    let attributes := attributes.filter (!·.startsWith "distill_name ")
+    let keywords := (stx[0].getArgs.extract 2 7).map text |>.filter (!·.isEmpty)
+    let id? := stx[1].find? (·.isOfKind ``Parser.Command.declId)
+    let binders := (stx[1].find? fun s => s.isOfKind ``Parser.Command.declSig || s.isOfKind ``Parser.Command.optDeclSig).map (·[0].getArgs)
+    let doc := text stx[0][0]
+    ({ doc? := if doc.isEmpty then none else some doc, attributes, keywords }, (id?.map (text ·[0])).getD "", (binders.getD #[]).map (oneLine <| text ·))
+
+/-- What follows a word on its line and is no word of Lean: a comment. -/
+private def commentsAfter (tree : InfoTree) (fm : FileMap) (span : RpcSpan) : Array SourcePlace :=
+  placesOf fm <| (declarationAt tree fm span).flatMap fun stx => Id.run do
+    let mut found := #[]
+    for part in stx.topDown do
+      let info := match part with | .atom info _ | .ident info .. => info | _ => .none
+      let .original _ _ trailing _ := info | continue
+      let rest := trailing.toString.toList.takeWhile (· != '\n')
+      let blank := rest.takeWhile Char.isWhitespace
+      if blank.length < rest.length then
+        found := found.push <| blank.foldl (init := trailing.startPos) fun p c => p + c
+    return found
+
+/-- The steps in `span` that can start a line of their own: those of a sequence, and the alternatives of a
+case split. Something after the sequence, such as a closing parenthesis, would be left behind, so then its
+steps are not among them. The first step after a `·` belongs to it. -/
+private partial def stepStarts (tree : InfoTree) (fm : FileMap) (span : RpcSpan) : Array SourcePlace :=
+  placesOf fm <| (declarationAt tree fm span).flatMap fun stx => walk stx stx.getTailPos?
+where
+  walk (stx : Syntax) (ends : Option String.Pos.Raw) (afterBullet := false) : Array String.Pos.Raw :=
+    if stx.isOfKind ``Parser.Tactic.tacticSeq1Indented then
+      if stx.getTailPos? != ends then #[] else
+      stx[0].getSepArgs.zipIdx.flatMap fun (step, i) =>
+        (if afterBullet && i == 0 then #[] else step.getPos?.toArray) ++ walk step step.getTailPos?
+    else if stx.isOfKind ``Parser.Tactic.inductionAlt then
+      stx.getPos?.toArray ++ stx.getArgs.flatMap (walk · stx.getTailPos?)
+    else
+      let afterBullet := afterBullet || stx.isOfKind ``Lean.cdot
+      stx.getArgs.flatMap (walk · ends afterBullet)
+
 /-- Determine header origin, header span, body span, and `isTermProof` flag for a declaration. -/
 private def resolveHeaderLayout (meta? : Option DistillDeclMeta)
-    (outerBySpan? : Option (RpcSpan × RpcSpan)) (span : RpcSpan)
+    (outerBySpan? termSpans? : Option (RpcSpan × RpcSpan)) (span : RpcSpan)
     (defaultTerm : Bool) : StepSourceMode × Option RpcSpan × Option RpcSpan × Bool :=
   match meta? with
   | some m => (.english, some m.headerSpan, m.bodySpan?, defaultTerm)
   | none =>
-    match outerBySpan? with
-    | some (bySp, seqSp) =>
-      let hdrSpan := { span with endLine := bySp.endLine, endChar := bySp.endChar }
-      (.lean, some hdrSpan, some seqSp, false)
-    | none => (.lean, some span, none, defaultTerm)
+    match termSpans?, outerBySpan? with
+    | some (assign, term), _ =>
+      (.lean, some { span with endLine := assign.endLine, endChar := assign.endChar }, some term, true)
+    | none, some (bySp, seqSp) =>
+      (.lean, some { span with endLine := bySp.endLine, endChar := bySp.endChar }, some seqSp, false)
+    | none, none => (.lean, some span, none, defaultTerm)
 
 /-- `intro; rename_i n` introduces `n`: a variable without a name of its own has the first one that a
 later step gives it, from the start. -/
@@ -1055,13 +1154,13 @@ private def linesOfWords (tree : InfoTree) (fm : FileMap) (words : Array String)
     | _ => acc
   let found := do
     let stx ← commands.head?
-    let first := (fm.toPosition (← stx.getPos? (canonicalOnly := true))).line
+    let first := (editorPosition fm (← stx.getPos? (canonicalOnly := true))).line
     return words.filterMap fun word => do
       let token ← stx.find? fun
         | .atom _ s => s.trimAscii.toString == word
         | .ident _ _ n _ => n.eraseMacroScopes.toString == word
         | _ => false
-      return (word, (fm.toPosition (← token.getPos? (canonicalOnly := true))).line - first)
+      return (word, (editorPosition fm (← token.getPos? (canonicalOnly := true))).line - first)
   found.getD #[]
 
 /-- Extract all declarations (`theorem`, `lemma`, `example`, `def`, `structure`, `inductive`)
@@ -1114,7 +1213,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
         let activeSteps := if isProofRole && declSteps.isEmpty && !isGenerated then steps else declSteps
         let defaultTerm := if meta?.isSome then !isProofRole else activeSteps.isEmpty
         let (headerOrigin, headerSpan?, bodySpan?, isTermProof) :=
-          resolveHeaderLayout meta? outerBySpan? span defaultTerm
+          resolveHeaderLayout meta? outerBySpan? (if isProofRole then termProofSpans? tree fm span else none) span defaultTerm
         let (axioms, axiomsFailed) ←
           try
             let ax ← ctx.runMetaM {} (Lean.collectAxioms declName)
@@ -1147,7 +1246,11 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
           span
           headerSpan?
           bodySpan?
+          stepStarts := stepStarts tree fm span
+          comments := commentsAfter tree fm span
           headerOrigin
+          modifiers := if headerOrigin == .lean then (writtenDetails tree fm span).1 else (meta?.bind (·.modifiers?)).getD {}
+          signature := (writtenDetails tree fm span).2
           isTermProof
           endsUnfinished := isProofRole && treeEndsUnfinished tree
           ctx
@@ -1161,12 +1264,12 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
           disallowedAxioms
           axioms? := if axiomsFailed then none else some axioms
           attachedNotations
-          leanText? := meta?.bind (·.leanText?) <|> (
+          -- What was written in English and has no Lean that says the same is shown in English.
+          leanText? := if headerOrigin == .english then meta?.bind (·.leanText?) else (
             if !isProofRole then
               (tree.collectNodesBottomUp fun _ info _ acc => match info with
                 | .ofCommandInfo ci =>
-                  let s := commandText ci.stx
-                  if !s.isEmpty then s :: acc else acc
+                  (Faithful.ofAuthor ci.stx).toList ++ acc
                 | _ => acc).head?
             else none)
           declBodyText? :=
@@ -1187,6 +1290,17 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
   -- Fallback for `example` (which has steps but no named ConstantInfo in env)
   -- An instance that is not a theorem is not one either.
   if out.isEmpty && !declNames.any (Meta.isInstanceCore env) then
+   let written? := writtenExample? tree fm
+   let isLean := !distillMetas.any (·.declName == `_example)
+   let whole? : Option ExtractedStep := do
+     let term ← (← written?).2
+     guard (isLean && steps.isEmpty)
+     termAsStep? tree fm term (syntaxRpcSpan? fm term).toArray
+   -- A number given as an example is not a proof.
+   let whole? ← whole?.filterM fun whole => do
+     let some goal := whole.mctxBefore.findDecl? termGoal | return false
+     try ({ whole.ctx with mctx := whole.mctxBefore }).runMetaM goal.lctx (Meta.isProp goal.type) catch _ => pure false
+   let steps := steps ++ whole?.toArray
    if let some first := steps[0]? <|> endOfProofAsStep? tree then
     let exMeta? := distillMetas.find? (·.declName == `_example)
     let goalType ←
@@ -1218,10 +1332,11 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
     let baseSpan :=
       match exMeta?, steps with
       | some m, #[] => m.headerSpan
-      | _, _ => declRpcSpan env `_example steps
+      | some _, _ => declRpcSpan env `_example steps
+      | none, _ => written?.elim (declRpcSpan env `_example steps) (·.1)
     let span := resolveDeclSpan exMeta? baseSpan true
     let (headerOrigin, headerSpan?, bodySpan?, isTermProof) :=
-      resolveHeaderLayout exMeta? outerBySpan? span false
+      resolveHeaderLayout exMeta? outerBySpan? (termProofSpans? tree fm span) span false
     let (exDisallowed, exAxSorry) ← do
       let mut usedConsts : Std.HashSet Name := {}
       let lastMctx :=
@@ -1266,7 +1381,11 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
       span
       headerSpan?
       bodySpan?
+      stepStarts := stepStarts tree fm span
+      comments := commentsAfter tree fm span
       headerOrigin
+      modifiers := if headerOrigin == .lean then (writtenDetails tree fm span).1 else (exMeta?.bind (·.modifiers?)).getD {}
+      signature := (writtenDetails tree fm span).2
       isTermProof
       endsUnfinished := treeEndsUnfinished tree
       ctx

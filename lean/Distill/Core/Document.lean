@@ -1,4 +1,5 @@
 import Lean
+import Distill.Core.Faithful
 
 /-!
 # Distill Core Document Model
@@ -115,6 +116,13 @@ def RichText.mapWords {m : Type → Type} [Monad m] (text : Array TextPart)
     | part => pure #[part])
 
 /-! ## Source Spans, Provenance & Structural Identities -/
+
+/-- Where `p` is for an editor: the line counts from 1, and the column is in UTF-16 units, as JavaScript and the
+language server protocol count. `FileMap.toPosition` counts characters, so it is one short after each `𝒜`. Everything
+that leaves Lean has columns from here. -/
+def editorPosition (fm : Lean.FileMap) (p : String.Pos.Raw) : Lean.Position :=
+  let p := fm.utf8PosToLspPos p
+  { line := p.line + 1, column := p.character }
 
 /-- 0-based line/character range for RPC wire serialization. -/
 structure RpcSpan where
@@ -384,6 +392,20 @@ structure AdmittedDependency where
 structure CitationWarning where
   deriving Inhabited, Repr, BEq, TypeName
 
+/-- What can be before the keyword of a declaration, as it is written. -/
+structure WrittenModifiers where
+  doc? : Option String := none
+  attributes : Array String := #[]
+  /-- `protected`, `private` or `noncomputable` -/
+  keywords : Array String := #[]
+  deriving Inhabited, Repr, BEq, FromJson, ToJson
+
+/-- The lines before a declaration, and the words before its keyword. `more` are other attributes. -/
+def WrittenModifiers.show (m : WrittenModifiers) (more : Array String := #[]) : String :=
+  let attributes := more ++ m.attributes
+  (m.doc?.elim "" (· ++ "\n")) ++ (if attributes.isEmpty then "" else s!"@[{", ".intercalate attributes.toList}]\n") ++
+    String.join (m.keywords.toList.map (· ++ " "))
+
 /-- `CustomInfo` metadata emitted by `distill theorem`/`lemma`/`example`/`def`/`structure`/`inductive`
 elaborators so `Extract.lean` recovers exact header/body spans and origin without re-parsing. -/
 structure DistillDeclMeta where
@@ -392,7 +414,9 @@ structure DistillDeclMeta where
   headerSpan : RpcSpan
   bodySpan? : Option RpcSpan := none
   role? : Option String := none
-  leanText? : Option String := none
+  leanText? : Option Faithful := none
+  /-- Its documentation, attributes and modifiers, as they are written. -/
+  modifiers? : Option WrittenModifiers := none
   deriving Inhabited, Repr, BEq, TypeName, FromJson, ToJson
 
 /-- Structural or derivation classification of an `InteractiveStep`. -/
@@ -551,6 +575,12 @@ structure MemberLine where
   text : RichText
   deriving Inhabited, Repr, FromJson, ToJson
 
+/-- A place in the source, counted from 0. -/
+structure SourcePlace where
+  line : Nat
+  character : Nat
+  deriving Inhabited, BEq, Repr, FromJson, ToJson
+
 /-- Structured representation of one top-level declaration (`theorem`, `lemma`, `example`, `def`,
 `structure`, `inductive`, `axiom`, `opaque`) returned by `Distill.inspect`. -/
 structure InteractiveDecl where
@@ -563,11 +593,24 @@ structure InteractiveDecl where
   bodySpan? : Option RpcSpan := none
   headerOrigin : StepSourceMode := .lean
   isTermProof : Bool := false
+  /-- Where a step can be parted from what is before it on its line: that can end there, and the step can
+  go on in a line of its own. -/
+  stepStarts : Array SourcePlace := #[]
+  /-- Comments that follow something on its line. -/
+  comments : Array SourcePlace := #[]
+  /-- What Lean takes the declaration to say, to compare it with that of another document: see `Core/Meaning.lean`.
+  Nothing if that is not known. -/
+  meaning? : Option String := none
   statement? : Option RichText := none
   /-- The words of `englishHeader?`, if `statement?` says it in another way. -/
   statementSource? : Option RichText := none
   englishHeader? : Option String := none
-  leanHeader? : Option String := none
+  /-- Nothing if Distill has no Lean that says the same. Then what the author wrote is shown. -/
+  leanHeader? : Option Faithful := none
+  /-- What a declaration in Lean has that its English does not say: documentation, attributes, its name, which
+  arguments are implicit and what the assumptions are called. These are the lines to put before the English, if that
+  takes the place of the Lean. -/
+  leanDetails? : Option String := none
   fullEnglish? : Option String := none
   verification : VerificationSummary
   steps : Array InteractiveStep
@@ -620,6 +663,9 @@ structure WordSpan where
   atom : Nat
   deriving Inhabited, Repr, BEq, FromJson, ToJson
 
+/-- Its Lean, up to the proof, or nothing. -/
+def InteractiveDecl.leanText (d : InteractiveDecl) : String := (d.leanHeader?.map (·.source)).getD ""
+
 /-- English for a declaration's statement and each of its steps, by line. -/
 def InteractiveDecl.lines (d : InteractiveDecl) : Array LineTranslation :=
   #[{ line := d.span.startLine, english := d.statement?.getD #[] }] ++
@@ -647,6 +693,8 @@ def shiftLine (by_ : Int) (line : Nat) : Nat := (line + by_).toNat
 def RpcSpan.shift (by_ : Int) (s : RpcSpan) : RpcSpan :=
   { s with startLine := shiftLine by_ s.startLine, endLine := shiftLine by_ s.endLine }
 
+def SourcePlace.shift (by_ : Int) (p : SourcePlace) : SourcePlace := { p with line := shiftLine by_ p.line }
+
 partial def InteractiveStep.shift (by_ : Int) (s : InteractiveStep) : InteractiveStep :=
   { s with leanSpans := s.leanSpans.map (·.shift by_), children := s.children.map (·.shift by_) }
 
@@ -655,7 +703,28 @@ def InteractiveDecl.shift (by_ : Int) (d : InteractiveDecl) : InteractiveDecl :=
     span := d.span.shift by_
     headerSpan? := d.headerSpan?.map (·.shift by_)
     bodySpan? := d.bodySpan?.map (·.shift by_)
+    stepStarts := d.stepStarts.map (·.shift by_)
+    comments := d.comments.map (·.shift by_)
     steps := d.steps.map (·.shift by_) }
+
+/-- Every `example` has the same name, and so do two theorems when Lean rejects the second. The editor keeps what
+it knows of a declaration and of its steps by their ids, so in a document each needs its own. -/
+partial def withOwnIds (ds : Array InteractiveDecl) : Array InteractiveDecl := Id.run do
+  let mut seen : Std.HashMap String Nat := {}
+  let mut out := #[]
+  for d in ds do
+    let n := seen.getD d.declName 0 + 1
+    seen := seen.insert d.declName n
+    out := out.push <| if n == 1 then d else
+      let name := s!"{d.declName}#{n}"
+      { d with id := makeDocumentId name [], steps := d.steps.map (renamed d.declName name) }
+  return out
+where
+  renamed (old new : String) (s : InteractiveStep) : InteractiveStep :=
+    let before := s!"step:{old}:"
+    { s with
+      id := if s.id.startsWith before then s!"step:{new}:{s.id.drop before.length}" else s.id
+      children := s.children.map (renamed old new) }
 
 def CommandTranslation.shift (by_ : Int) (t : CommandTranslation) : CommandTranslation :=
   if by_ == 0 then t else { t with
@@ -678,6 +747,23 @@ structure DocumentInspection where
   symbolAtoms : Array AtomInfo := #[]
   /-- Without it, nothing is known about what is not in `declarations`, so nothing is verified. -/
   accounting : Accounting := {}
+  /-- Whether the document is done: the badge says "Verified" if so, and the survey counts it then. -/
+  isVerified : Bool := false
   deriving Inhabited, Repr, FromJson, ToJson
+
+/-- What keeps a document that Lean accepts from being verified. This is the only place that decides it: Lean has to
+have checked everything, and every reason and every statement has to be what the author said. -/
+def DocumentInspection.unfinished? (d : DocumentInspection) : Option String :=
+  if !d.accounting.isVerified then
+    some <| (d.accounting.unchecked[0]?.map fun u => s!"{u.what}: {u.reason}").getD "not everything was checked"
+  else d.declarations.findSome? fun decl =>
+    let v := decl.verification
+    if v.status == .verified then none
+    else if v.hasSorry then some s!"{decl.declName} depends on something that is not proved"
+    else if v.hasGaps then some s!"{decl.declName} has a step or a statement that is not justified as it is written"
+    else some s!"{decl.declName} is not verified"
+
+def DocumentInspection.withVerdict (d : DocumentInspection) : DocumentInspection :=
+  { d with isVerified := d.unfinished?.isNone }
 
 end Distill.Core

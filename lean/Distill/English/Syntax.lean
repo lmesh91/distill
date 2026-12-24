@@ -1060,4 +1060,15 @@ scoped syntax (name := distillInductiveCmd)
   "distill " "inductive " distill_title_word+ bracketedBinder* distill_stmt_line*
   (" : " term)? (" where ")? distill_ctor_decl+ : command
 
+/-- What an English declaration has of Lean, for whoever uses it there: `@[distill_signature add_zero' {n : Nat} (h : P n)]`
+gives its name, which arguments are implicit, and what the assumptions are called. An assumption is found by what
+it says, so other ones can be added before it. -/
+syntax (name := distillSignature) "distill_signature" (ppSpace ident)? (ppSpace bracketedBinder)* : attr
+
+/-- Documentation, attributes and modifiers before a declaration in English. -/
+scoped syntax (name := distillModified)
+  ((docComment (Lean.Parser.Term.attributes)?) <|> Lean.Parser.Term.attributes)
+  (Lean.Parser.Command.visibility)? (Lean.Parser.Command.protected)? (Lean.Parser.Command.noncomputable)?
+  lookahead("distill " ("theorem " <|> "lemma " <|> "example" <|> "def " <|> "structure " <|> "inductive ")) command : command
+
 end Distill.English

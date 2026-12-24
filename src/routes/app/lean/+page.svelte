@@ -195,6 +195,7 @@ open Distill Distill.English
 	const leanDiagnostics = $derived(editor.diagnostics);
 	let leanViewStatus = $state<LeanViewStatus>('idle');
 	let leanViewDiagnostics = $state<Diagnostic[]>([]);
+	let leanViewInspection = $state.raw<DocumentInspection | null>(null);
 	const inspection = $derived(editor.inspection);
 	let goalAt = $state<GoalAtResult | null>(null);
 	let goalLoading = $state(false);
@@ -226,8 +227,7 @@ open Distill Distill.English
 			structuredFromLean: hybrid.structuredFromLean,
 			inspection,
 			inspectionIsCurrent: editor.inspectedVersion >= editor.docVersion,
-			viewMode,
-			declCount: declBlocks.length,
+			leanViewInspection,
 			hybridSource,
 			lastEditAt
 		})
@@ -567,6 +567,9 @@ open Distill Distill.English
 		const draft = drafts.written(event);
 		if (draft?.id !== openDocument.draftId || draft.revision === openDocument.known?.revision)
 			return;
+		// Both tabs wrote at the same moment, and this version is the one that gets a draft of its own.
+		const { known, draftId } = openDocument;
+		if (known && drafts.hasToGo(draftId, known.revision)) return saveDraft();
 		elsewhere = { draft, isSeparate: false };
 	}
 
@@ -587,7 +590,7 @@ open Distill Distill.English
 			versionOf: from.versionOf
 		});
 		if (from.revision === undefined) drafts.close();
-		else drafts.open(opened.get(id)!.draftId);
+		else drafts.open(opened.get(id)!.draftId, from.revision);
 		restored = null;
 		elsewhere = null;
 		showFileMenu = false;
@@ -605,16 +608,16 @@ open Distill Distill.English
 	function openDraft(draft: Draft) {
 		// What is open here can be another version of it.
 		saveDraft();
-		const newest = drafts.get(draft.id) ?? draft;
+		const newest = drafts.get(draft.id, draft.revision) ?? draft;
 		openSource(newest.source, newest);
 	}
 
 	function deleteDraft(draft: Draft) {
-		if (draftToDelete !== draft.id) {
-			draftToDelete = draft.id;
+		if (draftToDelete !== draft.revision) {
+			draftToDelete = draft.revision;
 			return;
 		}
-		drafts.remove(draft.id);
+		drafts.remove(draft.id, draft.revision);
 		draftToDelete = '';
 		if (elsewhere?.draft.id === draft.id) elsewhere = null;
 		saveDraft();
@@ -622,7 +625,10 @@ open Distill Distill.English
 	}
 
 	function listDrafts() {
-		recentDrafts = drafts.all().filter((d) => d.id !== openDocument.draftId);
+		recentDrafts = drafts.all().filter(({ id, revision }) => {
+			const { draftId, known } = openDocument;
+			return id !== draftId || (known !== undefined && revision !== known.revision);
+		});
 	}
 
 	function openGuideExamples() {
@@ -787,6 +793,7 @@ open Distill Distill.English
 		verify: (leanText) => leanEditor?.verifyLeanView(leanText),
 		setStatus(status) {
 			leanViewStatus = status;
+			leanViewInspection = null;
 			if (status === 'idle') leanViewDiagnostics = [];
 		}
 	});
@@ -832,6 +839,7 @@ open Distill Distill.English
 			getStatus: () => leanStatus,
 			getToolbarStatus: () => toolbarStatus,
 			getLeanViewStatus: () => leanViewStatus,
+			getDisagreements: () => statusSummary.disagreements,
 			getLeanViewDiagnostics: () => leanViewDiagnostics,
 			getInspection: () => inspection,
 			getDiagnostics: () => leanDiagnostics,
@@ -909,12 +917,16 @@ open Distill Distill.English
 							Save<small>Your document as you wrote it, English and Lean</small>
 						</button>
 						<button type="button" onclick={exportLean}>
-							Export as Lean<small>What Code view shows, for other Lean projects</small>
+							Export as Lean<small
+								>What Code view shows, for other Lean projects{statusSummary.leanViewVerified
+									? ''
+									: '. Lean has not accepted it yet'}</small
+							>
 						</button>
 						{#if recentDrafts.length > 0}
 							<h3>Drafts in this browser, until you delete them</h3>
 							<div class="drafts">
-								{#each recentDrafts as draft (draft.id)}
+								{#each recentDrafts as draft (draft.revision)}
 									<div class="draft">
 										<button type="button" onclick={() => openDraft(draft)}>
 											{draft.title}<small
@@ -928,7 +940,7 @@ open Distill Distill.English
 											class="delete-draft"
 											aria-label={`Delete the draft ${draft.title}`}
 											onclick={() => deleteDraft(draft)}
-											>{draftToDelete === draft.id ? 'Really delete?' : 'Delete'}</button
+											>{draftToDelete === draft.revision ? 'Really delete?' : 'Delete'}</button
 										>
 									</div>
 								{/each}
@@ -1173,6 +1185,10 @@ open Distill Distill.English
 						// An answer about Lean that Code view does not show any more says nothing.
 						if (source === undefined || source === leanProj.text) leanViewStatus = s;
 					}}
+					onleanviewinspection={(i, source) => {
+						if (source === undefined || source === leanProj.text) leanViewInspection = i;
+					}}
+					leanViewDisagreements={statusSummary.disagreements}
 					onleanviewdiagnostics={(d, source) => {
 						if (source === undefined || source === leanProj.text) leanViewDiagnostics = d;
 					}}

@@ -42,8 +42,8 @@ def extractSemanticTokens (tree : InfoTree) : IO (Array SemanticToken) := do
   let addTok (pos endPos : String.Pos.Raw) (tokType : String) (leanName? : Option String)
       (tokens : Array SemanticToken) (seen : Std.HashSet (Nat × Nat × Nat)) :
       Array SemanticToken × Std.HashSet (Nat × Nat × Nat) :=
-    let start := fm.toPosition pos
-    let stop := fm.toPosition endPos
+    let start := editorPosition fm pos
+    let stop := editorPosition fm endPos
     if start.line != stop.line || stop.column ≤ start.column then (tokens, seen)
     else
       let key := (start.line - 1, start.column, stop.column - start.column)
@@ -140,8 +140,8 @@ def extractMathSpans (tree : InfoTree) (symbolTable : SymbolTable := {}) :
       let endPos? := ti.stx.getTailPos? (canonicalOnly := true)
       match pos?, endPos? with
       | some pos, some endPos =>
-        let start := fm.toPosition pos
-        let stop := fm.toPosition endPos
+        let start := editorPosition fm pos
+        let stop := editorPosition fm endPos
         let rawSrc := (String.Pos.Raw.extract fm.source pos endPos).trimAscii.toString
         let entry := (ctx, ti, start.line - 1, start.column, stop.line - 1, stop.column, rawSrc)
         if ti.isBinder then
@@ -233,13 +233,13 @@ def extractWordSpans (tree : InfoTree) (table : SymbolTable) : IO (Array WordSpa
   let mut table := table
   for (range, id) in names do
     let some c := (getConcepts ctx.env).byId.get? id | continue
-    let start := fm.toPosition range.start
+    let (start, stop) := (editorPosition fm range.start, editorPosition fm range.stop)
     let raw := String.Pos.Raw.extract fm.source range.start range.stop
     unless areTelling (raw.splitOn " ") do continue
     let (atom, table') ← ctx.runMetaM {} (table.intern s!"{id} as {raw}" (c.hoverInfo raw))
     table := table'
     spans := spans.push { line := start.line - 1, startCol := start.column
-                          endCol := start.column + raw.length, raw, atom : WordSpan }
+                          endCol := stop.column, raw, atom : WordSpan }
   return (spans, table)
 
 /-- What a command such as `distill phrase` declares: words, with what they mean. It is shown like a
@@ -255,17 +255,18 @@ def wordsDeclaration? (tree : InfoTree) (hasErrors : Bool) : IO (Option Interact
     | .ofCommandInfo { stx, .. } => acc ++ [stx]
     | _ => acc).getLast? | return none
   let some range := stx.getRange? (canonicalOnly := true) | return none
-  let some (sentences, lean) ← try ctx.runMetaM {} (sayConceptMade? c) catch _ => pure none | return none
-  let start := ctx.fileMap.toPosition range.start
-  let stop := ctx.fileMap.toPosition range.stop
+  let some (sentences, leanHeader?) ← try ctx.runMetaM {} (sayConceptMade? c) catch _ => pure none | return none
+  let start := editorPosition ctx.fileMap range.start
+  let stop := editorPosition ctx.fileMap range.stop
   let span : RpcSpan :=
     { startLine := start.line - 1, startChar := start.column, endLine := stop.line - 1, endChar := stop.column }
   let english := "\n".intercalate ("distill phrase" :: sentences.toList.map ("  " ++ ·.source))
   return some {
     id := makeDocumentId (toString id) [], declName := toString id, title? := some c.words, role := "definition"
     span, headerSpan? := some span, headerOrigin := if stx.isOfKind ``conceptCmd then .lean else .english
-    isTermProof := true, statement? := some (joinSentences sentences.toList).text
-    englishHeader? := some english, leanHeader? := some lean, fullEnglish? := some english
+    isTermProof := true, meaning? := meaningOf? ctx.env .anonymous c.value
+    statement? := some (joinSentences sentences.toList).text
+    englishHeader? := some english, leanHeader?, fullEnglish? := some english
     verification := .fromCheck (stmtOk := !hasErrors) (proofOk := !hasErrors) (hasSorry := false)
       (hasGaps := false) (hasDisallowedAxiom := false) (disallowedAxioms := #[])
     steps := #[] }

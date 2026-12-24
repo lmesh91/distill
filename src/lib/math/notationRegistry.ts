@@ -206,7 +206,9 @@ export function unicodeToLatex(expr: string, entries: NotationEntry[] = activeNo
 		const isWord = /^[A-Za-z0-9_]+$/.test(entry.symbol);
 		const pat = isWord ? `\\b${escapeRegex(entry.symbol)}\\b` : escapeRegex(entry.symbol);
 		const re = new RegExp(`(\\\\[A-Za-z]+)|${pat}`, 'g');
-		out = out.replace(re, (m, cmd?: string) => (cmd ? m : ` ${entry.latex} `));
+		// Before Lean has read it, `Nat → Nat` and `P → Q` look the same, and `\to` is right for both.
+		const latex = entry.symbol === '→' ? '\\to' : entry.latex;
+		out = out.replace(re, (m, cmd?: string) => (cmd ? m : ` ${latex} `));
 	}
 
 	// Preserve type-directed \to vs \Rightarrow; normalize \leftrightarrow to \iff

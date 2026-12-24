@@ -124,7 +124,7 @@ end SetsEngRT
 
   -- Project English → Lean and compile the generated Lean file cleanly!
   let leanDecls := engInsp.declarations.toList.map fun d =>
-    let hdr := (d.leanHeader?.getD "").replace "@[distill_name " "-- @[distill_name "
+    let hdr := (d.leanText).replace "@[distill_name " "-- @[distill_name "
     if d.role == "definition" || d.role == "structure" || d.role == "inductive" then
       hdr
     else
@@ -168,7 +168,7 @@ end IndRT
     throwError "[IndRT] Missing custom LaTeX template notation for ⊞"
   -- Verify the generated Lean view of the NNG induction proofs compiles cleanly on its own!
   let nngLeanDecls := indInsp.declarations.toList.map fun d =>
-    let hdr := ((d.leanHeader?.getD "").replace "@[distill_name " "-- @[distill_name ").replace "IndRT." ""
+    let hdr := ((d.leanText).replace "@[distill_name " "-- @[distill_name ").replace "IndRT." ""
     if d.role == "definition" || d.role == "structure" || d.role == "inductive" then
       hdr
     else

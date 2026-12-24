@@ -39,7 +39,7 @@ needs definition, adjective
 - Since R is transitive, R x z.
 - Since R x y and R y z, transitivity gives R x z.
 
-proof (R : α → α → Prop) (h : Symmetric R) (k : Transitive R) (x y : α) (hxy : R x y) : R x x
+proof {α : Type} (R : α → α → Prop) (h : Symmetric R) (k : Transitive R) (x y : α) (hxy : R x y) : R x x
 needs definition, adjective
 says
   Let R be a symmetric and transitive relation. If R x y, then R x x.

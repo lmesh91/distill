@@ -46,7 +46,7 @@ namespace CheckedCommand
 /-- The command `stx` of the document `text`, with Lean's state after it. -/
 def of (text : FileMap) (stx : Syntax) (state : Command.State) : CheckedCommand :=
   let start := stx.getPos?.getD 0
-  let position := text.toPosition start
+  let position := editorPosition text start
   { state, stx
     source := String.Pos.Raw.extract text.source start (stx.getTailPos?.getD start)
     line := position.line - 1
@@ -339,7 +339,7 @@ def assembleInspection (commands : Array (CommandTranslation × Nat)) (env? : Op
     | some env => collectAllNotations env (fileNotations.map (·.2))
     | none => builtinLogicNotations
   return {
-    declarations := (declarations.toList.mergeSort (·.span.startLine ≤ ·.span.startLine)).toArray
+    declarations := withOwnIds (declarations.toList.mergeSort (·.span.startLine ≤ ·.span.startLine)).toArray
     semanticTokens := translations.flatMap (·.semanticTokens)
     lines := (declarations.flatMap (·.lines) |>.toList.mergeSort (·.line ≤ ·.line)).toArray
     notations
@@ -348,8 +348,8 @@ def assembleInspection (commands : Array (CommandTranslation × Nat)) (env? : Op
     symbolAtoms }
 
 def TranslatedDocument.inspection (document : TranslatedDocument) : DocumentInspection :=
-  { assembleInspection (document.commands.map fun c => (c.translation, c.line))
-      (document.commands.back?.map (·.state.env)) (document.commands.flatMap (·.notations)) with
-    accounting := document.accounting }
+  let whole := assembleInspection (document.commands.map fun c => (c.translation, c.line))
+    (document.commands.back?.map (·.state.env)) (document.commands.flatMap (·.notations))
+  { whole with accounting := document.accounting : DocumentInspection }.withVerdict
 
 end Distill

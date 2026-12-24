@@ -142,7 +142,7 @@ run_cmd do
     -- The Lean recorded for the English steps must compile on its own.
     let d := second.inspection.declarations[0]!
     let body := (d.steps.toList.filterMap (·.leanSource?)).flatMap (·.splitOn "\n")
-    let header := ((d.leanHeader?.getD "").splitOn "\n").filter (!·.startsWith "@[distill_name")
+    let header := ((d.leanText).splitOn "\n").filter (!·.startsWith "@[distill_name")
     let third ← run env (header ++ body.map ("  " ++ ·))
     expect (third.errors.isEmpty) s!"[{tag}] generated Lean fails: {third.errors}\n{body}"
 
@@ -198,7 +198,7 @@ run_cmd do
     let d := o.inspection.declarations[0]!
     expect (d.declName == name) s!"title '{title}' gives {d.declName}"
     -- The title survives a trip through Lean.
-    let header := (d.leanHeader?.getD "").splitOn "\n"
+    let header := (d.leanText).splitOn "\n"
     let body := (d.steps.toList.filterMap (·.leanSource?)).flatMap (·.splitOn "\n")
     let lean ← run env (header ++ body.map ("  " ++ ·))
     let english := (lean.inspection.declarations[0]?.bind (·.fullEnglish?)).getD ""
@@ -221,7 +221,7 @@ run_cmd do
 -- The Lean view shows the same explicit and implicit arguments the theorem really has.
 run_cmd do
   let o ← run (← getEnv) (propGoal "signature" ++ ["  Proof omitted."])
-  let header := (o.inspection.declarations[0]!.leanHeader?).getD ""
+  let header := (o.inspection.declarations[0]!.leanText)
   expect ((header.splitOn "theorem signature (P Q : Prop) (h").length > 1) s!"signature: {header}"
 
 -- Numerals render as numbers.

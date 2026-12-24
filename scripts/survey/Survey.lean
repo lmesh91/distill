@@ -96,15 +96,28 @@ def surveySentences (env : Environment) (topics : List String) (list : Bool) : I
   let stated := total proofs (·.statement.isUnderstood)
   let proved := total proofs (·.proof.isUnderstood)
   let whole := total proofs (·.document.isUnderstood)
+  let accepted := total proofs (·.isAccepted)
   let text := s!"## English that is read\n\nOf the sentences in `scripts/survey/corpus`, **{count}** are \
     understood as their author meant them. {stated} of the theorems can be \
     stated in the author's words, and {proved} of their proofs check without a change when the theorem is given \
-    in Lean. **{whole}** are read as whole documents: the author's statement means the theorem, and the author's \
-    proof under it checks. {misread.size} sentences and statements are misread.\n\n" ++
+    in Lean. **{whole}** are complete as whole documents: the author's statement means the theorem, the author's \
+    proof under it checks, and the editor says so, which it does not if a reason is wrong or if Distill has to \
+    ask what is meant. Lean accepts {accepted}. {misread.size} sentences and statements are misread.\n\n" ++
     table ["Topic", "Sentences"] ((countBy sentences (#[·.topic]) good).map fun (k, c) => [k, toString c]) ++
     "\n" ++ table ["What a sentence needs", "Sentences"]
       ((countBy sentences (·.needs) good).qsort (·.2.all > ·.2.all) |>.map fun (k, c) => [k, toString c])
-  return { text, numbers := [("sentences", count.good), ("statements", stated.good), ("proofs", proved.good), ("documents", whole.good)], misread, gaps }
+  return { text, numbers := [("sentences", count.good), ("statements", stated.good), ("proofs", proved.good), ("documents", whole.good), ("accepted documents", accepted.good)], misread, gaps }
+
+/-- The survey says of a document what the badge in the editor says. These are documents that Lean accepts, and that are
+complete only if every reason is right and nothing has to be asked, and one that is another theorem. -/
+def misjudged? (env : Environment) : IO (Option String) := do
+  let state ← prepare env (corpusDir / "Preliminaries.lean")
+  let (_, proofs) ← checkCorpus state (corpusDir / ".." / "judged" / "cases.txt")
+  let judge (r : ProofResult) : String := match r.document with
+    | .understood => "complete" | .asked => "asked" | .misread _ => "misread" | .failed _ | .unread => "incomplete"
+  let expected := #["incomplete", "complete", "asked", "complete", "misread"]
+  let found := proofs.map judge
+  return if found == expected then none else some s!"The survey judges scripts/survey/judged/cases.txt as {found}, and not {expected}"
 
 unsafe def surveyLibrary (env : Environment) (files : List String) (list : Bool) : IO Report := do
   let root := (← findSysroot) / "src" / "lean"
@@ -210,6 +223,9 @@ unsafe def main (args : List String) : IO UInt32 := do
         --write` in `lean/`. CI runs `lake exe survey --check`, which fails when one of these numbers gets \
         worse, when something stops working that is not in `gaps.txt`, and when anything at all is misread.\n\n" ++ sentences.text ++ "\n" ++ library.text ++ "\n" ++ gallery.text
     if flags.contains "--check" then
+      if let some wrong ← misjudged? env then
+        IO.eprintln wrong
+        return 1
       let findings : Findings := {
         misread := misread.toList, gaps, knownGaps := gapsBefore, numbers, numbersBefore := before
         galleryIsClean := gallery.isClean }

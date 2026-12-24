@@ -9,7 +9,9 @@ function makeInspection(
 	hasSorry = false,
 	disallowedAxioms: string[] = []
 ): DocumentInspection {
+	const isVerified = status === 'verified' && !hasSorry && disallowedAxioms.length === 0;
 	return {
+		isVerified,
 		declarations: [
 			{
 				declName: 'foo',
@@ -31,7 +33,7 @@ function makeInspection(
 			isComplete: true,
 			obligations: 1,
 			unchecked: [],
-			isVerified: status === 'verified' && !hasSorry && disallowedAxioms.length === 0
+			isVerified
 		}
 	};
 }
@@ -45,8 +47,6 @@ function baseInput(overrides: Partial<DocumentStatusInput> = {}): DocumentStatus
 		structuredFromLean: true,
 		inspection: makeInspection('verified'),
 		inspectionIsCurrent: true,
-		viewMode: 'document',
-		declCount: 1,
 		hybridSource: 'theorem foo : True := by trivial',
 		lastEditAt: 1,
 		...overrides
@@ -89,38 +89,72 @@ test('computeDocumentStatus detects Incomplete from VerificationSummary without 
 	assert.equal(falsePositive.docStatus, 'Verified');
 });
 
-test('computeDocumentStatus surfaces disallowed axioms and split-view verification', () => {
+test('an axiom that is not allowed is named', () => {
 	const ax = computeDocumentStatus(
-		baseInput({
-			inspection: makeInspection('partial', false, ['myCustomAxiom'])
-		})
+		baseInput({ inspection: makeInspection('partial', false, ['myCustomAxiom']) })
 	);
 	assert.equal(ax.docStatus, 'Disallowed axiom: myCustomAxiom');
+});
 
-	const split = computeDocumentStatus(
-		baseInput({
-			viewMode: 'split',
-			leanViewStatus: 'checking'
-		})
-	);
-	assert.equal(split.toolbarStatus, 'Checking…');
+test('the badge is about what the author wrote, whatever the generated Lean does', () => {
+	const documents = {
+		Verified: baseInput(),
+		Incomplete: baseInput({ inspection: makeInspection('partial') }),
+		'Needs fix': baseInput({
+			leanDiagnostics: [
+				{
+					range: { start: { line: 0, character: 0 }, end: { line: 0, character: 5 } },
+					severity: 1,
+					message: 'no'
+				}
+			]
+		}),
+		'Checking…': baseInput({ inspectionIsCurrent: false })
+	};
+	for (const [badge, input] of Object.entries(documents))
+		for (const leanViewStatus of ['idle', 'checking', 'verified', 'error'] as const) {
+			const res = computeDocumentStatus({ ...input, leanViewStatus });
+			assert.equal(res.toolbarStatus, badge, leanViewStatus);
+			if (badge !== 'Verified') assert.equal(res.hybridVerified, false);
+		}
+	// And the Lean is judged by itself.
+	assert.equal(computeDocumentStatus(documents.Incomplete).leanViewVerified, true);
+	assert.equal(computeDocumentStatus(documents['Checking…']).leanViewVerified, false);
+});
+
+test('Lean that says something else than the document is found', () => {
+	const stating = (...types: [string, string | null][]): DocumentInspection => {
+		const inspection = makeInspection('verified');
+		inspection.declarations = types.map(([declName, meaning]) => ({
+			...inspection.declarations[0],
+			declName,
+			title: undefined,
+			meaning
+		}));
+		return inspection;
+	};
+	const find = (document: DocumentInspection, generated: DocumentInspection | null) =>
+		computeDocumentStatus(baseInput({ inspection: document, leanViewInspection: generated }))
+			.disagreements;
+	const both = stating(['a', 'P'], ['b', 'Q']);
+	const same = { different: [], unknown: [] };
+	assert.deepEqual(find(both, both), same);
+	assert.deepEqual(find(both, stating(['a', 'P'], ['b', 'P ∨ Q'])), { ...same, different: ['b'] });
+	assert.deepEqual(find(both, stating(['b', 'Q'])), { ...same, different: ['a'] });
+	// One more is a difference, and what nobody knows is not taken for the same.
+	assert.deepEqual(find(stating(['b', 'Q']), both), { ...same, different: ['a'] });
+	assert.deepEqual(find(both, stating(['a', 'P'], ['b', null])), { ...same, unknown: ['b'] });
+	assert.deepEqual(find(stating(['a', null]), stating(['a', null])), { ...same, unknown: ['a'] });
+	const examples = stating(['_example', 'P'], ['_example', 'Q']);
+	assert.deepEqual(find(examples, examples), same);
+	assert.equal(find(examples, stating(['_example', 'Q'], ['_example', 'P']))?.different.length, 2);
+	assert.equal(find(both, null), null);
 });
 
 test('computeDocumentStatus never reports Verified from an inspection of earlier text', () => {
-	for (const viewMode of ['document', 'code', 'split'] as const) {
-		const res = computeDocumentStatus(baseInput({ inspectionIsCurrent: false, viewMode }));
-		assert.equal(res.toolbarStatus, 'Checking…', viewMode);
-		assert.equal(res.hybridVerified || res.leanViewVerified, false, viewMode);
-	}
-});
-
-test('computeDocumentStatus reports an unfinished proof as Incomplete in every view', () => {
-	for (const viewMode of ['document', 'code', 'split'] as const) {
-		const res = computeDocumentStatus(
-			baseInput({ inspection: makeInspection('partial', true), leanViewStatus: 'idle', viewMode })
-		);
-		assert.equal(res.toolbarStatus, 'Incomplete', viewMode);
-	}
+	const res = computeDocumentStatus(baseInput({ inspectionIsCurrent: false }));
+	assert.equal(res.toolbarStatus, 'Checking…');
+	assert.equal(res.hybridVerified || res.leanViewVerified, false);
 });
 
 test('what is not shown can keep a document from being verified', () => {
@@ -151,8 +185,5 @@ test('what is not shown can keep a document from being verified', () => {
 test('without an account of the document nothing is verified', () => {
 	const inspection = makeInspection('verified');
 	delete inspection.accounting;
-	for (const viewMode of ['document', 'code', 'split'] as const) {
-		const res = computeDocumentStatus(baseInput({ inspection, viewMode, leanViewStatus: 'idle' }));
-		assert.notEqual(res.toolbarStatus, 'Verified');
-	}
+	assert.notEqual(computeDocumentStatus(baseInput({ inspection })).toolbarStatus, 'Verified');
 });

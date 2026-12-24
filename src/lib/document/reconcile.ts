@@ -21,7 +21,24 @@ import {
 	type StepPath,
 	type StepStatus
 } from './types.ts';
-import { computeBlockLineSpans, parseTopLevelBlocks, sourceLines } from './serialize.ts';
+import {
+	computeBlockLineSpans,
+	parseTopLevelBlocks,
+	serializeBlocks,
+	sourceLines,
+	type SourceLine
+} from './serialize.ts';
+import {
+	cutIntoPieces,
+	cutsFor,
+	declInPieces,
+	goesOnFrom,
+	linesOfPieces,
+	pieceAt,
+	withoutGenerated,
+	type Joined,
+	type Place
+} from './pieces.ts';
 
 export const sanitizeEnglishText = (s: string): string =>
 	s.includes('sorryAx') ? 'Proof incomplete (sorry).' : s;
@@ -276,13 +293,36 @@ const formatIndentedEnglish = (
 			.map((l) => `${indent}${l.trim()}`);
 	});
 
+/** For each place, what the document has there, and whether that starts at this place. */
+function knownPieces(doc: BlockDocument, starts: Place[]) {
+	const known: { line: SourceLine; start: Place }[] = [];
+	let at: Place = { line: -1, character: 0 };
+	let above = '';
+	sourceLines(doc).forEach((line, i) => {
+		if (i > 0 && goesOnFrom(line.joined, above))
+			at = { line: at.line, character: at.character + above.length };
+		else at = { line: at.line + 1, character: 0 };
+		known.push({ line, start: at });
+		above = line.text;
+	});
+	let i = 0;
+	return starts.map((place) => {
+		const isPast = (p: Place) =>
+			p.line > place.line || (p.line === place.line && p.character > place.character);
+		while (i + 1 < known.length && !isPast(known[i + 1].start)) i++;
+		const { line, start } = known[i];
+		const isHere = start.line === place.line && start.character === place.character;
+		return { line, isStart: isHere && line.offset === 0 };
+	});
+}
+
 /** Reconcile Lean `Distill.inspect` + `diagnostics` into a typed recursive `BlockDocument`. */
 export function reconcileInspection(
 	doc: BlockDocument,
 	inspection: DocumentInspection | null,
 	diagnostics: Diagnostic[]
 ): BlockDocument {
-	const errorDiags = diagnostics.filter((d) => d.severity === 1);
+	let errorDiags = diagnostics.filter((d) => d.severity === 1);
 	const findError = (s: number, e: number): string | undefined =>
 		errorDiags.find((d) => d.range.start.line >= s && d.range.start.line < Math.max(s + 1, e))
 			?.message;
@@ -307,33 +347,43 @@ export function reconcileInspection(
 		return next;
 	}
 
-	// What the document knows about each line. Lean's answer is about exactly these lines.
-	const source = sourceLines(doc);
-	const hybridLines = source.map((l) => l.text);
+	// Lean's answer is about exactly this text. From here on, a line is a piece of it.
+	const text = serializeBlocks(doc).split('\n');
+	const written = withoutGenerated(decls);
+	const pieces = cutIntoPieces(text, cutsFor(text, written));
+	const hybridLines = pieces.lines;
+	errorDiags = errorDiags.map((d) => {
+		const start = pieceAt(pieces, d.range.start);
+		const end = d.range.end && pieceAt(pieces, d.range.end);
+		return { ...d, range: { start, end } };
+	});
+	// What the document knows about each piece from before this answer.
+	const source = knownPieces(doc, pieces.starts);
 	/** The step that starts on a line, from before this answer. */
 	const prevStepAt = (line: number): StepNode | undefined =>
-		source[line]?.offset === 0 ? source[line].step : undefined;
+		source[line]?.isStart ? source[line].line.step : undefined;
+	const languageAt = (line: number) => source[line]?.line.language;
+	const slice = (from: number, to: number) => linesOfPieces(pieces, from, to);
+	const joinedAt = (line: number): { joined?: Joined } =>
+		pieces.joined[line] ? { joined: pieces.joined[line] } : {};
+	/** The blocks of what is not in a declaration. */
+	const blocksBetween = (from: number, to: number): DocBlock[] => {
+		const found = parseTopLevelBlocks(slice(from, to), false);
+		if (found[0] && pieces.joined[from]) found[0].joined = pieces.joined[from];
+		return found;
+	};
 	/** What a step was translated to, if it has not changed since. */
 	const translationOf = (prev: StepNode | undefined, rawLines: string[]): StepNode | undefined =>
 		prev && prev.rawLines.join('\n') === rawLines.join('\n') ? prev : undefined;
 
 	const declStartLine = (d: InteractiveDecl) =>
 		Math.min(d.span.startLine, d.headerSpan?.startLine ?? d.span.startLine);
-	// Lean counts attributes and the docstring as part of a declaration. Some declarations are made by
-	// another one (`@[to_additive]`) and have its lines: those lines are shown once.
-	const sortedDecls: InteractiveDecl[] = [];
-	for (const d of [...decls].sort((a, b) => declStartLine(a) - declStartLine(b))) {
-		const last = sortedDecls.at(-1);
-		if (!last || declStartLine(last) < declStartLine(d)) sortedDecls.push(d);
-		else if (!last.steps?.length && d.steps?.length) sortedDecls[sortedDecls.length - 1] = d;
-	}
+	const sortedDecls = written.map((d) => declInPieces(pieces, d));
 	const declStarts = sortedDecls.map((d) => Math.min(declStartLine(d), hybridLines.length));
 
 	const blocks: DocBlock[] = [];
 	if ((declStarts[0] ?? hybridLines.length) > 0)
-		blocks.push(
-			...parseTopLevelBlocks(hybridLines.slice(0, declStarts[0] ?? hybridLines.length), false)
-		);
+		blocks.push(...blocksBetween(0, declStarts[0] ?? hybridLines.length));
 
 	for (let di = 0; di < sortedDecls.length; di++) {
 		const iDecl: InteractiveDecl = sortedDecls[di];
@@ -360,7 +410,12 @@ export function reconcileInspection(
 				: iDecl.span.endLine;
 		}
 		headerEnd = Math.max(declStart, Math.min(headerEnd, nextDeclStart - 1));
-		const rawHeaderLines = hybridLines.slice(declStart, headerEnd + 1);
+		const headerLines = slice(declStart, headerEnd + 1);
+		// What is above "distill theorem" is for Lean.
+		const saidFrom =
+			headerLanguage === 'english' ? headerLines.findIndex((l) => l.startsWith('distill ')) : 0;
+		const rawHeaderLines = headerLines.slice(Math.max(0, saidFrom));
+		const preface = saidFrom > 0 ? headerLines.slice(0, saidFrom) : undefined;
 		if (
 			headerLanguage === 'english' &&
 			!rawHeaderLines.some((l) => l.trimStart().startsWith('distill '))
@@ -384,6 +439,7 @@ export function reconcileInspection(
 		if (!isNonProof) {
 			for (let ln = bodyEndExcl; ln < nextDeclStart; ln++) {
 				const l = hybridLines[ln] ?? '';
+				if (pieces.joined[ln]) break;
 				if (l.trim().length > 0 && leadingWhitespace(l).length === 0) break;
 				if (l.trim().length > 0) bodyEndExcl = ln + 1;
 			}
@@ -399,7 +455,7 @@ export function reconcileInspection(
 				inlineTermRichText = joinTexts(rawSteps);
 			}
 		} else if (isTermProof && bodyStart < bodyEndExcl) {
-			const rawLines = hybridLines.slice(bodyStart, bodyEndExcl);
+			const rawLines = slice(bodyStart, bodyEndExcl);
 			const indent = leadingWhitespace(rawLines[0] ?? '') || '  ';
 			const prev = prevStepAt(bodyStart);
 			const errMsg = findError(bodyStart, bodyEndExcl);
@@ -420,6 +476,7 @@ export function reconcileInspection(
 						vga
 					),
 					rawLines,
+					...joinedAt(bodyStart),
 					indent,
 					nestingDepth: 0,
 					englishLines: formatIndentedEnglish(rawSteps, indent),
@@ -503,7 +560,7 @@ export function reconcileInspection(
 								: g.endLine + 1;
 						const firstLine = (isLean && waitingFrom) || g.startLine;
 						waitingFrom = undefined;
-						const rawLines = hybridLines.slice(firstLine, ownEndExcl);
+						const rawLines = slice(firstLine, ownEndExcl);
 						const rawIndent = leadingWhitespace(hybridLines[g.startLine] ?? '') || '  ';
 						const needsDeep = depth > 0 && rawIndent.length <= parentIndent.length;
 						const displayIndent = needsDeep ? `${parentIndent}  ` : rawIndent;
@@ -529,7 +586,7 @@ export function reconcileInspection(
 							lastLen > 0 &&
 							maxEndChar < lastLen;
 						const hasErr = Boolean(errMsg) || partial;
-						const prevLang = source[g.startLine]?.language;
+						const prevLang = languageAt(g.startLine);
 						const language: StepLanguage =
 							hasErr && prevLang
 								? prevLang
@@ -586,6 +643,7 @@ export function reconcileInspection(
 							language,
 							status: deriveStepStatus(errMsg, partial, admitted, vga),
 							rawLines,
+							...(rawLines.length > 0 && joinedAt(firstLine)),
 							indent: displayIndent,
 							nestingDepth: primary.nestingDepth ?? depth,
 							englishLines,
@@ -613,7 +671,7 @@ export function reconcileInspection(
 						cursor = subtreeEndExcl;
 					} else {
 						const lineText = hybridLines[cursor] ?? '';
-						const isComment = lineText.trimStart().startsWith('--');
+						const isComment = ['--', '/-'].some((c) => lineText.trimStart().startsWith(c));
 						const above = out.at(-1);
 						if (!lineText.trim() && waitingFrom === undefined) {
 							// A blank line is part of what the author wrote.
@@ -621,7 +679,7 @@ export function reconcileInspection(
 								makeAuthoredNode({
 									id: makeBlockId('blank'),
 									kind: 'step',
-									language: source[cursor]?.language ?? headerLanguage,
+									language: languageAt(cursor) ?? headerLanguage,
 									status: 'verified',
 									rawLines: [lineText],
 									indent: lineText,
@@ -642,7 +700,8 @@ export function reconcileInspection(
 							above.kind !== 'remark' &&
 							above.rawLines.length
 						) {
-							above.rawLines.push(lineText);
+							if (pieces.joined[cursor]) above.rawLines[above.rawLines.length - 1] += lineText;
+							else above.rawLines.push(lineText);
 						} else if (waitingFrom === undefined && lineText.trim() !== '·') {
 							const prev = prevStepAt(cursor);
 							const errMsg = findError(cursor, cursor + 1);
@@ -650,9 +709,10 @@ export function reconcileInspection(
 								makeAuthoredNode({
 									id: prev?.id ?? makeBlockId('unres'),
 									kind: isComment ? 'remark' : (prev?.kind ?? 'step'),
-									language: source[cursor]?.language ?? headerLanguage,
+									language: languageAt(cursor) ?? headerLanguage,
 									status: errMsg ? 'error' : isAccepted ? 'verified' : 'unresolved',
 									rawLines: [lineText],
+									...joinedAt(cursor),
 									indent: leadingWhitespace(lineText) || '  ',
 									nestingDepth: prev?.nestingDepth ?? depth,
 									errorMessage: errMsg,
@@ -685,7 +745,10 @@ export function reconcileInspection(
 			title: iDecl.title ?? undefined,
 			role: iDecl.role ?? undefined,
 			headerLanguage,
+			preface,
 			rawHeaderLines,
+			leanDetails: headerLanguage === 'lean' ? iDecl.leanDetails?.split('\n') : undefined,
+			...joinedAt(declStart),
 			englishHeaderLines,
 			leanHeaderLines,
 			isTermProof,
@@ -698,8 +761,7 @@ export function reconcileInspection(
 			inlineTermRichText,
 			steps
 		} satisfies DeclBlock);
-		if (bodyEndExcl < nextDeclStart)
-			blocks.push(...parseTopLevelBlocks(hybridLines.slice(bodyEndExcl, nextDeclStart), false));
+		if (bodyEndExcl < nextDeclStart) blocks.push(...blocksBetween(bodyEndExcl, nextDeclStart));
 	}
 
 	return { blocks, structuredFromLean: true };

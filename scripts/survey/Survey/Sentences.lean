@@ -1,4 +1,5 @@
 import Distill
+import Distill.Core.SameTheorem
 import Survey.Corpus
 
 /-!
@@ -49,10 +50,12 @@ structure ProofResult where
   line : Nat
   theorem_ : String
   statement : Outcome
-  /-- `understood` if Lean accepts the whole proof. -/
+  /-- `understood` if Lean accepts the whole proof, whatever Distill says about its reasons. -/
   proof : Outcome
-  /-- The author's statement and proof together, as one theorem. -/
+  /-- The author's statement and proof together, as one theorem. `understood` if the author would see "Verified". -/
   document : Outcome
+  /-- Lean accepts the document, and it is the theorem that was meant. That is less than `document`. -/
+  isAccepted : Bool
   sentences : Nat
   /-- The sentences that Distill has no form for. -/
   unread : Array String
@@ -277,29 +280,20 @@ private def declare (stx : Syntax) (name : Name) : CommandElabM (Except String E
   let some info := (← getEnv).find? name | return .error "was not declared"
   return .ok info.type
 
-/-- Whether two theorems have the same objects, assumptions and conclusion. An author does not say which
-come first, or whether `P` and `Q` are one assumption or two. -/
-private def sameTheorem (a b : Expr) : MetaM Bool := do
-  if ← isDefEq a b then return true
-  forallTelescope b fun objects goal => do
-    let (args, _, given) ← forallMetaTelescope a
-    if args.size == 0 then return false
-    -- Objects have the same names in both. The others follow from what is said of them.
-    for arg in args do
-      let name := (← arg.mvarId!.getDecl).userName
-      for x in objects do
-        if (← x.fvarId!.getUserName) == name && !(← isProof x) && !(← arg.mvarId!.isAssigned) then
-          if ← isDefEq (← inferType arg) (← inferType x) then discard <| isDefEq arg x
-    unless ← same given goal do return false
-    let assumptions (xs : Array Expr) : MetaM (Array Expr) := do
-      (← xs.filterM isProof).flatMapM fun x => return conjuncts (← instantiateMVars (← inferType x))
-    let mut left ← assumptions objects
-    for fact in ← assumptions args do
-      let some i ← left.findIdxM? (isDefEq fact ·) | return false
-      left := left.eraseIdxIfInBounds i
-    let found ← (← args.filterM fun x => return !(← isProof x)).mapM instantiateMVars
-    let isOneToOne := found.all (·.isFVar) && (found.toList.eraseDups).length == found.size
-    return left.isEmpty && isOneToOne
+/-- What the author would be told about a document that Lean accepts: nothing, if the badge says "Verified". It is
+translated and judged by what the application uses. -/
+private def unfinishedInEditor? (source : String) : CommandElabM (Option String) := do
+  let state := { ← get with messages := {}, infoState := { enabled := true } }
+  let input := Parser.mkInputContext source "document.lean"
+  let checked ← IO.processCommandsIncrementally input {} state none
+  let commands := CheckedCommand.allFrom input.fileMap checked.initialSnap
+  let inspection := (← ({} : TranslatedDocument).update commands).inspection
+  if inspection.isVerified then return none
+  let warning? := checked.commandState.messages.toList.find? (·.severity == .warning)
+  let why ← match warning? with
+    | some m => m.data.toString
+    | none => pure (inspection.unfinished?.getD "it is not verified")
+  return some why
 
 private def checkProof (b : Block) (statement proof : String) (theorem_ : String) (means? : Option String) :
     CommandElabM ProofResult := do
@@ -317,7 +311,6 @@ private def checkProof (b : Block) (statement proof : String) (theorem_ : String
       | .ok stx => match ← declare stx `survey_meaning with
         | .ok type => pure type
         | .error e => throwError "{said}: {e}"
-  let meantName := if means?.isSome then `survey_meaning else main
   -- What the author's words state, with `proof` under them.
   let stateWith (name : Name) (proof : String) : CommandElabM Outcome := do
     let title := name.toString.replace "_" " "
@@ -327,19 +320,25 @@ private def checkProof (b : Block) (statement proof : String) (theorem_ : String
       | .ok type => pure type
     let asks := (← get).messages.toList.any (·.data.hasTag (· == English.unsaidNumbersTag))
     liftTermElabM do
-      let fresh (n : Name) (e : Expr) := do
-        let ps := ((← getEnv).find? n).elim [] (·.levelParams)
-        return e.instantiateLevelParams ps (← mkFreshLevelMVars ps.length)
-      if ← sameTheorem (← fresh meantName meant) (← fresh name type) then return .understood
+      let isMeant ← sameTheorem meant type (sameClaim := same) (orMoreGeneral := true)
+      -- That Lean guessed right is no merit of the statement: the author is asked all the same.
       if asks then return .asked
+      if isMeant then return .understood
       return .misread s!"{← ppExpr type}"
   let stated ← stateWith `survey_statement "  Proof omitted."
   -- The document as its author has it: the proof is about what the words above it say.
+  let outcome ← stateWith `survey_document proof
+  let isAccepted ← match outcome with
+    | .understood => pure <| (← liftCoreM (collectAxioms `survey_document)).all isAllowedAxiom
+    | _ => pure false
+  -- The author has nothing else in the document.
+  set saved
   let document ← do
-    let outcome ← stateWith `survey_document proof
     if !outcome.isUnderstood then pure outcome
-    else if (← liftCoreM (collectAxioms `survey_document)).all isAllowedAxiom then pure .understood
-    else pure (.failed "a step is not proved")
+    else if !isAccepted then pure (.failed "a step is not proved")
+    else match ← unfinishedInEditor? s!"distill theorem survey document\n{statement}\nproof\n{proof}" with
+      | none => pure .understood
+      | some why => pure (.failed s!"not verified in the editor: {why}")
   set saved
   let stx ← match ← parseCommand s!"theorem {main} {theorem_} := by\n{proof}" with
     | .error e => throwError "{theorem_}: {e}"
@@ -357,7 +356,7 @@ private def checkProof (b : Block) (statement proof : String) (theorem_ : String
         else pure (.failed "a step is not proved")
   set saved
   return { topic := b.topic, needs := b.needs, line := b.line, theorem_
-           statement := stated, proof := outcome, document, sentences := countSentences stx, unread }
+           statement := stated, proof := outcome, document, isAccepted, sentences := countSentences stx, unread }
 
 /-- Check one block. -/
 def checkBlock (b : Block) : CommandElabM (Array SentenceResult × Array ProofResult) := do

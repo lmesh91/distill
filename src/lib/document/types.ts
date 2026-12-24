@@ -1,3 +1,4 @@
+import type { Joined } from './pieces.ts';
 import type {
 	DocumentInspection,
 	MemberLine,
@@ -92,6 +93,7 @@ export interface StepNode {
 	language: StepLanguage;
 	status: StepStatus;
 	rawLines: string[];
+	joined?: Joined;
 	indent: string;
 	nestingDepth: number;
 	englishLines: string[] | null;
@@ -120,6 +122,7 @@ export interface PreludeBlock {
 	id: string;
 	kind: 'prelude';
 	rawLines: string[];
+	joined?: Joined;
 	/** The view that each line was typed in, for lines that Lean has not placed in a proof yet. */
 	typedIn?: (StepLanguage | undefined)[];
 }
@@ -129,6 +132,7 @@ export interface ProseBlock {
 	kind: 'prose';
 	lines: string[];
 	rawLeanLines?: string[];
+	joined?: Joined;
 }
 
 export interface DeclBlock {
@@ -138,9 +142,18 @@ export interface DeclBlock {
 	title?: string;
 	role?: string;
 	headerLanguage: StepLanguage;
+	/**
+	 * Documentation, attributes and names for Lean, in the lines above an English header. Document view does not
+	 * show them, so an edit there cannot change them.
+	 */
+	preface?: string[];
 	rawHeaderLines: string[];
+	/** The header goes on in the line where the block above ends. */
+	joined?: Joined;
 	englishHeaderLines: string[] | null;
 	leanHeaderLines: string[] | null;
+	/** The `preface` that this header in Lean gets if English takes its place. */
+	leanDetails?: string[];
 	isTermProof: boolean;
 	/** Lean accepts all of it, so its warnings are only about style. */
 	isVerified?: boolean;
@@ -159,6 +172,7 @@ export interface RemarkBlock {
 	id: string;
 	kind: 'remark';
 	rawLines: string[];
+	joined?: Joined;
 	indent: string;
 }
 
@@ -184,6 +198,10 @@ export interface ViewLineOwner {
 	bullet?: string;
 	/** The view that a line outside of a proof was typed in. */
 	typedIn?: StepLanguage;
+	/** The line is the source as it is written. */
+	isRaw?: boolean;
+	/** What else is on this line: pieces of the source that go on in it. */
+	others?: ViewLineOwner[];
 	detailId?: string;
 	detailDepth?: number;
 	detailKind?: StepKind;
@@ -219,6 +237,8 @@ export type BlockOp =
 			rawLines: string[];
 			typedIn?: (StepLanguage | undefined)[];
 	  }
+	/** Only the title. The statement stays as the author wrote it. */
+	| { op: 'rename_decl'; blockId: string; title: string; rawHeaderLines: string[] }
 	| { op: 'replace_decl_header'; blockId: string; language: StepLanguage; rawHeaderLines: string[] }
 	| {
 			op: 'replace_steps';
@@ -403,6 +423,7 @@ export function cloneBlock(b: DocBlock): DocBlock {
 		};
 	return {
 		...b,
+		...(b.preface && { preface: [...b.preface] }),
 		rawHeaderLines: [...b.rawHeaderLines],
 		englishHeaderLines: b.englishHeaderLines ? [...b.englishHeaderLines] : null,
 		leanHeaderLines: b.leanHeaderLines ? [...b.leanHeaderLines] : null,

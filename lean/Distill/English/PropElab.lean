@@ -478,6 +478,23 @@ def Described.saying (d : Described) (facts : Array Term) : Described := { d wit
 
 private def term (stx : Syntax) : Term := ⟨stx⟩
 
+/-- "If P, then Q". For Lean, `P → Q` can also be about the elements of a type `P`, and it takes that if nothing
+says what `P` is. In a sentence, what comes after "if" is a claim. -/
+private def implies (p q : Term) : MacroM Term := do
+  let claim (p : Term) : MacroM Term := if p.raw.isIdent then `((($p : Prop))) else return p
+  `($(← claim p) → $(← claim q))
+
+/-- The implications of a formula that is a claim, read in the same way. -/
+private partial def asClaim (stx : Syntax) : MacroM Syntax := do
+  if stx.isOfKind ``Lean.Parser.Term.arrow then
+    let (p, q) := (← asClaim stx[0], ← asClaim stx[2])
+    if !p.isIdent && !q.isIdent then return (stx.setArg 0 p).setArg 2 q
+    return (← implies ⟨p⟩ ⟨q⟩).raw.copyHeadTailInfoFrom stx
+  if [``«term_∧_», ``«term_∨_», ``«term_↔_»].any stx.isOfKind then
+    return (stx.setArg 0 (← asClaim stx[0])).setArg 2 (← asClaim stx[2])
+  if stx.isOfKind ``«term¬_» || stx.isOfKind ``Lean.Parser.Term.paren then return stx.setArg 1 (← asClaim stx[1])
+  return stx
+
 /-- A formula that may have words in it gets a better message if it means nothing. -/
 private def formula (stx : Syntax) : Term :=
   let isWord (s : Syntax) := s.isIdent && (let w := s.getId.toString; w.length > 1 && w.toList.all Char.isAlpha)
@@ -588,6 +605,10 @@ partial def describe (stx : Syntax) (names? : Option (Array Ident) := none) : Te
   let isTyped := stx[3].getNumArgs == 2
   let relationName? := if isTyped then none else relation?.bind (·.find? (·.isIdent))
   let names := named ++ listItems stx[2] ++ relationName?.toArray
+  -- "Let x be an integer y" gives two names to one object.
+  -- Whether a word is a name is not known while another one is not known.
+  if let some given := names? then if (stx.find? (·.isOfKind dcUnknown)).isNone then if let some other := names.find? fun x => !given.any (·.getId == x.getId) then
+    throwErrorAt other "'{other}' is another name for something that has one already"
   let names : Array Ident := names?.getD (names.map (⟨·⟩))
   let names := if names.isEmpty then #[mkIdent unnamed] else names
   -- "x, y ∈ A" is about both, but "m and n > m" is only about `n`.
@@ -653,9 +674,9 @@ partial def propToTerm (p : Syntax) (general : Bool) : TermElabM Term := withRef
     if let some (names, phrase) ← saysWhatKindHere? p[a] then
       -- "If n is an integer, then …" is about every integer, unless `n` is known already.
       let every ← forEvery (← describe phrase (some names)) (← sub b)
-      let known ← try `($(← sub a false) → $(← sub b false)) catch _ => sub b false
+      let known ← try liftMacroM (implies (← sub a false) (← sub b false)) catch _ => sub b false
       return term (mkNode ``ifNewTerm #[mkNullNode names, every, known])
-    let t ← `($(← sub a false) → $(← sub b false))
+    let t ← liftMacroM (implies (← sub a false) (← sub b false))
     return if general then term (mkNode ``generalTerm #[t]) else t
   match p.getKind with
   | `null => propToTerm p[0] general
@@ -731,6 +752,7 @@ partial def propToTerm (p : Syntax) (general : Bool) : TermElabM Term := withRef
 partial def meaning (stx : Syntax) (hasWords := false) : TermElabM Term := do
   if let `($x ∈ $_) := stx then
     if let some type ← typeOfMember? stx then return ofKind (← `(True)) type #[x]
+  let stx ← liftMacroM (asClaim stx)
   return if hasWords then term (mkNode ``formulaTerm #[stx]) else formula stx
 
 /-- `make` for each noun phrase in a list, around `body?`. -/

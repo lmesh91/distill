@@ -221,22 +221,26 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
     return (joinSentences sentences.toList,
       hdr ++ String.join (sentences.toList.map ("\n  " ++ ·.source)))
 
-/-- Render the canonical Lean 4 declaration header (`@[distill_name ...]\ntheorem ... := by`)
-corresponding to a proof declaration. The first `arity` of its variables and assumptions come before
-the colon, because its proof begins with them. -/
+/-- The Lean statement of a theorem, up to its proof: `theorem and_swap (P Q : Prop) … := by`. The first `arity` of
+its variables and assumptions come before the colon, because its proof begins with them. It gets as many types as Lean
+needs to read it as the same theorem, and if that is never enough, there is no such text. -/
 def renderLeanHeader (declName : Name) (declType : Expr) (title? : Option String := none)
-    (role : String := "theorem") (currNs : Name := .anonymous) (arity? : Option Nat := none) :
-    MetaM String := do
+    (role : String := "theorem") (currNs : Name := .anonymous) (arity? : Option Nat := none)
+    (modifiers : WrittenModifiers := {}) : MetaM (Option Faithful) := do
   let localName := declName.replacePrefix currNs .anonymous
   let arity ← match arity? with
     | some arity => pure arity
     | none => countExplicitBindersM declType
-  forallBoundedTelescope declType (some arity) fun fvars body => do
-    let bStr ← formatFVarBinders fvars true (some body) true
-    let bodyStr ← ppClaim body
-    if role == "example" then return s!"example{bStr} : {bodyStr} := by"
-    let attr := title?.map (s!"@[distill_name {·}]\n") |>.getD ""
-    return s!"{attr}theorem {localName}{bStr} : {bodyStr} := by"
+  let write (binders claim : String) : String :=
+    if role == "example" then s!"{modifiers.show}example{binders} : {claim} := by" else
+      s!"{modifiers.show (title?.map (s!"distill_name {·}")).toArray}theorem {localName}{binders} : {claim} := by"
+  for options in id :: moreTypes ++ [allArguments] do
+    let (short, long, claim) ← withOptions options <| forallBoundedTelescope declType (some arity) fun fvars body => do
+      return (← formatFVarBinders fvars true (some body) (omitAutoTypes := true), ← formatFVarBinders fvars, ← ppClaim body)
+    -- `{α : Type _}` need not be written.
+    for binders in if short == long then [short] else [short, long] do
+      if let some found ← Faithful.statement? declName declType binders claim write then return found
+  return none
 
 private def splitReplaceAtom (seg pat : String) (atom : RichText) : Option RichText :=
   match seg.splitOn pat with

@@ -1,4 +1,5 @@
 import Distill.Engine
+import Distill.Core.SameTheorem
 
 /-!
 # Testing what a proof looks like in English
@@ -47,35 +48,6 @@ private def withElabAlone (cmd : Syntax) (k : Array InfoTree → Array String �
   finally
     modify fun s => { s with messages := before.messages, infoState := before.infoState }
 
-/-- Whether `goal` is `known` with its variables and assumptions in another order, or a special case
-of it: whether using `known` on what `goal` assumes gives its conclusion. Universes are ignored:
-"Let f : α → β" allows more of them than most Lean theorems do. -/
-private def follows (known goal : Expr) : MetaM Bool := do
-  let anyLevels (e : Expr) : MetaM Expr := do
-    let levels := (collectLevelParams {} e).params
-    return e.instantiateLevelParamsArray levels (← levels.mapM fun _ => mkFreshLevelMVar)
-  let known ← anyLevels known
-  forallTelescope (← anyLevels goal) fun _ conclusion => do
-    let (args, _, result) ← forallMetaTelescope known
-    unless ← isDefEq result conclusion do return false
-    -- Assumptions say which objects are meant, so match them first.
-    let (assumptions, objects) := (← args.mapM fun a => return (a, ← isProof a)).partition (·.2)
-    for (arg, _) in assumptions ++ objects do
-      let arg := arg.mvarId!
-      unless ← arg.isAssigned do
-        unless ← arg.assumptionCore <||> synthesized arg do return false
-    return true
-where
-  synthesized (goal : MVarId) : MetaM Bool := do
-    let some inst ← try synthInstance? (← goal.getType) catch _ => pure none | return false
-    isDefEq (.mvar goal) inst
-
-/-- Whether two statements are the same, up to the order of their variables and assumptions. -/
-private def sameStatement (a b : Expr) : MetaM Bool := do
-  let assumptions (e : Expr) : MetaM Nat := forallTelescope e fun xs _ =>
-    return (← xs.filterM fun x => do isProp (← inferType x)).size
-  return (← assumptions a) == (← assumptions b) && (← follows a b) && (← follows b a)
-
 /-- The declaration that the command itself makes. `@[to_additive]` makes another one from it. -/
 private def writtenDecl? (trees : Array InfoTree) : CommandElabM (Option InteractiveDecl) := do
   let written := trees.foldl (init := #[]) fun names tree =>
@@ -91,7 +63,7 @@ def readBack? (english : String) (statement : Expr) : CommandElabM (Option Strin
     let some decl := ← writtenDecl? trees | return some "no declaration"
     if decl.verification.status != .verified then return some "the proof is not complete"
     let read := (← getConstInfo decl.declName.toName).type
-    unless ← liftTermElabM (sameStatement read statement) do
+    unless ← liftTermElabM (sameTheorem statement read (orMoreGeneral := true)) do
       return some "it states something else"
     return none
 
