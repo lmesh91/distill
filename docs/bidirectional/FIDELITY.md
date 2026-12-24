@@ -6,7 +6,9 @@ Lean's kernel checks the theorem that Lean was given. Distill also has to know t
 | --- | --- | --- |
 | Did Lean understand the author? | `English/Statement.lean`, `English/Understood.lean` | an error at the sentence |
 | Does the generated Lean say the same? | `Core/Faithful.lean`, `Core/Meaning.lean` | there is no generated Lean, and the author's text is shown |
-| Does the picture say the same? | `Core/HiddenConversions.lean` | the operation says where it takes place |
+| Does the English of a Lean declaration say the same? | `English/ReadAgain.lean`, `Core/Interface.lean` | it is marked, or the Lean is shown |
+| Does an explanation say what the step does? | `Informalize/StepCheck.lean` | the step is shown as Lean |
+| Does the picture say the same? | `Core/HiddenConversions.lean`, `Core/WholeNumbers.lean` | the operation says where it takes place |
 | Is everything checked? | `Translation/Accounting.lean`, `DocumentInspection.unfinished?` | not verified |
 
 There is no second representation of mathematics for this. Statements become Lean binders and terms, and every comparison is between Lean expressions.
@@ -25,7 +27,7 @@ There is no second representation of mathematics for this. Statements become Lea
 
 ## Does the generated Lean say the same?
 
-A `Faithful` is a text together with what it was found to say. Its constructor is private, and there are only two ways to one: Lean reads the text again and gets the same declaration, or the text is the author's own. `InteractiveDecl.leanHeader?` has this type, so a text that nobody has read again cannot reach the page.
+A `Faithful` is a text, and nothing else. Its constructor is private, and each way to one reads the *finished* text with Lean's parser and elaborator: what is pasted together afterwards could mean something else. There are two kinds. The author's own text needs no check. Every other text has to declare the same thing when Lean reads it again. `InteractiveDecl.leanHeader?` has this type, so there is no way to show Lean that was not read again.
 
 The comparison covers
 
@@ -36,13 +38,36 @@ The comparison covers
 - what the file itself defines and the declaration uses, however deep
 - that the text declares nothing else.
 
-If the usual text does not pass, it gets more types, and finally all arguments. If that does not pass either, there is no text. A translation belongs to the state of Lean after its command, so an edit above it makes a new one. `Faithful.isCurrent` asks the same question about any environment.
+If the usual text does not pass, it gets more types, and finally all arguments. If that does not pass either, there is no text.
+
+## Does the English say the same as Lean that somebody wrote?
+
+`Sentences` answers this for the statement of every theorem and definition. The English is read with Distill's own grammar and compared with the declaration (`English/ReadAgain.lean`, `Core/Interface.lean`). There are four results:
+
+| Result | What the page shows |
+| --- | --- |
+| the same declaration, and used in the same way | the English. It can take the place of the Lean. |
+| the same meaning, but used differently, such as another order of the arguments | the English, which cannot be edited: the title bar says so. An edit would break what uses the theorem. |
+| it cannot be read back | the English, with the mark "not checked" |
+| another theorem | the Lean |
+
+How a declaration is used is more than its meaning: the order, names and kinds of its arguments, default values, fields and constructors, universes, and modifiers. `Tests/Consumers.lean` replaces declarations by what Distill writes for them, and what uses them below has to compile.
 
 ## Does the picture say the same?
 
 A reader takes an operation to be about the numbers that its variables are. If Lean means other numbers, the conversion may only be hidden if a theorem says that it makes no difference, such as `((a + b : ℕ) : ℤ) = a + b`. The theorems are those of Lean's `norm_cast`, so there is no list in Distill that could be wrong, and other libraries bring their own. The question is asked for the relation, too: `a + b = c` among integers may only be shown without types if it is the same for natural numbers. If there is no theorem, the operation says where it takes place, as operations in algebra do: a −<sub>ℕ</sub> b > a −<sub>ℤ</sub> b. On hover, it says what it does, and the subscript says which function converts the result.
 
 A quotient is the exception, because mathematics has a notation for it. Every reader takes "a / b" for a fraction, also if `a` and `b` are integers, so a fraction needs no type, and Lean's quotient of natural numbers, which rounds, is written ⌊a / b⌋.
+
+Rounding is a question of values (`Core/WholeNumbers.lean`). The value that Lean gives an operation depends on its type, and it is compared with the one that a reader finds. If one of them is not known, as for a very large power, that counts as rounding, and the author has to say what is meant.
+
+## Does an explanation say what the step does?
+
+What a step of a Lean proof does is known: the goals before and after it, the proof between them, and the theorems in that. `Informalize/StepCheck.lean` compares it with the move that the English is written from. Everything the move claims, supposes, uses, cites or leaves to show has to occur there in its role. If something does not, the step is shown as Lean.
+
+Two steps that get one explanation are first made into one step, from the goals before the first to the goals after the last (`PlannedStep.mergedWith`).
+
+This does not ask whether everything was said: a step can do more than its sentence tells. It also does not cover the steps that are worked out from a proof term, and what automation did inside a step.
 
 ## What is certain by construction, by proof, and by test
 
@@ -60,12 +85,13 @@ By test:
 
 - `Tests/Counterexamples.lean`: every document that was once misunderstood goes the whole way, from the English to its Lean and back to the kernel. Nothing is ever removed from it.
 - `Tests/Mutations.lean`: theorems, definitions and sentences are changed in one place each, and every check has to notice
+- `Tests/StepMutations.lean`: one thing in each explanation is changed, and `problemsOf` has to find it
+- `Tests/Consumers.lean`: what uses a declaration still compiles when Distill's text takes its place
 - `Tests/Pictures.lean`: all formulas of a certain size are drawn, and no two with different values may look alike.
 
 A test of how one function works can go once one of these covers what it was for.
 
 ## Not yet
 
-- **English for a theorem that is written in Lean** is not read again before it is shown. The survey counts how many of these statements can be read back as the same theorem. The aim is a `Faithful` for English too, and a mark on the page where there is none.
-- **Steps of a proof.** What a step does is known: the goals before and after it, the proof term between them, and the constants in that. `Informalize/Plan.lean` keeps the claims of an explanation as Lean expressions until they are written down, so three things can be asked of each step without reading any text: that every claim is an assumption that the step adds or a goal that it leaves, that nothing it adds goes unsaid, and that every theorem it cites is in the proof term. The result belongs beside the step, as `Faithful` does beside a header.
+- **Whether an explanation says everything** that its step does, and the two exceptions above.
 - **A difference or quotient of natural numbers by itself**, `a - b`, is shown without its type, since its variables say what it is about. The reader still has to know that it is never negative.

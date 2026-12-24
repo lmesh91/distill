@@ -99,3 +99,15 @@ The whole document is still sent after every edit. For 50 short theorems that is
 ## 8. Measuring
 
 `lake exe survey` reports how much of Lean's own library is fully explained, and how many sentences from a corpus are read and proved. CI fails when either gets worse.
+
+## 9. What comes next
+
+In this order:
+
+1. **A first course on proofs.** Someone who has never seen Lean can write their homework. A setting for beginners asks for every step, and one for readers with experience fills in the details, as now.
+2. **All declarations in English.** Definitions, structures and classes can be written and read in English. Inductive types and instances have to follow, and each kind has to go both ways: from English to Lean and back.
+3. **Coverage** of course material, Lean's library and Mathlib.
+4. **Projects with several files**, with imports, and with concepts that one file defines and another uses.
+5. **Larger tests**: whole files and projects, there and back.
+6. **An extension for VS Code.** Each document has three files: the mixed document, its Lean and its English. The mixed document is the source, and the other two are made from it. An edit to one of those goes through the same checks as on the website, and two edits that do not fit together are a conflict that the author resolves, never a silent choice. The logic in `src/lib/document` is shared.
+7. **Algorithms and models of software.** Programs need words of their own: pre- and postconditions, invariants of loops and recursions, why something ends, states and transitions, and running times. First binary search, insertion sort and Euclid's algorithm, then a small state machine such as a lock. This needs the inductive types of 2 and the projects of 4.
