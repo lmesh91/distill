@@ -1,3 +1,4 @@
+import Distill.English.Mismatch
 import Lean
 import Distill.Core.Registry
 import Distill.Core.Moves
@@ -1007,7 +1008,10 @@ def distillPropToTerm (p : Syntax) (autoGeneralize : Bool := true) : TermElabM T
 /-- Elaborate a proposition in the current tactic context. -/
 def elabDistillProp (stx : Syntax) : TacticM Expr := withMainContext do
   -- A mistake in the sentence is all there is to say. What follows from it would only confuse.
-  let prop ← Term.withoutErrToSorry <| Tactic.elabTermEnsuringType (← distillPropToTerm stx) (mkSort Level.zero)
+  let term ← distillPropToTerm stx
+  let prop ← try Term.withoutErrToSorry <| Tactic.elabTermEnsuringType term (mkSort Level.zero) catch e =>
+    let some (place, message) ← mismatch? stx | throw e
+    throwErrorAt place message
   instantiateMVars prop
 
 private def readings? (p : Syntax) : Option Syntax :=

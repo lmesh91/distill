@@ -381,14 +381,6 @@ def plainBinders (lines : Array Syntax) (explicitBinders : Bool) :
     Term.synthesizeSyntheticMVarsNoPostponing
     xs.mapM showBinder
 
-/-- Lower statement lines for a theorem, lemma or example, which must have a conclusion. -/
-private def lowerStatementLines (lines : Array Syntax) :
-    CommandElabM (Array (TSyntax `Lean.Parser.Term.bracketedBinder) × TSyntax `term) := do
-  let (setting, some conclusion) ← formOfLines lines
-    | throwError "this statement has no conclusion, such as `Then P.`"
-  let (binders, some concl) ← lowerForm setting conclusion | unreachable!
-  return (binders, concl)
-
 /-- What a theorem with these variables and this claim says. -/
 private def typeOfBinders (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder)) (claim : Term) : CommandElabM Expr :=
   runTermElabM fun _ => do
@@ -400,6 +392,33 @@ private def typeOfBinders (binders : Array (TSyntax `Lean.Parser.Term.bracketedB
       let xs := (← getLCtx).getFVars.filter fun x => !outside.contains x.fvarId!
       let type ← instantiateMVars (← mkForallFVars xs (← instantiateMVars claim) (usedOnly := false))
       instantiateMVars (← Term.levelMVarToParam type)
+
+/-- If Lean cannot make sense of a statement because of two things that do not fit together, say which, at its first line with that. What Lean
+says about it is not for the author, so there are only the `messages` from before. -/
+private def checkFits (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder)) (claim : Term) (messages : MessageLog) :
+    CommandElabM Unit := do
+  let now := (← get).messages
+  let makesSense ← try discard <| typeOfBinders binders claim; pure true catch _ => pure false
+  modify ({ · with messages := now })
+  if makesSense then return
+  for n in [0:binders.size + 1] do
+    let line : Syntax := (binders[n]?.map (·.raw)).getD claim
+    let found? ← try
+        runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders (binders.extract 0 n) fun _ => mismatch? line
+      catch _ => break
+    if let some (place, message) := found? then
+      modify ({ · with messages })
+      throwErrorAt place message
+
+/-- Lower statement lines for a theorem, lemma or example, which must have a conclusion. -/
+private def lowerStatementLines (lines : Array Syntax) :
+    CommandElabM (Array (TSyntax `Lean.Parser.Term.bracketedBinder) × TSyntax `term) := do
+  let (setting, some conclusion) ← formOfLines lines
+    | throwError "this statement has no conclusion, such as `Then P.`"
+  let messages := (← get).messages
+  let (binders, some concl) ← lowerForm setting conclusion | unreachable!
+  checkFits binders concl messages
+  return (binders, concl)
 
 def mkRpcSpan? (fm : FileMap) (startStx endStx : Syntax) : Option RpcSpan := do
   let s ← startStx.getPos? (canonicalOnly := true)
