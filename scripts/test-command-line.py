@@ -3,6 +3,7 @@
 
 import json
 import pathlib
+import re
 import subprocess
 import tempfile
 
@@ -81,6 +82,35 @@ def verify(paths: dict[str, str], folder: str) -> None:
     assert distill("verify").returncode == 2
 
 
+def new_project(folder: str) -> None:
+    """The project in `docs/new-project.md`, with this checkout in the place of the one on GitHub."""
+    page = (LEAN_DIR.parent / "docs/new-project.md").read_text()
+    toolchain, lakefile, basic, sums, _ = re.findall(r"```\w*\n(.*?)```", page, re.DOTALL)
+    assert toolchain == (LEAN_DIR / "lean-toolchain").read_text().strip() + "\n", "the page names another version of Lean"
+    lakefile, n = re.subn(r'git = .*\nrev = .*\nsubDir = "lean"\n', f'path = "{LEAN_DIR}"\n', lakefile)
+    assert n == 1
+    project = pathlib.Path(folder) / "project"
+    (project / "Homework").mkdir(parents=True)
+    files = {
+        "lean-toolchain": toolchain,
+        "lakefile.toml": lakefile,
+        "Homework.lean": "import Homework.Basic\nimport Homework.Sums\n",
+        "Homework/Basic.lean": basic,
+        "Homework/Sums.lean": sums,
+    }
+    for name, text in files.items():
+        (project / name).write_text(text)
+
+    def lake(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["lake", *args], cwd=project, capture_output=True, text=True)
+
+    build = lake("build")
+    assert build.returncode == 0, build.stdout + build.stderr
+    run = lake("exe", "distill", "verify", "Homework/Basic.lean", "Homework/Sums.lean")
+    assert run.returncode == 0, run.stdout + run.stderr
+    print("[PASS] a project of its own, with two files")
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory() as folder:
         paths = {}
@@ -109,6 +139,7 @@ def main() -> None:
         assert "distill theorem swap" in run.stdout, "the other files are still translated"
 
         verify(paths, folder)
+        new_project(folder)
 
         assert distill(folder + "/missing.lean").returncode == 1
         assert distill().returncode == 2
