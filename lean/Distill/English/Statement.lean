@@ -681,7 +681,7 @@ def ignoreUnusedInEnglish : Lean.Linter.IgnoreFunction := fun _ stack _ =>
   stack.any fun (s, _) =>
     s.isOfKind ``distillTheoremCmd || s.isOfKind ``distillLemmaCmd ||
       s.isOfKind ``distillExampleCmd || s.isOfKind ``distillDefCmd || s.isOfKind ``distillWordsCmd ||
-      s.isOfKind ``distillStructureSaid || s.isOfKind ``distillInductiveSaid || s.isOfKind ``distillInstanceCmd
+      s.isOfKind ``distillStructureSaid || s.isOfKind ``distillInductiveSaid || s.isOfKind ``distillInstanceCmd || s.isOfKind `Distill.English.distillTextbook
 
 /-- Elaborate a lowered declaration whose English proof warns about unfinished work on the step
 where it happens, dropping Lean's extra "declaration uses `sorry`" on the header. A literal Lean

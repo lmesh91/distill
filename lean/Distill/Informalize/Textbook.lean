@@ -1,0 +1,150 @@
+import Distill.Core.Operations
+import Distill.Informalize.Members
+
+/-!
+# Lean's declarations as a textbook has them
+
+The other direction of `English/Textbook.lean`: a class on a type that extends `Add` and `Mul` and has laws is said as "A field is a set K
+with binary operations + and * such that for all a, b, c ∈ K:". What only Lean needs, such as the names of the laws, is returned beside
+the text. Nothing here has to be careful about whether the text says enough, since it is read again: see `Core.Sentences`.
+-/
+
+namespace Distill.Informalize
+
+open Lean Meta Distill.Core
+
+/-- A definition as a textbook has it. -/
+structure TextbookText where
+  title : String
+  /-- With the spaces before each line. -/
+  lines : Array (String × Phrase)
+  /-- The names of the laws, for the line that only Lean reads. -/
+  names : Array String := #[]
+
+/-- "partially ordered set" for `PartiallyOrderedSet` and `partially_ordered_set` -/
+private def wordsOfName (name : Name) : String :=
+  let letters := name.getString!.toList
+  let spaced := letters.foldl (init := "") fun s c =>
+    if c == '_' then s ++ " " else if c.isUpper && !s.isEmpty && !s.endsWith " " then s ++ " " ++ c.toLower.toString else s ++ c.toLower.toString
+  spaced
+
+private def titleOf (env : Environment) (name : Name) : String :=
+  ((findByDecl? env name).map (·.phrase)).getD (wordsOfName name)
+
+private def articleFor (words : String) : String := if "aeiou".contains words.front then "An" else "A"
+
+/-- "binary operation" and `+` for `Add K`, and "element" and `0` for `Zero K`. -/
+private def symbolOf? (cls inst K : Expr) : MetaM (Option (String × String)) := do
+  withLocalDeclD `x K fun x => withLocalDeclD `y K fun y => do
+    let print (xs : Array Expr) : MetaM (Option (String × Bool)) := do
+      let some e ← (try operationOf? cls inst xs catch _ => pure none) | return none
+      return some ((← ppExpr e).pretty 1000, (← inferType e).isProp)
+    if let some (text, isProp) ← print #[x, y] then
+      let some symbol := ((text.dropPrefix? "x ").bind (·.dropSuffix? " y")).map (·.toString) | return none
+      return some (if isProp then "relation" else "binary operation", symbol)
+    if let some (text, false) ← print #[x] then
+      let symbol := if text.startsWith "x" then (text.drop 1).toString else (text.dropEnd 1).toString
+      return some ("unary operation", symbol)
+    if let some (text, _) ← print #[] then return some ("element", text)
+    return none
+
+private def plain (s : String) : Phrase := s
+
+private def list (items : List String) : String := (listPhrases (items.map plain)).source
+
+/-- "If P and Q, then R" for `P → Q → R` -/
+private partial def sayLaw (claim : Expr) (premises : Array Phrase) : MetaM Phrase := do
+  if claim.isArrow then if ← isProp claim.bindingDomain! then
+    return ← sayLaw claim.bindingBody! (premises.push (← sayProp claim.bindingDomain!))
+  let said ← sayProp claim
+  if premises.isEmpty then return said.capitalize
+  return say "If {premises}, then {claim}" [("premises", listPhrases premises.toList), ("claim", said)]
+
+/-- "A field is a set K with …", for a class on a type. -/
+private def saySet? (ind : InductiveVal) : MetaM (Option TextbookText) := do
+  let env ← getEnv
+  unless isClass env ind.name && ind.numParams == 1 do return none
+  forallBoundedTelescope ind.type (some 1) fun params _ => do
+    let #[K] := params | return none
+    unless (← inferType K).isSort && (← K.fvarId!.getBinderInfo).isExplicit do return none
+    forallTelescope (← instantiateForall (← getConstInfo ind.ctors[0]!).type params) fun fields _ => do
+      let mut given : Array (String × Array String) := #[]
+      let mut laws : Array (Name × Array Name × Expr) := #[]
+      let mut letters : Array Name := #[]
+      for x in fields do
+        let d ← x.fvarId!.getDecl
+        if d.binderInfo.isInstImplicit then
+          let some (kind, symbol) ← symbolOf? d.type x K | return none
+          given := match given.back? with
+            | some (kind', symbols) => if kind == kind' then given.pop.push (kind, symbols.push symbol) else given.push (kind, #[symbol])
+            | none => #[(kind, #[symbol])]
+        else if ← isProp d.type then
+          let mut names := #[]
+          let mut type := d.type
+          while type.isForall && type.bindingDomain! == K && type.bindingInfo!.isExplicit do
+            names := names.push type.bindingName!.eraseMacroScopes
+            type := type.bindingBody!
+          for a in names do unless letters.contains a do letters := letters.push a
+          laws := laws.push (d.userName.eraseMacroScopes, names, d.type)
+        else return none
+      if given.isEmpty || laws.isEmpty then return none
+      let set := toString (← K.fvarId!.getUserName)
+      let title := titleOf env ind.name
+      let things := given.toList.map fun (kind, symbols) => match symbols.size, kind with
+        | 1, "element" => s!"an element {symbols[0]!}"
+        | 1, _ => s!"a {kind} {symbols[0]!}"
+        | _, _ => s!"{kind}s {list symbols.toList}"
+      let forAll : Phrase := if letters.isEmpty then "" else
+        " for all " ++ mathPhrase s!"{", ".intercalate (letters.toList.map toString)} ∈ {set}"
+      let first := say "{A} {title} is a set {set} with {things} such that{forAll}:" [("A", articleFor title), ("title", title), ("set", mathPhrase set),
+        ("things", listPhrases (things.map plain)), ("forAll", forAll)]
+      let said ← laws.mapM fun (_, names, type) => do
+        let rec inside (names : List Name) (type : Expr) : MetaM Phrase := match names with
+          | [] => sayLaw type #[]
+          | n :: rest => withLocalDeclD n K fun a => inside rest (type.bindingBody!.instantiate1 a)
+        return ("  ", say "- {claim}." [("claim", ← inside names.toList type)])
+      return some { title, lines := #[("  ", first)] ++ said, names := laws.map (toString ·.1) }
+
+/-- "The binary trees are defined inductively by the following rules:" -/
+private def sayRules? (ind : InductiveVal) : MetaM (Option TextbookText) := do
+  let env ← getEnv
+  unless ind.numParams == 0 && ind.numIndices == 0 && ind.type == .sort 1 do return none
+  let one := titleOf env ind.name
+  let many := pluralize one
+  let mut lines : Array (String × Phrase) := #[("  ", (s!"The {many} are defined inductively by the following rules:" : Phrase))]
+  for c in ind.ctors do
+    let some rule ← forallTelescope (← getConstInfo c).type fun args _ => withShownNames args fun hidden => do
+        let mut groups : Array (Expr × Array String) := #[]
+        for x in args do
+          let d ← x.fvarId!.getDecl
+          if !d.binderInfo.isExplicit || (← isProp d.type) || hidden.contains d.fvarId then return none
+          let name := toString (← x.fvarId!.getUserName)
+          groups := match groups.back? with
+            | some (type, names) => if type == d.type then groups.pop.push (type, names.push name) else groups.push (d.type, #[name])
+            | none => #[(d.type, #[name])]
+        let premises ← groups.mapM fun (type, names) => do
+          let isSelf := type.isConstOf ind.name
+          let noun? ← if isSelf then pure none else typeNoun? type
+          if !isSelf && noun?.isNone then return none
+          let word := if names.size == 1 then (noun?.map (·.one.source)).getD one else (noun?.map (·.many.source)).getD many
+          let words : Phrase := if names.size == 1 then withArticle (word : Phrase) else word
+          return some (listPhrases (names.toList.map mathPhrase) ++ (if names.size == 1 then " is " else " are ") ++ words)
+        let some premises := premises.mapM id | return none
+        let name := c.getString!
+        let letters ← args.toList.mapM fun x => return toString (← x.fvarId!.getUserName)
+        let made := if args.isEmpty then plain name.capitalize else
+          mathPhrase s!"{name}({", ".intercalate letters})"
+        let conclusion := made ++ " is " ++ withArticle (one : Phrase)
+        return some (if premises.isEmpty then ("- " : Phrase) ++ conclusion ++ "." else
+          say "- If {premises}, then {conclusion}." [("premises", listPhrases premises.toList), ("conclusion", conclusion)])
+      | return none
+    lines := lines.push ("  ", rule)
+  return some { title := many, lines := lines.push ("  ", (s!"These are the only {many}." : Phrase)) }
+
+/-- `declName` as a textbook has it, if there is such a text. -/
+def sayTextbook? (declName : Name) : MetaM (Option TextbookText) := do
+  let env ← getEnv
+  let some (.inductInfo ind) := env.find? declName | return none
+  if isStructure env declName then saySet? ind else sayRules? ind
+
+end Distill.Informalize

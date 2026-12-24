@@ -26,11 +26,21 @@ namespace Distill.English
 
 open Lean Meta Elab Command Distill.Core
 
+/-- `stx`, which was read from a text that Distill made, as something that belongs to `place`. Its own positions are those in that text,
+and whoever takes them for positions in the author's file marks words that have nothing to do with it. -/
+partial def madeAt (place : Syntax) (stx : Syntax) : Syntax :=
+  let info := SourceInfo.fromRef place
+  match stx with
+  | .node _ kind args => .node info kind (args.map (madeAt place))
+  | .atom _ s => .atom info s
+  | .ident _ raw name resolved => .ident info raw name resolved
+  | .missing => .missing
+
 /-- Parse and elaborate a generated Lean command string, attributing parse errors to `stx`. -/
 def elabCommandString (stx : Syntax) (src : String) : CommandElabM Unit := do
   match Parser.runParserCategory (← getEnv) `command src with
   | .error err => throwErrorAt stx "failed to elaborate generated Lean command `{src}`: {err}"
-  | .ok cmdStx => elabCommand cmdStx
+  | .ok made => elabCommand (madeAt stx made)
 
 /-- Elaborate inline notation and LaTeX clauses attached to a `distill def`/`structure`/`inductive`
 declaration, registering them in `notationRegistryExt` and returning the corresponding Lean
@@ -99,7 +109,7 @@ private def elabNotationClauses
 
 /-! ## What a sentence defines -/
 
-private abbrev Binder := TSyntax `Lean.Parser.Term.bracketedBinder
+abbrev Binder := TSyntax `Lean.Parser.Term.bracketedBinder
 
 /-- A definition, as read from its sentence. -/
 private structure Defined where
@@ -144,11 +154,11 @@ private def applied? (params words : List String) : Option Name := do
   return f.toName
 
 /-- See `recordUse`. -/
-private structure NameOfDefined where
+structure NameOfDefined where
   deriving TypeName
 
 /-- This name is used as the name of what is defined, and not in what Lean reads. See `English/Understood.lean`. -/
-private def recordUse (x : Syntax) : CommandElabM Unit :=
+def recordUse (x : Syntax) : CommandElabM Unit :=
   pushInfoLeaf (.ofCustomInfo { stx := x, value := Dynamic.mk NameOfDefined.mk })
 
 /-- `f (n + 1) = n * f n` as a case of the function `f`. -/
@@ -226,7 +236,7 @@ private def leanText (name : Name) (d : Defined) (options : Options → Options)
     | _, value? => `(command| def $id:ident $binders* : $type := $(← PrettyPrinter.delab (← instantiateMVars value?.get!)))
   return toString (← liftCoreM (PrettyPrinter.ppCommand shown))
 
-private def elabDefinition (stx : Syntax) (preface : Preface) : CommandElabM Unit := onPaper do
+def elabDefinition (stx : Syntax) (preface : Preface) : CommandElabM Unit := onPaper do
   let title := extractTitlePhrase stx[2]
   let titleName ← declNameOfTitle title (preserveSingleCase := true)
   let rawBinders : Array Binder := stx[3].getArgs.map (⟨·⟩)
@@ -317,7 +327,7 @@ def elabDistillWords : CommandElab := fun stx => do
 /-- What a `distill phrase` command says that its words mean. -/
 def valueOfWords (stx : Syntax) : CommandElabM Expr := return (← readWords stx).2.2.1
 
-private def elabStructureLike (stx : Syntax) (preface : Preface) : CommandElabM Unit := do
+def elabStructureLike (stx : Syntax) (preface : Preface) : CommandElabM Unit := do
   let title := extractTitlePhrase stx[2]
   let shortName ← preface.name?.getDM (declNameOfTitle title (preserveSingleCase := true))
   let fullName := (← getCurrNamespace) ++ shortName
@@ -352,7 +362,7 @@ private def elabStructureLike (stx : Syntax) (preface : Preface) : CommandElabM 
 @[command_elab distillStructureCmd]
 def elabDistillStructure : CommandElab := fun stx => elabStructureLike stx {}
 
-private def elabInductiveLike (stx : Syntax) (preface : Preface) : CommandElabM Unit := do
+def elabInductiveLike (stx : Syntax) (preface : Preface) : CommandElabM Unit := do
   let title := extractTitlePhrase stx[2]
   let shortName ← preface.name?.getDM (declNameOfTitle title (preserveSingleCase := true))
   let fullName := (← getCurrNamespace) ++ shortName
@@ -411,15 +421,15 @@ def elabDistillInductive : CommandElab := fun stx => elabInductiveLike stx {}
 Each sentence says one member. What it introduces or supposes is read like the setting of a theorem, below the members before it. -/
 
 /-- A term in one line. -/
-private def textOf (stx : Syntax) : CommandElabM String := do
+def textOf (stx : Syntax) : CommandElabM String := do
   let shown ← liftCoreM (PrettyPrinter.ppTerm ⟨stx⟩)
   return " ".intercalate ((shown.pretty 100000).split Char.isWhitespace |>.toStringList.filter (!·.isEmpty))
 
 /-- The parts of a binder that `showBinder` made. -/
-private def nameAndType (b : Binder) : Ident × Term :=
+def nameAndType (b : Binder) : Ident × Term :=
   if b.raw.isOfKind ``Lean.Parser.Term.instBinder then (⟨b.raw[1][0]⟩, ⟨b.raw[2]⟩) else (⟨b.raw[1][0]⟩, ⟨b.raw[2][1]⟩)
 
-private def textOfBinder (b : Binder) : CommandElabM String := do
+def textOfBinder (b : Binder) : CommandElabM String := do
   -- What the author wrote in Lean can have several names in it.
   if (b.raw.getPos? (canonicalOnly := true)).isSome then return ((b.raw.unsetTrailing.reprint).getD "").trimAscii.toString
   let (x, type) := nameAndType b
@@ -428,10 +438,10 @@ private def textOfBinder (b : Binder) : CommandElabM String := do
     else if b.raw.isOfKind ``Lean.Parser.Term.instBinder then s!"[{inside}]" else s!"\{{inside}}"
 
 /-- "an integer x" as "Let an integer x." -/
-private def introductionOf (objects : Syntax) : Syntax := mkNode ``dsLet #[mkAtom "Let ", objects, mkAtom "."]
+def introductionOf (objects : Syntax) : Syntax := mkNode ``dsLet #[mkAtom "Let ", objects, mkAtom "."]
 
 /-- Declare what `src` says, and record what it is in Lean. -/
-private def declareSaid (stx : Syntax) (preface : Preface) (fullName : Name) (title : String) (kind : ConceptKind) (role src : String) :
+def declareSaid (stx : Syntax) (preface : Preface) (fullName : Name) (title : String) (kind : ConceptKind) (role src : String) :
     CommandElabM Unit := do
   let before ← getEnv
   elabCommandString stx (preface.modifiers.show ++ src)
@@ -453,7 +463,7 @@ private def explicitly (b : Binder) : CommandElabM Binder := do
   let (x, type) := nameAndType b
   `(bracketedBinder| ($x : $type))
 
-private def elabStructureSaid (stx : Syntax) (preface : Preface) : CommandElabM Unit := onPaper do
+def elabStructureSaid (stx : Syntax) (preface : Preface) : CommandElabM Unit := onPaper do
   let title := extractTitlePhrase stx[2]
   let shortName ← preface.name?.getDM (declNameOfTitle title (preserveSingleCase := true))
   let parameters ← parametersOf stx
@@ -502,7 +512,7 @@ private def elabStructureSaid (stx : Syntax) (preface : Preface) : CommandElabM 
 @[command_elab distillStructureSaid]
 def elabDistillStructureSaid : CommandElab := fun stx => elabStructureSaid stx {}
 
-private def elabInductiveSaid (stx : Syntax) (preface : Preface) : CommandElabM Unit := onPaper do
+def elabInductiveSaid (stx : Syntax) (preface : Preface) : CommandElabM Unit := onPaper do
   let title := extractTitlePhrase stx[2]
   let shortName ← preface.name?.getDM (declNameOfTitle title (preserveSingleCase := true))
   let parameters ← parametersOf stx
@@ -541,7 +551,7 @@ def elabDistillInductiveSaid : CommandElab := fun stx => elabInductiveSaid stx {
 
 /-! ## Operations of a type -/
 
-private def elabInstanceSaid (stx : Syntax) (preface : Preface) : CommandElabM Unit := onPaper do
+def elabInstanceSaid (stx : Syntax) (preface : Preface) : CommandElabM Unit := onPaper do
   let binders ← plainBinders stx[3].getArgs (explicitBinders := true)
   let (written, meaning) := (stx[6], stx[8])
   let isElement := written.getArgs[0]?.any fun s => s.isAtom && s.getAtomVal.trimAscii.toString == "the"
@@ -555,9 +565,7 @@ private def elabInstanceSaid (stx : Syntax) (preface : Preface) : CommandElabM U
     let pending := (← getThe Term.State).pendingMVars
     let applied ← if isElement then do
         let type ← Term.elabType written[4]
-        let level ← getDecLevel type
-        let number := mkRawNatLit (written[2].isNatLit?.getD 0)
-        pure <| mkApp3 (.const ``OfNat.ofNat [level]) type number (← mkFreshExprMVar (mkApp2 (.const ``OfNat [level]) type number))
+        numberWithoutInstance type (written[2].isNatLit?.getD 0)
       else instantiateMVars (← withTheReader Term.Context ({ · with ignoreTCFailures := true }) <| Term.withoutErrToSorry <| Term.elabTerm operation none)
     modifyThe Term.State ({ · with pendingMVars := pending })
     let some cls ← classOfOperation? applied | throwErrorAt written "this is no operation that a type can still be given, such as 'p + q'. \
@@ -591,21 +599,5 @@ private def elabInstanceSaid (stx : Syntax) (preface : Preface) : CommandElabM U
 /-- Command elaborator for `distill instance`. -/
 @[command_elab distillInstanceCmd]
 def elabDistillInstance : CommandElab := fun stx => elabInstanceSaid stx {}
-
-/-- Command elaborator for documentation, attributes and a signature before a declaration in English. -/
-@[command_elab distillModified, incremental]
-def elabDistillModified : CommandElab := fun stx => do
-  let inner := stx[stx.getNumArgs - 1]
-  if let some act := elabModifiedProof? stx inner then return ← act
-  let preface := Preface.read stx
-  withoutCommandIncrementality true do
-    match inner.getKind with
-    | ``distillDefCmd => elabDefinition inner preface
-    | ``distillStructureCmd => elabStructureLike inner preface
-    | ``distillInductiveCmd => elabInductiveLike inner preface
-    | ``distillStructureSaid => elabStructureSaid inner preface
-    | ``distillInductiveSaid => elabInductiveSaid inner preface
-    | ``distillInstanceCmd => elabInstanceSaid inner preface
-    | _ => throwErrorAt stx[0] "this cannot have documentation or attributes"
 
 end Distill.English

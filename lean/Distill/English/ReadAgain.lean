@@ -1,4 +1,4 @@
-import Distill.English.Definitions
+import Distill.English.Textbook
 
 /-!
 # Reading what Distill wrote

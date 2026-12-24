@@ -18,3 +18,4 @@ import Distill.English.Understood
 import Distill.English.ReadAgain
 import Distill.English.LeanForms
 import Distill.English.Wordings
+import Distill.English.Textbook

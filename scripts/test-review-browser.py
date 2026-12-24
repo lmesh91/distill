@@ -900,7 +900,7 @@ def check_declarations(page):
     load(page, HEADER + "structure Interval where\n  lo : Int\n  hi : Int\n  ordered : lo ≤ hi\n\ninductive Tree where\n  | leaf\n  | node (l : Tree) (n : Nat) (r : Tree)\n")
     show(page, "document")
     lines = [line.strip() for line in ty.editor_state(page, "document")["lines"]]
-    for line in ["It has an integer lo.", "It satisfies (ordered) lo ≤ hi.", "It has the element leaf."]:
+    for line in ["It has an integer lo.", "It satisfies (ordered) lo ≤ hi.", "- Leaf is a tree."]:
         assert line in lines, f"'{line}' is not in {lines}"
     replace_line(page, "document", lines.index("It has an integer hi."), "  It has an integer hi.\n  It has a natural number steps.")
     settle(page)

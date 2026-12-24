@@ -94,9 +94,10 @@ private def samples : List (String × String) := [
   ("structure Point where\n  x : Int\n  y : Int", "distill structure Point\n  It has an integer x.\n  It has an integer y."),
   ("structure Range where\n  lo : Nat\n  hi : Nat := 10\n  ordered : lo ≤ hi",
     "distill structure Range\n  It has a natural number lo.\n  It has a natural number hi.\n  It satisfies (ordered) lo ≤ hi.\n  By default, hi is 10."),
-  ("inductive Colour where\n  | red\n  | green", "distill inductive Colour\n  It has the element red.\n  It has the element green."),
+  ("inductive Colour where\n  | red\n  | green", "distill def colours\n  The colours are defined inductively by the following rules:\n  - Red is a colour.\n  - Green is a colour.\n  These are the only colours."),
   ("inductive Bush where\n  | leaf\n  | node (l : Bush) (n : Nat) (r : Bush)",
-    "distill inductive Bush\n  It has the element leaf.\n  It has the element node l n r for every element l of Bush, every natural number n, and every element r of Bush."),
+    "distill def bushes\n  The bushes are defined inductively by the following rules:\n  - Leaf is a bush.\n  \
+      - If l is a bush, n is a natural number, and r is a bush, then node(l, n, r) is a bush.\n  These are the only bushes."),
   ("structure Couple (α β : Type) where\n  fst : α\n  snd : β",
     "distill structure Couple (α β : Type)\n  It has an element fst of α.\n  It has an element snd of β.")]
 
