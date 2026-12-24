@@ -122,13 +122,20 @@ private def propAfter (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinde
   if !needsObjects (← getEnv) p then return ← stmtPropToTerm p autoGeneralize
   runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders binders fun _ => distillPropToTerm p autoGeneralize
 
-/-- "Let f : ℤ → ℤ be given by f(n) = 2 * n" says what kind of object `f` is, and what its values are. Other lines
-stay as they are. -/
-private def functionLines (line : Syntax) : CommandElabM (Array Syntax) := do
+/-- The objects that a line introduces by name. -/
+private def objectsOfLine (line : Syntax) : Array Syntax :=
+  if line.isOfKind ``dsLetBe then
+    (extractVarList line[1] ++ line[5].getArgs.flatMap fun next => next.getArgs.flatMap extractVarList).map (·.raw)
+  else if line.isOfKind ``dsLet then (namesOf (mainPhrase line[1])).map fun x => (mkIdent x).raw else #[]
+
+/-- The lines that a line stands for. There are more ways to begin a sentence than things to say: after this, a line
+introduces objects (`dsLetBe`, `dsLet`), supposes facts (`dsSuppose`) or concludes (`dsThen`, `dsClaim`). -/
+private def simplerLines (known : Array Name) (line : Syntax) : CommandElabM (Array Syntax) := do
   if line.isOfKind ``dsLetWithKind then
     return #[(mkNode ``dsLet #[mkAtom "Let ", phraseWithKind line[1] line[4], mkAtom "."]).raw]
   if !line.isOfKind ``dsFunction then return #[line]
-  let f ← readFunctionPhrase line[0]
+  -- "Let f : ℤ → ℤ be given by f(n) = 2 * n" says what kind of object `f` is, and what its values are.
+  let f ← readFunctionPhrase line[0] known.contains
   let object := mkNode ``dnpDescribed
     #[mkNullNode, mkNullNode, mkNullNode #[f.name], mkNullNode #[mkAtom ":", f.type], mkNullNode, mkNullNode]
   let values ← f.arguments.foldrM (init := f.equation) fun x body => `(∀ $x:ident, $body)
@@ -146,8 +153,7 @@ private def withTheirObjects (lines : Array Syntax) : CommandElabM (Array Syntax
     if let some it := line.find? isTheirs then
       let some (a, b) := pair? | throwErrorAt it "it is not clear which two objects this is about. Say their names"
       line ← line.replaceM fun s => return if isTheirs s then some (if s.getId == theirFirst then a else b) else none
-    let names := if line.isOfKind ``dsLetBe then (extractVarList line[1]).map (·.raw)
-      else if line.isOfKind ``dsLet then (namesOf (mainPhrase line[1])).map fun x => (mkIdent x).raw else #[]
+    let names := objectsOfLine line
     if let #[a, b] := names then pair? := some (a, b)
     else if !names.isEmpty then pair? := none
     out := out.push line
@@ -174,21 +180,50 @@ private def oneForEach (binders : Array (TSyntax `Lean.Parser.Term.bracketedBind
         return if ← isDefEq all (mkAndN parts.toList) then each else #[fact]
       catch _ => return #[fact]
 
-/-- "Then x is positive. Suppose that x is positive." makes a theorem that says nothing, if the assumption is
-taken with the others. A reader takes what comes after the conclusion for something else, so the author has to
-say what is meant. -/
-private def assumptionsFirst (lines : Array Syntax) : CommandElabM Unit := do
+/-! ## The form of a statement
+
+What a theorem says has some assumptions and one conclusion, and what a definition is about has only assumptions. These
+types cannot say anything else, so whatever an author writes that does not fit is an error, and nothing is left out. -/
+
+/-- A line that says what a statement is about: it introduces objects or supposes facts. -/
+private structure SettingLine where
+  line : Syntax
+
+/-- Sort lines into what is given and what is concluded. -/
+private def formOfLines (lines : Array Syntax) : CommandElabM (Array SettingLine × Option Syntax) := do
+  let mut setting : Array SettingLine := #[]
+  let mut conclusion? : Option Syntax := none
+  -- With the line that the author wrote.
+  let mut simpler : Array (Syntax × Syntax) := #[]
+  let mut known : Array Name := #[]
+  for line in lines do
+    let parts ← simplerLines known line
+    known := known ++ (parts.flatMap objectsOfLine).map (·.getId)
+    simpler := simpler ++ parts.map (line, ·)
   let isConclusion (line : Syntax) := line.isOfKind ``dsThen || line.isOfKind ``dsClaim
-  let some i := lines.findIdx? isConclusion | return
-  let rest := lines.extract i lines.size
-  let isSupposed (line : Syntax) := [``dsLetBe, ``dsLet, ``dsSuppose].any line.isOfKind
-  let some late := rest.find? isSupposed | return
-  let written (lines : Array Syntax) := "\n  ".intercalate <|
-    lines.toList.map fun line => (line.reprint.getD "").trimAscii.toString
-  let (supposed, claims) := rest.partition isSupposed
-  liftCoreM <| offerReading (mkNullNode rest) (written (supposed ++ claims)) "Put the assumptions before the conclusion"
-  throwErrorAt late "This comes after the conclusion, so it is not clear whether the theorem assumes it. \
-    Put it before the conclusion if it does"
+  let isGiven (line : Syntax) := [``dsLetBe, ``dsLet, ``dsSuppose].any line.isOfKind
+  for (written, line) in simpler, inWords in ← withTheirObjects (simpler.map (·.2)) do
+    if isConclusion line then
+      if conclusion?.isSome then
+        throwErrorAt written "a statement has one conclusion. Join two with 'and', or start the first \
+          with 'Suppose that' if it is an assumption"
+      conclusion? := some inWords
+    else if !isGiven line then throwErrorAt written "unsupported statement line in `distill` declaration"
+    else if conclusion?.isSome then
+      -- "Then x is positive. Suppose that x is positive." says nothing, if the assumption is taken with the others. A
+      -- reader takes what comes after the conclusion for something else, so the author has to say what is meant.
+      let i := (simpler.findIdx? (isConclusion ·.2)).getD 0
+      let rest := (simpler.extract i).foldl (init := #[]) fun (out : Array (Syntax × Syntax)) part =>
+        if out.any (·.1 == part.1) then out else out.push part
+      let text (lines : Array Syntax) := "\n  ".intercalate <|
+        lines.toList.map fun line => (line.reprint.getD "").trimAscii.toString
+      let (claims, supposed) := rest.partition (isConclusion ·.2)
+      liftCoreM <| offerReading (mkNullNode (rest.map (·.1))) (text ((supposed ++ claims).map (·.1)))
+        "Put the assumptions before the conclusion"
+      throwErrorAt written "This comes after the conclusion, so it is not clear whether the theorem assumes it. \
+        Put it before the conclusion if it does"
+    else setting := setting.push { line := inWords }
+  return (setting, conclusion?)
 
 /-- Whether another line names something that this one does. "Suppose that ¬Q implies ¬P. Then P implies Q" is
 about the same `P` and `Q`, and by itself "if n is even, then n + 1 is odd" is about every `n`. -/
@@ -204,14 +239,12 @@ private def sharesNames (binders : Array (TSyntax `Lean.Parser.Term.bracketedBin
   let unknown ← runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders binders fun _ => unknownNames claim
   return unknown.any others.contains
 
-/-- Turn the lines of a statement ("Let …", "Suppose that …", "Then …") into binders and a
-conclusion, if there is one. -/
-private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Bool := false) :
+/-- What is given, as binders, and the conclusion as a term, if there is one. -/
+private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax) (explicitBinders : Bool := false) :
     CommandElabM (Array (TSyntax `Lean.Parser.Term.bracketedBinder) × Option (TSyntax `term)) := do
-  assumptionsFirst lines
   let mut introductions : Array (Syntax × Option Described) := #[]
   let mut earlier : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := #[]
-  let lines ← withTheirObjects (← lines.flatMapM functionLines)
+  let lines := setting.map (·.line)
   -- "Suppose P and Q" is two lines, if one of them says what kind some objects are.
   let lines := lines.flatMap fun line =>
     if !line.isOfKind ``dsSuppose then #[line] else
@@ -247,16 +280,15 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
         introducedByName names phrase
       introductions := introductions.push (line, some d)
       for x in d.names do earlier := earlier.push (← objectBinder d x)
+  let allLines := lines ++ conclusion?.toArray
   let mut binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := #[]
-  let mut conclusion? : Option (TSyntax `term) := none
   let mut usedNames : Array Name := #[]
   -- All sets in a statement are sets of the same type, unless it says something else.
   let env ← getEnv
   let isAboutSets : Syntax × Option Described → Bool
-    | (_, some d) => d.isOpenType
-    | (line, none) => (line.isOfKind ``dsThen && isAboutEveryOpenType env line[1]) ||
-      (line.isOfKind ``dsClaim && isAboutEveryOpenType env line[0])
-  if introductions.any isAboutSets &&
+    | (_, d?) => d?.any (·.isOpenType)
+  let claim? := conclusion?.map fun line => if line.isOfKind ``dsThen then line[1] else line[0]
+  if (introductions.any isAboutSets || claim?.any (isAboutEveryOpenType env)) &&
       !introductions.any (fun (_, d?) => d?.any (·.names.any (·.getId == `α))) then
     usedNames := usedNames.push `α
     binders := binders.push (← `(bracketedBinder| {$(mkIdent `α) : Type _}))
@@ -277,27 +309,21 @@ private def lowerStatementLinesOpt (lines : Array Syntax) (explicitBinders : Boo
         let h := freshHypName (deriveHypBaseFromSyntax fact) usedNames
         usedNames := usedNames.push h
         binders := binders.push (← `(bracketedBinder| ($(mkIdent h) : $fact)))
-    else if line.isOfKind ``dsSuppose then
+    else
       let known := binders
       let listed := extractFactList line[2]
       -- The types decide between readings, so the names must be known. This is rarely needed.
       let facts ← if !listed.any hasReadings then pure listed else
         runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders known fun _ => chooseFacts listed
       for item in ← facts.flatMapM (oneForEach known) do
-        let itemTerm ← propAfter known item (autoGeneralize := !(← sharesNames known lines line item))
+        let itemTerm ← propAfter known item (autoGeneralize := !(← sharesNames known allLines line item))
         let hNm := freshHypName (deriveHypBaseFromSyntax itemTerm.raw) usedNames
         usedNames := usedNames.push hNm
         let hId := mkIdent hNm
         binders := binders.push (← `(bracketedBinder| ($hId : $itemTerm)))
-    else if line.isOfKind ``dsThen || line.isOfKind ``dsClaim then
-      if conclusion?.isSome then
-        throwErrorAt line "a statement has one conclusion. Join two with 'and', or start the first \
-          with 'Suppose that' if it is an assumption"
-      let claim := if line.isOfKind ``dsThen then line[1] else line[0]
-      conclusion? := some (← propAfter binders claim (autoGeneralize := !(← sharesNames binders lines line claim)))
-    else
-      throwErrorAt line "unsupported statement line in `distill` declaration"
-  return (binders, conclusion?)
+  let some claim := claim? | return (binders, none)
+  let shares ← sharesNames binders allLines (conclusion?.getD .missing) claim
+  return (binders, some (← propAfter binders claim (autoGeneralize := !shares)))
 
 /-- A variable as Lean shows it in a header. -/
 def showBinder (x : Expr) : TermElabM (TSyntax `Lean.Parser.Term.bracketedBinder) := do
@@ -314,7 +340,10 @@ def showBinder (x : Expr) : TermElabM (TSyntax `Lean.Parser.Term.bracketedBinder
 only mean something to `PropElab`. -/
 def plainBinders (lines : Array Syntax) (explicitBinders : Bool) :
     CommandElabM (Array (TSyntax `Lean.Parser.Term.bracketedBinder)) := do
-  let (binders, _) ← lowerStatementLinesOpt lines explicitBinders
+  let (setting, conclusion?) ← formOfLines lines
+  if let some line := conclusion? then
+    throwErrorAt line "this says something and does not define anything. If it is assumed, write 'Suppose that …'"
+  let (binders, _) ← lowerForm setting none explicitBinders
   if binders.isEmpty then return #[]
   runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders binders fun xs => do
     Term.synthesizeSyntheticMVarsNoPostponing
@@ -323,9 +352,9 @@ def plainBinders (lines : Array Syntax) (explicitBinders : Bool) :
 /-- Lower statement lines for a theorem, lemma or example, which must have a conclusion. -/
 private def lowerStatementLines (lines : Array Syntax) :
     CommandElabM (Array (TSyntax `Lean.Parser.Term.bracketedBinder) × TSyntax `term) := do
-  let (binders, concl?) ← lowerStatementLinesOpt lines
-  let some concl := concl?
+  let (setting, some conclusion) ← formOfLines lines
     | throwError "this statement has no conclusion, such as `Then P.`"
+  let (binders, some concl) ← lowerForm setting conclusion | unreachable!
   return (binders, concl)
 
 def mkRpcSpan? (fm : FileMap) (startStx endStx : Syntax) : Option RpcSpan := do
@@ -637,6 +666,30 @@ private def askForNumbers (statement : Syntax) (binders : Array (TSyntax `Lean.P
     let say := s!"Let {list names} be {if names.size == 1 then one else many}."
     offerReading first s!"{say}\n  {line}" say
 
+/-- A name of the statement that a quantifier inside of it takes for something else. In what Lean understood, `n` is
+one thing, so whatever read the sentences cannot hide here that it took the author's `k` for another one. -/
+private partial def takenTwice? (known : List Name) : Expr → Option Name
+  | .forallE x t b i => again x t i <|> takenTwice? known t <|> takenTwice? (x :: known) b
+  -- A set such as `{x | x > 0}` says itself what its `x` is.
+  | .lam x t b _ => takenTwice? known t <|> takenTwice? (x :: known) b
+  | .app f a => (if let .lam x t _ i := a then if f.isAppOf ``Exists then again x t i else none else none) <|>
+      takenTwice? known f <|> takenTwice? known a
+  | .letE x t v b _ => takenTwice? known t <|> takenTwice? known v <|> takenTwice? (x :: known) b
+  | .mdata _ e | .proj _ _ e => takenTwice? known e
+  | _ => none
+where
+  again (x : Name) (_ : Expr) (i : BinderInfo) : Option Name :=
+    if i.isInstImplicit || x.hasMacroScopes || !known.contains x then none else some x
+
+/-- What Lean understood has to be what a reader understands. The names in the sentences are the only thing that both
+have, so each of them has to stand for one thing. -/
+private def checkNames (statement : Syntax) (type : Expr) : CommandElabM Unit := do
+  let some x := takenTwice? [] type | return
+  let mentions (stx : Syntax) := (stx.find? fun | .ident _ _ y _ => y.eraseMacroScopes == x | _ => false).isSome
+  -- The last sentence with this name is the one that takes it again.
+  let place := (statement.getArgs.reverse.find? mentions).getD statement
+  logErrorAt place m!"'{x}' stands for two things in this statement. Give one of them another name"
+
 /-- Shared elaborator for `distill theorem` and `distill lemma`. Emits `DistillDeclMeta`
 custom info, elaborates the lowered Lean theorem incrementally, and registers the title phrase. -/
 private def elabDistillTheoremLike
@@ -662,6 +715,7 @@ private def elabDistillTheoremLike
     `(command| $(preface.written):declModifiers theorem $declId:ident $binders* : $concl := $byTerm)
   elabEnglishProofDecl declTag cmd stx[5]
   if let some info := (← getEnv).find? fullName then
+    checkNames stx[3] info.type
     runTermElabM fun _ => askForNumbers stx[3] binders concl info.type
   liftCoreM (registerName fullName title (some kind))
 
@@ -697,7 +751,9 @@ private def elabDistillExampleLike (stx : Syntax) (preface : Preface := {}) : Co
       let xs := (← getLCtx).getFVars.filter fun x => !outside.contains x.fvarId!
       instantiateMVars (← mkForallFVars xs claim (usedOnly := false))
     catch _ => pure none
-  if let some type := type? then runTermElabM fun _ => askForNumbers stx[2] binders concl type
+  if let some type := type? then
+    checkNames stx[2] type
+    runTermElabM fun _ => askForNumbers stx[2] binders concl type
 
 /-- Command elaborator for `distill example ... proof ...`. -/
 @[command_elab distillExampleCmd, incremental]

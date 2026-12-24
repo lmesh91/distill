@@ -605,6 +605,10 @@ partial def describe (stx : Syntax) (names? : Option (Array Ident) := none) : Te
   let isTyped := stx[3].getNumArgs == 2
   let relationName? := if isTyped then none else relation?.bind (·.find? (·.isIdent))
   let names := named ++ listItems stx[2] ++ relationName?.toArray
+  -- "Let x be an integer y" gives two names to one object.
+  -- Whether a word is a name is not known while another one is not known.
+  if let some given := names? then if (stx.find? (·.isOfKind dcUnknown)).isNone then if let some other := names.find? fun x => !given.any (·.getId == x.getId) then
+    throwErrorAt other "'{other}' is another name for something that has one already"
   let names : Array Ident := names?.getD (names.map (⟨·⟩))
   let names := if names.isEmpty then #[mkIdent unnamed] else names
   -- "x, y ∈ A" is about both, but "m and n > m" is only about `n`.

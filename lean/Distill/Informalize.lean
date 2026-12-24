@@ -181,7 +181,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
     d.role == "definition" || d.role == "structure" || d.role == "inductive" ||
     d.role == "axiom" || d.role == "opaque"
   if isNonProof then
-    let (stmtUi, engSource, leanSource) ←
+    let (stmtUi, engSource, leanSource?) ←
       try
         d.ctx.runMetaM {} do
           renderNonProofDecl d.declName d.role d.declType d.title? attached
@@ -190,7 +190,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
         pure (
           #[.text (toString d.declName)],
           s!"distill def {d.declName}",
-          d.leanText?.getD s!"def {d.declName}"
+          d.leanText?
         )
     let source := (engSource.splitOn "\n").toArray
     -- In a header that Lean wrote, each member starts its own line.
@@ -219,7 +219,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
       meaning? := meaningOf? d.ctx.env d.declName d.declType
       statement? := some stmtUi
       englishHeader? := some engSource
-      leanHeader? := some leanSource
+      leanHeader? := leanSource?
       leanDetails? := ← leanDetails? d engSource
       fullEnglish? := some engSource
       attachedNotations := attached
@@ -231,14 +231,12 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
     let (stmtUi, engHeader) ←
       try d.ctx.runMetaM {} (withPrintingLimit <| renderStatement d.declName d.declType d.role d.ctx.currNamespace d.binderCount?)
       catch _ => pure ({ text := #[.code (toString d.declName), .text " (Distill cannot show this statement.)"] }, s!"distill {d.role} {d.declName}")
-    let leanHeader ←
+    let leanHeader? ←
       try
         d.ctx.runMetaM {} <| withPrintingLimit do
           renderLeanHeader d.declName d.declType d.title? d.role d.ctx.currNamespace
             (d.arity? <|> if d.headerOrigin == .english then d.binderCount? else none) d.modifiers
-            (isRead := d.headerOrigin == .english)
-      catch _ =>
-        pure s!"{d.role} {d.declName} := by"
+      catch _ => pure none
     let planned ← planDecl d
     let mut rawSteps : Array InteractiveStep := #[]
     let mut seenBr := false
@@ -277,7 +275,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
       statement? := some stmtUi.text
       statementSource? := d.writtenStatement? <|> stmtUi.sourceText?
       englishHeader? := some engHeader
-      leanHeader? := some leanHeader
+      leanHeader?
       leanDetails? := ← leanDetails? d engHeader
       fullEnglish? := some (s!"{engHeader}\nproof\n" ++
         String.intercalate "\n" (← collectEngStepPairs "  " (planned.toList.zip steps.toList)))

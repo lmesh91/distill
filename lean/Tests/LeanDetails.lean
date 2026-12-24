@@ -53,7 +53,7 @@ run_cmd do
     let isSimp (env : Environment) := (simpExtension.getState env).lemmaNames.contains (.decl name)
     unless isSimp env == isSimp env' && isProtected env name == isProtected env' name do throwError "{english}\nhas lost an attribute"
     -- And the Lean that is written for the English has them, too.
-    let lean := d'.leanHeader?.get!
+    let lean := d'.leanText
     let (env'', _, errors'') ← run s!"{lean}\n  {proof}\n{use}"
     unless errors''.isEmpty do throwError "{lean}\n{errors''}"
     let some c := env''.find? name | throwError "{name} is not in\n{lean}"

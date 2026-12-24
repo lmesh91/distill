@@ -721,7 +721,31 @@ def check_lean_details(page):
     print(f"[PASS] {len(DETAILS)} theorems keep what English does not say, and a space changes nothing")
 
 
+# A formula, and what the reader has to see of it, without spaces.
+PICTURES = [
+    ("(a b : Nat) (h : a < b) : ((a - b : Nat) : Int) > (a : Int) - (b : Int) := by omega", "(a-b:ℕ)>(a-b:ℤ)"),
+    ("(a b : Nat) (h : a < b) : ((a - b : Nat) : Int) ≠ (a : Int) - (b : Int) := by omega", "(a-b:ℕ)=(a-b:ℤ)"),
+    (": ((1 / 2 : Nat) : Rat) ≠ (1 : Rat) / 2 := by decide +kernel", "((1/2:ℕ):ℚ)"),
+    (": (1 : Nat) - 2 = 0 ∧ (1 : Int) - 2 ≠ 0 := ⟨rfl, by decide⟩", "(1-2:ℕ)=0"),
+    ("(a b : Nat) : ((a + b : Nat) : Int) = (a : Int) + (b : Int) := by omega", "a+b=a+b"),
+]
+
+
+def check_pictures(page):
+    """Formulas that are different do not look alike, and the others say nothing that a reader does not need."""
+    for statement, expected in PICTURES:
+        load(page, HEADER + f"theorem different {statement}\n")
+        show(page, "document")
+        seen = "".join(page.evaluate(
+            "() => Array.from(document.querySelectorAll('.katex-mathml mrow, .katex-html')).map((e) => e.textContent).join(' | ')").split())
+        assert expected in seen, f"{expected} is not in {seen}"
+        if ":" not in expected:
+            assert "ℤ" not in seen, f"a type that nobody needs is in {seen}"
+    print(f"[PASS] {len(PICTURES)} formulas with several kinds of numbers have one reading each")
+
+
 CHECKS = {
+    "pictures": check_pictures,
     "lean details": check_lean_details,
     "compact": check_compact,
     "badge": check_badge,

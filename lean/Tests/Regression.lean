@@ -90,7 +90,7 @@ set_option Elab.async false in
     "theorem my_term_thm (n : Nat) : n + 0 = n := Nat.add_zero n\n" "term_thm.lean"
   if termMsgs.hasErrors then
     throwError "[AdvR1] my_term_thm failed to elaborate"
-  let termLean := (termInsp.declarations[0]!.leanHeader?.getD "") ++ "\n  " ++ (termInsp.declarations[0]!.steps[0]!.leanSource?.getD "")
+  let termLean := (termInsp.declarations[0]!.leanText) ++ "\n  " ++ (termInsp.declarations[0]!.steps[0]!.leanSource?.getD "")
   let (_, termReMsgs) ← elabAndInspect ("namespace TermRT\n" ++ termLean ++ "\nend TermRT\n") "term_rt.lean"
   if termReMsgs.hasErrors then
     throwError "[AdvR1] Term-mode projected Lean failed to compile:\n{termLean}"
@@ -166,7 +166,7 @@ set_option Elab.async false in
   if lamMsgs.hasErrors then
     throwError "[AdvR2] tm_lam failed to elaborate"
   let lamStepLines := lamInsp.declarations[0]!.steps.toList.filterMap (·.leanSource?) |>.map (fun s => s!"  {s}")
-  let lamLean := (lamInsp.declarations[0]!.leanHeader?.getD "") ++ "\n" ++ String.intercalate "\n" lamStepLines
+  let lamLean := (lamInsp.declarations[0]!.leanText) ++ "\n" ++ String.intercalate "\n" lamStepLines
   let (_, lamReMsgs) ← elabAndInspect ("namespace LamRT\n" ++ lamLean ++ "\nend LamRT\n") "lam_rt.lean"
   if lamReMsgs.hasErrors then
     throwError "[AdvR2] Term-mode lambda projected Lean failed to compile:\n{lamLean}"
@@ -199,7 +199,7 @@ set_option Elab.async false in
     "theorem binder_a (a : Nat) : a = a := rfl\n" "binder_a.lean"
   if binderAMsgs.hasErrors then
     throwError "[CodeR3] binder_a failed to elaborate"
-  let leanA := binderAInsp.declarations[0]!.leanHeader?.getD ""
+  let leanA := binderAInsp.declarations[0]!.leanText
   if (leanA.splitOn "(a : Nat)").length < 2 then
     throwError "[CodeR3] binder `(a : Nat)` was dropped from leanHeader?: {leanA}"
 
@@ -942,7 +942,7 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   if f8Msgs.hasErrors then
     throwError s!"custom English membership proof failed: {f8ErrStrs}"
   let f8Thm := f8Insp.declarations.find? (·.declName == "F8Sets.f8_inter_sub") |>.get!
-  let f8LeanHdr := f8Thm.leanHeader?.getD ""
+  let f8LeanHdr := f8Thm.leanText
   if hasSub f8LeanHdr "theorem F8Sets." then
     throwError s!"double-prefixed theorem name in leanHeader: '{f8LeanHdr}'"
 
@@ -2753,7 +2753,7 @@ set_option Elab.async false in
   let (bInsp, bMsgs) ← elabAndInspect bSrc "addon_b.lean"
   if bMsgs.hasErrors then throwError "subset example failed to elaborate"
   let bDecl := bInsp.declarations[0]!
-  let bLeanHdr := bDecl.leanHeader?.getD ""
+  let bLeanHdr := bDecl.leanText
   if !hasSub bLeanHdr "{A B C : Set α}" then
     throwError s!"expected merged '\{A B C : Set α}', got: '{bLeanHdr}'"
   if hasSub bLeanHdr "{α :" then

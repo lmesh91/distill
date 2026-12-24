@@ -84,7 +84,7 @@ def sayDefinition? (declName : Name) (localName : String) (value : Expr) :
     return some (introductions.push sentence, saysName)
 
 /-- A concept that is not about a definition, in sentences and as a command in Lean. -/
-def sayConceptMade? (c : Concept) : MetaM (Option (Array Phrase × String)) := do
+def sayConceptMade? (c : Concept) : MetaM (Option (Array Phrase × Option Faithful)) := do
   if c.sense == .type then return none
   lambdaTelescope c.value fun fvars body => withShownNames fvars fun inaccessible => do
     if ← cannotIntroduce fvars inaccessible then return none
@@ -99,7 +99,11 @@ def sayConceptMade? (c : Concept) : MetaM (Option (Array Phrase × String)) := d
         pure (say "We say that {it} if {claim}." [("it", it), ("claim", claim)])
     let (keyword, form) := c.written
     let binders ← formatFVarBinders fvars (omitAutoTypes := true)
-    return some (introductions.push sentence, s!"distill {keyword} \"{form}\"{binders} := {← ppExprClean body}")
+    let write (binders body : String) := s!"distill {keyword} \"{form}\"{binders} := {body}"
+    let mut lean? : Option Faithful := none
+    for options in id :: moreTypes ++ [allArguments] do
+      if lean?.isNone then lean? ← Faithful.function? c.value binders (← withOptions options (ppExprClean body)) write
+    return some (introductions.push sentence, lean?)
 
 /-- What a structure is, for the reader: "We say that R is an equivalence if R is reflexive, …", or
 "A point consists of a real number x and a real number y." -/
@@ -170,8 +174,8 @@ private def formatLeanNotationLines
 `RichText`, canonical `Distill.English` source, and Lean 4 source. -/
 def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
     (title? : Option String) (attachedNotations : Array NotationEntry)
-    (leanText? : Option String := none) (declBodyText? : Option String := none)
-    (currNs : Name := .anonymous) : MetaM (RichText × String × String) := do
+    (leanText? : Option Faithful := none) (declBodyText? : Option String := none)
+    (currNs : Name := .anonymous) : MetaM (RichText × String × Option Faithful) := do
   let env ← getEnv
   let localStr := (declName.replacePrefix currNs .anonymous).toString
   let shortTitle := title?.getD localStr
@@ -181,8 +185,6 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
     if syms.isEmpty then #[]
     else #[.text "  (notation ", .math (String.intercalate ", " syms.toList), .text ")"]
   let engNots := formatEnglishNotationLines attachedNotations
-  let leanNots := formatLeanNotationLines declName attachedNotations
-  let attrLine := title?.map (s!"@[distill_name {·}]\n") |>.getD ""
   -- Lean's name can follow from the title.
   let isFromTitle := "_".intercalate (shortTitle.toLower.splitOn " ") == localStr
   let engAttr :=
@@ -191,8 +193,6 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
       if t.trimAscii.toString != localStr && !isFromTitle then s!"\nattribute [distill_name {t}] {localStr}"
       else ""
     | none => ""
-  let appendLeanNots (base : String) :=
-    if leanNots.isEmpty then base else base ++ "\n" ++ String.intercalate "\n" leanNots.toList
   match env.find? declName with
   | some (.defnInfo di) =>
     let shown ← lambdaTelescope di.value fun fvars body => do
@@ -212,11 +212,10 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
           let lines :=
             #[s!"distill def {localStr}{bStr}"] ++ engNots ++ #[s!"  : {retStr} := {bodyStr}"]
           (s!"{declName}{bStr} : {retStr} := {bodyStr}", String.intercalate "\n" lines.toList)
-      let fallbackLean := appendLeanNots s!"{attrLine}def {localStr}{bStr} : {retStr} := {bodyStr}"
       return (
         #[.text s!"Define {shortTitle}: ", .math uiBody] ++ notUi,
         eng ++ engAttr,
-        leanText?.getD fallbackLean
+        leanText?
       )
     let some (sentences, saysName) ← try sayDefinition? declName localStr di.value catch _ => pure none | return shown
     -- Lean's name follows from the title, if no sentence says it.
@@ -247,21 +246,19 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
     let engHdr :=
       #[s!"distill {kw} {if isFromTitle then shortTitle else localStr}{pPart}", "where"]
     let eng := String.intercalate "\n" (engHdr ++ memberLines).toList ++ engAttr
-    let leanBase :=
-      s!"{attrLine}{kw} {localStr}{pPart} where\n" ++ String.intercalate "\n" memberLines.toList
     if isStruct || !ind.isUnsafe then
       let shown ← try if isStruct then sayStructure shortTitle ind else sayInductive shortTitle ind catch _ => pure ""
-      if !shown.text.isEmpty then return (shown.text ++ notUi, eng, leanText?.getD (appendLeanNots leanBase))
-    let (uiLead, uiBody, leanFallback) :=
+      if !shown.text.isEmpty then return (shown.text ++ notUi, eng, leanText?)
+    let (uiLead, uiBody) :=
       if isStruct then
         let fs := String.intercalate "; " (memberLines.toList.map (·.trimAscii.toString))
-        (s!"Structure {shortTitle} with fields: ", fs, appendLeanNots leanBase)
+        (s!"Structure {shortTitle} with fields: ", fs)
       else
         let cs := memberLines.toList.map fun l =>
           let t := l.trimAscii.toString
           if t.startsWith "| " then (t.drop 2).toString else t
-        (s!"Inductive type {shortTitle}: ", String.intercalate " | " cs, leanBase)
-    return (#[.text uiLead, .math uiBody] ++ notUi, eng, leanText?.getD leanFallback)
+        (s!"Inductive type {shortTitle}: ", String.intercalate " | " cs)
+    return (#[.text uiLead, .math uiBody] ++ notUi, eng, leanText?)
   | other =>
     let tyStr ← ppExprClean declType
     let uPart :=
@@ -270,7 +267,6 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
         if ai.levelParams.isEmpty then ""
         else ".{" ++ String.intercalate ", " (ai.levelParams.map toString) ++ "}"
       | _ => ""
-    let kw := if role == "axiom" then "axiom" else "def"
     let engHead :=
       if role == "axiom" then s!"axiom {localStr}{uPart} : {tyStr}"
       else s!"distill def {localStr} : {tyStr}"
@@ -281,7 +277,7 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
     return (
       stated?.getD #[.text s!"{role.capitalize} {shortTitle}: ", .math tyStr] ++ notUi,
       engHead ++ engAttr,
-      leanText?.getD s!"{kw} {localStr}{uPart} : {tyStr}"
+      leanText?
     )
 
 end Distill.Informalize

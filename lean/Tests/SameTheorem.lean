@@ -11,17 +11,19 @@ open Lean Meta Elab Command Distill.Core
 
 set_option linter.unusedVariables false
 
-def compare (a b : Term) (expected : Bool) : CommandElabM Unit := liftTermElabM do
+/-- `reversed?` is what comes out in the other direction, if `b` may be about more universes. -/
+def compare (a b : Term) (expected : Bool) (reversed? : Option Bool := none) : CommandElabM Unit := liftTermElabM do
   let read (t : Term) : TermElabM Expr := do
     let e ← Term.elabType t
     Term.synthesizeSyntheticMVarsNoPostponing
     instantiateMVars e
   let (a, b) := (← read a, ← read b)
-  for (x, y) in [(a, b), (b, a)] do
-    unless (← withNewMCtxDepth <| sameTheorem x y) == expected do
+  for (x, y, expected) in [(a, b, expected), (b, a, reversed?.getD expected)] do
+    unless (← withNewMCtxDepth <| sameTheorem x y (orMoreGeneral := reversed?.isSome)) == expected do
       throwError "{x}\nand\n{y}\nare {if expected then "not " else ""}the same"
 
 elab "#same " a:term " | " b:term : command => compare a b true
+elab "#gives " b:term " | " a:term : command => compare a b true (some false)
 elab "#different " a:term " | " b:term : command => compare a b false
 
 /-! ## The same -/
@@ -67,3 +69,25 @@ elab "#different " a:term " | " b:term : command => compare a b false
 #same ∀ n : Nat, n = 0 → ∀ n : Nat, n = n | ∀ m : Nat, ∀ n : Nat, m = 0 → n = n
 -- An assumption that a type depends on.
 #different ∀ n : Nat, ∀ h : 0 < n, (⟨0, h⟩ : Fin n).val = 0 | ∀ n : Nat, ∀ h : 1 < n, (⟨0, Nat.lt_of_succ_lt h⟩ : Fin n).val = 0
+
+/-! ## Universes
+
+"Any two elements are equal" is true of proofs and false of types. A theorem about every `Sort u` is about both, so a
+theorem about one universe is never the same, although `u` can be that one. -/
+
+universe u v w
+
+#same ∀ (α : Type u) (x : α), x = x | ∀ (α : Type v) (x : α), x = x
+#same ∀ (α : Type u) (β : Type v) (f : α → β), f = f | ∀ (α : Type v) (β : Type u) (f : α → β), f = f
+#same ∀ (α : Sort u), Nonempty (α → α) | ∀ (α : Sort w), Nonempty (α → α)
+#different ∀ (α : Sort u) (x y : α), x = y | ∀ (α : Prop) (x y : α), x = y
+#different ∀ (α : Sort u) (x : α), x = x | ∀ (α : Type) (x : α), x = x
+#different ∀ (α : Sort u) (x : α), x = x | ∀ (α : Type u) (x : α), x = x
+#different ∀ (α : Type u) (x : α), x = x | ∀ (α : Type) (x : α), x = x
+#different ∀ (α : Type) (x : α), x = x | ∀ (α : Prop) (x : α), x = x
+#different ∀ (α : Type u) (β : Type v) (f : α → β), f = f | ∀ (α β : Type u) (f : α → β), f = f
+
+-- The survey accepts a theorem about more universes than were asked for, and never one about fewer.
+#gives ∀ (α : Type u) (x : α), x = x | ∀ (α : Type) (x : α), x = x
+#gives ∀ (α : Sort u) (x : α), x = x | ∀ (α : Prop) (x : α), x = x
+#gives ∀ (α : Type u) (β : Type v) (f : α → β), f = f | ∀ (α β : Type u) (f : α → β), f = f

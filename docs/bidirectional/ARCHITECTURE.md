@@ -167,6 +167,8 @@ There are three results, and they are kept apart (`status.ts`):
 
 Whether a document is done is decided in one place, `DocumentInspection.unfinished?`. The badge shows it, and the survey counts it.
 
+How Distill knows that what it shows is what the author and Lean mean is in [FIDELITY.md](FIDELITY.md).
+
 ### What English does not say
 
 An English statement has no place for documentation, attributes, implicit arguments, the names of assumptions, or a Lean name that is not its title. When English takes the place of a Lean statement, they go into the lines above it, as `@[simp, distill_signature aa' {n : ℕ} (h : n = 0)]`. Document view does not show these lines, so an edit there cannot change them. An assumption is found by what it says, so others can be added before it. An edit that only changes spaces in a translation changes nothing.

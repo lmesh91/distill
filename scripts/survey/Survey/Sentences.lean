@@ -311,7 +311,6 @@ private def checkProof (b : Block) (statement proof : String) (theorem_ : String
       | .ok stx => match ← declare stx `survey_meaning with
         | .ok type => pure type
         | .error e => throwError "{said}: {e}"
-  let meantName := if means?.isSome then `survey_meaning else main
   -- What the author's words state, with `proof` under them.
   let stateWith (name : Name) (proof : String) : CommandElabM Outcome := do
     let title := name.toString.replace "_" " "
@@ -321,10 +320,7 @@ private def checkProof (b : Block) (statement proof : String) (theorem_ : String
       | .ok type => pure type
     let asks := (← get).messages.toList.any (·.data.hasTag (· == English.unsaidNumbersTag))
     liftTermElabM do
-      let fresh (n : Name) (e : Expr) := do
-        let ps := ((← getEnv).find? n).elim [] (·.levelParams)
-        return e.instantiateLevelParams ps (← mkFreshLevelMVars ps.length)
-      let isMeant ← sameTheorem (← fresh meantName meant) (← fresh name type) (sameClaim := same)
+      let isMeant ← sameTheorem meant type (sameClaim := same) (orMoreGeneral := true)
       -- That Lean guessed right is no merit of the statement: the author is asked all the same.
       if asks then return .asked
       if isMeant then return .understood

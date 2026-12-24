@@ -712,6 +712,9 @@ private partial def described (p : String.Pos.Raw) (named : Bool)
       else found := found ++ (← withNames parts start (canOmit := true))
     -- A word that names a kind of object is not the name of one.
     if nouns.isEmpty && !ofSubject then
+      -- "a positive number": the author does not say of which kind, and is asked about it.
+      if let some number := (← words? adjectives.stop ["number"]).or (← words? adjectives.stop ["numbers"]) then
+        found := found ++ (← withNames #[adjectives.stx, noWords] { number with cost := adjectives.cost } (canOmit := true))
       if adjectives.stop > p || named then
         found := found ++ (← withNames #[adjectives.stx, noWords] adjectives (canOmit := !named))
       else
@@ -1571,9 +1574,16 @@ def nounParser : Parser where
   fn := readWith "a kind of object" dpProp fun p => return (← concept .noun p).map (·.1)
   info := { firstTokens := .unknown }
 
+/-- A description of an object that has a name. In "a predicate on List α", `α` belongs to the type, and is not a name
+for a list. -/
+private def descriptions (p : String.Pos.Raw) : ReadM (Array Reading) := do
+  let found ← described p (named := false)
+  let gives (r : Reading) := r.stx[2].getNumArgs > 0 || (r.stx[1][0].getArgs.any (·.isOfKind dcNames))
+  return found.filter fun r => !gives r || !found.any fun r' => !gives r' && r'.stop == r.stop
+
 /-- What comes after "Let X be a": "compact set", "finite subset of B", "function from A to B". -/
 def descriptionParser : Parser where
-  fn := readWith "a description" `Distill.English.dnpDescription (described · (named := false))
+  fn := readWith "a description" `Distill.English.dnpDescription descriptions
   info := { firstTokens := .unknown }
 
 /-- Names of variables such as "b" or "x and y", and no words. -/

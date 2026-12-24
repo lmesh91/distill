@@ -63,7 +63,7 @@ def readBack? (english : String) (statement : Expr) : CommandElabM (Option Strin
     let some decl := ← writtenDecl? trees | return some "no declaration"
     if decl.verification.status != .verified then return some "the proof is not complete"
     let read := (← getConstInfo decl.declName.toName).type
-    unless ← liftTermElabM (sameTheorem read statement) do
+    unless ← liftTermElabM (sameTheorem statement read (orMoreGeneral := true)) do
       return some "it states something else"
     return none
 

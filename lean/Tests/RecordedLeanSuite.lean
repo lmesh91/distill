@@ -34,7 +34,7 @@ private def elabWithEnv (env : Environment) (src : String) (fileName : String) :
 ONLY `decl.leanHeader?` and each step's recorded `step.leanSource?`. -/
 private def buildGeneratedLeanView (preamble : String) (doc : DocumentInspection) : String :=
   let declTexts := doc.declarations.toList.map fun d =>
-    let header := d.leanHeader?.getD s!"theorem {d.declName} := by"
+    let header := (d.leanHeader?.map (·.source)).getD s!"theorem {d.declName} := by"
     let stepLines := d.steps.toList.filterMap (·.leanSource?) |>.flatMap fun s =>
       (s.splitOn "\n").map fun ln => s!"  {ln}"
     s!"{header}\n" ++ String.intercalate "\n" stepLines

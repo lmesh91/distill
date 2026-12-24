@@ -1,4 +1,5 @@
 import Lean
+import Distill.Core.Faithful
 
 /-!
 # Distill Core Document Model
@@ -413,7 +414,7 @@ structure DistillDeclMeta where
   headerSpan : RpcSpan
   bodySpan? : Option RpcSpan := none
   role? : Option String := none
-  leanText? : Option String := none
+  leanText? : Option Faithful := none
   /-- Its documentation, attributes and modifiers, as they are written. -/
   modifiers? : Option WrittenModifiers := none
   deriving Inhabited, Repr, BEq, TypeName, FromJson, ToJson
@@ -604,7 +605,8 @@ structure InteractiveDecl where
   /-- The words of `englishHeader?`, if `statement?` says it in another way. -/
   statementSource? : Option RichText := none
   englishHeader? : Option String := none
-  leanHeader? : Option String := none
+  /-- Nothing if Distill has no Lean that says the same. Then what the author wrote is shown. -/
+  leanHeader? : Option Faithful := none
   /-- What a declaration in Lean has that its English does not say: documentation, attributes, its name, which
   arguments are implicit and what the assumptions are called. These are the lines to put before the English, if that
   takes the place of the Lean. -/
@@ -660,6 +662,9 @@ structure WordSpan where
   raw : String
   atom : Nat
   deriving Inhabited, Repr, BEq, FromJson, ToJson
+
+/-- Its Lean, up to the proof, or nothing. -/
+def InteractiveDecl.leanText (d : InteractiveDecl) : String := (d.leanHeader?.map (·.source)).getD ""
 
 /-- English for a declaration's statement and each of its steps, by line. -/
 def InteractiveDecl.lines (d : InteractiveDecl) : Array LineTranslation :=

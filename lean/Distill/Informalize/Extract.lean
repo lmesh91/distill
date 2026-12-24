@@ -95,7 +95,7 @@ structure ExtractedDecl where
   /-- Every axiom it depends on, or `none` if they could not be found. -/
   axioms? : Option (Array Name) := none
   attachedNotations : Array NotationEntry := #[]
-  leanText? : Option String := none
+  leanText? : Option Faithful := none
   /-- What is before its keyword. -/
   modifiers : WrittenModifiers := {}
   /-- Its name and its variables, as they are written in Lean. -/
@@ -1258,12 +1258,12 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
           disallowedAxioms
           axioms? := if axiomsFailed then none else some axioms
           attachedNotations
-          leanText? := meta?.bind (·.leanText?) <|> (
+          -- What was written in English and has no Lean that says the same is shown in English.
+          leanText? := if headerOrigin == .english then meta?.bind (·.leanText?) else (
             if !isProofRole then
               (tree.collectNodesBottomUp fun _ info _ acc => match info with
                 | .ofCommandInfo ci =>
-                  let s := commandText ci.stx
-                  if !s.isEmpty then s :: acc else acc
+                  (Faithful.ofAuthor ci.stx).toList ++ acc
                 | _ => acc).head?
             else none)
           declBodyText? :=

@@ -255,7 +255,7 @@ def wordsDeclaration? (tree : InfoTree) (hasErrors : Bool) : IO (Option Interact
     | .ofCommandInfo { stx, .. } => acc ++ [stx]
     | _ => acc).getLast? | return none
   let some range := stx.getRange? (canonicalOnly := true) | return none
-  let some (sentences, lean) ← try ctx.runMetaM {} (sayConceptMade? c) catch _ => pure none | return none
+  let some (sentences, leanHeader?) ← try ctx.runMetaM {} (sayConceptMade? c) catch _ => pure none | return none
   let start := editorPosition ctx.fileMap range.start
   let stop := editorPosition ctx.fileMap range.stop
   let span : RpcSpan :=
@@ -266,7 +266,7 @@ def wordsDeclaration? (tree : InfoTree) (hasErrors : Bool) : IO (Option Interact
     span, headerSpan? := some span, headerOrigin := if stx.isOfKind ``conceptCmd then .lean else .english
     isTermProof := true, meaning? := meaningOf? ctx.env .anonymous c.value
     statement? := some (joinSentences sentences.toList).text
-    englishHeader? := some english, leanHeader? := some lean, fullEnglish? := some english
+    englishHeader? := some english, leanHeader?, fullEnglish? := some english
     verification := .fromCheck (stmtOk := !hasErrors) (proofOk := !hasErrors) (hasSorry := false)
       (hasGaps := false) (hasDisallowedAxiom := false) (disallowedAxioms := #[])
     steps := #[] }

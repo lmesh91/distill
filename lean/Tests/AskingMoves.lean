@@ -30,7 +30,7 @@ private def run (src : String) (opened := "Distill Distill.English") : CommandEl
 private def leanView (d : InteractiveDecl) : String :=
   let lines := d.steps.toList.filterMap (·.leanSource?) |>.flatMap fun s =>
     (s.splitOn "\n").map ("  " ++ ·)
-  let header := (d.leanHeader?.getD "").replace "@[distill_name " "-- @[distill_name "
+  let header := (d.leanText).replace "@[distill_name " "-- @[distill_name "
   "\n".intercalate (header :: lines)
 
 /-- The proof checks, and so do the Lean and the English that Distill writes for it. The Lean has

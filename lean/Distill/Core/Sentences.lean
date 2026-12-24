@@ -668,7 +668,7 @@ private def asWritten (new : Expr) (xs : Array Expr) : MetaM Expr := do
   return new
 
 /-- What `name` means: a definition, or a concept that a library gives words and a meaning. -/
-private def meaningOf? (name : Name) : MetaM (Option Phrase) := do
+private def sayMeaning? (name : Name) : MetaM (Option Phrase) := do
   let env ← getEnv
   if let some c := (getConcepts env).byId.get? name then
     -- What Lean takes for a kind of object says less than its description.
@@ -689,7 +689,7 @@ def explain (kind : AtomKind) (title : String) (name : Name) : MetaM Explanation
   let info ← match (getConcepts (← getEnv)).byId.get? name with
     | some c => c.hoverInfo title
     | none => constHoverInfo kind title name
-  let meaning? ← try meaningOf? name catch _ => pure none
+  let meaning? ← try sayMeaning? name catch _ => pure none
   return { info with kind, meaning? := meaning?.map (·.text), sourceLine? := sourceLineOf? (← getEnv) name }
 
 end Distill.Core

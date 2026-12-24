@@ -1,0 +1,141 @@
+import Lean
+import Distill.Core.WholeNumbers
+
+/-!
+# When a conversion can stay unseen
+
+Nobody writes `(n : ℤ)` for a natural number `n` in a formula, and neither does Distill. But `a - b` is one number for
+natural numbers `a` and `b`, and another one for integers, so "`((a - b : ℕ) : ℤ) > (a : ℤ) - (b : ℤ)`" may not be shown
+as "a - b > a - b". What is shown has to have one reading, and the reading has to be what Lean means.
+
+A reader takes each operation to be about the numbers that its variables are. So this asks for each operation and each
+relation which numbers these are, and if Lean means other ones, whether that makes a difference. It makes none if there
+is a theorem for it, such as `((a + b : ℕ) : ℤ) = (a : ℤ) + (b : ℤ)` and `(a : ℤ) = (b : ℤ) ↔ a = b`. These theorems are
+the ones that Lean's `norm_cast` uses, so there is no list here that could be wrong, and other libraries bring theirs. If
+there is none, the formula says its type: "(a - b : ℕ) > (a - b : ℤ)".
+
+This is about a whole formula, and not about each operation by itself: `x + y = z` can be an equation of integers with
+sums of natural numbers in it, and is shown without types only if the relation, too, is the same for both.
+-/
+
+namespace Distill.Core
+
+open Lean Meta
+
+/-- `↑a`, as the function that converts and `a`. -/
+def conversion? (e : Expr) : MetaM (Option ((Expr → Expr) × Expr)) := do
+  let e := e.consumeMData
+  let some c := e.getAppFn.constName? | return none
+  let some info ← getCoeFnInfo? c | return none
+  let args := e.getAppArgs
+  if info.type != .coe || args.size != info.numArgs then return none
+  return some (fun a => mkAppN e.getAppFn (args.set! info.coercee a), args[info.coercee]!)
+
+/-- What an operation is applied to, if it has its values among the same numbers. -/
+private def operands? (e : Expr) : Option (Array Expr) :=
+  match e.consumeMData.getAppFnArgs with
+  | (``HAdd.hAdd, #[_, _, _, _, a, b]) | (``HSub.hSub, #[_, _, _, _, a, b]) | (``HMul.hMul, #[_, _, _, _, a, b])
+  | (``HDiv.hDiv, #[_, _, _, _, a, b]) | (``HMod.hMod, #[_, _, _, _, a, b]) => some #[a, b]
+  | (``HPow.hPow, #[_, _, _, _, a, _]) | (``Neg.neg, #[_, _, a]) | (``Inv.inv, #[_, _, a]) => some #[a]
+  | _ => none
+
+/-- What a relation compares. -/
+private def compared? (e : Expr) : Option (Array Expr) :=
+  match e.consumeMData.getAppFnArgs with
+  | (``Eq, #[_, a, b]) | (``Ne, #[_, a, b]) => some #[a, b]
+  | (``LT.lt, #[_, _, a, b]) | (``LE.le, #[_, _, a, b]) | (``GT.gt, #[_, _, a, b]) | (``GE.ge, #[_, _, a, b])
+  | (``Dvd.dvd, #[_, _, a, b]) => some #[a, b]
+  | _ => none
+
+/-- The operation with other operands. -/
+private def withOperands (e : Expr) (operands : Array Expr) : MetaM Expr := do
+  let args := e.consumeMData.getAppArgs
+  let c := e.consumeMData.getAppFn.constName!
+  if c == ``HPow.hPow then mkAppM c #[operands[0]!, args[5]!] else mkAppM c operands
+
+/-- Numbers where a reader can take a numeral for what it always is. In `ZMod 3`, "5 = 2" is true. -/
+private def isUsualNumbers (type : Expr) : Bool :=
+  type.getAppFn.constName?.any [``Nat, ``Int, ``Rat, `Real, `Complex, `NNReal, `NNRat, `ENat, `ENNReal, `EReal, ``Float].contains
+
+private def isNumeral (e : Expr) : Bool := e.isAppOfArity ``OfNat.ofNat 3 || e.isRawNatLit
+
+/-- What `norm_cast` makes of `e`: conversions go to the outside as far as there are theorems for it. -/
+private def liftedOut (e : Expr) : MetaM Expr := do
+  try return (← Elab.Tactic.NormCast.derive e).expr.consumeMData catch _ => return e
+
+/-- Whether `e` is, by theorems, a conversion of something among the numbers of `type`. It is not enough that something
+can be converted: `((a + a : ℤ) : ℚ) - 1` is a conversion of an integer, and not of a natural number. -/
+private def isFrom (type e : Expr) : MetaM Bool := do
+  let rec go (e : Expr) : Nat → MetaM Bool
+    | 0 => return false
+    | n + 1 => do
+      if (← instantiateMVars (← inferType e)) == type then return true
+      let some (_, a) ← conversion? e | return false
+      go a n
+  go (← liftedOut e) 8
+
+/-- The type of the numbers that a reader takes this to be about: that of its variables, or the one it says. `none` if there are only
+numerals, which can be about any. If there are several types, the numbers of the others are among those of `e`. -/
+partial def typeForReader? (e : Expr) : MetaM (Option Expr) := do
+  let e := e.consumeMData
+  if isNumeral e then return none
+  if let some (_, a) ← conversion? e then return ← typeForReader? a
+  let type ← instantiateMVars (← inferType e)
+  let some operands := operands? e | return some type
+  let mut found? : Option Expr := none
+  for a in operands do
+    let some t ← typeForReader? a | continue
+    if t == type then return some type
+    match found? with
+    | none => found? := some t
+    | some t' => if t != t' then return some type
+  if found?.isNone then return if isRounded e then some type else none
+  -- It is about the numbers of its variables if there is a theorem for that. Otherwise it says its type.
+  return if ← isFrom found?.get! e then found? else some type
+
+/-- Whether an operation gives the same number before and after the conversion of what it is applied to. -/
+private def isKeptBy (convert : Expr → Expr) (e : Expr) : MetaM Bool := do
+  let some operands := operands? e | return true
+  let converted ← withOperands e (operands.map convert)
+  isFrom (← instantiateMVars (← inferType e)) converted
+
+/-- The operations in `↑e` that need to say what they are about, because they are another thing among the numbers that
+`↑e` is among. -/
+partial def changedBy (convert : Expr → Expr) (e : Expr) : MetaM (Array Expr) := do
+  let e := e.consumeMData
+  if let some (inner, a) ← conversion? e then return ← changedBy (convert ∘ inner) a
+  let some operands := operands? e | return #[]
+  let isKept ← try isKeptBy convert e catch _ => pure false
+  if !isKept then return #[e]
+  return ← operands.flatMapM (changedBy convert)
+
+/-- The part of an operation or a relation that has to say its type, which is the operation itself or the left side:
+its variables are other numbers than Lean means and that makes a difference, or it has only numerals and they are not
+what a reader takes them for. -/
+def partWithoutType? (e : Expr) : MetaM (Option Expr) := do
+  let e := e.consumeMData
+  let isRelation := (compared? e).isSome
+  let some parts := compared? e <|> operands? e | return none
+  let shown := if isRelation then parts[0]!.consumeMData else e
+  let type ← instantiateMVars (← inferType parts[0]!)
+  let said := (← parts.mapM typeForReader?).filterMap id
+  let isUnclear ←
+    if said.isEmpty then pure (if isRelation then !isUsualNumbers type && parts.any isNumeral else isRounded e)
+    else if said.contains type then pure false
+    -- Numbers of several kinds are taken for the largest one.
+    else if said.any (· != said[0]!) then pure (!isUsualNumbers type)
+    else if isRelation then
+      let lifted ← liftedOut e
+      -- `norm_cast` can also find out that it is true or false.
+      let some sides := compared? ((lifted.not?).getD lifted) | pure !(lifted.isConstOf ``True || lifted.isConstOf ``False)
+      pure ((← instantiateMVars (← inferType sides[0]!)) != said[0]!)
+    else pure !(← isFrom said[0]! e)
+  return if isUnclear then some shown else none
+
+/-- Whether a formula has anything that this file is about. Most have not. -/
+def hasHiddenTypes (e : Expr) : MetaM Bool := do
+  if (rounded? e).isSome then return true
+  if (e.find? fun e => e.isAppOfArity ``OfNat.ofNat 3 && !isUsualNumbers e.appFn!.appFn!.appArg!).isSome then return true
+  e.getUsedConstants.anyM fun c => return (← getCoeFnInfo? c).any (·.type == .coe)
+
+end Distill.Core

@@ -98,7 +98,7 @@ def longProof (n : Nat) : String := Id.run do
 def leanVersion (trees : Array InfoTree) : IO String := do
   let mut out := "open Distill\n"
   for d in (← inspectTrees trees).declarations do
-    out := out ++ s!"\n{d.leanHeader?.getD ""}\n"
+    out := out ++ s!"\n{d.leanText}\n"
     for step in d.steps do
       out := out ++ String.join (((step.leanSource?.getD "").splitOn "\n").map (s!"  {·}\n"))
   return out

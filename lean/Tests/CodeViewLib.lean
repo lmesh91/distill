@@ -27,7 +27,7 @@ where codeViewAndMeaning (header proof : String) : CommandElabM (String × Optio
   let some decl := doc.declarations.back? | throwError "no declaration"
   let some first := decl.leanHeader? | throwError "no statement in Lean"
   let lines := decl.steps.toList.filterMap (·.leanSource?) |>.flatMap (·.splitOn "\n") |>.map ("  " ++ ·)
-  return (header ++ "\n".intercalate (first :: lines), decl.meaning?)
+  return (header ++ "\n".intercalate (first.source :: lines), decl.meaning?)
 
 /-- What Lean says is wrong with the Lean of a proof, together with that Lean. It also has to be the same theorem. -/
 def codeViewProblem? (header proof : String) : CommandElabM (Option String) := do

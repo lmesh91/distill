@@ -36,16 +36,18 @@ private partial def valueOf? (e : Expr) : Option Nat := do
     return (← valueOf? a) ^ b
   | _ => e.rawNatLit?
 
+/-- Whether `e` itself is such a difference or quotient. -/
+def isRounded (e : Expr) : Bool := Option.isSome do
+  match e.getAppFnArgs with
+  | (``HSub.hSub, #[t, _, _, _, a, b]) => guard (t.isConstOf ``Nat && (← valueOf? a) < (← valueOf? b))
+  | (``HDiv.hDiv, #[t, _, _, _, a, b]) =>
+    let (a, b) := (← valueOf? a, ← valueOf? b)
+    guard ((t.isConstOf ``Nat || t.isConstOf ``Int) && (b == 0 || a % b != 0))
+  | _ => none
+
 /-- The first part of `e` that rounds. -/
 def rounded? (e : Expr) : Option Rounded := do
-  let isWhole (t : Expr) := t.isConstOf ``Nat || t.isConstOf ``Int
-  let found ← e.find? fun e => Option.isSome do
-    match e.getAppFnArgs with
-    | (``HSub.hSub, #[t, _, _, _, a, b]) => guard (t.isConstOf ``Nat && (← valueOf? a) < (← valueOf? b))
-    | (``HDiv.hDiv, #[t, _, _, _, a, b]) =>
-      let (a, b) := (← valueOf? a, ← valueOf? b)
-      guard (isWhole t && (b == 0 || a % b != 0))
-    | _ => none
+  let found ← e.find? isRounded
   let args := found.getAppArgs
   let (left, right) := (← valueOf? args[4]!, ← valueOf? args[5]!)
   let isQuotient := found.isAppOf ``HDiv.hDiv

@@ -33,6 +33,7 @@ private structure ExampleFacts where
 /-- What a command adds, before it is known what that depends on. It holds for as long as Lean keeps the state
 of the command. -/
 structure CommandFacts where
+  hasErrors : Bool
   line : Nat
   /-- The constants that are new in the environment, with those that they use. -/
   added : Array (Name × Array Name)
@@ -157,8 +158,8 @@ def CommandFacts.of (state : Command.State) (stx : Syntax) (line : Nat) (hasErro
     wrong := wrong.push (unknown "this command" "Lean's kernel was told not to check it")
   if stx.isOfKind ``Parser.Command.exit then
     wrong := wrong.push (unknown "everything after #exit" "Lean does not read it")
-  -- An error says itself that something is missing.
-  unless hasErrors do
+  if hasErrors then wrong := wrong.push (unknown "this command" "Lean reports an error in it")
+  else
     for name? in seen.declared do
       let isThere := match name? with
         | some name =>
@@ -169,7 +170,7 @@ def CommandFacts.of (state : Command.State) (stx : Syntax) (line : Nat) (hasErro
       unless isThere do
         wrong := wrong.push (unknown ((name?.map (s!"{·}")).getD "a declaration") "Lean did not add it")
   let added := added.filterMap fun n => return (n, usesOf (← env.constants.find? n))
-  return { line, added, examples := seen.examples, unknown := wrong, hasUnnamed := seen.declared.contains none }
+  return { line, hasErrors, added, examples := seen.examples, unknown := wrong, hasUnnamed := seen.declared.contains none }
 
 /-! ## The whole document -/
 
@@ -226,9 +227,10 @@ private def kindOf (env : Environment) (n : Name) : String := match env.constant
   | some (.defnInfo _) => if Meta.isInstanceCore env n then "instance" else "definition"
   | _ => "constant"
 
-/-- Follow everything in `commands` to what it depends on. `env` is the environment at the end. -/
-def Accounting.compute (commands : Array CommandFacts) (env : Environment) (isFinished : Bool)
-    (sound : SoundImports) : Accounting × SoundImports := Id.run do
+/-- Follow everything in `commands` to what it depends on. `env` is the environment at the end. Returns how many
+things there are to check, and those that are not. -/
+private def countObligations (commands : Array CommandFacts) (env : Environment)
+    (sound : SoundImports) : (Nat × Array Unchecked) × SoundImports := Id.run do
   let mut sound := sound
   let mut taints : Std.HashMap Name Taint := {}
   let mut users : Std.HashMap Name (Array Name) := {}
@@ -299,7 +301,22 @@ def Accounting.compute (commands : Array CommandFacts) (env : Environment) (isFi
             sound := sound'
             taint := taint.join t
         unless taint.isEmpty do unchecked := unchecked.push (problem "an example" c.line taint)
-  return (.of isFinished obligations unchecked, sound)
+  return ((obligations, unchecked), sound)
+
+/-- The account of `commands`. Whatever is found about them, it is not complete if there is an error in one. -/
+def Accounting.compute (commands : Array CommandFacts) (env : Environment) (isFinished : Bool)
+    (sound : SoundImports) : Accounting × SoundImports :=
+  let ((obligations, unchecked), sound) := countObligations commands env sound
+  (.of (isFinished && commands.all (!·.hasErrors)) obligations unchecked, sound)
+
+/-- A document in which Lean reports an error is never verified, and neither is one that it has not read to the end. -/
+theorem Accounting.compute_verified {commands : Array CommandFacts} {env : Environment} {isFinished : Bool}
+    {sound : SoundImports} (h : (compute commands env isFinished sound).1.isVerified = true) :
+    isFinished = true ∧ ∀ c ∈ commands, c.hasErrors = false := by
+  simp [compute, Accounting.of] at h
+  exact ⟨h.1.1.1, fun c hc => by
+    obtain ⟨i, hi, rfl⟩ := Array.mem_iff_getElem.mp hc
+    exact h.1.1.2 i hi⟩
 
 /-- What is known about the commands of one version of a document. -/
 structure DocumentFacts where

@@ -1,6 +1,7 @@
 import Lean
 import Distill.Core.Document
 import Distill.Core.LatexRules
+import Distill.Core.HiddenConversions
 
 /-!
 # Distill Core Registry (`@[distill_name]`, `@[distill_unfold]`, `@[distill_ext]`)
@@ -777,8 +778,22 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
   -- As a part of a sentence: "if P then we have a contradiction".
   if e.consumeMData.isConstOf ``False then return "\\text{we have a contradiction}"
   let env ← getEnv
+  -- Parts that have to say their type, and the ones that have just done it: see `Core/HiddenConversions.lean`.
+  let hasTypes ← hasHiddenTypes e
+  let unclear ← IO.mkRef ({} : Std.HashSet Expr)
+  let clear ← IO.mkRef ({} : Std.HashSet Expr)
   let rec go (e : Expr) (outerPrec : Nat) : MetaM String := do
     let e := e.consumeMData
+    if hasTypes && e.isApp && !(← clear.get).contains e then
+      if let some part ← partWithoutType? e then unclear.modify (·.insert part)
+      if let some (convert, a) ← conversion? e then
+        for part in ← changedBy convert a do unclear.modify (·.insert part)
+    if (← unclear.get).contains e then
+      unclear.modify (·.erase e)
+      clear.modify (·.insert e)
+      let said ← go e 0
+      clear.modify (·.erase e)
+      return s!"({said} : {← go (← instantiateMVars (← inferType e)) 0})"
     match e with
     | .fvar fv =>
       match (← getLCtx).find? fv with

@@ -57,7 +57,7 @@ private def hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
     | throwError "missing p10_eng_em"
   if d1.verification.status != .verified then
     throwError s!"expected verified, got {repr d1.verification.status}"
-  let leanHeader := d1.leanHeader?.getD ""
+  let leanHeader := d1.leanText
   let leanBody := String.intercalate "\n" <|
     (d1.steps.toList.filterMap (·.leanSource?)).flatMap fun s =>
       (s.splitOn "\n").map ("  " ++ ·)
@@ -193,7 +193,7 @@ private def hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
     | throwError "missing p10_rev_eng"
   if d6.verification.status != .verified then
     throwError s!"p10_rev_eng not verified: {repr d6.verification.status}"
-  let leanHeader6 := d6.leanHeader?.getD ""
+  let leanHeader6 := d6.leanText
   let leanBody6 := String.intercalate "\n" <|
     (d6.steps.toList.filterMap (·.leanSource?)).flatMap fun s =>
       (s.splitOn "\n").map ("  " ++ ·)
@@ -296,7 +296,7 @@ private def hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
     | throwError "missing p10_eng_or"
   if d10.verification.status != .verified then
     throwError s!"p10_eng_or not verified: {repr d10.verification.status}"
-  let leanHeader10 := d10.leanHeader?.getD ""
+  let leanHeader10 := d10.leanText
   let leanBody10 := String.intercalate "\n" <|
     (d10.steps.toList.filterMap (·.leanSource?)).flatMap fun s =>
       (s.splitOn "\n").map ("  " ++ ·)
@@ -371,7 +371,7 @@ private def hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
     | throwError "missing p10_nested_or"
   if d12.verification.status != .verified then
     throwError s!"p10_nested_or not verified: {repr d12.verification.status}"
-  let leanHeader12 := d12.leanHeader?.getD ""
+  let leanHeader12 := d12.leanText
   let leanBody12 := String.intercalate "\n" <|
     (d12.steps.toList.filterMap (·.leanSource?)).flatMap fun s =>
       (s.splitOn "\n").map ("  " ++ ·)
@@ -408,7 +408,7 @@ private def hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
     | throwError "missing p10_rev_or"
   if d13.verification.status != .verified then
     throwError s!"p10_rev_or not verified: {repr d13.verification.status}"
-  let leanHeader13 := d13.leanHeader?.getD ""
+  let leanHeader13 := d13.leanText
   let leanBody13 := String.intercalate "\n" <|
     (d13.steps.toList.filterMap (·.leanSource?)).flatMap fun s =>
       (s.splitOn "\n").map ("  " ++ ·)

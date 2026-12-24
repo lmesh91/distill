@@ -1,4 +1,4 @@
-import Lean
+import Distill.Core.Universes
 
 /-!
 # Whether two theorems say the same
@@ -8,8 +8,8 @@ but that asks for too little: with an element of the empty type among its object
 and it still follows from the one without. So the objects of two theorems are matched one to one, each with
 an object of the same type, and then the assumptions and the conclusion have to be the same.
 
-An author does not say which objects come first, or whether `P` and `Q` are one assumption or two, and
-"a function f : α → β" allows any universes. Only these differences are left out.
+An author does not say which objects come first, or whether `P` and `Q` are one assumption or two, and what the
+universes are called does not matter. Only these differences are left out.
 -/
 
 namespace Distill.Core
@@ -25,13 +25,10 @@ private partial def conjunctsOf (e : Expr) : Array Expr :=
 private def maxAttempts := 20000
 
 /-- Whether the theorems `a` and `b` have the same objects, assumptions and conclusion, in any order.
-`sameClaim` compares the conclusions. -/
-partial def sameTheorem (a b : Expr) (sameClaim : Expr → Expr → MetaM Bool := isDefEq) : MetaM Bool := do
-  let anyLevels (e : Expr) : MetaM Expr := do
-    let levels := (collectLevelParams {} e).params
-    return e.instantiateLevelParamsArray levels (← levels.mapM fun _ => mkFreshLevelMVar)
-  let (a, b) := (← anyLevels a, ← anyLevels b)
-  if ← isDefEq a b then return true
+`sameClaim` compares the conclusions. With `orMoreGeneral`, `b` may be about more universes: see `upToUniverses`. -/
+partial def sameTheorem (a b : Expr) (sameClaim : Expr → Expr → MetaM Bool := isDefEq) (orMoreGeneral := false) :
+    MetaM Bool := upToUniverses a b (orMoreGeneral := orMoreGeneral) fun b => do
+  if ← withoutModifyingState (isDefEq a b) then return ← isDefEq a b
   forallTelescope a fun xs p => forallTelescope b fun ys q => do
     let (objects, facts) ← split xs
     let (others, given) ← split ys
