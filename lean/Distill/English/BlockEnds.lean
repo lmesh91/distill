@@ -83,6 +83,8 @@ def settleBothDirections (ref : Syntax) (before : LocalContext) : TacticM Unit :
     try
       let cited := #[first, second].map fun d => ({ stx := ref, prop := d.type, pf := d.toExpr, fvarIds := #[d.fvarId] } : ResolvedFact)
       let found ← proveClaimWithAudit target cited .none
+      -- Nobody has cited these, so nobody may be told that they are not needed.
+      if (← Core.getMessageLog).toList.length > messages.toList.length then throwError "one of them is not needed"
       let others := (← getLCtx).decls.toArray.filterMap id |>.filter fun d => !d.isImplementationDetail && d.fvarId != first.fvarId && d.fvarId != second.fvarId
       unless found.usedFVars.contains first.fvarId && found.usedFVars.contains second.fvarId do throwError "one of them says nothing"
       for d in others do if (← isProp d.type) && found.usedFVars.contains d.fvarId then throwError "this needs more"
@@ -92,7 +94,7 @@ def settleBothDirections (ref : Syntax) (before : LocalContext) : TacticM Unit :
         applyOrAssertClaim target found
         recordImplicitDetail .detail (say "Since {parts}, {claim}." [("parts", listPhrases shown.toList), ("claim", claim)]) "-- both directions"
     catch _ =>
-      saved.restore
+      saved.restore (restoreInfo := true)
       Core.setMessageLog messages
 
 /-- Whether one goal is left, and the last thing that the writer said is a claim. A proof that only says what is

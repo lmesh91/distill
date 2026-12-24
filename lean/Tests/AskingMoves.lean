@@ -251,7 +251,7 @@ run_cmd do
   reject "a step that does not follow" "theorem t (P : Nat → Prop) (z : P 0) (n : Nat) : P n := by
   We proceed by induction on n.
   Base case: P 0.
-  Inductive step: P (k + 1)." 4 "Distill could not verify this step"
+  Inductive step: P (k + 1)." 4 "Distill cannot see that this follows"
   reject "on what" "theorem t (m n : Nat) : m + n = n + m := by
   We proceed by induction." 2 "Say what the induction is on"
 

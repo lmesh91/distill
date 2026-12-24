@@ -46,6 +46,8 @@ structure GoalTrackingState where
   inDetailValidation : Bool := false
   restatedFVars : Std.HashSet (FVarId × String) := {}
   suppressTacticRecording : Bool := false
+  /-- The steps of an indented block are done, and what they leave to the reader is added to its sentence. -/
+  isAtBlockEnd : Bool := false
   caseBranchGoals : Std.HashSet MVarId := {}
   /-- The last claim that became a fact, if it is in the block that is being read. -/
   lastClaim? : Option FVarId := none
@@ -194,6 +196,7 @@ def recordLeanTactic (tac : String) (place : TacticPlace := .first) : TacticM Un
   if let some lines := gt.captured? then
     unless t.isEmpty do modifyGoalTracking fun gt => { gt with captured? := some (lines.push t) }
     return
+  let place := if gt.isAtBlockEnd && place == .first then .last else place
   if !t.isEmpty then
     Elab.pushInfoLeaf (.ofCustomInfo {
       stx := ← getRef

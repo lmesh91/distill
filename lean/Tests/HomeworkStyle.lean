@@ -108,7 +108,7 @@ run_cmd do
 proof
   Then m = 3 * a for some a ∈ ℤ by definition.
   Let b = a + 1 ∈ ℤ.
-  Then m + 1 = 3 * b." "could not verify this step"
+  Then m + 1 = 3 * b." "cannot see that this follows"
   rejects "a case that is not there" "distill example
   Suppose P ∨ Q.
   Then Q ∨ P.

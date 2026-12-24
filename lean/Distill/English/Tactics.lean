@@ -98,8 +98,14 @@ def runBlockOrAdmit (headerRef : Syntax) (prefixMsg : String) (childTacs : Array
   let before ← if (← getGoals).isEmpty then getLCtx else withMainContext getLCtx
   modifyGoalTracking fun gt => { gt with lastClaim? := none }
   for child in childTacs do evalStep child
+  let isInner := (← getGoalTracking).isAtBlockEnd
+  modifyGoalTracking ({ · with isAtBlockEnd := true })
   -- The steps have used up the time of the sentence above them.
-  withCurrHeartbeats do
+  let isDone ← withCurrHeartbeats <| finish errorsBefore before
+  modifyGoalTracking ({ · with isAtBlockEnd := isInner })
+  return isDone
+where
+  finish (errorsBefore : Nat) (before : LocalContext) : TacticM Bool := do
     leaveFlatCase
     if !(← getGoalTracking).leftCases.isEmpty then
       withRef headerRef (recordLeanTactic "all_goals sorry" (place := .last))

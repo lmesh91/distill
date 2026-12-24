@@ -63,14 +63,14 @@ theorem absent_fact_rejected {A B : Set α} (h : A ⊆ B) : A ⊆ B := by
   Because x ∈ B, we have that x ∈ B.
 
 -- 3b. Cited fact that cannot be derived from context is still an ERROR
-/-- error: cited fact 'x ∈ C' is not established in the current proof context -/
+/-- error: it has not been shown that x ∈ C -/
 #guard_msgs in
 theorem underivable_cited_fact_rejected {A B C : Set α} (h : A ⊆ B) : A ⊆ B := by
   Let x ∈ A.
   Because x ∈ C, we have that x ∈ B.
 
 -- 4. Cited fact that is present in context but unused emits a WARNING
-/-- warning: The cited fact 'C ⊆ B' was not used to justify 'x ∈ A'. -/
+/-- warning: This gives as a reason that C ⊆ B, but that is not needed to see that x ∈ A. -/
 #guard_msgs in
 theorem unused_fact_warns {A B C : Set α} (hCA : C ⊆ A) (_hCB : C ⊆ B) : C ⊆ A := by
   Let x ∈ C.

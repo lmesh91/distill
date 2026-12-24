@@ -366,8 +366,8 @@ theorem r6_unj_bad {α : Type} {A B : Set α} : A ⊆ A ∩ B := by
   if !unjBadMsgs.hasErrors then
     throwError "FAIL: .1 unjustified invalid claim was accepted!"
   let unjBadStrs ← unjBadMsgs.toList.mapM (·.toString)
-  if !unjBadStrs.any (fun s => hasSub s "Distill could not verify this step") then
-    throwError s!"FAIL: .1 expected honest 'Distill could not verify this step' message, got: {unjBadStrs}"
+  if !unjBadStrs.any (fun s => hasSub s "Distill cannot see that this follows") then
+    throwError s!"FAIL: .1 expected honest 'Distill cannot see that this follows' message, got: {unjBadStrs}"
   if unjBadStrs.any (fun s => hasSub s "does not follow") then
     throwError s!"FAIL: .1 must NEVER say 'does not follow', got: {unjBadStrs}"
   if unjBadStrs.any (fun s => hasSub s "needs a justification") then
@@ -651,7 +651,7 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   ]
   let (_, reMsgs) ← elabAndInspect restateErrSrc "af4_err.lean"
   let reStrs ← reMsgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
-  if !reStrs.any (fun s => hasSub s "expected assumption" || (hasSub s "no matching assumption" && hasSub s "available assumptions")) then
+  if !reStrs.any (fun s => hasSub s "it is not given that R" && hasSub s "What can be supposed here is that P") then
     throwError s!"FAIL: expected accurate restatement error listing context, got: {reStrs}"
   let dupAssumeSrc := String.intercalate "\n" [
     "open Distill Distill.English",
@@ -662,7 +662,7 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   ]
   let (_, dupMsgs) ← elabAndInspect dupAssumeSrc "af4_dup.lean"
   let dupWarns ← dupMsgs.toList.filter (·.severity == .warning) |>.mapM (·.toString)
-  if !dupWarns.any (fun s => hasSub s "already introduced") then
+  if !dupWarns.any (fun s => hasSub s "supposed already") then
     throwError s!"FAIL: duplicate Assume must emit warning, got: {dupWarns}"
 
   -- Custom container with Membership instance works without hardcoded Distill.Set
@@ -2026,7 +2026,7 @@ set_option Elab.async false in
   ]
   let (_, f7Msgs, _) ← elabAndInspect f7Src "ni2_f7.lean"
   let f7Warns ← f7Msgs.toList.filter (·.severity == .warning) |>.mapM (·.toString)
-  if !f7Warns.any (fun w => hasSub w "already-closed" || hasSub w "already closed") then
+  if !f7Warns.any (fun w => hasSub w "The proof is complete before this sentence") then
     throwError s!"redundant trailing Therefore did not emit warning, warns={f7Warns}"
 
   IO.println "Regression checks passed."

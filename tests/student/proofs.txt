@@ -1,0 +1,229 @@
+=== ok sum of evens
+  Let m and n be integers.
+  Suppose that m and n are even.
+  Then m + n is even.
+proof
+  Since m is even, there exists an integer a such that m = 2a.
+  Since n is even, there exists an integer b such that n = 2b.
+  Then m + n = 2a + 2b = 2(a + b).
+  Since a + b is an integer, m + n is even.
+=== ok odd square
+  Let n be an integer.
+  If n is odd, then n^2 is odd.
+proof
+  Assume n is odd.
+  Then n = 2k + 1 for some integer k.
+  So n^2 = (2k + 1)^2 = 4k^2 + 4k + 1 = 2(2k^2 + 2k) + 1.
+  Thus n^2 is odd.
+=== ok square even
+  Let n be an integer.
+  If n^2 is even, then n is even.
+proof
+  We prove the contrapositive.
+  Suppose n is odd.
+  Then n = 2k + 1 for some integer k.
+  Then n^2 = 4k^2 + 4k + 1 = 2(2k^2 + 2k) + 1, so n^2 is odd.
+=== ok square even two
+  Let n be an integer.
+  If n^2 is even, then n is even.
+proof
+  We proceed by contrapositive.
+  Assume that n is not even.
+  Then n is odd, so n = 2k + 1 for some integer k.
+  Hence n^2 = 2(2k^2 + 2k) + 1.
+  Therefore n^2 is not even.
+=== ok divides transitive
+  Let a, b, and c be integers.
+  Suppose a | b and b | c.
+  Then a | c.
+proof
+  Since a | b, b = ak for some integer k.
+  Since b | c, c = bj for some integer j.
+  Substituting, c = (ak)j = a(kj).
+  Therefore a | c.
+=== ok divides sum
+  Let a, b, and c be integers.
+  If a divides b and a divides c, then a divides b + c.
+proof
+  Suppose a divides b and a divides c.
+  By definition, there exist integers k and l such that b = ak and c = al.
+  Then b + c = ak + al = a(k + l).
+  Since k + l is an integer, a divides b + c.
+=== ok n squared plus n
+  Let n be an integer.
+  Then n^2 + n is even.
+proof
+  We consider two cases.
+  Case 1: n is even.
+    Then n = 2k for some integer k.
+    So n^2 + n = 4k^2 + 2k = 2(2k^2 + k).
+    Thus n^2 + n is even.
+  Case 2: n is odd.
+    Then n = 2k + 1 for some integer k.
+    So n^2 + n = 4k^2 + 6k + 2 = 2(2k^2 + 3k + 1).
+    Thus n^2 + n is even.
+=== ok union subset
+  Let A, B, and C be sets.
+  Suppose A ⊆ C and B ⊆ C.
+  Then A ∪ B ⊆ C.
+proof
+  Let x ∈ A ∪ B.
+  Then x ∈ A or x ∈ B.
+  If x ∈ A, then x ∈ C since A ⊆ C.
+  If x ∈ B, then x ∈ C since B ⊆ C.
+  In either case, x ∈ C.
+  Therefore A ∪ B ⊆ C.
+=== ok distributive sets
+  Let A, B, and C be sets.
+  Then A ∩ (B ∪ C) = (A ∩ B) ∪ (A ∩ C).
+proof
+  First, we show A ∩ (B ∪ C) ⊆ (A ∩ B) ∪ (A ∩ C).
+    Let x ∈ A ∩ (B ∪ C).
+    Then x ∈ A and x ∈ B ∪ C.
+    So x ∈ B or x ∈ C.
+    If x ∈ B, then x ∈ A ∩ B, so x ∈ (A ∩ B) ∪ (A ∩ C).
+    If x ∈ C, then x ∈ A ∩ C, so x ∈ (A ∩ B) ∪ (A ∩ C).
+  Next, we show (A ∩ B) ∪ (A ∩ C) ⊆ A ∩ (B ∪ C).
+    Let x ∈ (A ∩ B) ∪ (A ∩ C).
+    Then x ∈ A ∩ B or x ∈ A ∩ C.
+    In both cases, x ∈ A and x ∈ B ∪ C.
+    Hence x ∈ A ∩ (B ∪ C).
+=== ok sum of first n
+  For every natural number n, n^2 + n is divisible by 2.
+proof
+  We use induction on n.
+  Base case: When n = 0, 0^2 + 0 = 0, which is divisible by 2.
+  Inductive step: Let k be a natural number and suppose k^2 + k is divisible by 2.
+    Then k^2 + k = 2m for some natural number m.
+    Then (k + 1)^2 + (k + 1) = k^2 + k + 2k + 2 = 2m + 2k + 2 = 2(m + k + 1).
+    So (k + 1)^2 + (k + 1) is divisible by 2.
+=== ok bernoulli power
+  For every natural number n, n < 2^n.
+proof
+  We proceed by induction on n.
+  Base case: 0 < 1 = 2^0.
+  Inductive step: Assume that k < 2^k for some natural number k.
+    Then k + 1 < 2^k + 1 ≤ 2^k + 2^k = 2^(k+1).
+  By induction, n < 2^n for every natural number n.
+=== ok composition injective
+  Let f be a function from A to B, and let g be a function from B to C.
+  If f and g are injective, then g ∘ f is injective.
+proof
+  Assume f and g are injective.
+  Let x, y ∈ A and suppose (g ∘ f)(x) = (g ∘ f)(y).
+  Then g(f(x)) = g(f(y)).
+  Since g is injective, f(x) = f(y).
+  Since f is injective, x = y.
+  Therefore g ∘ f is injective.
+=== ok linear bijection
+  Let f be a function from ℤ to ℤ such that f(x) = x + 3 for every integer x.
+  Then f is bijective.
+proof
+  First we show that f is injective.
+    Suppose f(a) = f(b).
+    Then a + 3 = b + 3.
+    Hence a = b.
+  Next we show that f is surjective.
+    Let y be an integer.
+    Let x = y - 3.
+    Then f(x) = (y - 3) + 3 = y.
+  Therefore f is bijective.
+=== open contradiction parity
+  There is no integer that is both even and odd.
+proof
+  Suppose for contradiction that there is an integer n that is both even and odd.
+  Then n = 2a and n = 2b + 1 for some integers a and b.
+  So 2a = 2b + 1, and 2(a - b) = 1.
+  This is a contradiction, since 1 is not even.
+=== open equivalence mod three
+  Let R be the relation on ℤ with x R y if and only if 3 | x - y.
+  Then R is symmetric.
+proof
+  Let x and y be integers and suppose x R y.
+  Then 3 | x - y, so x - y = 3k for some integer k.
+  Then y - x = 3(-k), so 3 | y - x.
+  Therefore y R x.
+=== open demorgan
+  Let P and Q be propositions.
+  Then ¬(P ∨ Q) if and only if ¬P ∧ ¬Q.
+proof
+  (⇒) Suppose ¬(P ∨ Q).
+    If P were true, then P ∨ Q would be true, a contradiction.
+    So P is false.
+    Similarly, Q is false.
+  (⇐) Suppose ¬P ∧ ¬Q.
+    Suppose for contradiction that P ∨ Q.
+    If P, this contradicts ¬P.
+    If Q, this contradicts ¬Q.
+=== ok counterexample
+  It is not true that for all integers a and b, if a^2 = b^2 then a = b.
+proof
+  Let a = 1 and b = -1.
+  Then a^2 = 1 = b^2, but a ≠ b.
+=== bad same witness
+  Let m and n be integers.
+  Suppose that m and n are even.
+  Then m + n is even.
+proof
+  Since m is even, m = 2k for some integer k.
+  Since n is even, n = 2k for some integer k.
+  Then m + n = 4k.
+  Therefore m + n is even.
+=== bad converse
+  Let n be an integer.
+  If n is odd, then n^2 is odd.
+proof
+  Suppose n^2 is odd.
+  Then n is odd.
+=== bad assumes conclusion
+  Let m and n be integers.
+  Suppose that m and n are odd.
+  Then m + n is even.
+proof
+  Suppose m + n is even.
+  Then m + n = 2k for some integer k.
+  Therefore m + n is even.
+=== bad examples only
+  Let n be an integer.
+  Then n^2 + n is even.
+proof
+  When n = 1, n^2 + n = 2, which is even.
+  When n = 2, n^2 + n = 6, which is even.
+  Therefore n^2 + n is even.
+=== bad algebra slip
+  Let n be an integer.
+  If n is odd, then n^2 is odd.
+proof
+  Suppose n is odd.
+  Then n = 2k + 1 for some integer k.
+  Then n^2 = 4k^2 + 1.
+  Therefore n^2 is odd.
+=== bad missing case
+  Let n be an integer.
+  Then n^2 + n is even.
+proof
+  Suppose n is even.
+  Then n = 2k for some integer k.
+  So n^2 + n = 2(2k^2 + k).
+  Therefore n^2 + n is even.
+=== bad element is subset
+  Let A and B be sets.
+  Suppose A ⊆ B.
+  Then A ∩ B = A.
+proof
+  Let x ∈ A.
+  Then x ⊆ B.
+  Therefore A ∩ B = A.
+=== bad gap
+  Let n be an integer.
+  If n^2 is even, then n is even.
+proof
+  Suppose n^2 is even.
+  Then n^2 = 2k for some integer k.
+  Therefore n is even.
+=== bad no base case
+  For every natural number n, n < 2^n.
+proof
+  We proceed by induction on n.
+  Inductive step: Assume that k < 2^k for some natural number k.
+    Then k + 1 < 2^(k+1).

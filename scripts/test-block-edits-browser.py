@@ -1048,7 +1048,7 @@ proof
             page.keyboard.press("Shift+End")
             page.keyboard.insert_text("    Remark: still working.")
             page.wait_for_function(
-                "() => window.__distill.getDiagnostics().some(d => (d.message || '').includes('This case does not finish:'))",
+                "() => window.__distill.getDiagnostics().some(d => (d.message || '').includes('This case is not finished:'))",
                 timeout=30000,
             )
             wait_settled(page)
@@ -1077,7 +1077,7 @@ distill example
 proof"""
             page.evaluate("(src) => window.__distill.loadSource(src)", unfinished)
             page.wait_for_function(
-                "() => window.__distill.getDiagnostics().filter(d => d.message.includes('does not finish')).length === 2",
+                "() => window.__distill.getDiagnostics().filter(d => d.message.includes('is not finished')).length === 2",
                 timeout=30000,
             )
             wait_settled(page)
@@ -1097,7 +1097,7 @@ proof"""
             page.keyboard.press("Shift+End")
             type_realistic(page, "exact hxAB.left")
             page.wait_for_function(
-                "() => window.__distill.getDiagnostics().filter(d => d.message.includes('does not finish')).length === 1",
+                "() => window.__distill.getDiagnostics().filter(d => d.message.includes('is not finished')).length === 1",
                 timeout=30000,
             )
             source = page.evaluate("() => window.__distill.getHybridSource()")

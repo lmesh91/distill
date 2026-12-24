@@ -118,14 +118,14 @@ run_cmd do
   rejects "not a counterexample" "distill example
   It is not true that for every integer n, n * n = n.
 proof
-  For a counterexample, let n = 1." "does not finish"
+  For a counterexample, let n = 1." "is not finished"
   rejects "a case that is not finished" "distill example
   Let n be an integer.
   Then n * n - n is even.
 proof
   Case 1: n is even. Then n = 2 * k for some integer k.
   Case 2: n is odd. Then n = 2 * k + 1 for some integer k.
-  Therefore n * n - n = 2 * (2 * k * k + k), which is even." "This case does not finish"
+  Therefore n * n - n = 2 * (2 * k * k + k), which is even." "This case is not finished"
   rejects "another operation" "distill example
   Let x be an integer with x + 3 = 5.
   Then x = 2.
@@ -141,12 +141,12 @@ proof
   If n is even, then n * n is even.
 proof
   Suppose n is even, say n = 2 * k.
-  Then n * n = 2 * (2 * k * k), which is odd." "could not verify"
+  Then n * n = 2 * (2 * k * k), which is odd." "cannot see that this follows"
   rejects "another assumption" "distill example
   Let n be an integer.
   If n is not even, then n * n is not even.
 proof
-  Suppose that n * n is odd." "expected assumption"
+  Suppose that n * n is odd." "it is not given that"
   rejects "no new name" "distill example
   Let n and k be integers with n = 2 * k.
   Then n is even.
@@ -166,6 +166,6 @@ proof
   Then A ∪ B ⊆ C.
 proof
   Let x ∈ A ∪ B. Then x ∈ A or x ∈ B.
-  If x ∈ A, then x ∈ C." "does not finish"
+  If x ∈ A, then x ∈ C." "is not finished"
 
 end Distill.Tests.CourseProofs
