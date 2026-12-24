@@ -10,7 +10,7 @@ open Lean Meta Elab Command Distill Distill.Core
 
 namespace Distill.Tests.Typesetting
 
-variable (a b c : Int) (k n : Nat)
+variable (a b c : Rat) (k n : Nat)
 
 private def fact (n : Nat) : Nat := n
 
