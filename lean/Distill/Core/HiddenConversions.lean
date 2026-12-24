@@ -14,6 +14,9 @@ is a theorem for it, such as `((a + b : ℕ) : ℤ) = (a : ℤ) + (b : ℤ)` and
 the ones that Lean's `norm_cast` uses, so there is no list here that could be wrong, and other libraries bring theirs. If
 there is none, the formula says its type: "(a - b : ℕ) > (a - b : ℤ)".
 
+A quotient is a fraction for every reader, also if it is one of integers. So Lean's quotient of whole numbers, which
+rounds, is written ⌊a / b⌋, and a fraction needs no type.
+
 This is about a whole formula, and not about each operation by itself: `x + y = z` can be an equation of integers with
 sums of natural numbers in it, and is shown without types only if the relation, too, is the same for both.
 -/
@@ -57,6 +60,22 @@ private def withOperands (e : Expr) (operands : Array Expr) : MetaM Expr := do
 private def isUsualNumbers (type : Expr) : Bool :=
   type.getAppFn.constName?.any [``Nat, ``Int, ``Rat, `Real, `Complex, `NNReal, `NNRat, `ENat, `ENNReal, `EReal, ``Float].contains
 
+/-- Numbers with fractions. An integer over an integer is the same number in all of these. -/
+private def hasFractions (type : Expr) : Bool :=
+  type.getAppFn.constName?.any [``Rat, `Real, `Complex, `NNRat, `NNReal].contains
+
+/-- A fraction, as every reader takes `a / b` for one, also if `a` and `b` are integers. -/
+private def isFraction (e : Expr) : Bool :=
+  e.isAppOfArity ``HDiv.hDiv 6 && hasFractions (e.getArg! 0)
+
+/-- A quotient of whole numbers that rounds down, which is written ⌊a / b⌋. Lean's quotient of integers only does so if
+what it divides by is positive. If there is nothing to round, as in 6 / 2, there is nothing to say. -/
+def isFloor (e : Expr) : Bool :=
+  e.isAppOfArity ``HDiv.hDiv 6 &&
+    let (type, b) := (e.getArg! 0, e.getArg! 5)
+    (type.isConstOf ``Nat || (type.isConstOf ``Int && (b.nat?.any (0 < ·) || b.int?.any (0 < ·)))) &&
+      ((wholeValue? e).isNone || isRounded e)
+
 private def isNumeral (e : Expr) : Bool := e.isAppOfArity ``OfNat.ofNat 3 || e.isRawNatLit
 
 /-- What `norm_cast` makes of `e`: conversions go to the outside as far as there are theorems for it. -/
@@ -81,6 +100,10 @@ partial def typeForReader? (e : Expr) : MetaM (Option Expr) := do
   if isNumeral e then return none
   if let some (_, a) ← conversion? e then return ← typeForReader? a
   let type ← instantiateMVars (← inferType e)
+  if isFraction e then
+    -- "4 / 2" is as good as "2".
+    if let (some a, some b) := (wholeValue? (e.getArg! 4), wholeValue? (e.getArg! 5)) then if b != 0 && a % b == 0 then return none
+    return some type
   let some operands := operands? e | return some type
   let mut found? : Option Expr := none
   for a in operands do
@@ -89,6 +112,8 @@ partial def typeForReader? (e : Expr) : MetaM (Option Expr) := do
     match found? with
     | none => found? := some t
     | some t' => if t != t' then return some type
+  -- The number is the same, whichever kind it is said to be of.
+  if isFloor e then return found?
   if found?.isNone then return if isRounded e then some type else none
   -- It is about the numbers of its variables if there is a theorem for that. Otherwise it says its type.
   return if ← isFrom found?.get! e then found? else some type
@@ -105,7 +130,7 @@ partial def changedBy (convert : Expr → Expr) (e : Expr) : MetaM (Array Expr) 
   let e := e.consumeMData
   if let some (inner, a) ← conversion? e then return ← changedBy (convert ∘ inner) a
   let some operands := operands? e | return #[]
-  let isKept ← try isKeptBy convert e catch _ => pure false
+  let isKept ← if isFloor e then pure true else try isKeptBy convert e catch _ => pure false
   if !isKept then return #[e]
   return ← operands.flatMapM (changedBy convert)
 
@@ -114,13 +139,16 @@ its variables are other numbers than Lean means and that makes a difference, or 
 what a reader takes them for. -/
 def partWithoutType? (e : Expr) : MetaM (Option Expr) := do
   let e := e.consumeMData
+  if isFraction e || isFloor e then return none
   let isRelation := (compared? e).isSome
   let some parts := compared? e <|> operands? e | return none
   let shown := if isRelation then parts[0]!.consumeMData else e
   let type ← instantiateMVars (← inferType parts[0]!)
   let said := (← parts.mapM typeForReader?).filterMap id
   let isUnclear ←
-    if said.isEmpty then pure (if isRelation then !isUsualNumbers type && parts.any isNumeral else isRounded e)
+    -- Lean's quotient of integers is neither the fraction nor always the one that rounds down.
+    if e.isAppOf ``HDiv.hDiv && type.isConstOf ``Int then pure (wholeValue? e).isNone
+    else if said.isEmpty then pure (if isRelation then !isUsualNumbers type && parts.any isNumeral else isRounded e)
     else if said.contains type then pure false
     -- Numbers of several kinds are taken for the largest one.
     else if said.any (· != said[0]!) then pure (!isUsualNumbers type)
@@ -134,7 +162,7 @@ def partWithoutType? (e : Expr) : MetaM (Option Expr) := do
 
 /-- Whether a formula has anything that this file is about. Most have not. -/
 def hasHiddenTypes (e : Expr) : MetaM Bool := do
-  if (rounded? e).isSome then return true
+  if (e.find? (·.isAppOf ``HDiv.hDiv)).isSome || (rounded? e).isSome then return true
   if (e.find? fun e => e.isAppOfArity ``OfNat.ofNat 3 && !isUsualNumbers e.appFn!.appFn!.appArg!).isSome then return true
   e.getUsedConstants.anyM fun c => return (← getCoeFnInfo? c).any (·.type == .coe)
 

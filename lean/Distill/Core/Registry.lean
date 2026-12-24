@@ -784,6 +784,11 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
   let clear ← IO.mkRef ({} : Std.HashSet Expr)
   let rec go (e : Expr) (outerPrec : Nat) : MetaM String := do
     let e := e.consumeMData
+    if hasTypes && isFloor e && !(← clear.get).contains e then
+      clear.modify (·.insert e)
+      let said ← go e 0
+      clear.modify (·.erase e)
+      return s!"\\lfloor {said} \\rfloor"
     if hasTypes && e.isApp && !(← clear.get).contains e then
       if let some part ← partWithoutType? e then unclear.modify (·.insert part)
       if let some (convert, a) ← conversion? e then

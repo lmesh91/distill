@@ -21,27 +21,27 @@ structure Rounded where
   deriving BEq, Inhabited
 
 /-- What `e` is, if it is made of numerals. -/
-private partial def valueOf? (e : Expr) : Option Nat := do
+partial def wholeValue? (e : Expr) : Option Nat := do
   let e := e.consumeMData
   match e.getAppFnArgs with
   | (``OfNat.ofNat, #[_, n, _]) => n.rawNatLit?
-  | (``HAdd.hAdd, #[_, _, _, _, a, b]) => return (← valueOf? a) + (← valueOf? b)
-  | (``HMul.hMul, #[_, _, _, _, a, b]) => return (← valueOf? a) * (← valueOf? b)
-  | (``HSub.hSub, #[_, _, _, _, a, b]) => return (← valueOf? a) - (← valueOf? b)
-  | (``HDiv.hDiv, #[_, _, _, _, a, b]) => return (← valueOf? a) / (← valueOf? b)
-  | (``HMod.hMod, #[_, _, _, _, a, b]) => return (← valueOf? a) % (← valueOf? b)
+  | (``HAdd.hAdd, #[_, _, _, _, a, b]) => return (← wholeValue? a) + (← wholeValue? b)
+  | (``HMul.hMul, #[_, _, _, _, a, b]) => return (← wholeValue? a) * (← wholeValue? b)
+  | (``HSub.hSub, #[_, _, _, _, a, b]) => return (← wholeValue? a) - (← wholeValue? b)
+  | (``HDiv.hDiv, #[_, _, _, _, a, b]) => return (← wholeValue? a) / (← wholeValue? b)
+  | (``HMod.hMod, #[_, _, _, _, a, b]) => return (← wholeValue? a) % (← wholeValue? b)
   | (``HPow.hPow, #[_, _, _, _, a, b]) => do
-    let b ← valueOf? b
+    let b ← wholeValue? b
     guard (b < 100)
-    return (← valueOf? a) ^ b
+    return (← wholeValue? a) ^ b
   | _ => e.rawNatLit?
 
 /-- Whether `e` itself is such a difference or quotient. -/
 def isRounded (e : Expr) : Bool := Option.isSome do
   match e.getAppFnArgs with
-  | (``HSub.hSub, #[t, _, _, _, a, b]) => guard (t.isConstOf ``Nat && (← valueOf? a) < (← valueOf? b))
+  | (``HSub.hSub, #[t, _, _, _, a, b]) => guard (t.isConstOf ``Nat && (← wholeValue? a) < (← wholeValue? b))
   | (``HDiv.hDiv, #[t, _, _, _, a, b]) =>
-    let (a, b) := (← valueOf? a, ← valueOf? b)
+    let (a, b) := (← wholeValue? a, ← wholeValue? b)
     guard ((t.isConstOf ``Nat || t.isConstOf ``Int) && (b == 0 || a % b != 0))
   | _ => none
 
@@ -49,7 +49,7 @@ def isRounded (e : Expr) : Bool := Option.isSome do
 def rounded? (e : Expr) : Option Rounded := do
   let found ← e.find? isRounded
   let args := found.getAppArgs
-  let (left, right) := (← valueOf? args[4]!, ← valueOf? args[5]!)
+  let (left, right) := (← wholeValue? args[4]!, ← wholeValue? args[5]!)
   let isQuotient := found.isAppOf ``HDiv.hDiv
   return { isQuotient, left, right, result := if isQuotient then left / right else left - right }
 
