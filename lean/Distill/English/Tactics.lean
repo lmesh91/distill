@@ -109,6 +109,7 @@ def runBlockOrAdmit (headerRef : Syntax) (prefixMsg : String) (childTacs : Array
     if ← endsWithClaim then withRef headerRef finishKnownGoal
     if (← getGoals).isEmpty then return true
     settleOwed headerRef
+    settleBothDirections headerRef before
     settleInOtherWords headerRef
     if (← getGoals).isEmpty then return true
     for _ in ← getGoals do
@@ -153,8 +154,9 @@ def elabIndentedSection (headerRef propStx : Syntax) (childTacs : Array Syntax) 
     let hypName ← gOuter.withContext (mkPropHypName pTy "h")
     let pStr ← gOuter.withContext (ppExprOneLine pTy)
     let g1 ← gOuter.assert hypName pTy pf
-    let (_, g2) ← g1.intro1P
+    let (h, g2) ← g1.intro1P
     replaceMainGoal [g2]
+    modifyGoalTracking fun gt => { gt with lastClaim? := some h }
     withRef headerRef (recordSectionWrapper (.haveDecl (toString hypName) pStr))
 
 @[tactic dtRemark] def elabDtRemark : Tactic := fun stx => do
@@ -183,6 +185,7 @@ English on its last step instead of leaking `unsolved goals` onto the theorem he
   if ← endsWithClaim then withRef stx finishKnownGoal
   if (← getGoals).isEmpty then return ()
   settleOwed stx
+  if ← endsWithClaim then settleBothDirections stx {}
   settleInOtherWords stx
   if ← endsWithClaim then finishFromParts stx (← withMainContext getLCtx)
   if (← getGoals).isEmpty then return ()
