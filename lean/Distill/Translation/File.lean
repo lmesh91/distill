@@ -65,16 +65,16 @@ private partial def treeIn (env : Environment) : InfoTree → BaseIO InfoTree
 /-- `env` with what Lean added to `checked` for the proofs in a file, such as the function behind a `match`. A compiled file keeps
 these to itself. They were checked just now, with the file. -/
 private def withPrivateParts (env checked : Environment) : Environment :=
-  checked.constants.foldStage2 (init := env) fun env name info =>
+  checked.constants.foldStage2 (fun env name info =>
     if (env.find? name).isSome then env else
       let decl? : Option Declaration := match info with
         | .thmInfo v => some (.thmDecl v)
         | .defnInfo v => some (.defnDecl v)
         | .opaqueInfo v => some (.opaqueDecl v)
         | _ => none
-      match decl?.map (env.addDeclCore 0 0 · none (doCheck := false)) with
-      | some (.ok env) => env
-      | _ => env
+      match decl? with
+      | some decl => (env.addDeclCore 0 0 decl none (doCheck := false)).toOption.getD env
+      | none => env) env
 
 /-- The command with `env` in place of the environment that it was checked in. -/
 private def CheckedCommand.inEnvironment (env : Environment) (c : CheckedCommand) :
