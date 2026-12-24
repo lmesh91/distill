@@ -66,12 +66,17 @@ partial def applyOrAssertClaim (claimType : Expr) (res : JustificationResult) : 
   if ← isDefEq claimType (← g.getType) then
     let isSame := (← instantiateMVars claimType).consumeMData == (← instantiateMVars (← g.getType)).consumeMData
     modifyGoalTracking fun gt => { gt with closedInOtherWords := !isSame }
+    -- The tactics were found for the claim, and the goal can be what a definition calls it.
+    let isCalledSo ← pure isSame <||> withoutModifyingState (withReducible (isDefEq claimType (← g.getType)))
+    let claim ← ppExprOneLine claimType
     g.assign res.pf
     replaceMainGoal []
     recordGoalClosed g
     match res.recordedLean with
     | .inl t => recordMove `exact [("proof", t)]
-    | .inr tac => recordLeanTactic tac
+    | .inr tac =>
+      unless isCalledSo do recordLeanTactic s!"show {claim}"
+      recordLeanTactic tac
   else if let some path ← goalWithinClaim? claimType (← g.getType) then
     let part ← (path.splitOn ".").foldlM (init := res.pf) fun pf side => match side with
       | "1" => mkAppM ``And.left #[pf]

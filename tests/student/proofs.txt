@@ -347,3 +347,60 @@ proof
   If x ∈ A, then x ∈ C since A ⊆ C.
   If x ∈ B, then x ∈ C since B ⊆ C.
   Thus x ∈ C.
+=== ok one element set
+  Let A be a set.
+  Let x ∈ A.
+  Then {x} ⊆ A.
+proof
+  Let y ∈ {x}.
+  Then y = x.
+  Since x ∈ A, y ∈ A.
+=== ok listed set is positive
+  Let x be an integer.
+  Suppose x ∈ {1, 2, 3}.
+  Then x > 0.
+proof
+  Then x = 1 or x = 2 or x = 3.
+  In each case, x > 0.
+=== ok two element subset
+  Let A be a set.
+  Let a, b ∈ A.
+  Then {a, b} ⊆ A.
+proof
+  Let x ∈ {a, b}.
+  Then x = a or x = b.
+  If x = a, then x ∈ A.
+  If x = b, then x ∈ A.
+=== ok union of listed sets
+  Then {1, 2} ∪ {2, 3} = {1, 2, 3}.
+proof
+  We show both inclusions.
+  · Let x ∈ {1, 2} ∪ {2, 3}.
+    Then x ∈ {1, 2} or x ∈ {2, 3}.
+    Then x = 1 or x = 2 or x = 3.
+    Therefore x ∈ {1, 2, 3}.
+  · Let x ∈ {1, 2, 3}.
+    Then x = 1 or x = 2 or x = 3.
+    Therefore x ∈ {1, 2} ∪ {2, 3}.
+=== ok four is not in the list
+  Then 4 ∉ {1, 2, 3}.
+proof
+  Suppose for contradiction that 4 ∈ {1, 2, 3}.
+  Then 4 = 1 or 4 = 2 or 4 = 3, which is impossible.
+=== bad union of listed sets with one too many
+  Then {1, 2} ∪ {2, 3} = {1, 2, 3, 4}.
+proof
+  We show both inclusions.
+  · Let x ∈ {1, 2} ∪ {2, 3}.
+    Then x = 1 or x = 2 or x = 3.
+    Therefore x ∈ {1, 2, 3, 4}.
+  · Let x ∈ {1, 2, 3, 4}.
+    Then x = 1 or x = 2 or x = 3.
+    Therefore x ∈ {1, 2} ∪ {2, 3}.
+=== bad element for subset
+  Let A be a set.
+  Let x ∈ A.
+  Then {x} ⊆ A.
+proof
+  Let y ∈ {x}.
+  Then y ∈ A since {x} ∈ A.

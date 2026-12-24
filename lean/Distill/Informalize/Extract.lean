@@ -590,9 +590,10 @@ private def leanOfBlock (fm : FileMap) (block : Syntax) (steps : Array Extracted
   let (some start, some first) := (block.getPos? (canonicalOnly := true), steps[0]?) | return #[]
   let inside := fm.ofPosition { line := first.span.startLine + 1, column := first.span.startChar }
   let opener := (String.Pos.Raw.extract fm.source start inside).trimAscii.toString
+  -- What was written for an English step can be two tactics, one below the other. Lean that somebody wrote is one.
   let lines := steps.flatMap fun s => if !s.recordedLeanTactics.isEmpty then s.recordedLeanTactics else
-    if s.sourceMode == .lean && !s.rawSource.isEmpty then #[s.rawSource] else #[]
-  let body := "\n".intercalate (lines.toList.map (·.replace "\n" "\n  "))
+    if s.sourceMode == .lean && !s.rawSource.isEmpty then #[s.rawSource.replace "\n" "\n  "] else #[]
+  let body := "\n".intercalate lines.toList
   let body := body.replace "\n" "\n  "
   return #[if opener == "·" then s!"· {body}" else s!"{opener}\n  {body}"]
 

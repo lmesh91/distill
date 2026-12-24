@@ -102,6 +102,25 @@ instance : EmptyCollection (Set α) where
 
 distill operation "empty set" := (∅ : Set α)
 
+/-- The set `{a}` has `a` as its only element. -/
+@[distill_name singleton, distill_unfold Singleton.singleton Membership.mem]
+def Set.Singleton (a : α) : Set α where
+  mem x := x = a
+
+-- Notation for sets that are listed, {a} and {a, b, c}
+@[default_instance]
+instance : Singleton α (Set α) where
+  singleton := Set.Singleton
+
+/-- The set `{a, b, c}` has the elements that are listed: `a`, and those of `{b, c}`. -/
+@[distill_name listed set, distill_unfold Insert.insert Membership.mem]
+def Set.Insert (a : α) (A : Set α) : Set α where
+  mem x := x = a ∨ x ∈ A
+
+@[default_instance]
+instance : Insert α (Set α) where
+  insert := Set.Insert
+
 /-- We define the set difference `A \ B` to be the set of all elements that belong to `A`
 and do not belong to `B`.
 -/
