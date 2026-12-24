@@ -774,8 +774,11 @@ def dsimpGoalWithRegistry (g : MVarId) : TacticM MVarId :=
 private def runConcreteCloser : TacticM String := do
   let tryTac (mkStx : TacticM (TSyntax `tactic)) : TacticM Bool := do
     let s ← saveState
+    let messages ← Core.getMessageLog
     try
       evalTactic (← mkStx)
+      -- What Lean says about the tactic is not about the sentence.
+      Core.setMessageLog messages
       if (← getGoals).isEmpty then return true
       restoreState s; return false
     catch _ => restoreState s; return false

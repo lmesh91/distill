@@ -103,6 +103,11 @@ private def verifyPostCloseRestatement (propStx : Syntax) (reason : ResolvedReas
     TacticM Unit := do
   let term ← distillPropToTerm propStx
   let claimType ← instantiateMVars (← Tactic.elabTermEnsuringType term (mkSort Level.zero))
+  -- "By induction, n < 2^n for every n" says what the whole proof was about.
+  let gt ← getGoalTracking
+  for g in gt.rootGoal?.toArray ++ gt.generalGoals do
+    if ((← getMCtx).findDecl? g).isSome && (← g.isAssigned) then
+      if ← withReducible (isDefEq claimType (← instantiateMVars (← g.getType))) then return
   let mvar ← mkFreshExprSyntheticOpaqueMVar claimType
   let savedGoals ← getGoals
   setGoals [mvar.mvarId!]
@@ -136,7 +141,7 @@ private def verifyPostCloseRestatement (propStx : Syntax) (reason : ResolvedReas
       setGoals savedGoals
     catch _ =>
       setGoals savedGoals
-      throwErrorAt propStx "post-close conclusion '{← ppExpr claimType}' could not be verified"
+      throwErrorAt propStx "the proof is complete before this, and '{← ppExpr claimType}' does not follow from it in one step"
 
 /-- Whether `claim` says what the goal said before its objects and assumptions were introduced. -/
 private def isGeneralGoal (claim : Expr) : TacticM Bool := do
