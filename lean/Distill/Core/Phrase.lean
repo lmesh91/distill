@@ -100,7 +100,8 @@ private def formulaKey? (mode : String) (e : Expr) : MetaM (Option FormulaKey) :
     | .fvar id => index[id]?.map fun i => .fvar ⟨.num `_distill_key i⟩
     | _ => none
   let options ← getOptions
-  let types := [`pp.funBinderTypes, `pp.piBinderTypes, `pp.numericTypes, `pp.coercions.types, `pp.explicit].map fun o => (options.get? o : Option Bool)
+  let types : Nat := [`pp.funBinderTypes, `pp.piBinderTypes, `pp.numericTypes, `pp.coercions.types, `pp.explicit].foldl (init := 0) fun n o =>
+    3 * n + match (options.get? o : Option Bool) with | none => 0 | some false => 1 | some true => 2
   return some {
     mode := s!"{mode} {types}", formula := anonymize e
     variables := decls.map fun d => (d.userName, anonymize d.type)
@@ -193,14 +194,36 @@ def allArguments (o : Options) : Options :=
 /-- Whether a claim is about numbers that round, which has to say what they are: see `Core/WholeNumbers.lean`. -/
 private def needsTypesForReader (e : Expr) : Bool := (rounded? e).isSome
 
+/-- Whether each part of a claim is about some object `x : T`, where the part relates things of type `T`. Then what is
+written of `x` says all types. In "n = n and 0 = 0", the second part is about nothing that has a type. -/
+private partial def eachIsAboutObject (e : Expr) : MetaM Bool := do
+  match e.consumeMData with
+  | .forallE _ t b _ =>
+    if b.hasLooseBVar 0 then eachIsAboutObject b else return (← eachIsAboutObject t) && (← eachIsAboutObject b)
+  | .lam _ _ b _ => eachIsAboutObject b
+  | e => match e.getAppFnArgs with
+    | (``And, #[p, q]) | (``Or, #[p, q]) | (``Iff, #[p, q]) => return (← eachIsAboutObject p) && (← eachIsAboutObject q)
+    | (``Not, #[p]) | (``Exists, #[_, p]) => eachIsAboutObject p
+    | _ =>
+      -- Nothing in it could be of another type.
+      if (e.find? fun e => e.isAppOf ``OfNat.ofNat || (e.isApp && !e.hasFVar && !e.hasLooseBVars && e.getAppFn.isConst)).isNone then return true
+      let type? := e.getAppArgs[0]?
+      -- What is bound here has its type beside it.
+      if type?.any (·.hasLooseBVars) || e.getAppArgs.any (·.hasLooseBVars) then return true
+      (collectFVars {} e).fvarIds.anyM fun id => do
+        let type ← id.getType
+        if type.isSort || (← isClass? type).isSome then return false
+        return !(type?.any (·.isConst)) || some type == type?
+
 /-- Print the claim of a statement so that it can be read back. In "n = n and 0 = 0", what is said about `n : ℤ`
 does not say which 0 is meant, and `1 ^ n = 1` says only what `n` is. So a claim gets as many types as Lean needs to
-read it as the same claim, and whether it does is always asked, except for arithmetic with natural numbers. -/
+read it as the same claim. -/
 def ppClaim (e : Expr) : MetaM String := cachedString "claim" e do
   let plain ← ppExprClean e
   if e.isFVar then return plain
   let isMisleading := needsTypesForReader e
-  if !isMisleading then if (← isAboutNat e) || (← readsAs plain e) then return plain
+  -- Lean asks what is after `||` in `(← p) || (← q)` even if `p` is true. Here only as much as needed is asked.
+  unless isMisleading do if ← isAboutNat e <||> eachIsAboutObject e <||> readsAs plain e then return plain
   let leftSide := ({} : SubExpr.PosMap Options).insert SubExpr.Pos.root.pushAppFn.pushAppArg
     (({} : Options).setBool `pp.analysis.needsType true)
   let ways := ((·.setBool `pp.funBinderTypes true), leftSide) :: moreTypes.map (·, {})

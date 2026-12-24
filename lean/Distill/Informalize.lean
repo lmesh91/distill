@@ -137,7 +137,10 @@ private def leanDetails? (d : ExtractedDecl) (english : String) : IO (Option Str
   let (name, binders) := d.signature
   -- The first line is "distill theorem add zero".
   let title := " ".intercalate (((english.splitOn "\n").headD "").splitOn " " |>.drop 2)
-  let isNamed := d.role == "example" || title.toLower.replace " " "_" == name
+  let isTheorem := ["example", "theorem", "lemma"].contains d.role
+  let words := (english.split fun c => !(c.isAlphanum || c == '_' || c == '\'' || c == '.')).toStringList
+  -- A definition can say its own name: "We define double n to be n + n."
+  let isNamed := d.role == "example" || title.toLower.replace " " "_" == name || (!isTheorem && words.contains name)
   let isPlain ← try d.ctx.runMetaM {} <| forallTelescope d.declType fun xs _ => xs.allM fun x => do
       return (← x.fvarId!.getBinderInfo).isExplicit && !(← isProof x) catch _ => pure false
   let signature := if isNamed && (isPlain || binders.isEmpty) then #[] else
@@ -145,7 +148,10 @@ private def leanDetails? (d : ExtractedDecl) (english : String) : IO (Option Str
   let keywords := d.modifiers.keywords
   let signature := if signature.isEmpty && !keywords.isEmpty && d.modifiers.attributes.isEmpty && d.modifiers.doc?.isNone then
     #[s!"distill_signature {name}"] else signature
-  let shown := d.modifiers.show signature
+  -- The words for what is defined are in the English.
+  let isInEnglish (a : String) := !isTheorem && a.startsWith "distill_" && !["distill_unfold", "distill_ext"].any (a.startsWith ·)
+  let modifiers := { d.modifiers with attributes := d.modifiers.attributes.filter (!isInEnglish ·) }
+  let shown := modifiers.show signature
   return if shown.isEmpty then none else some shown.trimAsciiEnd.toString
 
 /-- Render a step. One that cannot be rendered is shown as Lean, and does not take the rest of the
@@ -230,6 +236,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
         d.ctx.runMetaM {} <| withPrintingLimit do
           renderLeanHeader d.declName d.declType d.title? d.role d.ctx.currNamespace
             (d.arity? <|> if d.headerOrigin == .english then d.binderCount? else none) d.modifiers
+            (isRead := d.headerOrigin == .english)
       catch _ =>
         pure s!"{d.role} {d.declName} := by"
     let planned ← planDecl d

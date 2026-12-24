@@ -227,7 +227,7 @@ whole, since what is before and after a formula can decide what it means, and if
 gets more types. -/
 def renderLeanHeader (declName : Name) (declType : Expr) (title? : Option String := none)
     (role : String := "theorem") (currNs : Name := .anonymous) (arity? : Option Nat := none)
-    (modifiers : WrittenModifiers := {}) : MetaM String := do
+    (modifiers : WrittenModifiers := {}) (isRead := true) : MetaM String := do
   let localName := declName.replacePrefix currNs .anonymous
   let arity ← match arity? with
     | some arity => pure arity
@@ -239,7 +239,8 @@ def renderLeanHeader (declName : Name) (declType : Expr) (title? : Option String
     let source := if binders.isEmpty then claim else s!"∀{binders}, {claim}"
     Elab.Term.TermElabM.run' (Elab.Term.withLevelNames levels (readsAs source declType (type? := none)))
   let mut parts ← write
-  unless ← isSame parts do
+  -- Nobody reads it if the author has written a statement in Lean.
+  if isRead && !(← isSame parts) then
     for options in moreTypes ++ [allArguments] do
       let more ← withOptions options write
       if ← isSame more then parts := more; break

@@ -26,7 +26,8 @@ private def Meaning.mix (x y : Meaning) : Meaning :=
   { a := mixHash x.a y.a, b := mixHash (y.b * 0x9E3779B97F4A7C15 + 1) (x.b ^^^ 0x5851F42D4C957F2D) }
 
 private def Meaning.ofString (s : String) : Meaning :=
-  { a := hash s, b := s.foldl (init := 14695981039346656037) fun h c => (h ^^^ c.toNat.toUInt64) * 1099511628211 }
+  -- Both are computed by compiled code. A loop over the letters here takes most of the time of a translation.
+  { a := hash s, b := hash ("meaning " ++ s) }
 
 private def Meaning.node (kind : String) (parts : List Meaning) : Meaning :=
   parts.foldl .mix (.ofString s!"{kind} {parts.length}")
