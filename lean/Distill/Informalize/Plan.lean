@@ -228,16 +228,16 @@ where
       let some old := before.find? d.fvarId | return (← isClass? d.type).isSome
       return (← instantiateMVars old.type) == (← instantiateMVars d.type)
 
-/-- The theorems that a rewriting uses. More than a reader can follow are left to the details. -/
+/-- The theorems that a rewriting uses. An error in reading them ends the step, which is then shown as Lean:
+a step without its reason would look as if it needed none. -/
 private def rewritingReason (declName : Name) (proof new : Expr) : MetaM Reason := do
-  let theorems : Array Citation ← try (← supportOf (← instantiateMVars proof)).filterMapM fun (used : Expr) => do
+  let theorems : Array Citation ← (← supportOf (← instantiateMVars proof)).filterMapM fun (used : Expr) => do
     if used.getAppFn.constName?.any rewritingLemmas.contains then return none
     let some citation ← cite? declName used new | return none
     return if isTidying new (← instantiateMVars (← inferType used)) then none else some citation
-    catch _ => pure #[]
   let theorems := theorems.foldl (init := #[]) fun (out : Array Citation) (c : Citation) =>
     if out.any (·.declName == c.declName) then out else out.push c
-  return if theorems.size ≤ 3 then { theorems } else {}
+  return { theorems }
 
 /-- `push Not` and others that only write the goal in a different way. -/
 private def planRewritten (declName : Name) (step : ExtractedStep) :
@@ -611,10 +611,9 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
     let (reason, isTooLong) ←
       match step.assignedExpr?, goalBefore? with
       | some val, some md =>
-        try ciAfter.runMetaM lctxBefore do
+        ciAfter.runMetaM lctxBefore do
           let (_, reason) ← analyzeProofTerm declName lctxBefore md.type val
           return ({ theorems := reason.theorems }, ← hidesTheorems declName md.type val reason)
-        catch _ => pure ({}, false)
       | _, _ => pure ({}, false)
     if isTooLong then return ← mkOpaque
     return #[mkStep (.move (.split parts .parts reason))]
@@ -731,11 +730,10 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
   let (facts, reason, isTooLong) ←
     match goalBefore? with
     | some md =>
-      try ciAfter.runMetaM lctxBefore do
+      ciAfter.runMetaM lctxBefore do
         let (facts, reason) ← analyzeProofTerm declName lctxBefore md.type val
         return (← (facts.filter (· != goalAfter.expr)).mapM (Formula.of ·), reason,
           ← hidesTheorems declName md.type val reason)
-      catch _ => pure (#[], {}, false)
     | none => pure (#[], {}, false)
   if isTooLong then return ← mkOpaque
   return #[mkStep (.move (.reduce goalAfter reason facts))]

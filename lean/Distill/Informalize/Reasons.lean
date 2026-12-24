@@ -278,12 +278,13 @@ def foundByLean (fn : Expr) (args : Array Expr) : MetaM (Array Bool) := do
   let info ← try pure (← getFunInfoNArgs fn args.size).paramInfo catch _ => pure #[]
   return args.mapIdx fun i arg => info[i]?.any (·.isInstImplicit) && !arg.consumeMData.isFVar
 
-/-- Which arguments of the constant `fn` have a tactic that fills them in if they are not given. -/
+/-- Which arguments of the constant `fn` a tactic filled in because they were not given. A term in such a
+place is the author's. -/
 def filledByTactic (fn : Expr) (args : Array Expr) : MetaM (Array Bool) := do
   let mut type := (fn.constName?.bind (← getEnv).find?).elim fn (·.type)
   let mut found := #[]
-  for _ in args do
-    found := found.push (type.isForall && type.bindingDomain!.isAutoParam)
+  for arg in args do
+    found := found.push (type.isForall && type.bindingDomain!.isAutoParam && isTacticProof arg)
     type := if type.isForall then type.bindingBody! else type
   return found
 

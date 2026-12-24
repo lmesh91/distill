@@ -152,7 +152,7 @@ theorem bits (n : ℕ) : n % 2 = n.bodd.toNat := by
 
 -- The induction hypothesis is used by a method.
 /-- info: distill theorem by equations
-  For every n, n.bodd = (1 &&& n != 0).
+  For every natural number n, n.bodd = (1 &&& n != 0).
 proof
   Let n be a natural number.
   We proceed by induction on n.
