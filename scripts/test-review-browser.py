@@ -910,7 +910,17 @@ def check_declarations(page):
     assert "  hi : Int\n  steps : Nat\n  ordered : lo ≤ hi" in code, code
     refused = lean_accepts(ty.source_of(page))
     assert not refused, refused
-    print("[PASS] structures and inductive types are sentences, and an edit of one reaches the Lean")
+    load(page, HEADER + "structure Point where\n  x : Int\n\ninstance : Add Point := ⟨fun p q => ⟨p.x + q.x⟩⟩\n")
+    show(page, "document")
+    lines = [line.strip() for line in ty.editor_state(page, "document")["lines"]]
+    at = next((i for i, line in enumerate(lines) if line.startswith("We define p + q to be")), None)
+    assert at is not None, lines
+    replace_line(page, "document", at, "  We define p + q to be ⟨p.x + q.x + 1⟩.")
+    settle(page)
+    assert badge(page) == "✓ Verified", f"{badge(page)}:\n{ty.source_of(page)}"
+    refused = lean_accepts(ty.source_of(page) + "\nexample (p q : Point) : (p + q).x = p.x + q.x + 1 := rfl\n")
+    assert not refused, refused
+    print("[PASS] structures, inductive types and instances are sentences, and an edit of one reaches the Lean")
 
 
 CHECKS = {

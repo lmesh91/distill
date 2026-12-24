@@ -1,5 +1,6 @@
 import Distill.Informalize.Render
 import Distill.Informalize.Members
+import Distill.Core.Operations
 
 /-!
 # Definitions in English
@@ -143,6 +144,34 @@ private def sayInductive (title : String) (info : InductiveVal) : MetaM Phrase :
   let (start, members) ← sayMembers info
   let kind := if isRule then "" else "The type "
   return joinSentences ([(s!"{kind}{title} is defined inductively." : Phrase), start] ++ members.toList.map (·.2))
+
+/-- The sentences for an instance that gives a type one operation, such as "We define p + q to be …". -/
+def sayInstance? (declName : Name) : MetaM (Option (Array Phrase)) := do
+  let some (.defnInfo info) := (← getEnv).find? declName | return none
+  forallTelescope info.type fun params cls => do
+    -- What it needs, such as an operation of the elements, has no sentence here.
+    unless params.isEmpty do return none
+    let some name := cls.getAppFn.constName? | return none
+    if (onlyField? (← getEnv) name).isNone then return none
+    let some value ← (do
+        let made ← whnfR info.value
+        let some (ctor, args) := made.getAppFn.constName?.map (·, made.getAppArgs) | return none
+        unless (← getEnv).find? ctor matches some (.ctorInfo _) do return none
+        return args.back? : MetaM (Option Expr)) | return none
+    lambdaTelescope value fun fvars body => withShownNames fvars fun inaccessible => do
+      if ← cannotIntroduce fvars inaccessible then return none
+      let some operation ← operationOf? cls (← mkConstWithLevelParams declName) fvars | return none
+      let introductions ← sayIntroductions fvars inaccessible body (inOrder := true)
+      let isElement := fvars.isEmpty
+      let it ← formulaPhrase operation
+      let type ← formulaPhrase cls.getAppArgs[0]!
+      -- The type is said after it.
+      let it := if isElement then { it with text := (mathPhrase it.source).text } else it
+      let it := if isElement then say "the element {it} of {type}" [("it", it), ("type", type)] else it
+      let sentence ← if ← isProp body then
+          pure (say "We define {it} to mean that {claim}." [("it", it), ("claim", ← sayClaim body)])
+        else pure (say "We define {it} to be {value}." [("it", it), ("value", ← formulaPhrase body)])
+      return some (introductions.push sentence)
 
 /-- `english`, which has a member of `declName` in each line after `where`, with sentences instead of these. -/
 def inSentences? (declName : Name) (english : String) : MetaM (Option (String × Array MemberLine)) := do

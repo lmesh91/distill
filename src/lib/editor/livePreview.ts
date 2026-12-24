@@ -208,6 +208,8 @@ function roleLabel(role?: string): { label: string; isDef: boolean } {
 			return { label: 'Inductive', isDef: true };
 		case 'structure':
 			return { label: 'Structure', isDef: true };
+		case 'instance':
+			return { label: 'Instance', isDef: true };
 		case 'axiom':
 			return { label: 'Axiom', isDef: false };
 		case 'lemma':
@@ -942,6 +944,8 @@ function readableDeclTitle(decl: DeclBlock): string {
 	const written = decl.headerLanguage === 'english' ? writtenTitle(decl.rawHeaderLines) : '';
 	const title = written || decl.title?.trim();
 	if (title) return title;
+	// Lean makes up a name for an instance that has none.
+	if (decl.role === 'instance' && !writtenTitle(headerLinesOf(decl))) return '';
 	if (decl.declName && decl.declName !== '_example') {
 		const shortName = decl.declName.split('.').pop() ?? decl.declName;
 		return shortName.split('_').join(' ');

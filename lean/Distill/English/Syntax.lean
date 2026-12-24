@@ -1106,6 +1106,13 @@ scoped syntax (name := distillStructureSaid)
 scoped syntax (name := distillInductiveSaid)
   "distill " "inductive " distill_title_word+ bracketedBinder* distill_stmt_line* (" : " term)? distill_member+ : command
 
+/-- "We define p + q to be …", "We define p ≤ q to mean that …" and "We define the element 0 of Point to be …" for a type that has no such
+operation yet. -/
+scoped syntax (name := distillInstanceCmd)
+  "distill " "instance" (ppSpace ident)? distill_stmt_line*
+  atomic("We " &"define ") ((&"the " &"element " num &"of " definedFormulaParser) <|> definedFormulaParser)
+  &"to " ((&"be " term) <|> (&"mean " (&"that ")? distill_prop)) distillPeriod : command
+
 scoped syntax (name := distillInductiveCmd)
   "distill " "inductive " distill_title_word+ bracketedBinder* distill_stmt_line*
   (" : " term)? (" where ")? distill_ctor_decl+ : command
@@ -1119,6 +1126,6 @@ syntax (name := distillSignature) "distill_signature" (ppSpace ident)? (ppSpace 
 scoped syntax (name := distillModified)
   ((docComment (Lean.Parser.Term.attributes)?) <|> Lean.Parser.Term.attributes)
   (Lean.Parser.Command.visibility)? (Lean.Parser.Command.protected)? (Lean.Parser.Command.noncomputable)?
-  lookahead("distill " ("theorem " <|> "lemma " <|> "example" <|> "def " <|> "structure " <|> "class " <|> "inductive ")) command : command
+  lookahead("distill " ("theorem " <|> "lemma " <|> "example" <|> "def " <|> "structure " <|> "class " <|> "inductive " <|> "instance")) command : command
 
 end Distill.English

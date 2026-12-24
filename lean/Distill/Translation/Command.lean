@@ -302,8 +302,11 @@ def translateCommand (cache : RenderCache) (tree : InfoTree) (hasErrors : Bool)
   let (mathSpans, symbols) ← try extractMathSpans tree catch _ => pure (#[], {})
   let (wordSpans, symbols) ← try extractWordSpans tree symbols catch _ => pure (#[], symbols)
   let extracted ← extractTree tree
-  let declarations ← extracted.mapM fun d =>
-    informalizeDecl d (hasErrors := hasErrors) (extraNotations := extraNotations d.declName) (before? := before?)
+  let declarations ← extracted.filterMapM fun d => do
+    let said ← informalizeDecl d (hasErrors := hasErrors) (extraNotations := extraNotations d.declName) (before? := before?)
+    -- Any other instance is Lean, as other commands are.
+    let isSaid := d.role != "instance" || d.headerOrigin == .english || said.englishHeader?.any (· matches .exact ..)
+    return if isSaid then some said else none
   let declarations := declarations ++ (← if extracted.isEmpty then wordsDeclaration? tree hasErrors else pure none).toArray
   let translation : CommandTranslation :=
     { declarations, semanticTokens, mathSpans, wordSpans, symbolAtoms := symbols.atoms }

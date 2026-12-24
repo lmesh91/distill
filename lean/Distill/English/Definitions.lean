@@ -1,3 +1,4 @@
+import Distill.Core.Operations
 import Distill.English.Statement
 
 /-!
@@ -538,6 +539,59 @@ private def elabInductiveSaid (stx : Syntax) (preface : Preface) : CommandElabM 
 @[command_elab distillInductiveSaid]
 def elabDistillInductiveSaid : CommandElab := fun stx => elabInductiveSaid stx {}
 
+/-! ## Operations of a type -/
+
+private def elabInstanceSaid (stx : Syntax) (preface : Preface) : CommandElabM Unit := onPaper do
+  let binders ← plainBinders stx[3].getArgs (explicitBinders := true)
+  let (written, meaning) := (stx[6], stx[8])
+  let isElement := written.getArgs[0]?.any fun s => s.isAtom && s.getAtomVal.trimAscii.toString == "the"
+  let operation : Term := ⟨if written.isOfKind groupKind then written[0] else written⟩
+  -- What is defined is compared with the objects of the lines above, all of them, so nothing in it is left out.
+  for x in written.topDown do if x.isIdent || x.isOfKind numLitKind then recordUse x
+  let isClaim := (meaning.find? (·.isToken "mean ")).isSome || meaning.getArgs.size > 2
+  let texts (options : Options → Options) : CommandElabM (String × String) := runTermElabM fun _ => withOptions options <|
+      Term.withAutoBoundImplicit <| Term.elabBinders binders fun xs => do
+    -- There is no such operation yet, which is no mistake.
+    let pending := (← getThe Term.State).pendingMVars
+    let applied ← if isElement then do
+        let type ← Term.elabType written[4]
+        let level ← getDecLevel type
+        let number := mkRawNatLit (written[2].isNatLit?.getD 0)
+        pure <| mkApp3 (.const ``OfNat.ofNat [level]) type number (← mkFreshExprMVar (mkApp2 (.const ``OfNat [level]) type number))
+      else instantiateMVars (← withTheReader Term.Context ({ · with ignoreTCFailures := true }) <| Term.withoutErrToSorry <| Term.elabTerm operation none)
+    modifyThe Term.State ({ · with pendingMVars := pending })
+    let some cls ← classOfOperation? applied | throwErrorAt written "this is no operation that a type can still be given, such as 'p + q'. \
+      To define something else, write 'distill def'"
+    let given := (← applied.getAppArgs.mapM fun a => return (← instantiateMVars a).consumeMData).filter xs.contains
+    unless given == xs do throwErrorAt written "say what this is for any objects, each of them once and in the order of the lines above"
+    let type ← instantiateMVars (← inferType applied)
+    let value ← if isClaim then Term.elabType (← distillPropToTerm meaning[meaning.getNumArgs - 1])
+      else Term.elabTermEnsuringType meaning[1] type
+    Term.synthesizeSyntheticMVarsNoPostponing
+    let value ← mkLambdaFVars xs (← instantiateMVars value)
+    return ((← ppExpr cls).pretty 100000, (← ppExpr value).pretty 100000)
+  let sourceWith (options : Options → Options) : CommandElabM String := do
+    let (cls, value) ← texts options
+    let name := if let some x := stx[2].getArgs[0]? then s!" {x.getId}" else ""
+    return s!"instance{name} : {cls} := ⟨{value}⟩"
+  if let some x := stx[2].getArgs[0]? then recordUse x
+  let before ← getEnv
+  elabCommandString stx (preface.modifiers.show ++ (← sourceWith id))
+  if (← get).messages.hasErrors then return
+  let some name := ((← getEnv).constants.foldStage2 (fun names n _ => if before.contains n then names else n :: names) []).find?
+    fun n => Meta.isInstanceCore before n == false | return
+  let some name := if Meta.isInstanceCore (← getEnv) name then some name else none | return
+  if let some fullSpan := mkRpcSpan? (← getFileMap) (preface.start?.getD stx) stx then
+    let metaVal : DistillDeclMeta := {
+      declName := name, headerOrigin := .english, headerSpan := fullSpan, role? := some "instance"
+      leanText? := ← Faithful.first? before name preface.modifiers <| (id :: moreTypes ++ [allArguments]).map fun options =>
+        return preface.modifiers.show ++ (← sourceWith options) }
+    pushInfoLeaf (.ofCustomInfo { stx, value := Dynamic.mk metaVal })
+
+/-- Command elaborator for `distill instance`. -/
+@[command_elab distillInstanceCmd]
+def elabDistillInstance : CommandElab := fun stx => elabInstanceSaid stx {}
+
 /-- Command elaborator for documentation, attributes and a signature before a declaration in English. -/
 @[command_elab distillModified, incremental]
 def elabDistillModified : CommandElab := fun stx => do
@@ -551,6 +605,7 @@ def elabDistillModified : CommandElab := fun stx => do
     | ``distillInductiveCmd => elabInductiveLike inner preface
     | ``distillStructureSaid => elabStructureSaid inner preface
     | ``distillInductiveSaid => elabInductiveSaid inner preface
+    | ``distillInstanceCmd => elabInstanceSaid inner preface
     | _ => throwErrorAt stx[0] "this cannot have documentation or attributes"
 
 end Distill.English

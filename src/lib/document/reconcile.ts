@@ -249,7 +249,14 @@ const keepFolding = (details: StepNode[], before: StepNode[]): StepNode[] =>
 /** Kinds of steps that are shown as Lean. */
 export const UNEXPLAINED: ReadonlySet<StepKind> = new Set(['opaque', 'explanation_unavailable']);
 
-const NON_PROOF_ROLES = new Set(['definition', 'structure', 'inductive', 'axiom', 'opaque']);
+const NON_PROOF_ROLES = new Set([
+	'definition',
+	'structure',
+	'inductive',
+	'instance',
+	'axiom',
+	'opaque'
+]);
 
 const makeAuthoredNode = (
 	fields: Omit<StepNode, 'origin' | 'englishLines' | 'leanLines' | 'children' | 'expanded'> &

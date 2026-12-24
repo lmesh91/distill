@@ -968,6 +968,13 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
               return ← withLocalDeclD n ty fun fv => do
                 let b ← go (body.instantiate1 fv) 0
                 return s!"\\\{{vName} \\mid {b}\\}"
+        -- `Point(1, 2)`: Lean writes `{ x := 1, y := 2 }`, and what kind of object this is has to be seen.
+        if let some (.ctorInfo info) := env.find? c then
+          if isStructure env info.induct && !isClass env info.induct && args.size == info.numParams + info.numFields && info.numFields > 0 then
+            let isPlain := (latexRuleExt.getState env).contains c || (← findNotation? e).isSome
+            let fields ← (args.extract info.numParams).filterM fun a => return !(← isProof a)
+            if !isPlain then
+              return wrapPrec s!"{nameToLatex info.induct}({", ".intercalate (← fields.mapM (go · 0)).toList})" 85 outerPrec
         -- `distill latex` says how it is written with these arguments.
         if (latexRuleExt.getState env).contains c then
           let exArgs ← try explicitArgsOf fn args catch _ => pure #[]

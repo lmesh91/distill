@@ -1183,8 +1183,15 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
   let distillMetas := collectDistillDeclMetas tree
   let outerBySpan? := findOuterByTacticSpan? tree fm
   let mut out : Array ExtractedDecl := #[]
+  -- An instance that somebody wrote, and that `deriving` or another command did not make.
+  let isInstanceCommand := declNames.size == 1 && (tree.collectNodesBottomUp fun _ info _ acc => match info with
+    | .ofCommandInfo ci => ci.stx :: acc
+    | _ => acc).any fun stx => (stx.isOfKind ``Parser.Command.declaration && stx[1].isOfKind ``Parser.Command.instance) ||
+      stx.isOfKind `Distill.English.distillInstanceCmd
+  let isInstanceOfOne (name : Name) := isInstanceCommand && Meta.isInstanceCore env name && (env.find? name matches some (.defnInfo _))
   for declName in declNames do
-    if declName.isAnonymous || isAuxiliaryDeclName env declName then
+    let isInstance := isInstanceOfOne declName
+    if declName.isAnonymous || (isAuxiliaryDeclName env declName && !isInstance) then
       continue
     if let some cinfo := env.find? declName then
       let meta? := distillMetas.find? (·.declName == declName)
@@ -1194,7 +1201,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
         | none =>
           match cinfo with
           | .thmInfo _ => some "theorem"
-          | .defnInfo _ => some "definition"
+          | .defnInfo _ => some (if isInstance then "instance" else "definition")
           | .inductInfo _ =>
             if isStructure env declName then some "structure" else some "inductive"
           | .axiomInfo _ => some "axiom"

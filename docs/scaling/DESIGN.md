@@ -106,7 +106,7 @@ In this order:
 
 1. **A first course on proofs.** Someone who has never seen Lean can write their homework. A setting for beginners asks for every step, and one for readers with experience fills in the details, as now.
 2. **Agents as readers and writers.** An agent that writes a proof needs what a student needs, in a form that a program can read: `lake exe distill verify FILE --json` says what is verified, what is not and why, where that is, and which sentence was probably meant, as an edit that can be applied. The exit code can be relied on. A reference of the sentences that Distill reads is made from the grammar, with examples that CI checks, so it is never out of date. An MCP server offers the same functions. For agents that develop Distill, a change has to be checked in a few minutes: `AGENTS.md` and `scripts/dev` are a start, and shorter chains of imports come next.
-3. **All declarations in English.** Definitions, structures and inductive types can be written and read in English, and go both ways: from English to Lean and back. Instances, and structures whose fields are implicit or inherited, have to follow.
+3. **All declarations in English.** Definitions, structures, inductive types and instances with one operation can be written and read in English, and go both ways: from English to Lean and back. Structures with implicit or inherited fields, and instances with several fields such as groups, have to follow.
 4. **Coverage** of course material, Lean's library and Mathlib.
 5. **Projects with several files**, with imports, and with concepts that one file defines and another uses.
 6. **Larger tests**: whole files and projects, there and back.

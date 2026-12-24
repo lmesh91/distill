@@ -57,7 +57,13 @@ distill inductive Tree
 distill inductive Steps : Nat → Prop
   It holds (start) that Steps 0.
   It holds (next) that if Steps n, then Steps (n + 2).
+
+distill instance
+  Let I and J be elements of Interval.
+  We define I ≤ J to mean that J.lo ≤ I.lo and I.hi ≤ J.hi.
 ```
+
+An instance gives a type an operation or a relation that it does not have yet: "We define p + q to be …", "We define the element 0 of Point to be …".
 
 A definition can also say "We define the square of n to be n * n.", "We define Big n to mean that n > 100.", "A subset of B is a set A such that
 A ⊆ B." and "We define a function f from ℕ to ℕ by f 0 = 1 and f (n + 1) = (n + 1) * f n."

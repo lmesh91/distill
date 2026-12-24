@@ -236,7 +236,8 @@ const ENGLISH_ROLES: Record<string, string> = {
 	def: 'definition',
 	phrase: 'definition',
 	inductive: 'inductive',
-	structure: 'structure'
+	structure: 'structure',
+	instance: 'instance'
 };
 
 /** The parts of the English declarations in `lines`, for as long as Lean cannot read them. */

@@ -1639,15 +1639,27 @@ def objectsParser : Parser where
   fn := readWith "an object" `Distill.English.dnpDescription (described · (named := true))
   info := { firstTokens := .unknown }
 
+/-- Read a formula that ends before `limit`. -/
+private def formulaWithin (limit : ParserContext → ParserState → String.Pos.Raw) : ParserFn := fun c s =>
+  let context : Context := { parser := c, state := s, concepts := {}, limit := limit c s }
+  let (found, _) := (formulas s.pos).run context |>.run {}
+  match found.foldl (init := none) fun (best? : Option Reading) r =>
+      if best?.any (·.stop ≥ r.stop) then best? else some r with
+  | some r => { s with pos := r.stop, stxStack := s.stxStack.push r.stx }
+  | none => s.mkError "a formula"
+
 /-- A formula in a sentence, up to the first word that cannot belong to it: `x + 1` in "Take y = x + 1 and …". -/
 def formulaParser : Parser where
-  fn := fun c s =>
-    let context : Context := { parser := c, state := s, concepts := {}, limit := sentenceEnd c.inputString s.pos c.endPos }
-    let (found, _) := (formulas s.pos).run context |>.run {}
-    match found.foldl (init := none) fun (best? : Option Reading) r =>
-        if best?.any (·.stop ≥ r.stop) then best? else some r with
-    | some r => { s with pos := r.stop, stxStack := s.stxStack.push r.stx }
-    | none => s.mkError "a formula"
+  fn := formulaWithin fun c s => sentenceEnd c.inputString s.pos c.endPos
+  info := { firstTokens := .unknown }
+
+/-- What is defined in "We define p + q to be …", where "to" is no part of the formula. -/
+def definedFormulaParser : Parser where
+  fn := formulaWithin fun c s =>
+    let stop := sentenceEnd c.inputString s.pos c.endPos
+    match (s.pos.extract c.inputString stop).splitOn " to " with
+    | before :: _ :: _ => s.pos + before + " "
+    | _ => stop
   info := { firstTokens := .unknown }
 
 /-- `[formula, link, link, …]`: "a = b (since P) = c" -/
@@ -1705,12 +1717,12 @@ def calculationParser : Parser where
 
 open PrettyPrinter in
 @[combinator_parenthesizer propositionParser, combinator_parenthesizer factsParser, combinator_parenthesizer descriptionParser,
-  combinator_parenthesizer objectsParser, combinator_parenthesizer formulaParser, combinator_parenthesizer predicateParser, combinator_parenthesizer variablesParser, combinator_parenthesizer nounParser,
+  combinator_parenthesizer objectsParser, combinator_parenthesizer formulaParser, combinator_parenthesizer definedFormulaParser, combinator_parenthesizer predicateParser, combinator_parenthesizer variablesParser, combinator_parenthesizer nounParser,
   combinator_parenthesizer calculationParser]
 def propositionParser.parenthesizer : Parenthesizer := Parenthesizer.visitToken
 open PrettyPrinter in
 @[combinator_formatter propositionParser, combinator_formatter factsParser, combinator_formatter descriptionParser,
-  combinator_formatter objectsParser, combinator_formatter formulaParser, combinator_formatter predicateParser, combinator_formatter variablesParser, combinator_formatter nounParser,
+  combinator_formatter objectsParser, combinator_formatter formulaParser, combinator_formatter definedFormulaParser, combinator_formatter predicateParser, combinator_formatter variablesParser, combinator_formatter nounParser,
   combinator_formatter calculationParser]
 def propositionParser.formatter : Formatter := Formatter.visitAtom Name.anonymous
 
