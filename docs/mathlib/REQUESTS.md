@@ -48,6 +48,23 @@ Reading back "By checking every case, !![a, 0; 0, a] i j = (a • 1) i j." (from
 
 `Iff.intro (fun x => by` … `simp) (fun x => by simp)` fails with "expected ')', ',' or ':'", or an English parse error. Without `open Distill.English` it is fine. The tests that need such a proof are in `DistillMathlibTests/InsideTerms.lean`, which does not open it.
 
+### 20. Proof steps and the fidelity refactor
+
+For the typed statements and `Faithful`. "Explained" in coverage.md means that there are words for every step. It does not mean that anything checked the words, so it must not be read as fidelity.
+
+A step already comes with what a check needs: the goals before and after, the proof term of the step (`ExtractedStep.assignedExpr?`), and a `Move` whose formulas are Lean expressions with their local context, not text. A certificate could take these as they are.
+
+Where Lean → English does not fail closed yet. We change these on our side, after the running survey:
+
+- **Errors while a reason is read.** Several `catch _ => pure …` in `Informalize/Plan*.lean` go on with an empty reason. The step then stands without one and counts as explained.
+- **Too many theorems.** `rewritingReason` in `Plan.lean` gives no reason if there are more than three, and does not say so.
+- **Side conditions.** Of an argument that a tactic can fill in (`autoParam`), only the facts are named (`filledByTactic` in `Reasons.lean`), also if the author wrote a proof with a theorem there.
+- **Names.** After `cases n with | succ n`, the old `n` is shown as `n'` although the text introduced it as `n`. And `∃ᶠ (a) in atTop, y ≤ u a` can be shown where `a` is already something else. Both are right in Lean and mislead a reader. They are good cases for the mutation tests on variable capture.
+
+One that was wrong and is fixed, for the regression corpus: `h.elim (fun e => ?_) (fun e => e.elim k fun g => ?_)` was told as two cases, without the one that `k` settles (`settlesCase` in `PlanCases.lean`).
+
+**To agree on:** we use `Formula`, `Move`, `Reason` and `Phrase` from `Core` everywhere. If their types change, please push that part early, so that we can follow in small steps. Until then we keep out of `Core` as far as we can.
+
 ## Done on the English side (2026-12-23)
 
 Please merge `lmesh/scaling`, and drop the marks `(one_way)` that are no longer needed.
