@@ -358,15 +358,6 @@ def factorsOf? (x : Ident) : TermElabM (Option (Array Ident)) := do
     if type.isForall || type.isSort || type.getAppFn.isMVar || (← isProp type) then return none
   return some (letters.map fun l => mkIdentFrom x (.mkSimple l))
 
-/-- In `ak^2` and `a(k + 1)^2`, it is not clear what the exponent belongs to. -/
-private def checkExponent (stx : Syntax) (last : String) : TermElabM Unit := do
-  let some stop := stx.getTailPos? (canonicalOnly := true) | return
-  let c := stop.get (← getFileMap).source
-  if c == '^' || "⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ⁻".contains c then
-    let written := (stx.reprint.getD "").trimAscii
-    throwErrorAt stx "it is not clear whether the exponent belongs to '{last}' or to '{written}'. Put parentheses around \
-      what it belongs to"
-
 private def product (factors : Array Term) : TermElabM Term := do
   let some first := factors[0]? | throwError "nothing to multiply"
   let whole ← factors[1:].foldlM (init := first) fun a b => `($a * $b)
@@ -376,32 +367,46 @@ private def product (factors : Array Term) : TermElabM Term := do
 @[term_elab ident] def elabProductOfLetters : Term.TermElab := fun stx type? => do
   if (← read).autoBoundImplicitContext.isSome && !distill.onPaper.get (← getOptions) then throwUnsupportedSyntax
   let some factors ← factorsOf? ⟨stx⟩ | throwUnsupportedSyntax
-  checkExponent stx (toString factors.back!.getId)
   Term.elabTerm (← product (factors.map (⟨·.raw⟩))) type?
+
+/-- The factors that `a(k + 1)` stands for, if `a` is no function. -/
+private def factorsOfApp? (stx : Syntax) : TermElabM (Option (Array Term)) := do
+  let f : Ident := ⟨stx[0]⟩
+  let #[arg] := stx[2].getSepArgs | return none
+  let arg : Term := ⟨arg⟩
+  let isNumber ← match (← getLCtx).findFromUserName? f.getId with
+    | none => pure false
+    | some d =>
+      let type ← whnf (← instantiateMVars d.type)
+      pure !(type.isForall || type.isSort || type.getAppFn.isMVar || (← isProp type))
+  let factors? ← if isNumber then pure (some #[f]) else factorsOf? f
+  let some factors := factors? | return none
+  -- Something can be a function without looking like one.
+  if isNumber then
+    let isFunction ← withoutModifyingState do
+      try discard <| Term.withoutErrToSorry (Term.elabTerm (← `($f $arg)) none); pure true catch _ => pure false
+    if isFunction then return none
+  return some <| (factors.map (⟨·.raw⟩)).push (← `(($arg)))
 
 /-- `P(x)` applies `P`, and `a(k + 1)` is a product if `a` is a number. -/
 @[term_elab Distill.English.fnAppNoSpace] def elabFnAppNoSpace : Term.TermElab := fun stx type? => do
+  if let some factors ← factorsOfApp? stx then return ← Term.elabTerm (← product factors) type?
   let f : Ident := ⟨stx[0]⟩
-  let args := stx[3].getSepArgs.map fun a => (⟨a⟩ : Term)
-  if args.isEmpty then return ← Term.elabTerm (← `($f ())) type?
-  if let #[arg] := args then
-    let isNumber ← match (← getLCtx).findFromUserName? f.getId with
-      | none => pure false
-      | some d =>
-        let type ← whnf (← instantiateMVars d.type)
-        pure !(type.isForall || type.isSort || type.getAppFn.isMVar || (← isProp type))
-    let factors? ← if isNumber then pure (some #[f]) else factorsOf? f
-    if let some factors := factors? then
-      -- Something can be a function without looking like one.
-      let isFunction ← if !isNumber then pure false else withoutModifyingState do
-        try discard <| Term.withoutErrToSorry (Term.elabTerm (← `($f $arg)) none); pure true catch _ => pure false
-      if !isFunction then
-        checkExponent stx s!"({(arg.raw.reprint.getD "").trimAscii})"
-        return ← Term.elabTerm (← product ((factors.map (⟨·.raw⟩)).push (← `(($arg))))) type?
-  Term.elabTerm (← `($f $args*)) type?
+  let args := stx[2].getSepArgs.map fun a => (⟨a⟩ : Term)
+  Term.elabTerm (← if args.isEmpty then `($f ()) else `($f $args*)) type?
 
 @[term_elab Distill.English.parenTimes] def elabParenTimes : Term.TermElab := fun stx type? => do
-  Term.elabTerm (← product #[← `(($(⟨stx[1]⟩))), ⟨stx[4]⟩]) type?
+  let last : Term := ⟨stx[3]⟩
+  let last ← if stx[4].getNumArgs == 2 then `($last ^ $(⟨stx[4][1]⟩)) else pure last
+  Term.elabTerm (← product #[← `(($(⟨stx[1]⟩))), last]) type?
+
+/-- `ak^2` is `a * k^2`. -/
+@[term_elab Distill.English.paperPower] def elabPaperPower : Term.TermElab := fun stx type? => do
+  let (base, exponent) := ((⟨stx[1]⟩ : Term), (⟨stx[2]⟩ : Term))
+  let factors? ← if base.raw.isIdent then (·.map (·.map fun x => (⟨x.raw⟩ : Term))) <$> factorsOf? ⟨base.raw⟩
+    else factorsOfApp? base
+  let some factors := factors? | Term.elabTerm (← `($base ^ $exponent)) type?
+  Term.elabTerm (← product (factors.pop.push (← `($(factors.back!) ^ $exponent)))) type?
 
 /-- Whether an error is a way for Lean to ask for another try, and not a mistake. -/
 private def isRequest (e : Exception) : Bool :=

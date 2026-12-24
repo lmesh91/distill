@@ -368,6 +368,10 @@ def mkRpcSpan? (fm : FileMap) (startStx endStx : Syntax) : Option RpcSpan := do
     endChar := ep.column
   }
 
+/-- Read a statement as on paper: `ak` is a product if `a` and `k` are numbers. -/
+def onPaper (act : CommandElabM α) : CommandElabM α :=
+  withScope (fun sc => { sc with opts := distill.onPaper.set sc.opts true }) act
+
 /-! ## What an English declaration has of Lean -/
 
 /-- What was written before `distill`: nothing, usually. -/
@@ -693,7 +697,7 @@ private def checkNames (statement : Syntax) (type : Expr) : CommandElabM Unit :=
 /-- Shared elaborator for `distill theorem` and `distill lemma`. Emits `DistillDeclMeta`
 custom info, elaborates the lowered Lean theorem incrementally, and registers the title phrase. -/
 private def elabDistillTheoremLike
-    (declTag : Name) (stx : Syntax) (role : String) (kind : ConceptKind) (preface : Preface := {}) : CommandElabM Unit := do
+    (declTag : Name) (stx : Syntax) (role : String) (kind : ConceptKind) (preface : Preface := {}) : CommandElabM Unit := onPaper do
   let titleWordsNode := stx[2]
   let title := extractTitlePhrase titleWordsNode
   let shortName ← preface.name?.getDM (declNameOfTitle title)
@@ -729,7 +733,7 @@ def elabDistillTheorem : CommandElab := fun stx =>
 def elabDistillLemma : CommandElab := fun stx =>
   elabDistillTheoremLike ``distillLemmaCmd stx "lemma" .lemma_
 
-private def elabDistillExampleLike (stx : Syntax) (preface : Preface := {}) : CommandElabM Unit := do
+private def elabDistillExampleLike (stx : Syntax) (preface : Preface := {}) : CommandElabM Unit := onPaper do
   let fm ← getFileMap
   if let some hSpan := mkRpcSpan? fm (preface.start?.getD stx) stx[3] then
     let metaVal : DistillDeclMeta := {

@@ -170,7 +170,10 @@ scoped syntax:70 (name := numeralTimes) num noWs notFollowedBy(num) term:71 : te
 macro_rules
   | `(numeralTimes| $n:num$x:term) => `($n * $x)
 /-- `(ak)j` is a product, and `(k + 1)j^2` is `(k + 1) * j^2`. -/
-scoped syntax:70 (name := parenTimes) "(" term ")" noWs ident : term
+scoped syntax:70 (name := parenTimes) "(" term ")" noWs ident ("^" term:75)? : term
+/-- `ak^2` and `a(k + 1)^2`, where the exponent belongs to the last factor. The reader of sentences makes these from
+`x ^ n`. -/
+syntax (name := paperPower) "distill_paperPower% " term:max term:max : term
 
 /-- A formula up to one of these words: `7` in "7 to both sides". -/
 private partial def formulaUpToFn (words : List String) : ParserFn := fun c s =>

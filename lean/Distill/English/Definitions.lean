@@ -225,7 +225,7 @@ private def leanText (name : Name) (d : Defined) (options : Options → Options)
     | _, value? => `(command| def $id:ident $binders* : $type := $(← PrettyPrinter.delab (← instantiateMVars value?.get!)))
   return toString (← liftCoreM (PrettyPrinter.ppCommand shown))
 
-private def elabDefinition (stx : Syntax) (preface : Preface) : CommandElabM Unit := do
+private def elabDefinition (stx : Syntax) (preface : Preface) : CommandElabM Unit := onPaper do
   let title := extractTitlePhrase stx[2]
   let titleName ← declNameOfTitle title (preserveSingleCase := true)
   let rawBinders : Array Binder := stx[3].getArgs.map (⟨·⟩)
