@@ -103,6 +103,31 @@ proof
 - `Suppose that P.`, `Suppose P and Q.`
 - `Then P.`, or only `P.` The last sentence is what the theorem says.
 
+## Definitions, structures and inductive types
+
+```
+distill def even
+  Let n be an integer.
+  We say that n is even if there exists k such that n = 2 * k.
+
+distill structure Interval
+  It has an integer lo.
+  It has an integer hi.
+  It satisfies (ordered) lo ≤ hi.
+  By default, lo is 0.
+
+distill inductive Tree
+  It has the element leaf.
+  It has the element node l n r for every element l of Tree, every natural number n, and every element r of Tree.
+
+distill inductive Steps : Nat → Prop
+  It holds (start) that Steps 0.
+  It holds (next) that if Steps n, then Steps (n + 2).
+```
+
+A definition can also say "We define the square of n to be n * n.", "We define Big n to mean that n > 100.", "A subset of B is a set A such that
+A ⊆ B." and "We define a function f from ℕ to ℕ by f 0 = 1 and f (n + 1) = (n + 1) * f n."
+
 ## Sentences of a proof
 
 In a form, `(a|b)` is one of the two, and `[a]` can be left out. A sentence can also begin with a small letter after another

@@ -41,6 +41,8 @@ def statementOf (stx : Syntax) : Array Syntax :=
   | ``distillWordsCmd => #[decl[2], decl[3]]
   -- What these have in Lean is copied as it is.
   | ``distillStructureCmd | ``distillInductiveCmd => #[decl[4]]
+  | ``distillStructureSaid => #[decl[4], decl[8]]
+  | ``distillInductiveSaid => #[decl[4], decl[6]]
   | _ => #[]
 
 /-- What is written in the statement of a command and what Lean has not read. -/

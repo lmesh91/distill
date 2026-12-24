@@ -266,10 +266,11 @@ private def sharesNames (binders : Array (TSyntax `Lean.Parser.Term.bracketedBin
   return unknown.any others.contains
 
 /-- What is given, as binders, and the conclusion as a term, if there is one. -/
-private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax) (explicitBinders : Bool := false) :
+private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax) (explicitBinders : Bool := false)
+    (before : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := #[]) :
     CommandElabM (Array (TSyntax `Lean.Parser.Term.bracketedBinder) × Option (TSyntax `term)) := do
   let mut introductions : Array (Syntax × Option Described) := #[]
-  let mut earlier : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := #[]
+  let mut earlier := before
   let lines := setting.map (·.line)
   -- "Suppose P and Q" is two lines, if one of them says what kind some objects are.
   let lines := lines.flatMap fun line =>
@@ -370,15 +371,16 @@ def showBinder (x : Expr) : TermElabM (TSyntax `Lean.Parser.Term.bracketedBinder
   | _ => `(bracketedBinder| {$x : $type})
 
 /-- The lines of a definition or structure, as binders that Lean can show: without the nodes that
-only mean something to `PropElab`. -/
-def plainBinders (lines : Array Syntax) (explicitBinders : Bool) :
+only mean something to `PropElab`. They can mention what comes `before` them. -/
+def plainBinders (lines : Array Syntax) (explicitBinders : Bool)
+    (before : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := #[]) :
     CommandElabM (Array (TSyntax `Lean.Parser.Term.bracketedBinder)) := do
   let (setting, conclusion?) ← formOfLines lines
   if let some line := conclusion? then
     throwErrorAt line "this says something and does not define anything. If it is assumed, write 'Suppose that …'"
-  let (binders, _) ← lowerForm setting none explicitBinders
+  let (binders, _) ← lowerForm setting none explicitBinders before
   if binders.isEmpty then return #[]
-  runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders binders fun xs => do
+  runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders before fun _ => Term.elabBinders binders fun xs => do
     Term.synthesizeSyntheticMVarsNoPostponing
     xs.mapM showBinder
 
@@ -678,7 +680,8 @@ advice to rename it to `_x` means nothing in prose. -/
 def ignoreUnusedInEnglish : Lean.Linter.IgnoreFunction := fun _ stack _ =>
   stack.any fun (s, _) =>
     s.isOfKind ``distillTheoremCmd || s.isOfKind ``distillLemmaCmd ||
-      s.isOfKind ``distillExampleCmd || s.isOfKind ``distillDefCmd || s.isOfKind ``distillWordsCmd
+      s.isOfKind ``distillExampleCmd || s.isOfKind ``distillDefCmd || s.isOfKind ``distillWordsCmd ||
+      s.isOfKind ``distillStructureSaid || s.isOfKind ``distillInductiveSaid
 
 /-- Elaborate a lowered declaration whose English proof warns about unfinished work on the step
 where it happens, dropping Lean's extra "declaration uses `sorry`" on the header. A literal Lean

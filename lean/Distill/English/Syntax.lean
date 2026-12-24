@@ -42,6 +42,7 @@ declare_syntax_cat distill_def_body (behavior := both)
 declare_syntax_cat distill_defined_word (behavior := both)
 declare_syntax_cat distill_field_decl
 declare_syntax_cat distill_ctor_decl
+declare_syntax_cat distill_member (behavior := both)
 
 declare_syntax_cat distill_adverb (behavior := both)
 declare_syntax_cat distill_lead_adverb (behavior := both)
@@ -1080,6 +1081,30 @@ scoped syntax (name := distillWordsCmd)
 scoped syntax (name := distillStructureCmd)
   "distill " ("structure " <|> "class ") distill_title_word+ bracketedBinder* distill_stmt_line*
   distill_notation_clause* (" extends " sepBy1(term, ", "))? (" : " term)? " where " distill_field_decl* : command
+
+/-! What a structure or an inductive type is made of, in sentences: one for each field, or for each way to make an element. -/
+
+/-- "It has an integer x." -/
+scoped syntax (name := dmHas) atomic("It " &"has " (&"an " <|> &"a ")) objectsParser distillPeriod : distill_member
+/-- "It satisfies (ordered) lo ≤ hi." The name is for proofs, and can be left out. -/
+scoped syntax (name := dmSatisfies)
+  atomic("It " &"satisfies ") (atomic("(" ident ") "))? (&"that ")? distill_assumptions distillPeriod : distill_member
+/-- "By default, x is 0." -/
+scoped syntax (name := dmDefault) atomic("By " &"default" ", " ident &"is ") term distillPeriod : distill_member
+/-- "It has the element node l n r for every element l of Tree, every natural number n, and every element r of Tree." -/
+scoped syntax (name := dmElement)
+  atomic("It " &"has " &"the " &"element ") (notFollowedBy(&"for ") ident)+
+  (&"for " sepBy1(&"every " objectsParser, ", ", (atomic(", " &"and ") <|> ", " <|> &"and ")))? distillPeriod : distill_member
+/-- "It holds (step) that if n is even, then n + 2 is even." -/
+scoped syntax (name := dmHolds)
+  atomic("It " &"holds " "(" ident ") ") (&"that ")? distill_prop distillPeriod : distill_member
+
+scoped syntax (name := distillStructureSaid)
+  "distill " ("structure " <|> "class ") distill_title_word+ bracketedBinder* distill_stmt_line*
+  distill_notation_clause* (" extends " sepBy1(term, ", "))? (" : " term)? distill_member+ : command
+
+scoped syntax (name := distillInductiveSaid)
+  "distill " "inductive " distill_title_word+ bracketedBinder* distill_stmt_line* (" : " term)? distill_member+ : command
 
 scoped syntax (name := distillInductiveCmd)
   "distill " "inductive " distill_title_word+ bracketedBinder* distill_stmt_line*

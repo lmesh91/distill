@@ -895,7 +895,26 @@ def check_first_course(page):
     print("[PASS] the setting for a first course points out what a step leaves out, and can be undone")
 
 
+def check_declarations(page):
+    """A structure and an inductive type are sentences, also if they were written in Lean, and can be edited as such."""
+    load(page, HEADER + "structure Interval where\n  lo : Int\n  hi : Int\n  ordered : lo ≤ hi\n\ninductive Tree where\n  | leaf\n  | node (l : Tree) (n : Nat) (r : Tree)\n")
+    show(page, "document")
+    lines = [line.strip() for line in ty.editor_state(page, "document")["lines"]]
+    for line in ["It has an integer lo.", "It satisfies (ordered) lo ≤ hi.", "It has the element leaf."]:
+        assert line in lines, f"'{line}' is not in {lines}"
+    replace_line(page, "document", lines.index("It has an integer hi."), "  It has an integer hi.\n  It has a natural number steps.")
+    settle(page)
+    assert badge(page) == "✓ Verified", f"{badge(page)}:\n{ty.source_of(page)}"
+    show(page, "code")
+    code = "\n".join(ty.editor_state(page, "code")["lines"])
+    assert "  hi : Int\n  steps : Nat\n  ordered : lo ≤ hi" in code, code
+    refused = lean_accepts(ty.source_of(page))
+    assert not refused, refused
+    print("[PASS] structures and inductive types are sentences, and an edit of one reaches the Lean")
+
+
 CHECKS = {
+    "declarations": check_declarations,
     "consumers": check_consumers,
     "spaces in a text": check_spaces,
     "explanations": check_explanations,

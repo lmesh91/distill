@@ -194,13 +194,24 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
           s!"distill def {d.declName}",
           d.leanText?
         )
+    let read (text : String) : IO Core.Sentences := do
+      let (modifiers, aboves) ← linesAbove d
+      English.readDeclarationAgain d.ctx before? d.declName modifiers aboves text
+    -- What a structure or an inductive type is made of is said in sentences if these make the same declaration.
+    let sentences? ← if d.headerOrigin == .english then pure none else do
+      let some (text, members) ← try d.ctx.runMetaM {} (inSentences? d.declName engSource) catch _ => pure none | pure none
+      let header ← read text
+      pure (if header matches .exact .. then some (text, members, header) else none)
+    let engSource := (sentences?.map (·.1)).getD engSource
     let source := (engSource.splitOn "\n").toArray
     -- In a header that Lean wrote, each member starts its own line.
     let lineOf? (word : String) : Option Nat :=
       if d.headerOrigin == .english then (d.memberLines.find? (·.1 == word)).map (·.2)
       else source.findIdx? fun line =>
         (line.splitOn " ").filter (!["", "|"].contains ·) |>.head? |>.any (· == word)
-    let members ← try d.ctx.runMetaM {} (memberLines d.declName lineOf?) catch _ => pure #[]
+    let members ← match sentences? with
+      | some (_, members, _) => pure members
+      | none => try d.ctx.runMetaM {} (memberLines d.declName lineOf?) catch _ => pure #[]
     let verification := VerificationSummary.fromCheck
       (stmtOk := !hasErrors)
       (proofOk := !hasErrors)
@@ -208,9 +219,9 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
       (hasGaps := d.hasCitationWarning)
       (hasDisallowedAxiom := !d.disallowedAxioms.isEmpty)
       (disallowedAxioms := d.disallowedAxioms)
-    let englishHeader? ← if d.headerOrigin == .english then pure none else do
-      let (modifiers, aboves) ← linesAbove d
-      some <$> English.readDeclarationAgain d.ctx before? d.declName modifiers aboves engSource
+    let englishHeader? ← if d.headerOrigin == .english then pure none else match sentences? with
+      | some (_, _, header) => pure (some header)
+      | none => some <$> read engSource
     return {
       id := makeDocumentId (toString d.declName) []
       declName := toString d.declName

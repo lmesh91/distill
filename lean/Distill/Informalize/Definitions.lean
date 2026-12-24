@@ -111,19 +111,6 @@ private def binderNames : Expr → List Name
   | .forallE x _ b _ => x :: binderNames b
   | _ => []
 
-/-- The value of a field if nobody gives it one. It can be about the parameters and the other fields. -/
-private def defaultOf? (structName field : Name) (params fields : Array Expr) : MetaM (Option Expr) := do
-  let some function := getEffectiveDefaultFnForField? (← getEnv) structName field | return none
-  let value := (← getConstInfoDefn function).value
-  let value ← lambdaTelescope value fun xs body => do
-    let mut given := #[]
-    for x in xs.extract params.size do
-      let name ← x.fvarId!.getUserName
-      let some y ← fields.findM? fun y => return (← y.fvarId!.getUserName) == name | return none
-      given := given.push y
-    return some (body.replaceFVars xs (params.extract 0 xs.size ++ given))
-  return value.map fun v => if v.isAppOfArity ``id 2 then v.appArg! else v
-
 /-- What a structure is, for the reader: "We say that R is an equivalence if R is reflexive, …", or
 "A point consists of a real number x and a real number y." -/
 private def sayStructure (title : String) (info : InductiveVal) : MetaM Phrase := do
@@ -156,6 +143,18 @@ private def sayInductive (title : String) (info : InductiveVal) : MetaM Phrase :
   let (start, members) ← sayMembers info
   let kind := if isRule then "" else "The type "
   return joinSentences ([(s!"{kind}{title} is defined inductively." : Phrase), start] ++ members.toList.map (·.2))
+
+/-- `english`, which has a member of `declName` in each line after `where`, with sentences instead of these. -/
+def inSentences? (declName : Name) (english : String) : MetaM (Option (String × Array MemberLine)) := do
+  let some (.inductInfo ind) := (← getEnv).find? declName | return none
+  let some said ← sayEachMember? ind | return none
+  if said.isEmpty then return none
+  let lines := english.splitOn "\n"
+  let head := lines.takeWhile (· != "where")
+  let after := lines.filter (·.startsWith "attribute ")
+  if head.length == lines.length then return none
+  let text := "\n".intercalate (head ++ said.toList.map ("  " ++ ·.2.source) ++ after)
+  return some (text, said.mapIdx fun i (_, s) => { line := head.length + i, text := s.text })
 
 private def formatEnglishNotationLines (nots : Array NotationEntry) : Array String :=
   nots.map fun n =>

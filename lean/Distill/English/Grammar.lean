@@ -455,6 +455,8 @@ where
     if comma?.isNone && and?.isNone then return found
     let separator := joined (comma?.toArray.map (·.stx) ++ and?.toArray.map (·.stx))
     let start := and?.elim afterComma (·.stop)
+    -- "for every x in A, and every y in B"
+    if quantifiers.contains (← wordAt start) then return found
     let some next ← name? start | return found
     -- "for every x, f a = b" and "for every x, we have that P": the list has ended before the comma.
     if and?.isNone then
