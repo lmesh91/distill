@@ -340,6 +340,8 @@ def unfounded (step : ExtractedStep) (atEnd : MetavarContext) (content : MoveCon
       if s.what != "claim" then return true
       let holds : MetaM Bool := do
         let some (_, a, b) := (instantiateMVarsCore s.formula.mctx s.formula.expr).1.eq? | return false
+        -- `a = a` is true of everything, and no step is about it.
+        if a == b then return false
         withDefault (isDefEqGuarded a b)
       return !(← withLCtx s.formula.lctx #[] (withNewMCtxDepth holds))
     return { formulas := wanted.map fun s => (s.what, s.formula), theorems := content.theorems.filter (!constants.contains ·) }
