@@ -132,7 +132,7 @@ def elabIndentedSection (headerRef propStx : Syntax) (childTacs : Array Syntax) 
       let goal ← goals[i]!.getType
       return (← isDefEq goal pTy) || (← goalWithinClaim? pTy goal).isSome
     if isThis then matchIdx? := some i; break
-  let runBlock := runBlockOrAdmit headerRef "This section does not finish" childTacs
+  let runBlock := runBlockOrAdmit headerRef "This part is not finished" childTacs
   match matchIdx? with
   | some idx =>
     let focused := goals[idx]!
@@ -143,7 +143,7 @@ def elabIndentedSection (headerRef propStx : Syntax) (childTacs : Array Syntax) 
     withRef headerRef (recordSectionWrapper .cdot)
   | none =>
     if goals.isEmpty then
-      logWarningAt headerRef "This section has no effect because all goals are already closed."
+      logWarningAt headerRef "The proof is complete before this part."
       return ()
     let gOuter ← getMainGoal
     let subMVar ← gOuter.withContext (mkFreshExprSyntheticOpaqueMVar pTy)
@@ -189,7 +189,7 @@ English on its last step instead of leaking `unsolved goals` onto the theorem he
   settleInOtherWords stx
   if ← endsWithClaim then finishFromParts stx (← withMainContext getLCtx)
   if (← getGoals).isEmpty then return ()
-  admitUnfinishedGoals stx "This proof does not finish" (errorsBefore := 0)
+  admitUnfinishedGoals stx "This proof is not finished" (errorsBefore := 0)
 
 @[distill_indented_section Move.prove]
 def elabSectionHeaderBlock : IndentedBlockElab := fun headerSent childTacs => do

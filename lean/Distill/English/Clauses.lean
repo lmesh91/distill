@@ -159,13 +159,13 @@ def elabProve : ClauseElab := onMove fun c move _ => do
     let pTy ← elabDistillProp goalStx
     let goals ← getGoals
     if goals.isEmpty then
-      logWarningAt c "All goals are already closed."
+      logWarningAt c "The proof is complete before this sentence."
       return ()
     let mut matched := false
     -- What comes before can have shown the last goal in cases.
     if ← endsWithCase then finishKnownGoal
     let goals ← getGoals
-    if goals.isEmpty then return ← logWarningAt c "All goals are already closed."
+    if goals.isEmpty then return ← logWarningAt c "The proof is complete before this sentence."
     for i in [:goals.length] do
       let isThis ← goals[i]!.withContext do
         let goal ← goals[i]!.getType
@@ -238,7 +238,7 @@ def elabDone : ClauseElab := fun c _ => do
   if (← getGoals).isEmpty then
     -- "This completes the proof" is how a proof ends.
     unless hasWord c ["completes", "finishes", "concludes"] do
-      logWarningAt c "This step has no effect because the goal is already closed."
+      logWarningAt c "The proof is complete before this sentence."
   else
     let saved ← saveState
     try evalTactic (← `(tactic| assumption)); recordLeanTactic "assumption"

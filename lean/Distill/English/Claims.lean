@@ -182,7 +182,7 @@ partial def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
     if allowPostClose && factStxs.isEmpty then
       if ← tryVerifyInLastClosed then
         unless (← getGoalTracking).closedInOtherWords do
-          logWarningAt propStx "This step restates an already-closed goal and has no effect."
+          logWarningAt propStx "The proof is complete before this sentence, which only says it again."
         return ()
       if ← restatesGeneralGoal propStx then return ()
       let parts := extractFactList propStx

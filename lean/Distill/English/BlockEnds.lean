@@ -11,12 +11,12 @@ namespace Distill.English
 
 open Lean Meta Elab Tactic Distill.Core
 
-/-- Format remaining unsolved goals in plain English without leaking internal goal tags. -/
+/-- What is still to be shown, for the author. -/
 def formatRemainingGoals (prefixMsg : String) (remGoals : List MVarId) : MetaM MessageData := do
-  let parts ← remGoals.mapM fun rem => rem.withContext do ppExprOneLine (← rem.getType)
+  let parts ← remGoals.mapM fun rem => rem.withContext do inWords (← rem.getType)
   match parts with
-  | [remStr] => return m!"{prefixMsg}: the goal {remStr} remains."
-  | _ => return m!"{prefixMsg}: {parts.length} goals remain ({String.intercalate ", " parts})."
+  | [remStr] => return m!"{prefixMsg}: it is left to show that {remStr}."
+  | _ => return m!"{prefixMsg}: {parts.length} things are left to show ({"; ".intercalate parts})."
 
 /-- Admit every open goal of an unfinished block. A block that contains a failed step already
 reports that error; otherwise warn at `ref`. The `sorry` keeps the declaration from ever being
@@ -186,7 +186,7 @@ def admitLeftCases : TacticM Unit := do
     let goals ← getGoals
     unless goals.contains g do continue
     setGoals [g]
-    admitUnfinishedGoals ref "This case does not finish" (errorsBefore := 0)
+    admitUnfinishedGoals ref "This case is not finished" (errorsBefore := 0)
     setGoals (goals.filter (· != g))
 
 end Distill.English

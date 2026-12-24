@@ -96,13 +96,17 @@ private def findContextHypId? (expected : Expr) : MetaM (Option FVarId) := do
           return some d.fvarId
   return none
 
-private def formatContextAssumptions : MetaM String := withCleanLCtx do
+/-- What is known, for the author: "n is even and k > 0". -/
+private def knownFacts : MetaM String := withCleanLCtx do
   let mut ps : Array String := #[]
   for d in (← getLCtx).decls.toList.filterMap id do
     if !d.isImplementationDetail && (← isProp d.type) then
-      let s ← ppExprOneLine d.type
+      let s ← inWords d.type
       if !ps.contains s then ps := ps.push s
-  return String.intercalate ", " ps.toList
+  return match ps.toList with
+    | [] => ""
+    | [p] => p
+    | ps => s!"{", that ".intercalate ps.dropLast}, and that {ps.getLast!}"
 
 /-- To show `P → Q`, it is enough to show `contrary → opposite P`, where `contrary` is the opposite
 of `Q`. Returns a proof of `P → Q` from a proof `h` of that. -/
@@ -354,7 +358,7 @@ partial def assumeOneProp (item : Syntax) (expected : Expr) :
     if let some fv ← findContextHypId? expected then
       let key := (fv, ← ppExprOneLine expected)
       if (← getGoalTracking).restatedFVars.contains key then
-        logWarningAt item m!"assumption '{← ppExpr expected}' was already introduced"
+        logWarningAt item m!"it has been supposed already that {← inWords expected}"
       else modifyGoalTracking fun gt => { gt with restatedFVars := gt.restatedFVars.insert key }
       return true
     return false
@@ -368,17 +372,13 @@ partial def assumeOneProp (item : Syntax) (expected : Expr) :
     if ← checkExisting then return none
     if ← supposeOpposite? g expected then return none
     if ← restatesInductionHypothesis item expected then return none
-    let avail ← formatContextAssumptions
-    let expPp ← ppExpr expected
-    if avail.isEmpty then
-      throwErrorAt item (
-        m!"no matching assumption '{expPp}' in context " ++
-        m!"(no assumptions are currently in context)"
-      )
-    else
-      throwErrorAt item (
-        m!"no matching assumption '{expPp}' in context (available assumptions: {avail})"
-      )
+    let said ← inWords expected
+    if ← withReducible (isDefEq expected (← g.getType)) then
+      throwErrorAt item "that {said} is what is to be shown, so the proof cannot suppose it"
+    let given ← knownFacts
+    let known := if given.isEmpty then "Nothing is given here" else s!"What is known is that {given}"
+    throwErrorAt item "it is not given that {said}, so with this the proof is only about a special case. {known}. To look at \
+      one case after another, write 'Case 1: {said}.'"
   let dom := tWhnf.bindingDomain!
   if ← isDefEq dom expected then
     let hypName ← mkPropHypName expected
@@ -401,7 +401,7 @@ partial def assumeOneProp (item : Syntax) (expected : Expr) :
   if ← supposeOpposite? g expected then return none
   if ← restatesInductionHypothesis item expected then return none
   if !expected.hasSorry && !dom.hasSorry then
-    throwErrorAt item "expected assumption '{← ppExpr dom}', but proof wrote '{← ppExpr expected}'"
+    throwErrorAt item "it is not given that {← inWords expected}. What can be supposed here is that {← inWords dom}"
   return none
 
 end Distill.English

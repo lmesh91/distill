@@ -89,7 +89,7 @@ private def considerCases : AskingElab := fun ref move _ steps => do
   let .cases about? count := move | throwUnsupportedSyntax
   if ← syncGoalTrackingDecl then introLeadingBindersAndArrows
   if (← getGoals).isEmpty then
-    logWarningAt ref "This step has no effect because all goals are already closed."
+    logWarningAt ref "The proof is complete before this sentence."
   else
     -- The steps under the sentence are the cases themselves, or show that there are no others.
     let env ← getEnv
@@ -138,7 +138,7 @@ private def findGoalWithHyp? (goals : List MVarId) (pTy : Expr) :
 private def runCaseBranch (headerRef : Syntax) (focused : MVarId)
     (childTacs : Array Syntax) : TacticM Unit := do
   setGoals [focused]
-  if ← runBlockOrAdmit headerRef "This case does not finish" childTacs then
+  if ← runBlockOrAdmit headerRef "This case is not finished" childTacs then
     recordGoalClosed focused
 
 /-- Find an open case-branch goal with a hypothesis that says `facts`, for some `objects` that the
@@ -174,7 +174,7 @@ private def elabCaseWithParts (headerRef : Syntax) (facts : Array Syntax) (objec
   if ← syncGoalTrackingDecl then introLeadingBindersAndArrows
   let goals ← getGoals
   if goals.isEmpty then
-    logWarningAt headerRef "This case has no effect because all goals are already closed."
+    logWarningAt headerRef "The proof is complete before this case."
     return ()
   let some (idx, h, pattern) ← findGoalWithFacts? goals facts objects | do
     let strs := facts.toList.map fun f => (f.reprint.getD "").trimAscii.toString
@@ -215,7 +215,7 @@ private def elabCaseHolds (headerRef propStx : Syntax) (childTacs : Array Syntax
   if ← syncGoalTrackingDecl then introLeadingBindersAndArrows
   let goals ← getGoals
   if goals.isEmpty then
-    logWarningAt headerRef "This case has no effect because all goals are already closed."
+    logWarningAt headerRef "The proof is complete before this case."
     return ()
   let pTy ← (← getMainGoal).withContext (elabDistillProp propStx)
   let mut found? ← findGoalWithHyp? goals pTy
@@ -293,7 +293,7 @@ private def elabCaseHolds (headerRef propStx : Syntax) (childTacs : Array Syntax
   leaveFlatCase
   if ← syncGoalTrackingDecl then introLeadingBindersAndArrows
   if (← getGoals).isEmpty then
-    return ← logWarningAt ref "This case has no effect because all goals are already closed."
+    return ← logWarningAt ref "The proof is complete before this case."
   let P ← elabDistillProp ref[1]
   let mut found? ← findGoalWithHyp? (← getGoals) P
   if found?.isNone then
