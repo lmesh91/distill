@@ -927,7 +927,7 @@ def planDecl (d : ExtractedDecl) (check := true) : IO (Array PlannedStep) := do
     let hypotheses := start?.elim #[] fun g => g.lctx.foldl (init := #[]) fun out x => out.push x.type
     let planned := (annotateAdmittedSteps (groupPlannedSteps (findOrigins hypotheses (tidy rawPlanned))) {}).1
     let atEnd := (d.steps.back?.map (·.mctxAfter)).getD d.ctx.mctx
-    if check then planned.mapM (·.checked atEnd) else return planned
+    if check then checkedSteps planned atEnd else return planned
   else if d.endsUnfinished then return #[]
   else if let some val := d.proofTerm? then
     let planned ←

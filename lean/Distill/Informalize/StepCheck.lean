@@ -11,7 +11,7 @@ made of moves, whose formulas are still expressions. So it can be compared with 
 - what it says is left to show is a goal that the step leaves
 - the theorems that it cites are in the proof term.
 
-An explanation that does not pass is not shown, and the step is shown as Lean. This is not a proof that the sentence is a good
+What does not pass is left out, if the rest still says something. Otherwise the step is shown as Lean. This is not a proof that the sentence is a good
 one, and it does not ask whether everything was said that a reader needs.
 -/
 
@@ -134,8 +134,10 @@ private partial def numerals (e : Expr) : List Nat :=
 the same thing. -/
 private def saysSame (known : FVarIdSet) (f : Formula) (t : Expr) : MetaM Bool := do
   let e := withoutDefaults (instantiateMVarsCore f.mctx f.expr).1
-  -- What a `match` shows is said with a motive, and tactics leave more behind that nobody reads.
   let t := withoutDefaults (← instantiateMVars t)
+  if e == t then return true
+  -- What a `match` shows is said with a motive, and tactics leave more behind that nobody reads.
+  let e ← withLCtx f.lctx #[] (try asRead e catch _ => pure e)
   let t ← try asRead t catch _ => pure t
   if e == t then return true
   withoutModifyingState do
@@ -164,15 +166,18 @@ private def isRewritingWith (known : FVarIdSet) (f : Formula) (t : Expr) : MetaM
   let e := withoutDefaults (instantiateMVarsCore f.mctx f.expr).1
   let some (a, b) := sides? e | return false
   if (collectFVars {} e).fvarIds.any (!known.contains ·) then return false
-  let writes (l r a b : Expr) : MetaM Bool := withoutModifyingState do
+  let writes (l r a b : Expr) : MetaM Bool := withoutModifyingState <| try
     let some pattern ← (try some <$> withReducible (kabstract a l) catch _ => pure none) | return false
     let written := (pattern.instantiate1 r).headBeta
     return pattern.hasLooseBVars && numerals written == numerals b && (← withReducible (isDefEq written b))
+  catch _ => return false
   writes l r a b <||> writes r l a b <||> writes l r b a <||> writes r l b a
 
 /-- "For every x, if P x then Q x" is left to show if `x` and `P x` were added and `Q x` is left. -/
 private partial def isLeftAfter (known : FVarIdSet) (added left : Array Expr) (f : Formula) : MetaM Bool := do
   if ← left.anyM (saysSame known f) then return true
+  -- In another case, the formula can be about variables that are not here.
+  if (collectFVars {} f.expr).fvarIds.any fun x => !f.lctx.contains x then return false
   let e := (instantiateMVarsCore f.mctx f.expr).1.consumeMData
   let some e ← (if e.isForall then pure (some e) else unfoldDefinition? e) | return false
   let .forallE x t b i := (← whnfR e) | return false
@@ -250,9 +255,31 @@ private def isNameFor (known gone : FVarIdSet) (before after : Array Expr) (f : 
   -- In a case that an earlier step made, the variable is gone already.
   return !known.contains x && value.getAppFn.isConst
 
-/-- What is wrong with the explanation of a step, for someone who works on Distill. -/
-def problemsOf (step : ExtractedStep) (atEnd : MetavarContext) (content : MoveContent) : MetaM (Array String) := do
-  let some goal := step.goalsBefore.head?.bind step.mctxBefore.findDecl? | return #[]
+/-- The constants in `e`. Lean puts parts of a proof into theorems of their own, such as what `simp` makes of one, and nobody knows
+these by name, so what is in them counts. -/
+private partial def constantsOf (e : Expr) : MetaM (Array Name) := do
+  let env ← getEnv
+  let rec go (names : Array Name) (seen : NameSet) (out : Array Name) : Array Name × NameSet := Id.run do
+    let mut (out, seen) := (out, seen)
+    for n in names do
+      if seen.contains n then continue
+      seen := seen.insert n
+      out := out.push n
+      if n.isInternalDetail then
+        if let some value := (env.find? n).bind (·.value? (allowOpaque := true)) then
+          (out, seen) := go value.getUsedConstants seen out
+    return (out, seen)
+  return (go e.getUsedConstants {} #[]).1
+
+/-- What an explanation says that its step does not do. -/
+structure Unfounded where
+  formulas : Array (String × Formula) := #[]
+  theorems : Array Name := #[]
+
+def Unfounded.isEmpty (u : Unfounded) : Bool := u.formulas.isEmpty && u.theorems.isEmpty
+
+def unfounded (step : ExtractedStep) (atEnd : MetavarContext) (content : MoveContent) : MetaM Unfounded := do
+  let some goal := step.goalsBefore.head?.bind step.mctxBefore.findDecl? | return {}
   let mut pools := poolsOf step
   let mut known := goal.lctx.foldl (init := {}) fun (s : FVarIdSet) d => s.insert d.fvarId
   let mut new : Array LocalDecl := #[]
@@ -287,23 +314,83 @@ def problemsOf (step : ExtractedStep) (atEnd : MetavarContext) (content : MoveCo
       if wanted.isEmpty && content.theorems.all constants.contains then break
       -- A sentence can be about what several steps do, so this is the proof from here to its end.
       let proof := (instantiateMVarsCore atEnd (← instantiateMVars proof)).1
-      constants := constants ++ proof.getUsedConstants
+      constants := constants ++ (← constantsOf proof)
       wanted ← notIn known new proof wanted
-    let shown (s : Said) : IO String := do
-      return s!"{s.what}: {← ({ step.ctx with mctx := s.formula.mctx } : ContextInfo).runMetaM s.formula.lctx (ppExpr s.formula.expr)}"
-    return (← wanted.mapM fun s => shown s) ++ (content.theorems.filter (!constants.contains ·)).map (s!"theorem: {·}")
+    return { formulas := wanted.map fun s => (s.what, s.formula), theorems := content.theorems.filter (!constants.contains ·) }
 
-/-- The step with an explanation that is about it, or without one. `atEnd` is the state after the last step of the proof. -/
-partial def PlannedStep.checked (p : PlannedStep) (atEnd : MetavarContext) : IO PlannedStep := do
-  let p := { p with children := ← p.children.mapM (·.checked atEnd), groupedChildren := ← p.groupedChildren.mapM (·.checked atEnd) }
+/-- The same, for someone who works on Distill. -/
+def problemsOf (step : ExtractedStep) (atEnd : MetavarContext) (content : MoveContent) : MetaM (Array String) := do
+  let found ← unfounded step atEnd content
+  let formulas ← found.formulas.mapM fun (what, f) => do
+    return s!"{what}: {← ({ step.ctx with mctx := f.mctx } : ContextInfo).runMetaM f.lctx (ppExpr f.expr)}"
+  return formulas ++ found.theorems.map (s!"theorem: {·}")
+
+/-! ## Saying only what the step does -/
+
+/-- `m` without what is not founded, if the rest still says something. -/
+private def without (m : Move Formula Reason) (u : Unfounded) : Option (Move Formula Reason) :=
+  let isFounded (f : Formula) : Bool := !u.formulas.any fun (_, g) => g.expr == f.expr
+  let keep (fs : Array Formula) : Array Formula := fs.filter isFounded
+  let some? {α : Type} (fs : Array α) : Option (Array α) := if fs.isEmpty then none else some fs
+  let reason (r : Reason) : Reason :=
+    { r with theorems := r.theorems.filter (!u.theorems.contains ·.declName), known := keep r.known }
+  match m with
+  | .introduce items => do
+    return .introduce (← some? (items.filter fun
+      | .member f | .fact f => isFounded f
+      | .object .. | .described .. => true))
+  | .claim claims facts r manner closes => do return .claim (← some? (keep claims)) (keep facts) (reason r) manner closes
+  | .apply objects claim r => if isFounded claim then some (.apply objects claim (reason r)) else none
+  | .reduce goal r facts => if isFounded goal then some (.reduce goal (reason r) (keep facts)) else none
+  | .prove goal r => if isFounded goal then some (.prove goal (reason r)) else none
+  | .split parts into r => if parts.all isFounded then some (.split parts into (reason r)) else none
+  | .case facts objects => do return .case (← some? (keep facts)) objects
+  | .obtain objects facts sources r => do return .obtain objects (← some? (keep facts)) (keep sources) (reason r)
+  | .contradiction facts r => some (.contradiction (keep facts) (reason r))
+  | .calculate start links =>
+    if links.all (isFounded ·.claim) then
+      some (.calculate start (links.map fun l => { l with facts := keep l.facts, reason := reason l.reason }))
+    else none
+  | _ => none
+
+mutual
+
+/-- The step with an explanation that is about it, or without one. `atEnd` is the state after the last step of the proof. `fromSplit` is
+what holds in the cases that an earlier step made: a variable can be replaced there, and then the case itself does not say so. -/
+partial def PlannedStep.checked (p : PlannedStep) (atEnd : MetavarContext) (fromSplit : Array Formula := #[]) : IO PlannedStep := do
+  let p := { p with children := ← checkedSteps p.children atEnd, groupedChildren := ← checkedSteps p.groupedChildren atEnd }
   let .move m := p.action | return p
   let some step := p.primaryStep? | return p
   if step.sourceMode == .english || m matches .omit then return p
   let ctx : ContextInfo := { step.ctx with mctx := step.mctxAfter }
-  let isRight ← try pure (← ctx.runMetaM {} (problemsOf step atEnd (contentOf m))).isEmpty catch _ => pure false
-  if isRight then return p
+  let check (m : Move Formula Reason) : IO (Option Unfounded) := do
+    let content := contentOf m
+    let content := if !content.isCase then content else
+      { content with supposed := content.supposed.filter fun f => !fromSplit.any (·.expr == f.expr) }
+    try some <$> ctx.runMetaM {} (unfounded step atEnd content) catch _ => return none
+  if let some found ← check m then
+    if found.isEmpty then return p
+    if let some m := without m found then
+      if (← check m).any (·.isEmpty) then return { p with action := .move m }
   let goal? := step.goalsBefore.head?.bind (goalFormula? step.mctxBefore)
   -- A case can be told by what is shown in it.
   return { p with action := if m matches .case .. | .sameCase .. then .branch goal? else .opaque false goal? }
+
+partial def checkedSteps (steps : Array PlannedStep) (atEnd : MetavarContext) : IO (Array PlannedStep) := do
+  let mut fromSplit := #[]
+  let mut out := #[]
+  for p in steps do
+    out := out.push (← p.checked atEnd fromSplit)
+    -- What a step says about its cases has to be in the proof that makes them.
+    if let some step := p.primaryStep? then
+      for b in p.branches do
+        if b.gives.facts.isEmpty then continue
+        let ctx : ContextInfo := { step.ctx with mctx := step.mctxAfter }
+        let found? ← try some <$> ctx.runMetaM {} (unfounded step atEnd { supposed := b.gives.facts }) catch _ => pure none
+        if let some found := found? then
+          fromSplit := fromSplit ++ b.gives.facts.filter fun f => !found.formulas.any fun (_, g) => g.expr == f.expr
+  return out
+
+end
 
 end Distill.Informalize
