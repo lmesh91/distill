@@ -1,6 +1,6 @@
 # Coverage
 
-<!-- baseline: sentences = 476, statements = 48, proofs = 68, documents = 37, accepted documents = 37, theorems explained = 2929, declarations stated = 155, gallery sentences without a mistake = 591 -->
+<!-- baseline: sentences = 476, statements = 48, proofs = 68, documents = 37, accepted documents = 37, theorems explained = 2957, declarations stated = 155, gallery sentences without a mistake = 592 -->
 
 Made by `lake exe survey --write` in `lean/`. CI runs `lake exe survey --check`, which fails when one of these numbers gets worse, when something stops working that is not in `gaps.txt`, and when anything at all is misread.
 
@@ -65,59 +65,54 @@ Of the sentences in `scripts/survey/corpus`, **476 of 537 (88%)** are understood
 
 ## Lean that is explained
 
-Of the theorems in these files of Lean's own library, **2929 of 3068 (95%)** have no step that is shown as Lean. Of the other declarations, 155 of 339 (45%) are stated without Lean syntax.
+Of the theorems in these files of Lean's own library, **2957 of 3068 (96%)** have no step that is shown as Lean. Of the other declarations, 155 of 339 (45%) are stated without Lean syntax.
 
 | File | Theorems explained | Other declarations stated | Lean (ms) | Distill (ms) |
 | --- | --- | --- | --- | --- |
-| `Init/Core.lean` | 183 of 191 (95%) | 86 of 178 (48%) | 3340 | 4675 |
-| `Init/PropLemmas.lean` | 255 of 258 (98%) | 1 of 10 (10%) | 2001 | 5446 |
-| `Init/Classical.lean` | 29 of 31 (93%) | 0 of 13 (0%) | 373 | 860 |
-| `Init/Data/Function.lean` | 23 of 23 (100%) | 8 of 8 (100%) | 284 | 388 |
-| `Init/Data/Prod.lean` | 13 of 13 (100%) | 3 of 3 (100%) | 288 | 1254 |
-| `Init/Data/Nat/Basic.lean` | 272 of 299 (90%) | 11 of 32 (34%) | 2197 | 5555 |
-| `Init/Data/Nat/Dvd.lean` | 37 of 37 (100%) | 0 of 1 (0%) | 540 | 701 |
-| `Init/Data/Nat/Gcd.lean` | 100 of 104 (96%) | 5 of 6 (83%) | 911 | 2572 |
-| `Init/Data/Int/Lemmas.lean` | 137 of 144 (95%) | 1 of 7 (14%) | 1704 | 8405 |
-| `Init/Data/Int/Order.lean` | 369 of 372 (99%) | 8 of 13 (61%) | 4086 | 18053 |
-| `Init/Data/Option/Lemmas.lean` | 404 of 414 (97%) | 9 of 10 (90%) | 6680 | 40626 |
-| `Init/Data/List/Sublist.lean` | 207 of 231 (89%) | 0 of 10 (0%) | 4773 | 25145 |
-| `Init/Data/List/Pairwise.lean` | 61 of 66 (92%) | 0 of 0 (0%) | 1463 | 8031 |
-| `Init/Data/Array/Lemmas.lean` | 779 of 823 (94%) | 0 of 5 (0%) | 16346 | 236905 |
-| `Init/Data/Order/Lemmas.lean` | 60 of 62 (96%) | 23 of 43 (53%) | 1158 | 4741 |
+| `Init/Core.lean` | 185 of 191 (96%) | 86 of 178 (48%) | 2702 | 8043 |
+| `Init/PropLemmas.lean` | 255 of 258 (98%) | 1 of 10 (10%) | 1356 | 7988 |
+| `Init/Classical.lean` | 29 of 31 (93%) | 0 of 13 (0%) | 281 | 1058 |
+| `Init/Data/Function.lean` | 23 of 23 (100%) | 8 of 8 (100%) | 279 | 761 |
+| `Init/Data/Prod.lean` | 13 of 13 (100%) | 3 of 3 (100%) | 192 | 1373 |
+| `Init/Data/Nat/Basic.lean` | 284 of 299 (94%) | 11 of 32 (34%) | 2197 | 8735 |
+| `Init/Data/Nat/Dvd.lean` | 37 of 37 (100%) | 0 of 1 (0%) | 497 | 1392 |
+| `Init/Data/Nat/Gcd.lean` | 102 of 104 (98%) | 5 of 6 (83%) | 919 | 4167 |
+| `Init/Data/Int/Lemmas.lean` | 138 of 144 (95%) | 1 of 7 (14%) | 1475 | 8561 |
+| `Init/Data/Int/Order.lean` | 369 of 372 (99%) | 8 of 13 (61%) | 4055 | 16303 |
+| `Init/Data/Option/Lemmas.lean` | 404 of 414 (97%) | 9 of 10 (90%) | 5092 | 53728 |
+| `Init/Data/List/Sublist.lean` | 215 of 231 (93%) | 0 of 10 (0%) | 3642 | 45461 |
+| `Init/Data/List/Pairwise.lean` | 60 of 66 (90%) | 0 of 0 (0%) | 1669 | 23445 |
+| `Init/Data/Array/Lemmas.lean` | 783 of 823 (95%) | 0 of 5 (0%) | 16427 | 294191 |
+| `Init/Data/Order/Lemmas.lean` | 60 of 62 (96%) | 23 of 43 (53%) | 1202 | 6906 |
 
-The 156 steps that are shown as Lean:
+The 116 steps that are shown as Lean:
 
 | Kind | Steps | Example |
 | --- | --- | --- |
-| `tactic |` | 34 | `\| 0 => rfl \| n+1 => congrArg succ (Nat.zero_add n)` |
 | `cases` | 26 | `cases h with` |
-| `term` | 22 | `HEq.rec (HEq.refl a) h` |
+| `term` | 25 | `HEq.rec (HEq.refl a) h` |
+| `tactic |` | 16 | `\| 0, _, h => h \| a+1, b, h => have : a < b := Nat.lt_trans (Nat.lt_succ_self _) h zero_lt_of_lt this` |
 | `rw` | 13 | `rw [Iff.intro (this l₁ l₂) (this l₂ l₁)]` |
-| `split` | 8 | `split` |
 | `apply` | 8 | `apply Nat.noConfusion` |
-| `refine` | 6 | `refine ⟨fun h k hkm => ⟨fun hkn => ?_, fun hkn' => ?_⟩, fun h => Nat.dvd_antisymm ?_ ?_⟩` |
-| `term: fun` | 6 | `fun t => Nat.recOn t rfl fun n ih => congrArg (succ n) ih` |
-| `suffices` | 5 | `suffices (some a == some a) = true by simpa only [some_beq_some]` |
-| `congr` | 4 | `congr` |
 | `by_cases` | 4 | `by_cases h : j < xs.size <;> simp [ne, h]` |
+| `congr` | 4 | `congr` |
+| `refine` | 3 | `refine ⟨fun h k hkm => ⟨fun hkn => ?_, fun hkn' => ?_⟩, fun h => Nat.dvd_antisymm ?_ ?_⟩` |
 | `injection` | 2 | `injection hl₃ with _ hl₄` |
-| `try` | 2 | `try dsimp` |
 | `have` | 2 | `have this : ∀ as : Array β, (Id.run (List.foldlM (m := Id) ?_ as xs)).toList = as.toList ++ List.filterMap f x…` |
+| `induction` | 2 | `induction a with` |
 | `subst` | 2 | `subst a` |
-| `focus` | 2 | `focus` |
-| `tactic {` | 2 | `{` |
+| `suffices` | 2 | `suffices (some a == some a) = true by simpa only [some_beq_some]` |
 | `if` | 1 | `if h_eq : hd₁ = hd₂ then simp [h_eq, cons_sublist_cons, isSublist_iff_sublist] else simp only [beq_iff_eq, h_e…` |
-| `match` | 1 | `match as with \| ⟨[]⟩ => by simp [anyM, anyM.loop] \| ⟨a :: as⟩ => by simp only [List.anyM, anyM, List.size_toAr…` |
-| `exact` | 1 | `exact go _ h0` |
+| `rintro` | 1 | `rintro (_ \| i) (_ \| j) hi hj hij <;> try contradiction` |
 | `simp` | 1 | `simp only [aux (i + 1), map_eq_pure_bind, List.foldlM_cons, bind_assoc, pure_bind]` |
-| `induction` | 1 | `induction xs with` |
-| `done` | 1 | `done` |
+| `exact` | 1 | `exact go _ h0` |
+| `split` | 1 | `split <;> simp [go]` |
 | `repeat'` | 1 | `(repeat' split) <;> first \| rfl \| omega` |
 | `simpa` | 1 | `simpa [foldl, foldlM] using! go (Nat.zero_le _) (Nat.le_refl _) h0` |
 
 ## What a reader would stumble over
 
-Of the 591 statements and steps that Distill shows for `scripts/survey/gallery`, 0 have something that is not mathematical English.
+Of the 592 statements and steps that Distill shows for `scripts/survey/gallery`, 0 have something that is not mathematical English.
 
 | Mistake | Times |
 | --- | --- |
