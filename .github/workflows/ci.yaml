@@ -63,6 +63,9 @@ jobs:
           sudo journalctl --no-pager -b --user-unit='distill-lean-*' -n 100
           sudo journalctl --no-pager -b -k --grep='apparmor|DENIED' -n 30
 
+      - name: Check that blocked time is counted once
+        run: scripts/dev/test-timing.sh
+
       - name: Check that the reference of sentences is up to date
         run: python3 scripts/make-reference.py --check
 

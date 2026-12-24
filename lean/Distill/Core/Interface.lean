@@ -52,6 +52,22 @@ def keepsNames : Expr → Expr → Bool
   | .forallE .., _ | _, .forallE .. => false
   | _, _ => true
 
+/-- Whether the arguments of both types have the same default values, also those of functions among the arguments. `isDefEq`
+does not look at these, and neither does any other comparison that takes types up to what they unfold to. -/
+partial def haveSameDefaults (a b : Expr) : MetaM Bool := do
+  let (a, b) := (a.consumeMData, b.consumeMData)
+  let has (e : Expr) := (e.find? fun e => e.isConstOf ``optParam || e.isConstOf ``autoParam).isSome
+  if !has a && !has b then return true
+  if a.isOptParam != b.isOptParam || a.isAutoParam != b.isAutoParam then return false
+  if a.isOptParam || a.isAutoParam then
+    return (← withReducibleAndInstances (isDefEq a.appArg! b.appArg!)) && (← haveSameDefaults a.appFn!.appArg! b.appFn!.appArg!)
+  match a, b with
+  | .forallE x t p i, .forallE _ s q _ =>
+    if !(← haveSameDefaults t s) then return false
+    withLocalDecl x i t fun x => haveSameDefaults (p.instantiate1 x) (q.instantiate1 x)
+  -- Defaults anywhere else are not compared in a clever way.
+  | _, _ => return a == b
+
 /-- What others can use of a constant, except for its value and the names of its arguments. -/
 private structure Interface where
   kind : String
@@ -106,11 +122,12 @@ private def partsOf (env : Environment) (name : Name) : List Name :=
     ((getFieldInfo? env name f).map (·.projFn)).toList ++ (getEffectiveDefaultFnForField? env name f).toList
   name :: constructors ++ fields
 
-/-- Whether everything that `info` mentions, except for parts of `name`, is the same in both environments. The names are
-not enough: the file can define them in another way. -/
-private def sameSurroundings (env env' : Environment) (name : Name) (info : ConstantInfo) : Bool :=
+/-- Whether everything that `info` mentions, except for `parts`, which are compared themselves, is the same in both environments.
+The names are not enough: the file can define them in another way, and `it.go`, which is defined inside of `it`, has the same
+name whatever it is. -/
+private def sameSurroundings (env env' : Environment) (parts : List Name) (info : ConstantInfo) : Bool :=
   (info.type.getUsedConstants ++ (info.value?.map (·.getUsedConstants)).getD #[]).all fun c =>
-    name.isPrefixOf c || match env.find? c, env'.find? c with
+    parts.contains c || match env.find? c, env'.find? c with
       | some i, some i' => (meaningOf? env c i.type).isSome && meaningOf? env c i.type == meaningOf? env' c i'.type
       | _, _ => false
 
@@ -128,19 +145,21 @@ inductive Likeness where
 def compareInterfaces (env env' : Environment) (name : Name) : CommandElabM Likeness := do
   let parts := partsOf env name
   if parts != partsOf env' name then return .other
-  unless ← parts.allM meansTheSame do return .other
+  unless ← parts.allM (meansTheSame parts) do return .other
   let isSame ← parts.allM fun c => do
     let (some info, some info') := (env.find? c, env'.find? c) | return false
-    return (← interfaceOf env c info) == (← interfaceOf env' c info') && keepsNames info.type info'.type
+    let type' := info'.type.instantiateLevelParams info'.levelParams (info.levelParams.map mkLevelParam)
+    return (← interfaceOf env c info) == (← interfaceOf env' c info') && keepsNames info.type info'.type &&
+      (← liftTermElabM (haveSameDefaults info.type type'))
   return if isSame then .sameUse else .sameMeaning
 where
-  meansTheSame (c : Name) : CommandElabM Bool := do
+  meansTheSame (parts : List Name) (c : Name) : CommandElabM Bool := do
     let (some info, some info') := (env.find? c, env'.find? c) | return false
     let some meaning := meaningOf? env c info.type | return false
     if meaningOf? env' c info'.type == some meaning then return true
     -- Lean can find the same instance in another way.
     let (.defnInfo d, .defnInfo d') := (info, info') | return false
-    if !(sameSurroundings env env' name info' && sameSurroundings env' env name info) then return false
+    if !(sameSurroundings env env' parts info' && sameSurroundings env' env parts info) then return false
     liftTermElabM do
       let rename (e : Expr) := e.instantiateLevelParams d'.levelParams (d.levelParams.map mkLevelParam)
       withReducibleAndInstances <| isDefEq d.type (rename d'.type) <&&> isDefEq d.value (rename d'.value)

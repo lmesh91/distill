@@ -784,13 +784,17 @@ private def infix? (e : Expr) : Option (String × Expr × Expr × Nat × Bool) :
 /-- Render an elaborated Lean `Expr` directly to LaTeX using the active notation registry
 (including `#1`/`#2` templates, infix/prefix/postfix/constant notations, and built-in connectives). -/
 partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
-  let e ← instantiateMVars e
+  -- Marks for the compiler or for printing are no mathematics, and types with and without them are the same.
+  let rec withoutMarks (e : Expr) : Expr := e.replace fun | .mdata _ e => some (withoutMarks e) | _ => none
+  let e := withoutMarks (← instantiateMVars e)
   -- As a part of a sentence: "if P then we have a contradiction".
   if e.consumeMData.isConstOf ``False then return "\\text{we have a contradiction}"
   let env ← getEnv
   -- Operations that have to say which numbers they are about, and the ones that have just done it: see
   -- `Core/HiddenConversions.lean`.
   let hasTypes ← hasHiddenTypes e
+  -- With an operation that nobody expects, nothing in the formula can be taken for what it usually is.
+  let unexpected ← unexpectedInstances e
   let unclear ← IO.mkRef ({} : Std.HashMap Expr (Option String))
   let clear ← IO.mkRef ({} : Std.HashSet Expr)
   let rec go (e : Expr) (outerPrec : Nat) : MetaM String := do
@@ -800,7 +804,23 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
       let said ← go e 0
       clear.modify (·.erase e)
       return said
-    if hasTypes && e.isApp && !(← clear.get).contains e then
+    -- `a -_ℕ b`, as an operation of a group is written `+_G`, and `1_G`.
+    let withType (e : Expr) (type : String) (key? : Option String) : MetaM String := do
+      if let some (symbol, a, b, precedence, isRelation) := infix? e then
+        let symbol := s!"{withExplanation key? symbol}_\{{type}}"
+        let symbol := if isRelation then s!"\\mathrel\{{symbol}}" else s!"\\mathbin\{{symbol}}"
+        let left := if isRelation then precedence + 1 else precedence
+        return wrapPrec s!"{← go a left} {symbol} {← go b (precedence + 1)}" precedence outerPrec
+      if isNumeral e then return s!"{← asItIs e}_\{{type}}"
+      return s!"({← asItIs e})_\{{type}}"
+    let named (e : Expr) (type : String) := match unexpectedIn? unexpected e with
+      | some name => s!"{type}, {escapeLatexIdent name}" | none => type
+    if !unexpected.isEmpty && e.isApp && !(← clear.get).contains e then
+      let parts? := compared? e <|> operands? e
+      if parts?.isSome || (unexpectedIn? unexpected e).isSome then
+        let type := named e (← go (← instantiateMVars (← inferType ((parts?.bind (·[0]?)).getD e))) 0)
+        return ← withType e type none
+    else if hasTypes && e.isApp && !(← clear.get).contains e then
       if isFloor e then
         return withExplanation (operationKey? e) s!"\\lfloor {← asItIs e} \\rfloor"
       if let some (convert, a) ← conversion? e then
@@ -810,14 +830,12 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
       let type? ← if known?.isSome then some <$> inferType e else unsaidType? e
       if let some type := type? then
         unclear.modify (·.erase e)
-        let type := withExplanation known?.join (← go (← instantiateMVars type) 0)
-        -- `a -_ℕ b`, as an operation of a group is written `+_G`.
-        if let some (symbol, a, b, precedence, isRelation) := infix? e then
-          let symbol := s!"{withExplanation (operationKey? e) symbol}_\{{type}}"
-          let symbol := if isRelation then s!"\\mathrel\{{symbol}}" else s!"\\mathbin\{{symbol}}"
-          let left := if isRelation then precedence + 1 else precedence
-          return wrapPrec s!"{← go a left} {symbol} {← go b (precedence + 1)}" precedence outerPrec
-        return s!"({← asItIs e})_\{{type}}"
+        return ← withType e (withExplanation known?.join (← go (← instantiateMVars type) 0)) (operationKey? e)
+      -- What a function is given has nothing beside it that says which numbers it is among.
+      if (compared? e <|> operands? e).isNone && !isNumeral e && (← conversion? e).isNone then
+        let beside := (collectFVars {} e).fvarIds
+        for a in e.getAppArgs do
+          if ← isOfUnsaidKind a beside then unclear.modify (·.insert a none)
     match e with
     | .fvar fv =>
       match (← getLCtx).find? fv with
@@ -835,7 +853,10 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
       if short == `False then return "\\bot"
       if short == `True then return "\\text{True}"
       return nameToLatex short
-    | .forallE n ty body _ =>
+    | .forallE n ty body i =>
+      -- An operation can be about this one.
+      if i.isInstImplicit && body.hasLooseBVar 0 then
+        return ← withLocalDecl n i ty fun x => exprToLatex (body.instantiate1 x) outerPrec
       let isP ← try isProp ty catch _ => pure false
       let bodyIsP ←
         try
@@ -1025,7 +1046,13 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
           -- What another library writes with a notation of its own.
           let stx ← PrettyPrinter.delab e
           unless isApplication stx do return ← notationToLatex stx
-          return wrapPrec s!"{nameToLatex c}({", ".intercalate (← exArgs.mapM (go · 0)).toList})" 85 outerPrec
+          -- `Nat.sqrt 5` and `Real.sqrt 5`: only the name says which numbers these are.
+          let isUnsaid ← exArgs.anyM fun a => do
+            if (isNumeral a || (operands? a).isSome) && (← typeForReader? a).isNone then
+              return c.getPrefix.isStr && (← instantiateMVars (← inferType a)).getAppFn.constName? == some c.getPrefix
+            return false
+          let name := if isUnsaid then escapeLatexIdent (toString c) else nameToLatex c
+          return wrapPrec s!"{name}({", ".intercalate (← exArgs.mapM (go · 0)).toList})" 85 outerPrec
       -- Fallback for non-const app (e.g., f x where f is a local fvar)
       let fnStr ← go fn 85
       let exArgs ← try explicitArgsOf fn args catch _ => pure args
@@ -1053,6 +1080,7 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
               return wrapPrec s!"{← go f prec} {op} {← go g (prec + 1)}" prec outerPrec
         return wrapPrec s!"{escapeLatexIdent (toString n.eraseMacroScopes)} \\mapsto {← go (body.instantiate1 x) 0}" 5 outerPrec
     | _ => notationToLatex (← PrettyPrinter.delab e)
+  if hasTypes && (← isOfUnsaidKind e) then unclear.modify (·.insert e.consumeMData none)
   go e outerPrec
 
 end Distill.Core

@@ -82,13 +82,6 @@ private def readUnder (binders : Array Syntax) (body : TermElabM Expr) (close : 
     let read ← instantiateMVars (← Term.levelMVarToParam (← instantiateMVars (← close xs (← instantiateMVars read))))
     return if read.hasMVar then none else some read
 
-/-- Whether the arguments of both types have the same default values, which `isDefEq` does not look at. -/
-private partial def haveSameDefaults (a b : Expr) : MetaM Bool := do
-  let (.forallE x t p i, .forallE _ s q _) := (a.consumeMData, b.consumeMData) | return a.isForall == b.isForall
-  if t.isOptParam != s.isOptParam || t.isAutoParam != s.isAutoParam then return false
-  if t.isOptParam || t.isAutoParam then unless ← withReducibleAndInstances (isDefEq t.appArg! s.appArg!) do return false
-  withLocalDecl x i t fun x => haveSameDefaults (p.instantiate1 x) (q.instantiate1 x)
-
 /-- Whether `read` is the same theorem for whoever uses it: with the same arguments, each given in the same way and with the
 same name, and with the same universes. -/
 private def isSameToUse (type read : Expr) : MetaM Bool := do

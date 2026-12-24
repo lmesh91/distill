@@ -1,4 +1,5 @@
 import Lean
+import Distill.Core.UsualInstances
 import Distill.Core.WholeNumbers
 
 /-!
@@ -35,7 +36,7 @@ def conversion? (e : Expr) : MetaM (Option ((Expr → Expr) × Expr)) := do
   return some (fun a => mkAppN e.getAppFn (args.set! info.coercee a), args[info.coercee]!)
 
 /-- What an operation is applied to, if it has its values among the same numbers. -/
-private def operands? (e : Expr) : Option (Array Expr) :=
+def operands? (e : Expr) : Option (Array Expr) :=
   match e.consumeMData.getAppFnArgs with
   | (``HAdd.hAdd, #[_, _, _, _, a, b]) | (``HSub.hSub, #[_, _, _, _, a, b]) | (``HMul.hMul, #[_, _, _, _, a, b])
   | (``HDiv.hDiv, #[_, _, _, _, a, b]) | (``HMod.hMod, #[_, _, _, _, a, b]) => some #[a, b]
@@ -43,7 +44,7 @@ private def operands? (e : Expr) : Option (Array Expr) :=
   | _ => none
 
 /-- What a relation compares. -/
-private def compared? (e : Expr) : Option (Array Expr) :=
+def compared? (e : Expr) : Option (Array Expr) :=
   match e.consumeMData.getAppFnArgs with
   | (``Eq, #[_, a, b]) | (``Ne, #[_, a, b]) => some #[a, b]
   | (``LT.lt, #[_, _, a, b]) | (``LE.le, #[_, _, a, b]) | (``GT.gt, #[_, _, a, b]) | (``GE.ge, #[_, _, a, b])
@@ -55,10 +56,6 @@ private def withOperands (e : Expr) (operands : Array Expr) : MetaM Expr := do
   let args := e.consumeMData.getAppArgs
   let c := e.consumeMData.getAppFn.constName!
   if c == ``HPow.hPow then mkAppM c #[operands[0]!, args[5]!] else mkAppM c operands
-
-/-- Numbers where a reader can take a numeral for what it always is. In `ZMod 3`, "5 = 2" is true. -/
-private def isUsualNumbers (type : Expr) : Bool :=
-  type.getAppFn.constName?.any [``Nat, ``Int, ``Rat, `Real, `Complex, `NNReal, `NNRat, `ENat, `ENNReal, `EReal, ``Float].contains
 
 /-- Numbers with fractions. An integer over an integer is the same number in all of these. -/
 private def hasFractions (type : Expr) : Bool :=
@@ -75,7 +72,7 @@ def isFloor (e : Expr) : Bool :=
     let (type, b) := (e.getArg! 0, e.getArg! 5)
     (type.isConstOf ``Nat || (type.isConstOf ``Int && (worth? b).any (0 < ·.lean))) && !isAsRead e
 
-private def isNumeral (e : Expr) : Bool := e.isAppOfArity ``OfNat.ofNat 3 || e.isRawNatLit
+def isNumeral (e : Expr) : Bool := e.isAppOfArity ``OfNat.ofNat 3 || e.isRawNatLit
 
 /-- What `norm_cast` makes of `e`: conversions go to the outside as far as there are theorems for it. -/
 private def liftedOut (e : Expr) : MetaM Expr := do
@@ -122,11 +119,25 @@ private def isKeptBy (convert : Expr → Expr) (e : Expr) : MetaM Bool := do
   let converted ← withOperands e (operands.map convert)
   isFrom (← instantiateMVars (← inferType e)) converted
 
-/-- The operations in `↑e` that need to say what they are about, because they are another thing among the numbers that
-`↑e` is among. -/
+/-- Whether `e`, which converts `a`, is `a` for the reader also after another conversion. `((n : ZMod 5) : ℤ)` is not. -/
+private def isKeptWithin (convert : Expr → Expr) (e a : Expr) : MetaM Bool := do
+  let rec isOf (e : Expr) : Nat → MetaM Bool
+    | 0 => return false
+    | n + 1 => do
+      if e == a then return true
+      let some (_, b) ← conversion? e | return false
+      isOf b n
+  isOf (← liftedOut (convert e)) 8
+
+/-- The parts of `↑e` that need to say what they are about, because they are another thing among the numbers that
+`↑e` is among. That can also be a numeral: `(5 : Fin 5)` is 0. -/
 partial def changedBy (convert : Expr → Expr) (e : Expr) : MetaM (Array Expr) := do
   let e := e.consumeMData
-  if let some (inner, a) ← conversion? e then return ← changedBy (convert ∘ inner) a
+  let isUsual := isUsualNumbers (← instantiateMVars (← inferType e))
+  if isNumeral e then return if isUsual then #[] else #[e]
+  if let some (inner, a) ← conversion? e then
+    if !isUsual && isUsualNumbers (← instantiateMVars (← inferType a)) && !(← isKeptWithin convert e a) then return #[e]
+    return ← changedBy (convert ∘ inner) a
   let some operands := operands? e | return #[]
   let isKept ← if isFloor e then pure true else try isKeptBy convert e catch _ => pure false
   if !isKept then return #[e]
@@ -146,7 +157,7 @@ def unsaidType? (e : Expr) : MetaM (Option Expr) := do
     if e.isAppOf ``HDiv.hDiv && type.isConstOf ``Int then pure !(isAsRead e)
     else if said.isEmpty then pure (if isRelation then !isUsualNumbers type && parts.any isNumeral
       -- What is not known to be what a reader finds, says so.
-      else (e.isAppOf ``HSub.hSub || e.isAppOf ``HDiv.hDiv || e.isAppOf ``HMod.hMod) && !isAsRead e)
+      else !isUsualNumbers type || (e.isAppOf ``HSub.hSub || e.isAppOf ``HDiv.hDiv || e.isAppOf ``HMod.hMod) && !isAsRead e)
     else if said.contains type then pure false
     -- Numbers of several kinds are taken for the largest one.
     else if said.any (· != said[0]!) then pure (!isUsualNumbers type)
@@ -157,6 +168,15 @@ def unsaidType? (e : Expr) : MetaM (Option Expr) := do
       pure ((← instantiateMVars (← inferType sides[0]!)) != said[0]!)
     else pure !(← isFrom said[0]! e)
   return if isUnclear then some type else none
+
+/-- Whether `e` is a number of a kind that a reader has to know and cannot see: `255 + 1` is another one in `UInt8` than in
+`UInt16`. If it stands by itself or is an argument, nothing next to it says so, except for a variable in `beside`. -/
+def isOfUnsaidKind (e : Expr) (beside : Array FVarId := #[]) : MetaM Bool := do
+  let e := e.consumeMData
+  unless isNumeral e || (operands? e).isSome || (← conversion? e).isSome do return false
+  let type ← instantiateMVars (← inferType e)
+  if isUsualNumbers type || (← typeForReader? e) == some type then return false
+  return !(← beside.anyM fun x => return ((← instantiateMVars (← x.getType)).find? (· == type)).isSome)
 
 /-- Whether a formula has anything that this file is about. Most have not. -/
 def hasHiddenTypes (e : Expr) : MetaM Bool := do

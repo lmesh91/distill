@@ -1,6 +1,6 @@
 import Distill.Core.Registry
 import Distill.Library.Sets
-import Distill.English.Statement
+import Distill.English
 import Distill.Translate
 
 /-!

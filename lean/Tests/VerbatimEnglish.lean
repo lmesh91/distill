@@ -1,5 +1,5 @@
 import Distill.Library.Sets
-import Distill.English.Statement
+import Distill.English
 
 namespace Distill.Tests.VerbatimEnglish
 

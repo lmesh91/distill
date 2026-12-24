@@ -13,8 +13,9 @@ if ! command -v lake > /dev/null; then
 	export PATH="$HOME/.elan/toolchains/$toolchain/bin:$HOME/.elan/bin:$PATH"
 fi
 
-# log_time KIND NAME START END EXIT: one line of the timing log. KIND is "blocking" or "background".
+# log_time KIND NAME START END EXIT: one line of the timing log, with the branch, the commit and
+# the worktree. KIND is "blocking" or "background".
 log_time() {
-	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$3" "$4" "$1" "$5" "$2" \
-		"$(git -C "$ROOT" branch --show-current)" "$(git -C "$ROOT" rev-parse --short HEAD)" >> "$DEV/timing.tsv"
+	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$3" "$4" "$1" "$5" "$2" \
+		"$(git -C "$ROOT" branch --show-current)" "$(git -C "$ROOT" rev-parse --short HEAD)" "$ROOT" >> "$DEV/timing.tsv"
 }

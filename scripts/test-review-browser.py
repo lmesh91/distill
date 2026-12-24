@@ -792,6 +792,12 @@ PICTURES = [
     (": ((1 / 2 : Nat) : Rat) ≠ (1 : Rat) / 2 := by decide +kernel", "⌊1/2⌋"),
     (": (1 : Nat) - 2 = 0 ∧ (1 : Int) - 2 ≠ 0 := ⟨rfl, by decide⟩", "1-N2=0"),
     ("(a b : Nat) : ((a + b : Nat) : Int) = (a : Int) + (b : Int) := by omega", "a+b=a+b"),
+    # The page once said "5 = 0 and 5 ≠ 0" here.
+    (": (5 : Fin 5).val = 0 ∧ (5 : Fin 6).val ≠ 0 := by decide", "5Fin(5)=0"),
+    (": (5 : Fin 5).val = 0 ∧ (5 : Fin 6).val ≠ 0 := by decide", "5Fin(6)"),
+    (": ((255 : UInt8) + 1).toNat = 0 ∧ ((255 : UInt16) + 1).toNat ≠ 0 := by decide +kernel", "255+UInt81"),
+    (": ((255 : UInt8) + 1).toNat = 0 ∧ ((255 : UInt16) + 1).toNat ≠ 0 := by decide +kernel", "255+UInt161"),
+    (": @HDiv.hDiv Nat Nat Nat ⟨fun _ _ => 7⟩ 1 2 = 7 := rfl", "/N,own"),
 ]
 
 
