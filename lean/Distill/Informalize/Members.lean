@@ -96,63 +96,10 @@ def defaultOf? (structName field : Name) (params fields : Array Expr) : MetaM (O
     return some (body.replaceFVars xs (params.extract 0 xs.size ++ given))
   return value.map fun v => if v.isAppOfArity ``id 2 then v.appArg! else v
 
-/-- What `ind` is made of, in the sentences that `Distill.English.Definitions` reads, each about the member with this name. Nothing if
-one of them has no such sentence. -/
-def sayEachMember? (ind : InductiveVal) : MetaM (Option (Array (Name × Phrase))) := do
-  let env ← getEnv
-  forallBoundedTelescope ind.type (some ind.numParams) fun params type => withShownNames params fun _ => do
-    let typeOf (constructor : Name) : MetaM Expr := do instantiateForall (← getConstInfo constructor).type params
-    if isStructure env ind.name then
-      forallTelescope (← typeOf ind.ctors[0]!) fun fields _ => do
-        let mut said := #[]
-        for x in fields do
-          let d ← x.fvarId!.getDecl
-          let name := d.userName.eraseMacroScopes
-          let info? := getFieldInfo? env ind.name name
-          if info?.any (·.subobject?.isSome) || !d.binderInfo.isExplicit then return none
-          let type := withoutDefaults d.type
-          if ← isProp type then
-            said := said.push (name, say "It satisfies ({name}) {claim}." [("name", toString name), ("claim", ← sayProp type)])
-          else said := said.push (name, say "It has {object}." [("object", ← sayObject (toString name) type)])
-        for x in fields do
-          let name := (← x.fvarId!.getUserName).eraseMacroScopes
-          if let some value ← defaultOf? ind.name name params fields then
-            said := said.push (keyOfDefault name, say "By default, {name} is {value}." [("name", mathPhrase (toString name)), ("value", ← formulaPhrase value)])
-        return some said
-    else
-      let isRule ← forallTelescope type fun _ sort => return sort.isProp
-      let mut said := #[]
-      for c in ind.ctors do
-        let name := Name.mkSimple c.getString!
-        let type ← typeOf c
-        if isRule then
-          said := said.push (name, say "It holds ({name}) that {claim}." [("name", toString name), ("claim", ← sayProp type)])
-          continue
-        let some sentence ← forallTelescope type fun args _ => withShownNames args fun _ => do
-            let mut objects : Array Phrase := #[]
-            let mut names : Array String := #[]
-            for x in args do
-              let d ← x.fvarId!.getDecl
-              if !d.binderInfo.isExplicit || (← isProp d.type) then return none
-              names := names.push (← nameOf x)
-              objects := objects.push ("every " ++ (← namedObject (← nameOf x) d.type))
-            let made : Phrase := mathPhrase (" ".intercalate (toString name :: names.toList))
-            -- "node(l, n, r)", since "node l n r" would be typeset as a product.
-            let made := { made with text := (← formulaPhrase (mkAppN (← mkConstWithLevelParams c) (params ++ args))).text }
-            let every : Phrase := if objects.isEmpty then "" else " for " ++ listPhrases objects.toList
-            return some (say "It has the element {made}{every}." [("made", made), ("every", every)])
-          | return none
-        said := said.push (name, sentence)
-      return some said
-
 /-- The lines of an English header, counted from its first one, with what to show for them. `lineOf?`
 says where a member is, and where `where` is. -/
 def memberLines (declName : Name) (lineOf? : String → Option Nat) : MetaM (Array MemberLine) := do
   let some (.inductInfo ind) := (← getEnv).find? declName | return #[]
-  if (lineOf? "where").isNone then
-    -- It is written in sentences.
-    let some said ← sayEachMember? ind | return #[]
-    return said.filterMap fun (name, sentence) => (lineOf? name.toString).map fun line => { line, text := sentence.text }
   let (start, members) ← sayMembers ind
   let lines := (lineOf? "where").toArray.map fun line => { line, text := start.text : MemberLine }
   return lines ++ members.filterMap fun (name, said) =>

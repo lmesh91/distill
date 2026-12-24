@@ -1154,9 +1154,6 @@ private partial def writtenStatement? (tree : InfoTree) (fm : FileMap) (env : En
   let marked (stx : Syntax) := markFormulas env fm.source stx
   return more.foldl (init := marked first) fun out stx => out.push (.text "\n") ++ marked stx
 
-/-- What `memberLines` calls the sentence that gives a field its default value. -/
-def keyOfDefault (field : Name) : Name := .mkSimple s!"default {field}"
-
 /-- The line where each of `words` first is in a command, counted from the first line of the command. A
 member can only be mentioned after it has been declared. -/
 private def linesOfWords (tree : InfoTree) (fm : FileMap) (words : Array String) : Array (String × Nat) :=
@@ -1168,7 +1165,6 @@ private def linesOfWords (tree : InfoTree) (fm : FileMap) (words : Array String)
     let first := (editorPosition fm (← stx.getPos? (canonicalOnly := true))).line
     return words.filterMap fun word => do
       let token ← stx.find? fun
-        | .node _ `Distill.English.dmDefault parts => (parts[3]?.map fun x : Syntax => toString (keyOfDefault x.getId)) == some word
         | .atom _ s => s.trimAscii.toString == word
         | .ident _ _ n _ => n.eraseMacroScopes.toString == word
         | _ => false
@@ -1303,7 +1299,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
             | .english, .inductInfo ind =>
               let members := if isStructure env declName then getStructureFields env declName else
                 ind.ctors.toArray.map fun c => .mkSimple c.getString!
-              linesOfWords tree fm (#["where"] ++ members.map toString ++ members.map (toString <| keyOfDefault ·))
+              linesOfWords tree fm (#["where"] ++ members.map toString)
             | _, _ => #[]
         }
   -- Fallback for `example` (which has steps but no named ConstantInfo in env)

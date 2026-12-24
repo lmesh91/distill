@@ -110,19 +110,20 @@ distill def even
   Let n be an integer.
   We say that n is even if there exists k such that n = 2 * k.
 
-distill structure Interval
-  It has an integer lo.
-  It has an integer hi.
-  It satisfies (ordered) lo ≤ hi.
-  By default, lo is 0.
+distill def interval
+  An interval consists of integers lo and hi such that lo ≤ hi.
 
-distill inductive Tree
-  It has the element leaf.
-  It has the element node l n r for every element l of Tree, every natural number n, and every element r of Tree.
+distill def group
+  A group is a set G with a binary operation *, an element 1 and a unary operation ⁻¹ such that for all a, b, c ∈ G:
+  - (a * b) * c = a * (b * c).
+  - a * 1 = a and 1 * a = a.
+  - a * a⁻¹ = 1 and a⁻¹ * a = 1.
 
-distill inductive Steps : Nat → Prop
-  It holds (start) that Steps 0.
-  It holds (next) that if Steps n, then Steps (n + 2).
+distill def natural numbers
+  The natural numbers are defined inductively by the following rules:
+  - 0 is a natural number.
+  - If n is a natural number, then its successor S(n) is a natural number.
+  These are the only natural numbers.
 
 distill instance
   Let I and J be elements of Interval.

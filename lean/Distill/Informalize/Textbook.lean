@@ -105,6 +105,37 @@ private def saySet? (ind : InductiveVal) : MetaM (Option TextbookText) := do
         return ("  ", say "- {claim}." [("claim", ← inside names.toList type)])
       return some { title, lines := #[("  ", first)] ++ said, names := laws.map (toString ·.1) }
 
+/-- "An interval consists of integers a and b such that a ≤ b." -/
+private def sayRecord? (ind : InductiveVal) : MetaM (Option TextbookText) := do
+  let env ← getEnv
+  unless !isClass env ind.name && ind.numParams == 0 && (getStructureParentInfo env ind.name).isEmpty do return none
+  if (← inferType ind.type).isSort && ind.type == .sort 0 then return none
+  forallTelescope (← getConstInfo ind.ctors[0]!).type fun fields _ => do
+    let mut groups : Array (Expr × Array String) := #[]
+    let mut laws : Array (Name × Expr) := #[]
+    for x in fields do
+      let d ← x.fvarId!.getDecl
+      if (getEffectiveDefaultFnForField? env ind.name d.userName).isSome then return none
+      if ← isProp d.type then laws := laws.push (d.userName, d.type) else
+        if !laws.isEmpty then return none
+        groups := match groups.back? with
+          | some (type, names) => if type == d.type then groups.pop.push (type, names.push d.userName.toString) else groups.push (d.type, #[d.userName.toString])
+          | none => #[(d.type, #[d.userName.toString])]
+    if groups.isEmpty then return none
+    let some objects := (← groups.mapM fun (type, names) => do
+        if let #[name] := names then return some (← sayObject name type)
+        let some noun ← typeNoun? type | return none
+        let phrase : Phrase := noun.many ++ " " ++ listPhrases (names.toList.map mathPhrase)
+        return some phrase).mapM id | return none
+    let title := titleOf env ind.name
+    let start := say "{A} {title} consists of {objects}" [("A", articleFor title), ("title", title), ("objects", listPhrases objects.toList)]
+    let lines ← match laws with
+      | #[] => pure #[("  ", start ++ ".")]
+      | #[(_, claim)] => pure #[("  ", start ++ " such that " ++ (← sayProp claim) ++ ".")]
+      | _ => return some { title, names := laws.map (toString ·.1), lines := #[("  ", start ++ " such that:")] ++
+          (← laws.mapM fun (_, claim) => return ("  ", say "- {claim}." [("claim", ← sayLaw claim #[])])) }
+    return some { title, lines, names := laws.map (toString ·.1) }
+
 /-- "The binary trees are defined inductively by the following rules:" -/
 private def sayRules? (ind : InductiveVal) : MetaM (Option TextbookText) := do
   let env ← getEnv
@@ -145,6 +176,7 @@ private def sayRules? (ind : InductiveVal) : MetaM (Option TextbookText) := do
 def sayTextbook? (declName : Name) : MetaM (Option TextbookText) := do
   let env ← getEnv
   let some (.inductInfo ind) := env.find? declName | return none
-  if isStructure env declName then saySet? ind else sayRules? ind
+  if !isStructure env declName then return ← sayRules? ind
+  if isClass env declName then saySet? ind else sayRecord? ind
 
 end Distill.Informalize

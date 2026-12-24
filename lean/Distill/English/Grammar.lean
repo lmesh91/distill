@@ -456,7 +456,12 @@ where
     let separator := joined (comma?.toArray.map (·.stx) ++ and?.toArray.map (·.stx))
     let start := and?.elim afterComma (·.stop)
     -- "for every x in A, and every y in B"
-    if quantifiers.contains (← wordAt start) then return found
+    let word ← wordAt start
+    if quantifiers.contains word then return found
+    -- "a natural number n and a set A"
+    if word == "a" || word == "an" then
+      let next ← wordAt (← skipSpace (start + word))
+      if next.length > 1 && !afterNames.contains next then return found
     let some next ← name? start | return found
     -- "for every x, f a = b" and "for every x, we have that P": the list has ended before the comma.
     if and?.isNone then
@@ -1562,8 +1567,21 @@ private def best (rs : Array Reading) : Array Reading :=
   let distinct := longest.foldl (init := #[]) fun out r => if out.any (·.stx == r.stx) then out else out.push r
   distinct.insertionSort (·.cost < ·.cost)
 
+
+/-- Read a sentence as if it had `*` for the dot in "a · b". Only sentences are read so: in Lean, `(f · x)` is a function. The text stays
+as long as it was, so every place in it is the one in the file. -/
+private def withPaperDots (read : ParserFn) : ParserFn := fun c s =>
+  let stop := sentenceEnd c.inputString s.pos c.endPos
+  let sentence := s.pos.extract c.inputString stop
+  -- What is in quotes is meant as it is.
+  if (sentence.splitOn " · ").length < 2 || sentence.contains '"' then read c s else
+    adaptUncacheableContextFn (fun core =>
+      let input := (0 : String.Pos.Raw).extract core.inputString s.pos ++ sentence.replace " · " " *  " ++
+        stop.extract core.inputString core.inputString.rawEndPos
+      if h : core.endPos ≤ input.rawEndPos then { core with inputString := input, endPos_valid := h } else core) read c s
+
 private def readWith (what : String) (kind : SyntaxNodeKind) (reader : String.Pos.Raw → ReadM (Array Reading))
-    (areFacts := false) : ParserFn := fun c s =>
+    (areFacts := false) : ParserFn := withPaperDots fun c s =>
   let limit := sentenceEnd c.inputString s.pos c.endPos
   let context : Context := { parser := c, state := s, concepts := getConcepts c.env, limit, areFacts }
   let (readings, memo) := (reader s.pos).run context |>.run {}
@@ -1640,7 +1658,7 @@ def objectsParser : Parser where
   info := { firstTokens := .unknown }
 
 /-- Read a formula that ends before `limit`. -/
-private def formulaWithin (limit : ParserContext → ParserState → String.Pos.Raw) : ParserFn := fun c s =>
+private def formulaWithin (limit : ParserContext → ParserState → String.Pos.Raw) : ParserFn := withPaperDots fun c s =>
   let context : Context := { parser := c, state := s, concepts := {}, limit := limit c s }
   let (found, _) := (formulas s.pos).run context |>.run {}
   match found.foldl (init := none) fun (best? : Option Reading) r =>
@@ -1708,7 +1726,7 @@ where
 
 /-- See `calculation`. -/
 def calculationParser : Parser where
-  fn := fun c s =>
+  fn := withPaperDots fun c s =>
     let context : Context := { parser := c, state := s, concepts := {}, limit := sentenceEnd c.inputString s.pos c.endPos }
     match ((calculationAt s.pos).run context |>.run {}).1 with
     | some r => { s with pos := r.stop, stxStack := s.stxStack.push r.stx }

@@ -95,6 +95,12 @@ scoped syntax (name := tbSet)
   sepBy1(distill_given, ", ", (atomic(", " &"and ") <|> ", " <|> &"and "))
   &"such " &"that " (tbForAll)? ":" distill_law+ : distill_textbook
 
+/-- "An interval consists of integers a and b such that a ≤ b." -/
+scoped syntax (name := tbConsists)
+  atomic((&"A " <|> &"An ") (notFollowedBy(&"consists ") distill_defined_word)+ &"consists " &"of ")
+  sepBy1(((&"an " <|> &"a ")? objectsParser), ", ", (atomic(", " &"and ") <|> ", " <|> &"and "))
+  (distillPeriod <|> (&"such " &"that " ":" distill_law+)) : distill_textbook
+
 /-! ## Rules -/
 
 /-- "n is a natural number", "l and r are binary trees" -/

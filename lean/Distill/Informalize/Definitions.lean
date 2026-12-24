@@ -173,18 +173,6 @@ def sayInstance? (declName : Name) : MetaM (Option (Array Phrase)) := do
         else pure (say "We define {it} to be {value}." [("it", it), ("value", ← formulaPhrase body)])
       return some (introductions.push sentence)
 
-/-- `english`, which has a member of `declName` in each line after `where`, with sentences instead of these. -/
-def inSentences? (declName : Name) (english : String) : MetaM (Option (String × Array MemberLine)) := do
-  let some (.inductInfo ind) := (← getEnv).find? declName | return none
-  let some said ← sayEachMember? ind | return none
-  if said.isEmpty then return none
-  let lines := english.splitOn "\n"
-  let head := lines.takeWhile (· != "where")
-  let after := lines.filter (·.startsWith "attribute ")
-  if head.length == lines.length then return none
-  let text := "\n".intercalate (head ++ said.toList.map ("  " ++ ·.2.source) ++ after)
-  return some (text, said.mapIdx fun i (_, s) => { line := head.length + i, text := s.text })
-
 private def formatEnglishNotationLines (nots : Array NotationEntry) : Array String :=
   nots.map fun n =>
     let sym := n.symbol.replace "\\" "\\\\"

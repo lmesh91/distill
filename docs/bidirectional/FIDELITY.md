@@ -23,6 +23,8 @@ There is no second representation of mathematics for this. Statements become Lea
 
 **Nothing is left out.** Lean records every variable, constant and literal that it reads, with its place in the text. `leftOut` compares that record with the text of the statement. Whatever is written and was not read is an error. This does not depend on how a sentence is processed, so it also covers sentences that are added later.
 
+**What was understood is not read again.** A definition is elaborated part by part, and the parts become a declaration. On the way, no expression may turn into text: `(0 : K) ≠ 1` is printed as `0 ≠ 1`, and read again it is about natural numbers, so that a field could have one element. `keep` (`English/Kept.lean`) stores the expression, and the command that makes the declaration only has a mark for it. `checkKept` then compares each member of the declaration with what was kept. Text is made from kept expressions only to show it, and has to pass `Faithful`.
+
 **What was guessed is said.** If Lean had to choose the kind of number, or arithmetic rounds, the statement is not verified before the author has said what is meant.
 
 ## Does the generated Lean say the same?
@@ -92,6 +94,7 @@ By test:
 - `Tests/Counterexamples.lean`: every document that was once misunderstood goes the whole way, from the English to its Lean and back to the kernel. Nothing is ever removed from it.
 - `Tests/Mutations.lean`: theorems, definitions and sentences are changed in one place each, and every check has to notice
 - `Tests/StepMutations.lean`: one thing in each explanation is changed, and `problemsOf` has to find it
+- `Tests/Textbook.lean`: the definitions of `tests/textbook/definitions.md` are read as they are, several ways to write one mean the same, and a claim about integers is about integers in every kind of definition
 - `Tests/Consumers.lean`: what uses a declaration still compiles when Distill's text takes its place
 - `Tests/Pictures.lean`: all formulas of a certain size are drawn, and no two with different values may look alike
 - `Tests/HiddenKinds.lean`: the same for finite types, machine integers and bit vectors, and for instances that nobody expects.

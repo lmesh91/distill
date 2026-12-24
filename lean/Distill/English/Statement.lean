@@ -5,6 +5,7 @@ import Distill.Core.Document
 import Distill.English.Syntax
 import Distill.English.PropElab
 import Distill.English.FunctionPhrase
+import Distill.English.Kept
 import Distill.English.Suggest
 
 /-!
@@ -370,8 +371,18 @@ def showBinder (x : Expr) : TermElabM (TSyntax `Lean.Parser.Term.bracketedBinder
   | .instImplicit => `(bracketedBinder| [$x : $type])
   | _ => `(bracketedBinder| {$x : $type})
 
-/-- The lines of a definition or structure, as binders that Lean can show: without the nodes that
-only mean something to `PropElab`. They can mention what comes `before` them. -/
+/-- `showBinder`, for another command: what was understood is kept, and not read again. -/
+private def keepBinder (x : Expr) : TermElabM (TSyntax `Lean.Parser.Term.bracketedBinder) := do
+  let d ← x.fvarId!.getDecl
+  let type ← keep d.type
+  let x := mkIdent d.userName
+  match d.binderInfo with
+  | .default => `(bracketedBinder| ($x : $type))
+  | .instImplicit => `(bracketedBinder| [$x : $type])
+  | _ => `(bracketedBinder| {$x : $type})
+
+/-- The lines of a definition or structure, as binders for the command that makes it. They can mention what comes `before`
+them. -/
 def plainBinders (lines : Array Syntax) (explicitBinders : Bool)
     (before : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := #[]) :
     CommandElabM (Array (TSyntax `Lean.Parser.Term.bracketedBinder)) := do
@@ -382,7 +393,7 @@ def plainBinders (lines : Array Syntax) (explicitBinders : Bool)
   if binders.isEmpty then return #[]
   runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders before fun _ => Term.elabBinders binders fun xs => do
     Term.synthesizeSyntheticMVarsNoPostponing
-    xs.mapM showBinder
+    xs.mapM keepBinder
 
 /-- What a theorem with these variables and this claim says. -/
 private def typeOfBinders (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder)) (claim : Term) : CommandElabM Expr :=
@@ -681,7 +692,7 @@ def ignoreUnusedInEnglish : Lean.Linter.IgnoreFunction := fun _ stack _ =>
   stack.any fun (s, _) =>
     s.isOfKind ``distillTheoremCmd || s.isOfKind ``distillLemmaCmd ||
       s.isOfKind ``distillExampleCmd || s.isOfKind ``distillDefCmd || s.isOfKind ``distillWordsCmd ||
-      s.isOfKind ``distillStructureSaid || s.isOfKind ``distillInductiveSaid || s.isOfKind ``distillInstanceCmd || s.isOfKind `Distill.English.distillTextbook
+      s.isOfKind ``distillInstanceCmd || s.isOfKind `Distill.English.distillTextbook
 
 /-- Elaborate a lowered declaration whose English proof warns about unfinished work on the step
 where it happens, dropping Lean's extra "declaration uses `sorry`" on the header. A literal Lean

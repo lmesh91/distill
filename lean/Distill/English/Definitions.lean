@@ -107,9 +107,26 @@ private def elabNotationClauses
       leanLines := leanLines.push s!"attribute [distill_latex \"{escLs}\"] {shortName}"
   return leanLines
 
-/-! ## What a sentence defines -/
-
 abbrev Binder := TSyntax `Lean.Parser.Term.bracketedBinder
+
+/-- A term in one line. -/
+def textOf (stx : Syntax) : CommandElabM String := do
+  let shown ← liftCoreM (PrettyPrinter.ppTerm ⟨stx⟩)
+  return " ".intercalate ((shown.pretty 100000).split Char.isWhitespace |>.toStringList.filter (!·.isEmpty))
+
+/-- The parts of a binder that `showBinder` made. -/
+def nameAndType (b : Binder) : Ident × Term :=
+  if b.raw.isOfKind ``Lean.Parser.Term.instBinder then (⟨b.raw[1][0]⟩, ⟨b.raw[2]⟩) else (⟨b.raw[1][0]⟩, ⟨b.raw[2][1]⟩)
+
+def textOfBinder (b : Binder) : CommandElabM String := do
+  -- What the author wrote in Lean can have several names in it.
+  if (b.raw.getPos? (canonicalOnly := true)).isSome then return ((b.raw.unsetTrailing.reprint).getD "").trimAscii.toString
+  let (x, type) := nameAndType b
+  let inside := s!"{x.getId} : {← textOf type}"
+  return if b.raw.isOfKind ``Lean.Parser.Term.explicitBinder then s!"({inside})"
+    else if b.raw.isOfKind ``Lean.Parser.Term.instBinder then s!"[{inside}]" else s!"\{{inside}}"
+
+/-! ## What a sentence defines -/
 
 /-- A definition, as read from its sentence. -/
 private structure Defined where
@@ -288,11 +305,12 @@ def elabDefinition (stx : Syntax) (preface : Preface) : CommandElabM Unit := onP
     -- A definition that is written in Lean stays as it is.
     let text (s : Syntax) := (s.unsetTrailing.reprint.getD "").trimAscii.toString
     let oneLine (s : String) := " ".intercalate ((s.split Char.isWhitespace).toStringList.filter (!·.isEmpty))
-    let head := " ".intercalate <| ["def", toString shortName] ++ (binders.toList.map fun b => oneLine (text b.raw)) ++
-      (returnType?.map fun type => s!": {oneLine (text type)}").toList
-    let written := head ++ (if body.isOfKind ``ddbDefinedAs then s!" := {text body[2]}"
-      else if body.isOfKind ``ddbMatch then s!"\n  {text body}" else s!" {text body}")
-    let ways := (if english?.isSome then [] else [return whole written]) ++
+    let written : CommandElabM String := do
+      let head := " ".intercalate <| ["def", toString shortName] ++ (← binders.toList.mapM textOfBinder) ++
+        (returnType?.map fun type => s!": {oneLine (text type)}").toList
+      return head ++ (if body.isOfKind ``ddbDefinedAs then s!" := {text body[2]}"
+        else if body.isOfKind ``ddbMatch then s!"\n  {text body}" else s!" {text body}")
+    let ways := (if english?.isSome then [] else [return whole (← textOfKept (← written))]) ++
       ([(fun o => o)] ++ moreTypes ++ [allArguments]).map fun options => return whole (← leanText shortName { defined with binders } options)
     let leanText? ← if (← get).messages.hasErrors then pure none else Faithful.first? before fullName preface.modifiers ways
     let metaVal : DistillDeclMeta := {
@@ -339,7 +357,7 @@ def elabStructureLike (stx : Syntax) (preface : Preface) : CommandElabM Unit := 
     let rhs := (f[2].reprint.getD "").trimAscii.toString
     let default := if f[3].isNone then "" else s!" := {(f[3][1].reprint.getD "").trimAscii.toString}"
     s!"  {lhs} : {rhs}{default}"
-  let binderParts := allBinders.toList.map fun b => (b.raw.reprint.getD "").trimAscii.toString
+  let binderParts ← allBinders.toList.mapM textOfBinder
   let binderStr := String.intercalate " " binderParts
   let keyword := if (stx[1].find? (·.isToken "class")).isSome then "class" else "structure"
   let part (word : String) (stx : Syntax) := if stx.getNumArgs >= 2 then s!" {word} {(stx[1].reprint.getD "").trimAscii.toString}" else ""
@@ -352,7 +370,7 @@ def elabStructureLike (stx : Syntax) (preface : Preface) : CommandElabM Unit := 
   let notLines ← elabNotationClauses shortName fullName stx[5].getArgs
   if let some fullSpan := mkRpcSpan? (← getFileMap) (preface.start?.getD stx) stx then
     let leanFull :=
-      String.intercalate "\n" ([preface.modifiers.show #[s!"distill_name {title}"] ++ src] ++ notLines.toList)
+      String.intercalate "\n" ([preface.modifiers.show #[s!"distill_name {title}"] ++ (← textOfKept src)] ++ notLines.toList)
     let metaVal : DistillDeclMeta := {
       declName := fullName, headerOrigin := .english, headerSpan := fullSpan, role? := some "structure"
       leanText? := ← Faithful.first? before fullName preface.modifiers [return leanFull] }
@@ -369,7 +387,7 @@ def elabInductiveLike (stx : Syntax) (preface : Preface) : CommandElabM Unit := 
   let rawBinders : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := stx[3].getArgs.map (⟨·⟩)
   let stmtBinders ← plainBinders stx[4].getArgs (explicitBinders := false)
   let allBinders := rawBinders ++ stmtBinders
-  let binderParts := allBinders.toList.map fun b => (b.raw.reprint.getD "").trimAscii.toString
+  let binderParts ← allBinders.toList.mapM textOfBinder
   let binderStr := String.intercalate " " binderParts
   let retStr :=
     if stx[5].getNumArgs >= 2 then s!" : {(stx[5][1].reprint.getD "").trimAscii.toString}"
@@ -406,7 +424,7 @@ def elabInductiveLike (stx : Syntax) (preface : Preface) : CommandElabM Unit := 
     notLines := notLines ++ (← elabNotationClauses cn fn clauses)
   if let some fullSpan := mkRpcSpan? (← getFileMap) (preface.start?.getD stx) stx then
     let leanFull :=
-      String.intercalate "\n" ([preface.modifiers.show #[s!"distill_name {title}"] ++ src] ++ notLines.toList)
+      String.intercalate "\n" ([preface.modifiers.show #[s!"distill_name {title}"] ++ (← textOfKept src)] ++ notLines.toList)
     let metaVal : DistillDeclMeta := {
       declName := fullName, headerOrigin := .english, headerSpan := fullSpan, role? := some "inductive"
       leanText? := ← Faithful.first? before fullName preface.modifiers [return leanFull] }
@@ -416,26 +434,7 @@ def elabInductiveLike (stx : Syntax) (preface : Preface) : CommandElabM Unit := 
 @[command_elab distillInductiveCmd]
 def elabDistillInductive : CommandElab := fun stx => elabInductiveLike stx {}
 
-/-! ## Structures and inductive types in sentences
-
-Each sentence says one member. What it introduces or supposes is read like the setting of a theorem, below the members before it. -/
-
-/-- A term in one line. -/
-def textOf (stx : Syntax) : CommandElabM String := do
-  let shown ← liftCoreM (PrettyPrinter.ppTerm ⟨stx⟩)
-  return " ".intercalate ((shown.pretty 100000).split Char.isWhitespace |>.toStringList.filter (!·.isEmpty))
-
-/-- The parts of a binder that `showBinder` made. -/
-def nameAndType (b : Binder) : Ident × Term :=
-  if b.raw.isOfKind ``Lean.Parser.Term.instBinder then (⟨b.raw[1][0]⟩, ⟨b.raw[2]⟩) else (⟨b.raw[1][0]⟩, ⟨b.raw[2][1]⟩)
-
-def textOfBinder (b : Binder) : CommandElabM String := do
-  -- What the author wrote in Lean can have several names in it.
-  if (b.raw.getPos? (canonicalOnly := true)).isSome then return ((b.raw.unsetTrailing.reprint).getD "").trimAscii.toString
-  let (x, type) := nameAndType b
-  let inside := s!"{x.getId} : {← textOf type}"
-  return if b.raw.isOfKind ``Lean.Parser.Term.explicitBinder then s!"({inside})"
-    else if b.raw.isOfKind ``Lean.Parser.Term.instBinder then s!"[{inside}]" else s!"\{{inside}}"
+/-! ## What other definitions are made with -/
 
 /-- "an integer x" as "Let an integer x." -/
 def introductionOf (objects : Syntax) : Syntax := mkNode ``dsLet #[mkAtom "Let ", objects, mkAtom "."]
@@ -450,104 +449,9 @@ def declareSaid (stx : Syntax) (preface : Preface) (fullName : Name) (title : St
   if let some fullSpan := mkRpcSpan? (← getFileMap) (preface.start?.getD stx) stx then
     let metaVal : DistillDeclMeta := {
       declName := fullName, headerOrigin := .english, headerSpan := fullSpan, role? := some role
-      leanText? := ← Faithful.first? before fullName preface.modifiers [return preface.modifiers.show #[s!"distill_name {title}"] ++ src] }
+      leanText? := ← Faithful.first? before fullName preface.modifiers <| (id :: moreTypes ++ [allArguments]).map fun options =>
+        return preface.modifiers.show #[s!"distill_name {title}"] ++ (← textOfKept src options) }
     pushInfoLeaf (.ofCustomInfo { stx, value := Dynamic.mk metaVal })
-
-private def parametersOf (stx : Syntax) : CommandElabM (Array Binder) := do
-  let written : Array Binder := stx[3].getArgs.map (⟨·⟩)
-  return written ++ (← plainBinders stx[4].getArgs (explicitBinders := false) written)
-
-/-- Explicit arguments, as fields and constructors have them. -/
-private def explicitly (b : Binder) : CommandElabM Binder := do
-  if b.raw.isOfKind ``Lean.Parser.Term.explicitBinder then return b
-  let (x, type) := nameAndType b
-  `(bracketedBinder| ($x : $type))
-
-def elabStructureSaid (stx : Syntax) (preface : Preface) : CommandElabM Unit := onPaper do
-  let title := extractTitlePhrase stx[2]
-  let shortName ← preface.name?.getDM (declNameOfTitle title (preserveSingleCase := true))
-  let parameters ← parametersOf stx
-  let mut fields : Array Binder := #[]
-  let mut defaults : Std.HashMap Name String := {}
-  let mut facts := 0
-  for line in stx[8].getArgs do
-    let known := parameters ++ fields
-    if line.isOfKind ``dmHas then
-      fields := fields ++ (← (← plainBinders #[introductionOf line[3]] true known).mapM explicitly)
-    else if line.isOfKind ``dmSatisfies then
-      let supposed := mkNode ``dsSuppose #[mkAtom "Suppose ", mkNullNode, line[4], mkAtom "."]
-      let mut found ← plainBinders #[supposed] true known
-      if let some name := line[2].getArgs[1]? then
-        recordUse name
-        let #[b] := found | throwErrorAt name "'{name}' can be the name of one property, and these are {found.size}"
-        let (_, type) := nameAndType b
-        found := #[← `(bracketedBinder| ($(⟨name⟩) : $type))]
-      else
-        found ← found.mapIdxM fun i b => do
-          let (_, type) := nameAndType b
-          `(bracketedBinder| ($(mkIdent (.mkSimple s!"property{facts + i + 1}")) : $type))
-      facts := facts + found.size
-      fields := fields ++ found
-    else if line.isOfKind ``dmDefault then
-      recordUse line[3]
-      let name := line[3].getId
-      let some b := fields.find? fun b => (nameAndType b).1.getId == name | throwErrorAt line[3] "nothing says what '{name}' is"
-      let (_, type) := nameAndType b
-      let value : Term := ⟨line[5]⟩
-      let shown ← runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders known fun _ => do
-        let value ← Term.elabTermEnsuringType value (← Term.elabType type)
-        Term.synthesizeSyntheticMVarsNoPostponing
-        PrettyPrinter.delab (← instantiateMVars value)
-      defaults := defaults.insert name (← textOf shown)
-    else throwErrorAt line "a structure says what it has and what it satisfies, as in 'It has an integer x.'"
-  let members ← fields.mapM fun b => do
-    let (x, type) := nameAndType b
-    return s!"  {x.getId} : {← textOf type}{(defaults[x.getId]?.map (" := " ++ ·)).getD ""}"
-  let keyword := if (stx[1].find? (·.isToken "class")).isSome then "class" else "structure"
-  let part (word : String) (stx : Syntax) := if stx.getNumArgs >= 2 then s!" {word} {(stx[1].reprint.getD "").trimAscii.toString}" else ""
-  let head := " ".intercalate ([keyword, toString shortName] ++ (← parameters.toList.mapM textOfBinder))
-  let src := "\n".intercalate (s!"{head}{part "extends" stx[6]}{part ":" stx[7]} where" :: members.toList)
-  declareSaid stx preface ((← getCurrNamespace) ++ shortName) title .structure_ "structure" src
-
-@[command_elab distillStructureSaid]
-def elabDistillStructureSaid : CommandElab := fun stx => elabStructureSaid stx {}
-
-def elabInductiveSaid (stx : Syntax) (preface : Preface) : CommandElabM Unit := onPaper do
-  let title := extractTitlePhrase stx[2]
-  let shortName ← preface.name?.getDM (declNameOfTitle title (preserveSingleCase := true))
-  let parameters ← parametersOf stx
-  let sort : Term ← if stx[5].getNumArgs ≥ 2 then pure ⟨stx[5][1]⟩ else `(Type)
-  -- Its members are about itself.
-  let itself ← `(bracketedBinder| ($(mkIdent shortName) : ∀ $parameters*, $sort))
-  let known := #[itself] ++ parameters
-  let members ← stx[6].getArgs.mapM fun line => do
-    if line.isOfKind ``dmElement then
-      let constructor :: arguments := (line[4].getArgs.toList.filterMap (·.find? (·.isIdent))) | throwUnsupportedSyntax
-      for x in constructor :: arguments do recordUse x
-      let mut binders : Array Binder := #[]
-      for objects in line[5][1].getSepArgs do
-        binders := binders ++ (← (← plainBinders #[introductionOf objects[1]] true (known ++ binders)).mapM explicitly)
-      let names := binders.toList.map fun b => (nameAndType b).1.getId
-      for x in arguments do unless names.contains x.getId do
-        throwErrorAt x "nothing says what '{x.getId}' is. Add 'for every …', as in 'for every natural number {x.getId}'"
-      unless arguments.map (·.getId) == names do
-        throwErrorAt line "name the same objects in the same order on both sides of 'for'"
-      return " ".intercalate (["  |", toString constructor.getId] ++ (← binders.toList.mapM textOfBinder))
-    else if line.isOfKind ``dmHolds then
-      recordUse line[3]
-      let type ← runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders known fun _ => do
-        let claim ← Term.elabType (← distillPropToTerm line[6])
-        Term.synthesizeSyntheticMVarsNoPostponing
-        PrettyPrinter.delab (← instantiateMVars claim)
-      return s!"  | {line[3].getId} : {← textOf type}"
-    else throwErrorAt line "an inductive type says which elements it has, as in 'It has the element zero.'"
-  let head := " ".intercalate (["inductive", toString shortName] ++ (← parameters.toList.mapM textOfBinder))
-  let result := if stx[5].getNumArgs ≥ 2 then s!" : {(stx[5][1].reprint.getD "").trimAscii}" else ""
-  let src := "\n".intercalate (s!"{head}{result} where" :: members.toList)
-  declareSaid stx preface ((← getCurrNamespace) ++ shortName) title .inductive_ "inductive" src
-
-@[command_elab distillInductiveSaid]
-def elabDistillInductiveSaid : CommandElab := fun stx => elabInductiveSaid stx {}
 
 /-! ## Operations of a type -/
 
@@ -559,7 +463,7 @@ def elabInstanceSaid (stx : Syntax) (preface : Preface) : CommandElabM Unit := o
   -- What is defined is compared with the objects of the lines above, all of them, so nothing in it is left out.
   for x in written.topDown do if x.isIdent || x.isOfKind numLitKind then recordUse x
   let isClaim := (meaning.find? (·.isToken "mean ")).isSome || meaning.getArgs.size > 2
-  let texts (options : Options → Options) : CommandElabM (String × String) := runTermElabM fun _ => withOptions options <|
+  let (cls, value) ← runTermElabM fun _ =>
       Term.withAutoBoundImplicit <| Term.elabBinders binders fun xs => do
     -- There is no such operation yet, which is no mistake.
     let pending := (← getThe Term.State).pendingMVars
@@ -576,15 +480,12 @@ def elabInstanceSaid (stx : Syntax) (preface : Preface) : CommandElabM Unit := o
     let value ← if isClaim then Term.elabType (← distillPropToTerm meaning[meaning.getNumArgs - 1])
       else Term.elabTermEnsuringType meaning[1] type
     Term.synthesizeSyntheticMVarsNoPostponing
-    let value ← mkLambdaFVars xs (← instantiateMVars value)
-    return ((← ppExpr cls).pretty 100000, (← ppExpr value).pretty 100000)
-  let sourceWith (options : Options → Options) : CommandElabM String := do
-    let (cls, value) ← texts options
-    let name := if let some x := stx[2].getArgs[0]? then s!" {x.getId}" else ""
-    return s!"instance{name} : {cls} := ⟨{value}⟩"
+    return (← keep cls, ← keep (← mkLambdaFVars xs (← instantiateMVars value)))
+  let name := if let some x := stx[2].getArgs[0]? then s!" {x.getId}" else ""
+  let src := s!"instance{name} : {← textOf cls} := ⟨{← textOf value}⟩"
   if let some x := stx[2].getArgs[0]? then recordUse x
   let before ← getEnv
-  elabCommandString stx (preface.modifiers.show ++ (← sourceWith id))
+  elabCommandString stx (preface.modifiers.show ++ src)
   if (← get).messages.hasErrors then return
   let some name := ((← getEnv).constants.foldStage2 (fun names n _ => if before.contains n then names else n :: names) []).find?
     fun n => Meta.isInstanceCore before n == false | return
@@ -593,7 +494,7 @@ def elabInstanceSaid (stx : Syntax) (preface : Preface) : CommandElabM Unit := o
     let metaVal : DistillDeclMeta := {
       declName := name, headerOrigin := .english, headerSpan := fullSpan, role? := some "instance"
       leanText? := ← Faithful.first? before name preface.modifiers <| (id :: moreTypes ++ [allArguments]).map fun options =>
-        return preface.modifiers.show ++ (← sourceWith options) }
+        return preface.modifiers.show ++ (← textOfKept src options) }
     pushInfoLeaf (.ofCustomInfo { stx, value := Dynamic.mk metaVal })
 
 /-- Command elaborator for `distill instance`. -/

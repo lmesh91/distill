@@ -198,7 +198,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
     let read (text : String) : IO Core.Sentences := do
       let (modifiers, aboves) ← linesAbove d
       English.readDeclarationAgain d.ctx before? d.declName modifiers aboves text
-    -- What a structure or an inductive type is made of is said in sentences if these make the same declaration.
+    -- A definition is written as a textbook has it if the text makes the same declaration.
     let sayMembers : IO (Option (String × Array MemberLine × Core.Sentences)) := do
       if d.headerOrigin == .english then return none
       if d.role == "instance" then
@@ -219,9 +219,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
         let header ← English.readDeclarationAgain d.ctx before? d.declName modifiers aboves text
         if header matches .exact .. then
           return some (text, said.lines.mapIdx fun i (_, line) => { line := i + 1, text := line.text }, header)
-      let some (text, members) ← try d.ctx.runMetaM {} (inSentences? d.declName engSource) catch _ => pure none | return none
-      let header ← read text
-      return if header matches .exact .. then some (text, members, header) else none
+      return none
     let sentences? ← sayMembers
     let engSource := (sentences?.map (·.1)).getD engSource
     let source := (engSource.splitOn "\n").toArray

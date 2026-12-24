@@ -3,16 +3,73 @@ import Tests.Reasons
 /-!
 # Definitions from textbooks
 
-The texts of `tests/textbook/definitions.md` that can be read, and what follows from them.
+`tests/textbook/definitions.md` is the test. What follows here is what has to stay true when a definition is written in another way, and
+what may not be accepted.
 -/
 
 namespace Distill.Tests.Textbook
 
-open Distill Distill.Set Distill.English
+open Lean Elab Command Distill Distill.Core
 
-distill def field
-  A field is a set K with binary operations + and * and distinct elements 0 and 1 such that for all a, b, c ∈ K:
-  Addition.
+private def header := "import Distill\nopen Distill Distill.Set Distill.English\nset_option linter.unusedVariables false\n"
+
+/-- The errors and the warnings of a file. -/
+private def problemsOf (source : String) : CommandElabM (List String) := do
+  let input := Parser.mkInputContext ((header ++ source).dropPrefix "import Distill\n").toString "textbook.lean"
+  let state := { Command.mkState (← getEnv) {} {} with infoState := { enabled := true } }
+  let s ← IO.processCommands input {} state
+  s.commandState.messages.toList.filterMapM fun m => do
+    if m.severity == .information then return none
+    return some (← m.data.toString)
+
+private def has (text words : String) : Bool := (text.splitOn words).length > 1
+
+private def report (wrong : Array String) : CommandElabM Unit :=
+  unless wrong.isEmpty do throwError "{"\n\n".intercalate wrong.toList}"
+
+/-! ## The page -/
+
+private structure Section where
+  title : String
+  text : String
+  lean? : Option String
+
+/-- Each heading with its definition as the author of a document would write it: a paragraph is a line. -/
+private def sectionsOf (page : String) : List Section :=
+  ((("\n" ++ page).splitOn "\n## ").drop 1).map fun part =>
+    let (title, rest) := match part.splitOn "\n" with | t :: rest => (t, "\n".intercalate rest) | [] => ("", "")
+    let (body, lean?) := match rest.splitOn "```" with
+      | body :: lean :: _ => (body, some (lean.dropPrefix "lean\n").toString)
+      | _ => (rest, none)
+    let paragraphs := (body.splitOn "\n\n").flatMap fun p =>
+      let lines := (p.splitOn "\n").map (·.trimAscii.toString) |>.filter (!·.isEmpty)
+      -- An item of a list can go on in the next line.
+      lines.foldl (init := []) fun found line =>
+        if line.startsWith "- " || found.isEmpty then found ++ [line] else found.dropLast ++ [found.getLast! ++ " " ++ line]
+    let text := paragraphs.filter fun p => !(p.startsWith "Later:")
+    { title, text := "\n".intercalate (s!"distill def {title.decapitalize}" :: text.map ("  " ++ ·)) ++ "\n", lean? }
+
+run_cmd do
+  let page ← IO.FS.readFile "../tests/textbook/definitions.md"
+  let mut wrong := #[]
+  let mut read : Nat := 0
+  for s in sectionsOf page do
+    match s.lean? with
+    | some lean =>
+      read := read + 1
+      let problems ← problemsOf (s.text ++ "\n" ++ lean)
+      unless problems.isEmpty do wrong := wrong.push s!"[{s.title}] {problems}\n{s.text}"
+    | none => if (← problemsOf s.text).isEmpty then wrong := wrong.push s!"[{s.title}] is read now. Say below it what follows from it."
+  report wrong
+  if read < 7 then throwError "only {read} definitions were found"
+
+/-! ## Other ways to write a field
+
+Each of them says that 0 and 1 are different, and then no field has one element. -/
+
+private def field (elements first : String) : String := s!"distill def field
+  A field is a set K with binary operations + and * and {elements} 0 and 1 such that for all a, b, c ∈ K:
+{first}  Addition.
   - (a + b) + c = a + (b + c).
   - a + b = b + a.
   - a + 0 = a.
@@ -24,52 +81,120 @@ distill def field
   - If a ≠ 0, then there exists x ∈ K such that a * x = 1.
   Distributivity.
   - a * (b + c) = a * b + a * c.
+"
 
--- Afterwards it is a word like any other.
-distill theorem square of a sum
-  Let K be a field.
-  Let a, b ∈ K.
-  Then a + b = b + a.
-proof
-  exact Field.addition2 a b
+private def oneElement (distinct : String) : String := s!"@[instance_reducible] def oneElement : Field Unit where
+  toAdd := ⟨fun _ _ => ()⟩
+  toMul := ⟨fun _ _ => ()⟩
+  toZero := ⟨()⟩
+  toOne := ⟨()⟩
+{distinct}  addition1 := by intros; rfl
+  addition2 := by intros; rfl
+  addition3 := by intros; rfl
+  addition4 := by intro; exact ⟨(), rfl⟩
+  multiplication1 := by intros; rfl
+  multiplication2 := by intros; rfl
+  multiplication3 := by intros; rfl
+  multiplication4 := by intros; exact ⟨(), rfl⟩
+  distributivity1 := by intros; rfl
+"
 
-example [Field K] (a b : K) : a + b = b + a := Field.addition2 a b
+run_cmd do
+  let mut wrong := #[]
+  for (elements, first, law) in [("distinct elements", "", "distinct"), ("elements", "  - (0 : K) ≠ 1.\n", "law1"),
+      ("elements", "  - 0 ≠ 1.\n", "law1"), ("elements", "  - 1 ≠ 0.\n", "law1"), ("elements", "  - ¬ (0 = 1).\n", "law1")] do
+    let source := field elements first
+    let distinct := if has first "1 ≠ 0" then "1 ≠ (0 : K)" else "(0 : K) ≠ 1"
+    let problems ← problemsOf (source ++ s!"example [Field K] : {distinct} := Field.{law}\n")
+    unless problems.isEmpty do wrong := wrong.push s!"{elements}\n{first}{problems}"
+    if (← problemsOf (source ++ oneElement s!"  {law} := by decide\n")).isEmpty then
+      wrong := wrong.push s!"{elements}\n{first}allows a field with one element"
+  -- And without that there is one. Otherwise nothing above would show anything.
+  let problems ← problemsOf (field "elements" "" ++ oneElement "")
+  unless problems.isEmpty do wrong := wrong.push s!"one element is not enough for the other laws: {problems}"
+  report wrong
 
-distill def group
-  A group is a set G with a binary operation *, an element 1 and a unary operation ⁻¹ such that for all a, b, c ∈ G:
-  - (a * b) * c = a * (b * c).
-  - a * 1 = a and 1 * a = a.
-  - a * a⁻¹ = 1 and a⁻¹ * a = 1.
-example [Group G] (a : G) : a * a⁻¹ = 1 := (Group.law3 a).1
+/-! ## What is understood is what is declared
 
-distill def partially ordered set
-  A partially ordered set is a set P with a relation ≤ such that for all a, b, c ∈ P:
-  - a ≤ a.
-  - If a ≤ b and b ≤ a, then a = b.
-  - If a ≤ b and b ≤ c, then a ≤ c.
-example [PartiallyOrderedSet P] (a : P) : a ≤ a := PartiallyOrderedSet.law1 a
+`(1 : Int) - 2 = 0` is false, and Lean prints it as `1 - 2 = 0`, which is true of natural numbers. It has to be about integers wherever a
+definition can have a claim, and so has everything else that is printed in fewer words than it has. -/
 
-distill def natural numbers
-  The natural numbers are defined inductively by the following rules:
-  - Zero is a natural number.
-  - If n is a natural number, then its successor S(n) is a natural number.
-  These are the only natural numbers.
-example : NaturalNumber := .S (.S .zero)
+private def places : List (String × String × String) := [
+  ("an assumption of a definition", "distill def it
+  Let n be a natural number.
+  Suppose that CLAIM.
+  We define it n to be n.", "example : it = fun (n : Nat) (_ : CLAIM) => n := rfl"),
+  ("a property", "distill def it
+  Let n be a natural number.
+  We define it n to mean that CLAIM.", "example : it 0 = (CLAIM) := rfl"),
+  ("a law of a set", "distill def thing
+  A thing is a set K with an element 0 such that:
+  - CLAIM.", "example [Thing K] : CLAIM := Thing.law1 K"),
+  ("a condition", "distill def thing
+  A thing consists of an integer x such that CLAIM.", "example (i : Thing) : CLAIM := i.law"),
+  ("one of several conditions", "distill def thing
+  A thing consists of an integer x such that:
+  - x = x.
+  - CLAIM.", "example (i : Thing) : CLAIM := i.law2"),
+  ("a relation", "structure P where
+  x : Int
+distill instance
+  Let p and q be elements of P.
+  We define p ≤ q to mean that CLAIM.", "example (p q : P) : (p ≤ q) = (CLAIM) := rfl")]
 
-distill def binary trees
-  The binary trees are defined inductively by the following rules:
-  - The empty tree is a binary tree.
-  - If l and r are binary trees and n is an integer, then node(l, r, n) is a binary tree.
-  These are the only binary trees.
-example : BinaryTree := .node .emptyTree .emptyTree 3
+run_cmd do
+  let mut wrong := #[]
+  for (place, source, use) in places do
+    for (claim, other) in [("(1 : Int) - 2 = 0", "(1 : Nat) - 2 = 0"), ("(1 : Rat) / 2 = 0", "(1 : Nat) / 2 = 0"),
+        ("(5 : Fin 5) = 0", "(5 : Nat) = 0")] do
+      let made := source.replace "CLAIM" claim ++ "\n"
+      let problems ← problemsOf (made ++ use.replace "CLAIM" claim ++ "\n")
+      unless problems.isEmpty do wrong := wrong.push s!"[{place}] {claim}: {problems}"
+      if (← problemsOf (made ++ use.replace "CLAIM" other ++ "\n")).isEmpty then wrong := wrong.push s!"[{place}] {claim} became {other}"
+  report wrong
+
+/-! ## What is refused -/
+
+private def refused : List (String × String × String) := [
+  ("a line that nothing would use", "cannot depend on anything", "distill def phantom
+  Suppose that False.
+  A phantom is a set K with a relation ≤ such that for all a ∈ K:
+  - a ≤ a."),
+  ("an operation as a relation", "is an operation", "distill def thing
+  A thing is a set K with a relation + such that for all a, b ∈ K:
+  - a + b = b + a."),
+  ("a relation as an operation", "is a relation", "distill def thing
+  A thing is a set K with a binary operation ≤ such that for all a ∈ K:
+  - a ≤ a."),
+  ("a symbol twice", "there twice", "distill def thing
+  A thing is a set K with binary operations + and + such that for all a, b ∈ K:
+  - a + b = b + a."),
+  ("laws about another set", "about elements of 'K'", "distill def thing
+  A thing is a set K with a relation ≤ such that for all a ∈ G:
+  - a ≤ a."),
+  ("an object that nothing introduces", "nothing says", "distill def numbers
+  The numbers are defined inductively by the following rules:
+  - If n is a number, then node(n, m) is a number."),
+  ("an object that is left out", "every object of this rule", "distill def numbers
+  The numbers are defined inductively by the following rules:
+  - If n and m are numbers, then node(n) is a number."),
+  ("the only others", "has to be the same", "distill def trees
+  The trees are defined inductively by the following rules:
+  - Leaf is a tree.
+  These are the only bushes.")]
+
+run_cmd do
+  let mut wrong := #[]
+  for (what, because, source) in refused do
+    let problems ← problemsOf (source ++ "\n")
+    unless problems.any (has · because) do wrong := wrong.push s!"[{what}] {problems}"
+  report wrong
 
 /-! ## Written from Lean
 
 The names are those of Lean, and no reader sees them. -/
 
-open Lean Elab Command Distill.Core
-
-private def samples : List (String × String) := [
+private def fromLean : List (String × String) := [
   ("class Ring' (R : Type u) extends Add R, Mul R, Zero R, One R where
   add_assoc : ∀ a b c : R, (a + b) + c = a + (b + c)
   add_comm : ∀ a b : R, a + b = b + a
@@ -88,6 +213,9 @@ private def samples : List (String × String) := [
   An ordered set is a set P with a relation ≤ such that for all a, b, c ∈ P:
   - a ≤ a.
   - If a ≤ b and b ≤ c, then a ≤ c."),
+  ("structure Interval where\n  lo : Int\n  hi : Int\n  ordered : lo ≤ hi",
+    "distill def interval\n  An interval consists of integers lo and hi such that lo ≤ hi."),
+  ("structure Point where\n  x : Int\n  n : Nat", "distill def point\n  A point consists of an integer x and a natural number n."),
   ("inductive Expression where\n  | zero\n  | sum (a b : Expression)\n  | power (a : Expression) (n : Int)",
 "distill def expressions
   The expressions are defined inductively by the following rules:
@@ -98,7 +226,7 @@ private def samples : List (String × String) := [
 
 run_cmd do
   let mut wrong := #[]
-  for (lean, expected) in samples do
+  for (lean, expected) in fromLean do
     let doc ← Reasons.inspect s!"open Distill\n{lean}"
     let some d := doc.declarations[0]? | throwError "nothing to say about {lean}"
     let english := d.fullEnglish?.getD ""

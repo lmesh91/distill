@@ -896,19 +896,20 @@ def check_first_course(page):
 
 
 def check_declarations(page):
-    """A structure and an inductive type are sentences, also if they were written in Lean, and can be edited as such."""
+    """A structure, an inductive type and an instance read like a textbook, also if they were written in Lean, and can be edited."""
     load(page, HEADER + "structure Interval where\n  lo : Int\n  hi : Int\n  ordered : lo ≤ hi\n\ninductive Tree where\n  | leaf\n  | node (l : Tree) (n : Nat) (r : Tree)\n")
     show(page, "document")
     lines = [line.strip() for line in ty.editor_state(page, "document")["lines"]]
-    for line in ["It has an integer lo.", "It satisfies (ordered) lo ≤ hi.", "- Leaf is a tree."]:
+    for line in ["An interval consists of integers lo and hi such that lo ≤ hi.", "- Leaf is a tree.", "These are the only trees."]:
         assert line in lines, f"'{line}' is not in {lines}"
-    replace_line(page, "document", lines.index("It has an integer hi."), "  It has an integer hi.\n  It has a natural number steps.")
+    replace_line(page, "document", lines.index("An interval consists of integers lo and hi such that lo ≤ hi."),
+                 "  An interval consists of integers lo and hi such that lo < hi.")
     settle(page)
     assert badge(page) == "✓ Verified", f"{badge(page)}:\n{ty.source_of(page)}"
     show(page, "code")
     code = "\n".join(ty.editor_state(page, "code")["lines"])
-    assert "  hi : Int\n  steps : Nat\n  ordered : lo ≤ hi" in code, code
-    refused = lean_accepts(ty.source_of(page))
+    assert "ordered : lo < hi" in code, code
+    refused = lean_accepts(ty.source_of(page) + "\nexample (I : Interval) : I.lo < I.hi := I.ordered\n")
     assert not refused, refused
     load(page, HEADER + "structure Point where\n  x : Int\n\ninstance : Add Point := ⟨fun p q => ⟨p.x + q.x⟩⟩\n")
     show(page, "document")
@@ -920,7 +921,7 @@ def check_declarations(page):
     assert badge(page) == "✓ Verified", f"{badge(page)}:\n{ty.source_of(page)}"
     refused = lean_accepts(ty.source_of(page) + "\nexample (p q : Point) : (p + q).x = p.x + q.x + 1 := rfl\n")
     assert not refused, refused
-    print("[PASS] structures, inductive types and instances are sentences, and an edit of one reaches the Lean")
+    print("[PASS] definitions read like a textbook, and an edit of one reaches the Lean")
 
 
 CHECKS = {
