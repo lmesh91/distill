@@ -2,6 +2,7 @@
 # at.sh COMMIT COMMAND...: run something on a commit in a second worktree, so that this one can be edited meanwhile.
 # For example: `bg.sh typing at.sh HEAD python3 scripts/test-typing-browser.py`. OTHER is the worktree.
 . "$(dirname "$0")/common.sh"
+{ # Read as a whole, since the file can be edited while it runs.
 [ $# -ge 2 ] || { sed -n '2,3p' "$0"; exit 2; }
 commit=$(git rev-parse --verify "$1^{commit}") || exit 1; shift
 other=${OTHER:-$(dirname "$ROOT")/review}
@@ -17,3 +18,5 @@ if [ ! -d lean/.lake ] || [ "$ROOT/lean/.lake/works" -nt lean/.lake/works ]; the
 fi
 [ -d node_modules ] || npm ci
 exec "$@"
+exit
+}

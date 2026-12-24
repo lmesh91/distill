@@ -2,6 +2,7 @@
 # light.sh [SUITE...]: what a change waits for. Builds Distill and runs the suites that find most mistakes, and the
 # ones that are named, such as `light.sh StepSize`. CI runs everything.
 . "$(dirname "$0")/common.sh"
+{ # Read as a whole, since the file can be edited while it runs.
 if [ -z "$IN_RUN" ]; then IN_RUN=1 exec "$(dirname "$0")/run.sh" light "$0" "$@"; fi
 suites=(Counterexamples Mutations Pictures SameTheorem SameMeaning AuthorsMeaning Accounting Definitions LeanDetails "$@")
 if [ -n "$(git -C "$ROOT" diff --name-only origin/lmesh/scaling -- src)" ]; then
@@ -25,3 +26,5 @@ else
 fi
 echo "Everything that was printed: $log"
 exit $code
+exit
+}

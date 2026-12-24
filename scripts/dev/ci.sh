@@ -3,6 +3,7 @@
 # ci.sh status       the last runs on `ci/*`, without waiting
 # ci.sh land TOPIC   fast-forward lmesh/scaling to `ci/TOPIC`, if the run of exactly that commit is green
 . "$(dirname "$0")/common.sh"
+{ # Read as a whole, since the file can be edited while it runs.
 TARGET=lmesh/scaling
 
 # run_of COMMIT: "status conclusion id" of its newest run
@@ -48,3 +49,5 @@ land)
 	git push -q origin --delete "ci/$2" 2> /dev/null || echo "ci/$2 could not be deleted from here." ;;
 *) sed -n '2,4p' "$0"; exit 2 ;;
 esac
+exit
+}

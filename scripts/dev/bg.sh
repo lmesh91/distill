@@ -7,6 +7,7 @@
 # One job at a time, since two cores are not enough for more. `ALONGSIDE=1` is for one that only waits for something
 # else, such as `gh run watch`.
 . "$(dirname "$0")/common.sh"
+{ # Read as a whole, since the file can be edited while it runs.
 
 is_running() { [ ! -e "$1/exit" ] && [ -e "$1/pid" ] && kill -0 "$(cat "$1/pid")" 2> /dev/null; }
 
@@ -81,3 +82,5 @@ if [ -e "$job/exit" ] && [ "$(cat "$job/exit")" != 0 ]; then
 	exit 1
 fi
 describe "$job"
+exit
+}
