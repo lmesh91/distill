@@ -276,6 +276,8 @@ private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax
       let facts := extractFactList (mainReading line[2][0])
       if facts.any (fun f => (saysWhatKind? (mainReading f)).isSome) then facts.map (line.setArg 2 ·) else #[line]
   for line in lines do
+    -- "Let G be a group. Suppose that G is a finite type."
+    let mut another? : Option Described := none
     let phrases ← if line.isOfKind ``dsLetBe then
         let more ← line[5].getArgs.mapM fun next => do
           let some names := next.getArgs.find? fun s => !(extractVarList s).isEmpty
@@ -294,10 +296,14 @@ private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax
             else pure (saysWhatKind? fact)
           else pure none
         match kind? with
-        | some (names, phrase) => pure (if names.any (known.contains ·.getId) then #[] else #[(names, phrase)])
+        | some (names, phrase) =>
+          if names.all (known.contains ·.getId) then
+            let d ← runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders before fun _ => introducedByName names phrase
+            another? := if d.structure?.isSome then some d else none
+          pure (if names.any (known.contains ·.getId) then #[] else #[(names, phrase)])
         | none => pure #[]
       else pure #[]
-    if phrases.isEmpty then introductions := introductions.push (line, none)
+    if phrases.isEmpty then introductions := introductions.push (line, another?)
     for (names, phrase) in phrases do
       let known := earlier
       -- What was introduced before decides whether "element of X" is about a type or a set.
@@ -319,11 +325,12 @@ private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax
     binders := binders.push (← `(bracketedBinder| {$(mkIdent `α) : Type _}))
   for (line, d?) in introductions do
     if let some d := d? then
-      for x in d.names do usedNames := usedNames.push x.getId
+      let before := usedNames
+      for x in d.names do unless usedNames.contains x.getId do usedNames := usedNames.push x.getId
       let xs := d.names
       if let some c := d.structure? then
         for x in xs do
-          binders := binders.push (← `(bracketedBinder| ($x : Type _)))
+          unless before.contains x.getId do binders := binders.push (← `(bracketedBinder| ($x : Type _)))
           binders := binders.push (← `(bracketedBinder| [$(says c #[⟨x.raw⟩])]))
       else
         let type ← d.type?.getDM `(_)

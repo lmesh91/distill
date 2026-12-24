@@ -38,7 +38,14 @@ private def declarations : List (String × String × String × String) := [
   ("", "class aa (M : Type) where\n  op : M → M → M", "", "instance : aa Nat := ⟨Nat.add⟩\nexample : aa.op 1 2 = 3 := rfl"),
   ("", "structure aa (f : α → α) : Prop where\n  h : ∀ x, f x = x", "", "example : aa (fun x : Nat => x) := ⟨fun _ => rfl⟩"),
   ("", "inductive aa where | yes | no", "", "example : aa.ctorIdx .no = 1 := rfl"),
-  ("", "@[reducible] def aa (n : Nat) : Prop := 0 < n", "", "example (h : 0 < 3) : aa 3 := by with_reducible exact h")]
+  ("", "@[reducible] def aa (n : Nat) : Prop := 0 < n", "", "example (h : 0 < 3) : aa 3 := by with_reducible exact h"),
+  -- "Let G be a group" is one of the two things that are known of `G`.
+  ("class Grp (G : Type u) extends Mul G, One G where\n  one_mul (a : G) : 1 * a = a\nclass Small (G : Type u) : Prop where\n  small : ∃ x : G, ∀ y, y = x\n\
+    distill noun Grp \"group\"\ndistill noun Small \"small type\"",
+    "theorem aa {G : Type u} [Grp G] [Small G] (g : G) (h : g = 1) : g * g = 1 := by", "rw [h, Grp.one_mul]",
+    "example [Grp α] [Small α] : (1 : α) * 1 = 1 := aa 1 rfl")]
+
+private def isIt (d : InteractiveDecl) : Bool := d.declName == "aa" || d.declName.endsWith ".aa"
 
 run_cmd do
   let mut wrong := #[]
@@ -48,14 +55,14 @@ run_cmd do
     let document (text : String) := s!"{before}\n{text}{proof}\n{use}\n"
     let (found, errors) ← run (document header)
     unless errors.isEmpty do throwError "{header}\n{errors}"
-    let some d := found[0]? | throwError "nothing in {header}"
+    let some d := found.find? isIt | throwError "nothing in {header}"
     match d.englishHeader? with
     | some (.exact _ said) =>
       exact := exact + 1
       let text := (d.leanDetails?.elim "" (· ++ "\n")) ++ said.source ++ (if proof.isEmpty then "" else "\nproof")
       let (found', errors) ← run (document text)
       unless errors.isEmpty do wrong := wrong.push s!"{header}\nis not used like\n{text}\n{errors}"
-      let some d' := found'[0]? | throwError "nothing in {text}"
+      let some d' := found'.find? isIt | throwError "nothing in {text}"
       if d'.meaning? != d.meaning? then wrong := wrong.push s!"{header}\nmeans something else than\n{text}"
       let some lean := d'.leanHeader? | wrong := wrong.push s!"no Lean for\n{text}"
       let (_, errors) ← run (document lean.source)

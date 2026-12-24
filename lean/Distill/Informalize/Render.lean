@@ -141,7 +141,13 @@ partial def sayIntroductions (fvars : Array Expr) (inaccessible : Array FVarId) 
   let mut groups : Array (Phrase × (Array Phrase → Phrase) × String × Array String) := #[]
   let mut hyps : Array Formula := #[]
   for d in ← part.mapM (·.fvarId!.getDecl) do
-    if structures.any (·.2.1 == d.fvarId) then continue
+    if let some (g, _, said) := structures.find? (·.2.1 == d.fvarId) then
+      -- "Let G be a group" has the first one. Each of the others needs a sentence, or an assumption would be missing.
+      unless structures.find? (·.1 == g) |>.any (·.2.1 == d.fvarId) do
+        let x ← formulaPhrase (.fvar g)
+        let sentence := say "Suppose that {x} is {noun}." [("x", x), ("noun", withArticle said.one)]
+        groups := groups.push (sentence, fun _ => sentence, "", #[])
+      continue
     let isWithin := inOthers.any (·.fvarId == d.fvarId) && structures.any fun (g, x, _) => x != d.fvarId && d.type.containsFVar g
     -- What only Lean needs to know is in the source, and the reader does not see it.
     let isForLean := isWithin || d.binderInfo.isInstImplicit && d.type.getAppFn.constName?.any (isObvious env)

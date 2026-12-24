@@ -241,11 +241,28 @@ where
         return ← withLCtx (lctx.addDecl d) (← getLocalInstances) (act d.toExpr)
     withLocalDecl x i t act
 
+/-- The constructor that `e` is made with, and its arguments. -/
+private def _root_.Lean.Environment.constructorApp? (env : Environment) (e : Expr) : Option (ConstructorVal × Array Expr) := do
+  let .ctorInfo ctor ← env.find? (← e.getAppFn.constName?) | none
+  guard (e.getAppNumArgs == ctor.numParams + ctor.numFields)
+  return (ctor, e.getAppArgs)
+
+
+/-- Whether everything of this type is made in the same way, from its parts. -/
+private def isStructureLikeType (type : Name) : MetaM Bool := do
+  let some (.inductInfo info) := (← getEnv).find? type | return false
+  return info.numIndices == 0 && info.ctors.length == 1 && !info.isRec
+
 /-- Whether `x = v` says what became of a variable that the step takes away, or that it defines. If it was replaced by `v`, then
 what was said of `x` before is said of `v` now. -/
 private def isNameFor (known gone : FVarIdSet) (before after : Array Expr) (f : Formula) : MetaM Bool := do
   let e := (instantiateMVarsCore f.mctx f.expr).1
   let some (_, .fvar x, value) := e.eq? | return false
+  -- `p = ⟨a, b⟩` with new names `a` and `b` is so for everything that has two parts.
+  if let some (ctor, args) := (← getEnv).constructorApp? value then
+    let fields := args.extract ctor.numParams
+    if (← isStructureLikeType ctor.induct) && fields.toList.eraseDups.length == fields.size &&
+        fields.all fun a => a.isFVar && !known.contains a.fvarId! then return true
   if let some value' := (f.lctx.find? x).bind (·.value?) then
     if (instantiateMVarsCore f.mctx value').1 == value then return true
   if gone.contains x then
@@ -306,7 +323,9 @@ def unfounded (step : ExtractedStep) (atEnd : MetavarContext) (content : MoveCon
       if ← pool.anyM (saysSame known s.formula) then return true
       if s.what == "goal" && (← isLeftAfter known pools.added pools.left s.formula) then return true
       return s.role == .assumed && (← isNameFor known gone (pools.before ++ pools.goals) (pools.kept ++ pools.added ++ pools.left) s.formula)
-    let mut wanted ← said.filterM fun s => return !(← isInPools s)
+    -- What the step leaves can be about variables that it adds.
+    let lctx := new.foldl (init := goal.lctx) fun lctx d => if lctx.contains d.fvarId then lctx else lctx.addDecl d
+    let mut wanted ← withLCtx lctx goal.localInstances (said.filterM fun s => return !(← isInPools s))
     let mut constants := step.usedConstants
     let proofs := step.goalsBefore.filterMap (fun g => step.mctxAfter.getExprAssignmentCore? g <|> atEnd.getExprAssignmentCore? g) ++
       step.assignedExpr?.toList
@@ -316,6 +335,13 @@ def unfounded (step : ExtractedStep) (atEnd : MetavarContext) (content : MoveCon
       let proof := (instantiateMVarsCore atEnd (← instantiateMVars proof)).1
       constants := constants ++ (← constantsOf proof)
       wanted ← notIn known new proof wanted
+    -- One part of a calculation can hold by definition. Then no proof mentions it.
+    wanted ← wanted.filterM fun s => do
+      if s.what != "claim" then return true
+      let holds : MetaM Bool := do
+        let some (_, a, b) := (instantiateMVarsCore s.formula.mctx s.formula.expr).1.eq? | return false
+        withDefault (isDefEqGuarded a b)
+      return !(← withLCtx s.formula.lctx #[] (withNewMCtxDepth holds))
     return { formulas := wanted.map fun s => (s.what, s.formula), theorems := content.theorems.filter (!constants.contains ·) }
 
 /-- The same, for someone who works on Distill. -/
