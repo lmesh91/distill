@@ -15,6 +15,37 @@ It prints the English of every declaration. You can give it several files.
 
 It also fails when Lean reports an error in a file. The errors go to the standard error output. The exit code is 1 when it fails, and 2 when the options are wrong.
 
+## Is it verified?
+
+```sh
+lake exe distill verify proof.lean          # for people
+lake exe distill verify --json proof.lean   # for programs, one line of JSON for each file
+```
+
+This is the way to ask without the editor, for a script, for CI, or for an agent that writes proofs. A file is verified under the same conditions as in the editor. The exit code is 0 if every file is verified, 1 if one is not, and 2 if one could not be checked at all.
+
+```json
+{
+	"file": "proof.lean",
+	"verified": false,
+	"reasons": ["line 4: theorem subset: it depends on sorry"],
+	"declarations": [{ "name": "subset", "line": 4, "status": "partial" }],
+	"problems": [
+		{
+			"severity": "error",
+			"message": "'x' is an element and 'B' is a set, so 'x ⊆ B' does not make sense. Did you mean 'x ∈ B'?",
+			"line": 10,
+			"column": 8,
+			"endLine": 10,
+			"endColumn": 13,
+			"offers": []
+		}
+	]
+}
+```
+
+Lines and columns count from 1, and a column is a character. An offer is a sentence that Distill can read and that may have been meant: to accept it, put its `newText` in its place. A warning does not keep a file from being verified by itself, and `reasons` says what does.
+
 The files do not have to import `Distill`. What a file does import has to be built, and Lean has to find it: run `lake exe distill` in a project that has the file's imports. Imports that `Distill` does not have itself are loaded for each file, which takes a few seconds and up to 2 GB, so give only a few such files at a time.
 
 ## How it works

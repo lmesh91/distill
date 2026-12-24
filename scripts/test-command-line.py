@@ -9,7 +9,7 @@ import tempfile
 LEAN_DIR = pathlib.Path(__file__).resolve().parent.parent / "lean"
 
 EXPLAINED = "theorem swap (p q : Prop) (h : p ∧ q) : q ∧ p := by\n  exact ⟨h.2, h.1⟩\n"
-UNEXPLAINED = "theorem hidden (a b : Nat) (h : a = b) : b = a := by\n  grind\n"
+UNEXPLAINED = "theorem hidden (a b : Nat) (h : a = b) : b = a := by\n  change _ = _\n  exact h.symm\n"
 WRONG = "theorem wrong : 1 = 2 := by\n  rfl\n"
 
 
@@ -17,6 +17,68 @@ def distill(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
         ["lake", "exe", "distill", *args], cwd=LEAN_DIR, capture_output=True, text=True
     )
+
+
+UNREAD = """import Distill
+open Distill Distill.Set Distill.English
+
+distill theorem subset
+  Let A and B be sets.
+  Let x ∈ A.
+  Suppose that A ⊆ B.
+  Then x ∈ B.
+proof
+  Then x ⊆ B.
+"""
+
+SMALL_STEPS = """import Distill
+open Distill Distill.Set Distill.English
+set_option distill.stepSize "small"
+
+distill theorem subsets
+  Let A, B, and C be sets.
+  Suppose that A ⊆ B and C ⊆ A.
+  Then C ⊆ B.
+proof
+  Let x ∈ C.
+  Since C ⊆ A, x ∈ A.
+  Then x ∈ A or x ∈ C.
+  Therefore, x ∈ B.
+"""
+
+
+def verify(paths: dict[str, str], folder: str) -> None:
+    """What a program that writes proofs asks: is it verified, and if not, what has to change?"""
+    for name, text in [("unread", UNREAD), ("small", SMALL_STEPS)]:
+        paths[name] = f"{folder}/{name}.lean"
+        pathlib.Path(paths[name]).write_text(text)
+
+    run = distill("verify", paths["good"])
+    assert (run.returncode, run.stdout) == (0, f"{paths['good']}: verified\n"), run.stdout + run.stderr
+    run = distill("verify", paths["wrong"], paths["good"])
+    assert run.returncode == 1 and "NOT verified" in run.stdout and f"{paths['good']}: verified" in run.stdout
+
+    run = distill("verify", "--json", paths["unread"], paths["small"])
+    unread, small = map(json.loads, run.stdout.splitlines())
+    assert run.returncode == 1
+    assert not unread["verified"] and unread["reasons"]
+    [problem] = [p for p in unread["problems"] if p["severity"] == "error"]
+    assert (problem["line"], problem["column"]) == (10, 8) and "x ∈ B" in problem["message"], problem
+
+    # A step that says less than it should is right, and what it could say can be put in its place.
+    assert small["verified"] and small["reasons"] == []
+    [problem] = small["problems"]
+    [offer] = problem["offers"]
+    lines = SMALL_STEPS.split("\n")
+    assert offer["line"] == offer["endLine"] == 13, offer
+    line = lines[offer["line"] - 1]
+    lines[offer["line"] - 1] = line[: offer["column"] - 1] + offer["newText"] + line[offer["endColumn"] - 1 :]
+    pathlib.Path(paths["small"]).write_text("\n".join(lines))
+    accepted = json.loads(distill("verify", "--json", paths["small"]).stdout)
+    assert accepted["verified"] and accepted["problems"] == [], accepted
+
+    assert distill("verify", f"{folder}/missing.lean").returncode == 2
+    assert distill("verify").returncode == 2
 
 
 def main() -> None:
@@ -40,11 +102,13 @@ def main() -> None:
         assert (run.returncode, run.stdout) == (0, ""), run.stdout + run.stderr
         run = distill("--check", paths["good"], paths["hidden"])
         assert run.returncode == 1
-        assert run.stdout == f"{paths['hidden']}:2: hidden: cannot explain `grind`\n", run.stdout
+        assert run.stdout == f"{paths['hidden']}:2: hidden: cannot explain `change _ = _`\n", run.stdout
 
         run = distill(paths["wrong"], paths["good"])
         assert run.returncode == 1 and "error" in run.stderr
         assert "distill theorem swap" in run.stdout, "the other files are still translated"
+
+        verify(paths, folder)
 
         assert distill(folder + "/missing.lean").returncode == 1
         assert distill().returncode == 2

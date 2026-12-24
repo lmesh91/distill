@@ -56,7 +56,7 @@ partial def mismatch? (stx : Syntax) : TermElabM (Option (Syntax × MessageData)
   -- With braces around one side, the sign is right. Otherwise, it is the sign that is wrong.
   let ways := ways.filter fun t => (t.raw.getArg 0 == l && t.raw.getArg 2 == r) != sameSign t
   if let some way ← ways.findM? fun t => return (← meaning? t).isSome then
-    message := message ++ m!". Did you mean '{way}'?"
+    message := message ++ m!". Did you mean '{(← PrettyPrinter.ppTerm ⟨way⟩).pretty 1000}'?"
   return some (stx, message)
 
 end Distill.English

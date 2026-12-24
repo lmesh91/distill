@@ -157,6 +157,9 @@ jobs:
         working-directory: lean
         run: lake test
 
+      - name: Test the command line
+        run: python3 scripts/test-command-line.py
+
       - name: Check that no less of mathematics is covered
         working-directory: lean
         run: lake exe survey --check
