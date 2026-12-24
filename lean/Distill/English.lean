@@ -6,6 +6,7 @@ import Distill.English.Construct
 import Distill.English.Tactics
 import Distill.English.Obligations
 import Distill.English.Existence
+import Distill.English.Functions
 import Distill.English.Calculation
 import Distill.English.BothSides
 import Distill.English.Contradiction

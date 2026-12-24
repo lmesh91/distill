@@ -1,3 +1,4 @@
+import Distill.English.Automation
 import Distill.English.Construct
 import Distill.English.KnownGoals
 import Distill.English.Suppositions

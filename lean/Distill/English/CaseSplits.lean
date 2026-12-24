@@ -1,3 +1,4 @@
+import Distill.English.Automation
 import Distill.Core.StepRender
 import Distill.English.Inductive
 import Distill.English.Obligations

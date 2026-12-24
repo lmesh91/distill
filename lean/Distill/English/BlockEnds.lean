@@ -1,3 +1,4 @@
+import Distill.English.Automation
 import Distill.English.Claims
 import Distill.English.KnownGoals
 

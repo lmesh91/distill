@@ -4,7 +4,8 @@ import Distill.Core.Concepts
 import Distill.Core.Document
 import Distill.English.Syntax
 import Distill.English.PropElab
-import Distill.English.Functions
+import Distill.English.FunctionPhrase
+import Distill.English.Suggest
 
 /-!
 # Distill English Declaration Commands

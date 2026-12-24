@@ -1,5 +1,5 @@
 import Distill.English.PropElab
-import Distill.English.Automation
+import Distill.English.ProofState
 
 /-!
 # Keeping track of the goals of a proof

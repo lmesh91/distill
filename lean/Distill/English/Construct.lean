@@ -1,5 +1,5 @@
 import Lean
-import Distill.English.Automation
+import Distill.English.ProofState
 
 /-!
 # What each move does
