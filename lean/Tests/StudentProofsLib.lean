@@ -27,7 +27,7 @@ private def translate (above : Above) (source : String) : CommandElabM (Document
   return ((← ({} : TranslatedDocument).update commands).inspection, messages)
 
 /-- How many parts the proofs are in, so that they can be checked side by side. -/
-def parts : Nat := 2
+abbrev parts : Nat := 2
 
 /-- Check every proof of one part. -/
 def checkPart (part : Fin parts) : CommandElabM Unit := do

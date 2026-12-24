@@ -100,7 +100,7 @@ where
       return if ← pick #[true, false] then injective else mkNot injective
 
 /-- How many parts the random propositions are in. -/
-def randomParts : Nat := 2
+abbrev randomParts : Nat := 2
 
 /-- Read back the random propositions of one part. All parts put the same ones together, so none is left out. -/
 def checkRandom (part : Fin randomParts) : TermElabM Unit := do
@@ -128,7 +128,7 @@ private def isKnown (st : ConceptState) (c : Name) : Bool :=
     ``HMod.hMod, ``HDiv.hDiv, ``List, ``Membership.mem].contains c || st.byHead.contains c
 
 /-- How many parts the theorems are in. -/
-def theoremParts : Nat := 2
+abbrev theoremParts : Nat := 2
 
 /-- Read back the theorems of one part. The name says which part a theorem is in, whatever their order is. -/
 def checkTheorems (part : Fin theoremParts) : TermElabM Unit := do

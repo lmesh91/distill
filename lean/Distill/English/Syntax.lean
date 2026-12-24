@@ -680,10 +680,17 @@ private def closesMore (input : String) (pos endPos : String.Pos.Raw) : Bool := 
     p := if lineEnd < endPos then String.Pos.Raw.next input lineEnd else endPos
   return depth < many
 
+/-- What comes after `stx`, up to `next`, belongs to it. The slice that it was parsed in ends before that, but
+`calc` and `have` look for the line break there. -/
+private def withTrailing (input : String) (next : String.Pos.Raw) (stx : Syntax) : Syntax :=
+  match stx.getTailInfo with
+  | .original leading pos _ stop => stx.setTailInfo (.original leading pos (Substring.Raw.mk input stop next) stop)
+  | _ => stx
+
 /-- Try parsing a framed slice `[unitStart, unitEnd]` as Lean tactics via `tacticSeq1Indented`
-(with ZERO Distill parsers in `tactic`). Returns `some #[tac1, ...]` on complete, error-free match. -/
+(with ZERO Distill parsers in `tactic`). What comes next in the text starts at `next`. Returns `some #[tac1, ...]` on complete, error-free match. -/
 private def tryParseLeanTactics (c : ParserContext) (s : ParserState)
-    (unitStart unitEnd : String.Pos.Raw) : Option (Array Syntax) :=
+    (unitStart unitEnd next : String.Pos.Raw) : Option (Array Syntax) :=
   if h : unitEnd ≤ c.endPos then
     let s1 := runWithin c s Lean.Parser.Tactic.tacticSeq1Indented.fn unitStart unitEnd h
     if !s1.hasError && reachedEndOfSlice c.inputString s1.pos unitEnd && s1.stxStack.size == 1 then
@@ -696,17 +703,10 @@ private def tryParseLeanTactics (c : ParserContext) (s : ParserState)
           for i in [:rawArgs.size] do
             if i % 2 == 0 then acc := acc.push rawArgs[i]!
           return acc
-        if tacs.isEmpty then none else some tacs
+        if tacs.isEmpty then none else some (tacs.modify (tacs.size - 1) (withTrailing c.inputString next))
       else none
     else none
   else none
-
-/-- What comes after `stx`, up to `next`, belongs to it. The slice that it was parsed in ends before that, but
-`calc` and `have` look for the line break there. -/
-private def withTrailing (input : String) (next : String.Pos.Raw) (stx : Syntax) : Syntax :=
-  match stx.getTailInfo with
-  | .original leading pos _ stop => stx.setTailInfo (.original leading pos (Substring.Raw.mk input stop next) stop)
-  | _ => stx
 
 /-- The Lean tactics at `start`, if something else follows on the same line, as in `if h : p then by simp else 0`.
 Also returns where they end. -/
@@ -829,7 +829,7 @@ private partial def frameProofUnits (c : ParserContext) (s : ParserState)
       continue
     -- 2. `·` bullet block: try Lean first; if mixed/English, wrap framed body in `Lean.cdot`
     if ch == '·' then
-      match tryParseLeanTactics c s cur unitEnd with
+      match tryParseLeanTactics c s cur unitEnd nextCur with
       | some leanTacs =>
         tacs := tacs ++ leanTacs
       | none =>
@@ -851,9 +851,9 @@ private partial def frameProofUnits (c : ParserContext) (s : ParserState)
       if hitInlineStop then break
       continue
     -- 3. Try Lean's pure `tacticSeq1Indented` on the bounded slice `[cur, unitEnd]`
-    match tryParseLeanTactics c s cur unitEnd with
+    match tryParseLeanTactics c s cur unitEnd nextCur with
     | some leanTacs =>
-      tacs := tacs ++ leanTacs.modify (leanTacs.size - 1) (withTrailing input nextCur)
+      tacs := tacs ++ leanTacs
       cur := nextCur
       if hitInlineStop then break
       continue
