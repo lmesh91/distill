@@ -91,6 +91,14 @@ def evalStep (step : Syntax) : TacticM Unit := withoutNewVariables do
     restoreState saved
     logStepErrorAt step failure.toMessageData
 
+/-- What `act` does comes after the steps that are indented under a sentence, so the Lean for it does too. -/
+def atBlockEnd (act : TacticM α) : TacticM α := do
+  let isInner := (← getGoalTracking).isAtBlockEnd
+  modifyGoalTracking ({ · with isAtBlockEnd := true })
+  let result ← act
+  modifyGoalTracking ({ · with isAtBlockEnd := isInner })
+  return result
+
 /-- Run the steps of an indented block, returning whether they closed its goal. -/
 def runBlockOrAdmit (headerRef : Syntax) (prefixMsg : String) (childTacs : Array Syntax) :
     TacticM Bool := do
@@ -98,12 +106,8 @@ def runBlockOrAdmit (headerRef : Syntax) (prefixMsg : String) (childTacs : Array
   let before ← if (← getGoals).isEmpty then getLCtx else withMainContext getLCtx
   modifyGoalTracking fun gt => { gt with lastClaim? := none }
   for child in childTacs do evalStep child
-  let isInner := (← getGoalTracking).isAtBlockEnd
-  modifyGoalTracking ({ · with isAtBlockEnd := true })
   -- The steps have used up the time of the sentence above them.
-  let isDone ← withCurrHeartbeats <| finish errorsBefore before
-  modifyGoalTracking ({ · with isAtBlockEnd := isInner })
-  return isDone
+  atBlockEnd <| withCurrHeartbeats <| finish errorsBefore before
 where
   finish (errorsBefore : Nat) (before : LocalContext) : TacticM Bool := do
     leaveFlatCase
@@ -222,7 +226,10 @@ def elabStrayIndent (headerSent : Syntax) (childTacs : Array Syntax)
     if let [g] := (← getGoals).filter (!others.contains ·) then
       setGoals [g]
       for child in childTacs do evalTactic child
-      unless (← getGoals).isEmpty do finishKnownGoal (byParts := true)
+      -- What is known by now finishes the goal, as at the end of a proof.
+      unless (← getGoals).isEmpty do
+        let atEnd := mkNode ``dtEndOfProofCheck #[]
+        withTacticInfoContext atEnd (withRef atEnd (finishKnownGoal (byParts := true)))
       setGoals ((← getGoals) ++ others)
     else for child in childTacs do evalTactic child
   else for child in childTacs do evalTactic child

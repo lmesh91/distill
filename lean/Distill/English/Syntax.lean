@@ -188,8 +188,9 @@ private partial def formulaUpToFn (words : List String) : ParserFn := fun c s =>
     else find next depth
   let stop := find s.pos 0
   if h : stop ≤ c.endPos then
-    let s' := (categoryParser `term 0).fn (c.setEndPos stop (Nat.le_trans h c.endPos_valid)) s
-    if s'.hasError || s'.pos < stop then s.mkError "a formula" else whitespace c s'
+    let read := runWithin c s (categoryParser `term 0).fn s.pos stop h
+    if read.hasError || read.pos < stop || read.stxStack.size != 1 then s.mkError "a formula"
+    else whitespace c { s with pos := read.pos, stxStack := s.stxStack.push read.stxStack.back }
   else s.mkError "a formula"
 
 /-- See `formulaUpToFn`. -/
@@ -341,7 +342,7 @@ scoped syntax (name := dlwFromWhich)
     <|> (&"it " &"follows")) (&" that")?) : distill_link_word
 
 scoped syntax (name := dchIffDir)
-  atomic("(" ("⇒" <|> "⇐") ")") (":")? : distill_case_header
+  atomic("(" ("⇒" <|> "⇐" <|> " ⊆ " <|> " ⊇ " <|> " → " <|> " ← ") ")") (":")? : distill_case_header
 
 scoped syntax (name := dchDir)
   atomic("For " &"the "
@@ -667,14 +668,24 @@ private def frameOneUnit (c : ParserContext) (unitStart : String.Pos.Raw) (inlin
 private def reachedEndOfSlice (input : String) (pos endPos : String.Pos.Raw) : Bool :=
   skipWsAndComments input pos endPos ≥ endPos
 
+/-- Whether more brackets are closed than opened from `pos` to `endPos`. -/
+private def closesMore (input : String) (pos endPos : String.Pos.Raw) : Bool := Id.run do
+  -- With enough open brackets before it, the scan counts all that are closed.
+  let many := endPos.byteIdx - pos.byteIdx + 1
+  let mut p := pos
+  let mut depth := many
+  while p < endPos do
+    let (lineEnd, depth', _) := scanLine input p endPos depth false
+    depth := depth'
+    p := if lineEnd < endPos then String.Pos.Raw.next input lineEnd else endPos
+  return depth < many
+
 /-- Try parsing a framed slice `[unitStart, unitEnd]` as Lean tactics via `tacticSeq1Indented`
 (with ZERO Distill parsers in `tactic`). Returns `some #[tac1, ...]` on complete, error-free match. -/
 private def tryParseLeanTactics (c : ParserContext) (s : ParserState)
     (unitStart unitEnd : String.Pos.Raw) : Option (Array Syntax) :=
   if h : unitEnd ≤ c.endPos then
-    let cB := c.setEndPos unitEnd (Nat.le_trans h c.endPos_valid)
-    let s0 := { s with pos := unitStart, stxStack := SyntaxStack.empty, errorMsg := none }
-    let s1 := Lean.Parser.Tactic.tacticSeq1Indented.fn cB s0
+    let s1 := runWithin c s Lean.Parser.Tactic.tacticSeq1Indented.fn unitStart unitEnd h
     if !s1.hasError && reachedEndOfSlice c.inputString s1.pos unitEnd && s1.stxStack.size == 1 then
       let seqNode := s1.stxStack.back
       -- `tacticSeq1Indented` has shape `(tacticSeq1Indented #[null #[t1, sep, t2, ...]])`
@@ -729,9 +740,7 @@ private def tryParseEnglishSentences (c : ParserContext) (s : ParserState)
     let dotEnd := String.Pos.Raw.next input dotPos
     let parsed? : Option Syntax :=
       if h : dotPos ≤ c.endPos then
-        let cB := c.setEndPos dotPos (Nat.le_trans h c.endPos_valid)
-        let s0 := { s with pos := cur, stxStack := SyntaxStack.empty, errorMsg := none }
-        let s1 := (categoryParser `distill_sent_body 0).fn cB s0
+        let s1 := runWithin c s (categoryParser `distill_sent_body 0).fn cur dotPos h
         if !s1.hasError && reachedEndOfSlice input s1.pos dotPos && s1.stxStack.size == 1 then
           let body := s1.stxStack.back
           let afterWs := skipWsAndComments input dotEnd unitEnd
@@ -746,9 +755,7 @@ private def tryParseEnglishSentences (c : ParserContext) (s : ParserState)
     | none =>
       let errInfo :=
         if h : dotPos ≤ c.endPos then
-          let cB := c.setEndPos dotPos (Nat.le_trans h c.endPos_valid)
-          let s0 := { s with pos := cur, stxStack := SyntaxStack.empty, errorMsg := none }
-          let s1 := (categoryParser `distill_sent_body 0).fn cB s0
+          let s1 := runWithin c s (categoryParser `distill_sent_body 0).fn cur dotPos h
           let u? := s1.errorMsg.map (·.unexpected)
           formatParseErrorMsg input s1.pos dotPos u?
         else formatParseErrorMsg input cur dotPos
@@ -765,9 +772,7 @@ private def tryParseColonHeader (c : ParserContext) (s : ParserState)
     (start colon next : String.Pos.Raw) : Option Syntax :=
   if h : colon ≤ c.endPos then
     let input := c.inputString
-    let cB := c.setEndPos colon (Nat.le_trans h c.endPos_valid)
-    let s0 := { s with pos := start, stxStack := SyntaxStack.empty, errorMsg := none }
-    let s1 := (categoryParser `distill_sent_body 0).fn cB s0
+    let s1 := runWithin c s (categoryParser `distill_sent_body 0).fn start colon h
     if !s1.hasError && reachedEndOfSlice input s1.pos colon && s1.stxStack.size == 1 then
       let colonEnd := String.Pos.Raw.next input colon
       let trail := Substring.Raw.mk input colonEnd next
@@ -853,9 +858,11 @@ private partial def frameProofUnits (c : ParserContext) (s : ParserState)
       if hitInlineStop then break
       continue
     | none => pure ()
-    if inlineMode && tacs.isEmpty && !endsWithSentenceDot (stripTrailingLineComment (String.Pos.Raw.extract input cur unitEnd)) then
+    if !endsWithSentenceDot (stripTrailingLineComment (String.Pos.Raw.extract input cur unitEnd)) then
       if let some (leanTacs, stop) := leanTacticsBefore? c s cur then
-        return (leanTacs, stop)
+        -- The last line of a term, as in `(by⏎ intro h⏎ omega) h`: the bracket was opened before these tactics.
+        let endsTerm := stop < unitEnd && closesMore input stop unitEnd
+        if endsTerm || (inlineMode && tacs.isEmpty) then return (tacs ++ leanTacs, stop)
     -- 4. Try Distill's English sentence parser on the bounded slice `[cur, unitEnd]`
     let sentences? := tryParseEnglishSentences c s cur unitEnd
     -- A line that ends with ":" opens a section with the steps that are indented under it.
@@ -993,6 +1000,10 @@ scoped syntax (name := dsRelation)
 /-- "Let ε > 0 be a natural number." -/
 scoped syntax (name := dsLetWithKind) (priority := low)
   "Let " objectsParser &"be " (&"a " <|> &"an ")? descriptionParser distillPeriod : distill_stmt_line
+/-- "Let f : ℤ → ℤ and g : ℤ → ℤ be functions." -/
+scoped syntax (name := dsLetEach) (priority := low)
+  "Let " objectsParser ((", " (" and ")?) <|> " and ") objectsParser (((", " (" and ")?) <|> " and ") objectsParser)* &"be " (&"a " <|> &"an ")? descriptionParser
+  distillPeriod : distill_stmt_line
 /-- "Let x ∈ A." -/
 scoped syntax (name := dsLet) "Let " objectsParser distillPeriod : distill_stmt_line
 scoped syntax (name := dsSuppose)

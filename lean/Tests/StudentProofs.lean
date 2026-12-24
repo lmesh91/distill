@@ -46,7 +46,7 @@ set_option maxRecDepth 4000 in
     | "ok" =>
       if !isAccepted then wrong := wrong.push s!"[{name}] is right, and not accepted: {messages}"
       else if let some problem ← codeViewProblem? (header ++ definitions) proof then
-        wrong := wrong.push s!"[{name}] has Lean that does not check: {problem}"
+        wrong := wrong.push s!"[{name}] has Lean that does not check: {(problem.splitOn definitions).getLast!}"
     | "bad" => if doc.isVerified then wrong := wrong.push s!"[{name}] is wrong, and accepted"
     | "open" => if isAccepted then wrong := wrong.push s!"[{name}] is accepted now: write 'ok'"
     | _ => throwError "'{kind}' is not a kind of proof"

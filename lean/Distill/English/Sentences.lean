@@ -256,6 +256,30 @@ private def finishCases (clause : Syntax) (reason : ResolvedReason) : TacticM Bo
   modifyGoalTracking fun gt => { gt with leftCases := #[] }
   return true
 
+/-- "If n is even, then P. If n is odd, then P. In either case, P": that these are all the cases is left to the reader, so it has to
+be a routine step. -/
+private def showAllCases (ref clause : Syntax) : TacticM Unit := do
+  if (← getGoals).isEmpty then return
+  let some propStx := claimOf? (← getEnv) clause | return
+  withMainContext do
+    let some claim ← observing? (Term.withoutErrToSorry (elabDistillProp propStx)) | return
+    let mut cases : Array Expr := #[]
+    for d in (← getLCtx).decls.toArray.reverse.filterMap id do
+      if d.isImplementationDetail then continue
+      let some (P, Q) := (← instantiateMVars d.type).consumeMData.arrow? | break
+      unless (← isProp P) && (← withReducible (isDefEq Q claim)) do break
+      cases := cases.push P
+    if cases.size < 2 then return
+    let all := cases.pop.foldl (init := cases.back!) fun rest P => mkApp2 (mkConst ``Or) P rest
+    for (type, _) in ← factParts do
+      let known := (ConnTree.ofVisible ``Or type).leaves
+      if known.size > 1 && (← known.allM fun P => cases.anyM fun Q => withReducible (isDefEq P Q)) then return
+    let last? := (← getGoalTracking).lastClaim?
+    let found ← try proveClaimWithAudit all #[] .none catch _ =>
+      throwErrorAt ref m!"This needs that these are all the cases, so that {← inWords all}. Say why that is before it"
+    applyOrAssertClaim all found
+    modifyGoalTracking fun gt => { gt with lastClaim? := last? }
+
 def elabSentBody (body : Syntax) : TacticM Unit := do
   let last? := (← getGoalTracking).lastClaim?
   run body
@@ -304,6 +328,7 @@ where run (body : Syntax) : TacticM Unit := do
   if ← tryElabLocalLemma mainClause linkedPairs reason then return ()
   let env ← getEnv
   if saysInAllCases body && linkedPairs.isEmpty then if ← finishCases mainClause reason then return ()
+  if saysInAllCases body then showAllCases body mainClause
   -- "In both cases, P", when each case showed it already
   if saysInAllCases body && (← getGoals).isEmpty then modifyGoalTracking fun gt => { gt with closedInOtherWords := true }
   let mainClause ← inBaseCase (← resolveIt none mainClause)

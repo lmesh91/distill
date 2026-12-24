@@ -350,18 +350,22 @@ private partial def formulaEnds (p : String.Pos.Raw) : ReadM (Array (String.Pos.
     else go next depth ends
   return go p 0 #[]
 
+/-- `parse` for the text from `start` to `stop`. The cache does not know where a text ends, so this starts with an empty one:
+what was read before could go beyond `stop`. -/
+def runWithin (c : ParserContext) (s : ParserState) (parse : ParserFn) (start stop : String.Pos.Raw) (h : stop ≤ c.endPos) :
+    ParserState :=
+  parse (c.setEndPos stop (Nat.le_trans h c.endPos_valid))
+    { s with pos := start, stxStack := .empty, errorMsg := none, recoveredErrors := #[], cache := initCacheForInput c.inputString }
+
 /-- Read what Lean's parser `parse` reads, if it is not empty and ends at `stop`. -/
 private def parseLean (parse : ParserFn) (p stop : String.Pos.Raw) (mustReach : Bool) :
     ReadM (Option Reading) := do
   let { parser, state, .. } ← read
-  let bounded := if h : stop ≤ parser.endPos then
-    parser.setEndPos stop (Nat.le_trans h parser.endPos_valid) else parser
-  -- The cache does not know where the input ends, so start with an empty one.
-  let s := parse bounded { state with
-    pos := p, stxStack := .empty, errorMsg := none, recoveredErrors := #[]
-    cache := initCacheForInput parser.inputString }
+  let some fits := (if h : stop ≤ parser.endPos then some (PLift.up h) else none) | return none
+  let s := runWithin parser state (fun c s =>
+    let s := parse c s
+    if s.hasError then s else whitespace c s) p stop fits.down
   if s.hasError || !s.recoveredErrors.isEmpty || s.stxStack.size != 1 || s.pos ≤ p then return none
-  let s := whitespace bounded s
   if mustReach && s.pos < stop then return none
   return some { stx := s.stxStack.back, stop := s.pos }
 

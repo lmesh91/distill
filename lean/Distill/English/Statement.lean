@@ -153,6 +153,10 @@ introduces objects (`dsLetBe`, `dsLet`), supposes facts (`dsSuppose`) or conclud
 private def simplerLines (known : Array Name) (line : Syntax) : CommandElabM (Array Syntax) := do
   if line.isOfKind ``dsLetWithKind then
     return #[(mkNode ``dsLet #[mkAtom "Let ", phraseWithKind line[1] line[4], mkAtom "."]).raw]
+  if line.isOfKind ``dsLetEach then
+    let phrase := line[line.getNumArgs - 2]
+    return (#[line[1], line[3]] ++ line[4].getArgs.map (·[1])).map fun object =>
+      (mkNode ``dsLet #[mkAtom "Let ", phraseWithKind object phrase, mkAtom "."]).raw
   if line.isOfKind ``dsRelation then return ← relationLines known line
   if !line.isOfKind ``dsFunction then return #[line]
   -- "Let f : ℤ → ℤ be given by f(n) = 2 * n" says what kind of object `f` is, and what its values are.

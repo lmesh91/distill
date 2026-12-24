@@ -74,7 +74,7 @@ partial def elabDiscourse (d : Syntax) : TacticM ResolvedReason := do
       return .none
     let isDir := hdr.isOfKind ``dchIffDir || hdr.isOfKind ``dchDir || hdr.isOfKind ``dchConverse
     let isSecond := hdr.isOfKind ``dchConverse || (hdr.find? fun
-      | .atom _ w => ["other", "reverse", "opposite", "second", "⇐"].contains w.trimAscii.toString
+      | .atom _ w => ["other", "reverse", "opposite", "second", "⇐", "⊇", "←"].contains w.trimAscii.toString
       | _ => false).isSome
     if isDir && !(← getGoals).isEmpty then
       -- "Hence A ⊆ B. Conversely, …": what comes before can be known by now.

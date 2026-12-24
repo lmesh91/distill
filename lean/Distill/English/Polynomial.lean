@@ -40,6 +40,11 @@ private partial def read (definitions : Array (FVarId × Expr)) (e : Expr) : Pol
     if T.isConstOf ``Nat then atom e else return add (← read definitions a) (← read definitions b) (-1)
   | (``Neg.neg, #[_, _, a]) => return add {} (← read definitions a) (-1)
   | (``HMul.hMul, #[_, _, _, _, a, b]) => mul (← read definitions a) (← read definitions b)
+  | (``HPow.hPow, #[_, _, _, _, a, n]) => do
+    let some n := n.consumeMData.nat? | atom e
+    if n > 8 then return ← atom e
+    let a ← read definitions a
+    (List.range n).foldlM (init := .ofList [([], 1)]) fun power _ => mul power a
   | _ =>
     if let .fvar x := e then
       if let some (_, value) := definitions.find? (·.1 == x) then
@@ -81,6 +86,11 @@ def polynomialQuotient? (type l r c : Expr) : MetaM (Option Expr) := do
   for d in ← getLCtx do
     if d.isImplementationDetail then continue
     let some (_, a, b) := (← instantiateMVars d.type).consumeMData.eq? | continue
+    -- `n - 1 = 2 * k` says what `n` is, too.
+    let (a, b) ← match a.getAppFnArgs with
+      | (``HSub.hSub, #[T, _, _, _, x, c]) => if c.nat?.isSome && !T.isConstOf ``Nat then pure (x, ← mkAppM ``HAdd.hAdd #[b, c]) else pure (a, b)
+      | (``HAdd.hAdd, #[T, _, _, _, x, c]) => if c.nat?.isSome && !T.isConstOf ``Nat then pure (x, ← mkAppM ``HSub.hSub #[b, c]) else pure (a, b)
+      | _ => pure (a, b)
     let .fvar x := a.consumeMData | continue
     if b.containsFVar x || definitions.any (·.1 == x) then continue
     -- `k = k'` only gives another name to the same thing.

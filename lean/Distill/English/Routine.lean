@@ -318,9 +318,33 @@ private def closers (goal : Expr) : MetaM (List String) := do
       let some P ← negated? (← instantiateMVars d.type) | continue
       if (← instantiateMVars d.type).isForall then continue
       for lean in ← generalFacts P do refuting := s!"(refine {d.userName} ?_; {lean})" :: refuting
+  let products ← if isOrder then products goal else pure []
   return ["assumption", "rfl", "omega"] ++ (← substitutions goal) ++ (← sameUpToArithmetic goal) ++ (if goal.isConstOf ``False then ["contradiction"] else []) ++ refuting ++ (if isEquation then ["grobner"] else []) ++ general ++
-    (if isOrder then ["grind"] else []) ++ equations
+    (if isOrder then ["grind"] ++ products else []) ++ equations
 where
+  /-- From `a < b` and `0 < a` to `a * a < a * b`: two inequalities can be multiplied if both say what is positive. -/
+  products (goal : Expr) : MetaM (List String) := do
+    let isProduct (e : Expr) := (e.isAppOfArity ``HMul.hMul 6 && (e.getArg! 4).hasFVar && (e.getArg! 5).hasFVar) ||
+      (e.isAppOfArity ``HPow.hPow 6 && (e.getArg! 4).hasFVar)
+    let type := goal.getArg! 0
+    let some lib := if type.isConstOf ``Int then some "Int" else if type.isConstOf ``Rat then some "Rat" else none | return []
+    if (goal.find? isProduct).isNone then return []
+    let mut known : Array (String × Bool) := #[]
+    for d in (← getLCtx).decls.toArray.filterMap id |>.reverse do
+      if d.isImplementationDetail || known.size ≥ 4 then continue
+      let fact := (← instantiateMVars d.type).consumeMData
+      if (fact.find? isProduct).isSome || fact.getAppNumArgs != 4 || fact.getArg! 0 != type then continue
+      if fact.isAppOf ``LT.lt || fact.isAppOf ``GT.gt then known := known.push (toString d.userName, true)
+      else if fact.isAppOf ``LE.le || fact.isAppOf ``GE.ge then known := known.push (toString d.userName, false)
+    if known.isEmpty then return []
+    let above (h : String) (isStrict : Bool) := if lib == "Int" then s!"({lib}.{if isStrict then "sub_pos" else "sub_nonneg"}.2 {h})"
+      else s!"(({lib}.{if isStrict then "lt_iff_sub_pos" else "le_iff_sub_nonneg"} _ _).1 {h})"
+    let weak (h : String) (isStrict : Bool) := above (if isStrict then s!"({lib}.le_of_lt {h})" else h) false
+    let mut facts := []
+    for (h, s) in known, i in [0:known.size] do
+      for (k, t) in known.extract i known.size do
+        facts := (if s && t then s!"have := {lib}.mul_pos {above h s} {above k t}" else s!"have := {lib}.mul_nonneg {weak h s} {weak k t}") :: facts
+    return [s!"({"; ".intercalate facts.reverse}; grind)"]
   /-- From `P 0` and `n = 0` to `P n`. Relations between numbers are left to arithmetic. -/
   substitutions (goal : Expr) : MetaM (List String) := do
     let isProperty (e : Expr) := !e.isConstOf ``False && (e.getAppFn.isFVar || e.getAppFn.isConst) &&

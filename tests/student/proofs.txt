@@ -273,7 +273,7 @@ proof
   Suppose for contradiction that P ∧ ¬Q.
   Then P is true, so Q is true.
   But Q is false, a contradiction.
-=== ok composition injective
+=== ok composition of integer functions
   Let f : ℤ → ℤ and g : ℤ → ℤ be functions.
   Suppose that f and g are injective.
   Then g ∘ f is injective.

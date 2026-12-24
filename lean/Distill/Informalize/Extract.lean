@@ -532,15 +532,16 @@ private partial def treeHasInfo (pred : Info → Bool) (trees : PersistentArray 
 /-- Kind of the check appended to every English proof block; it is not a step of its own. -/
 private def endOfProofCheckKind : SyntaxNodeKind := `Distill.English.dtEndOfProofCheck
 
-/-- Whether an English proof block reached its end with goals still open. -/
-private def treeEndsUnfinished (tree : InfoTree) : Bool :=
-  treeHasInfo (fun
+/-- The checks at the end of the English proofs in `tree`: for each, whether it left a goal open. -/
+private def endsOfProof (tree : InfoTree) : List Bool :=
+  tree.collectNodesBottomUp fun _ info _ acc => match info with
     -- What is routine at the end is proved there, and what is not is left out with `sorry`.
-    | .ofTacticInfo ti => ti.stx.isOfKind endOfProofCheckKind &&
-      ti.goalsBefore.any fun g =>
-        let pf := (instantiateMVarsCore ti.mctxAfter (.mvar g)).1
-        pf.hasSorry || pf.hasExprMVar
-    | _ => false) (PersistentArray.empty.push tree)
+    | .ofTacticInfo ti =>
+      if !ti.stx.isOfKind endOfProofCheckKind then acc else
+        (ti.goalsBefore.any fun g =>
+          let pf := (instantiateMVarsCore ti.mctxAfter (.mvar g)).1
+          pf.hasSorry || pf.hasExprMVar) :: acc
+    | _ => acc
 
 /-- The end-of-proof check as a step, standing in for the proof of an `example` with no steps so
 that it is still reported (as unfinished) rather than silently dropped. -/
@@ -991,11 +992,11 @@ private def resolveDeclSpan
       endChar := endC }
   | none => baseSpan
 
-private def stepsHaveOpenGoals (outerOpenGoals : Bool) (steps : Array ExtractedStep) : Bool :=
-  outerOpenGoals ||
-  match steps.back? with
-  | some last => !last.goalsAfter.isEmpty
-  | none => false
+/-- Whether a proof ends with something still to show. After the last sentence of an English proof comes a check that shows what
+is routine, so what is open after the sentence itself does not matter there. -/
+private def endsUnfinished (tree : InfoTree) (outerOpenGoals : Bool) (steps : Array ExtractedStep) : Bool :=
+  let ends := endsOfProof tree
+  outerOpenGoals || ends.any id || (ends.isEmpty && steps.back?.any (!·.goalsAfter.isEmpty))
 
 /-- Where `:=` is and the term after it, for a declaration in `span` that a term proves. A term can have `by` in
 it, and is still not a proof with steps. A header, its proof and other
@@ -1222,7 +1223,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
         let (hasSorry, hasOpenGoals) ←
           if isProofRole then
             let hs := axiomsFailed || axioms.contains ``sorryAx || activeSteps.any (·.hasSorry)
-            let ho := treeEndsUnfinished tree || stepsHaveOpenGoals outerOpenGoals activeSteps
+            let ho := endsUnfinished tree outerOpenGoals activeSteps
             pure (hs, ho)
           else
             let valSorry :=
@@ -1245,7 +1246,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
           modifiers := if headerOrigin == .lean then (writtenDetails tree fm span).1 else (meta?.bind (·.modifiers?)).getD {}
           signature := (writtenDetails tree fm span).2
           isTermProof
-          endsUnfinished := isProofRole && treeEndsUnfinished tree
+          endsUnfinished := isProofRole && (endsOfProof tree).any id
           ctx
           declType := withoutLostHoles ctx cinfo.type
           proofTerm? := (cinfo.value? (allowOpaque := true)).map (withoutLostHoles ctx)
@@ -1366,7 +1367,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
                 if !disallowed.contains cStr then disallowed := disallowed.push cStr
       pure (disallowed, sawSorry)
     let hasSorry := exAxSorry || steps.any (·.hasSorry)
-    let hasOpenGoals := treeEndsUnfinished tree || stepsHaveOpenGoals outerOpenGoals steps
+    let hasOpenGoals := endsUnfinished tree outerOpenGoals steps
     out := out.push {
       declName := `_example
       title? := none
@@ -1380,7 +1381,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
       modifiers := if headerOrigin == .lean then (writtenDetails tree fm span).1 else (exMeta?.bind (·.modifiers?)).getD {}
       signature := (writtenDetails tree fm span).2
       isTermProof
-      endsUnfinished := treeEndsUnfinished tree
+      endsUnfinished := (endsOfProof tree).any id
       ctx
       declType := withoutLostHoles ctx goalType
       steps
