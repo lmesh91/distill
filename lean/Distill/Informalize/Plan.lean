@@ -307,8 +307,10 @@ private partial def planStep (declName : Name) (step : ExtractedStep) : IO (Arra
   try
     let steps ← fillBlocks (← planKnownStep declName step)
     if (← usesRecursion step) && !steps.any saysInduction then return #[asLean]
-    -- What `t` and `s` do in `t <;> s` says more than what their proof uses, if it is not one method.
-    unless steps.all fun p => p.isExplained && usesMethod p do if let some steps ← planParts then return steps
+    -- What `t` and `s` do in `t <;> s` says more than what their proof uses, if it is not one method. But a case can have a step
+    -- in it that nothing explains, and then the whole says more.
+    unless steps.all fun p => p.isExplained && usesMethod p do
+      if let some parts ← planParts then if countUnexplained parts ≤ countUnexplained steps then return parts
     let #[one] := steps | return steps
     if !one.trace.isEmpty then return steps
     return #[{ one with trace := ← try traceStep declName step one catch _ => pure #[] }]

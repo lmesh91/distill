@@ -423,7 +423,9 @@ def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (claim val : 
   let val := (extractHaveProof? val).getD val
   let method? := method? <|> methodUnderBinders? (← getEnv) val
   let support ← supportOf val
-  let isRewriting := inRewriting || isRewriting val
+  -- Nobody writes these, so `simp` did, also if its proof is inside of something else, such as a case.
+  let isSimp := support.any fun e => e.getAppFn.constName?.any [``of_eq_true, ``of_eq_false, ``congrFun', ``eq_self].contains
+  let isRewriting := inRewriting || isSimp || isRewriting val
   let mut facts : Array LocalDecl := #[]
   let mut claims : Array Expr := #[]
   let mut theorems : Array Citation := #[]
