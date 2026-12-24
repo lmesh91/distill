@@ -40,17 +40,59 @@ private def meaning? (stx : Syntax) : TermElabM (Option Expr) := do
 private def otherWays (l r : Term) : TermElabM (Array Term) :=
   return #[← `($l ∈ $r), ← `($l ⊆ $r), ← `($l ∪ {$r:term}), ← `($l ∩ {$r:term}), ← `($l \ {$r:term}), ← `({$l:term} ∪ $r), ← `({$l:term} ⊆ $r)]
 
+/-- `f` and what it is applied to, in `f x` and `f(x, y)`. -/
+private def application? (stx : Syntax) : Option (Syntax × Array Syntax) := do
+  if stx.isOfKind ``Lean.Parser.Term.app then return (stx[0], stx[1].getArgs)
+  guard (stx.getKind == `Distill.English.fnAppNoSpace)
+  return (stx[0], (← stx.getArgs.find? (·.isOfKind nullKind)).getSepArgs)
+
+private def shown (s : Syntax) : String := ((s.reprint.getD "").trimAscii).toString
+
+/-- What is wrong with an application, if its parts make sense: `x(y, z)` for a number `x`, `f(x, y)` for a function of one argument,
+and `f(A)` for a function of numbers. -/
+private def applicationMismatch? (stx f : Syntax) (args : Array Syntax) : TermElabM (Option MessageData) := do
+  let some function ← meaning? f | return none
+  let mut type ← whnf (← instantiateMVars (← inferType function))
+  let nonsense := m!"so '{shown stx}' does not make sense"
+  unless type.isForall do
+    let some kind ← kindOf function | return none
+    return some m!"'{shown f}' is {kind.source} and not a function, {nonsense}"
+  let mut taken := 0
+  for arg in args do
+    let .forallE _ domain rest i := type | do
+      let count := if taken == 1 then "one argument" else s!"{taken} arguments"
+      return some m!"'{shown f}' takes {count} and is given {args.size} here, {nonsense}"
+    -- What Lean finds out by itself is not counted.
+    if !i.isExplicit || rest.hasLooseBVars then return none
+    let some given ← meaning? arg | return none
+    let fits ← observing? <| withoutErrToSorry <| elabTermEnsuringType arg domain
+    if fits.isNone then
+      let some kind ← kindOf given | return none
+      let some wanted ← withLocalDeclD `x domain fun x => (kindOf x : MetaM _) | return none
+      return some m!"'{shown f}' takes {wanted.source} and '{shown arg}' is {kind.source}, {nonsense}"
+    taken := taken + 1
+    type ← whnf rest
+  return none
+
 /-- Which two things in `stx` do not fit together, and where that is. -/
 partial def mismatch? (stx : Syntax) : TermElabM (Option (Syntax × MessageData)) := do
   for part in stx.getArgs do
     if let some found ← mismatch? part then return some found
+  if let some (f, args) := application? stx then
+    if (← meaning? stx).isSome then return none
+    return (← applicationMismatch? stx f args).map (stx, ·)
+  -- `¬ x` for a number `x`
+  if let #[sign, p] := stx.getArgs then
+    if sign.isAtom && sign.getAtomVal.trimAscii == "¬" && (← meaning? stx).isNone then
+      if let some e ← meaning? p then
+        if let some kind ← kindOf e then
+          return some (stx, m!"'{shown p}' is {kind.source} and not a statement, so '{shown stx}' does not make sense")
   let #[l, sign, r] := stx.getArgs | return none
-  unless sign.isAtom && !stx.isOfKind choiceKind do return none
+  unless sign.isAtom && !stx.isOfKind choiceKind && !stx.isOfKind nullKind do return none
   if (← meaning? stx).isSome then return none
   let (some a, some b) := (← meaning? l, ← meaning? r) | return none
   let (some kindA, some kindB) := (← kindOf a, ← kindOf b) | return none
-  let show_ (s : Syntax) : String := ((s.reprint.getD "").trimAscii).toString
-  let mut message := m!"'{show_ l}' is {kindA.source} and '{show_ r}' is {kindB.source}, so '{show_ stx}' does not make sense"
+  let mut message := m!"'{shown l}' is {kindA.source} and '{shown r}' is {kindB.source}, so '{shown stx}' does not make sense"
   let sameSign (t : Term) : Bool := (t.raw.getArg 1).getAtomVal.trimAscii == sign.getAtomVal.trimAscii
   let ways ← otherWays ⟨l⟩ ⟨r⟩
   -- With braces around one side, the sign is right. Otherwise, it is the sign that is wrong.

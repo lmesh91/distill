@@ -40,4 +40,26 @@ distill theorem in_an_assumption
 proof
   Proof omitted.
 
+/-! ## Functions -/
+
+/-- error: 'x' is an integer and not a function, so 'x(y, 1)' does not make sense -/
+#guard_msgs in
+example (x y : Int) : x = y := by
+  Then x(y, 1) = y.
+
+/-- error: 'f' takes one argument and is given 2 here, so 'f(x, y)' does not make sense -/
+#guard_msgs in
+example (f : Int → Int) (x y : Int) : x = y := by
+  Then f(x, y) = y.
+
+/-- error: 'f' takes an integer and 'A' is a set of integers, so 'f(A)' does not make sense -/
+#guard_msgs in
+example (f : Int → Int) (A : Set Int) (x : Int) : x = 0 := by
+  Then f(A) = x.
+
+/-- error: 'n' is an integer and not a statement, so '¬ n' does not make sense -/
+#guard_msgs in
+example (n : Int) : n = 0 := by
+  Then ¬ n.
+
 end Distill.Tests.DoesNotFit
