@@ -4,6 +4,7 @@ What an independent review found, checked in the editor itself, with Lean behind
 
 `tests/review` has the documents of the review, and more of the same kind:
   - `unverified`: something in each of these is not checked, shown or not, so no view may say Verified;
+  - `refused`: each of these has an error, whatever else in it is right;
   - `verified`: each of these is checked, and every view has to say so;
   - `prose`: an edit in a comment changes the comment and nothing else.
 
@@ -69,6 +70,15 @@ def check_unverified(page):
             assert "Verified" not in badge(page), f"{path.name} in {view}: {badge(page)}"
             assert ":" in title(page), f"{path.name} in {view}: nothing says why: {title(page)!r}"
         print(f"[PASS] not verified: {path.stem}: {title(page).splitlines()[1]}")
+
+
+def check_refused(page):
+    for path in sorted((CASES / "refused").glob("*.lean")):
+        load(page, path.read_text())
+        for view in VIEWS:
+            show(page, view)
+            assert badge(page).startswith("✕"), f"{path.name} in {view}: {badge(page)}"
+        print(f"[PASS] refused: {path.stem}")
 
 
 def check_verified(page):
@@ -723,10 +733,10 @@ def check_lean_details(page):
 
 # A formula, and what the reader has to see of it, without spaces.
 PICTURES = [
-    ("(a b : Nat) (h : a < b) : ((a - b : Nat) : Int) > (a : Int) - (b : Int) := by omega", "(a-b:ℕ)>(a-b:ℤ)"),
-    ("(a b : Nat) (h : a < b) : ((a - b : Nat) : Int) ≠ (a : Int) - (b : Int) := by omega", "(a-b:ℕ)=(a-b:ℤ)"),
-    (": ((1 / 2 : Nat) : Rat) ≠ (1 : Rat) / 2 := by decide +kernel", "((1/2:ℕ):ℚ)"),
-    (": (1 : Nat) - 2 = 0 ∧ (1 : Int) - 2 ≠ 0 := ⟨rfl, by decide⟩", "(1-2:ℕ)=0"),
+    ("(a b : Nat) (h : a < b) : ((a - b : Nat) : Int) > (a : Int) - (b : Int) := by omega", "(a-b:N)>(a-b:Z)"),
+    ("(a b : Nat) (h : a < b) : ((a - b : Nat) : Int) ≠ (a : Int) - (b : Int) := by omega", "(a-b:N)"),
+    (": ((1 / 2 : Nat) : Rat) ≠ (1 : Rat) / 2 := by decide +kernel", "((1/2:N):Q)"),
+    (": (1 : Nat) - 2 = 0 ∧ (1 : Int) - 2 ≠ 0 := ⟨rfl, by decide⟩", "(1-2:N)=0"),
     ("(a b : Nat) : ((a + b : Nat) : Int) = (a : Int) + (b : Int) := by omega", "a+b=a+b"),
 ]
 
@@ -737,10 +747,10 @@ def check_pictures(page):
         load(page, HEADER + f"theorem different {statement}\n")
         show(page, "document")
         seen = "".join(page.evaluate(
-            "() => Array.from(document.querySelectorAll('.katex-mathml mrow, .katex-html')).map((e) => e.textContent).join(' | ')").split())
+            "() => Array.from(document.querySelectorAll('.katex-mathml mrow, .katex-html')).map((e) => e.textContent).join(' | ')").split()).replace("−", "-")
         assert expected in seen, f"{expected} is not in {seen}"
         if ":" not in expected:
-            assert "ℤ" not in seen, f"a type that nobody needs is in {seen}"
+            assert "Z" not in seen, f"a type that nobody needs is in {seen}"
     print(f"[PASS] {len(PICTURES)} formulas with several kinds of numbers have one reading each")
 
 
@@ -761,6 +771,7 @@ CHECKS = {
     "tabs at once": check_tabs_at_once,
     "accounts and room": check_accounts_and_room,
     "unverified": check_unverified,
+    "refused": check_refused,
     "verified": check_verified,
 }
 

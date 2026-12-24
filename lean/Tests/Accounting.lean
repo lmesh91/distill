@@ -5,7 +5,8 @@ import Distill
 
 The documents in `tests/review` are those of an independent review, and more like them. In each of
 `unverified`, something is not checked, and most of them have it where Distill shows nothing: in a private
-theorem, an instance, an example, a macro. `verified` has the same kinds of things done right.
+theorem, an instance, an example, a macro. `refused` has statements that
+Distill once took for something else, and errors beside what is right. `verified` has the same kinds of things done right.
 -/
 
 namespace Distill.Tests.Accounting
@@ -15,7 +16,7 @@ open Lean Distill Distill.Core
 private unsafe def accountsUnsafe : IO (Array (String × Bool × Accounting)) := do
   let env ← importDistill
   let mut out := #[]
-  for (dir, expected) in [("unverified", false), ("verified", true)] do
+  for (dir, expected) in [("unverified", false), ("refused", false), ("verified", true)] do
     let dir := System.FilePath.mk s!"../tests/review/{dir}"
     for file in ← dir.readDir do
       let inspection ← (← checkFile env file.path).inspection

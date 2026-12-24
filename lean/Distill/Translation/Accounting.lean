@@ -158,8 +158,8 @@ def CommandFacts.of (state : Command.State) (stx : Syntax) (line : Nat) (hasErro
     wrong := wrong.push (unknown "this command" "Lean's kernel was told not to check it")
   if stx.isOfKind ``Parser.Command.exit then
     wrong := wrong.push (unknown "everything after #exit" "Lean does not read it")
-  if hasErrors then wrong := wrong.push (unknown "this command" "Lean reports an error in it")
-  else
+  -- An error says itself that something is missing.
+  unless hasErrors do
     for name? in seen.declared do
       let isThere := match name? with
         | some name =>
@@ -303,20 +303,23 @@ private def countObligations (commands : Array CommandFacts) (env : Environment)
         unless taint.isEmpty do unchecked := unchecked.push (problem "an example" c.line taint)
   return ((obligations, unchecked), sound)
 
-/-- The account of `commands`. Whatever is found about them, it is not complete if there is an error in one. -/
+/-- The commands in which Lean reports an error. -/
+private def errorsIn (commands : Array CommandFacts) : Array Unchecked :=
+  commands.filter (·.hasErrors) |>.map fun c =>
+    { what := "this command", line := c.line, status := .unverified, reason := "Lean reports an error in it" }
+
+/-- The account of `commands`. -/
 def Accounting.compute (commands : Array CommandFacts) (env : Environment) (isFinished : Bool)
     (sound : SoundImports) : Accounting × SoundImports :=
   let ((obligations, unchecked), sound) := countObligations commands env sound
-  (.of (isFinished && commands.all (!·.hasErrors)) obligations unchecked, sound)
+  (.of isFinished obligations (errorsIn commands ++ unchecked), sound)
 
 /-- A document in which Lean reports an error is never verified, and neither is one that it has not read to the end. -/
 theorem Accounting.compute_verified {commands : Array CommandFacts} {env : Environment} {isFinished : Bool}
     {sound : SoundImports} (h : (compute commands env isFinished sound).1.isVerified = true) :
     isFinished = true ∧ ∀ c ∈ commands, c.hasErrors = false := by
-  simp [compute, Accounting.of] at h
-  exact ⟨h.1.1.1, fun c hc => by
-    obtain ⟨i, hi, rfl⟩ := Array.mem_iff_getElem.mp hc
-    exact h.1.1.2 i hi⟩
+  simp [compute, Accounting.of, errorsIn] at h
+  exact ⟨h.1.1, h.2.1⟩
 
 /-- What is known about the commands of one version of a document. -/
 structure DocumentFacts where
