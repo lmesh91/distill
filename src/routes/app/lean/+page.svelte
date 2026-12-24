@@ -647,6 +647,8 @@ open Distill Distill.English
 
 	let latestFile = 0;
 	let fileProblem = $state('');
+	/** Someone tried to change a statement that can only be changed in Lean. */
+	let isLockedShown = $state(false);
 
 	async function handleFileLoad(e: Event) {
 		const input = e.currentTarget as HTMLInputElement;
@@ -1057,10 +1059,13 @@ open Distill Distill.English
 		</div>
 	</header>
 
-	{#if draftProblem || fileProblem || elsewhere || restored}
+	{#if draftProblem || fileProblem || isLockedShown || elsewhere || restored}
 		<p class="notice" class:problem={draftProblem || fileProblem} role="status">
 			{#if fileProblem}
 				{fileProblem}
+			{:else if isLockedShown}
+				This statement was written in Lean, and Distill cannot turn a change of its English back
+				into the same Lean. Change it in Code view.
 			{:else if draftProblem === 'full'}
 				This browser has no more room for drafts, so your last changes are not kept. Delete drafts
 				that you do not need in the File menu, or save the document to a file.
@@ -1074,19 +1079,20 @@ open Distill Distill.English
 			{:else if restored}
 				This is your draft from {new Date(restored.savedAt).toLocaleString()}.
 			{/if}
-			{#if elsewhere && !fileProblem && !draftProblem}
+			{#if elsewhere && !fileProblem && !isLockedShown && !draftProblem}
 				<button
 					type="button"
 					class="tool-btn"
 					onclick={() => elsewhere && openDraft(elsewhere.draft)}>Show the other version</button
 				>
 			{/if}
-			{#if !draftProblem || fileProblem}
+			{#if !draftProblem || fileProblem || isLockedShown}
 				<button
 					type="button"
 					class="close-notice"
 					onclick={() => {
 						if (fileProblem) fileProblem = '';
+						else if (isLockedShown) isLockedShown = false;
 						else if (elsewhere) elsewhere = null;
 						else restored = null;
 					}}
@@ -1262,6 +1268,7 @@ open Distill Distill.English
 						{suggestionsFor}
 						showHeader={false}
 						onuseredit={handleEnglishUserEdit}
+						onlocked={() => (isLockedShown = true)}
 						oncursor={handleEnglishCursor}
 						onhoverline={handleHoverEnglishLine}
 						onscrollline={handleEnglishScrollLine}

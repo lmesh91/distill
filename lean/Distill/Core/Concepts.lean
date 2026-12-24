@@ -486,6 +486,12 @@ private def wordClassOf (keyword : String) : Option WordClass :=
   | "operation" => some .operation
   | _ => none
 
+/-- The parts of the command for `form` with that keyword. -/
+def partsOfConcept (keyword form : String) : PartsOfWords := fun stx => do
+  guard (stx.isOfKind ``conceptCmd && stx[0].isNone && stx[3].isNone && stx[5].isNone && !stx[7].isNone)
+  guard ((stx[2].reprint.getD "").trimAscii.toString == keyword && stx[4].isStrLit? == some form)
+  return (stx[6].getArgs, ⟨stx[7][1]⟩)
+
 @[command_elab conceptCmd] def elabConceptCmd : CommandElab := fun stx => do
   let wordClass? := wordClassOf ((stx[2].reprint.getD "").trimAscii.toString)
   let some form := stx[4].isStrLit? | throwUnsupportedSyntax

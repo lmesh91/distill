@@ -1,18 +1,22 @@
 import Lean.Elab.Command
-import Distill.Core.Meaning
+import Distill.Core.Interface
+import Distill.Core.SameTheorem
 import Distill.Core.Universes
 
 /-!
-# Lean that says the same
+# Text that says the same
 
-Distill writes Lean for declarations that were written in English. A formula as Lean prints it can say something else
-when it is read again: `(1 : Int) - 2 = 0` is printed as `1 - 2 = 0`, which is about natural numbers and true. So the
-text alone is not enough to show it to anyone.
+Distill writes Lean for declarations that were written in English, and English for those that were written in Lean. A
+formula as Lean prints it can say something else when it is read again: `(1 : Int) - 2 = 0` is printed as `1 - 2 = 0`,
+which is about natural numbers and true. So the text alone is not enough to show it to anyone.
 
-A `Faithful` is a text together with what it was found to say. There are two ways to one, and both are in this file:
-Lean reads the text again and finds the same declaration, or it is what the author wrote. Whatever shows Lean takes a
-`Faithful`, so a text that nobody has read again cannot be shown by mistake. If there is none, what the author wrote is
-shown, which Lean can always read.
+A `Faithful` is a text that was read again, as a whole, and that says what it should. There is no way to one that leaves
+out a part of the text: whatever makes one is in this file, takes the finished text and parses that, and there is nothing
+to add to it afterwards. Whatever shows Lean takes a `Faithful`, so a text that nobody has read again cannot be shown by
+mistake. If there is none, what the author wrote is shown, which Lean can always read.
+
+Distill writes English in more ways than it can read. So its `Sentences` are either `Faithful`, or they say themselves
+that nobody has read them again, and the page says it too. Sentences that say something else are never shown.
 
 This is about writing down what Lean understood, and says nothing about whether Lean understood the author. That is a
 question of its own: see `English/Understood.lean`.
@@ -22,13 +26,10 @@ namespace Distill.Core
 
 open Lean Meta Elab Command
 
-/-- Lean source that says what a declaration says. -/
+/-- Source that says what a declaration says. -/
 structure Faithful where
   private mk ::
-  /-- The text. -/
   source : String
-  /-- What it says, with what the file says about the things that it mentions. -/
-  private meaning? : Option String
   deriving Repr, BEq
 
 /-- It is shown as its text. -/
@@ -37,28 +38,33 @@ instance : ToJson Faithful := ⟨(toJson ·.source)⟩
 /-- Nobody else can say that a text was read. -/
 instance : FromJson Faithful := ⟨fun _ => throw "only Distill can say what a text says"⟩
 
-/-- Which arguments a type leaves to Lean, also those of the functions and claims in it. -/
-private partial def visibilities : Expr → List String
-  | .forallE _ t b i => (match i with
-      | .default => "()" | .implicit => "{}" | .strictImplicit => "⦃⦄" | .instImplicit => "[]") :: visibilities t ++ visibilities b
-  | .lam _ t b _ => visibilities t ++ visibilities b
-  | .app f a => visibilities f ++ visibilities a
-  | .letE _ t v b _ => visibilities t ++ visibilities v ++ visibilities b
-  | .mdata _ e | .proj _ _ e => visibilities e
-  | _ => []
-
-/-- What a declaration says, and how it is used. Nothing if Lean does not know all of it. -/
-private def fullMeaning? (env : Environment) (name : Name) (type : Expr) : Option String := do
-  return s!"{← meaningOf? env name type} {String.join (visibilities type)}"
-
-/-- Whether it still says that in `env`: something that it mentions can have been changed. -/
-def Faithful.isCurrent (f : Faithful) (env : Environment) (name : Name) (type : Expr) : Bool :=
-  f.meaning?.isSome && fullMeaning? env name type == f.meaning?
-
 /-- What the author wrote says what it says. -/
 def Faithful.ofAuthor (stx : Syntax) : Option Faithful :=
   let source := (stx.unsetTrailing.reprint.getD "").trimAscii.toString
-  if source.isEmpty then none else some { source, meaning? := none }
+  if source.isEmpty then none else some { source }
+
+/-! ## Reading -/
+
+/-- The commands of a text, one after another. -/
+private partial def commandsIn (pmctx : Parser.ParserModuleContext) (source : String) : Option (Array Syntax) :=
+  let input := Parser.mkInputContext source "<Distill>"
+  let rec go (state : Parser.ModuleParserState) (found : Array Syntax) : Option (Array Syntax) :=
+    let (stx, state, messages) := Parser.parseCommand input pmctx state {}
+    if messages.hasErrors then none
+    else if Parser.isTerminalCommand stx then some found
+    else go state (found.push stx)
+  go {} #[]
+
+private def commandsOf (source : String) : CommandElabM (Option (Array Syntax)) := do
+  let scope := (← get).scopes.head!
+  return commandsIn { env := ← getEnv, options := scope.opts, currNamespace := scope.currNamespace, openDecls := scope.openDecls } source
+
+/-- The only command of a text, read where an expression is. -/
+private def commandIn? (source : String) : MetaM (Option Syntax) := do
+  let ctx ← readThe Core.Context
+  let some #[stx] := commandsIn { env := ← getEnv, options := ctx.options, currNamespace := ctx.currNamespace, openDecls := ctx.openDecls } source
+    | return none
+  return some stx
 
 /-- `false` if it takes too long to find out. -/
 private def withoutLongSearch (act : MetaM Bool) : MetaM Bool := do
@@ -66,13 +72,8 @@ private def withoutLongSearch (act : MetaM Bool) : MetaM Bool := do
     fun _ => return false
 
 /-- Read `binders` as a command does, which lets Lean add what they leave out, and then what comes after them. -/
-private def readUnder (binders : String) (body : TermElabM Expr) (close : Array Expr → Expr → MetaM Expr) :
+private def readUnder (binders : Array Syntax) (body : TermElabM Expr) (close : Array Expr → Expr → MetaM Expr) :
     TermElabM (Option Expr) := do
-  let env ← getEnv
-  let some binders := (if binders.isEmpty then some #[] else
-    match Parser.runParserCategory env `term s!"∀{binders}, True" with
-    | .ok stx => some stx[1].getArgs
-    | .error _ => none) | return none
   Term.withoutErrToSorry <| Term.withAutoBoundImplicit <| Term.elabBinders binders fun xs => do
     let read ← body
     Term.synthesizeSyntheticMVarsNoPostponing
@@ -81,99 +82,182 @@ private def readUnder (binders : String) (body : TermElabM Expr) (close : Array 
     let read ← instantiateMVars (← Term.levelMVarToParam (← instantiateMVars (← close xs (← instantiateMVars read))))
     return if read.hasMVar then none else some read
 
+/-- Whether the arguments of both types have the same default values, which `isDefEq` does not look at. -/
+private partial def haveSameDefaults (a b : Expr) : MetaM Bool := do
+  let (.forallE x t p i, .forallE _ s q _) := (a.consumeMData, b.consumeMData) | return a.isForall == b.isForall
+  if t.isOptParam != s.isOptParam || t.isAutoParam != s.isAutoParam then return false
+  if t.isOptParam || t.isAutoParam then unless ← withReducibleAndInstances (isDefEq t.appArg! s.appArg!) do return false
+  withLocalDecl x i t fun x => haveSameDefaults (p.instantiate1 x) (q.instantiate1 x)
+
+/-- Whether `read` is the same theorem for whoever uses it: with the same arguments, each given in the same way and with the
+same name, and with the same universes. -/
+private def isSameToUse (type read : Expr) : MetaM Bool := do
+  if visibilities read != visibilities type || !keepsNames type read then return false
+  upToUniverses type read fun read => withReducibleAndInstances (isDefEq read type) <&&> haveSameDefaults type read
+
 /-! ## Statements -/
 
-/-- Read the statement `theorem name binders : claim` again. It has to be `type`, with the same universes and the same implicit
-arguments. `write` makes the text of the declaration from both, and may add nothing to what they say. -/
-def Faithful.statement? (name : Name) (type : Expr) (binders claim : String) (write : String → String → String) :
+/-- Read the Lean theorem `source` again, which ends where its proof starts. It has to be the theorem `name`, or an example
+if `isExample`, with these modifiers, and state `type`, with the same universes and arguments. -/
+def Faithful.statement? (name : Name) (type : Expr) (source : String) (modifiers : WrittenModifiers := {}) (isExample := false) :
     MetaM (Option Faithful) := withoutModifyingState do
-  let env ← getEnv
-  let .ok claimStx := Parser.runParserCategory env `term claim | return none
+  let some stx ← commandIn? (source ++ " sorry") | return none
+  unless stx.isOfKind ``Parser.Command.declaration && modifiers.areIn stx[0] do return none
+  let body := stx[1]
+  let ns ← getCurrNamespace
+  -- The type of an example can be left out.
+  let parts? := if isExample then (if body.isOfKind ``Parser.Command.example then some (body[1][0], body[1][1][0]) else none)
+    else if body.isOfKind ``Parser.Command.theorem && isNamed ns body[1] then some (body[2][0], body[2][1]) else none
+  let some (binders, claim) := parts? | return none
   let isSame ← withoutLongSearch <| Term.TermElabM.run' <| Term.withLevelNames (universesOf type).toList do
-    let some read ← readUnder binders (Term.elabType claimStx) (mkForallFVars · ·) | return false
-    if visibilities read != visibilities type then return false
-    upToUniverses type read fun read => withReducibleAndInstances (isDefEq read type)
-  return if isSame then some { source := write binders claim, meaning? := fullMeaning? env name type } else none
+    let some read ← readUnder binders.getArgs (Term.elabType claim[1]) (mkForallFVars · ·) | return false
+    isSameToUse type read
+  return if isSame then some { source } else none
+where
+  /-- With universes of its own, `theorem foo.{u}`, it is not written by Distill. -/
+  isNamed (ns : Name) (id : Syntax) : Bool :=
+    let written := id[0].getId
+    id[1].isNone && ((ns ++ written) == privateToUserName name || (`_root_ ++ privateToUserName name) == written)
 
-/-- Read `fun binders => body` again, as a command does that lets Lean add what the binders leave out. It has to be
-`value`. -/
-def Faithful.function? (value : Expr) (binders body : String) (write : String → String → String) :
-    MetaM (Option Faithful) := withoutModifyingState do
-  let env ← getEnv
-  let .ok bodyStx := Parser.runParserCategory env `term body | return none
+/-- The parts of a command that gives words to `fun binders => value`, or nothing if it does something else. -/
+abbrev PartsOfWords := Syntax → Option (Array Syntax × Term)
+
+/-- Read a command for words again, which `parts` takes apart. They have to mean `value`. -/
+def Faithful.words? (value : Expr) (source : String) (parts : PartsOfWords) : MetaM (Option Faithful) := withoutModifyingState do
+  let some stx ← commandIn? source | return none
+  let some (binders, body) := parts stx | return none
   let isSame ← withoutLongSearch <| Term.TermElabM.run' do
-    let some read ← readUnder binders (Term.elabTerm bodyStx none) (mkLambdaFVars · ·) | return false
+    let some read ← readUnder binders (Term.elabTerm body none) (mkLambdaFVars · ·) | return false
     upToUniverses value read fun read => withReducibleAndInstances (isDefEq read value)
-  return if isSame then some { source := write binders body, meaning? := fullMeaning? env .anonymous value } else none
+  return if isSame then some { source } else none
 
 /-! ## Whole declarations -/
-
-/-- The commands of a text, one after another. -/
-private partial def commandsOf (source : String) : CommandElabM (Option (Array Syntax)) := do
-  let scope := (← get).scopes.head!
-  let input := Parser.mkInputContext source "<Distill>"
-  let pmctx := { env := ← getEnv, options := scope.opts, currNamespace := scope.currNamespace, openDecls := scope.openDecls }
-  let rec go (state : Parser.ModuleParserState) (found : Array Syntax) : Option (Array Syntax) :=
-    let (stx, state, messages) := Parser.parseCommand input pmctx state {}
-    if messages.hasErrors then none
-    else if Parser.isTerminalCommand stx then some found
-    else go state (found.push stx)
-  return go {} #[]
 
 /-- The constants that are in `env` and not in `before`. -/
 private def addedTo (before env : Environment) : Array Name :=
   env.constants.foldStage2 (fun names n _ => if before.contains n then names else names.push n) #[]
 
-/-- Whether everything that `info` mentions, except for parts of `name`, is the same in both environments. The names are
-not enough: the file can define them in another way. -/
-private def sameSurroundings (env env' : Environment) (name : Name) (info : ConstantInfo) : Bool :=
-  (info.type.getUsedConstants ++ (info.value?.map (·.getUsedConstants)).getD #[]).all fun c =>
-    name.isPrefixOf c || match env.find? c, env'.find? c with
-      | some i, some i' => (meaningOf? env c i.type).isSome && meaningOf? env c i.type == meaningOf? env' c i'.type
-      | _, _ => false
-
-/-- Read a definition, a structure or an inductive type again, where it was made: `before` is the environment without
-it. It has to become the same declaration, with the same values, constructors, universes and implicit arguments, and with
-the same documentation. -/
-def Faithful.declaration? (before : Environment) (name : Name) (source : String) : CommandElabM (Option Faithful) := do
+/-- Read the declaration `name` again, where it was made: `before` is the environment without it. This says how much of it the
+text gives back. What attributes do cannot be compared, so `hasModifiers` says whether the command has those that it
+should. -/
+private def readDeclaration (before : Environment) (name : Name) (source : String) (hasModifiers : Syntax → Bool) :
+    CommandElabM Likeness := do
   let env ← getEnv
-  let some info := env.find? name | return none
-  let some meaning := fullMeaning? env name info.type | return none
-  let doc? ← findDocString? env name
+  unless env.contains name do return .other
   let saved ← get
   try
     withReader ({ · with snap? := none, cancelTk? := none }) do
       modify ({ · with env := before, messages := {}, infoState := { enabled := false }, snapshotTasks := #[] })
       -- Nothing may be found out later.
       modifyScope fun s => { s with opts := Elab.async.set s.opts false }
-      let some commands ← commandsOf source | return none
+      let some commands ← commandsOf source | return .other
+      let some first := commands[0]? | return .other
+      -- What follows it can give it a symbol or a name, and is no declaration.
+      if commands.toList.tail.any (·.isOfKind ``Parser.Command.declaration) then return .other
       for stx in commands do withRef .missing <| elabCommand stx
-      if (← get).messages.hasErrors then return none
+      if (← get).messages.hasErrors then return .other
       let again ← getEnv
-      let some info' := again.find? name | return none
       -- The text declares nothing else.
-      unless (addedTo before again).all env.contains do return none
-      if info.levelParams.length != info'.levelParams.length || isProtected env name != isProtected again name then return none
-      if (← findDocString? again name) != doc? then return none
-      let isSame ← if fullMeaning? again name info'.type == some meaning then pure true else
-        -- Lean can find the same instance in another way.
-        if visibilities info.type != visibilities info'.type then pure false else
-        match info, info' with
-        | .defnInfo d, .defnInfo d' => if !(sameSurroundings env again name info' && sameSurroundings env again name info) then pure false else
-          liftTermElabM do
-          let rename (e : Expr) := e.instantiateLevelParams d'.levelParams (d.levelParams.map mkLevelParam)
-          withReducibleAndInstances <| isDefEq d.type (rename d'.type) <&&> isDefEq d.value (rename d'.value)
-        | _, _ => pure false
-      return if isSame then some { source, meaning? := meaning } else none
-  catch _ => return none
+      unless (addedTo before again).all env.contains do return .other
+      let messages := (← get).messages
+      -- Compared where everything is known that the file knows.
+      set { saved with messages }
+      let found ← compareInterfaces env again name
+      return if found == .sameUse && !hasModifiers first then .sameMeaning else found
+  catch _ => return .other
   finally set saved
 
-/-- The first of these texts that says what `name` says. -/
-def Faithful.first? (before : Environment) (name : Name) (texts : List (CommandElabM String)) :
+/-- A definition, a structure or an inductive type for which `source` is the same to everyone who uses it. -/
+def Faithful.declaration? (before : Environment) (name : Name) (source : String) (hasModifiers : Syntax → Bool) :
     CommandElabM (Option Faithful) := do
+  return if (← readDeclaration before name source hasModifiers) == .sameUse then some { source } else none
+
+/-- The first of these texts in Lean that says what `name` says. -/
+def Faithful.first? (before : Environment) (name : Name) (modifiers : WrittenModifiers) (texts : List (CommandElabM String)) :
+    CommandElabM (Option Faithful) := do
+  let hasModifiers (stx : Syntax) := stx.isOfKind ``Parser.Command.declaration && modifiers.areIn stx[0]
   for text in texts do
     let some text ← (try some <$> text catch _ => pure none) | continue
-    if let some found ← Faithful.declaration? before name text then return found
+    if let some found ← Faithful.declaration? before name text hasModifiers then return found
   return none
+
+/-! ## English -/
+
+/-- What Distill writes in English for a declaration in Lean. -/
+inductive Sentences where
+  /-- They can take the place of the Lean, if these lines are above them: nobody who uses the declaration can tell. Both
+  were read again together. -/
+  | exact (above : String) (text : Faithful)
+  /-- They say the same, but Lean would make a declaration of them that is used in another way. -/
+  | same (text : Faithful)
+  /-- Distill cannot read them itself. Whoever shows them has to say so. -/
+  | unread (text : String)
+  deriving Repr, BEq
+
+def Sentences.text : Sentences → String
+  | .exact _ text | .same text => text.source
+  | .unread text => text
+
+def Sentences.above? : Sentences → Option String
+  | .exact above _ => if above.isEmpty then none else some above
+  | _ => none
+
+/-- Only sentences that can take the place of the Lean are a plain text, so that nothing can overlook the others. -/
+instance : ToJson Sentences where
+  toJson
+    | .exact _ text => toJson text
+    | .same text => Json.mkObj [("text", toJson text), ("doubt", "use")]
+    | .unread text => Json.mkObj [("text", toJson text), ("doubt", "meaning")]
+
+instance : FromJson Sentences := ⟨fun _ => throw "only Distill can say what a text says"⟩
+
+/-- What a reader is told, which is not how an argument is given. -/
+private def asRead (type : Expr) : Expr := go (withoutDefaults type)
+where go : Expr → Expr
+  | .forallE x t b _ => .forallE x t (go b) .default
+  | e => e
+
+/-- Read the statement `text` again. With `proof` it is a command, and `typeOf` is what reads that. There is no result if it
+says something else than `type`. `aboves` are lines that can be above it, to say what is only for Lean. -/
+def Sentences.statement? (type : Expr) (aboves : List String) (text proof : String) (typeOf : Syntax → CommandElabM Expr) :
+    CommandElabM (Option Sentences) := do
+  let read? (source : String) : CommandElabM (Option Expr) := do
+    try
+      let some #[stx] ← commandsOf (source ++ proof) | return none
+      let read ← typeOf stx
+      return if read.hasSorry || read.hasMVar then none else some read
+    catch _ => return none
+  let mut plain? : Option Expr := none
+  for above in aboves do
+    let some read ← read? (if above.isEmpty then text else s!"{above}\n{text}") | continue
+    if plain?.isNone then plain? := some read
+    if ← liftTermElabM (withoutLongSearch (isSameToUse type read)) then return some (.exact above { source := text })
+  let some read := plain? | return some (.unread text)
+  -- What takes too long to compare is not known to be the same, or to be something else.
+  let same? ← try some <$> liftTermElabM (withCurrHeartbeats <| withReducibleAndInstances <| sameTheorem (asRead type) (asRead read))
+    catch _ => pure none
+  let some isSame := same? | return some (.unread text)
+  return if isSame then some (.same { source := text }) else none
+
+/-- Read a definition, a structure or an inductive type again, with each of `aboves` above the text until one makes it the
+same declaration. -/
+def Sentences.declaration (before : Environment) (name : Name) (aboves : List String) (text : String)
+    (hasModifiers : Syntax → Bool) : CommandElabM Sentences := do
+  let mut isRead := false
+  for above in aboves do
+    match ← readDeclaration before name (if above.isEmpty then text else s!"{above}\n{text}") hasModifiers with
+    | .sameUse => return .exact above { source := text }
+    | .sameMeaning => isRead := true
+    | .other => pure ()
+  return if isRead then .same { source := text } else .unread text
+
+/-- Read words for something that Lean can say already. `valueOf` is what reads them. -/
+def Sentences.words (value : Expr) (text : String) (valueOf : Syntax → CommandElabM Expr) : CommandElabM Sentences := do
+  let isSame ← try
+      let some #[stx] ← commandsOf text | return .unread text
+      let read ← valueOf stx
+      liftTermElabM <| withoutLongSearch <| upToUniverses value read fun read => withReducibleAndInstances (isDefEq read value)
+    catch _ => pure false
+  return if isSame then .exact "" { source := text } else .unread text
 
 end Distill.Core

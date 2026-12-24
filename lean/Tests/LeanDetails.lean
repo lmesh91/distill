@@ -37,7 +37,7 @@ run_cmd do
     unless errors.isEmpty do throwError "{header}\n{errors}"
     let some d := doc.declarations[0]? | throwError "nothing in {header}"
     -- As an edit of the statement in Document view leaves it.
-    let english : String := (d.leanDetails?.elim "" (fun t : String => t ++ "\n")) ++ d.englishHeader?.get!
+    let english : String := (d.leanDetails?.elim "" (fun t : String => t ++ "\n")) ++ d.englishText
     let (env', doc', errors') ← run s!"{english}\nproof\n  {proof}\n{use}"
     unless errors'.isEmpty do throwError "{english}\n{errors'}"
     let some d' := doc'.declarations[0]? | throwError "nothing in {english}"

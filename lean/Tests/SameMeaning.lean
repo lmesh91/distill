@@ -50,7 +50,11 @@ private def meaningOf (source : String) : CommandElabM (Option String) := do
 run_cmd do
   for (a, b, areSame) in [
       ("theorem t : (0 : Int) = 0 := rfl", "theorem t : (0 : Nat) = 0 := rfl", false),
-      ("theorem t (n : Nat) : n = n := rfl", "theorem t {m : Nat} : m = m := rfl", true),
+      ("theorem t (n : Nat) : n = n := rfl", "theorem t (m : Nat) : m = m := rfl", true),
+      ("theorem t (n : Nat) : n = n := rfl", "theorem t {n : Nat} : n = n := rfl", false),
+      ("inductive t | yes | no", "inductive t | no | yes", false),
+      ("structure t where\n  a : Nat\n  b : Nat", "structure t where\n  b : Nat\n  a : Nat", false),
+      ("structure t where\n  a : Nat := 1", "structure t where\n  a : Nat := 2", false),
       ("theorem t (n : Nat) (e : Empty) : n = n := rfl", "theorem t (n : Nat) : n = n := rfl", false),
       -- The same words about something else that the file defines.
       ("def p (n : Nat) := n = 0\ntheorem t : p 0 := rfl", "def p (n : Nat) := n = n\ntheorem t : p 0 := rfl", false),

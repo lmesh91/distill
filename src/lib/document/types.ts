@@ -1,5 +1,6 @@
 import type { Joined } from './pieces.ts';
 import type {
+	EnglishDoubt,
 	DocumentInspection,
 	MemberLine,
 	NotationEntry,
@@ -151,6 +152,8 @@ export interface DeclBlock {
 	/** The header goes on in the line where the block above ends. */
 	joined?: Joined;
 	englishHeaderLines: string[] | null;
+	/** Why `englishHeaderLines` cannot take the place of the Lean, which then can only be changed in Lean. */
+	englishDoubt?: EnglishDoubt;
 	leanHeaderLines: string[] | null;
 	/** The `preface` that this header in Lean gets if English takes its place. */
 	leanDetails?: string[];

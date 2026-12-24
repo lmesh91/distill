@@ -9,6 +9,7 @@ import Distill.Informalize.Plan
 import Distill.Informalize.TraceOmega
 import Distill.Informalize.Definitions
 import Distill.Informalize.Members
+import Distill.English.ReadAgain
 
 /-!
 # Distill.Informalize
@@ -131,28 +132,29 @@ end
 private partial def hasAnyAdmittedStep (arr : Array InteractiveStep) : Bool :=
   arr.any fun st => st.admitted || hasAnyAdmittedStep st.children
 
-/-- See `InteractiveDecl.leanDetails?`. -/
-private def leanDetails? (d : ExtractedDecl) (english : String) : IO (Option String) := do
-  if d.headerOrigin == .english then return none
-  let (name, binders) := d.signature
-  -- The first line is "distill theorem add zero".
-  let title := " ".intercalate (((english.splitOn "\n").headD "").splitOn " " |>.drop 2)
+/-- What can be above the English of a declaration to say what is only for Lean: its attributes and documentation, and
+if that is not enough, its name and its arguments, as they are written or else as Lean has them. The first one that leaves the
+declaration as it is will do. -/
+private def linesAbove (d : ExtractedDecl) : IO (WrittenModifiers × List String) := do
   let isTheorem := ["example", "theorem", "lemma"].contains d.role
-  let words := (english.split fun c => !(c.isAlphanum || c == '_' || c == '\'' || c == '.')).toStringList
-  -- A definition can say its own name: "We define double n to be n + n."
-  let isNamed := d.role == "example" || title.toLower.replace " " "_" == name || (!isTheorem && words.contains name)
-  let isPlain ← try d.ctx.runMetaM {} <| forallTelescope d.declType fun xs _ => xs.allM fun x => do
-      return (← x.fvarId!.getBinderInfo).isExplicit && !(← isProof x) catch _ => pure false
-  let signature := if isNamed && (isPlain || binders.isEmpty) then #[] else
-    #[" ".intercalate (["distill_signature"] ++ (if d.role == "example" then [] else [name]) ++ (if isPlain then [] else binders.toList))]
-  let keywords := d.modifiers.keywords
-  let signature := if signature.isEmpty && !keywords.isEmpty && d.modifiers.attributes.isEmpty && d.modifiers.doc?.isNone then
-    #[s!"distill_signature {name}"] else signature
   -- The words for what is defined are in the English.
   let isInEnglish (a : String) := !isTheorem && a.startsWith "distill_" && !["distill_unfold", "distill_ext"].any (a.startsWith ·)
-  let modifiers := { d.modifiers with attributes := d.modifiers.attributes.filter (!isInEnglish ·) }
-  let shown := modifiers.show signature
-  return if shown.isEmpty then none else some shown.trimAsciiEnd.toString
+  let attributes := d.modifiers.attributes.filter (!isInEnglish ·)
+  -- `abbrev` is a definition with these attributes.
+  let isAbbreviation := d.role == "definition" && getReducibilityStatusCore d.ctx.env d.declName == .reducible &&
+    !["reducible", "abbrev_reducible"].any attributes.contains
+  let modifiers := { d.modifiers with attributes := if isAbbreviation then #["inline", "reducible"] ++ attributes else attributes }
+  let (written, binders) := d.signature
+  let name := if d.role == "example" then [] else
+    [if written.isEmpty then (privateToUserName d.declName).replacePrefix d.ctx.currNamespace .anonymous |>.toString else written]
+  let signature (binders : List String) := " ".intercalate (["distill_signature"] ++ name ++ binders)
+  let all ← try d.ctx.runMetaM {} <| forallTelescope d.declType fun xs _ => return [(← formatFVarBinders xs).trimAscii.toString]
+    catch _ => pure []
+  let signatures := [[], [signature []], [signature binders.toList], [signature all]]
+  let lines := signatures.map fun s => (modifiers.show s.toArray).trimAsciiEnd.toString
+  -- Lean's keywords need an attribute or a comment before them.
+  let lines := if modifiers.keywords.isEmpty then lines else lines.filter fun l => l.startsWith "@[" || l.startsWith "/-"
+  return (modifiers, lines.eraseDups)
 
 /-- Render a step. One that cannot be rendered is shown as Lean, and does not take the rest of the
 document with it. -/
@@ -168,7 +170,7 @@ private def renderOrShowAsLean (d : ExtractedDecl) (ps : PlannedStep) (isFirstBr
 /-- Informalize one `ExtractedDecl` into its `InteractiveDecl`, with canonical formalizable
 `Distill.English` source text. -/
 def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
-    (extraNotations : Array NotationEntry := #[]) :
+    (extraNotations : Array NotationEntry := #[]) (before? : Option Environment := none) :
     IO InteractiveDecl := do
   let attached :=
     Id.run do
@@ -203,9 +205,12 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
       (stmtOk := !hasErrors)
       (proofOk := !hasErrors)
       (hasSorry := d.hasSorry)
-      (hasGaps := false)
+      (hasGaps := d.hasCitationWarning)
       (hasDisallowedAxiom := !d.disallowedAxioms.isEmpty)
       (disallowedAxioms := d.disallowedAxioms)
+    let englishHeader? ← if d.headerOrigin == .english then pure none else do
+      let (modifiers, aboves) ← linesAbove d
+      some <$> English.readDeclarationAgain d.ctx before? d.declName modifiers aboves engSource
     return {
       id := makeDocumentId (toString d.declName) []
       declName := toString d.declName
@@ -218,9 +223,9 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
       isTermProof := true
       meaning? := meaningOf? d.ctx.env d.declName d.declType
       statement? := some stmtUi
-      englishHeader? := some engSource
+      englishHeader?
       leanHeader? := leanSource?
-      leanDetails? := ← leanDetails? d engSource
+      leanDetails? := englishHeader?.bind (·.above?)
       fullEnglish? := some engSource
       attachedNotations := attached
       verification
@@ -237,6 +242,12 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
           renderLeanHeader d.declName d.declType d.title? d.role d.ctx.currNamespace
             (d.arity? <|> if d.headerOrigin == .english then d.binderCount? else none) d.modifiers
       catch _ => pure none
+    let english? ← if d.headerOrigin == .english then pure none else do
+      let (modifiers, aboves) ← linesAbove d
+      English.readStatementAgain d.ctx d.declType modifiers aboves engHeader
+    -- Sentences that say something else are not shown to anyone.
+    let isAnother := d.headerOrigin != .english && english?.isNone
+    let stmtUi : Phrase := if isAnother then { text := #[.code ((leanHeader?.map (·.source)).getD (toString d.declName))] } else stmtUi
     let planned ← planDecl d
     let mut rawSteps : Array InteractiveStep := #[]
     let mut seenBr := false
@@ -258,6 +269,8 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
       (hasGaps := d.hasOpenGoals || d.hasCitationWarning)
       (hasDisallowedAxiom := !d.disallowedAxioms.isEmpty)
       (disallowedAxioms := d.disallowedAxioms)
+    let proof ← collectEngStepPairs "  " (planned.toList.zip steps.toList)
+    let fullEnglish? := if isAnother then none else some (s!"{engHeader}\nproof\n" ++ "\n".intercalate proof)
     return {
       id := makeDocumentId (toString d.declName) []
       declName := toString d.declName
@@ -274,11 +287,10 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
       meaning? := meaningOf? d.ctx.env d.declName d.declType
       statement? := some stmtUi.text
       statementSource? := d.writtenStatement? <|> stmtUi.sourceText?
-      englishHeader? := some engHeader
+      englishHeader? := english?
       leanHeader?
-      leanDetails? := ← leanDetails? d engHeader
-      fullEnglish? := some (s!"{engHeader}\nproof\n" ++
-        String.intercalate "\n" (← collectEngStepPairs "  " (planned.toList.zip steps.toList)))
+      leanDetails? := english?.bind (·.above?)
+      fullEnglish?
       attachedNotations := attached
       verification
       steps

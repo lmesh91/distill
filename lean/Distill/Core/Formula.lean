@@ -39,14 +39,6 @@ structure Formula where
   origin? : Option FactOrigin := none
   deriving Inhabited
 
-/-- `e` without the marks for arguments that Lean can fill in, which are not mathematics. -/
-private partial def withoutDefaults (e : Expr) : Expr :=
-  let isHint (e : Expr) := e.isAppOfArity ``binderNameHint 6
-  if (e.find? fun e => e.isAutoParam || e.isOptParam || isHint e).isNone then e
-  else e.replace fun e =>
-    if e.isAutoParam || e.isOptParam then some (withoutDefaults e.appFn!.appArg!)
-    else if isHint e then some (withoutDefaults e.appArg!) else none
-
 /-- The formula `e`, where we are now. -/
 def Formula.of (e : Expr) (inWords : Bool := false) : MetaM Formula :=
   return { expr := withoutDefaults (← instantiateMVars e), lctx := ← getLCtx, mctx := ← getMCtx, inWords }

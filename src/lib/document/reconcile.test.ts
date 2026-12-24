@@ -1449,3 +1449,73 @@ test('A structure is shown in words, and as it is written while a line is edited
 	assert.deepEqual(now.lines, view.lines.with(2, '  x : Int'));
 	assert.equal((buildPreviewMeta(edited, now).lineRoles!.get(2) as any).said, undefined);
 });
+
+/** A document with one theorem in Lean, and an edit of the line `at` of its English. */
+function editOfHeader(
+	header: string,
+	said: string[],
+	doubt: string | null,
+	at: number,
+	line: string
+) {
+	const doc = reconcileInspection(
+		createUnstructuredDocument(`${header}\n  rfl`),
+		{
+			schemaVersion: 2,
+			semanticTokens: [],
+			lines: [],
+			declarations: [
+				{
+					id: 'decl:aa',
+					declName: 'aa',
+					role: 'theorem',
+					span: lineSpan(0, 1),
+					headerSpan: lineSpan(0, 0),
+					bodySpan: lineSpan(1, 1),
+					headerOrigin: 'lean',
+					englishHeader: doubt ? { text: said.join('\n'), doubt } : said.join('\n'),
+					verification: checked,
+					steps: []
+				}
+			]
+		} as any,
+		[]
+	);
+	const view = projectView(doc, 'english');
+	const op = mapViewChangeToOp(doc, 'english', view, {
+		fromLine: at,
+		toLineExclusive: at + 1,
+		replacementLines: [line],
+		fullText: view.lines.with(at, line).join('\n'),
+		oldLineCount: view.lines.length
+	});
+	return { doc, view, op };
+}
+
+test('English that could not be checked never takes the place of the Lean', () => {
+	const said = ['distill theorem aa', '  Let n be a natural number.', '  Then n = n.'];
+	const header = 'theorem aa (n : Nat) : n = n := by';
+	for (const doubt of ['use', 'meaning']) {
+		const { doc, view, op } = editOfHeader(header, said, doubt, 2, '  n = n.');
+		assert.equal(op, null, doubt);
+		const meta = buildPreviewMeta(doc, view);
+		assert.deepEqual(meta.lockedLines, [[0, 2]]);
+		const title = meta.lineRoles?.get(0);
+		assert.equal(
+			title?.kind === 'callout_header' && title.isUnread,
+			doubt === 'meaning' || undefined
+		);
+	}
+	const { doc, view, op } = editOfHeader(header, said, null, 2, '  n = n.');
+	assert.equal(op?.op, 'replace_decl_header');
+	assert.deepEqual(buildPreviewMeta(doc, view).lockedLines, []);
+});
+
+test('A space in a text is an edit, and one between words is not', () => {
+	const said = ['distill theorem aa', '  "a b" = "a b".'];
+	const header = 'theorem aa : "a b" = "a b" := by';
+	const inText = editOfHeader(header, said, null, 1, '  "a  b" = "a b".').op;
+	assert.ok(inText?.op === 'replace_decl_header' && inText.rawHeaderLines[1].includes('"a  b"'));
+	const words = ['distill theorem aa', '  Then n = n.'];
+	assert.equal(editOfHeader(header, words, null, 1, '  Then  n = n.').op, null);
+});

@@ -16,7 +16,8 @@ namespace Distill.Core
 
 open Lean Meta
 
-private partial def conjunctsOf (e : Expr) : Array Expr :=
+/-- `P`, `Q` and `R` for `P ∧ Q ∧ R`. -/
+partial def conjunctsOf (e : Expr) : Array Expr :=
   match e.consumeMData.and? with
   | some (p, q) => conjunctsOf p ++ conjunctsOf q
   | none => #[e]

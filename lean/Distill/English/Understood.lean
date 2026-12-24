@@ -32,7 +32,7 @@ where
   leaf (stx : Syntax) := if stx.getId.isAnonymous && stx.isIdent then #[] else ((stx.getRange? (canonicalOnly := true)).map (·, stx)).toArray
 
 /-- The parts of a declaration in English that say what it is about: not its title, its proof, or a notation. -/
-private def statementOf (stx : Syntax) : Array Syntax :=
+def statementOf (stx : Syntax) : Array Syntax :=
   let decl := if stx.isOfKind ``distillModified then stx[stx.getNumArgs - 1] else stx
   match decl.getKind with
   | ``distillTheoremCmd | ``distillLemmaCmd => #[decl[3]]

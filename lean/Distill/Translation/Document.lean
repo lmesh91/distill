@@ -236,12 +236,12 @@ private def declaresTheSame (old : TranslatedCommand) (new : CheckedCommand) : B
 /-! ## Translating -/
 
 private def translateChecked (cache : RenderCache) (c : CheckedCommand)
-    (fileNotations : Array (Name × NotationEntry)) : IO TranslatedCommand := do
+    (fileNotations : Array (Name × NotationEntry)) (before? : Option Environment) : IO TranslatedCommand := do
   let hadErrors := c.hasErrors
   let some tree := c.tree? |
     return { c with hadErrors, translation := {}, declared := #[], notations := #[]
                     extraNotations := #[], mentions? := none }
-  let result ← translateCommand cache tree hadErrors (notationsFor fileNotations) c.line
+  let result ← translateCommand cache tree hadErrors (notationsFor fileNotations) c.line before?
   let names := result.extracted.map (·.declName)
   let used := constantsUsed c.state.env names
   return { c with
@@ -276,7 +276,7 @@ def TranslatedDocument.update (base : TranslatedDocument) (commands : Array Chec
   for old in base.commands.take unchanged do
     done := done.push <| ←
       if sameNotations old then pure { old with isNew := false }
-      else translateChecked cache old.toCheckedCommand fileNotations
+      else translateChecked cache old.toCheckedCommand fileNotations (done.back?.map (·.state.env))
   -- The old commands that have not been compared yet.
   let mut rest := (base.commands.drop unchanged).toList
   let mut changes := Changes.nothing
@@ -298,7 +298,7 @@ def TranslatedDocument.update (base : TranslatedDocument) (commands : Array Chec
           done := done.push { old with toCheckedCommand := c, isNew := false }
           rest := below
           continue
-    let new ← translateChecked cache c fileNotations
+    let new ← translateChecked cache c fileNotations (done.back?.map (·.state.env))
     done := done.push new
     match rest with
     | old :: below =>

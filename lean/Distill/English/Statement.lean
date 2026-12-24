@@ -357,6 +357,18 @@ private def lowerStatementLines (lines : Array Syntax) :
   let (binders, some concl) ← lowerForm setting conclusion | unreachable!
   return (binders, concl)
 
+/-- What a theorem with these variables and this claim says. -/
+private def typeOfBinders (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder)) (claim : Term) : CommandElabM Expr :=
+  runTermElabM fun _ => do
+    let outside ← getLCtx
+    Term.withoutErrToSorry <| Term.withAutoBoundImplicit <| Term.elabBinders binders fun _ => do
+      let claim ← Term.elabType claim
+      Term.synthesizeSyntheticMVarsNoPostponing
+      -- With the objects that it uses without introducing them.
+      let xs := (← getLCtx).getFVars.filter fun x => !outside.contains x.fvarId!
+      let type ← instantiateMVars (← mkForallFVars xs (← instantiateMVars claim) (usedOnly := false))
+      instantiateMVars (← Term.levelMVarToParam type)
+
 def mkRpcSpan? (fm : FileMap) (startStx endStx : Syntax) : Option RpcSpan := do
   let s ← startStx.getPos? (canonicalOnly := true)
   let e ← endStx.getTailPos? (canonicalOnly := true)
@@ -410,62 +422,160 @@ def Preface.read (stx : Syntax) : Preface := Id.run do
 
 private abbrev Binder' := TSyntax `Lean.Parser.Term.bracketedBinder
 
-/-- `(x y : T)` as `(x : T)` and `(y : T)`, with their names and what they are. -/
-private def oneByOne (b : Binder') : CommandElabM (Array (Ident × Option Term × Binder')) := do
-  match b with
-  | `(bracketedBinder| ($xs* : $t)) => xs.filterMapM fun x => do
-      if x.raw.isIdent then return some (⟨x.raw⟩, some t, ← `(bracketedBinder| ($(⟨x.raw⟩) : $t))) else return none
-  | `(bracketedBinder| {$xs* : $t}) => xs.filterMapM fun x => do
-      if x.raw.isIdent then return some (⟨x.raw⟩, some t, ← `(bracketedBinder| {$(⟨x.raw⟩) : $t})) else return none
-  | _ => return #[]
+/-- One argument of a declaration, as it is written in Lean. -/
+private structure Argument where
+  name? : Option Ident := none
+  info : BinderInfo := .default
+  type? : Option Term := none
+  /-- `:= 0` or `:= by simp` -/
+  default? : Option Syntax := none
+  /-- As it was written, if this is not something with a name and a type. -/
+  written : Binder' := default
+  deriving Inhabited
 
-/-- The variables and the claim of a statement, with the names and the implicit arguments that the author's Lean has.
-What the statement does not have any more is left out. -/
+private def Argument.ofBinder (b : Binder') : Array Argument :=
+  let stx := b.raw
+  let named (names : Syntax) (info : BinderInfo) (type : Syntax) (default? : Option Syntax := none) :=
+    names.getArgs.map fun x =>
+      { name? := if x.isIdent then some ⟨x⟩ else none, info, type? := if type.isNone then none else some ⟨type[1]⟩, default?, written := b }
+  match stx.getKind with
+  | ``Lean.Parser.Term.explicitBinder => named stx[1] .default stx[2] stx[3].getOptional?
+  | ``Lean.Parser.Term.implicitBinder => named stx[1] .implicit stx[2]
+  | ``Lean.Parser.Term.strictImplicitBinder => named stx[1] .strictImplicit stx[2]
+  | ``Lean.Parser.Term.instBinder =>
+    #[{ name? := if stx[1].isNone then none else some ⟨stx[1][0]⟩, info := .instImplicit, type? := some ⟨stx[2]⟩, written := b }]
+  | _ => #[{ written := b }]
+
+private def Argument.binder (a : Argument) : CommandElabM Binder' := do
+  let (some x, some type) := (a.name?, a.type?) | return a.written
+  match a.info, a.default? with
+  | .implicit, _ => `(bracketedBinder| {$x : $type})
+  | .strictImplicit, _ => `(bracketedBinder| ⦃$x : $type⦄)
+  | .instImplicit, _ => `(bracketedBinder| [$x : $type])
+  | .default, none => `(bracketedBinder| ($x : $type))
+  | .default, some value =>
+    let b ← `(bracketedBinder| ($x : $type))
+    return ⟨b.raw.setArg 3 (mkNullNode #[value])⟩
+
+/-- The variables and the claim of a statement, as the author's Lean has them: with its names, in its order, and each given
+in the same way. What the statement does not have any more is left out, and what is new comes after what was before it. -/
 def Preface.sign (p : Preface) (binders : Array Binder') (claim : Term) : CommandElabM (Array Binder' × Term) := do
   if p.binders.isEmpty then return (binders, claim)
-  let wanted ← p.binders.flatMapM fun b => do
-    let isImplicit := b.raw.isOfKind ``Lean.Parser.Term.implicitBinder || b.raw.isOfKind ``Lean.Parser.Term.strictImplicitBinder
-    return (← oneByOne b).map fun (x, t?, _) => (x, t?, isImplicit)
-  let mut parts : Array (Option Ident × Binder') := #[]
-  for b in binders do
-    let ones ← oneByOne b
-    parts := parts ++ if ones.isEmpty then #[(none, b)] else ones.map fun (x, _, b) => (some x, b)
-  -- The new name of each variable, if it has another one, and whether it is implicit.
-  let found ← runTermElabM fun _ => Term.withoutModifyingElabMetaStateWithInfo do
-    try Term.withAutoBoundImplicit <| Term.elabBinders (parts.map (·.2)) fun xs => do
-      let mut found : Array (Name × Name × Bool) := #[]
-      for (x, t?, isImplicit) in wanted do
-        let name := x.getId
-        let isNew (d : LocalDecl) := !found.any (·.1 == d.userName)
-        let same? ← xs.findM? fun v => do
-          let d ← v.fvarId!.getDecl
-          return d.userName == name && isNew d && !(← isProof v)
-        let some v ← (match same? with
-          | some v => pure (some v)
-          | none => do
-            let some t := t? | return none
-            let type? ← try
-                let type ← Term.withoutErrToSorry (Term.elabType t)
-                Term.synthesizeSyntheticMVarsNoPostponing
-                pure (some (← instantiateMVars type))
-              catch _ => pure none
-            let some type := type? | return none
-            xs.findM? fun v => do
-              let d ← v.fvarId!.getDecl
-              return isNew d && (← isProof v) && (← isDefEq d.type type)) | continue
-        found := found.push ((← v.fvarId!.getUserName), name, isImplicit)
-      return found
-    catch _ => return #[]
-  let renamed (s : Syntax) : Syntax := Id.run <| s.replaceM fun part =>
-    return if part.isIdent then (found.find? (·.1 == part.getId)).map fun (_, new, _) => mkIdentFrom part new else none
-  let binders ← parts.mapM fun (x?, b) => do
-    let isImplicit := (x?.bind fun x => found.find? (·.1 == x.getId)).any (·.2.2)
-    let b : Binder' := ⟨renamed b⟩
-    unless isImplicit do return b
-    match b with
-    | `(bracketedBinder| ($xs* : $t)) => `(bracketedBinder| {$xs* : $t})
-    | _ => return b
-  return (binders, ⟨renamed claim⟩)
+  let wanted := p.binders.flatMap Argument.ofBinder
+  let parts := binders.flatMap Argument.ofBinder
+  let one : Array Binder' ← parts.mapM (·.binder)
+  -- For each of `parts`, the one of `wanted` that it is, and which of `parts` it mentions. Then the ones of `wanted` that
+  -- Lean adds by itself, and those that are several of `parts` in one: "Suppose that P and Q" for `(h : P ∧ Q)`.
+  let some (found, uses, added, joined, isType) ← runTermElabM fun _ => Term.withoutModifyingElabMetaStateWithInfo do
+    try Term.withAutoBoundImplicit <| Term.elabBinders (one.map (·.raw)) fun xs => do
+      Term.synthesizeSyntheticMVarsNoPostponing
+      if xs.size != parts.size then return none
+      let isOf (w : Argument) (v : Expr) : TermElabM Bool := do
+        let d ← v.fvarId!.getDecl
+        let isType := (← instantiateMVars d.type).isSort && !(← instantiateMVars d.type).isProp
+        unless isType || (← isProof v) || w.info == .instImplicit do return false
+        let some type := w.type? | return false
+        try
+          let type ← Term.withoutErrToSorry (Term.elabType type)
+          Term.synthesizeSyntheticMVarsNoPostponing
+          let type ← instantiateMVars type
+          if isType then return type.isSort && !type.isProp
+          withReducible <| isDefEq d.type type
+        catch _ => return false
+      let mut found : Array (Option Nat) := parts.map fun _ => none
+      let mut added : Array Nat := #[]
+      let mut joined : Array (Nat × List Nat) := #[]
+      -- An object is the one with its name. What has another name now is found by what it is.
+      for h : i in [0:wanted.size] do
+        let some x := wanted[i].name? | continue
+        if let some k ← xs.findIdxM? fun v => return (← v.fvarId!.getUserName) == x.getId && !(← isProof v) then
+          found := found.set! k (some i)
+      for h : i in [0:wanted.size] do
+        let w := wanted[i]
+        if found.contains (some i) then continue
+        let isFree (k : Nat) := (found[k]?.bind id).isNone
+        if let some k ← (Array.range xs.size).findM? fun k => pure (isFree k) <&&> isOf w xs[k]! then
+          found := found.set! k (some i)
+        else if let some ks@(_ :: _ :: _) ← partsIn xs found w then
+          joined := joined.push (i, ks)
+          for k in ks do found := found.set! k (some i)
+        else if let some x := w.name? then
+          -- A type that the statement mentions without introducing it.
+          let isAdded := (← getLCtx).any fun d => !d.isImplementationDetail && d.userName == x.getId && !xs.contains d.toExpr
+          if isAdded && w.info != .instImplicit then added := added.push i
+      let uses ← xs.mapM fun x => do
+        let type ← instantiateMVars (← inferType x)
+        return (Array.range xs.size).filter fun k => type.containsFVar xs[k]!.fvarId!
+      let isType ← xs.mapM fun x => return (← instantiateMVars (← inferType x)).isSort
+      return some (found, uses, added, joined, isType)
+    catch _ => return none
+    | return (binders, claim)
+  let renamed (s : Syntax) : Syntax := Id.run <| s.replaceM fun part => return do
+    guard part.isIdent
+    let k ← parts.findIdx? (·.name?.any (·.getId == part.getId))
+    let new ← (wanted[(← (← found[k]?))]?).bind (·.name?)
+    guard (new.getId != part.getId)
+    return mkIdentFrom part new.getId
+  let signed ← parts.mapIdxM fun k a => do
+    if let some (i, _) := joined.find? (·.2.head? == some k) then return wanted[i]!
+    let a := { a with type? := a.type?.map (⟨renamed ·⟩) }
+    let some w := (found[k]?.bind id).bind (wanted[·]?) | return a
+    -- "Let A be a set" does not say how large the type of its elements can be.
+    let type? := if isType[k]! then w.type? <|> a.type? else a.type?
+    return { a with name? := w.name? <|> a.name?, type?, info := w.info, default? := w.default? }
+  -- The place of each: that of the wanted one, or right after what is before it in the statement.
+  let mut place : Array Nat := #[]
+  for f in found do place := place.push (match f with | some i => 2 * i | none => (place.back?.getD 0) ||| 1)
+  -- Nothing can come before what it mentions.
+  let mut ordered : Array Binder' := #[]
+  let isRest (k : Nat) := joined.any (·.2.tail.contains k)
+  let mut left := ((Array.range parts.size).filter (!isRest ·)).toList.mergeSort fun j k => place[j]! < place[k]! || (place[j]! == place[k]! && j ≤ k)
+  let mut done : Array Nat := #[]
+  let mut waiting := added.toList
+  while !left.isEmpty do
+    let some k := left.find? fun k => uses[k]!.all fun j => isRest j || done.contains j | return (binders, claim)
+    while !waiting.isEmpty && 2 * waiting.head! ≤ place[k]! do
+      ordered := ordered.push (← wanted[waiting.head!]!.binder)
+      waiting := waiting.tail
+    ordered := ordered.push (← signed[k]!.binder)
+    done := done.push k
+    left := left.erase k
+  for i in waiting do ordered := ordered.push (← wanted[i]!.binder)
+  return (ordered, ⟨renamed claim⟩)
+where
+  /-- The assumptions that say together what `w` says. -/
+  partsIn (xs : Array Expr) (found : Array (Option Nat)) (w : Argument) : TermElabM (Option (List Nat)) := do
+    let some type := w.type? | return none
+    try
+      let type ← Term.withoutErrToSorry (Term.elabType type)
+      Term.synthesizeSyntheticMVarsNoPostponing
+      let conjuncts (e : Expr) : List Expr := conjunctsOf e |>.toList
+      let mut ks := []
+      for p in conjuncts (← instantiateMVars type) do
+        let some k ← (List.range xs.size).findM? fun k => do
+            if ks.contains k || (found[k]?.bind id).isSome || !(← isProof xs[k]!) then return false
+            withReducible <| isDefEq p (← inferType xs[k]!)
+          | return none
+        ks := ks ++ [k]
+      return some ks
+    catch _ => return none
+
+/-- The variables and the claim of a statement with what is written above it. -/
+private def signedStatement (preface : Preface) (lines : Array Syntax) :
+    CommandElabM (Array Binder' × Term) := do
+  let (binders, claim) ← lowerStatementLines lines
+  preface.sign binders claim
+
+/-- What the command `stx` states, which is a theorem, a lemma or an example in English. It must have `modifiers`. -/
+def typeOfStatement (modifiers : WrittenModifiers) (stx : Syntax) : CommandElabM Expr := do
+  let (preface, inner) := if stx.isOfKind ``distillModified then (Preface.read stx, stx[stx.getNumArgs - 1]) else ({}, stx)
+  unless preface.modifiers.isSame modifiers do throwErrorAt stx "it has other attributes"
+  let lines ← match inner.getKind with
+    | ``distillTheoremCmd | ``distillLemmaCmd => pure inner[3]
+    | ``distillExampleCmd => pure inner[2]
+    | _ => throwUnsupportedSyntax
+  let (binders, claim) ← signedStatement preface lines.getArgs
+  typeOfBinders binders claim
 
 /-- Build a `Lean.Parser.Term.byTactic` node carrying `proofKw`'s source info so downstream
 extraction and incremental tactic snapshots see the exact `proof` keyword position. -/
@@ -711,8 +821,7 @@ private def elabDistillTheoremLike
     pushInfoLeaf (.ofCustomInfo { stx, value := Dynamic.mk metaVal })
   -- Anchor synthetic header tokens to `stx[0]` (`"distill "`) so edits inside the proof body
   -- do not perturb header `SourceInfo` and invalidate `MutualDef` tactic snapshot reuse.
-  let (binders, concl) ← withRef stx[0] <| lowerStatementLines stx[3].getArgs
-  let (binders, concl) ← withRef stx[0] <| preface.sign binders concl
+  let (binders, concl) ← withRef stx[0] <| signedStatement preface stx[3].getArgs
   let cmd ← withRef stx[0] do
     let declId := mkIdent shortName
     let byTerm := mkByTerm stx[4] stx[5]
@@ -740,21 +849,12 @@ private def elabDistillExampleLike (stx : Syntax) (preface : Preface := {}) : Co
       declName := `_example, headerOrigin := .english, headerSpan := hSpan, bodySpan? := mkRpcSpan? fm stx[4] stx[4]
       role? := some "example", modifiers? := preface.start?.map fun _ => preface.modifiers }
     pushInfoLeaf (.ofCustomInfo { stx, value := Dynamic.mk metaVal })
-  let (binders, concl) ← withRef stx[0] <| lowerStatementLines stx[2].getArgs
-  let (binders, concl) ← withRef stx[0] <| preface.sign binders concl
+  let (binders, concl) ← withRef stx[0] <| signedStatement preface stx[2].getArgs
   let cmd ← withRef stx[0] do
     let byTerm := mkByTerm stx[3] stx[4]
     `(command| $(preface.written):declModifiers example $binders* : $concl := $byTerm)
   elabEnglishProofDecl ``distillExampleCmd cmd stx[4]
-  let type? ← try some <$> runTermElabM fun _ => do
-    let outside ← getLCtx
-    Term.withAutoBoundImplicit <| Term.elabBinders binders fun _ => do
-      let claim ← Term.elabType concl
-      Term.synthesizeSyntheticMVarsNoPostponing
-      -- With the objects that the example uses without introducing them.
-      let xs := (← getLCtx).getFVars.filter fun x => !outside.contains x.fvarId!
-      instantiateMVars (← mkForallFVars xs claim (usedOnly := false))
-    catch _ => pure none
+  let type? ← try some <$> typeOfBinders binders concl catch _ => pure none
   if let some type := type? then
     checkNames stx[2] type
     runTermElabM fun _ => askForNumbers stx[2] binders concl type

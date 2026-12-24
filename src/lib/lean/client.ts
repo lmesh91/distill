@@ -170,7 +170,11 @@ export type InteractiveDecl = {
 	statement?: TextPart[] | null;
 	/** The words of `englishHeader`, if `statement` says it in another way. */
 	statementSource?: TextPart[] | null;
-	englishHeader?: string | null;
+	/**
+	 * The header in English, if its author wrote it in Lean. With a `doubt`, it cannot take the place of the Lean: Lean
+	 * would make a declaration of it that is used in another way, or nobody could check what it means.
+	 */
+	englishHeader?: string | { text: string; doubt: EnglishDoubt } | null;
 	leanHeader?: string | null;
 	/** What a declaration in Lean has that its English does not say, as the lines to put before the English. */
 	leanDetails?: string | null;
@@ -179,6 +183,8 @@ export type InteractiveDecl = {
 	verification: VerificationSummary;
 	steps: InteractiveStep[];
 };
+
+export type EnglishDoubt = 'use' | 'meaning';
 
 export type SemanticToken = {
 	line: number;

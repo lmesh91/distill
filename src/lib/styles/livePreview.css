@@ -493,3 +493,14 @@
 .english-editor .cm-editor .cm-distill-katex {
 	white-space: nowrap;
 }
+
+.cm-distill-unread {
+	margin-left: 0.75em;
+	border: 1px solid currentColor;
+	border-radius: 999px;
+	padding: 0.05em 0.55em;
+	font-size: 0.7em;
+	font-weight: 400;
+	opacity: 0.75;
+	cursor: help;
+}

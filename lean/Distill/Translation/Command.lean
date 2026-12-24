@@ -266,7 +266,8 @@ def wordsDeclaration? (tree : InfoTree) (hasErrors : Bool) : IO (Option Interact
     span, headerSpan? := some span, headerOrigin := if stx.isOfKind ``conceptCmd then .lean else .english
     isTermProof := true, meaning? := meaningOf? ctx.env .anonymous c.value
     statement? := some (joinSentences sentences.toList).text
-    englishHeader? := some english, leanHeader?, fullEnglish? := some english
+    englishHeader? := ← if stx.isOfKind ``conceptCmd then some <$> English.readWordsAgain ctx c.value english else pure none
+    leanHeader?, fullEnglish? := some english
     verification := .fromCheck (stmtOk := !hasErrors) (proofOk := !hasErrors) (hasSorry := false)
       (hasGaps := false) (hasDisallowedAxiom := false) (disallowedAxioms := #[])
     steps := #[] }
@@ -291,9 +292,9 @@ structure CommandResult where
   notations : Array (Name × NotationEntry)
 
 /-- Translate the command `tree`, whose first line is `line`. `extraNotations` is the notation that
-other commands of the file give to a definition. -/
+other commands of the file give to a definition, and `before?` is Lean's environment above the command. -/
 def translateCommand (cache : RenderCache) (tree : InfoTree) (hasErrors : Bool)
-    (extraNotations : Name → Array NotationEntry := fun _ => #[]) (line : Nat := 0) :
+    (extraNotations : Name → Array NotationEntry := fun _ => #[]) (line : Nat := 0) (before? : Option Environment := none) :
     IO CommandResult := do
   let notations := extractFileNotations tree
   let tree ← cache.attach tree
@@ -302,7 +303,7 @@ def translateCommand (cache : RenderCache) (tree : InfoTree) (hasErrors : Bool)
   let (wordSpans, symbols) ← try extractWordSpans tree symbols catch _ => pure (#[], symbols)
   let extracted ← extractTree tree
   let declarations ← extracted.mapM fun d =>
-    informalizeDecl d (hasErrors := hasErrors) (extraNotations := extraNotations d.declName)
+    informalizeDecl d (hasErrors := hasErrors) (extraNotations := extraNotations d.declName) (before? := before?)
   let declarations := declarations ++ (← if extracted.isEmpty then wordsDeclaration? tree hasErrors else pure none).toArray
   let translation : CommandTranslation :=
     { declarations, semanticTokens, mathSpans, wordSpans, symbolAtoms := symbols.atoms }

@@ -50,7 +50,8 @@ def formatFVarBinders (fvars : Array Expr) (respectImplicit : Bool := true)
         (body?.map (·.containsFVar fv.fvarId!) |>.getD false) ||
         (types.extract (i + 1) types.size).any (·.containsFVar fv.fvarId!)
       if usedLater then continue
-    let tyStr ← ppExprClean ty
+    let tyStr ← if ty.isAppOfArity ``optParam 2 then pure s!"{← ppExprClean ty.appFn!.appArg!} := {← ppExprClean ty.appArg!}"
+      else ppExprClean ty
     let info := if respectImplicit then ld.binderInfo else .default
     match groups.back? with
     | some (prevInfo, prevTy, prevNms) =>
@@ -65,6 +66,7 @@ def formatFVarBinders (fvars : Array Expr) (respectImplicit : Bool := true)
     match info with
     | .instImplicit => s!"[{nmStr} : {tyStr}]"
     | .default => s!"({nmStr} : {tyStr})"
+    | .strictImplicit => s!"⦃{nmStr} : {tyStr}⦄"
     | _ => s!"\{{nmStr} : {tyStr}}"
   return if bs.isEmpty then "" else " " ++ String.intercalate " " bs.toList
 
@@ -206,6 +208,7 @@ private def titleOf (env : Environment) (declName currNs : Name) : String :=
 /-- Render a theorem's statement into UI `RichText` and canonical `Distill.English` header lines. -/
 def renderStatement (declName : Name) (declType : Expr) (role : String := "theorem")
     (currNs : Name := .anonymous) (arity? : Option Nat := none) : MetaM (Phrase × String) := do
+  let declType := withoutDefaults declType
   forallBoundedTelescope declType (some (← arity?.getDM (countExplicitBindersM declType))) fun fvars body => do
   withShownNames fvars fun inaccessible => do
     let introductions ← sayIntroductions fvars inaccessible body
@@ -239,7 +242,7 @@ def renderLeanHeader (declName : Name) (declType : Expr) (title? : Option String
       return (← formatFVarBinders fvars true (some body) (omitAutoTypes := true), ← formatFVarBinders fvars, ← ppClaim body)
     -- `{α : Type _}` need not be written.
     for binders in if short == long then [short] else [short, long] do
-      if let some found ← Faithful.statement? declName declType binders claim write then return found
+      if let some found ← Faithful.statement? declName declType (write binders claim) modifiers (role == "example") then return found
   return none
 
 private def splitReplaceAtom (seg pat : String) (atom : RichText) : Option RichText :=

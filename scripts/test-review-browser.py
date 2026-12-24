@@ -6,6 +6,8 @@ What an independent review found, checked in the editor itself, with Lean behind
   - `unverified`: something in each of these is not checked, shown or not, so no view may say Verified;
   - `refused`: each of these has an error, whatever else in it is right;
   - `verified`: each of these is checked, and every view has to say so;
+  - `consumers`: a declaration in Lean and something that uses it. After an edit of its English that changes nothing,
+    what uses it still works, with the file as it is and with the Lean that Code view shows;
   - `prose`: an edit in a comment changes the comment and nothing else.
 
 The rest is about the proof context, which belongs to the cursor as it is now, and about what the author
@@ -88,6 +90,55 @@ def check_verified(page):
             show(page, view)
             assert badge(page) == "✓ Verified", f"{path.name} in {view}: {badge(page)} {title(page)}"
         print(f"[PASS] verified in every view: {path.stem}")
+
+
+def lean_accepts(source: str) -> str:
+    """What Lean says about a file, without Distill's page: nothing if it accepts it."""
+    path = ROOT / "lean/.lake/consumer.lean"
+    path.write_text(source)
+    run = subprocess.run(["lake", "env", "lean", str(path)], cwd=ROOT / "lean", capture_output=True, text=True)
+    path.unlink()
+    return "" if run.returncode == 0 else run.stdout
+
+
+def check_consumers(page):
+    for path in sorted((CASES / "consumers").glob("*.lean")):
+        original = path.read_text()
+        assert not lean_accepts(original), path.name
+        load(page, original)
+        show(page, "document")
+        assert badge(page) == "✓ Verified", f"{path.name}: {badge(page)}"
+        lines = ty.editor_state(page, "document")["lines"]
+        at = next(i for i, l in enumerate(lines) if l.startswith("  Then "))
+        ty.put_cursor(page, "document", at)
+        page.keyboard.press("Home")
+        for _ in range(len("Then ")):
+            page.keyboard.press("Delete")
+        settle(page)
+        source = ty.source_of(page)
+        assert "distill theorem" in source, f"{path.name} is still in Lean:\n{source}"
+        assert badge(page) == "✓ Verified", f"{path.name}: {badge(page)} {title(page)}\n{source}"
+        assert not (said := lean_accepts(source)), f"{path.name}:\n{source}\n{said}"
+        show(page, "code")
+        lean = "\n".join(ty.editor_state(page, "code")["lines"])
+        assert "distill theorem" not in lean, lean
+        assert not (said := lean_accepts(lean)), f"{path.name}:\n{lean}\n{said}"
+        print(f"[PASS] what uses it still works: {path.stem}")
+
+
+def check_spaces(page):
+    source = 'import Distill\nopen Distill Distill.English\n\ntheorem aa : "a b" = "a b" := by\n  rfl\n'
+    load(page, source)
+    show(page, "document")
+    at = next(i for i, l in enumerate(ty.editor_state(page, "document")["lines"]) if '"a b" =' in l)
+    type_at(page, "document", at, ty.editor_state(page, "document")["lines"][at].index(" b"), " ")
+    settle(page)
+    assert '"a  b" = "a b"' in ty.source_of(page), ty.source_of(page)
+    assert "Verified" not in badge(page), "another theorem is verified by the old proof"
+    show(page, "code")
+    show(page, "document")
+    assert '"a  b"' in ty.editor_state(page, "document")["lines"][at], "the edit is lost"
+    print("[PASS] a space in a text is an edit")
 
 
 def check_there_and_back(page):
@@ -795,6 +846,8 @@ def check_still_to_show(page):
 
 
 CHECKS = {
+    "consumers": check_consumers,
+    "spaces in a text": check_spaces,
     "explanations": check_explanations,
     "still to show": check_still_to_show,
     "pictures": check_pictures,

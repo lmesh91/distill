@@ -11,7 +11,8 @@ import {
 	type Extension,
 	RangeSetBuilder,
 	StateEffect,
-	StateField
+	StateField,
+	type Text as DocText
 } from '@codemirror/state';
 import {
 	findMathSpans,
@@ -40,6 +41,7 @@ import {
 	writtenTitle,
 	type EnglishLine
 } from '../document/serialize.ts';
+import { changeKeepsLines } from '../levels/lockedLines.ts';
 import { placeholdersIn } from './templates.ts';
 import { segmentsFromParts } from '../richText/parse.ts';
 import { renderSegments } from '../richText/render.ts';
@@ -78,6 +80,8 @@ export type LineRole =
 			defBody?: string;
 			/** The statement of an axiom, which is on the line of its name. */
 			below?: TextPart[];
+			/** Nobody could check that the sentences below say what the Lean does. */
+			isUnread?: boolean;
 	  }
 	| {
 			kind: 'callout_body';
@@ -112,6 +116,8 @@ export interface LivePreviewMeta {
 	lineSteps: Map<number, StepMeta>;
 	/** What Lean said on each 0-based view line, with its formulas and explained words. */
 	lineRichText?: Map<number, TextPart[]>;
+	/** Statements that can only be changed in Lean: the 0-based lines of each, below that of its title. */
+	lockedLines?: [title: number, last: number][];
 	/** Callback when user clicks a step's fold/expand disclosure button. */
 	onToggleExpand?: (stepId: string, line: number) => void;
 	/** Callback when user clicks a nested detail's fold/expand button. */
@@ -120,6 +126,20 @@ export interface LivePreviewMeta {
 	blockLines?: Map<number, [first: number, last: number]>;
 	/** Optional live `Distill.resolveAtom` RPC callback for enriching hover tooltips. */
 	onResolveAtom?: (atom: AtomInfo) => Promise<AtomInfo | null>;
+}
+
+/** Whether a change leaves the statements alone that can only be changed in Lean. They can be removed with their title. */
+export function keepsStatements(
+	{ lockedLines = [] }: LivePreviewMeta,
+	doc: DocText,
+	change: { from: number; to: number; inserted: string }
+): boolean {
+	return lockedLines.every(([title, last]) => {
+		if (last === title || last >= doc.lines) return true;
+		const [start, end] = [doc.line(title + 1).from, doc.line(last + 1).to];
+		if (change.from <= start && change.to >= end) return true;
+		return changeKeepsLines(change, [{ from: doc.line(title + 2).from, to: end }], doc.toString());
+	});
 }
 
 export const setPreviewMetaEffect = StateEffect.define<LivePreviewMeta>();
@@ -270,8 +290,16 @@ class TheoremHeaderWidget extends WidgetType {
 	readonly body?: string;
 	/** A statement that is on the line of the title, for a row of its own. */
 	readonly below?: SaidWidget;
-	constructor(title: string, role = 'theorem', body?: string, below?: SaidWidget) {
+	readonly isUnread: boolean;
+	constructor(
+		title: string,
+		role = 'theorem',
+		body?: string,
+		below?: SaidWidget,
+		isUnread = false
+	) {
 		super();
+		this.isUnread = isUnread;
 		this.below = below;
 		this.title = title;
 		this.role = role;
@@ -282,6 +310,7 @@ class TheoremHeaderWidget extends WidgetType {
 			other.title === this.title &&
 			other.role === this.role &&
 			other.body === this.body &&
+			other.isUnread === this.isUnread &&
 			other.below?.key === this.below?.key
 		);
 	}
@@ -305,6 +334,15 @@ class TheoremHeaderWidget extends WidgetType {
 			b.className = 'cm-distill-def-inline-body';
 			b.textContent = ' ' + this.body;
 			wrap.append(b);
+		}
+		if (this.isUnread) {
+			const mark = document.createElement('span');
+			mark.className = 'cm-distill-unread';
+			mark.textContent = 'not checked';
+			mark.title =
+				'Distill wrote these sentences for the Lean and cannot read them itself, so nothing has checked that they ' +
+				'say the same. What is proved is what Code view shows.';
+			wrap.append(mark);
 		}
 		if (this.below) {
 			const row = document.createElement('span');
@@ -686,7 +724,8 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 								role.title,
 								role.role,
 								role.defBody,
-								role.below && new SaidWidget(role.below)
+								role.below && new SaidWidget(role.below),
+								role.isUnread
 							)
 						})
 					);
@@ -926,6 +965,7 @@ export function buildPreviewMeta(
 	const lineRoles = new Map<number, LineRole>();
 	const lineSteps = new Map<number, StepMeta>();
 	const lineRichText = new Map<number, TextPart[]>();
+	const lockedLines: [title: number, last: number][] = [];
 	const lines = proj.lines;
 	const rangeOfBlock = new Map<number, [number, number]>();
 	for (const { blockIdx, hybridLine } of proj.owners) {
@@ -1006,6 +1046,10 @@ export function buildPreviewMeta(
 				vl === 0 ||
 				proj.owners[vl - 1]?.kind !== 'header' ||
 				proj.owners[vl - 1]?.blockId !== owner.blockId;
+			if (decl.englishDoubt && text.trim() !== 'proof') {
+				if (isFirstHeaderLine) lockedLines.push([vl, vl]);
+				else lockedLines[lockedLines.length - 1][1] = vl;
+			}
 			if (decl.headerLanguage === 'english' || Boolean(decl.englishHeaderLines?.length)) {
 				const dRole = decl.role ?? 'theorem';
 				const isDef = roleLabel(dRole).isDef;
@@ -1021,6 +1065,7 @@ export function buildPreviewMeta(
 						kind: 'callout_header',
 						title: readableDeclTitle(decl),
 						role: dRole,
+						...(decl.englishDoubt === 'meaning' && { isUnread: true }),
 						// With members, a sentence introduces the parameters.
 						defBody: decl.members?.length ? undefined : code?.binders || undefined,
 						...(dRole === 'axiom' && {
@@ -1100,6 +1145,7 @@ export function buildPreviewMeta(
 		viewToHybridLine: proj.viewToHybridLine,
 		lineSteps,
 		lineRichText,
+		lockedLines,
 		blockLines: new Map(proj.owners.map((o, vl) => [vl, rangeOfBlock.get(o.blockIdx)!])),
 		onToggleExpand,
 		onToggleDetailExpand,

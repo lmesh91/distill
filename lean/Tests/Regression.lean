@@ -176,7 +176,7 @@ set_option Elab.async false in
     "def f : Nat → Nat\n  | 0 => 0\n  | n + 1 => f n + 1\n" "def_f.lean"
   if fMsgs.hasErrors then
     throwError "[AdvR2] def f failed to elaborate"
-  let fEng := fInsp.declarations[0]!.englishHeader?.getD ""
+  let fEng := fInsp.declarations[0]!.englishText
   if (fEng.splitOn "def f f").length > 1 then
     throwError "[AdvR2] def f mangled name into 'def f f': {fEng}"
 
@@ -825,7 +825,7 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   | some axDecl =>
     if axDecl.role != "axiom" then
       throwError s!"expected role 'axiom', got '{axDecl.role}'"
-    let axEng := axDecl.englishHeader?.getD ""
+    let axEng := axDecl.englishText
     if hasSub axEng "distill theorem" then
       throwError s!"axiom rendered as distill theorem: '{axEng}'"
     if axDecl.verification.proofVerified then
@@ -901,13 +901,13 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   let (f6Insp, f6Msgs) ← elabAndInspect f6Src "f6_sets.lean"
   if f6Msgs.hasErrors then throwError "f6_sets failed to elaborate"
   let f6Struct := f6Insp.declarations.find? (·.declName == "F6Sets.MySet") |>.get!
-  let f6StructEng := f6Struct.englishHeader?.getD ""
+  let f6StructEng := f6Struct.englishText
   if !hasSub f6StructEng "distill structure MySet" then
     throwError s!"structure renamed away from MySet: '{f6StructEng}'"
   if hasSub f6StructEng "notation \"∈\"" then
     throwError s!"Membership notation wrongly attached to structure: '{f6StructEng}'"
   let f6OfList := f6Insp.declarations.find? (·.declName == "F6Sets.MySet.ofList") |>.get!
-  let f6OfListEng := f6OfList.englishHeader?.getD ""
+  let f6OfListEng := f6OfList.englishText
   if hasSub f6OfListEng "F6Sets." then
     throwError s!"double-prefixed namespace in: '{f6OfListEng}'"
 
@@ -1066,7 +1066,7 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   ]
   let (i2f5Insp, i2f5Msgs) ← elabAndInspect i2f5Src "i2_f5.lean"
   if i2f5Msgs.hasErrors then throwError "i2_f5 failed to elaborate"
-  let i2f5Eng := i2f5Insp.declarations[0]!.englishHeader?.getD ""
+  let i2f5Eng := i2f5Insp.declarations[0]!.englishText
   if !hasSub i2f5Eng ".{u}" then
     throwError s!"axiom dropped .\{u} universe param: '{i2f5Eng}'"
   let i2f5BadSrc := String.intercalate "\n" [
@@ -1075,7 +1075,7 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
     "theorem i2_dummy : True := trivial"
   ]
   let (i2f5BadInsp, _) ← elabAndInspect i2f5BadSrc "i2_f5_bad.lean"
-  if i2f5BadInsp.declarations.any (fun d => d.declName == "[anonymous]" || hasSub (d.englishHeader?.getD "") "[anonymous]") then
+  if i2f5BadInsp.declarations.any (fun d => d.declName == "[anonymous]" || hasSub (d.englishText) "[anonymous]") then
     throwError "parse error leaked anonymous axiom into inspection"
 
 
@@ -1332,7 +1332,7 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   if i4f4Decl.steps.toList.map (·.englishSource?.getD "") != ["Let x ∈ A ∪ B.",
       "Since x ∈ A ∪ B, we consider two cases.", "In the case where x ∈ B:", "In the case where x ∈ A:"] then
     throwError s!"match is not a case split: {i4f4Decl.steps.map (fun s => (s.kind, s.englishSource?))}"
-  let i4f4Hdr := i4f4Decl.englishHeader?.getD ""
+  let i4f4Hdr := i4f4Decl.englishText
   if !hasSub i4f4Hdr "distill theorem match reordered" then
     throwError s!"expected clean spaced title 'match reordered', got: '{i4f4Hdr}'"
   let (_, i4f4RtMsgs) ← elabAndInspect ("open Distill Distill.Set Distill.English\n" ++ i4f4Hdr ++ "\nproof\n  Proof omitted.") "i4_f4_rt.lean"
@@ -1616,7 +1616,7 @@ set_option Elab.async false in
   let (i6f5Insp, i6f5Msgs) ← elabAndInspect i6f5Src "i6_f5.lean"
   if i6f5Msgs.hasErrors then throwError "i6_f5 failed to elaborate"
   let i6f5Decl := i6f5Insp.declarations.find? (·.declName == "i6_triple_ext") |>.get!
-  let i6f5Hdr := i6f5Decl.englishHeader?.getD ""
+  let i6f5Hdr := i6f5Decl.englishText
   if !hasSub i6f5Hdr "Let p and q : I6Triple P Q." then
     throwError s!"Prop-valued args p, q not introduced in statement: '{i6f5Hdr}'"
   for st in i6f5Decl.steps do
@@ -2206,7 +2206,7 @@ set_option Elab.async false in
   let (ni5f2Insp, ni5f2Msgs, _) ← elabAndInspect ni5f2Src "ni5_f2.lean"
   if ni5f2Msgs.hasErrors then throwError "ni5_f2 failed"
   for (dName, expectedTitle) in [("my_set_eq", "distill theorem my set eq"), ("clean_sorry", "distill theorem clean sorry"), ("nested_have", "distill theorem nested have")] do
-    let hdr := (ni5f2Insp.declarations.find? (·.declName == dName) |>.get!).englishHeader?.getD ""
+    let hdr := (ni5f2Insp.declarations.find? (·.declName == dName) |>.get!).englishText
     if !hasSub hdr expectedTitle then
       throwError s!"{dName} leaked snake_case into englishHeader?: '{hdr}'"
 
@@ -2220,7 +2220,7 @@ set_option Elab.async false in
   ]
   let (ni5f4Insp, ni5f4Msgs, _) ← elabAndInspect ni5f4Src "ni5_f4.lean"
   if ni5f4Msgs.hasErrors then throwError "ni5_f4 failed"
-  let ni5f4Hdr := (ni5f4Insp.declarations.find? (·.declName == "ni5_scope") |>.get!).englishHeader?.getD ""
+  let ni5f4Hdr := (ni5f4Insp.declarations.find? (·.declName == "ni5_scope") |>.get!).englishText
   if hasSub ni5f4Hdr "Let x :" || !hasSub ni5f4Hdr "Then for every x ∈ A, x ∉ B." then
     throwError s!"conclusion-bound ∀ x was hoisted before hypothesis: '{ni5f4Hdr}'"
 
@@ -2275,8 +2275,8 @@ set_option Elab.async false in
   ]
   let (ni6f3Insp, ni6f3Msgs, _) ← elabAndInspect ni6f3Src "ni6_f3.lean"
   if ni6f3Msgs.hasErrors then throwError "ni6_f3 failed"
-  let hAx := (ni6f3Insp.declarations.find? (·.declName == "uses_bad_axiom") |>.get!).englishHeader?.getD ""
-  let hLem := (ni6f3Insp.declarations.find? (·.declName == "long_unnamed_lemma") |>.get!).englishHeader?.getD ""
+  let hAx := (ni6f3Insp.declarations.find? (·.declName == "uses_bad_axiom") |>.get!).englishText
+  let hLem := (ni6f3Insp.declarations.find? (·.declName == "long_unnamed_lemma") |>.get!).englishText
   if !hasSub hAx "distill theorem uses bad axiom" || !hasSub hLem "distill theorem long unnamed lemma" then
     throwError s!"snake_case leaked in headers: '{hAx}' / '{hLem}'"
 
@@ -2682,7 +2682,7 @@ set_option Elab.async false in
     throwError s!"multi-line sentence truncated: '{mlStep1}'"
   let (_, mlRtMsgs) ← elabAndInspect (String.intercalate "\n" [
     "open Distill Distill.English",
-    mlInsp.declarations[0]!.englishHeader?.getD "",
+    mlInsp.declarations[0]!.englishText,
     "proof",
     "  " ++ (mlInsp.declarations[0]!.steps[0]!.englishSource?.getD ""),
     "  " ++ mlStep1,
@@ -2730,7 +2730,7 @@ set_option Elab.async false in
   let symEng := symDecl.steps[0]!.englishSource?.getD ""
   if symEng != "Since a = b, b = a." then
     throwError s!"expected 'Since a = b, b = a.', got: '{symEng}'"
-  let symHdr := symDecl.englishHeader?.getD ""
+  let symHdr := symDecl.englishText
   if !hasSub symHdr "Let a and b be natural numbers." then
     throwError s!"expected merged natural number binders, got: '{symHdr}'"
   for d in i3Insp.declarations do
@@ -2807,7 +2807,7 @@ set_option Elab.async false in
     -- Flattened English must re-formalize and verify!
     let flatEng := String.intercalate "\n" [
       "open Distill Distill.English",
-      d.englishHeader?.getD "",
+      d.englishText,
       "proof",
       "  " ++ (s0.englishSource?.getD ""),
       "  " ++ (s1.englishSource?.getD ""),

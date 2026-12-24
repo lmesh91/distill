@@ -729,6 +729,7 @@ function applyOp(doc: BlockDocument, op: BlockOp): BlockDocument {
 							leanDetails: undefined,
 							rawHeaderLines: [...op.rawHeaderLines],
 							englishHeaderLines: null,
+							englishDoubt: undefined,
 							leanHeaderLines: null,
 							members: undefined
 						}
@@ -1289,11 +1290,18 @@ function isOnlySpacing(proj: ProjectedView, change: ViewChange): boolean {
 	const edited = change.fullText.split('\n');
 	if (edited.length !== proj.lines.length) return false;
 	const words = (l: string) => l.split(' ').filter(Boolean).join(' ');
+	// In a text or a name such as «a b», which can go over several lines, a space is a letter like any other.
+	const withLiterals = new Set(
+		proj.lines.flatMap((l, i) =>
+			['"', '«'].some((c) => (l + edited[i]).includes(c)) ? [proj.owners[i].blockId] : []
+		)
+	);
 	return edited.every(
 		(l, i) =>
 			l === proj.lines[i] ||
 			(!proj.owners[i].isRaw &&
 				['header', 'step'].includes(proj.owners[i].kind) &&
+				!withLiterals.has(proj.owners[i].blockId) &&
 				words(l) === words(proj.lines[i]))
 	);
 }
@@ -1540,6 +1548,8 @@ function opFor(
 				if (rawHeaderLines) return { op: 'rename_decl', blockId, title, rawHeaderLines };
 			}
 		}
+		// English that is not known to be the same declaration never takes its place.
+		if (view === 'english' && target.englishDoubt) return null;
 		return { op: 'replace_decl_header', blockId, language: view, rawHeaderLines: slice };
 	}
 	const remarkStepId = singleStepId('remark');

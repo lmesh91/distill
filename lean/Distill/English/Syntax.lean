@@ -1033,7 +1033,7 @@ scoped syntax (name := ddbFunction)
 scoped syntax (name := ddbNoun)
   atomic((&"A " <|> &"An ") (notFollowedBy(&"is ") distill_defined_word)+ &"is ") (&"an " <|> &"a ") objectsParser distillPeriod : distill_def_body
 
-scoped syntax (name := dfdField) withPosition(ident " : " (colGt term)) : distill_field_decl
+scoped syntax (name := dfdField) withPosition(ident " : " (colGt term) (" := " (colGt term))?) : distill_field_decl
 scoped syntax (name := dcdCtor)
   "| " ident bracketedBinder* (" : " term)? distill_notation_clause* : distill_ctor_decl
 
@@ -1058,8 +1058,8 @@ scoped syntax (name := distillWordsCmd)
   "distill " (&"noun " <|> &"adjective " <|> &"operation " <|> &"phrase ") distill_stmt_line* distill_def_body : command
 
 scoped syntax (name := distillStructureCmd)
-  "distill " "structure " distill_title_word+ bracketedBinder* distill_stmt_line*
-  distill_notation_clause* " where " distill_field_decl+ : command
+  "distill " ("structure " <|> "class ") distill_title_word+ bracketedBinder* distill_stmt_line*
+  distill_notation_clause* (" extends " sepBy1(term, ", "))? (" : " term)? " where " distill_field_decl* : command
 
 scoped syntax (name := distillInductiveCmd)
   "distill " "inductive " distill_title_word+ bracketedBinder* distill_stmt_line*
@@ -1074,6 +1074,6 @@ syntax (name := distillSignature) "distill_signature" (ppSpace ident)? (ppSpace 
 scoped syntax (name := distillModified)
   ((docComment (Lean.Parser.Term.attributes)?) <|> Lean.Parser.Term.attributes)
   (Lean.Parser.Command.visibility)? (Lean.Parser.Command.protected)? (Lean.Parser.Command.noncomputable)?
-  lookahead("distill " ("theorem " <|> "lemma " <|> "example" <|> "def " <|> "structure " <|> "inductive ")) command : command
+  lookahead("distill " ("theorem " <|> "lemma " <|> "example" <|> "def " <|> "structure " <|> "class " <|> "inductive ")) command : command
 
 end Distill.English

@@ -39,7 +39,7 @@ private def operate (op : Name) (s t : Term) : MetaM Term := do
     | ``HSub.hSub, .nat => if x < y then 0 else x - y
     | ``HSub.hSub, _ => x - y
     | ``HDiv.hDiv, .rat => x / y
-    | _, _ => if y == 0 then 0 else (x / y).floor
+    | _, _ => if y == 0 then 0 else if y < 0 then (x / y).ceil else (x / y).floor
   return { kind := s.kind, expr := e, value := fun a b => f (s.value a b) (t.value a b) }
 
 private def samples : List (Nat × Nat) := (List.range 4).flatMap fun a => (List.range 4).map (a, ·)
@@ -55,7 +55,7 @@ run_cmd liftTermElabM do
     let numeral (n : Nat) (k : Kind) : MetaM Term := do
       return { kind := k, expr := ← mkNumeral k.type n, value := fun _ _ => n }
     let mut atoms : List Term := [⟨.nat, a, fun a _ => a⟩, ⟨.nat, b, fun _ b => b⟩]
-    atoms := (← atoms.flatMapM (rounds · kinds)) ++ (← kinds.flatMapM fun k => [1, 2].mapM (numeral · k))
+    atoms := (← atoms.flatMapM (rounds · kinds)) ++ (← kinds.flatMapM fun k => [0, 1, 2].mapM (numeral · k))
     let mut once : List Term := []
     for op in [``HAdd.hAdd, ``HSub.hSub, ``HMul.hMul, ``HDiv.hDiv] do
       for s in atoms do for t in atoms do
@@ -63,9 +63,10 @@ run_cmd liftTermElabM do
     once := ← once.flatMapM (rounds · kinds)
     -- An operation inside of another one, on either side.
     let mut twice : List Term := []
-    for op in [``HAdd.hAdd, ``HSub.hSub] do
-      for s in once do for t in atoms.filter (·.expr != b) do
-        if s.kind == t.kind && !(s.expr.hasAnyFVar (· == b.fvarId!) && t.expr.hasAnyFVar (· == b.fvarId!)) then
+    for op in [``HAdd.hAdd, ``HSub.hSub, ``HMul.hMul, ``HDiv.hDiv] do
+      for s in once do for t in atoms do
+        if s.kind == t.kind then
+          twice := (← operate op t s) :: twice
           twice := (← operate op s t) :: twice
     let numbers := atoms ++ once ++ twice
     -- By itself, a formula may be a number that is said to be of another kind only if it is the same number.

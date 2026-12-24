@@ -31,8 +31,11 @@ math spans). -/
 def inspectTreesWithStatus (entries : Array (InfoTree × Bool)) : IO DocumentInspection := do
   let cache ← RenderCache.new
   let fileNotations := entries.flatMap (extractFileNotations ·.1)
-  let commands ← entries.mapM fun (tree, hasErrors) =>
-    return ((← translateCommand cache tree hasErrors (notationsFor fileNotations)).translation, 0)
+  let mut commands := #[]
+  let mut before? : Option Environment := none
+  for (tree, hasErrors) in entries do
+    commands := commands.push ((← translateCommand cache tree hasErrors (notationsFor fileNotations) (before? := before?)).translation, 0)
+    before? := (commandContext? tree).map (·.env) <|> before?
   let env? := (entries.reverse.findSome? (commandContext? ·.1)).map (·.env)
   return assembleInspection commands env? fileNotations
 

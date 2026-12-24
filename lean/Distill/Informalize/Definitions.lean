@@ -59,7 +59,7 @@ def sayDefinition? (declName : Name) (localName : String) (value : Expr) :
   let isCompiled := value.getUsedConstants.any fun c =>
     isAuxRecursor env c || isRecCore env c || isMatcherCore env c
   if isCompiled then return (← sayRecursion? declName (mathPhrase localName) info.type).map (#[·], true)
-  lambdaTelescope value fun fvars body => withShownNames fvars fun inaccessible => do
+  lambdaTelescope (withoutDefaults value) fun fvars body => withShownNames fvars fun inaccessible => do
     if ← cannotIntroduce fvars inaccessible then return none
     let says ← withReducible (whnfR (← inferType body))
     if says.isSort && !says.isProp || body.isLambda then return none
@@ -102,8 +102,27 @@ def sayConceptMade? (c : Concept) : MetaM (Option (Array Phrase × Option Faithf
     let write (binders body : String) := s!"distill {keyword} \"{form}\"{binders} := {body}"
     let mut lean? : Option Faithful := none
     for options in id :: moreTypes ++ [allArguments] do
-      if lean?.isNone then lean? ← Faithful.function? c.value binders (← withOptions options (ppExprClean body)) write
+      if lean?.isNone then
+        let text := write binders (← withOptions options (ppExprClean body))
+        lean? ← Faithful.words? c.value text (partsOfConcept keyword form)
     return some (introductions.push sentence, lean?)
+
+private def binderNames : Expr → List Name
+  | .forallE x _ b _ => x :: binderNames b
+  | _ => []
+
+/-- The value of a field if nobody gives it one. It can be about the parameters and the other fields. -/
+private def defaultOf? (structName field : Name) (params fields : Array Expr) : MetaM (Option Expr) := do
+  let some function := getEffectiveDefaultFnForField? (← getEnv) structName field | return none
+  let value := (← getConstInfoDefn function).value
+  let value ← lambdaTelescope value fun xs body => do
+    let mut given := #[]
+    for x in xs.extract params.size do
+      let name ← x.fvarId!.getUserName
+      let some y ← fields.findM? fun y => return (← y.fvarId!.getUserName) == name | return none
+      given := given.push y
+    return some (body.replaceFVars xs (params.extract 0 xs.size ++ given))
+  return value.map fun v => if v.isAppOfArity ``id 2 then v.appArg! else v
 
 /-- What a structure is, for the reader: "We say that R is an equivalence if R is reflexive, …", or
 "A point consists of a real number x and a real number y." -/
@@ -228,21 +247,37 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
       "\n".intercalate lines.toList ++ (if isNamed then "" else engAttr), shown.2.2)
   | some (.inductInfo ind) =>
     let isStruct := role == "structure" || isStructure env declName
+    let parents := if isStruct then (getStructureParentInfo env declName).map (·.structName) else #[]
+    let inherited := parents.flatMap fun p => getStructureFieldsFlattened env p
     let (pPart, memberLines) ←
       forallBoundedTelescope ind.type (some ind.numParams) fun pfvars type => do
-      let mut pStr ← formatFVarBinders pfvars false
+      let mut pStr ← formatFVarBinders pfvars
+      -- What it extends, as its constructor has it.
+      if !parents.isEmpty then
+        let said ← parents.mapM fun p => do
+          let some info := (getStructureParentInfo env declName).find? (·.structName == p) | return toString p
+          ppExprClean (← instantiateForall (← getConstInfo info.projFn).type pfvars).bindingBody!
+        pStr := s!"{pStr} extends {", ".intercalate said.toList}"
       if type.isForall || type.isProp then pStr := s!"{pStr} : {← ppExprClean type}"
       let mut mls : Array String := #[]
       let typeOf (constructor : Name) : MetaM Expr := do instantiateForall (← getConstInfo constructor).type pfvars
       if isStruct then
-        mls ← forallTelescope (← typeOf ind.ctors[0]!) fun fields _ => fields.mapM fun x => do
-          return s!"  {(← x.fvarId!.getUserName).eraseMacroScopes} : {← ppExprClean (← inferType x)}"
+        mls ← forallTelescope (← typeOf ind.ctors[0]!) fun fields _ => fields.filterMapM fun x => do
+          let name := (← x.fvarId!.getUserName).eraseMacroScopes
+          let isInherited := inherited.contains name || ((getFieldInfo? env declName name).bind (·.subobject?)).isSome
+          if isInherited then return none
+          let default ← match ← defaultOf? declName name pfvars fields with
+            | some value => pure s!" := {← ppExprClean value}" | none => pure ""
+          return some s!"  {name} : {← ppExprClean (withoutDefaults (← inferType x))}{default}"
       else
         for cn in ind.ctors do
-          let ct ← ppExprClean (← typeOf cn)
-          mls := mls.push s!"  | {(match cn with | .str _ s => s | _ => cn.toString)} : {ct}"
+          let type ← typeOf cn
+          -- The arguments with a name come before the colon.
+          let named := (binderNames type).takeWhile (!·.hasMacroScopes) |>.length
+          let said ← forallBoundedTelescope type (some named) fun xs type => return s!"{← formatFVarBinders xs} : {← ppExprClean type}"
+          mls := mls.push s!"  | {(match cn with | .str _ s => s | _ => cn.toString)}{said}"
       return (pStr, mls)
-    let kw := if isStruct then "structure" else "inductive"
+    let kw := if isClass env declName then "class" else if isStruct then "structure" else "inductive"
     let engHdr :=
       #[s!"distill {kw} {if isFromTitle then shortTitle else localStr}{pPart}", "where"]
     let eng := String.intercalate "\n" (engHdr ++ memberLines).toList ++ engAttr

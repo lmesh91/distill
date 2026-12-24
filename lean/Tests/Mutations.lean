@@ -61,7 +61,7 @@ private def textOf (e : Expr) : MetaM String :=
 
 /-- Lean reads this text as that statement, and Distill would show it. -/
 private def isAccepted (name : Name) (type : Expr) (text : String) : MetaM Bool :=
-  return (← Faithful.statement? name type "" text (fun _ claim => claim)).isSome
+  return (← Faithful.statement? name type s!"theorem _root_.{privateToUserName name} : {text} :=").isSome
 
 /-- Theorems that are not the same if two of their variables change places. -/
 private def theorems : List Name := [``Nat.sub_lt_of_lt, ``Nat.add_lt_of_lt_sub, ``Nat.lt_of_lt_of_le, ``Nat.div_lt_of_lt_mul,
@@ -77,6 +77,11 @@ run_cmd liftTermElabM do
   let mut counts : Std.HashMap String Nat := {}
   for name in ``exists_forall :: theorems do
     let some info := env.find? name | throwError "there is no {name}"
+    -- An arrow has no name for the assumption.
+    let rec unnamed (e : Expr) : Expr := match e with
+      | .forallE x t b i => .forallE (if b.hasLooseBVar 0 then x else .anonymous) t (unnamed b) i
+      | e => e
+    let info := { info.toConstantVal with type := unnamed info.type }
     unless ← isAccepted name info.type (← textOf info.type) do wrong := wrong.push s!"{name} is not itself: {← textOf info.type}"
     for (what, changed) in changes info.type do
       if changed.eqv info.type && what != "visibility" then continue
@@ -118,7 +123,7 @@ private def couldStandFor (context before after : String) (context' : String := 
       set { ← get with env }
       pure env'
     run before
-    return (← Faithful.declaration? there `Distill.Tests.Mutations.it after).isSome
+    return (← Faithful.declaration? there `Distill.Tests.Mutations.it after fun _ => true).isSome
   finally set saved
 
 run_cmd do
@@ -144,7 +149,7 @@ run_cmd do
       ("what it uses", "def base (n : Nat) : Nat := n", "def it : Nat := base 1", "def it : Nat := base 1", "def base (n : Nat) : Nat := n + 1"),
       ("what that uses", "def deep : Nat := 0\ndef base : Nat := deep", "def it : Nat := base", "def it : Nat := base", "def deep : Nat := 1\ndef base : Nat := deep")]
       : List (String × String × String × String × String)) do
-    let expected := what == "itself" || what == "another name of a variable"
+    let expected := what == "itself"
     if (← couldStandFor context before after context') != expected then
       wrong := wrong.push s!"[{what}] {after}\n{if expected then "is refused for" else "could stand for"}\n{before}"
   unless wrong.isEmpty do throwError "{"\n\n".intercalate wrong.toList}"

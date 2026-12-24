@@ -422,12 +422,16 @@ export function reconcileInspection(
 		)
 			return doc;
 
+		const { englishHeader } = iDecl;
+		const said = typeof englishHeader === 'string' ? englishHeader : englishHeader?.text;
 		const englishHeaderLines =
-			headerLanguage === 'lean' && iDecl.englishHeader
+			headerLanguage === 'lean' && said
 				? isNonProof
-					? iDecl.englishHeader.split('\n')
-					: [...iDecl.englishHeader.split('\n'), 'proof']
+					? said.split('\n')
+					: [...said.split('\n'), 'proof']
 				: null;
+		const englishDoubt =
+			englishHeaderLines && typeof englishHeader === 'object' ? englishHeader?.doubt : undefined;
 		const leanHeaderLines =
 			headerLanguage === 'english' && iDecl.leanHeader ? iDecl.leanHeader.split('\n') : null;
 
@@ -750,6 +754,7 @@ export function reconcileInspection(
 			leanDetails: headerLanguage === 'lean' ? iDecl.leanDetails?.split('\n') : undefined,
 			...joinedAt(declStart),
 			englishHeaderLines,
+			englishDoubt,
 			leanHeaderLines,
 			isTermProof,
 			endsUnfinished: Boolean(iDecl.endsUnfinished),

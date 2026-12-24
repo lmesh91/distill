@@ -69,12 +69,11 @@ private def isFraction (e : Expr) : Bool :=
   e.isAppOfArity ``HDiv.hDiv 6 && hasFractions (e.getArg! 0)
 
 /-- A quotient of whole numbers that rounds down, which is written ⌊a / b⌋. Lean's quotient of integers only does so if
-what it divides by is positive. If there is nothing to round, as in 6 / 2, there is nothing to say. -/
+what it divides by is positive. If there is known to be nothing to round, as in 6 / 2, there is nothing to say. -/
 def isFloor (e : Expr) : Bool :=
   e.isAppOfArity ``HDiv.hDiv 6 &&
     let (type, b) := (e.getArg! 0, e.getArg! 5)
-    (type.isConstOf ``Nat || (type.isConstOf ``Int && (b.nat?.any (0 < ·) || b.int?.any (0 < ·)))) &&
-      ((wholeValue? e).isNone || isRounded e)
+    (type.isConstOf ``Nat || (type.isConstOf ``Int && (worth? b).any (0 < ·.lean))) && !isAsRead e
 
 private def isNumeral (e : Expr) : Bool := e.isAppOfArity ``OfNat.ofNat 3 || e.isRawNatLit
 
@@ -102,8 +101,7 @@ partial def typeForReader? (e : Expr) : MetaM (Option Expr) := do
   let type ← instantiateMVars (← inferType e)
   if isFraction e then
     -- "4 / 2" is as good as "2".
-    if let (some a, some b) := (wholeValue? (e.getArg! 4), wholeValue? (e.getArg! 5)) then if b != 0 && a % b == 0 then return none
-    return some type
+    return if isAsRead e && (worth? e).any (·.lean.isInt) then none else some type
   let some operands := operands? e | return some type
   let mut found? : Option Expr := none
   for a in operands do
@@ -114,7 +112,7 @@ partial def typeForReader? (e : Expr) : MetaM (Option Expr) := do
     | some t' => if t != t' then return some type
   -- The number is the same, whichever kind it is said to be of.
   if isFloor e then return found?
-  if found?.isNone then return if isRounded e then some type else none
+  if found?.isNone then return if isAsRead e then none else some type
   -- It is about the numbers of its variables if there is a theorem for that. Otherwise it says its type.
   return if ← isFrom found?.get! e then found? else some type
 
@@ -145,8 +143,10 @@ def unsaidType? (e : Expr) : MetaM (Option Expr) := do
   let said := (← parts.mapM typeForReader?).filterMap id
   let isUnclear ←
     -- Lean's quotient of integers is neither the fraction nor always the one that rounds down.
-    if e.isAppOf ``HDiv.hDiv && type.isConstOf ``Int then pure (wholeValue? e).isNone
-    else if said.isEmpty then pure (if isRelation then !isUsualNumbers type && parts.any isNumeral else isRounded e)
+    if e.isAppOf ``HDiv.hDiv && type.isConstOf ``Int then pure !(isAsRead e)
+    else if said.isEmpty then pure (if isRelation then !isUsualNumbers type && parts.any isNumeral
+      -- What is not known to be what a reader finds, says so.
+      else (e.isAppOf ``HSub.hSub || e.isAppOf ``HDiv.hDiv || e.isAppOf ``HMod.hMod) && !isAsRead e)
     else if said.contains type then pure false
     -- Numbers of several kinds are taken for the largest one.
     else if said.any (· != said[0]!) then pure (!isUsualNumbers type)

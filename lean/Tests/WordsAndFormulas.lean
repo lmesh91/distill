@@ -83,7 +83,7 @@ run_cmd do
     let said := show_ (d.statement?.getD #[])
     expect (said == text) s!"{name} reads '{said}', not '{text}'"
   for d in o.inspection.declarations do
-    let header := d.englishHeader?.getD ""
+    let header := d.englishText
     let back ← run env s!"open Distill Distill.English\nnamespace Back\n{header}\nproof\n  Proof omitted."
     expect back.errors.isEmpty s!"cannot read what was written:\n{header}\n{back.errors}"
     if d.role == "example" then continue

@@ -392,20 +392,6 @@ structure AdmittedDependency where
 structure CitationWarning where
   deriving Inhabited, Repr, BEq, TypeName
 
-/-- What can be before the keyword of a declaration, as it is written. -/
-structure WrittenModifiers where
-  doc? : Option String := none
-  attributes : Array String := #[]
-  /-- `protected`, `private` or `noncomputable` -/
-  keywords : Array String := #[]
-  deriving Inhabited, Repr, BEq, FromJson, ToJson
-
-/-- The lines before a declaration, and the words before its keyword. `more` are other attributes. -/
-def WrittenModifiers.show (m : WrittenModifiers) (more : Array String := #[]) : String :=
-  let attributes := more ++ m.attributes
-  (m.doc?.elim "" (· ++ "\n")) ++ (if attributes.isEmpty then "" else s!"@[{", ".intercalate attributes.toList}]\n") ++
-    String.join (m.keywords.toList.map (· ++ " "))
-
 /-- `CustomInfo` metadata emitted by `distill theorem`/`lemma`/`example`/`def`/`structure`/`inductive`
 elaborators so `Extract.lean` recovers exact header/body spans and origin without re-parsing. -/
 structure DistillDeclMeta where
@@ -604,7 +590,9 @@ structure InteractiveDecl where
   statement? : Option RichText := none
   /-- The words of `englishHeader?`, if `statement?` says it in another way. -/
   statementSource? : Option RichText := none
-  englishHeader? : Option String := none
+  /-- Nothing if its author wrote it in English, or if Distill has no English that says the same. Then what the author
+  wrote is shown. -/
+  englishHeader? : Option Sentences := none
   /-- Nothing if Distill has no Lean that says the same. Then what the author wrote is shown. -/
   leanHeader? : Option Faithful := none
   /-- What a declaration in Lean has that its English does not say: documentation, attributes, its name, which
@@ -619,6 +607,10 @@ structure InteractiveDecl where
   /-- The English proof stops with goals still open, so its Lean rendering needs a final `sorry`. -/
   endsUnfinished : Bool := false
   deriving Inhabited, Repr, FromJson, ToJson
+
+/-- The header in English, whichever language the author used. -/
+def InteractiveDecl.englishText (d : InteractiveDecl) : String :=
+  (d.englishHeader?.map (·.text)).getD (((d.fullEnglish?.getD "").splitOn "\nproof\n").headD "")
 
 /-- Legacy line-indexed English translation entry returned by `Distill.translate`. -/
 structure LineTranslation where

@@ -7,8 +7,7 @@ The document and the Lean that Distill writes for it are two files, each with an
 they have the same theorem, what Lean understood is compared, and not how it is printed: `(0 : Int) = 0` and
 `(0 : Nat) = 0` are both printed as `0 = 0`.
 
-A `Meaning` is computed from the expression itself. Names of bound variables and of universes are left out, and so
-is whether an argument is implicit. What a file declares itself is not the same in another file only because it has
+A `Meaning` is computed from the expression itself. Names of bound variables and of universes are left out. What a file declares itself is not the same in another file only because it has
 the same name, so its own meaning is part of the meaning of whatever mentions it.
 -/
 
@@ -46,6 +45,27 @@ private partial def levelMeaning (params : List Name) : Level → Meaning
   | .param n => .ofString s!"universe {(params.idxOf? n).getD params.length}"
   | .mvar _ => .ofString "unknown universe"
 
+/-- `e` without the marks for arguments that Lean can fill in, which are not mathematics. -/
+partial def withoutDefaults (e : Expr) : Expr :=
+  let isHint (e : Expr) := e.isAppOfArity ``binderNameHint 6
+  if (e.find? fun e => e.isAutoParam || e.isOptParam || isHint e).isNone then e
+  else e.replace fun e =>
+    if e.isAutoParam || e.isOptParam then some (withoutDefaults e.appFn!.appArg!)
+    else if isHint e then some (withoutDefaults e.appArg!) else none
+
+/-- Which arguments a type leaves to Lean, also those of the functions and claims in it. -/
+partial def visibilities : Expr → List BinderInfo
+  | .forallE _ t b i => i :: visibilities t ++ visibilities b
+  | .lam _ t b _ => visibilities t ++ visibilities b
+  | .app f a => visibilities f ++ visibilities a
+  | .letE _ t v b _ => visibilities t ++ visibilities v ++ visibilities b
+  | .mdata _ e | .proj _ _ e => visibilities e
+  | _ => []
+
+private def argumentsMeaning (type : Expr) : Meaning :=
+  .ofString <| " ".intercalate <| (visibilities type).map fun
+    | .default => "()" | .implicit => "{}" | .strictImplicit => "⦃⦄" | .instImplicit => "[]"
+
 mutual
 
 private partial def exprMeaning (env : Environment) (params : List Name) (e : Expr) : MeaningM Meaning := do
@@ -81,12 +101,18 @@ private partial def constantMeaning (env : Environment) (c : Name) : MeaningM Me
   let saved := (← get).exprs
   modify ({ · with exprs := {} })
   let of_ := exprMeaning env info.levelParams
-  let mut parts := [← of_ info.type]
+  let mut parts := [← of_ info.type, argumentsMeaning info.type]
   match info with
   | .defnInfo d => parts := parts ++ [← of_ d.value]
   | .opaqueInfo d => parts := parts ++ [← of_ d.value]
   | .inductInfo i => for k in i.ctors do
-      if let some k := env.find? k then parts := parts ++ [← of_ k.type]
+      if let some info := env.find? k then
+        parts := parts ++ [.ofString (toString k), ← of_ info.type, argumentsMeaning info.type]
+      -- Its fields have names, and values if nobody gives them one.
+      if isStructure env c then
+        for f in getStructureFields env c do
+          parts := parts ++ [.ofString (toString f)]
+          if let some value := getEffectiveDefaultFnForField? env c f then parts := parts ++ [← constantMeaning env value]
   | _ => pure ()
   -- The names that Lean makes up can be others in another file.
   let made := if c.isInternal || c.hasMacroScopes then Meaning.node "made" parts else .node "declared" (named :: parts)
@@ -103,10 +129,13 @@ def meaningOf? (env : Environment) (declName : Name) (type : Expr) : Option Stri
   let act : MeaningM Meaning := do
     match env.find? declName with
     | some info => match info with
-      | .thmInfo _ | .axiomInfo _ => exprMeaning env info.levelParams info.type
+      | .thmInfo _ | .axiomInfo _ => said info.levelParams info.type
       | _ => constantMeaning env declName
-    | none => exprMeaning env (collectLevelParams {} type).params.toList type
+    | none => said (collectLevelParams {} type).params.toList type
   let (m, _) := act.run {}
   return s!"{m.a}-{m.b}"
+where
+  said (params : List Name) (type : Expr) : MeaningM Meaning :=
+    return .node "said" [← exprMeaning env params type, argumentsMeaning type]
 
 end Distill.Core

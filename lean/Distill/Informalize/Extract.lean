@@ -504,8 +504,7 @@ private def collectAdmittedDeps (children : PersistentArray InfoTree) : Array Na
     dep.stepIndices.foldl (init := a) fun b n => if b.contains n then b else b.push n
   merged.qsort (· < ·)
 
-private def treeHasCitationWarning (tree : InfoTree) : Bool :=
-  !(collectCustomInfoTree CitationWarning tree).isEmpty || !(roundedIn tree).isEmpty
+private def treeHasCitationWarning (tree : InfoTree) : Bool := (doubtIn? tree).isSome
 
 private def treeHasOpenByGoals (tree : InfoTree) : Bool :=
   let openList := tree.collectNodesBottomUp fun _ info _ acc =>

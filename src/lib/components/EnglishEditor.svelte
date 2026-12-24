@@ -17,6 +17,8 @@
 	import {
 		livePreviewExtension,
 		setHighlightLinesEffect,
+		keepsStatements,
+		previewMetaField,
 		setPreviewMetaEffect,
 		type LivePreviewMeta
 	} from '$lib/editor/livePreview';
@@ -40,6 +42,7 @@
 		placeholderText = 'Write a theorem and proof in English (e.g. "distill theorem ...")…',
 		suggestionsFor,
 		onuseredit,
+		onlocked,
 		oncursor,
 		onhoverline,
 		onscrollline,
@@ -60,6 +63,8 @@
 		/** What the author can write instead, with places in this view. */
 		suggestionsFor?: (diagnostic: Diagnostic) => Promise<Suggestion[]>;
 		onuseredit?: (nextCode: string, change: ViewChange) => void;
+		/** The author tried to change a statement that can only be changed in Lean. */
+		onlocked?: () => void;
 		oncursor?: (pos: { line: number; character: number }) => void;
 		onhoverline?: (line: number | null) => void;
 		onscrollline?: (line: number) => void;
@@ -251,9 +256,22 @@
 			})
 		);
 
+		const keepStatements = EditorState.changeFilter.of((tr) => {
+			if (applyingExternal) return true;
+			const meta = tr.startState.field(previewMetaField);
+			let isAllowed = true;
+			tr.changes.iterChanges((from, to, _fromB, _toB, inserted) => {
+				const change = { from, to, inserted: inserted.toString() };
+				isAllowed &&= keepsStatements(meta, tr.startState.doc, change);
+			});
+			if (!isAllowed) onlocked?.();
+			return isAllowed;
+		});
+
 		const state = EditorState.create({
 			doc: code,
 			extensions: [
+				keepStatements,
 				drawSelection(),
 				insertMenu,
 				outline,

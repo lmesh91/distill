@@ -283,7 +283,7 @@ private def elabDefinition (stx : Syntax) (preface : Preface) : CommandElabM Uni
       else if body.isOfKind ``ddbMatch then s!"\n  {text body}" else s!" {text body}")
     let ways := (if english?.isSome then [] else [return whole written]) ++
       ([(fun o => o)] ++ moreTypes ++ [allArguments]).map fun options => return whole (← leanText shortName { defined with binders } options)
-    let leanText? ← if (← get).messages.hasErrors then pure none else Faithful.first? before fullName ways
+    let leanText? ← if (← get).messages.hasErrors then pure none else Faithful.first? before fullName preface.modifiers ways
     let metaVal : DistillDeclMeta := {
       declName := fullName, headerOrigin := .english, headerSpan := fullSpan, role? := some "definition", leanText? }
     pushInfoLeaf (.ofCustomInfo { stx, value := Dynamic.mk metaVal })
@@ -293,9 +293,8 @@ pattern-matching equations, and inline notation/LaTeX clauses. -/
 @[command_elab distillDefCmd]
 def elabDistillDef : CommandElab := fun stx => elabDefinition stx {}
 
-/-- `distill phrase` and the like with a sentence: words for something that Lean can already say. -/
-@[command_elab distillWordsCmd]
-def elabDistillWords : CommandElab := fun stx => do
+/-- What the words of a `distill phrase` command are for. -/
+private def readWords (stx : Syntax) : CommandElabM (Option WordClass × String × Expr × List Name) := do
   let binders ← plainBinders stx[2].getArgs (explicitBinders := true)
   let some { form? := some (wordClass?, form), binders, value := .inl value, .. } ← readDefinition? stx[3] binders
     | throwErrorAt stx[3] "expected a sentence such as 'We say that a and b are coprime if …'"
@@ -306,7 +305,16 @@ def elabDistillWords : CommandElab := fun stx => do
       let xs ← Term.addAutoBoundImplicits xs none
       let value ← Term.levelMVarToParam (← instantiateMVars (← mkLambdaFVars xs (← instantiateMVars value)))
       return (value, (collectLevelParams {} value).params.toList)
+  return (wordClass?, form, value, levelParams)
+
+/-- `distill phrase` and the like with a sentence: words for something that Lean can already say. -/
+@[command_elab distillWordsCmd]
+def elabDistillWords : CommandElab := fun stx => do
+  let (wordClass?, form, value, levelParams) ← readWords stx
   withRef stx[3] <| liftTermElabM (registerConcept wordClass? form none value levelParams)
+
+/-- What a `distill phrase` command says that its words mean. -/
+def valueOfWords (stx : Syntax) : CommandElabM Expr := return (← readWords stx).2.2.1
 
 private def elabStructureLike (stx : Syntax) (preface : Preface) : CommandElabM Unit := do
   let title := extractTitlePhrase stx[2]
@@ -315,15 +323,17 @@ private def elabStructureLike (stx : Syntax) (preface : Preface) : CommandElabM 
   let rawBinders : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := stx[3].getArgs.map (⟨·⟩)
   let stmtBinders ← plainBinders stx[4].getArgs (explicitBinders := false)
   let allBinders := rawBinders ++ stmtBinders
-  let fieldStrs := stx[7].getArgs.map fun f =>
+  let fieldStrs := stx[9].getArgs.map fun f =>
     let lhs := (f[0].reprint.getD "").trimAscii.toString
     let rhs := (f[2].reprint.getD "").trimAscii.toString
-    s!"  {lhs} : {rhs}"
+    let default := if f[3].isNone then "" else s!" := {(f[3][1].reprint.getD "").trimAscii.toString}"
+    s!"  {lhs} : {rhs}{default}"
   let binderParts := allBinders.toList.map fun b => (b.raw.reprint.getD "").trimAscii.toString
   let binderStr := String.intercalate " " binderParts
-  let hdr :=
-    if binderStr.isEmpty then s!"structure {shortName} where"
-    else s!"structure {shortName} {binderStr} where"
+  let keyword := if (stx[1].find? (·.isToken "class")).isSome then "class" else "structure"
+  let part (word : String) (stx : Syntax) := if stx.getNumArgs >= 2 then s!" {word} {(stx[1].reprint.getD "").trimAscii.toString}" else ""
+  let result := part "extends" stx[6] ++ part ":" stx[7]
+  let hdr := s!"{keyword} {shortName}{if binderStr.isEmpty then "" else " " ++ binderStr}{result} where"
   let src := hdr ++ "\n" ++ String.intercalate "\n" fieldStrs.toList
   let before ← getEnv
   elabCommandString stx (preface.modifiers.show ++ src)
@@ -334,7 +344,7 @@ private def elabStructureLike (stx : Syntax) (preface : Preface) : CommandElabM 
       String.intercalate "\n" ([preface.modifiers.show #[s!"distill_name {title}"] ++ src] ++ notLines.toList)
     let metaVal : DistillDeclMeta := {
       declName := fullName, headerOrigin := .english, headerSpan := fullSpan, role? := some "structure"
-      leanText? := ← Faithful.first? before fullName [return leanFull] }
+      leanText? := ← Faithful.first? before fullName preface.modifiers [return leanFull] }
     pushInfoLeaf (.ofCustomInfo { stx, value := Dynamic.mk metaVal })
 
 /-- Command elaborator for `distill structure <title> ... where ...`. -/
@@ -388,7 +398,7 @@ private def elabInductiveLike (stx : Syntax) (preface : Preface) : CommandElabM 
       String.intercalate "\n" ([preface.modifiers.show #[s!"distill_name {title}"] ++ src] ++ notLines.toList)
     let metaVal : DistillDeclMeta := {
       declName := fullName, headerOrigin := .english, headerSpan := fullSpan, role? := some "inductive"
-      leanText? := ← Faithful.first? before fullName [return leanFull] }
+      leanText? := ← Faithful.first? before fullName preface.modifiers [return leanFull] }
     pushInfoLeaf (.ofCustomInfo { stx, value := Dynamic.mk metaVal })
 
 /-- Command elaborator for `distill inductive <title> ... where ...`. -/

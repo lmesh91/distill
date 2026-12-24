@@ -1,4 +1,5 @@
 import Distill.Core.WholeNumbers
+import Distill.English.Understood
 
 /-!
 # Sentences with arithmetic that rounds
@@ -13,13 +14,15 @@ open Lean Elab Distill.Core
 
 /-- The sentences in a command, without the Lean and the other sentences under them. -/
 private partial def sentencesOf (stx : Syntax) : Array Syntax :=
+  English.statementOf stx ++ inProof stx
+where inProof (stx : Syntax) : Array Syntax :=
   if stx.isOfKind `Distill.English.dtSentence then
-    #[stx[0]] ++ (stx.getArgs.extract 1 stx.getNumArgs).flatMap sentencesOf
+    #[stx[0]] ++ (stx.getArgs.extract 1 stx.getNumArgs).flatMap inProof
   else match stx with
     | .node _ kind args =>
       -- A statement: "Let …", "Suppose …", "Then …"
       if kind.getPrefix == `Distill.English && ((kind.getString!.startsWith "ds") || kind.getString!.startsWith "dcl") then #[stx]
-      else (if kind == choiceKind then args.extract 0 1 else args).flatMap sentencesOf
+      else (if kind == choiceKind then args.extract 0 1 else args).flatMap inProof
     | _ => #[]
 
 /-- The formulas in English of a command that say something else than a reader would think, each with why. If the
@@ -44,6 +47,16 @@ def roundedIn (tree : InfoTree) : Array (Syntax × Rounded) := Id.run do
     unless found.any fun (_, s, r') => r == r' && range.start ≤ s.start && s.stop ≤ range.stop do
       found := found.push (stx, range, r)
   return found.map fun (stx, _, r) => (stx, r)
+
+/-- Why a command is not verified, although Lean accepts it: something in it may not say what Lean took it to say, or was not
+used. The author has been told where. -/
+def doubtIn? (tree : InfoTree) : Option String :=
+  if let some (_, r) := (roundedIn tree)[0]? then some r.warning
+  else
+    let isWarned := tree.foldInfo (init := false) fun _ info found => found || match info with
+      | .ofCustomInfo { value, .. } => (value.get? CitationWarning).isSome
+      | _ => false
+    if isWarned then some "there is a question about something that it says" else none
 
 /-- Tells the author. -/
 def roundingLinter : Linter where

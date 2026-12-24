@@ -1,5 +1,6 @@
 import Distill.Core.Document
 import Distill.English.Syntax
+import Distill.Informalize.Rounding
 
 /-!
 # What a document asks Lean to accept
@@ -34,6 +35,8 @@ private structure ExampleFacts where
 of the command. -/
 structure CommandFacts where
   hasErrors : Bool
+  /-- See `Informalize.doubtIn?`. -/
+  doubt? : Option String := none
   line : Nat
   /-- The constants that are new in the environment, with those that they use. -/
   added : Array (Name × Array Name)
@@ -170,7 +173,8 @@ def CommandFacts.of (state : Command.State) (stx : Syntax) (line : Nat) (hasErro
       unless isThere do
         wrong := wrong.push (unknown ((name?.map (s!"{·}")).getD "a declaration") "Lean did not add it")
   let added := added.filterMap fun n => return (n, usesOf (← env.constants.find? n))
-  return { line, hasErrors, added, examples := seen.examples, unknown := wrong, hasUnnamed := seen.declared.contains none }
+  let doubt? := trees.toList.findSome? Informalize.doubtIn?
+  return { line, hasErrors, doubt?, added, examples := seen.examples, unknown := wrong, hasUnnamed := seen.declared.contains none }
 
 /-! ## The whole document -/
 
@@ -308,18 +312,24 @@ private def errorsIn (commands : Array CommandFacts) : Array Unchecked :=
   commands.filter (·.hasErrors) |>.map fun c =>
     { what := "this command", line := c.line, status := .unverified, reason := "Lean reports an error in it" }
 
+/-- The commands whose author has been asked something. -/
+private def doubtsIn (commands : Array CommandFacts) : Array Unchecked :=
+  commands.filterMap fun c => c.doubt?.map fun reason =>
+    { what := "this command", line := c.line, status := .partial_, reason }
+
 /-- The account of `commands`. -/
 def Accounting.compute (commands : Array CommandFacts) (env : Environment) (isFinished : Bool)
     (sound : SoundImports) : Accounting × SoundImports :=
   let ((obligations, unchecked), sound) := countObligations commands env sound
-  (.of isFinished obligations (errorsIn commands ++ unchecked), sound)
+  (.of isFinished obligations (errorsIn commands ++ doubtsIn commands ++ unchecked), sound)
 
-/-- A document in which Lean reports an error is never verified, and neither is one that it has not read to the end. -/
+/-- A document in which Lean reports an error is never verified, and neither is one with an open question to its author, or
+one that has not been read to the end. -/
 theorem Accounting.compute_verified {commands : Array CommandFacts} {env : Environment} {isFinished : Bool}
     {sound : SoundImports} (h : (compute commands env isFinished sound).1.isVerified = true) :
-    isFinished = true ∧ ∀ c ∈ commands, c.hasErrors = false := by
-  simp [compute, Accounting.of, errorsIn] at h
-  exact ⟨h.1.1, h.2.1⟩
+    isFinished = true ∧ ∀ c ∈ commands, c.hasErrors = false ∧ c.doubt? = none := by
+  simp [compute, Accounting.of, errorsIn, doubtsIn] at h
+  exact ⟨h.1.1, fun c hc => ⟨h.2.1 c hc, h.2.2.1 c hc⟩⟩
 
 /-- What is known about the commands of one version of a document. -/
 structure DocumentFacts where
