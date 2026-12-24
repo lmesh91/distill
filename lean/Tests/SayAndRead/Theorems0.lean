@@ -2,7 +2,8 @@ import Tests.SayAndReadLib
 
 namespace Distill.Tests.SayAndRead
 
-open Lean Elab Command
+-- What the grammar of English can read is only there where it is open.
+open Lean Elab Command Distill Distill.Core Distill.English
 
 def theorems0 : Fin theoremParts := 0
 
