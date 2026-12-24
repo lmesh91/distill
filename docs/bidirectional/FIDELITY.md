@@ -6,7 +6,7 @@ Lean's kernel checks the theorem that Lean was given. Distill also has to know t
 | --- | --- | --- |
 | Did Lean understand the author? | `English/Statement.lean`, `English/Understood.lean` | an error at the sentence |
 | Does the generated Lean say the same? | `Core/Faithful.lean`, `Core/Meaning.lean` | there is no generated Lean, and the author's text is shown |
-| Does the picture say the same? | `Core/HiddenConversions.lean` | the formula says its types |
+| Does the picture say the same? | `Core/HiddenConversions.lean` | the operation says where it takes place |
 | Is everything checked? | `Translation/Accounting.lean`, `DocumentInspection.unfinished?` | not verified |
 
 There is no second representation of mathematics for this. Statements become Lean binders and terms, and every comparison is between Lean expressions.
@@ -40,7 +40,7 @@ If the usual text does not pass, it gets more types, and finally all arguments. 
 
 ## Does the picture say the same?
 
-A reader takes an operation to be about the numbers that its variables are. If Lean means other numbers, the conversion may only be hidden if a theorem says that it makes no difference, such as `((a + b : ℕ) : ℤ) = a + b`. The theorems are those of Lean's `norm_cast`, so there is no list in Distill that could be wrong, and other libraries bring their own. The question is asked for the relation, too: `a + b = c` among integers may only be shown without types if it is the same for natural numbers. If there is no theorem, the formula says its type, as in `(a - b : ℕ) > (a - b : ℤ)`.
+A reader takes an operation to be about the numbers that its variables are. If Lean means other numbers, the conversion may only be hidden if a theorem says that it makes no difference, such as `((a + b : ℕ) : ℤ) = a + b`. The theorems are those of Lean's `norm_cast`, so there is no list in Distill that could be wrong, and other libraries bring their own. The question is asked for the relation, too: `a + b = c` among integers may only be shown without types if it is the same for natural numbers. If there is no theorem, the operation says where it takes place, as operations in algebra do: a −<sub>ℕ</sub> b > a −<sub>ℤ</sub> b. On hover, it says what it does, and the subscript says which function converts the result.
 
 A quotient is the exception, because mathematics has a notation for it. Every reader takes "a / b" for a fraction, also if `a` and `b` are integers, so a fraction needs no type, and Lean's quotient of natural numbers, which rounds, is written ⌊a / b⌋.
 

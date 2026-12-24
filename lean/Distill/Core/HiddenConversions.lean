@@ -12,7 +12,7 @@ A reader takes each operation to be about the numbers that its variables are. So
 relation which numbers these are, and if Lean means other ones, whether that makes a difference. It makes none if there
 is a theorem for it, such as `((a + b : ℕ) : ℤ) = (a : ℤ) + (b : ℤ)` and `(a : ℤ) = (b : ℤ) ↔ a = b`. These theorems are
 the ones that Lean's `norm_cast` uses, so there is no list here that could be wrong, and other libraries bring theirs. If
-there is none, the formula says its type: "(a - b : ℕ) > (a - b : ℤ)".
+there is none, the operation says where it takes place, as in algebra: "a -_ℕ b > a -_ℤ b".
 
 A quotient is a fraction for every reader, also if it is one of integers. So Lean's quotient of whole numbers, which
 rounds, is written ⌊a / b⌋, and a fraction needs no type.
@@ -134,15 +134,13 @@ partial def changedBy (convert : Expr → Expr) (e : Expr) : MetaM (Array Expr) 
   if !isKept then return #[e]
   return ← operands.flatMapM (changedBy convert)
 
-/-- The part of an operation or a relation that has to say its type, which is the operation itself or the left side:
-its variables are other numbers than Lean means and that makes a difference, or it has only numerals and they are not
-what a reader takes them for. -/
-def partWithoutType? (e : Expr) : MetaM (Option Expr) := do
+/-- The numbers that an operation or a relation is about, if it has to say so: its variables are other numbers than Lean
+means and that makes a difference, or it has only numerals and they are not what a reader takes them for. -/
+def unsaidType? (e : Expr) : MetaM (Option Expr) := do
   let e := e.consumeMData
   if isFraction e || isFloor e then return none
   let isRelation := (compared? e).isSome
   let some parts := compared? e <|> operands? e | return none
-  let shown := if isRelation then parts[0]!.consumeMData else e
   let type ← instantiateMVars (← inferType parts[0]!)
   let said := (← parts.mapM typeForReader?).filterMap id
   let isUnclear ←
@@ -158,12 +156,39 @@ def partWithoutType? (e : Expr) : MetaM (Option Expr) := do
       let some sides := compared? ((lifted.not?).getD lifted) | pure !(lifted.isConstOf ``True || lifted.isConstOf ``False)
       pure ((← instantiateMVars (← inferType sides[0]!)) != said[0]!)
     else pure !(← isFrom said[0]! e)
-  return if isUnclear then some shown else none
+  return if isUnclear then some type else none
 
 /-- Whether a formula has anything that this file is about. Most have not. -/
 def hasHiddenTypes (e : Expr) : MetaM Bool := do
   if (e.find? (·.isAppOf ``HDiv.hDiv)).isSome || (rounded? e).isSome then return true
   if (e.find? fun e => e.isAppOfArity ``OfNat.ofNat 3 && !isUsualNumbers e.appFn!.appFn!.appArg!).isSome then return true
   e.getUsedConstants.anyM fun c => return (← getCoeFnInfo? c).any (·.type == .coe)
+
+/-! ## What a reader can ask about
+
+A part that says its type, or that is rounded, comes with an explanation of the operation in it, and of the conversion
+around it. The formula carries a key for each, and `Informalize/Symbols.lean` has the explanations. -/
+
+private def shortName (type : Expr) : Option String :=
+  match type.getAppFn.constName? with
+  | some ``Nat => some "Nat" | some ``Int => some "Int" | some ``Rat => some "Rat"
+  | some `Real => some "Real" | some `Complex => some "Complex" | _ => none
+
+/-- The key of a difference or quotient of whole numbers, whose value can surprise: `minusNat`. -/
+def operationKey? (e : Expr) : Option String := do
+  let word ← match e.consumeMData.getAppFn.constName? with
+    | some ``HSub.hSub => some "minus" | some ``HDiv.hDiv => some "over" | _ => none
+  guard (e.consumeMData.getAppNumArgs == 6)
+  return word ++ (← shortName (e.consumeMData.getArg! 0))
+
+/-- The key of a conversion between kinds of numbers: `asNatInt`. -/
+def conversionKey? (e : Expr) : MetaM (Option String) := do
+  let some (_, a) ← conversion? e | return none
+  let (source?, target?) := (shortName (← instantiateMVars (← inferType a)), shortName (← instantiateMVars (← inferType e)))
+  return do return s!"as{← source?}{← target?}"
+
+/-- `latex`, about which the reader can ask. -/
+def withExplanation (key? : Option String) (latex : String) : String :=
+  match key? with | some key => s!"\\htmlData\{says={key}}\{{latex}}" | none => latex
 
 end Distill.Core

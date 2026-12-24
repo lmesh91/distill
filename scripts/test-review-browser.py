@@ -733,10 +733,10 @@ def check_lean_details(page):
 
 # A formula, and what the reader has to see of it, without spaces.
 PICTURES = [
-    ("(a b : Nat) (h : a < b) : ((a - b : Nat) : Int) > (a : Int) - (b : Int) := by omega", "(a-b:N)>(a-b:Z)"),
-    ("(a b : Nat) (h : a < b) : ((a - b : Nat) : Int) ≠ (a : Int) - (b : Int) := by omega", "(a-b:N)"),
+    ("(a b : Nat) (h : a < b) : ((a - b : Nat) : Int) > (a : Int) - (b : Int) := by omega", "a-Nb>a-Zb"),
+    ("(a b : Nat) (h : a < b) : ((a - b : Nat) : Int) ≠ (a : Int) - (b : Int) := by omega", "a-Nb"),
     (": ((1 / 2 : Nat) : Rat) ≠ (1 : Rat) / 2 := by decide +kernel", "⌊1/2⌋"),
-    (": (1 : Nat) - 2 = 0 ∧ (1 : Int) - 2 ≠ 0 := ⟨rfl, by decide⟩", "(1-2:N)=0"),
+    (": (1 : Nat) - 2 = 0 ∧ (1 : Int) - 2 ≠ 0 := ⟨rfl, by decide⟩", "1-N2=0"),
     ("(a b : Nat) : ((a + b : Nat) : Int) = (a : Int) + (b : Int) := by omega", "a+b=a+b"),
 ]
 
@@ -749,7 +749,7 @@ def check_pictures(page):
         seen = "".join(page.evaluate(
             "() => Array.from(document.querySelectorAll('.katex-mathml mrow, .katex-html')).map((e) => e.textContent).join(' | ')").split()).replace("−", "-")
         assert expected in seen, f"{expected} is not in {seen}"
-        if ":" not in expected:
+        if "N" not in expected and "⌊" not in expected:
             assert "Z" not in seen, f"a type that nobody needs is in {seen}"
     print(f"[PASS] {len(PICTURES)} formulas with several kinds of numbers have one reading each")
 

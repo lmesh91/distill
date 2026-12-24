@@ -21,7 +21,8 @@
 
 {#if goal && goal.targetEnglish.length > 0}
 	<aside class="still-to-show" aria-label="What is left to show">
-		<button type="button" class="close" aria-label="Close" title="Close" onclick={onclose}>×</button>
+		<button type="button" class="close" aria-label="Close" title="Close" onclick={onclose}>×</button
+		>
 		{#if shown.length > 0}
 			<h3>You know</h3>
 			<ul>

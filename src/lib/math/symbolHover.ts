@@ -4,8 +4,8 @@
  * Lean reports what each symbol means; KaTeX only leaves anonymous spans behind. Rendering every
  * active notation once gives the text it appears as, which is then matched under the pointer.
  */
-import katex from 'katex';
 import { getActiveNotations, getNotationRegistryVersion } from './notationRegistry.ts';
+import { typeset } from './typeset.ts';
 
 const SUBSCRIPTS = '₀₁₂₃₄₅₆₇₈₉';
 
@@ -19,7 +19,7 @@ export function displayedText(text: string): string {
 
 function renderedText(latex: string): string {
 	const span = document.createElement('span');
-	katex.render(latex, span, { throwOnError: false, output: 'html', strict: false });
+	typeset(latex, span, { output: 'html' });
 	return displayedText(span.textContent ?? '');
 }
 

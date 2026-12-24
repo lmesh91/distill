@@ -11,6 +11,7 @@ import {
 	symbolMeanings
 } from '../math/notationRegistry.ts';
 import { symbolAtGlyph, symbolInText } from '../math/symbolHover.ts';
+import { explanationAt } from '../math/typeset.ts';
 import { hoverProvider, type HoverSection } from './hoverCard.ts';
 import {
 	extractAtomsFromRichText,
@@ -114,7 +115,11 @@ function atomSectionsAt(view: EditorView, pos: number, target: Element | null): 
 		const glyph = widget && target ? symbolAtGlyph(target, meanings.keys()) : null;
 		const typed = widget ? null : symbolInText(line.text, offset, meanings.keys());
 		const symbol = glyph?.symbol ?? typed?.symbol;
-		const atom = symbol ? meaningOf(symbol, meanings) : null;
+		const bySymbol = symbol ? meaningOf(symbol, meanings) : null;
+		// A part of the formula can say more than the symbol: which subtraction it is, or what a number is taken for.
+		const key = widget && target ? explanationAt(target) : null;
+		const explanation = key ? meanings.get(`says:${key}`) : undefined;
+		const atom = bySymbol?.kind === 'variable' ? bySymbol : (explanation ?? bySymbol);
 		if (!atom) return [];
 		const from = line.from + (typed?.from ?? formula.from);
 		const to = line.from + (typed?.to ?? formula.to);

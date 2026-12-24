@@ -771,6 +771,16 @@ private def fillTemplate (go : Expr → Nat → MetaM String) (template : String
   let name := if !used.contains name then name else (letters.map Name.mkSimple |>.find? (!used.contains ·)).getD name
   withLocalDeclD name type fun x => return wrapPrec (← said (some x)) precedence outerPrec
 
+/-- An operation or a relation of numbers that is written with a symbol between two things: the symbol, the two, how
+strongly it binds, and whether it is a relation. -/
+private def infix? (e : Expr) : Option (String × Expr × Expr × Nat × Bool) := do
+  let c ← e.getAppFn.constName?
+  let (symbol, precedence) ← match c with
+    | ``Eq => some ("=", 50) | ``Ne => some ("\\neq", 50) | _ => operatorOf[toString c]?
+  let args := e.getAppArgs
+  guard (args.size ≥ 2)
+  return (symbol, args[args.size - 2]!, args[args.size - 1]!, precedence, precedence == 50)
+
 /-- Render an elaborated Lean `Expr` directly to LaTeX using the active notation registry
 (including `#1`/`#2` templates, infix/prefix/postfix/constant notations, and built-in connectives). -/
 partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
@@ -778,27 +788,36 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
   -- As a part of a sentence: "if P then we have a contradiction".
   if e.consumeMData.isConstOf ``False then return "\\text{we have a contradiction}"
   let env ← getEnv
-  -- Parts that have to say their type, and the ones that have just done it: see `Core/HiddenConversions.lean`.
+  -- Operations that have to say which numbers they are about, and the ones that have just done it: see
+  -- `Core/HiddenConversions.lean`.
   let hasTypes ← hasHiddenTypes e
-  let unclear ← IO.mkRef ({} : Std.HashSet Expr)
+  let unclear ← IO.mkRef ({} : Std.HashMap Expr (Option String))
   let clear ← IO.mkRef ({} : Std.HashSet Expr)
   let rec go (e : Expr) (outerPrec : Nat) : MetaM String := do
     let e := e.consumeMData
-    if hasTypes && isFloor e && !(← clear.get).contains e then
+    let asItIs (e : Expr) : MetaM String := do
       clear.modify (·.insert e)
       let said ← go e 0
       clear.modify (·.erase e)
-      return s!"\\lfloor {said} \\rfloor"
+      return said
     if hasTypes && e.isApp && !(← clear.get).contains e then
-      if let some part ← partWithoutType? e then unclear.modify (·.insert part)
+      if isFloor e then
+        return withExplanation (operationKey? e) s!"\\lfloor {← asItIs e} \\rfloor"
       if let some (convert, a) ← conversion? e then
-        for part in ← changedBy convert a do unclear.modify (·.insert part)
-    if (← unclear.get).contains e then
-      unclear.modify (·.erase e)
-      clear.modify (·.insert e)
-      let said ← go e 0
-      clear.modify (·.erase e)
-      return s!"({said} : {← go (← instantiateMVars (← inferType e)) 0})"
+        let key? ← conversionKey? e
+        for part in ← changedBy convert a do unclear.modify (·.insert part key?)
+      let known? := (← unclear.get)[e]?
+      let type? ← if known?.isSome then some <$> inferType e else unsaidType? e
+      if let some type := type? then
+        unclear.modify (·.erase e)
+        let type := withExplanation known?.join (← go (← instantiateMVars type) 0)
+        -- `a -_ℕ b`, as an operation of a group is written `+_G`.
+        if let some (symbol, a, b, precedence, isRelation) := infix? e then
+          let symbol := s!"{withExplanation (operationKey? e) symbol}_\{{type}}"
+          let symbol := if isRelation then s!"\\mathrel\{{symbol}}" else s!"\\mathbin\{{symbol}}"
+          let left := if isRelation then precedence + 1 else precedence
+          return wrapPrec s!"{← go a left} {symbol} {← go b (precedence + 1)}" precedence outerPrec
+        return s!"({← asItIs e})_\{{type}}"
     match e with
     | .fvar fv =>
       match (← getLCtx).find? fv with
