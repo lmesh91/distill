@@ -82,15 +82,22 @@ partial def planCompoundClose (env : Environment) (declName : Name)
     if goalType.eq?.isNone || links.size < 2 then return none
     return some <| mkLeanStep idx (.move (.calculate start links)) span (.exact (← Formula.of valClean))
       (origin := origin) (folded := isGen) (admittedDeps := admittedDeps) (concludes? := some goalType)
-  -- "x ∈ A and f x = y" is two facts, not a step.
+  -- "x ∈ A and f x = y" is two facts, not a step. What a theorem that is never mentioned makes of
+  -- `fun x => …` is only another way to write it.
   let rec partsOf (a aTy : Expr) : MetaM (Array (Expr × Expr)) := do
-    if !a.consumeMData.isAppOfArity ``And.intro 4 then return #[(a, aTy)]
-    (← collectDirectProofArgs a).flatMapM fun (a, aTy) => partsOf a aTy
+    let some c := a.consumeMData.getAppFn.constName? | return #[(a, aTy)]
+    if (methodOfProof? env a).isSome || !(c == ``And.intro || c == ``id || isObvious env c) then return #[(a, aTy)]
+    let inside ← (← collectDirectProofArgs a).flatMapM fun (a, aTy) => partsOf a aTy
+    let isSame := match inside with
+      | #[(inner, _)] => inner.consumeMData.isLambda
+      | _ => false
+    return if c == ``And.intro || isSame then inside else #[(a, aTy)]
   let proofArgs ← collectDirectProofArgs valClean
   let proofArgs ← if valClean.isAppOf ``And.intro then pure proofArgs else
     proofArgs.flatMapM fun (a, aTy) => partsOf a aTy
   -- "f x = f x" goes without saying, unless it is a part of what we show.
-  let proofArgs := if valClean.isAppOf ``And.intro then proofArgs else proofArgs.filter fun (_, aTy) => !(aTy.eq?.any fun (_, x, y) => x == y)
+  let proofArgs := if valClean.isAppOf ``And.intro then proofArgs else proofArgs.filter fun (_, aTy) =>
+    !(aTy.eq?.any fun (_, x, y) => x == y) && !(aTy.heq?.any fun (_, x, _, y) => x == y)
   let steps ← proofArgs.filterM fun (a, _) => return !(← isTrivialProofArg a)
   if steps.isEmpty then return none
   -- What is left uses the claims of these steps, which stand for their proofs.
