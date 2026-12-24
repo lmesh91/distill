@@ -1,6 +1,6 @@
 # Coverage
 
-<!-- baseline: sentences = 475, statements = 48, proofs = 68, documents = 37, accepted documents = 37, theorems explained = 2929, declarations stated = 141, gallery sentences without a mistake = 591 -->
+<!-- baseline: sentences = 475, statements = 48, proofs = 68, documents = 37, accepted documents = 37, theorems explained = 2929, declarations stated = 155, gallery sentences without a mistake = 591 -->
 
 Made by `lake exe survey --write` in `lean/`. CI runs `lake exe survey --check`, which fails when one of these numbers gets worse, when something stops working that is not in `gaps.txt`, and when anything at all is misread.
 
@@ -65,25 +65,25 @@ Of the sentences in `scripts/survey/corpus`, **475 of 537 (88%)** are understood
 
 ## Lean that is explained
 
-Of the theorems in these files of Lean's own library, **2929 of 3068 (95%)** have no step that is shown as Lean. Of the other declarations, 141 of 339 (41%) are stated without Lean syntax.
+Of the theorems in these files of Lean's own library, **2929 of 3068 (95%)** have no step that is shown as Lean. Of the other declarations, 155 of 339 (45%) are stated without Lean syntax.
 
 | File | Theorems explained | Other declarations stated | Lean (ms) | Distill (ms) |
 | --- | --- | --- | --- | --- |
-| `Init/Core.lean` | 183 of 191 (95%) | 86 of 178 (48%) | 3593 | 5209 |
-| `Init/PropLemmas.lean` | 255 of 258 (98%) | 1 of 10 (10%) | 1760 | 6072 |
-| `Init/Classical.lean` | 29 of 31 (93%) | 0 of 13 (0%) | 365 | 947 |
-| `Init/Data/Function.lean` | 23 of 23 (100%) | 8 of 8 (100%) | 299 | 545 |
-| `Init/Data/Prod.lean` | 13 of 13 (100%) | 3 of 3 (100%) | 280 | 1713 |
-| `Init/Data/Nat/Basic.lean` | 272 of 299 (90%) | 11 of 32 (34%) | 2611 | 7165 |
-| `Init/Data/Nat/Dvd.lean` | 37 of 37 (100%) | 0 of 1 (0%) | 409 | 1052 |
-| `Init/Data/Nat/Gcd.lean` | 100 of 104 (96%) | 5 of 6 (83%) | 970 | 2871 |
-| `Init/Data/Int/Lemmas.lean` | 137 of 144 (95%) | 1 of 7 (14%) | 2197 | 8909 |
-| `Init/Data/Int/Order.lean` | 369 of 372 (99%) | 4 of 13 (30%) | 4302 | 17798 |
-| `Init/Data/Option/Lemmas.lean` | 404 of 414 (97%) | 6 of 10 (60%) | 5752 | 42325 |
-| `Init/Data/List/Sublist.lean` | 207 of 231 (89%) | 0 of 10 (0%) | 4884 | 28379 |
-| `Init/Data/List/Pairwise.lean` | 61 of 66 (92%) | 0 of 0 (0%) | 1825 | 9442 |
-| `Init/Data/Array/Lemmas.lean` | 779 of 823 (94%) | 0 of 5 (0%) | 18001 | 284158 |
-| `Init/Data/Order/Lemmas.lean` | 60 of 62 (96%) | 16 of 43 (37%) | 1354 | 6093 |
+| `Init/Core.lean` | 183 of 191 (95%) | 86 of 178 (48%) | 2567 | 3402 |
+| `Init/PropLemmas.lean` | 255 of 258 (98%) | 1 of 10 (10%) | 1496 | 4207 |
+| `Init/Classical.lean` | 29 of 31 (93%) | 0 of 13 (0%) | 272 | 576 |
+| `Init/Data/Function.lean` | 23 of 23 (100%) | 8 of 8 (100%) | 266 | 316 |
+| `Init/Data/Prod.lean` | 13 of 13 (100%) | 3 of 3 (100%) | 197 | 1103 |
+| `Init/Data/Nat/Basic.lean` | 272 of 299 (90%) | 11 of 32 (34%) | 2400 | 5104 |
+| `Init/Data/Nat/Dvd.lean` | 37 of 37 (100%) | 0 of 1 (0%) | 424 | 664 |
+| `Init/Data/Nat/Gcd.lean` | 100 of 104 (96%) | 5 of 6 (83%) | 901 | 2391 |
+| `Init/Data/Int/Lemmas.lean` | 137 of 144 (95%) | 1 of 7 (14%) | 1591 | 6641 |
+| `Init/Data/Int/Order.lean` | 369 of 372 (99%) | 8 of 13 (61%) | 3443 | 14941 |
+| `Init/Data/Option/Lemmas.lean` | 404 of 414 (97%) | 9 of 10 (90%) | 7020 | 29471 |
+| `Init/Data/List/Sublist.lean` | 207 of 231 (89%) | 0 of 10 (0%) | 4836 | 27323 |
+| `Init/Data/List/Pairwise.lean` | 61 of 66 (92%) | 0 of 0 (0%) | 1716 | 9474 |
+| `Init/Data/Array/Lemmas.lean` | 779 of 823 (94%) | 0 of 5 (0%) | 20753 | 213906 |
+| `Init/Data/Order/Lemmas.lean` | 60 of 62 (96%) | 23 of 43 (53%) | 1460 | 5031 |
 
 The 156 steps that are shown as Lean:
 
