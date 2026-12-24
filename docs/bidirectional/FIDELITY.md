@@ -2,14 +2,14 @@
 
 Lean's kernel checks the theorem that Lean was given. Distill also has to know that this is the theorem the author wrote, that the Lean it shows is the same theorem, and that the formulas on the page say what Lean means. These are separate questions. A perfect copy of a misunderstood statement is still wrong, so an answer to one of them never counts as an answer to another.
 
-| Question | Where it is answered | If the answer is no |
-| --- | --- | --- |
-| Did Lean understand the author? | `English/Statement.lean`, `English/Understood.lean` | an error at the sentence |
-| Does the generated Lean say the same? | `Core/Faithful.lean`, `Core/Meaning.lean` | there is no generated Lean, and the author's text is shown |
-| Does the English of a Lean declaration say the same? | `English/ReadAgain.lean`, `Core/Interface.lean` | it is marked, or the Lean is shown |
-| Does an explanation say what the step does? | `Informalize/StepCheck.lean` | the step is shown as Lean |
-| Does the picture say the same? | `Core/HiddenConversions.lean`, `Core/WholeNumbers.lean` | the operation says where it takes place |
-| Is everything checked? | `Translation/Accounting.lean`, `DocumentInspection.unfinished?` | not verified |
+| Question                                             | Where it is answered                                            | If the answer is no                                        |
+| ---------------------------------------------------- | --------------------------------------------------------------- | ---------------------------------------------------------- |
+| Did Lean understand the author?                      | `English/Statement.lean`, `English/Understood.lean`             | an error at the sentence                                   |
+| Does the generated Lean say the same?                | `Core/Faithful.lean`, `Core/Meaning.lean`                       | there is no generated Lean, and the author's text is shown |
+| Does the English of a Lean declaration say the same? | `English/ReadAgain.lean`, `Core/Interface.lean`                 | it is marked, or the Lean is shown                         |
+| Does an explanation say what the step does?          | `Informalize/StepCheck.lean`                                    | the step is shown as Lean                                  |
+| Does the picture say the same?                       | `Core/HiddenConversions.lean`, `Core/WholeNumbers.lean`         | the operation says where it takes place                    |
+| Is everything checked?                               | `Translation/Accounting.lean`, `DocumentInspection.unfinished?` | not verified                                               |
 
 There is no second representation of mathematics for this. Statements become Lean binders and terms, and every comparison is between Lean expressions.
 
@@ -27,7 +27,7 @@ There is no second representation of mathematics for this. Statements become Lea
 
 ## Does the generated Lean say the same?
 
-A `Faithful` is a text, and nothing else. Its constructor is private, and each way to one reads the *finished* text with Lean's parser and elaborator: what is pasted together afterwards could mean something else. There are two kinds. The author's own text needs no check. Every other text has to declare the same thing when Lean reads it again. `InteractiveDecl.leanHeader?` has this type, so there is no way to show Lean that was not read again.
+A `Faithful` is a text, and nothing else. Its constructor is private, and each way to one reads the _finished_ text with Lean's parser and elaborator: what is pasted together afterwards could mean something else. There are two kinds. The author's own text needs no check. Every other text has to declare the same thing when Lean reads it again. `InteractiveDecl.leanHeader?` has this type, so there is no way to show Lean that was not read again.
 
 The comparison covers
 
@@ -44,12 +44,12 @@ If the usual text does not pass, it gets more types, and finally all arguments. 
 
 `Sentences` answers this for the statement of every theorem and definition. The English is read with Distill's own grammar and compared with the declaration (`English/ReadAgain.lean`, `Core/Interface.lean`). There are four results:
 
-| Result | What the page shows |
-| --- | --- |
-| the same declaration, and used in the same way | the English. It can take the place of the Lean. |
+| Result                                                                         | What the page shows                                                                                    |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| the same declaration, and used in the same way                                 | the English. It can take the place of the Lean.                                                        |
 | the same meaning, but used differently, such as another order of the arguments | the English, which cannot be edited: the title bar says so. An edit would break what uses the theorem. |
-| it cannot be read back | the English, with the mark "not checked" |
-| another theorem | the Lean |
+| it cannot be read back                                                         | the English, with the mark "not checked"                                                               |
+| another theorem                                                                | the Lean                                                                                               |
 
 How a declaration is used is more than its meaning: the order, names and kinds of its arguments, default values, fields and constructors, universes, and modifiers. `Tests/Consumers.lean` replaces declarations by what Distill writes for them, and what uses them below has to compile.
 
