@@ -88,6 +88,10 @@ where
         partsOf Q (mkApp3 (mkConst ``And.right) P Q pf) s!"{lean}.right"
     | _ => #[(type, pf, lean)]
 
+/-- The two facts that contradict each other. -/
+private def knownBoth (P Q : Expr) : MetaM Phrase := do
+  return say "We know that {P} and that {Q}." [("P", ← (← Formula.of P).asClaim), ("Q", ← (← Formula.of Q).asClaim)]
+
 /-- A known fact says `¬P`, and `P` is also known or takes one step to show. -/
 private def byContradictingFacts : TacticM (String × Phrase) := withMainContext do
   for (type, pf, refutation) in ← knownParts do
@@ -101,8 +105,7 @@ private def byContradictingFacts : TacticM (String × Phrase) := withMainContext
       let lean := match found.recordedLean with
         | .inl lean => s!"exact {refutation} ({lean})"
         | .inr lean => s!"exact {refutation} ({byBlock lean 4})"
-      let facts ← #[P, type].mapM fun fact => do (← Formula.of fact).phrase
-      return (lean, say "We have both {P} and {Q}." [("P", facts[0]!), ("Q", facts[1]!)])
+      return (lean, ← knownBoth P type)
     catch _ => restoreState saved
   evalTactic (← `(tactic| contradiction))
   return ("contradiction", "Two of the facts say opposite things.")
@@ -124,8 +127,7 @@ private def byRefuting (facts : Array ResolvedFact) (reason : ResolvedReason) : 
       let lean := match found.recordedLean with
         | .inl lean => s!"exact {known} ({lean})"
         | .inr lean => s!"exact {known} ({byBlock lean 4})"
-      let said ← #[P, fact.prop].mapM fun fact => do (← Formula.of fact).phrase
-      return (lean, say "We have both {P} and {Q}." [("P", said[0]!), ("Q", said[1]!)])
+      return (lean, ← knownBoth P fact.prop)
     catch _ => restoreState saved
   throwError "no fact refutes another one"
 
