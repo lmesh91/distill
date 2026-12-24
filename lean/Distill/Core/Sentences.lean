@@ -692,8 +692,14 @@ def explain (kind : AtomKind) (title : String) (name : Name) : MetaM Explanation
   let meaning? ← try sayMeaning? name catch _ => pure none
   return { info with kind, meaning? := meaning?.map (·.text), sourceLine? := sourceLineOf? (← getEnv) name }
 
-/-- A claim in the words of the author's subject, for what Distill tells the author: "n is even", and not `Even n`. -/
-def inWords (e : Expr) : MetaM String := do
-  try return (← sayProp (← instantiateMVars e)).source catch _ => ppExprClean e
+/-- A claim in the words of the author's subject, for what Distill tells the author: "'n' is even", and not `Even n`. The
+formulas are in quotes, as in every message of Lean, and the page shows them as mathematics. -/
+partial def inWords (e : Expr) : MetaM String := do
+  try return quoted (← sayProp (← instantiateMVars e)).written catch _ => return s!"'{← ppExprClean e}'"
+where
+  quoted (text : RichText) : String := String.join <| text.toList.map fun
+    | .text s | .code s => s
+    | .math s _ => s!"'{s}'"
+    | .atom _ children => quoted children
 
 end Distill.Core

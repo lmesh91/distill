@@ -91,7 +91,7 @@ example (x y : Nat) (h : Fine x) (k : Fine y) : Good (x + y) := by
 example (n m : Nat) (h : n < m) : n + 1 ≤ m := by
   Since n + 1 ≤ m ↔ n < m and n < m, n + 1 ≤ m.
 
-/-- warning: This gives as a reason that n = n, but that is not needed to see that n < m. -/
+/-- warning: This gives as a reason that 'n = n', but that is not needed to see that 'n < m'. -/
 #guard_msgs in
 example (n m : Nat) (h : n < m) : n < m := by
   Since n = n and n < m, n < m.

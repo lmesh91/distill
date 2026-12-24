@@ -57,7 +57,7 @@ run_cmd do
   Symmetric: Let x, y ∈ ℤ with R x y. Then x ≤ y, so y ≤ x. Thus R y x." "cannot see that this follows"
   rejects "a part that is not finished" "theorem t (R : ℤ → ℤ → Prop) (hR : ∀ x y, R x y ↔ x ≤ y) : Reflexive R ∧ Transitive R := by
   Reflexive: Let x ∈ ℤ.
-  Transitive: Let x, y, z ∈ ℤ with R x y and R y z. Then x ≤ y and y ≤ z, so x ≤ z. Thus R x z." "left to show that R x x"
+  Transitive: Let x, y, z ∈ ℤ with R x y and R y z. Then x ≤ y and y ≤ z, so x ≤ z. Thus R x z." "left to show that 'R x x'"
   rejects "sides that are something else" "theorem t (n : ℤ) (h : n = 0) : n + 1 = 1 - n := by
   Both sides are 0." "cannot see that this follows"
   rejects "sides that are not the same" "theorem t (n : ℤ) (h : n = 0) : n + 1 = n * n := by

@@ -46,7 +46,7 @@ private def statuses (o : Outcome) : Array VerificationStatus :=
 -- Each unfinished form: exactly one warning, on the right line, and never verified.
 run_cmd do
   let env ← getEnv
-  let remains := "it is left to show that Q or P."
+  let remains := "it is left to show that 'Q' or 'P'."
   let forms : List (String × List String × Nat × String) := [
     ("empty proof", [], 6, s!"This proof is not finished: {remains}"),
     ("open split", ["  Since P ∨ Q, we consider two cases.", "  Case P holds.",

@@ -651,7 +651,7 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   ]
   let (_, reMsgs) ← elabAndInspect restateErrSrc "af4_err.lean"
   let reStrs ← reMsgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
-  if !reStrs.any (fun s => hasSub s "it is not given that R" && hasSub s "What can be supposed here is that P") then
+  if !reStrs.any (fun s => hasSub s "it is not given that 'R'" && hasSub s "What can be supposed here is that 'P'") then
     throwError s!"FAIL: expected accurate restatement error listing context, got: {reStrs}"
   let dupAssumeSrc := String.intercalate "\n" [
     "open Distill Distill.English",

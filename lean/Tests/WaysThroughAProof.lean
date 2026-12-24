@@ -167,7 +167,7 @@ run_cmd do
   We use induction on n. Then a 0 = 1.
   Assume the claim holds for k. Then a (k + 1) = a k + 2 = 2 * k + 2 = 2 * (k + 1)." "This case is not finished"
   rejects "a part of the definition is missing" "theorem t (f : ℤ → ℤ) (h : ∀ x, f x = 2 * x) : Bijective f := by
-  Injective: Suppose f a = f b. Then 2 * a = 2 * b, so a = b." "left to show that f is surjective"
+  Injective: Suppose f a = f b. Then 2 * a = 2 * b, so a = b." "left to show that 'f' is surjective"
   rejects "a function that does not work" "theorem t : ∃ f : ℤ → ℤ, Bijective f := by
   Define f : ℤ → ℤ by f(x) = x * x.
   We show that f is bijective. Injective: Suppose f(a) = f(b). Then a * a = b * b, so a = b." "cannot see that this follows"

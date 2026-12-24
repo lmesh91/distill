@@ -23,7 +23,7 @@ proof
     Since C ⊆ B and x ∈ C, x ∈ B.
   Since x ∈ A and x ∈ B, x ∈ A ∩ B.
 
-/-- warning: This part is not finished: it is left to show that x ∈ A and x ∈ B. -/
+/-- warning: This part is not finished: it is left to show that 'x ∈ A' and 'x ∈ B'. -/
 #guard_msgs in
 distill theorem a part is missing
   Let A, B, and C be sets.
@@ -49,7 +49,7 @@ proof
   Then x ∈ C.
     exact hBC x hxB
 
-/-- warning: This part is not finished: it is left to show that x ∈ C. -/
+/-- warning: This part is not finished: it is left to show that 'x ∈ C'. -/
 #guard_msgs in
 distill theorem a claim that is not proved
   Let A, B, and C be sets.
