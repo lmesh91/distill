@@ -7,7 +7,8 @@ commit=$(git rev-parse --verify "$1^{commit}") || exit 1; shift
 other=${OTHER:-$(dirname "$ROOT")/review}
 [ -d "$other" ] || git worktree add --detach "$other" "$commit" || exit 1
 cd "$other" || exit 1
-if [ -n "$(git status --porcelain)" ]; then echo "$other has changes that are not committed."; exit 1; fi
+# A job can leave files behind, such as `survey --write`. `git stash list` still has them.
+[ -z "$(git status --porcelain)" ] || git stash push -q -u -m "left behind in $other" || exit 1
 git checkout -q --detach "$commit" || exit 1
 # What is built already does not have to be built again.
 if [ -d "$ROOT/lean/.lake" ]; then
