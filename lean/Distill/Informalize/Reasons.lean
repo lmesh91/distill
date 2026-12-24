@@ -173,7 +173,17 @@ private def makesObject (env : Environment) (c : Name) (levels : List Level) : B
       if levels.length > own then levels.head? else none
   sort?.any (!·.isZero)
 
+/-- `congr`, `convert` and `simp` use congruence lemmas that Lean makes up on the spot: functions
+without a name that use only the rules of equality. -/
+def isMadeUpCongruence (env : Environment) (e : Expr) : Bool :=
+  let isRule (c : Name) := env.find? c matches some (.thmInfo _) || Lean.isRecCore env c || Lean.isAuxRecursor env c
+  let isOfEquality (c : Name) := c == ``eq_of_heq || [``Eq, ``HEq].contains c.getPrefix
+  if !e.isLambda || e.hasMVar then false else
+    let rules := e.getUsedConstants.filter isRule
+    !rules.isEmpty && rules.all isOfEquality
+
 def isUnsupportedTerm (env : Environment) (e : Expr) : Bool :=
+  let usesMethod (e : Expr) := (e.find? fun e => e.isMData && (methodOfProof? env e).isSome).isSome
   let isUnsupported (c : Name) : Bool := !substitutions.contains c &&
     -- An induction or a case split, which needs its own words.
     (Term.elabAsElim.hasTag env c || isTacticInternal env c || unsupportedConsts.contains c ||
@@ -184,7 +194,12 @@ def isUnsupportedTerm (env : Environment) (e : Expr) : Bool :=
     -- An `if` that is no proof is a part of what is shown.
     | .const c us => if isUnsupported c && !([``ite, ``dite].contains c && us != [.zero]) && !makesObject env c us && (methodOfProof? env (.const c [])).isNone then .found else .done
     | .forallE .. => .done
-    | e => if (methodOfProof? env e).isSome then .done else .visit).isSome
+    -- Why the parts are equal can need words, too.
+    | e@(.app ..) => if (methodOfProof? env e).isSome then .done
+      else
+        let parts := e.getAppArgs.push e.getAppFn
+        if parts.any (isMadeUpCongruence env) && parts.any usesMethod then .found else .visit
+    | e => if isMadeUpCongruence env e || (methodOfProof? env e).isSome then .done else .visit).isSome
 
 def isReflProof (e : Expr) : Bool :=
   let fn := e.consumeMData.getAppFn
@@ -254,12 +269,33 @@ def isTidying (claim e : Expr) : Bool :=
   mentions e && !mentions claim
 
 /-- Lemmas that say nothing to a reader: equal things can take each other's place. -/
-def congruences : Array Name := #[``congrArg, ``congrFun, ``congr, ``ne_eq]
+def congruences : Array Name := #[``congrArg, ``congrFun, ``congr, ``ne_eq, ``eq_of_heq, ``heq_of_eq]
 
 /-- Which arguments Lean found by instance resolution. One that is a variable was given to it. -/
 def foundByLean (fn : Expr) (args : Array Expr) : MetaM (Array Bool) := do
   let info ← try pure (← getFunInfoNArgs fn args.size).paramInfo catch _ => pure #[]
   return args.mapIdx fun i arg => info[i]?.any (·.isInstImplicit) && !arg.consumeMData.isFVar
+
+/-- Which arguments of the constant `fn` a tactic filled in because they were not given. A term in such a
+place is the author's. -/
+def filledByTactic (fn : Expr) (args : Array Expr) : MetaM (Array Bool) := do
+  let mut type := (fn.constName?.bind (← getEnv).find?).elim fn (·.type)
+  let mut found := #[]
+  for arg in args do
+    found := found.push (type.isForall && type.bindingDomain!.isAutoParam && isTacticProof arg)
+    type := if type.isForall then type.bindingBody! else type
+  return found
+
+/-- Which arguments of a proof by `fn` do not say why it holds: what Lean found by instance resolution,
+and for a congruence lemma, what is not an equation between two of the others. -/
+def saysNothing (fn : Expr) (args : Array Expr) : MetaM (Array Bool) := do
+  let found ← foundByLean fn args
+  if !isMadeUpCongruence (← getEnv) fn then return found
+  let isEquation ← forallBoundedTelescope (← inferType fn) args.size fun xs _ => xs.mapM fun x => do
+    let type ← inferType x
+    let sides? := (type.eq?.map fun (_, a, b) => (a, b)) <|> (type.heq?.map fun (_, a, _, b) => (a, b))
+    return sides?.any fun (a, b) => xs.contains a && xs.contains b
+  return found.mapIdx fun i isFound => isFound || !(isEquation[i]?.getD true)
 
 /-- `simp` uses copies of lemmas that it has rewritten. This gives the lemma itself. -/
 def withoutSimpCopy (e : Expr) : MetaM Expr := do
@@ -281,7 +317,8 @@ structure Support where
   visited : Std.HashSet Expr := {}
 
 /-- What a proof rests on: the facts and theorems in it, each theorem with the arguments that it is
-used with. What Lean found by instance resolution is left out, unless it was given. -/
+used with. What Lean found by instance resolution is left out, unless it was given. Of a condition that
+a tactic can fill in, such as that a limit superior is bounded, only the facts are kept. -/
 partial def supportOf (e : Expr) : MetaM (Array Expr) :=
   return (← (visit e).run {}).2.found
 where
@@ -292,10 +329,11 @@ where
     look e
   add (e : Expr) : StateRefT Support MetaM Unit :=
     modify fun s => if s.found.contains e then s else { s with found := s.found.push e }
-  /-- The theorems that a method uses are its own business. The facts are the reader's. -/
+  /-- The theorems that a method uses are its own business. The facts, also about something smaller in a
+  proof by recursion, are the reader's. -/
   onlyFacts (inside : StateRefT Support MetaM Unit) : StateRefT Support MetaM Unit := do
     let (_, inside) ← inside.run {}
-    for e in inside.found do if e.isFVar then add e
+    for e in inside.found do if e.isFVar || (← isRecursiveCall e) then add e
   look (e : Expr) : StateRefT Support MetaM Unit := do
     match e with
     | .mdata _ inner =>
@@ -303,6 +341,8 @@ where
     | .proj _ _ e => visit e
     | .fvar _ | .mvar _ => add e
     | .const .. | .app .. =>
+      -- `(fun congr => congr … h) lemma`, where Lean made up the lemma.
+      if e.isHeadBetaTarget && e.getAppArgs.any (isMadeUpCongruence (← getEnv)) then return ← visit e.headBeta
       let original ← withoutSimpCopy e
       if original != e then return ← visit original
       let fn := e.getAppFn
@@ -310,9 +350,9 @@ where
       -- What a proof by recursion says about something smaller.
       if ← isRecursiveCall e then return ← add e
       if fn.constName?.any (isTacticInternal (← getEnv)) then return ← onlyFacts (args.forM visit)
-      if fn.isConst then add e else visit fn
-      for arg in args, isFound in ← foundByLean fn args do
-        if !isFound then visit arg
+      if fn.isConst then add e else if isMadeUpCongruence (← getEnv) fn then onlyFacts (visit fn) else visit fn
+      for arg in args, isFound in ← saysNothing fn args, isFilled in ← filledByTactic fn args do
+        if isFilled then onlyFacts (visit arg) else if !isFound then visit arg
     | .lam .. => lambdaTelescope e fun xs body => do
       let before := (← get).found.size
       visit body
@@ -370,13 +410,18 @@ def cite? (declName : Name) (used claim : Expr) : MetaM (Option Citation) := do
   if !isProof then return none
   return some { declName := c, name := ← nameTheorem c used claim }
 
+/-- The method of a proof. `fun x hx => by linarith` is by linear arithmetic, too. -/
+private def methodUnderBinders? (env : Environment) : Expr → Option Method
+  | .lam _ _ body _ => methodUnderBinders? env body
+  | proof => methodOfProof? env proof
+
 /-- Read from a proof of `claim` which facts it uses and the reason to give: the method that made it,
 the theorems in it, or else the definition that it unfolds. -/
 def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (claim val : Expr)
     (method? : Option Method := none) (inRewriting := false) : MetaM (Array Expr × Reason) := do
   let val ← instantiateMVars val
   let val := (extractHaveProof? val).getD val
-  let method? := method? <|> methodOfProof? (← getEnv) val
+  let method? := method? <|> methodUnderBinders? (← getEnv) val
   let support ← supportOf val
   let isRewriting := inRewriting || isRewriting val
   let mut facts : Array LocalDecl := #[]
@@ -406,6 +451,16 @@ def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (claim val : 
     return definition?.isNone && !(← readsTheSame (← inferType val) claim)
   return (cited, { theorems, definition?, method? })
 
+/-- Whether tactics inside a proof found more theorems than a reader can follow. What the author named
+does not count, nor what a method uses. -/
+def hidesTheorems (declName : Name) (claim proof : Expr) (reason : Reason) : MetaM Bool := do
+  if reason.theorems.size ≤ 3 then return false
+  let env ← getEnv
+  let written := proof.replace fun e =>
+    if isTacticProof e && (methodOfProof? env e).isNone then some (mkConst ``True.intro) else none
+  let (_, named) ← analyzeProofTerm declName (← getLCtx) claim written
+  return reason.theorems.size > named.theorems.size + 3
+
 /-- Whether a proof needs no step of its own: a fact, or a theorem that is used without any. Neither
 does a comparison of numbers, such as `0 < 1`, that a tactic checked. -/
 def isTrivialProofArg (e : Expr) : MetaM Bool := do
@@ -429,8 +484,8 @@ def collectDirectProofArgs (e : Expr) : MetaM (Array (Expr × Expr)) := do
   if fn.isConstOf ``Or.inr && args.size == 3 then
     return #[(args[2]!, ← instantiateMVars args[1]!)]
   let mut out : Array (Expr × Expr) := #[]
-  for a in args, isFound in ← foundByLean fn args do
-    if isFound then continue
+  for a in args, isFound in ← saysNothing fn args, isFilled in ← filledByTactic fn args do
+    if isFound || isFilled then continue
     let aTy ← try instantiateMVars (← inferType a) catch _ => continue
     if ← try isProp aTy catch _ => pure false then
       out := out.push (a, aTy)

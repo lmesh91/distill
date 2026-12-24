@@ -76,6 +76,13 @@ where
 /-- Moves, and the cases that the last of them makes. -/
 abbrev Planned := Array (Move Formula Reason) × Array Branch
 
+/-- Whether a case, or a case of a case, has its proof already, so that no goal shows it. -/
+private partial def settlesCase (elimination : Elimination) : MetaM Bool :=
+  elimination.alternatives.anyM fun a => a.enter fun _ body => do
+    if !body.hasExprMVar then return true
+    let some inside ← elimination? body | return false
+    settlesCase inside
+
 /-- `goal` was changed to `goals` by taking the targets of `elimination` apart, after introducing `xs`. -/
 private def planTargets (declName : Name) (step : ExtractedStep) (before : MetavarDecl)
     (goals : Array MetavarDecl) (xs : Array Expr) (elimination : Elimination) : MetaM (Option Planned) := do
@@ -95,7 +102,7 @@ private def planTargets (declName : Name) (step : ExtractedStep) (before : Metav
     if !alternatives.isEmpty then return none
     return some (intros.push (← contradictionBy declName targets), #[])
   -- Lean showed itself that some cases cannot be, and there are no words for that.
-  if goals.size < alternatives.size then return none
+  if goals.size < alternatives.size || (← settlesCase elimination) then return none
   -- `rcases` can go on in the cases that it makes, so there can be more goals than alternatives.
   let isFact ← types.allM isProp
   let statements ← match isFact, types with

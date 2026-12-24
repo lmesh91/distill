@@ -158,6 +158,8 @@ private def planOneGoal (step : ExtractedStep) :
     if let .forallE _ p q _ := old.consumeMData then
       if ← pure !q.hasLooseBVars <&&> isProp p <&&> turnsAround proof.consumeMData.headBeta.getAppArgs p q then
         return some #[Move.contrapose (← withLCtx after.lctx after.localInstances <| Formula.of new)]
+    if let (``Iff, #[p, q]) := old.consumeMData.getAppFnArgs then
+      if ← negatesBoth proof.consumeMData.headBeta.getAppArgs p q then return some #[.reduce (← Formula.of new) {}]
     if new.consumeMData.isFalse && !old.consumeMData.isFalse then if let #[d] := news then
       if ← isProp d.type then
         return some #[.suppose (← withLCtx after.lctx after.localInstances <| Formula.of d.type)]
@@ -180,9 +182,15 @@ where
     let some h := proof.getAppArgs.back? | return false
     if !h.isFVar || !(← isProof h) then return false
     turnsAround proof.getAppArgs.pop (← inferType h) q
+  isContrary (a b : Expr) : MetaM Bool := return (← isDefEq a (mkNot b)) || (← isDefEq (mkNot a) b)
+  /-- Whether one of these proofs says "not p if and only if not q". -/
+  negatesBoth (proofs : Array Expr) (p q : Expr) : MetaM Bool :=
+    proofs.anyM fun a => do
+      if !(← isProof a) then return false
+      let (``Iff, #[x, y]) := (← instantiateMVars (← inferType a)).consumeMData.getAppFnArgs | return false
+      isContrary x p <&&> isContrary y q
   /-- Whether one of these proofs says that "not q" implies "not p". -/
-  turnsAround (proofs : Array Expr) (p q : Expr) : MetaM Bool := do
-    let isContrary (a b : Expr) := return (← isDefEq a (mkNot b)) || (← isDefEq (mkNot a) b)
+  turnsAround (proofs : Array Expr) (p q : Expr) : MetaM Bool :=
     proofs.anyM fun a => do
       if !(← isProof a) then return false
       let .forallE _ x y _ ← whnfR (← instantiateMVars (← inferType a)) | return false
@@ -222,16 +230,16 @@ where
       let some old := before.find? d.fvarId | return (← isClass? d.type).isSome
       return (← instantiateMVars old.type) == (← instantiateMVars d.type)
 
-/-- The theorems that a rewriting uses. More than a reader can follow are left to the details. -/
+/-- The theorems that a rewriting uses. An error in reading them ends the step, which is then shown as Lean:
+a step without its reason would look as if it needed none. -/
 private def rewritingReason (declName : Name) (proof new : Expr) : MetaM Reason := do
-  let theorems : Array Citation ← try (← supportOf (← instantiateMVars proof)).filterMapM fun (used : Expr) => do
+  let theorems : Array Citation ← (← supportOf (← instantiateMVars proof)).filterMapM fun (used : Expr) => do
     if used.getAppFn.constName?.any rewritingLemmas.contains then return none
     let some citation ← cite? declName used new | return none
     return if isTidying new (← instantiateMVars (← inferType used)) then none else some citation
-    catch _ => pure #[]
   let theorems := theorems.foldl (init := #[]) fun (out : Array Citation) (c : Citation) =>
     if out.any (·.declName == c.declName) then out else out.push c
-  return if theorems.size ≤ 3 then { theorems } else {}
+  return { theorems }
 
 /-- `push Not` and others that only write the goal in a different way. -/
 private def planRewritten (declName : Name) (step : ExtractedStep) :
@@ -299,12 +307,16 @@ private partial def planStep (declName : Name) (step : ExtractedStep) : IO (Arra
   try
     let steps ← fillBlocks (← planKnownStep declName step)
     if (← usesRecursion step) && !steps.any saysInduction then return #[asLean]
-    if !steps.all (·.isExplained) then if let some steps ← planParts then return steps
+    -- What `t` and `s` do in `t <;> s` says more than what their proof uses, if it is not one method.
+    unless steps.all fun p => p.isExplained && usesMethod p do if let some steps ← planParts then return steps
     let #[one] := steps | return steps
     if !one.trace.isEmpty then return steps
     return #[{ one with trace := ← try traceStep declName step one catch _ => pure #[] }]
   catch _ => return #[asLean]
 where
+  usesMethod (step : PlannedStep) : Bool := match step.action with
+    | .move m => m.reasons.any (·.method?.isSome)
+    | _ => false
   asLean : PlannedStep := {
     idx := step.idx, action := .opaque false (step.goalsBefore.head?.bind (goalFormula? step.mctxBefore))
     sourceMode := step.sourceMode, spans := #[step.span], source := .written step.rawSource
@@ -377,9 +389,11 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
   let ciBefore : ContextInfo := { step.ctx with mctx := step.mctxBefore }
   let ciAfter : ContextInfo := { step.ctx with mctx := step.mctxAfter }
   let env := step.ctx.env
-  -- `swap` and `rotate_left` only say which goal comes next.
-  if step.sourceMode != .english && step.goalsBefore.length == step.goalsAfter.length &&
-      step.goalsBefore != step.goalsAfter && step.goalsBefore.all step.goalsAfter.contains then return #[]
+  -- `swap` and `rotate_left` only say which goal comes next, and `skip` does nothing.
+  -- `show x ∈ A` can leave the goal, too, but it says something.
+  if step.sourceMode != .english && !step.hasSorry && step.goalsBefore.length == step.goalsAfter.length &&
+      (step.goalsBefore != step.goalsAfter || !step.hasTermInfo) &&
+      step.goalsBefore.all step.goalsAfter.contains then return #[]
   let goalBefore? := step.goalsBefore.head?.bind fun g => step.mctxBefore.findDecl? g
   let target? := step.goalsBefore.head?.bind (goalFormula? step.mctxBefore)
   let goalAfter? := step.goalsAfter.head?.bind fun g => step.mctxAfter.findDecl? g
@@ -596,14 +610,14 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
     if splits then
       let isIff := step.assignedExpr?.any (·.consumeMData.isAppOf ``Iff.intro)
       return #[mkStep (.move (.split parts (if isIff then .directions else .parts) {}))]
-    let reason ←
+    let (reason, isTooLong) ←
       match step.assignedExpr?, goalBefore? with
       | some val, some md =>
-        try ciAfter.runMetaM lctxBefore do
-          return { theorems := (← analyzeProofTerm declName lctxBefore md.type val).2.theorems }
-        catch _ => pure {}
-      | _, _ => pure {}
-    if step.hasNestedTactic && reason.theorems.size > 3 then return ← mkOpaque
+        ciAfter.runMetaM lctxBefore do
+          let (_, reason) ← analyzeProofTerm declName lctxBefore md.type val
+          return ({ theorems := reason.theorems }, ← hidesTheorems declName md.type val reason)
+      | _, _ => pure ({}, false)
+    if isTooLong then return ← mkOpaque
     return #[mkStep (.move (.split parts .parts reason))]
   -- Single-goal transition (`intro` / `have` / `apply`)
   let introduced := newlyIntroducedDeclsPlan lctxBefore lctxAfter
@@ -715,16 +729,15 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
     return ← mkOpaque
   let some goalAfter := step.goalsAfter.head?.bind (goalFormula? step.mctxAfter)
     | return ← mkOpaque
-  let (facts, reason) ←
+  let (facts, reason, isTooLong) ←
     match goalBefore? with
     | some md =>
-      try ciAfter.runMetaM lctxBefore do
+      ciAfter.runMetaM lctxBefore do
         let (facts, reason) ← analyzeProofTerm declName lctxBefore md.type val
-        return (← (facts.filter (· != goalAfter.expr)).mapM (Formula.of ·), reason)
-      catch _ => pure (#[], {})
-    | none => pure (#[], {})
-  -- A proof by tactics inside can use more theorems than a reader can follow.
-  if step.hasNestedTactic && reason.theorems.size > 3 then return ← mkOpaque
+        return (← (facts.filter (· != goalAfter.expr)).mapM (Formula.of ·), reason,
+          ← hidesTheorems declName md.type val reason)
+    | none => pure (#[], {}, false)
+  if isTooLong then return ← mkOpaque
   return #[mkStep (.move (.reduce goalAfter reason facts))]
 
 end

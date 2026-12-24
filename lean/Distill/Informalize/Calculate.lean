@@ -212,7 +212,7 @@ partial def calcSteps (claim proof : Expr) : Array (Expr × Expr) :=
   | (``Iff.trans, #[a, b, c, p, q]) => calcSteps (mkIff a b) p ++ calcSteps (mkIff b c) q
   | _ => #[(claim, proof)]
 
-/-- `a = b ≤ c` from a `calc`. A step whose proof has no words gets no reason here. -/
+/-- `a = b ≤ c` from a `calc`, if there is a symbol between the sides of each step. A step whose proof has no words gets no reason here. -/
 def calcChain (declName : Name) (steps : Array (Expr × Expr)) :
     MetaM (Option (Move Formula Reason)) := do
   let mut links := #[]
@@ -222,7 +222,9 @@ def calcChain (declName : Name) (steps : Array (Expr × Expr)) :
     if claim.getAppNumArgs < 2 then return none
     start? := start? <|> some claim.appFn!.appArg!
     let proofs := if isOpaqueProof (← getEnv) proof then #[] else #[proof]
-    links := links.push (← link declName claim claim.appArg! proofs)
+    let next ← link declName claim claim.appArg! proofs
+    if (← next.claim.symbol?).isNone then return none
+    links := links.push next
   let some start := start? | return none
   return some <| .calculate (← Formula.of start) (withoutInternals (← getEnv) links)
 

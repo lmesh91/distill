@@ -341,6 +341,11 @@ private def findOuterByTacticSpan? (tree : InfoTree) (fm : FileMap) : Option (Rp
 counts as closed by `by`. -/
 private abbrev ClosedBy := Std.HashMap MVarId Name
 
+/-- Tactics that only run other ones, which are what closes a goal. -/
+private def runsOthers (k : Name) : Bool :=
+  isContainerTacticKind k || [``Lean.Parser.Tactic.allGoals, ``Lean.Parser.Tactic.anyGoals,
+    ``Lean.Parser.Tactic.tacticTry_, ``Lean.Parser.Tactic.first, ``Lean.Parser.Tactic.withAnnotateState].contains k
+
 private partial def closedBy (trees : PersistentArray InfoTree) (found : ClosedBy := {})
     (inBy := false) : ClosedBy :=
   trees.foldl (init := found) fun found t =>
@@ -355,9 +360,10 @@ private partial def closedBy (trees : PersistentArray InfoTree) (found : ClosedB
         | .ofTacticInfo { stx, goalsBefore := g :: rest, goalsAfter, .. } =>
           -- The outermost tactic comes first, before what it expands to.
           -- One that leaves the goal as it was, such as the `rfl` that `rw` tries, does not count.
-          if isBy || !inBy || isContainerTacticKind stx.getKind || found.contains g || goalsAfter.contains g then found
+          if isBy || !inBy || runsOthers stx.getKind || found.contains g || goalsAfter.contains g then found
           else found.insert g <|
-            if goalsAfter.length ≤ rest.length then stx.getKind else ``Lean.Parser.Term.byTactic
+            if goalsAfter.length ≤ rest.length && !stx.isOfKind ``Lean.Parser.Tactic.«tactic_<;>_» then stx.getKind
+            else ``Lean.Parser.Term.byTactic
         | _ => found
       closedBy children found (inBy || isBy)
 
@@ -672,7 +678,8 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
             raw.startsWith "by " || raw.startsWith "by\n" || raw.startsWith "by\t"
           if isByWrapper then
             for c in children do visitInto outRef ctx? c
-          else
+          -- A symbol alone, such as `<;>` or the end of `rw […] at h ⊢`, is no step.
+          else if !ti.stx.isAtom then
             let key := (spanKey span, if ← inPartsRef.get then ti.goalsBefore else [])
             let seen ← seenRef.get
             if !seen.contains key then
@@ -762,8 +769,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
                 usedConstants := consts
                 hasSorry
                 children := nestedChildren
-                -- The symbol `<;>` is also there, as a step that does nothing.
-                parts := if isCombined then inside.filter (fun s => s.goalsBefore != s.goalsAfter) else #[]
+                parts := if isCombined then inside else #[]
                 nested := if isCombined then #[] else inside
                 generatedChildren := collectGeneratedChildren fm childSpans children
                 recordedLeanTactics := recTactics

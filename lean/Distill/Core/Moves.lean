@@ -294,7 +294,8 @@ private def Reason.saysFact (r : Reason) : Bool := r.theorems.any (·.name match
 private def Reason.byName (r : Reason) : Reason :=
   { r with theorems := r.theorems.map fun c => if c.name matches .fact _ then { c with name := .leanName } else c }
 
-private def Move.reasons : Move φ ρ → Array ρ
+/-- The reasons that a move gives. -/
+def Move.reasons : Move φ ρ → Array ρ
   | .claim _ _ r _ _ | .apply _ _ r | .reduce _ r _ | .prove _ r | .split _ _ r | .obtain _ _ _ r | .contradiction _ r => #[r]
   | .calculate _ links => links.map (·.reason)
   | _ => #[]

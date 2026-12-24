@@ -87,7 +87,7 @@ Let $n$ be a natural number. Then either there exists a natural number $k$ such 
   - We claim that $k = 0$ works.
 - Inductive step:
   - Suppose that the claim holds for $n$.
-  - We consider two cases.
+  - By the inductive hypothesis, we consider two cases.
   - In the case where $n = 2 k$ for some $k$:
     - It suffices to show that there exists a natural number $y$ such that $n + 1 = 2 y + 1$.
     - Take $k$.
@@ -209,11 +209,11 @@ Let $n$ be an integer. Then $n^{2} \bmod 3 = 0$ or $n^{2} \bmod 3 = 1$.
   - In the case where $n \bmod 3 < 1$:
   - We consider two cases.
   - In the case where $n \bmod 3 < 0$:
-  - Because $3 (n / 3) \le n$ and $n \bmod 3 < 2$, we have that $n \le 3 (n / 3) + 1$.
-  - Because $n \bmod 3 < 1$, $3 (n / 3) \le n$, and $n \le 3 (n / 3) + 1$, we have that $n = 3 (n / 3)$.
-  - Since $n = 3 (n / 3)$ and $n \bmod 3 < 0$, we have a contradiction.
+  - Because $3 \lfloor n / 3 \rfloor \le n$ and $n \bmod 3 < 2$, we have that $n \le 3 \lfloor n / 3 \rfloor + 1$.
+  - Because $n \bmod 3 < 1$, $3 \lfloor n / 3 \rfloor \le n$, and $n \le 3 \lfloor n / 3 \rfloor + 1$, we have that $n = 3 \lfloor n / 3 \rfloor$.
+  - Since $n = 3 \lfloor n / 3 \rfloor$ and $n \bmod 3 < 0$, we have a contradiction.
   - In the case where $0 < n \bmod 3$:
-  - Since $n = 3 (n / 3)$ and $0 < n \bmod 3$, we have a contradiction.
+  - Since $n = 3 \lfloor n / 3 \rfloor$ and $0 < n \bmod 3$, we have a contradiction.
   - The rest is long and is not shown.
 - We consider three cases.
 - In the case where $n \bmod 3 = 0$:
@@ -1016,7 +1016,7 @@ Let $n$ be a natural number. Then $6 \mid n (n + 1) (n + 2)$.
     - We have that $6 \mid 0 (0 + 1) (0 + 2)$ if and only if $6 \mid 0 \cdot 1 (0 + 2)$, if and only if $6 \mid 0 (0 + 2)$, if and only if $6 \mid 0 \cdot 2$, if and only if $6 \mid 0$.
 - Inductive step:
   - Suppose that the claim holds for $k$.
-  - Then we can choose $m$ such that $k (k + 1) (k + 2) = 6 m$.
+  - Since $6 \mid k (k + 1) (k + 2)$, we can choose $m$ such that $k (k + 1) (k + 2) = 6 m$.
   - We have that $2 \mid (k + 1) (k + 2)$, as one of two consecutive numbers is even.
   - Therefore, we can choose $j$ such that $(k + 1) (k + 2) = 2 j$.
   - Take $c = m + j$.
@@ -1071,13 +1071,13 @@ Let $n$ be an integer. Then $n^{2} \bmod 4 = 0$ or $n^{2} \bmod 4 = 1$.
     - Suppose, for contradiction, that $(k + k)^{2} \bmod 4 \neq 0$.
     - We consider two cases.
     - In the case where $(k + k)^{2} \bmod 4 < 0$:
-    - Because $(k + k)^{2} = 4 k^{2}$ and $4 ((k + k)^{2} / 4) \le (k + k)^{2}$, we have that $4 ((k + k)^{2} / 4) \le 4 k^{2}$.
-    - Because $(k + k)^{2} = 4 k^{2}$ and $(k + k)^{2} \bmod 4 < 0$, we have that $4 k^{2} + 1 \le 4 ((k + k)^{2} / 4)$.
-    - Since $4 ((k + k)^{2} / 4) \le 4 k^{2}$ and $4 k^{2} + 1 \le 4 ((k + k)^{2} / 4)$, we have a contradiction.
+    - Because $(k + k)^{2} = 4 k^{2}$ and $4 \lfloor (k + k)^{2} / 4 \rfloor \le (k + k)^{2}$, we have that $4 \lfloor (k + k)^{2} / 4 \rfloor \le 4 k^{2}$.
+    - Because $(k + k)^{2} = 4 k^{2}$ and $(k + k)^{2} \bmod 4 < 0$, we have that $4 k^{2} + 1 \le 4 \lfloor (k + k)^{2} / 4 \rfloor$.
+    - Since $4 \lfloor (k + k)^{2} / 4 \rfloor \le 4 k^{2}$ and $4 k^{2} + 1 \le 4 \lfloor (k + k)^{2} / 4 \rfloor$, we have a contradiction.
     - In the case where $0 < (k + k)^{2} \bmod 4$:
-    - Because $(k + k)^{2} = 4 k^{2}$ and $(k + k)^{2} \le 4 ((k + k)^{2} / 4) + 3$, we have that $4 k^{2} \le 4 ((k + k)^{2} / 4) + 3$.
-    - Because $(k + k)^{2} = 4 k^{2}$ and $0 < (k + k)^{2} \bmod 4$, we have that $4 ((k + k)^{2} / 4) + 1 \le 4 k^{2}$.
-    - Since $4 k^{2} \le 4 ((k + k)^{2} / 4) + 3$ and $4 ((k + k)^{2} / 4) + 1 \le 4 k^{2}$, we have a contradiction.
+    - Because $(k + k)^{2} = 4 k^{2}$ and $(k + k)^{2} \le 4 \lfloor (k + k)^{2} / 4 \rfloor + 3$, we have that $4 k^{2} \le 4 \lfloor (k + k)^{2} / 4 \rfloor + 3$.
+    - Because $(k + k)^{2} = 4 k^{2}$ and $0 < (k + k)^{2} \bmod 4$, we have that $4 \lfloor (k + k)^{2} / 4 \rfloor + 1 \le 4 k^{2}$.
+    - Since $4 k^{2} \le 4 \lfloor (k + k)^{2} / 4 \rfloor + 3$ and $4 \lfloor (k + k)^{2} / 4 \rfloor + 1 \le 4 k^{2}$, we have a contradiction.
 - In the case where $n = 2 k + 1$ for some $k$:
   - It suffices to show that $(2 k + 1)^{2} \bmod 4 = 1$.
   - We have that $(2 k + 1)^{2} = 4 (k^{2} + k) + 1$ by algebra.
@@ -1086,13 +1086,13 @@ Let $n$ be an integer. Then $n^{2} \bmod 4 = 0$ or $n^{2} \bmod 4 = 1$.
     - Suppose, for contradiction, that $(2 k + 1)^{2} \bmod 4 \neq 1$.
     - We consider two cases.
     - In the case where $(2 k + 1)^{2} \bmod 4 < 1$:
-    - Because $(2 k + 1)^{2} = 4 (k^{2} + k) + 1$ and $4 ((2 k + 1)^{2} / 4) \le (2 k + 1)^{2}$, we have that $4 ((2 k + 1)^{2} / 4) \le 4 k^{2} + 4 k + 1$.
-    - Because $(2 k + 1)^{2} = 4 (k^{2} + k) + 1$ and $(2 k + 1)^{2} \bmod 4 < 1$, we have that $4 k^{2} + 4 k + 1 \le 4 ((2 k + 1)^{2} / 4)$.
-    - Since $4 ((2 k + 1)^{2} / 4) \le 4 k^{2} + 4 k + 1$ and $4 k^{2} + 4 k + 1 \le 4 ((2 k + 1)^{2} / 4)$, we have a contradiction.
+    - Because $(2 k + 1)^{2} = 4 (k^{2} + k) + 1$ and $4 \lfloor (2 k + 1)^{2} / 4 \rfloor \le (2 k + 1)^{2}$, we have that $4 \lfloor (2 k + 1)^{2} / 4 \rfloor \le 4 k^{2} + 4 k + 1$.
+    - Because $(2 k + 1)^{2} = 4 (k^{2} + k) + 1$ and $(2 k + 1)^{2} \bmod 4 < 1$, we have that $4 k^{2} + 4 k + 1 \le 4 \lfloor (2 k + 1)^{2} / 4 \rfloor$.
+    - Since $4 \lfloor (2 k + 1)^{2} / 4 \rfloor \le 4 k^{2} + 4 k + 1$ and $4 k^{2} + 4 k + 1 \le 4 \lfloor (2 k + 1)^{2} / 4 \rfloor$, we have a contradiction.
     - In the case where $1 < (2 k + 1)^{2} \bmod 4$:
-    - Because $(2 k + 1)^{2} = 4 (k^{2} + k) + 1$ and $(2 k + 1)^{2} \le 4 ((2 k + 1)^{2} / 4) + 3$, we have that $4 k^{2} + 4 k \le 4 ((2 k + 1)^{2} / 4) + 2$.
-    - Because $(2 k + 1)^{2} = 4 (k^{2} + k) + 1$ and $1 < (2 k + 1)^{2} \bmod 4$, we have that $4 ((2 k + 1)^{2} / 4) + 1 \le 4 k^{2} + 4 k$.
-    - Since $4 k^{2} + 4 k \le 4 ((2 k + 1)^{2} / 4) + 2$ and $4 ((2 k + 1)^{2} / 4) + 1 \le 4 k^{2} + 4 k$, we have a contradiction.
+    - Because $(2 k + 1)^{2} = 4 (k^{2} + k) + 1$ and $(2 k + 1)^{2} \le 4 \lfloor (2 k + 1)^{2} / 4 \rfloor + 3$, we have that $4 k^{2} + 4 k \le 4 \lfloor (2 k + 1)^{2} / 4 \rfloor + 2$.
+    - Because $(2 k + 1)^{2} = 4 (k^{2} + k) + 1$ and $1 < (2 k + 1)^{2} \bmod 4$, we have that $4 \lfloor (2 k + 1)^{2} / 4 \rfloor + 1 \le 4 k^{2} + 4 k$.
+    - Since $4 k^{2} + 4 k \le 4 \lfloor (2 k + 1)^{2} / 4 \rfloor + 2$ and $4 \lfloor (2 k + 1)^{2} / 4 \rfloor + 1 \le 4 k^{2} + 4 k$, we have a contradiction.
 
 ### congruence_add
 
@@ -1262,9 +1262,9 @@ Let $p$ be a natural number. Suppose that $p$ is prime and $2 < p$. Then $p$ is 
   - Because $p$ is prime and $2 \mid p$, we have that $2 = p$, as a prime divides another prime only if they are equal and $2$ is prime.
   - Since $2 < p$, $2 \mid p$, and $2 = p$, $p$ is odd by arithmetic.
     - Suppose, for contradiction, that $p$ is not odd.
-    - Because $2 \mid p$ and $2 = p$, we have that $2 = 2 (p / 2)$.
-    - Because $2 \mid p$ and $2 < p$, we have that $3 \le 2 (p / 2)$.
-    - Since $2 = 2 (p / 2)$ and $3 \le 2 (p / 2)$, we have a contradiction.
+    - Because $2 \mid p$ and $2 = p$, we have that $2 = 2 \lfloor p / 2 \rfloor$.
+    - Because $2 \mid p$ and $2 < p$, we have that $3 \le 2 \lfloor p / 2 \rfloor$.
+    - Since $2 = 2 \lfloor p / 2 \rfloor$ and $3 \le 2 \lfloor p / 2 \rfloor$, we have a contradiction.
 - In the case where $p$ is odd:
   - We already know that $p$ is odd, which is what we needed to show.
 
@@ -1400,7 +1400,7 @@ Let $n$ be a natural number. Suppose that $4 \le n$. Then $2^{n} < n!$.
     - We have that $2^{n' + 1} < (n' + 1)!$ if and only if $2^{n' + 1} < (n' + 1) n'!$ (as $(n + 1)! = (n + 1) \, n!$), if and only if $2^{n'} \cdot 2 < (n' + 1) n'!$.
   - Since $4 \le n'$ and $2^{n'} < n'!$, $2^{n'} \cdot 2 < (n' + 1) n'!$ by nonlinear arithmetic.
     - Suppose, for contradiction, that $(n' + 1) n'! \le 2^{n'} \cdot 2$.
-    - Adding $8$ times $2^{n'} < n'!$, $4$ times $(n' + 1) n'! \le 2^{n'} \cdot 2$, $3$ times $0 \le (0 - n') (0 - n'!)$, and $0 \le (0 - n'!) (4 - n')$ gives a contradiction.
+    - Adding $8$ times $2^{n'} < n'!$, $4$ times $(n' + 1) n'! \le 2^{n'} \cdot 2$, $3$ times $0 \le (0 - n' : \mathbb{Z}) (0 - n'! : \mathbb{Z})$, and $0 \le (0 - n'! : \mathbb{Z}) (4 - n' : \mathbb{Z})$ gives a contradiction.
 
 ### three_dvd_cube_sub
 
@@ -1424,7 +1424,7 @@ Let $n$ be a natural number. Then $3 \mid n^{3} + 2 n$.
     - We have that $3 \mid 0^{3} + 2 \cdot 0$ if and only if $3 \mid 0 + 2 \cdot 0$, if and only if $3 \mid 0 + 0$, if and only if $3 \mid 0$.
 - Inductive step:
   - Suppose that the claim holds for $n$.
-  - Then we can choose $k$ such that $n^{3} + 2 n = 3 k$.
+  - Since $3 \mid n^{3} + 2 n$, we can choose $k$ such that $n^{3} + 2 n = 3 k$.
   - By the definition of divisibility, it suffices to show that $(n + 1)^{3} + 2 (n + 1) = 3 (k + n^{2} + n + 1)$.
   - Since $n^{3} + 2 n = 3 k$, $(n + 1)^{3} + 2 (n + 1) = 3 (k + n^{2} + n + 1)$ by linear arithmetic.
     - We consider two cases.
