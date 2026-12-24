@@ -240,7 +240,7 @@ def renderLeanHeader (declName : Name) (declType : Expr) (title? : Option String
     Elab.Term.TermElabM.run' (Elab.Term.withLevelNames levels (readsAs source declType (type? := none)))
   let mut parts ← write
   unless ← isSame parts do
-    for options in moreTypes do
+    for options in moreTypes ++ [allArguments] do
       let more ← withOptions options write
       if ← isSame more then parts := more; break
   let (binders, claim) := parts

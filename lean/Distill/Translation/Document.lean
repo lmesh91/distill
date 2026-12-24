@@ -348,8 +348,8 @@ def assembleInspection (commands : Array (CommandTranslation × Nat)) (env? : Op
     symbolAtoms }
 
 def TranslatedDocument.inspection (document : TranslatedDocument) : DocumentInspection :=
-  { assembleInspection (document.commands.map fun c => (c.translation, c.line))
-      (document.commands.back?.map (·.state.env)) (document.commands.flatMap (·.notations)) with
-    accounting := document.accounting }
+  let whole := assembleInspection (document.commands.map fun c => (c.translation, c.line))
+    (document.commands.back?.map (·.state.env)) (document.commands.flatMap (·.notations))
+  { whole with accounting := document.accounting : DocumentInspection }.withVerdict
 
 end Distill

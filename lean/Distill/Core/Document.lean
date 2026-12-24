@@ -742,6 +742,23 @@ structure DocumentInspection where
   symbolAtoms : Array AtomInfo := #[]
   /-- Without it, nothing is known about what is not in `declarations`, so nothing is verified. -/
   accounting : Accounting := {}
+  /-- Whether the document is done: the badge says "Verified" if so, and the survey counts it then. -/
+  isVerified : Bool := false
   deriving Inhabited, Repr, FromJson, ToJson
+
+/-- What keeps a document that Lean accepts from being verified. This is the only place that decides it: Lean has to
+have checked everything, and every reason and every statement has to be what the author said. -/
+def DocumentInspection.unfinished? (d : DocumentInspection) : Option String :=
+  if !d.accounting.isVerified then
+    some <| (d.accounting.unchecked[0]?.map fun u => s!"{u.what}: {u.reason}").getD "not everything was checked"
+  else d.declarations.findSome? fun decl =>
+    let v := decl.verification
+    if v.status == .verified then none
+    else if v.hasSorry then some s!"{decl.declName} depends on something that is not proved"
+    else if v.hasGaps then some s!"{decl.declName} has a step or a statement that is not justified as it is written"
+    else some s!"{decl.declName} is not verified"
+
+def DocumentInspection.withVerdict (d : DocumentInspection) : DocumentInspection :=
+  { d with isVerified := d.unfinished?.isNone }
 
 end Distill.Core

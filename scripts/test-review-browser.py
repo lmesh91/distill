@@ -458,6 +458,9 @@ BADGES = [
     ("a sentence that is wrong", THEOREM + "Therefore, n = n + 1.", "✕ 1 error", False),
     ("a number of no kind", "distill theorem demo\n  Let n be a natural number.\n  Then x ≥ 0.\nproof\n  By arithmetic, x ≥ 0.",
      "Incomplete", True),
+    ("arithmetic that rounds", THEOREM.replace("n = n.", "n = n and 1 - 2 = 0.") + "exact ⟨rfl, rfl⟩", "Incomplete", True),
+    ("arithmetic that says what it is about", THEOREM.replace("n = n.", "n = n and (1 : Int) - 2 = -1.") + "exact ⟨rfl, rfl⟩", "✓ Verified", True),
+    ("a type that only one part says", THEOREM.replace("n = n.", "n = n and (0 : Int) = 0.") + "Clearly, n = n and (0 : Int) = 0.", "✓ Verified", True),
     ("Lean", "theorem demo (n : Int) : n = n := rfl", "✓ Verified", True),
     ("Lean that gives up", "theorem demo (n : Int) : n = n := by sorry", "Incomplete", False),
 ]

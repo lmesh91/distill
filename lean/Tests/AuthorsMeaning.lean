@@ -244,3 +244,62 @@ proof
   Let a and b be integers.
   Suppose that a^2 = b^2 and a = b and 5 &&& 3 = 1.
   Then b = a.
+
+/-! ## Arithmetic that rounds
+
+Lean takes `1 - 2` for a natural number, which is 0. That is asked about wherever a sentence says it. -/
+
+/--
+warning: 1 - 2 is 0 here: nothing says which numbers are meant, so Lean takes natural numbers, and none of them is negative. For the integer, write (1 : Int) - 2.
+---
+warning: 1 - 2 is 0 here: nothing says which numbers are meant, so Lean takes natural numbers, and none of them is negative. For the integer, write (1 : Int) - 2.
+-/
+#guard_msgs in
+distill theorem difference that rounds
+  1 - 2 = 0.
+proof
+  Clearly, 1 - 2 = 0.
+
+/--
+warning: 1 / 2 is 0 here: nothing says which numbers are meant, so Lean takes whole numbers and rounds down. For the fraction, write (1 : Rat) / 2.
+---
+warning: 1 / 2 is 0 here: nothing says which numbers are meant, so Lean takes whole numbers and rounds down. For the fraction, write (1 : Rat) / 2.
+-/
+#guard_msgs in
+distill theorem quotient that rounds
+  1 / 2 = 0.
+proof
+  By arithmetic, 1 / 2 = 0.
+
+-- The integers are about `n`, and not about `1 - 2`.
+/-- warning: 1 - 2 is 0 here: nothing says which numbers are meant, so Lean takes natural numbers, and none of them is negative. For the integer, write (1 : Int) - 2. -/
+#guard_msgs in
+distill theorem difference beside an integer
+  Let n be an integer.
+  Then n = n and 1 - 2 = 0.
+proof
+  exact ⟨rfl, rfl⟩
+
+-- What is said, or the same for all numbers, or the usual result needs no question.
+#guard_msgs in
+distill theorem arithmetic that is said
+  Let x be a rational number.
+  Then x = x and (1 : Nat) - 2 = 0 and 6 / 2 = 3 and 5 - 2 = 3 and (1 : Int) - 2 = -1 and (1 : Rat) / 2 = 1 / 2.
+proof
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+#guard_msgs in
+distill theorem fraction
+  Let x be a rational number.
+  Suppose that x = 1 / 2.
+  Then 2 * x = 1.
+proof
+  By arithmetic, 2 * x = 1.
+
+-- Lean says what it says. Its translation has to say which numbers these are.
+#guard_msgs in
+theorem roundsInLean : 1 - 2 = 0 := rfl
+
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let said ← Distill.Core.ppClaim (← Lean.getConstInfo ``roundsInLean).type
+  unless (said.splitOn "Nat").length > 1 do throwError "{said} says nothing about the numbers"

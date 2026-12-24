@@ -1,6 +1,7 @@
 import Distill.Core.Context
 import Distill.Core.RenderCache
 import Distill.Core.Registry
+import Distill.Core.WholeNumbers
 
 /-!
 # Printing formulas, and phrases with formulas in them
@@ -183,18 +184,27 @@ private def isAboutNat (e : Expr) : MetaM Bool := do
 def moreTypes : List (Options → Options) := [
   (·.setBool `pp.funBinderTypes true),
   (·.setBool `pp.numericTypes true),
-  (·.setBool `pp.funBinderTypes true |>.setBool `pp.numericTypes true |>.setBool `pp.coercions.types true),
-  (·.setBool `pp.explicit true |>.setBool `pp.numericTypes true |>.setBool `pp.funBinderTypes true)]
+  (·.setBool `pp.funBinderTypes true |>.setBool `pp.numericTypes true |>.setBool `pp.coercions.types true)]
+
+/-- Everything that Lean fills in. Lean reads this in only one way, and nobody else wants to. -/
+def allArguments (o : Options) : Options :=
+  o.setBool `pp.explicit true |>.setBool `pp.numericTypes true |>.setBool `pp.funBinderTypes true
+
+/-- Whether a claim is about numbers that round, which has to say what they are: see `Core/WholeNumbers.lean`. -/
+private def needsTypesForReader (e : Expr) : Bool := (rounded? e).isSome
 
 /-- Print the claim of a statement so that it can be read back. In "n = n and 0 = 0", what is said about `n : ℤ`
 does not say which 0 is meant, and `1 ^ n = 1` says only what `n` is. So a claim gets as many types as Lean needs to
 read it as the same claim, and whether it does is always asked, except for arithmetic with natural numbers. -/
 def ppClaim (e : Expr) : MetaM String := cachedString "claim" e do
   let plain ← ppExprClean e
-  if e.isFVar || (← isAboutNat e) || (← readsAs plain e) then return plain
+  if e.isFVar then return plain
+  let isMisleading := needsTypesForReader e
+  if !isMisleading then if (← isAboutNat e) || (← readsAs plain e) then return plain
   let leftSide := ({} : SubExpr.PosMap Options).insert SubExpr.Pos.root.pushAppFn.pushAppArg
     (({} : Options).setBool `pp.analysis.needsType true)
-  for (options, places) in ((·.setBool `pp.funBinderTypes true), leftSide) :: moreTypes.map (·, {}) do
+  let ways := ((·.setBool `pp.funBinderTypes true), leftSide) :: moreTypes.map (·, {})
+  for (options, places) in if isMisleading then ways.drop 2 else ways do
     let source ← withOptions options do return (← PrettyPrinter.ppExprWithInfos e (optsPerPos := places)).fmt.pretty
     if ← readsAs source e then return source
   return plain

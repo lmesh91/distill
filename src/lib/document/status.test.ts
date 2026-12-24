@@ -9,7 +9,9 @@ function makeInspection(
 	hasSorry = false,
 	disallowedAxioms: string[] = []
 ): DocumentInspection {
+	const isVerified = status === 'verified' && !hasSorry && disallowedAxioms.length === 0;
 	return {
+		isVerified,
 		declarations: [
 			{
 				declName: 'foo',
@@ -31,7 +33,7 @@ function makeInspection(
 			isComplete: true,
 			obligations: 1,
 			unchecked: [],
-			isVerified: status === 'verified' && !hasSorry && disallowedAxioms.length === 0
+			isVerified
 		}
 	};
 }

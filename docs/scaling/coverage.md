@@ -1,12 +1,12 @@
 # Coverage
 
-<!-- baseline: sentences = 475, statements = 48, proofs = 68, documents = 37, theorems explained = 2729, declarations stated = 118, gallery sentences without a mistake = 590 -->
+<!-- baseline: sentences = 475, statements = 48, proofs = 68, documents = 37, accepted documents = 37, theorems explained = 2929, declarations stated = 141, gallery sentences without a mistake = 591 -->
 
 Made by `lake exe survey --write` in `lean/`. CI runs `lake exe survey --check`, which fails when one of these numbers gets worse, when something stops working that is not in `gaps.txt`, and when anything at all is misread.
 
 ## English that is read
 
-Of the sentences in `scripts/survey/corpus`, **475 of 537 (88%)** are understood as their author meant them. 48 of 87 (55%) of the theorems can be stated in the author's words, and 68 of 87 (78%) of their proofs check without a change when the theorem is given in Lean. **37 of 87 (42%)** are read as whole documents: the author's statement means the theorem, and the author's proof under it checks. 0 sentences and statements are misread.
+Of the sentences in `scripts/survey/corpus`, **475 of 537 (88%)** are understood as their author meant them. 48 of 87 (55%) of the theorems can be stated in the author's words, and 68 of 87 (78%) of their proofs check without a change when the theorem is given in Lean. **37 of 87 (42%)** are complete as whole documents: the author's statement means the theorem, the author's proof under it checks, and the editor says so, which it does not if a reason is wrong or if Distill has to ask what is meant. Lean accepts 37 of 87 (42%). 0 sentences and statements are misread.
 
 | Topic | Sentences |
 | --- | --- |
@@ -65,59 +65,59 @@ Of the sentences in `scripts/survey/corpus`, **475 of 537 (88%)** are understood
 
 ## Lean that is explained
 
-Of the theorems in these files of Lean's own library, **2729 of 3068 (88%)** have no step that is shown as Lean. Of the other declarations, 118 of 339 (34%) are stated without Lean syntax.
+Of the theorems in these files of Lean's own library, **2929 of 3068 (95%)** have no step that is shown as Lean. Of the other declarations, 141 of 339 (41%) are stated without Lean syntax.
 
 | File | Theorems explained | Other declarations stated | Lean (ms) | Distill (ms) |
 | --- | --- | --- | --- | --- |
-| `Init/Core.lean` | 182 of 191 (95%) | 69 of 178 (38%) | 2721 | 2406 |
-| `Init/PropLemmas.lean` | 212 of 258 (82%) | 1 of 10 (10%) | 1418 | 3233 |
-| `Init/Classical.lean` | 28 of 31 (90%) | 0 of 13 (0%) | 274 | 392 |
-| `Init/Data/Function.lean` | 23 of 23 (100%) | 8 of 8 (100%) | 293 | 298 |
-| `Init/Data/Prod.lean` | 13 of 13 (100%) | 3 of 3 (100%) | 213 | 1034 |
-| `Init/Data/Nat/Basic.lean` | 268 of 299 (89%) | 8 of 32 (25%) | 2523 | 4116 |
-| `Init/Data/Nat/Dvd.lean` | 37 of 37 (100%) | 0 of 1 (0%) | 452 | 653 |
-| `Init/Data/Nat/Gcd.lean` | 100 of 104 (96%) | 1 of 6 (16%) | 1150 | 1599 |
-| `Init/Data/Int/Lemmas.lean` | 127 of 144 (88%) | 0 of 7 (0%) | 1584 | 5304 |
-| `Init/Data/Int/Order.lean` | 357 of 372 (95%) | 2 of 13 (15%) | 3864 | 11530 |
-| `Init/Data/Option/Lemmas.lean` | 322 of 414 (77%) | 6 of 10 (60%) | 5462 | 13356 |
-| `Init/Data/List/Sublist.lean` | 205 of 231 (88%) | 0 of 10 (0%) | 3810 | 12581 |
-| `Init/Data/List/Pairwise.lean` | 59 of 66 (89%) | 0 of 0 (0%) | 1449 | 3517 |
-| `Init/Data/Array/Lemmas.lean` | 736 of 823 (89%) | 0 of 5 (0%) | 16701 | 57445 |
-| `Init/Data/Order/Lemmas.lean` | 60 of 62 (96%) | 20 of 43 (46%) | 1412 | 2876 |
+| `Init/Core.lean` | 183 of 191 (95%) | 86 of 178 (48%) | 3593 | 5209 |
+| `Init/PropLemmas.lean` | 255 of 258 (98%) | 1 of 10 (10%) | 1760 | 6072 |
+| `Init/Classical.lean` | 29 of 31 (93%) | 0 of 13 (0%) | 365 | 947 |
+| `Init/Data/Function.lean` | 23 of 23 (100%) | 8 of 8 (100%) | 299 | 545 |
+| `Init/Data/Prod.lean` | 13 of 13 (100%) | 3 of 3 (100%) | 280 | 1713 |
+| `Init/Data/Nat/Basic.lean` | 272 of 299 (90%) | 11 of 32 (34%) | 2611 | 7165 |
+| `Init/Data/Nat/Dvd.lean` | 37 of 37 (100%) | 0 of 1 (0%) | 409 | 1052 |
+| `Init/Data/Nat/Gcd.lean` | 100 of 104 (96%) | 5 of 6 (83%) | 970 | 2871 |
+| `Init/Data/Int/Lemmas.lean` | 137 of 144 (95%) | 1 of 7 (14%) | 2197 | 8909 |
+| `Init/Data/Int/Order.lean` | 369 of 372 (99%) | 4 of 13 (30%) | 4302 | 17798 |
+| `Init/Data/Option/Lemmas.lean` | 404 of 414 (97%) | 6 of 10 (60%) | 5752 | 42325 |
+| `Init/Data/List/Sublist.lean` | 207 of 231 (89%) | 0 of 10 (0%) | 4884 | 28379 |
+| `Init/Data/List/Pairwise.lean` | 61 of 66 (92%) | 0 of 0 (0%) | 1825 | 9442 |
+| `Init/Data/Array/Lemmas.lean` | 779 of 823 (94%) | 0 of 5 (0%) | 18001 | 284158 |
+| `Init/Data/Order/Lemmas.lean` | 60 of 62 (96%) | 16 of 43 (37%) | 1354 | 6093 |
 
-The 422 steps that are shown as Lean:
+The 156 steps that are shown as Lean:
 
 | Kind | Steps | Example |
 | --- | --- | --- |
-| `term` | 134 | `HEq.rec (HEq.refl a) h` |
-| `split` | 119 | `split <;> simp_all` |
 | `tactic |` | 34 | `\| 0 => rfl \| n+1 => congrArg succ (Nat.zero_add n)` |
 | `cases` | 26 | `cases h with` |
-| `rw` | 23 | `rw [subNatNat, h, ofNat_eq_natCast]` |
-| `congr` | 14 | `congr 1` |
-| `term: fun` | 14 | `funext fun x => funext fun x_1 => funext fun succ => funext fun t => Nat.recOn t rfl fun n ih => congrArg (suc…` |
-| `apply` | 9 | `apply Nat.noConfusion` |
-| `suffices` | 9 | `suffices ¬ 0 < a.natAbs by simp [Int.natAbs_eq_zero.1 (Nat.eq_zero_of_not_pos this)]` |
+| `term` | 22 | `HEq.rec (HEq.refl a) h` |
+| `rw` | 13 | `rw [Iff.intro (this l₁ l₂) (this l₂ l₁)]` |
+| `split` | 8 | `split` |
+| `apply` | 8 | `apply Nat.noConfusion` |
 | `refine` | 6 | `refine ⟨fun h k hkm => ⟨fun hkn => ?_, fun hkn' => ?_⟩, fun h => Nat.dvd_antisymm ?_ ?_⟩` |
-| `rintro` | 4 | `rintro rfl` |
+| `term: fun` | 6 | `fun t => Nat.recOn t rfl fun n ih => congrArg (succ n) ih` |
+| `suffices` | 5 | `suffices (some a == some a) = true by simpa only [some_beq_some]` |
+| `congr` | 4 | `congr` |
 | `by_cases` | 4 | `by_cases h : j < xs.size <;> simp [ne, h]` |
-| `try` | 2 | `try dsimp` |
-| `match` | 2 | `match h : n - m with \| 0 => have ⟨k, h⟩ := Nat.le.dest (Nat.le_of_sub_eq_zero h) rw [h.symm, Nat.add_sub_cance…` |
-| `focus` | 2 | `focus` |
-| `subst` | 2 | `subst a` |
 | `injection` | 2 | `injection hl₃ with _ hl₄` |
-| `induction` | 2 | `induction a with` |
-| `tactic {` | 2 | `{` |
+| `try` | 2 | `try dsimp` |
 | `have` | 2 | `have this : ∀ as : Array β, (Id.run (List.foldlM (m := Id) ?_ as xs)).toList = as.toList ++ List.filterMap f x…` |
-| `constructor` | 1 | `constructor <;> refine fun ⟨h, h'⟩ => ⟨h, h'.imp fun h' => ?_⟩` |
+| `subst` | 2 | `subst a` |
+| `focus` | 2 | `focus` |
+| `tactic {` | 2 | `{` |
 | `if` | 1 | `if h_eq : hd₁ = hd₂ then simp [h_eq, cons_sublist_cons, isSublist_iff_sublist] else simp only [beq_iff_eq, h_e…` |
-| `ext1` | 1 | `ext1 <;> simp` |
-| `repeat'` | 1 | `(repeat' split) <;> first \| rfl \| omega` |
+| `match` | 1 | `match as with \| ⟨[]⟩ => by simp [anyM, anyM.loop] \| ⟨a :: as⟩ => by simp only [List.anyM, anyM, List.size_toAr…` |
+| `exact` | 1 | `exact go _ h0` |
+| `simp` | 1 | `simp only [aux (i + 1), map_eq_pure_bind, List.foldlM_cons, bind_assoc, pure_bind]` |
+| `induction` | 1 | `induction xs with` |
 | `done` | 1 | `done` |
+| `repeat'` | 1 | `(repeat' split) <;> first \| rfl \| omega` |
+| `simpa` | 1 | `simpa [foldl, foldlM] using! go (Nat.zero_le _) (Nat.le_refl _) h0` |
 
 ## What a reader would stumble over
 
-Of the 590 statements and steps that Distill shows for `scripts/survey/gallery`, 0 have something that is not mathematical English.
+Of the 591 statements and steps that Distill shows for `scripts/survey/gallery`, 0 have something that is not mathematical English.
 
 | Mistake | Times |
 | --- | --- |

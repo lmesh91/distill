@@ -1069,6 +1069,6 @@ syntax (name := distillSignature) "distill_signature" (ppSpace ident)? (ppSpace 
 scoped syntax (name := distillModified)
   ((docComment (Lean.Parser.Term.attributes)?) <|> Lean.Parser.Term.attributes)
   (Lean.Parser.Command.visibility)? (Lean.Parser.Command.protected)? (Lean.Parser.Command.noncomputable)?
-  lookahead("distill ") command : command
+  lookahead("distill " ("theorem " <|> "lemma " <|> "example" <|> "def " <|> "structure " <|> "inductive ")) command : command
 
 end Distill.English

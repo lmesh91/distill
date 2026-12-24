@@ -199,6 +199,8 @@ export type DocumentInspection = {
 	symbolAtoms?: AtomInfo[];
 	/** Without it, nothing is known about what is not in `declarations`. */
 	accounting?: Accounting;
+	/** Whether the document is done, as Lean decides it. */
+	isVerified?: boolean;
 };
 
 export type HypContext = {

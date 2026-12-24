@@ -35,11 +35,7 @@ export function statedDifferently(
 
 /**
  * Whether everything in the document is checked. What is shown is not enough to know that: the
- * account has to be there, too, and to say so.
+ * account has to be there, too, and to say so. Lean decides it, by the same rule for the badge and for the survey.
  */
-export function isFullyVerified(inspection: DocumentInspection | null): boolean {
-	return (
-		inspection?.accounting?.isVerified === true &&
-		inspection.declarations.every((d) => d.verification?.status === 'verified')
-	);
-}
+export const isFullyVerified = (inspection: DocumentInspection | null): boolean =>
+	inspection?.isVerified === true && inspection.accounting?.isVerified === true;

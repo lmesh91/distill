@@ -4,6 +4,7 @@ import Distill.Core.Methods
 import Distill.Core.Document
 import Distill.Core.Formula
 import Distill.Core.LeanForms
+import Distill.Informalize.Rounding
 
 /-!
 # Distill.Informalize.Extract
@@ -504,7 +505,7 @@ private def collectAdmittedDeps (children : PersistentArray InfoTree) : Array Na
   merged.qsort (· < ·)
 
 private def treeHasCitationWarning (tree : InfoTree) : Bool :=
-  !(collectCustomInfoTree CitationWarning tree).isEmpty
+  !(collectCustomInfoTree CitationWarning tree).isEmpty || !(roundedIn tree).isEmpty
 
 private def treeHasOpenByGoals (tree : InfoTree) : Bool :=
   let openList := tree.collectNodesBottomUp fun _ info _ acc =>
