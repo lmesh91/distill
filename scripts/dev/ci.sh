@@ -44,7 +44,7 @@ land)
 		exit 1
 	fi
 	git push -q origin "$commit:refs/heads/$TARGET" || exit 1
-	git push -q origin --delete "ci/$2"
-	echo "$TARGET is at ${commit:0:7}." ;;
+	echo "$TARGET is at ${commit:0:7}."
+	git push -q origin --delete "ci/$2" 2> /dev/null || echo "ci/$2 could not be deleted from here." ;;
 *) sed -n '2,4p' "$0"; exit 2 ;;
 esac

@@ -85,6 +85,8 @@ structure GoalTrackingState where
   strongObjects : Array FVarId := #[]
   /-- What each induction is on, and what that is in the base cases. -/
   inductionObjects : Array (Name × Array String) := #[]
+  /-- What was known before each of the last sentences that added something, the latest first. -/
+  knownBefore : List LocalContext := []
   /-- Failed steps reported so far, so unfinished blocks do not also warn about them. -/
   stepErrors : Nat := 0
   /-- Declarations that `dataVariables` has looked at, and those of them that are not facts. -/
@@ -1184,9 +1186,10 @@ private def Justified.reason? (just : Justified) (cited : ResolvedReason) (exprs
 
 /-- How much a step may leave unsaid. -/
 inductive StepSize where
-  /-- A step has to name the facts, theorems and methods that it uses. -/
+  /-- A step has to name what it uses, as in a first course on proofs. What the sentence before it said is still in the reader's
+  mind, and a calculation explains itself. -/
   | small
-  /-- Facts that are known can be left out, but not theorems and methods. -/
+  /-- Facts that are known can be left out, but not theorems, and nothing is left to the reader. -/
   | medium
   /-- Distill fills in what it can, and shows it as a detail. -/
   | large
@@ -1194,8 +1197,8 @@ inductive StepSize where
 
 register_option distill.stepSize : String := {
   defValue := "large"
-  descr := "How much a step may leave unsaid. \"small\": only definitions. \"medium\": also facts \
-    that are known. \"large\": also theorems and methods. What is left unsaid is always shown as a detail."
+  descr := "How much a step may leave unsaid. \"small\": what the last sentence said, and calculations. \"medium\": also facts \
+    from further above. \"large\": also theorems and routine steps. What is left unsaid is always shown as a detail."
 }
 
 def getStepSize : CoreM StepSize := do
@@ -1205,9 +1208,46 @@ def getStepSize : CoreM StepSize := do
   | "large" => return .large
   | other => throwError "distill.stepSize is \"{other}\", but it can only be \"small\", \"medium\" or \"large\""
 
+/-- "f x = 2 * x for every x" and "x R y if and only if P" say what `f` and `R` are. -/
+private partial def saysWhatItIs (fact : Expr) : Bool := match fact.consumeMData with
+  | .forallE _ _ b _ => saysWhatItIs b
+  | e => (e.eq?.map (·.2.1) <|> e.iff?.map (·.1)).any fun l => l.isApp && l.getAppFn.isFVar
+
+/-- A sentence was read: what it adds is what the next one can use without saying so. -/
+def beginSentence : TacticM Unit := do
+  if (← getGoals).isEmpty then return
+  withMainContext do
+    let now ← getLCtx
+    modifyGoalTracking fun gt =>
+      let last := gt.knownBefore.headD {}
+      if now.any fun d => !last.contains d.fvarId then { gt with knownBefore := (now :: gt.knownBefore).take 3 } else gt
+
+/-- What `pf` uses that was said before the last two sentences, and that the step does not name. In a calculation, the reader
+sees which value of a variable was put in its place. -/
+private def factsFromAbove (pf : Expr) (named : FVarIdSet) (isCalculation : Bool) : TacticM (Array Expr) := do
+  -- Before the first sentences, there is only the statement.
+  let [now, _, before] := (← getGoalTracking).knownBefore | return #[]
+  let mut found := #[]
+  for d in usedDecls (← getLCtx) pf do
+    if d.isImplementationDetail || named.contains d.fvarId || !(← isProp d.type) then continue
+    let type ← instantiateMVars d.type
+    if isCalculation && (type.eq?.any fun (_, l, r) => l.isFVar || r.isFVar) then continue
+    if !before.contains d.fvarId || !now.contains d.fvarId || saysWhatItIs type then continue
+    found := found.push d.type
+  return found
+
+/-- Whether a routine step is more than to use definitions and logic, and to compare numbers. If the step names all that it uses, the
+reader knows what to look at. -/
+private def isLeap (run : MethodRun) (pf : Expr) (named : FVarIdSet) : MetaM Bool := do
+  let script := toString run.tactic
+  unless ["grind", "grobner", "mul_pos", "mul_nonneg"].any fun t => (script.splitOn t).length > 1 do return false
+  for d in usedDecls (← getLCtx) pf do
+    if !d.isImplementationDetail && !named.contains d.fvarId && (← isProp d.type) then return true
+  return named.isEmpty
+
 /-- Show what a proof used that the sentence does not say, as a detail of the step, and point it out if
 the steps of this document should be smaller. -/
-private def recordUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedReason)
+private def recordUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedReason) (named : FVarIdSet)
     (claimType : Expr) (stateBefore : Tactic.SavedState) (lean : Sum String String) :
     TacticM Unit := do
   let facts ← usedFacts just.pf
@@ -1218,10 +1258,20 @@ private def recordUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedR
   let detail? ← recordDetail kind facts claimType reason? derivation stateBefore (needsReason := just.method?.isSome)
   let size ← getStepSize
   if size == .large || (← getGoalTracking).inDetailValidation then return
-  let unsaid? := if cited.parts.isEmpty then reason?.bind fun (name, isDef) => if isDef then none else some name else none
-  if size == .medium && unsaid?.isNone then return
-  let what := unsaid?.getD "facts that it does not name"
   let ref ← getRef
+  if let some run := just.method? then
+    if run.method.tactics.any (·.isOfKind ``routineTactic) then
+      if ← isLeap run just.pf named then
+        logWarningAt ref m!"This leaves to the reader why {← inWords claimType}. Say it in more detail"
+        return
+  let unsaid? := if !cited.parts.isEmpty || just.method?.isSome then none else
+    reason?.bind fun (name, isDef) => if isDef then none else some name
+  let above ← if size == .small then factsFromAbove just.pf named just.method?.isSome else pure #[]
+  if unsaid?.isNone && above.isEmpty then return
+  let facts := ", and that ".intercalate (← above.toList.mapM (inWords ·))
+  let what : MessageData := match unsaid? with
+    | some name => name
+    | none => m!"that {facts}, which was said further above"
   let mut message := m!"This step uses {what}."
   if let some detail := detail? then
     message := m!"This step uses {what}. It could say:\n  {detail.source}"
@@ -1286,7 +1336,7 @@ private def proveReading (claimType : Expr) (facts : Array ResolvedFact) (reason
     let recordedLean ← just.lean
     let usesFacts := !(← usedFacts pf).isEmpty
     if usesFacts || (just.method?.isSome && reason.method?.isNone) then
-      recordUnsaid .justification just reason claimType stateBefore recordedLean
+      recordUnsaid .justification just reason {} claimType stateBefore recordedLean
     return { pf := pf, usedFVars := exprFVarIds pf, usedDefs := just.defs, recordedLean }
   let wrappedType := facts.reverse.foldl (init := claimType) fun acc f =>
     mkForall `_distill_cite .default f.prop acc
@@ -1347,7 +1397,7 @@ private def proveReading (claimType : Expr) (facts : Array ResolvedFact) (reason
       if ← isProp ld.type then hasUncitedHyp := true
   let recordedLean ← just.lean cited
   if hasUncitedHyp || (just.method?.isSome && reason.method?.isNone) then
-    recordUnsaid .justification just reason claimType stateBefore recordedLean
+    recordUnsaid .justification just reason citedFvs claimType stateBefore recordedLean
   return { pf := finalPf, usedFVars := usedFinal, usedDefs := just.defs, recordedLean }
 
 /-- `proveReading`, with a warning if the claim follows only because the facts contradict each other. -/
@@ -1418,7 +1468,7 @@ def resolveCitedFact (stx : Syntax) : TacticM ResolvedFact := withMainContext do
     let pf ← instantiateMVars just.pf
     if !pf.hasExprMVar && !pf.hasSorry then
       let lean ← just.lean
-      recordUnsaid .inferredFact { just with pf } .none prop stateBefore lean
+      recordUnsaid .inferredFact { just with pf } .none {} prop stateBefore lean
       return { stx, prop, pf := pf, fvarIds := #[], lean? := match lean with | .inr tac => some (if tac.contains '\n' then byBlock tac else s!"(by {tac})") | _ => none }
     restoreState s
   catch _ => restoreState s

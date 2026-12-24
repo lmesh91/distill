@@ -267,6 +267,7 @@ private def runSectionHandler (headerSent : Syntax) (handler : IndentedBlockElab
 
 /-- Tactic elaborator for a single English sentence (or any registered indented section). -/
 @[tactic dtSentence] def elabDtSentence : Tactic := fun stx => withoutNewVariables do
+  beginSentence
   if stx.getNumArgs == 2 && stx[0].isOfKind ``dsSentence then
     let headerSent := stx[0]
     let childTacs := stx[1].getArgs

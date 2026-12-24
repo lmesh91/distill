@@ -848,6 +848,47 @@ def check_still_to_show(page):
     print("[PASS] what is left to show comes up in a pause")
 
 
+FIRST_COURSE = """import Distill
+open Distill Distill.Set Distill.English
+
+distill theorem subsets
+  Let A, B, and C be sets.
+  Suppose that A ⊆ B and C ⊆ A.
+  Then C ⊆ B.
+proof
+  Let x ∈ C.
+  Since C ⊆ A, x ∈ A.
+  Then x ∈ A or x ∈ C.
+  Therefore, x ∈ B.
+"""
+
+
+def check_first_course(page):
+    """The setting for a first course points out what a step leaves out. It is part of the document, and undo takes it back."""
+    load(page, FIRST_COURSE)
+
+    def said() -> list[str]:
+        return [d["message"] for d in page.evaluate("() => window.__distill.getDiagnostics()") if d["severity"] == 2]
+
+    def choose():
+        page.get_by_role("button", name="File ▾").click()
+        page.get_by_role("switch", name="Explain every step").click()
+        settle(page)
+
+    assert badge(page) == "✓ Verified" and said() == [], said()
+    choose()
+    assert 'set_option distill.stepSize "small"' in ty.source_of(page)
+    assert len(said()) == 1 and "further above" in said()[0], said()
+    assert "Verified" in badge(page), f"a step that says less is still right: {badge(page)}"
+    ty.take_screenshot(page, "review-first-course-on")
+    choose()
+    assert ty.source_of(page) == FIRST_COURSE and said() == []
+    choose()
+    page.get_by_title("Undo (Ctrl+Z)").click()
+    page.wait_for_function("(s) => window.__distill.getHybridSource() === s", arg=FIRST_COURSE, timeout=5000)
+    print("[PASS] the setting for a first course points out what a step leaves out, and can be undone")
+
+
 CHECKS = {
     "consumers": check_consumers,
     "spaces in a text": check_spaces,
@@ -868,6 +909,7 @@ CHECKS = {
     "two tabs": check_two_tabs,
     "tabs at once": check_tabs_at_once,
     "accounts and room": check_accounts_and_room,
+    "first course": check_first_course,
     "unverified": check_unverified,
     "refused": check_refused,
     "verified": check_verified,

@@ -29,6 +29,7 @@
 		type EditorEvent,
 		type EditorState
 	} from '$lib/editor/editorState';
+	import { stepDetail, withStepDetail, type StepDetail } from '$lib/document/stepDetail';
 	import {
 		createDrafts,
 		fileNameOf,
@@ -609,6 +610,18 @@ open Distill Distill.English
 		syncToLean(editor.lastSentSource);
 	}
 
+	const detail = $derived(stepDetail(hybridSource));
+
+	/** The same document with another setting, which can be undone. */
+	function setDetail(next: StepDetail) {
+		clearTimeout(deferredInspectTimer);
+		showFileMenu = false;
+		const source = withStepDetail(hybridSource, next);
+		if (source === hybridSource) return;
+		dispatch({ type: 'sourceLoaded', source });
+		syncToLean(editor.lastSentSource);
+	}
+
 	function loadSource(source: string) {
 		openSource(source);
 	}
@@ -933,6 +946,17 @@ open Distill Distill.English
 								>What Code view shows, for other Lean projects{statusSummary.leanViewVerified
 									? ''
 									: '. Lean has not accepted it yet'}</small
+							>
+						</button>
+						<button
+							type="button"
+							role="switch"
+							aria-checked={detail === 'learning'}
+							onclick={() => setDetail(detail === 'learning' ? 'usual' : 'learning')}
+						>
+							{detail === 'learning' ? '✓ ' : ''}Explain every step<small
+								>For a first course on proofs: Distill points out what a step leaves to the reader.
+								It is saved with the document</small
 							>
 						</button>
 						{#if recentDrafts.length > 0}
