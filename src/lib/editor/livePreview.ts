@@ -944,6 +944,9 @@ function readableDeclTitle(decl: DeclBlock): string {
 	const written = decl.headerLanguage === 'english' ? writtenTitle(decl.rawHeaderLines) : '';
 	const title = written || decl.title?.trim();
 	if (title) return title;
+	// "ordered set" for `OrderedSet`, if that is how its definition is written.
+	const defined = decl.role === 'definition' ? writtenTitle(headerLinesOf(decl)) : '';
+	if (defined) return defined.split('_').join(' ');
 	// Lean makes up a name for an instance that has none.
 	if (decl.role === 'instance' && !writtenTitle(headerLinesOf(decl))) return '';
 	if (decl.declName && decl.declName !== '_example') {

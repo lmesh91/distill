@@ -250,7 +250,8 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
       id := makeDocumentId (toString d.declName) []
       declName := toString d.declName
       title? := d.title?
-      role := d.role
+      -- Whether Lean has a structure or an inductive type is no news for a reader.
+      role := if engSource.startsWith "distill def " then "definition" else d.role
       span := d.span
       headerSpan? := d.headerSpan?
       bodySpan? := none

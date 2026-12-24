@@ -1155,7 +1155,8 @@ private partial def writtenStatement? (tree : InfoTree) (fm : FileMap) (env : En
   return more.foldl (init := marked first) fun out stx => out.push (.text "\n") ++ marked stx
 
 /-- The line where each of `words` first is in a command, counted from the first line of the command. A
-member can only be mentioned after it has been declared. -/
+member can only be mentioned after it has been declared. Only a command that lists its members has such
+lines: in any other definition, a word such as "distinct" can be the name of a law and is part of a sentence. -/
 private def linesOfWords (tree : InfoTree) (fm : FileMap) (words : Array String) : Array (String × Nat) :=
   let commands := tree.collectNodesBottomUp fun _ info _ acc => match info with
     | .ofCommandInfo ci => ci.stx :: acc
@@ -1163,6 +1164,7 @@ private def linesOfWords (tree : InfoTree) (fm : FileMap) (words : Array String)
   let found := do
     let stx ← commands.head?
     let first := (editorPosition fm (← stx.getPos? (canonicalOnly := true))).line
+    let _ ← stx.find? fun s => [`Distill.English.distillStructureCmd, `Distill.English.distillInductiveCmd].contains s.getKind
     return words.filterMap fun word => do
       let token ← stx.find? fun
         | .atom _ s => s.trimAscii.toString == word

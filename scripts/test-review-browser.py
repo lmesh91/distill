@@ -921,6 +921,11 @@ def check_declarations(page):
     assert badge(page) == "✓ Verified", f"{badge(page)}:\n{ty.source_of(page)}"
     refused = lean_accepts(ty.source_of(page) + "\nexample (p q : Point) : (p + q).x = p.x + q.x + 1 := rfl\n")
     assert not refused, refused
+    # What the page shows is what the author wrote. A law is called `distinct` in Lean, and that word is in the sentence.
+    load(page, HEADER + "distill def pointed set\n  A pointed set is a set K with distinct elements 0 and 1 such that for all a ∈ K:\n  - a = a.\n")
+    show(page, "document")
+    seen = " ".join(page.locator(".english-editor .cm-content").inner_text().split())
+    assert "with distinct elements 0 and 1" in seen, seen
     print("[PASS] definitions read like a textbook, and an edit of one reaches the Lean")
 
 

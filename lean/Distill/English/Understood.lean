@@ -1,4 +1,5 @@
 import Distill.English.TextbookGrammar
+import Distill.English.Wording
 
 /-!
 # Nothing that the author wrote is left out
@@ -43,6 +44,8 @@ def statementOf (stx : Syntax) : Array Syntax :=
   | ``distillStructureCmd | ``distillInductiveCmd => #[decl[4]]
   | ``distillInstanceCmd => #[decl[3], decl[6], decl[8]]
   | ``distillTextbook => #[decl[3], decl[4]]
+  -- It teaches Distill a wording and states nothing.
+  | ``wordingCmd => #[]
   -- Any other command of Distill has to say here what it is about, or all of it counts.
   | kind => if (`Distill.English).isPrefixOf kind then #[decl] else #[]
 
