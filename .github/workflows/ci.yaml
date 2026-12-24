@@ -31,6 +31,8 @@ jobs:
         uses: leanprover/lean-action@v1
         with:
           lake-package-directory: lean
+          # The job `lean` runs `lake test`, once for all jobs.
+          test: false
 
       - name: Install Lean sandbox
         run: sudo apt-get update && sudo apt-get install -y bubblewrap
@@ -112,6 +114,8 @@ jobs:
       - uses: leanprover/lean-action@v1
         with:
           lake-package-directory: lean
+          # The job `lean` runs `lake test`, once for all jobs.
+          test: false
 
       - run: npm run build
 
@@ -146,6 +150,8 @@ jobs:
       - uses: leanprover/lean-action@v1
         with:
           lake-package-directory: lean
+          # The job `lean` runs `lake test`, once for all jobs.
+          test: false
 
       - name: Run Lean test suite
         working-directory: lean
