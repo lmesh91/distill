@@ -46,8 +46,8 @@ private def withoutEcho (steps : Array PlannedStep) : Array PlannedStep := Id.ru
   let (.move (.claim #[claim] facts reason manner false), .move (.claim #[goal] #[fact] r _ true)) := (before.action, last.action)
     | return steps
   unless steps.size > 1 && r.isNone && isSame claim goal && isSame fact goal && before.children.isEmpty do return steps
-  return steps.pop.pop.push { last with
-    action := .move (.claim #[goal] facts reason manner true), trace := before.trace }
+  return steps.pop.pop.push { before.mergedWith last (.claim #[goal] facts reason manner true) with
+    source := last.source, spans := last.spans, trace := before.trace }
 
 /-- "We show that P" does not end with a step that says "We show that P", but with the parts of it. -/
 private def withoutSecondStart (step : PlannedStep) : Array PlannedStep := Id.run do
@@ -67,9 +67,7 @@ private def withoutDetour (steps : Array PlannedStep) : Array PlannedStep := Id.
   let (.move (.reduce goal r #[]), .move (.claim #[claim] _ r' .known true)) := (before.action, last.action) | return steps
   let some whole := before.primaryStep?.bind fun step => step.goalsBefore.head?.bind (goalFormula? step.mctxBefore) | return steps
   unless steps.size > 1 && r.isNone && r'.isNone && isSame goal claim && !isSame goal whole do return steps
-  return steps.pop.pop.push { last with
-    action := .move (.claim #[whole] #[claim] {} .plain true), spans := before.spans ++ last.spans
-    source := .both before.source last.source }
+  return steps.pop.pop.push (before.mergedWith last (.claim #[whole] #[claim] {} .plain true))
 
 /-- Leave out what was just said, in a list of steps and in the ones inside them. -/
 partial def tidy (steps : Array PlannedStep) (goal? : Option Formula := none) : Array PlannedStep := Id.run do

@@ -741,17 +741,7 @@ private partial def groupPlannedSteps (steps : Array PlannedStep) : Array Planne
       | .move (.introduce #[.object x _]), .move (.introduce #[.fact fact]) =>
         if cur.sourceMode == .lean && nxt.sourceMode == .lean &&
             x.expr.isFVar && isMemOfFVar fact.expr x.expr.fvarId! then
-          out := out.push {
-            idx := out.size
-            action := .move (.introduce #[.member fact])
-            sourceMode := .lean
-            spans := cur.spans ++ nxt.spans
-            source := .both cur.source nxt.source
-            primaryStep? := cur.primaryStep?
-            generatedChildren := cur.generatedChildren ++ nxt.generatedChildren
-            groupedChildren := #[cur, nxt]
-            admittedDeps := mergeNatDeps cur.admittedDeps nxt.admittedDeps
-          }
+          out := out.push { cur.mergedWith nxt (.introduce #[.member fact]) with idx := out.size, groupedChildren := #[cur, nxt] }
           i := i + 2
           continue
       | _, _ => pure ()
@@ -885,11 +875,7 @@ private partial def pairBranchGoals
             | some g1, some g2 => g1 == g2
             | _, _ => false
           if isShow && goalMatches && !kids.isEmpty then
-            some { prev with
-              action := .move (.prove (goal?.getD default) {}), spans := prev.spans ++ ps.spans,
-              source := .both prev.source ps.source, children := kids,
-              isAdmitted := prev.isAdmitted || ps.isAdmitted,
-              admittedDeps := mergeNatDeps prev.admittedDeps ps.admittedDeps }
+            some { prev.mergedWith ps (.prove (goal?.getD default) {}) with children := kids }
           else none
       match merged? with
       | some merged => out := out.set! (out.size - 1) merged
@@ -929,8 +915,9 @@ where
     (if b.intro.isEmpty then #[] else #[step (.introduce b.intro) (.intro b.introNames)]) ++
       b.moves.map (step · (.written ""))
 
-/-- Plan all steps of an `ExtractedDecl` (tactic-mode or term-mode). -/
-def planDecl (d : ExtractedDecl) : IO (Array PlannedStep) := do
+/-- Plan all steps of an `ExtractedDecl` (tactic-mode or term-mode). Without `check`, there can be explanations that are not about
+their steps: that is for someone who works on Distill. -/
+def planDecl (d : ExtractedDecl) (check := true) : IO (Array PlannedStep) := do
   if !d.steps.isEmpty then
     let mut flatPlanned : Array PlannedStep := #[]
     for s in d.steps do
@@ -940,7 +927,7 @@ def planDecl (d : ExtractedDecl) : IO (Array PlannedStep) := do
     let hypotheses := start?.elim #[] fun g => g.lctx.foldl (init := #[]) fun out x => out.push x.type
     let planned := (annotateAdmittedSteps (groupPlannedSteps (findOrigins hypotheses (tidy rawPlanned))) {}).1
     let atEnd := (d.steps.back?.map (·.mctxAfter)).getD d.ctx.mctx
-    planned.mapM (·.checked atEnd)
+    if check then planned.mapM (·.checked atEnd) else return planned
   else if d.endsUnfinished then return #[]
   else if let some val := d.proofTerm? then
     let planned ←

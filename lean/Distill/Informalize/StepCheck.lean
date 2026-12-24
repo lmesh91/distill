@@ -134,7 +134,8 @@ private partial def numerals (e : Expr) : List Nat :=
 the same thing. -/
 private def saysSame (known : FVarIdSet) (f : Formula) (t : Expr) : MetaM Bool := do
   let e := withoutDefaults (instantiateMVarsCore f.mctx f.expr).1
-  let t := withoutDefaults (← instantiateMVars t)
+  -- What a `match` shows is said with a motive.
+  let t := withoutDefaults (← Core.betaReduce (← instantiateMVars t))
   if e == t then return true
   withoutModifyingState do
     let mut madeUp : Array Expr := #[]
@@ -145,7 +146,7 @@ private def saysSame (known : FVarIdSet) (f : Formula) (t : Expr) : MetaM Bool :
     let isOne (e t : Expr) : MetaM Bool := withoutModifyingState <| try
         unless ← withReducible (isDefEq e t) do return false
         -- Lean calculates: `0 * 1` and `0 * 2` are the same for it.
-        if numerals e != numerals t.headBeta then return false
+        if numerals e != numerals t then return false
         -- Two variables are never one.
         let found := (← instances.mapM instantiateMVars).filter (·.isFVar)
         return found.toList.eraseDups.length == found.size
@@ -204,7 +205,15 @@ private partial def notIn (known : FVarIdSet) (new : Array LocalDecl) (proof : E
     | .lam x t b i => under x t i fun x => do
         if ← (try isProp t catch _ => pure false) then found .assumed t
         proofOf (b.instantiate1 x) (type?.bind fun | .forallE _ _ c _ => some (c.instantiate1 x) | _ => none)
-    | .letE x t v b _ => proofOf v t; withLetDecl x t v fun x => proofOf (b.instantiate1 x) type?
+    | .letE x t v b _ =>
+      proofOf v t
+      withLetDecl x t v fun y => do
+        let b := b.instantiate1 y
+        -- `suffices h : P by b` shows that `P` is enough. In the proof, that is `have h : P := …; b`.
+        if ← (try isProp t catch _ => pure false) then
+          if let some goal ← (try some <$> inferType b catch _ => pure none) then
+            unless goal.containsFVar y.fvarId! do found .shown (.forallE x t goal .default)
+        proofOf b type?
     | .app .. =>
       let mut type ← try inferType e.getAppFn catch _ => pure (.sort .zero)
       for a in e.getAppArgs do

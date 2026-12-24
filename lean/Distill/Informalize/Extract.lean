@@ -69,6 +69,13 @@ def ExtractedStep.stepsFor (step : ExtractedStep) (goal : MVarId) : Array Extrac
   let some last := rest.findIdx? (·.goalsAfter.isEmpty) | return #[]
   return rest.extract 0 (last + 1)
 
+/-- `first` and the step after it, `last`, as one step: from the goals before the one to the goals after the other. -/
+def ExtractedStep.andThen (first last : ExtractedStep) : ExtractedStep :=
+  { last with
+    ctx := first.ctx, mctxBefore := first.mctxBefore, goalsBefore := first.goalsBefore
+    assignedExpr? := none, usedConstants := first.usedConstants ++ last.usedConstants
+    hasSorry := first.hasSorry || last.hasSorry }
+
 /-- A single theorem/lemma/example extracted from a command's `InfoTree`. -/
 structure ExtractedDecl where
   declName : Name

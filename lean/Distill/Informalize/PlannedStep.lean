@@ -106,6 +106,17 @@ def mergeNatDeps (a b : Array Nat) : Array Nat :=
     if acc.contains n then acc else acc.push n
   dedup.qsort (· < ·)
 
+/-- One explanation, `action`, for `first` and the step after it, `last`. Everything that says which part of the proof a step is
+about has to be about both, or an explanation would be compared with a part of what it explains. -/
+def PlannedStep.mergedWith (first last : PlannedStep) (action : Move Formula Reason) : PlannedStep :=
+  { last with
+    action := .move action, spans := first.spans ++ last.spans, source := .both first.source last.source
+    primaryStep? := match first.primaryStep?, last.primaryStep? with
+      | some a, some b => some (a.andThen b)
+      | a?, b? => a? <|> b?
+    generatedChildren := first.generatedChildren ++ last.generatedChildren
+    isAdmitted := first.isAdmitted || last.isAdmitted, admittedDeps := mergeNatDeps first.admittedDeps last.admittedDeps }
+
 /-- A step after which nothing is left to show. If that was a contradiction, it is one with `facts`. -/
 def closingMove (goal : Formula) (facts : Array Formula) (reason : Reason) (manner : Manner := .plain) :
     Move Formula Reason :=
