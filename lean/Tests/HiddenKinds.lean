@@ -73,6 +73,9 @@ private abbrev anyQuotient : Prop := ∀ [Div Nat], (1 : Nat) / 2 = 1 / 2
 private abbrev usualQuotient : Prop := (1 : Nat) / 2 = 7
 private abbrev usualLess : Prop := (2 : Nat) < 2
 
+-- The operations of any structure are what the structure says, also if a usual number occurs in them.
+private abbrev structures : Prop := ∀ (G : Type) [Mul G] [HPow G Int G] (a : G), a ^ (-1 : Int) * a = a
+
 -- `⁻¹` is nothing that natural numbers have, so whoever sees it does not know what it is.
 section
 local instance strangeInverse : Inv Nat where inv _ := 7
@@ -95,11 +98,12 @@ private def pictureOf (name : Name) : CommandElabM String :=
 2 \mathrel{<_{\mathbb{N}, \mathrm{strangeOrder}}} 2
 1 \mathbin{/_{\mathbb{N}, \mathrm{own}}} 2 \mathrel{=_{\mathbb{N}}} 7
 1 \mathbin{/_{\mathbb{N}, \mathrm{inst}}} 2 \mathrel{=_{\mathbb{N}}} 1 \mathbin{/_{\mathbb{N}, \mathrm{inst}}} 2
+\forall G, \forall a, a^{-1} a = a
 (2^{-1})_{\mathbb{N}, \mathrm{strangeInverse}} \mathrel{=_{\mathbb{N}}} 7
 \forall a, \forall b, a + b = b + a-/
 #guard_msgs in
 run_cmd do
-  let names := [``usualQuotient, ``usualLess, ``strangeQuotient, ``strangeInside, ``strangeLess, ``ownQuotient, ``anyQuotient, ``inverse, ``sums]
+  let names := [``usualQuotient, ``usualLess, ``strangeQuotient, ``strangeInside, ``strangeLess, ``ownQuotient, ``anyQuotient, ``structures, ``inverse, ``sums]
   logInfo ("\n".intercalate (← names.mapM pictureOf))
 
 local instance otherAdd : Add Colour := ⟨fun a _ => a⟩

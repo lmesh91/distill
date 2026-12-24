@@ -85,7 +85,10 @@ private def unexpected? (inst : Expr) : MetaM (Option String) := do
   let isSame ← try
       match ← foundWithout? names localVars type with
       | some other => withNewMCtxDepth <| withReducibleAndInstances <| isDefEq inst other
-      | none => pure !(type.getAppArgs.any isUsualNumbers)
+      -- `a ^ (-1 : ℤ)` in a group is about the group. Only what is among the usual numbers as a whole is known to everybody.
+      | none =>
+        let kinds := type.getAppArgs.filter (!isNumber ·)
+        pure (kinds.isEmpty || !kinds.all isUsualNumbers)
     catch _ => pure false
   if isSame then return none
   let name? ← match names.find? (isInstanceCore env ·) <|> names[0]? with
@@ -93,6 +96,9 @@ private def unexpected? (inst : Expr) : MetaM (Option String) := do
     | _ => (localVars[0]? <|> (if inst.getAppFn.isFVar then some inst.getAppFn.fvarId! else none)).mapM fun (x : FVarId) =>
         return toString (← x.getUserName).eraseMacroScopes
   return some (name?.getD "own")
+where
+  /-- The numeral in `OfNat ℕ 5`. -/
+  isNumber (e : Expr) : Bool := e.isRawNatLit || e.isAppOf ``OfNat.ofNat
 
 /-- The instances in `e` that a reader does not expect, with a name for each. One that depends on a variable that is bound
 in `e` cannot be compared, so it counts as one. -/

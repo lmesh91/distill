@@ -1080,7 +1080,9 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
               return wrapPrec s!"{← go f prec} {op} {← go g (prec + 1)}" prec outerPrec
         return wrapPrec s!"{escapeLatexIdent (toString n.eraseMacroScopes)} \\mapsto {← go (body.instantiate1 x) 0}" 5 outerPrec
     | _ => notationToLatex (← PrettyPrinter.delab e)
-  if hasTypes && (← isOfUnsaidKind e) then unclear.modify (·.insert e.consumeMData none)
+  -- The `0` at the end of a calculation in a ring `R` that was introduced is the one of `R`.
+  if hasTypes && !(← instantiateMVars (← inferType e)).getAppFn.isFVar && (← isOfUnsaidKind e) then
+    unclear.modify (·.insert e none)
   go e outerPrec
 
 end Distill.Core
