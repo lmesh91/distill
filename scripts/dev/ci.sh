@@ -16,7 +16,8 @@ push)
 	[ -n "$2" ] || { sed -n 2p "$0"; exit 2; }
 	[ -z "$(git status --porcelain)" ] || { echo "Commit first."; exit 1; }
 	# The branch is only for this, so an older version of the same work can be replaced.
-	git push -q --force-with-lease origin "HEAD:refs/heads/ci/$2" 2>&1 | grep -v '^remote:'
+	there=$(git ls-remote origin "refs/heads/ci/$2" | cut -f1)
+	git push -q --force-with-lease="ci/$2:$there" origin "HEAD:refs/heads/ci/$2" 2>&1 | grep -v '^remote:'
 	[ "${PIPESTATUS[0]}" = 0 ] || exit 1
 	for _ in 1 2 3 4 5 6 7 8; do
 		run=$(run_of "$(git rev-parse HEAD)")
@@ -31,7 +32,7 @@ status)
 		head -"${2:-6}" ;;
 land)
 	[ -n "$2" ] || { sed -n 4p "$0"; exit 2; }
-	git fetch -q origin "$TARGET" "ci/$2" || exit 1
+	git fetch -q origin "+refs/heads/$TARGET:refs/remotes/origin/$TARGET" "+refs/heads/ci/$2:refs/remotes/origin/ci/$2" || exit 1
 	commit=$(git rev-parse "origin/ci/$2")
 	run=$(run_of "$commit")
 	case $run in
