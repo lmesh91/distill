@@ -1054,6 +1054,9 @@ where
     | .mdata _ e | .proj _ _ e => inside found e
     | _ => found
 
+/-- In the claim, this is what a definition defines. -/
+def definedName : Name := `«what is defined»
+
 /-- "If a + b > 10, then a > 5 or b > 5" does not say which numbers it is about. Lean takes natural numbers, and
 the author has to know that, because it can be another theorem than the one that was meant. -/
 def askForNumbers (statement : Syntax) (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder))
@@ -1081,6 +1084,10 @@ def askForNumbers (statement : Syntax) (binders : Array (TSyntax `Lean.Parser.Te
   let taken := (guessedNumbers.find? fun (n, _) => (type.find? fun e =>
     e.isBinding && asked.contains e.bindingName!.eraseMacroScopes && (e.bindingDomain!.find? (·.isConstOf n)).isSome).isSome).elim
       "natural numbers" (·.2)
+  let unsaid : Unsaid := { unsaid with bound := unsaid.bound.filter (·.1 != definedName), about := unsaid.about.filter (· != definedName) }
+  if unsaid.isEmpty then
+    logWarningAt first <| .tagged unsaidNumbersTag m!"Nothing says what kind of numbers these are, so Lean takes {taken}. Say it for one of them, as in '(2 : ℕ)' or '(2 : ℤ)'"
+    return
   let names := unsaid.free ++ unsaid.bound.map (·.1)
   if names.isEmpty then
     logWarningAt first <| .tagged unsaidNumbersTag m!"Nothing says what kind of numbers {list unsaid.about} \
