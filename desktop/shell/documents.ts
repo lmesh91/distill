@@ -1,20 +1,46 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { mkdir, readFile } from 'node:fs/promises';
 import { basename, dirname } from 'node:path';
-import type { FileState, OpenedFile } from '../../src/lib/platform/platform.ts';
+import { fileNameOf, readText, titleOf, writeText } from '../../src/lib/editor/drafts.ts';
+import type {
+	DeskNotice,
+	DeskState,
+	DraftEntry,
+	Opening
+} from '../../src/lib/platform/platform.ts';
 import type { Problem } from './bridge.ts';
+import { codeOf, isMissing, realDisk, type Disk } from './disk.ts';
+import type { Draft, Drafts } from './drafts.ts';
 import { canRunPrograms, surroundings } from './programs.ts';
-import { CannotReplace, writeSafely } from './write.ts';
+import {
+	isFileChanged,
+	isFileMissing,
+	isInFile,
+	isSafe,
+	labelOf,
+	needsDraft,
+	toShow,
+	type Document,
+	type Now
+} from './state.ts';
+import { CannotReplace, copyFor } from './write.ts';
 
 /** What the person is asked. Each answers with nothing, or `false`, if they change their mind. */
 export interface Questions {
 	whichFile(): Promise<string | undefined>;
 	whereToSave(name: string): Promise<string | undefined>;
-	/** Another program has written to the file since this document was read from it or saved to it. */
-	mayReplace(name: string): Promise<boolean>;
+	/** The file has something that Distill has not read. `isKnown`: another program wrote it since this one was opened. */
+	mayReplace(name: string, isKnown: boolean): Promise<boolean>;
 	/** The file can only be written in a way that can lose it, such as when the power fails. */
 	mayRisk(name: string): Promise<boolean>;
+}
+
+export interface DocumentsOptions {
+	drafts: Drafts;
+	disk?: Disk;
+	/** The page hears what is known of the open document. */
+	onstate?: (state: DeskState) => void;
+	/** Calls `run` whenever something may have written to the file. Gives a function that ends this. */
+	watch?: (path: string, run: () => void) => () => void;
 }
 
 /**
@@ -23,15 +49,36 @@ export interface Questions {
  */
 export type Origin = 'own' | 'file' | 'pasted' | 'allowed';
 
-/** What is known about a document, whether it is open or a draft. */
+/** What is remembered of a document, whether it is open or a draft. */
 interface Known {
 	origin: Origin;
 	/** The file that it is in, and what was in there when this document was last the same. */
 	path?: string;
 	content?: string;
+	/** The author saved it there, and did not only read it. */
+	isMine?: boolean;
 	/** What Distill has begun to write to a file. If it is in there, that was Distill, also if it could not say so any more. */
-	next?: { path: string; content: string };
+	next?: { path: string; content: string; copy?: string };
 }
+
+/** The text of a document that was open since the app has started, or has a draft. */
+interface Text extends Omit<Draft, 'id'> {
+	isSample: boolean;
+	/** The page counts its texts, and this is the last one that came from there. */
+	version: number;
+	now?: Now;
+	/** The file was as Distill knows it at some time since the app has started. */
+	wasSame?: boolean;
+	/** It was opened as an older text, and not instead of its file or instead of it. */
+	shownFrom?: { savedAt: number; isInstead: boolean };
+	/** Another document that came from the same file, and that the author should know of. */
+	other?: string;
+	/** The notices that the author has closed, by what they were about. */
+	closed: Set<string>;
+}
+
+/** What is in a file, and how the text is written there. */
+type Read = { content: string; source: string; form: NonNullable<Draft['form']> };
 
 const isTrusted = (origin: Origin | undefined) => origin === 'own' || origin === 'allowed';
 
@@ -39,8 +86,8 @@ const largest = 5_000_000;
 const remembered = 1000;
 
 const digest = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
-const codeOf = (error: unknown) => (error as NodeJS.ErrnoException | undefined)?.code;
-const isMissing = (error: unknown) => codeOf(error) === 'ENOENT';
+const writtenAs = ({ text, form }: Pick<Draft, 'text' | 'form'>) =>
+	writeText(text, form?.crlf, form?.details);
 
 /** The newest last, and only so many. */
 function put<V>(map: Map<string, V>, key: string, value: V) {
@@ -68,24 +115,44 @@ function problemOf(name: string, error: unknown): Problem {
 }
 
 /**
- * The author's documents: which file each is in, and whether its programs may run. The page has a name for each, which
- * its drafts keep, and never sees a path. What is not known here may not run. `memory` is where it is kept.
+ * The author's documents: the one owner of what is on the page, in the drafts and in the files. The page has a name for
+ * each, and never sees a path. What is not known here may not run. `memory` is where it is written down which file each
+ * document has, and whether its programs may run.
+ *
+ * Each fact has one place: the text of a document in `drafts`, its file in `memory`, and what is in that file on the disk.
+ * How they are to each other is never written down, but worked out by `state.ts` each time.
  */
-export function createDocuments(memory: string, ask: Questions) {
+export function createDocuments(
+	memory: string,
+	ask: Questions,
+	{ drafts, disk = realDisk, onstate, watch }: DocumentsOptions
+) {
 	let documents = new Map<string, Known>();
 	/** What was in files whose programs could run anyway, so asking again would protect nothing. */
 	let trusted = new Map<string, true>();
 	/** What Distill has last read from or written to a file, by its path. */
 	let written = new Map<string, string>();
+	/** The one that the page shows. */
+	let open: string | undefined;
+
+	let isRemembered = false;
+
+	const texts = new Map<string, Text>();
+	/** Counts what has come from the page. */
+	let changes = 0;
+	let damaged = 0;
 
 	/** Files that the person has agreed to write in this way. They are asked again the next time. */
 	const risked = new Set<string>();
 
-	const ready = readFile(memory, 'utf8')
-		.then((text) => {
-			const known = JSON.parse(text);
+	const ready = disk
+		.read(memory)
+		.then((data) => {
+			const known = JSON.parse(data.toString('utf8'));
 			const maps = [known.documents, known.trusted, known.written].map((pairs) => new Map(pairs));
 			[documents, trusted, written] = maps as [typeof documents, typeof trusted, typeof written];
+			if (typeof known.open === 'string') open = known.open;
+			isRemembered = true;
 		})
 		.catch((error) => {
 			if (!isMissing(error)) console.error(error);
@@ -99,16 +166,17 @@ export function createDocuments(memory: string, ask: Questions) {
 		return result;
 	}
 
-	/** If this fails, the author's files are still right, and Distill asks once more than it has to. */
+	/** If this fails, the author's files are still right, and Distill knows less about them the next time. */
 	async function remember() {
 		try {
-			await mkdir(dirname(memory), { recursive: true });
-			await writeSafely(
+			await disk.makeFolder(dirname(memory));
+			await disk.write(
 				memory,
 				JSON.stringify({
 					documents: [...documents],
 					trusted: [...trusted],
-					written: [...written]
+					written: [...written],
+					open
 				})
 			);
 		} catch (error) {
@@ -116,98 +184,333 @@ export function createDocuments(memory: string, ask: Questions) {
 		}
 	}
 
-	async function read(path: string, isAnother: boolean): Promise<Required<OpenedFile> | Problem> {
+	// ── What is known ──
+
+	function documentOf(id: string, text: Text): Document {
+		const { path, content } = documents.get(id) ?? {};
+		return {
+			text: text.text,
+			isSample: text.isSample,
+			draft: drafts.textOf(id),
+			file: path === undefined ? undefined : { content, now: text.now }
+		};
+	}
+	const nameOf = (id: string) => {
+		const path = documents.get(id)?.path;
+		return path === undefined ? undefined : basename(path);
+	};
+	const entryOf = (id: string, text: Text): DraftEntry => ({
+		id,
+		title: titleOf(text.text),
+		fileName: nameOf(id),
+		savedAt: text.savedAt
+	});
+	/** Those whose text would be gone if the app ended now. */
+	const unsafe = () => [...texts].filter(([id, text]) => !isSafe(documentOf(id, text)));
+
+	/** What the author can have closed: a notice, and what it was about. */
+	const nameOfNotice = (notice: DeskNotice, now: Now | undefined) =>
+		JSON.stringify([
+			notice.kind,
+			notice.kind === 'changed' && typeof now === 'object' ? now.content : '',
+			notice.kind === 'version' ? notice.entry.id : ''
+		]);
+
+	function noticesOf(id: string, text: Text): DeskNotice[] {
+		const document = documentOf(id, text);
+		const problem = drafts.problem();
+		const other = text.other === undefined ? undefined : texts.get(text.other);
+		const { shownFrom } = text;
+		const all: (DeskNotice | false | undefined)[] = [
+			problem && unsafe().length > 0 && { kind: 'problem', problem, isOther: isSafe(document) },
+			isFileChanged(document) && {
+				kind: 'changed',
+				isKnown: text.wasSame === true,
+				isEdited: digest(writtenAs(text)) !== document.file?.content
+			},
+			isFileMissing(document) && { kind: 'missing' },
+			other &&
+				typeof text.now === 'object' &&
+				other.text !== text.now.source && {
+					kind: 'version',
+					entry: entryOf(text.other!, other)
+				},
+			shownFrom && !isInFile(document) && { kind: 'draft', ...shownFrom },
+			damaged > 0 && { kind: 'damaged', count: damaged }
+		];
+		return all.filter(
+			(notice): notice is DeskNotice => !!notice && !text.closed.has(nameOfNotice(notice, text.now))
+		);
+	}
+
+	function stateOf(id: string): (DeskState & { version: number }) | undefined {
+		const text = texts.get(id);
+		if (!text) return undefined;
+		return {
+			id,
+			version: text.version,
+			fileName: nameOf(id),
+			label: labelOf(documentOf(id, text), drafts.problem() !== undefined),
+			notices: noticesOf(id, text)
+		};
+	}
+	const say = () => {
+		const state = open === undefined ? undefined : stateOf(open);
+		if (state) onstate?.(state);
+	};
+
+	/** Have the draft of a document be what its text is now. */
+	function keep(id: string, text: Text) {
+		if (needsDraft(documentOf(id, text))) {
+			const { savedAt, form } = text;
+			drafts.set({ id, text: text.text, savedAt, form });
+		} else drafts.remove(id);
+	}
+
+	function begun(id: string, text: string, form?: Draft['form'], savedAt = Date.now()): Text {
+		const made = { text, form, savedAt, isSample: false, version: 0, closed: new Set<string>() };
+		texts.set(id, made);
+		return made;
+	}
+
+	let unwatch: (() => void) | undefined;
+	let watched: string | undefined;
+	function watchOpen() {
+		const path = open === undefined ? undefined : documents.get(open)?.path;
+		if (path === watched) return;
+		unwatch?.();
+		watched = path;
+		unwatch = path === undefined ? undefined : watch?.(path, () => void look());
+	}
+
+	function setOpen(id: string) {
+		if (open !== id) {
+			open = id;
+			void inTurn(remember);
+		}
+		watchOpen();
+	}
+
+	function show(id: string, text: Text): Opening {
+		setOpen(id);
+		say();
+		return { id, source: text.text };
+	}
+
+	// ── Files ──
+
+	/** What is in a file now. */
+	async function read(path: string): Promise<Read | Problem | 'missing'> {
 		const name = basename(path);
 		let data: Buffer;
 		try {
-			data = await readFile(path);
-		} catch {
-			return { problem: `${name} could not be read.` };
+			data = await disk.read(path);
+		} catch (error) {
+			return isMissing(error) ? 'missing' : { problem: `${name} could not be read.` };
 		}
 		if (data.length > largest) return { problem: `${name} is too large for Distill.` };
-		let text: string;
 		try {
 			// Other bytes would be lost when the file is saved.
-			text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data);
+			const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data);
+			const { source, crlf, details } = readText(text);
+			return { content: digest(data), source, form: { crlf, details } };
 		} catch {
 			return { problem: `${name} is not a text file that Distill can read.` };
 		}
-		const content = digest(data);
-		const others: string[] = [];
-		for (const [id, known] of documents) {
-			await settle(id, known);
-			if (documents.get(id)?.path === path) others.unshift(id);
+	}
+
+	/** If something was about to be written, find out whether it was, and clear away what is left of it. */
+	async function settle(id: string): Promise<Known | undefined> {
+		const known = documents.get(id);
+		if (!known?.next) return known;
+		const { next } = known;
+		const contentOf = (path: string) => disk.read(path).then(digest, () => undefined);
+		const found = await contentOf(next.path);
+		const isWritten = found === next.content;
+		if (next.copy !== undefined) {
+			const text = drafts.all().find((draft) => draft.id === id);
+			// The copy can be the only place where the whole new text is.
+			const isNeeded =
+				!isWritten &&
+				(await contentOf(next.copy)) === next.content &&
+				!(text && digest(writtenAs(text)) === next.content);
+			if (!isNeeded) await disk.remove(next.copy).catch(console.error);
 		}
+		// Something can have been pasted into it since.
+		const now: Known = { ...(documents.get(id) ?? known), next: undefined };
+		if (isWritten) Object.assign(now, { path: next.path, content: next.content });
+		documents.set(id, now);
+		if (isWritten) put(written, next.path, next.content);
+		return now;
+	}
+
+	/** See what is in the file of a document. */
+	async function lookAt(id: string) {
+		const known = await settle(id);
+		const text = texts.get(id);
+		if (!text || known?.path === undefined) return;
+		const found = await read(known.path);
+		text.now = typeof found === 'object' && 'problem' in found ? undefined : found;
+		if (typeof text.now !== 'object') return;
+		const { content, source, form } = found as Read;
+		if (content === known.content) text.wasSame = true;
+		else if (source === text.text) {
+			// Both have come to the same text.
+			put(documents, id, { ...documents.get(id)!, content });
+			text.form = form;
+		}
+	}
+	/** The open document, and those that are in no draft, so that their file is all there is. */
+	const look = () =>
+		inTurn(async () => {
+			for (const [id, text] of [...texts])
+				if (id === open || drafts.textOf(id) !== text.text) await lookAt(id);
+			say();
+		});
+
+	/** Open a file. `isAsItIs`: also if the author has a draft of it with changes. */
+	async function openPath(path: string, isAsItIs: boolean): Promise<Opening | Problem> {
+		const found = await read(path);
+		if (found === 'missing') return { problem: `${basename(path)} could not be read.` };
+		if ('problem' in found) return found;
+		const { content, source, form } = found;
+
+		/** The documents that have come from this file before, the newest first. */
+		const same: string[] = [];
+		const real = await disk.real(path);
+		for (const [id, known] of [...documents]) {
+			const place = (await settle(id))?.path ?? known.path;
+			if (place !== undefined && (place === path || (await disk.real(place)) === real))
+				same.unshift(id);
+		}
+		const isAsItWas = (id: string) =>
+			digest(writtenAs(texts.get(id)!)) === documents.get(id)?.content;
+		const others = same
+			.filter((id) => texts.has(id) && texts.get(id)!.text !== source)
+			.sort((a, b) => texts.get(b)!.savedAt - texts.get(a)!.savedAt)
+			// One that the author has changed matters more than one that only was in the file once.
+			.sort((a, b) => Number(isAsItWas(a)) - Number(isAsItWas(b)));
+		const isUnchanged = (id: string) => documents.get(id)?.content === content;
+
+		// What the author has changed is not hidden behind the file that it was made from.
+		const changed = others.find(isUnchanged);
+		if (changed !== undefined && !isAsItIs) {
+			const text = texts.get(changed)!;
+			await lookAt(changed);
+			text.shownFrom = { savedAt: text.savedAt, isInstead: true };
+			text.closed.clear();
+			return show(changed, text);
+		}
+
 		// If the file is as this document has seen it, it is still the same one. Otherwise its drafts have an older text,
 		// and it would be wrong to save them over this one without a question.
-		const same = others.find((id) => documents.get(id)?.content === content);
-		const id = isAnother || same === undefined ? randomUUID() : same;
-		const origin = (id === same && documents.get(id)?.origin) || 'file';
+		const id = same.find((id) => isUnchanged(id) && !others.includes(id)) ?? randomUUID();
+		const origin = documents.get(id)?.origin ?? 'file';
 		put(documents, id, {
 			origin: trusted.has(content) && origin === 'file' ? 'allowed' : origin,
-			path,
-			content
+			path: documents.get(id)?.path ?? path,
+			content,
+			isMine: documents.get(id)?.isMine
 		});
 		put(written, path, content);
+		const text = texts.get(id) ?? begun(id, source, form);
+		Object.assign(text, { form, now: { content, source }, wasSame: true, shownFrom: undefined });
+		// What somebody has only read is in the list, and nothing to speak of.
+		text.other = others.find((other) => !isAsItWas(other) || documents.get(other)?.isMine);
+		text.closed.clear();
+		// One that has the same text as this one has nothing to add.
+		for (const other of same)
+			if (other !== id && !others.includes(other)) {
+				texts.delete(other);
+				drafts.remove(other);
+			}
+		open = id;
 		await remember();
-		return { id, name, text, others: others.filter((other) => other !== id) };
+		keep(id, text);
+		return show(id, text);
 	}
 
-	/** If something was about to be written, find out whether it was. */
-	async function settle(id: string, known: Known | undefined): Promise<Known | undefined> {
-		if (!known?.next) return known;
-		const { next, ...before } = known;
-		const isWritten = await isStill(next.path, next.content, false).catch(() => false);
-		const now = isWritten ? { ...before, ...next } : before;
-		documents.set(id, now);
-		return now;
-	}
-
-	/** Whether what is in the file is `content`, or there is no file. */
-	async function isStill(
-		path: string,
-		content: string | undefined,
-		ifMissing = true
-	): Promise<boolean> {
-		try {
-			return digest(await readFile(path)) === content;
-		} catch (error) {
-			if (isMissing(error)) return ifMissing;
-			throw error;
-		}
-	}
-
-	/** Write to `path`, which had `content` as far as the author knows. Gives what is in the file now. */
+	type Outcome = { written: string } | { found: string } | 'risk' | Problem;
+	/** Write to `path`, if there is what the author knows of, or `agreed`. */
 	async function write(
+		id: string | undefined,
 		path: string,
 		text: string,
-		content: string | undefined
-	): Promise<string | Problem | undefined> {
+		expected: string | undefined,
+		agreed: string | undefined
+	): Promise<Outcome> {
 		const name = basename(path);
+		const content = digest(text);
+		const copy = copyFor(await disk.real(path));
 		try {
-			if (content !== undefined && !(await isStill(path, content)) && !(await ask.mayReplace(name)))
-				return undefined;
-			try {
-				await writeSafely(path, text);
-			} catch (error) {
-				if (!(error instanceof CannotReplace)) throw error;
-				if (!risked.has(path) && !(await ask.mayRisk(name))) return undefined;
-				risked.add(path);
-				await writeSafely(path, text, true);
+			const found = await disk.read(path).then(digest, (error) => {
+				if (isMissing(error)) return undefined;
+				throw error;
+			});
+			const isExpected = [undefined, expected, agreed, content].includes(found);
+			if (expected !== undefined && !isExpected) return { found: found! };
+			// Written down before, in case that Distill ends in between.
+			if (id !== undefined) {
+				const next = { path, content, copy };
+				put(documents, id, { origin: 'file', ...documents.get(id), next });
+				await remember();
 			}
+			await disk.write(path, text, false, copy).catch((error) => {
+				if (!(error instanceof CannotReplace) || !risked.has(path)) throw error;
+				return disk.write(path, text, true);
+			});
+			put(written, path, content);
+			const { source } = readText(text);
+			for (const [other, { path: place }] of documents)
+				if (place === path && texts.has(other))
+					// It is no other program that has changed the file of those.
+					Object.assign(texts.get(other)!, { now: { content, source }, wasSame: other === id });
+			return { written: content };
 		} catch (error) {
-			return problemOf(name, error);
+			if (id !== undefined) {
+				put(documents, id, { origin: 'file', ...documents.get(id), next: undefined });
+				await remember();
+			}
+			return error instanceof CannotReplace ? 'risk' : problemOf(name, error);
 		}
-		const now = digest(text);
-		put(written, path, now);
-		return now;
+	}
+
+	/** Write, and ask the person if there is something to ask. Nothing else waits for their answer. */
+	async function writeOrAsk(
+		id: string | undefined,
+		path: string,
+		text: string,
+		expected: string | undefined
+	): Promise<string | Problem | undefined> {
+		let agreed: string | undefined;
+		for (;;) {
+			const outcome = await inTurn(() => write(id, path, text, expected, agreed));
+			if (outcome === 'risk') {
+				if (!(await ask.mayRisk(basename(path)))) return undefined;
+				risked.add(path);
+			} else if ('found' in outcome) {
+				const isOwn = id !== undefined && documents.get(id)?.path === path;
+				const isKnown = isOwn && texts.get(id)?.wasSame === true;
+				if (!(await ask.mayReplace(basename(path), isKnown))) return undefined;
+				agreed = outcome.found;
+			} else return 'written' in outcome ? outcome.written : outcome;
+		}
+	}
+
+	/** Two that are saved at once are not both asked for a place. */
+	let saving: Promise<unknown> = ready;
+	function oneAfterTheOther<T>(what: () => Promise<T>): Promise<T> {
+		const result = saving.then(what);
+		saving = result.catch(() => {});
+		return result;
 	}
 
 	return {
 		ready,
-		/** Ends when everything is done that was asked for until now. */
+		/** Ends when everything is written that the person wanted to have written. It waits for no dialog. */
 		settle: () => inTurn(async () => {}),
 
+		// ── Whose text it is ──
 		/** The page has a document that the author began here. */
 		begin(id: string) {
 			if (documents.has(id)) return;
@@ -249,63 +552,177 @@ export function createDocuments(memory: string, ask: Questions) {
 			return inTurn(remember);
 		},
 
-		open: () =>
-			inTurn(async () => {
-				const path = await ask.whichFile();
-				return path === undefined ? undefined : read(path, false);
+		// ── The page ──
+
+		/**
+		 * Read the drafts, and find out what the page shows first. A file that does not answer is not waited for long. The
+		 * answer is where the drafts are that cannot be read.
+		 */
+		async load(patience = 2000): Promise<string[]> {
+			const unread = await drafts.load();
+			damaged = unread.length;
+			await ready;
+			for (const { id, text, form, savedAt } of drafts.all()) begun(id, text, form, savedAt);
+			// If the record is gone, the last thing that was written is the best guess.
+			const [newest] = [...texts].sort(([, a], [, b]) => b.savedAt - a.savedAt);
+			if (!isRemembered) open = newest?.[0];
+			const id = open;
+			if (id === undefined) return unread;
+			const opened = inTurn(async () => {
+				const text = texts.get(id);
+				const path = (await settle(id))?.path;
+				// There was no room for a draft, but the file is there.
+				if (!text) return void (path !== undefined && (await openPath(path, false)));
+				await lookAt(id);
+				const document = documentOf(id, text);
+				const isAsItWasInFile = digest(writtenAs(text)) === document.file?.content;
+				if (path !== undefined && toShow(document, isAsItWasInFile) === 'file')
+					return void (await openPath(path, true));
+				text.shownFrom = { savedAt: text.savedAt, isInstead: false };
+			}).catch(console.error);
+			await Promise.race([opened, new Promise((resolve) => setTimeout(resolve, patience))]);
+			watchOpen();
+			// What a crash has left next to other files.
+			void inTurn(async () => {
+				for (const other of [...documents.keys()]) await settle(other);
+			});
+			return unread;
+		},
+
+		/** What the page has to show when it is loaded, also if it is loaded again. */
+		opening(): Opening | undefined {
+			const text = open === undefined ? undefined : texts.get(open);
+			return text && !(text.isSample && !documents.get(open!)?.path)
+				? { id: open!, source: text.text }
+				: undefined;
+		},
+		stateOf,
+		/** A draft was written, or cannot be. That is tried again every few seconds. */
+		draftsChanged: () => (drafts.problem() ? void look() : say()),
+
+		/** The page shows this text now. */
+		put(id: string, version: number, source: string, isSample: boolean) {
+			const text = texts.get(id) ?? begun(id, source);
+			if (text.text !== source || text.version === 0) changes++;
+			if (text.text !== source) text.savedAt = Date.now();
+			Object.assign(text, { text: source, version, isSample });
+			setOpen(id);
+			keep(id, text);
+			say();
+		},
+		/** Grows with every text that comes from the page. */
+		changes: () => changes,
+
+		/** What there is besides the open document, the newest first. */
+		list: (): DraftEntry[] =>
+			[...texts]
+				.filter(([id, text]) => id !== open && needsDraft(documentOf(id, text)))
+				.map(([id, text]) => entryOf(id, text))
+				.sort((a, b) => b.savedAt - a.savedAt),
+
+		openDraft: (id: string) =>
+			inTurn(async (): Promise<Opening | undefined> => {
+				const text = texts.get(id);
+				if (!text) return undefined;
+				await lookAt(id);
+				text.closed.clear();
+				return show(id, text);
 			}),
+
+		remove(id: string) {
+			if (id === open) return;
+			texts.delete(id);
+			drafts.remove(id);
+			say();
+		},
+
+		/** The author has read a notice. */
+		dismiss(notice: DeskNotice) {
+			const text = open === undefined ? undefined : texts.get(open);
+			if (notice.kind === 'damaged') damaged = 0;
+			else text?.closed.add(nameOfNotice(notice, text.now));
+			say();
+		},
+
+		/** Something may have written to the file of the open document. */
+		look,
+
+		/** The documents whose last text is nowhere but here. */
+		async lost(): Promise<{ id: string; title: string }[]> {
+			// A file that has the text of a document now can have another one later.
+			await look();
+			return unsafe().map(([id, text]) => ({ id, title: nameOf(id) ?? titleOf(text.text) }));
+		},
+
+		// ── Files ──
+
+		async open(): Promise<Opening | Problem | undefined> {
+			const path = await ask.whichFile();
+			return path === undefined ? undefined : inTurn(() => openPath(path, false));
+		},
 
 		/** What is at a path that the person has dropped on the window. */
-		openAt: (path: string) => inTurn(() => read(path, false)),
+		openAt: (path: string) => inTurn(() => openPath(path, false)),
 
-		/** What is in the file of a document now, as another document. */
-		reopen: (id: string) =>
+		/** What is in the file of a document now, whatever the author has made of it. */
+		openFileOf: (id: string) =>
 			inTurn(async () => {
 				const path = documents.get(id)?.path;
-				return path === undefined ? undefined : read(path, true);
+				return path === undefined ? undefined : openPath(path, true);
 			}),
 
-		/** How a document with this text and its file are to each other. */
-		look: (id: string, text: string) =>
-			inTurn(async (): Promise<FileState | undefined> => {
-				const { path, content } = (await settle(id, documents.get(id))) ?? {};
+		/** Save a document as it is now, with `source` if the page has a newer text for it. */
+		save(
+			id: string,
+			source: string | undefined,
+			isElsewhere: boolean
+		): Promise<{ name: string } | Problem | undefined> {
+			// The author can go on typing while this waits for something.
+			const text = texts.get(id) ?? begun(id, source ?? '');
+			if (source !== undefined && source !== text.text) {
+				Object.assign(text, { text: source, savedAt: Date.now() });
+				keep(id, text);
+			}
+			const saved = text.text;
+			return oneAfterTheOther(async () => {
+				await inTurn(() => settle(id));
+				const known = documents.get(id);
+				const own = isElsewhere ? undefined : known?.path;
+				const path = own ?? (await ask.whereToSave(nameOf(id) ?? fileNameOf(titleOf(saved))));
 				if (path === undefined) return undefined;
-				return {
-					isSaved: digest(text) === content,
-					isChanged: !(await isStill(path, content).catch(() => true)),
-					isMissing: !existsSync(path)
-				};
-			}),
-
-		save: (id: string, name: string, text: string, isElsewhere: boolean) =>
-			inTurn(async (): Promise<{ name: string } | Problem | undefined> => {
-				const known = (await settle(id, documents.get(id))) ?? { origin: 'file' };
-				const own = isElsewhere ? undefined : known.path;
-				const path = own ?? (await ask.whereToSave(basename(name)));
-				if (path === undefined) return undefined;
-				// Written down before, in case that Distill ends in between.
-				put(documents, id, { ...known, next: { path, content: digest(text) } });
-				await remember();
-				const now = await write(path, text, own ? known.content : written.get(path));
-				if (typeof now !== 'string') {
-					put(documents, id, { ...known, origin: documents.get(id)?.origin ?? 'file' });
-					await remember();
-					return now;
+				const now = writtenAs({ text: saved, form: text.form });
+				const expected = path === known?.path ? known.content : written.get(path);
+				const content = await writeOrAsk(id, path, now, expected);
+				if (typeof content !== 'string') {
+					await look();
+					return content;
 				}
-				put(documents, id, { origin: documents.get(id)?.origin ?? 'file', path, content: now });
-				if (isTrusted(documents.get(id)?.origin)) put(trusted, now, true);
-				await remember();
+				const { crlf, details } = readText(now);
+				const { origin = 'file' } = documents.get(id) ?? {};
+				put(documents, id, { origin, path, content, isMine: true });
+				if (isTrusted(documents.get(id)?.origin)) put(trusted, content, true);
+				text.form = { crlf, details };
+				text.now = { content, source: saved };
+				text.wasSame = true;
+				text.shownFrom = text.other = undefined;
+				text.closed.clear();
+				keep(id, text);
+				await inTurn(remember);
+				watchOpen();
+				say();
 				return { name: basename(path) };
-			}),
+			});
+		},
 
 		export: (name: string, text: string) =>
-			inTurn(async (): Promise<{ name: string } | Problem | undefined> => {
+			oneAfterTheOther(async (): Promise<{ name: string } | Problem | undefined> => {
 				const path = await ask.whereToSave(basename(name));
 				if (path === undefined) return undefined;
-				const now = await write(path, text, written.get(path));
+				const now = await writeOrAsk(undefined, path, text, written.get(path));
 				if (typeof now !== 'string') return now;
-				await remember();
+				await inTurn(remember);
 				return { name: basename(path) };
 			})
 	};
 }
+export type Documents = ReturnType<typeof createDocuments>;

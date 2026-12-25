@@ -1,50 +1,103 @@
 import { createContext } from 'svelte';
 import type { LeanConnection } from '../lean/connection.ts';
 
-/** A file as it was read. */
-export interface OpenedFile {
-	name: string;
-	text: string;
-	/** A name for the document, where someone else keeps account of it. Its draft has the same. */
-	id?: string;
-	/** The documents that have come from this file before. Their drafts can have something that is not in it. */
-	others?: string[];
+/** A document that the page is to show. It has the same name wherever it is spoken of. */
+export interface Opening {
+	id: string;
+	source: string;
+	/** Its text begins here, and not in a file or a draft. */
+	isOwn?: boolean;
 }
 
-/** A file that the author has chosen, and that is not read yet. */
-export interface ChosenFile {
-	/** Fails with words for the author. */
-	read(): Promise<OpenedFile>;
+/** One of the texts that are kept, in the list of drafts. */
+export interface DraftEntry {
+	id: string;
+	/** The version of it, if there can be more than one. */
+	revision?: string;
+	title: string;
+	fileName?: string;
+	savedAt: number;
+	/** It went apart from another one, because both were changed. */
+	isSeparate?: boolean;
 }
 
-/** How a document and its file are to each other. */
-export interface FileState {
-	/** The document is as it was read or saved last. */
-	isSaved: boolean;
-	/** Another program has written to the file since. */
-	isChanged: boolean;
-	/** The file is not where it was. */
-	isMissing: boolean;
+/**
+ * Where the document is. `Edited`: its file has what Distill read or saved last, and the page has something else.
+ * `File changed`: the file has a third text. `Not saved`: the text is in no file, and there should be one or a draft.
+ */
+export type Label = 'Draft' | 'Saved' | 'Edited' | 'File changed' | 'Not saved';
+
+/** Why drafts are not kept. `full` can be helped by making room, and `unavailable` cannot. */
+export type DraftProblem = 'full' | 'unavailable';
+
+/** Something about the document that the author should know. The page finds the words. */
+export type DeskNotice =
+	/** The text cannot be kept. `isOther`: not that of the open document, but of another one. */
+	| { kind: 'problem'; problem: DraftProblem; isOther: boolean }
+	/** Its file has another text. `isKnown`: someone wrote it while the document was open here. */
+	| { kind: 'changed'; isKnown: boolean; isEdited: boolean }
+	| { kind: 'missing' }
+	/** There is a draft that is not the same as this file. */
+	| { kind: 'version'; entry: DraftEntry }
+	/** Another tab has the same document. `isSeparate`: both have gone on, so there are two. */
+	| { kind: 'tab'; entry: DraftEntry; isSeparate: boolean }
+	/** This is an older text, and not what one might expect. */
+	| { kind: 'draft'; savedAt: number; isInstead: boolean }
+	/** There are drafts that cannot be read. */
+	| { kind: 'damaged'; count: number };
+
+/** What is known of the document that is open. */
+export interface DeskState {
+	id: string;
+	fileName?: string;
+	label?: Label;
+	/** The most important one first. */
+	notices: DeskNotice[];
 }
 
-/** The author's own files. An error is in words for the author, and `undefined` means that they chose nothing. */
-export interface Files {
-	open(): Promise<ChosenFile | undefined>;
+/**
+ * Keeps what the author writes: as drafts, and in files. It is the only one who knows how the text on the page, the
+ * draft and the file are to each other. The page tells it what it shows, and shows what it is told.
+ *
+ * What does not work is an error in words for the author, and `undefined` means that they chose nothing.
+ */
+export interface Desk {
+	/** A document stays with its file here. A browser only takes and gives copies. */
+	hasFiles: boolean;
+	/** What keeps the drafts: "This browser has no more room", "Drafts in this browser". */
+	keeper: { name: string; where: string };
+	/** Calls `run` now and after each change, until the function that it returns is called. */
+	subscribe(run: (state: DeskState) => void): () => void;
+
+	/** What was open the last time. */
+	start(): Opening | undefined;
+	/** A new document with this text. */
+	begin(source: string): Opening;
+	/** What the page shows now. `isSample`: Distill has this text anyway, so nobody would miss it. */
+	put(id: string, source: string, isSample: boolean): void;
+	/** Do not wait for a pause to write down what was put last. */
+	keep(): void;
+
+	/** What there is besides the open document, the newest first. */
+	list(): Promise<DraftEntry[]> | DraftEntry[];
+	openDraft(entry: DraftEntry): Promise<Opening | undefined> | Opening | undefined;
+	remove(entry: DraftEntry): Promise<void> | void;
+
+	/** A file that the author chooses. */
+	open(): Promise<Opening | undefined>;
+	/** A file that was dropped on the window. */
+	openDropped?(file: File): Promise<Opening | undefined>;
+	/** What is in the file of a document, whatever the author has made of it. */
+	openFileOf?(id: string): Promise<Opening | undefined>;
 	/** Writes the document to its file, or to another one that the author chooses. */
-	save(
-		document: { id: string; name: string; text: string },
-		isElsewhere?: boolean
-	): Promise<{ name: string } | undefined>;
+	save(id: string, source: string, isElsewhere: boolean): Promise<void>;
 	/** Writes something that is not the document. */
-	export(name: string, text: string): Promise<{ name: string } | undefined>;
-	/** Where a document stays with its file: a browser only gives a copy, and has none of these. */
-	kept?: {
-		look(id: string, text: string): Promise<FileState | undefined>;
-		/** What is in the file now, as another document. */
-		reopen(id: string): Promise<OpenedFile | undefined>;
-		/** A file that was dropped on the window. */
-		dropped(file: File): Promise<OpenedFile | undefined>;
-	};
+	export(name: string, text: string): Promise<void>;
+
+	/** The author has read this. */
+	dismiss(notice: DeskNotice): void;
+	/** Shows where the drafts are that cannot be read. */
+	showDamaged?(): void;
 }
 
 /**
@@ -76,39 +129,18 @@ export interface Guard {
 	subscribe(run: (state: GuardState) => void): () => void;
 }
 
-/** Why drafts are not kept. `full` can be helped by making room, and `unavailable` cannot. */
-export type DraftProblem = 'full' | 'unavailable';
-
 /** What someone can ask for outside the page, such as in the menu of a window. */
 export type Command = 'new' | 'open' | 'save' | 'save-as' | 'export' | 'undo' | 'redo' | 'restart';
-
-/** The document that is open when the window closes. `isInFile`: nothing of it is lost without a draft. */
-export interface OpenAtClosing {
-	draftId: string;
-	isInFile: boolean;
-}
 
 /** What the editor needs from where it runs. A site and an app on the desktop are different here, and only here. */
 export interface Platform {
 	connectToLean(): LeanConnection;
 	/** What to try if there is no connection, and nobody knows why. */
 	noConnection: string;
-	files: Files;
 	/** None if every document may go to Lean. */
 	guard?: Guard;
-	/** Where drafts are kept until the author deletes them. */
-	drafts: () => Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>;
-	/** Calls `run` when drafts cannot be written any more, and when they can, if that is only known afterwards. */
-	onDraftProblem?(run: (problem: DraftProblem | undefined) => void): () => void;
-	/** Remembers which draft is open, for as long as a window should go on with it. */
-	openDraft: () => Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
-	/** What keeps the drafts: "This browser has no more room", "Drafts in this browser". */
-	keeper: { name: string; where: string };
-	/**
-	 * Calls `run` before the window closes, and waits for it. `keep`: write down what there is. `save`: save the document
-	 * to its file, or ask for one. The answer is how the open document is then.
-	 */
-	onClosing?(run: (what: 'keep' | 'save') => Promise<OpenAtClosing>): () => void;
+	/** `owner` says whose drafts they are. */
+	createDesk(owner: () => string): Desk;
 	/** Calls `run` for each command, until the function that it returns is called. */
 	onCommand?(run: (command: Command) => void): () => void;
 }

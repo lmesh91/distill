@@ -528,11 +528,31 @@ test('text that cannot be kept is not lost without a word, neither at once nor w
 	assert.ok((await sourceOf(page)).includes('-- new'));
 	// It is not forgotten because something else is open that nothing is wrong with.
 	await page.locator('select.sample-select').selectOption('term-proof');
-	await answer(app, '', 0);
+	await notice(page, 'the last changes to another document are not kept');
+	await answer(app, '', 1);
 	assert.equal(await closeWindow(app), false);
-	assert.deepEqual(await askedOf(app), ['Not all of your drafts are kept.']);
+	assert.deepEqual(await askedOf(app), ['Your last changes are not kept.']);
 	await page.getByRole('button', { name: 'File ▾' }).click();
 	await page.locator('.draft button').first().click();
+	await until('it is open again', async () => (await sourceOf(page)).includes('-- new'));
+	// With another one that is not kept either, both are named, and "Close without saving" is about both.
+	await choose(app, 'New');
+	await toTheEnd(page);
+	await page.keyboard.type('distill theorem a second one');
+	await notice(page, 'your last changes are not kept');
+	const state = page.locator('.file-state');
+	await until(
+		'the bar does not call it a draft',
+		async () => (await state.innerText()) === 'Not saved'
+	);
+	await answer(app, '', 1);
+	assert.equal(await closeWindow(app), false);
+	assert.deepEqual(await askedOf(app), ['Your last changes to 2 documents are not kept.']);
+	await toTheEnd(page);
+	await page.keyboard.press('ControlOrMeta+a');
+	await page.keyboard.press('Delete');
+	await page.getByRole('button', { name: 'File ▾' }).click();
+	await page.locator('.draft button', { hasText: 'parts of an intersection' }).first().click();
 	await until('it is open again', async () => (await sourceOf(page)).includes('-- new'));
 	// Save, and it is in the file.
 	const path = join(folder, 'rescued.lean');
@@ -656,10 +676,14 @@ test('opening a file does not hide what the author has changed in it, and does n
 	// The file has changed, so it opens, and what the author has is not far.
 	await writeFile(path, `${original}-- by a coauthor\n`);
 	await openFile(app, page, path);
-	await notice(page, 'You have changes of your own to an earlier version of mine.lean');
-	await page.getByRole('button', { name: 'Show them' }).click();
+	await notice(page, 'You also have a draft of mine.lean that is not the same as the file');
+	await stateIs('Saved');
+	await page.getByRole('button', { name: 'Show the draft' }).click();
 	await until('it is the draft', async () => (await sourceOf(page)) === mine);
 	await notice(page, 'mine.lean was changed by another program');
+	await stateIs('File changed');
+	await page.getByRole('button', { name: 'Close this message' }).click();
+	await stateIs('File changed');
 
 	// What the author saved can be gone from the file, and then the draft is the only copy.
 	await answer(app, path);
@@ -671,11 +695,9 @@ test('opening a file does not hide what the author has changed in it, and does n
 	await openFile(app, page, path);
 	await page.getByRole('button', { name: 'File ▾' }).click();
 	await page.locator('.draft button', { hasText: 'mine.lean' }).first().waitFor();
-	const kept = await page.evaluate(() =>
-		JSON.stringify(
-			(globalThis as unknown as { distill: { drafts: { all(): unknown } } }).distill.drafts.all()
-		)
-	);
+	const place = join(folder, 'mine/drafts');
+	const files = (await readdir(place)).map((name) => readFile(join(place, name), 'utf8'));
+	const kept = (await Promise.all(files)).join();
 	assert.ok(kept.includes('an hour of work'));
 	await page.keyboard.press('Escape');
 
@@ -764,6 +786,167 @@ test('while Lean has not started, the document is not blamed', async (t) => {
 	const { page, close } = await start(t, 'late', { PATH: `${bin}:${process.env.PATH}` });
 	await notice(page, 'Lean has not started yet');
 	assert.ok((await page.locator('.english-editor').innerText()).includes('intersection'));
+	await close();
+});
+
+test('the next start knows the file of a document, also after its first save and after “Save as…”', async (t) => {
+	const [first, second] = [join(folder, 'first-save.lean'), join(folder, 'second-place.lean')];
+	const isOpen = async (page: Page, name: string) => {
+		await page.locator('.file-state', { hasText: /^Saved$/ }).waitFor({ timeout: 10_000 });
+		assert.match(await page.title(), new RegExp(name));
+	};
+	const { app, page, close } = await start(t, 'first-save');
+	await write(page, ['-- my first proof']);
+	await setTimeout(1000);
+	await answer(app, first);
+	await choose(app, 'Save');
+	await isOpen(page, 'first-save');
+	await close();
+	const later = await start(t, 'first-save');
+	await isOpen(later.page, 'first-save');
+	const text = await sourceOf(later.page);
+	await answer(later.app, second);
+	await choose(later.app, 'Save as…');
+	await until('it has its new name', async () =>
+		(await later.page.title()).includes('second-place')
+	);
+	await later.close();
+	const last = await start(t, 'first-save');
+	await isOpen(last.page, 'second-place');
+	await toTheEnd(last.page);
+	await last.page.keyboard.type('x');
+	await choose(last.app, 'Save');
+	await until('it is saved', async () => (await readFile(second, 'utf8')) !== text);
+	assert.equal(await readFile(first, 'utf8'), text);
+	await last.close();
+});
+
+test('a file that does not import Distill is shown, too', async (t) => {
+	const { app, page, close } = await start(t, 'plain');
+	await settle(page);
+	for (const [name, text] of [
+		['plain', 'theorem t : 1 = 1 := rfl\n'],
+		['comment', '-- a\n']
+	]) {
+		const path = join(folder, `${name}.lean`);
+		await writeFile(path, text);
+		await openFile(app, page, path);
+		await page
+			.locator('.english-editor .cm-content')
+			.waitFor({ state: 'visible', timeout: 20_000 });
+		assert.equal(await page.getByText('Loading document').count(), 0);
+	}
+	await close();
+});
+
+test('who types without a pause loses no more than the last second', async (t) => {
+	const { app, page } = await start(t, 'steady');
+	await write(page, ['-- begin']);
+	const end = Date.now() + 6000;
+	while (Date.now() < end) await page.keyboard.type(' lorem', { delay: 80 });
+	const typed = await sourceOf(page);
+	const ended = new Promise((resolve) => app.process().once('exit', resolve));
+	app.process().kill('SIGKILL');
+	await ended;
+	const later = await start(t, 'steady');
+	await until('it is open again', async () => (await sourceOf(later.page)).includes('-- begin'));
+	const kept = await sourceOf(later.page);
+	assert.ok(kept.includes('-- begin') && typed.length - kept.length < 25, `${typed}\n${kept}`);
+	await later.close();
+});
+
+test('a page that is busy is asked about before the window closes', async (t) => {
+	const { app, page } = await start(t, 'busy');
+	await write(page, ['-- seen']);
+	const text = await sourceOf(page);
+	// The answer comes when the person looks, and by then the page has its breath back.
+	await app.evaluate(({ dialog }) => {
+		const asked: string[] = [];
+		(globalThis as { asked?: string[] }).asked = asked;
+		dialog.showMessageBox = (async (...values: { message: string }[]) => {
+			process.stderr.write(`ASKED ${values.at(-1)!.message}\n`);
+			return { response: 0, checkboxChecked: false };
+		}) as unknown as typeof dialog.showMessageBox;
+	});
+	let said = '';
+	app.process().stderr!.on('data', (data) => (said += data));
+	page
+		.evaluate(() => {
+			const end = performance.now() + 4000;
+			while (performance.now() < end);
+		})
+		.catch(() => {});
+	assert.equal(await closeWindow(app, 15_000), true);
+	assert.match(said, /ASKED Distill is still busy/);
+	const later = await start(t, 'busy');
+	await until('it is open again', async () => (await sourceOf(later.page)) === text, 10_000);
+	await later.close();
+});
+
+test('the bar is right about a file whose text the author has deleted', async (t) => {
+	const path = join(folder, 'emptied.lean');
+	await writeFile(path, 'import Distill\n\n-- lecture\n');
+	const { app, page, close } = await start(t, 'emptied');
+	await settle(page);
+	await openFile(app, page, path);
+	await page.locator('.english-editor .cm-content').click();
+	await page.keyboard.press('ControlOrMeta+a');
+	await page.keyboard.press('Delete');
+	await page.locator('.file-state', { hasText: 'Edited' }).waitFor();
+	await close();
+	const later = await start(t, 'emptied');
+	await later.page.locator('.file-state', { hasText: 'Edited' }).waitFor({ timeout: 10_000 });
+	assert.equal(await sourceOf(later.page), '');
+	// Back to what is in the file, by hand.
+	await later.page.locator('.english-editor .cm-content').click();
+	await later.page.keyboard.insertText('import Distill\n\n-- lecture\n');
+	await later.page.locator('.file-state', { hasText: 'Saved' }).waitFor();
+	await later.close();
+});
+
+test('words with a picture of themselves are pasted, and of several files one is opened', async (t) => {
+	const { page, close } = await start(t, 'mixed-paste');
+	await write(page, ['-- table:']);
+	await page.evaluate(() => {
+		const clipboardData = new DataTransfer();
+		clipboardData.setData('text/plain', ' words from a table');
+		clipboardData.items.add(new File(['x'], 'image.png', { type: 'image/png' }));
+		document
+			.querySelector('.english-editor .cm-content')!
+			.dispatchEvent(
+				new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true })
+			);
+	});
+	await until(
+		'it is there',
+		async () => (await sourceOf(page)).includes('words from a table'),
+		5000
+	);
+	assert.equal(await page.locator('.notice').count(), 0);
+
+	const paths = ['one', 'two'].map((name) => join(folder, `dropped-${name}.lean`));
+	for (const path of paths) await writeFile(path, `-- ${path}\n`);
+	const session = await page.context().newCDPSession(page);
+	const data = { items: [], files: paths, dragOperationsMask: 1 };
+	for (const type of ['dragEnter', 'dragOver', 'drop'] as const)
+		await session.send('Input.dispatchDragEvent', { type, x: 400, y: 400, data });
+	await notice(page, 'Distill opens one file at a time. This is dropped-one.lean.');
+	assert.match(await page.title(), /dropped-one/);
+	await close();
+});
+
+test('that a document is only shown does not hide what else there is to know', async (t) => {
+	if (process.platform === 'darwin') return t.skip('macOS always has a sandbox');
+	const path = join(folder, 'held.lean');
+	await writeFile(path, 'import Distill\n\n-- lecture\n');
+	const { app, page, close } = await start(t, 'held', unprotected);
+	await settle(page);
+	await openFile(app, page, path);
+	await notice(page, 'Distill only shows this document');
+	await writeFile(path, 'import Distill\n\n-- by a coauthor\n');
+	await notice(page, 'held.lean was changed by another program');
+	await notice(page, 'Distill only shows this document');
+	await picture(page, 'two-notices');
 	await close();
 });
 
@@ -904,10 +1087,19 @@ test('the author sees which file is open and whether it is saved, also the next 
 	await second.close();
 	await writeFile(path, 'import Distill\n-- by a coauthor\n');
 	const third = await start(t, 'names');
-	await notice(third.page, 'thesis.lean was changed by another program');
-	await answer(third.app, path, 1);
-	await third.page.getByRole('button', { name: 'Open the new version' }).click();
+	// The author had changed nothing since, so it is the file that opens, and what they had is not far.
 	await until('it is the new one', async () =>
+		(await sourceOf(third.page)).includes('by a coauthor')
+	);
+	await stateIs(third.page, 'Saved');
+	await notice(third.page, 'You also have a draft of thesis.lean that is not the same as the file');
+	await third.page.getByRole('button', { name: 'Show the draft' }).click();
+	await until('it is the draft', async () => (await sourceOf(third.page)) === `${source}-- b`);
+	await stateIs(third.page, 'File changed');
+	// Nobody knows who wrote it.
+	await notice(third.page, 'thesis.lean has changed since you had it open here');
+	await third.page.getByRole('button', { name: 'Open the new version' }).click();
+	await until('it is the new one again', async () =>
 		(await sourceOf(third.page)).includes('by a coauthor')
 	);
 	await stateIs(third.page, 'Saved');
@@ -972,7 +1164,9 @@ test('a page that was taken over cannot start many Leans or break the program', 
 		server(['not json', 'null']);
 		await new Promise((resolve) => window.setTimeout(resolve, 6000));
 		Array.from({ length: 20 }, () => server([]));
-		await distill.saveFile({} as string, 'a', 'b', false);
+		await distill.desk.save({} as string, 'a', false);
+		distill.desk.put({} as string, 1, 'a', false);
+		distill.desk.dismiss(null as unknown as Parameters<typeof distill.desk.dismiss>[0]);
 		return ends;
 	});
 	assert.deepEqual(ended, ['Lean stopped']);
@@ -1098,21 +1292,31 @@ test('the page can only reach what it is given, and the app asks nothing of the 
 	const seen = await page.evaluate(() => ({
 		require: typeof (globalThis as { require?: unknown }).require,
 		process: typeof (globalThis as { process?: unknown }).process,
-		bridge: Object.keys((globalThis as unknown as { distill: object }).distill).sort()
+		bridge: Object.entries((globalThis as unknown as { distill: object }).distill)
+			.flatMap(([name, value]) =>
+				typeof value === 'object' ? Object.keys(value).map((key) => `${name}.${key}`) : name
+			)
+			.sort()
 	}));
 	assert.deepEqual(seen, {
 		require: 'undefined',
 		process: 'undefined',
 		bridge: [
-			'drafts',
-			'exportFile',
-			'lookAtFile',
+			'desk.dismiss',
+			'desk.export',
+			'desk.list',
+			'desk.onState',
+			'desk.open',
+			'desk.openDraft',
+			'desk.openDropped',
+			'desk.openFileOf',
+			'desk.opening',
+			'desk.put',
+			'desk.remove',
+			'desk.save',
+			'desk.showDamaged',
 			'onClosing',
 			'onCommand',
-			'openDropped',
-			'openFile',
-			'reopenFile',
-			'saveFile',
 			'startLean'
 		]
 	});

@@ -1,123 +1,148 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { FileDetails } from '../../src/lib/editor/drafts.ts';
 import type { DraftProblem } from '../../src/lib/platform/platform.ts';
-import { writeSafely } from './write.ts';
+import { isFull, realDisk, type Disk } from './disk.ts';
+import { isCopy } from './write.ts';
 
-const most = 20_000_000;
+/** What the author has in a document, for when the app is opened again. */
+export interface Draft {
+	id: string;
+	text: string;
+	savedAt: number;
+	/** How its file writes the same text. */
+	form?: { crlf?: boolean; details?: FileDetails };
+}
+
+const largest = 20_000_000;
+const most = 5000;
+
+function readDraft(data: Buffer): Draft | undefined {
+	const draft = JSON.parse(data.toString('utf8')) as Draft | null;
+	const isDraft =
+		typeof draft?.id === 'string' &&
+		typeof draft.text === 'string' &&
+		typeof draft.savedAt === 'number';
+	return isDraft ? draft : undefined;
+}
 
 /**
- * What the page keeps, such as drafts: each value is a file of its own in `folder`. A browser's storage does not say when
- * the disk is full, and can lose everything then.
+ * The drafts on the disk: one file for each document, which is replaced as a whole. So there is always one version of
+ * it, the older or the newer one. What cannot be written is tried again, until it can be or is not wanted any more.
  *
- * What is new is written first, and only when all of it is there is anything deleted. So as long as something cannot be
- * written, its older version stays. `onproblem` hears when that begins, and when it is over.
+ * `onchange` hears whenever something is on the disk, or cannot be put there.
  */
-export function createDrafts(
-	folder: string,
-	onproblem: (problem: DraftProblem | undefined) => void
-) {
-	const values = new Map<string, string>();
-	const unwritten = new Set<string>();
-	const unwanted = new Set<string>();
+export function createDrafts(folder: string, onchange: () => void, disk: Disk = realDisk) {
+	/** What is on the disk. */
+	const kept = new Map<string, Draft>();
+	/** What should be there. `undefined`: nothing. */
+	const wanted = new Map<string, Draft | undefined>();
 	let problem: DraftProblem | undefined;
 	let running: Promise<void> | undefined;
 	let timer: NodeJS.Timeout | undefined;
 
-	/** A page that has gone wrong could fill the disk. */
-	const isTooMuch = (key: string, value: string) =>
-		key.length + value.length > most || values.size > 5000;
+	const placeOf = (id: string) =>
+		join(folder, `${createHash('sha256').update(id).digest('hex')}.json`);
 
-	const placeOf = (key: string) =>
-		join(folder, `${createHash('sha256').update(key).digest('hex')}.json`);
+	/** Deleting makes room, so it does not wait for anything that needs room. */
+	async function removeAll(): Promise<boolean> {
+		let hasRemoved = false;
+		for (const [id, draft] of [...wanted]) {
+			if (draft !== undefined) continue;
+			await disk.remove(placeOf(id)).catch(console.error);
+			kept.delete(id);
+			if (wanted.get(id) === undefined) wanted.delete(id);
+			hasRemoved = true;
+		}
+		return hasRemoved;
+	}
+
+	async function write(draft: Draft) {
+		// A page that has gone wrong could fill the disk.
+		if (draft.text.length > largest || kept.size > most)
+			throw Object.assign(new Error('Too much'), { code: 'EDQUOT' });
+		await disk.makeFolder(folder);
+		await disk.write(placeOf(draft.id), JSON.stringify(draft));
+	}
 
 	async function writeAll() {
-		while (unwritten.size > 0 || unwanted.size > 0) {
-			let failure: unknown;
-			for (const key of [...unwritten]) {
-				unwritten.delete(key);
-				const value = values.get(key);
-				if (value === undefined) continue;
-				try {
-					if (isTooMuch(key, value)) throw Object.assign(new Error('Too much'), { code: 'EDQUOT' });
-					await mkdir(folder, { recursive: true });
-					await writeSafely(placeOf(key), JSON.stringify({ key, value }));
-				} catch (error) {
-					// It may be only this one that cannot be written.
-					unwritten.add(key);
-					failure ??= error;
-				}
-			}
-			if (failure !== undefined) throw failure;
-			for (const key of unwanted) {
-				unwanted.delete(key);
-				if (!values.has(key)) await rm(placeOf(key), { force: true });
-				// Something new can have come in the meantime, and goes first.
-				if (unwritten.size > 0) break;
+		const failed = new Map<string, Draft>();
+		let failure: unknown;
+		for (;;) {
+			// There can be room now for what did not fit before.
+			if (await removeAll()) failed.clear();
+			const next = [...wanted.values()].find((draft) => draft && failed.get(draft.id) !== draft);
+			if (!next) break;
+			try {
+				await write(next);
+				kept.set(next.id, next);
+				// Something newer can have come in the meantime.
+				if (wanted.get(next.id) === next) wanted.delete(next.id);
+			} catch (error) {
+				if (failed.size === 0) console.error(error);
+				failure = error;
+				failed.set(next.id, next);
 			}
 		}
+		problem = failed.size === 0 ? undefined : isFull(failure) ? 'full' : 'unavailable';
 	}
 
-	function setProblem(next: DraftProblem | undefined) {
-		if (next === problem) return;
-		problem = next;
-		onproblem(problem);
-	}
-
-	function write(): Promise<void> {
+	function start(): Promise<void> {
 		clearTimeout(timer);
-		running ??= writeAll()
-			.then(
-				() => setProblem(undefined),
-				(error) => {
-					console.error(error);
-					setProblem(['ENOSPC', 'EDQUOT'].includes(error.code) ? 'full' : 'unavailable');
-					// There can be room again without anybody typing.
-					timer = setTimeout(() => void write(), 5000);
-					timer.unref();
-				}
-			)
-			.finally(() => (running = undefined));
-		return running;
+		return (running ??= writeAll().finally(() => {
+			running = undefined;
+			onchange();
+			// There can be room again without anybody typing.
+			if (problem) timer = setTimeout(() => void start(), 5000).unref();
+			// What came at the very end is not in this run.
+			else if (wanted.size > 0) void start();
+		}));
 	}
 
 	return {
-		/** Read what is there from the last time. */
-		async load() {
-			const names = await readdir(folder).catch(() => []);
-			for (const name of names) {
+		/** Read what is there from the last time. The answer is where those are that cannot be read. */
+		async load(): Promise<string[]> {
+			const damaged: string[] = [];
+			for (const name of await disk.list(folder)) {
 				const place = join(folder, name);
-				if (name.endsWith('.new')) await rm(place, { force: true }).catch(console.error);
+				if (isCopy(name)) await disk.remove(place).catch(console.error);
 				if (!name.endsWith('.json')) continue;
 				try {
-					const { key, value } = JSON.parse(await readFile(place, 'utf8'));
-					if (typeof key === 'string' && typeof value === 'string') values.set(key, value);
+					const draft = readDraft(await disk.read(place));
+					if (draft) kept.set(draft.id, draft);
+					else damaged.push(place);
 				} catch (error) {
 					console.error(error);
+					damaged.push(place);
 				}
 			}
+			return damaged;
 		},
-		all: () => [...values],
+		all: () => [...kept.values()],
+		/** The text of a draft as it is on the disk. */
+		textOf: (id: string) => kept.get(id)?.text,
 		problem: () => problem,
-		set(key: string, value: string) {
-			values.set(key, value);
-			unwanted.delete(key);
-			unwritten.add(key);
-			void write();
+		set(draft: Draft) {
+			const { text } =
+				wanted.get(draft.id) ?? (wanted.has(draft.id) ? {} : kept.get(draft.id)) ?? {};
+			if (text === draft.text) return;
+			wanted.set(draft.id, draft);
+			void start();
 		},
-		remove(key: string) {
-			if (!values.delete(key)) return;
-			unwritten.delete(key);
-			unwanted.add(key);
-			void write();
+		remove(id: string) {
+			if (!wanted.has(id) && !kept.has(id)) return;
+			wanted.set(id, undefined);
+			void start();
 		},
-		/** Write what is left now. Gives the names of what could not be written. */
-		async settle(): Promise<string[]> {
-			// One that runs already may not know of the last ones.
+		/** Ends when all that is wanted now has been tried. */
+		async settle() {
+			// One that runs already may be past what came last.
 			await running;
-			do await write();
-			while (unwritten.size > 0 && problem === undefined);
-			return [...unwritten];
+			while (wanted.size > 0) {
+				await start();
+				if (problem) return;
+			}
 		}
 	};
 }
+export type Drafts = ReturnType<typeof createDrafts>;

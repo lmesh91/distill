@@ -511,6 +511,26 @@ def check_drafts(page):
     assert ty.source_of(page) == edited, "an export changes the document"
     print("[PASS] the document and its Lean are saved apart, and a file keeps its line ends")
 
+    # Lean has nothing to say about a file that does not import Distill, and it is shown anyway.
+    with page.expect_file_chooser() as chooser:
+        menu("Open…").click()
+    chooser.value.set_files({"name": "plain.lean", "mimeType": "text/plain", "buffer": b"theorem t : 1 = 1 := rfl\n"})
+    page.wait_for_function("() => window.__distill.getHybridSource().startsWith('theorem t')")
+    page.locator(".doc-loading-overlay").wait_for(state="detached", timeout=20000)
+    show(page, "document")
+    page.locator(".english-editor .cm-content").wait_for(state="visible", timeout=5000)
+    print("[PASS] a file without Distill is shown")
+
+    # Without a pause the draft is written, too.
+    pick("blank")
+    page.locator(".english-editor .cm-content").click()
+    page.keyboard.press("Control+End")
+    end = time.monotonic() + 3
+    while time.monotonic() < end:
+        page.keyboard.type("lorem ", delay=60)
+    assert any("lorem lorem" in text for text in drafts_kept(page)), "who types without a pause has no draft"
+    print("[PASS] typing without a pause is kept, too")
+
 
 def check_files_in_a_row(page):
     """Reading a file takes time, and in the meantime the author can look for another one."""

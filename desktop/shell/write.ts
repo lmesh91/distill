@@ -6,6 +6,10 @@ import { basename, dirname, join } from 'node:path';
 /** Nothing was written, because it could only be done in a way that can lose the old file. */
 export class CannotReplace extends Error {}
 
+/** Where a new text can lie until it takes the place of the file at `path`. Some systems allow only short names. */
+export const copyFor = (path: string) => join(dirname(path), `.distill-${randomUUID()}.new`);
+export const isCopy = (name: string) => /^\.distill-[-0-9a-f]{36}\.new$/.test(name);
+
 async function fill(file: FileHandle, text: string) {
 	await file.writeFile(text);
 	await file.sync();
@@ -17,12 +21,14 @@ async function fill(file: FileHandle, text: string) {
  *
  * Some files cannot be replaced: with a second name (a hard link), or of another owner. Their text is changed where
  * it is, while the whole new text lies next to it, and that copy stays if this fails. If there can be nothing next to
- * the file, it throws `CannotReplace`, unless `isInPlaceFine`.
+ * the file, it throws `CannotReplace`, unless `isInPlaceFine`. Whoever wants to clean up after a crash says where the
+ * copy is to be (`copyAt`).
  */
 export async function writeSafely(
 	path: string,
 	text: string,
-	isInPlaceFine = false
+	isInPlaceFine = false,
+	copyAt?: string
 ): Promise<void> {
 	const target = await realpath(path).catch(() => path);
 	const old = await stat(target).catch((error) => {
@@ -42,7 +48,7 @@ export async function writeSafely(
 		}
 	}
 
-	const copy = join(dirname(target), `.${basename(target).slice(0, 100)}.${randomUUID()}.new`);
+	const copy = copyAt ?? copyFor(target);
 	let file: FileHandle;
 	try {
 		file = await open(copy, 'wx', old?.mode ?? 0o666);

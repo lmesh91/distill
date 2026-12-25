@@ -16,6 +16,8 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { after, test } from 'node:test';
 import { createDocuments, type Questions } from './documents.ts';
+import { realDisk } from './disk.ts';
+import { createDrafts } from './drafts.ts';
 import { writeSafely } from './write.ts';
 
 const folder = await mkdtemp(join(tmpdir(), 'distill-files-'));
@@ -39,14 +41,15 @@ function setup(path: string, { yes = true, memory = `memory-${++number}` } = {})
 		mayReplace: say('replace'),
 		mayRisk: say('risk')
 	};
-	const documents = createDocuments(join(folder, memory), questions);
-	return { documents, asked, memory };
+	const drafts = createDrafts(join(folder, `${memory}-drafts`), () => {});
+	const documents = createDocuments(join(folder, memory), questions, { drafts });
+	return { documents, asked, memory, drafts };
 }
 
 async function openFrom({ documents }: ReturnType<typeof setup>) {
 	const file = await documents.open();
 	assert.ok(file && 'id' in file && file.id, JSON.stringify(file));
-	return { ...file, id: file.id };
+	return { id: file.id, text: file.source };
 }
 
 test('a document from a file may not run until the person says so, also after a restart', async () => {
@@ -57,7 +60,7 @@ test('a document from a file may not run until the person says so, also after a 
 	assert.equal(text, '#eval 1');
 	assert.equal(first.documents.mayRun(id, '#eval 1'), false);
 	// Saving a version of it changes nothing about where it is from.
-	await first.documents.save(id, 'a.lean', '#eval 1 -- x', false);
+	await first.documents.save(id, '#eval 1 -- x', false);
 	const second = setup(path, { memory: first.memory });
 	await second.documents.ready;
 	assert.equal(second.documents.mayRun(id, '#eval 1'), false);
@@ -79,7 +82,7 @@ test('only what began here is trusted from the start', async () => {
 	documents.begin('mine');
 	assert.equal(documents.mayRun('mine', '#eval 1'), true);
 	await writeFile(join(folder, 'b.lean'), 'x');
-	const { id } = await openFrom({ documents } as ReturnType<typeof setup>);
+	const { id } = await openFrom({ documents } as unknown as ReturnType<typeof setup>);
 	documents.begin(id);
 	assert.equal(documents.mayRun(id, '#eval 1'), false, 'a file does not become the author’s own');
 });
@@ -99,22 +102,17 @@ test('two drafts of one file: neither writes over what the other one has not see
 	await writeFile(path, 'two, by a coauthor');
 	const newer = await openFrom(no);
 	assert.notEqual(older.id, newer.id);
-	assert.equal(await no.documents.save(older.id, 'shared.lean', 'one, mine', false), undefined);
+	assert.equal(await no.documents.save(older.id, 'one, mine', false), undefined);
 	assert.equal(await readFile(path, 'utf8'), 'two, by a coauthor');
 	assert.deepEqual(no.asked, ['replace shared.lean']);
-	assert.deepEqual(await no.documents.look(older.id, 'one'), {
-		isSaved: true,
-		isChanged: true,
-		isMissing: false
-	});
-	assert.deepEqual(await no.documents.save(newer.id, 'shared.lean', 'two, mine', false), {
+	assert.equal((await no.documents.openDraft(older.id))?.source, 'one, mine');
+	assert.equal(no.documents.stateOf(older.id)?.label, 'File changed');
+	assert.deepEqual(await no.documents.save(newer.id, 'two, mine', false), {
 		name: 'shared.lean'
 	});
-	assert.deepEqual(await no.documents.look(newer.id, 'two'), {
-		isSaved: false,
-		isChanged: false,
-		isMissing: false
-	});
+	assert.equal(no.documents.stateOf(newer.id)?.label, 'Saved');
+	no.documents.put(newer.id, 1, 'two', false);
+	assert.equal(no.documents.stateOf(newer.id)?.label, 'Edited');
 });
 
 test('an export does not write over changes by others without a question', async () => {
@@ -131,12 +129,15 @@ test('an export does not write over changes by others without a question', async
 test('a file that is gone is written again, and the page never names a path', async () => {
 	const path = join(folder, 'c.lean');
 	const { documents, asked } = setup(path);
-	assert.deepEqual(await documents.save('mine', '../../etc/c.lean', 'one', false), {
+	assert.deepEqual(await documents.save('mine', 'one', false), {
 		name: 'c.lean'
 	});
-	assert.deepEqual(asked, ['where c.lean']);
+	assert.deepEqual(asked, ['where one.lean']);
+	await documents.export('../../etc/x.lean', 'x');
+	assert.equal(asked.at(-1), 'where x.lean');
+	await documents.save('mine', 'one', false);
 	await rm(path);
-	assert.deepEqual(await documents.save('mine', 'c.lean', 'two', false), { name: 'c.lean' });
+	assert.deepEqual(await documents.save('mine', 'two', false), { name: 'c.lean' });
 	assert.equal(await readFile(path, 'utf8'), 'two');
 });
 
@@ -144,9 +145,7 @@ test('many at once are done one after the other', async () => {
 	const path = join(folder, 'd.lean');
 	const { documents, memory } = setup(path);
 	const texts = ['1', '2', '3', '4', '5'];
-	const results = await Promise.all(
-		texts.map((text) => documents.save('mine', 'd.lean', text, false))
-	);
+	const results = await Promise.all(texts.map((text) => documents.save('mine', text, false)));
 	assert.deepEqual(
 		results,
 		texts.map(() => ({ name: 'd.lean' }))
@@ -159,7 +158,7 @@ test('a file is saved even if Distill cannot write down that it was', async () =
 	const path = join(folder, 'e.lean');
 	await mkdir(join(folder, 'in-the-way'));
 	const { documents } = setup(path, { memory: 'in-the-way' });
-	assert.deepEqual(await documents.save('mine', 'e.lean', 'one', false), { name: 'e.lean' });
+	assert.deepEqual(await documents.save('mine', 'one', false), { name: 'e.lean' });
 });
 
 test('a file that would be damaged is not opened', async () => {
@@ -231,7 +230,7 @@ test('a paste from outside that can run something is remembered with the documen
 	assert.equal(documents.mayRun('mine', program), false);
 
 	// Saving, another start and opening the file again do not make it the author's own.
-	await documents.save('mine', 'pasted.lean', program, false);
+	await documents.save('mine', program, false);
 	const second = setup(path, { memory: first.memory });
 	await second.documents.ready;
 	assert.equal(second.documents.mayRun('mine', program), false);
@@ -260,29 +259,59 @@ test('what is copied from a document that may not run stays what it is', async (
 test('a file that is opened again is the same document, unless something else is in it', async () => {
 	const path = join(folder, 'again.lean');
 	await writeFile(path, 'one');
-	const all = setup(path);
-	const first = await openFrom(all);
-	assert.equal((await openFrom(all)).id, first.id);
-	const asItIs = await all.documents.reopen(first.id);
+	const { documents, ...all } = setup(path);
+	const first = await openFrom({ documents, ...all });
+	assert.equal((await openFrom({ documents, ...all })).id, first.id);
+
+	// With changes the author gets those, and the file only if they ask for it.
+	documents.put(first.id, 1, 'one, mine', false);
+	assert.deepEqual(await openFrom({ documents, ...all }), { id: first.id, text: 'one, mine' });
+	const [notice] = documents.stateOf(first.id)!.notices;
+	assert.ok(notice?.kind === 'draft' && notice.isInstead);
+	const asItIs = await documents.openFileOf(first.id);
 	assert.ok(asItIs && 'id' in asItIs && asItIs.id !== first.id);
+	assert.equal(asItIs.source, 'one');
+	assert.deepEqual(
+		documents.stateOf(asItIs.id)!.notices.map((n) => n.kind === 'version' && n.entry.id),
+		[first.id]
+	);
+
 	await writeFile(path, 'two');
-	const second = await openFrom(all);
+	const second = await openFrom({ documents, ...all });
 	assert.ok(![first.id, asItIs.id].includes(second.id));
-	assert.deepEqual(new Set(second.others), new Set([first.id, asItIs.id]));
+	// The one with changes is what the author should know of, although the other one is newer.
+	const [other] = documents.stateOf(second.id)!.notices;
+	assert.equal(other?.kind === 'version' && other.entry.id, first.id);
+	assert.equal(second.text, 'two');
 	await rm(path);
-	assert.deepEqual(await all.documents.look(second.id, 'two'), {
-		isSaved: true,
-		isChanged: false,
-		isMissing: true
-	});
+	await documents.look();
+	assert.equal(documents.stateOf(second.id)?.label, 'Not saved');
+	assert.ok(documents.stateOf(second.id)?.notices.some((n) => n.kind === 'missing'));
 });
+
+test(
+	'a file is the same by each of its names',
+	{ skip: process.platform === 'win32' },
+	async () => {
+		const [path, other] = [join(folder, 'real.lean'), join(folder, 'other-name.lean')];
+		await writeFile(path, 'one');
+		await symlink(path, other);
+		const all = setup(path);
+		const { id } = await openFrom(all);
+		all.documents.put(id, 1, 'an hour of work', false);
+		const again = await all.documents.openAt(other);
+		assert.deepEqual(again, { id, source: 'an hour of work' });
+	}
+);
 
 test('a save that Distill could not write down is not taken for a change by another program', async () => {
 	const path = join(folder, 'cut-short.lean');
-	const { documents, asked, memory } = setup(path, { yes: false });
+	const first = setup(path, { yes: false });
+	const { documents, asked, memory } = first;
 	await writeFile(path, 'one');
-	const { id } = await openFrom({ documents } as ReturnType<typeof setup>);
-	await documents.save(id, 'cut-short.lean', 'two', false);
+	const { id } = await openFrom(first);
+	await documents.save(id, 'two', false);
+	await first.drafts.settle();
 	// As it is when the computer stops right after the file is written, and before the record is.
 	const place = join(folder, memory);
 	const known = JSON.parse(await readFile(place, 'utf8'));
@@ -292,14 +321,10 @@ test('a save that Distill could not write down is not taken for a change by anot
 	record.next = { path: file, content };
 	await writeFile(place, JSON.stringify(known));
 	const later = setup(path, { yes: false, memory });
-	assert.deepEqual(await later.documents.look(id, 'two'), {
-		isSaved: true,
-		isChanged: false,
-		isMissing: false
-	});
-	assert.deepEqual(await later.documents.save(id, 'cut-short.lean', 'three', false), {
-		name: 'cut-short.lean'
-	});
+	await later.documents.load();
+	assert.equal(later.documents.stateOf(id)?.label, 'Saved');
+	assert.deepEqual(later.documents.stateOf(id)?.notices, []);
+	assert.deepEqual(await later.documents.save(id, 'three', false), { name: 'cut-short.lean' });
 	assert.deepEqual([...asked, ...later.asked], []);
 
 	// And if it stopped before that, the older text is what it knows.
@@ -308,5 +333,162 @@ test('a save that Distill could not write down is not taken for a change by anot
 	await writeFile(path, 'two');
 	await writeFile(place, JSON.stringify(known));
 	const last = setup(path, { memory });
-	assert.equal((await last.documents.look(id, 'two'))?.isSaved, true);
+	await last.documents.ready;
+	assert.equal((await openFrom(last)).id, id);
+});
+
+test('a long name is no problem', { skip: process.platform === 'win32' }, async () => {
+	const path = join(folder, `${'度'.repeat(80)}.lean`);
+	await writeFile(path, 'one');
+	await writeSafely(path, 'two');
+	assert.equal(await readFile(path, 'utf8'), 'two');
+});
+
+test('a save waits for its dialog, and nothing else does', async () => {
+	const all = setup(join(folder, 'g.lean'));
+	const { drafts } = all;
+	const documents = createDocuments(
+		join(folder, 'waiting'),
+		{
+			whichFile: async () => undefined,
+			whereToSave: () => new Promise(() => {}),
+			mayReplace: async () => false,
+			mayRisk: async () => false
+		},
+		{ drafts }
+	);
+	documents.put('mine', 1, 'words', false);
+	void documents.save('mine', 'words', false);
+	await documents.settle();
+	await drafts.settle();
+	assert.deepEqual(await documents.lost(), []);
+});
+
+test('without the record of the documents, the last draft is what opens', async () => {
+	const path = join(folder, 'unused.lean');
+	const first = setup(path);
+	for (const text of ['older', 'newer']) {
+		first.documents.put(text, 1, text, false);
+		await first.drafts.settle();
+		await new Promise((resolve) => setTimeout(resolve, 5));
+	}
+	first.documents.put('older', 2, 'older', false);
+	await first.documents.settle();
+	const second = setup(path, { memory: first.memory });
+	await second.documents.load();
+	assert.equal(second.documents.opening()?.source, 'older');
+	await writeFile(join(folder, first.memory), '{"documents":[["x",nu');
+	const third = setup(path, { memory: first.memory });
+	await third.documents.load();
+	assert.equal(third.documents.opening()?.source, 'newer');
+});
+
+test('a save is noted before it begins, so that a crash in the middle leaves nothing behind', async () => {
+	const path = join(folder, 'crash.lean');
+	for (const isReplaced of [false, true]) {
+		await writeFile(path, 'one');
+		const memory = `crash-${isReplaced}`;
+		const drafts = createDrafts(join(folder, `${memory}-drafts`), () => {});
+		let copy: string | undefined;
+		const begun = Promise.withResolvers<void>();
+		const documents = createDocuments(
+			join(folder, memory),
+			{
+				whichFile: async () => path,
+				whereToSave: async () => path,
+				mayReplace: async () => assert.fail('nobody else has written to it'),
+				mayRisk: async () => true
+			},
+			{
+				drafts,
+				disk: {
+					...realDisk,
+					async write(place, text, isInPlaceFine, copyAt) {
+						if (place !== path) return realDisk.write(place, text, isInPlaceFine, copyAt);
+						// The computer stops here: the copy is half written, or has just taken the place of the file.
+						copy = copyAt;
+						await writeFile(isReplaced ? path : copyAt!, isReplaced ? text : text.slice(0, 1));
+						begun.resolve();
+						await new Promise(() => {});
+					}
+				}
+			}
+		);
+		const opening = await documents.open();
+		assert.ok(opening && 'id' in opening);
+		documents.put(opening.id, 1, 'two', false);
+		void documents.save(opening.id, 'two', false);
+		await begun.promise;
+		await drafts.settle();
+		assert.ok(copy);
+		const { documents: records } = JSON.parse(await readFile(join(folder, memory), 'utf8'));
+		assert.equal(records[0][1].next.copy, copy);
+
+		const later = setup(path, { memory });
+		await later.documents.load();
+		await later.documents.settle();
+		assert.equal(later.documents.stateOf(opening.id)?.label, isReplaced ? 'Saved' : 'Edited');
+		await assert.rejects(stat(copy), 'what is left of it is cleared away');
+	}
+});
+
+test('a start shows the file if the author has changed nothing since, and their text if they have', async () => {
+	const path = join(folder, 'next-start.lean');
+	for (const [last, isSaved, shown, label, kind] of [
+		['one', false, 'by a coauthor', 'Saved', undefined],
+		['one, saved', true, 'by a coauthor', 'Saved', 'version'],
+		['one, mine', false, 'one, mine', 'File changed', 'changed']
+	] as const) {
+		await writeFile(path, 'one');
+		const first = setup(path);
+		const { id } = await openFrom(first);
+		first.documents.put(id, 1, last, false);
+		if (isSaved) await first.documents.save(id, last, false);
+		await first.drafts.settle();
+		await first.documents.settle();
+		await writeFile(path, 'by a coauthor');
+		const { documents } = setup(path, { memory: first.memory });
+		await documents.load();
+		const opening = documents.opening()!;
+		assert.equal(opening.source, shown);
+		const state = documents.stateOf(opening.id)!;
+		assert.equal(state.label, label);
+		const [notice] = state.notices;
+		assert.equal(notice?.kind, kind);
+		// It was not here to see who it was.
+		if (notice?.kind === 'changed') assert.equal(notice.isKnown, false);
+		assert.ok(
+			[opening, ...documents.list()].some((entry) => entry.id === id),
+			'neither is gone'
+		);
+	}
+});
+
+test('a notice that was closed comes back only for something new, and equal texts are no conflict', async () => {
+	const path = join(folder, 'closed.lean');
+	await writeFile(path, 'one');
+	const all = setup(path, { yes: false });
+	const { documents, asked } = all;
+	const { id } = await openFrom(all);
+	const kinds = () => documents.stateOf(id)!.notices.map(({ kind }) => kind);
+	documents.put(id, 1, 'mine', false);
+	await writeFile(path, 'two');
+	await documents.look();
+	assert.deepEqual(kinds(), ['changed']);
+	documents.dismiss(documents.stateOf(id)!.notices[0]);
+	await documents.look();
+	assert.deepEqual(kinds(), []);
+	assert.equal(documents.stateOf(id)?.label, 'File changed');
+	await writeFile(path, 'three');
+	await documents.look();
+	assert.deepEqual(kinds(), ['changed']);
+
+	// The author writes the same. From there on it is one text again, and nobody is asked.
+	documents.put(id, 2, 'three', false);
+	await documents.look();
+	assert.equal(documents.stateOf(id)?.label, 'Saved');
+	documents.put(id, 3, 'three, and more', false);
+	assert.equal(documents.stateOf(id)?.label, 'Edited');
+	assert.deepEqual(await documents.save(id, 'three, and more', false), { name: 'closed.lean' });
+	assert.deepEqual(asked, []);
 });

@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { onDestroy, onMount, untrack, type Snippet } from 'svelte';
-	import { SvelteMap } from 'svelte/reactivity';
 	import LeanEditor from '$lib/components/LeanEditor.svelte';
 	import EnglishEditor from '$lib/components/EnglishEditor.svelte';
 	import LeanResults from '$lib/components/LeanResults.svelte';
@@ -30,17 +29,7 @@
 		type EditorState
 	} from '$lib/editor/editorState';
 	import { stepDetail, withStepDetail, type StepDetail } from '$lib/document/stepDetail';
-	import {
-		createDrafts,
-		fileNameOf,
-		keepDraft,
-		readText,
-		titleOf,
-		writeText,
-		type Draft,
-		type Drafts,
-		type OpenDocument
-	} from '$lib/editor/drafts';
+	import { fileNameOf, titleOf } from '$lib/editor/drafts';
 	import { createLeanViewCheck } from '$lib/editor/leanViewCheck';
 	import { createGoalTracker } from '$lib/editor/goalTracker';
 	import { createPause } from '$lib/editor/pause';
@@ -50,8 +39,10 @@
 	import {
 		getPlatform,
 		type Command,
-		type DraftProblem,
-		type OpenedFile
+		type DeskNotice,
+		type DeskState,
+		type DraftEntry,
+		type Opening
 	} from '$lib/platform/platform';
 	import { isDisconnected, reasonIn, STOPPED } from '$lib/document/leanStatus';
 	import type {
@@ -183,31 +174,18 @@ open Distill Distill.English
 	function dispatch(event: EditorEvent) {
 		editor = reduceEditorState(editor, event);
 	}
-	const drafts: Drafts = $derived(
-		createDrafts(platform.drafts, platform.openDraft, account ?? 'guest')
-	);
-	let recentDrafts = $state<Draft[]>([]);
-	/** What a draft said when it was written, and what is known of it later. */
-	let problemNow = $state<DraftProblem | undefined>();
-	let problemLater = $state<DraftProblem | undefined>();
-	const draftProblem = $derived(problemNow ?? problemLater);
-	onMount(() => platform.onDraftProblem?.((problem) => (problemLater = problem)));
-	let restored = $state<Draft | null>(null);
-	/** What another tab made of the open document. `isSeparate`: this tab has gone on, so there are two. */
-	let elsewhere = $state<{ draft: Draft; isSeparate: boolean } | null>(null);
+	/** Keeps the author's documents, and knows how the open one is to its draft and its file. */
+	const desk = platform.createDesk(() => account ?? 'guest');
+	let known = $state.raw<DeskState>({ id: '', notices: [] });
+	/** Those that began here, and not in a file or a draft. */
+	const own: Record<string, true> = {};
+	let recentDrafts = $state<DraftEntry[]>([]);
 	let draftToDelete = $state('');
 	let showFileMenu = $state(false);
-	let draftTimer: ReturnType<typeof setTimeout> | undefined;
-
-	/** What is open, by the name that undo knows it by. */
-	const opened = new SvelteMap<string, OpenDocument>();
-	const openDocument = $derived(
-		opened.get(editor.openId) ?? { draftId: '', saved: SAMPLES[initialSampleKey].code }
-	);
 
 	/** Whether documents stay with their files here. */
-	const isKept = platform.files.kept !== undefined;
-	const isInFile = $derived(isKept && openDocument.fileName !== undefined);
+	const isKept = desk.hasFiles;
+	const fileName = $derived(known.id === editor.openId ? known.fileName : undefined);
 
 	const history = $derived(editor.history);
 	const hybrid = $derived(editor.history.present);
@@ -348,7 +326,7 @@ open Distill Distill.English
 
 	/** Says whose text goes to Lean next. This comes before every text that is another document's. */
 	function sayWhatIsShown() {
-		platform.guard?.show(openDocument.draftId, openDocument.isOwn === true);
+		platform.guard?.show(editor.openId, own[editor.openId] === true);
 	}
 
 	function syncToLean(src: string) {
@@ -364,7 +342,7 @@ open Distill Distill.English
 	const textIn = (data: DataTransfer | null) =>
 		(data?.getData('text/plain') ?? '').replaceAll('\r\n', '\n');
 	function rememberCopy(data: DataTransfer | null) {
-		copied = { text: textIn(data), id: openDocument.draftId };
+		copied = { text: textIn(data), id: editor.openId };
 	}
 
 	function pushHybridAndSync(
@@ -378,7 +356,7 @@ open Distill Distill.English
 		dispatch({ type: 'userEdited', view, nextDoc, now: Date.now() });
 		if (isPasted)
 			platform.guard?.pasted(
-				openDocument.draftId,
+				editor.openId,
 				pasted && pasted === copied.text ? copied.id : undefined,
 				before,
 				serializeBlocks(editor.history.present)
@@ -631,82 +609,41 @@ open Distill Distill.English
 
 	/** The sample that is open as it is, if any. */
 	const selectedSample = $derived(
-		(!isInFile &&
+		(!(isKept && fileName) &&
 			Object.entries(SAMPLES).find(([, sample]) => sample.code === hybridSource)?.[0]) ||
 			'custom'
 	);
-	const isEdited = $derived(isInFile && hybridSource !== openDocument.saved);
 	/** What to call a document that is no sample. */
-	const documentName = $derived(
-		isKept ? (openDocument.fileName ?? titleOf(hybridSource)) : 'Custom document'
-	);
-	/** The text as it is written to a file. */
-	const fileText = () => writeText(hybridSource, openDocument.crlf, openDocument.details);
+	const documentName = $derived(isKept ? (fileName ?? titleOf(hybridSource)) : 'Custom document');
+	/** Whether nobody would miss the text, because Distill has it anyway. */
+	const isSample = (source: string) =>
+		Object.values(SAMPLES).some((sample) => sample.code === source);
 
-	/** Keep what the author has now, or forget the draft of a document that is as it was opened. */
-	function saveDraft() {
-		clearTimeout(draftTimer);
-		draftTimer = undefined;
-		if (!opened.has(editor.openId)) return;
-		const kept = keepDraft(drafts, openDocument, serializeBlocks(editor.history.present), {
-			isSample: selectedSample !== 'custom'
-		});
-		problemNow = kept.problem;
-		if (kept.document !== openDocument) opened.set(editor.openId, kept.document);
-		if (kept.other) elsewhere = { draft: kept.other, isSeparate: true };
+	/** The desk hears what the page shows. `now`: it is about to show something else. */
+	function sayText(now = false) {
+		const source = serializeBlocks(editor.history.present);
+		desk.put(editor.openId, source, isSample(source));
+		if (now) desk.keep();
 	}
-
 	$effect(() => {
 		void hybridSource;
-		untrack(() => {
-			clearTimeout(draftTimer);
-			draftTimer = setTimeout(saveDraft, 400);
-		});
+		void editor.openId;
+		untrack(() => editor.openId && sayText());
 	});
 
-	/** Another tab wrote a newer version of what is open here. */
-	function handleStorage(event: StorageEvent) {
-		const draft = drafts.written(event);
-		if (draft?.id !== openDocument.draftId || draft.revision === openDocument.known?.revision)
-			return;
-		// Both tabs wrote at the same moment, and this version is the one that gets a draft of its own.
-		const { known, draftId } = openDocument;
-		if (known && drafts.hasToGo(draftId, known.revision)) return saveDraft();
-		elsewhere = { draft, isSeparate: false };
-	}
-
-	/** Open another document. The one that was open stays a draft, and undo goes back to it, too. */
-	function openSource(source: string, from: Omit<Partial<Draft>, 'source'> = {}) {
-		saveDraft();
+	/** Show another document. The one that was open stays a draft, and undo goes back to it, too. */
+	function show({ id, source, isOwn }: Opening) {
+		sayText(true);
 		clearTimeout(deferredInspectTimer);
-		// A draft that was open before is the same document for undo.
-		const before = [...opened].find(([, d]) => d.draftId === from.id)?.[0];
-		const id = before ?? crypto.randomUUID();
-		opened.set(id, {
-			draftId: from.id ?? crypto.randomUUID(),
-			fileName: from.fileName,
-			crlf: from.crlf,
-			details: from.details,
-			isOwn: from.id === undefined,
-			// Whatever stays with its file is there the next time, too.
-			isDownloaded: isKept && from.fileName !== undefined,
-			// A draft is in no file yet, so it stays one.
-			saved: from.revision === undefined ? source : '',
-			known: from.revision === undefined ? undefined : { revision: from.revision, source },
-			versionOf: from.versionOf
-		});
-		if (from.revision === undefined) drafts.close();
-		else drafts.open(opened.get(id)!.draftId, from.revision);
-		restored = null;
-		elsewhere = null;
-		isChangedOutside = isMissing = false;
-		ownChanges = undefined;
+		if (isOwn) own[id] = true;
 		showFileMenu = false;
 		leanViewCheck.reset();
 		hoveredHybridLine = null;
 		dispatch({ type: 'sourceLoaded', source, openId: id });
+		sayText();
 		syncToLean(editor.lastSentSource);
 	}
+	const begin = (source: string) => show(desk.begin(source));
 
 	const detail = $derived(stepDetail(hybridSource));
 
@@ -720,51 +657,40 @@ open Distill Distill.English
 		syncToLean(editor.lastSentSource);
 	}
 
-	function loadSource(source: string) {
-		openSource(source);
-	}
+	const loadSource = begin;
 
 	/** Open the newest version of a draft. */
-	function openDraft(draft: Draft) {
-		// What is open here can be another version of it.
-		saveDraft();
-		const newest = drafts.get(draft.id, draft.revision) ?? draft;
-		openSource(newest.source, newest);
-		void lookAtFile();
-	}
+	const openDraft = (draft: DraftEntry) => showOpening(() => desk.openDraft(draft));
 
-	function deleteDraft(draft: Draft) {
-		if (draftToDelete !== draft.revision) {
-			draftToDelete = draft.revision;
+	async function deleteDraft(draft: DraftEntry) {
+		const version = draft.revision ?? draft.id;
+		if (draftToDelete !== version) {
+			draftToDelete = version;
 			return;
 		}
-		drafts.remove(draft.id, draft.revision);
 		draftToDelete = '';
-		if (elsewhere?.draft.id === draft.id) elsewhere = null;
-		saveDraft();
-		listDrafts();
+		await desk.remove(draft);
+		await listDrafts();
 	}
 
-	function listDrafts() {
-		recentDrafts = drafts.all().filter(({ id, revision }) => {
-			const { draftId, known } = openDocument;
-			return id !== draftId || (known !== undefined && revision !== known.revision);
-		});
+	async function listDrafts() {
+		recentDrafts = await desk.list();
 	}
 
 	function openGuideExamples() {
-		openSource(SAMPLES['syntax-guide-examples'].code);
+		begin(SAMPLES['syntax-guide-examples'].code);
 		showGuide = false;
 	}
 
-	let latestFile = 0;
 	let fileProblem = $state('');
+	/** Something about files that is no problem. */
+	let fileNote = $state('');
 	/** Someone tried to change a statement that can only be changed in Lean. */
 	let isLockedShown = $state(false);
 
 	/** Do something with a file, and say it if that does not work. */
 	async function withFiles(what: () => Promise<void>) {
-		fileProblem = '';
+		fileProblem = fileNote = '';
 		try {
 			await what();
 		} catch (e) {
@@ -772,130 +698,54 @@ open Distill Distill.English
 		}
 	}
 
-	/** A draft with changes of the author's own to an earlier version of the file that is open. */
-	let ownChanges = $state<Draft | undefined>();
-
-	const writtenAs = (draft: Draft) => writeText(draft.source, draft.crlf, draft.details);
-
-	/**
-	 * Open what was read from a file. If the author has a draft of it with changes, those are not hidden: the draft opens
-	 * if the file is as it was, and is pointed out if it is not. A draft of what is in the file has nothing to add. One that
-	 * was in there until another program wrote to it can be the only copy, so it stays.
-	 */
-	async function openRead(file: OpenedFile, isAsItIs = false) {
-		const { source, crlf, details } = readText(file.text);
-		saveDraft();
-		let newer: { draft: Draft; isFileChanged: boolean } | undefined;
-		for (const id of [file.id, ...(file.others ?? [])]) {
-			const draft = id === undefined ? undefined : drafts.get(id);
-			if (!draft) continue;
-			const state = await platform.files.kept?.look(draft.id, writtenAs(draft));
-			if (!state) continue;
-			if (!state.isSaved) {
-				if (!newer || draft.savedAt > newer.draft.savedAt)
-					newer = { draft, isFileChanged: state.isChanged };
-			} else if (
-				!state.isChanged &&
-				!state.isMissing &&
-				(id === file.id || id !== openDocument.draftId)
-			)
-				drafts.remove(draft.id);
-		}
-		if (newer && !newer.isFileChanged && !isAsItIs) {
-			openDraft(newer.draft);
-			restored = newer.draft;
-			return;
-		}
-		openSource(source, { id: file.id, fileName: file.name, crlf, details });
-		ownChanges = newer?.draft;
-		// What is kept with its file has a draft from the start, so that it opens again.
-		if (isKept) saveDraft();
-	}
-
-	const openFile = () =>
+	/** Show what somebody has asked the desk for, if they did not change their mind. */
+	const showOpening = (ask: () => Promise<Opening | undefined> | Opening | undefined) =>
 		withFiles(async () => {
-			const chosen = await platform.files.open();
-			if (!chosen) return;
-			const number = ++latestFile;
-			try {
-				const file = await chosen.read();
-				// Another file was chosen since.
-				if (number === latestFile) await openRead(file);
-			} catch (e) {
-				if (number === latestFile) throw e;
-			}
+			sayText(true);
+			const opening = await ask();
+			if (opening) show(opening);
 		});
+
+	const openFile = () => showOpening(() => desk.open());
+	/** What is in the file of the open document, whatever the author has made of it. */
+	const openFileAsItIs = () => showOpening(() => desk.openFileOf?.(editor.openId));
 
 	/** Save the document as the author wrote it, English and Lean, in its file or in another one. */
 	const save = (isElsewhere: boolean) =>
 		withFiles(async () => {
 			showFileMenu = false;
-			const source = hybridSource;
-			const id = editor.openId;
-			const name = openDocument.fileName ?? fileNameOf(titleOf(source));
-			const file = await platform.files.save(
-				{ id: openDocument.draftId, name, text: fileText() },
-				isElsewhere
-			);
-			if (!file) return;
-			// The file can be lost, so the draft stays as well.
-			const now = opened.get(id) ?? openDocument;
-			opened.set(id, { ...now, fileName: file.name, saved: source, isDownloaded: true });
-			if (id !== editor.openId) return;
-			isChangedOutside = isMissing = false;
-			ownChanges = undefined;
-			saveDraft();
+			sayText(true);
+			await desk.save(editor.openId, hybridSource, isElsewhere);
 		});
-
-	/** Another program can have written to the file. */
-	let isChangedOutside = $state(false);
-	let isMissing = $state(false);
-	async function lookAtFile() {
-		const id = editor.openId;
-		const source = hybridSource;
-		const state = await platform.files.kept?.look(openDocument.draftId, fileText());
-		if (!state || id !== editor.openId) return;
-		isChangedOutside = state.isChanged;
-		isMissing = state.isMissing;
-		if (state.isSaved) opened.set(id, { ...openDocument, saved: source });
-		if (state.isSaved && restored?.id === openDocument.draftId) restored = null;
-	}
-	const reopenFile = () =>
-		withFiles(async () => {
-			const file = await platform.files.kept?.reopen(openDocument.draftId);
-			if (file) await openRead(file, true);
-		});
+	const saveFile = () => save(false);
+	const saveElsewhere = () => save(true);
 
 	/** Files that are dropped or pasted. Otherwise their text would go into the document unseen. */
 	function takeFiles(event: DragEvent | ClipboardEvent) {
 		const data = 'dataTransfer' in event ? event.dataTransfer : event.clipboardData;
-		if (!platform.files.kept || !data?.types.includes('Files')) return;
+		if (!desk.openDropped || !data?.types.includes('Files')) return;
+		const files = [...data.files];
+		// What is copied from a table or a text often has a picture of itself beside the words.
+		const isPicture = files.length > 0 && files.every(({ type }) => type.startsWith('image/'));
+		if (event.type === 'paste' && isPicture && textIn(data) !== '') return;
 		event.preventDefault();
 		event.stopPropagation();
-		const [file] = data.files;
+		const [file] = files;
 		if (event.type === 'dragover' || !file) return;
-		void withFiles(async () => {
-			const opened = await platform.files.kept?.dropped(file);
-			if (opened) await openRead(opened);
+		void showOpening(() => desk.openDropped?.(file)).then(() => {
+			if (files.length > 1 && !fileProblem)
+				fileNote = `Distill opens one file at a time. This is ${file.name}.`;
 		});
 	}
 
-	const saveFile = () => save(false);
-	const newDocument = () => {
-		showFileMenu = false;
-		openSource(SAMPLES.blank.code);
-	};
-	const saveElsewhere = () => save(true);
+	const newDocument = () => begin(SAMPLES.blank.code);
 
 	/** What Code view shows: only Lean, for other projects. It is not the document, and does not replace it. */
 	const exportLean = () =>
 		withFiles(async () => {
 			showFileMenu = false;
-			const name = openDocument.fileName ?? fileNameOf(titleOf(hybridSource));
-			await platform.files.export(
-				name.replace(/(\.lean)?$/, '-exported.lean'),
-				writeText(leanProj.text)
-			);
+			const name = fileName ?? fileNameOf(titleOf(hybridSource));
+			await desk.export(name.replace(/(\.lean)?$/, '-exported.lean'), leanProj.text);
 		});
 
 	interface Notice {
@@ -905,95 +755,127 @@ open Distill Distill.English
 		close?: () => void;
 	}
 
+	/** What can wait until there is nothing about Lean. */
+	const isCalm = ({ kind }: DeskNotice) => ['version', 'tab', 'draft'].includes(kind);
+
+	/** What the desk knows, in words. */
+	function wordsOf(notice: DeskNotice): Notice {
+		const { name } = desk.keeper;
+		const close = () => desk.dismiss(notice);
+		switch (notice.kind) {
+			case 'problem': {
+				const isFull = notice.problem === 'full';
+				const saveIt = isKept && !notice.isOther;
+				return {
+					text: `${name} ${isFull ? 'has no more room for drafts' : 'cannot keep a draft'}, so ${
+						notice.isOther
+							? 'the last changes to another document are not kept. You find it in the File menu.'
+							: 'your last changes are not kept.'
+					} ${isFull ? 'Delete drafts that you do not need in the File menu, or save' : 'Save'} the document to a file.`,
+					isProblem: true,
+					action: saveIt ? { label: 'Save as…', run: saveElsewhere } : undefined
+				};
+			}
+			case 'changed':
+				return {
+					text: `${fileName} ${
+						notice.isKnown
+							? 'was changed by another program.'
+							: 'has changed since you had it open here.'
+					}${notice.isEdited ? ' Your own version stays a draft.' : ''}`,
+					action: { label: 'Open the new version', run: openFileAsItIs },
+					close
+				};
+			case 'missing':
+				return {
+					text: `${fileName} is not where it was. It was moved or deleted. “Save” puts it back there.`,
+					action: { label: 'Save as…', run: saveElsewhere },
+					close
+				};
+			case 'version':
+				return {
+					text: `You also have a draft of ${fileName} that is not the same as the file.`,
+					action: { label: 'Show the draft', run: () => openDraft(notice.entry) },
+					close
+				};
+			case 'tab':
+				return {
+					text: notice.isSeparate
+						? 'This document was changed in another tab, too. Both versions are kept, and this one is a draft of its own.'
+						: 'There is a newer version of this document from another tab.',
+					action: { label: 'Show the other version', run: () => openDraft(notice.entry) },
+					close
+				};
+			case 'draft':
+				return {
+					text: `This is your draft from ${new Date(notice.savedAt).toLocaleString()}${
+						fileName && isKept ? `, with changes that are not in ${fileName}` : ''
+					}.`,
+					action:
+						fileName && isKept
+							? { label: 'Open the file as it is', run: openFileAsItIs }
+							: undefined,
+					close
+				};
+			case 'damaged':
+				return {
+					text:
+						notice.count === 1
+							? 'One of your drafts is damaged, and Distill cannot read it. Its file is still there.'
+							: `${notice.count} of your drafts are damaged, and Distill cannot read them. Their files are still there.`,
+					isProblem: true,
+					action: desk.showDamaged && { label: 'Show where', run: desk.showDamaged },
+					close
+				};
+		}
+	}
+
+	/** Why the document is only shown. This does not take the place of something else that the author should know. */
+	const heldNotice = $derived.by((): Notice | undefined => {
+		if (!isHeld) return undefined;
+		return {
+			text: isUncertain
+				? 'Distill only shows this document, and does not check it. It could not find out whether it can keep programs in the document away from your files.'
+				: `Distill only shows this document, and does not check it. ${
+						isHeldForPaste
+							? 'Text that was pasted into it can run programs'
+							: 'It came from a file, and can run programs'
+					}, and Distill cannot keep those away from your files on this computer.`,
+			action: { label: 'Check it…', run: () => platform.guard?.allow() }
+		};
+	});
+
 	/** The one thing that the author should know now. */
 	const notice = $derived.by((): Notice | undefined => {
 		if (fileProblem) return { text: fileProblem, isProblem: true, close: () => (fileProblem = '') };
-		const { name } = platform.keeper;
-		const isProblem = draftProblem !== undefined;
+		if (fileNote) return { text: fileNote, close: () => (fileNote = '') };
 		if (isLockedShown)
 			return {
 				text: 'This statement was written in Lean, and Distill cannot turn a change of its English back into the same Lean. Change it in Code view.',
-				isProblem,
 				close: () => (isLockedShown = false)
 			};
-		if (draftProblem === 'full')
-			return {
-				text: `${name} has no more room for drafts, so your last changes are not kept. Delete drafts that you do not need in the File menu, or save the document to a file.`,
-				isProblem
-			};
-		if (draftProblem)
-			return {
-				text: `${name} cannot keep a draft. Save the document to a file so that it is not lost.`,
-				isProblem
-			};
-		if (isHeld)
-			return {
-				text: isUncertain
-					? 'Distill only shows this document, and does not check it. It could not find out whether it can keep programs in the document away from your files.'
-					: `Distill only shows this document, and does not check it. ${
-							isHeldForPaste
-								? 'Text that was pasted into it can run programs'
-								: 'It came from a file, and can run programs'
-						}, and Distill cannot keep those away from your files on this computer.`,
-				action: { label: 'Check it…', run: () => platform.guard?.allow() }
-			};
-		if (isChangedOutside)
-			return {
-				text: `${openDocument.fileName} was changed by another program.${isEdited ? ' Your own version stays a draft.' : ''}`,
-				action: { label: 'Open the new version', run: reopenFile },
-				close: () => (isChangedOutside = false)
-			};
-		if (isMissing)
-			return {
-				text: `${openDocument.fileName} is not where it was. It was moved or deleted. “Save” puts it back there.`,
-				action: { label: 'Save as…', run: saveElsewhere },
-				close: () => (isMissing = false)
-			};
-		if (ownChanges) {
-			const draft = ownChanges;
-			return {
-				text: `You have changes of your own to an earlier version of ${openDocument.fileName}.`,
-				action: { label: 'Show them', run: () => openDraft(draft) },
-				close: () => (ownChanges = undefined)
-			};
-		}
-		if (isSlow && leanStatus.startsWith('Connecting'))
+		const notices = known.id === editor.openId ? known.notices : [];
+		const urgent = notices.find((n) => !isCalm(n));
+		if (urgent) return wordsOf(urgent);
+		if (!isHeld && isSlow && leanStatus.startsWith('Connecting'))
 			return {
 				text: 'Lean has not started yet. That can take a while on a slow computer, above all the first time.',
 				action: { label: 'Try again', run: startLeanAgain }
 			};
-		if (isSlow)
+		if (!isHeld && isSlow)
 			return {
 				text: 'Lean has not finished with this document yet. Something in it can take very long, or never end.',
 				action: { label: 'Stop checking', run: () => leanEditor?.stop() }
 			};
-		if (leanStatus === STOPPED || isDisconnected(leanStatus))
+		if (!isHeld && (leanStatus === STOPPED || isDisconnected(leanStatus)))
 			return {
 				text:
 					['Lean is not checking this document', reasonIn(leanStatus)].filter(Boolean).join(': ') +
 					'.',
 				action: { label: 'Check it again', run: startLeanAgain }
 			};
-		if (elsewhere) {
-			const { draft, isSeparate } = elsewhere;
-			return {
-				text: isSeparate
-					? 'This document was changed in another tab, too. Both versions are kept, and this one is a draft of its own.'
-					: 'There is a newer version of this document from another tab.',
-				action: { label: 'Show the other version', run: () => openDraft(draft) },
-				close: () => (elsewhere = null)
-			};
-		}
-		if (restored)
-			return {
-				text: `This is your draft from ${new Date(restored.savedAt).toLocaleString()}${
-					isInFile && isEdited ? `, with changes that are not in ${openDocument.fileName}` : ''
-				}.`,
-				action:
-					isInFile && isEdited ? { label: 'Open the file as it is', run: reopenFile } : undefined,
-				close: () => (restored = null)
-			};
-		return undefined;
+		const calm = notices.find(isCalm);
+		return calm && wordsOf(calm);
 	});
 
 	const commands: Record<Command, () => void> = {
@@ -1007,18 +889,6 @@ open Distill Distill.English
 		restart: startLeanAgain
 	};
 	onMount(() => platform.onCommand?.((command) => commands[command]()));
-	onMount(() =>
-		platform.onClosing?.(async (what) => {
-			if (what === 'save') await save(false);
-			saveDraft();
-			return {
-				draftId: openDocument.draftId,
-				isInFile:
-					(isInFile && !isEdited && !isMissing && !isChangedOutside) || selectedSample !== 'custom'
-			};
-		})
-	);
-
 	/** Move the menu to the left, and let it scroll, as far as the window is too small for it. */
 	function keepInWindow(menu: HTMLElement) {
 		const place = () => {
@@ -1032,40 +902,22 @@ open Distill Distill.English
 		return () => window.removeEventListener('resize', place);
 	}
 
-	function toggleFileMenu() {
-		saveDraft();
-		listDrafts();
+	async function toggleFileMenu() {
+		sayText(true);
+		if (!showFileMenu) await listDrafts();
 		draftToDelete = '';
 		showFileMenu = !showFileMenu;
 	}
 
 	onMount(() => {
-		// The document that is there from the start gets a name for its draft.
-		const openId = crypto.randomUUID();
-		opened.set(openId, { ...openDocument, draftId: crypto.randomUUID(), isOwn: true });
-		editor = { ...editor, openId };
+		const last = desk.start();
+		// The document that is there from the start gets a name, too.
+		const first = desk.begin(hybridSource);
+		own[first.id] = true;
+		editor = { ...editor, openId: first.id };
 		sayWhatIsShown();
-		const last = drafts.reopened();
-		// The text of a sample can be in a file, too.
-		if (last && (last.source !== hybridSource || (isKept && last.fileName !== undefined))) {
-			openSource(last.source, last);
-			restored = last;
-			const other = last.versionOf ? drafts.get(last.versionOf) : undefined;
-			if (other) elsewhere = { draft: other, isSeparate: true };
-			void lookAtFile();
-		}
-		const keep = () => saveDraft();
-		window.addEventListener('focus', lookAtFile);
-		window.addEventListener('pagehide', keep);
-		window.addEventListener('storage', handleStorage);
-		document.addEventListener('visibilitychange', keep);
-		return () => {
-			keep();
-			window.removeEventListener('pagehide', keep);
-			window.removeEventListener('focus', lookAtFile);
-			window.removeEventListener('storage', handleStorage);
-			document.removeEventListener('visibilitychange', keep);
-		};
+		if (last) show(last);
+		return desk.subscribe((state) => (known = state));
 	});
 
 	function deduplicateDiagnostics(diags: Diagnostic[]): Diagnostic[] {
@@ -1205,7 +1057,6 @@ open Distill Distill.English
 		pause.dispose();
 		leanViewCheck.dispose();
 		clearTimeout(deferredInspectTimer);
-		clearTimeout(draftTimer);
 	});
 </script>
 
@@ -1240,7 +1091,7 @@ open Distill Distill.English
 <svelte:head>
 	<title
 		>{isKept
-			? `${isEdited ? '• ' : ''}${selectedSample === 'custom' ? documentName : SAMPLES[selectedSample].label} – Distill`
+			? `${known.label === 'Edited' ? '• ' : ''}${selectedSample === 'custom' ? documentName : SAMPLES[selectedSample].label} – Distill`
 			: 'Distill · Proof Document'}</title
 	>
 </svelte:head>
@@ -1255,7 +1106,7 @@ open Distill Distill.English
 				title={isKept && selectedSample === 'custom' ? documentName : undefined}
 				aria-label="Choose a sample proof"
 				value={selectedSample}
-				onchange={(e) => openSource(SAMPLES[e.currentTarget.value].code)}
+				onchange={(e) => begin(SAMPLES[e.currentTarget.value].code)}
 			>
 				{#if selectedSample === 'custom'}
 					<option value="custom">{documentName}</option>
@@ -1264,10 +1115,8 @@ open Distill Distill.English
 					<option value={key}>{sample.label}</option>
 				{/each}
 			</select>
-			{#if isKept && selectedSample === 'custom'}
-				<span class="file-state"
-					>{!isInFile ? 'Draft' : isMissing ? 'Not saved' : isEdited ? 'Edited' : 'Saved'}</span
-				>
+			{#if known.label && known.id === editor.openId && selectedSample === 'custom'}
+				<span class="file-state">{known.label}</span>
 			{/if}
 			<div class="file-menu">
 				<button
@@ -1281,7 +1130,7 @@ open Distill Distill.English
 					<div class="file-popover" role="group" aria-label="File" {@attach keepInWindow}>
 						{#if isKept}
 							<button type="button" onclick={newDocument}>
-								New<small>A document with nothing in it yet</small>
+								New<small>A blank document, with a few words on how to begin</small>
 							</button>
 						{/if}
 						<button type="button" onclick={openFile}>
@@ -1314,9 +1163,9 @@ open Distill Distill.English
 							>
 						</button>
 						{#if recentDrafts.length > 0}
-							<h3>Drafts {platform.keeper.where}, until you delete them</h3>
+							<h3>Drafts {desk.keeper.where}, until you delete them</h3>
 							<div class="drafts">
-								{#each recentDrafts as draft (draft.revision)}
+								{#each recentDrafts as draft (draft.revision ?? draft.id)}
 									<div class="draft">
 										<button type="button" onclick={() => openDraft(draft)}>
 											{draft.title === 'Untitled'
@@ -1324,7 +1173,7 @@ open Distill Distill.English
 												: draft.title}<small
 												>{isKept && draft.fileName ? `${draft.fileName}, ` : ''}{new Date(
 													draft.savedAt
-												).toLocaleString()}{draft.versionOf ? ', a separate version' : ''}</small
+												).toLocaleString()}{draft.isSeparate ? ', a separate version' : ''}</small
 											>
 										</button>
 										<button
@@ -1332,7 +1181,9 @@ open Distill Distill.English
 											class="delete-draft"
 											aria-label={`Delete the draft ${draft.title}`}
 											onclick={() => deleteDraft(draft)}
-											>{draftToDelete === draft.revision ? 'Really delete?' : 'Delete'}</button
+											>{draftToDelete === (draft.revision ?? draft.id)
+												? 'Really delete?'
+												: 'Delete'}</button
 										>
 									</div>
 								{/each}
@@ -1440,24 +1291,26 @@ open Distill Distill.English
 		</div>
 	</header>
 
-	{#if notice}
-		<p class="notice" class:problem={notice.isProblem} role="status">
-			{notice.text}
-			{#if notice.action}
-				<button type="button" class="tool-btn" onclick={notice.action.run}
-					>{notice.action.label}</button
-				>
-			{/if}
-			{#if notice.close}
-				<button
-					type="button"
-					class="close-notice"
-					onclick={notice.close}
-					aria-label="Close this message">×</button
-				>
-			{/if}
-		</p>
-	{/if}
+	{#each [heldNotice, notice] as shown, i (i)}
+		{#if shown}
+			<p class="notice" class:problem={shown.isProblem} role="status">
+				{shown.text}
+				{#if shown.action}
+					<button type="button" class="tool-btn" onclick={shown.action.run}
+						>{shown.action.label}</button
+					>
+				{/if}
+				{#if shown.close}
+					<button
+						type="button"
+						class="close-notice"
+						onclick={shown.close}
+						aria-label="Close this message">×</button
+					>
+				{/if}
+			</p>
+		{/if}
+	{/each}
 
 	{#if showGuide}
 		<div class="guide-popover" role="dialog" aria-label="English proof syntax guide">

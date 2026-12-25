@@ -1,28 +1,32 @@
 import type {
 	Command,
-	DraftProblem,
-	FileState,
+	DeskNotice,
+	DeskState,
+	DraftEntry,
 	GuardState,
-	OpenAtClosing,
-	OpenedFile
+	Opening
 } from '../../src/lib/platform/platform.ts';
 
 /** What the page and the program around it say to each other. No other file names a channel. */
 export const CHANNELS = {
 	/** From the page, with a port that everything about this Lean goes through. Closing it ends that Lean. */
 	connect: 'lean:connect',
+	/** The document that is open, and what the page shows of it. */
+	opening: 'desk:opening',
+	put: 'desk:put',
+	/** To the page: what is known of the open document. */
+	state: 'desk:state',
+	dismiss: 'desk:dismiss',
+	list: 'draft:list',
+	openDraft: 'draft:open',
+	removeDraft: 'draft:remove',
+	showDamaged: 'draft:damaged',
 	open: 'file:open',
-	reopen: 'file:reopen',
+	openFileOf: 'file:open-again',
 	dropped: 'file:dropped',
 	save: 'file:save',
 	export: 'file:export',
-	look: 'file:look',
-	readDrafts: 'drafts:read',
-	setDraft: 'drafts:set',
-	removeDraft: 'drafts:remove',
-	/** To the page: drafts cannot be written, or can be again. */
-	draftProblem: 'drafts:problem',
-	/** To the page: the window is about to close. And its answer. */
+	/** To the page: the window is about to close. And the answer, when the page has said what it shows. */
 	closing: 'window:closing',
 	readyToClose: 'window:ready',
 	/** To the page: something was chosen in the menu. */
@@ -49,30 +53,36 @@ export interface Problem {
 	problem: string;
 }
 
+/** `version` is the last text of the page that this is about. */
+export type VersionedState = DeskState & { version: number };
+
 /** All that the page can ask of the program around it. `preload.ts` puts it in `window.distill`. */
 export interface Bridge {
 	startLean(onmessage: (message: ToPage) => void): { send(message: FromPage): void; stop(): void };
-	openFile(): Promise<OpenedFile | Problem | undefined>;
-	/** The page has a file only if a person has dropped it there, and never learns where it is. */
-	openDropped(file: File): Promise<OpenedFile | Problem | undefined>;
-	reopenFile(id: string): Promise<OpenedFile | Problem | undefined>;
-	saveFile(
-		id: string,
-		name: string,
-		text: string,
-		isElsewhere: boolean
-	): Promise<{ name: string } | Problem | undefined>;
-	exportFile(name: string, text: string): Promise<{ name: string } | Problem | undefined>;
-	lookAtFile(id: string, text: string): Promise<FileState | undefined>;
-	/** What the page keeps. The program has it in memory at once, and on the disk soon after. */
-	drafts: {
-		all(): [key: string, value: string][];
-		set(key: string, value: string): void;
-		remove(key: string): void;
-		onProblem(run: (problem: DraftProblem | undefined) => void): () => void;
+	/** Everything about the author's documents. `documents.ts` is behind it, and knows more than the page. */
+	desk: {
+		opening(): Opening | undefined;
+		/** The page counts what it says, and `state` gives the number back. */
+		put(id: string, version: number, source: string, isSample: boolean): void;
+		onState(run: (state: VersionedState) => void): () => void;
+		dismiss(notice: DeskNotice): void;
+		list(): Promise<DraftEntry[]>;
+		openDraft(id: string): Promise<Opening | Problem | undefined>;
+		remove(id: string): Promise<void>;
+		showDamaged(): void;
+		open(): Promise<Opening | Problem | undefined>;
+		openFileOf(id: string): Promise<Opening | Problem | undefined>;
+		/** The page has a file only if a person has dropped it there, and never learns where it is. */
+		openDropped(file: File): Promise<Opening | Problem | undefined>;
+		save(
+			id: string,
+			source: string,
+			isElsewhere: boolean
+		): Promise<{ name: string } | Problem | undefined>;
+		export(name: string, text: string): Promise<{ name: string } | Problem | undefined>;
 	};
-	/** Calls `run` before the window closes, which waits for its answer. */
-	onClosing(run: (what: 'keep' | 'save') => Promise<OpenAtClosing>): () => void;
+	/** Calls `run` before the window closes, which waits until it has said what it shows. */
+	onClosing(run: () => void): () => void;
 	/** Calls `run` for what is chosen in the menu, until the function that it returns is called. */
 	onCommand(run: (command: Command) => void): () => void;
 }

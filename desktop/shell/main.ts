@@ -6,16 +6,18 @@ import {
 	Menu,
 	protocol,
 	session,
+	shell,
 	type IpcMainEvent,
 	type IpcMainInvokeEvent,
 	type MenuItemConstructorOptions
 } from 'electron';
+import { unwatchFile, watchFile } from 'node:fs';
 import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Command, OpenAtClosing } from '../../src/lib/platform/platform.ts';
+import type { Command, DeskNotice } from '../../src/lib/platform/platform.ts';
 import { CHANNELS } from './bridge.ts';
 import { mayClose } from './closing.ts';
-import { createDocuments } from './documents.ts';
+import { createDocuments, type Questions } from './documents.ts';
 import { createDrafts } from './drafts.ts';
 import type { LeanInstall } from './lean.ts';
 import { ORIGIN, SCHEME, servePage } from './page.ts';
@@ -83,7 +85,14 @@ const warn = async (message: string, detail: string, go: string) => {
 	return response === 1;
 };
 
-const documents = createDocuments(join(app.getPath('userData'), 'documents.json'), {
+const toPage = (channel: string, ...values: unknown[]) => {
+	if (window && !window.webContents.isDestroyed()) window.webContents.send(channel, ...values);
+};
+
+const drafts = createDrafts(join(app.getPath('userData'), 'drafts'), () =>
+	documents.draftsChanged()
+);
+const questions: Questions = {
 	whichFile: async () =>
 		(await dialog.showOpenDialog(window!, { filters, properties: ['openFile'] })).filePaths[0],
 	whereToSave: async (name) =>
@@ -94,9 +103,11 @@ const documents = createDocuments(join(app.getPath('userData'), 'documents.json'
 				properties: ['showOverwriteConfirmation']
 			})
 		).filePath || undefined,
-	mayReplace: (name) =>
+	mayReplace: (name, isKnown) =>
 		warn(
-			`${name} was changed by another program.`,
+			isKnown
+				? `${name} was changed by another program.`
+				: `${name} has changed since you had it open here.`,
 			'If you save now, those changes are lost. To keep both, choose “Save as…” in the File menu.',
 			'Replace'
 		),
@@ -106,6 +117,16 @@ const documents = createDocuments(join(app.getPath('userData'), 'documents.json'
 			'Distill may not put a new file into this folder, so it would have to write over the old text. If the disk is full or the computer stops meanwhile, both are lost.',
 			'Save anyway'
 		)
+};
+const documents = createDocuments(join(app.getPath('userData'), 'documents.json'), questions, {
+	drafts,
+	onstate: (state) => toPage(CHANNELS.state, state),
+	watch(path, run) {
+		// This also sees a file that is replaced as a whole, and one on another computer.
+		const listener = () => run();
+		watchFile(path, { interval: 1000 }, listener);
+		return () => unwatchFile(path, listener);
+	}
 });
 
 /** Answers the page, and nothing else that asks. What it is told about an error is in words for the author. */
@@ -126,33 +147,45 @@ const text = (value: unknown): string => {
 	return value;
 };
 
-answer(CHANNELS.open, () => documents.open());
+answer(CHANNELS.open, documents.open);
 answer(CHANNELS.dropped, async (path) =>
 	path === ''
 		? { problem: 'This could not be opened. Choose “Open…” in the File menu.' }
 		: documents.openAt(text(path))
 );
-answer(CHANNELS.reopen, (id) => documents.reopen(text(id)));
-answer(CHANNELS.look, (id, now) => documents.look(text(id), text(now)));
-answer(CHANNELS.save, (id, name, now, isElsewhere) =>
-	documents.save(text(id), text(name), text(now), isElsewhere === true)
+answer(CHANNELS.openFileOf, (id) => documents.openFileOf(text(id)));
+answer(CHANNELS.save, (id, source, isElsewhere) =>
+	documents.save(text(id), text(source), isElsewhere === true)
 );
 answer(CHANNELS.export, (name, now) => documents.export(text(name), text(now)));
 
-// ── Drafts ──
+// ── The open document and the drafts ──
 
-const drafts = createDrafts(join(app.getPath('userData'), 'drafts'), (problem) =>
-	window?.webContents.send(CHANNELS.draftProblem, problem)
+ipcMain.on(CHANNELS.opening, (event) => {
+	event.returnValue = isPage(event) ? (documents.opening() ?? null) : null;
+});
+/** Hears the page, and nothing else. An error in here would end the app, and only a page that is not ours makes one. */
+function hear(channel: string, what: (...values: unknown[]) => void) {
+	ipcMain.on(channel, (event, ...values) => {
+		if (!isPage(event)) return;
+		try {
+			what(...values);
+		} catch (error) {
+			console.error(error);
+		}
+	});
+}
+
+hear(CHANNELS.put, (id, version, source, isSample) =>
+	documents.put(text(id), Number(version), text(source), isSample === true)
 );
-ipcMain.on(CHANNELS.readDrafts, (event) => {
-	event.returnValue = isPage(event) ? drafts.all() : [];
-	if (drafts.problem()) event.sender.send(CHANNELS.draftProblem, drafts.problem());
-});
-ipcMain.on(CHANNELS.setDraft, (event, key: unknown, value: unknown) => {
-	if (isPage(event) && typeof key === 'string' && typeof value === 'string') drafts.set(key, value);
-});
-ipcMain.on(CHANNELS.removeDraft, (event, key: unknown) => {
-	if (isPage(event) && typeof key === 'string') drafts.remove(key);
+hear(CHANNELS.dismiss, (notice) => documents.dismiss(notice as DeskNotice));
+answer(CHANNELS.list, async () => documents.list());
+answer(CHANNELS.openDraft, (id) => documents.openDraft(text(id)));
+answer(CHANNELS.removeDraft, async (id) => documents.remove(text(id)));
+let damaged: string[] = [];
+hear(CHANNELS.showDamaged, () => {
+	if (damaged[0] !== undefined) shell.showItemInFolder(damaged[0]);
 });
 
 // ── The menu ──
@@ -216,18 +249,22 @@ app.on('web-contents-created', (_event, contents) => {
 	contents.setWindowOpenHandler(() => ({ action: 'deny' }));
 });
 
-/** The page's answer to what it is asked before the window closes. */
-function askPage(what: 'keep' | 'save'): Promise<OpenAtClosing> {
+let asked = 0;
+/** Has the page say what it shows. The order of the messages is kept, so when it answers, that is here. */
+function askPage(): Promise<void> {
 	return new Promise((resolve) => {
 		const contents = window?.webContents;
-		if (!contents || contents.isCrashed()) return resolve({ draftId: '', isInFile: false });
-		ipcMain.once(CHANNELS.readyToClose, (event, open) => {
-			const isInFile = isPage(event) && open?.isInFile === true;
-			resolve({ draftId: String(open?.draftId ?? ''), isInFile });
+		if (!contents || contents.isCrashed()) return resolve();
+		const number = ++asked;
+		ipcMain.on(CHANNELS.readyToClose, (event, answered) => {
+			if (isPage(event) && answered === number) resolve();
 		});
-		contents.send(CHANNELS.closing, what);
+		contents.send(CHANNELS.closing, number);
 	});
 }
+
+const listOf = (names: string[]) =>
+	names.length < 2 ? names.join() : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 
 let isQuitting = false;
 let isClosing = false;
@@ -237,35 +274,39 @@ async function closeWindow() {
 	isClosing = true;
 	const may = await mayClose({
 		askPage,
+		changes: documents.changes,
 		filesAreSaved: documents.settle,
-		writeDrafts: async () =>
-			(await drafts.settle()).flatMap(
-				(key) => /^distill:draft:[^:]*:(.*)@[^@]*$/.exec(key)?.[1] ?? []
-			),
-		async askAboutLoss(whose) {
-			if (whose === 'others') {
-				const isAgreed = await warn(
-					'Not all of your drafts are kept.',
-					'Distill cannot write to the disk. The document that you see is safe, but the last changes to another one are not. You find it in the File menu, and can save it to a file.',
-					'Close anyway'
-				);
-				return isAgreed ? 'discard' : 'cancel';
-			}
+		draftsAreWritten: drafts.settle,
+		lost: documents.lost,
+		async save(id) {
+			const result = await documents.save(id, undefined, false);
+			if (result && 'problem' in result)
+				await dialog.showMessageBox(window!, { type: 'error', message: result.problem });
+			return result !== undefined && 'name' in result;
+		},
+		async askAboutLoss(lost) {
+			const names = listOf(lost.map(({ title }) => `“${title}”`));
 			const { response } = await dialog.showMessageBox(window!, {
 				type: 'warning',
-				message: 'Your last changes are not kept.',
-				detail:
-					'Distill cannot write to the disk, so there is no draft of them. If you do not save the document to a file, they are lost.',
+				message:
+					lost.length === 1
+						? 'Your last changes are not kept.'
+						: `Your last changes to ${lost.length} documents are not kept.`,
+				detail: `Distill cannot write to the disk, so there is no draft of what you did last in ${names}. If you do not save ${
+					lost.length === 1 ? 'it to a file, it is' : 'them to files, they are'
+				} lost.`,
 				buttons: ['Save…', 'Cancel', 'Close without saving'],
 				defaultId: 0,
 				cancelId: 1
 			});
 			return (['save', 'cancel', 'discard'] as const)[response];
 		},
-		askToWait: async () =>
+		askToWait: async (what) =>
 			!(await warn(
-				'Distill is still saving.',
-				'The disk or the network is slow. If you close now, the file may not have your last changes.',
+				what === 'page' ? 'Distill is still busy.' : 'Distill is still saving.',
+				what === 'page'
+					? 'The document is large, or the computer is slow. If you close now, your last words may be missing.'
+					: 'The disk or the network is slow. If you close now, the file may not have your last changes.',
 				'Close anyway'
 			))
 	}).catch((error) => {
@@ -299,6 +340,8 @@ function openWindow() {
 		event.preventDefault();
 		void closeWindow();
 	});
+	// Who comes back from another program may have changed the file there.
+	window.on('focus', () => void documents.look());
 	window.on('closed', () => {
 		window = undefined;
 	});
@@ -346,7 +389,7 @@ if (!app.requestSingleInstanceLock()) {
 		// What an earlier run could not delete, such as after a crash. There is only one app at a time.
 		await rm(install.work, { recursive: true, force: true }).catch(console.error);
 		await mkdir(install.work, { recursive: true });
-		await drafts.load();
+		damaged = await documents.load();
 		openWindow();
 		app.on('activate', () => {
 			if (!window) openWindow();

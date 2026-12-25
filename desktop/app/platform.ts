@@ -1,6 +1,7 @@
 import type { LeanConnection } from '$lib/lean/connection';
 import type { Guard, GuardState, Platform } from '$lib/platform/platform';
-import type { Bridge, FromPage, Problem } from '../shell/bridge';
+import type { Bridge, FromPage } from '../shell/bridge';
+import { createAppDesk } from './desk';
 
 declare global {
 	interface Window {
@@ -76,60 +77,11 @@ function startLean(): LeanConnection {
 	return connection;
 }
 
-async function orThrow<T extends object>(
-	result: Promise<T | Problem | undefined>
-): Promise<T | undefined> {
-	const value = await result;
-	if (value && 'problem' in value) throw new Error(value.problem);
-	return value as T | undefined;
-}
-
-/** What the page keeps, as a browser would have it. The program around it writes it to files. */
-function createStorage(): ReturnType<Platform['drafts']> {
-	const values = new Map(window.distill.drafts.all());
-	return {
-		get length() {
-			return values.size;
-		},
-		key: (index) => [...values.keys()][index] ?? null,
-		getItem: (key) => values.get(key) ?? null,
-		setItem(key, value) {
-			values.set(key, value);
-			window.distill.drafts.set(key, value);
-		},
-		removeItem(key) {
-			values.delete(key);
-			window.distill.drafts.remove(key);
-		}
-	};
-}
-let storage: ReturnType<typeof createStorage> | undefined;
-const lasting = () => (storage ??= createStorage());
-
 /** The app: Lean runs on this computer, files are the author's own, and there is one window. */
 export const desktop: Platform = {
 	connectToLean: startLean,
 	noConnection: '',
 	guard,
-	files: {
-		async open() {
-			const file = await orThrow(window.distill.openFile());
-			return file && { read: async () => file };
-		},
-		save: ({ id, name, text }, isElsewhere = false) =>
-			orThrow(window.distill.saveFile(id, name, text, isElsewhere)),
-		export: (name, text) => orThrow(window.distill.exportFile(name, text)),
-		kept: {
-			look: (id, text) => orThrow(window.distill.lookAtFile(id, text)),
-			dropped: (file) => orThrow(window.distill.openDropped(file)),
-			reopen: (id) => orThrow(window.distill.reopenFile(id))
-		}
-	},
-	drafts: lasting,
-	onDraftProblem: (run) => window.distill.drafts.onProblem(run),
-	// The app goes on with the same document when it is opened again.
-	openDraft: lasting,
-	keeper: { name: 'Distill', where: 'on this computer' },
-	onClosing: (run) => window.distill.onClosing(run),
+	createDesk: createAppDesk,
 	onCommand: (run) => window.distill.onCommand(run)
 };

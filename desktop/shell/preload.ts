@@ -18,22 +18,26 @@ const bridge: Bridge = {
 			stop: () => port1.close()
 		};
 	},
-	openFile: () => ipcRenderer.invoke(CHANNELS.open),
-	openDropped: (file) => ipcRenderer.invoke(CHANNELS.dropped, webUtils.getPathForFile(file)),
-	reopenFile: (id) => ipcRenderer.invoke(CHANNELS.reopen, id),
-	saveFile: (...file) => ipcRenderer.invoke(CHANNELS.save, ...file),
-	exportFile: (name, text) => ipcRenderer.invoke(CHANNELS.export, name, text),
-	lookAtFile: (id, text) => ipcRenderer.invoke(CHANNELS.look, id, text),
-	drafts: {
-		all: () => ipcRenderer.sendSync(CHANNELS.readDrafts),
-		set: (key, value) => ipcRenderer.send(CHANNELS.setDraft, key, value),
-		remove: (key) => ipcRenderer.send(CHANNELS.removeDraft, key),
-		onProblem: (run) => listen(CHANNELS.draftProblem, run)
+	desk: {
+		opening: () => ipcRenderer.sendSync(CHANNELS.opening) ?? undefined,
+		put: (...text) => ipcRenderer.send(CHANNELS.put, ...text),
+		onState: (run) => listen(CHANNELS.state, run),
+		dismiss: (notice) => ipcRenderer.send(CHANNELS.dismiss, notice),
+		list: () => ipcRenderer.invoke(CHANNELS.list),
+		openDraft: (id) => ipcRenderer.invoke(CHANNELS.openDraft, id),
+		remove: (id) => ipcRenderer.invoke(CHANNELS.removeDraft, id),
+		showDamaged: () => ipcRenderer.send(CHANNELS.showDamaged),
+		open: () => ipcRenderer.invoke(CHANNELS.open),
+		openFileOf: (id) => ipcRenderer.invoke(CHANNELS.openFileOf, id),
+		openDropped: (file) => ipcRenderer.invoke(CHANNELS.dropped, webUtils.getPathForFile(file)),
+		save: (...document) => ipcRenderer.invoke(CHANNELS.save, ...document),
+		export: (name, text) => ipcRenderer.invoke(CHANNELS.export, name, text)
 	},
 	onClosing: (run) =>
-		listen<'keep' | 'save'>(CHANNELS.closing, async (what) =>
-			ipcRenderer.send(CHANNELS.readyToClose, await run(what).catch(() => undefined))
-		),
+		listen(CHANNELS.closing, (number) => {
+			run();
+			ipcRenderer.send(CHANNELS.readyToClose, number);
+		}),
 	onCommand: (run) => listen(CHANNELS.command, run)
 };
 
