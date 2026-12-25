@@ -193,6 +193,8 @@ private def elabCaseWithParts (headerRef : Syntax) (facts : Array Syntax) (objec
   -- The facts can now be read where they hold, which is what hovering over them needs.
   withMainContext do
     for fact in facts do discard <| elabDistillProp fact
+    for d in ← getLCtx do
+      if objects.contains d.userName then noteName headerRef d.userName d.toExpr (isNew := true)
   withRef headerRef (recordLeanTactic lean)
   runCaseBranch headerRef (← getMainGoal) childTacs
   setGoals (goals.take idx ++ goals.drop (idx + 1))

@@ -314,7 +314,9 @@ private def isCalled (noun : Syntax) (type : Expr) : TermElabM Bool := do
   -- "The function f" does not say from where to where. "The integer 3" says more than `3`.
   if !stx[0].getArgs.any (·.isOfKind dcSlot) && !type.getAppFn.isMVar && !e.isMVar then
     if ← isCalled stx[0] type then return e
-  Term.elabTermEnsuringType stx[1] (← Term.elabType (mkNode ``conceptType #[stx[0]]))
+  let type ← Term.elabType (mkNode ``conceptType #[stx[0]])
+  try Term.withoutErrToSorry (Term.withSynthesize (Term.elabTermEnsuringType stx[1] type))
+  catch _ => throwErrorAt stx[1] "'{(stx[1].reprint.getD "").trimAscii}' is not {if ("aeiou".toList.contains ((wordsOf stx[0]).toList.headD ' ')) then "an" else "a"} {wordsOf stx[0]}"
 
 @[term_elab Distill.English.conceptType] def elabConceptType : Term.TermElab := fun stx _ => do
   if stx[0].isOfKind dcUnknown then
@@ -588,7 +590,8 @@ private def formula (stx : Syntax) : Term :=
 def says (concept : Syntax) (subjects : Array Term) : Term :=
   term (mkNode ``conceptTerm #[mkNullNode, concept, mkNullNode (subjects.map (·.raw))])
 
-private def called (noun : Syntax) (x : Term) : Term := term (mkNode ``calledTerm #[noun, x])
+/-- "The integer 3", where the noun has to be a word for its type -/
+def called (noun : Syntax) (x : Term) : Term := term (mkNode ``calledTerm #[noun, x])
 
 private def conjunction (ps : Array Term) : MacroM Term :=
   match ps.back? with

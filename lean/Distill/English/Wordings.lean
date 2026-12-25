@@ -113,7 +113,8 @@ scoped wording (priority := high) Move.witness
   "(For|As) a counterexample, ~ (let|take|consider|choose|set|suppose) {values}"
 scoped wording Move.witness "(This|The (statement|claim)) (fails|is (false|not true)|does not hold) (for|when|if) {values}"
 scoped wording (priority := high) Move.witness "[The {kind}] {values} is a counterexample"
-scoped wording Move.witness "[The {kind}] {value} is a counterexample [[,] (since|because|as) {facts}] {notes}"
+scoped wording (priority := high) Move.witness "The {kind} {value} is a counterexample [[,] (since|because|as) {facts}]"
+scoped wording Move.witness "{value} is a counterexample [[,] (since|because|as) {facts}]"
 scoped wording (priority := high) Move.witness
   "[(We claim that|We show that|Setting)] {values} {works}"
 

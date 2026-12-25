@@ -168,7 +168,24 @@ private def supposeOpposite? (g : MVarId) (fact : Expr) : TacticM Bool := g.with
   replaceMainGoal [← supposeContrary g fact]
   return true
 
-/-- "Suppose a ≤ 5 and b ≤ 5", when "a > 5 or b > 5" is to be shown: the opposite in other words. -/
+/-- A proof of `claim` by arithmetic, from nothing else that is known. -/
+private def arithmeticAlone? (claim : Expr) : TacticM (Option Expr) := withMainContext do
+  let saved ← saveState
+  try
+    let pf ← mkFreshExprSyntheticOpaqueMVar claim
+    let goals ← getGoals
+    let facts ← (← getLCtx).decls.toArray.filterMap id |>.filterM fun d => isProp d.type
+    setGoals [← pf.mvarId!.tryClearMany (facts.map (·.fvarId))]
+    withEnableInfoTree false <| withoutRecover <| evalTactic (← `(tactic| (first | omega | (constructor <;> intro h <;> omega))))
+    setGoals goals
+    return some (← instantiateMVars pf)
+  catch _ =>
+    undo saved
+    return none
+
+/-- "Suppose a ≤ 5 and b ≤ 5", when "a > 5 or b > 5" is to be shown: the opposite in other words. It has to be about the
+same objects, mean the same whatever is known of them, and be possible. If not, "Suppose that n + 1 = n" would be the
+opposite of everything that is true of `n`. -/
 private def supposeEquivalent? (fact : Expr) : TacticM Bool := withMainContext do
   let g ← getMainGoal
   let target ← instantiateMVars (← g.getType)
@@ -177,21 +194,19 @@ private def supposeEquivalent? (fact : Expr) : TacticM Bool := withMainContext d
     return (← (← getLCtx).findDeclRevM? fun d => do
       return if !d.isImplementationDetail && (← withReducible (isDefEq d.type e)) then some d else none).isSome
   if ← isKnown fact then return false
+  let objects (e : Expr) : Array FVarId := (collectFVars {} e).fvarIds
+  if (objects fact).any (!(objects target).contains ·) || (objects target).any (!(objects fact).contains ·) then return false
   let opposite ← opposite target
   if ← withReducible (isDefEq fact opposite) then return false
-  let same := mkIff opposite fact
+  if (← arithmeticAlone? (mkNot fact)).isSome then return false
+  let some same ← arithmeticAlone? (mkIff opposite fact) | return false
   let saved ← saveState
   try
-    let pf ← mkFreshExprSyntheticOpaqueMVar same
-    let goals ← getGoals
-    setGoals [pf.mvarId!]
-    withEnableInfoTree false <| withoutRecover <| evalTactic (← `(tactic| (constructor <;> intro h <;> omega)))
-    setGoals goals
     let g ← supposeContrary g opposite
     g.withContext do
       let some h := (← getLCtx).lastDecl | throwError "nothing was supposed"
       let name ← mkPropHypName fact
-      let (_, g) ← (← g.assert name fact (← mkAppM ``Iff.mp #[← instantiateMVars pf, h.toExpr])).intro1P
+      let (_, g) ← (← g.assert name fact (← mkAppM ``Iff.mp #[same, h.toExpr])).intro1P
       replaceMainGoal [g]
       recordLeanTactic s!"have {name} : {← ppExprOneLine fact} := by omega"
     return true
@@ -379,7 +394,7 @@ partial def assumeOneProp (item : Syntax) (expected : Expr) :
     let given ← knownFacts
     let known := if given.isEmpty then "Nothing is given here" else s!"What is known is that {given}"
     throwErrorAt item "it is not given that {said}, so with this the proof is only about a special case. {known}. To look at \
-      one case after another, write 'Case 1: {said}.'"
+      one case after another, write \"Case 1: {said}.\""
   let dom := tWhnf.bindingDomain!
   if ← isDefEq dom expected then
     let hypName ← mkPropHypName expected

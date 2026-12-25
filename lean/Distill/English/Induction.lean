@@ -125,6 +125,11 @@ private def inductionCase : AskingElab := fun ref move _ steps => do
 @[distill_indented_section Move.inductionCase]
 def elabInductionCaseWithSteps := inductionCase.section
 
+/-- Marks where a sentence names the object of an induction that is over, so that it counts as read. -/
+structure InductionOn where
+  object : Name
+  deriving TypeName
+
 /-- "By induction, the result holds for all n." comes after both parts are shown. -/
 scoped syntax (name := dcByInduction)
   (&"By " <|> &"by ") (&"the " &"principle " &"of ")? (&"mathematical ")? &"induction" notFollowedBy(&"on ") (", ")?
@@ -137,7 +142,14 @@ scoped syntax (name := dcByInduction)
   if !(← getGoals).isEmpty then
     throwErrorAt ref "the induction is not finished: {← (← getMainGoal).withContext (do ppExprOneLine (← getMainTarget))} is left to show"
   let said := ref.getArgs.back!
-  if said.isOfKind ``dpProposition then elabForwardStep #[] said .none (allowPostClose := true)
+  if said.isOfKind ``dpProposition then return ← elabForwardStep #[] said .none (allowPostClose := true)
+  -- "The result holds for all n" has to be about the object of the induction, and nothing is called `n` any more.
+  let some object := said.find? (·.isIdent) | return
+  let some (_, bases) := (← getGoalTracking).inductionObjects.find? (·.1 == object.getId.eraseMacroScopes)
+    | throwErrorAt object "the induction is not on {object}"
+  let says (word : String) := (said.find? fun s => s matches .atom _ w && s.getAtomVal.trimAscii.toString.startsWith word).isSome
+  if says "integer" && bases.contains "0" then throwErrorAt object "the induction is on a natural number, and not on every integer"
+  pushInfoLeaf (.ofCustomInfo { stx := object, value := .mk ({ object := object.getId } : InductionOn) })
 
 @[distill_clause Move.supposeFor]
 def elabSupposeFor : ClauseElab := onMove fun ref move _ => do
@@ -148,7 +160,7 @@ def elabSupposeFor : ClauseElab := onMove fun ref move _ => do
     if !(← isStep g) && (← others.anyM isStep) then
       leaveFlatCase
       if let some i := (← (← getGoals).mapM isStep).idxOf? true then goToGoal i
-  if ← nameInductionObject object.getId then return ()
+  if ← nameInductionObject object.getId object then return ()
   -- The goal can also say it: `∀ k, P k → P (k + 1)`.
   let name := object.getId
   let g ← getMainGoal

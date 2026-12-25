@@ -33,7 +33,11 @@ private def suppose : AskingElab := fun ref move _ steps => do
     replaceMainGoal [g]
     g.withContext do
       let needed : Obligation := { claim := fact }
+      let some supposed := (← getLCtx).lastDecl | throwUnsupportedSyntax
       let (pf, evidence) ← needed.prove ref steps
+      -- Something that holds anyway is no reason why the opposite cannot hold.
+      unless pf.hasSorry || pf.containsFVar supposed.fvarId || (← instantiateMVars pf).containsFVar supposed.fvarId do
+        throwErrorAt contrary "it holds anyway that {← inWords fact}, so this is not the opposite of what is to be shown"
       let h ← mkPropHypName fact
       let (fvar, g) ← (← g.assert h fact pf).intro1P
       replaceMainGoal [g]

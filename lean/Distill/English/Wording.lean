@@ -232,7 +232,7 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
     -- What the sentence gives is for the links that do not say why they hold.
     let links := (chain.getArgs.extract 1 chain.getNumArgs).map fun link =>
       { claim := link[0], right := link[0][2]
-        facts := if link[1].getNumArgs == 0 then facts else #[]
+        facts
         reason := { notes := link[1].getArgs } }
     return .calculate chain[0] links
   | ``Move.apply =>
@@ -277,9 +277,11 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
       (slot `objects).elim #[] (extractVarList · |>.map (·.raw))
     return .obtain objects facts sources reason
   | ``Move.witness =>
-    if let some value := slot `value then return .witness #[mkIdent .anonymous] #[value] false
+    -- "The integer 3 is a counterexample"
+    let ofKind (value : Syntax) := (slot `kind).elim value fun noun => called noun[0] ⟨value⟩
+    if let some value := slot `value then return .witness #[mkIdent .anonymous] #[ofKind value] false facts
     let values := (← slot `values)[0].getSepArgs
-    return .witness (values.map (·[0])) (values.map (·[2])) !(slot `works).isNone
+    return .witness (values.map (·[0])) (values.map (ofKind ·[2])) (slot `works).isSome facts
   | ``Move.define =>
     let values := (← slot `values)[0].getSepArgs
     return .define (values.map (·[0])) (values.map (·[2]))

@@ -84,8 +84,9 @@ inductive Move (φ ρ : Type) where
   from them, or is the last one mentioned. Without `objects`, `facts` is one phrase that names them:
   "an even integer n". -/
   | obtain (objects facts sources : Array φ) (reason : ρ)
-  /-- What the goal says exists: these `values` for `objects`. `works` if nothing is left to show. -/
-  | witness (objects values : Array φ) (works : Bool)
+  /-- What the goal says exists: these `values` for `objects`. `works` if nothing is left to show. `facts` say why a
+  counterexample is one. -/
+  | witness (objects values : Array φ) (works : Bool) (facts : Array φ := #[])
   /-- Call these `values` by the names `objects` from now on. -/
   | define (objects values : Array φ)
   /-- The case where `fact` holds goes in the same way as the case before it. -/
@@ -533,7 +534,9 @@ where go : Move Formula Reason → MetaM Phrase
       Core.say (s!"\{by}{since.decapitalize}we can choose \{objects}{such}.") slots
   | .define objects values => return Core.say "Let {given}." [("given", listPhrases (← givenValues objects values))]
   | .sameCase fact => return Core.say "The same argument works if {fact}." [("fact", ← fact.asClaim)]
-  | .witness objects values works => do
+  | .witness objects values works facts => do
+    -- Only an author says why a counterexample is one. Distill has that as a step.
+    unless facts.isEmpty do throwError "there is no sentence for a value with a reason"
     let given ← givenValues objects values
     return Core.say (if !works then "Take {given}."
       else if given.length == 1 then "We claim that {given} works." else "We claim that {given} work.")

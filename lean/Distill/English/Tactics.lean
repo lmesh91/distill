@@ -44,13 +44,26 @@ private def elabSentWithRecovery (refStx body : Syntax) : TacticM Unit := withCu
   introduceForSentence body
   modifyGoalTracking fun gt => { gt with currentStepIdx := gt.currentStepIdx + 1 }
   let saved ← saveState
+  let before ← getObjects
   -- Each sentence has its own time limit, so a long proof is not cut off part way.
-  try withCurrHeartbeats (withRef refStx (elabSentBody body))
+  try
+    withCurrHeartbeats (withRef refStx (elabSentBody body))
+    noteNewObjects before
   catch e =>
     restoreState saved
     if e matches .error .. then if ← withRef refStx (againForGranted body (elabSentBody body)) then return
     logStepErrorAt (partOf refStx e.getRef) e.toMessageData
     recoverAfterSentenceError body
+where
+  getObjects : TacticM LocalContext := do
+    if (← getGoals).isEmpty then return {} else withMainContext getLCtx
+  /-- The sentence gives these their names, so what has the name there is known, as it is where Lean introduces something. -/
+  noteNewObjects (before : LocalContext) : TacticM Unit := do
+    if (← getGoals).isEmpty then return
+    withMainContext do
+      for d in ← getLCtx do
+        if d.isImplementationDetail || (before.find? d.fvarId).any (·.userName == d.userName) then continue
+        noteName body d.userName d.toExpr (isNew := true)
 
 /-- At the end of a proof: what a counterexample has to do, or that an object is the only one, is left to the
 reader if it is routine, and shown as a detail. -/
@@ -219,7 +232,7 @@ def elabStrayIndent (headerSent : Syntax) (childTacs : Array Syntax)
   withTacticInfoContext headerSent (elabSentWithRecovery headerSent headerSent[0])
   let others := (← getGoals).drop 1
   let isOpening := (headerSent.find? (·.isOfKind ``ddCaseHeader)).isSome || match readMove? (← getEnv) (clauseOf (← getEnv) (mainClause headerSent[0])) with
-    | some (.introduce _) | some (.suppose _) => true
+    | some (.introduce _) | some (.suppose _) | some (.supposeFor ..) => true
     | _ => false
   let errorsBefore := (← getThe Core.State).messages.hasErrors
   let some first := childTacs[0]? | return
@@ -267,17 +280,44 @@ private def runSectionHandler (headerSent : Syntax) (handler : IndentedBlockElab
       return if ← withRef headerSent (againForGranted headerSent[0] run) then none else some e
   if let some e := failure? then logStepErrorAt headerSent e.toMessageData
 
+/-- What comes after the first clause of a sentence, and the sentence without it. -/
+private def splitSentence (sentence : Syntax) : Syntax × Array Syntax :=
+  let body := unwrapChoice sentence[0] (some ``dsbPrefixed)
+  let place := if body.isOfKind ``dsbPrefixed then 2 else 1
+  if !body.isOfKind ``dsbPrefixed && !body.isOfKind ``dsbPlain then (sentence, #[]) else
+    (sentence.setArg 0 (body.setArg place (body[place].setArgs #[])), body[place].getArgs)
+
+/-- A sentence with steps that are indented under it. Every part of the sentence is carried out: "Inductive step: Suppose that P."
+has the steps under "Suppose that P.", and that is the first step of the case. If a sentence goes on in another way, such as
+"…, so Q", the steps come after all of it. -/
+private partial def elabSentenceWithSteps (sentence : Syntax) (steps : Array Syntax) : TacticM Unit := do
+  let (first, others) := splitSentence sentence
+  if others.isEmpty then
+    -- This is no step, so nothing else is recorded for it.
+    let isName ← tryCatch (onlyNamesCase (mainClause sentence[0]))
+      fun e => do logStepErrorAt sentence e.toMessageData; return true
+    if isName then for step in steps do evalTactic step
+    else match findIndentedSectionHandler? (← getEnv) sentence[0] with
+      | some (_, handler) => runSectionHandler sentence handler steps
+      | none => elabStrayIndent sentence steps
+  else match findIndentedSectionHandler? (← getEnv) first[0], others[0]![0].getKind with
+    | some (key, handler), ``dlColon =>
+      -- A claim says itself what is wrong with steps under it.
+      if key == ``Move.claim || key == ``dscBareClaim then runSectionHandler sentence handler steps else
+        let rest := mkNode ``dsbPrefixed #[mkNullNode, others[0]![1],
+          mkNullNode (others.extract 1 others.size)]
+        let rest := mkNode ``dsSentence #[rest, sentence[1]]
+        runSectionHandler first handler #[mkNode ``dtSentence #[rest, mkNullNode steps]]
+    | some (key, handler), _ =>
+      if key == ``Move.claim || key == ``dscBareClaim then runSectionHandler sentence handler steps else
+        elabStrayIndent sentence steps
+    | none, _ => elabStrayIndent sentence steps
+
 /-- Tactic elaborator for a single English sentence (or any registered indented section). -/
 @[tactic dtSentence] def elabDtSentence : Tactic := fun stx => withoutNewVariables do
   beginSentence
   if stx.getNumArgs == 2 && stx[0].isOfKind ``dsSentence then
-    let headerSent := stx[0]
-    let childTacs := stx[1].getArgs
-    if let some (_, handler) := findIndentedSectionHandler? (← getEnv) headerSent[0] then
-      runSectionHandler headerSent handler childTacs
-      return ()
-    elabStrayIndent headerSent childTacs
-    return ()
+    return ← elabSentenceWithSteps stx[0] stx[1].getArgs
   let sent := stx[0]
   let body := if sent.isOfKind ``dsSentence then sent[0] else sent
   -- A block header with nothing under it yet (`Case P holds.`) is an unfinished block, unless the

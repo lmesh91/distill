@@ -35,6 +35,10 @@ scoped syntax (name := dcToyBlock) &"Toy" &"block" &"for" distill_prop : distill
 @[distill_indented_section dcToyBlock]
 def elabToyBlock : IndentedBlockElab := fun headerRef childTacs => do
   if ← syncGoalTrackingDecl then introLeadingBindersAndArrows
+  let some claim := (extractHeaderClauses headerRef[0]).find? (·.isOfKind ``dcToyBlock) | throwUnsupportedSyntax
+  let isGoal ← withMainContext do Meta.isDefEq (← elabDistillProp claim[3]) (← getMainTarget)
+  unless isGoal do
+    throwErrorAt claim "this is not what is to be shown"
   for child in childTacs do evalTactic child
   withRef headerRef (recordSectionWrapper (.custom `toy_section #["toy"]))
 

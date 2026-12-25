@@ -12,6 +12,14 @@ namespace Distill.English
 
 open Lean Meta Elab Tactic Distill.Core
 
+/-- In `stx`, `x` stands for `value`: there is nothing in context with that name. -/
+private partial def noteValue (stx : Syntax) (x : Name) (value : Syntax) : TacticM Unit := withMainContext do
+  let v ← Tactic.elabTerm value none
+  let rec note (stx : Syntax) : TacticM Unit := do
+    if stx.isIdent && stx.getId.eraseMacroScopes == x then Term.addTermInfo' stx v
+    for part in stx.getArgs do note part
+  note stx
+
 /-- "When n = 0, both sides are 0" and "If n = 0, the statement is true", where the goal has `0` in place of `n`:
 nothing here is called `n`, and the rest is about the goal, so `n` only says which goal that is. -/
 private def aboutThisValue? (clause : Syntax) : TacticM (Option Syntax) := do
@@ -35,6 +43,7 @@ private def aboutThisValue? (clause : Syntax) : TacticM (Option Syntax) := do
     let some v ← observing? (Term.withoutErrToSorry <| Tactic.elabTerm value none) | return false
     return (← kabstract goal v).hasLooseBVars
   if !occurs then return none
+  noteValue condition[1] x.getId value
   some <$> clause.replaceM fun s => return if s == claim then some (mkNode dpProp #[condition[3]]) else none
 
 /-- "If n = 0, then Q" in the base case of an induction on `n` is `Q`, where `n` is `0`. -/
@@ -59,8 +68,36 @@ def inBaseCase (clause : Syntax) : TacticM Syntax := do
         withReducible (isDefEq a b)
       if holds then
         let conclusion := mkNode dpProp #[← put condition[3]]
+        -- `n` is `0` here, for everyone who reads the sentence.
+        noteValue condition[1] x value
         return ← clause.replaceM fun s => return if s == claim then some conclusion else none
   return clause
+
+/-- "Base case: n = 0." only says which case this is. Nothing in it is called `n`, so this compares the value with the
+one that the goal is about. -/
+def onlyNamesCase (clause : Syntax) : TacticM Bool := do
+  if (← getGoals).isEmpty then return false
+  let some claim := claimOf? (← getEnv) clause | return false
+  let claim := mainReading claim
+  unless claim.isOfKind dpTerm do return false
+  let `($x:ident = $said) := claim[0] | return false
+  withMainContext do
+    if (← getLCtx).usesUserName x.getId then return false
+    let some (_, values) := (← getGoalTracking).inductionObjects.reverse.find? (·.1 == x.getId) | return false
+    let goal ← instantiateMVars (← getMainTarget)
+    let mut names := #[]
+    for value in values do
+      let .ok stx := Parser.runParserCategory (← getEnv) `term value | continue
+      let some value ← observing? (Term.withoutErrToSorry <| Tactic.elabTerm stx none) | continue
+      -- With several base cases, only one of them is this one.
+      if values.size > 1 && !(← kabstract goal value).hasLooseBVars then continue
+      let some said ← observing? (Term.withoutErrToSorry <| Tactic.elabTermEnsuringType said (← inferType value)) | continue
+      if ← withReducibleAndInstances (isDefEq said value) then
+        Term.addTermInfo' x value
+        return true
+      names := names.push s!"{x.getId} = {← ppExprOneLine value}"
+    if names.isEmpty then return false
+    throwErrorAt claim "this is the case where {" or ".intercalate names.toList}"
 
 /-- "Both sides are 0" says that they are equal. -/
 def finishBothSides (clause : Syntax) : TacticM Unit := do

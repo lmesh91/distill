@@ -22,6 +22,7 @@ private def runLinkedPairs (first : Syntax) (linkedPairs : Array Syntax) (prevGo
   let mut previous := first
   for pair in linkedPairs do
     if pair.getNumArgs >= 2 then
+      if ← onlyNamesCase pair[1] then continue
       let isPredicate := pair[1].isOfKind ``dscPredicate
       let sub ← if isPredicate then claimOfLastSubject previous pair[1] else inBaseCase (← resolveIt (some previous) pair[1])
       if !isPredicate then previous := sub

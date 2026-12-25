@@ -12,6 +12,11 @@ namespace Distill.English
 
 open Lean Meta Elab Tactic Distill.Core
 
+/-- What a sentence gives for the links that do not say why they hold, and whether one of them needed it. -/
+private structure SaidFacts where
+  facts : Array ResolvedFact
+  used : IO.Ref (Array Bool)
+
 /-- A link with its proof, and how Lean says that. -/
 private structure Shown where
   claim : Expr
@@ -23,7 +28,7 @@ private def rightOf (claim : Expr) : Expr :=
   if claim.isAppOfArity ``Membership.mem 5 then claim.appFn!.appArg! else claim.appArg!
 
 /-- Show one link. `left?` is what the last one ended with, so that all are about the same objects. -/
-private def showLink (link : Link Syntax SaidReason) (left? : Option Expr) (prefixReason : ResolvedReason) :
+private def showLink (link : Link Syntax SaidReason) (left? : Option Expr) (prefixReason : ResolvedReason) (said : SaidFacts) :
     TacticM (Shown × Array Syntax) := withMainContext do
   let stx ← match left? with
     | some left => pure <| link.claim.setArg 0 (← Term.exprToSyntax left)
@@ -31,14 +36,21 @@ private def showLink (link : Link Syntax SaidReason) (left? : Option Expr) (pref
   let claim ← elabDistillProp stx
   let (reason, extra, followUps) ← inspectParens link.reason.notes prefixReason
   let found ←
-    if !extra.isEmpty || link.facts.isEmpty then
+    if !link.reason.notes.isEmpty || link.facts.isEmpty then
       proveClaimWithAudit claim (← extra.mapM resolveCitedFact) reason
     else
       -- "Since P and Q, a = b = c": not every link needs both.
       let saved ← saveState
-      try proveClaimWithAudit claim #[] reason catch _ =>
+      try
+        let found ← proveClaimWithAudit claim #[] reason
+        for fact in said.facts, i in [0:said.facts.size] do
+          if fact.fvarIds.any found.usedFVars.contains || (← withReducible (isDefEq fact.prop claim)) then
+            said.used.modify (·.set! i true)
+        pure found
+      catch _ =>
         restoreState saved
-        proveClaimWithAudit claim (← (← chooseFacts link.facts).mapM resolveCitedFact) reason
+        said.used.modify (·.map fun _ => true)
+        proveClaimWithAudit claim said.facts reason
   let lean := match found.recordedLean with
     | .inl term => term
     | .inr tactic => byBlock tactic
@@ -59,11 +71,14 @@ def elabCalculate : ClauseElab := onMove fun ref move prefixReason => do
   let .calculate _ links := move | throwUnsupportedSyntax
   if (← getGoals).isEmpty then throwErrorAt ref "no goals to be solved"
   introLeadingAmbientBinders
+  -- Whatever the sentence gives has to hold, whether or not a link needs it.
+  let facts ← withMainContext do (← chooseFacts ((links.findSome? fun l => if l.facts.isEmpty then none else some l.facts).getD #[])).mapM resolveCitedFact
+  let said : SaidFacts := { facts, used := ← IO.mkRef (facts.map fun _ => false) }
   let mut shown : Array Shown := #[]
   let mut followUps := #[]
   for link in links do
     let left? := shown.back?.map (rightOf ·.claim)
-    let (next, more) ← try showLink link left? prefixReason catch e =>
+    let (next, more) ← try showLink link left? prefixReason said catch e =>
       -- The other links still make sense, so say which one does not.
       withMainContext do
         let claim ← try elabDistillProp link.claim catch _ => throw e
@@ -72,6 +87,8 @@ def elabCalculate : ClauseElab := onMove fun ref move prefixReason => do
     shown := shown.push next
     followUps := followUps ++ more
   withMainContext do
+    for fact in facts, isUsed in ← said.used.get do
+      unless isUsed do logWarningAt fact.stx m!"This gives as a reason that {← inWords fact.prop}, but no part of the calculation needs that."
     let some first := shown[0]? | throwUnsupportedSyntax
     let mut all := some first
     for next in shown.extract 1 shown.size do

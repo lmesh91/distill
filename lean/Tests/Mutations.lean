@@ -144,7 +144,7 @@ run_cmd do
   modify ({ · with infoState := { enabled := true }, messages := {} })
   withReader ({ · with fileMap := (statement ++ rest).toFileMap, snap? := none }) <| elabCommand stx
   if (← get).messages.hasErrors then throwError "{← (← get).messages.toList.mapM (·.data.toString)}"
-  let trees := (← get).infoState.trees.toArray
+  let trees := (← get).infoState.substituteLazy.get.trees.toArray
   set saved
   unless (English.leftOut stx trees).isEmpty do throwError "{English.leftOut stx trees} was read"
   for more in ["  Suppose that m = 5.\n", "  Let k be an integer.\n", "  Then False.\n", "  Suppose that 7 < 5.\n",

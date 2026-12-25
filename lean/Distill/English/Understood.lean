@@ -8,7 +8,7 @@ A statement goes from sentences to binders and a claim, and Lean reads those. A 
 way changes what the theorem says, and nothing that comes later can see it: the kernel checks another theorem, and the
 Lean that is written for it agrees. So this compares the two ends. Lean records every variable, constant and literal that
 it has read, with its place in the text. Whatever is written in a statement and has no such record was not used, and that is
-an error. This does not depend on how the sentences are read, so it also finds the mistakes of a new kind of sentence.
+an error. In a proof, the kernel only checks that the theorem is true, so there the same holds for every sentence. This does not depend on how the sentences are read, so it also finds the mistakes of a new kind of sentence.
 -/
 
 namespace Distill.English
@@ -25,6 +25,8 @@ private partial def leavesOf (stx : Syntax) : Array (Syntax.Range × Syntax) :=
       match args.toList.map leavesOf with
       | [] => #[]
       | first :: rest => first.filter fun (r, _) => rest.all (·.any (·.1 == r))
+    -- What a reason is called is looked up, and a reason that is not found is an error. Nor does Lean read the number of a case.
+    else if [``dpwWord, ``dcCaseNumber, ``ddPart, ``Slot.number, ``Slot.count, ``Slot.property].contains kind then #[]
     else if [numLitKind, strLitKind, scientificLitKind, charLitKind].contains kind then leaf stx
     else args.flatMap leavesOf
   | _ => #[]
@@ -49,9 +51,14 @@ def statementOf (stx : Syntax) : Array Syntax :=
   -- Any other command of Distill has to say here what it is about, or all of it counts.
   | kind => if (`Distill.English).isPrefixOf kind then #[decl] else #[]
 
-/-- What is written in the statement of a command and what Lean has not read. -/
+/-- The sentences of the proofs in a command. The steps that are under a sentence are sentences of their own. -/
+partial def proofSentencesOf (stx : Syntax) : Array Syntax :=
+  let here := if stx.isOfKind ``dtSentence then #[stx[0]] else #[]
+  here ++ stx.getArgs.flatMap proofSentencesOf
+
+/-- What is written in the statement of a command or in its proof and what Lean has not read. -/
 def leftOut (stx : Syntax) (trees : Array InfoTree) : Array Syntax := Id.run do
-  let leaves := (statementOf stx).flatMap leavesOf
+  let leaves := (statementOf stx ++ proofSentencesOf stx).flatMap leavesOf
   if leaves.isEmpty then return #[]
   let read := trees.foldl (init := ({} : Std.HashSet (Nat × Nat))) fun found tree =>
     tree.foldInfo (init := found) fun _ info found =>
@@ -68,7 +75,7 @@ def leftOutLinter : Linter where
     -- With an error, Lean has not read everything, and the author knows it.
     if state.messages.hasErrors then return
     if let some part := (leftOut stx state.infoState.trees.toArray)[0]? then
-      logErrorAt part m!"'{part}' is written in the statement, and Distill has not used it. Say it in another way, or leave it out"
+      logErrorAt part m!"'{part}' is written here, and Distill has not used it. Say it in another way, or leave it out"
 
 initialize addLinter leftOutLinter
 

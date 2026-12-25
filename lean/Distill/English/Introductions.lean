@@ -14,9 +14,9 @@ namespace Distill.English
 
 open Lean Meta Elab Tactic Distill.Core
 
-/-- In the step of an induction, call the object that the author has not named yet `name`. Returns
+/-- In the step of an induction, call the object that the author has not named yet `name`, as `said` does. Returns
 whether there is one. -/
-def nameInductionObject (name : Name) : TacticM Bool := withMainContext do
+def nameInductionObject (name : Name) (said : Syntax) : TacticM Bool := withMainContext do
   let some h := (← getUnassignedInductionObjects)[0]? | return false
   let old ← h.getUserName
   if old != name then
@@ -25,6 +25,7 @@ def nameInductionObject (name : Name) : TacticM Bool := withMainContext do
     recordLeanTactic s!"rename {← ppExprOneLine (← h.getType)} => {name}"
   modifyGoalTracking fun gt => { gt with inductionGoals := gt.inductionGoals.map fun (g, isStep, objects) =>
     (g, isStep, objects.filter (· != h)) }
+  withMainContext (noteName said name (.fvar h) (isNew := true))
   return true
 where
   getUnassignedInductionObjects : TacticM (Array FVarId) := do
@@ -44,7 +45,12 @@ private def nameStrongObject (name : Name) (type? : Option Syntax) : TacticM Boo
   return true
 
 private def introduceObject (xId : Ident) (type? : Option Syntax) : TacticM Unit := do
-  if ← nameInductionObject xId.getId then return ()
+  introduce
+  -- Also if `x` was known already
+  unless (← getGoals).isEmpty do withMainContext do
+    if let some d := (← getLCtx).findFromUserName? xId.getId then Term.addTermInfo' xId d.toExpr
+where introduce : TacticM Unit := do
+  if ← nameInductionObject xId.getId xId then return ()
   withMainContext do
     let g ← getMainGoal
     let goal := g
@@ -78,7 +84,7 @@ private def introduceNamesOf (propStx : Syntax) : TacticM Unit := withMainContex
   let names ← unknownNames propStx
   if names.isEmpty || names.size > 4 then return
   -- "Assume that 3 divides 4 ^ k - 1" names the number in the step of an induction.
-  if h : names.size = 1 then if ← nameInductionObject names[0] then return
+  if h : names.size = 1 then if ← nameInductionObject names[0] propStx then return
   let g ← getMainGoal
   modifyGoalTracking fun gt => { gt with generalGoals := gt.generalGoals.push g }
   let (count, isThere) ← forallTelescopeReducing (← g.getType) fun xs _ => do
@@ -120,7 +126,7 @@ partial def introduceFact (propStx : Syntax) : TacticM Unit := do
   -- "Assume P k for some k ≥ 0" names the number in the step of an induction, and `k ≥ 0` has to be true.
   if let some (phrase, facts) := saidOfSome? propStx then
     if let some d ← observing? (withMainContext (introduced #[] phrase)) then
-      if h : d.names.size = 1 then if ← nameInductionObject d.names[0].getId then
+      if h : d.names.size = 1 then if ← nameInductionObject d.names[0].getId propStx then
         for condition in d.conditions do
           let claim ← withMainContext do instantiateMVars (← Tactic.elabTermEnsuringType condition (mkSort Level.zero))
           discard <| withMainContext (proveClaimWithAudit claim #[] .none)

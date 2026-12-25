@@ -107,6 +107,14 @@ def claimOf? (env : Environment) (c : Syntax) : Option Syntax :=
   | some (.claim #[claim] ..) | some (.apply _ claim _) => some claim
   | _ => none
 
+/-- Remember what `name` is, wherever the sentence `stx` has it outside a formula. Lean remembers that itself for the names
+that it reads in formulas. -/
+partial def noteName (stx : Syntax) (name : Name) (value : Expr) (isNew := false) : TermElabM Unit := do
+  if stx.isIdent then
+    if stx.getId.eraseMacroScopes == name then Term.addTermInfo' stx value (isBinder := isNew)
+  else if [nullKind, choiceKind, groupKind].contains stx.getKind || (`Distill.English).isPrefixOf stx.getKind then
+    for part in stx.getArgs do noteName part name value isNew
+
 /-- Carry out one clause of a sentence. -/
 def elabClause (c : Syntax) (prefixReason : ResolvedReason := .none) : TacticM Unit := do
   let env ← getEnv

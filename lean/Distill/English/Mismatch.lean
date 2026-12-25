@@ -13,7 +13,7 @@ namespace Distill.English
 open Lean Meta Elab Term Distill.Core
 
 /-- What kind of object `e` is, in words. -/
-private def kindOf (e : Expr) : MetaM (Option Phrase) := do
+def kindOf (e : Expr) : MetaM (Option Phrase) := do
   let type ← instantiateMVars (← inferType e)
   if type.isProp then return some (say "a statement" [])
   if type.isForall then return some (say "a function" [])

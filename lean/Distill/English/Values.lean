@@ -1,4 +1,5 @@
 import Distill.English.HypothesisNames
+import Distill.English.Mismatch
 
 /-!
 # Names and values for objects
@@ -29,7 +30,13 @@ def takeValue (x value : Syntax) : TacticM Unit := withMainContext do
     | none => (match target.appArg! with | .lam x .. => x | _ => `x, target.appFn!.appArg!)
   let lctx ← getLCtx
   let name := if x.getId.isAnonymous then lctx.getUnusedName bound.eraseMacroScopes else x.getId.eraseMacroScopes
-  let v ← instantiateMVars (← Tactic.elabTermEnsuringType value type)
+  let v ← try Term.withoutErrToSorry (Tactic.elabTermEnsuringType value type) catch e =>
+    -- "The natural number 3", where an integer is needed
+    let some v ← observing? (Term.withoutErrToSorry (Term.withSynthesize (Term.elabTerm value none))) | throw e
+    let kind (e : Expr) : MetaM String := return (← kindOf e).elim "something else" (·.source)
+    let wanted ← withLocalDeclD `x type fun x => kind x
+    throwErrorAt value "this is {← kind v}, and {wanted} is needed here"
+  let v ← instantiateMVars v
   let lean ← ppExprOneLine v
   let isSame ← if v.isFVar then pure ((← v.fvarId!.getUserName) == name) else pure false
   let (v, g) ← if !isSame then
@@ -37,6 +44,7 @@ def takeValue (x value : Syntax) : TacticM Unit := withMainContext do
       recordLeanTactic s!"let {name} : {← ppExprOneLine type} := {lean}"
       pure (mkFVar fvar, g)
     else pure (v, g)
+  if !x.getId.isAnonymous then g.withContext (Term.addTermInfo' x v (isBinder := !isSame))
   if let some (_, _, body, all) := refuted? then
     return ← g.withContext do
       let claim := mkNot (body.instantiate1 v)

@@ -374,13 +374,16 @@ private def sameCase : AskingElab := fun ref move _ steps => do
 @[distill_indented_section Move.sameCase] def elabSameCaseWithSteps := sameCase.section
 
 private def witness : AskingElab := fun ref move _ steps => do
-  let .witness objects values works := move | throwUnsupportedSyntax
+  let .witness objects values works facts := move | throwUnsupportedSyntax
   for (x, v) in objects.zip values do takeValue x v
   if ← openCounterexample then
-    if works || !steps.isEmpty then
+    -- "…, because 3 is not even" is a step after it.
+    for fact in ← withMainContext (chooseFacts facts) do elabForwardStep #[] fact .none
+    if works || !steps.isEmpty || (!facts.isEmpty && !(← getGoals).isEmpty) then
       let claim ← getMainTarget
       { claim : Obligation }.closeGoal ref steps
     return
+  if let some fact := facts[0]? then throwErrorAt fact "a reason is only needed for a counterexample"
   -- "n = 5 works", when `n` has to be the only one, only says that it is one.
   if works && steps.isEmpty then
     let g ← getMainGoal

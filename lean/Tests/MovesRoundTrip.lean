@@ -29,7 +29,7 @@ private def describe (show_ : φ → String) : Move φ ρ → String
   | .addUp terms => s!"add {list (terms.map (·.2))}"
   | .shortened => "shortened"
   | .obtain objects facts sources _ => s!"obtain {list objects} with {list facts} from {list sources}"
-  | .witness objects values works => s!"witness {list objects} = {list values} {works}"
+  | .witness objects values works facts => s!"witness {list objects} = {list values} {works} {list facts}"
   | .define objects values => s!"define {list objects} = {list values}"
   | .sameCase fact => s!"same case {show_ fact}"
   | .suppose fact => s!"suppose {show_ fact}"
@@ -69,7 +69,7 @@ private def formulasOf : Move Formula Reason → Array Formula
   | .calculate start links => #[start] ++ links.map (·.right)
   | .addUp terms => terms.flatMap fun (times?, term) => times?.toArray.push term
   | .obtain objects facts sources _ => objects ++ facts ++ sources
-  | .witness objects values _ => objects ++ values
+  | .witness objects values _ facts => objects ++ values ++ facts
   | .define objects values => objects ++ values
   | .suppose fact | .sameCase fact | .wlog fact => #[fact]
   | .contradiction facts _ => facts
