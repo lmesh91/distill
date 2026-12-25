@@ -137,10 +137,20 @@ partial def sayIntroductions (fvars : Array Expr) (inaccessible : Array FVarId) 
       if let some e := namedConst? d.type then
         return some (← definitionPhrase e.declName e.phrase, ← definitionPhrase e.declName (pluralize e.phrase))
     return (← objectNoun? d.type).map fun said => (said.one, said.many)
+  -- "Let A be a set. Let x ∈ A." Nobody has said what `α` is, so "an element of α" would say nothing.
+  let partDecls ← part.mapM (·.fvarId!.getDecl)
+  let memberOf ← partDecls.zipIdx.filterMapM fun (d, i) => do
+    unless !inOrder && typeVars.any (d.type == .fvar ·.fvarId) && !structures.any (fun (g, _, _) => d.type == .fvar g) do return none
+    let isKnown (set : Expr) := !(partDecls.extract i).any (set.containsFVar ·.fvarId)
+    let found? := partDecls.findSome? fun h => match h.type.getAppFnArgs with
+      | (``Membership.mem, #[_, _, _, set, x]) => if x == .fvar d.fvarId && isKnown set && !body.containsFVar h.fvarId then some (h.fvarId, h.type) else none
+      | _ => none
+    return found?.map fun (h, fact) => (d.fvarId, h, fact)
   -- Objects of the same kind are introduced together, where the first of them is.
   let mut groups : Array (Phrase × (Array Phrase → Phrase) × String × Array String) := #[]
   let mut hyps : Array Formula := #[]
-  for d in ← part.mapM (·.fvarId!.getDecl) do
+  for d in partDecls do
+    if memberOf.any (·.2.1 == d.fvarId) then continue
     if let some (g, _, said) := structures.find? (·.2.1 == d.fvarId) then
       -- "Let G be a group" has the first one. Each of the others needs a sentence, or an assumption would be missing.
       unless structures.find? (·.1 == g) |>.any (·.2.1 == d.fvarId) do
@@ -165,10 +175,13 @@ partial def sayIntroductions (fvars : Array Expr) (inaccessible : Array FVarId) 
     if (← isProp d.type) && !body.containsFVar d.fvarId then hyps := hyps.push (← Formula.of d.type); continue
     let shown ← formulaPhrase d.type
     let isUnnamed := d.binderInfo.isInstImplicit && inaccessible.contains d.fvarId
-    let (key, sentence) ← match ← nounFor? d with
-      | some (one, many) => pure (one, fun (xs : Array Phrase) => say "Let {xs} be {noun}."
+    let (key, sentence) ← match ← nounFor? d, memberOf.find? (·.1 == d.fvarId) with
+      | _, some (_, _, fact) =>
+        let fact ← formulaPhrase fact
+        pure (fact, fun (_ : Array Phrase) => say "Let {fact}." [("fact", fact)])
+      | some (one, many), _ => pure (one, fun (xs : Array Phrase) => say "Let {xs} be {noun}."
           [("xs", listPhrases xs.toList), ("noun", if xs.size == 1 then withArticle one else many)])
-      | none => pure (shown, fun (xs : Array Phrase) =>
+      | none, _ => pure (shown, fun (xs : Array Phrase) =>
           let sentence := say "Let {xs} : {type}." [("xs", listPhrases xs.toList), ("type", shown)]
           -- An assumption that Lean finds by itself has a name only for Lean.
           if isUnnamed then sentence.shownAs (say "Suppose that {type}." [("type", shown)])
