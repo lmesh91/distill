@@ -127,8 +127,25 @@ private def partOfPair? (env : Environment) (e : Expr) : Option Expr := do
   guard (ctor.name == info.ctorName && made.getAppNumArgs == ctor.numParams + ctor.numFields)
   return made.getArg! (ctor.numParams + info.i)
 
+/-- `lctx` and `e` with every universe known. What Lean has read on trial can have some that it has given up, and stops at one that it has
+never heard of. Whoever has Lean read or compare something in a context from the past goes through here. The size of a type says nothing about what
+is in it, so it is the usual one. -/
+def withKnownUniverses (mctx : MetavarContext) (lctx : LocalContext) (e : Expr) : LocalContext × Expr :=
+  let known (e : Expr) : Expr := if !e.hasLevelMVar then e else
+    (instantiateMVarsCore mctx e).1.replaceLevel fun | .mvar _ => some (.succ .zero) | _ => none
+  let isKnown (d : LocalDecl) := !d.type.hasLevelMVar && !(d.value?.any (·.hasLevelMVar))
+  (lctx.decls.foldl (init := lctx) fun lctx d? => match d? with
+    | some d => if isKnown d then lctx else lctx.modifyLocalDecl d.fvarId fun d =>
+        let d := d.setType (known d.type)
+        if let some v := d.value? then d.setValue (known v) else d
+    | none => lctx, known e)
+
 /-- Whether `source` means `e` when Lean reads it here, where it expects a `type?`. -/
 def readsAs (source : String) (e : Expr) (type? : Option Expr := some (mkSort .zero)) : MetaM Bool := withoutModifyingState do
+  let mctx ← getMCtx
+  let (lctx, e) := withKnownUniverses mctx (← getLCtx) e
+  let type? := type?.map fun type => (withKnownUniverses mctx {} type).2
+  withLCtx lctx (← getLocalInstances) do
   let .ok stx := Parser.runParserCategory (← getEnv) `term source | return false
   -- If it takes Lean too long to say, it has not said so.
   withinLimit false (heartbeats := 2000) do

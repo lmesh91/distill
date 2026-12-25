@@ -172,10 +172,14 @@ jobs:
       - name: Check that no less of mathematics is covered
         working-directory: lean
         run: lake exe survey --check
+        env:
+          LEAN_ABORT_ON_PANIC: 1
 
       - name: Proofread the English for the gallery
         working-directory: lean
         run: lake exe survey proofread --check
+        env:
+          LEAN_ABORT_ON_PANIC: 1
 
   mathlib:
     runs-on: ubuntu-latest
