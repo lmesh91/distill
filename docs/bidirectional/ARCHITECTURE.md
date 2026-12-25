@@ -123,7 +123,7 @@ See [the informalizer docs](../informalization/README.md).
 
 ## Talking to the browser
 
-`relay/server.ts` connects the browser to `lake serve`. On top of the usual language server messages, `lean/Distill/Translate.lean` adds:
+`relay/server.ts` connects the browser to `lake serve`, and the [desktop app](../desktop.md) starts a Lean server itself. On top of the usual language server messages, `lean/Distill/Translate.lean` adds:
 
 | Method                | Returns                                                                                                   |
 | --------------------- | --------------------------------------------------------------------------------------------------------- |

@@ -7,6 +7,13 @@ for runtime results. Parent-driven changes to `value` update both the editor and
 Set `--lean-editor-height` on a parent to override the default 400px editing height. Inside a
 fixed-height flex column, the editor instead grows or shrinks to fill the available space.
 
+The connection comes from the `Platform` that the root layout sets (`src/lib/platform/`).
+
+# Sandbox
+
+`Sandbox.svelte` is the whole page at `/app/lean` and in the desktop app: both editors, files and drafts. `account` says
+whose drafts it shows.
+
 # LevelLayout
 
 `LevelLayout.svelte` is the page structure shared by every level mode (see the #11 wireframes in

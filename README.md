@@ -53,6 +53,8 @@ npm run relay
 
 Then open `/app/lean` to try it. Proofs there can be written in English, in Lean, or in both: see [how the editor works](docs/bidirectional/ARCHITECTURE.md).
 
+The sandbox is also an app for the desktop, which needs no account and brings its own Lean: see [the desktop app](docs/desktop.md).
+
 Run `npm run test` to run all tests. This requires Node 24 and `lake` on your PATH. The individual tests are as follows:
 
 - `npm run test:relay`: checks connectivity against a Lean server.

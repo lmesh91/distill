@@ -9,6 +9,7 @@ Read [`CONSTITUTION.md`](CONSTITUTION.md) first. It takes precedence over this f
 - [`docs/informalization/README.md`](docs/informalization/README.md): how Lean becomes English.
 - [`docs/command-line.md`](docs/command-line.md): translating and verifying files without the editor.
 - [`docs/sentences.md`](docs/sentences.md): every sentence that Distill reads, made from the grammar by `scripts/make-reference.py`.
+- [`docs/desktop.md`](docs/desktop.md): the desktop app: what it shares with the site, how Lean runs there, and its packages.
 - [`docs/new-project.md`](docs/new-project.md): a Lean project that uses Distill.
 - [`docs/api/README.md`](docs/api/README.md): sign-in, submissions, sandboxing and which theorems a level may cite.
 - [`KNOWN_ISSUES.md`](KNOWN_ISSUES.md): current limits.
@@ -33,11 +34,13 @@ Read [`CONSTITUTION.md`](CONSTITUTION.md) first. It takes precedence over this f
   - `Distill/Translate.lean`: what the editor can ask the language server.
   - `Tests/`: run by `lake test`.
 - `relay/`: connects the browser to `lake serve`.
+- `desktop/`: the sandbox as an app, with Lean on the user's computer. Its components are those of `src/lib/`.
 - `src/`: the SvelteKit app.
   - `src/lib/document/`: the document as blocks and steps, and its two views.
   - `src/lib/editor/`, `src/lib/math/`: the Document view, hover cards and formulas.
   - `src/lib/lean/`: the language server client and Lean editor extensions.
   - `src/lib/components/`: shared components.
+  - `src/lib/platform/`: what differs between the site and the app. Components do not ask where they are.
 - `scripts/`: browser tests, the benchmark and level tools.
 
 ## Working without waiting
