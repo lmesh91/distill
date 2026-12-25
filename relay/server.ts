@@ -1,6 +1,5 @@
-import { spawn } from 'node:child_process';
-import { StreamMessageReader, StreamMessageWriter } from 'vscode-jsonrpc/node';
 import { WebSocketServer } from 'ws';
+import { startLeanServer } from './leanServer.ts';
 
 const port = Number(process.env.LEAN_RELAY_PORT ?? 8081);
 
@@ -17,31 +16,27 @@ const wss = new WebSocketServer({
 // Each connection gets its own language server running in the Lean project, so the project's
 // toolchain and imports are used. LSP messages are forwarded unchanged in both directions.
 wss.on('connection', (ws) => {
-	const lean = spawn('lake', ['serve'], {
-		cwd: new URL('../lean/', import.meta.url),
-		env: { ...process.env, LEAN_ABORT_ON_PANIC: process.env.LEAN_ABORT_ON_PANIC ?? '1' },
-		stdio: ['pipe', 'pipe', 'inherit']
-	});
-	const reader = new StreamMessageReader(lean.stdout);
-	const writer = new StreamMessageWriter(lean.stdin);
-
-	reader.listen((message) => ws.send(JSON.stringify(message)));
+	const lean = startLeanServer(
+		{
+			command: 'lake',
+			args: ['serve'],
+			cwd: new URL('../lean/', import.meta.url),
+			env: { ...process.env, LEAN_ABORT_ON_PANIC: process.env.LEAN_ABORT_ON_PANIC ?? '1' }
+		},
+		{
+			onmessage: (message) => ws.send(message),
+			onend: (reason) => ws.close(1011, reason)
+		}
+	);
 	ws.on('message', (data) => {
 		try {
-			writer.write(JSON.parse(data.toString())).catch(() => ws.close());
+			lean.send(data.toString());
 		} catch {
 			ws.close(1007, 'Expected JSON');
 		}
 	});
-
-	// Killing `lake serve` closes Lean's stdin, which shuts down the rest of its process tree.
-	ws.on('close', () => lean.kill());
+	ws.on('close', lean.stop);
 	ws.on('error', console.error);
-	lean.on('error', (error) => {
-		console.error(`Cannot start Lean: ${error.message}`);
-		ws.close(1011, 'Cannot start Lean');
-	});
-	lean.on('exit', () => ws.close(1011, 'Lean exited'));
 });
 
 wss.on('listening', () => console.log(`Lean relay listening on ws://127.0.0.1:${port}/lean`));
