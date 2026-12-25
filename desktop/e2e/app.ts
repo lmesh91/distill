@@ -628,13 +628,35 @@ test('there is one bar, with the logo and a switch for dark mode that is remembe
 			const { scrollWidth, scrollHeight } = document.documentElement;
 			return scrollWidth > innerWidth || scrollHeight > innerHeight;
 		});
-	for (const width of [1280, 900, 700]) {
+	const long = join(folder, `${'a-long-name-'.repeat(8)}.lean`);
+	await writeFile(long, `import Distill\n\n-- with a long name\n`);
+	await openFile(first.app, page, long, 1);
+	/** What stands on something else in the bar. */
+	const overlaps = () =>
+		page.locator('.toolbar').evaluate((bar) => {
+			const parts = [...bar.querySelectorAll('img, select, button, .file-state, .toolbar-status')];
+			const boxes = parts.map((part) => part.getBoundingClientRect());
+			return parts.flatMap((part, i) =>
+				boxes
+					.slice(i + 1)
+					.filter(
+						(b) =>
+							b.left < boxes[i].right - 1 &&
+							b.right > boxes[i].left + 1 &&
+							b.top < boxes[i].bottom - 1 &&
+							b.bottom > boxes[i].top + 1
+					)
+					.map(() => part.textContent || part.className)
+			);
+		});
+	for (const width of [1280, 1101, 1100, 900, 700]) {
 		await first.app.evaluate(
 			({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setContentSize(w, 800),
 			width
 		);
 		await until('the window has its size', () => page.evaluate((w) => innerWidth === w, width));
 		assert.equal(await spills(), false, `at ${width}`);
+		assert.deepEqual(await overlaps(), [], `at ${width}`);
 		for (const name of ['File ▾', 'Document', 'Code', '? Guide', 'Switch to dark theme'])
 			assert.ok(await isWithin(page, name), `${name} at ${width}`);
 	}

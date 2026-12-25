@@ -1094,11 +1094,13 @@ open Distill Distill.English
 </svelte:head>
 
 <div class="workbench">
-	<header class="toolbar">
+	<header class="toolbar" class:is-only-bar={barStart !== undefined}>
 		<div class="toolbar-left">
 			{@render barStart?.()}
 			<select
 				class="sample-select"
+				class:has-name={isKept}
+				title={isKept && selectedSample === 'custom' ? documentName : undefined}
 				aria-label="Choose a sample proof"
 				value={selectedSample}
 				onchange={(e) => openSource(SAMPLES[e.currentTarget.value].code)}
@@ -1588,6 +1590,11 @@ open Distill Distill.English
 		background: var(--color-surface);
 	}
 
+	/* With more at its start, the switch gives way before anything overlaps. */
+	.toolbar.is-only-bar {
+		grid-template-columns: minmax(max-content, 1fr) auto minmax(0, 1fr);
+	}
+
 	.toolbar-left,
 	.toolbar-center,
 	.toolbar-right {
@@ -1730,6 +1737,12 @@ open Distill Distill.English
 		border-radius: var(--radius-sm);
 		background: var(--color-surface);
 		color: var(--color-text);
+	}
+
+	/* A name can be of any length. */
+	.sample-select.has-name {
+		max-width: 15rem;
+		text-overflow: ellipsis;
 	}
 
 	.tool-btn {
