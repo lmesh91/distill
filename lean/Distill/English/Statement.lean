@@ -343,35 +343,24 @@ def isAboutTypes (e : Expr) : Bool :=
   (e.find? fun | .app _ (.sort u) => !u.isZero | _ => false).isSome
 
 /-- "If P, then for every set A, A ⊆ A": a set is a set of elements of some type, and nothing says which. `type` takes one type `α` for all of them, as in
-`∀ α, P → ∀ A : Set α, A ⊆ A`. Whether that is what is said, for every type, depends on where the sets are. After "then" and in both parts of an "and"
-it is. "If for all sets A, P" supposes it for the sets of every type and not of one, and "there is a set A" says it of no type in particular. -/
-partial def isForEveryType (type : Expr) : MetaM Bool := do
-  let .forallE x t b i := type | return false
-  Meta.withLocalDecl x i t fun y => do
-    if x.eraseMacroScopes == `α && t.isSort then isIn y (b.instantiate1 y) else isForEveryType (b.instantiate1 y)
+`∀ α, P → ∀ A : Set α, A ⊆ A`. That is what the sentence says if nothing is about `α` before "for every set A": then `α` can as well be introduced
+there, and inside, all sets are sets of the same things, as in every statement. It is not what "if for all sets A, P" says, or "there is a set A". What is
+about `α` is not looked at, so a definition or a structure cannot hide anything. -/
+def isForEveryType (type : Expr) : Bool :=
+  match type with
+  | .forallE x t b _ => if x.eraseMacroScopes == `α && t.isSort then isIn (b.instantiate1 α) else isForEveryType b
+  | _ => false
 where
-  /-- Whether all sets that `e` introduces are where they can be sets of anything. -/
-  isIn (α e : Expr) : MetaM Bool := do
-    match e with
-    | .mdata _ e => isIn α e
-    | .forallE x t b i =>
-      -- What is supposed, or an object
-      if ← Meta.isProp t then if ← hasSets α t then return false
-      Meta.withLocalDecl x i t fun y => isIn α (b.instantiate1 y)
-    | .app (.app (.const ``And _) p) q => return (← isIn α p) && (← isIn α q)
-    | .app (.app (.const ``Or _) p) q => return !(p.containsFVar α.fvarId! && q.containsFVar α.fvarId!) && (← isIn α p) && (← isIn α q)
-    | e => return !(← hasSets α e)
-  /-- Whether a set of elements of `α`, or something else that is made of them, is introduced in `e`, or in a definition of the author that it uses. An
-  element of `α` is none, since it can only be about a set that is there. -/
-  hasSets (α e : Expr) : MetaM Bool := do
-    let env ← getEnv
-    let e ← Meta.deltaExpand e fun c => !isOfLibrary env c
-    let found ← IO.mkRef false
-    Meta.forEachExpr e fun part => do
-      if part.isForall || part.isLambda then
-        let t := part.bindingDomain!
-        if t.containsFVar α.fvarId! && t != α then unless ← Meta.isProp t do found.set true
-    found.get
+  α : Expr := .const `α []
+  isAbout (e : Expr) : Bool := (e.find? (· == α)).isSome
+  /-- Whether everything in `e` that is about `α` is inside of a "for every" that is about it. -/
+  isIn : Expr → Bool
+    | .mdata _ e => isIn e
+    -- `∀ A : Set α, …`, and not `A = ∅ → …`
+    | .forallE _ t b _ => if isAbout t then t == α || t.isAppOf `Distill.Set else isIn b
+    | .app (.app (.const ``And _) p) q => isIn p && isIn q
+    | .app (.app (.const ``Or _) p) q => !(isAbout p && isAbout q) && isIn p && isIn q
+    | e => !isAbout e
 
 /-- What is given, as binders, and the conclusion as a term, if there is one. -/
 private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax) (explicitBinders : Bool := false)
@@ -644,7 +633,7 @@ private def lowerStatementLines (lines : Array Syntax) :
   -- not suppose `P` for the sets of one type only. So nothing is taken for granted here.
   if isAboutEveryOpenType (← getEnv) conclusion (inside := true) then
     if (← makesSense? #[]).isNone then if let some type ← makesSense? #[] (areSetsOfOneType := true) then
-      if ← liftTermElabM (isForEveryType type) then
+      if isForEveryType type then
         let (binders, some concl) ← lowerForm setting conclusion (areSetsOfOneType := true) | unreachable!
         return (binders, ← checkFits binders concl saved.messages)
       throwErrorAt conclusion "this does not say what the sets in it are sets of. Say it, as in 'a set A of integers'"

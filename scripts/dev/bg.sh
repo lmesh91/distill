@@ -9,7 +9,13 @@
 . "$(dirname "$0")/common.sh"
 { # Read as a whole, since the file can be edited while it runs.
 
-is_running() { [ ! -e "$1/exit" ] && [ -e "$1/pid" ] && kill -0 "$(cat "$1/pid")" 2> /dev/null; }
+# After a restart of the machine, another process can have the number of a job that was running then.
+is_running() {
+	local age
+	[ ! -e "$1/exit" ] && [ -e "$1/pid" ] || return 1
+	age=$(ps -o etimes= -p "$(cat "$1/pid")" 2> /dev/null) || return 1
+	[ $(($(date +%s) - age)) -le $(($(cat "$1/start") + 5)) ]
+}
 
 # describe JOB: one line about it
 describe() {

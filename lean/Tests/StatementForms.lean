@@ -141,6 +141,8 @@ run_cmd do
   isTrue "  Let P be a proposition.\n  Then if P, then for every set A, A ⊆ A." "example : ∀ P : Prop, P → ∀ A : Set Nat, A ⊆ A := @t Nat"
   isTrue "  Let P be a proposition.\n  Then if P, then for all sets A and B, if for all x ∈ A, x ∈ B, then A ⊆ B."
     "example : ∀ P : Prop, P → ∀ A B : Set Nat, (∀ x ∈ A, x ∈ B) → A ⊆ B := @t Nat"
+  isTrue "  Let P be a proposition.\n  Then if P, then for every set A, there is a set B such that A ⊆ B."
+    "example : ∀ P : Prop, P → ∀ A : Set Nat, ∃ B : Set Nat, A ⊆ B := @t Nat"
   isTrue "  Then for every set A, A ⊆ A, and for every set B, B ∪ B = B." "example : (∀ A : Set Nat, A ⊆ A) ∧ ∀ B : Set Nat, B ∪ B = B := @t Nat"
   isTrue "  Let P be a proposition.\n  Then P or for all sets A and B, A ∪ B = B ∪ A." "example : ∀ P : Prop, P ∨ ∀ A B : Set Nat, A ∪ B = B ∪ A := @t Nat"
   -- Relations on a set
@@ -149,8 +151,9 @@ run_cmd do
 
 -- A definition can hide sets.
 run_cmd below (header ++ "distill def full\n  Let A be a set.\n  We say that A is full if for all sets C, C ⊆ A.\n") do
-  let (_, messages) ← (← read).check (theoremOf ["Then if ∅ is full, then for every set A, A ⊆ ∅."])
-  unless messages.hasErrors do throwError "for the sets of one type only"
+  for claim in ["if ∅ is full, then for every set A, A ⊆ ∅", "if there exist x and y such that x ≠ y, then for every set A, A = A"] do
+    let (_, messages) ← (← read).check (theoremOf [s!"Then {claim}."])
+    unless messages.hasErrors do throwError "for the sets of one type only: {claim}"
 
 /-! ## "Let x ∈ A."
 
