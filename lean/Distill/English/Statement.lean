@@ -258,6 +258,11 @@ private structure SettingLine where
 
 /-- Sort lines into what is given and what is concluded. -/
 private def formOfLines (lines : Array Syntax) : CommandElabM (Array SettingLine × Option Syntax) := do
+  -- `ℝ` is in no file without a library. Without this, the author hears that nobody knows what `x` is in "x ∈ ℝ".
+  let introduced := lines.flatMap fun line => if line.isOfKind ``dsLetBe then extractVarList line[1] else #[]
+  for line in lines do for x in line.topDown do if x.isIdent && [`ℝ, `ℂ].contains x.getId then
+    if !introduced.any (·.getId == x.getId) && (← resolveGlobalName x.getId).isEmpty then
+      throwErrorAt x (noSuchNumbers x.getId)
   let mut setting : Array SettingLine := #[]
   let mut conclusion? : Option Syntax := none
   -- With the line that the author wrote.
@@ -1019,7 +1024,7 @@ the author has to know that, because it can be another theorem than the one that
 def askForNumbers (statement : Syntax) (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder))
     (claim : Term) (type : Expr) : TermElabM Unit := do
   let some first := statement.getArgs[0]? | return
-  -- A name that nobody has introduced can stand for anything, and so can `ℤ` in a file that does not know it.
+  -- A name that nobody has introduced can stand for anything. `elabUsualNumbers` gives `ℤ` its meaning, and this is for the case that something gets by it.
   let isSymbol (x : Name) := ["ℕ", "ℤ", "ℚ", "ℝ", "ℂ"].contains x.toString
   if let some x := objectsOf type |>.find? fun (x, _) => isSymbol x then
     logWarningAt first m!"'{x.1}' has no meaning in this file, so this is about anything of that name. Say which \

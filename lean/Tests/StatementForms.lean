@@ -155,6 +155,27 @@ run_cmd below (header ++ "distill def full\n  Let A be a set.\n  We say that A i
     let (_, messages) ← (← read).check (theoremOf [s!"Then {claim}."])
     unless messages.hasErrors do throwError "for the sets of one type only: {claim}"
 
+/-! ## ℕ, ℤ and ℚ
+
+Everybody writes them, and for Lean alone they are letters that nobody has introduced. -/
+
+run_cmd below header do
+  for (said, plain) in [(["Let n ∈ ℤ.", "Then n + 0 = n."], ["Let n be an integer.", "Then n + 0 = n."]),
+      (["For all q ∈ ℚ, q + 0 = q."], ["For all rational numbers q, q + 0 = q."]),
+      (["There exists n ∈ ℕ such that n > 5."], ["There exists a natural number n such that n > 5."]),
+      (["Let f : ℤ → ℕ be a function.", "Then f = f."], ["Let f be a function from Int to Nat.", "Then f = f."]),
+      (["Let A ⊆ ℤ.", "Let x ∈ A.", "Then x + 0 = x."], ["Let A be a set of integers.", "Let x ∈ A.", "Then x + 0 = x."])] do
+    let (a, b) := (← meaningOf said, ← meaningOf plain)
+    unless a == b do throwError "{said} is not {plain}:\n{a}\n{b}"
+  let (_, messages) ← (← read).check (theoremOf ["Let x ∈ ℝ.", "Then x = x."])
+  let errors ← liftIO <| messages.toList.filter (·.severity == .error) |>.mapM (·.toString)
+  unless errors.length == 1 && errors.all fun e => (e.splitOn "need a library").length > 1 do throwError "{errors}"
+
+-- A file can give them another meaning, and a letter that is introduced is that letter.
+run_cmd below (header ++ "notation \"ℤ\" => Nat\n") do
+  let (a, b) := (← meaningOf ["Let n ∈ ℤ.", "Then n + 0 = n."], ← meaningOf ["Let n be a natural number.", "Then n + 0 = n."])
+  unless a == b do throwError "{a}\n{b}"
+
 /-! ## "Let x ∈ A."
 
 A theorem in Lean has `x : α` and `x ∈ A`. In English that is one sentence, if `A` says what its elements are. What is written has to be the theorem. -/

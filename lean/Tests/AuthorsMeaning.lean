@@ -96,13 +96,21 @@ distill theorem numbers that another one determines
 proof
   By arithmetic, y = n + 2.
 
-/--
-warning: 'ℤ' has no meaning in this file, so this is about anything of that name. Say which numbers in words, or add a line such as
-  notation "ℤ" => Int
--/
+-- `ℤ` is the integers without anybody saying so, and what a library has is not made up.
+#guard_msgs in
+distill theorem integers without a word
+  Let f be a function from ℤ to ℤ.
+  Let n ∈ ℤ.
+  Then f(n) = f(n).
+proof
+  Therefore, f(n) = f(n).
+
+example (f : Int → Int) (n : Int) : f n = f n := integers_without_a_word f n
+
+/-- error: 'ℝ' has no meaning in this file. These numbers are not in Lean itself, and need a library such as Mathlib -/
 #guard_msgs in
 distill theorem symbol without a meaning
-  Let f be a function from ℤ to ℤ.
+  Let f be a function from ℝ to ℝ.
   Then f = f.
 proof
   Therefore, f = f.

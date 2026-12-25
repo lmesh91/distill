@@ -392,6 +392,24 @@ private def product (factors : Array Term) : TermElabM Term := do
   let some factors ← factorsOf? ⟨stx⟩ | throwUnsupportedSyntax
   Term.elabTerm (← product (factors.map (⟨·.raw⟩))) type?
 
+/-- What everybody writes for these numbers -/
+def usualNumbers : List (Name × Name) := [(`ℕ, ``Nat), (`ℤ, ``Int), (`ℚ, ``Rat)]
+
+def noSuchNumbers (x : Name) : MessageData := m!"'{x}' has no meaning in this file. These numbers are not in Lean itself, and need a library such as Mathlib"
+
+/-- `ℤ` is the integers, unless the file says something else. For Lean alone, it is a letter that nobody has introduced, and could stand for any type.
+`ℝ` and `ℂ` need a library. -/
+@[term_elab ident] def elabUsualNumbers : Term.TermElab := fun stx _ => do
+  unless distill.onPaper.get (← getOptions) do throwUnsupportedSyntax
+  let x := stx.getId.eraseMacroScopes
+  unless usualNumbers.any (·.1 == x) || x == `ℝ || x == `ℂ do throwUnsupportedSyntax
+  if (← Term.resolveId? stx (withInfo := false)).isSome then throwUnsupportedSyntax
+  let some numbers := usualNumbers.lookup x
+    | throwErrorAt stx (noSuchNumbers x)
+  let e := mkConst numbers
+  Term.addTermInfo' stx e
+  return e
+
 /-- `x R y` is `R x y`, if `R` is a relation that has been introduced and `x` is one of the things that it relates. -/
 @[term_elab Lean.Parser.Term.app] def elabInfixRelation : Term.TermElab := fun stx type? => do
   let #[relation, right] := stx[1].getArgs | throwUnsupportedSyntax
