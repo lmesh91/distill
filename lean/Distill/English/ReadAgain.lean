@@ -41,14 +41,14 @@ def readStatementAgain (ctx : ContextInfo) (type : Expr) (modifiers : WrittenMod
 /-- The English `text` for the definition, structure or inductive type `name` with one of `aboves` above it. `before?` is the
 environment without it. -/
 def readDeclarationAgain (ctx : ContextInfo) (before? : Option Environment) (name : Name) (modifiers : WrittenModifiers)
-    (aboves : List String) (text : String) : IO Sentences := do
+    (aboves : List String) (text : String) (others : Array Name := #[]) : IO Sentences := do
   let some before := before? | return .unread text
   -- There, too, English is known.
   let some before ← readingAt { ctx with env := before } getEnv | return .unread text
   let hasModifiers (stx : Syntax) :=
     if stx.isOfKind ``Parser.Command.declaration then modifiers.areIn stx[0]
     else modifiers.isSame (if stx.isOfKind ``distillModified then (Preface.read stx).modifiers else {})
-  return (← readingAt ctx <| Sentences.declaration before name aboves text hasModifiers).getD (.unread text)
+  return (← readingAt ctx <| Sentences.declaration before name aboves text hasModifiers others).getD (.unread text)
 
 /-- The English `text` for words that mean `value`. -/
 def readWordsAgain (ctx : ContextInfo) (value : Expr) (text : String) : IO Sentences :=

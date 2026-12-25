@@ -132,9 +132,13 @@ private def addedTo (before env : Environment) : Array Name :=
 
 /-- Read the declaration `name` again, where it was made: `before` is the environment without it. This says how much of it the
 text gives back. What attributes do cannot be compared, so `hasModifiers` says whether the command has those that it
-should. -/
-private def readDeclaration (before : Environment) (name : Name) (source : String) (hasModifiers : Syntax → Bool) :
-    CommandElabM Likeness := do
+should.
+
+One definition for a reader can be several declarations in Lean, such as the operations of a ring, the instances that give them their
+symbols, and the laws. `others` are the ones before `name`. The text then has to declare all of them, each the same for whoever uses it,
+and there may be nothing that only one of the two has. -/
+private def readDeclaration (before : Environment) (name : Name) (source : String) (hasModifiers : Syntax → Bool)
+    (others : Array Name := #[]) : CommandElabM Likeness := do
   let env ← getEnv
   unless env.contains name do return .other
   let saved ← get
@@ -146,32 +150,36 @@ private def readDeclaration (before : Environment) (name : Name) (source : Strin
       let some commands ← commandsOf source | return .other
       let some first := commands[0]? | return .other
       -- What follows it can give it a symbol or a name, and is no declaration.
-      if commands.toList.tail.any (·.isOfKind ``Parser.Command.declaration) then return .other
+      if others.isEmpty && commands.toList.tail.any (·.isOfKind ``Parser.Command.declaration) then return .other
+      let first := if others.isEmpty then first else commands.back?.getD first
       for stx in commands do withRef .missing <| elabCommand stx
       if (← get).messages.hasErrors then return .other
       let again ← getEnv
       -- The text declares nothing else.
       unless (addedTo before again).all env.contains do return .other
+      unless others.isEmpty || (addedTo before env).all fun n => n.isInternal || again.contains n do return .other
       let messages := (← get).messages
       -- Compared where everything is known that the file knows.
       set { saved with messages }
+      for other in others do
+        unless (← compareInterfaces env again other) == .sameUse do return .other
       let found ← compareInterfaces env again name
       return if found == .sameUse && !hasModifiers first then .sameMeaning else found
   catch _ => return .other
   finally set saved
 
 /-- A definition, a structure or an inductive type for which `source` is the same to everyone who uses it. -/
-def Faithful.declaration? (before : Environment) (name : Name) (source : String) (hasModifiers : Syntax → Bool) :
-    CommandElabM (Option Faithful) := do
-  return if (← readDeclaration before name source hasModifiers) == .sameUse then some { source } else none
+def Faithful.declaration? (before : Environment) (name : Name) (source : String) (hasModifiers : Syntax → Bool)
+    (others : Array Name := #[]) : CommandElabM (Option Faithful) := do
+  return if (← readDeclaration before name source hasModifiers others) == .sameUse then some { source } else none
 
 /-- The first of these texts in Lean that says what `name` says. -/
-def Faithful.first? (before : Environment) (name : Name) (modifiers : WrittenModifiers) (texts : List (CommandElabM String)) :
-    CommandElabM (Option Faithful) := do
+def Faithful.first? (before : Environment) (name : Name) (modifiers : WrittenModifiers) (texts : List (CommandElabM String))
+    (others : Array Name := #[]) : CommandElabM (Option Faithful) := do
   let hasModifiers (stx : Syntax) := stx.isOfKind ``Parser.Command.declaration && modifiers.areIn stx[0]
   for text in texts do
     let some text ← (try some <$> text catch _ => pure none) | continue
-    if let some found ← Faithful.declaration? before name text hasModifiers then return found
+    if let some found ← Faithful.declaration? before name text hasModifiers others then return found
   return none
 
 /-! ## English -/
@@ -235,10 +243,10 @@ def Sentences.statement? (type : Expr) (aboves : List String) (text proof : Stri
 /-- Read a definition, a structure or an inductive type again, with each of `aboves` above the text until one makes it the
 same declaration. -/
 def Sentences.declaration (before : Environment) (name : Name) (aboves : List String) (text : String)
-    (hasModifiers : Syntax → Bool) : CommandElabM Sentences := do
+    (hasModifiers : Syntax → Bool) (others : Array Name := #[]) : CommandElabM Sentences := do
   let mut isRead := false
   for above in aboves do
-    match ← readDeclaration before name (if above.isEmpty then text else s!"{above}\n{text}") hasModifiers with
+    match ← readDeclaration before name (if above.isEmpty then text else s!"{above}\n{text}") hasModifiers others with
     | .sameUse => return .exact above { source := text }
     | .sameMeaning => isRead := true
     | .other => pure ()

@@ -462,6 +462,8 @@ structure Preface where
   /-- From `distill_signature`. -/
   name? : Option Name := none
   binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := #[]
+  /-- From `distill_operations`: the class, the names of the operations, and those of their instances. -/
+  operations? : Option (Ident × Array Ident × Array Ident) := none
 
 def Preface.read (stx : Syntax) : Preface := Id.run do
   let text (s : Syntax) := ((s.unsetTrailing.reprint).getD "").trimAscii.toString
@@ -471,7 +473,8 @@ def Preface.read (stx : Syntax) : Preface := Id.run do
   let doc? := if isDoc then parts[0]? else none
   let attributes? := (parts.map fun p => if p.isOfKind nullKind then p[0] else p).find? (·.isOfKind ``Lean.Parser.Term.attributes)
   let instances := (attributes?.map (·[1].getSepArgs)).getD #[]
-  let isSignature (a : Syntax) := (a.find? (·.isOfKind ``distillSignature)).isSome
+  let isSignature (a : Syntax) := (a.find? fun s => s.isOfKind ``distillSignature || s.isOfKind ``distillOperations).isSome
+  let operations? := instances.findSome? (·.find? (·.isOfKind ``distillOperations))
   let others := instances.filter (!isSignature ·)
   let signature? := instances.findSome? (·.find? (·.isOfKind ``distillSignature))
   let keywords := #[stx[1], stx[2], stx[3]]
@@ -483,7 +486,10 @@ def Preface.read (stx : Syntax) : Preface := Id.run do
     written := ⟨mkNode ``Lean.Parser.Command.declModifiers
       (#[mkNullNode doc?.toArray, attributes] ++ keywords ++ #[mkNullNode, mkNullNode])⟩
     name? := signature?.bind fun s => (s[1].getArgs[0]?).map (·.getId.eraseMacroScopes)
-    binders := (signature?.map (·[2].getArgs.map (⟨·⟩))).getD #[] }
+    binders := (signature?.map (·[2].getArgs.map (⟨·⟩))).getD #[]
+    operations? := operations?.map fun s =>
+      let names (i : Nat) : Array Ident := ((s[2].getArgs[i]?).map (·[1].getArgs.map (⟨·⟩))).getD #[]
+      (⟨s[1]⟩, names 0, names 1) }
 
 private abbrev Binder' := TSyntax `Lean.Parser.Term.bracketedBinder
 

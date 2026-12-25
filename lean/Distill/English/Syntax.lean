@@ -1097,6 +1097,11 @@ gives its name, which arguments are implicit, and what the assumptions are calle
 it says, so other ones can be added before it. -/
 syntax (name := distillSignature) "distill_signature" (ppSpace ident)? (ppSpace bracketedBinder)* : attr
 
+/-- Lean can have the operations of a definition in a class of their own, with an instance for each symbol:
+`@[distill_operations RingOperations {add mul zero one}]`. These are the names, in the order in which the definition gives the
+symbols. Names of the instances come after them, if Lean has not made them up. -/
+syntax (name := distillOperations) "distill_operations" (ppSpace ident) (ppSpace "{" ident+ "}")+ : attr
+
 /-- Documentation, attributes and modifiers before a declaration in English. -/
 scoped syntax (name := distillModified)
   ((docComment (Lean.Parser.Term.attributes)?) <|> Lean.Parser.Term.attributes)

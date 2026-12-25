@@ -185,13 +185,36 @@ private def operationsBefore (preface : Preface) (setBinder : Binder) (said : Ar
 /-- `PartiallyOrderedSet` for "partially ordered set" -/
 private def nameOfWords (words : String) : Name := .mkSimple (String.join ((words.splitOn " ").map String.capitalize))
 
+/-- `K → K → K` for `Add K`: what such a class consists of -/
+private def typeOfOperation (setBinder : Binder) (cls : Term) : CommandElabM Term :=
+  runTermElabM fun _ => Term.elabBinders #[setBinder] fun _ => do
+    let cls ← Term.elabType cls
+    let some name := cls.getAppFn.constName? | throwError "this is no class"
+    let ctor := getStructureCtor (← getEnv) name
+    let .forallE _ type _ _ ← instantiateForall (← instantiateTypeLevelParams ctor.toConstantVal cls.getAppFn.constLevels!) cls.getAppArgs
+      | throwError "{name} is not one operation"
+    keep (← Core.betaReduce type)
+
+/-- The class of operations that `distill_operations` names, and the instances that give them their symbols. -/
+private def declareOperations (set : Ident) (setBinder : Binder) (classes : Array Term) (operations : Ident × Array Ident × Array Ident) :
+    CommandElabM (Array String) := do
+  let (name, fields, instances) := operations
+  unless fields.size == classes.size && (instances.isEmpty || instances.size == classes.size) do
+    throwErrorAt name "the definition below gives {classes.size} operations, and this has to name each of them"
+  let members ← (fields.zip classes).mapM fun (f, cls) => return s!"  {f.getId} : {← textOf (← typeOfOperation setBinder cls)}"
+  let made ← (fields.zip classes).mapIdxM fun i (f, cls) => do
+    let called := (instances[i]?.map fun n => s!" {n.getId}").getD ""
+    return s!"instance{called} [{name.getId} {set.getId}] : {← textOf cls} := ⟨{name.getId}.{f.getId}⟩"
+  return #["\n".intercalate (s!"class {name.getId} ({set.getId} : Type u) where" :: members.toList)] ++ made
+
 /-- Declare a structure or a class, and see that every member has become what was understood. -/
-private def declareMembers (stx : Syntax) (preface : Preface) (head : String) (members : Array Member) : CommandElabM Unit := do
+private def declareMembers (stx : Syntax) (preface : Preface) (head : String) (members : Array Member)
+    (othersBefore : Array String := #[]) : CommandElabM Unit := do
   let title := extractTitlePhrase stx[2]
   let fullName := (← getCurrNamespace) ++ preface.name?.getD (nameOfWords title)
   let lines ← members.mapM fun m => return s!"  {m.name} : {← textOf m.type}"
   let saved ← get
-  declareSaid stx preface fullName title .structure_ "definition" ("\n".intercalate (head :: lines.toList))
+  declareSaid stx preface fullName title .structure_ "definition" ("\n".intercalate (head :: lines.toList)) othersBefore
   if (← get).messages.hasErrors then return
   try for m in members do checkKept fullName m.name m.type
   catch e => set { saved with infoState := (← get).infoState }; throw e
@@ -210,12 +233,20 @@ private def elabSet (stx body : Syntax) (preface : Preface) : CommandElabM Unit 
   let renamed := g.members.foldl (init := (#[], 0)) fun (members, i) m =>
     if m.name.toString.startsWith "distinct" then (members.push { m with name := named[i]?.getD m.name }, i + 1) else (members.push m, i)
   g := { g with members := renamed.1 }
-  let before ← operationsBefore preface setBinder g.classes
-  let parents ← g.classes.mapM (textOf ·)
+  let othersBefore ← match preface.operations? with
+    | none => pure #[]
+    | some operations => declareOperations set setBinder g.classes operations
+  let before ← if preface.operations?.isSome then
+      -- `[FieldOperations K]`, or nothing if that is what it extends
+      pure <| preface.binders.filter (·.raw.isOfKind ``Lean.Parser.Term.instBinder)
+    else operationsBefore preface setBinder g.classes
+  let parents ← match preface.operations? with
+    | some (operations, _) => pure #[s!"{operations.getId} {set.getId}"]
+    | none => g.classes.mapM (textOf ·)
   let shape ← if !before.isEmpty then pure s!" {" ".intercalate (← before.toList.mapM fun b => return s!"[{← textOf (nameAndType b).2}]")} : Prop"
     else pure <| if parents.isEmpty then "" else s!" extends {", ".intercalate parents.toList}"
   let name := preface.name?.getD (nameOfWords (extractTitlePhrase stx[2]))
-  declareMembers stx preface s!"class {name} ({set.getId} : Type u){shape} where" (g.members ++ laws)
+  declareMembers stx preface s!"class {name} ({set.getId} : Type u){shape} where" (g.members ++ laws) othersBefore
 
 /-- "An interval consists of integers a and b such that a ≤ b." -/
 private def elabConsists (stx body : Syntax) (preface : Preface) : CommandElabM Unit := onPaper do
