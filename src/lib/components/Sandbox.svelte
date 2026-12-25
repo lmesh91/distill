@@ -866,7 +866,25 @@ open Distill Distill.English
 			if (file) await openRead(file, true);
 		});
 
+	/** Files that are dropped or pasted. Otherwise their text would go into the document unseen. */
+	function takeFiles(event: DragEvent | ClipboardEvent) {
+		const data = 'dataTransfer' in event ? event.dataTransfer : event.clipboardData;
+		if (!platform.files.kept || !data?.types.includes('Files')) return;
+		event.preventDefault();
+		event.stopPropagation();
+		const [file] = data.files;
+		if (event.type === 'dragover' || !file) return;
+		void withFiles(async () => {
+			const opened = await platform.files.kept?.dropped(file);
+			if (opened) await openRead(opened);
+		});
+	}
+
 	const saveFile = () => save(false);
+	const newDocument = () => {
+		showFileMenu = false;
+		openSource(SAMPLES.blank.code);
+	};
 	const saveElsewhere = () => save(true);
 
 	/** What Code view shows: only Lean, for other projects. It is not the document, and does not replace it. */
@@ -974,6 +992,7 @@ open Distill Distill.English
 	});
 
 	const commands: Record<Command, () => void> = {
+		new: newDocument,
 		open: openFile,
 		save: saveFile,
 		'save-as': saveElsewhere,
@@ -1176,8 +1195,15 @@ open Distill Distill.English
 	oncopy={(e) => rememberCopy(e.clipboardData)}
 	oncut={(e) => rememberCopy(e.clipboardData)}
 	ondragstart={(e) => rememberCopy(e.dataTransfer)}
-	onpastecapture={(e) => (pasted = textIn(e.clipboardData))}
-	ondropcapture={(e) => (pasted = textIn(e.dataTransfer))}
+	onpastecapture={(e) => {
+		pasted = textIn(e.clipboardData);
+		takeFiles(e);
+	}}
+	ondragovercapture={takeFiles}
+	ondropcapture={(e) => {
+		pasted = textIn(e.dataTransfer);
+		takeFiles(e);
+	}}
 	onpointerdown={(e) => {
 		if (!(e.target as Element | null)?.closest('.file-menu')) showFileMenu = false;
 	}}
@@ -1235,6 +1261,11 @@ open Distill Distill.English
 				>
 				{#if showFileMenu}
 					<div class="file-popover" role="group" aria-label="File">
+						{#if isKept}
+							<button type="button" onclick={newDocument}>
+								New<small>A document with nothing in it yet</small>
+							</button>
+						{/if}
 						<button type="button" onclick={openFile}>
 							Open…<small>A .lean file from this computer</small>
 						</button>

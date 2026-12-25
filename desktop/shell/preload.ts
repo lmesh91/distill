@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
 import { CHANNELS, type Bridge, type ToPage } from './bridge.ts';
 
 function listen<T>(channel: string, run: (value: T) => void): () => void {
@@ -19,6 +19,7 @@ const bridge: Bridge = {
 		};
 	},
 	openFile: () => ipcRenderer.invoke(CHANNELS.open),
+	openDropped: (file) => ipcRenderer.invoke(CHANNELS.dropped, webUtils.getPathForFile(file)),
 	reopenFile: (id) => ipcRenderer.invoke(CHANNELS.reopen, id),
 	saveFile: (...file) => ipcRenderer.invoke(CHANNELS.save, ...file),
 	exportFile: (name, text) => ipcRenderer.invoke(CHANNELS.export, name, text),

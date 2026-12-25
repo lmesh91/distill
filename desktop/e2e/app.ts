@@ -634,7 +634,7 @@ test('opening a file does not hide what the author has changed in it, and does n
 	await page.keyboard.type('-- an hour of work');
 	const mine = await sourceOf(page);
 	await stateIs('Edited');
-	await page.locator('select.sample-select').selectOption('blank');
+	await choose(app, 'New');
 	await until('it is new', async () => !(await sourceOf(page)).includes('lecture'));
 	await answer(app, path);
 	await choose(app, 'Open…');
@@ -658,7 +658,7 @@ test('opening a file does not hide what the author has changed in it, and does n
 	await choose(app, 'Save');
 	await until('it is saved', async () => (await readFile(path, 'utf8')) === mine);
 	await stateIs('Saved');
-	await page.locator('select.sample-select').selectOption('blank');
+	await choose(app, 'New');
 	await writeFile(path, original);
 	await openFile(app, page, path);
 	await page.getByRole('button', { name: 'File ▾' }).click();
@@ -692,6 +692,30 @@ test('a file with the text of an example is still a file the next time', async (
 	await second.page.locator('.file-state', { hasText: 'Saved' }).waitFor({ timeout: 10_000 });
 	assert.match(await second.page.title(), /example\.lean/);
 	await second.close();
+});
+
+test('a file that is dropped on the window is opened, as from the menu', async (t) => {
+	const path = join(folder, 'dropped.lean');
+	await writeFile(path, '-- dropped\n');
+	const { page, close } = await start(t, 'dropped');
+	await settle(page);
+	const session = await page.context().newCDPSession(page);
+	const data = { items: [], files: [path], dragOperationsMask: 1 };
+	for (const type of ['dragEnter', 'dragOver', 'drop'] as const)
+		await session.send('Input.dispatchDragEvent', { type, x: 400, y: 400, data });
+	await until('it is open', async () => (await sourceOf(page)) === '-- dropped\n', 10_000);
+	assert.match(await page.title(), /dropped\.lean/);
+	// Something that is no file on this computer, as a page could make it.
+	await page.evaluate(() => {
+		const dataTransfer = new DataTransfer();
+		dataTransfer.items.add(new File(['x'], 'x.lean'));
+		document
+			.querySelector('.english-editor .cm-content')!
+			.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }));
+	});
+	await notice(page, 'This could not be opened');
+	assert.equal(await sourceOf(page), '-- dropped\n');
+	await close();
 });
 
 /** Shows which files are open in Lean's process, and tries to open its own output again. */
@@ -1036,6 +1060,7 @@ test('the page can only reach what it is given, and the app asks nothing of the 
 			'lookAtFile',
 			'onClosing',
 			'onCommand',
+			'openDropped',
 			'openFile',
 			'reopenFile',
 			'saveFile',

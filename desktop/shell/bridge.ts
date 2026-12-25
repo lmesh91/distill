@@ -13,6 +13,7 @@ export const CHANNELS = {
 	connect: 'lean:connect',
 	open: 'file:open',
 	reopen: 'file:reopen',
+	dropped: 'file:dropped',
 	save: 'file:save',
 	export: 'file:export',
 	look: 'file:look',
@@ -52,6 +53,8 @@ export interface Problem {
 export interface Bridge {
 	startLean(onmessage: (message: ToPage) => void): { send(message: FromPage): void; stop(): void };
 	openFile(): Promise<OpenedFile | Problem | undefined>;
+	/** The page has a file only if a person has dropped it there, and never learns where it is. */
+	openDropped(file: File): Promise<OpenedFile | Problem | undefined>;
 	reopenFile(id: string): Promise<OpenedFile | Problem | undefined>;
 	saveFile(
 		id: string,

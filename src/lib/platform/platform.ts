@@ -42,6 +42,8 @@ export interface Files {
 		look(id: string, text: string): Promise<FileState | undefined>;
 		/** What is in the file now, as another document. */
 		reopen(id: string): Promise<OpenedFile | undefined>;
+		/** A file that was dropped on the window. */
+		dropped(file: File): Promise<OpenedFile | undefined>;
 	};
 }
 
@@ -78,7 +80,7 @@ export interface Guard {
 export type DraftProblem = 'full' | 'unavailable';
 
 /** What someone can ask for outside the page, such as in the menu of a window. */
-export type Command = 'open' | 'save' | 'save-as' | 'export' | 'undo' | 'redo' | 'restart';
+export type Command = 'new' | 'open' | 'save' | 'save-as' | 'export' | 'undo' | 'redo' | 'restart';
 
 /** The document that is open when the window closes. `isInFile`: nothing of it is lost without a draft. */
 export interface OpenAtClosing {

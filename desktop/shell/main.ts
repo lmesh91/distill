@@ -127,6 +127,11 @@ const text = (value: unknown): string => {
 };
 
 answer(CHANNELS.open, () => documents.open());
+answer(CHANNELS.dropped, async (path) =>
+	path === ''
+		? { problem: 'This could not be opened. Choose “Open…” in the File menu.' }
+		: documents.openAt(text(path))
+);
 answer(CHANNELS.reopen, (id) => documents.reopen(text(id)));
 answer(CHANNELS.look, (id, now) => documents.look(text(id), text(now)));
 answer(CHANNELS.save, (id, name, now, isElsewhere) =>
@@ -163,6 +168,7 @@ const menu: MenuItemConstructorOptions[] = [
 	{
 		label: 'File',
 		submenu: [
+			command('New', 'new', 'CmdOrCtrl+N'),
 			command('Open…', 'open', 'CmdOrCtrl+O'),
 			command('Save', 'save', 'CmdOrCtrl+S'),
 			command('Save as…', 'save-as', 'CmdOrCtrl+Shift+S'),

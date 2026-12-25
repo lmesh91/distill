@@ -121,6 +121,7 @@ export const desktop: Platform = {
 		export: (name, text) => orThrow(window.distill.exportFile(name, text)),
 		kept: {
 			look: (id, text) => orThrow(window.distill.lookAtFile(id, text)),
+			dropped: (file) => orThrow(window.distill.openDropped(file)),
 			reopen: (id) => orThrow(window.distill.reopenFile(id))
 		}
 	},

@@ -255,6 +255,9 @@ export function createDocuments(memory: string, ask: Questions) {
 				return path === undefined ? undefined : read(path, false);
 			}),
 
+		/** What is at a path that the person has dropped on the window. */
+		openAt: (path: string) => inTurn(() => read(path, false)),
+
 		/** What is in the file of a document now, as another document. */
 		reopen: (id: string) =>
 			inTurn(async () => {
