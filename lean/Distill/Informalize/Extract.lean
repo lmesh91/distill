@@ -92,8 +92,9 @@ structure ExtractedDecl where
   bodySpan? : Option RpcSpan := none
   stepStarts : Array SourcePlace := #[]
   comments : Array SourcePlace := #[]
-  /-- The comments inside of the header, as they are written. If English takes its place, they go above it. -/
-  headerComments : Array String := #[]
+  /-- The comments inside of the header, as they are written, with the field or rule that they stand at. If English takes the place of the header,
+  they go above the line of that, or above everything. -/
+  headerComments : Array (Option String × String) := #[]
   headerOrigin : StepSourceMode := .lean
   isTermProof : Bool := false
   endsUnfinished : Bool := false
@@ -1118,9 +1119,22 @@ where
     | c :: rest, depth, seen => block rest depth (c :: seen)
     | [], _, seen => (seen, [])
 
-/-- The comments between the first word of the declaration in `span` and the end of its `header`. -/
-private def commentsOfHeader (tree : InfoTree) (fm : FileMap) (span header : RpcSpan) : Array String :=
+/-- Where the fields of a structure or the rules of an inductive type start, with their names. -/
+private def startsOfMembers (stx : Syntax) : Array (String.Pos.Raw × String) := Id.run do
+  let kinds := [``Parser.Command.structSimpleBinder, ``Parser.Command.structExplicitBinder, ``Parser.Command.structImplicitBinder,
+    ``Parser.Command.structInstBinder, ``Parser.Command.ctor]
+  let mut out := #[]
+  for part in stx.topDown do
+    if !kinds.contains part.getKind then continue
+    if let (some start, some name) := (part.getPos?, part.find? (·.isIdent)) then
+      out := out.push (start, toString name.getId.eraseMacroScopes)
+  return out
+
+/-- The comments between the first word of the declaration in `span` and the end of its `header`. One that ends a line is about that line, and
+one in a line of its own is about what comes next. -/
+private def commentsOfHeader (tree : InfoTree) (fm : FileMap) (span header : RpcSpan) : Array (Option String × String) :=
   (declarationAt tree fm span).flatMap fun stx => Id.run do
+    let members := startsOfMembers stx
     let mut found := #[]
     let stop? := stx.getTailPos?
     for part in stx.topDown do
@@ -1130,7 +1144,14 @@ private def commentsOfHeader (tree : InfoTree) (fm : FileMap) (span header : Rpc
       if place.line > header.endLine || (place.line == header.endLine && place.character > header.endChar) then continue
       -- What comes after the header is not in it, and the page keeps it.
       if some stop == stop? || (place.line == header.endLine && place.character == header.endChar) then continue
-      found := found ++ (commentsIn trailing.toString).toArray
+      let line := (trailing.toString.toList.takeWhile (· != '\n')).length
+      let onLine := (commentsIn (String.ofList (trailing.toString.toList.take line))).length
+      for (comment, i) in (commentsIn trailing.toString).toArray.zipIdx do
+        let isHere := i < onLine
+        let before := (members.filter (·.1 < stop)).back?
+        let after := members.find? (stop ≤ ·.1)
+        let member? := if isHere then before else after <|> before
+        found := found.push (member?.map (·.2), comment)
     return found
 
 /-- Whether the command is in English and Lean could not read all of it. -/

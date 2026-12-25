@@ -158,6 +158,8 @@ private partial def findSentenceDotPos (input : String) (startPos endPos : Strin
 
 /-- Set while a statement in English is read. In the header of a Lean theorem, a name that is not known stands for
 any object, and has to go on doing so. -/
+register_option distill.given : String := { defValue := "", descr := "(internal) the names of the objects that this statement is about: 'Let n ∈ ℕ'" }
+register_option distill.knownBefore : Nat := { defValue := 0, descr := "(internal) how much was known before this sentence of a proof" }
 register_option distill.onPaper : Bool := { defValue := false, descr := "(internal) `ak` can be a product" }
 
 /-- Textbook function-application notation `P(x)` (no space before `(`) inside `Distill.English`. -/
@@ -167,6 +169,8 @@ says which. -/
 scoped syntax:max (name := juxtaposed) "(" term ")" noWs "(" term,+ ")" : term
 /-- `2k` and `2(k + 1)` are products, and `2k^2` is `2 * k^2`. -/
 scoped syntax:70 (name := numeralTimes) num noWs notFollowedBy(num) term:71 : term
+/-- `n^2k` and `a_n^2b_n` are products. -/
+scoped syntax:70 (name := powerTimes) term:76 "^" num noWs notFollowedBy(num) term:71 : term
 /-- "a | b" with the sign that is on a keyboard, with the precedence of `a ∣ b`. The reader of sentences makes that from it, and in Lean the bar
 is for other things. -/
 scoped syntax:50 (name := dividesBar) term:51 atomic(barDividesParser " | " notFollowedBy("|") term:51) : term

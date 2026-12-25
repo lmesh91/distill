@@ -415,9 +415,8 @@ private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax
         let before := earlier
         let kind? ← if let #[fact] := extractFactList line[2] then
             let fact := mainReading fact
-            if fact.isOfKind ``«term_∈_» then
+            if !fact.isOfKind ``«term_∈_» && (saysWhatKind? fact).isNone then pure none else
               runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders before fun _ => saysWhatKindHere? fact
-            else pure (saysWhatKind? fact)
           else pure none
         match kind? with
         | some (names, phrase) =>
@@ -705,8 +704,22 @@ def mkRpcSpan? (fm : FileMap) (startStx endStx : Syntax) : Option RpcSpan := do
   }
 
 /-- Read a statement as on paper: `ak` is a product if `a` and `k` are numbers. -/
-def onPaper (act : CommandElabM α) : CommandElabM α :=
-  withScope (fun sc => { sc with opts := distill.onPaper.set sc.opts true }) act
+def onPaper (act : CommandElabM α) : CommandElabM α := do
+  let given := " ".intercalate ((namesGiven (← getRef)).toList.map toString)
+  withScope (fun sc => { sc with opts := distill.given.set (distill.onPaper.set sc.opts true) given }) act
+where
+  /-- The names after "Let", and not those in "for all n" -/
+  namesGiven (stx : Syntax) : Array Name := Id.run do
+    let mut names := #[]
+    for line in stx.topDown (firstChoiceOnly := true) do
+      if line.isOfKind ``dsLet then names := names ++ namesOf (mainPhrase line[1])
+      else if line.isOfKind ``lpObjects then names := names ++ namesOf (mainPhrase line[0])
+      else if line.isOfKind ``lpBe then names := names ++ (extractVarList line[0]).map (·.getId)
+      else if line.isOfKind ``dsLetBe then
+        names := names ++ (extractVarList line[1] ++ line[5].getArgs.flatMap fun next => next.getArgs.flatMap extractVarList).map (·.getId)
+      else if line.isOfKind ``dsLetWithKind || line.isOfKind ``dsLetEach then
+        names := names ++ (line.getArgs.filter fun part => (mainPhrase part).isOfKind dnpDescribed).flatMap (namesOf <| mainPhrase ·)
+    return names
 
 /-! ## What an English declaration has of Lean -/
 

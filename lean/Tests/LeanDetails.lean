@@ -60,7 +60,7 @@ run_cmd do
     unless binders a.type == binders c.type && (← doc? env) == (← doc? env'') && isSimp env == isSimp env'' do
       throwError "the Lean for it is\n{lean}"
 
--- A comment that somebody wrote in the statement goes above the English that takes its place.
+-- A comment that somebody wrote in the statement goes above the English that takes its place. At a field or a rule, it goes above the line of that.
 run_cmd do
   for (source, comments) in [
       ("theorem aa (n : Nat) /- one -/ (h : n = 1) : n = 1 := by -- after it\n  exact h", ["/- one -/"]),
@@ -69,11 +69,23 @@ run_cmd do
       ("def aa (n : Nat) : Nat := -- one\n  n * n -- after it\n-- below\n", ["-- one"]),
       ("class Aa (M : Type u) extends Mul M where\n  -- one\n  comm : ∀ a b : M, a * b = b * a /- two -/\n  idem : ∀ a : M, a * a = a", ["-- one", "/- two -/"]),
       ("structure Aa where\n  a : Int -- one\n  b : Int\n  le : a ≤ b", ["-- one"]),
+      ("class Aa (R : Type u) where\n  add : R → R → R\n  -- one\n  zero : R", ["-- one"]),
+      ("class Aa (R : Type u) where\n  add : R → R → R\n  zero : /- one -/ R", ["/- one -/"]),
       ("inductive Aa where\n  | leaf -- one\n  | node (l r : Aa)", ["-- one"])] do
     let (_, doc, errors) ← run source
     unless errors.isEmpty do throwError "{source}\n{errors}"
     let some d := doc.declarations[0]? | throwError "nothing in {source}"
     let above := d.leanDetails?.getD ""
+    -- `zero : R` is a line of its own in English, too.
+    let inside := (d.fullEnglish?.getD "").splitOn "\n"
+    let mut others := []
+    for comment in comments do
+      let some i := inside.findIdx? (·.trimAscii.toString == comment) | others := others ++ [comment]; continue
+      let next := ((inside.drop i).find? fun line => !["--", "/-"].any (line.trimAscii.toString.startsWith ·)).getD "" |>.trimAscii.toString
+      let member := if comment == "/- two -/" then ["comm :"] else ["a :", "zero :", "comm :", "| leaf"]
+      unless member.any (next.startsWith ·) && !(above.splitOn comment).length > 1 do throwError "{source}\nhas it at the wrong place\n{inside}\n{above}"
+    if others.isEmpty then continue
+    let comments := others
     unless above.startsWith ("\n".intercalate comments) do throwError "{source}\nhas above it\n{above}"
     if (above.splitOn "below").length > 1 || (above.splitOn "after it").length > 1 || (above.splitOn "in the proof").length > 1 || (above.splitOn "-- no").length > 1 then
       throwError "{source}\ntakes something else for its comment:\n{above}"

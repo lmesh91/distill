@@ -9,9 +9,11 @@ const wss = new WebSocketServer({
 	port,
 	path: '/lean',
 	// Lean code can run arbitrary programs and any website can open a WebSocket to localhost,
-	// so only accept pages served from this machine.
+	// so only accept pages served from this machine, or from the one address that `scripts/try/start.sh` has outside.
 	verifyClient: ({ origin }: { origin: string }) =>
-		['localhost', '127.0.0.1', '[::1]'].includes(URL.parse(origin)?.hostname ?? '')
+		['localhost', '127.0.0.1', '[::1]', process.env.DISTILL_HOST].includes(
+			URL.parse(origin)?.hostname ?? ''
+		)
 });
 
 // Each connection gets its own language server running in the Lean project, so the project's

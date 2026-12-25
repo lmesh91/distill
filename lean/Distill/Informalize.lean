@@ -175,8 +175,21 @@ def sayAgainInFull? (ctx : ContextInfo) (name : Name) : IO (Option (TextbookText
   return (← English.readDescriptionAgain ctx name text).map fun header => (said, header, computed)
 
 /-- What goes above the English if it takes the place of the Lean, with the comments that the author has written there -/
-private def withComments (d : ExtractedDecl) (details? : Option String) : Option String :=
-  if d.headerComments.isEmpty then details? else some ("\n".intercalate (d.headerComments.toList ++ details?.toList))
+private def withComments (comments : Array String) (details? : Option String) : Option String :=
+  if comments.isEmpty then details? else some ("\n".intercalate (comments.toList ++ details?.toList))
+
+/-- The lines of a header with the comments above the lines of what they are about, and the comments that are about none of them. -/
+private def placeComments (comments : Array (Option String × String)) (lines : Array String) (lineOf? : String → Option Nat) : Array String × Array String := Id.run do
+  let mut above : Array (Nat × String) := #[]
+  let mut others := #[]
+  for (member?, comment) in comments do
+    match member?.bind lineOf? with
+    | some line => above := above.push (line, comment)
+    | none => others := others.push comment
+  let placed := lines.zipIdx.flatMap fun (line, i) =>
+    let indent := (line.takeWhile (· == ' ')).toString
+    (above.filter (·.1 == i)).map (fun (_, comment) => indent ++ comment) |>.push line
+  return (placed, others)
 
 /-- Informalize one `ExtractedDecl` into its `InteractiveDecl`, with canonical formalizable
 `Distill.English` source text. -/
@@ -246,12 +259,22 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
     let sentences? := sentences? <|> inFull?.map fun (said, header, _) =>
       (header.text, said.lines.mapIdx fun i (_, line) => { line := i + 1, text := line.text }, header)
     let engSource := (sentences?.map (·.1)).getD engSource
+    let lineIn? (source : Array String) (word : String) : Option Nat := source.findIdx? fun line =>
+      (line.splitOn " ").filter (!["", "|"].contains ·) |>.head? |>.any (· == word)
+    -- A comment stays with what it is about, if the lines still say the same with it.
+    let (engSource, comments, header?) ← do
+      let all := d.headerComments.map (·.2)
+      if sentences?.isSome || d.headerComments.all (·.1.isNone) then pure (engSource, all, none) else
+        let lines := (engSource.splitOn "\n").toArray
+        let (lines, others) := placeComments d.headerComments lines (lineIn? lines)
+        let text := "\n".intercalate lines.toList
+        let header ← read text
+        if header matches .exact .. then pure (text, others, some header) else pure (engSource, all, none)
     let source := (engSource.splitOn "\n").toArray
     -- In a header that Lean wrote, each member starts its own line.
     let lineOf? (word : String) : Option Nat :=
       if d.headerOrigin == .english then (d.memberLines.find? (·.1 == word)).map (·.2)
-      else source.findIdx? fun line =>
-        (line.splitOn " ").filter (!["", "|"].contains ·) |>.head? |>.any (· == word)
+      else lineIn? source word
     let members ← match sentences? with
       | some (_, members, _) => pure members
       | none => try d.ctx.runMetaM {} (do
@@ -269,7 +292,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
       (disallowedAxioms := d.disallowedAxioms)
     let englishHeader? ← if d.headerOrigin == .english then pure none else match sentences? with
       | some (_, _, header) => pure (some header)
-      | none => some <$> read engSource
+      | none => some <$> header?.getDM (read engSource)
     return {
       id := makeDocumentId (toString d.declName) []
       declName := toString d.declName
@@ -285,7 +308,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
       statement? := some stmtUi
       englishHeader?
       leanHeader? := leanSource?
-      leanDetails? := withComments d <| englishHeader?.bind (·.above?) <|> inFull?.bind fun (_, _, computed) => if computed.isEmpty then none else
+      leanDetails? := withComments comments <| englishHeader?.bind (·.above?) <|> inFull?.bind fun (_, _, computed) => if computed.isEmpty then none else
         some s!"-- Lean also has {" and ".intercalate (computed.toList.map toString)}, which the text determines."
       fullEnglish? := some engSource
       attachedNotations := attached
@@ -357,7 +380,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
       statementSource? := d.writtenStatement? <|> stmtUi.sourceText?
       englishHeader? := english?
       leanHeader?
-      leanDetails? := withComments d (english?.bind (·.above?))
+      leanDetails? := withComments (d.headerComments.map (·.2)) (english?.bind (·.above?))
       fullEnglish?
       attachedNotations := attached
       verification

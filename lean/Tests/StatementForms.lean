@@ -299,4 +299,30 @@ run_cmd do
   let s ← liftIO <| IO.processCommands (Parser.mkInputContext source "forms.lean") {} (Command.mkState (← getEnv) {} {})
   if s.commandState.messages.hasErrors then throwError "{← s.commandState.messages.toList.mapM (·.toString)}"
 
+-- `x_n` in "for all n, x_n > n" is another number for each `n`, and one object is not. For a function it is its value.
+run_cmd below header do
+  for lines in [["Suppose that for all n ∈ ℕ, x_n > n.", "Then for all n ∈ ℕ, x_n > 5."], ["Suppose that for all n ∈ ℕ, xₙ > n.", "Then for all n ∈ ℕ, xₙ > 5."],
+      ["Let a_n ∈ ℕ with a_n > 0.", "Then for all n ∈ ℕ, a_n > 0."], ["Let x_1 ∈ ℕ.", "Suppose for all n ∈ ℕ, x_n = 2n.", "Then for all n ∈ ℕ, x_n = 0."],
+      ["Let S = {x_n + n | n ∈ ℕ}.", "Then S = S."], ["Let a_k ∈ ℤ.", "Let S = {a_kk | k ∈ ℤ}.", "Then S = S."],
+      ["Then there exists a_n ∈ ℕ such that for all n ∈ ℕ, a_n ≥ 0."], ["Let f be a function from ℤ to ℤ.", "Suppose f_n(x) > n for all n, x ∈ ℤ.", "Then f_n(3) > 2."],
+      -- This is about the product, and not about something new with that name.
+      ["Let a_n, k ∈ ℚ.", "Suppose a_nk ∈ ℤ.", "Then a_nk ∈ ℤ."],
+      -- Words
+      ["Let s, i, n, x ∈ ℤ.", "Suppose x = 0.", "Then sin(x) = 0."], ["Let d, e, t, a ∈ ℤ.", "Then deta = adet."]] do
+    let (_, messages) ← (← read).check (theoremOf lines)
+    unless messages.hasErrors do throwError "{lines} was read"
+  for (said, plain) in [
+      (["Let a be a function from ℕ to ℤ.", "Suppose that for all n ∈ ℕ, a_n > n.", "Then for all n ∈ ℕ, a_n > 0."],
+        ["Let a be a function from ℕ to ℤ.", "Suppose that for all n ∈ ℕ, a(n) > n.", "Then for all n ∈ ℕ, a(n) > 0."]),
+      (["Let a be a function from ℕ to ℤ.", "Let n ∈ ℕ and k ∈ ℤ.", "Then a_nk = ka_n and a₁ = aₙ."],
+        ["Let a be a function from ℕ to ℤ.", "Let n ∈ ℕ and k ∈ ℤ.", "Then a(n) * k = k * a(n) and a(1) = a(n)."]),
+      -- With one `n`, there is one `a_n`.
+      (["Let a_n, n ∈ ℕ.", "Then a_n + n = n + a_n."], ["Let a, b ∈ ℕ.", "Then a + b = b + a."]),
+      (["Then for all n ∈ ℕ, for all x_n ∈ ℕ, x_n = x_n."], ["Then for all n ∈ ℕ, for all x ∈ ℕ, x = x."]),
+      (["Let f be a function from ℤ to ℤ.", "Let k, x, a_n ∈ ℤ.", "Then kf(x) = 2 and a_nf(x) = 3."],
+        ["Let f be a function from ℤ to ℤ.", "Let k, x, a_n ∈ ℤ.", "Then k * f(x) = 2 and a_n * f(x) = 3."]),
+      (["Let a_n, b_n, k, n ∈ ℤ.", "Then a_n^2b_n = 1 and n^2k = 1 and a_n^2k^3 = 1."], ["Let a_n, b_n, k, n ∈ ℤ.", "Then a_n^2 * b_n = 1 and n^2 * k = 1 and a_n^2 * k^3 = 1."])] do
+    let (a, b) := (← meaningOf said, ← meaningOf plain)
+    unless a == b do throwError "{said} says\n{a}\nand not\n{b}"
+
 end Distill.Tests.StatementForms

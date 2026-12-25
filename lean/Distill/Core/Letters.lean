@@ -25,6 +25,20 @@ where
       else if isIndexed c && !letters.isEmpty then go rest (letters.modify (letters.size - 1) (·.push c))
       else none
 
+/-- The letter before the index and the index, in what can only be the name of one thing: `a` and `n` for `a_n` and `aₙ`, `a` and `12` for `a₁₂`. -/
+def indexOf? (letter : String) : Option (String × String) := do
+  guard ((lettersOf letter).any (·.size == 1))
+  let chars := letter.toList
+  let base := chars.takeWhile fun c => c != '_' && !Lean.isSubScriptAlnum c
+  let index := (chars.drop base.length).filter (· != '_') |>.map fun c =>
+    (("₀₁₂₃₄₅₆₇₈₉ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓ".toList.zip "0123456789aehijklmnoprstuvx".toList).lookup c).getD c
+  guard (!index.isEmpty)
+  return (String.ofList base, String.ofList index)
+
+/-- What everybody reads as one word, and never as a product of letters. -/
+def wordsOfMathematics : List String := ["sin", "cos", "tan", "cot", "sec", "csc", "exp", "log", "det", "dim", "ker", "gcd", "lcm", "max", "min", "sup", "inf",
+  "lim", "mod", "deg", "rank", "arg", "abs", "sgn", "sqrt", "sinh", "cosh", "tanh", "card", "span", "sum", "prod", "div", "even", "odd"]
+
 /-- Whether this can only be the name of one thing: `x`, `x₁`, `a'` or `a_n`. Everything longer can be a product, or a word. -/
 def isOneLetter (word : String) : Bool := (word.length == 1 && !(word.front.isDigit || word.front == '_')) || (lettersOf word).any (·.size == 1)
 

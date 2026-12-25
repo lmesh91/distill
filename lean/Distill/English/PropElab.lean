@@ -364,6 +364,49 @@ where
 
 /-! ### Products as on paper -/
 
+private def isFunctionHere (d : LocalDecl) : TermElabM Bool := do
+  let type ← whnf (← instantiateMVars d.type)
+  return match type with
+    | .forallE _ _ _ info => info.isExplicit
+    | _ => false
+
+/-- `a(n)` for `a_n`, if nothing has that name and `a` is a function that has been introduced: a sequence. -/
+def valueOfSequence? (x : Ident) : TermElabM (Option Term) := do
+  let .str .anonymous word := x.getId.eraseMacroScopes | return none
+  let some (base, index) := indexOf? word | return none
+  let some d := (← getLCtx).findFromUserName? (.mkSimple base) | return none
+  if d.isAuxDecl || !(← isFunctionHere d) || (← Term.resolveId? x (withInfo := false)).isSome then return none
+  let index : Term ← match index.toNat? with
+    | some n => pure (quote n)
+    | none => pure (mkIdentFrom x (.mkSimple index))
+  `($(mkIdentFrom x (.mkSimple base)) $index)
+
+/-- `x_n` is one object. If it was there before `n`, as in "for all n, x_n > n", it cannot be another one for each `n`, and that is what it says on
+paper. After "Let a_n, n ∈ ℕ", there is only one `n`, and nothing to depend on. Every name that a formula uses goes through here. -/
+def checkIndex (x : Syntax) : TermElabM Unit := do
+  let .str .anonymous word := x.getId.eraseMacroScopes | return
+  let some (base, index) := indexOf? word | return
+  let lctx ← getLCtx
+  let some d := lctx.findFromUserName? (.mkSimple word) | return
+  let some letters := lettersOf index | return
+  let options ← getOptions
+  let given := (distill.given.get options).splitOn " "
+  for letter in letters do
+    let some n := lctx.findFromUserName? (.mkSimple letter) | continue
+    if n.index > d.index && n.index ≥ distill.knownBefore.get options && !given.contains letter then
+      throwErrorAt x "'{word}' is one object here, which was there before '{letter}', so it is the same for every '{letter}'. If it depends on '{letter}', introduce '{base}' as a function first, as in 'Let {base} be a function from ℕ to ℤ', and '{word}' is its value"
+
+/-- Whether nobody reads `word` as a product of letters: it is a word of mathematics, or starts or ends with one that this file has defined. -/
+private def isWord (word : String) (letters : Array String) : TermElabM Bool := do
+  if wordsOfMathematics.any fun w => (word.splitOn w).length > 1 then return true
+  let env ← getEnv
+  for i in [0:letters.size + 1] do
+    for part in [letters.extract 0 i, letters.extract i letters.size] do
+      if part.size < 2 then continue
+      let found ← resolveGlobalName (.mkSimple (String.join part.toList))
+      if found.any fun (c, _) => !isOfLibrary env c then return true
+  return false
+
 /-- `a` and `k` for `ak`, if nothing has that name and both of them are numbers, or something else that is no
 function. An index belongs to the letter before it (`Core/Letters.lean`): `ak₁` is `a` times `k₁`, and `a_nk` is `a_n` times `k`. -/
 def factorsOf? (x : Ident) : TermElabM (Option (Array Ident)) := do
@@ -373,10 +416,13 @@ def factorsOf? (x : Ident) : TermElabM (Option (Array Ident)) := do
   if (← Term.resolveId? x (withInfo := false)).isSome then return none
   let lctx ← getLCtx
   for letter in letters do
-    let some d := lctx.findFromUserName? (.mkSimple letter) | return none
+    let some d := lctx.findFromUserName? (.mkSimple letter) | do
+      if (← valueOfSequence? (mkIdentFrom x (.mkSimple letter))).isSome then continue
+      return none
     if d.isAuxDecl then return none
     let type ← whnf (← instantiateMVars d.type)
     if type.isForall || type.isSort || type.getAppFn.isMVar || (← isProp type) then return none
+  if ← isWord word letters then return none
   return some (letters.map fun l => mkIdentFrom x (.mkSimple l))
 
 private def product (factors : Array Term) : TermElabM Term := do
@@ -384,9 +430,12 @@ private def product (factors : Array Term) : TermElabM Term := do
   let whole ← factors[1:].foldlM (init := first) fun a b => `($a * $b)
   `(($whole))
 
-/-- `ak` is a product if `a` and `k` are numbers and nothing is called `ak`. -/
+/-- `ak` is a product if `a` and `k` are numbers and nothing is called `ak`, and `a_n` is `a(n)` for a sequence. -/
 @[term_elab ident] def elabProductOfLetters : Term.TermElab := fun stx type? => do
   if (← read).autoBoundImplicitContext.isSome && !distill.onPaper.get (← getOptions) then throwUnsupportedSyntax
+  if distill.onPaper.get (← getOptions) then
+    checkIndex stx
+    if let some value ← valueOfSequence? ⟨stx⟩ then return ← Term.elabTerm value type?
   let some factors ← factorsOf? ⟨stx⟩ | throwUnsupportedSyntax
   Term.elabTerm (← product (factors.map (⟨·.raw⟩))) type?
 
@@ -410,6 +459,7 @@ def noSuchNumbers (x : Name) : MessageData := m!"'{x}' has no meaning in this fi
 
 /-- `x R y` is `R x y`, if `R` is a relation that has been introduced and `x` is one of the things that it relates. -/
 @[term_elab Lean.Parser.Term.app] def elabInfixRelation : Term.TermElab := fun stx type? => do
+  if stx[0].isIdent && distill.onPaper.get (← getOptions) then checkIndex stx[0]
   let #[relation, right] := stx[1].getArgs | throwUnsupportedSyntax
   unless stx[0].isIdent && relation.isIdent do throwUnsupportedSyntax
   let lctx ← getLCtx
@@ -431,6 +481,21 @@ private def factorsOfApp? (stx : Syntax) : TermElabM (Option (Array Term)) := do
       let type ← whnf (← instantiateMVars d.type)
       pure !(type.isForall || type.isSort || type.getAppFn.isMVar || (← isProp type))
   let factors? ← if isNumber then pure (some #[f]) else factorsOf? f
+  -- `kf(x)` is `k` times `f(x)`.
+  if factors?.isNone then
+    let .str .anonymous word := f.getId.eraseMacroScopes | return none
+    let some letters := lettersOf word | return none
+    if letters.size < 2 || (← Term.resolveId? f (withInfo := false)).isSome || (← isWord word letters) then return none
+    let some last := (← getLCtx).findFromUserName? (.mkSimple letters.back!) | return none
+    unless ← isFunctionHere last do return none
+    let first := String.join letters.pop.toList
+    let known ← if letters.size == 2 then
+        let some d := (← getLCtx).findFromUserName? (.mkSimple first) | return none
+        pure !((← whnf (← instantiateMVars d.type)).isForall || (← isProp d.type))
+      else return none
+    if !known then return none
+    let value ← `($(mkIdentFrom f (.mkSimple letters.back!)) $arg)
+    return some #[⟨(mkIdentFrom f (.mkSimple first)).raw⟩, value]
   let some factors := factors? | return none
   -- Something can be a function without looking like one.
   if isNumber then
@@ -443,6 +508,7 @@ private def factorsOfApp? (stx : Syntax) : TermElabM (Option (Array Term)) := do
 @[term_elab Distill.English.fnAppNoSpace] def elabFnAppNoSpace : Term.TermElab := fun stx type? => do
   if let some factors ← factorsOfApp? stx then return ← Term.elabTerm (← product factors) type?
   let f : Ident := ⟨stx[0]⟩
+  checkIndex f
   let args := stx[2].getSepArgs.map fun a => (⟨a⟩ : Term)
   Term.elabTerm (← if args.isEmpty then `($f ()) else `($f $args*)) type?
 
@@ -458,6 +524,11 @@ private def factorsOfApp? (stx : Syntax) : TermElabM (Option (Array Term)) := do
     else factorsOfApp? base
   let some factors := factors? | Term.elabTerm (← `($base ^ $exponent)) type?
   Term.elabTerm (← product (factors.pop.push (← `($(factors.back!) ^ $exponent)))) type?
+
+/-- `n^2k` is `n^2 * k`. -/
+@[term_elab Distill.English.powerTimes] def elabPowerTimes : Term.TermElab := fun stx type? => do
+  let (base, exponent, rest) := ((⟨stx[0]⟩ : Term), (⟨stx[2]⟩ : Term), (⟨stx.getArgs.back!⟩ : Term))
+  Term.elabTerm (← product #[← `(distill_paperPower% $base $exponent), rest]) type?
 
 /-- Whether an error is a way for Lean to ask for another try, and not a mistake. -/
 private def isRequest (e : Exception) : Bool :=
@@ -760,10 +831,15 @@ def saysWhatKind? (p : Syntax) : Option (Array Ident × Syntax) := do
 /-- `saysWhatKind?`, also for "n ∈ ℤ". In "n ∈ A" for a set `A`, that is a fact like others. -/
 def saysWhatKindHere? (p : Syntax) : TermElabM (Option (Array Ident × Syntax)) := do
   let formula := if p.isOfKind dpTerm then p[0] else p
+  -- What has a meaning here is no new name: `nk`, if `n` and `k` are numbers.
+  let hasMeaning (x : Ident) : TermElabM Bool := return (← factorsOf? x).isSome || (← valueOfSequence? x).isSome
   if let `($x:ident ∈ $_) := formula then
+    if ← hasMeaning x then return none
     if (← typeOfMember? formula).isNone then return none
     return some (#[x], mkNode dnpDescribed #[mkNullNode, mkNullNode, mkNullNode, mkNullNode #[formula], mkNullNode, mkNullNode])
-  return saysWhatKind? p
+  let some (names, phrase) := saysWhatKind? p | return none
+  if ← names.anyM hasMeaning then return none
+  return some (names, phrase)
 
 /-- `P`, where the sentence also says that these objects have this type. -/
 private def ofKind (P type : Term) (objects : Array Term) : Term :=
