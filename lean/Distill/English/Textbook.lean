@@ -272,11 +272,12 @@ private def elabSet (stx body : Syntax) (preface : Preface) : CommandElabM Unit 
     else pure <| if parents.isEmpty then "" else s!" extends {", ".intercalate parents.toList}"
   declareMembers stx preface s!"class {name} ({set.getId} : Type u){shape} where" (g.members ++ laws) othersBefore
 
-/-- Whether the text `stx` describes the class `name` in full: it gives the same operations, says each of its laws and no others, and what it leaves
+/-- Whether the text `stx` describes the class `name` in full: it has the name, gives the same operations, says each of its laws and no others, and what it leaves
 out is determined by that (`Core/Determined.lean`). The text would be another declaration, since Mathlib builds a ring from twenty classes. -/
 def describes (stx : Syntax) (name : Name) : CommandElabM Bool := onPaper <|
     withScope (fun scope => { scope with opts := distill.sayNumbers.set scope.opts true }) do
   unless stx.isOfKind ``distillTextbook && stx[3].getNumArgs == 0 && stx[4].isOfKind ``tbSet do return false
+  unless wordsFor? (← getEnv) name == some (extractTitlePhrase stx[2]) do return false
   let body := stx[4]
   let set : Ident := ⟨body[5]⟩
   let setBinder ← `(bracketedBinder| ($set : Type _))
@@ -288,7 +289,7 @@ def describes (stx : Syntax) (name : Name) : CommandElabM Bool := onPaper <|
   let laws ← readLaws known set letters #[] body[12].getArgs
   runTermElabM fun _ => Term.elabBinders known fun xs => do
     let some self := xs.back? | return false
-    let { said, .. } ← determinedBy (← partsOf self)
+    let { said, .. } ← determinedBy self
     let (hasLaws, has) := said.partition (·.isLaw)
     withReducibleAndInstances do
       let operations ← g.classes.mapM fun cls => do

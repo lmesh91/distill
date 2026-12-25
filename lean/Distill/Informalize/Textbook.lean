@@ -71,7 +71,9 @@ private partial def sayLaw (claim : Expr) (premises : Array Phrase) : MetaM Phra
 /-- What is said of `0` and `1` in a definition is about the elements that it gives. So `(0 : K) ≠ 1` is "0 ≠ 1" there. The text is
 read again, and that way too. -/
 private def aboutGiven (set : String) (elements : Array String) (p : Phrase) : Phrase :=
-  let source (s : String) := elements.foldl (init := s) fun s n => (s.replace s!"({n} : {set})" n).replace s!"({n}⁻¹ : {set})" s!"{n}⁻¹"
+  -- Also `(-0 : K)`, if nothing is done with it. Otherwise it needs its brackets, and is left alone.
+  let source (s : String) := elements.foldl (init := s) fun s n => ["", "⁻¹"].foldl (init := s.replace s!"(-{n} : {set}) =" s!"-{n} =") fun s after =>
+    s.replace s!"({n}{after} : {set})" s!"{n}{after}"
   let picture (s : String) := ["\\neq", "="].foldl (init := s) fun s r => s.replace s!"\\mathrel\{{r}_\{{set}}}" r
   let parts (text : RichText) : RichText := text.map fun
     | .math s latex? => .math (source s) (latex?.map picture)
@@ -210,6 +212,12 @@ private def sayIs? (ind : InductiveVal) : MetaM (Option TextbookText) := do
         return ("  ", say "- {claim}." [("claim", ← inside names.toList type)])
       return some { title, lines := #[("  ", start ++ " such that" ++ forAll ++ ":")] ++ said, names := laws.map (toString ·.1) }
 
+/-- Whether a law is shown with a name such as `IsLeftRegular`, for which there are no words. That is no sentence of a textbook. -/
+private def showsLeanName (law : Expr) (said : String) : MetaM Bool := do
+  let env ← getEnv
+  let words := (said.splitToList fun c => !(isIdRest c || c == '.')).filter (· != "")
+  return law.getUsedConstants.any fun c => (findByDecl? env c).isNone && words.any fun w => w == c.toString || w.endsWith s!".{c.getString!}" || w == c.getString!
+
 /-- A definition by everything that a class has, wherever it has it from, and the names of what follows from that. "A group is a set G with a
 binary operation *, an element 1, and a unary operation ⁻¹ such that …" for Mathlib's `Group`, which extends `DivInvMonoid`, which extends
 others that no reader has heard of. The text does not make the same declaration, so somebody has to see that it says the same: `describes`
@@ -220,9 +228,11 @@ def sayInFull? (name : Name) : MetaM (Option (TextbookText × Array Name)) := do
   unless isClass env name && isStructure env name && ind.numParams == 1 do return none
   forallBoundedTelescope ind.type (some 1) fun params result => do
     let #[K] := params | return none
-    unless (← inferType K).isSort && !result.isProp && (← K.fvarId!.getBinderInfo).isExplicit do return none
+    -- For a set in any universe. `Type` alone is something that the text would not say.
+    unless (← inferType K) matches .sort (.succ (.param _)) do return none
+    unless !result.isProp && (← K.fvarId!.getBinderInfo).isExplicit do return none
     withLocalDecl `inst .instImplicit (← mkAppM name #[K]) fun self => do
-      let { said, computed } ← determinedBy (← partsOf self)
+      let { said, computed } ← determinedBy self
       let mut given : Array (String × Array String) := #[]
       for f in said.filter (!·.isLaw) do
         -- Something that is written with a symbol
@@ -256,7 +266,9 @@ def sayInFull? (name : Name) : MetaM (Option (TextbookText × Array Name)) := do
         let rec inside (names : List Name) (type : Expr) : MetaM Phrase := match names with
           | [] => sayLaw type #[]
           | n :: rest => withLocalDeclD n K fun a => inside rest (type.bindingBody!.instantiate1 a)
-        lines := lines.push (("  ", say "- {claim}." [("claim", aboutGiven set elements (← inside names.toList law.type))]) : String × Phrase)
+        let claim := aboutGiven set elements (← inside names.toList law.type)
+        if ← showsLeanName law.type claim.source then return none
+        lines := lines.push ("  ", say "- {claim}." [("claim", claim)])
       let some title := wordsFor? env name | return none
       let forAll : Phrase := if letters.isEmpty then "" else
         " for all " ++ mathPhrase s!"{", ".intercalate (letters.toList.map toString)} ∈ {set}"
