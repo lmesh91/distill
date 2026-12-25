@@ -6,7 +6,7 @@
 	import RichText from '$lib/components/RichText.svelte';
 	import type { AtomInfo, AtomKind, TextPart } from '$lib/lean/client';
 	import { parseRichText, segmentsFromParts, type Segment } from '$lib/richText/parse';
-	import type { TheoremLevelRef } from '$lib/server/levelTheorems';
+	import type { LevelLink } from '$lib/navigation/links';
 
 	/**
 	 * Either level text with `$…$` / `$$…$$` LaTeX and Markdown-style code (see
@@ -23,7 +23,7 @@
 		parts?: TextPart[];
 		segments?: Segment[];
 		resolveAtom?: (kind: AtomKind, leanName: string, title: string) => Promise<AtomInfo | null>;
-		theoremLevels?: Record<string, TheoremLevelRef>;
+		theoremLevels?: Record<string, LevelLink>;
 	} = $props();
 
 	const segments = $derived(

@@ -9,6 +9,12 @@ export interface NavLink {
 	isActive: (pathname: string) => boolean;
 }
 
+/** a level that a card can lead to, with its address as `resolve` gives it */
+export interface LevelLink {
+	title: string;
+	href: string;
+}
+
 function within(path: string, root: string): boolean {
 	return path === root || path.startsWith(`${root}/`);
 }

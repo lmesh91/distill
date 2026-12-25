@@ -1,10 +1,9 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { resolve } from '$app/paths';
 	import RichText from '$lib/components/RichText.svelte';
 	import type { AtomInfo, AtomKind } from '$lib/lean/client';
 	import { explanationOf } from '$lib/richText/parse';
-	import type { TheoremLevelRef } from '$lib/server/levelTheorems';
+	import type { LevelLink } from '$lib/navigation/links';
 
 	let {
 		atom,
@@ -15,7 +14,7 @@
 		atom: AtomInfo;
 		children: Snippet;
 		resolveAtom?: (kind: AtomKind, leanName: string, title: string) => Promise<AtomInfo | null>;
-		theoremLevels?: Record<string, TheoremLevelRef>;
+		theoremLevels?: Record<string, LevelLink>;
 	} = $props();
 
 	let trigger = $state<HTMLSpanElement>();
@@ -36,7 +35,7 @@
 	});
 	const info = $derived(resolved ?? atom);
 
-	const levelRef = $derived.by((): TheoremLevelRef | null => {
+	const levelRef = $derived.by((): LevelLink | null => {
 		if (!theoremLevels || !info.leanName) return null;
 		if (theoremLevels[info.leanName]) return theoremLevels[info.leanName];
 		const suffix = info.leanName.split('.').pop();
@@ -184,7 +183,8 @@
 					</span>
 				{/if}
 				{#if levelRef}
-					<a class="atom-level-link" href={resolve('/app/levels/[slug]', { slug: levelRef.slug })}>
+					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the page has resolved it -->
+					<a class="atom-level-link" href={levelRef.href}>
 						Proved in {levelRef.title} →
 					</a>
 				{/if}

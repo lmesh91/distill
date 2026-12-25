@@ -52,6 +52,15 @@
 	const englishProj = $derived(projectView(hybrid, 'english'));
 	const leanProj = $derived(projectView(hybrid, 'lean'));
 
+	const theoremLevels = $derived(
+		Object.fromEntries(
+			Object.entries(data.theoremLevels).map(([name, { slug, title }]) => [
+				name,
+				{ title, href: resolve('/app/levels/[slug]', { slug }) }
+			])
+		)
+	);
+
 	const errorCount = $derived(leanDiagnostics.filter((d) => d.severity === 1).length);
 	const hasErrors = $derived(errorCount > 0);
 	const docStatus = $derived(
@@ -382,7 +391,7 @@
 			heading="Proof context"
 			resolveAtom={(kind, leanName, title) =>
 				leanEditor?.resolveAtom(kind, leanName, title) ?? Promise.resolve(null)}
-			theoremLevels={data.theoremLevels}
+			{theoremLevels}
 		/>
 	{/snippet}
 

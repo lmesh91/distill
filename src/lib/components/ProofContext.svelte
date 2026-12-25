@@ -8,7 +8,7 @@
 		GoalContext,
 		HypContext
 	} from '$lib/lean/client';
-	import type { TheoremLevelRef } from '$lib/server/levelTheorems';
+	import type { LevelLink } from '$lib/navigation/links';
 
 	let {
 		goalAt = null,
@@ -27,7 +27,7 @@
 		heading?: string;
 		headingId?: string;
 		resolveAtom?: (kind: AtomKind, leanName: string, title: string) => Promise<AtomInfo | null>;
-		theoremLevels?: Record<string, TheoremLevelRef>;
+		theoremLevels?: Record<string, LevelLink>;
 	} = $props();
 
 	let phase = $state<'after' | 'before'>('after');
