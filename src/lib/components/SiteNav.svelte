@@ -3,9 +3,9 @@
 	import { page } from '$app/state';
 	import { UserButton, useClerkContext } from 'svelte-clerk';
 	import { accountLinks, primaryLinks, visibleLinks, type NavLink } from '$lib/navigation/links';
-	import logo from '$lib/assets/distill-logo.png';
 	import ThemeToggle from './ThemeToggle.svelte';
 	import MusicControl from './MusicControl.svelte';
+	import SiteHeader from './SiteHeader.svelte';
 
 	const clerk = useClerkContext();
 	// the server passes Clerk's auth state in the page data, so this is right on the first render;
@@ -42,98 +42,53 @@
 	</svg>
 {/snippet}
 
-<header class="site-header">
-	<nav class="site-nav" aria-label="Primary">
-		<a class="brand" href={resolve('/')}>
-			<img src={logo} alt="Distill" width="92" height="32" />
-		</a>
+<SiteHeader home={resolve('/')}>
+	<ul class="links">
+		{#each links as link (link.href)}
+			<li>
+				<a
+					href={hrefs[link.href]}
+					aria-current={link.isActive(page.url.pathname) ? 'page' : undefined}
+				>
+					{link.label}
+				</a>
+			</li>
+		{/each}
+	</ul>
 
-		<ul class="links">
-			{#each links as link (link.href)}
-				<li>
-					<a
-						href={hrefs[link.href]}
-						aria-current={link.isActive(page.url.pathname) ? 'page' : undefined}
-					>
-						{link.label}
-					</a>
-				</li>
+	{#snippet end()}
+		{#if hasMusic}
+			<MusicControl />
+		{/if}
+		<ThemeToggle />
+		{#if signedIn}
+			<!-- Clerk's account menu: manage account opens the settings page (#28), and sign out
+			returns to the home page. it appears once Clerk loads, so its space is reserved -->
+			<span class="user-button">
+				<UserButton userProfileMode="navigation" userProfileUrl={accountHref}>
+					<!-- the profile (#31) comes first, then Clerk's own items -->
+					<UserButton.MenuItems>
+						<UserButton.Link label="Profile" href={profileHref} labelIcon={personIcon} />
+						<UserButton.Action label="manageAccount" />
+						<UserButton.Action label="signOut" />
+					</UserButton.MenuItems>
+				</UserButton>
+			</span>
+		{:else}
+			{#each authLinks as link (link.href)}
+				<a
+					class={['button', 'small', link.href === '/sign-up' && 'primary']}
+					href={hrefs[link.href]}
+					aria-current={link.isActive(page.url.pathname) ? 'page' : undefined}
+				>
+					{link.label}
+				</a>
 			{/each}
-		</ul>
-
-		<div class="account">
-			{#if hasMusic}
-				<MusicControl />
-			{/if}
-			<ThemeToggle />
-			{#if signedIn}
-				<!-- Clerk's account menu: manage account opens the settings page (#28), and sign out
-				returns to the home page. it appears once Clerk loads, so its space is reserved -->
-				<span class="user-button">
-					<UserButton userProfileMode="navigation" userProfileUrl={accountHref}>
-						<!-- the profile (#31) comes first, then Clerk's own items -->
-						<UserButton.MenuItems>
-							<UserButton.Link label="Profile" href={profileHref} labelIcon={personIcon} />
-							<UserButton.Action label="manageAccount" />
-							<UserButton.Action label="signOut" />
-						</UserButton.MenuItems>
-					</UserButton>
-				</span>
-			{:else}
-				{#each authLinks as link (link.href)}
-					<a
-						class={['button', 'small', link.href === '/sign-up' && 'primary']}
-						href={hrefs[link.href]}
-						aria-current={link.isActive(page.url.pathname) ? 'page' : undefined}
-					>
-						{link.label}
-					</a>
-				{/each}
-			{/if}
-		</div>
-	</nav>
-</header>
+		{/if}
+	{/snippet}
+</SiteHeader>
 
 <style>
-	.site-header {
-		border-bottom: var(--border-width) solid var(--color-border);
-		background: var(--color-surface);
-	}
-
-	.site-nav {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: var(--space-2) var(--space-6);
-		max-width: var(--page-width);
-		margin: 0 auto;
-		padding: var(--space-3) var(--page-gutter);
-	}
-
-	.brand {
-		display: inline-flex;
-		align-items: center;
-	}
-
-	.brand img {
-		display: block;
-		width: auto;
-		height: 2rem;
-		/* the logo is pixel art, so keep its edges sharp when scaled */
-		image-rendering: pixelated;
-	}
-
-	/* the logo blue is dark on dark backgrounds, so lift it a little */
-	:global(:root[data-theme='dark']) .brand img {
-		filter: brightness(1.45);
-	}
-
-	@media (prefers-color-scheme: dark) {
-		:global(:root:not([data-theme='light'])) .brand img {
-			filter: brightness(1.45);
-		}
-	}
-
 	.links {
 		display: flex;
 		flex-wrap: wrap;
@@ -173,15 +128,8 @@
 	}
 
 	/* on the sign-in and sign-up pages, their button gets the same marker as a current link */
-	.account a[aria-current='page'] {
+	a.button[aria-current='page'] {
 		background: var(--color-highlight);
 		color: var(--color-on-highlight);
-	}
-
-	.account {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-		margin-left: auto;
 	}
 </style>
