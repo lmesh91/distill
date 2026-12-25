@@ -26,27 +26,22 @@ const desktop = resolve(import.meta.dirname, '..');
 const report = join(desktop, 'dist/packages', `tested-${process.platform}-${process.arch}.txt`);
 rmSync(report, { force: true });
 
-// What a test says is seen at once, so that it is known which one does not end.
-const tests = spawn(
-	process.execPath,
-	[
-		'--test',
-		'--test-reporter=tap',
-		'--test-timeout=300000',
-		'--test-force-exit',
-		'--test-concurrency=1',
-		'e2e/lean.ts',
-		'e2e/words.ts',
-		'e2e/app.ts'
-	],
-	{ cwd: desktop, stdio: ['ignore', 'pipe', 'inherit'] }
-);
+// What a test says is seen at once, so that it is known which one does not end. Lean by itself comes first: without it,
+// all of the others fail.
 let stdout = '';
-tests.stdout.setEncoding('utf8').on('data', (text: string) => {
-	stdout += text;
-	process.stdout.write(text);
-});
-const status = await new Promise<number | null>((resolve) => tests.on('close', resolve));
+let status: number | null = 0;
+for (const file of ['e2e/lean.ts', 'e2e/words.ts', 'e2e/app.ts']) {
+	const tests = spawn(
+		process.execPath,
+		['--test', '--test-reporter=tap', '--test-timeout=300000', '--test-force-exit', file],
+		{ cwd: desktop, stdio: ['ignore', 'pipe', 'inherit'] }
+	);
+	tests.stdout.setEncoding('utf8').on('data', (text: string) => {
+		stdout += text;
+		process.stdout.write(text);
+	});
+	status = (await new Promise<number | null>((resolve) => tests.on('close', resolve))) || status;
+}
 
 const results = [...stdout.matchAll(/^(ok|not ok) \d+ - (.*?)(?: # SKIP ?(.*))?$/gm)].map(
 	([, result, name, reason]) => ({
