@@ -926,6 +926,37 @@ def check_declarations(page):
     show(page, "document")
     seen = " ".join(page.locator(".english-editor .cm-content").inner_text().split())
     assert "with distinct elements 0 and 1" in seen, seen
+    # Several declarations are one definition. An edit of it takes the place of all of them.
+    load(page, HEADER + """class RingOps (R : Type u) where
+  add : R → R → R
+  zero : R
+
+instance [RingOps R] : Add R := ⟨RingOps.add⟩
+instance [RingOps R] : Zero R := ⟨RingOps.zero⟩
+
+class MyRing (R : Type u) extends RingOps R where
+  add_comm : ∀ a b : R, a + b = b + a
+  add_zero : ∀ a : R, a + 0 = a
+
+theorem zero_add' [MyRing R] (a : R) : 0 + a = a := by
+  rw [MyRing.add_comm]
+  exact MyRing.add_zero a
+""")
+    show(page, "document")
+    lines = [line.strip() for line in ty.editor_state(page, "document")["lines"]]
+    whole = "A my ring is a set R with a binary operation + and an element 0 such that for all a, b ∈ R:"
+    assert whole in lines and not any("RingOps" in line for line in lines), lines
+    replace_line(page, "document", lines.index("- a + 0 = a."), "  - a + 0 = a and 0 + a = a.")
+    settle(page)
+    show(page, "code")
+    code = "\n".join(ty.editor_state(page, "code")["lines"])
+    for part in ["class RingOps", ": Add R := ⟨RingOps.add⟩", ": Zero R := ⟨RingOps.zero⟩", "add_zero : ∀ (a : R), a + 0 = a ∧ 0 + a = a"]:
+        assert code.count(part) == 1, f"'{part}' is not once in\n{code}"
+    # The theorem below used the old law.
+    assert badge(page) != "✓ Verified", badge(page)
+    edited = ty.source_of(page)
+    load(page, edited.replace("exact MyRing.add_zero a", "exact (MyRing.add_zero a).1"))
+    assert badge(page) == "✓ Verified", f"{badge(page)}:\n{ty.source_of(page)}"
     print("[PASS] definitions read like a textbook, and an edit of one reaches the Lean")
 
 

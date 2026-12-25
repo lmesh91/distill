@@ -29,8 +29,8 @@ Distributivity.
 
 - a · (b + c) = a · b + a · c.
 
-Later: the same with the operations as parameters of a class of laws, or as a structure of operations followed by the instances that give them
-their symbols, has to become this text, too.
+In Lean, the operations can also be parameters of a class of laws, or a class of their own with an instance for each symbol. That is the
+same definition for a reader, so it has the same text. `Tests/Textbook.lean` has both.
 
 ```lean
 example [Field K] : (0 : K) ≠ 1 := Field.distinct
