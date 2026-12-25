@@ -1532,7 +1532,16 @@ where
       let parts := parts.push d.stx
       let here := { d with stx := mkNullNode parts }
       let comma? ← sign? d.stop ","
-      let some and_ ← words? (comma?.elim d.stop (·.stop)) ["and"] | return #[here]
+      let some and_ ← words? (comma?.elim d.stop (·.stop)) ["and"] | do
+        -- "for all x ∈ A, y ∈ B and z ∈ C, P": what comes after the comma introduces another object if there is a claim after that, too.
+        let some comma := comma? | return #[here]
+        let isMember (d : Syntax) := d[1].getNumArgs == 0 && d[5].getNumArgs == 0 && (d[3].find? (·.isToken "∈")).isSome
+        unless isMember d.stx do return #[here]
+        let known := parts.flatMap fun part => if part.isOfKind dnpDescribed then namesOf part else #[]
+        let more := (← objects comma.stop (parts.push comma.stx) isGiven).filter fun m =>
+          let next := m.stx[parts.size + 1]
+          isMember next && !(namesOf next).any known.contains
+        return (more.map fun m => { m with cost := m.cost + d.cost + 1 }).push here
       let article? ← if isGiven then oneOf? and_.stop [["a"], ["an"], ["some"]] else pure none
       let quantifier? := (← quantifier? and_.stop) <|> article?
       let separator := joined (comma?.toArray.map (·.stx) ++ #[and_.stx] ++ quantifier?.toArray.map (·.stx))
@@ -1714,6 +1723,11 @@ where inSentence := readWith "what the elements have in common" dpProp fun p => 
   let input := (← read).parser.inputString
   return (← proposition p).filter fun r => r.stop.get input == '}'
 
+/-- Nothing, inside of a sentence. In a file of Lean, this fails: what comes after it is notation for sentences. -/
+def inSentenceParser : Parser where
+  fn := fun c s => if c.options.getBool `distill.inSentence then s else s.mkError "a formula"
+  info := epsilonInfo
+
 /-- Facts that something follows from, after "since". -/
 def factsParser : Parser where
   fn := readWith "a proposition" dpProp proposition (areFacts := true)
@@ -1832,12 +1846,12 @@ def calculationParser : Parser where
   info := { firstTokens := .unknown }
 
 open PrettyPrinter in
-@[combinator_parenthesizer propositionParser, combinator_parenthesizer factsParser, combinator_parenthesizer inBracesParser, combinator_parenthesizer descriptionParser,
+@[combinator_parenthesizer propositionParser, combinator_parenthesizer factsParser, combinator_parenthesizer inBracesParser, combinator_parenthesizer inSentenceParser, combinator_parenthesizer descriptionParser,
   combinator_parenthesizer objectsParser, combinator_parenthesizer formulaParser, combinator_parenthesizer definedFormulaParser, combinator_parenthesizer predicateParser, combinator_parenthesizer variablesParser, combinator_parenthesizer nounParser,
   combinator_parenthesizer calculationParser]
 def propositionParser.parenthesizer : Parenthesizer := Parenthesizer.visitToken
 open PrettyPrinter in
-@[combinator_formatter propositionParser, combinator_formatter factsParser, combinator_formatter inBracesParser, combinator_formatter descriptionParser,
+@[combinator_formatter propositionParser, combinator_formatter factsParser, combinator_formatter inBracesParser, combinator_formatter inSentenceParser, combinator_formatter descriptionParser,
   combinator_formatter objectsParser, combinator_formatter formulaParser, combinator_formatter definedFormulaParser, combinator_formatter predicateParser, combinator_formatter variablesParser, combinator_formatter nounParser,
   combinator_formatter calculationParser]
 def propositionParser.formatter : Formatter := Formatter.visitAtom Name.anonymous

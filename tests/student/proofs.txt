@@ -717,3 +717,52 @@ proof
   Then n > 2.
 proof
   Then n > 2.
+
+=== ok multiples_as_values
+  Let E = {2k | k ∈ ℤ} and D = {4k | k ∈ ℤ}.
+  Then D ⊆ E.
+proof
+  Let x ∈ D.
+  Then there is an integer k with x = 4k by the definition of D.
+  Hence x = 2(2k).
+  Hence x ∈ E by the definition of E.
+
+=== bad multiples_as_values_wrong_way
+  Let E = {2k | k ∈ ℤ} and D = {4k | k ∈ ℤ}.
+  Then E ⊆ D.
+proof
+  Let x ∈ E.
+  Then x ∈ D.
+
+=== ok sums_of_elements
+  Let A and B be sets of integers. Suppose 1 ∈ A and 2 ∈ B. Let S = {a + b | a ∈ A, b ∈ B}.
+  Then 3 ∈ S.
+proof
+  Then 3 ∈ S by the definition of S.
+
+=== bad values_with_the_letter_of_the_set
+  Let B be a set of integers. Let x be an integer.
+  Let S = {x + 1 | x ∈ B ∪ {x}}.
+  Then 7 ∈ S.
+proof
+  Then 7 ∈ S by the definition of S.
+
+=== bad value_without_the_letter
+  Let A = {5 | k ∈ ℤ}.
+  Then 5 ∈ A.
+proof
+  Then 5 ∈ A.
+
+=== ok several_members_with_commas
+  Let A, B and C be sets of integers with A ⊆ B.
+  Then for all x ∈ A, y ∈ B and z ∈ C, x ∈ B.
+proof
+  Let x ∈ A. Let y ∈ B. Let z ∈ C.
+  Since x ∈ A, x ∈ B.
+
+=== bad several_members_and_too_much
+  Let A and B be sets of integers with A ⊆ B.
+  Then for all x ∈ A, x ∈ B, y ∈ B.
+proof
+  Let x ∈ A.
+  Since x ∈ A, x ∈ B.
