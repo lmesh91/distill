@@ -1065,6 +1065,12 @@ where distillFormulaToTerm (p : Syntax) (autoGeneralize : Bool) : TermElabM Term
   if !(isRanked p || isGrammarNode p) then return ← meaning p
   return untyped p (← nameObjects (← propToTerm p autoGeneralize))
 
+/-- A proposition in English inside of a formula: "n is even and n > 0" in `{n ∈ ℤ | n is even and n > 0}` -/
+syntax (name := englishTerm) "distill_english% " inBracesParser : term
+
+@[term_elab englishTerm] def elabEnglishTerm : Term.TermElab := fun stx type? => do
+  Term.elabTerm (← distillPropToTerm stx[1] (autoGeneralize := false)) (type? <|> some (mkSort .zero))
+
 /-- Elaborate a proposition in the current tactic context. -/
 def elabDistillProp (stx : Syntax) : TacticM Expr := withMainContext do
   -- A mistake in the sentence is all there is to say. What follows from it would only confuse.

@@ -43,15 +43,6 @@ open Lean Elab Term in
   if isType then elabTerm (← `(Set.mk fun ($x:ident : $A) => $p)) type?
   else elabTerm (← `(Set.mk fun $x:ident => $x ∈ $A ∧ $p)) type?
 
-/-- `{n ∈ ℤ | 4 | n}`: the second bar says "divides", as it does in a sentence. -/
-scoped syntax "{" ident " ∈ " term " | " term:51 " | " term:51 "}" : term
-scoped syntax "{" ident " : " term " | " term:51 " | " term:51 "}" : term
-scoped syntax "{" ident " | " term:51 " | " term:51 "}" : term
-macro_rules
-  | `({ $x:ident ∈ $A | $a | $b }) => `({ $x:ident ∈ $A | $a ∣ $b })
-  | `({ $x:ident : $t | $a | $b }) => `({ $x:ident : $t | $a ∣ $b })
-  | `({ $x:ident | $a | $b }) => `({ $x:ident | $a ∣ $b })
-
 -- `y ∈ {x | p x}` says `p y`.
 attribute [distill_name set builder notation, distill_unfold Membership.mem] Set.mk
 

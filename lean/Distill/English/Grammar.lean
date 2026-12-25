@@ -1686,6 +1686,17 @@ def propositionParser : Parser where
   fn := readWith "a proposition" dpProp proposition
   info := { firstTokens := .unknown }
 
+/-- What a set in braces says of its elements, up to the brace, where that is more than a formula: "n is even and n > 0" in
+`{n ∈ ℤ | n is even and n > 0}`. A formula is for Lean to read, except that "|" can say "divides". -/
+def inBracesParser : Parser where
+  fn := readWith "what the elements have in common" dpProp fun p => do
+    let input := (← read).parser.inputString
+    let found := (← proposition p).filter fun r => r.cost < unknownCost && r.stop.get input == '}'
+    let some first := (best found)[0]? | return #[]
+    if first.stx.isOfKind dpTerm && (← parseLean (categoryParser `term 0).fn p first.stop (mustReach := true)).isSome then return #[]
+    return found
+  info := { firstTokens := .unknown }
+
 /-- Facts that something follows from, after "since". -/
 def factsParser : Parser where
   fn := readWith "a proposition" dpProp proposition (areFacts := true)
@@ -1804,12 +1815,12 @@ def calculationParser : Parser where
   info := { firstTokens := .unknown }
 
 open PrettyPrinter in
-@[combinator_parenthesizer propositionParser, combinator_parenthesizer factsParser, combinator_parenthesizer descriptionParser,
+@[combinator_parenthesizer propositionParser, combinator_parenthesizer factsParser, combinator_parenthesizer inBracesParser, combinator_parenthesizer descriptionParser,
   combinator_parenthesizer objectsParser, combinator_parenthesizer formulaParser, combinator_parenthesizer definedFormulaParser, combinator_parenthesizer predicateParser, combinator_parenthesizer variablesParser, combinator_parenthesizer nounParser,
   combinator_parenthesizer calculationParser]
 def propositionParser.parenthesizer : Parenthesizer := Parenthesizer.visitToken
 open PrettyPrinter in
-@[combinator_formatter propositionParser, combinator_formatter factsParser, combinator_formatter descriptionParser,
+@[combinator_formatter propositionParser, combinator_formatter factsParser, combinator_formatter inBracesParser, combinator_formatter descriptionParser,
   combinator_formatter objectsParser, combinator_formatter formulaParser, combinator_formatter definedFormulaParser, combinator_formatter predicateParser, combinator_formatter variablesParser, combinator_formatter nounParser,
   combinator_formatter calculationParser]
 def propositionParser.formatter : Formatter := Formatter.visitAtom Name.anonymous
