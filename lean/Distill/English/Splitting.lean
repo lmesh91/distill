@@ -30,7 +30,11 @@ partial def introLeadingAmbientBinders : TacticM Unit := do
       let dom ← whnf tw.bindingDomain!
       let isAmbient := dom.isSort || (← membershipElemType? dom).isSome ||
         (dom.isForall && (dom.bindingBody!.isProp || dom.bindingBody!.isSort))
-      pure (if isAmbient then some tw.bindingName! else none)
+      -- "For all X ∈ A", where the elements of `A` are sets, too: "Let X ∈ A" introduces `X`.
+      let isMember := match tw.bindingBody!.consumeMData with
+        | .forallE _ fact _ _ => fact.isAppOfArity ``Membership.mem 5 && fact.appArg! == .bvar 0
+        | _ => false
+      pure (if isAmbient && !isMember then some tw.bindingName! else none)
     else pure none
   if let some nm := name? then
     let (_, g') ← g.intro nm

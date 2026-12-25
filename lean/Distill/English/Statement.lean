@@ -1111,6 +1111,17 @@ def checkSymbols (statement : Syntax) (type : Expr) : CommandElabM Unit := do
   if let some message ← liftTermElabM (twoMeanings? type) then
     logErrorAt (statement.getArgs.back?.getD statement) message
 
+/-- "There is a set B such that for all sets C, C ⊆ B" is true here, since all of these are sets of elements of one type. In set theory there is no such
+`B`, so a reader should know. If the author says what they are sets of, it is no question. -/
+def noteOneKindOfSets (statement : Syntax) (type : Expr) : CommandElabM Unit := do
+  let isOpen (t : Expr) : Bool := t.isAppOfArity `Distill.Set 1 && t.appArg!.isBVar
+  let isSaid := (type.find? fun
+    | .app (.app (.const ``Exists _) t) says => isOpen t && (says.find? fun | .forallE _ t _ _ => isOpen t | _ => false).isSome
+    | _ => false).isSome
+  if isSaid then
+    logInfoAt (statement.getArgs.back?.getD statement) "In one theorem, all sets of anything are sets of the same kind of elements. So this is not about all sets \
+      that there are."
+
 /-- The messages so far, each once. A sentence is read several times, and says what is wrong with it each time. -/
 def saidOnce : CommandElabM MessageLog := do
   let mut seen : Array (Position × String) := #[]
@@ -1176,6 +1187,7 @@ private def elabDistillTheoremLike
   if let some info := (← getEnv).find? fullName then
     checkNames stx[3] info.type
     checkSymbols stx[3] info.type
+    noteOneKindOfSets stx[3] info.type
     runTermElabM fun _ => askForNumbers stx[3] binders concl info.type
   if (← getEnv).contains fullName then liftCoreM (registerName fullName title (some kind))
 

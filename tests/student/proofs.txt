@@ -854,3 +854,76 @@ proof
   Let x ∈ S.
   Then x ∈ A by the definition of S.
   Hence x ∈ B.
+
+=== bad product_is_no_letter_of_a_set
+  Let n, m ∈ ℤ. Then m ∈ {nk | k ∈ ℤ}.
+proof
+  Then m ∈ {nk | k ∈ ℤ}.
+
+=== ok products_as_values
+  Let n ∈ ℤ. Let S = {nk | k ∈ ℤ}. Then 2n ∈ S.
+proof
+  We have 2n = n * 2.
+  Hence 2n ∈ S by the definition of S.
+
+=== bad word_as_a_letter
+  Let n, m, k ∈ ℤ with k > 0. Then m ∈ {nk | k > 0}.
+proof
+  Then m ∈ {nk | k > 0}.
+
+=== bad set_that_says_nothing
+  Let m ∈ ℤ. Then m ∈ {x ∈ ℤ | 1 = 1}.
+proof
+  Then m ∈ {x ∈ ℤ | 1 = 1}.
+
+=== bad letter_of_a_set_twice
+  Let A and B be sets of integers. Suppose 1 ∈ A and 2 ∈ B and 2 ∉ A. Then 1 = 1.
+proof
+  Then 2 ∈ {x | x ∈ A, x ∈ B}.
+  Hence 1 = 1.
+
+=== bad value_twice
+  Let A and B be sets of integers with 1 ∈ A and 2 ∈ B. Then 1 = 1.
+proof
+  Let S = {2a | a ∈ A, a ∈ B}. Then 4 ∈ S.
+  Hence 1 = 1.
+
+=== ok member_of_every_set
+  Let F be a set of sets of integers. Let B ∈ F and y ∈ ℤ. Suppose y ∈ X for all X ∈ F. Then y ∈ B.
+proof
+  Since for all X ∈ F, y ∈ X, we have y ∈ B.
+
+=== ok member_of_every_set_so
+  Let F be a set of sets of integers. Let B ∈ F and y ∈ ℤ. Suppose y ∈ X for all X ∈ F. Then y ∈ B.
+proof
+  Since B ∈ F and for all X ∈ F, y ∈ X, we have y ∈ B.
+
+=== ok element_that_is_a_set
+  Let A be a set of sets of integers. Then for all X ∈ A, X ⊆ X.
+proof
+  Let X ∈ A.
+  Then X ⊆ X.
+
+=== ok set_without_one_element
+  Let A be a set of integers. Let n ∈ ℤ. Then {x ∈ A | x ∉ {n}} ⊆ A.
+proof
+  Let x ∈ {x ∈ A | x ∉ {n}}.
+  Then x ∈ A.
+
+=== bad nothing_says_of_what_the_empty_set_is
+  Let A be a set of integers. Then A ⊆ A.
+proof
+  Let B = ∅. Then B ⊆ A.
+  Hence A ⊆ A.
+
+=== ok number_among_natural_numbers
+  Let n ∈ ℕ. Then n = n.
+proof
+  Let k = 3. Then n + k = k + n.
+  Hence n = n.
+
+=== bad bar_in_a_set_of_one
+  Let n ∈ ℤ. Then 1 = 1.
+proof
+  Then {2n | n} = {2n | n}.
+  Hence 1 = 1.

@@ -276,9 +276,15 @@ def askInProof (claim : Syntax) (type? : Option Expr) (e : Expr) : TermElabM Uni
   let taken (e : Expr) := (guessedNumbers.find? fun (n, _) => (e.find? (·.isConstOf n)).isSome).elim "natural numbers" (·.2)
   let some (x, isExists) := unsaid.bound[0]? | do
     -- "Let m = 3": what comes after it is about this kind of number, too.
-    if isGuessed then
+    -- Among natural numbers, a 3 is one of them.
+    let type ← instantiateMVars (← inferType e)
+    let kindsIn (e : Expr) : List Name := (guessedNumbers.map (·.1) ++ [``Rat]).filter fun n => (e.find? (·.isConstOf n)).isSome
+    let around ← (← getLCtx).decls.toList.filterMapM fun d? => d?.filter (!·.isImplementationDetail) |>.mapM fun d => return kindsIn (← instantiateMVars d.type)
+    let around := around.flatten.eraseDups
+    let kinds := if type.isMVar then [``Nat] else kindsIn type
+    if isGuessed && (around.isEmpty || around != kinds) then
       pushInfoLeaf (.ofCustomInfo { stx := claim, value := Dynamic.mk CitationWarning.mk })
-      logWarningAt claim m!"Nothing says what kind of number this is, so Lean takes {taken (← instantiateMVars (← inferType e))}. Say it, as in '(3 : ℕ)' or '(3 : ℤ)'"
+      logWarningAt claim m!"Nothing says what kind of number this is, so Lean takes {taken type}. Say it, as in '(3 : ℕ)' or '(3 : ℤ)'"
     return
   let taken := (guessedNumbers.find? fun (n, _) => (e.find? fun e =>
     e.isBinding && e.bindingName!.eraseMacroScopes == x && (e.bindingDomain!.find? (·.isConstOf n)).isSome).isSome).elim "natural numbers" (·.2)

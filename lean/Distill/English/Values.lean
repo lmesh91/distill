@@ -144,7 +144,10 @@ where
       let type? ← type?.mapM fun T => Term.elabType T
       Term.elabTermEnsuringType (valued ⟨value⟩) type?
     let v := (← instantiateMVars v).consumeMData
-    let type ← inferType v
+    let type ← instantiateMVars (← inferType v)
+    -- "Let B = ∅": a line below would say what its elements are, and nobody could check this line by itself.
+    if v.hasExprMVar || type.hasExprMVar then
+      throwErrorAt value "nothing here says what kind of object '{name}' is. Say it in this sentence, as in '(∅ : Set ℤ)'"
     let h ← mkFreshHypName s!"h{name}"
     let statement ← withLocalDeclD name type fun x => do
       mkAppM ``Exists #[← mkLambdaFVars #[x] (← mkEq x v)]

@@ -514,7 +514,8 @@ private partial def staysNotIn? (e : Expr) : MetaM (Option MessageData) := do
   let isRounded : MetaM Bool := do if isCalculation e then return (rounded? e).isSome else Informalize.isUnexpected e
   if head == ``HDiv.hDiv && args.size == 6 then
     unless ← isRounded do return none
-    return some <| advice m!"'{← ppExpr args[5]!} divides {← ppExpr args[4]!}'"
+    let notZero : MessageData := if args[5]!.nat?.isSome || args[5]!.int?.isSome then "" else m!", and that '{args[5]!} ≠ 0'"
+    return some <| advice m!"'{← ppExpr args[5]!} divides {← ppExpr args[4]!}'{notZero}"
   if head == ``HSub.hSub && args.size == 6 && isNat then
     unless ← isRounded do return none
     return some <| advice m!"'{← ppExpr args[5]!} ≤ {← ppExpr args[4]!}'"

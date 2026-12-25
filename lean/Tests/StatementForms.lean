@@ -229,6 +229,24 @@ example : (Z(3) : Set Nat) = Set.mk fun k => k = 3 := rfl
 example : ({n | n > 0 ∧ n = 2 ∨ n = 3} : Set Nat) = Set.mk fun n => (n > 0 ∧ n = 2) ∨ n = 3 := rfl
 run_cmd if Parser.runParserCategory (← getEnv) `term "{x : Int | 0 < x < 5}" matches .ok _ then throwError "a chain is no Lean"
 
+-- What is true only because all sets in a theorem have one kind of elements is said to the reader.
+run_cmd below header do
+  for (claim, isNoted) in [("for every set A, there is a set B such that for all sets C, C ⊆ B", true), ("there is a set B of integers such that for all sets C of integers, C ⊆ B", false),
+      ("for all sets A and B, A ∩ B ⊆ A", false), ("for every set A, there is a set B such that A ⊆ B", false)] do
+    let (_, messages) ← (← read).check s!"distill theorem t\n  Then {claim}.\nproof\n  This proof is omitted.\n"
+    let notes ← liftIO <| messages.toList.filter (·.severity == .information) |>.mapM (·.data.toString)
+    unless notes.any (fun m => (m.splitOn "same kind of elements").length > 1) == isNoted do throwError "{claim}: {notes}"
+
+-- A notation of the author with bars comes before the bar that says "divides", and both can be in one formula.
+run_cmd below header do
+  let bars := "def absv (a : Int) : Int := if a < 0 then -a else a\nnotation \"|\" a \"|\" => absv a\n"
+  let pairs := "def size (n m : Int) : Int := n + m\nnotation \"P(\" a \" | \" b \")\" => size a b\n"
+  for (before, claim, lean) in [(bars, "|n| = |n|", "absv n = absv n"), (bars, "|n| > 1 or 2 | n", "absv n > 1 ∨ 2 ∣ n"),
+      (pairs, "P(n | m) = P(n | m)", "size n m = size n m"), (pairs, "P(n | m) > 1 or 2 | n", "size n m > 1 ∨ 2 ∣ n")] do
+    let source := s!"{before}distill theorem t\n  Let n, m ∈ ℤ. Suppose {claim}.\n  Then {claim}.\nproof\n  Then {claim}.\nexample : ∀ n m : Int, {lean} → {lean} := t\n"
+    let (_, messages) ← (← read).check source
+    if messages.hasErrors then throwError "{claim}: {← liftIO <| messages.toList.mapM (·.toString)}"
+
 -- `ℤ` and `ℝ` are what the file says they are, if it says something.
 run_cmd below header do
   for letter in ["ℤ", "ℝ"] do
