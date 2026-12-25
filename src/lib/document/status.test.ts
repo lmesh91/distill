@@ -189,11 +189,19 @@ test('without an account of the document nothing is verified', () => {
 });
 
 test('a document that Lean has not answered about waits for it, but not once the connection is lost', () => {
-	const waits = (leanStatus: string) =>
+	const waits = (leanStatus: string, inspectionIsCurrent = false) =>
 		computeDocumentStatus(
-			baseInput({ leanStatus, inspection: null, structuredFromLean: false, lastEditAt: 0 })
+			baseInput({
+				leanStatus,
+				inspection: null,
+				inspectionIsCurrent,
+				structuredFromLean: false,
+				lastEditAt: 0
+			})
 		).awaitingInitialInspection;
 	assert.equal(waits('Checking…'), true);
 	assert.equal(waits('Disconnected: Lean exited'), false);
 	assert.equal(waits('Disconnected. Is the relay running?'), false);
+	// Lean is done, and knows nothing about a file that does not import Distill.
+	assert.equal(waits('Done', true), false);
 });

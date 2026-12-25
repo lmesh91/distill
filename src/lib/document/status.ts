@@ -101,6 +101,8 @@ export function computeDocumentStatus(input: DocumentStatusInput): DocumentStatu
 	const awaitingInitialInspection =
 		!structuredFromLean &&
 		inspection === null &&
+		// Lean can have answered that it knows nothing about the text, such as when that does not import Distill.
+		!inspectionIsCurrent &&
 		lastEditAt === 0 &&
 		!docHasErrors &&
 		hybridSource.trim().length > 0 &&
